@@ -1,7 +1,7 @@
 # Storage core: one design for file size, files, catalog copies and journal trim
 
-Task `n55`, 2026-12-17, **revision 3** (after review rounds 1 and 2 and the
-observer's decisions; sections 12 and 13 map every point). Design only: nothing here is
+Task `n55`, 2026-12-17, **revision 4** (after review rounds 1 to 3 and the
+observer's decisions; sections 12 to 14 map every point). Design only: nothing here is
 implemented. It covers
 `g55` (file size), `l55` (Export hashing and fsync), `m55` (catalog copy per
 commit) and `k55` (single-node journal trim), and builds on `f55` (verified
@@ -102,8 +102,8 @@ below for what ZFS makes of them.
 | Grows with | history, file size, files, data | files; file size on every change | nothing per unit; checkpoint and RAM grow with the catalog | log of the index size; each checkpoint also writes 8 bytes per free index page | log | log |
 | Crash safety | rebuild from genesis | as today | our own snapshot and sidecar formats, tested in the VFS simulator | bbolt commit is atomic (two meta pages, copy-on-write pages); our ordering around it | as C | simplest: one atomic file |
 | Code (rough) | - | 600 lines | 5,500 lines, 3 new formats | 4,500 lines, 2 new formats | 4,000 lines | 3,000 lines |
-| Recovery time | all history, all data rewritten | as today | load snapshot (about 1 s per million records) + redo of one interval | open (milliseconds, plus the freelist) + redo of at most three intervals | open only | open only |
-| RAM | whole catalog | whole catalog | whole catalog | page cache, plus the changes of at most two intervals (three during recovery) | page cache | page cache |
+| Recovery time | all history, all data rewritten | as today | load snapshot (about 1 s per million records) + redo of one interval | open (milliseconds, plus the freelist) + redo of at most three intervals (five after a lost redo commit); after an unclean stop also the index check of D11 | open only | open only |
+| RAM | whole catalog | whole catalog | whole catalog | page cache, plus the changes of at most two intervals (32 MiB; during recovery at most five, 80 MiB) | page cache | page cache |
 | Replication fit | baseline = full copy | same | snapshot file is a ready transfer unit | checkpoint = position + digests; transfer by a copy of the index | as C | poor: one growing file |
 
 How the numbers were estimated:
@@ -121,9 +121,10 @@ How the numbers were estimated:
   after a mass delete. The design selects `FreelistMapType`, which makes
   allocation cheap, and keeps the freelist synced (**D1**): `NoFreelistSync`
   would move the cost to a scan of the whole index at every start. It can be
-  turned on later without a format change: bbolt 1.4.3 rebuilds a missing
-  freelist at open (`db.go:308`, `:420`-`:422`) and writes none when the option
-  is set (`tx.go:219`-`:226`). C commits at most every 16 MiB of journal
+  turned on later, and off again, without a format change: bbolt 1.4.3 writes
+  no freelist when the option is set (`tx.go:219`-`:226`), rebuilds a missing
+  one in memory at open (`db.go:420`-`:422`), and writes one again when the
+  option is switched off (`db.go:308`). C commits at most every 16 MiB of journal
   (about 3,400 units). Best case (one hot file, neighbouring blocks): about 40
   pages per checkpoint, 0.05 KiB per unit. Worst case (every unit in a
   different checksum group): about 1,750 pages, 2 KiB per unit. C1 pays about
@@ -254,7 +255,8 @@ Limits after the change:
 | `storage.Limits.Objects` | live + retired, for the life of the volume (`mutation.go:537`) | **live objects only**. Retired allocations are counted and reported, not limited. |
 | `storage.Limits.Entries` | live + removed names | **live names only**. Removed names are counted and reported. |
 | `storage.Limits.Operations` | all receipts since genesis | receipts in the retained window |
-| `apply.MaxFrames`, `MaxBytes`, segment `Limits.Bytes`, `Limits.Segments` | whole journal since genesis | retained journal |
+| `apply.MaxFrames`, `MaxBytes`, segment `Limits.Bytes`, `Limits.Segments` | whole journal since genesis; service defaults 4096 frames and 64 MiB (`service.go:558`-`:562`) | retained journal. New defaults at S6: 16 hard-limit intervals, that is 131,072 frames and 512 MiB. The old defaults are below one hard-limit interval (8192 frames) and below the normal peak of 136 MiB (5.5). |
+| `Segment.MaximumBytes` | 16 MiB (`service.go:568`) | **8 MiB** (D7), half an interval, at S6 |
 | `apply.MaxProgressBytes` | images of every commit | images of controlled suspends only |
 
 Index buckets. Integers are big-endian. Every value ends with a CRC32C over
@@ -282,8 +284,9 @@ Checkpoint record (`meta/state`), version 1:
 - `next_floor`: the only SEAL the next checkpoint may raise the floor to;
 - for `floor`, `next_floor` and `through`: history digest, selected-prefix
   digest and slot count at that frame;
-- totals: live objects, retired, live names, removed names, pins, logical
-  bytes, receipts;
+- totals: live objects, retired, live names, removed names, pins, **active
+  pins**, logical bytes, receipts;
+- `clean`: set only by the checkpoint that `Close` writes;
 - four local set digests (catalog = `obj`+`ent`+`tomb`+`ret`, payload =
   `sum`, ledgers = `pin`+`op`+`del`, derived = `opid`+`pinobj`), so every
   bucket but `meta` is covered;
@@ -378,8 +381,9 @@ its golden vector do not change.
 
 ### 5.1 State, intervals and invariants
 
-- `J`: the journal, v1 segments, unchanged. Segments are at most 8 MiB, so a
-  SEAL exists at least every 8 MiB without any extra sealing.
+- `J`: the journal, v1 segments, unchanged. Segments are at most 8 MiB (a
+  design decision, **D7**; today's service default is 16 MiB), so a SEAL exists
+  at least every 8 MiB without any extra sealing.
 - A **cut** `T(K)` is a journal position between two commands. **Interval `K`**
   is the frames in `(T(K-1), T(K)]`. The worker makes a cut by closing the
   current interval layer and dirty set and starting new ones. A cut does no
@@ -433,13 +437,24 @@ One mutating command (for example a 4 KiB write), all on the worker:
 | W3 | Only if I3 applies: append pre-images to the current log, `fdatasync` it. | pre-images |
 | W4 | `fdatasync` the segment (`Flush`). W3 and `Protect` run in parallel with it. **W6 starts only after both W3 and W4 returned.** | the command |
 | W5 | `f55`: read back and validate only the new frames; extend the verified tail and the chain digest. | |
-| W6 | Apply to payload: for a partly covered block read it, verify it, merge; a hole (all-zero checksum) is taken as zeros **without reading the disk**; `pwrite` whole blocks. No fsync. Note block, checksum and write sequence in the dirty set. | |
+| W6 | Apply to payload: for a partly covered block read it, verify it, merge; a hole (all-zero checksum) is taken as zeros **without reading the disk**; set the object's write sequence to the next **odd** value; `pwrite` whole blocks; no fsync; note block and checksum in the dirty set; set the sequence to the next **even** value. | |
 | W7 | Record the index changes in the current interval layer: `obj`, `sum`, `op`, `opid`, totals. | |
 | W8 | Reply. | |
 
 The only fsyncs a command waits for are W4, sometimes W3, and, when the 8 MiB
 segment is full, the existing rotation in `Append` (`writer.go:116`-`:129`:
 seal, rename, directory sync, new segment).
+
+**The write sequence** is a sequence lock per object: an atomic counter that
+only the worker changes. It is odd while a write to the object's payload is
+between its first `pwrite` and its note in the dirty set, and even otherwise.
+The worker publishes it in a table of **open objects**: an object is in the
+table from its first write until the last layer that holds a change of it has
+been committed and dropped (C6). The dirty set and the table are guarded by a
+mutex that is held for map operations only, never across I/O, so the worker
+never waits for a reader of them. Readers off the worker (F3, the background
+pass) use the rule: read the sequence; if it is odd, skip; read the checksum
+and the block; read the sequence again; if it changed, skip.
 
 ### 5.3 Checkpoint: nothing of it runs on the worker
 
@@ -450,7 +465,7 @@ or 1 MiB are unsynced, or after 1 s. For each file in the portion:
 |---|---|
 | F1 | Note the file's last write sequence `s`. `fdatasync` the file. Then mark it synced through `s`. |
 | F2 | For a created object: sync `identity.json`, its directory, the `<aa>` directory, and `objects/` if `<aa>` is new. |
-| F3 | Read back each block written up to `s` and compare it with the checksum noted in the dirty set. If the block was written again meanwhile (its entry changed), skip it; the newer write gets its own read-back. A mismatch on an unchanged entry blocks the volume. |
+| F3 | Read back each block written up to `s` and compare it with the checksum noted in the dirty set, under the sequence-lock rule of 5.2: skip when the object's sequence is odd or changed during the read; the newer write gets its own read-back. A mismatch with an even, unchanged sequence blocks the volume. |
 
 F3 reads the page cache. It checks our write path and memory. It proves
 **nothing about durability**; a lost fsync is covered only by the margins in
@@ -497,13 +512,13 @@ slow down gradually before they wait:
 | unsynced payload files | 256 | 1024 |
 | unsynced payload bytes | 16 MiB | 32 MiB |
 | current interval while the previous one is not yet committed | at its cut trigger (16 MiB or 4096 frames of journal, 16,384 keys or 8 MiB of layer) | at twice the trigger |
-| retained journal while trim is blocked by a pin or by commits | 4 intervals | `Limits.Bytes`, then NO_SPACE as today |
+| retained journal while trim is blocked by a pin or by commits | 6 hard-limit intervals (192 MiB; the normal peak is 136 MiB, 5.5) | `Limits.Bytes` less `Gj` for growing commands (default 512 MiB less 64 MiB), then NO_SPACE |
 
 Between soft and hard limit each mutating command is delayed in proportion to
 the excess, from 0 to 20 ms. At a hard limit a command waits until the flusher
 or committer has brought the resource below it. Memory is bounded by the hard
 limits: at most two interval layers of at most 16 MiB each and two dirty sets
-(during recovery one merged layer of at most three intervals, 48 MiB). The
+(during recovery one merged layer of at most five intervals, 80 MiB; 5.4). The
 background pass has no backlog; if it cannot finish in its time it raises an
 alert (section 6) and delays nothing.
 
@@ -532,6 +547,17 @@ Two reserves exist that only freeing commands may use:
   against the dataset's free space and against `Limits.Bytes`. A freeing
   command is journaled like any other.
 
+**Small volumes.** Every trigger, limit and reserve above is a multiple of one
+number, the interval size `I` (16 MiB of journal by default). `I` is
+min(16 MiB, the volume's byte budget / 32), at least 1 MiB; the other values
+scale with it (frames, layer keys, layer bytes, segment size `I / 2`, `G`,
+`Gj`, the journal limits). A volume with `e55`'s default budget of 64 MiB so
+runs with 2 MiB intervals, `G` of about 40 MiB and `Gj` of 8 MiB. A volume is
+never refused at start for being small. Start logs and reports the interval,
+the limits and both reserves, and how much of each dataset remains for
+growing commands; if that is nothing, growing commands get NO_SPACE with this
+reason from the first command on.
+
 A growing command gets NO_SPACE when either dataset has less free than its
 reserve plus the unsynced payload limit. A freeing command is refused only
 when the journal itself cannot take its frames. Flusher, committer and trim
@@ -544,8 +570,18 @@ only after the second commit, and only when no snapshot still holds the
 blocks. On the lab the replication snapshots (every 10 minutes,
 `docs/Lab-replication.md`) hold them for a while. This design never destroys a
 snapshot to make room; NO_SPACE for growing commands lasts until the snapshots
-age out. If the pool fills all the same, a write fails and the service blocks
-as under "Failures".
+age out.
+
+Known limit, to be measured in `o55`: under snapshots **freeing itself costs
+pool space**. Every rewritten index page, every journal frame and every
+pre-image is new space until the snapshot goes, and each freeing command adds
+a `tomb` or `ret` record (intended: they are not live records, so they do not
+make a command "growing"). A long `rm -rf` of small files can use up `G`. So
+"a full volume can be freed" holds without snapshots, and under snapshots for
+a bounded amount of freeing work. When a reserve is used up, further freeing
+commands get NO_SPACE with the reason "reserve exhausted, space held by
+snapshots", and nothing blocks. Only if the pool itself fills does a write
+fail and the service block as under "Failures".
 ### 5.4 Recovery (**D12**)
 
 Recovery redoes the whole suffix as **one interval** and commits **once**, at
@@ -559,10 +595,10 @@ extra files. `P` is the epoch of the record the index opens at.
 | R2 | Open the journal as an anchored suffix (`PreviousSeal`). The first segment's OPEN frame names the SEAL before it. That SEAL must be `floor` or `next_floor` of the record (`next_floor` covers a trim whose own commit was lost, 5.6). Older segments are leftovers of a trim: skip them. Run the full `f55` verification from the anchor. | the first kept segment follows neither SEAL; any gap; a torn tail without repair authority (as today) |
 | R3 | Find frame `through` in the journal and compare its reference. Recompute the chain digest from the anchor's stored digest up to `through` and compare. | frame missing or different, or digest differs: the store is ahead of or foreign to the journal |
 | R4 | Authorize the selection (base at the anchor plus the effects since), as today. | authorizer refuses |
-| R5 | Frames between the anchor and `through` are checked as bytes only (R2, R3). They are not applied and their references are not resolved: the checkpoint record covers them. | |
-| R6 | Pre-image logs. Choose the attempt number `a`: one more than the highest in any file name under `preimage/`. Create the new, empty files `<P+1>-<a>.log` and `<P+2>-<a>.log` with exclusive create and sync the directory (I3a). Read every existing log and build a table from content hash to record. Reading a log stops at its first bad record. **No existing log is appended to, truncated or deleted.** | a log header of another volume |
-| R7 | Redo every selected effect after `through` through the normal apply path (W6, W7) into one layer, as interval `P+1`. No cut, no commit, no unlink of any file (I7). The cut triggers and the layer limits do not apply: the suffix is at most three intervals, each within its hard limit. The flusher runs, and its limits apply. For a block that an operation changes in part: (a) a hole is zeros, without reading the disk; (b) a block written earlier in this redo is read back and checked against the layer; (c) else, if the block on disk hashes to the checksum redo holds for it, use it, and first, unless the table already has a record with that hash, append it to this attempt's log of interval `P+1` and `fdatasync`; (d) else take the record with that hash from the table. A reference of a redone effect to a frame at or below the floor is refused. | (d) finds no record; reference below the floor |
-| R8 | Commit: C1-C7 for the redo interval, in line. The record gets epoch `P+1` and `through` = the journal end. **C8 and C9 are skipped for this commit** (I7): no log, no `del` file and no segment goes. After an unclean stop: the index part of the background pass (set digests, derived buckets, totals; no payload) before serving (**D11**). | any mismatch |
+| R5 | Frames between the anchor and `through` are checked as bytes only (R2, R3). They are not applied and their references are not resolved: the checkpoint record covers them. Measure the suffix after `through`. | the suffix is larger than five hard-limit intervals (160 MiB): the refusal names the size and the bound, says that more than one index commit must have been lost, and preserves every file |
+| R6 | Pre-image logs. Choose the attempt number `a`: one more than the highest in any file name under `preimage/`. Create the new, empty files `<P+1>-<a>.log` and `<P+2>-<a>.log` with exclusive create and sync the directory (I3a). Read every existing log and build a table from content hash to the record's position (file and offset, about 48 bytes per record; the 4 KiB of content stay on disk). Reading a log stops at its first bad record. **No existing log is appended to, truncated or deleted.** | a log header of another volume |
+| R7 | Redo every selected effect after `through` through the normal apply path (W6, W7) into one layer, as interval `P+1`. No cut, no commit, no unlink of any file (I7). The cut triggers and the layer limits do not apply: R5 has bounded the suffix. The flusher runs, and its limits apply. For a block that an operation changes in part: (a) a hole is zeros, without reading the disk; (b) a block written earlier in this redo is read back and checked against the layer; (c) else, if the block on disk hashes to the checksum redo holds for it, use it, and first, unless the table already has a record with that hash, append it to this attempt's log of interval `P+1` and `fdatasync`; (d) else take the record with that hash from the table. A reference of a redone effect to a frame at or below the floor is refused. | (d) finds no record; reference below the floor |
+| R8 | Commit: C1-C7 for the redo interval, in line. The record gets epoch `P+1` and `through` = the journal end. **C8 and C9 are skipped for this commit** (I7): no log, no `del` file and no segment goes. After an unclean stop, that is unless the opened record has `clean` set **and** the suffix was empty: the index part of the background pass (set digests, derived buckets, totals; no payload) before serving (**D11**); its duration is logged and exported. | any mismatch |
 | R9 | Serve, with interval `P+2` and this attempt's log for it. Start the background pass. Commit `P+2` runs C8 and C9 as usual and so also finishes what an earlier C8 or C9 left behind. | |
 
 A refusal blocks the volume and preserves every file. Nothing is repaired by
@@ -571,10 +607,14 @@ guessing.
 Why one interval and one commit, and not checkpoints during redo (observer's
 decision: the variant with fewer states): the suffix is bounded, so memory
 needs no intermediate commit, and with no intermediate commit there is no
-state "half recovered" to argue about. Bound: at most three intervals, each
-within its hard limit of 32 MiB of journal and 16 MiB of layer, so at most
-96 MiB of journal to read and **48 MiB of layer** in memory, plus one dirty
-set entry per block written (at most 24,576 blocks, under 2 MiB).
+state "half recovered" to argue about. Bound: an interval is within its hard limit of 32 MiB of journal and
+16 MiB of layer. After an ordinary crash the suffix is at most three
+intervals: 96 MiB of journal, 48 MiB of layer. After a **lost redo commit**
+it is that suffix plus the two intervals served since: at most five intervals,
+**160 MiB of journal and 80 MiB of layer**, plus one dirty set entry per block
+written (at most 40,960, under 4 MiB) and the log table of R6 (under 4 MiB).
+A larger suffix needs two lost commits, which the design does not cover
+(5.6); R5 refuses it, fail closed, before any redo.
 
 Redo needs a log of its own. W3 and W4 run in parallel, so after a crash a
 frame can be durable while its pre-image is not. Then W6 never started, the
@@ -607,11 +647,14 @@ Single-node input today: the PREPARED frames found in the retained journal.
 | T1 | C3 chooses the floor; C4 commits it with record `K+1`, together with the new `next_floor`. |
 | T2 | After that commit: unlink closed segments whose last frame is at or below the floor, oldest first, with a directory sync after each (the order of `checkpoint.go:273`). |
 
-So after commit `K+1` the journal holds the frames after the last SEAL at or
-below `T(K-1)`: intervals `K` and `K+1`, the running interval, and less than
-one segment below. With the defaults that is at most 56 MiB while background
-work keeps up and 104 MiB at the hard limits,
-unless a pin holds more.
+So after T2 of commit `K+1` the journal holds the frames after the last SEAL at
+or below `T(K-1)`: intervals `K` and `K+1`, the running interval, and less
+than one segment below. The **peak** is just before that T2, while commit
+`K+1` runs: intervals `K-1`, `K`, `K+1` and the running `K+2`, four intervals
+plus less than one segment. With the defaults that is 4 x 16 + 8 = **72 MiB**
+while background work keeps up and 4 x 32 + 8 = **136 MiB** at the hard
+limits, unless a pin holds more. After a lost redo commit it can be 160 MiB
+plus one segment until the next two commits.
 
 What a retained frame may refer to (code S6 changes: `prior()`,
 `operation.go:110`; the "sequence equals index plus one" check,
@@ -736,10 +779,12 @@ before, if the old content of every partly changed block can still be found:
   has started a write to `B`: the original run syncs the pre-image before W6
   (I3), and every recovery attempt syncs it before its write (R7 (c)). So `B`
   on disk is still `c0` and matches its checksum;
-- every such record lies in a log of interval `P+1` or later: the original run
-  took it in the interval of `o`, which is after cut `P`, and a recovery
-  attempt writes to its file of interval `P+1`. By C8's rule those files are
-  deleted at the earliest after commit `P+2`.
+- every such record lies in a log that existed at open or that a recovery
+  attempt wrote. It need not be a log of interval `P+1` or later: R7 (c)
+  skips the append when any log already has a record with that hash, and that
+  record may belong to another block in a log of interval `P`. Lookup ignores
+  allocation and block number. I7 keeps every one of these logs until commit
+  `P+2`, and after that commit `c0` is never needed again.
 
 After commit `P+1`: if it is lost, the index opens at `P` again and the
 argument above holds unchanged, because that commit deleted nothing. The
@@ -831,22 +876,30 @@ Index part:
   (`sum`), ledgers (`pin`, `op`, `del`) and derived (`opid`, `pinobj`). Every
   bucket but `meta` is in one. For the derived buckets the slice also looks up,
   in the same transaction, the `op` or `pin` record each entry points to, and
-  the totals in the record give the counts both sides must have.
+  the totals in the record give the counts both sides must have (receipts for
+  `opid`, active pins for `pinobj`).
 
 Payload part, per `sum` group, outside any transaction:
 
-- note the checksums and the write sequence of the object from the worker's
-  view (layers, then index);
+- if the object is in the table of open objects (5.2), skip it: it has
+  changes that are not yet in the index, F3 covers its written blocks, and
+  the next pass returns to it;
+- else read the group's checksums from the index in a short read transaction
+  of its own, and end it;
 - read the blocks from the payload file;
-- look at the view again. If the object is gone, or its write sequence or the
-  group's checksums changed, skip the group: F3 covers a block that was just
-  written, and the next pass returns to it. Only a block whose checksum and
-  write sequence were the same before and after the read can be a mismatch.
-  This is F3's rule.
+- look again: if the object is now in the table, or gone, or the `sum` record
+  in the index differs from the one read before, skip the group. A write
+  cannot slip through: it enters the table before its first `pwrite` (W6
+  raises the sequence first) and leaves it only after a commit, which changes
+  the `sum` record;
+- only a block of an object that was closed before and after the read, with
+  the same `sum` record, can be a mismatch.
+
+The pass never reads the worker's layers. It checks committed state only.
 
 A mismatch blocks the volume **only after a second read confirms it**: a
 record or a block is read again under the mutex, with the same before-and-after
-check of the write sequence; a running value that differs from its set digest
+check; a running value that differs from its set digest
 is confirmed by walking that set a second time.
 
 Both parts pause under load like the `f55` recheck and also run on idle
@@ -931,7 +984,7 @@ release and reclaim; the no-op rename leaves the catalog unchanged.
 | (c) files | 6 fsyncs per object per export; plan and budget over all objects; full image per commit | keyed reads; totals; no image; no fsync on the command path except the journal |
 | (d) stored data | every file hashed three times | untouched files are not read |
 | NO_SPACE at file 378 | images never deleted | no images per commit |
-| restart, journal size, memory | replay from genesis; all frames kept | redo of at most three intervals; journal at most 104 MiB with the defaults |
+| restart, journal size, memory | replay from genesis; all frames kept | redo of at most three intervals; journal at most 136 MiB with the defaults; after an unclean stop the restart also checks the index (D11) |
 
 `ReadDir` and the emptiness check become a seek in `ent`. Removed names live in
 `tomb`, so a directory with many removed names stays cheap. A truncate costs in
@@ -957,7 +1010,7 @@ proportion to the checksum groups it drops, 64 blocks per record.
    | its own journal append and fsync | its frames, 1 fsync |
    | a pre-image fsync | 1, only for a partial block change |
    | its own payload and layer work | its blocks, O(log n) index reads |
-   | a segment rotation | 4 fsyncs, under 1 KiB, once per 8 MiB of journal |
+   | a segment rotation | 4 fsyncs, under 1 KiB, once per 8 MiB of journal (D7) |
    | a cut | no I/O |
    | a remap of the index after it grew (reads only) | one `mmap` call, plus the read transactions then open: its own and one pass slice of at most 256 index records |
    | the pass mutex | never; the worker does not take it |
@@ -986,10 +1039,11 @@ proportion to the checksum groups it drops, 64 blocks per record.
    pages) + a constant. The free pages are exported as a metric and read by
    the test.
 
-   **A full volume can be freed (test 4a).** A test fills the data dataset and the
+   **A full volume can be freed (test 4a, without snapshots).** A test fills the data dataset and the
    journal until growing commands get NO_SPACE, then checks that unlink,
    rmdir, truncate to smaller, release and reclaim all succeed, that space
-   returns after two commits, and that a growing command succeeds again.
+   returns after two commits, and that a growing command succeeds again. A
+   second case uses up the reserve and checks the clear NO_SPACE reason.
 5. Bounds per command, amortised over everything. `n` is the number of index
    records (it includes removed names and retired allocations, section 11),
    `w` the bytes written, `d` the blocks dropped:
@@ -1004,9 +1058,10 @@ proportion to the checksum groups it drops, 64 blocks per record.
    Lookup, getattr, create, unlink, rename, setattr: O(log n). Readdir:
    O(log n + page). Truncate: O(log n + d / 64). Checkpoint: O(dirty blocks x
    log n + d / 64 + f), in the background, `f` being the free index pages
-   (8 bytes each). Restart: at most three intervals of redo, one commit and
+   (8 bytes each). Restart: at most three intervals of redo (five after a lost redo commit), one commit and
    the freelist load; after an unclean stop also one pass over the index
-   records (D11), which grows with `n`. Journal on disk: at most 104 MiB with the defaults,
+   records (D11), which grows with `n`. Journal on disk: at most 136 MiB with the defaults (72 MiB while
+   background work keeps up),
    unless a pin holds it.
 6. The existing crash and recovery suites pass: `internal/apply`,
    `internal/storage`, `internal/fsservice`, `internal/journal/segment`, ported
@@ -1030,6 +1085,30 @@ proportion to the checksum groups it drops, 64 blocks per record.
    Background pass: a commit between two slices, a write between the two
    looks of the payload part, and a reclaim during the read must not raise a
    mismatch; a real corruption must, after its second read.
+   From review round 3: a pre-image that redo does not write because a record
+   with the same content, of **another block in a log of interval `P`**,
+   already exists, then a second crash; a suffix above five hard-limit
+   intervals is refused with its reason and nothing is changed; a lost redo
+   commit followed by two served hard-limit intervals recovers within 160 MiB
+   and 80 MiB.
+6a. **Race tests for the sequence lock** (`-race`, in S3 for the pass and in
+   S5 for F3): a hot block rewritten in a loop while the pass and F3 read it,
+   with a hook that holds the worker **between its `pwrite` and its note**;
+   no mismatch may be raised.
+6b. **Truncate at the hard limit.** A test brings the store to a hard limit,
+   truncates to zero the largest file the volume's byte budget allows, and
+   measures how long the next write waits. Run for the budgets meant for a
+   canary. **If the wait is over 1 s, the step files a task that blocks `yr3`
+   and `pv3`**: spread the truncate over commits as reclaim is (a durable
+   range record and an epoch per `sum` value, as review round 3 describes).
+6c. **D11 and the NFS path.** `o55` measures the index check on a volume of
+   canary size and confirms two things: a client mounted with `955`'s mount
+   profile sees its pending writes complete, without error, after an unclean
+   stop whose check lasts that long; and `755`'s rule holds for the whole
+   check: the volume is "not serving", requests get `NFS3ERR_JUKEBOX`, and no
+   reply is sent before R9.
+   A small-volume case: a 64 MiB budget starts, reports its interval and
+   reserves, and passes the write-wait and freeing tests with them.
 7. Refusal tests: store ahead of journal, foreign journal, trimmed gap, changed
    block without pre-image, bad record CRC, marker 1.0, the duplicates of 6.1.
 8. The chain digest property test of 4.1.
@@ -1054,7 +1133,7 @@ after it; S5 and S6 only after the observer has seen this revision.
 | S3 | `g55` | `index` package (interface, bbolt, model). `sum` records, block-wise apply, verify on read, background pass. Marker 3.0. The store is still rebuilt at every start, so the index is a derived cache and no crash argument changes. | independent (touches `storage`) | - |
 | S4 | `l55` part 2 + `m55` | Catalog records into the index; interval layer; local validation; totals and digests; checkpoint record; limits table of 4.1; `Advance` stops calling `Export` and `publish`. Still rebuilt at start. **The frozen 9p restart keeps working:** `SuspendRestart` (`apply/restart.go:35`) itself builds the image from the store at suspend time and writes that one image and `APPLIED` through the unchanged `publish`; `Reopen` and `storage.Open(image)` keep their contract. The progress root stays for that. | **after `f55`** (both change `Advance`) | file size, files, stored data |
 | S5 | `k55`, part 1 | Reuse the store: flusher, committer, cuts, pre-image logs, deferred delete, recovery R1-R9 (one redo interval, one commit), chain digest, back-pressure, write-wait tests, crash suites. **Behind a switch, off by default.** No trim: on any refusal the service may still rebuild from genesis. Own durability review. | after S4 | - |
-| S6 | `k55`, part 2 | Trim T1-T2, anchored open that skips leftovers, receipt window with the tests of 6.1, history indexed from the anchor (5.5), window limits, catalog 3.0. **Behind a second switch, off by default.** The frozen controlled restart reads the whole history (`apply/restart.go:39`): `SuspendRestart` refuses when the trim switch is on, so the 9p path needs trim off. Own durability review. | after S5 | bounded journal, memory, restart |
+| S6 | `k55`, part 2 | Trim T1-T2, anchored open that skips leftovers, receipt window with the tests of 6.1, history indexed from the anchor (5.5), window limits, catalog 3.0. Segment size 8 MiB and the journal window defaults of 4.1. **Behind a second switch, off by default.** The frozen controlled restart reads the whole history (`apply/restart.go:39`): `SuspendRestart` refuses when the trim switch is on, so the 9p path needs trim off. Own durability review. | after S5 | bounded journal, memory, restart |
 | S7 | `o55` | Lab power-cut test on FreeBSD/ZFS; record-size measurement (4K, 16K, 128K). Gate for the two switches and for `yr3`, `pv3`. | after S5 | the switches |
 | S8 | `p55` | Remove `internal/checkpoint` v1 and `storage/publication.go` helpers; update `Emergency-format.md` l.866-873. | after S6 | - |
 | later | `d55` (NFS10) | Removes the 9p code, and with it the controlled restart, `publish`, `APPLIED` and the progress root. | - | - |
@@ -1076,11 +1155,11 @@ power-cut test.
 | D4 | Trim margin | the floor trails by one committed checkpoint | accepted | floor at the newest checkpoint: no recovery from one lost index commit |
 | D5 | History digest | hash chain, 32 bytes in the checkpoint record | accepted with the property test | persist the SHA-256 midstate |
 | D6 | Budget recheck | by the background pass, not before serving | accepted | full recount at open: restart grows with the catalog |
-| D7 | Triggers and limits | cut at 16 MiB, 4096 frames, 1024 files, 16,384 layer keys, 8 MiB of layer, 60 s dirty, close; flush portions of 32 files or 1 MiB; soft and hard limits of 5.3; full pass within 24 h | accepted, changed in revisions 2 and 3; to be tuned by measurement | - |
+| D7 | Triggers and limits | cut at 16 MiB, 4096 frames, 1024 files, 16,384 layer keys, 8 MiB of layer, 60 s dirty, close; flush portions of 32 files or 1 MiB; segments of 8 MiB; soft and hard limits of 5.3; everything scaled from the interval size, which follows the volume's byte budget; full pass within 24 h | accepted, changed in revisions 2 to 4; to be tuned by measurement | - |
 | D8 | Old packages | `internal/checkpoint` v1 retired by `p55`, not adapted | accepted | adapt its baseline |
 | D9 | ZFS record size | 16K for the data dataset, default for the journal; measured in `o55` | new in revision 2 | 4K; separate dataset for the index |
 | D10 | E6 digests | requirement only: a canonical collision-resistant hash, never a set digest; no long read transaction; committer not stalled. No capture is designed here | observer's decision for revision 3 | mechanism to be designed in `105`/`8r3` |
-| D11 | Index check after an unclean stop | the index part of the pass runs before serving. It makes such a restart grow with the index (about 1 s per 256 MiB) | new in revision 3, my default; may be switched off after `o55` | background only: a multi-commit loss is then served until the pass finds it |
+| D11 | Index check after an unclean stop | the index part of the pass runs before serving. Cost: about 1 s per 256 MiB of index, which is about **1 s per 32 GiB of stored data** (checksums are 1/128 of the data), more on a cold cache. The duration is logged and exported. `o55` measures it and checks it against `955` and `755` (8.6c) | accepted by the observer as the default | check only catalog, ledger and derived buckets before serving and leave `sum` to the background, which needs a count or digest of an object's groups in `obj`; or background only |
 | D12 | Redo | one interval, no cut, one commit at the journal's end; a new log file per attempt; no stored generation; nothing deleted before the following commit | observer's decision for revision 3 | checkpoints during redo |
 | D13 | Short of space | growing commands get NO_SPACE; freeing commands pass and have reserves of their own on both datasets | observer's decision for revision 3 | - |
 
@@ -1103,8 +1182,16 @@ power-cut test.
 - **A checkpoint writes the whole freelist**: 8 bytes per free index page,
   most after a mass delete (D1).
 - **A truncate is committed in one piece**: the checkpoint that holds it reads
-  `d / 64` records. Only reclaims are spread over commits.
-- **After an unclean stop the restart grows with the index** (D11).
+  `d / 64` records. Only reclaims are spread over commits. A write that waits
+  at a hard limit can so wait for a time that grows with the size of a
+  truncated file. Test 8.6b measures it; over 1 s at canary size it becomes a
+  task that blocks `yr3` and `pv3`.
+- **After an unclean stop the restart grows with the index**, about 1 s per
+  32 GiB of stored data (D11).
+- **Under ZFS snapshots, freeing can use up the reserve** (5.3). The error is
+  clear and nothing blocks; measured in `o55`.
+- **A redo suffix above 160 MiB is refused** (5.4). It needs two lost index
+  commits.
 - **More than one lost index commit is not recoverable** and is detected only
   by the set digests (5.6).
 - **Freed space returns late**: after two commits, and after the ZFS snapshots
@@ -1182,9 +1269,8 @@ numbers are today's.
 | R2-N8 controlled restart needs trim off | S6 row (9) |
 | Observer: S2 scope unchanged | S2 row untouched |
 
-Also corrected: the journal bound. Revision 2 said 72 MiB; three intervals at
-the hard limit plus one segment are 104 MiB (56 MiB while background work
-keeps up).
+The journal bound given here in revision 3 (104 MiB) was wrong; see 5.5 and
+section 14.
 
 Choices that change the approach, not only detail:
 
@@ -1195,3 +1281,25 @@ Choices that change the approach, not only detail:
 - **D10**: the capture is out of this design.
 - **D1**: the freelist stays synced; `NoFreelistSync` is not used.
 - **D13**: freeing commands pass on a full volume.
+
+## 14. Changes in revision 4
+
+Review round 3 (`REVIEW-n55.md`; the recovery argument and "no stored
+generation" confirmed) and the observer's choices. Round 4 checks only these
+points.
+
+| Input | Addressed in |
+|---|---|
+| R3-B1 redo bound false after a lost redo commit | bound restated as five hard-limit intervals, 160 MiB of journal and 80 MiB of layer (5.4 "Bound", 5.3 memory, RAM and recovery rows of section 2); R5 refuses a larger suffix, preserves everything and says why; section 11; tests in 8.6 |
+| R3-B2 F3 and the pass race with a write in progress | sequence lock, odd while writing, and the table of open objects (5.2, W6); F3 (5.3); payload part of the pass rewritten, it reads committed state only (6); race tests 8.6a, in S3, with the case "read between `pwrite` and note" |
+| R3-B3 journal bound | 5.5: peak of four intervals plus a segment, 136 MiB at the hard limits, 72 MiB keeping up; segments of 8 MiB as a decision (5.1, 4.1 limits table, D7, S6 row); soft limit of the retained journal raised to 192 MiB and `Gj` kept at two intervals (5.3); sections 7, 8.5 and 13 corrected |
+| R3-N1 false sentence in "A crash during recovery" | 5.6, replaced as proposed; test in 8.6 |
+| R3-N2 `NoFreelistSync` citation | section 2: each line cited for what it does |
+| R3-N3 freeing under snapshots | 5.3 "Known limit", with the clear error; test 4a says "without snapshots"; section 11; `tomb` and `ret` growth stated as intended |
+| R3-N4 apply window defaults | 4.1 limits table: 131,072 frames and 512 MiB at S6 |
+| R3-N5 R6 table; "unclean stop" | R6: positions, not content; `clean` flag in the record (4.1) and its rule in R8 |
+| R3-N6 active-pin total | 4.1 totals; section 6 |
+| R3-N7 restart wording in sections 2 and 7 | both corrected, pointing to D11 |
+| Review: truncate in one piece conflicts with the rule | kept in one piece (observer); test 8.6b measures the wait; over 1 s at canary size a task blocks `yr3` and `pv3`, with the reviewer's spread-out design as its fix; section 11 |
+| Observer, D11 | cost as 1 s per 32 GiB of data, duration logged (R8, D11); check against `955` and `755` named in 8.6c |
+| Observer, reserves on small volumes | "Small volumes" (5.3): everything scales from the interval size, which follows the byte budget; reported at start, never refused; test in 8.6c |
