@@ -248,6 +248,13 @@ as follows:
   frozen 9p packages as separate commands, in parallel. `go test` holds back
   the results of every package listed after a slow one, so one slow package
   must never hide the others.
+- **Importers before every merge** (observer, 2026-12-17; main was broken
+  for 3.5 h because `daemoncli` was not run): the pre-merge set is the
+  changed packages plus every package that imports them, tests included
+  (`go list -deps -test` over the tree, filtered to those that reach a
+  changed package). After each storage merge the full plain suite runs on
+  merged main in the cloud (about 12 min); no further storage merge until
+  it is green.
 - **simtest and the 9p packages after the merge** (observer, 2026-12-17,
   until `replication/simtest` is faster under `-race`): before a merge run
   `simtest` without `-race`, and `-race` on the packages near the change and
