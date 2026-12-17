@@ -1,5 +1,14 @@
 # NFS3 (task 655): durability and retries, result
 
+> **Summary (not normative; the text below decides).** What: the result of
+> NFS3: every WRITE and namespace or SETATTR reply waits for its commit,
+> durable EXCLUSIVE CREATE, the duplicate request cache, connection
+> deadlines, crash tests, the clean server shutdown, and finding NFS1-F1
+> with gate G8's umount rule. When: before changing commit-before-reply or
+> the cache in `internal/nfsfront`, before G8, or before running the NFS
+> kernel-client scripts. Sections: 1 what changed, 2 evidence, 3 limits,
+> 4 NFS1-F1 (script bug, local results, analysis, G8 rule, runs, cause).
+
 [NFS guest path](NFS-guest-path.md) · [NFS1 result](NFS1-result.md) · code:
 `internal/nfsfront`, `cmd/hfs-nfs1-dev`, `tools/lab/nfs3-f1-diag.sh`
 

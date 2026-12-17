@@ -1,5 +1,10 @@
 # Project direction (2026-12-17)
 
+> **Summary (not normative; the text below decides).** What: Paul's current
+> direction for all agents. When: before choosing or ordering work.
+> Sections: Current direction, Why, Direction (numbered items), How agents
+> apply this, Model choice for stuck work, Long term.
+
 Paul changed the guest path on 2026-12-17: from virtio-9p with a custom Linux
 kernel to a local NFS mount with the stock Rocky kernel. The plan is
 [NFS guest path](NFS-guest-path.md). This file applies to every agent until Paul
@@ -115,10 +120,11 @@ close. The problem is the critical path:
      Its review confirmed the default path is unchanged, its default-path
      tests pass on that commit, and leaving it out would have meant a
      separate untested branch. 7z4, 8z4 and zz4 stay out of that candidate.
-4. **Measure progress by milestones.** The README's Current status leads with
-   the zq3 high-water mark (furthest test passed and released, run and date)
-   and the number of distributed-core parts that run in the real daemon. Do
-   not use the number of closed tasks as a progress measure.
+4. **Measure progress by milestones.** The README's one status paragraph
+   names the milestones: the furthest NFS gate passed (and zq3's closed
+   high-water mark) and the distributed-core parts that run in the real
+   daemon. `docs/Progress-report.md` carries the detail. Do not use the
+   number of closed tasks as a progress measure.
 
 ## How agents apply this
 
@@ -128,7 +134,9 @@ close. The problem is the critical path:
 - Every zq3 run record states the new high-water mark (or that it did not
   move) and classifies the stop as a product defect or a harness/procedure
   defect.
-- Update the high-water line in `README.md` with every run record.
+- Record each run in `docs/lab/results`; change the README status
+  paragraph only when the high-water mark moves, by replacing its text
+  (AGENTS.md, documentation rule).
 
 ## Model choice for stuck work (Paul, 2026-12-14)
 

@@ -1,5 +1,14 @@
 # NFS1 (task 455): first NFSv3 slice in the daemon, result
 
+> **Summary (not normative; the text below decides).** What: the result of
+> NFS1, the first NFSv3 slice in the daemon: GO with a real Linux client
+> (7 of 7 runs), and finding NFS1-F1 (EBUSY on the first umount after a
+> restart; now not reproduced after a clean stop, see NFS3). When: before
+> building on the first slice or rerunning `nfs1-gonogo.sh`. Sections: 1
+> library or own code, 2 what the slice does, 3 evidence (Go, the kernel
+> client, NFS1-F1), 4 the 4 KiB write plus commit measurement, 5 go or
+> no-go.
+
 [NFS guest path](NFS-guest-path.md) · code: `internal/nfsfront`, `cmd/hfs-nfs1-dev`,
 `tools/lab/nfs1-gonogo.sh`
 
