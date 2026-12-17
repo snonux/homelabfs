@@ -7,22 +7,9 @@ commit) and `k55` (single-node journal trim), and builds on `f55` (verified
 journal tail). Evidence: task `i55`, `docs/Performance.md` "Write cost must not
 grow with stored data".
 
-**Status (2026-12-17):** S0 merged. **S3 (`g55`) implemented**, cloud only:
-package `internal/index` (interface, bbolt, in-memory model), `sum` records,
-block-wise apply, verify on every read, the background pass
-(`Store.VerifyPass`/`RunPass`, slices of 256 records under the pass mutex,
-recheck after read, pauses under load, alert over 24 h; not yet started by
-the daemon), store marker 3.0. **Rule at S3 (orchestrator):** `index.db` is a
-derived cache; a damaged, truncated, stale or missing `index.db` leads to a
-rebuild or a clear refusal, **never to wrong data being served**: every
-start removes it unread and rebuilds the checksums from the payload, and a
-record that fails its CRC or a block that fails its checksum is refused with
-`IO`. Tests: missing, zero-length, corrupted page and older-state index, each
-compared with a model. Deviation from the plan table: S3 already turns on the
-**file-size** dimension, because `Export` takes the payload digest from the
-block checksums (a block-tree digest under marker 3.0, catalog bytes still
-1.0) instead of hashing whole files; `TestWriteWorkBoundedByFileSize` runs
-without skip. S1, S2 and S4-S8 are not implemented.
+**Status (2026-12-17):** S3 (`g55`) implemented, including file size; `index.db` is a derived cache, so a
+damaged, stale or missing index means a rebuild or a refusal, never wrong data
+([layout](../spec/Backing-store.md), [results](../Performance.md#file-size-after-storage-step-s3-task-g55-2026-12-17)). Other steps open.
 
 **`fsapi.Filesystem` is kept unchanged** (`internal/fsapi/filesystem.go:146`,
 one method, `Dispatch`). `fsapi.Command`, `fsapi.Result` and the NFS front end

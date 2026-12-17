@@ -529,7 +529,10 @@ func TestPassPacing(t *testing.T) {
 // loop, with a hook that holds the worker between its pwrite and the index
 // update of its checksum, and a file is cut and regrown, while passes run.
 // No mismatch may be raised, and the file's other groups are still
-// verified. Run with -race.
+// verified. Run with -race. It is a stress test and depends on timing; the
+// deterministic case of a read between pwrite and note is
+// TestReadBetweenPwriteAndNote, which kills the guard mutant this test may
+// miss.
 func TestPassRacesWithWorker(t *testing.T) {
 	for _, backend := range []string{"simulator", "os"} {
 		t.Run(backend, func(t *testing.T) {
@@ -580,5 +583,54 @@ func TestPassRacesWithWorker(t *testing.T) {
 				t.Fatal(s.Blocked)
 			}
 		})
+	}
+}
+
+// TestReadBetweenPwriteAndNote (review g55 round 1, acceptance 6a made
+// deterministic): the pass reads a group while the worker is held between
+// its pwrite and the index update of its checksum. The group must be skipped
+// by the sequence lock and the open-group table, not by luck of timing.
+// Kills the mutant "guard.look always returns 0, false".
+func TestReadBetweenPwriteAndNote(t *testing.T) {
+	f, ids := passFixture(t, "simulator")
+	var ok bool
+	var mismatch, err error
+	done := make(chan struct{})
+	f.store.hooks.afterWrite = func(id fsapi.ObjectID) {
+		f.store.hooks.afterWrite = nil
+		go func() {
+			defer close(done)
+			mismatch, ok, err = f.store.readGroupOnce(context.Background(), id, sumKey(id, 0), 0, quick)
+		}()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Error("pass blocked on the worker: group not skipped while open")
+		}
+	}
+	f.apply(f.write(ids[0], 4096, bytes.Repeat([]byte{0x55}, 10)))
+	<-done
+	if err != nil || ok || mismatch != nil {
+		t.Fatalf("read between pwrite and note: ok=%v mismatch=%v err=%v", ok, mismatch, err)
+	}
+}
+
+// TestTransientMismatchDoesNotBlock (review g55 round 1): a mismatch seen
+// once but gone at the second read must not block the store. Kills the
+// mutant "no confirming read".
+func TestTransientMismatchDoesNotBlock(t *testing.T) {
+	f, ids := passFixture(t, "os")
+	f.corruptPayload(ids[0], 100, []byte{0xee})
+	o := quick
+	o.SliceRecords = 1
+	n := 0
+	o.betweenLooks = func(id fsapi.ObjectID, g uint64) {
+		n++
+		if n == 1 {
+			f.corruptPayload(ids[0], 100, []byte{1}) // repair: passFixture wrote byte 1
+		}
+	}
+	if _, err := f.store.VerifyPass(t.Context(), o); err != nil {
+		t.Fatalf("transient mismatch blocked the store: %v", err)
 	}
 }
