@@ -63,7 +63,7 @@ BLOCKING:
    until the mount is gone.
 3. :72 (§2 phase C admission). "free+inactive >= 12 GiB + 4 GiB before
    `vm start rocky` (as vms.sh)". vms.sh start-rocky has no memory check
-   (tools/lab/vms.sh:204-208; only start-lab checks 10 GiB), so "as vms.sh"
+   (tools/lab/vms.sh:193-197; only start-lab checks 10 GiB), so "as vms.sh"
    is false, and 16 GiB free+inactive on a host with about 16 GiB physical
    memory (FreeBSD-test-lab.md:34) cannot be met. Implemented as written,
    W5b always STOPs and leaves Rocky stopped with the edited rocky.conf,
