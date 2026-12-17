@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 00:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 01:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -72,8 +72,10 @@ time since r36. The project's next question is the distributed part.**
     The fix is task c45, in work since 00:25Z, with its own durability review. It must keep the
     restart check that covers those copies.
   - **Recalls on the lab:** 6.4 s (median) in r40 with nothing to write. Not
-    explained yet; c45 adds the missing timings and d45 measures them in a small
-    lab run.
+    explained yet. A code trace (e45, merged) ranks seven candidates, among them
+    a single lock in the host's 9p exporter that nobody had looked at before.
+    c45 (daemon) and f45 (exporter and guest) add the missing timings; d45 then
+    measures them in a small lab run.
   Whether T5 gets a longer time limit is decided after d45. No T5 run before that.
 - **zq3 completion needs T1-T11 in one run.** A separate T5 run would not
   complete it. A later full run with T5 is needed, if T5 turns out fast enough.
@@ -153,3 +155,4 @@ T11 proof, while the distributed work stays parked.
 | 12-16 23:05 | off-lab cause of slow page writes found; fix filed (c45); 945 and b45 in review | none | advised a small lab measurement (d45) instead of a full T5 run |
 | 12-17 00:05 | 945 merged; b45 in second review; c45 (save fix) is next | none | none needed |
 | 12-17 00:35 | b45 merged; c45 (save fix) in work in the cloud | none | suggested tracing the lab's recall path in the code, so c45 records the right timings |
+| 12-17 01:05 | recall trace (e45) merged; c45, f45 and a45 in work in the cloud | none | none needed |
