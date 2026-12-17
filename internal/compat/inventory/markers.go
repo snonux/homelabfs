@@ -51,13 +51,17 @@ func unsupported(f *Finding, detail string) {
 
 // storeFamily maps a store-marker version (format.json, catalog.json) to its
 // family and the capability needed to read it: 1.0 is v1, 2.0 is E2
-// (Emergency-format l.866-873). ok is false for every other version.
-func storeFamily(major, minor uint16) (compat.Family, Capabilities, bool) {
+// (Emergency-format l.866-873), and for the store marker only 3.0 is the v1
+// core with block checksums (g55, Storage-core design 4.1). ok is false for
+// every other version.
+func storeFamily(magic string, major, minor uint16) (compat.Family, Capabilities, bool) {
 	switch {
 	case major == 1 && minor == 0:
 		return compat.FamilyLegacy, V1, true
 	case major == 2 && minor == 0:
 		return compat.FamilyEmergency, E2, true
+	case magic == "HOMELABFS-STORE" && major == 3 && minor == 0:
+		return compat.FamilyLegacy, Store3, true
 	}
 	return 0, 0, false
 }
@@ -75,7 +79,7 @@ func versioned(f *Finding, raw []byte, magic string, r Reader) bool {
 		return false
 	}
 	f.Major, f.Minor = h.Major, h.Minor
-	fam, need, ok := storeFamily(h.Major, h.Minor)
+	fam, need, ok := storeFamily(magic, h.Major, h.Minor)
 	if !ok {
 		unsupported(f, fmt.Sprintf("%s %d.%d is not a defined version", magic, h.Major, h.Minor))
 		return false

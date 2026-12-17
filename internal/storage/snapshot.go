@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"io"
 	"os"
@@ -66,6 +65,14 @@ func Restore(ctx context.Context, data, journal Filesystem, config Config, snaps
 	if err = s.initialize(ctx); err != nil {
 		return nil, err
 	}
+	if err = s.openIndex(ctx); err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			_ = s.idx.Close()
+		}
+	}()
 	for _, o := range snapshot.Image.Objects {
 		if err = s.ensureObject(ctx, o.Descriptor, false); err != nil {
 			return nil, err
@@ -111,7 +118,7 @@ func ValidateSnapshot(s Snapshot, limits Limits, maxBytes int64) error {
 			return fsapi.NoSpace
 		}
 		total += p.Size
-		if sha256.Sum256(s.Data[i]) != p.SHA256 {
+		if PayloadDigest(s.Data[i]) != p.SHA256 {
 			return fmt.Errorf("%w: immutable payload hash", fsapi.IO)
 		}
 	}
@@ -130,7 +137,7 @@ func (s *Store) copyPayload(ctx context.Context, p Payload) ([]byte, error) {
 			return nil, err
 		}
 	}
-	if sha256.Sum256(raw) != p.SHA256 {
+	if PayloadDigest(raw) != p.SHA256 {
 		return nil, fsapi.Stale
 	}
 	return raw, nil

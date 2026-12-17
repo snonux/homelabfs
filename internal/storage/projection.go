@@ -216,7 +216,7 @@ func projectionSnapshot(s *Store, data map[fsapi.ObjectID][]byte) Snapshot {
 		image.Entries[i] = cloneEntry(image.Entries[i])
 	}
 	for i := range image.Payloads {
-		image.Payloads[i].SHA256 = sha256.Sum256(data[image.Payloads[i].Object])
+		image.Payloads[i].SHA256 = PayloadDigest(data[image.Payloads[i].Object])
 	}
 	sortImage(&image)
 	out := Snapshot{Image: image}

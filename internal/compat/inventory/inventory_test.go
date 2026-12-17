@@ -197,6 +197,8 @@ func negativeCases(g simtest.Goldens, id simtest.Identity) []negativeCase {
 	return []negativeCase{
 		{"store marker 2.0 without E2", normal3, "data/format.json", simtest.StoreMarker(id, "data", 2, 0), unsupported},
 		{"store marker 2.1", allCaps, "data/format.json", simtest.StoreMarker(id, "data", 2, 1), unsupported},
+		{"store marker 3.0 without Store3", allCaps, "data/format.json", simtest.StoreMarker(id, "data", 3, 0), unsupported},
+		{"store marker 3.1", allCaps | inventory.Store3, "data/format.json", simtest.StoreMarker(id, "data", 3, 1), unsupported},
 		{"store marker 9.0", allCaps, "data/format.json", simtest.StoreMarker(id, "data", 9, 0), unsupported},
 		{"store marker 1.1", allCaps, "data/format.json", simtest.StoreMarker(id, "data", 1, 1), unsupported},
 		{"truncated store marker", allCaps, "data/format.json", simtest.StoreMarker(id, "data", 1, 0)[:20], corrupt},

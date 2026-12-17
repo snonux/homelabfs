@@ -40,6 +40,16 @@ func (f countingFS) Open(ctx context.Context, name string, flag int, perm fs.Fil
 	f.c.opens.Add(1)
 	return countingFile{file, f.c}, nil
 }
+
+// HostPath passes the host root through, so the store under test opens its
+// real bbolt index (task g55); its records are counted by workstats.
+func (f countingFS) HostPath() string {
+	if h, ok := f.Filesystem.(interface{ HostPath() string }); ok {
+		return h.HostPath()
+	}
+	return ""
+}
+
 func (f countingFS) SyncDir(ctx context.Context, name string) error {
 	f.c.syncs.Add(1)
 	return f.Filesystem.SyncDir(ctx, name)
@@ -80,14 +90,14 @@ func (f countingFile) Stat(ctx context.Context) (vfs.Info, error) {
 
 // work is the counted work of one 4 KiB write plus commit, averaged.
 type work struct {
-	Hashed, Payload, Encoded, Records, RecordBytes, Visited int64
-	Read, Written, Syncs, Opens                             int64
-	Time                                                    time.Duration
+	Hashed, Payload, Encoded, Records, RecordBytes, Visited, Index int64
+	Read, Written, Syncs, Opens                                    int64
+	Time                                                           time.Duration
 }
 
 func (w work) String() string {
-	return fmt.Sprintf("hashed=%s (payload %s) encoded=%s reread=%d records/%s visited=%d read=%s written=%s syncs=%d opens=%d time=%v",
-		kib(w.Hashed), kib(w.Payload), kib(w.Encoded), w.Records, kib(w.RecordBytes), w.Visited, kib(w.Read), kib(w.Written), w.Syncs, w.Opens, w.Time.Round(10*time.Microsecond))
+	return fmt.Sprintf("hashed=%s (payload %s) encoded=%s reread=%d records/%s visited=%d index=%d read=%s written=%s syncs=%d opens=%d time=%v",
+		kib(w.Hashed), kib(w.Payload), kib(w.Encoded), w.Records, kib(w.RecordBytes), w.Visited, w.Index, kib(w.Read), kib(w.Written), w.Syncs, w.Opens, w.Time.Round(10*time.Microsecond))
 }
 func kib(n int64) string { return fmt.Sprintf("%.1fKiB", float64(n)/1024) }
 
@@ -165,7 +175,7 @@ func (s *scaling) measure(n int) work {
 	elapsed := time.Since(start)
 	d, now := workstats.Read().Sub(before), s.io.snapshot()
 	k := int64(n)
-	return work{d.HashedBytes / k, d.PayloadHashedBytes / k, d.EncodedBytes / k, d.RecordsRead / k, d.RecordBytesRead / k, d.Visited / k,
+	return work{d.HashedBytes / k, d.PayloadHashedBytes / k, d.EncodedBytes / k, d.RecordsRead / k, d.RecordBytesRead / k, d.Visited / k, d.IndexRecords / k,
 		(now.read - io.read) / k, (now.written - io.written) / k, (now.syncs - io.syncs) / k, (now.opens - io.opens) / k, elapsed / time.Duration(n)}
 }
 
@@ -184,11 +194,28 @@ func historyPoint(t *testing.T, commits int) work {
 	}
 	return s.measure(5)
 }
+
+// fileSizePoint measures a target of size bytes. Every point journals the
+// same payload history (fileSizeHistory bytes): a smaller target is
+// overwritten until as many bytes went through the journal as the largest
+// target needs. So the dimension measures the size of the file, not the
+// size of the history that wrote it; history is dimension (a), task f55.
 func fileSizePoint(t *testing.T, size int64) work {
 	s := newScaling(t)
 	s.setTarget(size)
+	chunk := make([]byte, min(size, 1<<20))
+	for written := size; written < fileSizeHistory; written += int64(len(chunk)) {
+		for off := int64(0); off < size; off += int64(len(chunk)) {
+			chunk[0] = byte(written >> 16)
+			s.ok(fsapi.Command{Operation: fsapi.Write, Handle: s.target, Offset: off, Data: chunk[:min(int64(len(chunk)), size-off)]})
+		}
+	}
 	return s.measure(5)
 }
+
+// fileSizeHistory is the journaled payload of every file-size point.
+const fileSizeHistory = 4 << 20
+
 func filesPoint(t *testing.T, files int) work {
 	s := newScaling(t)
 	s.setTarget(64 << 10)
@@ -212,11 +239,11 @@ func dataPoint(t *testing.T, total int64) work {
 // them. A marked dimension that comes within its bound fails the test, so
 // the fixing task removes its mark and the bound turns on.
 //
-// The history bound is on since f55 (verified journal tail).
+// The history bound is on since f55 (verified journal tail), file size
+// since g55 (block checksums) and stored data since S2 and S3 together
+// (lazy plan, no payload hash in the export).
 var knownFailures = map[string]string{
-	"file-size": "g55",
-	"files":     "new task needed: files",
-	"data":      "new task needed: total data",
+	"files": "new task needed: files",
 }
 
 // bounded checks that every counter at the large point is within factor of
@@ -232,9 +259,9 @@ func bounded(t *testing.T, dimension string, small, large work) {
 	}
 	var over []string
 	for _, p := range []pair{
-		{"hashed", small.Hashed, large.Hashed, 64 << 10}, {"encoded", small.Encoded, large.Encoded, 64 << 10},
+		{"hashed", small.Hashed, large.Hashed, 64 << 10}, {"payload-hashed", small.Payload, large.Payload, 64 << 10}, {"encoded", small.Encoded, large.Encoded, 64 << 10},
 		{"reread-records", small.Records, large.Records, 4}, {"reread-bytes", small.RecordBytes, large.RecordBytes, 64 << 10},
-		{"visited", small.Visited, large.Visited, 16}, {"read", small.Read, large.Read, 64 << 10},
+		{"visited", small.Visited, large.Visited, 16}, {"index-records", small.Index, large.Index, 16}, {"read", small.Read, large.Read, 64 << 10},
 		{"written", small.Written, large.Written, 64 << 10}, {"syncs", small.Syncs, large.Syncs, 4}, {"opens", small.Opens, large.Opens, 4},
 	} {
 		if p.b > factor*p.a+p.slack {
@@ -286,6 +313,13 @@ func TestWriteScalingMeasure(t *testing.T) {
 	for _, n := range []int64{64 << 10, 1 << 20, 4 << 20} {
 		t.Logf("file %8s: %v", kib(n), fileSizePoint(t, n))
 	}
+	// The same sizes as written, without equal history (the i55 setup):
+	// these rows include the history of writing the file (dimension (a)).
+	for _, n := range []int64{64 << 10, 1 << 20, 4 << 20} {
+		s := newScaling(t)
+		s.setTarget(n)
+		t.Logf("file %8s as written: %v", kib(n), s.measure(20))
+	}
 	for _, n := range []int{1, 100, 1000} {
 		t.Logf("files %5d: %v", n, filesPoint(t, n))
 	}
@@ -301,8 +335,12 @@ func TestWriteWorkCountersAllCounted(t *testing.T) {
 	s := newScaling(t)
 	s.setTarget(64 << 10)
 	w := s.measure(1)
+	// The OS-backed store keeps its block checksums in a real bbolt index.
+	if _, err := s.c.Workspace.Data.Stat(t.Context(), "index.db"); err != nil {
+		t.Fatalf("no bbolt index in the data root: %v", err)
+	}
 	for name, v := range map[string]int64{"hashed": w.Hashed, "payload": w.Payload, "encoded": w.Encoded, "reread-records": w.Records,
-		"reread-bytes": w.RecordBytes, "visited": w.Visited, "read": w.Read, "written": w.Written, "syncs": w.Syncs, "opens": w.Opens} {
+		"reread-bytes": w.RecordBytes, "visited": w.Visited, "index-records": w.Index, "read": w.Read, "written": w.Written, "syncs": w.Syncs, "opens": w.Opens} {
 		if v <= 0 {
 			t.Errorf("counter %s did not move for one write+commit: %v", name, w)
 		}

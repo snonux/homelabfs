@@ -10,7 +10,12 @@ package workstats
 
 import "sync/atomic"
 
-var hashed, payloadHashed, encoded, recordsRead, recordBytesRead, visited atomic.Int64
+var hashed, payloadHashed, encoded, recordsRead, recordBytesRead, visited, indexRecords atomic.Int64
+
+// IndexRecords records n index records read or written (task g55): the index
+// does its own I/O, outside the counted file systems, so its work is counted
+// here.
+func IndexRecords(n int) { indexRecords.Add(int64(n)) }
 
 // Hashed records n bytes fed to SHA-256.
 func Hashed(n int) { hashed.Add(int64(n)) }
@@ -32,15 +37,15 @@ func Visited(n int) { visited.Add(int64(n)) }
 
 // Snapshot is a copy of the counters.
 type Snapshot struct {
-	HashedBytes, PayloadHashedBytes, EncodedBytes, RecordsRead, RecordBytesRead, Visited int64
+	HashedBytes, PayloadHashedBytes, EncodedBytes, RecordsRead, RecordBytesRead, Visited, IndexRecords int64
 }
 
 // Read returns the current counters.
 func Read() Snapshot {
-	return Snapshot{hashed.Load(), payloadHashed.Load(), encoded.Load(), recordsRead.Load(), recordBytesRead.Load(), visited.Load()}
+	return Snapshot{hashed.Load(), payloadHashed.Load(), encoded.Load(), recordsRead.Load(), recordBytesRead.Load(), visited.Load(), indexRecords.Load()}
 }
 
 // Sub returns s minus earlier, the work done between two reads.
 func (s Snapshot) Sub(earlier Snapshot) Snapshot {
-	return Snapshot{s.HashedBytes - earlier.HashedBytes, s.PayloadHashedBytes - earlier.PayloadHashedBytes, s.EncodedBytes - earlier.EncodedBytes, s.RecordsRead - earlier.RecordsRead, s.RecordBytesRead - earlier.RecordBytesRead, s.Visited - earlier.Visited}
+	return Snapshot{s.HashedBytes - earlier.HashedBytes, s.PayloadHashedBytes - earlier.PayloadHashedBytes, s.EncodedBytes - earlier.EncodedBytes, s.RecordsRead - earlier.RecordsRead, s.RecordBytesRead - earlier.RecordBytesRead, s.Visited - earlier.Visited, s.IndexRecords - earlier.IndexRecords}
 }

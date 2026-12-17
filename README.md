@@ -27,8 +27,8 @@ script ([result](docs/NFS4-result.md)). **zq3, closed:** high-water mark
 T1-T4, T6-T10 and T11 (weaker) in
 [r40](docs/lab/results/20261216-zq3-r40/README.md) (2026-12-16); T5 never
 passed. **Storage core:** the design is decided
-([Storage core](docs/design/Storage-core.md)); steps S2 and S3 are in
-progress, nothing of it is implemented yet. **Distributed core:** no part
+([Storage core](docs/design/Storage-core.md)); steps S2 (lazy plan) and
+S3 (block checksums, verify on read) are implemented, the later steps are open. **Distributed core:** no part
 runs in the default daemon; behind the off-by-default `all_origin` switch,
 sessions, READY, the session carrier, authenticated first-start formation
 (z45), asynchronous delivery (R21) and readiness gating (R22) are wired, and

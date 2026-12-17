@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/workstats"
@@ -132,6 +133,7 @@ func (s *Store) Apply(ctx context.Context, op Operation) error {
 	s.receipts[op.Position.Sequence] = Receipt{op.Position.Sequence, op.ID, digest}
 	s.position = op.Position
 	s.ready = true
+	s.lastApply.Store(time.Now().UnixNano())
 	return nil
 }
 
@@ -249,11 +251,15 @@ func (s *Store) Read(ctx context.Context, id fsapi.ObjectID, p []byte, offset in
 		return 0, err
 	}
 	defer func() { _ = f.Close() }()
-	n, err := f.ReadAt(ctx, p[:amount], offset)
-	if err == nil && short {
-		err = io.EOF
+	// Verify on read (S3): every block the range touches is checked against
+	// its checksum; a mismatch returns no bytes.
+	if err = s.readVerified(ctx, f, id, p[:amount], offset, o.Attr.Size); err != nil {
+		return 0, err
 	}
-	return n, err
+	if short {
+		return int(amount), io.EOF
+	}
+	return int(amount), nil
 }
 
 func (s *Store) copyCatalog() *Store {
@@ -730,34 +736,15 @@ func (s *Store) operationHomes(op Operation) ([]fsapi.UUID, error) {
 	}
 	return result, nil
 }
-func (s *Store) applyPayload(ctx context.Context, op Operation) error {
-	p := objectPath(op.Object) + "/payload"
-	if err := s.checkPrivate(ctx, p, false); err != nil {
-		return err
-	}
-	f, err := s.data.Open(ctx, p, os.O_RDWR, 0)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
-	if op.Kind == Truncate {
-		return f.Truncate(ctx, op.Size)
-	}
-	n, err := f.WriteAt(ctx, op.Data, op.Offset)
-	if err != nil {
-		return err
-	}
-	if n != len(op.Data) {
-		return io.ErrShortWrite
-	}
-	return nil
-}
 func (s *Store) removePayload(ctx context.Context, id fsapi.ObjectID) error {
 	o := s.objects[id]
 	if o.Attr.Kind != fsapi.Regular {
 		return nil
 	}
 	if err := s.checkPrivate(ctx, objectPath(id)+"/payload", false); err != nil {
+		return err
+	}
+	if err := s.dropSums(id, o.Attr.Size); err != nil {
 		return err
 	}
 	if err := s.data.Unlink(ctx, objectPath(id)+"/payload"); err != nil {

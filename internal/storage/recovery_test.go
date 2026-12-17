@@ -3,7 +3,6 @@ package storage
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -425,7 +424,7 @@ func TestDurableCreationRetryAfterIdentitySyncFailure(t *testing.T) {
 	for _, o := range f.store.objects {
 		image.Objects = append(image.Objects, cloneObject(o))
 		if o.Attr.Kind == fsapi.Regular {
-			image.Payloads = append(image.Payloads, Payload{Object: o.Attr.Object, Size: 0, SHA256: sha256.Sum256(nil)})
+			image.Payloads = append(image.Payloads, Payload{Object: o.Attr.Object, Size: 0, SHA256: PayloadDigest(nil)})
 		}
 	}
 	for _, e := range f.store.entries {

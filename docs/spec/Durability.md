@@ -41,6 +41,20 @@ results, committed RAM reads and all-origin recovery coverage. The option A
 acknowledgement decision below applies to every admitted origin, including one
 outside replica placement. Option B and two-durable-copy sync remain out of scope.
 
+## Local payload integrity (store 3.0, task g55)
+
+Step S3 of the [storage core design](../design/Storage-core.md) adds end-to-end
+block checksums to the local store (store marker 3.0,
+[layout](Backing-store.md)). What it changes for durability: **nothing.** A
+command is still acknowledged after the same journal fsync; the store is still
+rebuilt from the journal at every start; `data/index.db` is a derived cache
+that is never fsynced and never read across a start. What it adds is
+detection: every read verifies the blocks it returns and refuses a mismatch
+with `IO` and no bytes, and a background pass (`Store.VerifyPass`, not yet
+started by the daemon) rereads committed blocks and blocks the store after a
+confirmed mismatch. A damaged, truncated, stale or missing `index.db` leads to
+a rebuild or a clear refusal, never to wrong data being served.
+
 ## Positions and acknowledgement boundary
 
 Distinguish per-origin received/durable source positions from global selected
