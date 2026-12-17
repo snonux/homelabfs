@@ -511,6 +511,7 @@ func (s *Service) header(id fsapi.UUID) record.Header {
 	return record.Header{Volume: s.config.Stream.Volume, Generation: s.config.Stream.Generation, Configuration: s.config.Stream.Configuration, Epoch: s.config.Stream.Epoch, Operation: id, Incarnation: s.config.Authority.OwnerIncarnation, Observed: s.config.Clock.Now()}
 }
 func (s *Service) block(err error) error {
+	s.blockCause.CompareAndSwap(0, uint32(errno(err)))
 	s.setState(Blocked, "operation-failed-preserve-state")
 	// After any append, sync, read-back or apply failure nothing may continue
 	// from the verified tail: the next serve verifies completely (task f55).

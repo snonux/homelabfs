@@ -49,3 +49,20 @@ func (s *Service) setState(state State, reason string) {
 func (s *Service) publishStatus(reason string) {
 	s.status.Store(&Status{State: s.State(), WaitReason: reason, SourcePosition: s.observedSource, AppliedPosition: s.applied.Applied.Position, BackingSlots: s.applied.Slots})
 }
+
+// FinalRefusal reports whether the service refuses work for good (task 565).
+// Blocked cannot end by itself: only a separately admitted new service
+// reopens access, so a front end must answer a final error, not ask its
+// clients to retry. cause is the code of the failure that blocked serving
+// (NoSpace when an allowance ran out), or IO when no code is known.
+// Recovering and Serving are not final.
+func (s *Service) FinalRefusal() (cause fsapi.Errno, final bool) {
+	if s.State() != Blocked {
+		return fsapi.OK, false
+	}
+	cause = fsapi.Errno(s.blockCause.Load())
+	if cause == fsapi.OK || !cause.Valid() {
+		cause = fsapi.IO
+	}
+	return cause, true
+}
