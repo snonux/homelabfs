@@ -113,6 +113,26 @@ SPLITS = {
              624, 927, "for the literal byte vectors and how they are verified."),
         ],
     },
+    "docs/spec/Emergency.md": {
+        "rev": BASE,
+        "dir": "docs/spec/Emergency",
+        "what": "the emergency activation, admission and exit protocol (unimplemented design "
+                "contract): scope, operator interface, durable control, activation, local-only "
+                "commit, peer admission, exit and retention.",
+        "when": "before touching internal/emergency or the emergency admin interface; the "
+                "byte format is Emergency-format.md.",
+        "parts": [
+            ("01-scope-interface-control.md", "Composition, scope, operator interface and control",
+             21, 306, "for the all-origin composition, scope and irreversible outcomes, the "
+                      "operator interface and the durable control record."),
+            ("02-activation-commit-admission.md", "Activation, local-only commit and peer admission",
+             307, 611, "for the activation sequence and fencing evidence, local-only commit "
+                       "and visibility, and recovery-only admission of one peer."),
+            ("03-exit-retention-gates.md", "Exit, retention, gates and validation",
+             612, 919, "for the final barrier and explicit exit, retention and stop-writes, "
+                       "format and implementation gates, and planned validation."),
+        ],
+    },
 }
 
 

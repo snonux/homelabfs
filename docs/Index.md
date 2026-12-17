@@ -50,7 +50,10 @@
 - [docs/spec/Replication-protocol.md](spec/Replication-protocol.md) (L): All-origin normal replication, commitment and visibility.
 - [docs/spec/Takeover.md](spec/Takeover.md) (L): Ownership, fencing, takeover and closure recovery (safety spec).
 - [docs/spec/Durability.md](spec/Durability.md) (M): Durability and read-freshness contract (safety spec).
-- [docs/spec/Emergency.md](spec/Emergency.md) (L): Emergency activation, admission and exit protocol.
+- [docs/spec/Emergency.md](spec/Emergency.md) (S): Emergency activation, admission and exit protocol.
+  - [01-scope-interface-control.md](spec/Emergency/01-scope-interface-control.md) (M): Composition, scope, operator interface and control.
+  - [02-activation-commit-admission.md](spec/Emergency/02-activation-commit-admission.md) (M): Activation, local-only commit and peer admission.
+  - [03-exit-retention-gates.md](spec/Emergency/03-exit-retention-gates.md) (M): Exit, retention, gates and validation.
 - [docs/spec/Emergency-format.md](spec/Emergency-format.md) (S): Emergency-capable on-disk format 2.0 (safety spec).
   - [01-objects-references-journal.md](spec/Emergency-format/01-objects-references-journal.md) (M): Primitives, references, journal 2.0 and bindings.
   - [02-control-loss-checkpoint-objects.md](spec/Emergency-format/02-control-loss-checkpoint-objects.md) (M): Control, loss identity and checkpoint objects.
