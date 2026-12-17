@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 21:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 21:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -117,17 +117,17 @@ observer's judgement (2026-12-17), not a measurement.
     saves leave no copies, and a full volume opens again in the tests.
 - **A full volume could not be opened again** (found by `e55`, about 500 small saves
   over NFS). Rule since 12-17: a volume that confirmed saves must always open again.
-  The new storage format has to fix it; only test data is affected. The journal was
+  Fixed on main by the first part of S4a; only test data was affected. The journal was
   checked: nothing confirmed is lost. Also found: deleting a file over NFS does not free
   its space yet (NFS11-F3), to be fixed before the lab gate.
 - Five NFS steps are merged: first slice (`455`), file operations (`555`), safe saving
   (`655`), the handover between servers (`755`) and the volume limit (`e55`). The
   connection to the real daemon's settings (`855`) got two small points in
   review, now being fixed; its test with a real NFS mount passed on the laptop.
-- **A stuck volume makes programs hang** (found 12-17): when the storage is blocked for
-  good, the NFS server keeps answering "try again later", so programs wait forever. `565`
-  makes it report an error and passed its review; a check with a real mount follows.
-  It blocks the lab gate. `665` keeps test mounts out of the
+- **A stuck volume made programs hang** (found 12-17): when the storage was blocked for
+  good, the NFS server kept answering "try again later", so programs waited forever. `565`
+  is merged and makes it report an error; a check with a real mount follows, before the
+  lab gate. `665` keeps test mounts out of the
   home directory and stops them when they hang.
 - **Reading also slows down as data grows**: 64 reads took 10 s with 4 MiB stored and
   29 s with 63 MiB (found by `e55`'s review). Same cause; step S4 has to remove it.
@@ -171,7 +171,7 @@ observer's judgement (2026-12-17), not a measurement.
 
 1. Saving that no longer
    slows down as data grows (storage step S4), and the remaining
-   NFS tasks (`855`, `955`, `265`, `565`); then the NFS gate on the lab (`b55`).
+   NFS tasks (`855`, `955`, `265`); then the NFS gate on the lab (`b55`).
 2. The rest of W1 wired into the daemon, still off by default.
 3. Replication running between the three lab guests.
 
@@ -265,3 +265,4 @@ working mount.
 | 12-17 19:35 | storage steps S2 and S3 merged; 855 in review; S4 plan written, blocked on two points | none (the plan review waited 7 min unseen) | decided both points; asked to start coding S4a and to run the combined measurement (065) |
 | 12-17 20:35 | S4 plan merged; first S4a part in review; slow tests on merged S2 and S3 all passed | the main agent was frozen about 45 min by a hung local NFS test mount | mount removed with Paul's OK; 565 and 665 filed and started; no local NFS mounts until 665 is merged |
 | 12-17 21:05 | first S4a part merged (volume full too early: fixed); 565 passed its review; 665 in review | none; real NFS checks wait for 665 | nothing to steer |
+| 12-17 21:35 | 565 merged; second S4a part being written, first commit pushed; 665 in its second review | two cloud workers (S4a, 855) stood still up to an hour at permission prompts nobody can answer; the 23:05 (21:05Z) check missed it | both restarted by the main agent, its sweep now flags such prompts; I now read the workers' own logs at each check |
