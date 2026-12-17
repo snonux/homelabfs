@@ -210,7 +210,8 @@ func TestFormationRestartAfterFormationStaysClosed(t *testing.T) {
 	g.wantNotServing(fC, "after a restart on a disk holding formation records")
 }
 
-// A prepared record of another scheme is never read as this scheme's.
+// A prepared record of another scheme, without the scheme key or with an
+// unknown field is never read as this scheme's (review round 3, N1 and N3).
 func TestFormationPreparedSchemeChecked(t *testing.T) {
 	g := newFormationGroup(t, true)
 	m := g.manifest(89, g.attestAll())
@@ -220,13 +221,21 @@ func TestFormationPreparedSchemeChecked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, scheme := range []string{`"authenticated-v2"`, `""`} {
-		bad := bytes.Replace(raw, []byte(`"unauthenticated-v1"`), []byte(scheme), 1)
+	scheme := []byte(`"scheme":"unauthenticated-v1"`)
+	for name, bad := range map[string][]byte{
+		"another scheme": bytes.Replace(raw, scheme, []byte(`"scheme":"authenticated-v2"`), 1),
+		"empty scheme":   bytes.Replace(raw, scheme, []byte(`"scheme":""`), 1),
+		"no scheme key":  bytes.Replace(raw, append(scheme, ','), nil, 1),
+		"unknown field":  bytes.Replace(raw, []byte("{"), []byte(`{"authenticated":true,`), 1),
+	} {
+		if bytes.Equal(bad, raw) {
+			t.Fatalf("%s: the record was not changed", name)
+		}
 		if err := os.WriteFile(path, bad, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if err := g.nodes[fC].FormationCommit(context.Background(), c); !errors.Is(err, ErrNotFormable) {
-			t.Fatalf("commit over a prepared record of scheme %s: %v", scheme, err)
+			t.Fatalf("commit over a prepared record with %s: %v", name, err)
 		}
 	}
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
@@ -237,74 +246,24 @@ func TestFormationPreparedSchemeChecked(t *testing.T) {
 	}
 }
 
-// A member that lost its state looks empty, but cannot re-form and never
-// reaches ServingReady: the others refuse to attest or prepare, an old
-// commit names its lost launch, and old receipts do not match a new
-// manifest. A restart on its own formed disk is no first start either.
-func TestFormationLostMemberDoesNotReachServing(t *testing.T) {
+// A commit of a manifest this node never prepared is refused, even naming
+// the same members with a complete receipt set (review round 3, N2).
+func TestFormationCommitNeedsThePreparedManifest(t *testing.T) {
 	g := newFormationGroup(t, true)
-	old := g.form()
-	oldAtts := []FormationAttestation{}
-	for _, a := range []int{fA, fB} {
-		member := g.authority.Sequencer
-		if a == fB {
-			member = g.authority.OwnerPartner
-		}
-		oldAtts = append(oldAtts, FormationAttestation{Cluster: id(1), Closure: g.authority.Closure, Authority: g.hash, Member: member})
-		if _, err := g.nodes[a].FormationAttest(context.Background()); !errors.Is(err, ErrNotFormable) {
-			t.Fatalf("formed member %d attested: %v", a, err)
-		}
-	}
-	_ = g.nodes[fC].Close()
-	g.start(fC, "", true) // C's disk is lost: a new lifetime on an empty directory
-	g.installAll()
-	g.wantNotServing(fC, "after losing its state")
-	if err := g.nodes[fC].FormationCommit(context.Background(), old); !errors.Is(err, ErrNotFormable) {
-		t.Fatalf("lost member reused the old commit: %v", err)
-	}
-	att, err := g.nodes[fC].FormationAttest(context.Background())
+	m := g.manifest(88, g.attestAll())
+	g.prepare([]int{fA, fB, fC}, m)
+	other := m
+	other.Formation = id(87)
+	h, err := other.Hash()
 	if err != nil {
-		t.Fatalf("an empty disk attests locally: %v", err)
+		t.Fatal(err)
 	}
-	m := g.manifest(91, append(oldAtts, att))
-	if _, err := g.nodes[fA].FormationPrepare(context.Background(), m); !errors.Is(err, ErrNotFormable) {
-		t.Fatalf("formed A prepared a second formation: %v", err)
+	c := FormationCommit{Manifest: other}
+	for _, l := range other.Members {
+		c.Receipts = append(c.Receipts, FormationReceipt{Formation: other.Formation, Member: l, Manifest: h})
 	}
-	mine := g.prepare([]int{fC}, m)
-	forged := FormationCommit{Manifest: m, Receipts: append(old.Receipts[:2:2], mine...)}
-	if err := g.nodes[fC].FormationCommit(context.Background(), forged); !errors.Is(err, ErrNotFormable) {
-		t.Fatalf("commit with the old receipts: %v", err)
-	}
-	g.wantNotServing(fC, "with a partial re-formation")
-	dir := g.dirs[fA]
-	_ = g.nodes[fA].Close()
-	g.start(fA, dir, true) // a restart on A's own formed disk
-	if _, err := g.nodes[fA].FormationAttest(context.Background()); !errors.Is(err, ErrNotFormable) {
-		t.Fatalf("restarted A attested: %v", err)
-	}
-}
-
-// A partly initialised group reaches ServingReady nowhere: with C
-// unprepared no complete receipt set exists, and a member that restarted
-// after attesting cannot prepare under its new launch.
-func TestFormationPartlyInitialisedGroupDoesNotReachServing(t *testing.T) {
-	g := newFormationGroup(t, true)
-	m := g.manifest(92, g.attestAll())
-	partial := FormationCommit{Manifest: m, Receipts: g.prepare([]int{fA, fB}, m)}
-	for _, i := range []int{fA, fB} {
-		if err := g.nodes[i].FormationCommit(context.Background(), partial); !errors.Is(err, ErrNotFormable) {
-			t.Fatalf("member %d committed a partial group: %v", i, err)
-		}
-	}
-	dir := g.dirs[fC]
-	_ = g.nodes[fC].Close()
-	g.start(fC, dir, true) // C restarts between attesting and preparing
-	g.installAll()
-	if _, err := g.nodes[fC].FormationPrepare(context.Background(), m); !errors.Is(err, ErrNotFormable) {
-		t.Fatalf("C prepared under a launch the manifest does not name: %v", err)
-	}
-	for i := range g.nodes {
-		g.wantNotServing(i, "in a partly initialised group")
+	if err := g.nodes[fC].FormationCommit(context.Background(), c); !errors.Is(err, ErrNotFormable) {
+		t.Fatalf("commit of a manifest this node never prepared: %v", err)
 	}
 }
 

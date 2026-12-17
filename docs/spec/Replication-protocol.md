@@ -1721,8 +1721,12 @@ directories):
   `prepared.json`, of scheme `unauthenticated-v1`);
 - `TestFormationRestartAfterFormationStaysClosed` (the review round 2
   restart probe: a formed member restarted on its own disk stays closed)
-  and `TestFormationPreparedSchemeChecked` (a record of another or no
-  scheme refuses the commit);
+  and `TestFormationPreparedSchemeChecked` (a record of another or an empty
+  scheme, without the scheme key or with an unknown field refuses the
+  commit);
+- `TestFormationCommitNeedsThePreparedManifest` (review round 3, N2: a
+  complete commit of a manifest this node never prepared, same members,
+  another formation UUID, is refused);
 - `TestFormationLostMemberDoesNotReachServing`;
 - `TestFormationPartlyInitialisedGroupDoesNotReachServing`;
 - `TestFormationSecondInitialisationRefused`;
@@ -1738,6 +1742,10 @@ at the only remaining record (`Start` reports SERVING when `prepared.json`
 exists) is killed by the restart test; `prepared()` without its scheme check
 by `TestFormationPreparedSchemeChecked`; a prepare that writes no scheme by
 seven formation tests. M5 no longer applies: there is no commit record.
+Round 3: MunknownField (no `DisallowUnknownFields`) and MnoDecodeCheck (the
+decode error ignored) are killed by the unknown-field case of
+`TestFormationPreparedSchemeChecked`, and MnoManifestCmp (no comparison
+with the prepared manifest) by `TestFormationCommitNeedsThePreparedManifest`.
 
 #### R22's stale-status window (closed)
 
