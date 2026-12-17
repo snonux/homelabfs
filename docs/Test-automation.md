@@ -1,5 +1,12 @@
 # Approval and script-driven test execution
 
+> **Summary (not normative; the text below decides).** What: how tests are
+> approved, scripted and checked, from unit tests to lab stages. When: before
+> running or adding a test suite, a lab step or a repository check.
+> Sections: approval boundary, runner contract, failure behavior, offline
+> recall workload model, one `-race` run per change, no lost tests at merge,
+> off-lab rehearsal, guest harness sweep, documentation checks.
+
 [Native integration tests](Integration-tests.md) · [FreeBSD lab](FreeBSD-test-lab.md) · [Live smoke tests](Live-smoke-tests.md)
 
 ## Mandatory approval boundary
@@ -335,5 +342,55 @@ Among them `OwnedInputPinTests` compares every pin in
 pinned lib9p source or test input must refresh its pin in the same change;
 two pins went stale unnoticed for that reason until the zq3-r30 fill ran
 the suite (task xx4).
+
+## Documentation checks
+
+The AGENTS.md documentation rule (tasks r55/s55, 2026-12-17) is checked by
+plain `python3` scripts under `tools/docs/`. Run them by hand from the
+repository root before committing a doc change:
+
+- `check_readme_size.py`: `README.md` at most 150 lines and 12 KiB (12,288
+  bytes); both limits apply on their own.
+- `check_doc_size.py`: no live doc over 600 lines, except those listed in
+  `tools/docs/oversized-docs.txt`, which may only shrink.
+- `doc_index.py check`: `docs/Index.md` lists every live Markdown file once
+  and every other file sits under a listed history folder; the index itself
+  stays within 200 lines and 24 KiB and matches `doc_index.py write`
+  (rerun `write` after adding a doc or when a size class changes). Only the
+  9p and zq3 material that existed on 2026-12-17 is history; a later lab run
+  under `docs/lab/results` or a new `docs/lab` or `docs/design` file is live
+  and needs its own line.
+- `cd tools/docs && python3 -m unittest`: the scripts' own tests.
+
+They are not yet in CI. The agent token that added them may not change
+workflow files, and `.github/workflows/ci.yml` today runs only on
+`workflow_dispatch` and on pushes to the old branch
+`codex/linux-fuse-ci-20261029`, so a step there alone would not guard main.
+To enable them, change the trigger and add the step to the `check` job,
+before `Vet`:
+
+```yaml
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+```
+
+```yaml
+      - name: Documentation checks
+        run: |
+          python3 tools/docs/check_readme_size.py
+          python3 tools/docs/check_doc_size.py
+          python3 tools/docs/doc_index.py check
+          (cd tools/docs && python3 -m unittest)
+```
+
+The new trigger also runs the existing jobs (vet, unit tests, both cross
+builds and the Linux FUSE matrix on disposable runners) on every push to
+main and every pull request; none of them starts the lab.
+
+`tools/docs/status_log.py verify docs/Status-log.md` re-proves the one-off
+move of the old README status entries into `docs/status-log/`.
 
 CI may build artifacts, lint the runner, and prepare test plans. Any job that runs either integration stage or live smoke stage requires a manual approval gate tied to the plan. There are no scheduled unattended runs of these suites without explicit per-run approval.
