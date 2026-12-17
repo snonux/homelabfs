@@ -23,16 +23,18 @@ and the custom kernel are frozen; the 9p entries below are history. No NFS gate
 has run yet. See the [plan and tasks](docs/NFS-guest-path.md).
 
 **Write cost measured in all four dimensions (task i55, 2026-12-17, cloud
-container, tests and counters only, no behaviour change):** the work of one
-4 KiB write plus commit grows with every dimension Paul's rule names. From 10
-to 1000 earlier commits it goes from 1.0 to 30 MiB hashed and 9 to 260 ms
-(every commit rereads the whole journal); from a 64 KiB to a 4 MiB file, 0.7 to
-36 MiB hashed and 5 to 50 ms; from 1 to 1000 files, 56 to 18,038 fsyncs and 6
-to 932 ms; from 64 KiB to 32 MiB stored in other files, 1.3 to 289 MiB hashed
-and 10 to 369 ms (every file's payload is hashed three times per write). Each commit also writes a whole catalog image that is never removed, so
-a volume stops with NO_SPACE after a few hundred files. Four regression tests
-with fixed bounds are kept as known failures (f55, g55, two new tasks
-proposed); counters are in `internal/workstats`. Table and causes:
+container, tests and counters only, no behaviour change):** the work of one 4
+KiB write plus commit grows with every dimension Paul's rule names. From 10 to
+1000 earlier commits it goes from 1.0 to 30 MiB hashed and 9 to 260 ms (every
+commit reads the whole journal twice, in `segment.Recover` and in
+`apply.Advance`); from a 64 KiB to a 4 MiB file, 0.7 to 36 MiB hashed and 5 to
+50 ms; from 1 to 1000 files, 56 to 18,038 fsyncs and 6 to 932 ms; from 64 KiB to
+32 MiB stored in other files, 1.3 to 289 MiB hashed and 10 to 369 ms (every
+file's payload is hashed three times per write). Each commit also writes a whole
+catalog image that is never removed, so a volume stops with NO_SPACE after a few
+hundred files. Four regression tests with fixed bounds are kept as known
+failures (f55, g55, two new tasks proposed); counters are in
+`internal/workstats`. Table and causes:
 [Performance](docs/Performance.md#measured-per-dimension-task-i55-2026-12-17).
 
 **Documents aligned with the NFS guest path (task c55, NFS9, 2026-12-17, docs

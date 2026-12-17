@@ -28,7 +28,8 @@ Cloud container, `os` backend, local validation service, directly on
 `fsservice` (no NFS). One unit is a 4 KiB overwrite plus a `FileDurability`
 sync (the unit of task 455), averaged over 5 units. Counters per unit:
 SHA-256 input (of it, stored file payload), encoded bytes (journal records and
-catalog images), journal records and bytes read back, catalog items visited by
+catalog images), journal records and bytes read back (by the `Recover` scan
+and by `segment.Reader`, so each frame counts twice), catalog items visited by
 whole-catalog passes, physical bytes read and written and fsyncs over all
 roots. Time is indicative only; the bounds are on the counters. Files (c)
 are empty, created one command each, so their history grows too; stored data
@@ -36,33 +37,37 @@ are empty, created one command each, so their history grows too; stored data
 
 | Dimension | Point | Hashed (payload) | Encoded | Reread records / bytes | Visited | Read | Written | fsyncs | Time |
 |---|---|---|---|---|---|---|---|---|---|
-| (a) history | 10 commits | 1.0 MiB (192 KiB) | 450 KiB | 37 / 137 KiB | 17 | 466 KiB | 14 KiB | 38 | 9 ms |
-| | 160 commits | 5.4 MiB (192 KiB) | 2.7 MiB | 337 / 876 KiB | 17 | 1.9 MiB | 34 KiB | 38 | 59 ms |
-| | 1000 commits | 30.2 MiB (192 KiB) | 15.4 MiB | 2017 / 4.9 MiB | 17 | 10.0 MiB | 147 KiB | 38 | 260 ms |
-| (b) file size | 64 KiB | 740 KiB (192 KiB) | 295 KiB | 17 / 88 KiB | 17 | 367 KiB | 13 KiB | 38 | 5 ms |
-| | 1 MiB | 9.2 MiB (3 MiB) | 3.1 MiB | 17 / 1.0 MiB | 17 | 5.0 MiB | 13 KiB | 38 | 20 ms |
-| | 4 MiB | 36.2 MiB (12 MiB) | 12.1 MiB | 23 / 4.0 MiB | 17 | 20.1 MiB | 13 KiB | 38 | 50 ms |
-| (c) files | 1 | 753 KiB (192 KiB) | 304 KiB | 20 / 89 KiB | 28 | 370 KiB | 15 KiB | 56 | 6 ms |
-| | 100 | 1.9 MiB (192 KiB) | 1.2 MiB | 317 / 249 KiB | 1117 | 690 KiB | 194 KiB | 1838 | 87 ms |
-| | 1000 | 12.7 MiB (192 KiB) | 9.3 MiB | 3017 / 1.7 MiB | 11017 | 3.5 MiB | 1.8 MiB | 18038 | 932 ms |
-| (d) stored data | 64 KiB | 1.3 MiB (384 KiB) | 500 KiB | 22 / 154 KiB | 28 | 692 KiB | 15 KiB | 56 | 10 ms |
-| | 4 MiB | 36.8 MiB (12.2 MiB) | 12.3 MiB | 28 / 4.1 MiB | 28 | 20.4 MiB | 15 KiB | 56 | 62 ms |
-| | 32 MiB | 289 MiB (96 MiB) | 96.5 MiB | 109 / 32.1 MiB | 105 | 160 MiB | 32 KiB | 182 | 369 ms |
+| (a) history | 10 commits | 1.0 MiB (192 KiB) | 450 KiB | 74 / 274 KiB | 17 | 466 KiB | 14 KiB | 38 | 9 ms |
+| | 160 commits | 5.4 MiB (192 KiB) | 2.7 MiB | 674 / 1.7 MiB | 17 | 1.9 MiB | 34 KiB | 38 | 59 ms |
+| | 1000 commits | 30.2 MiB (192 KiB) | 15.4 MiB | 4034 / 9.8 MiB | 17 | 10.0 MiB | 147 KiB | 38 | 260 ms |
+| (b) file size | 64 KiB | 740 KiB (192 KiB) | 295 KiB | 34 / 175 KiB | 17 | 367 KiB | 13 KiB | 38 | 5 ms |
+| | 1 MiB | 9.2 MiB (3 MiB) | 3.1 MiB | 34 / 2.0 MiB | 17 | 5.0 MiB | 13 KiB | 38 | 20 ms |
+| | 4 MiB | 36.2 MiB (12 MiB) | 12.1 MiB | 46 / 8.1 MiB | 17 | 20.1 MiB | 13 KiB | 38 | 50 ms |
+| (c) files | 1 | 753 KiB (192 KiB) | 304 KiB | 40 / 178 KiB | 28 | 370 KiB | 15 KiB | 56 | 6 ms |
+| | 100 | 1.9 MiB (192 KiB) | 1.2 MiB | 634 / 498 KiB | 1117 | 690 KiB | 194 KiB | 1838 | 87 ms |
+| | 1000 | 12.7 MiB (192 KiB) | 9.3 MiB | 6034 / 3.3 MiB | 11017 | 3.5 MiB | 1.8 MiB | 18038 | 932 ms |
+| (d) stored data | 64 KiB | 1.3 MiB (384 KiB) | 500 KiB | 44 / 308 KiB | 28 | 692 KiB | 15 KiB | 56 | 10 ms |
+| | 4 MiB | 36.8 MiB (12.2 MiB) | 12.3 MiB | 56 / 8.2 MiB | 28 | 20.4 MiB | 15 KiB | 56 | 62 ms |
+| | 32 MiB | 289 MiB (96 MiB) | 96.5 MiB | 218 / 64.3 MiB | 105 | 160 MiB | 32 KiB | 182 | 369 ms |
 
 Every dimension grows. Causes, from the counters and the code:
 
-- **History (f55).** Each commit's `apply.Advance` reads the whole journal
-  from sequence 1 (`Service.reader`), hashes every frame three times (segment
-  digest, `record.ReferenceTo`, the history digest), re-encodes it, and
-  `effectIdentity` re-encodes and hashes every earlier effect. One unit
-  rereads about two records per earlier commit.
+- **History (f55).** After each commit the service opens a fresh reader
+  from sequence 1 (`Service.reader`). Opening it runs `segment.Recover` over
+  the whole stream, then `apply.Advance` reads the whole stream again through
+  `segment.Reader`: two full passes. Each pass hashes every frame (segment
+  digest) and re-encodes and hashes it (`record.ReferenceTo`); `Advance`
+  adds the history digest, and `effectIdentity` re-encodes and hashes every
+  earlier effect. One unit rereads about four records per earlier commit
+  (two frames per commit, each read by both passes).
 - **File size (g55).** Write data travels in journal records, so a large
   file is also a large history (above). In addition `storage.Export`, which
   runs three times per unit (planning the write, planning the sync, and in
   `Advance` after the commit), hashes the full payload of every regular file:
   3 x 4 MiB for a 4 MiB file.
 - **Number of files (new task).** Every `Export` fsyncs each object's two
-  files and four directories (6 fsyncs per object per export) and copies the
+  files and four directories (6 fsyncs per regular file, 5 per directory,
+  per export) and copies the
   whole catalog; `newPlan` (plan.go:31, :34) and `admitPlan` visit every
   object and entry; each commit encodes and writes a whole catalog image to
   the progress root. These images are never removed and count against
@@ -80,6 +85,9 @@ Regression tests (`internal/fsservice/write_scaling_test.go`, counters in
 small point plus a small constant. All four are marked known failures today
 (they skip, naming f55, g55 or "new task needed"); a marked test that comes
 within its bound fails until its mark is removed, so the bound turns on.
+`TestWriteWorkCountersAllCounted`, `TestPlanPassesCountVisited` and
+`segment.TestReadBackCountsRecoverAndReader` pin every hook, so a lost hook
+cannot make a dimension look bounded.
 `HFS_I55_MEASURE=1 go test ./internal/fsservice -run TestWriteScalingMeasure -v`
 prints this table.
 
