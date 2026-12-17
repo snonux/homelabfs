@@ -24,11 +24,22 @@ type mappingProducerPrimitive struct {
 	attachmentErr      error
 	pauseCell          uint64
 	entered, resume    chan struct{}
+	// delay makes every Prepare take at least that long, and blockOnce makes
+	// the first one answer WouldBlock (request timing tests, task c45);
+	// firstPrepare is when the first Prepare began (UnixNano).
+	delay        time.Duration
+	blockOnce    atomic.Bool
+	firstPrepare atomic.Int64
 }
 
 func (*mappingProducerPrimitive) Bind(context.Context, VerificationBinding) error { return nil }
 func (p *mappingProducerPrimitive) Prepare(ctx context.Context, command Command) error {
+	p.firstPrepare.CompareAndSwap(0, time.Now().UnixNano())
 	p.prepared.Add(1)
+	time.Sleep(p.delay)
+	if p.blockOnce.CompareAndSwap(true, false) {
+		return fsapi.WouldBlock
+	}
 	if command.Cell == p.pauseCell && p.entered != nil {
 		close(p.entered)
 		select {

@@ -81,6 +81,12 @@ type admissionEvidence struct {
 	// bytes.
 	ProbeRetries   uint64 `json:"probe_retries,omitempty"`
 	LastProbeRetry string `json:"last_probe_retry,omitempty"`
+	// Probes counts the phase probes this admission ran since it was
+	// constructed (this OBSERVE's own included) and ProbeMicros their total
+	// time in microseconds (task c45, docs/lab/T5-lab-timing.md). Both are
+	// omitted while zero; they are additive diagnostics.
+	Probes      uint64 `json:"probes,omitempty"`
+	ProbeMicros int64  `json:"probe_us,omitempty"`
 }
 
 type domainObservationProof struct {
@@ -123,6 +129,42 @@ type controllerEvidence struct {
 	Error   string                      `json:"error,omitempty"`
 	Ledger  *viewcontrol.LedgerEvidence `json:"ledger,omitempty"`
 	Recalls *viewcontrol.RecallHistory  `json:"recalls,omitempty"`
+	// Timings is the recall history's timings section (task c45), sized by
+	// attachTimings to what the outcome bound leaves; absent until then.
+	Timings *viewcontrol.RecallTimings `json:"recall_timings,omitempty"`
+
+	timings timingSource // the controller that captureController read
+}
+
+// timingSource is the controller's timings read (viewcontrol.Controller).
+type timingSource interface {
+	Timings(ctx context.Context, budget int) (viewcontrol.RecallTimings, error)
+}
+
+// timingKeyBytes is what adding the timings section costs besides its own
+// encoding: the separating comma and the quoted key with its colon.
+const timingKeyBytes = len(`,"recall_timings":`)
+
+// attachTimings adds the controller's timings section to e, sized so that
+// encode's result grows to at most lifecycleOutcomeBytes: encode returns
+// the complete outcome that will carry e (the OBSERVE reply or the RESTART
+// view), measured once without the section. The section is diagnostics
+// only; when nothing is left, or the read fails, it is left out.
+func attachTimings(ctx context.Context, e *lifecycleEvidence, encode func() ([]byte, error)) {
+	if e.Controller.timings == nil {
+		return
+	}
+	raw, err := encode()
+	if err != nil {
+		return
+	}
+	budget := lifecycleOutcomeBytes - len(raw) - timingKeyBytes
+	if budget <= 0 {
+		return
+	}
+	if t, err := e.Controller.timings.Timings(ctx, budget); err == nil {
+		e.Controller.Timings = &t
+	}
 }
 
 // transportEvidence is the compact C8 index. Scope bodies and cell bytes are
@@ -195,7 +237,7 @@ func captureAdmission(ctx context.Context, a *Admission) admissionEvidence {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	installed := a.installed
-	e := admissionEvidence{RefreshError: evidenceError(refreshErr), Fenced: a.fenced, BootID: installed.BootID, ProviderNonce: installed.Admission.ProviderNonce, KernelBuildID: installed.KernelBuildID, ProbeRetries: a.probeRetries, LastProbeRetry: a.lastProbeRetry}
+	e := admissionEvidence{RefreshError: evidenceError(refreshErr), Fenced: a.fenced, BootID: installed.BootID, ProviderNonce: installed.Admission.ProviderNonce, KernelBuildID: installed.KernelBuildID, ProbeRetries: a.probeRetries, LastProbeRetry: a.lastProbeRetry, Probes: a.probes, ProbeMicros: a.probeTime.Microseconds()}
 	if raw, err := canonicalJSON(installed.Admission); err == nil {
 		e.Physical = hashBytes(raw)
 	}
@@ -271,6 +313,7 @@ func captureController(ctx context.Context, c *viewcontrol.Controller) controlle
 	if history, err := c.History(ctx); err == nil {
 		e.Recalls = &history
 	}
+	e.timings = c
 	return e
 }
 

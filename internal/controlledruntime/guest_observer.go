@@ -99,6 +99,11 @@ type Admission struct {
 	// lifecycle OBSERVE evidence reports both.
 	probeRetries   uint64
 	lastProbeRetry string
+	// probes counts the phase probes refreshSince ran (a retry inside one
+	// counts once) and probeTime their total duration, both guarded by mu,
+	// for the lifecycle OBSERVE evidence (diagnostics only, task c45).
+	probes    uint64
+	probeTime time.Duration
 	// probe is a private test seam for the guest observation; nil (every
 	// runtime constructor) runs the pinned observer's phase probe.
 	probe func(context.Context) (installedObservation, error)
@@ -226,7 +231,10 @@ func (a *Admission) refreshIfOlder(ctx context.Context, maxAge time.Duration) er
 // probe_retry.go state the rule and its timing budget, task cy4).
 //
 // A retry that commits is counted in probeRetries, with its first failure's
-// class in lastProbeRetry, for the lifecycle OBSERVE evidence.
+// class in lastProbeRetry, for the lifecycle OBSERVE evidence. Every probe
+// run, committed or not, is counted in probes with its duration in
+// probeTime (task c45). The request's guestbridge.RequestTiming, when ctx
+// carries one, also gets the probe count and the refreshMu wait.
 //
 // Waiting for refreshMu is not cancellable: a caller queued behind an
 // in-flight refresh waits for it, up to about 22.2 s behind a refresh with a
@@ -234,8 +242,12 @@ func (a *Admission) refreshIfOlder(ctx context.Context, maxAge time.Duration) er
 // meanwhile, the caller returns ctx's error without probing; a probe started
 // on a dead context would fail and its commit would fence a healthy guest.
 func (a *Admission) refreshSince(ctx context.Context, notBefore time.Time) error {
+	timing, waiting := guestbridge.RequestTimingOf(ctx), time.Now()
 	a.refreshMu.Lock()
 	defer a.refreshMu.Unlock()
+	if timing != nil { // diagnostics only (task c45)
+		timing.RefreshWait += time.Since(waiting)
+	}
 	a.mu.Lock()
 	fenced, covered := a.fenced, !a.observedAt.Before(notBefore)
 	a.mu.Unlock()
@@ -248,9 +260,16 @@ func (a *Admission) refreshSince(ctx context.Context, notBefore time.Time) error
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	began := time.Now()
 	started, observed, retried, err := a.phaseProbe(ctx)
+	took := time.Since(began)
+	if timing != nil {
+		timing.Probes++
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.probes++
+	a.probeTime += took
 	if err = a.commit(observed, err, started); err == nil && retried != "" {
 		a.probeRetries++
 		a.lastProbeRetry = retried

@@ -214,7 +214,12 @@ of that deadline; a retry that runs out of time fails `TIMEOUT` and fences as
 `GUEST_PROBE:TIMEOUT:RETRY`. A retry that commits is recorded: the
 admission's lifecycle OBSERVE evidence carries `probe_retries` (recovered
 retries) and `last_probe_retry` (the latest first failure's class), both
-omitted while zero.
+omitted while zero. Since task c45 it also carries `probes` (phase probes the
+admission ran, the OBSERVE's own included) and `probe_us` (their total
+time), and a VIEW_ACK's Prepare records whether it reused the observation or
+probed, with the probe's start and duration, how many probes its refresh
+ran and how long it waited for the refresh lock, for the controller's
+recall history (diagnostics only).
 
 Timing: a probe takes at most 10 s plus exec's 1 s wait delay, and the retry
 never outlives its caller's deadline by more than that wait delay. Without a

@@ -468,3 +468,41 @@ func TestRefreshExpiredContextDoesNotProbeOrFence(t *testing.T) {
 		t.Fatalf("%d probes, fenced %v; want neither", n, fenced)
 	}
 }
+
+// TestRefreshForRecordsACKProbeTiming checks the diagnostic timing a
+// VIEW_ACK's Prepare leaves for the view controller's recall history (task
+// c45): a recorded ACK reuses the observation (REUSE, no probe time), an
+// unrecorded one probes (PROBE, with its start and duration), and the
+// admission counts the probe and its time for OBSERVE. Without a bridge
+// request nothing is recorded and nothing fails.
+func TestRefreshForRecordsACKProbeTiming(t *testing.T) {
+	r := newSourceRigProtocol(t, guestbridge.ControlledProtocol())
+	a := r.admission
+	var probes atomic.Int32
+	countingProbe(a, &probes, nil)
+	p := &Producer{facts: r.facts}
+	require(t, a.Refresh(t.Context()))
+	a.mu.Lock()
+	before, beforeTime := a.probes, a.probeTime
+	a.mu.Unlock()
+	ack := guestbridge.Command{Op: "VIEW_ACK", Context: r.scope, Payload: json.RawMessage(`{"unrecorded":true}`)}
+	ctx := guestbridge.WithRequestTiming(t.Context(), time.Now())
+	require(t, p.refreshFor(ctx, a, ack))
+	timing := guestbridge.RequestTimingOf(ctx)
+	if timing.Probe != guestbridge.ProbeProbed || timing.ProbeStarted.IsZero() || timing.ProbeTook <= 0 || timing.Probes != 1 || probes.Load() != 2 {
+		t.Fatalf("probed ACK timing %+v after %d probes", timing, probes.Load())
+	}
+	a.mu.Lock()
+	counted, took := a.probes-before, a.probeTime-beforeTime
+	a.mu.Unlock()
+	if counted != 1 || took <= 0 {
+		t.Fatalf("admission counted %d probes of %v", counted, took)
+	}
+	require(t, p.refreshFor(t.Context(), a, ack)) // no bridge request
+	f := newACKFixture(t)
+	ctx = guestbridge.WithRequestTiming(t.Context(), time.Now())
+	require(t, (&Producer{facts: &Facts{admissions: []*Admission{f.admission}}}).refreshFor(ctx, f.admission, guestbridge.Command{Op: "VIEW_ACK", Context: f.scope, Payload: f.ack}))
+	if timing = guestbridge.RequestTimingOf(ctx); timing.Probe != guestbridge.ProbeReused || !timing.ProbeStarted.IsZero() || timing.ProbeTook != 0 || timing.Probes != 0 {
+		t.Fatalf("reused ACK timing %+v", timing)
+	}
+}

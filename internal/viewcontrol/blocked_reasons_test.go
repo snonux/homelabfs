@@ -120,7 +120,7 @@ func TestBlockedHistoryBoundAndEvidence(t *testing.T) {
 	for n := range RecallHistoryLimit {
 		id := fakeRecall(&h, n, start)
 		for a := range RecallAckLimit {
-			h.acked(id, RecallAck{Domain: strings.Repeat("d", 36), Phase: "STOPPED", Sequence: uint64(a + 1)}, start)
+			h.acked(id, RecallAck{Domain: strings.Repeat("d", 36), Phase: "STOPPED", Sequence: uint64(a + 1)}, RecallAckTiming{}, start)
 		}
 	}
 	for n := range BlockedHistoryLimit + 4 {

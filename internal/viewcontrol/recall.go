@@ -141,6 +141,8 @@ func (c *Controller) poll(ctx context.Context, scope guestbridge.Context, raw js
 	if p.After >= e.Sequence {
 		return emptyPoll()
 	}
+	// Diagnostics only (task c45): when this event first reached its guest.
+	c.history.polled(c.state.Recall.ID, scope.Session, c.state.Recall.Phase, e.Sequence, c.clock())
 	return canonical(map[string]any{"status": "EVENT", "event": event})
 }
 
@@ -544,10 +546,13 @@ func (c *Controller) progress(ctx context.Context) error {
 	if err != nil || !changed {
 		return err
 	}
+	saving := c.clock()
 	if err = c.save(); err != nil {
 		return err
 	}
-	c.history.phase(r.ID, r.Phase, c.state.Recall == nil, c.clock())
+	now := c.clock()
+	c.history.save = phaseSave{took: now.Sub(saving), timing: c.lastSave} // diagnostics only (task c45)
+	c.history.phase(r.ID, r.Phase, c.state.Recall == nil, now)
 	c.markPhase() // a new phase restarts the stall clock (participant_fence.go)
 	return nil
 }

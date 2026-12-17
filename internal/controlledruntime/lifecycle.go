@@ -197,6 +197,7 @@ func (l *runtimeLifecycle) reportRestartLocked(ctx context.Context, view lifecyc
 	l.outcome = &outcome
 	evidence := l.observeLocked(ctx)
 	view.Evidence = &evidence
+	attachTimings(ctx, &evidence, func() ([]byte, error) { return json.Marshal(view) })
 	view, raw := boundRestartOutcome(view, lifecycleOutcomeBytes)
 	if err := protectRestartOutcome(l.supervisor, raw); err != nil {
 		view.ProtectError = evidenceError(err)

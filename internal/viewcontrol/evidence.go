@@ -12,9 +12,12 @@ import (
 )
 
 // LedgerEvidence is inert read-only evidence about the actual protected
-// controller ledger. Digest is the hash SuspendRestart compares; Matches says
-// whether the live in-memory state equals those protected bytes. Counts only
-// describe that state. None of these values is a restart token, source receipt,
+// controller ledger. Digest is the hash SuspendRestart compares (the ledger
+// value, whose cut references cover the stored cuts, task c45); Bytes is
+// what LedgerBytes bounds: the value plus every stored cut value. Matches
+// says whether the live in-memory state equals those protected bytes and the
+// cut bucket holds exactly the retained cuts' keys. Counts only describe
+// that state. None of these values is a restart token, source receipt,
 // physical acknowledgement or restoration authority.
 type LedgerEvidence struct {
 	Digest                                 string
@@ -72,15 +75,8 @@ func (c *Controller) LedgerEvidence(ctx context.Context) (LedgerEvidence, error)
 	if c.closed.Load() || c.poisoned.Load() {
 		return LedgerEvidence{}, fsapi.Unavailable
 	}
-	var protected []byte
-	if err := c.db.View(func(tx *bolt.Tx) error {
-		b := tx.Bucket([]byte(version))
-		if b == nil {
-			return fsapi.Stale
-		}
-		protected = bytes.Clone(b.Get([]byte("state")))
-		return nil
-	}); err != nil {
+	protected, cuts, err := c.protectedLedger()
+	if err != nil {
 		return LedgerEvidence{}, err
 	}
 	live, err := c.rawState()
@@ -88,7 +84,8 @@ func (c *Controller) LedgerEvidence(ctx context.Context) (LedgerEvidence, error)
 		return LedgerEvidence{}, err
 	}
 	s := c.state
-	e := LedgerEvidence{Digest: hash(protected), Bytes: len(protected), Matches: bytes.Equal(live, protected), Sources: len(s.Sources), Leases: len(s.Leases), Reservations: len(s.Reservations), Domains: len(s.Domains), Tickets: len(s.Tickets), Terminal: len(s.Terminal), Recall: s.Recall != nil, Fenced: len(s.Fenced), RetiredFenced: s.retiredFenced()}
+	matches := bytes.Equal(live, protected) && c.storedLengths(cuts) && len(cuts) == len(s.Sources)
+	e := LedgerEvidence{Digest: hash(protected), Bytes: len(protected) + sumValues(cuts), Matches: matches, Sources: len(s.Sources), Leases: len(s.Leases), Reservations: len(s.Reservations), Domains: len(s.Domains), Tickets: len(s.Tickets), Terminal: len(s.Terminal), Recall: s.Recall != nil, Fenced: len(s.Fenced), RetiredFenced: s.retiredFenced()}
 	e.LeaseKinds, e.LeaseRows, e.LeasesOmitted = s.leaseSummary()
 	if c.file != nil {
 		if st, ok := c.file.Sys().(*syscall.Stat_t); ok {
@@ -96,6 +93,31 @@ func (c *Controller) LedgerEvidence(ctx context.Context) (LedgerEvidence, error)
 		}
 	}
 	return e, nil
+}
+
+// protectedLedger reads the committed ledger value and the length of every
+// committed cut value, keyed by sourceKey, without decoding either.
+func (c *Controller) protectedLedger() ([]byte, map[string]int, error) {
+	var protected []byte
+	cuts := map[string]int{}
+	err := c.db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket([]byte(version))
+		if b == nil || b.Bucket(cutBucket) == nil {
+			return fsapi.Stale
+		}
+		protected = bytes.Clone(b.Get([]byte("state")))
+		return b.Bucket(cutBucket).ForEach(func(k, v []byte) error { cuts[string(k)] = len(v); return nil })
+	})
+	return protected, cuts, err
+}
+
+// sumValues is the sum of m's values.
+func sumValues(m map[string]int) int {
+	total := 0
+	for _, n := range m {
+		total += n
+	}
+	return total
 }
 
 // retiredFenced counts the retired fence tombstones.

@@ -3,22 +3,30 @@ package viewcontrol
 // LedgerSchema is the layout version of the protected controller ledger
 // (viewcontrol-v1.db) inside the unchanged EnrollmentVersion bucket. Schema 2
 // replaced the single controller-wide Fence with one fence per domain
-// (Fences). A ledger with another schema, including every schema-1 ledger,
-// is refused on reopen with fsapi.Permission: a controller-wide fence cannot
-// be split into per-domain fences without each guest mount's REOPENED
-// history, so such a ledger is never guessed forward. The one other schema
-// accepted is LedgerSchemaFenced (3), schema 2 with a fenced session
+// (Fences). Schema 4 (task c45) moved the retained source cuts out of the
+// ledger value into their own bucket (cut_store.go): the value names them in
+// Cuts and no longer holds Sources. A ledger with another schema, including
+// every schema-1, schema-2 and schema-3 ledger, is refused on reopen with
+// fsapi.Permission and never migrated: a controller-wide fence cannot be
+// split into per-domain fences without each guest mount's REOPENED history,
+// and a pre-c45 ledger is refused rather than rewritten, because lab volumes
+// enroll fresh (the safest default, recorded in
+// docs/lab/C45-retained-cut-store.md). A binary before c45 accepts only
+// schemas 2 and 3, so it refuses a schema-4 or schema-5 ledger in turn
+// instead of reading a value without Sources. The one other schema accepted
+// is LedgerSchemaFenced (5), schema 4 with a fenced session
 // (ValidLedgerSchema).
-const LedgerSchema = 2
+const LedgerSchema = 4
 
-// LedgerSchemaFenced (3) is schema 2 plus at least one fenced session
-// (participant_fence.go, task 0a4). The first fence moves the ledger to it,
-// so a binary before 0a4, which accepts only schema 2 and ignores Fenced,
-// refuses the ledger instead of serving a fenced session again. A ledger
-// without a fence stays at schema 2 byte for byte. An operator retirement
-// of a fenced session (fenced_retirement.go, task fh4) keeps its row as a
-// tombstone, so a ledger never returns from schema 3 to schema 2.
-const LedgerSchemaFenced = 3
+// LedgerSchemaFenced (5) is schema 4 plus at least one fenced session
+// (participant_fence.go, task 0a4; it was 3, schema 2 plus a fence, before
+// task c45). The first fence moves the ledger to it, so a binary that
+// ignores Fenced refuses the ledger instead of serving a fenced session
+// again. A ledger without a fence stays at schema 4 byte for byte. An
+// operator retirement of a fenced session (fenced_retirement.go, task fh4)
+// keeps its row as a tombstone, so a ledger never returns from schema 5 to
+// schema 4.
+const LedgerSchemaFenced = 5
 
 // ValidLedgerSchema reports whether schema fits a ledger with the given
 // number of fenced sessions: LedgerSchema without a fence, LedgerSchemaFenced with
@@ -28,7 +36,7 @@ func ValidLedgerSchema(schema, fenced int) bool {
 }
 
 // DomainFence returns the physical cache-lifetime fence of one domain
-// (session) in a schema-2 ledger's Fences map.
+// (session) in a ledger's Fences map (schema 2 and later).
 //
 // The guest kernel keeps a fence per mount: it starts at 1 and advances only
 // when that mount's own REOPENED acknowledgement is accepted. The controller

@@ -272,7 +272,7 @@ func (p *primitiveFacts) CheckRecovery(_ context.Context, e Enrollment, ledger j
 	defer p.mu.Unlock()
 	var initial ledgerStateForPrimitive
 	_ = json.Unmarshal(ledger, &initial)
-	initialProof := p.initialExclusion && len(initial.Tickets) == 0 && len(initial.Sources) == 0
+	initialProof := p.initialExclusion && len(initial.Tickets) == 0 && len(initial.Cuts) == 0
 	if p.deny || !sameFact(e, p.enrollment) || (!initialProof && hash(ledger) != p.recovery) {
 		return fsapi.Unavailable
 	}
@@ -849,7 +849,7 @@ func TestControllerMandatoryFactsAndSourceByteNegatives(t *testing.T) {
 
 type ledgerStateForPrimitive struct {
 	Tickets map[string]json.RawMessage
-	Sources map[string]json.RawMessage
+	Cuts    map[string]json.RawMessage
 }
 
 func (r *rig) physical(op string, payload any) {

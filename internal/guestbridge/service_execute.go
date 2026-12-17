@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 )
@@ -18,7 +19,10 @@ import (
 // A mapped (minor 4) controlled cell whose response base the transport has
 // already protected skips the operation: a retry after a transient
 // verification refusal reuses that exact base (nc4, see retainedBase).
+//
+// The request's diagnostic RequestTiming starts here (request_timing.go).
 func (s *Service) Execute(ctx context.Context, n Native, c Command) ([]byte, error) {
+	ctx = receivedTiming(ctx, time.Now())
 	ctx, c, err := s.admitExecution(ctx, n, c)
 	if err != nil {
 		return nil, err
@@ -71,9 +75,15 @@ func (s *Service) admitExecution(ctx context.Context, n Native, c Command) (cont
 
 // checkExecution runs the verification preparation, the execution check, the
 // HELLO gate and the view protocol request check of one admitted command.
+// Prepare's duration goes to the request's diagnostic RequestTiming.
 func (s *Service) checkExecution(ctx context.Context, c Command) error {
 	if c.Protocol != nil && IsControlledProtocol(*c.Protocol) && !missing(s.config.Verification) {
-		if err := s.config.Verification.Prepare(ctx, c); err != nil {
+		started := time.Now()
+		err := s.config.Verification.Prepare(ctx, c)
+		if timing := RequestTimingOf(ctx); timing != nil {
+			timing.Prepare = time.Since(started)
+		}
+		if err != nil {
 			return err
 		}
 	}

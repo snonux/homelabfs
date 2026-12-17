@@ -185,9 +185,9 @@ func TestRecallHistoryRingBound(t *testing.T) {
 	for n := range RecallHistoryLimit + 6 {
 		id := fakeRecall(&h, n, start)
 		for a := range RecallAckLimit + 3 {
-			h.acked(id, RecallAck{Domain: strings.Repeat("d", 36), Phase: "STOPPED", Sequence: uint64(a + 1)}, start.Add(time.Second))
+			h.acked(id, RecallAck{Domain: strings.Repeat("d", 36), Phase: "STOPPED", Sequence: uint64(a + 1)}, RecallAckTiming{}, start.Add(time.Second))
 		}
-		h.acked(id, RecallAck{Domain: strings.Repeat("d", 36), Phase: "STOPPED", Sequence: 1}, start.Add(2*time.Second))
+		h.acked(id, RecallAck{Domain: strings.Repeat("d", 36), Phase: "STOPPED", Sequence: 1}, RecallAckTiming{}, start.Add(2*time.Second))
 	}
 	if len(h.records) != RecallHistoryLimit || h.total != RecallHistoryLimit+6 || h.records[0].ID != "recall-6" {
 		t.Fatalf("ring %d records, total %d, oldest %s", len(h.records), h.total, h.records[0].ID)
@@ -233,7 +233,7 @@ func TestRecallHistoryEvidenceRoundTrip(t *testing.T) {
 	}
 	start := time.Date(2026, 11, 20, 1, 2, 3, 4000, time.UTC)
 	id := fakeRecall(&h, 1, start)
-	h.acked(id, RecallAck{Domain: "session-a", Phase: "STOPPED", Sequence: 4, Blocked: 3, BlockedMicros: 70, CheckMicros: 5}, start.Add(time.Millisecond))
+	h.acked(id, RecallAck{Domain: "session-a", Phase: "STOPPED", Sequence: 4, Blocked: 3, BlockedMicros: 70, CheckMicros: 5}, RecallAckTiming{}, start.Add(time.Millisecond))
 	h.phase(id, "DRAIN", false, start.Add(2*time.Millisecond))
 	h.phase(id, "", true, start.Add(3*time.Millisecond))
 	want := h.snapshot()

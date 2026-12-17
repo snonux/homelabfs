@@ -109,11 +109,19 @@ func (t *Transport) worker(queue <-chan job) {
 // runJob dispatches one accepted cell and protects its response. It reports
 // whether the cell goes back into the retry ring (a transient refusal).
 func (t *Transport) runJob(j job) (retry bool) {
+	started := time.Now()
 	invocation, active := t.beginJob(j.id)
 	if !active {
 		return false
 	}
 	executionContext := context.WithValue(context.Background(), mappingWorkerKey{}, mappingWorker{transport: t, cell: j.id, invocation: invocation})
+	if j.timing != nil { // diagnostics only (task c45)
+		if j.timing.Attempts == 0 {
+			j.timing.Started = started
+		}
+		j.timing.Attempts++
+		executionContext = withTiming(executionContext, j.timing)
+	}
 	raw, e := t.service.Execute(executionContext, j.native, j.command)
 	t.mu.Lock()
 	invocation.live = false
@@ -196,6 +204,7 @@ func (t *Transport) publishResponse(id uint64, raw []byte, frames, seen [][]byte
 		c.terminal.Phase = "TERMINAL_RESPONDED"
 	}
 	if t.protectLocked(id) == nil {
+		c.timing.MarkPublished() // diagnostics only (task c45)
 		_ = t.protectedPoint("response")
 	}
 }

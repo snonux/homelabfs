@@ -116,6 +116,9 @@ func (p *Producer) Prepare(ctx context.Context, c guestbridge.Command) error {
 //     and per resend (zq3-r8 R8-1).
 //   - Everything else, including a VIEW_ACK for another admission's scope,
 //     reuses an observation younger than admissionReuse.
+//
+// The VIEW_ACK decision on its own admission, and the probe's start and
+// duration, go to the request's diagnostic timing (ackProbeTiming).
 func (p *Producer) refreshFor(ctx context.Context, a *Admission, c guestbridge.Command) error {
 	if a == nil {
 		return fsapi.Permission
@@ -124,12 +127,31 @@ func (p *Producer) refreshFor(ctx context.Context, a *Admission, c guestbridge.C
 	case c.Op == "SESSION_RETIRE":
 		return a.Refresh(ctx)
 	case c.Op == "VIEW_ACK" && p.facts.admission(c.Context) == a:
+		timing := guestbridge.RequestTimingOf(ctx)
 		if a.measuredACK(c.Context, c.Payload, admissionReuse) {
+			ackProbeTiming(timing, guestbridge.ProbeReused, time.Time{})
 			return nil
 		}
-		return a.Refresh(ctx)
+		started := time.Now()
+		err := a.Refresh(ctx)
+		ackProbeTiming(timing, guestbridge.ProbeProbed, started)
+		return err
 	}
 	return a.refreshIfOlder(ctx, admissionReuse)
+}
+
+// ackProbeTiming records a VIEW_ACK's probe decision and, for a probe that
+// started at started, its start and duration (diagnostics only, task c45).
+// The duration is the whole Refresh call, a wait for an in-flight probe
+// included. timing is nil outside a bridge request.
+func ackProbeTiming(timing *guestbridge.RequestTiming, decision string, started time.Time) {
+	if timing == nil {
+		return
+	}
+	timing.Probe = decision
+	if !started.IsZero() {
+		timing.ProbeStarted, timing.ProbeTook = started, time.Since(started)
+	}
 }
 
 // Produce verifies actual retained bytes/events or an exact protected full-
