@@ -450,7 +450,10 @@ repository root before committing a doc change:
   +10 lines and +2 KiB), which the doc's split removes; and every other
   live doc over 150 lines starts with a summary block (`> **What:** ...
   **When:** ... **Sections:** ...`, or `**Parts:**` for a split doc) in its
-  first 12 lines (task v55).
+  first 12 lines (task v55). With `--base REV` (CI passes the merge base of
+  a pull request, or the commit before a push to main) it also compares the
+  list with its version at REV: no doc newly listed, no count raised, no
+  existing margin raised.
 - `doc_index.py check`: `docs/Index.md` lists every live Markdown file once
   and every other file sits under a listed history folder; the index itself
   stays within 200 lines and 24 KiB and matches `doc_index.py write`
@@ -467,11 +470,13 @@ A live doc over 600 lines becomes an index plus parts with
 `split_doc.py split DOC` (task v55): the doc keeps its title, a summary block
 and the text before its first `##` heading; the rest moves unchanged, except
 rebased link targets, into parts under a folder named after it, each under
-600 lines with its own summary block. The index ends with a section map: an
+600 lines and within 48 KiB with its own summary block (a `##` section over
+48 KiB is cut at a `###` or `####` heading). The index ends with a section map: an
 `<a id>` per old heading, so every old `DOC.md#anchor` link still lands, one
 click from the part. The parts table gives the old line ranges for line
-citations. Each part gets its own indented line under the doc in
-`docs/Index.md` (`SPLITS` in `doc_index.py`). The split's config is in
+citations. The parts folder gets one indented line under the doc in
+`docs/Index.md` (`SPLITS` in `doc_index.py`), with the number of parts and
+their size classes; the doc's Parts table says what each part holds. The split's config is in
 `split_doc.py`; remove the doc from `oversized-docs.txt` in the same change.
 
 `check_doc_size.py` and `doc_index.py` consider only Markdown files git

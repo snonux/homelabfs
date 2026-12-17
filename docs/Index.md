@@ -52,55 +52,42 @@
 
 ## Specs: replication, commit and safety
 
-- [docs/spec/Replication-protocol.md](spec/Replication-protocol.md) (L): All-origin normal replication, commitment and visibility.
+- [docs/spec/Replication-protocol.md](spec/Replication-protocol.md) (S): All-origin normal replication, commitment and visibility.
+  - [docs/spec/Replication-protocol/](spec/Replication-protocol/) (5 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Replication-protocol-formation-recovery.md](spec/Replication-protocol-formation-recovery.md) (M): Part: operator recovery of a half-formed W1 formation group (055).
 - [docs/spec/Replication-protocol-W1-config.md](spec/Replication-protocol-W1-config.md) (S): Part of the replication protocol: replication-serve's W1 configuration keys (task 155).
-- [docs/spec/Takeover.md](spec/Takeover.md) (L): Ownership, fencing, takeover and closure recovery (safety spec).
+- [docs/spec/Takeover.md](spec/Takeover.md) (S): Ownership, fencing, takeover and closure recovery (safety spec).
+  - [docs/spec/Takeover/](spec/Takeover/) (10 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Durability.md](spec/Durability.md) (M): Durability and read-freshness contract (safety spec).
 - [docs/spec/Emergency.md](spec/Emergency.md) (S): Emergency activation, admission and exit protocol.
-  - [01-scope-interface-control.md](spec/Emergency/01-scope-interface-control.md) (M): Composition, scope, operator interface and control.
-  - [02-activation-commit-admission.md](spec/Emergency/02-activation-commit-admission.md) (M): Activation, local-only commit and peer admission.
-  - [03-exit-retention-gates.md](spec/Emergency/03-exit-retention-gates.md) (M): Exit, retention, gates and validation.
+  - [docs/spec/Emergency/](spec/Emergency/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Emergency-format.md](spec/Emergency-format.md) (S): Emergency-capable on-disk format 2.0 (safety spec).
-  - [01-objects-references-journal.md](spec/Emergency-format/01-objects-references-journal.md) (M): Primitives, references, journal 2.0 and bindings.
-  - [02-control-loss-checkpoint-objects.md](spec/Emergency-format/02-control-loss-checkpoint-objects.md) (M): Control, loss identity and checkpoint objects.
-  - [03-gates-and-golden-vectors.md](spec/Emergency-format/03-gates-and-golden-vectors.md) (M): Reader gates, golden vectors and EM02.
-  - [04-format-2-1-decisions.md](spec/Emergency-format/04-format-2-1-decisions.md) (M): Format 2.1: normal3 composition, D1-D11.
-  - [05-format-2-1-vectors.md](spec/Emergency-format/05-format-2-1-vectors.md) (M): Format 2.1: transport, golden vectors, open questions.
-  - [06-em-decisions.md](spec/Emergency-format/06-em-decisions.md) (M): EM03 to EM17 implementation decisions.
-- [docs/spec/Normal-format.md](spec/Normal-format.md) (L): All-origin normal format 3.0 and its kind registry.
+  - [docs/spec/Emergency-format/](spec/Emergency-format/) (6 parts, M): pick one part from the doc's Parts table; never load the folder whole.
+- [docs/spec/Normal-format.md](spec/Normal-format.md) (S): All-origin normal format 3.0 and its kind registry.
+  - [docs/spec/Normal-format/](spec/Normal-format/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Transport.md](spec/Transport.md) (M): Replication transport 1.0: authenticated bounded sessions.
 - [docs/spec/Coordination.md](spec/Coordination.md) (M): etcd and memory backends for ownership allocation and admission.
 - [docs/spec/Static-cluster.md](spec/Static-cluster.md) (M): Static cluster membership and durable node lifetimes.
 - [docs/spec/Preferred-owner.md](spec/Preferred-owner.md) (S): Periodic preferred ownership and cooperative handoff.
-  - [01-measurement-decision-handoff.md](spec/Preferred-owner/01-measurement-decision-handoff.md) (M): Measurement, decision rule and handoff.
-  - [02-sn14-placement-wire.md](spec/Preferred-owner/02-sn14-placement-wire.md) (M): SN14: placement wire, numbers and D9/D10.
+  - [docs/spec/Preferred-owner/](spec/Preferred-owner/) (2 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Transactions.md](spec/Transactions.md) (S): Cross-volume transactions.
-  - [01-placement-api-identity-ordering.md](spec/Transactions/01-placement-api-identity-ordering.md) (M): Placement, API, identity and ordering.
-  - [02-transitions-recovery-durability.md](spec/Transactions/02-transitions-recovery-durability.md) (M): Transitions, recovery, durability and failures.
-  - [03-sn20-schemas-sn23-phases.md](spec/Transactions/03-sn20-schemas-sn23-phases.md) (M): SN20 byte schemas and the SN23 phase machine.
+  - [docs/spec/Transactions/](spec/Transactions/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Volumes.md](spec/Volumes.md) (M): Volumes and replication-group boundaries.
 - [docs/spec/Public-claims.md](spec/Public-claims.md) (M): Ordinary public bindings and the durable claim ledger.
 - [docs/spec/Logical-views.md](spec/Logical-views.md) (S): Bounded committed owner RAM views.
 - [docs/spec/View-barriers.md](spec/View-barriers.md) (M): Stopped domains, reserved drains and view installation.
 - [docs/spec/Checkpoints.md](spec/Checkpoints.md) (S): Checkpoints, bootstrap and all-origin reclamation.
-  - [01-closure-checkpoint-and-release.md](spec/Checkpoints/01-closure-checkpoint-and-release.md) (M): Closure checkpoint, publication, retention, RC05 E1-E2.
-  - [02-rc05-policy-grants-resync-layout.md](spec/Checkpoints/02-rc05-policy-grants-resync-layout.md) (M): RC05 E3-E6: replica policy, grants, resync, layout.
-  - [03-step-lists-and-v1-local.md](spec/Checkpoints/03-step-lists-and-v1-local.md) (M): D04/D05 step lists and the scoped v1 implementation.
+  - [docs/spec/Checkpoints/](spec/Checkpoints/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Versioning.md](spec/Versioning.md) (M): Versioning and rolling-upgrade compatibility.
 - [docs/spec/Power-lifecycle.md](spec/Power-lifecycle.md) (M): Isolated cluster shutdown, maintenance and cold start.
 - [docs/spec/Backup-policy.md](spec/Backup-policy.md) (S): Disposable canary backup and restore policy.
-  - [01-policy.md](spec/Backup-policy/01-policy.md) (M): Recovery unit, manifests, keys, retention and restore authority.
-  - [02-restore-plan-and-barrier.md](spec/Backup-policy/02-restore-plan-and-barrier.md) (M): Restore plan and the SN08 barrier protocol.
-  - [03-stale-clients-restore-sn09-sn10.md](spec/Backup-policy/03-stale-clients-restore-sn09-sn10.md) (M): Stale clients, restore routes, SN09 and SN10.
+  - [docs/spec/Backup-policy/](spec/Backup-policy/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 
 ## Specs: local core and operations
 
 - [docs/spec/Filesystem-service.md](spec/Filesystem-service.md) (M): Single-volume filesystem service.
 - [docs/spec/Journal-format.md](spec/Journal-format.md) (S): Journal records and segments.
-  - [01-bytes-frames-schemas.md](spec/Journal-format/01-bytes-frames-schemas.md) (M): Bytes, frames, shared schemas and redo.
-  - [02-record-kinds-and-segments.md](spec/Journal-format/02-record-kinds-and-segments.md) (M): Record kinds, segments and recovery.
-  - [03-byte-vectors.md](spec/Journal-format/03-byte-vectors.md) (M): Reproducible byte vectors and verification.
+  - [docs/spec/Journal-format/](spec/Journal-format/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Journal-segments.md](spec/Journal-segments.md) (M): Local journal segment implementation.
 - [docs/spec/Backing-store.md](spec/Backing-store.md) (M): Backing store and stable object identity.
 - [docs/spec/Storage-implementation.md](spec/Storage-implementation.md) (M): Local backing-store implementation boundary.
@@ -116,19 +103,15 @@
 - [docs/spec/Kernel-policy.md](spec/Kernel-policy.md) (M): Canary kernel and artifact policy.
 - [docs/spec/Acceptance-profiles.md](spec/Acceptance-profiles.md) (M): Synthetic canary acceptance profiles.
 - [docs/spec/Disposable-behavior.md](spec/Disposable-behavior.md) (M): Disposable native behavior command.
-- [docs/spec/Simulation.md](spec/Simulation.md) (L): Deterministic core simulation and its scenario lists.
+- [docs/spec/Simulation.md](spec/Simulation.md) (S): Deterministic core simulation and its scenario lists.
+  - [docs/spec/Simulation/](spec/Simulation/) (5 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Transaction-simulation.md](spec/Transaction-simulation.md) (S): Deterministic transaction simulation.
 - [docs/spec/History-oracle.md](spec/History-oracle.md) (S): External history oracle and bounded scenarios.
 
 ## Formal models
 
 - [spec/tla/README.md](../spec/tla/README.md) (S): TLA+ models: what each checks and how to run it.
-  - [01-fixed-owner.md](../spec/tla/models/01-fixed-owner.md) (M): Fixed-owner replication model.
-  - [02-ownership-transfer-and-takeover.md](../spec/tla/models/02-ownership-transfer-and-takeover.md) (M): Ownership transfer and takeover during transactions.
-  - [03-cross-volume-transactions.md](../spec/tla/models/03-cross-volume-transactions.md) (M): Cross-volume transactions model.
-  - [04-emergency.md](../spec/tla/models/04-emergency.md) (M): Emergency activation and exit (nx3), EM10 and EM19.
-  - [05-coordination-checkpoints-handles.md](../spec/tla/models/05-coordination-checkpoints-handles.md) (M): Coordination, checkpoints (qx3) and handles (px3).
-  - [06-transport-and-all-origin.md](../spec/tla/models/06-transport-and-all-origin.md) (M): Transport incarnation and all-origin commitment (dz3).
+  - [spec/tla/models/](../spec/tla/models/) (6 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [spec/tla/AllOrigin-results.md](../spec/tla/AllOrigin-results.md) (M): All-origin bounded model verification results (dz3).
 - [spec/tla/OriginTransactions-results.md](../spec/tla/OriginTransactions-results.md) (M): Two-volume transaction composition results (hz3).
 - [spec/tla/Placement-results.md](../spec/tla/Placement-results.md) (M): Placement transition with a fourth node, results (nr3).
@@ -143,6 +126,7 @@
 - [docs/Integration-tests.md](Integration-tests.md) (S): Native integration scenarios, assertions and gates.
 - [docs/Lab-operations.md](Lab-operations.md) (M): Lab operations, scripts, results and current state; read before lab work.
 - [docs/Lab-replication.md](Lab-replication.md) (S): Lab replication from f3 to f2; read before recovery.
+- [docs/lab/NFS7-window-plan.md](lab/NFS7-window-plan.md) (M): NFS7 (task a55) lab window plan: network, tools, send-queue test, hard mounts, NFS6 profile (not run).
 - [docs/Lab-readiness.md](Lab-readiness.md) (S): Plan-bound boot and restoration readiness.
 - [docs/Lab-runner.md](Lab-runner.md) (M): Plan-bound lab runner (hfs-lab).
 - [docs/FreeBSD-test-lab.md](FreeBSD-test-lab.md) (S): Disposable three-VM FreeBSD lab, memory admission and cleanup.

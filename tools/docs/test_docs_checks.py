@@ -106,8 +106,51 @@ class DocSizeTests(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 size.read_exemptions(text)
 
+    def test_bad_margin_dates_are_rejected(self):
+        for date in ("2026-13-01", "2026-02-30", "2026-00-10"):
+            with self.subTest(date=date), self.assertRaises(ValueError):
+                size.read_exemptions(f"700 90000 docs/a.md\n"
+                                     f"margin docs/a.md: +1 lines / +1 bytes, r, {date}\n")
+
+    def test_byte_limit_is_pinned(self):
+        # 48 KiB; AGENTS.md and docs/Test-automation.md state this number.
+        self.assertEqual(size.MAX_BYTES, 49152)
+
+    def test_measure_counts_an_unterminated_last_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp, "a.md")
+            for data, want in ((b"", (0, 0)), (b"a\nb", (2, 3)), (b"a\nb\n", (2, 4)),
+                               (b"x", (1, 1))):
+                p.write_bytes(data)
+                with self.subTest(data=data):
+                    self.assertEqual(size.measure(p), want)
+
+    def test_list_may_not_grow_against_the_base(self):
+        base = ("700 90000 docs/a.md\n800 99000 docs/b.md\n"
+                "margin docs/a.md: +2 lines / +10 bytes, r, 2026-12-17\n")
+        same = size.base_problems(base, base)
+        self.assertEqual(same, [])
+        shrunk = "650 90000 docs/a.md\n"  # b split, a shrank, margin gone
+        self.assertEqual(size.base_problems(shrunk, base), [])
+        new_margin = base.replace("+2 lines", "+1 lines") + \
+            "margin docs/b.md: +1 lines / +1 bytes, fix, 2026-12-17\n"
+        self.assertEqual(size.base_problems(new_margin, base), [])
+        for cur, want in (
+                (base + "601 50000 docs/c.md\n", "docs/c.md: not listed at the base"),
+                (base.replace("700 90000", "701 90000"), "docs/a.md: lines raised from 700 to 701"),
+                (base.replace("800 99000", "800 99001"), "docs/b.md: bytes raised from 99000 to 99001"),
+                (base.replace("+10 bytes", "+11 bytes"), "docs/a.md: margin bytes raised from 10 to 11")):
+            with self.subTest(want=want):
+                found = size.base_problems(cur, base)
+                self.assertEqual(len(found), 1, found)
+                self.assertIn(want, found[0])
+
+    def test_unreadable_base_list_is_a_failure(self):
+        with self.assertRaises(ValueError):
+            size.base_problems("700 90000 docs/a.md\n", "700 docs/a.md\n")
+
     def test_committed_list_matches_repository(self):
-        self.assertEqual(size.main(), 0)
+        self.assertEqual(size.main([]), 0)
 
 
 SUMMARY = "# T\n\n> **What:** a doc. **When:** never.\n> **Sections:** A; B.\n\n"
@@ -285,6 +328,14 @@ class SplitTests(unittest.TestCase):
         self.assertIn("docs/Prose.md", naming)
         self.assertEqual(sd.verify("docs/Long.md")[0], [])
 
+    def test_part_or_index_over_the_byte_limit_fails(self):
+        self.assertEqual(sd.verify("docs/Long.md")[0], [])
+        with mock.patch.object(sd, "MAX_PART_BYTES", 200):
+            found = "\n".join(sd.verify("docs/Long.md")[0])
+        self.assertIn("docs/Long/01-one.md: ", found)
+        self.assertIn("bytes, over 200", found)
+        self.assertIn("docs/Long.md: ", found)
+
     def test_missing_part_and_coverage_fail(self):
         (self.root / "docs/Long/02-two.md").unlink()
         (self.root / "docs/Long/03-extra.md").write_text("# x\n")
@@ -406,9 +457,10 @@ class IndexTests(unittest.TestCase):
             text = idx.render(root)
             (root / idx.INDEX).write_text(text)
             self.assertEqual(idx.problems(root), [])
+            # One line per parts folder, not one per part (task v55 round 2).
             self.assertIn("- [docs/A.md](A.md) (S): a.\n"
-                          "  - [01-x.md](A/01-x.md) (M): First half.\n"
-                          "  - [02-y.md](A/02-y.md) (S): Second half.\n", text)
+                          "  - [docs/A/](A/) (2 parts, S to M): " + idx.PARTS_LINE + "\n\n", text)
+            self.assertNotIn("01-x.md", text)
             (root / "docs/A/01-x.md").unlink()
             (root / "docs/A/02-y.md").unlink()
             self.assertIn("split doc has no parts: docs/A.md (docs/A/)", idx.problems(root))

@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 22:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 23:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -273,3 +273,4 @@ working mount.
 | 12-17 21:35 | 565 merged; second S4a part being written, first commit pushed; 665 in its second review | two cloud workers (S4a, 855) stood still up to an hour at permission prompts nobody can answer; the 23:05 (21:05Z) check missed it | both restarted by the main agent, its sweep now flags such prompts; I now read the workers' own logs at each check |
 | 12-17 22:05 | 665 and 065 merged: reads nearly flat, saves much faster; second S4a part written, in final tests | 855 sent back once more for one test that fails by chance | nothing to steer; both workers checked directly, both active |
 | 12-17 22:35 | 855 merged (NFS in the real daemon, off by default); 765, 465, 255 and v55 round 2 started | one outdated test failed on main for about 1.5 hours: a package that uses the changed code was not tested before the merge | fixed by the main agent; new rule: test all users of changed code before a merge, full suite after each storage merge; lab window plan to be drafted now |
+| 12-17 23:05 | no merge in this half hour; second S4a part in its safety review; 765 in review; 465 and 255 pushed; lab window plan written, its review found five safety gaps, now corrected | none | nothing to steer; nothing touches the lab before the plan passes |

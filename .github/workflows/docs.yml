@@ -19,13 +19,24 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the size check compares with the merge base
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Documentation checks
         run: |
           python3 tools/docs/check_readme_size.py
-          python3 tools/docs/check_doc_size.py
+          # The size limits may only shrink: compare oversized-docs.txt with
+          # the merge base (pull request) or the previous head (push). A
+          # missing base (new branch, force-push) falls back to the plain check.
+          base=""
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            base=$(git merge-base HEAD "origin/${{ github.base_ref }}")
+          elif git cat-file -e "${{ github.event.before }}^{commit}" 2>/dev/null; then
+            base="${{ github.event.before }}"
+          fi
+          python3 tools/docs/check_doc_size.py ${base:+--base "$base"}
           python3 tools/docs/doc_index.py check
           python3 tools/docs/check_links.py --live
           (cd tools/docs && python3 -m unittest)

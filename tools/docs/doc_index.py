@@ -6,9 +6,10 @@
 
 Every live Markdown file has exactly one line in LIVE below (path, one-sentence
 purpose; the size class is computed). A doc split into an index plus parts
-(task v55, tools/docs/split_doc.py) has its parts folder in SPLITS; each part
-gets its own line, indented under the doc, with the purpose taken from the
-part's title (the text after the first ": " of its first line). History is listed per folder or file
+(task v55, tools/docs/split_doc.py) has its parts folder in SPLITS; the folder
+gets one line, indented under the doc, with the number of parts and their
+size classes (task v55 round 2: one line per folder keeps this index small;
+the doc's own Parts table says what each part holds). History is listed per folder or file
 pattern in HISTORY, not per file. Only files git tracks are considered
 (`git ls-files`); outside a git work tree the script walks the tree instead.
 Skipped either way: any `evidence/`, `vendor/` or `node_modules/` directory,
@@ -35,6 +36,7 @@ SKIP_DIRS = {".git", "evidence", "vendor", "node_modules"}
 INDEX_MAX_LINES = 200
 INDEX_MAX_BYTES = 24 * 1024
 SMALL, MEDIUM = 150, 600
+PARTS_LINE = "pick one part from the doc's Parts table; never load the folder whole."
 
 LIVE = [
     ("Get started", [
@@ -137,6 +139,7 @@ LIVE = [
         ("docs/Integration-tests.md", "Native integration scenarios, assertions and gates."),
         ("docs/Lab-operations.md", "Lab operations, scripts, results and current state; read before lab work."),
         ("docs/Lab-replication.md", "Lab replication from f3 to f2; read before recovery."),
+        ("docs/lab/NFS7-window-plan.md", "NFS7 (task a55) lab window plan: network, tools, send-queue test, hard mounts, NFS6 profile (not run)."),
         ("docs/Lab-readiness.md", "Plan-bound boot and restoration readiness."),
         ("docs/Lab-runner.md", "Plan-bound lab runner (hfs-lab)."),
         ("docs/FreeBSD-test-lab.md", "Disposable three-VM FreeBSD lab, memory admission and cleanup."),
@@ -175,6 +178,10 @@ SPLITS = {
     "docs/spec/Transactions.md": "docs/spec/Transactions/",
     "docs/spec/Preferred-owner.md": "docs/spec/Preferred-owner/",
     "spec/tla/README.md": "spec/tla/models/",
+    "docs/spec/Takeover.md": "docs/spec/Takeover/",
+    "docs/spec/Normal-format.md": "docs/spec/Normal-format/",
+    "docs/spec/Simulation.md": "docs/spec/Simulation/",
+    "docs/spec/Replication-protocol.md": "docs/spec/Replication-protocol/",
 }
 
 # 9p and zq3 were frozen on 2026-12-17. Only the files that existed then are
@@ -292,10 +299,11 @@ def parts_of(doc, files):
     return [f for f in files if folder and f.startswith(folder)]
 
 
-def part_title(path, root=ROOT):
-    first = (root / path).read_text().split("\n", 1)[0]
-    title = first.split(": ", 1)[1] if ": " in first else first.lstrip("# ")
-    return title.rstrip(".") + "."
+def parts_line(doc, parts, root=ROOT):
+    """The one index line for doc's parts folder."""
+    classes = sorted({size_class(p, root) for p in parts}, key="SML".index)
+    span = classes[0] if len(classes) == 1 else f"{classes[0]} to {classes[-1]}"
+    return f"  - [{SPLITS[doc]}]({link(SPLITS[doc])}) ({len(parts)} parts, {span}): {PARTS_LINE}\n"
 
 
 def render(root=ROOT):
@@ -314,10 +322,9 @@ def render(root=ROOT):
         out += ["\n", f"## {group}\n", "\n"]
         for path, purpose in docs:
             out.append(f"- [{path}]({link(path)}) ({size_class(path, root)}): {purpose}\n")
-            for part in parts_of(path, files):
-                name = part[len(SPLITS[path]):]
-                out.append(f"  - [{name}]({link(part)}) ({size_class(part, root)}): "
-                           f"{part_title(part, root)}\n")
+            parts = parts_of(path, files)
+            if parts:
+                out.append(parts_line(path, parts, root))
     out += ["\n", "## History: do not load unless needed\n", "\n",
             "Frozen or superseded material, one line per folder. Open a file only when\n",
             "a task names it.\n", "\n"]

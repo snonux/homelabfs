@@ -1,0 +1,386 @@
+# Ownership, fencing and takeover, part 8 of 10: RC01 P4-P7, decision summary, RC07 and RC08 notes
+
+> **What:** part 8 of 10 of [Ownership, fencing and takeover](../Takeover.md),
+> lines 3199-3571 of the old single file, moved unchanged except rebased links
+> (task v55). **When:** for promise monotonicity, session rights, the
+> per-domain close handshake, detected versus fence-completed records and
+> RC07/RC08. **Sections:** Graph rule for promise monotonicity (P4); A new
+> incarnation cannot revive old session rights (P5); Per-domain close
+> handshake (P6); Detected versus fence-completed records (P7); RC01 decision
+> summary; RC07 implementation notes; and 1 more. This summary is not
+> normative; the text below decides.
+
+<!-- moved text below, unchanged except rebased links (task v55) -->
+### Graph rule for promise monotonicity (P4)
+
+`VerifyNormalGraph` currently checks no promise relation
+([Normal format](../Normal-format.md#sources-recovery-and-local-storage-seam)).
+RC07 adds these rules over every `TransitionPromise` value embedded anywhere
+in the graph (in `NormalRecovery` reports and equivalents, and in any later
+kind that embeds one):
+
+- **G-P1 One transition, one promise per predecessor.** Inside one
+  `NormalRecovery`, every `Reports[i].Promise` and `Equivalents[j].Promise`
+  shares one `Transition`, `Epoch`, `Term` and `RegistryRevision` (P1b).
+  Promises with the same `PredecessorAuthority` are byte-identical. Every
+  entry of `Predecessors` is named by at least one report or equivalent
+  promise, so no predecessor is left unclosed.
+- **G-P2 Predecessor binding.** Each promise's `PredecessorAuthority` equals
+  `NormalAuthorityHash` of one entry of the record's `Predecessors`, and its
+  `RegistryRevision` is at most `Authority.RegistryRevision`. Every
+  predecessor has the same `Cluster` and `RecoveryGeneration` as `Authority`.
+- **G-P3 Common counters.** For every volume of `Authority.Volumes` that is
+  also in a predecessor's `Volumes`, the successor's `NormalVolume.Epoch`
+  equals the promise `Epoch` (P1a) and is strictly greater than that
+  predecessor's `NormalVolume.Epoch`.
+- **G-P4 Pairwise order within one counter lineage.** A normal graph never
+  spans two recovery generations: an embedded promise whose predecessor
+  authority is in the graph with another `RecoveryGeneration` fails. Counters
+  are per-volume lineages (P1a makes them common only inside one
+  transition), so order is required only between **related** promises:
+  - For **any** two embedded promises: the same `Transition` and the same
+    `PredecessorAuthority` require identical bytes; the same `Transition`
+    requires the same `Epoch`, `Term` and `RegistryRevision`.
+  - Two promises with different `Transition` are **related** when their
+    predecessor authorities (resolved in the graph) directly share a volume
+    UUID, or when the recovery of one is an **ancestor** of the recovery of
+    the other through G-P5 links: R1 is an ancestor of R2 when R1's
+    `Authority` is among R2's `Predecessors`, or among the `Predecessors` of
+    an ancestor of R2. Relatedness is not transitive beyond that: two
+    recoveries that are only both ancestors of one join (siblings) stay
+    unrelated.
+  - Related promises must have both `Epoch` and `Term` strictly ordered in the
+    same direction: equal counters or a crossing pair (one higher epoch, the
+    other higher term) fail.
+  - Unrelated promises are left unordered. Two independent closures may each
+    hold a promise at the same counters with different `Transition`, or at
+    crossing counters, exactly as their separate volume floors in the store
+    (P2) allow.
+
+  Decided 2026-12-12 under the owner's delegation (review round 2); the owner
+  may override.
+- **G-P5 Chained recoveries.** If recovery R2 lists, in `Predecessors`, the
+  `Authority` of a recovery R1 that is also in the graph, R2's promises are
+  strictly greater than R1's under the P2 order.
+
+Failure is a graph-verification error, like an absent edge. These rules prove
+only consistency **inside the supplied graph**. Monotonicity against promises
+outside the graph remains the participant store's job (P2, P3), and passing
+the rules proves no sync, exclusion or activation.
+
+### A new incarnation cannot revive old session rights (P5)
+
+Session rights are grants, choices, memory acceptances, receipts, M and B
+roles, frontend view domains and owner-read service. Each is bound to the
+exact `(node, incarnation, installed authority hash)` it was issued under.
+
+- A new incarnation starts with **no** rights. It gains them only when an
+  installed authority names that exact incarnation (`INSTALLING` here, or the
+  `7r3` install for a restart under continuous A). Until then it is
+  recovery-only, as the R17 handshake already requires.
+- Incarnation UUIDs are unordered. "Older" is defined by installation, not by
+  comparing UUIDs: a peer accepts normal traffic only from the incarnation
+  that its installed authority names for that node. Every other incarnation
+  of the node is recovery-only or refused, including one that comes back with
+  a restored control root and an old incarnation UUID. `cluster.Start` writes
+  a fresh incarnation on every lifetime, so a correct node never reuses one.
+- Promise floors are per node and persist across incarnations. A promise
+  accepted by incarnation I1 binds I2.
+- A grant issued to I1 can never be COMMITted by I2. I2 may DECLINE it only
+  through the R17 seal route.
+- Transport reconnect of the **same** incarnation keeps its rights only if
+  that incarnation is still the one installed and its RAM was continuous. A
+  paused process that resumes after a transfer (F02) still holds the same
+  incarnation, but its authority hash is no longer installed anywhere that
+  holds the higher promise. Its grants, choices and receipts are refused, and
+  its own local frontend is closed only by positive exclusion (P6). No elapsed
+  time, TTL or reconnect revives it.
+- An old descriptor, handle or cached mapping opened under I1 or under a
+  superseded authority fails explicitly after the transfer (stale handle or
+  I/O error). It never returns data from another authority's view.
+
+### Per-domain close handshake (P6)
+
+The inventory is taken in `DISCOVERED`, **per predecessor authority**: for
+each predecessor `Auth_k` of the transition, its S, its used A/B incarnations
+and every enrolled reader/cache domain still carrying obligations under it.
+A larger inventory found later restarts discovery. A domain of `Auth_k` is
+closed with that predecessor's promise `P_k` (P1b); a node that serves under
+two predecessors (it is in both S sets) closes each of its domains with the
+matching `P_k`. `CLOSING` is complete only when every domain of every
+predecessor has one **close record** bound to its `P_k`, and all `P_k` share
+one `Transition`. Below, `P` stands for the `P_k` of the domain's
+predecessor.
+
+| Domain | Positive cooperative close | Close by exclusion |
+| --- | --- | --- |
+| **Sequencer grant gate** (old A) | A persists `P` (P1), stops new grants, reservations and publication under the predecessor, serializes after every grant already handed to its async append, flushes those frames, and replies `CLOSED(P)` with its issued frontier. | A physical fence attestation covering A's execution domain. It closes the gate but supplies no frontier: the survey then needs A's report from a recovery-only reporter on its intact disk, or complete sealed reports of all S ([replacement rule](01-recovery-unit-and-restart.md#all-origin-transition-state-machine)). |
+| **Origin choice right** (each O in every old S) | O persists `P`, waits for any in-flight local append or sync to finish (its outcome goes in the report), then refuses every later COMMIT under the predecessor. It may still write a DECLINE for a pending grant, which the report includes. It replies `CLOSED(P)`. | Fence attestation of O's execution domain, plus the replacement rule for its report. |
+| **Partner memory right** (used B incarnations) | B persists `P`, stops emitting acceptances under the predecessor, serializes after pending emissions and replies `CLOSED(P)` with its retained acceptances. | Fence attestation of B's domain. B's lost RAM is then reported as lost RAM, never as absent. |
+| **Reader/cache view domain** (each FUSE mount, the NFS front end by the [cache domain rule](../../NFS-guest-path.md#cache-domain-rule), or a frozen retained-9p session) | The frontend barrier contract: new I/O gated, dirty mappings flushed into ordered origin requests or reported, descriptors and mappings revoked, caches invalidated, all bound to `P`, then `CLOSED(P)`. A disconnected client is still a domain to close. NFS: `CLOSED` = `Revoke` returns nil = `Quiesced()` ([NFS4](../../NFS4-result.md)); `ErrNotClosed` is not a close. | Fence attestation whose coverage encloses the domain (for example the native VM stop for a mount and its clients inside one guest). |
+
+Rules common to all rows:
+
+- **Positive only.** A close counts only on `CLOSED(P)` received from the
+  domain, or a verified fence attestation covering it. Timeouts, dead sockets,
+  silence, TTL expiry, lease loss and "detected" records (P7) are never a
+  close.
+- **Persist before acknowledge.** A participant replies `CLOSED(P)` only after
+  `P` is synced for every volume of its predecessor (P1). The P2 table
+  decides the other answers: `SUPERSEDED(Ef, Tf)` when the floor's effective
+  counters are higher, so the attempt must rediscover; `CONFLICT` for a
+  different promise with the same counters, so the attempt goes to
+  `QUARANTINED`; `UNKNOWN_PREDECESSOR` when the predecessor authority cannot
+  be resolved.
+- **Idempotent retry.** A lost reply is retried with the same `P` and gets the
+  same answer.
+- **Fence is an input, not data.** A fence attestation is verified as in the
+  native policy (signature, guard continuity, coverage of the exact launch and
+  views). It closes domains; it never supplies journal data, a report or a
+  frontier. Only `native-vm-stop-v1` targets are approved; any other domain
+  needs a cooperative close or a separately approved fence policy.
+- **Gate.** The successor's serving gate opens only when every inventory
+  domain of every predecessor has a close record for its `P_k`, all `P_k`
+  share one `Transition`, and `INSTALLING` completed for the same manifest. Nothing else reopens it: not etcd quorum returning, not a
+  newer allocation, not elapsed time.
+
+The close messages are conceptual inputs. RC08 models them as typed Go inputs
+to the close/serving gate machine. A wire encoding, if one is needed, is
+transition-manifest work (RC02), not part of this addendum.
+
+### Detected versus fence-completed records (P7)
+
+F04 asks to record detection and positive cache-fence completion separately.
+They are two distinct durable records and are never merged:
+
+| Record | Written by and when | Effect | Not |
+| --- | --- | --- | --- |
+| `AUTHORITY_UNCERTAIN_DETECTED` | Each node, in its control root, when it detects loss or uncertainty of coordination authority (watch failure, quorum loss, failed registration read). Fields: closure, installed authority hash, node launch, cause, a monotonic local ordinal and a diagnostic time. | The node gates new admissions and completions for that closure at once, keeps accepted work and writes `FENCE_REQUESTED` (below). | Not a close, not exclusion, not fence evidence. A paused process or an isolated cache can bypass the local gate. |
+| `FENCE_REQUESTED` | Each node, in its control root, right after its detection record, and sent to the controller when reachable. Fields: closure, installed authority hash, node launch, the detection ordinal. | A request intent only. The controller can turn it into a broker request only under an **allocated attempt**, because a `native-vm-stop-v1` request binds a recovery UUID, the predecessor and successor vectors and controller authorization. Without quorum no attempt can be allocated, so no broker request can start from it. | Not a broker request, not a fence. |
+| `FENCE_COMPLETED` | The controller, in its durable record, after it verified a fence attestation (or a cooperative `CLOSED(P)`) for one domain. Fields: domain, `P`, method (`COOPERATIVE` or `FENCED`), attestation or reply reference, and a controller ordinal. | It contributes one close record (P6). | Never written because of a detection record, elapsed time or etcd recovery. |
+
+Lab and simulator reports print the two with their own ordinals and times.
+They never derive one from the other. Reestablishing etcd quorum erases
+neither. After quorum returns, a gated closure reopens under its **unchanged**
+authority only when all of these hold:
+
+1. the G-06 three-part check passes again with the same authority and
+   continuous A;
+2. the floor is unchanged, and a fresh `GetGrant` of every member volume
+   returns exactly the volume's effective floor counters `(Ef, Tf)`, with
+   `Ef` equal to the installed authority's `NormalVolume.Epoch`. A grant above
+   that means an attempt was allocated meanwhile: the
+   node writes a counter floor (P1c), the old authority is closed, and the
+   closure continues only through the full transition;
+3. the node writes `FENCE_REQUEST_WITHDRAWN` (closure, authority hash, launch,
+   and the ordinal of the `FENCE_REQUESTED` it withdraws) to its control root
+   and the controller records the withdrawal before the gate reopens. By (2)
+   no attempt was allocated, so no broker request exists that could still
+   act; a withdrawal whose controller acknowledgement is lost is retried, and
+   the gate stays closed until it is recorded.
+
+A fence request that did reach the broker belongs to an allocated attempt.
+Its outcome (completed, failed or unknown) is reconciled by querying the same
+durable broker operation, as the native policy requires; a completed stop
+revokes that launch permanently, so such a closure never reopens under the
+unchanged authority. No hard cached-read expiry is promised while management
+is unavailable.
+
+### RC01 decision summary
+
+| ID | Decision |
+| --- | --- |
+| P1 | Promise floor lives in the control root (`promise-v1/…/<volume>/`): promise files `p<epoch20>-<term20>.hfsp` (`HFSNPRM`) and etcd-derived counter files `c<epoch20>-<term20>.hfsc` (`HFSNPRC`). One transition uses common counters across all members (RC10/RC02 obligation) and issues one promise per predecessor authority. Floor synced before the report embedding it. Stream copies inside close reports are evidence only. No kind 16. |
+| P2 | Order within one `(Cluster, RecoveryGeneration)`, resolved from the retained predecessor authority: both counters strictly rise; equal counters with different promise bytes conflict; equal counters against a counter floor need a fresh `GetGrant` match; exhaustion needs an operator and a new generation. |
+| P3 | Startup floor from control root, own-stream report promises and a linearizable `GetGrant` per volume; a stream above the control root quarantines; a higher grant writes a counter floor; etcd unreachable waits. Checkpoints never touch the store; floor evidence in checkpoints is RC05's. |
+| P4 | `VerifyNormalGraph` rules G-P1 to G-P5, one promise per predecessor, one generation per graph; in-graph consistency only. |
+| P5 | Rights bind to node, incarnation and installed authority; a new incarnation starts with none; a resumed old one regains none. |
+| P6 | Four domain kinds per predecessor, each closed by `CLOSED(P_k)` after a synced floor or by a covering fence attestation; the gate needs all of them, all `P_k` of one transition. |
+| P7 | `AUTHORITY_UNCERTAIN_DETECTED`, `FENCE_REQUESTED`, `FENCE_REQUEST_WITHDRAWN` and `FENCE_COMPLETED` are separate records; quorum return reopens nothing by itself; reopening under the unchanged authority needs G-06, equal grant counters and a recorded withdrawal. |
+
+No model or runtime check was run for this addendum. The AllOrigin model has
+no returning owner after activation and no coordination loss; RC06 owns the
+returning-owner extension.
+
+### RC07 implementation notes
+
+Task `lz4` (RC07), 2026-12-12. `internal/recovery/promise` implements the
+store (P1, P1c), the order (P2) and the startup floor (P3) on `vfs`;
+`authz.SetPromiseFloor` refuses an authority the floor closes (P5). Go and
+`vfs.Simulator` crash tests only; nothing is wired into a daemon. The
+following gaps in P1–P3 were **decided 2026-12-12 under the owner's
+delegation; the owner may override**:
+
+- **Write path.** An entry is written to `<name>.tmp`, synced, renamed to
+  its final name, and the directory is synced; each directory level is
+  created and its parent synced first. A crash therefore leaves no entry or
+  the complete one. A leftover `<valid entry name>.tmp` regular file is an
+  unacknowledged write: load ignores it and a later write of the same name
+  truncates it. It never quarantines. Any other stray entry, including a
+  `.tmp` name that does not parse or is not a regular file, quarantines. A
+  torn final-name file can then arise only from damage, so the quarantine
+  rule stays as written. The rename is exclusive: an existing final name
+  refuses the write and fails the store. No lower file is deleted (the
+  optional deletion in P1 is not used).
+- **No lock across coordination reads (review round 1).** `Promise` and
+  `Startup` decide and write under one per-store serialization, but release
+  it for every `GetGrant`. After the read they decide again against the
+  current floor, so a floor raised or quarantined meanwhile wins (the
+  promise gets `SUPERSEDED`, the startup `QUARANTINED`). `Closed` and
+  `Floor` take no lock at all: they read an immutable snapshot that is
+  published only after each entry and its directory are synced. So the
+  authorizer's per-frame check is never delayed by a write, a sync or an
+  unreachable etcd.
+- **All or nothing across volumes.** Every volume of the predecessor is
+  decided first. If any volume refuses, nothing is written, and the answer is
+  the strongest refusal: `CONFLICT`, then `NEEDS_OPERATOR`, then
+  `SUPERSEDED`. Volumes that already hold the identical bytes are skipped.
+  The answer is `ACCEPTED` if anything was written, and `DUPLICATE` if not.
+- **Duplicate only at the top.** "Byte-identical to the highest promise
+  file" counts as a duplicate only while that file is also at the effective
+  counters. Below a later counter floor, the retry gets `SUPERSEDED(Ef, Tf)`,
+  so an allocation made in the meantime is never answered with a stale
+  acknowledgement.
+- **The predecessor must be below the promise.** A promise whose `Epoch` is
+  not strictly above every predecessor `NormalVolume.Epoch` is malformed and
+  is refused (G-P3 on the participant side). So a promise accepted under
+  predecessor `H` always closes `H` by the epoch rule.
+- **Closed authority.** An authority is closed for a node when any of its
+  volumes has `NormalVolume.Epoch < Ef`, or the volume's floor is incomplete
+  or quarantined, or the authority is of another cluster or generation. The
+  authorizer then grants no role to any launch: `Install`,
+  `ExpectIncarnation`, `Negotiate`, `Declare`, `Advertise` and every `Check`
+  refuse. A floor raised after READY closes live sessions at the next frame.
+- **Stream evidence at equal counters.** A stream promise at the effective
+  counters must be byte-identical to the top promise file. Different bytes,
+  or a counter file at the top, quarantine like a stream above the root.
+- **Grant reads.** In P3, `ErrNotFound` from `GetGrant` (no allocation ever)
+  completes the floor unchanged. **Owner flag (review round 1):** when the
+  floor is already non-empty, P1a implies etcd lost an allocation (an
+  S02-like etcd restore), and quarantining would be the more conservative
+  rule; it is not adopted here. Any other error, or no reader, is
+  `WAITING(coordination)`. A grant naming another cluster, volume or
+  generation quarantines. In the counter-floor row of P2, a missing grant
+  for any volume refuses with `SUPERSEDED`.
+- **Not in RC07.** No kind-16 codec (P1 rejects a stream site). The
+  `VerifyNormalGraph` rules G-P1 to G-P5 (P4) are **not implemented** here:
+  they change the record graph verifier, outside this task's files. They need
+  a follow-up task (proposed `RC07b`). Predecessor resolution from retained
+  `HFSNOBJ` bytes and `UNKNOWN_PREDECESSOR` belong to the caller, which
+  passes the resolved authority to `Store.Promise`.
+
+### RC08 implementation notes
+
+Task `qz4` (RC08), 2026-12-12. `internal/recovery/fence` implements P6 and
+P7 as a machine that nothing calls yet: `Participant` (one domain's close),
+`Closer` (the controller's per-attempt inventory) and `ServingGate`. The
+F01, F02 and F04 scenarios run in `internal/replication/simtest`
+(`fence.go`, `trace_fence_test.go`) over the eight R09 seeds. The following
+gaps in P6 and P7 were **decided 2026-12-12 under the owner's delegation;
+the owner may override**:
+
+- **Close order at a participant.** The participant stops admitting
+  appends, syncs and receipts under the predecessor **before** it persists
+  the promise, then persists it through the RC07 store, then waits for every
+  operation it had already admitted, then flushes (sequencer), and only then
+  answers `CLOSED(P)`. Stopping early only narrows the window; persist before
+  acknowledge holds as written. A refused promise (`SUPERSEDED`, `CONFLICT`)
+  leaves the domain stopped, because a higher floor closes the predecessor
+  anyway. A store failure, `WAITING(coordination)` or `NEEDS_OPERATOR` gives
+  no reply at all, so the controller sees silence (`UNKNOWN`). A request whose
+  predecessor is not the domain's answers `UNKNOWN_PREDECESSOR` and stops
+  nothing.
+- **Domain states.** `OPEN` (not asked), `CLOSING` (asked), `CLOSED`
+  (positive evidence recorded) and `UNKNOWN` (silence, timeout, dead socket,
+  TTL, a stop whose result is unknown). `UNKNOWN` is never a close and later
+  positive evidence still closes the domain. A close counts only after the
+  controller's `FENCE_COMPLETED` record is durable; a record write failure
+  fails the whole attempt's close set.
+- **Reply binding.** A `CLOSED(P)` counts only for the exact inventory key
+  (kind, node **and** incarnation, view, predecessor) and only with `P_k`'s
+  exact canonical bytes. A reply of another incarnation of the same node is
+  no evidence.
+- **Attestation coverage.** An attestation covers exactly one launch and the
+  views it lists; it never covers another incarnation of the node. An
+  attestation the verifier rejects closes nothing.
+- **Mounted cache domains (G-08 still open).** An inventory view domain
+  carries a `Mounted` flag. A mounted domain closes only by a covering
+  attestation: its participant persists the promise and stops admissions but
+  answers `REFUSED`, and the controller refuses a cooperative close of it.
+  `fence.CheckPublication` refuses publication into a mounted domain. Empty
+  (unmounted) view domains close cooperatively. In the simulator A's view is
+  mounted (its client holds cached owner reads) and the views of B to E are
+  empty.
+- **Records.** The P7 records and `FENCE_COMPLETED` are typed Go values
+  behind the `RecordLog` and `CompletionLog` interfaces, durable before they
+  take effect. Their control-root and controller-record encodings are not
+  defined here; that belongs to the daemon wiring (post-zq3).
+- **Superseded first (P7 (2)).** A grant above the floor supersedes the
+  closure even when the G-06 check cannot pass (A unreachable): the gate goes
+  to `SUPERSEDED` and never reopens under the unchanged authority, and the
+  node writes its counter floor by repeating the RC07 startup grant read.
+- **Genesis counters (P7 (2)).** When no allocation was ever recorded
+  (`GetGrant` returns not-found) and the floor is empty, condition (2) holds,
+  matching the RC07 startup rule that completes such a floor unchanged. A
+  not-found grant over a non-empty floor keeps the gate closed (an allocation
+  lost from etcd).
+- **Reopen needs the exact acknowledgement.** The gate reopens only on the
+  controller's acknowledgement of the ordinal of the withdrawal it wrote; a
+  lost acknowledgement is retried and the gate stays closed meanwhile.
+- **Successor activation.** The successor gate opens only on a complete
+  close set of its transition and an `Installed` value naming the same
+  transition and manifest.
+- **Gate state comes from the durable log (review round 1).** A gate built
+  over an existing log replays its own records (same closure, authority and
+  launch) before it admits anything. An `AUTHORITY_UNCERTAIN_DETECTED` whose
+  `FENCE_REQUESTED` was never written gives `GATED`, and the request is
+  written then; an unwithdrawn request gives `GATED`; a written
+  `FENCE_REQUEST_WITHDRAWN` gives `WITHDRAWING`. The controller's
+  acknowledgement is not in the node log, so after a rebuild the controller
+  retries it, and only that acknowledgement reopens the gate. A failed gate
+  can therefore be rebuilt safely; a rebuild never reopens an unresolved
+  request. A successor gate rebuilt over such a log activates into `GATED`.
+- **Unchanged floor (P7 (2)).** The gate does not keep the floor it saw at
+  detection. Instead it requires the floor's effective epoch to equal the
+  installed authority's epoch and the fresh grant to equal the floor. A floor
+  raised meanwhile is above the installed epoch and keeps the gate closed, so
+  that covers the case in practice.
+
+Simulator scope and gaps (not decisions, open work):
+
+- `LEADER_LOST` is a retryable fault on the harness's grant reader, not a
+  state of `coord.Memory`, whose files belong to other tasks; watches stay
+  open through it, as an etcd client's do across a leader change. A later
+  coordination task should add the state to `coord.Memory` so that F04
+  matches its wording.
+  `QUORUM_LOST` is `coord.Memory.SetQuorum(false)`.
+- The fence broker and its stop are simulated: the stop crashes the machine
+  and its control-root disk and issues an attestation that the harness
+  verifier accepts. Nothing here is `native-vm-stop-v1`.
+- Survey, selection, materialization and install are not run. The successor
+  A' = B serves a copy of A's intact committed view after its gate activates
+  and applies its own writes to that copy. Other origins do not write through
+  the successor.
+- The "gate check" that refuses a close record without a synced floor
+  (ack-without-persist), flags a predecessor still accepted at a live node
+  (join-half-closed, rollback-floor), a reopen without an acknowledged
+  withdrawal (reopen-on-quorum, withdraw-skipped) and an accepted message
+  from a stopped launch (revive-incarnation) is a harness assertion that
+  reads every node's store directly. The controller cannot read remote disks;
+  in a real run the participant's own persist-before-acknowledge rule is the
+  only guard against ack-without-persist.
+- F01-J allocates both volumes with two per-volume `Allocate` calls that land
+  on the same counters, not with the RC10 closure reservation, and the
+  G-P1–G-P5 graph rules are not checked (RC07b).
+- `ServingGate.Complete` is exercised by unit tests and by gate-routed
+  harness calls; the R09 origin and sequencer reply paths do not consult it.
+- In F02, A's grant g to D is issued alone and held (A grants one slot of
+  the file at a time, so C's later request waits behind it). The replay
+  delivers g twice and D's floor-armed authorizer refuses both; D never
+  reaches a COMMIT for g, because it never accepts the grant.
+- The rule "restored quorum does not reopen the gate", cited by the planning
+  report as `Takeover.md:944-953`, now lives in P7 (the line numbers moved).
+  The F04 negatives reopen-on-quorum and withdraw-skipped are flagged by the
+  gate check, not refuted by the oracle: nothing is transferred there, so no
+  stale read is visible to it.
+
