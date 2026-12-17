@@ -1,7 +1,7 @@
 package normalnode
 
 // Recovery of a half-formed group (W1, task 055, the y45 split's Y2;
-// Replication-protocol.md, "Half-formed group recovery (W1, 055)").
+// Replication-protocol-formation-recovery.md).
 //
 // The problem. A member that restarts between attesting and committing
 // leaves the group closed for good: the manifest names its old launch, so
@@ -14,39 +14,56 @@ package normalnode
 //
 // The procedure:
 //
-//  1. FormationAbandon(ref) on every member, the operator naming the stuck
-//     formation by its UUID and manifest hash. The member must hold exactly
-//     that prepared manifest (scheme authenticated-v2) and no committed.json
-//     (a v2 member records committed.json before it reports SERVING, so its
-//     absence in a v2 record set is the positive proof that this member never
-//     served by the formation). It records abandoned.json (the ref and the
-//     abandoning launch) and moves the formation directory aside, intact, to
+//  1. FormationAbandon(ref, AbandonPrecondition) on every member, the
+//     operator naming the stuck formation by its UUID and manifest hash and
+//     confirming the precondition below verbatim. The member must not
+//     report SERVING in this lifetime and must hold exactly that prepared
+//     manifest (scheme authenticated-v2) and no committed.json. It records
+//     abandoned.json (the ref, the abandoning launch and the confirmed
+//     precondition) and moves the formation directory aside, intact, to
 //     formation-v1/<cluster>.abandoned-<formation>. From then on the
 //     formation can never be announced or committed on this member.
-//  2. FormationRecoveryAttest(ref) on every member proves the member
-//     recovered from exactly ref (below) and returns an attestation that
-//     names ref as Supersedes.
+//  2. FormationRecoveryAttest(ref) on every member proves, locally, that the
+//     member recovered from exactly ref (below) and does not report SERVING;
+//     it returns an attestation that names ref as Supersedes.
 //  3. The z45 steps as usual over the recovery attestations: the manifest
 //     carries Supersedes (so its hash differs from every first-start
 //     manifest), FormationPrepare re-proves the recovery instead of
-//     emptiness, announce and commit are unchanged. A restart during the
-//     recovery formation is recovered the same way (it supersedes the
-//     recovery formation).
+//     emptiness. A recovery announce re-checks the member's own evidence
+//     (not SERVING, the abandoned set still without committed.json) before
+//     it sends, so its PREPARED vote of the superseding manifest, whose hash
+//     binds ref, is that member's authenticated attestation, under the
+//     installed authority, that it never committed ref. A commits only with
+//     such a vote from every other member and after re-checking its own
+//     evidence; the others commit only on A's COMMITTED vote. One member
+//     holding committed.json, reporting SERVING, unreachable or refusing to
+//     attest refuses the recovery everywhere.
 //
-// "Recovered from ref" is positive evidence only: no live formation
-// directory; every entry of formation-v1 is an abandoned formation
-// directory holding exactly prepared.json and abandoned.json of one
-// formation of this cluster and closure naming this node (so no committed
-// record); the one for ref matches ref and the installed Admitted set; and
-// every lifetime the control root records (incarnations/) is accounted for:
-// this node's launch in an abandoned manifest (gated, and served by it only
-// after a committed.json, which is absent), the launch that abandoned it
-// (gated, and named by no prepared manifest), or the current lifetime
-// (gated, and holding no prepared record). An unaccounted lifetime may have
-// run ungated and served, so it refuses: a member restarted twice before it
-// abandoned cannot be recovered this way (fail closed). A member that lost
-// its disk holds no abandoned record and refuses; so does a member whose
-// formation committed anywhere, since its A recorded committed.json first.
+// "Recovered from ref" is positive local evidence: no live formation
+// directory; every entry of formation-v1 is an abandoned formation directory
+// holding exactly prepared.json and abandoned.json of one formation of this
+// cluster and closure naming this node (so no committed record); the one
+// for ref matches ref and the installed Admitted set; and every lifetime
+// the control root records (incarnations/) is accounted for: this node's
+// launch in an abandoned manifest, the launch that abandoned it, or the
+// current lifetime. An unaccounted lifetime may have run ungated and served,
+// so it refuses.
+//
+// The precondition (055 review B1, a delegated decision): the absence of
+// committed.json proves nothing on a control root restored or rolled back
+// to a snapshot taken before its commit. A single such member is caught,
+// since its peers still hold committed.json or report SERVING and refuse;
+// but when every member's control root is rolled back and none still
+// serves, nothing distinguishes the group from one that never committed.
+// The procedure cannot detect that, so the operator confirms it did not
+// happen (AbandonPrecondition) and restoring all members from snapshots is
+// not a supported recovery (Lab-replication.md, Backing-store.md).
+//
+// Crash windows that need operator inspection, not this procedure: a crash
+// inside a record write can leave a temporary file in the live directory
+// (abandon then refuses), and a crash in a recovery FormationPrepare after
+// the directory was created leaves an empty or temp-only live directory
+// (recovery then refuses).
 
 import (
 	"bytes"
@@ -61,6 +78,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery"
 )
 
 // committedRecord is committed.json: this member reported SERVING (or was
@@ -72,13 +90,23 @@ type committedRecord struct {
 	Member    record.Launch `json:"member"`
 }
 
+// AbandonPrecondition is the precondition the operator must confirm,
+// verbatim, to FormationAbandon (055 review B1, observer addition). The
+// procedure cannot detect its violation: when every member's control root
+// is restored or rolled back to before its commit, and none still reports
+// SERVING, nothing distinguishes a group that served from one that never
+// committed. Restoring all members from snapshots is not a supported way to
+// recover a group (Lab-replication.md).
+const AbandonPrecondition = "not every member's control root was restored or rolled back to a state from before its commit"
+
 // abandonedRecord is abandoned.json: the operator abandoned the formation
-// on this member, from launch By.
+// on this member, from launch By, confirming Precondition.
 type abandonedRecord struct {
-	Scheme    string        `json:"scheme"`
-	Formation record.UUID   `json:"formation"`
-	Manifest  record.Hash   `json:"manifest"`
-	By        record.Launch `json:"by"`
+	Scheme       string        `json:"scheme"`
+	Formation    record.UUID   `json:"formation"`
+	Manifest     record.Hash   `json:"manifest"`
+	By           record.Launch `json:"by"`
+	Precondition string        `json:"precondition"`
 }
 
 // recordCommitted records committed.json for m before SERVING is reported.
@@ -104,18 +132,53 @@ func (n *Node) recordCommitted(ctx context.Context, m FormationManifest) error {
 	if !bytes.Equal(old, raw) {
 		return fmt.Errorf("%w: another committed record exists", ErrNotFormable)
 	}
+	// The first commit may have failed after the link, before its directory
+	// sync (055 review N3): sync again before SERVING is reported.
+	return syncDirectory(n.formation.dir)
+}
+
+// notServing refuses while this lifetime's readiness gate reports SERVING
+// for any closure (055 review B1). Earlier lifetimes report nothing: their
+// gate died with them, and the lifetime accounting covers them.
+func (n *Node) notServing() error {
+	for _, s := range n.readiness.Statuses() {
+		if s.Phase == recovery.Serving {
+			return fmt.Errorf("%w: this lifetime reports SERVING for closure %v", ErrNotFormable, s.Closure)
+		}
+	}
 	return nil
 }
 
+// neverCommitted re-checks, at the time it is used, this member's own
+// evidence that it never committed the superseded formation ref: its
+// abandoned directory still holds exactly the prepared and abandoned
+// records (no committed.json). A recovery announce and commit call it, so a
+// PREPARED vote of a superseding manifest is that member's authenticated
+// attestation of it (055 review B1).
+func (n *Node) neverCommitted(ctx context.Context, authority record.NormalAuthority, ref FormationRef) error {
+	if _, _, err := n.abandonedSet(ctx, authority, ref.Formation); err != nil {
+		return err
+	}
+	return n.checkRef(ctx, authority, ref)
+}
+
 // FormationAbandon is recovery step 1: it abandons the prepared formation
-// ref on this member, which must hold exactly ref's prepared record and
-// never have committed it. A repeat after it completed only re-checks the
-// abandoned record; a repeat after a crash between the record and the move
-// completes the move.
-func (n *Node) FormationAbandon(ctx context.Context, ref FormationRef) error {
+// ref on this member, which must hold exactly ref's prepared record, never
+// have committed it and not report SERVING. confirm must be
+// AbandonPrecondition verbatim, the operator's explicit confirmation, which
+// abandoned.json records; anything else refuses and writes nothing. A
+// repeat after it completed only re-checks the abandoned record; a repeat
+// after a crash between the record and the move completes the move.
+func (n *Node) FormationAbandon(ctx context.Context, ref FormationRef, confirm string) error {
 	n.formationMu.Lock()
 	defer n.formationMu.Unlock()
 	authority, _, err := n.installedForFormation()
+	if err == nil && confirm != AbandonPrecondition {
+		err = fmt.Errorf("%w: the operator did not confirm the precondition %q", ErrNotFormable, AbandonPrecondition)
+	}
+	if err == nil {
+		err = n.notServing()
+	}
 	if err != nil {
 		return err
 	}
@@ -143,7 +206,7 @@ func (n *Node) FormationAbandon(ctx context.Context, ref FormationRef) error {
 		return err
 	}
 	if len(names) == 1 {
-		raw, err := json.Marshal(abandonedRecord{Scheme: formationScheme, Formation: ref.Formation, Manifest: ref.Manifest, By: n.repl.local})
+		raw, err := json.Marshal(abandonedRecord{Scheme: formationScheme, Formation: ref.Formation, Manifest: ref.Manifest, By: n.repl.local, Precondition: AbandonPrecondition})
 		if err == nil {
 			err = f.write(ctx, abandonedName, raw)
 		}
@@ -171,6 +234,9 @@ func (n *Node) FormationRecoveryAttest(ctx context.Context, ref FormationRef) (F
 // prepare a formation superseding ref (see the file comment).
 func (n *Node) recoverable(ctx context.Context, ref FormationRef) (record.NormalAuthority, record.Hash, error) {
 	authority, hash, err := n.installedForFormation()
+	if err == nil {
+		err = n.notServing()
+	}
 	if err != nil {
 		return record.NormalAuthority{}, record.Hash{}, err
 	}
@@ -315,7 +381,7 @@ func (n *Node) readAbandoned(ctx context.Context, dir string, ref FormationRef) 
 	if err := dec.Decode(&rec); err != nil {
 		return abandonedRecord{}, fmt.Errorf("%w: abandoned record: %w", ErrNotFormable, err)
 	}
-	if rec.Scheme != formationScheme || rec.Formation != ref.Formation || rec.Manifest != ref.Manifest || rec.By.Node != n.repl.local.Node || !rec.By.Incarnation.Valid() {
+	if rec.Scheme != formationScheme || rec.Formation != ref.Formation || rec.Manifest != ref.Manifest || rec.By.Node != n.repl.local.Node || !rec.By.Incarnation.Valid() || rec.Precondition != AbandonPrecondition {
 		return abandonedRecord{}, fmt.Errorf("%w: the abandoned record does not name %v from this node", ErrNotFormable, ref.Formation)
 	}
 	return rec, nil

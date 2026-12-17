@@ -250,7 +250,8 @@ func (n *Node) FormationPrepare(ctx context.Context, m FormationManifest) (Forma
 
 // FormationAnnounce sends this member's PREPARED vote to A over its session
 // with A: the manifest this lifetime prepared, by formation UUID and hash. A
-// has nothing to announce. It needs a session carrier and a bound session
+// has nothing to announce. For a recovery manifest it first re-checks this
+// member's evidence that it never committed the superseded formation (055). It needs a session carrier and a bound session
 // with A's installed launch.
 func (n *Node) FormationAnnounce(ctx context.Context) error {
 	n.formationMu.Lock()
@@ -262,6 +263,12 @@ func (n *Node) FormationAnnounce(ctx context.Context) error {
 	m, err := n.preparedManifest(ctx)
 	if err == nil {
 		err = n.member(m, authority)
+	}
+	if err == nil && m.Supersedes != nil { // a recovery vote attests (055)
+		err = n.notServing()
+		if err == nil {
+			err = n.neverCommitted(ctx, authority, *m.Supersedes)
+		}
 	}
 	if err != nil || n.repl.local == authority.Sequencer {
 		return err
@@ -293,6 +300,9 @@ func (n *Node) FormationCommit(ctx context.Context, c FormationCommit) error {
 	}
 	if err == nil {
 		err = c.complete()
+	}
+	if err == nil && c.Manifest.Supersedes != nil { // 055: own evidence, now
+		err = n.neverCommitted(ctx, authority, *c.Manifest.Supersedes)
 	}
 	if err == nil {
 		err = n.authenticated(authority, hash, c.Manifest)

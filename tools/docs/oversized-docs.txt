@@ -11,7 +11,7 @@
 927 docs/spec/Journal-format.md
 1217 docs/spec/Normal-format.md
 680 docs/spec/Preferred-owner.md
-2126 docs/spec/Replication-protocol.md
+2124 docs/spec/Replication-protocol.md
 2062 docs/spec/Simulation.md
 4379 docs/spec/Takeover.md
 961 docs/spec/Transactions.md

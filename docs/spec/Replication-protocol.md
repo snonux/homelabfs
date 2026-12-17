@@ -1696,7 +1696,7 @@ the trust boundary is not accepted.
   unmarked `committed.json` that a later slice could take as proof) and
   reports no readiness. No protocol message is added.
 - **Scheme.** zz4 wrote `prepared.json` as `{"scheme":"unauthenticated-v1",
-  "manifest":...}`; z45 writes `"authenticated-v1"`. Every reader must check
+  "manifest":...}`; z45 wrote `"authenticated-v1"`, 055 `"authenticated-v2"`. Every reader must check
   the scheme:
   `FormationCommit` refuses a record of any other scheme or with unknown
   fields.
@@ -1710,12 +1710,9 @@ the trust boundary is not accepted.
   a first start (the manifest names the launches at formation). It proves
   nothing about the other members: receipts are unauthenticated. A
   repeated commit only re-checks.
-- **Not done.** (The authenticated formation is done by z45; the recovery
-  of a half-formed group by 055, [below](#half-formed-group-recovery-w1-055).)
-  No daemon command or admin control exposes the steps. Still fail closed: a
-  member that restarts after A committed but before its own commit (A
-  recorded `committed.json`, so the recovery refuses; no restart driver
-  runs in the daemon).
+- **Not done.** (Authenticated formation: z45; half-formed recovery: 055, in its part
+  [Replication-protocol-formation-recovery.md](Replication-protocol-formation-recovery.md).) No daemon command or admin control
+  exposes the steps. Still fail closed: a member that restarts after A committed but before its own commit.
 
 Tests (`internal/normalnode/formation_test.go` and
 `formation_forged_test.go`, three real nodes on their own control
@@ -1727,7 +1724,7 @@ directories):
   unauthenticated); z45 turned them into refusals (red first: both failed
   with "forged commit not refused: <nil>");
 - `TestFormationFreshStartRecordsButStaysClosed` (the only record is
-  `prepared.json`, of scheme `authenticated-v1` since z45, and no member
+  `prepared.json`, of scheme `authenticated-v2` since 055, and no member
   serves before its commit);
 - `TestFormationRestartAfterFormationStaysClosed` (the review round 2
   restart probe: a formed member restarted on its own disk stays closed)
@@ -1793,7 +1790,7 @@ session's authenticated peer launch. A received vote is kept on its session
 **Steps.** As zz4 (attest, manifest, prepare), plus:
 
 1. `FormationPrepare` records `prepared.json` with scheme
-   `authenticated-v1`.
+   `authenticated-v1` (`authenticated-v2` since 055).
 2. `FormationAnnounce` on every member other than A sends A a PREPARED vote
    of the manifest this lifetime prepared (formation UUID and manifest
    SHA-256) over its session with A's installed launch.
@@ -1830,9 +1827,7 @@ was:
   counts only as "not empty".
 
 **What still is not durable.** SERVING lives in the lifetime's readiness gate
-only; no commit record is written (since 055 `committed.json` is written
-before SERVING, only to refuse a recovery, never as evidence of formation;
-[below](#half-formed-group-recovery-w1-055)). A restart is never a first start and stays
+only (since 055 `committed.json` precedes SERVING, only to refuse a recovery). A restart is never a first start and stays
 RECOVERING until a restart driver exists (unchanged from zz4). A COMMITTED
 vote lost with a closed session is re-sent by a repeated commit on A.
 
@@ -1918,7 +1913,7 @@ commits A first; `TestFormationFreshStartRecordsButStaysClosed` stops before
 the commit (it formed completely and expected no SERVING);
 `TestFormationSecondInitialisationRefused` expects the first formation still
 serving after the refused second one; `TestFormationPreparedSchemeChecked`
-forms the group first and expects `authenticated-v1`.
+forms the group first and expects `authenticated-v1` (v2 since 055).
 
 Mutants, each killed: the vote check always admitting; A skipping one
 member; the vote compare ignoring the formation UUID, the hash or the phase;
@@ -1930,142 +1925,6 @@ direction; the codec admitting any phase or a zero formation or hash; the
 vote left out of the transport codec's or the carrier's Control class. One
 mutant is equivalent and was dropped: also keying votes by node alone (the
 Authorizer admits only the exact expected launch on a session).
-
-#### Half-formed group recovery (W1, 055)
-
-Task 055 (the y45 split's Y2, 2026-12-17; defaults taken under Paul's
-standing rule, recorded here). A member that restarts between attesting
-and committing leaves the group closed for good: the manifest names its old
-launch, so its new lifetime cannot prepare, announce or commit, A's commit
-lacks its vote, and no member can attest again (each holds `prepared.json`
-or an earlier lifetime). No spec defines a recovery, so the narrowest rule
-is taken: an explicit, recorded operator procedure with every member
-present, fail closed, never inferred from missing or unreadable state
-(`internal/normalnode/formation_recovery.go`). Like formation it needs
-readiness gating, and no daemon command or admin control exposes it.
-
-**Format change (said first).** The procedure needs proof that a member
-never served by the stuck formation, and z45 wrote nothing at commit. So:
-- `prepared.json` is now written with scheme `authenticated-v2`, which is
-  `authenticated-v1` plus one guarantee: the member records
-  `formation-v1/<cluster>/committed.json` (`{scheme, formation, manifest,
-  member}`, written once like `prepared.json`) **before** it reports
-  SERVING. A v2 record set without `committed.json` is therefore positive
-  proof that no lifetime of this member served by it. `committed.json` is
-  never evidence of formation (zz4 review round 2, B1, still holds): it only
-  refuses a recovery. A repeated commit finds the identical record and goes
-  on; any other record refuses.
-- `authenticated-v1` records (z45) give no such proof: like
-  `unauthenticated-v1` they refuse announce, commit and recovery and count
-  only as "not empty". z45 never ran outside tests (off by default, no lab
-  use), so no such record is known to exist.
-- The manifest and the attestation gain `supersedes` (`{formation,
-  manifest}`), omitted when absent, so a first-start manifest encodes and
-  hashes exactly as in z45. No protocol message, codec, golden or storage
-  core format changes.
-
-**The procedure.** The operator names the stuck formation explicitly by its
-UUID and manifest hash (`FormationRef`); nothing is inferred.
-1. `FormationAbandon(ref)` on every member. The live formation directory
-   must hold exactly `prepared.json` of that manifest (scheme v2, this
-   cluster and closure, naming this node by any launch) and no
-   `committed.json` or other entry. It records `abandoned.json` (`{scheme,
-   formation, manifest, by}`, `by` the abandoning launch) and then renames
-   the directory, intact, to `formation-v1/<cluster>.abandoned-<formation>`
-   (records preserved for inspection; the one move the daemon makes). From
-   then on that formation can never be announced or committed on this member.
-   A repeat re-checks; a repeat after a crash between the record and the
-   rename completes the rename.
-2. `FormationRecoveryAttest(ref)` on every member proves it recovered from
-   exactly `ref` and returns an attestation with `supersedes`. It writes
-   nothing.
-3. The z45 steps over those attestations: `NewFormationManifest` refuses
-   mixed first-start and recovery attestations (or different recoveries);
-   `FormationPrepare` of a manifest with `supersedes` re-proves the
-   recovery instead of emptiness, and records `prepared.json` in a new live
-   directory; announce and commit are unchanged. A member restarted during
-   the recovery formation is recovered the same way (the next recovery
-   supersedes the recovery formation).
-
-**"Recovered from ref" is positive evidence only.** No live formation
-directory; every entry of `formation-v1` is an abandoned formation directory
-holding exactly `prepared.json` and `abandoned.json` of one v2 formation of
-this cluster and closure naming this node (so no `committed.json`); the one
-for `ref` matches `ref` and its members are exactly the installed Admitted
-set; and every lifetime in `incarnations/` is accounted for: this node's
-launch in an abandoned manifest (gated, and served by it only after a
-`committed.json`, which is absent), the launch that abandoned it (gated and
-named by no manifest it could commit), or the current lifetime (gated, with
-no prepared record). An unaccounted lifetime may have run ungated and
-served, so it refuses.
-
-**Fail closed.**
-- Anyone committed: A commits first and records `committed.json` before
-  SERVING, so A's abandon is refused and A keeps serving; B and C may
-  abandon (they never served) but cannot re-form without A.
-- A lost disk: no abandoned record, so no recovery attestation and no
-  recovery preparation; its first-start attestation cannot be mixed in.
-- A member restarted twice before its abandon (an unaccounted lifetime)
-  refuses. Recovering it would need a gated-lifetime record; deferred.
-- A or B restarted: the installed authority names the old launch, so a new
-  authority naming the new launch must be installed first. Replacing an
-  installed authority is an authority transition (R17/R19), not
-  implemented; until then such a group stays closed outside tests (the
-  test installs the new authority directly). A restarted C needs the
-  existing reconciled-peer expectations on A (`ExpectIncarnation` on A's
-  Authorizer and transport).
-- Who the members are is local evidence plus the z45 votes: as in z45, a
-  member's own records are not authenticated, the votes are.
-
-**Default path.** Every step needs readiness gating (`errReadinessOff`
-otherwise, nothing written); `committed.json` is written only by a commit,
-which needs gating too. No goroutine, listener, file, control-directory
-entry, admin operation or status field is added on the default path:
-`TestW1DefaultPathUnchanged`, `TestDefaultAdminOperationSetUnchanged` and
-the other default tests pass unchanged, and
-`TestFormationRecoveryOffWithoutReadiness` pins the refusals.
-
-Tests (`formation_recovery_test.go`, three real nodes on normal socket
-sessions; red first: the file did not compile against main, "undefined:
-FormationRef", "n.FormationAbandon undefined", "m.Supersedes undefined"):
-- `TestFormationRecoveryHalfFormedGroupServes` (C restarts after preparing
-  and announcing; the group is shown closed, then recovered to SERVING; the
-  abandoned records are preserved, the old formation's commit is refused
-  and no second recovery attests over the live formation);
-- `TestFormationRecoverySequencerRestarted` (A restarts; new authority);
-- `TestFormationRecoveryRefusedAfterACommitted` (A committed; and a fully
-  formed group);
-- `TestFormationRecoveryNeedsTheExplicitFormation`,
-  `TestFormationAbandonedFormationNeverCommits`,
-  `TestFormationRecoveryLostDiskMemberRefused`,
-  `TestFormationRecoveryUnaccountedLifetimeRefused`,
-  `TestFormationAbandonCompletesAfterACrash`,
-  `TestFormationAbandonNeedsTheV2Record`,
-  `TestFormationCommitRecordsCommitted` and
-  `TestFormationRecoveryOffWithoutReadiness`.
-
-Changed z45 tests (none deleted): the scheme is `authenticated-v2`
-(`TestFormationFreshStartRecordsButStaysClosed`,
-`TestFormationPreparedSchemeChecked`, which now also refuses
-`authenticated-v1`); `TestFormationSecondInitialisationRefused` expects
-`committed.json` beside `prepared.json`.
-
-Mutants, each killed: no `committed.json` at commit (four tests); the
-lifetime accounting dropped (`...UnaccountedLifetimeRefused`); the manifest
-hash ignored (`...NeedsTheExplicitFormation`); unknown `formation-v1`
-entries skipped (`...HalfFormedGroupServes`); mixed attestations admitted
-(`...LostDiskMemberRefused`).
-
-Race run (once, on `b132e26`): `GOMEMLIMIT=3GiB GOMAXPROCS=4 go test -race
--count=1 -timeout 60m` over the changed package (`internal/normalnode`) and
-every package whose tests depend on it (9 packages), 2026-12-17
-15:46:49-16:06:07Z: 5 passed, 4 have no tests. The known flake
-`TestR22ReplicaRestartCatchesUpWithoutGatingServing` (x55) did not fire in
-this run. Non-root (uid 30033): `internal/normalnode` and
-`internal/daemoncli` passed. Full suite (`go test ./...`) and `go vet ./...`
-passed; `golangci-lint` (latest, built with go1.26; the installed one is
-built with go1.25 and refuses this module) reports 0 issues in
-`internal/normalnode`.
 
 #### R22's stale-status window (closed)
 

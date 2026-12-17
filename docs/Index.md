@@ -49,6 +49,7 @@
 ## Specs: replication, commit and safety
 
 - [docs/spec/Replication-protocol.md](spec/Replication-protocol.md) (L): All-origin normal replication, commitment and visibility.
+- [docs/spec/Replication-protocol-formation-recovery.md](spec/Replication-protocol-formation-recovery.md) (M): Part: operator recovery of a half-formed W1 formation group (055).
 - [docs/spec/Takeover.md](spec/Takeover.md) (L): Ownership, fencing, takeover and closure recovery (safety spec).
 - [docs/spec/Durability.md](spec/Durability.md) (M): Durability and read-freshness contract (safety spec).
 - [docs/spec/Emergency.md](spec/Emergency.md) (L): Emergency activation, admission and exit protocol.

@@ -63,7 +63,7 @@ func (g *formationGroup) expect(i, j int) {
 func (g *formationGroup) abandonAll(ref FormationRef) {
 	g.t.Helper()
 	for i, n := range g.nodes {
-		if err := n.FormationAbandon(context.Background(), ref); err != nil {
+		if err := n.FormationAbandon(context.Background(), ref, AbandonPrecondition); err != nil {
 			g.t.Fatalf("member %d abandon: %v", i, err)
 		}
 	}
@@ -201,14 +201,14 @@ func TestFormationRecoveryRefusedAfterACommitted(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.wantServing(fA, "after its commit")
-	if err := g.nodes[fA].FormationAbandon(context.Background(), ref); !errors.Is(err, ErrNotFormable) {
+	if err := g.nodes[fA].FormationAbandon(context.Background(), ref, AbandonPrecondition); !errors.Is(err, ErrNotFormable) {
 		t.Fatalf("A abandoned a formation it committed: %v", err)
 	}
 	g.wantServing(fA, "after a refused abandon")
 	if _, err := g.nodes[fA].FormationRecoveryAttest(context.Background(), ref); !errors.Is(err, ErrNotFormable) {
 		t.Fatalf("A attested a recovery: %v", err)
 	}
-	if err := g.nodes[fC].FormationAbandon(context.Background(), ref); err != nil {
+	if err := g.nodes[fC].FormationAbandon(context.Background(), ref, AbandonPrecondition); err != nil {
 		t.Fatalf("C abandon: %v", err)
 	}
 	a, err := g.nodes[fC].FormationRecoveryAttest(context.Background(), ref)
@@ -228,7 +228,7 @@ func TestFormationRecoveryRefusedAfterACommitted(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, n := range g2.nodes {
-		if err := n.FormationAbandon(context.Background(), FormationRef{Formation: c2.Manifest.Formation, Manifest: h}); !errors.Is(err, ErrNotFormable) {
+		if err := n.FormationAbandon(context.Background(), FormationRef{Formation: c2.Manifest.Formation, Manifest: h}, AbandonPrecondition); !errors.Is(err, ErrNotFormable) {
 			t.Fatalf("formed member %d abandoned: %v", i, err)
 		}
 		g2.wantServing(i, "after a refused abandon")
@@ -248,7 +248,7 @@ func TestFormationRecoveryNeedsTheExplicitFormation(t *testing.T) {
 		"another hash":      otherHash,
 		"no formation":      {Manifest: ref.Manifest},
 	} {
-		if err := g.nodes[fC].FormationAbandon(context.Background(), bad); !errors.Is(err, ErrNotFormable) {
+		if err := g.nodes[fC].FormationAbandon(context.Background(), bad, AbandonPrecondition); !errors.Is(err, ErrNotFormable) {
 			t.Fatalf("abandon of %s: %v", name, err)
 		}
 		if names := g.formationNames(fC); !slices.Equal(names, []string{id(1).String()}) {
@@ -261,7 +261,7 @@ func TestFormationRecoveryNeedsTheExplicitFormation(t *testing.T) {
 	if _, err := g.nodes[fC].FormationRecoveryAttest(context.Background(), ref); !errors.Is(err, ErrNotFormable) {
 		t.Fatalf("recovery attest without an abandon: %v", err)
 	}
-	if err := g.nodes[fC].FormationAbandon(context.Background(), ref); err != nil {
+	if err := g.nodes[fC].FormationAbandon(context.Background(), ref, AbandonPrecondition); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := g.nodes[fC].FormationRecoveryAttest(context.Background(), FormationRef{Formation: id(127), Manifest: ref.Manifest}); !errors.Is(err, ErrNotFormable) {
@@ -277,14 +277,14 @@ func TestFormationRecoveryNeedsTheExplicitFormation(t *testing.T) {
 func TestFormationAbandonedFormationNeverCommits(t *testing.T) {
 	g := newFormationGroup(t, true)
 	c, ref := g.halfFormed(128)
-	if err := g.nodes[fA].FormationAbandon(context.Background(), ref); err != nil {
+	if err := g.nodes[fA].FormationAbandon(context.Background(), ref, AbandonPrecondition); err != nil {
 		t.Fatal(err)
 	}
 	if votes := g.nodes[fA].repl.formationVotes(g.hash); len(votes) != 2 {
 		t.Fatalf("A's votes: %v", votes)
 	}
 	g.wantRefused(fA, c, "after A abandoned the formation")
-	if err := g.nodes[fC].FormationAbandon(context.Background(), ref); err != nil {
+	if err := g.nodes[fC].FormationAbandon(context.Background(), ref, AbandonPrecondition); err != nil {
 		t.Fatal(err)
 	}
 	if err := g.nodes[fC].FormationAnnounce(context.Background()); !errors.Is(err, ErrNotFormable) {
@@ -299,7 +299,7 @@ func TestFormationRecoveryLostDiskMemberRefused(t *testing.T) {
 	g := newFormationGroup(t, true)
 	_, ref := g.halfFormed(129)
 	for _, i := range []int{fA, fB} {
-		if err := g.nodes[i].FormationAbandon(context.Background(), ref); err != nil {
+		if err := g.nodes[i].FormationAbandon(context.Background(), ref, AbandonPrecondition); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -348,7 +348,7 @@ func TestFormationRecoveryUnaccountedLifetimeRefused(t *testing.T) {
 	_ = g.nodes[fC].Close()
 	g.start(fC, dir, true)
 	g.installAll()
-	if err := g.nodes[fC].FormationAbandon(context.Background(), ref); err != nil {
+	if err := g.nodes[fC].FormationAbandon(context.Background(), ref, AbandonPrecondition); err != nil {
 		t.Fatalf("abandon: %v", err)
 	}
 	if _, err := g.nodes[fC].FormationRecoveryAttest(context.Background(), ref); !errors.Is(err, ErrNotFormable) {
@@ -358,7 +358,7 @@ func TestFormationRecoveryUnaccountedLifetimeRefused(t *testing.T) {
 	g2 := newFormationGroup(t, true)
 	_, ref2 := g2.halfFormed(132)
 	g2.restartC()
-	if err := g2.nodes[fC].FormationAbandon(context.Background(), ref2); err != nil {
+	if err := g2.nodes[fC].FormationAbandon(context.Background(), ref2, AbandonPrecondition); err != nil {
 		t.Fatal(err)
 	}
 	dir = g2.dirs[fC]
@@ -377,7 +377,7 @@ func TestFormationAbandonCompletesAfterACrash(t *testing.T) {
 	g := newFormationGroup(t, true)
 	_, ref := g.halfFormed(133)
 	n := g.nodes[fC]
-	raw, err := json.Marshal(abandonedRecord{Scheme: formationScheme, Formation: ref.Formation, Manifest: ref.Manifest, By: g.launch(fC)})
+	raw, err := json.Marshal(abandonedRecord{Scheme: formationScheme, Formation: ref.Formation, Manifest: ref.Manifest, By: g.launch(fC), Precondition: AbandonPrecondition})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +387,7 @@ func TestFormationAbandonCompletesAfterACrash(t *testing.T) {
 	if _, err := n.FormationRecoveryAttest(context.Background(), ref); !errors.Is(err, ErrNotFormable) {
 		t.Fatalf("recovery attest over an unmoved abandon: %v", err)
 	}
-	if err := n.FormationAbandon(context.Background(), ref); err != nil {
+	if err := n.FormationAbandon(context.Background(), ref, AbandonPrecondition); err != nil {
 		t.Fatalf("repeated abandon: %v", err)
 	}
 	if _, err := n.FormationRecoveryAttest(context.Background(), ref); err != nil {
@@ -418,7 +418,7 @@ func TestFormationAbandonNeedsTheV2Record(t *testing.T) {
 	if err := os.WriteFile(path, old, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := g.nodes[fC].FormationAbandon(context.Background(), ref); !errors.Is(err, ErrNotFormable) {
+	if err := g.nodes[fC].FormationAbandon(context.Background(), ref, AbandonPrecondition); !errors.Is(err, ErrNotFormable) {
 		t.Fatalf("abandon over an authenticated-v1 record: %v", err)
 	}
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
@@ -428,13 +428,13 @@ func TestFormationAbandonNeedsTheV2Record(t *testing.T) {
 	if err := os.WriteFile(stray, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := g.nodes[fC].FormationAbandon(context.Background(), ref); !errors.Is(err, ErrNotFormable) {
+	if err := g.nodes[fC].FormationAbandon(context.Background(), ref, AbandonPrecondition); !errors.Is(err, ErrNotFormable) {
 		t.Fatalf("abandon with a stray entry: %v", err)
 	}
 	if err := os.Remove(stray); err != nil {
 		t.Fatal(err)
 	}
-	if err := g.nodes[fC].FormationAbandon(context.Background(), ref); err != nil {
+	if err := g.nodes[fC].FormationAbandon(context.Background(), ref, AbandonPrecondition); err != nil {
 		t.Fatalf("abandon over the restored record: %v", err)
 	}
 }
@@ -471,7 +471,7 @@ func TestFormationRecoveryOffWithoutReadiness(t *testing.T) {
 	g := newFormationGroup(t, false)
 	ref := FormationRef{Formation: id(136), Manifest: record.Hash{1}}
 	for i, n := range g.nodes {
-		if err := n.FormationAbandon(context.Background(), ref); !errors.Is(err, errReadinessOff) {
+		if err := n.FormationAbandon(context.Background(), ref, AbandonPrecondition); !errors.Is(err, errReadinessOff) {
 			t.Fatalf("member %d abandon without gating: %v", i, err)
 		}
 		if _, err := n.FormationRecoveryAttest(context.Background(), ref); !errors.Is(err, errReadinessOff) {
