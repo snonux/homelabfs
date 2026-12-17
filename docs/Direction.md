@@ -61,6 +61,16 @@ close. The problem is the critical path:
      pinned zq3 and d45 candidates must not pick this work up. R22 (`8z4`),
      W1 (`zz4`) and everything later keep their zq3 dependency. No lab use
      is included, and T5/d45 work keeps priority when they compete.
+   - **2026-12-17 (Paul, relayed by the observer session):** R22 (`8z4`) and
+     W1 (`zz4`) may also start before zq3 is complete, on the same terms;
+     `8z4` follows `7z4`'s merge and `zz4` follows `8z4`. W1 reaches into
+     fsservice and the daemon, so it also needs explicit proof, checked by
+     its own reviewer, that the default path is unchanged: no new state,
+     files, goroutines or admin behaviour with the configuration off. W2
+     onwards, the EW tasks and the R lab tasks keep their zq3 dependency
+     until each is reassessed. Paul also asked that later design and
+     ordering questions be settled by the recommended default without
+     asking him; the AGENTS.md hard rules are unchanged.
 4. **Measure progress by milestones.** The README's Current status leads with
    the zq3 high-water mark (furthest test passed and released, run and date)
    and the number of distributed-core parts that run in the real daemon. Do
