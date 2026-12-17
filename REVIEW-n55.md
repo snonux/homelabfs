@@ -135,7 +135,7 @@ compensating checks).**
   allocation in `Commit`, and that takes `mmaplock.Lock()`.
 - So the checkpoint's C4 on the worker blocks until the pass ends. Every queued
   NFS command waits with it, because `Dispatch` serialises all commands on one
-  queue (`service.go:156`).
+  queue (`service.go:157`).
 - A long read transaction also pins every page freed in the meantime, so the
   file grows with churn × pass duration.
 
