@@ -85,7 +85,20 @@ func TestBehaviorThreeRootStorageAndReplay(t *testing.T) {
 	file := send(t, local, fsapi.Command{Operation: fsapi.Create, Parent: root, Name: "synthetic", Mode: 0600, Flags: fsapi.OpenFlags{Access: fsapi.ReadWrite, Create: true, Exclusive: true}})
 	send(t, local, fsapi.Command{Operation: fsapi.Write, Handle: file.Handle, Data: []byte("acknowledged three-root replay")})
 	for i, want := range []string{l.JournalRoot, l.DataRoot, l.DataRoot, l.JournalRoot, l.ControlRoot} {
-		if !containsPath(want, local.paths[i]) || nonemptyFiles(t, local.paths[i]) == 0 {
+		if !containsPath(want, local.paths[i]) {
+			t.Fatalf("root %d at %s is not under %s", i, local.paths[i], want)
+		}
+		// The progress root (index 4) holds no file during normal serving
+		// since storage step S4a A2 (m55): an applied effect publishes no
+		// catalog image, only a controlled suspend does. It must exist in
+		// its configured place; the other roots must hold data.
+		if i == 4 {
+			if st, err := os.Stat(local.paths[i]); err != nil || !st.IsDir() {
+				t.Fatalf("progress root %d missing at %s: %v", i, local.paths[i], err)
+			}
+			continue
+		}
+		if nonemptyFiles(t, local.paths[i]) == 0 {
 			t.Fatalf("root %d not actually used at %s", i, local.paths[i])
 		}
 	}
