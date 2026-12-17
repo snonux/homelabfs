@@ -218,6 +218,60 @@ transitive importers, test imports included, because that is the larger
 safe set; a changed shared test helper counts as a change to every package
 that uses it; a changed `go.mod` or `go.sum` makes the race set `./...`.
 
+## tools/lab unit tests: serial reference and parallel runner (task a45)
+
+The reference is the serial run, from the repository root:
+
+```sh
+python3 -B -m unittest discover -s tools/lab
+```
+
+It stays the command for the final check of a change (with the full suite
+and lint) and for any recorded result. For worker and reviewer
+intermediate rounds, the parallel runner may be used instead:
+
+```sh
+python3 -B tools/lab/run-tests-parallel.py --expect-tests <N> --expect-skipped <S>
+```
+
+It discovers the same tests as the serial run (same loader, start
+directory and pattern, in a separate interpreter), then runs one
+`python3 -B -m unittest <module>` per module. The modules in its
+`PARALLEL_SAFE` table run first on up to four workers, longest first. Every
+other module runs alone afterwards, one at a time: the lock-probe modules,
+the runtime guard, `test_wait_lab_ready` and every module with a real bound
+of a few seconds whose expected outcome is success (the c35 lesson), plus
+any module not yet classified. It exits 1 if a module fails, errors, prints
+no result or exceeds `--module-timeout` (900 s; its process group is
+killed), if discovery fails, or if a module's or the total test count
+differs from the discovered count. `--expect-tests` and `--expect-skipped`
+compare with counts given by hand, for example a recorded serial run.
+
+Defaults taken without asking (AGENTS.md): a test file not in
+`PARALLEL_SAFE` runs alone (fail closed), and
+`test_run_tests_parallel.py` fails until each `test*.py` in `tools/lab` is
+classified once. A module with a bound of 10 s or less that should not fire
+(for example `test_native_guest_modes`' 10 s shell bound) is in the alone
+set even when it never came near its bound in a measured run. The serial
+command stays the reference for the final check: the parallel runner was
+named here only after repeated runs matched it.
+
+Measured in a cloud container (4 CPUs, idle, 2026-12-17, 703 tests):
+
+| Run | Result | Wall |
+|---|---|---|
+| serial 1 | OK, 703 tests, skipped 25 | 370.6 s |
+| serial 2 (final files) | OK, 703 tests, skipped 25 | 382.4 s |
+| parallel 1 | OK, 703 tests, skipped 25 | 340.6 s (parallel phase 147.3 s) |
+| parallel 2 | OK, 703 tests, skipped 25 | 327.2 s (parallel phase 139.6 s) |
+| parallel 3 | OK, 703 tests, skipped 25 | 326.9 s (parallel phase 138.5 s) |
+
+The saving is small (about 30-55 s, 8-15 %). `test_p10_dryrun` alone takes
+about 135 s of CPU in one process and bounds the parallel phase; the alone
+phase takes about 190 s by design. Splitting `test_p10_dryrun` across
+processes, or moving modules out of the alone set after loaded runs, would
+need a separate decision.
+
 ## Guest harness sweep
 
 The harnesses under `tools/integration/linux9p/tests/` copy kernel source by
