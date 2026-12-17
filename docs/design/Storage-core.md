@@ -604,6 +604,17 @@ extra files. `P` is the epoch of the record the index opens at.
 A refusal blocks the volume and preserves every file. Nothing is repaired by
 guessing.
 
+**No budget refuses an open** (acceptance 12). Admission keeps this true: a
+growing command is refused while everything a restart needs still fits. The
+retained journal stays within `Limits.Bytes`, `MaxBytes` and `MaxFrames`,
+because growth stops `Gj` below them. Recovery writes only pre-images, the
+redo commit and payload that the journal already holds; that is what the data
+reserve `G` is sized for, and recovery may use both reserves. The limits on
+objects, names and bytes are checked against plans of new commands only,
+never against the state found at open. Until S5 the store is rebuilt at every
+start: from S4 on that rebuild writes no image per commit, so the progress
+budget no longer fills.
+
 Why one interval and one commit, and not checkpoints during redo (observer's
 decision: the variant with fewer states): the suffix is bounded, so memory
 needs no intermediate commit, and with no intermediate commit there is no
@@ -1116,6 +1127,19 @@ proportion to the checksum groups it drops, 64 blocks per record.
 10. No format golden changes except the compat inventory matrix.
 11. Before a canary, and before the reuse and trim switches are turned on:
     `o55`.
+12. **A volume that acknowledged writes always opens again with the same
+    settings** (observer's rule). Running out of any budget may refuse new
+    growth; it never refuses a restart. Background: `e55` found that today a
+    volume answers NO_SPACE after about 500 small writes and then cannot be
+    reopened ("replay into workspace: NO_SPACE"), because the progress images
+    fill their budget. `e55` adds a red Go test for that case, a known
+    failure until S4.
+    Test, **for each budget** (journal, index, payload bytes, objects and
+    names), **after S4 and again after S6**, with and without the reuse and
+    trim switches: fill until growing commands are refused; stop, once cleanly
+    and once by a kill; reopen with the same settings; every acknowledged
+    byte and name is readable; unlink, truncate to smaller and reclaim work;
+    after them a growing command succeeds again.
 
 ## 9. Plan
 
@@ -1131,9 +1155,9 @@ after it; S5 and S6 only after the observer has seen this revision.
 | S1 | `f55` | Verified tail, background recheck. Recommended: the chain digest from the start. | - | history |
 | S2 | `l55`, part 1 | Plan reads objects and names on demand from the store; budgets from totals kept in memory; secondary in-memory order for readdir. No format change. Export leaves the two planning paths. | independent of `f55` (touches `plan.go`, `execute.go`) | - |
 | S3 | `g55` | `index` package (interface, bbolt, model). `sum` records, block-wise apply, verify on read, background pass. Marker 3.0. The store is still rebuilt at every start, so the index is a derived cache and no crash argument changes. | independent (touches `storage`) | - |
-| S4 | `l55` part 2 + `m55` | Catalog records into the index; interval layer; local validation; totals and digests; checkpoint record; limits table of 4.1; `Advance` stops calling `Export` and `publish`. Still rebuilt at start. **The frozen 9p restart keeps working:** `SuspendRestart` (`apply/restart.go:35`) itself builds the image from the store at suspend time and writes that one image and `APPLIED` through the unchanged `publish`; `Reopen` and `storage.Open(image)` keep their contract. The progress root stays for that. | **after `f55`** (both change `Advance`) | file size, files, stored data |
+| S4 | `l55` part 2 + `m55` | Catalog records into the index; interval layer; local validation; totals and digests; checkpoint record; limits table of 4.1; `Advance` stops calling `Export` and `publish`. Still rebuilt at start. Acceptance 12 (reopen after every budget refusal) passes from here on; `e55`'s red test turns green. **The frozen 9p restart keeps working:** `SuspendRestart` (`apply/restart.go:35`) itself builds the image from the store at suspend time and writes that one image and `APPLIED` through the unchanged `publish`; `Reopen` and `storage.Open(image)` keep their contract. The progress root stays for that. | **after `f55`** (both change `Advance`) | file size, files, stored data |
 | S5 | `k55`, part 1 | Reuse the store: flusher, committer, cuts, pre-image logs, deferred delete, recovery R1-R9 (one redo interval, one commit), chain digest, back-pressure, write-wait tests, crash suites. **Behind a switch, off by default.** No trim: on any refusal the service may still rebuild from genesis. Own durability review. | after S4 | - |
-| S6 | `k55`, part 2 | Trim T1-T2, anchored open that skips leftovers, receipt window with the tests of 6.1, history indexed from the anchor (5.5), window limits, catalog 3.0. Segment size 8 MiB and the journal window defaults of 4.1. **Behind a second switch, off by default.** The frozen controlled restart reads the whole history (`apply/restart.go:39`): `SuspendRestart` refuses when the trim switch is on, so the 9p path needs trim off. Own durability review. | after S5 | bounded journal, memory, restart |
+| S6 | `k55`, part 2 | Trim T1-T2, anchored open that skips leftovers, receipt window with the tests of 6.1, history indexed from the anchor (5.5), window limits, catalog 3.0. Segment size 8 MiB and the journal window defaults of 4.1. Acceptance 12 again. **Behind a second switch, off by default.** The frozen controlled restart reads the whole history (`apply/restart.go:39`): `SuspendRestart` refuses when the trim switch is on, so the 9p path needs trim off. Own durability review. | after S5 | bounded journal, memory, restart |
 | S7 | `o55` | Lab power-cut test on FreeBSD/ZFS; record-size measurement (4K, 16K, 128K). Gate for the two switches and for `yr3`, `pv3`. | after S5 | the switches |
 | S8 | `p55` | Remove `internal/checkpoint` v1 and `storage/publication.go` helpers; update `Emergency-format.md` l.866-873. | after S6 | - |
 | later | `d55` (NFS10) | Removes the 9p code, and with it the controlled restart, `publish`, `APPLIED` and the progress root. | - | - |
@@ -1302,4 +1326,5 @@ points.
 | R3-N7 restart wording in sections 2 and 7 | both corrected, pointing to D11 |
 | Review: truncate in one piece conflicts with the rule | kept in one piece (observer); test 8.6b measures the wait; over 1 s at canary size a task blocks `yr3` and `pv3`, with the reviewer's spread-out design as its fix; section 11 |
 | Observer, D11 | cost as 1 s per 32 GiB of data, duration logged (R8, D11); check against `955` and `755` named in 8.6c |
+| Observer: a volume that acknowledged writes always opens again | acceptance 12 (8); "No budget refuses an open" (5.4); S4 and S6 rows (9) |
 | Observer, reserves on small volumes | "Small volumes" (5.3): everything scales from the interval size, which follows the byte budget; reported at start, never refused; test in 8.6c |
