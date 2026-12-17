@@ -9,5 +9,4 @@
 # Checked by check_doc_size.py.
 1415 104603 docs/design/Storage-core.md
 1217 88933 docs/spec/Normal-format.md
-2125 141793 docs/spec/Replication-protocol.md
 2062 143059 docs/spec/Simulation.md

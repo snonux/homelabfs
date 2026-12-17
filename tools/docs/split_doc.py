@@ -266,6 +266,34 @@ SPLITS = {
                          "activation and rejoin, all-node reboot and validation obligations."),
         ],
     },
+    "docs/spec/Replication-protocol.md": {
+        "rev": BASE2,
+        "dir": "docs/spec/Replication-protocol",
+        "what": "the all-origin normal replication, commitment and visibility contract: roles "
+                "and authority, sessions, serial grants, the commit and publication handshake "
+                "with its R01 schemas, committed reads and the daemon wiring (R10, R11, R20), "
+                "async delivery (R12, R21), readiness gating (R22) and the W1 wiring.",
+        "when": "before touching internal/normalnode, the replication-serve path, async "
+                "delivery or readiness; load only the part that holds your section.",
+        "parts": [
+            ("01-roles-grants-commit.md", "Roles, sessions, grants, commit and the R01 schemas",
+             25, 447, "for roles and installed authority, sessions and reconnect, identities "
+                      "and coverage, serial grants, the commit and publication handshake and "
+                      "the R01 message schema addendum."),
+            ("02-reads-and-daemon-wiring.md", "Committed reads; R10, R11 and R20 daemon wiring",
+             448, 901, "for committed reads, caches and barriers, the all-origin adapter (R10), "
+                       "the daemon wiring and serve path (R11) and 4r3 acceptance (R20)."),
+            ("03-claims-recovery-async-obligations.md", "Claims, outside origins, retention and R12",
+             902, 1338, "for claims and unknown results, outside origins and authority "
+                        "transitions, retention and model obligations, and the R12 async "
+                        "delivery obligations."),
+            ("04-async-wiring-and-readiness.md", "Async delivery wiring (R21) and readiness gating (R22)",
+             1339, 1638, "for the R21 async delivery wiring and the R22 readiness gating."),
+            ("05-w1-wiring.md", "W1 wiring (first slice)",
+             1639, 2125, "for the W1 wiring: replication-serve, its slices and the remaining W1 "
+                         "work."),
+        ],
+    },
 }
 
 
