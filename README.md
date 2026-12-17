@@ -25,6 +25,20 @@ has run yet. See the [plan and tasks](docs/NFS-guest-path.md).
 **NFS1 ended in GO (task 455, 2026-12-17; code in the cloud container, kernel-client runs on a local Fedora 45 machine, NOT a lab run):** a real Linux NFSv3 client mounted, wrote, fsynced, read back, and read back after a clean server restart (7 of 7 runs, go criterion). FILE_SYNC-after-commit rests on the Go tests; crash durability is G3. Review round 1 found a false pass in the admission test; it now sends a complete NULL call and kills the admission mutants. Open finding NFS1-F1, for NFS3 and G8: a mount that lives across a server restart fails its first umount with EBUSY. `internal/nfsfront` answers NFSv3 and MOUNT v3 over TCP straight over `fsapi.Filesystem`. It uses its own RPC/XDR code, because go-nfs keys handles by path and answers FILE_SYNC without syncing. Handles are stable `ObjectID`s; every WRITE is answered FILE_SYNC only after the service's Write and FileDurability Sync. It is off by default: no existing command imports it, and only the loopback `cmd/hfs-nfs1-dev` serves it. Go tests against a real service cover round trips, FILE_SYNC after commit, the errno map and read-back after restart. The cloud container kernel cannot mount NFS (`No such device`); `tools/lab/nfs1-gonogo.sh` (bounded soft mount, both restart variants) ran the kernel client. Core findings: a 4 KiB write plus commit costs 9.7 / 28 / 76 ms at 64 KiB / 1 MiB / 4 MiB, and the cost also grows with journal history. Through NFS it costs about 3 times as much ([result](docs/NFS1-result.md)).
 
 **NFS2 namespace and attributes implemented (task 555, 2026-12-17; Go tests in the cloud container; real kernel-client run passed locally, 23 of 23 steps, NOT a lab run):** `internal/nfsfront` now answers SETATTR, READLINK, MKDIR, SYMLINK, REMOVE, RMDIR, RENAME, LINK, READDIR, READDIRPLUS and EXCLUSIVE CREATE over the service's own commands; the service makes every permission decision for the AUTH_SYS credentials (uid, gid, up to 16 groups). READDIR cookies use a bounded table and resume by name when the directory changed, so `rm -rf` of a large directory works. A CREATE whose reference cleanup fails now answers success (the 455 review item); four fuzz targets cover the XDR decoding; the three long NFS1 tests are split. Still off by default. `tools/lab/nfs2-namespace.sh` is ready for a real kernel client (the container cannot mount NFS). Core finding: 290 creates in one directory took 142 s and the 290th hit the 4 MiB budget, so G4 needs `f55` and `e55` ([result](docs/NFS2-result.md)).
+**Write cost measured in all four dimensions (task i55, 2026-12-17, cloud
+container, tests and counters only, no behaviour change):** the work of one 4
+KiB write plus commit grows with every dimension Paul's rule names. From 10 to
+1000 earlier commits it goes from 1.0 to 30 MiB hashed and 9 to 260 ms (every
+commit reads the whole journal twice, in `segment.Recover` and in
+`apply.Advance`); from a 64 KiB to a 4 MiB file, 0.7 to 36 MiB hashed and 5 to
+50 ms; from 1 to 1000 files, 56 to 18,038 fsyncs and 6 to 932 ms; from 64 KiB to
+32 MiB stored in other files, 1.3 to 289 MiB hashed and 10 to 369 ms (every
+file's payload is hashed three times per write). Each commit also writes a whole
+catalog image that is never removed, so a volume stops with NO_SPACE after a few
+hundred files. Four regression tests with fixed bounds are kept as known
+failures (f55, g55, two new tasks proposed); counters are in
+`internal/workstats`. Table and causes:
+[Performance](docs/Performance.md#measured-per-dimension-task-i55-2026-12-17).
 
 **Documents aligned with the NFS guest path (task c55, NFS9, 2026-12-17, docs
 only):** Kernel policy, Deployment tests, Live smoke tests, Packaging and
