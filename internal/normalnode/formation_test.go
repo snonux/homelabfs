@@ -296,8 +296,9 @@ func (g *formationGroup) wantNotServing(i int, why string) {
 // A fresh start of every configured member records the explicit
 // initialisation on each member, but stays fail closed until the commit:
 // after attesting, preparing and announcing (z45), no member serves. The
-// only record is prepared.json, marked with the authenticated scheme; no
-// commit record exists (review round 2, B1). Until z45 this test formed the
+// only record is prepared.json, marked with the authenticated scheme
+// ("authenticated-v2" since 055); no commit record exists before a commit
+// (review round 2, B1). Until z45 this test formed the
 // group completely and asserted that it stayed closed with the scheme
 // "unauthenticated-v1"; an authenticated commit now serves
 // (TestFormationAuthenticatedFreshGroupServes).
@@ -321,7 +322,7 @@ func TestFormationFreshStartRecordsButStaysClosed(t *testing.T) {
 		if err == nil {
 			err = json.Unmarshal(raw, &rec)
 		}
-		if err != nil || string(rec["scheme"]) != `"authenticated-v1"` {
+		if err != nil || string(rec["scheme"]) != `"authenticated-v2"` {
 			t.Fatalf("member %d prepared.json scheme %s: %v", i, rec["scheme"], err)
 		}
 	}
@@ -341,8 +342,9 @@ func TestFormationRestartAfterFormationStaysClosed(t *testing.T) {
 
 // A prepared record of another scheme, without the scheme key or with an
 // unknown field is never read as this scheme's (review round 3, N1 and N3).
-// Since z45 the record carries "authenticated-v1", and zz4's
-// "unauthenticated-v1" is one of the refused schemes: such a record is never
+// Since z45 the record carries an authenticated scheme ("authenticated-v2"
+// since 055), and zz4's "unauthenticated-v1" and z45's "authenticated-v1"
+// are among the refused schemes: such a record is never
 // upgraded or trusted, for a commit or an announcement. The group is formed
 // first, so only the record decides.
 func TestFormationPreparedSchemeChecked(t *testing.T) {
@@ -353,10 +355,11 @@ func TestFormationPreparedSchemeChecked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scheme := []byte(`"scheme":"authenticated-v1"`)
+	scheme := []byte(`"scheme":"authenticated-v2"`)
 	for name, bad := range map[string][]byte{
-		"another scheme": bytes.Replace(raw, scheme, []byte(`"scheme":"authenticated-v2"`), 1),
+		"another scheme": bytes.Replace(raw, scheme, []byte(`"scheme":"authenticated-v3"`), 1),
 		"the old scheme": bytes.Replace(raw, scheme, []byte(`"scheme":"unauthenticated-v1"`), 1),
+		"the z45 scheme": bytes.Replace(raw, scheme, []byte(`"scheme":"authenticated-v1"`), 1),
 		"empty scheme":   bytes.Replace(raw, scheme, []byte(`"scheme":""`), 1),
 		"no scheme key":  bytes.Replace(raw, append(scheme, ','), nil, 1),
 		"unknown field":  bytes.Replace(raw, []byte("{"), []byte(`{"authenticated":true,`), 1),
@@ -475,7 +478,7 @@ func TestFormationPartlyInitialisedGroupDoesNotReachServing(t *testing.T) {
 }
 
 // A second initialisation is refused at attestation and preparation and
-// serves nothing; a repeated commit only re-checks and records nothing.
+// serves nothing; a repeated commit only re-checks and records nothing new.
 // Since z45 the first, authenticated formation serves, so the members still
 // serve by it afterwards (until z45 this asserted that nothing served); a
 // second initialisation on a group that never served is
@@ -495,8 +498,10 @@ func TestFormationSecondInitialisationRefused(t *testing.T) {
 		if err := n.FormationCommit(context.Background(), c); err != nil {
 			t.Fatalf("member %d repeated commit check: %v", i, err)
 		}
+		// Since 055 a commit also records committed.json (before SERVING;
+		// never evidence of formation); the repeat adds nothing.
 		entries, err := os.ReadDir(filepath.Join(g.dirs[i], formationRoot, id(1).String()))
-		if err != nil || len(entries) != 1 {
+		if err != nil || len(entries) != 2 || entries[0].Name() != committedName || entries[1].Name() != preparedName {
 			t.Fatalf("member %d formation records after a repeat %v: %v", i, entries, err)
 		}
 		g.wantServing(i, "by the first formation only, after a refused re-initialisation")

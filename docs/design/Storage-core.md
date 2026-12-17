@@ -1,15 +1,16 @@
 # Storage core: one design for file size, files, catalog copies and journal trim
 
 Task `n55`, 2026-12-17, **revision 4b** (after review rounds 1 to 4 and the
-observer's decisions; sections 12 to 14 map every point). It covers
+observer's decisions; sections 12 to 14 map every point). Decided and merged;
+steps S2 (`l55`) and S3 (`g55`) implemented. It covers
 `g55` (file size), `l55` (Export hashing and fsync), `m55` (catalog copy per
 commit) and `k55` (single-node journal trim), and builds on `f55` (verified
 journal tail). Evidence: task `i55`, `docs/Performance.md` "Write cost must not
 grow with stored data".
 
-**Status (2026-12-17):** S3 (`g55`) implemented, including file size; `index.db` is a derived cache, so a
+**Status (2026-12-17):** S3 (`g55`) implemented: file size and, with S2, stored data bounded; `index.db` is a derived cache, so a
 damaged, stale or missing index means a rebuild or a refusal, never wrong data
-([layout](../spec/Backing-store.md), [results](../Performance.md#file-size-after-storage-step-s3-task-g55-2026-12-17)). Other steps open.
+([layout](../spec/Backing-store.md), [results](../Performance.md#file-size-after-storage-step-s3-task-g55-2026-12-17)). S4 and later open.
 
 **`fsapi.Filesystem` is kept unchanged** (`internal/fsapi/filesystem.go:146`,
 one method, `Dispatch`). `fsapi.Command`, `fsapi.Result` and the NFS front end

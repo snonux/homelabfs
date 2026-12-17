@@ -1,5 +1,12 @@
 # Local administrative socket and status
 
+> **What:** The local administrative socket, its protocol, status fields,
+> privilege levels and admin codecs. **When:** Before changing internal/admin
+> or `homelabfs status`. **Sections:** Replication lag (R21); Readiness (R22);
+> Transition (W1); Socket and authentication; Bounded protocol and audit;
+> Status semantics; Transition status fields (RC02); Explicit test fault; and
+> 4 more. This summary is not normative; the text below decides.
+
 Task `uq3` implements `internal/admin` and `homelabfs status --config FILE`
 for the disposable CLI profile. This interface does not admit normal publication,
 cluster recovery, emergency activation, membership changes, fencing, host/VM
@@ -92,6 +99,26 @@ into `VolumeStatus` as the RC02 text below planned. `status` is what the
 single-node daemon zq3 tests serves; adding fields there would change its
 reply. Observation only: an attached attempt's `SERVING` opens no gate and
 reports no readiness.
+
+## Replication-serve socket (155)
+
+`homelabfs replication-serve` runs an admin socket only with
+`all_origin_admin` ([Configuration](Configuration.md)); without it there is
+no socket, as before. The socket is `<control_dir>/replication-admin.sock`
+(one per node lifetime: the lifetime lock admits one replication-serve per
+control directory), with the audit log
+`<control_dir>/replication-admin.audit.jsonl`. Socket, authentication,
+framing and audit are those below. Its target identities are `node_id`,
+`volume_id` and, since the serve path opens no local volume, this lifetime's
+incarnation as the generation. `status` names the node and no volume (the
+serve path serves no filesystem; `enabled_faults` empty, test hooks off).
+`readiness` is admitted only with `all_origin_readiness` and `transition`
+only with `all_origin_transition`; `replication-lag` is not admitted (the
+serve path runs no delivery loop). An existing path at the socket name is
+preserved and refuses the start (the node is closed again). No control is
+admitted: `test-fault`,
+`formation` and every other name are denied and audited
+(`TestServeAdminSocket`).
 
 ## Socket and authentication
 

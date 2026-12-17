@@ -1,0 +1,163 @@
+# NFS11 result: volume budget for NFS-served volumes (task e55)
+
+> **What:** the result of NFS11 (task e55): the reviewed volume budget for
+> NFS-served volumes (`internal/nfsbudget`, default 64 MiB, at most 128 MiB),
+> its tests, and findings NFS11-F1 (no reopen after about 500 writes),
+> NFS11-F2 (soft-mount timeout) and NFS11-F3 (REMOVE returns no budget).
+> **When:** before changing a volume budget or the journal, replay or progress
+> limits, before G5 or G9, or before running `tools/lab/nfs11-budget.sh`.
+> **Sections:** what was built, evidence, findings, for the orchestrator.
+
+Status: 2026-12-17, cloud container (`uname -n`: `vm`). Code and Go tests
+only. No lab, no host, no kernel NFS client (the container cannot mount NFS).
+The kernel-client check is a script for a local Linux machine
+(`tools/lab/nfs11-budget.sh`). Its first local run (orchestrator, Fedora 45,
+kernel 7.3.4) failed at write-4mib: dd's fsync got `Input/output error` and
+the kernel logged "nfs: server 127.0.0.1 not responding, timed out"
+repeatedly; the server log was clean (soft-mount timeout, NFS11-F2). The
+script was changed after that run (timeo=600 for the criterion, the
+original timeo=30 as a separate known-failure check, ENOSPC required for
+over-budget) and has not run again.
+
+## What was built
+
+- `internal/nfsbudget` (new, off by default): the reviewed budget. Default
+  64 MiB, accepted 4-128 MiB in whole MiB; anything else, zero included, is
+  refused. `Apply` sets the matching limits, `Check` refuses any
+  configuration where they do not match:
+
+  | Limit | Value at 64 MiB | Rule |
+  | --- | --- | --- |
+  | `Limits.LogicalBytes` | 64 MiB | the budget |
+  | `Limits.IOBytes` | 64 KiB | as the existing profiles |
+  | journal (`Segment.Recovery.Limits`) | 256 MiB in 256 x 1 MiB segments | 4 x the budget; overwrites and deletes stay in the journal |
+  | replay bytes (`Apply.MaxBytes`) | 256 MiB | at least the journal |
+  | replay frames (`Apply.MaxFrames`) | 131072 | at least 4 frames per storage operation (16384) |
+  | progress (`Apply.MaxProgressBytes`) | 256 MiB | the apply default, set explicitly |
+  | storage file bytes | 16 MiB | the storage default, set explicitly |
+  | replay memory estimate | 336 MiB (592 MiB at 128 MiB) | at most 768 MiB on a 2 GiB guest (an estimate, see below) |
+
+  The replay memory figures are an estimate (journal bytes, 512 bytes per
+  frame, the catalog bound), not a measurement. They must be measured
+  before any gate uses a budget above 64 MiB.
+
+  It also refuses non-disposable volumes and controlled views (the
+  controlled profile keeps its own 4 MiB canary), and any caller value that
+  differs from what the budget needs.
+- `nfsdev.OpenWithBudget` and `hfs-nfs1-dev serve --logical-bytes N`
+  (opt-in). Without the flag, `serve` keeps the 4 MiB dev budget. The
+  ready line reports `logical_bytes`, read from the opened service (Statfs
+  capacity), and `TestServeLogicalBytesBudget` checks it (review round 1:
+  the earlier test also passed with the budget branch disabled).
+- `daemoncli.nfsServiceConfig` (not wired to a command; task 855 wires the
+  daemon configuration).
+- Unchanged: `internal/daemoncli/controlled.go`, `initialize.go`,
+  `OpenControlled`, `internal/controlledruntime`, `nfsdev.Open`,
+  `nfsdev.DefaultLimits`, every format. `TestControlledProfileUnchangedByNFSBudget`
+  pins every limit `serviceConfig` sets, as it was before e55.
+
+## Evidence (Go tests)
+
+- `TestDefaultNFSBudgetServesAboveFourMiBAndRestarts` (real NFS RPC through
+  `nfsfront`): one byte, then a 4 MiB file (the D45-1 and G5 case), a fill to
+  63 MiB, NOSPC past 64 MiB, restart, the 4 MiB file reads back, and 512 KiB
+  more fits. Red first: with the 4 MiB dev budget its 4 MiB write fails with
+  NFS3ERR_NOSPC (28).
+- `TestDevBudgetStillRefusesFourMiBAfterOneByte`: the dev default is
+  unchanged.
+- `internal/nfsbudget` tests: pinned bounds, refusal above and below, every
+  mismatched limit refused.
+- `cmd/hfs-nfs1-dev` `TestServeLogicalBytesBudget`: out-of-bound values
+  refused before the volume opens; serve works with and without the flag.
+
+## Findings
+
+- **NFS11-F1: a serving lifetime ends after about 500 small mutations, and
+  the volume then cannot be reopened.** Every applied operation writes a
+  full progress image that grows with history, against
+  `Apply.MaxProgressBytes` (256 MiB per workspace). Measured: 500 one-byte
+  FILE_SYNC writes through NFS, write 500 answers NFS3ERR_NOSPC, with the 4
+  MiB dev budget and with this budget alike. A restart then fails:
+  `nfsdev: replay into workspace ...: NO_SPACE`. The logical budget cannot
+  fix this, and raising the progress bound only moves the wall (the cost is
+  quadratic). This blocks G9 (SQLite) and probably every guest gate run
+  longer than a few hundred operations. It belongs to the storage rework
+  (`n55` design; `m55` no full catalog copy per commit; `f55` commit cost
+  must not grow with journal history), which `b55` already waits for. No
+  interim patch.
+
+  **Rule (observer, 2026-12-17):** a volume that acknowledged writes must
+  always open again with the same settings. Running out of any budget may
+  refuse new growth, never a restart.
+  `TestExhaustedVolumeReopens` checks that rule: about 500 small writes until
+  NOSPC, stop, reopen with the same budget, every acknowledged byte readable,
+  REMOVE works. It is skipped as a known failure ("m55/S4"); S4 removes the
+  progress images and then drops the skip. With the skip removed it fails
+  today: "a volume with 500 acknowledged writes does not reopen with the
+  same settings: ... NO_SPACE".
+
+  **Not openable, not lost.** `TestNFS11F1Evidence` (run on request:
+  `HFS_NFS11_F1_EVIDENCE=1 go test ./internal/nfsfront -run F1Evidence -v`,
+  about 3 minutes) checked this on 2026-12-17:
+  - 500 writes were acknowledged before NOSPC;
+  - the segment reader verified the whole owner journal from frame 1 to its
+    end (every frame checked, no error): 2009 frames, 502 commits, i.e. the
+    CREATE, all 500 acknowledged writes and the genesis;
+  - the reopen failed with NO_SPACE (not a corruption error), and afterwards
+    the SHA-256 over every file in `source/` was unchanged
+    (`d2117e96…`) and the journal verified again with the same counts;
+  - the failed reopen's workspace was kept for inspection (one more
+    directory under `workspaces/`).
+  The same run as a non-root user (uid 30033) gave the same counts.
+  So the acknowledged data is all in an intact journal; only the replay
+  cannot finish within the progress bound.
+
+  **It is also a recovery defect, older than e55.** Acknowledged FILE_SYNC
+  writes become unreadable after a restart: the journal bound is checked
+  when a write is accepted, the progress bound is not (it is only hit when
+  applying, and again by the replay at reopen). So the service acknowledges
+  writes durably that its own restart cannot bring back. The same happens
+  with the 4 MiB dev budget and the existing profiles; e55 neither causes
+  nor fixes it.
+- **NFS11-F2: with the original soft mount the kernel client times out on
+  4 MiB writes.** Local run (orchestrator, Fedora 45, kernel 7.3.4):
+  `nfs11-budget.sh` with `soft,timeo=30,retrans=2` failed at write-4mib, dd's
+  fsync got `Input/output error`, and the kernel logged "nfs: server
+  127.0.0.1 not responding, timed out" repeatedly. The server log was
+  clean. The client sends parallel 64 KiB WRITEs, and the server works
+  through them more slowly than 3 s per try, because write cost grows with
+  stored data and history (next finding). The budget criterion now mounts
+  with `timeo=600` (60 s per try) so it tests the budget. The original
+  settings stay as a separate check, `soft-default`: a 4 MiB write with
+  fsync on a fresh volume, failing if dd fails or the kernel log shows "not
+  responding". It is a known failure now (reported as FAIL KNOWN, exit
+  status unchanged) and must pass after storage step S4; then set
+  `HFS_NFS11_SOFT_REQUIRED=1`. The dev server has no reply trace, so the
+  script prints each step's wall time and the longest step.
+- **NFS11-F3: REMOVE does not return budget.** On the 4 MiB dev budget: a 3
+  MiB file, REMOVE (OK), then another 3 MiB file gets NFS3ERR_NOSPC, also
+  after a restart. The removed file becomes an unpinned orphan that keeps
+  its size (D45-1), and the NFS path has no reclaim. `TestRemoveReleasesBudget`
+  checks it and is skipped as a known failure. No task owns it yet; it needs
+  a reclaim on the NFS path, and the guest gate needs it (deleted files
+  otherwise fill any budget).
+- **Write cost grows with history and stored data** (`f55`, `g55`, `i55`):
+  one-byte writes took about 0.07 s each at 100 writes and about 0.4 s at
+  400. 1 MiB files cost about 0.7 s each on an empty volume and 1 s at 8 MiB
+  stored; a 4 MiB file after 8 MiB took 37 s. 127 writes of 512 KiB took
+  about 6 minutes.
+- **Raising only `Limits.LogicalBytes` is not enough.** The service stops
+  writes once its journal reaches the 64 MiB replay default: 128 MiB logical
+  with 512 KiB writes got NOSPC at write 127 (about 63.5 MiB). It does not
+  accept a journal it cannot replay, but every byte ever written counts.
+  This is why the budget raises the journal and replay bounds together.
+
+## For the orchestrator (local Linux machine)
+
+`tools/lab/nfs11-budget.sh`: loopback only, bounded soft mounts, sudo only
+for mount and umount, cleanup on every path, refuses a taken port or an
+existing mount, reads the kernel log without sudo (dmesg or journalctl -k).
+The budget criterion uses `timeo=600`; `soft-default` repeats the original
+`timeo=30,retrans=2` 4 MiB write as a known failure (NFS11-F2). Expect
+several minutes because of the write cost above. Exit 0 means the budget
+criterion passed; read the `soft-default` line separately.

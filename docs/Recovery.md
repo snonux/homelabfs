@@ -1,5 +1,12 @@
 # HomelabFS failure handling and recovery
 
+> **What:** The all-origin failure handling and recovery design: operating
+> states, takeover sequence and policy. **When:** For the recovery overview;
+> Takeover.md holds the rules. **Sections:** Recovery inventory and operating
+> states; Takeover sequence; Failure policy; Bootstrap, checkpoints and safe
+> publication; Evidence and remaining acceptance. This summary is not
+> normative; the text below decides.
+
 Status: all-origin recovery contract, `gz3`, 2026-10-31. **Unimplemented.**
 Use [normal replication](spec/Replication-protocol.md), [Durability](spec/Durability.md)
 and the [all-origin takeover state machine](spec/Takeover.md#all-origin-transition-state-machine)
@@ -173,6 +180,7 @@ kind-19 loss record. All of it is unimplemented.
 The [AllOrigin results](../spec/tla/AllOrigin-results.md) include six seeded
 recovery component graphs; they do not prove full ordinary-to-recovery composition
 or checkpoint/trim/runtime/kernel correctness. The [boundary mapping](spec/Takeover.md#loss-restart-and-composition-boundaries)
-records incoming phase classes and remaining proof/refinement obligations. Every
-lab/test execution retains [per-run approval](Test-automation.md); this contract
+records incoming phase classes and remaining proof/refinement obligations. Lab/test
+execution follows [test automation](Test-automation.md) (reviewed fills, the
+hard rules; no per-run approval since 2026-12-13); this contract
 records no new runtime or VM evidence.

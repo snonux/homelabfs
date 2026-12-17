@@ -22,9 +22,15 @@ type rig struct {
 	vol    *nfsdev.Volume
 	fs     fsapi.Filesystem // what the server calls; defaults to vol.Service
 	wrap   func(fsapi.Filesystem) fsapi.Filesystem
-	srv    *Server
-	addr   string
-	done   chan error
+	auth   *Authority                               // nil: the server's own fixed authority
+	open   func(dir string) (*nfsdev.Volume, error) // nil: OpenWithLimits(limits)
+	// recordTimeout, if set, is Config.RecordTimeout (the reply write deadline).
+	recordTimeout time.Duration
+	idleTimeout   time.Duration            // if set, Config.IdleTimeout
+	hook          func(hookPoint, *served) // if set, Server.hook
+	srv           *Server
+	addr          string
+	done          chan error
 }
 
 func newRig(t testing.TB, wrap func(fsapi.Filesystem) fsapi.Filesystem) *rig {
@@ -40,7 +46,13 @@ func newRig(t testing.TB, wrap func(fsapi.Filesystem) fsapi.Filesystem) *rig {
 
 func (r *rig) start() {
 	r.t.Helper()
-	v, err := nfsdev.OpenWithLimits(context.Background(), r.dir, r.limits)
+	var v *nfsdev.Volume
+	var err error
+	if r.open != nil {
+		v, err = r.open(r.dir)
+	} else {
+		v, err = nfsdev.OpenWithLimits(context.Background(), r.dir, r.limits)
+	}
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -49,7 +61,7 @@ func (r *rig) start() {
 	if r.wrap != nil {
 		r.fs = r.wrap(v.Service)
 	}
-	s, err := New(Config{Enabled: true, Service: r.fs, Volume: v.Info.Volume, Root: v.Info.Root, IOBytes: v.Info.IOBytes, Clients: []netip.Addr{netip.MustParseAddr("127.0.0.1")}, AllowUnreservedPorts: true})
+	s, err := New(Config{Enabled: true, Service: r.fs, Volume: v.Info.Volume, Root: v.Info.Root, IOBytes: v.Info.IOBytes, Clients: []netip.Addr{netip.MustParseAddr("127.0.0.1")}, AllowUnreservedPorts: true, Authority: r.auth, RecordTimeout: r.recordTimeout, IdleTimeout: r.idleTimeout})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -57,6 +69,7 @@ func (r *rig) start() {
 	if err != nil {
 		r.t.Fatal(err)
 	}
+	s.hook = r.hook
 	r.srv, r.addr, r.done = s, l.Addr().String(), make(chan error, 1)
 	go func() { r.done <- s.Serve(l) }()
 }

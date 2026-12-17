@@ -136,7 +136,7 @@ func TestHandleAndPermissionErrors(t *testing.T) {
 	}
 	foreign := r.vol.Info.Root
 	foreign.Home[0] ^= 0xff
-	if st, _ := c.nfs(procGetattr, fhArgs(encodeHandle(foreign)).b); st != nfs3ErrBadHandle {
+	if st, _ := c.nfs(procGetattr, fhArgs(encodeHandle(foreign)).b); st != nfs3ErrStale {
 		t.Fatal("foreign volume handle", st)
 	}
 	gone := r.vol.Info.Root

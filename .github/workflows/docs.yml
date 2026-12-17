@@ -1,0 +1,31 @@
+name: Documentation checks
+
+# Guards the lean README and the progressive-disclosure rule on main and on
+# pull requests (docs/Test-automation.md, "Documentation checks"). It is kept
+# apart from ci.yml on purpose: ci.yml stays scoped to its old verification
+# branch, so this workflow adds no Go, FUSE or lab job to pushes on main.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Documentation checks
+        run: |
+          python3 tools/docs/check_readme_size.py
+          python3 tools/docs/check_doc_size.py
+          python3 tools/docs/doc_index.py check
+          python3 tools/docs/check_links.py --live
+          (cd tools/docs && python3 -m unittest)

@@ -1,5 +1,11 @@
 # ADR 0001: Go FUSE binding
 
+> **What:** The decision record for go-fuse v2.9.0 as the FUSE binding, its
+> evidence and open gates. **When:** Before changing the FUSE binding or its
+> adapters. **Sections:** Decision; Criteria and evidence; Consequences and
+> adapter obligations; Validation status and outstanding gates. This summary
+> is not normative; the text below decides.
+
 Date: 2026-10-28. Status: **selected for initial adapters; independent review passed**.
 Task: `hq3`. The corrected Linux comparison completed; native FreeBSD capability
 gates below remain open and limit compatibility claims.

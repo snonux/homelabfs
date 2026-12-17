@@ -1,5 +1,14 @@
 # HomelabFS concurrency and performance
 
+> **What:** The concurrency and performance design: write cost, scheduling,
+> fairness, measurement and the admission component. **When:** Before
+> performance work or a change to the write path's cost. **Sections:** Write
+> cost must not grow with stored data (Paul, 2026-12-17; per-dimension
+> numbers, f55 journal history, S2 lazy plan); Work scheduling and connections; Shared Go
+> core; Disk and fairness; Measurement and tests; Implemented admission
+> component; Initial transport measurements; Canary acceptance profiles. This
+> summary is not normative; the text below decides.
+
 [Architecture overview](Architecture.md)
 
 Design for parallel independent workloads from the start, with bounded resources and configurable connection counts. Add concurrency when measured bottlenecks justify it; do not weaken ordering, durability, or fencing to improve throughput. No distributed HomelabFS performance measurements have been made yet; transport-only PoC measurements are listed below.
@@ -15,12 +24,13 @@ acceptable, as is bounded background work such as checkpoints, if it does not
 hold up writes. ZFS itself may slow down on a nearly full pool; that is outside
 this rule.
 
-**Not met today.** Task `455` measured, directly on the service, 9.7 ms per 4 KiB
+**Not met today** (journal history fixed by `f55`, see below). Task `455` measured, directly on the service, 9.7 ms per 4 KiB
 write in a 64 KiB file and 76 ms in a 4 MiB file, and an average of 7.6 ms over
 10 writes against 35.9 ms over 160. Task `i55` measured all four dimensions
 (below; all four grow) and keeps regression tests; `f55` fixes history, `g55`
-fixed the file-size part (storage step S3, below; the time still grows with
-the history of writing the file), and files and total data need new tasks. Durability
+fixed file size (storage step S3, below), S2 (`7z4`, below) took the
+whole-catalog work out of planning, S2 and S3 together bound total data, and
+files needs a new task. Durability
 and recovery checks may not be weakened for this. The NFS guest gate waits for it.
 
 ### Measured per dimension (task i55, 2026-12-17)
@@ -53,7 +63,7 @@ are empty, created one command each, so their history grows too; stored data
 
 Every dimension grows. Causes, from the counters and the code:
 
-- **History (f55).** After each commit the service opens a fresh reader
+- **History (f55, fixed: see below).** Before f55, after each commit the service opened a fresh reader
   from sequence 1 (`Service.reader`). Opening it runs `segment.Recover` over
   the whole stream, then `apply.Advance` reads the whole stream again through
   `segment.Reader`: two full passes. Each pass hashes every frame (segment
@@ -83,15 +93,116 @@ Regression tests (`internal/fsservice/write_scaling_test.go`, counters in
 `internal/workstats`): `TestWriteWorkBoundedByHistory` (10 vs 100 commits),
 `...ByFileSize` (64 KiB vs 4 MiB), `...ByFiles` (1 vs 50 files) and
 `...ByStoredData` (64 KiB vs 16 MiB) allow every counter at most twice the
-small point plus a small constant. Three are marked known failures (they
-skip, naming f55 or "new task needed"); `...ByFileSize` runs without skip
-since g55 (below). A marked test that comes
+small point plus a small constant. History is bounded since f55, file size
+since g55 and stored data since S2 and S3 together (below); files is marked a
+known failure (it skips, naming "new task needed"). A marked test that comes
 within its bound fails until its mark is removed, so the bound turns on.
 `TestWriteWorkCountersAllCounted`, `TestPlanPassesCountVisited` and
 `segment.TestReadBackCountsRecoverAndReader` pin every hook, so a lost hook
 cannot make a dimension look bounded.
 `HFS_I55_MEASURE=1 go test ./internal/fsservice -run TestWriteScalingMeasure -v`
 prints this table.
+
+**History: journal reread fixed (task `f55`, 2026-12-17).** Before, every
+protected mutation (`fsservice.journalProtected`) opened a fresh
+`segment.Reader`, which ran `segment.Recover` over the whole owner stream.
+`apply.Advance` then decoded every frame again and compared it with the history
+already in memory. A CPU profile at 1000 commits put 96 % of the time there
+(35 % `Recover`, 60 % `Advance`). Now each commit reads back only the frames it
+appended (verified journal tail). The complete verification moved to open,
+errors, an unexpected tail, takeover and checkpoints, and a paced background
+check rereads old bytes (default one pass per 5 minutes). Under a load that
+never pauses it still reads one 64 KiB piece per 100 ms, a fixed cost of at
+most 640 KiB/s read and hashed off the commit path, about 2 KiB per commit at
+300 commits per second, whatever the journal size; a full pass then takes up
+to about 27 minutes at the 1 GiB journal ceiling (`TestPrefixCheckUnderSteadyLoad`).
+What this weakens is
+in [Durability](spec/Durability.md#journal-prefix-verification-task-f55-2026-12-17).
+
+Counted by `TestCommitRereadBoundedByHistory` (simulator source, one Write plus
+a FileDurability Sync, largest of the ten commits ending at each point). Times
+before are one sample; times after are the mean of those ten commits:
+
+| Earlier commits | Bytes reread before | Bytes reread after | Time before | Time after |
+| --- | --- | --- | --- | --- |
+| 10 | 26,054 | 1,466-1,752 | 5.0 ms | 1.2-1.4 ms |
+| 160 | 347,302 | 1,466 | 64 ms | 1.4 ms |
+| 1000 | 2,141,794 | 1,466 | 312 ms | 3.8 ms |
+
+**Still growing with history, not part of f55:** the remaining time at 1000
+commits is `apply.applyNew`. It exports and encodes the whole catalog image
+twice per applied effect, and writes it to the progress root. The image keeps
+one receipt per applied slot forever (`storage` catalog `Receipts`), so its size,
+the per-commit encode time and the cumulative progress budget
+(`MaxProgressBytes`, 256 MiB) all grow with history. Fixing that changes the
+image or progress format and needs its own design. Also growing without a trim:
+the verified history kept in memory (every frame's bytes) and the restart time.
+A restart reads the journal twice: replay reads it, then the tail is rebuilt by
+a second complete read, so restart costs about twice the journal read.
+
+### Step S2 of the storage design: lazy plan (task `7z4`, `l55` part 1)
+
+No format change. Every command used to export the whole store (copy every
+object and name, fsync two files and four directories per object, hash every
+regular file) and build its plan over that copy; the budget check then summed
+every object. Now:
+
+- The plan reads only the objects and names the command names, from the applied
+  store at its installed position (`storage.ObjectAt`, `EntryAt`, `NamesAt`). A
+  read after the store moved is refused `Stale`; a store failure during a plan
+  blocks serving, as a failed export did.
+- Budgets use running totals the store keeps in memory (objects, retired
+  objects, names, receipts, an exact 128-bit byte sum) plus the plan's own
+  changes. The store changes them with every apply; it rebuilds them by a full
+  count when it loads a catalog wholesale (format, open, snapshot, projection).
+- READDIR pages and the emptiness check of RMDIR and RENAME seek in a secondary
+  in-memory order of the live names (a B-tree keyed by parent and raw name)
+  instead of scanning and sorting every name in the volume.
+- `Export` has left the planning paths of every command executed by the
+  service (writes, syncs and reads). The export after each commit
+  (`apply/advance.go`) stays until S3/S4, and so does the full export in
+  `reap` (`fsservice/lifetimes.go`) after every UNLINK, RMDIR and RENAME when
+  a reclamation policy is configured (none is by default). The controlled and
+  logical paths, frozen and off by default, still plan over images.
+
+Every check that ran per command, and where it runs now:
+
+| Check | Before | Now |
+|---|---|---|
+| Object, name and operation budgets | per command, counts of a full image | per command, running totals plus the plan's changes; same result (test against the former formula at budgets set to the exact current counts) |
+| Logical bytes budget | per command, sum over every object | per command, running byte total plus the plan's size changes; same result (same test; the D45 budget tests pass unchanged) |
+| Totals are right | implied by the full sum | at open: full recount against the running totals and name order (`VerifyIndex`) and against the open-time export's count; any mismatch refuses to open (`IO`). After a journal replay this checks the per-apply updates of the whole replay. A store opened from an image (the frozen 9p restart) has just rebuilt its index from that image, so there the check covers only the comparison with the export. The random-sequence property test checks the totals after every command. |
+| Budgets of the whole catalog at open | full image | unchanged (the open-time export and full-count check stay) |
+| Store readable | per command (export) | per command (`Totals`, and every lazy read) |
+| Plan reads one cut | implied by the copy | per lazy read: position must not move (new) |
+| Per-object file checks of the export (private files, payload size equals the catalog size) and fsync of every object | before every command, after every commit, at open | after every commit and at open, unchanged; no longer before a read or a sync that commits nothing. No command changes the store between two commits, so each plan works on the state the last commit's export checked. A change made outside the service to the data root between two commits is found at the next commit, at the next read of that payload (`Store.Read` checks the payload file), or at restart, not by an unrelated read-only command. The sync's export fsynced payloads the previous commit's export had already synced. |
+| Payload SHA-256 of the export | before every command, after every commit | after every commit and at open; on the planning path its result was never compared (Storage-core design, section 1) |
+
+Counted work, i55's counters per 4 KiB write plus file sync, small point ->
+large point. "Before" is main before S2 (with i55, before f55); "after" is this
+change merged with main (f55 and i55 in), `TestWriteWorkBoundedBy*`:
+
+| Dimension | Visited before | Visited after | Payload hashed before | after | Syncs before | after | Test |
+|---|---|---|---|---|---|---|---|
+| history (10 -> 100 commits) | 17 -> 17 | 6 -> 6 | 192 -> 192 KiB | 64 -> 64 KiB | 38 -> 38 | 16 -> 16 | passes (bounded since f55) |
+| file size (64 KiB -> 4 MiB) | 17 -> 17 | 6 -> 6 | 192 KiB -> 12 MiB | 64 KiB -> 4 MiB | 38 -> 38 | 16 -> 16 | skips (g55): hashed, read |
+| files (1 -> 50 others) | 28 -> 567 | 8 -> 106 | 192 -> 192 KiB | 64 -> 64 KiB | 56 -> 938 | 22 -> 316 | skips: encoded, visited, written, syncs, opens |
+| stored data (64 KiB -> 16 MiB) | 28 -> 61 | 8 -> 14 | 384 KiB -> 48.2 MiB | 128 KiB -> 16.1 MiB | 56 -> 110 | 22 -> 40 | skips: hashed, read |
+
+The plan's own part of Visited is constant (2 for a 4 KiB write, 1 for its
+sync; `TestPlanWorkBoundedByCatalogSize` checks the planning step of every
+command kind with 2 and 64 other files). What still grows is the export after
+each commit in `apply.applyNew` and the catalog image it encodes and writes:
+its Visited (every object and name), its fsyncs and opens (every object), its
+payload hash (every regular file, once instead of three times) and the image
+bytes. S3/S4 remove it. A READDIR page of 2 names visits 3 index entries
+whatever the directory size (before: every name in the volume).
+
+Every planning hook counts in `workstats.Visited`: 1 per object or name the
+store plan reads, 1 plus the names returned for a name list, the image plan
+and `countImage` per item, `admitPlan` per object the plan holds, the index's
+full count at load and in `VerifyIndex`, and `Store.ReadDir` per index entry
+passed. `TestPlanPassesCountVisited` pins each of them.
 
 ### File size after storage step S3 (task g55, 2026-12-17)
 
@@ -100,7 +211,8 @@ Store 3.0 keeps one SHA-256 per 4 KiB block in `data/index.db` (bbolt, 64 per
 256 KiB group it touches; `Export` takes the payload digest from the cached
 group digests and reads no payload; every read verifies its blocks
 ([design](design/Storage-core.md) step S3, [layout](spec/Backing-store.md)).
-Same cloud container, same unit, 20 units averaged, run alternately against
+Measured before f55 and S2 were merged (merged numbers below). Same cloud
+container, same unit, 20 units averaged, run alternately against
 `main` (before) and the S3 branch (after), the i55 setup (file written in
 1 MiB commands, so the history grows with the file):
 
@@ -135,6 +247,24 @@ part too (full table rerun after S3): at 32 MiB in other files, payload
 hashed per unit 96 MiB before, 4 KiB after; hashed 289 -> 193 MiB, read 160 ->
 64 MiB, the rest being the history that wrote the data. History (a) and
 files (c) are unchanged apart from the payload hashing (192 KiB -> 4 KiB).
+
+**Merged with f55 and S2 (2026-12-17).** With the verified journal tail and
+the lazy plan, `HFS_I55_MEASURE=1` gives, per 4 KiB write plus commit (one
+run each, same container):
+
+| Point | Hashed (payload) | Encoded | Read | Visited | Syncs | Time |
+|---|---|---|---|---|---|---|
+| file 64 KiB / 1 MiB / 4 MiB | 55 / 47 / 47 KiB (4 KiB) | 56 / 40 / 40 KiB | 4.9 KiB | 6 | 16 | 2.3 / 2.8 / 1.7 ms |
+| stored data 64 KiB / 4 MiB / 32 MiB | 49 / 49 / 70 KiB (4 KiB) | 43 / 44 / 77 KiB | 4.9 KiB | 8 / 8 / 22 | 22 / 22 / 64 | 2.1 / 2.0 / 3.6 ms |
+| files 1 / 100 / 1000 | 48 / 231 / 1888 KiB (4 KiB) | 43 / 402 / 3668 KiB | 4.9 KiB | 8 / 206 / 2006 | 22 / 616 / 6016 | 2.8 / 13 / 116 ms |
+
+File size is flat (task 455's 9.7 against 76 ms is now about 2 ms at both
+sizes). Stored data came within its bound (64 KiB -> 16 MiB: visited 8 -> 14,
+syncs 22 -> 40, hashed 49 -> 58 KiB), so `TestWriteWorkBoundedByStoredData`
+lost its known-failure mark and runs; what still grows there is the number of
+files the data sits in (32 MiB is in more files than 4 MiB), which is the
+files dimension. Files (c) still grows with the export after each commit
+(S4).
 
 ## Work scheduling and connections
 

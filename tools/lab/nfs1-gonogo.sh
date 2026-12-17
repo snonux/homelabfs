@@ -15,7 +15,16 @@
 #      or setup failed before the go steps ran     RESULT INCOMPLETE
 #   2  go criterion passed, an extra step failed   RESULT GO-CRITERION PASS
 #      (for example the EBUSY umount of NFS1-F1, or a forced lazy unmount)
+#   3  go criterion passed, then cleanup failed    RESULT GO-CRITERION PASS
+#      (mount left behind, server killed, or        RESULT CLEANUP FAILED
+#      interrupted after the go steps)
 # The run directory is removed only on exit 0.
+#
+# Every write must provably reach the server: the file path is absolute and
+# on the NFS mount (stat -f type nfs, findmnt -T), and the mount's WRITE and
+# READ counts in /proc/self/mountstats grow (task 655). The extra step's
+# umount may be retried for up to 15 s after the restart (gate G8); the wait
+# is printed.
 #
 # The test mount is bounded and cannot hang: soft,timeo=30,retrans=2 and a
 # timeout on every command that touches it. The plan's "hard" mount option is
@@ -27,8 +36,9 @@
 #   HFS_NFS1_BIN   prebuilt hfs-nfs1-dev (default: go build from this repo)
 #   HFS_NFS1_REMOUNT_BEFORE_RESTART=1  unmount and remount before the server
 #                  restart (variant B). The default (variant A) keeps the
-#                  mount across the restart; on Fedora 45 its final umount
-#                  then fails with EBUSY (finding NFS1-F1, open for NFS3).
+#                  mount across the restart; on Fedora 45 its umount then
+#                  may fail with EBUSY for about 3 s (finding NFS1-F1; gate
+#                  G8 allows 15 s of plain umount retries, NFS3-result.md).
 set -uo pipefail
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
@@ -97,7 +107,13 @@ cleanup() {
 	fi
 	stop_server
 	local code=1
-	if [ "$GO_DONE" = 1 ] && [ "$FAILED" = 0 ]; then
+	# GO_DONE is checked first: once the go criterion has passed, a FAIL
+	# recorded later (in cleanup or by an interrupt) is not a no-go.
+	if [ "$GO_DONE" = 1 ] && [ "$FAILED" = 1 ]; then
+		say "RESULT GO-CRITERION PASS (mount, write, fsync, read-back, restart, read-back)"
+		say "RESULT CLEANUP FAILED: a step after the go criterion failed (see FAIL lines above; exit 3)"
+		code=3
+	elif [ "$GO_DONE" = 1 ]; then
 		say "RESULT GO-CRITERION PASS (mount, write, fsync, read-back, restart, read-back)"
 		code=0
 		if [ "$EXTRA_FAILED" = 1 ] || [ "$rc" != 0 ]; then
@@ -123,6 +139,37 @@ cleanup() {
 trap cleanup EXIT
 trap 'fail interrupted; exit 1' INT TERM
 
+# op_count DIR OP: the mount's count of NFS operation OP (mountstats).
+op_count() {
+	awk -v m="$1" -v op="$2:" '$1 == "device" { keep = ($5 == m) } keep && $1 == op { print $2; exit }' /proc/self/mountstats
+}
+
+# on_mount FILE: FILE is absolute and its directory is the NFS mount MNT.
+on_mount() {
+	local fstype target
+	case "$1" in /*) ;; *) return 1 ;; esac
+	fstype=$(stat -f -c %T "$(dirname "$1")" 2>/dev/null)
+	target=$(findmnt -n -o TARGET -T "$(dirname "$1")" 2>/dev/null)
+	[ "$fstype" = nfs ] && [ "$target" = "$MNT" ]
+}
+
+# grew OP BEFORE: OP's count on MNT grew since BEFORE.
+grew() {
+	local now
+	now=$(op_count "$MNT" "$1")
+	[ -n "$now" ] && [ "$now" -gt "${2:-0}" ]
+}
+
+# umount_g8: plain umount, retried once per second for up to 15 s (G8).
+umount_g8() {
+	local start=$SECONDS
+	while ! $SUDO timeout 20 umount "$MNT" 2>>"$RUN/umount-g8.err"; do
+		[ $((SECONDS - start)) -ge 15 ] && return 1
+		sleep 1
+	done
+	UMOUNT_WAIT=$((SECONDS - start))
+}
+
 start_server() {
 	"$BIN" serve --dir "$RUN/volume" --listen "127.0.0.1:$PORT" --disposable-validation >"$RUN/server-$1.out" 2>"$RUN/server-$1.err" &
 	SERVER_PID=$!
@@ -137,7 +184,7 @@ start_server() {
 # --- preflight --------------------------------------------------------------
 [ "$(uname -s)" = Linux ] || die preflight "Linux only"
 command -v mount.nfs >/dev/null || [ -x /sbin/mount.nfs ] || [ -x /usr/sbin/mount.nfs ] || die preflight "mount.nfs missing (install nfs-common or nfs-utils)"
-for t in findmnt timeout cmp dd sync; do command -v "$t" >/dev/null || die preflight "$t missing"; done
+for t in findmnt timeout cmp dd sync stat awk; do command -v "$t" >/dev/null || die preflight "$t missing"; done
 if [ -n "$SUDO" ]; then
 	$SUDO -n true || die preflight "passwordless sudo (sudo -n) is needed for mount and umount"
 fi
@@ -153,6 +200,7 @@ case "$PORT" in '' | *[!0-9]*) die preflight "no usable port" ;; esac
 { [ "$PORT" -ge 1024 ] && [ "$PORT" -le 65535 ]; } || die preflight "port $PORT is not a high port"
 port_taken "$PORT" && die preflight "port $PORT is already in use; refusing"
 RUN=$(mktemp -d "${TMPDIR:-/tmp}/hfs-nfs1.XXXXXX") || die preflight "mktemp"
+cd "$RUN" || die preflight "cd $RUN" # a stray relative path stays in the run directory
 MNT=$RUN/mnt
 mkdir "$MNT" || die preflight "mkdir $MNT"
 if findmnt -n -M "$MNT" >/dev/null 2>&1 || findmnt -rn -o TARGET | grep -q "^$RUN"; then
@@ -190,10 +238,15 @@ fi
 # --- write, fsync, read back -------------------------------------------------
 # The caller's own uid writes: the volume root is owned by it (0755).
 F=$MNT/nfs1-gonogo.bin
+on_mount "$F" || die write "$F is not on the NFS mount $MNT (type $(stat -f -c %T "$MNT" 2>/dev/null))"
+WRITES=$(op_count "$MNT" WRITE) READS=$(op_count "$MNT" READ)
 if timeout 60 dd if="$RUN/payload" of="$F" bs=64k status=none 2>"$RUN/write.err"; then pass write; else die write "$(cat "$RUN/write.err")"; fi
 if timeout 60 sync "$F" 2>"$RUN/fsync.err"; then pass fsync; else die fsync "$(cat "$RUN/fsync.err")"; fi
+grew WRITE "$WRITES" || die write-reached-server "mountstats WRITE count ${WRITES:-?} -> $(op_count "$MNT" WRITE): the write did not reach the server"
+pass "write-reached-server (WRITE count $WRITES -> $(op_count "$MNT" WRITE))"
 # O_DIRECT reads bypass the client page cache, so the server answers them.
 if timeout 60 dd if="$F" of="$RUN/back-1" bs=64k iflag=direct status=none 2>"$RUN/read1.err" && cmp -s "$RUN/payload" "$RUN/back-1"; then
+	grew READ "$READS" || die read-back "mountstats READ count did not grow: the read did not reach the server"
 	pass read-back
 else
 	die read-back "data differs or read failed: $(cat "$RUN/read1.err")"
@@ -220,7 +273,8 @@ stop_server || say "note: server exit status $? (see $RUN/server-1.err)"
 port_taken "$PORT" && die restart "port $PORT still busy after stop"
 start_server 2 || die restart "see $RUN/server-2.err"
 pass restart
-if timeout 60 dd if="$F" of="$RUN/back-2" bs=64k iflag=direct status=none 2>"$RUN/read2.err" && cmp -s "$RUN/payload" "$RUN/back-2"; then
+READS=$(op_count "$MNT" READ)
+if timeout 60 dd if="$F" of="$RUN/back-2" bs=64k iflag=direct status=none 2>"$RUN/read2.err" && cmp -s "$RUN/payload" "$RUN/back-2" && grew READ "$READS"; then
 	pass read-back-after-restart
 else
 	die read-back-after-restart "data differs or read failed: $(cat "$RUN/read2.err")"
@@ -228,11 +282,14 @@ fi
 GO_DONE=1
 
 # --- extra step: a fresh mount after the restart reads the same bytes --------
-if $SUDO timeout 20 umount "$MNT" && $SUDO timeout 30 mount -t nfs -o "$OPTS" 127.0.0.1:/ "$MNT" && timeout 60 cmp -s "$RUN/payload" "$F"; then
-	pass remount-read-back
+UMOUNT_WAIT=
+if umount_g8 && $SUDO timeout 30 mount -t nfs -o "$OPTS" 127.0.0.1:/ "$MNT" && on_mount "$F" && READS=$(op_count "$MNT" READ) &&
+	timeout 60 dd if="$F" of="$RUN/back-3" bs=64k iflag=direct status=none && cmp -s "$RUN/payload" "$RUN/back-3" && grew READ "$READS"; then
+	pass "remount-read-back (umount after $UMOUNT_WAIT s; G8 allows 15 s)"
 else
 	note=
-	[ "$VARIANT" = A ] && note=" (variant A: an EBUSY umount here is open finding NFS1-F1)"
+	[ "$VARIANT" = A ] && note=" (variant A: EBUSY here is finding NFS1-F1)"
+	[ -z "$UMOUNT_WAIT" ] && note="$note; plain umount still failing after 15 s (over the G8 allowance)"
 	extra_fail remount-read-back "remount or compare failed$note"
 fi
 exit 0

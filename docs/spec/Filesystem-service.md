@@ -1,5 +1,11 @@
 # Single-volume filesystem service
 
+> **What:** The single-volume filesystem service fsservice: admission,
+> ordering, durability, lifetime and bounds. **When:** Before changing
+> internal/fsservice. **Sections:** Admission and serving authority; Command
+> ordering, durability and reads; Filesystem and lifetime contract; Identity
+> and resource bounds. This summary is not normative; the text below decides.
+
 > **2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md). Where this
 > document speaks of a guest 9p mount or cache, the
 > [cache domain rule](../NFS-guest-path.md#cache-domain-rule) applies instead.
@@ -97,6 +103,11 @@ append, proof, apply, sync or progress error closes the gate as BLOCKED; queued
 requests receive unavailable results, and resources remain for inspection.
 Errors and abandoned waits never promise rollback.
 
+Each protected command reads back only the frames it just appended and synced
+(verified journal tail, `apply.Result.AdvanceAppended`, task f55). The complete
+verification, `apply.Result.Advance` over a fresh reader, runs on the triggers
+and with the background check listed in
+[Durability](Durability.md#journal-prefix-verification-task-f55-2026-12-17).
 `apply.Result.Advance` verifies the complete bounded extended source and exact
 old source bytes/selected prefix, obtains authorization and installs only new
 selected effects into the existing workspace. It preserves source-to-backing

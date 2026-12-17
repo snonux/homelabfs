@@ -1,5 +1,14 @@
 # Backing store and stable object identity
 
+> **What:** The backing-store design: stable object identity, private layout,
+> namespace, apply, checkpoints and crash cases. **When:** Before changing
+> internal/storage or its on-disk layout. **Sections:** Alternatives and
+> selection; Identity, allocation and metadata; Dataset and run mapping;
+> Version 1 private layout and encoding; Namespace authority, links and
+> lifetime; Apply and replay; Checkpoint publication and reclamation;
+> Snapshots and restore pairing; and 2 more. This summary is not normative;
+> the text below decides.
+
 Status: design contract for task `bq3`, selected under Paul's delegation of
 routine design choices on 2026-10-28. The local primitive backend now exists for
 disposable lab/canary volumes. Bounded local [genesis replay](Apply-engine.md)
@@ -439,6 +448,14 @@ admission, retirement and fencing authority before serving. It cannot roll back
 fencing promises or restore stale ownership. Live snapshots are crash images and
 need normal suffix/decision resolution; a data-only rollback or standalone
 foreign-reference destination snapshot is not a self-contained restore.
+
+Formation records are control state too (task 055). A control root
+restored to a snapshot from before a member's formation commit lacks its
+`committed.json`, so it must be reconciled before serving and before any
+formation recovery. The half-formed group recovery catches one rolled-back
+member (its peers' records refuse) but not every member rolled back at once;
+that precondition is a delegated decision, confirmed by the operator
+([half-formed recovery](Replication-protocol-formation-recovery.md#precondition-a-delegated-decision)).
 
 Restore only into a new private writable destination, gated and unpublished.
 Verify markers/bindings, snapshot GUIDs, paired checkpoint acceptance, complete

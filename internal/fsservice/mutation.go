@@ -2,7 +2,6 @@ package fsservice
 
 import (
 	"context"
-	"math"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -29,7 +28,11 @@ func (s *Service) mutate(ctx context.Context, cred fsapi.Cred, c fsapi.Command, 
 		if (c.Operation == fsapi.Create && len(s.handles) >= s.config.Limits.Handles) || s.lookupCount >= uint64(s.config.Limits.Lookups) {
 			return fsapi.Result{}, fsapi.NoSpace
 		}
-		if entry := p.entry(c.Parent, c.Name); entry.Target != nil && c.Operation == fsapi.Create && !c.Flags.Exclusive {
+		entry, err := p.entry(c.Parent, c.Name)
+		if err != nil {
+			return fsapi.Result{}, err
+		}
+		if entry.Target != nil && c.Operation == fsapi.Create && !c.Flags.Exclusive {
 			return s.openExisting(ctx, cred, c, p, *entry.Target)
 		}
 	}
@@ -136,7 +139,10 @@ func prepareMutation(ctx context.Context, cred fsapi.Cred, c fsapi.Command, p *p
 		if e != nil {
 			return preparedMutation{}, e
 		}
-		existing := p.entry(c.Parent, c.Name)
+		existing, e := p.entry(c.Parent, c.Name)
+		if e != nil {
+			return preparedMutation{}, e
+		}
 		if c.Operation == fsapi.Create {
 			if err = c.Flags.Validate(); err != nil {
 				return preparedMutation{}, err
@@ -180,7 +186,7 @@ func prepareMutation(ctx context.Context, cred fsapi.Cred, c fsapi.Command, p *p
 			kind = 3
 			args = record.Symlink{Parent: c.Parent, Name: c.Name, Object: id, Text: slices.Clone(c.Data)}
 		}
-		p.objects[id] = o
+		p.add(o)
 		if err = p.alterName(c.Parent, c.Name, &id); err != nil {
 			return preparedMutation{}, err
 		}
@@ -274,7 +280,9 @@ func prepareMutation(ctx context.Context, cred fsapi.Cred, c fsapi.Command, p *p
 		if o.Attr.Nlink >= 4096 {
 			return preparedMutation{}, fsapi.TooManyLinks
 		}
-		if p.entry(c.Destination, c.NewName).Target != nil {
+		if existing, e := p.entry(c.Destination, c.NewName); e != nil {
+			return preparedMutation{}, e
+		} else if existing.Target != nil {
 			return preparedMutation{}, fsapi.Exists
 		}
 		id = c.Object
@@ -290,7 +298,10 @@ func prepareMutation(ctx context.Context, cred fsapi.Cred, c fsapi.Command, p *p
 		if _, err = p.directory(c.Parent); err != nil {
 			return preparedMutation{}, err
 		}
-		entry := p.entry(c.Parent, c.Name)
+		entry, e := p.entry(c.Parent, c.Name)
+		if e != nil {
+			return preparedMutation{}, e
+		}
 		if entry.Target == nil {
 			return preparedMutation{}, fsapi.NotFound
 		}
@@ -308,8 +319,12 @@ func prepareMutation(ctx context.Context, cred fsapi.Cred, c fsapi.Command, p *p
 		if id == config.root {
 			return preparedMutation{}, fsapi.Busy
 		}
-		if c.Operation == fsapi.Rmdir && !p.empty(id) {
-			return preparedMutation{}, fsapi.NotEmpty
+		if c.Operation == fsapi.Rmdir {
+			if empty, e := p.empty(id); e != nil {
+				return preparedMutation{}, e
+			} else if !empty {
+				return preparedMutation{}, fsapi.NotEmpty
+			}
 		}
 		if err = p.alterName(c.Parent, c.Name, nil); err != nil {
 			return preparedMutation{}, err
@@ -385,8 +400,14 @@ func rename(c fsapi.Command, p *plan, root fsapi.ObjectID) (record.Rename, fsapi
 	if _, err := p.directory(c.Destination); err != nil {
 		return a, a.Source, err
 	}
-	source := p.entry(c.Parent, c.Name)
-	dest := p.entry(c.Destination, c.NewName)
+	source, err := p.entry(c.Parent, c.Name)
+	if err != nil {
+		return a, a.Source, err
+	}
+	dest, err := p.entry(c.Destination, c.NewName)
+	if err != nil {
+		return a, a.Source, err
+	}
 	if source.Target == nil {
 		return a, a.Source, fsapi.NotFound
 	}
@@ -412,7 +433,7 @@ func rename(c fsapi.Command, p *plan, root fsapi.ObjectID) (record.Rename, fsapi
 			if cur == a.Source {
 				return a, a.Source, fsapi.Invalid
 			}
-			if steps > len(p.objects) {
+			if steps > p.totals.Objects+len(p.created) {
 				return a, a.Source, fsapi.Invalid
 			}
 			o, e := p.directory(cur)
@@ -433,8 +454,12 @@ func rename(c fsapi.Command, p *plan, root fsapi.ObjectID) (record.Rename, fsapi
 			}
 			return a, a.Source, fsapi.IsDirectory
 		}
-		if replaced.Attr.Kind == fsapi.Directory && !p.empty(*dest.Target) {
-			return a, a.Source, fsapi.NotEmpty
+		if replaced.Attr.Kind == fsapi.Directory {
+			if empty, e := p.empty(*dest.Target); e != nil {
+				return a, a.Source, e
+			} else if !empty {
+				return a, a.Source, fsapi.NotEmpty
+			}
 		}
 	}
 	if err = p.alterName(c.Parent, c.Name, nil); err != nil {
@@ -524,6 +549,10 @@ func attributes(o storage.Object, a fsapi.Attributes, now fsapi.Timestamp) (stor
 func (s *Service) admitPlan(p *plan) error {
 	return admitPlan(p, s.config.Storage.Limits, s.config.Limits.LogicalBytes)
 }
+
+// admitPlan checks the volume budgets against the source's catalog totals
+// plus this plan's own changes (task 7z4): the same limits and the same
+// result as the former sum over every object, in work bounded by the plan.
 func admitPlan(p *plan, l storage.Limits, logicalBytes int64) error {
 	objects, entries, operations := l.Objects, l.Entries, l.Operations
 	if objects == 0 {
@@ -535,16 +564,25 @@ func admitPlan(p *plan, l storage.Limits, logicalBytes int64) error {
 	if operations == 0 {
 		operations = 16384
 	}
-	if len(p.objects)+len(p.image.Retired) > objects || len(p.entries) > entries || len(p.image.Receipts) >= operations {
+	t := p.totals
+	if t.Objects+len(p.created)+t.Retired > objects || t.Entries+len(p.newNames) > entries || t.Receipts >= operations {
 		return fsapi.NoSpace
 	}
-	var size int64
+	size := t.Bytes
 	workstats.Visited(len(p.objects))
-	for _, o := range p.objects {
-		if o.Attr.Size > math.MaxInt64-size || o.Attr.Size > logicalBytes-size {
+	for id, o := range p.objects {
+		if old, ok := p.original[id]; ok {
+			size = size.Sub(old.Attr.Size)
+		} else if !p.created[id] {
+			return fsapi.Invalid // every object in a plan was read or created by it
+		}
+		if o.Attr.Size < 0 {
 			return fsapi.NoSpace
 		}
-		size += o.Attr.Size
+		size = size.Add(o.Attr.Size)
+	}
+	if !size.AtMost(logicalBytes) {
+		return fsapi.NoSpace
 	}
 	return nil
 }

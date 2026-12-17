@@ -46,6 +46,17 @@ type Config struct {
 	// replication-serve (task 435).
 	AllOriginCluster string `json:"all_origin_cluster,omitempty"`
 	AllOriginPort    int    `json:"all_origin_port,omitempty"`
+	// The W1 options (task 155), each off by default, allowed only with
+	// AllOrigin and read only by replication-serve (w1keys.go).
+	AllOriginReadiness         bool     `json:"all_origin_readiness,omitempty"`
+	AllOriginPromises          bool     `json:"all_origin_promises,omitempty"`
+	AllOriginPromiseGeneration string   `json:"all_origin_promise_generation,omitempty"`
+	AllOriginEtcdEndpoints     []string `json:"all_origin_etcd_endpoints,omitempty"`
+	AllOriginEtcdCA            string   `json:"all_origin_etcd_ca,omitempty"`
+	AllOriginEtcdCert          string   `json:"all_origin_etcd_cert,omitempty"`
+	AllOriginEtcdKey           string   `json:"all_origin_etcd_key,omitempty"`
+	AllOriginAdmin             bool     `json:"all_origin_admin,omitempty"`
+	AllOriginTransition        bool     `json:"all_origin_transition,omitempty"`
 }
 
 type nodeIdentity struct {
@@ -222,7 +233,8 @@ func jsonFields(dest any) ([]string, error) {
 	case *behaviorLayout:
 		return []string{"format_version", "data_root", "journal_root", "control_root", "node_id", "volume_id"}, nil
 	case *Config:
-		return []string{"format_version", "node_id", "volume_id", "control_dir", "volume_dir", "mountpoint", "enable_test_hooks", "all_origin", "all_origin_authority", "all_origin_cluster", "all_origin_port"}, nil
+		return []string{"format_version", "node_id", "volume_id", "control_dir", "volume_dir", "mountpoint", "enable_test_hooks", "all_origin", "all_origin_authority", "all_origin_cluster", "all_origin_port",
+			"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition"}, nil
 	case *nodeIdentity:
 		return []string{"format_version", "node_id"}, nil
 	case *volumeIdentity:

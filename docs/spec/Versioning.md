@@ -1,5 +1,13 @@
 # Versioning and rolling-upgrade compatibility
 
+> **What:** Versioning and rolling-upgrade compatibility: surfaces,
+> negotiation, import validators, downgrade and refusals. **When:** Before
+> changing a wire or on-disk version, or upgrade behavior. **Sections:**
+> Surface table; Where negotiation happens (gap G7); EM08 implementation
+> decisions; EM09 implementation decisions; Per-connection readiness binding;
+> Source-version import validators; Whole-unit upgrade; Downgrade refusal; and
+> 3 more. This summary is not normative; the text below decides.
+
 Status: specification, task EM07 (`rr3` track of the emergency/membership
 split), 2026-12-13, pre-zq3. EM08 has implemented the negotiation package
 (`internal/compat`) and the E2 Hello, greeting and message codecs

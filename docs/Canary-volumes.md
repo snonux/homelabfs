@@ -1,5 +1,14 @@
 # Synthetic canary volumes and placement
 
+> **What:** How synthetic canary volumes are named, placed, sized, published
+> and cleaned up, isolated from production. **When:** Before creating,
+> publishing or removing a canary volume. **Sections:** Status and boundary;
+> Identity derivation and durable manifest; Canonical roots, contents and
+> aggregate allocation; Views and complete placement constraints; Rejection
+> and oracle matrix; Storage quota translation and readiness; Preflight proof
+> of production disjointness; Unpublish, preservation and cleanup ownership.
+> This summary is not normative; the text below decides.
+
 [Patterns](Canary-patterns.md) · [Volume policy](spec/Volumes.md) ·
 [Capacity](Capacity-plan.md) · [Acceptance profiles](spec/Acceptance-profiles.md) ·
 [Kubernetes publication](Kubernetes-and-migration.md)

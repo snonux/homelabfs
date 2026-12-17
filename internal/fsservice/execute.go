@@ -65,19 +65,33 @@ func (s *Service) execute(ctx context.Context, cred fsapi.Cred, c fsapi.Command)
 	if c.Operation != fsapi.Truncate && c.TruncateTimes != (fsapi.TruncateTimes{}) {
 		return fsapi.Result{}, fsapi.Invalid
 	}
-	image, err := s.applied.Store.Export(ctx)
+	// Task 7z4 (storage design S2): the plan reads the objects and names the
+	// command names from the applied store on demand, and its budgets from the
+	// store's running totals. No export: the work does not grow with the
+	// catalog. A failure of the store while the plan reads it blocks serving,
+	// as a failed export did.
+	p, err := storePlan(ctx, s.applied.Store, s.config.Clock.Now())
 	if err != nil {
 		return fsapi.Result{}, s.block(err)
 	}
-	p := newPlan(image, s.config.Clock.Now())
+	result, err := s.executePlanned(ctx, cred, original, c, p)
+	var failed sourceError
+	if errors.As(err, &failed) {
+		return fsapi.Result{}, s.block(err)
+	}
+	return result, err
+}
+
+func (s *Service) executePlanned(ctx context.Context, cred fsapi.Cred, original, c fsapi.Command, p *plan) (fsapi.Result, error) {
 	if !p.now.Valid() {
 		return fsapi.Result{}, fsapi.Invalid
 	}
-	if err = s.permissions(ctx, cred, original, c, p); err != nil {
+	err := s.permissions(ctx, cred, original, c, p)
+	if err != nil {
 		return fsapi.Result{}, err
 	}
 	result := fsapi.Result{Position: s.selection.Through.Position}
-	if observed, handled, err := observeCommitted(ctx, c, p, image, s.applied.Store, s.config.Limits, s.config.Storage.Limits); handled {
+	if observed, handled, err := observeCommitted(ctx, c, p, p.totals, s.applied.Store, s.config.Limits, s.config.Storage.Limits); handled {
 		observed.Position = result.Position
 		var failure observationIO
 		if errors.As(err, &failure) {
@@ -87,19 +101,23 @@ func (s *Service) execute(ctx context.Context, cred fsapi.Cred, c fsapi.Command)
 	}
 	switch c.Operation {
 	case fsapi.Lookup:
-		if _, err = p.directory(c.Parent); err != nil {
+		parent, err := p.directory(c.Parent)
+		if err != nil {
 			return result, err
 		}
 		id := c.Parent
 		switch c.Name {
 		case ".":
 		case "..":
-			id = p.objects[c.Parent].Parent.Object
+			id = parent.Parent.Object
 		default:
 			if err = validName(c.Name); err != nil {
 				return result, err
 			}
-			entry := p.entry(c.Parent, c.Name)
+			entry, err := p.entry(c.Parent, c.Name)
+			if err != nil {
+				return result, err
+			}
 			if entry.Target == nil {
 				return result, fsapi.NotFound
 			}
@@ -211,10 +229,14 @@ func checkPermissions(ctx context.Context, policy PermissionPolicy, cred fsapi.C
 		return nil
 	} // Explicit validation profile only.
 	input := PermissionContext{Command: original.Clone(), Object: resolved.Object, Handle: resolved.Handle != 0}
-	if e := p.entry(original.Parent, original.Name); e.Target != nil {
+	if e, err := p.entry(original.Parent, original.Name); err != nil {
+		return err
+	} else if e.Target != nil {
 		input.Source = *e.Target
 	}
-	if e := p.entry(original.Destination, original.NewName); e.Target != nil {
+	if e, err := p.entry(original.Destination, original.NewName); err != nil {
+		return err
+	} else if e.Target != nil {
 		input.Replacement = *e.Target
 	}
 	set := map[fsapi.ObjectID]bool{}
@@ -225,9 +247,14 @@ func checkPermissions(ctx context.Context, policy PermissionPolicy, cred fsapi.C
 	}
 	attrs := make([]fsapi.Attr, 0, len(set))
 	for id := range set {
-		if o, ok := p.objects[id]; ok {
-			attrs = append(attrs, o.Attr)
+		o, err := p.object(id)
+		if errors.Is(err, fsapi.NotFound) {
+			continue
 		}
+		if err != nil {
+			return err
+		}
+		attrs = append(attrs, o.Attr)
 	}
 	slices.SortFunc(attrs, func(a, b fsapi.Attr) int { return compareID(a.Object, b.Object) })
 	input.Attributes = slices.Clone(attrs)

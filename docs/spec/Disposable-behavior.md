@@ -1,5 +1,11 @@
 # Disposable native behavior command
 
+> **What:** The disposable native behavior command in the real daemon, its
+> root mapping, evidence and shutdown. **When:** Before running or changing
+> the native behavior command. **Sections:** Command contract; Actual root
+> mapping and restart; Evidence and shutdown; FreeBSD credential ABI. This
+> summary is not normative; the text below decides.
+
 Task `zw3` adds an explicit fixture composition command to the real daemon.
 It uses `fsservice`, the FUSE adapter and the portable `behavior.Run` oracles;
 there is no second filesystem engine. The separately built, SHA256-pinned

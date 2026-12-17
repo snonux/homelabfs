@@ -200,6 +200,7 @@ type Store struct {
 	position      fsapi.Position
 	ready         bool
 	checkpoint    fsapi.UUID
+	index         catalogIndex
 	// idx holds the block checksums (bucket sum); a derived cache at S3,
 	// rebuilt at every start. digests caches one digest per checksum group
 	// per regular file, so the payload digest needs no payload read. guard

@@ -1,8 +1,15 @@
 # Guest path over local NFS: plan
 
+> **What:** The plan for the local NFS guest mount: decision, design, gate
+> G1-G10, safety limits and tasks. **When:** Before any guest-path work; it
+> replaces the 9p path. **Sections:** Decision (Paul, 2026-12-17); Design; Why
+> not FreeBSD's own NFS server over the FUSE mount; What changes compared with
+> 9p; Guest gate (replaces zq3); Safety limits; Tasks; What happens to the 9p
+> work. This summary is not normative; the text below decides.
+
 [Direction](Direction.md) · [Architecture](Architecture.md) · [Platform interfaces](Platform-interfaces.md)
 
-Status: plan, 2026-12-17. NFS1 (`455`) has a first slice in `internal/nfsfront`, off by default, tested in Go; it ended in **GO** with a real Linux client (7 of 7 runs, go criterion), with one open finding for NFS3 ([NFS1 result](NFS1-result.md)). NFS2 (`555`) added the namespace and attribute procedures, tested in Go and with a real Linux client (23 of 23 steps, [NFS2 result](NFS2-result.md)).
+Status: plan, 2026-12-17. NFS1 (`455`) has a first slice in `internal/nfsfront`, off by default, tested in Go; it ended in **GO** with a real Linux kernel client, off the lab on loopback (7 of 7 runs, go criterion), with one open finding for NFS3 ([NFS1 result](NFS1-result.md)). NFS2 (`555`) added the namespace and attribute procedures, tested in Go and with a real Linux kernel client, off the lab on loopback (23 of 23 steps, [NFS2 result](NFS2-result.md)). NFS3 (`655`) added commit-before-reply for CREATE and every NFS2 namespace and SETATTR reply, durable EXCLUSIVE CREATE, a duplicate request cache, connection deadlines and crash tests, tested in Go; NFS1-F1 is not reproduced on 7.3.4 after a clean stop (0 of 60); after a kill 2 of 20, within G8's 15 s; G8 requires a first-try umount after a clean stop and allows 15 s of retries only after a killed server ([NFS3 result](NFS3-result.md)).
 
 ## Decision (Paul, 2026-12-17)
 
@@ -105,13 +112,15 @@ Run by NFS8 on f3 and Rocky with the real single-node daemon and stock kernel.
 | G5 | mmap with `MS_SYNC` on a 4 MiB file within a stated time (the old T5) |
 | G6 | flock and POSIX locks between processes in one guest |
 | G7 | Two pods with SELinux enforcing on one mount |
-| G8 | Daemon restart with open files: I/O waits, then continues or fails clearly |
+| G8 | Daemon restart with open files: I/O waits, then continues or fails clearly. After a clean stop, a normal umount must work at the first try (NFS1-F1 is not reproduced on 7.3.4 after a clean stop (0 of 60); after a kill 2 of 20, within G8's 15 s). Only after a killed server (SIGKILL), if F1 appears, may a normal umount be retried for up to 15 s, once a `hard` mount on Rocky 5.14 shows the same and no data is lost. Never forced or lazy; longer fails; every wait recorded ([NFS3 result 4.4](NFS3-result.md#44-gate-g8-rule-observer-decisions-2026-12-17)) |
 | G9 | SQLite WAL workload with integrity check, across a restart |
 | G10 | Daemon stopped or authority lost: no access to the directory below, no successful write |
 
 The volume budget must fit the whole gate, because deleted files keep counting
 until a reclaim ([D45-1](lab/D45-1-enospc.md)). The daemon's test setups still
-pin it to 4 MiB; `e55` adds a reviewed larger budget (default 64 MiB). Every step is rehearsed
+pin it to 4 MiB; `e55` added a reviewed larger budget (`internal/nfsbudget`: default 64 MiB,
+at most 128 MiB; [result](NFS11-result.md)). The gate is also bounded by finding NFS11-F1:
+after about 500 small mutations a serving lifetime stops and cannot reopen (`m55`, `f55`). Every step is rehearsed
 off the lab first with the same settings.
 
 ## Safety limits
@@ -136,7 +145,7 @@ off the lab first with the same settings.
 | `455` NFS1 | First slice in the daemon, library or own code, go/no-go | |
 | `555` NFS2 | All namespace and attribute operations, credentials | `455` |
 | `655` NFS3 | Durability, retries, crash tests | `455` |
-| `755` NFS4 | Stable file handles, not-serving and fencing answers | `455` |
+| `755` NFS4 | Stable file handles, not-serving and fencing answers ([result](NFS4-result.md)) | `455` |
 | `e55` NFS11 | Volume budget above 4 MiB for NFS-served volumes | `455` |
 | `855` NFS5 | Daemon configuration, off by default | `455`, `e55` |
 | `f55` | Core: commit cost must not grow with journal history | `455` |

@@ -12,21 +12,34 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The formation record (W1) lives in the control root:
+// The formation records (W1) live in the control root:
 //
 //	formation-v1/<cluster>/prepared.json
+//	formation-v1/<cluster>/committed.json            (055: before SERVING)
+//	formation-v1/<cluster>.abandoned-<formation>/   (055: FormationAbandon)
 //
-// It carries the scheme "authenticated-v1" (formationScheme, z45); on its
-// own it proves only this member's preparation, the peers' come as votes on
-// authenticated sessions. zz4's "unauthenticated-v1" records prove nothing.
-// No commit record is written (zz4 review round 2, B1). It is written once, as a new private file linked into place without
-// replacing anything (writePrivateTemp, as InstallAuthorityFile does), and
-// never rewritten or removed by the daemon. Nothing creates the directory
-// until FormationPrepare, so a node without readiness gating, or one that
-// never forms, has no formation state.
+// Every record carries the scheme formationScheme ("authenticated-v2" since
+// 055); prepared.json on its own proves only this member's preparation, the
+// peers' come as votes on authenticated sessions. Older schemes prove
+// nothing. committed.json is no evidence of formation (zz4 review round 2,
+// B1, still holds): it only proves that this member may have served, and
+// refuses a recovery. Each record is written once, as a new private file
+// linked into place without replacing anything (writePrivateTemp, as
+// InstallAuthorityFile does), and never rewritten or removed by the daemon.
+// The one move is FormationAbandon's: after abandoned.json is recorded, the
+// whole formation directory is renamed aside, intact, to
+// <cluster>.abandoned-<formation>, so the records are preserved for
+// inspection and the recovery. Nothing creates the directory until
+// FormationPrepare, so a node without readiness gating, or one that never
+// forms, has no formation state.
 const (
 	formationRoot = "formation-v1"
 	preparedName  = "prepared.json"
+	committedName = "committed.json"
+	abandonedName = "abandoned.json"
+	// abandonedInfix joins the cluster and the formation UUID in the name
+	// of an abandoned formation directory.
+	abandonedInfix = ".abandoned-"
 	// maxFormationBytes bounds a record: 4096 members of 32-byte launches
 	// fit with JSON overhead.
 	maxFormationBytes = 4 << 20
@@ -34,12 +47,18 @@ const (
 
 // formationStore is one node's formation records for its cluster.
 type formationStore struct {
-	control string // the node's control directory
-	dir     string // formation-v1/<cluster> under control
+	control string     // the node's control directory
+	cluster fsapi.UUID // the node's cluster
+	dir     string     // formation-v1/<cluster> under control
 }
 
 func newFormationStore(control string, cluster fsapi.UUID) *formationStore {
-	return &formationStore{control: control, dir: filepath.Join(control, formationRoot, cluster.String())}
+	return &formationStore{control: control, cluster: cluster, dir: filepath.Join(control, formationRoot, cluster.String())}
+}
+
+// abandonedDir is where FormationAbandon moves formation's directory.
+func (f *formationStore) abandonedDir(formation fsapi.UUID) string {
+	return filepath.Join(f.control, formationRoot, f.cluster.String()+abandonedInfix+formation.String())
 }
 
 // empty proves the node empty: no formation root at all (not merely no
@@ -112,12 +131,58 @@ func (f *formationStore) mkdirs() error {
 	return nil
 }
 
-// read returns a record, which must be a private regular file.
+// read returns a record of the live formation directory, which must be a
+// private regular file.
 func (f *formationStore) read(ctx context.Context, name string) ([]byte, error) {
+	return f.readIn(ctx, f.dir, name)
+}
+
+// names lists dir's entries; dir must be a real directory, not a link.
+func (f *formationStore) names(ctx context.Context, dir string) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(f.dir, name)
+	st, err := os.Lstat(dir)
+	if err == nil && !st.IsDir() {
+		err = fmt.Errorf("not a directory")
+	}
+	var entries []os.DirEntry
+	if err == nil {
+		entries, err = os.ReadDir(dir)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrNotFormable, dir, err)
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names, nil
+}
+
+// abandon moves the live formation directory, which holds abandoned.json,
+// aside to abandonedDir(formation) and syncs formation-v1. The target must
+// not exist.
+func (f *formationStore) abandon(formation fsapi.UUID) error {
+	target := f.abandonedDir(formation)
+	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+		if err == nil {
+			err = os.ErrExist
+		}
+		return fmt.Errorf("%w: %s: %w", ErrNotFormable, target, err)
+	}
+	if err := os.Rename(f.dir, target); err != nil {
+		return fmt.Errorf("formation record: %w", err)
+	}
+	return syncDirectory(filepath.Dir(f.dir))
+}
+
+// readIn returns a record of dir, which must be a private regular file.
+func (f *formationStore) readIn(ctx context.Context, dir, name string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(dir, name)
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", ErrNotFormable, name, err)

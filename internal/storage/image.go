@@ -389,6 +389,7 @@ func (s *Store) loadImage(ctx context.Context, image Image) error {
 		s.receipts[r.Sequence] = r
 	}
 	s.position = image.Position
+	s.rebuildIndex()
 	// Rebuild every block checksum from the payload (the index is a derived
 	// cache at S3) and compare the digest with the image.
 	for _, p := range image.Payloads {
