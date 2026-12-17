@@ -51,7 +51,13 @@
 - [docs/spec/Takeover.md](spec/Takeover.md) (L): Ownership, fencing, takeover and closure recovery (safety spec).
 - [docs/spec/Durability.md](spec/Durability.md) (M): Durability and read-freshness contract (safety spec).
 - [docs/spec/Emergency.md](spec/Emergency.md) (L): Emergency activation, admission and exit protocol.
-- [docs/spec/Emergency-format.md](spec/Emergency-format.md) (L): Emergency-capable on-disk format 2.0 (safety spec).
+- [docs/spec/Emergency-format.md](spec/Emergency-format.md) (S): Emergency-capable on-disk format 2.0 (safety spec).
+  - [01-objects-references-journal.md](spec/Emergency-format/01-objects-references-journal.md) (M): Primitives, references, journal 2.0 and bindings.
+  - [02-control-loss-checkpoint-objects.md](spec/Emergency-format/02-control-loss-checkpoint-objects.md) (M): Control, loss identity and checkpoint objects.
+  - [03-gates-and-golden-vectors.md](spec/Emergency-format/03-gates-and-golden-vectors.md) (M): Reader gates, golden vectors and EM02.
+  - [04-format-2-1-decisions.md](spec/Emergency-format/04-format-2-1-decisions.md) (M): Format 2.1: normal3 composition, D1-D11.
+  - [05-format-2-1-vectors.md](spec/Emergency-format/05-format-2-1-vectors.md) (M): Format 2.1: transport, golden vectors, open questions.
+  - [06-em-decisions.md](spec/Emergency-format/06-em-decisions.md) (M): EM03 to EM17 implementation decisions.
 - [docs/spec/Normal-format.md](spec/Normal-format.md) (L): All-origin normal format 3.0 and its kind registry.
 - [docs/spec/Transport.md](spec/Transport.md) (M): Replication transport 1.0: authenticated bounded sessions.
 - [docs/spec/Coordination.md](spec/Coordination.md) (M): etcd and memory backends for ownership allocation and admission.

@@ -6,7 +6,6 @@
 1415 docs/design/Storage-core.md
 1088 docs/spec/Backup-policy.md
 1001 docs/spec/Checkpoints.md
-2541 docs/spec/Emergency-format.md
 919 docs/spec/Emergency.md
 927 docs/spec/Journal-format.md
 1217 docs/spec/Normal-format.md

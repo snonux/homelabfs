@@ -159,7 +159,9 @@ LIVE = [
 ]
 
 # Docs split into an index plus parts (task v55): doc -> parts folder.
-SPLITS = {}
+SPLITS = {
+    "docs/spec/Emergency-format.md": "docs/spec/Emergency-format/",
+}
 
 # 9p and zq3 were frozen on 2026-12-17. Only the files that existed then are
 # history: a new lab doc or a later lab run is live and needs a LIVE line.
@@ -367,7 +369,9 @@ def main(argv):
             return 1
         text = (ROOT / INDEX).read_text()
         live = sum(len(d) for _, d in LIVE)
-        print(f"OK {INDEX}: {live} live docs listed once, every other Markdown file under one of "
+        parts = sum(len(parts_of(d, markdown_files())) for d in SPLITS)
+        print(f"OK {INDEX}: {live} live docs and {parts} parts of {len(SPLITS)} split docs listed "
+              f"once, every other Markdown file under one of "
               f"{len(HISTORY)} history entries; {text.count(chr(10))} lines, {len(text.encode())} bytes "
               f"(limits {INDEX_MAX_LINES}, {INDEX_MAX_BYTES})")
         return 0

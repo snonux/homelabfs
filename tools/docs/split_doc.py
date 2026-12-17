@@ -46,7 +46,35 @@ NOT_NORMATIVE = "This summary is not normative; the text below decides."
 # parts: (file, title, first line, last line, when-to-read), 1-based
 # inclusive line ranges of the source; together they cover every line from
 # the first `## ` heading to the end.
-SPLITS = {}
+SPLITS = {
+    "docs/spec/Emergency-format.md": {
+        "rev": BASE,
+        "dir": "docs/spec/Emergency-format",
+        "what": "the emergency-capable on-disk format 2.0 and its normal3 composition 2.1 "
+                "(safety spec): objects, references, journal frames, golden vectors and the "
+                "EM decision addenda.",
+        "when": "before touching internal/journal/emergency, its fixtures or the emergency "
+                "codecs; load only the part that holds the object or decision you need.",
+        "parts": [
+            ("01-objects-references-journal.md", "Primitives, references, journal 2.0 and bindings",
+             12, 325, "for primitives, tagged references, authority, journal 2.0 derivation and "
+                      "the exact comparison of retained bindings."),
+            ("02-control-loss-checkpoint-objects.md", "Control, loss identity and checkpoint objects",
+             326, 808, "for the singleton control, plan, approval and admission objects, loss "
+                       "identities and routing, and the checkpoint to migration objects."),
+            ("03-gates-and-golden-vectors.md", "Reader gates, golden vectors and EM02",
+             809, 1337, "for reader, transport and boot gates, the pinned 2.0 golden vector table "
+                        "(read by golden_test.go) and the EM02 primitive decisions."),
+            ("04-format-2-1-decisions.md", "Format 2.1: normal3 composition, D1-D11",
+             1338, 1867, "for the EM01 addendum: version 2.1 and its decisions D1 to D11."),
+            ("05-format-2-1-vectors.md", "Format 2.1: transport, golden vectors, open questions",
+             1868, 2114, "for 2.1 transport and objects, the pinned 2.1 vector table (read by "
+                         "golden21_test.go) and the open questions."),
+            ("06-em-decisions.md", "EM03 to EM17 implementation decisions",
+             2115, 2541, "for the EM03, EM04, EM06, EM05, EM11 and EM17 decision records."),
+        ],
+    },
+}
 
 
 def source_lines(doc, rev):
