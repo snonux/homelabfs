@@ -596,7 +596,18 @@ reports progress and the release token on the same stdout, so `last_progress`
 is a projection of the last event's `event`, `sequence`, `operation`, `errno`,
 `stage`, `step`, `error` and `syscall_success` only, each with its exact type
 and every string a short word that is never token-shaped (32 or more hex
-digits); no stdout bytes are copied. An uncertain dispatch is diagnosable from
+digits); no stdout bytes are copied. `last_failure` and `last_failed_reply`
+(R34-1) are the same projection of the last `failure` event and the last reply
+with a nonzero errno. Task s35 adds, additively under the same version,
+`last_failure_monotonic_ns` and `last_failed_reply_monotonic_ns`: those two
+events' guest `CLOCK_MONOTONIC` stamps (guest.py `emit`), copied only as
+non-negative integers and no other field, so a guest errno can be timed against
+a recall without opening `stdout.log`. Each is `null` when its event is missing
+(`no failure event`, `no failed reply event`) or its stamp is absent or not a
+non-negative integer (`event carried no non-negative integer monotonic_ns`);
+`monotonic_ns_absent` maps `last_failure`/`last_failed_reply` to that reason
+and is `{}` when both are stamped. A null is never filled from another event.
+An uncertain dispatch is diagnosable from
 `transport.json` and `stderr.log` without reading `stdout.log`. Stream overflow makes required evidence
 incomplete, rather than silently truncating a receipt. The report separately
 states syscall-batch success and `zq3_acceptance_complete:false`, with explicit
