@@ -322,7 +322,7 @@ a host directory, so neither saw it
 
 **Rule.** Every `tools/lab/nfs*.sh` script that mounts NFS on a workstation
 (today nfs1-gonogo, nfs2-namespace, nfs3-f1-diag, nfs4-authority,
-nfs11-budget; any new one too) sources `tools/lab/nfs-guard.sh` and:
+nfs11-budget, nfs-cost; any new one too) sources `tools/lab/nfs-guard.sh` and:
 
 1. **Mounts in a private mount namespace.** After its preflight the script
    re-runs itself under `unshare --mount --propagation private` (as a normal
@@ -361,6 +361,9 @@ a SIGSTOPped `hfs-nfs1-dev` and a stub that ignores SIGTERM) and
 `tools/lab/test_nfs_scripts.py` (`GuardWiring` for every `nfs*.sh`;
 `HungServer` runs each script as root against a server that stops answering
 and a mount that blocks until the server is gone).
+
+`tools/lab/nfs-cost.sh` (task 065) measures the user-visible write and read
+cost over a guarded mount; results in [Performance](Performance.md#user-visible-cost-on-main-task-065-2026-12-17).
 
 ## Guest harness sweep
 

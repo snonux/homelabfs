@@ -283,7 +283,7 @@ class HungServer(unittest.TestCase):
         os.chmod(cls.bin, 0o755)
         cls.env = dict(os.environ, PATH=fake + ':' + os.environ['PATH'], HFS_NFS_RUN_BASE=cls.base,
                        HFS_NFS_WATCHDOG='3', HFS_NFS_WATCHDOG_GRACE='1', TMPDIR=cls.tmp)
-        for k in ('HFS_NFS1_BIN', 'HFS_NFS2_BIN', 'HFS_NFS4_BIN', 'HFS_NFS11_BIN'):
+        for k in ('HFS_NFS1_BIN', 'HFS_NFS2_BIN', 'HFS_NFS4_BIN', 'HFS_NFS11_BIN', 'HFS_COST_BIN'):
             cls.env[k] = cls.bin
 
     @classmethod
@@ -328,6 +328,10 @@ class HungServer(unittest.TestCase):
 
     def test_nfs4_authority(self):
         self.run_hung(HERE / 'nfs4-authority.sh')
+
+    def test_nfs_cost(self):  # task 065
+        p = self.run_hung(HERE / 'nfs-cost.sh')
+        self.assertIn('FAIL mount', p.stdout)
 
     def test_nfs11_budget(self):
         self.run_hung(HERE / 'nfs11-budget.sh')
