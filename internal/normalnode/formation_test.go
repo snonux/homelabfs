@@ -1,7 +1,9 @@
 package normalnode
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -170,6 +172,8 @@ func (g *formationGroup) wantNotServing(i int, why string) {
 // A fresh start of every configured member records the explicit
 // initialisation on each member, but stays fail closed: without an
 // authenticated formation (review round 1, B1) no commit reports SERVING.
+// The only record is prepared.json, marked with its unauthenticated scheme;
+// no commit record exists (review round 2, B1).
 func TestFormationFreshStartRecordsButStaysClosed(t *testing.T) {
 	g := newFormationGroup(t, true)
 	for i := range g.nodes {
@@ -178,11 +182,58 @@ func TestFormationFreshStartRecordsButStaysClosed(t *testing.T) {
 	g.form()
 	for i := range g.nodes {
 		g.wantNotServing(i, "after an unauthenticated formation")
-		for _, name := range []string{preparedName, committedName} {
-			if _, err := os.Stat(filepath.Join(g.dirs[i], formationRoot, id(1).String(), name)); err != nil {
-				t.Fatalf("member %d has no %s: %v", i, name, err)
-			}
+		dir := filepath.Join(g.dirs[i], formationRoot, id(1).String())
+		entries, err := os.ReadDir(dir)
+		if err != nil || len(entries) != 1 || entries[0].Name() != preparedName {
+			t.Fatalf("member %d formation records %v: %v", i, entries, err)
 		}
+		var rec map[string]json.RawMessage
+		raw, err := os.ReadFile(filepath.Join(dir, preparedName))
+		if err == nil {
+			err = json.Unmarshal(raw, &rec)
+		}
+		if err != nil || string(rec["scheme"]) != `"unauthenticated-v1"` {
+			t.Fatalf("member %d prepared.json scheme %s: %v", i, rec["scheme"], err)
+		}
+	}
+}
+
+// Mutant MC2 (review round 2): a formed member restarted on its own disk
+// must not take its formation record as proof of formation.
+func TestFormationRestartAfterFormationStaysClosed(t *testing.T) {
+	g := newFormationGroup(t, true)
+	g.form()
+	dir := g.dirs[fC]
+	_ = g.nodes[fC].Close()
+	g.start(fC, dir, true)
+	g.installAll()
+	g.wantNotServing(fC, "after a restart on a disk holding formation records")
+}
+
+// A prepared record of another scheme is never read as this scheme's.
+func TestFormationPreparedSchemeChecked(t *testing.T) {
+	g := newFormationGroup(t, true)
+	m := g.manifest(89, g.attestAll())
+	c := FormationCommit{Manifest: m, Receipts: g.prepare([]int{fA, fB, fC}, m)}
+	path := filepath.Join(g.dirs[fC], formationRoot, id(1).String(), preparedName)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, scheme := range []string{`"authenticated-v2"`, `""`} {
+		bad := bytes.Replace(raw, []byte(`"unauthenticated-v1"`), []byte(scheme), 1)
+		if err := os.WriteFile(path, bad, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := g.nodes[fC].FormationCommit(context.Background(), c); !errors.Is(err, ErrNotFormable) {
+			t.Fatalf("commit over a prepared record of scheme %s: %v", scheme, err)
+		}
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.nodes[fC].FormationCommit(context.Background(), c); err != nil {
+		t.Fatalf("commit over the restored record: %v", err)
 	}
 }
 
@@ -257,7 +308,8 @@ func TestFormationPartlyInitialisedGroupDoesNotReachServing(t *testing.T) {
 	}
 }
 
-// A second initialisation is refused at every step and serves nothing.
+// A second initialisation is refused at attestation and preparation and
+// serves nothing; a repeated commit only re-checks and records nothing.
 func TestFormationSecondInitialisationRefused(t *testing.T) {
 	g := newFormationGroup(t, true)
 	c := g.form()
@@ -270,8 +322,12 @@ func TestFormationSecondInitialisationRefused(t *testing.T) {
 		if _, err := n.FormationPrepare(context.Background(), again); !errors.Is(err, ErrNotFormable) {
 			t.Fatalf("member %d prepared twice: %v", i, err)
 		}
-		if err := n.FormationCommit(context.Background(), c); !errors.Is(err, ErrNotFormable) {
-			t.Fatalf("member %d committed twice: %v", i, err)
+		if err := n.FormationCommit(context.Background(), c); err != nil {
+			t.Fatalf("member %d repeated commit check: %v", i, err)
+		}
+		entries, err := os.ReadDir(filepath.Join(g.dirs[i], formationRoot, id(1).String()))
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("member %d formation records after a repeat %v: %v", i, entries, err)
 		}
 		g.wantNotServing(i, "after a refused re-initialisation")
 	}

@@ -22,8 +22,11 @@ import (
 	"git.buetow.org/homelabfs/internal/replication/origin"
 )
 
-// ReadinessOptions turns on readiness gating (R22). It has no fields yet:
-// the statuses come from the restart driver through Node.Readiness().Report.
+// ReadinessOptions turns on readiness gating (R22). It has no fields yet.
+// A restart driver reports statuses through Replication.ReportReadiness,
+// which refuses a status for any authority but the installed one (W1); the
+// gate's own exported Report does not check that and is for tests only (W1
+// "Not done": narrow it). No daemon path reports a status yet.
 type ReadinessOptions struct{}
 
 // ErrNotServingReady reports that the installed closure is not ServingReady.

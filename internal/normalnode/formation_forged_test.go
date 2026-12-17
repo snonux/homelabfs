@@ -43,7 +43,11 @@ func TestFormationForgedReceiptsLostMember(t *testing.T) {
 	g.start(fC, "", true) // C's disk is lost
 	g.installAll()
 	err := forgedCommit(t, g, fC, 77, []record.Launch{g.authority.Sequencer, g.authority.OwnerPartner})
-	t.Logf("forged commit: %v", err)
+	// The commit is accepted: this pins the receipts being unauthenticated.
+	// An authenticated formation must replace this probe, not weaken it.
+	if err != nil {
+		t.Fatalf("forged commit refused: %v", err)
+	}
 	g.wantNotServing(fC, "after re-forming alone with forged receipts")
 }
 
@@ -64,6 +68,10 @@ func TestFormationForgedReceiptsLostSequencer(t *testing.T) {
 	}
 	g.authority, g.hash, _ = g.nodes[fA].repl.installed()
 	err := forgedCommit(t, g, fA, 78, []record.Launch{g.authority.OwnerPartner, g.nodes[fC].repl.local})
-	t.Logf("forged commit: %v", err)
+	// The commit is accepted: this pins the receipts being unauthenticated.
+	// An authenticated formation must replace this probe, not weaken it.
+	if err != nil {
+		t.Fatalf("forged commit refused: %v", err)
+	}
 	g.wantNotServing(fA, "after the sequencer re-formed alone with forged receipts")
 }

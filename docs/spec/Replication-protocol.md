@@ -1681,14 +1681,25 @@ the trust boundary is not accepted.
   attestation per member under a fresh formation UUID. `FormationPrepare`
   re-proves emptiness, records `formation-v1/<cluster>/prepared.json` once
   (exclusive link of a synced 0600 file, directory synced) and returns a
-  receipt (formation, launch, manifest SHA-256). `FormationCommit` needs
+  receipt (formation, launch, manifest SHA-256). `FormationCommit` checks
   this lifetime's prepared manifest and exactly one receipt of it per member
-  by its manifest launch, and records `committed.json` once. It reports no
-  readiness. No protocol message is added.
-- **What the local records hold.** A member's own records refuse a second
-  attestation, preparation and commit on that member, and a restart is
-  never a first start (the manifest names the launches at formation). They
-  prove nothing about the other members: receipts are unauthenticated.
+  by its manifest launch. **It records nothing** (review round 2, B1: no
+  unmarked `committed.json` that a later slice could take as proof) and
+  reports no readiness. No protocol message is added.
+- **Scheme.** `prepared.json` is `{"scheme":"unauthenticated-v1",
+  "manifest":...}`. Every reader must check the scheme:
+  `FormationCommit` refuses a record of any other scheme or with unknown
+  fields.
+- **Records of the scheme `unauthenticated-v1` prove nothing.** They are
+  never evidence of formation for readiness, for a restart, or for a later
+  authenticated formation. A later formation uses a new scheme and treats
+  these records only as "not empty" (fail closed): a node holding one
+  cannot attest or prepare again.
+- **What the local record holds.** A member's `prepared.json` refuses a
+  second attestation and preparation on that member, and a restart is never
+  a first start (the manifest names the launches at formation). It proves
+  nothing about the other members: receipts are unauthenticated. A
+  repeated commit only re-checks.
 - **Not done.** An authenticated formation that may report SERVING: each
   attestation and receipt bound to its member (a node key, or the
   committing node collecting each peer's prepared record over an
@@ -1703,8 +1714,15 @@ Tests (`internal/normalnode/formation_test.go` and
 directories):
 - the review's two probes, `TestFormationForgedReceiptsLostMember` and
   `TestFormationForgedReceiptsLostSequencer`. Red first: both failed with
-  the lost member ServingReady after a forged commit returned nil;
-- `TestFormationFreshStartRecordsButStaysClosed`;
+  the lost member ServingReady after a forged commit returned nil. They
+  assert that the forged commit is accepted, which pins the receipts being
+  unauthenticated; an authenticated formation replaces them;
+- `TestFormationFreshStartRecordsButStaysClosed` (the only record is
+  `prepared.json`, of scheme `unauthenticated-v1`);
+- `TestFormationRestartAfterFormationStaysClosed` (the review round 2
+  restart probe: a formed member restarted on its own disk stays closed)
+  and `TestFormationPreparedSchemeChecked` (a record of another or no
+  scheme refuses the commit);
 - `TestFormationLostMemberDoesNotReachServing`;
 - `TestFormationPartlyInitialisedGroupDoesNotReachServing`;
 - `TestFormationSecondInitialisationRefused`;
@@ -1715,8 +1733,11 @@ directories):
 
 Mutants killed: `complete()` always admitting; `empty()` always admitting;
 M3, M4 and M8; and a commit that reports SERVING again (the two probes, the
-fresh-start test and the second-initialisation test). M5 (`prepared()`
-without its committed check) is equivalent: the exclusive link refuses.
+fresh-start test and the second-initialisation test). Round 2: MC2 retargeted
+at the only remaining record (`Start` reports SERVING when `prepared.json`
+exists) is killed by the restart test; `prepared()` without its scheme check
+by `TestFormationPreparedSchemeChecked`; a prepare that writes no scheme by
+seven formation tests. M5 no longer applies: there is no commit record.
 
 #### R22's stale-status window (closed)
 

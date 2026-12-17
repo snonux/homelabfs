@@ -12,12 +12,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The formation records (W1) live in the control root:
+// The formation record (W1) lives in the control root:
 //
 //	formation-v1/<cluster>/prepared.json
-//	formation-v1/<cluster>/committed.json
 //
-// Each is written once, as a new private file linked into place without
+// It carries the scheme "unauthenticated-v1" (formationScheme) and proves
+// nothing about formation; no commit record is written in this slice (zz4
+// review round 2, B1). It is written once, as a new private file linked into place without
 // replacing anything (writePrivateTemp, as InstallAuthorityFile does), and
 // never rewritten or removed by the daemon. Nothing creates the directory
 // until FormationPrepare, so a node without readiness gating, or one that
@@ -25,7 +26,6 @@ import (
 const (
 	formationRoot = "formation-v1"
 	preparedName  = "prepared.json"
-	committedName = "committed.json"
 	// maxFormationBytes bounds a record: 4096 members of 32-byte launches
 	// fit with JSON overhead.
 	maxFormationBytes = 4 << 20
@@ -131,16 +131,4 @@ func (f *formationStore) read(ctx context.Context, name string) ([]byte, error) 
 		return nil, fmt.Errorf("%w: %s is not a private, singly linked, bounded regular file", ErrNotFormable, name)
 	}
 	return io.ReadAll(io.LimitReader(file, maxFormationBytes+1))
-}
-
-// absent refuses unless name provably does not exist.
-func (f *formationStore) absent(name string) error {
-	_, err := os.Lstat(filepath.Join(f.dir, name))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err == nil {
-		err = os.ErrExist
-	}
-	return fmt.Errorf("%w: %s: %w", ErrNotFormable, name, err)
 }

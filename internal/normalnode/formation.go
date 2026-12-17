@@ -26,15 +26,20 @@ package normalnode
 //  2. NewFormationManifest combines one attestation per member, exactly the
 //     Admitted set, with A's and B's attested launches equal to the
 //     authority's, under a fresh formation UUID.
-//  3. FormationPrepare on every member records the manifest (prepared.json),
-//     re-proving emptiness, and returns a receipt.
+//  3. FormationPrepare on every member records the manifest (prepared.json,
+//     marked scheme "unauthenticated-v1"), re-proving emptiness, and returns
+//     a receipt.
 //  4. FormationCommit on every member, with the manifest and one receipt per
-//     member, records the commit (committed.json). It reports no readiness.
+//     member, checks them. It records nothing and reports no readiness (zz4
+//     review round 2, B1: no unmarked commit record a later slice could
+//     mistake for proof of formation).
 //
-// What the local records do hold: a member's own records refuse a second
-// attestation, preparation and commit on that member, and a restart is never
-// a first start (the manifest names the launches at formation). They prove
-// nothing about the other members.
+// What the local record does hold: prepared.json refuses a second attestation
+// and preparation on that member and counts as "not empty", and a restart is
+// never a first start (the manifest names the launches at formation). Records
+// of the scheme "unauthenticated-v1" prove nothing: they are never evidence
+// of formation for readiness, restart or a later authenticated formation,
+// which must use a new scheme and treat them only as "not empty".
 
 import (
 	"bytes"
@@ -52,6 +57,17 @@ import (
 // holds a formation record, or the input does not match the installed
 // authority, the node's launch or its records.
 var ErrNotFormable = errors.New("normalnode: first-start formation refused")
+
+// formationScheme marks every record this slice writes. Its attestations and
+// receipts are unauthenticated, so a reader must check the scheme and must
+// never take a record of this scheme as evidence of formation.
+const formationScheme = "unauthenticated-v1"
+
+// preparedRecord is prepared.json: the manifest under its scheme.
+type preparedRecord struct {
+	Scheme   string            `json:"scheme"`
+	Manifest FormationManifest `json:"manifest"`
+}
 
 // FormationAttestation is one member's proof that it is empty for the
 // installed authority: no formation record and no earlier lifetime.
@@ -163,21 +179,25 @@ func (n *Node) FormationPrepare(ctx context.Context, m FormationManifest) (Forma
 	if err != nil {
 		return FormationReceipt{}, err
 	}
-	raw, err := json.Marshal(m)
+	hash, err := m.Hash()
+	if err != nil {
+		return FormationReceipt{}, err
+	}
+	raw, err := json.Marshal(preparedRecord{Scheme: formationScheme, Manifest: m})
 	if err != nil {
 		return FormationReceipt{}, err
 	}
 	if err := n.formation.write(ctx, preparedName, raw); err != nil {
 		return FormationReceipt{}, err
 	}
-	return FormationReceipt{Formation: m.Formation, Member: n.repl.local, Manifest: sha256.Sum256(raw)}, nil
+	return FormationReceipt{Formation: m.Formation, Member: n.repl.local, Manifest: hash}, nil
 }
 
-// FormationCommit records c. This node must have prepared exactly c.Manifest
+// FormationCommit checks c: this node must have prepared exactly c.Manifest
 // in this lifetime, and c must carry one receipt of that manifest per member,
-// by the launch the manifest names. It reports no readiness: the receipts
-// are unauthenticated (see the file comment), so the closure stays
-// RECOVERING until an authenticated formation exists.
+// by the launch the manifest names. It records nothing and reports no
+// readiness: the receipts are unauthenticated (see the file comment), so the
+// closure stays RECOVERING until an authenticated formation exists.
 func (n *Node) FormationCommit(ctx context.Context, c FormationCommit) error {
 	n.formationMu.Lock()
 	defer n.formationMu.Unlock()
@@ -191,14 +211,7 @@ func (n *Node) FormationCommit(ctx context.Context, c FormationCommit) error {
 	if err == nil {
 		err = c.complete()
 	}
-	if err != nil {
-		return err
-	}
-	raw, err := json.Marshal(c)
-	if err != nil {
-		return err
-	}
-	return n.formation.write(ctx, committedName, raw)
+	return err
 }
 
 // complete reports whether c carries exactly one receipt of its manifest
@@ -257,9 +270,23 @@ func (n *Node) member(m FormationManifest, authority record.NormalAuthority) err
 	return nil
 }
 
-// prepared checks that this node prepared exactly m and has not committed.
+// prepared checks that this node prepared exactly m under formationScheme.
+// A record of any other scheme, or with unknown fields, refuses.
 func (n *Node) prepared(ctx context.Context, m FormationManifest) error {
 	raw, err := n.formation.read(ctx, preparedName)
+	if err != nil {
+		return err
+	}
+	var rec preparedRecord
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&rec); err != nil {
+		return fmt.Errorf("%w: prepared record: %w", ErrNotFormable, err)
+	}
+	if rec.Scheme != formationScheme {
+		return fmt.Errorf("%w: prepared record of scheme %q", ErrNotFormable, rec.Scheme)
+	}
+	got, err := json.Marshal(rec.Manifest)
 	if err != nil {
 		return err
 	}
@@ -267,10 +294,10 @@ func (n *Node) prepared(ctx context.Context, m FormationManifest) error {
 	if err != nil {
 		return err
 	}
-	if !bytes.Equal(raw, want) {
+	if !bytes.Equal(got, want) {
 		return fmt.Errorf("%w: the prepared formation is another manifest", ErrNotFormable)
 	}
-	return n.formation.absent(committedName)
+	return nil
 }
 
 // installed returns the installed authority and its hash.
