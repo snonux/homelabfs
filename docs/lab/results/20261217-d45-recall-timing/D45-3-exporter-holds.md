@@ -306,7 +306,8 @@ option fails that condition or is not small:
   for the next snapshot. The previous poll's issue commit
   (`_forward_issued`: `h->high`, `pending = -1`, `issued`,
   `poll_count`, `polls->acknowledged`) is in memory only until then,
-  and for a waiting entry that next snapshot is the repost's.
+  and for a waiting entry with no other forward in between, that next
+  snapshot is the repost's.
 - **Protect the repost more cheaply** (no fsync, a delta record, a
   separate poll journal). Without fsync the protection is not durable,
   which is the failure above. A delta or journal changes the ledger
