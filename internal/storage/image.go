@@ -394,6 +394,7 @@ func (s *Store) loadImage(ctx context.Context, image Image) error {
 		s.receipts[r.Sequence] = r
 	}
 	s.position = image.Position
+	s.rebuildIndex()
 	for _, p := range image.Payloads {
 		actual, err := s.hashPayload(ctx, s.objects[p.Object])
 		if err != nil {

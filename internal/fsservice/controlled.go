@@ -134,7 +134,7 @@ func (c *ControlledCut) Lookup(ctx context.Context, id fsapi.ObjectID, name stri
 	if _, err = p.directory(id); err != nil {
 		return storage.Entry{}, err
 	}
-	return p.entry(id, name), nil
+	return p.entry(id, name)
 }
 
 // PlanControlled invokes the shared Unix planner and captures exact afterimages
@@ -246,13 +246,17 @@ func (c *ControlledCut) planControlled(ctx context.Context, cred fsapi.Cred, com
 		}
 	}
 	cp.Command = command
-	if observed, handled, e := observeCommitted(ctx, command, p, image, s.applied.Store, s.config.Limits, s.config.Storage.Limits); handled {
+	if observed, handled, e := observeCommitted(ctx, command, p, countImage(image), s.applied.Store, s.config.Limits, s.config.Storage.Limits); handled {
 		cp.Result = observed
 		cp.Result.Generation = s.config.Workspace.ID
 		return cp, e
 	}
 	if command.Operation == fsapi.Create && !command.Flags.Exclusive {
-		if entry := p.entry(command.Parent, command.Name); entry.Target != nil {
+		entry, e := p.entry(command.Parent, command.Name)
+		if e != nil {
+			return cp, e
+		}
+		if entry.Target != nil {
 			command.Operation = fsapi.Open
 			command.Object = *entry.Target
 			command.Flags.Create = false
@@ -346,7 +350,10 @@ func (c *ControlledCut) planControlled(ctx context.Context, cred fsapi.Cred, com
 		if _, err = p.directory(command.Parent); err != nil {
 			return cp, err
 		}
-		entry := p.entry(command.Parent, command.Name)
+		entry, e := p.entry(command.Parent, command.Name)
+		if e != nil {
+			return cp, e
+		}
 		if entry.Target == nil {
 			return cp, fsapi.NotFound
 		}

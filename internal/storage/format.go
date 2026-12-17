@@ -55,6 +55,7 @@ func Format(ctx context.Context, data, journal Filesystem, config Config, root O
 	}
 	s.objects[config.Root] = cloneObject(root)
 	s.position = position
+	s.rebuildIndex()
 	if err = s.validateCatalog(); err != nil {
 		return nil, err
 	}
@@ -128,7 +129,9 @@ func newStore(data, journal Filesystem, c Config) (*Store, error) {
 	if c.Random == nil {
 		c.Random = rand.Reader
 	}
-	return &Store{data: data, journal: journal, config: c, objects: make(map[fsapi.ObjectID]Object), entries: make(map[entryKey]Entry), pins: make(map[fsapi.UUID]Pin), retired: make(map[fsapi.ObjectID]Descriptor), receipts: make(map[uint64]Receipt)}, nil
+	s := &Store{data: data, journal: journal, config: c, objects: make(map[fsapi.ObjectID]Object), entries: make(map[entryKey]Entry), pins: make(map[fsapi.UUID]Pin), retired: make(map[fsapi.ObjectID]Descriptor), receipts: make(map[uint64]Receipt)}
+	s.rebuildIndex()
+	return s, nil
 }
 
 func (s *Store) validateRoots(ctx context.Context, empty bool) error {

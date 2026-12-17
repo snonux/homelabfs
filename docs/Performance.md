@@ -4,7 +4,7 @@
 > fairness, measurement and the admission component. **When:** Before
 > performance work or a change to the write path's cost. **Sections:** Write
 > cost must not grow with stored data (Paul, 2026-12-17; per-dimension
-> numbers, f55 journal history); Work scheduling and connections; Shared Go
+> numbers, f55 journal history, S2 lazy plan); Work scheduling and connections; Shared Go
 > core; Disk and fairness; Measurement and tests; Implemented admission
 > component; Initial transport measurements; Canary acceptance profiles. This
 > summary is not normative; the text below decides.
@@ -28,7 +28,8 @@ this rule.
 write in a 64 KiB file and 76 ms in a 4 MiB file, and an average of 7.6 ms over
 10 writes against 35.9 ms over 160. Task `i55` measured all four dimensions
 (below; all four grow) and keeps regression tests; `f55` fixes history, `g55`
-fixes file size, and files and total data need new tasks. Durability
+fixes file size, and files and total data need new tasks. S2 (`7z4`, below) took
+the whole-catalog work out of planning. Durability
 and recovery checks may not be weakened for this. The NFS guest gate waits for it.
 
 ### Measured per dimension (task i55, 2026-12-17)
@@ -137,6 +138,70 @@ image or progress format and needs its own design. Also growing without a trim:
 the verified history kept in memory (every frame's bytes) and the restart time.
 A restart reads the journal twice: replay reads it, then the tail is rebuilt by
 a second complete read, so restart costs about twice the journal read.
+
+### Step S2 of the storage design: lazy plan (task `7z4`, `l55` part 1)
+
+No format change. Every command used to export the whole store (copy every
+object and name, fsync two files and four directories per object, hash every
+regular file) and build its plan over that copy; the budget check then summed
+every object. Now:
+
+- The plan reads only the objects and names the command names, from the applied
+  store at its installed position (`storage.ObjectAt`, `EntryAt`, `NamesAt`). A
+  read after the store moved is refused `Stale`; a store failure during a plan
+  blocks serving, as a failed export did.
+- Budgets use running totals the store keeps in memory (objects, retired
+  objects, names, receipts, an exact 128-bit byte sum) plus the plan's own
+  changes. The store changes them with every apply; it rebuilds them by a full
+  count when it loads a catalog wholesale (format, open, snapshot, projection).
+- READDIR pages and the emptiness check of RMDIR and RENAME seek in a secondary
+  in-memory order of the live names (a B-tree keyed by parent and raw name)
+  instead of scanning and sorting every name in the volume.
+- `Export` has left the planning paths of every command executed by the
+  service (writes, syncs and reads). The export after each commit
+  (`apply/advance.go`) stays until S3/S4, and so does the full export in
+  `reap` (`fsservice/lifetimes.go`) after every UNLINK, RMDIR and RENAME when
+  a reclamation policy is configured (none is by default). The controlled and
+  logical paths, frozen and off by default, still plan over images.
+
+Every check that ran per command, and where it runs now:
+
+| Check | Before | Now |
+|---|---|---|
+| Object, name and operation budgets | per command, counts of a full image | per command, running totals plus the plan's changes; same result (test against the former formula at budgets set to the exact current counts) |
+| Logical bytes budget | per command, sum over every object | per command, running byte total plus the plan's size changes; same result (same test; the D45 budget tests pass unchanged) |
+| Totals are right | implied by the full sum | at open: full recount against the running totals and name order (`VerifyIndex`) and against the open-time export's count; any mismatch refuses to open (`IO`). After a journal replay this checks the per-apply updates of the whole replay. A store opened from an image (the frozen 9p restart) has just rebuilt its index from that image, so there the check covers only the comparison with the export. The random-sequence property test checks the totals after every command. |
+| Budgets of the whole catalog at open | full image | unchanged (the open-time export and full-count check stay) |
+| Store readable | per command (export) | per command (`Totals`, and every lazy read) |
+| Plan reads one cut | implied by the copy | per lazy read: position must not move (new) |
+| Per-object file checks of the export (private files, payload size equals the catalog size) and fsync of every object | before every command, after every commit, at open | after every commit and at open, unchanged; no longer before a read or a sync that commits nothing. No command changes the store between two commits, so each plan works on the state the last commit's export checked. A change made outside the service to the data root between two commits is found at the next commit, at the next read of that payload (`Store.Read` checks the payload file), or at restart, not by an unrelated read-only command. The sync's export fsynced payloads the previous commit's export had already synced. |
+| Payload SHA-256 of the export | before every command, after every commit | after every commit and at open; on the planning path its result was never compared (Storage-core design, section 1) |
+
+Counted work, i55's counters per 4 KiB write plus file sync, small point ->
+large point. "Before" is main before S2 (with i55, before f55); "after" is this
+change merged with main (f55 and i55 in), `TestWriteWorkBoundedBy*`:
+
+| Dimension | Visited before | Visited after | Payload hashed before | after | Syncs before | after | Test |
+|---|---|---|---|---|---|---|---|
+| history (10 -> 100 commits) | 17 -> 17 | 6 -> 6 | 192 -> 192 KiB | 64 -> 64 KiB | 38 -> 38 | 16 -> 16 | passes (bounded since f55) |
+| file size (64 KiB -> 4 MiB) | 17 -> 17 | 6 -> 6 | 192 KiB -> 12 MiB | 64 KiB -> 4 MiB | 38 -> 38 | 16 -> 16 | skips (g55): hashed, read |
+| files (1 -> 50 others) | 28 -> 567 | 8 -> 106 | 192 -> 192 KiB | 64 -> 64 KiB | 56 -> 938 | 22 -> 316 | skips: encoded, visited, written, syncs, opens |
+| stored data (64 KiB -> 16 MiB) | 28 -> 61 | 8 -> 14 | 384 KiB -> 48.2 MiB | 128 KiB -> 16.1 MiB | 56 -> 110 | 22 -> 40 | skips: hashed, read |
+
+The plan's own part of Visited is constant (2 for a 4 KiB write, 1 for its
+sync; `TestPlanWorkBoundedByCatalogSize` checks the planning step of every
+command kind with 2 and 64 other files). What still grows is the export after
+each commit in `apply.applyNew` and the catalog image it encodes and writes:
+its Visited (every object and name), its fsyncs and opens (every object), its
+payload hash (every regular file, once instead of three times) and the image
+bytes. S3/S4 remove it. A READDIR page of 2 names visits 3 index entries
+whatever the directory size (before: every name in the volume).
+
+Every planning hook counts in `workstats.Visited`: 1 per object or name the
+store plan reads, 1 plus the names returned for a name list, the image plan
+and `countImage` per item, `admitPlan` per object the plan holds, the index's
+full count at load and in `VerifyIndex`, and `Store.ReadDir` per index entry
+passed. `TestPlanPassesCountVisited` pins each of them.
 
 ## Work scheduling and connections
 

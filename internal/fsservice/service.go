@@ -72,7 +72,19 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = s.admitPlan(newPlan(image, c.Clock.Now())); err != nil {
+	// Task 7z4: commands plan against the store's running totals. Open
+	// recounts the whole catalog, compares it with the running totals and
+	// the secondary name order, and with this export's count, and refuses to
+	// serve on any mismatch. The budgets are then checked on the full count.
+	totals, err := verifyCatalogIndex(s.applied.Store, ctx)
+	if err != nil {
+		return nil, err
+	}
+	counted := newPlan(image, c.Clock.Now())
+	if counted.totals != totals {
+		return nil, fmt.Errorf("%w: running catalog totals differ from the exported catalog", fsapi.IO)
+	}
+	if err = s.admitPlan(counted); err != nil {
 		return nil, err
 	}
 	options := c.Segment
