@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 04:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 04:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -68,21 +68,20 @@ time since r36. The project's next question is the distributed part.**
   stand in the way:
   - **Writing to large files (a product problem, found off the lab; b45):** a page
     write costs more the larger the file is. Every save rewrote the whole ledger,
-    including copies of the file. The fix (c45, durability review passed, code
-    review in round 2)
+    including copies of the file. The fix (c45, merged)
     cuts the saved data from 2302 to 40 MB in the 16-page test, but a page in a
     4 MiB file still takes about 0.97 s instead of about 1.9 s. The rest is
-    copying and hashing the file's data on each request; the follow-up
-    is g45.
+    copying and hashing the file's data on each request; g45 is
+    working on that.
   - **Recalls on the lab:** 6.4 s (median) in r40 with nothing to write. Not
     explained yet. A code trace (e45, merged) ranks seven candidates, among them
     a single lock in the host's 9p exporter that nobody had looked at before.
-    c45 (daemon) and f45 (exporter and guest) add the missing timings; d45 then
-    measures them in a small lab run.
+    The missing timings are merged (c45 for the daemon, f45 for the exporter and
+    guest). d45 will measure them in a small lab run; its plan is in review.
   Whether T5 gets a longer time limit is decided after d45. No T5 run before that.
 - **zq3 completion needs T1-T11 in one run.** A separate T5 run would not
   complete it. A later full run with T5 is needed, if T5 turns out fast enough.
-- **Distributed work may continue.** Paul decided on 2026-12-17 that 6z4 (R20)
+- **Distributed work is moving again.** Paul decided on 2026-12-17 that 6z4 (R20)
   and 7z4 (R21) may start before zq3 is complete, off by default. The first two
   wiring steps (R10, R11) are merged as first slices. 8z4 (R22) and later steps
   still wait for zq3.
@@ -104,8 +103,8 @@ time since r36. The project's next question is the distributed part.**
 
 ## What would show real progress next
 
-1. The save fix (c45) merged and the lab's recall time explained (d45), then T5
-   passing in its own run.
+1. The lab's recall time explained (d45) and the remaining write cost cut (g45),
+   then T5 passing in its own run.
 2. The first distributed parts run together in a test through the real file
    service (R20), not only as separate pieces.
 3. Replication running between the three lab guests.
@@ -165,3 +164,4 @@ T11 proof, while the distributed work stays parked.
 | 12-17 02:35 | c45's code review blocked: too few recalls fit in OBSERVE, two tests pass falsely; fix in work, durability review running; a45 dropped; f45 in final checks | none | none needed |
 | 12-17 03:05 | c45 passed its durability review, code review corrections pushed; f45 passed review | none | none needed |
 | 12-17 04:05 | c45 and f45 in final tests; d45 plan in work | none | passed on Paul's yes to starting 6z4 and 7z4 |
+| 12-17 04:35 | c45 and f45 merged; g45, 6z4 and 7z4 in work; d45's plan blocked twice in review, corrections in work | none | none needed |
