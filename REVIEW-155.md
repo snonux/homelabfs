@@ -83,3 +83,84 @@ NON-BLOCKING:
     here.
 Verdict: BLOCKED
 ```
+
+---
+
+# Review round 2 for task 155
+
+Head reviewed: ebe36a0 (2d41566 merges main c8ddf0f, 399e349 holds the
+fixes, ebe36a0 records the race run). Current origin/main: 7446276 (with z55,
+208c9ae, the byte limit). Reviewer host: `uname -n` = `vm` (cloud container).
+There is no `ask` CLI and no crap-check script here, so neither was run. That
+is not a blocker.
+
+```text
+Review round 2 for task 155
+Checks run:
+- Trial merge of ebe36a0 with origin/main 7446276: three textual conflicts, all trivial (see NON-BLOCKING 1).
+  Resolved as: oversized-docs.txt = main's file with "2125 141813 docs/spec/Replication-protocol.md"
+  (main records 2126 141843, so lines and bytes both shrink); Configuration.md and Administration.md = main's
+  v55 summary blocks (the branch's own blocks dropped; the 155 sections below them kept).
+- Doc checks on that merge: check_readme_size.py OK; check_doc_size.py OK ("5 listed ... none of those grew";
+  every other doc over 150 lines has a summary block); doc_index.py check OK; check_links.py --live OK
+  (134 files); pytest tools/docs: 56 passed.
+- B1 (doc split): docs/spec/Replication-protocol-W1-config.md (134 lines, 7555 bytes, summary block, Index line
+  via doc_index.py). Replication-protocol.md 2126 -> 2125 lines, 141843 -> 141813 bytes; the old "Next slice"
+  bullet is replaced by a pointer. Fixed.
+- B2 (dependency): TestServeEtcdGrantClientInstalls / TestServeRunClosesGrantClient
+  (w1keys_etcd_linux_test.go) use go.etcd.io/etcd/server/v3/embed. No new module: go.mod and go.sum are
+  unchanged against main (go.sum 188 lines). server/v3 v3.6.16 is already a direct requirement on main,
+  used by internal/coord/etcd_test.go the same way. Apache-2.0, 3.7 MB in the module cache. Test-only:
+  `go list -deps ./cmd/homelabfs` contains no etcd/server package. Test time: 0.4-0.7 s and 3.0 s.
+  A fake GrantReader would prove only the wiring (TestServeReplicationPassesGrants already does that).
+  The embedded etcd also proves the real coord client reaches the floor over client-cert TLS 1.3. That is
+  what the keys exist for, and it costs nothing new. The choice is sound. Fixed.
+- go build ./... ; GOOS=freebsd go build ./... ; go vet ./internal/daemoncli (linux, freebsd): clean.
+- go test -count=1 ./internal/daemoncli ./internal/runtimeprep (merged tree): ok.
+- go test -race -count=1 -timeout 60m ./internal/daemoncli ./cmd/homelabfs (merged tree): ok (13.9 s;
+  cmd has no tests). Importers on the frozen 9p path, without -race: controlledruntime ok (378 s),
+  viewcontrol ok (370 s), guestbridge ok (38 s), controlledvalidation ok (111 s).
+- Non-root: daemoncli as uid 65534 (nobody), vendored copy of the merged tree: ok (9.5 s).
+- Default path: the body of TestW1KeysAbsentChangeNothing is byte-identical to round 1 (899f38b) and passes
+  on the merged tree.
+- Lost tests: no Test/Fuzz/Benchmark func on main is missing from the merged tree. TestW1KeysNegatives
+  (branch-only, never on main) is split into NeedAllOrigin, Combinations, EtcdValues, EtcdKeyFilePrivate and
+  CaseSensitive. Each of its 18 table cases and the case-sensitivity case is present, and refusedConfigs
+  still checks both loadConfig and status admission.
+- Functions: none over 50 lines in w1keys.go, replserve.go or either test file.
+- Mutants (go test ./internal/daemoncli each), all killed:
+  M1 Grants: grants -> nil                  (TestServeEtcdGrantClientInstalls, TestServeReplicationPassesGrants)
+  M2 grantReader returns a typed nil        (TestGrantReaderTypedNil)
+  M3 key permission check -> return nil     (TestW1KeysEtcdKeyFilePrivate)
+  M4 https scheme check removed             (TestW1KeysEtcdValues)
+  M5 mode mask 0o077 -> 0o007               (TestW1KeysEtcdKeyFilePrivate)
+  M6 run() skips admin close                (TestServeRunClosesAdminSocket)
+  M7 closeJournal skips grants.Close        (TestServeRunClosesGrantClient)
+  M1-M3 are three of the worker's seven. M4-M7 are extra.
+- Round-1 non-blocking items: run-path closes tested (M6, M7); typed nil tested (M2); key check: Lstat,
+  regular file, owner == euid, mode & 077 == 0, symlink refused, missing refused (stricter than ssh, which
+  follows a symlink); https authority checked in loadConfig and in status admission; summary blocks added
+  (superseded by main's on merge); negatives split. Configuration.md:104-108 and the part file state the
+  key and endpoint rules correctly.
+- 055 overlap: 055's head 30fd241 adds docs/spec/Replication-protocol-formation-recovery.md. A three-way
+  trial merge (main + 155 + 055) conflicts only in adjacent lines of docs/Index.md and doc_index.py (keep
+  both lines) and in oversized-docs.txt. Replication-protocol.md merges cleanly, at 2123 lines and 141873
+  bytes. That is over main's recorded 141843 bytes, so check_doc_size.py FAILS on the combined tree. The
+  growth is 055's: its own head is at 141903 bytes, while 155 alone shrinks the file by 30 bytes. Whichever
+  merges second must re-measure and keep both counts at or under the record.
+BLOCKING: none
+NON-BLOCKING:
+1. The branch no longer merges cleanly with current main (7446276). Conflicts in tools/docs/oversized-docs.txt
+   (z55's 'LINES BYTES PATH' format), docs/spec/Configuration.md and docs/spec/Administration.md (both
+   sides added a summary block). Resolution, checked above: take main's file with
+   "2125 141813 docs/spec/Replication-protocol.md", and main's summary blocks. Merge main again before
+   landing.
+2. 055 coordination (above): the combined tree breaks the byte limit for Replication-protocol.md. Flag it to
+   055 (its pointer bullet adds bytes). It is not a 155 defect.
+3. checkPrivateKeyFile checks the key at load time, but coord.NewEtcd opens it later by path (a small TOCTOU
+   window on an operator-owned path). Refusing symlinks also refuses Kubernetes-style secret mounts
+   (..data symlinks, 0644). Neither matters for the FreeBSD guests. Note it in the part file if such a mount
+   is ever planned.
+4. The owner != euid branch is not tested (it would need a second uid). It is fine as it stands.
+Verdict: PASS
+```
