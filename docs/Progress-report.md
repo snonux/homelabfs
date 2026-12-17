@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 17:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 18:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -99,8 +99,8 @@ observer's judgement (2026-12-17), not a measurement.
   With files created one at a time, the volume was full after 378 files. The common
   cause: each command handles the whole volume. Paul's rule (12-17) is that saving
   must not slow down as data grows ([Performance](Performance.md)).
-  - Earlier saves (`f55`): fixed on its branch; the review's two points are
-    corrected, short second review running. A save after
+  - Earlier saves (`f55`): fixed on its branch; the second review found
+    the code correct and one test too weak; corrected, final test run. A save after
     1000 earlier ones takes 3.8 ms instead of 312 ms in the simulator (agent's
     figures). Each save checks only the new journal part; the whole journal is
     checked at start, after errors, at a takeover and in the background.
@@ -114,7 +114,9 @@ observer's judgement (2026-12-17), not a measurement.
     The time becomes flat only together with `f55` and step S4.
 - **A full volume could not be opened again** (found by `e55`, about 500 small saves
   over NFS). Rule since 12-17: a volume that confirmed saves must always open again.
-  The new storage format has to fix it; only test data is affected.
+  The new storage format has to fix it; only test data is affected. The journal was
+  checked: nothing confirmed is lost. Also found: deleting a file over NFS does not free
+  its space yet (NFS11-F3), to be fixed before the lab gate.
 - Four NFS steps are merged: first slice (`455`), file operations (`555`), safe saving
   (`655`) and the handover between servers (`755`). The volume limit (`e55`) is being corrected.
 - The "busy" error when unmounting after a server restart: 18 of 20 runs before, 0 of
@@ -247,3 +249,4 @@ working mount.
 | 12-17 16:35 | 655 merged (third NFS step); docs stage 2 round 1 merged; 755 restructured, in tests; 055 and 155 sent back | long test runs slow down every storage step | shortened the test rule for frozen 9p code; doc size check to count bytes too |
 | 12-17 17:05 | storage step S3 written, file-size test green; f55, g55, 055 and 755 in reviews; doc size check counts bytes | none | asked for one combined speed measurement after the three storage merges; S4 comes next |
 | 12-17 17:35 | 755, 055 and 155 merged; g55's code found correct, two tests missing | the new doc size limit held up finished tasks | doc size no longer blocks code reviews; estimate 35% to 37% |
+| 12-17 18:05 | no merge in this half hour; f55, g55 in final test runs, e55 and 165 in review | three storage steps wait for f55's test run | none needed |
