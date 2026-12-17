@@ -372,8 +372,12 @@ repository root before committing a doc change:
 
 - `check_readme_size.py`: `README.md` at most 150 lines and 12 KiB (12,288
   bytes); both limits apply on their own.
-- `check_doc_size.py`: no live doc over 600 lines, except those listed in
-  `tools/docs/oversized-docs.txt`, which may only shrink; and every other
+- `check_doc_size.py`: no live doc over 600 lines or 48 KiB (49,152
+  bytes; task z55, so text packed into long lines counts), except those
+  listed with their lines and bytes in `tools/docs/oversized-docs.txt`;
+  both counts may only shrink. A necessary correction to a listed doc may
+  add one `margin PATH: +N lines / +M bytes, reason, date` line (at most
+  +10 lines and +2 KiB), which the doc's split removes; and every other
   live doc over 150 lines starts with a summary block (`> **What:** ...
   **When:** ... **Sections:** ...`, or `**Parts:**` for a split doc) in its
   first 12 lines (task v55).

@@ -80,9 +80,10 @@ r55/s55):
   what it is, when to read it, its sections. The summary is not normative;
   the text below it decides. For the safety specs (Takeover, Durability,
   Emergency-format) a reviewer compares the summary with the text.
-- Live docs over 600 lines become an index plus parts. Docs over 600 lines
-  today are listed in `tools/docs/oversized-docs.txt`; that list and each
-  count in it may only shrink.
+- Live docs over 600 lines or 48 KiB become an index plus parts. Docs over
+  a limit today are listed with lines and bytes in
+  `tools/docs/oversized-docs.txt`; that list and each count in it may only
+  shrink, except for a small stated margin for a necessary correction.
 - The checks are in `docs/Test-automation.md` (Documentation checks).
 
 The lab is replicated from f3 to f2 every 10 minutes. Read
