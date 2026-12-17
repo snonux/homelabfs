@@ -256,12 +256,14 @@ ledger is never half-read as a c45 one.
 ## Timing fields (Part B)
 
 All are diagnostics: outside the protected ledger, in no reply or receipt,
-read by no decision. All are omitted while zero, so a consumer that does
-not know them sees the old shape.
+read by no decision. All are omitted while zero (except the row indexes),
+and they are in their own OBSERVE section, `controller.recall_timings`
+(see "Two sections" below), so a consumer that does not know them sees the
+old recall records, plus one `seq` field per record.
 
 | Where | Field | Meaning |
 |---|---|---|
-| recall history, accepted ACK | `save_us` | the ACK's own ledger save (the whole `save()` call) |
+| `recall_timings` entry, `acks` row (`ack`: index of the record's ACK row) | `save_us` | the ACK's own ledger save (the whole `save()` call) |
 | | `save_encode_us` | of that save: encoding the ledger value and working out the cut changes |
 | | `save_write_us` | of that save: bbolt writing the dirty pages and the meta page, with both fdatasyncs (bbolt `TxStats` write time); the rest of `save_us` is building the transaction |
 | | `save_bytes` | of that save: the ledger value plus every cut it put |
@@ -278,8 +280,8 @@ not know them sees the old shape.
 | | `probe_at_us`, `probe_us` | the probe's start (offset from the recall start) and duration (the whole `Refresh` call, a wait for an in-flight probe included) |
 | | `published_us` | the transport published the response (`publishResponse`) |
 | | `read_us` | the reader (the exporter) covered the response's last unread byte (`coverLocked`) |
-| recall history, phase | `save_us`, `save_encode_us`, `save_write_us`, `save_bytes` | the advance save that entered the phase, split as for an ACK |
-| recall history, record | `polls`, `polls_dropped` | when each participant's VIEW_POLL first took each event (domain, phase, sequence, `at_us`); at most 32 rows |
+| `recall_timings` entry, `phases` row (`phase`: index of the record's phase row) | `save_us`, `save_encode_us`, `save_write_us`, `save_bytes` | the advance save that entered the phase, split as for an ACK |
+| `recall_timings` entry | `polls`, `polls_dropped` | when each participant's VIEW_POLL first took each event (domain, phase, sequence, `at_us`); at most 32 rows |
 | OBSERVE, admission | `probes`, `probe_us` | phase probes the admission ran since it was constructed (the OBSERVE's own included) and their total time |
 
 How they are carried: `guestbridge.RequestTiming` is created per native
@@ -291,7 +293,7 @@ transport gets a fresh timing there), `checkExecution` (Prepare),
 count, refresh-lock wait), and copied by the controller into the ACK row
 (`recordAck`). Publication and read-out happen after the ACK is recorded:
 the transport stores them atomically in the same `RequestTiming`, which the
-row keeps, and the history resolves them each time it is copied
+row keeps, and the timings section resolves them each time it is copied
 (OBSERVE). Every request time is counted back in real time from the
 acceptance, so it is recorded only on the real controller clock (models
 that set `Config.Clock` get the durations and counts only). A BLOCKED
@@ -323,12 +325,53 @@ value changed on purpose: the encoding differs only in `"Sources":{}` →
 `"Cuts":{}` and `"Schema":2` → `"Schema":4` (checked by re-encoding the
 fixture on main and on this change).
 
-The bound `RecallEvidenceBytes` (32 KiB) is unchanged; since each ACK and
-poll row is larger, OBSERVE may carry fewer records (older ones are counted
-in `omitted`, as before). An ACK row with every field is about 450 bytes,
-so a 3-domain recall (15 ACKs, 15 polls) encodes to about 9 KiB and
-OBSERVE carries the newest three or so; the in-memory ring is bounded at
-about 1.2 MiB (64 records).
+### Two sections and their bounds (review round 1, B1)
+
+The first version of this commit put the timing fields into the recall
+records. With every field set a DOMAIN record grew about 3x (1.3 → 3.8 KB),
+so the records section, bounded at `RecallEvidenceBytes` (32 KiB), kept
+only about 8 DOMAIN or 3 three-domain recalls. That broke two readers:
+d45, which needs timings from many recalls, and `correlate.py`'s
+`new_recalls` gate, which refuses a case when the retained OBSERVE lacks
+any recall since the baseline OBSERVE plus the anchor record (a T1 with 8
+DOMAIN recalls in the case needs 9 records). The fix is the reviewer's
+option (b):
+
+- **Records** (`controller.recalls`, `History`, `RecallEvidenceBytes`
+  unchanged): the pre-c45 shape (phases with `at_us`/`issue_us`, ACKs
+  with `at_us`/`blocked`/`blocked_us`/`check_us`, fenced) plus one new
+  field, `seq`: the record's start number in this controller (1 for the
+  first recall; `total` is the newest one's), so a gap is visible without
+  arithmetic. `TestRecallRecordsKeepPreC45Capacity` fills the ring with
+  every field set and requires at least as many records as the pre-c45
+  encoding kept: 20 DOMAIN, 13 two-domain and 10 three-domain records, the
+  same as before (the `seq` fits in the slack). The correlator's anchor
+  has the same headroom as before c45.
+- **Timings** (`controller.recall_timings`, `Controller.Timings`): one
+  entry per ring record, named by `id` and `seq`, with compact rows that
+  point at the record's phase and ACK rows by index, and the polls. Its own
+  bound is `RecallTimingBytes` (64 KiB), newest entries first, with its
+  own `omitted` count and `oldest_seq` (the seq of its oldest entry, 0 when
+  it holds none). At 3 domains with every field set an entry is about
+  7.9 KB, so 64 KiB holds the newest 8 three-domain recalls
+  (`TestRecallTimingsFitTheirBound`). d45 reads at most that many recalls'
+  timings per OBSERVE; the records section still names every recall.
+- **The whole outcome stays within `lifecycleOutcomeBytes` (124 KiB).**
+  `attachTimings` encodes the complete OBSERVE reply (or the RESTART view)
+  without the timings section, then asks the controller for at most what
+  is left (`lifecycleOutcomeBytes` minus that size and the key), capped at
+  64 KiB. A reply that is already near the bound gets a smaller section or
+  none; the section never makes an OBSERVE oversized or a RESTART
+  `EFFECT_UNREPORTABLE`. `TestAttachTimingsKeepsOutcomeBound` pads the
+  other sections up to and past the bound and checks this; the lifecycle
+  test checks the section through a real OBSERVE reply.
+- **Correlator and bootstrap:** both read the records by key and ignore
+  unknown keys. `test_correlate.py` gains a case with `seq` on every record
+  and a full `recall_timings` section that correlates and releases
+  unchanged; `test_correlate` and `test_bootstrap` pass (174 tests).
+
+The in-memory ring is unchanged: at most 64 records, about 1.2 MiB with
+every field set.
 
 ## Before and after
 

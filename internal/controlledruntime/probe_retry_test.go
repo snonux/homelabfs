@@ -387,19 +387,46 @@ func TestPhaseProbeRetryNoDeadlineGetsFullTimeout(t *testing.T) {
 
 // TestAdmissionEvidenceCountsProbes: the OBSERVE evidence reports how many
 // phase probes the admission ran, its own refresh included, and their
-// total time (task c45); a retried refresh is one probe.
+// total time (task c45); a retried refresh is one probe, and its time
+// includes both attempts.
 func TestAdmissionEvidenceCountsProbes(t *testing.T) {
 	r := newSourceRigProtocol(t, guestbridge.ControlledProtocol())
 	a := r.admission
 	first := captureAdmission(t.Context(), a)
 	good := a.installed
 	scriptedProbe(t, a, probeResult{err: probeFailed(guestbridge.GuestProbeSSH)}, probeResult{observed: good})
+	scripted := a.probe
+	a.probe = func(ctx context.Context) (installedObservation, error) {
+		time.Sleep(3 * time.Millisecond) // a known probe duration (review B2)
+		return scripted(ctx)
+	}
 	require(t, a.Refresh(t.Context()))
 	goodProbe(a)
 	e := captureAdmission(t.Context(), a)
 	raw, err := json.Marshal(e)
 	require(t, err)
-	if first.Probes == 0 || e.Probes != first.Probes+2 || e.ProbeMicros < first.ProbeMicros || !strings.Contains(string(raw), `"probes":`) {
+	// The retried refresh ran two 3 ms probe attempts, so the total grows by
+	// at least 6 ms (the capture's own probe adds more).
+	if first.Probes == 0 || e.Probes != first.Probes+2 || e.ProbeMicros-first.ProbeMicros < 6000 || !strings.Contains(string(raw), `"probes":`) || !strings.Contains(string(raw), `"probe_us":`) {
 		t.Fatalf("probe counts: first %d (%d us), then %s", first.Probes, first.ProbeMicros, raw)
+	}
+}
+
+// TestRefreshRecordsRefreshLockWait: a refresh queued behind another
+// holder of the admission's refresh lock records that wait, and its own
+// probe, in the request's RequestTiming (task c45 review round 1).
+func TestRefreshRecordsRefreshLockWait(t *testing.T) {
+	r := newSourceRigProtocol(t, guestbridge.ControlledProtocol())
+	a := r.admission
+	goodProbe(a)
+	ctx := guestbridge.WithRequestTiming(t.Context(), time.Now())
+	a.refreshMu.Lock()
+	done := make(chan error, 1)
+	go func() { done <- a.Refresh(ctx) }()
+	time.Sleep(5 * time.Millisecond)
+	a.refreshMu.Unlock()
+	require(t, <-done)
+	if timing := guestbridge.RequestTimingOf(ctx); timing.RefreshWait < 5*time.Millisecond || timing.Probes != 1 {
+		t.Fatalf("refresh wait %v, probes %d", timing.RefreshWait, timing.Probes)
 	}
 }

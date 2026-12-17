@@ -87,7 +87,7 @@ func RequestTimingOf(ctx context.Context) *RequestTiming {
 	return t
 }
 
-// received starts one execution of the request in ctx: it reuses the
+// receivedTiming starts one execution of the request in ctx: it reuses the
 // transport's timing (resetting the per-execution fields) or attaches a new
 // one.
 func receivedTiming(ctx context.Context, now time.Time) context.Context {

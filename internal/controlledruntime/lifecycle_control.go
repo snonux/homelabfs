@@ -316,11 +316,13 @@ func (s *lifecycleServer) observeReply(r lifecycleRequest) any {
 	defer cancel()
 	e := s.lifecycle.observe(ctx)
 	e.Endpoint = &endpointEvidence{AcceptErrors: s.accepts.errors, LastAcceptError: s.accepts.last}
-	return struct {
+	reply := struct {
 		Status   string            `json:"status"`
 		Sequence uint32            `json:"sequence"`
 		Evidence lifecycleEvidence `json:"evidence"`
 	}{"OBSERVED", r.sequence, e}
+	attachTimings(ctx, &reply.Evidence, func() ([]byte, error) { return json.Marshal(reply) })
+	return reply
 }
 
 func (s *lifecycleServer) restartReply(r lifecycleRequest) any {

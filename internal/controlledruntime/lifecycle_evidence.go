@@ -129,6 +129,42 @@ type controllerEvidence struct {
 	Error   string                      `json:"error,omitempty"`
 	Ledger  *viewcontrol.LedgerEvidence `json:"ledger,omitempty"`
 	Recalls *viewcontrol.RecallHistory  `json:"recalls,omitempty"`
+	// Timings is the recall history's timings section (task c45), sized by
+	// attachTimings to what the outcome bound leaves; absent until then.
+	Timings *viewcontrol.RecallTimings `json:"recall_timings,omitempty"`
+
+	timings timingSource // the controller that captureController read
+}
+
+// timingSource is the controller's timings read (viewcontrol.Controller).
+type timingSource interface {
+	Timings(ctx context.Context, budget int) (viewcontrol.RecallTimings, error)
+}
+
+// timingKeyBytes is what adding the timings section costs besides its own
+// encoding: the separating comma and the quoted key with its colon.
+const timingKeyBytes = len(`,"recall_timings":`)
+
+// attachTimings adds the controller's timings section to e, sized so that
+// encode's result grows to at most lifecycleOutcomeBytes: encode returns
+// the complete outcome that will carry e (the OBSERVE reply or the RESTART
+// view), measured once without the section. The section is diagnostics
+// only; when nothing is left, or the read fails, it is left out.
+func attachTimings(ctx context.Context, e *lifecycleEvidence, encode func() ([]byte, error)) {
+	if e.Controller.timings == nil {
+		return
+	}
+	raw, err := encode()
+	if err != nil {
+		return
+	}
+	budget := lifecycleOutcomeBytes - len(raw) - timingKeyBytes
+	if budget <= 0 {
+		return
+	}
+	if t, err := e.Controller.timings.Timings(ctx, budget); err == nil {
+		e.Controller.Timings = &t
+	}
 }
 
 // transportEvidence is the compact C8 index. Scope bodies and cell bytes are
@@ -277,6 +313,7 @@ func captureController(ctx context.Context, c *viewcontrol.Controller) controlle
 	if history, err := c.History(ctx); err == nil {
 		e.Recalls = &history
 	}
+	e.timings = c
 	return e
 }
 

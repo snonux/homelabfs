@@ -8,13 +8,22 @@ import (
 	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
-// Recall history timing fields (task c45, docs/lab/T5-lab-timing.md).
+// Recall timings section (task c45, docs/lab/T5-lab-timing.md).
+
+// timings returns c's whole timings section.
+func timings(t *testing.T, c *Controller) RecallTimings {
+	t.Helper()
+	got, err := c.Timings(t.Context(), RecallTimingBytes)
+	must(t, err)
+	return got
+}
 
 // TestRecallHistoryRecordsSavesAndPolls drives one recall on the stepping
-// clock and checks the additive timing fields: every phase after the first
-// has its advance save, every accepted ACK its own save, and every
-// participant's first poll of each event is recorded once, before the ACK
-// that answers it. Without a bridge request no request timing is recorded.
+// clock and checks the timings section: it names the record by id and seq,
+// every phase after the first has its advance save, every accepted ACK its
+// own save, and every participant's first poll of each event is recorded
+// once, before the ACK that answers it. Without a bridge request no request
+// timing is recorded.
 func TestRecallHistoryRecordsSavesAndPolls(t *testing.T) {
 	r := newRig(t)
 	steppingClock(r)
@@ -24,27 +33,47 @@ func TestRecallHistoryRecordsSavesAndPolls(t *testing.T) {
 	r.physical("VIEW_ACK", json.RawMessage(stopped))
 	r.directExchange(0, "VIEW_ACK", json.RawMessage(stopped))
 	finishAcks(r, participants)
-	record := history(t, r.controller).Recalls[0]
-	for i, p := range record.Phases {
-		if (i > 0) != (p.SaveMicros > 0) || (i > 0) != (p.SaveBytes > 0) || p.SaveEncodeMicros < 0 || p.SaveWriteMicros < 0 {
-			t.Fatalf("phase %d save %+v", i, p)
+	record, section := history(t, r.controller).Recalls[0], timings(t, r.controller)
+	if record.Seq != 1 || section.Omitted != 0 || section.OldestSeq != 1 || len(section.Records) != 1 {
+		t.Fatalf("seq %d section %+v", record.Seq, section)
+	}
+	got := section.Records[0]
+	if got.ID != record.ID || got.Seq != 1 || len(got.Phases) != len(record.Phases)-1 || len(got.Acks) != len(record.Acks) {
+		t.Fatalf("timing entry %+v for record %+v", got, record)
+	}
+	for i, p := range got.Phases {
+		if p.Index != i+1 || p.SaveMicros <= 0 || p.SaveBytes <= 0 || p.SaveEncodeMicros < 0 || p.SaveWriteMicros < 0 {
+			t.Fatalf("phase timing %d %+v", i, p)
 		}
 	}
-	for _, a := range record.Acks {
-		if a.SaveMicros <= 0 || a.SaveBytes <= 0 || a.ReceivedMicros != 0 || a.PrepareMicros != 0 || a.Probe != "" || a.ArrivedMicros != 0 || a.PublishedMicros != 0 {
+	for i, a := range got.Acks {
+		if a.Index != i || a.SaveMicros <= 0 || a.SaveBytes <= 0 || a.ReceivedMicros != 0 || a.PrepareMicros != 0 || a.Probe != "" || a.ArrivedMicros != 0 || a.PublishedMicros != 0 {
 			t.Fatalf("ack timing %+v", a)
 		}
 	}
-	if len(record.Polls) == 0 || record.PollsDropped != 0 {
-		t.Fatalf("polls %+v", record.Polls)
+	checkPollsBeforeAcks(t, record, got)
+}
+
+// checkPollsBeforeAcks requires one poll row per delivered event and, for
+// every accepted ACK, the poll that delivered its event strictly before it.
+func checkPollsBeforeAcks(t *testing.T, record RecallRecord, got RecallTiming) {
+	t.Helper()
+	if len(got.Polls) == 0 || got.PollsDropped != 0 {
+		t.Fatalf("polls %+v", got.Polls)
 	}
-	seen := map[string]bool{}
-	for _, p := range record.Polls {
+	polled := map[string]RecallPoll{}
+	for _, p := range got.Polls {
 		key := p.Domain + "/" + stringNumber(p.Sequence)
-		if seen[key] || p.OffsetMicros <= 0 || p.Phase == "" {
+		if _, seen := polled[key]; seen || p.OffsetMicros <= 0 || p.Phase == "" {
 			t.Fatalf("poll row %+v", p)
 		}
-		seen[key] = true
+		polled[key] = p
+	}
+	for _, a := range record.Acks {
+		p, ok := polled[a.Domain+"/"+stringNumber(a.Sequence)]
+		if !ok || p.OffsetMicros >= a.OffsetMicros {
+			t.Fatalf("ACK %+v without an earlier poll (%+v, %v)", a, p, ok)
+		}
 	}
 }
 
@@ -53,7 +82,7 @@ func TestRecallHistoryRecordsSavesAndPolls(t *testing.T) {
 // the worker, Service.Execute and the producer's Prepare leave it, and
 // checks the copied durations, counts and cell numbers, the offsets, which
 // lie in the cell's order before the acceptance, and the publication and
-// read-out, which the history resolves when it is copied.
+// read-out, which the section resolves when it is copied.
 func TestRecallHistoryRecordsRequestTiming(t *testing.T) {
 	r := newRig(t)
 	stopped := r.startReleaseRecall()
@@ -66,23 +95,44 @@ func TestRecallHistoryRecordsRequestTiming(t *testing.T) {
 	if status(reply) != "ACCEPTED" {
 		t.Fatalf("STOPPED %s", reply)
 	}
-	a := history(t, r.controller).Recalls[0].Acks[0]
+	ackAt := history(t, r.controller).Recalls[0].Acks[0].OffsetMicros
+	a := timings(t, r.controller).Records[0].Acks[0]
 	if a.PrepareMicros != 20000 || a.Probe != "PROBE" || a.ProbeMicros != 15000 || a.SaveMicros <= 0 || a.Probes != 2 || a.RefreshWaitMicros != 3000 || a.Retries != 1 || a.GuestCell != 7 || a.PollIndex != 4 {
 		t.Fatalf("copied timing %+v", a)
 	}
-	order := []int64{a.ArrivedMicros, a.AcceptedMicros, a.StartedMicros, a.ReceivedMicros, a.ProbeAtMicros, a.OffsetMicros}
+	order := []int64{a.ArrivedMicros, a.AcceptedMicros, a.StartedMicros, a.ReceivedMicros, a.ProbeAtMicros, ackAt}
 	for i := 1; i < len(order); i++ {
 		if order[i-1] >= order[i] {
 			t.Fatalf("offsets out of order %v: %+v", order, a)
 		}
 	}
-	if a.OffsetMicros-a.ReceivedMicros < 30000 || a.PublishedMicros != 0 || a.ReadOutMicros != 0 {
+	if ackAt-a.ReceivedMicros < 30000 || a.PublishedMicros != 0 || a.ReadOutMicros != 0 {
 		t.Fatalf("offsets %+v", a)
 	}
 	timing.MarkPublished()
 	timing.MarkReadOut()
-	if a = history(t, r.controller).Recalls[0].Acks[0]; a.PublishedMicros < a.OffsetMicros || a.ReadOutMicros < a.PublishedMicros {
+	if a = timings(t, r.controller).Records[0].Acks[0]; a.PublishedMicros < ackAt || a.ReadOutMicros < a.PublishedMicros {
 		t.Fatalf("late times %+v", a)
+	}
+}
+
+// TestRecallHistoryDirectRequestHasNoTransportTimes accepts an ACK on the
+// real clock with the timing a direct Service.Execute attaches (no
+// transport cell): the receipt is recorded, every transport time is not.
+func TestRecallHistoryDirectRequestHasNoTransportTimes(t *testing.T) {
+	r := newRig(t)
+	stopped := r.startReleaseRecall()
+	r.physical("VIEW_ACK", json.RawMessage(stopped))
+	ctx := guestbridge.WithRequestTiming(t.Context(), time.Now().Add(-5*time.Millisecond))
+	_, err := r.controller.Exchange(ctx, r.scopes[0], "VIEW_ACK", json.RawMessage(stopped))
+	must(t, err)
+	a := timings(t, r.controller).Records[0].Acks[0]
+	if a.ReceivedMicros == 0 || a.ArrivedMicros != 0 || a.AcceptedMicros != 0 || a.StartedMicros != 0 || a.Retries != 0 || a.GuestCell != 0 {
+		t.Fatalf("direct request timing %+v", a)
+	}
+	guestbridge.RequestTimingOf(ctx).MarkPublished()
+	if a = timings(t, r.controller).Records[0].Acks[0]; a.PublishedMicros != 0 {
+		t.Fatalf("direct request resolved a publication: %+v", a)
 	}
 }
 
@@ -107,7 +157,7 @@ func TestRecallHistoryPollRowsBounded(t *testing.T) {
 		h.polled("r", "d", "RECALL", uint64(i+1), start.Add(time.Millisecond))
 		h.polled("r", "d", "RECALL", uint64(i+1), start.Add(2*time.Millisecond))
 	}
-	got := h.copyAll().Recalls[0]
+	got := h.copyTimings()[0]
 	if len(got.Polls) != RecallAckLimit || got.PollsDropped != 6 || got.Polls[0].OffsetMicros != 1000 {
 		t.Fatalf("polls %d dropped %d first %+v", len(got.Polls), got.PollsDropped, got.Polls[0])
 	}

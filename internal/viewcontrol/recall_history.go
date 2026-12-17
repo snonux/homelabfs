@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"sort"
 	"time"
-
-	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // Recall history (task ce4) is a bounded, timestamped, diagnostic record of
@@ -27,31 +25,18 @@ import (
 // Memory bound: at most RecallHistoryLimit records. Each record holds fixed
 // fields, one participant session per enrolled domain, at most
 // recallPhaseCount phase rows, at most RecallAckLimit ACK rows of about
-// 450 bytes each (with their session and phase strings, the timing fields
-// of task c45 and the kept request timing) and at most RecallAckLimit poll
-// rows of about 100 bytes each, so one record is at most about 18 KiB plus
-// its participants and the ring at most about 1.2 MiB (about 550 KiB with
-// 3 domains, whose recalls have 15 ACKs and 15 polled events). OBSERVE carries only the
-// newest records that fit RecallEvidenceBytes (see History), so the
-// timing fields make fewer records fit than before.
+// 450 bytes each with their timing rows (session and phase strings, the
+// timing fields of task c45 and the kept request timing) and at most
+// RecallAckLimit poll rows of about 100 bytes each, so one record is at
+// most about 18 KiB plus its participants and the ring at most about
+// 1.2 MiB (about 550 KiB with 3 domains, whose recalls have 15 ACKs and 15
+// polled events).
 //
-// Timing fields (task c45, docs/lab/T5-lab-timing.md and
-// docs/lab/Recall-phase-trace.md) split an ACK's wait. From the bridge
-// request that carried the accepted ACK (guestbridge.RequestTiming; a
-// BLOCKED ACK's accepting resend): arrive_us, accept_us and start_us (the
-// transport stored the cell's first chunk, accepted the complete cell, the
-// worker first started it), retries (re-run executions, WouldBlock
-// included), cell and poll_index (a mapped cell's guest cell number and
-// VIEW_WAIT index), recv_us (Service.Execute entered), prepare_us, probe,
-// probes, refresh_wait_us, probe_at_us and probe_us (its Prepare), and
-// published_us and read_us (the response published and its last byte read
-// out, resolved when the history is copied). save_us is the ACK's own
-// ledger save and a phase's save_us the save that entered it, each split
-// into save_encode_us, save_write_us and save_bytes (saveTiming). polls say
-// when each participant's VIEW_POLL first took each event. Every *_us time
-// of the request is an offset from the recall start counted back in real
-// time from the acceptance, so it is recorded only on the real clock (c.now
-// nil); the transport times only for a transport cell.
+// OBSERVE carries two separately bounded sections (task c45 review round
+// 1): the records (History, RecallEvidenceBytes), whose shape is the
+// pre-c45 one plus each record's seq, so as many records fit as before;
+// and the timings (Timings, recall_timings.go, at most RecallTimingBytes
+// and what the lifecycle reply leaves), one entry per record id and seq.
 const (
 	// RecallHistoryLimit is the number of recalls the ring keeps.
 	RecallHistoryLimit = 64
@@ -89,19 +74,12 @@ type recallTrigger struct{ Kind, Opcode, Domain string }
 
 // RecallPhase is one phase start, OffsetMicros after the recall started.
 // IssueMicros is how long issuing that phase's events took (source capture
-// and event build, events()); 0 for the phases that issue no events.
-// SaveMicros is the duration of the advance save that entered the phase
-// (task c45); 0 for the first phase, which begin records.
-// SaveEncodeMicros, SaveWriteMicros and SaveBytes split that save (see
-// saveTiming).
+// and event build, events()); 0 for the phases that issue no events. The
+// advance save that entered it is in the timings section (RecallPhaseTiming).
 type RecallPhase struct {
-	Phase            string `json:"phase"`
-	OffsetMicros     int64  `json:"at_us"`
-	IssueMicros      int64  `json:"issue_us,omitempty"`
-	SaveMicros       int64  `json:"save_us,omitempty"`
-	SaveEncodeMicros int64  `json:"save_encode_us,omitempty"`
-	SaveWriteMicros  int64  `json:"save_write_us,omitempty"`
-	SaveBytes        int    `json:"save_bytes,omitempty"`
+	Phase        string `json:"phase"`
+	OffsetMicros int64  `json:"at_us"`
+	IssueMicros  int64  `json:"issue_us,omitempty"`
 }
 
 // saveTiming splits one committed save (Controller.save, task c45): encode
@@ -120,52 +98,16 @@ type saveTiming struct {
 // got before (the controller waiting for the physical observation, or an
 // early DRAINED waiting for its peers) and BlockedMicros the time from the
 // first of them to acceptance. CheckMicros is the duration of the accepting
-// call's validation, including the physical Facts check. The timing fields
-// of task c45 are described at the top of this file; each is omitted while
-// zero (and without a bridge request, for a direct controller call).
+// call's validation, including the physical Facts check. Its timing fields
+// (task c45) are in the timings section (RecallAckTiming).
 type RecallAck struct {
-	Domain            string `json:"domain"`
-	Phase             string `json:"phase"`
-	Sequence          uint64 `json:"sequence"`
-	OffsetMicros      int64  `json:"at_us"`
-	Blocked           int    `json:"blocked,omitempty"`
-	BlockedMicros     int64  `json:"blocked_us,omitempty"`
-	CheckMicros       int64  `json:"check_us"`
-	SaveMicros        int64  `json:"save_us,omitempty"`
-	SaveEncodeMicros  int64  `json:"save_encode_us,omitempty"`
-	SaveWriteMicros   int64  `json:"save_write_us,omitempty"`
-	SaveBytes         int    `json:"save_bytes,omitempty"`
-	ArrivedMicros     int64  `json:"arrive_us,omitempty"`
-	AcceptedMicros    int64  `json:"accept_us,omitempty"`
-	StartedMicros     int64  `json:"start_us,omitempty"`
-	Retries           int    `json:"retries,omitempty"`
-	GuestCell         uint64 `json:"cell,omitempty"`
-	PollIndex         uint64 `json:"poll_index,omitempty"`
-	ReceivedMicros    int64  `json:"recv_us,omitempty"`
-	PrepareMicros     int64  `json:"prepare_us,omitempty"`
-	Probe             string `json:"probe,omitempty"`
-	Probes            int    `json:"probes,omitempty"`
-	RefreshWaitMicros int64  `json:"refresh_wait_us,omitempty"`
-	ProbeAtMicros     int64  `json:"probe_at_us,omitempty"`
-	ProbeMicros       int64  `json:"probe_us,omitempty"`
-	PublishedMicros   int64  `json:"published_us,omitempty"`
-	ReadOutMicros     int64  `json:"read_us,omitempty"`
-
-	// timing is the bridge request's timing, kept to resolve PublishedMicros
-	// and ReadOutMicros, which happen after the row is recorded, when the
-	// history is copied (copyAll); arrived is ArrivedMicros' exact origin.
-	timing  *guestbridge.RequestTiming
-	arrived int64
-}
-
-// RecallPoll is the first VIEW_POLL that delivered one event (domain
-// session and event sequence) to its participant, during recall phase
-// Phase, OffsetMicros after the recall started (task c45).
-type RecallPoll struct {
-	Domain       string `json:"domain"`
-	Phase        string `json:"phase"`
-	Sequence     uint64 `json:"sequence"`
-	OffsetMicros int64  `json:"at_us"`
+	Domain        string `json:"domain"`
+	Phase         string `json:"phase"`
+	Sequence      uint64 `json:"sequence"`
+	OffsetMicros  int64  `json:"at_us"`
+	Blocked       int    `json:"blocked,omitempty"`
+	BlockedMicros int64  `json:"blocked_us,omitempty"`
+	CheckMicros   int64  `json:"check_us"`
 }
 
 // RecallFence is one participant the controller fenced as stalled (task
@@ -187,9 +129,12 @@ const (
 
 // RecallRecord is one recall's history. Scope is "ALL" for the all-domain
 // recall or "DOMAIN" for a scoped one; Participants are the sessions that
-// received its events. EndMicros is set once it ended.
+// received its events. EndMicros is set once it ended. Seq is the record's
+// start number in this controller (task c45): the first recall is 1 and
+// RecallHistory.Total is the newest one's, so a gap shows directly.
 type RecallRecord struct {
 	ID           string        `json:"id"`
+	Seq          uint64        `json:"seq"`
 	Kind         string        `json:"kind"`
 	Opcode       string        `json:"opcode"`
 	Domain       string        `json:"domain,omitempty"`
@@ -202,13 +147,9 @@ type RecallRecord struct {
 	Acks         []RecallAck   `json:"acks"`
 	AcksDropped  int           `json:"acks_dropped,omitempty"`
 	Fenced       []RecallFence `json:"fenced,omitempty"`
-	// Polls (task c45) holds at most RecallAckLimit rows; PollsDropped
-	// counts the deliveries past that bound (a dropped event's repeated
-	// delivery counts again: only kept rows are deduplicated).
-	Polls        []RecallPoll `json:"polls,omitempty"`
-	PollsDropped int          `json:"polls_dropped,omitempty"`
 
-	started time.Time // monotonic origin of every offset
+	started time.Time    // monotonic origin of every offset
+	timing  RecallTiming // the record's timings section entry (task c45)
 }
 
 // RecallHistory is the OBSERVE view of the ring: Capacity and Total (recalls
@@ -287,8 +228,9 @@ func (h *recallHistory) begin(r *recallState, trigger recallTrigger, start time.
 		participants = append(participants, session)
 	}
 	sort.Strings(participants)
-	record := &RecallRecord{ID: r.ID, Kind: trigger.Kind, Opcode: trigger.Opcode, Domain: trigger.Domain, Scope: scope, Participants: participants, StartedUTC: start.UTC().Format(time.RFC3339Nano), Outcome: RecallOpen, started: start, Acks: []RecallAck{}}
+	record := &RecallRecord{ID: r.ID, Seq: h.total + 1, Kind: trigger.Kind, Opcode: trigger.Opcode, Domain: trigger.Domain, Scope: scope, Participants: participants, StartedUTC: start.UTC().Format(time.RFC3339Nano), Outcome: RecallOpen, started: start, Acks: []RecallAck{}}
 	record.Phases = append(make([]RecallPhase, 0, recallPhaseCount), RecallPhase{Phase: r.Phase, IssueMicros: micros(issue)})
+	record.timing = RecallTiming{ID: r.ID, Seq: record.Seq, Acks: []RecallAckTiming{}}
 	if len(h.records) == RecallHistoryLimit {
 		copy(h.records, h.records[1:])
 		h.records = h.records[:RecallHistoryLimit-1]
@@ -319,13 +261,15 @@ func (h *recallHistory) phase(id, phase string, ended bool, now time.Time) {
 		return
 	}
 	if len(record.Phases) < recallPhaseCount {
-		record.Phases = append(record.Phases, RecallPhase{Phase: phase, OffsetMicros: offset, IssueMicros: micros(issue), SaveMicros: micros(save.took), SaveEncodeMicros: micros(save.timing.encode), SaveWriteMicros: micros(save.timing.write), SaveBytes: save.timing.bytes})
+		record.timing.Phases = append(record.timing.Phases, phaseTiming(len(record.Phases), save))
+		record.Phases = append(record.Phases, RecallPhase{Phase: phase, OffsetMicros: offset, IssueMicros: micros(issue)})
 	}
 }
 
-// acked records one accepted ACK of recall id. A repeated acceptance of the
-// same domain, phase and sequence (an exact replay) is not recorded again.
-func (h *recallHistory) acked(id string, row RecallAck, at time.Time) {
+// acked records one accepted ACK of recall id with its timing row. A
+// repeated acceptance of the same domain, phase and sequence (an exact
+// replay) is not recorded again.
+func (h *recallHistory) acked(id string, row RecallAck, timing RecallAckTiming, at time.Time) {
 	record := h.current(id)
 	if record == nil {
 		return
@@ -340,7 +284,9 @@ func (h *recallHistory) acked(id string, row RecallAck, at time.Time) {
 		return
 	}
 	row.OffsetMicros = micros(at.Sub(record.started))
+	timing.Index = len(record.Acks)
 	record.Acks = append(record.Acks, row)
+	record.timing.Acks = append(record.timing.Acks, timing)
 }
 
 // polled records the first delivery of event sequence to session by a
@@ -350,16 +296,17 @@ func (h *recallHistory) polled(id, session, phase string, sequence uint64, now t
 	if record == nil {
 		return
 	}
-	for _, old := range record.Polls {
+	t := &record.timing
+	for _, old := range t.Polls {
 		if old.Domain == session && old.Sequence == sequence {
 			return
 		}
 	}
-	if len(record.Polls) >= RecallAckLimit {
-		record.PollsDropped++
+	if len(t.Polls) >= RecallAckLimit {
+		t.PollsDropped++
 		return
 	}
-	record.Polls = append(record.Polls, RecallPoll{Domain: session, Phase: phase, Sequence: sequence, OffsetMicros: micros(now.Sub(record.started))})
+	t.Polls = append(t.Polls, RecallPoll{Domain: session, Phase: phase, Sequence: sequence, OffsetMicros: micros(now.Sub(record.started))})
 }
 
 // fenced records that recall id dropped participant session in phase at now.
@@ -381,14 +328,9 @@ func (h *recallHistory) copyAll() RecallHistory {
 		row.Participants = append([]string{}, r.Participants...)
 		row.Phases = append([]RecallPhase{}, r.Phases...)
 		row.Acks = append([]RecallAck{}, r.Acks...)
-		for i := range row.Acks {
-			row.Acks[i].resolveLate()
-		}
+		row.timing = RecallTiming{}
 		if r.Fenced != nil {
 			row.Fenced = append([]RecallFence{}, r.Fenced...)
-		}
-		if r.Polls != nil {
-			row.Polls = append([]RecallPoll{}, r.Polls...)
 		}
 		out.Recalls = append(out.Recalls, row)
 	}
@@ -442,65 +384,4 @@ func (c *Controller) History(ctx context.Context) (RecallHistory, error) {
 	all := c.history.copyAll()
 	c.mu.Unlock()
 	return fitEvidence(all), nil
-}
-
-// recordAck records the ACK raw of scope accepted at now after a validation
-// of check and a protecting save of save (split by c.lastSave). Its BLOCKED
-// history is the session's blockedACKs entry, which still names these exact
-// bytes when they were BLOCKED before (ackReply clears it only afterwards).
-// ctx's bridge RequestTiming, if any, adds the request's timing (task c45).
-func (c *Controller) recordAck(ctx context.Context, ack acknowledgement, raw json.RawMessage, check, save time.Duration, now time.Time) {
-	row := RecallAck{Domain: ack.Session, Phase: ack.Phase, Sequence: ack.Sequence, CheckMicros: micros(check), SaveMicros: micros(save)}
-	row.SaveEncodeMicros, row.SaveWriteMicros, row.SaveBytes = micros(c.lastSave.encode), micros(c.lastSave.write), c.lastSave.bytes
-	if b, ok := c.blockedACKs[ack.Session]; ok && b.hash == hash(raw) {
-		row.Blocked, row.BlockedMicros = b.count, micros(now.Sub(b.since))
-	}
-	if timing := guestbridge.RequestTimingOf(ctx); timing != nil {
-		row.request(timing)
-		if record := c.history.current(ack.Recall); record != nil && c.now == nil {
-			row.offsets(timing, micros(now.Sub(record.started)))
-		}
-	}
-	c.history.acked(ack.Recall, row, now)
-}
-
-// request copies the request's durations, counts and cell numbers.
-func (a *RecallAck) request(t *guestbridge.RequestTiming) {
-	a.PrepareMicros, a.Probe, a.ProbeMicros = micros(t.Prepare), t.Probe, micros(t.ProbeTook)
-	a.Probes, a.RefreshWaitMicros = t.Probes, micros(t.RefreshWait)
-	a.Retries, a.GuestCell, a.PollIndex = max(t.Attempts-1, 0), t.GuestCell, t.PollIndex
-}
-
-// offsets sets the request's times as offsets from the recall start, given
-// the acceptance at accepted microseconds after that start: each is counted
-// back from now in real time, and a time the request does not have (no
-// transport, no probe) stays 0. It keeps t for resolveLate.
-func (a *RecallAck) offsets(t *guestbridge.RequestTiming, accepted int64) {
-	back := func(at time.Time) int64 {
-		if at.IsZero() {
-			return 0
-		}
-		return accepted - micros(time.Since(at))
-	}
-	a.arrived = back(t.Arrived)
-	a.ReceivedMicros, a.ProbeAtMicros = back(t.Received), back(t.ProbeStarted)
-	a.AcceptedMicros, a.StartedMicros = back(t.Accepted), back(t.Started)
-	if !t.Accepted.IsZero() { // a transport cell: its arrival is distinct
-		a.ArrivedMicros, a.timing = a.arrived, t
-	}
-}
-
-// resolveLate fills PublishedMicros and ReadOutMicros from the kept
-// request timing once the transport has recorded them.
-func (a *RecallAck) resolveLate() {
-	if a.timing == nil {
-		return
-	}
-	published, readOut := a.timing.Late()
-	if published > 0 {
-		a.PublishedMicros = a.arrived + micros(published)
-	}
-	if readOut > 0 {
-		a.ReadOutMicros = a.arrived + micros(readOut)
-	}
 }

@@ -110,31 +110,33 @@ does; nothing is retried) and captures, from the current actual owners:
   reply is refused and RESTART reports `EFFECT_UNREPORTABLE` as documented
   below (moot right after RESTART, whose reopened controller starts with an
   empty history).
-  Each record has the recall `id`, trigger `kind` (`ACQUIRE_CONFLICT`,
-  `EXPECTED_TARGET`, `RELEASE`, `RELEASE_RESERVATION`, `CALL_CONFLICT`,
-  `AUTHORITY_REDUCTION`, `NATIVE_CONFLICT`), the requesting `opcode` and
-  `domain` session (none for a native command), `scope` `ALL` or `DOMAIN`,
-  the `participants`, `started_utc` (wall clock, UTC) and, as monotonic
-  microsecond offsets from that start, every phase start (`at_us`, with
-  `issue_us`, the time the phase's event issue took), every accepted ACK
-  (`domain`, `phase`, `sequence`, `at_us`, the `blocked` replies and
+  Each record has the recall `id`, since task c45 its `seq` (start number in
+  this controller; `total` is the newest one's), trigger `kind`
+  (`ACQUIRE_CONFLICT`, `EXPECTED_TARGET`, `RELEASE`, `RELEASE_RESERVATION`,
+  `CALL_CONFLICT`, `AUTHORITY_REDUCTION`, `NATIVE_CONFLICT`), the requesting
+  `opcode` and `domain` session (none for a native command), `scope` `ALL`
+  or `DOMAIN`, the `participants`, `started_utc` (wall clock, UTC) and, as
+  monotonic microsecond offsets from that start, every phase start (`at_us`,
+  with `issue_us`, the time the phase's event issue took), every accepted
+  ACK (`domain`, `phase`, `sequence`, `at_us`, the `blocked` replies and
   `blocked_us` the same ACK bytes waited for their physical observation, and
-  `check_us`, the accepting validation including the physical Facts check;
-  since task c45 also `save_us`, the ACK's own ledger save, split into
-  `save_encode_us`, `save_write_us` and `save_bytes`, and from the bridge
-  request that carried it `arrive_us`, `accept_us` and `start_us` (transport
-  cell arrival, acceptance, first worker start), `retries`, `cell` and
-  `poll_index` (mapped cells), `recv_us` (receipt), `prepare_us`, `probe`
-  (`PROBE` or `REUSE`), `probes`, `refresh_wait_us`, `probe_at_us`,
-  `probe_us`, `published_us` and `read_us` (response published and read
-  out), each omitted while zero; field meanings in
-  `docs/lab/C45-retained-cut-store.md`), every phase's `save_us` and its
-  split (the advance save that entered it), the
-  `polls` (when each participant's VIEW_POLL first took each event; at most
-  32, `polls_dropped` counts more) and `end_us`; `outcome` is `OPEN`, `COMPLETED` or `ABANDONED`. At most 32
+  `check_us`, the accepting validation including the physical Facts check)
+  and `end_us`; `outcome` is `OPEN`, `COMPLETED` or `ABANDONED`. At most 32
   ACK rows per record (`acks_dropped` counts more). The history is outside
   the protected ledger, so ACK-archive pruning, compaction and retirement
   recycling never drop it; a reopened controller (RESTART) starts it empty;
+* `controller.recall_timings` (task c45): the recall timings, a separate
+  section with its own bound (64 KiB, and never more than the 124 KiB
+  outcome bound leaves after the other sections): one entry per record
+  (`id`, `seq`) with each phase's advance save and each ACK's own save
+  (`save_us`, split into `save_encode_us`, `save_write_us`, `save_bytes`),
+  the bridge request times of each accepted ACK (`arrive_us`, `accept_us`,
+  `start_us`, `retries`, `cell`, `poll_index`, `recv_us`, `prepare_us`,
+  `probe`, `probes`, `refresh_wait_us`, `probe_at_us`, `probe_us`,
+  `published_us`, `read_us`; rows point at the record's rows by index) and
+  the `polls` (first VIEW_POLL delivery of each event, at most 32,
+  `polls_dropped` counts more), newest entries first, with `omitted` and
+  `oldest_seq`; field meanings in `docs/lab/C45-retained-cut-store.md`;
 * the live C8 ledger index (controller, endpoint, high-water, cells, classes,
   workspace, terminal/HELLO witnesses, guest high-water) and its full digest,
   read under the transport mutex so the cut equals the last protected transition;

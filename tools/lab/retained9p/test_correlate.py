@@ -350,6 +350,32 @@ class DomainFenceTests(CorrelatorBase):
         with self.assertRaisesRegex(correlate.Refused, message):
             self.correlate_case("credentials", self.baseline, self.retained)
 
+    def test_c45_record_seq_and_timings_section_are_accepted(self):
+        """c45 adds each record's seq and a separate controller.recall_timings
+        section (save split, request times, polls); the correlator reads the
+        records by key, so the same case correlates and releases unchanged."""
+        for value in (self.baseline, self.retained):
+            history = self.recalls(value)
+            first = history["total"] - len(history["recalls"]) + 1
+            entries = []
+            for i, row in enumerate(history["recalls"]):
+                row["seq"] = first + i
+                entries.append({"id": row["id"], "seq": row["seq"],
+                                "phases": [{"phase": 1, "save_us": 900, "save_encode_us": 40,
+                                            "save_write_us": 700, "save_bytes": 229000}],
+                                "acks": [{"ack": 0, "save_us": 800, "arrive_us": 100, "accept_us": 110,
+                                          "start_us": 120, "retries": 1, "cell": 7, "recv_us": 130,
+                                          "prepare_us": 400, "probe": "PROBE", "probes": 1,
+                                          "refresh_wait_us": 5, "probe_at_us": 140, "probe_us": 350,
+                                          "published_us": 1700, "read_us": 1800}],
+                                "polls": [{"domain": "session0", "phase": "RECALL", "sequence": 1,
+                                           "at_us": 60}]})
+            value["evidence"]["controller"]["recall_timings"] = {
+                "omitted": 0, "oldest_seq": first, "records": entries}
+        record = self.correlate_case("credentials", self.baseline, self.retained)
+        self.assertEqual(record["host_observe"]["summary"]["recalls_completed"], {"session0": 4, "session1": 0})
+        self.assertEqual(self.release("credentials", record), 0)
+
     def test_fence_rise_larger_than_completed_recalls_refuses(self):
         self.domains(self.retained)[0]["fence"] = 6
         self.assert_refused("fence of session0 changed by 5, not by the 4 recalls")
