@@ -177,12 +177,15 @@ func (p testPeer) Close() error { return nil }
 
 // faultDisk is the origin's disk with one injectable read fault: a
 // read-only open of the held frame at sequence seq fails with errInjected
-// (failRead) or blocks until its context ends (blockRead). Writes, and reads
-// of every other frame, pass through.
+// (failRead), fails with an error of its own that wraps DeadlineExceeded
+// (failDeadline), or blocks until its context ends (blockRead), sending on
+// blocked (when set) once it is blocked. Writes, and reads of every other
+// frame, pass through.
 type faultDisk struct {
 	*vfs.Simulator
-	seq                 atomic.Uint64
-	failRead, blockRead atomic.Bool
+	seq                               atomic.Uint64
+	failRead, failDeadline, blockRead atomic.Bool
+	blocked                           chan struct{}
 }
 
 var errInjected = errors.New("injected local journal read failure")
@@ -192,7 +195,15 @@ func (d *faultDisk) Open(ctx context.Context, name string, flag int, mode fs.Fil
 		switch {
 		case d.failRead.Load():
 			return nil, errInjected
+		case d.failDeadline.Load():
+			return nil, fmt.Errorf("source I/O timeout: %w", context.DeadlineExceeded)
 		case d.blockRead.Load():
+			if d.blocked != nil {
+				select {
+				case d.blocked <- struct{}{}:
+				default:
+				}
+			}
 			<-ctx.Done()
 			return nil, ctx.Err()
 		}
@@ -490,11 +501,12 @@ func TestDeliveryLocalReadFailureStopsLoop(t *testing.T) {
 // A pass cut by its own deadline (here a local read blocked until the pass
 // context ends) is retried: the loop keeps passing, never stops, never
 // reads as converged and reports the cut; once the read unblocks it
-// converges again.
+// converges again. The deadline is generous, so that under -race only the
+// blocked read hits it (review round 2: 10 ms cut the catch-up itself).
 func TestDeliveryCutPassRetries(t *testing.T) {
 	f := newDeliveryFixture(t)
 	opts := f.options(t)
-	opts.PassTimeout = 10 * time.Millisecond
+	opts.PassTimeout = 300 * time.Millisecond
 	n := convergedNode(t, f, opts)
 	f.disk.seq.Store(6)
 	f.disk.blockRead.Store(true)
@@ -569,17 +581,49 @@ func TestAdminLagEntryNames(t *testing.T) {
 // recording a stop: a pass ended by Close is not a local failure.
 func TestDeliveryCloseDuringPassIsNotAStop(t *testing.T) {
 	f := newDeliveryFixture(t)
+	f.disk.blocked = make(chan struct{}, 1)
 	opts := f.options(t)
 	opts.PassTimeout = time.Hour
 	n := convergedNode(t, f, opts)
 	f.disk.seq.Store(6)
 	f.disk.blockRead.Store(true)
 	f.held.append(1)
-	time.Sleep(20 * time.Millisecond) // a pass is now blocked in the read
+	<-f.disk.blocked // a pass is now blocked in the read
 	if err := n.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if o, _ := n.DeliveryObservation(); o.Stopped != nil {
 		t.Fatalf("close recorded as a stop: %v", o.Stopped)
+	}
+}
+
+// A held source whose own I/O fails with an error wrapping DeadlineExceeded
+// while the pass deadline has not expired is a local failure, not a cut:
+// the loop stops fail closed.
+func TestDeliverySourceDeadlineErrorStopsLoop(t *testing.T) {
+	f := newDeliveryFixture(t)
+	n := convergedNode(t, f, f.options(t))
+	f.disk.seq.Store(6)
+	f.disk.failDeadline.Store(true)
+	f.held.append(1)
+	o := waitObservation(t, n, func(o DeliveryObservation) bool { return o.Stopped != nil })
+	if !errors.Is(o.Stopped, context.DeadlineExceeded) || o.Converged || o.CutPasses != 0 {
+		t.Fatalf("source deadline error: %+v", o)
+	}
+}
+
+// PassTimeout zero bounds each pass by the interval: a read blocked from the
+// first pass is cut about every interval, not held for a longer default.
+func TestDeliveryDefaultPassTimeoutIsInterval(t *testing.T) {
+	f := newDeliveryFixture(t)
+	f.held.append(2)
+	f.disk.seq.Store(1)
+	f.disk.blockRead.Store(true)
+	opts := f.options(t)
+	opts.Interval, opts.PassTimeout = 50*time.Millisecond, 0
+	n := deliveryStart(t, opts)
+	o := waitObservation(t, n, func(o DeliveryObservation) bool { return o.CutPasses >= 2 })
+	if o.Stopped != nil || o.Converged || !o.LastPassCut {
+		t.Fatalf("default pass timeout: %+v", o)
 	}
 }

@@ -1246,7 +1246,15 @@ rule (fail closed, smallest scope, feature deferred).
   peer delays only its pass, and `Close` cancels the pass in flight, waits
   for the loop and ends every session. Both hold only for a `Dial` and `Peer`
   that honor their context; R16 also requires them to have their own I/O
-  timeouts, because `Close` waits for the pass with no further bound. A
+  timeouts, because `Close` waits for the pass with no further bound.
+  Forward-progress floor (review round 2 default: documented, not
+  enforced, since the cost depends on the peers): `PassTimeout` must exceed
+  the time to open the sessions plus send one `Batch`; below it every pass
+  is cut or ends with replicas disconnected and delivery never advances,
+  which shows as BEHIND and never converged. A pass is cut only when it
+  failed after its own deadline expired (the pass context's error, not the
+  error's text): a held source whose own I/O returns a wrapped
+  `DeadlineExceeded` before that is a local failure and stops the loop. A
   pass cut by its deadline is retried on the next tick, never counts as
   converged and is counted (`CutPasses`, `LastPassCut`; its lag entries are
   then those of an earlier pass). Only a local journal read failure, which
@@ -1302,8 +1310,10 @@ observation, lag unavailable) and the start refusals. A held-journal read
 that fails with a non-context error stops the loop (passes stop, `Stopped`
 set, not converged in the observation and the admin reply). A read blocked
 until the pass deadline cuts passes that are retried (not stopped, not
-converged, counted) and converge once it unblocks. `Close` during a blocked
-pass records no stop. A dial that hangs until its context ends is ended by
+converged, counted) and converge once it unblocks; with `PassTimeout` zero
+the cut comes after about one interval. A source error wrapping
+`DeadlineExceeded` before the deadline stops the loop. `Close` during a
+blocked pass (signalled from inside the read) records no stop. A dial that hangs until its context ends is ended by
 the pass deadline as a disconnected replica (the pass itself finishes, so
 this is not the cut-pass path) and does not block `Close`. The loop runs
 without an installed authority, observations are copies, and every state

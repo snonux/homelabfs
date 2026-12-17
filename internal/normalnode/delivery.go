@@ -31,7 +31,10 @@ const defaultDeliveryInterval = time.Second
 // durable streams this node sends; Dial opens one authenticated session per
 // replica lifetime; Credits supplies the CatchUp admission pool. Interval
 // spaces the passes and PassTimeout bounds each (zero selects one second and
-// the interval). The bound holds only for a Dial and Peer that honor ctx
+// the interval). PassTimeout must exceed the cost of opening the sessions
+// plus sending one Batch: below it every pass is cut or ends with replicas
+// disconnected, and delivery never advances (visible as BEHIND, never
+// converged). The bound holds only for a Dial and Peer that honor ctx
 // (R16 also asks for their own I/O timeouts): Close cancels the pass in
 // flight and waits for it. The R15 receiver side is not started here: its
 // ingest is driven by whoever terminates the replica sessions.
@@ -131,8 +134,10 @@ func (d *asyncDelivery) run(ctx context.Context) {
 	}
 }
 
-// pass runs one bounded Sender pass and records its report. A pass cut by
-// its own deadline is retried next tick; a peer failure never reaches here
+// pass runs one bounded Sender pass and records its report. A pass that
+// failed after its own deadline expired (pctx.Err, not the error's text: a
+// source's own wrapped DeadlineExceeded is a local failure) is cut and
+// retried next tick; a peer failure never reaches here
 // (the sender drops the session). Only a local journal read failure, which
 // R16 returns, stops the loop. A pass ended by Close is neither.
 func (d *asyncDelivery) pass(ctx context.Context) error {
@@ -142,14 +147,15 @@ func (d *asyncDelivery) pass(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return nil // closing: the loop ends on its next select
 	}
-	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+	cut := err != nil && pctx.Err() != nil // the pass deadline expired
+	if err != nil && !cut {
 		return err
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.obs.Passes++
-	d.obs.LastPassCut = err != nil
-	if err != nil {
+	d.obs.LastPassCut = cut
+	if cut {
 		d.obs.CutPasses++
 		d.obs.Converged = false // a cut pass proves nothing
 		return nil
