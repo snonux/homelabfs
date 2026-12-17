@@ -2056,7 +2056,16 @@ hash ignored (`...NeedsTheExplicitFormation`); unknown `formation-v1`
 entries skipped (`...HalfFormedGroupServes`); mixed attestations admitted
 (`...LostDiskMemberRefused`).
 
-RACE_RUN_PLACEHOLDER
+Race run (once, on `b132e26`): `GOMEMLIMIT=3GiB GOMAXPROCS=4 go test -race
+-count=1 -timeout 60m` over the changed package (`internal/normalnode`) and
+every package whose tests depend on it (9 packages), 2026-12-17
+15:46:49-16:06:07Z: 5 passed, 4 have no tests. The known flake
+`TestR22ReplicaRestartCatchesUpWithoutGatingServing` (x55) did not fire in
+this run. Non-root (uid 30033): `internal/normalnode` and
+`internal/daemoncli` passed. Full suite (`go test ./...`) and `go vet ./...`
+passed; `golangci-lint` (latest, built with go1.26; the installed one is
+built with go1.25 and refuses this module) reports 0 issues in
+`internal/normalnode`.
 
 #### R22's stale-status window (closed)
 
