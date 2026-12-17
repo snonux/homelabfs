@@ -113,6 +113,7 @@ through the handle to 4 MiB.
 | `TestD45DiagnosticTruncateAfterRetainedT1T4` | (b) T1-T4 retained | 4,199 | **NoSpace** |
 | `TestD45DiagnosticTruncateAfterReleasedT1T4` | (c) T1-T4 released as `guest.py` releases (unlink files, rmdir dirs and leaf), then `Reap` | 4,199 | **NoSpace**: the bytes do not come back |
 | `TestD45ReleasedT1T4ObjectsKeepTheirSizes` | fresh volume, then T1-T4 released: per-object image breakdown | 0, then 4,199 | fresh = root only; after release 18 unlinked objects, 9 sized (see below) |
+| `TestD45RecordImageUnpinnedOrphansStillCount` | the d45 record's image: T1-T4 released, every lookup pin forgotten, then leaf + `dirty` | 4,199 | 21 objects, 2 linked, unpinned orphans 8 8 12 12 13 15 16 19 4096; **NoSpace** |
 | `TestD45DiagnosticTruncateAfterZeroingRelease` | hypothetical release that truncates each payload file to 0 before its unlink | 8 | **NoSpace**: T3's orphan |
 
 ### What stays in the image (orchestrator follow-up)
@@ -149,7 +150,7 @@ not remove the object, and in the controlled runtime nothing else does.
 Red/green, honestly: the guess predicts (b) NoSpace and (c) OK. (a) and
 (b) agree with it. For (c), the test was first written to the guess's
 prediction (`want OK`) and failed: `(c) T1-T4 released: 4 MiB ftruncate got
-NO_SPACE`. It now asserts NoSpace and passes. All six tests pass on the
+NO_SPACE`. It now asserts NoSpace and passes. All seven tests pass on the
 unchanged product code. They are characterization tests, so there is no
 product fix to turn green.
 
@@ -189,6 +190,70 @@ It was added in `8df3671` (2026-12-16). Any budget change must therefore
 change this test, the validator, `OpenControlled` and `serviceConfig`, and
 needs a new daemon candidate.
 
+## The d45 record's image, reproduced exactly
+
+The d45 record (`2811e036`, branch `d45-record`) checked the evidence
+offline. The newest retained cut before the refusal, 6 s earlier, holds 21
+catalog objects. The only linked names are the step's leaf and its size-0
+`dirty`. Nine unlinked objects with **no active pin** keep 8, 8, 19, 12, 13,
+15, 4096, 16 and 12 bytes, 4,199 in all.
+
+`TestD45RecordImageUnpinnedOrphansStillCount` builds that image and checks
+it:
+
+1. It runs T1-T4 and releases them. At this point 18 lookup pins are
+   active, one per released object; the test asserts this.
+2. It sends the FORGETs the guest's evict would send. Afterwards **no pin
+   is active**.
+3. It mkdirs the leaf, creates `dirty` and truncates it to 4 MiB.
+
+The image after step 3 has **21 objects**. Two are linked (the leaf and
+`dirty`, both size 0). The unpinned orphans with a size are exactly
+**[8 8 12 12 13 15 16 19 4096]**. The truncate gets **NoSpace**. This is
+the record's case: unlinked, unpinned objects are still counted.
+
+## Should unlinked, unpinned objects count? Yes: not a product defect
+
+The governing text:
+
+- [Handles-and-locks.md](../spec/Handles-and-locks.md), "`Reap` requests a
+  serialized sweep" paragraph. Zero-link objects with empty reference
+  ledgers and no local lookup or open obligations are only **candidates**
+  for reclamation. "With no verifier, or a verifier returning
+  Busy/WouldBlock, **payloads and pins remain retained**." The same section
+  says "No production verifier is implemented", and "A completed release
+  without reclaim leaves a **retained orphan**". Having no pin does not free
+  an object; only a proof-authorized RECLAIM does.
+- [Filesystem-service.md](../spec/Filesystem-service.md), around line 271.
+  The service caps "total logical bytes", and Statfs reports "admitted
+  logical object/data capacity". A retained orphan's payload is admitted
+  data still held in the workspace.
+- [Checkpoints.md](../spec/Checkpoints.md), around line 888. "Callers must
+  admit aggregate storage for every retained baseline, **orphan**, ... No
+  unlimited-write or net space-recovery claim is made."
+- The only text that could be read the other way is
+  [Acceptance-profiles.md](../spec/Acceptance-profiles.md) line 51: "4 MiB
+  maximum **live** regular-file payload". That is the workload fixture
+  envelope for the whole fixture set, not the service's admission check.
+  Even read as "linked only", a cap on what the workload may write does not
+  say the service may admit bytes beyond what it still retains.
+
+So `admitPlan` counting every image object is the specified behaviour, and
+the fail-closed reading. It is **not a product defect**, so no product fix is
+proposed and the zq3 default path stays as it is. Not counting orphans would
+admit 4 MiB of new data while 4,199 bytes are still retained, so the cap
+would no longer bound what the volume holds. That would be a spec change for
+the distributed core's reclamation work, not for zq3.
+
+What follows (the note's second branch): **the harness or plan must adapt.**
+A step that needs the full 4 MiB, which T5 does ("no reduced canary"),
+needs a fresh volume where it is the first writer. A step that does not need
+the full 4 MiB, such as the diagnostic, must size its file below 4 MiB minus
+the residue: at most 4,190,105 bytes, or 1022 pages, with T1-T4 at fd_attr
+on. The harness's premise that release-then-next keeps the canary from
+holding two cases' payloads is the defect. It is true of names, not of
+logical bytes.
+
 ## Choices
 
 The constraint: a 4 MiB file fits only when **no other logical byte is
@@ -204,7 +269,8 @@ controlled runtime has no reclamation.
 | 3. Reviewed spec budget above 4 MiB (for example 4 MiB + 64 KiB) | Yes, for both | Largest: the spec, `runtime_config.go`, `OpenControlled`, `serviceConfig`, the `"runtime canary"` refusal test, a new daemon candidate with full re-admission, and every T5 and view budget note derived from 4 MiB (T5-replan, T5-scale-test, source cut) | Changes a value the code pins deliberately ("the full 4 MiB canary is preserved"). Touches the daemon build when the direction (Direction.md) is to make one zq3 run finish. |
 
 **Recommended default** (safest, smallest scope; Paul's rule of
-2026-12-15, recorded here and on the task):
+2026-12-15, recorded here and on the task). Since the spec says orphans
+count, the product stays unchanged, and only the plan and harness adapt:
 
 - **T5: choice 2a.** Option D's run credits T1-T4 by `resumed` and
   dispatches only T5, so T5 is the first writer on its fresh volume. There

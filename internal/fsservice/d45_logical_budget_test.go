@@ -299,3 +299,89 @@ func TestD45ReleasedT1T4ObjectsKeepTheirSizes(t *testing.T) {
 	}
 	t.Logf("(a) after release: %d unlinked objects remain, %d of them sized, %d bytes charged", len(others), len(sized), total)
 }
+
+// forgetUnlinked drops every kernel lookup reference the run left on the
+// unlinked objects (the guest's evict sends FORGET), so no object keeps a
+// local obligation. Forget past zero is refused; the loop stops there.
+func forgetUnlinked(f *fixture) {
+	f.t.Helper()
+	image, err := f.service.applied.Store.Export(f.t.Context())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for _, o := range image.Objects {
+		if o.Attr.Object == f.c.Storage.Root || o.Attr.Nlink != 0 {
+			continue
+		}
+		for range 8 {
+			if f.request(fsapi.Command{Operation: fsapi.Forget, Object: o.Attr.Object, Count: 1}).Code != fsapi.OK {
+				break
+			}
+		}
+	}
+}
+
+// The d45 record (2811e036) at the newest retained cut before the refusal:
+// 21 catalog objects; the only linked names are the step's leaf and its
+// size-0 `dirty`; nine unlinked objects with NO ACTIVE PIN keep 8, 8, 19,
+// 12, 13, 15, 4096, 16 and 12 bytes (4,199). This rebuilds exactly that
+// image and shows admitPlan refuses the 4 MiB truncate because of them.
+func TestD45RecordImageUnpinnedOrphansStillCount(t *testing.T) {
+	f := d45Fixture(t)
+	runT1T4(f, true, false)
+	image, err := f.service.applied.Store.Export(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := 0
+	for _, p := range image.Pins {
+		if p.Active {
+			before++
+		}
+	}
+	if before != 18 { // one lookup pin per released object: not a vacuous "unpinned"
+		t.Fatalf("active pins before forget: %d, want 18", before)
+	}
+	forgetUnlinked(f)
+	if image, err = f.service.applied.Store.Export(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range image.Pins {
+		if p.Active {
+			t.Fatalf("active pin left after release and forget: %+v", p)
+		}
+	}
+	leaf := f.mkdir(f.c.Storage.Root, "diagnostic-mapped-dirty-16")
+	h := f.create(leaf, "dirty")
+	code := f.request(fsapi.Command{Operation: fsapi.Truncate, Handle: h.Handle, Size: 4 << 20}).Code
+	image, err = f.service.applied.Store.Export(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	active := map[fsapi.ObjectID]bool{}
+	for _, p := range image.Pins {
+		if p.Active {
+			active[p.Object] = true
+		}
+	}
+	var linked, unpinnedSized []int64
+	for _, o := range image.Objects {
+		if o.Attr.Object == f.c.Storage.Root {
+			continue
+		}
+		if o.Attr.Nlink != 0 {
+			linked = append(linked, o.Attr.Size)
+		} else if o.Attr.Size != 0 && !active[o.Attr.Object] {
+			unpinnedSized = append(unpinnedSized, o.Attr.Size)
+		}
+	}
+	slices.Sort(unpinnedSized)
+	if len(image.Objects) != 21 || !slices.Equal(linked, []int64{0, 0}) ||
+		!slices.Equal(unpinnedSized, []int64{8, 8, 12, 12, 13, 15, 16, 19, 4096}) {
+		t.Fatalf("image: %d objects, linked sizes %v, unpinned sized orphans %v", len(image.Objects), linked, unpinnedSized)
+	}
+	if code != fsapi.NoSpace {
+		t.Fatalf("4 MiB truncate beside 4,199 bytes of unpinned orphans got %v, want NoSpace", code)
+	}
+	t.Logf("record image reproduced: 21 objects, 2 linked (leaf, dirty), unpinned orphans %v, truncate %v", unpinnedSized, code)
+}
