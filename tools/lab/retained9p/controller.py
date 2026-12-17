@@ -428,13 +428,25 @@ STEPS = ["lost-reply-call", "lost-reply-reread", "quiesce", "after-loss"]
 ADMISSION_SECONDS = 150
 REQUEST_SECONDS_MIN, REQUEST_SECONDS_MAX = 180, 240
 DISPATCH_MARGIN = 15
+# s45: the T5-only deadline, mirrored from guest.py (a test pins the
+# equality). Only the T5 mapped-pressure CASE request may carry up to
+# T5_REQUEST_SECONDS_MAX (dispatch bound 2415 s); T5's release is sent with at
+# most REQUEST_SECONDS_MAX like every other release (release_request), and
+# steps and the diagnostic are unchanged. Budget and stop rules:
+# docs/lab/T5-deadline.md.
+T5_CASE = "mapped-pressure"
+T5_REQUEST_SECONDS_MAX = 2400
 # A step's whole guest deadline: the admission alarm plus 30 s, the same body
 # time a step had before be4 (quiesce needs syncfs plus a 2 s settle).
 STEP_SECONDS = REQUEST_SECONDS_MIN
 # The plan's per-dispatch cap may never cut a dispatch below its guest
 # deadline plus margin, or the controller would give up before the guest's own
-# alarm even fired and record the request uncertain.
+# alarm even fired and record the request uncertain (validate_request checks
+# each request against it). A cap above PLAN_SECONDS_MAX is allowed only up to
+# a planned T5 deadline plus the margin (validate_plan_cap), never beyond
+# T5_PLAN_SECONDS_MAX.
 PLAN_SECONDS_MIN, PLAN_SECONDS_MAX = REQUEST_SECONDS_MAX + DISPATCH_MARGIN, 600
+T5_PLAN_SECONDS_MAX = T5_REQUEST_SECONDS_MAX + DISPATCH_MARGIN
 # Payload may stay retained at most this long after the run started (the base
 # gate's 60-minute total window); later commands refuse and preserve.
 RUN_WINDOW = 3600
@@ -466,11 +478,11 @@ HOST_KEYS = {"f3": "SHA256:VZLFFSJZ9K7iOBQ/cFehASFzCfIOn0TKFD1L89ziL5g",
 # longest recorded 6.749 s) and the longest recorded view wait was about 14 s,
 # so 60 s is long relative to normal guest stalls. 70 s
 # is still at most half of the shortest dispatch bound (a lifecycle step,
-# STEP_SECONDS + DISPATCH_MARGIN = 195 s; a case 195..255 s) and inside the run
-# sheet's 215 s Phase 9 and 1101 s T4 budgets, so a dead transport still ends
-# well before the local deadline. Neither value changes what a loss means: SSH
-# exits 255, the terminal is missing and the dispatch stays uncertain, never
-# replayed; the local deadline still kills only the local SSH.
+# STEP_SECONDS + DISPATCH_MARGIN = 195 s; a case 195..255 s, T5 up to 2415 s)
+# and inside the run sheet's 215 s Phase 9 and 1101 s T4 budgets, so a dead
+# transport still ends well before the local deadline. Neither value changes
+# what a loss means: SSH exits 255, the terminal is missing and the dispatch
+# stays uncertain, never replayed; the local deadline still kills only the local SSH.
 KEEPALIVE_INTERVAL, KEEPALIVE_COUNT = 10, 6
 # Per-dispatch transport.json (R33-1): token-free, so an uncertain dispatch can
 # be diagnosed without anyone reading the token-bearing stdout.log.
@@ -764,8 +776,8 @@ def validate_shape(plan):
         raise Refused("batch version/run ID")
     # plan["seconds"] caps every single SSH dispatch (see dispatch_seconds).
     if (type(plan["seconds"]) is not int or
-            not PLAN_SECONDS_MIN <= plan["seconds"] <= PLAN_SECONDS_MAX):
-        raise Refused("per-dispatch deadline cap %d..%d seconds" % (PLAN_SECONDS_MIN, PLAN_SECONDS_MAX))
+            not PLAN_SECONDS_MIN <= plan["seconds"] <= T5_PLAN_SECONDS_MAX):
+        raise Refused("per-dispatch deadline cap %d..%d seconds" % (PLAN_SECONDS_MIN, T5_PLAN_SECONDS_MAX))
     closed(plan["ssh"], ["path", "sha256"])
     if not HASH.fullmatch(plan["installed_manifest_sha256"]):
         raise Refused("probe/installed-manifest pin")
@@ -990,6 +1002,23 @@ def validate_requests(plan):
     # above): a case is never dropped silently.
     if [request["case"] for request in requests] != expected:
         raise Refused("exact ordered syscall cases required (CASES minus declared deferrals and resumed cases)")
+    validate_plan_cap(plan)
+
+
+def request_seconds_max(case):
+    """The largest whole guest deadline a case request may carry (s45):
+    T5_REQUEST_SECONDS_MAX for T5 mapped-pressure, REQUEST_SECONDS_MAX otherwise."""
+    return T5_REQUEST_SECONDS_MAX if case == T5_CASE else REQUEST_SECONDS_MAX
+
+
+def validate_plan_cap(plan):
+    """s45, fail closed: a plan cap above the pre-s45 PLAN_SECONDS_MAX (600)
+    only when a planned T5 request needs it, and then at most that request's
+    deadline plus DISPATCH_MARGIN. Every other plan keeps 255..600."""
+    longest = max([request["seconds"] for request in plan["requests"]], default=0)
+    if plan["seconds"] > max(PLAN_SECONDS_MAX, longest + DISPATCH_MARGIN):
+        raise Refused(f"per-dispatch deadline cap above {PLAN_SECONDS_MAX} s needs a planned "
+                      f"T5 deadline (at most its seconds + {DISPATCH_MARGIN})")
 
 
 def validate_request(plan, request, original):
@@ -1006,8 +1035,10 @@ def validate_request(plan, request, original):
             request.get("version") != "homelabfs-retained9p-syscalls/1" or
             request.get("manifest_sha256") != plan["installed_manifest_sha256"] or
             type(request["seconds"]) is not int or
-            not REQUEST_SECONDS_MIN <= request["seconds"] <= REQUEST_SECONDS_MAX):
+            not REQUEST_SECONDS_MIN <= request["seconds"] <= request_seconds_max(request["case"])):
         raise Refused("case differs from exact batch")
+    if request["seconds"] + DISPATCH_MARGIN > plan["seconds"]:
+        raise Refused("plan seconds would cut a dispatch below its guest deadline plus margin")
     identity = {key: value for key, value in request.items() if key not in {"case", "seconds"}}
     if original is not None and original != identity:
         raise Refused("boot/provider/mount identity changes within batch")
@@ -1555,8 +1586,9 @@ def dispatch_seconds(plan, request):
     Deadline end the request) up to about 120 s after the alarm. Such a guest
     outlives this bound and the dispatch is recorded as error/uncertain:
     preserved for inspection and never replayed, which is safe. The plan cap
-    is defence in depth: PLAN_SECONDS_MIN keeps it at or above every allowed
-    request deadline plus the margin.
+    is defence in depth: validate_request refuses any request whose deadline
+    plus the margin the cap would cut (PLAN_SECONDS_MIN covers every ordinary
+    request; a T5 request with a longer deadline needs a larger cap, s45).
     """
     return min(request["seconds"] + DISPATCH_MARGIN, plan["seconds"])
 
@@ -1647,7 +1679,10 @@ class Run:
         if digest(stdout) != case["stdout_sha256"]:
             raise Refused("retained case evidence changed")
         token = retained_event(read_events(stdout), case["name"])["release_token"]
-        request = {**self.plan["requests"][len(self.state["cases"]) - 1],
+        planned = self.plan["requests"][len(self.state["cases"]) - 1]
+        # s45: a release keeps the ordinary deadline even after T5's longer
+        # case deadline; guest.py refuses a release above REQUEST_SECONDS_MAX.
+        request = {**planned, "seconds": min(planned["seconds"], REQUEST_SECONDS_MAX),
                    "version": RELEASE_VERSION, "token": token,
                    "inventory_sha256": case["inventory_sha256"],
                    "correlation_sha256": correlation_sha256}

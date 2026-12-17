@@ -248,8 +248,8 @@ or `BLOCKED`). A later round of the same review may stay a delta review.
 | Guest kdump reservation | the copied default arguments carry `crashkernel=…,2G-64G:256M,…`, i.e. 256 MiB of the 6 GiB VM under a kernel that honours it. The test kernel's config has `CONFIG_KEXEC`, `CONFIG_KEXEC_FILE` and `CONFIG_CRASH_DUMP` unset, so it should reserve nothing and `kdump.service` should fail in that boot (an expected failed unit); budget the 256 MiB anyway until Phase 8 confirms it | Phase 1 kdump fact, package `linux/config` |
 | Disk | host run 4 GiB, guest run 2 GiB; keep 8 GiB unreserved host and 2 GiB guest free | proposal |
 | Bootstrap | 120 s from launch to READY | base gate |
-| Guest probe request | whole deadline 180-240 s from guest.py's start (request `seconds`), of which admission at most 150 s; lifecycle steps 180 s; 256 operations, 12 MiB issued writes, 128 fds (be4, below) | `guest.py` |
-| Controller dispatch | each SSH dispatch bounded by `min(request seconds + 15, plan seconds)`, at most 255 s; plan seconds 255-600 (enforced) | `controller.py` |
+| Guest probe request | whole deadline 180-240 s from guest.py's start (request `seconds`), of which admission at most 150 s; only the T5 `mapped-pressure` case request may carry up to 2400 s (s45; its release keeps 240 s); lifecycle steps 180 s; 256 operations, 12 MiB issued writes, 128 fds (be4, s45, below) | `guest.py` |
+| Controller dispatch | each SSH dispatch bounded by `min(request seconds + 15, plan seconds)`, at most 255 s (T5 case: at most 2415 s); plan seconds 255-600, above 600 only up to a planned T5 deadline + 15 (at most 2415), and never below any planned request's seconds + 15 (enforced) | `controller.py` |
 | fdescfs commands | 10 s each, 256 KiB output; Go test 5 s; native RSS 512 MiB, one CPU (`qualify` under `native-test-guard.py` host profile) | fdescfs window doc |
 | Runtime guard | runtime + non-bhyve descendants 4 GiB + 256 MiB RSS (the 4 GiB `Budget.HostBytes` cap plus observer/Go overhead); bhyve 6 GiB + 512 MiB; run disk 4 GiB (mounts below it never touched); 8 GiB free; no swap; 512 MiB available memory; 3600 s | `runtime-guard.py` |
 | Lifecycle endpoint | OBSERVE/ARM 30 s, RESTART 90 s, replies 128 KiB | `lifecycle.md` |
@@ -342,6 +342,64 @@ gate with the recomputed budgets above, and accept early stops on slow runs.
 A window large enough for every worst case (about 5400 s) was considered and
 not taken: it would change the proposal's `seconds`, `controller.py`
 `RUN_WINDOW`, `runtime-guard.py` and the Rocky downtime estimate.
+
+### T5-only deadline and the T5 stop rules (s45)
+
+T5 `mapped-pressure` never fit 240 s. Task s45 (2026-12-17; observer
+decisions under Paul's standing rule) gave the T5 **case** request alone a
+deadline of up to **2400 s** in `guest.py` and `controller.py` (dispatch bound
+2415 s). Every other request keeps the be4 bounds above, including T5's
+release, which the controller sends with at most 240 s. The budget, its
+assumptions and its uncertainty are in [T5-deadline.md](T5-deadline.md).
+Recomputed need with the probe fix (r45), central: about 2,000 s (margin
+1.20x). Without r45 it is about 2,680 s, which does not fit.
+
+**Run order.** r45, q45 and s45 merged, then one candidate. Then the
+**companion run**: T1-T4 and T6-T11, with T5 `deferred` as in r40. Then the
+**T5 run** on the same candidate: T1-T4 credited through `resumed`, T5 the
+only request (first writer on a fresh volume, D45-1), T6-T11 not in its plan.
+`guest.py` is the pinned probe: `probe_sha256` must be identical in both runs,
+or the `resumed` credit is void. s45 is the last guest.py change before the
+companion run, and nothing below needs another.
+
+**T5 gate (fill work).** Charge 2415 + 255 + 60 + 90 = 2,820 s, so the
+latest T5 start is launch + 480 s (measured slowest first-case start 207 s).
+`guard-budget.py` has no T5 step yet. The T5 fill adds it, or states that
+T5 is judged by hand against this charge.
+
+**Stop rule (a), primary: the companion run's recalls.** After the companion
+run, read its recall timings offline (c45 `controller.recall_timings`, q45
+donor-send times, f45 guest copies). **No T5 window is opened unless all three
+hold:**
+
+1. At least 15 COMPLETED recalls with complete timing rows (about 20
+   expected). Fewer: STOP, insufficient data.
+2. Recall median at most **3.58 s** and p90 at most **4.47 s**. The deadline
+   leaves 4.47 s per recall at zero margin after the dirty path's central
+   4.32 s per round; the median gets a 1.25 margin.
+3. Single-writer ACK transport (round trip minus probe; bootstrap ACKs plus
+   DOMAIN-recall ACKs in T4, T6 and T7; at least 10) has a median of at most
+   **0.33 s** (the dirty path's 0.26 s x 1.25).
+
+**Stop rule (b), second: the T5 run's bootstrap recalls.** After Phase 9's
+OBSERVE and before `probe` dispatches T5 (r40 had two bootstrap recalls,
+3.5 s and 6.0 s). **T5 is dispatched only if:**
+
+1. At least 2 bootstrap recalls COMPLETED with timing rows (else STOP).
+2. The median per-ACK probe over their ACKs (about 10) is at most **0.5 s**,
+   the r45 assumption's high end (today 0.66-0.93 s).
+3. The slower bootstrap recall is at most **4.47 s**, the zero-margin
+   per-recall budget.
+
+Two samples with r40's 1.7x pair spread cannot test the fit. (b) only
+catches a regression since the companion run. Its threshold is about 1.6x
+the expected idle recall (2.75 s), so normal spread passes. A fallback to the
+per-probe SSH session is caught by item 2, which has 10 samples. On a (b)
+STOP the run goes to Phase 11 with T5 not dispatched ("T5 not run: stop rule
+(b)").
+
+A STOP under either rule is a recorded finding. It never leads to a retry or
+a different deadline in the same candidate's runs.
 
 ### Guard budget for a full matrix (725, r35 pre-mortem PM-4)
 

@@ -116,6 +116,17 @@ ADMISSION_SECONDS = 150
 SECONDS_AFTER_ADMISSION = 30
 REQUEST_SECONDS_MIN = ADMISSION_SECONDS + SECONDS_AFTER_ADMISSION  # 180
 REQUEST_SECONDS_MAX = 240
+# s45: the T5-only deadline. T5 mapped-pressure dirties 1024 pages in at least
+# 256 recall rounds and never fit 240 s (T5-lab-timing.md; budget and stop
+# rules in docs/lab/T5-deadline.md). Only a T5 CASE request may carry up to
+# T5_REQUEST_SECONDS_MAX; every other case, every release (T5's included: the
+# controller sends it at most REQUEST_SECONDS_MAX), every lifecycle step and
+# the d45 diagnostic keep REQUEST_SECONDS_MAX. The value fits a T5-only run's
+# slot under the 3600 s guard and the 300 s Phase 11 reserve, with 273 s left
+# for a slow start; a request above it refuses (fail closed). The admission
+# alarm and the child alarms are unchanged.
+T5_CASE = "mapped-pressure"
+T5_REQUEST_SECONDS_MAX = 2400
 # A credential/namespace child (Probe.child) runs hfs syscalls (access, create,
 # unlink) as another UID, so its own alarm is one worst-case syscall plus
 # margin too, never the old 8 s. It is capped by what is left of the request
@@ -367,12 +378,28 @@ def admit(request, roots):
     open_domains(request, roots)
 
 
+def request_seconds_max(request):
+    """The largest whole deadline this request may carry (s45).
+
+    T5_REQUEST_SECONDS_MAX only for a T5 mapped-pressure case request (its
+    release is a release request and keeps REQUEST_SECONDS_MAX); every other
+    shape, including one that matches no shape, gets REQUEST_SECONDS_MAX.
+    """
+    try:
+        kind = request_kind(request)
+    except Refused:
+        return REQUEST_SECONDS_MAX
+    if kind == "case" and request.get("case") == T5_CASE:
+        return T5_REQUEST_SECONDS_MAX
+    return REQUEST_SECONDS_MAX
+
+
 def admit_identity(request):
     """Bounds plus actual boot, installed manifest, SELinux and provider inventory."""
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,23}", request["run_id"]):
         raise Refused("run ID bound")
     if (type(request["seconds"]) is not int or
-            not REQUEST_SECONDS_MIN <= request["seconds"] <= REQUEST_SECONDS_MAX):
+            not REQUEST_SECONDS_MIN <= request["seconds"] <= request_seconds_max(request)):
         raise Refused("case deadline bound")
     if "step" in request:
         known = request.get("step") in STEPS
