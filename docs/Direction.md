@@ -28,7 +28,9 @@ changes it. It does not lift any hard rule in `AGENTS.md`. The direction of
    parts that run in the real daemon, not by the number of closed tasks.
 
 When choosing work, prefer: NFS1 and the y45 split, then the other NFS tasks,
-then further core wiring, then review follow-ups.
+then further core wiring, then review follow-ups. Further core wiring (the W and
+EW tasks) starts after NFS1 and the y45 split, with at most two tasks at a time
+(observer decision, 2026-12-17).
 
 # Earlier direction (2026-12-14), history
 

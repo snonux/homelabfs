@@ -17,7 +17,7 @@ Before working on the lab, read `docs/Lab-operations.md` and
 
 - f3 hosts three FreeBSD guests, `hfs-test0` through `hfs-test2`, each 2 GiB.
   FUSE runs **inside each guest**, backed by that guest's own ZFS pool.
-- The independent Rocky/9p probe uses host FUSE on f3. Do not conflate it with
+- History: the independent Rocky/9p probe used host FUSE on f3. Do not conflate it with
   native three-guest tests or add 9p to the native integration matrix.
 - Inspect actual VM state; recorded state is historical. Never run the three
   guests alongside the 12 GiB Rocky VM on this approximately 16 GiB host.
@@ -56,8 +56,8 @@ Before working on the lab, read `docs/Lab-operations.md` and
   unmount normally, and preserve failed resources for inspection. Never
   force-kill Rocky or delete production data to make a test pass.
 - Initial results and setup limitations: `docs/Lab-operations.md`.
-  The distributed core (replication, commit, fencing, failover) remains
-  unimplemented.
+  The distributed core (replication, commit, fencing, failover) is only partly
+  wired, off by default, and has never run on the lab.
 
 Follow `docs/Direction.md` (2026-12-17): the NFS guest path and the distributed
 core are worked on side by side; 9p, the custom kernel and zq3 are frozen; new
