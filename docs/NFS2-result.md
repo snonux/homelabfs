@@ -116,8 +116,9 @@ kernel run is for the orchestrator** (not done here).
   with journal history, the NFS1 finding, task `f55`), and the 290th
   answered `NOSPC` (budget, task `e55`). Each service Readdir page also
   sorts all entries of the volume's catalog (`storage.(*Store).ReadDir`),
-  so listing a directory of N entries costs about N²/page. Gate G4 (large
-  directories) needs `f55` and `e55` first. The Go test uses 60 entries.
+  so listing a directory of N entries costs about N²/page (input for the
+  storage design, `n55`). Gate G4 (large directories) needs `f55` and
+  `e55` first. The Go test uses 60 entries.
 - **No duplicate request cache.** A retried non-idempotent call after a lost
   reply (REMOVE, RENAME, MKDIR, GUARDED CREATE) can answer NOENT or EXIST.
   For NFS3 (`655`, retries).
