@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 06:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 06:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -91,9 +91,9 @@ observer's judgement (2026-12-17), not a measurement.
     explained yet. A code trace (e45, merged) ranks seven candidates, among them
     a single lock in the host's 9p exporter that nobody had looked at before.
     The missing timings are merged (c45 for the daemon, f45 for the exporter and
-    guest). d45 will measure them in a small lab run. Its plan is
-    merged; a harness change (h45), a new candidate and a reviewed fill come
-    first.
+    guest). d45 will measure them in a small lab run. Its plan
+    and harness change (h45) are merged; the new candidate (j45) is being built,
+    then comes a reviewed fill.
   Whether T5 gets a longer time limit is decided after d45. No T5 run before that.
 - **zq3 completion needs T1-T11 in one run.** A separate T5 run would not
   complete it. A later full run with T5 is needed, if T5 turns out fast enough.
@@ -102,7 +102,7 @@ observer's judgement (2026-12-17), not a measurement.
   - 6z4 (merged): three simulated nodes write to the same volume through the
     real file service, and the results stay consistent. It found and fixed two
     defects in the wiring.
-  - 7z4 (second review found a flaky test, fix in work): the asynchronous delivery
+  - 7z4 (flaky test fixed, final race run before the merge): the asynchronous delivery
     loop and a lag report exist, but the daemon does not enable them yet.
   8z4 (R22, readiness and restart) and then zz4 (W1, wiring into the daemon) may
   also start before zq3 is complete, on the same terms (Paul, 2026-12-17).
@@ -189,3 +189,4 @@ T11 proof, while the distributed work stays parked.
 | 12-17 05:05 | d45's plan merged; 6z4 in review; 7z4 corrections, g45 and h45 in work | none | none needed |
 | 12-17 05:35 | 6z4 merged; g45 and h45 in review; 7z4 in its final race run; update hold confirmed on both hosts | none | asked Paul about 8z4 and zz4: approved |
 | 12-17 06:05 | g45 merged; h45 in second review; 7z4 sent back for a flaky test | none | suggested building d45's candidate now; added an overall estimate |
+| 12-17 06:35 | h45 merged; j45 (d45's candidate) building; 7z4 in its final race run | none | suggested writing d45's fill text during the build |
