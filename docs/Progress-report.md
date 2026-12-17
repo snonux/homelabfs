@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 05:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 05:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -71,8 +71,9 @@ time since r36. The project's next question is the distributed part.**
     including copies of the file. The fix (c45, merged)
     cuts the saved data from 2302 to 40 MB in the 16-page test, but a page in a
     4 MiB file still takes about 0.97 s instead of about 1.9 s. The rest is
-    copying and hashing the file's data on each request; g45 is
-    working on that.
+    copying and hashing the file's data on each request; g45 (in
+    review) saves another 14%. Cloud hosts differ by about 3x in speed, so only
+    the lab can show whether T5 fits.
   - **Recalls on the lab:** 6.4 s (median) in r40 with nothing to write. Not
     explained yet. A code trace (e45, merged) ranks seven candidates, among them
     a single lock in the host's 9p exporter that nobody had looked at before.
@@ -85,12 +86,13 @@ time since r36. The project's next question is the distributed part.**
   complete it. A later full run with T5 is needed, if T5 turns out fast enough.
 - **Distributed work is moving again.** Paul decided on 2026-12-17 that 6z4 (R20)
   and 7z4 (R21) may start before zq3 is complete, off by default:
-  - 6z4 (in review): three simulated nodes write to the same volume through the
+  - 6z4 (merged): three simulated nodes write to the same volume through the
     real file service, and the results stay consistent. It found and fixed two
     defects in the wiring.
-  - 7z4 (sent back by review for missing tests): the asynchronous delivery loop
-    and a lag report exist, but the daemon does not enable them yet.
-  8z4 (R22) and later steps still wait for zq3.
+  - 7z4 (review corrections in their final race run): the asynchronous delivery
+    loop and a lag report exist, but the daemon does not enable them yet.
+  After 7z4, only the zq3 dependency holds back the next step, 8z4 (R22,
+  readiness and restart). Paul has been asked about it.
 
 **Known gaps:**
 - T11 counts only in its weaker form.
@@ -111,8 +113,8 @@ time since r36. The project's next question is the distributed part.**
 
 1. The lab's recall time explained (d45) and the remaining write cost cut (g45),
    then T5 passing in its own run.
-2. The first distributed parts run together in a test through the real file
-   service (R20), not only as separate pieces.
+2. Readiness and restart of the distributed parts (R22), then their wiring into
+   the daemon (W1). The first joint test of the parts (R20) is done.
 3. Replication running between the three lab guests.
 
 **Warning sign:** more zq3 runs that only repeat T1-T11 without T5 or stronger
@@ -172,3 +174,4 @@ T11 proof, while the distributed work stays parked.
 | 12-17 04:05 | c45 and f45 in final tests; d45 plan in work | none | passed on Paul's yes to starting 6z4 and 7z4 |
 | 12-17 04:35 | c45 and f45 merged; g45, 6z4 and 7z4 in work; d45's plan blocked twice in review, corrections in work | none | none needed |
 | 12-17 05:05 | d45's plan merged; 6z4 in review; 7z4 corrections, g45 and h45 in work | none | none needed |
+| 12-17 05:35 | 6z4 merged; g45 and h45 in review; 7z4 in its final race run; update hold confirmed on both hosts | none | asked Paul about 8z4 and zz4 |
