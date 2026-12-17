@@ -59,7 +59,7 @@ type Config struct {
 	AllOriginAdmin             bool     `json:"all_origin_admin,omitempty"`
 	AllOriginTransition        bool     `json:"all_origin_transition,omitempty"`
 	// The NFS front-end keys (task 855, NFS5; nfskeys.go), each off by
-	// default and read only by nfs-serve: one host-only listen address and
+	// default and read only by nfs-serve: one private listen address and
 	// port, the one allowed client address, the explicit reviewed volume
 	// budget (internal/nfsbudget) and an optional connection limit.
 	NFSListen         string `json:"nfs_listen,omitempty"`

@@ -65,7 +65,7 @@ func nfsFixture(t *testing.T, set func(*Config)) (Config, string) {
 	return c, name
 }
 
-// validNFS sets a complete, valid key set on a private host-only network.
+// validNFS sets a complete, valid key set on a private network.
 func validNFS(c *Config) {
 	c.NFSListen, c.NFSClient, c.NFSLogicalBytes = "192.168.250.1:20490", "192.168.250.2", 64<<20
 }
@@ -90,11 +90,11 @@ func itoa(n int) string {
 // for one test (in-process clients run unprivileged on loopback).
 func withTestLoopback(t *testing.T) {
 	t.Helper()
-	testNFSLoopback = true
-	t.Cleanup(func() { testNFSLoopback = false })
+	testNFSLoopback, testNFSUnreservedPorts = true, true
+	t.Cleanup(func() { testNFSLoopback, testNFSUnreservedPorts = false, false })
 }
 
-// Every key is refused in a set that is not exactly one host-only listen
+// Every key is refused in a set that is not exactly one private listen
 // address, one allowed client and an explicit reviewed budget.
 func TestNFSKeysRefused(t *testing.T) {
 	cases := map[string]func(*Config){
@@ -476,13 +476,43 @@ func TestNFSServeRefusesOtherPeer(t *testing.T) {
 	}
 }
 
+// Reserved source ports fail closed (review 855 round 1): at rest neither
+// test admission is set, a valid production key set requires reserved
+// ports, and the unreserved-port switch alone (without the loopback test
+// admission) does not relax it.
+func TestNFSReservedPortsFailClosed(t *testing.T) {
+	if testNFSLoopback || testNFSUnreservedPorts {
+		t.Fatalf("test admissions at rest: loopback %v, unreserved ports %v; both must default to false", testNFSLoopback, testNFSUnreservedPorts)
+	}
+	c, file := fixtureConfig(t)
+	validNFS(&c)
+	writeAllOrigin(t, file, c)
+	loaded, err := loadConfig(t.Context(), file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(what string) {
+		t.Helper()
+		n, err := nfsSettingsOf(loaded)
+		if err != nil || n == nil {
+			t.Fatalf("%s: settings %+v %v", what, n, err)
+		}
+		if n.unreservedPorts {
+			t.Fatalf("%s: unreserved client ports admitted", what)
+		}
+	}
+	check("production")
+	testNFSUnreservedPorts = true
+	t.Cleanup(func() { testNFSUnreservedPorts = false })
+	check("unreserved-port switch without loopback admission")
+}
+
 // Without the test-only loopback admission a client port of 1024 or above
 // is refused: the daemon requires reserved source ports.
 func TestNFSServeRequiresReservedPorts(t *testing.T) {
 	withTestLoopback(t)
 	c, file := nfsFixture(t, loopbackNFS(t, "127.0.0.1"))
 	testNFSUnreservedPorts = false
-	t.Cleanup(func() { testNFSUnreservedPorts = true })
 	_, stop := startNFSServe(t, file)
 	client := dialRPC(t, c.NFSListen)
 	if _, err := client.call(100003, 3, 0, nil); err == nil {
@@ -503,10 +533,13 @@ func TestNFSServeRequiresReservedPorts(t *testing.T) {
 // budget, no TCP listener, the same goroutines and open files, main's
 // control-directory listing, and an admin socket whose status reply has
 // exactly main's keys and whose "nfs" operation is an unknown name, denied
-// and audited as on main. Measured on main ef8d480 with the same body:
-// +2 goroutines and +9 open files (one of them the admin socket) while
-// started, back to the same files after close; "nfs" denied and audited
-// with the same audit line; the same three control-directory entries.
+// and audited as on main. The goroutines and open files are not pinned as
+// constants (main's counts change as main grows, review 855 round 1): the
+// test first measures main's default path at run time in the same process,
+// main's unchanged service configuration (serviceConfig) through the
+// volume lifecycle and startAdmin without an nfs hook, and requires the
+// serve path's body to match it while started and both to return to the
+// same files after close.
 func TestNFSKeysAbsentChangeNothing(t *testing.T) {
 	_, file := nfsFixture(t, func(*Config) {})
 	raw, err := os.ReadFile(file)
@@ -538,7 +571,27 @@ func TestNFSKeysAbsentChangeNothing(t *testing.T) {
 		t.Fatalf("NFS settings without keys: %+v %v", n, err)
 	}
 
-	g0, f0 := runtime.NumGoroutine(), openFDs(t)
+	g0, f0 := stableGoroutines(), openFDs(t)
+	// Reference: main's default path, measured now.
+	ref, err := openLocalWith(t.Context(), loaded, serviceConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refAdmin, err := startAdmin(t.Context(), loaded, ref, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gMain, fMain := stableGoroutines(), openFDs(t)
+	if err := errors.Join(refAdmin.close(), ref.close()); err != nil {
+		t.Fatal(err)
+	}
+	if g, f := settledGoroutines(g0), openFDs(t); g != g0 || !slices.Equal(f, f0) {
+		t.Fatalf("main's default path did not return: goroutines %d -> %d, files %d -> %d", g0, g, len(f0), len(f))
+	}
+	if gMain <= g0 || len(fMain) <= len(f0) {
+		t.Fatalf("reference measured nothing: goroutines %d -> %d, files %d -> %d", g0, gMain, len(f0), len(fMain))
+	}
+
 	local, err := openLocal(t.Context(), loaded)
 	if err != nil {
 		t.Fatal(err)
@@ -547,7 +600,7 @@ func TestNFSKeysAbsentChangeNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g1, f1 := settledGoroutines(g0+2), openFDs(t)
+	g1, f1 := settledGoroutines(gMain), openFDs(t)
 	if tcp := slices.DeleteFunc(slices.Clone(f1), func(s string) bool { return !strings.Contains(s, "socket:") }); len(tcp) != 1 {
 		t.Fatalf("sockets while started (want only the admin socket): %v", tcp)
 	}
@@ -594,9 +647,22 @@ func TestNFSKeysAbsentChangeNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	g2, f2 := settledGoroutines(g0), openFDs(t)
-	if g1 != g0+2 || len(f1) != len(f0)+9 || g2 != g0 || !slices.Equal(f2, f0) {
-		t.Fatalf("goroutines %d -> %d -> %d, files %d -> %d -> %d", g0, g1, g2, len(f0), len(f1), len(f2))
+	if g1 != gMain || len(f1) != len(fMain) || g2 != g0 || !slices.Equal(f2, f0) {
+		t.Fatalf("goroutines %d -> %d (main %d) -> %d, files %d -> %d (main %d) -> %d", g0, g1, gMain, g2, len(f0), len(f1), len(fMain), len(f2))
 	}
+}
+
+// stableGoroutines returns the goroutine count once it has not changed for
+// 200 ms (at most 5 s), for a reference without a known target.
+func stableGoroutines() int {
+	n, since := runtime.NumGoroutine(), time.Now()
+	for deadline := time.Now().Add(5 * time.Second); time.Since(since) < 200*time.Millisecond && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+		if m := runtime.NumGoroutine(); m != n {
+			n, since = m, time.Now()
+		}
+	}
+	return n
 }
 
 // openFDs lists this process's open files with their targets.

@@ -8,10 +8,12 @@ package daemoncli
 // an unknown operation. Defaults recorded under Paul's standing rule (fail
 // closed, smallest scope, feature deferred):
 //
-//   - nfs_listen is one IP address and port on a private host-only network
-//     (RFC 1918 or an IPv6 unique local address, no zone). The wildcard
-//     (0.0.0.0, ::), loopback, link-local, multicast, broadcast, public
-//     addresses and host names are refused. The port is 1024-65535 and not
+//   - nfs_listen is one IP address and port on a private network (RFC 1918
+//     or an IPv6 unique local address, no zone). The wildcard (0.0.0.0, ::),
+//     loopback, link-local, multicast, 255.255.255.255, public addresses
+//     and host names are refused. Whether the address is on a host-only
+//     link, or is a subnet's network or broadcast address, is not checked:
+//     keeping the port off the LAN is the operator's duty. The port is 1024-65535 and not
 //     2049, so it never takes a host NFS server's port and needs no
 //     privilege to bind.
 //   - nfs_client is exactly one IP address of the same family on the same
@@ -44,10 +46,13 @@ const (
 	nfsReservedPort = 2049
 )
 
-// Test-only admission (never decoded from a configuration file).
+// Test-only admission (never decoded from a configuration file). Both
+// default to false, so production fails closed: loopback refused and
+// reserved client ports required. testNFSUnreservedPorts is effective only
+// together with testNFSLoopback.
 var (
 	testNFSLoopback        bool
-	testNFSUnreservedPorts = true // effective only with testNFSLoopback
+	testNFSUnreservedPorts bool
 )
 
 // nfsSettings is a validated NFS key set.
@@ -111,8 +116,9 @@ func nfsSettingsOf(c Config) (*nfsSettings, error) {
 	return &nfsSettings{listen: listen, client: client, budget: budget, maxConnections: limit, unreservedPorts: testNFSLoopback && testNFSUnreservedPorts}, nil
 }
 
-// hostOnly refuses an address that is not on a private host-only network.
-// Only the tests admit loopback.
+// hostOnly refuses an address that is not a plain private (RFC 1918 or
+// unique local) address. It does not check that the address is on a
+// host-only link. Only the tests admit loopback.
 func hostOnly(a netip.Addr) error {
 	switch {
 	case !a.IsValid() || a.Zone() != "" || a.Is4In6():

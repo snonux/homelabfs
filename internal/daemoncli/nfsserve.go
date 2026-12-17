@@ -69,7 +69,7 @@ type nfsReady struct {
 }
 
 // runNFSServe serves the disposable volume over NFSv3 on the configured
-// host-only address to the one allowed client until ctx ends. The volume
+// private address to the one allowed client until ctx ends. The volume
 // is opened with the explicit nfsbudget budget; the serving authority is
 // granted epoch 1 (single node) and revoked on the way out.
 func runNFSServe(ctx context.Context, c Config, output io.Writer, logger *slog.Logger) (retErr error) {
@@ -92,8 +92,7 @@ func runNFSServe(ctx context.Context, c Config, output io.Writer, logger *slog.L
 	}
 	l.auth = auth
 	info := local.service.FrontendInfo()
-	server, err := nfsfront.New(nfsfront.Config{Enabled: true, Service: local.service, Volume: info.Volume, Root: info.Root, IOBytes: info.IOBytes,
-		Clients: []netip.Addr{n.client}, AllowUnreservedPorts: n.unreservedPorts, MaxConnections: n.maxConnections, Authority: auth})
+	server, err := nfsfront.New(nfsFrontConfig(local, n, auth))
 	if err != nil {
 		return err
 	}
@@ -120,6 +119,16 @@ func runNFSServe(ctx context.Context, c Config, output io.Writer, logger *slog.L
 		l.done = nil
 		return fmt.Errorf("NFS listener: %w", err)
 	}
+}
+
+// nfsFrontConfig is the front end's configuration under nfs-serve. Service
+// is the volume's *fsservice.Service itself, never a wrapper: the front end
+// finds the service's FinalRefusal by type assertion (task 565), so a
+// blocked volume answers a final error, not NFS3ERR_JUKEBOX forever.
+func nfsFrontConfig(local *localService, n *nfsSettings, auth *nfsfront.Authority) nfsfront.Config {
+	info := local.service.FrontendInfo()
+	return nfsfront.Config{Enabled: true, Service: local.service, Volume: info.Volume, Root: info.Root, IOBytes: info.IOBytes,
+		Clients: []netip.Addr{n.client}, AllowUnreservedPorts: n.unreservedPorts, MaxConnections: n.maxConnections, Authority: auth}
 }
 
 // nfsObservation is the read-only "nfs" admin observation.

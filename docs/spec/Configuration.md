@@ -119,10 +119,10 @@ The NFS front-end keys (task `855`, NFS5) are off by default, read only by
 refuse a configuration that sets any of them. The defaults and their reasons
 are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
 
-- `nfs_listen` (`ADDR:PORT`, required): one address on a private host-only
-  network (RFC 1918 or IPv6 unique local, no zone); never the wildcard,
-  loopback, link-local, multicast, broadcast or a public address. Port
-  1024-65535, not 2049.
+- `nfs_listen` (`ADDR:PORT`, required): one private address (RFC 1918 or
+  IPv6 unique local, no zone); never the wildcard, loopback, link-local,
+  multicast, `255.255.255.255` or a public address. A host-only link is not
+  checked (operator's duty). Port 1024-65535, not 2049.
 - `nfs_client` (one address, required): the only admitted client, same
   family, not the listen address. Its source ports must be below 1024.
 - `nfs_logical_bytes` (required): the volume budget, checked by

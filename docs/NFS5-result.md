@@ -53,17 +53,17 @@ Linux machine (`tools/lab/nfs5-daemon.sh`) and has not run yet.
 | Item | Default | Why |
 |---|---|---|
 | Off by default | `nfs-serve` refuses without all three required keys | Direction item 4 |
-| Listen address | One IP on a private network (RFC 1918 or IPv6 ULA, no zone). Refused: `0.0.0.0`, `::`, loopback, link-local, multicast, broadcast, public, IPv4-mapped, host names | AUTH_SYS trusts the client; only the host-only link may reach the port |
+| Listen address | One IP on a private network (RFC 1918 or IPv6 ULA, no zone). Refused: `0.0.0.0`, `::`, loopback, link-local, multicast, `255.255.255.255`, public, CGNAT, IPv4-mapped, host names | AUTH_SYS trusts the client. Checked: a private address, one client, reserved ports. Not checked: that the address is on a host-only link (a LAN-facing private address passes) or that it is not a subnet's network or broadcast address; keeping the port off the LAN is the operator's duty |
 | Listen port | 1024-65535, not 2049; no default | Never takes a host NFS server's port; fixed port for `port=`/`mountport=` |
 | Client | Exactly one address, same family, not the listen address; no list or prefix | One allowed client |
-| Source ports | Reserved (below 1024) always; no key relaxes it | Kernel clients use them; a pod cannot |
+| Source ports | Reserved (below 1024) always; no key relaxes it; the test-only switch defaults to off (fail closed) | Kernel clients use them; a pod cannot |
 | Budget | `nfs_logical_bytes` required, `nfsbudget.New` (4-128 MiB, whole MiB) | No implicit budget |
 | Connections | `nfs_max_connections` 1-16, default 4 | nfsfront's default, proven in NFS1-NFS4 |
 | Timeouts, DRC, I/O size | nfsfront defaults (idle 6 min, record 30 s, DRC default, 64 KiB from the budget); no keys | Smallest scope |
 | Trace | No key | Debug only (hfs-nfs1-dev keeps `--trace`) |
 | `all_origin` | Excludes the NFS keys | The replicated path serves no filesystem yet |
 | Authority | Epoch 1 at start, revoked at stop; no admin control to revoke or grant | Single node; transitions belong to the core work |
-| Loopback | Tests only, through unexported package variables no file can set | The plan names a host-only network |
+| Loopback | Tests only, through unexported package variables no file can set; both default to off | The plan names a host-only network |
 
 ## Default path unchanged
 
@@ -72,11 +72,14 @@ pins, with every NFS key absent: the configuration names no NFS key; the
 accepted key list is main's plus the four new ones; `loadConfig` yields no NFS
 settings; the serve path's body without the FUSE mount (`openLocal` and
 `startAdmin`, as `serve` runs them) gives the 4 MiB budget, one socket (the
-admin socket, no TCP listener), +2 goroutines and +9 open files while
-started and the same files after close, the same three control-directory
+admin socket, no TCP listener), the same goroutine and open-file counts
+while started as main's default path measured at run time in the same test
+(main's `serviceConfig` through the volume lifecycle and `startAdmin` without
+an nfs hook), the same files after close, the same three control-directory
 entries, a `status` reply with exactly main's keys, and `nfs` denied and
-audited as an unknown operation. The same body measured on main `ef8d480`
-gave the same numbers, listing and audit line. `TestNFSOffByDefault` pins the
+audited as an unknown operation. Review round 1: the first version pinned
+main `ef8d480`'s counts (+2 goroutines, +9 files) as constants and failed once
+main grew (S3 gives +4/+11); the counts are now measured, not pinned. `TestNFSOffByDefault` pins the
 admin side. `TestNoExistingCommandImportsNFSFront` now pins that only
 `cmd/hfs-nfs1-dev` and `internal/daemoncli` import `nfsfront`; the commands
 that import daemoncli for the controlled runtime link only nfsfront's package
@@ -98,6 +101,11 @@ Red first: the new tests failed to build (`undefined: Stats`,
   port and the socket, and a second lifetime serves again),
   `TestNFSServeRefusesOtherPeer`, `TestNFSServeRequiresReservedPorts`,
   `TestNFSServeConnectionLimit`, `TestNFSKeysAbsentChangeNothing`.
+- Review round 1: `TestNFSReservedPortsFailClosed` (red first: the
+  unreserved-port test switch defaulted to on) and
+  `TestNFSServeFrontEndSeesFinalRefusal` (the front end nfs-serve builds
+  gets the `*fsservice.Service` itself, so a blocked volume answers
+  NFS3ERR_IO, not JUKEBOX, task 565; a wrapped service fails it).
 - Final runs (2026-12-17, `vm`): `-race` over every package outside the
   9p path (86 packages); the 9p packages (`controlledruntime`,
   `controlledvalidation`, `guestbridge`, `runtimeprep`, `viewcontrol`) once

@@ -147,10 +147,11 @@ only by that command; `serve` and `mount` refuse them, and with them absent
 the daemon is main's (`TestNFSKeysAbsentChangeNothing`). Defaults, safest
 first (observer decisions under Paul's standing rule):
 
-- `nfs_listen`: one IP address and port on a private host-only network
-  (RFC 1918 or an IPv6 unique local address). The wildcard (`0.0.0.0`, `::`),
-  loopback, link-local, multicast, broadcast and public addresses are
-  refused; loopback is admitted only inside Go tests. Port 1024-65535, not
+- `nfs_listen`: one IP address and port on a private network (RFC 1918 or
+  an IPv6 unique local address). The wildcard (`0.0.0.0`, `::`), loopback,
+  link-local, multicast, `255.255.255.255` and public addresses are refused.
+  That the address is on a host-only link is not checked: the operator
+  keeps the port off the LAN; loopback is admitted only inside Go tests. Port 1024-65535, not
   2049, no default.
 - `nfs_client`: exactly one address of the same family, not the listen
   address. Client source ports must be reserved (below 1024); no key relaxes
