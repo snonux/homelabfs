@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 01:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 01:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -69,7 +69,8 @@ time since r36. The project's next question is the distributed part.**
   - **Saving (a product problem, found off the lab; b45, merged):** every save
     rewrites the whole ledger, including copies of the file, so a page write
     costs more the larger the file is (about 0.1 s at 64 KiB, 1 s at 4 MiB).
-    The fix is task c45, in work since 00:25Z, with its own durability review. It must keep the
+    The fix (c45) is written and pushed, not merged: its final race run, code
+    review and separate durability review are still open. It must keep the
     restart check that covers those copies.
   - **Recalls on the lab:** 6.4 s (median) in r40 with nothing to write. Not
     explained yet. A code trace (e45, merged) ranks seven candidates, among them
@@ -96,7 +97,8 @@ time since r36. The project's next question is the distributed part.**
 - Test time: reviewers no longer need a second full run for old cloud failures
   (245), and fewer long race runs are needed per change (445). Speeding up the
   lab tool tests themselves gained little: about 18 s of 7 minutes (345,
-  merged). Running them in parallel is filed as a low-priority task (a45).
+  merged). Running them in parallel (a45, in review) saves about 8-15%: a few long or
+  timing-sensitive modules set the limit.
 
 ## What would show real progress next
 
@@ -156,3 +158,4 @@ T11 proof, while the distributed work stays parked.
 | 12-17 00:05 | 945 merged; b45 in second review; c45 (save fix) is next | none | none needed |
 | 12-17 00:35 | b45 merged; c45 (save fix) in work in the cloud | none | suggested tracing the lab's recall path in the code, so c45 records the right timings |
 | 12-17 01:05 | recall trace (e45) merged; c45, f45 and a45 in work in the cloud | none | none needed |
+| 12-17 01:35 | c45 pushed, in its final race run; f45 in final checks; a45 in review | none | none needed |
