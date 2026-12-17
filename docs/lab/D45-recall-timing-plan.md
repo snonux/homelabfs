@@ -1,10 +1,14 @@
-# Recall timing diagnostic: the plan (task d45, plan only, round 2)
+# Recall timing diagnostic: the plan (task d45, plan only, round 3)
 
 Status: plan, 2026-12-17, cloud container (`uname -n`: `vm`). No lab
 access, no fill, no candidate pin, no fill helper or harness code changed.
 Round 1 based on `origin/main` `dee6023`; round 2 merged `origin/main`
 `23553b2` (f45 merged) and plans the OBSERVE cadence around c45's round-2
-timings section (c45 head `75ffbb6`). The harness change this plan needs is
+timings section (c45 head `75ffbb6`). Round 3 fixes review round 1
+(`origin/claude/review-task-d45-5uxlnz`, `REVIEW-d45.md`, `b57974f`):
+an entry without its record is evicted, not inconsistent; field checks
+that can fail replace the sum check; a `diag` guard-budget step; and the
+review's nine notes. The harness change this plan needs is
 specified in [The harness change](#the-harness-change-follow-up-task) and
 left to a follow-up task. The plan and that code are reviewed before the
 candidate is pinned.
@@ -36,7 +40,7 @@ the join tool.
   4 MiB file and dirties **16 pages** (four batches of `Reservations` 4),
   `msync`, `fsync`, and m1 reads those 64 KiB back. Then Phase 11 and 12.
   No T6-T11, no lifecycle steps. Expected guard use: T1-T4 by about
-  + 1255-1447 s (r39, r36), the step at most 255 s.
+  + 1255-1447 s (r39, r36), the step charged 425 s (dispatch, two OBSERVEs, two reads).
 - **The step cannot count as T5 or as a zq3 pass.** It is a separate
   request kind with its own version, it is not in `CASES`, it retains no
   payload and emits no token, the controller allows it only after T4's
@@ -46,7 +50,8 @@ the join tool.
 - **Data, read only when no recall is open.** OBSERVE is read only at the
   sheet's existing case boundaries (baseline, retained, post-release) plus
   one before and one after the step. c45's `recall_timings` section is
-  bounded (64 KiB, newest first, about 8 three-domain entries, fewer when
+  bounded (64 KiB, newest entries kept and listed oldest first, about 8
+  three-domain entries, fewer when
   the rest of the reply is large), while the records section keeps every
   recall at the pre-c45 capacity. So each recall's timings are taken from
   the first quiet read after it, every read logs the section's effective
@@ -97,9 +102,10 @@ the 240 s limit just to measure it. At r40's 6.39 s median per recall,
 | Candidate | The first candidate built with c45. f45 is merged on main, so the same candidate carries it (a new exporter and a new guest kernel). If f45's parts fail their pre-window checks (native-verify, bhyve build, kernel build, or the Phase 8/9 file reads), d45 does not wait: it runs with what works, and the route rules below treat stages C and D as one stage (see [Without f45](#without-f45)). |
 | Plan | The r40 batch plan shape: T5 `mapped-pressure` in `deferred`, T1-T4 in order, then the diagnostic step `mapped-dirty-16` after T4's release. No lifecycle step. T6, T7, T8 and T9-T11 are **not in scope** and are recorded as "not in scope of this run", never as fail or pass. |
 | Why T1-T4 | They are the "normal recalls" the task asks for (r40: 13 DOMAIN and 2 ALL recalls in T1-T4, plus 2 DOMAIN recalls at bootstrap), they need no new code, and the batch order requires them before anything mapped. |
-| Why 16 pages | Smallest count that gives more than one dirty recall even if the kernel batches differently than modelled: four batches of 4 at the modelled one recall per batch, and still at least 2 dirty recalls if the kernel batches 8. It fits 240 s with room even at 3x r40's per-recall time (4 × 6.4 s × 3 = 77 s, plus admission about 10 s). |
+| Why 16 pages | Smallest count that gives more than one dirty recall even if the kernel batches differently than modelled: about 3-4 rounds at the modelled one round per batch of 4 (the first batch may need no drain round), and still at least 2 if the kernel batches 8. At 4 rounds it fits 240 s even at 3x r40's per-recall time (4 × 6.4 s × 3 = 77 s, plus admission about 10 s). At one recall per page (16 × 6.4 s = 102 s) it fits at r40's speed but not at about 2.3x with drains added; that outcome is written down in [If the step hits its alarm](#if-the-step-hits-its-alarm). |
+| Deadline shape | The step uses the **case** maximum, `seconds` 240 and dispatch bound 255 s, not a lifecycle step's `STEP_SECONDS` 180 and 195 s: it may need 16 recalls. |
 | Why a 4 MiB file | T5's save cost comes from source cuts that carry the file's 4 MiB payload (Part A). A 64 KiB file would measure a different ledger. The file is `ftruncate`d to 4 MiB as in T5, and only pages 0-15 are written. |
-| Guard budget | T1-T4 gates as in r40; one new `gbudget diag` gate that charges 255 s (the dispatch bound). Phase 11 reserve unchanged. |
+| Guard budget | T1-T4 gates as in r40; one new `gbudget diag` gate, a new `diag` step in `guard-budget.py` (it refuses unknown steps today), charging **425 s**: the dispatch bound 255 s, the OBSERVEs before and after at 55 s each (be4), and 60 s for the exporter read (`timeout 15`) and the guest read (`timeout 45`). Phase 11 reserve unchanged. |
 | Record | `docs/lab/results/<date>-d45-recall-timing/README.md`. Not a `zq3-rN` directory and not counted in the run sequence. Its title says "diagnostic, not a zq3 run". It states, as Direction requires of every run record, that the high-water mark **did not move** (it stays r40's), and it classifies any stop as product or harness. |
 | Fill | A reviewed fill as usual (Fable 5.2 review). This plan is not a fill. |
 
@@ -121,7 +127,9 @@ local) or with `chronyc tracking` output taken in the same SSH session
 (guest). The exporter read uses the single-read rule of f45: `cat` or
 `dd bs=32k count=1`, then the `generation=G` / `end generation=G` check,
 and one re-read on a mismatch. The Phase 11 tar copy of the exporter file
-is not used when its generations differ.
+is **never** used: f45 says equal generations do not prove an intact
+copy, and the plan already reads the file with `cat` after the exporter
+stopped.
 
 Why at these points: each OBSERVE runs one `Admission.Refresh`, a full
 guest probe that takes `refreshMu`. An OBSERVE during a recall would make
@@ -138,15 +146,20 @@ What c45 round 2 gives (branch `75ffbb6`):
   is the newest one's seq). Bounded at 32 KiB as before: 20 DOMAIN,
   13 two-domain or 10 three-domain records.
 - **Timings** (`controller.recall_timings`): one entry per ring record,
-  named by `id` and `seq`, newest first, with `omitted` and `oldest_seq`
-  (0 when empty). Its rows point at the record's phase and ACK rows **by
+  named by `id` and `seq`. It keeps the **newest** entries that fit and
+  lists them **oldest first** (`OldestSeq` is the first listed entry's
+  seq), with `omitted` and `oldest_seq` (0 when empty). The join tool
+  never reads position 0 as the newest. Its rows point at the record's phase and ACK rows **by
   index**, so a timings entry is usable only while its record is also in
-  the same reply. Bound: `min(64 KiB, 124 KiB − the rest of the reply)`.
+  the same reply. The two sections are bounded **separately** (records
+  32 KiB, timings 64 KiB), so a reply can hold timings entries whose
+  records were already evicted; that is normal, not a contradiction.
+  Bound: `min(64 KiB, 124 KiB − the rest of the reply)`.
   About 7.9 KB per three-domain entry (8 entries); zq3 has two domains,
   so its entries are smaller, but the plan does not count on that.
-- A completed recall's timings do not change, except that the last ACK's
-  `published_us` and `read_us` are resolved after the ACK is recorded;
-  at a quiet point they are set.
+- A completed recall's timings do not change, except that **every** ACK
+  row's `published_us` and `read_us` are resolved at copy time (per row,
+  after that ACK was recorded); at a quiet point they are all set.
 
 **Planning capacity.** The plan assumes **K = 6 entries** per read (8
 minus a margin for a large lease or admission section). The number that
@@ -192,14 +205,21 @@ interval with a finding):
    `unjoined`; the record's own phase and ACK `at_us` still count for the
    phase totals, not for the stage split.
 4. A seq with a record, no timings entry and `seq ≥ oldest_seq(i)`:
-   **timings missing**, a hole the newest-first section should never
-   have. A finding against c45; the interval's timings are `inconsistent`.
-5. Self-checks of each read: `oldest_seq` equals the smallest held entry's
-   seq; held entries have contiguous seqs; `omitted` equals the ring
-   records the section left out (records ring count minus entries held);
-   every held entry's record is in the same reply. A failed self-check
-   marks that read's timings `inconsistent`.
-6. A recall still open at read i−1 is taken from read i only. A recall
+   **timings missing**, a hole the section, which holds one contiguous
+   run of the newest entries, should never have. A finding against c45; the interval's timings are `inconsistent`.
+5. A timings entry whose record is not in the same reply: **record
+   evicted**, `unjoined` **for that seq only** (its rows point at record
+   rows by index, so they cannot be read). Expected with one-participant
+   DOMAIN recalls: about 20 timings entries fit 64 KiB against 20 DOMAIN
+   records in 32 KiB, and the post-step read's ring holds 17 recalls from
+   bootstrap and T1-T4 plus 4-16 dirty ones. It never affects other seqs.
+6. Self-checks of each read, real contradictions only: `oldest_seq`
+   equals the first listed entry's seq and the smallest held seq; held
+   entries have contiguous seqs (no hole at or above `oldest_seq`, rule 4);
+   `omitted` equals the ring records the section left out (records ring
+   count minus entries held). A failed self-check marks that read's
+   timings `inconsistent`.
+7. A recall still open at read i−1 is taken from read i only. A recall
    held in both reads must agree on every field present in the earlier
    read; a disagreement is `inconsistent`.
 
@@ -273,17 +293,36 @@ Minimum for a decision:
   leaves room for perturbed and incomplete ones. The 2 ALL recalls are
   reported but not needed.
 - **At least 2 dirty recalls** from the step with complete rows.
-- **At most 10 % of daemon rows `inconsistent`** (sum check below).
+- **At most 10 % of daemon rows `inconsistent`** (field checks below).
 
 If any minimum is missed, the run is **insufficient**: no route is chosen,
 and the next step is one more diagnostic window on the same candidate and
 fill (a reviewed delta only), never a T5 run.
 
-The sum check: for each non-STOPPED row, the stages below must add up to
-the phase interval within 10 ms. A row that misses by more is
-`inconsistent`; more than 10 % such rows means the fields are wrong, and
-the run stops ranking until the field definitions are checked against the
-code.
+Field checks (each can fail; they replace round 1's sum check, which was
+true by construction because "Rest" was the residual). For each ACK row:
+
+1. **Order:** `arrive_us ≤ accept_us ≤ start_us ≤ recv_us ≤ recv_us +
+   prepare_us ≤ at_us`, and `at_us ≤ published_us ≤ read_us`
+   (publication follows the recorded ACK; c45 resolves both per row).
+2. **Every stage ≥ 0:** A, B, C+D, transfer and lane, entry, Prepare,
+   Check, ACK save and Rest as defined in the table below.
+3. **Controller work fits its window:** `check_us + save_us ≤ at_us −
+   (recv_us + prepare_us)` (`at_us` is taken after the save,
+   `ack_reply.go`); and `save_encode_us + save_write_us ≤ save_us`.
+4. **Prepare's parts fit Prepare:** `refresh_wait_us ≤ prepare_us`, and
+   with `probe` = `PROBE`, `probe_us ≤ prepare_us`.
+5. **Rest is bounded:** `0 ≤ Rest ≤ 50 ms`. Rest holds only the
+   `Exchange` work around `c.ack` (`CheckRequest`, `TryLock`,
+   `fenceBeforeACK`) and `recordAck`, all after `recv_us` of the accepting
+   execution; WouldBlock re-executions happen before that `recv_us` and
+   fall in "entry". 50 ms is the upper end of r40's 48-71 ms gap between
+   two ACKs, which held a whole check, save and `recordAck`.
+
+A row failing any check is `inconsistent`. More than 10 % such rows means a
+field does not measure what the plan assumes, and the run stops ranking
+until the field definitions are checked against the code. Each failing
+check is named in the record.
 
 Stages per ACK phase row (daemon fields from c45; all daemon times are
 offsets from the recall's start on the controller clock, like `at_us`;
@@ -296,11 +335,11 @@ the follow-up checks that on a real OBSERVE fixture):
 | Gate | phase start | `max(A, B)` | the guest's single event worker can start only after both |
 | C+D, guest and exporter | gate | `arrive_us` | guest `queue_us`, `stop_wait_us`, `ack_send_us`, `ack_reply_us`; exporter holds and refusals (f45) |
 | Transfer and lane | `arrive_us` | `start_us` | `accept_us` in between |
-| Entry | `start_us` | `recv_us` | `beginJob`, `admitMapping` |
+| Entry | `start_us` | `recv_us` | `beginJob`, `admitMapping`, and any re-executions before the accepting one (`retries`) |
 | Prepare | `recv_us` | `recv_us + prepare_us` | `probe`, `probes`, `refresh_wait_us`, `probe_us` |
 | Check | | | `check_us` (pre-c45 field) |
 | ACK save | | | `save_us`, `save_encode_us`, `save_write_us`, `save_bytes` |
-| Rest | | ACK `at_us` | residual: Exchange, `TryLock` retries (`retries`), `recordAck` |
+| Rest | | ACK `at_us` | `at_us − (recv_us + prepare_us) − check_us − save_us`: Exchange around `c.ack` and `recordAck`; checked ≥ 0 and ≤ 50 ms |
 
 Ranking rule: a stage's **share** is its median over the joined non-STOPPED
 rows divided by the median phase interval. Stage X ranks above stage Y
@@ -344,7 +383,7 @@ ratio line (fv4) stays as in r40.
 | Source | How a gap shows | Rule |
 |---|---|---|
 | Daemon records | a seq in `(total(i−1), total(i)]` with no record in read i | `record evicted`, `unjoined` (T1-T4: `correlate.py` already refuses the case) |
-| Daemon timings | a seq with a record but no entry: below `oldest_seq` is `timings evicted`, at or above it is `timings missing`; failed self-checks | evicted: `unjoined`; missing or a failed self-check: `inconsistent` and a finding against c45. Rules in [OBSERVE cadence](#observe-cadence-and-the-bounded-timings-section) |
+| Daemon timings | a seq with a record but no entry: below `oldest_seq` is `timings evicted`, at or above it is `timings missing`; an entry with no record in the same reply is `record evicted`; failed self-checks (wrong `oldest_seq` or `omitted`, a changed field) | either evicted case: `unjoined` for that seq only; missing, a failed self-check or a changed field: `inconsistent` and a finding against c45. Rules in [OBSERVE cadence](#observe-cadence-and-the-bounded-timings-section) |
 | Daemon rows | an ACK row without the transport times (`arrive_us`, `start_us`, `published_us`, `read_us`): a direct `Execute` or a restored cell | `unjoined` for stages that need them |
 | Polls | `polls_dropped` > 0 | stage B unknown for that recall |
 | Exporter | `generation` mismatch (re-read once); `n` gaps in `long_hold`, `order_hold` (newest 32) or `wait_event` (newest 64) | the counters still hold; the events are `unjoined` |
@@ -352,7 +391,7 @@ ratio line (fv4) stays as in r40.
 
 Every row ends in exactly one class: `joined`, `unjoined` (a source lacks
 it), `perturbed` (an OBSERVE overlapped its recall) or `inconsistent`
-(the sum check failed). The record prints the count of each class per
+(a field check failed, or a timings contradiction). The record prints the count of each class per
 source before any ranking.
 
 ## 4. Each candidate: confirm, exclude, next step
@@ -398,29 +437,62 @@ not a guess.
 
 Written before the run. Inputs:
 
-- **R**, the measured cost per 4 dirty pages: the step's wall time from
-  its first dirtying call to its `MS_SYNC` return, divided by 16 and
-  multiplied by 4. Measuring per page, not per recall, keeps the
-  projection right whatever the kernel's real batching is; the dirty
-  recalls per page are reported beside it.
-- **P = 256 × R + 64 × r + a**, the projected T5 time, where r is one
+- **k**, the completed dirty rounds of the step: the recalls that started
+  inside the step's window, counted from the `total` delta between the
+  OBSERVEs before and after it (exact even when rows were evicted), and
+  checked COMPLETED in the records that are still held.
+- **R**, the cost per completed dirty round: the time from the end of the
+  step's recorded `mmap` call to the end of its recorded `MS_SYNC-diagnostic`
+  call (the page stores between them are not recorded calls; these two
+  are the first and last), divided by k. Per completed round, not per
+  page: with `Reservations` 4 the first batch may need no round, so a
+  per-page figure would run up to 25 % low.
+- **Rounds for T5** = max(256, 64 × k): the modelled one round per 4 pages,
+  or more if the step shows more rounds per page.
+- **P = rounds × R + 64 × r + a**, the projected T5 time, where r is one
   64 KiB cross-domain `pread` (from the step's read-back) and a the
   admission (r40: up to 9.7 s).
+- **g45**: whether the candidate carries g45 (c45's follow-up on
+  per-request copying and hashing of the 4 MiB payload,
+  [Progress-report.md](../Progress-report.md)). It is recorded on the
+  candidate and in the d45 record. Without g45, R includes cost g45 is
+  meant to remove; if the dirty rounds' time outside the ACK phases (the
+  DRAIN phase with its DRAIN_WRITEs, and the dirtying calls) is at least
+  25 % of R, g45 counts as a **confirmed fixable candidate** for the
+  table below, so no deadline or option D is chosen before g45 is
+  measured.
 - **G**, the guest side's share of the median phase: stages C (and 7, 9)
   with f45; C+D without f45.
 
 | Outcome | Route |
 |---|---|
-| Insufficient or inconsistent data | None. Repeat the diagnostic. |
+| Insufficient or inconsistent data, or the step hit its alarm | None. Repeat the diagnostic (see [If the step hits its alarm](#if-the-step-hits-its-alarm)). |
 | G ≥ 25 % | **Investigate the guest first** (candidate 7 or 9, or C+D unresolved). No deadline is chosen while the guest side is the main cost (Paul's annotation, 2026-12-16). |
 | P with the confirmed fixes removed (their medians subtracted per phase) ≤ 230 s | **Fix.** File the fix tasks for the confirmed candidates, build a new candidate, and measure again with the same diagnostic before any T5 fill. T5 can then run as an ordinary case. |
-| P ≤ 900 s (with 25 % margin: P × 1.25 ≤ 1,125 s, the r39 spare after a full matrix) and no fixable candidate is confirmed | **Reviewed T5-only deadline** (finding T5-945-1) in `guest.py` and `controller.py`, and the T7early gate check from T5-replan before T5 is put in a full matrix. |
+| P × 1.25 ≤ 926 s (the lower end of T5-replan's 926-1128 s spare after a full matrix; so P ≤ 740 s) and no fixable candidate is confirmed (g45 included) | **Reviewed T5-only deadline** (finding T5-945-1) in `guest.py` and `controller.py`, and the T7early gate check from T5-replan before T5 is put in a full matrix. |
 | P × 1.25 ≤ 1,850 s (option D's smaller slot) | **Option D** with a T5-only deadline in its own fill (T5-replan's decision stands). |
 | P × 1.25 > 1,850 s | Nothing fits: **fix first** is mandatory. No T5 run. |
 
 When two rows apply, the earlier one wins (fix before deadline, deadline
 before option D). The decision is recorded on the task and in the d45
 record, with the numbers that chose it.
+
+### If the step hits its alarm
+
+The step's guest alarm (240 s) or the controller's dispatch bound (255 s)
+can end it before `MS_SYNC` returns, for example at one recall per page
+and about 2.3x r40's per-recall time with drains. Written before the run:
+
+- The controller records the dispatch as **uncertain** (never replayed);
+  the guest terminal, if any, shows the `Deadline`. Nothing is retried.
+- The file, the leaf and both sessions are **preserved** as they are;
+  Phase 11 runs as the sheet says.
+- **R is only a lower bound** (elapsed time over the rounds completed so
+  far), and so is P. Both are recorded as lower bounds.
+- **No route is chosen.** The T1-T4 stage ranking still stands if its
+  minimum was met. The next step is a fix task if the lower bound alone
+  gives P × 1.25 > 1,850 s, otherwise a reviewed change to the step
+  (fewer pages) and one more diagnostic window.
 
 ## 6. Pre-window checks
 
@@ -479,9 +551,15 @@ review can check it against this list. Each guard has a negative test.
 - `DIAGNOSTIC_VERSION = "homelabfs-retained9p-diagnostic/1"`.
 - `DIAGNOSTICS = {"mapped-dirty-16": mapped_dirty_small}`, a dict separate
   from `CASES`. `DIAG_PAGES = 16`. The file is `PAYLOAD` (4 MiB) long.
-- `request_kind` returns `"diagnostic"` for a request with a `diagnostic`
-  key and no `case` or `step` key. A request with `diagnostic` and `case`,
-  or `diagnostic` and `step`, is refused (`Refused("one request kind")`).
+- `DIAGNOSTIC_FIELDS = (REQUEST_FIELDS - {"case"}) | {"diagnostic"}`, a
+  closed key set like `STEP_FIELDS`. `request_kind` returns
+  `"diagnostic"` only for `version == DIAGNOSTIC_VERSION` and
+  `keys == DIAGNOSTIC_FIELDS` (`fd_attr` aside, as for the other kinds);
+  everything else falls through to `Refused("request shape/version")`. So
+  a request with `diagnostic` and `case`, or `diagnostic` and `step`, or a
+  case or step version carrying `diagnostic`, is refused.
+- Tests pin `DIAGNOSTIC_VERSION`'s string and `DIAGNOSTIC_FIELDS`'s exact
+  set, and refuse each mixed shape above.
 - `admit_identity`'s `known` check accepts `diagnostic in DIAGNOSTICS`.
   The `seconds` bound stays 180..240.
 - `run_case` is not used: a new `run_diagnostic` calls the function and
@@ -497,15 +575,24 @@ review can check it against this list. Each guard has a negative test.
 
 - `DIAGNOSTICS = ["mapped-dirty-16"]`, disjoint from `CASES` and
   `DEFERRABLE` (a test pins both).
+- A new optional plan key, `diagnostic`:
+  `{"name": "mapped-dirty-16", "reason": "<printable, at most 512>"}`,
+  in `OPTIONAL_PLAN_FIELDS`, so it is bound into the plan digest and a
+  reviewed plan opts in explicitly. Absent, plan bytes and digest are
+  exactly as before. Present, the plan must also defer `mapped-pressure`
+  (refused otherwise), and `status`, `state` and `check` repeat it like
+  the deferral.
 - New subcommand `diagnose --name mapped-dirty-16`, allowed only when:
-  1. the plan's `deferred` holds `mapped-pressure` (so T5 is declared not
-     run in the same plan);
+  1. the plan carries the `diagnostic` key with that name, and its
+     `deferred` holds `mapped-pressure` (so T5 is declared not run in the
+     same plan);
   2. every planned case is `released`;
   3. no lifecycle step has an intent in the journal;
   4. no diagnostic was dispatched in this run (once, never replayed; an
      uncertain dispatch stays uncertain, as for steps).
-- It uses the existing intent journal before SSH and the step's deadline
-  shape (`seconds` 240, dispatch bound 255 s).
+- It uses the existing intent journal before SSH and the **case**
+  deadline shape (`seconds` 240, dispatch bound 255 s), not a lifecycle
+  step's (`STEP_SECONDS` 180, dispatch 195 s).
 - After a diagnostic intent exists: `next` and `lifecycle` refuse
   (`"diagnostic run: no further cases or lifecycle steps"`); `status` and
   `check` print `diagnostic: {"name": ..., "state": ...}` and
@@ -515,9 +602,22 @@ review can check it against this list. Each guard has a negative test.
   state holds a diagnostic entry (fail closed: a diagnostic run's T1-T4
   never become resume credit).
 - `validate_requests` refuses a plan whose `requests` name a diagnostic.
-- Tests, each negative: `diagnose` without the deferral; before T4's
+- Tests, each negative: `diagnose` in a plan without the `diagnostic`
+  key; a plan with the key but without the deferral; a plan whose key
+  names an unknown diagnostic; `diagnose` without the deferral; before T4's
   release; after a lifecycle intent; a second time; `next` and
   `lifecycle` after it; resume from its state; a plan request naming it.
+
+### `tools/lab/guard-budget.py`
+
+- `STEP_SECONDS["diag"] = 425`: dispatch 255 s + 2 × 55 s OBSERVE (be4)
+  + 60 s for the two timing-file reads (exporter `timeout 15`, guest
+  `timeout 45`). `CHARGED["diag"] = ("diag",)`. No other step's charge or
+  gate changes.
+- Tests (in `test_guard_budget.py`): the value 425 and that it is at
+  least 255 + 2 × 55 + 60; `diag` GO and STOP at its latest start
+  (launch + 3300 − 425) and one second after; an unknown step still
+  refuses; every existing step's latest start is unchanged.
 
 ### `tools/lab/retained9p/correlate.py`
 
@@ -532,7 +632,8 @@ review can check it against this list. Each guard has a negative test.
   replies, exporter timing copies and guest timing copies (each named with
   its SHA-256), and the sheet's OBSERVE client windows. It writes one
   exclusive 0600 JSON record and a text table.
-- It implements sections 2 and 3 of this plan: row classes, the sum check,
+- It implements sections 2 and 3 of this plan: row classes, the field
+  checks,
   θ, the stage table, the sign test, the candidate verdicts of section 4
   and the route inputs R, P and G of section 5. It prints the route the
   rules select; the record states it is a diagnostic.
@@ -544,13 +645,18 @@ review can check it against this list. Each guard has a negative test.
   names); a record-evicted seq, a timings-evicted seq, a timings hole
   above `oldest_seq`, a wrong `omitted`, a `total` that goes down, a
   recall whose fields change between reads, a generation mismatch, a
-  guest `n` gap and an empty θ interval each produce the right class; a
+  guest `n` gap, an empty θ interval, a timings entry whose record is
+  not in the reply (`unjoined` for that seq only, the rest of the read
+  still joined) and each field check (an order violation, a negative
+  stage, `check_us + save_us` over its window, Rest over 50 ms) each
+  produce the right class; a
   fixture with known stage times yields the known ranking and route.
 
 ### Sheet and records (fill work, listed for the fill review)
 
-- The `diagnose` line, its `gbudget diag` gate (charge 255 s) and the
-  extra reads of section "Where the reads go".
+- The `diagnose` line, its `gbudget diag` gate (charge 425 s, from the
+  `guard-budget.py` change above) and the extra reads of section "Where
+  the reads go", each wrapped in its `timeout`.
 - The record directory and title rules of section "The run".
 - No `next` after T4's release, no lifecycle lines, no T6-T8 lines.
 
@@ -578,6 +684,13 @@ review can check it against this list. Each guard has a negative test.
   recalls' stage split, not R or the recall count.
 - **Timings come from the earliest quiet read after the recall**, and
   later reads must agree.
+- **Review round 1 (round 3 of this plan):** an entry without its record
+  is `unjoined` for that seq only; field checks that can fail replace the
+  sum check (Rest ≤ 50 ms); the `diag` guard step charges 425 s; R is per
+  completed dirty round with T5 rounds = max(256, 64 × k); the deadline
+  row uses the lower spare, 926 s; g45 is a route input; `diagnose` needs
+  an explicit `diagnostic` plan key; the Phase 11 tar copy of the
+  exporter file is never used.
 - **No resume credit from a diagnostic run.** Fail closed.
 - **The record is not a zq3 run record** and states the high-water mark did
   not move.
