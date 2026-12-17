@@ -38,6 +38,16 @@ every reopen; state, status and check repeat which run released each case.
 A case that failed, stayed uncertain or was never run in the earlier run is
 not released and cannot be credited. Absent `resumed`, plan bytes, state and
 outputs are exactly as before.
+
+A plan may opt into the d45 recall-timing diagnostic (h45,
+docs/lab/D45-recall-timing-plan.md): an optional `diagnostic` key names it
+(DIAGNOSTICS, never a case) with a reason, and requires T5 mapped-pressure
+deferred in the same plan. `diagnose` dispatches it once, after every planned
+case was released and before any lifecycle step, with the case deadline
+shape. Afterwards `next` and `lifecycle` refuse, state and status say
+`zq3_counts: false`, and no later run may take resume credit from this one.
+Such a run is never a zq3 run and never T5. Absent `diagnostic`, plan bytes,
+state and outputs are exactly as before.
 """
 import argparse
 import base64
@@ -364,7 +374,15 @@ DEFERRAL_REASON_LIMIT = 512  # Characters; a reason is a sentence, not evidence.
 # guest.py expects the option in mountinfo (and refuses it otherwise).
 PLAN_FIELDS = ["version", "run_id", "ssh", "host", "guest", "probe_sha256",
                "candidate_manifest_sha256", "installed_manifest_sha256", "requests", "seconds"]
-OPTIONAL_PLAN_FIELDS = ["deferred", "fd_attr", "resumed", "session"]
+OPTIONAL_PLAN_FIELDS = ["deferred", "fd_attr", "resumed", "session", "diagnostic"]
+# h45: the d45 diagnostic step, a separate request kind (guest.py
+# DIAGNOSTICS), disjoint from CASES and DEFERRABLE. A plan opts in with
+# `diagnostic`: {"name", "reason"} (bound into the plan digest); absent, the
+# plan keeps its exact earlier bytes, state and outputs.
+DIAGNOSTICS = ["mapped-dirty-16"]
+DIAGNOSTIC_VERSION = "homelabfs-retained9p-diagnostic/1"  # Same as guest.py.
+DIAGNOSTIC_PLAN_FIELDS = ["name", "reason"]
+DIAGNOSTIC_REFUSAL = "diagnostic run: no further cases or lifecycle steps"
 # z15 resume: one `resumed` entry, and the guest identity fields of `session`
 # (a request without version, case and seconds) for a plan whose every planned
 # case is resumed and which therefore holds no request to take them from.
@@ -729,6 +747,33 @@ def validate_shape(plan):
             raise Refused("explicit pinned SSH target")
     validate_targets(plan)
     validate_requests(plan)
+    validate_diagnostic(plan)
+
+
+def validate_diagnostic(plan):
+    """The plan's `diagnostic` (h45) or None when absent.
+
+    Present: exactly {"name", "reason"}, a name from DIAGNOSTICS, a printable
+    reason of at most 512 characters, and T5 mapped-pressure in the same
+    plan's `deferred`, so the plan itself declares T5 not run. A plan that also
+    resumes earlier cases refuses (h45 default, fail closed): a diagnostic run
+    measures its own T1-T4, never credited ones.
+    """
+    if "diagnostic" not in plan:
+        return None
+    value = plan["diagnostic"]
+    closed(value, DIAGNOSTIC_PLAN_FIELDS)
+    name, reason = value["name"], value["reason"]
+    if not isinstance(name, str) or name not in DIAGNOSTICS:
+        raise Refused("unknown diagnostic: " + repr(name))
+    if (not isinstance(reason, str) or not reason.strip() or not reason.isprintable() or
+            len(reason) > DEFERRAL_REASON_LIMIT):
+        raise Refused("diagnostic needs a printable reason of at most 512 characters")
+    if "mapped-pressure" not in validate_deferred(plan):
+        raise Refused("a diagnostic plan must defer mapped-pressure: the diagnostic is never T5")
+    if "resumed" in plan:
+        raise Refused("a diagnostic plan may not resume earlier cases")
+    return value
 
 
 def validate_targets(plan):
@@ -825,6 +870,11 @@ def check_resumed(plan, item, plan_raw, state_raw):
     if not isinstance(state, dict) or state.get("version") != VERSION or \
             state.get("plan_sha256") != item["plan"]["sha256"] or not isinstance(state.get("cases"), list):
         raise Refused("resumed " + case + ": run " + run_id + "'s state is not of the pinned plan")
+    # h45: a diagnostic run's cases never become resume credit (fail closed:
+    # a diagnostic entry in its state, or a plan that opted into one).
+    if "diagnostic" in state or "diagnostic" in earlier:
+        raise Refused("resumed " + case + ": run " + run_id + " is a diagnostic run; "
+                      "its cases are never resume credit")
     found = [entry for entry in state["cases"] if isinstance(entry, dict) and entry.get("name") == case]
     release = found[0].get("release") if len(found) == 1 else None
     if (len(found) != 1 or found[0].get("state") != "released" or not isinstance(release, dict) or
@@ -872,6 +922,10 @@ def deferral_record(plan):
     record = {"cases_planned": planned_cases(plan), "deferred": plan.get("deferred", [])}
     if "resumed" in plan:
         record["resumed"] = [{"case": item["case"], "run_id": item["run_id"]} for item in plan["resumed"]]
+    if "diagnostic" in plan:
+        # h45: a diagnostic plan's run never counts for zq3, dispatched or not.
+        record["diagnostic_plan"] = dict(plan["diagnostic"])
+        record["zq3_counts"] = False
     return record
 
 
@@ -879,6 +933,11 @@ def validate_requests(plan):
     """Exactly CASES minus the declared deferrals and the resumed prefix, one
     shared identity, in order."""
     planned = [case for case in CASES if case not in validate_deferred(plan)]
+    # h45: a diagnostic is dispatched only by `diagnose`, never as a request.
+    for request in plan["requests"] if isinstance(plan["requests"], list) else []:
+        if isinstance(request, dict) and ("diagnostic" in request or request.get("case") in DIAGNOSTICS or
+                                          request.get("version") == DIAGNOSTIC_VERSION):
+            raise Refused("plan requests may not name a diagnostic; use the diagnostic key and diagnose")
     if not planned:
         raise Refused("empty syscall batch: at least one case must run")
     expected = planned[len(validate_resumed(plan)):]
@@ -1339,6 +1398,8 @@ def check_step_order(state, step):
     A deferred case never ran, so it holds no payload that could still be
     retained; the steps need only the planned cases released.
     """
+    if "diagnostic" in state:
+        raise Refused(DIAGNOSTIC_REFUSAL)
     if step not in STEPS:
         raise Refused("unknown lifecycle step")
     if not state.get("syscall_batch_success"):
@@ -1353,6 +1414,75 @@ def check_step_order(state, step):
 def step_request(plan, step):
     """The plan's exact boot/provider/manifest/mount identity naming one step."""
     return {**session_identity(plan), "version": STEP_VERSION, "step": step, "seconds": STEP_SECONDS}
+
+
+def check_diagnose(plan, state, name):
+    """May `diagnose --name NAME` dispatch now (h45)? Refuses otherwise.
+
+    1. the plan carries `diagnostic` with that name and defers mapped-pressure;
+    2. every planned case is released;
+    3. no lifecycle step has an intent in the journal;
+    4. no diagnostic was dispatched in this run (once; an uncertain dispatch
+       stays uncertain and open_run already refuses its recorded error).
+    """
+    if name not in DIAGNOSTICS:
+        raise Refused("unknown diagnostic: " + repr(name))
+    declared = plan.get("diagnostic")
+    if not isinstance(declared, dict) or declared.get("name") != name:
+        raise Refused("diagnose needs the plan's diagnostic key naming " + name)
+    if "mapped-pressure" not in [item.get("case") for item in plan.get("deferred", [])
+                                 if isinstance(item, dict)]:
+        raise Refused("diagnose needs mapped-pressure deferred in the same plan: the diagnostic is never T5")
+    cases = state.get("cases", [])
+    if (not state.get("syscall_batch_success") or not cases or
+            [item.get("name") for item in cases] != dispatched_cases(plan) or
+            any(item.get("state") != "released" for item in cases)):
+        raise Refused("diagnose requires every planned case released")
+    if state.get("lifecycle"):
+        raise Refused("diagnose refuses after a lifecycle step intent")
+    if "diagnostic" in state:
+        raise Refused("diagnostic already dispatched in this run; never replayed")
+
+
+def diagnostic_request(plan, name):
+    """The plan's exact identity naming the diagnostic, with the CASE deadline
+    shape (seconds 240, so dispatch_seconds gives 255 s), not STEP_SECONDS."""
+    return {**session_identity(plan), "version": DIAGNOSTIC_VERSION, "diagnostic": name,
+            "seconds": REQUEST_SECONDS_MAX}
+
+
+def check_diagnostic_terminal(path, name):
+    """A completed diagnostic: truthful terminal, one observation, no payload/token.
+
+    Refuses any sign of a case: a retained or released payload, a release
+    token, a case or step action, acceptance, publication, or a zq3 claim.
+    """
+    raw = read(path, STREAM_LIMIT)
+    events = read_events(raw)
+    if not events or events[-1].get("event") != "terminal":
+        raise Refused("missing complete guest terminal; remote state uncertain")
+    terminal = events[-1]
+    if terminal.get("uncertain_children"):
+        raise Refused("guest child quiescence uncertain")
+    refuse_root_close_errors(terminal)
+    if terminal.get("acceptance") is not False or terminal.get("publication", "missing") is not None:
+        raise Refused("guest claims unauthorized acceptance/publication")
+    if terminal.get("action") != "diagnostic" or terminal.get("diagnostic") != name or \
+            terminal.get("zq3") is not False:
+        raise Refused("guest terminal action differs from dispatch")
+    if (terminal.get("syscall_success") is not True or terminal.get("payload_retained") is not False or
+            terminal.get("payload_released") is not False):
+        raise Refused("required diagnostic did not complete: " + name)
+    if any(event.get("event") in {"payload-retained", "payload-released"} or "release_token" in event
+           for event in events):
+        raise Refused("diagnostic output carries a payload retention or release token")
+    observed = [event for event in events if event.get("event") == "diagnostic-observed"]
+    if (len(observed) != 1 or observed[0].get("diagnostic") != name or
+            not isinstance(observed[0].get("observation"), dict) or
+            observed[0].get("acceptance") is not False or observed[0].get("zq3") is not False):
+        raise Refused("diagnostic must record exactly one observation: " + name)
+    return {"stdout_sha256": digest(raw), "observation": observed[0]["observation"],
+            "acceptance": False, "zq3": False}
 
 
 def check_correlation(value, run_id, case):
@@ -1449,6 +1579,8 @@ class Run:
         self.save()
 
     def next_index(self):
+        if "diagnostic" in self.state:
+            raise Refused(DIAGNOSTIC_REFUSAL)
         cases = self.state["cases"]
         if not cases or cases[-1]["state"] != "released" or len(cases) >= len(self.plan["requests"]):
             raise Refused("next case requires the previous payload released and a remaining case")
@@ -1509,6 +1641,30 @@ class Run:
         fsync_directory(folder)
         record.update(result)
         # Workstation clock; correlate.py prints it as what a RESTART OBSERVE must follow.
+        record["completed_utc"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        record["state"] = "completed"
+        self.save()
+
+    def run_diagnostic(self, name):
+        """The d45 diagnostic (h45); intent durable before SSH, never replayed.
+
+        The state's `diagnostic` entry is the intent; `syscall_batch_success`
+        is not touched (it stays the cases' result) and T5 stays deferred.
+        """
+        request = diagnostic_request(self.plan, name)
+        folder = self.output / ("diagnostic-" + name)
+        mkdir_durable(folder)
+        record = {"name": name, "state": "dispatching-uncertain"}
+        self.state["diagnostic"] = record
+        self.state["zq3_counts"] = False
+        self.save()
+        result = bounded_child(invocation(self.plan, self.inputs, self.probe_bytes),
+                               request, folder, dispatch_seconds(self.plan, request))
+        result.update(check_diagnostic_terminal(folder / "stdout.log", name))
+        if result["returncode"] != 0:
+            raise Refused("SSH/guest nonzero exit")
+        fsync_directory(folder)
+        record.update(result)
         record["completed_utc"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
         record["state"] = "completed"
         self.save()
@@ -1598,6 +1754,17 @@ def lifecycle(output, expected_hash, step):
     return run.step(lambda: run.run_lifecycle(step))
 
 
+def diagnose(output, expected_hash, name):
+    """Dispatch the plan's d45 diagnostic once, after the released batch (h45)."""
+    run = open_run(output, expected_hash)
+    try:
+        check_diagnose(run.plan, run.state, name)
+    except BaseException:
+        run.lock.close()
+        raise
+    return run.step(lambda: run.run_diagnostic(name))
+
+
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
@@ -1618,6 +1785,10 @@ def arguments():
     stepping.add_argument("--sha256", required=True)
     stepping.add_argument("--output", required=True)
     stepping.add_argument("--step", required=True, choices=STEPS)
+    diagnosing = sub.add_parser("diagnose")
+    diagnosing.add_argument("--sha256", required=True)
+    diagnosing.add_argument("--output", required=True)
+    diagnosing.add_argument("--name", required=True, choices=DIAGNOSTICS)
     sub.add_parser("status").add_argument("--output", required=True)
     return parser.parse_args()
 
@@ -1626,8 +1797,12 @@ def main():
     args = arguments()
     if args.action == "check":
         raw, plan, _ = plan_snapshot(args.plan)
+        # h45: check has no run state, so a diagnostic plan's diagnostic
+        # shows as "planned" (status shows the run's dispatch state).
+        diagnostic = ({"diagnostic": {"name": plan["diagnostic"]["name"], "state": "planned"}}
+                      if "diagnostic" in plan else {})
         # fd_attr (bl4): whether the batch expects hfs_fdattr mounts.
-        print(json.dumps({"plan_sha256": digest(raw), **deferral_record(plan),
+        print(json.dumps({"plan_sha256": digest(raw), **deferral_record(plan), **diagnostic,
                           "fd_attr": plan.get("fd_attr", False), "execution_authorized": False,
                           "deployment_eligible": False, "acceptance": False}))
         return 0
@@ -1640,6 +1815,8 @@ def main():
         return release(args.output, args.sha256, args.correlation, args.correlation_sha256)
     if args.action == "lifecycle":
         return lifecycle(args.output, args.sha256, args.step)
+    if args.action == "diagnose":
+        return diagnose(args.output, args.sha256, args.name)
     return probe(args.plan, args.sha256, args.output)
 
 

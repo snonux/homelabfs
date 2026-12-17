@@ -56,6 +56,12 @@ resuming plan (controller.py `resumed`, z15) counts its resumed cases as
 released by the earlier runs the controller state names; the records carry
 `resumed` (case and run) only for such a plan.
 
+The d45 diagnostic (h45, controller.py `diagnose`) is never correlatable:
+`case` refuses any name outside CASES and any log whose terminal says
+`action: "diagnostic"`, and `lost-reply` and `k04` refuse a run whose plan
+opted into a diagnostic or whose state holds one. Its data goes only to the
+offline recall_timing_join.py, whose record this tool never reads.
+
 A binding problem (wrong run, digest, runtime, stale cut, wrong case) refuses
 and writes nothing. For T9/T11 the observed outcome, good or bad, is the
 record's content; it never becomes acceptance.
@@ -400,8 +406,20 @@ def entry_record(entry):
     return {"sha256": entry["sha256"], "sequence": entry["sequence"], "reply": entry["reply"]}
 
 
+DIAGNOSTIC_REFUSAL = "diagnostic output is not correlatable"
+
+
+def refuse_diagnostic_run(plan, state):
+    """h45: a run whose plan opted into the d45 diagnostic, or whose state
+    holds a diagnostic entry, is never T9-T11 (or any zq3) evidence."""
+    if "diagnostic" in plan or "diagnostic" in state:
+        raise Refused(DIAGNOSTIC_REFUSAL + ": a diagnostic run is never T9-T11 evidence")
+
+
 def retained_case(output, state, case):
     """The case the controller holds retained, its verified log and admission."""
+    if case not in controller.CASES:
+        raise Refused(DIAGNOSTIC_REFUSAL + ": not a case: " + str(case))
     cases = state.get("cases", [])
     if not cases or cases[-1].get("name") != case or cases[-1].get("state") != RETAINED:
         raise Refused("case is not the retained case awaiting host correlation: " + str(case))
@@ -410,6 +428,10 @@ def retained_case(output, state, case):
     if controller.digest(raw) != record["stdout_sha256"]:
         raise Refused("retained case evidence changed")
     events = controller.read_events(raw)
+    # h45: a diagnostic's log is never a case's, whatever else it holds.
+    if (not events or events[-1].get("action") == "diagnostic" or
+            any(event.get("event") == "diagnostic-observed" for event in events)):
+        raise Refused(DIAGNOSTIC_REFUSAL)
     if controller.retained_event(events, case)["inventory_sha256"] != record["inventory_sha256"]:
         raise Refused("retained inventory differs from controller state")
     admitted = [event for event in events if event.get("event") == "admitted"]
@@ -654,6 +676,7 @@ LOST_REPLY_LIMITS = [
 def lost_reply_record(output, plan_sha256, before, armed, after):
     """homelabfs-retained9p-lost-reply-correlation/1 for T9 (G10)."""
     output, plan, state = retained_run(output, plan_sha256)
+    refuse_diagnostic_run(plan, state)
     steps = completed_steps(output, state)
     require_steps(steps, ["lost-reply-call", "lost-reply-reread"])
     session = plan_identity(plan)["sessions"][0]
@@ -910,6 +933,7 @@ def k04_record(output, plan_sha256, snapshot_args, guest_blocks=None):
     K04 holds only with a basis and every host check.
     """
     output, plan, state = retained_run(output, plan_sha256)
+    refuse_diagnostic_run(plan, state)
     steps = completed_steps(output, state)
     require_steps(steps, ["after-loss"])
     observation = after_loss_observation(steps, plan["run_id"])

@@ -45,6 +45,8 @@ T6late's (2840), so a STOP of either implies T9's STOP: no path reaches T9
 before T7 had its chance, and the chain never names T9 in practice. No step's own worst case changes: zq3-r36's real times (T9
 with T10 in 92 s of 990) are one healthy run, and the guard's guarantee
 rests on the bounded worst cases, so they are kept.
+`diag` (h45) gates the d45 diagnostic step after T4's release, charged
+alone at 425 s; it is never T5 and changes no other step's charge or gate.
 Read-only: the journal is only read; nothing is written or sent.
 """
 import datetime
@@ -63,9 +65,15 @@ RESERVE_SECONDS = 300         # case-failure capture + Phase 11 pgrep and one SI
 # 045: T6 is the lock probe's 400 s plus 60 s for SSH and the operator (was
 # 240 + 60), T7 pod_fixture.py's RUN_SECONDS 465 plus 300 s of setup and
 # teardown (was 315 + 300), each at least 2x the recorded run (r36, r39).
+# h45 (docs/lab/D45-recall-timing-plan.md, "The harness change"): `diag` is
+# the d45 diagnostic step `mapped-dirty-16`, never T5: controller.py's
+# dispatch bound 255 s (the case deadline shape) + the OBSERVEs before and
+# after it at 55 s each (be4) + 60 s for the exporter (timeout 15) and guest
+# (timeout 45) timing-file reads. Charged alone; nothing follows it but
+# Phase 11, so a STOP names phase11.
 STEP_SECONDS = {"phase9": 215, "T1": 1066, "T2": 1066, "T3": 1066, "T4": 1101,
                 "T6": 460, "T7": 765, "T7run": 765, "T9": 990, "T10": 390, "T8": 540,
-                "T7early": 765, "T6late": 460, "T7alone": 765}
+                "T7early": 765, "T6late": 460, "T7alone": 765, "diag": 425}
 # The largest measured gap between two steps (zq3-r34, T1 end to T2 start;
 # zq3-r36's were 5-15 s), charged between a worst-case T7 and the next
 # gate's line: T9's (review round 1) or, for T7early, T6late's (145).
