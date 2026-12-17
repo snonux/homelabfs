@@ -318,6 +318,86 @@ class TransportEvidenceTests(unittest.TestCase):
         self.assertIsNone(record["last_failure"])
         self.assertIsNone(record["last_failed_reply"])
 
+    def test_failed_reply_and_failure_carry_their_guest_monotonic_ns(self):
+        """s35: an errno can be timed against a recall from transport.json.
+
+        r37's create-exclusive reply carried errno 11 about 8.4 s before the
+        failure event; only stdout.log (release tokens) held the reply's time.
+        """
+        folder = self.root / "release"
+        folder.mkdir()
+        events = [{"event": "reply", "sequence": 2, "operation": "create-exclusive",
+                   "errno": 11, "monotonic_ns": 5_000_000_001},
+                  {"event": "failure", "error": "BlockingIOError", "errno": 11,
+                   "wall_ns": 1_800_000_000_000_000_000, "monotonic_ns": 13_400_000_002},
+                  {"event": "terminal", "syscall_success": False, "monotonic_ns": 13_500_000_000,
+                   "release_token": TOKEN}]
+        body = "".join(write_out(json.dumps(event) + "\n") for event in events) + "sys.exit(1)\n"
+        controller.bounded_child(child(self.root, body), {}, folder, 3)
+        record = self.evidence(folder)
+        self.assertEqual(record["last_failed_reply_monotonic_ns"], 5_000_000_001)
+        self.assertEqual(record["last_failure_monotonic_ns"], 13_400_000_002)
+        self.assertEqual(record["monotonic_ns_absent"], {})
+        # The projections themselves stay as before: only the two integers are added.
+        self.assertNotIn("monotonic_ns", record["last_failed_reply"])
+        self.assertNotIn("monotonic_ns", record["last_failure"])
+
+    def test_token_shaped_fields_of_a_failed_reply_never_leak(self):
+        folder = self.root / "case"
+        folder.mkdir()
+        reply = {"event": "reply", "sequence": 9, "operation": "open", "errno": 5,
+                 "monotonic_ns": 7_000_000_000, "release_token": TOKEN,
+                 "token": TOKEN.upper(), "detail": "x " + TOKEN, "args": {"k": TOKEN}}
+        body = write_out(json.dumps(reply) + "\n") + "sys.exit(1)\n"
+        controller.bounded_child(child(self.root, body), {}, folder, 3)
+        record = self.evidence(folder)  # Asserts no token-shaped run anywhere.
+        self.assertEqual(record["last_failed_reply_monotonic_ns"], 7_000_000_000)
+        self.assertEqual(record["last_failed_reply"],
+                         {"event": "reply", "sequence": 9, "operation": "open", "errno": 5})
+
+    def test_absent_or_invalid_monotonic_ns_is_null_with_a_reason(self):
+        folder = self.root / "case"
+        folder.mkdir()
+        # A token-shaped string, a negative, a bool and a float: never copied.
+        for bad in [TOKEN, -1, True, 1.5e9]:
+            with self.subTest(bad=bad):
+                case = folder / str(abs(hash(str(bad))))
+                case.mkdir()
+                events = [{"event": "reply", "operation": "x", "errno": 5, "monotonic_ns": bad},
+                          {"event": "failure", "error": "OSError"}]
+                body = "".join(write_out(json.dumps(e) + "\n") for e in events) + "sys.exit(1)\n"
+                controller.bounded_child(child(self.root, body), {}, case, 3)
+                record = self.evidence(case)
+                self.assertIsNone(record["last_failed_reply_monotonic_ns"])
+                self.assertIsNone(record["last_failure_monotonic_ns"])
+                self.assertEqual(record["monotonic_ns_absent"],
+                                 {"last_failed_reply": "event carried no non-negative integer monotonic_ns",
+                                  "last_failure": "event carried no non-negative integer monotonic_ns"})
+
+    def test_a_later_unstamped_failure_does_not_keep_an_older_time(self):
+        folder = self.root / "case"
+        folder.mkdir()
+        events = [{"event": "failure", "error": "OSError", "monotonic_ns": 1_000},
+                  {"event": "failure", "error": "Refused"}]
+        body = "".join(write_out(json.dumps(e) + "\n") for e in events) + "sys.exit(1)\n"
+        controller.bounded_child(child(self.root, body), {}, folder, 3)
+        record = self.evidence(folder)
+        self.assertEqual(record["last_failure"], {"event": "failure", "error": "Refused"})
+        self.assertIsNone(record["last_failure_monotonic_ns"])
+
+    def test_no_failure_gives_null_times_and_says_why(self):
+        folder = self.root / "case"
+        folder.mkdir()
+        body = write_out(progress_lines({"event": "reply", "operation": "x", "errno": 0})) + \
+            "sys.exit(0)\n"
+        controller.bounded_child(child(self.root, body), {}, folder, 3)
+        record = self.evidence(folder)
+        self.assertIsNone(record["last_failed_reply_monotonic_ns"])
+        self.assertIsNone(record["last_failure_monotonic_ns"])
+        self.assertEqual(record["monotonic_ns_absent"],
+                         {"last_failed_reply": "no failed reply event",
+                          "last_failure": "no failure event"})
+
     def test_token_shaped_release_tags_are_dropped(self):
         event = {"event": "failure", "syscall": TOKEN, "role": "a" * 40, "error": "OSError",
                  "record_consumed": "yes", "wall_ns": True, "payload_index": 1.0}

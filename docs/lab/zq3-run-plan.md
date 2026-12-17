@@ -2494,13 +2494,22 @@ with the z25 guest patches must have them.
   ([R34-1 note](R34-1-release-eagain.md#observer-analysis-2026-12-16-task-r35)).
   Time an errno from the reply event's `monotonic_ns` only when a
   reviewed, token-safe tool outputs that time. Nobody opens a
-  `ctrl-run/*/stdout.log` for it: those files hold release tokens. Today
-  `transport.json`'s `last_failed_reply` has no timestamp, and
-  `p10-admission-*.json` gives only the failure and terminal offsets. In
-  that case record that the errno came at or before
+  `ctrl-run/*/stdout.log` for it: those files hold release tokens.
+  From the first fill that pins task s35's `controller.py`,
+  `transport.json` carries that time: `last_failed_reply_monotonic_ns`
+  (the failed reply's guest `CLOCK_MONOTONIC`) and
+  `last_failure_monotonic_ns` (the failure event's), both copied only as
+  non-negative integers. The errno came at
+  `last_failed_reply_monotonic_ns`; its distance to the failure is the
+  difference of the two (same guest clock), and `last_failure.wall_ns`
+  minus that distance gives the errno's guest wall-clock time to line
+  up with the host's recall history. A value is `null` when its event
+  is missing or carried no valid stamp, and `monotonic_ns_absent` says
+  which and why; then, and for fills that pin an older `controller.py`
+  (r38 to r40 and d45), record that the errno came at or before
   `last_failure.wall_ns`, by an unknown margin, and do not claim an
-  alignment from it. A later task adds the `monotonic_ns` fields to
-  `transport.json`.
+  alignment from it. `p10-admission-*.json` gives only the failure and
+  terminal offsets.
 - **A guest `EAGAIN` with no such line** is a finding of its own: the audit
   missed an exit. Say so in the record.
 - **`did not settle before its request could be stamped (-ETIMEDOUT)`** and
@@ -2541,7 +2550,10 @@ Order matters; each step needs the previous one confirmed.
    the tokens or record next to each one whether it is spent; the unredacted
    originals (whose hashes `state.json` records) stay private. Each dispatch
    folder's `transport.json` (y15) carries no token and diagnoses a lost or
-   timed-out dispatch without `stdout.log`.
+   timed-out dispatch without `stdout.log`. From task s35 it also carries
+   `last_failed_reply_monotonic_ns` and `last_failure_monotonic_ns` (guest
+   `CLOCK_MONOTONIC`, non-negative integers or `null` with the reason in
+   `monotonic_ns_absent`), so a guest errno is timed without `stdout.log`.
 2. Guest (still under the custom kernel): close probes; normal `umount` of
    `m0`/`m1` (busy: stop and preserve). Remove the observer line with
    `observer_key.py remove --run-id zq3-r1 --expect-sha256 <enrol after_sha256>`:

@@ -474,6 +474,20 @@ PROGRESS_FIELDS = {"event": str, "sequence": int, "operation": str, "errno": (in
                    "payload_index": (int, type(None)), "wall_ns": int}
 PROGRESS_WORD = re.compile(r"[A-Za-z0-9_.:-]{1,64}\Z")
 TOKEN_SHAPED = re.compile(r"[0-9A-Fa-f]{32,}")
+# s35: why a failure's or failed reply's guest monotonic_ns is null, so the
+# record never invents a time.
+MONOTONIC_NONE = "no {} event"
+MONOTONIC_INVALID = "event carried no non-negative integer monotonic_ns"
+
+
+def guest_monotonic_ns(event):
+    """The event's guest CLOCK_MONOTONIC stamp (guest.py emit), else None.
+
+    Only a non-negative int (never a bool, float or string) is copied; no
+    other field of the event is read.
+    """
+    stamp = event.get("monotonic_ns")
+    return stamp if type(stamp) is int and stamp >= 0 else None
 
 
 class Refused(RuntimeError):
@@ -1087,6 +1101,8 @@ class Progress:
         self.events, self.last, self.first_ns, self.last_ns = 0, None, None, None
         # R34-1: the terminal follows a failure, so last alone hides it.
         self.failure, self.failed_reply = None, None
+        # s35: each one's own guest monotonic_ns, set with it (None if absent).
+        self.failure_ns, self.failed_reply_ns = None, None
 
     def feed(self, chunk):
         lines = (self.pending + chunk).split(b"\n")
@@ -1110,13 +1126,23 @@ class Progress:
         self.last = project_progress(event)
         kind = event.get("event")
         if kind == "failure":
-            self.failure = self.last
+            self.failure, self.failure_ns = self.last, guest_monotonic_ns(event)
         elif kind == "reply" and event.get("errno") not in (0, None):
-            self.failed_reply = self.last
+            self.failed_reply, self.failed_reply_ns = self.last, guest_monotonic_ns(event)
         stamp = event.get("monotonic_ns")
         if type(stamp) is int:
             self.first_ns = stamp if self.first_ns is None else self.first_ns
             self.last_ns = stamp
+
+    def monotonic_absent(self):
+        """Why each null *_monotonic_ns is null; a stamped one has no entry."""
+        absent = {}
+        for name, kind, event, stamp in [("last_failed_reply", "failed reply", self.failed_reply,
+                                          self.failed_reply_ns),
+                                         ("last_failure", "failure", self.failure, self.failure_ns)]:
+            if stamp is None:
+                absent[name] = MONOTONIC_NONE.format(kind) if event is None else MONOTONIC_INVALID
+        return absent
 
 
 class Transport:
@@ -1269,6 +1295,11 @@ class Transport:
                 "last_progress": guest.last,
                 "last_failure": guest.failure,
                 "last_failed_reply": guest.failed_reply,
+                # s35: guest CLOCK_MONOTONIC of those two events, to time a
+                # guest errno against a recall without opening stdout.log.
+                "last_failure_monotonic_ns": guest.failure_ns,
+                "last_failed_reply_monotonic_ns": guest.failed_reply_ns,
+                "monotonic_ns_absent": guest.monotonic_absent(),
                 "guest_seconds_first_to_last_event": (
                     None if guest.first_ns is None else (guest.last_ns - guest.first_ns) / 1e9),
                 "keepalive": {"interval_seconds": KEEPALIVE_INTERVAL, "count_max": KEEPALIVE_COUNT}}
