@@ -140,3 +140,67 @@ NON-BLOCKING:
 
 Verdict: BLOCKED
 ```
+
+```text
+Review round 2 for task a55
+Reviewed: 30586c3 on origin/claude/worker-card-task-c7hjyu (plan rewritten,
+  599 lines, 37,642 bytes); only the round-1 blockers and what the fixes broke.
+Host: uname -n = vm (cloud container). Nothing ran against f3, Rocky, f2 or a guest.
+Checks run: check_doc_size OK; check_links OK; doc_index.py check OK
+  for the task branch (on this review branch it lists REVIEW-a55.md as not
+  indexed: the review file, not the task); nfs-status fields read in
+  internal/admin/nfs.go (calls, jukebox_replies, dropped_replies exist).
+  No ask CLI or crap-check in the cloud (not a blocker).
+
+Round-1 blockers:
+1. Watchdog and JUKEBOX: FIXED. §5.3 (:171-177) counts as progress only
+   completed client operations or calls - jukebox - dropped; bytes_recv and
+   raw calls no longer count. Every step now has a wall-clock cap (:183-186),
+   which also bounds a server that answers other calls while a write stays
+   parked. §4 (:121-124) requires fail-for-good to win over the front end's
+   JUKEBOX. A JUKEBOX drill is added off-lab (:142-145) and in W6.3, using a
+   drill hold that task 865 must add before W6 (§10.1).
+2. Teardown with a kept hard mount: FIXED. The §5a mount pin (:212-238):
+   pin-check reads every namespace's mountinfo; while the pin holds, every
+   rollback and cleanup is refused, the server, switch, NIC, connection,
+   table and namespace holder stay up, a systemd-inhibit shutdown block is
+   in place, marker files and a PINNED run record exist, and the other
+   sessions are told. The STOP rule (:252-257) and W9 (:539-546) apply it.
+3. Memory: FIXED. "Available" now counts free + inactive + the ARC above
+   c_min (:55-59). W0 requires M0 >= 1 GiB with Rocky running; Rocky's
+   restart needs 13 GiB available; nfs7-window.sh enforces it (:65), and
+   "as vms.sh" is no longer claimed. This is reachable on about 16 GiB.
+4. Rollback: FIXED. R1 is now W3's own rollback, reviewed with this plan
+   (:355-360, :403-408). W0 checks the PCI slot against 0:7:0 and STOPs if
+   the slot cannot be determined (:279-283); W5b checks it again. The byte
+   copy is kept outside the run directory, with a second copy in $E
+   (:338-341, :545-546).
+5. Pods and the port: FIXED. Rocky's rules move to their own nftables table
+   (inet hfsnfs7, :419-431) with base chains at priority -300 (forward,
+   input, output). A drop in a base chain is final, so a k3s/flannel ACCEPT
+   at priority 0 cannot override it. The forward drop for 172.31.254.0/24
+   stops masqueraded root pods. W5c checks that no base chain runs earlier
+   (below -300), and that an unreserved-port probe is dropped with the
+   counter rising (:440-448).
+
+Newly broken by the fixes:
+- NON-BLOCKING: the §4 table (:110) refuses `nfs7-serve.sh stop` while the
+  pin holds "unless a refuse-all server takes the port in the same step".
+  W6.5 (:483-485, a clean stop with the idle mount still mounted) and W7
+  (:495-497, a clean stop and restart while mounted) are planned stops
+  under the pin, so tools built to the letter would refuse both G8 steps.
+  This is fail-safe, not unsafe. Phase 2 should name these two planned
+  stops as the exception, with the no-daemon rule (§5.3, :194-196) armed.
+- NON-BLOCKING: the field names in nfs-status are jukebox_replies,
+  dropped_replies and refused_connections; the plan says "jukebox",
+  "dropped" and "refused" (:173, :465). Use the real names in phase 2.
+- NON-BLOCKING: the W5c probe uses `nc -p 40000`. W0 should check that nc
+  (nmap-ncat) is on Rocky, or use bash's /dev/tcp, which takes an
+  unreserved source port anyway.
+- NON-BLOCKING: the plan is 599 lines, 1 below the 600 limit, so the next
+  edit needs a split or a cut.
+
+BLOCKING: none
+Verdict: PASS (the plan may go to phase 2. W6-W8 still wait for task 865
+  and its off-lab rehearsal, as the plan itself states.)
+```
