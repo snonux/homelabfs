@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 07:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 07:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -104,12 +104,14 @@ observer's judgement (2026-12-17), not a measurement.
     defects in the wiring.
   - 7z4 (merged): an asynchronous delivery loop and a lag report. No daemon
     command starts the loop yet.
-  8z4 (R22, readiness and restart) is in work. zz4 (W1, wiring into the daemon)
-  follows. Both may start before zq3 is complete, on the same terms.
+  - 8z4 (R22, in review): a readiness gate, tested with restarts of each of three
+    simulated nodes. Open: a fresh start has no defined way to become ready yet;
+    zz4 must settle that first.
+  zz4 (W1, wiring into the daemon) follows. Both may start before zq3 is complete, on the same terms.
 
 **Known gaps:**
 - Two guest test harnesses (controlled, controlled_received) have not compiled on
-  main since f45. Found by j45; the observer asked for them to pass before d45.
+  main since f45. Being fixed and run in j45, before the lab run.
 - T11 counts only in its weaker form.
 - The w35 fence has not been exercised on the lab.
 - R40-1: one unexpected recall in T4 with no effect on the test. Most likely
@@ -193,3 +195,4 @@ T11 proof, while the distributed work stays parked.
 | 12-17 06:05 | g45 merged; h45 in second review; 7z4 sent back for a flaky test | none | suggested building d45's candidate now; added an overall estimate |
 | 12-17 06:35 | h45 merged; j45 (d45's candidate) building; 7z4 in its final race run | none | suggested writing d45's fill text during the build |
 | 12-17 07:05 | 7z4 merged; 8z4 in work; d45's candidate built, fill being written | none | asked for two broken test harnesses to be fixed before the lab run |
+| 12-17 07:35 | 8z4 in review; d45's fill written, waits for the candidate; j45 repairing two harnesses | none | asked for a safe first-start rule at the start of zz4 |
