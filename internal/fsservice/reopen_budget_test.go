@@ -15,7 +15,6 @@ import (
 
 	"git.buetow.org/homelabfs/internal/apply"
 	"git.buetow.org/homelabfs/internal/fsapi"
-	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -413,7 +412,7 @@ func TestReopenAfterEveryBudgetChild(t *testing.T) {
 		}
 		f.roots = append(f.roots, root)
 	}
-	f.c.Source, f.c.Reservations = f.roots[0].(storage.Filesystem), f.roots[1].(storage.Filesystem)
+	f.c.Source, f.c.Reservations = f.roots[0], f.roots[1]
 	f.c.Selection = spec.Selection
 	f.c.Segment.MaximumBytes = 64 << 10
 	c.configure(&f.c)

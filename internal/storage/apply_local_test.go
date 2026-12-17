@@ -501,7 +501,7 @@ func randomOperation(f *fixture, rng *rand.Rand, next *uint64, pins *[]fsapi.UUI
 			dirs = append(dirs, k.name)
 			empty := true
 			for c, ce := range f.store.entries {
-				empty = empty && !(c.parent == o.Attr.Object && ce.Target != nil)
+				empty = empty && (c.parent != o.Attr.Object || ce.Target == nil)
 			}
 			if empty {
 				emptyDirs = append(emptyDirs, k.name)
