@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 04:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 05:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -77,14 +77,20 @@ time since r36. The project's next question is the distributed part.**
     explained yet. A code trace (e45, merged) ranks seven candidates, among them
     a single lock in the host's 9p exporter that nobody had looked at before.
     The missing timings are merged (c45 for the daemon, f45 for the exporter and
-    guest). d45 will measure them in a small lab run; its plan is in review.
+    guest). d45 will measure them in a small lab run. Its plan is
+    merged; a harness change (h45), a new candidate and a reviewed fill come
+    first.
   Whether T5 gets a longer time limit is decided after d45. No T5 run before that.
 - **zq3 completion needs T1-T11 in one run.** A separate T5 run would not
   complete it. A later full run with T5 is needed, if T5 turns out fast enough.
 - **Distributed work is moving again.** Paul decided on 2026-12-17 that 6z4 (R20)
-  and 7z4 (R21) may start before zq3 is complete, off by default. The first two
-  wiring steps (R10, R11) are merged as first slices. 8z4 (R22) and later steps
-  still wait for zq3.
+  and 7z4 (R21) may start before zq3 is complete, off by default:
+  - 6z4 (in review): three simulated nodes write to the same volume through the
+    real file service, and the results stay consistent. It found and fixed two
+    defects in the wiring.
+  - 7z4 (sent back by review for missing tests): the asynchronous delivery loop
+    and a lag report exist, but the daemon does not enable them yet.
+  8z4 (R22) and later steps still wait for zq3.
 
 **Known gaps:**
 - T11 counts only in its weaker form.
@@ -165,3 +171,4 @@ T11 proof, while the distributed work stays parked.
 | 12-17 03:05 | c45 passed its durability review, code review corrections pushed; f45 passed review | none | none needed |
 | 12-17 04:05 | c45 and f45 in final tests; d45 plan in work | none | passed on Paul's yes to starting 6z4 and 7z4 |
 | 12-17 04:35 | c45 and f45 merged; g45, 6z4 and 7z4 in work; d45's plan blocked twice in review, corrections in work | none | none needed |
+| 12-17 05:05 | d45's plan merged; 6z4 in review; 7z4 corrections, g45 and h45 in work | none | none needed |
