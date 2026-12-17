@@ -194,14 +194,8 @@ func Open(ctx context.Context, dir string) (*Volume, error) {
 // OpenWithLimits is Open with explicit service limits, for benchmarks that
 // need a larger logical budget than the disposable default.
 func OpenWithLimits(ctx context.Context, dir string, limits fsservice.Limits) (_ *Volume, retErr error) {
-	raw, err := os.ReadFile(filepath.Join(dir, "volume.json"))
+	m, err := readManifest(dir)
 	if err != nil {
-		return nil, err
-	}
-	var m manifest
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&m); err != nil {
 		return nil, err
 	}
 	c, err := serviceConfig(m)
@@ -215,34 +209,16 @@ func OpenWithLimits(ctx context.Context, dir string, limits fsservice.Limits) (_
 			retErr = errors.Join(retErr, v.Close())
 		}
 	}()
-	fd, err := unix.Open(filepath.Join(dir, "volume.json"), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
+	if err := v.lockVolume(dir); err != nil {
 		return nil, err
-	}
-	v.lock = os.NewFile(uintptr(fd), "nfsdev volume lock")
-	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return nil, fmt.Errorf("nfsdev: volume in use: %w", err)
 	}
 	workspace, err := freshID()
 	if err != nil {
 		return nil, err
 	}
-	base := filepath.Join(dir, "workspaces", workspace.String())
-	paths := []string{filepath.Join(dir, "source"), filepath.Join(dir, "reservations"), filepath.Join(base, "data"), filepath.Join(base, "journal"), filepath.Join(base, "progress")}
-	if err := mkPrivate(base); err != nil {
+	base, err := v.openRoots(ctx, dir, workspace)
+	if err != nil {
 		return nil, err
-	}
-	for _, name := range paths[2:] {
-		if err := mkPrivate(name); err != nil {
-			return nil, err
-		}
-	}
-	for _, name := range paths {
-		root, err := vfs.NewOS(ctx, name)
-		if err != nil {
-			return nil, err
-		}
-		v.roots = append(v.roots, root)
 	}
 	c.Source, c.Reservations = v.roots[0], v.roots[1]
 	c.Workspace = fsservice.Workspace{ID: workspace, Data: v.roots[2], Journal: v.roots[3], Progress: v.roots[4]}
@@ -252,6 +228,53 @@ func OpenWithLimits(ctx context.Context, dir string, limits fsservice.Limits) (_
 	}
 	v.Info = v.Service.FrontendInfo()
 	return v, nil
+}
+
+func readManifest(dir string) (manifest, error) {
+	var m manifest
+	raw, err := os.ReadFile(filepath.Join(dir, "volume.json"))
+	if err != nil {
+		return m, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	return m, dec.Decode(&m)
+}
+
+// lockVolume takes the exclusive per-volume lock; v.Close releases it.
+func (v *Volume) lockVolume(dir string) error {
+	fd, err := unix.Open(filepath.Join(dir, "volume.json"), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	v.lock = os.NewFile(uintptr(fd), "nfsdev volume lock")
+	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return fmt.Errorf("nfsdev: volume in use: %w", err)
+	}
+	return nil
+}
+
+// openRoots creates a fresh workspace and opens the source, reservation and
+// workspace roots in that order; v.Close closes them.
+func (v *Volume) openRoots(ctx context.Context, dir string, workspace fsapi.UUID) (string, error) {
+	base := filepath.Join(dir, "workspaces", workspace.String())
+	paths := []string{filepath.Join(dir, "source"), filepath.Join(dir, "reservations"), filepath.Join(base, "data"), filepath.Join(base, "journal"), filepath.Join(base, "progress")}
+	if err := mkPrivate(base); err != nil {
+		return base, err
+	}
+	for _, name := range paths[2:] {
+		if err := mkPrivate(name); err != nil {
+			return base, err
+		}
+	}
+	for _, name := range paths {
+		root, err := vfs.NewOS(ctx, name)
+		if err != nil {
+			return base, err
+		}
+		v.roots = append(v.roots, root)
+	}
+	return base, nil
 }
 
 // Close drains the service and releases the volume.

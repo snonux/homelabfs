@@ -7,6 +7,16 @@
 # Every step prints PASS or FAIL. It never touches any other mount: it
 # mounts and unmounts only the mountpoint it created itself.
 #
+# The go criterion (task 455) is: mount, write, fsync, read back, restart the
+# server, read back again. remount-read-back is an extra step, and so is a
+# clean final unmount. Exit status:
+#   0  every step passed                           RESULT ALL STEPS PASS
+#   1  a go-criterion step failed                  RESULT NO-GO
+#      or setup failed before the go steps ran     RESULT INCOMPLETE
+#   2  go criterion passed, an extra step failed   RESULT GO-CRITERION PASS
+#      (for example the EBUSY umount of NFS1-F1, or a forced lazy unmount)
+# The run directory is removed only on exit 0.
+#
 # The test mount is bounded and cannot hang: soft,timeo=30,retrans=2 and a
 # timeout on every command that touches it. The plan's "hard" mount option is
 # for the Rocky guest (NFS8), not for this test.
@@ -24,12 +34,16 @@ set -uo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 SUDO=sudo
 [ "$(id -u)" = 0 ] && SUDO=
-RUN= MNT= SERVER_PID= FAILED=0
+RUN= MNT= SERVER_PID= FAILED=0 EXTRA_FAILED=0 GO_DONE=0
+# STAGE is "setup" before the go-criterion steps and "go" during them.
+STAGE=setup
 
 say() { printf '%s\n' "$*"; }
 pass() { say "PASS $1"; }
 fail() { say "FAIL $1${2:+: $2}"; FAILED=1; }
 die() { fail "$1" "${2:-}"; exit 1; }
+# extra_fail records a failed step outside the go criterion.
+extra_fail() { say "FAIL EXTRA $1${2:+: $2}"; EXTRA_FAILED=1; }
 
 port_taken() {
 	if command -v ss >/dev/null; then
@@ -71,25 +85,40 @@ cleanup() {
 		if $SUDO timeout 20 umount "$MNT"; then
 			pass "unmount"
 		else
-			# Never leave a stuck mount behind, even after a hung server.
-			$SUDO timeout 20 umount -f -l "$MNT" && say "WARN forced lazy unmount of $MNT"
-			is_our_mount && fail "unmount" "$MNT is still mounted"
+			# Never leave a stuck mount behind, even after a hung server. A
+			# forced lazy unmount is never a clean pass.
+			if $SUDO timeout 20 umount -f -l "$MNT"; then
+				extra_fail unmount "normal umount failed; forced lazy unmount used"
+			else
+				extra_fail unmount "normal and forced lazy umount failed"
+			fi
+			is_our_mount && fail unmount "$MNT is still mounted"
 		fi
 	fi
 	stop_server
+	local code=1
+	if [ "$GO_DONE" = 1 ] && [ "$FAILED" = 0 ]; then
+		say "RESULT GO-CRITERION PASS (mount, write, fsync, read-back, restart, read-back)"
+		code=0
+		if [ "$EXTRA_FAILED" = 1 ] || [ "$rc" != 0 ]; then
+			say "RESULT EXTRA STEPS FAILED: see FAIL EXTRA lines above (exit 2)"
+			code=2
+		else
+			say "RESULT ALL STEPS PASS"
+		fi
+	elif [ "$STAGE" = go ]; then
+		say "RESULT NO-GO: a go-criterion step failed (see FAIL lines above)"
+	else
+		say "RESULT INCOMPLETE: setup failed before the go-criterion steps ran"
+	fi
 	if [ -n "$RUN" ]; then
-		if [ "$FAILED" = 0 ] && [ "$rc" = 0 ] && ! is_our_mount; then
+		if [ "$code" = 0 ] && ! is_our_mount; then
 			rm -rf -- "$RUN"
 		else
 			say "run directory kept for inspection: $RUN"
 		fi
 	fi
-	if [ "$FAILED" = 0 ] && [ "$rc" = 0 ]; then
-		say "RESULT GO: write, fsync, read back and read back after restart passed"
-		exit 0
-	fi
-	say "RESULT NO-GO (or incomplete run): see FAIL lines above"
-	exit 1
+	exit "$code"
 }
 trap cleanup EXIT
 trap 'fail interrupted; exit 1' INT TERM
@@ -145,7 +174,11 @@ pass volume-init
 start_server 1 || die server-start "see $RUN/server-1.err"
 pass server-start
 
-# --- mount ------------------------------------------------------------------
+# The synthetic payload is made locally before the go-criterion steps.
+dd if=/dev/urandom of="$RUN/payload" bs=64k count=4 status=none || die payload
+
+# --- mount (go criterion from here) -------------------------------------------
+STAGE=go
 OPTS="vers=3,proto=tcp,port=$PORT,mountport=$PORT,mountproto=tcp,nolock,soft,timeo=30,retrans=2"
 if $SUDO timeout 30 mount -t nfs -o "$OPTS" 127.0.0.1:/ "$MNT" 2>"$RUN/mount.err"; then
 	is_our_mount || die mount "mountpoint does not show 127.0.0.1:/"
@@ -156,7 +189,6 @@ fi
 
 # --- write, fsync, read back -------------------------------------------------
 # The caller's own uid writes: the volume root is owned by it (0755).
-dd if=/dev/urandom of="$RUN/payload" bs=64k count=4 status=none || die payload
 F=$MNT/nfs1-gonogo.bin
 if timeout 60 dd if="$RUN/payload" of="$F" bs=64k status=none 2>"$RUN/write.err"; then pass write; else die write "$(cat "$RUN/write.err")"; fi
 if timeout 60 sync "$F" 2>"$RUN/fsync.err"; then pass fsync; else die fsync "$(cat "$RUN/fsync.err")"; fi
@@ -175,6 +207,7 @@ case "${HFS_NFS1_REMOUNT_BEFORE_RESTART:-0}" in
 	if $SUDO timeout 20 umount "$MNT" && $SUDO timeout 30 mount -t nfs -o "$OPTS" 127.0.0.1:/ "$MNT" && is_our_mount; then
 		pass remount-before-restart
 	else
+		STAGE=setup # the variant's own step, not part of the go criterion
 		die remount-before-restart "umount or mount failed"
 	fi
 	;;
@@ -192,12 +225,14 @@ if timeout 60 dd if="$F" of="$RUN/back-2" bs=64k iflag=direct status=none 2>"$RU
 else
 	die read-back-after-restart "data differs or read failed: $(cat "$RUN/read2.err")"
 fi
-# A fresh mount after the restart also reads the same bytes.
+GO_DONE=1
+
+# --- extra step: a fresh mount after the restart reads the same bytes --------
 if $SUDO timeout 20 umount "$MNT" && $SUDO timeout 30 mount -t nfs -o "$OPTS" 127.0.0.1:/ "$MNT" && timeout 60 cmp -s "$RUN/payload" "$F"; then
 	pass remount-read-back
 else
 	note=
 	[ "$VARIANT" = A ] && note=" (variant A: an EBUSY umount here is open finding NFS1-F1)"
-	die remount-read-back "remount or compare failed$note"
+	extra_fail remount-read-back "remount or compare failed$note"
 fi
 exit 0

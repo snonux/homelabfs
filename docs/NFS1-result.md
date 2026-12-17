@@ -6,8 +6,9 @@
 Status, 2026-12-17: **GO.** The slice is implemented and tested in Go against
 a real `fsapi.Filesystem`. A real Linux kernel NFSv3 client (Fedora 45) then
 mounted it, wrote, fsynced, read back, and read back again after a server
-restart, in 3 of 3 runs (section 3). One open finding (NFS1-F1, section 3)
-goes to NFS3 (task `655`) and gate G8.
+restart: **5 of 5 runs, go criterion** (section 3). The limits of that
+evidence are in section 3. One open finding (NFS1-F1) goes to NFS3 (task
+`655`) and gate G8.
 
 ## 1. Library or own code: own code
 
@@ -55,7 +56,18 @@ exactly the parts go-nfs gets wrong for us.
 Known gaps for later tasks: EXCLUSIVE create, SETATTR, REMOVE, RENAME, MKDIR,
 READDIR(PLUS), LINK, SYMLINK and READLINK (NFS2); ACCESS is advisory, because
 the service checks every operation itself; an open handle per call (see
-section 4).
+section 4). Also:
+
+- CREATE after a failed Release or Forget (for NFS2): the reply is an error
+  although the file exists. An UNCHECKED retry succeeds; a GUARDED retry
+  then sees EXIST (noted at `createFile`).
+- No read deadline per connection (for NFS3 or NFS5): four stalled admitted
+  connections hold every connection slot until they close. Admitted clients
+  are loopback, from reserved ports only, so only root on the host can do
+  this today.
+- Three test functions are still over 50 lines (`TestProtocolRoundTrips`,
+  `TestWriteAnsweredFileSyncOnlyAfterCommit`, `TestAdmission`); split them in
+  NFS2.
 
 ## 3. Evidence
 
@@ -78,9 +90,23 @@ Go tests (`go test ./internal/nfsfront/...`), against a real
 - `TestReadBackAfterRestart`: 120,000 bytes in several WRITEs, then a full
   service and server restart. The root and file handles are unchanged, the
   bytes are identical and the verifier changed.
-- `TestAdmission`, `TestOffByDefaultStartsNothing` (goroutines and open
-  files unchanged) and `TestNoExistingCommandImportsNFSFront` (`go list -deps`
-  over `cmd/...` and `internal/daemoncli`).
+- `TestAdmission` sends a complete NULL call (review round 1 found the
+  earlier probe was a truncated header that no configuration answers, a
+  false pass). An unreserved source port and an unlisted client are each
+  closed by the server, with EOF or reset well before the deadline; a
+  timeout fails the test. The positive controls are an admitted client, and
+  (as root) a reserved source port; both get a well-formed reply. Mutants
+  M4 (admission bypassed) and M10 (reserved-port check removed) now fail it.
+- `TestAuthSysGroupLimit`: 16 groups are accepted, 17 get AUTH_BADCRED
+  (mutant M11, limit raised to 1000, fails it).
+- `TestOffByDefaultStartsNothing`: a configuration that is valid except
+  `Enabled=false` is refused, while the same configuration enabled is
+  accepted (mutant M5 fails it). No goroutine or open file is added.
+  `TestNoExistingCommandImportsNFSFront` (`go list -deps` over `cmd/...` and
+  `internal/daemoncli`).
+- `TestServeAfterCloseReturnsNil`: when `Close` runs before `Serve` (a race
+  the new admission probes hit), `Serve` now closes the listener and returns
+  nil; it used to return `net.ErrClosed` and leave the listener open.
 
 Real kernel client, in the cloud container (Ubuntu 24.04, kernel
 6.18.44-fc-v2771, root, `nfs-common` installed):
@@ -95,41 +121,82 @@ Real kernel client, on a Linux machine (orchestrator, 2026-12-17). Fedora 45,
 kernel 7.3.4-300.fc45, nfs-utils 2.9.2, passwordless sudo, loopback only, with
 the prebuilt `hfs-nfs1-dev` passed via `HFS_NFS1_BIN`. Mount options:
 `vers=3,proto=tcp,port=N,mountport=N,mountproto=tcp,nolock,soft,timeo=30,retrans=2`.
+Five runs in two batches:
 
-| Step | Run 1 | Run 2 | Run 3 |
-|---|---|---|---|
-| preflight, build, volume-init, server-start | PASS | PASS | PASS |
-| mount | PASS | PASS | PASS |
-| write (256 KiB) | PASS | PASS | PASS |
-| fsync | PASS | PASS | PASS |
-| read-back (O_DIRECT) | PASS | PASS | PASS |
-| umount and remount before the restart | not done | not done | PASS |
-| restart | PASS | PASS | PASS |
-| read-back-after-restart (O_DIRECT) | PASS | PASS | PASS |
-| remount-read-back | **FAIL** (EBUSY) | **FAIL** (EBUSY) | PASS |
-| result | NO-GO line | NO-GO line | `RESULT GO` |
+- Runs 1-3 used the script at `3f7faaf`. Run 3 was done by hand with a local
+  debug copy of that script, which added an umount and remount before the
+  restart. The script had no such step yet.
+- Runs 4 and 5 used the script at `8ab9c6d6`, which has that step as
+  variant B (`HFS_NFS1_REMOUNT_BEFORE_RESTART=1`). Run 4 is variant A, the
+  default; run 5 is variant B.
 
-The go criterion is met in all three runs: write, fsync, read back, restart,
-read back. Runs 1 and 2 printed the NO-GO line only because of the extra
-fresh-mount step after the restart (NFS1-F1).
+| Step | Run 1 (A) | Run 2 (A) | Run 3 (B, by hand) | Run 4 (A) | Run 5 (B) |
+|---|---|---|---|---|---|
+| preflight, build, volume-init, server-start | PASS | PASS | PASS | PASS | PASS |
+| mount | PASS | PASS | PASS | PASS | PASS |
+| write (256 KiB) | PASS | PASS | PASS | PASS | PASS |
+| fsync | PASS | PASS | PASS | PASS | PASS |
+| read-back (O_DIRECT) | PASS | PASS | PASS | PASS | PASS |
+| umount and remount before the restart | not done | not done | PASS | not done | PASS |
+| restart | PASS | PASS | PASS | PASS | PASS |
+| read-back-after-restart (O_DIRECT) | PASS | PASS | PASS | PASS | PASS |
+| remount-read-back (extra step) | **FAIL** (EBUSY) | **FAIL** (EBUSY) | PASS | **FAIL** (EBUSY) | PASS |
+
+**The go criterion passed in 5 of 5 runs:** mount, write, fsync, read back,
+restart, read back. Runs 1, 2 and 4 printed the old script's "RESULT NO-GO"
+line only because the extra fresh-mount step failed (NFS1-F1). The script now
+reports that case as `RESULT GO-CRITERION PASS` plus `FAIL EXTRA` and exit 2.
+`RESULT NO-GO` (exit 1) now means a go-criterion step failed. A forced lazy
+unmount in cleanup is also a `FAIL EXTRA` and never a clean pass.
+
+**Limits of this evidence.**
+
+- The restart is a clean SIGTERM. The service drains and closes, so the
+  read-back after it would also pass if WRITE skipped the sync. The kernel
+  runs do not prove FILE_SYNC-after-commit. That rests on the Go test
+  `TestWriteAnsweredFileSyncOnlyAfterCommit` (mutants M1 and M7 killed).
+- Crash durability (data answered by `fsync` survives `kill -9`) is not
+  shown here. That is gate G3, with NFS3 (`655`).
+- The test mount is `soft,timeo=30,retrans=2`, so a hung server cannot
+  leave a stuck mount. The plan's guest mount is `hard` (NFS6 and NFS8).
+- One host (Fedora 45, loopback), one client, one 256 KiB file.
 
 **Finding NFS1-F1 (open, for NFS3 task `655` and gate G8; not fixed in
-455).** The client mount survived the server restart and served the
-read-back afterwards. But the first `umount` after that restart failed with
-"device is busy". `fuser -vm` showed only the kernel's own mount reference,
-with no user process. dmesg and both server logs were clean, and the forced
-lazy unmount removed the mount. In run 3 the mount was unmounted and
-remounted before the restart, and then every step passed, including the
-remount after the restart. So EBUSY appears only when a mount lives across a
-server restart. Ideas for NFS3: client state held over the TCP reconnect,
-and MOUNT UMNT, which this slice answers as a stateless no-op, on the
-restarted server. The script now runs both variants:
-`HFS_NFS1_REMOUNT_BEFORE_RESTART=1` is run 3's variant B; the default,
-variant A, reproduces the finding.
+455).**
 
-Script fixes after these runs: preflight uses `sudo -n true` instead of
-`sudo -v`, which asks for a password even with NOPASSWD rules; and the
-optional variant B step was added.
+- The client mount survived the server restart and served the read-back
+  afterwards. But the first `umount` after that restart failed with "device is
+  busy".
+- `fuser -vm` showed only the kernel's own mount reference, with no user
+  process. dmesg and both server logs were clean, and the forced lazy unmount
+  removed the mount.
+- With a remount before the restart (runs 3 and 5), every step passed,
+  including the remount after the restart. So EBUSY appears only when a mount
+  lives across a server restart.
+
+Notes for `655`, before changing UMNT:
+
+1. Try `umount` again after a short wait (seconds), in case the client is
+   still tearing down its old transport.
+2. Compare with a stock knfsd restart on the same client: if it shows the
+   same EBUSY, the cause is in the client.
+3. Then look at client state held over the TCP reconnect, and at MOUNT UMNT,
+   which this slice answers as a stateless no-op, on the restarted server.
+
+The script runs both variants. The default, variant A, reproduces the
+finding; `HFS_NFS1_REMOUNT_BEFORE_RESTART=1` is variant B.
+
+Script fixes after runs 1-3:
+
+- preflight uses `sudo -n true` instead of `sudo -v`, which asks for a
+  password even with NOPASSWD rules;
+- the optional variant B step was added.
+
+After review round 1, the result lines were changed as described above. Its
+exit paths (0, 1 NO-GO, 1 INCOMPLETE, and 2 for EBUSY with a forced unmount)
+were checked in the cloud container with test doubles for `mount` and
+`umount`: a tmpfs named `127.0.0.1:/` stood in for the NFS mount. No
+kernel-client rerun of the round-1 script was made.
 
 ## 4. Measurement: 4 KiB write plus commit
 
@@ -163,8 +230,9 @@ Findings, reported as asked and not tuned in this slice:
 ## 5. Go or no-go
 
 **GO.** A real Linux kernel NFSv3 client wrote, fsynced, read back, and read
-back again after a server restart, correctly in 3 of 3 runs, with no
-correction round needed. NFS2 onward may start. NFS1-F1 (EBUSY on the first
+back again after a server restart, correctly in 5 of 5 runs (go criterion),
+with no correction round needed. The evidence limits in section 3 apply:
+FILE_SYNC-after-commit rests on the Go test, and crash durability is G3. NFS2 onward may start. NFS1-F1 (EBUSY on the first
 umount of a mount that lived across a server restart) stays open for NFS3
 (`655`) and G8, which tests a daemon restart with open files.
 

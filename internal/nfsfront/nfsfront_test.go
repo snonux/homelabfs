@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"os"
 	"slices"
 	"sync"
 	"testing"
@@ -333,41 +334,125 @@ func TestAdmission(t *testing.T) {
 			t.Error(name, "accepted")
 		}
 	}
-	// Unreserved source ports and unlisted clients are closed unanswered.
-	for name, c := range map[string]Config{
-		"unreserved port": base,
-		"unlisted client": func() Config {
-			c := base
-			c.AllowUnreservedPorts = true
-			c.Clients = []netip.Addr{netip.MustParseAddr("127.0.0.2")}
-			return c
-		}(),
-	} {
-		s, err := New(c)
-		if err != nil {
-			t.Fatal(err)
+	t.Run("unreserved source port is refused", func(t *testing.T) {
+		if probeNull(t, base, nil) {
+			t.Fatal("unreserved source port admitted")
 		}
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
+	})
+	t.Run("unlisted client is refused", func(t *testing.T) {
+		c := base
+		c.AllowUnreservedPorts = true
+		c.Clients = []netip.Addr{netip.MustParseAddr("127.0.0.2")}
+		if probeNull(t, c, nil) {
+			t.Fatal("unlisted client admitted")
 		}
-		done := make(chan error, 1)
-		go func() { done <- s.Serve(l) }()
-		conn, err := net.Dial("tcp", l.Addr().String())
-		if err != nil {
-			t.Fatal(err)
+	})
+	t.Run("listed client is answered", func(t *testing.T) {
+		c := base
+		c.AllowUnreservedPorts = true
+		if !probeNull(t, c, nil) {
+			t.Fatal("admitted client not answered")
 		}
-		e := &encoder{}
-		e.uint32(1)
-		e.uint32(msgCall)
-		_ = writeRecord(conn, e.b)
-		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-		if _, err := readRecord(conn); err == nil {
-			t.Error(name, "answered")
+	})
+	t.Run("reserved source port is answered", func(t *testing.T) {
+		if os.Geteuid() != 0 {
+			t.Skip("binding a source port below 1024 needs root")
 		}
-		_ = conn.Close()
+		for port := 1023; port > 900; port-- {
+			if answered, ok := probeNullFrom(t, base, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}); ok {
+				if !answered {
+					t.Fatal("reserved source port refused")
+				}
+				return
+			}
+		}
+		t.Skip("no free reserved source port")
+	})
+}
+
+// nullCall is a complete NFSv3 NULL call with AUTH_NONE.
+func nullCall() []byte {
+	e := &encoder{}
+	for _, v := range []uint32{7, msgCall, rpcVersion, progNFS, versNFS, procNull, authNone, 0, authNone, 0} {
+		e.uint32(v)
+	}
+	return e.b
+}
+
+// probeNull serves c on a fresh listener and sends one complete NULL call.
+// It reports whether the call was answered. A refused connection must be
+// closed by the server well before the deadline; a timeout fails the test,
+// so a probe nobody would answer cannot pass as a refusal.
+func probeNull(t *testing.T, c Config, local *net.TCPAddr) bool {
+	t.Helper()
+	answered, ok := probeNullFrom(t, c, local)
+	if !ok {
+		t.Fatal("dial failed")
+	}
+	return answered
+}
+
+func probeNullFrom(t *testing.T, c Config, local *net.TCPAddr) (answered, dialed bool) {
+	t.Helper()
+	s, err := New(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(l) }()
+	defer func() {
 		if err := errors.Join(s.Close(), <-done); err != nil {
-			t.Fatal(err)
+			t.Error(err)
 		}
+	}()
+	d := net.Dialer{Timeout: 5 * time.Second}
+	if local != nil {
+		d.LocalAddr = local
+	}
+	conn, err := d.Dial("tcp", l.Addr().String())
+	if err != nil {
+		if local != nil {
+			return false, false
+		}
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	start := time.Now()
+	_ = conn.SetDeadline(start.Add(5 * time.Second))
+	werr := writeRecord(conn, nullCall())
+	msg, rerr := readRecord(conn)
+	if rerr == nil {
+		d := &decoder{b: msg}
+		if werr != nil || d.uint32() != 7 || d.uint32() != msgReply || d.uint32() != replyAccepted || d.uint32() != authNone || len(d.opaque(400)) != 0 || d.uint32() != acceptSuccess || d.err != nil || len(d.b) != 0 {
+			t.Fatal("malformed NULL reply")
+		}
+		return true, true
+	}
+	var ne net.Error
+	if errors.As(rerr, &ne) && ne.Timeout() {
+		t.Fatal("connection neither answered nor closed:", rerr)
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Fatal("refused connection closed too late")
+	}
+	return false, true
+}
+
+func TestAuthSysGroupLimit(t *testing.T) {
+	r := newRig(t, nil)
+	c := r.dial()
+	root := c.mnt("/")
+	c.cred.Groups = make([]uint32, 16) // RFC 5531 AUTH_SYS limit, not the constant under test
+	if st, _ := c.nfs(procGetattr, fhArgs(root).b); st != nfs3OK {
+		t.Fatal("16 groups refused", st)
+	}
+	c.cred.Groups = make([]uint32, 17)
+	d := c.raw(progNFS, versNFS, procGetattr, authSys, fhArgs(root).b)
+	if d.uint32() != replyDenied || d.uint32() != rejectAuthError || d.uint32() != authBadCred {
+		t.Fatal("17 groups must be denied with AUTH_BADCRED")
 	}
 }

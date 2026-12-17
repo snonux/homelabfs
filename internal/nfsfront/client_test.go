@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
@@ -126,6 +127,7 @@ func (c *client) raw(prog, vers, proc, flavor uint32, args []byte) *decoder {
 	e.uint32(authNone)
 	e.opaque(nil)
 	e.b = append(e.b, args...)
+	_ = c.conn.SetDeadline(time.Now().Add(30 * time.Second))
 	if err := writeRecord(c.conn, e.b); err != nil {
 		c.t.Fatal(err)
 	}

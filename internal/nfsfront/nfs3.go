@@ -435,16 +435,31 @@ func (s *Server) create(ctx context.Context, c *call, e *encoder) bool {
 		fail(e, c.proc, nfs3ErrBadHandle)
 		return true
 	}
+	attr, status := s.createFile(ctx, c.cred, dir, string(name), how, attrs)
+	e.uint32(status)
+	if status == nfs3OK {
+		e.bool(true)
+		e.opaque(encodeHandle(attr.Object))
+		e.bool(true)
+		s.fattr(e, attr)
+	}
+	s.wcc(ctx, e, c.cred, dir)
+	return true
+}
+
+// createFile runs one UNCHECKED or GUARDED CREATE and drops the open and
+// lookup references it acquired. EXCLUSIVE needs a stored verifier and a
+// following SETATTR (NFS2), so it answers NOTSUPP.
+//
+// Known gap (for NFS2): when Release or Forget fails after a successful
+// Create, the reply is an error although the file exists. An UNCHECKED
+// retry then succeeds; a GUARDED retry sees EXIST.
+func (s *Server) createFile(ctx context.Context, cred fsapi.Cred, dir fsapi.ObjectID, name string, how uint32, attrs sattr3) (*fsapi.Attr, uint32) {
 	if how != createUnchecked && how != createGuarded {
-		// EXCLUSIVE needs a stored verifier and a following SETATTR (NFS2).
-		e.uint32(nfs3ErrNotSupp)
-		s.wcc(ctx, e, c.cred, dir)
-		return true
+		return nil, nfs3ErrNotSupp
 	}
 	if attrs.invalid || attrs.size != nil && *attrs.size != 0 {
-		e.uint32(nfs3ErrInval)
-		s.wcc(ctx, e, c.cred, dir)
-		return true
+		return nil, nfs3ErrInval
 	}
 	mode := uint16(0o600)
 	if attrs.mode != nil {
@@ -454,29 +469,21 @@ func (s *Server) create(ctx context.Context, c *call, e *encoder) bool {
 	if attrs.size != nil {
 		flags.Access, flags.Truncate = fsapi.WriteOnly, true
 	}
-	res, err := s.do(ctx, c.cred, fsapi.Command{Operation: fsapi.Create, Parent: dir, Name: string(name), Mode: mode, Flags: flags})
+	res, err := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Create, Parent: dir, Name: name, Mode: mode, Flags: flags})
 	if err == nil && res.Attr == nil {
 		err = fsapi.IO
 	}
-	if err == nil {
-		// Drop the open and lookup references Create acquired.
-		_, err = s.do(ctx, c.cred, fsapi.Command{Operation: fsapi.Release, Handle: res.Handle, Generation: res.Generation})
-		if _, ferr := s.do(ctx, c.cred, fsapi.Command{Operation: fsapi.Forget, Object: res.Attr.Object, Count: 1}); err == nil {
-			err = ferr
-		}
+	if err != nil {
+		return nil, statusOf(err)
+	}
+	_, err = s.do(ctx, cred, fsapi.Command{Operation: fsapi.Release, Handle: res.Handle, Generation: res.Generation})
+	if _, ferr := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Forget, Object: res.Attr.Object, Count: 1}); err == nil {
+		err = ferr
 	}
 	if err != nil {
-		e.uint32(statusOf(err))
-		s.wcc(ctx, e, c.cred, dir)
-		return true
+		return nil, statusOf(err)
 	}
-	e.uint32(nfs3OK)
-	e.bool(true)
-	e.opaque(encodeHandle(res.Attr.Object))
-	e.bool(true)
-	s.fattr(e, res.Attr)
-	s.wcc(ctx, e, c.cred, dir)
-	return true
+	return res.Attr, nfs3OK
 }
 
 func (s *Server) commit(ctx context.Context, c *call, e *encoder) bool {

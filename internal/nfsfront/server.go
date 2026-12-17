@@ -75,8 +75,10 @@ func New(c Config) (*Server, error) {
 func (s *Server) Serve(l net.Listener) error {
 	s.mu.Lock()
 	if s.closed {
+		// Close ran first: this listener was never served, so close it here.
 		s.mu.Unlock()
-		return net.ErrClosed
+		_ = l.Close()
+		return nil
 	}
 	s.listener = append(s.listener, l)
 	s.wg.Add(1)
