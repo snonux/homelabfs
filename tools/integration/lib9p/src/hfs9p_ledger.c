@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #define LEDGER_MAX (UINT64_C(65) << 20)
@@ -26,7 +27,31 @@ struct Hfs9pLedger_ {
    int lock;
    char name[65];
    char next[71];
+   /* f45: the last protect's microseconds (read-back, write, fsync of the
+    * new file, rename plus directory fsync); 0 for a step not reached. */
+   uint64_t last_us[4];
 };
+
+static uint64_t
+_ledger_us(void) {
+   struct timespec ts;
+   if (clock_gettime(CLOCK_MONOTONIC, &ts))
+      return (0);
+   return ((uint64_t)ts.tv_sec * 1000000 + (uint64_t)ts.tv_nsec / 1000);
+}
+
+static uint64_t
+_ledger_lap(uint64_t *start) {
+   uint64_t now = _ledger_us(), lap = now > *start ? now - *start : 0;
+   *start = now;
+   return (lap);
+}
+
+void
+hfs9p_ledger_last_timing(const Hfs9pLedger *l, uint64_t us[4]) {
+   for (unsigned i = 0; i < 4; i++)
+      us[i] = l ? l->last_us[i] : 0;
+}
 
 static void
 _ledger_hash(const uint8_t *bytes, size_t length, uint8_t hash[32]) {
@@ -182,6 +207,8 @@ hfs9p_ledger_protect(Hfs9pLedger *l, const uint8_t *bytes, size_t length) {
    int error = _ledger_check(bytes, length);
    if (error)
       return (error);
+   memset(l->last_us, 0, sizeof(l->last_us));
+   uint64_t lap = _ledger_us();
    uint8_t *previous = NULL;
    size_t previous_length = 0;
    int prior_error = hfs9p_ledger_load(l, &previous, &previous_length);
@@ -190,6 +217,7 @@ hfs9p_ledger_protect(Hfs9pLedger *l, const uint8_t *bytes, size_t length) {
    free(previous);
    if (prior_error && prior_error != ENOENT)
       return (prior_error);
+   l->last_us[0] = _ledger_lap(&lap);
    int fd = openat(l->directory, l->next,
        O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
    if (fd < 0)
@@ -205,14 +233,19 @@ hfs9p_ledger_protect(Hfs9pLedger *l, const uint8_t *bytes, size_t length) {
       }
       done += (size_t)n;
    }
+   l->last_us[1] = _ledger_lap(&lap);
    if (!error && fsync(fd))
       error = errno;
+   if (!error)
+      l->last_us[2] = _ledger_lap(&lap);
    if (close(fd) && !error)
       error = errno;
    if (!error && renameat(l->directory, l->next, l->directory, l->name))
       error = errno;
    if (!error && fsync(l->directory))
       error = errno;
+   if (!error)
+      l->last_us[3] = _ledger_lap(&lap);
    /* Failed .next bytes are deliberately preserved. No caller may delete
     * them to turn uncertainty into a fresh endpoint or native admission. */
    return (error);

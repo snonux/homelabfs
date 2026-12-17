@@ -20,6 +20,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -164,7 +165,66 @@ typedef struct {
    /* When this original stops waiting for lower guest cells (e64, ms, armed
     * on its first hold, not persisted: a restored entry re-arms it). */
    uint64_t order_deadline;
+   /* f45 timing only, never persisted or used for a decision: microseconds
+    * (CLOCK_MONOTONIC) when this VIEW_WAIT was parsed and when this
+    * original's current guest-order hold began (0: not holding). */
+   uint64_t wait_start_us;
+   uint64_t order_hold_us;
 } Hfs9pEntry;
+
+/* f45 timing records (docs/lab/Exporter-guest-timing.md). Every field is a
+ * C11 atomic so hfs9p_timing_text reads them without the endpoint mutex.
+ * Ring records are written only under the endpoint mutex (one writer) and
+ * read through their sequence word. A log2 bucket i > 0 holds values in
+ * [2^(i-1), 2^i) microseconds, bucket 0 holds 0 and the last bucket holds
+ * everything from 2^22 us (about 4.2 s) up. */
+#define HFS9P_TIMING_BUCKETS 24u
+#define HFS9P_TIMING_RING 32u
+#define HFS9P_TIMING_WAIT_RING 64u
+#define HFS9P_TIMING_LONG_HOLD_US 20000u
+typedef struct {
+   _Atomic uint64_t count, sum_us, min_us, max_us;
+   _Atomic uint64_t bucket[HFS9P_TIMING_BUCKETS];
+} Hfs9pTimingHistogram;
+typedef struct {
+   /* 0 empty, odd while written, 2n+2 once record n is complete. */
+   _Atomic uint64_t seq;
+   _Atomic uint64_t at_us; /* CLOCK_REALTIME, the daemon's at_us clock */
+   _Atomic uint64_t duration_us, session, cell, detail, extra;
+} Hfs9pTimingEvent;
+enum { HFS9P_HOLDER_NONE, HFS9P_HOLDER_SEND, HFS9P_HOLDER_FETCH,
+   HFS9P_HOLDER_WORKER, HFS9P_HOLDERS };
+enum { HFS9P_ORDER_GAP, HFS9P_ORDER_EXPIRED, HFS9P_ORDER_LATE };
+typedef struct {
+   _Atomic uint64_t generation;
+   /* Endpoint mutex: trylock refusals, the timed holder seen at each, and
+    * hold time per timed holder kind (a worker pass counts only when it
+    * stepped a wait). Other holders (sessions, snapshots, pause) are
+    * untimed and show as holder none. */
+   _Atomic uint64_t refused_send, refused_fetch, worker_skipped;
+   _Atomic uint64_t refused_holder[HFS9P_HOLDERS];
+   _Atomic uint64_t holder, hold_start_us;
+   Hfs9pTimingHistogram hold_send, hold_fetch, hold_worker, refused_age;
+   /* e64 guest-order holds (HFS9P_ORDER_HOLD_MS). */
+   _Atomic uint64_t order_started, order_gap, order_expired, order_late;
+   Hfs9pTimingHistogram order_hold;
+   /* VIEW_WAIT -> native VIEW_POLL conversions; wait_polls[n] counts the
+    * VIEW_WAITs that ended after n native polls (poll_count, at most 16). */
+   _Atomic uint64_t wait_reposts, wait_event, wait_empty;
+   _Atomic uint64_t wait_polls[17];
+   Hfs9pTimingHistogram wait_duration, wait_repost_late;
+   /* Exporter snapshot protection (_protect_snapshot) and its ledger split. */
+   Hfs9pTimingHistogram snapshot_encode, snapshot_protect;
+   _Atomic uint64_t snapshot_bytes_last, snapshot_bytes_max;
+   Hfs9pTimingHistogram ledger_load, ledger_write, ledger_fsync_file,
+       ledger_fsync_dir;
+   /* One positional native syscall each: pwrite into, pread from FUSE. */
+   Hfs9pTimingHistogram native_write, native_read;
+   _Atomic uint64_t long_hold_next, order_next, wait_next;
+   Hfs9pTimingEvent long_hold[HFS9P_TIMING_RING];
+   Hfs9pTimingEvent order[HFS9P_TIMING_RING];
+   Hfs9pTimingEvent wait[HFS9P_TIMING_WAIT_RING];
+} Hfs9pTiming;
 
 struct Hfs9p_ {
    pthread_mutex_t mutex;
@@ -188,6 +248,7 @@ struct Hfs9p_ {
    bool revoked;
    Hfs9pToken tokens[HFS9P_TOKENS];
    uint8_t scratch[HFS9P_HEADER + HFS9P_CHUNK];
+   Hfs9pTiming timing; /* f45; zero from calloc */
 };
 
 struct Hfs9pConnection_ {
@@ -214,6 +275,110 @@ _now(void) {
    if (clock_gettime(CLOCK_MONOTONIC, &ts))
       return (0);
    return ((uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000);
+}
+
+/* f45 timing helpers. A clock failure reads 0 and only skews a record. */
+static uint64_t
+_timing_clock(clockid_t clock) {
+   struct timespec ts;
+   if (clock_gettime(clock, &ts))
+      return (0);
+   return ((uint64_t)ts.tv_sec * 1000000 + (uint64_t)ts.tv_nsec / 1000);
+}
+
+static uint64_t
+_timing_us(void) {
+   return (_timing_clock(CLOCK_MONOTONIC));
+}
+
+static uint64_t
+_timing_since(uint64_t start) {
+   uint64_t now = _timing_us();
+   return (start && now > start ? now - start : 0);
+}
+
+static void
+_timing_bump(Hfs9p *h, _Atomic uint64_t *counter) {
+   atomic_fetch_add_explicit(counter, 1, memory_order_relaxed);
+   atomic_fetch_add_explicit(&h->timing.generation, 1, memory_order_relaxed);
+}
+
+/* Lock-free; the min/max loops only retry while another thread moved the
+ * value in the same direction. */
+static void
+_timing_add(Hfs9p *h, Hfs9pTimingHistogram *t, uint64_t us) {
+   unsigned b = 0;
+   while (b + 1 < HFS9P_TIMING_BUCKETS && (us >> b))
+      b++;
+   atomic_fetch_add_explicit(&t->bucket[b], 1, memory_order_relaxed);
+   atomic_fetch_add_explicit(&t->sum_us, us, memory_order_relaxed);
+   uint64_t seen = atomic_load_explicit(&t->max_us, memory_order_relaxed);
+   while (us > seen && !atomic_compare_exchange_weak_explicit(&t->max_us,
+       &seen, us, memory_order_relaxed, memory_order_relaxed))
+      ;
+   seen = atomic_load_explicit(&t->min_us, memory_order_relaxed);
+   bool first = !atomic_load_explicit(&t->count, memory_order_relaxed);
+   while ((first || us < seen) && !atomic_compare_exchange_weak_explicit(
+       &t->min_us, &seen, us, memory_order_relaxed, memory_order_relaxed))
+      first = false;
+   _timing_bump(h, &t->count);
+}
+
+/* One record into a ring, overwriting its oldest. Callers hold the
+ * endpoint mutex, so records of one ring never race each other. */
+static void
+_timing_event(Hfs9p *h, Hfs9pTimingEvent *ring, unsigned size,
+    _Atomic uint64_t *next, uint64_t session, uint64_t duration_us,
+    uint64_t cell, uint64_t detail, uint64_t extra) {
+   uint64_t n = atomic_fetch_add_explicit(next, 1, memory_order_relaxed);
+   Hfs9pTimingEvent *r = &ring[n % size];
+   atomic_store_explicit(&r->seq, 2 * n + 1, memory_order_relaxed);
+   atomic_thread_fence(memory_order_release);
+   atomic_store_explicit(&r->at_us, _timing_clock(CLOCK_REALTIME),
+       memory_order_relaxed);
+   atomic_store_explicit(&r->duration_us, duration_us, memory_order_relaxed);
+   atomic_store_explicit(&r->session, session, memory_order_relaxed);
+   atomic_store_explicit(&r->cell, cell, memory_order_relaxed);
+   atomic_store_explicit(&r->detail, detail, memory_order_relaxed);
+   atomic_store_explicit(&r->extra, extra, memory_order_relaxed);
+   atomic_store_explicit(&r->seq, 2 * n + 2, memory_order_release);
+   atomic_fetch_add_explicit(&h->timing.generation, 1, memory_order_relaxed);
+}
+
+/* Right after a successful trylock of the endpoint mutex. */
+static uint64_t
+_timing_hold_begin(Hfs9p *h, unsigned holder) {
+   uint64_t start = _timing_us();
+   atomic_store_explicit(&h->timing.hold_start_us, start, memory_order_relaxed);
+   atomic_store_explicit(&h->timing.holder, holder, memory_order_relaxed);
+   return (start);
+}
+
+/* Right before the matching unlock. */
+static void
+_timing_hold_end(Hfs9p *h, unsigned holder, uint64_t start) {
+   uint64_t held = _timing_since(start);
+   atomic_store_explicit(&h->timing.holder, HFS9P_HOLDER_NONE,
+       memory_order_relaxed);
+   _timing_add(h, holder == HFS9P_HOLDER_SEND ? &h->timing.hold_send :
+       holder == HFS9P_HOLDER_FETCH ? &h->timing.hold_fetch :
+       &h->timing.hold_worker, held);
+   if (held >= HFS9P_TIMING_LONG_HOLD_US)
+      _timing_event(h, h->timing.long_hold, HFS9P_TIMING_RING,
+          &h->timing.long_hold_next, 0, held, 0, holder, 0);
+}
+
+/* A trylock refusal: which timed holder had the mutex, and for how long. */
+static void
+_timing_refused(Hfs9p *h, _Atomic uint64_t *counter) {
+   uint64_t holder = atomic_load_explicit(&h->timing.holder,
+       memory_order_relaxed);
+   _timing_bump(h, counter);
+   _timing_bump(h, &h->timing.refused_holder[holder < HFS9P_HOLDERS ?
+       holder : HFS9P_HOLDER_NONE]);
+   if (holder != HFS9P_HOLDER_NONE)
+      _timing_add(h, &h->timing.refused_age, _timing_since(
+          atomic_load_explicit(&h->timing.hold_start_us, memory_order_relaxed)));
 }
 
 static uint64_t
@@ -1255,6 +1420,7 @@ _command(Hfs9p *h, Hfs9pEntry *e) {
       e->wait = true;
       e->deadline = _now() + 1000;
       e->next_poll = _now();
+      e->wait_start_us = _timing_us(); /* f45 */
    } else if (hfs9p_json_equal(&j, v[2], "VIEW_POLL")) {
       return (EINVAL);
    } else if (minor && (hfs9p_json_equal(&j, v[2], "VIEW_ACQUIRE") ||
@@ -1492,6 +1658,23 @@ _order_expired(Hfs9pEntry *e) {
    return (now >= e->order_deadline);
 }
 
+/* f45: e's guest-order hold, if any, ends here (how is HFS9P_ORDER_*). A
+ * hold whose entry is cleared first is never ended: started minus the three
+ * end counters is holds still running or abandoned. */
+static void
+_timing_order_end(Hfs9p *h, Hfs9pEntry *e, unsigned how) {
+   if (!e->order_hold_us)
+      return;
+   uint64_t held = _timing_since(e->order_hold_us);
+   e->order_hold_us = 0;
+   _timing_bump(h, how == HFS9P_ORDER_GAP ? &h->timing.order_gap :
+       how == HFS9P_ORDER_EXPIRED ? &h->timing.order_expired :
+       &h->timing.order_late);
+   _timing_add(h, &h->timing.order_hold, held);
+   _timing_event(h, h->timing.order, HFS9P_TIMING_RING, &h->timing.order_next,
+       e->session, held, e->guest_cell, how, 0);
+}
+
 static int _forward(Hfs9p *, Hfs9pEntry *);
 
 /* 0 when original e may take the next native number of its session, EAGAIN
@@ -1504,8 +1687,10 @@ static int _forward(Hfs9p *, Hfs9pEntry *);
 static int
 _guest_order(Hfs9p *h, Hfs9pEntry *e) {
    Hfs9pSession *s = &h->sessions[e->session];
-   if (e->guest_cell <= s->order_high)
+   if (e->guest_cell <= s->order_high) {
+      _timing_order_end(h, e, HFS9P_ORDER_LATE);
       return (0); /* A late cell: nothing below it is still awaited. */
+   }
    bool expired = _order_expired(e);
    if (!h->ordering) {
       h->ordering = true;
@@ -1523,8 +1708,14 @@ _guest_order(Hfs9p *h, Hfs9pEntry *e) {
       }
       h->ordering = false;
    }
-   if (!expired && _order_missing(h, e, s->order_high))
+   if (!expired && _order_missing(h, e, s->order_high)) {
+      if (!e->order_hold_us) { /* f45: a hold begins */
+         e->order_hold_us = _timing_us();
+         _timing_bump(h, &h->timing.order_started);
+      }
       return (EAGAIN);
+   }
+   _timing_order_end(h, e, expired ? HFS9P_ORDER_EXPIRED : HFS9P_ORDER_GAP);
    return (0);
 }
 
@@ -1572,9 +1763,28 @@ static int
 _protect_snapshot(Hfs9p *h) {
    uint8_t *ledger = NULL;
    size_t ledger_length = 0;
+   uint64_t start = _timing_us();
    int protection = _snapshot(h, &ledger, &ledger_length);
-   if (!protection)
+   _timing_add(h, &h->timing.snapshot_encode, _timing_since(start));
+   if (!protection) {
+      start = _timing_us();
       protection = h->verifier.protect_cb(h->verifier.arg, ledger, ledger_length);
+      _timing_add(h, &h->timing.snapshot_protect, _timing_since(start));
+      atomic_store_explicit(&h->timing.snapshot_bytes_last, ledger_length,
+          memory_order_relaxed);
+      if (ledger_length > atomic_load_explicit(&h->timing.snapshot_bytes_max,
+          memory_order_relaxed)) /* one writer: the mutex holder */
+         atomic_store_explicit(&h->timing.snapshot_bytes_max, ledger_length,
+             memory_order_relaxed);
+   }
+   if (!protection && h->verifier.protect_timing_cb) {
+      uint64_t split[4] = {0};
+      h->verifier.protect_timing_cb(h->verifier.arg, split);
+      _timing_add(h, &h->timing.ledger_load, split[0]);
+      _timing_add(h, &h->timing.ledger_write, split[1]);
+      _timing_add(h, &h->timing.ledger_fsync_file, split[2]);
+      _timing_add(h, &h->timing.ledger_fsync_dir, split[3]);
+   }
    free(ledger);
    return (protection);
 }
@@ -1807,10 +2017,12 @@ _native_write(Hfs9p *h, Hfs9pEntry *e, uint32_t offset, int *refusal) {
    int error = _native_begin(h);
    if (error)
       return (error);
+   uint64_t start = _timing_us();
    ssize_t written = pwrite(h->fd[0], h->scratch, HFS9P_HEADER + length,
        (off_t)(e->native_cell * HFS9P_STRIDE +
        (offset / HFS9P_CHUNK) * (HFS9P_HEADER + HFS9P_CHUNK)));
    int native_errno = errno;
+   _timing_add(h, &h->timing.native_write, _timing_since(start));
    if (h->verifier.end_io_cb)
       h->verifier.end_io_cb(h->verifier.arg);
    if (written != (ssize_t)(HFS9P_HEADER + length))
@@ -2016,8 +2228,10 @@ _native_read(Hfs9p *h, unsigned fd, uint8_t *bytes, size_t length,
       int error = _native_begin(h);
       if (error)
          return (error);
+      uint64_t start = _timing_us();
       ssize_t got = pread(h->fd[fd], bytes + done, n, (off_t)(offset + done));
       int native_errno = errno;
+      _timing_add(h, &h->timing.native_read, _timing_since(start));
       if (h->verifier.end_io_cb)
          h->verifier.end_io_cb(h->verifier.arg);
       if (got < 0)
@@ -3105,6 +3319,8 @@ hfs9p_exchange(Hfs9pConnection *connection, const uint8_t *request, size_t lengt
       return (EINVAL);
    }
    if (pthread_mutex_trylock(&h->mutex)) {
+      _timing_refused(h, send ? &h->timing.refused_send :
+          &h->timing.refused_fetch); /* f45 */
       /* This packet has not copied or changed any endpoint bytes. Refuse SEND
        * at packet granularity, including nonzero chunks; the consumer must
        * retry the identical packet without advancing its message/claim. FETCH
@@ -3118,6 +3334,8 @@ hfs9p_exchange(Hfs9pConnection *connection, const uint8_t *request, size_t lengt
       _put(reply, *reply_length, 4);
       return (0);
    }
+   unsigned holder = send ? HFS9P_HOLDER_SEND : HFS9P_HOLDER_FETCH;
+   uint64_t held = _timing_hold_begin(h, holder); /* f45 */
    size_t body_length = 0;
    /* zq3-r13 R13-1: a failed endpoint check (the host runtime gone, a
     * revoked or replaced endpoint) used to return its errno with no reply.
@@ -3167,6 +3385,7 @@ hfs9p_exchange(Hfs9pConnection *connection, const uint8_t *request, size_t lengt
       error = 0;
    }
    _put(reply, *reply_length, 4);
+   _timing_hold_end(h, holder, held);
    pthread_mutex_unlock(&h->mutex);
    return (error);
 }
@@ -3207,6 +3426,23 @@ hfs9p_connection_delete(Hfs9pConnection *connection) {
    free(connection);
 }
 
+/* f45: a VIEW_WAIT answered (EVENT) or run out (EMPTY), with the number of
+ * native VIEW_POLLs it issued (poll_count: the first one plus each repost).
+ * An EVENT also records its native cell for the daemon's side. */
+static void
+_timing_wait_final(Hfs9p *h, Hfs9pEntry *e, bool event) {
+   uint64_t waited = _timing_since(e->wait_start_us);
+   _timing_bump(h, event ? &h->timing.wait_event : &h->timing.wait_empty);
+   _timing_bump(h, &h->timing.wait_polls[e->poll_count <= 16 ?
+       e->poll_count : 16]);
+   if (e->wait_start_us)
+      _timing_add(h, &h->timing.wait_duration, waited);
+   if (event)
+      _timing_event(h, h->timing.wait, HFS9P_TIMING_WAIT_RING,
+          &h->timing.wait_next, e->session, waited, e->guest_cell,
+          e->native_cell, e->poll_count);
+}
+
 /* Runs on an independent bounded control worker as well as nonblocking FETCH.
  * It never holds a native vnode while waiting for a recall, grant or deadline. */
 static int
@@ -3232,6 +3468,7 @@ _wait_step(Hfs9p *h, Hfs9pEntry *e) {
       if (j.tokens[event].type != '{')
          return (EINVAL);
       e->final = true;
+      _timing_wait_final(h, e, true);
       return (0);
    }
    if (!hfs9p_json_equal(&j, status, "EMPTY") ||
@@ -3240,10 +3477,15 @@ _wait_step(Hfs9p *h, Hfs9pEntry *e) {
    uint64_t now = _now();
    if (now >= e->deadline) {
       e->final = true;
+      _timing_wait_final(h, e, false);
       return (0);
    }
    if (e->poll_count >= 16 || now < e->next_poll)
       return (EAGAIN);
+   /* f45: a VIEW_WAIT -> VIEW_POLL repost, and how late after next_poll. */
+   _timing_bump(h, &h->timing.wait_reposts);
+   _timing_add(h, &h->timing.wait_repost_late,
+       _timing_since(e->next_poll * 1000));
    Hfs9pPoll *poll = calloc(1, sizeof(*poll));
    if (!poll)
       return (ENOMEM);
@@ -3283,12 +3525,24 @@ _wait_worker_cb(void *arg) {
             pthread_mutex_unlock(&h->mutex);
             break;
          }
+         uint64_t held = _timing_hold_begin(h, HFS9P_HOLDER_WORKER);
+         bool stepped = false;
          for (unsigned i = 0; i < HFS9P_ENTRIES; i++) {
             Hfs9pEntry *e = &h->entries[i];
-            if (!h->recovery_paused && e->guest && e->complete && e->wait && !e->final)
+            if (!h->recovery_paused && e->guest && e->complete && e->wait && !e->final) {
                (void)_wait_step(h, e);
+               stepped = true;
+            }
+         }
+         if (stepped) {
+            _timing_hold_end(h, HFS9P_HOLDER_WORKER, held);
+         } else { /* An idle pass every 4 ms is not recorded. */
+            atomic_store_explicit(&h->timing.holder, HFS9P_HOLDER_NONE,
+                memory_order_relaxed);
          }
          pthread_mutex_unlock(&h->mutex);
+      } else {
+         _timing_bump(h, &h->timing.worker_skipped); /* f45 */
       }
       struct timespec delay = {0, 4000000};
       (void)nanosleep(&delay, NULL);
@@ -3989,4 +4243,158 @@ hfs9p_restore(Hfs9p **out, const int fd[3], const Hfs9pEndpoint *endpoint,
    *out = h;
    return (0);
 #endif
+}
+
+/* f45 read-out (docs/lab/Exporter-guest-timing.md). Appends to a buffer that
+ * always keeps room for the closing line; a full buffer drops later lines
+ * and says so, it never overflows. */
+typedef struct {
+   char *text;
+   size_t used, limit;
+   bool truncated;
+} Hfs9pTimingText;
+
+static void
+_timing_line(Hfs9pTimingText *t, const char *format, ...)
+    __attribute__((format(printf, 2, 3)));
+
+static void
+_timing_line(Hfs9pTimingText *t, const char *format, ...) {
+   if (t->truncated)
+      return;
+   va_list arguments;
+   va_start(arguments, format);
+   int n = vsnprintf(t->text + t->used, t->limit - t->used, format, arguments);
+   va_end(arguments);
+   if (n < 0 || (size_t)n >= t->limit - t->used) {
+      t->text[t->used] = '\0';
+      t->truncated = true;
+      return;
+   }
+   t->used += (size_t)n;
+}
+
+static unsigned long long
+_timing_load(_Atomic uint64_t *value) {
+   return ((unsigned long long)atomic_load_explicit(value, memory_order_relaxed));
+}
+
+static void
+_timing_counter(Hfs9pTimingText *t, const char *name, _Atomic uint64_t *value) {
+   _timing_line(t, "counter %s %llu\n", name, _timing_load(value));
+}
+
+static void
+_timing_histogram(Hfs9pTimingText *t, const char *name,
+    Hfs9pTimingHistogram *h) {
+   _timing_line(t, "hist %s count=%llu sum_us=%llu min_us=%llu max_us=%llu log2_us=",
+       name, _timing_load(&h->count), _timing_load(&h->sum_us),
+       _timing_load(&h->min_us), _timing_load(&h->max_us));
+   for (unsigned i = 0; i < HFS9P_TIMING_BUCKETS; i++)
+      _timing_line(t, i ? ",%llu" : "%llu", _timing_load(&h->bucket[i]));
+   _timing_line(t, "\n");
+}
+
+static const char *
+_timing_holder_name(uint64_t holder) {
+   return (holder == HFS9P_HOLDER_SEND ? "send" :
+       holder == HFS9P_HOLDER_FETCH ? "fetch" :
+       holder == HFS9P_HOLDER_WORKER ? "worker" : "none");
+}
+
+/* Oldest to newest; a record being rewritten is skipped. */
+static void
+_timing_ring(Hfs9pTimingText *t, const char *kind, Hfs9pTimingEvent *ring,
+    unsigned size, _Atomic uint64_t *next) {
+   uint64_t end = atomic_load_explicit(next, memory_order_acquire);
+   for (uint64_t n = end > size ? end - size : 0; n < end; n++) {
+      Hfs9pTimingEvent *r = &ring[n % size];
+      uint64_t seq = atomic_load_explicit(&r->seq, memory_order_acquire);
+      if (seq != 2 * n + 2)
+         continue;
+      unsigned long long at = _timing_load(&r->at_us),
+          duration = _timing_load(&r->duration_us),
+          session = _timing_load(&r->session), cell = _timing_load(&r->cell),
+          detail = _timing_load(&r->detail), extra = _timing_load(&r->extra);
+      atomic_thread_fence(memory_order_acquire);
+      if (atomic_load_explicit(&r->seq, memory_order_relaxed) != seq)
+         continue;
+      if (!strcmp(kind, "long_hold"))
+         _timing_line(t, "event long_hold n=%llu at_us=%llu duration_us=%llu holder=%s\n",
+             (unsigned long long)n, at, duration, _timing_holder_name(detail));
+      else if (!strcmp(kind, "order_hold"))
+         _timing_line(t, "event order_hold n=%llu at_us=%llu duration_us=%llu session=%llu guest_cell=%llu end=%s\n",
+             (unsigned long long)n, at, duration, session, cell,
+             detail == HFS9P_ORDER_GAP ? "gap" :
+             detail == HFS9P_ORDER_EXPIRED ? "expired" : "late");
+      else
+         _timing_line(t, "event wait_event n=%llu at_us=%llu duration_us=%llu session=%llu guest_cell=%llu native_cell=%llu polls=%llu\n",
+             (unsigned long long)n, at, duration, session, cell, detail, extra);
+   }
+}
+
+uint64_t
+hfs9p_timing_generation(Hfs9p *h) {
+   return (h ? atomic_load_explicit(&h->timing.generation,
+       memory_order_relaxed) : 0);
+}
+
+size_t
+hfs9p_timing_text(Hfs9p *h, char *buffer, size_t capacity) {
+   if (!h || !buffer || capacity < HFS9P_TIMING_TEXT)
+      return (0);
+   Hfs9pTiming *m = &h->timing;
+   unsigned long long generation = _timing_load(&m->generation);
+   /* 64 bytes stay free for the truncation note and the closing line. */
+   Hfs9pTimingText t = {buffer, 0, HFS9P_TIMING_TEXT - 64, false};
+   _timing_line(&t, "hfs9p_timing_v1 generation=%llu realtime_us=%llu monotonic_us=%llu bytes=%u\n",
+       generation, (unsigned long long)_timing_clock(CLOCK_REALTIME),
+       (unsigned long long)_timing_us(), HFS9P_TIMING_TEXT);
+   _timing_counter(&t, "mutex_refused_send", &m->refused_send);
+   _timing_counter(&t, "mutex_refused_fetch", &m->refused_fetch);
+   _timing_counter(&t, "mutex_worker_skipped", &m->worker_skipped);
+   _timing_counter(&t, "mutex_refused_holder_none", &m->refused_holder[HFS9P_HOLDER_NONE]);
+   _timing_counter(&t, "mutex_refused_holder_send", &m->refused_holder[HFS9P_HOLDER_SEND]);
+   _timing_counter(&t, "mutex_refused_holder_fetch", &m->refused_holder[HFS9P_HOLDER_FETCH]);
+   _timing_counter(&t, "mutex_refused_holder_worker", &m->refused_holder[HFS9P_HOLDER_WORKER]);
+   _timing_counter(&t, "order_hold_started", &m->order_started);
+   _timing_counter(&t, "order_hold_end_gap", &m->order_gap);
+   _timing_counter(&t, "order_hold_end_expired", &m->order_expired);
+   _timing_counter(&t, "order_hold_end_late", &m->order_late);
+   _timing_counter(&t, "wait_reposts", &m->wait_reposts);
+   _timing_counter(&t, "wait_final_event", &m->wait_event);
+   _timing_counter(&t, "wait_final_empty", &m->wait_empty);
+   _timing_counter(&t, "snapshot_bytes_last", &m->snapshot_bytes_last);
+   _timing_counter(&t, "snapshot_bytes_max", &m->snapshot_bytes_max);
+   _timing_line(&t, "dist wait_polls_at_final ");
+   for (unsigned i = 0; i < 17; i++)
+      _timing_line(&t, i ? ",%llu" : "%llu", _timing_load(&m->wait_polls[i]));
+   _timing_line(&t, "\n");
+   _timing_histogram(&t, "mutex_hold_send", &m->hold_send);
+   _timing_histogram(&t, "mutex_hold_fetch", &m->hold_fetch);
+   _timing_histogram(&t, "mutex_hold_worker", &m->hold_worker);
+   _timing_histogram(&t, "mutex_refused_hold_age", &m->refused_age);
+   _timing_histogram(&t, "order_hold", &m->order_hold);
+   _timing_histogram(&t, "wait_duration", &m->wait_duration);
+   _timing_histogram(&t, "wait_repost_late", &m->wait_repost_late);
+   _timing_histogram(&t, "snapshot_encode", &m->snapshot_encode);
+   _timing_histogram(&t, "snapshot_protect", &m->snapshot_protect);
+   _timing_histogram(&t, "ledger_load", &m->ledger_load);
+   _timing_histogram(&t, "ledger_write", &m->ledger_write);
+   _timing_histogram(&t, "ledger_fsync_file", &m->ledger_fsync_file);
+   _timing_histogram(&t, "ledger_fsync_dir", &m->ledger_fsync_dir);
+   _timing_histogram(&t, "native_write", &m->native_write);
+   _timing_histogram(&t, "native_read", &m->native_read);
+   _timing_ring(&t, "long_hold", m->long_hold, HFS9P_TIMING_RING, &m->long_hold_next);
+   _timing_ring(&t, "order_hold", m->order, HFS9P_TIMING_RING, &m->order_next);
+   _timing_ring(&t, "wait_event", m->wait, HFS9P_TIMING_WAIT_RING, &m->wait_next);
+   t.limit = HFS9P_TIMING_TEXT;
+   if (t.truncated) {
+      t.truncated = false;
+      _timing_line(&t, "truncated\n");
+   }
+   _timing_line(&t, "end generation=%llu\n", generation);
+   memset(buffer + t.used, ' ', HFS9P_TIMING_TEXT - t.used);
+   buffer[HFS9P_TIMING_TEXT - 1] = '\n';
+   return (HFS9P_TIMING_TEXT);
 }

@@ -55,10 +55,15 @@ typedef struct {
    uint8_t sessions[16][16];
    char names[16][65];
    bool connections[16];
+   /* f45 timing file (only the heartbeat thread touches these after start). */
+   int timing_fd;
+   bool timing_open;
+   bool timing_written;
+   uint64_t timing_generation;
 } Hfs9pSupervisor;
 
 static Hfs9pSupervisor OWNER = {.mutex = PTHREAD_MUTEX_INITIALIZER,
-    .fd = {-1, -1, -1}, .sequence = 1};
+    .fd = {-1, -1, -1}, .sequence = 1, .timing_fd = -1};
 static bool ATTEMPTED;
 
 static void
@@ -431,12 +436,62 @@ _protect_cb(void *arg, const uint8_t *bytes, size_t length) {
    return (error);
 }
 
+/* f45 (docs/lab/Exporter-guest-timing.md): the backend's timing records as
+ * one fixed-size text file, "timing", beside the forwarding ledger. Evidence
+ * only: a refused create or write is ignored and never fences, delays or
+ * fails the exporter. The file holds counters and durations, no claim, key
+ * or token bytes. It is rewritten in place (no fsync, no rename), so its
+ * size never changes; a reader that sees different generations on its
+ * first and last lines read a torn copy and reads again. */
+static int
+_timing_open(int directory) {
+   int fd = openat(directory, "timing", O_WRONLY | O_CREAT | O_EXCL |
+       O_NOFOLLOW | O_CLOEXEC, 0600);
+   return (fd < 0 ? -1 : fd);
+}
+
+static int
+_timing_store(int fd, const char *text, size_t length) {
+   if (fd < 0)
+      return (EBADF);
+   /* lseek+write, not pwrite: restart_child.c renames pwrite for the native
+    * FUSE fixture before unistd.h is seen. Only the heartbeat uses this fd. */
+   if (lseek(fd, 0, SEEK_SET) < 0)
+      return (errno);
+   ssize_t written = write(fd, text, length);
+   return (written < 0 ? errno : (size_t)written != length ? EIO : 0);
+}
+
+/* Once per heartbeat, outside the supervisor mutex, only when a record was
+ * added since the last write. Reads the backend without its mutex. */
+static void
+_timing_tick(Hfs9pSupervisor *s) {
+   static char text[HFS9P_TIMING_TEXT];
+   if (!s->timing_open || !s->backend)
+      return;
+   uint64_t generation = hfs9p_timing_generation(s->backend);
+   if (s->timing_written && generation == s->timing_generation)
+      return;
+   if (hfs9p_timing_text(s->backend, text, sizeof(text)) != sizeof(text))
+      return;
+   if (!_timing_store(s->timing_fd, text, sizeof(text))) {
+      s->timing_generation = generation;
+      s->timing_written = true;
+   }
+}
+
+static void
+_protect_timing_cb(void *arg, uint64_t us[4]) {
+   hfs9p_ledger_last_timing(((Hfs9pSupervisor *)arg)->ledger, us);
+}
+
 static void *
 _heartbeat_cb(void *arg) {
    Hfs9pSupervisor *s = arg;
    for (;;) {
       struct timespec pause = {1, 0};
       (void)nanosleep(&pause, NULL);
+      _timing_tick(s);
       pthread_mutex_lock(&s->mutex);
       int error = _verify_locked(s);
       pthread_mutex_unlock(&s->mutex);
@@ -512,6 +567,10 @@ hfs9p_supervisor_start_tuple(int parent, const char *name, const uint8_t *scope,
       if (fd >= 0 && close(fd) && !error) error = errno;
       if (!error && fsync(directory)) error = errno;
    }
+   if (!error) { /* f45: optional evidence; a failed create is no error. */
+      s->timing_fd = _timing_open(directory);
+      s->timing_open = s->timing_fd >= 0;
+   }
    if (!error) {
       uint8_t claim[72] = {0}; memcpy(claim, s->tuple, 40);
       error = _request(s, 1, claim, sizeof(claim));
@@ -529,7 +588,7 @@ hfs9p_supervisor_start_tuple(int parent, const char *name, const uint8_t *scope,
 #endif
    if (!error) error = _verify_locked(s);
    Hfs9pVerifier verifier = {s, _claim_cb, _protect_cb, _verify_cb,
-       _begin_io_cb, _end_io_cb, _controller_cb};
+       _begin_io_cb, _end_io_cb, _controller_cb, _protect_timing_cb};
    if (!error) error = NATIVE_CONSTRUCT(&s->backend, s->fd, &s->endpoint, verifier);
    /* The wait worker started by the constructor may already hold the backend
     * mutex: bounded contention wait, not a refusal (_backend_contended). */

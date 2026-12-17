@@ -451,7 +451,7 @@ diff --git a/fs/9p/hfs_view.h b/fs/9p/hfs_view.h
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_view.h
-@@ -0,0 +1,351 @@
+@@ -0,0 +1,393 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef FS_9P_HFS_VIEW_H
 +#define FS_9P_HFS_VIEW_H
@@ -649,6 +649,11 @@ new file mode 100644
 +	u32 nr_cached;
 +	bool quiescent;
 +	enum hfs_view_phase phase;
++	/* f45 timing only: nanoseconds hfs_view_stop's last call waited for
++	 * in-flight view users (its wait_event on !active). Written by that
++	 * call, read by the event executor; never a decision input.
++	 */
++	u64 stop_wait_ns;
 +};
 +
 +/* A stamp is local physical-cache state; it is never a normal certificate. */
@@ -802,17 +807,55 @@ new file mode 100644
 +int hfs_view_reopen(struct hfs_view *view, const uuid_t *recall, u64 sequence);
 +void hfs_view_fence(struct hfs_view *view);
 +
++/* f45 (docs/lab/Exporter-guest-timing.md): one recall phase as the guest
++ * saw it. Times are ktime_get_ns() (monotonic) except arrival_real_ns
++ * (ktime_get_real_ns(), the wall clock d45 aligns with host at_us).
++ * Evidence only: nothing here decides, blocks or fails a recall.
++ */
++struct hfs_recall_timing {
++	uuid_t session;
++	u64 sequence;		/* host event sequence, 0 if unreadable */
++	u64 arrival_real_ns;
++	u64 arrival_ns;		/* EVENT reply taken by the poll worker (DRAINED: work queued) */
++	u64 start_ns;		/* first executor attempt */
++	u64 stop_wait_ns;	/* hfs_view_stop's wait for in-flight users (RECALL) */
++	u64 ack_send_ns;	/* last attempt: VIEW_ACK handed to hfs_control */
++	u64 ack_reply_ns;	/* last attempt: hfs_control returned */
++	u64 done_ns;		/* executor finished with the event */
++	u32 attempts;		/* executor runs (EAGAIN/EBUSY retries + 1) */
++	int result;		/* 0 or the error the executor stopped on */
++	char event[24];		/* host event phase */
++	char ack[24];		/* ACK phase sent ("-" if none) */
++	char status[24];	/* host reply status ("" if none) */
++};
++
++/* The record an executor is building; json identifies its event across
++ * EAGAIN/EBUSY retries and is cleared when the record is committed.
++ */
++struct hfs_recall_clock {
++	const struct hfs_json *json;
++	struct hfs_recall_timing record;
++};
++
++/* f45: the recall phase timing records as text, for the kernfs file
++ * /sys/kernel/homelabfs/recall_timing_v1 (hfs_controlled_artifacts.c).
++ * docs/lab/Exporter-guest-timing.md defines the fields.
++ */
++struct seq_file;
++int hfs_mmap_timing_show(struct seq_file *file, void *unused);
++
 +#endif
 diff --git a/fs/9p/hfs_view.c b/fs/9p/hfs_view.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_view.c
-@@ -0,0 +1,1671 @@
+@@ -0,0 +1,1675 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Physical retained-cache admission and all-alias PTE/TLB/MMU quiescence. */
 +#include <linux/mm.h>
 +#include <linux/pagemap.h>
 +#include <linux/slab.h>
++#include <linux/timekeeping.h>
 +#include <linux/vmalloc.h>
 +#include <linux/migrate.h>
 +#include <linux/writeback.h>
@@ -1741,6 +1784,7 @@ new file mode 100644
 +int hfs_view_stop(struct hfs_view *view, const uuid_t *generation,
 +		  const uuid_t *recall, u64 sequence)
 +{
++	u64 waited;
 +	struct hfs_inode *object;
 +	struct hfs_cache_page *entry;
 +	struct hfs_cache_grant *grant;
@@ -1793,7 +1837,9 @@ new file mode 100644
 +	}
 +	spin_unlock_irqrestore(&view->lock, flags);
 +	/* No mmap/i_mmap/page/PTE lock is held while joining token holders. */
++	waited = ktime_get_ns();
 +	wait_event(view->wait, !READ_ONCE(view->active));
++	WRITE_ONCE(view->stop_wait_ns, ktime_get_ns() - waited); /* f45 */
 +	spin_lock_irqsave(&view->lock, flags);
 +	if (view->phase != HFS_VIEW_RECALLING) {
 +		spin_unlock_irqrestore(&view->lock, flags);
@@ -5469,7 +5515,7 @@ diff --git a/fs/9p/hfs_mmap.c b/fs/9p/hfs_mmap.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_mmap.c
-@@ -0,0 +1,2919 @@
+@@ -0,0 +1,3125 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Retained file mappings: physical stopped installation and reserved drains. */
 +#include <linux/mm.h>
@@ -5480,6 +5526,8 @@ new file mode 100644
 +#include <linux/delay.h>
 +#include <linux/highmem.h>
 +#include <linux/user_namespace.h>
++#include <linux/seq_file.h>
++#include <linux/timekeeping.h>
 +#include "hfs.h"
 +#include "hfs_received.h"
 +#include "hfs_controlled.h"
@@ -5760,6 +5808,17 @@ new file mode 100644
 +	char event_phase[24];
 +	const char *ack_phase;
 +	char ack_status[24];
++	/* f45 timing. pending_arrival*[] parallel pending[] under control->lock;
++	 * the rest is written only by event_queue work, like the fields above.
++	 */
++	u64 pending_arrival[HFS_MMAP_EVENTS_MAX];
++	u64 pending_arrival_real[HFS_MMAP_EVENTS_MAX];
++	u64 drained_queued;
++	u64 drained_queued_real;
++	u64 ack_send_ns;
++	u64 ack_reply_ns;
++	struct hfs_recall_clock event_clock;
++	struct hfs_recall_clock drained_clock;
 +};
 +
 +static void hfs_mmap_control_release(struct kref *refs)
@@ -5912,8 +5971,11 @@ new file mode 100644
 +	control->ack_phase = phase;
 +	control->ack_status[0] = 0;
 +	err = payload->error ?: hfs_controlled_before_ack(view, event, body, phase, payload);
-+	if (!err)
++	if (!err) {
++		control->ack_send_ns = ktime_get_ns(); /* f45 */
 +		err = hfs_control(session, "VIEW_ACK", payload, true, &reply);
++		control->ack_reply_ns = ktime_get_ns();
++	}
 +	if (err)
 +		return err;
 +	result = hfs_json_field(reply, 0, "payload");
@@ -6032,6 +6094,176 @@ new file mode 100644
 +		      control->event_phase, sizeof(control->event_phase));
 +	control->ack_phase = NULL;
 +	control->ack_status[0] = 0;
++}
++
++/* f45: every committed recall phase record of this boot, all mounts. A
++ * fixed ring (oldest overwritten) and fixed log2 histograms: bucket i > 0
++ * holds [2^(i-1), 2^i) microseconds, bucket 0 holds 0, the last bucket
++ * everything from 2^22 us up. The lock is held only to copy a record in or
++ * the whole state out, never across a wait, an allocation or printing.
++ */
++#define HFS_RECALL_TIMING_RING 128U
++#define HFS_RECALL_TIMING_BUCKETS 24U
++
++struct hfs_recall_histogram {
++	u64 count, sum_us, max_us;
++	u64 bucket[HFS_RECALL_TIMING_BUCKETS];
++};
++
++struct hfs_recall_timings {
++	u64 records;		/* committed, also the next ring slot */
++	u64 failed;		/* records with result != 0 */
++	u64 retries;		/* executor attempts beyond each record's first */
++	struct hfs_recall_histogram queue, stop_wait, ack_rtt, total;
++	struct hfs_recall_timing ring[HFS_RECALL_TIMING_RING];
++};
++
++static struct hfs_recall_timings hfs_recall_timings;
++static DEFINE_SPINLOCK(hfs_recall_timings_lock);
++
++static u64 hfs_timing_us(u64 from, u64 to)
++{
++	return from && to > from ? div_u64(to - from, NSEC_PER_USEC) : 0;
++}
++
++static void hfs_timing_add(struct hfs_recall_histogram *h, u64 us)
++{
++	u32 b = 0;
++
++	while (b + 1 < HFS_RECALL_TIMING_BUCKETS && (us >> b))
++		b++;
++	h->bucket[b]++;
++	h->count++;
++	h->sum_us += us;
++	if (us > h->max_us)
++		h->max_us = us;
++}
++
++/* A new record when json is not the event this clock is already timing. */
++static void hfs_mmap_timing_start(struct hfs_mmap_control *control,
++				  struct hfs_recall_clock *clock,
++				  const struct hfs_json *json, u64 arrival,
++				  u64 arrival_real)
++{
++	int event;
++
++	control->ack_send_ns = 0;
++	control->ack_reply_ns = 0;
++	if (clock->json == json)
++		return;
++	memset(&clock->record, 0, sizeof(clock->record));
++	clock->json = json;
++	clock->record.session = control->view->session->enrollment.session;
++	clock->record.arrival_ns = arrival;
++	clock->record.arrival_real_ns = arrival_real;
++	clock->record.start_ns = ktime_get_ns();
++	event = hfs_json_field(json, hfs_json_field(json, 0, "payload"), "event");
++	if (hfs_json_u64(json, hfs_json_field(json, event, "sequence"),
++			 &clock->record.sequence))
++		clock->record.sequence = 0;
++}
++
++/* After each executor attempt: the ACK times of this attempt, the stop
++ * wait if hfs_view_stop ran, and the names hfs_mmap_fail would print.
++ */
++static void hfs_mmap_timing_attempt(struct hfs_mmap_control *control,
++				    struct hfs_recall_clock *clock)
++{
++	struct hfs_recall_timing *r = &clock->record;
++	u64 waited = READ_ONCE(control->view->stop_wait_ns);
++
++	r->attempts++;
++	if (waited) {
++		r->stop_wait_ns += waited;
++		WRITE_ONCE(control->view->stop_wait_ns, 0);
++	}
++	if (control->ack_send_ns) {
++		r->ack_send_ns = control->ack_send_ns;
++		r->ack_reply_ns = control->ack_reply_ns;
++	}
++	strscpy(r->event, control->event_phase, sizeof(r->event));
++	strscpy(r->ack, control->ack_phase ?: "-", sizeof(r->ack));
++	strscpy(r->status, control->ack_status, sizeof(r->status));
++}
++
++static void hfs_mmap_timing_done(struct hfs_recall_clock *clock, int result)
++{
++	struct hfs_recall_timing *r = &clock->record;
++	struct hfs_recall_timings *t = &hfs_recall_timings;
++	unsigned long flags;
++
++	if (!clock->json)
++		return;
++	clock->json = NULL;
++	r->result = result;
++	r->done_ns = ktime_get_ns();
++	spin_lock_irqsave(&hfs_recall_timings_lock, flags);
++	t->ring[t->records % HFS_RECALL_TIMING_RING] = *r;
++	t->records++;
++	t->failed += result != 0;
++	t->retries += r->attempts > 1 ? r->attempts - 1 : 0;
++	hfs_timing_add(&t->queue, hfs_timing_us(r->arrival_ns, r->start_ns));
++	if (!strcmp(r->event, "RECALL"))
++		hfs_timing_add(&t->stop_wait, div_u64(r->stop_wait_ns, NSEC_PER_USEC));
++	if (r->ack_send_ns)
++		hfs_timing_add(&t->ack_rtt, hfs_timing_us(r->ack_send_ns, r->ack_reply_ns));
++	hfs_timing_add(&t->total, hfs_timing_us(r->arrival_ns, r->done_ns));
++	spin_unlock_irqrestore(&hfs_recall_timings_lock, flags);
++}
++
++static void hfs_timing_show_histogram(struct seq_file *file, const char *name,
++				      const struct hfs_recall_histogram *h)
++{
++	u32 i;
++
++	seq_printf(file, "hist %s count=%llu sum_us=%llu max_us=%llu log2_us=",
++		   name, h->count, h->sum_us, h->max_us);
++	for (i = 0; i < HFS_RECALL_TIMING_BUCKETS; i++)
++		seq_printf(file, i ? ",%llu" : "%llu", h->bucket[i]);
++	seq_putc(file, '\n');
++}
++
++/* The kernfs read side: copy under the lock, print outside it. Records are
++ * printed oldest first; offsets are microseconds after arrival.
++ */
++int hfs_mmap_timing_show(struct seq_file *file, void *unused)
++{
++	struct hfs_recall_timings *copy;
++	unsigned long flags;
++	u64 n, first;
++
++	copy = kvmalloc(sizeof(*copy), GFP_KERNEL);
++	if (!copy)
++		return -ENOMEM;
++	spin_lock_irqsave(&hfs_recall_timings_lock, flags);
++	*copy = hfs_recall_timings;
++	spin_unlock_irqrestore(&hfs_recall_timings_lock, flags);
++	seq_printf(file, "hfs_recall_timing_v1 records=%llu failed=%llu retries=%llu realtime_us=%llu monotonic_us=%llu\n",
++		   copy->records, copy->failed, copy->retries,
++		   div_u64(ktime_get_real_ns(), NSEC_PER_USEC),
++		   div_u64(ktime_get_ns(), NSEC_PER_USEC));
++	hfs_timing_show_histogram(file, "queue", &copy->queue);
++	hfs_timing_show_histogram(file, "stop_wait", &copy->stop_wait);
++	hfs_timing_show_histogram(file, "ack_rtt", &copy->ack_rtt);
++	hfs_timing_show_histogram(file, "total", &copy->total);
++	first = copy->records > HFS_RECALL_TIMING_RING ?
++		copy->records - HFS_RECALL_TIMING_RING : 0;
++	for (n = first; n < copy->records; n++) {
++		const struct hfs_recall_timing *r = &copy->ring[n % HFS_RECALL_TIMING_RING];
++
++		seq_printf(file, "record n=%llu session=%pUb sequence=%llu event=%s ack=%s status=%s result=%d arrival_real_us=%llu queue_us=%llu stop_wait_us=%llu ack_send_us=%llu ack_reply_us=%llu done_us=%llu attempts=%u\n",
++			   n, &r->session, r->sequence, r->event[0] ? r->event : "-",
++			   r->ack[0] ? r->ack : "-", r->status[0] ? r->status : "-",
++			   r->result, div_u64(r->arrival_real_ns, NSEC_PER_USEC),
++			   hfs_timing_us(r->arrival_ns, r->start_ns),
++			   div_u64(r->stop_wait_ns, NSEC_PER_USEC),
++			   hfs_timing_us(r->arrival_ns, r->ack_send_ns),
++			   hfs_timing_us(r->arrival_ns, r->ack_reply_ns),
++			   hfs_timing_us(r->arrival_ns, r->done_ns), r->attempts);
++	}
++	seq_printf(file, "end records=%llu\n", copy->records);
++	kvfree(copy);
++	return 0;
 +}
 +
 +static void hfs_mmap_drains(struct work_struct *work)
@@ -6154,6 +6386,8 @@ new file mode 100644
 +			if (!err) {
 +				hfs_json_free(control->drain_event);
 +				control->drain_event = retained;
++				control->drained_queued = ktime_get_ns(); /* f45 */
++				control->drained_queued_real = ktime_get_real_ns();
 +				queue_delayed_work(control->event_queue, &control->drained, 0);
 +			}
 +		}
@@ -6193,18 +6427,23 @@ new file mode 100644
 +	    READ_ONCE(control->error))
 +		return;
 +	hfs_mmap_note_event(control, json);
++	hfs_mmap_timing_start(control, &control->drained_clock, json,
++			      control->drained_queued, control->drained_queued_real);
 +	err = READ_ONCE(view->phase) == HFS_VIEW_DRAINED ? 0 : hfs_mmap_finish_drained(view);
 +	if (!err) {
 +		body = hfs_json_field(json, 0, "payload");
 +		event = hfs_json_field(json, body, "event");
 +		err = hfs_mmap_ack(control, json, event, "DRAINED", true, true);
 +	}
++	hfs_mmap_timing_attempt(control, &control->drained_clock);
 +	if (err == -EAGAIN || err == -EBUSY) {
 +		if (!READ_ONCE(control->stopping))
 +			queue_delayed_work(control->event_queue, &control->drained, msecs_to_jiffies(10));
 +	} else if (err) {
++		hfs_mmap_timing_done(&control->drained_clock, err);
 +		hfs_mmap_fail_event(control, err, "DRAINED");
 +	} else {
++		hfs_mmap_timing_done(&control->drained_clock, 0);
 +		control->drained_acked = true;
 +	}
 +}
@@ -6215,21 +6454,28 @@ new file mode 100644
 +						       struct hfs_mmap_control, events);
 +	struct hfs_json *json;
 +	unsigned long flags;
-+	u64 sequence;
++	u64 sequence, arrival = 0, arrival_real = 0;
 +	int body, event, err;
 +
 +	spin_lock_irqsave(&control->lock, flags);
 +	json = control->count ? control->pending[control->head] : NULL;
++	if (json) {
++		arrival = control->pending_arrival[control->head];
++		arrival_real = control->pending_arrival_real[control->head];
++	}
 +	spin_unlock_irqrestore(&control->lock, flags);
 +	if (!json || READ_ONCE(control->stopping) || READ_ONCE(control->error))
 +		return;
 +	hfs_mmap_note_event(control, json);
++	hfs_mmap_timing_start(control, &control->event_clock, json, arrival, arrival_real);
 +	err = hfs_mmap_process(control, json);
++	hfs_mmap_timing_attempt(control, &control->event_clock);
 +	if (err == -EAGAIN || err == -EBUSY) {
 +		if (!READ_ONCE(control->stopping))
 +			queue_delayed_work(control->event_queue, &control->events, msecs_to_jiffies(10));
 +		return;
 +	}
++	hfs_mmap_timing_done(&control->event_clock, err);
 +	if (err) {
 +		hfs_mmap_fail_event(control, err, "EVENT");
 +		return;
@@ -6346,7 +6592,8 @@ new file mode 100644
 +	int event = hfs_json_field(reply, body, "event");
 +	unsigned long flags;
 +	uuid_t recall;
-+	u64 sequence;
++	u64 sequence, arrival, arrival_real;
++	u32 slot;
 +	int err;
 +
 +	if (hfs_json_exact(reply, body, "event,status"))
@@ -6364,8 +6611,13 @@ new file mode 100644
 +	err = hfs_mmap_event_check(control->view, reply, event, &sequence, &recall);
 +	if (err || sequence <= after)
 +		return err ?: -ESTALE;
++	arrival = ktime_get_ns(); /* f45: the guest has the EVENT */
++	arrival_real = ktime_get_real_ns();
 +	spin_lock_irqsave(&control->lock, flags);
-+	control->pending[(control->head + control->count) % ARRAY_SIZE(control->pending)] = reply;
++	slot = (control->head + control->count) % ARRAY_SIZE(control->pending);
++	control->pending[slot] = reply;
++	control->pending_arrival[slot] = arrival;
++	control->pending_arrival_real[slot] = arrival_real;
 +	control->count++;
 +	control->delivered = sequence;
 +	spin_unlock_irqrestore(&control->lock, flags);

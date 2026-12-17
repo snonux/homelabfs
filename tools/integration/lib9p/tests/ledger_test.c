@@ -66,7 +66,13 @@ main(int argc, char **argv) {
    assert(!hfs9p_ledger_claim(l, &ep, zero));
    payload_version(first, 1, 1);
    payload_version(second, 2, 1);
+   uint64_t split[4] = {1, 1, 1, 1};
+   hfs9p_ledger_last_timing(NULL, split); /* f45: no ledger, no time. */
+   assert(!split[0] && !split[1] && !split[2] && !split[3]);
    assert(!hfs9p_ledger_protect(l, first, sizeof(first)));
+   hfs9p_ledger_last_timing(l, split); /* load, write, fsync file, dir */
+   assert(split[0] + split[1] + split[2] + split[3] > 0 &&
+       split[2] < 60000000 && split[3] < 60000000);
    assert(hfs9p_ledger_claim(l, &ep, zero) == ESTALE);
    assert(!hfs9p_ledger_claim(l, &ep, first + 96));
    ep.node[0]++;
