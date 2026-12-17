@@ -16,6 +16,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/vfs"
+	"git.buetow.org/homelabfs/internal/workstats"
 )
 
 type frameReader interface {
@@ -269,6 +270,7 @@ func consume(stream Stream, summary *Summary, state *scanState, r record.Record,
 	}
 	if summary.Seal == nil {
 		_, _ = state.digest.Write(data)
+		workstats.Hashed(len(data))
 		state.count++
 	}
 	state.last = r.Header.Sequence
