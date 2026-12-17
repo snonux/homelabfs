@@ -20,6 +20,8 @@ func checkAllOrigin(c Config, statusOnly bool) error {
 	switch {
 	case !c.AllOrigin && (c.AllOriginAuthority != "" || c.AllOriginCluster != "" || c.AllOriginPort != 0):
 		return fmt.Errorf("all_origin_authority, all_origin_cluster and all_origin_port require all_origin")
+	case !c.AllOrigin && hasW1Key(c):
+		return fmt.Errorf("the W1 keys (all_origin_readiness, _promises, _promise_generation, _etcd_*, _admin, _transition) require all_origin")
 	case !c.AllOrigin:
 		return nil
 	case c.AllOriginPort < 0 || c.AllOriginPort > 65535:
@@ -38,6 +40,9 @@ func checkAllOrigin(c Config, statusOnly bool) error {
 				return fmt.Errorf("%s overlaps %s %s", key.field, tree.field, tree.path)
 			}
 		}
+	}
+	if err := checkW1Keys(c, statusOnly); err != nil {
+		return err
 	}
 	if statusOnly {
 		return nil

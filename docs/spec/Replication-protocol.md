@@ -1999,11 +1999,10 @@ behaviour, and the single-node path zq3 tests is not changed:
 
 #### Not done (remaining W1 work)
 
-- **Daemon configuration.** No `daemoncli` key sets `Readiness`,
-  `Promises` or the admin hooks: `replication-serve` runs no admin socket
-  and has no coordination client, so there is nothing yet to read the
-  observations or supply grants. Next slice: opt-in keys plus an admin
-  socket on the serve path.
+- **Daemon configuration.** Done by task 155: opt-in keys on
+  `replication-serve` set `Readiness`, `Promises` (with an etcd grant
+  client) and the admin hooks. Details, defaults and the default-path proof:
+  [W1 daemon configuration (155)](Replication-protocol-W1-config.md).
 - **Transition controller driving readiness.** The controller is observed
   only. Its install (`transition.InstallLocal`) is not routed through
   `Replication.Install`, and no real participants (closers, surveyors,

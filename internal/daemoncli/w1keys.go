@@ -1,0 +1,190 @@
+package daemoncli
+
+// The W1 options on the replication serve path (task 155, the y45 split's
+// Y3; Replication-protocol.md, "W1 daemon configuration"). Every key is off
+// by default, allowed only with all_origin and read only by
+// replication-serve; serve, mount and the controlled runtime still refuse
+// all_origin. With every key absent the serve path builds exactly what it
+// built before: no readiness gate, no promise store, no coordination
+// client, no admin socket. Defaults recorded under Paul's standing rule
+// (fail closed, smallest scope, feature deferred):
+//
+//   - formation has no key of its own: normalnode makes the first-start
+//     formation steps available exactly when readiness gating is on, and no
+//     daemon command or admin control exposes them (deferred), so a gated
+//     replication-serve never reports SERVING by itself;
+//   - the admin socket is a fixed name in the control directory, one per
+//     lifetime (the lifetime lock admits one replication-serve per control
+//     directory), distinct from the single-node daemon's per-volume socket;
+//     it never enables a control: test-fault and every unknown name are
+//     denied and audited;
+//   - promises without the etcd keys have no grant reader: coordination is
+//     unreachable, no startup floor completes and nothing is installed.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"golang.org/x/sys/unix"
+)
+
+// The replication-serve admin socket and its audit log in control_dir.
+const (
+	serveAdminSocket = "replication-admin.sock"
+	serveAdminAudit  = "replication-admin.audit.jsonl"
+)
+
+// hasW1Key reports whether any W1 key is set.
+func hasW1Key(c Config) bool {
+	return c.AllOriginReadiness || c.AllOriginPromises || c.AllOriginPromiseGeneration != "" || len(c.AllOriginEtcdEndpoints) > 0 ||
+		c.AllOriginEtcdCA != "" || c.AllOriginEtcdCert != "" || c.AllOriginEtcdKey != "" || c.AllOriginAdmin || c.AllOriginTransition
+}
+
+// checkW1Keys validates the W1 keys. It runs after checkAllOrigin's own
+// checks, only with all_origin set.
+// Status admission (statusOnly) does not inspect the key file.
+func checkW1Keys(c Config, statusOnly bool) error {
+	etcd := len(c.AllOriginEtcdEndpoints) > 0 || c.AllOriginEtcdCA != "" || c.AllOriginEtcdCert != "" || c.AllOriginEtcdKey != ""
+	switch {
+	case c.AllOriginTransition && (!c.AllOriginAdmin || !c.AllOriginReadiness):
+		return fmt.Errorf("all_origin_transition requires all_origin_admin and all_origin_readiness")
+	case c.AllOriginPromiseGeneration != "" && !c.AllOriginPromises:
+		return fmt.Errorf("all_origin_promise_generation requires all_origin_promises")
+	case etcd && !c.AllOriginPromises:
+		return fmt.Errorf("the all_origin_etcd keys require all_origin_promises")
+	case etcd && (len(c.AllOriginEtcdEndpoints) == 0 || c.AllOriginEtcdCA == "" || c.AllOriginEtcdCert == "" || c.AllOriginEtcdKey == ""):
+		return fmt.Errorf("all_origin_etcd_endpoints, all_origin_etcd_ca, all_origin_etcd_cert and all_origin_etcd_key go together")
+	case len(c.AllOriginEtcdEndpoints) > 16:
+		return fmt.Errorf("at most 16 all_origin_etcd_endpoints")
+	}
+	for _, endpoint := range c.AllOriginEtcdEndpoints {
+		// coord.NewEtcd's rule, checked here so loadConfig refuses it.
+		u, err := url.Parse(endpoint)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+			return fmt.Errorf("all_origin_etcd_endpoints must be https authorities: %q", endpoint)
+		}
+	}
+	if c.AllOriginPromises {
+		if g, err := fsapi.ParseUUID(c.AllOriginPromiseGeneration); err != nil || !g.Valid() {
+			return fmt.Errorf("all_origin_promises requires a valid all_origin_promise_generation UUID: %q", c.AllOriginPromiseGeneration)
+		}
+	}
+	for _, key := range []struct{ field, path string }{{"all_origin_etcd_ca", c.AllOriginEtcdCA}, {"all_origin_etcd_cert", c.AllOriginEtcdCert}, {"all_origin_etcd_key", c.AllOriginEtcdKey}} {
+		if key.path == "" {
+			continue
+		}
+		if !filepath.IsAbs(key.path) || filepath.Clean(key.path) != key.path || key.path == "/" {
+			return fmt.Errorf("%s must be clean, absolute and below root: %q", key.field, key.path)
+		}
+		for _, tree := range []struct{ field, path string }{{"volume_dir", c.VolumeDir}, {"mountpoint", c.Mountpoint}} {
+			if containsPath(tree.path, key.path) || containsPath(key.path, tree.path) {
+				return fmt.Errorf("%s overlaps %s %s", key.field, tree.field, tree.path)
+			}
+		}
+	}
+	if statusOnly || c.AllOriginEtcdKey == "" {
+		return nil
+	}
+	return checkPrivateKeyFile(c.AllOriginEtcdKey)
+}
+
+// checkPrivateKeyFile refuses a client key that is not a regular file (a
+// symlink included), not owned by the daemon's effective UID, or readable
+// or writable by group or others, as ssh refuses a private key.
+func checkPrivateKeyFile(name string) error {
+	var st unix.Stat_t
+	if err := unix.Lstat(name, &st); err != nil {
+		return fmt.Errorf("all_origin_etcd_key: %w", err)
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Uid != uint32(os.Geteuid()) || st.Mode&0o077 != 0 {
+		return fmt.Errorf("all_origin_etcd_key must be a regular file owned by the daemon uid with no group or other access: %s", name)
+	}
+	return nil
+}
+
+// serveReplication is the serve path's replication wiring. With every W1
+// key absent it is what replication-serve built before task 155: Enabled,
+// the authority file, the role state and a carrier, and nothing else.
+// grants is nil unless the etcd keys are set.
+func serveReplication(c Config, roles *normalnode.RoleConfig, grants promise.GrantReader) normalnode.ReplicationConfig {
+	r := normalnode.ReplicationConfig{Enabled: true, AuthorityFile: c.AllOriginAuthority, Roles: roles, Carrier: &normalnode.CarrierOptions{}}
+	if c.AllOriginReadiness {
+		r.Readiness = &normalnode.ReadinessOptions{}
+	}
+	if c.AllOriginPromises {
+		generation, _ := fsapi.ParseUUID(c.AllOriginPromiseGeneration) // checked by loadConfig
+		r.Promises = &normalnode.PromiseOptions{Generation: generation, Grants: grants}
+	}
+	return r
+}
+
+// openGrants opens the etcd grant client (daemon capability, verified
+// mutual TLS) for cluster when the etcd keys are set; otherwise it returns
+// nil and opens nothing.
+func openGrants(ctx context.Context, c Config, cluster fsapi.UUID, timeout time.Duration) (*coord.Client, error) {
+	if !c.AllOriginPromises || len(c.AllOriginEtcdEndpoints) == 0 {
+		return nil, nil
+	}
+	client, err := coord.NewEtcd(ctx, coord.EtcdConfig{Cluster: cluster, Capability: coord.Daemon, Endpoints: c.AllOriginEtcdEndpoints,
+		CAFile: c.AllOriginEtcdCA, CertFile: c.AllOriginEtcdCert, KeyFile: c.AllOriginEtcdKey, DialTimeout: timeout, RequestTimeout: timeout})
+	if err != nil {
+		return nil, fmt.Errorf("all_origin_etcd: %w", err)
+	}
+	return client, nil
+}
+
+// grantReader is client as a GrantReader, and a nil interface (not a typed
+// nil) without one: PromiseOptions reads nil as unreachable coordination.
+func grantReader(client *coord.Client) promise.GrantReader {
+	if client == nil {
+		return nil
+	}
+	return client
+}
+
+// startServeAdmin opens the replication-serve admin socket when
+// all_origin_admin is set. Status names the node and no volume (the serve
+// path serves no filesystem); readiness and transition are admitted only
+// with their keys. The target generation is this lifetime's incarnation.
+func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node) (_ *adminService, retErr error) {
+	if !c.AllOriginAdmin {
+		return nil, nil
+	}
+	a, err := admin.OpenAudit(ctx, filepath.Join(c.ControlDir, serveAdminAudit))
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if retErr != nil {
+			retErr = errors.Join(retErr, a.Close())
+		}
+	}()
+	config := admin.Config{SocketPath: filepath.Join(c.ControlDir, serveAdminSocket), NodeID: c.NodeID, VolumeID: c.VolumeID,
+		Generation: node.Identity().Incarnation.String(), Audit: a.Record, Status: func(ctx context.Context) (admin.Status, error) {
+			if err := ctx.Err(); err != nil {
+				return admin.Status{}, err
+			}
+			return admin.Status{NodeID: c.NodeID, Volumes: []admin.VolumeStatus{}, EnabledFaults: []string{}}, nil
+		}}
+	if c.AllOriginReadiness {
+		config.Readiness = node.AdminReadiness
+	}
+	if c.AllOriginTransition {
+		config.Transition = node.AdminTransitions
+	}
+	s, err := admin.Listen(ctx, config)
+	if err != nil {
+		return nil, err
+	}
+	return &adminService{server: s, audit: a}, nil
+}

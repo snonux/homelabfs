@@ -1,0 +1,616 @@
+package daemoncli
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"errors"
+	"io"
+	"log/slog"
+	"math/big"
+	"net"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
+)
+
+// w1KeyNames are the task 155 configuration keys.
+var w1KeyNames = []string{"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints",
+	"all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition"}
+
+// configName is the configuration file newServeCluster writes for c.
+func configName(c Config) string { return filepath.Join(filepath.Dir(c.ControlDir), "config.json") }
+
+// startSolo starts daemon m of s alone, with set applied to its
+// configuration, through loadConfig and startReplicationServe, without the
+// accept and dial loops. The cleanup closes it as run does.
+func startSolo(t *testing.T, s *serveCluster, m int, opts serveOptions, set func(*Config)) *replicationServe {
+	t.Helper()
+	c := s.configs[m]
+	set(&c)
+	writeAllOrigin(t, configName(c), c)
+	s.configs[m] = c
+	loaded, err := loadConfig(t.Context(), configName(c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	serve, err := startReplicationServe(t.Context(), loaded, slog.New(slog.NewTextHandler(io.Discard, nil)), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.serves[m] = serve
+	t.Cleanup(func() { closeSolo(t, serve) })
+	return serve
+}
+
+func closeSolo(t *testing.T, s *replicationServe) {
+	t.Helper()
+	if s.node == nil {
+		return
+	}
+	var err error
+	if s.admin != nil {
+		err = s.admin.close()
+	}
+	if err = s.closeJournal(errors.Join(err, s.node.Close())); err != nil {
+		t.Error(err)
+	}
+	s.node = nil
+}
+
+// soloAuthority installs, through daemon m's installer file, an authority
+// naming daemon m as A and the other two registry nodes (not running) as B
+// and C.
+func soloAuthority(t *testing.T, s *serveCluster, m int) {
+	t.Helper()
+	id := s.serves[m].node.Identity()
+	launches := []record.Launch{{Node: id.Node, Incarnation: id.Incarnation}}
+	for o, c := range s.configs {
+		if o != m {
+			node, err := fsapi.ParseUUID(c.NodeID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			launches = append(launches, record.Launch{Node: node, Incarnation: uuidN(byte(40 + o))})
+		}
+	}
+	ids := sortedIDs(launches[0].Node, launches[1].Node, launches[2].Node)
+	auth := record.NormalAuthority{Cluster: uuidN(1), Registry: uuidN(10), RegistryRevision: 1, RecoveryGeneration: uuidN(11), Closure: uuidN(12), ManifestVersion: 1, Admitted: ids,
+		Volumes:   []record.NormalVolume{{Volume: uuidN(7), Generation: uuidN(14), Configuration: uuidN(15), Epoch: 1, Replicas: ids}},
+		Sequencer: launches[0], OwnerPartner: launches[1], FenceLineage: []record.Hash{{1}}}
+	if err := normalnode.InstallAuthorityFile(s.configs[m].AllOriginAuthority, auth); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func listing(t *testing.T, dir string) []string {
+	t.Helper()
+	var out []string
+	err := filepath.WalkDir(dir, func(p string, _ os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if rel, _ := filepath.Rel(dir, p); rel != "." {
+			out = append(out, rel)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// settledGoroutines waits up to 5 s for the goroutine count to reach want
+// and returns the last count.
+func settledGoroutines(want int) int {
+	n := runtime.NumGoroutine()
+	for deadline := time.Now().Add(5 * time.Second); n != want && time.Now().Before(deadline); n = runtime.NumGoroutine() {
+		time.Sleep(10 * time.Millisecond)
+	}
+	return n
+}
+
+// Default-path proof (task 155): with every W1 key absent the serve
+// configuration file names none of them, the wiring handed to Start is what
+// replication-serve built before (Enabled, the authority file, the roles
+// and a zero carrier option, every W1 option nil), and a started serve
+// path builds no readiness gate, promise store, grant client or admin
+// socket. Its control directory holds exactly main's entries, the
+// formation steps refuse and write nothing, and the goroutine count while
+// started and after close equals main's (the same body measured on main
+// 17cac4b: +2 while started, back to the start after close).
+func TestW1KeysAbsentChangeNothing(t *testing.T) {
+	s := newServeCluster(t)
+	raw, err := os.ReadFile(configName(s.configs[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range w1KeyNames {
+		if strings.Contains(string(raw), key) {
+			t.Fatalf("default serve configuration names %s: %s", key, raw)
+		}
+	}
+	loaded, err := loadConfig(t.Context(), configName(s.configs[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles := &normalnode.RoleConfig{}
+	want := normalnode.ReplicationConfig{Enabled: true, AuthorityFile: loaded.AllOriginAuthority, Roles: roles, Carrier: &normalnode.CarrierOptions{}}
+	if got := serveReplication(loaded, roles, nil); !reflect.DeepEqual(got, want) {
+		t.Fatalf("serve wiring without W1 keys: %+v, want %+v", got, want)
+	}
+
+	before := runtime.NumGoroutine()
+	serve := startSolo(t, s, 0, defaultServeOptions, func(*Config) {})
+	started := settledGoroutines(before + 2)
+	if serve.admin != nil || serve.grants != nil || serve.node.Readiness() != nil || serve.node.Promises() != nil {
+		t.Fatalf("W1 state built without its keys: admin %v grants %v readiness %v promises %v", serve.admin, serve.grants, serve.node.Readiness(), serve.node.Promises())
+	}
+	soloAuthority(t, s, 0)
+	if installed, err := serve.node.InstallAuthority(); !installed || err != nil {
+		t.Fatalf("install without the promise floor: %v %v", installed, err)
+	}
+	if _, err := serve.node.FormationAttest(t.Context()); err == nil || !strings.Contains(err.Error(), "readiness gating is off") {
+		t.Fatalf("formation without readiness: %v", err)
+	}
+	id := serve.node.Identity().Incarnation.String()
+	wantListing := []string{"authority", "cluster.json", "incarnations", "incarnations/" + id + ".json", "node.json", "normal-journal"}
+	got := listing(t, s.configs[0].ControlDir)
+	got = slices.DeleteFunc(got, func(p string) bool { return strings.HasPrefix(p, "normal-journal/") }) // journal streams, as on main
+	if !slices.Equal(got, wantListing) {
+		t.Fatalf("control directory %v, want %v", got, wantListing)
+	}
+	closeSolo(t, serve)
+	if after := settledGoroutines(before); started != before+2 || after != before {
+		t.Fatalf("goroutines %d -> %d -> %d, want %d -> %d -> %d", before, started, after, before, before+2, before)
+	}
+}
+
+// refusedConfigs checks that loadConfig and status admission refuse each
+// set applied to an all_origin fixture configuration.
+func refusedConfigs(t *testing.T, cases map[string]func(*Config)) {
+	t.Helper()
+	for name, set := range cases {
+		t.Run(name, func(t *testing.T) {
+			c, file := fixtureConfig(t)
+			c.AllOrigin, c.AllOriginAuthority = true, filepath.Join(c.ControlDir, "authority")
+			set(&c)
+			writeAllOrigin(t, file, c)
+			if _, err := loadConfig(t.Context(), file); err == nil {
+				t.Fatal("accepted")
+			}
+			if _, err := loadStatusConfig(t.Context(), file); err == nil {
+				t.Fatal("status admission accepted")
+			}
+		})
+	}
+}
+
+// withEtcd sets promises and a complete etcd key set (fake paths).
+func withEtcd(c *Config) {
+	c.AllOriginPromises, c.AllOriginPromiseGeneration = true, uuidN(11).String()
+	c.AllOriginEtcdEndpoints, c.AllOriginEtcdCA, c.AllOriginEtcdCert, c.AllOriginEtcdKey = []string{"https://127.0.0.1:2379"}, "/ca", "/cert", "/key"
+}
+
+// Every W1 key needs all_origin.
+func TestW1KeysNeedAllOrigin(t *testing.T) {
+	off := func(c *Config) { c.AllOrigin, c.AllOriginAuthority = false, "" }
+	refusedConfigs(t, map[string]func(*Config){
+		"readiness":  func(c *Config) { off(c); c.AllOriginReadiness = true },
+		"admin":      func(c *Config) { off(c); c.AllOriginAdmin = true },
+		"transition": func(c *Config) { off(c); c.AllOriginTransition = true },
+		"promises":   func(c *Config) { off(c); c.AllOriginPromises, c.AllOriginPromiseGeneration = true, uuidN(11).String() },
+		"generation": func(c *Config) { off(c); c.AllOriginPromiseGeneration = uuidN(11).String() },
+		"etcd ca":    func(c *Config) { off(c); c.AllOriginEtcdCA = "/ca" },
+		"etcd":       func(c *Config) { withEtcd(c); off(c) },
+	})
+}
+
+// The keys refuse inconsistent sets.
+func TestW1KeysCombinations(t *testing.T) {
+	refusedConfigs(t, map[string]func(*Config){
+		"transition without admin":        func(c *Config) { c.AllOriginReadiness, c.AllOriginTransition = true, true },
+		"transition without readiness":    func(c *Config) { c.AllOriginAdmin, c.AllOriginTransition = true, true },
+		"promises without generation":     func(c *Config) { c.AllOriginPromises = true },
+		"promises with a bad generation":  func(c *Config) { c.AllOriginPromises, c.AllOriginPromiseGeneration = true, "not-a-uuid" },
+		"promises with a zero generation": func(c *Config) { c.AllOriginPromises, c.AllOriginPromiseGeneration = true, fsapi.UUID{}.String() },
+		"generation without promises":     func(c *Config) { c.AllOriginPromiseGeneration = uuidN(11).String() },
+		"etcd without promises":           func(c *Config) { withEtcd(c); c.AllOriginPromises, c.AllOriginPromiseGeneration = false, "" },
+		"etcd without a key file":         func(c *Config) { withEtcd(c); c.AllOriginEtcdKey = "" },
+		"etcd files without endpoints":    func(c *Config) { withEtcd(c); c.AllOriginEtcdEndpoints = nil },
+	})
+}
+
+// The etcd endpoints and paths follow coord.NewEtcd's and the cluster
+// file's rules; loadConfig refuses them before any start.
+func TestW1KeysEtcdValues(t *testing.T) {
+	refusedConfigs(t, map[string]func(*Config){
+		"seventeen endpoints": func(c *Config) {
+			withEtcd(c)
+			c.AllOriginEtcdEndpoints = slices.Repeat([]string{"https://127.0.0.1:2379"}, 17)
+		},
+		"plaintext endpoint": func(c *Config) { withEtcd(c); c.AllOriginEtcdEndpoints = []string{"http://127.0.0.1:2379"} },
+		"endpoint with path": func(c *Config) { withEtcd(c); c.AllOriginEtcdEndpoints = []string{"https://127.0.0.1:2379/x"} },
+		"endpoint with user": func(c *Config) { withEtcd(c); c.AllOriginEtcdEndpoints = []string{"https://u@127.0.0.1:2379"} },
+		"endpoint no host":   func(c *Config) { withEtcd(c); c.AllOriginEtcdEndpoints = []string{"https://"} },
+		"relative ca":        func(c *Config) { withEtcd(c); c.AllOriginEtcdCA = "ca" },
+		"unclean cert":       func(c *Config) { withEtcd(c); c.AllOriginEtcdCert = "/x/../cert" },
+		"key in the volume":  func(c *Config) { withEtcd(c); c.AllOriginEtcdKey = filepath.Join(c.VolumeDir, "key") },
+		"ca is the mount":    func(c *Config) { withEtcd(c); c.AllOriginEtcdCA = c.Mountpoint },
+	})
+}
+
+// The client key must be private, as ssh requires: a group- or
+// world-readable key, a symlink to it or a missing key is refused by
+// loadConfig (status admission does not inspect it); a 0600 key passes.
+func TestW1KeysEtcdKeyFilePrivate(t *testing.T) {
+	_, _, key := newEtcdPKI(t).client(t)
+	for name, mode := range map[string]os.FileMode{"0600": 0o600, "0640": 0o640, "0604": 0o604, "0400": 0o400} {
+		t.Run(name, func(t *testing.T) {
+			if err := os.Chmod(key, mode); err != nil {
+				t.Fatal(err)
+			}
+			c, file := fixtureConfig(t)
+			c.AllOrigin, c.AllOriginAuthority = true, filepath.Join(c.ControlDir, "authority")
+			withEtcd(&c)
+			c.AllOriginEtcdKey = key
+			writeAllOrigin(t, file, c)
+			_, err := loadConfig(t.Context(), file)
+			if private := mode&0o077 == 0; private != (err == nil) {
+				t.Fatalf("mode %o: %v", mode, err)
+			}
+			if _, err := loadStatusConfig(t.Context(), file); err != nil {
+				t.Fatalf("status admission inspected the key: %v", err)
+			}
+		})
+	}
+	if err := os.Chmod(key, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(filepath.Dir(key), "link.key")
+	if err := os.Symlink(key, link); err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{"symlink": link, "missing": filepath.Join(filepath.Dir(key), "absent.key")} {
+		c, file := fixtureConfig(t)
+		c.AllOrigin, c.AllOriginAuthority = true, filepath.Join(c.ControlDir, "authority")
+		withEtcd(&c)
+		c.AllOriginEtcdKey = path
+		writeAllOrigin(t, file, c)
+		if _, err := loadConfig(t.Context(), file); err == nil {
+			t.Fatalf("%s key accepted", name)
+		}
+	}
+}
+
+// The keys are case-sensitive like every other configuration key.
+func TestW1KeysCaseSensitive(t *testing.T) {
+	c, file := fixtureConfig(t)
+	raw := `{"format_version":1,"node_id":"` + c.NodeID + `","volume_id":"` + c.VolumeID + `","control_dir":"` + c.ControlDir + `","volume_dir":"` + c.VolumeDir +
+		`","mountpoint":"` + c.Mountpoint + `","all_origin":true,"all_origin_authority":"` + filepath.Join(c.ControlDir, "authority") + `","All_Origin_Admin":true}`
+	if err := os.WriteFile(file, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadConfig(t.Context(), file); err == nil {
+		t.Fatal("a differently cased W1 key was accepted")
+	}
+}
+
+// all_origin_admin alone opens the replication-serve admin socket (mode
+// 0600, in the control directory): status names the node and no volume, and
+// readiness, transition, replication lag, formation, test-fault and unknown
+// names are denied and audited. It builds no readiness gate. Close removes
+// the socket and keeps the audit log.
+func TestServeAdminSocket(t *testing.T) {
+	s := newServeCluster(t)
+	serve := startSolo(t, s, 0, defaultServeOptions, func(c *Config) { c.AllOriginAdmin = true })
+	c := s.configs[0]
+	socket := filepath.Join(c.ControlDir, serveAdminSocket)
+	if st, err := os.Lstat(socket); err != nil || st.Mode()&os.ModeSocket == 0 || st.Mode().Perm() != 0o600 {
+		t.Fatalf("admin socket: %v %v", st, err)
+	}
+	if serve.node.Readiness() != nil {
+		t.Fatal("all_origin_admin built a readiness gate")
+	}
+	response, err := admin.Call(t.Context(), socket, admin.Request{Version: 1, Operation: "status"})
+	if err != nil || response.Status == nil || response.Status.NodeID != c.NodeID || len(response.Status.Volumes) != 0 ||
+		response.Readiness != nil || response.Transitions != nil || response.ReplicationLag != nil {
+		t.Fatalf("status: %+v %v", response, err)
+	}
+	denied := []string{"readiness", "transition", "replication-lag", "formation", "test-fault", "unknown"}
+	for _, op := range denied {
+		response, err := admin.Call(t.Context(), socket, admin.Request{Version: 1, Operation: op, Fault: "journal-before-sync", Enabled: op == "test-fault"})
+		if err == nil || !strings.Contains(err.Error(), "control denied or unsupported") || response.Readiness != nil || response.Transitions != nil {
+			t.Fatalf("%s answered: %+v %v", op, response, err)
+		}
+	}
+	closeSolo(t, serve)
+	if _, err := os.Lstat(socket); !os.IsNotExist(err) {
+		t.Fatalf("admin socket left after close: %v", err)
+	}
+	audit, err := os.ReadFile(filepath.Join(c.ControlDir, serveAdminAudit))
+	if err != nil || strings.Count(string(audit), `"outcome":"denied"`) != len(denied) {
+		t.Fatalf("audit: %v %s", err, audit)
+	}
+}
+
+// With readiness, admin and transition, three serve daemons install the
+// authority and stay unready (no status is reported, fail closed); the
+// admin socket reads readiness (RECOVERING, the installed closure) and an
+// empty transition observation, and the formation steps are available.
+func TestServeReadinessKeys(t *testing.T) {
+	s := newServeCluster(t)
+	for m := range s.configs {
+		c := &s.configs[m]
+		c.AllOriginReadiness, c.AllOriginAdmin, c.AllOriginTransition = true, true, true
+		writeAllOrigin(t, configName(*c), *c)
+	}
+	s.start(serveOptions{timeout: 5 * time.Second, tick: 20 * time.Millisecond, maxBackoff: 200 * time.Millisecond, etcdTimeout: time.Second})
+	auth := s.install(0, 1)
+	readiness := func(m int) *admin.Readiness {
+		r, err := admin.Call(t.Context(), filepath.Join(s.configs[m].ControlDir, serveAdminSocket), admin.Request{Version: 1, Operation: "readiness"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Readiness
+	}
+	s.await("every daemon installed the authority", func() bool {
+		for m := range s.serves {
+			r := readiness(m)
+			if r == nil || len(r.Closures) != 1 || !r.Closures[0].Installed {
+				return false
+			}
+		}
+		return true
+	})
+	for m, serve := range s.serves {
+		if r := readiness(m); !r.Enabled || r.State != "RECOVERING" || r.Closures[0].Closure != auth.Closure.String() {
+			t.Fatalf("daemon %d readiness: %+v", m, r)
+		}
+		if err := serve.node.Replication().Ready(); !errors.Is(err, normalnode.ErrNotServingReady) {
+			t.Fatalf("daemon %d ready without a reported status: %v", m, err)
+		}
+		r, err := admin.Call(t.Context(), filepath.Join(s.configs[m].ControlDir, serveAdminSocket), admin.Request{Version: 1, Operation: "transition"})
+		if err != nil || r.Transitions == nil || !r.Transitions.Enabled || len(r.Transitions.Attempts) != 0 {
+			t.Fatalf("daemon %d transition: %+v %v", m, r, err)
+		}
+	}
+	if _, err := s.serves[2].node.FormationAttest(t.Context()); err != nil {
+		t.Fatalf("formation with readiness: %v", err)
+	}
+}
+
+// all_origin_promises without the etcd keys opens the promise store but no
+// grant client: coordination is unreachable, so the authority is not
+// installed (fail closed).
+func TestServePromisesWithoutCoordination(t *testing.T) {
+	s := newServeCluster(t)
+	serve := startSolo(t, s, 0, defaultServeOptions, func(c *Config) {
+		c.AllOriginPromises, c.AllOriginPromiseGeneration = true, uuidN(11).String()
+	})
+	if serve.node.Promises() == nil || serve.grants != nil {
+		t.Fatalf("promises %v grants %v", serve.node.Promises(), serve.grants)
+	}
+	soloAuthority(t, s, 0)
+	if installed, err := serve.node.InstallAuthority(); installed || !errors.Is(err, normalnode.ErrPromiseStartup) {
+		t.Fatalf("installed without coordination: %v %v", installed, err)
+	}
+}
+
+// etcdPKI is a private test CA for the etcd client and server identities.
+type etcdPKI struct {
+	dir, ca string
+	root    *x509.Certificate
+	key     ed25519.PrivateKey
+	serial  int64
+}
+
+func newEtcdPKI(t *testing.T) *etcdPKI {
+	t.Helper()
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &etcdPKI{dir: t.TempDir(), key: key, serial: 1}
+	p.root = &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test-ca"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	der, err := x509.CreateCertificate(rand.Reader, p.root, p.root, pub, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.ca = p.write(t, "ca.pem", "CERTIFICATE", der)
+	return p
+}
+
+func (p *etcdPKI) write(t *testing.T, name, kind string, der []byte) string {
+	t.Helper()
+	path := filepath.Join(p.dir, name)
+	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// identity issues a certificate and key named name (a server identity for
+// 127.0.0.1 when server is set).
+func (p *etcdPKI) identity(t *testing.T, name string, server bool) (cert, key string) {
+	t.Helper()
+	p.serial++
+	pub, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := &x509.Certificate{SerialNumber: big.NewInt(p.serial), Subject: pkix.Name{CommonName: name}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
+	if server {
+		leaf.ExtKeyUsage, leaf.IPAddresses = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, []net.IP{net.ParseIP("127.0.0.1")}
+	}
+	der, err := x509.CreateCertificate(rand.Reader, leaf, p.root, pub, p.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert = p.write(t, name+".crt", "CERTIFICATE", der)
+	if der, err = x509.MarshalPKCS8PrivateKey(private); err != nil {
+		t.Fatal(err)
+	}
+	return cert, p.write(t, name+".key", "PRIVATE KEY", der)
+}
+
+// client is the CA and the daemon client identity.
+func (p *etcdPKI) client(t *testing.T) (ca, cert, key string) {
+	t.Helper()
+	cert, key = p.identity(t, "daemon", false)
+	return p.ca, cert, key
+}
+
+// closedEndpoint is an https etcd endpoint nothing listens on.
+func closedEndpoint(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return "https://" + addr
+}
+
+// etcdKeys sets promises and the etcd keys for endpoint and an identity.
+func etcdKeys(endpoint, ca, cert, key string) func(*Config) {
+	return func(c *Config) {
+		c.AllOriginPromises, c.AllOriginPromiseGeneration = true, uuidN(11).String()
+		c.AllOriginEtcdEndpoints, c.AllOriginEtcdCA, c.AllOriginEtcdCert, c.AllOriginEtcdKey = []string{endpoint}, ca, cert, key
+	}
+}
+
+// grantReader never turns a nil client into a non-nil interface (a typed
+// nil would read as reachable coordination).
+func TestGrantReaderTypedNil(t *testing.T) {
+	if r := grantReader(nil); r != nil {
+		t.Fatalf("grantReader(nil) = %#v, want a nil interface", r)
+	}
+	client := &coord.Client{}
+	if r := grantReader(client); r != promise.GrantReader(client) {
+		t.Fatalf("grantReader(client) = %#v", r)
+	}
+}
+
+// serveReplication hands the grant reader to the promise floor unchanged,
+// and gives the floor none without one.
+func TestServeReplicationPassesGrants(t *testing.T) {
+	c, _ := fixtureConfig(t)
+	c.AllOrigin, c.AllOriginAuthority, c.AllOriginPromises, c.AllOriginPromiseGeneration = true, "/authority", true, uuidN(11).String()
+	client := &coord.Client{}
+	got := serveReplication(c, nil, client)
+	if got.Promises == nil || got.Promises.Grants != promise.GrantReader(client) || got.Promises.Generation != uuidN(11) {
+		t.Fatalf("promises %+v", got.Promises)
+	}
+	if got := serveReplication(c, nil, nil); got.Promises == nil || got.Promises.Grants != nil {
+		t.Fatalf("promises without a reader %+v", got.Promises)
+	}
+}
+
+// With the etcd keys the serve path opens the daemon grant client; an
+// unreachable etcd refuses the install (fail closed). A bad client identity
+// refuses the start before a lifetime exists. That the client reaches the
+// promise floor is proved against a real etcd
+// (TestServeEtcdGrantClientInstalls).
+func TestServeEtcdGrantClient(t *testing.T) {
+	ca, cert, key := newEtcdPKI(t).client(t)
+	opts := defaultServeOptions
+	opts.etcdTimeout = 300 * time.Millisecond
+	s := newServeCluster(t)
+	serve := startSolo(t, s, 0, opts, etcdKeys(closedEndpoint(t), ca, cert, key))
+	if serve.grants == nil || serve.node.Promises() == nil {
+		t.Fatalf("grants %v promises %v", serve.grants, serve.node.Promises())
+	}
+	soloAuthority(t, s, 0)
+	if installed, err := serve.node.InstallAuthority(); installed || !errors.Is(err, normalnode.ErrPromiseStartup) {
+		t.Fatalf("installed with etcd unreachable: %v %v", installed, err)
+	}
+
+	bad := newServeCluster(t)
+	c := bad.configs[1]
+	etcdKeys(closedEndpoint(t), key, cert, key)(&c) // a private key as the CA
+	writeAllOrigin(t, configName(c), c)
+	loaded, err := loadConfig(t.Context(), configName(c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if serve, err := startReplicationServe(t.Context(), loaded, slog.New(slog.NewTextHandler(io.Discard, nil)), opts); err == nil || serve != nil {
+		t.Fatal("started with a private key as the CA")
+	}
+	if _, err := os.Lstat(filepath.Join(c.ControlDir, "incarnations")); !os.IsNotExist(err) {
+		t.Fatalf("a refused start began a lifetime: %v", err)
+	}
+}
+
+// runSolo runs daemon m of s alone through run, with set applied, and
+// returns a stop function that cancels it and returns run's error.
+func runSolo(t *testing.T, s *serveCluster, m int, opts serveOptions, set func(*Config)) (*replicationServe, func() error) {
+	t.Helper()
+	c := s.configs[m]
+	set(&c)
+	writeAllOrigin(t, configName(c), c)
+	s.configs[m] = c
+	loaded, err := loadConfig(t.Context(), configName(c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	serve, err := startReplicationServe(ctx, loaded, slog.New(slog.NewTextHandler(io.Discard, nil)), opts)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- serve.run(ctx) }()
+	var once sync.Once
+	var runErr error
+	stop := func() error { once.Do(func() { cancel(); runErr = <-done }); return runErr }
+	t.Cleanup(func() { _ = stop() })
+	return serve, stop
+}
+
+// run closes the admin socket: a daemon stopped through run leaves no
+// socket, so the next start on the same control directory opens it again
+// (a lost close would leave the path, and Listen refuses an existing path).
+func TestServeRunClosesAdminSocket(t *testing.T) {
+	s := newServeCluster(t)
+	opts := serveOptions{timeout: time.Second, tick: 20 * time.Millisecond, maxBackoff: 100 * time.Millisecond, etcdTimeout: time.Second}
+	admin := func(c *Config) { c.AllOriginAdmin = true }
+	_, stop := runSolo(t, s, 0, opts, admin)
+	socket := filepath.Join(s.configs[0].ControlDir, serveAdminSocket)
+	if _, err := os.Lstat(socket); err != nil {
+		t.Fatal(err)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(socket); !os.IsNotExist(err) {
+		t.Fatalf("socket left after run: %v", err)
+	}
+	_, stop = runSolo(t, s, 0, opts, admin)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}
