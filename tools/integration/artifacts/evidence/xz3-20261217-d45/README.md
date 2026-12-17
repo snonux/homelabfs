@@ -345,7 +345,8 @@ capped user scope, one at a time):
 - `golangci-lint run ./...`: 2 issues, both in `internal/viewcontrol`
   (`t5_profile_test.go:169` QF1002, `controller.go:699` unused
   `sourceFits`). j45 changes no Go file, so they are on main `80288f37`.
-- The task's one `-race` run, of the packages whose tests read the changed
+- j45 changes no Go file (and no C file compiled by Go tests), so the task 445 rule
+  required no `-race` run; the run below was extra. The task's one `-race` run, of the packages whose tests read the changed
   `zq3-spec.json`: `runtimeprep` ok, `controlledvalidation` ok (123 s);
   `controlledruntime` and `viewcontrol` hit `go test`'s default 10-minute
   timeout (the run left out the `-timeout 20m` that `Test-automation.md`

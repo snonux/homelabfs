@@ -40,6 +40,13 @@ import (
 //
 // Carrier, nil by default, asks Start to build this lifetime's
 // SessionCarrier as the role state's Carrier (task 435); it needs Roles.
+//
+// Delivery, nil by default, starts the async delivery daemon (R21: the R16
+// sender and its catch-up loop) for one volume; it needs Enabled.
+//
+// Readiness, nil by default, turns on readiness gating (R22): the node then
+// serves the installed closure only while its reported status is
+// ServingReady, and A's Ready no longer waits for B. It needs Enabled.
 type ReplicationConfig struct {
 	Enabled       bool
 	AuthorityFile string
@@ -47,6 +54,8 @@ type ReplicationConfig struct {
 	Reads         ReadSource
 	Roles         *RoleConfig
 	Carrier       *CarrierOptions
+	Delivery      *DeliveryOptions
+	Readiness     *ReadinessOptions
 }
 
 // Dependencies reports this node's coverage for a session with peer: the
@@ -88,6 +97,7 @@ type Replication struct {
 	source    ReadSource            // A's read source (AttachReads), or nil
 	reads     *sequencer.ReadServer // A's read server for authority, or nil
 	roles     *roleState            // constructed role state (AttachRoles), or nil
+	gate      *ReadinessGate        // R22 readiness gate (AttachReadiness), or nil
 	closed    bool
 }
 
@@ -105,7 +115,9 @@ func NewReplication(local record.Launch, deps Dependencies) (*Replication, error
 func (r *Replication) Authorizer() *authz.Authorizer { return r.auth }
 
 // Install installs authority. Every session is closed first: sessions
-// renegotiate under the new authority and never import readiness. A failed
+// renegotiate under the new authority and never import readiness. With a
+// readiness gate, any install other than the identical authority also
+// forgets the closure statuses (forgetStatusLocked). A failed
 // install (an authority the Authorizer refuses, or A's read source failing)
 // leaves no authority installed anywhere: neither here nor in the
 // Authorizer, whose expectations are cleared too.
@@ -121,6 +133,7 @@ func (r *Replication) Install(authority record.NormalAuthority) error {
 	}
 	dropped := r.dropAllLocked()
 	hooks := r.hooksLocked()
+	r.forgetStatusLocked(authority.Closure, hash) // R22: before the authority changes
 	r.authority, r.reads = nil, nil
 	r.resetRolesLocked(hash)                  // the previous install's roles are released first
 	reads, err := r.newReadsLocked(authority) // before the Authorizer sees it
@@ -162,8 +175,10 @@ func (r *Replication) OnSessionClose(hook func(record.UUID)) {
 }
 
 // Ready returns nil only when an authority is installed, the local launch is
-// admitted by it and a READY session exists with every dependency: A for a
-// node other than A, and B for A (its owner-origin memory partner).
+// admitted by it, the installed closure is ServingReady when a readiness
+// gate is attached (R22), and a READY session exists with every dependency:
+// A for a node other than A, and B for A (its owner-origin memory partner)
+// unless a readiness gate is attached (then OwnerOriginReady gates B).
 func (r *Replication) Ready() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -174,6 +189,9 @@ func (r *Replication) readyLocked() error {
 	if r.closed || r.authority == nil || r.auth.Permitted(r.local) == 0 {
 		return ErrNotReady
 	}
+	if err := r.servingReadyLocked(); err != nil {
+		return err
+	}
 	for _, dep := range r.dependenciesLocked() {
 		if !r.readyWithLocked(dep) {
 			return fmt.Errorf("%w: no READY session with %s", ErrNotReady, dep.Node)
@@ -182,11 +200,25 @@ func (r *Replication) readyLocked() error {
 	return nil
 }
 
+// dependenciesLocked is the READY dependency set: this node's memory
+// recipient. With a readiness gate A has none: remote O+A completions need
+// no B (Cluster-and-ownership.md, "loss of B stops owner-origin
+// completions"; Replication-protocol.md, "B can remain unavailable under its
+// old binding"), and OwnerOriginReady gates B instead.
 func (r *Replication) dependenciesLocked() []record.Launch {
-	if r.local == r.authority.Sequencer {
-		return []record.Launch{r.authority.OwnerPartner}
+	if r.local == r.authority.Sequencer && r.gate != nil {
+		return nil
 	}
-	return []record.Launch{r.authority.Sequencer}
+	return []record.Launch{r.memoryRecipientLocked()}
+}
+
+// memoryRecipientLocked is M for this node's own origin: A for O != A, and
+// B for O = A (its owner-origin memory partner).
+func (r *Replication) memoryRecipientLocked() record.Launch {
+	if r.local == r.authority.Sequencer {
+		return r.authority.OwnerPartner
+	}
+	return r.authority.Sequencer
 }
 
 func (r *Replication) readyWithLocked(peer record.Launch) bool {

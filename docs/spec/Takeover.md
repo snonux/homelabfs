@@ -311,6 +311,9 @@ activity after `SERVING`. A v1 name must not stand for an all-origin phase that
 has extra predicates (in particular `SURVEYING`). The admin server keeps its
 current `RECOVERING`/`SERVING`/`BLOCKED` vocabulary. `normal_publication` stays
 `false` until a later task wires these conditions into the serving path.
+R22 (task `8z4`) gates the node's serving on them behind an off-by-default
+option ([Readiness gating (R22)](Replication-protocol.md#readiness-gating-r22));
+`normal_publication` is still `false`.
 
 Options considered: (1) keep the v1 list as authoritative. Rejected: it has no
 survey phase and it encodes storage-majority promises. (2) A new readiness

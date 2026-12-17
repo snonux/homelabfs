@@ -51,6 +51,7 @@ const (
 	ReasonUnknownBoundary = "unknown-boundary"
 	ReasonLocalStorage    = "local-storage"
 	ReasonNotMember       = "not-member"
+	ReasonUnknownStatus   = "unknown-status" // R22: a status outside the defined phases and holds
 	quarantinePrefix      = "quarantined:"
 	adminRecovering       = "RECOVERING"
 	adminServing          = "SERVING"
@@ -77,10 +78,21 @@ type Readiness struct {
 	Admin, WaitReason                  string
 }
 
+// Valid reports whether the phase and the hold are ones the addendum defines.
+func (s Status) Valid() bool {
+	return s.Phase >= Starting && s.Phase <= Serving && s.Hold <= Quarantined
+}
+
 // Readiness maps a status onto the addendum's readiness table. Alive is always
-// true: waiting is not a liveness failure.
+// true: waiting is not a liveness failure. A status outside the defined
+// phases and holds fails closed (R22): neither RecoveryReady nor
+// ServingReady, RECOVERING with reason ReasonUnknownStatus.
 func (s Status) Readiness() Readiness {
 	r := Readiness{Alive: true}
+	if !s.Valid() {
+		r.Admin, r.WaitReason = adminRecovering, ReasonUnknownStatus
+		return r
+	}
 	switch s.Hold {
 	case Waiting:
 		r.RecoveryReady, r.Admin, r.WaitReason = s.RecoveryReady, adminRecovering, s.Reason

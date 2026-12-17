@@ -12,6 +12,62 @@ keeps complete origin/frontier identities and explicit unknown cuts. It is a
 separate bounded schema and always carries `normal_publication:false`; the
 current admin1.0 socket neither emits it nor accepts version3 requests.
 
+## Replication lag (R21)
+
+`admin.Config.ReplicationLag` is nil by default. Then `replication-lag` is an
+unrecognized operation exactly as before: denied and audited, never answered.
+With the hook set (`normalnode.Node.AdminReplicationLag`, task `7z4`), it is a
+Read-level observation authorized like `status` and not audited as a control.
+It takes no control fields; the reply carries `replication_lag` with
+`enabled`, `passes` (finished passes, cut ones included), `cut_passes` and
+`last_pass_cut` (passes cut by the pass deadline; when the last one was cut,
+the entries are from an earlier pass), `converged`, `stopped` (only when the
+loop stopped; a stopped loop is never converged), `disconnected` (replica
+node IDs whose session failed or could not be opened in the last uncut
+pass), `throttled`, `released` and one entry per
+(replica lifetime, held stream): replica node and incarnation, stream origin
+and journal, `owed_tail`, `through`, `received`, `first_hole`,
+`frames_behind`, `bytes_behind`, `state` (UNKNOWN, BEHIND, CURRENT, HOLE,
+CONFLICT, LOST or UNAVAILABLE) and `causes` (CHECKPOINT_BLOCKED)
+([Replication protocol D6](Replication-protocol.md#async-delivery-wiring-r21)).
+`converged` and CURRENT are durable checkpoint facts, not liveness: a
+replica that went away after reaching CURRENT, with nothing new owed to it,
+keeps reading CURRENT and is not listed as disconnected. A failing hook
+answers "replication lag unavailable", and an observation that would exceed
+the 16 KiB frame bound (roughly 35-40 entries) is refused rather than
+truncated. It uses
+the admin1.0 framing; status replies are unchanged. No daemon command sets the
+hook yet.
+
+## Readiness (R22)
+
+`admin.Config.Readiness` is nil by default. Then `readiness` is an
+unrecognized operation exactly as before: denied and audited, never
+answered. With the hook set (`normalnode.Node.AdminReadiness`, task `8z4`),
+it is a Read-level observation authorized like `status` and not audited as a
+control. It takes no control fields. The reply carries `readiness` with
+`enabled`, `alive` (per process; always true when the daemon answers:
+waiting is not a liveness failure), the node-wide summary `state` and
+`wait_reason` (`BLOCKED` if any closure is blocked, else `RECOVERING` if any
+recovers or none is known, else `SERVING`; the reason names the first
+non-serving closure, [Takeover R17](Takeover.md#restart-phases-and-readiness-mapping-g-05))
+and one `closures` row per known closure plus the installed authority's
+closure: `closure`, `installed`, `phase` (restart phase name, `UNKNOWN` for
+no or an undefined status), `hold` (`""`, `WAITING`, `NEEDS_OPERATOR`,
+`QUARANTINED` or `UNKNOWN`), `recovery_ready`, `serving_ready`,
+`serving_admitted` (this node admits serving for the installed closure now:
+ServingReady plus the session gate), `owner_origin_ready` (A could also
+complete owner-origin work: B READY), and the row's `state` and
+`wait_reason` (`RECOVERING`/`SERVING`/`BLOCKED`, unchanged vocabulary). An
+installed closure with no reported status, which includes every closure
+right after the install of a changed authority, reads `UNKNOWN` /
+`unknown-status`, never serving. A failing hook answers "readiness
+unavailable" (a node without the gate fails it), and an observation that
+would exceed the 16 KiB frame (roughly 40 closures) is refused rather than
+truncated. These are observations, not authority: no field opens a gate,
+and `normal_publication` in `status` stays `false`. No daemon command sets
+the hook yet (W1).
+
 ## Socket and authentication
 
 Each successfully reconstructed local volume has a separate socket at

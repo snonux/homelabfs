@@ -112,15 +112,23 @@ class ControlledReceivedClockTests(unittest.TestCase):
         build = (RECEIVED / 'build.py').read_text()
         self.assertIn(repr(TIMING_FIRST), build)
         self.assertIn(repr(TIMING_LAST), build)
+        # The slice between the anchors must reach control.inc, not only the
+        # anchors exist (j45 review note 2, mutant M6).
+        opener = "(out/'control.inc').write_text("
+        write = build.index(opener) + len(opener)
+        end = build.find('write_text(', write)
+        self.assertIn('mmap[timing_first:timing_last]',
+                      build[write:end if end > 0 else len(build)],
+                      'build.py no longer copies the timing block into control.inc')
         first = mmap.index(TIMING_FIRST)
         last = mmap.index(TIMING_LAST, first)
-        defined = re.findall(r'^static \w+ (hfs_mmap_timing_\w+)\(', mmap, re.M)
+        defined = re.findall(r'^static [^(;=\n]*?\b(hfs_mmap_timing_\w+)\(', mmap, re.M)
         self.assertTrue(defined)
         # hfs_mmap_timing_show (the kernfs printer, not static) is not
         # needed by the harness and is not matched here.
         for name in defined:
             with self.subTest(name=name):
-                where = re.search(r'^static \w+ %s\(' % name, mmap, re.M).start()
+                where = re.search(r'^static [^(;=\n]*?\b%s\(' % name, mmap, re.M).start()
                 self.assertTrue(first <= where < last, name + ' is outside the copied block')
 
 
