@@ -38,7 +38,10 @@ func TestSetattrModeTimesAndSize(t *testing.T) {
 	if st, a := c.setattr(fh, sattr{}, nil); st != nfs3OK || a.size != 8 {
 		t.Fatal("empty SETATTR", st, a)
 	}
-	// Refused before any effect.
+	// Refused before any effect. Compare with the attributes read here, not
+	// with 0o4751: as a non-root user the backend clears set-uid on truncate
+	// (a kernel rule), so the mode at this point depends on who runs the test.
+	_, before := c.getattr(fh)
 	if st, _ := c.setattr(fh, sattr{size: u64(0), mode: u32(0o600)}, nil); st != nfs3ErrNotSupp {
 		t.Fatal("size with mode", st)
 	}
@@ -48,7 +51,7 @@ func TestSetattrModeTimesAndSize(t *testing.T) {
 	if st, _ := c.setattr(fh, sattr{mtime: &[2]uint32{1, 1_000_000_000}}, nil); st != nfs3ErrInval {
 		t.Fatal("nanoseconds out of range", st)
 	}
-	if st, a := c.getattr(fh); st != nfs3OK || a.size != 8 || a.mode != 0o4751 {
+	if st, a := c.getattr(fh); st != nfs3OK || a.size != 8 || a.mode != before.mode {
 		t.Fatal("a refused SETATTR changed the file", st, a)
 	}
 	if st, _ := c.setattr(root, sattr{size: u64(0)}, nil); st == nfs3OK {
