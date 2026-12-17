@@ -6,7 +6,7 @@
 Status, 2026-12-17: **GO.** The slice is implemented and tested in Go against
 a real `fsapi.Filesystem`. A real Linux kernel NFSv3 client (Fedora 45) then
 mounted it, wrote, fsynced, read back, and read back again after a server
-restart: **5 of 5 runs, go criterion** (section 3). The limits of that
+restart: **7 of 7 runs, go criterion** (section 3). The limits of that
 evidence are in section 3. One open finding (NFS1-F1) goes to NFS3 (task
 `655`) and gate G8.
 
@@ -121,7 +121,7 @@ Real kernel client, on a Linux machine (orchestrator, 2026-12-17). Fedora 45,
 kernel 7.3.4-300.fc45, nfs-utils 2.9.2, passwordless sudo, loopback only, with
 the prebuilt `hfs-nfs1-dev` passed via `HFS_NFS1_BIN`. Mount options:
 `vers=3,proto=tcp,port=N,mountport=N,mountproto=tcp,nolock,soft,timeo=30,retrans=2`.
-Five runs in two batches:
+Seven runs in three batches:
 
 - Runs 1-3 used the script at `3f7faaf`. Run 3 was done by hand with a local
   debug copy of that script, which added an umount and remount before the
@@ -129,6 +129,11 @@ Five runs in two batches:
 - Runs 4 and 5 used the script at `8ab9c6d6`, which has that step as
   variant B (`HFS_NFS1_REMOUNT_BEFORE_RESTART=1`). Run 4 is variant A, the
   default; run 5 is variant B.
+- Runs 6 and 7 used the round-1 script at `75907405`: run 6 variant A (go
+  criterion PASS, then `FAIL EXTRA remount-read-back` (NFS1-F1) and `FAIL EXTRA
+  unmount` (forced lazy), `RESULT GO-CRITERION PASS`, exit 2); run 7 variant B,
+  `RESULT ALL STEPS PASS`. No mount was left. The reserved-port control in
+  TestAdmission runs only as root; in non-root runs it is skipped.
 
 | Step | Run 1 (A) | Run 2 (A) | Run 3 (B, by hand) | Run 4 (A) | Run 5 (B) |
 |---|---|---|---|---|---|
@@ -142,7 +147,7 @@ Five runs in two batches:
 | read-back-after-restart (O_DIRECT) | PASS | PASS | PASS | PASS | PASS |
 | remount-read-back (extra step) | **FAIL** (EBUSY) | **FAIL** (EBUSY) | PASS | **FAIL** (EBUSY) | PASS |
 
-**The go criterion passed in 5 of 5 runs:** mount, write, fsync, read back,
+**The go criterion passed in 7 of 7 runs:** mount, write, fsync, read back,
 restart, read back. Runs 1, 2 and 4 printed the old script's "RESULT NO-GO"
 line only because the extra fresh-mount step failed (NFS1-F1). The script now
 reports that case as `RESULT GO-CRITERION PASS` plus `FAIL EXTRA` and exit 2.
@@ -195,8 +200,8 @@ Script fixes after runs 1-3:
 After review round 1, the result lines were changed as described above. Its
 exit paths (0, 1 NO-GO, 1 INCOMPLETE, and 2 for EBUSY with a forced unmount)
 were checked in the cloud container with test doubles for `mount` and
-`umount`: a tmpfs named `127.0.0.1:/` stood in for the NFS mount. No
-kernel-client rerun of the round-1 script was made.
+`umount`: a tmpfs named `127.0.0.1:/` stood in for the NFS mount. The
+orchestrator then ran the round-1 script on a real kernel client (runs 6 and 7).
 
 ## 4. Measurement: 4 KiB write plus commit
 
@@ -230,7 +235,7 @@ Findings, reported as asked and not tuned in this slice:
 ## 5. Go or no-go
 
 **GO.** A real Linux kernel NFSv3 client wrote, fsynced, read back, and read
-back again after a server restart, correctly in 5 of 5 runs (go criterion),
+back again after a server restart, correctly in 7 of 7 runs (go criterion),
 with no correction round needed. The evidence limits in section 3 apply:
 FILE_SYNC-after-commit rests on the Go test, and crash durability is G3. NFS2 onward may start. NFS1-F1 (EBUSY on the first
 umount of a mount that lived across a server restart) stays open for NFS3
