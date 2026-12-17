@@ -178,6 +178,7 @@ SPLITS = {
     "docs/spec/Preferred-owner.md": "docs/spec/Preferred-owner/",
     "spec/tla/README.md": "spec/tla/models/",
     "docs/spec/Takeover.md": "docs/spec/Takeover/",
+    "docs/spec/Normal-format.md": "docs/spec/Normal-format/",
     "docs/spec/Simulation.md": "docs/spec/Simulation/",
     "docs/spec/Replication-protocol.md": "docs/spec/Replication-protocol/",
 }

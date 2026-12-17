@@ -63,7 +63,8 @@
   - [docs/spec/Emergency/](spec/Emergency/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Emergency-format.md](spec/Emergency-format.md) (S): Emergency-capable on-disk format 2.0 (safety spec).
   - [docs/spec/Emergency-format/](spec/Emergency-format/) (6 parts, M): pick one part from the doc's Parts table; never load the folder whole.
-- [docs/spec/Normal-format.md](spec/Normal-format.md) (L): All-origin normal format 3.0 and its kind registry.
+- [docs/spec/Normal-format.md](spec/Normal-format.md) (S): All-origin normal format 3.0 and its kind registry.
+  - [docs/spec/Normal-format/](spec/Normal-format/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Transport.md](spec/Transport.md) (M): Replication transport 1.0: authenticated bounded sessions.
 - [docs/spec/Coordination.md](spec/Coordination.md) (M): etcd and memory backends for ownership allocation and admission.
 - [docs/spec/Static-cluster.md](spec/Static-cluster.md) (M): Static cluster membership and durable node lifetimes.

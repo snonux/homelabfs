@@ -323,6 +323,29 @@ SPLITS = {
                          "S01 and S02 (SN08)."),
         ],
     },
+    "docs/spec/Normal-format.md": {
+        "rev": BASE2,
+        "dir": "docs/spec/Normal-format",
+        "what": "the all-origin normal format 3.0 and its kind registry: canonical field "
+                "encoding, envelope and creator identity, order and protection, sources and "
+                "recovery, control bodies, async delivery, and the RC05, RC02, EM20, SN14 and "
+                "SN20 kind addenda.",
+        "when": "before touching internal/journal/record's normal3 codecs, a kind number or "
+                "its golden bytes; load only the part that holds the kind.",
+        "parts": [
+            ("01-encoding-envelope-sources.md", "Encoding, envelope, kind registry, sources and seams",
+             18, 408, "for canonical field encoding, the envelope and creator identity, the "
+                      "kind registry (X01), order and protection, sources and the loss "
+                      "recovery record, and the transport and observation seams."),
+            ("02-control-async-release-transition.md", "Control bodies, vector, R12, RC05 and kinds 17-18",
+             409, 777, "for the R01 control bodies, the independent literal vector, async "
+                       "delivery (R12), release, anchor, policy and staging (RC05) and "
+                       "transition kinds 17 and 18 (RC02)."),
+            ("03-placement-and-transaction-kinds.md", "Placement kinds 28-29 and 20-23; transaction kinds 40-54",
+             778, 1217, "for placement transition kinds 28 and 29 (EM20), placement kinds 20 "
+                        "to 23 (SN14) and transaction kinds 40 to 54 (SN20, SN21)."),
+        ],
+    },
 }
 
 
