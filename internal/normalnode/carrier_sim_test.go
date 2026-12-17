@@ -147,6 +147,13 @@ func (n *memNet) plan(_ context.Context, c record.NormalControl) (Planning, erro
 // newCarrierWorld is the role world with a SessionCarrier on every node.
 func newCarrierWorld(t *testing.T, seed uint64, planner bool) (*simWorld, *memNet) {
 	t.Helper()
+	return newCarrierWorldWith(t, seed, planner, func(int, *RoleConfig) {})
+}
+
+// newCarrierWorldWith is newCarrierWorld with each role's configuration
+// edited before it is attached.
+func newCarrierWorldWith(t *testing.T, seed uint64, planner bool, edit func(role int, c *RoleConfig)) (*simWorld, *memNet) {
+	t.Helper()
 	w := newSimWorld(t, seed)
 	w.view = sim.UUID(seed, "namespace-view")
 	b := &roleBus{w: w, sessions: map[[2]int]fsapi.UUID{}, claims: map[record.UUID]record.Request{}, sent: map[uint16][]byte{}}
@@ -171,6 +178,7 @@ func newCarrierWorld(t *testing.T, seed uint64, planner bool) (*simWorld, *memNe
 		rc := RoleConfig{Committed: StoreBaseline{Store: roleStore(t, w.authority), Exclusive: new(sync.Mutex), Limits: storeLimits, MaxBytes: 1 << 20}, Trust: allowChecks{},
 			Journals: SegmentJournals{Backend: disk}, Carrier: n.carriers[i], Journal: sim.UUID(seed, fmt.Sprintf("journal/%d", i)), PermissionView: w.view, Budget: viewBudget(t),
 			Limits: simLimits}
+		edit(i, &rc)
 		if err := r.AttachRoles(rc); err != nil {
 			t.Fatal(err)
 		}

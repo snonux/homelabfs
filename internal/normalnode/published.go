@@ -11,11 +11,14 @@ import (
 )
 
 // PublishedLog is A's published history (sequencer.PublishedHistory) and the
-// Machine's Network. It records each PUBLISHED before forwarding it, so a
-// reader that names the new cut as AtLeast is never refused as invalid (the
-// R11 duty in sequencer.ReadConfig). A conflicting certificate at a recorded
-// serial is refused and not sent. Entries are kept for the lifetime of the
-// sequencer launch; the read server answers only for what is retained.
+// Machine's Network. The Machine's publishingView records each cut before
+// the view makes it visible (R20-2), and Published records it again (a no-op
+// then) before forwarding PUBLISHED, so a reader that names the new cut as
+// AtLeast, learnt from a READ_REPLY or from PUBLISHED, is never refused as
+// invalid (the R11 duty in sequencer.ReadConfig). A conflicting certificate
+// at a recorded serial is refused and not sent. Entries are kept for the
+// lifetime of the sequencer launch; the read server answers only for what is
+// retained.
 type PublishedLog struct {
 	next sequencer.Network
 
@@ -61,15 +64,9 @@ func (p *PublishedLog) Newest() (record.SelectedRef, bool) {
 // certificate is recorded once; a send error keeps the record, since the
 // Machine resends the exact message.
 func (p *PublishedLog) Published(ctx context.Context, to record.Launch, m record.Published) error {
-	serial := m.Visible.Slot.Serial
-	p.mu.Lock()
-	old, ok := p.published[serial]
-	if ok && old != m.Visible {
-		p.mu.Unlock()
-		return fmt.Errorf("normalnode: conflicting PUBLISHED at serial %d: %w", serial, fsapi.Invalid)
+	if _, err := p.record(m.Visible); err != nil {
+		return err
 	}
-	p.published[serial] = m.Visible
-	p.mu.Unlock()
 	return p.next.Published(ctx, to, m)
 }
 
@@ -86,4 +83,30 @@ func (p *PublishedLog) Grant(ctx context.Context, to record.Launch, frame []byte
 // Selected forwards a selection certificate.
 func (p *PublishedLog) Selected(ctx context.Context, to record.Launch, frame []byte) error {
 	return p.next.Selected(ctx, to, frame)
+}
+
+// record adds the visible cut at its serial before it is announced or made
+// visible. It reports whether this call added it; a conflicting certificate
+// at a recorded serial is refused.
+func (p *PublishedLog) record(visible record.SelectedRef) (bool, error) {
+	serial := visible.Slot.Serial
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if old, ok := p.published[serial]; ok {
+		if old != visible {
+			return false, fmt.Errorf("normalnode: conflicting PUBLISHED at serial %d: %w", serial, fsapi.Invalid)
+		}
+		return false, nil
+	}
+	p.published[serial] = visible
+	return true, nil
+}
+
+// forget removes a cut that record added and that never became visible.
+func (p *PublishedLog) forget(visible record.SelectedRef) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.published[visible.Slot.Serial] == visible {
+		delete(p.published, visible.Slot.Serial)
+	}
 }

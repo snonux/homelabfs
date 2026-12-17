@@ -30,6 +30,9 @@ type roleBus struct {
 	claims   map[record.UUID]record.Request // O's submitted claims (G-09 glue)
 	replies  []record.RequestReply
 	sent     map[uint16][]byte // the last frame of each kind C sent to A
+	// submit, when set, hands O's bound claim to O instead of its origin's
+	// Submit (R20 routes it through the all-origin adapter).
+	submit func(o int, claim record.Request) error
 }
 
 func (b *roleBus) enqueue(f func() error) { b.queue = append(b.queue, f) }
@@ -152,6 +155,9 @@ func (b *roleBus) bind(y int, frame []byte) error {
 	internal.Intent.SelectedMetadata = nil
 	claim.Document = record.RequestDocument{Class: 2, Internal: &internal}
 	b.claims[g.Operation] = claim
+	if b.submit != nil {
+		return b.submit(y, claim)
+	}
 	_, err = o.Submit(b.w.t.Context(), claim)
 	return err
 }

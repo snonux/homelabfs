@@ -131,10 +131,11 @@ func (s *roleState) stream(ctx context.Context, a record.NormalAuthority, c *clo
 }
 
 // sequencer builds the Machine and A's memory recipient for remote origins.
+// The Machine publishes through publishingView (R20).
 func (s *roleState) sequencer(a record.NormalAuthority, c *closure, baseline record.Hash) error {
 	var err error
 	c.machine, err = sequencer.New(sequencer.Config{Authority: a, Closure: hex.EncodeToString(a.Closure[:]), Stream: c.serial.Stream(), Baseline: baseline,
-		Planner: c.planner, View: c.view, Verifier: c.verifier, Ledger: c.serial.Ledger(), Frames: c.frames, Network: c.published, Budget: c.budget})
+		Planner: c.planner, View: publishingView{View: c.view, log: c.published}, Verifier: c.verifier, Ledger: c.serial.Ledger(), Frames: c.frames, Network: c.published, Budget: c.budget})
 	if err != nil {
 		return err
 	}
