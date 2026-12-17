@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 05:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 05:49Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -91,8 +91,8 @@ time since r36. The project's next question is the distributed part.**
     defects in the wiring.
   - 7z4 (review corrections in their final race run): the asynchronous delivery
     loop and a lag report exist, but the daemon does not enable them yet.
-  After 7z4, only the zq3 dependency holds back the next step, 8z4 (R22,
-  readiness and restart). Paul has been asked about it.
+  8z4 (R22, readiness and restart) and then zz4 (W1, wiring into the daemon) may
+  also start before zq3 is complete, on the same terms (Paul, 2026-12-17).
 
 **Known gaps:**
 - T11 counts only in its weaker form.
@@ -174,4 +174,4 @@ T11 proof, while the distributed work stays parked.
 | 12-17 04:05 | c45 and f45 in final tests; d45 plan in work | none | passed on Paul's yes to starting 6z4 and 7z4 |
 | 12-17 04:35 | c45 and f45 merged; g45, 6z4 and 7z4 in work; d45's plan blocked twice in review, corrections in work | none | none needed |
 | 12-17 05:05 | d45's plan merged; 6z4 in review; 7z4 corrections, g45 and h45 in work | none | none needed |
-| 12-17 05:35 | 6z4 merged; g45 and h45 in review; 7z4 in its final race run; update hold confirmed on both hosts | none | asked Paul about 8z4 and zz4 |
+| 12-17 05:35 | 6z4 merged; g45 and h45 in review; 7z4 in its final race run; update hold confirmed on both hosts | none | asked Paul about 8z4 and zz4: approved |
