@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 15:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 16:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -92,26 +92,29 @@ observer's judgement (2026-12-17), not a measurement.
   With files created one at a time, the volume was full after 378 files. The common
   cause: each command handles the whole volume. Paul's rule (12-17) is that saving
   must not slow down as data grows ([Performance](Performance.md)).
-  - Earlier saves (`f55`): fixed on its branch, durability review next. A save after
+  - Earlier saves (`f55`): fixed on its branch; its review asked for a
+    guaranteed share for the background check under load. A save after
     1000 earlier ones takes 3.8 ms instead of 312 ms in the simulator (agent's
     figures). Each save checks only the new journal part; the whole journal is
     checked at start, after errors, at a takeover and in the background.
   - The rest: the storage design (`n55`) is decided and merged after five reviews
     ([design](design/Storage-core.md)): a small index (bbolt), checksums per block,
     checkpoints in the background. Calculated, not measured: about 9 KiB written and
-    one disk sync per 4 KiB save. Steps S2 (`l55`) and S3 (`g55`) are in work.
+    one disk sync per 4 KiB save. Step S2 (`l55`) is written and tested, review next;
+    S3 (`g55`) is in its tests.
 - **A full volume could not be opened again** (found by `e55`, about 500 small saves
   over NFS). Rule since 12-17: a volume that confirmed saves must always open again.
   The new storage format has to fix it; only test data is affected.
-- The first two NFS steps are merged (`455`, `555`). Safe saving (`655`) was sent back
-  for a wrong statement in its documentation, the volume limit (`e55`) for its tests.
-  Restarts (`755`) were sent back twice: after "closed", old data could still leave
-  the server on one kind of connection.
+- The first two NFS steps are merged (`455`, `555`). Safe saving (`655`) passed its
+  review and can merge; the volume limit (`e55`) is being corrected.
+- **Restarts (`755`) failed three reviews on one property** (no old data after a
+  handover), each time on another way a connection can close. It is now being
+  restructured so that only one place closes a connection, on top of `655`.
 - The "busy" error when unmounting after a server restart: 18 of 20 runs before, 0 of
   60 now after a normal stop, 2 of 20 after a kill (about 3 s). The main cause was
   probably the directory listing missing in the first slice. Still to test on Rocky.
-- README.md had grown to 180 KB; `r55` and `s55` slim it down, and `v55` then makes the
-  large documents loadable in parts.
+- README.md is down from 180 KB to 5 KB, with a size check and `docs/Index.md` as the
+  entry point; `v55` is splitting the large documents.
 - **NFS costs about three times the direct path** in the first slice (`h55`).
 - **To settle before the NFS lab gate:** the test setups still limit a volume to
   4 MiB (`e55`).
@@ -230,3 +233,4 @@ working mount.
 | 12-17 14:35 | 555 merged; storage design written, blocked by review 1 on six points, revision 2 ready; z45 passed both reviews, last fixes; i55 corrected | none | approved the design's direction; asked that checkpoints never stall saves and that recovery keeps its logs until it is done |
 | 12-17 15:05 | storage design: recovery confirmed, details left; unmount error fixed; 655 in review; 755 corrected; README cleanup started | i55 waited about 35 min for its second review | woke the main agent for i55; decided the design's open points |
 | 12-17 15:35 | merged: storage design n55, measurements i55, first start z45; f55 done (312 ms to 3.8 ms), review next; 755 blocked by a real leak; README cleanup passed its review | none (755 has had two failed reviews, each with a different, narrower point) | corrected the cause of the unmount error; confirmed the design's defaults |
+| 12-17 16:05 | README cleanup merged; 655 passed review; storage step S2 written, S3 and 055/155 in tests; f55 sent back with two points | 755: three failed reviews on one property | had 755 restructured instead of patched again |
