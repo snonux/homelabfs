@@ -105,3 +105,14 @@ reviews. Raise to `high` only if `medium` does not crack it. Record the model
 and effort on the task. Cloud workers take `--model claude-fable-5-2 --effort
 medium` where the launcher passes them through; otherwise a local Agent with
 model `fable` is acceptable for these tasks.
+
+## Long term, out of scope now (Paul, 2026-12-17)
+
+Paul: "long in the future (out of scope right now) we will be running
+kubernetes workloads natively on freebsd anyways, once it is supported."
+Reading (the observer session's, not Paul's words): the 9p guest bridge and
+its custom Linux kernel are a transitional path; long term, workloads reach
+HomelabFS through FUSE on the FreeBSD host. No work starts for this and no
+current task changes; zq3, T5 and d45 go on as planned. If closing the last
+9p gaps turns out to be expensive after d45, weigh that cost against the
+distributed core and the host FUSE path, which are needed either way.
