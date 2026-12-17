@@ -101,8 +101,10 @@ candidate `349e7ec8…`) passed it in zq3-r33 and zq3-r34
 in zq3-r35 to zq3-r37. The daemon `8c936d1e…` (e25 and the off-by-default
 R10/R11 wiring; rebuilt for the r38 rebuild, candidate `8a8770b9…`) passed
 it in zq3-r38. The daemon `597d6ad7…` (w35, x35 and the off-by-default R11
-serve path; rebuilt for the r39 rebuild, candidate `9cd7f951…`) has not
-been checked on f3 yet; every run repeats the check. f3-host descriptor execution still awaits the
+serve path; rebuilt for the r39 rebuild, candidate `9cd7f951…`) passed
+it in zq3-r39 and zq3-r40. The daemon `6a367461…` (c45, g45 and 6z4's
+off-by-default R20 wiring; rebuilt for the d45 rebuild, candidate
+`88f79061…`) has not been checked on f3 yet; every run repeats the check. f3-host descriptor execution still awaits the
 approved zq3 fdescfs window. The old candidate remains unchanged.
 The local preparation controller refuses the quarantined exact manifest before
 any SSH. All old build proofs remain preserved, and no different digest alone
@@ -212,8 +214,18 @@ SSH credential is distinct from operator/host/guest Ed25519 receipt signers.
 
 ## Exact installation plan inputs
 
-The current xz3 candidate (r39 rebuild for the next zq3 run, built
-2026-12-16, task y35) is retained at
+The current xz3 candidate is the d45 rebuild for the d45 recall timing
+diagnostic (built 2026-12-17, task j45), retained at
+`/home/paul/tmp/claude/hfs-xz3-20261217-d45/package`, manifest SHA256
+`88f79061489ab26150d1bc2c96dbd6457d11b974a66407046a49884efa900a0d`,
+assembled from source checkout and repository baseline `80288f37` (no
+`inputs/repository-changes.patch`); see its
+[evidence](../../tools/integration/artifacts/evidence/xz3-20261217-d45/README.md).
+All three parts are new: the guest kernel (`eb36cc33…`, f45's recall
+timing records and `recall_timing_v1`), the exporter (`05d73364…`, f45's
+`forwarder/timing`) and the daemon (`6a367461…`, c45, g45 and 6z4's
+off-by-default R20 wiring). The previous candidate, the r39 rebuild for
+the next zq3 run (built 2026-12-16, task y35, now superseded), is retained at
 `/home/paul/tmp/claude/hfs-xz3-20261216-r39/package`, manifest SHA256
 `9cd7f9511f3c48b450f07751624fc377ffbff3ccb6c2334b3471a9ed4f55b716`,
 assembled from source checkout and repository baseline `1a9c605b` (no

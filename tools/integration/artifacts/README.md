@@ -315,6 +315,15 @@ Nothing the guest kernel or the exporter is built from changed since
 `43fbbcf5`, so the r38 kernel and the exporter are reused byte for byte
 from `8a8770b9…`; the kernel checks were rerun under the `1a9c605b`
 tooling.
+The d45 rebuild for the d45 recall timing diagnostic (candidate
+`88f79061…`, [evidence](evidence/xz3-20261217-d45/README.md), task j45)
+rebuilds all three parts at `80288f37`, the repository baseline (the r29
+method): the guest kernel from a fresh prepared tree with f45's patches
+0004 and 0005 (build ID `eb36cc33…`, two builds at the same O path
+byte-identical, config and modules equal to r38's), the exporter on f3
+with f45's `hfs9p.c` (`05d73364…`, two clean builds equal, lib9p
+`native-verify.sh` passed), and the daemon with c45, g45 and 6z4
+(`6a367461…`, two forced builds identical).
 
 The ordinary namespace fixture selects a rootful OCI runtime in the initial
 user namespace, VFS image storage and a newly created private network namespace

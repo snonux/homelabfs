@@ -263,6 +263,10 @@ QUARANTINED = {"7e962627b1ec9aed913a28ee652bd9ed2f110f3369232c684994c709be2dce5b
 #   blocked m0 could not ACK, so m1's re-read timed out and T10's RESTART
 #   was refused, answered by w35's fence) and whose OBSERVE ledger
 #   evidence carries no per-lease summary (x35).
+# - 9cd7f951 (the r39 rebuild, 1a9c605b, run in zq3-r39 and zq3-r40) has
+#   no recall timing records: no c45 OBSERVE recall_timings, no f45
+#   exporter forwarder/timing file or guest recall_timing_v1 file, and no
+#   g45 State hashing cut, which the d45 recall timing diagnostic needs.
 SUPERSEDED = {"3f770a884978d3a776663a74083e733baf38665b8cba119022dd5432fb3296f1",
               "b203799e3f631888b2c2edc24e1d38b913249bea978e0d4d954886f589d04fa2",
               "5eb42c5066792b55e439373db48e8e8e88532efc61ff7b82f64db22a87798f99",
@@ -297,11 +301,19 @@ SUPERSEDED = {"3f770a884978d3a776663a74083e733baf38665b8cba119022dd5432fb3296f1"
               "b30c2d27948951655c1c0540ca2f4eced7e50ab1a6a1c75e6a1f6b3974bda291",
               "349e7ec8dea9d819f05281211c2ec392346173a285d9b17f88c75fb4d98f8ef9",
               "9d4d5af8bd1924e223b16b9e269f1f3ea5cd6501abc565dfb5e9081b59476b08",
-              "8a8770b9d92cc9a6566a516c1b9b32d89e238f37dfa2a999f97bb50979491f8d"}
-# The only candidate this controller pins: the xz3 r39 rebuild for the next
-# zq3 run (built 2026-12-16 from 1a9c605b, which is also the repository
-# baseline). Only the CGO daemon was rebuilt; the guest kernel and the
-# exporter are reused. The CGO daemon 597d6ad7 (go1.27.4) adds w35 (R38-3:
+              "8a8770b9d92cc9a6566a516c1b9b32d89e238f37dfa2a999f97bb50979491f8d",
+              "9cd7f9511f3c48b450f07751624fc377ffbff3ccb6c2334b3471a9ed4f55b716"}
+# The only candidate this controller pins: the xz3 d45 rebuild for the d45
+# recall timing diagnostic (task j45, built 2026-12-17 from 80288f37, which
+# is also the repository baseline). All three parts were rebuilt: the guest
+# kernel (build ID eb36cc33, bzImage cccb06d5) adds f45's recall timing
+# records and /sys/kernel/homelabfs/recall_timing_v1 (patches 0004 and
+# 0005); the exporter 05d73364 adds f45's forwarder/timing file (hfs9p.c,
+# rebuilt on f3, native-verify passed); the CGO daemon 6a367461 adds c45
+# (retained cut store, LedgerSchema 4, OBSERVE recall_timings), g45 (per-op
+# State hashing cut) and 6z4's off-by-default normalnode R20 wiring. The
+# text below describes the r39 rebuild these parts replace. The r39 CGO
+# daemon 597d6ad7 (go1.27.4) adds w35 (R38-3:
 # a recall fences a session that holds only observation leases and stays
 # silent for 60 s instead of waiting for it forever), x35 (a token-free
 # per-lease summary in OBSERVE's ledger evidence) and 435's R11 serve path
@@ -323,10 +335,10 @@ SUPERSEDED = {"3f770a884978d3a776663a74083e733baf38665b8cba119022dd5432fb3296f1"
 # reused byte for byte from 8a8770b9, 9d4d5af8, 349e7ec8, b30c2d27,
 # 3b349df5 and f4669d5f (no owned lib9p input changed), so it is in FD_ATTR
 # too.
-# The new daemon bytes still need the f3 observer check: the next zq3 fill
-# qualifies them.
+# The d45 daemon bytes still need the f3 observer check, and f45's guest
+# file is first read on a real boot in the d45 window's Phase 9.
 # Admission here is a dispatch precondition, never deployment eligibility.
-ADMITTED = {"9cd7f9511f3c48b450f07751624fc377ffbff3ccb6c2334b3471a9ed4f55b716"}
+ADMITTED = {"88f79061489ab26150d1bc2c96dbd6457d11b974a66407046a49884efa900a0d"}
 # Admitted candidates that may mount with `hfs_fdattr` (s64, bl4): GETATTR and
 # SETATTR through the open file description, so fstat/fchmod/fchown/futimens
 # work after a rename or unlink. All three parts must carry s64: the guest
@@ -337,7 +349,10 @@ ADMITTED = {"9cd7f9511f3c48b450f07751624fc377ffbff3ccb6c2334b3471a9ed4f55b716"}
 # (docs/design/s64-fd-attr.md, "Version negotiation"). A pre-s64 guest kernel
 # would not even print the option. So the option is never derived from the
 # tooling's own version: a plan asks for it (`fd_attr`, below) and only a
-# digest listed here may grant it. The r39 rebuild carries s64 in all three
+# digest listed here may grant it. The d45 rebuild carries s64 in all three
+# parts: they add f45, c45 and g45 to the r39 rebuild's parts described
+# next. The r39 rebuild 9cd7f951, now superseded, left FD_ATTR with
+# ADMITTED. The r39 rebuild carries s64 in all three
 # parts (guest and lib9p 7f204dc, host 157a132; its exporter is the r29
 # rebuild's br4 bytes, its guest kernel the r38 rebuild's (a25 and z25 on
 # the r31 rebuild's), its daemon adds w35, x35 and 435 on top of e25, the
@@ -354,7 +369,7 @@ ADMITTED = {"9cd7f9511f3c48b450f07751624fc377ffbff3ccb6c2334b3471a9ed4f55b716"}
 # refuses them before this set is consulted; each left FD_ATTR with
 # ADMITTED. Every older superseded candidate, the first r21 rebuild 1428d4db
 # included, predates s64 and must never be added.
-FD_ATTR = frozenset({"9cd7f9511f3c48b450f07751624fc377ffbff3ccb6c2334b3471a9ed4f55b716"})
+FD_ATTR = frozenset({"88f79061489ab26150d1bc2c96dbd6457d11b974a66407046a49884efa900a0d"})
 CASES = ["credentials", "sync", "metadata", "namespace", "mapped-pressure"]
 # Cases a plan may defer (z64). Only T5 mapped-pressure: its full 4 MiB
 # canary needs more view lifetimes (tickets, UUIDs, revisions, ack archive)
@@ -631,10 +646,11 @@ def require_candidate(manifest_hash):
         # the r32 by4/cy4 probe diagnostics and retry, the r35 225
         # Reserve hold evidence and 825 probe keepalive, the r38 a25
         # pod kernel config and z25 eagain-exit line, or the r39 w35
-        # fence of a silent observer in a recall and x35 lease summary);
+        # fence of a silent observer in a recall and x35 lease summary, or
+        # the d45 c45/f45 recall timing records and g45 State hashing cut);
         # the comment at
         # SUPERSEDED says which.
-        raise Refused("superseded xz3 candidate: use the r39 rebuild (9cd7f951; d44 lost reply, r54 mount HELLO, w54 kill_sb, z54 VIEW_POLL, 964 fixed tag, c64 SELinux, d64 domain fence, y64 kernel/daemon/exporter, l84 recall/OBSERVE claims, r84 pressure hold/QUERY resume/lease holders, b94 fence wait/unmount stop/exited cleanup, 5a4 bounded view wait/early DRAINED, xc4 retried-cell base without transport fence, xd4 ERROR reasons/bounded reply wait/always-reply exporter, r15 read-only OPEN/pinless root, r16 observation re-acquire after recall, r17 BLOCKED back-off/incremental journal check, r18 not-yet-current grant wait/recall scope, r19 setattr kill bits/unleased recall scope, r20 busy retirement round/view advance, r21 mmapped-only cacheless test/ancestor walk/bootstrap EAGAIN retry, first r21 rebuild 1428d4db without s64/hh4 ABANDON/dh4/vj4/wj4, second r21 rebuild f21450ec without the 6m4 cross-session retire before ENOSPC, r22 rebuild 2c85b230 without the km4 BLOCKED answer to a held VIEW_RETIRE, r23 rebuild 21c49a55 without the 9n4 retry after a concurrent retire round, r24 rebuild c9500232 without the gn4 release ticket before the grant/view retirement under charge pressure/per-credential VIEW_RETIRE check, r25 rebuild a3eac923 without the hp4 per-ticket VIEW_RETIRE rule, r26 rebuild 80cd01bb without the zp4 READDIR directory attributes, r27 rebuild 63b9060b without the 3q4/5q4 advance retry and the 1q4/7q4 TERMINAL/IO READDIR refusal, r28 rebuild 86bc0cb7 without the 8r4 returned completion slots/kt4 cleanup reserves/at4 PATH tokens/jt4 lock-owner recycling/br4 UNAVAILABLE answer, r29 rebuild f4669d5f without the ou4 DRAIN_WRITE resume under QUERY/bu4 poll retry/bt4 dentry rule/ct4 family release, r30 rebuild 3b349df5 without the 1y4 one-shot tick, r31 rebuild b30c2d27 without the by4/cy4 probe diagnostics and retry, r32 rebuild 349e7ec8 without the 225 Reserve hold evidence and the 825 probe keepalive, r35 rebuild 9d4d5af8 without the a25 pod kernel config (bpf, cgroup BPF) and the z25 eagain-exit line, r38 rebuild 8a8770b9 without the w35 recall fence of a silent observer (R38-3) and the x35 lease summary)")
+        raise Refused("superseded xz3 candidate: use the d45 rebuild (88f79061; d44 lost reply, r54 mount HELLO, w54 kill_sb, z54 VIEW_POLL, 964 fixed tag, c64 SELinux, d64 domain fence, y64 kernel/daemon/exporter, l84 recall/OBSERVE claims, r84 pressure hold/QUERY resume/lease holders, b94 fence wait/unmount stop/exited cleanup, 5a4 bounded view wait/early DRAINED, xc4 retried-cell base without transport fence, xd4 ERROR reasons/bounded reply wait/always-reply exporter, r15 read-only OPEN/pinless root, r16 observation re-acquire after recall, r17 BLOCKED back-off/incremental journal check, r18 not-yet-current grant wait/recall scope, r19 setattr kill bits/unleased recall scope, r20 busy retirement round/view advance, r21 mmapped-only cacheless test/ancestor walk/bootstrap EAGAIN retry, first r21 rebuild 1428d4db without s64/hh4 ABANDON/dh4/vj4/wj4, second r21 rebuild f21450ec without the 6m4 cross-session retire before ENOSPC, r22 rebuild 2c85b230 without the km4 BLOCKED answer to a held VIEW_RETIRE, r23 rebuild 21c49a55 without the 9n4 retry after a concurrent retire round, r24 rebuild c9500232 without the gn4 release ticket before the grant/view retirement under charge pressure/per-credential VIEW_RETIRE check, r25 rebuild a3eac923 without the hp4 per-ticket VIEW_RETIRE rule, r26 rebuild 80cd01bb without the zp4 READDIR directory attributes, r27 rebuild 63b9060b without the 3q4/5q4 advance retry and the 1q4/7q4 TERMINAL/IO READDIR refusal, r28 rebuild 86bc0cb7 without the 8r4 returned completion slots/kt4 cleanup reserves/at4 PATH tokens/jt4 lock-owner recycling/br4 UNAVAILABLE answer, r29 rebuild f4669d5f without the ou4 DRAIN_WRITE resume under QUERY/bu4 poll retry/bt4 dentry rule/ct4 family release, r30 rebuild 3b349df5 without the 1y4 one-shot tick, r31 rebuild b30c2d27 without the by4/cy4 probe diagnostics and retry, r32 rebuild 349e7ec8 without the 225 Reserve hold evidence and the 825 probe keepalive, r35 rebuild 9d4d5af8 without the a25 pod kernel config (bpf, cgroup BPF) and the z25 eagain-exit line, r38 rebuild 8a8770b9 without the w35 recall fence of a silent observer (R38-3) and the x35 lease summary, r39 rebuild 9cd7f951 without the c45/f45 recall timing records and the g45 State hashing cut)")
     if manifest_hash not in ADMITTED:
         # Fail closed: an unknown digest is not a qualified candidate.
         raise Refused("candidate manifest is not the pinned admitted xz3 candidate")

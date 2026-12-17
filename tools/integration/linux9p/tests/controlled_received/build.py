@@ -503,7 +503,16 @@ def main():
                      'hfs_mmap_quiesce_control', 'hfs_mmap_prepare_retire',
                      'hfs_mmap_terminal_prepare', 'hfs_mmap_stop',
                      'hfs_view_settled', 'hfs_mmap_settle']
+    # f45: the recall phase timing helpers that the event executor and the
+    # drained work call (hfs_mmap_timing_start/_attempt/_done). Their state
+    # (ring, histograms, lock) is file-static, so the block from its comment
+    # up to the kernfs printer is taken whole; the printer itself
+    # (hfs_mmap_timing_show) is controlled-provider kernfs only and is not
+    # needed here.
+    timing_first = mmap.index('/* f45: every committed recall phase record')
+    timing_last = mmap.index('static void hfs_timing_show_histogram(', timing_first)
     (out/'control.inc').write_text('static void hfs_mmap_drained(struct work_struct *);\n' +
+                                 mmap[timing_first:timing_last] +
                                  '\n'.join(function(mmap, name) for name in control_names))
     (out/'virtio_identity.inc').write_text(function(read('net/9p/trans_virtio.c'), 'p9_client_hfs_virtio_identity'))
     client = read('net/9p/client.c')

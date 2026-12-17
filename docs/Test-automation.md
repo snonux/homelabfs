@@ -250,6 +250,19 @@ unchanged text passes, the listed mutants are refused, harmless edits pass.
 Nothing else runs it, so run it after a change to the series or to that
 check.
 
+`tools/integration/linux9p/test_harness_compat.py` (j45; plain `python3`, no
+kernel tree, no compiler) checks two drifts that broke the `controlled` and
+`controlled_received` harnesses after f45: every positional
+`Hfs9pVerifier` initializer under `tools/integration` must give one value
+per field of `lib9p/src/hfs9p.h`, and `controlled_received` must define the
+kernel clock names `hfs_mmap.c` and `hfs_view.c` use and copy every
+`hfs_mmap_timing_*` helper. Run it, and then the harness sweep
+(`sweep.py`, which is what actually builds the harnesses), after any change
+to the guest patches (0004, 0005) or to the lib9p `hfs9p*` sources or
+headers. A candidate whose patches or exporter sources changed must also
+run `controlled` and `controlled_received --scenario both` before its fill
+review; f45 listed neither as not run, and both had stopped compiling.
+
 The artifact tooling has its own unit tests, which no other check runs. Run
 them from their directory (they import sibling modules), under the 2 GiB
 Python cap:
