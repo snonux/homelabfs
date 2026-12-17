@@ -103,7 +103,9 @@ consumers or NFS". This plan stays clear of them:
   and consumers are not used, changed, mounted or restarted;
 - the port, address and export path must not collide with any of them, and the
   tools check that before starting;
-- Rocky is never force-killed. No Rocky restart is planned for this path.
+- Rocky is never force-killed. Giving it a private network card probably needs one
+  clean restart on its stock kernel; NFS7 checks that and plans it. Nothing on f3
+  or Rocky changes before NFS1 has ended in "go".
 
 ## Tasks
 
