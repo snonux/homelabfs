@@ -13,8 +13,9 @@ pattern, in a separate interpreter), then runs one
    few workers (default min(4, CPUs)).
 2. Alone phase: every other module, one at a time, after the parallel phase
    has ended. That holds the timing-sensitive modules (lock probes, the
-   runtime guard, tests with a real bound of a few seconds: the c35 lesson)
-   and any module not yet classified (fail closed: a new test file runs alone
+   runtime guard, tests with a real bound of 20 s or less on a path that
+   should succeed, also inside sheet text: the c35 lesson) and any module
+   not yet classified (fail closed: a new test file runs alone
    until someone adds it to PARALLEL_SAFE).
 
 It fails (exit 1) if a module fails, errors, times out or prints no result,
@@ -41,25 +42,23 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 
-# Modules that may share the machine with other modules: no real time bound
-# under about 30 s whose expected outcome is success. Seconds are each
-# module's time when run alone, measured in a cloud container (4 CPUs, idle,
-# 2026-12-17); they only set the start order (longest first).
+# Modules that may share the machine with other modules. Rule (review
+# round 1): no real time bound of 20 s or less on a path whose expected
+# outcome is success, including bounds inside sheet text or helpers the
+# tests run (such as the sheet prelude's `ck() { timeout -k 1 10 ... }`).
+# Seconds are each module's time when run alone, measured in a cloud
+# container (4 CPUs, idle, 2026-12-17); they only set the start order.
 PARALLEL_SAFE = {
-    "test_p10_dryrun": 133.7,          # CPU; per-run bound 300 s
-    "test_sheet_pass_lines": 27.0,
+    "test_run_tests_parallel": 6.1,    # this runner's own tests, fake dirs
     "test_guest_tick_rate": 4.9,       # child bounds 30 s
-    "test_sheet_pass": 4.4,
     "test_fill_helper_pins": 3.0,      # child bounds 60 s
     "test_fill_delta": 2.6,            # child bounds 60-120 s
     "test_guard_budget": 1.8,          # synthetic journal times, no clock
     "test_rocky_iormesh_check": 1.3,   # child bounds 30 s
     "test_csh_lint": 0.9,              # child bounds 30-60 s
-    "test_build_fdescfs_window_artifacts": 0.7,
-    "test_evidence_archive": 0.5,      # child bounds 60 s
-    "test_vms_sh": 0.4,
-    "test_fdescfs_window": 0.3,
-    "test_run_tests_parallel": 1.8,    # this runner's own tests
+    "test_build_fdescfs_window_artifacts": 0.7,  # child bounds 60 s
+    "test_vms_sh": 0.4,                # child bound 30 s
+    "test_fdescfs_window": 0.3,        # injected deadline, no clock
     "test_native_test_drive": 0.1,
     "test_fdescfs_window_plan": 0.1,
 }
@@ -67,19 +66,23 @@ PARALLEL_SAFE = {
 # Run alone, after the parallel phase, in this order (longest first). Not
 # exhaustive: any discovered module missing from PARALLEL_SAFE runs alone.
 ALONE_ORDER = (
+    "test_p10_dryrun",                 # fixture session.sh.in: ck 10 s bound
     "test_guest_lock_probe_faults",    # lock probe; REPORT_SECONDS 10
     "test_check_lock_report",          # real lock probe; case/overall deadlines
     "test_check_lock_stream",          # lock probe stream; case budgets (c35)
+    "test_sheet_pass_lines",           # sheet prelude: ck 10 s bound
     "test_native_guest_modes",         # CPU-heavy; 10 s shell bound
     "test_guest_lock_probe_sheet",     # lock probe; 10-20 s waits
     "test_guest_lock_probe_report",    # lock probe; REPORT_SECONDS 10
     "test_wait_lab_ready",             # real-time SSH command bounds (345)
+    "test_sheet_pass",                 # 20 s helper bound
     "test_native_guest_capture",       # 0.2-0.5 s child bounds
     "test_prepared_lab_preflight",     # 0.1-1 s transport bounds
     "test_guest_lock_probe",           # lock probe
     "test_sheet_pass_step8",           # 10 s line bound
     "test_runtime_volume_init",        # 1 s deadline
     "test_native_single_node",         # 1-5 s command bounds
+    "test_evidence_archive",           # copy bound 3 s, ck 10 s (bsdtar tests)
     "test_smoke_probe",                # 0.03 s cleanup bound
     "test_runtime_guard",              # runtime guard (named by the task)
 )
@@ -145,7 +148,8 @@ def parse(output):
     tail = output[output.rindex("\nRan ") if "\nRan " in output else 0:]
     ok = OK.search(tail)
     skipped = SKIPPED.search(ok.group(1) or "") if ok else SKIPPED.search(tail)
-    return int(ran[0]), int(skipped.group(1)) if skipped else 0, ok is not None
+    empty = int(ran[0]) == 0 and "\nNO TESTS RAN" in tail
+    return int(ran[0]), int(skipped.group(1)) if skipped else 0, ok is not None or empty
 
 
 class Runner:
@@ -196,7 +200,9 @@ class Runner:
             result["status"] = f"no unittest result (exit {child.returncode})"
         else:
             result["ran"], result["skipped"], ok = parsed
-            result["status"] = "ok" if ok and child.returncode == 0 else "failed"
+            # Python 3.12+ exits 5 for a module with no tests ("NO TESTS RAN").
+            clean = child.returncode == 0 or (child.returncode == 5 and result["ran"] == 0)
+            result["status"] = "ok" if ok and clean else "failed"
         verdict = "PASS" if result["status"] == "ok" else "FAIL"
         detail = (f"ran {result['ran']}, skipped {result['skipped']}"
                   if "ran" in result else result["status"])
@@ -250,7 +256,7 @@ def check(counts, results, expect_tests=None, expect_skipped=None):
     return problems
 
 
-def main(argv=None, log=sys.stdout, parallel_safe=None):
+def parse_args(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--start-dir", type=Path, default=HERE,
                     help="directory to discover in (default: this script's)")
@@ -263,23 +269,13 @@ def main(argv=None, log=sys.stdout, parallel_safe=None):
     args = ap.parse_args(argv)
     if args.workers < 1 or args.module_timeout < 1:
         ap.error("--workers and --module-timeout must be at least 1")
-    start = args.start_dir.resolve()
-    began = time.monotonic()
-    try:
-        counts = discover(start, args.pattern)
-    except (Failed, subprocess.TimeoutExpired) as e:
-        print(f"FAILED: {e}", file=log)
-        return 1
-    parallel, alone = plan(counts, parallel_safe)
-    unclassified = [m for m in alone if m not in ALONE_ORDER]
-    print(f"discovered {sum(counts.values())} tests in {len(counts)} modules; parallel "
-          f"{len(parallel)} on {args.workers} workers, then {len(alone)} alone",
-          file=log, flush=True)
-    if unclassified:
-        print("unclassified, run alone: {}".format(", ".join(unclassified)), file=log, flush=True)
-    runner = Runner(start, args.module_timeout, log)
+    return args
+
+
+def run_phases(runner, parallel, alone, workers, began, log):
+    """Parallel phase on a pool, then each alone module by itself; None if interrupted."""
     results = []
-    pool = ThreadPoolExecutor(max_workers=args.workers)
+    pool = ThreadPoolExecutor(max_workers=workers)
     try:
         try:
             results.extend(pool.map(runner.run, parallel))
@@ -293,11 +289,15 @@ def main(argv=None, log=sys.stdout, parallel_safe=None):
         runner.stop_all()
         pool.shutdown(wait=True)
         print("FAILED: interrupted", file=log)
-        return 1
+        return None
+    return results
+
+
+def report(counts, results, args, began, log):
+    """Print failing modules' output and the totals; return the exit status."""
     for r in results:
         if r["status"] != "ok":
-            print("\n===== {} ({}) =====\n{}".format(r["module"], r["status"], r["output"]),
-                  file=log)
+            print(f"\n===== {r['module']} ({r['status']}) =====\n{r['output']}", file=log)
     problems = check(counts, results, args.expect_tests, args.expect_skipped)
     ran = sum(r.get("ran", 0) for r in results)
     skipped = sum(r.get("skipped", 0) for r in results)
@@ -308,6 +308,29 @@ def main(argv=None, log=sys.stdout, parallel_safe=None):
         return 1
     print("OK (same test count as the serial discover run)", file=log)
     return 0
+
+
+def main(argv=None, log=sys.stdout, parallel_safe=None):
+    args = parse_args(argv)
+    start = args.start_dir.resolve()
+    began = time.monotonic()
+    try:
+        counts = discover(start, args.pattern)
+    except (Failed, subprocess.TimeoutExpired) as e:
+        print(f"FAILED: {e}", file=log)
+        return 1
+    parallel, alone = plan(counts, parallel_safe)
+    unclassified = [m for m in alone if m not in ALONE_ORDER]
+    print(f"discovered {sum(counts.values())} tests in {len(counts)} modules; parallel "
+          f"{len(parallel)} on {args.workers} workers, then {len(alone)} alone",
+          file=log, flush=True)
+    if unclassified:
+        print(f"unclassified, run alone: {', '.join(unclassified)}", file=log, flush=True)
+    runner = Runner(start, args.module_timeout, log)
+    results = run_phases(runner, parallel, alone, args.workers, began, log)
+    if results is None:
+        return 1
+    return report(counts, results, args, began, log)
 
 
 if __name__ == "__main__":

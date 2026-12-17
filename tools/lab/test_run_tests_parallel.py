@@ -6,6 +6,7 @@ they never start the real tools/lab suite.
 """
 import importlib.util
 import io
+import os
 import tempfile
 import textwrap
 import unittest
@@ -24,6 +25,19 @@ class T(unittest.TestCase):
     def test_b(self):
         self.skipTest("fixture skip")
 """
+
+
+def gone(pid):
+    """True if pid no longer runs (a zombie waiting for init counts as gone)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return True
+    return stat.rsplit(")", 1)[1].split()[0] == "Z"
 
 
 class PlanTests(unittest.TestCase):
@@ -46,7 +60,10 @@ class PlanTests(unittest.TestCase):
         for module in ("test_guest_lock_probe", "test_guest_lock_probe_faults",
                        "test_guest_lock_probe_report", "test_guest_lock_probe_sheet",
                        "test_check_lock_report", "test_check_lock_stream",
-                       "test_runtime_guard", "test_wait_lab_ready"):
+                       "test_runtime_guard", "test_wait_lab_ready",
+                       # Bounds of 10 s or less inside sheet text (review round 1):
+                       "test_evidence_archive", "test_sheet_pass_lines",
+                       "test_p10_dryrun", "test_sheet_pass"):
             self.assertNotIn(module, RTP.PARALLEL_SAFE)
             self.assertIn(module, RTP.ALONE_ORDER)
 
@@ -58,6 +75,7 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(RTP.parse("x\nRan 4 tests in 1.0s\n\nFAILED (failures=1, skipped=2)\n"),
                          (4, 2, False))
         self.assertEqual(RTP.parse("x\nRan 1 test in 0.0s\n\nFAILED (errors=1)\n"), (1, 0, False))
+        self.assertEqual(RTP.parse("\nRan 0 tests in 0.0s\n\nNO TESTS RAN\n"), (0, 0, True))
 
     def test_no_or_two_results_is_none(self):
         self.assertIsNone(RTP.parse("Traceback\nKilled\n"))
@@ -155,16 +173,103 @@ if here in os.environ.get("PYTHONPATH", "").split(os.pathsep):
         self.assertEqual(status, 1, log)
         self.assertIn("discovery error", log)
 
-    def test_module_timeout_kills_and_fails(self):
+    def test_module_timeout_kills_the_process_group_and_fails(self):
+        # Mutant M3: the hanging child and its own child must both be gone.
         self.write("test_one.py", """
-            import time, unittest
+            import os, subprocess, time, unittest
             class T(unittest.TestCase):
                 def test_hang(self):
+                    here = os.path.dirname(os.path.abspath(__file__))
+                    grandchild = subprocess.Popen(["sleep", "600"])
+                    with open(os.path.join(here, "pids.tmp"), "w") as f:
+                        f.write("%d %d" % (os.getpid(), grandchild.pid))
+                    os.rename(os.path.join(here, "pids.tmp"), os.path.join(here, "pids"))
                     time.sleep(600)
             """)
-        status, log = self.run_main("--module-timeout", "1")
+        status, log = self.run_main("--module-timeout", "3")
         self.assertEqual(status, 1, log)
-        self.assertIn("test_one: timeout after 1s", log)
+        self.assertIn("test_one: timeout after 3s", log)
+        for pid in map(int, (self.dir / "pids").read_text().split()):
+            self.assertTrue(gone(pid), f"pid {pid} still runs after the timeout")
+
+    def test_alone_modules_overlap_no_other_module(self):
+        # Mutant M1 (alone modules sent to the pool) must fail here. The
+        # parallel fixtures wait for each other (a barrier, bounded at 60 s),
+        # which proves the pool runs them together without a tight timing
+        # assumption; the alone fixtures only record their span.
+        timed = """
+            import glob, os, time, unittest
+            HERE = os.path.dirname(os.path.abspath(__file__))
+            class T(unittest.TestCase):
+                def test_t(self):
+                    began = time.time()
+                    if __name__.startswith("test_p"):
+                        open(os.path.join(HERE, "started-" + __name__), "w").close()
+                        deadline = time.monotonic() + 60
+                        while len(glob.glob(os.path.join(HERE, "started-*"))) < 3:
+                            self.assertLess(time.monotonic(), deadline, "barrier")
+                            time.sleep(0.01)
+                    time.sleep(0.2)
+                    with open(os.path.join(HERE, "times.log"), "a") as f:
+                        f.write("%s %r %r\\n" % (__name__, began, time.time()))
+            """
+        names = ["test_p1", "test_p2", "test_p3", "test_a1", "test_a2", "test_a3"]
+        for name in names:
+            self.write(name + ".py", timed)
+        status, log = self.run_main("--workers", "4", safe={"test_p1": 3.0, "test_p2": 2.0,
+                                                             "test_p3": 1.0})
+        self.assertEqual(status, 0, log)
+        spans = {}
+        for line in (self.dir / "times.log").read_text().splitlines():
+            name, began, ended = line.split()
+            spans[name] = (float(began), float(ended))
+        self.assertEqual(sorted(spans), sorted(names))
+        for alone in ("test_a1", "test_a2", "test_a3"):
+            for other in names:
+                if other != alone:
+                    a, o = spans[alone], spans[other]
+                    self.assertTrue(a[1] <= o[0] or o[1] <= a[0],
+                                    f"{alone} {a} overlaps {other} {o}")
+
+    def test_ok_output_with_nonzero_exit_fails(self):
+        # Mutant M2: an "OK" line alone must not count as success.
+        self.write("test_one.py", PASSING + """
+import atexit, os
+here = os.path.dirname(os.path.abspath(__file__))
+if here in os.environ.get("PYTHONPATH", "").split(os.pathsep):
+    atexit.register(lambda: os._exit(3))
+""")
+        status, log = self.run_main()
+        self.assertEqual(status, 1, log)
+        self.assertIn("test_one: failed", log)
+
+    def test_module_without_unittest_result_fails(self):
+        # Mutant M7: exits 0 in the child without printing a result.
+        self.write("test_one.py", PASSING + """
+import os
+here = os.path.dirname(os.path.abspath(__file__))
+if here in os.environ.get("PYTHONPATH", "").split(os.pathsep):
+    os._exit(0)
+""")
+        status, log = self.run_main()
+        self.assertEqual(status, 1, log)
+        self.assertIn("test_one: no unittest result (exit 0)", log)
+
+    def test_discovery_exit_status_fails_closed(self):
+        # Mutant M5: discovery that exits non-zero is reported, not parsed.
+        # (os._exit: the loader would catch SystemExit as a _FailedTest.)
+        self.write("test_one.py", "import os\nos._exit(3)\n")
+        status, log = self.run_main()
+        self.assertEqual(status, 1, log)
+        self.assertIn("FAILED: discovery failed", log)
+
+    def test_module_without_tests_matches_serial(self):
+        # Python 3.12+ exits 5 ("NO TESTS RAN"); the serial run still passes.
+        self.write("test_one.py", PASSING)
+        self.write("test_empty.py", "import unittest\n")
+        status, log = self.run_main()
+        self.assertEqual(status, 0, log)
+        self.assertIn("test_empty                               ran 0, skipped 0", log)
 
     def test_package_directory_is_refused(self):
         self.write("test_one.py", PASSING)

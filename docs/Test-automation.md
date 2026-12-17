@@ -239,38 +239,51 @@ directory and pattern, in a separate interpreter), then runs one
 `python3 -B -m unittest <module>` per module. The modules in its
 `PARALLEL_SAFE` table run first on up to four workers, longest first. Every
 other module runs alone afterwards, one at a time: the lock-probe modules,
-the runtime guard, `test_wait_lab_ready` and every module with a real bound
-of a few seconds whose expected outcome is success (the c35 lesson), plus
-any module not yet classified. It exits 1 if a module fails, errors, prints
-no result or exceeds `--module-timeout` (900 s; its process group is
-killed), if discovery fails, or if a module's or the total test count
-differs from the discovered count. `--expect-tests` and `--expect-skipped`
-compare with counts given by hand, for example a recorded serial run.
+the runtime guard, `test_wait_lab_ready`, every module with a real time
+bound of 20 s or less on a path whose expected outcome is success
+(the c35 lesson), and any module not yet classified. Bounds inside sheet
+text count: the sheet prelude's `ck() { timeout -k 1 10 ... }` puts
+`test_p10_dryrun` (its fixture `testdata/p10-dryrun/session.sh.in`),
+`test_sheet_pass_lines` and `test_evidence_archive` (also a 3 s copy
+bound, in tests that skip where bsdtar is missing, as in the cloud) in the
+alone set. It exits 1 if a module fails, errors, prints no result, exits
+non-zero after printing OK, or exceeds `--module-timeout` (900 s; its
+process group is killed), if discovery fails, or if a module's or the
+total test count differs from the discovered count. A module with no
+tests (exit 5, "NO TESTS RAN") passes, as in the serial run.
+`--expect-tests` and `--expect-skipped` compare with counts given by hand,
+for example a recorded serial run.
 
 Defaults taken without asking (AGENTS.md): a test file not in
 `PARALLEL_SAFE` runs alone (fail closed), and
 `test_run_tests_parallel.py` fails until each `test*.py` in `tools/lab` is
-classified once. A module with a bound of 10 s or less that should not fire
-(for example `test_native_guest_modes`' 10 s shell bound) is in the alone
-set even when it never came near its bound in a measured run. The serial
-command stays the reference for the final check: the parallel runner was
-named here only after repeated runs matched it.
+classified once. A module whose short bound never came near firing in a
+measured run (for example `test_native_guest_modes`' 10 s shell bound)
+still runs alone. `test_run_tests_parallel.py` also checks that no
+alone-phase module overlaps any other module in time. The serial command
+stays the reference for the final check: the parallel runner was named
+here only after repeated runs matched it.
 
-Measured in a cloud container (4 CPUs, idle, 2026-12-17, 703 tests):
+Measured in a cloud container (4 CPUs, idle, 2026-12-17, 708 tests, after
+review round 1 moved `test_p10_dryrun`, `test_sheet_pass_lines`,
+`test_sheet_pass` and `test_evidence_archive` to the alone set):
 
 | Run | Result | Wall |
 |---|---|---|
-| serial 1 | OK, 703 tests, skipped 25 | 370.6 s |
-| serial 2 (final files) | OK, 703 tests, skipped 25 | 382.4 s |
-| parallel 1 | OK, 703 tests, skipped 25 | 340.6 s (parallel phase 147.3 s) |
-| parallel 2 | OK, 703 tests, skipped 25 | 327.2 s (parallel phase 139.6 s) |
-| parallel 3 | OK, 703 tests, skipped 25 | 326.9 s (parallel phase 138.5 s) |
+| serial | OK, 708 tests, skipped 25 | 398.8 s |
+| parallel 1 | OK, 708 tests, skipped 25 | 390.9 s (parallel phase 6.1 s) |
+| parallel 2 | OK, 708 tests, skipped 25 | 385.3 s (parallel phase 6.6 s) |
+| parallel 3 | OK, 708 tests, skipped 25 | 377.8 s (parallel phase 6.7 s) |
 
-The saving is small (about 30-55 s, 8-15 %). `test_p10_dryrun` alone takes
-about 135 s of CPU in one process and bounds the parallel phase; the alone
-phase takes about 190 s by design. Splitting `test_p10_dryrun` across
-processes, or moving modules out of the alone set after loaded runs, would
-need a separate decision.
+The saving is now about 8-21 s (2-5 %), within run-to-run noise: nearly
+all of the suite's time is in modules with short real bounds, which run
+alone. (Before review round 1, with `test_p10_dryrun` and three other
+modules in the parallel phase, three runs took 327-341 s against 371-382 s
+serial, 8-15 %; that classification broke the 10 s rule.) A real gain
+needs a separate, test-only change: for example, fixtures that give `ck`
+and the 3 s copy bound a larger value when run under the parallel runner,
+or splitting `test_p10_dryrun` across processes and proving its bounds
+hold under load.
 
 ## Guest harness sweep
 
