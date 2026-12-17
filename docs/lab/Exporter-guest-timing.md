@@ -50,9 +50,23 @@ sequence numbers and session UUIDs (the same UUIDs the guest's existing
   only when a record changed, outside every lock (`lseek` to 0 and one
   `write`, no fsync, no rename). Always exactly 32768 bytes: text, padded with spaces,
   last byte `\n`.
+- Read it with one `read` of at least 32768 bytes: `cat` (FreeBSD's uses
+  a larger buffer) or `dd bs=32k count=1`. On f3 one `write` holds the
+  vnode lock and one read of the whole file is atomic against it, so such a
+  copy is never torn.
 - Torn read check: the first line's `generation=G` and the last text line's
-  `end generation=G` must match; otherwise read again. Values between them
-  can be slightly newer than G.
+  `end generation=G` must match; otherwise read again. A mismatch proves a
+  torn copy, but a match does not prove an intact one: a reader that copies
+  in small chunks can be overtaken twice and see an old head, a new middle
+  and an old tail with equal generations. Hence the single read above.
+  Within one intact copy the counters are not a snapshot either: they are
+  read one by one after the header's generation, so they can be slightly
+  newer than G.
+- Phase 11's tar copies the file while the exporter may still rewrite it.
+  The size never changes, so the tar cannot cut it, but its copy can be torn
+  (a mismatch flags the common case). Prefer a `cat` taken during the run
+  or after the exporter has stopped; treat a tar copy whose generations
+  differ as unusable.
 - It survives the exporter's exit (the last write stays). It is per
   exporter process, from its start.
 
@@ -101,7 +115,7 @@ end generation=G
 A `hist` line is `hist NAME count=N sum_us=S min_us=A max_us=B
 log2_us=b0,...,b23`. Bucket 0 counts 0 us; bucket i (1-22) counts values
 in [2^(i-1), 2^i) us; bucket 23 counts everything from 2^22 us (about
-4.2 s). Rings: `long_hold` (holds of 20 ms or more) and `order_hold` keep
+4.2 s). Ledger split values are at least 1 us for every reached step. Rings: `long_hold` (holds of 20 ms or more) and `order_hold` keep
 the newest 32, `wait_event` the newest 64, printed oldest first; `n` is the
 record's number since start, so a gap in `n` means overwritten records.
 `session` is the exporter's session index (0-15), not a UUID.
@@ -113,11 +127,30 @@ compares directly with a daemon recall's `started_utc` plus its `at_us`.
 `wait_event`'s `native_cell` is the native cell number of the VIEW_POLL that
 returned EVENT, the cell the daemon's transport saw.
 
+Holder attribution edges (known, bounded, not corrected):
+
+- A refusal between another exchange's successful trylock and its
+  `_timing_hold_begin` (a few instructions) counts as `holder_none`, and
+  its age is not recorded.
+- Every wait-worker pass sets the holder to `worker`, including idle passes
+  that step no wait. A refusal during an idle pass counts as
+  `holder_worker` (with its age), although idle passes are not in
+  `mutex_hold_worker` and never enter `long_hold`.
+- `wait_repost_late` uses the due time `next_poll`, kept in milliseconds,
+  times 1000, so each value can read up to 1 ms high.
+- A VIEW_WAIT restored from a snapshot after an exporter restart has no
+  start time: it adds no `wait_duration` sample and its `wait_event`
+  record shows `duration_us=0`.
+
 ### Guest: `/sys/kernel/homelabfs/recall_timing_v1`
 
 - A read-only kernfs file (0400 root) beside `admission_v1`, created with
   `provision_v1` and `bind_v1` (CONFIG_9P_FS_HOMELABFS_CONTROLLED only,
-  which zq3 builds). A failed create is ignored. Read on Rocky:
+  which zq3 builds). A failed create is ignored.
+- The records are not compiled out: every build with the 0004 patch keeps
+  them (a static ring of about 20 KB plus the histograms, written on each
+  finished event). Only the file that reads them is controlled-only, so a
+  non-controlled build records but cannot show them. Read on Rocky:
   `sudo cat /sys/kernel/homelabfs/recall_timing_v1`.
 - Boot-scoped: one ring for all mounts of this boot, **lost at reboot**.
   d45 must read it before Rocky is restored to the stock kernel, ideally
@@ -175,8 +208,8 @@ estimating the guest's clock offset (for example from chrony on Rocky).
 - The exporter file is written by the existing heartbeat thread, never by
   an exchange; its I/O failures are ignored rather than fencing anything.
 - The guest's file is created only in the controlled provider init (0005),
-  next to the files that init already creates; without
-  CONFIG_9P_FS_HOMELABFS_CONTROLLED the records are kept but not readable.
+  next to the files that init already creates. The records themselves are
+  kept in every build and are only readable in the controlled build.
 - Untimed: the terminal path's protection (`_terminal_final`, not on a
   recall path) and the rare mutex holders (session add, snapshot, pause,
   connection setup), which appear as `holder_none`.
@@ -187,8 +220,11 @@ estimating the guest's clock offset (for example from chrony on Rocky).
   UBSan): new `timing_tests` in `backend_test.c` (order holds closed by the
   gap and by expiry, the snapshot and ledger split, native I/O and hold
   histograms, SEND and FETCH refusals with unchanged replies, the fixed-size
-  text, ring overwrite, VIEW_WAIT reposts and the EVENT record),
-  `ledger_test.c` (the protect split) and `supervisor_test.c` (exclusive
+  text, ring overwrite, VIEW_WAIT reposts and the EVENT record; review
+  round 1 added a late order hold, an EMPTY wait end, a timed SEND holder
+  kept 25 ms so a refusal records its holder and age and the hold enters
+  `long_hold`), `ledger_test.c` (each protect split value on its own, and
+  a failed file fsync that leaves the last two at 0) and `supervisor_test.c` (exclusive
   0600 create, in-place fixed-size rewrite, refused write). Strict clang
   warnings (as FreeBSD's WARNS) report 0 for the three changed sources,
   as before. One gcc ThreadSanitizer run of `backend_test` reports only

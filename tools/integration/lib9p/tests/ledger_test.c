@@ -71,8 +71,11 @@ main(int argc, char **argv) {
    assert(!split[0] && !split[1] && !split[2] && !split[3]);
    assert(!hfs9p_ledger_protect(l, first, sizeof(first)));
    hfs9p_ledger_last_timing(l, split); /* load, write, fsync file, dir */
-   assert(split[0] + split[1] + split[2] + split[3] > 0 &&
-       split[2] < 60000000 && split[3] < 60000000);
+   /* Each reached step records at least 1 us, each on its own. */
+   assert(split[0] >= 1);
+   assert(split[1] >= 1);
+   assert(split[2] >= 1 && split[2] < 60000000);
+   assert(split[3] >= 1 && split[3] < 60000000);
    assert(hfs9p_ledger_claim(l, &ep, zero) == ESTALE);
    assert(!hfs9p_ledger_claim(l, &ep, first + 96));
    ep.node[0]++;
@@ -80,6 +83,8 @@ main(int argc, char **argv) {
    ep.node[0]--;
    fail_sync = true;
    assert(hfs9p_ledger_protect(l, second, sizeof(second)) == EIO);
+   hfs9p_ledger_last_timing(l, split); /* f45: the failed fsync and later 0 */
+   assert(split[0] >= 1 && split[1] >= 1 && !split[2] && !split[3]);
    uint8_t *loaded;
    size_t length;
    assert(!hfs9p_ledger_load(l, &loaded, &length));

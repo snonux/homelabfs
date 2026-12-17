@@ -2631,6 +2631,16 @@ timing_tests(void) {
        atomic_load(&h->timing.order_expired) == 1 &&
        atomic_load(&h->timing.order_late) == 0 &&
        timing_hist_count(&h->timing.order_hold) == 2);
+   /* A held cell found already passed ends its hold as late. */
+   pthread_mutex_lock(&h->mutex);
+   Hfs9pEntry late = {0};
+   late.session = c->session;
+   late.guest_cell = 1;
+   late.order_hold_us = _timing_us();
+   assert(!_guest_order(h, &late) && !late.order_hold_us);
+   pthread_mutex_unlock(&h->mutex);
+   assert(atomic_load(&h->timing.order_late) == 1 &&
+       timing_hist_count(&h->timing.order_hold) == 3);
    /* Every forward protected a snapshot and wrote natively; the split came
     * from the verifier hook, bucketed by log2 microseconds. */
    assert(timing_hist_count(&h->timing.snapshot_protect) == protects);
@@ -2686,6 +2696,24 @@ timing_tests(void) {
        atomic_load(&h->timing.refused_fetch) == 1 &&
        atomic_load(&h->timing.refused_holder[0]) == before + 2);
    pthread_mutex_unlock(&h->mutex);
+   /* A timed holder keeps the mutex >= 20 ms: the refusal names it and
+    * records the hold's age, and the hold enters the long_hold ring. */
+   pthread_mutex_lock(&h->mutex);
+   uint64_t by_send = atomic_load(&h->timing.refused_holder[HFS9P_HOLDER_SEND]);
+   uint64_t aged = timing_hist_count(&h->timing.refused_age);
+   uint64_t long_holds = atomic_load(&h->timing.long_hold_next);
+   uint64_t held = _timing_hold_begin(h, HFS9P_HOLDER_SEND);
+   struct timespec pause = {0, 25000000};
+   (void)nanosleep(&pause, NULL);
+   assert(!hfs9p_exchange(c, fetch_packet, sizeof(fetch_packet), reply,
+       sizeof(reply), &n));
+   assert(n == 8 && reply[7] == 2);
+   assert(atomic_load(&h->timing.refused_holder[HFS9P_HOLDER_SEND]) == by_send + 1);
+   assert(timing_hist_count(&h->timing.refused_age) == aged + 1 &&
+       atomic_load(&h->timing.refused_age.max_us) >= 20000);
+   _timing_hold_end(h, HFS9P_HOLDER_SEND, held);
+   pthread_mutex_unlock(&h->mutex);
+   assert(atomic_load(&h->timing.long_hold_next) == long_holds + 1);
    free(body);
 
    /* The text: fixed size, framed by one generation, token-free fields. */
@@ -2707,6 +2735,9 @@ timing_tests(void) {
    assert(timing_has(text, "\nevent order_hold n=0 "));
    assert(timing_has(text, " guest_cell=4 ") && timing_has(text, " end=gap\n"));
    assert(timing_has(text, " guest_cell=6 ") && timing_has(text, " end=expired\n"));
+   assert(timing_has(text, " guest_cell=1 ") && timing_has(text, " end=late\n"));
+   assert(timing_has(text, "\ncounter order_hold_end_late 1\n"));
+   assert(timing_has(text, "\nevent long_hold n=") && timing_has(text, " holder=send\n"));
    for (size_t i = 0; i < HFS9P_TIMING_TEXT; i++)
       assert(text[i] == '\n' || (text[i] >= ' ' && text[i] <= '~'));
 
@@ -2754,6 +2785,37 @@ timing_tests(void) {
    snprintf(header, sizeof(header), " native_cell=%llu polls=3\n",
        (unsigned long long)entry(h, 2)->native_cell);
    assert(timing_has(text, "\nevent wait_event n=0 ") && timing_has(text, header));
+   free(body);
+   hfs9p_connection_delete(c);
+   shutdown_endpoint(h);
+   reset_fixtures();
+
+   /* VIEW_WAIT that runs out: every poll answers EMPTY (event_after 0) and
+    * the deadline has passed, so the wait ends EMPTY, not in the ring. */
+   h = new_endpoint();
+   c = connection(h, golden_hello);
+   assert(send_body(c, golden_hello, 1) == 1);
+   assert(fetch(c, 1, 2) == 3);
+   body = wait_body(h, 2);
+   assert(send_body(c, body, 2) == 1);
+   pthread_mutex_lock(&h->mutex);
+   entry(h, 2)->deadline = _now() - 1;
+   pthread_mutex_unlock(&h->mutex);
+   status = 2;
+   for (unsigned i = 0; i < 300 && status == 2; i++) {
+      status = fetch(c, 2, 3);
+      struct timespec delay = {0, 4000000};
+      (void)nanosleep(&delay, NULL);
+   }
+   assert(status == 3 && entry(h, 2)->final);
+   assert(atomic_load(&h->timing.wait_empty) == 1 &&
+       atomic_load(&h->timing.wait_event) == 0 &&
+       atomic_load(&h->timing.wait_polls[entry(h, 2)->poll_count]) == 1 &&
+       timing_hist_count(&h->timing.wait_duration) == 1 &&
+       atomic_load(&h->timing.wait_next) == 0);
+   assert(hfs9p_timing_text(h, text, sizeof(text)) == HFS9P_TIMING_TEXT);
+   assert(timing_has(text, "\ncounter wait_final_empty 1\n") &&
+       !timing_has(text, "\nevent wait_event "));
    free(body);
    hfs9p_connection_delete(c);
    shutdown_endpoint(h);

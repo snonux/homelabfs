@@ -17,7 +17,7 @@ int hfs9p_ledger_protect(Hfs9pLedger *, const uint8_t *, size_t);
 int hfs9p_ledger_matches(Hfs9pLedger *, const uint8_t *, size_t);
 /* f45 timing only: microseconds of the last protect's read-back, write,
  * fsync of the new file and rename plus directory fsync (0 when a step was
- * not reached; all 0 without a ledger). Never an authority or a check. */
+ * not reached, at least 1 when it was; all 0 without a ledger). Never an authority or a check. */
 void hfs9p_ledger_last_timing(const Hfs9pLedger *, uint64_t[4]);
 
 /* This adapter supplies durable local transport bytes, not a real FUSE/native

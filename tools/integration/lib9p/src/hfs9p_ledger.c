@@ -40,11 +40,12 @@ _ledger_us(void) {
    return ((uint64_t)ts.tv_sec * 1000000 + (uint64_t)ts.tv_nsec / 1000);
 }
 
+/* f45: a reached step records at least 1 us, so 0 always means not reached. */
 static uint64_t
 _ledger_lap(uint64_t *start) {
    uint64_t now = _ledger_us(), lap = now > *start ? now - *start : 0;
    *start = now;
-   return (lap);
+   return (lap ? lap : 1);
 }
 
 void
@@ -233,7 +234,8 @@ hfs9p_ledger_protect(Hfs9pLedger *l, const uint8_t *bytes, size_t length) {
       }
       done += (size_t)n;
    }
-   l->last_us[1] = _ledger_lap(&lap);
+   if (!error)
+      l->last_us[1] = _ledger_lap(&lap);
    if (!error && fsync(fd))
       error = errno;
    if (!error)

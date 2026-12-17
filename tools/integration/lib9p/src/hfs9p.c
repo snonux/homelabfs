@@ -4333,6 +4333,51 @@ _timing_ring(Hfs9pTimingText *t, const char *kind, Hfs9pTimingEvent *ring,
    }
 }
 
+/* The fixed counter lines and the poll distribution, in field-list order. */
+static void
+_timing_counters(Hfs9pTimingText *t, Hfs9pTiming *m) {
+   _timing_counter(t, "mutex_refused_send", &m->refused_send);
+   _timing_counter(t, "mutex_refused_fetch", &m->refused_fetch);
+   _timing_counter(t, "mutex_worker_skipped", &m->worker_skipped);
+   _timing_counter(t, "mutex_refused_holder_none", &m->refused_holder[HFS9P_HOLDER_NONE]);
+   _timing_counter(t, "mutex_refused_holder_send", &m->refused_holder[HFS9P_HOLDER_SEND]);
+   _timing_counter(t, "mutex_refused_holder_fetch", &m->refused_holder[HFS9P_HOLDER_FETCH]);
+   _timing_counter(t, "mutex_refused_holder_worker", &m->refused_holder[HFS9P_HOLDER_WORKER]);
+   _timing_counter(t, "order_hold_started", &m->order_started);
+   _timing_counter(t, "order_hold_end_gap", &m->order_gap);
+   _timing_counter(t, "order_hold_end_expired", &m->order_expired);
+   _timing_counter(t, "order_hold_end_late", &m->order_late);
+   _timing_counter(t, "wait_reposts", &m->wait_reposts);
+   _timing_counter(t, "wait_final_event", &m->wait_event);
+   _timing_counter(t, "wait_final_empty", &m->wait_empty);
+   _timing_counter(t, "snapshot_bytes_last", &m->snapshot_bytes_last);
+   _timing_counter(t, "snapshot_bytes_max", &m->snapshot_bytes_max);
+   _timing_line(t, "dist wait_polls_at_final ");
+   for (unsigned i = 0; i < 17; i++)
+      _timing_line(t, i ? ",%llu" : "%llu", _timing_load(&m->wait_polls[i]));
+   _timing_line(t, "\n");
+}
+
+/* The fixed histogram lines, in field-list order. */
+static void
+_timing_histograms(Hfs9pTimingText *t, Hfs9pTiming *m) {
+   _timing_histogram(t, "mutex_hold_send", &m->hold_send);
+   _timing_histogram(t, "mutex_hold_fetch", &m->hold_fetch);
+   _timing_histogram(t, "mutex_hold_worker", &m->hold_worker);
+   _timing_histogram(t, "mutex_refused_hold_age", &m->refused_age);
+   _timing_histogram(t, "order_hold", &m->order_hold);
+   _timing_histogram(t, "wait_duration", &m->wait_duration);
+   _timing_histogram(t, "wait_repost_late", &m->wait_repost_late);
+   _timing_histogram(t, "snapshot_encode", &m->snapshot_encode);
+   _timing_histogram(t, "snapshot_protect", &m->snapshot_protect);
+   _timing_histogram(t, "ledger_load", &m->ledger_load);
+   _timing_histogram(t, "ledger_write", &m->ledger_write);
+   _timing_histogram(t, "ledger_fsync_file", &m->ledger_fsync_file);
+   _timing_histogram(t, "ledger_fsync_dir", &m->ledger_fsync_dir);
+   _timing_histogram(t, "native_write", &m->native_write);
+   _timing_histogram(t, "native_read", &m->native_read);
+}
+
 uint64_t
 hfs9p_timing_generation(Hfs9p *h) {
    return (h ? atomic_load_explicit(&h->timing.generation,
@@ -4350,41 +4395,8 @@ hfs9p_timing_text(Hfs9p *h, char *buffer, size_t capacity) {
    _timing_line(&t, "hfs9p_timing_v1 generation=%llu realtime_us=%llu monotonic_us=%llu bytes=%u\n",
        generation, (unsigned long long)_timing_clock(CLOCK_REALTIME),
        (unsigned long long)_timing_us(), HFS9P_TIMING_TEXT);
-   _timing_counter(&t, "mutex_refused_send", &m->refused_send);
-   _timing_counter(&t, "mutex_refused_fetch", &m->refused_fetch);
-   _timing_counter(&t, "mutex_worker_skipped", &m->worker_skipped);
-   _timing_counter(&t, "mutex_refused_holder_none", &m->refused_holder[HFS9P_HOLDER_NONE]);
-   _timing_counter(&t, "mutex_refused_holder_send", &m->refused_holder[HFS9P_HOLDER_SEND]);
-   _timing_counter(&t, "mutex_refused_holder_fetch", &m->refused_holder[HFS9P_HOLDER_FETCH]);
-   _timing_counter(&t, "mutex_refused_holder_worker", &m->refused_holder[HFS9P_HOLDER_WORKER]);
-   _timing_counter(&t, "order_hold_started", &m->order_started);
-   _timing_counter(&t, "order_hold_end_gap", &m->order_gap);
-   _timing_counter(&t, "order_hold_end_expired", &m->order_expired);
-   _timing_counter(&t, "order_hold_end_late", &m->order_late);
-   _timing_counter(&t, "wait_reposts", &m->wait_reposts);
-   _timing_counter(&t, "wait_final_event", &m->wait_event);
-   _timing_counter(&t, "wait_final_empty", &m->wait_empty);
-   _timing_counter(&t, "snapshot_bytes_last", &m->snapshot_bytes_last);
-   _timing_counter(&t, "snapshot_bytes_max", &m->snapshot_bytes_max);
-   _timing_line(&t, "dist wait_polls_at_final ");
-   for (unsigned i = 0; i < 17; i++)
-      _timing_line(&t, i ? ",%llu" : "%llu", _timing_load(&m->wait_polls[i]));
-   _timing_line(&t, "\n");
-   _timing_histogram(&t, "mutex_hold_send", &m->hold_send);
-   _timing_histogram(&t, "mutex_hold_fetch", &m->hold_fetch);
-   _timing_histogram(&t, "mutex_hold_worker", &m->hold_worker);
-   _timing_histogram(&t, "mutex_refused_hold_age", &m->refused_age);
-   _timing_histogram(&t, "order_hold", &m->order_hold);
-   _timing_histogram(&t, "wait_duration", &m->wait_duration);
-   _timing_histogram(&t, "wait_repost_late", &m->wait_repost_late);
-   _timing_histogram(&t, "snapshot_encode", &m->snapshot_encode);
-   _timing_histogram(&t, "snapshot_protect", &m->snapshot_protect);
-   _timing_histogram(&t, "ledger_load", &m->ledger_load);
-   _timing_histogram(&t, "ledger_write", &m->ledger_write);
-   _timing_histogram(&t, "ledger_fsync_file", &m->ledger_fsync_file);
-   _timing_histogram(&t, "ledger_fsync_dir", &m->ledger_fsync_dir);
-   _timing_histogram(&t, "native_write", &m->native_write);
-   _timing_histogram(&t, "native_read", &m->native_read);
+   _timing_counters(&t, m);
+   _timing_histograms(&t, m);
    _timing_ring(&t, "long_hold", m->long_hold, HFS9P_TIMING_RING, &m->long_hold_next);
    _timing_ring(&t, "order_hold", m->order, HFS9P_TIMING_RING, &m->order_next);
    _timing_ring(&t, "wait_event", m->wait, HFS9P_TIMING_WAIT_RING, &m->wait_next);
