@@ -61,13 +61,14 @@ section 4). Also:
 - CREATE after a failed Release or Forget (for NFS2): the reply is an error
   although the file exists. An UNCHECKED retry succeeds; a GUARDED retry
   then sees EXIST (noted at `createFile`).
+  *Fixed in NFS2 ([result](NFS2-result.md) section 3).*
 - No read deadline per connection (for NFS3 or NFS5): four stalled admitted
   connections hold every connection slot until they close. Admitted clients
   are loopback, from reserved ports only, so only root on the host can do
   this today.
 - Three test functions are still over 50 lines (`TestProtocolRoundTrips`,
   `TestWriteAnsweredFileSyncOnlyAfterCommit`, `TestAdmission`); split them in
-  NFS2.
+  NFS2. *Split in NFS2.*
 
 ## 3. Evidence
 
