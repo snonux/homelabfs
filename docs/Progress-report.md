@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 00:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 00:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -66,11 +66,10 @@ time since r36. The project's next question is the distributed part.**
   has not run. Its 1024 page writes fit all count and size limits (945,
   merged), but it needs about 0.9 s per round of four pages. Two separate costs
   stand in the way:
-  - **Saving (a product problem, found off the lab; cause confirmed in
-    review, write-up in its second round):** every save
+  - **Saving (a product problem, found off the lab; b45, merged):** every save
     rewrites the whole ledger, including copies of the file, so a page write
     costs more the larger the file is (about 0.1 s at 64 KiB, 1 s at 4 MiB).
-    The fix is task c45, with its own durability review. It must keep the
+    The fix is task c45, in work since 00:25Z, with its own durability review. It must keep the
     restart check that covers those copies.
   - **Recalls on the lab:** 6.4 s (median) in r40 with nothing to write. Not
     explained yet; c45 adds the missing timings and d45 measures them in a small
@@ -153,3 +152,4 @@ T11 proof, while the distributed work stays parked.
 | 12-16 22:35 | 345 and b45's lab timing merged; 945's review and b45's profile in the cloud; f3 update hold confirmed | none | suggested the SSH check as a cause; r40 shows it is at most a third |
 | 12-16 23:05 | off-lab cause of slow page writes found; fix filed (c45); 945 and b45 in review | none | advised a small lab measurement (d45) instead of a full T5 run |
 | 12-17 00:05 | 945 merged; b45 in second review; c45 (save fix) is next | none | none needed |
+| 12-17 00:35 | b45 merged; c45 (save fix) in work in the cloud | none | suggested tracing the lab's recall path in the code, so c45 records the right timings |
