@@ -295,6 +295,8 @@ func validateControl(value any) (valid, ok bool) {
 		return validReadRequest(v), true
 	case ReadReply:
 		return v.Code == 0 || v.Object == nil && v.Attr == nil && len(v.Entries) == 0 && len(v.Data) == 0 && !v.EOF, true
+	case FormationVote:
+		return v.Formation.Valid() && v.Manifest != Hash{}, true
 	}
 	return false, false
 }
