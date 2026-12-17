@@ -1,5 +1,10 @@
 # Restricted local FUSE adapter
 
+> **2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md). Where this
+> document speaks of a guest 9p mount or cache, the
+> [cache domain rule](../NFS-guest-path.md#cache-domain-rule) applies instead.
+
+
 Task `sq3` implements `internal/fuseadapter`, pinned to ADR 0001's
 `github.com/hanwen/go-fuse/v2 v2.9.0`. Shared raw callbacks translate to `fsapi`;
 Linux and FreeBSD files isolate native mount-identity calls and open flags. It

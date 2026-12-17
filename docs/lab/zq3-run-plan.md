@@ -1,5 +1,9 @@
 # zq3 proposed run plan: one disposable real-daemon retained-9p run
 
+> **2026-12-17:** 9p, the custom kernel and zq3 are frozen. The guest path is now
+> [local NFS](../NFS-guest-path.md). Text about 9p below is history until task
+> `c55` has aligned it. Open no zq3 window from this document.
+
 [Plain-language summary](zq3-plan-summary.md) ·
 [Base gate assessment](Real-daemon-9p-base-gate.md) ·
 [Descriptor window](Descriptor-execution-window.md) ·

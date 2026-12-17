@@ -376,7 +376,8 @@ The old lifetime's rights end only with all four of these facts:
 2. **Local cache domains.** Either a changed guest boot identity, or a local
    mount-table proof that every FUSE mount of the old session is unmounted
    normally (wait while it is busy; never force).
-3. **Non-local client domains** (retained 9p, other guests): positive exclusion
+3. **Non-local client domains** (NFS guests by the
+   [cache domain rule](../NFS-guest-path.md#cache-domain-rule); retained 9p, frozen): positive exclusion
    through the frontend barrier contract, or the
    [native fence policy](#approved-isolated-fence-policy-native-vm-stop-v1).
 4. **Revocation at the sequencer.** This needs a channel before discovery,
@@ -3301,7 +3302,7 @@ predecessor.
 | **Sequencer grant gate** (old A) | A persists `P` (P1), stops new grants, reservations and publication under the predecessor, serializes after every grant already handed to its async append, flushes those frames, and replies `CLOSED(P)` with its issued frontier. | A physical fence attestation covering A's execution domain. It closes the gate but supplies no frontier: the survey then needs A's report from a recovery-only reporter on its intact disk, or complete sealed reports of all S ([replacement rule](#all-origin-transition-state-machine)). |
 | **Origin choice right** (each O in every old S) | O persists `P`, waits for any in-flight local append or sync to finish (its outcome goes in the report), then refuses every later COMMIT under the predecessor. It may still write a DECLINE for a pending grant, which the report includes. It replies `CLOSED(P)`. | Fence attestation of O's execution domain, plus the replacement rule for its report. |
 | **Partner memory right** (used B incarnations) | B persists `P`, stops emitting acceptances under the predecessor, serializes after pending emissions and replies `CLOSED(P)` with its retained acceptances. | Fence attestation of B's domain. B's lost RAM is then reported as lost RAM, never as absent. |
-| **Reader/cache view domain** (each FUSE mount, retained-9p session or other frontend view) | The frontend barrier contract: new I/O gated, dirty mappings flushed into ordered origin requests or reported, descriptors and mappings revoked, caches invalidated, all bound to `P`, then `CLOSED(P)`. A disconnected client is still a domain to close. | Fence attestation whose coverage encloses the domain (for example the native VM stop for a mount and its clients inside one guest). |
+| **Reader/cache view domain** (each FUSE mount, the NFS front end by the [cache domain rule](../NFS-guest-path.md#cache-domain-rule), or a frozen retained-9p session) | The frontend barrier contract: new I/O gated, dirty mappings flushed into ordered origin requests or reported, descriptors and mappings revoked, caches invalidated, all bound to `P`, then `CLOSED(P)`. A disconnected client is still a domain to close. | Fence attestation whose coverage encloses the domain (for example the native VM stop for a mount and its clients inside one guest). |
 
 Rules common to all rows:
 

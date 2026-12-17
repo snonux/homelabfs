@@ -1,5 +1,9 @@
 # vv4: the host retires the view families of exited processes (design)
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 Status: **design, revised after review rounds 1 and 2; steps S1 to S5
 merged; S6 repository part done; candidate and lab run pending.**
 Implementation follows the steps of section 6, each as its own task: S1
@@ -1096,7 +1100,7 @@ Old:
 > Permanent family floors and number counters remain monotonic.
 > A session creates at most 4096 families over its lifetime; the guest refuses
 > a further one (`-ENOSPC`) and the host enforces the same bound itself
-> (NoSpace, [identity recycling](Retained-9p-view-leases.md)).
+> (NoSpace, [identity recycling](../spec/Retained-9p-view-leases.md)).
 
 New:
 > Family floors and number counters remain monotonic for as long as the
@@ -1111,7 +1115,7 @@ New:
 > view state when a session needs room, except the family of the session's
 > latest protected VIEW_RETIRE. Every VIEW_RETIRE of a session is sent by
 > the holder of its retirement lock, one at a time, after the previous one
-> was answered. See [identity recycling](Retained-9p-view-leases.md).
+> was answered. See [identity recycling](../spec/Retained-9p-view-leases.md).
 
 **`docs/spec/Retained-9p-protocol.md`, lines 815 to 816.**
 

@@ -1,5 +1,9 @@
 # zq3 T5 re-plan (task 645, paper only)
 
+> **2026-12-17:** 9p, the custom kernel and zq3 are frozen. The guest path is now
+> [local NFS](../NFS-guest-path.md). Text about 9p below is history until task
+> `c55` has aligned it. Open no zq3 window from this document.
+
 Status: analysis, 2026-12-16. No lab time, no code, no fill change. It
 answers one question. Can a smaller or staged `cache=mmap` mapped-pressure
 case prove T5's property inside the 4 GiB budget without putting T6-T11 at

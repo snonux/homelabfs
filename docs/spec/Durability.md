@@ -1,5 +1,10 @@
 # Durability and read freshness
 
+> **2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md). Where this
+> document speaks of a guest 9p mount or cache, the
+> [cache domain rule](../NFS-guest-path.md#cache-domain-rule) applies instead.
+
+
 Status: all-origin contract revised by `cz3`, 2026-10-31. Distributed runtime
 and platform validation remain pending. The [bounded model](../../spec/tla/AllOrigin-results.md)
 and [normal 3.0 representation](Normal-format.md) retain their stated scopes;

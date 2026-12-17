@@ -52,4 +52,4 @@ These are historical observations, not universal product limitations. HomelabFS 
 
 ## Current scope
 
-HomelabFS is in the concept phase. A focused design for my home lab still requires careful distributed-systems engineering and real application testing. POSIX compatibility, automatic failover, performance, and the selected virtio-9p/FUSE access path are goals to demonstrate using synthetic data and disposable canary volumes. The deliverable is tested implementation, canary evidence and documented limitations; no production cutover or NFS retirement is included.
+HomelabFS is in the concept phase. A focused design for my home lab still requires careful distributed-systems engineering and real application testing. POSIX compatibility, automatic failover, performance, and the planned [local NFS guest path](NFS-guest-path.md) are goals to demonstrate using synthetic data and disposable canary volumes. The deliverable is tested implementation, canary evidence and documented limitations; no production cutover or NFS retirement is included.

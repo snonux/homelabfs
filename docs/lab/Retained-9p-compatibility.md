@@ -1,5 +1,9 @@
 # Retained 9p compatibility repair design, 2026-10-31
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 Status: **selected implementation design for `jz3`**, approved by Paul on
 2026-10-31. Nothing below is implemented. The
 [authorization decision](Retained-9p-authorization.md) selects the guest trust

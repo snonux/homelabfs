@@ -1,5 +1,12 @@
 # Canary kernel and artifact policy
 
+> **2026-12-17, aligned by task `c55`:** the guest path is now a local NFS
+> mount from the HomelabFS daemon on the guest's own FreeBSD host, with the
+> stock Rocky kernel ([plan](../NFS-guest-path.md)). 9p, the custom kernel and
+> zq3 are frozen; zq3 is superseded, not passed (best run r40). Text marked
+> *Historical (9p)* describes the frozen path and stays as record. Nothing on the
+> NFS path is implemented or tested yet. Open no zq3 window from this document.
+
 > 2026-10-30 revision: any admitted HomelabFS node must be able to accept writes
 > for any volume regardless of preferred ownership. The earlier exclusive
 > writable-client validation requirement below is superseded. Validate local
@@ -8,6 +15,33 @@
 
 
 [Architecture](../Architecture.md) · [Packaging and rollout](../Packaging-and-rollout.md) · [Deployment compatibility](../Deployment-tests.md) · [Approval contract](../Test-automation.md)
+
+## NFS guest path (2026-12-17)
+
+The [NFS plan](../NFS-guest-path.md) changes what this policy has to admit on
+the Rocky side:
+
+- The guest runs the **stock Rocky kernel** with stock `nfs-utils` and no added
+  module (guest gate G1). No custom kernel, ELRepo kernel or 9p module set is
+  part of the NFS path. Rows and fields below that name 9p modules, ELRepo
+  `kernel-lt`, bhyve/lib9p or the retained-9p bridge are *historical (9p)*.
+- The NFS server is a front end **inside the HomelabFS daemon**, not FreeBSD's
+  `nfsd` over the FUSE mount. The daemon row of the manifest therefore covers
+  the NFS front end too.
+- The guest/pod access row records NFS instead of 9p: NFSv3 over TCP, the
+  `hard` mount with fixed ports and `nolock`, the listen and client addresses
+  on the private host-only network, the export path, and the admission filter
+  rules. The concrete values are open, see
+  [NFS-guest-path.md](../NFS-guest-path.md) (NFS5, NFS6, NFS7).
+- Trust, pinning, target records, serving refusal and offline rollback below
+  still apply. They now bind the stock kernel and `nfs-utils` packages instead
+  of a custom set. Which stock kernel and `nfs-utils` versions get admitted, and
+  how they are pinned on Rocky, is open, see
+  [NFS-guest-path.md](../NFS-guest-path.md).
+- The guest gate G1-G10 (task `b55`) replaces zq3 as the guest compatibility
+  evidence for validation scope 2 below.
+- The fallback to FreeBSD's own NFS server over FUSE, if NFS1 ends in
+  "no-go", runs only in a disposable FreeBSD guest, never on f3 itself.
 
 ## Scope and admission status
 
@@ -30,13 +64,13 @@ current VM inventory. Reinspect actual state before an approved operation.
 
 | Target or candidate | Kernel/module/daemon set | Evidence and admission decision |
 |---|---|---|
-| r0–r2, inspected 2026-10-28 | Rocky 9.8 x86_64, `5.14.0-687.60.1.el9_8.x86_64`; `9pnet_virtio` absent | [Dated baseline](../Deployment-readiness.md#observed-baseline-2026-10-28). Unsupported for the proposed 9p canary path. This does not authorize changing their kernels. |
-| f3/rocky transport PoC, 2026-10-24 and regression 2026-10-25 | ELRepo `kernel-lt`, `kernel-lt-core`, `kernel-lt-modules`, `kernel-lt-modules-extra`, all `6.1.190-1.el9.elrepo` x86_64; guest `9p`, `9pnet`, `9pnet_virtio`; f3 host FreeBSD FUSE passthrough probe | [PoC](../PoC-f3-rocky.md), [runbook](../PoC-runbook.md) and [lab results](../Lab-operations.md). Historical functional evidence only; not a supported HomelabFS release or signed canary manifest. Secure Boot was disabled; SELinux was enforcing. Stock kernel retained as normal default. |
+| r0–r2, inspected 2026-10-28 | Rocky 9.8 x86_64, `5.14.0-687.60.1.el9_8.x86_64`; `9pnet_virtio` absent | [Dated baseline](../Deployment-readiness.md#observed-baseline-2026-10-28). Unsupported for the proposed 9p canary path (*historical (9p)*). The NFS path needs no added module; whether these kernels pass the NFS guest gate is untested. This does not authorize changing their kernels. |
+| *Historical (9p).* f3/rocky transport PoC, 2026-10-24 and regression 2026-10-25 | ELRepo `kernel-lt`, `kernel-lt-core`, `kernel-lt-modules`, `kernel-lt-modules-extra`, all `6.1.190-1.el9.elrepo` x86_64; guest `9p`, `9pnet`, `9pnet_virtio`; f3 host FreeBSD FUSE passthrough probe | [PoC](../PoC-f3-rocky.md), [runbook](../PoC-runbook.md) and [lab results](../Lab-operations.md). Historical functional evidence only; not a supported HomelabFS release or signed canary manifest. Secure Boot was disabled; SELinux was enforcing. Stock kernel retained as normal default. |
 | Native f3 lab, initial run 2026-10-25 | hfs-test0–hfs-test2: FreeBSD 15.1-RELEASE amd64, each with its own kernel `fusefs`, ZFS pool and Go FUSE passthrough probe; initial build used Go 1.26.8 and go-fuse v2.9.0 | [Lab operations](../Lab-operations.md). Direct guest FUSE evidence; no Rocky or 9p in this native path. No distributed daemon validated. Do not infer live power state from the recorded final state. |
-| Future isolated Rocky guest candidate | Exact imported full-kernel RPM set, or centrally built kernel/modules, plus exact FreeBSD exporter and real HomelabFS daemon set | Not selected or admitted. ELRepo is one candidate; the PoC version is not automatically the candidate. Must meet every gate below. |
+| Future isolated Rocky guest candidate | NFS path: exact stock Rocky kernel and `nfs-utils` packages plus the exact real HomelabFS daemon set with its NFS front end. *Historical (9p):* exact imported full-kernel RPM set, or centrally built kernel/modules, plus exact FreeBSD exporter | Not selected or admitted. The 9p-era ELRepo candidate is frozen. Must meet every gate below. |
 | Future shared-host canary candidate | Same complete pinned guest/host/daemon contract, bound to explicitly named approved guests and hosts | Not selected or admitted. Requires separate installation and maintenance approval, capacity/isolation admission and matching compatibility evidence. Existing r-nodes are not implicitly eligible. |
 
-The stock-source external-module attempt against
+*Historical (9p).* The stock-source external-module attempt against
 `5.14.0-687.59.1.el9_8.x86_64` failed because the disabled 9p sources did not match
 the distribution's backported interfaces. It supplies no installable supported
 module set. Installing a generic extra-modules package or force-loading modules
@@ -55,14 +89,14 @@ The manifest must include:
 
 | Component | Required identity and retained material |
 |---|---|
-| Rocky guest kernel | OS release and architecture; full `uname -r`; RPM name/epoch/version/release/architecture for the kernel, core, modules, extra modules and all runtime dependencies. For an ELRepo candidate retain all four `kernel-lt` packages, not just the meta-package. Retain boot image, kernel config, initramfs generation inputs and generated-image digest, boot entry and boot arguments. |
-| 9p modules | Exact `9p`, `9pnet`, `9pnet_virtio` files and their dependency closure; package ownership, digests, vermagic/symbol compatibility and signer identities. Record `CONFIG_NET_9P`, `CONFIG_NET_9P_VIRTIO` and `CONFIG_9P_FS`. A built-in implementation must be identified in the exact kernel image/config instead. |
-| FreeBSD serving environment | Base/userland and kernel versions, architecture, build/update identity, matching `fusefs.ko` and ZFS implementation, bhyve/lib9p build identity for the 9p path, runtime libraries and relevant configuration digests. Native lab FUSE runs inside each FreeBSD guest; the independent Rocky probe uses f3 host FUSE. |
-| HomelabFS daemon | Native FreeBSD package version/digest and complete runtime dependencies; source revision, Go toolchain, `go.mod`/`go.sum`, FUSE adapter/library revision, build flags and service/configuration schema. Record journal/control format and protocol compatibility needed for rollback. The passthrough probe is never interchangeable with the real daemon. |
-| Guest/pod access configuration | 9p device/export identity, protocol, exact mount options including cache mode and `msize`, export root, mountpoint, service ordering/readiness rules, SELinux policy packages/local policy digests, and the credential/namespace configuration used in validation. Record Kubernetes/CSI versions and manifests when that publication path is claimed. |
+| Rocky guest kernel | NFS path: the stock kernel packages, same identity fields. OS release and architecture; full `uname -r`; RPM name/epoch/version/release/architecture for the kernel, core, modules, extra modules and all runtime dependencies. For an ELRepo candidate retain all four `kernel-lt` packages, not just the meta-package. Retain boot image, kernel config, initramfs generation inputs and generated-image digest, boot entry and boot arguments. |
+| 9p modules (*historical (9p)*; none on the NFS path) | Exact `9p`, `9pnet`, `9pnet_virtio` files and their dependency closure; package ownership, digests, vermagic/symbol compatibility and signer identities. Record `CONFIG_NET_9P`, `CONFIG_NET_9P_VIRTIO` and `CONFIG_9P_FS`. A built-in implementation must be identified in the exact kernel image/config instead. |
+| FreeBSD serving environment | Base/userland and kernel versions, architecture, build/update identity, matching `fusefs.ko` and ZFS implementation, bhyve/lib9p build identity for the frozen 9p path, runtime libraries and relevant configuration digests. Native lab FUSE runs inside each FreeBSD guest; the independent Rocky probe uses f3 host FUSE. |
+| HomelabFS daemon | Native FreeBSD package version/digest and complete runtime dependencies; source revision, Go toolchain, `go.mod`/`go.sum`, FUSE adapter/library revision, build flags and service/configuration schema. Record journal/control format and protocol compatibility needed for rollback. The passthrough probe is never interchangeable with the real daemon. On the NFS path this row includes the daemon's NFS front end and its configuration. |
+| Guest/pod access configuration | NFS path: NFS version and transport, exact mount options, listen and client addresses, ports, export path, admission filter rules and the guest's `nfs-utils` version (values open, see [NFS-guest-path.md](../NFS-guest-path.md)). *Historical (9p):* 9p device/export identity, protocol, exact mount options including cache mode and `msize`, export root, mountpoint, service ordering/readiness rules, SELinux policy packages/local policy digests, and the credential/namespace configuration used in validation. Record Kubernetes/CSI versions and manifests when that publication path is claimed. |
 | Trust and recovery | Signed release manifest, RPM/pkg repository metadata and signatures, public trust roots/fingerprints, verification-tool dependencies, revocation information, installation lock policy, and the independently available complete rollback set and recovery procedure. |
 
-The f3s 9p path has a FreeBSD HomelabFS daemon and a Rocky kernel client. It does
+The f3s guest path (9p historically, NFS now) has a FreeBSD HomelabFS daemon and a Rocky kernel client. It does
 not deploy a HomelabFS Linux FUSE daemon in Rocky. A future direct Linux-FUSE
 target needs its own manifest and validation; it cannot inherit this admission.
 Build headers, source and development packages stay on designated builders
@@ -152,9 +186,11 @@ canary access gated: do not mount/publish the canary, announce serving readiness
 or let a consumer write through the plain directory underneath a missing mount.
 Record a diagnostic naming the mismatch and retain management/recovery access.
 Do not block unrelated production services or force-load incompatible modules.
-The retained stock kernel may restore OS administration while lacking 9p; that
+*Historical (9p):* the retained stock kernel may restore OS administration while lacking 9p; that
 is an acceptable recovery boot with HomelabFS unavailable, never a serving
-rollback. Loss of a required verified mount or exporter invalidates readiness;
+rollback. On the NFS path the stock kernel is the serving kernel; the guest
+mount is `hard`, and the guest must never fall back to the directory below the
+mount point (G10). Loss of a required verified mount or exporter invalidates readiness;
 consumer revocation/cache fencing follows the separate fencing contract, not
 an assumption that changing a readiness flag stops existing descriptors.
 
@@ -189,8 +225,14 @@ Validation has separate evidence scopes:
 
 1. Native FreeBSD integration validates the real daemon on the selected guest
    kernel/FUSE/ZFS set. It has no 9p dependency.
-2. Task `zq3` validates the exact real-daemon FreeBSD FUSE → bhyve/lib9p → Rocky
-   kernel → pod path before replication implementation. Include SELinux
+2. NFS path: the guest gate G1-G10 (task `b55`, see
+   [NFS-guest-path.md](../NFS-guest-path.md#guest-gate-replaces-zq3)) validates the
+   real single-node daemon through its NFS front end, the host-only network and
+   the stock Rocky kernel. Locks are `nolock`: flock and POSIX locks stay inside
+   one guest (G6); there are no locks between hosts.
+   *Historical (9p), frozen and superseded:* task `zq3` was to validate the exact real-daemon FreeBSD FUSE → bhyve/lib9p → Rocky
+   kernel → pod path before replication implementation (incomplete, superseded;
+   best run r40). Include SELinux
    enforcing, UID/GID, supplementary groups, non-root denial, pod security
    contexts and supported namespace mappings; do not disable SELinux or replace
    these checks with a root-only world-writable probe. Apply the
@@ -215,7 +257,7 @@ Validation has separate evidence scopes:
 3. Routine live smoke and isolated K01–K05, fencing, lifecycle, physical-host and
    restore profiles retain their separate approval and evidence boundaries.
    Unsupported or unavailable cases are recorded as not run, with corresponding
-   claims withheld. Nothing here adds 9p to the native integration matrix.
+   claims withheld. Nothing here adds 9p or NFS to the native integration matrix.
 
 Candidate validation installation in an isolated environment is a separately
 approved provisional operation, not serving admission or shared-host promotion.
@@ -257,9 +299,11 @@ The approved plan must describe both rollback paths:
   configuration. Use a controlled one-time candidate boot first, with an
   independent console and recorded fallback entry. On failure, cleanly return
   to the retained boot/configuration without requiring a working canary mount.
-  A stock no-9p fallback keeps HomelabFS serving disabled.
+  *Historical (9p):* a stock no-9p fallback keeps HomelabFS serving disabled.
+  The recovery boot on the NFS path is open, see
+  [NFS-guest-path.md](../NFS-guest-path.md) (NFS7).
 - **Serving recovery:** restore an entire previously admitted kernel, modules,
-  FreeBSD exporter, daemon and configuration combination. Check daemon protocol
+  FreeBSD exporter (9p) or NFS front end, daemon and configuration combination. Check daemon protocol
   and journal/control format compatibility before downgrade. If compatibility
   is unproved, keep the canary unavailable and preserve its failed resources;
   use an approved synthetic-data restore into a separate writable destination

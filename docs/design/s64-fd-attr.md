@@ -1,5 +1,9 @@
 # s64: GETATTR and SETATTR through the open file description (design)
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 Status: the host side is implemented (Go, this task): the schema, the grant
 checks and dispatch in `internal/guestbridge`, and the spec text in
 [Retained-9p-protocol.md](../spec/Retained-9p-protocol.md). fsservice needed

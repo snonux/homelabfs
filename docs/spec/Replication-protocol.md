@@ -1,5 +1,10 @@
 # Normal replication, commitment and visibility
 
+> **2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md). Where this
+> document speaks of a guest 9p mount or cache, the
+> [cache domain rule](../NFS-guest-path.md#cache-domain-rule) applies instead.
+
+
 Status: coordinated all-origin design contract, task `cz3`, 2026-10-31.
 **Distributed runtime remains unimplemented.** The [bounded all-origin model](../../spec/tla/AllOrigin-results.md)
 checks its stated finite cases; it does not establish runtime or platform correctness. Existing

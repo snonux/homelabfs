@@ -1,5 +1,9 @@
 # D45-1: the d45 diagnostic's ENOSPC, reproduced off-lab (task n45)
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 Status: 2026-12-17, cloud container (`uname -n`: `vm`). No lab access, no
 product code, spec, fill or lab plan change. Finding D45-1 is from
 zq3-d45-1 ([fill](results/20261217-d45-recall-timing-filled-plan/README.md),

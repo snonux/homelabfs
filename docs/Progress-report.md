@@ -2,20 +2,20 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 11:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 12:06Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
 ## Verdict
 
-**Clear progress. r40 (12-16) is the first run in which every planned zq3 test
-held, and T7 passed for the first time. The high-water mark moved for the first
-time since r36. The project's next question is the distributed part.**
+**Change of course (Paul, 2026-12-17): the way into the VM moves from 9p with a
+custom kernel to a [local NFS mount](NFS-guest-path.md) with the stock kernel.
+This gives up finished 9p work to avoid more of it.**
 
-- New mark: T1-T4 and T6-T10 in one run, plus T11 in a weaker form. No product
-  or harness defect was found. T5 is still deferred, so zq3 is not complete.
-- No `EAGAIN` in three runs in a row (r38, r39, r40).
-- Three runs on one day (r38 to r40), each with a better result than the last.
+- Kept: the filesystem core that zq3 tested, and all distributed work.
+- Replaced: the 9p bridge, the custom kernel and the zq3 harness. zq3 is
+  superseded, not passed; r40 stays its best result and T5 never passed.
+- New and unproven: the NFS front end. Nothing of it is implemented yet.
 - HomelabFS is not yet a distributed filesystem in practice: nothing is
   replicated on the lab.
 
@@ -23,21 +23,22 @@ time since r36. The project's next question is the distributed part.**
 
 | Milestone | State |
 |---|---|
-| zq3 high-water mark | **T1-T4, T6-T10, and T11 in a weaker form** (r40, 2026-12-16) |
+| NFS guest gate (G1-G10) | **None run yet**; first step is `455` |
+| zq3 high-water mark (closed) | **T1-T4, T6-T10, and T11 in a weaker form** (r40, 2026-12-16) |
 | Previous mark | T1-T4, T6, T8-T10 (r36, 2026-12-15) |
-| zq3 still missing | T5 (planned as a separate run, too slow so far); stronger proof for T11 |
+| zq3 never reached | T5; stronger proof for T11 |
 | Distributed parts in the default daemon | None |
 | Distributed parts behind the off-by-default switch | Sessions, READY, session carrier, role constructors; three nodes writing together work in simulation (R20), asynchronous delivery (R21), readiness and restart (R22); never on the lab |
-| Open tasks | 57 (not a progress measure, per Direction.md) |
+| Open tasks | about 65 (not a progress measure, per Direction.md) |
 
 ## Overall estimate
 
-About **40%** of the whole project, give or take 10 points. This is the
+About **35-40%** of the whole project, give or take 10 points. This is the
 observer's judgement (2026-12-17), not a measurement.
 
 | Part | Done, roughly | Why |
 |---|---|---|
-| 1. One machine, used from a VM (zq3) | 85-90% | 10 of 11 lab tests held in one run, T11 in a weaker form; T5 missing |
+| 1. One machine, used from a VM | 60-65% | The core held in zq3's tests; the NFS way into the VM starts from zero |
 | 2. Replication between machines | 45% | Most parts exist and work together in simulation; nothing on real machines |
 | 3. Recovery when a machine fails | 30% | Much designed and simulated, not wired into the service |
 | 4. Emergency mode, security, operations | 20% | Mostly designs and separate pieces |
@@ -76,40 +77,11 @@ observer's judgement (2026-12-17), not a measurement.
 
 ## Current blockers
 
-- **T5 is too slow to pass as it stands.** It is the last planned zq3 test that
-  has not run. Its 1024 page writes fit all count and size limits (945,
-  merged), but it needs about 0.9 s per round of four pages. Two separate costs
-  stand in the way:
-  - **Writing to large files (a product problem, found off the lab; b45):** a page
-    write costs more the larger the file is. Every save rewrote the whole ledger,
-    including copies of the file. The fix (c45, merged)
-    cuts the saved data from 2302 to 40 MB in the 16-page test, but a page in a
-    4 MiB file still takes about 0.97 s instead of about 1.9 s. The rest is
-    copying and hashing the file's data on each request; g45 (merged)
-    saves another 14%. Cloud hosts differ by about 3x in speed, so only
-    the lab can show whether T5 fits.
-  - **Recalls on the lab:** 6.4 s (median) in r40 with nothing to write. First
-    explanation, from the lab run d45 (12-17; analysis in review): about 60% of a
-    recall is the host's SSH check of the guest, repeated in every phase.
-    Separately, the single lock in the host's 9p exporter is busy at least 95% of
-    the time, which slows all of the guest's file calls.
-  - **Space (cause reproduced, n45 in review):** the volume holds exactly 4 MiB,
-    and T5's file needs all of it. Files deleted by T1-T4 still count until an
-    authorised reclaim, which this runtime does not allow. That follows the spec.
-    So T5 must be the first writer on a fresh volume.
-  Route to finish zq3, with two lab runs on one candidate:
-  1. Merge a permanent, equally strict check channel to the guest (r45), the
-     missing timings (q45) and a longer time limit for T5 only (s45, in work).
-  2. Build one candidate. First run: everything except T5. It also measures the
-     recall time with the new channel.
-  3. Second run: T5 only, first on a fresh volume, only if that time fits.
-  The exporter is not redesigned, because the 9p path is transitional.
-- **zq3 completion rule changes (observer's decision, 2026-12-17, under Paul's
-  standing rule; task v45, once n45 passes review).** T5 cannot follow T1-T4 on
-  the same volume, so "T1-T11 in one run" can never be met. zq3 is complete when
-  T5 passes in its own run and T1-T4 plus T6-T11 hold in one other run, both on
-  the same candidate. r40 does not count as that other run, because its candidate
-  is older.
+- **None right now.** The biggest open question is whether an NFS front end in
+  the daemon works well with the Linux client. The first task (`455`) answers it
+  with a small slice and a go/no-go.
+- **Known price of NFS:** another guest can briefly read old data, so several
+  guests writing the same file is not supported.
 - **Distributed work is moving again.** Paul decided on 2026-12-17 that 6z4 (R20)
   and 7z4 (R21) may start before zq3 is complete, off by default:
   - 6z4 (merged): three simulated nodes write to the same volume through the
@@ -121,15 +93,11 @@ observer's judgement (2026-12-17), not a measurement.
     of each of three simulated nodes. The review found that a node could keep an
     old "ready" status after the owner's authority changed. That is fixed. Open: a fresh start has no defined way to become ready yet;
     zz4 must settle that first.
-  zz4 (W1, wiring into the daemon): a first slice, including an explicit
-  first-start rule, is in its third code review. The check that nothing changes
-  while it is off has passed. Both may start before zq3 is complete, on the same terms.
+  - zz4 (W1, wiring into the daemon): first slice merged, with an explicit
+    first-start rule. The rest is split into `z45` (in work), `055`, `155`, `255`
+    and `355`.
 
 **Known gaps:**
-- T11 counts only in its weaker form.
-- The w35 fence has not been exercised on the lab.
-- R40-1: one unexpected recall in T4 with no effect on the test. Most likely
-  normal behaviour of the second client, not proven (745, closed).
 - Since 2026-12-16, kernel, podman and crun updates are held on Rocky and all
   package updates on f3. This is temporary (reminder: task u35).
 
@@ -142,13 +110,14 @@ observer's judgement (2026-12-17), not a measurement.
 
 ## What would show real progress next
 
-1. r45, q45 and s45 merged, then the two zq3 runs on one candidate.
-2. The distributed parts wired into the daemon (W1), still off by default. R20,
-   R21 and R22 are done.
+1. A stock Linux client writes, syncs and reads back through HomelabFS's own NFS
+   front end, also after a restart (`455`); then the NFS gate on the lab (`b55`).
+2. The rest of W1 wired into the daemon, still off by default.
 3. Replication running between the three lab guests.
 
-**Warning sign:** more zq3 runs that only repeat T1-T11 without T5 or stronger
-T11 proof, while the distributed work stays parked.
+**Warning sign:** the NFS front end growing into a second 9p project: special
+kernel changes, its own cache protocol, or several correction rounds without a
+working mount.
 
 ## Check log
 
@@ -216,3 +185,4 @@ T11 proof, while the distributed work stays parked.
 | 12-17 10:42 | d45's evidence analysed: SSH check about 60% of recall time, exporter lock saturated; n45 and zz4 in work | none | chose the T5 route: faster guest check plus a T5-only time limit |
 | 12-17 11:05 | d45's record and the exporter analysis (p45) merged; no-space error reproduced (n45); zz4 in its second round of corrections | none | T5 goes first on a fresh volume; zq3 completion becomes two runs on one candidate |
 | 12-17 11:35 | s45 in work; n45 and zz4 in review; t45 closed without a change | o45's finished review went unnoticed for almost an hour | asked to start r45 and q45 now and to check open reviews at every wake-up |
+| 12-17 12:06 | stopped all five open 9p tasks cleanly; z45 in work | none | re-planned the guest path to local NFS on Paul's decision; new tasks, obsolete ones closed |

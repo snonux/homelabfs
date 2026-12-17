@@ -1,5 +1,9 @@
 # f3 / Rocky compatibility check
 
+> **History since 2026-12-17:** the guest path is now [local NFS](NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 Live inspection and transport PoC on 2026-10-24. The 9p transport now works on an alternative kernel. Follow-up [FUSE and benchmark results](PoC-fuse-and-benchmarks.md) cover the passthrough layer; distributed HomelabFS remains unimplemented.
 
 ## Initial stock-kernel result

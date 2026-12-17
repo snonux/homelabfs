@@ -218,6 +218,35 @@ transitive importers, test imports included, because that is the larger
 safe set; a changed shared test helper counts as a change to every package
 that uses it; a changed `go.mod` or `go.sum` makes the race set `./...`.
 
+## No silently lost tests at merge (observer, 2026-12-17)
+
+**Rule.** Before each merge, the orchestrator compares the test function
+names on the branch with those on `main`. Every test that exists on `main`
+and is missing on the branch must be explained in the merge note (renamed
+to X, merged into Y, or deliberately removed and why). An unexplained
+missing test blocks the merge. This caught a test deleted by mistake
+during zz4's round-3 fixes.
+
+One way to list the names on a commit (Go `Test`/`Fuzz`/`Benchmark`/`Example`
+functions and Python `test_` methods, with their files):
+
+```sh
+names() {
+  git grep -h -E '^func (Test|Fuzz|Benchmark|Example)[A-Za-z0-9_]*\(' "$1" -- '*_test.go' |
+    sed -E 's/^func ([A-Za-z0-9_]+).*/\1/'
+  git grep -h -E '^\s*def test_[A-Za-z0-9_]*\(' "$1" -- '*.py' |
+    sed -E 's/^\s*def ([A-Za-z0-9_]+).*/\1/'
+}
+T=$(mktemp -d)
+names origin/main | sort -u >"$T/main"
+names HEAD | sort -u >"$T/branch"
+comm -23 "$T/main" "$T/branch"   # on main, gone on the branch
+```
+
+Names are compared, not files, so a test that only moved between files does
+not show. A name that appears in more than one file counts once; when a
+duplicate name may have been deleted, compare `name file` pairs instead.
+
 ## Off-lab rehearsal of every new lab step (n45)
 
 **Rule.** No new lab step (a case, diagnostic, lifecycle step, or a change to

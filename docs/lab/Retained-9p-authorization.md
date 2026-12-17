@@ -1,5 +1,9 @@
 # Retained 9p authorization design selection, 2026-10-31
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 **Selected design for `jz3`.** On 2026-10-31 Paul explicitly approved trusting
 admitted guest kernels/root to report application credentials within authorized
 volume sessions, including the maintained Linux 9p/lib9p implementation work.

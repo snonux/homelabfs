@@ -1,5 +1,9 @@
 # Isolated retained-9p fixture plan
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 Task `wz3`, 2026-11-02. **Plan only; no fixture is admitted by this document.**
 This identifies a bounded base fixture and later distributed fixtures, their
 preparation gates and the evidence needed before execution. The orchestrator's

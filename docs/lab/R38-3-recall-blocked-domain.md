@@ -1,5 +1,9 @@
 # R38-3: m1's recall waited for the blocked m0 (task w35, 2026-12-16)
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 This is a follow-up to zq3-r38 finding R38-3. The run record is
 `docs/lab/results/20261216-zq3-r38/README.md` on branch `zq3-r38-record`.
 The task had no lab access. Everything here comes from the record, the

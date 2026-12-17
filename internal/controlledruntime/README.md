@@ -1,5 +1,8 @@
 # Controlled native bootstrap
 
+> **Frozen since 2026-12-17:** the guest path is now [local NFS](../../docs/NFS-guest-path.md). This code stays
+> unchanged as the way back and is removed after the NFS gate has passed (task `d55`).
+
 Native execution requires the actual
 [`fdescfs`/`nodup` descriptor profile](../../docs/lab/Descriptor-execution-window.md)
 as well as the native process observer. `--check-descriptor-exec` is a read-only

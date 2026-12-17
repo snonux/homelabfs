@@ -1,4 +1,39 @@
-# Project direction (2026-12-14)
+# Project direction (2026-12-17)
+
+Paul changed the guest path on 2026-12-17: from virtio-9p with a custom Linux
+kernel to a local NFS mount with the stock Rocky kernel. The plan is
+[NFS guest path](NFS-guest-path.md). This file applies to every agent until Paul
+changes it. It does not lift any hard rule in `AGENTS.md`. The direction of
+2026-12-14 is kept below as history.
+
+## Current direction
+
+1. **Two lines of work, side by side.** The NFS guest path (NFS1-NFS10) and the
+   distributed core (first the y45 split: `z45`, `055`, `155`, `255`, `355`).
+   If capacity is short, NFS1 and the distributed core go first.
+2. **9p is frozen.** No new 9p, custom-kernel, exporter or zq3 work, and no zq3
+   lab window. The code stays unchanged as the way back until the NFS gate has
+   passed; then NFS10 removes it.
+3. **zq3 is superseded, not passed.** Its best result stays r40. The NFS guest
+   gate G1-G10 replaces it.
+4. **Code wiring no longer waits for a guest gate** (observer decision under
+   Paul's standing rule). The guest path and the core meet only at
+   `fsapi.Filesystem`. Wiring stays off by default, with the default path proven
+   unchanged by its own reviewer. Use on shared hosts and canaries still waits
+   for the NFS gate (`b55`). Lab runs keep all their own rules.
+5. **Keep it small.** No new broad spec, simulation or codec work. Exception: a
+   new message that authenticated formation (`z45`) needs, and the short NFS
+   contract in the plan.
+6. **Measure progress** by the furthest NFS gate passed and by the distributed
+   parts that run in the real daemon, not by the number of closed tasks.
+
+When choosing work, prefer: NFS1 and the y45 split, then the other NFS tasks,
+then further core wiring, then review follow-ups.
+
+# Earlier direction (2026-12-14), history
+
+Superseded where it says that zq3 comes first or that wiring waits for zq3. The
+section on stuck work still applies.
 
 Paul decided this on 2026-12-14 after a progress review. It applies to every
 agent working on HomelabFS until Paul changes it. It does not lift any hard
@@ -117,9 +152,6 @@ model `fable` is acceptable for these tasks.
 
 Paul: "long in the future (out of scope right now) we will be running
 kubernetes workloads natively on freebsd anyways, once it is supported."
-Reading (the observer session's, not Paul's words): the 9p guest bridge and
-its custom Linux kernel are a transitional path; long term, workloads reach
-HomelabFS through FUSE on the FreeBSD host. No work starts for this and no
-current task changes; zq3, T5 and d45 go on as planned. If closing the last
-9p gaps turns out to be expensive after d45, weigh that cost against the
-distributed core and the host FUSE path, which are needed either way.
+Reading (the observer session's, not Paul's words): the guest path is
+transitional. Prefer the smallest solution for it. No work starts for the native
+path now.

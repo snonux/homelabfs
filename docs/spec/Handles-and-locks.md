@@ -1,5 +1,10 @@
 # Handles and local advisory locks
 
+> **2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md). Where this
+> document speaks of a guest 9p mount or cache, the
+> [cache domain rule](../NFS-guest-path.md#cache-domain-rule) applies instead.
+
+
 Task `rq3` extends the local service from `pq3` and permission policy from `qq3`.
 The code and tests establish a bounded service contract on disposable local
 roots. The [restricted FUSE adapter](FUSE-adapter.md) adds bounded local Linux

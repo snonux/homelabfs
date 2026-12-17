@@ -1,5 +1,9 @@
 # zq3-r35 pre-mortem (task 325, 2026-12-14)
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 Read-only analysis at `main` `0a34ed4e`. No host was contacted, no repo file
 changed, no `stdout.log`, `operator/` or key file read. Private input used:
 only r34's token-free `RUN-LOG.md`. Model `claude-fable-5-2`.

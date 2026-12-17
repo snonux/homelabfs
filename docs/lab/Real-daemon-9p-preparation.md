@@ -1,5 +1,9 @@
 # Real-daemon 9p gate: implementation prerequisites
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 > Current contract update, 2026-10-30: the dated evidence below is unchanged,
 > but any exclusive writable-client publication requirement is superseded.
 > Any admitted HomelabFS node must be able to accept writes for any volume;

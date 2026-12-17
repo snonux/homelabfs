@@ -1,5 +1,10 @@
 # Stage 2 live smoke runner
 
+> **2026-12-17:** the guest path is now [local NFS](NFS-guest-path.md). The 9p checks
+> below (`9p-capabilities`, guest `filesystem: "9p"`) describe the current runner code;
+> task `cw3` replaces them after the NFS gate.
+
+
 `cmd/hfs-lab` supports `stage: "stage2"`, `profile: "live-smoke"` using the
 same hash-bound approval, atomic journal, uncertainty/reconciliation handling,
 bounded process execution and JSON/JUnit reporting as [Stage 1](Lab-runner.md).

@@ -2,6 +2,13 @@
 
 [Architecture overview](Architecture.md)
 
+> **2026-12-17, aligned by task `c55`:** the guest path is now a local NFS
+> mount from the HomelabFS daemon on the guest's own FreeBSD host, with the
+> stock Rocky kernel ([plan](NFS-guest-path.md)). 9p, the custom kernel and
+> zq3 are frozen; zq3 is superseded, not passed (best run r40). Text marked
+> *Historical (9p)* describes the frozen path and stays as record. Nothing on the
+> NFS path is implemented or tested yet.
+
 Recommended f3s baseline: reuse the existing direct WireGuard mesh for host-to-host replication, keep persistent application connections over it, and enforce explicit HomelabFS membership and per-volume authorization. This is a proposed security design; network rules, credentials, and encryption settings have not been deployed or audited live.
 
 ## Trust boundaries
@@ -80,6 +87,46 @@ Plan certificate/key rotation and expiry monitoring before deployment. Expired c
 
 ## Filesystem and guest isolation
 
+### NFS guest path (2026-12-17)
+
+From the [NFS plan](NFS-guest-path.md); nothing here is implemented or tested:
+
+- The guest mounts NFSv3 over TCP from the HomelabFS daemon on its own host,
+  over a private host-only network with no physical uplink and no encryption.
+  The traffic never leaves the host. (Inference, not plan text: it is
+  therefore not the WireGuard replication path.)
+- Credentials are AUTH_SYS: uid, gid and up to 16 groups from the guest. The
+  guest kernel is trusted. More than 16 groups are not supported.
+- AUTH_SYS lets any admitted client claim any uid, so pods must not reach the
+  port. Admission uses one listen address, one client address, reserved source
+  ports and filter rules.
+- The export is a lab-only listener in the HomelabFS daemon with a disposable
+  volume and synthetic data. f0's production NFS server, its exports, stunnel,
+  CARP, mount monitors, PVs and consumers are not used, changed, mounted or
+  restarted. The port, address and export path must not collide with them, and
+  the tools check that before starting.
+- When not serving, the daemon answers `NFS3ERR_JUKEBOX`. A guest whose host
+  lost authority gets no successful write, and the guest never falls back to
+  the directory below the mount point (G10).
+
+Open, see [NFS-guest-path.md](NFS-guest-path.md): the concrete addresses, port
+and filter rules (NFS7), and how the export is scoped per volume so the daemon's
+journals and backing paths are never reachable through it.
+
+Delegated default (agent, task c55, 2026-12-17, under Paul's standing rule to
+take the safest default; not plan text): the requirements that applied to the
+9p share apply to the NFS export too. Unix permissions are enforced with the
+workload credentials through the whole path, with consistent numeric IDs. Each
+export is scoped to its assigned volume, and path traversal, symlink races or
+handle reuse must not escape the volume root. Backing datasets, journals and
+control files stay restricted to the storage service and are never exposed
+through the export.
+
+### Historical (9p)
+
+*Historical (9p), frozen 2026-12-17*, except for the requirements the delegated
+default above carries over to the NFS export.
+
 Enforce Unix permissions using workload credentials through the full 9p/FUSE path, with consistent numeric IDs. Scope each publication to its assigned volume and prevent path traversal, symlink races, or handle reuse from escaping the volume root. Restrict backing datasets, journals, and control files to the storage service. The 9p share must not expose those private paths alongside published data.
 
 The virtio-9p connection is a local VM/host boundary, not a network identity protocol. Explicitly validate credential mapping, root/privileged guest behavior, and the containment provided by bhyve and the share root. A guest administrator is not an untrusted tenant isolated merely by Unix UID ownership. Guest or Kubernetes compromise must not grant access to replication or administrative listeners through an overly broad WireGuard rule.
@@ -121,8 +168,9 @@ ZFS keys must be available independently of HomelabFS and its workload volumes s
 
 Each SEC row splits into a part that local or simulated tests can prove and a
 part that only the real f3s topology can prove. "Existing" names tests on
-`main` that cover a part today; "Planned" names the pre-zq3 task that adds the
-missing local or sim part; "f3s only" is left for the post-zq3 security wiring
+`main` that cover a part today; "Planned" names the task that adds the
+missing local or sim part (written as pre-zq3 work; *historical*, zq3 is
+superseded); "f3s only" is left for the post-gate (b55) security wiring
 (EW4) and must not be claimed from local tests. EM23 (2026-12-13) added its
 rows' tests to the existing column; its "Planned" entries are now done.
 
@@ -133,7 +181,7 @@ rows' tests to the existing column; its "Planned" entries are now done.
 | SEC03 | `transport`: `TestPinnedListenerNeverFallsBack` (no fallback bind), `TestObservedHostAndClaimMismatch` (loopback source with no owner claiming a node), EM23 `TestSECForwardedSourceRefused` (simulated forwarded source seen as another node's or an unowned address) | done (EM23) | WireGuard loss, route changes, cleartext fallback on the real interfaces |
 | SEC04 | `transport`: `TestRevocationClosesAllClassesAndRegistryReplacement`, `TestControlClosureDropsDataAndReconnectsFresh`, `TestRevocationDuringAuthorizationFailsClosed`, `TestRevokeCancelsPendingDial`; EM23 `TestSECRotationInFlightThenResume` (in-flight write fails on registry rotation, never delivered; fresh session; resend delivered once); `authz`: `TestReadinessNeverImported`, `TestDefaultDenyAndCapability` (Install drops bindings), EM23 `TestSECRevokeRotateResumeDeduplicated` (old-session and old-lifetime frames refused; resend needs successor READY and keeps the operation ID the sequencer deduplicates on) | done (EM23) | WireGuard key rotation by FreeBSD tooling |
 | SEC05 | `coord`: `TestMemoryContract` and `TestZeroClientAndPolicy` (`Policy.CheckRecovery` grants transfer scope only) | EM13: barred peer with valid registry entry refused, sessions closed; EM15: `SEC05*` sims, recovery-only peer never serves or ACKs | lab E03 under EW1 |
-| SEC06 | `admin`: `TestSocketKernelCredentialsAndReadControlSeparation`, `TestCallProcessRefusesSameUIDWrongProcessBeforeStatus`, `TestStatusAuthorizationDeniesBeforeObservation`, `TestSocketPreservesExistingPathsAndRejectsPermissions` | EM24: privilege-level policy cannot widen beyond listed principals; recovery dispatch stays denied | guest/9p traversal on the f3s bridge (outside this map) |
+| SEC06 | `admin`: `TestSocketKernelCredentialsAndReadControlSeparation`, `TestCallProcessRefusesSameUIDWrongProcessBeforeStatus`, `TestStatusAuthorizationDeniesBeforeObservation`, `TestSocketPreservesExistingPathsAndRejectsPermissions` | EM24: privilege-level policy cannot widen beyond listed principals; recovery dispatch stays denied | guest traversal on the guest path (NFS now, 9p historically; outside this map) |
 | SEC07 | `transport`: `TestCodecRoundtripAndPreallocationBound`, `FuzzFrameDecoder`, `TestQueuedWriterCapacityAndRevocation`, `TestPendingDialCapacityAndShutdown`, `TestStalledControlHandoffCannotHideDisconnect`, `TestNegotiatesLowerFiniteLimits`, EM23 `TestSECUnauthenticatedFloodFairness` (unowned sources refused before taking a slot, at most 3 pending handshakes per source), `TestSECMalformedAndOversizedHandshake`, `FuzzHandshakeInput`, `TestSECStalledBulkDoesNotStarveControl` | done (EM23) | none |
 | SEC08 | `coord`: `TestEtcdTLSAndRBAC` (embedded etcd, expired client certificate, RBAC write denial) | none | the dedicated f3s etcd service and its certificates |
 | SEC09 | none | none (no HomelabFS code manages ZFS keys) | absent ZFS key, encrypted snapshot/backup restore with offline keys |

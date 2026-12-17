@@ -1,5 +1,9 @@
 # Retained-9p parent-funded directory cleanup 1.3
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 The controlled-only successor uses `9P2000.L.hfs1.3`, frame major1/minor3 and
 exact tuple `{body_schema:4,bridge_major:1,bridge_minor:3,features:8191,
 msize:65536,normal_major:3,normal_minor:0}`. Feature bit12 selects the complete
