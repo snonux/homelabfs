@@ -131,7 +131,7 @@ func (s *SessionCarrier) send(ctx context.Context, l carrierLink, kind transport
 // R01 addendum): session facts and DURABLE/PUBLISHED on Control, the rest Live.
 func controlClass(payload any) transport.Class {
 	switch payload.(type) {
-	case record.SessionManifest, record.SessionReady, record.Durable, record.Published:
+	case record.SessionManifest, record.SessionReady, record.Durable, record.Published, record.FormationVote:
 		return transport.Control
 	}
 	return transport.Live

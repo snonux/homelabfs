@@ -1655,8 +1655,11 @@ initialisation with every configured member present and proven empty.
 It needs readiness gating; without it every step refuses with
 readiness-off and writes nothing.
 
-**This slice records the initialisation but never reports SERVING; a gated
-first start stays fail closed** (RECOVERING, `unknown-status`). Review
+**Superseded by z45 ([Authenticated formation](#authenticated-formation-w1-z45)):
+a fully authenticated formation now reports SERVING; everything else stays
+fail closed.** The zz4 text follows as history. zz4's slice recorded the
+initialisation but never reported SERVING; a gated first start stayed fail
+closed (RECOVERING, `unknown-status`). Review
 round 1 (B1) showed why: attestations and receipts carry no proof of
 origin. A receipt is computable from the manifest, and an attestation names
 only public values, so a member that lost its disk could fabricate its
@@ -1677,7 +1680,8 @@ the trust boundary is not accepted.
   lifetime is the node's first. Missing or unreadable evidence refuses;
   only this positive proof admits. This is local evidence only: a wiped
   disk passes it, which is why it can never be enough on its own.
-- **Steps, carried by the operator.** `NewFormationManifest` takes one
+- **Steps, carried by the operator** (zz4; z45 adds the authenticated votes
+  below). `NewFormationManifest` takes one
   attestation per member under a fresh formation UUID. `FormationPrepare`
   re-proves emptiness, records `formation-v1/<cluster>/prepared.json` once
   (exclusive link of a synced 0600 file, directory synced) and returns a
@@ -1686,8 +1690,9 @@ the trust boundary is not accepted.
   by its manifest launch. **It records nothing** (review round 2, B1: no
   unmarked `committed.json` that a later slice could take as proof) and
   reports no readiness. No protocol message is added.
-- **Scheme.** `prepared.json` is `{"scheme":"unauthenticated-v1",
-  "manifest":...}`. Every reader must check the scheme:
+- **Scheme.** zz4 wrote `prepared.json` as `{"scheme":"unauthenticated-v1",
+  "manifest":...}`; z45 writes `"authenticated-v1"`. Every reader must check
+  the scheme:
   `FormationCommit` refuses a record of any other scheme or with unknown
   fields.
 - **Records of the scheme `unauthenticated-v1` prove nothing.** They are
@@ -1700,10 +1705,7 @@ the trust boundary is not accepted.
   a first start (the manifest names the launches at formation). It proves
   nothing about the other members: receipts are unauthenticated. A
   repeated commit only re-checks.
-- **Not done.** An authenticated formation that may report SERVING: each
-  attestation and receipt bound to its member (a node key, or the
-  committing node collecting each peer's prepared record over an
-  authenticated session). No daemon command or admin control exposes the
+- **Not done.** (The authenticated formation is done by z45.) No daemon command or admin control exposes the
   steps. Fail closed until an operator recovery is specified: a group stuck
   half-formed (a member restarted between attesting and committing), and a
   member that restarts after its peers committed but before its own commit
@@ -1714,11 +1716,13 @@ Tests (`internal/normalnode/formation_test.go` and
 directories):
 - the review's two probes, `TestFormationForgedReceiptsLostMember` and
   `TestFormationForgedReceiptsLostSequencer`. Red first: both failed with
-  the lost member ServingReady after a forged commit returned nil. They
-  assert that the forged commit is accepted, which pins the receipts being
-  unauthenticated; an authenticated formation replaces them;
+  the lost member ServingReady after a forged commit returned nil. zz4 had
+  them assert that the forged commit was accepted (the receipts being
+  unauthenticated); z45 turned them into refusals (red first: both failed
+  with "forged commit not refused: <nil>");
 - `TestFormationFreshStartRecordsButStaysClosed` (the only record is
-  `prepared.json`, of scheme `unauthenticated-v1`);
+  `prepared.json`, of scheme `authenticated-v1` since z45, and no member
+  serves before its commit);
 - `TestFormationRestartAfterFormationStaysClosed` (the review round 2
   restart probe: a formed member restarted on its own disk stays closed)
   and `TestFormationPreparedSchemeChecked` (a record of another or an empty
@@ -1746,6 +1750,126 @@ Round 3: MunknownField (no `DisallowUnknownFields`) and MnoDecodeCheck (the
 decode error ignored) are killed by the unknown-field case of
 `TestFormationPreparedSchemeChecked`, and MnoManifestCmp (no comparison
 with the prepared manifest) by `TestFormationCommitNeedsThePreparedManifest`.
+
+#### Authenticated formation (W1, z45)
+
+Task z45 (2026-12-17, observer decision under Paul's standing rule: may
+start before zq3 on zz4's terms, off by default, no lab use, an explicit
+exception to Direction item 1 for this one control message). A fully
+authenticated formation now reports SERVING; everything else is refused
+and reports nothing.
+
+**Proof of origin: the authenticated session, not a key.** The codebase has
+no node identity key, signing helper or key store; `cluster` node identity is
+admission metadata (Configuration.md). A key a member generates for itself
+proves nothing, since a member that lost its disk generates one for its
+forged peers too, and binding keys to members would need new key
+distribution. The one existing anchor is the transport session: the
+registry's pinned addresses, the 3.0 handshake and the Authorizer's
+installed expectations (A and B from the authority, A's first-seen pin of
+other members) bind each session to one peer launch, and the codec and
+Authorizer bind every control header's `Sender`, `Receiver` and `Session` to
+that session. So the committing node collects each peer's preparation over
+those sessions, as votes, instead of operator-carried data.
+
+**Message.** Control kind 11 `FormationVote{Formation uuid, Manifest Hash,
+Phase u8}` ([Normal format](Normal-format.md#control-bodies-r01-addendum)),
+Control class. PREPARED (1) goes from a member other than A to A; COMMITTED
+(2) goes from A to a member. The Authorizer admits it without READY and
+without declared roles, but only in those directions and on the sending
+launch's negotiated session under the installed authority
+([Transport](Transport.md)). A vote names no member: its origin is the
+session's authenticated peer launch. A received vote is kept on its session
+(the latest one) and ends with it.
+
+**Steps.** As zz4 (attest, manifest, prepare), plus:
+
+1. `FormationPrepare` records `prepared.json` with scheme
+   `authenticated-v1`.
+2. `FormationAnnounce` on every member other than A sends A a PREPARED vote
+   of the manifest this lifetime prepared (formation UUID and manifest
+   SHA-256) over its session with A's installed launch.
+3. `FormationCommit` on A checks, as before, its own record (this scheme,
+   exactly this manifest, naming this lifetime) and one operator receipt per
+   member, and then a PREPARED vote of this manifest from every other
+   member's exact manifest launch on a bound session. Only then does it
+   report SERVING (`recovery.Serving`, under the installed authority's hash,
+   through `ReportReadiness`), and it sends each other member a COMMITTED
+   vote. On another member, `FormationCommit` checks its own record, the
+   receipts and A's COMMITTED vote of this manifest, then reports SERVING.
+   A repeated commit re-checks and re-sends.
+
+**Fail closed.** Every refusal reports nothing and leaves the status as it
+was:
+- a missing peer or a partly initialised group: no complete vote set;
+- a lost-disk member: the others are not empty and do not prepare again; A
+  pinned its first incarnation, so its new lifetime cannot even negotiate;
+- a second initialisation: preparation is refused on every formed member,
+  so no vote of it can exist;
+- replay: a vote counts only for the manifest whose formation UUID and hash
+  it names (the manifest names every member's launch), only on the session
+  it arrived on (a header naming another session is refused) and only while
+  that session lives;
+- mismatched authority or wrong identity: a header that is not exactly the
+  session's reversed header (another sender launch or incarnation, another
+  authority) is refused on arrival, and a carrier never sends a header that
+  is not its session's;
+- identity change: a restart ends the member's sessions, so its votes are
+  gone, and its new lifetime is neither named by the manifest nor admitted
+  where the authority names its old launch;
+- the old scheme: a `prepared.json` of `unauthenticated-v1` (or any other
+  scheme) refuses announce and commit. It is never upgraded or trusted and
+  counts only as "not empty".
+
+**What still is not durable.** SERVING lives in the lifetime's readiness gate
+only; no commit record is written. A restart is never a first start and stays
+RECOVERING until a restart driver exists (unchanged from zz4). A COMMITTED
+vote lost with a closed session is re-sent by a repeated commit on A.
+
+**Default path.** Every step still needs readiness gating; without it a
+vote that arrives on an R11 session is refused (`errReadinessOff`) and
+closes the session, as kind 11 did before z45 (it did not decode then).
+Nothing else changes: no state, file or goroutine is added, and
+`TestW1DefaultPathUnchanged`, `TestDefaultAdminOperationSetUnchanged` and
+the other default tests pass unchanged. The zq3 path (replication off) never
+reaches the code.
+
+Tests (red first: the two forged probes failed with "forged commit not
+refused: <nil>"):
+- `TestFormationForgedReceiptsLostMember` and `...LostSequencer` now see the
+  forgery refused;
+- `TestFormationAuthenticatedFreshGroupServes` (three real nodes on normal
+  socket sessions A-B and C-A reach SERVING; the admin projection reads
+  SERVING);
+- `TestFormationAuthenticatedPartlyInitialisedNeverServes`,
+  `...SecondInitialisationNeverServes`, `...ReplayRefused`,
+  `...WrongIdentityRefused`, `...IdentityChangeRefused`,
+  `...LostMemberCannotVote`, `...CommitOnlyFromSequencer` and
+  `...VoteNeedsReadiness`; `TestFormationPreparedSchemeChecked` gained the
+  old scheme and the announce refusal;
+- `TestFormationVoteControlKind` (`internal/journal/record`: the byte layout
+  built independently, phase and zero-field refusals) and
+  `TestFormationVoteRules` (`internal/replication/authz`: directions,
+  header, session and class).
+
+Changed zz4 tests (none deleted): the formation group now runs normal
+endpoints and carriers with sessions A-B and C-A; `form()` announces and
+commits A first; `TestFormationFreshStartRecordsButStaysClosed` stops before
+the commit (it formed completely and expected no SERVING);
+`TestFormationSecondInitialisationRefused` expects the first formation still
+serving after the refused second one; `TestFormationPreparedSchemeChecked`
+forms the group first and expects `authenticated-v1`.
+
+Mutants, each killed: the vote check always admitting; A skipping one
+member; the vote compare ignoring the formation UUID, the hash or the phase;
+a member taking COMMITTED from any peer; SERVING reported before the checks;
+the arrival header check dropped, or only its sender part dropped; the
+scheme check dropped; an announce without a prepared record; votes kept
+without gating; the old scheme written; the Authorizer admitting any
+direction; the codec admitting any phase or a zero formation or hash; the
+vote left out of the transport codec's or the carrier's Control class. One
+mutant is equivalent and was dropped: also keying votes by node alone (the
+Authorizer admits only the exact expected launch on a session).
 
 #### R22's stale-status window (closed)
 

@@ -125,8 +125,23 @@ func (v view) control(f transport.Frame) error {
 		return v.need(Reader, Sequencer)
 	case record.ReadReply:
 		return v.need(Sequencer, Reader)
+	case record.FormationVote:
+		return v.formationVote(p)
 	}
 	return fmt.Errorf("unknown control body")
+}
+
+// formationVote (W1, z45): PREPARED goes only from a member to the installed
+// sequencer and COMMITTED only from it. The header check above binds the
+// sender to the authenticated session and launch. No READY is needed: a vote
+// is no stream message and grants nothing by itself; the formation code
+// decides what a set of votes proves.
+func (v view) formationVote(p record.FormationVote) error {
+	seq := v.auth.authority.Sequencer
+	if p.Phase == record.FormationPrepared && v.receiver == seq || p.Phase == record.FormationCommitted && v.sender == seq {
+		return nil
+	}
+	return fmt.Errorf("formation vote not between a member and the installed sequencer")
 }
 
 // need requires READY and the declared sender/receiver roles. The sequencer
@@ -263,7 +278,7 @@ func (v view) acceptance(r record.NormalRecord) error {
 // The transport codec enforces it too; Check does not rely on the caller.
 func controlClass(p any) transport.Class {
 	switch p.(type) {
-	case record.SessionManifest, record.SessionReady, record.Durable, record.Published:
+	case record.SessionManifest, record.SessionReady, record.Durable, record.Published, record.FormationVote:
 		return transport.Control
 	}
 	return transport.Live

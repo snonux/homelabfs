@@ -1,45 +1,53 @@
 package normalnode
 
-// First-start formation (W1, task zz4; Replication-protocol.md, "First-start
-// formation (W1)"). No spec defines the initial formation of a volume, so the
-// narrowest rule is taken (observer default of 2026-12-17 under Paul's
-// standing rule): a closure may reach SERVING on its first start only through
-// an explicit, recorded one-time initialisation with every configured member
-// present and proven empty. "Fresh" is never inferred from missing or
-// unreadable state.
+// First-start formation (W1, tasks zz4 and z45; Replication-protocol.md,
+// "First-start formation (W1)" and "Authenticated formation (W1, z45)"). No
+// spec defines the initial formation of a volume, so the narrowest rule is
+// taken (observer default of 2026-12-17 under Paul's standing rule): a
+// closure may reach SERVING on its first start only through an explicit,
+// recorded one-time initialisation with every configured member present and
+// proven empty. "Fresh" is never inferred from missing or unreadable state.
 //
-// This slice records the initialisation but never reports SERVING (zz4
-// review round 1, B1, and the orchestrator's default (b)). Attestations and
-// receipts carry no proof of origin: a receipt is computable from the
-// manifest, and the codebase has no node signing key and no protocol message
-// to collect a peer's prepared record over an authenticated session. A
-// member that lost its disk could therefore fabricate its peers' attestations
-// and receipts and re-form alone; if a commit reported SERVING, a lost disk
-// would look like a new volume. So a gated first start stays fail closed
-// (RECOVERING, unknown status) until an authenticated formation exists.
+// Proof of origin (z45). zz4's attestations and receipts carried none: a
+// member that lost its disk could fabricate its peers' and re-form alone, so
+// zz4 never reported SERVING. The codebase has no node signing key, and a
+// key a member generates for itself proves nothing (a forger generates one
+// too); the only anchor of a member's identity is the transport session,
+// whose peer launch the registry's pinned addresses, the handshake and the
+// Authorizer's installed expectations bind. So the evidence is collected
+// over those sessions: each member other than A sends A a PREPARED
+// FORMATION_VOTE, and A, once it holds one from every member, sends each a
+// COMMITTED vote. A vote names no member; its origin is the session's
+// authenticated peer launch, so no member can produce another's. Operator
+// receipts are still checked but prove nothing on their own.
 //
-// The steps, carried between the members by the operator:
+// The steps:
 //
 //  1. FormationAttest on every member of the installed authority's Admitted
 //     set: the member proves it is empty (no formation record and this
 //     lifetime is its first) and names its current launch.
 //  2. NewFormationManifest combines one attestation per member, exactly the
 //     Admitted set, with A's and B's attested launches equal to the
-//     authority's, under a fresh formation UUID.
+//     authority's, under a fresh formation UUID (the replay binding: every
+//     vote names it and the manifest's hash, and the manifest names each
+//     member's launch).
 //  3. FormationPrepare on every member records the manifest (prepared.json,
-//     marked scheme "unauthenticated-v1"), re-proving emptiness, and returns
-//     a receipt.
-//  4. FormationCommit on every member, with the manifest and one receipt per
-//     member, checks them. It records nothing and reports no readiness (zz4
-//     review round 2, B1: no unmarked commit record a later slice could
-//     mistake for proof of formation).
+//     scheme "authenticated-v1"), re-proving emptiness, and returns a
+//     receipt.
+//  4. FormationAnnounce on every member other than A sends A its PREPARED
+//     vote over its session with A.
+//  5. FormationCommit on A checks its own record, the receipts and a
+//     PREPARED vote of this manifest from every other member's exact launch
+//     on a bound session; then it reports SERVING and sends every member a
+//     COMMITTED vote. FormationCommit on another member checks its own
+//     record, the receipts and A's COMMITTED vote of this manifest, then
+//     reports SERVING. Every refusal leaves the status untouched.
 //
-// What the local record does hold: prepared.json refuses a second attestation
-// and preparation on that member and counts as "not empty", and a restart is
-// never a first start (the manifest names the launches at formation). Records
-// of the scheme "unauthenticated-v1" prove nothing: they are never evidence
-// of formation for readiness, restart or a later authenticated formation,
-// which must use a new scheme and treat them only as "not empty".
+// It records nothing beyond prepared.json: SERVING lives in this lifetime's
+// readiness gate only, and a restart is never a first start (the manifest
+// names the launches at formation), so it stays RECOVERING until a restart
+// driver exists. Records of the old scheme "unauthenticated-v1" (zz4) prove
+// nothing: they are never upgraded or read as evidence, only as "not empty".
 
 import (
 	"bytes"
@@ -51,6 +59,7 @@ import (
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery"
 )
 
 // ErrNotFormable refuses a formation step: the node is not empty, already
@@ -58,10 +67,9 @@ import (
 // authority, the node's launch or its records.
 var ErrNotFormable = errors.New("normalnode: first-start formation refused")
 
-// formationScheme marks every record this slice writes. Its attestations and
-// receipts are unauthenticated, so a reader must check the scheme and must
-// never take a record of this scheme as evidence of formation.
-const formationScheme = "unauthenticated-v1"
+// formationScheme marks every record z45 writes. Every reader checks it: a
+// record of any other scheme, zz4's "unauthenticated-v1" included, refuses.
+const formationScheme = "authenticated-v1"
 
 // preparedRecord is prepared.json: the manifest under its scheme.
 type preparedRecord struct {
@@ -89,7 +97,8 @@ type FormationManifest struct {
 }
 
 // FormationReceipt claims that Member recorded the manifest with this hash.
-// It is not authenticated: anyone who has the manifest can compute it.
+// It is not authenticated: anyone who has the manifest can compute it. Only
+// the votes on authenticated sessions prove a member's preparation.
 type FormationReceipt struct {
 	Formation record.UUID   `json:"formation"`
 	Member    record.Launch `json:"member"`
@@ -193,15 +202,38 @@ func (n *Node) FormationPrepare(ctx context.Context, m FormationManifest) (Forma
 	return FormationReceipt{Formation: m.Formation, Member: n.repl.local, Manifest: hash}, nil
 }
 
-// FormationCommit checks c: this node must have prepared exactly c.Manifest
-// in this lifetime, and c must carry one receipt of that manifest per member,
-// by the launch the manifest names. It records nothing and reports no
-// readiness: the receipts are unauthenticated (see the file comment), so the
-// closure stays RECOVERING until an authenticated formation exists.
-func (n *Node) FormationCommit(ctx context.Context, c FormationCommit) error {
+// FormationAnnounce sends this member's PREPARED vote to A over its session
+// with A: the manifest this lifetime prepared, by formation UUID and hash. A
+// has nothing to announce. It needs a session carrier and a bound session
+// with A's installed launch.
+func (n *Node) FormationAnnounce(ctx context.Context) error {
 	n.formationMu.Lock()
 	defer n.formationMu.Unlock()
 	authority, _, err := n.installedForFormation()
+	if err != nil {
+		return err
+	}
+	m, err := n.preparedManifest(ctx)
+	if err == nil {
+		err = n.member(m, authority)
+	}
+	if err != nil || n.repl.local == authority.Sequencer {
+		return err
+	}
+	return n.sendVote(ctx, authority.Sequencer, m, record.FormationPrepared)
+}
+
+// FormationCommit checks c: this node must have prepared exactly c.Manifest
+// in this lifetime, c must carry one receipt of that manifest per member by
+// the launch the manifest names, and the authenticated votes must be held
+// (A: a PREPARED vote of this manifest from every other member's launch;
+// another member: A's COMMITTED vote). Only then does it report SERVING for
+// the installed closure; A then sends each other member its COMMITTED vote.
+// A refusal reports nothing. It records nothing; a repeated commit re-checks.
+func (n *Node) FormationCommit(ctx context.Context, c FormationCommit) error {
+	n.formationMu.Lock()
+	defer n.formationMu.Unlock()
+	authority, hash, err := n.installedForFormation()
 	if err == nil {
 		err = n.member(c.Manifest, authority)
 	}
@@ -211,7 +243,69 @@ func (n *Node) FormationCommit(ctx context.Context, c FormationCommit) error {
 	if err == nil {
 		err = c.complete()
 	}
-	return err
+	if err == nil {
+		err = n.authenticated(authority, hash, c.Manifest)
+	}
+	if err != nil {
+		return err
+	}
+	serving := recovery.Status{Closure: authority.Closure, Phase: recovery.Serving, Hold: recovery.Running, RecoveryReady: true}
+	if err := n.repl.ReportReadiness(hash, serving); err != nil {
+		return err
+	}
+	if n.repl.local != authority.Sequencer {
+		return nil
+	}
+	var errs []error
+	for _, member := range c.Manifest.Members {
+		if member != n.repl.local {
+			errs = append(errs, n.sendVote(ctx, member, c.Manifest, record.FormationCommitted))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// authenticated checks the votes this lifetime holds on its bound sessions
+// for m under the installed authority hash: on A a PREPARED vote from every
+// other member, on another member A's COMMITTED vote. A vote counts only
+// from the exact launch the manifest names, read from the session it
+// arrived on, and only with m's formation UUID and hash.
+func (n *Node) authenticated(authority record.NormalAuthority, hash record.Hash, m FormationManifest) error {
+	mh, err := m.Hash()
+	if err != nil {
+		return err
+	}
+	votes := n.repl.formationVotes(hash)
+	want := func(from record.Launch, phase uint8) error {
+		if votes[from] != (record.FormationVote{Formation: m.Formation, Manifest: mh, Phase: phase}) {
+			return fmt.Errorf("%w: no authenticated vote (phase %d) of this manifest from %v", ErrNotFormable, phase, from)
+		}
+		return nil
+	}
+	if n.repl.local != authority.Sequencer {
+		return want(authority.Sequencer, record.FormationCommitted)
+	}
+	for _, member := range m.Members {
+		if member == n.repl.local {
+			continue
+		}
+		if err := want(member, record.FormationPrepared); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sendVote sends m's vote of phase to the exact launch to over its session.
+func (n *Node) sendVote(ctx context.Context, to record.Launch, m FormationManifest, phase uint8) error {
+	if n.carrier == nil {
+		return fmt.Errorf("%w: no session carrier", ErrNotFormable)
+	}
+	mh, err := m.Hash()
+	if err != nil {
+		return err
+	}
+	return n.carrier.controlTo(ctx, to, record.FormationVote{Formation: m.Formation, Manifest: mh, Phase: phase})
 }
 
 // complete reports whether c carries exactly one receipt of its manifest
@@ -271,22 +365,12 @@ func (n *Node) member(m FormationManifest, authority record.NormalAuthority) err
 }
 
 // prepared checks that this node prepared exactly m under formationScheme.
-// A record of any other scheme, or with unknown fields, refuses.
 func (n *Node) prepared(ctx context.Context, m FormationManifest) error {
-	raw, err := n.formation.read(ctx, preparedName)
+	rec, err := n.preparedManifest(ctx)
 	if err != nil {
 		return err
 	}
-	var rec preparedRecord
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&rec); err != nil {
-		return fmt.Errorf("%w: prepared record: %w", ErrNotFormable, err)
-	}
-	if rec.Scheme != formationScheme {
-		return fmt.Errorf("%w: prepared record of scheme %q", ErrNotFormable, rec.Scheme)
-	}
-	got, err := json.Marshal(rec.Manifest)
+	got, err := json.Marshal(rec)
 	if err != nil {
 		return err
 	}
@@ -298,6 +382,26 @@ func (n *Node) prepared(ctx context.Context, m FormationManifest) error {
 		return fmt.Errorf("%w: the prepared formation is another manifest", ErrNotFormable)
 	}
 	return nil
+}
+
+// preparedManifest reads this node's prepared manifest. A record of any
+// other scheme (zz4's "unauthenticated-v1" included), or with unknown
+// fields, refuses.
+func (n *Node) preparedManifest(ctx context.Context) (FormationManifest, error) {
+	raw, err := n.formation.read(ctx, preparedName)
+	if err != nil {
+		return FormationManifest{}, err
+	}
+	var rec preparedRecord
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&rec); err != nil {
+		return FormationManifest{}, fmt.Errorf("%w: prepared record: %w", ErrNotFormable, err)
+	}
+	if rec.Scheme != formationScheme {
+		return FormationManifest{}, fmt.Errorf("%w: prepared record of scheme %q", ErrNotFormable, rec.Scheme)
+	}
+	return rec.Manifest, nil
 }
 
 // installed returns the installed authority and its hash.
