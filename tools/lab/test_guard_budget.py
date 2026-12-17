@@ -130,7 +130,8 @@ class Decisions(unittest.TestCase):
         self.assertEqual(GB.STEP_SECONDS, {"phase9": 215, "T1": 1066, "T2": 1066, "T3": 1066,
                                            "T4": 1101, "T6": 460, "T7": 765, "T7run": 765,
                                            "T9": 990, "T10": 390, "T8": 540,
-                                           "T7early": 765, "T6late": 460, "T7alone": 765})
+                                           "T7early": 765, "T6late": 460, "T7alone": 765,
+                                           "diag": 425})
         self.assertEqual((GB.GUARD_SECONDS, GB.RESERVE_SECONDS), (3600, 300))
         journal = Journal(self)
         for step, latest in (("phase9", 3085), ("T1", 2234), ("T4", 2199), ("T6", 2840),
@@ -572,6 +573,48 @@ class Refusals(unittest.TestCase):
 
     def test_unknown_step(self):
         self.assertRefused(Journal(self), step="T5")
+
+    def test_unknown_step_still_refuses_beside_diag(self):
+        # h45: adding `diag` opened no general rule; near names still refuse.
+        for step in ("Diag", "diag ", "diagnostic", "mapped-dirty-16", "T5diag"):
+            with self.subTest(step=step):
+                self.assertRefused(Journal(self), step=step)
+
+
+class Diag45(unittest.TestCase):
+    """h45 (d45 plan, 'The harness change'): the diagnostic step's gate."""
+
+    # Latest starts of every step before h45; `diag` must not move any.
+    BEFORE_H45 = {"phase9": 3085, "T1": 2234, "T2": 2234, "T3": 2234, "T4": 2199,
+                  "T6": 2840, "T7": 1474, "T7run": 2535, "T9": 2310, "T10": 2910,
+                  "T8": 2760, "T7early": 2004, "T6late": 2840, "T7alone": 2535}
+
+    def test_diag_charges_425_seconds_alone(self):
+        self.assertEqual(GB.STEP_SECONDS["diag"], 425)
+        # Dispatch bound 255 s + two OBSERVEs at 55 s (be4) + 60 s for the
+        # exporter (timeout 15) and guest (timeout 45) timing-file reads.
+        self.assertGreaterEqual(GB.STEP_SECONDS["diag"], 255 + 2 * 55 + 60)
+        self.assertEqual(GB.CHARGED["diag"], ("diag",))
+        self.assertEqual(GB.charged_seconds("diag"), 425)
+        self.assertNotIn("diag", GB.EXTRA_SECONDS)
+        self.assertNotIn("diag", GB.ON_STOP)
+
+    def test_diag_go_and_stop_at_its_latest_start(self):
+        journal = Journal(self)
+        latest = GB.GUARD_SECONDS - GB.RESERVE_SECONDS - 425
+        self.assertEqual(latest, 2875)
+        rc, report = run(journal, "diag", latest)
+        self.assertEqual((rc, report["decision"], report["then"]), (0, "GO", "diag"))
+        self.assertEqual((report["charged"], report["step_s"]), (["diag"], 425))
+        self.assertEqual(report["latest_start_offset_s"], 2875)
+        rc, report = run(journal, "diag", latest + 1)
+        self.assertEqual((rc, report["decision"], report["then"]), (1, "STOP", "phase11"))
+
+    def test_no_existing_step_moved(self):
+        self.assertEqual({step: GB.latest_start(0, step) for step in self.BEFORE_H45}, self.BEFORE_H45)
+        for step in self.BEFORE_H45:
+            self.assertNotIn("diag", GB.CHARGED[step])
+        self.assertEqual(set(GB.STEP_SECONDS), set(self.BEFORE_H45) | {"diag"})
 
 
 if __name__ == "__main__":

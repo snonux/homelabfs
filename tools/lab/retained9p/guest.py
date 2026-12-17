@@ -20,6 +20,12 @@ the controller plan declares, z64), lifecycle step requests (zq3 T9-T11) run
 one bounded, never-retried guest action each: the lost-reply mkdir CALL, its
 re-read, the quiesce before RESTART and the after-host-loss I/O attempt. They
 record each errno as an observation; only host correlation interprets them.
+
+The d45 recall-timing diagnostic (h45, `mapped-dirty-16`) is a fourth request
+kind with its own version and closed key set: full admission, then 16 dirty
+pages of a 4 MiB mapped file and a 64 KiB cross-domain read-back. It is not a
+case (not in CASES), retains nothing, emits no token and its terminal says
+`action: "diagnostic"`, `acceptance: false` and `zq3: false`.
 """
 import contextlib
 import ctypes
@@ -70,6 +76,16 @@ LISTING_LIMIT = 1024  # Bounded root listing per domain in the re-read step.
 # the still-unblocked m1 after host loss, or its refusals would be local and
 # prove nothing about the host. T8 (unmount of m1) runs after T11.
 STEP_DOMAIN = {"lost-reply-call": 0, "lost-reply-reread": 0, "quiesce": 0, "after-loss": 1}
+# h45 (docs/lab/D45-recall-timing-plan.md, "The harness change"): the d45
+# recall-timing diagnostic is its own request kind with its own version and a
+# closed key set, so it can never be read as T5 or as a zq3 case. It runs full
+# admission like a case, but never retains, releases or emits a token: the
+# file it dirties stays in place for inspection (the volume is disposable).
+# Its names live in DIAGNOSTICS, a dict separate from CASES (below).
+DIAGNOSTIC_VERSION = "homelabfs-retained9p-diagnostic/1"
+DIAGNOSTIC_FIELDS = (REQUEST_FIELDS - {"case"}) | {"diagnostic"}
+DIAG_PAGES = 16  # Pages mapped-dirty-16 dirties: four batches of Reservations 4.
+DIAG_READBACK = 65536  # One cross-domain pread of the dirtied pages (16 x 4 KiB).
 # bl4 (s64): every request kind may carry `"fd_attr": true`, never another
 # value. controller.py adds it only for a candidate whose guest kernel, lib9p
 # exporter and daemon carry s64 (controller.FD_ATTR), and bootstrap.py then
@@ -263,10 +279,13 @@ def canonical(value):
 
 
 def request_kind(request):
-    """Closed request shapes: a syscall case, its payload release or a lifecycle step.
+    """Closed request shapes: a syscall case, its payload release, a lifecycle
+    step or the d45 diagnostic (h45).
 
     Each may also carry `"fd_attr": true` (bl4, see FD_ATTR); any other
-    fd_attr value refuses.
+    fd_attr value refuses. A diagnostic needs DIAGNOSTIC_VERSION and exactly
+    DIAGNOSTIC_FIELDS: `diagnostic` beside `case` or `step`, or a case, release
+    or step version carrying `diagnostic`, matches no shape and refuses.
     """
     if not isinstance(request, dict) or request.get(FD_ATTR, True) is not True:
         raise Refused("request shape/version")
@@ -280,6 +299,8 @@ def request_kind(request):
         return "release"
     if request.get("version") == STEP_VERSION and keys == STEP_FIELDS:
         return "step"
+    if request.get("version") == DIAGNOSTIC_VERSION and keys == DIAGNOSTIC_FIELDS:
+        return "diagnostic"
     raise Refused("request shape/version")
 
 
@@ -334,7 +355,7 @@ def find_mount(lines, path):
 
 
 def admit(request, roots):
-    """Full admission for every case or release request; no reduced path.
+    """Full admission for every case, release or diagnostic request; no reduced path.
 
     The two root fds are appended to the caller's roots list as they open, so
     the caller owns and closes them on every path; returning a fresh list
@@ -353,7 +374,12 @@ def admit_identity(request):
     if (type(request["seconds"]) is not int or
             not REQUEST_SECONDS_MIN <= request["seconds"] <= REQUEST_SECONDS_MAX):
         raise Refused("case deadline bound")
-    known = request.get("step") in STEPS if "step" in request else request.get("case") in CASES
+    if "step" in request:
+        known = request.get("step") in STEPS
+    elif "diagnostic" in request:
+        known = request.get("diagnostic") in DIAGNOSTICS
+    else:
+        known = request.get("case") in CASES
     if not known or len(request["mounts"]) != 2:
         raise Refused("case/two-domain inventory")
     if os.geteuid() != 0 or sys.platform != "linux":
@@ -542,6 +568,9 @@ class Probe:
                      record=lambda opening: self.call(operation, opening, name=path, **args))
 
     def leaf_name(self):
+        if "diagnostic" in self.request:
+            # h45: never a case leaf (those are zq3-RUN-CASE).
+            return "diagnostic-" + self.request["diagnostic"]
         return "zq3-" + self.request["run_id"] + "-" + self.request["case"]
 
     def open_leaf(self):
@@ -1150,6 +1179,52 @@ CASES = {"credentials": credentials, "sync": sync, "metadata": metadata,
          "namespace": namespace, "mapped-pressure": mapped_pressure}
 
 
+def diagnostic_page(page):
+    """The T5 pattern of one 4 KiB page (mapped_pressure's)."""
+    return bytes([page % 251]) * 4096
+
+
+def mapped_dirty_small(p):
+    """d45 `mapped-dirty-16` (h45): dirty 16 pages of a 4 MiB MAP_SHARED file.
+
+    Never T5: a separate diagnostic kind, no retention, no token, no unlink.
+    In its own leaf on m0: create `dirty` exclusively, ftruncate it to PAYLOAD
+    (T5's ledger size), mmap it, store pages 0-15 one page at a time with the
+    T5 pattern, MS_SYNC and fsync; then on m1 one 64 KiB cross-domain pread of
+    those pages. The recorded call labels are an interface: the join tool
+    (recall_timing_join.py) finds the dirtying window W from the `mmap` reply
+    to the `MS_SYNC-diagnostic` reply, so no other call carries those labels
+    and the page stores between them are not recorded calls. A read-back
+    mismatch is a finding (emitted as `diagnostic_readback` match false), not
+    a refusal: the step still ends and the file stays for inspection.
+    """
+    with p.directory() as (directory, leaf):
+        with p.owned("create-exclusive", "dirty", EXCLUSIVE, 0o600, dir_fd=directory) as fd:
+            p.call("ftruncate", lambda: os.ftruncate(fd, PAYLOAD), bytes=PAYLOAD)
+            # mmap's internal dup is closed with the mmap object (see ALARM).
+            with p.call("mmap", lambda: mmap.mmap(fd, PAYLOAD, flags=mmap.MAP_SHARED,
+                                                  prot=mmap.PROT_READ | mmap.PROT_WRITE),
+                        bytes=PAYLOAD) as view:
+                for page in range(DIAG_PAGES):
+                    view[page * 4096:(page + 1) * 4096] = diagnostic_page(page)
+                p.call("MS_SYNC-diagnostic", view.flush, bytes=PAYLOAD, pages=DIAG_PAGES)
+            p.call("fsync-diagnostic", lambda: os.fsync(fd))
+    expected = hashlib.sha256(b"".join(diagnostic_page(page) for page in range(DIAG_PAGES))).hexdigest()
+    path = leaf + "/dirty"
+    with p.owned("open-cross-domain", path, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=p.roots[1]) as other:
+        data = pread(p, other, DIAG_READBACK, 0, path)
+    seen = hashlib.sha256(data).hexdigest()
+    observation = {"leaf": leaf, "file": "dirty", "file_bytes": PAYLOAD, "pages": DIAG_PAGES,
+                   "readback_bytes": len(data), "expected_sha256": expected, "readback_sha256": seen,
+                   "match": len(data) == DIAG_READBACK and seen == expected}
+    emit("diagnostic_readback", **observation)
+    return observation
+
+
+# h45: diagnostics are never cases; a separate dict, never merged into CASES.
+DIAGNOSTICS = {"mapped-dirty-16": mapped_dirty_small}
+
+
 def attempt(p, operation, function, **args):
     """One recorded syscall whose errno is an observation, not a step failure.
 
@@ -1339,8 +1414,26 @@ def limit(request, started):
     return ends
 
 
+def run_diagnostic(request, roots, started):
+    """The d45 diagnostic after full admission (h45); never Retention.
+
+    No retention record, no token, no release and no unlink: the observation
+    leaves through stdout as `diagnostic-observed`, marked acceptance false
+    and zq3 false.
+    """
+    if request_kind(request) != "diagnostic":
+        raise Refused("diagnostic run requires a diagnostic request")
+    p = Probe(request, roots, limit(request, started))
+    observation = DIAGNOSTICS[request["diagnostic"]](p)
+    emit("diagnostic-observed", diagnostic=request["diagnostic"], observation=observation,
+         acceptance=False, zq3=False, publication=None)
+    return p
+
+
 def run_case(request, roots, started):
     """Case or release after full admission; a case retains its payload."""
+    if request_kind(request) not in {"case", "release"}:
+        raise Refused("run_case takes a case or release request only")
     p = Probe(request, roots, limit(request, started))
     if request_kind(request) == "release":
         Retention(p).release()
@@ -1366,6 +1459,10 @@ def main():
         if kind == "step":
             step = request["step"]
             p = run_step(request, started)
+        elif kind == "diagnostic":
+            step = request["diagnostic"]
+            admit(request, roots)
+            p = run_diagnostic(request, roots, started)
         else:
             admit(request, roots)
             p = run_case(request, roots, started)
@@ -1411,9 +1508,12 @@ def terminal(kind, step, success, p, close_errors=()):
     refuses such a terminal, so a lost close is never accepted silently.
     """
     fields = {"step": step} if kind == "step" else {}
+    if kind == "diagnostic":
+        # h45: never a case, never a zq3 result; nothing retained or released.
+        fields = {"diagnostic": step, "zq3": False}
     if close_errors:
         fields["root_close_errors"] = list(close_errors)
-    emit("terminal", action=kind if kind in {"release", "step"} else "case",
+    emit("terminal", action=kind if kind in {"release", "step", "diagnostic"} else "case",
          syscall_success=success, payload_retained=success and kind == "case",
          payload_released=success and kind == "release",
          uncertain_children=sorted(p.children) if p else [],

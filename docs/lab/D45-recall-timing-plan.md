@@ -23,6 +23,15 @@ specified in [The harness change](#the-harness-change-follow-up-task) and
 left to a follow-up task. The plan and that code are reviewed before the
 candidate is pinned.
 
+h45 (2026-12-17, cloud container `vm`, branch
+`claude/h45-harness-change-fdrr2j` on `origin/main` `e35a8324`) implements
+the harness change. Review round 1 (`origin/h45-review-1`, `REVIEW-h45.md`)
+was BLOCKED on the route rule, and its findings are fixed; round 2 is
+pending, and so is the d45 fill. Where the
+spec was ambiguous or did not match the code, h45 took the safest default
+and fixed the text below; see [h45: implementation
+decisions](#h45-implementation-decisions).
+
 Inputs: [T5-lab-timing.md](T5-lab-timing.md) (b45 Part B, r40's recall
 times), [T5-speed-profile.md](T5-speed-profile.md) (b45 Part A),
 [Recall-phase-trace.md](Recall-phase-trace.md) (e45's ranked candidates),
@@ -486,7 +495,9 @@ only ranked.
 f45 is on main, so this applies only if its parts fail their pre-window
 checks or its files are unreadable in the run. Then, stage C+D is one joint stage (gate to
 `arrive_us`), and candidates 5, 6, 7 and 9 cannot be told apart. They are
-then attributed only by elimination: if C+D's median is at least 0.25 s,
+then attributed only by elimination (and, since h45, an `unknown` 5, 6,
+7 or 9 bars the deadline and option D rows whatever C+D's median is; see
+the h45 decisions): if C+D's median is at least 0.25 s,
 the outcome is "guest or exporter, unresolved", and the next step is
 fixing f45's part plus one more diagnostic window, **never** a deadline.
 
@@ -537,8 +548,10 @@ Written before the run. Inputs:
   closes and the process exit's releases. Each is listed with seq, kind,
   scope, start and duration; the read-back's recall time goes into r
   (below), never into R.
-- **Boundary uncertainty:** a recall whose start is within the margin of
-  either end of W is `ambiguous`. The margin is θ's interval width plus
+- **Boundary uncertainty:** a recall that would be a dirty round (a
+  completed all-domain `RELEASE` or `RELEASE_RESERVATION`) whose start is
+  within the margin of either end of W is `ambiguous`; any other recall
+  there is `excluded` (h45 decisions, "Join tool, W's edge"). The margin is θ's interval width plus
   10 ms plus the slew bound above. An ambiguous recall is excluded from
   k_held, and R and P are also reported with it counted. Excluding it
   gives the smaller k_held and so the larger (or equal) P, the safe side.
@@ -672,7 +685,8 @@ has a pass rule.
 
 ## The harness change (follow-up task)
 
-Not written here. Specified exactly so the follow-up is small and its
+Implemented by h45 (see [h45: implementation
+decisions](#h45-implementation-decisions)). It is specified exactly so the
 review can check it against this list. Each guard has a negative test.
 
 ### `tools/lab/retained9p/guest.py`
@@ -695,8 +709,10 @@ review can check it against this list. Each guard has a negative test.
   never `Retention.retain()`. No retention record, no token, no unlink.
 - The leaf is `diagnostic-mapped-dirty-16`, never a case leaf.
 - `mapped_dirty_small`'s recorded calls carry exactly these labels, in
-  this order (the join tool finds W by the first two `p.call` labels
-  below, so they are part of the interface):
+  this order (the join tool finds W by the `mmap` and
+  `MS_SYNC-diagnostic` labels below, so they are part of the interface): the leaf's own
+  `mkdir-exclusive` and `open-leaf` (from `Probe.directory()`, as for every
+  case; h45 fixed this list, which left them out), then
   `create-exclusive` (`dirty`), `ftruncate`, **`mmap`**,
   **`MS_SYNC-diagnostic`** (`view.flush`), `fsync-diagnostic`, then on
   m1 `open-cross-domain` and one `pread` of 65536 bytes. No other call
@@ -737,6 +753,8 @@ review can check it against this list. Each guard has a negative test.
 - It uses the existing intent journal before SSH and the **case**
   deadline shape (`seconds` 240, dispatch bound 255 s), not a lifecycle
   step's (`STEP_SECONDS` 180, dispatch 195 s).
+- `lifecycle` refuses on any plan with the `diagnostic` key
+  (`"diagnostic plan: no lifecycle steps"`, h45 review round 1).
 - After a diagnostic intent exists: `next` and `lifecycle` refuse
   (`"diagnostic run: no further cases or lifecycle steps"`); `status` and
   `check` print `diagnostic: {"name": ..., "state": ...}` and
@@ -792,8 +810,8 @@ review can check it against this list. Each guard has a negative test.
   records' `total` (`perturbed`), a step fixture with a read-back recall
   after W, a create recall before W, a `CALL_CONFLICT` recall and a
   DOMAIN recall in W (both excluded), a `RELEASE_RESERVATION` ALL recall
-  in W (counted), a recall at W's edge (`ambiguous`, excluded, both R
-  values reported), a slew bound that widens the margin, a step with
+  in W (counted), a would-be dirty round at W's edge (`ambiguous`,
+  excluded, both R values reported; any other recall there `excluded`), a slew bound that widens the margin, a step with
   evicted seqs (`record evicted`, unclassified; completeness holds; with
   k_held ≥ 4, P equals 64 × W + 64 × r + a with and without the
   evictions; with k_held = 3, P uses k_held and the k_held + evicted P
@@ -880,12 +898,105 @@ review can check it against this list. Each guard has a negative test.
 - **Branch:** this cloud session may push only
   `claude/d45-recall-timing-plan-ybdarr`, not `d45-recall-timing-plan`.
 
+### h45: implementation decisions
+
+Taken by h45 under the same rule: the safest default, recorded here.
+
+- **Leaf labels.** `mapped_dirty_small` uses `Probe.directory()`, so its
+  first two recorded calls are `mkdir-exclusive` and `open-leaf`. The
+  label list above now includes them, and the test pins the full list.
+  `mmap` and `MS_SYNC-diagnostic` each still occur exactly once.
+- **Read-back mismatch.** A mismatch emits `diagnostic_readback` with
+  `match: false` and the terminal stays a success. It is a finding, not a
+  refusal (item 5 of section 1).
+- **Plan key vs. intent.** The plan's `diagnostic` object goes into the
+  state and `check` output as `diagnostic_plan`, with `zq3_counts: false`
+  as soon as the plan has the key. The state's `diagnostic` entry is the
+  intent (`dispatching-uncertain`, then `completed`). Before any run
+  state exists, `check` prints `diagnostic: {"name", "state": "planned"}`.
+- **No resume into or out of a diagnostic run.** A plan with both
+  `diagnostic` and `resumed` is refused. `check_resumed` also refuses when
+  the earlier plan merely has the key, even with no intent recorded.
+- **Diagnostic terminal check.** `diagnose` accepts only a terminal with
+  action `diagnostic`, the planned name, `zq3: false`,
+  `acceptance: false`, no publication, syscall success, no
+  retention/release event and no `release_token`, and exactly one
+  `diagnostic-observed` event. Anything else is refused and the state stays
+  as recorded.
+- **Join tool, rows.**
+  - Stage A is `max(0, previous read_us − phase start)`. It is 0 for the
+    first ACK of a domain.
+  - A row with no poll, or with `polls_dropped > 0`, has B unknown and is
+    `unjoined`.
+  - DRAINED has no poll of its own: it answers the INSTALL_DRAIN event from
+    a separate guest worker. So it has no stage B. A DRAINED that arrived
+    before the WAIT_DRAINED start (early, BLOCKED) is `unjoined`. The "all
+    rows joined" sufficiency count leaves out DRAINED rows, as section 2
+    keeps them apart.
+  - Within one row, class precedence is `fence`, then `inconsistent` (a
+    field check), then `perturbed`. Then `build()` overrides every row of a
+    recall with `inconsistent`, `fence` rows included, when the read failed
+    a self-check, the recall's fields changed between reads, or its seq is
+    a timings hole. That is still the safe side: neither class ranks.
+- **Join tool, reads.** Entries above the records' `total` count in the
+  timings ring's `omitted`: c45 copies the timings after the history. A
+  failed self-check (oldest_seq, contiguity, `omitted`) makes every seq
+  taken from that read `inconsistent`. Entries above `total` alone make
+  that read `perturbed`.
+- **Join tool, step.**
+  - r is measured from the `open-cross-domain` invoke to the `pread` reply,
+    which errs large (the safe side). a is the `admitted` stamp minus the
+    first stamp.
+  - With θ not accepted, W's mapping is unknown and the step is
+    `inconsistent`, the same as a failed clock-identity check.
+  - P_fixed removes each confirmed fix's stage medians over 4 ACK phases
+    per round.
+  - g45's outside share is `(R − median(end_us − DRAIN duration)) / R`.
+- **Join tool, candidates 12 and 13** (`probe_retries`, journal frames)
+  print `unknown`. They are read from the run record, not from the
+  inputs.
+- **Join tool, route (review round 1, B1).**
+  - Any confirmed candidate except 12 and 13 bars the reviewed T5-only
+    deadline and option D rows.
+  - A confirmed 7 or 9 routes to "investigate the guest first", whatever
+    G is.
+  - Any other confirmed candidate, 11 included (its own fix task for
+    BLOCKED resends), gives "fix first", unless P with the confirmed fixes
+    removed is already ≤ 230 s ("fix").
+  - If 5, 6, 7 or 9 is `unknown` (for example every exporter copy torn,
+    or no guest file), the deadline and option D rows are barred too:
+    route `none`, fix the missing f45 part, one more diagnostic window.
+    This is the safe default and stricter than the original without-f45
+    rule: a small C+D median no longer opens a deadline either. The row
+    order still applies first, so with an unknown 5, 6, 7 or 9 and P with
+    the confirmed fixes removed ≤ 230 s the route is "fix", never a
+    deadline.
+- **Join tool, W's edge (review round 1).** Only a recall that would be a
+  dirty round (a completed all-domain `RELEASE` or `RELEASE_RESERVATION`)
+  is `ambiguous` within the margin of W's edge. Any other recall there is
+  `excluded`, so the "with ambiguous" R and P never count a DOMAIN or
+  `CALL_CONFLICT` recall.
+- **No lifecycle steps on a diagnostic plan (review round 1).** `lifecycle`
+  refuses on any plan with the `diagnostic` key, before or after
+  `diagnose` (`"diagnostic plan: no lifecycle steps"`), as the run's "no
+  T6-T11" scope says. `diagnose`'s own refusal after a lifecycle intent
+  stays as a second guard.
+- **Without f45**, a C+D median ≥ 0.25 s gives route `none` ("unresolved,
+  never a deadline"). This applies before every other route row except
+  insufficiency.
+- **Branch:** this session may push only `claude/h45-harness-change-fdrr2j`,
+  not `h45-d45-harness`.
+
 ## Not done here
 
-- No fill, no candidate pin, no harness or helper code (follow-up task).
+- No fill and no candidate pin. The harness and helper code is h45's, and
+  its review is pending.
+- The join tool's fixtures are built with c45's and f45's field names and
+  text formats (`test_recall_timing_join.py`), not copied from a real
+  OBSERVE reply or a real timing file. The first real d45 read checks
+  them.
 - c45 is merged (`d4bb73b`); its field names were taken at `75ffbb6`, and
-  the reviewer found the code paths unchanged on main. The join tool's
-  fixtures are built from main's c45 tests.
+  the reviewer found the code paths unchanged on main.
 - The r40 per-interval counts behind K are from recall start times
   against the case windows (b45's table and the r40 timeline), at
   one-second resolution; the first real d45 read replaces them.
