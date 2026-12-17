@@ -294,6 +294,35 @@ SPLITS = {
                          "work."),
         ],
     },
+    "docs/spec/Simulation.md": {
+        "rev": BASE2,
+        "dir": "docs/spec/Simulation",
+        "what": "the deterministic core simulation and its scenario lists: controlled "
+                "execution, network, crash and pause, the concurrent observation oracle (iz3), "
+                "and the takeover, promotion, restart, accept-loss, SN01, emergency, placement "
+                "and snapshot scenarios.",
+        "when": "before touching internal/sim, internal/compat/simtest or a scenario's step "
+                "list; load only the part that holds the scenario.",
+        "parts": [
+            ("01-engine-oracle-takeover-faults.md", "Engine, observation oracle and faults F01, F02, F04",
+             14, 476, "for controlled execution and replay, the network, crash and pause, "
+                      "resource limits, the iz3 observation oracle and the RC01 takeover "
+                      "fault scenarios."),
+            ("02-r10-promotion-restart-accept-loss.md", "R10, R01/R04/R06, R07, R09 and R08 scenarios",
+             477, 889, "for the transition crash (R10), promotion (R01, R04, R06), returning "
+                       "owner (R07), full-cluster restart (R09) and accept-loss (R08) "
+                       "scenarios."),
+            ("03-sn01-r02-r03-r05.md", "SN01 scenario definitions: matrix, R02, R03, R05",
+             890, 1285, "for the SN01 role rotation and three-primary matrix and the R02, R03 "
+                        "and R05 scenarios."),
+            ("04-f03-runner-sn24-emergency.md", "F03, F05, the random runner, SN24, M03, E01, E02",
+             1286, 1744, "for F03, the random fault runner and its row mapping, transaction "
+                         "closure takeover (SN24), mixed-version M03 and emergency E01/E02."),
+            ("05-placement-and-snapshots.md", "Placement M01/F05 (EM18, EM21) and snapshots S01/S02",
+             1745, 2062, "for the placement scenarios M01 and F05 and the snapshot scenarios "
+                         "S01 and S02 (SN08)."),
+        ],
+    },
 }
 
 

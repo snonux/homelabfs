@@ -102,7 +102,8 @@
 - [docs/spec/Kernel-policy.md](spec/Kernel-policy.md) (M): Canary kernel and artifact policy.
 - [docs/spec/Acceptance-profiles.md](spec/Acceptance-profiles.md) (M): Synthetic canary acceptance profiles.
 - [docs/spec/Disposable-behavior.md](spec/Disposable-behavior.md) (M): Disposable native behavior command.
-- [docs/spec/Simulation.md](spec/Simulation.md) (L): Deterministic core simulation and its scenario lists.
+- [docs/spec/Simulation.md](spec/Simulation.md) (S): Deterministic core simulation and its scenario lists.
+  - [docs/spec/Simulation/](spec/Simulation/) (5 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Transaction-simulation.md](spec/Transaction-simulation.md) (S): Deterministic transaction simulation.
 - [docs/spec/History-oracle.md](spec/History-oracle.md) (S): External history oracle and bounded scenarios.
 
