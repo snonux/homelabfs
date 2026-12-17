@@ -27,28 +27,84 @@ def git(root, *args):
                    check=True, capture_output=True)
 
 
+L, B = size.MAX_LINES, size.MAX_BYTES
+
+
 class DocSizeTests(unittest.TestCase):
+    """sizes and exemptions are {path: (lines, bytes)}."""
+
     def test_small_docs_pass(self):
-        self.assertEqual(size.problems({"a.md": 600}, {}), [])
+        self.assertEqual(size.problems({"a.md": (600, B)}, {}), [])
 
     def test_unlisted_oversized_doc_fails(self):
-        self.assertEqual(len(size.problems({"a.md": 601}, {})), 1)
+        self.assertEqual(len(size.problems({"a.md": (601, 1000)}, {})), 1)
+
+    def test_unlisted_doc_over_the_byte_limit_fails(self):
+        found = size.problems({"a.md": (100, B + 1)}, {})
+        self.assertEqual(len(found), 1)
+        self.assertIn(f"{B + 1} bytes > {B}", found[0])
+
+    def test_long_line_pack_fails(self):
+        # Lines unchanged, bytes up: text packed into an existing line.
+        found = size.problems({"a.md": (700, 90001)}, {"a.md": (700, 90000)})
+        self.assertEqual(len(found), 1)
+        self.assertIn("grew to 90001 bytes (recorded 90000)", found[0])
 
     def test_listed_doc_may_not_grow(self):
-        found = size.problems({"a.md": 701}, {"a.md": 700})
-        self.assertIn("grew", found[0])
+        found = size.problems({"a.md": (701, 90000)}, {"a.md": (700, 90000)})
+        self.assertIn("grew to 701 lines", found[0])
 
     def test_listed_doc_at_its_count_passes(self):
-        self.assertEqual(size.problems({"a.md": 700}, {"a.md": 700}), [])
+        self.assertEqual(size.problems({"a.md": (700, 90000)}, {"a.md": (700, 90000)}), [])
+
+    def test_doc_listed_for_bytes_only_passes(self):
+        self.assertEqual(size.problems({"a.md": (500, B + 10)}, {"a.md": (500, B + 10)}), [])
 
     def test_list_only_shrinks(self):
-        self.assertIn("lower its count", size.problems({"a.md": 650}, {"a.md": 700})[0])
-        self.assertIn("remove it", size.problems({"a.md": 300}, {"a.md": 700})[0])
-        self.assertIn("not a live doc", size.problems({}, {"a.md": 700})[0])
+        ex = {"a.md": (700, 90000)}
+        self.assertIn("shrank to 650 lines", size.problems({"a.md": (650, 90000)}, ex)[0])
+        self.assertIn("shrank to 89000 bytes", size.problems({"a.md": (700, 89000)}, ex)[0])
+        self.assertIn("remove it", size.problems({"a.md": (300, 1000)}, ex)[0])
+        self.assertIn("not a live doc", size.problems({}, ex)[0])
+
+    def test_shrink_below_one_limit_only_keeps_the_entry(self):
+        # Under 600 lines but still over the byte limit: lower, do not remove.
+        found = size.problems({"a.md": (550, B + 5)}, {"a.md": (700, B + 5)})
+        self.assertEqual(len(found), 1)
+        self.assertIn("shrank to 550 lines", found[0])
+
+    def test_margin_allows_small_growth(self):
+        ex = {"a.md": (700, 90000)}
+        m = {"a.md": size.Margin(10, 2048, "fix T3 wording", "2026-12-17")}
+        self.assertEqual(size.problems({"a.md": (710, 92048)}, ex, m), [])
+        self.assertIn("grew to 711 lines", size.problems({"a.md": (711, 90000)}, ex, m)[0])
+        self.assertIn("grew to 92049 bytes", size.problems({"a.md": (700, 92049)}, ex, m)[0])
+        # The margin does not lift shrink-only on the recorded counts.
+        self.assertIn("shrank", size.problems({"a.md": (699, 90000)}, ex, m)[0])
+
+    def test_margin_for_an_unlisted_doc_fails(self):
+        m = {"a.md": size.Margin(1, 1, "r", "2026-12-17")}
+        found = size.problems({"a.md": (10, 100)}, {}, m)
+        self.assertIn("margin for a doc not listed", found[0])
 
     def test_exemption_parsing(self):
-        text = "# comment\n\n700 docs/a.md\n 650 docs/b c.md  # note\n"
-        self.assertEqual(size.read_exemptions(text), {"docs/a.md": 700, "docs/b c.md": 650})
+        text = ("# comment\n\n700 90000 docs/a.md\n 650 80000 docs/b c.md  # note\n"
+                "margin docs/a.md: +10 lines / +2048 bytes, fix T3, see D9, 2026-12-17\n")
+        exempt, margins = size.read_exemptions(text)
+        self.assertEqual(exempt, {"docs/a.md": (700, 90000), "docs/b c.md": (650, 80000)})
+        self.assertEqual(margins, {"docs/a.md": size.Margin(10, 2048, "fix T3, see D9", "2026-12-17")})
+
+    def test_bad_entries_are_rejected(self):
+        bad = ["700 docs/a.md\n",  # bytes missing (old format)
+               "margin docs/a.md: +11 lines / +10 bytes, r, 2026-12-17\n",
+               "margin docs/a.md: +1 lines / +2049 bytes, r, 2026-12-17\n",
+               "margin docs/a.md: +1 lines / +1 bytes, 2026-12-17\n",  # no reason
+               "margin docs/a.md: +1 lines / +1 bytes, r\n",  # no date
+               "margin docs/a.md: +1 lines / +1 bytes, r, 2026-12-17\n" * 2,
+               "700 90000 docs/a.md\n" * 2]
+        for text in bad:
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                size.read_exemptions(text)
 
     def test_committed_list_matches_repository(self):
         self.assertEqual(size.main(), 0)
@@ -74,7 +130,7 @@ class SummaryTests(unittest.TestCase):
     def test_only_long_unexempt_docs_need_one(self):
         texts = {"short.md": "x\n" * 150, "long.md": "x\n" * 151, "listed.md": "x\n" * 700,
                  "ok.md": SUMMARY + "x\n" * 200}
-        found = size.summary_problems(texts, {"listed.md": 700})
+        found = size.summary_problems(texts, {"listed.md": (700, 1400)})
         self.assertEqual(len(found), 1)
         self.assertIn("long.md: 151 lines and no summary block", found[0])
 
