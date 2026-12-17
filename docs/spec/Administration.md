@@ -1,5 +1,16 @@
 # Local administrative socket and status
 
+> **Summary (not normative; the text below decides).** What: the private
+> local admin socket, its Read and Control operations, the opt-in
+> observations (replication lag, readiness, transition), the
+> replication-serve socket, framing, audit, status fields and the reserved
+> recovery and snapshot operations. When: before adding an admin operation,
+> changing a status field or the socket rules. Sections: replication lag,
+> readiness, transition, replication-serve socket, socket and
+> authentication, bounded protocol and audit, status semantics, transition
+> status fields, test fault, privilege levels, emergency codecs, snapshot
+> barrier operations, validation boundaries.
+
 Task `uq3` implements `internal/admin` and `homelabfs status --config FILE`
 for the disposable CLI profile. This interface does not admit normal publication,
 cluster recovery, emergency activation, membership changes, fencing, host/VM

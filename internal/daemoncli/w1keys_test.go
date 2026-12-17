@@ -1,6 +1,7 @@
 package daemoncli
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
@@ -17,13 +18,16 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
 )
 
 // w1KeyNames are the task 155 configuration keys.
@@ -179,51 +183,11 @@ func TestW1KeysAbsentChangeNothing(t *testing.T) {
 	}
 }
 
-// Every W1 key needs all_origin, and the keys refuse inconsistent sets.
-func TestW1KeysNegatives(t *testing.T) {
-	gen := uuidN(11).String()
-	for name, set := range map[string]func(*Config){
-		"readiness without all_origin": func(c *Config) { c.AllOrigin, c.AllOriginAuthority, c.AllOriginReadiness = false, "", true },
-		"admin without all_origin":     func(c *Config) { c.AllOrigin, c.AllOriginAuthority, c.AllOriginAdmin = false, "", true },
-		"promises without all_origin": func(c *Config) {
-			c.AllOrigin, c.AllOriginAuthority, c.AllOriginPromises, c.AllOriginPromiseGeneration = false, "", true, gen
-		},
-		"generation without all_origin": func(c *Config) { c.AllOrigin, c.AllOriginAuthority, c.AllOriginPromiseGeneration = false, "", gen },
-		"etcd ca without all_origin":    func(c *Config) { c.AllOrigin, c.AllOriginAuthority, c.AllOriginEtcdCA = false, "", "/ca" },
-		"transition without admin":      func(c *Config) { c.AllOriginReadiness, c.AllOriginTransition = true, true },
-		"transition without readiness":  func(c *Config) { c.AllOriginAdmin, c.AllOriginTransition = true, true },
-		"promises without generation":   func(c *Config) { c.AllOriginPromises = true },
-		"promises with a bad generation": func(c *Config) {
-			c.AllOriginPromises, c.AllOriginPromiseGeneration = true, "not-a-uuid"
-		},
-		"promises with a zero generation": func(c *Config) {
-			c.AllOriginPromises, c.AllOriginPromiseGeneration = true, fsapi.UUID{}.String()
-		},
-		"generation without promises": func(c *Config) { c.AllOriginPromiseGeneration = gen },
-		"etcd without promises": func(c *Config) {
-			c.AllOriginEtcdEndpoints, c.AllOriginEtcdCA, c.AllOriginEtcdCert, c.AllOriginEtcdKey = []string{"https://127.0.0.1:2379"}, "/ca", "/cert", "/key"
-		},
-		"etcd without a key file": func(c *Config) {
-			c.AllOriginPromises, c.AllOriginPromiseGeneration = true, gen
-			c.AllOriginEtcdEndpoints, c.AllOriginEtcdCA, c.AllOriginEtcdCert = []string{"https://127.0.0.1:2379"}, "/ca", "/cert"
-		},
-		"etcd files without endpoints": func(c *Config) {
-			c.AllOriginPromises, c.AllOriginPromiseGeneration = true, gen
-			c.AllOriginEtcdCA, c.AllOriginEtcdCert, c.AllOriginEtcdKey = "/ca", "/cert", "/key"
-		},
-		"seventeen etcd endpoints": func(c *Config) {
-			c.AllOriginPromises, c.AllOriginPromiseGeneration = true, gen
-			c.AllOriginEtcdEndpoints, c.AllOriginEtcdCA, c.AllOriginEtcdCert, c.AllOriginEtcdKey = slices.Repeat([]string{"https://127.0.0.1:2379"}, 17), "/ca", "/cert", "/key"
-		},
-		"relative etcd ca": func(c *Config) {
-			c.AllOriginPromises, c.AllOriginPromiseGeneration = true, gen
-			c.AllOriginEtcdEndpoints, c.AllOriginEtcdCA, c.AllOriginEtcdCert, c.AllOriginEtcdKey = []string{"https://127.0.0.1:2379"}, "ca", "/cert", "/key"
-		},
-		"etcd key in the volume": func(c *Config) {
-			c.AllOriginPromises, c.AllOriginPromiseGeneration = true, gen
-			c.AllOriginEtcdEndpoints, c.AllOriginEtcdCA, c.AllOriginEtcdCert, c.AllOriginEtcdKey = []string{"https://127.0.0.1:2379"}, "/ca", "/cert", filepath.Join(c.VolumeDir, "key")
-		},
-	} {
+// refusedConfigs checks that loadConfig and status admission refuse each
+// set applied to an all_origin fixture configuration.
+func refusedConfigs(t *testing.T, cases map[string]func(*Config)) {
+	t.Helper()
+	for name, set := range cases {
 		t.Run(name, func(t *testing.T) {
 			c, file := fixtureConfig(t)
 			c.AllOrigin, c.AllOriginAuthority = true, filepath.Join(c.ControlDir, "authority")
@@ -237,7 +201,107 @@ func TestW1KeysNegatives(t *testing.T) {
 			}
 		})
 	}
-	// The keys are case-sensitive like every other configuration key.
+}
+
+// withEtcd sets promises and a complete etcd key set (fake paths).
+func withEtcd(c *Config) {
+	c.AllOriginPromises, c.AllOriginPromiseGeneration = true, uuidN(11).String()
+	c.AllOriginEtcdEndpoints, c.AllOriginEtcdCA, c.AllOriginEtcdCert, c.AllOriginEtcdKey = []string{"https://127.0.0.1:2379"}, "/ca", "/cert", "/key"
+}
+
+// Every W1 key needs all_origin.
+func TestW1KeysNeedAllOrigin(t *testing.T) {
+	off := func(c *Config) { c.AllOrigin, c.AllOriginAuthority = false, "" }
+	refusedConfigs(t, map[string]func(*Config){
+		"readiness":  func(c *Config) { off(c); c.AllOriginReadiness = true },
+		"admin":      func(c *Config) { off(c); c.AllOriginAdmin = true },
+		"transition": func(c *Config) { off(c); c.AllOriginTransition = true },
+		"promises":   func(c *Config) { off(c); c.AllOriginPromises, c.AllOriginPromiseGeneration = true, uuidN(11).String() },
+		"generation": func(c *Config) { off(c); c.AllOriginPromiseGeneration = uuidN(11).String() },
+		"etcd ca":    func(c *Config) { off(c); c.AllOriginEtcdCA = "/ca" },
+		"etcd":       func(c *Config) { withEtcd(c); off(c) },
+	})
+}
+
+// The keys refuse inconsistent sets.
+func TestW1KeysCombinations(t *testing.T) {
+	refusedConfigs(t, map[string]func(*Config){
+		"transition without admin":        func(c *Config) { c.AllOriginReadiness, c.AllOriginTransition = true, true },
+		"transition without readiness":    func(c *Config) { c.AllOriginAdmin, c.AllOriginTransition = true, true },
+		"promises without generation":     func(c *Config) { c.AllOriginPromises = true },
+		"promises with a bad generation":  func(c *Config) { c.AllOriginPromises, c.AllOriginPromiseGeneration = true, "not-a-uuid" },
+		"promises with a zero generation": func(c *Config) { c.AllOriginPromises, c.AllOriginPromiseGeneration = true, fsapi.UUID{}.String() },
+		"generation without promises":     func(c *Config) { c.AllOriginPromiseGeneration = uuidN(11).String() },
+		"etcd without promises":           func(c *Config) { withEtcd(c); c.AllOriginPromises, c.AllOriginPromiseGeneration = false, "" },
+		"etcd without a key file":         func(c *Config) { withEtcd(c); c.AllOriginEtcdKey = "" },
+		"etcd files without endpoints":    func(c *Config) { withEtcd(c); c.AllOriginEtcdEndpoints = nil },
+	})
+}
+
+// The etcd endpoints and paths follow coord.NewEtcd's and the cluster
+// file's rules; loadConfig refuses them before any start.
+func TestW1KeysEtcdValues(t *testing.T) {
+	refusedConfigs(t, map[string]func(*Config){
+		"seventeen endpoints": func(c *Config) {
+			withEtcd(c)
+			c.AllOriginEtcdEndpoints = slices.Repeat([]string{"https://127.0.0.1:2379"}, 17)
+		},
+		"plaintext endpoint": func(c *Config) { withEtcd(c); c.AllOriginEtcdEndpoints = []string{"http://127.0.0.1:2379"} },
+		"endpoint with path": func(c *Config) { withEtcd(c); c.AllOriginEtcdEndpoints = []string{"https://127.0.0.1:2379/x"} },
+		"endpoint with user": func(c *Config) { withEtcd(c); c.AllOriginEtcdEndpoints = []string{"https://u@127.0.0.1:2379"} },
+		"endpoint no host":   func(c *Config) { withEtcd(c); c.AllOriginEtcdEndpoints = []string{"https://"} },
+		"relative ca":        func(c *Config) { withEtcd(c); c.AllOriginEtcdCA = "ca" },
+		"unclean cert":       func(c *Config) { withEtcd(c); c.AllOriginEtcdCert = "/x/../cert" },
+		"key in the volume":  func(c *Config) { withEtcd(c); c.AllOriginEtcdKey = filepath.Join(c.VolumeDir, "key") },
+		"ca is the mount":    func(c *Config) { withEtcd(c); c.AllOriginEtcdCA = c.Mountpoint },
+	})
+}
+
+// The client key must be private, as ssh requires: a group- or
+// world-readable key, a symlink to it or a missing key is refused by
+// loadConfig (status admission does not inspect it); a 0600 key passes.
+func TestW1KeysEtcdKeyFilePrivate(t *testing.T) {
+	_, _, key := newEtcdPKI(t).client(t)
+	for name, mode := range map[string]os.FileMode{"0600": 0o600, "0640": 0o640, "0604": 0o604, "0400": 0o400} {
+		t.Run(name, func(t *testing.T) {
+			if err := os.Chmod(key, mode); err != nil {
+				t.Fatal(err)
+			}
+			c, file := fixtureConfig(t)
+			c.AllOrigin, c.AllOriginAuthority = true, filepath.Join(c.ControlDir, "authority")
+			withEtcd(&c)
+			c.AllOriginEtcdKey = key
+			writeAllOrigin(t, file, c)
+			_, err := loadConfig(t.Context(), file)
+			if private := mode&0o077 == 0; private != (err == nil) {
+				t.Fatalf("mode %o: %v", mode, err)
+			}
+			if _, err := loadStatusConfig(t.Context(), file); err != nil {
+				t.Fatalf("status admission inspected the key: %v", err)
+			}
+		})
+	}
+	if err := os.Chmod(key, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(filepath.Dir(key), "link.key")
+	if err := os.Symlink(key, link); err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{"symlink": link, "missing": filepath.Join(filepath.Dir(key), "absent.key")} {
+		c, file := fixtureConfig(t)
+		c.AllOrigin, c.AllOriginAuthority = true, filepath.Join(c.ControlDir, "authority")
+		withEtcd(&c)
+		c.AllOriginEtcdKey = path
+		writeAllOrigin(t, file, c)
+		if _, err := loadConfig(t.Context(), file); err == nil {
+			t.Fatalf("%s key accepted", name)
+		}
+	}
+}
+
+// The keys are case-sensitive like every other configuration key.
+func TestW1KeysCaseSensitive(t *testing.T) {
 	c, file := fixtureConfig(t)
 	raw := `{"format_version":1,"node_id":"` + c.NodeID + `","volume_id":"` + c.VolumeID + `","control_dir":"` + c.ControlDir + `","volume_dir":"` + c.VolumeDir +
 		`","mountpoint":"` + c.Mountpoint + `","all_origin":true,"all_origin_authority":"` + filepath.Join(c.ControlDir, "authority") + `","All_Origin_Admin":true}`
@@ -350,42 +414,70 @@ func TestServePromisesWithoutCoordination(t *testing.T) {
 	}
 }
 
-// etcdPKI writes a private CA and a daemon client identity.
-func etcdPKI(t *testing.T) (ca, cert, key string) {
+// etcdPKI is a private test CA for the etcd client and server identities.
+type etcdPKI struct {
+	dir, ca string
+	root    *x509.Certificate
+	key     ed25519.PrivateKey
+	serial  int64
+}
+
+func newEtcdPKI(t *testing.T) *etcdPKI {
 	t.Helper()
-	dir := t.TempDir()
-	write := func(name, kind string, der []byte) string {
-		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: der}), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
-	caPub, caKey, err := ed25519.GenerateKey(rand.Reader)
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test-ca"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+	p := &etcdPKI{dir: t.TempDir(), key: key, serial: 1}
+	p.root = &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test-ca"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
 		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
-	der, err := x509.CreateCertificate(rand.Reader, root, root, caPub, caKey)
+	der, err := x509.CreateCertificate(rand.Reader, p.root, p.root, pub, key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ca = write("ca.pem", "CERTIFICATE", der)
+	p.ca = p.write(t, "ca.pem", "CERTIFICATE", der)
+	return p
+}
+
+func (p *etcdPKI) write(t *testing.T, name, kind string, der []byte) string {
+	t.Helper()
+	path := filepath.Join(p.dir, name)
+	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// identity issues a certificate and key named name (a server identity for
+// 127.0.0.1 when server is set).
+func (p *etcdPKI) identity(t *testing.T, name string, server bool) (cert, key string) {
+	t.Helper()
+	p.serial++
 	pub, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	leaf := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "daemon"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+	leaf := &x509.Certificate{SerialNumber: big.NewInt(p.serial), Subject: pkix.Name{CommonName: name}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
-	if der, err = x509.CreateCertificate(rand.Reader, leaf, root, pub, caKey); err != nil {
+	if server {
+		leaf.ExtKeyUsage, leaf.IPAddresses = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, []net.IP{net.ParseIP("127.0.0.1")}
+	}
+	der, err := x509.CreateCertificate(rand.Reader, leaf, p.root, pub, p.key)
+	if err != nil {
 		t.Fatal(err)
 	}
-	cert = write("daemon.crt", "CERTIFICATE", der)
+	cert = p.write(t, name+".crt", "CERTIFICATE", der)
 	if der, err = x509.MarshalPKCS8PrivateKey(private); err != nil {
 		t.Fatal(err)
 	}
-	return ca, cert, write("daemon.key", "PRIVATE KEY", der)
+	return cert, p.write(t, name+".key", "PRIVATE KEY", der)
+}
+
+// client is the CA and the daemon client identity.
+func (p *etcdPKI) client(t *testing.T) (ca, cert, key string) {
+	t.Helper()
+	cert, key = p.identity(t, "daemon", false)
+	return p.ca, cert, key
 }
 
 // closedEndpoint is an https etcd endpoint nothing listens on.
@@ -402,22 +494,52 @@ func closedEndpoint(t *testing.T) string {
 	return "https://" + addr
 }
 
-// With the etcd keys the serve path opens the daemon grant client and
-// hands it to the promise floor; an unreachable etcd refuses the install
-// (fail closed). A bad client identity or a plaintext endpoint refuses the
-// start before a lifetime exists.
+// etcdKeys sets promises and the etcd keys for endpoint and an identity.
+func etcdKeys(endpoint, ca, cert, key string) func(*Config) {
+	return func(c *Config) {
+		c.AllOriginPromises, c.AllOriginPromiseGeneration = true, uuidN(11).String()
+		c.AllOriginEtcdEndpoints, c.AllOriginEtcdCA, c.AllOriginEtcdCert, c.AllOriginEtcdKey = []string{endpoint}, ca, cert, key
+	}
+}
+
+// grantReader never turns a nil client into a non-nil interface (a typed
+// nil would read as reachable coordination).
+func TestGrantReaderTypedNil(t *testing.T) {
+	if r := grantReader(nil); r != nil {
+		t.Fatalf("grantReader(nil) = %#v, want a nil interface", r)
+	}
+	client := &coord.Client{}
+	if r := grantReader(client); r != promise.GrantReader(client) {
+		t.Fatalf("grantReader(client) = %#v", r)
+	}
+}
+
+// serveReplication hands the grant reader to the promise floor unchanged,
+// and gives the floor none without one.
+func TestServeReplicationPassesGrants(t *testing.T) {
+	c, _ := fixtureConfig(t)
+	c.AllOrigin, c.AllOriginAuthority, c.AllOriginPromises, c.AllOriginPromiseGeneration = true, "/authority", true, uuidN(11).String()
+	client := &coord.Client{}
+	got := serveReplication(c, nil, client)
+	if got.Promises == nil || got.Promises.Grants != promise.GrantReader(client) || got.Promises.Generation != uuidN(11) {
+		t.Fatalf("promises %+v", got.Promises)
+	}
+	if got := serveReplication(c, nil, nil); got.Promises == nil || got.Promises.Grants != nil {
+		t.Fatalf("promises without a reader %+v", got.Promises)
+	}
+}
+
+// With the etcd keys the serve path opens the daemon grant client; an
+// unreachable etcd refuses the install (fail closed). A bad client identity
+// refuses the start before a lifetime exists. That the client reaches the
+// promise floor is proved against a real etcd
+// (TestServeEtcdGrantClientInstalls).
 func TestServeEtcdGrantClient(t *testing.T) {
-	ca, cert, key := etcdPKI(t)
+	ca, cert, key := newEtcdPKI(t).client(t)
 	opts := defaultServeOptions
 	opts.etcdTimeout = 300 * time.Millisecond
-	set := func(endpoint, ca string) func(*Config) {
-		return func(c *Config) {
-			c.AllOriginPromises, c.AllOriginPromiseGeneration = true, uuidN(11).String()
-			c.AllOriginEtcdEndpoints, c.AllOriginEtcdCA, c.AllOriginEtcdCert, c.AllOriginEtcdKey = []string{endpoint}, ca, cert, key
-		}
-	}
 	s := newServeCluster(t)
-	serve := startSolo(t, s, 0, opts, set(closedEndpoint(t), ca))
+	serve := startSolo(t, s, 0, opts, etcdKeys(closedEndpoint(t), ca, cert, key))
 	if serve.grants == nil || serve.node.Promises() == nil {
 		t.Fatalf("grants %v promises %v", serve.grants, serve.node.Promises())
 	}
@@ -426,20 +548,69 @@ func TestServeEtcdGrantClient(t *testing.T) {
 		t.Fatalf("installed with etcd unreachable: %v %v", installed, err)
 	}
 
-	for name, bad := range map[string]func(*Config){"private key as CA": set(closedEndpoint(t), key), "plaintext endpoint": set("http://127.0.0.1:2379", ca)} {
-		s := newServeCluster(t)
-		c := s.configs[1]
-		bad(&c)
-		writeAllOrigin(t, configName(c), c)
-		loaded, err := loadConfig(t.Context(), configName(c))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if serve, err := startReplicationServe(t.Context(), loaded, slog.New(slog.NewTextHandler(io.Discard, nil)), opts); err == nil || serve != nil {
-			t.Fatalf("%s: started", name)
-		}
-		if _, err := os.Lstat(filepath.Join(c.ControlDir, "incarnations")); !os.IsNotExist(err) {
-			t.Fatalf("%s: a refused start began a lifetime: %v", name, err)
-		}
+	bad := newServeCluster(t)
+	c := bad.configs[1]
+	etcdKeys(closedEndpoint(t), key, cert, key)(&c) // a private key as the CA
+	writeAllOrigin(t, configName(c), c)
+	loaded, err := loadConfig(t.Context(), configName(c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if serve, err := startReplicationServe(t.Context(), loaded, slog.New(slog.NewTextHandler(io.Discard, nil)), opts); err == nil || serve != nil {
+		t.Fatal("started with a private key as the CA")
+	}
+	if _, err := os.Lstat(filepath.Join(c.ControlDir, "incarnations")); !os.IsNotExist(err) {
+		t.Fatalf("a refused start began a lifetime: %v", err)
+	}
+}
+
+// runSolo runs daemon m of s alone through run, with set applied, and
+// returns a stop function that cancels it and returns run's error.
+func runSolo(t *testing.T, s *serveCluster, m int, opts serveOptions, set func(*Config)) (*replicationServe, func() error) {
+	t.Helper()
+	c := s.configs[m]
+	set(&c)
+	writeAllOrigin(t, configName(c), c)
+	s.configs[m] = c
+	loaded, err := loadConfig(t.Context(), configName(c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	serve, err := startReplicationServe(ctx, loaded, slog.New(slog.NewTextHandler(io.Discard, nil)), opts)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- serve.run(ctx) }()
+	var once sync.Once
+	var runErr error
+	stop := func() error { once.Do(func() { cancel(); runErr = <-done }); return runErr }
+	t.Cleanup(func() { _ = stop() })
+	return serve, stop
+}
+
+// run closes the admin socket: a daemon stopped through run leaves no
+// socket, so the next start on the same control directory opens it again
+// (a lost close would leave the path, and Listen refuses an existing path).
+func TestServeRunClosesAdminSocket(t *testing.T) {
+	s := newServeCluster(t)
+	opts := serveOptions{timeout: time.Second, tick: 20 * time.Millisecond, maxBackoff: 100 * time.Millisecond, etcdTimeout: time.Second}
+	admin := func(c *Config) { c.AllOriginAdmin = true }
+	_, stop := runSolo(t, s, 0, opts, admin)
+	socket := filepath.Join(s.configs[0].ControlDir, serveAdminSocket)
+	if _, err := os.Lstat(socket); err != nil {
+		t.Fatal(err)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(socket); !os.IsNotExist(err) {
+		t.Fatalf("socket left after run: %v", err)
+	}
+	_, stop = runSolo(t, s, 0, opts, admin)
+	if err := stop(); err != nil {
+		t.Fatal(err)
 	}
 }

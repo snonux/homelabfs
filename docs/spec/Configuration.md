@@ -1,5 +1,13 @@
 # Local daemon configuration and lifecycle
 
+> **Summary (not normative; the text below decides).** What: the local
+> daemon's version 1 configuration file and its keys (the all-origin and W1
+> keys of `replication-serve` included), the CLI commands, the persistent
+> layout and restart rules. When: before adding or changing a configuration
+> key or a `homelabfs` command. Sections: configuration version 1, commands,
+> persistent layout and restart, evidence and open gates, retained bridge
+> component boundary.
+
 > **2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md). Where this
 > document speaks of a guest 9p mount or cache, the
 > [cache domain rule](../NFS-guest-path.md#cache-domain-rule) applies instead.
@@ -80,7 +88,7 @@ Endpoint, role state, the session carrier and the accept/dial loops) until
 interrupted, writes origin journals under `control_dir/normal-journal`
 (created 0700; a fresh stream per lifetime, earlier ones kept), never opens
 the disposable volume and serves no filesystem.
-The W1 options (task 155, off by default; [W1 daemon configuration](Replication-protocol.md#w1-daemon-configuration-155))
+The W1 options (task 155, off by default; [W1 daemon configuration](Replication-protocol-W1-config.md))
 are further keys allowed only with `all_origin:true` and read only by
 `replication-serve`. Absent, they change nothing:
 - `all_origin_readiness` (bool): readiness gating (R22) and with it the
@@ -93,8 +101,13 @@ are further keys allowed only with `all_origin:true` and read only by
   `all_origin_etcd_cert` and `all_origin_etcd_key` (all four together, only
   with promises; each path absolute, clean, outside and not an ancestor of
   `volume_dir` and `mountpoint`): the etcd grant client (daemon capability,
-  verified mutual TLS) that supplies the promise floor's grant reads. Without
-  them coordination is unreachable and no authority is installed.
+  verified mutual TLS) that supplies the promise floor's grant reads. Each
+  endpoint must be an `https` authority (no user, path, query or fragment),
+  and the key file a regular file (not a symlink) owned by the daemon's
+  effective UID with no group or other access, as ssh requires of a private
+  key; `loadConfig` refuses anything else (status admission does not inspect
+  the key). Without these keys coordination is unreachable and no authority
+  is installed.
 - `all_origin_admin` (bool): the replication-serve admin socket
   `control_dir/replication-admin.sock` and its audit log
   `control_dir/replication-admin.audit.jsonl`

@@ -25,6 +25,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -33,6 +35,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"golang.org/x/sys/unix"
 )
 
 // The replication-serve admin socket and its audit log in control_dir.
@@ -49,7 +52,8 @@ func hasW1Key(c Config) bool {
 
 // checkW1Keys validates the W1 keys. It runs after checkAllOrigin's own
 // checks, only with all_origin set.
-func checkW1Keys(c Config) error {
+// Status admission (statusOnly) does not inspect the key file.
+func checkW1Keys(c Config, statusOnly bool) error {
 	etcd := len(c.AllOriginEtcdEndpoints) > 0 || c.AllOriginEtcdCA != "" || c.AllOriginEtcdCert != "" || c.AllOriginEtcdKey != ""
 	switch {
 	case c.AllOriginTransition && (!c.AllOriginAdmin || !c.AllOriginReadiness):
@@ -62,6 +66,13 @@ func checkW1Keys(c Config) error {
 		return fmt.Errorf("all_origin_etcd_endpoints, all_origin_etcd_ca, all_origin_etcd_cert and all_origin_etcd_key go together")
 	case len(c.AllOriginEtcdEndpoints) > 16:
 		return fmt.Errorf("at most 16 all_origin_etcd_endpoints")
+	}
+	for _, endpoint := range c.AllOriginEtcdEndpoints {
+		// coord.NewEtcd's rule, checked here so loadConfig refuses it.
+		u, err := url.Parse(endpoint)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+			return fmt.Errorf("all_origin_etcd_endpoints must be https authorities: %q", endpoint)
+		}
 	}
 	if c.AllOriginPromises {
 		if g, err := fsapi.ParseUUID(c.AllOriginPromiseGeneration); err != nil || !g.Valid() {
@@ -80,6 +91,23 @@ func checkW1Keys(c Config) error {
 				return fmt.Errorf("%s overlaps %s %s", key.field, tree.field, tree.path)
 			}
 		}
+	}
+	if statusOnly || c.AllOriginEtcdKey == "" {
+		return nil
+	}
+	return checkPrivateKeyFile(c.AllOriginEtcdKey)
+}
+
+// checkPrivateKeyFile refuses a client key that is not a regular file (a
+// symlink included), not owned by the daemon's effective UID, or readable
+// or writable by group or others, as ssh refuses a private key.
+func checkPrivateKeyFile(name string) error {
+	var st unix.Stat_t
+	if err := unix.Lstat(name, &st); err != nil {
+		return fmt.Errorf("all_origin_etcd_key: %w", err)
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Uid != uint32(os.Geteuid()) || st.Mode&0o077 != 0 {
+		return fmt.Errorf("all_origin_etcd_key must be a regular file owned by the daemon uid with no group or other access: %s", name)
 	}
 	return nil
 }

@@ -41,7 +41,7 @@ func checkAllOrigin(c Config, statusOnly bool) error {
 			}
 		}
 	}
-	if err := checkW1Keys(c); err != nil {
+	if err := checkW1Keys(c, statusOnly); err != nil {
 		return err
 	}
 	if statusOnly {
