@@ -164,6 +164,7 @@ SPLITS = {
     "docs/spec/Backup-policy.md": "docs/spec/Backup-policy/",
     "docs/spec/Journal-format.md": "docs/spec/Journal-format/",
     "docs/spec/Emergency.md": "docs/spec/Emergency/",
+    "docs/spec/Checkpoints.md": "docs/spec/Checkpoints/",
 }
 
 # 9p and zq3 were frozen on 2026-12-17. Only the files that existed then are

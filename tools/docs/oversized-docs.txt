@@ -4,7 +4,6 @@
 # count. Lower a count when a doc shrinks; remove the line when it is split
 # (task v55 splits them one per merge). Checked by check_doc_size.py.
 1415 docs/design/Storage-core.md
-1001 docs/spec/Checkpoints.md
 1217 docs/spec/Normal-format.md
 680 docs/spec/Preferred-owner.md
 2126 docs/spec/Replication-protocol.md

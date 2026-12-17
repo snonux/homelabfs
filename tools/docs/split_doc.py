@@ -133,6 +133,27 @@ SPLITS = {
                        "format and implementation gates, and planned validation."),
         ],
     },
+    "docs/spec/Checkpoints.md": {
+        "rev": BASE,
+        "dir": "docs/spec/Checkpoints",
+        "what": "checkpoints, bootstrap and all-origin reclamation: the ordered closure "
+                "checkpoint, publication, retention, the RC05 addendum (release, anchors, "
+                "resync, layout) and the scoped v1 local implementation.",
+        "when": "before touching internal/checkpoint, internal/retention, resync or source "
+                "release; load only the part you need.",
+        "parts": [
+            ("01-closure-checkpoint-and-release.md", "Closure checkpoint, publication, retention, RC05 E1-E2",
+             7, 354, "for the ordered closure checkpoint, publication and bootstrap, retention "
+                     "and source release, and RC05 E1-E2 (release union, source release "
+                     "record and stream anchor)."),
+            ("02-rc05-policy-grants-resync-layout.md", "RC05 E3-E6: replica policy, grants, resync, layout",
+             355, 745, "for the replica policy record, retention grant categories, resync "
+                       "staging and the closure checkpoint field layout."),
+            ("03-step-lists-and-v1-local.md", "D04/D05 step lists and the scoped v1 implementation",
+             746, 1001, "for the D04 and D05 simulation step lists and the v1 local "
+                        "checkpoint implementation (cut, authority, crash recovery, tests)."),
+        ],
+    },
 }
 
 

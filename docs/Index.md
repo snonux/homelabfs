@@ -71,7 +71,10 @@
 - [docs/spec/Public-claims.md](spec/Public-claims.md) (M): Ordinary public bindings and the durable claim ledger.
 - [docs/spec/Logical-views.md](spec/Logical-views.md) (S): Bounded committed owner RAM views.
 - [docs/spec/View-barriers.md](spec/View-barriers.md) (M): Stopped domains, reserved drains and view installation.
-- [docs/spec/Checkpoints.md](spec/Checkpoints.md) (L): Checkpoints, bootstrap and all-origin reclamation.
+- [docs/spec/Checkpoints.md](spec/Checkpoints.md) (S): Checkpoints, bootstrap and all-origin reclamation.
+  - [01-closure-checkpoint-and-release.md](spec/Checkpoints/01-closure-checkpoint-and-release.md) (M): Closure checkpoint, publication, retention, RC05 E1-E2.
+  - [02-rc05-policy-grants-resync-layout.md](spec/Checkpoints/02-rc05-policy-grants-resync-layout.md) (M): RC05 E3-E6: replica policy, grants, resync, layout.
+  - [03-step-lists-and-v1-local.md](spec/Checkpoints/03-step-lists-and-v1-local.md) (M): D04/D05 step lists and the scoped v1 implementation.
 - [docs/spec/Versioning.md](spec/Versioning.md) (M): Versioning and rolling-upgrade compatibility.
 - [docs/spec/Power-lifecycle.md](spec/Power-lifecycle.md) (M): Isolated cluster shutdown, maintenance and cold start.
 - [docs/spec/Backup-policy.md](spec/Backup-policy.md) (S): Disposable canary backup and restore policy.
