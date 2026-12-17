@@ -1,0 +1,134 @@
+// Reviewer probe for l55 round 1 (not a repository test). Copy to
+// internal/fsservice/ with a _test.go suffix to run it.
+package fsservice
+
+import (
+	"context"
+	"fmt"
+	"math/rand"
+	"reflect"
+	"slices"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/storage"
+)
+
+func TestReviewProbeRandomSequences(t *testing.T) {
+	for seed := int64(1); seed <= 12; seed++ {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) { probe(t, seed) })
+	}
+}
+
+func probe(t *testing.T, seed int64) {
+	rng := rand.New(rand.NewSource(seed))
+	f := setup(t, "sim")
+	f.c.Storage.Limits = storage.Limits{Objects: 14, Entries: 24, Operations: 200}
+	f.c.Limits.LogicalBytes = 6000
+	f.c.Limits.Handles = 1 << 12
+	f.c.Limits.Lookups = 1 << 12
+	f.start()
+	root := f.c.Storage.Root
+	dirs := []fsapi.ObjectID{root}
+	names := []string{"a", "b", "c", "d", "e"}
+	ctx := t.Context()
+	cred := fsapi.Cred{UID: 1000, GID: 1001}
+	refused, ok := 0, 0
+	for step := 0; step < 120; step++ {
+		store := f.service.applied.Store
+		image, err := store.Export(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var objs []fsapi.ObjectID
+		for _, o := range image.Objects {
+			objs = append(objs, o.Attr.Object)
+			if o.Attr.Kind == fsapi.Directory && !slices.Contains(dirs, o.Attr.Object) {
+				dirs = append(dirs, o.Attr.Object)
+			}
+		}
+		pd := func() fsapi.ObjectID { return dirs[rng.Intn(len(dirs))] }
+		pn := func() string { return names[rng.Intn(len(names))] }
+		po := func() fsapi.ObjectID { return objs[rng.Intn(len(objs))] }
+		var c fsapi.Command
+		switch rng.Intn(9) {
+		case 0:
+			c = fsapi.Command{Operation: fsapi.Create, Parent: pd(), Name: pn(), Mode: 0o644, Flags: fsapi.OpenFlags{Access: fsapi.ReadWrite, Create: true, Exclusive: true}}
+		case 1:
+			c = fsapi.Command{Operation: fsapi.Mkdir, Parent: pd(), Name: pn(), Mode: 0o755}
+		case 2:
+			c = fsapi.Command{Operation: fsapi.Unlink, Parent: pd(), Name: pn()}
+		case 3:
+			c = fsapi.Command{Operation: fsapi.Rmdir, Parent: pd(), Name: pn()}
+		case 4:
+			c = fsapi.Command{Operation: fsapi.RenameOp, Parent: pd(), Name: pn(), Destination: pd(), NewName: pn()}
+		case 5:
+			c = fsapi.Command{Operation: fsapi.LinkOp, Object: po(), Destination: pd(), NewName: pn()}
+		case 6:
+			c = fsapi.Command{Operation: fsapi.Truncate, Object: po(), Size: int64(rng.Intn(3000))}
+		case 7:
+			c = fsapi.Command{Operation: fsapi.SymlinkOp, Parent: pd(), Name: pn(), Data: []byte("x")}
+		case 8:
+			m := uint16(0o640)
+			c = fsapi.Command{Operation: fsapi.Setattr, Object: po(), Attributes: fsapi.Attributes{Mode: &m}}
+		}
+		// Compare the lazy and the full-image plan on this command.
+		config := planningConfig{root: root, storageLimits: f.c.Storage.Limits, logicalBytes: f.c.Limits.LogicalBytes,
+			identities: func(context.Context, bool) (fsapi.UUID, fsapi.ObjectID, error) {
+				return uid(777), fsapi.ObjectID{Home: root.Home, Allocation: uid(9000)}, nil
+			}}
+		full := newPlan(image, fixedClock{}.Now())
+		lazy, err := storePlan(ctx, store, fixedClock{}.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, wantErr := prepareMutation(ctx, cred, c, full, config)
+		got, gotErr := prepareMutation(ctx, cred, c, lazy, config)
+		if fmt.Sprint(gotErr) != fmt.Sprint(wantErr) || !reflect.DeepEqual(got, want) {
+			t.Fatalf("step %d %+v: lazy %v full %v", step, c, gotErr, wantErr)
+		}
+		if wantErr == fsapi.NoSpace {
+			refused++
+		}
+		r := f.request(c)
+		if r.Code == fsapi.OK {
+			ok++
+		}
+		// Running totals and name order equal a full recount.
+		if _, err := store.VerifyIndex(ctx); err != nil {
+			t.Fatalf("step %d: %v", step, err)
+		}
+		// READDIR pages of every directory equal the sorted export.
+		image, _ = store.Export(ctx)
+		for _, d := range dirs {
+			var want []string
+			for _, e := range image.Entries {
+				if e.Parent == d && e.Target != nil {
+					want = append(want, e.Name)
+				}
+			}
+			var got []string
+			after := ""
+			for {
+				es, err := store.ReadDir(ctx, d, after, 2)
+				if err != nil {
+					break // directory gone
+				}
+				for _, e := range es {
+					got = append(got, e.Name)
+				}
+				if len(es) < 2 {
+					break
+				}
+				after = es[len(es)-1].Name
+			}
+			if _, live := slices.BinarySearchFunc(image.Objects, d, func(o storage.Object, id fsapi.ObjectID) int { return compareID(o.Attr.Object, id) }); live && !slices.Equal(got, want) {
+				t.Fatalf("step %d dir %v: readdir %v want %v", step, d, got, want)
+			}
+		}
+	}
+	t.Logf("seed ok=%d refused=%d", ok, refused)
+	if State(f.service.state.Load()) != Serving {
+		t.Fatalf("service state %v", f.service.state)
+	}
+}
