@@ -124,12 +124,19 @@ func (s *Server) dispatch(ctx context.Context, peer Peer, r Request) Response {
 		level = Read
 	case "test-fault":
 		level = Control
+	case lagOperation:
+		if s.config.ReplicationLag != nil {
+			level = Read
+		}
 	}
 	authorized := peer.UID == uint32(os.Geteuid()) && (s.config.Authorize == nil || s.config.Authorize(peer, level))
 	if level == Read {
 		if !authorized {
 			response.Error = "permission denied"
 			return response
+		}
+		if r.Operation == lagOperation {
+			return s.lagResponse(ctx, r)
 		}
 		status, err := s.config.Status(ctx)
 		if err != nil {

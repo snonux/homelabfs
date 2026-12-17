@@ -1,0 +1,423 @@
+package normalnode
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/admission"
+	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/replication/delivery"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// Fixture for the async delivery wiring (R21). The node under test is id(2),
+// the origin of the held stream; id(3) and id(4) are replicas of volume
+// id(13), each an R15 receiver on its own crashable disk reached through an
+// in-process session that can be taken offline.
+
+func deliveryAuthority() record.NormalAuthority {
+	ids := []record.UUID{id(2), id(3), id(4)}
+	return record.NormalAuthority{Cluster: id(1), Admitted: ids,
+		Volumes: []record.NormalVolume{{Volume: id(13), Generation: id(14), Configuration: id(15), Epoch: 1, Replicas: ids}}}
+}
+
+func deliveryStream(origin record.UUID) record.OriginStream {
+	return record.OriginStream{Cluster: id(1), Volume: id(13), Generation: id(14), Configuration: id(15), Epoch: 1, Origin: origin, Journal: id(50)}
+}
+
+func newDisk(t *testing.T, origin record.UUID) *vfs.Simulator {
+	t.Helper()
+	disk, err := vfs.NewSimulator(vfs.Config{DataLoss: vfs.Lose, NamespaceLoss: vfs.Lose})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur := "."
+	for _, part := range strings.Split(segment.OriginDirectory(deliveryStream(origin)), "/") {
+		next := path.Join(cur, part)
+		if err := disk.Mkdir(context.Background(), next, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+			t.Fatal(err)
+		}
+		if err := disk.SyncDir(context.Background(), cur); err != nil {
+			t.Fatal(err)
+		}
+		cur = next
+	}
+	return disk
+}
+
+func openOrigin(t *testing.T, disk *vfs.Simulator, origin record.UUID) *segment.OriginSource {
+	t.Helper()
+	src, err := segment.OpenRollingOriginSource(context.Background(), disk, deliveryStream(origin), segment.OriginLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return src
+}
+
+// heldLog appends alternating OriginOpen/OriginSeal frames to id(2)'s stream.
+type heldLog struct {
+	t      *testing.T
+	src    *segment.OriginSource
+	frames [][]byte
+}
+
+func (h *heldLog) append(k int) {
+	h.t.Helper()
+	s := deliveryStream(id(2))
+	for range k {
+		n := uint64(len(h.frames) + 1)
+		r := record.NormalRecord{Stream: s, Sequence: n, Operation: id(byte(80 + n)), Creator: record.Launch{Node: id(2), Incarnation: id(99)}}
+		r.Payload = record.OriginOpen{Segment: id(70), MaximumBytes: 1024}
+		if n > 1 {
+			prev, err := record.NormalReference(h.frames[n-2])
+			if err != nil {
+				h.t.Fatal(err)
+			}
+			if prev.Kind != record.NormalSeal {
+				r.Payload = record.OriginSeal{Segment: id(70), First: n - 1, Last: n - 1, Bytes: uint64(len(h.frames[n-2])), SHA256: prev.SHA256}
+			} else {
+				r.Payload = record.OriginOpen{Segment: id(70), Previous: &prev, MaximumBytes: 1024}
+			}
+		}
+		b, err := record.EncodeNormal(r)
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		if _, err := h.src.Append(context.Background(), b); err != nil {
+			h.t.Fatal(err)
+		}
+		h.frames = append(h.frames, b)
+	}
+}
+
+// testReplica is one receiver lifetime. offline refuses every dial and fails
+// every open session, as a replica that is down or partitioned.
+type testReplica struct {
+	mu      sync.Mutex
+	launch  record.Launch
+	rcv     *receiver.Receiver
+	offline atomic.Bool
+}
+
+func newTestReplica(t *testing.T, node record.UUID) *testReplica {
+	t.Helper()
+	disk := newDisk(t, node)
+	clock := time.Unix(1000, 0)
+	launch := record.Launch{Node: node, Incarnation: id(byte(60 + node[15]))}
+	rcv, err := receiver.Open(context.Background(), receiver.Config{
+		Backend: disk, Self: launch, Authority: deliveryAuthority(), Volume: id(13),
+		Own: openOrigin(t, disk, node), OwnStream: deliveryStream(node), Interval: time.Second,
+		Now: func() time.Time { clock = clock.Add(time.Hour); return clock },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &testReplica{launch: launch, rcv: rcv}
+}
+
+var errOffline = errors.New("replica offline")
+
+// testPeer is one in-process session; the replica's mutex serializes its
+// receiver, whose clock is not safe for concurrent use.
+type testPeer struct{ r *testReplica }
+
+func (p testPeer) Deliver(ctx context.Context, frame []byte) (delivery.Progress, error) {
+	if p.r.offline.Load() {
+		return delivery.Progress{}, errOffline
+	}
+	p.r.mu.Lock()
+	defer p.r.mu.Unlock()
+	rep, err := p.r.rcv.Ingest(ctx, id(2), frame)
+	if err != nil {
+		return delivery.Progress{}, err
+	}
+	return p.progressLocked(ctx, rep.Stream, rep.Through, rep.HoleAt)
+}
+
+func (p testPeer) Need(ctx context.Context, s record.OriginStream) (delivery.Progress, error) {
+	if p.r.offline.Load() {
+		return delivery.Progress{}, errOffline
+	}
+	p.r.mu.Lock()
+	defer p.r.mu.Unlock()
+	rep, err := p.r.rcv.Need(ctx, s)
+	if err != nil {
+		return delivery.Progress{}, err
+	}
+	return p.progressLocked(ctx, s, rep.Through, 0)
+}
+
+// progressLocked flushes the receiver's checkpoints and reports PROGRESS.
+func (p testPeer) progressLocked(ctx context.Context, s record.OriginStream, through, hole uint64) (delivery.Progress, error) {
+	if err := p.r.rcv.Flush(ctx); err != nil {
+		return delivery.Progress{}, err
+	}
+	need, err := p.r.rcv.Need(ctx, s)
+	if err != nil {
+		return delivery.Progress{}, err
+	}
+	return delivery.Progress{Checkpoint: need.Checkpoint, Received: through, HoleAt: hole}, nil
+}
+
+func (p testPeer) Close() error { return nil }
+
+type deliveryFixture struct {
+	held     *heldLog
+	replicas map[record.UUID]*testReplica
+}
+
+func newDeliveryFixture(t *testing.T) *deliveryFixture {
+	disk := newDisk(t, id(2))
+	f := &deliveryFixture{held: &heldLog{t: t, src: openOrigin(t, disk, id(2))}, replicas: map[record.UUID]*testReplica{}}
+	for _, n := range []record.UUID{id(3), id(4)} {
+		f.replicas[n] = newTestReplica(t, n)
+	}
+	return f
+}
+
+func (f *deliveryFixture) dial(_ context.Context, l record.Launch) (delivery.Peer, error) {
+	r := f.replicas[l.Node]
+	if r == nil || r.launch != l {
+		return nil, errors.New("no such replica lifetime")
+	}
+	if r.offline.Load() {
+		return nil, errOffline
+	}
+	return testPeer{r}, nil
+}
+
+func (f *deliveryFixture) options(t *testing.T) *DeliveryOptions {
+	t.Helper()
+	budget, err := admission.New(admission.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &DeliveryOptions{
+		Volume: id(13), Replicas: []record.Launch{f.replicas[id(3)].launch, f.replicas[id(4)].launch},
+		Held: []delivery.Held{{Stream: deliveryStream(id(2)), Source: f.held.src}},
+		Dial: f.dial, Credits: budget, Interval: time.Millisecond, PassTimeout: time.Second,
+	}
+}
+
+func deliveryStart(t *testing.T, opts *DeliveryOptions) *Node {
+	t.Helper()
+	cfg, _ := setup(t)
+	cfg.Replication = ReplicationConfig{Enabled: true, AuthorityFile: writeAuthority(t, cfg, id(1), 0o600), Delivery: opts}
+	n, err := Start(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = n.Close() })
+	return n
+}
+
+// waitObservation polls the node's lag observation until ok accepts it.
+func waitObservation(t *testing.T, n *Node, ok func(DeliveryObservation) bool) DeliveryObservation {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		o, on := n.DeliveryObservation()
+		if !on {
+			t.Fatal("delivery is off")
+		}
+		if ok(o) {
+			return o
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("observation never matched: %+v", o)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// adminLag reads the lag through a real admin socket served with the
+// node's hook, as an operator would.
+func adminLag(t *testing.T, n *Node) admin.ReplicationLag {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "hfl-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(dir, "admin.sock")
+	srv, err := admin.Listen(context.Background(), admin.Config{SocketPath: sock, NodeID: "node", VolumeID: "volume", Generation: "generation",
+		Status: func(context.Context) (admin.Status, error) { return admin.Status{}, nil }, Audit: func(context.Context, admin.Event) error { return nil },
+		ReplicationLag: n.AdminReplicationLag})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = srv.Close() }()
+	resp, err := admin.Call(context.Background(), sock, admin.Request{Version: 1, Operation: "replication-lag"})
+	if err != nil || resp.ReplicationLag == nil {
+		t.Fatalf("admin lag read: %+v %v", resp, err)
+	}
+	return *resp.ReplicationLag
+}
+
+func disconnected(o DeliveryObservation, l record.Launch) bool {
+	for _, d := range o.Disconnected {
+		if d == l {
+			return true
+		}
+	}
+	return false
+}
+
+// The default configuration starts no delivery daemon; the single-node path
+// zq3 tests is unchanged (docs/Direction.md item 3).
+func TestDefaultStartBuildsNoDelivery(t *testing.T) {
+	cfg, _ := setup(t)
+	if cfg.Replication.Delivery != nil {
+		t.Fatal("default configuration enables delivery")
+	}
+	n, err := Start(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = n.Close() })
+	if _, on := n.DeliveryObservation(); on || n.delivery != nil || len(n.services) != 0 {
+		t.Fatal("default start built a delivery daemon")
+	}
+	lag, err := n.AdminReplicationLag(context.Background())
+	if err == nil || lag.Enabled {
+		t.Fatalf("default node reports lag: %+v %v", lag, err)
+	}
+}
+
+// Delivery is part of the all-origin wiring: without it, and with an
+// invalid sender configuration, Start fails closed and releases the lifetime.
+func TestDeliveryStartRefusals(t *testing.T) {
+	f := newDeliveryFixture(t)
+	noDial := f.options(t)
+	noDial.Dial = nil
+	negative := f.options(t)
+	negative.Interval = -time.Second
+	cases := map[string]ReplicationConfig{
+		"wiring off":       {Delivery: f.options(t)},
+		"no dialer":        {Enabled: true, Delivery: noDial},
+		"negative ticking": {Enabled: true, Delivery: negative},
+	}
+	for name, rc := range cases {
+		cfg, _ := setup(t)
+		if rc.Enabled {
+			rc.AuthorityFile = writeAuthority(t, cfg, id(1), 0o600)
+		}
+		cfg.Replication = rc
+		if n, err := Start(context.Background(), cfg); err == nil {
+			_ = n.Close()
+			t.Fatalf("%s: started", name)
+		}
+		next, err := cluster.Start(context.Background(), cfg.ControlDir, id(1), id(2))
+		if err != nil {
+			t.Fatalf("%s: lifetime not released: %v", name, err)
+		}
+		_ = next.Close()
+	}
+}
+
+// R21 verification: a replica that is offline while the origin appends
+// reports a nonzero lag; after it rejoins, the running daemon catches it up
+// and the admin lag returns to zero for every (replica, stream) pair.
+func TestDeliveryCatchesUpOfflineReplicaAndAdminLagReturnsToZero(t *testing.T) {
+	f := newDeliveryFixture(t)
+	f.held.append(5)
+	late := f.replicas[id(4)]
+	late.offline.Store(true)
+	n := deliveryStart(t, f.options(t))
+	waitObservation(t, n, func(o DeliveryObservation) bool {
+		return disconnected(o, late.launch) && len(o.Lag) == 2 && !o.Converged
+	})
+	f.held.append(4) // the origin keeps appending while r is away
+	late.offline.Store(false)
+	o := waitObservation(t, n, func(o DeliveryObservation) bool { return o.Converged })
+	for _, l := range o.Lag {
+		if l.State != delivery.StateCurrent || l.Through != 9 || l.FramesBehind != 0 {
+			t.Fatalf("lag entry not zero: %+v", l)
+		}
+	}
+	lag := adminLag(t, n)
+	if !lag.Enabled || !lag.Converged || len(lag.Entries) != 2 || lag.Stopped != "" {
+		t.Fatalf("admin lag: %+v", lag)
+	}
+	for _, e := range lag.Entries {
+		if e.State != "CURRENT" || e.FramesBehind != 0 || e.BytesBehind != 0 || e.Through != 9 || e.OwedTail != 9 {
+			t.Fatalf("admin lag entry not zero: %+v", e)
+		}
+	}
+	if err := n.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, on := n.DeliveryObservation(); !on {
+		t.Fatal("observation lost at close")
+	}
+}
+
+// While a replica is away, the admin observation names it and reports the
+// lag as nonzero; it never claims convergence.
+func TestAdminLagReportsOfflineReplica(t *testing.T) {
+	f := newDeliveryFixture(t)
+	f.held.append(3)
+	away := f.replicas[id(3)]
+	away.offline.Store(true)
+	n := deliveryStart(t, f.options(t))
+	waitObservation(t, n, func(o DeliveryObservation) bool { return disconnected(o, away.launch) && o.Passes >= 2 })
+	lag := adminLag(t, n)
+	if lag.Converged || !strings.Contains(strings.Join(lag.Disconnected, ","), away.launch.Node.String()) {
+		t.Fatalf("admin lag: %+v", lag)
+	}
+	for _, e := range lag.Entries {
+		if e.ReplicaNode == away.launch.Node.String() && (e.State == "CURRENT" || e.FramesBehind == 0) {
+			t.Fatalf("offline replica reported current: %+v", e)
+		}
+	}
+}
+
+// A hung peer cannot hold the daemon or its observation: each pass is
+// bounded by PassTimeout, the observation never waits for peer I/O, and
+// Close ends the loop.
+func TestDeliveryPassTimeoutBoundsHungPeer(t *testing.T) {
+	f := newDeliveryFixture(t)
+	f.held.append(2)
+	release := make(chan struct{})
+	opts := f.options(t)
+	opts.PassTimeout = 20 * time.Millisecond
+	opts.Dial = func(ctx context.Context, l record.Launch) (delivery.Peer, error) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-release:
+			return nil, errOffline
+		}
+	}
+	n := deliveryStart(t, opts)
+	o := waitObservation(t, n, func(o DeliveryObservation) bool { return o.Passes >= 3 })
+	if o.Converged || o.Stopped != nil {
+		t.Fatalf("hung peers: %+v", o)
+	}
+	done := make(chan error, 1)
+	go func() { done <- n.Close() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("close blocked on a hung peer")
+	}
+	close(release)
+}

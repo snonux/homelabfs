@@ -1228,6 +1228,52 @@ per-stream prefixes, holes, duplicates, checkpoints or lag, so D4-D7 are not
 model-checked; R14-R16 tests carry them. None of the traces below changes:
 replica copies add coverage and never decide a slot.
 
+### Async delivery wiring (R21)
+
+Status: task `7z4`, 2026-12-17, off by default. Paul allowed R21 to start
+before zq3 completes ([Direction](../Direction.md) item 3) on three
+conditions: everything new is off, the single-node path zq3 tests does not
+change, and no lab use. Decisions below are the defaults under Paul's standing
+rule (fail closed, smallest scope, feature deferred).
+
+- **Daemon side.** `normalnode.ReplicationConfig.Delivery`
+  (`DeliveryOptions`, nil by default) starts the R16 sender
+  (`delivery.Sender`) for one volume when `Start` runs, bound to this
+  lifetime's launch. It needs `Enabled`; set without it, or with an invalid
+  sender configuration, `Start` fails closed and releases the lifetime. The
+  loop runs one `Pass` every `Interval` (default 1 s), each under its own
+  `PassTimeout` deadline (default the interval), as R16's note asks: a hung
+  peer delays only its pass, and `Close` cancels the pass in flight, waits
+  for the loop and ends every session. A pass cut by its deadline is retried
+  on the next tick and never counts as converged. Only a local journal read
+  failure, which R16 returns, stops the loop; it is not restarted (fail
+  closed) and the observation reports it as `Stopped`. Obligations are never
+  stored by the loop: each pass recomputes them from the held journals and
+  the replicas' durable checkpoints.
+- **Inputs are supplied by the caller.** `Replicas` (the current lifetimes of
+  R(v) other than this node; the sender never delivers to itself), `Held`
+  (the durable streams this node sends), `Dial` (one authenticated session
+  per replica lifetime) and `Credits` (the `CatchUp` pool). No transport
+  `Dialer` over the normal 3.0 socket exists yet, and the R15 receiver is not
+  started by the node: its ingest belongs to whoever terminates replica
+  sessions. `daemoncli` (including `replication-serve`) sets no `Delivery`,
+  so no daemon command runs the loop yet; that is R22/W1 work.
+- **Lag observation.** `Node.DeliveryObservation` returns a copy of the last
+  finished pass (D6 vector per (replica lifetime, held stream), passes,
+  disconnected lifetimes, throttled and released counts, converged, stopped).
+  It never waits for peer I/O. `Node.AdminReplicationLag` is the admin hook:
+  given to `admin.Config.ReplicationLag` (nil by default) it serves the
+  Read-level `replication-lag` operation ([Administration](Administration.md#replication-lag-r21)).
+  Converged (every entry CURRENT, nothing owed) is the only zero lag.
+
+Verification (in-process, not on the lab): a node whose replica is offline
+while its origin appends reports that replica disconnected and the lag
+nonzero; after the replica rejoins, the running loop catches it up and the
+lag read through a real admin socket is CURRENT with zero frames and bytes
+behind for every pair. Further tests pin the default (no loop, no
+observation, lag unavailable), the start refusals and that a hung dial is cut
+by the pass deadline and does not block `Close`.
+
 Reserve bounded credits before grants for origin staging/sync/result fragments,
 A's complete logical overlay, M's accepted graph, retries, reader domains and
 recovery/control reserve. Fairly queue origins/volumes, bound client waits and

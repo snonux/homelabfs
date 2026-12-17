@@ -12,6 +12,25 @@ keeps complete origin/frontier identities and explicit unknown cuts. It is a
 separate bounded schema and always carries `normal_publication:false`; the
 current admin1.0 socket neither emits it nor accepts version3 requests.
 
+## Replication lag (R21)
+
+`admin.Config.ReplicationLag` is nil by default. Then `replication-lag` is an
+unrecognized operation exactly as before: denied and audited, never answered.
+With the hook set (`normalnode.Node.AdminReplicationLag`, task `7z4`), it is a
+Read-level observation authorized like `status` and not audited as a control.
+It takes no control fields; the reply carries `replication_lag` with
+`enabled`, `passes`, `converged`, `stopped` (only when the loop stopped),
+`disconnected` (replica node IDs), `throttled`, `released` and one entry per
+(replica lifetime, held stream): replica node and incarnation, stream origin
+and journal, `owed_tail`, `through`, `received`, `first_hole`,
+`frames_behind`, `bytes_behind`, `state` (UNKNOWN, BEHIND, CURRENT, HOLE,
+CONFLICT, LOST or UNAVAILABLE) and `causes` (CHECKPOINT_BLOCKED)
+([Replication protocol D6](Replication-protocol.md#async-delivery-wiring-r21)).
+A failing hook answers "replication lag unavailable", and an observation that
+would exceed the 16 KiB frame bound is refused rather than truncated. It uses
+the admin1.0 framing; status replies are unchanged. No daemon command sets the
+hook yet.
+
 ## Socket and authentication
 
 Each successfully reconstructed local volume has a separate socket at
