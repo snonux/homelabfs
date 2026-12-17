@@ -27,8 +27,14 @@ recall followed.
   matrix. The deferral (z64) is the only reason no zq3 run has reached it.
 - **Recommended default** (see [Choices](#choices)): for T5, run it as the
   first writer on a fresh run-owned volume, with T1-T4 credited by z15
-  `resumed`. For a d45 retry, make the diagnostic file fit beside T1-T4's
-  bytes. No spec budget change. Nothing is changed yet; each route needs its
+  `resumed`. **No creditable T1-T4 exists today**, so this first needs a
+  separate non-diagnostic run of T1-T4 (with T6-T11; T5 deferred) on the
+  exact candidate, installed manifest, `guest.py` and `fd_attr` the T5 run
+  will use. That is an extra VM window; see
+  [Sequencing](#sequencing-the-credit-run-and-the-t5-run). For a d45 retry,
+  make the diagnostic file fit beside T1-T4's bytes. That changes
+  `guest.py`, so it must land before the credit run. No spec budget
+  change. Nothing is changed yet; each route needs its
   own reviewed task and an off-lab rehearsal under the new rule in
   [Test-automation.md](../Test-automation.md#off-lab-rehearsal-of-every-new-lab-step-n45).
 
@@ -192,7 +198,8 @@ needs a new daemon candidate.
 
 ## The d45 record's image, reproduced exactly
 
-The d45 record (`2811e036`, branch `d45-record`) checked the evidence
+The d45 record (commit `2811e036`,
+`docs/lab/results/20261217-d45-recall-timing/README.md`) checked the evidence
 offline. The newest retained cut before the refusal, 6 s earlier, holds 21
 catalog objects. The only linked names are the step's leaf and its size-0
 `dirty`. Nine unlinked objects with **no active pin** keep 8, 8, 19, 12, 13,
@@ -263,7 +270,7 @@ controlled runtime has no reclamation.
 | Choice | Works? | Scope | Trade-offs |
 | --- | --- | --- | --- |
 | 1. Remove T1-T4's files before T5 or the diagnostic | **No.** Test (c) shows the bytes do not come back. A zeroing release would still leave T3's 8-byte orphan (test "zeroing release"). | Harness change, and still fails | Rejected. Would also need a reclamation policy in the controlled runtime, which `Controlled` refuses by design. That is product work outside zq3's harness. |
-| 2a. T5 on a volume without T1-T4's bytes: option D with T1-T4 credited by z15 `resumed` from an earlier released run on the same candidate | Yes, if T5 is the first writer on its run's fresh volume | Fill only: no spec, case, product or code change (`resumed` is allowed on non-diagnostic plans) | T1-T4 are not re-measured in that run, which they do not need to be. Must confirm in the fill that the run gets its own fresh volume (runtime-prep), and rehearse T5 at the exact spec on an empty volume first. A later full T1-T11 run with T5 at its canonical place still hits D45-1, so zq3 completion needs choice 3 or a reviewed order or byte change. |
+| 2a. T5 on a volume without T1-T4's bytes: option D with T1-T4 credited by z15 `resumed` from an earlier released run on the same candidate | Yes, if T5 is the first writer on its run's fresh volume (every zq3 run gets a new volume: lv4 `p2-absent`, Phase 7 `runtime-volume-init.py`) | No spec, case, product or code change, but **not fillable today**. It needs **one extra VM window first**, for a non-diagnostic credit run. `check_resumed` (`controller.py:886-907`, `SAME_CANDIDATE` at `:411`; [zq3-run-plan.md](zq3-run-plan.md) around line 1911) credits a case only from an earlier non-diagnostic run with the same `candidate_manifest_sha256`, `installed_manifest_sha256`, `probe_sha256` (the `guest.py` digest) and `fd_attr`. zq3-d45-1 is the only run on candidate `88f79061`, and it is a diagnostic run, so its cases are never credit (`:904-907`). r40 ran on `9cd7f951`, which is superseded. | T1-T4 are not re-measured in the T5 run, which they do not need to be. Any change to the candidate, the installed kernel or modules, or `guest.py` between the credit run and the T5 run voids the credit, and the T5 run then starts at T1 and hits D45-1. Rehearse T5 off-lab at the exact spec on an empty volume first. |
 | 2b. Diagnostic retry on a volume without T1-T4's bytes | Only with a harness change: `validate_diagnostic` refuses `resumed` on purpose ("a diagnostic run measures its own T1-T4") | Controller review | Loses the run's own T1-T4 recalls, which the d45 decision rule counts (10 unperturbed DOMAIN recalls). Reverses an h45 decision. |
 | 2c. Diagnostic file sized to fit beside T1-T4: at most 4,194,304 − 4,199 = 4,190,105 bytes, so 1022 pages (4,186,112 bytes, 4 MiB − 8 KiB) | Yes | One `guest.py` constant (the step is already its own kind, never T5) and its test | Keeps T1-T4 in the same run and keeps 16 dirty pages. The file is 0.2 % smaller, and T5-lab-timing ties ledger save size to file size, so it is not byte-identical to T5's shape. The size is coupled to T1-T4's bytes, and the new rehearsal rule pins that coupling. |
 | 3. Reviewed spec budget above 4 MiB (for example 4 MiB + 64 KiB) | Yes, for both | Largest: the spec, `runtime_config.go`, `OpenControlled`, `serviceConfig`, the `"runtime canary"` refusal test, a new daemon candidate with full re-admission, and every T5 and view budget note derived from 4 MiB (T5-replan, T5-scale-test, source cut) | Changes a value the code pins deliberately ("the full 4 MiB canary is preserved"). Touches the daemon build when the direction (Direction.md) is to make one zq3 run finish. |
@@ -272,16 +279,75 @@ controlled runtime has no reclamation.
 2026-12-15, recorded here and on the task). Since the spec says orphans
 count, the product stays unchanged, and only the plan and harness adapt:
 
-- **T5: choice 2a.** Option D's run credits T1-T4 by `resumed` and
-  dispatches only T5, so T5 is the first writer on its fresh volume. There
-  is no spec change and no product change. Before its fill, T5 is rehearsed
-  off-lab at the exact spec on that volume state.
+- **T5: choice 2a, in two runs.** First, a non-diagnostic **credit run**:
+  T1-T4 released, T5 deferred, T6-T11 as in r40. No creditable T1-T4
+  exists today (row 2a), so this run is the prerequisite, in its own VM
+  window. Then the **T5 run**: it credits T1-T4 from the credit run by
+  `resumed` and dispatches only T5, so T5 is the first writer on its fresh
+  volume. Both runs use the identical candidate, installed manifest,
+  `guest.py` (`probe_sha256`) and `fd_attr`. There is no spec change and no
+  product change. Before the T5 fill, T5 is rehearsed off-lab at the exact
+  spec on that volume state.
 - **d45 retry: choice 2c.** The diagnostic file is sized to fit beside
   T1-T4's 4,199 bytes, rounded down to whole pages. This is a small harness
   task with its own review. Until it is done, no diagnostic fill.
+  **Ordering:** 2c edits `guest.py`, which changes `probe_sha256`. So 2c,
+  and every other `guest.py` change the T5 run needs (for example a
+  T5-only deadline, T5-945-1), must land **before** the credit run. After
+  the credit run, `guest.py` must not change until the T5 run has
+  finished. Otherwise the credit run's T1-T4 can never be credited.
 - **Choice 3 is deferred.** It is needed only for a full T1-T11 run with
   T5 at its canonical place. Decide it together with T5-replan's full-matrix
   question, after option D has measured T5's time.
 
 Nothing in the spec, the lab plan, the fill or any tool changes in this
 task.
+
+## Sequencing: the credit run and the T5 run
+
+The observer has decided, under Paul's standing rule, that **zq3 completes
+when T5 passes in its own run, and T1-T4 plus T6-T11 hold in one other run,
+both on the same candidate and spec.** That other run (the companion) can
+be the non-diagnostic credit run above, provided it comes before the T5 run
+on the identical candidate and probe. One VM window then serves twice: its
+T1-T4 are the companion evidence and also the T5 run's `resumed` credit.
+
+**Does the plan's sequencing allow a run that skips T5 and still continues
+to T6-T11? Yes, with today's code.** zq3-r40 did exactly this:
+- `controller.py` `DEFERRABLE = {"mapped-pressure"}` (around line 382)
+  lets a plan defer T5 with a reason.
+- `planned_cases` (around line 941) is CASES minus the deferrals.
+- `syscall_batch_success` becomes true once every planned case is released
+  (around line 1671).
+- `check_step_order` (around line 1443) gates the lifecycle steps T9-T11
+  only on `syscall_batch_success`: "every planned (non-deferred) case
+  payload released. A deferred case never ran, so it holds no payload that
+  could still be retained."
+- T6, T7 and T8 are not controller cases. They run after the last planned
+  release ([zq3-run-plan.md](zq3-run-plan.md) around line 1945).
+- Only a diagnostic plan refuses lifecycle steps (`lifecycle`, around line
+  1800).
+
+The credit run is therefore an ordinary non-diagnostic plan with T5 in
+`deferred` and no `diagnostic` key. `check_resumed` does not refuse a run
+whose state also holds lifecycle steps or ended after T10's FENCED restart:
+it checks only the credited case's `released` entry, its correlation and
+its release terminal.
+
+In order:
+1. Land every `guest.py` change either run needs (2c, any T5 deadline),
+   then build and admit the candidate.
+2. **Credit and companion run:** T1-T4 released, T5 deferred, T6-T11. This
+   is a non-diagnostic plan.
+3. **T5 run:** a fresh volume, T1-T4 `resumed` from run 2, and only T5
+   dispatched. Same candidate, installed manifest, `probe_sha256` and
+   `fd_attr` as run 2. T6-T11 are not in scope.
+4. The record lists each test with the run that passed it. zq3 counts as
+   complete under the observer's rule only if run 2's T1-T4 and T6-T11 and
+   run 3's T5 all pass on the same candidate and spec.
+   `zq3_acceptance_complete` in the controller stays false; that is tool
+   output, not the observer's verdict.
+
+A d45 diagnostic retry, if still wanted, is a separate diagnostic run. Its
+cases are never credit. It can run before step 2 or after step 3, but never
+between them if it needs a `guest.py` change.

@@ -21,6 +21,11 @@ import (
 // Reclaim, which needs a ReclamationPolicy; the controlled runtime refuses
 // one (Controlled requires Reclamation == nil) and daemoncli never sets it,
 // so a release's unlink/rmdir returns no logical bytes.
+//
+// The fixture dispatches through Service.Dispatch, not Service.Controlled.
+// Both reach the same check with the same Limits.LogicalBytes: Dispatch via
+// prepareMutation (mutation.go:338), the controlled path via planningConfig
+// at controlled.go:270 and :329, which call prepareMutation and admitPlan.
 
 // d45Payload is one file T1-T4 leave, with the exact logical size guest.py
 // gives it. Directories have logical size 0 and are listed separately.
@@ -37,13 +42,19 @@ type d45Payload struct {
 // renamed/linked (one object) 16 then ftruncate 8, peer-renamed
 // "peer-rename-receipt" 19 (fd_attr), plus the open-unlinked orphan
 // "retained" 8 that no release names; namespace 0. Total 4,199 bytes.
+//
+// The metadata model is simplified: it creates `renamed` directly (guest.py
+// creates `original` and renames it), and it creates `peer-renamed`
+// directly in one session (guest.py creates `peer-original` and renames it
+// through m1). Neither changes an object's count or size, so the image
+// matches the record's 21 objects. Release unlinks files and links (guest.py
+// PAYLOAD_FILES), then rmdirs the payload directories and the leaf.
 var d45Cases = []struct {
-	leaf     string
-	dirs     []string
-	files    []d45Payload
-	orphan   int64 // metadata's open-unlinked file, already unlinked in the case
-	links    []string
-	released []string // release order: files, then dirs (guest.py payload_entries)
+	leaf   string
+	dirs   []string
+	files  []d45Payload
+	orphan int64 // metadata's open-unlinked file, already unlinked in the case
+	links  []string
 }{
 	{leaf: "zq3-credentials", dirs: []string{"setgid", "sticky"}, files: []d45Payload{
 		{"setgid", "created", 0, ""}, {"", "group", 12, "group-secret"},
@@ -230,9 +241,10 @@ func TestD45DiagnosticTruncateAfterZeroingRelease(t *testing.T) {
 
 // d45Object is one object of the exported image, as admitPlan sees it.
 type d45Object struct {
-	kind  fsapi.Kind
-	nlink uint64
-	size  int64
+	kind   fsapi.Kind
+	nlink  uint64
+	size   int64
+	pinned bool // holds an active pin
 }
 
 func (f *fixture) imageObjects() (root d45Object, others []d45Object) {
@@ -241,8 +253,14 @@ func (f *fixture) imageObjects() (root d45Object, others []d45Object) {
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	active := map[fsapi.ObjectID]bool{}
+	for _, p := range image.Pins {
+		if p.Active {
+			active[p.Object] = true
+		}
+	}
 	for _, o := range image.Objects {
-		v := d45Object{o.Attr.Kind, o.Attr.Nlink, o.Attr.Size}
+		v := d45Object{o.Attr.Kind, o.Attr.Nlink, o.Attr.Size, active[o.Attr.Object]}
 		if o.Attr.Object == f.c.Storage.Root {
 			root = v
 		} else {
@@ -321,64 +339,49 @@ func forgetUnlinked(f *fixture) {
 	}
 }
 
-// The d45 record (2811e036) at the newest retained cut before the refusal:
-// 21 catalog objects; the only linked names are the step's leaf and its
-// size-0 `dirty`; nine unlinked objects with NO ACTIVE PIN keep 8, 8, 19,
-// 12, 13, 15, 4096, 16 and 12 bytes (4,199). This rebuilds exactly that
-// image and shows admitPlan refuses the 4 MiB truncate because of them.
+// pinnedCount counts the image objects that hold an active pin.
+func pinnedCount(root d45Object, others []d45Object) (n int) {
+	for _, o := range append([]d45Object{root}, others...) {
+		if o.pinned {
+			n++
+		}
+	}
+	return n
+}
+
+// The d45 record (commit 2811e036, docs/lab/results/20261217-d45-recall-
+// timing/README.md) at the newest retained cut before the refusal: 21
+// catalog objects; the only linked names are the step's leaf and its size-0
+// `dirty`; nine unlinked objects with NO ACTIVE PIN keep 8, 8, 19, 12, 13,
+// 15, 4096, 16 and 12 bytes (4,199). This rebuilds exactly that image and
+// shows admitPlan refuses the 4 MiB truncate because of them.
 func TestD45RecordImageUnpinnedOrphansStillCount(t *testing.T) {
 	f := d45Fixture(t)
 	runT1T4(f, true, false)
-	image, err := f.service.applied.Store.Export(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	before := 0
-	for _, p := range image.Pins {
-		if p.Active {
-			before++
-		}
-	}
-	if before != 18 { // one lookup pin per released object: not a vacuous "unpinned"
-		t.Fatalf("active pins before forget: %d, want 18", before)
+	// One lookup pin per released object, so "unpinned" below is not vacuous.
+	if n := pinnedCount(f.imageObjects()); n != 18 {
+		t.Fatalf("active pins before forget: %d, want 18", n)
 	}
 	forgetUnlinked(f)
-	if image, err = f.service.applied.Store.Export(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range image.Pins {
-		if p.Active {
-			t.Fatalf("active pin left after release and forget: %+v", p)
-		}
+	if n := pinnedCount(f.imageObjects()); n != 0 {
+		t.Fatalf("active pins left after release and forget: %d", n)
 	}
 	leaf := f.mkdir(f.c.Storage.Root, "diagnostic-mapped-dirty-16")
 	h := f.create(leaf, "dirty")
 	code := f.request(fsapi.Command{Operation: fsapi.Truncate, Handle: h.Handle, Size: 4 << 20}).Code
-	image, err = f.service.applied.Store.Export(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	active := map[fsapi.ObjectID]bool{}
-	for _, p := range image.Pins {
-		if p.Active {
-			active[p.Object] = true
-		}
-	}
+	_, others := f.imageObjects()
 	var linked, unpinnedSized []int64
-	for _, o := range image.Objects {
-		if o.Attr.Object == f.c.Storage.Root {
-			continue
-		}
-		if o.Attr.Nlink != 0 {
-			linked = append(linked, o.Attr.Size)
-		} else if o.Attr.Size != 0 && !active[o.Attr.Object] {
-			unpinnedSized = append(unpinnedSized, o.Attr.Size)
+	for _, o := range others {
+		if o.nlink != 0 {
+			linked = append(linked, o.size)
+		} else if o.size != 0 && !o.pinned {
+			unpinnedSized = append(unpinnedSized, o.size)
 		}
 	}
 	slices.Sort(unpinnedSized)
-	if len(image.Objects) != 21 || !slices.Equal(linked, []int64{0, 0}) ||
+	if len(others)+1 != 21 || !slices.Equal(linked, []int64{0, 0}) ||
 		!slices.Equal(unpinnedSized, []int64{8, 8, 12, 12, 13, 15, 16, 19, 4096}) {
-		t.Fatalf("image: %d objects, linked sizes %v, unpinned sized orphans %v", len(image.Objects), linked, unpinnedSized)
+		t.Fatalf("image: %d objects, linked sizes %v, unpinned sized orphans %v", len(others)+1, linked, unpinnedSized)
 	}
 	if code != fsapi.NoSpace {
 		t.Fatalf("4 MiB truncate beside 4,199 bytes of unpinned orphans got %v, want NoSpace", code)
