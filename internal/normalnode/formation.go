@@ -43,11 +43,18 @@ package normalnode
 //     record, the receipts and A's COMMITTED vote of this manifest, then
 //     reports SERVING. Every refusal leaves the status untouched.
 //
-// It records nothing beyond prepared.json: SERVING lives in this lifetime's
-// readiness gate only, and a restart is never a first start (the manifest
-// names the launches at formation), so it stays RECOVERING until a restart
-// driver exists. Records of the old scheme "unauthenticated-v1" (zz4) prove
-// nothing: they are never upgraded or read as evidence, only as "not empty".
+// Beyond prepared.json it records only committed.json (055), written before
+// SERVING is reported and never read as evidence of formation: SERVING
+// lives in this lifetime's readiness gate only, and a restart is never a
+// first start (the manifest names the launches at formation), so it stays
+// RECOVERING until a restart driver exists. Records of the older schemes
+// "unauthenticated-v1" (zz4) and "authenticated-v1" (z45) prove nothing:
+// they are never upgraded or read as evidence, only as "not empty".
+//
+// A group left half-formed (a member restarted between attesting and
+// committing, so the manifest no longer names its launch and nobody can
+// attest again) is recovered only by the explicit operator procedure in
+// formation_recovery.go, never by inference from missing state.
 
 import (
 	"bytes"
@@ -74,9 +81,15 @@ var ErrNotFormable = errors.New("normalnode: first-start formation refused")
 // re-checks and re-sends, delivers it.
 var ErrCommittedNotSent = errors.New("normalnode: formation committed, COMMITTED vote not sent")
 
-// formationScheme marks every record z45 writes. Every reader checks it: a
-// record of any other scheme, zz4's "unauthenticated-v1" included, refuses.
-const formationScheme = "authenticated-v1"
+// formationScheme marks every formation record. Every reader checks it: a
+// record of any other scheme refuses. "authenticated-v2" (055, Y2) is z45's
+// "authenticated-v1" plus one guarantee the recovery of a half-formed group
+// rests on: a member records committed.json before it reports SERVING, so a
+// v2 record set without committed.json proves that no lifetime of this
+// member ever served by it. A v1 record gives no such proof: like zz4's
+// "unauthenticated-v1" it refuses announce, commit and recovery, and counts
+// only as "not empty".
+const formationScheme = "authenticated-v2"
 
 // preparedRecord is prepared.json: the manifest under its scheme.
 type preparedRecord struct {
@@ -91,6 +104,15 @@ type FormationAttestation struct {
 	Closure   record.UUID   `json:"closure"`
 	Authority record.Hash   `json:"authority"`
 	Member    record.Launch `json:"member"`
+	// Supersedes is set only by FormationRecoveryAttest: the abandoned
+	// formation this member recovered from (055, Y2).
+	Supersedes *FormationRef `json:"supersedes,omitempty"`
+}
+
+// FormationRef names one formation by its UUID and manifest hash.
+type FormationRef struct {
+	Formation record.UUID `json:"formation"`
+	Manifest  record.Hash `json:"manifest"`
 }
 
 // FormationManifest is the group's one-time initialisation: every member of
@@ -101,6 +123,10 @@ type FormationManifest struct {
 	Closure   record.UUID     `json:"closure"`
 	Authority record.Hash     `json:"authority"`
 	Members   []record.Launch `json:"members"`
+	// Supersedes names the abandoned formation a recovery formation
+	// replaces (055, Y2). It is absent (and the manifest's encoding and hash
+	// are z45's) for a first-start formation.
+	Supersedes *FormationRef `json:"supersedes,omitempty"`
 }
 
 // FormationReceipt claims that Member recorded the manifest with this hash.
@@ -137,9 +163,15 @@ func NewFormationManifest(formation record.UUID, authority record.NormalAuthorit
 		return FormationManifest{}, err
 	}
 	m := FormationManifest{Formation: formation, Cluster: authority.Cluster, Closure: authority.Closure, Authority: hash}
-	for _, a := range atts {
+	for i, a := range atts {
 		if a.Cluster != m.Cluster || a.Closure != m.Closure || a.Authority != hash {
 			return FormationManifest{}, fmt.Errorf("%w: attestation of %v names another authority", ErrNotFormable, a.Member.Node)
+		}
+		if i == 0 {
+			m.Supersedes = a.Supersedes
+		}
+		if (a.Supersedes == nil) != (m.Supersedes == nil) || a.Supersedes != nil && *a.Supersedes != *m.Supersedes {
+			return FormationManifest{}, fmt.Errorf("%w: attestations of first-start and recovery, or of different recoveries, mixed", ErrNotFormable)
 		}
 		m.Members = append(m.Members, a.Member)
 	}
@@ -184,11 +216,18 @@ func (n *Node) FormationAttest(ctx context.Context) (FormationAttestation, error
 
 // FormationPrepare records m as this node's one prepared formation and
 // returns its receipt. The node must still be empty and named in m by its
-// current launch.
+// current launch; for a recovery manifest (m.Supersedes set, 055) it must
+// instead be recovered from exactly that abandoned formation.
 func (n *Node) FormationPrepare(ctx context.Context, m FormationManifest) (FormationReceipt, error) {
 	n.formationMu.Lock()
 	defer n.formationMu.Unlock()
-	authority, _, err := n.formable(ctx)
+	var authority record.NormalAuthority
+	var err error
+	if m.Supersedes == nil {
+		authority, _, err = n.formable(ctx)
+	} else {
+		authority, _, err = n.recoverable(ctx, *m.Supersedes)
+	}
 	if err == nil {
 		err = n.member(m, authority)
 	}
@@ -239,7 +278,9 @@ func (n *Node) FormationAnnounce(ctx context.Context) error {
 // A refusal (ErrNotFormable and the like) reports nothing. On A, SERVING is
 // reported before the COMMITTED votes are sent: a failed send returns
 // ErrCommittedNotSent while A already serves, and a repeated commit re-checks
-// and re-sends. It records nothing.
+// and re-sends. Before it reports SERVING it records committed.json (055):
+// never evidence of formation, only the proof that this member may have
+// served, which refuses a recovery (FormationAbandon).
 func (n *Node) FormationCommit(ctx context.Context, c FormationCommit) error {
 	n.formationMu.Lock()
 	defer n.formationMu.Unlock()
@@ -255,6 +296,9 @@ func (n *Node) FormationCommit(ctx context.Context, c FormationCommit) error {
 	}
 	if err == nil {
 		err = n.authenticated(authority, hash, c.Manifest)
+	}
+	if err == nil {
+		err = n.recordCommitted(ctx, c.Manifest)
 	}
 	if err != nil {
 		return err
@@ -405,6 +449,11 @@ func (n *Node) preparedManifest(ctx context.Context) (FormationManifest, error) 
 	if err != nil {
 		return FormationManifest{}, err
 	}
+	return decodePrepared(raw)
+}
+
+// decodePrepared decodes a prepared record of formationScheme.
+func decodePrepared(raw []byte) (FormationManifest, error) {
 	var rec preparedRecord
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
