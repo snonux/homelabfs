@@ -106,6 +106,12 @@ Red first: the new tests failed to build (`undefined: Stats`,
   `TestNFSServeFrontEndSeesFinalRefusal` (the front end nfs-serve builds
   gets the `*fsservice.Service` itself, so a blocked volume answers
   NFS3ERR_IO, not JUKEBOX, task 565; a wrapped service fails it).
+  Final runs on the branch merged with main `2a5d6b6` (`vm`): `-race` over
+  daemoncli, nfsfront and the other 81 non-9p packages pass, except
+  `TestBehaviorThreeRootStorageAndReplay` ("root 4 not actually used"),
+  which fails on main `2a5d6b6` itself, as root and as uid 65534; simtest
+  and the 9p packages without `-race` pass; the NFS tests pass as uid 65534;
+  `go vet` is clean; lint shows only the 7 errcheck hits above.
 - Final runs (2026-12-17, `vm`): `-race` over every package outside the
   9p path (86 packages); the 9p packages (`controlledruntime`,
   `controlledvalidation`, `guestbridge`, `runtimeprep`, `viewcontrol`) once
