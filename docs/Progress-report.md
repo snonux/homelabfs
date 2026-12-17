@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 18:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 18:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -117,8 +117,11 @@ observer's judgement (2026-12-17), not a measurement.
   The new storage format has to fix it; only test data is affected. The journal was
   checked: nothing confirmed is lost. Also found: deleting a file over NFS does not free
   its space yet (NFS11-F3), to be fixed before the lab gate.
-- Four NFS steps are merged: first slice (`455`), file operations (`555`), safe saving
-  (`655`) and the handover between servers (`755`). The volume limit (`e55`) is being corrected.
+- Five NFS steps are merged: first slice (`455`), file operations (`555`), safe saving
+  (`655`), the handover between servers (`755`) and the volume limit (`e55`). The
+  connection to the real daemon's settings (`855`) is in work.
+- **Reading also slows down as data grows**: 64 reads took 10 s with 4 MiB stored and
+  29 s with 63 MiB (found by `e55`'s review). Same cause; step S4 has to remove it.
 - The "busy" error when unmounting after a server restart: 18 of 20 runs before, 0 of
   60 now after a normal stop, 2 of 20 after a kill (about 3 s). The main cause was
   probably the directory listing missing in the first slice. Still to test on Rocky.
@@ -161,7 +164,7 @@ observer's judgement (2026-12-17), not a measurement.
 
 1. Saving that no longer
    slows down as data grows (`f55`, then storage steps S2 to S4), and the remaining
-   NFS tasks (`e55`, `855`, `955`); then the NFS gate on the lab (`b55`).
+   NFS tasks (`855`, `955`, `265`); then the NFS gate on the lab (`b55`).
 2. The rest of W1 wired into the daemon, still off by default.
 3. Replication running between the three lab guests.
 
@@ -250,3 +253,4 @@ working mount.
 | 12-17 17:05 | storage step S3 written, file-size test green; f55, g55, 055 and 755 in reviews; doc size check counts bytes | none | asked for one combined speed measurement after the three storage merges; S4 comes next |
 | 12-17 17:35 | 755, 055 and 155 merged; g55's code found correct, two tests missing | the new doc size limit held up finished tasks | doc size no longer blocks code reviews; estimate 35% to 37% |
 | 12-17 18:05 | no merge in this half hour; f55, g55 in final test runs, e55 and 165 in review | three storage steps wait for f55's test run | none needed |
+| 12-17 18:35 | e55 and 165 merged; 855 (daemon settings) started; flaky tests fixed, review next | f55 waited for a slow test package that does not concern it | had f55 merged now and the slow package run afterwards |
