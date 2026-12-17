@@ -79,7 +79,10 @@
 ## Specs: local core and operations
 
 - [docs/spec/Filesystem-service.md](spec/Filesystem-service.md) (M): Single-volume filesystem service.
-- [docs/spec/Journal-format.md](spec/Journal-format.md) (L): Journal records and segments.
+- [docs/spec/Journal-format.md](spec/Journal-format.md) (S): Journal records and segments.
+  - [01-bytes-frames-schemas.md](spec/Journal-format/01-bytes-frames-schemas.md) (M): Bytes, frames, shared schemas and redo.
+  - [02-record-kinds-and-segments.md](spec/Journal-format/02-record-kinds-and-segments.md) (M): Record kinds, segments and recovery.
+  - [03-byte-vectors.md](spec/Journal-format/03-byte-vectors.md) (M): Reproducible byte vectors and verification.
 - [docs/spec/Journal-segments.md](spec/Journal-segments.md) (M): Local journal segment implementation.
 - [docs/spec/Backing-store.md](spec/Backing-store.md) (M): Backing store and stable object identity.
 - [docs/spec/Storage-implementation.md](spec/Storage-implementation.md) (M): Local backing-store implementation boundary.

@@ -162,6 +162,7 @@ LIVE = [
 SPLITS = {
     "docs/spec/Emergency-format.md": "docs/spec/Emergency-format/",
     "docs/spec/Backup-policy.md": "docs/spec/Backup-policy/",
+    "docs/spec/Journal-format.md": "docs/spec/Journal-format/",
 }
 
 # 9p and zq3 were frozen on 2026-12-17. Only the files that existed then are

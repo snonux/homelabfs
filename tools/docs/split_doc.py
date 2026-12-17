@@ -95,6 +95,24 @@ SPLITS = {
                         "rollback through RESTORE_BASELINE and the SN09/SN10 decisions."),
         ],
     },
+    "docs/spec/Journal-format.md": {
+        "rev": BASE,
+        "dir": "docs/spec/Journal-format",
+        "what": "the version 1.0 journal record and segment format (v1 fixed-owner history): "
+                "bytes, frames, schemas, record kinds, segments, recovery and byte vectors.",
+        "when": "before touching internal/journal/record or segment or their golden bytes; "
+                "the all-origin successor is Normal-format.md.",
+        "parts": [
+            ("01-bytes-frames-schemas.md", "Bytes, frames, shared schemas and redo",
+             35, 395, "for byte conventions, the frame header and checksum, shared schemas "
+                      "and exact redo and mutations."),
+            ("02-record-kinds-and-segments.md", "Record kinds, segments and recovery",
+             396, 623, "for the record kinds, two-phase decisions, acceptance evidence, "
+                       "checkpoints, segment rotation and torn-tail recovery."),
+            ("03-byte-vectors.md", "Reproducible byte vectors and verification",
+             624, 927, "for the literal byte vectors and how they are verified."),
+        ],
+    },
 }
 
 
