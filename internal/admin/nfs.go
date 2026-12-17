@@ -1,0 +1,49 @@
+package admin
+
+import "context"
+
+// nfsOperation is the opt-in NFS front-end observation (task 855, NFS5).
+// Without a Config.NFS hook, the default, it is an unrecognized operation
+// exactly as before: denied and audited like every other unknown name.
+const nfsOperation = "nfs"
+
+// NFS is the daemon's NFS front-end observation: its configuration, the
+// serving authority and the front end's counters. It is local observation,
+// not authority: no field opens a gate. DomainClosed is
+// nfsfront.Authority.Quiesced, the front end's cache domain only; a
+// guest's page cache lies outside it (docs/NFS-guest-path.md, Cache
+// domain rule).
+type NFS struct {
+	Enabled        bool   `json:"enabled"`
+	Listen         string `json:"listen"`
+	Client         string `json:"client"`
+	MaxConnections int    `json:"max_connections"`
+	LogicalBytes   int64  `json:"logical_bytes"`
+	Epoch          uint64 `json:"epoch"`
+	Serving        bool   `json:"serving"`
+	DomainClosed   bool   `json:"domain_closed"`
+	Open           uint64 `json:"open_connections"`
+	Accepted       uint64 `json:"accepted_connections"`
+	Refused        uint64 `json:"refused_connections"`
+	Limited        uint64 `json:"limited_connections"`
+	Calls          uint64 `json:"calls"`
+	Jukebox        uint64 `json:"jukebox_replies"`
+	Dropped        uint64 `json:"dropped_replies"`
+}
+
+// nfsResponse answers an authorized nfs read. A request with control
+// fields and a failing hook report an error, never a partial observation.
+func (s *Server) nfsResponse(ctx context.Context, r Request) Response {
+	response := Response{Version: protocolVersion}
+	if r.Fault != "" || r.Enabled || r.ExpectedNode != "" || r.ExpectedVolume != "" || r.ExpectedGeneration != "" {
+		response.Error = "nfs has no control fields"
+		return response
+	}
+	n, err := s.config.NFS(ctx)
+	if err != nil {
+		response.Error = "nfs unavailable"
+		return response
+	}
+	response.NFS = &n
+	return response
+}

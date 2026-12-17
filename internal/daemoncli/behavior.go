@@ -192,7 +192,7 @@ func serveBehavior(ctx context.Context, c Config, o behaviorOptions, output io.W
 	}()
 	lifetime := &mountLifetime{local: local}
 	defer func() { retErr = errors.Join(retErr, lifetime.close()) }()
-	lifetime.admin, err = startAdmin(ctx, c, local)
+	lifetime.admin, err = startAdmin(ctx, c, local, nil)
 	if err != nil {
 		return report, err
 	}

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,10 +20,14 @@ import (
 // Default-path proof (task 455). The NFS front end is off by default in two
 // ways, and both are pinned here:
 //
-//  1. No existing binary or package can reach it: the daemon command, the
-//     daemon CLI and every other existing command do not import nfsfront.
-//     Only cmd/hfs-nfs1-dev does. Their code is therefore byte-identical
-//     to main, and so are their goroutines, files and listeners.
+//  1. Only two packages import it: cmd/hfs-nfs1-dev and, since task 855
+//     (NFS5), internal/daemoncli, whose nfs-serve command is the only
+//     caller; daemoncli's default path is pinned by its own
+//     TestNFSKeysAbsentChangeNothing. Every other command reaches nfsfront
+//     only by importing daemoncli; the controlled-runtime commands call
+//     only OpenControlled and CheckControlledRuntimePaths, so the linker
+//     keeps nothing of nfsfront in them but its package initializer
+//     (checked with go tool nm on 2026-12-17: 2 symbols, inittask and init).
 //  2. A zero or disabled Config starts nothing: no goroutine, no open file,
 //     no listener.
 
@@ -88,7 +93,7 @@ func TestNoExistingCommandImportsNFSFront(t *testing.T) {
 	if err != nil {
 		t.Skip("go tool not available:", err)
 	}
-	out, err := exec.Command(gobin, "list", "-f", `{{.ImportPath}} {{join .Deps " "}}`, "git.buetow.org/homelabfs/cmd/...", "git.buetow.org/homelabfs/internal/daemoncli").CombinedOutput()
+	out, err := exec.Command(gobin, "list", "-f", `{{.ImportPath}} {{join .Imports ","}} {{join .Deps " "}}`, "git.buetow.org/homelabfs/cmd/...", "git.buetow.org/homelabfs/internal/daemoncli").CombinedOutput()
 	if err != nil {
 		t.Fatal(err, string(out))
 	}
@@ -96,11 +101,18 @@ func TestNoExistingCommandImportsNFSFront(t *testing.T) {
 	if len(lines) < 8 {
 		t.Fatal("unexpected package listing", string(out))
 	}
+	const front, cli = "git.buetow.org/homelabfs/internal/nfsfront", "git.buetow.org/homelabfs/internal/daemoncli"
 	for _, line := range lines {
-		pkg, deps, _ := strings.Cut(line, " ")
-		reaches := strings.Contains(" "+deps+" ", " git.buetow.org/homelabfs/internal/nfsfront ")
-		if want := pkg == "git.buetow.org/homelabfs/cmd/hfs-nfs1-dev"; reaches != want {
-			t.Errorf("%s imports nfsfront: %v, want %v", pkg, reaches, want)
+		pkg, rest, _ := strings.Cut(line, " ")
+		imports, deps, _ := strings.Cut(rest, " ")
+		direct := slices.Contains(strings.Split(imports, ","), front)
+		if want := pkg == "git.buetow.org/homelabfs/cmd/hfs-nfs1-dev" || pkg == cli; direct != want {
+			t.Errorf("%s imports nfsfront: %v, want %v", pkg, direct, want)
+		}
+		reaches := strings.Contains(" "+deps+" ", " "+front+" ")
+		viaCLI := pkg == cli || strings.Contains(" "+deps+" ", " "+cli+" ")
+		if want := pkg == "git.buetow.org/homelabfs/cmd/hfs-nfs1-dev" || viaCLI; reaches != want {
+			t.Errorf("%s reaches nfsfront: %v, want %v", pkg, reaches, want)
 		}
 	}
 }

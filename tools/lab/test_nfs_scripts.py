@@ -28,6 +28,9 @@ import unittest
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 SCRIPTS = [HERE / 'nfs1-gonogo.sh', HERE / 'nfs3-f1-diag.sh', HERE / 'nfs2-namespace.sh']
+# nfs5-daemon.sh (task 855) mounts over a private veth link in a network
+# namespace; it gets the static checks only.
+STATIC_ONLY = [HERE / 'nfs5-daemon.sh']
 
 
 def functions(text):
@@ -73,11 +76,11 @@ def unscoped_loop_variables(text):
 
 class StaticChecks(unittest.TestCase):
     def test_bash_parses(self):
-        for script in SCRIPTS:
+        for script in SCRIPTS + STATIC_ONLY:
             subprocess.run(['bash', '-n', str(script)], check=True)
 
     def test_loop_variables_are_local(self):
-        for script in SCRIPTS:
+        for script in SCRIPTS + STATIC_ONLY:
             self.assertEqual(unscoped_loop_variables(script.read_text()), [], script.name)
 
     def test_checker_finds_the_original_bug(self):
