@@ -3,7 +3,9 @@
 Status: 2026-12-17, cloud container (`uname -n`: `vm`). Code and Go tests
 only. No lab, no host, no kernel NFS client (the container cannot mount NFS).
 The kernel-client check is a script for a local Linux machine
-(`tools/lab/nfs11-budget.sh`); it has not run yet.
+(`tools/lab/nfs11-budget.sh`). Its first local run (orchestrator, Fedora 45,
+kernel 7.3.4) failed at write-4mib on the soft-mount timeout (NFS11-F2); the
+script was changed after that run and has not run again.
 
 ## What was built
 
@@ -62,7 +64,55 @@ The kernel-client check is a script for a local Linux machine
   quadratic). This blocks G9 (SQLite) and probably every guest gate run
   longer than a few hundred operations. It belongs to the storage rework
   (`n55` design; `m55` no full catalog copy per commit; `f55` commit cost
-  must not grow with journal history), which `b55` already waits for.
+  must not grow with journal history), which `b55` already waits for. No
+  interim patch.
+
+  **Rule (observer, 2026-12-17):** a volume that acknowledged writes must
+  always open again with the same settings. Running out of any budget may
+  refuse new growth, never a restart.
+  `TestExhaustedVolumeReopens` checks that rule: about 500 small writes until
+  NOSPC, stop, reopen with the same budget, every acknowledged byte readable,
+  REMOVE works. It is skipped as a known failure ("m55/S4"); S4 removes the
+  progress images and then drops the skip. With the skip removed it fails
+  today: "a volume with 500 acknowledged writes does not reopen with the
+  same settings: ... NO_SPACE".
+
+  **Not openable, not lost.** `TestNFS11F1Evidence` (run on request:
+  `HFS_NFS11_F1_EVIDENCE=1 go test ./internal/nfsfront -run F1Evidence -v`,
+  about 3 minutes) checked this on 2026-12-17:
+  - 500 writes were acknowledged before NOSPC;
+  - the segment reader verified the whole owner journal from frame 1 to its
+    end (every frame checked, no error): 2009 frames, 502 commits, i.e. the
+    CREATE, all 500 acknowledged writes and the genesis;
+  - the reopen failed with NO_SPACE (not a corruption error), and afterwards
+    the SHA-256 over every file in `source/` was unchanged
+    (`d2117e96…`) and the journal verified again with the same counts;
+  - the failed reopen's workspace was kept for inspection (one more
+    directory under `workspaces/`).
+  So the acknowledged data is all in an intact journal; only the replay
+  cannot finish within the progress bound.
+- **NFS11-F2: with the original soft mount the kernel client times out on
+  4 MiB writes.** Local run (orchestrator, Fedora 45, kernel 7.3.4):
+  `nfs11-budget.sh` with `soft,timeo=30,retrans=2` failed at write-4mib, dd's
+  fsync got `Input/output error`, and the kernel logged "nfs: server
+  127.0.0.1 not responding, timed out" repeatedly. The server log was
+  clean. The client sends parallel 64 KiB WRITEs, and the server works
+  through them more slowly than 3 s per try, because write cost grows with
+  stored data and history (next finding). The budget criterion now mounts
+  with `timeo=600` (60 s per try) so it tests the budget. The original
+  settings stay as a separate check, `soft-default`: a 4 MiB write with
+  fsync on a fresh volume, failing if dd fails or the kernel log shows "not
+  responding". It is a known failure now (reported as FAIL KNOWN, exit
+  status unchanged) and must pass after storage step S4; then set
+  `HFS_NFS11_SOFT_REQUIRED=1`. The dev server has no reply trace, so the
+  script prints each step's wall time and the longest step.
+- **NFS11-F3: REMOVE does not return budget.** On the 4 MiB dev budget: a 3
+  MiB file, REMOVE (OK), then another 3 MiB file gets NFS3ERR_NOSPC, also
+  after a restart. The removed file becomes an unpinned orphan that keeps
+  its size (D45-1), and the NFS path has no reclaim. `TestRemoveReleasesBudget`
+  checks it and is skipped as a known failure. No task owns it yet; it needs
+  a reclaim on the NFS path, and the guest gate needs it (deleted files
+  otherwise fill any budget).
 - **Write cost grows with history and stored data** (`f55`, `g55`, `i55`):
   one-byte writes took about 0.07 s each at 100 writes and about 0.4 s at
   400. 1 MiB files cost about 0.7 s each on an empty volume and 1 s at 8 MiB
@@ -76,6 +126,10 @@ The kernel-client check is a script for a local Linux machine
 
 ## For the orchestrator (local Linux machine)
 
-`tools/lab/nfs11-budget.sh`: loopback only, bounded soft mount, sudo only
+`tools/lab/nfs11-budget.sh`: loopback only, bounded soft mounts, sudo only
 for mount and umount, cleanup on every path, refuses a taken port or an
-existing mount. Expect a few minutes because of the write cost above.
+existing mount, reads the kernel log without sudo (dmesg or journalctl -k).
+The budget criterion uses `timeo=600`; `soft-default` repeats the original
+`timeo=30,retrans=2` 4 MiB write as a known failure (NFS11-F2). Expect
+several minutes because of the write cost above. Exit 0 means the budget
+criterion passed; read the `soft-default` line separately.
