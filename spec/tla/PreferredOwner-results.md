@@ -1,5 +1,11 @@
 # Preferred-owner policy and handoff (`kz3`)
 
+> **What:** The recorded runs of the preferred-owner policy and handoff model
+> (kz3). **When:** When citing or rerunning the preferred-owner checks.
+> **Sections:** Model correspondence and finite limits; Runner and evidence
+> discipline; Development receipts; Final-source completed checks. This
+> summary is not normative; the text below decides.
+
 The controller and distributed handoff remain **unimplemented**. These are
 separate finite component checks of [the specification](../../docs/spec/Preferred-owner.md),
 not a normal-publication gate, runtime/kernel proof or new fence/trust decision.

@@ -1,5 +1,13 @@
 # Reproducing the Rocky 9 / bhyve / FUSE PoC
 
+> **What:** How the Rocky, bhyve and Go FUSE PoC over 9p was reproduced
+> (history, 9p era). **When:** Only when a task names the 9p PoC; start no new
+> work from it. **Sections:** 1. Check prerequisites and preserve rollback; 2.
+> Install the validated kernel alongside the stock kernel; 3. Attach the
+> isolated 9p share; 4. Build and mount the Go FUSE probe; 5. Functional and
+> I/O checks; 6. Cleanup and rollback. This summary is not normative; the text
+> below decides.
+
 > **History since 2026-12-17:** the guest path is now [local NFS](NFS-guest-path.md).
 > 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
 

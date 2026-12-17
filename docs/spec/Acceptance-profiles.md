@@ -1,5 +1,14 @@
 # Synthetic canary acceptance profiles
 
+> **What:** The synthetic canary acceptance profiles: latency, throughput,
+> lag, recovery and resource assertions. **When:** Before defining or judging
+> a canary acceptance run. **Sections:** Status and decisions; Evidence
+> profiles; Common workload, version and cache parameters; Latency and useful
+> throughput proposal; Lag, reconnect and recovery proposal; Resource and
+> overall-window assertions; Durability verdicts remain separate; Calibration
+> plan and acceptance evidence. This summary is not normative; the text below
+> decides.
+
 [Performance](../Performance.md#canary-acceptance-profiles) ·
 [Durability](Durability.md) · [Capacity](../Capacity-plan.md) ·
 [Run approval](../Test-automation.md)

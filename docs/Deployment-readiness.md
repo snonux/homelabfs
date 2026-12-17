@@ -1,5 +1,12 @@
 # Canary deployment readiness
 
+> **What:** The prerequisites and task order before any canary deployment.
+> **When:** Before planning a canary deployment step. **Sections:** Scope and
+> completion; Observed baseline: 2026-10-28; Inventory before volume design;
+> Capacity and resource admission; Fencing and coordinated power lifecycle;
+> Release acceptance and independent recovery; Task ownership and ordering.
+> This summary is not normative; the text below decides.
+
 All-origin release frontier (`cz3`, 2026-10-31): the selected
 [normal protocol](spec/Replication-protocol.md) remains unimplemented/unproven.
 Before normal publication, require `dz3` models for conflicting origins, outside-

@@ -1,5 +1,11 @@
 # Handles and local advisory locks
 
+> **What:** Handles, object lifetime and local advisory locks. **When:**
+> Before changing open handles or lock handling. **Sections:** Stable object
+> lifetime; Lock identities and domains; Blocking, cancellation and cleanup;
+> Restart and owner change. This summary is not normative; the text below
+> decides.
+
 > **2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md). Where this
 > document speaks of a guest 9p mount or cache, the
 > [cache domain rule](../NFS-guest-path.md#cache-domain-rule) applies instead.

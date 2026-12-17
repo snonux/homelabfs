@@ -1,5 +1,13 @@
 # HomelabFS concurrency and performance
 
+> **What:** The concurrency and performance design: write cost, scheduling,
+> fairness, measurement and the admission component. **When:** Before
+> performance work or a change to the write path's cost. **Sections:** Write
+> cost must not grow with stored data (Paul, 2026-12-17); Work scheduling and
+> connections; Shared Go core; Disk and fairness; Measurement and tests;
+> Implemented admission component; Initial transport measurements; Canary
+> acceptance profiles. This summary is not normative; the text below decides.
+
 [Architecture overview](Architecture.md)
 
 Design for parallel independent workloads from the start, with bounded resources and configurable connection counts. Add concurrency when measured bottlenecks justify it; do not weaken ordering, durability, or fencing to improve throughput. No distributed HomelabFS performance measurements have been made yet; transport-only PoC measurements are listed below.

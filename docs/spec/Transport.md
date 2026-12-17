@@ -1,5 +1,13 @@
 # Replication transport 1.0
 
+> **What:** Replication transport 1.0: address identity, envelope, handshake,
+> bounds and normal control carriage. **When:** Before changing
+> internal/transport. **Sections:** Address identity and admission; Exact
+> envelope; Handshake and session ownership; Bounds, revocation and protocol
+> integration; Normal control carriage (R01 addendum); Normal-node lifetime;
+> Simulation dependencies. This summary is not normative; the text below
+> decides.
+
 All-origin boundary (`cz3`): the implemented 1.0 envelope/negotiation and old
 role authorization remain scoped local capabilities. The successor
 [normal protocol](Replication-protocol.md) adds exact origin/grant/slot, durable
