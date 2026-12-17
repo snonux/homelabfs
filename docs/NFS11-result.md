@@ -60,8 +60,9 @@ The kernel-client check is a script for a local Linux machine
   `nfsdev: replay into workspace ...: NO_SPACE`. The logical budget cannot
   fix this, and raising the progress bound only moves the wall (the cost is
   quadratic). This blocks G9 (SQLite) and probably every guest gate run
-  longer than a few hundred operations. It belongs to `f55` (commit cost
-  must not grow with journal history) and should be on `b55`'s list.
+  longer than a few hundred operations. It belongs to the storage rework
+  (`n55` design; `m55` no full catalog copy per commit; `f55` commit cost
+  must not grow with journal history), which `b55` already waits for.
 - **Write cost grows with history and stored data** (`f55`, `g55`, `i55`):
   one-byte writes took about 0.07 s each at 100 writes and about 0.4 s at
   400. 1 MiB files cost about 0.7 s each on an empty volume and 1 s at 8 MiB

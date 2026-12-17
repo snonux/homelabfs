@@ -113,7 +113,7 @@ The volume budget must fit the whole gate, because deleted files keep counting
 until a reclaim ([D45-1](lab/D45-1-enospc.md)). The daemon's test setups still
 pin it to 4 MiB; `e55` added a reviewed larger budget (`internal/nfsbudget`: default 64 MiB,
 at most 128 MiB; [result](NFS11-result.md)). The gate is also bounded by finding NFS11-F1:
-after about 500 small mutations a serving lifetime stops and cannot reopen (`f55`). Every step is rehearsed
+after about 500 small mutations a serving lifetime stops and cannot reopen (`m55`, `f55`). Every step is rehearsed
 off the lab first with the same settings.
 
 ## Safety limits
