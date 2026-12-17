@@ -1,0 +1,105 @@
+// Command hfs-nfs1-dev is the NFS1 test and dev entry point (task 455). It
+// creates a disposable local volume and serves it over NFSv3 on a loopback
+// address. It is not the daemon and has no daemon configuration key (NFS5).
+//
+//	hfs-nfs1-dev init --dir DIR [--root-mode 0755]
+//	hfs-nfs1-dev serve --dir DIR --listen 127.0.0.1:PORT --disposable-validation
+//
+// serve prints one JSON ready line on stdout once it listens and stops
+// cleanly on SIGINT or SIGTERM.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+
+	"git.buetow.org/homelabfs/internal/nfsfront"
+	"git.buetow.org/homelabfs/internal/nfsfront/nfsdev"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, "hfs-nfs1-dev:", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("usage: hfs-nfs1-dev init --dir DIR [--root-mode 0755] | serve --dir DIR --listen 127.0.0.1:PORT --disposable-validation")
+	}
+	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	f.SetOutput(stderr)
+	dir := f.String("dir", "", "absolute disposable volume directory")
+	switch args[0] {
+	case "init":
+		mode := f.String("root-mode", "0755", "octal mode of the volume root directory")
+		if err := f.Parse(args[1:]); err != nil {
+			return err
+		}
+		m, err := strconv.ParseUint(*mode, 8, 16)
+		if err != nil || *dir == "" || f.NArg() != 0 {
+			return errors.New("init requires --dir DIR and an octal --root-mode")
+		}
+		return nfsdev.Init(ctx, *dir, uint16(m))
+	case "serve":
+		listen := f.String("listen", "", "loopback address and port, for example 127.0.0.1:20490")
+		disposable := f.Bool("disposable-validation", false, "explicit disposable local validation")
+		if err := f.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *dir == "" || *listen == "" || !*disposable || f.NArg() != 0 {
+			return errors.New("serve requires --dir DIR --listen ADDR:PORT --disposable-validation")
+		}
+		return serve(ctx, *dir, *listen, stdout)
+	default:
+		return fmt.Errorf("unknown command %q", args[0])
+	}
+}
+
+func serve(ctx context.Context, dir, listen string, stdout io.Writer) (retErr error) {
+	ap, err := netip.ParseAddrPort(listen)
+	if err != nil {
+		return err
+	}
+	// The dev entry point serves loopback only: the only client is this host.
+	if !ap.Addr().IsLoopback() || ap.Port() < 1024 {
+		return errors.New("serve listens only on a loopback address and a port of 1024 or above")
+	}
+	v, err := nfsdev.Open(ctx, dir)
+	if err != nil {
+		return err
+	}
+	defer func() { retErr = errors.Join(retErr, v.Close()) }()
+	s, err := nfsfront.New(nfsfront.Config{Enabled: true, Service: v.Service, Volume: v.Info.Volume, Root: v.Info.Root, IOBytes: v.Info.IOBytes, Clients: []netip.Addr{ap.Addr()}})
+	if err != nil {
+		return err
+	}
+	l, err := net.Listen("tcp", ap.String())
+	if err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(l) }()
+	if err := json.NewEncoder(stdout).Encode(map[string]any{"listen": l.Addr().String(), "volume": v.Info.Volume.String(), "generation": v.Info.Generation.String()}); err != nil {
+		return errors.Join(err, s.Close(), <-done)
+	}
+	select {
+	case <-ctx.Done():
+		return errors.Join(s.Close(), <-done)
+	case err := <-done:
+		return errors.Join(err, s.Close())
+	}
+}
