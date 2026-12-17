@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 08:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 11:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -27,7 +27,7 @@ time since r36. The project's next question is the distributed part.**
 | Previous mark | T1-T4, T6, T8-T10 (r36, 2026-12-15) |
 | zq3 still missing | T5 (planned as a separate run, too slow so far); stronger proof for T11 |
 | Distributed parts in the default daemon | None |
-| Distributed parts behind the off-by-default switch | Sessions, READY, session carrier, role constructors; three nodes writing together work in simulation (R20), asynchronous delivery (R21); never on the lab |
+| Distributed parts behind the off-by-default switch | Sessions, READY, session carrier, role constructors; three nodes writing together work in simulation (R20), asynchronous delivery (R21), readiness and restart (R22); never on the lab |
 | Open tasks | 57 (not a progress measure, per Direction.md) |
 
 ## Overall estimate
@@ -59,6 +59,7 @@ observer's judgement (2026-12-17), not a measurement.
 | r38 | 12-16 | T1-T4, T8 | not stopped early; T7 failed (R38-1), T9 inconsistent (R38-3), T6, T10 and T11 not run | harness (T7); product, probable (T9) |
 | **r39** | 12-16 | **T1-T4, T8-T11** (T11 weaker) | not stopped early; T7 failed (R39-1), so T6 not run | harness |
 | **r40** | 12-16 | **T1-T4, T6-T11** (T11 weaker) | ran to its end; only T5 not run (deferred) | **new best** |
+| d45 (diagnostic, not a zq3 run) | 12-17 | T1-T4 | ran to its end; the dirty-page step got ENOSPC | mark unchanged |
 
 ## Loops
 
@@ -87,17 +88,28 @@ observer's judgement (2026-12-17), not a measurement.
     copying and hashing the file's data on each request; g45 (merged)
     saves another 14%. Cloud hosts differ by about 3x in speed, so only
     the lab can show whether T5 fits.
-  - **Recalls on the lab:** 6.4 s (median) in r40 with nothing to write. Not
-    explained yet. A code trace (e45, merged) ranks seven candidates, among them
-    a single lock in the host's 9p exporter that nobody had looked at before.
-    The missing timings are merged (c45 for the daemon, f45 for the exporter and
-    guest). d45 will measure them in a small lab run. Its plan
-    and harness change (h45) are merged; the new candidate (j45) is built and in
-    review; two guest test harnesses that f45 had broken are repaired and pass on
-    it. The fill is being completed, then reviewed.
-  Whether T5 gets a longer time limit is decided after d45. No T5 run before that.
-- **zq3 completion needs T1-T11 in one run.** A separate T5 run would not
-  complete it. A later full run with T5 is needed, if T5 turns out fast enough.
+  - **Recalls on the lab:** 6.4 s (median) in r40 with nothing to write. First
+    explanation, from the lab run d45 (12-17; analysis in review): about 60% of a
+    recall is the host's SSH check of the guest, repeated in every phase.
+    Separately, the single lock in the host's 9p exporter is busy at least 95% of
+    the time, which slows all of the guest's file calls.
+  - **Space (cause reproduced, n45 in review):** the volume holds exactly 4 MiB,
+    and T5's file needs all of it. Files deleted by T1-T4 still count until an
+    authorised reclaim, which this runtime does not allow. That follows the spec.
+    So T5 must be the first writer on a fresh volume.
+  Route to finish zq3, with two lab runs on one candidate:
+  1. Merge a permanent, equally strict check channel to the guest (r45), the
+     missing timings (q45) and a longer time limit for T5 only (s45, in work).
+  2. Build one candidate. First run: everything except T5. It also measures the
+     recall time with the new channel.
+  3. Second run: T5 only, first on a fresh volume, only if that time fits.
+  The exporter is not redesigned, because the 9p path is transitional.
+- **zq3 completion rule changes (observer's decision, 2026-12-17, under Paul's
+  standing rule; task v45, once n45 passes review).** T5 cannot follow T1-T4 on
+  the same volume, so "T1-T11 in one run" can never be met. zq3 is complete when
+  T5 passes in its own run and T1-T4 plus T6-T11 hold in one other run, both on
+  the same candidate. r40 does not count as that other run, because its candidate
+  is older.
 - **Distributed work is moving again.** Paul decided on 2026-12-17 that 6z4 (R20)
   and 7z4 (R21) may start before zq3 is complete, off by default:
   - 6z4 (merged): three simulated nodes write to the same volume through the
@@ -105,11 +117,13 @@ observer's judgement (2026-12-17), not a measurement.
     defects in the wiring.
   - 7z4 (merged): an asynchronous delivery loop and a lag report. No daemon
     command starts the loop yet.
-  - 8z4 (R22, second review passed, one more test before the merge): a readiness gate, tested with restarts
+  - 8z4 (R22, merged): a readiness gate, tested with restarts
     of each of three simulated nodes. The review found that a node could keep an
     old "ready" status after the owner's authority changed. That is fixed. Open: a fresh start has no defined way to become ready yet;
     zz4 must settle that first.
-  zz4 (W1, wiring into the daemon) follows. Both may start before zq3 is complete, on the same terms.
+  zz4 (W1, wiring into the daemon): a first slice, including an explicit
+  first-start rule, is in its third code review. The check that nothing changes
+  while it is off has passed. Both may start before zq3 is complete, on the same terms.
 
 **Known gaps:**
 - T11 counts only in its weaker form.
@@ -128,10 +142,9 @@ observer's judgement (2026-12-17), not a measurement.
 
 ## What would show real progress next
 
-1. The lab's recall time explained (d45) and the remaining write cost cut (g45),
-   then T5 passing in its own run.
-2. Readiness and restart of the distributed parts (R22), then their wiring into
-   the daemon (W1). The first joint test of the parts (R20) is done.
+1. r45, q45 and s45 merged, then the two zq3 runs on one candidate.
+2. The distributed parts wired into the daemon (W1), still off by default. R20,
+   R21 and R22 are done.
 3. Replication running between the three lab guests.
 
 **Warning sign:** more zq3 runs that only repeat T1-T11 without T5 or stronger
@@ -198,3 +211,8 @@ T11 proof, while the distributed work stays parked.
 | 12-17 07:35 | 8z4 in review; d45's fill written, waits for the candidate; j45 repairing two harnesses | none | asked for a safe first-start rule at the start of zz4 |
 | 12-17 08:05 | 8z4 sent back: stale ready status after an authority change; j45 running its repaired harnesses; d45's fill waits for it | none | checked that the long harness run is progressing |
 | 12-17 08:35 | j45's harnesses pass, candidate in review; d45's fill being completed; 8z4 passed its second review | none | none needed |
+| 12-17 09:05 | 8z4 and j45 merged; d45's fill in review; zz4 in work | none | none needed |
+| 12-17 10:32 | d45 run closed: T1-T4 pass, measurement failed, Rocky restored after about 27 min; zz4 corrections in their race run | none | asked for three offline checks before any new lab run |
+| 12-17 10:42 | d45's evidence analysed: SSH check about 60% of recall time, exporter lock saturated; n45 and zz4 in work | none | chose the T5 route: faster guest check plus a T5-only time limit |
+| 12-17 11:05 | d45's record and the exporter analysis (p45) merged; no-space error reproduced (n45); zz4 in its second round of corrections | none | T5 goes first on a fresh volume; zq3 completion becomes two runs on one candidate |
+| 12-17 11:35 | s45 in work; n45 and zz4 in review; t45 closed without a change | o45's finished review went unnoticed for almost an hour | asked to start r45 and q45 now and to check open reviews at every wake-up |

@@ -320,6 +320,12 @@ x35 and 435 changed packages the test binary links, so the test binary
 is now `a6d29576…` and the cross-built daemon equals the new candidate
 daemon `597d6ad7…`. The helper `3dd8f2cf…` again differs only in DWARF;
 stripped it is still `7872b1b4…`.
+The d45 rebuild for the d45 recall timing diagnostic (`88f79061…`,
+2026-12-17, task j45) rebuilt them from `80288f37` (exit 0, two runs
+identical). c45, g45 and 6z4 changed packages the test binary links, so
+the test binary is now `2fed210b…` and the cross-built daemon equals the
+new candidate daemon `6a367461…`. The helper `504de12e…` again differs
+only in DWARF; stripped it is still `7872b1b4…`.
 Two things follow for the next fill (dv4). `toolchain.sha256` now has five
 lines (the cross wrapper, `go`, `clang`, `ld.lld` and `capture.json`), or
 six when the archive is still there, so the next fill's record maker must

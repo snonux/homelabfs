@@ -1827,7 +1827,7 @@ int main(void) {
   uuid_t fuse;assert(!hfs_uuid(initial,hfs_json_field(initial,native_endpoint,"fuse_session"),&fuse));memcpy(endpoint.session,fuse.b,16);
   int directory=open(getenv("HFS_C6_LEDGER"),O_RDONLY|O_DIRECTORY);assert(directory>=0);
   Hfs9pLedger *ledger=NULL;assert(!hfs9p_ledger_new(&ledger,directory,"carrier"));
-  int fds[3]={10,11,12};Hfs9pVerifier verifier={ledger,claim_cb,protect_cb,native_identity,NULL,NULL,native_controller};assert(!_construct(&carrier,fds,&endpoint,verifier));
+  int fds[3]={10,11,12};Hfs9pVerifier verifier={ledger,claim_cb,protect_cb,native_identity,NULL,NULL,native_controller,NULL};assert(!_construct(&carrier,fds,&endpoint,verifier));
   pthread_mutex_lock(&carrier->mutex);carrier->stopping=true;pthread_mutex_unlock(&carrier->mutex);assert(!pthread_join(carrier->worker,NULL));
   u64 base,features;assert(!number(initial,0,"base",&base)&&!number(initial,0,"protocol_features",&features));carrier->high=base;
   int contexts=hfs_json_field(initial,0,"contexts");assert(contexts>=0);
@@ -1843,7 +1843,7 @@ int main(void) {
  for(u32 i=binds+1;i<initial->count;i++)if(initial->tokens[i].parent==(u32)binds)assert(!hfs_install_bind(initial->data+initial->tokens[i].start,initial->tokens[i].end-initial->tokens[i].start));
  Hfs9pEndpoint endpoint={{0},{0}};memcpy(endpoint.node,primitive_native_nodes,sizeof(endpoint.node));struct hfs_json *context=NULL;
  struct hfs_controlled_mount *first=hfs_controlled_registry->mounts[0];assert(!hfs_json_parse(first->enrollment.context,first->enrollment.context_len,&context));uuid_t fuse;assert(!hfs_uuid(context,hfs_json_field(context,0,"fuse_session"),&fuse));uuid_t observed_fuse;assert(!hfs_uuid(initial,hfs_json_field(initial,native_endpoint,"fuse_session"),&observed_fuse)&&uuid_equal(&fuse,&observed_fuse));memcpy(endpoint.session,fuse.b,16);hfs_json_free(context);
- int directory=open(getenv("HFS_C6_LEDGER"),O_RDONLY|O_DIRECTORY);assert(directory>=0);Hfs9pLedger *ledger=NULL;assert(!hfs9p_ledger_new(&ledger,directory,"carrier"));int fds[3]={10,11,12};Hfs9pVerifier verifier={ledger,claim_cb,protect_cb,native_identity,NULL,NULL,native_controller};assert(!_construct(&carrier,fds,&endpoint,verifier));
+ int directory=open(getenv("HFS_C6_LEDGER"),O_RDONLY|O_DIRECTORY);assert(directory>=0);Hfs9pLedger *ledger=NULL;assert(!hfs9p_ledger_new(&ledger,directory,"carrier"));int fds[3]={10,11,12};Hfs9pVerifier verifier={ledger,claim_cb,protect_cb,native_identity,NULL,NULL,native_controller,NULL};assert(!_construct(&carrier,fds,&endpoint,verifier));
  pthread_mutex_lock(&carrier->mutex);carrier->stopping=true;pthread_mutex_unlock(&carrier->mutex);assert(!pthread_join(carrier->worker,NULL));
  u64 base;assert(!number(initial,0,"base",&base));carrier->high=base;
  int credentials=hfs_json_field(initial,0,"credentials");assert(credentials>=0);unsigned index=0;

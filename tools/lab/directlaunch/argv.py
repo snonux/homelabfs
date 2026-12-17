@@ -55,7 +55,14 @@ BASELINE = {
                 "-s", FBUF_DEVICE],
     "console": ["-l", "com1,/dev/nmdm-rocky.1A"],
 }
-# Candidate exporter (xz3 r29 rebuild for zq3-r29, 2026-12-05): rebuilt
+# Candidate exporter (xz3 d45 rebuild for the d45 recall timing diagnostic,
+# task j45, 2026-12-17): rebuilt natively on f3 under the same guard for
+# f45 (the exporter's forwarder/timing file beside the forwarding ledger:
+# mutex, order-hold, VIEW_WAIT, snapshot/ledger and native I/O timing
+# records; no behaviour change), reproduced in a second clean build, and
+# lib9p native-verify passed. The r29 build 4be8a0b9..., which every
+# candidate from f4669d5f... through r39 9cd7f951... carried, lacks f45.
+# The r29 note follows. Candidate exporter (xz3 r29 rebuild for zq3-r29, 2026-12-05): rebuilt
 # natively on f3 under the 4u4 guard for br4 (an inner endpoint refusal is
 # answered ERROR UNAVAILABLE, so a refused check after the guard stops shows
 # as exporter ERROR 5; zq3-r28 R28-5) and reproduced in a second clean
@@ -70,7 +77,7 @@ BASELINE = {
 # through r20 b37bcb06... carried, lacks 9h4 too; the y64 build
 # ef8f17de... before it lacks pc4, and 36423b6d... before that lacks
 # 564/e64/p64/w64 too.
-EXPORTER_SHA256 = "4be8a0b9f4c61ed204f8ed7b306f5d6196ec19e4e3e6b2ecff5d3c9a5d51448e"
+EXPORTER_SHA256 = "05d7336440de3c6d7141c7f325243127d03ffdeccc32b61c7a975bd877c0255e"
 STAGING_PARENT = "/var/tmp/hfs-validation-xz3"
 GUEST_MEMORY = "6G"
 SHARES = ("hfs0", "hfs1")

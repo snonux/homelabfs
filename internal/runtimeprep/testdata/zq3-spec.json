@@ -11,7 +11,7 @@
   "EnrollmentFile": "/var/tmp/hfs-validation-xz3/zq3-r1/runtime/handoff/enrollment.json",
   "Exporter": {
     "Path": "/var/tmp/hfs-validation-xz3/zq3-r1/bin/bhyve",
-    "SHA256": "4be8a0b9f4c61ed204f8ed7b306f5d6196ec19e4e3e6b2ecff5d3c9a5d51448e",
+    "SHA256": "05d7336440de3c6d7141c7f325243127d03ffdeccc32b61c7a975bd877c0255e",
     "Args": [
       "-s", "0,hostbridge",
       "-s", "31,lpc",

@@ -13,8 +13,18 @@ qualified corrected artifacts. Existing offline build proofs remain preserved;
 neither a successful old metadata admission nor a different digest establishes
 native eligibility. These preparation commands never grant deployment eligibility.
 
-**The controller pins exactly one candidate:** the xz3 r39 rebuild for
-the next zq3 run (built 2026-12-16, task y35), manifest
+**The controller pins exactly one candidate:** the xz3 d45 rebuild for
+the d45 recall timing diagnostic (built 2026-12-17, task j45), manifest
+`88f79061489ab26150d1bc2c96dbd6457d11b974a66407046a49884efa900a0d`
+(source and repository baseline `80288f37`; see its
+[evidence](../../integration/artifacts/evidence/xz3-20261217-d45/README.md)).
+All three parts are new: the guest kernel (`eb36cc33…`: f45's recall
+timing records and `/sys/kernel/homelabfs/recall_timing_v1`), the exporter
+(`05d73364…`: f45's `forwarder/timing`) and the CGO daemon (`6a367461…`:
+c45's OBSERVE `recall_timings`, g45, and 6z4's off-by-default R20
+wiring). Nothing of it has booted or run on f3. It replaces the xz3 r39
+rebuild for the next zq3 run (built 2026-12-16, task y35, now superseded;
+ran in zq3-r39 and zq3-r40), manifest
 `9cd7f9511f3c48b450f07751624fc377ffbff3ccb6c2334b3471a9ed4f55b716`
 (source and repository baseline `1a9c605b`; see its
 [evidence](../../integration/artifacts/evidence/xz3-20261216-r39/README.md)).
@@ -586,7 +596,18 @@ reports progress and the release token on the same stdout, so `last_progress`
 is a projection of the last event's `event`, `sequence`, `operation`, `errno`,
 `stage`, `step`, `error` and `syscall_success` only, each with its exact type
 and every string a short word that is never token-shaped (32 or more hex
-digits); no stdout bytes are copied. An uncertain dispatch is diagnosable from
+digits); no stdout bytes are copied. `last_failure` and `last_failed_reply`
+(R34-1) are the same projection of the last `failure` event and the last reply
+with a nonzero errno. Task s35 adds, additively under the same version,
+`last_failure_monotonic_ns` and `last_failed_reply_monotonic_ns`: those two
+events' guest `CLOCK_MONOTONIC` stamps (guest.py `emit`), copied only as
+non-negative integers and no other field, so a guest errno can be timed against
+a recall without opening `stdout.log`. Each is `null` when its event is missing
+(`no failure event`, `no failed reply event`) or its stamp is absent or not a
+non-negative integer (`event carried no non-negative integer monotonic_ns`);
+`monotonic_ns_absent` maps `last_failure`/`last_failed_reply` to that reason
+and is `{}` when both are stamped. A null is never filled from another event.
+An uncertain dispatch is diagnosable from
 `transport.json` and `stderr.log` without reading `stdout.log`. Stream overflow makes required evidence
 incomplete, rather than silently truncating a receipt. The report separately
 states syscall-batch success and `zq3_acceptance_complete:false`, with explicit

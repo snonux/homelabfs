@@ -1,0 +1,21 @@
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+/usr/bin/chronyc
+/usr/bin/stat
+chrony-4.8-1.el9.x86_64
+coreutils-8.32-43.el9.x86_64
+Reference ID    : 5E1A06BE (ns.bsdbg.net)
+Stratum         : 3
+Ref time (UTC)  : Thu Dec 17 06:33:49 2026
+System time     : 0.000000001 seconds fast of NTP time
+Last offset     : -0.000275735 seconds
+RMS offset      : 0.000503528 seconds
+Frequency       : 0.478 ppm slow
+Residual freq   : +0.002 ppm
+Skew            : 0.265 ppm
+Root delay      : 0.004827322 seconds
+Root dispersion : 0.001376230 seconds
+Update interval : 1035.8 seconds
+Leap status     : Normal
+active
