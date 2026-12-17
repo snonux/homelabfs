@@ -189,6 +189,11 @@ type Service struct {
 	selection         apply.Selection
 	ids               map[fsapi.UUID]bool
 	allocations       map[fsapi.ObjectID]bool
+	// releases holds, per object, the selected HandleRelease frames that
+	// a reclaim cites in PinsReleased (S4a A4): filled by discover from
+	// the journal it reads anyway and by journalProtected for every
+	// release it appends; an entry leaves with the object's reclaim.
+	releases map[fsapi.ObjectID][]record.FrameRef
 	lifetimes         map[fsapi.ObjectID]*lifetime
 	handles           map[fsapi.OpenHandle]handle
 	nextHandle        fsapi.OpenHandle

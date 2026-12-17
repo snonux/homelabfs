@@ -160,6 +160,7 @@ func (s *Store) merge(ov *overlay, receipt Receipt) {
 			t.Objects--
 			t.Bytes = t.Bytes.Sub(o.Attr.Size)
 			delete(s.objects, id)
+			s.index.orphans.Delete(id)
 		}
 	}
 	for id, o := range ov.objects {
@@ -170,6 +171,11 @@ func (s *Store) merge(ov *overlay, receipt Receipt) {
 		t.Objects++
 		t.Bytes = t.Bytes.Add(o.Attr.Size)
 		s.objects[id] = o
+		if s.orphaned(o) {
+			s.index.orphans.ReplaceOrInsert(id)
+		} else {
+			s.index.orphans.Delete(id)
+		}
 	}
 	for id, d := range ov.retired {
 		if _, ok := s.retired[id]; !ok {
@@ -191,6 +197,9 @@ func (s *Store) merge(ov *overlay, receipt Receipt) {
 		s.entries[k] = e
 	}
 	for id, p := range ov.pins {
+		if _, ok := s.pins[id]; !ok {
+			s.index.objectPins[p.Object] = append(s.index.objectPins[p.Object], id)
+		}
 		s.pins[id] = p
 	}
 	s.receipts[receipt.Sequence] = receipt

@@ -85,7 +85,13 @@ func (s *Service) mutate(ctx context.Context, cred fsapi.Cred, c fsapi.Command, 
 		result.Attr = &o.Attr
 	}
 	if c.Operation == fsapi.Unlink || c.Operation == fsapi.Rmdir || c.Operation == fsapi.RenameOp {
-		if err = s.reap(ctx); err != nil {
+		// Only the objects this command changed can have lost their last
+		// link (S4a A4).
+		candidates := make([]fsapi.ObjectID, 0, len(prepared.Mutation.Redo.Objects))
+		for _, o := range prepared.Mutation.Redo.Objects {
+			candidates = append(candidates, o.Object)
+		}
+		if err = s.reap(ctx, candidates...); err != nil {
 			return result, err
 		}
 	}

@@ -3,7 +3,6 @@ package fsservice
 import (
 	"context"
 	"errors"
-	"io"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -50,37 +49,73 @@ type ReclamationPolicy interface {
 	AuthorizeRetirement(context.Context, RetirementRequest) (RetirementProof, error)
 }
 
-func (s *Service) reap(ctx context.Context) error {
+// reap offers the given objects for reclaim (S4a A4): a command passes the
+// objects it unlinked or whose last reference it dropped. Each candidate
+// costs one Stat and one read of its own pins; nothing scans the catalog
+// or the journal. Objects that are linked, referenced, held by a lifetime
+// or the root are skipped.
+func (s *Service) reap(ctx context.Context, candidates ...fsapi.ObjectID) error {
 	if s.config.Reclamation == nil {
 		return nil
 	}
-	image, err := s.applied.Store.Export(ctx)
-	if err != nil {
-		return s.block(err)
-	}
-	for _, object := range image.Objects {
-		if object.Attr.Object == s.config.Storage.Root || object.Attr.Nlink != 0 || len(object.References) != 0 || s.lifetimes[object.Attr.Object] != nil {
-			continue
-		}
-		request, active, releases, err := s.retirementRequest(ctx, object, image.Pins)
-		if err != nil {
-			return s.block(err)
-		}
-		if err = s.reapObject(ctx, request, active, releases); err != nil {
+	for _, id := range candidates {
+		if err := s.reapOne(ctx, id); err != nil {
 			return err
 		}
-
 	}
 	return nil
 }
-func (s *Service) retirementRequest(ctx context.Context, object storage.Object, pins []storage.Pin) (RetirementRequest, []storage.Pin, []record.FrameRef, error) {
-	request := RetirementRequest{Authority: s.config.Authority, Generation: s.config.Workspace.ID, Through: s.selection.Through, Object: object}
-	request.Authority.Members = append([]fsapi.UUID(nil), request.Authority.Members...)
-	for _, pin := range pins {
-		if pin.Object == object.Attr.Object {
-			request.Pins = append(request.Pins, pin)
-		}
+
+// reapPage is how many orphans a sweep reads per step.
+const reapPage = 64
+
+// sweep offers every orphan of the catalog for reclaim, in ID order, page
+// by page from the store's orphan set (the explicit Reap command).
+func (s *Service) sweep(ctx context.Context) error {
+	if s.config.Reclamation == nil {
+		return nil
 	}
+	var after fsapi.ObjectID
+	for {
+		page, err := s.applied.Store.Orphans(ctx, after, reapPage)
+		if err != nil {
+			return s.block(err)
+		}
+		if err = s.reap(ctx, page...); err != nil {
+			return err
+		}
+		if len(page) < reapPage {
+			return nil
+		}
+		after = page[len(page)-1]
+	}
+}
+
+func (s *Service) reapOne(ctx context.Context, id fsapi.ObjectID) error {
+	object, err := s.applied.Store.Stat(ctx, id)
+	if errors.Is(err, fsapi.NotFound) {
+		return nil
+	}
+	if err != nil {
+		return s.block(err)
+	}
+	if object.Attr.Object == s.config.Storage.Root || object.Attr.Nlink != 0 || len(object.References) != 0 || s.lifetimes[object.Attr.Object] != nil {
+		return nil
+	}
+	pins, err := s.applied.Store.PinsOf(ctx, id)
+	if err != nil {
+		return s.block(err)
+	}
+	request, active, releases := s.retirementRequest(object, pins)
+	return s.reapObject(ctx, request, active, releases)
+}
+
+func (s *Service) retirementRequest(object storage.Object, pins []storage.Pin) (RetirementRequest, []storage.Pin, []record.FrameRef) {
+	if len(pins) == 0 {
+		pins = nil
+	}
+	request := RetirementRequest{Authority: s.config.Authority, Generation: s.config.Workspace.ID, Through: s.selection.Through, Object: object, Pins: pins}
+	request.Authority.Members = append([]fsapi.UUID(nil), request.Authority.Members...)
 	// Pass an independently owned object image to the external verifier.
 	request.Object.References = append([]storage.Reference(nil), object.References...)
 	request.Object.Text = append([]byte(nil), object.Text...)
@@ -88,10 +123,7 @@ func (s *Service) retirementRequest(ctx context.Context, object storage.Object, 
 		parent := *object.Parent
 		request.Object.Parent = &parent
 	}
-	releases, e := s.releasedPins(ctx, object.Attr.Object)
-	if e != nil {
-		return RetirementRequest{}, nil, nil, e
-	}
+	releases := append([]record.FrameRef(nil), s.releases[object.Attr.Object]...)
 	request.Releases = append([]record.FrameRef(nil), releases...)
 	var active []storage.Pin
 	for _, pin := range request.Pins {
@@ -99,7 +131,7 @@ func (s *Service) retirementRequest(ctx context.Context, object storage.Object, 
 			active = append(active, pin)
 		}
 	}
-	return request, active, releases, nil
+	return request, active, releases
 }
 func (s *Service) reapObject(ctx context.Context, request RetirementRequest, active []storage.Pin, releases []record.FrameRef) error {
 	proof, e := s.config.Reclamation.AuthorizeRetirement(ctx, request)
@@ -136,33 +168,9 @@ func (s *Service) reapObject(ctx context.Context, request RetirementRequest, act
 	if e = s.protect(ctx, op, record.Reclaim{Object: request.Object.Attr.Object, ExpectedObjectRevision: request.Object.Attr.Revision, ExpectedLedgerRevision: request.Object.LedgerRevision, Retention: proof.Retention, PinsReleased: releases}); e != nil {
 		return e
 	}
+	delete(s.releases, request.Object.Attr.Object)
 	return nil
 }
 func validEvidence(r record.FrameRef) bool {
 	return r.Position.Valid() && r.StreamKind == 1 && r.Reporter == nil && r.ReporterIncarnation == nil && r.SHA256 != ([32]byte{})
-}
-
-func (s *Service) releasedPins(ctx context.Context, object fsapi.ObjectID) ([]record.FrameRef, error) {
-	reader, err := s.reader(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = reader.Close() }()
-	selected := make(map[record.FrameRef]bool, len(s.selection.Effects))
-	for _, ref := range s.selection.Effects {
-		selected[ref] = true
-	}
-	var refs []record.FrameRef
-	for {
-		entry, err := reader.Next(ctx)
-		if err == io.EOF {
-			return refs, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		if release, ok := entry.Record.Payload.(record.HandleRelease); ok && release.Object == object && selected[entry.Reference] {
-			refs = append(refs, entry.Reference)
-		}
-	}
 }

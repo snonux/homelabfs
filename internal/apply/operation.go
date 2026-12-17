@@ -70,16 +70,14 @@ func operation(ctx context.Context, s *storage.Store, h history, e segment.Entry
 		op.Object = p.Object
 		op.Pins = []storage.PinChange{{After: storage.Pin{ID: p.Pin, Object: p.Object, Generation: p.ServingGeneration, Incarnation: p.Incarnation, Active: true}}}
 	case record.HandleRelease:
-		image, err := s.Export(ctx)
+		// One pin by ID (S4a A4), not an export of the whole catalog.
+		pin, found, err := s.Pin(ctx, p.Pin)
 		if err != nil {
 			return nil, err
 		}
 		var old *storage.Pin
-		for _, pin := range image.Pins {
-			if pin.ID == p.Pin {
-				old = &pin
-				break
-			}
+		if found {
+			old = &pin
 		}
 		if old == nil || old.Object != p.Object || old.Generation != p.ServingGeneration || old.Incarnation != p.Incarnation || !old.Active {
 			return nil, fsapi.Stale

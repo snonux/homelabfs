@@ -19,9 +19,12 @@ import (
 // every acknowledged byte and name must read back equal to the model, and
 // no reopen may refuse. Before S4a A3 the count rule in Apply refused the
 // replay once all pins, released ones included, passed Limits.Pins.
-// HFS_MANY_RESTARTS="files,restarts" scales it; -short runs 500 x 5.
+// Every restart replays from genesis at S4, so its cost grows with the
+// square of the restarts: the normal suite runs 800 files x 5 restarts
+// (released pins pass 4096 twice), -short 500 x 5, and the plan's full
+// 1,500 x 20 runs with HFS_MANY_RESTARTS=1500,20.
 func TestManyRestartsManyFiles(t *testing.T) {
-	files, restarts := 1500, 20
+	files, restarts := 800, 5
 	if testing.Short() {
 		files, restarts = 500, 5
 	}
