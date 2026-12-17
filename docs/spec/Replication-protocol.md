@@ -1583,7 +1583,12 @@ its own `LocalGate`), A keeping B as a dependency, `OwnerOriginReady`
 without B; after review round 1 also no forget on an authority change
 (the B1 test, the acceptance's new-authority step and
 `TestReinstallKeepsStatusOnlyForIdenticalAuthority`) and a forget on an
-identical re-install.
+identical re-install; after review round 2 also M4, no forget of the
+previously installed closure (`TestNewClosureForgetsPreviousClosureStatus`:
+an install with a different closure leaves the old closure unknown and
+neither `Statuses()` nor the admin reply lists it or anything as SERVING;
+with M4 applied it fails with "role 0 kept the previous closure's status
+{... Phase:SERVING ...}").
 
 The race record below is of the first submission (superseded by review
 round 1's record after it).
@@ -1612,6 +1617,12 @@ packages, 2026-12-17 07:51:11-08:22:19Z, wall 31 min 8 s, cloud container
 (4 CPUs): **all pass** (`replication/simtest` 1764 s, `controlledruntime`
 1033 s, `normalnode` 19.8 s, `admin` 3.2 s, `recovery` 2.5 s). Staticcheck
 2026.1 on the changed packages clean.
+
+Race record of review round 2 (test-only change, as the review asked):
+commit `7ef6a1f5affcf428a0b4d56c318da88e4155c93b`,
+`GOMEMLIMIT=3GiB go test -race -count=1 -timeout 30m ./internal/normalnode/
+./internal/admin/`, 2026-12-17 08:32:36-08:32:56Z, cloud container `vm`
+(4 CPUs): **all pass** (`normalnode` 18.0 s, `admin` 3.2 s).
 
 Reserve bounded credits before grants for origin staging/sync/result fragments,
 A's complete logical overlay, M's accepted graph, retries, reader domains and
