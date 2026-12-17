@@ -1,7 +1,7 @@
 """Offline checks of the NFS kernel-client scripts (tasks 455 and 655).
 
-nfs1-gonogo.sh and nfs3-f1-diag.sh mount a real NFS export on a real
-machine; this container has no NFS client. These tests check what can be
+nfs1-gonogo.sh, nfs3-f1-diag.sh and nfs2-namespace.sh (task 555) mount a
+real NFS export on a real machine; this container has no NFS client. These tests check what can be
 checked here:
 
 - bash parses both scripts;
@@ -11,7 +11,7 @@ checked here:
   a relative file "volumes" instead of the NFS mount (found by the
   orchestrator on Fedora 45);
 - with mount doubles (a tmpfs named 127.0.0.1:/ instead of NFS, root
-  only), both scripts refuse to write: a file that is not on an NFS mount
+  only), every script refuses to write: a file that is not on an NFS mount
   fails the run, and nothing is written to the caller's directory.
 
     python3 -B -m unittest discover -s tools/lab -p test_nfs_scripts.py -v
@@ -26,7 +26,7 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
-SCRIPTS = [HERE / 'nfs1-gonogo.sh', HERE / 'nfs3-f1-diag.sh']
+SCRIPTS = [HERE / 'nfs1-gonogo.sh', HERE / 'nfs3-f1-diag.sh', HERE / 'nfs2-namespace.sh']
 
 
 def functions(text):
@@ -90,7 +90,7 @@ class StaticChecks(unittest.TestCase):
             text = script.read_text()
             self.assertIn('stat -f -c %T', text, script.name)
             self.assertIn('findmnt -n -o TARGET -T', text, script.name)
-            self.assertRegex(text, r'op_count "\$(MNT|d)" WRITE', script.name)
+            self.assertRegex(text, r'op_count ("\$(MNT|d)" )?WRITE', script.name)
 
 
 @unittest.skipUnless(os.geteuid() == 0 and shutil.which('go') and shutil.which('findmnt'),
@@ -147,6 +147,14 @@ class WrongPlaceFails(unittest.TestCase):
         self.assertIn('FAIL on-mount', p.stdout)
         self.assertIn('is not on the NFS mount', p.stdout)
         self.assertNotIn('PASS hfs write', p.stdout)
+
+    def test_namespace_refuses_a_non_nfs_mount(self):
+        p = self.run_script(SCRIPTS[2])
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn('FAIL on-mount', p.stdout)
+        self.assertIn('is not on the NFS mount', p.stdout)
+        self.assertNotIn('PASS mkdir', p.stdout)
+        self.assertNotIn('RESULT ALL STEPS PASS', p.stdout)
 
     def test_diag_repeat_counts_every_run(self):
         env = dict(self.env, HFS_NFS3_DIAG_REPEAT='2')

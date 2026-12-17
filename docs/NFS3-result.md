@@ -17,6 +17,8 @@ up to 15 s after a restart. Two conditions remain before G8 relies on that
 | WRITE | Write, FileDurability Sync, reply FILE_SYNC | unchanged; now also covered by a crash test |
 | CREATE (UNCHECKED, GUARDED) | Create, Release, Forget, reply | Create, **DirectoryDurability Sync of the parent**, Release, Forget, reply. A failed Sync answers `NFS3ERR_IO` |
 | CREATE EXCLUSIVE | `NFS3ERR_NOTSUPP` | implemented; the verifier is stored durably (below) |
+| MKDIR, SYMLINK, MKNOD, REMOVE, RMDIR, LINK (added by NFS2 `555`) | operation, reply | operation, **DirectoryDurability Sync of the directory**, reply; RENAME syncs both directories; a failed Sync answers `NFS3ERR_IO` |
+| SETATTR (NFS2) | Setattr, reply | Setattr, **Sync of the object** (directory durability for a directory, file durability otherwise), reply |
 | COMMIT verifier | random per server instance | unchanged; pinned by a test: equal to WRITE's within an instance, new after a restart, absent when the Sync fails |
 | Retransmissions | every call ran again | bounded duplicate request cache for non-idempotent calls |
 | Stalled connections | held a slot until they closed | idle deadline (default 6 min) and per-record deadline (default 30 s) for reads and replies |
@@ -28,9 +30,18 @@ Why the CREATE change: `fsapi` says directory durability is explicit
 durability is explicit"). The current service happens to flush its journal
 on every mutation, but the front end must not rely on that. The rule is in
 `internal/nfsfront/durability.go`: every namespace or metadata reply calls
-`commitDir` (or, for SETATTR, a FileDurability Sync of the object) before `NFS3_OK`. Procedures that NFS2 (`555`)
-adds (MKDIR, REMOVE, RENAME, LINK, SYMLINK, SETATTR) must follow it; the
-duplicate request cache already covers them.
+`commitDir` (or, for SETATTR, `commitObject`) before `NFS3_OK`. After NFS2
+(`555`) merged, its MKDIR, SYMLINK, MKNOD, REMOVE, RMDIR, RENAME, LINK and
+SETATTR follow the rule too; the duplicate request cache already covered
+them.
+
+**Merge with NFS2 (`555`).** Both tasks had written an EXCLUSIVE CREATE. The
+merge keeps one: this task's, with the durable verifier and the directory
+commit. From NFS2's it keeps the `settle` rule (Release and Forget after
+every lookup, and a leaked reference reported instead of hidden), which
+replaced this task's `drop` helper. main's split versions of
+`TestProtocolRoundTrips` (five tests) and `TestAdmission` are taken
+unchanged: this task never edited them, so no assertion moved.
 
 **EXCLUSIVE CREATE.** The 8-byte verifier goes into the new file's atime and
 mtime seconds (as knfsd does), by a Setattr in the same call, before the
@@ -62,6 +73,18 @@ Red first (each failed before its change):
   directory commit 0". Now the reply waits while the Sync is held; the
   operations before it are exactly Create, Sync on the parent; a failed Sync
   gives `NFS3ERR_IO` for GUARDED and EXCLUSIVE.
+- `TestNamespaceRepliesOnlyAfterCommit` (after the NFS2 merge), one subtest
+  each for MKDIR, SYMLINK, REMOVE, RMDIR, RENAME, LINK and SETATTR: with the
+  commits taken out, all seven failed with "answered without a commit 0".
+  Now each reply waits while the Sync is held, the synced objects are the
+  right directories (both for RENAME) or the file (SETATTR), and a failed
+  Sync answers `NFS3ERR_IO`.
+- `tools/lab/nfs2-namespace.sh` (NFS2's kernel-client script): with a tmpfs
+  named `127.0.0.1:/` in place of the NFS mount, it printed
+  `RESULT ALL STEPS PASS`. Now it fails `on-mount` before any step, checks
+  that the mountstats WRITE count grows after the file write and fsync, and
+  at the end that MKDIR, CREATE, LINK, SYMLINK, RENAME, REMOVE, RMDIR and
+  SETATTR all grew (`test_namespace_refuses_a_non_nfs_mount`).
 - `TestExclusiveCreateVerifierIsDurable`: "EXCLUSIVE CREATE 10004"
   (NOTSUPP). Now: Create, Setattr, Sync in that order; the same verifier gets
   the same handle, also after a server restart; another verifier, a GUARDED
@@ -120,7 +143,8 @@ hanging. Other mutants: dropping the arguments from the cache key fails
 - The crash point is "after the Sync completed, before Release and the
   reply". A crash inside the Sync is the service's own crash recovery
   (unchanged, not retested here).
-- Each CREATE now costs one more journal barrier. Not measured; the
+- Each CREATE and each namespace or SETATTR reply now costs one more
+  journal barrier (two for a RENAME across directories). Not measured; the
   per-commit cost findings of NFS1 section 4 (`f55`, `g55`, `i55`) apply.
 - The idle deadline (6 min) is above the Linux client's own idle disconnect
   (5 min). A client that keeps a call half sent for 30 s is disconnected.
@@ -264,6 +288,7 @@ export HFS_NFS1_BIN=/tmp/hfs-nfs1-dev
 HFS_NFS3_DIAG_REPEAT=20 tools/lab/nfs3-f1-diag.sh                          # count F1 and the umount waits
 HFS_NFS3_DIAG_REPEAT=10 HFS_NFS3_DIAG_SOCKETS=1 tools/lab/nfs3-f1-diag.sh  # plus ss -tanpi and /proc/net/tcp
 tools/lab/nfs1-gonogo.sh                                                   # write proof, 15 s umount allowance
+tools/lab/nfs2-namespace.sh                                                # NFS2 steps, now with on-mount and op-count proof
 ```
 
 The repeat mode runs each pass in its own run directory and prints:

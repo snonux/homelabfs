@@ -2,7 +2,7 @@
 
 [Direction](Direction.md) · [Architecture](Architecture.md) · [Platform interfaces](Platform-interfaces.md)
 
-Status: plan, 2026-12-17. NFS1 (`455`) has a first slice in `internal/nfsfront`, off by default, tested in Go; it ended in **GO** with a real Linux client (7 of 7 runs, go criterion), with one open finding for NFS3 ([NFS1 result](NFS1-result.md)). NFS2 (`555`) added the namespace and attribute procedures, tested in Go and with a real Linux client (23 of 23 steps, [NFS2 result](NFS2-result.md)). NFS3 (`655`) added commit-before-reply for CREATE, durable EXCLUSIVE CREATE, a duplicate request cache, connection deadlines and crash tests, tested in Go; NFS1-F1 is client-side and clears after about 3 s; G8 allows 15 s of umount retries, conditionally ([NFS3 result](NFS3-result.md)).
+Status: plan, 2026-12-17. NFS1 (`455`) has a first slice in `internal/nfsfront`, off by default, tested in Go; it ended in **GO** with a real Linux client (7 of 7 runs, go criterion), with one open finding for NFS3 ([NFS1 result](NFS1-result.md)). NFS2 (`555`) added the namespace and attribute procedures, tested in Go and with a real Linux client (23 of 23 steps, [NFS2 result](NFS2-result.md)). NFS3 (`655`) added commit-before-reply for CREATE and every NFS2 namespace and SETATTR reply, durable EXCLUSIVE CREATE, a duplicate request cache, connection deadlines and crash tests, tested in Go; NFS1-F1 is client-side and clears after about 3 s; G8 allows 15 s of umount retries, conditionally ([NFS3 result](NFS3-result.md)).
 
 ## Decision (Paul, 2026-12-17)
 
