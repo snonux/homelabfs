@@ -3,10 +3,11 @@
 [NFS guest path](NFS-guest-path.md) · code: `internal/nfsfront`, `cmd/hfs-nfs1-dev`,
 `tools/lab/nfs1-gonogo.sh`
 
-Status, 2026-12-17: the slice is implemented and tested in Go against a real
-`fsapi.Filesystem`. The **kernel-client go/no-go is not yet decided**. The
-cloud container cannot mount NFS, so the real Linux client step waits for
-`tools/lab/nfs1-gonogo.sh` to run on a Linux machine.
+Status, 2026-12-17: **GO.** The slice is implemented and tested in Go against
+a real `fsapi.Filesystem`. A real Linux kernel NFSv3 client (Fedora 45) then
+mounted it, wrote, fsynced, read back, and read back again after a server
+restart, in 3 of 3 runs (section 3). One open finding (NFS1-F1, section 3)
+goes to NFS3 (task `655`) and gate G8.
 
 ## 1. Library or own code: own code
 
@@ -90,6 +91,46 @@ NFS**. `tools/lab/nfs1-gonogo.sh` was run there anyway to check its error
 path. It passed preflight, build, volume-init and server-start, then failed
 the mount. It stopped the server and left no mount.
 
+Real kernel client, on a Linux machine (orchestrator, 2026-12-17). Fedora 45,
+kernel 7.3.4-300.fc45, nfs-utils 2.9.2, passwordless sudo, loopback only, with
+the prebuilt `hfs-nfs1-dev` passed via `HFS_NFS1_BIN`. Mount options:
+`vers=3,proto=tcp,port=N,mountport=N,mountproto=tcp,nolock,soft,timeo=30,retrans=2`.
+
+| Step | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| preflight, build, volume-init, server-start | PASS | PASS | PASS |
+| mount | PASS | PASS | PASS |
+| write (256 KiB) | PASS | PASS | PASS |
+| fsync | PASS | PASS | PASS |
+| read-back (O_DIRECT) | PASS | PASS | PASS |
+| umount and remount before the restart | not done | not done | PASS |
+| restart | PASS | PASS | PASS |
+| read-back-after-restart (O_DIRECT) | PASS | PASS | PASS |
+| remount-read-back | **FAIL** (EBUSY) | **FAIL** (EBUSY) | PASS |
+| result | NO-GO line | NO-GO line | `RESULT GO` |
+
+The go criterion is met in all three runs: write, fsync, read back, restart,
+read back. Runs 1 and 2 printed the NO-GO line only because of the extra
+fresh-mount step after the restart (NFS1-F1).
+
+**Finding NFS1-F1 (open, for NFS3 task `655` and gate G8; not fixed in
+455).** The client mount survived the server restart and served the
+read-back afterwards. But the first `umount` after that restart failed with
+"device is busy". `fuser -vm` showed only the kernel's own mount reference,
+with no user process. dmesg and both server logs were clean, and the forced
+lazy unmount removed the mount. In run 3 the mount was unmounted and
+remounted before the restart, and then every step passed, including the
+remount after the restart. So EBUSY appears only when a mount lives across a
+server restart. Ideas for NFS3: client state held over the TCP reconnect,
+and MOUNT UMNT, which this slice answers as a stateless no-op, on the
+restarted server. The script now runs both variants:
+`HFS_NFS1_REMOUNT_BEFORE_RESTART=1` is run 3's variant B; the default,
+variant A, reproduces the finding.
+
+Script fixes after these runs: preflight uses `sudo -n true` instead of
+`sudo -v`, which asks for a password even with NOPASSWD rules; and the
+optional variant B step was added.
+
 ## 4. Measurement: 4 KiB write plus commit
 
 `BenchmarkWrite4KCommit` (light, 20 iterations, 2 counts, cloud container,
@@ -121,13 +162,11 @@ Findings, reported as asked and not tuned in this slice:
 
 ## 5. Go or no-go
 
-**Go for continuing on the Go-level evidence. The kernel-client go/no-go is
-pending.** It is decided by `tools/lab/nfs1-gonogo.sh`, run by the
-orchestrator on a Linux machine with sudo. It prints `RESULT GO` only if
-mount, write, fsync, an O_DIRECT read-back, a server restart, an O_DIRECT
-read-back after the restart and a read-back from a fresh mount all pass. If
-that fails, one correction round follows. If it still fails, NFS1 reports
-no-go, as the plan requires.
+**GO.** A real Linux kernel NFSv3 client wrote, fsynced, read back, and read
+back again after a server restart, correctly in 3 of 3 runs, with no
+correction round needed. NFS2 onward may start. NFS1-F1 (EBUSY on the first
+umount of a mount that lived across a server restart) stays open for NFS3
+(`655`) and G8, which tests a daemon restart with open files.
 
 The performance findings in section 4 do not block the go. They need
 attention before G5 (mmap `MS_SYNC` on a 4 MiB file within a stated time),

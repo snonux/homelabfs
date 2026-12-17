@@ -11,10 +11,14 @@
 # timeout on every command that touches it. The plan's "hard" mount option is
 # for the Rocky guest (NFS8), not for this test.
 #
-# Run as a normal user with sudo rights (sudo is used only for mount and
-# umount), or as root. Linux only. Environment:
+# Run as a normal user with passwordless sudo (sudo -n; used only for mount
+# and umount), or as root. Linux only. Environment:
 #   HFS_NFS1_PORT  TCP port (default: a free port in 20000-29999)
 #   HFS_NFS1_BIN   prebuilt hfs-nfs1-dev (default: go build from this repo)
+#   HFS_NFS1_REMOUNT_BEFORE_RESTART=1  unmount and remount before the server
+#                  restart (variant B). The default (variant A) keeps the
+#                  mount across the restart; on Fedora 45 its final umount
+#                  then fails with EBUSY (finding NFS1-F1, open for NFS3).
 set -uo pipefail
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
@@ -106,8 +110,9 @@ start_server() {
 command -v mount.nfs >/dev/null || [ -x /sbin/mount.nfs ] || [ -x /usr/sbin/mount.nfs ] || die preflight "mount.nfs missing (install nfs-common or nfs-utils)"
 for t in findmnt timeout cmp dd sync; do command -v "$t" >/dev/null || die preflight "$t missing"; done
 if [ -n "$SUDO" ]; then
-	$SUDO -v || die preflight "sudo is needed for mount and umount"
+	$SUDO -n true || die preflight "passwordless sudo (sudo -n) is needed for mount and umount"
 fi
+case "${HFS_NFS1_REMOUNT_BEFORE_RESTART:-0}" in 0 | 1) ;; *) die preflight "HFS_NFS1_REMOUNT_BEFORE_RESTART must be 0 or 1" ;; esac
 PORT=${HFS_NFS1_PORT:-}
 if [ -z "$PORT" ]; then
 	for _ in $(seq 1 50); do
@@ -162,6 +167,21 @@ else
 	die read-back "data differs or read failed: $(cat "$RUN/read1.err")"
 fi
 
+# --- optional variant B: a fresh mount before the restart -------------------
+VARIANT=A
+case "${HFS_NFS1_REMOUNT_BEFORE_RESTART:-0}" in
+1)
+	VARIANT=B
+	if $SUDO timeout 20 umount "$MNT" && $SUDO timeout 30 mount -t nfs -o "$OPTS" 127.0.0.1:/ "$MNT" && is_our_mount; then
+		pass remount-before-restart
+	else
+		die remount-before-restart "umount or mount failed"
+	fi
+	;;
+*) ;;
+esac
+say "variant $VARIANT (A: mount kept across the restart; B: remounted before it)"
+
 # --- restart the server and read back again ---------------------------------
 stop_server || say "note: server exit status $? (see $RUN/server-1.err)"
 port_taken "$PORT" && die restart "port $PORT still busy after stop"
@@ -176,6 +196,8 @@ fi
 if $SUDO timeout 20 umount "$MNT" && $SUDO timeout 30 mount -t nfs -o "$OPTS" 127.0.0.1:/ "$MNT" && timeout 60 cmp -s "$RUN/payload" "$F"; then
 	pass remount-read-back
 else
-	die remount-read-back "remount or compare failed"
+	note=
+	[ "$VARIANT" = A ] && note=" (variant A: an EBUSY umount here is open finding NFS1-F1)"
+	die remount-read-back "remount or compare failed$note"
 fi
 exit 0
