@@ -39,8 +39,9 @@ HomelabFS daemon
 Preferred ownership is per volume, not per physical node or the whole filesystem. Any admitted node can originate writes for the same volume. The preferred owner retains the complete ordered committed memory view and may serve it before local disk persistence. The originating writer supplies local durable journal evidence; an owner-originated write instead requires a distinct synchronous partner's memory receipt. Replica placement, write origin and preferred ownership are distinct roles. The [normal contract](spec/Replication-protocol.md) selects one outstanding grant
 per closure, origin-local durable choice/result and explicit owner selection and
 publication. A remote origin needs O+A, without a third mandatory synchronous
-host; an owner-origin operation needs A+B. This is unimplemented and unproven
-pending `dz3`, not a fixed-owner two-of-three proof.
+host; an owner-origin operation needs A+B. This is only partly wired (behind the
+off-by-default `all_origin` switch), has never run on the lab and is unproven
+beyond the bounded `dz3` models; it is not a fixed-owner two-of-three proof.
 
 Example placement (partner assignments are illustrative):
 

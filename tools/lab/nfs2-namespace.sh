@@ -11,6 +11,13 @@
 # created itself, and refuses to start if the port is taken or anything is
 # mounted in its run directory.
 #
+# Every step must reach the server (task 655): the mount must be an NFS
+# mount at the run's own mountpoint (stat -f and findmnt -T), all paths are
+# absolute, the script works from its run directory, the mount's
+# mountstats WRITE count must grow after the file write and fsync, and at
+# the end each of MKDIR, CREATE, LINK, SYMLINK, RENAME, REMOVE, RMDIR and
+# SETATTR must have grown. A step that ran anywhere else fails the run.
+#
 # Exit status: 0 every step passed (RESULT ALL STEPS PASS), 1 a step failed
 # (RESULT FAIL) or setup failed (RESULT INCOMPLETE). The run directory is
 # removed only on exit 0.
@@ -50,6 +57,27 @@ port_taken() {
 	fi
 	(exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null && return 0
 	return 1
+}
+
+# op_count OP: the mount's count of NFS operation OP (mountstats).
+op_count() {
+	awk -v m="$MNT" -v op="$1:" '$1 == "device" { keep = ($5 == m) } keep && $1 == op { print $2; exit }' /proc/self/mountstats
+}
+
+# on_mount PATH: PATH is absolute and lies on the NFS mount MNT.
+on_mount() {
+	local fstype target
+	case "$1" in /*) ;; *) return 1 ;; esac
+	fstype=$(stat -f -c %T "$1" 2>/dev/null)
+	target=$(findmnt -n -o TARGET -T "$1" 2>/dev/null)
+	[ "$fstype" = nfs ] && [ "$target" = "$MNT" ]
+}
+
+# grew OP BEFORE: OP's count on MNT grew since BEFORE.
+grew() {
+	local now
+	now=$(op_count "$1")
+	[ -n "$now" ] && [ "$now" -gt "${2:-0}" ]
 }
 
 is_our_mount() {
@@ -112,7 +140,7 @@ trap 'fail interrupted; exit 1' INT TERM
 # --- preflight --------------------------------------------------------------
 [ "$(uname -s)" = Linux ] || die preflight "Linux only"
 command -v mount.nfs >/dev/null || [ -x /sbin/mount.nfs ] || [ -x /usr/sbin/mount.nfs ] || die preflight "mount.nfs missing (install nfs-common or nfs-utils)"
-for c in findmnt timeout stat readlink truncate getconf; do command -v "$c" >/dev/null || die preflight "$c missing"; done
+for c in findmnt timeout stat readlink truncate getconf awk; do command -v "$c" >/dev/null || die preflight "$c missing"; done
 if [ -n "$SUDO" ]; then
 	$SUDO -n true || die preflight "passwordless sudo (sudo -n) is needed for mount and umount"
 fi
@@ -130,6 +158,7 @@ case "$PORT" in '' | *[!0-9]*) die preflight "no usable port" ;; esac
 port_taken "$PORT" && die preflight "port $PORT is already in use; refusing"
 RUN=$(mktemp -d "${TMPDIR:-/tmp}/hfs-nfs2.XXXXXX") || die preflight mktemp
 MNT=$RUN/mnt
+cd "$RUN" || die preflight "cd $RUN"
 mkdir "$MNT" || die preflight "mkdir $MNT"
 if findmnt -n -M "$MNT" >/dev/null 2>&1 || findmnt -rn -o TARGET | grep -q "^$RUN"; then
 	MNT=
@@ -158,12 +187,23 @@ OPTS="vers=3,proto=tcp,port=$PORT,mountport=$PORT,mountproto=tcp,nolock,soft,tim
 $SUDO timeout 30 mount -t nfs -o "$OPTS" 127.0.0.1:/ "$MNT" 2>"$RUN/mount.err" || die mount "$(tr '\n' ' ' <"$RUN/mount.err")"
 is_our_mount || die mount "mountpoint does not show 127.0.0.1:/"
 pass "mount ($OPTS)"
+on_mount "$MNT" || die on-mount "$MNT is not on the NFS mount (stat -f: $(stat -f -c %T "$MNT" 2>/dev/null))"
+pass on-mount
+OPS="MKDIR CREATE LINK SYMLINK RENAME REMOVE RMDIR SETATTR"
+declare -A BEFORE
+for op in $OPS; do BEFORE[$op]=$(op_count "$op"); done
 STAGE=steps
 
 # --- namespace ----------------------------------------------------------------
 M=$MNT
 check mkdir t mkdir -p "$M/a/b/c"
-check create-write t sh -c "printf hello >'$M/a/f' && [ \"\$(cat '$M/a/f')\" = hello ]"
+WRITES=$(op_count WRITE)
+check create-write t sh -c "printf hello >'$M/a/f' && sync '$M/a/f' && [ \"\$(cat '$M/a/f')\" = hello ]"
+if grew WRITE "$WRITES"; then
+	pass "write-reached-server (WRITE count $WRITES -> $(op_count WRITE))"
+else
+	fail write-reached-server "mountstats WRITE count ${WRITES:-?} -> $(op_count WRITE): the write did not reach the server"
+fi
 check exclusive-create t sh -c "set -C; : >'$M/a/x' && ! true >'$M/a/x'"
 check hard-link t sh -c "ln '$M/a/f' '$M/a/b/g' && [ \"\$(stat -c %h '$M/a/f')\" = 2 ] && [ \"\$(stat -c %i '$M/a/f')\" = \"\$(stat -c %i '$M/a/b/g')\" ]"
 check symlink-readlink t sh -c "ln -s '../f two' '$M/a/b/l' && [ \"\$(readlink '$M/a/b/l')\" = '../f two' ]"
@@ -190,5 +230,9 @@ if [ "$(id -u)" = 0 ]; then
 else
 	check permission-error t sh -c "mkdir '$M/ro' && chmod 0555 '$M/ro' && ! true >'$M/ro/denied' 2>/dev/null && chmod 0755 '$M/ro'"
 fi
+# --- every namespace and attribute call reached the server --------------------
+missing=
+for op in $OPS; do grew "$op" "${BEFORE[$op]}" || missing="$missing $op(${BEFORE[$op]:-?}->$(op_count "$op"))"; done
+if [ -z "$missing" ]; then pass ops-reached-server; else fail ops-reached-server "mountstats counts did not grow:$missing"; fi
 STAGE=done
 exit 0

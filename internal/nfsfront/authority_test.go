@@ -121,6 +121,9 @@ func TestAuthorityGrantRules(t *testing.T) {
 	if err := a.Grant(3); err != nil {
 		t.Fatal(err)
 	}
+	if a.Quiesced() {
+		t.Fatal("quiesced while serving")
+	}
 	if a.Grant(4) == nil {
 		t.Fatal("grant while serving")
 	}
@@ -255,11 +258,12 @@ func assertNoReply(t *testing.T, conn net.Conn) {
 }
 
 // TestRevokeBoundedWhileServiceCallRuns replaces the NFS4 round-0
-// TestRevokeTimeoutKeepsDomainOpen. Review round 1 (bounded drain) changed
-// the outcome: a call still in the service after the drain limit no longer
-// keeps the domain open. Revoke reports closed after the limit, the call's
-// connection is reset and its reply never sent, and only Grant still waits
-// (ErrNotClosed) until the call has left the service.
+// TestRevokeTimeoutKeepsDomainOpen. Review round 4 (one meaning of
+// "closed") changed the outcome again: Revoke is bounded by the drain
+// limit, but while a call is still in the service the domain is not closed,
+// so Revoke returns ErrNotClosed (fail closed), Quiesced is false and Grant
+// refuses. Once the call has returned, its reply is dropped and a second
+// Revoke reports closed.
 func TestRevokeBoundedWhileServiceCallRuns(t *testing.T) {
 	g := &opHold{}
 	auth := NewAuthority()
@@ -272,8 +276,8 @@ func TestRevokeBoundedWhileServiceCallRuns(t *testing.T) {
 	release := g.holdNext(t, fsapi.Getattr)
 	conn := sendHeld(t, r, g, procGetattr, fhArgs(root).b)
 	start := time.Now()
-	if err := auth.Revoke(context.Background()); err != nil {
-		t.Fatal("Revoke with a call held in the service", err)
+	if err := auth.Revoke(context.Background()); !errors.Is(err, ErrNotClosed) {
+		t.Fatal("Revoke with a call held in the service must not report closed:", err)
 	}
 	if d := time.Since(start); d > 5*time.Second {
 		t.Fatal("Revoke not bounded by the drain limit:", d)
@@ -286,6 +290,12 @@ func TestRevokeBoundedWhileServiceCallRuns(t *testing.T) {
 	}
 	release()
 	assertNoReply(t, conn)
+	if err := auth.Revoke(context.Background()); err != nil {
+		t.Fatal("Revoke after the call returned", err)
+	}
+	if !auth.Quiesced() {
+		t.Fatal("Revoke returned nil but not quiesced")
+	}
 	grantSoon(t, auth, 2)
 }
 
