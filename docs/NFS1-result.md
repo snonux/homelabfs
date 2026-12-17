@@ -168,9 +168,9 @@ unmount in cleanup is also a `FAIL EXTRA` and never a clean pass.
 - One host (Fedora 45, loopback), one client, one 256 KiB file.
 
 **Finding NFS1-F1 (open, for NFS3 task `655` and gate G8; not fixed in
-455).** NFS3 status: not explained yet; the diagnostic script
-`tools/lab/nfs3-f1-diag.sh` and the runs for it are in
-[NFS3 result section 4](NFS3-result.md#4-nfs1-f1-status-and-the-local-diagnostic-run).
+455).** NFS3 status: client-side; the umount succeeds by itself after about
+3 s. Gate G8 allows 15 s of normal umount retries, under two conditions
+([NFS3 result section 4](NFS3-result.md#4-nfs1-f1-result-clean-shutdown-and-the-g8-rule)).
 
 - The client mount survived the server restart and served the read-back
   afterwards. But the first `umount` after that restart failed with "device is

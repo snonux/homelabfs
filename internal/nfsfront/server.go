@@ -66,7 +66,8 @@ type Server struct {
 	closed   bool
 	listener []net.Listener
 	conns    map[net.Conn]bool
-	wg       sync.WaitGroup
+	wg       sync.WaitGroup // Serve loops
+	connWG   sync.WaitGroup // connections
 	drc      *drc
 	trace    *tracer
 	stop     chan struct{} // closed by Close
@@ -143,7 +144,7 @@ func (s *Server) Serve(l net.Listener) error {
 			return nil
 		}
 		s.conns[conn] = true
-		s.wg.Add(1)
+		s.connWG.Add(1)
 		s.mu.Unlock()
 		go s.serveConn(conn)
 	}
@@ -167,24 +168,53 @@ func (s *Server) admit(a net.Addr) bool {
 	return false
 }
 
-// Close stops accepting, closes every connection and waits for in-flight
-// calls. An admitted fsapi request still completes inside the service.
+// closeLinger bounds how long a closing connection waits for the client's
+// own FIN after the server's.
+const closeLinger = 2 * time.Second
+
+// Close shuts down cleanly (task 655, NFS1-F1): every call in progress is
+// answered, then each connection ends with a normal FIN (closeGracefully),
+// then the listeners close. Calls not yet read are not run; the client
+// sends them again after it reconnects. An admitted fsapi request still
+// completes inside the service.
 func (s *Server) Close() error {
 	s.mu.Lock()
 	if !s.closed {
 		close(s.stop)
 	}
 	s.closed = true
+	// Wake connections waiting for a call; one in a call finishes it first.
+	for c := range s.conns {
+		_ = c.SetReadDeadline(time.Now())
+	}
+	s.mu.Unlock()
+	s.connWG.Wait()
+	s.mu.Lock()
 	var err error
 	for _, l := range s.listener {
 		err = errors.Join(err, l.Close())
 	}
-	for c := range s.conns {
-		_ = c.Close()
-	}
 	s.mu.Unlock()
 	s.wg.Wait()
 	return err
+}
+
+func (s *Server) isClosed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
+}
+
+// closeGracefully sends FIN, discards what the client still sends until its
+// own FIN (or closeLinger), then closes. Closing with unread data would send
+// a reset instead.
+func closeGracefully(conn net.Conn) {
+	if tcp, ok := conn.(*net.TCPConn); ok {
+		_ = tcp.CloseWrite()
+		_ = conn.SetReadDeadline(time.Now().Add(closeLinger))
+		_, _ = io.Copy(io.Discard, conn)
+	}
+	_ = conn.Close()
 }
 
 // serveConn answers calls in order. One connection never runs two calls at
@@ -201,15 +231,20 @@ func (s *Server) serveConn(conn net.Conn) {
 	defer func() {
 		s.mu.Lock()
 		delete(s.conns, conn)
+		closing := s.closed
 		s.mu.Unlock()
-		_ = conn.Close()
+		if closing {
+			closeGracefully(conn)
+		} else {
+			_ = conn.Close()
+		}
 		ev := TraceEvent{Event: "close"}
 		if why != nil {
 			ev.Err = why.Error()
 		}
 		ct.event(ev)
 		<-s.slots
-		s.wg.Done()
+		s.connWG.Done()
 	}()
 	var peer netip.Addr
 	if tcp, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
@@ -218,6 +253,12 @@ func (s *Server) serveConn(conn net.Conn) {
 	r := bufio.NewReaderSize(conn, 64<<10)
 	for {
 		_ = conn.SetReadDeadline(time.Now().Add(s.c.IdleTimeout))
+		// After the deadline is set: Close either is seen here or resets
+		// the deadline to now after this point.
+		if s.isClosed() {
+			why = net.ErrClosed
+			return
+		}
 		if _, why = r.Peek(1); why != nil {
 			return
 		}

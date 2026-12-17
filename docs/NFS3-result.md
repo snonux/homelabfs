@@ -4,8 +4,9 @@
 `internal/nfsfront`, `cmd/hfs-nfs1-dev`, `tools/lab/nfs3-f1-diag.sh`
 
 Status, 2026-12-17: implemented and tested in Go in the cloud container
-(no NFS kernel client there). Finding NFS1-F1 is **not yet explained**: the
-diagnostic script for it is written and waits for a local Fedora run
+(no NFS kernel client there). Finding NFS1-F1 is client-side and clears by
+itself after about 3 s, so gate G8 allows a normal umount to be retried for
+up to 15 s after a restart. Two conditions remain before G8 relies on that
 (section 4). Off by default, as in NFS1: no existing command imports
 `nfsfront`; `daemoncli` and `cmd/homelabfs` are unchanged.
 
@@ -19,6 +20,7 @@ diagnostic script for it is written and waits for a local Fedora run
 | COMMIT verifier | random per server instance | unchanged; pinned by a test: equal to WRITE's within an instance, new after a restart, absent when the Sync fails |
 | Retransmissions | every call ran again | bounded duplicate request cache for non-idempotent calls |
 | Stalled connections | held a slot until they closed | idle deadline (default 6 min) and per-record deadline (default 30 s) for reads and replies |
+| Server shutdown | listener, then every connection closed at once: an in-flight reply lost, a reset if a call was unread | in-flight replies finished, then FIN on each connection, then the listener |
 | Debugging | none | `hfs-nfs1-dev serve --trace FILE`: one JSON line per refused or opened connection, call, reply or missing reply, and close |
 
 Why the CREATE change: `fsapi` says directory durability is explicit
@@ -123,56 +125,173 @@ hanging. Other mutants: dropping the arguments from the cache key fails
 - The idle deadline (6 min) is above the Linux client's own idle disconnect
   (5 min). A client that keeps a call half sent for 30 s is disconnected.
 
-## 4. NFS1-F1: status and the local diagnostic run
+## 4. NFS1-F1: result, clean shutdown and the G8 rule
 
-Not explained yet; nothing in this task changes MOUNT UMNT. What the code
-rules out or makes visible:
+### 4.1 Script bug found in the first local run (fixed)
 
-- (a) The test holding the mount: `nfs1-gonogo.sh` runs nothing in the
-  background inside the mount, and the server's files are outside it. The
-  diagnostic script now checks this directly at the first failed umount: fd,
-  cwd, root, exe and memory maps under the mountpoint, for the caller's
-  processes, and for all processes with `HFS_NFS3_DIAG_KERNEL=1`.
-- (b) A lost or unanswered reply after the reconnect: the server answers
-  every decodable call on its connection in order; the only silent drop is
-  a record whose RPC header does not decode, and the trace logs that as
-  `noreply`. The trace also logs refused connections, for example a
-  reconnect from an unreserved port (the dev server admits reserved ports
-  only). The script summarises calls without a reply line.
-- Then client state: mountstats and `/proc/fs/nfsfs` at each phase, and
-  with `HFS_NFS3_DIAG_KERNEL=1` the RPC task lists in debugfs, rpcdebug
-  (rpc: call, xprt, trans; nfs: mount, client, vfs) and sunrpc and nfs
-  tracepoints in a private trace instance. A pending RPC task that holds an
-  open context would show there and would clear within the soft timeout.
-- UMNT: `HFS_NFS3_DIAG_UMOUNT=internal` unmounts with `umount -i` (no
-  `umount.nfs`, no UMNT call) to separate the client from the UMNT path.
-- Ideas from review: `HFS_NFS3_DIAG_WAIT=N` waits before the first umount;
-  the script always retries the plain umount once per second for 30 s and
-  records when it first succeeds. `HFS_NFS3_DIAG_KNFSD=1` runs the same
-  sequence against the stock knfsd, restarted with `rpc.nfsd 0` and
-  `rpc.nfsd 8`, on a run-owned loopback export; it refuses if nfs-server is
-  active or anything is exported.
+The first local run (orchestrator, Fedora 45, kernel 7.3.4, nfs-utils
+2.9.2-rc1) found that `nfs3-f1-diag.sh` did not test the mount at all.
+`snapshot()` ran `for f in servers volumes` without a `local f`. Bash
+locals are dynamically scoped, so this overwrote `sequence()`'s `f`. Every
+dd, sync and read after the first snapshot used the relative path
+`volumes` in the caller's working directory: mountstats showed WRITE 0,
+CREATE 0 and READ 0 on the mount. A tracing wrapper showed that
+`nfs1-gonogo.sh` was not affected: its server got CREATE 1, WRITE 4 and
+READ 10 calls, so the NFS1 GO evidence stands.
 
-Runs for the orchestrator (Fedora, loopback, soft; build first and pass
-`HFS_NFS1_BIN`; sudo is used only for mount and umount unless a `KERNEL` or
-`KNFSD` run is chosen):
+Fixes, in both scripts unless noted:
+
+- every function variable is `local`;
+- the script runs from its run directory, so a stray relative path cannot
+  reach the caller's directory;
+- before writing, the file path must be absolute and its directory must be
+  the NFS mount (`stat -f -c %T` is `nfs`, `findmnt -T` names the mount);
+- the mount's WRITE count in `/proc/self/mountstats` must grow across the
+  write and fsync, and READ must grow across each read. A write that does
+  not reach the server fails the run;
+- `nfs3-f1-diag.sh` mounts again after a successful umount and compares the
+  data with O_DIRECT. Lost data fails the run (exit 1).
+
+`tools/lab/test_nfs_scripts.py` checks this. Red first, against the old
+scripts:
+
+- the loop-variable check found `snapshot: f`;
+- with a tmpfs double in place of NFS, the old diagnostic wrote `volumes`
+  into the caller's directory (the bug, reproduced);
+- the old go/no-go script passed its go criterion on the tmpfs.
+
+Now both scripts refuse the double ("is not on the NFS mount") and write
+nothing outside their run directory.
+
+### 4.2 Corrected local results (orchestrator, with the fix)
+
+Every run: mountstats READ 10, WRITE 4, CREATE 1.
+
+| Run | F1 | Umount |
+|---|---|---|
+| default (umount.nfs helper), 2 runs | 1 of 2 | attempts 1-3 EBUSY, attempt 4 OK after 3.2 s |
+| `umount -i` (no helper, no UMNT call) | reproduced | busy for 3.2 s, then OK |
+| wait 10 s before the umount, 1 run | not reproduced | |
+| rpcdebug plus tracepoints, 7 runs | 0 of 7 | the tracing changes the timing |
+
+- The trace shows every call answered (0 calls without a reply).
+- In the reproducing run, the client reconnected after the restart from a
+  new source port (971 to 844), and its transport connect count went from 2
+  to 4. The second server's connection closed with EOF exactly when the
+  umount succeeded.
+- In the run that did not reproduce, the client reconnected from the same
+  port (712), and the connect count stayed at 2.
+- Unrelated to F1: after the restart the client loops READDIR (NOTSUPP until
+  NFS2) and GETATTR about 25 times.
+
+### 4.3 Analysis (one round, by observer decision; no deeper client hunt)
+
+- **The cause is on the client side.** It is not the UMNT call:
+  `umount -i` shows it too. The server answers every call.
+- **It clears by itself after about 3 s.** It disappears with a 10 s wait.
+  The 3.2 s matches the 3 s reconnect back-off (`RPC_REESTABLISH_TIMEOUT`).
+  To our reading of the Linux source (not checked against 7.3), the sunrpc
+  TCP transport arms that back-off when the server closes the connection
+  first (`xs_tcp_state_change`, `TCP_CLOSE_WAIT`/`TCP_CLOSING`).
+- **Likely sequence.** The extra connect attempt and the new source port in
+  the reproducing run point to an RPC issued while the old connection was
+  still being torn down or the server was down. That RPC then waited out
+  the back-off. Something on the client held the mount until it finished.
+  The likeliest holder is a process blocked in a call on the mount, perhaps
+  the one behind the READDIR loop: the kernel client does not send READDIR
+  on its own. It was not identified.
+- **Status.** This is an inference that fits all the numbers. It is not
+  proven.
+
+**Server side.** Before this round, `Close` closed the listener and then
+every connection at once, with Go's default (no `SO_LINGER`):
+
+- an idle connection got a normal FIN;
+- a call in progress lost its reply;
+- a pipelined call not yet read made the kernel send a **reset**.
+  `TestCloseFinishesInFlightReplyThenFIN` failed red with "connection reset
+  by peer".
+
+`Close` now shuts down cleanly:
+
+1. it wakes idle connections at once;
+2. it lets a call in progress finish and send its reply;
+3. it sends FIN (`CloseWrite`), discards anything still arriving until the
+   client's FIN (at most 2 s), and only then closes, so it never sends a
+   reset;
+4. it closes the listeners last.
+
+Unread calls are not run; the client sends them again after it reconnects.
+Tests: `TestCloseFinishesInFlightReplyThenFIN` and
+`TestCloseEndsIdleConnectionWithFIN`.
+
+In F1's runs the connection was idle at the restart, so the old server
+already sent a plain FIN. This change is therefore **not expected to remove
+F1**. It removes lost replies and resets for clients that are busy during a
+restart. One round did not settle F1, so per the observer decision the hunt
+stops here.
+
+### 4.4 Gate G8 rule (observer decision, 2026-12-17)
+
+After a server restart, gate G8 allows a **normal** umount to be retried
+for up to 15 s:
+
+- a forced or lazy unmount always fails the gate;
+- a wait over 15 s fails the gate;
+- every wait time is recorded.
+
+`nfs3-f1-diag.sh` prints each wait with its G8 classification.
+`nfs1-gonogo.sh`'s remount step retries a plain umount for up to 15 s and
+prints the wait.
+
+G8 relies on this rule only after two conditions hold:
+
+1. **Hard mount on Rocky.** The same behaviour is seen with a `hard` mount
+   on Rocky's 5.14 kernel. This runs on rocky.lan, loopback, disposable,
+   with `HFS_NFS3_DIAG_MOUNT=hard`; the script refuses that mode on any
+   other host.
+2. **No data loss.** No written data is lost in the runs that show EBUSY.
+   The script checks this with a fresh mount after each successful umount.
+
+### 4.5 Runs for the orchestrator
+
+On Fedora: loopback, soft mount. Build first and pass `HFS_NFS1_BIN`. Sudo
+is used only for mount and umount.
 
 ```sh
 go build -o /tmp/hfs-nfs1-dev ./cmd/hfs-nfs1-dev
 export HFS_NFS1_BIN=/tmp/hfs-nfs1-dev
-tools/lab/nfs3-f1-diag.sh                                   # 1. reproduce, trace, 30 s of retries
-HFS_NFS3_DIAG_UMOUNT=internal tools/lab/nfs3-f1-diag.sh     # 2. without umount.nfs and UMNT
-HFS_NFS3_DIAG_WAIT=10 tools/lab/nfs3-f1-diag.sh             # 3. wait before the first umount
-HFS_NFS3_DIAG_KERNEL=1 tools/lab/nfs3-f1-diag.sh            # 4. rpcdebug, tracepoints, RPC tasks (sudo)
-HFS_NFS1_REMOUNT_BEFORE_RESTART=1 tools/lab/nfs3-f1-diag.sh # 5. control: variant B
-HFS_NFS3_DIAG_KNFSD=1 tools/lab/nfs3-f1-diag.sh             # 6. optional: knfsd comparison (sudo)
+HFS_NFS3_DIAG_REPEAT=20 tools/lab/nfs3-f1-diag.sh                          # count F1 and the umount waits
+HFS_NFS3_DIAG_REPEAT=10 HFS_NFS3_DIAG_SOCKETS=1 tools/lab/nfs3-f1-diag.sh  # plus ss -tanpi and /proc/net/tcp
+tools/lab/nfs1-gonogo.sh                                                   # write proof, 15 s umount allowance
 ```
 
-Exit 0: not reproduced; 2: reproduced (the `RESULT hfs:` line says whether
-it cleared within 30 s); 1: incomplete; 3: cleanup failed. The run
-directory is always kept as evidence.
+The repeat mode runs each pass in its own run directory and prints:
 
-`HFS_NFS3_DIAG_MOUNT=hard` is **for rocky.lan only** (the script refuses it
-on any other host) and is not to be run on the laptop. It is the same
-sequence with a `hard` mount; in cleanup it restarts the server before it
-unmounts, so the hard mount can drain.
+- `REPEAT SUMMARY: N runs: F1 not reproduced …, F1 reproduced …,
+  incomplete or data lost …, cleanup failed …`;
+- every umount wait and how many were over 15 s.
+
+It refuses `HFS_NFS3_DIAG_KERNEL=1`, because the tracing hides F1. With
+`HFS_NFS3_DIAG_SOCKETS=1`, each pass writes `ss -tanpi` and the
+`/proc/net/tcp{,6}` rows for the port into its snapshots: after the restart,
+after the read, and at the first failed umount.
+
+On rocky.lan only (condition 1 of section 4.4):
+
+```sh
+HFS_NFS3_DIAG_MOUNT=hard HFS_NFS3_DIAG_REPEAT=10 tools/lab/nfs3-f1-diag.sh
+```
+
+Exit codes of a single pass:
+
+| Exit | Meaning |
+|---|---|
+| 0 | not reproduced |
+| 2 | reproduced; the `RESULT hfs:` line gives the wait and its G8 class |
+| 1 | incomplete, or data lost |
+| 3 | cleanup failed |
+
+The earlier settings still work: `HFS_NFS3_DIAG_UMOUNT=internal`,
+`HFS_NFS3_DIAG_WAIT=N`, `HFS_NFS3_DIAG_KERNEL=1`, `HFS_NFS3_DIAG_KNFSD=1`,
+and `HFS_NFS1_REMOUNT_BEFORE_RESTART=1` for variant B.

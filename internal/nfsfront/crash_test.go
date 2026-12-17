@@ -138,10 +138,8 @@ func dialAddr(t *testing.T, addr string) *client {
 	return &client{t: t, conn: conn, cred: fsapi.Cred{UID: uint32(os.Geteuid()), GID: uint32(os.Getegid())}}
 }
 
-// sendNoReply sends one NFS call and expects the connection to end without
-// any reply, because the server dies first. c.xid stays the sent xid.
-func (c *client) sendNoReply(proc uint32, args []byte) {
-	c.t.Helper()
+// encodeCall returns one record body for an NFS call with c's next xid.
+func (c *client) encodeCall(proc uint32, args []byte) []byte {
 	c.xid++
 	e := &encoder{}
 	e.uint32(c.xid)
@@ -161,8 +159,15 @@ func (c *client) sendNoReply(proc uint32, args []byte) {
 	e.uint32(authNone)
 	e.opaque(nil)
 	e.b = append(e.b, args...)
+	return e.b
+}
+
+// sendNoReply sends one NFS call and expects the connection to end without
+// any reply, because the server dies first. c.xid stays the sent xid.
+func (c *client) sendNoReply(proc uint32, args []byte) {
+	c.t.Helper()
 	_ = c.conn.SetDeadline(time.Now().Add(60 * time.Second))
-	if err := writeRecord(c.conn, e.b); err != nil {
+	if err := writeRecord(c.conn, c.encodeCall(proc, args)); err != nil {
 		c.t.Fatal(err)
 	}
 	if msg, err := readRecord(c.conn); err == nil {

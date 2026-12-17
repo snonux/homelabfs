@@ -2,7 +2,7 @@
 
 [Direction](Direction.md) · [Architecture](Architecture.md) · [Platform interfaces](Platform-interfaces.md)
 
-Status: plan, 2026-12-17. NFS1 (`455`) has a first slice in `internal/nfsfront`, off by default, tested in Go; it ended in **GO** with a real Linux client (7 of 7 runs, go criterion), with one open finding for NFS3 ([NFS1 result](NFS1-result.md)). NFS3 (`655`) added commit-before-reply for CREATE, durable EXCLUSIVE CREATE, a duplicate request cache, connection deadlines and crash tests, tested in Go; NFS1-F1 waits for a local diagnostic run ([NFS3 result](NFS3-result.md)).
+Status: plan, 2026-12-17. NFS1 (`455`) has a first slice in `internal/nfsfront`, off by default, tested in Go; it ended in **GO** with a real Linux client (7 of 7 runs, go criterion), with one open finding for NFS3 ([NFS1 result](NFS1-result.md)). NFS3 (`655`) added commit-before-reply for CREATE, durable EXCLUSIVE CREATE, a duplicate request cache, connection deadlines and crash tests, tested in Go; NFS1-F1 is client-side and clears after about 3 s; G8 allows 15 s of umount retries, conditionally ([NFS3 result](NFS3-result.md)).
 
 ## Decision (Paul, 2026-12-17)
 
@@ -105,7 +105,7 @@ Run by NFS8 on f3 and Rocky with the real single-node daemon and stock kernel.
 | G5 | mmap with `MS_SYNC` on a 4 MiB file within a stated time (the old T5) |
 | G6 | flock and POSIX locks between processes in one guest |
 | G7 | Two pods with SELinux enforcing on one mount |
-| G8 | Daemon restart with open files: I/O waits, then continues or fails clearly |
+| G8 | Daemon restart with open files: I/O waits, then continues or fails clearly. A normal umount after the restart may be retried for up to 15 s (NFS1-F1); never forced or lazy, longer fails, every wait recorded. This holds only once a `hard` mount on Rocky 5.14 shows the same behaviour and no data is lost in the EBUSY runs ([NFS3 result 4.4](NFS3-result.md#44-gate-g8-rule-observer-decision-2026-12-17)) |
 | G9 | SQLite WAL workload with integrity check, across a restart |
 | G10 | Daemon stopped or authority lost: no access to the directory below, no successful write |
 

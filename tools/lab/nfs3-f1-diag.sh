@@ -22,6 +22,11 @@
 #       or anything is exported or configured in /etc/exports.
 #
 # Other settings:
+#   HFS_NFS3_DIAG_REPEAT=N   run the hfs sequence N times (each its own run
+#       directory) and print how often F1 appeared and each umount wait;
+#       refused with HFS_NFS3_DIAG_KERNEL=1, whose tracing hides F1
+#   HFS_NFS3_DIAG_SOCKETS=1  capture "ss -tanpi" and /proc/net/tcp{,6} rows
+#       for the port after the restart and at the first failed umount
 #   HFS_NFS3_DIAG_WAIT=N     seconds to wait before the first umount (0)
 #   HFS_NFS3_DIAG_UMOUNT=helper|internal  umount through umount.nfs (the
 #       default; it sends MOUNT UMNT first) or with "umount -i" (no helper,
@@ -31,16 +36,24 @@
 #   HFS_NFS3_DIAG_MOUNT=soft|hard  soft (default) is for the laptop. "hard"
 #       is FOR rocky.lan ONLY: the script refuses it on any other host.
 #
+# Every run proves its I/O reached the server: the file path is absolute and
+# on the NFS mount (stat -f type nfs, findmnt -T), and the mount's WRITE and
+# READ counts in /proc/self/mountstats grow. After the umount it mounts
+# again and compares the data (no loss in a run that showed EBUSY).
+# Gate G8 allows a plain umount to be retried for up to 15 s after a server
+# restart; each wait is printed with that classification.
+#
 # Mount options: soft,timeo=30,retrans=2 on loopback, so a dead server
 # cannot leave a stuck mount. Every command that touches the mount has a
 # timeout. It mounts and unmounts only the mountpoint it created; it refuses
 # if the port is taken or anything is mounted in its run directory. The run
 # directory is always kept: it is the evidence. Exit: 0 F1 not reproduced,
 # 2 F1 reproduced (an umount failed at least once), 1 the run did not get
-# that far, 3 cleanup left the mount or a debug setting behind.
+# that far or lost data, 3 cleanup left the mount or a debug setting behind.
 set -uo pipefail
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
+SELF=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 SUDO=sudo
 [ "$(id -u)" = 0 ] && SUDO=
 RUN= MNT= SERVER_PID= KMNT= KEXPORT= KNFSD_STARTED=0
@@ -50,6 +63,9 @@ KERNEL=${HFS_NFS3_DIAG_KERNEL:-0}
 KNFSD=${HFS_NFS3_DIAG_KNFSD:-0}
 WAIT=${HFS_NFS3_DIAG_WAIT:-0}
 UMOUNT_KIND=${HFS_NFS3_DIAG_UMOUNT:-helper}
+REPEAT=${HFS_NFS3_DIAG_REPEAT:-1}
+SOCKETS=${HFS_NFS3_DIAG_SOCKETS:-0}
+G8_ALLOWANCE=15
 
 say() { printf '%s %s\n' "$(date +%T.%N | cut -c1-12)" "$*"; }
 die() { say "FAIL $1${2:+: $2}"; exit 1; }
@@ -72,7 +88,9 @@ mounted_from() {
 
 # snapshot PHASE DIR: mountstats and nfsfs state of the mount at DIR.
 snapshot() {
-	local out=$RUN/snap-$1
+	# Every variable is local: bash locals are dynamically scoped, and an
+	# unscoped loop variable here once overwrote sequence's file path.
+	local out=$RUN/snap-$1 f
 	mkdir -p "$out"
 	awk -v m="$2" '$1 == "device" { keep = ($5 == m) } keep' /proc/self/mountstats >"$out/mountstats" 2>&1
 	for f in servers volumes; do cat "/proc/fs/nfsfs/$f" >"$out/nfsfs-$f" 2>&1; done
@@ -82,7 +100,39 @@ snapshot() {
 		$SUDO sh -c 'for f in /sys/kernel/debug/sunrpc/rpc_clnt/*/tasks; do echo "== $f"; cat "$f"; done' >"$out/rpc-tasks" 2>&1
 		$SUDO sh -c 'for f in /sys/kernel/debug/sunrpc/rpc_xprt/*/info; do echo "== $f"; cat "$f"; done' >"$out/rpc-xprt" 2>&1
 	fi
+	[ "$SOCKETS" = 1 ] && sockets "$out"
 	say "snapshot $1 -> $out"
+}
+
+# sockets OUT: TCP state of every socket on the server port.
+sockets() {
+	local out=$1 hex
+	hex=$(printf ':%04X ' "$PORT")
+	ss -tanpi "( sport = :$PORT or dport = :$PORT )" >"$out/ss-tanpi" 2>&1
+	{ head -n 1 /proc/net/tcp; grep -F "$hex" /proc/net/tcp; grep -hF "$hex" /proc/net/tcp6 2>/dev/null; } >"$out/proc-net-tcp" 2>&1
+}
+
+# op_count DIR OP: the mount's count of NFS operation OP (mountstats).
+op_count() {
+	awk -v m="$1" -v op="$2:" '$1 == "device" { keep = ($5 == m) } keep && $1 == op { print $2; exit }' /proc/self/mountstats
+}
+
+# assert_on_mount DIR FILE: FILE is absolute and its directory is the NFS
+# mount at DIR, so a write cannot land anywhere else.
+assert_on_mount() {
+	local d=$1 f=$2 fstype target
+	case "$f" in /*) ;; *) die on-mount "$f is not an absolute path" ;; esac
+	fstype=$(stat -f -c %T "$(dirname "$f")" 2>/dev/null)
+	target=$(findmnt -n -o TARGET -T "$(dirname "$f")" 2>/dev/null)
+	[ "$fstype" = nfs ] && [ "$target" = "$d" ] || die on-mount "$f is not on the NFS mount $d (type ${fstype:-?}, mount ${target:-?})"
+}
+
+# assert_grew DIR OP BEFORE LABEL: OP's count on DIR grew since BEFORE.
+assert_grew() {
+	local now
+	now=$(op_count "$1" "$2")
+	[ -n "$now" ] && [ "$now" -gt "${3:-0}" ] || die "$4" "mountstats $2 count ${3:-?} -> ${now:-?}: the I/O did not reach the server"
+	say "PASS $4 ($2 count ${3:-0} -> $now)"
 }
 
 # holders DIR OUT: processes holding DIR, own processes always, all with
@@ -219,16 +269,20 @@ unmount_once() {
 	fi
 }
 
-# umount_retries DIR SOURCE LABEL: plain umount once per second for 30 s.
-# Returns 0 if the first attempt worked, 2 if a later one did, 1 if none.
+# umount_retries DIR SOURCE LABEL: plain umount once per second for 30 s,
+# never forced. Returns 0 if the first attempt worked, 2 if a later one
+# did, 1 if none. UMOUNT_WAIT is the wait in seconds ("none" on failure);
+# gate G8 allows up to G8_ALLOWANCE seconds.
 umount_retries() {
 	local d=$1 src=$2 label=$3 start now n=0 first_fail=
 	start=$(date +%s.%N)
+	UMOUNT_WAIT=none
 	while :; do
 		n=$((n + 1))
 		if unmount_once "$d" 2>"$RUN/$label-umount-$n.err"; then
 			now=$(date +%s.%N)
-			say "$label: umount attempt $n succeeded after $(awk -v a="$start" -v b="$now" 'BEGIN{printf "%.1f", b-a}') s"
+			UMOUNT_WAIT=$(awk -v a="$start" -v b="$now" 'BEGIN{printf "%.1f", b-a}')
+			say "$label: umount attempt $n succeeded after $UMOUNT_WAIT s ($(g8_class "$UMOUNT_WAIT"))"
 			[ "$n" = 1 ] && return 0
 			return 2
 		fi
@@ -243,14 +297,21 @@ umount_retries() {
 		[ "$(awk -v a="$start" -v b="$now" 'BEGIN{print (b-a >= 30)}')" = 1 ] && break
 		sleep 1
 	done
+	say "$label: umount still failing after 30 s (G8: FAIL, over $G8_ALLOWANCE s)"
 	holders "$d" "$RUN/$label-holders-after-30s.txt"
 	snapshot "$label-after-30s" "$d"
 	return 1
 }
 
+# g8_class SECONDS: within or over the G8 umount allowance.
+g8_class() {
+	awk -v w="$1" -v a="$G8_ALLOWANCE" 'BEGIN{ if (w <= a) printf "G8: within the %d s allowance", a; else printf "G8: FAIL, over %d s", a }'
+}
+
 cleanup() {
 	local rc=$?
 	trap - EXIT INT TERM
+	local pair
 	for pair in "$MNT|127.0.0.1:/" "$KMNT|127.0.0.1:$KEXPORT"; do
 		local d=${pair%%|*} src=${pair#*|}
 		mounted_from "$d" "$src" || continue
@@ -287,6 +348,33 @@ cleanup() {
 trap cleanup EXIT
 trap 'say "FAIL interrupted"; exit 1' INT TERM
 
+# --- repeat mode -----------------------------------------------------------------
+case "$REPEAT" in '' | *[!0-9]* | 0) die preflight "HFS_NFS3_DIAG_REPEAT must be a positive whole number" ;; esac
+case "$SOCKETS" in 0 | 1) ;; *) die preflight "HFS_NFS3_DIAG_SOCKETS must be 0 or 1" ;; esac
+if [ "$REPEAT" -gt 1 ]; then
+	trap - EXIT
+	[ "$KERNEL" = 1 ] && { say "FAIL preflight: HFS_NFS3_DIAG_REPEAT is refused with HFS_NFS3_DIAG_KERNEL=1 (the tracing hides F1)"; exit 1; }
+	[ "$KNFSD" = 1 ] && { say "FAIL preflight: HFS_NFS3_DIAG_REPEAT is refused with HFS_NFS3_DIAG_KNFSD=1"; exit 1; }
+	LOG=$(mktemp "${TMPDIR:-/tmp}/hfs-nfs3-repeat.XXXXXX") || exit 1
+	n0=0 n2=0 n1=0 n3=0 over=0 waits=
+	for i in $(seq 1 "$REPEAT"); do
+		say "=== run $i of $REPEAT"
+		HFS_NFS3_DIAG_REPEAT=1 bash "$SELF" 2>&1 | tee "$LOG.$i" | sed "s/^/[$i] /"
+		code=${PIPESTATUS[0]}
+		w=$(sed -n 's/.*hfs: umount attempt [0-9]* succeeded after \([0-9.]*\) s.*/\1/p' "$LOG.$i" | head -n 1)
+		grep -q 'G8: FAIL' "$LOG.$i" && over=$((over + 1))
+		waits="$waits ${w:-none}"
+		case "$code" in 0) n0=$((n0 + 1)) ;; 2) n2=$((n2 + 1)) ;; 3) n3=$((n3 + 1)) ;; *) n1=$((n1 + 1)) ;; esac
+		rm -f "$LOG.$i"
+	done
+	rm -f "$LOG"
+	say "REPEAT SUMMARY: $REPEAT runs: F1 not reproduced $n0, F1 reproduced $n2, incomplete or data lost $n1, cleanup failed $n3"
+	say "REPEAT SUMMARY: umount waits (s):$waits; over the $G8_ALLOWANCE s G8 allowance: $over"
+	[ $((n1 + n3)) -gt 0 ] && exit 1
+	[ "$n2" -gt 0 ] && exit 2
+	exit 0
+fi
+
 # --- preflight ------------------------------------------------------------------
 [ "$(uname -s)" = Linux ] || die preflight "Linux only"
 case "$MODE" in
@@ -303,7 +391,7 @@ for v in "$KERNEL" "$KNFSD" "${HFS_NFS1_REMOUNT_BEFORE_RESTART:-0}"; do
 	case "$v" in 0 | 1) ;; *) die preflight "HFS_NFS3_DIAG_KERNEL, HFS_NFS3_DIAG_KNFSD and HFS_NFS1_REMOUNT_BEFORE_RESTART must be 0 or 1" ;; esac
 done
 command -v mount.nfs >/dev/null || [ -x /sbin/mount.nfs ] || [ -x /usr/sbin/mount.nfs ] || die preflight "mount.nfs missing (install nfs-utils)"
-for t in findmnt timeout cmp dd sync awk fuser; do command -v "$t" >/dev/null || die preflight "$t missing"; done
+for t in findmnt timeout cmp dd sync awk fuser stat; do command -v "$t" >/dev/null || die preflight "$t missing"; done
 if [ -n "$SUDO" ]; then
 	$SUDO -n true || die preflight "passwordless sudo (sudo -n) is needed"
 fi
@@ -326,6 +414,7 @@ if [ "$KNFSD" = 1 ]; then
 	port_taken 2049 && die preflight "port 2049 is in use; refusing"
 fi
 RUN=$(mktemp -d "${TMPDIR:-/tmp}/hfs-nfs3-diag.XXXXXX") || die preflight "mktemp"
+cd "$RUN" || die preflight "cd $RUN" # a stray relative path stays in the run directory
 MNT=$RUN/mnt
 mkdir "$MNT" || die preflight "mkdir $MNT"
 findmnt -rn -o TARGET | grep -q "^$RUN" && { MNT=; die preflight "something is already mounted in $RUN; refusing"; }
@@ -352,15 +441,19 @@ kernel_debug_on
 # --- the NFS1 sequence against hfs-nfs1-dev ---------------------------------------
 # sequence LABEL MOUNTPOINT SOURCE OPTS RESTART_FUNCTION
 sequence() {
-	local label=$1 d=$2 src=$3 opts=$4 restart=$5 f
+	local label=$1 d=$2 src=$3 opts=$4 restart=$5 f rc writes reads
 	f=$d/f1-diag.bin
 	$SUDO timeout -k 5 30 mount -t nfs -o "$opts" "$src" "$d" 2>"$RUN/$label-mount.err" || die "$label-mount" "$(cat "$RUN/$label-mount.err")"
 	mounted_from "$d" "$src" || die "$label-mount" "$d does not show $src"
 	say "PASS $label mount ($opts)"
 	snapshot "$label-1-mounted" "$d"
+	assert_on_mount "$d" "$f"
+	writes=$(op_count "$d" WRITE) reads=$(op_count "$d" READ)
 	timeout -k 5 60 dd if="$RUN/payload" of="$f" bs=64k status=none || die "$label-write"
 	timeout -k 5 60 sync "$f" || die "$label-fsync"
+	assert_grew "$d" WRITE "$writes" "$label-write-reached-server"
 	timeout -k 5 60 dd if="$f" of="$RUN/$label-back-1" bs=64k iflag=direct status=none && cmp -s "$RUN/payload" "$RUN/$label-back-1" || die "$label-read-back"
+	assert_grew "$d" READ "$reads" "$label-read-reached-server"
 	say "PASS $label write, fsync, read-back"
 	if [ "${HFS_NFS1_REMOUNT_BEFORE_RESTART:-0}" = 1 ]; then
 		unmount_once "$d" && $SUDO timeout -k 5 30 mount -t nfs -o "$opts" "$src" "$d" || die "$label-remount-before-restart"
@@ -370,7 +463,10 @@ sequence() {
 	$restart || die "$label-restart"
 	say "PASS $label restart"
 	snapshot "$label-3-after-restart" "$d"
+	assert_on_mount "$d" "$f"
+	reads=$(op_count "$d" READ)
 	timeout -k 5 60 dd if="$f" of="$RUN/$label-back-2" bs=64k iflag=direct status=none && cmp -s "$RUN/payload" "$RUN/$label-back-2" || die "$label-read-back-after-restart"
+	assert_grew "$d" READ "$reads" "$label-read-after-restart-reached-server"
 	say "PASS $label read-back-after-restart"
 	snapshot "$label-4-after-read" "$d"
 	holders "$d" "$RUN/$label-holders-before-umount.txt"
@@ -380,6 +476,23 @@ sequence() {
 		snapshot "$label-5-after-wait" "$d"
 	fi
 	umount_retries "$d" "$src" "$label"
+	rc=$?
+	[ "$rc" = 1 ] && return 1
+	verify_fresh_mount "$label" "$d" "$src" "$opts" "$f"
+	return "$rc"
+}
+
+# verify_fresh_mount LABEL DIR SOURCE OPTS FILE: after the umount, a fresh
+# mount reads the same bytes from the server (no data lost to the EBUSY).
+verify_fresh_mount() {
+	local label=$1 d=$2 src=$3 opts=$4 f=$5 reads
+	$SUDO timeout -k 5 30 mount -t nfs -o "$opts" "$src" "$d" 2>"$RUN/$label-remount.err" || die "$label-fresh-mount" "$(cat "$RUN/$label-remount.err")"
+	assert_on_mount "$d" "$f"
+	reads=$(op_count "$d" READ)
+	timeout -k 5 60 dd if="$f" of="$RUN/$label-back-3" bs=64k iflag=direct status=none && cmp -s "$RUN/payload" "$RUN/$label-back-3" || die "$label-data-after-fresh-mount" "DATA DIFFERS OR UNREADABLE after umount and a fresh mount"
+	assert_grew "$d" READ "$reads" "$label-fresh-read-reached-server"
+	say "PASS $label data intact after umount and a fresh mount"
+	unmount_once "$d" 2>"$RUN/$label-final-umount.err" || say "note: $label final umount failed: $(tr '\n' ' ' <"$RUN/$label-final-umount.err") (cleanup retries)"
 }
 
 restart_hfs() {
@@ -401,8 +514,8 @@ HFS_RC=$?
 kernel_debug_collect
 trace_summary
 case "$HFS_RC" in
-0) say "RESULT hfs: F1 NOT REPRODUCED (first umount succeeded)"; RESULT_CODE=0 ;;
-2) say "RESULT hfs: F1 REPRODUCED, CLEARS (umount failed first, then succeeded; see the hfs: lines)"; RESULT_CODE=2 ;;
+0) say "RESULT hfs: F1 NOT REPRODUCED (first umount succeeded; data intact after a fresh mount)"; RESULT_CODE=0 ;;
+2) say "RESULT hfs: F1 REPRODUCED, CLEARS after $UMOUNT_WAIT s ($(g8_class "$UMOUNT_WAIT"); data intact after a fresh mount)"; RESULT_CODE=2 ;;
 *) say "RESULT hfs: F1 REPRODUCED, PERSISTS (umount still failing after 30 s)"; RESULT_CODE=2 ;;
 esac
 
