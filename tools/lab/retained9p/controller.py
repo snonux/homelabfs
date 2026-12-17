@@ -383,6 +383,7 @@ DIAGNOSTICS = ["mapped-dirty-16"]
 DIAGNOSTIC_VERSION = "homelabfs-retained9p-diagnostic/1"  # Same as guest.py.
 DIAGNOSTIC_PLAN_FIELDS = ["name", "reason"]
 DIAGNOSTIC_REFUSAL = "diagnostic run: no further cases or lifecycle steps"
+DIAGNOSTIC_PLAN_LIFECYCLE = "diagnostic plan: no lifecycle steps"
 # z15 resume: one `resumed` entry, and the guest identity fields of `session`
 # (a request without version, case and seconds) for a plan whose every planned
 # case is resumed and which therefore holds no request to take them from.
@@ -1747,6 +1748,10 @@ def lifecycle(output, expected_hash, step):
     """Dispatch one zq3 T9-T11 guest step after the released batch."""
     run = open_run(output, expected_hash)
     try:
+        # h45 review 1: a diagnostic plan has no lifecycle steps at all, before
+        # or after its diagnostic (the plan's "no T6-T11" scope).
+        if "diagnostic" in run.plan:
+            raise Refused(DIAGNOSTIC_PLAN_LIFECYCLE)
         check_step_order(run.state, step)
     except BaseException:
         run.lock.close()

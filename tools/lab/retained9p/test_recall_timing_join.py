@@ -316,6 +316,28 @@ class ReadTests(unittest.TestCase):
         for seq in range(2, 7):
             self.assertEqual(row_classes(record, seq), {"joined"})
 
+    def test_open_record_takes_its_timings_from_the_next_read_only(self):
+        # Rule 7 (review 1, J18): a recall still OPEN at read i-1 is taken from read i.
+        done = Recall(1, EPOCH + 20000000)
+        open_record = copy.deepcopy(done.record)
+        open_record.update(outcome="OPEN", acks=open_record["acks"][:2], end_us=0)
+        open_entry = copy.deepcopy(done.entry)
+        open_entry.update(acks=open_entry["acks"][:2], polls=open_entry["polls"][:2])
+        for row in open_entry["acks"]:
+            row["save_us"] += 5  # Differs from the final copy: taking it would mark the seq changed.
+        first = reply([done], 1, 1)
+        first["evidence"]["controller"]["recalls"]["recalls"] = [open_record]
+        first["evidence"]["controller"]["recall_timings"]["records"] = [open_entry]
+        scenario = Scenario(self)
+        reads = [{"label": label, "observe": scenario.write(label + ".json", json.dumps(value).encode()),
+                  "window": {"start_us": EPOCH + n, "end_us": EPOCH + n + 1}, "exporter": None, "guest": None}
+                 for n, (label, value) in enumerate([("open", first), ("done", reply([done], 1, 2))])]
+        record = J.build({"version": J.INPUTS_VERSION, "run_id": "d45", "f45": False, "g45": False,
+                          "step": None, "reads": reads})
+        rows = [row for row in record["rows"] if row["seq"] == 1]
+        self.assertEqual(len(rows), len(done.record["acks"]))
+        self.assertEqual({row["class"] for row in rows}, {"joined"})
+
     def test_fields_changed_between_reads_are_inconsistent(self):
         scenario = Scenario(self)
         replies = scenario.reads()
@@ -478,13 +500,19 @@ class StepTests(unittest.TestCase):
         self.assertEqual(record["route"]["route"], "none")  # No guest header: W mapping unknown.
         self.assertEqual(record["candidates"]["7"], "unknown")
 
-    def test_route_rows_from_the_numbers(self):
-        sufficient = {"sufficient": True}
-        table = {"C+D": {"median_s": 0.01}, "prepare": {"median_s": 0.5}}
-        step = {"inconsistent": False, "alarm": False, "insufficient": False, "k_held": 4, "P_s": 500.0,
+    # Every candidate measured and not confirmed: the baseline the route rows start from.
+    QUIET = {name: "excluded" for name in ("1", "2", "2a", "3", "4", "5", "6", "7", "8", "9", "10", "11")}
+
+    def route(self, verdicts=None, step=None, g=0.1, g45=False, table=None, f45=True, sufficient=True):
+        base = {"inconsistent": False, "alarm": False, "insufficient": False, "k_held": 4, "P_s": 500.0,
                 "g45_outside_share": 0.0}
-        route = lambda **kw: J.choose_route(sufficient, {**step, **kw.pop("step", {})}, kw.pop("verdicts", {}),
-                                            table, kw.pop("g", 0.1), True, kw.pop("g45", False), None)["route"]
+        table = table or {"C+D": {"median_s": 0.01}, "prepare": {"median_s": 0.5}}
+        return J.choose_route({"sufficient": sufficient}, {**base, **(step or {})},
+                              {**self.QUIET, "12": "unknown", "13": "unknown", **(verdicts or {})},
+                              table, g, f45, g45, None)
+
+    def test_route_rows_from_the_numbers(self):
+        route = lambda **kw: self.route(**kw)["route"]
         self.assertEqual(route(verdicts={"1": "confirmed"}), "fix")  # 500 - 256*4*0.5 <= 230
         self.assertEqual(route(), "reviewed T5-only deadline")  # 625 <= 926
         self.assertEqual(route(step={"P_s": 1000.0}), "option D")
@@ -493,9 +521,40 @@ class StepTests(unittest.TestCase):
         self.assertEqual(route(step={"g45_outside_share": 0.3}), "fix first")
         self.assertEqual(route(step={"g45_outside_share": 0.3}, g45=True), "reviewed T5-only deadline")
         self.assertEqual(route(step={"alarm": True}), "none")
-        self.assertEqual(J.choose_route({"sufficient": False}, step, {}, table, 0.1, True, False, None)["route"], "none")
-        unresolved = J.choose_route(sufficient, step, {}, {"C+D": {"median_s": 0.3}}, 0.1, False, False, None)
+        self.assertEqual(route(sufficient=False), "none")
+        unresolved = self.route(table={"C+D": {"median_s": 0.3}}, f45=False)
+        self.assertEqual(unresolved["route"], "none")
         self.assertIn("never a deadline", unresolved["next"])
+
+    def test_any_confirmed_candidate_bars_deadline_and_option_d(self):
+        # Review 1 B1: 2-6, 8, 10 and 11 confirmed, with P_fixed still over
+        # 230 s, give fix first, at a P that would otherwise be a deadline
+        # (625 s) or option D (1250 s).
+        for name in ("2", "2a", "3", "4", "5", "6", "8", "10", "11"):
+            for p_s in (500.0, 1000.0):
+                with self.subTest(candidate=name, P=p_s):
+                    route = self.route(verdicts={name: "confirmed"}, step={"P_s": p_s})
+                    self.assertEqual(route["route"], "fix first")
+                    self.assertIn(name, route["fixable"])
+        self.assertIn("BLOCKED resends", self.route(verdicts={"11": "confirmed"})["next"])
+
+    def test_confirmed_guest_candidate_investigates_the_guest_first(self):
+        for name in ("7", "9"):
+            for p_s in (500.0, 1000.0):
+                with self.subTest(candidate=name, P=p_s):
+                    route = self.route(verdicts={name: "confirmed"}, step={"P_s": p_s}, g=0.1)
+                    self.assertEqual(route["route"], "investigate the guest first")
+                    self.assertIn(name, route["why"])
+
+    def test_unknown_exporter_or_guest_candidate_bars_a_deadline(self):
+        for name in ("5", "6", "7", "9"):
+            for p_s in (500.0, 1000.0):
+                with self.subTest(candidate=name, P=p_s):
+                    route = self.route(verdicts={name: "unknown"}, step={"P_s": p_s})
+                    self.assertEqual(route["route"], "none")
+                    self.assertIn("never a deadline", route["next"])
+        # 12 and 13 are unknown by construction and bar nothing.
+        self.assertEqual(self.route()["route"], "reviewed T5-only deadline")
 
     def test_excluded_and_counted_recalls_in_w(self):
         scenario = Scenario(self, dirty=2, step_extra=[("CALL_CONFLICT", "DOMAIN", 4000000),
@@ -519,6 +578,15 @@ class StepTests(unittest.TestCase):
         w = (scenario.w1 - scenario.w0) / 1e6
         self.assertAlmostEqual(step["R_s"], w / 4)
         self.assertAlmostEqual(step["R_with_ambiguous_s"], w / 5)
+
+    def test_only_a_would_be_dirty_recall_is_ambiguous_at_the_edge(self):
+        scenario = Scenario(self, step_extra=[("CALL_CONFLICT", "DOMAIN", 5000), ("RELEASE", "DOMAIN", -5000)])
+        step = scenario.build()["step"]
+        why = {item["seq"]: (item["class"], item["why"]) for item in step["listed"]}
+        self.assertEqual(why[18], ("excluded", "at W's edge, not a dirty round"))
+        self.assertEqual(why[19], ("excluded", "at W's edge, not a dirty round"))
+        self.assertEqual(step["classes"]["ambiguous"], [])
+        self.assertEqual(step["R_with_ambiguous_s"], step["R_s"])
 
     def test_slew_widens_the_margin(self):
         offset = 40000  # 40 ms after W's start: inside W without slew.

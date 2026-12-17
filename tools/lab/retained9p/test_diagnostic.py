@@ -481,11 +481,23 @@ class DiagnosticControllerTests(DiagnosticRun):
         with self.assertRaisesRegex(controller.Refused, "every planned case released"):
             self.diagnose()
 
-    def test_diagnose_after_a_lifecycle_intent_refuses(self):
+    def test_lifecycle_refuses_on_a_diagnostic_plan_before_the_diagnostic(self):
         self.release_all()
-        self.assertEqual(quiet(controller.lifecycle, self.output, self.hash, "lost-reply-call"), 0)
+        for step in controller.STEPS:
+            with self.subTest(step=step), \
+                    self.assertRaisesRegex(controller.Refused, "diagnostic plan: no lifecycle steps"):
+                quiet(controller.lifecycle, self.output, self.hash, step)
+        self.assertNotIn("lifecycle", self.state())
+        self.assertEqual([r for r, _ in self.dispatched if "step" in r], [])
+        self.assertEqual(self.diagnose(), 0)  # The diagnostic itself still runs.
+
+    def test_diagnose_after_a_lifecycle_intent_refuses(self):
+        # lifecycle now refuses on this plan, so the intent is put in the
+        # state directly: diagnose's own guard still holds.
+        self.release_all()
+        state = {**self.state(), "lifecycle": [{"step": "lost-reply-call", "state": "dispatching-uncertain"}]}
         with self.assertRaisesRegex(controller.Refused, "after a lifecycle step intent"):
-            self.diagnose()
+            controller.check_diagnose(self.plan, state, "mapped-dirty-16")
 
     def test_diagnose_a_second_time_refuses(self):
         self.release_all()
@@ -513,8 +525,12 @@ class DiagnosticControllerTests(DiagnosticRun):
             quiet(controller.next_case, self.output, self.hash)
         for step in controller.STEPS:
             with self.subTest(step=step), \
-                    self.assertRaisesRegex(controller.Refused, "diagnostic run: no further cases"):
+                    self.assertRaisesRegex(controller.Refused, "no lifecycle steps"):
                 quiet(controller.lifecycle, self.output, self.hash, step)
+            # The run-state guard behind it, for a state with a diagnostic intent.
+            with self.subTest(step=step, guard="state"), \
+                    self.assertRaisesRegex(controller.Refused, "diagnostic run: no further cases"):
+                controller.check_step_order(self.state(), step)
         self.assertNotIn("lifecycle", self.state())
 
     def test_diagnostic_terminal_negatives(self):
@@ -586,6 +602,22 @@ class DiagnosticControllerTests(DiagnosticRun):
         credit = controller.check_resumed(later, item, (self.output / "plan.json").read_bytes(),
                                           (self.output / "state.json").read_bytes())
         self.assertEqual(credit["case"], "credentials")
+
+    def test_resume_refuses_a_state_with_a_diagnostic_entry_alone(self):
+        # The plan opted out, but its state holds a diagnostic entry: refused
+        # on the state half of check_resumed alone (review 1, C9b).
+        path, _, _ = batch_fixture(self.subdir("plain"), DEFER_T5)
+        digest = controller.digest(path.read_bytes())
+        self.release_all(path, digest)
+        state = json.loads((self.output / "state.json").read_bytes())
+        state["diagnostic"] = {"name": "mapped-dirty-16", "state": "completed"}
+        later = {**json.loads(path.read_text()), "run_id": "later"}
+        item = {"case": "credentials", "run_id": "test",
+                "plan": {"path": str(self.output / "plan.json"), "sha256": digest}}
+        plan_raw = (self.output / "plan.json").read_bytes()
+        self.assertNotIn("diagnostic", json.loads(plan_raw))
+        with self.assertRaisesRegex(controller.Refused, "diagnostic run"):
+            controller.check_resumed(later, item, plan_raw, json.dumps(state).encode())
 
 
 class DiagnosticCorrelateTests(DiagnosticRun):

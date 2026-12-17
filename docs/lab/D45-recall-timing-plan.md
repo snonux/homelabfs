@@ -25,7 +25,9 @@ candidate is pinned.
 
 h45 (2026-12-17, cloud container `vm`, branch
 `claude/h45-harness-change-fdrr2j` on `origin/main` `e35a8324`) implements
-the harness change. Its review is pending, and so is the d45 fill. Where the
+the harness change. Review round 1 (`origin/h45-review-1`, `REVIEW-h45.md`)
+was BLOCKED on the route rule, and its findings are fixed; round 2 is
+pending, and so is the d45 fill. Where the
 spec was ambiguous or did not match the code, h45 took the safest default
 and fixed the text below; see [h45: implementation
 decisions](#h45-implementation-decisions).
@@ -747,6 +749,8 @@ review can check it against this list. Each guard has a negative test.
 - It uses the existing intent journal before SSH and the **case**
   deadline shape (`seconds` 240, dispatch bound 255 s), not a lifecycle
   step's (`STEP_SECONDS` 180, dispatch 195 s).
+- `lifecycle` refuses on any plan with the `diagnostic` key
+  (`"diagnostic plan: no lifecycle steps"`, h45 review round 1).
 - After a diagnostic intent exists: `next` and `lifecycle` refuse
   (`"diagnostic run: no further cases or lifecycle steps"`); `status` and
   `check` print `diagnostic: {"name": ..., "state": ...}` and
@@ -925,8 +929,11 @@ Taken by h45 under the same rule: the safest default, recorded here.
     before the WAIT_DRAINED start (early, BLOCKED) is `unjoined`. The "all
     rows joined" sufficiency count leaves out DRAINED rows, as section 2
     keeps them apart.
-  - Class precedence is `fence`, then `inconsistent` (field checks or the
-    read's checks), then `perturbed`.
+  - Within one row, class precedence is `fence`, then `inconsistent` (a
+    field check), then `perturbed`. Then `build()` overrides every row of a
+    recall with `inconsistent`, `fence` rows included, when the read failed
+    a self-check, the recall's fields changed between reads, or its seq is
+    a timings hole. That is still the safe side: neither class ranks.
 - **Join tool, reads.** Entries above the records' `total` count in the
   timings ring's `omitted`: c45 copies the timings after the history. A
   failed self-check (oldest_seq, contiguity, `omitted`) makes every seq
@@ -944,6 +951,28 @@ Taken by h45 under the same rule: the safest default, recorded here.
 - **Join tool, candidates 12 and 13** (`probe_retries`, journal frames)
   print `unknown`. They are read from the run record, not from the
   inputs.
+- **Join tool, route (review round 1, B1).**
+  - Any confirmed candidate except 12 and 13 bars the reviewed T5-only
+    deadline and option D rows.
+  - A confirmed 7 or 9 routes to "investigate the guest first", whatever
+    G is.
+  - Any other confirmed candidate, 11 included (its own fix task for
+    BLOCKED resends), gives "fix first", unless P with the confirmed fixes
+    removed is already ≤ 230 s ("fix").
+  - If 5, 6, 7 or 9 is `unknown` (for example every exporter copy torn,
+    or no guest file), the deadline and option D rows are barred too:
+    route `none`, fix the missing f45 part, one more diagnostic window.
+    This is the safe default, the same as the without-f45 rule.
+- **Join tool, W's edge (review round 1).** Only a recall that would be a
+  dirty round (a completed all-domain `RELEASE` or `RELEASE_RESERVATION`)
+  is `ambiguous` within the margin of W's edge. Any other recall there is
+  `excluded`, so the "with ambiguous" R and P never count a DOMAIN or
+  `CALL_CONFLICT` recall.
+- **No lifecycle steps on a diagnostic plan (review round 1).** `lifecycle`
+  refuses on any plan with the `diagnostic` key, before or after
+  `diagnose` (`"diagnostic plan: no lifecycle steps"`), as the run's "no
+  T6-T11" scope says. `diagnose`'s own refusal after a lifecycle intent
+  stays as a second guard.
 - **Without f45**, a C+D median ≥ 0.25 s gives route `none` ("unresolved,
   never a deadline"). This applies before every other route row except
   insufficiency.

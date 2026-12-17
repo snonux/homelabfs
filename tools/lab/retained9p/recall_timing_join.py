@@ -62,6 +62,9 @@ EDGE_MARGIN_US = 10000
 DIRTY_KINDS = ("RELEASE", "RELEASE_RESERVATION")
 T5_PAGES_PER_ROUND, T5_MIN_ROUNDS, T5_READS = 64, 256, 64
 FIX_LIMIT, DEADLINE_SPARE, OPTION_D_SLOT, ROUTE_MARGIN = 230, 926, 1850, 1.25
+GUEST_CANDIDATES = ("7", "9")  # Confirmed: investigate the guest first.
+UNROUTED = ("12", "13")  # Unknown by construction (read from the run record).
+UNKNOWN_BARS = ("5", "6", "7", "9")  # Unknown: no deadline or option D (h45 review 1).
 ACK_PHASES_PER_ROUND = 4  # STOPPED, INSTALLED_DRAIN, INSTALLED_FINAL, REOPENED (DRAINED apart).
 MUTEX_REFUSAL_SECONDS = 0.011  # Guest sleep per exporter refusal (10-12 ms).
 CLOCK_IDENTITY_SLACK_US = 1000000
@@ -335,22 +338,30 @@ def phase_start(record, ack_phase):
     return None
 
 
-def ack_row(record, entry, index, windows):
-    """One ACK row: stages, field checks and its class (before guest joins)."""
+def ack_base(record, index, timing):
+    """A row's identity fields, before any stage is known."""
     ack = record["acks"][index]
-    timing = next((row for row in entry.get("acks", []) if row.get("ack") == index), {})
-    get = lambda name: timing.get(name, 0)
-    start = parse_utc_us(record["started_utc"])
-    row = {"seq": record["seq"], "id": record["id"], "scope": record.get("scope"), "kind": record.get("kind"),
-           "ack": index, "domain": ack.get("domain"), "phase": ack.get("phase"),
-           "sequence": ack.get("sequence"), "at_us": ack.get("at_us"), "check_us": ack.get("check_us", 0),
-           "blocked": ack.get("blocked", 0), "started_us": start, "timing": timing,
-           "stages": {}, "checks_failed": [], "class": "joined", "reason": None}
-    begin = phase_start(record, ack.get("phase"))
-    transport = all(get(name) > 0 for name in ("arrive_us", "start_us", "published_us", "read_us"))
-    if begin is None or not transport or timing == {}:
-        row["class"], row["reason"] = "unjoined", ("no phase row" if begin is None else "no transport times")
-        return row
+    return {"seq": record["seq"], "id": record["id"], "scope": record.get("scope"), "kind": record.get("kind"),
+            "ack": index, "domain": ack.get("domain"), "phase": ack.get("phase"),
+            "sequence": ack.get("sequence"), "at_us": ack.get("at_us"), "check_us": ack.get("check_us", 0),
+            "blocked": ack.get("blocked", 0), "started_us": parse_utc_us(record["started_utc"]),
+            "timing": timing, "stages": {}, "checks_failed": [], "class": "joined", "reason": None}
+
+
+def ack_inputs(record, entry, index, timing, begin):
+    """(reason, previous read_us, poll): reason is why the row stays unjoined, or None.
+
+    DRAINED answers the INSTALL_DRAIN event from a separate guest worker
+    (recall.go): it has no poll of its own, so no stage B; it is measured
+    from the WAIT_DRAINED start (b45). One that arrived before that start
+    (an early DRAINED, BLOCKED until WAIT_DRAINED) has no stage split.
+    """
+    ack = record["acks"][index]
+    if begin is None:
+        return "no phase row", None, None
+    if timing == {} or not all(timing.get(name, 0) > 0 for name in ("arrive_us", "start_us", "published_us",
+                                                                      "read_us")):
+        return "no transport times", None, None
     previous = [other for other in record["acks"][:index] if other.get("domain") == ack.get("domain")]
     previous_read = None
     if previous:
@@ -358,26 +369,36 @@ def ack_row(record, entry, index, windows):
         previous_timing = next((t for t in entry.get("acks", []) if t.get("ack") == previous_index), {})
         previous_read = previous_timing.get("read_us")
         if previous_read is None:
-            row["class"], row["reason"] = "unjoined", "previous ACK without read_us"
-            return row
-    # DRAINED answers the INSTALL_DRAIN event from a separate guest worker
-    # (recall.go): it has no poll of its own, so no stage B; it is measured
-    # from the WAIT_DRAINED start (b45). One that arrived before that start
-    # (an early DRAINED, BLOCKED until WAIT_DRAINED) has no stage split.
+            return "previous ACK without read_us", None, None
     drained = ack.get("phase") == "DRAINED"
     poll = None if drained else next((p for p in entry.get("polls", []) if p.get("domain") == ack.get("domain")
                                       and p.get("sequence") == ack.get("sequence")), None)
     if not drained and (entry.get("polls_dropped", 0) > 0 or poll is None):
-        row["class"], row["reason"] = "unjoined", "stage B unknown (poll missing or dropped)"
+        return "stage B unknown (poll missing or dropped)", None, None
+    if drained and timing.get("arrive_us", 0) < begin:
+        return "DRAINED arrived before WAIT_DRAINED: no stage split", None, None
+    return None, previous_read, poll
+
+
+def ack_row(record, entry, index, windows):
+    """One ACK row: stages, field checks and its class (before guest joins).
+
+    Within a row the class precedence is fence, then inconsistent (a field
+    check), then perturbed; build() may still override the whole recall
+    with inconsistent (see there).
+    """
+    timing = next((row for row in entry.get("acks", []) if row.get("ack") == index), {})
+    row = ack_base(record, index, timing)
+    begin = phase_start(record, row["phase"])
+    reason, previous_read, poll = ack_inputs(record, entry, index, timing, begin)
+    if reason:
+        row["class"], row["reason"] = "unjoined", reason
         return row
-    if drained and get("arrive_us") < begin:
-        row["class"], row["reason"] = "unjoined", "DRAINED arrived before WAIT_DRAINED: no stage split"
-        return row
-    at, recv, prepare = ack["at_us"], get("recv_us"), get("prepare_us")
+    get = lambda name: timing.get(name, 0)
+    at, recv, prepare, save = row["at_us"], get("recv_us"), get("prepare_us"), get("save_us")
     stage_a = max(0, previous_read - begin) if previous_read is not None else 0
     stage_b = (poll["at_us"] - begin) if poll is not None else 0
     gate = begin + max(stage_a, stage_b)
-    save = get("save_us")
     stages = {"A": stage_a, "B": stage_b, "C+D": get("arrive_us") - gate,
               "transfer": get("start_us") - get("arrive_us"), "entry": recv - get("start_us"),
               "prepare": prepare, "check": row["check_us"], "save": save,
@@ -389,7 +410,7 @@ def ack_row(record, entry, index, windows):
         row["class"], row["reason"] = "fence", "record fenced"
     elif row["checks_failed"]:
         row["class"], row["reason"] = "inconsistent", "field check: " + ", ".join(row["checks_failed"])
-    elif overlaps(start, record, windows):
+    elif overlaps(row["started_us"], record, windows):
         row["class"], row["reason"] = "perturbed", "an OBSERVE overlapped the recall"
     return row
 
@@ -533,8 +554,19 @@ def clock_identity(header, window, step_end_us, read_end_us):
     return last_us < mono and mono - last_us <= (read_end_us - step_end_us) + CLOCK_IDENTITY_SLACK_US
 
 
+def would_be_dirty(record):
+    return (record.get("outcome") == "COMPLETED" and record.get("kind") in DIRTY_KINDS and
+            record.get("scope") == "ALL")
+
+
 def classify_step(records, total_before, total_after, w0_us, w1_us, margin_us):
-    """Each step seq in exactly one class: dirty, excluded, ambiguous or evicted."""
+    """Each step seq in exactly one class: dirty, excluded, ambiguous or evicted.
+
+    Only a recall that would be a dirty round (a completed all-domain
+    RELEASE or RELEASE_RESERVATION) can be ambiguous at W's edge; any other
+    recall there is excluded (h45 review 1), so the "with ambiguous" R and P
+    never count a DOMAIN or CALL_CONFLICT recall.
+    """
     classes = {"dirty": [], "excluded": [], "ambiguous": [], "evicted": []}
     listed = []
     for seq in range(total_before + 1, total_after + 1):
@@ -545,12 +577,13 @@ def classify_step(records, total_before, total_after, w0_us, w1_us, margin_us):
         start = parse_utc_us(record["started_utc"])
         near = abs(start - w0_us) <= margin_us or (w1_us is not None and abs(start - w1_us) <= margin_us)
         inside = start > w0_us and (w1_us is None or start < w1_us)
-        if near:
+        if near and would_be_dirty(record):
             cls, why = "ambiguous", "start within the margin of W's edge"
+        elif near:
+            cls, why = "excluded", "at W's edge, not a dirty round"
         elif not inside:
             cls, why = "excluded", "before W" if start < w0_us else "after W"
-        elif (record.get("outcome") == "COMPLETED" and record.get("kind") in DIRTY_KINDS and
-              record.get("scope") == "ALL"):
+        elif would_be_dirty(record):
             cls, why = "dirty", "completed all-domain release drain in W"
         else:
             cls, why = "excluded", "in W, not a dirty round (%s %s %s)" % (
@@ -597,9 +630,8 @@ def seconds(values):
     return [value / 1e6 for value in values if value is not None]
 
 
-def candidates(ranked, stopped, rows_all, exporter, guest_present, dirty_saves, phase_saves, sign):
-    """Section 4's table, one verdict per candidate; unknown when its data is missing."""
-    phase_med = median(seconds([row["phase_us"] for row in ranked]))
+def daemon_verdicts(ranked, dirty_saves, sign, phase_med):
+    """Candidates 1, 2, 2a, 3 and 4 (daemon stages)."""
     col = lambda f: seconds([f(row) for row in ranked])
     out = {}
     probe = col(lambda r: r["timing"].get("probe_us", 0) + r["timing"].get("refresh_wait_us", 0))
@@ -612,38 +644,50 @@ def candidates(ranked, stopped, rows_all, exporter, guest_present, dirty_saves, 
         out["1"] = "excluded"
     durability = col(lambda r: sum(r["stages"][s] for s in ("transfer", "entry", "save", "check", "rest")))
     out["2"] = verdict(median(durability), p90(durability), phase_med)
-    if dirty_saves is None:
-        out["2a"] = "unknown"
-    else:
-        big = [save for save in dirty_saves if save["bytes"] > 1000000]
-        others = [save for save in dirty_saves if save is not (big[0] if big else None)]
-        save_med = median([save["us"] / 1e6 for save in dirty_saves])
-        if (save_med is not None and save_med >= 0.1) or len(big) > 1:
-            out["2a"] = "confirmed"
-        elif all(save["bytes"] < 1000000 and save["us"] <= 50000 for save in others):
-            out["2a"] = "excluded"
-        else:
-            out["2a"] = "minor"
+    out["2a"] = save_verdict(dirty_saves)
     a, b = col(lambda r: r["stages"]["A"]), col(lambda r: r["stages"]["B"])
     a_over_b = sign.get(("A", "B"), {}).get("result")
     out["3"] = "confirmed" if median(a) is not None and median(a) >= CONFIRM_SECONDS and a_over_b == "above" \
         else "excluded" if p90(a) is not None and p90(a) <= EXCLUDE_P90 else "minor" if a else "unknown"
     out["4"] = "confirmed" if median(b) is not None and median(b) >= CONFIRM_SECONDS and a_over_b == "below" \
         else "excluded" if p90(b) is not None and p90(b) <= EXCLUDE_P90 else "minor" if b else "unknown"
-    out["5"], out["6"] = exporter_verdicts(exporter, rows_all, ranked)
-    if not guest_present:
-        out["7"] = out["9"] = "unknown"
+    return out
+
+
+def save_verdict(dirty_saves):
+    """Candidate 2a: the dirty rounds' saves at T5's ledger size."""
+    if dirty_saves is None:
+        return "unknown"
+    big = [save for save in dirty_saves if save["bytes"] > 1000000]
+    others = [save for save in dirty_saves if save is not (big[0] if big else None)]
+    save_med = median([save["us"] / 1e6 for save in dirty_saves])
+    if (save_med is not None and save_med >= 0.1) or len(big) > 1:
+        return "confirmed"
+    if all(save["bytes"] < 1000000 and save["us"] <= 50000 for save in others):
+        return "excluded"
+    return "minor"
+
+
+def guest_verdicts(ranked, stopped, phase_med):
+    """Candidates 7 (STOPPED quiesce wait) and 9 (guest kernel work)."""
+    stop_rows = [r for r in stopped if r.get("guest")]
+    stop_wait = seconds([r["guest"].get("stop_wait_us", 0) for r in stop_rows])
+    gap = (median(seconds([r["phase_us"] for r in stopped])) or 0) - (phase_med or 0)
+    if stop_wait and gap > 0 and median(stop_wait) >= 0.5 * gap:
+        seven = "confirmed"
     else:
-        stop_rows = [r for r in stopped if r.get("guest")]
-        stop_wait = seconds([r["guest"].get("stop_wait_us", 0) for r in stop_rows])
-        gap = (median(seconds([r["phase_us"] for r in stopped])) or 0) - (phase_med or 0)
-        if stop_wait and gap > 0 and median(stop_wait) >= 0.5 * gap:
-            out["7"] = "confirmed"
-        else:
-            out["7"] = "excluded" if stop_wait and p90(stop_wait) <= EXCLUDE_P90 else "minor" if stop_wait else "unknown"
-        work = seconds([r["guest"].get("ack_send_us", 0) - r["guest"].get("stop_wait_us", 0)
-                        for r in ranked if r.get("guest")])
-        out["9"] = verdict(median(work), p90(work), None) if work else "unknown"
+        seven = "excluded" if stop_wait and p90(stop_wait) <= EXCLUDE_P90 else "minor" if stop_wait else "unknown"
+    work = seconds([r["guest"].get("ack_send_us", 0) - r["guest"].get("stop_wait_us", 0)
+                    for r in ranked if r.get("guest")])
+    return seven, verdict(median(work), p90(work), None) if work else "unknown"
+
+
+def candidates(ranked, stopped, rows_all, exporter, guest_present, dirty_saves, phase_saves, sign):
+    """Section 4's table, one verdict per candidate; unknown when its data is missing."""
+    phase_med = median(seconds([row["phase_us"] for row in ranked]))
+    out = daemon_verdicts(ranked, dirty_saves, sign, phase_med)
+    out["5"], out["6"] = exporter_verdicts(exporter, rows_all, ranked)
+    out["7"], out["9"] = guest_verdicts(ranked, stopped, phase_med) if guest_present else ("unknown", "unknown")
     retried = [r for r in ranked if r["timing"].get("retries", 0) >= 1]
     if ranked and not retried:
         out["8"] = "excluded"
@@ -657,8 +701,7 @@ def candidates(ranked, stopped, rows_all, exporter, guest_present, dirty_saves, 
     out["10"] = ("confirmed" if median(advance) is not None and median(advance) >= 0.1 else
                  "excluded" if p90(advance) is not None and p90(advance) <= EXCLUDE_P90 else
                  "minor" if advance else "unknown")
-    blocked = sum(row["blocked"] for row in rows_all)
-    out["11"] = "confirmed" if blocked > 0 else "excluded"
+    out["11"] = "confirmed" if sum(row["blocked"] for row in rows_all) > 0 else "excluded"
     out["12"] = out["13"] = "unknown"  # probe_retries and journal frames: read from the run record.
     return out
 
@@ -745,9 +788,14 @@ def guest_summary(guests):
     return [rows[n] for n in sorted(rows)], {"gaps": ring_gaps(sorted(rows)), "findings": findings, "reads": labels}
 
 
-def build(manifest):
-    reads, windows, exporters, guests, log = load_inputs(manifest)
-    f45 = manifest.get("f45") is True
+def joined_rows(reads, windows):
+    """Every chosen recall's ACK rows, with the per-recall overrides of rules 6 and 7.
+
+    A recall whose fields changed between reads, or taken from a read that
+    failed a self-check, or whose seq is a timings hole, has every row
+    `inconsistent`, whatever its row class was (fence included). A recall
+    taken from a non-quiet read has its joined rows `perturbed`.
+    """
     classes, findings = gap_classes(reads)
     chosen, changed = select_recalls(reads)
     inconsistent_reads = {index for index, (summary, _, _) in enumerate(reads) if summary["self_check"] == "inconsistent"}
@@ -769,46 +817,58 @@ def build(manifest):
             elif seq in perturbed_seqs and row["class"] == "joined":
                 row["class"], row["reason"] = "perturbed", "taken from a read that was not quiet"
         rows.extend(recall_rows)
+    return rows, classes, findings, chosen
+
+
+def sufficiency_of(normal, rows, step_out):
+    complete_domain = recalls_with_all_rows_joined(normal, "DOMAIN")
+    share = (sum(1 for row in rows if row["class"] == "inconsistent") / len(rows)) if rows else 0.0
+    out = {"domain_recalls_all_rows_joined": len(complete_domain),
+           "dirty_rounds_k_held": None if not step_out else step_out["k_held"],
+           "dirty_rounds_complete": None if not step_out else step_out["complete_rounds"],
+           "inconsistent_share": round(share, 4)}
+    out["sufficient"] = (len(complete_domain) >= MIN_DOMAIN_RECALLS and share <= MAX_INCONSISTENT and
+                         step_out is not None and step_out["k_held"] >= MIN_DIRTY_ROUNDS and
+                         step_out["complete_rounds"] >= MIN_DIRTY_ROUNDS)
+    return out
+
+
+def step_seqs_of(manifest, reads):
+    step = manifest.get("step")
+    if not step:
+        return set()
+    labels = [summary["label"] for summary, _, _ in reads]
+    before, after = reads[labels.index(step["before"])][0], reads[labels.index(step["after"])][0]
+    return set(range(before["total"] + 1, after["total"] + 1))
+
+
+def build(manifest):
+    reads, windows, exporters, guests, log = load_inputs(manifest)
+    f45, g45 = manifest.get("f45") is True, manifest.get("g45") is True
+    rows, classes, findings, chosen = joined_rows(reads, windows)
     guest_rows, guest_info = guest_summary(guests)
     join_guest(rows, guest_rows)
     exporter, exporter_info = exporter_summary(exporters)
     th = theta(rows)
-    step = manifest.get("step")
-    step_seqs = set()
-    if step:
-        labels = [summary["label"] for summary, _, _ in reads]
-        before, after = reads[labels.index(step["before"])][0], reads[labels.index(step["after"])][0]
-        step_seqs = set(range(before["total"] + 1, after["total"] + 1))
+    step_seqs = step_seqs_of(manifest, reads)
     normal = [row for row in rows if row["seq"] not in step_seqs]
-    domain_ranked = [row for row in normal if row["class"] == "joined" and row["scope"] == "DOMAIN" and
-                     row["phase"] in RANKED_ACKS]
-    stopped = [row for row in normal if row["class"] == "joined" and row["scope"] == "DOMAIN" and
-               row["phase"] == "STOPPED"]
+    domain = [row for row in normal if row["class"] == "joined" and row["scope"] == "DOMAIN"]
+    domain_ranked = [row for row in domain if row["phase"] in RANKED_ACKS]
+    stopped = [row for row in domain if row["phase"] == "STOPPED"]
     stage_table, sign, ranking, ties, g_share, c_split = stages_and_ranking(domain_ranked, f45, th)
-    complete_domain = recalls_with_all_rows_joined(normal, "DOMAIN")
-    inconsistent_share = (sum(1 for row in rows if row["class"] == "inconsistent") / len(rows)) if rows else 0.0
-    step_out = step_inputs(manifest, reads, guests, log, th, rows, chosen) if step else None
-    dirty_saves = step_out["saves"] if step_out else None
+    step_out = step_inputs(manifest, reads, guests, log, th) if manifest.get("step") else None
     advance = phase_advances(picked for seq, picked in chosen.items() if seq not in step_seqs)
     verdicts = candidates(domain_ranked, stopped, rows, exporter if f45 else None, f45 and bool(guest_rows),
-                          dirty_saves, advance, sign)
-    sufficiency = {
-        "domain_recalls_all_rows_joined": len(complete_domain),
-        "dirty_rounds_k_held": None if not step_out else step_out["k_held"],
-        "dirty_rounds_complete": None if not step_out else step_out["complete_rounds"],
-        "inconsistent_share": round(inconsistent_share, 4)}
-    sufficiency["sufficient"] = (len(complete_domain) >= MIN_DOMAIN_RECALLS and inconsistent_share <= MAX_INCONSISTENT
-                                 and (step_out is not None and step_out["k_held"] >= MIN_DIRTY_ROUNDS and
-                                      step_out["complete_rounds"] >= MIN_DIRTY_ROUNDS))
-    route = choose_route(sufficiency, step_out, verdicts, stage_table, g_share, f45, manifest.get("g45") is True,
-                         c_split)
+                          step_out["saves"] if step_out else None, advance, sign)
+    sufficiency = sufficiency_of(normal, rows, step_out)
+    route = choose_route(sufficiency, step_out, verdicts, stage_table, g_share, f45, g45, c_split)
     counts = {"daemon": {cls: sum(1 for row in rows if row["class"] == cls) for cls in CLASSES},
               "guest": {"joined": sum(1 for row in rows if row.get("guest")),
                         "unjoined": sum(1 for row in rows if not row.get("guest"))},
               "seq": {reason: sum(1 for cls, why in classes.values() if why == reason)
                       for reason in ("record evicted", "timings evicted", "timings missing")}}
     return {"version": VERSION, "diagnostic": True, "acceptance": False, "zq3": False, "t5": False,
-            "run_id": manifest.get("run_id"), "f45": f45, "g45": manifest.get("g45") is True,
+            "run_id": manifest.get("run_id"), "f45": f45, "g45": g45,
             "reads": [summary for summary, _, _ in reads], "findings": findings + guest_info["findings"],
             "class_counts": counts, "theta": th, "exporter": exporter_info,
             "exporter_sessions": exporter_sessions(exporter["events"]["wait_event"], rows) if exporter else None,
@@ -876,7 +936,41 @@ def stages_and_ranking(ranked, f45, th):
     return table, sign, ranking, ties, g_share, c_split
 
 
-def step_inputs(manifest, reads, guests, log, th, rows, chosen):
+def map_w(step, guests, window, th):
+    """W in f3 time from the post-step guest header and theta; (mapping, why-not)."""
+    guest_entry = guests.get(step.get("guest_read"))
+    header = guest_entry[0] if guest_entry else None
+    identity = bool(header) and clock_identity(header, window, step["end_us"], guest_entry[1]["read_end_us"])
+    if window["w_start_ns"] is None or not th["accepted"] or not identity:
+        return None, ("no mmap reply" if window["w_start_ns"] is None else
+                      "theta not accepted" if not th["accepted"] else "clock identity check failed")
+    offset = header["realtime_us"] - header["monotonic_us"] - (th["low_us"] + th["high_us"]) / 2
+    w0 = window["w_start_ns"] / 1000 + offset
+    w_end_ns = window["w_end_ns"] if window["w_end_ns"] is not None else window["last_stamp_ns"]
+    w1 = None if window["alarm"] else window["w_end_ns"] / 1000 + offset
+    slew = abs(guest_entry[1].get("skew_ppm", 0.0)) * 1e-6 * max(0, guest_entry[1]["read_end_us"] -
+                                                                  (w_end_ns / 1000 + offset))
+    return {"w0_us": w0, "w1_us": w1, "margin_us": th["width_us"] + EDGE_MARGIN_US + slew, "slew_us": slew}, None
+
+
+def step_rates(out, classes, window, dirty_records):
+    """R and P (with the evicted and ambiguous variants) and g45's outside share."""
+    k = out["k_held"]
+    w_s, r_s, a_s = window["w_s"], window["r_s"], window["a_s"]
+    out["R_s"], out["P_s"] = projected(k, w_s, r_s, a_s)
+    out["R_with_evicted_s"], out["P_with_evicted_s"] = projected(k + len(classes["evicted"]), w_s, r_s, a_s)
+    out["R_with_ambiguous_s"], out["P_with_ambiguous_s"] = projected(k + len(classes["ambiguous"]), w_s, r_s, a_s)
+    inside = []
+    for record in dirty_records:
+        phases = {row["phase"]: row["at_us"] for row in record.get("phases", [])}
+        drain = phases.get("INSTALL_DRAIN", 0) - phases.get("DRAIN", phases.get("INSTALL_DRAIN", 0))
+        if record.get("end_us"):
+            inside.append((record["end_us"] - max(0, drain)) / 1e6)
+    if inside and out["R_s"]:
+        out["g45_outside_share"] = max(0.0, out["R_s"] - median(inside)) / out["R_s"]
+
+
+def step_inputs(manifest, reads, guests, log, th):
     """Section 5's inputs: W, k_held, classes, completeness, R, P, the alarm bound."""
     step = manifest["step"]
     labels = [summary["label"] for summary, _, _ in reads]
@@ -889,32 +983,19 @@ def step_inputs(manifest, reads, guests, log, th, rows, chosen):
            "R_s": None, "P_s": None, "P_with_evicted_s": None, "P_with_ambiguous_s": None,
            "R_with_evicted_s": None, "R_with_ambiguous_s": None, "P_lower_bound_s": None,
            "inconsistent": False, "insufficient": False, "saves": None, "g45_outside_share": None}
-    guest_entry = guests.get(step.get("guest_read"))
-    header = guest_entry[0] if guest_entry else None
-    identity = bool(header) and clock_identity(header, window, step["end_us"], guest_entry[1]["read_end_us"])
-    if window["w_start_ns"] is None or not th["accepted"] or not identity:
-        out["w_mapping"] = "unknown"
-        out["inconsistent"] = True
-        out["why"] = ("no mmap reply" if window["w_start_ns"] is None else
-                      "theta not accepted" if not th["accepted"] else "clock identity check failed")
+    mapping, why = map_w(step, guests, window, th)
+    if mapping is None:
+        out.update(w_mapping="unknown", inconsistent=True, why=why)
         return out
-    offset = header["realtime_us"] - header["monotonic_us"] - (th["low_us"] + th["high_us"]) / 2
-    w0 = window["w_start_ns"] / 1000 + offset
-    w_end_ns = window["w_end_ns"] if window["w_end_ns"] is not None else window["last_stamp_ns"]
-    w1 = None if window["alarm"] else window["w_end_ns"] / 1000 + offset
-    slew = abs(guest_entry[1].get("skew_ppm", 0.0)) * 1e-6 * max(0, guest_entry[1]["read_end_us"] -
-                                                                  (w_end_ns / 1000 + offset))
-    margin = th["width_us"] + EDGE_MARGIN_US + slew
-    out.update(w_mapping={"w0_us": w0, "w1_us": w1, "margin_us": margin, "slew_us": slew})
-    classes, listed, outside = classify_step(after_records, before["total"], after_summary["total"], w0, w1, margin)
+    out["w_mapping"] = mapping
+    classes, listed, outside = classify_step(after_records, before["total"], after_summary["total"],
+                                             mapping["w0_us"], mapping["w1_us"], mapping["margin_us"])
     out.update(classes=classes, listed=listed, outside=outside)
     out["complete"] = completeness(classes, before["total"], after_summary["total"], outside)
     if not out["complete"]:
-        out["inconsistent"] = True
-        out["why"] = "completeness: total delta differs from the classified seqs"
+        out.update(inconsistent=True, why="completeness: total delta differs from the classified seqs")
         return out
-    k = len(classes["dirty"])
-    out["k_held"] = k
+    out["k_held"] = len(classes["dirty"])
     out["complete_rounds"] = sum(1 for seq in classes["dirty"] if seq in after_held)
     dirty_records = [after_records[seq] for seq in classes["dirty"]]
     out["saves"] = [{"us": row.get("save_us", 0), "bytes": row.get("save_bytes", 0)}
@@ -927,24 +1008,27 @@ def step_inputs(manifest, reads, guests, log, th, rows, chosen):
             if held else None
         out["elapsed_s"] = (window["last_stamp_ns"] - window["w_start_ns"]) / 1e9
         return out
-    if k < MIN_DIRTY_ROUNDS:
-        out["insufficient"] = True
-        out["why"] = "k_held below 2: R is not computed"
+    if out["k_held"] < MIN_DIRTY_ROUNDS:
+        out.update(insufficient=True, why="k_held below 2: R is not computed")
         return out
-    out["R_s"], out["P_s"] = projected(k, window["w_s"], window["r_s"], window["a_s"])
-    evicted, ambiguous = len(classes["evicted"]), len(classes["ambiguous"])
-    out["R_with_evicted_s"], out["P_with_evicted_s"] = projected(k + evicted, window["w_s"], window["r_s"], window["a_s"])
-    out["R_with_ambiguous_s"], out["P_with_ambiguous_s"] = projected(k + ambiguous, window["w_s"], window["r_s"],
-                                                                     window["a_s"])
-    inside = []
-    for record in dirty_records:
-        phases = {row["phase"]: row["at_us"] for row in record.get("phases", [])}
-        drain = phases.get("INSTALL_DRAIN", 0) - phases.get("DRAIN", phases.get("INSTALL_DRAIN", 0))
-        if record.get("end_us"):
-            inside.append((record["end_us"] - max(0, drain)) / 1e6)
-    if inside and out["R_s"]:
-        out["g45_outside_share"] = max(0.0, out["R_s"] - median(inside)) / out["R_s"]
+    step_rates(out, classes, window, dirty_records)
     return out
+
+
+def route_blockers(verdicts):
+    """(guest, confirmed, unknown): the candidates that bar a deadline or option D.
+
+    guest: confirmed 7 or 9 (investigate the guest first). confirmed: every
+    other confirmed candidate but 12 and 13 (unknown by construction), each
+    with its own fix task (11: BLOCKED resends). unknown: 5, 6, 7 or 9 left
+    unknown (h45 review 1's safe default, like the without-f45 rule: an
+    unresolved exporter or guest stage never gets a deadline).
+    """
+    guest = [name for name in GUEST_CANDIDATES if verdicts.get(name) == "confirmed"]
+    confirmed = [name for name, value in sorted(verdicts.items())
+                 if value == "confirmed" and name not in UNROUTED and name not in GUEST_CANDIDATES]
+    unknown = [name for name in UNKNOWN_BARS if verdicts.get(name, "unknown") == "unknown"]
+    return guest, confirmed, unknown
 
 
 def choose_route(sufficiency, step, verdicts, table, g_share, f45, g45, c_split):
@@ -959,24 +1043,32 @@ def choose_route(sufficiency, step, verdicts, table, g_share, f45, g45, c_split)
     if not f45 and cd is not None and cd >= CONFIRM_SECONDS:
         return {**base, "route": "none", "next": "guest or exporter, unresolved: fix f45's part and run one more "
                 "diagnostic window; never a deadline", "why": "without f45, C+D median >= 0.25 s"}
-    if g_share is not None and g_share >= CONFIRM_SHARE:
+    guest, confirmed, unknown = route_blockers(verdicts)
+    if (g_share is not None and g_share >= CONFIRM_SHARE) or guest:
         return {**base, "route": "investigate the guest first", "next": "candidate 7 or 9 (or C+D); no deadline",
-                "why": "G >= 25 %"}
-    fixable = [name for name in ("1", "2", "2a", "3", "4", "5", "6", "8", "10") if verdicts.get(name) == "confirmed"]
+                "why": "G >= 25 %" if not guest else "candidate " + " and ".join(guest) + " confirmed"}
     g45_fix = not g45 and step.get("g45_outside_share") is not None and step["g45_outside_share"] >= CONFIRM_SHARE
-    removed = sum(table.get(stage, {}).get("median_s") or 0 for stage in fixed_stages(fixable))
+    removed = sum(table.get(stage, {}).get("median_s") or 0 for stage in fixed_stages(confirmed))
     rounds = max(T5_MIN_ROUNDS, T5_PAGES_PER_ROUND * step["k_held"])
     p_fixed = step["P_s"] - rounds * ACK_PHASES_PER_ROUND * removed
-    base.update(P_fixed_s=p_fixed, fixable=fixable + (["g45"] if g45_fix else []))
+    base.update(P_fixed_s=p_fixed, fixable=confirmed + (["g45"] if g45_fix else []))
     if p_fixed <= FIX_LIMIT:
         return {**base, "route": "fix", "next": "file the fix tasks, new candidate, same diagnostic again",
                 "why": "P with the confirmed fixes removed <= 230 s"}
     if g45_fix:
         return {**base, "route": "fix first", "next": "measure g45 before any deadline or option D",
                 "why": "g45 is a confirmed fixable candidate"}
-    if step["P_s"] * ROUTE_MARGIN <= DEADLINE_SPARE and not fixable:
+    if confirmed:
+        return {**base, "route": "fix first", "next": "each confirmed candidate's fix task (" +
+                ", ".join(confirmed) + ("; 11: BLOCKED resends" if "11" in confirmed else "") +
+                "); no deadline or option D", "why": "a candidate is confirmed"}
+    if unknown:
+        return {**base, "route": "none", "next": "exporter or guest unresolved (candidates " + ", ".join(unknown) +
+                " unknown): fix the missing f45 part and run one more diagnostic window; never a deadline",
+                "why": "candidate 5, 6, 7 or 9 unknown"}
+    if step["P_s"] * ROUTE_MARGIN <= DEADLINE_SPARE:
         return {**base, "route": "reviewed T5-only deadline", "next": "T5-945-1 and the T7early gate check",
-                "why": "P x 1.25 <= 926 s, no fixable candidate"}
+                "why": "P x 1.25 <= 926 s, no candidate confirmed"}
     if step["P_s"] * ROUTE_MARGIN <= OPTION_D_SLOT:
         return {**base, "route": "option D", "next": "T5-only deadline in its own fill", "why": "P x 1.25 <= 1850 s"}
     return {**base, "route": "fix first", "next": "mandatory; no T5 run", "why": "P x 1.25 > 1850 s"}
