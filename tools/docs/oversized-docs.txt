@@ -5,7 +5,6 @@
 # (task v55 splits them one per merge). Checked by check_doc_size.py.
 1415 docs/design/Storage-core.md
 1217 docs/spec/Normal-format.md
-680 docs/spec/Preferred-owner.md
 2126 docs/spec/Replication-protocol.md
 2062 docs/spec/Simulation.md
 4379 docs/spec/Takeover.md

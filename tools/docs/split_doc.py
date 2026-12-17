@@ -174,6 +174,21 @@ SPLITS = {
                        "(SN23)."),
         ],
     },
+    "docs/spec/Preferred-owner.md": {
+        "rev": BASE,
+        "dir": "docs/spec/Preferred-owner",
+        "what": "periodic preferred ownership and cooperative handoff: measurement, decision "
+                "rule, the resumable transition, and the SN14 placement wire addendum.",
+        "when": "before touching internal/placement or the handoff path.",
+        "parts": [
+            ("01-measurement-decision-handoff.md", "Measurement, decision rule and handoff",
+             26, 220, "for request measurement, the decision rule and limits, the resumable "
+                      "cooperative transition and the verification boundary."),
+            ("02-sn14-placement-wire.md", "SN14: placement wire, numbers and D9/D10",
+             221, 680, "for the pinned numbers, wire encodings and D9/D10 (SN14 and later "
+                       "addenda)."),
+        ],
+    },
 }
 
 

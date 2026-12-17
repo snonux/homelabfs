@@ -65,7 +65,9 @@
 - [docs/spec/Transport.md](spec/Transport.md) (M): Replication transport 1.0: authenticated bounded sessions.
 - [docs/spec/Coordination.md](spec/Coordination.md) (M): etcd and memory backends for ownership allocation and admission.
 - [docs/spec/Static-cluster.md](spec/Static-cluster.md) (M): Static cluster membership and durable node lifetimes.
-- [docs/spec/Preferred-owner.md](spec/Preferred-owner.md) (L): Periodic preferred ownership and cooperative handoff.
+- [docs/spec/Preferred-owner.md](spec/Preferred-owner.md) (S): Periodic preferred ownership and cooperative handoff.
+  - [01-measurement-decision-handoff.md](spec/Preferred-owner/01-measurement-decision-handoff.md) (M): Measurement, decision rule and handoff.
+  - [02-sn14-placement-wire.md](spec/Preferred-owner/02-sn14-placement-wire.md) (M): SN14: placement wire, numbers and D9/D10.
 - [docs/spec/Transactions.md](spec/Transactions.md) (S): Cross-volume transactions.
   - [01-placement-api-identity-ordering.md](spec/Transactions/01-placement-api-identity-ordering.md) (M): Placement, API, identity and ordering.
   - [02-transitions-recovery-durability.md](spec/Transactions/02-transitions-recovery-durability.md) (M): Transitions, recovery, durability and failures.
