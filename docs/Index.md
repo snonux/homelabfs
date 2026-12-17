@@ -115,7 +115,13 @@
 
 ## Formal models
 
-- [spec/tla/README.md](../spec/tla/README.md) (L): TLA+ models: what each checks and how to run it.
+- [spec/tla/README.md](../spec/tla/README.md) (S): TLA+ models: what each checks and how to run it.
+  - [01-fixed-owner.md](../spec/tla/models/01-fixed-owner.md) (M): Fixed-owner replication model.
+  - [02-ownership-transfer-and-takeover.md](../spec/tla/models/02-ownership-transfer-and-takeover.md) (M): Ownership transfer and takeover during transactions.
+  - [03-cross-volume-transactions.md](../spec/tla/models/03-cross-volume-transactions.md) (M): Cross-volume transactions model.
+  - [04-emergency.md](../spec/tla/models/04-emergency.md) (M): Emergency activation and exit (nx3), EM10 and EM19.
+  - [05-coordination-checkpoints-handles.md](../spec/tla/models/05-coordination-checkpoints-handles.md) (M): Coordination, checkpoints (qx3) and handles (px3).
+  - [06-transport-and-all-origin.md](../spec/tla/models/06-transport-and-all-origin.md) (M): Transport incarnation and all-origin commitment (dz3).
 - [spec/tla/AllOrigin-results.md](../spec/tla/AllOrigin-results.md) (M): All-origin bounded model verification results (dz3).
 - [spec/tla/OriginTransactions-results.md](../spec/tla/OriginTransactions-results.md) (M): Two-volume transaction composition results (hz3).
 - [spec/tla/Placement-results.md](../spec/tla/Placement-results.md) (M): Placement transition with a fourth node, results (nr3).

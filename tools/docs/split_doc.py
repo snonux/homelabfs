@@ -189,6 +189,33 @@ SPLITS = {
                        "addenda)."),
         ],
     },
+    "spec/tla/README.md": {
+        "rev": BASE,
+        "dir": "spec/tla/models",
+        "what": "the TLA+ models: what each checks, its bounds, fairness and recorded "
+                "verification, from the fixed-owner model to the all-origin commitment "
+                "model (dz3).",
+        "when": "before running, citing or changing a model; load only that model's part.",
+        "parts": [
+            ("01-fixed-owner.md", "Fixed-owner replication model",
+             39, 245, "for the fixed-owner model: recorded verification, checked contracts, "
+                      "bounds and negative schedules."),
+            ("02-ownership-transfer-and-takeover.md", "Ownership transfer and takeover during transactions",
+             246, 634, "for the bounded ownership transfer model and takeover during "
+                       "transaction recovery."),
+            ("03-cross-volume-transactions.md", "Cross-volume transactions model",
+             635, 924, "for the bounded cross-volume transaction model."),
+            ("04-emergency.md", "Emergency activation and exit (nx3), EM10 and EM19",
+             925, 1305, "for the emergency model, its all-origin entry and exit (EM10) and "
+                        "the fourth-node placement transition (EM19)."),
+            ("05-coordination-checkpoints-handles.md", "Coordination, checkpoints (qx3) and handles (px3)",
+             1306, 1753, "for the coordination allocation, immutable checkpoint and handle "
+                         "lifetime models."),
+            ("06-transport-and-all-origin.md", "Transport incarnation and all-origin commitment (dz3)",
+             1754, 2182, "for the transport endpoint incarnation model and the all-origin "
+                         "commitment model with its RC06 extension."),
+        ],
+    },
 }
 
 
