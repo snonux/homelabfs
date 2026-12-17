@@ -198,6 +198,7 @@ type Store struct {
 	position      fsapi.Position
 	ready         bool
 	checkpoint    fsapi.UUID
+	index         catalogIndex
 }
 type entryKey struct {
 	parent fsapi.ObjectID

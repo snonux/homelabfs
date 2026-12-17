@@ -21,6 +21,62 @@ write in a 64 KiB file and 76 ms in a 4 MiB file, and an average of 7.6 ms over
 keeps a regression test, `f55` fixes history, `g55` fixes file size. Durability
 and recovery checks may not be weakened for this. The NFS guest gate waits for it.
 
+### Step S2 of the storage design: lazy plan (task `7z4`, `l55` part 1)
+
+No format change. Every command used to export the whole store (copy every
+object and name, fsync two files and four directories per object, hash every
+regular file) and build its plan over that copy; the budget check then summed
+every object. Now:
+
+- The plan reads only the objects and names the command names, from the applied
+  store at its installed position (`storage.ObjectAt`, `EntryAt`, `NamesAt`). A
+  read after the store moved is refused `Stale`; a store failure during a plan
+  blocks serving, as a failed export did.
+- Budgets use running totals the store keeps in memory (objects, retired
+  objects, names, receipts, an exact 128-bit byte sum) plus the plan's own
+  changes. The store changes them with every apply; it rebuilds them by a full
+  count when it loads a catalog wholesale (format, open, snapshot, projection).
+- READDIR pages and the emptiness check of RMDIR and RENAME seek in a secondary
+  in-memory order of the live names (a B-tree keyed by parent and raw name)
+  instead of scanning and sorting every name in the volume.
+- `Export` has left the planning paths of every command executed by the
+  service (writes, syncs and reads). The export after each commit
+  (`apply/advance.go`) stays until S3/S4. The controlled and logical paths,
+  frozen and off by default, still plan over images.
+
+Every check that ran per command, and where it runs now:
+
+| Check | Before | Now |
+|---|---|---|
+| Object, name and operation budgets | per command, counts of a full image | per command, running totals plus the plan's changes; same result (test against the former formula at budgets set to the exact current counts) |
+| Logical bytes budget | per command, sum over every object | per command, running byte total plus the plan's size changes; same result (same test; the D45 budget tests pass unchanged) |
+| Totals are right | implied by the full sum | at open: full recount against the running totals and name order (`VerifyIndex`) and against the open-time export's count; any mismatch refuses to open (`IO`) |
+| Budgets of the whole catalog at open | full image | unchanged (the open-time export and full-count check stay) |
+| Store readable | per command (export) | per command (`Totals`, and every lazy read) |
+| Plan reads one cut | implied by the copy | per lazy read: position must not move (new) |
+| Per-object file checks of the export (private files, payload size equals the catalog size) and fsync of every object | before every command, after every commit, at open | after every commit and at open, unchanged; no longer before a read or a sync that commits nothing. No command changes the store between two commits, so each plan works on the state the last commit's export checked. A change made outside the service to the data root between two commits is found at the next commit, at the next read of that payload (`Store.Read` checks the payload file), or at restart, not by an unrelated read-only command. The sync's export fsynced payloads the previous commit's export had already synced. |
+| Payload SHA-256 of the export | before every command, after every commit | after every commit and at open; on the planning path its result was never compared (Storage-core design, section 1) |
+
+Counted work (i55's counters, applied in a scratch tree on top of this change;
+i55 itself is not merged here). Per 4 KiB write plus file sync, small point ->
+large point:
+
+| Dimension | Visited before | Visited after | Payload hashed before | after | Syncs before | after |
+|---|---|---|---|---|---|---|
+| history (10 -> 100 commits) | 17 -> 17 | 6 -> 6 | 192 -> 192 KiB | 64 -> 64 KiB | 38 -> 38 | 16 -> 16 |
+| file size (64 KiB -> 4 MiB) | 17 -> 17 | 6 -> 6 | 192 KiB -> 12 MiB | 64 KiB -> 4 MiB | 38 -> 38 | 16 -> 16 |
+| files (1 -> 50 others) | 28 -> 567 | 8 -> 106 | 192 -> 192 KiB | 64 -> 64 KiB | 56 -> 938 | 22 -> 316 |
+| stored data (64 KiB -> 16 MiB) | 28 -> 61 | 8 -> 14 | 384 KiB -> 48.2 MiB | 128 KiB -> 16.1 MiB | 56 -> 110 | 22 -> 40 |
+
+The plan's own part of Visited is constant (2 for a 4 KiB write, 1 for its
+sync; `TestPlanWorkBoundedByCatalogSize` checks every command kind with 2 and
+64 other files). What still grows is the export after each commit: its Visited
+(every object and name), its fsyncs (every object) and its payload hash (every
+regular file, once instead of three times), plus history rereads and image
+encoding, which S1 (`f55`) and S3/S4 remove. All four `TestWriteWorkBoundedBy*`
+tests therefore still skip as known failures. A READDIR page of 2 names visits 3
+index entries whatever the directory size (before: every name in the volume).
+
 ## Work scheduling and connections
 
 Goroutines and network connections solve different problems. Goroutines overlap independent work and waits; adding them does not create network bandwidth, disk throughput, or independent TCP streams. Multiple logical volume streams can share one framed connection, but a congested stream can delay traffic behind it.
