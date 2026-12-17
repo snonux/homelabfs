@@ -100,11 +100,19 @@ func (g *formationGroup) connect(x, y int) {
 	if err != nil {
 		g.t.Fatal(err)
 	}
+	// A replaced session (TestFormationAuthenticatedReplayRefused) is gone
+	// from y's Replication, which the caller waits on, before y's transport
+	// detaches its old control socket; until then y refuses a second control
+	// session and the dial reads EOF (x55). So the control dial retries,
+	// bounded, until y's endpoint has let the old session go. The live dial
+	// joins the new control session and needs no retry.
 	dialed := map[transport.Class]*transport.Conn{}
-	for _, class := range []transport.Class{transport.Control, transport.Live} {
-		if dialed[class], err = g.nodes[x].Transport().Dial(ctx, formationIDs[y], addr, class); err != nil {
-			g.t.Fatalf("dial %d -> %d: %v", x, y, err)
-		}
+	if dialed[transport.Control], err = g.nodes[x].Transport().Reconnect(ctx, formationIDs[y], addr, transport.Control,
+		transport.Backoff{Initial: time.Millisecond, Maximum: 50 * time.Millisecond, Attempts: 100}); err != nil {
+		g.t.Fatalf("dial %d -> %d control: %v", x, y, err)
+	}
+	if dialed[transport.Live], err = g.nodes[x].Transport().Dial(ctx, formationIDs[y], addr, transport.Live); err != nil {
+		g.t.Fatalf("dial %d -> %d live: %v", x, y, err)
 	}
 	accepted := map[transport.Class]*transport.Conn{}
 	for range 2 {
