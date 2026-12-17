@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"syscall"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/nfsbudget"
 	"git.buetow.org/homelabfs/internal/nfsfront"
 	"git.buetow.org/homelabfs/internal/nfsfront/nfsdev"
@@ -113,7 +114,11 @@ func serve(ctx context.Context, dir, listen string, budget *nfsbudget.Budget, st
 	}
 	done := make(chan error, 1)
 	go func() { done <- s.Serve(l) }()
-	if err := json.NewEncoder(stdout).Encode(map[string]any{"listen": l.Addr().String(), "volume": v.Info.Volume.String(), "generation": v.Info.Generation.String()}); err != nil {
+	logical, err := logicalBytes(ctx, v)
+	if err != nil {
+		return errors.Join(err, s.Close(), <-done)
+	}
+	if err := json.NewEncoder(stdout).Encode(map[string]any{"listen": l.Addr().String(), "volume": v.Info.Volume.String(), "generation": v.Info.Generation.String(), "logical_bytes": logical}); err != nil {
 		return errors.Join(err, s.Close(), <-done)
 	}
 	select {
@@ -122,4 +127,21 @@ func serve(ctx context.Context, dir, listen string, budget *nfsbudget.Budget, st
 	case err := <-done:
 		return errors.Join(err, s.Close())
 	}
+}
+
+// logicalBytes asks the opened service for its logical budget (Statfs
+// capacity), so the ready line reports what the volume actually enforces.
+func logicalBytes(ctx context.Context, v *nfsdev.Volume) (uint64, error) {
+	r := fsapi.NewRequest(fsapi.Cred{UID: uint32(os.Geteuid()), GID: uint32(os.Getegid())})
+	if err := v.Service.Dispatch(ctx, r, fsapi.Command{Operation: fsapi.Statfs, Mount: v.Info.Volume, Object: v.Info.Root}); err != nil {
+		return 0, err
+	}
+	res, err := r.Completion().Wait(context.WithoutCancel(ctx))
+	if err != nil {
+		return 0, err
+	}
+	if res.Code != fsapi.OK || res.Capacity == nil {
+		return 0, fmt.Errorf("statfs: %v", res.Code)
+	}
+	return res.Capacity.Bytes, nil
 }

@@ -4,8 +4,12 @@ Status: 2026-12-17, cloud container (`uname -n`: `vm`). Code and Go tests
 only. No lab, no host, no kernel NFS client (the container cannot mount NFS).
 The kernel-client check is a script for a local Linux machine
 (`tools/lab/nfs11-budget.sh`). Its first local run (orchestrator, Fedora 45,
-kernel 7.3.4) failed at write-4mib on the soft-mount timeout (NFS11-F2); the
-script was changed after that run and has not run again.
+kernel 7.3.4) failed at write-4mib: dd's fsync got `Input/output error` and
+the kernel logged "nfs: server 127.0.0.1 not responding, timed out"
+repeatedly; the server log was clean (soft-mount timeout, NFS11-F2). The
+script was changed after that run (timeo=600 for the criterion, the
+original timeo=30 as a separate known-failure check, ENOSPC required for
+over-budget) and has not run again.
 
 ## What was built
 
@@ -23,13 +27,20 @@ script was changed after that run and has not run again.
   | replay frames (`Apply.MaxFrames`) | 131072 | at least 4 frames per storage operation (16384) |
   | progress (`Apply.MaxProgressBytes`) | 256 MiB | the apply default, set explicitly |
   | storage file bytes | 16 MiB | the storage default, set explicitly |
-  | replay memory estimate | 336 MiB (592 MiB at 128 MiB) | at most 768 MiB on a 2 GiB guest |
+  | replay memory estimate | 336 MiB (592 MiB at 128 MiB) | at most 768 MiB on a 2 GiB guest (an estimate, see below) |
+
+  The replay memory figures are an estimate (journal bytes, 512 bytes per
+  frame, the catalog bound), not a measurement. They must be measured
+  before any gate uses a budget above 64 MiB.
 
   It also refuses non-disposable volumes and controlled views (the
   controlled profile keeps its own 4 MiB canary), and any caller value that
   differs from what the budget needs.
 - `nfsdev.OpenWithBudget` and `hfs-nfs1-dev serve --logical-bytes N`
-  (opt-in). Without the flag, `serve` keeps the 4 MiB dev budget.
+  (opt-in). Without the flag, `serve` keeps the 4 MiB dev budget. The
+  ready line reports `logical_bytes`, read from the opened service (Statfs
+  capacity), and `TestServeLogicalBytesBudget` checks it (review round 1:
+  the earlier test also passed with the budget branch disabled).
 - `daemoncli.nfsServiceConfig` (not wired to a command; task 855 wires the
   daemon configuration).
 - Unchanged: `internal/daemoncli/controlled.go`, `initialize.go`,
@@ -89,8 +100,17 @@ script was changed after that run and has not run again.
     (`d2117e96…`) and the journal verified again with the same counts;
   - the failed reopen's workspace was kept for inspection (one more
     directory under `workspaces/`).
+  The same run as a non-root user (uid 30033) gave the same counts.
   So the acknowledged data is all in an intact journal; only the replay
   cannot finish within the progress bound.
+
+  **It is also a recovery defect, older than e55.** Acknowledged FILE_SYNC
+  writes become unreadable after a restart: the journal bound is checked
+  when a write is accepted, the progress bound is not (it is only hit when
+  applying, and again by the replay at reopen). So the service acknowledges
+  writes durably that its own restart cannot bring back. The same happens
+  with the 4 MiB dev budget and the existing profiles; e55 neither causes
+  nor fixes it.
 - **NFS11-F2: with the original soft mount the kernel client times out on
   4 MiB writes.** Local run (orchestrator, Fedora 45, kernel 7.3.4):
   `nfs11-budget.sh` with `soft,timeo=30,retrans=2` failed at write-4mib, dd's

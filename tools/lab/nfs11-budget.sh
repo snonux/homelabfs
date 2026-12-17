@@ -9,7 +9,8 @@
 #                   next 4 MiB file fail on the 4 MiB budget)
 #   write-4mib      a 4 MiB file (the G5 size) written with fsync
 #   fill-63mib      a sparse file brings the logical total to about 63 MiB
-#   over-budget     extending past 64 MiB fails (ENOSPC or EIO; never success)
+#   over-budget     extending past 64 MiB fails with ENOSPC (EIO or a timeout
+#                   is a failure: a soft timeout must not pass it)
 #   restart         the server restarts and replays the volume
 #   read-back       the 4 MiB file reads back identical after the restart
 # The criterion mount uses soft,timeo=600,retrans=2 (60 s per try): the
@@ -250,8 +251,11 @@ fi
 t0
 if timeout 300 dd if=/dev/zero of="$MNT/over" bs=1 count=1 seek=$((2 * 1024 * 1024)) conv=fsync status=none 2>"$RUN/over.err"; then
 	fail over-budget "a write past the 64 MiB budget succeeded"
+elif grep -q 'No space left on device' "$RUN/over.err"; then
+	pass "over-budget (ENOSPC after $(took over-budget))"
 else
-	pass "over-budget (refused after $(took over-budget): $(tr '\n' ' ' <"$RUN/over.err"))"
+	# EIO or a timeout is not a budget refusal (a soft timeout gives EIO).
+	fail over-budget "refused, but not with ENOSPC: $(tr '\n' ' ' <"$RUN/over.err")"
 fi
 if [ "$KLOG" = yes ] && not_responding >"$RUN/klog-criterion.txt"; then
 	say "NOTE the kernel logged 'not responding' even with timeo=600 (see $RUN/klog-criterion.txt)"

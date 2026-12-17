@@ -22,8 +22,8 @@ func TestControlledProfileUnchangedByNFSBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := fmt.Sprintf("%+v|%+v|%+v|%+v|%v|%+v", before.Limits, before.Segment.MaximumBytes, before.Segment.Recovery.Limits, before.Apply.MaxBytes, before.Apply.MaxFrames, before.Storage.Limits)
-	const want = "{Queue:0 IOBytes:65536 Handles:0 Lookups:0 Reservations:0 Locks:0 LogicalBytes:4194304}|1048576|{Segments:0 Bytes:0}|0|0|{Objects:0 Entries:0 Operations:0 Pins:0 FileBytes:0}"
+	got := fmt.Sprintf("%+v|%+v|%+v|%+v|%v|%v|%+v", before.Limits, before.Segment.MaximumBytes, before.Segment.Recovery.Limits, before.Apply.MaxBytes, before.Apply.MaxFrames, before.Apply.MaxProgressBytes, before.Storage.Limits)
+	const want = "{Queue:0 IOBytes:65536 Handles:0 Lookups:0 Reservations:0 Locks:0 LogicalBytes:4194304}|1048576|{Segments:0 Bytes:0}|0|0|0|{Objects:0 Entries:0 Operations:0 Pins:0 FileBytes:0}"
 	if got != want {
 		t.Fatalf("controlled profile changed:\n got %s\nwant %s", got, want)
 	}

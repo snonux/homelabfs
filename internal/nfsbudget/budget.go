@@ -55,6 +55,8 @@ const (
 	ReplayFrames = StorageOperations * FramesPerOperation * 2
 	// FrameOverheadBytes is the assumed in-memory cost per replayed frame on
 	// top of its encoded bytes (decoded record, reference, slice headers).
+	// ReplayMemoryBytes is an estimate built on it, not a measurement; it
+	// must be measured before any gate uses a budget above 64 MiB.
 	FrameOverheadBytes int64 = 512
 	// CatalogBytes is the storage file bound (catalog, identities).
 	CatalogBytes int64 = 16 << 20
