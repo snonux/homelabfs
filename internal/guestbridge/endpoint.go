@@ -491,8 +491,12 @@ func (t *Transport) nextCell(f Frame) (c *cell, admitted bool, err error) {
 	}
 	// A first chunk containing reclaim can use the independent workspace. Full
 	// schema validation still precedes atomic release and allocator advancement.
+	// The donor cell gets its timing here, like allocateCell's numbered cells;
+	// takeReclaim keeps this same cell, and a refused donor send drops the
+	// workspace with its timing (diagnostics only, task q45, D45-2).
 	if f.Flags&2 != 0 {
 		c = newCell(f)
+		c.timing = newRequestTiming(time.Now())
 		c.guestWatermark = t.guestWatermark(f.Session.String())
 		t.workspace = c
 		return c, false, nil
