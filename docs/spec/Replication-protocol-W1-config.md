@@ -6,8 +6,9 @@
 > readiness and transition) on for `homelabfs replication-serve`, part of
 > [Replication protocol](Replication-protocol.md) ("Not done (remaining W1
 > work)"). When: before changing `internal/daemoncli/w1keys.go`, the serve
-> path's wiring or these keys. Sections: keys, defaults, default-path proof,
-> tests, race run, not done.
+> path's wiring or these keys; before changing the transition participant
+> (task 255). Sections: keys, defaults, default-path proof, tests, race run,
+> not done, transition participant (255).
 
 ## Keys
 
@@ -132,3 +133,44 @@ transition attempt or runs a restart driver, so the keys enable observation
 and fail-closed gating only. The etcd client was not run against a real
 etcd from the daemon (the coord package's own tests cover the client).
 
+## Transition participant (255)
+
+Task 255 (the y45 split's Y4), 2026-12-17, off by default. Code:
+`internal/normalnode/transition_participant.go`. `TransitionParticipant`
+is one node lifetime's side of the RC12 Installer's I3 and V1
+(`transition.InstallNodes` for its own launch):
+
+- **I3** runs `transition.InstallLocal` with `Replication` as its
+  authorizer, so the successor goes through `Replication.Install` (sessions
+  dropped, role state reset, closure statuses forgotten), then reports
+  INSTALLING under the successor's hash. Before task 255 nothing routed it,
+  and a caller handing InstallLocal the bare `authz.Authorizer` left
+  `Replication` on the predecessor.
+- **V1** reports SERVING under the hash its attempt's I3 installed, only
+  for a manifest that installation lists and this launch created;
+  `ReportReadiness` refuses it once another authority is installed.
+
+Defaults (fail closed, smallest scope): only a node with readiness gating
+builds one, once, on request (`Node.TransitionParticipant`); no daemon
+command or key asks, so `replication-serve` is unchanged. I2 and I5 are
+refused (`ErrTransitionRequest`). Answers are kept per key for the lifetime
+(a resend returns the kept answer; another request under the key is
+refused); a restart is a new incarnation, which the controller addresses
+as a different launch (WAITING). An installation that does not digest is
+refused before anything is installed. A replaced A needs a sequencer and a
+verifier (`TransitionParticipantConfig`), else it is refused before
+installing. Members other than A and B get no V1 and stay INSTALLING.
+
+Tests: `internal/normalnode/transition_participant_test.go` and, with the
+real RC09 controller and RC12 Install routing I3/V1 at A, B and W to real
+participants, `internal/recovery/transition/participant_normalnode_test.go`
+(`TestControllerDrivesReadinessThroughReplicationInstall`, and a crash at
+each of the eight I3/V1 failpoints). Default-path proof:
+`TestTransitionParticipantAbsentChangesNothing` (no participant at start;
+without gating it refuses; building one on a gated node adds no goroutine
+or file and changes neither the authority nor the gate); the W1 default
+tests pass unchanged and `internal/daemoncli` and `cmd/` are not touched.
+
+Not done: a daemon path that runs a controller and builds the participant;
+durable answers; V1 for members outside A and B; the replaced A's
+sequencer and verifier from the node's role state.

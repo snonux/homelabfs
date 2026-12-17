@@ -46,13 +46,14 @@ type Node struct {
 	lifetime    *cluster.Lifetime
 	endpoint    *transport.Endpoint
 	repl        *Replication
-	carrier     *SessionCarrier      // ReplicationConfig.Carrier, or nil
-	delivery    *asyncDelivery       // ReplicationConfig.Delivery, or nil
-	readiness   *ReadinessGate       // ReplicationConfig.Readiness, or nil
-	formation   *formationStore      // with Readiness only (W1), or nil
-	promises    *promise.Store       // ReplicationConfig.Promises (W1), or nil
-	grants      promise.GrantReader  // the promise startup grant read, or nil
-	transitions []attachedTransition // AttachTransition (W1), guarded by mu
+	carrier     *SessionCarrier        // ReplicationConfig.Carrier, or nil
+	delivery    *asyncDelivery         // ReplicationConfig.Delivery, or nil
+	readiness   *ReadinessGate         // ReplicationConfig.Readiness, or nil
+	formation   *formationStore        // with Readiness only (W1), or nil
+	promises    *promise.Store         // ReplicationConfig.Promises (W1), or nil
+	grants      promise.GrantReader    // the promise startup grant read, or nil
+	transitions []attachedTransition   // AttachTransition (W1), guarded by mu
+	participant *TransitionParticipant // Node.TransitionParticipant (task 255), or nil
 	services    []io.Closer
 
 	formationMu sync.Mutex // serializes the formation steps (W1)

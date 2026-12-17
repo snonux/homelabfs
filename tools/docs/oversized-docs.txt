@@ -9,7 +9,7 @@
 # Checked by check_doc_size.py.
 1415 104603 docs/design/Storage-core.md
 1217 88933 docs/spec/Normal-format.md
-2125 141793 docs/spec/Replication-protocol.md
+2125 141790 docs/spec/Replication-protocol.md
 2062 143059 docs/spec/Simulation.md
 4379 331682 docs/spec/Takeover.md
 margin docs/spec/Takeover.md: +0 lines / +120 bytes, 755 states what CLOSED means for the NFS front end in the reader/cache row, 2026-12-17

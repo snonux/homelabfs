@@ -80,7 +80,7 @@ LIVE = [
     ("Specs: replication, commit and safety", [
         ("docs/spec/Replication-protocol.md", "All-origin normal replication, commitment and visibility."),
         ("docs/spec/Replication-protocol-formation-recovery.md", "Part: operator recovery of a half-formed W1 formation group (055)."),
-        ("docs/spec/Replication-protocol-W1-config.md", "Part of the replication protocol: replication-serve's W1 configuration keys (task 155)."),
+        ("docs/spec/Replication-protocol-W1-config.md", "Part of the replication protocol: replication-serve's W1 configuration keys (task 155) and the transition participant (255)."),
         ("docs/spec/Takeover.md", "Ownership, fencing, takeover and closure recovery (safety spec)."),
         ("docs/spec/Durability.md", "Durability and read-freshness contract (safety spec)."),
         ("docs/spec/Emergency.md", "Emergency activation, admission and exit protocol."),
