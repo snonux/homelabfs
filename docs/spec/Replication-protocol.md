@@ -1773,12 +1773,16 @@ that session. So the committing node collects each peer's preparation over
 those sessions, as votes, instead of operator-carried data.
 
 **Message.** Control kind 11 `FormationVote{Formation uuid, Manifest Hash,
-Phase u8}` ([Normal format](Normal-format.md#control-bodies-r01-addendum)),
-Control class. PREPARED (1) goes from a member other than A to A; COMMITTED
+Phase u8}` (the `HFSNCTL` 3.0 namespace after tags 1-10, which are
+unchanged; `Formation` a valid UUID, `Manifest` the nonzero SHA-256 of the
+manifest's JSON, `Phase` 1 or 2), Control class. The entries for
+[Normal format](Normal-format.md#control-bodies-r01-addendum) (kind table)
+and [Transport](Transport.md) (class table, Authorizer rules) are pending:
+general documents were frozen during z45, so they are listed in the z45
+report for the orchestrator to apply. PREPARED (1) goes from a member other than A to A; COMMITTED
 (2) goes from A to a member. The Authorizer admits it without READY and
 without declared roles, but only in those directions and on the sending
-launch's negotiated session under the installed authority
-([Transport](Transport.md)). A vote names no member: its origin is the
+launch's negotiated session under the installed authority. A vote names no member: its origin is the
 session's authenticated peer launch. A received vote is kept on its session
 (the latest one) and ends with it.
 

@@ -447,7 +447,6 @@ destination and session; any mismatch fails before dispatch.
 | 8 `Published` | `Grant NormalRef`; `Selected SelectedRef`; `Result NormalRef` (the result that M retained at RESULT_ACCEPT); `Visible SelectedRef` (no older than `Selected`); `Generation u64 min=1` |
 | 9 `ReadRequest` | `Read uuid` (fresh per observation, not a correlation ID); `Volume, View uuid`; `Credentials Credentials`; `Kind u16 enum=1:6` (LOOKUP, GETATTR, READDIR, READ, ACCESS, READLINK); `Object ObjectID`; `Name *string` (`name` rule, LOOKUP only); `Offset u64`; `Length u32 max=1048576`; `Cookie u64`; `Mask u8 max=7`; `AtLeast *SelectedRef` |
 | 10 `ReadReply` | `Read uuid`; `Cut SelectedRef`; `Generation u64 min=1`; `Code u16 max=15`; `Object *ObjectID`; `Attr *Metadata`; `Entries []ReadEntry` (max 1024, sorted by `Cookie`; `ReadEntry = Name string name, Object ObjectID, EntryRevision u64 min=1, Cookie u64`); `Data bytes max=1048576`; `EOF bool` |
-| 11 `FormationVote` | `Formation uuid` (valid); `Manifest Hash` (SHA-256 of the formation manifest's JSON, nonzero); `Phase u8 min=1 max=2` (PREPARED=1: a member other than A to A; COMMITTED=2: A to a member). Added by task z45 (W1); its origin is the header's `Sender`, which the transport binds to the authenticated session; it names no member ([Replication protocol](Replication-protocol.md#authenticated-formation-w1-z45)) |
 
 The per-kind field rules:
 
@@ -460,8 +459,7 @@ The per-kind field rules:
 
 **Encoding details fixed by R02** (narrowest canonical choice where the table
 left one open; decided 2026-12-12 under the owner's delegation, the owner may
-override). The header is 128 bytes and the kind tags are 1–10 in table order (z45 added
-tag 11 `FormationVote` after them; tags 1–10 and their bytes are unchanged).
+override). The header is 128 bytes and the kind tags are 1–10 in table order.
 
 - `ControlHeader`: `Sender.Node` differs from `Receiver.Node`.
 - `SessionManifest`: `Capability` is exactly the runtime descriptor (`features`
