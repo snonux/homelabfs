@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 19:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 19:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -47,7 +47,7 @@ observer's judgement (2026-12-17), not a measurement.
 
 | Part | Done, roughly | Why |
 |---|---|---|
-| 1. One machine, used from a VM | 55-60% | Correct in zq3's tests; four NFS steps merged; the storage core is being reworked to scale (3 of 6 steps written, the first merged); not yet run on the lab over NFS |
+| 1. One machine, used from a VM | 55-60% | Correct in zq3's tests; four NFS steps merged; the storage core is being reworked to scale (3 of 6 steps merged); not yet run on the lab over NFS |
 | 2. Replication between machines | 45-50% | Most parts exist and work together in simulation; nothing on real machines |
 | 3. Recovery when a machine fails | 30% | Much designed and simulated; first start, half-formed groups and their settings are wired in, off by default |
 | 4. Emergency mode, security, operations | 20% | Mostly designs and separate pieces |
@@ -106,11 +106,13 @@ observer's judgement (2026-12-17), not a measurement.
   - The rest: the storage design (`n55`) is decided and merged after five reviews
     ([design](design/Storage-core.md)): a small index (bbolt), checksums per block,
     checkpoints in the background. Calculated, not measured: about 9 KiB written and
-    one disk sync per 4 KiB save. Step S2 (`l55`) is in its final tests,
-    then a short re-review. S3 (`g55`) is written, its two missing
-    tests are in, it merges after S2: a save now
-    hashes 4 KiB of file content at any file size (12 MiB before, for a 4 MiB file).
-    The time becomes flat only with step S4.
+    one disk sync per 4 KiB save. Steps S2 (`l55`) and S3 (`g55`) are merged: a
+    command looks only at the files it touches, and a save hashes 4 KiB of file content
+    at any file size (12 MiB before, for a 4 MiB file). The time becomes flat only with
+    step S4.
+  - S4 is planned in two parts. S4a changes no format and should fix slow reads, the
+    early "volume full" and the volume that does not open again; S4b moves the file list
+    into the index. The plan's review found two gaps, both decided; coding starts.
 - **A full volume could not be opened again** (found by `e55`, about 500 small saves
   over NFS). Rule since 12-17: a volume that confirmed saves must always open again.
   The new storage format has to fix it; only test data is affected. The journal was
@@ -118,7 +120,8 @@ observer's judgement (2026-12-17), not a measurement.
   its space yet (NFS11-F3), to be fixed before the lab gate.
 - Five NFS steps are merged: first slice (`455`), file operations (`555`), safe saving
   (`655`), the handover between servers (`755`) and the volume limit (`e55`). The
-  connection to the real daemon's settings (`855`) is in work.
+  connection to the real daemon's settings (`855`) is in review; its test with a real
+  NFS mount passed on the laptop.
 - **Reading also slows down as data grows**: 64 reads took 10 s with 4 MiB stored and
   29 s with 63 MiB (found by `e55`'s review). Same cause; step S4 has to remove it.
 - The "busy" error when unmounting after a server restart: 18 of 20 runs before, 0 of
@@ -160,7 +163,7 @@ observer's judgement (2026-12-17), not a measurement.
 ## What would show real progress next
 
 1. Saving that no longer
-   slows down as data grows (storage steps S2 to S4), and the remaining
+   slows down as data grows (storage step S4), and the remaining
    NFS tasks (`855`, `955`, `265`); then the NFS gate on the lab (`b55`).
 2. The rest of W1 wired into the daemon, still off by default.
 3. Replication running between the three lab guests.
@@ -252,3 +255,4 @@ working mount.
 | 12-17 18:05 | no merge in this half hour; f55, g55 in final test runs, e55 and 165 in review | three storage steps wait for f55's test run | none needed |
 | 12-17 18:35 | e55 and 165 merged; 855 (daemon settings) started; flaky tests fixed, review next | f55 waited for a slow test package that does not concern it | had f55 merged now and the slow package run afterwards |
 | 12-17 19:05 | f55 merged (first fix for slow saves), x55 merged (two flaky tests); l55 in final tests; 855 in tests | every storage step waited 27 min for one simulation test | that test now runs after merges; S4 to be planned already |
+| 12-17 19:35 | storage steps S2 and S3 merged; 855 in review; S4 plan written, blocked on two points | none (the plan review waited 7 min unseen) | decided both points; asked to start coding S4a and to run the combined measurement (065) |
