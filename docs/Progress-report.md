@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 22:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 22:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -47,7 +47,7 @@ observer's judgement (2026-12-17), not a measurement.
 
 | Part | Done, roughly | Why |
 |---|---|---|
-| 1. One machine, used from a VM | 55-60% | Correct in zq3's tests; five NFS steps merged; the storage core is being reworked to scale (3 of 6 steps merged); not yet run on the lab over NFS |
+| 1. One machine, used from a VM | 55-60% | Correct in zq3's tests; NFS is connected to the real daemon, off by default; the storage core is being reworked to scale (3 of 6 steps merged); not yet run on the lab over NFS |
 | 2. Replication between machines | 45-50% | Most parts exist and work together in simulation; nothing on real machines |
 | 3. Recovery when a machine fails | 30% | Much designed and simulated; first start, half-formed groups and their settings are wired in, off by default |
 | 4. Emergency mode, security, operations | 20% | Mostly designs and separate pieces |
@@ -123,8 +123,8 @@ observer's judgement (2026-12-17), not a measurement.
   its space yet (NFS11-F3), to be fixed before the lab gate.
 - Five NFS steps are merged: first slice (`455`), file operations (`555`), safe saving
   (`655`), the handover between servers (`755`) and the volume limit (`e55`). The
-  connection to the real daemon's settings (`855`) got two small points in
-  review, now being fixed; its test with a real NFS mount passed on the laptop.
+  connection to the real daemon's settings (`855`) is merged too,
+  off by default; its test with a real NFS mount passed on the laptop.
 - **A stuck volume made programs hang** (found 12-17): when the storage was blocked for
   good, the NFS server kept answering "try again later", so programs waited forever. `565`
   is merged and makes it report an error; a check with a real mount follows, before the
@@ -176,7 +176,7 @@ observer's judgement (2026-12-17), not a measurement.
 
 1. Saving that no longer
    slows down as data grows (storage step S4), and the remaining
-   NFS tasks (`855`, `955`, `265`); then the NFS gate on the lab (`b55`).
+   NFS tasks (`955`, `265`); then the NFS gate on the lab (`b55`).
 2. The rest of W1 wired into the daemon, still off by default.
 3. Replication running between the three lab guests.
 
@@ -272,3 +272,4 @@ working mount.
 | 12-17 21:05 | first S4a part merged (volume full too early: fixed); 565 passed its review; 665 in review | none; real NFS checks wait for 665 | nothing to steer |
 | 12-17 21:35 | 565 merged; second S4a part being written, first commit pushed; 665 in its second review | two cloud workers (S4a, 855) stood still up to an hour at permission prompts nobody can answer; the 23:05 (21:05Z) check missed it | both restarted by the main agent, its sweep now flags such prompts; I now read the workers' own logs at each check |
 | 12-17 22:05 | 665 and 065 merged: reads nearly flat, saves much faster; second S4a part written, in final tests | 855 sent back once more for one test that fails by chance | nothing to steer; both workers checked directly, both active |
+| 12-17 22:35 | 855 merged (NFS in the real daemon, off by default); 765, 465, 255 and v55 round 2 started | one outdated test failed on main for about 1.5 hours: a package that uses the changed code was not tested before the merge | fixed by the main agent; new rule: test all users of changed code before a merge, full suite after each storage merge; lab window plan to be drafted now |
