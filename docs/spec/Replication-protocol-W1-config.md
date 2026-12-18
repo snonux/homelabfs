@@ -268,7 +268,15 @@ every intent admitted, `Local` proving exclusion
 the A/B hold reported without the generation, since nothing can install
 between the authority read and that single report.
 
-Round 1 race run (task 445 rule), commit `08c6d18`,
+Review round 1 run, commit `e6a304e` (the fix merged with main `ed7a194`),
+`GOMEMLIMIT=3GiB GOMAXPROCS=4`, cloud container `vm`, 2026-12-18:
+`-race` over the same changed packages and importers 03:42:27-03:55:57Z,
+all pass; `replication/simtest` with `-race` until 04:22:04Z, pass
+(1561 s); the 9p packages and then the full suite without `-race` until
+04:27:40Z, all pass. staticcheck 2026.1 on `normalnode` and `daemoncli`
+clean.
+
+First submission's race run (task 445 rule), commit `08c6d18`,
 `GOMEMLIMIT=3GiB GOMAXPROCS=4 go test -race -count=1`, cloud container `vm`
 (4 CPUs), 2026-12-18: the changed packages and every importer
 (`normalnode`, `daemoncli`, `recovery/transition`, `controlledruntime`,
