@@ -2,6 +2,7 @@ package index
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -464,4 +465,56 @@ func TestRecountSlices(t *testing.T) {
 			t.Fatalf("recount %v, equal %v", err, got == want)
 		}
 	})
+}
+
+// knownRecordHash is the design's record hash built by hand, without
+// RecordHash: SHA-256 over bucket, 0x00, key length (u32 big-endian), key
+// and value.
+func knownRecordHash(bucket string, key, value []byte) [32]byte {
+	in := append([]byte(bucket), 0)
+	in = append(in, byte(len(key)>>24), byte(len(key)>>16), byte(len(key)>>8), byte(len(key)))
+	in = append(append(in, key...), value...)
+	return sha256.Sum256(in)
+}
+
+// Known answers for the set digest, independent of RecordHash: a shared
+// bug in RecordHash would hide from the running digests and Recount alike.
+func TestSetDigestKnownAnswer(t *testing.T) {
+	records := []struct {
+		bucket     string
+		key, value []byte
+	}{
+		{Objects, []byte("k1"), []byte("v1")},
+		{Pins, []byte{0, 1, 2}, []byte("pin value")},
+		{Orphans, []byte("o"), []byte{}},
+		{Sum, bytes.Repeat([]byte{7}, 300), bytes.Repeat([]byte{9}, 70)},
+	}
+	var d Digests
+	var want Digests
+	for _, r := range records {
+		if got := RecordHash(r.bucket, r.key, r.value); got != knownRecordHash(r.bucket, r.key, r.value) {
+			t.Fatalf("%s: RecordHash differs from the known answer", r.bucket)
+		}
+		d.Change(r.bucket, r.key, nil, r.value)
+		g, _ := GroupOf(r.bucket)
+		h := knownRecordHash(r.bucket, r.key, r.value)
+		for i := range h {
+			want[g][i] ^= h[i]
+		}
+	}
+	if d != want {
+		t.Fatal("digests differ from the XOR of the known answers")
+	}
+	// The same key with another value gives another digest.
+	other := d
+	other.Change(Objects, []byte("k1"), []byte("v1"), []byte("v2"))
+	if other[Catalog] == d[Catalog] {
+		t.Fatal("a changed value left the digest unchanged")
+	}
+	var a, b Digests
+	a.Change(Receipts, []byte("s"), nil, []byte("x"))
+	b.Change(Receipts, []byte("s"), nil, []byte("y"))
+	if a == b {
+		t.Fatal("same key, different values, same digest")
+	}
 }

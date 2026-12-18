@@ -30,6 +30,8 @@ var (
 	ErrVersion = errors.New("index: unsupported index format")
 	ErrBucket  = errors.New("index: unknown bucket")
 	ErrClosed  = errors.New("index: closed")
+	// ErrInvalid refuses a value an encoder could not decode again.
+	ErrInvalid = errors.New("index: invalid record to encode")
 )
 
 // Buckets of the S3 index. Meta holds the format marker; Sum holds one record

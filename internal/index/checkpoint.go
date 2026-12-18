@@ -114,8 +114,26 @@ func (d *dec) totals() Totals {
 		Receipts: d.u64(), Orphans: d.u64(), LogicalBytes: Wide{d.u64(), d.u64()}, OrphanBytes: Wide{d.u64(), d.u64()}}
 }
 
-// EncodeCheckpoint encodes a record of version 1.
-func EncodeCheckpoint(c Checkpoint) []byte {
+// checkEncodable refuses a mark or applied reference that is not zero but
+// has no frame (stream kind 0): DecodeCheckpoint could not read it back.
+func checkEncodable(c Checkpoint) error {
+	for name, m := range map[string]Mark{"through": c.Through, "floor": c.Floor, "next_floor": c.NextFloor} {
+		if !zeroMark(m) && m.Frame.StreamKind == 0 {
+			return fmt.Errorf("%w: checkpoint %s mark without a frame", ErrInvalid, name)
+		}
+	}
+	if !zeroFrame(c.Applied) && c.Applied.StreamKind == 0 {
+		return fmt.Errorf("%w: checkpoint applied reference of stream kind 0", ErrInvalid)
+	}
+	return nil
+}
+
+// EncodeCheckpoint encodes a record of version 1. It refuses (ErrInvalid)
+// a record it could not decode again, and writes nothing then.
+func EncodeCheckpoint(c Checkpoint) ([]byte, error) {
+	if err := checkEncodable(c); err != nil {
+		return nil, err
+	}
 	e := &enc{}
 	e.u16(CheckpointVersion)
 	e.u64(c.Epoch)
@@ -130,7 +148,7 @@ func EncodeCheckpoint(c Checkpoint) []byte {
 	}
 	e.ts(c.LastPass)
 	e.u32(crc32.Checksum(e.b, castagnoli))
-	return e.b
+	return e.b, nil
 }
 
 // DecodeCheckpoint checks the CRC, then the version (ErrVersion for any but

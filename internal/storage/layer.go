@@ -34,7 +34,6 @@ func layerLess(a, b layerRec) bool { return a.key < b.key }
 
 type layer struct {
 	buckets map[string]*btree.BTreeG[layerRec]
-	records int
 }
 
 func newLayer() *layer { return &layer{buckets: map[string]*btree.BTreeG[layerRec]{}} }
@@ -55,9 +54,7 @@ func (l *layer) set(bucket string, key, value []byte) {
 		t = btree.NewG(16, layerLess)
 		l.buckets[bucket] = t
 	}
-	if _, had := t.ReplaceOrInsert(layerRec{string(key), value}); !had {
-		l.records++
-	}
+	t.ReplaceOrInsert(layerRec{string(key), value})
 }
 
 // ascend visits the layer's records of bucket with the prefix, at or after

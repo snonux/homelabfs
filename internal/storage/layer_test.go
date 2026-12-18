@@ -37,7 +37,7 @@ func compareLayer(s *Store, l *layered) error {
 	if l.err != nil {
 		return fmt.Errorf("shadow write: %w", l.err)
 	}
-	for _, check := range []func(*Store, *layered) error{compareObjects, compareEntries, compareNames, comparePins, compareReceipts, compareOrphans} {
+	for _, check := range []func(*Store, *layered) error{compareObjects, compareEntries, compareNames, comparePins, compareReceipts, compareOrphans, compareCounts} {
 		if err := check(s, l); err != nil {
 			return err
 		}
@@ -182,6 +182,44 @@ func compareOrphans(s *Store, l *layered) error {
 	return nil
 }
 
+// mapCounts are the records each bucket must hold, counted from the maps.
+func mapCounts(s *Store) (map[string]int, int) {
+	live, active := 0, 0
+	for _, e := range s.entries {
+		live += boolInt(e.Target != nil)
+	}
+	for _, p := range s.pins {
+		active += boolInt(p.Active)
+	}
+	return map[string]int{
+		index.Objects: len(s.objects), index.Entries: live, index.Tombs: len(s.entries) - live,
+		index.Pins: len(s.pins), index.PinsByObject: len(s.pins), index.Retired: len(s.retired),
+		index.Receipts: len(s.receipts), index.OperationIDs: len(s.receipts), index.Orphans: s.index.orphans.Len(),
+	}, active
+}
+
+// compareCounts runs from the layer back to the maps: every bucket, scanned
+// whole through the layers and the index, holds exactly the records the
+// maps imply (the per-key checks above find each of them, so equal counts
+// leave no room for an extra record), and the running counts, pin counts
+// and active pins equal the maps'.
+func compareCounts(s *Store, l *layered) error {
+	want, active := mapCounts(s)
+	for bucket, n := range want {
+		got := 0
+		if err := l.scan(bucket, nil, nil, 1<<30, func(string, []byte) { got++ }); err != nil {
+			return err
+		}
+		if got != n || l.totals.records[bucket] != n {
+			return fmt.Errorf("bucket %s: scanned %d, running %d, maps %d", bucket, got, l.totals.records[bucket], n)
+		}
+	}
+	if l.totals.activePins != active {
+		return fmt.Errorf("active pins: layer %d, maps %d", l.totals.activePins, active)
+	}
+	return nil
+}
+
 // layerIndexes are the index implementations the shadow runs on.
 func layerIndexes(t *testing.T) map[string]func() index.Index {
 	return map[string]func() index.Index{
@@ -228,8 +266,22 @@ func runShadow(t *testing.T, seed uint64, ix index.Index, blind string, slice, s
 }
 
 // shadowOperation is randomOperation plus, now and then, a file created in
-// a subdirectory, so names of other parents than the root are read too.
+// a subdirectory, so names of other parents than the root are read too, and
+// a file created under a removed name, so a name moves from tomb back to ent.
 func shadowOperation(f *fixture, rng *rand.Rand, next *uint64, pins *[]fsapi.UUID, unlinked *[]fsapi.ObjectID) (Operation, bool) {
+	if rng.IntN(5) == 0 {
+		var removed []string
+		for k, e := range f.store.entries {
+			if k.parent == f.config.Root && e.Target == nil {
+				removed = append(removed, k.name)
+			}
+		}
+		if len(removed) > 0 {
+			slices.Sort(removed)
+			*next++
+			return f.create(removed[rng.IntN(len(removed))], fsapi.Regular, objectID(*next+1000)), true
+		}
+	}
 	if rng.IntN(6) == 0 {
 		for _, name := range mapNames(f.store, f.config.Root) {
 			e := f.store.entries[entryKey{f.config.Root, name}]
@@ -239,7 +291,24 @@ func shadowOperation(f *fixture, rng *rand.Rand, next *uint64, pins *[]fsapi.UUI
 			}
 		}
 	}
-	return randomOperation(f, rng, next, pins, unlinked)
+	op, ok := randomOperation(f, rng, next, pins, unlinked)
+	if ok && op.Kind == Rename && sameObjectTwice(op) {
+		// A rename of one hard link onto another link of the same object:
+		// the generator builds two edits of one object, which Apply refuses.
+		return Operation{}, false
+	}
+	return op, ok
+}
+
+func sameObjectTwice(op Operation) bool {
+	seen := map[fsapi.ObjectID]bool{}
+	for _, c := range op.Objects {
+		if seen[c.After.Attr.Object] {
+			return true
+		}
+		seen[c.After.Attr.Object] = true
+	}
+	return false
 }
 
 func moveTiers(l *layered, rng *rand.Rand) error {

@@ -34,12 +34,12 @@ func TestCheckpointRoundTrip(t *testing.T) {
 	floor.Floor = Mark{Frame: FrameRef{StreamKind: 2, Reporter: &r, Position: floor.Applied.Position}, Slots: 3}
 	floor.NextFloor = floor.Through
 	for name, c := range map[string]Checkpoint{"genesis": {}, "sample": sampleCheckpoint(), "floors": floor} {
-		v := EncodeCheckpoint(c)
+		v := mustEncode(t, c)
 		got, err := DecodeCheckpoint(v)
 		if err != nil || !reflect.DeepEqual(got, c) {
 			t.Fatalf("%s: %v\n got %+v\nwant %+v", name, err, got, c)
 		}
-		if !bytes.Equal(EncodeCheckpoint(got), v) {
+		if !bytes.Equal(mustEncode(t, got), v) {
 			t.Fatalf("%s: not canonical", name)
 		}
 	}
@@ -53,9 +53,9 @@ func reseal(v []byte) []byte {
 }
 
 func TestCheckpointRefusals(t *testing.T) {
-	good := EncodeCheckpoint(sampleCheckpoint())
+	good := mustEncode(t, sampleCheckpoint())
 	cleanAt := len(good) - 4 - 12 - 4*32 - 1
-	none := EncodeCheckpoint(Checkpoint{})
+	none := mustEncode(t, Checkpoint{})
 	for name, c := range map[string]struct {
 		v    []byte
 		want error
@@ -71,6 +71,9 @@ func TestCheckpointRefusals(t *testing.T) {
 		"version 0x101":       {reseal(withByte(good, 0, 1)), ErrVersion},
 		"clean flag 2":        {reseal(withByte(good, cleanAt, 2)), ErrCorrupt},
 		"mark flag 2":         {reseal(withByte(none, 2+8, 2)), ErrCorrupt},
+		// The CRC is checked before the version: a damaged record of
+		// another version is corrupt.
+		"version 2, bad CRC": {badCRC(reseal(withByte(good, 1, 2))), ErrCorrupt},
 	} {
 		if _, err := DecodeCheckpoint(c.v); !errors.Is(err, c.want) {
 			t.Errorf("%s: got %v, want %v", name, err, c.want)
@@ -78,12 +81,31 @@ func TestCheckpointRefusals(t *testing.T) {
 	}
 }
 
-// An absent mark must be all zero: a frame of kind 0 with digests is refused.
-func TestCheckpointAbsentMarkIsZero(t *testing.T) {
-	c := Checkpoint{Through: Mark{Slots: 3}}
-	if _, err := DecodeCheckpoint(EncodeCheckpoint(c)); !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("got %v", err)
+func badCRC(v []byte) []byte { return withByte(v, len(v)-1, v[len(v)-1]^1) }
+
+// The encoder refuses what the decoder could not read back: a mark or an
+// applied reference that is not zero but has no frame (stream kind 0).
+func TestCheckpointEncoderRefusesUndecodable(t *testing.T) {
+	r := u(5)
+	for name, c := range map[string]Checkpoint{
+		"through slots only":  {Through: Mark{Slots: 3}},
+		"floor history only":  {Floor: Mark{History: [32]byte{1}}},
+		"next floor kind 0":   {NextFloor: Mark{Frame: FrameRef{SHA256: [32]byte{2}}}},
+		"applied reporter, 0": {Applied: FrameRef{Reporter: &r}},
+	} {
+		if v, err := EncodeCheckpoint(c); !errors.Is(err, ErrInvalid) || v != nil {
+			t.Errorf("%s: got %x, %v", name, v, err)
+		}
 	}
+}
+
+func mustEncode(t testing.TB, c Checkpoint) []byte {
+	t.Helper()
+	v, err := EncodeCheckpoint(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
 }
 
 // The record is stored under meta/state with the index's own seal on top;
@@ -91,7 +113,7 @@ func TestCheckpointAbsentMarkIsZero(t *testing.T) {
 func TestCheckpointStoredInMeta(t *testing.T) {
 	implsV2(t, func(t *testing.T, ix Index) {
 		c := sampleCheckpoint()
-		if err := ix.Update(func(w Writer) error { return w.Put(Meta, StateKey, EncodeCheckpoint(c)) }); err != nil {
+		if err := ix.Update(func(w Writer) error { return w.Put(Meta, StateKey, mustEncode(t, c)) }); err != nil {
 			t.Fatal(err)
 		}
 		var got Checkpoint
@@ -110,7 +132,7 @@ func TestCheckpointStoredInMeta(t *testing.T) {
 
 func FuzzDecodeCheckpoint(f *testing.F) {
 	for _, c := range []Checkpoint{{}, sampleCheckpoint()} {
-		v := EncodeCheckpoint(c)
+		v := mustEncode(f, c)
 		f.Add(v)
 		f.Add(v[:len(v)/2])
 		f.Add(reseal(withByte(v, 1, 2)))
@@ -123,7 +145,7 @@ func FuzzDecodeCheckpoint(f *testing.F) {
 			}
 			return
 		}
-		if !bytes.Equal(EncodeCheckpoint(c), v) {
+		if !bytes.Equal(mustEncode(t, c), v) {
 			t.Fatalf("accepted a non-canonical record %x", v)
 		}
 	})
