@@ -378,9 +378,13 @@ There is no `uncertain` event.
 
 - A Control- or Recovery-level request the server does not admit (unknown
   operation, wrong UID, a policy that refuses the level, wrong expected
-  target) writes one `denied` event and has no effect. Today every operation
-  named here takes that path, because admin1.0 maps unknown operations to the
-  Recovery level and admits none.
+  target) writes one `denied` event and has no effect. Today every
+  Recovery-level operation named here takes that path: admin1.0 without the
+  W2 hook maps unknown operations to the Recovery level and admits none, and
+  the daemon's served command (W2, below) admits the Read level only, because
+  EM24 gives the recovery level no implicit daemon UID
+  ([Administration](../Administration.md#privilege-levels-and-the-recovery-administrator-em24))
+  and no daemon applies an EM24 policy yet (EW1).
 - An admitted `loss-approve`, `accept-loss` or `loss-resume` first writes
   `requested`. Failed intent logging denies the effect. Then it verifies the
   plan, approval, evidence digest, registry revision and emergency state. A
@@ -408,10 +412,19 @@ scope, feature deferred); the owner may override.* Off by default.
   operation names to `loss.Command.Serve`; nil keeps the admin1.0 denial
   above. The daemon sets it only with `all_origin_accept_loss` on the
   replication-serve socket. Only a peer's request runs the command; no
-  daemon path calls it. `admin.CallLoss` is the client; the `hfsctl
+  daemon path calls it.
+- **No implicit daemon UID (review round 1).** EM24's policy has no
+  implicit daemon UID and `recovery` must not list it
+  ([Administration](../Administration.md#privilege-levels-and-the-recovery-administrator-em24)).
+  Until EW1 applies that policy, the daemon's command gets an `Authorize`
+  that admits the Read level only: `loss-approve`, `accept-loss` and
+  `loss-resume` from any peer, the daemon UID included, write one `denied`
+  event and do nothing (`TestServeAcceptLossKey`,
+  `TestAcceptLossCommandRefusesRecovery`). The checks below apply to an
+  admitted request, today only in the simulator. `admin.CallLoss` is the client; the `hfsctl
   recovery` CLI is deferred.
-- **Typed-back confirmation.** A served command (`Command.VolumeID` set)
-  also requires, on `loss-approve`, `accept-loss` and `loss-resume`,
+- **Typed-back confirmation.** A served command must have
+  `Command.VolumeID` (`Serve` refuses without it) and also requires, on `loss-approve`, `accept-loss` and `loss-resume`,
   `confirm_volume` equal to the daemon's volume ID and `confirm_evidence`
   equal to the full 64-hex evidence digest the plan binds; the plan must
   cut that volume. A mismatch is `requested`, then `rejected`, with no
@@ -423,11 +436,12 @@ scope, feature deferred); the owner may override.* Off by default.
   `AuditLog.RecordLine`; reopening the file validates both line types.
 - **Daemon today.** No RC16 survey, durable step store or side effects run
   in the daemon, so `recovery-evidence` answers "no evidence report",
-  `loss-status` knows no transition, `loss-preview` is not served, and
-  `loss-approve`, `accept-loss` and `loss-resume` are rejected
-  (`loss.ErrUnwired`). The full sequence over a real socket runs against
+  `loss-status` knows no transition and `loss-preview` is not served;
+  `loss-approve`, `accept-loss` and `loss-resume` are denied (above), and
+  even if admitted would be rejected (`loss.ErrUnwired`). The full sequence over a real socket runs against
   the R08 simulator world (`TestW2AcceptLossOverAdminSocket`).
-- **Not done.** coord `loss_hold` and the namespace serial, a durable step
+- **Not done.** applying the EM24 policy to this command (EW1), coord
+  `loss_hold` and the namespace serial, a durable step
   store, a daemon evidence source, the typed request-identity wire version,
   the CLI client, and releasing or superseding a held reservation.
 

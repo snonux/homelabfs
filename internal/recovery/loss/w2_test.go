@@ -208,3 +208,33 @@ func TestW2UnwiredCommandRefuses(t *testing.T) {
 		t.Fatalf("audit lines %d", len(lines))
 	}
 }
+
+// W2 review round 1: the typed-back values may match the command and still
+// be refused when the plan does not cut the command's volume; and Serve
+// refuses outright when the command has no VolumeID (typed-back would
+// otherwise be skipped).
+func TestW2PlanMustCutServedVolume(t *testing.T) {
+	w := newR08(t)
+	w.offer()
+	plan := w.plan(1, 0)
+	other := record.UUID{0: 0x0F, 15: 9}.String()
+	w.cmd.VolumeID = other
+	r := typedBack(w, w.request(admin.OpLossApprove, plan, nil, confirmFor(plan)), plan)
+	r.ConfirmVolume = other
+	w.audit = nil
+	if reply, err := w.cmd.Serve(t.Context(), operator, r); err == nil || !strings.Contains(err.Error(), "does not cut this volume") || reply.Approval != nil {
+		t.Fatalf("plan without the volume: %+v %v", reply, err)
+	}
+	if got := w.events(); !slices.Equal(got, []string{"loss-approve:requested", "loss-approve:rejected"}) {
+		t.Fatalf("audit %v", got)
+	}
+	w.cmd.VolumeID = ""
+	w.audit = nil
+	if _, err := w.cmd.Serve(t.Context(), operator, typedBack(w, w.request(admin.OpLossApprove, plan, nil, confirmFor(plan)), plan)); err == nil {
+		t.Fatal("served without a volume ID")
+	}
+	if len(w.audit) != 0 {
+		t.Fatalf("refused Serve audited: %v", w.events())
+	}
+	w.untouched()
+}

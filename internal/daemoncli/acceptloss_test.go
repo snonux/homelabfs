@@ -1,6 +1,7 @@
 package daemoncli
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -14,9 +15,10 @@ import (
 // W2: all_origin_accept_loss serves the accept-loss operations on the
 // replication-serve admin socket. The daemon has no evidence source, step
 // store or side effects yet, so every operation is refused: reads return
-// an error and are not audited, Recovery-level ones are audited requested
-// then rejected, into the same audit file, which still reopens. Status and
-// the denied controls are unchanged.
+// an error and are not audited; Recovery-level ones from the daemon UID
+// are denied (EM24: no implicit daemon UID; review round 1), one denied
+// event each, in the same audit file, which still reopens. Status and the
+// denied controls are unchanged.
 func TestServeAcceptLossKey(t *testing.T) {
 	s := newServeCluster(t)
 	serve := startSolo(t, s, 0, defaultServeOptions, func(c *Config) { c.AllOriginAdmin, c.AllOriginAcceptLoss = true, true })
@@ -34,7 +36,7 @@ func TestServeAcceptLossKey(t *testing.T) {
 	for _, op := range recovery {
 		reply, err := admin.CallLoss(t.Context(), socket, admin.LossRequest{Version: 1, Operation: op, Plan: []byte("{}"), Approval: []byte("{}"),
 			ConfirmVolume: c.VolumeID, ConfirmEvidence: strings.Repeat("0", 64)})
-		if err == nil || reply.Approval != nil || reply.Reached != nil {
+		if err == nil || err.Error() != "control denied or unsupported" || reply.Approval != nil || reply.Reached != nil {
 			t.Fatalf("%s: %+v %v", op, reply, err)
 		}
 	}
@@ -58,8 +60,7 @@ func TestServeAcceptLossKey(t *testing.T) {
 		}
 		got = append(got, e.Operation+":"+e.Outcome)
 	}
-	want := []string{"loss-approve:requested", "loss-approve:rejected", "accept-loss:requested", "accept-loss:rejected",
-		"loss-resume:requested", "loss-resume:rejected", "test-fault:denied"}
+	want := []string{"loss-approve:denied", "accept-loss:denied", "loss-resume:denied", "test-fault:denied"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("audit %v, want %v", got, want)
 	}
@@ -68,4 +69,31 @@ func TestServeAcceptLossKey(t *testing.T) {
 		t.Fatalf("audit with loss lines does not reopen: %v", err)
 	}
 	_ = a.Close()
+}
+
+// The daemon's command admits the Read level only: its Authorize refuses
+// Recovery for every peer, the daemon UID included, until EW1 applies the
+// EM24 policy; it carries the configured volume ID for the typed-back
+// check. Without the Authorize the daemon UID would be admitted (the
+// review round 1 mutant), and this test fails.
+func TestAcceptLossCommandRefusesRecovery(t *testing.T) {
+	c := Config{NodeID: "n", VolumeID: "v"}
+	cmd := acceptLossCommand(c, nil)
+	if cmd.Authorize == nil || cmd.VolumeID != "v" || cmd.DaemonUID != uint32(os.Geteuid()) {
+		t.Fatalf("command %+v", cmd)
+	}
+	daemon := admin.Peer{UID: uint32(os.Geteuid()), GID: uint32(os.Getegid())}
+	if !cmd.Authorize(daemon, admin.Read) || cmd.Authorize(daemon, admin.Recovery) || cmd.Authorize(daemon, admin.Control) {
+		t.Fatal("daemon command authorization is not Read-only")
+	}
+	var lines []string
+	cmd.Audit = func(_ context.Context, l []byte) error { lines = append(lines, string(l)); return nil }
+	for _, op := range []string{admin.OpLossApprove, admin.OpAcceptLoss, admin.OpLossResume} {
+		if _, err := cmd.Serve(t.Context(), daemon, admin.LossRequest{Version: 1, Operation: op}); err == nil {
+			t.Fatalf("%s admitted", op)
+		}
+	}
+	if len(lines) != 3 || strings.Count(strings.Join(lines, ""), `"outcome":"denied"`) != 3 {
+		t.Fatalf("audit %v", lines)
+	}
 }

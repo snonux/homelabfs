@@ -137,8 +137,9 @@ preserved and refuses the start (the node is closed again). No control is
 admitted: `test-fault`,
 `formation` and every other name are denied and audited
 (`TestServeAdminSocket`). The accept-loss operations are served only with
-`all_origin_accept_loss` (W2), and then refused, since the daemon has no
-evidence source or loss side effects (`TestServeAcceptLossKey`).
+`all_origin_accept_loss` (W2), and then refused: reads find no evidence
+source, and the Recovery-level ones are denied for every peer, the daemon
+UID included (`TestServeAcceptLossKey`).
 
 ## Socket and authentication
 
@@ -341,7 +342,9 @@ admin1.0 keeps denying and auditing them like any other unrecognized request
 (`TestLossHookAbsentKeepsAdmin10`). With it, loss frames may reach 6 MiB, the
 hook owns authorization and the audit (`LossEvent` lines in the same file,
 which `AuditLog.RecordLine` and reopening validate), and every other
-operation keeps the admin1.0 path. See
+operation keeps the admin1.0 path, its 16 KiB frame bound included. The
+daemon's command admits the Read level only, per EM24 below (no implicit
+daemon UID), until EW1 applies the policy. See
 [Accept-loss command](Takeover/04-rc14-rc15-rc04-accept-loss.md#w2-serving-task-005).
 
 ## Privilege levels and the recovery administrator (EM24)

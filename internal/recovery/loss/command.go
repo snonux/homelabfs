@@ -224,8 +224,13 @@ func (c *Command) checkTypedBack(r admin.LossRequest) error {
 	return errors.New("loss: the plan does not cut this volume")
 }
 
-// Serve is Handle as an admin.LossHandler (W2).
+// Serve is Handle as an admin.LossHandler (W2). A served command must have
+// a VolumeID, or the typed-back confirmation would be skipped: without one
+// Serve refuses every request, unaudited, as a misconfiguration.
 func (c *Command) Serve(ctx context.Context, peer admin.Peer, r admin.LossRequest) (admin.LossReply, error) {
+	if c.VolumeID == "" {
+		return admin.LossReply{}, errors.New("loss: served command has no volume ID")
+	}
 	reply := c.Handle(ctx, peer, r)
 	out := admin.LossReply{Evidence: reply.Evidence, Approval: reply.Approval, Uncertain: reply.Uncertain}
 	if reply.Reached != nil {

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -171,4 +172,58 @@ func TestAuditRecordsLossLines(t *testing.T) {
 		t.Fatalf("reopen with loss lines: %v", err)
 	}
 	_ = a.Close()
+}
+
+// W2 review round 1: Recovery-level loss operations are serialized like
+// controls; Read-level ones are not held behind them.
+func TestLossHookSerializesRecovery(t *testing.T) {
+	c := testConfig(t)
+	var inflight, peak atomic.Int32
+	c.Loss = func(_ context.Context, _ Peer, r LossRequest) (LossReply, error) {
+		n := inflight.Add(1)
+		defer inflight.Add(-1)
+		for {
+			p := peak.Load()
+			if n <= p || peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+		return LossReply{}, nil
+	}
+	testServer(t, c)
+	run := func(op string) int32 {
+		peak.Store(0)
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				if _, err := CallLoss(t.Context(), c.SocketPath, LossRequest{Version: 1, Operation: op}); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+		return peak.Load()
+	}
+	if p := run(OpAcceptLoss); p != 1 {
+		t.Fatalf("accept-loss ran %d at once", p)
+	}
+	if p := run(OpLossStatus); p < 2 {
+		t.Fatalf("loss-status ran %d at once; reads are not serialized", p)
+	}
+}
+
+// W2 review round 1: with the hook, an admin1.0 operation keeps its 16 KiB
+// frame bound; only loss operations may use the larger one.
+func TestLossHookKeepsAdmin10FrameBound(t *testing.T) {
+	c := testConfig(t)
+	c.Loss = func(context.Context, Peer, LossRequest) (LossReply, error) { return LossReply{}, nil }
+	testServer(t, c)
+	frame := `{"version":1,"operation":"status"` + strings.Repeat(" ", maxFrame) + `}`
+	if _, err := rawCall(t, c.SocketPath, frame); err == nil || err.Error() != "invalid request frame" {
+		t.Fatalf("oversized status: %v", err)
+	}
+	if _, err := rawCall(t, c.SocketPath, `{"version":1,"operation":"status"}`); err != nil {
+		t.Fatal(err)
+	}
 }

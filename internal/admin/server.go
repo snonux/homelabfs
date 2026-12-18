@@ -123,7 +123,7 @@ func (s *Server) handle(c *net.UnixConn) {
 
 // handleLossFrame is handle for a server with Config.Loss (W2): frames up
 // to maxLossFrame; loss operations go to the hook, every other request
-// takes the admin1.0 path unchanged.
+// takes the admin1.0 path unchanged, its 16 KiB frame bound included.
 func (s *Server) handleLossFrame(c *net.UnixConn, peer Peer) {
 	raw, err := readFrameLimit(c, maxLossFrame)
 	if err != nil {
@@ -134,6 +134,10 @@ func (s *Server) handleLossFrame(c *net.UnixConn, peer Peer) {
 	defer cancel()
 	if response, ok := s.serveLoss(ctx, peer, raw); ok {
 		_ = writeFrameLimit(c, response, maxLossFrame)
+		return
+	}
+	if len(raw) > maxFrame {
+		_ = writeFrame(c, Response{Version: protocolVersion, Error: "invalid request frame"})
 		return
 	}
 	request, err := decodeRequest(raw)
