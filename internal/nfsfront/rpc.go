@@ -51,6 +51,7 @@ type call struct {
 	flavor                uint32
 	cred                  fsapi.Cred
 	args                  *decoder
+	epoch                 uint64 // authority epoch it was admitted under; 0 if not
 }
 
 // readRecord assembles one record-marked RPC message (RFC 5531 section 11).

@@ -51,6 +51,7 @@ LIVE = [
         ("docs/NFS1-result.md", "Result of NFS1, the first NFSv3 slice in the daemon (task 455)."),
         ("docs/NFS2-result.md", "Result of NFS2, namespace and attribute operations (task 555)."),
         ("docs/NFS11-result.md", "Result of NFS11, the volume budget for NFS-served volumes (task e55); findings NFS11-F1 to F3."),
+        ("docs/NFS12-result.md", "Result of NFS12, the bounded open-handle cache of the NFS front end (task h55)."),
         ("docs/NFS3-result.md", "Result of NFS3: commit before reply, duplicate cache, crash tests, NFS1-F1 and G8 (task 655)."),
         ("docs/NFS4-result.md", "Result of NFS4, handles, not-serving answers and revocation fencing (task 755)."),
         ("docs/NFS5-result.md", "Result of NFS5, the off-by-default daemon keys and nfs-serve command (task 855)."),

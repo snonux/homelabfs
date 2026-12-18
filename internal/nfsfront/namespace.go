@@ -197,7 +197,7 @@ func (s *Server) remove(ctx context.Context, c *call, e *encoder, op fsapi.Opera
 		return true
 	}
 	key := nameKey{dir: dir, name: name}
-	held, known := s.refs.named(key)
+	held, known := s.learnName(ctx, c.cred, key) // task h55
 	_, err := s.do(ctx, c.cred, fsapi.Command{Operation: op, Parent: dir, Name: name})
 	if err == nil {
 		s.refs.unname(key)
@@ -225,7 +225,7 @@ func (s *Server) rename(ctx context.Context, c *call, e *encoder) bool {
 	}
 	src, dst := nameKey{dir: from, name: oldName}, nameKey{dir: to, name: newName}
 	moved, _ := s.refs.named(src)
-	replaced, known := s.refs.named(dst)
+	replaced, known := s.learnName(ctx, c.cred, dst) // task h55
 	_, err := s.do(ctx, c.cred, fsapi.Command{Operation: fsapi.RenameOp, Parent: from, Name: oldName, Destination: to, DestinationMount: s.c.Volume, NewName: newName})
 	if err == nil {
 		s.refs.rename(src, dst)
