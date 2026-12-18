@@ -116,3 +116,103 @@ NON-BLOCKING:
 
 Verdict: BLOCKED
 ```
+
+```text
+Review round 2 for task 355
+Reviewed: origin/claude/worker-card-task-yzieyc at ef9ca0c (fix 9ec1de3, merge
+of main e6a304e) against origin/main. Host: vm (uname -n), 2026-12-18.
+Scope: only the round-1 blocking fixes. The review branch merges the task
+branch at 7b62ebc.
+
+Checks run:
+- go build ./... ok; go vet normalnode daemoncli clean.
+- Importers (go list -deps -test): the same set as round 1.
+- GOMEMLIMIT=3GiB GOMAXPROCS=4 go test -race -count=1 on normalnode, daemoncli,
+  recovery/transition and the four cmd packages: all ok.
+- simtest under -race: ok (2250 s). The branch predates main's parallel
+  simtest (365).
+- Frozen 9p packages without -race (controlledruntime, viewcontrol,
+  guestbridge, runtimeprep, controlledvalidation) plus retained9plab and
+  hfs-retained9p-operator: all ok.
+- Default path and scope: unchanged from round 1. The diff touches no
+  internal/index, storage, nfsfront or fsservice file, removes no test and
+  changes no golden.
+- Docs: check_doc_size OK and check_links OK on the 6 changed docs.
+  doc_index check fails only on this review file (REVIEW-355.md, which lives
+  on the review branch, not the task branch).
+- Mutants: 15, all killed. The test that fails is named for each.
+  M1 Local proves exclusion            -> TestDaemonRestartCollaboratorsFailClosed
+  M2 Revoke confirms every asked node  -> TestDaemonRestartCollaboratorsFailClosed
+  M3 report without the generation     -> TestRunRestartStopsAfterReinstall
+  M4 current journal included          -> TestServeRestartFlagReportsTransitionHold
+  M5 non-UUID name skipped             -> TestServeRestartFlagReportsTransitionHold
+  M6 readiness check dropped           -> TestServeRestartFlagRefusals
+  M7 pass runs without the flag        -> TestServeRestartFlagAbsentRunsNothing
+  M8 ScopeOf check skipped (A/B go to 7r3) -> TestRunRestartReportsTransitionHold,
+                                          TestRunRestartAOrBNeverExcludes,
+                                          TestServeRestartFlagReportsTransitionHold
+  M9 A/B returned as ErrNoRestart      -> TestRunRestartReportsTransitionHold
+  M10 B given A's reason               -> TestRunRestartReportsTransitionHold
+  M11 this lifetime as A taken as a restart -> TestRunRestartRefusals
+  M12 unknown predecessor driven       -> TestRunRestartRefusals,
+                                          TestServeRestartFlagPlainOriginDeferred
+  M13 the daemon claims to know the predecessor
+                                       -> TestServeRestartFlagPlainOriginDeferred,
+                                          TestDaemonRestartCollaboratorsFailClosed
+  M14 non-directory entry listed       -> TestServeRestartFlagReportsTransitionHold
+  M15 A/B hold reported as Running     -> TestRunRestartReportsTransitionHold,
+                                          TestRunRestartAOrBNeverExcludes
+
+Round-1 blocker 1 (A/B against Takeover G-12): FIXED.
+- RunRestart (restart.go:75-81) classifies with recovery.ScopeOf before
+  building anything. A restarted A or B gets transitionHold: STARTING /
+  WAITING with sequencer-transition or partner-transition. The report goes
+  through ReportReadinessAt(generation, hash) using the generation read
+  under the same lock as the authority (installedAt). No machine is built
+  and no collaborator is asked. 7r3 runs only for ScopeOf == Restart (a
+  node that is neither A nor B), and only with a known predecessor. The
+  daemon's unknownPredecessor always answers "not known", so in the daemon
+  the 7r3 path is deferred and logged.
+- Trap (c) is covered by TestRunRestartAOrBNeverExcludes. Its Excluder
+  proves everything and confirms every revocation; for A and B it is asked
+  0 times, no intent is written and the pass stays STARTING/WAITING.
+  Mutant M8 shows the test fails when ScopeOf is skipped.
+- The ABA binding still holds: a same-authority reinstall refuses the next
+  report (M3 is killed). The single A/B report has no window between the
+  authority read and the report, so reporting without the generation is an
+  equivalent mutant there, as the worker states.
+- Docs: 05-w1-wiring.md, Simulation/02-…, Takeover/04-… and the W1-config
+  "Restart driver (355)" table now match G-12, recovery/doc.go and the
+  code.
+
+Round-1 blocker 2 (false comment): FIXED. restart.go now says
+"replication-serve only with its --restart flag". The w1restart.go package
+comment matches the code.
+
+Cache domain rule (docs/NFS-guest-path.md): intact. Neither NFS-guest-path.md
+nor nfsfront changed. Every path either holds at STARTING/WAITING (A/B) or
+does nothing (7r3 deferred, ErrNoRestart). The gate is never opened, so the
+NFS front end never replies under this path. The Takeover change is a
+deferral note only.
+
+Round-1 non-blocking item taken: earlierStreams refuses any entry that is not
+a directory. vfs ReadDir uses fstatat AT_SYMLINK_NOFOLLOW, so symlinks are
+refused; M14 is killed.
+
+BLOCKING: none
+
+NON-BLOCKING:
+- The W1-config table says "A, named with an earlier incarnation", but the
+  code only checks for a different incarnation, since no order is recorded.
+  "another incarnation" would be exact.
+- Some NFS serve tests failed under heavy load while mutant runs overlapped
+  the -race simtest: TestNFSServeFrontEndSeesFinalRefusal,
+  TestNFSServeRefusesOtherPeer, TestNFSServeConnectionLimit. Each failed
+  under a mutant unrelated to NFS. On the clean tree TestNFSServe* pass.
+  This looks like a timing flake under load, not caused by this task.
+- For the merger: Replication-protocol-W1-config.md is now 294 lines /
+  17313 bytes, within limits, with a summary block. The branch is behind
+  main by 7c02c8c (365) and 265; merging those needs a re-run.
+
+Verdict: PASS
+```
