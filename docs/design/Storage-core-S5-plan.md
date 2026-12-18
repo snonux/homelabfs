@@ -44,7 +44,12 @@ read at most 18 frames per start, while S5 alone grows to 41 files and
 refuses writes from round 10). Found and fixed on the way: the S5 redo
 refused a payload ahead of the record (masked by the K3 fall back); with
 Trim on a torn block is merged and counted (Durability.md, "Journal trim").
-Not built: catalog image 3.0 (Export refuses below a receipt floor), a
+Review k55s6 round 1 (BLOCKED, five points) is addressed: a missing
+payload is recreated only for an object without sums, and a block is torn
+only when its recorded bytes are inside the file (a loss refuses);
+`RedoUnverified` is in `ReuseStatus`, the start log line and an expvar
+counter; tests pin the sync after each trim unlink, no T2 after a failed
+commit, and the 6.1 duplicate refusal for all eight kinds. Not built: catalog image 3.0 (Export refuses below a receipt floor), a
 frame-count window limit, trimming of reservation files and allocations,
 a daemon key.
 
