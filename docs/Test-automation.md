@@ -381,6 +381,11 @@ phase C), and `vms.sh start-guest0` by `test_vms_sh.py`. Both `DryRun*`
 classes run the real apply sequence first, then every action without
 `--apply` on every journal state it wrote, and accept only read-only calls;
 rollback tests use journals the real steps wrote, never hand-written ones.
+The window tests' fake f3 and Rocky answer with W0's recording
+(`docs/lab/results/20261218-nfs7/W0-preflight/`) in the plan's phase states
+A, B and C, built by `tools/lab/nfs7_fixtures.py` with every edit listed in
+one table; `test_nfs7_fixtures.py` holds each fixture against the recording
+and walks W0 to W9 as dry runs through those states.
 
 The NFS7 off-lab rehearsal (task a55 phase 3) is the exception that runs on
 a workstation: `sudo tools/lab/nfs7-rehearse.sh` (`--dry-run` prints the

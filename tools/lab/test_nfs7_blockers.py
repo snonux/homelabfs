@@ -34,6 +34,7 @@ import tempfile
 import time
 import unittest
 
+import nfs7_fixtures as fx
 import test_nfs7_tools as T
 import test_nfs7_window as W
 
@@ -43,7 +44,6 @@ RUN = W.RUN
 EVIDENCE = REPO / 'docs/lab/results/20261218-nfs7/W0-preflight/zrepl-full-0737.txt'
 LAN_MAC = '58:9c:fc:4c:38:84'
 NIC_MAC = '58:9c:fc:0a:55:02'
-GIB = W.GIB
 
 
 # --- B3: the replication check -----------------------------------------------------
@@ -108,24 +108,18 @@ class Replication(unittest.TestCase):
         self.assertIn('rc=1', self.done(third).stdout)
 
     def test_w0_checks_use_it(self):
-        f3 = W.snap(rocky='Running (42)') + ('== switch list\nNAME TYPE\npublic standard\n== ifconfig\nem0\n== routes\n'
-                                            '== rocky.conf\nnetwork0_type: virtio-net\n== run dirs\n'
-                                            + CONSOLE_OK + self.real)
-        (self.b.t / 'f3').write_text(f3)
-        (self.b.t / 'r').write_text(W.ROCKY_PRE)
+        self.assertIn(self.real.split('\n== end')[0], fx.f3_pre('A'))
+        (self.b.t / 'f3').write_text(fx.f3_pre('A'))
+        (self.b.t / 'r').write_text(fx.rocky_pre('A'))
         p = self.b.run('w0_checks "$T/f3" "$T/r" 0; echo rc=$?')
         self.assertIn('rc=0', p.stdout, p.stdout)
 
 
 # --- iormesh VMs: observed, never touched ---------------------------------------------
 
-IOM = ''.join('%s default uefi 2 2G - No {%s}\n' % (n, n) for n in ('iom1', 'iom2', 'iom3'))
-
-
-def snap_iom(rocky='Stopped', **states):
-    text = W.snap(rocky=rocky)
-    rows = IOM.format(**{n: states.get(n, 'Stopped') for n in ('iom1', 'iom2', 'iom3')})
-    return text.replace('== vmm\n', rows + '== vmm\n', 1)
+def snap_iom(phase='B', **states):
+    """The recorded vm list holds iom1-3 (Stopped); STATES runs some."""
+    return fx.vary(fx.snapshot(phase), vm=states)
 
 
 class Iormesh(unittest.TestCase):
@@ -143,11 +137,8 @@ class Iormesh(unittest.TestCase):
                 self.assertIn('foreign VM %s' % vm, p.stdout)
 
     def test_w0_stops_on_a_running_iom_vm(self):
-        base = snap_iom(rocky='Running (42)', iom2='Running (77)') + (
-            '== switch list\n== ifconfig\n== routes\n== rocky.conf\n== run dirs\n' + CONSOLE_OK
-            + EVIDENCE.read_text())
-        (self.b.t / 'f3').write_text(base)
-        (self.b.t / 'r').write_text(W.ROCKY_PRE)
+        (self.b.t / 'f3').write_text(fx.vary(fx.f3_pre('A'), vm={'iom2': 'Running (77)'}))
+        (self.b.t / 'r').write_text(fx.rocky_pre('A'))
         p = self.b.run('w0_checks "$T/f3" "$T/r" 0; echo rc=$?')
         self.assertIn('rc=1', p.stdout)
         self.assertIn('foreign VM iom2', p.stdout)
@@ -241,9 +232,7 @@ class RockyHostKey(unittest.TestCase):
 
 # --- B1: the slot model ---------------------------------------------------------------------
 
-VMLOG_REAL = ('Dec 17 12:27:09:  [bhyve options: -c 4 -m 12G -AHPw -s 0:7:0,virtio-9p,homelabfs_poc=/x -u]\n'
-              'Dec 17 12:27:09:  [bhyve devices: -s 0,hostbridge -s 31,lpc -s 0:4:0,nvme,/zroot/bhyve/rocky/disk0.img '
-              '-s 0:5:0,virtio-net,tap0,mac=58:9c:fc:4c:38:84 -s 0:6:0,fbuf,tcp=127.0.0.1:5900,vga=io]\n')
+VMLOG_REAL = ''.join(l + '\n' for l in fx.section(fx.f3_a(), 'vm-bhyve.log'))  # recorded
 CONF_REAL = T.CONF.replace('-s 7:0,virtio-9p', '-s 0:7:0,virtio-9p')
 
 
@@ -298,15 +287,15 @@ class SlotAfter(unittest.TestCase):
         return self.b.run('slot_line_ok "$(cat "$T/line")"; echo rc=$?')
 
     def test_function_1_passes(self):
-        line = VMLOG_REAL.splitlines()[1].replace(' -s 0:6:0', ' -s 0:5:1,virtio-net,tap1,mac=%s -s 0:6:0' % NIC_MAC)
-        p = self.check(line)
+        p = self.check(fx.devices_line('C').strip())
         self.assertIn('rc=0', p.stdout, p.stdout)
 
     def test_wrong_place_or_duplicate_fails(self):
+        a = fx.devices_line('A').strip()
         cases = {
-            'slot 6': VMLOG_REAL.splitlines()[1] + ' -s 0:6:0,virtio-net,tap1',
-            'missing': VMLOG_REAL.splitlines()[1],
-            'duplicate': VMLOG_REAL.splitlines()[1].replace(' -s 0:6:0', ' -s 0:5:1,virtio-net,tap1 -s 0:5:1,fbuf -s 0:6:0'),
+            'slot 6': a + ' -s 0:6:0,virtio-net,tap1',
+            'missing': a,
+            'duplicate': a.replace(' -s 0:6:0', ' -s 0:5:1,virtio-net,tap1 -s 0:5:1,fbuf -s 0:6:0'),
         }
         for name, line in cases.items():
             with self.subTest(name):
@@ -333,8 +322,8 @@ class PlanSlot(unittest.TestCase):
 
 # --- B1: the console check ------------------------------------------------------------------------
 
-CONSOLE_OK = ('== console\nbhyve console: -l com1,/dev/nmdm-rocky.1A\n'
-              'crw-rw----  1 root  dialer  0x9b Dec 17 12:27 /dev/nmdm-rocky.1B\nvnc 127.0.0.1:5900\n')
+CONSOLE_OK = fx.render([['console', fx.section(fx.f3_a(), 'console')]])  # A: log line and VNC
+CONSOLE_B = fx.render([['console', fx.section(fx.f3_b(), 'console')]])   # B: Rocky stopped, no VNC
 
 
 class Console(unittest.TestCase):
@@ -347,19 +336,17 @@ class Console(unittest.TestCase):
 
     def test_nmdm_or_vnc_is_a_console(self):
         self.assertIn('rc=0', self.ok(CONSOLE_OK).stdout)
-        self.assertIn('rc=0', self.ok('== console\nvnc 127.0.0.1:5900\n').stdout)
-        self.assertIn('rc=0', self.ok('== console\ncrw-rw----  1 root  dialer  0x9b /dev/nmdm-rocky.1B\n').stdout)
+        self.assertIn('rc=0', self.ok(CONSOLE_B + fx.NOT_RECORDED['nmdm']).stdout)
 
     def test_no_console_fails(self):
-        p = self.ok('== console\nls: /dev/nmdm-rocky.1B: No such file or directory\n')
+        p = self.ok(CONSOLE_B)
         self.assertIn('rc=1', p.stdout)
         self.assertIn('no console', p.stdout)
 
     def test_w0_stops_without_a_console(self):
-        f3 = W.snap(rocky='Running (42)') + ('== switch list\n== ifconfig\n== routes\n== rocky.conf\n== run dirs\n'
-                                            '== console\nnothing\n' + EVIDENCE.read_text())
+        f3 = fx.vary(fx.f3_pre('A'), sections={'console': fx.section(fx.f3_b(), 'console')})
         (self.b.t / 'f3').write_text(f3)
-        (self.b.t / 'r').write_text(W.ROCKY_PRE)
+        (self.b.t / 'r').write_text(fx.rocky_pre('A'))
         p = self.b.run('w0_checks "$T/f3" "$T/r" 0; echo rc=$?')
         self.assertIn('rc=1', p.stdout)
         self.assertIn('no console', p.stdout)
@@ -402,16 +389,11 @@ class W1bDryRun(unittest.TestCase):
         p = h.main('plan', '--bin', str(h.t / 'hbin'), '--nfsfront-test', str(h.t / 'nft'), '--expect-slot', '5:1')
         self.assertEqual(p.returncode, 0, p.stderr)
         h.world('running')
-        self.assertIn('== vmm\nrocky\n', (h.t / 'snap').read_text())
+        self.assertEqual(fx.section(fx.parse((h.t / 'snap').read_text()), 'vmm'), ['rocky'])
         (h.e / 'state.json').write_text(json.dumps({'W0': {'outcome': 'passed'}, 'W1': {'outcome': 'passed'}}))
         (h.e / 'W0-preflight').mkdir(exist_ok=True)
-        self.m0(GIB * 2)
-        (h.e / 'W0-preflight/facts.json').write_text('{"conf_sha": "%s", "kernel": "k"}' % ('c' * 64))
-
-    def m0(self, free_bytes, rocky='Running (53521)'):
-        """W0's recorded f3 read: available M0 = free_bytes (ARC at c_min)."""
-        text = W.snap(rocky=rocky, free=free_bytes // 4096, arc=GIB)
-        (self.h.e / 'W0-preflight/f3.txt').write_text(text)
+        (h.e / 'W0-preflight/f3.txt').write_text(fx.f3_pre('A'))  # W0's record: M0 13.27 GiB
+        (h.e / 'W0-preflight/facts.json').write_text(json.dumps({'conf_sha': fx.section(fx.f3_a(), 'rocky.conf sha256')[0], 'kernel': fx.kernel()}))
 
     def w1b(self):
         self.h.log()
@@ -431,7 +413,9 @@ class W1bDryRun(unittest.TestCase):
         self.assertNotIn('W1b', json.loads((self.h.e / 'state.json').read_text()))  # a dry run records no state
 
     def test_dry_run_refuses_a_low_m0_without_claiming_rocky_stopped(self):
-        self.m0(GIB // 2)  # M0 0.5 GiB + 12 GiB < 13 GiB
+        # W0's record with M0 0: 12 GiB < 13 GiB.
+        (self.h.e / 'W0-preflight/f3.txt').write_text(fx.vary(fx.f3_pre('A'), sysctl={
+            'vm.stats.vm.v_free_count': 0, 'vm.stats.vm.v_inactive_count': 0, 'kstat.zfs.misc.arcstats.size': 527494912}))
         p = self.w1b()
         self.assertNotEqual(p.returncode, 0)
         self.assertIn('RESULT STOP W1b', p.stdout)
@@ -439,7 +423,7 @@ class W1bDryRun(unittest.TestCase):
         self.assertNotIn('stays stopped', p.stdout)
 
     def test_dry_run_still_refuses_what_the_stop_does_not_change(self):
-        (self.h.t / 'snap').write_text(W.snap(rocky='Running (53521)', g0='Running (9)'))
+        (self.h.t / 'snap').write_text(fx.vary(fx.snapshot('A'), vm={'hfs-test0': 'Running (9)'}))
         p = self.w1b()
         self.assertNotEqual(p.returncode, 0)
         self.assertIn('hfs-test0 is not stopped', p.stdout)
