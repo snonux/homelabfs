@@ -31,7 +31,7 @@ rule and the owner may override it.
 
 **The plan's main finding.** The seven `internal/emergency` packages are simulation components
 with memory stores and interface seams. Four things they need do not exist in the repository: a
-host-side registry that three guests can reach, a real broker executor and launch guard (W9), a
+host-side registry that three guests can reach, a real broker executor and launch guard (broker task W9), a
 recovery-administrator client (EW4), and a way for fsservice to author emergency-format frames.
 EW1b can wire and test everything in the real daemon process on one machine, but the lab runs
 E02-E04 cannot pass honestly before the first three exist (section 5). The plan therefore orders
@@ -63,9 +63,9 @@ the code so that each commit is useful and safe without the lab.
 | `internal/emergency/admit` | `Admit` `admit.go:26`, `Revoke` `revoke.go:31`, `Revalidate`/`Resume`/`ReleasePins` `controller.go:221`/`:232`/`:250`, `OpenPeer` `peer.go:81`, `GateSessions` `controller.go:38` | `Pins` `pins.go:15` (only `MemPins` `:31`) |
 | `internal/emergency/exit` | `Start` `start.go:28`, `Run` `run.go:16`, `Participant` `participant.go:86` (`Hold` `:110`, `Install` `:145`, `Protect` `:302`, `Commit` `:316`) | `StepStore` `stepstore.go:18`, `NodeStore` `participant.go:43`, `Lineage` `lineage.go:64` (only `MemLineage` `:79` over `coord.Memory`) |
 | `internal/emergency/retain` | `NewLedger` `admit.go:94`, `Admit` `:118`, `Complete` `:183`, `VerifyArchive` `archive.go:79`, `Gate.Trim` `trim.go:35`, `AfterDiskLoss` `diskloss.go:25` | the `Ledger` is in memory and rebuilt from the Budget |
-| `internal/journal/emergency` | `LaunchEvidenceVerifier` `control_launch.go:104`, `DefaultLaunchEvidenceVerifier` `:117` (refuses every version), `CheckLaunchEvidence` `:123` | - |
+| `internal/journal/emergency` | `LaunchEvidenceVerifier` `control_launch.go:104`, `DefaultLaunchEvidenceVerifier` `:116` (refuses every version), `CheckLaunchEvidence` `:123` | - |
 | `internal/admin/emergencyadmin` | `EmergencyApprovalGuard` `emergency_codec.go:506` (in memory, `Admit` `:534`), `EmergencyEvent` `:622`, `EncodeEmergencyEvent` `:638`, plan/approval documents `:117`, `:228` | the guard's nonces, transitions and last ordinal |
-| `internal/fencebroker` | broker machine `broker.go:36`, `CheckLaunch` `guard.go:52`; strict codec and its verifier (`NewVerifier` `codec/verifier.go:65`, `Verify` `:82`, `Check` `:105`, forms 1 and 2 `codec/envelope.go:29`) | only `MemStore` `store.go:61`; "the real SSH executor, file store and enrolment preflight are W9" (`doc.go`) |
+| `internal/fencebroker` | broker machine `broker.go:36`, `CheckLaunch` `guard.go:51`; strict codec and its verifier (`NewVerifier` `codec/verifier.go:65`, `Verify` `:82`, `Check` `:105`, forms 1 and 2 `codec/envelope.go:29`) | only `MemStore` `store.go:61`; "the real SSH executor, file store and enrolment preflight are W9" (`doc.go`) |
 
 ### 1.3 The seams EW1b must cut into
 
@@ -158,22 +158,31 @@ in EW1a. Switch: `all_origin_emergency_control`.
 hook (nil by default) that `Start` calls after `cluster.Start` has fixed the incarnation and
 **before** `startReplication` and `endpoint.Listen`. The hook (in `hostreg`) loads the enrolled
 members, the persisted witness, the exact CURRENT Control bytes and the broker guard, calls
-`gate.Decide`, persists the returned witness (new file, section 4), and then: *Normal* wraps the
-normal Authorizer in `gate.Authorizer`; *RecoveringEmergency* and *Barred* install the emergency
-policy and keep replication's authority uninstalled; *Refuse* fails `Start` before any socket
-exists. Only the admin socket may open after a refusal-free start. Switch:
+`gate.Decide` (`boot.go:115-140`) and acts on its one outcome. Switch:
 `all_origin_emergency_boot_gate`.
-- Red first: `TestBootGateRefusesBeforeListen` (with an active Control naming another designated
-  node the daemon listens and accepts a normal session today).
-- Negative: decision table through the real `Start`: control unreadable, corrupt, below the
-  witnessed revision, another registry, guard below the witness, guard unreadable: each refuses,
-  opens no listener (checked with a dial) and writes nothing.
-  `TestBarredPeerWithValidRegistryEntryRefused` (loopback transport, SEC05).
+
+| Outcome (when) | Written | Endpoint | Sessions |
+|---|---|---|---|
+| *Refuse* (identity, Control or witness check fails; guard unreadable or revision 0, `boot.go:182-187`; designated node with another launch) | nothing | never listens; `Start` fails, the process exits, so no admin socket either | none |
+| *Normal* (Control ENROLLED or EXIT_COMMITTED) | the witness, synced before anything else | listens | normal Authorizer wrapped in `gate.Authorizer` |
+| *Barred* (Control active, this node not designated) | the witness | **listens**: an admitted peer needs a session for its grant (C7) | every normal frame and join refused; only a current recovery-only grant's transfer kinds; no authority installed, never ready, no autojoin |
+| *RecoveringEmergency* (designated, exactly `Control.Current`) | the witness | listens | emergency policy; replication's authority stays uninstalled; serving waits for C9 |
+
+A failed witness sync is a Refuse. The guard is checked before the phase, so **without a guard
+source no outcome but Refuse is reachable**, a Normal boot included.
+- Red first: `TestBootGateBarredAdmitsNoNormalSession` (an active Control names another
+  designated node and the guard is readable: today the daemon accepts a normal session; after
+  C3 it listens, refuses that session and has persisted the witness).
+- Negative: `TestBootGateRefuseOpensNoListener`, a table through the real `Start`: control
+  unreadable, corrupt, below the witnessed revision, another registry, guard below the witness,
+  guard unreadable or revision 0, designated node with another launch: each refuses, opens no
+  listener (checked with a dial) and writes nothing.
   `TestBootGateAbsentKeepsNormalAuthorizer` (key absent: `endpointAuthorizer` exactly as today).
   `TestWitnessPersistedBeforeActing` (kill after the decision and before the witness sync: next
   start decides again from the old witness).
-- Until C4 there is no guard source, so the guard read returns "unreadable broker" and **every
-  boot with this key refuses**. That is the intended fail-closed state of C3 on its own.
+- The guard reader arrives with C4 and has nothing to read until the broker store exists, so
+  outside tests **every boot with this key refuses at guard load**. That is the intended
+  fail-closed state.
 
 **C4. Guard source and the LaunchEvidence verifier (lv3).** New package
 `internal/emergency/launchverify`: an `em.LaunchEvidenceVerifier` that admits only
@@ -192,9 +201,10 @@ apply keys.
   allowlist digest, form 1, version 1 or 3, another plan, one old launch not covered, an extra
   launch, replayed evidence of an earlier transition, guard revision below the evidence, another
   host boot, truncated or trailing bytes (fuzz seed corpus from the codec's goldens).
-  `TestNoConfigSelectsAVerifier`: a source scan that no configuration key, flag or environment
-  variable reaches a verifier constructor (D11).
-- This commit does not write a broker file store, executor or enrolment preflight: those are W9
+  `TestVerifierComesOnlyFromPins`: the one constructor takes the binding's pins and nothing
+  else, and every incomplete pin set yields the refusing default (D11; a test on the
+  constructor's inputs, not a source scan).
+- This commit does not write a broker file store, executor or enrolment preflight: those are broker task W9
   (section 6, Q3).
 
 **C5. Approve, durable approval replay, emergency audit lines.** New durable replay state
@@ -319,8 +329,8 @@ generation"; part 9, fence policy):
    fails closed. The loss machine reads the emergency state through `loss.Emergency`
    (`internal/recovery/loss/effects.go:60`, read at `machine.go:209` and `:227`); wherever the
    daemon builds those effects, C2 supplies `registry.LossObserver`, so an unreadable or pending
-   registry makes the loss step wait. This plan did not trace what `acceptLossCommand`
-   (`internal/daemoncli/acceptloss.go:41`) supplies today; C2's first test pins it.
+   registry makes the loss step wait. `acceptLossCommand` (`internal/daemoncli/acceptloss.go:41`) supplies no observer in
+   that file today (review round 1); C2's first test pins where it must go.
 10. **Approvals are not interchangeable** between accept-loss and emergency, and a normal-mode
     approval never stands in for an activation or a loss.
 11. **Fence policy is `native-vm-stop-v1` only,** with its enrolled targets and bounds. EW1b
@@ -349,7 +359,9 @@ Fail closed, in general:
     the start refuses with the named key.
 17. An ambiguous sync result keeps gates closed and preserves both the candidate and its
     predecessor. Nothing EW1b adds deletes, truncates or rewrites a registry, audit, witness,
-    journal or quarantine file.
+    journal or quarantine file, with two stated exceptions: `ReleasePins` unlinks a pin file
+    after an explicit reconciliation, and the existing `VFSStore.CreateObject` unlinks the
+    residue of an unsynced create whose bytes do not match its name.
 18. A phase label is never proof: each step rechecks its predicate from durable bytes.
 
 A reviewer of each commit compares its summary with these rules (AGENTS.md asks this for the
@@ -436,7 +448,7 @@ again once C1-C8 are merged. Nothing below has run.
 |---|---|---|---|---|
 | EW1b commits | C1-C6 | C1-C8 | C1-C6, C9 | not written |
 | N1: a registry three guests reach, outside every guest's rollback | yes | yes | yes | none; the spec wants it host-side with the launcher (Q2) |
-| N2: broker file store, guard and `native-vm-stop-v1` executor (positive exclusion) | yes | yes | yes | W9, not written (Q3) |
+| N2: broker file store, guard and `native-vm-stop-v1` executor (positive exclusion) | yes | yes | yes | broker task W9, not written (Q3) |
 | N3: pinned verifier | yes | yes | yes | C4 |
 | N4: a client the recovery UID can use | yes | yes | yes | EW4; today only the daemon UID reaches the socket (Q4) |
 | N5: all-origin normal history on the guests to select from | yes | yes | yes | the distributed core has never run on the lab |
@@ -445,32 +457,40 @@ again once C1-C8 are merged. Nothing below has run.
 | N8: a reviewed fill, a result directory and an Index line | yes | yes | yes | per window |
 
 So **E02, E03 and E04 cannot be run as written until N1, N2, N4 and N5 exist**; C1-C9 alone do
-not make them runnable. What a window can show before that, with exactly the EW1b code, is the
-reachable-negative half of each, in the manner of E01:
+not make them runnable. With exactly the EW1b code and no guard source, a start can only be
+refused where it loads the binding, the Control or the guard (C3's table). That is all the lab
+can reach early:
 
-- **E02-neg (after C3):** each guest starts `replication-serve` with the boot gate key and (a)
-  no binding directory, (b) a registry it cannot read, (c) a test-enrolled registry whose
-  Control names another designated node. Expect: no listener (probed from a second guest), the
-  named refusal, nothing written; restart repeats it. This is the "old peers boot, no autojoin"
-  half without an activation.
-- **E03-neg (after C7):** an admit plan applied against an ENROLLED registry, and an exit plan
-  without a grant: refused, one audit line each, registry byte-identical.
-- **E04-neg:** none worth a window; stop-writes needs N6.
+- **Load refusals, before N1 (after C2):** on one guest, `replication-serve` with the control
+  key and (a) no binding, (b) a defective binding (symlink, group-writable, noncanonical), (c)
+  a binding whose directories are missing or hold no pointer. Expect the named refusal, no
+  listener, no admin socket, nothing created; a restart repeats it.
+- **Guard-load refusal, after N1 (after C4):** a registry enrolled by N1's reviewed step is
+  readable, the boot gate key is set and no broker store exists. Expect "unreadable broker", no
+  listener, no witness written, on every guest whatever the Control says.
+- **Behind N2, not reachable before it:** every Barred, RecoveringEmergency or gated Normal
+  boot (so the "old peers boot, no autojoin" half of E02), and every request that needs the
+  apply key, since that key needs the boot gate and a refused start opens no socket. E03's
+  negatives (an admit plan against an ENROLLED registry, an exit plan without a grant) are
+  therefore steps of E03 itself. A reviewed lab guard source in place of N2 would be a new need
+  with its own review; this plan defines none and takes none as a default (D11's reasoning).
+- **E04:** no early part; stop-writes needs N6.
 
 ### 5.2 Windows and order relative to NFS7
 
 - The NFS7 window (task a55) is open on the lab: the fifth attempt stopped at W5b with its state kept ([Progress
-  report](../Progress-report.md)). It owns f3's VM order until its W9 has restored the end state
-  and the replication check has passed. **No emergency window opens before NFS7's W9**, and none
+  report](../Progress-report.md)). It owns f3's VM order until NFS7 step W9 has restored the end state
+  and the replication check has passed. **No emergency window opens before NFS7 step W9**, and none
   while an NFS mount pin holds (plan §5a).
 - NFS7 forbids any lab guest while Rocky runs. Every emergency run needs the three guests (6
   GiB) and therefore Rocky stopped cleanly for the whole run: a clean stop, a bounded wait,
   never a force. The same memory admission as NFS7 phase B applies, with three guests instead of
   one.
 - After NFS7 comes the guest gate NFS8 (`b55`). It has priority over emergency lab work
-  (Direction: progress is measured by the furthest NFS gate). Order: NFS7 W9 → NFS8 → E02-neg
-  and E03-neg in one window → (after N1, N2, N4, N5) E01 positive half, E02, E03, E04, one
-  profile per window, in that order, since each needs the state the previous one proves.
+  (Direction: progress is measured by the furthest NFS gate). Order: NFS7 step W9 → NFS8 →
+  the load refusals (one short window, optional) → after N1, the guard-load refusal → after N1,
+  N2, N4 and N5: E01's positive half, E02, E03, E04, one profile per window, in that order,
+  since each needs the state the previous one proves.
 - Within a run: three guests up → record status on each → the profile's steps → SIGTERM, wait,
   unmount → collect evidence → guests stopped → Rocky started → replication check (f3 → f2, the
   next 10-minute job).
@@ -509,10 +529,10 @@ owner may override any of them.
    because it rolls back with the guest disk and three guests could then hold three registries.
    Agents never read the key; a lab key is generated by the enrollment step inside the run and
    stays there.
-3. **Is the broker (W9) part of EW1b?** The row says "host broker registry installation and the
+3. **Is the broker (task W9) part of EW1b?** The row says "host broker registry installation and the
    lv3 verifier", not the executor. *Default:* no. EW1b adds a read-only guard reader and the
    verifier over the existing strict codec. The file store, the SSH executor and the enrolment
-   preflight stay W9. Consequence: outside tests, no activation passes EXCLUDING, which is the
+   preflight stay broker task W9. Consequence: outside tests, no activation passes EXCLUDING, which is the
    correct state until a real positive exclusion exists.
 4. **How does the recovery administrator reach the socket?** The shipped client refuses any
    caller that does not own the control directory, the socket and the config. *Default:*
@@ -557,5 +577,12 @@ owner may override any of them.
   need one more small interface than listed here; the commit that finds it says so.
 - No test was run for this plan and no lab state was inspected. The NFS7 state in 5.2 is the
   progress report's last entry, not an observation.
-- Estimated size, for scheduling only: C1 and C2 small; C3 to C5 medium; C6 to C8 medium each
-  and the most review rounds; C9 medium and severable.
+- Direction ("Current direction"): core wiring runs at most two tasks at a time, so C1-C9 are
+  one task's commits in sequence, or at most two workers (C1-C5, then C6-C8), never nine. No
+  new broad spec or codec work: the binding file stays as small as the policy file (one strict
+  canonical JSON object, no version negotiation), and Q1's frame mapping is filed, not started.
+- Q2 lets the daemon read the frontier signing key from a file once the apply key is set. That
+  is a key-custody decision taken as a default; C5's and C6's reviewers check it against
+  Emergency-format before code.
+- This doc is near its size limits. Per-commit detail goes to the commits and the specs (Q12),
+  not here; if it must grow, sections 5 and 6 move to a part.
