@@ -771,33 +771,12 @@ func applyWorkAt(t *testing.T, kind Kind, others int) (uint64, int64, time.Durat
 	}
 	next := uint64(500)
 	apply(f.create("t", fsapi.Regular, objectID(next)))
-	// prepare returns the measured operation after applying what it needs.
-	prepare := func() Operation {
-		next++
-		switch kind {
-		case Write:
-			return f.write(objectID(500), int64(next%16), []byte("0123456789abcdef"))
-		case Rmdir:
-			apply(f.create("d", fsapi.Directory, objectID(next)))
-			return f.unlink("d")
-		case Rename:
-			if e, ok := f.name(f.config.Root, "t"); ok && e.Target != nil {
-				return f.rename("t", "u")
-			}
-			return f.rename("u", "t")
-		case Reclaim:
-			apply(f.create("x", fsapi.Regular, objectID(next)))
-			apply(f.unlink("x"))
-			return f.op(Reclaim, objectID(next))
-		}
-		t.Fatalf("no work row for kind %d", kind)
-		return Operation{}
-	}
 	var bytes []uint64
 	var reads []int64
 	var times []time.Duration
 	for range workSamples {
-		op := prepare()
+		next++
+		op := prepareWork(t, f, kind, next, apply)
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
 		read := ix.read.Load()
@@ -812,6 +791,31 @@ func applyWorkAt(t *testing.T, kind Kind, others int) (uint64, int64, time.Durat
 	slices.Sort(bytes)
 	slices.Sort(reads)
 	return bytes[len(bytes)/2], reads[len(reads)/2], slices.Min(times)
+}
+
+// prepareWork returns applyWorkAt's measured operation of kind, the next
+// one of file "t" (object 500), after applying what it needs; next is a
+// fresh object number.
+func prepareWork(t *testing.T, f *fixture, kind Kind, next uint64, apply func(Operation)) Operation {
+	t.Helper()
+	switch kind {
+	case Write:
+		return f.write(objectID(500), int64(next%16), []byte("0123456789abcdef"))
+	case Rmdir:
+		apply(f.create("d", fsapi.Directory, objectID(next)))
+		return f.unlink("d")
+	case Rename:
+		if e, ok := f.name(f.config.Root, "t"); ok && e.Target != nil {
+			return f.rename("t", "u")
+		}
+		return f.rename("u", "t")
+	case Reclaim:
+		apply(f.create("x", fsapi.Regular, objectID(next)))
+		apply(f.unlink("x"))
+		return f.op(Reclaim, objectID(next))
+	}
+	t.Fatalf("no work row for kind %d", kind)
+	return Operation{}
 }
 
 // workTimeFactor and workTimeSlack bound the fastest large Apply against

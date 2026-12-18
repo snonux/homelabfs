@@ -1,0 +1,43 @@
+== utc
+2026-12-18T07:30:32Z
+== nm enp0s5 binding
+enp0s5
+enp0s5
+
+yes
+== nm keyfile/ifcfg
+/etc/NetworkManager/system-connections/:
+enp0s5.nmconnection
+
+/etc/sysconfig/network-scripts/:
+readme-ifcfg-rh.txt
+== udev naming
+ID_NET_NAMING_SCHEME=rhel-9.0
+ID_NET_NAME_MAC=enx589cfc4c3884
+ID_NET_NAME_PATH=enp0s5
+ID_PATH=pci-0000:00:05.0
+ID_NET_LINK_FILE=/usr/lib/systemd/network/99-default.link
+ID_NET_NAME=enp0s5
+== link files
+-
+== pci 00:05
+/sys/bus/pci/devices/0000:00:05.0
+== cmdline net
+none
+== firewalld
+active
+== nfs-utils available (cache only)
+Available Packages
+nfs-utils.x86_64                      1:2.5.4-45.el9                      baseos
+== repos
+repo id                                     repo name
+appstream                                   Rocky Linux 9 - AppStream
+baseos                                      Rocky Linux 9 - BaseOS
+copr:copr.fedorainfracloud.org:atim:lazygit Copr repo for lazygit owned by atim
+crb                                         Rocky Linux 9 - CRB
+elrepo                                      ELRepo.org Community Enterprise Linux Repository - el9
+epel                                        Extra Packages for Enterprise Linux 9 - x86_64
+epel-cisco-openh264                         Extra Packages for Enterprise Linux 9 openh264 (From Cisco) - x86_64
+extras                                      Rocky Linux 9 - Extras
+== uptime
+ 09:30:35 up 21:03,  0 users,  load average: 0.05, 0.01, 0.00

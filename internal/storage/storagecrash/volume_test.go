@@ -60,6 +60,9 @@ type node struct {
 	c       fsservice.Config
 	roots   []*vfs.OS
 	service *fsservice.Service
+	// prepare runs on a start's fresh workspace directory after its roots
+	// exist and before fsservice.New (the progress leftovers, task g65).
+	prepare func(ws string) error
 }
 
 func baseConfig() fsservice.Config {
@@ -184,6 +187,11 @@ func (n *node) start(k uint64) error {
 	}
 	ws := fmt.Sprintf("ws-%d/", k)
 	n.c.Workspace = fsservice.Workspace{ID: uid(1000 + k), Data: n.mkroot(ws + "data"), Journal: n.mkroot(ws + "journal"), Progress: n.mkroot(ws + "progress")}
+	if n.prepare != nil {
+		if err := n.prepare(workspaceDir(n.v.Base, k)); err != nil {
+			n.t.Fatal(err)
+		}
+	}
 	reclaim, err := fsservice.NewLocalReclamation(profile)
 	if err != nil {
 		n.t.Fatal(err)

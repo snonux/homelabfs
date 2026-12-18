@@ -3,14 +3,17 @@
 > **What:** the crash harness `internal/storage/storagecrash` of
 > [Storage-core-S4-plan](Storage-core-S4-plan.md) 4.4: named crash points,
 > SIGKILL of a child process at a named point, reopen and compare with the
-> acknowledged model; its hook x outcome table and two findings (F1, F2,
-> both fixed by task b65). Since task k55 part 1 (S5) it also runs cases with
-> storage reuse on (`recover` arm, the S5 points, a seeded soak of them and
-> the trusted-checkpoint mutant).
-> **When:** when adding a crash point, or when touching segment rotation,
-> start, the checkpoint record or the reuse of the store.
-> **Sections:** how it works; storage step S5 cases; coverage table;
-> findings; gaps.
+> acknowledged model; its hook x outcome table and findings (F1, F2,
+> fixed by task b65; d65's F3, fixed by task f65); the inventory of every
+> file the service creates outside the journal, each with its crash case
+> (task g65). Since task k55 part 1 (S5) it also runs cases with storage
+> reuse on (`recover` arm, the S5 points, a seeded soak of them and the
+> trusted-checkpoint mutant).
+> **When:** when adding a crash point or a file the store writes, or when
+> touching segment rotation, start, the checkpoint record or the reuse of
+> the store.
+> **Sections:** how it works; file inventory; storage step S5 cases;
+> coverage table; findings; gaps.
 
 Task a65, 2026-12-18, cloud container (`uname -n`: `vm`), on main at
 `2781a8f6` (S4b complete).
@@ -21,7 +24,9 @@ Task a65, 2026-12-18, cloud container (`uname -n`: `vm`), on main at
   boundaries (`apply.` plus the `apply.Boundary` value) and the store's own
   points (`storage.apply-overlay-built`, `payload-written`, `sum-updated`,
   `apply-merged`, `cut`, `commit-pages`, `commit-meta`, `commit-reread`,
-  `layer-dropped`, `hard-limit-wait`, `index-reset`, `index-keep`). The store
+  `layer-dropped`, `hard-limit-wait`, `index-reset`, `index-keep`; since
+  g65 also `format-marker`, `format-dirs`, `index-created`, `object-dir`,
+  `object-identity`, `object-payload`, `payload-unlinked`). The store
   hits them on `storage.Config.Failpoints`, which production leaves nil;
   only a `failpoint.NewForTesting` registry can enable one. The segment
   writer's rotation stages come through its existing
@@ -50,6 +55,18 @@ Task a65, 2026-12-18, cloud container (`uname -n`: `vm`), on main at
   sent visible, the in-flight command all or nothing, and applied when its
   frame was durable before the point (the apply boundaries and the store's
   apply points). Every crashed workspace must still be on disk.
+- **Reclaims (task d65).** At each reopen the committed catalog totals
+  count every object the workload created and removed exactly once:
+  retired (its reclaim applied once) or still an orphan, never both, never
+  twice (`checkReclaims`). After a `reap` kill the reopened service's start
+  sweep must apply the reclaim (`waitReclaimed`), and the second reopen
+  must show no orphan.
+- **Verdict (task d65).** `TestCrashCoverage` and `TestCrashSeeds` judge
+  every result by one rule (`verdict`, pinned by `TestVerdict`): a reopen
+  refusal fails at every point, inside a rotation or not (the b65 rule;
+  a65's F1/F2 and d65's F3 outcomes are unknown outcomes and fail); only
+  the seeds may
+  miss their point.
 - **Coverage rule.** `TestCrashCoverage` fails if a registered point has
   no case and no named delegate, if a case does not reach its point, or if
   an outcome is not allowed for that point.
@@ -57,9 +74,54 @@ Task a65, 2026-12-18, cloud container (`uname -n`: `vm`), on main at
   error at `storage.index-keep` skips the removal at start). It must fail
   at least one case; it fails all six (the format of the fresh replay
   finds the old catalog in the index: `fresh replay destination: INVALID`).
-- **Time.** The table (40 cases, parallel) runs in about 3 s without
-  `-race`; `TestCrashSeeds` runs 8 seeds (none under `-short`);
-  `HFS_CRASH_SEEDS=N` is the soak (60 seeds: about 5 s).
+- **Hard-limit wait in flight (task d65).** Besides the case killed at the
+  first hit, `hard-limit-wait#0/live/inflight` blocks each hit in turn and
+  kills at the first one reached while a client's mutating command is sent
+  and not acknowledged (plan 4.2: the waiting command is not acknowledged);
+  `verdict` fails it if nothing was in flight.
+- **Time.** The table (62 cases since g65, parallel) runs in about 6 s
+  without `-race`; `TestCrashSeeds` runs 200 seeds (plan 4.4; none under
+  `-short`), 18 to 22 s on the 4-CPU cloud container without `-race`
+  (task d65, three runs); `HFS_CRASH_SEEDS=N` changes the count. The seeds
+  draw from the reached points and the three rotation stages.
+
+## File inventory (task g65)
+
+Task g65, 2026-12-18, cloud container (`uname -n`: `vm`), on main at
+`e0afc07`. A grep of `internal/storage`, `fsservice`, `journal`, `index`,
+`checkpoint`, `retention`, `apply` and `daemoncli` for every create
+(`O_CREATE`, `WriteFile`, `bolt.Open`, `Mkdir`), write, rename, link,
+unlink and truncate, grouped by file kind. "Reopen" means `fsservice.New`
+on the same source and reservation roots. Its workspace `data` and
+`journal` roots must be new and empty at every start
+(`fsservice.Workspace`). The `progress` root may be kept across starts.
+The harness and the daemon (`daemoncli.openLocalWith`, one
+`workspaces/<uuid>` per start) both give every start fresh roots, so a
+later start reads nothing from an earlier workspace. The only exception
+is the harness's planted `index.db`.
+
+Steps: SIGKILL keeps the page cache, so under the harness a write is
+never torn or short. Each point follows a group of steps. A group is split
+only where the reopen could see a difference. A kill before a file's first
+point leaves the same state as a kill at the point before it.
+
+| File kind (path) | Steps (create, write, sync, rename) | Read at open by | Short, empty, torn or missing | Crash case |
+|---|---|---|---|---|
+| Store format marker (`<data>/format.json`, `<journal>/format.json`) | `writeExclusive`: create O_EXCL, write, fsync, dir sync; then `checkpoints/`, `staging/` (`objects/` in data), root sync | `storage.Open` only (restart's `Reopen`). `Format` runs at every start, wants empty roots and never reads an older one | never read again: every start uses fresh roots | `storage.format-marker` #1 #2, `storage.format-dirs` #1 #2 (replay) |
+| Derived index (`<data>/index.db`) | `openIndex`: unlink any old one, `bolt.Open` (create), no sync (`NoSync`) | removed unread at every start (index-reset) | removed and rebuilt; the mutant that keeps it dies | `storage.index-reset`, `storage.index-created` (replay), `TestStaleIndexMutantDies` |
+| Object directory (`<data>/objects/xx/<alloc>/`) | mkdir shard and object, each followed by a dir sync | not read; the replay rebuilds it in a fresh root | rebuilt | `storage.object-dir` (replay #1 root, live #1 #9) |
+| Object identity (`.../identity.json`) | `immutable`: create O_EXCL, write, fsync, dir sync | not read at open (fresh root) | rebuilt | `storage.object-identity` (replay #1, live #1 #9) |
+| Payload (`.../payload`) | create O_EXCL, or on reset reopen and truncate to 0; fsync; dir sync; later a `pwrite` or truncate per command | not read at open; the replay rebuilds it | rebuilt | `storage.object-payload` (replay #1, live #1 #9), `payload-written`, `sum-updated` |
+| Payload removal (reclaim) | unlink `payload`, dir sync | not read | rebuilt | `storage.payload-unlinked` (live #1 #3, reap #1) |
+| Apply progress (`<progress>/image-<ws>-<n>.json`, `APPLIED.tmp-<ws>-<n>`, `APPLIED`) | `apply.publish`: image create, write, fsync; dir sync; temp create, write, fsync; rename to `APPLIED`; dir sync. Only `SuspendRestart` publishes | `checkProgress` in `apply.Replay` reads `APPLIED` and, if present, the image it names; the restart's `Reopen` reads `APPLIED` and its image | leftover image and temp files are ignored. A damaged `APPLIED` is refused; no crash makes one, because it appears only by renaming a synced temp | `progress.image-empty`, `image-written`, `applied-tmp-empty`, `applied-tmp-written` (planted into each reopen's progress root); `apply.image_durable` ... `applied_durable` delegated; negative control `TestProgressPlantReachesOpen` |
+| Reservations (`reservations/allocation-<alloc>.hfr`) | `reserve`: create O_EXCL, write 104 bytes, fsync, dir sync | `scanReservations` at every `New` | since f65 an empty or short file that no journal record cites is removed at start (F3); any other damaged file is refused (`INVALID`) | task f65's: `TestTornReservationSeed`, `TestTornReservationReopens`; the `storage.reservation-*` points delegated (listed only by g65) |
+| Journal segments (`source/.../`) | the segment writer and recovery (rotation, SEAL rename, b65 removal) | journal recovery | see F1, F2 | the `segment.*` rows (a65, b65) |
+| Store publication (`<data>/checkpoints/<id>/`, `staging/`, `CURRENT`, `CURRENT.tmp-<id>`) | `StageCheckpoint`, `PublishCheckpoint`, `PublishCurrent`: temp, fsync, rename | `ReadCurrent` | - | none: at S4 nothing outside `internal/storage` calls them, and `fsservice.New` never accepts `CURRENT` |
+| Checkpoint package (pointer `.tmp-<id>`, then rename; source segment unlink) | `checkpoint.publishPointer`, trim | checkpoint load | - | none: not on the service path. Its own hooks (`BeforePublish`, `AfterPublish`, `AfterUnlink`) are tested in `internal/checkpoint` |
+| Retention (`reclaim-<lease>` intent; frame and seal unlink) | `trim_files.writeExclusive`, `trim.unlinkInstance` | retention | - | none: not on the service path (`internal/retention` tests) |
+| Origin source (resync temp and rename, quarantine and torn renames) | `segment/origin_source_*` | replication origin | - | none: this is replication, not the service (`origin_source_*_test.go`) |
+| Daemon files (`node.json`, `volume.json`, `fixture.json`; `workspaces/<uuid>/...` roots; replication journal root) | `writeNewJSON`: create O_EXCL, write, fsync, dir sync. `createPrivate`: mkdir, syncs | `inspectVolume` and `checkNode` at every serve | `initVolume` writes `volume.json` last, after the durable `VOLUME_INIT`. A kill before that leaves no volume: serve refuses, and so does a new Initialize on the preserved partial directory. Initialize had not returned, so nothing was acknowledged and no volume exists; g65 counts this refusal as correct, not as a finding. A leftover partial `workspaces/<uuid>` is never read, because the next start makes a new one | none in this harness, which serves through `fsservice.New`, not the daemon. The daemon's own child-kill test is `daemoncli/crash_test.go` |
+| Lifecycle lock | `flock` on `volume.json`; no file is created | - | the kernel releases it at the kill | - |
 
 ## Storage step S5 cases (task k55 part 1)
 
@@ -89,13 +151,14 @@ Additive (`reuse_test.go`, a `Reuse` flag on the case and the volume):
   matches the model.
 - **Soak.** `TestCrashSeedsReuse` runs `HFS_CRASH_SEEDS` seeds over the
   S5 points with reuse on. `TestCrashSeeds` leaves those points to it.
-  60 seeds each: 58 of 60 reached, no failure.
+  60 seeds after the merge with d65, f65 and g65: 60 of 60 reached,
+  no failure.
 
 ## Coverage table
 
-One run of `go test -run TestCrashCoverage -v`. The committer points run
-off the worker, so where their kill lands (and the in-flight column) varies
-between runs.
+One run of `go test -run TestCrashCoverage -v` (task g65, after merging d65 and f65). The committer
+points run off the worker, so where their kill lands (and the in-flight
+column) varies between runs.
 
 | Point | Cases | killed, nothing in flight | killed, in-flight applied | killed, in-flight absent | Other |
 |---|---|---|---|---|---|
@@ -111,14 +174,27 @@ between runs.
 | storage.commit-meta | 2 | 1 | 1 | 0 |  |
 | storage.commit-reread | 2 | 1 | 1 | 0 |  |
 | storage.layer-dropped | 2 | 1 | 1 | 0 |  |
-| storage.hard-limit-wait | 1 | 1 | 0 | 0 |  |
+| storage.hard-limit-wait | 2 | 1 | 1 | 0 |  |
 | storage.index-reset | 1 | 1 | 0 | 0 |  |
 | storage.index-keep | - | - | - | - | delegated: `TestStaleIndexMutantDies` |
+| storage.reservation-before-remove | - | - | - | - | delegated: `fsservice.TestTornReservationRemovalStages` (task f65) |
+| storage.reservation-after-remove | - | - | - | - | delegated: `fsservice.TestTornReservationRemovalStages` (task f65) |
+| storage.format-marker (g65) | 2 | 2 | 0 | 0 |  |
+| storage.format-dirs (g65) | 2 | 2 | 0 | 0 |  |
+| storage.index-created (g65) | 1 | 1 | 0 | 0 |  |
+| storage.object-dir (g65) | 3 | 1 | 2 | 0 |  |
+| storage.object-identity (g65) | 3 | 1 | 2 | 0 |  |
+| storage.object-payload (g65) | 3 | 1 | 2 | 0 |  |
+| storage.payload-unlinked (g65) | 3 | 3 | 0 | 0 |  |
 | segment.before-rename | 2 | 2 | 0 | 0 |  |
 | segment.before-create | 2 | 2 | 0 | 0 |  |
 | segment.after-create | 2 | 2 | 0 | 0 |  |
 | segment.before-remove (`restart`) | 2 | 2 | 0 | 0 |  |
 | segment.after-remove (`restart`) | 2 | 2 | 0 | 0 |  |
+| progress.image-empty (g65) | 1 | 1 | 0 | 0 |  |
+| progress.image-written (g65) | 1 | 1 | 0 | 0 |  |
+| progress.applied-tmp-empty (g65) | 1 | 1 | 0 | 0 |  |
+| progress.applied-tmp-written (g65) | 1 | 1 | 0 | 0 |  |
 | storage.commit-flushed (reuse) | 2 | 1 | 1 | 0 |  |
 | storage.commit-tail-covered (reuse) | 2 | 0 | 2 | 0 |  |
 | recover.index-opened (`replay`, `recover`) | 3 | 3 | 0 | 0 |  |
@@ -157,6 +233,28 @@ cases (see [Durability](../spec/Durability.md#interrupted-segment-rotation-task-
   it, a torn frame of another kind, a corrupt SEAL before it, or an empty
   first segment is still refused (mutants in
   `internal/journal/segment/rotation_cut_test.go`).
+- **F3 (task d65; handled by task f65): a kill inside `fsservice.reserve`
+  refused every reopen** (`INVALID`): the O_EXCL create left an empty or
+  short `allocation-*.hfr`. The start now removes exactly that unfinished
+  shape when no journal record cites the allocation, with a
+  directory-synced unlink between the two `storage.reservation-*` points
+  (see [Durability](../spec/Durability.md#unfinished-reservation-files-task-f65-2026-12-18)).
+  `TestTornReservationSeed` repeats d65's seed
+  `layer-dropped#3/live/seed236` (on main 8 of 20 runs refused before the
+  fix); `TestTornReservationReopens` plants an empty and a 50-byte file.
+  d65 found it with the 200 seeds (`layer-dropped#3/live/seed236`; also
+  `commit-meta#3`, seed 236), reproduced on main at `32866c0`, and first
+  accepted exactly that shape as a known failure; with f65 merged that mark
+  is gone, and `verdict` fails every refusal again (`TestVerdict` pins the
+  old F3 outcome string as not allowed).
+
+- **g65: no new finding.** Every g65 case reopens twice with nothing
+  acknowledged lost, so there is no F4. Through the service, only files in
+  the source and reservation roots outlive a start, and the source holds
+  the journal. The list found one refusal: an empty or short reservation
+  file after a kill between its create and its write. That is F3, which
+  task f65 has fixed, so it is not numbered again. Per the task notes, a
+  new finding would have been numbered from F4.
 
 ## Gaps
 
@@ -169,6 +267,15 @@ cases (see [Durability](../spec/Durability.md#interrupted-segment-rotation-task-
 - `apply` and `fsservice` tests do not use the harness yet; it is
   self-contained in its package.
 - The seeded soak picks one point per seed, not a random hit of any point.
+  It leaves the start-only points (format, index, hard limit) to the table.
+- g65: the reservation file's cases are f65's (in-process, see F3). The
+  daemon's own files (no case kills `initVolume` before `volume.json`), and the publication, checkpoint, retention and origin-source
+  files, have no case in this harness: no `fsservice.New` path writes them
+  at S4, and their packages test their own steps. When a service path
+  starts writing one of them, add its points here.
+- The progress cases plant the state that each publication step leaves
+  behind. They do not kill a real publication, since only `SuspendRestart`
+  publishes.
 - S5: pre-image logs, the flusher's own points and C7/C8 do not exist yet
   (S5 plan status), so their points of plan 6.3 have no case. The
   simulator way (a) with an index model that loses its last commit (plan

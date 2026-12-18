@@ -8,7 +8,8 @@
 > **Sections:** Confirmed decisions; Positions and acknowledgement boundary;
 > Successful operation completion; mmap and guest buffering; Read freshness
 > and authority; Journal prefix verification; Interrupted segment rotation
-> (a kill in a rotation reopens as a torn tail); Known limits of storage step
+> (a kill in a rotation reopens as a torn tail); Unfinished reservation
+> files (a kill inside reserve reopens; task f65); Known limits of storage step
 > S4a (a full volume always reopens; reads end with `NO_SPACE` once the
 > journal's service share is used); Known limits of storage step S4b (the
 > catalog index is still a derived cache; an index mismatch blocks the pass
@@ -345,6 +346,45 @@ refused and kept), and the harness cases `segment.before-rename`,
 `before-create`, `after-create`, `before-remove`, `after-remove`, which
 reopen, write again, reopen a second time and read every acknowledged byte
 back.
+
+## Unfinished reservation files (task f65, 2026-12-18)
+
+A kill inside `fsservice.reserve` (O_EXCL create, write the 104-byte
+record, fsync, directory sync) can leave its `allocation-*.hfr` empty,
+short, or zero at its tail. The create that asked for it never reached the
+journal: a create cites its allocation only after reserve returned. Such a
+file used to refuse every reopen as `INVALID` (d65 finding F3, seed
+`layer-dropped#3/live/seed236`). A volume that confirmed saves always
+reopens, so the start now treats exactly that shape as an abandoned write:
+
+- **Unfinished** means: the file name is `allocation-<uuid>.hfr` for a
+  non-zero UUID on this volume, it passes the ordinary mode, owner, link
+  and device checks, it is at most 104 bytes, it is not a complete record,
+  and every byte before its zero (or missing) tail is what reserve writes
+  for that allocation: the magic, this volume, the allocation of the name,
+  the 16 zero bytes and, once present, the leading bytes of the SHA-256 of
+  the first 72 bytes. The operation bytes are not known and only need to
+  be non-zero once the checksum is present.
+- **Not cited.** After the journal scan (`discover`), no record may cite
+  the allocation (VOLUME_INIT's root, or a MUTATION or PREPARED creating
+  it). A cited unfinished file refuses the start (`INVALID`) and stays.
+- **Removal** is staged like a segment rotation's (b65): the crash harness
+  points `storage.reservation-before-remove` and `after-remove` around each
+  unlink, then one sync of the reservation directory, before replay. An
+  error at a point refuses the start; the next start finds the same shape
+  again. The allocation is not kept: nothing ever used it.
+- **Still refused, and left on disk:** a complete 104-byte file with a
+  wrong byte (magic, volume, allocation, checksum), a short or zero-tailed
+  file with any wrong byte before its tail, a file over 104 bytes, a
+  misnamed file, and a complete record with a wrong field or a duplicate
+  (`STALE`, as before).
+
+Tests: `internal/fsservice/torn_reservation_test.go` (every torn shape
+reopens and its removal survives a simulator crash that drops unsynced
+names; the refused shapes; a cited torn file; both removal stages), the
+harness's `TestTornReservationReopens` and `TestTornReservationSeed` (d65's
+seed, repeated). Mutants killed: accept any bad file, skip the citation
+check, drop the directory sync.
 
 ## Known limits of storage step S4a (task m55, 2026-12-17)
 

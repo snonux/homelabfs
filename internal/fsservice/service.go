@@ -41,6 +41,9 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	if err := s.discover(ctx); err != nil {
 		return nil, err
 	}
+	if err := s.removeTorn(ctx); err != nil {
+		return nil, err
+	}
 	c = s.config
 	restartApplied := c.restartApplied
 	c.restartApplied = nil
