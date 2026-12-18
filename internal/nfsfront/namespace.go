@@ -53,19 +53,21 @@ func (s *Server) namespace(ctx context.Context, c *call, e *encoder) (handled, o
 // after a successful CREATE, MKDIR or SYMLINK (see settle).
 func (s *Server) LeakedReferences() uint64 { return s.leaked.Load() }
 
-// settle drops the open handle (if any) and the lookup reference that a
-// successful creation acquired. The object exists by then, so a failed drop
-// does not turn the reply into an error: an error would make a GUARDED retry
-// or a retried MKDIR see EXIST for an object this very call made. The
-// reference is counted as leaked instead. One exception: when the service
-// answers that it is not serving (JUKEBOX), no success is sent under that
-// answer; the client retries, and only a GUARDED retry then sees EXIST.
-func (s *Server) settle(ctx context.Context, cred fsapi.Cred, h fsapi.OpenHandle, gen fsapi.UUID, obj fsapi.ObjectID) uint32 {
+// settle drops the open handle (if any) that a successful creation
+// acquired and keeps its lookup reference in the reference table (refs.go,
+// task 265), which forgets it at once when it does not keep it. The object
+// exists by then, so a failed drop does not turn the reply into an error:
+// an error would make a GUARDED retry or a retried MKDIR see EXIST for an
+// object this very call made. The reference is counted as leaked instead.
+// One exception: when the service answers that it is not serving
+// (JUKEBOX), no success is sent under that answer; the client retries, and
+// only a GUARDED retry then sees EXIST.
+func (s *Server) settle(ctx context.Context, cred fsapi.Cred, h fsapi.OpenHandle, gen fsapi.UUID, obj, dir fsapi.ObjectID, name string) uint32 {
 	var err error
 	if h != 0 {
 		_, err = s.do(ctx, cred, fsapi.Command{Operation: fsapi.Release, Handle: h, Generation: gen})
 	}
-	if _, ferr := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Forget, Object: obj, Count: 1}); err == nil {
+	if ferr := s.keepRef(ctx, cred, obj, dir, name); err == nil {
 		err = ferr
 	}
 	if err == nil {
@@ -89,15 +91,16 @@ func (s *Server) dirop(d *decoder) (dir fsapi.ObjectID, name string, bad bool) {
 
 // created answers MKDIR or SYMLINK from a creation result: post_op_fh3,
 // post_op_attr and the parent's wcc_data. The parent directory is committed
-// before NFS3_OK (durability.go); the lookup reference is dropped.
-func (s *Server) created(ctx context.Context, c *call, e *encoder, dir fsapi.ObjectID, res fsapi.Result, err error) {
+// before NFS3_OK (durability.go); the lookup reference is kept by the
+// drop rule (refs.go).
+func (s *Server) created(ctx context.Context, c *call, e *encoder, dir fsapi.ObjectID, name string, res fsapi.Result, err error) {
 	if err == nil && res.Attr == nil {
 		err = fsapi.IO
 	}
 	status := statusOf(err)
 	if err == nil {
 		cerr := s.commitDir(ctx, c.cred, dir)
-		status = s.settle(ctx, c.cred, 0, fsapi.UUID{}, res.Attr.Object)
+		status = s.settle(ctx, c.cred, 0, fsapi.UUID{}, res.Attr.Object, dir, name)
 		if status == nfs3OK && cerr != nil {
 			status = statusOf(cerr)
 		}
@@ -131,7 +134,7 @@ func (s *Server) mkdir(ctx context.Context, c *call, e *encoder) bool {
 		mode = uint16(*attrs.mode & 0o7777)
 	}
 	res, err := s.do(ctx, c.cred, fsapi.Command{Operation: fsapi.Mkdir, Parent: dir, Name: name, Mode: mode})
-	s.created(ctx, c, e, dir, res, err)
+	s.created(ctx, c, e, dir, name, res, err)
 	return true
 }
 
@@ -157,7 +160,7 @@ func (s *Server) symlink(ctx context.Context, c *call, e *encoder) bool {
 		return true
 	}
 	res, err := s.do(ctx, c.cred, fsapi.Command{Operation: fsapi.SymlinkOp, Parent: dir, Name: name, Data: text})
-	s.created(ctx, c, e, dir, res, err)
+	s.created(ctx, c, e, dir, name, res, err)
 	return true
 }
 
@@ -193,8 +196,14 @@ func (s *Server) remove(ctx context.Context, c *call, e *encoder, op fsapi.Opera
 		fail(e, c.proc, nfs3ErrBadHandle)
 		return true
 	}
+	key := nameKey{dir: dir, name: name}
+	held, known := s.refs.named(key)
 	_, err := s.do(ctx, c.cred, fsapi.Command{Operation: op, Parent: dir, Name: name})
 	if err == nil {
+		s.refs.unname(key)
+		if known {
+			s.checkUnlinked(ctx, c.cred, held)
+		}
 		err = s.commitDir(ctx, c.cred, dir)
 	}
 	e.uint32(statusOf(err))
@@ -214,8 +223,16 @@ func (s *Server) rename(ctx context.Context, c *call, e *encoder) bool {
 		fail(e, c.proc, nfs3ErrBadHandle)
 		return true
 	}
+	src, dst := nameKey{dir: from, name: oldName}, nameKey{dir: to, name: newName}
+	moved, _ := s.refs.named(src)
+	replaced, known := s.refs.named(dst)
 	_, err := s.do(ctx, c.cred, fsapi.Command{Operation: fsapi.RenameOp, Parent: from, Name: oldName, Destination: to, DestinationMount: s.c.Volume, NewName: newName})
 	if err == nil {
+		s.refs.rename(src, dst)
+		// RENAME over an existing name may unlink the replaced object.
+		if known && replaced != moved {
+			s.checkUnlinked(ctx, c.cred, replaced)
+		}
 		err = s.commitDir(ctx, c.cred, from)
 	}
 	if err == nil && to != from {
@@ -240,6 +257,7 @@ func (s *Server) link(ctx context.Context, c *call, e *encoder) bool {
 	}
 	_, err := s.do(ctx, c.cred, fsapi.Command{Operation: fsapi.LinkOp, Object: id, Destination: dir, DestinationMount: s.c.Volume, NewName: name})
 	if err == nil {
+		s.refs.link(id, nameKey{dir: dir, name: name})
 		err = s.commitDir(ctx, c.cred, dir)
 	}
 	e.uint32(statusOf(err))

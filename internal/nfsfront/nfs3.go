@@ -270,9 +270,10 @@ func (s *Server) lookup(ctx context.Context, c *call, e *encoder) bool {
 		s.postAttr(ctx, e, c.cred, dir)
 		return true
 	}
-	// The lookup reference is not kept: NFS clients hold no server state.
+	// The lookup reference is kept by the drop rule (refs.go, task 265):
+	// NFS clients hold no server state, so the front end ends it itself.
 	child := res.Attr.Object
-	if _, err := s.do(ctx, c.cred, fsapi.Command{Operation: fsapi.Forget, Object: child, Count: 1}); err != nil {
+	if err := s.keepRef(ctx, c.cred, child, dir, string(name)); err != nil {
 		e.uint32(statusOf(err))
 		s.postAttr(ctx, e, c.cred, dir)
 		return true
@@ -555,7 +556,7 @@ func (s *Server) createFile(ctx context.Context, cred fsapi.Cred, dir fsapi.Obje
 		return nil, statusOf(err)
 	}
 	cerr := s.commitDir(ctx, cred, dir)
-	if st := s.settle(ctx, cred, res.Handle, res.Generation, res.Attr.Object); st != nfs3OK {
+	if st := s.settle(ctx, cred, res.Handle, res.Generation, res.Attr.Object, dir, name); st != nfs3OK {
 		return nil, st
 	}
 	if cerr != nil {

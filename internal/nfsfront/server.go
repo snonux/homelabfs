@@ -59,6 +59,14 @@ type Config struct {
 	// Nil keeps the NFS1 single-node behaviour: the server serves under its
 	// own fixed authority. The daemon wiring (NFS5) passes its own.
 	Authority *Authority
+	// IdleRelease drops a kept service reference whose handle was not used
+	// for this long (refs.go, task 265); zero means DefaultIdleRelease, and
+	// a set value must be at least one second.
+	IdleRelease time.Duration
+	// References bounds the kept service lookup references; beyond it the
+	// least recently used one without a call in flight is dropped. Zero
+	// means DefaultReferences. Keep it below the service's Limits.Lookups.
+	References int
 }
 
 // Connection deadlines used when Config leaves them zero.
@@ -77,6 +85,8 @@ type Server struct {
 	cookies  cookieTable   // READDIR cookies (NFS2, readdir.go)
 	leaked   atomic.Uint64 // references settle could not drop (namespace.go)
 	counters counters      // read-only observation (stats.go)
+	refs     *refTable     // kept service references (refs.go)
+	idleOnce sync.Once
 
 	mu       sync.Mutex
 	closed   bool
@@ -139,7 +149,7 @@ func New(c Config) (*Server, error) {
 			return nil, err
 		}
 	}
-	s := &Server{c: c, auth: auth, slots: make(chan struct{}, c.MaxConnections), conns: make(map[*served]bool), drc: newDRC(c.DuplicateCacheEntries), trace: newTracer(c.Trace), stop: make(chan struct{})}
+	s := &Server{c: c, auth: auth, slots: make(chan struct{}, c.MaxConnections), conns: make(map[*served]bool), drc: newDRC(c.DuplicateCacheEntries), trace: newTracer(c.Trace), stop: make(chan struct{}), refs: newRefTable(c.IdleRelease, c.References, time.Now)}
 	// The write verifier changes with every server instance (RFC 1813 WRITE).
 	if _, err := rand.Read(s.verifier[:]); err != nil {
 		return nil, err
@@ -158,6 +168,7 @@ func (s *Server) Serve(l net.Listener) error {
 	}
 	s.listener = append(s.listener, l)
 	s.wg.Add(1)
+	s.idleOnce.Do(func() { s.wg.Add(1); go s.idleLoop() })
 	s.mu.Unlock()
 	defer s.wg.Done()
 	for {
@@ -238,6 +249,13 @@ func (s *Server) Close() error {
 	}
 	s.mu.Unlock()
 	s.connWG.Wait()
+	// No call runs any more: drop every kept reference while the authority
+	// still holds, so a clean restart leaves no active pin (task 265). A
+	// revoked authority keeps them (fail closed).
+	if _, ok := s.auth.admit(nil); ok {
+		s.releaseAll(context.Background(), s.refs.drain())
+		s.auth.done()
+	}
 	s.mu.Lock()
 	var err error
 	for _, l := range s.listener {

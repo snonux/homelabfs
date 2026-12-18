@@ -29,9 +29,6 @@ import (
 // about 500 small writes, at the write and again at the replay) is fixed by
 // storage step S4a A2: applying an effect publishes no image.
 
-const knownF3 = "known failure NFS11-F3: REMOVE leaves an unpinned orphan that keeps its size " +
-	"(D45-1); the NFS path has no reclaim, so freed files never return budget, not even after a restart"
-
 // exhaustSmallWrites writes byte i at offset i of a new file "small" until
 // the service answers NOSPC or limit writes were acknowledged. It returns the
 // number of acknowledged writes; any other error fails the test.
@@ -126,8 +123,10 @@ func TestExhaustedVolumeReopens(t *testing.T) {
 	// Whether the removal returns budget is TestRemoveReleasesBudget (F3).
 }
 
+// TestRemoveReleasesBudget (NFS11-F3, task 265): a removed file returns
+// its budget at once. Before 265 the orphan kept its size, also after a
+// restart: the NFS path had no reclamation policy.
 func TestRemoveReleasesBudget(t *testing.T) {
-	t.Skip(knownF3)
 	r := newRig(t, nil) // 4 MiB dev budget
 	c := r.dial()
 	root := c.mnt("/")

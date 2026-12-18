@@ -124,6 +124,9 @@ func serve(ctx context.Context, dir, listen, trace string, signals bool, budget 
 	if err != nil {
 		return err
 	}
+	if v.Reclamation != nil {
+		v.Reclamation.SetReferences(s.Holds) // task 265
+	}
 	l, err := net.Listen("tcp", ap.String())
 	if err != nil {
 		return err
