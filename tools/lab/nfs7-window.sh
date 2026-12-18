@@ -783,8 +783,10 @@ keep_ok() {
 	done
 	# A here-string, not a pipe: under pipefail, grep -q quitting early would
 	# kill snap_section with SIGPIPE and turn a found directory into "none"
-	# (fail open on a large listing; review a55b5 round 7, item 1).
-	if grep -vqx /var/tmp/hfs-nfs7-keep <<<"$(snap_section "$1" 'run dirs')"; then
+	# (fail open on a large listing; review a55b5 round 7, item 1). The
+	# here-string adds one newline even to an empty section, so the empty
+	# line is excluded too: no directories at all is not a foreign one.
+	if grep -vqx -e /var/tmp/hfs-nfs7-keep -e '' <<<"$(snap_section "$1" 'run dirs')"; then
 		say "W0: an hfs-nfs7-* directory exists on $2 that no record explains"
 		rc=1
 	fi
