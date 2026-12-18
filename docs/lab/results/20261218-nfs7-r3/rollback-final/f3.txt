@@ -1,0 +1,42 @@
+== 2026-12-18T15:53:16Z read-only end state after the rollback
+== vm list
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC             AUTO     STATE
+freebsd    default    bhyveload  4    1G      -               No       Stopped
+iom1       default    uefi       2    2G      -               No       Stopped
+iom2       default    uefi       2    2G      -               No       Stopped
+iom3       default    uefi       2    2G      -               No       Stopped
+rocky      default    uefi       4    12G     127.0.0.1:5900  Yes [1]  Running (16481)
+hfs-test0  hfslab     bhyveload  2    2G      -               No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -               No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -               No       Stopped
+== vmm
+rocky
+== swap
+Device          1K-blocks     Used    Avail Capacity
+/dev/ada0p3       2097152        0  2097152     0%
+== switch list
+NAME    TYPE      IFACE      ADDRESS          PRIVATE  MTU  VLAN  PORTS
+public  manual    vm-public  n/a              no       n/a  n/a   n/a
+hfslab  standard  vm-hfslab  172.31.253.1/24  no       -    -     -
+== vm-hfsnfs
+ifconfig: interface vm-hfsnfs does not exist
+== forwarding
+net.inet.ip.forwarding: 0
+== rocky.conf sha256 (W0: c101adf1...)
+c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581
+0
+== last bhyve devices
+2026-12-18T17:52:53+02:00:  [bhyve devices: -s 0,hostbridge -s 31,lpc -s 0:4:0,nvme,/zroot/bhyve/rocky/disk0.img -s 0:5:0,virtio-net,tap0,mac=58:9c:fc:4c:38:84 -s 0:6:0,fbuf,tcp=127.0.0.1:5900,vga=io]
+== run dirs
+/var/tmp/hfs-nfs7-keep
+== keep
+total 19
+-rw-------  1 root wheel 501 Dec 18 17:52 net.journal
+-rw-------  1 root wheel 420 Oct 24 22:26 rocky.conf.before
+-rw-------  1 root wheel  65 Dec 18 17:52 rocky.conf.before.sha256
+== daemons
+none
+== port 32049
+end
+== pf anchors
+       0

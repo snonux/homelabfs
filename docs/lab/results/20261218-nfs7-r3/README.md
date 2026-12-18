@@ -1,15 +1,43 @@
-# NFS7 window, W0 fill r3 (run `nfs7-20261218-r3`, 2026-12-18): W0 PASS
+# NFS7 window r3 (run `nfs7-20261218-r3`, 2026-12-18): W0 PASS; window W1-W3 PASS, STOP at W4, rolled back
 
 > **What:** the third W0 fill of the NFS7 window (task a55) on main
-> `81f9be2d`: read-only facts, the B1-B4/R1/R2 rechecks, the W1 and W1b
-> dry runs on the real hosts. **When:** before the review that lets W1 be
-> applied. **Sections:** outcome; observed facts; rechecks; W1 and W1b dry
-> runs against the plan; the dry-run rule; artifacts; commands for W1-W9.
+> `81f9be2d` and the window run on it: W1-W3 applied, STOP at W4's dry
+> run, rollback. **When:** before fixing W4 and the next fill.
+> **Sections:** the window; W0 outcome; observed facts; W1 and W1b dry
+> runs (fill); the dry-run rule; artifacts; commands for W1-W9.
 > Not normative: the plan and the tools decide.
 
 [Window plan](../../NFS7-window-plan.md) · [LAN pin (B1-B3)](../../NFS7-lan-pin.md) ·
 [r2 fixes (B4, R1, R2, W9)](../../NFS7-r2-fixes.md) · [fill r2](../20261218-nfs7-r2/README.md) ·
 [plan.json](plan.json) · [W0 evidence](W0-preflight/) · [W1 dry run](W1.log) · [W1b dry run](dryrun/)
+
+## The window (15:47-15:54Z, after review PASS of this fill)
+
+Each step: (a) dry run on the real hosts, (b) comparison with §6 written
+into `Wn.log`, (c) `--apply` only on a match, (d) result. Journal:
+`journal`; outcomes: `state.json`.
+
+| Step | Outcome | Key facts (log) |
+|---|---|---|
+| W1 | PASS | dry run matched; nfs-utils 2.5.4-45 + 9 baseos deps (dnf history 84); `rpcbind.socket`/`.service` disabled, nothing on port 111; `needs-restarting -r`: no reboot; `10-hfs-lan.link` installed, connection bound by MAC (`W1.log`) |
+| W1b | PASS | dry run on the **real gate** (N5) matched; clean ACPI stop, admission 15002439096 B, start, SSH; kernel 741.35.1; `lan-check`: enp0s5 by `10-hfs-lan.link`, bound by MAC, nothing on 111. Observation: the initramfs (only `99-default.link`) names the NIC before switch-root; the real root's udev re-applies the `.link` (systemd 252, v240 rule: re-rename unless `NamePolicy=keep`) (`W1b.log`) |
+| W2 | PASS | dry run matched; who empty, iormesh clean, clean stop in 4 s, no vmm context (`W2.log`, `W2-after.txt`) |
+| W3 | PASS | dry run matched; switch `hfsnfs` 172.31.254.1/24, no ports; forwarding 0; byte copy SHA-256 = W0's; `rocky.conf` + exactly three `network1_*` keys; no pf change (`W3.log`, `W3/`) |
+| W4 | **STOP (dry run)** | `FAIL …/bin/homelabfs missing (stage it first)`: **tool defect**: `w4` stages the binary only with `--apply`, but `nfs7-serve.sh volume-init` checks the staged binary and its SHA-256 before its dry-run branch, so W4's dry run cannot pass. Nothing applied in W4 (`W4.log`) |
+| rollback | PASS | dry run matched W3's rollback and §2's restart; applied: `rocky.conf` restored (SHA-256 = W0), switch destroyed, Rocky started (admission 14989277824 B), no network1 in the bhyve line (`rollback.log`) |
+| W5-W9 | not run | the window ended at W4 |
+
+**End state (§2, §9):** Rocky running on 741.35.1 (W0's kernel), all four
+FreeBSD VMs and iom1-3 stopped, swap 0, no run process, no NFS mount, no
+`hfs-nfs7-<run>` run directory; forwarding 0, pf unchanged. Kept as §9
+says: nfs-utils, rpcbind disabled with nothing on 111 (R1), the LAN pin;
+keep directories with the byte copy and journals on f3 and Rocky. Not
+present (rolled back): switch `hfsnfs`, Rocky's second NIC. Replication
+done; GUIDs of `@zrepl_20261218_155317_000` equal on f3 and f2 for the
+lab parent, hfs-test0..2 and rocky (`rollback-final/`, `replication.txt`).
+**Next:** fix the W4 dry run (stage-check in a dry run, or skip the
+staged-binary checks when not applying), review, and a fresh fill; W1's
+changes are in place and its re-run is idempotent ("already installed").
 
 **W0 outcome: PASS** (`W0.log`: `RESULT PASS W0`; `state.json` W0
 `passed`, 15:38:08Z). The W1 dry run passes on the real gate; the W1b dry

@@ -7,3 +7,9 @@ c22bafb3ffb10a1fafda80ceeb1f506c9a5cd52299782734886e9fc824a6f68f  /home/paul/git
 9f525f083acd7b96d9e42a4c647524947671631f8de8ed9c656e59b11d3acb43  /home/paul/git/homelabfs/.claude/worktrees/agent-a2710ac7297690ae8/tools/lab/nfs7-client.sh
 bdf1836bccd718dd62e00082d8ce2c14c6f4765ddc0079396e7a5c3e01506c2d  /home/paul/git/homelabfs/.claude/worktrees/agent-a2710ac7297690ae8/tools/lab/nfs7-client.py
 16cccae1d3f4829c3c84ee623506b99ad0fdbda4bc66e0f87b35f98dcaa0b20e  /home/paul/git/homelabfs/.claude/worktrees/agent-a2710ac7297690ae8/tools/lab/nfs7-window.sh
+# workstation go env at the r3 build (N1; review: the cloud toolchain gives other hashes)
+GOAMD64=v1
+GOFLAGS=
+GOVERSION=go1.27.4-X:nodwarf5
+GOTOOLCHAIN=local
+go version: go version go1.27.4-X:nodwarf5 linux/amd64

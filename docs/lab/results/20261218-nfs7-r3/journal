@@ -1,0 +1,15 @@
+2026-12-18T15:48:09Z intent W1
+2026-12-18T15:48:19Z result W1 rc=0
+2026-12-18T15:48:45Z intent W1b
+2026-12-18T15:48:46Z console-check tried
+2026-12-18T15:48:50Z intent rocky-stopped
+2026-12-18T15:48:56Z result rocky-stopped rc=0
+2026-12-18T15:48:58Z intent rocky-started
+2026-12-18T15:49:19Z result rocky-started rc=0
+2026-12-18T15:49:19Z result W1b rc=0
+2026-12-18T15:51:37Z intent W2
+2026-12-18T15:51:41Z intent rocky-stopped
+2026-12-18T15:51:45Z result rocky-stopped rc=0
+2026-12-18T15:51:46Z result W2 rc=0
+2026-12-18T15:52:04Z intent W3
+2026-12-18T15:52:06Z result W3 rc=0

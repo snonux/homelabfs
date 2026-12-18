@@ -1,0 +1,12 @@
+==== WINDOW 2026-12-18T15:52:20Z: W4 (a) dry run
+== W4 2026-12-18T15:52:20Z dry run
++ stage homelabfs (8877b60adefb92ea67a9c0e620f1da53d47f18fec011e0acc8cf25d971cc6433) and nfs7-serve.sh into f3:/var/tmp/hfs-nfs7-nfs7-20261218-r3/bin
+DRY RUN: nothing is changed (add --apply)
+FAIL /var/tmp/hfs-nfs7-nfs7-20261218-r3/bin/homelabfs missing (stage it first)
+RESULT STOP W4 (dry run: nothing to roll back)
+==== WINDOW 2026-12-18T15:52:37Z: W4 (b) comparison with plan §6 W4: DIFFERENCE -> STOP
+- expected: the dry run prints staging, mkdir of the volume and volume-init (exit 0 on apply; STOP only if the path exists or keys are refused)
+- observed: 'FAIL /var/tmp/hfs-nfs7-nfs7-20261218-r3/bin/homelabfs missing (stage it first)', RESULT STOP W4 (dry run)
+- cause (tool defect, not the host): w4's stage_f3 only prints the staging in a dry run, but nfs7-serve.sh volume_init checks [ -x $BIN ] and its SHA-256 before its own dry-run branch, so W4's dry run can never pass before an apply has staged the binary. Not caught by the fakes/rehearsal.
+- per the window rule: a failed check ends the window; nothing was applied in W4 (no staging, no directory: the dry run only printed). W4 not applied.
+==== WINDOW 2026-12-18T15:52:37Z: rollback (a) dry run

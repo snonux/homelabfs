@@ -42,3 +42,194 @@ Name=enp0s5
 + nmcli connection modify 7e548eda-d2b1-4766-8c8c-98e331ac0e30 802-3-ethernet.mac-address 58:9c:fc:4c:38:84 connection.interface-name 
 PASS lan-pin (applies at the next boot: W1b)
 RESULT PASS W1
+
+==== WINDOW 2026-12-18T15:47:57Z: W1 (a) dry run on the real hosts
+== W1 2026-12-18T15:47:57Z dry run
+DRY RUN: nothing is changed (add --apply)
+package nfs-utils is not installed
+Last metadata expiration check: 2:03:52 ago on Fri 18 Dec 2026 15:44:07 EET.
+Dependencies resolved.
+================================================================================
+ Package               Architecture  Version                Repository     Size
+================================================================================
+Installing:
+ nfs-utils             x86_64        1:2.5.4-45.el9         baseos        434 k
+Installing dependencies:
+ gssproxy              x86_64        0.8.4-7.el9            baseos        108 k
+ libev                 x86_64        4.33-6.el9             baseos         51 k
+ libnfsidmap           x86_64        1:2.5.4-45.el9         baseos         60 k
+ libverto-libev        x86_64        0.3.2-3.el9            baseos         13 k
+ python3-pyyaml        x86_64        5.4.1-6.el9            baseos        191 k
+ quota                 x86_64        1:4.09-4.el9           baseos        188 k
+ quota-nls             noarch        1:4.09-4.el9           baseos         76 k
+ rpcbind               x86_64        1.2.6-7.el9_8.1        baseos         55 k
+ sssd-nfs-idmap        x86_64        2.9.9-3.el9            baseos         36 k
+
+Transaction Summary
+================================================================================
+Install  10 Packages
+
+Total download size: 1.2 M
+Installed size: 3.5 M
+Operation aborted.
++ dnf -y install --setopt=install_weak_deps=False nfs-utils
++ systemctl disable --now rpcbind.socket rpcbind.service
+DRY RUN: nothing is changed (add --apply)
+LAN: 10.20.0.123 on enp0s5 (58:9c:fc:4c:38:84), connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 if=enp0s5 mac=none
++ install -m 0644 /etc/systemd/network/10-hfs-lan.link <<
+# HomelabFS NFS7 (task a55, plan W1): keep Rocky's LAN NIC named enp0s5
+# when network1 makes PCI slot 5 multi-function. Rollback: nfs7-rocky.sh
+# lan-unpin (only once network1 is gone), then a clean reboot.
+[Match]
+MACAddress=58:9c:fc:4c:38:84
+
+[Link]
+Name=enp0s5
++ nmcli connection modify 7e548eda-d2b1-4766-8c8c-98e331ac0e30 802-3-ethernet.mac-address 58:9c:fc:4c:38:84 connection.interface-name 
+PASS lan-pin (applies at the next boot: W1b)
+RESULT PASS W1
+==== WINDOW 2026-12-18T15:48:09Z: W1 (b) comparison with plan §6 W1 (and NFS7-r2-fixes R1, NFS7-lan-pin "The pin")
+- nfs-utils 1:2.5.4-45.el9 from baseos: expected nfs-utils-2.5.4-*.el9* (BaseOS): MATCH
+- 9 dependencies, all baseos, none kernel*/grub2*/systemd*/selinux-policy*/dracut*: expected only hard deps from Rocky's repos: MATCH
+- '+ systemctl disable --now rpcbind.socket rpcbind.service' printed (rpcbind in this transaction): expected R1: MATCH
+- lan-pin: .link (MACAddress=58:9c:fc:4c:38:84, Name=enp0s5) and nmcli bind-by-MAC printed; connection was name-only: expected B1 pin: MATCH
+- RESULT PASS W1, no REFUSED/FAIL: MATCH. Same as the r3 fill's dry run.
+Verdict: MATCH -> (c) apply.
+==== WINDOW 2026-12-18T15:48:09Z: W1 (c) apply
+== W1 2026-12-18T15:48:09Z apply
+package nfs-utils is not installed
+Last metadata expiration check: 2:04:04 ago on Fri 18 Dec 2026 15:44:07 EET.
+Dependencies resolved.
+================================================================================
+ Package               Architecture  Version                Repository     Size
+================================================================================
+Installing:
+ nfs-utils             x86_64        1:2.5.4-45.el9         baseos        434 k
+Installing dependencies:
+ gssproxy              x86_64        0.8.4-7.el9            baseos        108 k
+ libev                 x86_64        4.33-6.el9             baseos         51 k
+ libnfsidmap           x86_64        1:2.5.4-45.el9         baseos         60 k
+ libverto-libev        x86_64        0.3.2-3.el9            baseos         13 k
+ python3-pyyaml        x86_64        5.4.1-6.el9            baseos        191 k
+ quota                 x86_64        1:4.09-4.el9           baseos        188 k
+ quota-nls             noarch        1:4.09-4.el9           baseos         76 k
+ rpcbind               x86_64        1.2.6-7.el9_8.1        baseos         55 k
+ sssd-nfs-idmap        x86_64        2.9.9-3.el9            baseos         36 k
+
+Transaction Summary
+================================================================================
+Install  10 Packages
+
+Total download size: 1.2 M
+Installed size: 3.5 M
+Operation aborted.
++ dnf -y install --setopt=install_weak_deps=False nfs-utils
+Last metadata expiration check: 2:04:06 ago on Fri 18 Dec 2026 15:44:07 EET.
+Dependencies resolved.
+================================================================================
+ Package               Architecture  Version                Repository     Size
+================================================================================
+Installing:
+ nfs-utils             x86_64        1:2.5.4-45.el9         baseos        434 k
+Installing dependencies:
+ gssproxy              x86_64        0.8.4-7.el9            baseos        108 k
+ libev                 x86_64        4.33-6.el9             baseos         51 k
+ libnfsidmap           x86_64        1:2.5.4-45.el9         baseos         60 k
+ libverto-libev        x86_64        0.3.2-3.el9            baseos         13 k
+ python3-pyyaml        x86_64        5.4.1-6.el9            baseos        191 k
+ quota                 x86_64        1:4.09-4.el9           baseos        188 k
+ quota-nls             noarch        1:4.09-4.el9           baseos         76 k
+ rpcbind               x86_64        1.2.6-7.el9_8.1        baseos         55 k
+ sssd-nfs-idmap        x86_64        2.9.9-3.el9            baseos         36 k
+
+Transaction Summary
+================================================================================
+Install  10 Packages
+
+Total download size: 1.2 M
+Installed size: 3.5 M
+Downloading Packages:
+(1/10): gssproxy-0.8.4-7.el9.x86_64.rpm         1.9 MB/s | 108 kB     00:00    
+(2/10): libnfsidmap-2.5.4-45.el9.x86_64.rpm     1.0 MB/s |  60 kB     00:00    
+(3/10): libverto-libev-0.3.2-3.el9.x86_64.rpm   702 kB/s |  13 kB     00:00    
+(4/10): nfs-utils-2.5.4-45.el9.x86_64.rpm        12 MB/s | 434 kB     00:00    
+(5/10): python3-pyyaml-5.4.1-6.el9.x86_64.rpm   4.4 MB/s | 191 kB     00:00    
+(6/10): quota-4.09-4.el9.x86_64.rpm             5.5 MB/s | 188 kB     00:00    
+(7/10): rpcbind-1.2.6-7.el9_8.1.x86_64.rpm      4.0 MB/s |  55 kB     00:00    
+(8/10): quota-nls-4.09-4.el9.noarch.rpm         2.8 MB/s |  76 kB     00:00    
+(9/10): sssd-nfs-idmap-2.9.9-3.el9.x86_64.rpm   1.4 MB/s |  36 kB     00:00    
+(10/10): libev-4.33-6.el9.x86_64.rpm            201 kB/s |  51 kB     00:00    
+--------------------------------------------------------------------------------
+Total                                           2.7 MB/s | 1.2 MB     00:00     
+Running transaction check
+Transaction check succeeded.
+Running transaction test
+Transaction test succeeded.
+Running transaction
+  Preparing        :                                                        1/1 
+  Installing       : libnfsidmap-1:2.5.4-45.el9.x86_64                     1/10 
+  Running scriptlet: rpcbind-1.2.6-7.el9_8.1.x86_64                        2/10 
+  Installing       : rpcbind-1.2.6-7.el9_8.1.x86_64                        2/10 
+  Running scriptlet: rpcbind-1.2.6-7.el9_8.1.x86_64                        2/10 
+Created symlink /etc/systemd/system/multi-user.target.wants/rpcbind.service → /usr/lib/systemd/system/rpcbind.service.
+Created symlink /etc/systemd/system/sockets.target.wants/rpcbind.socket → /usr/lib/systemd/system/rpcbind.socket.
+
+  Installing       : quota-nls-1:4.09-4.el9.noarch                         3/10 
+  Installing       : quota-1:4.09-4.el9.x86_64                             4/10 
+  Installing       : python3-pyyaml-5.4.1-6.el9.x86_64                     5/10 
+  Installing       : libev-4.33-6.el9.x86_64                               6/10 
+  Installing       : libverto-libev-0.3.2-3.el9.x86_64                     7/10 
+  Installing       : gssproxy-0.8.4-7.el9.x86_64                           8/10 
+  Running scriptlet: gssproxy-0.8.4-7.el9.x86_64                           8/10 
+  Running scriptlet: nfs-utils-1:2.5.4-45.el9.x86_64                       9/10 
+  Installing       : nfs-utils-1:2.5.4-45.el9.x86_64                       9/10 
+  Running scriptlet: nfs-utils-1:2.5.4-45.el9.x86_64                       9/10 
+  Installing       : sssd-nfs-idmap-2.9.9-3.el9.x86_64                    10/10 
+  Running scriptlet: sssd-nfs-idmap-2.9.9-3.el9.x86_64                    10/10 
+  Verifying        : gssproxy-0.8.4-7.el9.x86_64                           1/10 
+  Verifying        : libev-4.33-6.el9.x86_64                               2/10 
+  Verifying        : libnfsidmap-1:2.5.4-45.el9.x86_64                     3/10 
+  Verifying        : libverto-libev-0.3.2-3.el9.x86_64                     4/10 
+  Verifying        : nfs-utils-1:2.5.4-45.el9.x86_64                       5/10 
+  Verifying        : python3-pyyaml-5.4.1-6.el9.x86_64                     6/10 
+  Verifying        : quota-1:4.09-4.el9.x86_64                             7/10 
+  Verifying        : quota-nls-1:4.09-4.el9.noarch                         8/10 
+  Verifying        : rpcbind-1.2.6-7.el9_8.1.x86_64                        9/10 
+  Verifying        : sssd-nfs-idmap-2.9.9-3.el9.x86_64                    10/10 
+
+Installed:
+  gssproxy-0.8.4-7.el9.x86_64            libev-4.33-6.el9.x86_64               
+  libnfsidmap-1:2.5.4-45.el9.x86_64      libverto-libev-0.3.2-3.el9.x86_64     
+  nfs-utils-1:2.5.4-45.el9.x86_64        python3-pyyaml-5.4.1-6.el9.x86_64     
+  quota-1:4.09-4.el9.x86_64              quota-nls-1:4.09-4.el9.noarch         
+  rpcbind-1.2.6-7.el9_8.1.x86_64         sssd-nfs-idmap-2.9.9-3.el9.x86_64     
+
+Complete!
++ systemctl disable --now rpcbind.socket rpcbind.service
+Removed "/etc/systemd/system/multi-user.target.wants/rpcbind.service".
+Removed "/etc/systemd/system/sockets.target.wants/rpcbind.socket".
+nfs-utils-2.5.4-45.el9.x86_64
+No core libraries or services have been updated since boot-up.
+Reboot should not be necessary.
+disabled
+disabled
+static
+PASS prep-packages
+LAN: 10.20.0.123 on enp0s5 (58:9c:fc:4c:38:84), connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 if=enp0s5 mac=none
++ install -m 0644 /etc/systemd/network/10-hfs-lan.link <<
+# HomelabFS NFS7 (task a55, plan W1): keep Rocky's LAN NIC named enp0s5
+# when network1 makes PCI slot 5 multi-function. Rollback: nfs7-rocky.sh
+# lan-unpin (only once network1 is gone), then a clean reboot.
+[Match]
+MACAddress=58:9c:fc:4c:38:84
+
+[Link]
+Name=enp0s5
++ nmcli connection modify 7e548eda-d2b1-4766-8c8c-98e331ac0e30 802-3-ethernet.mac-address 58:9c:fc:4c:38:84 connection.interface-name 
+PASS lan-pin (applies at the next boot: W1b)
+RESULT PASS W1
+==== WINDOW 2026-12-18T15:48:27Z: W1 (d) result: PASS (state.json W1 passed)
+- dnf history ID 84 (before 83); nfs-utils-2.5.4-45.el9 installed; needs-restarting -r: no reboot needed
+- rpcbind.socket, rpcbind.service, nfs-server disabled; rpc-statd static; nothing on port 111 (ss)
+- /etc/systemd/network/10-hfs-lan.link installed; connection 7e548eda bound by MAC 58:9C:FC:4C:38:84, interface-name empty
+- Rocky journal /var/tmp/hfs-nfs7-keep/nfs7-20261218-r3/rocky.journal: intent/result prep-packages, rpcbind-off, lan-link, lan-conn (rc 0 each)
