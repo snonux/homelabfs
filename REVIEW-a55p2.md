@@ -212,3 +212,128 @@ NON-BLOCKING: <suggestions>
   still correct.
 
 Verdict: BLOCKED
+
+---
+
+Review round 2 for task a55p2
+
+Commit 53a45a9 on `claude/worker-card-task-jv9m4j`, reviewed as the diff
+5258398..53a45a9 and merged into this review branch. Reviewer host:
+`uname -n` = `vm`. Nothing ran against a real host. There is no `ask` CLI
+and no crap-check script in the cloud (not a blocker).
+
+Checks run: <commands and results>
+- `bash -n` on every nfs7 tool and vms.sh: OK. `shellcheck nfs7-*.sh
+  vms.sh`: OK.
+- `pytest -q test_nfs7_tools.py test_nfs7_client.py test_nfs7_window.py
+  test_vms_sh.py`: 130 passed, 101 subtests passed (5 min 26 s).
+- Doc checks on the task commit: the plan is 600 lines and 37,892 bytes
+  (at the limit, not over it). On this review branch, `check_doc_size.py`
+  and `doc_index.py check` FAIL only because of this file,
+  REVIEW-a55p2.md, which never merges.
+- Lost tests:
+  - against the merge base with main: none;
+  - against round 1 (5258398): `test_cut_short_window_rolls_back_in_reverse_order`
+    became `test_cut_short_w5_rolls_back_in_reverse_order`, which uses a real
+    journal. The rollback tests were moved to the Hosts rig.
+  - Two safety tests were deleted, and the commit message does not explain
+    either: `test_pin_state_fails_closed` and
+    `test_stop_clean_refused_while_pinned`. See the blocker below.
+- Mutants: my 21 round-1 mutants again, plus 16 new ones (M22-M37).
+  - M1-M21, all killed: the round-1 survivors M19 (the namespace check) and
+    M20 (the second-mount refusal) are now killed.
+  - M22-M34, killed except M30:
+    - M22/M28 put the round-1 bug 1 back (bare `vms.sh stop-lab` in
+      `rollback_all`): killed by `DryRun.test_every_action_on_every_journal_state`.
+    - M23 puts round-1 bug 2 back (no `intent vol w6`): killed.
+    - M24 disables phase C: killed. M25 sets RSS ≤ 5 GiB: killed. M26
+      ignores swap: killed. M27 lets a breach pass the step: killed.
+    - M29 (W7 gives no verdict): killed. M31 (`--g8` without the dead-man),
+      M32 (no clearing of the G8 files at start), M33 (unreadable mountinfo
+      treated as clear) and M34 (a planned fail does not arm the grace):
+      all killed.
+    - M30 (heartbeat with a literal `--apply`) survived. It is equivalent:
+      `watch` runs only with `APPLY=1`.
+  - **M35, M36, M37 survived**, as listed under BLOCKING.
+
+Round-1 blockers:
+1. Dry runs: FIXED.
+   - `rollback_all` sends stop-lab through `act()`, which only prints in a
+     dry run. Stop-lab is also skipped once W5 journaled that the lab
+     stopped.
+   - The watchdog's `serve` calls use `${AF[@]}`.
+   - The generic test exists. `DryRun.test_every_action_on_every_journal_state`
+     runs the real W0-W9 apply sequence against fake ssh. Then rollback, W9
+     and every step run without `--apply` on every journal prefix the real
+     steps wrote: 97 states, with Rocky running, stopped, and running or
+     stopped with the pin held. It accepts only classified read-only calls,
+     and `test_the_classifier_sees_changes` shows the classifier is not
+     vacuous.
+   - Putting the round-1 bug back fails this test (M22, M28).
+   - `test_nfs7_tools.DryRunSweep` does the same for each tool on every
+     journal prefix and checks that the tree, the fake state and the calls do
+     not change.
+2. The w6 unwind: FIXED.
+   - `w4` journals `intent vol w6`. W6 failing gives w6 `failed`; W7 gives
+     the verdict through `vol_verdict`, as W8 does.
+   - Every rollback test takes its journal from `produce()`, which runs the
+     real steps. None is written by hand.
+   - `test_after_w7_rollback_stops_w6_and_its_dead_man` and
+     `test_after_a_stop_in_w6_rollback_stops_w6` see `nfs7-serve.sh stop
+     --name w6 --pin clear --apply`.
+   - With AFTER empty, `serve stop` writes `deadman.stop`, which ends the
+     dead-man, even when no lifetime runs.
+   - `test_w9_cleans_w6_after_it_passed` covers W9. Putting the bug back fails
+     the tests (M23, M29).
+3. Phase C: FIXED.
+   - `nfs7-serve.sh status` prints `RSS` (`ps -o rss=`, KiB) and `SWAP`
+     (`swapinfo -k`, the Used column), or `-` when a value cannot be read.
+   - `phase_c` runs first on every watchdog tick. RSS > 524288 KiB, swap ≠ 0,
+     or an unreadable value runs `fail` once, and `workload` returns 1
+     (STOP).
+   - Four tests cover this; M24-M27 are killed.
+
+BLOCKING:
+1. tools/lab/test_nfs7_window.py, where round 1's `test_pin_state_fails_closed`
+   and `test_stop_clean_refused_while_pinned` were. The round-2 commit deleted
+   both, and its message does not mention them. Nothing else covers the
+   driver's pin decision any more. Three safety mutants of `pin_state` and
+   `stop_clean` in tools/lab/nfs7-window.sh survive the whole
+   test_nfs7_window.py:
+   - **M35:** an unreadable f3 snapshot gives `clear`. Line:
+     `f3_snapshot ... || { echo clear; return; }`.
+   - **M36:** a failing or "pinned" Rocky `pin-check` gives `clear`. Line:
+     `... then echo clear; else echo clear; fi`.
+   - **M37:** `stop_clean` stops a lifetime while the pin is held. Line:
+     `true || { say "pin holds ...`.
+
+   `Rollback.test_pinned_stop_rolls_nothing_back` sets the f3 marker as well
+   as Rocky's pin, and the marker short-circuits `pin_state` before Rocky's
+   `pin-check` is read. So M36 means a mount that only Rocky's `pin-check`
+   sees would let rollback stop the server and delete the table and the
+   connection under a hard mount (§5a). No test would notice.
+
+   This is a regression in round 2: the tests existed in round 1 and the
+   mutants were killed then. Fix: restore both tests on the Hosts rig:
+   - Rocky pinned without the f3 marker: rollback and W9 return 3 and change
+     only `pin --set`;
+   - `pin-check` unreachable gives `held`;
+   - the f3 snapshot unreadable gives `held`;
+   - `stop_clean` while held calls nothing.
+
+NON-BLOCKING:
+- Phase C is read only while a workload is watched. It is not read between
+  workloads (mounts, restarts, umounts), and not when `serve status` fails
+  altogether: then `ALIVE=unknown` and `phase_c` skips its check. The plan
+  row says "on every watchdog poll", which is what the code does. Consider
+  also failing closed when status cannot be read for several ticks.
+- These remain as the worker recorded them, and are acceptable for now:
+  - the zrepl denylist;
+  - reply progress counted when a call is received;
+  - dnf's second resolution;
+  - W5b's PINNED label.
+- Plan text now matches the tools on SIGQUIT only, the G8 window and W7's
+  restart in §5a, drill caps from the planned action, and the grace needing
+  progress. Each change keeps the rules; none loosens a hard rule.
+
+Verdict: BLOCKED
