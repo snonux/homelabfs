@@ -1,0 +1,26 @@
+# W1 apply-path prerequisites on Rocky, read-only, 2026-12-18T12:02:38Z
+/usr/bin/needs-restarting
+/usr/bin/lsinitrd
+/usr/sbin/udevadm
+/usr/bin/dnf
+/usr/bin/nmcli
+package dnf-utils is not installed
+yum-utils-4.3.0-27.el9.noarch
+enable rpcbind.*
++ command -v needs-restarting lsinitrd udevadm dnf nmcli
++ rpm -q dnf-utils yum-utils
++ grep -hE 'rpcbind|nfs|gssproxy' /usr/lib/systemd/system-preset/85-display-manager.preset /usr/lib/systemd/system-preset/90-default.preset /usr/lib/systemd/system-preset/90-epel.preset /usr/lib/systemd/system-preset/90-systemd.preset /usr/lib/systemd/system-preset/99-default-disable.preset '/etc/systemd/system-preset/*.preset'
++ dnf history info last
++ awk '/^Transaction ID/ {print; exit}'
+Transaction ID : 83
++ dnf repolist --cacheonly
++ head
+repo id                                     repo name
+appstream                                   Rocky Linux 9 - AppStream
+baseos                                      Rocky Linux 9 - BaseOS
+copr:copr.fedorainfracloud.org:atim:lazygit Copr repo for lazygit owned by atim
+crb                                         Rocky Linux 9 - CRB
+elrepo                                      ELRepo.org Community Enterprise Linux Repository - el9
+epel                                        Extra Packages for Enterprise Linux 9 - x86_64
+epel-cisco-openh264                         Extra Packages for Enterprise Linux 9 openh264 (From Cisco) - x86_64
+extras                                      Rocky Linux 9 - Extras

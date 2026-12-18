@@ -131,29 +131,9 @@ func (n *node) run(o op, report func(string), beforeReap func()) error {
 	}
 	switch o.Kind {
 	case "create":
-		r, err := mutate(fsapi.Command{Operation: fsapi.Create, Parent: root, Name: o.Name, Mode: 0o666, Flags: fsapi.OpenFlags{Access: fsapi.ReadWrite, Create: true, Exclusive: true}})
-		if err != nil {
-			return err
-		}
-		if _, err = n.must(fsapi.Command{Operation: fsapi.Release, Handle: r.Handle}); err != nil {
-			return err
-		}
-		_, err = n.must(fsapi.Command{Operation: fsapi.Forget, Object: r.Attr.Object, Count: 1})
-		return err
+		return n.create(o, mutate)
 	case "write", "truncate":
-		h, err := n.openFile(o.Name)
-		if err != nil {
-			return err
-		}
-		c := fsapi.Command{Operation: fsapi.Write, Handle: h, Offset: o.Off, Data: o.Data}
-		if o.Kind == "truncate" {
-			c = fsapi.Command{Operation: fsapi.Truncate, Handle: h, Size: o.Size}
-		}
-		if _, err = mutate(c); err != nil {
-			return err
-		}
-		_, err = n.must(fsapi.Command{Operation: fsapi.Release, Handle: h})
-		return err
+		return n.write(o, mutate)
 	case "rename":
 		_, err := mutate(fsapi.Command{Operation: fsapi.RenameOp, Parent: root, Name: o.Name, Destination: root, NewName: o.To})
 		return err
@@ -161,16 +141,54 @@ func (n *node) run(o op, report func(string), beforeReap func()) error {
 		_, err := mutate(fsapi.Command{Operation: fsapi.Unlink, Parent: root, Name: o.Name})
 		return err
 	case "reap":
-		h, err := n.openFile(o.Name)
-		if err != nil {
-			return err
-		}
-		if _, err = mutate(fsapi.Command{Operation: fsapi.Unlink, Parent: root, Name: o.Name}); err != nil {
-			return err
-		}
-		beforeReap()
-		_, err = n.must(fsapi.Command{Operation: fsapi.Release, Handle: h})
-		return err
+		return n.reap(o, mutate, beforeReap)
 	}
 	return fmt.Errorf("unknown op %q", o.Kind)
+}
+
+// mutator sends one mutating command, bracketed by its reports.
+type mutator func(fsapi.Command) (fsapi.Result, error)
+
+// create makes the file exclusively, then releases and forgets it.
+func (n *node) create(o op, mutate mutator) error {
+	r, err := mutate(fsapi.Command{Operation: fsapi.Create, Parent: n.c.Storage.Root, Name: o.Name, Mode: 0o666, Flags: fsapi.OpenFlags{Access: fsapi.ReadWrite, Create: true, Exclusive: true}})
+	if err != nil {
+		return err
+	}
+	if _, err = n.must(fsapi.Command{Operation: fsapi.Release, Handle: r.Handle}); err != nil {
+		return err
+	}
+	_, err = n.must(fsapi.Command{Operation: fsapi.Forget, Object: r.Attr.Object, Count: 1})
+	return err
+}
+
+// write writes or truncates through a handle of its own.
+func (n *node) write(o op, mutate mutator) error {
+	h, err := n.openFile(o.Name)
+	if err != nil {
+		return err
+	}
+	c := fsapi.Command{Operation: fsapi.Write, Handle: h, Offset: o.Off, Data: o.Data}
+	if o.Kind == "truncate" {
+		c = fsapi.Command{Operation: fsapi.Truncate, Handle: h, Size: o.Size}
+	}
+	if _, err = mutate(c); err != nil {
+		return err
+	}
+	_, err = n.must(fsapi.Command{Operation: fsapi.Release, Handle: h})
+	return err
+}
+
+// reap unlinks an open file, then releases it so it can be reclaimed.
+func (n *node) reap(o op, mutate mutator, beforeReap func()) error {
+	h, err := n.openFile(o.Name)
+	if err != nil {
+		return err
+	}
+	if _, err = mutate(fsapi.Command{Operation: fsapi.Unlink, Parent: n.c.Storage.Root, Name: o.Name}); err != nil {
+		return err
+	}
+	beforeReap()
+	_, err = n.must(fsapi.Command{Operation: fsapi.Release, Handle: h})
+	return err
 }

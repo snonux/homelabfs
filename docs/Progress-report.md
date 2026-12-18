@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-18 11:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-18 14:07Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -134,6 +134,11 @@ observer's judgement (2026-12-18), not a measurement.
   fails and the second works; in another every opening fails until someone acts by
   hand. Confirmed data was intact. Fixed by `b65`, merged 12-18: such a volume opens
   again, and a really damaged journal is still refused.
+- **A kill while a new file is created can leave a volume that does not open** (found
+  12-18 by the extended crash tests `d65`): a half-written internal file makes every
+  opening fail; nothing confirmed is lost. Fixed by `f65`, merged 12-18. `g65` lists every file
+  written outside the journal and gives each a crash test, so the next such case is
+  found by a list.
 - **A stuck volume made programs hang** (found 12-17): when the storage was blocked for
   good, the NFS server kept answering "try again later", so programs waited forever. `565`
   is merged and makes it report an error; a check with a real mount follows, before the
@@ -305,3 +310,9 @@ working mount.
 | 12-18 10:05 | no merge; b65 passed its safety review, merge held for missing tests of one guard; lab tool tests now use the real W0 recordings, second review running; l15 sent back for one wrong error text | none | nothing to steer |
 | 12-18 10:35 | b65 merged (crash at journal file change: volume opens again); l15 merged as a smaller first part of emergency mode; lab tools: second review found hand-made stand-ins still left | lab tools: fifth review round coming | S5 coding released; if the lab tools fail once more I read the review before another round |
 | 12-18 11:05 | no merge; S5 part 1 written, in its tests (off by default); d65 (more crash tests) in review, it reports a new finding F3; lab tools in their third review of the fixes | none | nothing to steer |
+| 12-18 11:35 | no merge; new crash finding (kill while a file is created: volume does not open), fix f65 written, inventory g65 written; S5 part 1 in tests; lab tools in review round 4 | lab tools: my requirement for a detector of hand-made test data had become a loop of its own (reviewer and worker trading test strings) | cut it back: fixtures checked against the recordings stay required, the detector becomes a follow-up (h65); after round 4 merge and fresh W0 |
+| 12-18 12:05 | lab tool fixes merged after review round 4; fresh read-only W0 running on the lab; f65, g65, d65 and S5 part 1 in review or waiting; the failure seen once under load (i65) is the same bug as f65, by its branch title | none | nothing to steer |
+| 12-18 12:35 | second read-only W0 stopped, nothing changed: the three earlier tool faults pass on the real hosts; one new tool fault and three smaller points, being fixed; S5 part 1 sent back (five safety checks untested); f65, g65 in review | **blocker for the lab window, needs Paul: f2 does not answer (f0 and f1 neither, by ping from the laptop), so the lab cannot be replicated** | told Paul; the window waits for f2; nothing done on those hosts |
+| 12-18 13:05 | f65 merged (kill while a file is created: volume opens again); g65 passed its review; S5 part 1 in its second review; lab tools in review round 5 | lab window still waits for f2 (f0, f1, f2 give no ping from the laptop since at least 12:16Z) | nothing to steer |
+| 12-18 13:35 | no merge; S5 part 1 passed its second safety review; d65, g65 and S5 part 1 wait for the long test run after f65 (crash tests 50 times under load) | lab window still waits for f2 | nothing to steer |
+| 12-18 14:07 | lab tool fixes from the second W0 merged (review round 5 passed); test run after f65 green, crash tests 50 times under load without a failure; d65 and g65 being brought up to date with main, then S5 part 1 | lab window: tools ready, waits only for f2 | nothing to steer |

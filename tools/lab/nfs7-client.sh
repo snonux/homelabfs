@@ -3,7 +3,7 @@
 # docs/lab/NFS7-window-plan.md sections 4, 5 and 5a, steps W6-W8.
 #
 # Runs as root on Rocky, on stdin (never named on a command line there):
-#     ssh ... root@rocky.lan 'bash -s -- ACTION --run RUN [...]' < tools/lab/nfs7-client.sh
+#     ssh -o HostKeyAlias=rocky ... root@rocky.lan 'bash -s -- ACTION --run RUN [...]' < tools/lab/nfs7-client.sh
 # nfs7-client.py is staged by the driver as
 # /var/tmp/hfs-nfs7-RUN/bin/nfs7-client.py; ns-up checks its SHA-256.
 #

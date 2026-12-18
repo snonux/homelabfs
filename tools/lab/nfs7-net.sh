@@ -9,7 +9,9 @@
 # Actions (every one is a dry run unless --apply is given; a dry run prints
 # each command with its inputs and runs only read-only checks):
 #   dry-run      the read-only checks of W0 and W3, the PCI slot check
-#                included (--expect-slot N from the filled plan)
+#                included (--expect-slot SLOT:FUNCTION from the filled plan;
+#                vm-bhyve 1.7.5 puts network1 in network0's slot as the next
+#                function, 5:1 on Rocky, W0 B1)
 #   switch-apply vm switch create -a 172.31.254.1/24 hfsnfs (no uplink)
 #   nic-apply    byte copy of rocky.conf into the keep directory, then the
 #                three network1_* keys; Rocky must be stopped (--conf-sha:
@@ -47,7 +49,7 @@ MAC=58:9c:fc:0a:55:02
 APPLY=0 RUN='' EXPECT_SLOT='' CONF_SHA='' PIN_CLEAR=0 PF_ANCHOR=''
 
 usage() {
-	echo "Usage: nfs7-net.sh {dry-run|switch-apply|nic-apply|rollback|status} --run nfs7-YYYYMMDD-rN [--apply] [--expect-slot N] [--conf-sha SHA] [--pin-clear] [--pf-anchor NAME]" >&2
+	echo "Usage: nfs7-net.sh {dry-run|switch-apply|nic-apply|rollback|status} --run nfs7-YYYYMMDD-rN [--apply] [--expect-slot SLOT:FUNCTION] [--conf-sha SHA] [--pin-clear] [--pf-anchor NAME]" >&2
 	exit 2
 }
 say() { printf '%s\n' "$*"; }
@@ -94,7 +96,7 @@ parse() {
 		shift
 	done
 	printf '%s\n' "$RUN" | grep -Eq '^nfs7-[0-9]{8}-r[0-9]{1,3}$' || usage
-	case $EXPECT_SLOT in '' | [0-9] | [12][0-9] | 3[01]) ;; *) usage ;; esac
+	case $EXPECT_SLOT in '' | [0-9]:[0-7] | [12][0-9]:[0-7] | 3[01]:[0-7]) ;; *) usage ;; esac
 	case $CONF_SHA in '') ;; *[!0-9a-f]*) usage ;; *) [ ${#CONF_SHA} = 64 ] || usage ;; esac
 	case $PF_ANCHOR in '' | hfs-nfs7) ;; *) refuse "pf anchor $PF_ANCHOR is not one this plan may use (hfs-nfs7 only)" ;; esac
 	KEEP=$KEEP_BASE/$RUN
@@ -110,12 +112,12 @@ bridge_members() { ifconfig "$BRIDGE" 2>/dev/null | awk '$1=="member:" {print $2
 forwarding_zero() { [ "$(sysctl -n net.inet.ip.forwarding)" = 0 ]; }
 network1_keys() { grep -E '^network1_' "$CONF" || true; }
 
-# slot_of TOKEN: bus:slot of a bhyve -s argument (N, N:F or B:N:F).
+# slot_of TOKEN: bus:slot:function of a bhyve -s argument (N, N:F or B:N:F).
 slot_of() {
-	printf '%s\n' "$1" | awk -F: '{ if (NF == 3) print $1 ":" $2; else print "0:" $1 }'
+	printf '%s\n' "$1" | awk -F: '{ if (NF == 3) print $1 ":" $2 ":" $3; else if (NF == 2) print "0:" $1 ":" $2; else print "0:" $1 ":0" }'
 }
 
-# bhyve_slots: one "bus:slot device" line per -s argument of the last
+# bhyve_slots: one "bus:slot:function device" line per -s argument of the last
 # bhyve start recorded in vm-bhyve.log (options and devices lines).
 bhyve_slots() {
 	for marker in 'bhyve options:' 'bhyve devices:'; do
@@ -126,28 +128,30 @@ bhyve_slots() {
 		done
 }
 
-# slot_check: the PCI slot vm-bhyve will give network1 must be known (the
-# filled plan's --expect-slot, cross-checked with network0's slot + 1), not
-# used by Rocky's last start, and not named in bhyve_options. Fail closed.
+# slot_check: the PCI slot and function vm-bhyve will give network1 must be
+# known (the filled plan's --expect-slot, cross-checked with vm-bhyve
+# 1.7.5's rule: every NIC in network0's slot, the function counted up, so
+# 0:5:0 gives 0:5:1 and slot 5 becomes multi-function), not used by Rocky's
+# last start, and its slot not named in bhyve_options. Fail closed.
 slot_check() {
 	slots=$(bhyve_slots) || slots=
 	say "slots of Rocky's last bhyve start:"
 	printf '%s\n' "$slots" | sed 's/^/  /'
 	say "vm-bhyve slot code (read-only, for the reviewer):"
-	grep -n '_slot' "$VMBHYVE_LIB"/vm-run 2>/dev/null | sed 's/^/  /' || say "  (not readable)"
+	grep -n '_slot\|_func' "$VMBHYVE_LIB"/vm-run 2>/dev/null | sed 's/^/  /' || say "  (not readable)"
 	[ -n "$slots" ] || fail "slot check: no bhyve options/devices line in $VMLOG"
 	nets=$(printf '%s\n' "$slots" | awk '$2=="virtio-net" {print $1}')
 	[ "$(printf '%s\n' "$nets" | grep -c .)" = 1 ] || fail "slot check: want exactly one virtio-net (network0), found: $nets"
-	guess=$(printf '%s\n' "$nets" | awk -F: '{print $1 ":" $2 + 1}')
-	[ -n "$EXPECT_SLOT" ] || fail "slot check: network1's slot cannot be determined without --expect-slot (W0's filled plan); heuristic says $guess"
-	[ "0:$EXPECT_SLOT" = "$guess" ] || fail "slot check: filled plan says 0:$EXPECT_SLOT, network0 + 1 is $guess"
+	guess=$(printf '%s\n' "$nets" | awk -F: '{print $1 ":" $2 ":" $3 + 1}')
+	[ -n "$EXPECT_SLOT" ] || fail "slot check: network1's slot cannot be determined without --expect-slot (W0's filled plan); vm-bhyve gives network1 $guess"
+	[ "0:$EXPECT_SLOT" = "$guess" ] || fail "slot check: filled plan says 0:$EXPECT_SLOT, vm-bhyve gives network1 $guess (network0's slot, next function)"
 	if printf '%s\n' "$slots" | awk -v s="$guess" '$1==s {f=1} END {exit !f}'; then
 		fail "slot check: $guess is already used by Rocky"
 	fi
 	for token in $(sysrc -f "$CONF" -n bhyve_options 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "-s") {split($(i+1), a, ","); print a[1]}}'); do
-		[ "$(slot_of "$token")" != "$guess" ] || fail "slot check: $guess appears in bhyve_options"
+		[ "$(slot_of "$token" | cut -d: -f1,2)" != "${guess%:*}" ] || fail "slot check: slot ${guess%:*} appears in bhyve_options"
 	done
-	say "PASS slot check: network1 gets $guess, free"
+	say "PASS slot check: network1 gets $guess, free (slot ${guess%:*} becomes multi-function: Rocky's LAN pin of W1 must hold)"
 }
 
 # Read-only checks shared by the dry run and the applies.

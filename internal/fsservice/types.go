@@ -195,6 +195,10 @@ type Service struct {
 	selection         apply.Selection
 	ids               map[fsapi.UUID]bool
 	allocations       map[fsapi.ObjectID]bool
+	// torn holds the reservation files scanReservations found unfinished
+	// (task f65); New removes them after discover unless the journal
+	// references their allocation.
+	torn []fsapi.ObjectID
 	// releases holds, per object, the selected HandleRelease frames that
 	// a reclaim cites in PinsReleased (S4a A4): filled by discover from
 	// the journal it reads anyway and by journalProtected for every
