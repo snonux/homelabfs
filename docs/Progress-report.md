@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-18 06:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-18 06:39Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -42,12 +42,12 @@ This gives up finished 9p work to avoid more of it.**
 
 ## Overall estimate
 
-About **39%** of the whole project, give or take 10 points. This is the
+About **41%** of the whole project, give or take 10 points. This is the
 observer's judgement (2026-12-18), not a measurement.
 
 | Part | Done, roughly | Why |
 |---|---|---|
-| 1. One machine, used from a VM | 60% | Correct in zq3's tests; NFS is connected to the real daemon, off by default; the storage core is being reworked to scale (3 of 6 steps and the first half of the fourth merged; saves and reads are nearly flat with a real NFS mount); not yet run on the lab over NFS |
+| 1. One machine, used from a VM | 63% | Correct in zq3's tests; NFS is connected to the real daemon, off by default; the storage core is being reworked to scale (4 of 6 steps merged; saves and reads are flat with a real NFS mount on the laptop); not yet run on the lab over NFS |
 | 2. Replication between machines | 45-50% | Most parts exist and work together in simulation; nothing on real machines |
 | 3. Recovery when a machine fails | 30% | Much designed and simulated; first start, half-formed groups and their settings are wired in, off by default |
 | 4. Emergency mode, security, operations | 20% | Mostly designs and separate pieces |
@@ -119,7 +119,7 @@ observer's judgement (2026-12-18), not a measurement.
     found and fixed an older bug: in rare cases (6 of 120 test runs) a healthy volume was
     reported as damaged and blocked. The first of two parts of S4b (file list into the index) is merged: the
     new index runs beside the old lists and is compared with them; the second part,
-    which switches over, is written and in its second safety review.
+    which switches over, is merged too (12-18): step S4 is complete.
 - **A full volume could not be opened again** (found by `e55`, about 500 small saves
   over NFS). Rule since 12-17: a volume that confirmed saves must always open again.
   Fixed on main by the first part of S4a; only test data was affected. The journal was
@@ -134,12 +134,14 @@ observer's judgement (2026-12-18), not a measurement.
   is merged and makes it report an error; a check with a real mount follows, before the
   lab gate. `665` (merged) keeps test mounts out of the
   home directory and stops them when they hang.
-- **Measured with a real NFS mount** (`065`, agent's figures): 64 reads went from 10 s
-  (4 MiB stored) and 29 s (about 60 MiB stored) to 0.3 s and 0.35-0.69 s. A small save
-  takes 1.5 ms directly and 5-17 ms over NFS. Still growing: a direct save takes 2.3 ms
-  with 1,000 files and 4.0 ms with 32 MiB in many files, and opening takes 7 s after
-  2,000 saves (second part of S4a, written, in its final tests); deleting folders,
-  renaming and freeing space (S4b).
+- **Measured with a real NFS mount after S4** (agent's figures, three runs, laptop): a
+  small save over NFS takes 1.7-2.6 ms with 4 MiB stored and 1.8-4.2 ms with 60 MiB
+  (8-17 ms before S4b); 64 reads take 0.01 s at both points (10 s and 29 s on 12-17).
+  Deleting folders, renaming and freeing space no longer grow. One direct save point
+  rises with 32 MiB stored (3.8-4.6 ms); the agent attributes it to the laptop's file
+  system, not to HomelabFS (0.48 ms on a memory file system). To be checked on the
+  lab's ZFS. Still growing: opening a volume (1.5 s after about 4,000 saves), until
+  storage step S5.
 - The "busy" error when unmounting after a server restart: 18 of 20 runs before, 0 of
   60 now after a normal stop, 2 of 20 after a kill (about 3 s). The main cause was
   probably the directory listing missing in the first slice. Still to test on Rocky.
@@ -289,3 +291,4 @@ working mount.
 | 12-18 03:35 | S4b part 1 merged; 265 passed its second review; S4b part 2 in work | lab window tools failed their second review too (two tests deleted, three planted bugs not caught); 355 sent back (conflict with a takeover rule) | none yet; the lab tools get one more round, then I look at the approach |
 | 12-18 04:05 | 265 merged (deleted files free their space); S4b part 2 well advanced; h55 and q55 written; lab window tools in a third, test-only review | none | nothing to steer |
 | 12-18 06:05 | merged since 04:05Z: 365 (slow test 23 to 8 min), lab window tools (nothing run on the lab), q55, h55, 355, 965; S4b part 2 in its second review; rehearsal script for the lab window passed, three additions required before it runs on the laptop | none | nothing to steer; three report updates skipped because merges were in progress |
+| 12-18 06:39 | storage step S4 complete (S4b part 2 merged); new measurement: no save or read gets slower with stored data; rehearsal script in final review | none | lab gate b55 does not wait for S5/S6; S5's plan gets its own safety review; estimate 39% to 41% |
