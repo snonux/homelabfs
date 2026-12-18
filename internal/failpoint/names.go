@@ -100,6 +100,24 @@ const (
 	// ReservationAfterRemove follows that unlink, before the directory
 	// sync; an error here refuses the start.
 	ReservationAfterRemove Name = "storage.reservation-after-remove"
+	// Files the store creates outside the journal (task g65; inventory in
+	// docs/design/Storage-crash-harness.md). All follow the step they name.
+	// StorageFormatMarker follows a root's format.json (hit 1 data, 2 journal).
+	StorageFormatMarker Name = "storage.format-marker"
+	// StorageFormatDirs follows a root's directories, before the root sync.
+	StorageFormatDirs Name = "storage.format-dirs"
+	// StorageIndexCreated follows the creation of a fresh index.db.
+	StorageIndexCreated Name = "storage.index-created"
+	// StorageObjectDir follows an object's directories and their syncs.
+	StorageObjectDir Name = "storage.object-dir"
+	// StorageObjectIdentity follows an object's identity.json and dir sync.
+	StorageObjectIdentity Name = "storage.object-identity"
+	// StorageObjectPayload follows the creation (or reset) of a payload,
+	// before its sync.
+	StorageObjectPayload Name = "storage.object-payload"
+	// StoragePayloadUnlinked follows the unlink of a reclaimed payload,
+	// before the directory sync.
+	StoragePayloadUnlinked Name = "storage.payload-unlinked"
 )
 
 var storageNames = []Name{
@@ -109,6 +127,8 @@ var storageNames = []Name{
 	StorageCut, StorageCommitPages, StorageCommitMeta, StorageCommitReread,
 	StorageLayerDropped, StorageHardLimitWait, StorageIndexReset, StorageIndexKeep,
 	ReservationBeforeRemove, ReservationAfterRemove,
+	StorageFormatMarker, StorageFormatDirs, StorageIndexCreated,
+	StorageObjectDir, StorageObjectIdentity, StorageObjectPayload, StoragePayloadUnlinked,
 }
 
 // StorageNames returns a fresh list of the storage crash points, apply
