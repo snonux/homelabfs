@@ -77,3 +77,52 @@ It **fails closed** in each of these cases:
 
 The tests use fixtures derived from recorded values
 (`nfs7_fixtures.NOT_RECORDED`: `udevadm (W5b)`, `… (C, f0)`).
+
+## B5 (fill r4): W0 and the keep directory
+
+Fill r4's W0 [stopped](results/20261218-nfs7-r4/README.md) with `W0: an
+hfs-nfs7-* directory exists that no record explains`. The run-dirs read
+(`ls -d /var/tmp/hfs-nfs7-*`) found `/var/tmp/hfs-nfs7-keep`. Window r3
+made that directory, and section 9 keeps it on purpose. It holds only
+`nfs7-20261218-r3/` on f3 and on Rocky. Nothing was removed.
+
+Now W0 reads two sections on both hosts. **`run dirs`** lists every
+`hfs-nfs7-*` directory except the keep directory itself, and any entry stops
+W0, on Rocky too. **`keep`** has one line per entry: `D` for a run's
+directory, `F` for a plain file in one, `X` for anything else (a file at the
+top, a symlink, a deeper directory), and `J` for each line of the run's
+journal (`net.journal` on f3, `rocky.journal` on Rocky). W0 passes only if
+every entry is a **finished earlier run**:
+
+- **The name** matches `nfs7-YYYYMMDD-rN` and is not the current RUN.
+- **The files** are only the ones that host's tools keep. On f3:
+  `net.journal`, `rocky.conf.before` and its `.sha256`. On Rocky:
+  `rocky.journal`, `dnf-assumeno.txt`, `10-hfs-lan.link` and `hfsnfs7.nft`.
+- **The journal is finished.** Every `intent X` has a later `result X
+  rc=0`, and no result has another rc. Each change is undone after its last
+  apply:
+  - on f3, `switch-apply` by `rollback-switch`, `nic-apply` by
+    `rollback-conf`, and `pf-load` by `pf-flush`;
+  - on Rocky, `prep-net-conn` by `rollback-conn` and `prep-net-nft` by
+    `rollback-nft`.
+  W1's `prep-packages`, `rpcbind-off`, `lan-link` and `lan-conn` count as
+  finished, because section 9 keeps them.
+- **The evidence.** A committed folder `docs/lab/results/*/` has a
+  `plan.json` whose `run` is that name, beside a committed `state.json` with
+  no `pinned` step. Default taken: `state.json` holds no run name (it maps
+  steps to outcomes), so the run is named by the `plan.json` that the driver
+  writes into the same folder.
+
+Anything else stops W0 and prints why: a missing section, an unknown entry,
+an unfinished journal, or a run without evidence. r4's real reads pass. The
+test hosts use r4's `f3.txt` and `rocky.txt` plus keep sections built from
+r4's recorded recheck. Rocky's `rocky.journal` content was not recorded, so
+its lines are in `NOT_RECORDED`, taken from r3's `W1.log`.
+
+**The keep directory is never cleaned by the tools.** W3's copy reads only
+`keep/<RUN>/`, and `nfs7-net.sh` and `nfs7-rocky.sh` write only their own
+run's subdirectory. No tool removes anything under it. `test_nfs7_keep.py`
+checks this: with r3's keep in place, both tools' applies and rollbacks
+(`switch-apply`, `nic-apply`, `rollback`; `prep-packages`, `prep-net`,
+`rollback --packages`) leave it byte-identical. W9 removes only this run's
+passed volumes on f3, and the keep directory stays for the operator.

@@ -60,6 +60,9 @@ EDITS = {
            "inserted after network0 at network0's slot, function 1 (vm-bhyve 1.7.5, B1)"),
     'C5': ('C', 'addr', 'the new NIC, enp0s5f1 DOWN, no address (before W5c); enp0s5 keeps its name (W1 pin)'),
     'C6': ('C', 'ip -br link', 'not recorded: made from the addr section names and the recorded MACs'),
+    'A4': ('A', 'keep', "new f3 preflight section (B5): empty, as r1's run dirs section (no hfs-nfs7-* on f3)"),
+    'A5': ('A', 'run dirs', "new Rocky preflight section (B5): empty; r1 recorded no hfs-nfs7-* on Rocky"),
+    'A6': ('A', 'keep', 'new Rocky preflight section (B5): empty (from A5)'),
 }
 
 NOT_RECORDED = {}    # filled at the end of this file (_not_recorded), from recorded values
@@ -139,6 +142,7 @@ def f3_a():
     secs = parse(recorded('f3.txt'))
     _put(secs, 'zrepl', section(parse(recorded('zrepl-full-0737.txt')), 'zrepl'))   # A1
     _put(secs, 'console', _console(secs))                                            # A2
+    _put(secs, 'keep', [])                                                           # A4
     return secs
 
 
@@ -148,6 +152,8 @@ def rocky_a():
     free = section(secs, 'free')
     if free and free[-1] == 'rc=0':
         free.pop()                                                                   # A3
+    _put(secs, 'run dirs', [])                                                       # A5
+    _put(secs, 'keep', [])                                                           # A6
     return secs
 
 
@@ -389,6 +395,69 @@ def conf_copy_r3():
     return (REC_R3 / 'W3/rocky.conf.before').read_text()
 
 
+REC_R4 = HERE.parent.parent / 'docs/lab/results/20261218-nfs7-r4'
+KEEP = '/var/tmp/hfs-nfs7-keep'
+
+
+def _r4_rechecks(host):
+    """The `## host` part of r4's read-only rechecks (r4-rechecks.txt)."""
+    part, out = None, []
+    for line in (REC_R4 / 'W0-preflight/r4-rechecks.txt').read_text().splitlines():
+        if line.startswith('## '):
+            part = line.split()[1].rstrip(':')
+        elif part == host:
+            out.append(line)
+    return out
+
+
+def _keep_from_ls(lines):
+    """`ls -la KEEP KEEP/RUN` (r4) in the preflight's keep form: D and F lines."""
+    out, cur = [], None
+    for l in lines:
+        if l.startswith(KEEP) and l.endswith(':'):
+            cur = l[:-1]
+        elif cur and len(l.split()) >= 9 and l.split()[-1] not in ('.', '..'):
+            name = (cur[len(KEEP) + 1:] + '/' if cur != KEEP else '') + l.split()[-1]
+            out.append(('D ' if l.startswith('d') else 'F ') + name)
+    return out
+
+
+def keep_r4(host):
+    """r4's keep directory on HOST in the preflight's form (B5): recorded
+    entries; f3's net.journal recorded, Rocky's rocky.journal not
+    (NOT_RECORDED 'rocky.journal r3')."""
+    lines = _r4_rechecks(host)
+    ls = [i for i, l in enumerate(lines) if l.startswith('+ ') and 'ls -la ' + KEEP in l][0]
+    end = next(i for i in range(ls + 1, len(lines)) if lines[i].startswith(('+ ', '/var/tmp/hfs-nfs7-keep')) and not lines[i].endswith(':'))
+    out = _keep_from_ls(lines[ls + 1:end])
+    run = next(l.split()[1] for l in out if l.startswith('D '))
+    if host == 'f3':
+        cat = [i for i, l in enumerate(lines) if l.startswith('+ ') and l.endswith('/net.journal')][0]
+        body = [l for l in lines[cat + 1:] if not l.startswith('+ ')]
+        body = body[:next((i for i, l in enumerate(lines[cat + 1:]) if l.startswith('+ ')), len(body))]
+        out += ['J %s/net.journal %s' % (run, l) for l in body]
+    else:
+        out += ['J %s/rocky.journal %s' % (run, l) for l in NOT_RECORDED['rocky.journal r3'].splitlines()]
+    return out
+
+
+def f3_r4():
+    """r4's real W0 read of f3 (f3.txt, old tools: run dirs shows the keep
+    directory) with the new keep section from r4's recheck (B5)."""
+    secs = parse((REC_R4 / 'W0-preflight/f3.txt').read_text())
+    _put(secs, 'keep', keep_r4('f3'))
+    return secs
+
+
+def rocky_r4():
+    """r4's real W0 read of Rocky with the new run dirs and keep sections
+    from r4's recheck (`ls -d` found only the keep directory)."""
+    secs = parse((REC_R4 / 'W0-preflight/rocky.txt').read_text())
+    _put(secs, 'run dirs', [l for l in _r4_rechecks('Rocky') if l == KEEP])
+    _put(secs, 'keep', keep_r4('Rocky'))
+    return secs
+
+
 def dnf_listing_r2():
     """`dnf --assumeno install nfs-utils` as r2's W1 dry run recorded it
     (dryrun/W1.log): nfs-utils and 9 hard dependencies, rpcbind among them."""
@@ -445,6 +514,19 @@ def _not_recorded():
                                       % (L['if'], L['addr'], L['if'], NIC_IF, PLAN['rocky'], NIC_IF),
         'ip -o link show (C, f0)': '2: %sf0: <%s> link/ether %s\n5: %s: <DOWN> link/ether %s\n'
                                    % (L['if'], L['state'], L['mac'], NIC_IF, NIC_MAC),
+        # r3's Rocky keep journal (W1 only; r3 W1.log: intent/result prep-packages,
+        # rpcbind-off, lan-link, lan-conn, rc 0 each; dnf history 83 before, 84 after;
+        # connection uuid and binding as recorded). The exact times are not recorded:
+        # any inside r3's W1 apply (W1.log, 15:48:09Z-15:48:27Z).
+        'rocky.journal r3': ''.join(l + '\n' for l in (
+            '2026-12-18T15:48:10Z intent prep-packages before_id=83',
+            '2026-12-18T15:48:14Z result prep-packages rc=0 dnf_id=84',
+            '2026-12-18T15:48:14Z intent rpcbind-off',
+            '2026-12-18T15:48:15Z result rpcbind-off rc=0',
+            '2026-12-18T15:48:17Z intent lan-link',
+            '2026-12-18T15:48:17Z result lan-link rc=0',
+            '2026-12-18T15:48:17Z intent lan-conn uuid=%s if=%s mac=none' % (L['uuid'], L['bind_if']),
+            '2026-12-18T15:48:17Z result lan-conn rc=0')),
         # R1's refusal case: rpcbind still listening (r2: nothing listened, rpcbind not installed).
         'ss port 111 (listening)': 'tcp   LISTEN 0      4096         *:111             *:*\n',
         # Packages (versions from the recorded dnf cache).
