@@ -99,3 +99,20 @@ and WRITE about 1.7 times faster.
 - REMOVE and RENAME of a name unknown to the front end cost one LOOKUP more
   while a handle on an object without a known name is cached.
 - No kernel client has run with the cache; NFS8 (`b55`) runs it.
+
+## 5. Final check (commit `93d073c04773163793ac36dd62862cae054a171b`)
+
+- `go test -race -timeout 55m ./internal/nfsfront/... ./internal/daemoncli
+  ./cmd/hfs-nfs1-dev ./cmd/homelabfs ./cmd/hfs-retained9p-operator
+  ./internal/retained9plab ./cmd/hfs-controlled-runtime ./cmd/hfs-runtime-prep`
+  (nfsfront and every transitive importer outside the 9p path, tests
+  included; default `GOMAXPROCS`, 4 vCPU): pass, 209 s wall.
+- Plain suite without simtest and the 9p packages: pass, 101 s. Then, in
+  parallel, `replication/simtest` (407 s) and the 9p packages
+  (`controlledruntime`, `viewcontrol`, `guestbridge`, `runtimeprep`,
+  `controlledvalidation`) without `-race`: pass.
+- Changed packages as uid 65534 (`setpriv`): pass.
+- `go vet ./...`: clean. golangci-lint: the installed 2.5.0 refuses go1.26;
+  2.16.0 reports 10 findings, all in lines this change does not touch
+  (`deadline_test.go`, `budget_exhaustion_test.go`, `crash_test.go:122`,
+  `fsservice/reopen_budget_test.go`, `storage/apply_local_test.go`).
