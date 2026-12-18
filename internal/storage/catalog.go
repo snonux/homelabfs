@@ -662,6 +662,7 @@ func (s *Store) removePayload(ctx context.Context, id fsapi.ObjectID) error {
 	if err := s.dropSums(id, o.Attr.Size); err != nil {
 		return err
 	}
+	delete(s.redoLength, id)
 	if err := s.data.Unlink(ctx, objectPath(id)+"/payload"); err != nil {
 		return err
 	}

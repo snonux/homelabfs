@@ -253,6 +253,12 @@ type Store struct {
 	// redoUnverified counts the blocks a redo merged although their old
 	// bytes did not match their sums (S6, verifyPreImage).
 	redoUnverified uint64
+	// redoLength is L0 per object during the redo (S6, review k55s6
+	// round 2, BLOCKING 2): the payload's length when the redo first
+	// opened it, lowered by every Truncate the redo applies after that.
+	// It bounds the torn-block rule; the redo's own extensions never
+	// raise it. Cleared by RecoverDone.
+	redoLength map[fsapi.ObjectID]int64
 	// receiptFloor is the slot at and below which C4 deleted the receipts
 	// and operation IDs (S6, B5, D3): the index holds receipts only in
 	// (receiptFloor, slots]. Zero while nothing was deleted.

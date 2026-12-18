@@ -208,7 +208,7 @@ func (s *Store) dropAllSums(id fsapi.ObjectID) error {
 // nothing to skip.
 func (s *Store) RecoverDone(ctx context.Context) error {
 	s.mu.Lock()
-	s.redo, s.redoCommit = false, true
+	s.redo, s.redoCommit, s.redoLength = false, true, nil
 	s.mu.Unlock()
 	if err := s.flushLayer(ctx, false); err != nil {
 		return err
