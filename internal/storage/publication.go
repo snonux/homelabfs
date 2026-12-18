@@ -12,9 +12,10 @@ import (
 	"io/fs"
 	"os"
 	"path"
-	"reflect"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/index"
 )
 
 type reservation struct {
@@ -69,7 +70,7 @@ func (s *Store) Allocate(ctx context.Context, operation fsapi.UUID) (fsapi.Objec
 		}
 		return id, nil
 	}
-	if len(pending)+len(s.objects)+len(s.retired) >= s.config.Limits.Objects {
+	if t := s.cat.catalogTotals(); len(pending)+t.Objects+t.Retired >= s.config.Limits.Objects {
 		return fsapi.ObjectID{}, fsapi.NoSpace
 	}
 	for attempt := 0; attempt < 32; attempt++ {
@@ -86,11 +87,14 @@ func (s *Store) Allocate(ctx context.Context, operation fsapi.UUID) (fsapi.Objec
 				used = true
 			}
 		}
-		if _, ok := s.objects[id]; ok {
+		if _, ok := s.object(id); ok {
 			used = true
 		}
-		if _, ok := s.retired[id]; ok {
+		if _, ok := s.retiredAs(id); ok {
 			used = true
+		}
+		if err = s.catalogErr(); err != nil {
+			return fsapi.ObjectID{}, err
 		}
 		_, err = s.data.Stat(ctx, objectPath(id))
 		if err == nil {
@@ -431,39 +435,20 @@ func (s *Store) matchesImage(ctx context.Context, i Image) error {
 	if err := validateImage(i, s.config.Limits); err != nil {
 		return err
 	}
-	if i.Position != s.position || i.Volume != s.config.Volume || i.Root != s.config.Root || len(i.Objects) != len(s.objects) || len(i.Entries) != len(s.entries) || len(i.Pins) != len(s.pins) || len(i.Retired) != len(s.retired) || len(i.Receipts) != len(s.receipts) {
+	if i.Position != s.position || i.Volume != s.config.Volume || i.Root != s.config.Root {
 		return fsapi.Stale
 	}
-	for _, o := range i.Objects {
-		if !reflect.DeepEqual(o, s.objects[o.Attr.Object]) {
-			return fsapi.Stale
-		}
-		if err := s.syncObject(ctx, o); err != nil {
-			return err
-		}
+	mine, err := s.catalogImage(func(o Object) error { return s.syncObject(ctx, o) })
+	if err != nil {
+		return err
 	}
-	for _, e := range i.Entries {
-		if !reflect.DeepEqual(e, s.entries[entryKey{e.Parent, e.Name}]) {
-			return fsapi.Stale
-		}
-	}
-	for _, p := range i.Pins {
-		if p != s.pins[p.ID] {
-			return fsapi.Stale
-		}
-	}
-	for _, d := range i.Retired {
-		if d != s.retired[d.Object] {
-			return fsapi.Stale
-		}
-	}
-	for _, r := range i.Receipts {
-		if r != s.receipts[r.Sequence] {
-			return fsapi.Stale
-		}
+	sortImage(&mine)
+	if !sameCatalog(i, mine) {
+		return fsapi.Stale
 	}
 	for _, p := range i.Payloads {
-		actual, err := s.scanPayload(ctx, s.objects[p.Object], false)
+		o, _ := s.object(p.Object)
+		actual, err := s.scanPayload(ctx, o, false)
 		if err != nil {
 			return err
 		}
@@ -472,6 +457,26 @@ func (s *Store) matchesImage(ctx context.Context, i Image) error {
 		}
 	}
 	return nil
+}
+
+// sameCatalog compares the catalogs of two canonically sorted images by
+// their index encodings.
+func sameCatalog(a, b Image) bool {
+	if len(a.Objects) != len(b.Objects) || len(a.Entries) != len(b.Entries) || !slices.Equal(a.Pins, b.Pins) || !slices.Equal(a.Retired, b.Retired) || !slices.Equal(a.Receipts, b.Receipts) {
+		return false
+	}
+	for n := range a.Objects {
+		if !bytes.Equal(index.EncodeObject(toRecord(a.Objects[n])), index.EncodeObject(toRecord(b.Objects[n]))) {
+			return false
+		}
+	}
+	for n, e := range a.Entries {
+		f := b.Entries[n]
+		if e.Parent != f.Parent || e.Name != f.Name || e.Revision != f.Revision || (e.Target == nil) != (f.Target == nil) || e.Target != nil && *e.Target != *f.Target {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Store) checkReservation(ctx context.Context, d Descriptor) error {

@@ -249,7 +249,7 @@ func (s *Store) objectFor(key []byte) (Object, bool) {
 	copy(id.Allocation[:], key[:16])
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	o, ok := s.objects[id]
+	o, ok := s.object(id)
 	return o, ok && o.Attr.Kind == fsapi.Regular
 }
 

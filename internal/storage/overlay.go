@@ -49,42 +49,6 @@ type catalogReader interface {
 	liveChildren(dir fsapi.ObjectID, fn func(Entry) bool)
 }
 
-func (s *Store) object(id fsapi.ObjectID) (Object, bool) {
-	o, ok := s.objects[id]
-	return o, ok
-}
-
-func (s *Store) entry(k entryKey) (Entry, bool) {
-	e, ok := s.entries[k]
-	return e, ok
-}
-
-func (s *Store) retiredAs(id fsapi.ObjectID) (Descriptor, bool) {
-	d, ok := s.retired[id]
-	return d, ok
-}
-
-// liveChildren of the whole catalog scans every name: it serves the full
-// check of a wholesale load, whose name order may not be built yet.
-func (s *Store) liveChildren(dir fsapi.ObjectID, fn func(Entry) bool) {
-	for _, e := range s.entries {
-		if e.Parent == dir && e.Target != nil && !fn(e) {
-			return
-		}
-	}
-}
-
-// indexedChildren calls fn for the live names of dir in the base catalog,
-// by a seek in the running name order: logarithmic plus the names visited.
-func (s *Store) indexedChildren(dir fsapi.ObjectID, fn func(entryKey, Entry) bool) {
-	s.index.names.AscendGreaterOrEqual(entryKey{parent: dir}, func(k entryKey) bool {
-		if k.parent != dir {
-			return false
-		}
-		return fn(k, s.entries[k])
-	})
-}
-
 func (v *view) object(id fsapi.ObjectID) (Object, bool) {
 	if v.ov.gone[id] {
 		return Object{}, false
@@ -106,8 +70,7 @@ func (v *view) pin(id fsapi.UUID) (Pin, bool) {
 	if p, ok := v.ov.pins[id]; ok {
 		return p, true
 	}
-	p, ok := v.base.pins[id]
-	return p, ok
+	return v.base.pinAt(id)
 }
 
 func (v *view) retiredAs(id fsapi.ObjectID) (Descriptor, bool) {
@@ -123,12 +86,56 @@ func (v *view) liveChildren(dir fsapi.ObjectID, fn func(Entry) bool) {
 			return
 		}
 	}
-	v.base.indexedChildren(dir, func(k entryKey, e Entry) bool {
-		if _, changed := v.ov.entries[k]; changed {
+	v.base.liveChildren(dir, func(e Entry) bool {
+		if _, changed := v.ov.entries[entryKey{e.Parent, e.Name}]; changed {
 			return true
 		}
 		return fn(e)
 	})
+}
+
+// hasLiveChild reports whether dir holds a live name after the overlay:
+// one seek, plus the overlay's own names.
+func (v *view) hasLiveChild(dir fsapi.ObjectID) bool {
+	found := false
+	v.liveChildren(dir, func(Entry) bool { found = true; return false })
+	return found
+}
+
+// linksHold reports, without visiting the directory's names, that the link
+// rule of dir holds after the overlay. The base catalog passed the full
+// rule, so when no foreign name is involved its old link count plus this
+// command's change in subdirectories must equal the new count. Every other
+// case (a new or removed directory, a foreign target, a count that does
+// not add up) returns false and is decided by the full rule.
+func (v *view) linksHold(dir fsapi.ObjectID, o Object) bool {
+	old, ok := v.base.object(dir)
+	if !ok || old.Attr.Nlink == 0 || o.Attr.Nlink == 0 {
+		return false
+	}
+	delta := int64(0)
+	for k, e := range v.ov.entries {
+		if k.parent != dir {
+			continue
+		}
+		before, _ := v.base.entry(k)
+		for i, t := range []*fsapi.ObjectID{before.Target, e.Target} {
+			if t == nil {
+				continue
+			}
+			if t.Home != v.base.config.Volume {
+				return false
+			}
+			child, found := v.base.object(*t)
+			if i == 1 {
+				child, found = v.object(*t)
+			}
+			if found && child.Attr.Kind == fsapi.Directory {
+				delta += int64(2*i - 1)
+			}
+		}
+	}
+	return int64(o.Attr.Nlink) == int64(old.Attr.Nlink)+delta
 }
 
 // stage installs op into a new overlay and checks it against the unchanged
@@ -148,66 +155,19 @@ func (s *Store) stage(op Operation) (*overlay, error) {
 	if err := v.validateTouched(); err != nil {
 		return nil, err
 	}
+	// A failed index read reads as "absent" in the checks above: never
+	// trust their result then.
+	if err := s.catalogErr(); err != nil {
+		return nil, err
+	}
 	return v.ov, nil
 }
 
-// merge installs a checked overlay into the catalog and moves the running
-// totals, name order and operation IDs with it, for one new receipt.
+// merge installs a checked overlay into the catalog, for one new receipt:
+// the command's delta in the current layer, which moves the running totals
+// and set digests with it.
 func (s *Store) merge(ov *overlay, receipt Receipt) {
-	t := &s.index.totals
-	for id := range ov.gone {
-		if o, ok := s.objects[id]; ok {
-			t.Objects--
-			t.Bytes = t.Bytes.Sub(o.Attr.Size)
-			delete(s.objects, id)
-			s.index.orphans.Delete(id)
-		}
-	}
-	for id, o := range ov.objects {
-		if old, ok := s.objects[id]; ok {
-			t.Objects--
-			t.Bytes = t.Bytes.Sub(old.Attr.Size)
-		}
-		t.Objects++
-		t.Bytes = t.Bytes.Add(o.Attr.Size)
-		s.objects[id] = o
-		if s.orphaned(o) {
-			s.index.orphans.ReplaceOrInsert(id)
-		} else {
-			s.index.orphans.Delete(id)
-		}
-	}
-	for id, d := range ov.retired {
-		if _, ok := s.retired[id]; !ok {
-			t.Retired++
-		}
-		s.retired[id] = d
-	}
-	for k, e := range ov.entries {
-		old, ok := s.entries[k]
-		if !ok {
-			t.Entries++
-		}
-		if ok && old.Target != nil {
-			s.index.names.Delete(k)
-		}
-		if e.Target != nil {
-			s.index.names.ReplaceOrInsert(k)
-		}
-		s.entries[k] = e
-	}
-	for id, p := range ov.pins {
-		if _, ok := s.pins[id]; !ok {
-			s.index.objectPins[p.Object] = append(s.index.objectPins[p.Object], id)
-		}
-		s.pins[id] = p
-	}
-	s.receipts[receipt.Sequence] = receipt
-	s.index.opids[receipt.ID] = receipt.Sequence
-	t.Receipts++
-	if s.cat != nil {
-		s.cat.mirror(s, ov, receipt)
-	}
+	s.cat.mergeOverlay(ov, receipt)
 }
 
 // install writes op's afterimages into the overlay, checking each against
@@ -236,12 +196,12 @@ func (v *view) installObjects(op Operation) error {
 		if _, seen := v.ov.objects[id]; seen || id.Home != volume || !id.Valid() {
 			return fmt.Errorf("%w: duplicate/foreign object edit", fsapi.Invalid)
 		}
-		old, exists := v.base.objects[id]
+		old, exists := v.base.object(id)
 		if !exists {
 			if c.Before != 0 || c.After.Attr.Revision != 1 || c.After.Descriptor.Creation != op.ID {
 				return fsapi.Stale
 			}
-			if _, used := v.base.retired[id]; used {
+			if _, used := v.base.retiredAs(id); used {
 				return fsapi.Stale
 			}
 		} else if err := objectStep(old, c); err != nil {
@@ -277,7 +237,7 @@ func (v *view) installEntries(op Operation) error {
 		if _, seen := v.ov.entries[k]; seen || c.Before.Parent != k.parent || c.Before.Name != k.name || k.parent.Home != volume || !validName(k.name) {
 			return fsapi.Invalid
 		}
-		old, ok := v.base.entries[k]
+		old, ok := v.base.entry(k)
 		if !ok {
 			old = Entry{Parent: k.parent, Name: k.name}
 		}
@@ -303,7 +263,7 @@ func (v *view) installPins(op Operation) error {
 		if _, seen := v.ov.pins[p.ID]; seen || !p.ID.Valid() || !p.Object.Valid() || p.Object.Home != volume || !p.Generation.Valid() || !p.Incarnation.Valid() {
 			return fsapi.Invalid
 		}
-		old, exists := v.base.pins[p.ID]
+		old, exists := v.base.pinAt(p.ID)
 		if c.Before == nil {
 			if exists || !p.Active {
 				return fsapi.Stale
@@ -319,8 +279,9 @@ func (v *view) installPins(op Operation) error {
 	return nil
 }
 
-// installReclaim retires op.Object. The scans of every pin and name are the
-// work S4b replaces with seeks (pinobj, ent range).
+// installReclaim retires op.Object. Its pins come from one seek in pinobj
+// and its names from its own references and one seek in ent (S4b): the
+// work is the object's, not the catalog's.
 func (v *view) installReclaim(op Operation) error {
 	o, exists := v.object(op.Object)
 	if !exists || op.Object == v.base.config.Root {
@@ -332,8 +293,12 @@ func (v *view) installReclaim(op Operation) error {
 	if o.Attr.Nlink != 0 || len(o.References) != 0 {
 		return fsapi.Busy
 	}
-	for id := range v.base.pins {
-		if p, _ := v.pin(id); p.Active && p.Object == op.Object {
+	pins, err := v.base.cat.pinsOf(op.Object)
+	if err != nil {
+		return err
+	}
+	for _, p := range pins {
+		if p, _ = v.pin(p.ID); p.Active {
 			return fsapi.Busy
 		}
 	}
@@ -342,21 +307,33 @@ func (v *view) installReclaim(op Operation) error {
 			return fsapi.Busy
 		}
 	}
-	busy := func(e Entry) bool { return e.Target != nil && (e.Parent == op.Object || *e.Target == op.Object) }
-	for k := range v.base.entries {
-		if e, _ := v.entry(k); busy(e) {
-			return fsapi.Busy
-		}
-	}
-	for _, e := range v.ov.entries {
-		if busy(e) {
-			return fsapi.Busy
-		}
+	if v.targeted(op.Object) || v.hasLiveChild(op.Object) {
+		return fsapi.Busy
 	}
 	v.ov.retired[op.Object] = o.Descriptor
 	delete(v.ov.objects, op.Object)
 	v.ov.gone[op.Object] = true
 	return nil
+}
+
+// targeted reports whether a live name of this volume points at id after
+// the overlay: in the base catalog every such name is in the object's own
+// references (the ledger rule), and the overlay's names are checked one by
+// one.
+func (v *view) targeted(id fsapi.ObjectID) bool {
+	if old, ok := v.base.object(id); ok {
+		for _, r := range old.References {
+			if e, ok := v.entry(entryKey{r.Parent, r.Name}); ok && e.Target != nil && *e.Target == id {
+				return true
+			}
+		}
+	}
+	for _, e := range v.ov.entries {
+		if e.Target != nil && *e.Target == id {
+			return true
+		}
+	}
+	return false
 }
 
 // validatePrimitive checks that op is exactly its kind: pre-images come from
@@ -376,7 +353,7 @@ func (v *view) validatePrimitive(op Operation) error {
 	creations := 0
 	for _, c := range op.Objects {
 		id := c.After.Attr.Object
-		old, exists := before.objects[id]
+		old, exists := before.object(id)
 		if !exists {
 			creations++
 			if op.Kind != Create && op.Kind != Mkdir && op.Kind != Symlink {
@@ -400,7 +377,7 @@ func (v *view) validatePrimitive(op Operation) error {
 			return fsapi.Invalid
 		}
 		c := op.Objects[0]
-		old, ok := before.objects[c.After.Attr.Object]
+		old, ok := before.object(c.After.Attr.Object)
 		if !ok || c.After.Attr.Object != op.Object || old.Attr.Nlink != c.After.Attr.Nlink || !reflect.DeepEqual(old.References, c.After.References) || !reflect.DeepEqual(old.Parent, c.After.Parent) {
 			return fsapi.Invalid
 		}
@@ -447,7 +424,7 @@ func (v *view) validateCreate(op Operation, creations int) error {
 }
 
 func (v *view) validatePayload(op Operation) error {
-	old, ok := v.base.objects[op.Object]
+	old, ok := v.base.object(op.Object)
 	o, exists := v.object(op.Object)
 	if !ok || !exists || old.Attr.Kind != fsapi.Regular || len(op.Objects) != 1 || len(op.Entries) != 0 {
 		return fsapi.Invalid
@@ -465,18 +442,8 @@ func (v *view) validatePayload(op Operation) error {
 	return nil
 }
 
-// hasLiveChild reports whether dir holds a live name in the base catalog.
-func (s *Store) hasLiveChild(dir fsapi.ObjectID) bool {
-	found := false
-	s.indexedChildren(dir, func(entryKey, Entry) bool {
-		found = true
-		return false
-	})
-	return found
-}
-
 func (v *view) validateRemove(op Operation) error {
-	if o, ok := v.base.objects[op.Object]; ok {
+	if o, ok := v.base.object(op.Object); ok {
 		if (op.Kind == Rmdir) != (o.Attr.Kind == fsapi.Directory) {
 			return fsapi.Invalid
 		}
@@ -519,11 +486,11 @@ func (v *view) validateRename(op Operation) error {
 		if e.Before.Target == nil {
 			continue
 		}
-		old, ok := before.objects[*e.Before.Target]
+		old, ok := before.object(*e.Before.Target)
 		if !ok {
 			continue
 		}
-		if source, found := before.objects[op.Object]; found && (old.Attr.Kind == fsapi.Directory) != (source.Attr.Kind == fsapi.Directory) {
+		if source, found := before.object(op.Object); found && (old.Attr.Kind == fsapi.Directory) != (source.Attr.Kind == fsapi.Directory) {
 			return fsapi.Invalid
 		}
 		if old.Attr.Kind == fsapi.Directory && before.hasLiveChild(old.Attr.Object) {
@@ -561,7 +528,7 @@ func (v *view) validateTouched() error {
 	for k, e := range v.ov.entries {
 		objects[k.parent] = true
 		home(e.Target)
-		if old, ok := b.entries[k]; ok {
+		if old, ok := b.entry(k); ok {
 			home(old.Target)
 		}
 	}
@@ -570,7 +537,7 @@ func (v *view) validateTouched() error {
 		names[k] = true
 	}
 	for id := range objects {
-		if old, ok := b.objects[id]; ok {
+		if old, ok := b.object(id); ok {
 			for _, r := range old.References {
 				names[entryKey{r.Parent, r.Name}] = true
 			}

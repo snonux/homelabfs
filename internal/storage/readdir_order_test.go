@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/index"
 	"git.buetow.org/homelabfs/internal/workstats"
 )
 
@@ -71,7 +72,8 @@ func TestIndexTotalsFollowAppliesAndSurviveReopen(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := Totals{Position: f.store.position, Objects: 4, Entries: 4, Receipts: 7, Bytes: Bytes{Lo: 11 + 7}}
+			want := Totals{Position: f.store.position, Objects: 4, Entries: 4, Receipts: 7, Bytes: Bytes{Lo: 11 + 7},
+				Names: 2, Removed: 2, Orphans: 1, OrphanBytes: Bytes{Lo: 7}}
 			if before != want {
 				t.Fatalf("totals %+v, want %+v", before, want)
 			}
@@ -94,25 +96,36 @@ func TestIndexTotalsFollowAppliesAndSurviveReopen(t *testing.T) {
 	}
 }
 
-// TestVerifyIndexRefusesMismatch (task 7z4, negative): a running total or a
-// name order that differs from a full count is refused with IO and closes
-// the store's read gate, so a service cannot open on it.
+// TestVerifyIndexRefusesMismatch (task 7z4, negative; S4b): a running
+// total, a set digest or a derived record that differs from a full count
+// is refused with IO and closes the store's read gate, so a service cannot
+// open on it.
 func TestVerifyIndexRefusesMismatch(t *testing.T) {
 	for name, corrupt := range map[string]func(*Store){
-		"bytes":    func(s *Store) { s.index.totals.Bytes = s.index.totals.Bytes.Add(1) },
-		"objects":  func(s *Store) { s.index.totals.Objects-- },
-		"retired":  func(s *Store) { s.index.totals.Retired++ },
-		"entries":  func(s *Store) { s.index.totals.Entries++ },
-		"receipts": func(s *Store) { s.index.totals.Receipts-- },
+		"bytes":    func(s *Store) { s.cat.totals.bytes = s.cat.totals.bytes.Add(1) },
+		"objects":  func(s *Store) { s.cat.totals.records[index.Objects]-- },
+		"retired":  func(s *Store) { s.cat.totals.records[index.Retired]++ },
+		"entries":  func(s *Store) { s.cat.totals.records[index.Tombs]++ },
+		"receipts": func(s *Store) { s.cat.totals.records[index.Receipts]-- },
+		"pins":     func(s *Store) { s.cat.totals.activePins++ },
+		"digest":   func(s *Store) { s.cat.digests[index.Catalog][0] ^= 1 },
 		"lost name": func(s *Store) {
-			s.index.names.Delete(entryKey{s.config.Root, "b"})
+			sneak(s, index.Entries, index.NameKey(s.config.Root.Allocation, "b"), nil)
 		},
 		"extra name": func(s *Store) {
-			s.index.names.ReplaceOrInsert(entryKey{s.config.Root, "ghost"})
+			sneak(s, index.Entries, index.NameKey(s.config.Root.Allocation, "ghost"), index.EncodeEntry(index.EntryRecord{Revision: 1, Target: objectID(2)}))
 		},
 		"moved name": func(s *Store) {
-			s.index.names.Delete(entryKey{s.config.Root, "b"})
-			s.index.names.ReplaceOrInsert(entryKey{s.config.Root, "ghost"})
+			v, _, _ := s.cat.get(index.Entries, index.NameKey(s.config.Root.Allocation, "b"))
+			sneak(s, index.Entries, index.NameKey(s.config.Root.Allocation, "b"), nil)
+			sneak(s, index.Entries, index.NameKey(s.config.Root.Allocation, "ghost"), v)
+		},
+		"name and tomb": func(s *Store) {
+			sneak(s, index.Tombs, index.NameKey(s.config.Root.Allocation, "b"), index.EncodeRevision(1))
+		},
+		"lost opid": func(s *Store) {
+			r, _, _ := s.cat.receipt(1)
+			sneak(s, index.OperationIDs, index.UUIDKey(r.ID), nil)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -164,4 +177,10 @@ func TestBytesExact(t *testing.T) {
 	if b != (Bytes{Lo: math.MaxInt64}) || !b.AtMost(math.MaxInt64) || b.AtMost(math.MaxInt64-1) || (Bytes{}).AtMost(-1) {
 		t.Fatalf("difference %+v", b)
 	}
+}
+
+// sneak writes a record into the current layer without moving the running
+// totals or digests: a test's way to make them disagree with the records.
+func sneak(s *Store, bucket string, key, value []byte) {
+	s.cat.current.set(bucket, key, value)
 }

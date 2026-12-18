@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/google/btree"
 )
 
 // Model is the in-memory index (design 5.7, measure 1). Its commit is atomic,
@@ -14,11 +16,38 @@ import (
 type Model struct {
 	mu      sync.RWMutex
 	wmu     sync.Mutex // serializes Update
-	data    map[string]map[string][]byte
+	data    map[string]*btree.BTreeG[modelRec]
 	undo    [][]undoRecord
 	closed  bool
 	history bool
 	layout  *Layout
+}
+
+// modelRec is one stored record; the data of a bucket is ordered by key,
+// so a scan is a seek plus the records it returns (storage step S4b).
+type modelRec struct{ key, raw string }
+
+func modelLess(a, b modelRec) bool { return a.key < b.key }
+
+func newModelBucket() *btree.BTreeG[modelRec] { return btree.NewG(16, modelLess) }
+
+// read returns a stored record of the committed data.
+func (m *Model) read(bucket, key string) ([]byte, bool) {
+	t := m.data[bucket]
+	if t == nil {
+		return nil, false
+	}
+	r, ok := t.Get(modelRec{key: key})
+	return []byte(r.raw), ok
+}
+
+// store sets (ok) or deletes one record of the committed data.
+func (m *Model) store(bucket, key string, raw []byte, ok bool) {
+	if ok {
+		m.data[bucket].ReplaceOrInsert(modelRec{key, string(raw)})
+	} else {
+		m.data[bucket].Delete(modelRec{key: key})
+	}
 }
 
 type undoRecord struct {
@@ -35,11 +64,11 @@ func NewModel(history bool) *Model { return NewModelLayout(history, V1) }
 // NewModelLayout is NewModel for a given layout (nil is V1).
 func NewModelLayout(history bool, layout *Layout) *Model {
 	layout = layoutOr(layout)
-	m := &Model{data: map[string]map[string][]byte{}, history: history, layout: layout}
+	m := &Model{data: map[string]*btree.BTreeG[modelRec]{}, history: history, layout: layout}
 	for _, b := range layout.Buckets {
-		m.data[b] = map[string][]byte{}
+		m.data[b] = newModelBucket()
 	}
-	m.data[Meta][string(FormatKey)] = seal(Meta, FormatKey, layout.formatValue())
+	m.store(Meta, string(FormatKey), seal(Meta, FormatKey, layout.formatValue()), true)
 	return m
 }
 
@@ -61,11 +90,7 @@ func (m *Model) Rollback(n int) {
 		m.undo = m.undo[:len(m.undo)-1]
 		for i := len(last) - 1; i >= 0; i-- {
 			u := last[i]
-			if u.existed {
-				m.data[u.bucket][u.key] = u.old
-			} else {
-				delete(m.data[u.bucket], u.key)
-			}
+			m.store(u.bucket, u.key, u.old, u.existed)
 		}
 	}
 }
@@ -77,13 +102,13 @@ func (m *Model) Corrupt(bucket string, key []byte) bool {
 	defer m.wmu.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	raw, ok := m.data[bucket][string(key)]
+	raw, ok := m.read(bucket, string(key))
 	if !ok {
 		return false
 	}
 	raw = bytes.Clone(raw)
 	raw[0] ^= 1
-	m.data[bucket][string(key)] = raw
+	m.store(bucket, string(key), raw, true)
 	return true
 }
 
@@ -120,14 +145,14 @@ func (m *Model) Update(fn func(Writer) error) error {
 		}
 		slices.Sort(keys)
 		for _, k := range keys {
-			old, existed := m.data[b][k]
+			old, existed := m.read(b, k)
 			if m.history {
 				undo = append(undo, undoRecord{b, k, old, existed})
 			}
 			if v := tx.pending[b][k]; v == nil {
-				delete(m.data[b], k)
+				m.store(b, k, nil, false)
 			} else {
-				m.data[b][k] = *v
+				m.store(b, k, *v, true)
 			}
 		}
 	}
@@ -156,8 +181,7 @@ func (t *modelTx) raw(bucket, key string) ([]byte, bool) {
 		}
 		return *p, true
 	}
-	v, ok := t.m.data[bucket][key]
-	return v, ok
+	return t.m.read(bucket, key)
 }
 
 func (t *modelTx) Get(bucket string, key []byte) ([]byte, bool, error) {
@@ -180,21 +204,7 @@ func (t *modelTx) Scan(bucket string, prefix, from []byte, limit int, fn func(ke
 	if bytes.Compare(from, prefix) < 0 {
 		from = prefix
 	}
-	var keys []string
-	consider := func(k string) {
-		if strings.HasPrefix(k, string(prefix)) && k >= string(from) {
-			keys = append(keys, k)
-		}
-	}
-	for k := range t.m.data[bucket] {
-		consider(k)
-	}
-	for k := range t.pending[bucket] {
-		if _, dup := t.m.data[bucket][k]; !dup {
-			consider(k)
-		}
-	}
-	slices.Sort(keys)
+	keys := t.scanKeys(bucket, string(prefix), string(from), limit)
 	for _, k := range keys {
 		if limit <= 0 {
 			break
@@ -214,6 +224,30 @@ func (t *modelTx) Scan(bucket string, prefix, from []byte, limit int, fn func(ke
 		}
 	}
 	return nil
+}
+
+// scanKeys returns the keys a scan may visit, in order: the committed keys
+// from a seek, at most limit plus the deletions pending in this
+// transaction, merged with the pending puts in the range.
+func (t *modelTx) scanKeys(bucket, prefix, from string, limit int) []string {
+	var keys []string
+	inRange := func(k string) bool { return strings.HasPrefix(k, prefix) && k >= from }
+	for k := range t.pending[bucket] {
+		if inRange(k) {
+			keys = append(keys, k)
+		}
+	}
+	want := limit + len(keys)
+	t.m.data[bucket].AscendGreaterOrEqual(modelRec{key: from}, func(r modelRec) bool {
+		if !strings.HasPrefix(r.key, prefix) || want <= 0 {
+			return false
+		}
+		want--
+		keys = append(keys, r.key)
+		return true
+	})
+	slices.Sort(keys)
+	return slices.Compact(keys)
 }
 
 func (t *modelTx) Put(bucket string, key, value []byte) error {

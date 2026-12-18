@@ -42,7 +42,7 @@ func TestReclaimFormerlyPopulatedDirectory(t *testing.T) {
 			if _, err := f.store.Stat(t.Context(), dir); !errors.Is(err, fsapi.NotFound) {
 				t.Fatalf("directory remained live: %v", err)
 			}
-			retained, ok := f.store.entries[entryKey{parent: dir, name: "child"}]
+			retained, ok := mapsOf(f.store).entries[entryKey{parent: dir, name: "child"}]
 			if !ok || retained.Target != nil || retained.Revision != 2 {
 				t.Fatalf("lost child name incarnation: %+v", retained)
 			}

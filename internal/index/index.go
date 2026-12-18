@@ -10,8 +10,9 @@
 // they stay valid after the transaction ends.
 //
 // An index has a Layout: V1 (HFSIDX 1.0, buckets meta and sum) is the S3
-// index every store opens today; V2 (HFSIDX 2.0) adds the catalog buckets
-// of design 4.1 for storage step S4b. Nothing writes V2 yet.
+// index; V2 (HFSIDX 2.0) adds the catalog buckets of design 4.1. Since
+// storage step S4b every store writes V2; a 1.0 file is removed unread at
+// start (the index is a derived cache) and a V2 reader refuses one.
 package index
 
 import (

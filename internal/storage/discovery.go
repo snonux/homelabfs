@@ -55,10 +55,10 @@ func (s *Store) validateTree(ctx context.Context) error {
 		return err
 	}
 	for op, id := range pending {
-		if o, ok := s.objects[id]; ok && o.Descriptor.Creation != op {
+		if o, ok := s.object(id); ok && o.Descriptor.Creation != op {
 			return fsapi.Invalid
 		}
-		if d, ok := s.retired[id]; ok && d.Creation != op {
+		if d, ok := s.retiredAs(id); ok && d.Creation != op {
 			return fsapi.Invalid
 		}
 	}

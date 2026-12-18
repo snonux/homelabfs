@@ -45,7 +45,7 @@ func ProjectedSourceBytes(ctx context.Context, image Image, ops []Operation, fut
 	if _, err := framedImageBytes(image, limits, maxBytes); err != nil {
 		return 0, err
 	}
-	catalog, err := projectionCatalog(image, limits, false)
+	catalog, err := projectionCatalog(image, limits)
 	if err != nil {
 		return 0, err
 	}
@@ -54,7 +54,10 @@ func ProjectedSourceBytes(ctx context.Context, image Image, ops []Operation, fut
 			return 0, err
 		}
 	}
-	projected := projectionImage(catalog)
+	projected, err := projectionImage(catalog)
+	if err != nil {
+		return 0, err
+	}
 	if err = growFutureWrites(&projected, catalog, future, maxBytes); err != nil {
 		return 0, err
 	}
@@ -91,7 +94,7 @@ func growFutureWrites(projected *Image, catalog *Store, future []FutureWrite, ma
 		if write.End < 0 || write.End > maxBytes {
 			return fsapi.NoSpace
 		}
-		object, ok := catalog.objects[write.Object]
+		object, ok := catalog.object(write.Object)
 		if !ok || object.Attr.Kind != fsapi.Regular {
 			return fsapi.Stale
 		}

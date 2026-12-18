@@ -9,9 +9,9 @@ import (
 	"git.buetow.org/homelabfs/internal/index"
 )
 
-// The catalog in index records (S4b B3): conversions between the storage
-// types and the index's, the typed reads through the layer, and the writes
-// that keep the shadow layer in step with the maps.
+// The catalog in index records (S4b): conversions between the storage types
+// and the index's, the typed reads through the layer, the merge of one
+// command's overlay into the current layer, and wholesale loads.
 
 func toRecord(o Object) index.ObjectRecord {
 	r := index.ObjectRecord{Descriptor: index.Descriptor(o.Descriptor), Attr: o.Attr, Text: slices.Clone(o.Text), LedgerRevision: o.LedgerRevision}
@@ -47,20 +47,20 @@ func (l *layered) own(id fsapi.ObjectID) bool { return id.Home == l.volume }
 // object reads one allocated object.
 func (l *layered) object(id fsapi.ObjectID) (Object, bool, error) {
 	if !l.own(id) {
-		return Object{}, false, nil
+		return Object{}, false, l.err
 	}
 	v, ok, err := l.get(index.Objects, index.AllocationKey(id.Allocation))
 	if err != nil || !ok {
 		return Object{}, false, err
 	}
 	r, err := index.DecodeObject(v)
-	return fromRecord(r), err == nil, err
+	return fromRecord(r), err == nil, l.fail(err)
 }
 
 // entry reads one name: a live name from ent, else a removed one from tomb.
 func (l *layered) entry(k entryKey) (Entry, bool, error) {
 	if !l.own(k.parent) {
-		return Entry{}, false, nil
+		return Entry{}, false, l.err
 	}
 	key := index.NameKey(k.parent.Allocation, k.name)
 	v, ok, err := l.get(index.Entries, key)
@@ -70,35 +70,38 @@ func (l *layered) entry(k entryKey) (Entry, bool, error) {
 	if ok {
 		r, e := index.DecodeEntry(v)
 		target := r.Target
-		return Entry{Parent: k.parent, Name: k.name, Revision: r.Revision, Target: &target}, e == nil, e
+		return Entry{Parent: k.parent, Name: k.name, Revision: r.Revision, Target: &target}, e == nil, l.fail(e)
 	}
 	if v, ok, err = l.get(index.Tombs, key); err != nil || !ok {
 		return Entry{}, false, err
 	}
 	rev, err := index.DecodeRevision(v)
-	return Entry{Parent: k.parent, Name: k.name, Revision: rev}, err == nil, err
+	return Entry{Parent: k.parent, Name: k.name, Revision: rev}, err == nil, l.fail(err)
 }
 
-// names returns up to limit live names of parent after the exclusive
-// cursor, in raw byte order: one seek in ent plus the names returned.
-func (l *layered) names(parent fsapi.ObjectID, after string, limit int) ([]Entry, error) {
+// names calls fn for up to limit live names of parent after the exclusive
+// cursor, in raw byte order, until fn returns false: one seek in ent plus
+// the names visited.
+func (l *layered) names(parent fsapi.ObjectID, after string, limit int, fn func(Entry) bool) error {
 	if !l.own(parent) || limit < 1 {
-		return nil, nil
+		return l.err
 	}
 	prefix := index.NameKey(parent.Allocation, "")
 	from := index.NameKey(parent.Allocation, after)
 	if after != "" {
 		from = append(from, 0) // exclusive
 	}
-	var out []Entry
 	var bad error
-	err := l.scan(index.Entries, prefix, from, limit, func(k string, v []byte) {
+	err := l.scan(index.Entries, prefix, from, limit, func(k string, v []byte) bool {
 		r, e := index.DecodeEntry(v)
+		if e != nil {
+			bad = e
+			return false
+		}
 		target := r.Target
-		bad = firstErr(bad, e)
-		out = append(out, Entry{Parent: parent, Name: k[len(prefix):], Revision: r.Revision, Target: &target})
+		return fn(Entry{Parent: parent, Name: k[len(prefix):], Revision: r.Revision, Target: &target})
 	})
-	return out, firstErr(err, bad)
+	return firstErr(err, l.fail(bad))
 }
 
 func firstErr(a, b error) error {
@@ -115,25 +118,26 @@ func (l *layered) pin(id fsapi.UUID) (Pin, bool, error) {
 		return Pin{}, false, err
 	}
 	r, err := index.DecodePin(v)
-	return Pin{ID: id, Object: r.Object, Generation: r.Generation, Incarnation: r.Incarnation, Active: r.Active}, err == nil, err
+	return Pin{ID: id, Object: r.Object, Generation: r.Generation, Incarnation: r.Incarnation, Active: r.Active}, err == nil, l.fail(err)
 }
 
 // pinsOf returns every pin of one object, sorted by pin ID: one seek in
 // pinobj plus one read per pin.
 func (l *layered) pinsOf(object fsapi.ObjectID) ([]Pin, error) {
 	if !l.own(object) {
-		return nil, nil
+		return nil, l.err
 	}
 	var ids []fsapi.UUID
-	err := l.scan(index.PinsByObject, index.AllocationKey(object.Allocation), nil, int(^uint(0)>>1), func(k string, _ []byte) {
+	err := l.scan(index.PinsByObject, index.AllocationKey(object.Allocation), nil, maxInt, func(k string, _ []byte) bool {
 		_, id, _ := index.ParsePairKey([]byte(k))
 		ids = append(ids, id)
+		return true
 	})
 	out := make([]Pin, 0, len(ids))
 	for _, id := range ids {
 		p, ok, e := l.pin(id)
 		if e == nil && !ok {
-			e = fmt.Errorf("%w: pinobj lists a pin the index does not hold", fsapi.IO)
+			e = l.fail(fmt.Errorf("%w: pinobj lists a pin the index does not hold", fsapi.IO))
 		}
 		if err = firstErr(err, e); err != nil {
 			return nil, err
@@ -146,14 +150,14 @@ func (l *layered) pinsOf(object fsapi.ObjectID) ([]Pin, error) {
 // retiredAs reads one retired descriptor.
 func (l *layered) retiredAs(id fsapi.ObjectID) (Descriptor, bool, error) {
 	if !l.own(id) {
-		return Descriptor{}, false, nil
+		return Descriptor{}, false, l.err
 	}
 	v, ok, err := l.get(index.Retired, index.AllocationKey(id.Allocation))
 	if err != nil || !ok {
 		return Descriptor{}, false, err
 	}
 	d, err := index.DecodeDescriptor(v)
-	return Descriptor(d), err == nil, err
+	return Descriptor(d), err == nil, l.fail(err)
 }
 
 // receipt reads the receipt of one slot.
@@ -163,7 +167,7 @@ func (l *layered) receipt(slot uint64) (Receipt, bool, error) {
 		return Receipt{}, false, err
 	}
 	r, err := index.DecodeReceipt(v)
-	return Receipt{Sequence: slot, ID: r.ID, SHA256: r.SHA256}, err == nil, err
+	return Receipt{Sequence: slot, ID: r.ID, SHA256: r.SHA256}, err == nil, l.fail(err)
 }
 
 // operationSlot reads the slot of an applied operation ID.
@@ -173,7 +177,7 @@ func (l *layered) operationSlot(id fsapi.UUID) (uint64, bool, error) {
 		return 0, false, err
 	}
 	slot, err := index.ParseSlot(v)
-	return slot, err == nil, err
+	return slot, err == nil, l.fail(err)
 }
 
 // orphans returns up to limit reclaim candidates after the exclusive
@@ -185,38 +189,40 @@ func (l *layered) orphans(after fsapi.ObjectID, limit int) ([]fsapi.ObjectID, er
 	var from []byte
 	switch c := bytes.Compare(after.Home[:], l.volume[:]); {
 	case c > 0:
-		return nil, nil
+		return nil, l.err
 	case c == 0:
 		from = append(index.AllocationKey(after.Allocation), 0)
 	}
 	var out []fsapi.ObjectID
-	err := l.scan(index.Orphans, nil, from, limit, func(k string, _ []byte) {
+	err := l.scan(index.Orphans, nil, from, limit, func(k string, _ []byte) bool {
 		var a fsapi.UUID
 		copy(a[:], k)
 		out = append(out, fsapi.ObjectID{Home: l.volume, Allocation: a})
+		return true
 	})
 	return out, err
 }
 
-// catalogTotals returns the running totals in the shape of the maps'
-// totals (Entries counts live and removed names).
+// catalogTotals returns the running totals of the whole catalog.
 func (l *layered) catalogTotals() Totals {
 	r := l.totals.records
-	return Totals{Objects: r[index.Objects], Retired: r[index.Retired], Entries: r[index.Entries] + r[index.Tombs], Receipts: r[index.Receipts], Bytes: l.totals.bytes}
+	return Totals{Objects: r[index.Objects], Retired: r[index.Retired], Entries: r[index.Entries] + r[index.Tombs],
+		Names: r[index.Entries], Removed: r[index.Tombs], Receipts: r[index.Receipts], Pins: r[index.Pins],
+		ActivePins: l.totals.activePins, Orphans: r[index.Orphans], Bytes: l.totals.bytes, OrphanBytes: l.totals.orphanBytes}
 }
 
-// mirror writes one merged overlay and its receipt into the current layer,
-// key by key, as merge writes them into the maps. Callers hold s.mu.
-func (l *layered) mirror(s *Store, ov *overlay, receipt Receipt) {
+// mergeOverlay writes one checked overlay and its receipt into the current
+// layer: the command's delta (design W6, W7).
+func (l *layered) mergeOverlay(ov *overlay, receipt Receipt) {
 	for id := range ov.gone {
 		l.write(index.Objects, index.AllocationKey(id.Allocation), nil)
 		l.write(index.Orphans, index.AllocationKey(id.Allocation), nil)
 	}
 	for _, o := range ov.objects {
-		l.putObject(s, o)
+		l.putObject(o)
 	}
 	for _, d := range ov.retired {
-		l.write(index.Retired, index.AllocationKey(d.Object.Allocation), index.EncodeDescriptor(index.Descriptor(d)))
+		l.putRetired(d)
 	}
 	for _, e := range ov.entries {
 		l.putEntry(e)
@@ -227,14 +233,24 @@ func (l *layered) mirror(s *Store, ov *overlay, receipt Receipt) {
 	l.putReceipt(receipt)
 }
 
-func (l *layered) putObject(s *Store, o Object) {
+// orphaned reports whether o is a reclaim candidate: allocated, no link,
+// no reference, not the root.
+func (l *layered) orphaned(o Object) bool {
+	return o.Attr.Object != l.root && o.Attr.Nlink == 0 && len(o.References) == 0
+}
+
+func (l *layered) putObject(o Object) {
 	key := index.AllocationKey(o.Attr.Object.Allocation)
 	l.write(index.Objects, key, index.EncodeObject(toRecord(o)))
-	if s.orphaned(o) {
+	if l.orphaned(o) {
 		l.write(index.Orphans, key, []byte{})
 	} else {
 		l.write(index.Orphans, key, nil)
 	}
+}
+
+func (l *layered) putRetired(d Descriptor) {
+	l.write(index.Retired, index.AllocationKey(d.Object.Allocation), index.EncodeDescriptor(index.Descriptor(d)))
 }
 
 // putEntry writes a live name to ent and removes its tombstone, or a
@@ -251,7 +267,7 @@ func (l *layered) putEntry(e Entry) {
 }
 
 // putPin writes a pin and its pinobj key. The release frame reference
-// (decision P5) is not known to storage at B3; it stays nil.
+// (decision P5) is not known to storage at S4b; it stays nil.
 func (l *layered) putPin(p Pin) {
 	l.write(index.Pins, index.UUIDKey(p.ID), index.EncodePin(index.PinRecord{Object: p.Object, Generation: p.Generation, Incarnation: p.Incarnation, Active: p.Active}))
 	l.write(index.PinsByObject, index.PairKey(p.Object.Allocation, p.ID), []byte{})
@@ -262,45 +278,77 @@ func (l *layered) putReceipt(r Receipt) {
 	l.write(index.OperationIDs, index.UUIDKey(r.ID), index.SlotKey(r.Sequence))
 }
 
-// load writes the whole catalog of s into the current layer of an empty
-// layered: the shadow of a wholesale load (format, open, restore,
-// projection). Callers hold s.mu or own s alone.
-func (l *layered) load(s *Store) {
-	for _, o := range s.objects {
-		l.putObject(s, o)
+// loadImage writes a whole image's catalog into the current layer of an
+// empty layered (format, open, restore, projection). Duplicate keys are
+// refused. Payloads and position are the caller's.
+func (l *layered) loadImage(image Image) error {
+	for _, o := range image.Objects {
+		if _, dup, _ := l.object(o.Attr.Object); dup || !l.own(o.Attr.Object) {
+			return fsapi.Invalid
+		}
+		l.putObject(o)
 	}
-	for _, d := range s.retired {
-		l.write(index.Retired, index.AllocationKey(d.Object.Allocation), index.EncodeDescriptor(index.Descriptor(d)))
-	}
-	for _, e := range s.entries {
+	for _, e := range image.Entries {
+		if _, dup, _ := l.entry(entryKey{e.Parent, e.Name}); dup || !l.own(e.Parent) {
+			return fsapi.Invalid
+		}
 		l.putEntry(e)
 	}
-	for _, p := range s.pins {
+	for _, p := range image.Pins {
+		if _, dup, _ := l.pin(p.ID); dup || !l.own(p.Object) {
+			return fsapi.Invalid
+		}
 		l.putPin(p)
 	}
-	for _, r := range s.receipts {
+	for _, d := range image.Retired {
+		if _, dup, _ := l.retiredAs(d.Object); dup || !l.own(d.Object) {
+			return fsapi.Invalid
+		}
+		l.putRetired(d)
+	}
+	for _, r := range image.Receipts {
 		l.putReceipt(r)
 	}
+	return l.err
 }
 
-// attachLayer gives s a shadow catalog in ix, an empty HFSIDX 2.0 index,
-// loaded from the maps now and kept in step from then on (S4b B3; the
-// internal constructor of the layer). The maps stay the source of truth.
-func (s *Store) attachLayer(ix index.Index) *layered {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.cat = newLayered(ix, s.config.Volume)
-	s.cat.load(s)
-	return s.cat
+// Readers of the store's catalog (catalogReader). A failed index read
+// counts as "absent" here and is kept in the layer's sticky error, which
+// every caller checks before it trusts the result (Apply refuses, the
+// store blocks).
+
+func (s *Store) object(id fsapi.ObjectID) (Object, bool) {
+	o, ok, _ := s.cat.object(id)
+	return o, ok
 }
 
-// reloadLayer replaces the shadow after a wholesale load of the maps with
-// a fresh one over a new, empty model index, loaded from the maps. Test
-// settings of the old shadow (blind, slice) are not carried over.
-func (s *Store) reloadLayer() {
-	if s.cat == nil {
-		return
-	}
-	s.cat = newLayered(index.NewModelLayout(false, index.V2), s.config.Volume)
-	s.cat.load(s)
+func (s *Store) entry(k entryKey) (Entry, bool) {
+	e, ok, _ := s.cat.entry(k)
+	return e, ok
 }
+
+func (s *Store) retiredAs(id fsapi.ObjectID) (Descriptor, bool) {
+	d, ok, _ := s.cat.retiredAs(id)
+	return d, ok
+}
+
+func (s *Store) pinAt(id fsapi.UUID) (Pin, bool) {
+	p, ok, _ := s.cat.pin(id)
+	return p, ok
+}
+
+// liveChildren calls fn for every live name of dir, in name order, until fn
+// returns false: one seek in ent plus the names visited.
+func (s *Store) liveChildren(dir fsapi.ObjectID, fn func(Entry) bool) {
+	_ = s.cat.names(dir, "", maxInt, fn)
+}
+
+// hasLiveChild reports whether dir holds a live name: one seek.
+func (s *Store) hasLiveChild(dir fsapi.ObjectID) bool {
+	found := false
+	s.liveChildren(dir, func(Entry) bool { found = true; return false })
+	return found
+}
+
+// catalogErr is the layer's sticky error, as the error of a catalog check.
+func (s *Store) catalogErr() error { return s.cat.err }
