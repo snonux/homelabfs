@@ -46,6 +46,18 @@ func (s *Store) Note(mark index.Mark) {
 	}
 }
 
+// NoteSeal records a journal SEAL the history passed before its next
+// applied frame (S6): the mark of the SEAL frame, with the chain digest at
+// it, the selected-prefix digest and the slot count before it. Older or
+// equal SEALs are ignored.
+func (s *Store) NoteSeal(mark index.Mark) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cat != nil && MarkSequence(mark) > MarkSequence(s.cat.seal) {
+		s.cat.seal = mark
+	}
+}
+
 func (s *Store) apply(ctx context.Context, op Operation, mark *index.Mark) error {
 	op = cloneOperation(op)
 	raw, err := operationBytes(op)

@@ -130,7 +130,7 @@ func appendHistory(h history, matched int, appended []segment.Entry, selection S
 	// lengths, so it still reads its old content; only a later extension of
 	// h itself would overwrite next's appended tail, and the Result never
 	// extends an old history again (a failure poisons it).
-	next := history{entries: h.entries, selected: h.selected, prefixes: h.prefixes, bytes: h.bytes, chain: h.chain, carried: true}
+	next := history{entries: h.entries, selected: h.selected, prefixes: h.prefixes, bytes: h.bytes, chain: h.chain, carried: true, seals: h.seals}
 	selected := matched
 	for _, e := range appended {
 		if len(next.entries) >= maxFrames || int64(len(e.Bytes)) > maxBytes-next.bytes {
@@ -184,6 +184,13 @@ func (h *history) add(e segment.Entry, selected int, selection Selection, c Conf
 	h.chain = ChainDigest(h.chain, e.Bytes, flag == 1)
 	if flag == 1 {
 		h.prefixes = append(h.prefixes, h.chain)
+	}
+	if _, ok := e.Record.Payload.(record.SegmentSeal); ok {
+		a := sealAt{ref: e.Reference, chain: h.chain}
+		if len(h.prefixes) > 0 {
+			a.prefix = h.prefixes[len(h.prefixes)-1]
+		}
+		h.seals = append(h.seals, a)
 	}
 	h.entries = append(h.entries, e)
 	return selected, nil

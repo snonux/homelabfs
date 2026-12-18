@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"sort"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/index"
@@ -118,6 +119,17 @@ type history struct {
 	chain   [32]byte
 	carried bool
 	bytes   int64
+	// seals are the SEAL frames of the history, in order (storage step
+	// S6): a journal floor is always a SEAL, and the store learns the
+	// last one before each applied frame (noteSeal).
+	seals []sealAt
+}
+
+// sealAt is one SEAL frame: its reference, the chain digest at it and the
+// selected-prefix digest of the last selected frame before it.
+type sealAt struct {
+	ref           record.FrameRef
+	chain, prefix [32]byte
 }
 
 // Replay verifies a complete owner stream from genesis, obtains explicit trusted
@@ -183,6 +195,9 @@ func Replay(ctx context.Context, data, journal, progress storage.Filesystem, sou
 		old, duplicate := seen[entry.Record.Header.Operation]
 		if duplicate && old != identity {
 			return Result{}, fmt.Errorf("%w: operation identity reused with different effect", fsapi.Stale)
+		}
+		if n > 0 {
+			h.noteSeal(s, n, result.Slots)
 		}
 		var op *storage.Operation
 		if n > 0 && !duplicate {
@@ -312,6 +327,19 @@ func effectIdentity(r record.Record) ([32]byte, error) {
 // frame) and the slot count.
 func (h history) mark(n int, slots uint64) index.Mark {
 	return index.Mark{Frame: indexFrame(h.entries[h.selected[n]].Reference), History: h.prefixes[n], Prefix: h.prefixes[n], Slots: slots}
+}
+
+// noteSeal passes the store the last SEAL before the n-th selected frame,
+// with the slot count applied before that frame (S6: the store's next_floor
+// candidates). The store ignores a SEAL it already has.
+func (h history) noteSeal(s *storage.Store, n int, slots uint64) {
+	seq := h.entries[h.selected[n]].Reference.Position.Sequence
+	i := sort.Search(len(h.seals), func(i int) bool { return h.seals[i].ref.Position.Sequence >= seq })
+	if i == 0 {
+		return
+	}
+	a := h.seals[i-1]
+	s.NoteSeal(index.Mark{Frame: indexFrame(a.ref), History: a.chain, Prefix: a.prefix, Slots: slots})
 }
 
 func indexFrame(f record.FrameRef) index.FrameRef {

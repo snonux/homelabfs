@@ -136,6 +136,9 @@ func newStore(data, journal Filesystem, c Config) (*Store, error) {
 	if data == nil || journal == nil || !c.Volume.Valid() || !c.Root.Valid() || c.Root.Home != c.Volume {
 		return nil, fmt.Errorf("%w: store identity", fsapi.Invalid)
 	}
+	if c.Trim && !c.Reuse {
+		return nil, fmt.Errorf("%w: Trim requires Reuse (S6, K2)", fsapi.Invalid)
+	}
 	if c.Limits.Objects == 0 {
 		c.Limits.Objects = 4096
 	}

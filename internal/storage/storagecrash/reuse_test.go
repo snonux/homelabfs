@@ -36,7 +36,7 @@ func init() {
 func reuseCases() []crashCase {
 	const ops = 60
 	var cs []crashCase
-	for _, h := range []failpoint.Name{failpoint.StorageCommitFlushed, failpoint.StorageCommitTailCovered, failpoint.StorageCommitPages, failpoint.StorageApplyMerged} {
+	for _, h := range []failpoint.Name{failpoint.StorageCommitFlushed, failpoint.StorageCommitTailCovered, failpoint.StorageCommitFloorChosen, failpoint.StorageCommitPages, failpoint.StorageApplyMerged} {
 		for _, k := range []uint64{1, 6} {
 			cs = append(cs, crashCase{Hook: h, Nth: k, Arm: armLive, Seed: 1, Ops: ops, Reuse: true})
 		}
@@ -54,7 +54,7 @@ func reuseCases() []crashCase {
 }
 
 // s5Points are the points reached only with Reuse on.
-var s5Points = []failpoint.Name{failpoint.StorageCommitFlushed, failpoint.StorageCommitTailCovered,
+var s5Points = []failpoint.Name{failpoint.StorageCommitFlushed, failpoint.StorageCommitTailCovered, failpoint.StorageCommitFloorChosen,
 	failpoint.RecoverIndexOpened, failpoint.RecoverIndexPass, failpoint.RecoverAnchored, failpoint.RecoverThroughChecked,
 	failpoint.RecoverAuthorized, failpoint.RecoverSuffixMeasured, failpoint.RecoverRedoWrite, failpoint.RecoverRedoCommitted,
 	failpoint.RecoverServing}

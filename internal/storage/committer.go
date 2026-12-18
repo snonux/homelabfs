@@ -63,8 +63,13 @@ type commitJob struct {
 	layer  *layer
 	record index.Checkpoint
 	hook   func(string) // the test hook at the cut, read off the worker
-	done   chan struct{}
-	err    error
+	// redo marks the one commit of a recovery (R8): C3 raises no floor
+	// for it and T2 does not run after it (I7).
+	redo bool
+	// blocked are the holders that kept the floor at C3 (status).
+	blocked []Blocked
+	done    chan struct{}
+	err     error
 }
 
 // cut moves the current layer to closing with the record of cut K (design
@@ -75,7 +80,8 @@ func (l *layered) cut(clean bool) (*commitJob, error) {
 	}
 	l.epoch++
 	t := l.totals.clone()
-	rec := index.Checkpoint{Epoch: l.epoch, Through: l.mark, Applied: l.mark.Frame, Totals: recordTotals(t), Clean: clean, Digests: l.digests}
+	rec := index.Checkpoint{Epoch: l.epoch, Through: l.mark, Applied: l.mark.Frame, NextFloor: l.cutSeal, Totals: recordTotals(t), Clean: clean, Digests: l.digests}
+	l.cutSeal = l.seal
 	l.closing, l.current = l.current, newLayer()
 	l.job = &commitJob{layer: l.closing, record: rec, done: make(chan struct{})}
 	return l.job, nil
@@ -203,8 +209,9 @@ func (s *Store) startCommit(clean bool) (*commitJob, error) {
 	// The journal mark is S5's (A2): with Reuse off the record stays as at
 	// S4b, with no mark (the default path unchanged).
 	if !s.config.Reuse {
-		job.record.Through, job.record.Applied = index.Mark{}, index.FrameRef{}
+		job.record.Through, job.record.Applied, job.record.NextFloor = index.Mark{}, index.FrameRef{}, index.Mark{}
 	}
+	job.redo, s.redoCommit = s.redoCommit, false
 	job.hook = s.hook()
 	job.hook("cut")
 	go s.runCommit(job)
@@ -338,5 +345,35 @@ func (s *Store) beforeCommit(job *commitJob) error {
 		return fmt.Errorf("%w: C2: record %d marks slot %d behind record %d at %d", fsapi.IO, job.record.Epoch, job.record.Through.Slots, prev.Epoch, prev.Through.Slots)
 	}
 	job.hook("commit-tail-covered")
+	s.chooseFloor(ctx, job)
+	job.hook("commit-floor-chosen")
 	return nil
+}
+
+// chooseFloor is C3 (storage step S6, design 5.5, plan 2): the record's
+// floor and next_floor. Floor and next_floor of record K-1 are the
+// previous committed record's. With Trim on, the floor becomes record
+// K-1's next_floor if every holder lets it go (ChooseFloor), so a floor
+// is always a SEAL with one more committed record above it than the
+// record that first named it (D4); the redo commit of a recovery raises
+// nothing and keeps the previous next_floor (I7). With Trim off the floor
+// is carried unchanged (a trimmed volume stays anchored) and next_floor
+// is none, so no record written with Trim off authorizes a trim.
+func (s *Store) chooseFloor(ctx context.Context, job *commitJob) {
+	var prev index.Checkpoint
+	if p := s.committed.Load(); p != nil {
+		prev = *p
+	}
+	rec := &job.record
+	switch {
+	case !s.config.Trim:
+		rec.Floor, rec.NextFloor = prev.Floor, index.Mark{}
+	case job.redo:
+		rec.Floor, rec.NextFloor = prev.Floor, prev.NextFloor
+	default:
+		rec.Floor, job.blocked = ChooseFloor(ctx, prev.Floor, prev.NextFloor, s.config.Holders)
+		if MarkSequence(rec.NextFloor) < MarkSequence(rec.Floor) {
+			rec.NextFloor = rec.Floor
+		}
+	}
 }

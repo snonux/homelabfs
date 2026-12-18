@@ -98,6 +98,7 @@ func (r *Result) applyNew(ctx context.Context, h history, selection Selection, s
 		if duplicate && old != sum {
 			return fsapi.Stale
 		}
+		h.noteSeal(r.Store, n, r.Slots)
 		if !duplicate {
 			op, eerr := operation(ctx, r.Store, h, e, r.Slots+1)
 			if eerr != nil {

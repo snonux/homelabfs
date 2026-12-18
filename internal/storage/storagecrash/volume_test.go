@@ -51,6 +51,9 @@ type volume struct {
 	Selection apply.Selection
 	// Reuse: every start reuses the latest workspace (S5, reuse_test.go).
 	Reuse bool
+	// Trim: storage.Config.Trim on as well, with small segments so the
+	// floor rises within a short workload (S6, trim_test.go).
+	Trim bool
 }
 
 // node is one process's view of the volume: its roots and its config.
@@ -156,6 +159,10 @@ func attach(t testing.TB, v volume, fp *failpoint.Registry) *node {
 	n.c.Reservations = n.open(filepath.Join(v.Base, "reservations"))
 	n.c.Selection = v.Selection
 	n.c.Storage.Failpoints = fp
+	if v.Trim {
+		n.c.Storage.Trim = true
+		n.c.Segment.MaximumBytes = trimSegmentBytes
+	}
 	if fp != nil {
 		n.c.Apply.Hook = func(ctx context.Context, b apply.Boundary) error {
 			return fp.Hit(ctx, failpoint.Name("apply."+string(b)))

@@ -154,6 +154,7 @@ func redoSuffix(ctx context.Context, s *storage.Store, h history, through int, s
 		if duplicate && old != identity {
 			return fmt.Errorf("%w: operation identity reused with different effect", fsapi.Stale)
 		}
+		h.noteSeal(s, n, result.Slots)
 		var op *storage.Operation
 		if !duplicate {
 			op, err = operation(ctx, s, h, entry, result.Slots+1)

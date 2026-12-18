@@ -125,6 +125,14 @@ func (s *Store) openKept(ctx context.Context) (rec index.Checkpoint, err error) 
 	}
 	l := s.cat
 	l.totals, l.digests, l.epoch, l.mark = r.totals, r.digests, rec.Epoch, rec.Through
+	// The last SEAL known at or below the mark: the record's next_floor
+	// (or its floor). Older than the true one is safe: next_floor only
+	// trails further (S6).
+	l.seal = rec.NextFloor
+	if MarkSequence(rec.Floor) > MarkSequence(l.seal) {
+		l.seal = rec.Floor
+	}
+	l.cutSeal = l.seal
 	s.committed.Store(&rec)
 	return rec, nil
 }
@@ -195,7 +203,7 @@ func (s *Store) dropAllSums(id fsapi.ObjectID) error {
 // nothing to skip.
 func (s *Store) RecoverDone(ctx context.Context) error {
 	s.mu.Lock()
-	s.redo = false
+	s.redo, s.redoCommit = false, true
 	s.mu.Unlock()
 	if err := s.flushLayer(ctx, false); err != nil {
 		return err

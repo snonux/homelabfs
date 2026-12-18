@@ -22,6 +22,7 @@ func TestStorageNames(t *testing.T) {
 		"storage.commit-flushed", "storage.commit-tail-covered",
 		"recover.index-opened", "recover.index-pass", "recover.anchored", "recover.through-checked", "recover.authorized",
 		"recover.suffix-measured", "recover.redo-write", "recover.redo-committed", "recover.serving", "recover.trust-index",
+		"storage.commit-floor-chosen",
 	}
 	names := failpoint.StorageNames()
 	if fmt.Sprint(names) != fmt.Sprint(want) {

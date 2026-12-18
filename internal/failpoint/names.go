@@ -135,6 +135,13 @@ const (
 	// here skips R3 and the index pass (a stale or corrupt record is then
 	// trusted). Never enabled outside the harness's mutant tests.
 	RecoverTrustIndex Name = "recover.trust-index"
+
+	// Storage step S6 (docs/design/Storage-core-S5-plan.md 6.3, task k55
+	// part 2).
+
+	// StorageCommitFloorChosen follows C3: the record's floor and next
+	// floor are chosen (reached with Reuse on, also with Trim off).
+	StorageCommitFloorChosen Name = "storage.commit-floor-chosen"
 )
 
 var storageNames = []Name{
@@ -147,6 +154,7 @@ var storageNames = []Name{
 	StorageCommitFlushed, StorageCommitTailCovered,
 	RecoverIndexOpened, RecoverIndexPass, RecoverAnchored, RecoverThroughChecked, RecoverAuthorized,
 	RecoverSuffixMeasured, RecoverRedoWrite, RecoverRedoCommitted, RecoverServing, RecoverTrustIndex,
+	StorageCommitFloorChosen,
 }
 
 // StorageNames returns a fresh list of the storage crash points, apply
