@@ -15,7 +15,7 @@
 Status: round 5 (2026-12-18): fill r1 stopped on B1-B3
 ([evidence](results/20261218-nfs7/README.md); fixed: [NFS7-lan-pin](NFS7-lan-pin.md)); B1-B3 pass on the real hosts.
 Fill r2 stopped on f2 down and B4 ([r2](results/20261218-nfs7-r2/README.md)); B4, R1, R2 and the W9
-record fixed ([NFS7-r2-fixes](NFS7-r2-fixes.md)); fill r3: W0 passed, W1-W3 applied, STOP at W4's dry run, rolled back ([r3](results/20261218-nfs7-r3/README.md)); dry runs fixed ([NFS7-r3-fixes](NFS7-r3-fixes.md)). Read with [NFS-guest-path](../NFS-guest-path.md), [Lab-operations](../Lab-operations.md),
+record fixed ([NFS7-r2-fixes](NFS7-r2-fixes.md)); fill r3: W0 passed, W1-W3 applied, STOP at W4's dry run, rolled back ([r3](results/20261218-nfs7-r3/README.md)); dry runs fixed ([NFS7-r3-fixes](NFS7-r3-fixes.md)); fill r4 W0 stopped on r3's keep dir ([r4](results/20261218-nfs7-r4/README.md)). Read with [NFS-guest-path](../NFS-guest-path.md), [Lab-operations](../Lab-operations.md),
 [Lab-replication](../Lab-replication.md), [Test-automation](../Test-automation.md).
 
 ## 0. Scope and hard rules

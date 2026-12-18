@@ -1,0 +1,17 @@
+# replication recheck before finishing, read-only, 2026-12-18T18:09:42Z
+Job: f3_to_f2_freebsd
+Type: push
+
+Replication:
+   Attempt #1
+   Status: done
+   Last Run: 2026-12-18 20:03:21 +0200 EET (lasted 3s)
+     zroot/bhyve/freebsd                 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab           DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab/hfs-test0 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab/hfs-test1 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab/hfs-test2 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/rocky                   DONE (step 1/1, 1.4 MiB/2.5 MiB) 
+   
+Pruning Sender:
+repl_done rc=0
