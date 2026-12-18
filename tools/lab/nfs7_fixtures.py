@@ -19,6 +19,7 @@ does not name. Answers the recording does not hold (the guest, `who`) are
 listed in NOT_RECORDED.
 """
 from pathlib import Path
+import json
 import re
 
 HERE = Path(__file__).resolve().parent
@@ -29,6 +30,7 @@ GIB = 1 << 30
 SNAP_SECTIONS = ('vm list', 'vmm', 'swap', 'sysctl', 'daemons', 'sockstat')
 LAN_MAC = '58:9c:fc:4c:38:84'   # rocky.conf network0_mac, recorded
 NIC_MAC = '58:9c:fc:0a:55:02'   # plan.json mac, recorded
+NIC_IF = 'enp0s5f1'            # network1's name after W5b (C5): net_id's name for 0:5:1, derived
 ROCKY_PID_C = '61234'           # Rocky's bhyve pid after W5b's start: unknown, any number
 GUEST_PID = '62345'             # hfs-test0's bhyve pid in W5: unknown, any number
 
@@ -57,11 +59,8 @@ EDITS = {
     'C6': ('C', 'ip -br link', 'not recorded: made from the addr section names and the recorded MACs'),
 }
 
-NOT_RECORDED = {
-    'who': 'root pts/0\n',
-    'uname -a@hfs-test0': 'FreeBSD hfs-test0\n',
-    'nmdm': 'crw-rw----  1 root  dialer  0x9b Dec 17 12:27 /dev/nmdm-rocky.1B\n',
-}
+NOT_RECORDED = {}    # filled at the end of this file (_not_recorded), from recorded values
+RECORDED_FORMS = {}  # likewise: answers in another command's form, each line a recorded excerpt
 
 
 def recorded(name):
@@ -164,6 +163,10 @@ def f3_b(guest=False):
         section(secs, 'vmm').append('hfs-test0')                                     # B7
         _free(secs, -_memory_pages(secs, 'hfs-test0'))                               # B8
     return secs
+
+
+# A NIC on a `bhyve devices:` line: slot, tap, MAC.
+DEVICE_NIC = re.compile(r'-s (0:\d+:\d+),virtio-net,(tap\d),mac=(\S+?)[ \]]')
 
 
 def _devices_c(line):
@@ -274,3 +277,151 @@ def mem_available(text):
     s = {l.split(':')[0]: int(l.split()[1]) for l in section(parse(text), 'sysctl')}
     above = max(0, s['kstat.zfs.misc.arcstats.size'] - s['kstat.zfs.misc.arcstats.c_min'])
     return (s['vm.stats.vm.v_free_count'] + s['vm.stats.vm.v_inactive_count']) * s['hw.pagesize'] + above
+
+
+# --- Answers W0 did not record ------------------------------------------------------------
+#
+# The tool tests need host answers W0 never read (other forms of a command,
+# states after a change, the guest, the rehearsal workstation). Each entry
+# below is built from recorded values (rocky-alias.txt, rocky-extra.txt,
+# f3.txt, plan.json) wherever one exists; what has no recorded source says
+# so in its comment. A test takes these from here, never from its own text.
+# Templates hold @NAME@ placeholders a fake fills at run time.
+
+PLAN = json.loads((REC.parent / 'plan.json').read_text())
+F3_IP = PLAN['f3'].split('/')[0]
+ROCKY_IP = PLAN['rocky'].split('/')[0]
+RUNNING = None  # set below: Rocky's recorded "Running (pid)" state
+
+
+def lan():
+    """Rocky's LAN facts, all recorded: interface, address, MAC, the NM
+    connection (name, UUID) and its binding (interface name, no MAC)."""
+    r, extra = rocky_a(), parse(recorded('rocky-extra.txt'))
+    name, state, addr = section(r, 'addr')[1].split()[:3]
+    conn = next(l.split(':') for l in section(r, 'nmcli') if l.split(':')[3:4] == [name])
+    bind = section(extra, 'nm enp0s5 binding')
+    return {'if': name, 'state': state, 'addr': addr, 'ip': addr.split('/')[0], 'mac': LAN_MAC,
+            'conn': conn[0], 'uuid': conn[1], 'bind_if': bind[1], 'bind_mac': bind[2],
+            'route_default': section(r, 'route')[0].rstrip()}
+
+
+def udev_lan(link_file=None):
+    """`udevadm info -q property` of the LAN NIC: recorded (rocky-extra.txt);
+    LINK_FILE replaces ID_NET_LINK_FILE (the state after W1's pin and reboot)."""
+    lines = section(parse(recorded('rocky-extra.txt')), 'udev naming')
+    if link_file:
+        lines = [('ID_NET_LINK_FILE=' + link_file) if l.startswith('ID_NET_LINK_FILE=') else l for l in lines]
+    return ''.join(l + '\n' for l in lines)
+
+
+def rocky_conf_file():
+    """rocky.conf as the file holds it (key="value"), from the recorded `sysrc -a`."""
+    return ''.join('%s="%s"\n' % tuple(l.split(': ', 1)) for l in section(f3_a(), 'rocky.conf'))
+
+
+def rocky_conf_file_c():
+    """rocky.conf in file form after W3's nic-apply (phase C, edit C3)."""
+    return ''.join('%s="%s"\n' % tuple(l.split(': ', 1)) for l in section(f3_c(), 'rocky.conf'))
+
+
+def vm_bhyve_log():
+    return ''.join(l + '\n' for l in section(f3_a(), 'vm-bhyve.log'))
+
+
+def vm_list(phase):
+    return ''.join(l + '\n' for l in section(PHASES[phase](), 'vm list'))
+
+
+def nft_chains(priority=None, drop_priority=False):
+    """`nft -a list chains` on Rocky: the table, chain and type lines of the
+    recorded ruleset (firewalld only). PRIORITY replaces filter_FORWARD's
+    priority, DROP_PRIORITY removes it: the refusal variations."""
+    out, chain = [], None
+    for l in section(rocky_a(), 'nft'):
+        t = l.strip()
+        if t.startswith('chain '):
+            chain = t.split()[1]
+        if t.startswith(('table ', 'chain ', 'type ')) or t == '}':
+            if t.startswith('type ') and chain == 'filter_FORWARD':
+                if priority:
+                    l = re.sub(r'priority [^;]+;', 'priority %s;' % priority, l)
+                if drop_priority:
+                    l = re.sub(r' priority [^;]+;', ';', l)
+            out.append(l)
+    return '\n'.join(out) + '\n'
+
+
+def dnf_listing(dep='gssproxy', repo='baseos', section_name='Installing dependencies:'):
+    """`dnf --assumeno install nfs-utils`: not recorded. nfs-utils' version
+    and repository are the recorded `dnf -C list available` ones; one
+    dependency line (gssproxy, which el9's nfs-utils requires) for the
+    refusal variations (DEP, REPO, SECTION_NAME)."""
+    ver = next(l.split()[1] for l in recorded('rocky-extra.txt').splitlines() if l.startswith('nfs-utils.'))
+    return (' Package        Architecture  Version            Repository   Size\n' + '=' * 64 + '\n'
+            'Installing:\n nfs-utils      x86_64        %s     baseos       431 k\n%s\n'
+            ' %-14s x86_64        0.8.4-6.el9        %-12s 108 k\n\nTransaction Summary\n'
+            % (ver, section_name, dep, repo))
+
+
+def _not_recorded():
+    global RUNNING
+    RUNNING = re.search(r'Running \(\d+\)', next(r for r in section(f3_a(), 'vm list') if r.startswith('rocky '))).group(0)
+    L = lan()
+    ver = next(l.split()[1] for l in recorded('rocky-extra.txt').splitlines() if l.startswith('nfs-utils.'))
+    hfslab_if = section(f3_a(), 'ifconfig')
+    start = next(i for i, l in enumerate(hfslab_if) if l.startswith('vm-hfslab:'))
+    end = next(i for i in range(start + 1, len(hfslab_if)) if not hfslab_if[i].startswith('\t'))
+    bridge = [l.replace('vm-hfslab', 'vm-hfsnfs').replace('172.31.253.', F3_IP.rsplit('.', 1)[0] + '.')
+              for l in hfslab_if[start:end]]
+    member = next(l for l in hfslab_if if l.strip().startswith('member: tap0 '))
+    route = next(l for l in section(f3_a(), 'routes') if l.startswith('172.31.253.0/24'))
+    listen = section(f3_a(), 'listen')
+    RECORDED_FORMS.update({  # another command's answer whose text is a recorded excerpt
+        'ifconfig member': member.strip() + '\n',
+        'sockstat header': listen[0] + '\n',
+    })
+    NOT_RECORDED.update({
+        # Other forms of recorded values: the LAN connection's UUID alone; the
+        # initramfs listing (not read) naming the recorded default .link file.
+        'nmcli GENERAL.CON-UUID': L['uuid'] + '\n',
+        'lsinitrd': next(l for l in section(parse(recorded('rocky-extra.txt')), 'udev naming')
+                         if l.startswith('ID_NET_LINK_FILE=')).split('=', 1)[1].lstrip('/') + '\n',
+        # Guest, f3 and console answers W0 did not read.
+        'who': 'root pts/0\n',  # Rocky's `who` with the operator's root ssh only: not recorded
+        'uname -a@hfs-test0': 'FreeBSD hfs-test0\n',  # the guest was not read in W0
+        'nmdm': 'crw-rw----  1 root  dialer  0x9b Dec 17 12:27 /dev/nmdm-rocky.1B\n',  # not listed in W0
+        # Rocky's LAN in the forms nfs7-rocky.sh reads (recorded values).
+        'ip -o -4 addr show': '2: %s    inet %s scope global %s\n' % (L['if'], L['addr'], L['if']),
+        'ip -o -4 addr show (C)': '2: %s    inet %s scope global %s\n5: %s    inet %s scope global %s\n'
+                                  % (L['if'], L['addr'], L['if'], NIC_IF, PLAN['rocky'], NIC_IF),
+        'ip -o link show': '2: %s: <%s> link/ether %s\n' % (L['if'], L['state'], L['mac']),
+        'ip -o link show (C)': '2: %s: <%s> link/ether %s\n5: %s: <DOWN> link/ether %s\n'
+                               % (L['if'], L['state'], L['mac'], NIC_IF, NIC_MAC),
+        'ip route get f3 (C)': '%s dev %s src %s\n' % (F3_IP, NIC_IF, ROCKY_IP),
+        'nmcli connection names': ''.join(l.split(':')[0] + '\n' for l in section(rocky_a(), 'nmcli')),
+        'udevadm (pinned)': udev_lan('/etc/systemd/network/10-hfs-lan.link'),
+        # Packages (versions from the recorded dnf cache).
+        'rpm -q nfs-utils (installed)': 'nfs-utils-%s.x86_64\n' % ver.split(':', 1)[1],
+        'dnf listing': dnf_listing(),
+        'dnf history': 'Transaction ID : @ID@\n',  # the id is the fake's; no history recorded
+        # nft after prep-net: the tool's own out chain on network1.
+        'nft out chain (C)': 'oifname %s counter packets @DROPS@ bytes 0 drop\n' % NIC_IF,
+        # Rocky mounts (no NFS mount was recorded; / is Rocky 9's default LVM root, not recorded).
+        'mountinfo /': '22 1 253:0 / / rw,relatime shared:1 - xfs /dev/mapper/rl-root rw\n',
+        'mountinfo pin': '36 35 0:52 / @MNT@ rw,relatime shared:1 - nfs %s:/ rw,vers=3\n' % F3_IP,
+        # f3 after W3: the bridge from the recorded vm-hfslab block, plan's address.
+        'ifconfig vm-hfsnfs': ''.join(l + '\n' for l in bridge),
+        'route hfsnfs': route.replace('172.31.253.', F3_IP.rsplit('.', 1)[0] + '.').replace('vm-hfslab', 'vm-hfsnfs') + '\n',
+        # f3 sockstat with the run daemon on the plan's port (format of the recorded listen lines).
+        'sockstat daemon': 'root    homelabfs  @PID@  3 tcp4  %s:%d      *:*\n' % (F3_IP, PLAN['port']),
+        # f3 swapinfo: the recorded swap section, its Used column a placeholder.
+        'swapinfo': ''.join(l + '\n' for l in section(f3_a(), 'swap')[:1]) + re.sub(
+            r'^(\S+\s+\d+\s+)0(\s)', r'\1@USED@\2', section(f3_a(), 'swap')[1]) + '\n',
+        # The off-lab rehearsal's workstation namespace (nfs7-rehearse.sh), not f3 or Rocky.
+        'rehearsal addr in use': '2: eth0    inet %s/30 brd %s.3 scope global eth0\n' % (F3_IP, F3_IP.rsplit('.', 1)[0]),
+        'rehearsal mountinfo': '40 30 0:50 / @MNT@ rw,relatime - nfs %s:/ rw,vers=3\n' % F3_IP,
+    })
+
+
+_not_recorded()
