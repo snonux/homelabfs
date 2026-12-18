@@ -57,11 +57,11 @@ marked **K1..K16** and listed in section 10.
 | Package | What it provides | Usable for k55? |
 |---|---|---|
 | `internal/index` | bbolt behind `Index` (`bolt.go`), model `index.Model`, record buckets, set digests, checkpoint record v1 (`checkpoint.go:48`): `Epoch`, marks `Through`, `Floor`, `NextFloor` (frame + history digest + prefix digest + slots), `Applied`, totals, `Clean`, digests, `LastPass`, CRC32C. bbolt opens with `NoSync` (`bolt.go:47`), a derived cache. | **Yes, the core.** The record already has every field S5 and S6 need; at S4 the marks are written as none and nothing trusts the record. |
-| `internal/storage` | Interval layer, cut, committer goroutine: C4 (one `Update`), C5 (reread and compare), C6 (drop layer) (`committer.go`); comment: "C1-C3 and C7-C9 are S5's and S6's". Block checksums (`sum`), verify on read, background pass (`pass.go`). Failpoints `cut`, `commit-pages`, `commit-meta`, `commit-reread`, `layer-dropped`, `hard-limit-wait`, `index-reset`, `index-keep`. | **Yes.** S5 adds C1-C3, C7, C8 and the flusher around the existing C4-C6; S6 adds C9. |
+| `internal/storage` | Interval layer, cut, committer goroutine: C4 (one `Update`), C5 (reread and compare), C6 (drop layer) (`committer.go`); comment: "C1-C3 and C7-C9 are S5's and S6's". Block checksums (`sum`), verify on read, background pass (`pass.go`). Committer test hooks `cut`, `commit-pages`, `commit-meta`, `commit-reread`, `layer-dropped`, `hard-limit-wait` (`committer.go`). Note: the failpoint registry (`failpoint.StorageNames()`), the apply points and `index-reset`, `index-keep` are **a65 (under review; merges before S5 code)**, not on `main`. | **Yes.** S5 adds C1-C3, C7, C8 and the flusher around the existing C4-C6; S6 adds C9. |
 | `internal/journal/segment` | v1 segments; `Recovery.PreviousSeal` anchors a retained suffix (`types.go:64`, checked at `recovery.go:222`); rotation in `Append` (`writer.go:116`-`:129`: seal, create, OPEN); `Cursor` for the verified tail (f55); `VerifyCheckpointSource`. | **Yes:** the anchored open (R2) exists in `segment`; `fsservice` refuses it today (`service.go:664`). |
 | `internal/checkpoint` | v1 baseline `Publish`, `Recover`, `Trim` (`checkpoint.go:208`): durable boundary file first, then unlink covered sealed segments oldest first, a directory sync after each, a crash hook per step. No importer outside its tests. | **Order only.** Its baseline copies all data and keeps every frame (design 1); retired by `p55` (D8). S6 copies the unlink order, not the package (K5). |
 | `internal/retention` | `Calculate`: pure floor per origin stream = minimum over eleven categories (replicas via `delivery.Derive`, pins, holds); unknown blocks. `Trim` (RC20, `trim.go:154`): leased unlink of **normal3 origin** streams (`s%020d.hfsn` files, reclaim intents). | **Shape only.** Neither touches the v1 stream `fsservice` writes. Its "minimum over holders, unknown blocks" shape is what C3 uses (section 2); its replica derivation is what `105`/`8r3` plug in. |
-| `internal/apply` | `history` keeps **every entry since genesis** plus a prefix digest per entry (`replay.go:106`); the history digest is one running SHA-256 (`replay.go:221`), not the D5 chain; sequence must equal index + 1 (`replay.go:236`); `prior()` looks back in that history (`operation.go:108`). | **Changed by S5 (chain) and S6 (window).** |
+| `internal/apply` | `history` keeps **every entry since genesis** plus a prefix digest per entry (`replay.go:106`); the history digest is one running SHA-256 (`replay.go:223`), not the D5 chain; sequence must equal index + 1 (`replay.go:236`); `prior()` looks back in that history (`operation.go:108`). | **Changed by S5 (chain) and S6 (window).** |
 | `internal/fsservice` | Start: `discover` reads the whole journal, `Replay` from genesis into a new workspace, `rebuildTail` (`commit_tail.go`). f55 tail per commit. `journalIndex`: 64 bytes per frame since genesis, capped at 4 MiB (`journal_index.go`). | **Changed:** start path (S5), anchor and window (S6). |
 
 What grows today and which step bounds it:
@@ -128,7 +128,7 @@ Each item names the design rule it implements. Nothing here deletes a
 segment; `Floor` and `NextFloor` stay none in every record S5 writes
 (`NextFloor` is computed and written from S6 on, K8).
 
-1. **Chain digest (D5).** Replace the running SHA-256 (`replay.go:221`)
+1. **Chain digest (D5).** Replace the running SHA-256 (`replay.go:223`)
    with `D(n) = SHA-256(D(n-1), length, frame, selected flag)`; carry it in
    `history`; f55's `AdvanceAppended` continues it. Property test of 4.1:
    for random histories and every cut, the carried value equals a full
@@ -195,7 +195,9 @@ segment; `Floor` and `NextFloor` stay none in every record S5 writes
 6. **B6 window limits:** 8 MiB segments (D7, scaled `I/2`), 131,072 frames
    and 512 MiB defaults, `Gj` in bytes, frames and segments (design 4.1,
    5.3); `SuspendRestart` and the controlled source/view paths refuse while
-   trim is on (design 9; K9).
+   trim is on (design 9; K9). This refusal is the design's minimal
+   fail-closed guard on the frozen 9p path, not new 9p work (Direction
+   item 2); the S6 task states this.
 7. **B7 switch** `storage.Config.Trim`, off by default; the config refuses
    `Trim` without `Reuse` (K2).
 8. **B8 suites and numbers:** T1/T2 crash cases, lost commit after a trim,
@@ -239,8 +241,9 @@ in code, not assumed:
 4. every payload file written up to `T(K+1)` was fsynced and read back (C1:
    I2 and F3);
 5. every holder of section 2 allowed it (C3);
-6. the segment is closed (has a SEAL) and is not the segment whose OPEN is
-   the first durable OPEN after the floor (section 7);
+6. the segment is closed (has a SEAL) and is followed by a verified OPEN
+   that names its SEAL: T2 keeps any segment not followed by such an OPEN
+   (section 7), so the journal never ends in an unlinked SEAL;
 7. the commit that made the floor is not the redo commit P+1 (I7).
 
 A test per condition removes it in isolation (a hook that fakes the
@@ -265,7 +268,7 @@ every file (with floor none, K3's rebuild).
 
 ### 6.3 Crash points for the a65 harness
 
-Existing names (a65) stay. New names, registered through
+Names marked (a65) come from the a65 harness, which is **under review and merges before S5 code**; on `main` today only the committer's test hooks exist (section 1). New names, registered through
 `failpoint.StorageNames()` so the coverage rule demands a case. Every point
 runs with SIGKILL (way b) and, except the bbolt ones, with the simulator
 under lose, keep and tear (way a, item A3). "Step" refers to the design.
@@ -389,6 +392,10 @@ It records after the last commit and after a clean and a killed restart:
 Assertions with reuse and trim on: journal bytes at most the hard-limit
 peak scaled to the interval (`5 x 2I + I/2`, design 5.5); frames and work
 counters at N = 64,000 at most twice those at N = 4,000 plus a constant;
+and a fixed upper bound in frames: at every point the retained journal holds
+at most `ceil(5 x 2I / f) + ceil((I/2) / f)` frames, `f` being the smallest
+frame of the workload (a one-byte write's MUTATION or COMMIT), and frames
+verified at restart stay under the same number, whatever N;
 history length within the window. With reuse on and trim off: effects redone
 bounded, frames verified still growing (the expected S5 shape, section 1).
 With both off: today's growth, unchanged. The numbers go into
@@ -408,7 +415,7 @@ on ZFS with the default interval.
 | K7 | Is the trim evaluated on every commit? | Yes, C3 of every commit (cheap: holders read values published at the cut); T2 only when the floor rose or leftovers exist. |
 | K8 | Does S5 write `next_floor`? | No. S5 writes `Floor` and `NextFloor` as none, so no S5 record can authorize a trim; S6 starts computing them. A volume that ran S5 and switches trim on raises its first floor two commits later. |
 | K9 | The frozen 9p controlled restart and controlled source/view read the whole history. | They refuse while `Trim` is on (design 9); with only `Reuse` on they keep working. |
-| K10 | A new workspace per start (`nfsdev/volume.go:231`) prevents reuse. | Reuse on: open the existing workspace; a refused one is kept and a new one rebuilt (K3). Reuse off: as today. |
+| K10 | A new workspace per start (`internal/nfsfront/nfsdev/volume.go:231`) prevents reuse. | Reuse on: open the existing workspace; a refused one is kept and a new one rebuilt (K3). Reuse off: as today. |
 | K11 | Background pass switch (S4 P10: "decided again at S5"). | Stays on, no switch. With reuse on a false mismatch now survives a restart, so a mismatch blocks and preserves; with floor none the K3 rebuild is the way out. |
 | K12 | Index `NoSync` with reuse on? | Off (bbolt syncs) whenever reuse is on; on, as today, when reuse is off. |
 | K13 | `b65`'s fix is not known yet. | S5 coding waits for it; section 7 lists what S6 needs from it; B3 adds the anchored cases if missing. |
