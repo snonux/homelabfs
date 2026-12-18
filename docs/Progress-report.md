@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-18 06:39Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-18 07:09Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -292,3 +292,4 @@ working mount.
 | 12-18 04:05 | 265 merged (deleted files free their space); S4b part 2 well advanced; h55 and q55 written; lab window tools in a third, test-only review | none | nothing to steer |
 | 12-18 06:05 | merged since 04:05Z: 365 (slow test 23 to 8 min), lab window tools (nothing run on the lab), q55, h55, 355, 965; S4b part 2 in its second review; rehearsal script for the lab window passed, three additions required before it runs on the laptop | none | nothing to steer; three report updates skipped because merges were in progress |
 | 12-18 06:39 | storage step S4 complete (S4b part 2 merged); new measurement: no save or read gets slower with stored data; rehearsal script in final review | none | lab gate b55 does not wait for S5/S6; S5's plan gets its own safety review; estimate 39% to 41% |
+| 12-18 07:09 | lab window rehearsal on the laptop: first run found a bug (the refuse-everything test server did not start), second run with the fix passed all steps; nothing left mounted; 005 sent back (permissions) | none | the fix gets a test and a review before it merges; the lab window waits for it |
