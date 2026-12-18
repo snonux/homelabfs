@@ -222,14 +222,15 @@ under Paul's standing rule, to keep a verified journal tail instead.
 file only the frames appended since the verified tail. Those frames pass the same
 decode, sequence, segment digest, OPEN/SEAL, filename and stream checks as a
 complete read. They must continue the tail and the applied history, with the
-history digest carried forward from its saved hash state. The commit's own
+history digest's chain carried forward from its last value `D(n)`. The commit's own
 durability proof is unchanged: its bytes are synced and read back from the
 file before it is applied or acknowledged. As before f55, the read-back goes
 through the operating system's cache (page cache or ARC); it proves the frames
 are in the file, not that the media returns them. No on-disk format changed. The digest is
-`SHA-256` over `len ‖ bytes ‖ selected-flag` per frame in source order, which is
-append-only, so carrying its state forward equals recomputing it (property test
-`TestAppendHistoryEqualsReadHistory`).
+the chain `D(n) = SHA-256(D(n-1) ‖ len ‖ bytes ‖ selected-flag)` per frame in
+source order ([Apply engine](Apply-engine.md); task k55 A1), so carrying its
+last value forward equals recomputing it (property tests
+`TestAppendHistoryEqualsReadHistory`, `TestChainDigestFromAnchor`).
 
 **Complete verification** (a fresh reader through `Recover` plus `apply.Advance`,
 which compares every frame with the applied history) still runs, and any
