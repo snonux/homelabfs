@@ -356,12 +356,14 @@ def dnf_listing(dep='gssproxy', repo='baseos', section_name='Installing dependen
     """`dnf --assumeno install nfs-utils`: not recorded. nfs-utils' version
     and repository are the recorded `dnf -C list available` ones; one
     dependency line (gssproxy, which el9's nfs-utils requires) for the
-    refusal variations (DEP, REPO, SECTION_NAME)."""
+    refusal variations (DEP, REPO, SECTION_NAME). The dependency's version
+    is not recorded: it carries nfs-utils' recorded one (the tool reads
+    names, repositories and sections, not versions)."""
     ver = next(l.split()[1] for l in recorded('rocky-extra.txt').splitlines() if l.startswith('nfs-utils.'))
     return (' Package        Architecture  Version            Repository   Size\n' + '=' * 64 + '\n'
             'Installing:\n nfs-utils      x86_64        %s     baseos       431 k\n%s\n'
-            ' %-14s x86_64        0.8.4-6.el9        %-12s 108 k\n\nTransaction Summary\n'
-            % (ver, section_name, dep, repo))
+            ' %-14s x86_64        %s     %-12s 108 k\n\nTransaction Summary\n'
+            % (ver, section_name, dep, ver, repo))
 
 
 def _not_recorded():
@@ -419,7 +421,7 @@ def _not_recorded():
         'swapinfo': ''.join(l + '\n' for l in section(f3_a(), 'swap')[:1]) + re.sub(
             r'^(\S+\s+\d+\s+)0(\s)', r'\1@USED@\2', section(f3_a(), 'swap')[1]) + '\n',
         # The off-lab rehearsal's workstation namespace (nfs7-rehearse.sh), not f3 or Rocky.
-        'rehearsal addr in use': '2: eth0    inet %s/30 brd %s.3 scope global eth0\n' % (F3_IP, F3_IP.rsplit('.', 1)[0]),
+        'rehearsal addr in use': '2: eth0    inet %s/30 scope global eth0\n' % F3_IP,
         'rehearsal mountinfo': '40 30 0:50 / @MNT@ rw,relatime - nfs %s:/ rw,vers=3\n' % F3_IP,
     })
 
