@@ -333,6 +333,14 @@ what it makes weaker:
   counts are checked when a command is admitted, not when an effect is
   applied, replayed or loaded from an image, so a reopen never fails on a
   count limit that admission enforced (plan decision P3).
+- **Crash-pinned orphans on NFS (task 265).** The NFS front end keeps a
+  journaled lookup pin on up to `References` (1024) recently used files for
+  up to `IdleRelease` (300 s). After a kill or power loss those pins stay
+  active, and the local reclamation policy never fences, so such a file
+  deleted later keeps its budget until a fenced reclaim (S6). Before 265
+  the window was one call. No pinned data is ever freed (fail closed). The
+  start sweep reclaims only orphans without an active pin; a sweep error
+  that blocked the volume fails the open.
 
 ## Performance consequence and validation
 
