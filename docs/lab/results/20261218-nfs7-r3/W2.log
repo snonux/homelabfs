@@ -1,0 +1,24 @@
+==== WINDOW 2026-12-18T15:51:28Z: W2 (a) dry run
+== W2 2026-12-18T15:51:28Z dry run
++ vms.sh --approved-action stop-rocky
+RESULT PASS W2
+==== WINDOW 2026-12-18T15:51:37Z: W2 (b) comparison with plan §6 W2
+- replication idle, who empty (B4), rocky-iormesh-check clean (W2-iormesh.txt), then '+ vms.sh --approved-action stop-rocky': expected order and checks: MATCH
+Verdict: MATCH -> (c) apply.
+==== W2 vm list before (ssh f3 vm list):
+==== WINDOW 2026-12-18T15:51:37Z: W2 (c) apply
+== W2 2026-12-18T15:51:37Z apply
+Sending ACPI shutdown to rocky
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+RESULT PASS W2
+==== WINDOW W2 (d) result: PASS (state.json W2 passed)
+- the extra "vm list before" above failed (run without doas; read-only, nothing done); the before state is the dry run's (Rocky running, W2-iormesh.txt) and W1b's lan-check at 15:50Z
+- after (W2-after.txt): rocky Stopped, no vmm context, swap 0; freebsd, hfs-test0..2, iom1-3 Stopped. Clean ACPI stop (vm stop), within the 120 s bound, never forced.

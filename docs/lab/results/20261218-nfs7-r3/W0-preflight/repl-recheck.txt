@@ -1,0 +1,21 @@
+# replication recheck before finishing, read-only, 2026-12-18T15:39:39Z
+## ssh f3 doas -n zrepl status --mode dump, through the driver's repl_done (push job section shown)
+Job: f3_to_f2_freebsd
+Type: push
+
+Replication:
+   Attempt #1
+   Status: done
+   Last Run: 2026-12-18 17:33:52 +0200 EET (lasted 35s)
+   NOTE: not all steps could be size-estimated, total estimate is likely imprecise!
+     zroot/bhyve/freebsd                 DONE (step 15/15, 24.2 KiB/8.5 KiB) (some steps lack size estimation) 
+     zroot/bhyve/homelabfs-lab           DONE (step 16/16, 25.8 KiB/9.1 KiB) (some steps lack size estimation) 
+     zroot/bhyve/homelabfs-lab/hfs-test0 DONE (step 15/15, 24.2 KiB/8.5 KiB) (some steps lack size estimation) 
+     zroot/bhyve/homelabfs-lab/hfs-test1 DONE (step 15/15, 24.2 KiB/8.5 KiB) (some steps lack size estimation) 
+     zroot/bhyve/homelabfs-lab/hfs-test2 DONE (step 15/15, 24.2 KiB/8.5 KiB) (some steps lack size estimation) 
+     zroot/bhyve/rocky                   DONE (step 15/15, 118.9 MiB/90.0 MiB) (some steps lack size estimation) 
+   
+Pruning Sender:
+repl_done rc=0
+## laptop: ping -c1 -W2 f2
+f2 answers

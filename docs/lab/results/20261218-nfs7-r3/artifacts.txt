@@ -1,0 +1,15 @@
+8877b60adefb92ea67a9c0e620f1da53d47f18fec011e0acc8cf25d971cc6433  /home/paul/git/homelabfs/.claude/worktrees/agent-a2710ac7297690ae8/docs/lab/results/20261218-nfs7-r3/homelabfs.bin
+890bb3b3948bec70455298deccee354ac525d89cf1a72d6121faa9cde7cd255a  /home/paul/git/homelabfs/.claude/worktrees/agent-a2710ac7297690ae8/docs/lab/results/20261218-nfs7-r3/nfsfront.test.bin
+c22bafb3ffb10a1fafda80ceeb1f506c9a5cd52299782734886e9fc824a6f68f  /home/paul/git/homelabfs/.claude/worktrees/agent-a2710ac7297690ae8/tools/lab/vms.sh
+4e2c73d285bae21bd23e56e6a306af91e6c6353bbb2d5d0ef2c9744ed6920301  /home/paul/git/homelabfs/.claude/worktrees/agent-a2710ac7297690ae8/tools/lab/nfs7-net.sh
+4dc5165306eb5062214fcec6eae68f796d088ee71f2a5bed1310a00ba108bed6  /home/paul/git/homelabfs/.claude/worktrees/agent-a2710ac7297690ae8/tools/lab/nfs7-rocky.sh
+864f7dc8cd6c37a9ec3cc7130f566ade410bfdf1f3f969626fd6a594ac0b0051  /home/paul/git/homelabfs/.claude/worktrees/agent-a2710ac7297690ae8/tools/lab/nfs7-serve.sh
+9f525f083acd7b96d9e42a4c647524947671631f8de8ed9c656e59b11d3acb43  /home/paul/git/homelabfs/.claude/worktrees/agent-a2710ac7297690ae8/tools/lab/nfs7-client.sh
+bdf1836bccd718dd62e00082d8ce2c14c6f4765ddc0079396e7a5c3e01506c2d  /home/paul/git/homelabfs/.claude/worktrees/agent-a2710ac7297690ae8/tools/lab/nfs7-client.py
+16cccae1d3f4829c3c84ee623506b99ad0fdbda4bc66e0f87b35f98dcaa0b20e  /home/paul/git/homelabfs/.claude/worktrees/agent-a2710ac7297690ae8/tools/lab/nfs7-window.sh
+# workstation go env at the r3 build (N1; review: the cloud toolchain gives other hashes)
+GOAMD64=v1
+GOFLAGS=
+GOVERSION=go1.27.4-X:nodwarf5
+GOTOOLCHAIN=local
+go version: go version go1.27.4-X:nodwarf5 linux/amd64

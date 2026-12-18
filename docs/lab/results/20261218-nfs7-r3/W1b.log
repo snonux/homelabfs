@@ -1,0 +1,51 @@
+==== WINDOW 2026-12-18T15:48:32Z: W1b (a) dry run on the REAL gate (N5: no scratch copy; W1 applied and passed)
+== W1b 2026-12-18T15:48:32Z dry run
+console: crw--w----  1 root tty 0x6a Dec 17 12:27 /dev/nmdm-rocky.1B vnc 127.0.0.1:5900 
++ vms.sh --approved-action stop-rocky
+dry run: admission projected as after stop-rocky (Rocky's vmm context dropped, available = W0's M0 14900131832 + 12 GiB)
+admission: available 27785033720 bytes
++ vms.sh --approved-action start-rocky
++ wait for ssh; nfs7-rocky.sh lan-check
+RESULT PASS W1b
+==== WINDOW 2026-12-18T15:48:43Z: W1b (b) comparison with plan §6 W1b and NFS7-lan-pin "The proof"
+- console check: VNC 127.0.0.1:5900 listening (R2: only VNC counts): MATCH
+- W2's checks (replication idle, who empty, iormesh clean) passed, stop printed '+ vms.sh --approved-action stop-rocky': MATCH
+- §2 admission on the projection (W0 M0 14900131832 + 12 GiB = 27785033720 B >= 13 GiB; no guest, no foreign VM, swap 0): MATCH
+- '+ vms.sh --approved-action start-rocky', then '+ wait for ssh; nfs7-rocky.sh lan-check' (lan-check incl. port 111 runs only after the real start): MATCH
+- real gate (state.json W1 passed), no projection: MATCH (N5)
+Verdict: MATCH -> (c) apply.
+==== WINDOW 2026-12-18T15:48:43Z: W1b (c) apply
+== W1b 2026-12-18T15:48:45Z apply
+console: crw--w----  1 root tty 0x6a Dec 17 12:27 /dev/nmdm-rocky.1B vnc 127.0.0.1:5900 
+Sending ACPI shutdown to rocky
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+admission: available 15002439096 bytes
+Starting rocky
+  * found guest in /zroot/bhyve/rocky
+  * booting...
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+initramfs: -rw-r--r--   1 root     root        41440 Sep 12 15:54 usr/lib/modules/5.14.0-741.35.1.el9_9.x86_64/kernel/drivers/net/virtio_net.ko.xz
+initramfs: -rw-r--r--   1 root     root          763 Sep 12 15:54 usr/lib/systemd/network/99-default.link
+PASS lan-check: 10.20.0.123 on enp0s5 (58:9c:fc:4c:38:84), named by /etc/systemd/network/10-hfs-lan.link, connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 bound by MAC
+RESULT PASS W1b
+==== WINDOW W1b (d) result: PASS (state.json W1b passed)
+- clean ACPI stop (vm stop), rocky Stopped; real admission 15002439096 B available (>= 13 GiB) with Rocky stopped; vm start; SSH back; boot 17:49:07 EET
+- kernel 5.14.0-741.35.1.el9_9 (= W0); lan-check: 10.20.0.123 on enp0s5 (58:9c:fc:4c:38:84), ID_NET_LINK_FILE=/etc/systemd/network/10-hfs-lan.link, connection bound by MAC; nothing on port 111 (lan-check's R1 check, and ss: 0 lines); who empty
+- iom1-3, freebsd, hfs-test0..2 Stopped throughout
+- Observation (plan: "an initramfs that names the NIC first would show here"): lsinitrd lists virtio_net.ko.xz and only 99-default.link; the journal shows "enp0s5: renamed from eth0" at 17:49:07, before "Switching root" at 17:49:08, so the initramfs named the NIC (99-default.link), and the real root's udev then applied 10-hfs-lan.link (same name, no second rename). Once slot 5 is multi-function the initramfs will name the LAN NIC enp0s5f0; Rocky's systemd 252 man page (systemd.net-naming-scheme, v240) says devices are renamed again by the configuration unless NamePolicy=keep, and 10-hfs-lan.link has Name=enp0s5 without keep, so the real root renames it back to enp0s5. Second layer: the connection is bound by MAC. W5b's lan-check --with-nic is the check; its failure path keeps SSH (MAC binding) and runs W3's rollback. Not a difference from the plan's expected output; proceeding.
