@@ -1,0 +1,44 @@
+== W1 2026-12-18T15:38:30Z dry run
+DRY RUN: nothing is changed (add --apply)
+package nfs-utils is not installed
+Last metadata expiration check: 1:54:24 ago on Fri 18 Dec 2026 15:44:07 EET.
+Dependencies resolved.
+================================================================================
+ Package               Architecture  Version                Repository     Size
+================================================================================
+Installing:
+ nfs-utils             x86_64        1:2.5.4-45.el9         baseos        434 k
+Installing dependencies:
+ gssproxy              x86_64        0.8.4-7.el9            baseos        108 k
+ libev                 x86_64        4.33-6.el9             baseos         51 k
+ libnfsidmap           x86_64        1:2.5.4-45.el9         baseos         60 k
+ libverto-libev        x86_64        0.3.2-3.el9            baseos         13 k
+ python3-pyyaml        x86_64        5.4.1-6.el9            baseos        191 k
+ quota                 x86_64        1:4.09-4.el9           baseos        188 k
+ quota-nls             noarch        1:4.09-4.el9           baseos         76 k
+ rpcbind               x86_64        1.2.6-7.el9_8.1        baseos         55 k
+ sssd-nfs-idmap        x86_64        2.9.9-3.el9            baseos         36 k
+
+Transaction Summary
+================================================================================
+Install  10 Packages
+
+Total download size: 1.2 M
+Installed size: 3.5 M
+Operation aborted.
++ dnf -y install --setopt=install_weak_deps=False nfs-utils
++ systemctl disable --now rpcbind.socket rpcbind.service
+DRY RUN: nothing is changed (add --apply)
+LAN: 10.20.0.123 on enp0s5 (58:9c:fc:4c:38:84), connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 if=enp0s5 mac=none
++ install -m 0644 /etc/systemd/network/10-hfs-lan.link <<
+# HomelabFS NFS7 (task a55, plan W1): keep Rocky's LAN NIC named enp0s5
+# when network1 makes PCI slot 5 multi-function. Rollback: nfs7-rocky.sh
+# lan-unpin (only once network1 is gone), then a clean reboot.
+[Match]
+MACAddress=58:9c:fc:4c:38:84
+
+[Link]
+Name=enp0s5
++ nmcli connection modify 7e548eda-d2b1-4766-8c8c-98e331ac0e30 802-3-ethernet.mac-address 58:9c:fc:4c:38:84 connection.interface-name 
+PASS lan-pin (applies at the next boot: W1b)
+RESULT PASS W1

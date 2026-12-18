@@ -1,0 +1,9 @@
+# B3 recheck, 2026-12-18T15:38:30Z: the driver's repl_done on W0's recorded dump
+rc=0
+Job: f3_to_f2_freebsd
+   Status: done
+   Status: Done
+   Status: Done
+   Status: Waiting
+Job: local_zfs_snapshots
+   Status: ExecErr

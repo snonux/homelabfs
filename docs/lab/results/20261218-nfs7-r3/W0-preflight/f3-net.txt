@@ -1,0 +1,88 @@
+DRY RUN: nothing is changed (add --apply)
+f3 state for nfs7-20261218-r3 (read-only)
+rocky: (53521)
+switch hfsnfs: absent
+forwarding: 0
+rocky.conf network1 keys: 
+rocky.conf sha256: c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581
+pf: Status: Enabled for 10 days 06:25:20          Debug: Urgent
+slots of Rocky's last bhyve start:
+  0:7:0 virtio-9p
+  0:0:0 hostbridge
+  0:31:0 lpc
+  0:4:0 nvme
+  0:5:0 virtio-net
+  0:6:0 fbuf
+vm-bhyve slot code (read-only, for the reviewer):
+  17:    local _opts _devices _slot _bus=0 _maxslots=31 _install_slot _func=0 _taplist _exit _passdev
+  48:    config::get "_slot" "start_slot" "4"
+  49:    config::get "_install_slot" "install_slot" "3"
+  180:                _iso_dev="-s ${_install_slot}:0,ahci-cd,${_iso},ro,bootindex=1"
+  182:                _iso_dev="-s ${_install_slot}:0,ahci-hd,${_iso},ro"
+  189:            _iso_dev="-s ${_install_slot}:0,ahci-cd,${vm_dir}/.config/null.iso"
+  468:# @modifies _devices _slot _bus
+  501:        if [ ${_func} -ge 8 ]; then
+  502:            _func=0
+  503:            _slot=$((_slot + 1))
+  505:	if [ ${_slot} -ge ${_maxslots} ]; then
+  506:	    _slot=0
+  529:                        _devices="${_devices} -s ${_bus}:${_slot}:${_func},ahci${_ahci}"
+  540:            _devices="${_devices} -s ${_bus}:${_slot}:${_func},${_type},${_path}"
+  548:                _slot=$((_slot + 1))
+  551:                _func=$((_func + 1))
+  557:	if [ ${_slot} -ge ${_maxslots} ]; then
+  558:	    _slot=0
+  568:        _devices="${_devices} -s ${_slot}:${_func},ahci${_ahci}"
+  569:        [ -n "${_uefi}" ] && _slot=$((_slot + 1))
+  575:        _slot=$((_slot + 1))
+  576:        _func=0
+  578:    if [ ${_slot} -ge ${_maxslots} ]; then
+  579:	_slot=0
+  591:# @modifies _devices _slot _bus _taplist _func
+  601:        if [ ${_func} -ge 8 ]; then
+  602:            _func=0
+  603:            _slot=$((_slot + 1))
+  605:	if [ ${_slot} -ge ${_maxslots} ]; then
+  606:	    _slot=0
+  616:        _slot=$((_slot + 1))
+  617:        _func=0
+  619:    if [ ${_slot} -ge ${_maxslots} ]; then
+  620:        _slot=0
+  628:# @modifies _devices _slot
+  633:        _devices="${_devices} -s ${_bus}:${_slot}:0,virtio-rnd"
+  634:        _slot=$((_slot + 1))
+  636:    if [ ${_slot} -ge ${_maxslots} ]; then
+  637:        _slot=0
+  696:    _devices="${_devices} -s ${_bus}:${_slot}:0,fbuf,${_fbuf_conf}"
+  697:    _slot=$((_slot + 1))
+  698:    if [ ${_slot} -ge ${_maxslots} ]; then
+  699:        _slot=0
+  729:        _devices="${_devices} -s ${_bus}:${_slot}:0,xhci,tablet"
+  730:        _slot=$((_slot + 1))
+  732:    if [ ${_slot} -ge ${_maxslots} ]; then
+  733:        _slot=0
+  745:        _devices="${_devices} -s ${_bus}:${_slot}:0,hda,play=${_play}"
+  751:        _slot=$((_slot + 1))
+  753:    if [ ${_slot} -ge ${_maxslots} ]; then
+  754:        _slot=0
+  762:# @modifies _devices _slot
+  785:    _devices="${_devices} -s ${_bus}:${_slot}:0,virtio-console${_dev_str}"
+  786:    _slot=$((_slot + 1))
+  787:    if [ ${_slot} -ge ${_maxslots} ]; then
+  788:        _slot=0
+  798:# @modifies _devices _slot _bus _opts _wiredmem
+  801:    local _dev _options _orig_slot _func=0
+  802:    local _last_orig_slot
+  815:            _orig_slot=${_dev%%/*}
+  820:            if [ -n "${_last_orig_slot}" -a "${_last_orig_slot}" != "${_orig_slot}" ]; then
+  821:                _slot=$((_slot + 1))
+  822:                _func=0
+  825:        if [ ${_slot} -ge ${_maxslots} ]; then
+  826:            _slot=0
+  831:            _devices="${_devices} -s ${_bus}:${_slot}:${_func},passthru,${_dev}${_options:+,${_options}}"
+  832:            _last_orig_slot=${_orig_slot}
+  833:            _func=$((_func + 1))
+  840:        _slot=$((_slot + 1))
+  845:    if [ ${_slot} -ge ${_maxslots} ]; then
+  846:        _slot=0
+PASS slot check: network1 gets 0:5:1, free (slot 0:5 becomes multi-function: Rocky's LAN pin of W1 must hold)

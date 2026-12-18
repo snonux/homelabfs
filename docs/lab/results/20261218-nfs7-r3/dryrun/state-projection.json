@@ -1,0 +1,11 @@
+{
+ "W0": {
+  "outcome": "passed",
+  "utc": "2026-12-18T15:38:08Z",
+  "why": ""
+ },
+ "W1": {
+  "outcome": "passed",
+  "why": "PROJECTION: W1 ran as a dry run only; the driver gates W1b on W1 applied"
+ }
+}
