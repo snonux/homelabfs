@@ -205,6 +205,9 @@ func (s *Store) merge(ov *overlay, receipt Receipt) {
 	s.receipts[receipt.Sequence] = receipt
 	s.index.opids[receipt.ID] = receipt.Sequence
 	t.Receipts++
+	if s.cat != nil {
+		s.cat.mirror(s, ov, receipt)
+	}
 }
 
 // install writes op's afterimages into the overlay, checking each against

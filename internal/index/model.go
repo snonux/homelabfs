@@ -18,6 +18,7 @@ type Model struct {
 	undo    [][]undoRecord
 	closed  bool
 	history bool
+	layout  *Layout
 }
 
 type undoRecord struct {
@@ -26,15 +27,19 @@ type undoRecord struct {
 	existed     bool
 }
 
-// NewModel returns an empty model index with the format marker. With
-// history, it keeps undo records for Rollback; without, it keeps none, so
-// its memory follows the live records only.
-func NewModel(history bool) *Model {
-	m := &Model{data: map[string]map[string][]byte{}, history: history}
-	for _, b := range Buckets {
+// NewModel returns an empty model index of layout V1 with the format
+// marker. With history, it keeps undo records for Rollback; without, it
+// keeps none, so its memory follows the live records only.
+func NewModel(history bool) *Model { return NewModelLayout(history, V1) }
+
+// NewModelLayout is NewModel for a given layout (nil is V1).
+func NewModelLayout(history bool, layout *Layout) *Model {
+	layout = layoutOr(layout)
+	m := &Model{data: map[string]map[string][]byte{}, history: history, layout: layout}
+	for _, b := range layout.Buckets {
 		m.data[b] = map[string][]byte{}
 	}
-	m.data[Meta][string(FormatKey)] = seal(Meta, FormatKey, formatValue())
+	m.data[Meta][string(FormatKey)] = seal(Meta, FormatKey, layout.formatValue())
 	return m
 }
 
@@ -108,7 +113,7 @@ func (m *Model) Update(fn func(Writer) error) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var undo []undoRecord
-	for _, b := range Buckets {
+	for _, b := range m.layout.Buckets {
 		keys := make([]string, 0, len(tx.pending[b]))
 		for k := range tx.pending[b] {
 			keys = append(keys, k)
@@ -156,7 +161,7 @@ func (t *modelTx) raw(bucket, key string) ([]byte, bool) {
 }
 
 func (t *modelTx) Get(bucket string, key []byte) ([]byte, bool, error) {
-	if err := knownBucket(bucket); err != nil {
+	if err := t.m.layout.knownBucket(bucket); err != nil {
 		return nil, false, err
 	}
 	counted(1)
@@ -169,7 +174,7 @@ func (t *modelTx) Get(bucket string, key []byte) ([]byte, bool, error) {
 }
 
 func (t *modelTx) Scan(bucket string, prefix, from []byte, limit int, fn func(key, value []byte) error) error {
-	if err := knownBucket(bucket); err != nil {
+	if err := t.m.layout.knownBucket(bucket); err != nil {
 		return err
 	}
 	if bytes.Compare(from, prefix) < 0 {
@@ -212,7 +217,7 @@ func (t *modelTx) Scan(bucket string, prefix, from []byte, limit int, fn func(ke
 }
 
 func (t *modelTx) Put(bucket string, key, value []byte) error {
-	if err := knownBucket(bucket); err != nil {
+	if err := t.m.layout.knownBucket(bucket); err != nil {
 		return err
 	}
 	if t.pending == nil {
@@ -228,7 +233,7 @@ func (t *modelTx) Put(bucket string, key, value []byte) error {
 }
 
 func (t *modelTx) Delete(bucket string, key []byte) error {
-	if err := knownBucket(bucket); err != nil {
+	if err := t.m.layout.knownBucket(bucket); err != nil {
 		return err
 	}
 	if t.pending == nil {
