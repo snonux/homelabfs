@@ -228,3 +228,38 @@ func TestSegmentUnlinksAreTrimAndAbandonedOnly(t *testing.T) {
 		t.Fatalf("unlinks %v, want %v", got, want)
 	}
 }
+
+// callRecorder records the unlinks and directory syncs a trim makes.
+type callRecorder struct {
+	Backend
+	calls []string
+}
+
+func (c *callRecorder) Unlink(ctx context.Context, p string) error {
+	c.calls = append(c.calls, "unlink "+filepath.Base(p))
+	return c.Backend.Unlink(ctx, p)
+}
+
+func (c *callRecorder) SyncDir(ctx context.Context, p string) error {
+	c.calls = append(c.calls, "syncdir")
+	return c.Backend.SyncDir(ctx, p)
+}
+
+// TestTrimClosedSyncsAfterEachUnlink (S6, plan 4 item 2; review k55s6
+// round 1 point 3, mutant T03): T2 unlinks the oldest segment first and
+// syncs the directory after each unlink, before the next, so a power cut
+// never makes a later unlink durable without an earlier one.
+func TestTrimClosedSyncsAfterEachUnlink(t *testing.T) {
+	sim, s, r := trimStream(t, 12)
+	rec := &callRecorder{Backend: sim}
+	if _, err := TrimClosed(context.Background(), rec, s, Limits{}, *r.Segments[2].Seal, nil); err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, seg := range r.Segments[:3] {
+		want = append(want, "unlink "+filepath.Base(seg.Name), "syncdir")
+	}
+	if !slices.Equal(rec.calls, want) {
+		t.Fatalf("backend calls %q, want %q", rec.calls, want)
+	}
+}
