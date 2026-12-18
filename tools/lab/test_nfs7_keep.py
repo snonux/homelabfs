@@ -26,6 +26,11 @@ import test_nfs7_window as W
 RUN_R4 = 'nfs7-20261218-r4'
 R3 = 'nfs7-20261218-r3'
 R4_STOP = 'W0: an hfs-nfs7-* directory exists that no record explains'
+# The non-root run (setpriv nobody) reads a checkout it does not own: git
+# refuses it and W0 fails closed ("git ls-files failed"). Only this test's
+# git calls trust the checkout; the driver is unchanged.
+GIT_ENV = dict(os.environ, GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='safe.directory',
+               GIT_CONFIG_VALUE_0=str(W.HERE.parent.parent))
 
 
 def keep_hosts(f3=None, rocky=None):
@@ -51,7 +56,8 @@ class W0Keep(unittest.TestCase):
         for n, text in hosts.items():
             (self.t / n).write_text(text)
         p = subprocess.run(['bash', '-c', 'source "$1"; RUN=$2; w0_checks "$3" "$4" 0', 'w0', str(W.SCRIPT), run,
-                            str(self.t / 'f3'), str(self.t / 'rocky')], capture_output=True, text=True, timeout=60)
+                            str(self.t / 'f3'), str(self.t / 'rocky')], capture_output=True, text=True, timeout=60,
+                           env=GIT_ENV)
         return p.returncode, p.stdout + p.stderr
 
     def stops(self, hosts, want, run=RUN_R4):
@@ -108,6 +114,16 @@ class W0Keep(unittest.TestCase):
         """r4's f3 read as recorded (old tools): no keep section."""
         drop = lambda s: s.remove(['keep', fx.section(s, 'keep')])
         self.stops(keep_hosts(f3=drop), "the f3 read has no 'keep' section")
+
+    def test_unreadable_evidence_fails_closed(self):
+        """git ls-files failing (no checkout) stops W0."""
+        hosts = keep_hosts()
+        for n, text in hosts.items():
+            (self.t / n).write_text(text)
+        p = subprocess.run(['bash', '-c', 'source "$1"; RUN=$2; REPO=$3; w0_checks "$4" "$5" 0', 'w0', str(W.SCRIPT), RUN_R4,
+                            str(self.t), str(self.t / 'f3'), str(self.t / 'rocky')], capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn('f3 keep: %s: git ls-files failed' % R3, p.stdout)
 
     def test_missing_journal_stops(self):
         no_j = lambda k: [l for l in k if 'net.journal' not in l]
