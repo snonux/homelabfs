@@ -340,10 +340,8 @@ mark_pinned() {
 	say "PINNED: a mount from 172.31.254.1 is left; server, switch, NIC, connection, table and holder stay"
 	f3_tool nfs7-serve.sh pin --run "$RUN" --set "${AF[@]}" || true
 	[ "$APPLY" = 1 ] || return 0
-	{
-		printf 'PINNED %s: Rocky must not be stopped or rebooted until the pin is released (plan section 5a)\n\n' "$RUN"
-		grep -v '^PINNED ' "$E/README.md" 2>/dev/null || true
-	} >"$E/README.tmp" && mv "$E/README.tmp" "$E/README.md"
+	# Its own file: the fill's README.md is never rewritten.
+	printf 'PINNED %s: Rocky must not be stopped or rebooted until the pin is released (plan section 5a)\n' "$RUN" >"$E/PINNED.md"
 }
 
 # --- section 5.3: the hard-mount watchdog ------------------------------------------
@@ -526,19 +524,21 @@ echo '== console'; grep -F 'bhyve console:' /zroot/bhyve/rocky/vm-bhyve.log | ta
 EOS
 }
 
-# console_ok FILE: the "== console" section shows a way to Rocky's console
-# that needs no network in the guest: the nmdm device `vm console rocky`
-# opens, or the fbuf VNC listener on 127.0.0.1:5900 (reached through an ssh
-# tunnel to f3). Read-only; only `ls` and `sockstat` were run. It is the
-# rescue path of plan section 8 if Rocky loses its LAN address (B1).
+# console_ok FILE: the "== console" section shows the fbuf VNC listener on
+# f3's 127.0.0.1:5900, Rocky's only console with a login (R2: Rocky has no
+# console=ttyS0 and no serial getty, so `vm console rocky`'s nmdm device
+# gives none; it is recorded, not counted). Reached as
+# `ssh -L 5900:127.0.0.1:5900 f3`, then a VNC client on localhost:5900.
+# Read-only; only `ls` and `sockstat` were run. It is the rescue path of
+# plan section 8 if Rocky loses its LAN address (B1).
 console_ok() {
 	local c
 	c=$(snap_section "$1" console)
-	if grep -Eq '^c.* /dev/nmdm-rocky\.1B$' <<<"$c" || grep -q '^vnc 127\.0\.0\.1:5900$' <<<"$c"; then
+	if grep -q '^vnc 127\.0\.0\.1:5900$' <<<"$c"; then
 		say "console: $(grep -E 'nmdm-rocky\.1B$|^vnc' <<<"$c" | tr '\n' ' ')"
 		return 0
 	fi
-	say "console: no console device or VNC listener for Rocky (rescue path of section 8 missing)"
+	say "console: no VNC listener on f3 127.0.0.1:5900 for Rocky (rescue path of section 8 missing; the nmdm console has no login)"
 	return 1
 }
 
@@ -736,13 +736,17 @@ w1b() {
 
 w2() { rocky_stop; }
 
-# rocky_stop: replication idle, no interactive user but root, iormesh clean,
-# then vms.sh stop-rocky (clean ACPI stop, bounded wait, never forced).
+# rocky_stop: replication idle, nobody logged in, iormesh clean, then
+# vms.sh stop-rocky (clean ACPI stop, bounded wait, never forced).
+# B4: the tools reach Rocky by ssh without a terminal, so they have no line
+# in `who`; empty output means nobody is logged in. Any line (another
+# user, or root on a tty, which is never the tools' own) STOPs.
 rocky_stop() {
 	local snap=$E/$STEP-after.txt users
 	repl_idle || return 1
 	users=$("${ROCKY[@]}" who </dev/null) || return 1
-	! grep -qv '^root ' <<<"$users" || { say "STOP $STEP: an interactive user other than root: $users"; return 1; }
+	users=$(grep -v '^[[:space:]]*$' <<<"$users" || true)
+	[ -z "$users" ] || { say "STOP $STEP: someone is logged in on Rocky (who): $users"; return 1; }
 	"${ROCKY[@]}" 'bash -s' <"$LAB/rocky-iormesh-check.sh" >"$E/$STEP-iormesh.txt" 2>&1 || { say "STOP $STEP: iormesh not clean"; return 1; }
 	[ "$APPLY" = 1 ] || { say "+ vms.sh --approved-action stop-rocky"; return 0; }
 	journal "intent rocky-stopped"
@@ -1127,8 +1131,16 @@ replication() {
 	return "$rc"
 }
 
+# w9's record goes to W9-README.md, never over an existing file (the
+# fill's README.md and an earlier W9 record are kept).
+w9_readme() {
+	local f=$E/W9-README.md n=1
+	while [ -e "$f" ]; do n=$((n + 1)); f=$E/W9-README.$n.md; done
+	printf '%s\n' "$f"
+}
+
 w9() {
-	local v rc=0
+	local v rc=0 readme
 	if [ "$(pin_state)" != clear ]; then
 		mark_pinned
 		final_state
@@ -1139,11 +1151,13 @@ w9() {
 	for v in $(volumes); do serve cleanup --name "$v" --pin clear "${AF[@]}" || say "W9: volume $v kept"; done
 	final_state
 	replication || rc=1
+	readme=$(w9_readme)
 	{
 		printf '# NFS7 window %s\n\nSteps:\n' "$RUN"
 		python3 -c 'import json,sys; [print("- %s: %s %s" % (k, v["outcome"], v["why"])) for k, v in sorted(json.load(open(sys.argv[1])).items())]' "$E/state.json" 2>/dev/null
 		printf '\nKept: NIC, switch, nfs-utils (section 9); byte copy in f3:/var/tmp/hfs-nfs7-keep/%s/; failed volumes.\n' "$RUN"
-	} >"$E/README.md"
+	} >"$readme"
+	say "W9: record in $readme"
 	return "$rc"
 }
 
@@ -1190,11 +1204,11 @@ stop_window() {
 	[ "$APPLY" = 1 ] || { say "RESULT STOP $1 (dry run: nothing to roll back)"; return 1; }
 	# B1, section 8: Rocky running without ssh. Stop and report; no rollback
 	# (each needs ssh or a Rocky stop), never a forced stop: the operator
-	# repairs through the console (vm console rocky, or VNC on f3:5900).
+	# repairs through Rocky's VNC console on f3 (R2).
 	if rocky_lost; then
 		journal "rocky-unreachable $1"
 		say "RESULT STOP $1 ROCKY-UNREACHABLE: Rocky runs but ssh fails; nothing rolled back, Rocky never forced;"
-		say "  rescue through the console as plan section 8 says (vm console rocky on f3, or VNC 127.0.0.1:5900 on f3)"
+		say "  rescue through Rocky's VNC console as plan section 8 says: ssh -L 5900:127.0.0.1:5900 f3, then a VNC client on localhost:5900 (vm console rocky gives no login)"
 		return 1
 	fi
 	[ "$2" = 3 ] || [ "$1" = W0 ] || [ "$1" = W9 ] || { rollback_all || r=$?; }

@@ -18,7 +18,8 @@
 #                  instead of the name. Nothing is renamed or reactivated
 #                  until the next boot (W1b proves it)
 #   lan-check      read-only: enp0s5 holds 10.20.0.123, named by the .link
-#                  file (udev ID_NET_LINK_FILE), connection bound by MAC;
+#                  file (udev ID_NET_LINK_FILE), connection bound by MAC,
+#                  nothing listening on port 111 (R1);
 #                  with --with-nic also the interface with MAC
 #                  58:9c:fc:0a:55:02 (W1b, W5b)
 #   lan-unpin      lan-pin's rollback: refused while network1 is present;
@@ -27,7 +28,9 @@
 #   prep-packages  W1: stock nfs-utils from Rocky's own repositories; the
 #                  transaction is refused if it would install or update a
 #                  kernel*, grub2*, systemd*, selinux-policy* or dracut*
-#                  package, or use another repository; nothing is enabled
+#                  package, or use another repository; nothing is enabled,
+#                  and rpcbind, if this transaction installs it, is
+#                  disabled and stopped (R1); then nothing may listen on 111
 #   prep-net       W5c: NetworkManager connection hfsnfs on the interface
 #                  with MAC 58:9c:fc:0a:55:02 (172.31.254.2/24, never the
 #                  default route, no autoconnect) and the runtime-only
@@ -35,6 +38,8 @@
 #   rollback       refused while the pin holds (exit 3); else delete the
 #                  table and the connection this run made; with --packages
 #                  also `dnf history undo` of this run's own transaction
+#                  (which removes the rpcbind it disabled); without it,
+#                  rpcbind stays disabled
 #   status         read-only state and this run's journal
 #   pin-check      section 5a: any NFS mount from 172.31.254.1 in any mount
 #                  namespace (every /proc/PID/mountinfo). Exit 3 while it
@@ -183,6 +188,29 @@ check_transaction() {
 	' "$1"
 }
 
+# rpcbind_off LIST (R1): rpcbind comes in as a hard dependency of nfs-utils,
+# and Rocky's preset (90-default.preset: enable rpcbind.*) enables it. The
+# client mounts with vers=3, fixed port and mountport and nolock, so it
+# needs no local portmapper: when this run's transaction installs rpcbind,
+# disable and stop it at once. A rpcbind that was there before is left.
+rpcbind_off() {
+	if ! grep -Eq '^ rpcbind ' "$1"; then
+		say "rpcbind is not installed by this transaction: left as it is"
+		return 0
+	fi
+	journal "intent rpcbind-off"
+	cmd systemctl disable --now rpcbind.socket rpcbind.service
+	[ "$APPLY" = 1 ] || return 0
+	journal "result rpcbind-off rc=0"
+}
+
+# no_portmapper: nothing listens on port 111 (TCP or UDP).
+no_portmapper() {
+	local l
+	l=$(ss -Hlntu '( sport = :111 )') || return 1
+	[ -z "$l" ] || { say "port 111: $l"; return 1; }
+}
+
 prep_packages() {
 	local before after list=$TMP/dnf-assumeno.txt why
 	[ "$APPLY" = 0 ] || list=$KEEP/dnf-assumeno.txt
@@ -196,16 +224,20 @@ prep_packages() {
 		before=$(last_dnf_id)
 		journal "intent prep-packages before_id=${before:-none}"
 		cmd dnf -y install --setopt=install_weak_deps=False nfs-utils
+		if [ "$APPLY" = 1 ]; then
+			after=$(last_dnf_id)
+			[ -n "$after" ] && [ "$after" != "$before" ] || fail "no new dnf history transaction"
+			journal "result prep-packages rc=0 dnf_id=$after"
+		fi
+		rpcbind_off "$list"
 		[ "$APPLY" = 1 ] || return 0
-		after=$(last_dnf_id)
-		[ -n "$after" ] && [ "$after" != "$before" ] || fail "no new dnf history transaction"
-		journal "result prep-packages rc=0 dnf_id=$after"
 	fi
 	[ "$APPLY" = 1 ] || return 0
 	rpm -q nfs-utils
 	command -v mount.nfs >/dev/null || [ -x /usr/sbin/mount.nfs ] || fail "mount.nfs missing"
 	needs-restarting -r || fail "needs-restarting -r asks for a reboot (W1 STOP)"
 	systemctl is-enabled nfs-server rpcbind rpc-statd || true
+	no_portmapper || fail "rpcbind listens on port 111 after W1 (R1)"
 	say "PASS prep-packages"
 }
 
@@ -395,6 +427,7 @@ lan_check() {
 	file=$(udevadm info -q property "/sys/class/net/$LAN_IF" | sed -n 's/^ID_NET_LINK_FILE=//p')
 	[ "$file" = /etc/systemd/network/10-hfs-lan.link ] || fail "$LAN_IF was not named by 10-hfs-lan.link (ID_NET_LINK_FILE=${file:-none})"
 	[ "$(nm_get 802-3-ethernet.mac-address | lower)" = "$LAN_MAC" ] || fail "connection $LAN_UUID is not bound by MAC $LAN_MAC"
+	no_portmapper || fail "rpcbind listens on port 111 (R1: W1 disabled it; nothing may enable it again)"
 	lsinitrd 2>/dev/null | grep -E '\.link$|virtio_net' | sed 's/^/initramfs: /' || true
 	if [ "$WITH_NIC" = 1 ]; then
 		nic=$(new_if)
@@ -448,6 +481,9 @@ rollback() {
 		journal "intent rollback-packages dnf_id=$id"
 		cmd dnf -y history undo "$id"
 		journal "result rollback-packages rc=0"
+		! journaled rpcbind-off || say "rpcbind-off: undone by removing rpcbind with the transaction"
+	elif journaled rpcbind-off; then
+		say "rpcbind.socket and rpcbind.service stay disabled with nfs-utils (end state, plan section 9)"
 	fi
 	say "PASS rollback"
 }

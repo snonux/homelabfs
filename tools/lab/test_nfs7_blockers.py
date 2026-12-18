@@ -336,14 +336,19 @@ class Console(unittest.TestCase):
         (self.b.t / 'c').write_text(text)
         return self.b.run('console_ok "$T/c"; echo rc=$?')
 
-    def test_nmdm_or_vnc_is_a_console(self):
+    def test_vnc_is_the_console(self):
         self.assertIn('rc=0', self.ok(CONSOLE_OK).stdout)
-        self.assertIn('rc=0', self.ok(CONSOLE_B + fx.NOT_RECORDED['nmdm']).stdout)
+
+    def test_nmdm_alone_is_no_console(self):
+        """R2: the nmdm device (r2's recorded line) gives no login on Rocky."""
+        p = self.ok(CONSOLE_B + fx.nmdm())
+        self.assertIn('rc=1', p.stdout)
+        self.assertIn('no login', p.stdout)
 
     def test_no_console_fails(self):
         p = self.ok(CONSOLE_B)
         self.assertIn('rc=1', p.stdout)
-        self.assertIn('no console', p.stdout)
+        self.assertIn('no VNC listener', p.stdout)
 
     def test_w0_stops_without_a_console(self):
         f3 = fx.vary(fx.f3_pre('A'), sections={'console': fx.section(fx.f3_b(), 'console')})
@@ -351,7 +356,7 @@ class Console(unittest.TestCase):
         (self.b.t / 'r').write_text(fx.rocky_pre('A'))
         p = self.b.run('w0_checks "$T/f3" "$T/r" 0; echo rc=$?')
         self.assertIn('rc=1', p.stdout)
-        self.assertIn('no console', p.stdout)
+        self.assertIn('no VNC listener', p.stdout)
 
 
 # --- B1: the step order and a lost SSH -------------------------------------------------------------
@@ -437,6 +442,39 @@ class W1bDryRun(unittest.TestCase):
         self.assertIn('no W0 memory record', p.stdout)
 
 
+class B4Who(unittest.TestCase):
+    """B4 (r2): the tools reach Rocky by ssh without a tty, so `who` is
+    empty (r2's recording); empty means nobody is logged in. Root on a tty
+    or another user STOPs the clean stop (W1b, W2)."""
+
+    setUp = W1bDryRun.setUp
+    w1b = W1bDryRun.w1b
+
+    def who(self, text):
+        (self.h.t / 'rec/who').write_text(text)
+
+    def test_recorded_empty_who_passes(self):
+        self.assertEqual(fx.who(), '')
+        self.who(fx.who())
+        p = self.w1b()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('+ vms.sh --approved-action stop-rocky', p.stdout)
+        (self.h.e / 'state.json').write_text(json.dumps({s: {'outcome': 'passed'} for s in ('W0', 'W1', 'W1b')}))
+        p = self.h.main('run', '--step', 'W2')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('RESULT PASS W2', p.stdout)
+
+    def test_a_login_stops(self):
+        for name in ('who (root on a tty)', 'who (another user)'):
+            with self.subTest(name):
+                self.who(fx.NOT_RECORDED[name])
+                p = self.w1b()
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn('someone is logged in on Rocky', p.stdout)
+                self.assertIn(fx.NOT_RECORDED[name].split()[0], p.stdout)
+                self.assertNotIn('+ vms.sh --approved-action stop-rocky', p.stdout)
+
+
 class LostSsh(unittest.TestCase):
     """Rocky runs but does not answer ssh: STOP and report; no rollback, no
     vms.sh call, never a forced stop."""
@@ -451,7 +489,7 @@ class LostSsh(unittest.TestCase):
         h.log()
         p = h.bash('APPLY=1 AF=(--apply) RUN=%s E=%s STEP=W1b; stop_window W1b 1; echo rc=$?' % (RUN, h.e))
         self.assertIn('ROCKY-UNREACHABLE', p.stdout)
-        self.assertIn('console', p.stdout)
+        self.assertIn('ssh -L 5900:127.0.0.1:5900 f3', p.stdout)
         self.assertIn('rc=1', p.stdout)
         cmds = [e['cmd'] for e in h.log()]
         self.assertFalse([c for c in cmds if c.startswith('vms.sh')], cmds)

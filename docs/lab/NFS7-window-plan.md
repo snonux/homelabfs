@@ -12,10 +12,10 @@
 > mounts; 5a the mount pin; 6 the window step by step (W0-W9, W1b); 7
 > evidence; 8 rescue steps (R2, B1); 9 defaults chosen; 10 open questions.
 
-Status: round 3 (2026-12-18): W0 fill `nfs7-20261218-r1` stopped on B1-B3
-([evidence](results/20261218-nfs7/README.md)); fixed in the tools and here
-([NFS7-lan-pin](NFS7-lan-pin.md)); B1-B3 pass on the real hosts. Fill r2 stopped on
-f2 down and B4 ([r2](results/20261218-nfs7-r2/README.md)); W1-W9 never ran. Read with [NFS-guest-path](../NFS-guest-path.md), [Lab-operations](../Lab-operations.md),
+Status: round 4 (2026-12-18): fill r1 stopped on B1-B3
+([evidence](results/20261218-nfs7/README.md); fixed: [NFS7-lan-pin](NFS7-lan-pin.md)); B1-B3 pass on the real hosts.
+Fill r2 stopped on f2 down and B4 ([r2](results/20261218-nfs7-r2/README.md)); B4, R1, R2 and the W9
+record fixed ([NFS7-r2-fixes](NFS7-r2-fixes.md)); next a fresh fill r3. W1-W9 never ran. Read with [NFS-guest-path](../NFS-guest-path.md), [Lab-operations](../Lab-operations.md),
 [Lab-replication](../Lab-replication.md), [Test-automation](../Test-automation.md).
 
 ## 0. Scope and hard rules
@@ -38,7 +38,7 @@ preserved; only reviewed fills run (the tools of §4 and W0's filled plan).
 |---|---|---|
 | f3: FreeBSD 15.1-RELEASE-p2, ~16 GiB RAM | PoC-f3-rocky, FreeBSD-test-lab | `uname -a`, `sysctl hw.physmem` |
 | Rocky: vm-bhyve VM `rocky`, 12 GiB, config `/zroot/bhyve/rocky/rocky.conf`, one virtio-net on the LAN switch | FreeBSD-test-lab, PoC-f3-rocky | `vm info rocky`, `sysrc -f rocky.conf -a` |
-| Rocky: stock kernel default, last pinned `5.14.0-741.33.1.el9_9` | Lab-operations (zq3-r31 end state) | `uname -r`, `grubby --default-kernel` |
+| Rocky: stock kernel default, running `5.14.0-741.35.1.el9_9` (W0 r1, r2; 741.33.1 was zq3-r31's pin) | W0 r1, r2 | `uname -r`, `grubby --default-kernel` |
 | Lab guests `hfs-test0..2`, 2 GiB each, switch `hfslab` 172.31.253.1/24, no uplink | Lab-operations | `vm list`, `vm switch list` |
 | f3→f2 zrepl push every 10 min, lab subtree and Rocky | Lab-replication | `doas zrepl status --mode dump` |
 | `rocky.conf` still carries the frozen 9p `bhyve_options` (slot 0:7:0) | PoC-f3-rocky | `sysrc -f rocky.conf -n bhyve_options` |
@@ -212,7 +212,7 @@ While the pin holds, Rocky is not stopped or rebooted by anyone:
   --who=hfs-nfs7 --why="NFS7 hard mount pinned"`, so `systemctl reboot`
   (a dnf kernel split reboot included) is refused unless overridden;
 - `/var/tmp/hfs-nfs7-PINNED` on Rocky and f3 names the run and the mount;
-- `$E/README.md` starts with `PINNED`, and the orchestrator's report tells
+- `$E/PINNED.md` holds the `PINNED` line, and the orchestrator's report tells
   the other sessions (iormesh, Rocky kernel reboots) that Rocky must not be
   rebooted until the pin is released; an f3 reboot ends Rocky and the
   refuse-all server too.
@@ -264,8 +264,8 @@ keeps every failed resource and writes `RESULT STOP <step> <reason>`
   bus:slot:function Rocky uses (9p at `0:7:0`), and the one vm-bhyve gives
   `network1`: network0's slot, next function (`--expect-slot 5:1`). STOP if
   it is in use, its slot is in `bhyve_options`, or it is unknown.
-- **Console** (read-only, recorded): `ls -l /dev/nmdm-rocky.1B`, VNC on
-  127.0.0.1:5900; STOP if neither exists (§8's rescue path).
+- **Console** (read-only, recorded): `ls -l /dev/nmdm-rocky.1B` (no login),
+  VNC listening on f3 127.0.0.1:5900; STOP without VNC (§8's rescue path).
 - Expected: Rocky running its stock `el9` kernel, default equal to it; all
   four FreeBSD VMs stopped; swap 0; forwarding 0 on f3; available `M0`
   with `M0 + 12 GiB ≥ 13 GiB` (§2); no `172.31.254.0/24` route, address,
@@ -285,10 +285,9 @@ keeps every failed resource and writes `RESULT STOP <step> <reason>`
   `rpm -q nfs-utils` succeeds, record it and do nothing. Otherwise
   `dnf --assumeno install --setopt=install_weak_deps=False nfs-utils`
   (transaction list logged), then with `-y`, recording the `dnf history`
-  ID. `systemctl is-enabled nfs-server rpcbind rpc-statd` is recorded;
-  nothing is enabled or started (`nolock` and fixed ports need neither).
-- Expected: `nfs-utils-2.5.4-*.el9*` from Rocky's BaseOS; `mount.nfs`
-  present; `nfs-server` disabled.
+  ID; rpcbind, if installed now, `systemctl disable --now` at once ([R1](NFS7-r2-fixes.md#r1-rpcbind));
+  `is-enabled` recorded; nothing else enabled or started (`nolock`, fixed ports).
+- Expected: `nfs-utils-2.5.4-*.el9*` (BaseOS); `mount.nfs`; `nfs-server` and rpcbind disabled; nothing on port 111.
 - STOP if the transaction would install or update any `kernel*`, `grub2*`,
   `systemd*`, `selinux-policy*` or `dracut*` package, or anything beyond
   nfs-utils and its hard dependencies; a repository other than Rocky's
@@ -303,13 +302,13 @@ keeps every failed resource and writes `RESULT STOP <step> <reason>`
 
 - Console check; W2's checks and `stop-rocky`; §2's admission,
   `start-rocky`; SSH in 300 s; W0 kernel; `lan-check` (enp0s5 named by
-  the `.link`, 10.20.0.123, bound by MAC). W2 and W5b need W1b `passed`.
+  the `.link`, 10.20.0.123, bound by MAC, nothing on port 111). W2 and W5b need W1b `passed`.
   STOP on any failure (no console: Rocky is not stopped; no SSH: §8).
 
 ### W2. Rocky: clean stop (phase A → B)
 
 - One driver step, in this order, with no pause between: replication idle;
-  `who` shows no interactive user but root's session;
+  `who` empty: nobody logged in (the tools' ssh has no tty; B4);
   `rocky-iormesh-check.sh` `clean`; `vms.sh --approved-action stop-rocky`.
   A series started by the iormesh session after the check is still
   possible: there is no coordination with it; the orchestrator tells that
@@ -542,9 +541,9 @@ JSON, `mountstats`, `nfs-status`, server logs) and `$E/W8/summary.json`.
   snapshot, `DONE` and matching GUIDs on f2 (§3).
 - Expected end state (not pinned): Rocky running on the W0 kernel, all
   four FreeBSD VMs stopped, swap 0, no run process on f3, no NFS mount on
-  Rocky.
+  Rocky; rpcbind installed but disabled, nothing on port 111 (R1).
 - Evidence: `$E/W9-final/{f3,rocky}.txt`, `$E/replication.txt`,
-  `$E/README.md` (steps passed and stopped, kept and pinned resources).
+  `$E/W9-README.md` (steps, kept and pinned resources; never over an existing file).
 
 ## 7. Evidence layout
 
@@ -565,11 +564,11 @@ one more normal `umount` is tried. A forced unmount (`umount -f`, never
 authorize it**; it needs a separate review naming the mount and evidence.
 
 **B1 case: Rocky runs, SSH fails** (any step): `RESULT STOP <step>
-ROCKY-UNREACHABLE`, no rollback, never forced. Rescue through the console
-(`vm console rocky` on f3, or VNC 127.0.0.1:5900): undo `lan-unpin`'s two
-changes by hand and reboot (before network1), or bring the LAN connection
-up by hand, then W3's rollback at a clean stop. No console login: clean
-`vm stop rocky`, restore the byte copy, start. Each action is recorded.
+ROCKY-UNREACHABLE`, no rollback, never forced. Rescue through Rocky's VNC console:
+`ssh -L 5900:127.0.0.1:5900 f3`, VNC client on `localhost:5900` (`vm console rocky` has no login,
+[R2](NFS7-r2-fixes.md#r2-the-rescue-path-is-vnc-not-the-serial-console)). Undo `lan-unpin`'s changes by hand and reboot
+(before network1), or bring the LAN connection up by hand, then W3's rollback at a clean stop.
+No login: clean `vm stop rocky`, restore the byte copy, start. Each action is recorded.
 
 ## 9. Defaults chosen (Paul's standing rule: safest sensible default)
 
@@ -579,6 +578,7 @@ up by hand, then W3's rollback at a clean stop. No console login: clean
 | After the window | NIC, switch, nfs-utils, LAN pin kept; connection not autoconnect, table runtime only; byte copy kept | removing them costs another Rocky outage; W3's rollback and `lan-unpin` are ready. Reminder (like u35): when HomelabFS is done, remove the LAN pin or keep it on purpose |
 | B1 LAN pin | W1 `.link` by MAC and connection bound by MAC; W1b reboot proof before the NIC; slot `0:5` function 1 | systemd renames the LAN NIC once slot 5 is multi-function |
 | B2, B3, iormesh, tool mode | `HostKeyAlias=rocky`; replication per job, one named known error; foreign VMs STOP, never stopped; tools mode 100755 | [NFS7-lan-pin](NFS7-lan-pin.md) |
+| rpcbind (R1) | W1 disables and stops the rpcbind nfs-utils pulls in (preset enables it); kept disabled | the client needs none (`vers=3`, fixed ports, `nolock`): [R1](NFS7-r2-fixes.md#r1-rpcbind) |
 | Reboot | one clean Rocky stop/start (no PCI hot-plug), shared with phase B; no kernel or GRUB change | "no reboot unless shown to be needed" |
 | f3 filter | a pf anchor only if one is already hooked in; no main-ruleset edit, no global sysctl | f3's firewall is production configuration. Without pf, f3 still accepts packets for 172.31.254.1 arriving on its LAN interface (weak host model, forwarding 0 does not stop that); isolation then rests on the daemon's one-client, reserved-port check |
 | Rocky filter | own nftables table at priority -300, runtime only | final drop before k3s rules |
