@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
@@ -88,8 +89,8 @@ func (a *AuditLog) Record(ctx context.Context, event Event) error {
 }
 
 // RecordLine durably appends one pre-encoded audit line (W2: an accept-loss
-// LossEvent from loss.Command, or an admin1.0 Event) on the same terms as
-// Record. A line that is neither is refused without touching the file.
+// LossEvent from loss.Command, or an admin1.0 Event; EW1b: an EmergencyEvent
+// the registered validator accepts) on the same terms as Record. A line that is neither is refused without touching the file.
 func (a *AuditLog) RecordLine(ctx context.Context, line []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -162,7 +163,8 @@ func validateAudit(ctx context.Context, f *os.File) error {
 }
 
 // validateAuditLine accepts one admin1.0 Event object or, since W2, one
-// LossEvent object that EncodeLossEvent would write.
+// LossEvent object that EncodeLossEvent would write, or, since EW1b, one
+// line the registered EmergencyEvent validator accepts.
 func validateAuditLine(line []byte) error {
 	if len(line) == 0 || line[0] != '{' || bytes.IndexByte(line, '\n') >= 0 {
 		return fmt.Errorf("audit record must be a JSON Event object")
@@ -174,12 +176,29 @@ func validateAuditLine(line []byte) error {
 	}
 	var loss LossEvent
 	if err := strictLine(line, &loss); err != nil {
+		if v := emergencyLine.Load(); v != nil && (*v)(line) == nil {
+			return nil
+		}
 		return fmt.Errorf("invalid audit record: %w", eventErr)
 	}
 	if _, err := EncodeLossEvent(loss); err != nil {
 		return fmt.Errorf("invalid loss audit record: %w", err)
 	}
 	return nil
+}
+
+// emergencyLine validates one EmergencyEvent audit line (EW1b C1). The
+// emergencyadmin package, which owns that codec and imports this one,
+// registers it; a process without it refuses such lines, as before.
+var emergencyLine atomic.Pointer[func([]byte) error]
+
+// RegisterEmergencyAuditLine installs the validator of EmergencyEvent
+// audit lines. It only widens what the audit accepts to lines that v
+// accepts; a nil v is ignored.
+func RegisterEmergencyAuditLine(v func(line []byte) error) {
+	if v != nil {
+		emergencyLine.Store(&v)
+	}
 }
 
 func strictLine(line []byte, v any) error {

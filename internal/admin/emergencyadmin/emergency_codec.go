@@ -650,6 +650,28 @@ func EncodeEmergencyEvent(e EmergencyEvent) ([]byte, error) {
 	return json.Marshal(e)
 }
 
+func init() { admin.RegisterEmergencyAuditLine(ValidateEmergencyEventLine) }
+
+// ValidateEmergencyEventLine accepts exactly the bytes EncodeEmergencyEvent
+// writes for a valid event: strict fields, every key present, no trailing
+// data. The audit log uses it for EmergencyEvent lines (EW1b C1).
+func ValidateEmergencyEventLine(line []byte) error {
+	var e EmergencyEvent
+	d := json.NewDecoder(bytes.NewReader(line))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&e); err != nil {
+		return err
+	}
+	b, err := EncodeEmergencyEvent(e)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(b, line) {
+		return errors.New("admin: noncanonical emergency audit line")
+	}
+	return nil
+}
+
 func checkEventPlan(e EmergencyEvent) error {
 	if e.Outcome != admin.LossDenied && (e.Transition == nil || e.Action == nil || e.PlanSHA256 == nil) {
 		return errors.New("admin: emergency event lacks transition, action or plan digest")

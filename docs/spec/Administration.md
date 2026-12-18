@@ -515,6 +515,9 @@ controllers in the daemon, durable approval replay state and the
   re-encoded after a strict decode, and prints the reply. Recovery-level
   operations are serialized with controls; reads are not
   (`TestEmergencyHookSerializesRecovery`).
+- **Audit lines (EW1b C1).** The audit file accepts one more line kind at
+  append and at reopen: an exact canonical `EmergencyEvent`, checked by a
+  validator `emergencyadmin` registers. Nothing writes one before C5.
 - **Not done in EW1a** (each fails closed today): everything listed for
   e65 (EW1b) above, and a client for the recovery administrator (EW4).
 
