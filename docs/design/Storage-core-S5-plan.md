@@ -291,7 +291,7 @@ opens. "Verified checkpoint" in this plan means items 1-4 together.
 | the index at epoch P (catalog, `sum`, ledgers, derived buckets) | R1: bbolt valid meta, marker, volume, root, record CRC; after an unclean stop (`clean` unset or suffix non-empty): the index part of the pass, set digests, totals, derived buckets (D11) | background pass; set digests |
 | the record's `Through` mark | R3: the frame exists in the journal with the same reference; the chain digest recomputed from the anchor equals the record's | - |
 | the journal from the anchor | R2: anchored f55 complete verification (CRC, frame hash, sequence, OPEN/SEAL chain) | f55 tail per commit, background recheck |
-| payload blocks | nothing at open (too large) | verify on every read, F3, the payload part of the pass; a mismatch blocks |
+| payload blocks | nothing at open (too large) | verify on every read, F3, the payload part of the pass; a mismatch blocks. One exception, S6 with Trim on, during redo only: a torn block (every byte its record gives it inside the file) is merged and counted (`RedoUnverified`, in status and logged); see Durability.md "Journal trim" |
 | pre-image records | CRC and content hash; a bad record is absent; lookup only by content hash | - |
 | budgets and totals | not recounted (D6) | the background pass |
 

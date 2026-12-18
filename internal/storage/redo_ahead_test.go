@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -153,5 +154,57 @@ func TestRedoOverAPayloadAhead(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// TestRedoRefusesALostPayload (S6 review k55s6 round 1, BLOCKING 1; the
+// reviewer's probe): a payload lost outside the store is a loss, not a
+// kill the redo can finish, with Trim on or off. A missing payload file is
+// recreated only when the object has no sum records (the trace of a
+// Reclaim the killed run applied: "written then reclaimed" above), and a
+// block counts as torn only when every byte the record gives it is inside
+// the file ("torn" and "applied then torn" above): zeros read past the end
+// of the file are a loss.
+func TestRedoRefusesALostPayload(t *testing.T) {
+	cases := map[string]func(t *testing.T, payload string){
+		"payload removed": func(t *testing.T, payload string) {
+			if err := os.Remove(payload); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"payload cut short": func(t *testing.T, payload string) {
+			if err := os.Truncate(payload, BlockSize+10); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, lose := range cases {
+		for _, trim := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/trim=%v", name, trim), func(t *testing.T) {
+				f := reuseOSFixture(t)
+				x := objectID(30)
+				f.apply(f.create("x", fsapi.Regular, x))
+				f.apply(f.write(x, 0, bytes.Repeat([]byte("A"), 2*BlockSize)))
+				f.store.Note(journalMark(f, 3, 2))
+				if err := f.store.flushLayer(t.Context(), false); err != nil {
+					t.Fatal(err)
+				}
+				w := f.write(x, 2*BlockSize-10, []byte("BBBBBBBBBB"))
+				if err := f.store.Abandon(); err != nil {
+					t.Fatal(err)
+				}
+				lose(t, filepath.Join(f.dataDir, objectPath(x), "payload"))
+				f.config.Trim = trim
+				s, _, err := Reopen(t.Context(), f.data, f.journal, f.config, f.position())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = s.Abandon() }()
+				err = s.ApplyAt(t.Context(), w, journalMark(f, 4, 3))
+				if !errors.Is(err, ErrIntegrity) || s.RedoUnverified() != 0 {
+					t.Fatalf("redo write err=%v unverified=%d, want a refusal", err, s.RedoUnverified())
+				}
+			})
+		}
 	}
 }
