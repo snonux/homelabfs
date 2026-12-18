@@ -149,3 +149,167 @@ Verdict: BLOCKED
   The fixture's frontier key is a throwaway derived from a fixed string in
   `hostregtest`; no command imports that package
   (`go list -deps ./cmd/...`: 0 matches).
+
+---
+
+# Earlier rounds on this branch: the plan-only phase of e65 (kept unchanged)
+
+Review round 1 for task e65
+
+Reviewed: `origin/claude/worker-card-task-q0nu48` at `5e0c10c` against
+`origin/main` at `1c1c1d63` (merge base = main tip). Reviewer host
+(`uname -n`): `vm`. Plan-only task, no Go code changed: steps 2 and 4-6 of the
+card are skipped; the deliverable is checked against the task.
+
+Checks run:
+- No `ask` CLI and no `crap-check.sh` in the cloud: neither was run (not a
+  blocker; no Go code changed, so no build, `-race`, mutants or red-first
+  apply).
+- `git diff --name-status origin/main...`: `A docs/design/Emergency-EW1b-plan.md`,
+  `M docs/Index.md` (+1 line), `M tools/docs/doc_index.py` (+1 data line).
+  In scope. No test removed, no golden or format touched, no wiring added.
+  Takeover.md and takeover code untouched (cache domain rule not applicable).
+- `python3 tools/docs/doc_index.py check`: OK.
+- `python3 tools/docs/check_doc_size.py --base origin/main`: OK (plan is 561
+  lines, 45082 bytes; limits 600 / 49152; summary block present).
+- `python3 tools/docs/check_links.py` on the plan and Index.md: OK.
+- `python3 tools/docs/check_readme_size.py`: OK.
+- `python3 -m unittest discover -s tools/docs`: 62 tests OK.
+- Section 1 file:line claims: about 150 references checked with `sed -n` on
+  main. All name the stated symbol except two that are one line off (below).
+- Spec claims spot-checked and found true: REPORT.md EW1 row (l.616 on the
+  plan-report branch); Administration "EW1 daemon dispatch" and the open
+  ordinal scope (l.443-452); "No missing-file initialization is allowed on
+  boot" (Emergency-format part 2, l.22); verifier_version 2 / coverage_form 2
+  (Emergency-format part 2 l.109-112, part 4 l.138); cold start order
+  (Emergency-format part 3 l.43); `native-vm-stop-v1`; NFS7 plan §5a and
+  phase B; Progress report 12-18 19:55 (fifth attempt stopped at W5b);
+  runbook E02-E04; `TestW1KeysAbsentChangeNothing` and
+  `TestNFSKeysAbsentChangeNothing` exist.
+- Task coverage: all six required sections are present; each of the six wiring
+  items has a commit (C1-C9), a red-first test, negatives and a key that is
+  absent by default; twelve open questions, each with a default.
+
+BLOCKING:
+
+1. `docs/design/Emergency-EW1b-plan.md:166-176`, `:447-457`, `:471-473`,
+   against `internal/emergency/gate/boot.go:115-140` and
+   `docs/spec/Emergency/01-scope-interface-control.md:243-254`. The plan
+   contradicts itself and the code on what a boot does, and this makes its
+   lab claim false.
+   - a. C3's red-first test is `TestBootGateRefusesBeforeListen`, "with an
+     active Control naming another designated node". `gate.Decide` returns
+     `Barred` for that case, not `Refuse` (boot.go:134-135; the spec: "every
+     other member boots barred"). The plan's own C3 text says only `Refuse`
+     fails `Start`; `Barred` installs the emergency policy and the start goes
+     on (and C7 needs a Barred node up to open `admit.OpenPeer`). So the test
+     as described asserts the wrong outcome, or the Barred handling is not
+     what C3 says. One of the two must change.
+   - b. E02-neg case (c) (l.451-455) uses the same Barred case and expects
+     "no listener, the named refusal, nothing written". By C3 a Barred boot
+     is not refused and persists a witness. And with C3 alone (l.175-176)
+     every boot refuses with "unreadable broker" (`checkWitness` checks
+     `GuardErr` before the phase), so on the lab case (c) refuses for the
+     guard, not for the designated node. It is not "the old peers boot, no
+     autojoin half".
+   - c. E03-neg "after C7" (l.456-457) applies an admit plan through the
+     daemon. The apply key needs the boot gate key (l.110-111); the boot gate
+     refuses every start without a guard source; C4 adds only a reader and
+     the file store stays W9 (Q3, l.513-516); a refused start opens no socket
+     (l.163-164). So before N2 no daemon with the apply key starts on the lab
+     and E03-neg cannot send a request. The claims "what a window can show
+     before that, with exactly the EW1b code" (l.448-449) and the order
+     "NFS8 → E02-neg and E03-neg in one window → (after N1, N2, N4, N5)"
+     (l.471-472) are false for E03-neg and for E02-neg (c).
+   How to see it: read boot.go:115-140 and :177-184 next to plan l.157-176
+   and l.447-457. Fix (doc only): state per outcome whether the endpoint
+   listens; rename or re-case the C3 red-first test; say which negatives the
+   lab can reach before a guard source exists (only refusals at binding,
+   control and guard load), and move the rest behind N2 or name a reviewed
+   lab guard source as a need.
+
+NON-BLOCKING:
+- Line references one off: `control_launch.go:117` is blank,
+  `DefaultLaunchEvidenceVerifier` is at `:116`; `fencebroker/guard.go:52` is
+  the lock, `CheckLaunch` is at `:51`.
+- "W9" means two things in the plan: the broker work package (l.34, l.197,
+  Q3) and the last NFS7 window step (l.463-464). Write "NFS7 step W9" or name
+  the broker task differently.
+- Rule 17 (l.350-352) says EW1b deletes no witness file, but 4.1 removes pin
+  files under `<witness>/pins/` in `ReleasePins`, and the existing
+  `VFSStore.CreateObject` unlinks a residue object. State the two exceptions
+  in the rule.
+- Rule 9 (l.319-323) leaves `acceptLossCommand` untraced. For C2's author:
+  `internal/daemoncli/acceptloss.go` does not contain the word `Emergency`
+  on main, so the observer is not supplied in that file today.
+- Direction, "Current direction": further core wiring (W and EW tasks) runs
+  at most two tasks at a time, and item 5 allows no new broad spec or codec
+  work. The plan does not mention the first, and it adds a binding file
+  format (`homelabfs.emergency-binding/1`) and files a frame-mapping "spec
+  and golden" task (Q1). Say how C1-C9 fit the two-task limit and that the
+  binding format stays as small as the policy file's.
+- Q2 makes the daemon read the frontier signing key from a file once the
+  apply key is set. This is a key-custody decision taken as a default; C5/C6
+  reviewers should check it against Emergency-format before code.
+- The plan is at 561 of 600 lines and 45082 of 49152 bytes. The fix for the
+  blocking item and the per-commit updates it promises will push it over;
+  move the lab section or the open questions to a part when that happens.
+- `TestNoConfigSelectsAVerifier` (C4) is a source scan; a scan can pass while
+  a new constructor path exists. Prefer a test on the constructor's inputs.
+
+Verdict: BLOCKED
+
+---
+
+Review round 2 for task e65
+
+Scope: only round-1 BLOCKING 1 (a-c), as fixed in `948921bb` on
+`claude/worker-card-task-q0nu48` (one file changed:
+`docs/design/Emergency-EW1b-plan.md`, +69 -42). Reviewer host (`uname -n`):
+`vm`.
+
+Checks run:
+- `git diff 5e0c10c 948921bb`: read in full; the diff against `origin/main`
+  still touches only the plan, `docs/Index.md` and `tools/docs/doc_index.py`.
+- C3 boot-outcome table against `internal/emergency/gate/boot.go:115-140`,
+  `:177-187` and `registry.Active` (`transition.go:86`): every row agrees.
+  Refuse: identity, Control or witness failure, guard unreadable or revision 0
+  (`boot.go:182-187`), designated node with another launch (`:136-137`),
+  zero witness returned, so nothing to write. Normal: phase ENROLLED or
+  EXIT_COMMITTED. Barred: active Control, not designated (`:134-135`).
+  RecoveringEmergency: exactly `Control.Current`. The guard checks run before
+  the phase switch, so "without a guard source no outcome but Refuse is
+  reachable, a Normal boot included" is true.
+- Against `docs/spec/Emergency/01-scope-interface-control.md:243-254`: same
+  four outcomes and the same refusal list; "the caller persists the returned
+  witness before acting" is kept.
+- 1a: the red-first test is now `TestBootGateBarredAdmitsNoNormalSession`
+  (Barred: listens, refuses the normal session, witness persisted); the
+  refusal table is a separate negative, `TestBootGateRefuseOpensNoListener`.
+  Consistent with C3's table and with C7 needing a Barred node up. Fixed.
+- 1b: E02-neg (c) is gone. The early lab steps are load refusals (after C2)
+  and the guard-load refusal (after N1 and C4, "unreadable broker", no
+  witness written, whatever the Control says); every Barred,
+  RecoveringEmergency or gated Normal boot is stated to be behind N2. Fixed.
+- 1c: E03's negatives are now steps of E03 itself, with the reason (apply key
+  needs the boot gate; a refused start opens no socket). The order line reads
+  NFS7 step W9 → NFS8 → load refusals → after N1 the guard-load refusal →
+  after N1, N2, N4, N5 the profiles. No lab guard source is taken as a
+  default. Fixed.
+- `tools/docs/doc_index.py check`: OK.
+- `tools/docs/check_doc_size.py --base origin/main`: OK.
+- `tools/docs/check_links.py` on the plan and Index.md: OK.
+- `tools/docs/check_readme_size.py`: OK.
+- `python3 -m unittest discover -s tools/docs`: OK.
+
+BLOCKING: none
+
+NON-BLOCKING:
+- The plan is now 588 of 600 lines and 47668 of 49152 bytes. It passes, but
+  the next edit will need the split its own section 7 names.
+- The same commit also took the round-1 non-blocking items (line references,
+  "broker task W9" / "NFS7 step W9", rule 17 exceptions, the accept-loss
+  observer, the Direction limits, the Q2 key-custody note, the C4 constructor
+  test). Seen in the diff, not re-reviewed beyond reading.
+
+Verdict: PASS
