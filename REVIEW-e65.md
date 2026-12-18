@@ -102,3 +102,58 @@ NON-BLOCKING:
   a new constructor path exists. Prefer a test on the constructor's inputs.
 
 Verdict: BLOCKED
+
+---
+
+Review round 2 for task e65
+
+Scope: only round-1 BLOCKING 1 (a-c), as fixed in `948921bb` on
+`claude/worker-card-task-q0nu48` (one file changed:
+`docs/design/Emergency-EW1b-plan.md`, +69 -42). Reviewer host (`uname -n`):
+`vm`.
+
+Checks run:
+- `git diff 5e0c10c 948921bb`: read in full; the diff against `origin/main`
+  still touches only the plan, `docs/Index.md` and `tools/docs/doc_index.py`.
+- C3 boot-outcome table against `internal/emergency/gate/boot.go:115-140`,
+  `:177-187` and `registry.Active` (`transition.go:86`): every row agrees.
+  Refuse: identity, Control or witness failure, guard unreadable or revision 0
+  (`boot.go:182-187`), designated node with another launch (`:136-137`),
+  zero witness returned, so nothing to write. Normal: phase ENROLLED or
+  EXIT_COMMITTED. Barred: active Control, not designated (`:134-135`).
+  RecoveringEmergency: exactly `Control.Current`. The guard checks run before
+  the phase switch, so "without a guard source no outcome but Refuse is
+  reachable, a Normal boot included" is true.
+- Against `docs/spec/Emergency/01-scope-interface-control.md:243-254`: same
+  four outcomes and the same refusal list; "the caller persists the returned
+  witness before acting" is kept.
+- 1a: the red-first test is now `TestBootGateBarredAdmitsNoNormalSession`
+  (Barred: listens, refuses the normal session, witness persisted); the
+  refusal table is a separate negative, `TestBootGateRefuseOpensNoListener`.
+  Consistent with C3's table and with C7 needing a Barred node up. Fixed.
+- 1b: E02-neg (c) is gone. The early lab steps are load refusals (after C2)
+  and the guard-load refusal (after N1 and C4, "unreadable broker", no
+  witness written, whatever the Control says); every Barred,
+  RecoveringEmergency or gated Normal boot is stated to be behind N2. Fixed.
+- 1c: E03's negatives are now steps of E03 itself, with the reason (apply key
+  needs the boot gate; a refused start opens no socket). The order line reads
+  NFS7 step W9 → NFS8 → load refusals → after N1 the guard-load refusal →
+  after N1, N2, N4, N5 the profiles. No lab guard source is taken as a
+  default. Fixed.
+- `tools/docs/doc_index.py check`: OK.
+- `tools/docs/check_doc_size.py --base origin/main`: OK.
+- `tools/docs/check_links.py` on the plan and Index.md: OK.
+- `tools/docs/check_readme_size.py`: OK.
+- `python3 -m unittest discover -s tools/docs`: OK.
+
+BLOCKING: none
+
+NON-BLOCKING:
+- The plan is now 588 of 600 lines and 47668 of 49152 bytes. It passes, but
+  the next edit will need the split its own section 7 names.
+- The same commit also took the round-1 non-blocking items (line references,
+  "broker task W9" / "NFS7 step W9", rule 17 exceptions, the accept-loss
+  observer, the Direction limits, the Q2 key-custody note, the C4 constructor
+  test). Seen in the diff, not re-reviewed beyond reading.
+
+Verdict: PASS
