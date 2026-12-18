@@ -16,12 +16,13 @@ package daemoncli
 //     transition;
 //   - loss-preview is not served (the plan is a pure function of the
 //     report and the cut);
-//   - the command admits the Read level only (review round 1): EM24 gives
-//     the recovery level no implicit daemon UID (Administration.md,
-//     "Privilege levels and the recovery administrator"), and the daemon
-//     does not apply an EM24 policy yet (EW1). So loss-approve,
-//     accept-loss and loss-resume from any peer, the daemon UID included,
-//     write one denied event each in the lifetime's admin audit file;
+//   - without all_origin_admin_policy the command admits the Read level
+//     only (review round 1): EM24 gives the recovery level no implicit
+//     daemon UID (Administration.md, "Privilege levels and the recovery
+//     administrator"). So loss-approve, accept-loss and loss-resume from
+//     any peer, the daemon UID included, write one denied event each in
+//     the lifetime's admin audit file. With the policy (EW1,
+//     emergency.go) the policy's listed UIDs decide instead;
 //   - behind that, the command still needs the volume ID and the plan's
 //     evidence digest typed back, besides the RC17 confirm text.
 //
@@ -43,5 +44,5 @@ func acceptLossCommand(c Config, audit *admin.AuditLog) *loss.Command {
 		Now:       time.Now, Nonce: func() [32]byte { var n [32]byte; _, _ = rand.Read(n[:]); return n }}
 }
 
-// readOnly admits the Read level only, until EW1 applies the EM24 policy.
+// readOnly admits the Read level only; an EM24 policy replaces it (EW1).
 func readOnly(_ admin.Peer, l admin.Level) bool { return l == admin.Read }

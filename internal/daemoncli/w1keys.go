@@ -47,7 +47,8 @@ const (
 // hasW1Key reports whether any W1 key is set.
 func hasW1Key(c Config) bool {
 	return c.AllOriginReadiness || c.AllOriginPromises || c.AllOriginPromiseGeneration != "" || len(c.AllOriginEtcdEndpoints) > 0 ||
-		c.AllOriginEtcdCA != "" || c.AllOriginEtcdCert != "" || c.AllOriginEtcdKey != "" || c.AllOriginAdmin || c.AllOriginTransition || c.AllOriginAcceptLoss
+		c.AllOriginEtcdCA != "" || c.AllOriginEtcdCert != "" || c.AllOriginEtcdKey != "" || c.AllOriginAdmin || c.AllOriginTransition || c.AllOriginAcceptLoss ||
+		c.AllOriginAdminPolicy != "" || c.AllOriginEmergency
 }
 
 // checkW1Keys validates the W1 keys. It runs after checkAllOrigin's own
@@ -60,6 +61,10 @@ func checkW1Keys(c Config, statusOnly bool) error {
 		return fmt.Errorf("all_origin_transition requires all_origin_admin and all_origin_readiness")
 	case c.AllOriginAcceptLoss && !c.AllOriginAdmin:
 		return fmt.Errorf("all_origin_accept_loss requires all_origin_admin")
+	case c.AllOriginAdminPolicy != "" && !c.AllOriginAdmin:
+		return fmt.Errorf("all_origin_admin_policy requires all_origin_admin")
+	case c.AllOriginEmergency && (!c.AllOriginAdmin || c.AllOriginAdminPolicy == ""):
+		return fmt.Errorf("all_origin_emergency requires all_origin_admin and all_origin_admin_policy")
 	case c.AllOriginPromiseGeneration != "" && !c.AllOriginPromises:
 		return fmt.Errorf("all_origin_promise_generation requires all_origin_promises")
 	case etcd && !c.AllOriginPromises:
@@ -81,7 +86,8 @@ func checkW1Keys(c Config, statusOnly bool) error {
 			return fmt.Errorf("all_origin_promises requires a valid all_origin_promise_generation UUID: %q", c.AllOriginPromiseGeneration)
 		}
 	}
-	for _, key := range []struct{ field, path string }{{"all_origin_etcd_ca", c.AllOriginEtcdCA}, {"all_origin_etcd_cert", c.AllOriginEtcdCert}, {"all_origin_etcd_key", c.AllOriginEtcdKey}} {
+	for _, key := range []struct{ field, path string }{{"all_origin_etcd_ca", c.AllOriginEtcdCA}, {"all_origin_etcd_cert", c.AllOriginEtcdCert}, {"all_origin_etcd_key", c.AllOriginEtcdKey},
+		{"all_origin_admin_policy", c.AllOriginAdminPolicy}} {
 		if key.path == "" {
 			continue
 		}
@@ -184,8 +190,8 @@ func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node) (_ *a
 	if c.AllOriginTransition {
 		config.Transition = node.AdminTransitions
 	}
-	if c.AllOriginAcceptLoss {
-		config.Loss = acceptLossCommand(c, a).Serve
+	if err := applyAdminPolicy(c, &config, a); err != nil {
+		return nil, err
 	}
 	s, err := admin.Listen(ctx, config)
 	if err != nil {

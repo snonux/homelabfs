@@ -101,7 +101,7 @@ func (s *Server) handle(c *net.UnixConn) {
 		_ = writeFrame(c, Response{Version: protocolVersion, Error: "peer credentials unavailable"})
 		return
 	}
-	if s.config.Loss != nil {
+	if s.config.Loss != nil || s.config.Emergency != nil {
 		s.handleLossFrame(c, peer)
 		return
 	}
@@ -121,8 +121,9 @@ func (s *Server) handle(c *net.UnixConn) {
 	_ = writeFrame(c, response)
 }
 
-// handleLossFrame is handle for a server with Config.Loss (W2): frames up
-// to maxLossFrame; loss operations go to the hook, every other request
+// handleLossFrame is handle for a server with Config.Loss (W2) or
+// Config.Emergency (EW1): frames up to maxLossFrame; loss and emergency
+// operations go to their hook, every other request
 // takes the admin1.0 path unchanged, its 16 KiB frame bound included.
 func (s *Server) handleLossFrame(c *net.UnixConn, peer Peer) {
 	raw, err := readFrameLimit(c, maxLossFrame)
@@ -133,6 +134,10 @@ func (s *Server) handleLossFrame(c *net.UnixConn, peer Peer) {
 	ctx, cancel := context.WithTimeout(context.Background(), ioTimeout)
 	defer cancel()
 	if response, ok := s.serveLoss(ctx, peer, raw); ok {
+		_ = writeFrameLimit(c, response, maxLossFrame)
+		return
+	}
+	if response, ok := s.serveEmergency(ctx, peer, raw); ok {
 		_ = writeFrameLimit(c, response, maxLossFrame)
 		return
 	}
