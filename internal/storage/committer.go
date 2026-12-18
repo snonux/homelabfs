@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/index"
 )
@@ -150,13 +151,30 @@ func (s *Store) runCommit(job *commitJob) {
 	close(job.done)
 }
 
-// hook returns the committer's test hook (a no-op without one). Callers
-// hold s.mu.
+// hook returns the committer's test hook: the in-package hook, then the
+// named failpoint "storage."+point (a no-op without either). Callers hold
+// s.mu.
 func (s *Store) hook() func(string) {
-	if h := s.hooks.commit; h != nil {
-		return h
+	h, fp := s.hooks.commit, s.config.Failpoints
+	if h == nil && fp == nil {
+		return func(string) {}
 	}
-	return func(string) {}
+	return func(point string) {
+		if h != nil {
+			h(point)
+		}
+		if fp != nil {
+			_ = fp.Hit(context.Background(), failpoint.Name("storage."+point))
+		}
+	}
+}
+
+// point hits a named crash point of the harness (nil-safe).
+func (s *Store) point(ctx context.Context, name failpoint.Name) error {
+	if fp := s.config.Failpoints; fp != nil {
+		return fp.Hit(ctx, name)
+	}
+	return nil
 }
 
 // startCommit cuts and starts the committer. Callers hold s.mu.

@@ -14,6 +14,7 @@ import (
 	"sort"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/index"
 	"git.buetow.org/homelabfs/internal/workstats"
@@ -87,6 +88,7 @@ func (s *Store) Apply(ctx context.Context, op Operation) error {
 	if err != nil {
 		return err
 	}
+	_ = s.point(ctx, failpoint.StorageOverlayBuilt)
 	for _, change := range op.Objects {
 		if change.Before == 0 {
 			if err = s.checkReservation(ctx, change.After.Descriptor); err != nil {
@@ -117,6 +119,7 @@ func (s *Store) Apply(ctx context.Context, op Operation) error {
 		}
 	}
 	s.merge(ov, Receipt{op.Position.Sequence, op.ID, digest})
+	_ = s.point(ctx, failpoint.StorageApplyMerged)
 	if err = s.catalogErr(); err != nil {
 		return err // the store stays closed: a rebuild serves again
 	}
