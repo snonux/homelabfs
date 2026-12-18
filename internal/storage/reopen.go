@@ -212,6 +212,15 @@ func (s *Store) RecoverDone(ctx context.Context) error {
 	return nil
 }
 
+// RedoUnverified is the number of blocks the redo of this store merged
+// although their old bytes did not match their sums: a kill between a
+// payload pwrite and its sum update (S6, verifyPreImage).
+func (s *Store) RedoUnverified() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.redoUnverified
+}
+
 // Point hits a named storage crash point from a caller that drives the
 // store (apply's recovery steps); nil-safe, a no-op in production.
 func (s *Store) Point(ctx context.Context, name failpoint.Name) error {

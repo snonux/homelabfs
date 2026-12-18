@@ -373,6 +373,22 @@ func readRange(ctx context.Context, f interface {
 	return buf, nil
 }
 
+// verifyPreImage is verifyBlocks for the old bytes of a block that an
+// apply merges. During the redo of a reused store's suffix (S5 R7) a
+// mismatch is counted, not refused: a kill between a payload pwrite and
+// its sum update leaves the block's bytes ahead of its sum, and the redo
+// rewrites the block from the journal with fresh sums (S6: a trimmed
+// journal has no rebuild to fall back to, so a refusal here would leave
+// the volume unable to reopen). Outside the redo a mismatch is refused.
+func (s *Store) verifyPreImage(buf []byte, first uint64, size int64, recs map[uint64]*groupRecord) error {
+	err := verifyBlocks(buf, first, size, recs)
+	if err != nil && s.redo && errors.Is(err, ErrIntegrity) {
+		s.redoUnverified++
+		return nil
+	}
+	return err
+}
+
 // verifyBlocks checks the blocks of buf, which starts at block first, against
 // the records. size bounds the content of each block.
 func verifyBlocks(buf []byte, first uint64, size int64, recs map[uint64]*groupRecord) error {
@@ -453,7 +469,7 @@ func (s *Store) applyPayload(ctx context.Context, op Operation) error {
 		if e != nil {
 			return e
 		}
-		if e = verifyBlocks(old, b, bound, recs); e != nil {
+		if e = s.verifyPreImage(old, b, bound, recs); e != nil {
 			return e
 		}
 		copy(buf[start-base:], old)
@@ -511,7 +527,7 @@ func (s *Store) truncatePayload(ctx context.Context, f interface {
 		if e != nil {
 			return e
 		}
-		if e = verifyBlocks(old, block, oldSize, recs); e != nil {
+		if e = s.verifyPreImage(old, block, oldSize, recs); e != nil {
 			return e
 		}
 		rec[block%GroupBlocks] = blockHash(old[:size%BlockSize])

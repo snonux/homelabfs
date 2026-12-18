@@ -250,8 +250,16 @@ type Store struct {
 	// redoCommit marks the next cut as the recovery's one commit (R8):
 	// C3 raises no floor for it and T2 skips it (S6, I7).
 	redoCommit bool
-	pass       passState
-	hooks struct {
+	// redoUnverified counts the blocks a redo merged although their old
+	// bytes did not match their sums (S6, verifyPreImage).
+	redoUnverified uint64
+	// trims counts running T2 calls; trimMu runs them one at a time;
+	// trimStopped refuses new ones (S6).
+	trims       sync.WaitGroup
+	trimMu      sync.Mutex
+	trimStopped bool
+	pass        passState
+	hooks       struct {
 		// afterWrite runs between a write's pwrite and the index update of
 		// its checksums (tests of the sequence lock).
 		afterWrite func(fsapi.ObjectID)

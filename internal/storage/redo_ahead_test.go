@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -22,20 +24,31 @@ func TestRedoOverAPayloadAhead(t *testing.T) {
 	cases := map[string]struct {
 		lost func(f *fixture, x fsapi.ObjectID) []Operation
 		want []byte
+		// torn: the last lost operation's bytes reached the file, its sums
+		// did not (a kill between pwrite and the sum update).
+		torn bool
 	}{
 		"extended": {func(f *fixture, x fsapi.ObjectID) []Operation {
 			return []Operation{f.write(x, 50, b)}
-		}, append(a[:50:50], b...)},
+		}, append(a[:50:50], b...), false},
 		"extended then cut": {func(f *fixture, x fsapi.ObjectID) []Operation {
 			w := f.write(x, 50, b)
 			f.apply(w)
 			return []Operation{w, f.truncate(x, 70)}
-		}, append(a[:50:50], b[:20]...)},
+		}, append(a[:50:50], b[:20]...), false},
 		"cut then extended": {func(f *fixture, x fsapi.ObjectID) []Operation {
 			c := f.truncate(x, 30)
 			f.apply(c)
 			return []Operation{c, f.write(x, BlockSize+10, b)}
-		}, append(append(a[:30:30], make([]byte, BlockSize+10-30)...), b...)},
+		}, append(append(a[:30:30], make([]byte, BlockSize+10-30)...), b...), false},
+		"torn": {func(f *fixture, x fsapi.ObjectID) []Operation {
+			return []Operation{f.write(x, 50, b)}
+		}, append(a[:50:50], b...), true},
+		"applied then torn": {func(f *fixture, x fsapi.ObjectID) []Operation {
+			w := f.write(x, 100, b[:10])
+			f.apply(w)
+			return []Operation{w, f.write(x, 110, b[:10])}
+		}, append(a, b[:20]...), true},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -48,7 +61,18 @@ func TestRedoOverAPayloadAhead(t *testing.T) {
 				t.Fatal(err)
 			}
 			lost := c.lost(f, x)
-			f.apply(lost[len(lost)-1])
+			if last := lost[len(lost)-1]; c.torn {
+				p, err := os.OpenFile(filepath.Join(f.dataDir, objectPath(x), "payload"), os.O_WRONLY, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = p.WriteAt(last.Data, last.Offset); err != nil {
+					t.Fatal(err)
+				}
+				_ = p.Close()
+			} else {
+				f.apply(last)
+			}
 			if err := f.store.Abandon(); err != nil {
 				t.Fatal(err)
 			}
@@ -64,6 +88,9 @@ func TestRedoOverAPayloadAhead(t *testing.T) {
 				if err = s.ApplyAt(t.Context(), op, journalMark(f, uint64(4+i), uint64(3+i))); err != nil {
 					t.Fatalf("redo %d: %v", i, err)
 				}
+			}
+			if n := s.RedoUnverified(); (n != 0) != c.torn {
+				t.Fatalf("%d blocks merged unverified, torn %v", n, c.torn)
 			}
 			if err = s.RecoverDone(t.Context()); err != nil {
 				t.Fatal(err)
