@@ -250,3 +250,319 @@ trim=false redo write err=IO: payload block checksum mismatch: block 1 unverifie
 trim=true redo write err=<nil> unverified=1
 trim=true block1: n=4096 err=<nil> head="\x00\x00\x00\x00\x00\x00\x00\x00" tail="\x00\x00BBBBBBBBBB"
 ```
+
+---
+
+# Durability review round 2 for task k55 part 2 (S6, journal trim)
+
+Branch `origin/claude/worker-card-task-hoikec` at `725ce436`. It merged main
+at `080105fa`. The five fix commits were checked one by one: `4609c66`,
+`a521efa`, `fb90a54`, `6e92c2d` and `4df1a3a`, plus `725ce436` (plan status).
+The review branch `k55s6-review-1` merges `725ce436` (`62ef8d78`). Host:
+`uname -n` = `vm`. Mutants ran in separate worktrees under the scratchpad;
+the repository checkout was not touched.
+
+```text
+Review round 2 for task k55 S6 (durability)
+Checks run:
+- go build ./... : ok
+- golangci-lint 2.5.0 (rebuilt with go1.26) --new-from-rev=origin/main ./... :
+  0 issues
+- go test -race -count=1 -timeout 60m on apply, storage/..., checkpoint/...,
+  journal/..., fsservice and every package importing them, minus the frozen
+  9p packages (72 packages) : all ok, 0 DATA RACE (33m18s)
+- go test -count=1 -timeout 60m on the same set plus controlledruntime,
+  viewcontrol, guestbridge, runtimeprep and controlledvalidation without
+  -race (77 packages) : all ok (13m53s)
+- HFS_CRASH_SEEDS=60 -run 'TestCrashCoverage|TestCrashSeeds' storagecrash :
+  ok. The coverage table has a row with cases for every g65 file point
+  (format-marker 2, format-dirs 2, index-created 1, object-dir 3,
+  object-identity 3, object-payload 3, payload-unlinked 3), every progress
+  leftover (4 rows), commit-floor-chosen 4 and every trim-* point (2 each).
+  TestCrashSeeds 53 of 60 seeds reached their point (under the load of the
+  mutant runs); TestCrashSeedsReuse 60 of 60.
+- Appendix probe from round 1, unchanged, at 725ce436:
+  trim=false refused "payload missing while its object has sums";
+  trim=true refused the same way, unverified=0. Fixed.
+- Two new probes (appendix B): TestProbeRemovedThenExtended and
+  TestProbeCutThenExtended. See BLOCKING 1 and 2.
+- mutants (worktree; apply, storage and journal/segment in full, plus
+  -run 'Trim|Reuse|Recover' on storagecrash, nfsfront and fsservice; the M2
+  mutants with -run TestRedoUnverifiedIsReported, the C mutants with
+  -run TestCrashCoverage):
+  KILLED   T01 T2 at next_floor                     TestTrimRunsAfterTheRereadOnly
+  KILLED   T02 floor not trailing                   TestTrimFloorTrailsByOne, TestTrimLostCommitAndStaleIndex
+  KILLED   T03 no dir sync after each unlink        TestTrimClosedSyncsAfterEachUnlink   (round 1: SURVIVED)
+  KILLED   T04 forged floor, no successor-OPEN check TestTrimClosedRefusals
+  SURVIVED T05 Recover sameMark anchor check         (redundant with startAnchor, as round 1)
+  KILLED   T06 startAnchor accepts any start        TestTrimLostCommitAndStaleIndex
+  KILLED   T07 open without the PreviousSeal check  TestRetainedSuffixAnchorAndReaderStart
+  KILLED   T08 recovery without the anchor          TestTrimUnlinksAndReopens and 4 more
+  KILLED   T09 trim on the redo commit              TestTrimRunsAfterTheRereadOnly, TestTrimLostCommitAndStaleIndex
+  KILLED   T10 holders ignored                      TestChooseFloor, TestTrimFloorTrailsByOne
+  SURVIVED T11 T2 before the service is ready       (as round 1)
+  SURVIVED T12, T13, T12+T13, T14 straddle checks    (behind the successor-OPEN check, as round 1)
+  KILLED   T15 DropTo without the chain check       TestDropToRefusals
+  KILLED   T16 T2 after a failed commit             TestNoTrimAfterAFailedCommit   (round 1: SURVIVED)
+  SURVIVED T17 Recover "mark above the anchor"       (redundant with checkThrough, as round 1)
+  SURVIVED M1a 1a: recreate without the sum-record check (blocks.go:405 `if has` -> false)
+  KILLED   M1b 1b: accept bytes past EOF (blocks.go:444 -> false)   TestRedoRefusesALostPayload
+  KILLED   M1b2 1b with the file length for the catalog size        TestRedoRefusesALostPayload
+  KILLED   M1c Trim off merges a torn block (drop !s.config.Trim)   TestRedoOverAPayloadAhead
+  KILLED   M1d Trim on refuses every torn block                     TestRedoOverAPayloadAhead, TestTrimLostCommitAndStaleIndex
+  KILLED   M1e never recreate a missing payload                     TestRedoOverAPayloadAhead
+  KILLED   M1f a Reclaim with its payload gone refused              TestRecoverRedoesAReclaimItsKilledRunApplied, TestTrimLostCommitAndStaleIndex
+  KILLED   M2a no expvar Add                         TestRedoUnverifiedIsReported "counter +0"
+  KILLED   M2b no ReuseStatus field                  TestRedoUnverifiedIsReported "RedoUnverified:0 ... counter +1"
+  KILLED   M2c no start log line                     TestRedoUnverifiedIsReported "log []"
+  KILLED   C1 tableCases without trimCases           TestCrashCoverage "storage.trim-before-unlink has no case"
+  KILLED   C2 tableCases without fileCases           TestCrashCoverage "progress step image-empty has no case"
+- docs: check_links --live ok; check_readme_size ok. check_doc_size and
+  doc_index check fail only on this review file (REVIEW-k55s6.md, not a doc
+  of the branch).
+Round-1 points:
+- Point 1 (4609c66): partly fixed. 1b is built as stated: blocks.go:443-445
+  refuses unless the block starts before the file's end and the catalog's
+  size, capped at the block's end, does not pass it. M1b and M1b2 die. 1a is
+  built as stated (blocks.go:401-407, hasSums blocks.go:307, with Trim on or
+  off), but no test pins it: see BLOCKING 1. The rule 1b itself still lets a
+  loss through: see BLOCKING 2.
+- Point 2 (a521efa): fixed. ReuseStatus.RedoUnverified (reuse.go:98-101),
+  the start line "redo_unverified=N" (reuse.go:63-70, deferred at :88) and the
+  expvar Int homelabfs_storage_redo_unverified_blocks_total (reuse.go:54-61,
+  added at :102) carry the same number. TestRedoUnverifiedIsReported/clean_stop
+  requires 0 in all three after a clean stop; the kill cases at
+  payload-written (hits 4 and 31, seed 3, Trim on) require the same nonzero
+  count in all three. Each of the three removed alone fails it (M2a-c).
+- Point 3 (fb90a54): fixed. TestTrimClosedSyncsAfterEachUnlink records the
+  backend calls and requires unlink, syncdir, unlink, syncdir, unlink,
+  syncdir. T03 dies.
+- Point 4 (6e92c2d): fixed. TestNoTrimAfterAFailedCommit forces a C5
+  failure while a floor is set and requires no Trimmer call. T16 dies. C4 is
+  not forced separately (stated); it fails through the same `err`.
+- Point 5 (4df1a3a): fixed. TestDuplicateAfterTheWindowIsRefused covers
+  create, unlink, rename, write, truncate, setattr, link and reclaim. Each
+  operation is journaled again with the same ID after the window has dropped
+  its receipt, opid and seen entry. The store refuses it by the kind's
+  precondition (STALE; NOT_FOUND for reclaim), not by "operation identity
+  reused". TestTrimDropsOperationIDs checks syncWindow's delete of s.ids. The
+  worker's reds (trimReceipts off; delete(s.ids) removed) are plausible.
+  Not rerun here.
+Trust rows (plan 6.2 and Durability.md "Journal trim"), code line and test:
+  Plan 6.2:
+  - index at epoch P, R1/D11: reopen.go:61 markers, :87 private, :90 open
+    Existing, :103-110 record and mark, :116-121 recount equal to the
+    record's totals and set digests. Tests: TestRecoverFallsBackOnMissingStaleCorrupt,
+    TestReuseRefusesStaleAndCorrupt, TestTrustedCheckpointMutantsDie. OK.
+  - Through mark, R3: recover.go:197-220 checkThrough (frame :204, chain
+    digest :207, slots :215). Tests: TestRecoverRefusesAnotherSelectionBeforeTheMark,
+    TestRecoverRefusesSlotsThatAreNotReceipts (k55s5 round 2 mutants). OK.
+    recover.go:94 is redundant (T17).
+  - journal from the anchor, R2: recovery.go:236 (OPEN names the previous
+    SEAL), trim.go(segment):134 retained, fsservice/trim.go:170-193
+    startAnchor and :208 the recovery anchor. Tests:
+    TestRetainedSuffixAnchorAndReaderStart (T07), TestTrimLostCommitAndStaleIndex
+    (T06), TestTrimUnlinksAndReopens and others (T08),
+    TestTrimLeftoversSkippedWhenAnchored. OK. recover.go:86 is redundant (T05).
+  - payload blocks, verify on read: blocks.go:653,
+    TestVerifyOnReadRefusesDamage. OK. The torn-block exception:
+    blocks.go:437-449. Tests: TestRedoOverAPayloadAhead (M1c, M1d),
+    TestRedoRefusesALostPayload (M1b, M1b2), status and log
+    TestRedoUnverifiedIsReported (M2a-c). Pinned, but the rule admits a
+    loss: BLOCKING 2. "Checked later by F3": F3 is not built (plan status,
+    line 25). No code: BLOCKING 3.
+  - pre-image records: not built (plan status, line 26). No code, no test:
+    BLOCKING 3.
+  - budgets and totals, "not recounted (D6)": the code recounts totals and
+    set digests at every reuse and refuses a difference (reopen.go:116-121).
+    The row is wrong about the code: BLOCKING 3.
+  - Not trusted: an object created in the lost suffix. format.go:239-242
+    drops its sums. Test: TestRedoCreationDropsLostSums. OK. A log file's
+    attempt number: there are no pre-image logs (BLOCKING 3). Files older
+    than the anchor: trim.go(segment):134 retained.
+    Test: TestTrimLeftoversSkippedWhenAnchored. OK.
+  - "A mismatch blocks and preserves every file": fsservice/reuse.go:105
+    (trimmedStart: no rebuild) and the preserved workspace. Tests:
+    TestTrimLostCommitAndStaleIndex, TestReuseRefusalFailsClosedWithoutFreshWorkspace.
+    OK.
+  Durability.md "Journal trim":
+  - Off by default, needs Reuse: format.go:140, service.go:642. Tests:
+    TestTrimRequiresReuse, TestTrimDefaults. OK.
+  - Floor trails by one; the redo commit raises nothing: floor.go:54
+    ChooseFloor, committer.go:423. Tests: TestChooseFloor, TestTrimFloorTrailsByOne
+    (T02, T10), TestTrimRunsAfterTheRereadOnly (T09). OK.
+  - T2 rules: committer.go:169, after the C5 reread
+    (TestTrimRunsAfterTheRereadOnly, T01), never after a failure
+    (TestNoTrimAfterAFailedCommit, T16), never on the redo commit (T09).
+    Oldest first with a dir sync after each: trim.go(segment):90,
+    TestTrimClosedSyncsAfterEachUnlink (T03). The OPEN must name the floor:
+    trim.go(segment):70, TestTrimClosedRefusals (T04). The only other
+    unlink: TestSegmentUnlinksAreTrimAndAbandonedOnly. OK. "closed
+    segments ending at or below the floor" (trim.go(segment):51) is
+    backed only by the OPEN check (T12, T13).
+  - Trimmed start: see R2 above. Stale index fails closed with no rebuild:
+    reuse.go:105, TestTrimLostCommitAndStaleIndex. Window and duplicates:
+    window.go:29 DropTo (TestDropToRefusals, T15), committer.go:258
+    trimReceipts (TestReceiptWindow), trim.go syncWindow
+    (TestTrimDropsOperationIDs), TestDuplicateAfterTheWindowIsRefused. OK.
+  - Redo over a payload ahead: Reclaim with its payload gone, catalog.go:651
+    (M1f killed). Recreate only without sums, blocks.go:401-407: no test
+    (M1a survives), BLOCKING 1. Torn merge with Trim on only, blocks.go:440
+    and :446 (M1c, M1d killed). The EOF rule, blocks.go:443-445 (M1b
+    killed), still admits a loss: BLOCKING 2. Status, log and counter: OK
+    (M2a-c).
+  - Trim-off sentence "redo never merges unverified bytes": blocks.go:440
+    `!s.config.Trim` returns the refusal. Test:
+    TestRedoOverAPayloadAhead/torn_without_trim (M1c). Both probes refuse
+    with trim=false. OK.
+  - K9: controlled.go:61, :83, controlled_restart.go:32 refuseTrimmed
+    (fsservice/trim.go:141), TestTrimRefusesControlledPaths; Export
+    image.go:106, TestReceiptWindow. OK.
+  - Defaults 8 MiB / 512 MiB: fsservice/trim.go:132-133, TestTrimDefaults. OK.
+BLOCKING:
+1. Rule 1a has no test. internal/storage/blocks.go:401-407: recreateReclaimed
+   refuses while the object has sums, but with `if has` turned off (M1a)
+   every test passes. TestRedoRefusesALostPayload "payload removed" is
+   refused by rule 1b instead: the recreated file is empty, so block 1
+   starts past its end. Rule 1a does matter on its own.
+   TestProbeRemovedThenExtended (appendix B) removes the payload. The
+   suffix holds a write that extends the file (offset 3*BlockSize), then a
+   partial write into block 1. With 1a: refused with Trim on and off. With
+   M1a and Trim on: "w1 err=<nil> w2 err=<nil> unverified=1", so the lost
+   'A' bytes of block 1 come back as zeros under fresh sums. Needed: a test
+   that 1b cannot refuse, e.g. this probe's shape, or a redo write that
+   fully covers a block so that nothing is merged.
+2. Rule 1b, as specified and as built, still launders a loss when an
+   earlier redo operation extends the file. The rule checks "inside the
+   current file length". The file length is the one the redo itself has
+   just grown, not the length the killed run left.
+   TestProbeCutThenExtended (appendix B): x holds 2*BlockSize of 'A', and
+   the checkpoint covers it. The suffix is w1 (10 bytes at 3*BlockSize,
+   applied by the killed run) and then w2 (10 'B' at 2*BlockSize-10). The
+   payload is cut to BlockSize+10 outside the store, and the volume is
+   reopened.
+   - Trim off: w2 is refused (block 1 mismatch). Correct.
+   - Trim on: w1 err=<nil>, w2 err=<nil>, unverified=1.
+     Block 1 reads without error: head "AAAAAAAAAA\x00\x00", then zeros,
+     tail "\x00\x00BBBBBBBBBB". 4076 committed bytes are served as zeros
+     under valid sums.
+   The premise "a torn pwrite never shortens a file" holds for the file the
+   killed run left. It stops holding once the redo has extended a file that
+   was cut. The same class as round-1 BLOCKING 1, through another path. The
+   only trace is the counter (1), and o55 reads that counter as "torn by
+   the kill".
+   Suggested fix (the worker chooses): bound the torn rule by L0, the
+   payload's length when the redo first opened it, lowered by any Truncate
+   the redo applies after that. A block whose catalog bytes reach past that
+   bound is refused. A test is needed for the cut-then-extended case, with
+   Trim on.
+3. Plan 6.2 trust table rows that no code enforces, or that misstate the
+   code. The observer's rule: a row without both a code line and a test is
+   BLOCKING.
+   - "pre-image records" (a whole row): pre-image logs are not built (plan
+     status, line 26). Nothing is read, nothing checks it, nothing tests it.
+   - payload blocks, "Checked later by ... F3": the F3 read-back is not
+     built (plan status, line 25).
+   - "Not trusted at all: the attempt number of a log file": no log files
+     exist.
+   - "budgets and totals | not recounted (D6)": wrong about the code. The
+     code recounts totals and set digests at every reuse and refuses a
+     difference (reopen.go:116-121, TestTrustedCheckpointMutantsDie).
+   - R1 cell "after an unclean stop ...": the code does that at every reuse,
+     which is stricter but differs from the table.
+   Fix (doc only): mark the unbuilt rows and cells "not built (A5, F3); not
+   read at S5/S6" and correct the totals and R1 cells. Durability.md's own
+   table does not have these rows and needs no change for this.
+NON-BLOCKING:
+- The merge 080105f is correct. names.go and TestStorageNames have both g65's
+  seven file points and the S6 points. tableCases is fileCases, reuseCases
+  and trimCases. checkRegistered and the table use c.row(), and progress
+  leftovers count as rows. seedCases uses main's startOnly. name() keeps
+  /seedN and adds /reuse then /trim. C1 and C2 show that TestCrashCoverage
+  fails when either case set is missing.
+- Trim stays off by default everywhere. storage.Config.Trim is false. There
+  is no daemon key or flag: the grep of cmd/ and internal/daemoncli finds
+  only strings.TrimPrefix and TrimSpace. nfsdev turns it on only in
+  OpenTrimming (budget.go:45), and nothing outside tests calls that.
+  TestTrimDefaults checks Trim off, Trim without Reuse refused, and the
+  defaults.
+- No endpoint serves the expvar counter. The repository has no /debug/vars
+  handler or DefaultServeMux user, and the daemon never turns Reuse on. o55
+  can read only ReuseStatus or the start line (through OpenTrimming). The
+  worker records this. It needs to be stated in o55's fill.
+- The start line is also logged when the reuse is refused and the service
+  rebuilds (redo_unverified=0, refused="..."). That is correct, because a
+  refused redo serves nothing it merged. o55 should read "reused=true" next
+  to the count.
+- Survivors that were non-blocking in round 1 and are unchanged: T05, T11,
+  T12-T14 and T17.
+- The first M2 run used my standard filter, which misses
+  TestRedoUnverifiedIsReported, and wrongly reported SURVIVED. The rerun with
+  that test kills all three (listed above).
+Verdict: BLOCKED
+```
+
+## Appendix B: round-2 probes (internal/storage, scratch file, not committed)
+
+Both probes use the fixture of the round-1 probe (`reuseOSFixture`,
+`journalMark`, `f.write`). Output at `725ce436`:
+
+```text
+TestProbeRemovedThenExtended
+  trim=false redo w1 err=IO: ... payload missing while its object has sums
+  trim=true  redo w1 err=IO: ... payload missing while its object has sums
+  with M1a (the sum check off):
+  trim=false redo w1 err=<nil> w2 err=IO: payload block checksum mismatch: block 1 unverified=0
+  trim=true  redo w1 err=<nil> w2 err=<nil> unverified=1
+TestProbeCutThenExtended
+  trim=false redo w1 err=<nil> w2 err=IO: payload block checksum mismatch: block 1 unverified=0
+  trim=true  redo w1 err=<nil> w2 err=<nil> unverified=1
+  trim=true  block1: n=4096 err=<nil> head="AAAAAAAAAA\x00\x00" mid="\x00\x00\x00\x00\x00\x00\x00\x00" tail="\x00\x00BBBBBBBBBB"
+```
+
+```go
+// The payload is cut short outside the store; an earlier suffix write
+// extends the file again before the merge into block 1.
+func TestProbeCutThenExtended(t *testing.T) {
+	for _, trim := range []bool{false, true} {
+		f := reuseOSFixture(t)
+		x := objectID(30)
+		f.apply(f.create("x", fsapi.Regular, x))
+		f.apply(f.write(x, 0, bytes.Repeat([]byte("A"), 2*BlockSize)))
+		f.store.Note(journalMark(f, 3, 2))
+		if err := f.store.flushLayer(t.Context(), false); err != nil {
+			t.Fatal(err)
+		}
+		w1 := f.write(x, 3*BlockSize, []byte("CCCCCCCCCC"))
+		f.apply(w1)
+		w2 := f.write(x, 2*BlockSize-10, []byte("BBBBBBBBBB"))
+		if err := f.store.Abandon(); err != nil {
+			t.Fatal(err)
+		}
+		// Probe RemovedThenExtended: os.Remove(payload) here instead.
+		if err := os.Truncate(filepath.Join(f.dataDir, objectPath(x), "payload"), BlockSize+10); err != nil {
+			t.Fatal(err)
+		}
+		f.config.Trim = trim
+		s, _, err := Reopen(t.Context(), f.data, f.journal, f.config, f.position())
+		if err != nil {
+			t.Fatal(err)
+		}
+		err1 := s.ApplyAt(t.Context(), w1, journalMark(f, 4, 3))
+		err2 := error(nil)
+		if err1 == nil {
+			err2 = s.ApplyAt(t.Context(), w2, journalMark(f, 5, 4))
+		}
+		t.Logf("trim=%v redo w1 err=%v w2 err=%v unverified=%d", trim, err1, err2, s.RedoUnverified())
+		if err1 == nil && err2 == nil {
+			_ = s.RecoverDone(t.Context())
+			got := make([]byte, BlockSize)
+			n, rerr := s.Read(t.Context(), x, got, BlockSize)
+			t.Logf("trim=%v block1: n=%d err=%v head=%q mid=%q tail=%q", trim, n, rerr, got[:12], got[100:108], got[BlockSize-12:])
+			_ = s.Close()
+			continue
+		}
+		_ = s.Abandon()
+	}
+}
+```
