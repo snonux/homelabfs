@@ -130,3 +130,8 @@ entry, an unnamed volume, a symlink and an unknown run each stop W0. Hard
 rules: Rocky is stopped only through `vms.sh stop-rocky`, no guest runs with
 Rocky, nothing touches iormesh, the sink, production NFS or key material, and
 r5's run directory and volume `w6` are kept.
+
+Note: branch `a55-review-1` already existed on the remote with the phase 1
+plan review of `claude/worker-card-task-c7hjyu` (round 1 BLOCKED, round 2
+PASS). It was merged here, not overwritten; that review's text is this file at
+commit `3766d72`.
