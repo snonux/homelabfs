@@ -444,6 +444,10 @@ def put(name, value):
 def out(text):
     sys.stdout.write(text)
     sys.stdout.flush()
+if kind == 'nfs7-rocky.sh' and os.path.exists(T + '/rocky-unreachable'):
+    sys.exit(255)  # ssh: Rocky cannot be reached
+if kind == "heredoc:echo '== vm list'; vm list" and os.path.exists(T + '/snap-fails'):
+    sys.exit(255)  # ssh: the f3 snapshot cannot be read
 if kind in ('nfs7-serve.sh', 'nfs7-client.sh', 'nfs7-rocky.sh') and not args:
     sys.exit(0)  # staged by cat, not run
 if kind == 'nfs7-serve.sh':
@@ -568,6 +572,15 @@ def read_only(e):
     return False
 
 
+PIN_CHECK = 'nfs7-rocky.sh pin-check --run %s --apply' % RUN
+
+
+def changes(entries):
+    """The calls that can change a host, less Rocky's pin-check, whose apply
+    only writes or clears Rocky's own PINNED marker (section 5a)."""
+    return {c for c, e in zip(calls(entries), entries) if not read_only(e)} - {PIN_CHECK}
+
+
 class Hosts:
     """A temporary workstation: the tools directory (vms.sh faked), fake ssh,
     an evidence directory, and the hosts' answers."""
@@ -599,12 +612,19 @@ class Hosts:
                         HFS_NFS_WATCHDOG_GRACE='1', HFS_NFS7_POLL='0', HFS_NFS7_MEM_RETRY='0',
                         HFS_NFS7_MEM_WAIT='0', HFS_NFS7_REPL_WAIT='0')
 
-    def world(self, rocky, pinned=False):
+    def world(self, rocky, pinned=False, rocky_only=False, *faults):
+        """Rocky running or stopped; pinned: Rocky's pin-check sees a mount
+        and (unless rocky_only) the f3 marker exists; faults: rocky-unreachable,
+        snap-fails."""
         shutil.copy(self.t / ('snap-%s' % rocky), self.t / 'snap')
-        for f in ('f3-pinned', 'rocky-pinned'):
+        for f in ('f3-pinned', 'rocky-pinned', 'rocky-unreachable', 'snap-fails'):
             (self.t / f).unlink(missing_ok=True)
-            if pinned:
-                (self.t / f).touch()
+        if pinned:
+            (self.t / 'rocky-pinned').touch()
+            if not rocky_only:
+                (self.t / 'f3-pinned').touch()
+        for f in faults:
+            (self.t / f).touch()
 
     def bash(self, body, *args, timeout=240):
         """Source the driver with this tools directory, then run BODY."""
@@ -721,6 +741,58 @@ class Rollback(unittest.TestCase):
         changes = [c for c, e in zip(calls(log), log) if not read_only(e)]
         self.assertEqual(changes, ['nfs7-serve.sh pin --run %s --set --apply' % RUN])
         self.assertTrue((self.h.e / 'README.md').read_text().startswith('PINNED %s' % RUN))
+
+    def test_rocky_pin_without_f3_marker_stops_rollback_and_w9(self):
+        """Section 5a: a mount only Rocky's pin-check sees (no f3 marker yet)
+        holds the pin: rollback and W9 return 3 and change only the marker.
+        (Replaces round 1's test_pinned_stop_rolls_nothing_back variant that
+        set the f3 marker, which short-circuits before pin-check.)"""
+        h = self.h
+        for action in (['rollback', '--apply'], ['cleanup', '--apply']):
+            with self.subTest(action=action[0]):
+                h.world('running', pinned=True, rocky_only=True)
+                (h.e / 'journal').write_text('\n'.join(self.after['W8']) + '\n')
+                h.log()
+                p = h.main(*action)
+                self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+                log = h.log()
+                self.assertEqual(changes(log), {'nfs7-serve.sh pin --run %s --set --apply' % RUN})
+                self.assertIn(PIN_CHECK, calls(log))
+
+    def test_pin_state_fails_closed(self):
+        """Restored from round 1 (deleted in 53a45a9), on the Hosts rig:
+        pin-check unreachable or an unreadable f3 snapshot is held; clear
+        only when Rocky is stopped or its pin-check says not pinned."""
+        h = self.h
+        body = 'APPLY=1 AF=(--apply) RUN=%s E=%s\npin_state\n' % (RUN, h.e)
+        for world, want in ((('running', False, False, 'rocky-unreachable'), 'held'),
+                            (('running', False, False, 'snap-fails'), 'held'),
+                            (('stopped', False, False, 'snap-fails'), 'held'),
+                            (('running', True, True), 'held'),
+                            (('running',), 'clear'),
+                            (('stopped', False, False, 'rocky-unreachable'), 'clear')):
+            with self.subTest(world=world):
+                h.world(*world)
+                p = h.bash(body)
+                self.assertEqual(p.stdout.strip(), want, p.stderr)
+        h.world('running')
+
+    def test_stop_clean_refused_while_pinned(self):
+        """Restored from round 1 (deleted in 53a45a9), on the Hosts rig:
+        stop_clean with the pin held (Rocky's pin-check only) calls nothing
+        that changes a host and returns 3."""
+        h = self.h
+        for world in (('running', True, True), ('running', False, False, 'rocky-unreachable'),
+                      ('running', False, False, 'snap-fails')):
+            with self.subTest(world=world):
+                h.world(*world)
+                h.log()
+                p = h.bash('APPLY=1 AF=(--apply) RUN=%s E=%s STEP=W6\nstop_clean w6; echo rc=$?\n' % (RUN, h.e))
+                self.assertIn('rc=3', p.stdout, p.stderr)
+                log = h.log()
+                self.assertEqual(changes(log), set())
+                self.assertFalse([c for c in calls(log) if 'stop' in c])
+        h.world('running')
 
     def test_w9_cleans_w6_after_it_passed(self):
         c = calls(self.logs['W9'])
