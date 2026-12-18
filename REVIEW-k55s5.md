@@ -116,3 +116,69 @@ NON-BLOCKING:
   this branch (same test time as main without -race).
 Verdict: BLOCKED
 ```
+
+# Review round 2 for task k55s5
+
+Branch: `origin/claude/worker-card-task-bizmtd` at `f4503164`. The round 2 commits
+on top of round 1's `ad1472c0` are `afa3cc48` (negative tests), `2d06b899`
+(specs) and `f4503164` (recoverInto split, comment). Host: `uname -n` = `vm`.
+Only the round-1 blocking fixes were checked.
+
+```text
+Review round 2 for task k55s5
+Checks run:
+- go vet ./internal/apply ./internal/storage/... : ok
+- go test -race -count=1 -timeout 60m on apply, storage, storagecrash,
+  checkpoint, fsservice and every package importing them (go list -deps -test;
+  28 packages, frozen 9p packages left out): all ok, 0 DATA RACE (17m19s)
+- go test -count=1 -timeout 60m on the same set plus the frozen 9p packages
+  (33 packages): all ok (7m04s)
+- round-1 mutants, re-run in a separate worktree on f4503164 against
+  ./internal/apply ./internal/storage:
+  KILLED M1 C1 fsync skipped         TestReuseCommitSyncsPayloadFirst
+  KILLED M2 C2 check removed         TestReuseCommitRefusesMarkGoingBack (new)
+  KILLED M3 R3 chain digest removed  TestRecoverRefusesAnotherSelectionBeforeTheMark (new)
+  KILLED M4 R5 bound removed         TestRecoverRefusesAnUnboundedSuffix (new)
+  KILLED M5 D11 comparison skipped   TestRecoverFallsBackOnMissingStaleCorrupt
+  KILLED M6 dropAllSums removed      TestRedoCreationDropsLostSums (new)
+  KILLED M7 mark kept, reuse off     TestCheckpointRecordNamesJournalMark
+  KILLED M8 R3 slot check removed    TestRecoverRefusesSlotsThatAreNotReceipts (new)
+  KILLED M9 redo flag off            TestRecoverReusesTheKeptStore
+- R3 digest proof:
+  P1 frame-reference check (recover.go:192) removed, digest kept:
+     TestRecoverRefusesAnotherSelectionBeforeTheMark still passes. The refusal
+     comes from the chain digest itself, and the test requires "chain digest"
+     in the error.
+  P2 frame-reference check and digest both removed: that test fails.
+  The test reads the same journal with a different selection before the mark
+  (pin 73 selected instead of pin 72). The frame, slots and receipts at the
+  mark are the same.
+- docs: check_readme_size, check_doc_size, check_links --live, doc_index check
+  all ok on f4503164
+BLOCKING: none
+  1. Fixed: each of M2, M3, M4, M6 and M8 is killed by its own new negative
+     test (above). The R3 digest case meets the required shape (P1/P2).
+  2. Fixed: docs/spec/Apply-engine.md:38-51 defines the chain as
+     D(0) = 32 zero bytes and D(n) = SHA-256(D(n-1) || u64 BE length || frame
+     || flag), which matches apply.ChainDigest. It also says where D(N) and
+     the prefix D(n) go (Authorizer, BarrieredRestart, APPLIED, the S5 marks),
+     and that older APPLIED records fail closed. Apply-engine.md:197,
+     Durability.md:225 and :230, Storage-core.md:307-313 and
+     Storage-core-S5-plan.md 3 item 1 and K20 now state the chain or are
+     consistent with it.
+NON-BLOCKING:
+- Storage-core-S5-plan.md:79 (section 1, "Inventory: what exists today",
+  written against main 611ec1c) still says "the history digest is one running
+  SHA-256 ... not the D5 chain". That is true of the inventory's base but
+  stale for the merged tree. Suggest "(before A1)".
+- Storage-core.md:307 writes "length" without "u64 big-endian". The spec
+  (Apply-engine.md) is precise and decides.
+- With the digest in place, the R3 frame-reference check (recover.go:192) has
+  no test that fails without it (P3: the whole apply suite passes with it
+  removed). It is defence in depth: the frame bytes are inside the chain.
+- doc_index check fails on this review branch only because REVIEW-k55s5.md is
+  a new root Markdown file outside the index. The task branch passes. The
+  review file is not meant to be merged.
+- crap-check.sh and `ask` are not available in the cloud and were not run.
+Verdict: PASS
+```
