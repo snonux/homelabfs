@@ -533,7 +533,11 @@ key). With it off nothing below applies. With it on
   the start fails closed, with no rebuild (genesis is gone), and journal
   and workspace stay as they are. The history, selection, operation IDs
   and receipts (D3) are kept only for the retained window; a reference
-  below the floor is refused.
+  below the floor is refused. An operation journaled again with the same
+  ID after its first apply left the window is no longer caught by a
+  receipt; the store refuses it by the kind's precondition (design
+  Storage-core.md 6.1), tested for create, unlink, rename, write,
+  truncate, setattr, link and reclaim (`TestDuplicateAfterTheWindowIsRefused`).
 - **Redo over a payload ahead of the record.** The killed run can have
   applied operations the record does not cover. With Reuse on, the redo
   verifies each block it reads against the sums with the file's own length,
