@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-18 23:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-18 23:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -324,3 +324,4 @@ working mount.
 | 12-18 18:35 | lab tool fix for W4 merged; fourth lab attempt stopped at read-only W0, nothing changed: the tools count the folder kept from the third attempt as a leftover; S6: all review points fixed, second safety review running (the first found that a lost data file could have been accepted as normal) | lab window: four attempts, each stopped by a different tool fault (W0, W0, W4, W0); each got further or found a new kind of fault, so not yet a loop, but watched | S6: decided to refuse on a missing data file unless a delete explains it |
 | 12-18 19:55 | **fifth lab attempt got furthest** (agent's report): W0 to W5 passed (test storage created, hfs-test0 alone with Rocky stopped, its test green); stopped at W5b: Rocky started with the second network card, but NetworkManager made a DHCP profile on it by itself, which the plan forbids; startup waited 60 s for the network. Nothing rolled back, state kept. S6: second safety review sent it back (3 points, one more way a lost file could pass) | weekly usage 75%, rate still about 26 points a day against a budget of 7 | no fix rounds tonight; no new cloud sessions; lab fix and S6 round 3 in the morning |
 | 12-18 23:05 | work restarted at 21:45Z on Paul's word (he has a usage reset for the morning); lab fix for W5b written, in review; S6 round 3 fixed, third safety review running; plan for the rest of emergency mode (e65) merged, coding started | weekly usage 91%; work pauses cleanly if it runs out before the reset | my usage limits withdrawn |
+| 12-18 23:35 | S6 failed its third safety review; lab fix for W5b back from review with two points (one: the plan expected the private card down, but the link comes up anyway) | **loop cut**: three review rounds found three ways for S6's handling of half-written blocks to accept a lost data file | S6 split: S6a (trim without that handling; any mismatch refuses; off by default) merges after a short review; S6b (the handling, with its own plan, safety review and kill tests at every restart point) later. Until S6b, trim stays off and reopen time stays unbounded |
