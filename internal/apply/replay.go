@@ -7,6 +7,7 @@ import (
 	"io"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/index"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/storage"
@@ -183,11 +184,11 @@ func Replay(ctx context.Context, data, journal, progress storage.Filesystem, sou
 		if duplicate && old != identity {
 			return Result{}, fmt.Errorf("%w: operation identity reused with different effect", fsapi.Stale)
 		}
+		var op *storage.Operation
 		if n > 0 && !duplicate {
-			var op *storage.Operation
 			op, err = operation(ctx, s, h, entry, result.Slots+1)
 			if err == nil && op != nil {
-				err = s.Apply(ctx, *op)
+				err = s.ApplyAt(ctx, *op, h.mark(n, result.Slots+1))
 				if err == nil {
 					result.Slots++
 				}
@@ -195,6 +196,9 @@ func Replay(ctx context.Context, data, journal, progress storage.Filesystem, sou
 			if err != nil {
 				return Result{}, fmt.Errorf("apply source sequence %d: %w", entry.Reference.Position.Sequence, err)
 			}
+		}
+		if n == 0 || duplicate || op == nil {
+			s.Note(h.mark(n, result.Slots))
 		}
 		seen[entry.Record.Header.Operation] = identity
 		if err = hit(ctx, config, AfterApply); err != nil {
@@ -300,4 +304,16 @@ func effectIdentity(r record.Record) ([32]byte, error) {
 	}
 	workstats.Hashed(len(raw))
 	return sha256.Sum256(raw), nil
+}
+
+// mark is the journal mark of the n-th selected frame with slots applied
+// through it (storage step S5, A2): the frame, the chain digest at it
+// (history and selected-prefix digest are the same value for a selected
+// frame) and the slot count.
+func (h history) mark(n int, slots uint64) index.Mark {
+	return index.Mark{Frame: indexFrame(h.entries[h.selected[n]].Reference), History: h.prefixes[n], Prefix: h.prefixes[n], Slots: slots}
+}
+
+func indexFrame(f record.FrameRef) index.FrameRef {
+	return index.FrameRef{StreamKind: f.StreamKind, Reporter: f.Reporter, ReporterIncarnation: f.ReporterIncarnation, Position: f.Position, SHA256: f.SHA256}
 }

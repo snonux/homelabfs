@@ -46,6 +46,14 @@ type Config struct {
 	// IntervalBytes is the interval size I that scales the layer's cut
 	// triggers (design D7, S4b): zero is DefaultIntervalBytes.
 	IntervalBytes int64
+	// Reuse is storage step S5's switch (docs/design/Storage-core-S5-plan.md
+	// 3 item 3, K2), off by default. Off: the index is a derived cache,
+	// opened NoSync and rebuilt at every start, as at S4. On: the index
+	// syncs every commit (K12), the committer fsyncs the interval's
+	// payload files before its commit (C1, I2) and checks its journal mark
+	// (C2), and Reopen may reuse the store across a restart (R1-R9).
+	// Gated: not switched on outside tests before o55 (plan 8).
+	Reuse bool
 	// Failpoints is the crash harness's registry (storagecrash, task a65):
 	// the store hits its named points (failpoint.StorageNames) on it.
 	// Production leaves it nil; only failpoint.NewForTesting can enable a

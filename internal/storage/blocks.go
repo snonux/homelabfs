@@ -228,7 +228,7 @@ func (s *Store) openIndex(ctx context.Context) error {
 		s.useIndex(index.NewModelLayout(false, index.V2))
 		return nil
 	}
-	ix, err := index.OpenBolt(filepath.Join(host.HostPath(), indexFile), index.BoltOptions{NoSync: true, Layout: index.V2})
+	ix, err := index.OpenBolt(filepath.Join(host.HostPath(), indexFile), index.BoltOptions{NoSync: !s.config.Reuse, Layout: index.V2})
 	if err != nil {
 		return err
 	}
