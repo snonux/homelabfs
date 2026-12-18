@@ -232,6 +232,9 @@ type Store struct {
 	// reread (nil before the first commit of this index): status reads it
 	// without the store mutex.
 	committed atomic.Pointer[index.Checkpoint]
+	// redo is set while a reused store redoes its journal suffix (S5,
+	// R7): no cut, so the suffix is committed once, at its end (R8).
+	redo bool
 	pass      passState
 	hooks     struct {
 		// afterWrite runs between a write's pwrite and the index update of

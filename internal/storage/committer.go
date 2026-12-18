@@ -214,7 +214,7 @@ func (s *Store) startCommit(clean bool) (*commitJob, error) {
 // maybeCut cuts after an apply that reached a trigger, when the previous
 // layer is committed. Callers hold s.mu.
 func (s *Store) maybeCut() {
-	if l := s.cat; l.closing == nil && l.err == nil && l.due() {
+	if l := s.cat; !s.redo && l.closing == nil && l.err == nil && l.due() {
 		_, _ = s.startCommit(false)
 	}
 }

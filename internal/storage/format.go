@@ -96,22 +96,8 @@ func Open(ctx context.Context, data, journal Filesystem, config Config, image Im
 	if err = s.validateRoots(ctx, false); err != nil {
 		return nil, err
 	}
-	for _, r := range []struct {
-		fs   Filesystem
-		role string
-	}{{data, "data"}, {journal, "journal"}} {
-		raw, e := readPrivate(ctx, r.fs, "format.json", s.config.OwnerUID, s.config.Limits.FileBytes)
-		if e != nil {
-			return nil, e
-		}
-		var m marker
-		if e = strictJSON(raw, &m); e != nil {
-			return nil, e
-		}
-		expected := marker{"HOMELABFS-STORE", StoreMajor, StoreMinor, r.role, config.Volume.String(), toID(config.Root)}
-		if m != expected {
-			return nil, fmt.Errorf("%w: mismatching format marker", fsapi.Invalid)
-		}
+	if err = s.checkMarkers(ctx); err != nil {
+		return nil, err
 	}
 	if err = s.openIndex(ctx); err != nil {
 		return nil, err
@@ -122,6 +108,28 @@ func Open(ctx context.Context, data, journal Filesystem, config Config, image Im
 	}
 	s.ready = true
 	return s, nil
+}
+
+// checkMarkers checks both roots' format markers against the config.
+func (s *Store) checkMarkers(ctx context.Context) error {
+	for _, r := range []struct {
+		fs   Filesystem
+		role string
+	}{{s.data, "data"}, {s.journal, "journal"}} {
+		raw, e := readPrivate(ctx, r.fs, "format.json", s.config.OwnerUID, s.config.Limits.FileBytes)
+		if e != nil {
+			return e
+		}
+		var m marker
+		if e = strictJSON(raw, &m); e != nil {
+			return e
+		}
+		expected := marker{"HOMELABFS-STORE", StoreMajor, StoreMinor, r.role, s.config.Volume.String(), toID(s.config.Root)}
+		if m != expected {
+			return fmt.Errorf("%w: mismatching format marker", fsapi.Invalid)
+		}
+	}
+	return nil
 }
 
 func newStore(data, journal Filesystem, c Config) (*Store, error) {
@@ -220,6 +228,11 @@ func (s *Store) ensureObject(ctx context.Context, d Descriptor, reset bool) erro
 			return fmt.Errorf("%w: allocation already has payload", fsapi.Exists)
 		}
 		if err = s.checkPrivate(ctx, dir+"/payload", false); err != nil {
+			return err
+		}
+		// A creation repeated by redo (S5, R7): the payload a lost
+		// interval wrote goes, and its sum records with it.
+		if err = s.dropAllSums(d.Object); err != nil {
 			return err
 		}
 		f, err = s.data.Open(ctx, dir+"/payload", os.O_RDWR, 0)
