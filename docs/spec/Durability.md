@@ -536,7 +536,9 @@ key). With it off nothing below applies. With it on
 - **Redo over a payload ahead of the record.** The killed run can have
   applied operations the record does not cover. With Reuse on, the redo
   verifies each block it reads against the sums with the file's own length,
-  and a Reclaim whose payload is already gone succeeds. With Trim on only,
+  and a Reclaim whose payload is already gone succeeds. A Write or Truncate
+  whose payload a later Reclaim removed recreates it empty (its sums went
+  with it, so every block reads as a hole). With Trim on only,
   a block whose bytes are ahead of its sum (a kill between the payload
   write and the sum update) is merged and counted
   (`Store.RedoUnverified`) instead of refused, because the redo rewrites it

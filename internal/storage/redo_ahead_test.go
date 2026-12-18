@@ -41,6 +41,15 @@ func TestRedoOverAPayloadAhead(t *testing.T) {
 			f.apply(c)
 			return []Operation{c, f.write(x, BlockSize+10, b)}
 		}, append(append(a[:30:30], make([]byte, BlockSize+10-30)...), b...), false},
+		// The killed run wrote, unlinked and reclaimed: the redo of the
+		// write meets no payload file (want: the object is gone).
+		"written then reclaimed": {func(f *fixture, x fsapi.ObjectID) []Operation {
+			w := f.write(x, 50, b)
+			f.apply(w)
+			u := f.unlink("x")
+			f.apply(u)
+			return []Operation{w, u, f.op(Reclaim, x)}
+		}, nil, false},
 		"torn": {func(f *fixture, x fsapi.ObjectID) []Operation {
 			return []Operation{f.write(x, 50, b)}
 		}, append(a[:50:50], b...), true},
@@ -127,6 +136,13 @@ func TestRedoOverAPayloadAhead(t *testing.T) {
 			}
 			if err = s.RecoverDone(t.Context()); err != nil {
 				t.Fatal(err)
+			}
+			if c.want == nil {
+				if _, err = s.Stat(t.Context(), x); !errors.Is(err, fsapi.NotFound) {
+					t.Fatalf("reclaimed object: %v", err)
+				}
+				_ = s.Close()
+				return
 			}
 			got := make([]byte, len(c.want)+1)
 			n, err := s.Read(t.Context(), x, got, 0)

@@ -373,6 +373,23 @@ func readRange(ctx context.Context, f interface {
 	return buf, nil
 }
 
+// recreatePayload creates an empty private payload file in an object
+// directory and makes it durable (redo only, applyPayload).
+func (s *Store) recreatePayload(ctx context.Context, dir string) error {
+	f, err := s.data.Open(ctx, dir+"/payload", os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	err = f.Sync(ctx)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return s.data.SyncDir(ctx, dir)
+}
+
 // verifyPreImage is verifyBlocks for the old bytes of a block that an
 // apply merges. During the redo of a reused store's suffix (S5 R7) with
 // Trim on a mismatch is counted, not refused: a kill between a payload pwrite and
@@ -414,7 +431,17 @@ func verifyBlocks(buf []byte, first uint64, size int64, recs map[uint64]*groupRe
 // and store their records. A hole is taken as zeros without reading.
 func (s *Store) applyPayload(ctx context.Context, op Operation) error {
 	p := objectPath(op.Object) + "/payload"
-	if err := s.checkPrivate(ctx, p, false); err != nil {
+	if err := s.checkPrivate(ctx, p, false); s.redo && errors.Is(err, fs.ErrNotExist) {
+		// The redo of a reused store's suffix (S5 R7) writes to an object
+		// whose payload a later Reclaim of the killed run already removed
+		// (the only unlink of a payload; that Reclaim is in the suffix and
+		// is redone). Its sums went with it, so the file comes back empty:
+		// every block reads as a hole, no unverified byte is merged (S6,
+		// found by TestTrimLostCommitAndStaleIndex as a non-root user).
+		if err = s.recreatePayload(ctx, objectPath(op.Object)); err != nil {
+			return err
+		}
+	} else if err != nil {
 		return err
 	}
 	f, err := s.data.Open(ctx, p, os.O_RDWR, 0)
