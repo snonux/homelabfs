@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -116,25 +117,38 @@ func TestCheckpointHoldsValuesAtCut(t *testing.T) {
 }
 
 // TestCommitRereadMismatchBlocks (plan 4.2, C5 mismatch in a running
-// service): a record that reads back different blocks the store.
+// service): a record that reads back different blocks the store, whether
+// its CRC fails or it is a valid, sealed record of the epoch before
+// (review s4b2: only the byte compare catches that one).
 func TestCommitRereadMismatchBlocks(t *testing.T) {
-	f := fixtureFor(t, "simulator")
-	metadataOps(f, 0, 2)
-	late := f.create("late", fsapi.Regular, objectID(900))
-	model := f.store.idx.(*index.Model)
-	setHook(f.store, func(name string) {
-		if name == "commit-meta" {
-			model.Corrupt(index.Meta, index.StateKey)
-		}
-	})
-	if err := f.store.flushLayer(t.Context(), false); !errors.Is(err, fsapi.IO) {
-		t.Fatalf("flush %v, want IO", err)
-	}
-	if _, err := f.store.Stat(t.Context(), f.config.Root); !errors.Is(err, fsapi.Unavailable) {
-		t.Fatalf("store serves after a failed reread: %v", err)
-	}
-	if err := f.store.Apply(t.Context(), late); err == nil {
-		t.Fatal("apply after a failed commit")
+	for _, older := range []bool{false, true} {
+		t.Run(fmt.Sprintf("older record %v", older), func(t *testing.T) {
+			f := fixtureFor(t, "simulator")
+			metadataOps(f, 0, 2)
+			commitAll(t, f)
+			var prev []byte
+			model := f.store.idx.(*index.Model)
+			_ = model.View(func(r index.Reader) (e error) { prev, _, e = r.Get(index.Meta, index.StateKey); return })
+			metadataOps(f, 2, 1)
+			late := f.create("late", fsapi.Regular, objectID(900))
+			setHook(f.store, func(name string) {
+				switch {
+				case name == "commit-meta" && older:
+					_ = model.Update(func(w index.Writer) error { return w.Put(index.Meta, index.StateKey, prev) })
+				case name == "commit-meta":
+					model.Corrupt(index.Meta, index.StateKey)
+				}
+			})
+			if err := f.store.flushLayer(t.Context(), false); !errors.Is(err, fsapi.IO) {
+				t.Fatalf("flush %v, want IO", err)
+			}
+			if _, err := f.store.Stat(t.Context(), f.config.Root); !errors.Is(err, fsapi.Unavailable) {
+				t.Fatalf("store serves after a failed reread: %v", err)
+			}
+			if err := f.store.Apply(t.Context(), late); err == nil {
+				t.Fatal("apply after a failed commit")
+			}
+		})
 	}
 }
 
@@ -159,13 +173,13 @@ func TestHardLimitWait(t *testing.T) {
 		g.hook(name)
 	})
 	i := fillToHardLimit(t, f)
-	<-g.reached
+	within(t, g.reached, "the commit at its gate")
 	before := f.store.position
 	ctx, cancel := context.WithCancel(t.Context())
 	op := f.create(name(i+1), fsapi.Regular, objectID(uint64(1001+i)))
 	done := make(chan error, 1)
 	go func() { done <- f.store.Apply(ctx, op) }()
-	<-waited
+	within(t, waited, "the hard-limit wait")
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) || f.store.position != before {
 		t.Fatalf("cancelled wait: %v, position %d -> %d", err, before.Sequence, f.store.position.Sequence)
@@ -385,5 +399,16 @@ func TestOpenCommitsLoadedCatalog(t *testing.T) {
 	}
 	if rec.Totals.Objects != 5 || rec.Totals.Names != 4 {
 		t.Fatalf("record after Open: %+v, want 5 objects and 4 names", rec.Totals)
+	}
+}
+
+// within waits for ch at most 10 s, so a broken wait fails instead of
+// hanging until the test timeout.
+func within(t *testing.T, ch <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("waited 10 s for %s", what)
 	}
 }

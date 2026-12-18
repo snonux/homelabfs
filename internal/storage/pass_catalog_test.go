@@ -98,3 +98,58 @@ func TestCommitRecordsLastPass(t *testing.T) {
 		t.Fatalf("record last pass %+v, want %+v", rec.LastPass, want)
 	}
 }
+
+// ghostName puts (value set) or removes (nil) a live name "ghost" in the
+// committed index alone, behind the checkpoint record.
+func ghostName(t *testing.T, f *fixture, put bool) {
+	t.Helper()
+	key := index.NameKey(f.config.Root.Allocation, "ghost")
+	err := f.store.idx.Update(func(w index.Writer) error {
+		if put {
+			return w.Put(index.Entries, key, index.EncodeEntry(index.EntryRecord{Revision: 1, Target: objectID(2)}))
+		}
+		return w.Delete(index.Entries, key)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestPassCatalogConfirmsBeforeBlocking (review s4b2 B1, plan 6): a
+// mismatch the first recount sees blocks nothing unless a second recount
+// of the same epoch sees it too. Gone at the second recount: no block, the
+// epoch is matched. The second recount meets a commit: no block either.
+func TestPassCatalogConfirmsBeforeBlocking(t *testing.T) {
+	t.Run("gone at the second recount", func(t *testing.T) {
+		f, _ := passFixture(t, "simulator")
+		epoch := commitAll(t, f)
+		ghostName(t, f, true)
+		o, calls := quick, 0
+		o.duringCatalog = func() {
+			if calls++; calls == 1 {
+				ghostName(t, f, false) // after the first recount saw it
+			}
+		}
+		r, err := f.store.VerifyPass(t.Context(), o)
+		if err != nil || r.CatalogEpoch != epoch || r.CatalogSkipped || f.store.PassStatus().Blocked != "" {
+			t.Fatalf("transient mismatch: %+v, %v, block %q; want epoch %d matched", r, err, f.store.PassStatus().Blocked, epoch)
+		}
+	})
+	t.Run("second recount meets a commit", func(t *testing.T) {
+		f, _ := passFixture(t, "simulator")
+		commitAll(t, f)
+		ghostName(t, f, true)
+		o, calls := quick, 0
+		o.duringCatalog = func() {
+			if calls++; calls == 2 { // during the confirming recount
+				ghostName(t, f, false)
+				f.apply(f.create("moved", fsapi.Directory, objectID(50)))
+				commitAll(t, f)
+			}
+		}
+		r, err := f.store.VerifyPass(t.Context(), o)
+		if err != nil || f.store.PassStatus().Blocked != "" || r.CatalogEpoch != commitAll(t, f) {
+			t.Fatalf("confirmation met a commit: %+v, %v, block %q", r, err, f.store.PassStatus().Blocked)
+		}
+	})
+}
