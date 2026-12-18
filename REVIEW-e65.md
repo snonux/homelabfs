@@ -65,7 +65,7 @@ BLOCKING:
      before that, with exactly the EW1b code" (l.448-449) and the order
      "NFS8 → E02-neg and E03-neg in one window → (after N1, N2, N4, N5)"
      (l.471-472) are false for E03-neg and for E02-neg (c).
-   How to see it: read boot.go:115-140 and :169-176 next to plan l.157-176
+   How to see it: read boot.go:115-140 and :177-184 next to plan l.157-176
    and l.447-457. Fix (doc only): state per outcome whether the endpoint
    listens; rename or re-case the C3 red-first test; say which negatives the
    lab can reach before a guard source exists (only refusals at binding,
