@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-18 01:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-18 02:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -282,3 +282,4 @@ working mount.
 | 12-18 01:01 | second S4a part merged: a save now checks only what it touches; S4b started; 255 in its second review | none | estimate 37% to 39% |
 | 12-18 01:05 | no new merge; S4b part 1, 255's second review, lab window tools and the full test run on main in work | an old, replaced S4a worker became active again and redoes merged work | asked to stop it; asked to start 265 (deleted files free space) beside S4b |
 | 12-18 01:35 | 255 merged (off by default); 265 (deleted files free space) written; lab window tools written, in safety review; 355, j55, 365 started; S4b part 1 in work | none | nothing to steer |
+| 12-18 02:05 | no merge in this half hour; full test run on merged S4a green; 265 and j55 in review; S4b part 1 sent back with one point; lab window tools sent back with three safety bugs (found against stand-ins, no real machine touched) | none | nothing to steer; the old replaced workers were told to stop |
