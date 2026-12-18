@@ -105,7 +105,12 @@ func runNFSServe(ctx context.Context, c Config, output io.Writer, logger *slog.L
 	// the process while a hard mount may depend on its answers.
 	sigs, stopSignals := nfsServeSignals()
 	defer stopSignals()
-	local, err := openLocalWith(ctx, c, func(v volumeIdentity) (fsservice.Config, error) { return nfsServiceConfig(v, n.budget) })
+	var policy *fsservice.LocalReclamation
+	local, err := openLocalWith(ctx, c, func(v volumeIdentity) (fsservice.Config, error) {
+		fc, err := nfsServiceConfig(v, n.budget)
+		policy, _ = fc.Reclamation.(*fsservice.LocalReclamation)
+		return fc, err
+	})
 	if err != nil {
 		return err
 	}
@@ -120,6 +125,9 @@ func runNFSServe(ctx context.Context, c Config, output io.Writer, logger *slog.L
 	server, err := nfsfront.New(nfsFrontConfig(local, n, auth))
 	if err != nil {
 		return err
+	}
+	if policy != nil {
+		policy.SetReferences(server.Holds) // task 265
 	}
 	l.server = server
 	if l.admin, err = startAdmin(ctx, c, local, nfsObservation(n, server, auth)); err != nil {

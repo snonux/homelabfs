@@ -115,6 +115,12 @@ func New(ctx context.Context, c Config) (*Service, error) {
 		_ = s.writer.Close()
 		return nil, err
 	}
+	// Leftover orphans are offered once before the first serve, when no
+	// front-end reference can exist (task 265, S4 plan 5 and P8).
+	if err = s.startSweep(ctx); err != nil {
+		_ = s.writer.Close()
+		return nil, err
+	}
 	s.setState(Serving, "")
 	go s.run()
 	s.startPrefixCheck()
@@ -590,6 +596,10 @@ func configure(c *Config) error {
 		c.Validation = &v
 	} else if c.Protocol == nil || c.Permissions == nil {
 		return fmt.Errorf("%w: explicit authority/commit and permission policies required", fsapi.Unavailable)
+	}
+	// The local policy grants only inside its own disposable profile.
+	if local, ok := c.Reclamation.(*LocalReclamation); ok && (local == nil || c.Validation == nil || *c.Validation != local.profile) {
+		return fsapi.Permission
 	}
 	if !c.PrefixCheck.normalize() {
 		return fsapi.Invalid

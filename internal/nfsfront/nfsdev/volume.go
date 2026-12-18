@@ -47,8 +47,11 @@ type manifest struct {
 type Volume struct {
 	Service *fsservice.Service
 	Info    fsservice.FrontendInfo
-	roots   []*vfs.OS
-	lock    *os.File
+	// Reclamation is the volume's local reclamation policy (task 265); the
+	// front end installs its reference check with SetReferences.
+	Reclamation *fsservice.LocalReclamation
+	roots       []*vfs.OS
+	lock        *os.File
 }
 
 func freshID() (fsapi.UUID, error) {
@@ -140,6 +143,11 @@ func serviceConfig(m manifest) (fsservice.Config, error) {
 	c.Storage = storage.Config{Volume: volume, Root: fsapi.ObjectID{Home: volume, Allocation: ids[3]}, OwnerUID: uint32(os.Geteuid())}
 	c.Validation = &fsservice.ValidationProfile{Disposable: true, Name: profile}
 	c.Permissions = policy
+	// Unlinked files free their space (task 265): the local policy of the
+	// disposable profile reclaims orphans that nothing holds.
+	if c.Reclamation, err = fsservice.NewLocalReclamation(*c.Validation); err != nil {
+		return c, err
+	}
 	c.Limits = DefaultLimits()
 	c.Segment.MaximumBytes = 1 << 20
 	return c, nil
@@ -211,6 +219,7 @@ func open(ctx context.Context, dir string, configure func(*fsservice.Config) err
 		return nil, err
 	}
 	v := &Volume{}
+	v.Reclamation, _ = c.Reclamation.(*fsservice.LocalReclamation)
 	defer func() {
 		if retErr != nil {
 			retErr = errors.Join(retErr, v.Close())

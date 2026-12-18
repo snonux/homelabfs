@@ -174,3 +174,15 @@ func (s *Service) reapObject(ctx context.Context, request RetirementRequest, act
 func validEvidence(r record.FrameRef) bool {
 	return r.Position.Valid() && r.StreamKind == 1 && r.Reporter == nil && r.ReporterIncarnation == nil && r.SHA256 != ([32]byte{})
 }
+
+// startSweep offers every orphan once at start (task 265). A reclaim the
+// journal reserves refuse leaves its orphan, which keeps counting against
+// the budget, and the open continues: the sweep never fails New on a
+// refusal (S4 plan 2.1). Other errors (a blocked service) still fail it.
+func (s *Service) startSweep(ctx context.Context) error {
+	err := s.sweep(ctx)
+	if errors.Is(err, fsapi.NoSpace) || errors.Is(err, fsapi.Quota) {
+		return nil
+	}
+	return err
+}

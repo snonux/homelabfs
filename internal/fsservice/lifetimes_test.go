@@ -172,11 +172,9 @@ func TestReclaimInterruptedReleaseAndReclaimReplay(t *testing.T) {
 				if f.service.State() != Blocked || proof.released != 1 {
 					t.Fatal("uncertain cleanup not gated", proof)
 				}
+				// The start sweep (task 265) completes an interrupted
+				// reclaim before the first serve; no Reap is needed.
 				crashRestart(f)
-				if failAt == 1 {
-					f.ok(fsapi.Command{Operation: fsapi.Getattr, Object: id})
-					f.ok(fsapi.Command{Operation: fsapi.Reap})
-				}
 				assertCode(t, f.request(fsapi.Command{Operation: fsapi.Getattr, Object: id}), fsapi.NotFound)
 			})
 		}

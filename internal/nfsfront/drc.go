@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/netip"
 	"sync"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 )
@@ -200,6 +201,15 @@ func (c *Config) defaults() error {
 	}
 	if c.DuplicateCacheEntries == 0 {
 		c.DuplicateCacheEntries = DefaultDuplicateCacheEntries
+	}
+	if c.IdleRelease == 0 {
+		c.IdleRelease = DefaultIdleRelease
+	}
+	if c.References == 0 {
+		c.References = DefaultReferences
+	}
+	if c.IdleRelease < time.Second || c.References < 1 || c.References > maxReferences {
+		return fmt.Errorf("nfsfront: %w: idle release below one second or reference bound", fsapi.Invalid)
 	}
 	if c.IdleTimeout < 0 || c.RecordTimeout < 0 || c.DuplicateCacheEntries < 0 || c.DuplicateCacheEntries > maxDuplicateCacheEntries {
 		return fmt.Errorf("nfsfront: %w: timeouts or duplicate cache bound", fsapi.Invalid)

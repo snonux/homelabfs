@@ -28,6 +28,7 @@ type rig struct {
 	recordTimeout time.Duration
 	idleTimeout   time.Duration            // if set, Config.IdleTimeout
 	hook          func(hookPoint, *served) // if set, Server.hook
+	references    int                      // if set, Config.References
 	srv           *Server
 	addr          string
 	done          chan error
@@ -67,9 +68,12 @@ func (r *rig) start() {
 	if fr, ok := r.fs.(FinalRefuser); ok {
 		final = fr
 	}
-	s, err := New(Config{Enabled: true, Service: r.fs, FinalRefusal: final, Volume: v.Info.Volume, Root: v.Info.Root, IOBytes: v.Info.IOBytes, Clients: []netip.Addr{netip.MustParseAddr("127.0.0.1")}, AllowUnreservedPorts: true, Authority: r.auth, RecordTimeout: r.recordTimeout, IdleTimeout: r.idleTimeout})
+	s, err := New(Config{Enabled: true, Service: r.fs, FinalRefusal: final, Volume: v.Info.Volume, Root: v.Info.Root, IOBytes: v.Info.IOBytes, Clients: []netip.Addr{netip.MustParseAddr("127.0.0.1")}, AllowUnreservedPorts: true, Authority: r.auth, RecordTimeout: r.recordTimeout, IdleTimeout: r.idleTimeout, References: r.references})
 	if err != nil {
 		r.t.Fatal(err)
+	}
+	if v.Reclamation != nil {
+		v.Reclamation.SetReferences(s.Holds)
 	}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

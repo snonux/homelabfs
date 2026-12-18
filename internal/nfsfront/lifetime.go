@@ -8,8 +8,9 @@ import (
 
 // Object lifetimes without NFS opens (task 755, NFS4).
 //
-// NFSv3 has no open or close, and the front end keeps no service reference
-// beyond one call. An object without names (link count 0) is therefore
+// NFSv3 has no open or close. The front end keeps service lookup
+// references only by its own drop rule (refs.go, task 265), and open
+// handles for one call. An object without names (link count 0) is therefore
 // deleted for every NFS client, even while the service still keeps it as an
 // orphan for other users or until a reap: its handle answers STALE, and no
 // data or attributes of it leave. A Linux client keeps a file it has open

@@ -474,6 +474,12 @@ so I5's deferred delete is not needed until S5). Leftovers after a crash
 are orphans in the replayed catalog; the start sweep reaps them before the
 first serve, once the front end holds nothing (P8).
 
+**265 done (2026-12-18):** `nfsfront/refs.go`, `fsservice.LocalReclamation`,
+start sweep in `New`, `Reap` with an object. Defaults taken: the front end
+keeps lookups only; open handles stay per call (a kept handle would skip the
+open's per-credential check). The policy never fences, so an orphan whose pin
+a crash left active stays until S6. `Server.Close` drops all references.
+
 ## 6. Background checksum pass in the daemon (g55)
 
 S3 built `Store.RunPass`/`VerifyPass`/`PassStatus`; nothing starts it. A6:

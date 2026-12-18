@@ -158,7 +158,7 @@ func TestMknodStaysUnsupported(t *testing.T) {
 	}
 }
 
-// cleanupFault fails Forget dispatches with err once armed.
+// cleanupFault fails Forget and Release dispatches with err once armed.
 type cleanupFault struct {
 	inner fsapi.Filesystem
 	mu    sync.Mutex
@@ -169,7 +169,7 @@ func (f *cleanupFault) Dispatch(ctx context.Context, r *fsapi.Request, c fsapi.C
 	f.mu.Lock()
 	err := f.err
 	f.mu.Unlock()
-	if c.Operation == fsapi.Forget && err != nil {
+	if (c.Operation == fsapi.Forget || c.Operation == fsapi.Release) && err != nil {
 		return err
 	}
 	return f.inner.Dispatch(ctx, r, c)
@@ -179,7 +179,9 @@ func (f *cleanupFault) arm(err error) { f.mu.Lock(); f.err = err; f.mu.Unlock() 
 
 // From the 455 review: CREATE used to answer an error when dropping its
 // references failed after a successful Create, and a GUARDED retry then
-// saw EXIST for the file this call made.
+// saw EXIST for the file this call made. Since task 265 a creation keeps
+// its lookup reference (refs.go); it drops its open handle, and forgets a
+// lookup reference the table already holds.
 func TestCreateAnswersCreatedWhenCleanupFails(t *testing.T) {
 	f := &cleanupFault{}
 	r := newRig(t, func(fs fsapi.Filesystem) fsapi.Filesystem { f.inner = fs; return f })
@@ -188,10 +190,13 @@ func TestCreateAnswersCreatedWhenCleanupFails(t *testing.T) {
 	f.arm(fsapi.IO)
 	st, fh := c.create(root, "f", createGuarded, 0o644)
 	if st != nfs3OK || fh == nil {
-		t.Fatal("CREATE with a failed Forget", st)
+		t.Fatal("CREATE with a failed Release", st)
+	}
+	if st, again := c.create(root, "f", createUnchecked, 0o644); st != nfs3OK || !bytes.Equal(again, fh) {
+		t.Fatal("UNCHECKED CREATE with a failed Release and Forget", st)
 	}
 	if st, _ := c.mkdir(root, "d", 0o755); st != nfs3OK {
-		t.Fatal("MKDIR with a failed Forget", st)
+		t.Fatal("MKDIR while drops fail", st)
 	}
 	if n := r.srv.LeakedReferences(); n != 2 {
 		t.Fatal("leaked references", n)
@@ -199,7 +204,7 @@ func TestCreateAnswersCreatedWhenCleanupFails(t *testing.T) {
 	// Not serving: no success is sent; the client retries later.
 	f.arm(fsapi.Unavailable)
 	if st, _ := c.create(root, "g", createUnchecked, 0o644); st != nfs3ErrJukebox {
-		t.Fatal("CREATE with a not-serving Forget", st)
+		t.Fatal("CREATE with a not-serving Release", st)
 	}
 	f.arm(nil)
 	if st, _ := c.create(root, "g", createUnchecked, 0o644); st != nfs3OK {

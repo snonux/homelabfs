@@ -215,10 +215,12 @@ func TestForeignHandleAnswersStaleWithoutDispatch(t *testing.T) {
 	}
 }
 
-// TestNoServerReferenceOutlivesACall: NFS has no opens, so every lookup
-// and open reference the front end takes is dropped inside the same call.
-// Otherwise a deleted file would stay pinned by the server.
-func TestNoServerReferenceOutlivesACall(t *testing.T) {
+// TestNoServerReferenceOutlivesItsRule: NFS has no opens, so every open
+// handle the front end takes is released inside the same call, and every
+// lookup reference is either forgotten in its call or kept in the
+// reference table (one per object, task 265), which forgets them all when
+// the server closes. Otherwise a deleted file would stay pinned.
+func TestNoServerReferenceOutlivesItsRule(t *testing.T) {
 	g := &opHold{}
 	r := newRig(t, func(fs fsapi.Filesystem) fsapi.Filesystem { g.inner = fs; return g })
 	c := r.dial()
@@ -245,9 +247,22 @@ func TestNoServerReferenceOutlivesACall(t *testing.T) {
 			releases++
 		}
 	}
-	// The failed lookup of "missing" acquired nothing.
-	if lookups-1 != forgets || opens != releases || opens == 0 {
-		t.Fatalf("references kept: lookups %d forgets %d opens %d releases %d", lookups, forgets, opens, releases)
+	// The failed lookup of "missing" acquired nothing; "f" is kept once.
+	if held := r.srv.HeldReferences(); lookups-1 != forgets+1 || held != 1 || opens != releases || opens == 0 {
+		t.Fatalf("references kept: lookups %d forgets %d held %d opens %d releases %d", lookups, forgets, held, opens, releases)
+	}
+	r.stop()
+	lookups, forgets = 0, 0
+	for _, cmd := range g.commands() {
+		switch cmd.Operation {
+		case fsapi.Lookup, fsapi.Create:
+			lookups++
+		case fsapi.Forget:
+			forgets += cmd.Count
+		}
+	}
+	if lookups-1 != forgets {
+		t.Fatalf("references kept after Close: lookups %d forgets %d", lookups, forgets)
 	}
 }
 
