@@ -132,3 +132,61 @@ Verdict: BLOCKED
   slices. Invalid variants are fed before every operation. Cuts and
   commits are mixed in at random. At the end, Recount equals the running
   digests and the index alone serves every read.
+
+# Review round 2 (s4b1-review-1)
+
+Reviewed 2026-12-18, `uname -n`: `vm`. Head: `4e6ef69`, which merges
+`eb6e78e` (main) into `7b2c0e7` (the fixes). Round 2 covers only the
+round-1 blocking fix, plus the five notes the orchestrator made required.
+
+```text
+Review round 2 for task s4b1
+Checks run:
+- Fix diff 248d32f..7b2c0e7: internal/index (checkpoint.go, index.go,
+  checkpoint_test.go, v2_test.go) and internal/storage (layer.go,
+  layer_test.go). Nothing outside the task's scope.
+- Merge 4e6ef69: I merged eb6e78e into 7b2c0e7 myself, with no hand
+  resolution, and git diff of that result against 4e6ef69 is empty, so the
+  merge is clean. main brings nothing into internal/index or internal/storage.
+  The set of packages depending on storage is unchanged (32).
+- go build ./... ok; go vet internal/index internal/storage ok; gofmt clean.
+  golangci-lint still cannot run here (built with Go 1.25).
+- go test -race -count=1 -timeout 30m on internal/index and the 27
+  non-frozen packages that depend on storage, on 4e6ef69: all ok. This
+  includes nfsfront (178 s), which flaked in round 1, and fsservice (697 s).
+- Without -race: controlledruntime, controlledvalidation, guestbridge,
+  runtimeprep, viewcontrol, replication/simtest: all ok.
+- Mutants on 4e6ef69, each failing on an assertion, not on a build error:
+  M1 RecordHash ignores the value: KILLED (TestSetDigestKnownAnswer,
+    "RecordHash differs from the known answer").
+  M1b RecordHash without the 0x00 separator: KILLED.
+  M11 activePins sign flipped: KILLED (compareCounts).
+  M16 tomb not cleared on re-create: KILLED ("bucket tomb: scanned 1,
+    running 1, maps 0").
+  M18 version checked before the CRC: KILLED ("version 2, bad CRC").
+  New: EncodeCheckpoint without checkEncodable: KILLED. An extra pinobj
+    record that exists only in the layer: KILLED. An extra opid record that
+    exists only in the layer: KILLED. (These two test the new check from the
+    layer back to the maps.)
+- Tests lost: TestCheckpointAbsentMarkIsZero is gone. It was added on this
+  branch (it is not in main) and is replaced by the stronger
+  TestCheckpointEncoderRefusesUndecodable, since the encoder now refuses
+  that value. Comparing main with the head, no test is lost.
+- Goldens and formats: unchanged. EncodeCheckpoint now returns
+  ([]byte, error), but the bytes of a valid record are the same (round-trip
+  and canonical tests unchanged).
+- Doc checks on 4e6ef69: check_doc_size, doc_index check and
+  check_readme_size all OK.
+BLOCKING: none
+NON-BLOCKING:
+- layer_test.go shadowOperation now drops a generated rename when one hard
+  link is renamed onto another link of the same object
+  (sameObjectTwice). This only filters the test generator; Apply still
+  refuses such an operation. randomOperation in apply_local_test.go can
+  still produce it, so the generator should be fixed where it lives, in a
+  later task.
+- The round-1 notes for B4 still apply: take a snapshot of the digests and
+  totals at the cut, or keep a delta per layer; add range entries; and
+  reconcile design 4.1 with P17 in B8.
+Verdict: PASS
+```
