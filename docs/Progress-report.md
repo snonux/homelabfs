@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-18 16:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-18 17:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -47,7 +47,7 @@ observer's judgement (2026-12-18), not a measurement.
 
 | Part | Done, roughly | Why |
 |---|---|---|
-| 1. One machine, used from a VM | 63% | Correct in zq3's tests; NFS is connected to the real daemon, off by default; the storage core is being reworked to scale (4 of 6 steps merged; saves and reads are flat with a real NFS mount on the laptop); not yet run on the lab over NFS |
+| 1. One machine, used from a VM | 63% | Correct in zq3's tests; NFS is connected to the real daemon, off by default; the storage core is being reworked to scale (4 of 6 steps merged, the fifth merged but switched off until its power-cut test; saves and reads are flat with a real NFS mount on the laptop); not yet run on the lab over NFS |
 | 2. Replication between machines | 45-50% | Most parts exist and work together in simulation; nothing on real machines |
 | 3. Recovery when a machine fails | 30% | Much designed and simulated; first start, half-formed groups and their settings are wired in, off by default |
 | 4. Emergency mode, security, operations | 20% | Mostly designs and separate pieces |
@@ -320,3 +320,4 @@ working mount.
 | 12-18 15:35 | g65 merged (every file outside the journal has a crash test or a stated gap; nothing new found); f2 answers again (Paul had switched f0, f1, f2 off on purpose; f2 woken on his word) | weekly Claude usage at 71% with four days to the reset | budget set: about 7 points a day, at most three cloud sessions, storage merges and the lab window first |
 | 12-18 15:55 | **first NFS lab window on the real machines** (agent's report): W0 to W3 passed (NFS client software on Rocky, network name pinned and proven by a clean restart, clean stop, private network prepared); stopped at W4's preview with nothing applied; rollback passed, Rocky runs again as before | W4: tool fault, its preview needs a file that only the real step creates | fix and a check of W4 to W9 for the same pattern in work; then the window runs again |
 | 12-18 16:35 | no merge; test run after d65 and g65 green; S5 part 1 being brought up to date with main (five files clash), then it merges; S6 written, in final tests; lab tool fix for W4 in work | none | nothing to steer; three cloud sessions, as budgeted |
+| 12-18 17:35 | S5 part 1 merged (a restart can reuse the store; switched off by default); S6 written, its safety review sent it back; lab tool fix in review round 6 | one cloud reviewer hung at a permission prompt; found by the sweep and replaced | nothing to steer |
