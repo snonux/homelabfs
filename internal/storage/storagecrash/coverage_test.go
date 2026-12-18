@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/failpoint"
-	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // tableCases are the named cases: every point the service reaches, each at
@@ -75,6 +74,10 @@ var delegated = map[failpoint.Name]string{
 	failpoint.ApplyAfterRename:    "apply.TestEveryApplyBoundaryCrash (in-process, simulator crash)",
 	failpoint.ApplyAppliedDurable: "apply.TestEveryApplyBoundaryCrash (in-process, simulator crash)",
 	failpoint.StorageIndexKeep:    "TestStaleIndexMutantDies (the stale-index mutant)",
+	// Task f65: start points of the torn-reservation removal; the harness
+	// cannot tear a reservation write with SIGKILL on demand.
+	failpoint.ReservationBeforeRemove: "fsservice.TestTornReservationRemovalStages (in-process, simulator crash)",
+	failpoint.ReservationAfterRemove:  "fsservice.TestTornReservationRemovalStages (in-process, simulator crash)",
 }
 
 // runAll runs cases in parallel and returns their results by name.
@@ -97,7 +100,8 @@ func runAll(t *testing.T, cases []crashCase, mutant bool) map[string]result {
 
 // verdict is the rule the table and the seeds share for one result. Since
 // task b65 a reopen refusal (a65's F1/F2 kind) fails at every point, inside
-// a rotation or not; an outcome outside the known four fails too.
+// a rotation or not, and since task f65 also d65's F3 (a torn reservation
+// file); an outcome outside the known four fails too.
 func verdict(c crashCase, r result, mustReach bool) error {
 	switch r.outcome {
 	case outFailed:
@@ -114,10 +118,6 @@ func verdict(c crashCase, r result, mustReach bool) error {
 		return nil
 	case outApplied, outAbsent:
 		return nil
-	case outTorn:
-		if tornKnown != "" {
-			return nil
-		}
 	}
 	return fmt.Errorf("outcome %q is not allowed: a reopen must serve after every kill (task b65)", r.outcome)
 }
@@ -153,6 +153,10 @@ func checkRegistered(t *testing.T, cases []crashCase) {
 	src, err := os.ReadFile(filepath.Join("..", "..", "apply", "crash_test.go"))
 	if err != nil || !strings.Contains(string(src), "func TestEveryApplyBoundaryCrash(") {
 		t.Errorf("delegated test apply.TestEveryApplyBoundaryCrash is gone: %v", err)
+	}
+	src, err = os.ReadFile(filepath.Join("..", "..", "fsservice", "torn_reservation_test.go"))
+	if err != nil || !strings.Contains(string(src), "func TestTornReservationRemovalStages(") {
+		t.Errorf("delegated test fsservice.TestTornReservationRemovalStages is gone: %v", err)
 	}
 }
 
@@ -241,9 +245,6 @@ func TestCrashSeeds(t *testing.T) {
 		} else if r.outcome != outNotReached {
 			reached++
 		}
-		if r.outcome == outTorn {
-			t.Logf("%s: %s", c.name(), r.outcome)
-		}
 	}
 	t.Logf("%d of %d seeds reached their point", reached, len(cases))
 }
@@ -275,10 +276,12 @@ func seedCases(seeds int) []crashCase {
 
 // TestVerdict pins the shared rule: since task b65 a reopen refusal fails at
 // every point, rotation or not, and an outcome outside the four known ones
-// (such as a65's F1/F2 refusal outcomes) fails too.
+// (such as a65's F1/F2 refusal outcomes and d65's F3 one, fixed by f65)
+// fails too.
 func TestVerdict(t *testing.T) {
 	refused := result{outFailed, errors.New("reopen refused: segment prefix changed")}
-	stale := []string{"killed in rotation, first reopen refused (F1), second ok", "killed in rotation, every reopen refused (F2)", "bogus"}
+	stale := []string{"killed in rotation, first reopen refused (F1), second ok", "killed in rotation, every reopen refused (F2)",
+		"killed in a reservation write, reopen refused (known failure d65-F3)", "bogus"}
 	for _, h := range []failpoint.Name{failpoint.ApplyBeforeApply, failpoint.StorageCommitMeta, "segment.before-create", "segment.after-create"} {
 		c := crashCase{Hook: h, Nth: 1, Arm: armLive, Seed: 1}
 		for _, reach := range []bool{false, true} {
@@ -300,62 +303,8 @@ func TestVerdict(t *testing.T) {
 			t.Errorf("%s: not reached judged wrong", c.name())
 		}
 	}
-	if err := verdict(crashCase{Hook: failpoint.StorageCommitMeta, Seed: 1}, result{outcome: outTorn}, true); (err == nil) != (tornKnown != "") {
-		t.Errorf("the d65-F3 outcome judged %v while marked %q", err, tornKnown)
-	}
 	waiting := crashCase{Hook: failpoint.StorageHardLimitWait, Arm: armLive, InFlight: true, Seed: 1}
 	if verdict(waiting, result{outcome: outNone}, true) == nil {
 		t.Error("an in-flight case passed with nothing in flight")
-	}
-}
-
-// TestTornReservationReopens pins known failure d65-F3 deterministically: a
-// reservation file torn by a kill (empty, or cut inside its 104 bytes) next
-// to a served volume. Its create never reached the journal, so the volume
-// must still reopen. Today every reopen refuses it as INVALID: skipped as a
-// known failure while tornKnown is set; once it reopens, the mark must go.
-func TestTornReservationReopens(t *testing.T) {
-	for _, size := range []int{0, 50} {
-		t.Run(strconv.Itoa(size), func(t *testing.T) {
-			t.Parallel()
-			v := format(t, t.TempDir())
-			n := attach(t, v, nil)
-			if err := n.start(1); err != nil {
-				t.Fatal(err)
-			}
-			if err := n.run(op{Kind: "create", Name: "kept"}, func(string) {}, func() {}); err != nil {
-				t.Fatal(err)
-			}
-			err := n.stop()
-			n.close()
-			if err != nil {
-				t.Fatal(err)
-			}
-			torn := filepath.Join(v.Base, "reservations", "allocation-"+uid(4242).String()+".hfr")
-			if err = os.WriteFile(torn, make([]byte, size), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			tornReopen(t, v)
-		})
-	}
-}
-
-// tornReopen reopens a volume holding a torn reservation and judges it
-// against the d65-F3 mark.
-func tornReopen(t *testing.T, v volume) {
-	m := attach(t, v, nil)
-	defer m.close()
-	err := m.start(latestWorkspace(v.Base) + 1)
-	switch {
-	case err != nil && tornKnown != "" && errors.Is(err, fsapi.Invalid):
-		t.Skipf("known failure (%s): a torn reservation file refuses the reopen: %v", tornKnown, err)
-	case err != nil:
-		t.Fatalf("reopen with a torn reservation file: %v", err)
-	case tornKnown != "":
-		t.Fatalf("a torn reservation file reopens now: clear tornKnown (%s)", tornKnown)
-	}
-	got, err := m.snapshot()
-	if err != nil || diff(got, map[string][]byte{"kept": {}}) != "" {
-		t.Fatalf("read back %v: %v", got, err)
 	}
 }

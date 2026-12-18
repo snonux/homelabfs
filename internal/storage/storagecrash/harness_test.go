@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/failpoint"
-	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // arm says when the child enables the kill at its hook.
@@ -74,17 +73,7 @@ const (
 	outApplied    = "killed, in-flight applied"
 	outAbsent     = "killed, in-flight absent"
 	outFailed     = "FAILED"
-	// outTorn is known failure d65-F3: a create killed inside its
-	// reservation file write leaves a torn allocation-*.hfr, and every
-	// reopen refuses the volume as INVALID (fsservice reserve writes the
-	// file in place: create, write, sync).
-	outTorn = "killed in a reservation write, reopen refused (known failure d65-F3)"
 )
-
-// tornKnown names the task that fixes outTorn; while it is set, verdict
-// accepts that one exact shape. TestTornReservationReopens fails once the
-// fix lands, to have it cleared.
-const tornKnown = "d65-F3"
 
 type result struct {
 	outcome string
@@ -242,12 +231,9 @@ func runCase(t *testing.T, c crashCase, mutant bool) result {
 		return result{outFailed, err}
 	}
 	// Task b65: a volume that confirmed saves always reopens, also after a
-	// kill inside a segment rotation (a65 findings F1 and F2, now handled:
-	// any refusal is a failure).
+	// kill inside a segment rotation (a65 findings F1 and F2) or inside a
+	// reservation write (d65's F3, handled by task f65): any refusal fails.
 	n, err := reopen(t, v, mutant)
-	if err != nil && tornReservation(v, ops, rep, err) {
-		return result{outcome: outTorn}
-	}
 	if err != nil {
 		return result{outFailed, err}
 	}
@@ -270,30 +256,6 @@ func runCase(t *testing.T, c crashCase, mutant bool) result {
 	}
 	return result{outcome: outcome}
 }
-
-// tornReservation reports whether a reopen refusal has exactly the shape of
-// d65-F3: INVALID, the in-flight command a create, and one reservation file
-// shorter than its 104 bytes.
-func tornReservation(v volume, ops []op, rep reports, err error) bool {
-	if !errors.Is(err, fsapi.Invalid) || rep.inFlight < 0 || ops[rep.inFlight].Kind != "create" {
-		return false
-	}
-	entries, e := os.ReadDir(filepath.Join(v.Base, "reservations"))
-	torn := 0
-	for _, d := range entries {
-		info, ierr := d.Info()
-		if ierr != nil {
-			return false
-		}
-		if info.Size() < reservationBytes {
-			torn++
-		}
-	}
-	return e == nil && torn == 1
-}
-
-// reservationBytes is the size of a complete reservation file.
-const reservationBytes = 104
 
 // judge reads the reopened volume back and compares it with the model:
 // equal to it with nothing in flight, else the in-flight command all or

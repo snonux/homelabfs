@@ -3,8 +3,8 @@
 > **What:** the crash harness `internal/storage/storagecrash` of
 > [Storage-core-S4-plan](Storage-core-S4-plan.md) 4.4: named crash points,
 > SIGKILL of a child process at a named point, reopen and compare with the
-> acknowledged model; its hook x outcome table and three findings (F1, F2,
-> both fixed by task b65; F3, found by task d65, a known failure).
+> acknowledged model; its hook x outcome table and findings (F1, F2,
+> fixed by task b65; d65's F3, fixed by task f65).
 > **When:** before S5 adds the journal mark to the record, when adding a
 > crash point, or when touching segment rotation or start.
 > **Sections:** how it works; coverage table; findings; gaps.
@@ -56,7 +56,8 @@ Task a65, 2026-12-18, cloud container (`uname -n`: `vm`), on main at
 - **Verdict (task d65).** `TestCrashCoverage` and `TestCrashSeeds` judge
   every result by one rule (`verdict`, pinned by `TestVerdict`): a reopen
   refusal fails at every point, inside a rotation or not (the b65 rule;
-  a65's F1/F2 outcomes are unknown outcomes and fail); only the seeds may
+  a65's F1/F2 and d65's F3 outcomes are unknown outcomes and fail); only
+  the seeds may
   miss their point.
 - **Coverage rule.** `TestCrashCoverage` fails if a registered point has
   no case and no named delegate, if a case does not reach its point, or if
@@ -99,6 +100,8 @@ between runs.
 | storage.hard-limit-wait | 2 | 1 | 1 | 0 |  |
 | storage.index-reset | 1 | 1 | 0 | 0 |  |
 | storage.index-keep | - | - | - | - | delegated: `TestStaleIndexMutantDies` |
+| storage.reservation-before-remove | - | - | - | - | delegated: `fsservice.TestTornReservationRemovalStages` (task f65) |
+| storage.reservation-after-remove | - | - | - | - | delegated: `fsservice.TestTornReservationRemovalStages` (task f65) |
 | segment.before-rename | 2 | 2 | 0 | 0 |  |
 | segment.before-create | 2 | 2 | 0 | 0 |  |
 | segment.after-create | 2 | 2 | 0 | 0 |  |
@@ -133,28 +136,20 @@ cases (see [Durability](../spec/Durability.md#interrupted-segment-rotation-task-
   it, a torn frame of another kind, a corrupt SEAL before it, or an empty
   first segment is still refused (mutants in
   `internal/journal/segment/rotation_cut_test.go`).
-
-- **F3 (known failure, found by task d65): a kill inside a create's
-  reservation file write refuses every reopen** (`INVALID`).
-  `fsservice.reserve` creates `allocation-<id>.hfr` with `O_EXCL`, then
-  writes its 104 bytes, syncs it and the directory. A SIGKILL in between
-  (here: a commit-point kill off the worker while the client's create
-  reserves) leaves an empty or short file, and `loadReservations` refuses
-  any file that is not exactly 104 valid bytes. The create never reached
-  the journal, so nothing confirmed is at stake, but the volume cannot be
-  opened without an operator. Found by the 200 seeds
-  (`layer-dropped#3/live/seed236`; `commit-meta#3`, seed 236, 76 ops,
-  fails about 3 in 20 runs); it reproduces on main at `32866c0`.
-  Default taken (test-only task): the harness accepts exactly this shape
-  as the outcome `killed in a reservation write, reopen refused (known
-  failure d65-F3)` (INVALID, the in-flight command a create, one reservation
-  file shorter than 104 bytes); any other refusal still fails.
-  `TestTornReservationReopens` pins it deterministically (an empty and a
-  50-byte torn file next to a served volume) and is skipped as a known
-  failure; it fails once the volume reopens, to have the mark
-  (`tornKnown`) cleared. The fix (write and sync a temporary name, then
-  rename; or drop a torn reservation, whose create cannot be in the
-  journal) needs its own task.
+- **F3 (task d65; handled by task f65): a kill inside `fsservice.reserve`
+  refused every reopen** (`INVALID`): the O_EXCL create left an empty or
+  short `allocation-*.hfr`. The start now removes exactly that unfinished
+  shape when no journal record cites the allocation, with a
+  directory-synced unlink between the two `storage.reservation-*` points
+  (see [Durability](../spec/Durability.md#unfinished-reservation-files-task-f65-2026-12-18)).
+  `TestTornReservationSeed` repeats d65's seed
+  `layer-dropped#3/live/seed236` (on main 8 of 20 runs refused before the
+  fix); `TestTornReservationReopens` plants an empty and a 50-byte file.
+  d65 found it with the 200 seeds (`layer-dropped#3/live/seed236`; also
+  `commit-meta#3`, seed 236), reproduced on main at `32866c0`, and first
+  accepted exactly that shape as a known failure; with f65 merged that mark
+  is gone, and `verdict` fails every refusal again (`TestVerdict` pins the
+  old F3 outcome string as not allowed).
 
 ## Gaps
 

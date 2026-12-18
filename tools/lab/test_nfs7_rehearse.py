@@ -38,6 +38,7 @@ HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / 'nfs7-rehearse.sh'
 sys.path.insert(0, str(HERE))
 from test_nfs_scripts import functions, unscoped_loop_variables  # noqa: E402
+import nfs7_fixtures as fx  # noqa: E402
 
 WINDOW_FUNCTIONS = ('watch', 'watch_tick', 'watch_act', 'wd_fail', 'workload', 'expect_eio', 'w6_refusal',
                     'w6_fail_drill', 'w6_jukebox_drill', 'w6_refuse_all_drill', 'w6_basic', 'w7_body', 'w8_sub',
@@ -186,12 +187,13 @@ def fake_bin(t, extra=None):
     ones). There is no findmnt: the script must not need one."""
     b = t / 'bin'
     b.mkdir()
+    (t / 'mountinfo-line').write_text(fx.NOT_RECORDED['rehearsal mountinfo'])
     fakes = {
         'ss': '#!/bin/sh\nexit 0\n',
         'mount.nfs': '#!/bin/sh\nexit 0\n',
         'nsenter': '#!/bin/sh\nshift\nexec "$@"\n',
         'mount': '#!/bin/sh\necho "$*" >>"$HFS_TEST_T/mount.log"\nfor a; do last=$a; done\n'
-                 'echo "40 30 0:50 / $last rw,relatime - nfs 172.31.254.1:/ rw,vers=3" >>"$HFS_TEST_T/mountinfo"\n',
+                 'sed "s#@MNT@#$last#" "$HFS_TEST_T/mountinfo-line" >>"$HFS_TEST_T/mountinfo"\n',
         'umount': '#!/bin/sh\necho "$*" >>"$HFS_TEST_T/umount.log"\n[ -f "$HFS_TEST_T/umount-fails" ] && exit 32\n'
                   '[ -f "$HFS_TEST_T/busy-once" ] && { rm "$HFS_TEST_T/busy-once"; exit 16; }\n'
                   'awk -v p="$1" \'$5 != p\' "$HFS_TEST_T/mountinfo" >"$HFS_TEST_T/m.tmp"\n'
@@ -236,7 +238,7 @@ class GuardReExec(unittest.TestCase):
         self.assertNotIn('link del', (self.t / 'ip.log').read_text(), 'removed a link it did not create')
 
     def test_address_in_use_refused_before_any_netns(self):
-        (self.t / 'addr').write_text('2: eth0    inet 172.31.254.1/30 brd 172.31.254.3 scope global eth0\n')
+        (self.t / 'addr').write_text(fx.NOT_RECORDED['rehearsal addr in use'])
         p = run([], self.env)
         self.assertEqual(p.returncode, 1, p.stdout)
         self.assertIn('FAIL preflight: 172.31.254.0/24 is already in use', p.stdout)

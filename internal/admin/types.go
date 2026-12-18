@@ -4,6 +4,7 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 )
 
@@ -93,6 +94,8 @@ type Response struct {
 	Transitions    *Transitions    `json:"transitions,omitempty"`
 	NFS            *NFS            `json:"nfs,omitempty"`
 	Loss           *LossReply      `json:"loss,omitempty"`
+	// Emergency is the reply of a served emergency operation (EW1).
+	Emergency json.RawMessage `json:"emergency,omitempty"`
 }
 
 // Event records the peer and exact target before and after control requests.
@@ -136,4 +139,7 @@ type Config struct {
 	Transition                   func(context.Context) (Transitions, error)
 	NFS                          func(context.Context) (NFS, error)
 	Loss                         LossHandler
+	// Emergency, nil by default, serves the operations it names (EW1,
+	// emergency_serve.go); nil keeps the admin1.0 denial.
+	Emergency EmergencyService
 }

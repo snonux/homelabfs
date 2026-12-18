@@ -9,18 +9,13 @@
 > (phase 2), before reviewing them, and before the window opens.
 > Sections: 0 status and scope; 1 facts the plan rests on; 2 memory and VM
 > order; 3 replication; 4 tools to write (phase 2); 5 the guard for hard
-> mounts; 5a the mount pin; 6 the window step by step (W0-W9); 7 evidence;
-> 8 rescue step R2; 9 defaults chosen; 10 open questions.
+> mounts; 5a the mount pin; 6 the window step by step (W0-W9, W1b); 7
+> evidence; 8 rescue steps (R2, B1); 9 defaults chosen; 10 open questions.
 
-Status: plan, round 2 (2026-12-17); phase 2 (2026-12-18, `vm`): the §4
-tools exist in `tools/lab/` (`nfs7-*`, `vms.sh start-guest0`), tested with
-fakes only (review round 1 of the tools fixed in round 2). Tool defaults:
-no SIGKILL (§5.3); the G8 window and W7's restart (§5a); the slot from the
-plan's `--expect-slot`.
-Nothing ran against f3, Rocky, f2 or a guest. Round 2 fixed review round 1
-(`REVIEW-a55.md` on `origin/a55-review-1`): §5, §5a, §2, W0/W3/W5b, W5c.
-**Precondition for W6-W8: task 865** (§4). Read with
-[NFS-guest-path](../NFS-guest-path.md), [Lab-operations](../Lab-operations.md),
+Status: round 3 (2026-12-18): W0 fill `nfs7-20261218-r1` stopped on B1-B3
+([evidence](results/20261218-nfs7/README.md)); fixed in the tools and here
+([NFS7-lan-pin](NFS7-lan-pin.md)), tested with fakes only. Next: a fresh W0
+fill; W1-W9 never ran. Read with [NFS-guest-path](../NFS-guest-path.md), [Lab-operations](../Lab-operations.md),
 [Lab-replication](../Lab-replication.md), [Test-automation](../Test-automation.md).
 
 ## 0. Scope and hard rules
@@ -47,6 +42,7 @@ preserved; only reviewed fills run (the tools of §4 and W0's filled plan).
 | Lab guests `hfs-test0..2`, 2 GiB each, switch `hfslab` 172.31.253.1/24, no uplink | Lab-operations | `vm list`, `vm switch list` |
 | f3→f2 zrepl push every 10 min, lab subtree and Rocky | Lab-replication | `doas zrepl status --mode dump` |
 | `rocky.conf` still carries the frozen 9p `bhyve_options` (slot 0:7:0) | PoC-f3-rocky | `sysrc -f rocky.conf -n bhyve_options` |
+| vm-bhyve 1.7.5 gives `network1` `0:5:1` (network0's slot, next function); Rocky's LAN bound by name. iormesh VMs `iom1-3`: observed, never touched; one running STOPs W0 and admission | W0 (B1) | `vm-run`, `nmcli`, `vm list` |
 
 Interface names, vm-bhyve `vm_dir` and pf state come from the f3s skill and
 W0's read-only output, not from this plan.
@@ -63,20 +59,21 @@ under pressure. Counting only free+inactive cannot reach 16 GiB on a
 |---|---|---|---|---|
 | A (W0-W2) | Rocky only (as found) | 12 GiB | nothing starts; W0 records available `M0` with Rocky running and STOPs unless `M0 + 12 GiB ≥ 13 GiB` (else the Rocky restart in W5b could not be admitted, so Rocky is never stopped) | `nfs7-window.sh preflight` |
 | B (W3-W5) | `hfs-test0` only; Rocky stopped | 2 GiB | Rocky, `freebsd`, `hfs-test1/2` stopped, no other vmm context, swap 0, available ≥ 6 GiB (2 GiB guest + 4 GiB host) | `vms.sh start-guest0` |
-| C (W5b-W9) | Rocky only, plus the run daemon on f3 | 12 GiB + daemon | all four FreeBSD VMs stopped, no other vmm context or `hfs-zq3-*` launch, swap 0, no run daemon yet, available ≥ 13 GiB (12 GiB + 1 GiB margin); during C the daemon's RSS ≤ 512 MiB and swap stays 0 (read on every watchdog poll; a breach or no reading: `fail` and STOP) | `nfs7-window.sh` before it calls `vms.sh start-rocky` (vms.sh itself checks only that the guests are stopped; it is not changed) |
+| C (W5b-W9) | Rocky only, plus the run daemon on f3 | 12 GiB + daemon | all four FreeBSD VMs and every foreign VM (`iom1-3`) stopped, no other vmm context or `hfs-zq3-*` launch, swap 0, no run daemon yet, available ≥ 13 GiB (12 GiB + 1 GiB margin); during C the daemon's RSS ≤ 512 MiB and swap stays 0 (read on every watchdog poll; a breach or no reading: `fail` and STOP) | `nfs7-window.sh` before it calls `vms.sh start-rocky` (vms.sh itself checks only that the guests are stopped; it is not changed) |
 
 If W5b's check fails, it is re-read every 30 s for 5 min (ARC shrinks
 slowly). Still failing: STOP with Rocky stopped and the operator told;
 this needs memory used by something unexpected, since W0 proved the
 budget with Rocky running.
 
-Order: A → `stop-rocky` (clean ACPI stop, bounded wait 120 s) → B
-(`start-guest0`, W5, `stop-lab`) → `start-rocky` → C. Rocky is stopped
-exactly once and only before any NFS mount exists; after W6 starts it is
+Order: A (W1b: `stop-rocky`, `start-rocky`, the LAN pin proof) →
+`stop-rocky` (clean ACPI stop, bounded wait 120 s) → B (`start-guest0`,
+W5, `stop-lab`) → `start-rocky` → C. Rocky is stopped twice, both times
+before any NIC change or NFS mount exists; after W6 starts it is
 never stopped in this window (a hard mount could block its shutdown). End
 state = start state: Rocky running on the stock kernel, all four FreeBSD VMs
-stopped, swap 0. While the mount pin of §5a holds, the end state yields to
-it.
+stopped, swap 0, plus §9's lasting changes (NIC, switch, nfs-utils, LAN
+pin). While the mount pin of §5a holds, the end state yields to it.
 
 Rocky found stopped in W0: the window stops after W0 (default); a VM found
 stopped stays stopped.
@@ -112,38 +109,23 @@ cleanup and rollback can resume. Tests as `test_vms_sh.py` and
 | `nfs7-client.sh` + `nfs7-client.py` | Rocky (root, stdin) | namespace, run base, mounts, the W6-W8 workloads; one progress line per **completed** operation (returned, with its result) | normal `umount`; on failure the namespace and mount are kept (§5a, §8) |
 | `nfs7-window.sh` | workstation | `plan` (filled plan and its SHA-256), `preflight` (W0, read-only), `run --step Wn`, `rollback`, `cleanup`; the memory rule of §2; the hard-mount watchdog (§5) | calls the tools' rollbacks in reverse order, each subject to §5a |
 
-**Precondition for W6-W8: task 865** (Go, off by default, its own tests
-and review). `nfs-serve` gets:
+**Precondition for W6-W8: task 865** (merged; Go, off by default).
+`nfs-serve` has: **fail-for-good** (`SIGUSR1`:
+`BlockAdmission("watchdog")`, every volume call answers `NFS3ERR_IO` while
+the listener stays up, and it wins over the revoked front end's JUKEBOX);
+**refuse-all** (`--refuse-all`: no volume opened, every volume procedure
+`NFS3ERR_IO`, NULL and MNT still answer); a **drill-only hold** (`SIGUSR2`:
+authority revoked, volume calls answer JUKEBOX); the JSON ready line
+declares them (`"fail_for_good"`, `"drill_hold"`, `"refuse_all"`), and
+`nfs7-serve.sh fail` and `hold` refuse a lifetime that did not.
 
-- **fail-for-good:** on `SIGUSR1` it calls
-  `fsservice.Service.BlockAdmission("watchdog")`, so every volume call
-  answers `NFS3ERR_IO` (the final-refusal path pinned by
-  `TestNFSServeFrontEndSeesFinalRefusal`) while the listener stays up. It
-  must win over the not-serving answer: a revoked front end answers
-  JUKEBOX before the service is asked (`nfsfront/authority.go`), so a
-  fail-for-good that only blocks the service would leave a JUKEBOX-looping
-  hard mount hanging.
-- **refuse-all:** `nfs-serve --refuse-all` opens no volume and answers
-  every volume procedure with `NFS3ERR_IO` (NULL and MNT still answer),
-  for a daemon that hung, died or cannot reopen its volume.
-- the JSON ready line declares both (`"fail_for_good":true`,
-  `"refuse_all":true|false`). `nfs7-serve.sh fail` refuses unless the
-  running lifetime declared it: today `homelabfs` installs no `SIGUSR1`
-  handler, and Go's default would end the process.
-- a **drill-only hold**: on `SIGUSR2` the authority is revoked without
-  stopping, so volume calls answer JUKEBOX (`hfs-nfs1-dev` has this but
-  serves loopback only). If 865 lacks it, it is added before W6 (§10).
-
-Off-lab rehearsal (n45 rule), `tools/lab/nfs7-rehearse.sh` (phase 3): every
-W6-W8 workload runs first on Linux through `nfs-guard.sh`, **soft** mounts
-only (never hard on the laptop), `nfs-serve` in a veth network namespace as
-`nfs5-daemon.sh`, the same `nfs_logical_bytes`, per-lifetime mutation counts
-and order (the window's W6-W8 code); its result and test name go to the
-fill review. Rehearsed there too: fail-for-good (a write gets
-EIO within 5 s of `SIGUSR1`), refuse-all, and the **JUKEBOX drill**: with
-the hold on, the watchdog must not count the JUKEBOX replies as progress,
-must run `fail` after `HFS_NFS_WATCHDOG`, and the blocked write must then
-get EIO.
+Off-lab rehearsal (n45 rule), `tools/lab/nfs7-rehearse.sh`: every W6-W8
+workload first on Linux through `nfs-guard.sh`, **soft** mounts only,
+`nfs-serve` in a veth namespace as `nfs5-daemon.sh`, the same sizes,
+mutation counts and order; also fail-for-good (EIO within 5 s of
+`SIGUSR1`), refuse-all and the JUKEBOX drill (no progress counted, `fail`
+after `HFS_NFS_WATCHDOG`, then EIO). Its result goes to the fill review
+(2026-12-18: all steps pass).
 
 ## 5. 665's guard, adapted to hard mounts on Rocky
 
@@ -246,7 +228,8 @@ or through R2; then the ordinary rollbacks run.
 `$E/state.json`. f3: `ssh -o BatchMode=yes f3 'doas -n ...'`; guests via
 `-J paul@f3` with `docs/lab/f3-known_hosts`; Rocky: `ssh -o
 StrictHostKeyChecking=yes -o UserKnownHostsFile=docs/lab/rocky-known_hosts
-root@rocky.lan 'bash -s' < script` (never on Rocky's command line). Fixed
+-o HostKeyAlias=rocky root@rocky.lan 'bash -s' < script` (never on Rocky's
+command line). Driver: `tools/lab/nfs7-window.sh` (executable). Fixed
 values (§9): switch `hfsnfs` (bridge `vm-hfsnfs`), f3 `172.31.254.1/24`,
 Rocky `172.31.254.2/24`, port `32049`, NIC MAC `58:9c:fc:0a:55:02`.
 
@@ -277,18 +260,20 @@ keeps every failed resource and writes `RESULT STOP <step> <reason>`
     free -m`, and `rocky-iormesh-check.sh`;
   - workstation: the FreeBSD `homelabfs` (with 865) and `nfsfront.test`
     binaries built from the reviewed commit, SHA-256 in `$E/artifacts.txt`.
-- **PCI slots:** from the last bhyve start in `vm-bhyve.log`, list every
-  `-s` slot Rocky uses (the frozen virtio-9p is at `0:7:0`), and the slot
-  vm-bhyve's own code (`/usr/local/lib/vm-bhyve/`, read-only) will give
-  `network1`. STOP if that slot is in use, appears in `bhyve_options`, or
-  cannot be determined. W5b checks the real slot in the new log line.
+- **PCI slots:** from the last bhyve start in `vm-bhyve.log`, every `-s`
+  bus:slot:function Rocky uses (9p at `0:7:0`), and the one vm-bhyve gives
+  `network1`: network0's slot, next function (`--expect-slot 5:1`). STOP if
+  it is in use, its slot is in `bhyve_options`, or it is unknown.
+- **Console** (read-only, recorded): `ls -l /dev/nmdm-rocky.1B`, VNC on
+  127.0.0.1:5900; STOP if neither exists (§8's rescue path).
 - Expected: Rocky running its stock `el9` kernel, default equal to it; all
   four FreeBSD VMs stopped; swap 0; forwarding 0 on f3; available `M0`
   with `M0 + 12 GiB ≥ 13 GiB` (§2); no `172.31.254.0/24` route, address,
   switch or container network anywhere (it lies inside the Docker/Podman
   default pools 172.17-172.31, so `podman network ls` is read too);
   nothing on port `32049`; no NFS mount on Rocky; iormesh `clean`;
-  replication `DONE`; `rocky.conf` has no `network1_*` key.
+  no foreign VM running; replication `DONE` per job ([B3](NFS7-lan-pin.md#b3-replication-check));
+  `rocky.conf` has no `network1_*` key.
 - STOP if any expectation fails, or an `hfs-nfs7-*` directory exists that
   no record explains. Nothing changed, nothing to roll back.
 - Evidence: `$E/W0-preflight/{f3,rocky,workstation}.txt`, `plan.json`,
@@ -308,8 +293,18 @@ keeps every failed resource and writes `RESULT STOP <step> <reason>`
   `systemd*`, `selinux-policy*` or `dracut*` package, or anything beyond
   nfs-utils and its hard dependencies; a repository other than Rocky's
   own; `needs-restarting -r` asks for a reboot.
-- Rollback: `dnf history undo <id>` only for this run's transaction.
-- Evidence: `$E/W1.log` with both transaction lists.
+- Then (B1) `nfs7-rocky.sh lan-pin`: `10-hfs-lan.link` names MAC
+  `58:9c:fc:4c:38:84` `enp0s5`; a name-only LAN connection is bound by that
+  MAC ([detail](NFS7-lan-pin.md#the-pin-w1-nfs7-rockysh-lan-pin)).
+- Rollback: `dnf history undo <id>` (this run's only); `lan-unpin` and a
+  clean reboot once network1 is gone. Evidence: `$E/W1.log`.
+
+### W1b. Rocky: reboot proof of the LAN pin (before any NIC change)
+
+- Console check; W2's checks and `stop-rocky`; §2's admission,
+  `start-rocky`; SSH in 300 s; W0 kernel; `lan-check` (enp0s5 named by
+  the `.link`, 10.20.0.123, bound by MAC). W2 and W5b need W1b `passed`.
+  STOP on any failure (no console: Rocky is not stopped; no SSH: §8).
 
 ### W2. Rocky: clean stop (phase A → B)
 
@@ -327,10 +322,8 @@ keeps every failed resource and writes `RESULT STOP <step> <reason>`
 
 ### W3. f3: private switch and Rocky's second NIC (Rocky stopped)
 
-Why a VM restart is needed: bhyve has no PCI hot-plug, so a new virtio-net
-device appears only when the bhyve process starts again. The restart is
-W2's stop and W5b's start, which phase B needs anyway; the kernel and the
-boot entry do not change.
+bhyve has no PCI hot-plug: the NIC appears at W5b's start after W2's stop
+(phase B needs both anyway); kernel and boot entry do not change.
 
 - Commands (dry run, then apply):
   - `nfs7-net.sh switch-apply`: `vm switch create -a 172.31.254.1/24
@@ -398,15 +391,15 @@ Rocky, and in this window no guest runs with Rocky at all.
 
 - Commands: the §2 memory check, then `vms.sh --approved-action
   start-rocky`; the new bhyve line in `vm-bhyve.log` (slots); pinned SSH
-  within 300 s; `uname -r`; `ip -br link`.
-- Expected: no duplicate `-s` slot; the W0 kernel; a new interface with MAC
-  `58:9c:fc:0a:55:02`, down; the LAN interface unchanged.
-- STOP if bhyve does not start (a slot clash shows here) or Rocky does not
-  come up in 300 s, or another kernel booted. Then **W3's rollback**: wait
-  for `Stopped` (bhyve exited, or `vms.sh stop-rocky` with its bounded
-  wait), restore the byte copy, `start-rocky`. If Rocky cannot be stopped
-  cleanly (stuck before ACPI works), nothing is forced: wait, inspect
-  `vm-bhyve.log` and the console read-only, and tell the operator.
+  within 300 s; `uname -r`; `ip -br link`; `lan-check --with-nic`.
+- Expected: `0:5:1` virtio-net, no bus:slot:function twice; the W0
+  kernel; `enp0s5` still holds 10.20.0.123; a new interface with MAC
+  `58:9c:fc:0a:55:02` (`enp0s5f1`), down.
+- STOP if bhyve does not start (slot clash), Rocky is not up in 300 s,
+  another kernel booted, or `lan-check` fails. No SSH: §8's B1 case. Else
+  **W3's rollback**: `Stopped` (bhyve exited, or `stop-rocky`), restore the
+  byte copy, `start-rocky`. Never forced; a stuck stop: wait, read the log
+  and console, tell the operator.
 
 ### W5c. Rocky: interface and filter rules
 
@@ -571,12 +564,21 @@ one more normal `umount` is tried. A forced unmount (`umount -f`, never
 `-l`) of that one mount is only the candidate: **this plan does not
 authorize it**; it needs a separate review naming the mount and evidence.
 
+**B1 case: Rocky runs, SSH fails** (any step): `RESULT STOP <step>
+ROCKY-UNREACHABLE`, no rollback, never forced. Rescue through the console
+(`vm console rocky` on f3, or VNC 127.0.0.1:5900): undo `lan-unpin`'s two
+changes by hand and reboot (before network1), or bring the LAN connection
+up by hand, then W3's rollback at a clean stop. No console login: clean
+`vm stop rocky`, restore the byte copy, start. Each action is recorded.
+
 ## 9. Defaults chosen (Paul's standing rule: safest sensible default)
 
 | Item | Default | Why |
 |---|---|---|
 | Network | new switch `hfsnfs`, `172.31.254.0/24`, f3 `.1`, Rocky `.2`, no uplink or NAT; not the guests' `hfslab` | Rocky stays off the guests' segment; W0 checks the subnet |
-| After the window | NIC, switch, nfs-utils kept; connection not autoconnect, table runtime only; byte copy kept | removing them costs another Rocky outage; W3's rollback is ready |
+| After the window | NIC, switch, nfs-utils, LAN pin kept; connection not autoconnect, table runtime only; byte copy kept | removing them costs another Rocky outage; W3's rollback and `lan-unpin` are ready. Reminder (like u35): when HomelabFS is done, remove the LAN pin or keep it on purpose |
+| B1 LAN pin | W1 `.link` by MAC and connection bound by MAC; W1b reboot proof before the NIC; slot `0:5` function 1 | systemd renames the LAN NIC once slot 5 is multi-function |
+| B2, B3, iormesh, tool mode | `HostKeyAlias=rocky`; replication per job, one named known error; foreign VMs STOP, never stopped; tools mode 100755 | [NFS7-lan-pin](NFS7-lan-pin.md) |
 | Reboot | one clean Rocky stop/start (no PCI hot-plug), shared with phase B; no kernel or GRUB change | "no reboot unless shown to be needed" |
 | f3 filter | a pf anchor only if one is already hooked in; no main-ruleset edit, no global sysctl | f3's firewall is production configuration. Without pf, f3 still accepts packets for 172.31.254.1 arriving on its LAN interface (weak host model, forwarding 0 does not stop that); isolation then rests on the daemon's one-client, reserved-port check |
 | Rocky filter | own nftables table at priority -300, runtime only | final drop before k3s rules |
@@ -590,9 +592,7 @@ authorize it**; it needs a separate review naming the mount and evidence.
 
 ## 10. Open questions (each with the default taken)
 
-1. **865's scope.** If it lacks the drill hold (JUKEBOX on `SIGUSR2`) or
-   the rule that fail-for-good wins over JUKEBOX: both are added to 865
-   before W6; W6-W8 wait.
+1. **865's scope:** settled; 865 has the drill hold and the precedence (§4).
 2. **f3 pf** without a usable anchor: a reviewed gonf anchor hook? Default:
    no change in this window; recorded in the run record.
 3. **k3s on Rocky, keeping NIC and switch, forced unmount, two hosts:**

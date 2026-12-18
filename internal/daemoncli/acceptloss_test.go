@@ -72,8 +72,8 @@ func TestServeAcceptLossKey(t *testing.T) {
 }
 
 // The daemon's command admits the Read level only: its Authorize refuses
-// Recovery for every peer, the daemon UID included, until EW1 applies the
-// EM24 policy; it carries the configured volume ID for the typed-back
+// Recovery for every peer, the daemon UID included, unless an EM24 policy
+// is configured (EW1); it carries the configured volume ID for the typed-back
 // check. Without the Authorize the daemon UID would be admitted (the
 // review round 1 mutant), and this test fails.
 func TestAcceptLossCommandRefusesRecovery(t *testing.T) {
