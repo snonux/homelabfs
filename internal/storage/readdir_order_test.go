@@ -99,10 +99,28 @@ func TestIndexTotalsFollowAppliesAndSurviveReopen(t *testing.T) {
 
 // TestVerifyIndexRefusesMismatch (task 7z4, negative; S4b): a running
 // total, a set digest or a derived record that differs from a full count,
-// or a committed index that differs from its checkpoint record, is refused with IO and closes the store's read gate, so a service cannot
-// open on it.
+// or a committed index that differs from its checkpoint record, is refused
+// with IO and closes the store's read gate, so a service cannot open on it.
 func TestVerifyIndexRefusesMismatch(t *testing.T) {
-	for name, corrupt := range map[string]func(*Store){
+	for name, corrupt := range indexCorruptions() {
+		t.Run(name, func(t *testing.T) {
+			f := buildIndexed(t, "sim")
+			corrupt(f.store)
+			if _, err := f.store.VerifyIndex(t.Context()); !errors.Is(err, fsapi.IO) {
+				t.Fatalf("mismatch accepted: %v", err)
+			}
+			if _, err := f.store.Totals(t.Context()); !errors.Is(err, fsapi.Unavailable) {
+				t.Fatalf("store still readable after a mismatch: %v", err)
+			}
+		})
+	}
+}
+
+// indexCorruptions are the mismatches TestVerifyIndexRefusesMismatch feeds:
+// running values, layer records written past the totals, and (B5) records
+// changed in the committed index behind its checkpoint record.
+func indexCorruptions() map[string]func(*Store) {
+	return map[string]func(*Store){
 		"bytes":    func(s *Store) { s.cat.totals.bytes = s.cat.totals.bytes.Add(1) },
 		"objects":  func(s *Store) { s.cat.totals.records[index.Objects]-- },
 		"retired":  func(s *Store) { s.cat.totals.records[index.Retired]++ },
@@ -144,17 +162,6 @@ func TestVerifyIndexRefusesMismatch(t *testing.T) {
 			raw, _ := index.EncodeCheckpoint(rec)
 			behindRecord(s, index.Meta, index.StateKey, raw)
 		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := buildIndexed(t, "sim")
-			corrupt(f.store)
-			if _, err := f.store.VerifyIndex(t.Context()); !errors.Is(err, fsapi.IO) {
-				t.Fatalf("mismatch accepted: %v", err)
-			}
-			if _, err := f.store.Totals(t.Context()); !errors.Is(err, fsapi.Unavailable) {
-				t.Fatalf("store still readable after a mismatch: %v", err)
-			}
-		})
 	}
 }
 

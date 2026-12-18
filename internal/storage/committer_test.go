@@ -158,19 +158,7 @@ func TestHardLimitWait(t *testing.T) {
 		}
 		g.hook(name)
 	})
-	i := 0
-	for ; ; i++ {
-		// One Apply each: a duplicate, as f.apply sends, would wait too.
-		if err := f.store.Apply(t.Context(), f.create(name(i), fsapi.Regular, objectID(uint64(1000+i)))); err != nil {
-			t.Fatal(err)
-		}
-		f.store.mu.Lock()
-		full := f.store.cat.job != nil && f.store.cat.atHardLimit()
-		f.store.mu.Unlock()
-		if full {
-			break
-		}
-	}
+	i := fillToHardLimit(t, f)
 	<-g.reached
 	before := f.store.position
 	ctx, cancel := context.WithCancel(t.Context())
@@ -191,6 +179,23 @@ func TestHardLimitWait(t *testing.T) {
 	close(g.open)
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// fillToHardLimit applies creates until a commit is pending and the current
+// layer is at its hard limit; it returns the last name's index.
+func fillToHardLimit(t *testing.T, f *fixture) int {
+	for i := 0; ; i++ {
+		// One Apply each: a duplicate, as f.apply sends, would wait too.
+		if err := f.store.Apply(t.Context(), f.create(name(i), fsapi.Regular, objectID(uint64(1000+i)))); err != nil {
+			t.Fatal(err)
+		}
+		f.store.mu.Lock()
+		full := f.store.cat.job != nil && f.store.cat.atHardLimit()
+		f.store.mu.Unlock()
+		if full {
+			return i
+		}
 	}
 }
 
