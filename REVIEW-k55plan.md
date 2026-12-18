@@ -90,3 +90,59 @@ NON-BLOCKING:
   for the merger.
 
 Verdict: BLOCKED
+
+---
+
+Review round 2 for task k55plan
+
+Reviewed: `c9edf0f6` "k55: S5 plan review round 1 fixes" on
+`origin/claude/worker-card-task-96yzm5` (diff `9c981b77..c9edf0f6`, one file,
+`docs/design/Storage-core-S5-plan.md`, +15/-8). Host: `vm`.
+
+Checks run:
+- Round-1 BLOCKING (line 60): the row now lists only the committer test hooks
+  `cut`, `commit-pages`, `commit-meta`, `commit-reread`, `layer-dropped`,
+  `hard-limit-wait` (`committer.go`, all present on `main`, lines 110-199). It
+  marks `failpoint.StorageNames()`, the apply points, `index-reset` and
+  `index-keep` as a65 (under review). True: `grep` finds none of them on
+  `main`, and all are on `origin/claude/worker-card-task-11m1hx`. **Fixed.**
+- NB 1 (6.1 condition 6): it now reads "closed and followed by a verified
+  OPEN that names its SEAL; T2 keeps any segment not followed by such an
+  OPEN". This matches section 7 and is a real guard. Fixed.
+- S6 9p note (B6): it now says the refusal is the design's minimal fail-closed
+  guard on frozen 9p, not new 9p work (Direction item 2). This agrees with
+  K9 and with design row S6. Fixed.
+- NB 4 (frame bound): it adds `ceil(5 x 2I / f) + ceil((I/2) / f)` frames,
+  with `f` the smallest frame, for the retained journal and for frames
+  verified at restart, whatever N. This follows from the byte bound of
+  design 5.5 (every frame is at least `f` bytes). It is a fixed bound, so a
+  trim that does nothing fails it at N = 64,000. Fixed.
+- NB 5 (citations): `replay.go:223` (`sha256.New()`) and
+  `internal/nfsfront/nfsdev/volume.go:231` (`freshID`) are right. Fixed.
+- Summary block compared with the text: the What/When/Sections lines still
+  match sections 0-10. Nothing in the fixes changes a claim the summary
+  makes.
+- Doc checks on the task branch (a worktree at `c9edf0f6`): `doc_index.py
+  check` OK (113 live docs, Index 172 lines/16572 B); `check_doc_size.py` OK
+  (plan 430 lines/30128 B, under 600/48 KiB, summary block present);
+  `check_readme_size.py` OK; `check_links.py` OK; `pytest tools/docs` 62
+  passed. On this review branch `doc_index.py check` fails only because of
+  `REVIEW-k55plan.md` itself (not in the index). That is the review file,
+  not the task.
+
+BLOCKING: none
+
+NON-BLOCKING:
+- `Storage-core-S5-plan.md` 6.3, first sentence (new in this fix): "on
+  `main` today only the committer's test hooks exist" leaves out the
+  segment rotation hooks, which are on `main` too: `before-rename`
+  (`segment/recovery.go:420`), `before-create` and `after-create`
+  (`segment/writer.go:236`, `:245`). Only their registered `segment.*`
+  names are a65's. Suggested wording: "only the committer's and the
+  segment writer's unregistered hooks exist". Same paragraph: one line is
+  about 230 characters and was not rewrapped (cosmetic).
+- Section 9's fixed frame bound holds only while no holder blocks the floor
+  (no unresolved PREPARED) and no redo commit is lost (design: 328 MiB
+  then). The workload has neither, but the test should state it.
+
+Verdict: PASS
