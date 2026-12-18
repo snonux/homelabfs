@@ -9,10 +9,12 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/index"
 )
 
 // Storage step S4a, commit A1 (docs/design/Storage-core-S4-plan.md 2.1, 3,
@@ -679,22 +681,81 @@ func randomOperation(f *fixture, rng *rand.Rand, next *uint64, pins *[]fsapi.UUI
 // opWork is the measured work of one Apply at a small and a large catalog.
 type opWork struct {
 	smallBytes, largeBytes uint64
+	smallReads, largeReads int64
 	smallTime, largeTime   time.Duration
 }
 
+// workSamples is how many Applies applyWorkAt measures per catalog size.
+const workSamples = 15
+
 // applyWork builds catalogs of small and large other files and measures one
-// Apply of kind there: bytes allocated (deterministic: a copy of the
-// catalog shows at once) and the median time of 9 runs (a scan of the
-// catalog shows only there).
+// Apply of kind there. Bytes allocated (median: a copy of the catalog shows
+// at once) and index records read by this store's catalog (median: a scan
+// of the catalog shows at once, and no other test touches this store's
+// index) are the strict bounds. Time is the fastest of the samples (task
+// c65): parallel load and -race only add to a sample, so the minimum is the
+// closest to the Apply's own work, where the median of a loaded run moved
+// 268 us -> 1.3 ms.
 func applyWork(t *testing.T, kind Kind, small, large int) opWork {
 	t.Helper()
 	var w opWork
-	w.smallBytes, w.smallTime = applyWorkAt(t, kind, small)
-	w.largeBytes, w.largeTime = applyWorkAt(t, kind, large)
+	w.smallBytes, w.smallReads, w.smallTime = applyWorkAt(t, kind, small)
+	w.largeBytes, w.largeReads, w.largeTime = applyWorkAt(t, kind, large)
 	return w
 }
 
-func applyWorkAt(t *testing.T, kind Kind, others int) (uint64, time.Duration) {
+// countingIndex counts the records read through View by one store's
+// catalog: every Get and every record a Scan visits, outside the meta
+// bucket (the committer reads the checkpoint state there on its own
+// goroutine). Writes (Update) are the committer's and are not counted.
+type countingIndex struct {
+	index.Index
+	read atomic.Int64
+}
+
+func (c *countingIndex) View(fn func(index.Reader) error) error {
+	return c.Index.View(func(r index.Reader) error { return fn(countingReader{r, &c.read}) })
+}
+
+type countingReader struct {
+	index.Reader
+	read *atomic.Int64
+}
+
+func (r countingReader) Get(bucket string, key []byte) ([]byte, bool, error) {
+	if bucket != index.Meta {
+		r.read.Add(1)
+	}
+	return r.Reader.Get(bucket, key)
+}
+
+func (r countingReader) Scan(bucket string, prefix, from []byte, limit int, fn func(key, value []byte) error) error {
+	return r.Reader.Scan(bucket, prefix, from, limit, func(k, v []byte) error {
+		if bucket != index.Meta {
+			r.read.Add(1)
+		}
+		return fn(k, v)
+	})
+}
+
+// countIndexReads commits f's layer to the index, so the catalog built so
+// far is read from the index (a scan of it is counted; one of the
+// in-memory layer would not be), and puts a countingIndex under f's
+// catalog. The flush waits for the commit's goroutine (it reads the
+// index); the swap holds the store's lock, which every later commit is
+// started under.
+func countIndexReads(f *fixture) *countingIndex {
+	if err := f.store.flushLayer(f.t.Context(), false); err != nil {
+		f.t.Fatal(err)
+	}
+	f.store.mu.Lock()
+	defer f.store.mu.Unlock()
+	c := &countingIndex{Index: f.store.cat.ix}
+	f.store.cat.ix = c
+	return c
+}
+
+func applyWorkAt(t *testing.T, kind Kind, others int) (uint64, int64, time.Duration) {
 	t.Helper()
 	f := fixtureFor(t, "simulator")
 	for i := range others {
@@ -702,6 +763,7 @@ func applyWorkAt(t *testing.T, kind Kind, others int) (uint64, time.Duration) {
 			t.Fatal(err)
 		}
 	}
+	ix := countIndexReads(f)
 	apply := func(op Operation) {
 		if err := f.store.Apply(t.Context(), op); err != nil {
 			t.Fatalf("kind %d: %v", op.Kind, err)
@@ -732,22 +794,32 @@ func applyWorkAt(t *testing.T, kind Kind, others int) (uint64, time.Duration) {
 		return Operation{}
 	}
 	var bytes []uint64
+	var reads []int64
 	var times []time.Duration
-	for range 9 {
+	for range workSamples {
 		op := prepare()
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
+		read := ix.read.Load()
 		start := time.Now()
 		apply(op)
 		elapsed := time.Since(start)
+		reads = append(reads, ix.read.Load()-read)
 		runtime.ReadMemStats(&after)
 		bytes = append(bytes, after.TotalAlloc-before.TotalAlloc)
 		times = append(times, elapsed)
 	}
 	slices.Sort(bytes)
-	slices.Sort(times)
-	return bytes[len(bytes)/2], times[len(times)/2]
+	slices.Sort(reads)
+	return bytes[len(bytes)/2], reads[len(reads)/2], slices.Min(times)
 }
+
+// workTimeFactor and workTimeSlack bound the fastest large Apply against
+// the fastest small one (task c65, measured in its commit).
+const (
+	workTimeFactor = 8
+	workTimeSlack  = 100 * time.Microsecond
+)
 
 // applyKnownFailures marks operation kinds whose Apply work grows with the
 // catalog today, with the step that fixes them. The write row turned on with
@@ -756,21 +828,27 @@ func applyWorkAt(t *testing.T, kind Kind, others int) (uint64, time.Duration) {
 // command's own change). None is left.
 var applyKnownFailures = map[string]string{}
 
-// reportWork applies the bound: allocated bytes within 2x+64 KiB (a copy
-// of a 2048-file catalog is far above), time within 4x+50us. A marked row
-// over the bound is skipped as a known failure; a marked row within it
-// fails on its bytes (deterministic) and only logs on its time (a timing
+// reportWork applies the bounds. Strict, as counts are deterministic:
+// allocated bytes within 2x+64 KiB (a copy of a 2048-file catalog is far
+// above) and index records read within 2x+64 (a scan of the 2048 names is
+// far above). Time, load-tolerant (task c65): the fastest large sample
+// within workTimeFactor times the fastest small one plus workTimeSlack. A
+// marked row over a bound is skipped as a known failure; a marked row
+// within them fails on its counts and only logs on its time (a timing
 // cannot prove a bound).
 func reportWork(t *testing.T, row string, w opWork) {
 	t.Helper()
-	t.Logf("%s: allocated %d -> %d bytes, median time %v -> %v", row, w.smallBytes, w.largeBytes, w.smallTime, w.largeTime)
+	t.Logf("%s: allocated %d -> %d bytes, index records read %d -> %d, fastest of %d %v -> %v",
+		row, w.smallBytes, w.largeBytes, w.smallReads, w.largeReads, workSamples, w.smallTime, w.largeTime)
 	var over []string
-	bytesOver := w.largeBytes > 2*w.smallBytes+64<<10
-	if bytesOver {
+	if w.largeBytes > 2*w.smallBytes+64<<10 {
 		over = append(over, fmt.Sprintf("allocated %d -> %d bytes", w.smallBytes, w.largeBytes))
 	}
-	if w.largeTime > 4*w.smallTime+50*time.Microsecond {
-		over = append(over, fmt.Sprintf("time %v -> %v", w.smallTime, w.largeTime))
+	if w.largeReads > 2*w.smallReads+64 {
+		over = append(over, fmt.Sprintf("index records read %d -> %d", w.smallReads, w.largeReads))
+	}
+	if w.largeTime > workTimeFactor*w.smallTime+workTimeSlack {
+		over = append(over, fmt.Sprintf("fastest time %v -> %v", w.smallTime, w.largeTime))
 	}
 	task, marked := applyKnownFailures[row]
 	switch {
