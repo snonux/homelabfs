@@ -165,6 +165,10 @@ func (s *Store) startCommit(clean bool) (*commitJob, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The end of the last completed pass (plan 6); zero before the first.
+	if last := s.PassStatus().Last.Finished; !last.IsZero() {
+		job.record.LastPass = fsapi.Timestamp{Seconds: last.Unix(), Nanoseconds: uint32(last.Nanosecond())}
+	}
 	job.hook = s.hook()
 	job.hook("cut")
 	go s.runCommit(job)

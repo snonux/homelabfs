@@ -134,6 +134,9 @@ func crossCheck(src catalogSource, root fsapi.ObjectID, b string, k, v []byte, d
 	return nil
 }
 
+// errNoRecord: the index has no checkpoint record yet (nothing committed).
+var errNoRecord = fmt.Errorf("%w: index has no checkpoint record", fsapi.IO)
+
 // errIndexMoved: a commit landed while the index was recounted; the
 // recount mixed two cuts and says nothing.
 var errIndexMoved = errors.New("index committed during the recount")
@@ -155,13 +158,16 @@ func loadRecord(ix index.Index) (index.Checkpoint, bool, error) {
 // and compares totals and set digests (the payload group excepted) with
 // the checkpoint record. A commit during the recount (the record's epoch
 // moved) returns errIndexMoved; a mismatch an IO error. It returns the
-// record it checked.
-func checkIndex(ix index.Index, volume fsapi.UUID, root fsapi.ObjectID) (index.Checkpoint, error) {
+// record it checked. between, if not nil, runs after the recount (tests).
+func checkIndex(ix index.Index, volume fsapi.UUID, root fsapi.ObjectID, between func()) (index.Checkpoint, error) {
 	rec, ok, err := loadRecord(ix)
 	if err != nil || !ok {
-		return rec, firstErr(err, fmt.Errorf("%w: index has no checkpoint record", fsapi.IO))
+		return rec, firstErr(err, errNoRecord)
 	}
 	r, err := recount(layeredSource{newLayered(ix, volume, root)}, root)
+	if between != nil {
+		between()
+	}
 	after, _, e := loadRecord(ix)
 	switch {
 	case e != nil:

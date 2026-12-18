@@ -361,7 +361,7 @@ func TestExportReadsCommittedIndex(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatal("exported image differs from the catalog")
 	}
-	if _, err = checkIndex(f.store.idx, f.config.Volume, f.config.Root); err != nil {
+	if _, err = checkIndex(f.store.idx, f.config.Volume, f.config.Root, nil); err != nil {
 		t.Fatalf("index after Export: %v", err)
 	}
 }
@@ -374,7 +374,7 @@ func TestOpenCommitsLoadedCatalog(t *testing.T) {
 	image := f.image()
 	_ = f.store.Close()
 	f.reopen(image)
-	rec, err := checkIndex(f.store.idx, f.config.Volume, f.config.Root)
+	rec, err := checkIndex(f.store.idx, f.config.Volume, f.config.Root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

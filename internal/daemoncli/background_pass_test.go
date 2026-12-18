@@ -1,6 +1,7 @@
 package daemoncli
 
 import (
+	"bytes"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -71,6 +72,51 @@ func TestDaemonRunsBackgroundPass(t *testing.T) {
 	if cause, final := local.service.FinalRefusal(); !final || cause != fsapi.IO {
 		t.Fatalf("a volume the pass blocked is not a final IO refusal: %v %v", cause, final)
 	}
+}
+
+// TestDaemonPassChecksIndex (storage step S4b B7, plan 6): through the
+// daemon's own open path, the pass recounts the committed catalog against
+// the checkpoint record. A start commits the loaded catalog (the root's
+// obj record); after one byte of that record's key is flipped in index.db
+// a later pass confirms the mismatch and the volume stops serving with
+// index-check-failed.
+func TestDaemonPassChecksIndex(t *testing.T) {
+	c, _ := fixtureConfig(t)
+	c.PassPeriodMS = 20
+	if _, err := initVolume(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	local, err := openLocal(t.Context(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = local.close() }() // a blocked store may refuse its close
+	waitStatus(t, local.service, "a pass over the committed catalog", func(s fsservice.Status) bool {
+		return s.Pass.Passes >= 1 && s.Pass.Last.CatalogEpoch >= 1
+	})
+	root := local.service.FrontendInfo().Root
+	path := filepath.Join(local.paths[2], "index.db")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := bytes.Index(raw, root.Allocation[:])
+	if at < 0 {
+		t.Fatalf("root's obj key not found in %s", path)
+	}
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.WriteAt([]byte{raw[at+15] ^ 0xff}, int64(at+15)); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	waitStatus(t, local.service, "blocked by the pass", func(s fsservice.Status) bool {
+		return s.State == fsservice.Blocked && s.WaitReason == "index-check-failed"
+	})
 }
 
 // TestDaemonPassPeriodSetting: the period is a setting with a range; zero

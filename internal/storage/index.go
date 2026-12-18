@@ -148,7 +148,7 @@ func (s *Store) verifyCommitted(ctx context.Context) (Totals, error) {
 	if err := s.readable(ctx); err != nil {
 		return Totals{}, err
 	}
-	rec, err := checkIndex(s.idx, s.config.Volume, s.config.Root)
+	rec, err := checkIndex(s.idx, s.config.Volume, s.config.Root, nil)
 	if err == nil && (recordTotals(s.cat.totals) != rec.Totals || payloadless(s.cat.digests) != payloadless(rec.Digests)) {
 		err = fmt.Errorf("%w: running catalog totals or set digests differ from checkpoint record %d", fsapi.IO, rec.Epoch)
 	}
