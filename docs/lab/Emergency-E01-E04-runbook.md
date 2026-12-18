@@ -56,9 +56,11 @@ reviewed again. Each run needs a reviewed fill (AGENTS.md hard rules).
    recovery principal), one `denied` audit line each.
 3. As the **recovery UID**, run `homelabfs emergency --status` and one
    `--request` with `emergency-apply`.
-   Expect: the client refuses locally, "admin socket must be owned mode
-   0600"; no request reaches the daemon and **no audit line** is written
-   (compare the audit file before and after).
+   Expect: a local client refusal (directory, socket or config ownership:
+   typically the private config file is unreadable, or "admin directory
+   must be owned mode 0700"); no request reaches the daemon and **no audit
+   line** is written (compare the audit file before and after). Record the
+   exact error.
 4. Policy startup refusals, one restart each with the guest's daemon
    stopped in between: a policy listing the daemon UID for recovery, a
    policy with another `daemon_uid`, a symlinked policy, a group-writable

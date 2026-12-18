@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -112,7 +113,7 @@ func TestEmergencyHookAbsentKeepsAdmin10(t *testing.T) {
 // UID does not own, before connecting, so a policy-listed recovery UID
 // (never the daemon UID) cannot use CallEmergency or CallLoss today: the
 // service sees nothing and no audit line is written. Simulated as root by
-// giving the socket to another UID.
+// giving the socket, then also its directory, to another UID.
 func TestEmergencyClientRefusesNonOwnerSocket(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("needs root to give the socket to another uid")
@@ -140,6 +141,19 @@ func TestEmergencyClientRefusesNonOwnerSocket(t *testing.T) {
 	}
 	if _, err := CallLoss(t.Context(), c.SocketPath, LossRequest{Version: 1, Operation: OpAcceptLoss}); err == nil || err.Error() != "admin socket must be owned mode 0600" {
 		t.Fatalf("non-owner loss client: %v", err)
+	}
+	// On a real layout the control directory belongs to the daemon too, and
+	// the client refuses it first (privateParent), before the socket.
+	dir := filepath.Dir(c.SocketPath)
+	if err := os.Lchown(dir, 4242, 4242); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Lchown(dir, 0, 0) })
+	if _, err := CallEmergency(t.Context(), c.SocketPath, []byte(`{"operation":"emergency-apply","version":1}`)); err == nil || err.Error() != "admin directory must be owned mode 0700" {
+		t.Fatalf("non-owner directory: %v", err)
+	}
+	if _, err := CallLoss(t.Context(), c.SocketPath, LossRequest{Version: 1, Operation: OpAcceptLoss}); err == nil || err.Error() != "admin directory must be owned mode 0700" {
+		t.Fatalf("non-owner directory, loss client: %v", err)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()

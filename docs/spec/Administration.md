@@ -492,14 +492,17 @@ controllers in the daemon, durable approval replay state and the
   names the missing registry) and have no effect. `EmergencyEvent` lines are
   not written until a registry is wired.
 - **Reachability.** Only the daemon UID can use the shipped client today,
-  root included in that rule: `privateSocket` (`internal/admin/wire.go`)
-  refuses a socket not owned by the caller's effective UID, and
-  `dialPrivate` refuses a server whose kernel UID differs from the caller's.
+  root included in that rule: `privateParent` (`internal/admin/wire.go`)
+  refuses a control directory not owned by the caller with mode 0700,
+  `privateSocket` a socket not owned by the caller with mode 0600, and
+  `dialPrivate` a server whose kernel UID differs from the caller's.
   Since the policy never lists the daemon UID for recovery, no
   policy-listed recovery principal can reach the Recovery path through
-  `homelabfs emergency` or `admin.CallLoss`: the client fails locally with
-  "admin socket must be owned mode 0600", nothing reaches the server and no
-  audit line is written (`TestEmergencyClientRefusesNonOwnerSocket`). Only a
+  `homelabfs emergency` or `admin.CallLoss`: the client fails locally on
+  directory, socket or config ownership (on a real layout first on the
+  private config file or on "admin directory must be owned mode 0700"),
+  nothing reaches the server and no audit line is written
+  (`TestEmergencyClientRefusesNonOwnerSocket`). Only a
   hand-written raw client running as root could connect to the 0600 socket.
   Giving the recovery administrator a usable client is the recovery-level
   enablement of EW4.
