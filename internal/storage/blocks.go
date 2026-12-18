@@ -407,11 +407,27 @@ func (s *Store) applyPayload(ctx context.Context, op Operation) error {
 	defer func() { _ = f.Close() }()
 	old, _ := s.object(op.Object)
 	oldSize := old.Attr.Size
+	// bound is the length the payload's blocks and sums are read with:
+	// the catalog's size, or during the redo of a reused store's suffix
+	// (S5 R7) the file's own length. The killed run may have applied the
+	// same operations and later ones, so file and sums (written straight
+	// to the index, K18) can be ahead of the catalog, but each block still
+	// hashes, zero padded, to its sum. The redo keeps them in step and
+	// ends in the journal's state (S6: a trimmed journal cannot fall back
+	// to a rebuild when the redo refuses).
+	bound := oldSize
+	if s.redo {
+		info, err := s.data.Stat(ctx, p)
+		if err != nil {
+			return err
+		}
+		bound = info.Size
+	}
 	if op.Kind == Truncate {
-		return s.truncatePayload(ctx, f, op.Object, oldSize, op.Size)
+		return s.truncatePayload(ctx, f, op.Object, bound, op.Size)
 	}
 	end := op.Offset + int64(len(op.Data))
-	size := max(oldSize, end)
+	size := max(oldSize, end, bound)
 	first, last := uint64(op.Offset/BlockSize), uint64((end-1)/BlockSize)
 	g0, g1 := first/GroupBlocks, last/GroupBlocks
 	s.guard.begin(op.Object, g0, g1, -1)
@@ -433,11 +449,11 @@ func (s *Store) applyPayload(ctx context.Context, op Operation) error {
 		if covered || recs[b/GroupBlocks][b%GroupBlocks] == (blockSum{}) {
 			continue // fully written, or a hole: zeros, nothing to read
 		}
-		old, e := readRange(ctx, f, start, BlockSize, oldSize)
+		old, e := readRange(ctx, f, start, BlockSize, bound)
 		if e != nil {
 			return e
 		}
-		if e = verifyBlocks(old, b, oldSize, recs); e != nil {
+		if e = verifyBlocks(old, b, bound, recs); e != nil {
 			return e
 		}
 		copy(buf[start-base:], old)

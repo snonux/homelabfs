@@ -1,0 +1,81 @@
+package storage
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+)
+
+// TestRedoOverAPayloadAhead (S6; found by the trim crash cases): the killed
+// run applied payload operations the record does not cover, so the
+// payload file and its sums (written straight to the index, K18) are
+// ahead of the record when the redo repeats them. The redo verifies each
+// block it reads against the sums with the file's own length and keeps
+// sums and file in step, so it ends in the journal's state instead of
+// refusing the reuse, which a trimmed journal cannot fall back from.
+func TestRedoOverAPayloadAhead(t *testing.T) {
+	a := bytes.Repeat([]byte("A"), 100)
+	b := bytes.Repeat([]byte("B"), 100)
+	cases := map[string]struct {
+		lost func(f *fixture, x fsapi.ObjectID) []Operation
+		want []byte
+	}{
+		"extended": {func(f *fixture, x fsapi.ObjectID) []Operation {
+			return []Operation{f.write(x, 50, b)}
+		}, append(a[:50:50], b...)},
+		"extended then cut": {func(f *fixture, x fsapi.ObjectID) []Operation {
+			w := f.write(x, 50, b)
+			f.apply(w)
+			return []Operation{w, f.truncate(x, 70)}
+		}, append(a[:50:50], b[:20]...)},
+		"cut then extended": {func(f *fixture, x fsapi.ObjectID) []Operation {
+			c := f.truncate(x, 30)
+			f.apply(c)
+			return []Operation{c, f.write(x, BlockSize+10, b)}
+		}, append(append(a[:30:30], make([]byte, BlockSize+10-30)...), b...)},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := reuseOSFixture(t)
+			x := objectID(30)
+			f.apply(f.create("x", fsapi.Regular, x))
+			f.apply(f.write(x, 0, a))
+			f.store.Note(journalMark(f, 3, 2))
+			if err := f.store.flushLayer(t.Context(), false); err != nil {
+				t.Fatal(err)
+			}
+			lost := c.lost(f, x)
+			f.apply(lost[len(lost)-1])
+			if err := f.store.Abandon(); err != nil {
+				t.Fatal(err)
+			}
+			s, rec, err := Reopen(t.Context(), f.data, f.journal, f.config, f.position())
+			if err != nil {
+				t.Fatalf("reopen: %v", err)
+			}
+			if rec.Through.Frame.Position.Sequence != 3 {
+				t.Fatalf("reopened at frame %d, want 3", rec.Through.Frame.Position.Sequence)
+			}
+			f.store = s
+			for i, op := range lost {
+				if err = s.ApplyAt(t.Context(), op, journalMark(f, uint64(4+i), uint64(3+i))); err != nil {
+					t.Fatalf("redo %d: %v", i, err)
+				}
+			}
+			if err = s.RecoverDone(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			got := make([]byte, len(c.want)+1)
+			n, err := s.Read(t.Context(), x, got, 0)
+			if err != nil && !errors.Is(err, io.EOF) || !bytes.Equal(got[:n], c.want) {
+				t.Fatalf("read %d bytes %q, %v", n, got[:min(n, 64)], err)
+			}
+			if err = s.Close(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

@@ -6,8 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"slices"
@@ -645,7 +647,16 @@ func (s *Store) removePayload(ctx context.Context, id fsapi.ObjectID) error {
 	if o.Attr.Kind != fsapi.Regular {
 		return nil
 	}
-	if err := s.checkPrivate(ctx, objectPath(id)+"/payload", false); err != nil {
+	err := s.checkPrivate(ctx, objectPath(id)+"/payload", false)
+	if s.redo && errors.Is(err, fs.ErrNotExist) {
+		// The redo of a reused store's suffix (S5 R7) reaches a Reclaim
+		// its killed run already applied: the payload unlink is not
+		// covered by the record. The overlay checked the reclaim against
+		// the record; only the unlink is already done (S6, found by the
+		// trim crash cases: a trimmed journal cannot fall back).
+		return s.dropSums(id, o.Attr.Size)
+	}
+	if err != nil {
 		return err
 	}
 	if err := s.dropSums(id, o.Attr.Size); err != nil {
