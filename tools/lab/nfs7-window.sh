@@ -781,7 +781,10 @@ keep_ok() {
 	for s in 'run dirs' keep; do
 		grep -qx "== $s" "$1" || { say "W0: the $2 read has no '$s' section (fail closed)"; return 1; }
 	done
-	if snap_section "$1" 'run dirs' | grep -vqx /var/tmp/hfs-nfs7-keep; then
+	# A here-string, not a pipe: under pipefail, grep -q quitting early would
+	# kill snap_section with SIGPIPE and turn a found directory into "none"
+	# (fail open on a large listing; review a55b5 round 7, item 1).
+	if grep -vqx /var/tmp/hfs-nfs7-keep <<<"$(snap_section "$1" 'run dirs')"; then
 		say "W0: an hfs-nfs7-* directory exists on $2 that no record explains"
 		rc=1
 	fi

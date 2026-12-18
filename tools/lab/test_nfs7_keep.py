@@ -76,6 +76,14 @@ class W0Keep(unittest.TestCase):
         self.stops(keep_hosts(f3=lambda s: keep_lines(s, cut)),
                    'f3 keep: %s: net.journal unfinished: switch-apply not undone' % R3)
 
+    def test_reapplied_after_rollback_stops(self):
+        """switch-apply, rollback-switch, then switch-apply again: the journal
+        no longer ends undone, although it holds a rollback (round 7, item 3)."""
+        again = lambda k: k + ['J %s/net.journal %s' % (R3, l) for l in
+                               ('2026-12-18T16:00:00Z intent switch-apply', '2026-12-18T16:00:00Z result switch-apply rc=0')]
+        self.stops(keep_hosts(f3=lambda s: keep_lines(s, again)),
+                   'f3 keep: %s: net.journal unfinished: switch-apply not undone' % R3)
+
     def test_open_intent_stops(self):
         cut = lambda k: [l for l in k if not l.endswith('result rollback-switch rc=0')]
         self.stops(keep_hosts(f3=lambda s: keep_lines(s, cut)), 'intent rollback-switch without a result')
@@ -105,10 +113,13 @@ class W0Keep(unittest.TestCase):
         self.stops(keep_hosts(f3=lambda s: keep_lines(s, alien)), 'files the tools do not keep: dnf-assumeno.txt')
 
     def test_other_run_dir_stops(self):
+        # Names that merely contain "keep" are other directories too: only the
+        # exact /var/tmp/hfs-nfs7-keep is excluded (review round 7, item 2).
         for host in ('f3', 'rocky'):
-            with self.subTest(host):
-                add = lambda s: fx._put(s, 'run dirs', ['/var/tmp/hfs-nfs7-' + R3])
-                self.stops(keep_hosts(**{host: add}), 'an hfs-nfs7-* directory exists on %s' % host)
+            for name in (R3, 'keep.old', 'keep2'):
+                with self.subTest(host=host, name=name):
+                    add = lambda s, n=name: fx._put(s, 'run dirs', ['/var/tmp/hfs-nfs7-' + n])
+                    self.stops(keep_hosts(**{host: add}), 'an hfs-nfs7-* directory exists on %s' % host)
 
     def test_missing_listing_stops(self):
         """r4's f3 read as recorded (old tools): no keep section."""
@@ -181,8 +192,10 @@ class KeepListing(unittest.TestCase):
             os.symlink(base / 'hfs-nfs7-keep' / R3, base / 'hfs-nfs7-keep/link')
             (base / 'hfs-nfs7-keep' / R3 / 'deeper').mkdir()
             (base / ('hfs-nfs7-' + R3)).mkdir()
+            (base / 'hfs-nfs7-keep.old').mkdir()   # contains "keep", is not keep
         secs = self.listing(build)
-        self.assertEqual(fx.section(secs, 'run dirs'), ['/var/tmp/hfs-nfs7-' + R3])
+        self.assertEqual(sorted(fx.section(secs, 'run dirs')),
+                         sorted(['/var/tmp/hfs-nfs7-' + R3, '/var/tmp/hfs-nfs7-keep.old']))
         keep = fx.section(secs, 'keep')
         for want in ('X rocky.conf.before', 'X link', 'X %s/deeper' % R3):
             self.assertIn(want, keep)
