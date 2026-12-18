@@ -35,10 +35,20 @@ largest sequence does not satisfy the contract. The authority must keep its
 external gates held throughout replay and until all participant installations
 and the shared visibility/cache barriers are complete.
 
-The digest is SHA-256 over each source frame in order: its exact byte length as a
-big-endian u64, its complete original bytes and one byte indicating whether the
-frame is selected (0 or 1). A prefix digest stops after a selected frame. This
-binds omissions and exact frame order as well as selected contents. Default
+The history digest is a hash chain over every source frame from genesis in
+order (design D5; task k55 A1, `apply.ChainDigest`). `D(0)` is 32 zero bytes
+and `D(n) = SHA-256(D(n-1) ‖ len ‖ frame ‖ flag)`: `len` is frame n's exact
+byte length as a big-endian u64, `frame` its complete original bytes and
+`flag` one byte, 1 if the frame is selected and 0 if not. The history digest
+is `D(N)` after the last frame; it is the value given to the `Authorizer`
+(`Authorization.HistorySHA256`) and compared by `BarrieredRestart`. The prefix
+digest of a selected frame is `D(n)` at that frame; it is written into the
+progress APPLIED records and, with storage step S5, into the checkpoint
+record's journal marks. This binds omissions and exact frame order as well as
+selected contents, and a carried `D(n)` continues the chain without rereading
+the frames before it. Before 2026-12-18 the digest was one flat SHA-256 over
+the same fields without `D(n-1)`; an APPLIED record written by such a binary
+no longer matches, and Replay or restart fails closed with `Stale`. Default
 admission bounds are 4096 frames, 64 MiB of complete source bytes, 1 MiB proof and
 256 MiB of immutable progress files per attempt. Storage catalog/object limits
 also apply. A caller may explicitly admit different finite budgets and must
@@ -184,11 +194,11 @@ resume. Do not copy or concurrently use the mutable Result/Store.
 `Result.AdvanceAppended` (task f55) is the same extension for a caller that
 has read back and verified exactly the appended frames itself. It applies
 readHistory's per-frame checks to those frames only and continues the history
-digest from its carried hash state. The caller owns the integrity of the old
+digest's chain from its carried value `D(n)`. The caller owns the integrity of the old
 prefix on disk (complete verification and background check, see
 [Durability](Durability.md#journal-prefix-verification-task-f55-2026-12-17)).
 It returns `ErrNeedsComplete`, without poisoning, when a newly selected effect
-lies before the appended frames or the result carries no digest state (a
+lies before the appended frames or the result carries no chain value (a
 checkpoint baseline). The caller then uses `Advance`.
 
 Any extension failure poisons the result for further Advance calls. The service

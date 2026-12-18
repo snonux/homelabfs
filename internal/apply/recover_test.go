@@ -1,14 +1,18 @@
 package apply
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/index"
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -260,3 +264,101 @@ func editIndex(t *testing.T, dir string, fn func(index.Writer) error) {
 }
 
 var _ = context.Background
+
+// refusedWith runs Recover on r and wants a refusal by the named check
+// (its message): a refusal by any other check does not prove this one.
+func refusedWith(t *testing.T, f *fixture, r reuseRoots, check string) {
+	t.Helper()
+	before, _ := os.ReadFile(filepath.Join(r.dataDir, "index.db"))
+	res, err := f.recover(r)
+	if !errors.Is(err, storage.ErrReuseRefused) || res.Store != nil || !strings.Contains(err.Error(), check) {
+		if res.Store != nil {
+			_ = res.Store.Close()
+		}
+		t.Fatalf("Recover = %v: want a refusal by %q", err, check)
+	}
+	after, _ := os.ReadFile(filepath.Join(r.dataDir, "index.db"))
+	if !bytes.Equal(before, after) {
+		t.Fatal("a refused reuse changed index.db")
+	}
+}
+
+// TestRecoverRefusesAnotherSelectionBeforeTheMark (S5, R3, D5): the same
+// journal, read with a different selection of effects before the kept
+// record's mark, has the same frame at the mark, the same slot count and
+// the same receipts. Only the chain digest tells them apart: the reuse is
+// refused, and the full replay of the new selection serves it.
+func TestRecoverRefusesAnotherSelectionBeforeTheMark(t *testing.T) {
+	f := reuseFixture(t)
+	f.history()
+	pin := func(id uint64) record.HandlePin {
+		return record.HandlePin{Pin: uid(id), Object: oid(22), ServingGeneration: uid(71), Incarnation: uid(7), Reasons: 7}
+	}
+	a := f.append(uid(500), pin(72), true)
+	b := f.append(uid(501), pin(73), false)
+	f.write(oid(22), 0, []byte("after the pins")) // the mark: selected either way
+	r := keptStore(t, f)
+	for i, e := range f.selection.Effects {
+		if e == a {
+			f.selection.Effects[i] = b // pin 73 instead of pin 72
+		}
+	}
+	refusedWith(t, f, r, "chain digest")
+	c := f.config
+	c.Workspace = uid(1003)
+	full, err := f.replay(fresh(t, "os", vfs.Config{}), fresh(t, "os", vfs.Config{}), fresh(t, "os", vfs.Config{}), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := full.Store.Pin(t.Context(), uid(73)); err != nil || !found {
+		t.Fatalf("full replay of the new selection: pin 73 found %v, %v", found, err)
+	}
+	_ = full.Store.Close()
+}
+
+// TestRecoverRefusesSlotsThatAreNotReceipts (S5, R3): a record whose mark
+// counts one slot fewer than its receipts (record CRC valid, totals and
+// catalog unchanged, so the index pass passes) is refused.
+func TestRecoverRefusesSlotsThatAreNotReceipts(t *testing.T) {
+	f := reuseFixture(t)
+	f.history()
+	r := keptStore(t, f)
+	editIndex(t, r.dataDir, func(w index.Writer) error {
+		raw, _, _ := w.Get(index.Meta, index.StateKey)
+		c, err := index.DecodeCheckpoint(raw)
+		if err != nil {
+			return err
+		}
+		if c.Through.Slots != c.Totals.Receipts || c.Through.Slots == 0 {
+			return fmt.Errorf("kept record: %d slots, %d receipts", c.Through.Slots, c.Totals.Receipts)
+		}
+		c.Through.Slots--
+		v, err := index.EncodeCheckpoint(c)
+		if err != nil {
+			return err
+		}
+		return w.Put(index.Meta, index.StateKey, v)
+	})
+	refusedWith(t, f, r, "slot count")
+}
+
+// TestRecoverRefusesAnUnboundedSuffix (S5, R5): a suffix of more than ten
+// intervals of journal bytes after the mark is refused; the same suffix
+// under the default interval is reused.
+func TestRecoverRefusesAnUnboundedSuffix(t *testing.T) {
+	f := reuseFixture(t)
+	f.history()
+	r := keptStore(t, f)
+	for i := range 4 {
+		f.write(oid(22), i*300, bytes.Repeat([]byte{byte('a' + i)}, 300))
+	}
+	f.config.Storage.IntervalBytes = 64 // a bound of 640 journal bytes
+	refusedWith(t, f, r, "redo bound")
+	f.config.Storage.IntervalBytes = 4096
+	res, err := f.recover(r)
+	if err != nil {
+		t.Fatalf("the same suffix within the bound: %v", err)
+	}
+	f.oracle(res.Store)
+	_ = res.Store.Close()
+}
