@@ -25,6 +25,12 @@ type Command struct {
 	// the plan must cut that volume. Empty keeps the RC17 simulator rules.
 	VolumeID  string
 	Authorize func(admin.Peer, admin.Level) bool
+	// Policy, when set (EW1, EM24), replaces the daemon-UID rule: a peer is
+	// admitted at a level only when the policy lists its kernel UID there
+	// (no implicit daemon UID, and recovery never lists it), and Authorize,
+	// if set, can still only narrow. An invalid policy admits nobody. Nil
+	// keeps the RC17/W2 rule (the daemon UID, narrowed by Authorize).
+	Policy *admin.Policy
 	// Audit durably appends one canonical admin.LossEvent line.
 	Audit   func(ctx context.Context, line []byte) error
 	Now     func() time.Time
@@ -62,7 +68,7 @@ func (c *Command) Handle(ctx context.Context, peer admin.Peer, r admin.LossReque
 	if !known {
 		level = admin.Recovery
 	}
-	authorized := peer.UID == c.DaemonUID && (c.Authorize == nil || c.Authorize(peer, level))
+	authorized := c.admits(peer, level)
 	if level == admin.Read {
 		if !authorized {
 			return Reply{Error: "permission denied"}
@@ -95,6 +101,16 @@ func (c *Command) Handle(ctx context.Context, peer admin.Peer, r admin.LossReque
 		reply.Error = "audit completion failed; inspect loss-status before retry"
 	}
 	return reply
+}
+
+// admits is the authorization rule: the Policy's listed UIDs when one is
+// set (EW1, EM24), else the daemon UID; Authorize can only narrow either.
+func (c *Command) admits(peer admin.Peer, level admin.Level) bool {
+	base := peer.UID == c.DaemonUID
+	if c.Policy != nil {
+		base = c.Policy.Allows(peer, level)
+	}
+	return base && (c.Authorize == nil || c.Authorize(peer, level))
 }
 
 func (c *Command) read(ctx context.Context, r admin.LossRequest) Reply {

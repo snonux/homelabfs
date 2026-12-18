@@ -348,9 +348,10 @@ admin1.0 keeps denying and auditing them like any other unrecognized request
 (`TestLossHookAbsentKeepsAdmin10`). With it, loss frames may reach 6 MiB, the
 hook owns authorization and the audit (`LossEvent` lines in the same file,
 which `AuditLog.RecordLine` and reopening validate), and every other
-operation keeps the admin1.0 path, its 16 KiB frame bound included. The
-daemon's command admits the Read level only, per EM24 below (no implicit
-daemon UID), until EW1 applies the policy. See
+operation keeps the admin1.0 path, its 16 KiB frame bound included. Without
+an EM24 policy the daemon's command admits the Read level only (no implicit
+daemon UID); with `all_origin_admin_policy` the policy decides
+([EW1 daemon dispatch](#ew1-daemon-dispatch)). See
 [Accept-loss command](Takeover/04-rc14-rc15-rc04-accept-loss.md#w2-serving-task-005).
 
 ## Privilege levels and the recovery administrator (EM24)
@@ -390,9 +391,10 @@ a separate recovery-administrator privilege checked through OS peer credentials.
   meaning (the emergency policy the plan was built against,
   Emergency-format.md l.396, 1771). The two need not be equal and the guard
   does not compare them.
-- **Dispatch stays disabled.** `server.go` is unchanged: every operation other
-  than `status` and `test-fault` is a Recovery-level request, denied and audited
-  once, whatever the policy says. Applying the policy in dispatch is EW1.
+- **Dispatch.** Without a policy key `server.go` is unchanged: every
+  operation other than `status`, `test-fault` and the opt-in observations is a
+  Recovery-level request, denied and audited once. EW1 applies the policy on
+  the replication-serve socket only under its keys; see below.
 
 ## Emergency administration codecs (EM24)
 
@@ -454,6 +456,44 @@ operation name is denied and audited once like any unrecognized request.
   digest, and, except the intent of an approve, the approval digest, approver
   (realm, subject, UID) and window (Emergency.md l.180–184). An approve event's
   approver UID must be the peer's.
+
+## EW1 daemon dispatch
+
+Status: wired, task EW1 (l15), 2026-12-18, off by default. *Decided under
+Paul's standing rule (fail closed, smallest scope, feature deferred); the
+owner may override.* Code: `internal/daemoncli/emergency.go`,
+`internal/admin/emergency_serve.go`, `loss.Command.Policy`. Keys:
+[W1 config, EW1 keys](Replication-protocol-W1-config.md#ew1-keys).
+
+- **Policy key.** `all_origin_admin_policy` (needs `all_origin_admin`) names
+  the policy file. Startup refuses unless it is a regular file (no symlink)
+  owned by the daemon's effective UID with no group or other write, at most
+  16 KiB of exact canonical policy bytes that validate (so `recovery` never
+  lists the daemon UID), and its `daemon_uid` is the daemon's effective UID.
+  The policy then narrows admin1.0 (`Config.Authorize`) and replaces the
+  accept-loss command's daemon-UID rule: a peer is admitted at a level only
+  when its kernel UID is listed there. Absent, nothing changes and Recovery
+  stays denied to every peer.
+- **Emergency key.** `all_origin_emergency` (needs the policy) sets
+  `admin.Config.Emergency`. Operations `emergencyadmin` names are decoded
+  strictly by it, authorized by the policy and serialized like controls when
+  Recovery-level; other names keep the admin1.0 path. The daemon installs no
+  host emergency registry and has no LaunchEvidence verifier, so
+  `emergency-status` answers `{"registry_installed":false}`, the previews
+  are refused, and `emergency-approve`, `-apply` and `-resume` write one
+  `denied` admin Event (also for a listed recovery principal, whose reply
+  names the missing registry) and have no effect. `EmergencyEvent` lines are
+  not written until a registry is wired.
+- **Reachability.** The socket stays mode 0600 under a private control
+  directory, and the client refuses a socket not owned by its own UID, so a
+  recovery principal other than root cannot connect yet. Opening the socket to
+  the recovery administrator is the recovery-level enablement of EW4.
+- **CLI.** `homelabfs emergency --config FILE --status|--request FILE` sends
+  one request (re-encoded after a strict decode) and prints the reply.
+- **Not done** (each fails closed today): host registry installation, the
+  normalnode boot gate (`emergency/gate`), the fsservice local-only path
+  (`emergency/local`), activation, admission, exit and retention controllers
+  in the daemon, durable approval replay state, `EmergencyEvent` audit lines.
 
 ## Snapshot barrier operations (SN08, reserved)
 

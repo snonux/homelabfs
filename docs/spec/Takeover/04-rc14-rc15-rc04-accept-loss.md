@@ -381,10 +381,11 @@ There is no `uncertain` event.
   target) writes one `denied` event and has no effect. Today every
   Recovery-level operation named here takes that path: admin1.0 without the
   W2 hook maps unknown operations to the Recovery level and admits none, and
-  the daemon's served command (W2, below) admits the Read level only, because
-  EM24 gives the recovery level no implicit daemon UID
-  ([Administration](../Administration.md#privilege-levels-and-the-recovery-administrator-em24))
-  and no daemon applies an EM24 policy yet (EW1).
+  the daemon's served command (W2, below) admits the Read level only unless
+  an EM24 policy is configured, because EM24 gives the recovery level no
+  implicit daemon UID
+  ([Administration](../Administration.md#privilege-levels-and-the-recovery-administrator-em24));
+  with a policy (EW1) only its listed recovery UIDs are admitted.
 - An admitted `loss-approve`, `accept-loss` or `loss-resume` first writes
   `requested`. Failed intent logging denies the effect. Then it verifies the
   plan, approval, evidence digest, registry revision and emergency state. A
@@ -416,11 +417,15 @@ scope, feature deferred); the owner may override.* Off by default.
 - **No implicit daemon UID (review round 1).** EM24's policy has no
   implicit daemon UID and `recovery` must not list it
   ([Administration](../Administration.md#privilege-levels-and-the-recovery-administrator-em24)).
-  Until EW1 applies that policy, the daemon's command gets an `Authorize`
+  Without `all_origin_admin_policy` the daemon's command gets an `Authorize`
   that admits the Read level only: `loss-approve`, `accept-loss` and
   `loss-resume` from any peer, the daemon UID included, write one `denied`
   event and do nothing (`TestServeAcceptLossKey`,
-  `TestAcceptLossCommandRefusesRecovery`). The checks below apply to an
+  `TestAcceptLossCommandRefusesRecovery`). With it (EW1,
+  [EW1 daemon dispatch](../Administration.md#ew1-daemon-dispatch)) the
+  command's `Policy` admits exactly the listed UIDs per level, so the daemon
+  UID is still denied Recovery (`TestServeAdminPolicyAppliesToLoss`,
+  `TestCommandPolicyAdmitsOnlyListedRecoveryPrincipal`). The checks below apply to an
   admitted request, today only in the simulator. `admin.CallLoss` is the client; the `hfsctl
   recovery` CLI is deferred.
 - **Typed-back confirmation.** A served command must have
@@ -440,7 +445,7 @@ scope, feature deferred); the owner may override.* Off by default.
   `loss-approve`, `accept-loss` and `loss-resume` are denied (above), and
   even if admitted would be rejected (`loss.ErrUnwired`). The full sequence over a real socket runs against
   the R08 simulator world (`TestW2AcceptLossOverAdminSocket`).
-- **Not done.** applying the EM24 policy to this command (EW1), coord
+- **Not done.** opening the socket to a recovery principal (EW4), coord
   `loss_hold` and the namespace serial, a durable step
   store, a daemon evidence source, the typed request-identity wire version,
   the CLI client, and releasing or superseding a held reservation.
