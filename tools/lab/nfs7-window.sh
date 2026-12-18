@@ -1,0 +1,977 @@
+#!/bin/bash
+# nfs7-window.sh (task a55 phase 2): the NFS7 window driver on the
+# workstation. docs/lab/NFS7-window-plan.md: every rule there binds; this
+# script implements sections 2 (memory and VM order), 3 (replication
+# waits), 5 (the hard-mount watchdog), 5a (the pin) and 6 (W0-W9).
+#
+#   nfs7-window.sh plan      --run RUN --bin HOMELABFS --nfsfront-test BIN --expect-slot N
+#                            [--repl PAIR]... [--evidence DIR]
+#   nfs7-window.sh preflight --run RUN [--evidence DIR]          (W0, read-only)
+#   nfs7-window.sh run       --run RUN --step Wn [--apply] [--evidence DIR]
+#   nfs7-window.sh rollback  --run RUN [--apply] [--evidence DIR]
+#   nfs7-window.sh cleanup   --run RUN [--apply] [--evidence DIR] (= W9)
+#
+# Without --apply every step is a dry run: it calls each tool's own dry run
+# and prints every changing command with its inputs; only read-only checks
+# reach f3 and Rocky. plan writes $E/plan.json and its SHA-256; every later
+# action refuses unless the tools and binaries still match that reviewed
+# fill. Each step journals "intent STEP" before and "result STEP rc=N"
+# after in $E/journal and its outcome in $E/state.json, so rollback and
+# cleanup can resume after an apply that was cut short.
+#
+# Memory (section 2): available = (free + inactive) x pagesize + ARC above
+# c_min. W0 STOPs unless M0 + 12 GiB >= 13 GiB with Rocky running; Rocky is
+# started (W5b, rollbacks) only when all four FreeBSD VMs are stopped, no
+# vmm context and no hfs-zq3 launch exist, swap is 0, no run daemon runs
+# and available >= 13 GiB (re-read every 30 s for 5 min).
+#
+# Hard-mount watchdog (section 5.3), for every W6-W8 workload: progress is
+# ONLY a completed operation of nfs7-client.py (a PROGRESS or ERROR line:
+# the call returned) or a rise of the lifetime's non-JUKEBOX replies in
+# nfs-status (calls - jukebox_replies - dropped_replies). Raw calls and
+# mountstats bytes are not progress: a JUKEBOX loop raises both. After
+# HFS_NFS_WATCHDOG (120 s; W8-d 300 s) without progress, or at the step's
+# wall-clock cap, it runs `nfs7-serve.sh fail` (SIGUSR1), never stop. No
+# completed operation and no nfs-status reply within HFS_NFS_WATCHDOG_GRACE
+# (10 s) of fail: `nfs7-serve.sh hung` (SIGQUIT, then refuse-all). No daemon
+# at all while a mount exists: `hung`, which starts refuse-all at once. The
+# f3 heartbeat is touched on every poll (<= 30 s) for the dead-man.
+#
+# Any STOP runs pin-check, then the rollbacks that are safe at that point in
+# reverse order, none that the pin forbids, and writes RESULT STOP (or
+# RESULT STOP PINNED). Never: kill -9, umount -f or -l, vm poweroff.
+set -uo pipefail
+
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+LAB=$REPO/tools/lab
+GIB=1073741824
+WATCHDOG=${HFS_NFS_WATCHDOG:-120}
+GRACE=${HFS_NFS_WATCHDOG_GRACE:-10}
+POLL=${HFS_NFS7_POLL:-5}
+MEM_RETRY=${HFS_NFS7_MEM_RETRY:-30}
+MEM_WAIT=${HFS_NFS7_MEM_WAIT:-300}
+REPL_WAIT=${HFS_NFS7_REPL_WAIT:-600}
+TOOLS=(vms.sh nfs7-net.sh nfs7-rocky.sh nfs7-serve.sh nfs7-client.sh nfs7-client.py nfs7-window.sh)
+F3=(ssh -o BatchMode=yes -o ConnectTimeout=10 f3)
+ROCKY=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$REPO/docs/lab/rocky-known_hosts" -o ConnectTimeout=10 root@rocky.lan)
+F2=(ssh -o BatchMode=yes -o ConnectTimeout=10 f2)
+
+ACTION='' RUN='' STEP='' APPLY=0 E='' BIN='' NFT='' SLOT=''
+REPL=()
+AF=()
+WD_ACTED=none
+
+say() { printf '%s\n' "$*"; }
+die() {
+	printf 'REFUSED %s\n' "$*" >&2
+	exit 2
+}
+now() { date +%s; }
+stamp() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+journal() {
+	[ "$APPLY" = 1 ] || return 0
+	printf '%s %s\n' "$(stamp)" "$*" >>"$E/journal"
+}
+watchdog_line() {
+	say "WATCHDOG $*"
+	printf '%s %s\n' "$(stamp)" "$*" >>"$E/watchdog.log"
+}
+
+usage() {
+	sed -n '6,12p' "${BASH_SOURCE[0]}" >&2
+	exit 2
+}
+
+parse() {
+	ACTION=${1-}
+	[ $# -gt 0 ] && shift
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--apply) APPLY=1 ;;
+		--run | --step | --evidence | --bin | --nfsfront-test | --expect-slot | --repl)
+			[ $# -ge 2 ] || usage
+			case $1 in
+			--run) RUN=$2 ;; --step) STEP=$2 ;; --evidence) E=$2 ;; --bin) BIN=$2 ;;
+			--nfsfront-test) NFT=$2 ;; --expect-slot) SLOT=$2 ;; --repl) REPL+=("$2") ;;
+			esac
+			shift
+			;;
+		*) usage ;;
+		esac
+		shift
+	done
+	[[ $RUN =~ ^nfs7-([0-9]{8})-r[0-9]{1,3}$ ]] || usage
+	E=${E:-$REPO/docs/lab/results/${BASH_REMATCH[1]}-nfs7}
+	[ "$APPLY" = 0 ] || AF=(--apply)
+	mkdir -p "$E"
+}
+
+# --- remote tools -------------------------------------------------------------
+
+# safe_args: only plain words cross to a remote shell (no quoting needed).
+safe_args() {
+	local a
+	for a; do [[ $a =~ ^[A-Za-z0-9._:=/,+@-]*$ ]] || die "unsafe argument for a remote tool: $a"; done
+	printf '%s ' "$@"
+}
+f3_tool() {
+	local tool=$1 args
+	shift
+	args=$(safe_args "$@") || exit 2
+	"${F3[@]}" "doas -n /bin/sh -s -- $args" <"$LAB/$tool"
+}
+rocky_tool() {
+	local tool=$1 args
+	shift
+	args=$(safe_args "$@") || exit 2
+	"${ROCKY[@]}" "bash -s -- $args" <"$LAB/$tool"
+}
+serve() { f3_tool nfs7-serve.sh "$1" --run "$RUN" "${@:2}"; }
+client() { rocky_tool nfs7-client.sh "$1" --run "$RUN" "${@:2}"; }
+
+# --- plan and its check -----------------------------------------------------------
+
+sha_of() { sha256sum "$1" | cut -d' ' -f1; }
+
+plan() {
+	local t
+	[ -f "$BIN" ] && [ -f "$NFT" ] || die "plan needs --bin (FreeBSD homelabfs with 865) and --nfsfront-test"
+	[[ $SLOT =~ ^[0-9]{1,2}$ ]] || die "plan needs --expect-slot N: network1's PCI slot from vm-bhyve's code (W0)"
+	{
+		printf '{"run":"%s","switch":"hfsnfs","f3":"172.31.254.1/24","rocky":"172.31.254.2/24","port":32049,' "$RUN"
+		printf '"mac":"58:9c:fc:0a:55:02","expect_slot":%s,"watchdog_s":%s,"grace_s":%s,' "$SLOT" "$WATCHDOG" "$GRACE"
+		printf '"repl":[%s],"artifacts":{' "$(printf '"%s",' "${REPL[@]}" | sed 's/,$//')"
+		printf '"homelabfs":"%s","nfsfront.test":"%s"' "$(sha_of "$BIN")" "$(sha_of "$NFT")"
+		for t in "${TOOLS[@]}"; do printf ',"%s":"%s"' "$t" "$(sha_of "$LAB/$t")"; done
+		printf '}}\n'
+	} >"$E/plan.json"
+	python3 -m json.tool "$E/plan.json" >/dev/null || die "plan.json is not valid JSON"
+	cp "$BIN" "$E/homelabfs.bin" && cp "$NFT" "$E/nfsfront.test.bin"
+	sha_of "$E/plan.json" >"$E/plan.sha256"
+	say "plan $E/plan.json sha256 $(cat "$E/plan.sha256")"
+}
+
+plan_get() { python3 -c 'import json,sys; v=json.load(open(sys.argv[1])); [v:=v[k] for k in sys.argv[2:]]; print(v)' "$E/plan.json" "$@"; }
+
+# plan_ok: only the reviewed fill runs: plan.json unchanged, every tool and
+# binary still has the SHA-256 recorded in it.
+plan_ok() {
+	local t
+	[ -f "$E/plan.json" ] || die "no $E/plan.json (run plan first; the review checks its hash)"
+	[ "$(sha_of "$E/plan.json")" = "$(cat "$E/plan.sha256")" ] || die "plan.json changed after its hash was recorded"
+	for t in "${TOOLS[@]}"; do
+		[ "$(sha_of "$LAB/$t")" = "$(plan_get artifacts "$t")" ] || die "$t differs from the reviewed fill"
+	done
+	[ "$(sha_of "$E/homelabfs.bin")" = "$(plan_get artifacts homelabfs)" ] || die "homelabfs differs from the reviewed fill"
+}
+
+# --- state -------------------------------------------------------------------------
+
+state_set() {
+	[ "$APPLY" = 1 ] || [ "$1" = W0 ] || return 0
+	python3 - "$E/state.json" "$1" "$2" "${3:-}" <<'EOF'
+import json, os, sys, time
+path, step, outcome, why = sys.argv[1:]
+s = json.load(open(path)) if os.path.exists(path) else {}
+s[step] = {"outcome": outcome, "why": why, "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+json.dump(s, open(path, "w"), indent=1, sort_keys=True)
+EOF
+}
+state_of() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2],{}).get("outcome","none"))' "$E/state.json" "$1" 2>/dev/null || echo none; }
+
+# step_gate: a step runs only after the steps it depends on (W5 failing
+# sends the window to W5b and then W9; W6-W8 need W5 and W5c passed).
+step_gate() {
+	local need=()
+	case $1 in
+	W0 | W9) return 0 ;;
+	W1) need=(W0) ;; W2) need=(W1) ;; W3) need=(W2) ;; W4) need=(W3) ;; W5) need=(W4) ;;
+	W5b) [ "$(state_of W5)" != none ] || die "W5b needs W5 run (passed or failed)"; need=(W3) ;;
+	W5c) need=(W5b) ;; W6) need=(W5 W5c) ;; W7) need=(W6) ;; W8) need=(W7) ;;
+	*) die "unknown step $1" ;;
+	esac
+	local n
+	for n in "${need[@]}"; do [ "$(state_of "$n")" = passed ] || die "$1 needs $n passed (state: $(state_of "$n"))"; done
+}
+
+# --- section 2: memory ---------------------------------------------------------------
+
+# snap_section FILE NAME: one "== NAME" section of a read-only snapshot.
+snap_section() { awk -v n="== $2" '$0 == n {on = 1; next} /^== / {on = 0} on' "$1"; }
+sysctl_of() { snap_section "$1" sysctl | awk -v k="$2:" '$1 == k {print $2}'; }
+
+# mem_available FILE: section 2's available memory in bytes.
+mem_available() {
+	local ps free inact arc cmin above
+	ps=$(sysctl_of "$1" hw.pagesize) free=$(sysctl_of "$1" vm.stats.vm.v_free_count)
+	inact=$(sysctl_of "$1" vm.stats.vm.v_inactive_count) arc=$(sysctl_of "$1" kstat.zfs.misc.arcstats.size)
+	cmin=$(sysctl_of "$1" kstat.zfs.misc.arcstats.c_min)
+	[[ $ps$free$inact$arc$cmin =~ ^[0-9]+$ && -n $ps && -n $free && -n $inact && -n $arc && -n $cmin ]] || return 1
+	above=$((arc - cmin))
+	[ "$above" -gt 0 ] || above=0
+	echo $(((free + inact) * ps + above))
+}
+vm_state_of() { snap_section "$1" 'vm list' | awk -v n="$2" '$1 == n {print $NF}'; }
+swap_used() { snap_section "$1" swap | awk 'NR > 1 {u += $3} END {print u + 0}'; }
+
+f3_snapshot() {
+	"${F3[@]}" 'doas -n /bin/sh -s' <<'EOF'
+echo '== vm list'; vm list
+echo '== vmm'; ls /dev/vmm 2>/dev/null || true
+echo '== swap'; swapinfo -k
+echo '== sysctl'; sysctl hw.physmem hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count kstat.zfs.misc.arcstats.size kstat.zfs.misc.arcstats.c_min net.inet.ip.forwarding
+echo '== daemons'; ps -ax -ww -o pid= -o args= | grep -E 'nfs-serve --config /var/tmp/hfs-nfs7-|hfs-zq3-' | grep -v grep || true
+echo '== sockstat'; sockstat -4l -p 32049 | awk 'NR > 1' || true
+EOF
+}
+
+# admit_rocky FILE: the phase C admission of section 2, on one snapshot.
+admit_rocky() {
+	local vm avail
+	for vm in freebsd hfs-test0 hfs-test1 hfs-test2; do
+		[ "$(vm_state_of "$1" "$vm")" = Stopped ] || { say "admission: $vm is not stopped"; return 1; }
+	done
+	[ -z "$(snap_section "$1" vmm)" ] || { say "admission: vmm contexts exist: $(snap_section "$1" vmm | tr '\n' ' ')"; return 1; }
+	[ -z "$(snap_section "$1" daemons)" ] || { say "admission: a run daemon or hfs-zq3 launch exists"; return 1; }
+	[ "$(swap_used "$1")" = 0 ] || { say "admission: swap in use"; return 1; }
+	avail=$(mem_available "$1") || { say "admission: no memory evidence"; return 1; }
+	[ "$avail" -ge $((13 * GIB)) ] || { say "admission: available $avail < 13 GiB"; return 1; }
+	say "admission: available $avail bytes"
+}
+
+# rocky_start: the memory rule, retried every MEM_RETRY s for MEM_WAIT s
+# (ARC shrinks slowly), then vms.sh start-rocky (which only checks the guests).
+rocky_start() {
+	local t0 snap=$E/$STEP-admission.txt
+	t0=$(now)
+	until f3_snapshot >"$snap" && admit_rocky "$snap"; do
+		[ $(($(now) - t0)) -lt "$MEM_WAIT" ] || { say "STOP: Rocky start not admitted after $MEM_WAIT s; Rocky stays stopped"; return 1; }
+		sleep "$MEM_RETRY"
+	done
+	[ "$APPLY" = 1 ] || { say "+ vms.sh --approved-action start-rocky"; return 0; }
+	repl_idle || return 1
+	"$LAB/vms.sh" --approved-action start-rocky
+}
+
+# --- section 3: replication -----------------------------------------------------
+
+# repl_idle: zrepl shows no transfer in progress; polled every 30 s for at
+# most REPL_WAIT s, then STOP before the step. Read-only.
+repl_idle() {
+	local t0 out
+	t0=$(now)
+	while :; do
+		out=$("${F3[@]}" 'doas -n zrepl status --mode dump' </dev/null 2>&1) || out="zrepl status failed"
+		if ! grep -Eqi 'replicating|planning|status failed' <<<"$out"; then return 0; fi
+		[ $(($(now) - t0)) -lt "$REPL_WAIT" ] || { say "STOP: replication busy for $REPL_WAIT s"; return 1; }
+		sleep 30
+	done
+}
+
+# --- section 5a: the pin ------------------------------------------------------------
+
+# pin_state: clear or held. Rocky stopped means no mount can exist (unless
+# an f3 marker says otherwise); anything that cannot be read is held.
+pin_state() {
+	local snap=$E/pin-snapshot.txt
+	f3_snapshot >"$snap" 2>/dev/null || { echo held; return; }
+	if "${F3[@]}" 'test -e /var/tmp/hfs-nfs7-PINNED' </dev/null 2>/dev/null; then echo held; return; fi
+	if [ "$(vm_state_of "$snap" rocky)" = Stopped ]; then echo clear; return; fi
+	if rocky_tool nfs7-rocky.sh pin-check --run "$RUN" "${AF[@]}" >>"$E/pin-check.log" 2>&1; then echo clear; else echo held; fi
+}
+
+mark_pinned() {
+	say "PINNED: a mount from 172.31.254.1 is left; server, switch, NIC, connection, table and holder stay"
+	f3_tool nfs7-serve.sh pin --run "$RUN" --set "${AF[@]}" || true
+	[ "$APPLY" = 1 ] || return 0
+	{
+		printf 'PINNED %s: Rocky must not be stopped or rebooted until the pin is released (plan section 5a)\n\n' "$RUN"
+		grep -v '^PINNED ' "$E/README.md" 2>/dev/null || true
+	} >"$E/README.tmp" && mv "$E/README.tmp" "$E/README.md"
+}
+
+# --- section 5.3: the hard-mount watchdog ------------------------------------------
+
+# replies_of JSON: calls - jukebox_replies - dropped_replies, or - if the
+# daemon gave no nfs-status reply. Raw calls are never progress.
+replies_of() {
+	python3 -c '
+import json, sys
+try:
+    s = json.loads(sys.argv[1])
+    print(int(s["calls"]) - int(s["jukebox_replies"]) - int(s["dropped_replies"]))
+except Exception:
+    print("-")' "$1"
+}
+
+# serve_look VOL: "ALIVE MODE REPLIES" of the volume's current lifetime.
+serve_look() {
+	local out alive mode
+	out=$(serve status --name "$1" 2>/dev/null) || { echo "unknown unknown -"; return; }
+	printf '%s\n' "$out" >>"$E/$STEP/status.log"
+	alive=$(awk '$1 == "ALIVE" {print $2}' <<<"$out")
+	mode=$(awk '$1 == "LIFETIME" {print $4}' <<<"$out")
+	printf '%s %s %s\n' "${alive:-unknown}" "${mode:-unknown}" "$(replies_of "$(sed -n 's/^NFSSTATUS //p' <<<"$out")")"
+}
+completed() { grep -cE '^(PROGRESS|ERROR) ' "$1" 2>/dev/null || true; }
+
+# watch_tick VOL OUT: one look; sets PROGRESSED, ALIVE, MODE, REPLIES.
+watch_tick() {
+	local n
+	serve heartbeat --name "$1" --apply >/dev/null 2>&1 || true
+	read -r ALIVE MODE REPLIES <<<"$(serve_look "$1")"
+	n=$(completed "$2")
+	PROGRESSED=0
+	[ "$n" -gt "$W_DONE" ] && PROGRESSED=1
+	if [ "$REPLIES" != - ] && [ "$W_REPLIES" != - ] && [ "$REPLIES" -gt "$W_REPLIES" ]; then PROGRESSED=1; fi
+	W_DONE=$n
+	[ "$REPLIES" = - ] || W_REPLIES=$REPLIES
+}
+
+# watch_act VOL T: the watchdog's decision for one tick (section 5.3).
+watch_act() {
+	local vol=$1 t=$2
+	if [ "$ALIVE" = no ]; then
+		[ "$W_NODAEMON" = 0 ] || return 0
+		watchdog_line "$STEP $vol: no daemon while mounted: refuse-all at once"
+		W_NODAEMON=1 WD_ACTED=nodaemon
+		serve hung --name "$vol" --apply >>"$E/$STEP/watchdog-actions.log" 2>&1 || W_PINNED=1
+	elif [ "$W_FAILED_AT" -gt 0 ]; then
+		[ "$W_HUNG" = 0 ] || return 0
+		if [ "$PROGRESSED" = 1 ] || [ "$REPLIES" != - ]; then return 0; fi
+		[ $((t - W_FAILED_AT)) -ge "$GRACE" ] || return 0
+		watchdog_line "$STEP $vol: no completed operation and no nfs-status reply $GRACE s after fail: hung"
+		W_HUNG=1 WD_ACTED=hung
+		serve hung --name "$vol" --apply >>"$E/$STEP/watchdog-actions.log" 2>&1 || W_PINNED=1
+	elif [ "$MODE" != refuse-all ] && [ $((t - W_LAST)) -ge "$W_WD" ]; then
+		wd_fail "$vol" "$t" fail "no progress for $((t - W_LAST)) s (completed operations or non-JUKEBOX replies)"
+	elif [ "$MODE" != refuse-all ] && [ $((t - W_T0)) -ge "$W_CAP" ]; then
+		wd_fail "$vol" "$t" cap "wall-clock cap $W_CAP s reached"
+	fi
+}
+
+# wd_fail VOL T KIND WHY: nfs7-serve.sh fail, never stop. A refused fail
+# (no live daemon of this run, or no fail_for_good) goes to the hung path.
+wd_fail() {
+	watchdog_line "$STEP $1: $4: fail"
+	W_FAILED_AT=$2 WD_ACTED=$3
+	serve fail --name "$1" --apply >>"$E/$STEP/watchdog-actions.log" 2>&1 && return 0
+	watchdog_line "$STEP $1: fail refused: hung path (SIGQUIT, refuse-all)"
+	W_HUNG=1
+	serve hung --name "$1" --apply >>"$E/$STEP/watchdog-actions.log" 2>&1 || W_PINNED=1
+}
+
+# watch VOL OUT PID CAP WD [N ACTION]: watch the workload PID until it ends.
+# A planned ACTION (fail or hold, the drills) is sent once N operations
+# completed. Sets WD_ACTED (none, fail, cap, hung, nodaemon) and PLANNED_AT.
+# A failed `fail` goes straight to the hung path; a failed `hung` (the
+# daemon survived SIGQUIT) leaves the mount pinned and ends the watch.
+watch() {
+	local vol=$1 out=$2 pid=$3 t limit
+	W_CAP=$4 W_WD=$5 W_T0=$(now) W_DONE=0 W_REPLIES=- W_FAILED_AT=0 W_HUNG=0 W_NODAEMON=0 W_PINNED=0
+	W_LAST=$W_T0 WD_ACTED=none PLANNED_AT=0
+	limit=$((W_CAP + W_WD + 4 * GRACE + 2 * POLL))
+	while kill -0 "$pid" 2>/dev/null; do
+		sleep "$POLL"
+		t=$(now)
+		watch_tick "$vol" "$out"
+		[ "$PROGRESSED" = 0 ] || W_LAST=$t
+		if [ -n "${6:-}" ] && [ "$PLANNED_AT" = 0 ] && [ "$W_DONE" -ge "$6" ]; then
+			PLANNED_AT=$t W_T0=$t # a drill's cap counts from its planned action
+			say "planned drill action: $7"
+			serve "$7" --name "$vol" --apply >>"$E/$STEP/drill-actions.log" 2>&1 || { say "planned $7 refused"; WD_ACTED=refused; }
+			continue
+		fi
+		watch_act "$vol" "$t"
+		if [ "$W_PINNED" = 1 ] || [ $((t - W_T0)) -ge "$limit" ]; then
+			watchdog_line "$STEP $vol: the workload does not end; PINNED (section 5a); its ssh is left to the operator"
+			W_PINNED=1
+			return 3
+		fi
+	done
+	wait "$pid"
+}
+
+# workload NAME VOL CAP WD MNT OTHER [N ACTION] -- ARGS: one watched workload,
+# its output in $E/STEP/NAME.out (PROGRESS, ERROR, RESULT lines).
+workload() {
+	local name=$1 vol=$2 cap=$3 wd=$4 mnt=$5 other=$6 n='' act='' out pid rc
+	shift 6
+	if [ "$1" != -- ]; then n=$1 act=$2; shift 2; fi
+	shift
+	out=$E/$STEP/$name.out
+	mkdir -p "$(dirname "$out")"
+	if [ "$APPLY" = 0 ]; then
+		client workload --mnt "$mnt" ${other:+--other "$other"} -- "$@"
+		return 0
+	fi
+	journal "intent $STEP-$name"
+	client workload --mnt "$mnt" ${other:+--other "$other"} --apply -- "$@" >"$out" 2>&1 &
+	pid=$!
+	watch "$vol" "$out" "$pid" "$cap" "$wd" "$n" "$act"
+	rc=$?
+	journal "result $STEP-$name rc=$rc acted=$WD_ACTED"
+	client mountstats >"$E/$STEP/$name.mountstats" 2>&1 || true
+	serve status --name "$vol" >"$E/$STEP/$name.nfs-status" 2>&1 || true
+	return "$rc"
+}
+result_of() { sed -n 's/^RESULT //p' "$E/$STEP/$1.out" | tail -n 1; }
+result_field() { python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get(sys.argv[2]))' "$(result_of "$1")" "$2" 2>/dev/null; }
+
+# --- W0: preflight (read-only) ---------------------------------------------------------
+
+f3_preflight() {
+	"${F3[@]}" 'doas -n /bin/sh -s' <<'EOS'
+c=/zroot/bhyve/rocky/rocky.conf
+echo '== uname'; uname -a
+echo '== vm list'; vm list
+echo '== switch list'; vm switch list
+echo '== vmm'; ls /dev/vmm 2>/dev/null || true
+echo '== swap'; swapinfo -k
+echo '== sysctl'; sysctl hw.physmem hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count kstat.zfs.misc.arcstats.size kstat.zfs.misc.arcstats.c_min net.inet.ip.forwarding
+echo '== ifconfig'; ifconfig -a
+echo '== routes'; netstat -rn -f inet
+echo '== listen'; sockstat -4l
+echo '== sockstat'; sockstat -4l -p 32049 | awk 'NR > 1'
+echo '== pf'; pfctl -s info 2>&1; pfctl -s Anchors 2>&1
+echo '== rocky.conf'; sysrc -f "$c" -a
+echo '== rocky.conf sha256'; sha256 -q "$c"
+echo '== vm-bhyve.log'; tail -n 200 /zroot/bhyve/rocky/vm-bhyve.log
+echo '== zrepl'; zrepl status --mode dump 2>&1
+echo '== var-tmp dataset'; zfs list -H -o name /var/tmp 2>&1
+echo '== run dirs'; ls -d /var/tmp/hfs-nfs7-* 2>/dev/null || true
+echo '== daemons'; ps -ax -ww -o pid= -o args= | grep -E 'nfs-serve --config /var/tmp/hfs-nfs7-|hfs-zq3-' | grep -v grep || true
+EOS
+}
+
+rocky_preflight() {
+	"${ROCKY[@]}" 'bash -s' <<'EOS'
+echo '== uname'; uname -r
+echo '== grubby'; grubby --default-kernel
+echo '== rpm'; rpm -q nfs-utils kernel-core || true
+echo '== addr'; ip -br addr
+echo '== route'; ip route
+echo '== nmcli'; nmcli -t connection show
+echo '== nft'; nft list ruleset
+echo '== forward'; sysctl net.ipv4.ip_forward
+echo '== k3s'; systemctl is-active k3s k3s-agent || true
+echo '== podman'; if command -v podman >/dev/null; then podman network ls; podman network inspect --all 2>/dev/null | grep -i subnet || true; fi
+echo '== nfs mounts'; findmnt -n -t nfs,nfs4 || true
+echo '== free'; free -m
+EOS
+}
+
+# repl_done F3: the zrepl dump says done and shows no transfer or error
+# (a text heuristic; the raw dump is kept for the review).
+repl_done() {
+	local z
+	z=$(snap_section "$1" zrepl)
+	grep -qi 'done' <<<"$z" || return 1
+	! grep -Eqi 'replicating|planning|error' <<<"$z"
+}
+kernel_default() {
+	local k
+	k=$(snap_section "$1" uname)
+	[ -n "$k" ] && grep -q 'el9' <<<"$k" && grep -qF "$k" <<<"$(snap_section "$1" grubby)"
+}
+
+# w0_checks F3 ROCKY IORMESH_RC: every W0 expectation; prints each failure.
+w0_checks() {
+	local f=$1 r=$2 bad=0 vm m0
+	[ "$(vm_state_of "$f" rocky)" != Stopped ] || { say "W0: Rocky found stopped: the window stops after W0"; bad=1; }
+	for vm in freebsd hfs-test0 hfs-test1 hfs-test2; do
+		[ "$(vm_state_of "$f" "$vm")" = Stopped ] || { say "W0: $vm is not stopped"; bad=1; }
+	done
+	[ "$(swap_used "$f")" = 0 ] || { say "W0: swap in use"; bad=1; }
+	[ "$(sysctl_of "$f" net.inet.ip.forwarding)" = 0 ] || { say "W0: f3 forwarding is not 0"; bad=1; }
+	m0=$(mem_available "$f") || m0=0
+	[ $((m0 + 12 * GIB)) -ge $((13 * GIB)) ] || { say "W0: M0 $m0 + 12 GiB < 13 GiB: Rocky's restart could not be admitted"; bad=1; }
+	for s in 'switch list' ifconfig routes; do
+		! grep -q '172\.31\.254\.' <<<"$(snap_section "$f" "$s")" || { say "W0: 172.31.254.0/24 already in f3 $s"; bad=1; }
+	done
+	for s in addr route podman; do
+		! grep -q '172\.31\.254\.' <<<"$(snap_section "$r" "$s")" || { say "W0: 172.31.254.0/24 already in Rocky $s"; bad=1; }
+	done
+	[ -z "$(snap_section "$f" sockstat)" ] || { say "W0: something listens on 32049"; bad=1; }
+	[ -z "$(snap_section "$r" 'nfs mounts')" ] || { say "W0: Rocky has an NFS mount"; bad=1; }
+	! grep -q '^network1_' <<<"$(snap_section "$f" rocky.conf)" || { say "W0: rocky.conf has network1 keys"; bad=1; }
+	[ -z "$(snap_section "$f" 'run dirs')" ] || { say "W0: an hfs-nfs7-* directory exists that no record explains"; bad=1; }
+	repl_done "$f" || { say "W0: replication is not DONE (see the zrepl section)"; bad=1; }
+	kernel_default "$r" || { say "W0: Rocky does not run its default el9 kernel"; bad=1; }
+	[ "$3" = 0 ] || { say "W0: rocky-iormesh-check is not clean (rc $3)"; bad=1; }
+	return "$bad"
+}
+
+preflight() {
+	local d=$E/W0-preflight rc=0 io=0
+	mkdir -p "$d"
+	f3_preflight >"$d/f3.txt" 2>&1 || { say "STOP W0: the f3 read failed"; return 1; }
+	rocky_preflight >"$d/rocky.txt" 2>&1 || { say "STOP W0: the Rocky read failed"; return 1; }
+	"${ROCKY[@]}" 'bash -s' <"$LAB/rocky-iormesh-check.sh" >"$d/rocky-iormesh.txt" 2>&1 || io=$?
+	{
+		sha256sum "$E/homelabfs.bin" "$E/nfsfront.test.bin"
+		for t in "${TOOLS[@]}"; do sha256sum "$LAB/$t"; done
+	} | tee "$d/workstation.txt" >"$E/artifacts.txt"
+	f3_tool nfs7-net.sh dry-run --run "$RUN" --expect-slot "$(plan_get expect_slot)" >"$d/f3-net.txt" 2>&1 || {
+		say "W0: the PCI slot check of nfs7-net.sh failed (see f3-net.txt)"
+		rc=1
+	}
+	w0_checks "$d/f3.txt" "$d/rocky.txt" "$io" || rc=1
+	printf '{"conf_sha":"%s","kernel":"%s"}\n' "$(snap_section "$d/f3.txt" 'rocky.conf sha256')" \
+		"$(snap_section "$d/rocky.txt" uname)" >"$d/facts.json"
+	return "$rc"
+}
+fact() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$E/W0-preflight/facts.json" "$1"; }
+
+# --- W1-W5c: preparation -------------------------------------------------------------------
+
+w1() { rocky_tool nfs7-rocky.sh prep-packages --run "$RUN" "${AF[@]}"; }
+
+w2() {
+	local snap=$E/W2-after.txt users
+	repl_idle || return 1
+	users=$("${ROCKY[@]}" who </dev/null) || return 1
+	! grep -qv '^root ' <<<"$users" || { say "STOP W2: an interactive user other than root: $users"; return 1; }
+	"${ROCKY[@]}" 'bash -s' <"$LAB/rocky-iormesh-check.sh" >"$E/W2-iormesh.txt" 2>&1 || { say "STOP W2: iormesh not clean"; return 1; }
+	[ "$APPLY" = 1 ] || { say "+ vms.sh --approved-action stop-rocky"; return 0; }
+	journal "intent rocky-stopped"
+	"$LAB/vms.sh" --approved-action stop-rocky || { say "STOP W2: Rocky did not stop within the bounded wait; never forced"; return 1; }
+	f3_snapshot >"$snap"
+	[ "$(vm_state_of "$snap" rocky)" = Stopped ] && ! grep -qx rocky <<<"$(snap_section "$snap" vmm)" || return 1
+	journal "result rocky-stopped rc=0"
+}
+
+w3() {
+	repl_idle || return 1
+	f3_tool nfs7-net.sh switch-apply --run "$RUN" "${AF[@]}" || return 1
+	f3_tool nfs7-net.sh nic-apply --run "$RUN" --conf-sha "$(fact conf_sha)" "${AF[@]}"
+}
+
+# stage_f3: the reviewed homelabfs and nfs7-serve.sh into the run's bin
+# directory on f3 (stdin, never a command line), then volume w6.
+stage_f3() {
+	local dir=/var/tmp/hfs-nfs7-$RUN/bin
+	if [ "$APPLY" = 0 ]; then
+		say "+ stage homelabfs ($(plan_get artifacts homelabfs)) and nfs7-serve.sh into f3:$dir"
+		return 0
+	fi
+	"${F3[@]}" "doas -n /bin/sh -c 'umask 077; mkdir -p $dir && cat >$dir/homelabfs && chmod 0700 $dir/homelabfs'" <"$E/homelabfs.bin" &&
+		"${F3[@]}" "doas -n /bin/sh -c 'umask 077; cat >$dir/nfs7-serve.sh'" <"$LAB/nfs7-serve.sh"
+}
+w4() {
+	stage_f3 || return 1
+	serve volume-init --name w6 --bin-sha "$(plan_get artifacts homelabfs)" "${AF[@]}"
+}
+
+GUEST=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$REPO/docs/lab/f3-known_hosts" -o ConnectTimeout=10 -J paul@f3 root@172.31.253.11)
+
+# test_passed FILE: the send-queue test passed, and was not skipped.
+test_passed() {
+	grep -q -- '--- PASS: TestSendQueueCountsUnacknowledgedBytes' "$1" || return 1
+	grep -qx PASS "$1" || return 1
+	! grep -q -- '--- SKIP' "$1"
+}
+
+# guest_tests: W5's send-queue test as root and as nobody; PASS, never SKIP.
+guest_tests() {
+	local d=$E/W5 g=/var/tmp/hfs-nfs7-$RUN who
+	"${GUEST[@]}" "mkdir -m 0755 $g && cat >$g/nfsfront.test && chmod 0755 $g/nfsfront.test && sha256 -q $g/nfsfront.test" \
+		<"$E/nfsfront.test.bin" >"$d/sha256.txt" || return 1
+	[ "$(cat "$d/sha256.txt")" = "$(plan_get artifacts nfsfront.test)" ] || { say "W5: nfsfront.test SHA-256 differs on the guest"; return 1; }
+	grep -qx TestSendQueueCountsUnacknowledgedBytes <<<"$("${GUEST[@]}" "cd $g && ./nfsfront.test -test.list '^TestSendQueue'" </dev/null)" || return 1
+	for who in root nobody; do
+		if [ "$who" = root ]; then
+			"${GUEST[@]}" "cd $g && ./nfsfront.test -test.run '^TestSendQueue' -test.v -test.count=1 -test.timeout=120s" </dev/null >"$d/test-$who.txt" 2>&1
+		else
+			"${GUEST[@]}" "cd $g && su -m nobody -c './nfsfront.test -test.run ^TestSendQueue -test.v -test.count=1 -test.timeout=120s'" </dev/null >"$d/test-$who.txt" 2>&1
+		fi
+		test_passed "$d/test-$who.txt" || { say "W5: FAIL or SKIP as $who"; return 1; }
+	done
+	"${GUEST[@]}" 'uname -a' </dev/null >"$d/uname.txt"
+	"${GUEST[@]}" "rm -rf $g" </dev/null
+}
+
+w5() {
+	local i rc=0
+	mkdir -p "$E/W5"
+	"$LAB/vms.sh" --dry-run start-guest0 || return 1
+	[ "$APPLY" = 1 ] || { say "+ vms.sh --approved-action start-guest0; the guest tests; vms.sh --approved-action stop-lab"; return 0; }
+	repl_idle || return 1
+	journal "intent guest0-started"
+	"$LAB/vms.sh" --approved-action start-guest0 || return 1
+	for ((i = 0; i < 36; i++)); do "${GUEST[@]}" true </dev/null 2>/dev/null && break; sleep 5; done
+	guest_tests || rc=1
+	repl_idle || true
+	"$LAB/vms.sh" --approved-action stop-lab || rc=1
+	journal "result guest0-started rc=0 stopped"
+	return "$rc"
+}
+
+# slot_after: the new bhyve devices line has the planned network1 slot as
+# virtio-net and no slot twice (W5b).
+slot_after() {
+	local line slots
+	line=$("${F3[@]}" 'doas -n grep -F "bhyve devices:" /zroot/bhyve/rocky/vm-bhyve.log' </dev/null | tail -n 1)
+	slots=$(awk '{for (i = 1; i < NF; i++) if ($i == "-s") {split($(i+1), a, ","); print a[1], a[2]}}' <<<"$line")
+	printf '%s\n' "$slots" >"$E/W5b-slots.txt"
+	[ -z "$(cut -d' ' -f1 <<<"$slots" | sed 's/:0$//' | sort | uniq -d)" ] || { say "W5b: a PCI slot is used twice"; return 1; }
+	grep -Eq "^$(plan_get expect_slot)(:0)? virtio-net$" <<<"$slots" || { say "W5b: network1 is not at slot $(plan_get expect_slot)"; return 1; }
+}
+
+w5b() {
+	local i
+	rocky_start || return 1
+	[ "$APPLY" = 1 ] || return 0
+	journal "intent rocky-started"
+	slot_after || return 1
+	for ((i = 0; i < 60; i++)); do "${ROCKY[@]}" true </dev/null 2>/dev/null && break; sleep 5; done
+	[ "$("${ROCKY[@]}" 'uname -r' </dev/null)" = "$(fact kernel)" ] || { say "W5b: another kernel booted"; return 1; }
+	"${ROCKY[@]}" 'ip -br link' </dev/null >"$E/W5b-links.txt" || return 1
+	grep -qi '58:9c:fc:0a:55:02' "$E/W5b-links.txt" || { say "W5b: no interface with the planned MAC"; return 1; }
+	journal "result rocky-started rc=0"
+}
+
+w5c() { rocky_tool nfs7-rocky.sh prep-net --run "$RUN" "${AF[@]}"; }
+
+# --- W6-W8: hard-mount runs ------------------------------------------------------------
+
+life() { serve start --name "$@" "${AF[@]}"; }
+mnt() { client mount --mnt "$1" --profile "${2:-p1}" "${AF[@]}"; }
+umnt() { client umount --mnt "$1" "${AF[@]}"; }
+nfs_field() { sed -n 's/^NFSSTATUS //p' <<<"$(serve status --name "$1")" | python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$2" 2>/dev/null; }
+
+# stop_clean VOL: stop a lifetime once pin-check is clear (section 5a).
+stop_clean() {
+	local pin
+	pin=$(pin_state)
+	[ "$pin" = clear ] || { say "pin holds: $1 is not stopped"; return 3; }
+	serve stop --name "$1" --pin clear "${AF[@]}"
+}
+
+# stage_rocky: nfs7-client.py into Rocky's run directory (stdin), then the
+# holder of the private mount namespace.
+stage_rocky() {
+	local dir=/var/tmp/hfs-nfs7-$RUN
+	if [ "$APPLY" = 1 ]; then
+		"${ROCKY[@]}" "umask 077; mkdir -p $dir/bin && chmod 0700 $dir && cat >$dir/bin/nfs7-client.py" <"$LAB/nfs7-client.py" || return 1
+	else
+		say "+ stage nfs7-client.py into rocky:$dir/bin"
+	fi
+	client ns-up --py-sha "$(plan_get artifacts nfs7-client.py)" "${AF[@]}"
+}
+
+# expect_eio NAME SECONDS: the workload ended on EIO, and the call that got
+# it had waited at most SECONDS (+1 s for the writer's interval).
+expect_eio() {
+	local ms
+	[ "$(result_field "$1" error)" = EIO ] || { say "$STEP $1: no EIO ($(result_of "$1"))"; return 1; }
+	ms=$(awk '$1 == "ERROR" {print int($NF)}' "$E/$STEP/$1.out" | tail -n 1)
+	[ "${ms:-999999}" -le $((($2 + 1) * 1000)) ] || { say "$STEP $1: EIO after $ms ms"; return 1; }
+}
+
+w6_refusal() {
+	local before after
+	life w6 || return 1
+	before=$(nfs_field w6 refused_connections)
+	client refusal-probe "${AF[@]}" || return 1
+	[ "$APPLY" = 1 ] || return 0
+	after=$(nfs_field w6 refused_connections)
+	[ "${after:-0}" -gt "${before:-0}" ] || { say "W6.1: the refusal was not counted ($before -> $after)"; return 1; }
+}
+
+w6_fail_drill() {
+	mnt a || return 1
+	workload 2-drill w6 120 "$WATCHDOG" a '' -- drill || return 1
+	workload 2-writer w6 120 "$WATCHDOG" a '' 3 fail -- writer --max-seconds 110
+	[ "$APPLY" = 1 ] || return 0
+	[ "$WD_ACTED" = none ] || { say "W6.2: unplanned watchdog action $WD_ACTED"; return 1; }
+	expect_eio 2-writer 10 || return 1
+	umnt a && stop_clean w6
+}
+
+w6_jukebox_drill() {
+	life w6 || return 1
+	mnt a || return 1
+	workload 3-writer w6 120 "$WATCHDOG" a '' 3 hold -- writer --max-seconds $((WATCHDOG + 60))
+	[ "$APPLY" = 1 ] || return 0
+	[ "$WD_ACTED" = fail ] || { say "W6.3: the watchdog did not fail the held lifetime ($WD_ACTED)"; return 1; }
+	[ $((W_FAILED_AT - PLANNED_AT)) -le $((WATCHDOG + GRACE)) ] || { say "W6.3: fail came $((W_FAILED_AT - PLANNED_AT)) s after the hold"; return 1; }
+	grep -q '"jukebox_replies": *[1-9]' "$E/$STEP/status.log" || { say "W6.3: no JUKEBOX reply seen"; return 1; }
+	expect_eio 3-writer $((WATCHDOG + GRACE + POLL)) || return 1
+	umnt a && stop_clean w6
+}
+
+w6_refuse_all_drill() {
+	life w6 --refuse-all || return 1
+	if mnt a; then
+		workload 4-read w6 120 "$WATCHDOG" a '' -- verify --file drill --sha256 0
+		[ "$APPLY" = 0 ] || [ "$(result_field 4-read error)" = EIO ] || { say "W6.4: a read on refuse-all did not get EIO"; return 1; }
+		umnt a || return 1
+	else
+		say "W6.4: the HARD mount failed against refuse-all (expected)"
+	fi
+	stop_clean w6
+}
+
+w6_basic() {
+	life w6 || return 1
+	mnt a || return 1
+	workload 5-basic w6 120 "$WATCHDOG" a '' -- basic --total 67108864 || return 1
+	if [ "$APPLY" = 1 ]; then
+		[ "$(nfs_field w6 serving)" = True ] || { say "W6.5: nfs-status is not serving"; return 1; }
+		[ "$(nfs_field w6 client)" = 172.31.254.2 ] || { say "W6.5: nfs-status names another client"; return 1; }
+	fi
+	umnt a || return 1
+	mnt a || return 1
+	# G8's clean-stop rule with the pin held: refuse-all follows unless the
+	# normal umount below works and pin-check is clear.
+	serve stop --name w6 --pin held --g8 "${AF[@]}" || return 1
+	umnt a || return 1
+	[ "$(pin_state)" = clear ] || return 3
+	serve release --name w6 "${AF[@]}"
+}
+
+w6() {
+	stage_rocky || return 1
+	w6_refusal && w6_fail_drill && w6_jukebox_drill && w6_refuse_all_drill && w6_basic || return $?
+	client ns-down "${AF[@]}"
+}
+
+w7() {
+	local sum t0
+	stage_rocky || return 1
+	life w6 && mnt a || return 1
+	workload put w6 300 "$WATCHDOG" a '' -- put --file w7.bin --size 1048576 || return 1
+	sum=$(result_field put sha256)
+	t0=$(now)
+	serve stop --name w6 --pin held --restart "${AF[@]}" || { say "W7: restart failed (refuse-all took the port)"; return 1; }
+	say "W7: new lifetime after $(($(now) - t0)) s"
+	[ "$APPLY" = 0 ] || [ $(($(now) - t0)) -le 10 ] || { say "W7: the new lifetime took more than 10 s"; return 1; }
+	workload read w6 300 "$WATCHDOG" a '' -- verify --file w7.bin --sha256 "${sum:-0}" || return 1
+	if [ "$APPLY" = 1 ]; then
+		[ "$WD_ACTED" = none ] || { say "W7: watchdog action $WD_ACTED"; return 1; }
+		[ "$(result_field read ok)" = True ] || { say "W7: data differs"; return 1; }
+		python3 -c 'import sys; sys.exit(float(sys.argv[1]) > 60)' "$(result_field read wait_s)" || { say "W7: wait > 60 s"; return 1; }
+		say "W7: the old mount waited $(result_field read wait_s) s"
+	fi
+	umnt a && stop_clean w6 && client ns-down "${AF[@]}"
+}
+
+# w8_body P S VOL: the workload of W8 sub-step S under profile P.
+w8_body() {
+	local p=$1 s=$2 vol=$3 sum must=()
+	[ "$p" != p3 ] || must=(--must-see)
+	case $s in
+	a)
+		workload "$p/a/put" "$vol" 600 "$WATCHDOG" a '' -- put --file fsync.bin --count 64 || return 1
+		sum=$(result_field "$p/a/put" sha256)
+		serve stop --name "$vol" --pin held --restart "${AF[@]}" || return 1
+		mnt b "$p" || return 1
+		workload "$p/a/read" "$vol" 600 "$WATCHDOG" b '' -- verify --file fsync.bin --direct --sha256 "${sum:-0}"
+		;;
+	b) mnt b "$p" && workload "$p/b/mmap" "$vol" 600 "$WATCHDOG" a b -- mmap ;;
+	c) workload "$p/c/locks" "$vol" 600 "$WATCHDOG" a '' -- locks ;;
+	d)
+		workload "$p/d/sqlite" "$vol" 900 300 a '' -- sqlite || return 1
+		serve stop --name "$vol" --pin held --restart "${AF[@]}" || return 1
+		workload "$p/d/check" "$vol" 900 300 a '' -- sqlite --check
+		;;
+	e) mnt b "$p" && workload "$p/e/rename" "$vol" 600 "$WATCHDOG" a b -- rename ;;
+	f) mnt b "$p" && workload "$p/f/stale" "$vol" 3000 "$WATCHDOG" a b -- staleness --count 20 "${must[@]}" ;;
+	esac
+}
+
+w8_sub() {
+	local p=$1 s=$2 vol=w8-$1-$2 rc m
+	journal "intent vol $vol"
+	serve volume-init --name "$vol" --bin-sha "$(plan_get artifacts homelabfs)" "${AF[@]}" || return 1
+	life "$vol" && mnt a "$p" || return 1
+	w8_body "$p" "$s" "$vol"
+	rc=$?
+	if [ "$APPLY" = 1 ] && [ "$rc" = 0 ] && [ "$WD_ACTED" != none ]; then
+		say "W8 $p $s: watchdog action $WD_ACTED"
+		rc=1
+	fi
+	for m in a b; do umnt "$m" || return 3; done
+	stop_clean "$vol" || return $?
+	if [ "$rc" = 0 ]; then serve mark --name "$vol" --passed "${AF[@]}"; else serve mark --name "$vol" --failed "${AF[@]}"; fi
+	return "$rc"
+}
+
+w8_summary() {
+	python3 - "$E/W8" <<'PY'
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+out = {"clients": "two caches, one host", "results": {}}
+for f in sorted(root.rglob("*.out")):
+    lines = [l[7:] for l in f.read_text().splitlines() if l.startswith("RESULT ")]
+    if lines:
+        out["results"][str(f.relative_to(root))[:-4]] = json.loads(lines[-1])
+(root / "summary.json").write_text(json.dumps(out, indent=1, sort_keys=True) + "\n")
+PY
+}
+
+w8() {
+	local p s
+	stage_rocky || return 1
+	for p in p1 p2 p3; do
+		for s in a b c d e f; do
+			w8_sub "$p" "$s" || { [ "$APPLY" = 0 ] || w8_summary; return 1; }
+		done
+	done
+	[ "$APPLY" = 0 ] || w8_summary
+	client ns-down "${AF[@]}"
+}
+
+# --- W9, rollback ------------------------------------------------------------------------
+
+volumes() { sed -n 's/.* intent vol \([a-z0-9-]*\)$/\1/p' "$E/journal" 2>/dev/null | sort -u; }
+journaled() { grep -q " intent $1\( \|\$\)" "$E/journal" 2>/dev/null; }
+
+# unwind_mounts: stop every lifetime and end the namespace (pin clear only).
+unwind_mounts() {
+	local v
+	for v in $(volumes); do serve stop --name "$v" --pin clear "${AF[@]}" || true; done
+	journaled W6 || journaled W7 || journaled W8 || return 0
+	client ns-down "${AF[@]}"
+}
+
+# rollback_all: section 6's STOP: pin-check, then the rollbacks that are
+# safe at this point, in reverse order. W3's rollback needs Rocky stopped:
+# once Rocky runs with its NIC (W5b) it is skipped and NIC and switch stay
+# (section 9). Exit 3 while the pin holds.
+rollback_all() {
+	local snap=$E/rollback-snapshot.txt
+	if [ "$(pin_state)" != clear ]; then
+		mark_pinned
+		return 3
+	fi
+	unwind_mounts || return 1
+	if journaled W5c; then rocky_tool nfs7-rocky.sh rollback --run "$RUN" "${AF[@]}" || return 1; fi
+	if journaled guest0-started; then "$LAB/vms.sh" --approved-action stop-lab || return 1; fi
+	f3_snapshot >"$snap" || return 1
+	if [ "$(vm_state_of "$snap" rocky)" = Stopped ]; then
+		if journaled W3; then f3_tool nfs7-net.sh rollback --run "$RUN" --pin-clear "${AF[@]}" || return 1; fi
+		if journaled rocky-stopped; then rocky_start || return 1; fi
+	elif journaled W3; then
+		say "W3 rollback skipped: Rocky runs; NIC and switch stay (section 9) with the byte copy kept"
+	fi
+	return 0
+}
+
+final_state() {
+	local d=$E/W9-final
+	mkdir -p "$d"
+	f3_snapshot >"$d/f3.txt" 2>&1 || true
+	"${ROCKY[@]}" 'uname -r; findmnt -n -t nfs,nfs4 || true' </dev/null >"$d/rocky.txt" 2>&1 || true
+}
+
+# replication: after the next zrepl cycle, the newest snapshot GUIDs of each
+# planned "f3-dataset=f2-dataset" pair must match (read-only on f3 and f2).
+replication() {
+	local pair a b ga gb out=$E/replication.txt rc=0
+	[ "$APPLY" = 1 ] || { say "+ wait for the next zrepl snapshot, then compare GUIDs"; return 0; }
+	sleep "$REPL_WAIT"
+	repl_idle || rc=1
+	"${F3[@]}" 'doas -n zrepl status --mode dump' </dev/null >"$out" 2>&1 || rc=1
+	for pair in $(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["repl"]))' "$E/plan.json"); do
+		a=${pair%%=*} b=${pair#*=}
+		ga=$("${F3[@]}" "doas -n zfs list -H -t snapshot -o guid -s creation $a" </dev/null | tail -n 1)
+		gb=$("${F2[@]}" "doas -n zfs list -H -t snapshot -o guid -s creation $b" </dev/null | tail -n 1)
+		printf '%s %s %s %s\n' "$a" "$ga" "$b" "$gb" >>"$out"
+		[ -n "$ga" ] && [ "$ga" = "$gb" ] || { say "W9: GUIDs differ for $pair"; rc=1; }
+	done
+	return "$rc"
+}
+
+w9() {
+	local v rc=0
+	if [ "$(pin_state)" != clear ]; then
+		mark_pinned
+		final_state
+		return 3
+	fi
+	unwind_mounts || rc=1
+	rocky_tool nfs7-rocky.sh rollback --run "$RUN" "${AF[@]}" || rc=1
+	for v in $(volumes); do serve cleanup --name "$v" --pin clear "${AF[@]}" || say "W9: volume $v kept"; done
+	final_state
+	replication || rc=1
+	{
+		printf '# NFS7 window %s\n\nSteps:\n' "$RUN"
+		python3 -c 'import json,sys; [print("- %s: %s %s" % (k, v["outcome"], v["why"])) for k, v in sorted(json.load(open(sys.argv[1])).items())]' "$E/state.json" 2>/dev/null
+		printf '\nKept: NIC, switch, nfs-utils (section 9); byte copy in f3:/var/tmp/hfs-nfs7-keep/%s/; failed volumes.\n' "$RUN"
+	} >"$E/README.md"
+	return "$rc"
+}
+
+# --- steps -------------------------------------------------------------------------------
+
+# run_step STEP FUNCTION: journal, log, state; a STOP rolls back (section 6).
+run_step() {
+	local step=$1 rc
+	STEP=$step
+	mkdir -p "$E/$step"
+	exec > >(tee -a "$E/$step.log") 2>&1
+	say "== $step $(stamp) $([ "$APPLY" = 1 ] && echo apply || echo 'dry run')"
+	journal "intent $step"
+	"$2"
+	rc=$?
+	journal "result $step rc=$rc"
+	if [ "$rc" = 0 ]; then
+		state_set "$step" passed
+		say "RESULT PASS $step"
+		return 0
+	fi
+	state_set "$step" "$([ "$rc" = 3 ] && echo pinned || echo failed)" "rc $rc"
+	if [ "$step" = W5 ] && [ "$rc" = 1 ]; then
+		say "RESULT FAIL W5: W6-W8 do not run; next W5b, then W9"
+		return 1
+	fi
+	stop_window "$step" "$rc"
+}
+
+stop_window() {
+	local r=0
+	[ "$APPLY" = 1 ] || { say "RESULT STOP $1 (dry run: nothing to roll back)"; return 1; }
+	[ "$2" = 3 ] || [ "$1" = W0 ] || [ "$1" = W9 ] || { rollback_all || r=$?; }
+	if [ "$2" = 3 ] || [ "$r" = 3 ]; then
+		mark_pinned
+		say "RESULT STOP PINNED $1"
+		return 3
+	fi
+	say "RESULT STOP $1 rc $2 (rollback rc $r; failed resources kept)"
+	return 1
+}
+
+step_fn() {
+	case $1 in
+	W0) echo preflight ;; W1) echo w1 ;; W2) echo w2 ;; W3) echo w3 ;; W4) echo w4 ;; W5) echo w5 ;;
+	W5b) echo w5b ;; W5c) echo w5c ;; W6) echo w6 ;; W7) echo w7 ;; W8) echo w8 ;; W9) echo w9 ;;
+	*) die "unknown step $1" ;;
+	esac
+}
+
+main() {
+	parse "$@"
+	case $ACTION in
+	plan) plan ;;
+	preflight) plan_ok && run_step W0 preflight ;;
+	run)
+		plan_ok
+		step_gate "$STEP"
+		run_step "$STEP" "$(step_fn "$STEP")"
+		;;
+	rollback)
+		plan_ok
+		STEP=rollback
+		mkdir -p "$E/rollback"
+		rollback_all
+		;;
+	cleanup) plan_ok && run_step W9 w9 ;;
+	*) usage ;;
+	esac
+}
+
+# Sourced by the tests (test_nfs7_window.py) for the watchdog and the memory
+# rule; run as a command otherwise.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi

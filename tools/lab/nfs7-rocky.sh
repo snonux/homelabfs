@@ -1,0 +1,353 @@
+#!/bin/bash
+# nfs7-rocky.sh (task a55 phase 2): Rocky's side of the NFS7 window.
+# docs/lab/NFS7-window-plan.md sections 4 and 5a, steps W1, W5c and W9.
+#
+# Runs as root on Rocky, always on stdin, so no command line there names it:
+#     ssh -o StrictHostKeyChecking=yes \
+#         -o UserKnownHostsFile=docs/lab/rocky-known_hosts root@rocky.lan \
+#         'bash -s -- ACTION --run RUN [--apply]' < tools/lab/nfs7-rocky.sh
+#
+# Actions (a dry run unless --apply; a dry run prints every changing command
+# with its inputs and runs only read-only checks):
+#   dry-run        the read-only checks of prep-packages and prep-net
+#   prep-packages  W1: stock nfs-utils from Rocky's own repositories; the
+#                  transaction is refused if it would install or update a
+#                  kernel*, grub2*, systemd*, selinux-policy* or dracut*
+#                  package, or use another repository; nothing is enabled
+#   prep-net       W5c: NetworkManager connection hfsnfs on the interface
+#                  with MAC 58:9c:fc:0a:55:02 (172.31.254.2/24, never the
+#                  default route, no autoconnect) and the runtime-only
+#                  nftables table inet hfsnfs7; then the W5c checks
+#   rollback       refused while the pin holds (exit 3); else delete the
+#                  table and the connection this run made; with --packages
+#                  also `dnf history undo` of this run's own transaction
+#   status         read-only state and this run's journal
+#   pin-check      section 5a: any NFS mount from 172.31.254.1 in any mount
+#                  namespace (every /proc/PID/mountinfo). Exit 3 while it
+#                  holds, 0 when not; with --apply it also writes the
+#                  marker /var/tmp/hfs-nfs7-PINNED (naming the run and the
+#                  mounts) and removes this run's marker once released; any read failure is exit 2 (callers treat it as
+#                  pinned)
+#
+# Journal: /var/tmp/hfs-nfs7-keep/RUN/rocky.journal, "intent STEP" before
+# and "result STEP rc=N" after each apply, so rollback can resume an apply
+# that was cut short. Exit status: 0 done, 1 failed (STOP), 2 refused or
+# usage, 3 pinned. Never: firewalld changes, a reboot, a service start.
+set -euo pipefail
+
+ROOT=
+PROC=$ROOT/proc
+KEEP_BASE=$ROOT/var/tmp/hfs-nfs7-keep
+MARKER=$ROOT/var/tmp/hfs-nfs7-PINNED
+MAC=58:9c:fc:0a:55:02
+F3=172.31.254.1
+ME=172.31.254.2/24
+TABLE=hfsnfs7
+CONN=hfsnfs
+PORT=32049
+
+APPLY=0 RUN='' PACKAGES=0 ACTION=''
+
+usage() {
+	echo "Usage: nfs7-rocky.sh {dry-run|prep-packages|prep-net|rollback|status|pin-check} --run nfs7-YYYYMMDD-rN [--apply] [--packages]" >&2
+	exit 2
+}
+say() { printf '%s\n' "$*"; }
+refuse() {
+	printf 'REFUSED %s\n' "$*" >&2
+	exit 2
+}
+fail() {
+	printf 'FAIL %s\n' "$*" >&2
+	exit 1
+}
+journal() {
+	[ "$APPLY" = 1 ] || return 0
+	printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >>"$JOURNAL"
+}
+journaled() { [ -f "$JOURNAL" ] && grep -q " intent $1\( \|\$\)" "$JOURNAL"; }
+cmd() {
+	say "+ $*"
+	[ "$APPLY" = 1 ] || return 0
+	"$@"
+}
+
+parse() {
+	ACTION=${1-}
+	[ $# -gt 0 ] && shift
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--apply) APPLY=1 ;;
+		--packages) PACKAGES=1 ;;
+		--run)
+			[ $# -ge 2 ] || usage
+			RUN=$2
+			shift
+			;;
+		*) usage ;;
+		esac
+		shift
+	done
+	[[ $RUN =~ ^nfs7-[0-9]{8}-r[0-9]{1,3}$ ]] || usage
+	KEEP=$KEEP_BASE/$RUN
+	JOURNAL=$KEEP/rocky.journal
+}
+
+# pin_mounts: "ns pid mountpoint source" for every NFS mount from F3 seen in
+# any process's mountinfo, one line per namespace and mount point.
+pin_mounts() {
+	local dir pid ns
+	compgen -G "$PROC/[0-9]*/mountinfo" >/dev/null || return 2
+	for dir in "$PROC"/[0-9]*; do
+		pid=${dir##*/}
+		[ -r "$dir/mountinfo" ] || continue
+		ns=$(readlink "$dir/ns/mnt" 2>/dev/null) || ns='?'
+		awk -v ns="$ns" -v pid="$pid" -v src="$F3:" '{
+			for (i = 1; i <= NF; i++) if ($i == "-") break
+			if ($(i+1) ~ /^nfs4?$/ && index($(i+2), src) == 1) print ns, pid, $5, $(i+2)
+		}' "$dir/mountinfo" 2>/dev/null || true
+	done | sort -u -k1,1 -k3,3
+}
+
+# pin_check: 0 not pinned, 3 pinned, 2 cannot tell (fail closed). With a
+# run, the marker names the run while pinned and goes once it is released.
+pin_check() {
+	local mounts rc=0
+	mounts=$(pin_mounts) || rc=$?
+	if [ "$rc" != 0 ]; then
+		say "PIN-CHECK FAILED: no readable $PROC/PID/mountinfo; treat as pinned"
+		return 2
+	fi
+	if [ -n "$mounts" ]; then
+		printf '%s\n' "$mounts" | sed 's/^/PIN /'
+		if [ -n "$RUN" ] && [ "$APPLY" = 1 ]; then
+			printf 'PINNED run %s since %s\n%s\n' "$RUN" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$mounts" >"$MARKER"
+		fi
+		say "RESULT PINNED: Rocky must not be stopped or rebooted; no rollback or cleanup"
+		return 3
+	fi
+	if [ "$APPLY" = 1 ] && [ -f "$MARKER" ] && grep -q "^PINNED run $RUN " "$MARKER"; then
+		rm -f "$MARKER"
+		say "marker $MARKER removed: no mount from $F3 is left"
+	fi
+	say "RESULT NOT PINNED"
+	return 0
+}
+
+# --- W1: packages ------------------------------------------------------------
+
+last_dnf_id() { dnf history info last 2>/dev/null | awk '/^Transaction ID/ {print $NF; exit}'; }
+
+# check_transaction FILE: refuse a dnf --assumeno listing that does more than
+# install nfs-utils and its hard dependencies from Rocky's own repositories.
+check_transaction() {
+	awk '
+		/^Transaction Summary/ { body = 0 }
+		/^(Installing|Installing dependencies|Installing weak dependencies):/ { body = 1; next }
+		/^[A-Z][A-Za-z ]*:$/ { if (body || started) { print "section " $0; bad = 1 }; next }
+		/^ Package / { started = 1; next }
+		body && /^ [^ ]/ {
+			if (NF < 5) { print "unparsed row:" $0; bad = 1; next }
+			if ($1 ~ /^(kernel|grub2|systemd|selinux-policy|dracut)/) { print "forbidden package " $1; bad = 1 }
+			if ($4 != "baseos" && $4 != "appstream") { print "repository " $4 " for " $1; bad = 1 }
+			if ($1 == "nfs-utils") nfs = 1
+		}
+		END { if (!nfs) { print "nfs-utils not in the transaction"; bad = 1 }; exit bad }
+	' "$1"
+}
+
+prep_packages() {
+	local before after list=$TMP/dnf-assumeno.txt why
+	[ "$APPLY" = 0 ] || list=$KEEP/dnf-assumeno.txt
+	if rpm -q nfs-utils; then
+		say "nfs-utils already installed; nothing to do"
+		journal "result prep-packages rc=0 installed-before"
+	else
+		dnf --assumeno install --setopt=install_weak_deps=False nfs-utils >"$list" 2>&1 || true
+		cat "$list"
+		why=$(check_transaction "$list") || fail "dnf transaction refused (W1): $why"
+		before=$(last_dnf_id)
+		journal "intent prep-packages before_id=${before:-none}"
+		cmd dnf -y install --setopt=install_weak_deps=False nfs-utils
+		[ "$APPLY" = 1 ] || return 0
+		after=$(last_dnf_id)
+		[ -n "$after" ] && [ "$after" != "$before" ] || fail "no new dnf history transaction"
+		journal "result prep-packages rc=0 dnf_id=$after"
+	fi
+	[ "$APPLY" = 1 ] || return 0
+	rpm -q nfs-utils
+	command -v mount.nfs >/dev/null || [ -x /usr/sbin/mount.nfs ] || fail "mount.nfs missing"
+	needs-restarting -r || fail "needs-restarting -r asks for a reboot (W1 STOP)"
+	systemctl is-enabled nfs-server rpcbind rpc-statd || true
+	say "PASS prep-packages"
+}
+
+# --- W5c: interface and filter -------------------------------------------------
+
+new_if() {
+	ip -o link show | awk -v m="$MAC" '{for (i = 1; i < NF; i++) if ($i == "link/ether" && $(i+1) == m) {n = $2; sub(/:$/, "", n); sub(/@.*/, "", n); print n}}'
+}
+conn_exists() { grep -qx "$CONN" <<<"$(nmcli -t -f NAME connection show)"; }
+table_exists() { nft list table inet "$TABLE" >/dev/null 2>&1; }
+
+# low_chains: base chains (forward, input, output) of other tables with a
+# priority below -300. Symbolic priorities are resolved (raw -300, mangle
+# -150, dstnat -100, filter 0, security 50, srcnat 100).
+low_chains() {
+	nft -a list chains | awk -v mine="$TABLE" '
+		BEGIN { v["raw"] = -300; v["mangle"] = -150; v["dstnat"] = -100; v["filter"] = 0; v["security"] = 50; v["srcnat"] = 100 }
+		$1 == "table" { t = $3; next }
+		$1 == "chain" { c = $2; next }
+		$1 == "type" && t != mine {
+			for (i = 1; i <= NF; i++) { if ($i == "hook") h = $(i+1); if ($i == "priority") p = i }
+			if (h != "forward" && h != "input" && h != "output") next
+			s = $(p+1); sub(/;$/, "", s)
+			n = (s in v) ? v[s] : s + 0
+			if ($(p+2) == "+") { o = $(p+3); sub(/;$/, "", o); n += o }
+			if ($(p+2) == "-") { o = $(p+3); sub(/;$/, "", o); n -= o }
+			if (n < -300) print t, c, h, n
+		}'
+}
+
+nft_file() {
+	cat <<EOF
+table inet $TABLE {
+  chain fwd { type filter hook forward priority -300; policy accept;
+    ip daddr 172.31.254.0/24 counter drop; oifname "$1" counter drop }
+  chain in { type filter hook input priority -300; policy accept;
+    iifname "$1" ct state established,related accept
+    iifname "$1" counter drop }
+  chain out { type filter hook output priority -300; policy accept;
+    oifname "$1" ip daddr $F3 tcp sport 1-1023 tcp dport $PORT accept
+    oifname "$1" ip daddr $F3 icmp type echo-request accept
+    oifname "$1" counter drop }
+}
+EOF
+}
+
+out_drops() { nft list chain inet "$TABLE" out | awk '/counter/ && /drop/ {for (i = 1; i <= NF; i++) if ($i == "packets") print $(i+1)}' | tail -n 1; }
+
+prep_net_conn() {
+	local ifname=$1
+	if conn_exists; then
+		journaled prep-net-conn || fail "connection $CONN exists and this run did not make it"
+		say "connection $CONN already made by this run"
+	else
+		grep -q inet <<<"$(ip -o -4 addr show dev "$ifname")" && fail "$ifname already has an IPv4 address"
+		journal "intent prep-net-conn ifname=$ifname"
+		cmd nmcli connection add type ethernet ifname "$ifname" con-name "$CONN" ipv4.method manual \
+			ipv4.addresses "$ME" ipv4.never-default yes ipv6.method disabled connection.autoconnect no
+	fi
+	cmd nmcli connection up "$CONN"
+	journal "result prep-net-conn rc=0"
+}
+
+prep_net_table() {
+	local ifname=$1 file=$KEEP/$TABLE.nft low
+	low=$(low_chains) || fail "nft -a list chains failed"
+	[ -z "$low" ] || fail "base chains below priority -300 exist: $low"
+	if table_exists; then
+		journaled prep-net-nft || fail "table inet $TABLE exists and this run did not make it"
+		say "table inet $TABLE already loaded by this run"
+	else
+		[ "$APPLY" = 0 ] || nft_file "$ifname" >"$file"
+		say "+ nft -f $file <<"
+		nft_file "$ifname"
+		journal "intent prep-net-nft"
+		[ "$APPLY" = 0 ] || nft -f "$file"
+	fi
+	journal "result prep-net-nft rc=0"
+}
+
+prep_net_verify() {
+	local ifname=$1 before after
+	ping -c 3 -W 2 "$F3" || fail "ping $F3"
+	grep -q "dev $ifname " <<<"$(ip route get "$F3")" || fail "route to $F3 does not use $ifname"
+	grep -q "dev $ifname" <<<"$(ip route show default)" && fail "default route uses $ifname"
+	before=$(out_drops)
+	if timeout 10 nc -p 40000 -w 3 "$F3" "$PORT" </dev/null; then
+		fail "a connection from unreserved port 40000 reached $F3:$PORT"
+	fi
+	after=$(out_drops)
+	[ "${after:-0}" -gt "${before:-0}" ] || fail "the out drop counter did not rise ($before -> $after)"
+	nft list table inet "$TABLE"
+	say "PASS prep-net ($ifname, drops $before -> $after)"
+}
+
+prep_net() {
+	local ifname
+	ifname=$(new_if)
+	[ -n "$ifname" ] || fail "no interface with MAC $MAC (W5b)"
+	[ "$(printf '%s\n' "$ifname" | wc -l)" = 1 ] || fail "more than one interface with MAC $MAC"
+	say "interface $ifname (MAC $MAC)"
+	prep_net_conn "$ifname"
+	prep_net_table "$ifname"
+	[ "$APPLY" = 1 ] || return 0
+	prep_net_verify "$ifname"
+}
+
+# --- rollback and status ------------------------------------------------------
+
+rollback() {
+	local rc=0 id
+	pin_check || rc=$?
+	[ "$rc" = 0 ] || { say "REFUSED rollback: pin-check exit $rc (section 5a)"; exit 3; }
+	if table_exists; then
+		journaled prep-net-nft || refuse "table inet $TABLE was not made by this run; left as it is"
+		journal "intent rollback-nft"
+		cmd nft delete table inet "$TABLE"
+		journal "result rollback-nft rc=0"
+	fi
+	if conn_exists; then
+		journaled prep-net-conn || refuse "connection $CONN was not made by this run; left as it is"
+		journal "intent rollback-conn"
+		cmd nmcli connection delete "$CONN"
+		journal "result rollback-conn rc=0"
+	fi
+	if [ "$PACKAGES" = 1 ]; then
+		id=$(sed -n 's/.* result prep-packages rc=0 dnf_id=\([0-9][0-9]*\)$/\1/p' "$JOURNAL" 2>/dev/null | tail -n 1)
+		[ -n "$id" ] || refuse "no dnf transaction of this run in $JOURNAL; nothing to undo"
+		journal "intent rollback-packages dnf_id=$id"
+		cmd dnf -y history undo "$id"
+		journal "result rollback-packages rc=0"
+	fi
+	say "PASS rollback"
+}
+
+status() {
+	ip -br addr || true
+	nmcli -t connection show || true
+	nft list table inet "$TABLE" 2>/dev/null || say "table inet $TABLE: absent"
+	rpm -q nfs-utils || true
+	findmnt -t nfs,nfs4 || true
+	pin_check || true
+	[ -f "$JOURNAL" ] && sed 's/^/journal: /' "$JOURNAL"
+	return 0
+}
+
+main() {
+	parse "$@"
+	TMP=$(mktemp -d)
+	trap 'rm -rf "$TMP"' EXIT
+	if [ "$APPLY" = 1 ]; then
+		umask 077
+		mkdir -p "$KEEP"
+		chmod 0700 "$KEEP"
+	elif [ "$ACTION" != pin-check ]; then
+		say "DRY RUN: nothing is changed (add --apply)"
+	fi
+	case $ACTION in
+	dry-run)
+		prep_packages
+		prep_net
+		;;
+	prep-packages) prep_packages ;;
+	prep-net) prep_net ;;
+	rollback) rollback ;;
+	status) status ;;
+	pin-check) pin_check ;;
+	*) usage ;;
+	esac
+}
+
+main "$@"

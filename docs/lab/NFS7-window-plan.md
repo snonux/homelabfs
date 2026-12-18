@@ -12,15 +12,16 @@
 > mounts; 5a the mount pin; 6 the window step by step (W0-W9); 7 evidence;
 > 8 rescue step R2; 9 defaults chosen; 10 open questions.
 
-Status: plan, round 2 (2026-12-17), cloud container (`uname -n`: `vm`).
-Nothing was run against f3, Rocky, f2 or any guest; section 4 lists what
-phase 2 writes. Round 2 fixes review round 1 (`REVIEW-a55.md` on
-`origin/a55-review-1`): hard-mount progress and caps (§5), the mount pin
-(§5a), the memory rule (§2), W3's rollback and the PCI slot check (W0, W3,
-W5b), Rocky's own nftables table (W5c). **Precondition for W6-W8: task
-865** (§4). Read with [NFS-guest-path](../NFS-guest-path.md),
-[Lab-operations](../Lab-operations.md), [Lab-replication](../Lab-replication.md)
-and [Test-automation](../Test-automation.md).
+Status: plan, round 2 (2026-12-17); phase 2 (2026-12-18, `vm`): the §4
+tools exist in `tools/lab/` (`nfs7-*`, `vms.sh start-guest0`), tested with
+fakes only. Tool defaults: no SIGKILL (§5.3 sends SIGQUIT; a survivor stays
+PINNED until R2 is reviewed); a stop under the pin only with refuse-all, a
+restart or a 30 s G8 dead-man; the slot from the plan's `--expect-slot`.
+Nothing ran against f3, Rocky, f2 or a guest. Round 2 fixed review round 1
+(`REVIEW-a55.md` on `origin/a55-review-1`): §5, §5a, §2, W0/W3/W5b, W5c.
+**Precondition for W6-W8: task 865** (§4). Read with
+[NFS-guest-path](../NFS-guest-path.md), [Lab-operations](../Lab-operations.md),
+[Lab-replication](../Lab-replication.md), [Test-automation](../Test-automation.md).
 
 ## 0. Scope and hard rules
 

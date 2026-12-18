@@ -1,0 +1,425 @@
+#!/bin/sh
+# nfs7-serve.sh (task a55 phase 2): the run's homelabfs nfs-serve on f3.
+# docs/lab/NFS7-window-plan.md sections 4, 5 and 5a, steps W4 and W6-W9.
+#
+# Runs on f3 as root, on stdin (never named on a command line there):
+#     ssh -o BatchMode=yes f3 "doas -n /bin/sh -s -- ACTION --run RUN --name N ..." \
+#         < tools/lab/nfs7-serve.sh
+# A copy staged by the driver as /var/tmp/hfs-nfs7-RUN/bin/nfs7-serve.sh runs
+# the dead-man under daemon(8); the staged homelabfs is next to it.
+#
+# Actions (a dry run unless --apply: every changing command is printed with
+# its inputs, only read-only checks run):
+#   volume-init --bin-sha S   W4: /var/tmp/hfs-nfs7-RUN/N (0700), node-init,
+#                             config (0600, 172.31.254.1:32049 for client
+#                             172.31.254.2, 64 MiB), volume-init
+#   start [--refuse-all]      a new lifetime under daemon(8); waits for the
+#                             ready line and checks it declares
+#                             fail_for_good (and refuse_all for --refuse-all,
+#                             which runs under daemon -r); starts the dead-man
+#   fail                      SIGUSR1 to this run's daemon (PID and command
+#                             line checked); refused unless the lifetime's
+#                             ready line declared "fail_for_good":true
+#   hold                      SIGUSR2, the drill hold; refused unless the
+#                             ready line declared "drill_hold":true
+#   hung                      the daemon did not answer within the grace
+#                             after fail: SIGQUIT (goroutine dump into
+#                             server.err), then start --refuse-all on the
+#                             same address. With no daemon at all: refuse-all
+#                             at once. No SIGKILL: if SIGQUIT does not end
+#                             it, the mount stays pinned (exit 3) and R2's
+#                             separate review decides
+#   stop --pin clear|held     SIGTERM, clean exit awaited (no SIGKILL). With
+#                             the pin held (or the f3 marker present) stop is
+#                             refused unless a server takes the port in the
+#                             same step: --then-refuse-all, --restart (W7: a
+#                             new lifetime, refuse-all if it fails) or --g8
+#                             (W6.5: the dead-man starts refuse-all after 30
+#                             s unless `release` comes first)
+#   release                   the normal umount worked and pin-check is
+#                             clear: the dead-man ends
+#   heartbeat                 the driver's liveness, every <= 30 s
+#   deadman                   internal, under daemon(8): heartbeat older
+#                             than 120 s runs the fail path itself, and
+#                             refuse-all when no daemon is left
+#   status                    lifetime, PID, ready line, NFSSTATUS (JSON)
+#   mark --passed|--failed    the driver's verdict for the volume
+#   cleanup --pin clear       removes a passed volume only (never a failed
+#                             one, never while pinned)
+#   pin --set|--clear         the f3 marker /var/tmp/hfs-nfs7-PINNED
+#
+# Journal /var/tmp/hfs-nfs7-RUN/serve.journal ("intent", then "result");
+# signals are also WATCHDOG lines in /var/tmp/hfs-nfs7-RUN/watchdog.log.
+# Exit status: 0 done, 1 failed (STOP), 2 refused or usage, 3 pinned.
+set -eu
+
+ROOT=
+BASE=$ROOT/var/tmp
+MARKER=$ROOT/var/tmp/hfs-nfs7-PINNED
+LISTEN=172.31.254.1:32049
+CLIENT=172.31.254.2
+LOGICAL=67108864
+PORT=32049
+DEADMAN_S=120
+G8_S=30
+GRACE_S=10
+READY_S=15
+STOP_S=15
+POLL_S=5
+
+APPLY=0 RUN='' NAME='' BIN_SHA='' PIN='' MODE=run AFTER='' VERDICT='' PINOP=''
+
+usage() {
+	echo "Usage: nfs7-serve.sh ACTION --run nfs7-YYYYMMDD-rN --name NAME [--apply] [--bin-sha S] [--refuse-all] [--pin clear|held] [--then-refuse-all|--restart|--g8] [--passed|--failed] [--set|--clear]" >&2
+	exit 2
+}
+say() { printf '%s\n' "$*"; }
+refuse() {
+	printf 'REFUSED %s\n' "$*" >&2
+	exit 2
+}
+fail() {
+	printf 'FAIL %s\n' "$*" >&2
+	exit 1
+}
+now() { date +%s; }
+stamp() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+journal() {
+	[ "$APPLY" = 1 ] || return 0
+	printf '%s %s %s\n' "$(stamp)" "$NAME" "$*" >>"$JOURNAL"
+}
+watchdog() {
+	say "WATCHDOG $*"
+	[ "$APPLY" = 1 ] || return 0
+	printf '%s %s %s\n' "$(stamp)" "$NAME" "$*" >>"$RUNDIR/watchdog.log"
+}
+cmd() {
+	say "+ $*"
+	[ "$APPLY" = 1 ] || return 0
+	"$@"
+}
+
+parse() {
+	ACTION=${1-}
+	[ $# -gt 0 ] && shift
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--apply) APPLY=1 ;;
+		--refuse-all) MODE=refuse-all ;;
+		--then-refuse-all | --restart | --g8) AFTER=${1#--} ;;
+		--passed | --failed) VERDICT=${1#--} ;;
+		--set | --clear) PINOP=${1#--} ;;
+		--run | --name | --bin-sha | --pin)
+			[ $# -ge 2 ] || usage
+			case $1 in --run) RUN=$2 ;; --name) NAME=$2 ;; --bin-sha) BIN_SHA=$2 ;; --pin) PIN=$2 ;; esac
+			shift
+			;;
+		*) usage ;;
+		esac
+		shift
+	done
+	printf '%s\n' "$RUN" | grep -Eq '^nfs7-[0-9]{8}-r[0-9]{1,3}$' || usage
+	case $ACTION in pin) ;; *) printf '%s\n' "$NAME" | grep -Eq '^[a-z0-9][a-z0-9-]{0,31}$' || usage ;; esac
+	case $PIN in '' | clear | held) ;; *) usage ;; esac
+	RUNDIR=$BASE/hfs-nfs7-$RUN
+	BIN=$RUNDIR/bin/homelabfs
+	SELF=$RUNDIR/bin/nfs7-serve.sh
+	VOL=$RUNDIR/$NAME
+	CONFIG=$VOL/config.json
+	JOURNAL=$RUNDIR/serve.journal
+}
+
+# --- lifetimes ---------------------------------------------------------------
+
+current() { cat "$VOL/current" 2>/dev/null || true; }
+life() { printf '%s/life-%s\n' "$VOL" "$(current)"; }
+mode_of() { cat "$1/mode" 2>/dev/null || true; }
+ready_line() { grep -h '^{"profile"' "$1/server.out" "$1/server.log" 2>/dev/null | head -n 1; }
+declares() { ready_line "$1" | grep -q "\"$2\":true"; }
+
+# alive DIR: the lifetime's PID runs and is this volume's nfs-serve.
+alive() {
+	pid=$(cat "$1/server.pid" 2>/dev/null) || return 1
+	case $pid in '' | *[!0-9]*) return 1 ;; esac
+	kill -0 "$pid" 2>/dev/null || return 1
+	ps -p "$pid" -o command= 2>/dev/null | grep -qF -- "nfs-serve --config $CONFIG"
+}
+live() { [ -n "$(current)" ] && alive "$(life)"; }
+port_in_use() { [ -n "$(sockstat -4l -p "$PORT" | awk 'NR>1')" ]; }
+pinned() { [ "$PIN" != clear ] || [ -e "$MARKER" ]; }
+
+bin_ok() {
+	[ -x "$BIN" ] || fail "$BIN missing (stage it first)"
+	[ "$(sha256 -q "$BIN")" = "$(cat "$RUNDIR/bin.sha256" 2>/dev/null)" ] || fail "$BIN does not match the reviewed SHA-256"
+}
+
+# launch MODE: a new lifetime directory, started under daemon(8). A run
+# lifetime's wrapper records the exit status; refuse-all runs under -r.
+launch() {
+	n=$(current)
+	n=$((${n:-0} + 1))
+	L=$VOL/life-$n
+	say "+ lifetime $n ($1): daemon(8) $BIN nfs-serve --config $CONFIG --disposable-validation$([ "$1" = run ] || echo ' --refuse-all')"
+	[ "$APPLY" = 1 ] || return 0
+	mkdir -m 0700 "$L"
+	printf '%s\n' "$1" >"$L/mode"
+	printf '%s\n' "$n" >"$VOL/current"
+	journal "intent start life-$n $1"
+	if [ "$1" = run ]; then
+		daemon -f /bin/sh -c 'cd "$1" || exit 1
+"$2" nfs-serve --config "$3" --disposable-validation >server.out 2>>server.err &
+echo $! >server.pid; wait $!; echo $? >server.exit' nfs7-life "$L" "$BIN" "$CONFIG"
+	else
+		daemon -r -f -P "$L/supervisor.pid" -p "$L/server.pid" -o "$L/server.log" \
+			"$BIN" nfs-serve --config "$CONFIG" --disposable-validation --refuse-all
+	fi
+	wait_ready "$L" "$1"
+}
+
+wait_ready() {
+	i=0
+	while [ "$i" -lt $((READY_S * 10)) ]; do
+		if [ -n "$(ready_line "$1")" ] && alive "$1"; then
+			say "ready: $(ready_line "$1")"
+			declares "$1" fail_for_good || fail "lifetime $1 did not declare fail_for_good; no hard mount may use it"
+			if [ "$2" = refuse-all ]; then
+				declares "$1" refuse_all || fail "lifetime $1 did not declare refuse_all"
+			fi
+			journal "result start ${1##*/} rc=0"
+			return 0
+		fi
+		sleep 0.1
+		i=$((i + 1))
+	done
+	journal "result start ${1##*/} rc=1"
+	fail "lifetime $1 not ready within $READY_S s (see its server.err)"
+}
+
+start_deadman() {
+	if [ -f "$VOL/deadman.pid" ] && kill -0 "$(cat "$VOL/deadman.pid")" 2>/dev/null; then return 0; fi
+	[ -f "$SELF" ] || refuse "$SELF missing: the dead-man runs the staged copy (stage it first)"
+	cmd rm -f "$VOL/deadman.stop"
+	cmd daemon -f -p "$VOL/deadman.pid" /bin/sh "$SELF" deadman --run "$RUN" --name "$NAME" --apply
+	[ "$APPLY" = 0 ] || now >"$VOL/heartbeat"
+}
+
+start() {
+	[ -f "$CONFIG" ] || fail "no volume $VOL (volume-init first)"
+	bin_ok
+	L=$(life)
+	if live; then
+		refuse "lifetime $(current) still runs; stop it first"
+	fi
+	port_in_use && fail "port $PORT is already in use"
+	launch "$MODE"
+	start_deadman
+}
+
+# signal_daemon SIG KEY: SIGUSR1 (fail) or SIGUSR2 (hold) to this run's live
+# daemon, only if its ready line declared KEY.
+signal_daemon() {
+	L=$(life)
+	live || refuse "no live nfs-serve of $VOL"
+	[ "$(mode_of "$L")" = run ] || refuse "lifetime $(current) is refuse-all; nothing to signal"
+	declares "$L" "$2" || refuse "lifetime $(current) did not declare \"$2\":true; SIGUSR would end the process"
+	pid=$(cat "$L/server.pid")
+	journal "intent $1 life-$(current) pid=$pid"
+	watchdog "SIG$1 to nfs-serve PID $pid (life-$(current), $2)"
+	cmd kill "-$1" "$pid"
+	journal "result $1 rc=0"
+}
+
+# wait_exit DIR SECONDS: the daemon has exited; 1 if it still runs.
+wait_exit() {
+	i=0
+	while [ "$i" -lt $(($2 * 10)) ]; do
+		alive "$1" || return 0
+		sleep 0.1
+		i=$((i + 1))
+	done
+	! alive "$1"
+}
+
+hung() {
+	L=$(life)
+	if live; then
+		[ "$(mode_of "$L")" = run ] || { say "refuse-all lifetime $(current) answers; nothing to do"; return 0; }
+		pid=$(cat "$L/server.pid")
+		journal "intent hung life-$(current) pid=$pid"
+		watchdog "no answer within the grace after fail: SIGQUIT to PID $pid (goroutine dump to server.err)"
+		cmd kill -QUIT "$pid"
+		if [ "$APPLY" = 1 ] && ! wait_exit "$L" "$GRACE_S"; then
+			watchdog "PID $pid still runs after SIGQUIT; no SIGKILL (task a55); PINNED, R2 needs its own review"
+			journal "result hung rc=3"
+			exit 3
+		fi
+	else
+		watchdog "no nfs-serve of $NAME runs: refuse-all at once"
+	fi
+	launch refuse-all
+	journal "result hung rc=0"
+}
+
+stop_one() {
+	L=$(life)
+	live || { say "no live lifetime"; return 0; }
+	if [ "$(mode_of "$L")" = refuse-all ]; then
+		cmd kill -TERM "$(cat "$L/supervisor.pid")"
+	else
+		cmd kill -TERM "$(cat "$L/server.pid")"
+	fi
+	[ "$APPLY" = 1 ] || return 0
+	wait_exit "$L" "$STOP_S" || fail "lifetime $(current) did not exit within $STOP_S s after SIGTERM (not killed)"
+	if [ "$(mode_of "$L")" = run ]; then
+		i=0
+		while [ ! -s "$L/server.exit" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+		say "exit status $(cat "$L/server.exit" 2>/dev/null || echo unknown)"
+		[ "$(cat "$L/server.exit" 2>/dev/null)" = 0 ] || return 1
+	fi
+	return 0
+}
+
+stop() {
+	[ -n "$PIN" ] || refuse "stop needs --pin clear|held (nfs7-rocky.sh pin-check first)"
+	L=$(life)
+	if pinned; then
+		[ -n "$AFTER" ] || refuse "pin holds: stop only with --then-refuse-all, --restart or --g8 (section 5a)"
+		[ "$(mode_of "$L")" != refuse-all ] || refuse "pin holds: the refuse-all server is the mount's last answer"
+	fi
+	journal "intent stop life-$(current) after=${AFTER:-none}"
+	rc=0
+	stop_one || rc=$?
+	[ "$APPLY" = 1 ] || { [ -z "$AFTER" ] || say "+ then: $AFTER"; return 0; }
+	port_in_use && { say "FAIL port $PORT still in use"; rc=1; }
+	journal "result stop rc=$rc"
+	case $AFTER in
+	then-refuse-all) launch refuse-all ;;
+	restart) (launch run) || { watchdog "restart failed: refuse-all at once"; launch refuse-all; return 1; } ;;
+	g8) now >"$VOL/g8-deadline.start" && say "G8 window: refuse-all in $G8_S s unless release" ;;
+	'') printf 'stopped\n' >"$VOL/deadman.stop" ;;
+	esac
+	return "$rc"
+}
+
+# --- dead-man -----------------------------------------------------------------
+
+# deadman_tick: one look. Heartbeat older than DEADMAN_S: fail a live run
+# lifetime once, or start refuse-all when no daemon is left. A G8 window
+# that ends without `release`: refuse-all.
+deadman_tick() {
+	t=$(now)
+	beat=$(cat "$VOL/heartbeat" 2>/dev/null || echo 0)
+	L=$(life)
+	if [ -f "$VOL/g8-deadline.start" ] && [ ! -f "$VOL/released" ] && ! alive "$L" &&
+		[ $((t - $(cat "$VOL/g8-deadline.start"))) -ge "$G8_S" ]; then
+		watchdog "dead-man: G8 window over without release: refuse-all"
+		rm -f "$VOL/g8-deadline.start"
+		launch refuse-all || true
+		return 0
+	fi
+	[ $((t - beat)) -ge "$DEADMAN_S" ] || return 0
+	if alive "$L" && [ "$(mode_of "$L")" = refuse-all ]; then return 0; fi
+	if alive "$L"; then
+		[ -f "$L/deadman.fired" ] && return 0
+		: >"$L/deadman.fired"
+		watchdog "dead-man: no heartbeat for $((t - beat)) s"
+		(signal_daemon USR1 fail_for_good) || (hung) || true
+	elif [ ! -f "$VOL/g8-deadline.start" ]; then
+		watchdog "dead-man: no heartbeat for $((t - beat)) s and no daemon"
+		launch refuse-all || true
+	fi
+}
+
+deadman() {
+	[ "$APPLY" = 1 ] || refuse "deadman runs only under daemon(8) with --apply"
+	while [ ! -f "$VOL/deadman.stop" ]; do
+		deadman_tick
+		sleep "$POLL_S"
+	done
+}
+
+# --- volume, status, cleanup ------------------------------------------------------
+
+volume_init() {
+	[ -n "$BIN_SHA" ] || refuse "--bin-sha (the reviewed homelabfs SHA-256) is required"
+	[ -x "$BIN" ] || fail "$BIN missing (stage it first)"
+	[ "$(sha256 -q "$BIN")" = "$BIN_SHA" ] || fail "$BIN does not match --bin-sha"
+	[ ! -e "$VOL" ] || fail "$VOL exists (W4 STOP)"
+	journal "intent volume-init"
+	cmd mkdir -m 0700 "$VOL"
+	[ "$APPLY" = 1 ] || { say "+ node-init, config (0600, $LISTEN for $CLIENT, $LOGICAL bytes), volume-init --disposable-validation"; return 0; }
+	printf '%s\n' "$BIN_SHA" >"$RUNDIR/bin.sha256"
+	node=$("$BIN" node-init --control "$VOL/control" | sed -n 's/.*"node_id": *"\([^"]*\)".*/\1/p')
+	[ -n "$node" ] || fail "node-init gave no node_id"
+	volume=$(uuidgen | tr 'A-F' 'a-f')
+	(umask 077 && printf '{"format_version":1,"node_id":"%s","volume_id":"%s","control_dir":"%s/control","volume_dir":"%s/volume","mountpoint":"%s/fuse-unused",\n "nfs_listen":"%s","nfs_client":"%s","nfs_logical_bytes":%s}\n' \
+		"$node" "$volume" "$VOL" "$VOL" "$VOL" "$LISTEN" "$CLIENT" "$LOGICAL" >"$CONFIG")
+	"$BIN" volume-init --config "$CONFIG" --disposable-validation >"$VOL/init.log" 2>&1 || { journal "result volume-init rc=1"; fail "volume-init (see $VOL/init.log)"; }
+	journal "result volume-init rc=0"
+	say "PASS volume-init $VOL"
+}
+
+status() {
+	L=$(life)
+	say "VOLUME $VOL"
+	say "LIFETIME ${L##*/} MODE $(mode_of "$L")"
+	if live; then say "ALIVE yes PID $(cat "$L/server.pid")"; else say "ALIVE no"; fi
+	say "READY $(ready_line "$L")"
+	if alive "$L" && [ "$(mode_of "$L")" = run ]; then
+		say "NFSSTATUS $("$BIN" nfs-status --config "$CONFIG" 2>/dev/null | tr -d '\n' || true)"
+	fi
+	say "HEARTBEAT age $(($(now) - $(cat "$VOL/heartbeat" 2>/dev/null || echo 0))) s"
+	return 0
+}
+
+cleanup() {
+	[ "$PIN" = clear ] && [ ! -e "$MARKER" ] || { say "REFUSED cleanup: pin holds or not checked (section 5a)" >&2; exit 3; }
+	[ -d "$VOL" ] || { say "no $VOL"; return 0; }
+	[ -f "$VOL/PASSED" ] && [ ! -f "$VOL/FAILED" ] || refuse "$VOL is not a passed volume; kept for inspection"
+	! alive "$(life)" || refuse "a lifetime of $VOL still runs"
+	journal "intent cleanup"
+	cmd rm -rf "$VOL"
+	journal "result cleanup rc=0"
+}
+
+pin_marker() {
+	case $PINOP in
+	set)
+		say "+ write $MARKER for $RUN"
+		[ "$APPLY" = 0 ] || printf 'PINNED run %s since %s\n' "$RUN" "$(stamp)" >"$MARKER"
+		;;
+	clear)
+		[ -f "$MARKER" ] || return 0
+		grep -q "^PINNED run $RUN " "$MARKER" || refuse "$MARKER names another run"
+		cmd rm -f "$MARKER"
+		;;
+	*) usage ;;
+	esac
+}
+
+main() {
+	parse "$@"
+	[ "$APPLY" = 1 ] || [ "$ACTION" = status ] || say "DRY RUN: nothing is changed (add --apply)"
+	if [ "$APPLY" = 1 ] && [ ! -d "$RUNDIR" ]; then mkdir -m 0700 "$RUNDIR"; fi
+	case $ACTION in
+	volume-init) volume_init ;;
+	start) start ;;
+	fail) signal_daemon USR1 fail_for_good ;;
+	hold) signal_daemon USR2 drill_hold ;;
+	hung) hung ;;
+	stop) stop ;;
+	release) cmd touch "$VOL/released" "$VOL/deadman.stop" ;;
+	heartbeat) if [ "$APPLY" = 1 ]; then now >"$VOL/heartbeat"; else say "+ heartbeat $VOL"; fi ;;
+	deadman) deadman ;;
+	status) status ;;
+	mark)
+		[ -n "$VERDICT" ] || usage
+		cmd touch "$VOL/$(echo "$VERDICT" | tr '[:lower:]' '[:upper:]')"
+		;;
+	cleanup) cleanup ;;
+	pin) pin_marker ;;
+	*) usage ;;
+	esac
+}
+
+main "$@"

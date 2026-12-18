@@ -1,0 +1,302 @@
+#!/bin/sh
+# nfs7-net.sh (task a55 phase 2): f3's side of the NFS7 private network.
+# docs/lab/NFS7-window-plan.md sections 4 and 5a, steps W0 and W3.
+#
+# Runs on f3 as root, always on stdin, never named on a command line there:
+#     ssh -o BatchMode=yes f3 "doas -n /bin/sh -s -- ACTION --run RUN [...]" \
+#         < tools/lab/nfs7-net.sh
+#
+# Actions (every one is a dry run unless --apply is given; a dry run prints
+# each command with its inputs and runs only read-only checks):
+#   dry-run      the read-only checks of W0 and W3, the PCI slot check
+#                included (--expect-slot N from the filled plan)
+#   switch-apply vm switch create -a 172.31.254.1/24 hfsnfs (no uplink)
+#   nic-apply    byte copy of rocky.conf into the keep directory, then the
+#                three network1_* keys; Rocky must be stopped (--conf-sha:
+#                W0's SHA-256 of rocky.conf)
+#   rollback     W3's rollback: restore rocky.conf from the byte copy (Rocky
+#                stopped) and compare SHA-256, flush the pf anchor if this
+#                run loaded it, destroy the switch only if it has no member.
+#                Refused while the mount pin of section 5a holds: the f3
+#                marker /var/tmp/hfs-nfs7-PINNED exists, or the driver did
+#                not pass --pin-clear after nfs7-rocky.sh pin-check.
+#   status       read-only state and this run's journal
+#
+# Journal: /var/tmp/hfs-nfs7-keep/RUN/net.journal. Each apply writes
+# "intent STEP" before it acts and "result STEP rc=N" after, so a cut-short
+# apply is seen by rollback, and rollback itself can be run again: every
+# undo checks the real state first.
+#
+# Exit status: 0 done, 1 failed (STOP), 2 refused or usage, 3 pinned.
+# Never: vm poweroff, bhyvectl --destroy, a pf main-ruleset edit, a global
+# sysctl, a key other than network1_type, network1_switch, network1_mac.
+set -eu
+
+ROOT=
+CONF=$ROOT/zroot/bhyve/rocky/rocky.conf
+VMLOG=$ROOT/zroot/bhyve/rocky/vm-bhyve.log
+VMBHYVE_LIB=$ROOT/usr/local/lib/vm-bhyve
+KEEP_BASE=$ROOT/var/tmp/hfs-nfs7-keep
+PINNED=$ROOT/var/tmp/hfs-nfs7-PINNED
+VMM=$ROOT/dev/vmm
+SWITCH=hfsnfs
+BRIDGE=vm-hfsnfs
+ADDR=172.31.254.1/24
+MAC=58:9c:fc:0a:55:02
+
+APPLY=0 RUN='' EXPECT_SLOT='' CONF_SHA='' PIN_CLEAR=0 PF_ANCHOR=''
+
+usage() {
+	echo "Usage: nfs7-net.sh {dry-run|switch-apply|nic-apply|rollback|status} --run nfs7-YYYYMMDD-rN [--apply] [--expect-slot N] [--conf-sha SHA] [--pin-clear] [--pf-anchor NAME]" >&2
+	exit 2
+}
+say() { printf '%s\n' "$*"; }
+refuse() {
+	printf 'REFUSED %s\n' "$*" >&2
+	exit 2
+}
+fail() {
+	printf 'FAIL %s\n' "$*" >&2
+	exit 1
+}
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+journal() {
+	[ "$APPLY" = 1 ] || return 0
+	printf '%s %s\n' "$(now)" "$*" >>"$JOURNAL"
+}
+# cmd: print a changing command with its inputs; run it only with --apply.
+cmd() {
+	say "+ $*"
+	[ "$APPLY" = 1 ] || return 0
+	"$@"
+}
+journaled() { test -f "$JOURNAL" && grep -q " intent $1\$" "$JOURNAL"; }
+
+parse() {
+	ACTION=${1-}
+	[ $# -gt 0 ] && shift
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--apply) APPLY=1 ;;
+		--pin-clear) PIN_CLEAR=1 ;;
+		--run | --expect-slot | --conf-sha | --pf-anchor)
+			[ $# -ge 2 ] || usage
+			case $1 in
+			--run) RUN=$2 ;;
+			--expect-slot) EXPECT_SLOT=$2 ;;
+			--conf-sha) CONF_SHA=$2 ;;
+			--pf-anchor) PF_ANCHOR=$2 ;;
+			esac
+			shift
+			;;
+		*) usage ;;
+		esac
+		shift
+	done
+	printf '%s\n' "$RUN" | grep -Eq '^nfs7-[0-9]{8}-r[0-9]{1,3}$' || usage
+	case $EXPECT_SLOT in '' | [0-9] | [12][0-9] | 3[01]) ;; *) usage ;; esac
+	case $CONF_SHA in '') ;; *[!0-9a-f]*) usage ;; *) [ ${#CONF_SHA} = 64 ] || usage ;; esac
+	case $PF_ANCHOR in '' | hfs-nfs7) ;; *) refuse "pf anchor $PF_ANCHOR is not one this plan may use (hfs-nfs7 only)" ;; esac
+	KEEP=$KEEP_BASE/$RUN
+	JOURNAL=$KEEP/net.journal
+	COPY=$KEEP/rocky.conf.before
+}
+
+vm_state() { vm list | awk -v n="$1" '$1==n {print $NF}'; }
+rocky_stopped() { [ "$(vm_state rocky)" = Stopped ] && [ ! -e "$VMM/rocky" ]; }
+switch_exists() { vm switch list | awk -v s="$SWITCH" 'NR>1 && $1==s {f=1} END {exit !f}'; }
+bridge_exists() { ifconfig "$BRIDGE" >/dev/null 2>&1; }
+bridge_members() { ifconfig "$BRIDGE" 2>/dev/null | awk '$1=="member:" {print $2}'; }
+forwarding_zero() { [ "$(sysctl -n net.inet.ip.forwarding)" = 0 ]; }
+network1_keys() { grep -E '^network1_' "$CONF" || true; }
+
+# slot_of TOKEN: bus:slot of a bhyve -s argument (N, N:F or B:N:F).
+slot_of() {
+	printf '%s\n' "$1" | awk -F: '{ if (NF == 3) print $1 ":" $2; else print "0:" $1 }'
+}
+
+# bhyve_slots: one "bus:slot device" line per -s argument of the last
+# bhyve start recorded in vm-bhyve.log (options and devices lines).
+bhyve_slots() {
+	for marker in 'bhyve options:' 'bhyve devices:'; do
+		grep -F "$marker" "$VMLOG" | tail -n 1
+	done | awk '{for (i = 1; i < NF; i++) if ($i == "-s") {split($(i+1), a, ","); print a[1], a[2]}}' |
+		while read -r token device; do
+			printf '%s %s\n' "$(slot_of "$token")" "$device"
+		done
+}
+
+# slot_check: the PCI slot vm-bhyve will give network1 must be known (the
+# filled plan's --expect-slot, cross-checked with network0's slot + 1), not
+# used by Rocky's last start, and not named in bhyve_options. Fail closed.
+slot_check() {
+	slots=$(bhyve_slots) || slots=
+	say "slots of Rocky's last bhyve start:"
+	printf '%s\n' "$slots" | sed 's/^/  /'
+	say "vm-bhyve slot code (read-only, for the reviewer):"
+	grep -n '_slot' "$VMBHYVE_LIB"/vm-run 2>/dev/null | sed 's/^/  /' || say "  (not readable)"
+	[ -n "$slots" ] || fail "slot check: no bhyve options/devices line in $VMLOG"
+	nets=$(printf '%s\n' "$slots" | awk '$2=="virtio-net" {print $1}')
+	[ "$(printf '%s\n' "$nets" | grep -c .)" = 1 ] || fail "slot check: want exactly one virtio-net (network0), found: $nets"
+	guess=$(printf '%s\n' "$nets" | awk -F: '{print $1 ":" $2 + 1}')
+	[ -n "$EXPECT_SLOT" ] || fail "slot check: network1's slot cannot be determined without --expect-slot (W0's filled plan); heuristic says $guess"
+	[ "0:$EXPECT_SLOT" = "$guess" ] || fail "slot check: filled plan says 0:$EXPECT_SLOT, network0 + 1 is $guess"
+	if printf '%s\n' "$slots" | awk -v s="$guess" '$1==s {f=1} END {exit !f}'; then
+		fail "slot check: $guess is already used by Rocky"
+	fi
+	for token in $(sysrc -f "$CONF" -n bhyve_options 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "-s") {split($(i+1), a, ","); print a[1]}}'); do
+		[ "$(slot_of "$token")" != "$guess" ] || fail "slot check: $guess appears in bhyve_options"
+	done
+	say "PASS slot check: network1 gets $guess, free"
+}
+
+# Read-only checks shared by the dry run and the applies.
+check_dry() {
+	say "f3 state for $RUN (read-only)"
+	say "rocky: $(vm_state rocky)"
+	if switch_exists; then say "switch $SWITCH: present"; else say "switch $SWITCH: absent"; fi
+	say "forwarding: $(sysctl -n net.inet.ip.forwarding)"
+	say "rocky.conf network1 keys: $(network1_keys | tr '\n' ' ')"
+	say "rocky.conf sha256: $(sha256 -q "$CONF")"
+	pfctl -s info 2>/dev/null | head -n 1 | sed 's/^/pf: /' || say "pf: not readable"
+	slot_check
+}
+
+switch_apply() {
+	forwarding_zero || fail "net.inet.ip.forwarding is not 0"
+	if journaled switch-apply && switch_exists && bridge_exists; then
+		say "switch $SWITCH already made by this run"
+	else
+		switch_exists && fail "switch $SWITCH exists and this run did not make it"
+		bridge_exists && fail "bridge $BRIDGE exists and this run did not make it"
+		journal "intent switch-apply"
+		cmd vm switch create -a "$ADDR" "$SWITCH"
+	fi
+	[ "$APPLY" = 1 ] || return 0
+	ifconfig "$BRIDGE" | grep -q "inet ${ADDR%/*} " || fail "$BRIDGE has no inet ${ADDR%/*}"
+	[ -z "$(bridge_members)" ] || fail "$BRIDGE has members: $(bridge_members)"
+	forwarding_zero || fail "forwarding changed"
+	journal "result switch-apply rc=0"
+	say "PASS switch-apply"
+}
+
+# conf_delta: the lines rocky.conf gained over the byte copy, or FAIL if a
+# line was removed or changed.
+conf_delta() {
+	diff "$COPY" "$CONF" | awk '/^</ {bad=1} /^>/ {print substr($0, 3)} END {exit bad}'
+}
+
+nic_keys_only() {
+	delta=$(conf_delta) || return 1
+	want=$(printf 'network1_mac="%s"\nnetwork1_switch="%s"\nnetwork1_type="virtio-net"\n' "$MAC" "$SWITCH")
+	[ "$(printf '%s\n' "$delta" | sort)" = "$want" ]
+}
+
+nic_apply() {
+	rocky_stopped || refuse "Rocky must be stopped (vm list and $VMM/rocky) before rocky.conf changes"
+	if [ -f "$COPY" ]; then
+		[ "$(sha256 -q "$COPY")" = "$(cat "$COPY.sha256")" ] || fail "byte copy $COPY does not match its SHA-256"
+		if nic_keys_only; then
+			say "rocky.conf already has exactly the three network1 keys"
+			journal "result nic-apply rc=0"
+			return 0
+		fi
+		[ "$(sha256 -q "$CONF")" = "$(cat "$COPY.sha256")" ] || fail "rocky.conf differs from the copy in more than the three keys"
+	else
+		[ -n "$CONF_SHA" ] || refuse "--conf-sha (W0's SHA-256 of rocky.conf) is required"
+		[ "$(sha256 -q "$CONF")" = "$CONF_SHA" ] || fail "rocky.conf changed since W0"
+		[ -z "$(network1_keys)" ] || fail "rocky.conf already has network1 keys"
+		journal "intent nic-copy"
+		cmd cp -p "$CONF" "$COPY"
+		cmd chmod 0600 "$COPY"
+		[ "$APPLY" = 0 ] || sha256 -q "$COPY" >"$COPY.sha256"
+		journal "result nic-copy rc=0 sha256=$CONF_SHA"
+	fi
+	journal "intent nic-apply"
+	cmd sysrc -f "$CONF" network1_type=virtio-net "network1_switch=$SWITCH" "network1_mac=$MAC"
+	[ "$APPLY" = 1 ] || return 0
+	nic_keys_only || fail "rocky.conf differs from the copy by more or less than the three keys"
+	journal "result nic-apply rc=0"
+	say "PASS nic-apply"
+}
+
+# pin_gate: every rollback asks first. The marker is written by the driver
+# when nfs7-rocky.sh pin-check finds a mount from 172.31.254.1 on Rocky.
+pin_gate() {
+	if [ -e "$PINNED" ]; then
+		printf 'PINNED %s\n' "$(head -n 3 "$PINNED" | tr '\n' ' ')" >&2
+		exit 3
+	fi
+	[ "$PIN_CLEAR" = 1 ] || refuse "rollback needs --pin-clear: run nfs7-rocky.sh pin-check first (section 5a)"
+}
+
+rollback_conf() {
+	[ -f "$COPY" ] || { say "no byte copy: rocky.conf was not changed by this run"; return 0; }
+	want=$(cat "$COPY.sha256")
+	if [ "$(sha256 -q "$CONF")" = "$want" ]; then
+		say "rocky.conf already equals the byte copy"
+		return 0
+	fi
+	rocky_stopped || refuse "Rocky must be stopped to restore rocky.conf (bhyve has no PCI hot-plug)"
+	journal "intent rollback-conf"
+	cmd cp -p "$COPY" "$CONF"
+	[ "$APPLY" = 1 ] || return 0
+	[ "$(sha256 -q "$CONF")" = "$want" ] || fail "restored rocky.conf does not match the byte copy's SHA-256"
+	journal "result rollback-conf rc=0"
+}
+
+rollback_switch() {
+	if [ -n "$PF_ANCHOR" ] && journaled pf-load; then
+		journal "intent pf-flush"
+		cmd pfctl -a "$PF_ANCHOR" -F rules
+		journal "result pf-flush rc=0"
+	fi
+	switch_exists || { say "switch $SWITCH absent"; return 0; }
+	journaled switch-apply || refuse "switch $SWITCH was not made by this run; left as it is"
+	[ -z "$(bridge_members)" ] || refuse "switch $SWITCH still has members: $(bridge_members)"
+	journal "intent rollback-switch"
+	cmd vm switch destroy "$SWITCH"
+	journal "result rollback-switch rc=0"
+}
+
+pf_apply() {
+	[ -n "$PF_ANCHOR" ] || { say "pf: no anchor given; no pf change (plan section 9)"; return 0; }
+	pfctl -s info | grep -q 'Status: Enabled' || { say "pf disabled; no pf change"; return 0; }
+	pfctl -s Anchors | awk -v a="$PF_ANCHOR" '$1==a {f=1} END {exit !f}' ||
+		{ say "pf: anchor $PF_ANCHOR not hooked in the loaded ruleset; no pf change"; return 0; }
+	journal "intent pf-load"
+	say "+ pfctl -a $PF_ANCHOR -f - (3 rules: pass reserved ports to :32049, block in on $BRIDGE, block to 172.31.254.0/24 elsewhere)"
+	[ "$APPLY" = 1 ] || return 0
+	printf '%s\n' "pass in quick on $BRIDGE proto tcp from 172.31.254.2 port < 1024 to 172.31.254.1 port 32049" \
+		"block in quick on $BRIDGE" "block in quick on ! $BRIDGE to 172.31.254.0/24" | pfctl -a "$PF_ANCHOR" -f -
+	journal "result pf-load rc=0"
+}
+
+status() {
+	check_dry || true
+	say "members of $BRIDGE: $(bridge_members | tr '\n' ' ')"
+	[ -e "$PINNED" ] && say "PINNED marker: $(head -n 1 "$PINNED")"
+	[ -f "$JOURNAL" ] && sed 's/^/journal: /' "$JOURNAL"
+	return 0
+}
+
+main() {
+	parse "$@"
+	if [ "$APPLY" = 1 ]; then
+		umask 077
+		mkdir -p "$KEEP"
+		chmod 0700 "$KEEP"
+	else
+		say "DRY RUN: nothing is changed (add --apply)"
+	fi
+	case $ACTION in
+	dry-run) check_dry ;;
+	switch-apply) switch_apply && pf_apply ;;
+	nic-apply) nic_apply ;;
+	rollback) pin_gate && rollback_conf && rollback_switch && say "PASS rollback (keep directory $KEEP kept)" ;;
+	status) status ;;
+	*) usage ;;
+	esac
+}
+
+main "$@"

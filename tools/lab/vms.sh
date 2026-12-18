@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Explicit lifecycle and separately approved faults for the fixed f3 lab.
 # Fault stops are never fencing proof and never target Rocky or the host.
+# start-guest0 (NFS7 phase B) starts hfs-test0 alone after its memory check.
 # start-rocky and start-lab refuse while an hfs-zq3-* direct-launch VM exists
 # (vmm context or process title); test_vms_sh.py exercises the HOST script.
 set -euo pipefail
@@ -138,11 +139,17 @@ LOCKED_FAULT
 FAULT_HOST
     exit $?
 fi
+# NFS7 (task a55, docs/lab/NFS7-window-plan.md section 2, phase B):
+# start-guest0 starts hfs-test0 alone; --dry-run start-guest0 runs only its
+# admission checks (check-guest0) and prints the command it would run.
+if [[ $# == 2 && $1 == --dry-run && $2 == start-guest0 ]]; then
+    set -- --approved-action check-guest0
+fi
 if [[ $# != 2 || $1 != --approved-action ]]; then
-    echo "Usage: $0 --approved-action {start-lab|stop-lab|start-rocky|stop-rocky}" >&2
+    echo "Usage: $0 --approved-action {start-lab|stop-lab|start-rocky|stop-rocky|start-guest0} | --dry-run start-guest0" >&2
     exit 2
 fi
-case $2 in start-lab|stop-lab|start-rocky|stop-rocky) ;; *) exit 2 ;; esac
+case $2 in start-lab|stop-lab|start-rocky|stop-rocky|start-guest0|check-guest0) ;; *) exit 2 ;; esac
 # shellcheck disable=SC2029 # action is checked against a fixed allowlist.
 ssh -o BatchMode=yes f3 "doas -n /bin/sh -s -- '$2'" <<'HOST'
 set -eu
@@ -187,7 +194,58 @@ refuse_zq3_launch() {
     echo 'Nothing was stopped or killed; let the zq3 run exit and clean up first.' >&2
     exit 1
 }
+# available_bytes: section 2 of the NFS7 plan: free and inactive pages plus
+# the ARC above its floor (ZFS gives that back under pressure).
+available_bytes() {
+    pagesize=$(sysctl -n hw.pagesize)
+    free=$(sysctl -n vm.stats.vm.v_free_count)
+    inactive=$(sysctl -n vm.stats.vm.v_inactive_count)
+    arc=$(sysctl -n kstat.zfs.misc.arcstats.size)
+    arc_min=$(sysctl -n kstat.zfs.misc.arcstats.c_min)
+    for value in "$pagesize" "$free" "$inactive" "$arc" "$arc_min"; do
+        case "$value" in ''|*[!0-9]*) echo 'Unavailable current memory evidence.' >&2; exit 1 ;; esac
+    done
+    above=$((arc - arc_min))
+    test "$above" -gt 0 || above=0
+    echo $(( (free + inactive) * pagesize + above ))
+}
+refuse_guest0() {
+    echo "Refusing $action: $*" >&2
+    echo 'Nothing was started.' >&2
+    exit 1
+}
+# Phase B admission: hfs-test0 alone, Rocky and every other VM stopped, no
+# other vmm context, swap 0, config memory 2G, available >= 6 GiB.
+admit_guest0() {
+    refuse_zq3_launch
+    for other in rocky freebsd hfs-test1 hfs-test2; do
+        stopped "$other" || refuse_guest0 "$other is not stopped (phase B runs hfs-test0 alone)"
+    done
+    vm list | awk 'NR>1 && $1!="hfs-test0" && $NF!="Stopped" {exit 1}' ||
+        refuse_guest0 'another VM runs'
+    if test -e /dev/vmm; then
+        vmm_names=$(ls /dev/vmm)
+        others=$(printf '%s\n' "$vmm_names" | awk 'NF && $0!="hfs-test0" {printf "%s ", $0}')
+        test -z "$others" || refuse_guest0 "other vmm contexts: $others"
+    fi
+    test "$(swapinfo -k | awk 'NR>1 {used+=$3} END {print used+0}')" -eq 0 ||
+        refuse_guest0 'swap is in use'
+    test "$(sysrc -f /zroot/bhyve/homelabfs-lab/hfs-test0/hfs-test0.conf -n memory)" = 2G ||
+        refuse_guest0 'hfs-test0 config memory is not 2G'
+    available=$(available_bytes)
+    test "$available" -ge 6442450944 ||
+        refuse_guest0 "available $available bytes < 6 GiB (2 GiB guest + 4 GiB host)"
+    echo "admitted: available $available bytes"
+}
 case "$action" in
+    check-guest0)
+        admit_guest0
+        echo 'would run: vm start hfs-test0'
+        ;;
+    start-guest0)
+        admit_guest0
+        if stopped hfs-test0; then vm start hfs-test0; fi
+        ;;
     stop-rocky) stop_vm rocky ;;
     stop-lab) for i in 0 1 2; do stop_vm "hfs-test$i"; done ;;
     start-rocky)

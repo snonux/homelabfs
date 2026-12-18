@@ -31,7 +31,10 @@ VMS = Path(__file__).resolve().with_name("vms.sh")
 # Reviewed vms.sh pin. Re-pinned on 2026-11-08 to the b44 version (d120d8c),
 # which adds the hfs-zq3 direct-launch refusal to start-rocky/start-lab while
 # keeping the post-stop memory guard; older run records keep the 106dae1d pin.
-GUARDED_VMS_SHA256 = "136c8c0b364b7eed99b954bb231456ec3b10e032870260c91c9921eb003de6eb"
+# Re-pinned on 2026-12-18 (task a55 phase 2): vms.sh gains start-guest0 and
+# check-guest0 only (NFS7 plan §4); start-lab, stop-lab, start-rocky and
+# stop-rocky are unchanged; the b44 pin was 136c8c0b.
+GUARDED_VMS_SHA256 = "c22bafb3ffb10a1fafda80ceeb1f506c9a5cd52299782734886e9fc824a6f68f"
 
 
 class Blocked(Exception):
