@@ -74,6 +74,15 @@ type nodes struct {
 	activated *EtcdRead
 	crashOnce map[Key]bool // persist, then fail once (participant-after-persist)
 	forbidden func(Key) bool
+	// parts answers I3 and V1 at the nodes it names (task 255: real
+	// normalnode participants); every other request stays with the fixture.
+	parts map[record.UUID]InstallNodes
+}
+
+// part returns the participant that answers k at node, if any.
+func (n *nodes) part(k Key, node record.UUID) (InstallNodes, bool) {
+	p, ok := n.parts[node]
+	return p, ok && (k.Code == codeI3 || k.Code == codeV1)
 }
 
 func newNodes(t *testing.T) *nodes {
@@ -167,9 +176,16 @@ func (n *nodes) View(_ context.Context, k Key, to record.Launch) (record.Hash, e
 	return sha256.Sum256([]byte("view at boundary")), nil
 }
 
-func (n *nodes) Send(_ context.Context, k Key, to record.Launch, r InstallRequest) (Answer, error) {
+func (n *nodes) Send(ctx context.Context, k Key, to record.Launch, r InstallRequest) (Answer, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if p, ok := n.part(k, to.Node); ok {
+		a, err := p.Send(ctx, k, to, r)
+		if err != nil {
+			return a, err
+		}
+		return a, n.send(k)
+	}
 	if _, ok := n.answers[k]; !ok {
 		n.answers[k] = n.answer(to, r)
 	}
@@ -196,9 +212,12 @@ func (n *nodes) answer(to record.Launch, r InstallRequest) Answer {
 	return a
 }
 
-func (n *nodes) Answer(_ context.Context, k Key, _ record.Launch) (Answer, bool, error) {
+func (n *nodes) Answer(ctx context.Context, k Key, to record.Launch) (Answer, bool, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if p, ok := n.part(k, to.Node); ok {
+		return p.Answer(ctx, k, to)
+	}
 	a, ok := n.answers[k]
 	return a, ok, nil
 }
