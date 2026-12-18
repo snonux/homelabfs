@@ -15,8 +15,9 @@ the edits below. Every edit is listed in EDITS and applied only by the
 functions in this file, so the consistency test (test_nfs7_fixtures.py)
 can hold each fixture against the recording: a section no edit names must
 equal the recorded one, and an edited section must keep what the edit
-does not name. Answers the recording does not hold (the guest, `who`) are
-listed in NOT_RECORDED.
+does not name. Answers the recording does not hold (the guest) are
+listed in NOT_RECORDED. W0's second fill (r2, REC_R2) adds what r1 lacked:
+Rocky's `who` over the tools' ssh (empty) and the nmdm device line.
 """
 from pathlib import Path
 import json
@@ -24,6 +25,7 @@ import re
 
 HERE = Path(__file__).resolve().parent
 REC = HERE.parent.parent / 'docs/lab/results/20261218-nfs7/W0-preflight'
+REC_R2 = HERE.parent.parent / 'docs/lab/results/20261218-nfs7-r2/W0-preflight'
 GIB = 1 << 30
 
 # f3_snapshot's sections, in its order (nfs7-window.sh).
@@ -366,6 +368,28 @@ def dnf_listing(dep='gssproxy', repo='baseos', section_name='Installing dependen
             % (ver, section_name, dep, ver, repo))
 
 
+def who():
+    """Rocky's `who` over the driver's ssh (no tty), recorded in r2's
+    b4-who.txt as an od dump: a lone '0000000' means it printed nothing."""
+    lines = (REC_R2 / 'b4-who.txt').read_text().splitlines()
+    i = next(n for n, l in enumerate(lines) if l.startswith("## who over the driver's ROCKY ssh"))
+    assert lines[i + 1] == '0000000' and lines[i + 2].startswith('(od of the output above'), lines[i:i + 3]
+    return ''
+
+
+def nmdm():
+    """`ls -l /dev/nmdm-rocky.1B` from r2's f3.txt console section."""
+    return next(l for l in (REC_R2 / 'f3.txt').read_text().splitlines() if l.endswith(' /dev/nmdm-rocky.1B')) + '\n'
+
+
+def dnf_listing_r2():
+    """`dnf --assumeno install nfs-utils` as r2's W1 dry run recorded it
+    (dryrun/W1.log): nfs-utils and 9 hard dependencies, rpcbind among them."""
+    lines = (REC_R2.parent / 'dryrun/W1.log').read_text().splitlines()
+    a = lines.index('Dependencies resolved.')
+    return '\n'.join(lines[a:lines.index('Operation aborted.') + 1]) + '\n'
+
+
 def _not_recorded():
     global RUNNING
     RUNNING = re.search(r'Running \(\d+\)', next(r for r in section(f3_a(), 'vm list') if r.startswith('rocky '))).group(0)
@@ -390,9 +414,11 @@ def _not_recorded():
         'lsinitrd': next(l for l in section(parse(recorded('rocky-extra.txt')), 'udev naming')
                          if l.startswith('ID_NET_LINK_FILE=')).split('=', 1)[1].lstrip('/') + '\n',
         # Guest, f3 and console answers W0 did not read.
-        'who': 'root pts/0\n',  # Rocky's `who` with the operator's root ssh only: not recorded
+        # B4's refusal cases (r2 recorded `who` empty): a root login on a
+        # tty from the LAN gateway, and another user on the VNC console's tty1.
+        'who (root on a tty)': 'root     pts/0        2026-12-18 12:03 (%s)\n' % L['route_default'].split()[2],
+        'who (another user)': 'user1    tty1         2026-12-18 12:03\n',
         'uname -a@hfs-test0': 'FreeBSD hfs-test0\n',  # the guest was not read in W0
-        'nmdm': 'crw-rw----  1 root  dialer  0x9b Dec 17 12:27 /dev/nmdm-rocky.1B\n',  # not listed in W0
         # Rocky's LAN in the forms nfs7-rocky.sh reads (recorded values).
         'ip -o -4 addr show': '2: %s    inet %s scope global %s\n' % (L['if'], L['addr'], L['if']),
         'ip -o -4 addr show (C)': '2: %s    inet %s scope global %s\n5: %s    inet %s scope global %s\n'
@@ -403,6 +429,8 @@ def _not_recorded():
         'ip route get f3 (C)': '%s dev %s src %s\n' % (F3_IP, NIC_IF, ROCKY_IP),
         'nmcli connection names': ''.join(l.split(':')[0] + '\n' for l in section(rocky_a(), 'nmcli')),
         'udevadm (pinned)': udev_lan('/etc/systemd/network/10-hfs-lan.link'),
+        # R1's refusal case: rpcbind still listening (r2: nothing listened, rpcbind not installed).
+        'ss port 111 (listening)': 'tcp   LISTEN 0      4096         *:111             *:*\n',
         # Packages (versions from the recorded dnf cache).
         'rpm -q nfs-utils (installed)': 'nfs-utils-%s.x86_64\n' % ver.split(':', 1)[1],
         'dnf listing': dnf_listing(),

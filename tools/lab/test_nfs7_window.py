@@ -603,7 +603,7 @@ class Hosts:
         for name, text in (('zrepl', fx.zrepl_dump()), ('kernel', fx.kernel() + '\n'),
                            ('devices-A', fx.devices_line('A')), ('devices-C', fx.devices_line('C')),
                            ('links-C', fx.ip_link_c()), ('guids.json', json.dumps(fx.guids())),
-                           ('who', fx.NOT_RECORDED['who']), ('guest-uname', fx.NOT_RECORDED['uname -a@hfs-test0'])):
+                           ('who', fx.who()), ('guest-uname', fx.NOT_RECORDED['uname -a@hfs-test0'])):
             (rec / name).write_text(text)
         self.world('running')
         self.env = dict(os.environ, T=str(self.t), SCRIPT=str(SCRIPT), LABDIR=str(self.lab),
@@ -650,6 +650,9 @@ def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+FILL_README = (fx.REC_R2.parent / 'README.md').read_text()  # r2's fill README, recorded
+
+
 def produce(cls):
     """The whole window W0-W9 with --apply through the real steps. Returns
     the hosts, per step the journal lines after it, and per step the calls."""
@@ -658,6 +661,7 @@ def produce(cls):
     if p.returncode:
         raise AssertionError(p.stderr)
     after, logs = {}, {}
+    (h.e / 'README.md').write_text(FILL_README)  # the fill's own README; W9 must keep it
     h.log()
     for step in STEPS:
         if step == 'W0':
@@ -691,6 +695,13 @@ class Rollback(unittest.TestCase):
         h.log()
         p = h.main('rollback', *(['--apply'] if apply else []))
         return p, h.log()
+
+    def test_w9_keeps_the_fill_readme(self):
+        self.assertEqual((self.h.e / 'README.md').read_text(), FILL_README)
+        self.assertTrue((self.h.e / 'W9-README.md').read_text().startswith('# NFS7 window %s' % RUN))
+        (self.h.e / 'W9-README.2.md').write_text('kept')
+        p = self.h.bash('E=%s; w9_readme' % self.h.e)
+        self.assertEqual(p.stdout.strip(), str(self.h.e / 'W9-README.3.md'))
 
     def test_the_real_steps_journal_volume_w6_and_its_verdict(self):
         w4 = self.after['W4']
@@ -739,7 +750,8 @@ class Rollback(unittest.TestCase):
         self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
         changes = [c for c, e in zip(calls(log), log) if not read_only(e)]
         self.assertEqual(changes, ['nfs7-serve.sh pin --run %s --set --apply' % RUN])
-        self.assertTrue((self.h.e / 'README.md').read_text().startswith('PINNED %s' % RUN))
+        self.assertTrue((self.h.e / 'PINNED.md').read_text().startswith('PINNED %s' % RUN))
+        self.assertEqual((self.h.e / 'README.md').read_text(), FILL_README)
 
     def test_rocky_pin_without_f3_marker_stops_rollback_and_w9(self):
         """Section 5a: a mount only Rocky's pin-check sees (no f3 marker yet)

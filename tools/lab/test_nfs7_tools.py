@@ -339,6 +339,7 @@ ROCKY_FAKES = {
 esac''',
     'needs-restarting': LOG + 'exit 0',
     'systemctl': LOG + 'echo disabled',
+    'ss': LOG + 'cat "$FAKE/ss-111" 2>/dev/null; true',
     'mount.nfs': 'exit 0',
     'ip': LOG + '''case "$*" in
 "-o link show") cat "$FAKE/ip-link" ;;
@@ -373,7 +374,7 @@ def rocky_host(rig, phase='C'):
     nr, c = fx.NOT_RECORDED, '' if phase == 'A' else ' (C)'
     files = {'ip-link': nr['ip -o link show' + c], 'ip-route-get': nr['ip route get f3 (C)'],
              'ip-route-default': fx.lan()['route_default'] + '\n', 'conns': nr['nmcli connection names'],
-             'rpm-installed': nr['rpm -q nfs-utils (installed)'], 'dnf-list': nr['dnf listing'],
+             'rpm-installed': nr['rpm -q nfs-utils (installed)'], 'dnf-list': fx.dnf_listing_r2(),
              'dnf-history': nr['dnf history'], 'chains': fx.nft_chains(), 'nft-out': nr['nft out chain (C)'],
              'rpm-missing': fx.section(fx.rocky_a(), 'rpm')[0] + '\n'}
     for name, text in files.items():
@@ -465,6 +466,42 @@ class Rocky(unittest.TestCase):
         p = self.rk('rollback', '--apply', '--packages')
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn('dnf -y history undo 42', p.calls)
+
+    def test_prep_packages_disables_the_rpcbind_it_installs(self):
+        """R1: r2's recorded transaction installs rpcbind (Rocky's preset
+        enables it): W1 disables and stops it at once, then nothing may
+        listen on port 111; the rollback names what happens to it."""
+        self.assertIn(' rpcbind ', fx.dnf_listing_r2())
+        off = 'systemctl disable --now rpcbind.socket rpcbind.service'
+        p = self.rk('prep-packages')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn('+ ' + off, p.stdout)
+        self.assertNotIn(off, p.calls)
+        p = self.rk('prep-packages', '--apply')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(off, p.calls)
+        self.assertLess(p.calls.index([c for c in p.calls if '-y install' in c][0]), p.calls.index(off))
+        journal = (self.keep / 'rocky.journal').read_text()
+        self.assertIn('intent rpcbind-off', journal)
+        self.assertIn('result rpcbind-off rc=0', journal)
+        p = self.rk('rollback', '--apply')
+        self.assertIn('stay disabled', p.stdout)
+        p = self.rk('rollback', '--apply', '--packages')
+        self.assertIn('undone by removing rpcbind', p.stdout)
+
+    def test_prep_packages_leaves_an_rpcbind_it_did_not_install(self):
+        listing = ''.join(l + '\n' for l in fx.dnf_listing_r2().splitlines() if not l.startswith(' rpcbind '))
+        (self.r.fake / 'dnf-list').write_text(listing)
+        p = self.rk('prep-packages', '--apply')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertFalse([c for c in p.calls if 'disable' in c])
+        self.assertIn('left as it is', p.stdout)
+
+    def test_prep_packages_fails_if_port_111_listens(self):
+        (self.r.fake / 'ss-111').write_text(fx.NOT_RECORDED['ss port 111 (listening)'])
+        p = self.rk('prep-packages', '--apply')
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn('port 111', p.stderr)
 
     def test_prep_net_applies_and_checks(self):
         p = self.rk('prep-net', '--apply')
@@ -982,6 +1019,7 @@ READ_ONLY_CALLS = [
     r'vm list', r'vm switch list', r'ifconfig \S+', r'sysrc -f \S+ (-n \S+|-a)', r'sha256 -q \S+',
     r'sysctl( -n)? [a-z_.]+', r'pfctl( -a \S+)? -s \S+', r'rpm -q .*', r'dnf .*--assumeno.*',
     r'dnf history (info|list).*', r'needs-restarting -r', r'systemctl (is-active|is-enabled|show|status) .*',
+    r'ss -Hlntu .*',
     r'ip (-o link show|-o -4 addr show dev \S+|-br .*|route get \S+|route show default)', r'nmcli -t( -f NAME)? connection show',
     r'nft (list table inet hfsnfs7|-a list chains|list chain inet hfsnfs7 out)',
 ]
