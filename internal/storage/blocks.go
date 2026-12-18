@@ -232,6 +232,7 @@ func (s *Store) openIndex(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	_ = s.point(ctx, failpoint.StorageIndexCreated)
 	s.useIndex(ix)
 	if err = s.checkPrivate(ctx, indexFile, false); err != nil {
 		_ = ix.Close()

@@ -45,6 +45,10 @@ type crashCase struct {
 	Ops      int
 	// CutNth is the segment.after-create hit of armRestart's first child.
 	CutNth uint64
+	// Progress plants, in every reopen's progress root, what a kill at one
+	// step of apply's progress publication leaves (plantProgress, task
+	// g65). The service never publishes progress at S4.
+	Progress string
 	// Reuse runs the case with storage.Config.Reuse on (task k55, S5):
 	// every start reuses the latest workspace (reuse_test.go).
 	Reuse bool
@@ -61,16 +65,28 @@ func (c crashCase) name() string {
 	if c.CutNth != 0 {
 		s += fmt.Sprintf("/cut%d", c.CutNth)
 	}
+	if c.Seed != 1 {
+		s += fmt.Sprintf("/seed%d", c.Seed)
+	}
+	if c.Progress != "" {
+		s += "/progress-" + c.Progress
+	}
 	if c.Reuse {
 		s += "/reuse"
 	}
 	if c.Trim {
 		s += "/trim"
 	}
-	if c.Seed != 1 {
-		s += fmt.Sprintf("/seed%d", c.Seed)
-	}
 	return s
+}
+
+// row is the coverage table row of the case: its point, or its progress
+// leftover (task g65).
+func (c crashCase) row() failpoint.Name {
+	if c.Progress != "" {
+		return failpoint.Name("progress." + c.Progress)
+	}
+	return c.Hook
 }
 
 // durable reports whether the in-flight command's frame is durable when
@@ -82,7 +98,9 @@ func (c crashCase) durable() bool {
 	}
 	switch c.Hook {
 	case failpoint.ApplyBeforeApply, failpoint.ApplyAfterApply, failpoint.StorageOverlayBuilt,
-		failpoint.StoragePayloadWritten, failpoint.StorageSumUpdated, failpoint.StorageApplyMerged:
+		failpoint.StoragePayloadWritten, failpoint.StorageSumUpdated, failpoint.StorageApplyMerged,
+		failpoint.StorageObjectDir, failpoint.StorageObjectIdentity, failpoint.StorageObjectPayload,
+		failpoint.StoragePayloadUnlinked:
 		return c.Arm != armReap
 	}
 	return false
@@ -115,14 +133,18 @@ func latestWorkspace(base string) uint64 {
 
 // reopen serves the volume again through the real open path in a fresh
 // workspace. At the index reset point the crashed workspace's index.db is
-// planted in the new data root; mutant keeps it there.
-func reopen(t *testing.T, v volume, mutant bool) (*node, error) {
+// planted in the new data root; mutant keeps it there. A progress step
+// plants its leftover in the new progress root (task g65).
+func reopen(t *testing.T, v volume, mutant bool, progress string) (*node, error) {
 	if v.Reuse {
 		return reopenReuse(t, v, mutant)
 	}
 	reg, ctl := failpoint.NewForTesting()
 	n := attach(t, v, reg)
 	k := latestWorkspace(v.Base) + 1
+	if progress != "" {
+		n.prepare = func(ws string) error { return plantProgress(ws, progress, uid(1000+k-1)) }
+	}
 	planted := plantStale(t, ctl, v, k)
 	if mutant {
 		if _, err := ctl.Enable(failpoint.StorageIndexKeep, failpoint.Rule{Action: failpoint.ReturnError, Err: errors.New("mutant: keep the stale index")}); err != nil {
@@ -202,8 +224,8 @@ func checkPreserved(v volume, k uint64) error {
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
 // crash runs the case's child (two for armRestart and armRecover: the
-// second serves no command, so the model stays the first's) and returns the
-// first's reports.
+// second serves no command, so the model stays the first's) and returns
+// the first's reports.
 func crash(t *testing.T, v volume, c crashCase) (reports, error) {
 	first := c
 	if c.Arm == armRestart {
@@ -263,7 +285,7 @@ func runCase(t *testing.T, c crashCase, mutant bool) result {
 	// Task b65: a volume that confirmed saves always reopens, also after a
 	// kill inside a segment rotation (a65 findings F1 and F2) or inside a
 	// reservation write (d65's F3, handled by task f65): any refusal fails.
-	n, err := reopen(t, v, mutant)
+	n, err := reopen(t, v, mutant, c.Progress)
 	if err != nil {
 		return result{outFailed, err}
 	}
@@ -281,7 +303,7 @@ func runCase(t *testing.T, c crashCase, mutant bool) result {
 		n.close()
 		return result{outFailed, err}
 	}
-	if err = afterReopen(t, v, n, got, creates, c.Arm == armReap, mutant); err != nil {
+	if err = afterReopen(t, v, n, got, creates, c.Arm == armReap, mutant, c.Progress); err != nil {
 		return result{outFailed, err}
 	}
 	return result{outcome: outcome}
@@ -353,7 +375,7 @@ func waitReclaimed(n *node, model map[string][]byte, creates int) error {
 // afterReopen writes once more through the reopened service (which takes
 // the writer through any rotation the kill interrupted), stops it cleanly,
 // reopens a second time and reads everything back. It closes n.
-func afterReopen(t *testing.T, v volume, n *node, got map[string][]byte, creates int, reclaimed, mutant bool) error {
+func afterReopen(t *testing.T, v volume, n *node, got map[string][]byte, creates int, reclaimed, mutant bool, progress string) error {
 	post := []op{{Kind: "create", Name: "after-reopen"}, {Kind: "write", Name: "after-reopen", Data: []byte("written after the reopen")}}
 	want := clone(got)
 	for _, o := range post {
@@ -368,7 +390,7 @@ func afterReopen(t *testing.T, v volume, n *node, got map[string][]byte, creates
 	if err != nil {
 		return err
 	}
-	m, err := reopen(t, v, mutant)
+	m, err := reopen(t, v, mutant, progress)
 	if err != nil {
 		return fmt.Errorf("second reopen: %w", err)
 	}

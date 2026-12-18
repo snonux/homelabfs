@@ -16,6 +16,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/index"
 )
@@ -211,6 +212,7 @@ func (s *Store) ensureObject(ctx context.Context, d Descriptor, reset bool) erro
 			return err
 		}
 	}
+	_ = s.point(ctx, failpoint.StorageObjectDir)
 	raw, err := jsonBytes(descriptorWire{"HOMELABFS-OBJECT", 1, toID(d.Object), d.Kind, d.Creation.String()})
 	if err != nil {
 		return err
@@ -221,6 +223,7 @@ func (s *Store) ensureObject(ctx context.Context, d Descriptor, reset bool) erro
 	if err = s.data.SyncDir(ctx, dir); err != nil {
 		return err
 	}
+	_ = s.point(ctx, failpoint.StorageObjectIdentity)
 	if d.Kind != fsapi.Regular {
 		return nil
 	}
@@ -249,6 +252,7 @@ func (s *Store) ensureObject(ctx context.Context, d Descriptor, reset bool) erro
 			return err
 		}
 	}
+	_ = s.point(ctx, failpoint.StorageObjectPayload)
 	if err = f.Sync(ctx); err != nil {
 		return err
 	}
@@ -454,6 +458,7 @@ func (s *Store) initialize(ctx context.Context) error {
 		if e = writeExclusive(ctx, role.fs, "format.json", raw); e != nil {
 			return e
 		}
+		_ = s.point(ctx, failpoint.StorageFormatMarker)
 		for _, dir := range []string{"checkpoints", "staging"} {
 			if e = role.fs.Mkdir(ctx, dir, 0o700); e != nil {
 				return e
@@ -464,6 +469,7 @@ func (s *Store) initialize(ctx context.Context) error {
 				return e
 			}
 		}
+		_ = s.point(ctx, failpoint.StorageFormatDirs)
 		if e = role.fs.SyncDir(ctx, "."); e != nil {
 			return e
 		}
