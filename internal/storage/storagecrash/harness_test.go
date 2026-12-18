@@ -205,17 +205,17 @@ func runChild(t *testing.T, v volume, c crashCase) (acked map[int]bool, inFlight
 	if err != nil {
 		return nil, 0, false, err
 	}
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestCrashChild$", "-test.count=1")
 	cmd.Env = append(os.Environ(), childEnv+"="+string(raw))
 	cmd.ExtraFiles = []*os.File{w}
 	var out strings.Builder
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err = cmd.Start(); err != nil {
-		w.Close()
+		_ = w.Close()
 		return nil, 0, false, err
 	}
-	w.Close()
+	_ = w.Close()
 	acked, inFlight = map[int]bool{}, -1
 	done := false
 	scan := bufio.NewScanner(r)
