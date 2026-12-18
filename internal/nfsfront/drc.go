@@ -208,6 +208,14 @@ func (c *Config) defaults() error {
 	if c.References == 0 {
 		c.References = DefaultReferences
 	}
+	switch {
+	case c.OpenHandles == 0:
+		c.OpenHandles = DefaultOpenHandles
+	case c.OpenHandles < 0:
+		c.OpenHandles = 0
+	case c.OpenHandles > maxOpenHandles:
+		return fmt.Errorf("nfsfront: %w: open handle cache bound", fsapi.Invalid)
+	}
 	if c.IdleRelease < time.Second || c.References < 1 || c.References > maxReferences {
 		return fmt.Errorf("nfsfront: %w: idle release below one second or reference bound", fsapi.Invalid)
 	}

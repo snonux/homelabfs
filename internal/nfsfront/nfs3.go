@@ -197,28 +197,11 @@ func (s *Server) attr(ctx context.Context, cred fsapi.Cred, id fsapi.ObjectID) (
 	if res.Attr == nil {
 		return nil, fsapi.IO
 	}
-	return res.Attr, liveAttr(res.Attr)
-}
-
-// withOpen runs fn with a service open handle and always releases it. NFS is
-// stateless: no handle outlives one call, so a restart loses nothing.
-func (s *Server) withOpen(ctx context.Context, cred fsapi.Cred, id fsapi.ObjectID, access fsapi.AccessMode, fn func(fsapi.OpenHandle, fsapi.UUID) error) error {
-	res, err := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Open, Object: id, Flags: fsapi.OpenFlags{Access: access}})
-	if err != nil {
-		return err
+	if err := liveAttr(res.Attr); err != nil {
+		s.dropDeleted(ctx, id)
+		return res.Attr, err
 	}
-	var ferr error = fsapi.IO
-	if res.Attr != nil {
-		ferr = liveAttr(res.Attr)
-	}
-	if ferr == nil {
-		ferr = fn(res.Handle, res.Generation)
-	}
-	_, rerr := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Release, Handle: res.Handle, Generation: res.Generation})
-	if ferr != nil {
-		return ferr
-	}
-	return rerr
+	return res.Attr, nil
 }
 
 // fileHandle reads an nfs_fh3. ok is false for undecodable arguments; a
@@ -372,7 +355,7 @@ func (s *Server) read(ctx context.Context, c *call, e *encoder) bool {
 	}
 	count = min(count, uint32(s.c.IOBytes))
 	var data []byte
-	err := s.withOpen(ctx, c.cred, id, fsapi.ReadOnly, func(h fsapi.OpenHandle, g fsapi.UUID) error {
+	err := s.withOpen(ctx, c.cred, c.epoch, id, fsapi.ReadOnly, func(h fsapi.OpenHandle, g fsapi.UUID) error {
 		res, err := s.do(ctx, c.cred, fsapi.Command{Operation: fsapi.Read, Handle: h, Generation: g, Offset: int64(offset), Size: int64(count)})
 		data = res.Data
 		return err
@@ -422,7 +405,7 @@ func (s *Server) write(ctx context.Context, c *call, e *encoder) bool {
 		return true
 	}
 	var written int64
-	err := s.withOpen(ctx, c.cred, id, fsapi.WriteOnly, func(h fsapi.OpenHandle, g fsapi.UUID) error {
+	err := s.withOpen(ctx, c.cred, c.epoch, id, fsapi.WriteOnly, func(h fsapi.OpenHandle, g fsapi.UUID) error {
 		res, err := s.do(ctx, c.cred, fsapi.Command{Operation: fsapi.Write, Handle: h, Generation: g, Offset: int64(offset), Data: data})
 		if err != nil {
 			return err

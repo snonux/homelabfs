@@ -26,7 +26,9 @@ import (
 // The drop is the "release" of the observer rule: the service reaps the
 // orphan when its last reference ends. Open handles still live for one call
 // only: a handle reused across calls would skip the open's per-credential
-// permission check (decision recorded with task 265).
+// permission check (decision recorded with task 265). Task h55 caches
+// them in this table per caller identity and access mode, re-checked on
+// reuse and dropped by the same rules (opencache.go).
 
 // Defaults of the reference table.
 const (
@@ -54,15 +56,19 @@ type ref struct {
 	unlinked bool // drop when the last call in flight ends
 	pending  bool // the service refused its retirement: reap when free
 	names    []nameKey
-	elem     *list.Element // in lru while held
+	elem     *list.Element          // in lru while held
+	opens    map[openKey]*openEntry // cached open handles (opencache.go)
 }
 
-// release is one reference the table gave up: Forget its lookup (held) or
-// offer the orphan for reclaim (reap).
+// release is one reference the table gave up: Forget its lookup (held),
+// offer the orphan for reclaim (reap), or Release a cached open handle
+// (handle not zero, opencache.go).
 type release struct {
-	id   fsapi.ObjectID
-	cred fsapi.Cred
-	reap bool
+	id     fsapi.ObjectID
+	cred   fsapi.Cred
+	reap   bool
+	handle fsapi.OpenHandle
+	gen    fsapi.UUID
 }
 
 type refTable struct {
@@ -73,10 +79,15 @@ type refTable struct {
 	refs  map[fsapi.ObjectID]*ref
 	names map[nameKey]fsapi.ObjectID
 	lru   *list.List // held references, most recently used first
+
+	// The open-handle cache (opencache.go).
+	openLimit int        // cached handles at most; 0 caches none
+	opens     *list.List // cached handles, most recently used first
+	epoch     uint64     // epoch of the last admitted call
 }
 
 func newRefTable(idle time.Duration, limit int, now func() time.Time) *refTable {
-	return &refTable{now: now, idle: idle, limit: limit, refs: make(map[fsapi.ObjectID]*ref), names: make(map[nameKey]fsapi.ObjectID), lru: list.New()}
+	return &refTable{now: now, idle: idle, limit: limit, refs: make(map[fsapi.ObjectID]*ref), names: make(map[nameKey]fsapi.ObjectID), lru: list.New(), opens: list.New()}
 }
 
 func (t *refTable) entry(id fsapi.ObjectID) *ref {
@@ -95,8 +106,10 @@ func (t *refTable) touch(r *ref) {
 	}
 }
 
-// remove forgets r and its names; it returns what r held.
+// remove forgets r and its names; it returns what r held, its cached open
+// handles first.
 func (t *refTable) remove(r *ref) []release {
+	out := t.dropOpens(r)
 	delete(t.refs, r.id)
 	for _, k := range r.names {
 		if t.names[k] == r.id {
@@ -108,12 +121,12 @@ func (t *refTable) remove(r *ref) []release {
 		r.elem = nil
 	}
 	if r.held {
-		return []release{{id: r.id, cred: r.cred}}
+		return append(out, release{id: r.id, cred: r.cred})
 	}
 	if r.pending {
-		return []release{{id: r.id, cred: r.cred, reap: true}}
+		return append(out, release{id: r.id, cred: r.cred, reap: true})
 	}
-	return nil
+	return out
 }
 
 // begin counts a call in flight on each of ids.
@@ -143,7 +156,7 @@ func (t *refTable) end(ids []fsapi.ObjectID) []release {
 		if r.inflight--; r.inflight > 0 {
 			continue
 		}
-		if !r.held || r.unlinked {
+		if r.unlinked || !r.held && len(r.opens) == 0 {
 			out = append(out, t.remove(r)...)
 		}
 	}
@@ -274,7 +287,7 @@ func (t *refTable) unlinked(id fsapi.ObjectID) []release {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	r := t.refs[id]
-	if r == nil || !r.held {
+	if r == nil || !r.held && len(r.opens) == 0 {
 		return nil
 	}
 	r.unlinked = true
@@ -290,7 +303,7 @@ func (t *refTable) expire() []release {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.now()
-	var out []release
+	out := t.expireOpens(now)
 	for e := t.lru.Back(); e != nil; {
 		r := e.Value.(*ref)
 		e = e.Prev()
@@ -317,14 +330,14 @@ func (t *refTable) drain() []release {
 	return out
 }
 
-// holds reports whether a front-end reference holds id: a held lookup or a
-// call in flight. A refusal it causes is remembered, so the object is
-// offered again when the last call on it ends.
+// holds reports whether a front-end reference holds id: a held lookup, a
+// call in flight or a cached open handle. A refusal it causes is
+// remembered, so the object is offered again when the last of them ends.
 func (t *refTable) holds(id fsapi.ObjectID) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	r := t.refs[id]
-	if r == nil || !r.held && r.inflight == 0 {
+	if r == nil || !r.held && r.inflight == 0 && len(r.opens) == 0 {
 		return false
 	}
 	if !r.held {
@@ -351,11 +364,15 @@ func (s *Server) HeldReferences() int { return s.refs.held() }
 
 // releaseAll gives up released references: Forget for a held lookup, Reap
 // of the one object for an orphan whose retirement a call in flight
-// refused. A failed Forget is counted as leaked (see settle).
+// refused, Release for a cached open handle. A failed Forget or Release is
+// counted as leaked (see settle).
 func (s *Server) releaseAll(ctx context.Context, out []release) {
 	for _, r := range out {
 		cmd := fsapi.Command{Operation: fsapi.Forget, Object: r.id, Count: 1}
-		if r.reap {
+		switch {
+		case r.handle != 0:
+			cmd = fsapi.Command{Operation: fsapi.Release, Handle: r.handle, Generation: r.gen}
+		case r.reap:
 			cmd = fsapi.Command{Operation: fsapi.Reap, Object: r.id}
 		}
 		if _, err := s.do(ctx, r.cred, cmd); err != nil && !r.reap {

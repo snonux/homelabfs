@@ -233,36 +233,33 @@ func TestNoServerReferenceOutlivesItsRule(t *testing.T) {
 	c.lookup(root, "missing")
 	c.commit(fh)
 	var lookups, forgets, opens, releases uint64
-	for _, cmd := range g.commands() {
-		switch cmd.Operation {
-		case fsapi.Lookup, fsapi.Create:
-			lookups++
-		case fsapi.Forget:
-			forgets += cmd.Count
-		}
-		switch cmd.Operation {
-		case fsapi.Open, fsapi.Create:
-			opens++
-		case fsapi.Release:
-			releases++
+	count := func() {
+		lookups, forgets, opens, releases = 0, 0, 0, 0
+		for _, cmd := range g.commands() {
+			switch cmd.Operation {
+			case fsapi.Lookup, fsapi.Create:
+				lookups++
+			case fsapi.Forget:
+				forgets += cmd.Count
+			}
+			switch cmd.Operation {
+			case fsapi.Open, fsapi.Create:
+				opens++
+			case fsapi.Release:
+				releases++
+			}
 		}
 	}
-	// The failed lookup of "missing" acquired nothing; "f" is kept once.
-	if held := r.srv.HeldReferences(); lookups-1 != forgets+1 || held != 1 || opens != releases || opens == 0 {
+	count()
+	// The failed lookup of "missing" acquired nothing; "f" is kept once,
+	// with its read and write handles cached (task h55).
+	if held := r.srv.HeldReferences(); lookups-1 != forgets+1 || held != 1 || opens != releases+2 || r.srv.CachedHandles() != 2 {
 		t.Fatalf("references kept: lookups %d forgets %d held %d opens %d releases %d", lookups, forgets, held, opens, releases)
 	}
 	r.stop()
-	lookups, forgets = 0, 0
-	for _, cmd := range g.commands() {
-		switch cmd.Operation {
-		case fsapi.Lookup, fsapi.Create:
-			lookups++
-		case fsapi.Forget:
-			forgets += cmd.Count
-		}
-	}
-	if lookups-1 != forgets {
-		t.Fatalf("references kept after Close: lookups %d forgets %d", lookups, forgets)
+	count()
+	if lookups-1 != forgets || opens != releases {
+		t.Fatalf("references kept after Close: lookups %d forgets %d opens %d releases %d", lookups, forgets, opens, releases)
 	}
 }
 

@@ -232,6 +232,7 @@ func (s *Server) checked(ctx context.Context, c *call) []byte {
 	d := *c.args
 	ids := s.argHandles(&d, c.proc)
 	s.refs.begin(c.cred, ids)
+	s.checkCache(ctx, c.epoch)
 	defer func() {
 		s.releaseAll(ctx, s.refs.end(ids))
 		s.releaseAll(ctx, s.refs.expire())
