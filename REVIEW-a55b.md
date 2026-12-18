@@ -98,3 +98,100 @@ NON-BLOCKING:
 
 Verdict: BLOCKED
 ```
+
+```text
+Review round 2 for task a55b (branch claude/worker-card-task-vyp1va, 072225e)
+Host: vm (uname -n), cloud container; no `ask` CLI, no crap-check (not blockers).
+New commits: a75e4c5 (W1b dry-run projection, round-1 fixes), 072225e
+(fixtures from W0's recording, phases A/B/C, whole-window dry run).
+Still merges cleanly onto origin/main (git merge-tree rc 0). No Go code
+changed.
+
+Checks run:
+- tools/lab discover: 941 tests, 2 failures, 28 skipped. The 2 failures are
+  test_nfs_scripts nfs-cost "ss missing", which fail the same way at the
+  merge base (round 1).
+- shellcheck 0.12.0 (pip shellcheck-py) on tools/lab/nfs7-*.sh, at base
+  611ec1c and at 072225e: the same single SC1091 note (nfs7-rehearse.sh),
+  so no new finding. test_nfs7_tools, test_nfs7_rehearse,
+  test_rocky_iormesh_check, test_vms_sh with shellcheck present: 131 OK,
+  1 skipped.
+- Doc checks on the task commit: check_doc_size OK, check_readme_size OK,
+  doc_index check OK, check_links --live OK, tools/docs unit tests OK.
+  NFS7-window-plan.md is at 600 lines (limit) and NFS7-lan-pin.md at 134.
+  On this review branch, doc_index fails only because of REVIEW-a55b.md
+  itself (a review artifact, not task content).
+- W1b dry run on recorded phase A (plan, preflight, W0/W1 passed):
+  "dry run: admission projected as after stop-rocky (... W0's M0
+  14252776896 + 12 GiB)", "+ vms.sh ... start-rocky", RESULT PASS W1b. No
+  call that changes state. M0 equals the README's 13.27 GiB.
+- Mutants, rerunning round 1 (tests: test_nfs7_blockers + test_nfs7_fixtures):
+  all 7 killed, including the prune-count mutant that survived round 1.
+  New mutants: 4 tried, 2 killed:
+  KILLED   projected memory m0 + 13 GiB instead of + 12 GiB
+  KILLED   dry run skips the projection (13 failing)
+  SURVIVED project_stopped drops every vmm context, not only rocky's
+  SURVIVED W5b-slots.txt appended (>>) again instead of overwritten
+- Planted fixture edits against the recording (test_nfs7_fixtures), 4 of 4
+  caught by Consistency.test_every_phase_against_the_recording:
+  hfs-test1 Running in phase A; B3 returns 11G instead of Rocky's 12G;
+  LAN_MAC ...:85; network1 at function 0 in phase C.
+
+Round-1 BLOCKING: fixed. A W1b dry run with rocky under vmm passes. The
+admission is judged on the stop's projection (rocky Stopped, its context
+dropped, M0 + 12 GiB); other VMs, foreign VMs, daemons and swap are read
+live. The messages are true ("Rocky is running and was not stopped"; the
+apply timeout names the real state). Tests: W1bDryRun and WholeWindowDryRun.
+
+Round-1 NON-BLOCKING: the prune-count mutant is now killed (new
+Replication case). The slot_after comment is moved. W5b-slots.txt is
+overwritten again, but no test pins it (mutant survives).
+
+Observer requirement (fixtures from W0's recording): met for the window
+driver. nfs7_fixtures.py derives A, B, B-guest and C from f3.txt,
+rocky-alias.txt, zrepl-full-0737.txt and guids-0733.txt, with every edit
+listed in EDITS and the unrecorded answers in NOT_RECORDED.
+test_nfs7_window.py holds no hand-written host state (grep for vm list,
+vmm, sysctl, nmcli, enp0s5, devices lines, zrepl: only command kinds and
+fx.vary variations). The W0-W9 dry run walks A/B/C with read-only calls
+only, and the consistency test fails on each contradiction planted above.
+
+BLOCKING:
+- tools/lab/test_nfs7_blockers.py:461-477 (LAN_FAKES), :236 and :246
+  (SlotModel's CONF_REAL = T.CONF, T.vm_list()): hand-written Rocky and f3
+  state is still in the window tests. The fake `nmcli` invents a connection
+  UUID `0123-uuid`, but the recording has
+  `enp0s5:7e548eda-d2b1-4766-8c8c-98e331ac0e30:802-3-ethernet:enp0s5`
+  (W0-preflight/rocky-alias.txt:24). The fake `ip -o -4 addr show` / `-o
+  link show` lines and `udevadm` output are made up rather than listed in
+  NOT_RECORDED. rocky.conf and vm list come from test_nfs7_tools' own
+  strings, not from f3.txt's rocky.conf / vm list sections. This
+  contradicts the observer requirement and the 072225e commit message
+  ("test_nfs7_window.py, test_nfs7_blockers.py: no hand-written host state
+  left"). The worker's own Gaps paragraph admits it, so the claim is
+  false. The guard test_nfs7_fixtures.NoHandWrittenHosts cannot see it:
+  its markers (test_nfs7_fixtures.py, `markers = (...)`) contain no
+  nmcli/ip/enp0s5/udevadm/rocky.conf marker. To see it: grep -n
+  "0123-uuid\|T.CONF\|T.vm_list" tools/lab/test_nfs7_blockers.py.
+  Fix: take LanPin's addr, MAC and connection (name, UUID, interface
+  binding) from fx.rocky_a(), and SlotModel's rocky.conf and vm list from
+  fx.f3_a(). Put the answers the recording lacks (`ip -o` forms,
+  GENERAL.CON-UUID, udevadm) into NOT_RECORDED, made from recorded values.
+  Add nmcli/udevadm/`link/ether`/`network0_` markers to NoHandWrittenHosts.
+
+NON-BLOCKING:
+- nfs7-window.sh project_stopped: no test has a stray non-rocky vmm context
+  (for example a stale hfs-test0 context while vm list shows it Stopped).
+  The mutant that drops every context survives, so a projection that hid
+  such a context would pass. Add a W1bDryRun case.
+- slot_line_ok: no test pins the overwrite of W5b-slots.txt (the mutant
+  survives). For example, run slot_line_ok twice and assert one start's
+  lines.
+- WholeWindowDryRun enters the predecessors as passed rather than chaining
+  real applies. That is stated in its docstring and acceptable for a
+  dry-run walk.
+- NFS7-window-plan.md sits at the 600-line limit; the next text goes to
+  NFS7-lan-pin.md.
+
+Verdict: BLOCKED
+```
