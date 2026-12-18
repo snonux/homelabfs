@@ -9,8 +9,12 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/nfsfront"
 )
@@ -66,6 +70,23 @@ type nfsReady struct {
 	VolumeID     string `json:"volume_id"`
 	Generation   string `json:"generation"`
 	LogicalBytes int64  `json:"logical_bytes"`
+	// FailForGood, DrillHold and RefuseAll declare the hard-mount controls
+	// of task 865: SIGUSR1 fails the volume for good, SIGUSR2 holds the
+	// authority (drill only), and a refuse-all lifetime opens no volume.
+	// nfs7-serve.sh refuses to signal a lifetime that did not declare them.
+	FailForGood bool `json:"fail_for_good"`
+	DrillHold   bool `json:"drill_hold"`
+	RefuseAll   bool `json:"refuse_all"`
+}
+
+// nfsServeSignals catches nfs-serve's hard-mount signals (task 865):
+// SIGUSR1 (fail for good) and SIGUSR2 (drill hold). Without the handler Go's
+// default action would end the process, and a hard mount would retry the
+// stopped server without end. Tests replace it.
+var nfsServeSignals = func() (<-chan os.Signal, func()) {
+	sigs := make(chan os.Signal, 4)
+	signal.Notify(sigs, syscall.SIGUSR1, syscall.SIGUSR2)
+	return sigs, func() { signal.Stop(sigs) }
 }
 
 // runNFSServe serves the disposable volume over NFSv3 on the configured
@@ -80,6 +101,10 @@ func runNFSServe(ctx context.Context, c Config, output io.Writer, logger *slog.L
 	if n == nil {
 		return errNFSKeysAbsent
 	}
+	// Caught for the whole lifetime, close included: a signal must never end
+	// the process while a hard mount may depend on its answers.
+	sigs, stopSignals := nfsServeSignals()
+	defer stopSignals()
 	local, err := openLocalWith(ctx, c, func(v volumeIdentity) (fsservice.Config, error) { return nfsServiceConfig(v, n.budget) })
 	if err != nil {
 		return err
@@ -108,16 +133,107 @@ func runNFSServe(ctx context.Context, c Config, output io.Writer, logger *slog.L
 	go func() { l.done <- server.Serve(listener) }()
 	logger.Info("disposable NFS front end ready", "listen", listener.Addr().String(), "client", n.client.String(), "volume", c.VolumeID, "logical_bytes", n.budget.LogicalBytes)
 	if err := json.NewEncoder(output).Encode(nfsReady{Profile: validationName, Listen: listener.Addr().String(), Client: n.client.String(), VolumeID: info.Volume.String(),
-		Generation: info.Generation.String(), LogicalBytes: n.budget.LogicalBytes}); err != nil {
+		Generation: info.Generation.String(), LogicalBytes: n.budget.LogicalBytes, FailForGood: true, DrillHold: true}); err != nil {
 		return err
 	}
-	select {
-	case <-ctx.Done():
-		logger.Info("stopping NFS front end", "reason", ctx.Err())
-		return nil
-	case err := <-l.done:
-		l.done = nil
-		return fmt.Errorf("NFS listener: %w", err)
+	for {
+		select {
+		case <-ctx.Done():
+			logger.Info("stopping NFS front end", "reason", ctx.Err())
+			return nil
+		case err := <-l.done:
+			l.done = nil
+			return fmt.Errorf("NFS listener: %w", err)
+		case sig := <-sigs:
+			l.signal(ctx, sig, logger)
+		}
+	}
+}
+
+// signal applies one hard-mount signal (task 865). SIGUSR1 fails the volume
+// for good: BlockAdmission makes the service's final refusal (task 565)
+// answer every volume call NFS3ERR_IO, also while the authority is held
+// (the front end lets the final refusal win over JUKEBOX), and the listener
+// stays up so a hard mount gets that answer. SIGUSR2 is the drill hold: the
+// authority is revoked without stopping, so volume calls answer JUKEBOX
+// until SIGUSR1 or the end of the lifetime. Neither is ever undone.
+func (l *nfsLifetime) signal(ctx context.Context, sig os.Signal, logger *slog.Logger) {
+	switch sig {
+	case syscall.SIGUSR1:
+		l.local.service.BlockAdmission("watchdog")
+		logger.Warn("NFS volume failed for good: every volume call answers NFS3ERR_IO", "signal", "SIGUSR1")
+	case syscall.SIGUSR2:
+		err := l.auth.Revoke(ctx)
+		logger.Warn("NFS authority held (drill): volume calls answer JUKEBOX", "signal", "SIGUSR2", "domain_closed", err == nil)
+	}
+}
+
+// refusedVolume is the service of a refuse-all lifetime: no volume behind
+// it, a final refusal (IO) for good. Its authority is never granted, so the
+// front end answers every volume call from the final refusal before any
+// reaches Dispatch; Dispatch refuses as well.
+type refusedVolume struct{}
+
+func (refusedVolume) Dispatch(context.Context, *fsapi.Request, fsapi.Command) error {
+	return fsapi.Unavailable
+}
+
+func (refusedVolume) FinalRefusal() (fsapi.Errno, bool) { return fsapi.IO, true }
+
+// runNFSRefuseAll serves nfs-serve --refuse-all (task 865): for a daemon
+// that hung, died or cannot reopen its volume. It opens no volume, takes no
+// lock and makes no admin socket; on the configured address it answers NULL
+// and MOUNT, and every volume procedure NFS3ERR_IO, so a hard mount gets an
+// error reply and can be unmounted normally. The root handle it mounts
+// names the configured volume but no object of it.
+func runNFSRefuseAll(ctx context.Context, c Config, output io.Writer, logger *slog.Logger) (retErr error) {
+	n, err := nfsSettingsOf(c)
+	if err != nil {
+		return err
+	}
+	if n == nil {
+		return errNFSKeysAbsent
+	}
+	sigs, stopSignals := nfsServeSignals()
+	defer stopSignals()
+	volume, err := fsapi.ParseUUID(c.VolumeID)
+	if err != nil {
+		return err
+	}
+	auth := nfsfront.NewAuthority() // never granted
+	server, err := nfsfront.New(nfsfront.Config{Enabled: true, Service: refusedVolume{}, Volume: volume, Root: fsapi.ObjectID{Home: volume, Allocation: volume}, IOBytes: 1 << 20,
+		Clients: []netip.Addr{n.client}, AllowUnreservedPorts: n.unreservedPorts, MaxConnections: n.maxConnections, Authority: auth})
+	if err != nil {
+		return err
+	}
+	listener, err := net.Listen("tcp", n.listen.String())
+	if err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	defer func() {
+		if done != nil {
+			retErr = errors.Join(retErr, server.Close(), <-done)
+		}
+		retErr = errors.Join(retErr, auth.Revoke(context.Background()))
+	}()
+	logger.Warn("NFS refuse-all front end ready: no volume opened, every volume call answers NFS3ERR_IO", "listen", listener.Addr().String(), "client", n.client.String(), "volume", c.VolumeID)
+	if err := json.NewEncoder(output).Encode(nfsReady{Profile: validationName, Listen: listener.Addr().String(), Client: n.client.String(), VolumeID: c.VolumeID,
+		LogicalBytes: n.budget.LogicalBytes, FailForGood: true, RefuseAll: true}); err != nil {
+		return err
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			logger.Info("stopping NFS refuse-all front end", "reason", ctx.Err())
+			return nil
+		case err := <-done:
+			done = nil
+			return fmt.Errorf("NFS listener: %w", err)
+		case sig := <-sigs:
+			logger.Info("refuse-all already answers every volume call NFS3ERR_IO; signal ignored", "signal", sig.String())
+		}
 	}
 }
 

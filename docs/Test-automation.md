@@ -356,7 +356,11 @@ nfs11-budget, nfs-cost, nfs5-daemon; any new one too) sources `tools/lab/nfs-gua
    The soft mount then answers errors, the blocked step fails, and cleanup
    unmounts normally. Each signal is printed as a `WATCHDOG` line and kept
    in the run's `watchdog.log`. A knfsd comparison has no hfs server; there
-   the watchdog only reports.
+   the watchdog only reports. **Hard mounts** (NFS7 on rocky.lan, never on
+   the laptop) are not ended by a stopped server: there the watchdog must
+   fail the server, not stop it (`SIGUSR1` to `nfs-serve`, or
+   `nfs-serve --refuse-all` for a hung daemon; task 865, [NFS7 window
+   plan](lab/NFS7-window-plan.md) section 5).
 
 The normal unmount is still the first try; a forced lazy unmount stays a
 failed step. Why: on 2026-12-17 a hung soft loopback mount under

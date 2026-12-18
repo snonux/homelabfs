@@ -374,6 +374,9 @@ func (s *Server) answer(conn *served, peer netip.Addr, msg []byte) (reply []byte
 	}
 	if c.prog == progNFS && c.vers == versNFS && gated(c) {
 		if epoch, held = s.auth.admit(conn); !held {
+			if s.failedForGood() {
+				return failedReply(c), 0, false, ""
+			}
 			s.counters.jukebox.Add(1)
 			return jukebox(c), 0, false, ""
 		}

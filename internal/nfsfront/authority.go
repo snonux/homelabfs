@@ -16,7 +16,9 @@ import (
 //
 //   - While not serving, every NFS procedure that reads or changes the volume
 //     answers NFS3ERR_JUKEBOX before anything reaches the service, so the
-//     client waits and retries and no stale answer is given.
+//     client waits and retries and no stale answer is given. If the service
+//     reports a final refusal (failed for good), it answers NFS3ERR_IO
+//     instead (task 865): that state cannot end, so waiting would hang.
 //   - The domain is the registry of bound connections: a connection is bound
 //     by the first volume call admitted on it, while serving, and stays bound
 //     until its owner goroutine has closed its socket (conn.go). Only a bound
@@ -194,6 +196,28 @@ func gated(c *call) bool {
 func jukebox(c *call) []byte {
 	e := accepted(c.xid, acceptSuccess)
 	fail(e, c.proc, nfs3ErrJukebox)
+	return e.b
+}
+
+// failedForGood reports that the service refuses for good (task 565's
+// FinalRefusal). Checked only for a call that was not admitted: the final
+// refusal wins over the not-serving JUKEBOX (task 865), because a volume
+// that cannot serve again would otherwise keep a hard mount retrying
+// without end. It reads no volume state and nothing reaches the service.
+func (s *Server) failedForGood() bool {
+	fr, ok := s.c.Service.(FinalRefuser)
+	if !ok {
+		return false
+	}
+	_, final := fr.FinalRefusal()
+	return final
+}
+
+// failedReply is the reply to a gated call while not serving and failed
+// for good: NFS3ERR_IO in the procedure's error shape, without attributes.
+func failedReply(c *call) []byte {
+	e := accepted(c.xid, acceptSuccess)
+	fail(e, c.proc, nfs3ErrIO)
 	return e.b
 }
 
