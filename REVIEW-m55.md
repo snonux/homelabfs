@@ -243,3 +243,58 @@ NON-BLOCKING: the missing-segment test above; the fsservice -race run needs
   -timeout over 10 min (694 s); merge 765 from main before merging (clean).
 Verdict: BLOCKED (only B1-doc; B2 and B3 PASS)
 ```
+
+# Review round 3 for task m55
+
+Branch `claude/worker-card-task-8ch9ym` at `57b2c25`; B1 is `aa9eb18` plus
+`5f6aec4` (whose parent is `aa9eb18`). origin/main was `a8ff699`. Cloud
+container, `uname -n`: `vm`, 2026-12-18.
+
+```text
+Review round 3 for task m55
+Checks run:
+(1) B1 alone: aa9eb18 + 5f6aec4 cherry-picked onto origin/main a8ff699:
+  clean, builds, go vet fsservice ok.
+  - go test -count=1 on fsservice and all 22 packages that import it
+    (including the frozen 9p packages and simtest): all ok.
+    fsservice -race: ok (102 s).
+  - Stress loop (6 parallel runs x20 of CommitTailAppendAndSync|
+    CommitTailDamageFound|PrefixCheckIdleAndUnderLoad, 360 iterations):
+    0 failures.
+  - The mutant that returns nil on "missing" is now KILLED by
+    TestPrefixCheckRemovedSegmentStillBlocks (unlink the sealed first
+    segment; the recheck must give ErrPrefixChanged).
+  - Doc: Durability.md "Background check" now says "It holds no lock that
+    a commit needs, except that it decides a missing file under
+    sourceCut's read lock, after any commit in flight (a SEAL rename),
+    for the time of one cursor read." That is true of the code: RLock only
+    after ErrNotExist, released after one cursor read, no other lock
+    held. The summary block makes no claim about locks.
+(2) Head 57b2c25 (merges 765 and 465):
+  - go build ./... ; go vet ./... : ok; gofmt on changed files: clean.
+  - go test -count=1 -race -timeout 60m on 46 packages (changed packages
+    apply, daemoncli, fsservice, journal/segment, nfsfront, storage plus all
+    their importers, less the frozen ones): all ok, no data race (fsservice
+    984 s under load).
+  - Without -race: controlledruntime, controlledvalidation, guestbridge,
+    runtimeprep, viewcontrol, replication/simtest: all ok.
+  - Lost tests vs merge base ea02557: none. Eight 865 tests (nfs-serve
+    fail-for-good, --refuse-all) are on main only: 865 landed after the
+    head. A trial merge of current main into the head is clean (one
+    auto-merge, Configuration.md); build, vet ok; daemoncli, nfsfront
+    and cmd pass.
+  - Docs: check_doc_size, doc_index check, check_readme_size, check_links
+    on the changed docs: all OK.
+
+BLOCKING: none
+NON-BLOCKING:
+  - fsservice under -race needs a timeout above the default 10 min
+    (694 s in round 2, 984 s here under parallel load).
+  - Merge 865 from main before or at the merge (clean in the trial).
+  - The round 1 non-blocking items stand (start margin untested, kill only
+    in the fill phase, A4 retry waits for an explicit Reap, A6 first pass
+    after one period, long functions).
+
+Verdict B1 (aa9eb18 + 5f6aec4, alone on main): PASS
+Verdict S4a part 2 (whole branch at 57b2c25): PASS
+```
