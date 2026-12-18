@@ -255,7 +255,7 @@ func TestCookieTableIsBounded(t *testing.T) {
 	if len(tab.m) != maxCookies || len(tab.order) != maxCookies {
 		t.Fatal("table grew beyond its bound", len(tab.m))
 	}
-	if ent, ok := tab.get(firstCookie + maxCookies); !ok || ent.name != "x" {
+	if ent, ok := tab.get(firstCookie + uint64(maxCookies)); !ok || ent.name != "x" {
 		t.Fatal("newest cookie missing")
 	}
 }

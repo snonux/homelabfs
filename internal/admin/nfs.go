@@ -29,6 +29,10 @@ type NFS struct {
 	Calls          uint64 `json:"calls"`
 	Jukebox        uint64 `json:"jukebox_replies"`
 	Dropped        uint64 `json:"dropped_replies"`
+	// Leaked counts service references the front end failed to drop
+	// (nfsfront.Server.LeakedReferences, task q55). They count against the
+	// service's lookup and handle limits until the volume closes.
+	Leaked uint64 `json:"leaked_references"`
 }
 
 // nfsResponse answers an authorized nfs read. A request with control

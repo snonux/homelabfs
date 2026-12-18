@@ -40,6 +40,7 @@ type nfsLifetime struct {
 	server *nfsfront.Server
 	auth   *nfsfront.Authority
 	done   chan error // Serve's result; nil once read or never started
+	logger *slog.Logger
 }
 
 func (l *nfsLifetime) close() error {
@@ -49,6 +50,7 @@ func (l *nfsLifetime) close() error {
 		if l.done != nil {
 			err = errors.Join(err, <-l.done)
 		}
+		l.logLeaked()
 	}
 	if l.auth != nil {
 		if rerr := l.auth.Revoke(context.Background()); rerr != nil {
@@ -60,6 +62,21 @@ func (l *nfsLifetime) close() error {
 		err = errors.Join(err, l.admin.close())
 	}
 	return errors.Join(err, l.local.close())
+}
+
+// logLeaked logs, once the server is closed, the service references it
+// failed to drop (task q55): a warning when there are any, since they count
+// against the service's lookup and handle limits until the volume closes.
+func (l *nfsLifetime) logLeaked() {
+	if l.logger == nil {
+		return
+	}
+	n := l.server.LeakedReferences()
+	level := slog.LevelInfo
+	if n > 0 {
+		level = slog.LevelWarn
+	}
+	l.logger.Log(context.Background(), level, "NFS front end closed", "leaked_references", n)
 }
 
 // nfsReady is the line nfs-serve prints once it listens.
@@ -114,7 +131,7 @@ func runNFSServe(ctx context.Context, c Config, output io.Writer, logger *slog.L
 	if err != nil {
 		return err
 	}
-	l := &nfsLifetime{local: local}
+	l := &nfsLifetime{local: local, logger: logger}
 	defer func() { retErr = errors.Join(retErr, l.close()) }()
 	auth := nfsfront.NewAuthority()
 	if err := auth.Grant(1); err != nil {
@@ -266,7 +283,7 @@ func nfsObservation(n *nfsSettings, s *nfsfront.Server, a *nfsfront.Authority) f
 		epoch, serving := a.Serving()
 		return admin.NFS{Enabled: true, Listen: n.listen.String(), Client: n.client.String(), MaxConnections: n.maxConnections, LogicalBytes: n.budget.LogicalBytes,
 			Epoch: epoch, Serving: serving, DomainClosed: a.Quiesced(), Open: st.Open, Accepted: st.Accepted, Refused: st.Refused, Limited: st.Limited,
-			Calls: st.Calls, Jukebox: st.Jukebox, Dropped: st.Dropped}, nil
+			Calls: st.Calls, Jukebox: st.Jukebox, Dropped: st.Dropped, Leaked: s.LeakedReferences()}, nil
 	}
 }
 

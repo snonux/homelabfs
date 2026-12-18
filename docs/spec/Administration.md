@@ -112,7 +112,9 @@ hook. The reply carries `nfs`: `enabled`, `listen`, `client`,
 `domain_closed` (`Authority.Quiesced`: the front end's cache domain, never a
 guest's page cache) and the front end's counters (`open_connections`,
 `accepted_connections`, `refused_connections`, `limited_connections`,
-`calls`, `jukebox_replies`, `dropped_replies`). `status` is unchanged.
+`calls`, `jukebox_replies`, `dropped_replies`), and `leaked_references`
+(service references the front end failed to drop, task q55; added, no key
+changed). `status` is unchanged.
 Observation only: no field opens a gate, and no operation revokes or grants
 the authority.
 
