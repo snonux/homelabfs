@@ -8,7 +8,9 @@ hard-mount watchdog (JUKEBOX replies are not progress; completed operations
 and non-JUKEBOX replies are; fail, never stop, after HFS_NFS_WATCHDOG or at
 the cap; hung after the grace; refuse-all at once without a daemon), the
 memory rule, the plan hash, step order, the pin on STOP and rollback after
-an apply that was cut short, and dry runs that change nothing. Run with:
+an apply that was cut short, and dry runs that change nothing. The fake f3
+and Rocky answer with W0's recording in the plan's phase states A, B and C
+(nfs7_fixtures.py); no host state is written here. Run with:
 
     python3 -B -m unittest discover -s tools/lab -p 'test_nfs7_*.py' -v
 """
@@ -22,6 +24,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+import nfs7_fixtures as fx
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / 'nfs7-window.sh'
@@ -260,34 +264,13 @@ workload 9-writer w6 60 60 a '' -- writer; echo "rc=$?"
         self.assertEqual(self.verdict(p)['acted'], 'none', p.stdout)
 
 
-SNAP = '''== vm list
-NAME DATASTORE LOADER CPU MEMORY VNC AUTO STATE
-rocky default uefi 4 12G - No {rocky}
-freebsd default uefi 2 6G - No Stopped
-hfs-test0 default uefi 2 2G - No {g0}
-hfs-test1 default uefi 2 2G - No Stopped
-hfs-test2 default uefi 2 2G - No Stopped
-== vmm
-{vmm}
-== swap
-Device 1K-blocks Used Avail Capacity
-/dev/ada0p3 4194304 {swap} 4194304 0%
-== sysctl
-hw.physmem: 17179869184
-hw.pagesize: 4096
-vm.stats.vm.v_free_count: {free}
-vm.stats.vm.v_inactive_count: 0
-kstat.zfs.misc.arcstats.size: {arc}
-kstat.zfs.misc.arcstats.c_min: 1073741824
-net.inet.ip.forwarding: 0
-== daemons
-{daemons}
-== sockstat
-'''
+def snap(phase='B', **edits):
+    """f3_snapshot's output in a phase state (nfs7_fixtures), with the named
+    test variation applied (fx.vary)."""
+    return fx.vary(fx.snapshot(phase), **edits) if edits else fx.snapshot(phase)
 
 
-def snap(rocky='Stopped', g0='Stopped', vmm='', swap=0, free=GIB * 14 // 4096, arc=GIB, daemons=''):
-    return SNAP.format(rocky=rocky, g0=g0, vmm=vmm, swap=swap, free=free, arc=arc, daemons=daemons)
+LOW = {'vm.stats.vm.v_free_count': 1000000}  # available 11.4 GiB < 13 GiB
 
 
 class Memory(unittest.TestCase):
@@ -299,18 +282,21 @@ class Memory(unittest.TestCase):
         return self.b.run('mem_available "$T/s"; admit_rocky "$T/s"; echo rc=$?')
 
     def test_available_counts_arc_above_c_min(self):
-        p = self.admit(snap(free=GIB * 10 // 4096, arc=4 * GIB))
-        self.assertIn(str(13 * GIB), p.stdout)
+        # W0's M0 (README): (1684037 + 532297) pages * 4096 + ARC above c_min.
+        self.assertIn('14252776896', self.admit(snap('A')).stdout)
+        p = self.admit(snap('B'))
+        self.assertIn(str(14252776896 + 12 * GIB), p.stdout)
         self.assertIn('rc=0', p.stdout)
 
     def test_admission_refusals(self):
         cases = {
-            'guest running': (snap(g0='Running (5)'), 'hfs-test0 is not stopped'),
-            'vmm context': (snap(vmm='hfs-test0'), 'vmm contexts exist'),
-            'zq3 launch': (snap(daemons=' 77 bhyve: hfs-zq3-r1'), 'run daemon or hfs-zq3'),
-            'run daemon': (snap(daemons=' 78 homelabfs nfs-serve --config /var/tmp/hfs-nfs7-x/w6/config.json'), 'run daemon'),
+            'guest running': (snap('B guest'), 'hfs-test0 is not stopped'),
+            'Rocky running': (snap('A'), 'vmm contexts exist: rocky'),
+            'vmm context': (snap(sections={'vmm': ['hfs-test0']}), 'vmm contexts exist'),
+            'zq3 launch': (snap(sections={'daemons': [' 77 bhyve: hfs-zq3-r1']}), 'run daemon or hfs-zq3'),
+            'run daemon': (snap(sections={'daemons': [' 78 homelabfs nfs-serve --config /var/tmp/hfs-nfs7-x/w6/config.json']}), 'run daemon'),
             'swap': (snap(swap=10), 'swap in use'),
-            'memory': (snap(free=GIB * 12 // 4096, arc=GIB), '< 13 GiB'),
+            'memory': (snap(sysctl=LOW), '< 13 GiB'),
         }
         for name, (text, msg) in cases.items():
             with self.subTest(name):
@@ -319,7 +305,7 @@ class Memory(unittest.TestCase):
                 self.assertIn(msg, p.stdout)
 
     def test_rocky_start_retries_then_stops(self):
-        (self.b.t / 's').write_text(snap(free=GIB * 12 // 4096))
+        (self.b.t / 's').write_text(snap(sysctl=LOW))
         p = self.b.run('f3_snapshot() { log snapshot; cat "$T/s"; }\nsleep() { :; }\nMEM_WAIT=0\n'
                        'rocky_start; echo rc=$?')
         self.assertIn('rc=1', p.stdout)
@@ -328,8 +314,8 @@ class Memory(unittest.TestCase):
         self.assertFalse((self.b.t / 'ssh').exists(), 'vms.sh start-rocky must not run')
 
     def test_rocky_start_calls_vms_after_admission(self):
-        (self.b.t / 'low').write_text(snap(free=GIB * 12 // 4096))
-        (self.b.t / 'ok').write_text(snap())
+        (self.b.t / 'low').write_text(snap(sysctl=LOW))
+        (self.b.t / 'ok').write_text(snap('B'))
         vms = self.b.t / 'vms.sh'
         vms.write_text('#!/bin/sh\necho "vms.sh $*" >> "$T/calls"\n')
         vms.chmod(0o755)
@@ -493,6 +479,10 @@ if kind == 'nfs7-client.sh':
     sys.exit(0)
 if kind == 'nfs7-rocky.sh':
     sys.exit(3 if args[0] == 'pin-check' and os.path.exists(T + '/rocky-pinned') else 0)
+if kind == 'nfs7-net.sh' and apply and args[0] == 'nic-apply':
+    put('nic', '1')  # W3: rocky.conf has network1, Rocky's next start is phase C
+if kind == 'nfs7-net.sh' and apply and args[0] == 'rollback' and os.path.exists(st + 'nic'):
+    os.unlink(st + 'nic')
 if kind in ('nfs7-net.sh', 'rocky-iormesh-check.sh'):
     sys.exit(0)
 if kind == "heredoc:echo '== vm list'; vm list":
@@ -504,23 +494,24 @@ if kind == 'heredoc:c=/zroot/bhyve/rocky/rocky.conf':
 if kind == "heredoc:echo '== uname'; uname -r":
     out(open(T + '/rpre').read())
     sys.exit(0)
-KERNEL = '5.14.0-741.33.1.el9_9.x86_64'
+def rec(name):
+    return open(T + '/rec/' + name).read()
 answers = {
     'test -e /var/tmp/hfs-nfs7-PINNED': (None, 0 if os.path.exists(T + '/f3-pinned') else 1),
-    'doas -n zrepl status --mode dump': ('job lab: done\n', 0),
-    'who': ('root pts/0\n', 0),
+    'doas -n zrepl status --mode dump': (rec('zrepl'), 0),
+    'who': (rec('who'), 0),
     'true': ('', 0),
-    'uname -r': (KERNEL + '\n', 0),
-    'uname -a': ('FreeBSD hfs-test0\n', 0),
-    'ip -br link': ('enp0s6 DOWN 58:9c:fc:0a:55:02\n', 0),
-    'uname -r; findmnt -n -t nfs,nfs4 || true': (KERNEL + '\n', 0),
+    'uname -r': (rec('kernel'), 0),
+    'uname -a': (rec('guest-uname'), 0),
+    'ip -br link': (rec('links-C'), 0),
+    'uname -r; findmnt -n -t nfs,nfs4 || true': (rec('kernel'), 0),
 }
 if cmd in answers:
     text, rc = answers[cmd]
     out(text or '')
     sys.exit(rc)
 if cmd.startswith('doas -n grep -F'):
-    out('x: [bhyve devices: -s 0,hostbridge -s 0:5:0,virtio-net,tap0 -s 0:5:1,virtio-net,tap1 -s 0:6:0,fbuf]\n')
+    out(rec('devices-' + ('C' if os.path.exists(st + 'nic') else 'A')))
 elif cmd.startswith('mkdir -m 0755'):
     out(hashlib.sha256(data).hexdigest() + '\n')
 elif '-test.list' in cmd:
@@ -528,7 +519,8 @@ elif '-test.list' in cmd:
 elif '-test.run' in cmd:
     out('=== RUN   TestSendQueueCountsUnacknowledgedBytes\n--- PASS: TestSendQueueCountsUnacknowledgedBytes (0.01s)\nPASS\n')
 elif cmd.startswith('doas -n zfs list'):
-    out('123\n')
+    ds = cmd.split()[-1].split('zroot/bhyve/', 1)[-1]
+    out(json.loads(rec('guids.json')).get(ds, '') + '\n')
 sys.exit(0)
 """
 
@@ -538,18 +530,13 @@ FAKE_VMS = r"""#!/bin/sh
 printf '{"host": "local", "cmd": "vms.sh %s", "stdin": null}\n' "$*" >> "$T/ssh.log"
 case "$*" in
 "--approved-action stop-rocky") cp "$T/snap-stopped" "$T/snap" ;;
-"--approved-action start-rocky") cp "$T/snap-running" "$T/snap" ;;
+"--approved-action start-rocky") if [ -e "$T/state/nic" ]; then cp "$T/snap-C" "$T/snap"; else cp "$T/snap-running" "$T/snap"; fi ;;
+"--approved-action start-guest0") cp "$T/snap-guest" "$T/snap" ;;
+"--approved-action stop-lab") cp "$T/snap-stopped" "$T/snap" ;;
 esac
 exit 0
 """
 
-ZREPL_OK = '== zrepl\nJob: f3_to_f2_freebsd\nType: push\nReplication:\n   Status: done\n'
-CONSOLE = '== console\ncrw-rw----  1 root  dialer  0x9b Dec 17 12:27 /dev/nmdm-rocky.1B\n'
-F3_PRE = ('== switch list\nNAME TYPE\npublic standard\n== ifconfig\nem0\n== routes\n'
-          '== rocky.conf\nnetwork0_type: virtio-net\n== rocky.conf sha256\n%s\n== run dirs\n' % ('c' * 64)
-          + CONSOLE + ZREPL_OK)
-ROCKY_PRE = ('== uname\n5.14.0-741.33.1.el9_9.x86_64\n== grubby\n/boot/vmlinuz-5.14.0-741.33.1.el9_9.x86_64\n'
-             '== addr\n== route\n== podman\n== nfs mounts\n')
 STEPS = ['W0', 'W1', 'W1b', 'W2', 'W3', 'W4', 'W5', 'W5b', 'W5c', 'W6', 'W7', 'W8', 'W9']
 TOOL_KINDS = {'nfs7-net.sh', 'nfs7-rocky.sh', 'nfs7-serve.sh', 'nfs7-client.sh'}
 READ_ONLY_HEREDOCS = {"heredoc:echo '== vm list'; vm list", 'heredoc:c=/zroot/bhyve/rocky/rocky.conf',
@@ -607,10 +594,17 @@ class Hosts:
         kinds = {sha(self.lab / f.name): f.name for f in self.lab.iterdir()}
         kinds.update({sha(self.t / 'hbin'): 'homelabfs.bin', sha(self.t / 'nft'): 'nfsfront.test.bin'})
         (self.t / 'kinds.json').write_text(json.dumps(kinds))
-        (self.t / 'snap-running').write_text(snap(rocky='Running (42)'))
-        (self.t / 'snap-stopped').write_text(snap())
-        (self.t / 'f3pre').write_text(snap(rocky='Running (42)') + F3_PRE)
-        (self.t / 'rpre').write_text(ROCKY_PRE)
+        for name, phase in (('running', 'A'), ('stopped', 'B'), ('guest', 'B guest'), ('C', 'C')):
+            (self.t / ('snap-' + name)).write_text(fx.snapshot(phase))
+        (self.t / 'f3pre').write_text(fx.f3_pre('A'))
+        (self.t / 'rpre').write_text(fx.rocky_pre('A'))
+        rec = self.t / 'rec'
+        rec.mkdir()
+        for name, text in (('zrepl', fx.zrepl_dump()), ('kernel', fx.kernel() + '\n'),
+                           ('devices-A', fx.devices_line('A')), ('devices-C', fx.devices_line('C')),
+                           ('links-C', fx.ip_link_c()), ('guids.json', json.dumps(fx.guids())),
+                           ('who', fx.NOT_RECORDED['who']), ('guest-uname', fx.NOT_RECORDED['uname -a@hfs-test0'])):
+            (rec / name).write_text(text)
         self.world('running')
         self.env = dict(os.environ, T=str(self.t), SCRIPT=str(SCRIPT), LABDIR=str(self.lab),
                         PATH='%s:%s' % (fakebin, os.environ['PATH']), HFS_NFS_WATCHDOG='1',
@@ -618,7 +612,7 @@ class Hosts:
                         HFS_NFS7_MEM_WAIT='0', HFS_NFS7_REPL_WAIT='0')
 
     def world(self, rocky, pinned=False, rocky_only=False, *faults):
-        """Rocky running or stopped; pinned: Rocky's pin-check sees a mount
+        """Rocky running (phase A), stopped (B) or C; pinned: Rocky's pin-check sees a mount
         and (unless rocky_only) the f3 marker exists; faults: rocky-unreachable,
         snap-fails."""
         shutil.copy(self.t / ('snap-%s' % rocky), self.t / 'snap')
@@ -729,7 +723,7 @@ class Rollback(unittest.TestCase):
         changes = [c for c, e in zip(calls(log), log) if not read_only(e)]
         self.assertEqual(changes, ['nfs7-serve.sh stop --run %s --name w6 --pin clear --apply' % RUN,
                                    'local vms.sh --approved-action stop-lab',
-                                   'nfs7-net.sh rollback --run %s --pin-clear --conf-sha %s --apply' % (RUN, 'c' * 64),
+                                   'nfs7-net.sh rollback --run %s --pin-clear --conf-sha %s --apply' % (RUN, fx.section(fx.f3_a(), 'rocky.conf sha256')[0]),
                                    'local vms.sh --approved-action start-rocky'])
 
     def test_w3_rollback_skipped_while_rocky_runs(self):
@@ -877,21 +871,21 @@ true
 class Preflight(unittest.TestCase):
     def test_w0_checks(self):
         b = Bash(self)
-        f3 = snap(rocky='Running (42)') + ('== switch list\nNAME TYPE\npublic standard\n== ifconfig\nem0\n== routes\n'
-                                          '== rocky.conf\nnetwork0_type: virtio-net\n== run dirs\n' + CONSOLE + ZREPL_OK)
-        rocky = '== uname\n5.14.0-741.33.1.el9_9.x86_64\n== grubby\n/boot/vmlinuz-5.14.0-741.33.1.el9_9.x86_64\n== addr\n== route\n== podman\n== nfs mounts\n'
+        f3, rocky = fx.f3_pre('A'), fx.rocky_pre('A')
         (b.t / 'f3').write_text(f3)
         (b.t / 'r').write_text(rocky)
         p = b.run('w0_checks "$T/f3" "$T/r" 0; echo rc=$?')
         self.assertIn('rc=0', p.stdout, p.stdout)
+        outage = fx.parse(fx.recorded('f3.txt'))  # the 07:29 read: f2 unreachable
         bad = {
-            'Rocky found stopped': f3.replace('Running (42)', 'Stopped'),
-            'M0 ': f3.replace('vm.stats.vm.v_free_count: %d' % (GIB * 14 // 4096), 'vm.stats.vm.v_free_count: 100'),
-            'already in f3 routes': f3.replace('== routes\n', '== routes\n172.31.254.0/24 link#9\n'),
-            'network1 keys': f3.replace('network0_type: virtio-net\n', 'network0_type: virtio-net\nnetwork1_type: virtio-net\n'),
-            'no record explains': f3.replace('== run dirs\n', '== run dirs\n/var/tmp/hfs-nfs7-old\n'),
-            'replication is not DONE': f3.replace('Status: done', 'Status: replicating'),
-            'listens on 32049': f3 + '== sockstat\nroot homelabfs 1 3 tcp4 *:32049\n',
+            'Rocky found stopped': fx.f3_pre('B'),
+            'M0 ': fx.vary(f3, sysctl={'vm.stats.vm.v_free_count': 0, 'vm.stats.vm.v_inactive_count': 0,
+                                       'kstat.zfs.misc.arcstats.size': 527494912}),
+            'already in f3 routes': fx.vary(f3, add={'routes': ['172.31.254.0/24    link#9             U          vm-hfsnfs']}),
+            'network1 keys': fx.vary(f3, sections={'rocky.conf': fx.section(fx.f3_c(), 'rocky.conf')}),
+            'no record explains': fx.vary(f3, add={'run dirs': ['/var/tmp/hfs-nfs7-old']}),
+            'replication is not DONE': fx.vary(f3, sections={'zrepl': fx.section(outage, 'zrepl')}),
+            'listens on 32049': fx.vary(f3, sections={'sockstat': ['root     homelabfs  1 3  tcp4  *:32049  *:*']}),
         }
         for msg, text in bad.items():
             with self.subTest(msg):
@@ -902,7 +896,7 @@ class Preflight(unittest.TestCase):
         (b.t / 'f3').write_text(f3)
         p = b.run('w0_checks "$T/f3" "$T/r" 1; echo rc=$?')
         self.assertIn('iormesh-check is not clean', p.stdout)
-        (b.t / 'r').write_text(rocky.replace('== nfs mounts\n', '== nfs mounts\n/mnt 10.0.0.1:/x nfs\n'))
+        (b.t / 'r').write_text(fx.vary(rocky, add={'nfs mounts': ['/mnt 10.0.0.1:/x nfs']}))
         self.assertIn('Rocky has an NFS mount', b.run('w0_checks "$T/f3" "$T/r" 0').stdout)
 
 

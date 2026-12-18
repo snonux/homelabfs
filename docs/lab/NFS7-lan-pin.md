@@ -60,6 +60,15 @@ connection is bound by MAC; `lsinitrd` lines naming `.link` or
 show here). The driver refuses W2 until W1b passed and W5b until W1b's
 outcome is `passed` in `state.json`.
 
+W1b's dry run (review a55b round 1): the stop is only printed, so Rocky
+still runs and the live snapshot still lists `rocky` under vmm. The dry run
+therefore admits the start on a projection, `$E/W1b-admission-projected.txt`:
+the live snapshot with `rocky` Stopped and its vmm context dropped, and
+available memory = W0's recorded M0 (`W0-preflight/f3.txt`) + 12 GiB. Other
+VMs, foreign VMs, daemons and swap are read live. Without a W0 record it
+STOPs. Its messages say "Rocky is running and was not stopped", never
+"stays stopped". The apply run admits on the live snapshot as before.
+
 ## The slot model (W0, W3, W5b)
 
 `--expect-slot` is `SLOT:FUNCTION`; for Rocky it is `5:1`. `nfs7-net.sh`
