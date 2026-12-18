@@ -146,9 +146,12 @@ is one node lifetime's side of the RC12 Installer's I3 and V1
   INSTALLING under the successor's hash. Before task 255 nothing routed it,
   and a caller handing InstallLocal the bare `authz.Authorizer` left
   `Replication` on the predecessor.
-- **V1** reports SERVING under the hash its attempt's I3 installed, only
-  for a manifest that installation lists and this launch created;
-  `ReportReadiness` refuses it once another authority is installed.
+- **V1** reports SERVING for the install its attempt's I3 made, only for
+  a manifest that installation lists and this launch created. It is bound
+  to `Replication`'s install generation, not only the hash:
+  `ReportReadinessAt` refuses it after any later install, the same
+  authority included, so an earlier attempt's V1 cannot reopen the gate
+  after T and S again are installed (review round 1, ABA).
 
 Defaults (fail closed, smallest scope): only a node with readiness gating
 builds one, once, on request (`Node.TransitionParticipant`); no daemon
@@ -171,15 +174,7 @@ without gating it refuses; building one on a gated node adds no goroutine
 or file and changes neither the authority nor the gate); the W1 default
 tests pass unchanged and `internal/daemoncli` and `cmd/` are not touched.
 
-Race run (commit `7c9fd7c`, cloud container `vm`): `GOMEMLIMIT=3GiB
-GOMAXPROCS=4 go test -race -count=1 -p 2` over `internal/normalnode`,
-`internal/recovery/transition` and their importers (`cmd/{homelabfs,
-hfs-controlled-runtime,hfs-runtime-prep}` (no tests), `checkpoint/closure`,
-`controlledruntime`, `daemoncli`, `emergency/{admit,exit}`,
-`recovery/{placement,promotion}`, `replication/sequencer`, `runtimeprep`),
-2026-12-17 22:41:56-22:55:12Z: **all pass**. Without `-race`, separately:
-`replication/simtest` (219 s) and `retained9plab` pass; the full suite
-23:05:09-23:13:40Z passes; the two changed packages pass as uid 65534.
+Race and suite records: the task's commit messages.
 
 Not done: a daemon path that runs a controller and builds the participant;
 durable answers; V1 for members outside A and B; the replaced A's

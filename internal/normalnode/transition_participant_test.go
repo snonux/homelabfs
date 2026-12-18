@@ -155,6 +155,9 @@ func TestTransitionParticipantDrivesReadinessThroughInstall(t *testing.T) {
 	if _, err := p.Send(ctx, i3(attempt, ptB.Node), ptB, transition.InstallRequest{Installation: &changed}); !errors.Is(err, ErrTransitionRequest) {
 		t.Fatalf("changed request under an answered key: %v", err)
 	}
+	if _, h, _ := r.InstalledAuthority(); h != ptHash(t, succ) || !g.ServingReady(succ.Closure, ptHash(t, succ)) {
+		t.Fatal("a refused changed request changed the node")
+	}
 	if got, ok, err := p.Answer(ctx, v1(attempt, ptB.Node), ptB); err != nil || !ok || got.Digest != served.Digest {
 		t.Fatalf("Answer: %+v %v %v", got, ok, err)
 	}
@@ -374,5 +377,79 @@ func TestTransitionParticipantAbsentChangesNothing(t *testing.T) {
 			t.Fatalf("%s: goroutines %d -> %d -> %d", c.name, before, during, after)
 		}
 		t.Logf("%s: goroutines %d -> %d, files %q", c.name, before, during, files)
+	}
+}
+
+// ABA (review round 1, BLOCKING 1): X's I3 installs S, then T and S again
+// are installed outside the participant. X's V1 must not reopen the gate:
+// it is bound to the install X's I3 made, not to S's hash.
+func TestTransitionParticipantABAExternalReinstall(t *testing.T) {
+	ctx := context.Background()
+	pred, succ, other := ptAuthority(1, ptA, ptB), ptAuthority(2, ptA, ptB), ptAuthority(3, ptA, ptB)
+	r, g := gatedServing(t, ptB, pred)
+	p, err := NewTransitionParticipant(r, TransitionParticipantConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := id(90)
+	inst := ptInstallation(x, succ, pred)
+	if _, err := p.Send(ctx, i3(x, ptB.Node), ptB, transition.InstallRequest{Installation: &inst}); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []record.NormalAuthority{other, succ} {
+		if err := r.Install(a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ref := ptManifest(ptB)
+	if _, err := p.Send(ctx, v1(x, ptB.Node), ptB, transition.InstallRequest{Serve: &ref}); !errors.Is(err, ErrStaleAuthority) || g.ServingReady(succ.Closure, ptHash(t, succ)) {
+		t.Fatalf("ABA: stale V1 after a re-install of the same hash: %v", err)
+	}
+}
+
+// ABA through the participant: I3 of X installs S, of Y installs T, of Z
+// installs S again. Only Z's V1 may open the gate; X's is refused.
+func TestTransitionParticipantABAThroughParticipant(t *testing.T) {
+	ctx := context.Background()
+	pred, succ, other := ptAuthority(1, ptA, ptB), ptAuthority(2, ptA, ptB), ptAuthority(3, ptA, ptB)
+	r, g := gatedServing(t, ptB, pred)
+	p, err := NewTransitionParticipant(r, TransitionParticipantConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, y, z := id(90), id(91), id(92)
+	for _, inst := range []transition.Installation{ptInstallation(x, succ, pred), ptInstallation(y, other, pred), ptInstallation(z, succ, pred)} {
+		if _, err := p.Send(ctx, i3(inst.Attempt, ptB.Node), ptB, transition.InstallRequest{Installation: &inst}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ref := ptManifest(ptB)
+	if _, err := p.Send(ctx, v1(x, ptB.Node), ptB, transition.InstallRequest{Serve: &ref}); err == nil || g.ServingReady(succ.Closure, ptHash(t, succ)) {
+		t.Fatalf("ABA: X's stale V1 opened the gate for Z's installation: %v", err)
+	}
+	if _, err := p.Send(ctx, v1(z, ptB.Node), ptB, transition.InstallRequest{Serve: &ref}); err != nil || !g.ServingReady(succ.Closure, ptHash(t, succ)) {
+		t.Fatalf("Z's V1: %v", err)
+	}
+}
+
+// An installation sent under another attempt's key (review round 1,
+// BLOCKING 2, mutant M8) is refused and leaves Replication untouched.
+func TestTransitionParticipantAttemptMismatchNoEffect(t *testing.T) {
+	ctx := context.Background()
+	pred, succ := ptAuthority(1, ptA, ptB), ptAuthority(2, ptA, ptB)
+	r, g := gatedServing(t, ptB, pred)
+	p, err := NewTransitionParticipant(r, TransitionParticipantConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst := ptInstallation(id(90), succ, pred)
+	if _, err := p.Send(ctx, i3(id(91), ptB.Node), ptB, transition.InstallRequest{Installation: &inst}); !errors.Is(err, ErrTransitionRequest) {
+		t.Fatalf("installation under another attempt's key: %v", err)
+	}
+	if _, h, _ := r.InstalledAuthority(); h != ptHash(t, pred) || !g.ServingReady(pred.Closure, ptHash(t, pred)) {
+		t.Fatal("a refused installation changed the node")
+	}
+	if _, ok, _ := p.Answer(ctx, i3(id(91), ptB.Node), ptB); ok {
+		t.Fatal("a refused installation kept an answer")
 	}
 }

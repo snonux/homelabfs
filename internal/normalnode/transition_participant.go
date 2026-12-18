@@ -12,10 +12,11 @@ package normalnode
 //     gate on an authority change), not past it into the bare
 //     authz.Authorizer. It then reports INSTALLING under the successor's
 //     hash: the closure is RECOVERY-ready, never SERVING-ready.
-//   - V1 reports SERVING under the hash this attempt's I3 installed, only for
-//     a manifest that attempt's installation lists and this launch created.
-//     Replication.ReportReadiness refuses it once any other authority is
-//     installed, so a late V1 never opens the gate for a newer authority.
+//   - V1 reports SERVING for the install this attempt's I3 made (its hash
+//     and Replication's install generation), only for a manifest that
+//     installation lists and this launch created. Any later install, of the
+//     same authority too, refuses it (ReportReadinessAt), so only the
+//     latest install's V1 can open the gate (review round 1: no ABA).
 //
 // Off by default: only a node with readiness gating builds one, and only
 // when asked (Node.TransitionParticipant); no daemon path asks (W1 "Not
@@ -76,9 +77,10 @@ type keptAnswer struct {
 
 // installedAttempt is what an attempt's I3 installed here.
 type installedAttempt struct {
-	closure   record.UUID
-	hash      record.Hash
-	manifests []record.NormalRef
+	closure    record.UUID
+	hash       record.Hash
+	generation uint64 // Replication's install generation of this I3
+	manifests  []record.NormalRef
 }
 
 // NewTransitionParticipant binds a participant to r, which must have a
@@ -180,24 +182,25 @@ func (p *TransitionParticipant) installLocked(k transition.Key, inst transition.
 	if inst.Attempt != k.Attempt {
 		return transition.Answer{}, fmt.Errorf("%w: installation of another attempt", ErrTransitionRequest)
 	}
-
 	if p.local == a.Sequencer && replacedSequencer(a, inst.Predecessors) && (p.cfg.Sequencer == nil || p.cfg.Verifier == nil) {
 		return transition.Answer{}, fmt.Errorf("%w: replaced A without sequencer or verifier", transition.ErrInstallLocal)
 	}
-	roles := transition.Roles{Local: p.local, Authz: replicationAuthz{p.repl}, Sequencer: p.cfg.Sequencer, Verifier: p.cfg.Verifier}
+	authz := &replicationAuthz{r: p.repl}
+	roles := transition.Roles{Local: p.local, Authz: authz, Sequencer: p.cfg.Sequencer, Verifier: p.cfg.Verifier}
 	digest, err := transition.InstallLocal(roles, inst)
 	if err != nil {
 		return transition.Answer{}, err
 	}
 	installing := recovery.Status{Closure: a.Closure, Phase: recovery.Installing, RecoveryReady: true}
-	if err := p.repl.ReportReadiness(hash, installing); err != nil {
+	if err := p.repl.ReportReadinessAt(authz.generation, hash, installing); err != nil {
 		return transition.Answer{}, err
 	}
-	p.installs[k.Attempt] = installedAttempt{closure: a.Closure, hash: hash, manifests: slices.Clone(inst.Manifests)}
+	p.installs[k.Attempt] = installedAttempt{closure: a.Closure, hash: hash, generation: authz.generation, manifests: slices.Clone(inst.Manifests)}
 	return transition.Answer{Launch: p.local, Digest: digest}, nil
 }
 
-// serveLocked is V1: SERVING under the hash this attempt's I3 installed.
+// serveLocked is V1: SERVING under the install this attempt's I3 made,
+// refused once any later install ran, of the same authority too (ABA).
 func (p *TransitionParticipant) serveLocked(k transition.Key, ref record.NormalRef) (transition.Answer, error) {
 	in, ok := p.installs[k.Attempt]
 	switch {
@@ -206,7 +209,7 @@ func (p *TransitionParticipant) serveLocked(k transition.Key, ref record.NormalR
 	case ref.Creator != p.local || !slices.Contains(in.manifests, ref):
 		return transition.Answer{}, fmt.Errorf("%w: V1 of a manifest this installation does not list for this launch", ErrTransitionRequest)
 	}
-	if err := p.repl.ReportReadiness(in.hash, recovery.Status{Closure: in.closure, Phase: recovery.Serving, RecoveryReady: true}); err != nil {
+	if err := p.repl.ReportReadinessAt(in.generation, in.hash, recovery.Status{Closure: in.closure, Phase: recovery.Serving, RecoveryReady: true}); err != nil {
 		return transition.Answer{}, err
 	}
 	return transition.Answer{Launch: p.local, Ref: &ref, Digest: transition.ServeDigest(ref, p.local)}, nil
@@ -238,8 +241,17 @@ func replacedSequencer(a record.NormalAuthority, preds []record.NormalAuthority)
 }
 
 // replicationAuthz is transition.LocalAuthorizer over Replication: Install
-// is Replication.Install, not the bare Authorizer's.
-type replicationAuthz struct{ r *Replication }
+// is Replication.Install, not the bare Authorizer's. It keeps the install
+// generation InstallLocal's one Install ran as.
+type replicationAuthz struct {
+	r          *Replication
+	generation uint64
+}
 
-func (a replicationAuthz) Install(auth record.NormalAuthority) error { return a.r.Install(auth) }
-func (a replicationAuthz) ExpectIncarnation(l record.Launch) error   { return a.r.ExpectIncarnation(l) }
+func (a *replicationAuthz) Install(auth record.NormalAuthority) error {
+	var err error
+	a.generation, err = a.r.install(auth)
+	return err
+}
+
+func (a *replicationAuthz) ExpectIncarnation(l record.Launch) error { return a.r.ExpectIncarnation(l) }

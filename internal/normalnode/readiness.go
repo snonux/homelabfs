@@ -182,6 +182,23 @@ var ErrStaleAuthority = errors.New("normalnode: readiness report for an authorit
 func (r *Replication) ReportReadiness(hash record.Hash, s recovery.Status) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.reportLocked(hash, s)
+}
+
+// ReportReadinessAt is ReportReadiness bound to one install: it is refused
+// unless generation is still the latest Install (task 255 review round 1),
+// so a report of an earlier install of the same authority cannot reopen the
+// gate after a later one (ABA).
+func (r *Replication) ReportReadinessAt(generation uint64, hash record.Hash, s recovery.Status) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if generation != r.generation {
+		return fmt.Errorf("%w: install generation %d, latest %d", ErrStaleAuthority, generation, r.generation)
+	}
+	return r.reportLocked(hash, s)
+}
+
+func (r *Replication) reportLocked(hash record.Hash, s recovery.Status) error {
 	switch {
 	case r.gate == nil:
 		return errReadinessOff
