@@ -18,6 +18,11 @@ func TestStorageNames(t *testing.T) {
 		"storage.apply-overlay-built", "storage.payload-written", "storage.sum-updated", "storage.apply-merged",
 		"storage.cut", "storage.commit-pages", "storage.commit-meta", "storage.commit-reread",
 		"storage.layer-dropped", "storage.hard-limit-wait", "storage.index-reset", "storage.index-keep",
+		"storage.reservation-before-remove", "storage.reservation-after-remove",
+		// Task g65: the steps of the files the store creates outside the
+		// journal (docs/design/Storage-crash-harness.md, file inventory).
+		"storage.format-marker", "storage.format-dirs", "storage.index-created",
+		"storage.object-dir", "storage.object-identity", "storage.object-payload", "storage.payload-unlinked",
 	}
 	names := failpoint.StorageNames()
 	if fmt.Sprint(names) != fmt.Sprint(want) {

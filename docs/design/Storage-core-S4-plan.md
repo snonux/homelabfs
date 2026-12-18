@@ -431,7 +431,7 @@ used by `apply`, `storage` and `fsservice` tests:
   release, reclaim) with a crash at a random hook hit, 200 seeds in the
   normal suite, more under `HFS_CRASH_SEEDS`.
 
-**Built (a65, 2026-12-18):** way (b), the table and the stale-index mutant; 8 seeds in the normal suite.
+**Built (a65, 2026-12-18):** way (b), the table and the stale-index mutant; 200 seeds in the normal suite since d65 (finding F3 there).
 Table, findings F1 and F2 (rotation) and gaps: [Storage-crash-harness](Storage-crash-harness.md).
 
 ## 5. How 265 fits in (NFS reclaim, NFS11-F3)

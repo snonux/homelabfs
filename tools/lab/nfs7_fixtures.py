@@ -26,6 +26,7 @@ import re
 HERE = Path(__file__).resolve().parent
 REC = HERE.parent.parent / 'docs/lab/results/20261218-nfs7/W0-preflight'
 REC_R2 = HERE.parent.parent / 'docs/lab/results/20261218-nfs7-r2/W0-preflight'
+REC_R3 = HERE.parent.parent / 'docs/lab/results/20261218-nfs7-r3'
 GIB = 1 << 30
 
 # f3_snapshot's sections, in its order (nfs7-window.sh).
@@ -382,6 +383,12 @@ def nmdm():
     return next(l for l in (REC_R2 / 'f3.txt').read_text().splitlines() if l.endswith(' /dev/nmdm-rocky.1B')) + '\n'
 
 
+def conf_copy_r3():
+    """W3's byte copy of rocky.conf (f3's keep directory), as r3 recorded it
+    (W3/rocky.conf.before; its SHA-256 is W0's conf_sha)."""
+    return (REC_R3 / 'W3/rocky.conf.before').read_text()
+
+
 def dnf_listing_r2():
     """`dnf --assumeno install nfs-utils` as r2's W1 dry run recorded it
     (dryrun/W1.log): nfs-utils and 9 hard dependencies, rpcbind among them."""
@@ -429,6 +436,15 @@ def _not_recorded():
         'ip route get f3 (C)': '%s dev %s src %s\n' % (F3_IP, NIC_IF, ROCKY_IP),
         'nmcli connection names': ''.join(l.split(':')[0] + '\n' for l in section(rocky_a(), 'nmcli')),
         'udevadm (pinned)': udev_lan('/etc/systemd/network/10-hfs-lan.link'),
+        # W5b (r3 W1b.log): slot 5 has two functions, so the path name gains
+        # f0 (the initramfs's name); the real root's udev renames by the .link.
+        'udevadm (W5b)': udev_lan('/etc/systemd/network/10-hfs-lan.link').replace(
+            'ID_NET_NAME_PATH=%s\n' % L['if'], 'ID_NET_NAME_PATH=%sf0\n' % L['if']),
+        # W5b fail case: the LAN NIC kept the initramfs's name.
+        'ip -o -4 addr show (C, f0)': '2: %sf0    inet %s scope global %sf0\n5: %s    inet %s scope global %s\n'
+                                      % (L['if'], L['addr'], L['if'], NIC_IF, PLAN['rocky'], NIC_IF),
+        'ip -o link show (C, f0)': '2: %sf0: <%s> link/ether %s\n5: %s: <DOWN> link/ether %s\n'
+                                   % (L['if'], L['state'], L['mac'], NIC_IF, NIC_MAC),
         # R1's refusal case: rpcbind still listening (r2: nothing listened, rpcbind not installed).
         'ss port 111 (listening)': 'tcp   LISTEN 0      4096         *:111             *:*\n',
         # Packages (versions from the recorded dnf cache).

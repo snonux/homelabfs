@@ -615,6 +615,7 @@ func (s *Store) removePayload(ctx context.Context, id fsapi.ObjectID) error {
 	if err := s.data.Unlink(ctx, objectPath(id)+"/payload"); err != nil {
 		return err
 	}
+	_ = s.point(ctx, failpoint.StoragePayloadUnlinked)
 	return s.data.SyncDir(ctx, objectPath(id))
 }
 func (s *Store) readable(ctx context.Context) error {

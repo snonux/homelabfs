@@ -1,0 +1,34 @@
+DRY RUN: nothing is changed (add --apply)
++ cp -p /var/tmp/hfs-nfs7-keep/nfs7-20261218-r3/rocky.conf.before /zroot/bhyve/rocky/rocky.conf
++ vm switch destroy hfsnfs
+PASS rollback (keep directory /var/tmp/hfs-nfs7-keep/nfs7-20261218-r3 kept)
+admission: available 14989103528 bytes
++ vms.sh --approved-action start-rocky
+==== WINDOW 2026-12-18T15:52:48Z: rollback (b) comparison with plan §6 (Any STOP) and W3's rollback
+- pin: clear (Rocky stopped, no mount can exist); no volume, no W5c, no guest started: nothing to unwind: MATCH
+- W3 rollback, Rocky Stopped: copy rocky.conf.before back (SHA-256 vs W0's checked by the tool), no pf anchor to flush, vm switch destroy hfsnfs: MATCH
+- W2/W1b: start-rocky after §2's admission (available 14989103528 B >= 13 GiB, all FreeBSD VMs and iom1-3 stopped, swap 0): MATCH
+- W1 (nfs-utils, rpcbind disabled, LAN pin) kept: plan §9 "After the window" and NFS7-lan-pin "End state" (rollback_all does not undo it): MATCH
+- the plan says a STOP runs this rollback, restoring §2's end state (Rocky running): apply.
+==== WINDOW 2026-12-18T15:52:48Z: rollback (c) apply
++ cp -p /var/tmp/hfs-nfs7-keep/nfs7-20261218-r3/rocky.conf.before /zroot/bhyve/rocky/rocky.conf
++ vm switch destroy hfsnfs
+PASS rollback (keep directory /var/tmp/hfs-nfs7-keep/nfs7-20261218-r3 kept)
+admission: available 14989277824 bytes
+Starting rocky
+  * found guest in /zroot/bhyve/rocky
+  * booting...
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+==== WINDOW rollback (d) result: PASS
+- rocky.conf restored, SHA-256 c101adf1...4c581 = W0's, no network1_* key; switch hfsnfs and vm-hfsnfs gone; forwarding 0; pf unchanged
+- Rocky started under §2's admission (14989277824 B), pid 16481, last bhyve line without network1 (0:5:0 virtio-net only); SSH at the first try; kernel 741.35.1 (= W0)
+- kept by design (§9, NFS7-lan-pin end state): nfs-utils 2.5.4-45 + deps (dnf id 84), rpcbind disabled (nothing on 111), 10-hfs-lan.link and the MAC binding; keep dirs f3:/var/tmp/hfs-nfs7-keep/nfs7-20261218-r3 (byte copy, net.journal) and Rocky:/var/tmp/hfs-nfs7-keep/nfs7-20261218-r3 (journal)
+- end state in rollback-final/{f3,rocky}.txt; replication done and GUIDs of @zrepl_20261218_155317_000 equal on f3 and f2 for all five datasets (replication.txt)
