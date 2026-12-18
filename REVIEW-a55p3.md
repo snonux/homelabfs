@@ -1,4 +1,10 @@
-# Review round 1 for task a55p3 (nfs7-rehearse.sh)
+# Review of task a55p3 (nfs7-rehearse.sh)
+
+> **What:** the reviewer's rounds for a55 phase 3, the off-lab rehearsal script.
+> **When:** read before merging branch claude/worker-card-task-4rea29.
+> **Sections:** Round 1 (with the workstation-safety and fidelity notes), Round 2.
+
+## Round 1
 
 Reviewed: `origin/claude/worker-card-task-4rea29` (6fba1b0) against
 `origin/main` (merge base d0dfcba6). Host: `vm` (cloud container, root).
@@ -148,5 +154,83 @@ Verdict: PASS
   functions with the same arguments, so they match by construction. The
   JUKEBOX drill is the window's `w6_jukebox_drill`, with its own watch_tick,
   watch_act and wd_fail.
+
+uname -n: vm
+
+## Round 2
+
+Reviewed eb9d327 (on top of 6fba1b0) and only the round-1 notes 1-6.
+`git diff 6fba1b0 eb9d327`: nfs7-rehearse.sh, test_nfs7_rehearse.py, and
+docs/Test-automation.md (3 lines). Host: `vm`.
+
+```text
+Review round 2 for task a55p3
+Checks run:
+- shellcheck -x: OK. pytest test_nfs7_rehearse.py: 30 passed, 1 skipped (the
+  non-root test; this run was root).
+- Reviewed tools unchanged: `git diff --stat origin/main...HEAD` over
+  nfs7-window.sh, nfs7-client.sh, nfs7-client.py, nfs7-serve.sh, nfs7-net.sh,
+  nfs7-rocky.sh and nfs-guard.sh is empty.
+- Deadline (default 5400 s = 90 min, HFS_NFS7R_DEADLINE, checked as a positive
+  whole number):
+  - At the deadline the timer writes $RDIR/deadline and sends SIGUSR1 to the
+    PID the guard has recorded, but only if that PID is a live run lifetime of
+    this run that declared fail_for_good. It checks the lifetime directory
+    and the cmdline, as s_signal does.
+  - r_step checks the deadline before and after each step: "FAIL deadline"
+    is printed once, ABORT is set, and every later step is "not run".
+  - An end-to-end run here (sourced, DEADLINE=1, STAGE=run, then
+    r_cleanup) printed "FAIL deadline ... expired", "RESULT FAIL", exit 1,
+    summary.json result FAIL with deadline_expired true, and kept the run
+    directory.
+  - The timer exits with its owner, and cleanup stops it first.
+- Mount-point access, grepped in code lines for findmnt, stat, readlink,
+  realpath, ls, test, find, du, df and [ -X: none touches mnt-a, mnt-b or
+  anything below them.
+  - r_mounted now parses $MOUNTINFO (/proc/self/mountinfo) only: mount point
+    field 5, fstype nfs or nfs4, and a source starting with 172.31.254.1:.
+  - The mount points are made once, by mkdir in r_setup, before any mount.
+    The `[ -d ]` and mkdir before each mount are gone.
+  - The only path uses left are mount(8) and umount(8) and the workload
+    (nfs7-client.py --dir/--other).
+  - Every remaining `[ -f|-e|-s|-x|-d ]` is on $VOL, $L, $RDIR/deadline, $BIN
+    or vols/*/, never on a mount point. readlink is used only on
+    /proc/self/ns/mnt.
+  - test_mount_state_only_from_mountinfo pins this.
+- Mutants:
+  - Round-1 survivors, all killed now:
+    - M4: address check removed -> test_address_in_use_refused_before_any_netns.
+    - M5: cmdline provenance removed -> test_unrelated_live_pid_is_never_signalled.
+    - M7: `2-writer 50` -> test_the_5_s_bound_is_exact.
+    - M8: silent SIGQUIT -> test_daemon_that_ignores_sigterm_is_a_failed_stop.
+  - New, killed:
+    - D1: no SIGUSR1 at the deadline.
+    - D2: no deadline check before a step.
+    - F1: findmnt added to r_mounted.
+    - F2: `[ -d "$m" ]` added in c_umount.
+  - New, survived: D3, removing r_stop_all from r_unmount_end. The fake
+    umount's "busy once" lets the second try pass anyway, and the test
+    harness's EXIT trap kills the daemons.
+- Docs: check_links OK. check_doc_size failed only on this review file
+  (over 150 lines with no summary block), so this file now has one.
+BLOCKING: none
+NON-BLOCKING:
+1. D3 survives. test_cleanup_tries_one_more_umount_after_the_daemons_stop does
+   not prove the order. The fake umount could stay busy until the stub's
+   server.pid process is gone; that would kill D3.
+2. The deadline is checked only between steps. A step that is running when it
+   expires goes on until the window's watch limits end it. SIGUSR1 gives the
+   blocked workload EIO, but a later restart inside the same step (W7, W8-a,
+   W8-d) starts a new, unfailed lifetime. Worst case: deadline plus one step's
+   watch limit. Bounded, and it reports FAIL deadline.
+3. umount(8) still resolves its path argument. libmount first looks the
+   target up in mountinfo as given, so for an exact mount-point path this is
+   very likely no NFS call. Same as round 1 item 6, now the last path user;
+   no change asked.
+4. 90 min is a guess at the real run's length. If a healthy rehearsal takes
+   longer, it fails closed with "FAIL deadline"; raise HFS_NFS7R_DEADLINE and
+   record the value used.
+Verdict: PASS
+```
 
 uname -n: vm
