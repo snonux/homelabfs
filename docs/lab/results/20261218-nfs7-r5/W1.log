@@ -1,0 +1,11 @@
+==== FILL 2026-12-18T19:40:36Z: W1 dry run on the real gate (W0 passed)
+== W1 2026-12-18T19:40:36Z dry run
+DRY RUN: nothing is changed (add --apply)
+nfs-utils-2.5.4-45.el9.x86_64
+nfs-utils already installed; nothing to do
+DRY RUN: nothing is changed (add --apply)
+LAN: 10.20.0.123 on enp0s5 (58:9c:fc:4c:38:84), connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 if=none mac=58:9c:fc:4c:38:84
+/etc/systemd/network/10-hfs-lan.link already in place
+connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 already bound by MAC
+PASS lan-pin (applies at the next boot: W1b)
+RESULT PASS W1

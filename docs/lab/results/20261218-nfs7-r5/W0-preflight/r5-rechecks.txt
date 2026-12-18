@@ -1,0 +1,18 @@
+# r5 read-only rechecks on Rocky (R1, LAN pin), 2026-12-18T19:40:47Z
++ rpm -q rpcbind
+rpcbind-1.2.6-7.el9_8.1.x86_64
++ systemctl is-enabled rpcbind.socket rpcbind.service nfs-server
+disabled
+disabled
+disabled
++ ss -Hlntu '( sport = :111 )'
++ wc -l
+0
++ udevadm info -q property /sys/class/net/enp0s5
++ grep ID_NET_LINK_FILE
+ID_NET_LINK_FILE=/etc/systemd/network/10-hfs-lan.link
++ who
++ wc -l
+0
++ uptime
+ 21:40:47 up  3:47,  0 users,  load average: 0.20, 0.05, 0.02
