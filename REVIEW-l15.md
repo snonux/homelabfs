@@ -98,3 +98,66 @@ NON-BLOCKING:
 
 Verdict: BLOCKED
 ```
+
+```text
+Review round 2 for task l15
+Reviewed: origin/claude/worker-card-task-iaejg9 at 926075df (one fix commit
+on top of round-1 commit 4f185dbd). Host (uname -n): vm. Still no ask CLI or
+crap-check script in the cloud (not counted).
+
+Checks run:
+- go build ./..., go vet (admin, daemoncli, recovery/loss), gofmt: clean.
+- go test -count=1 on the same 30 packages (changed + importers, go list
+  -deps -test), frozen 9p controlledruntime and runtimeprep included: all ok.
+- go test -race -count=1 -timeout 40m on that set minus frozen 9p: all ok
+  (simtest included). Runs as root here, so the root-only
+  TestEmergencyClientRefusesNonOwnerSocket ran (did not skip).
+- Round-1 mutants re-run, plus one new: 12 run, 12 killed. The two round-1
+  survivors now die: keep the Read-only Authorize next to the policy ->
+  TestApplyAdminPolicyAdmitsRecoveryPrincipalToLoss; drop the Recovery lock
+  -> TestEmergencyHookSerializesRecovery. New: drop the socket-owner UID
+  check in wire.go privateSocket -> TestEmergencyClientRefusesNonOwnerSocket.
+- No lost tests (no Test func removed from a changed _test.go file).
+- Docs: check_doc_size, check_links --live, doc_index check (173 lines,
+  16747 B), check_readme_size: all OK.
+
+B1 (scope): fixed. The split is stated as EW1a (l15), with the rest as task
+e65 (EW1b), in the commit message, in Administration.md "EW1 daemon dispatch"
+(Status paragraph and "Not done in EW1a"), in Takeover part 4 (the
+no-implicit-daemon-UID bullet), and also in W1-config, the runbook and
+emergency.go. The e65 list matches the plan's EW1 row.
+
+B2 (reachability): substance fixed. The text now says only the daemon UID
+can use the client. E01 lists only reachable negatives. A test pins the
+client's refusal for a socket the caller does not own, with no frame and no
+audit line. One false detail remains (below).
+
+BLOCKING:
+1. Wrong expected error for a real recovery UID.
+   docs/spec/Administration.md:501 and
+   docs/lab/Emergency-E01-E04-runbook.md:59 (E01 step 3) say the client
+   "fails locally with 'admin socket must be owned mode 0600'". On a real
+   layout the control directory (0700) is owned by the daemon UID too.
+   privateParent (internal/admin/wire.go:177-178) runs before the socket
+   check and fails first with "admin directory must be owned mode 0700".
+   A non-root caller may fail even earlier, on reading the private config in
+   runEmergency/loadStatusConfig. The new test passes only because it
+   chowns the socket and leaves the parent directory owned by the caller.
+   How to see it: as root, in an admin test, chown both the socket and
+   filepath.Dir(socket) to 4242, then call CallEmergency. The error is
+   "admin directory must be owned mode 0700" (checked by a throwaway probe
+   test in this review, not committed). Fix: expect "a local client refusal
+   (directory, socket or config ownership), no audit line" instead of the
+   exact message, or quote the directory message. Ideally the test should
+   chown the directory as well.
+
+NON-BLOCKING:
+1. TestEmergencyHookSerializesRecovery waits for a fixed 200 ms to show
+   that apply is blocked. It is sound but timing-based. It cannot pass
+   falsely (a mutant fails it), but on a slow host it could pass without
+   testing anything.
+2. TestEmergencyClientRefusesNonOwnerSocket skips unless it runs as root,
+   so on a non-root CI it proves nothing. Note this where the test is listed.
+
+Verdict: BLOCKED (one doc detail; the code and tests are ready)
+```
