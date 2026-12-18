@@ -20,6 +20,7 @@ Run with:
 """
 from pathlib import Path
 import ast
+import ipaddress
 import json
 import re
 import tempfile
@@ -170,6 +171,111 @@ class Consistency(unittest.TestCase):
         for name, text in fx.RECORDED_FORMS.items():
             with self.subTest(name):
                 self.assertEqual([l for l in text.splitlines() if l.strip() not in lines], [])
+
+
+def raw_section(name, header):
+    """Section HEADER of recorded file NAME, read straight from its text
+    (lines between '== HEADER' and the next '== '), not through fx."""
+    out, inside = [], False
+    for l in (fx.REC / name).read_text().splitlines():
+        if l.startswith('== '):
+            if inside:
+                break
+            inside = l[3:] == header
+        elif inside:
+            out.append(l)
+    return out
+
+
+RECORDING = ''.join(p.read_text() for p in fx.REC.parent.rglob('*') if p.is_file())
+# The plan's own addresses also cover its networks' network and broadcast
+# addresses (the hfsnfs bridge's broadcast).
+PLAN_NETS = {str(a) for k in ('f3', 'rocky') for n in [ipaddress.ip_interface(PLAN[k]).network]
+             for a in (n.network_address, n.broadcast_address)}
+# The reviewer's kind of plant, one per value kind: each must fail.
+PROBE_PLANTS = {'uuid': fx.lan()['uuid'].replace('7e54', '0123'), 'mac': '58:9c:fc:00:00:01',
+                'version': 'nfs-utils-2.5.4-46.el9', 'address': '172.31.254.9'}
+VALUES = {  # value kinds a NOT_RECORDED entry may only hold if recorded
+    'address': re.compile(r'(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])'),
+    'MAC': re.compile(r'(?i)(?<![0-9a-f:])(?:[0-9a-f]{2}:){5}[0-9a-f]{2}(?![0-9a-f:])'),
+    'UUID': re.compile(r'(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'),
+    'version': re.compile(r'\d+(?:\.\d+)+-[\w.]*?\.el\d\w*'),
+}
+
+
+def lan_problems(lan):
+    """lan() against rocky-alias.txt (nmcli row, addr) and rocky-extra.txt
+    (nm enp0s5 binding), f3.txt's rocky.conf for the MAC."""
+    bad = []
+    up = [l.split() for l in raw_section('rocky-alias.txt', 'addr') if l.split()[1:2] == ['UP']]
+    row = [l.split(':') for l in raw_section('rocky-alias.txt', 'nmcli') if l.split(':')[3:4] == [up[0][0]]]
+    bind = raw_section('rocky-extra.txt', 'nm enp0s5 binding')
+    conf = dict(l.split(': ', 1) for l in raw_section('f3.txt', 'rocky.conf') if ': ' in l)
+    want = {'if': up[0][0], 'state': up[0][1], 'addr': up[0][2], 'conn': row[0][0], 'uuid': row[0][1],
+            'bind_if': bind[1], 'bind_mac': bind[2], 'mac': conf['network0_mac']}
+    for k, v in want.items():
+        if lan.get(k) != v:
+            bad.append('lan()[%r] = %r, recorded %r' % (k, lan.get(k), v))
+    if row[0][3] != lan.get('if'):
+        bad.append('NM connection %s is bound to %s, not %s' % (row[0][0], row[0][3], lan.get('if')))
+    return bad
+
+
+def conf_problems(text):
+    """rocky_conf_file(), parsed back, against f3.txt's rocky.conf section."""
+    parsed = [tuple(re.fullmatch(r'(\w+)="(.*)"', l).groups()) if re.fullmatch(r'(\w+)="(.*)"', l) else ('?', l)
+              for l in text.splitlines()]
+    rec = [tuple(l.split(': ', 1)) for l in raw_section('f3.txt', 'rocky.conf')]
+    return [] if parsed == rec else ['rocky.conf differs: %s' % sorted(set(parsed) ^ set(rec))]
+
+
+def nft_problems(text):
+    """nft_chains(): exactly the table, chain, type and closing lines of the
+    recorded nft section, in order."""
+    want = [l for l in raw_section('rocky-alias.txt', 'nft')
+            if l.strip().startswith(('table ', 'chain ', 'type ')) or l.strip() == '}']
+    return [] if text.splitlines() == want else ['nft_chains() is not the recorded chain listing']
+
+
+def value_problems(entries):
+    """Each address, MAC, UUID and version in ENTRIES appears in the
+    recording or plan.json (addresses: or is a plan network's network or
+    broadcast address)."""
+    return ['%s: %s %s is not recorded' % (name, kind, v)
+            for name, text in entries.items() for kind, rx in VALUES.items()
+            for v in rx.findall(text) if v not in RECORDING and v not in PLAN_NETS]
+
+
+class HelperConsistency(unittest.TestCase):
+    """Each fixture helper against the recording (review round 3)."""
+
+    def test_lan(self):
+        self.assertEqual(lan_problems(fx.lan()), [])
+
+    def test_udev_lan(self):
+        self.assertEqual(fx.udev_lan().splitlines(), raw_section('rocky-extra.txt', 'udev naming'))
+
+    def test_rocky_conf_file(self):
+        self.assertEqual(conf_problems(fx.rocky_conf_file()), [])
+
+    def test_nft_chains(self):
+        self.assertEqual(nft_problems(fx.nft_chains()), [])
+
+    def test_not_recorded_values(self):
+        self.assertEqual(value_problems(fx.NOT_RECORDED), [])
+        self.assertEqual(value_problems(fx.RECORDED_FORMS), [])
+
+    def test_the_reviewers_plants_fail(self):
+        """uuid '0123-uuid' in lan(), memory 16G in rocky_conf_file(), and
+        the same values reaching NOT_RECORDED."""
+        lan = dict(fx.lan(), uuid='0123-uuid')
+        self.assertTrue([p for p in lan_problems(lan) if "'uuid'" in p], lan_problems(lan))
+        conf = re.sub(r'(?m)^memory=".*"$', 'memory="16G"', fx.rocky_conf_file())
+        self.assertNotEqual(conf, fx.rocky_conf_file())
+        self.assertTrue(conf_problems(conf))
+        self.assertEqual(len(value_problems(PROBE_PLANTS)), 4, value_problems(PROBE_PLANTS))
+        self.assertTrue(nft_problems(fx.nft_chains(priority='raw - 10')))
+        self.assertNotEqual(fx.udev_lan('/etc/x.link').splitlines(), raw_section('rocky-extra.txt', 'udev naming'))
 
 
 # Text that marks host output (f3, Rocky, the guest, the rehearsal namespace):
