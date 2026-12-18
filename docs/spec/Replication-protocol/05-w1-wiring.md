@@ -375,11 +375,11 @@ behaviour, and the single-node path zq3 tests is not changed:
   `replication-serve` set `Readiness`, `Promises` (with an etcd grant
   client) and the admin hooks. Details, defaults and the default-path proof:
   [W1 daemon configuration (155)](../Replication-protocol-W1-config.md).
-- **Transition controller driving readiness.** The controller is observed
-  only. Its install (`transition.InstallLocal`) is not routed through
-  `Replication.Install`, and no real participants (closers, surveyors,
-  materializers, etcd reservation, fence broker) exist in the daemon, so a
-  finished attempt reports no readiness (fail closed).
+- **Transition controller driving readiness.** Task 255 routes I3 through
+  `Replication.Install` and reports INSTALLING/SERVING
+  ([participant](../Replication-protocol-W1-config.md#transition-participant-255)).
+  No daemon path builds it; the other participants (closers, surveyors,
+  materializers, etcd, fence broker) are not in the daemon.
 - **Restart driver in the daemon.** `RunRecovery` is still driven only by
   tests; no daemon path runs a `recovery.Machine`.
 - **R07/RC15 deferrals** stay deferred, with the reasons recorded at

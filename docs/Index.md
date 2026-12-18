@@ -55,7 +55,7 @@
 - [docs/spec/Replication-protocol.md](spec/Replication-protocol.md) (S): All-origin normal replication, commitment and visibility.
   - [docs/spec/Replication-protocol/](spec/Replication-protocol/) (5 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Replication-protocol-formation-recovery.md](spec/Replication-protocol-formation-recovery.md) (M): Part: operator recovery of a half-formed W1 formation group (055).
-- [docs/spec/Replication-protocol-W1-config.md](spec/Replication-protocol-W1-config.md) (S): Part of the replication protocol: replication-serve's W1 configuration keys (task 155).
+- [docs/spec/Replication-protocol-W1-config.md](spec/Replication-protocol-W1-config.md) (M): Part of the replication protocol: replication-serve's W1 configuration keys (task 155) and the transition participant (255).
 - [docs/spec/Takeover.md](spec/Takeover.md) (S): Ownership, fencing, takeover and closure recovery (safety spec).
   - [docs/spec/Takeover/](spec/Takeover/) (10 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Durability.md](spec/Durability.md) (M): Durability and read-freshness contract (safety spec).

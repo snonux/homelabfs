@@ -106,7 +106,11 @@ type Replication struct {
 	reads     *sequencer.ReadServer // A's read server for authority, or nil
 	roles     *roleState            // constructed role state (AttachRoles), or nil
 	gate      *ReadinessGate        // R22 readiness gate (AttachReadiness), or nil
-	closed    bool
+	// generation counts Install calls (task 255 review round 1): a readiness
+	// report bound to one install (ReportReadinessAt) is refused after any
+	// later install, the same authority included (ABA).
+	generation uint64
+	closed     bool
 }
 
 // NewReplication returns the wiring for one local launch with no installed
@@ -130,15 +134,24 @@ func (r *Replication) Authorizer() *authz.Authorizer { return r.auth }
 // leaves no authority installed anywhere: neither here nor in the
 // Authorizer, whose expectations are cleared too.
 func (r *Replication) Install(authority record.NormalAuthority) error {
+	_, err := r.install(authority)
+	return err
+}
+
+// install is Install returning the generation it ran as: every call that
+// reaches the lock, failed or not, starts a new generation.
+func (r *Replication) install(authority record.NormalAuthority) (uint64, error) {
 	hash, err := record.NormalAuthorityHash(authority)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
-		return fmt.Errorf("normalnode: replication closed")
+		return 0, fmt.Errorf("normalnode: replication closed")
 	}
+	r.generation++
+	generation := r.generation
 	dropped := r.dropAllLocked()
 	hooks := r.hooksLocked()
 	r.forgetStatusLocked(authority.Closure, hash) // R22: before the authority changes
@@ -156,7 +169,7 @@ func (r *Replication) Install(authority record.NormalAuthority) error {
 	}
 	r.mu.Unlock()
 	notify(hooks, dropped)
-	return err
+	return generation, err
 }
 
 // resetRolesLocked releases the role state of an earlier install, keeping

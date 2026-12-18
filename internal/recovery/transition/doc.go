@@ -30,7 +30,8 @@
 // MATERIALIZING and INSTALLING actions against participant interfaces
 // (MaterializeNodes, InstallNodes, Activator), and InstallLocal is the I3
 // participant side. This package wires no real participant, etcd or
-// broker and touches no serving path. Its Status is emitted only through
+// broker and touches no serving path; normalnode.TransitionParticipant
+// (task 255) answers I3 and V1 through a node's Replication. Its Status is emitted only through
 // the opt-in admin "transition" operation (W1: normalnode.AdminTransitions,
 // observation only). The trigger fixes the
 // step set (StepsFor): SEQUENCER and COLD run 26 steps, PARTNER runs the 23

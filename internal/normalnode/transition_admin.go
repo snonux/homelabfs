@@ -4,8 +4,9 @@ package normalnode
 // readiness gating can attach the crash-transition attempts it runs
 // (AttachTransition); AdminTransitions is the admin.Config.Transition hook
 // that projects each attempt's transition.Status. Observation only: an
-// attempt's status never reports readiness and opens no gate (its install,
-// transition.InstallLocal, is not routed through Replication.Install yet).
+// attempt's status never reports readiness and opens no gate. The attempt's
+// participant at this node (TransitionParticipant, task 255) is what routes
+// its install through Replication.Install and reports readiness.
 
 import (
 	"context"
