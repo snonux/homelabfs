@@ -1,0 +1,24 @@
+# replication after the rollback, read-only, 2026-12-18T15:53:49Z
+## f3: doas zrepl status --mode dump (push job), then the driver's repl_done
+Job: f3_to_f2_freebsd
+Type: push
+
+Replication:
+   Attempt #1
+   Status: done
+   Last Run: 2026-12-18 17:53:22 +0200 EET (lasted 4s)
+     zroot/bhyve/freebsd                 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab           DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab/hfs-test0 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab/hfs-test1 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab/hfs-test2 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/rocky                   DONE (step 1/1, 58.7 MiB/63.7 MiB) 
+   
+Pruning Sender:
+repl_done rc=0
+## newest snapshot: @zrepl_20261218_155317_000; zfs get -H guid on f3 and f2 (read-only)
+zroot/bhyve/homelabfs-lab@zrepl_20261218_155317_000 f3=751292374946337544 f2=751292374946337544 MATCH
+zroot/bhyve/homelabfs-lab/hfs-test0@zrepl_20261218_155317_000 f3=13682906184599587414 f2=13682906184599587414 MATCH
+zroot/bhyve/homelabfs-lab/hfs-test1@zrepl_20261218_155317_000 f3=9097020828278002056 f2=9097020828278002056 MATCH
+zroot/bhyve/homelabfs-lab/hfs-test2@zrepl_20261218_155317_000 f3=16930025316964238989 f2=16930025316964238989 MATCH
+zroot/bhyve/rocky@zrepl_20261218_155317_000 f3=14525157189645966066 f2=14525157189645966066 MATCH

@@ -157,6 +157,11 @@ bin_ok() {
 	[ "$(sha256 -q "$BIN")" = "$(cat "$RUNDIR/bin.sha256" 2>/dev/null)" ] || fail "$BIN does not match the reviewed SHA-256"
 }
 
+# dry_check WHAT: a check on something only an --apply makes (the staged
+# binary, a volume, a lifetime). A dry run prints it and skips it (fill r3:
+# W4's dry run cannot see what its own apply stages); --apply never calls this.
+dry_check() { say "+ check: $* (made with --apply; checked then)"; }
+
 # launch MODE: a new lifetime directory, started under daemon(8). A run
 # lifetime's wrapper records the exit status; refuse-all runs under -r.
 launch() {
@@ -213,8 +218,12 @@ start_deadman() {
 }
 
 start() {
-	[ -f "$CONFIG" ] || fail "no volume $VOL (volume-init first)"
-	bin_ok
+	if [ "$APPLY" = 0 ] && [ ! -f "$CONFIG" ]; then
+		dry_check "$CONFIG exists (volume-init --apply makes it); $BIN matches bin.sha256"
+	else
+		[ -f "$CONFIG" ] || fail "no volume $VOL (volume-init first)"
+		bin_ok
+	fi
 	L=$(life)
 	if live; then
 		refuse "lifetime $(current) still runs; stop it first"
@@ -297,7 +306,10 @@ stop() {
 		[ -n "$AFTER" ] || refuse "pin holds: stop only with --then-refuse-all, --restart or --g8 (section 5a)"
 		[ "$(mode_of "$L")" != refuse-all ] || refuse "pin holds: the refuse-all server is the mount's last answer"
 	fi
-	[ "$AFTER" != g8 ] || deadman_runs || refuse "--g8 needs the dead-man running: it starts refuse-all after the window"
+	if [ "$AFTER" = g8 ] && ! deadman_runs; then
+		[ "$APPLY" = 0 ] || refuse "--g8 needs the dead-man running: it starts refuse-all after the window"
+		dry_check "the dead-man runs (start --apply starts it)"
+	fi
 	journal "intent stop life-$(current) after=${AFTER:-none}"
 	rc=0
 	stop_one || rc=$?
@@ -366,8 +378,12 @@ deadman() {
 
 volume_init() {
 	[ -n "$BIN_SHA" ] || refuse "--bin-sha (the reviewed homelabfs SHA-256) is required"
-	[ -x "$BIN" ] || fail "$BIN missing (stage it first)"
-	[ "$(sha256 -q "$BIN")" = "$BIN_SHA" ] || fail "$BIN does not match --bin-sha"
+	if [ "$APPLY" = 1 ]; then
+		[ -x "$BIN" ] || fail "$BIN missing (stage it first)"
+		[ "$(sha256 -q "$BIN")" = "$BIN_SHA" ] || fail "$BIN does not match --bin-sha"
+	else
+		dry_check "$BIN is executable with SHA-256 $BIN_SHA"
+	fi
 	[ ! -e "$VOL" ] || fail "$VOL exists (W4 STOP)"
 	journal "intent volume-init"
 	cmd mkdir -m 0700 "$VOL"

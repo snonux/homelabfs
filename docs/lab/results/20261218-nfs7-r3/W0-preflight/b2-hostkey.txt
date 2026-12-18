@@ -1,0 +1,10 @@
+# B2 recheck, 2026-12-18T15:38:29Z
+256 SHA256:UCoipW2LqGWOpaRnuShloHwgo0w2sHAUthKdvPt5KsA rocky,10.20.0.123 (ED25519)
+10.20.0.123     rocky rocky.lan rocky.lan.buetow.org
+## with HostKeyAlias=rocky (driver's ROCKY)
+rocky
+rc=0
+## without the alias (control)
+No ED25519 host key is known for rocky.lan and you have requested strict checking.
+Host key verification failed.
+rc=255

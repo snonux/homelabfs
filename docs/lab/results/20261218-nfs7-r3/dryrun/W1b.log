@@ -1,0 +1,8 @@
+== W1b 2026-12-18T15:38:39Z dry run
+console: crw--w----  1 root tty 0x6a Dec 17 12:27 /dev/nmdm-rocky.1B vnc 127.0.0.1:5900 
++ vms.sh --approved-action stop-rocky
+dry run: admission projected as after stop-rocky (Rocky's vmm context dropped, available = W0's M0 14900131832 + 12 GiB)
+admission: available 27785033720 bytes
++ vms.sh --approved-action start-rocky
++ wait for ssh; nfs7-rocky.sh lan-check
+RESULT PASS W1b

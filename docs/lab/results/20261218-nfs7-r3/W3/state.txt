@@ -1,0 +1,44 @@
+== 2026-12-18T15:52:12Z read-only
+== sha256 copy, recorded sha, current conf
+c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581
+c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581
+b0ed1e08fd822b1e0194d05a2405bb9ae12c6cb42586119fc37280bb2906fb13
+== ls -l keep
+total 19
+-rw-------  1 root wheel 319 Dec 18 17:52 net.journal
+-rw-------  1 root wheel 420 Oct 24 22:26 rocky.conf.before
+-rw-------  1 root wheel  65 Dec 18 17:52 rocky.conf.before.sha256
+== diff copy conf
+18a19,21
+> network1_type="virtio-net"
+> network1_switch="hfsnfs"
+> network1_mac="58:9c:fc:0a:55:02"
+== vm switch list
+NAME    TYPE      IFACE      ADDRESS          PRIVATE  MTU  VLAN  PORTS
+public  manual    vm-public  n/a              no       n/a  n/a   n/a
+hfslab  standard  vm-hfslab  172.31.253.1/24  no       -    -     -
+hfsnfs  standard  vm-hfsnfs  172.31.254.1/24  no       -    -     -
+== vm switch info hfsnfs
+------------------------
+Virtual Switch: hfsnfs
+------------------------
+  type: standard
+  ident: vm-hfsnfs
+  vlan: -
+  physical-ports: -
+  bytes-in: 0 (0.000B)
+  bytes-out: 0 (0.000B)
+
+== ifconfig vm-hfsnfs
+vm-hfsnfs: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+	options=10<VLAN_HWTAGGING>
+	ether 42:a5:45:e3:eb:1b
+	inet 172.31.254.1 netmask 0xffffff00 broadcast 172.31.254.255
+	id 00:00:00:00:00:00 priority 32768 hellotime 2 fwddelay 15
+	maxage 20 holdcnt 6 proto rstp maxaddr 2000 timeout 1200
+	root id 00:00:00:00:00:00 priority 32768 ifcost 0 port 0
+	bridge flags=0<>
+	groups: bridge vm-switch viid-cd64f@
+	nd6 options=9<PERFORMNUD,IFDISABLED>
+== forwarding
+net.inet.ip.forwarding: 0

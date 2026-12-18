@@ -630,6 +630,46 @@ class LanPin(unittest.TestCase):
         for c in p.calls:
             self.assertTrue(any(re.fullmatch(x, c) for x in LAN_READ_ONLY), c)
 
+    def w5b(self, f0=False):
+        """Rocky after W5b's start: slot 5 has two functions; the initramfs
+        names the LAN NIC enp0s5f0, the real root's udev renames it by
+        10-hfs-lan.link (r3 W1b.log); F0: the rename did not happen."""
+        self.assertEqual(self.rk('lan-pin', '--apply').returncode, 0)
+        (self.r.fake / 'nic').touch()
+        (self.r.fake / 'udev').write_text(fx.NOT_RECORDED['udevadm (W5b)'])
+        if f0:
+            for name, key in (('addr-c', 'ip -o -4 addr show (C, f0)'), ('link-c', 'ip -o link show (C, f0)')):
+                (self.r.fake / name).write_text(fx.NOT_RECORDED[key])
+
+    def test_w5b_rename_from_f0_by_the_link_file_passes(self):
+        self.w5b()
+        p = self.rk('lan-check', '--with-nic')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn('named by /etc/systemd/network/10-hfs-lan.link', p.stdout)
+        self.assertIn('network1: %s' % fx.NIC_IF, p.stdout)
+
+    def test_w5b_lan_nic_left_at_f0_fails_closed(self):
+        self.w5b(f0=True)
+        p = self.rk('lan-check', '--with-nic')
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn("is on '%sf0'" % L['if'], p.stderr)
+
+    def test_w5b_f0_renamed_by_another_link_file_fails_closed(self):
+        self.w5b()
+        (self.r.fake / 'udev').write_text(fx.NOT_RECORDED['udevadm (W5b)'].replace(
+            '/etc/systemd/network/10-hfs-lan.link', fx.udev_lan().split('ID_NET_LINK_FILE=')[1].split()[0]))
+        p = self.rk('lan-check', '--with-nic')
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn('was not named by 10-hfs-lan.link', p.stderr)
+
+    def test_w5b_network1_mac_on_more_than_one_interface_fails_closed(self):
+        self.w5b()
+        link = fx.NOT_RECORDED['ip -o link show (C)']
+        (self.r.fake / 'link-c').write_text(link + link.splitlines(True)[-1])
+        p = self.rk('lan-check', '--with-nic')
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn('not on one interface', p.stderr)
+
     def test_lan_check_fails_when_the_name_moved(self):
         self.assertEqual(self.rk('lan-pin', '--apply').returncode, 0)
         (self.r.fake / 'udev').write_text(fx.udev_lan())  # as recorded: 99-default.link

@@ -1,0 +1,35 @@
+==== WINDOW 2026-12-18T15:51:55Z: W3 (a) dry run
+== W3 2026-12-18T15:51:55Z dry run
+DRY RUN: nothing is changed (add --apply)
++ vm switch create -a 172.31.254.1/24 hfsnfs
+pf: no anchor given; no pf change (plan section 9)
+DRY RUN: nothing is changed (add --apply)
++ cp -p /zroot/bhyve/rocky/rocky.conf /var/tmp/hfs-nfs7-keep/nfs7-20261218-r3/rocky.conf.before
++ chmod 0600 /var/tmp/hfs-nfs7-keep/nfs7-20261218-r3/rocky.conf.before
++ sysrc -f /zroot/bhyve/rocky/rocky.conf network1_type=virtio-net network1_switch=hfsnfs network1_mac=58:9c:fc:0a:55:02
+RESULT PASS W3
+==== WINDOW 2026-12-18T15:52:04Z: W3 (b) comparison with plan §6 W3
+- '+ vm switch create -a 172.31.254.1/24 hfsnfs' (no vm switch add: no uplink, no NAT): MATCH
+- pf: no anchor, no pf change (§9 default; W0 showed no anchors): MATCH
+- byte copy to /var/tmp/hfs-nfs7-keep/<run>/rocky.conf.before, chmod 0600, then sysrc of exactly network1_type=virtio-net network1_switch=hfsnfs network1_mac=58:9c:fc:0a:55:02: MATCH
+- Rocky stopped (W2), conf SHA-256 = W0's (checked by nic-apply): MATCH
+- the second copy and SHA-256 in $E/W3/ are not made by the tool: the operator takes them read-only after the apply (below)
+Verdict: MATCH -> (c) apply.
+==== WINDOW 2026-12-18T15:52:04Z: W3 (c) apply
+== W3 2026-12-18T15:52:04Z apply
++ vm switch create -a 172.31.254.1/24 hfsnfs
+PASS switch-apply
+pf: no anchor given; no pf change (plan section 9)
++ cp -p /zroot/bhyve/rocky/rocky.conf /var/tmp/hfs-nfs7-keep/nfs7-20261218-r3/rocky.conf.before
++ chmod 0600 /var/tmp/hfs-nfs7-keep/nfs7-20261218-r3/rocky.conf.before
++ sysrc -f /zroot/bhyve/rocky/rocky.conf network1_type=virtio-net network1_switch=hfsnfs network1_mac=58:9c:fc:0a:55:02
+network1_type:  -> virtio-net
+network1_switch:  -> hfsnfs
+network1_mac:  -> 58:9c:fc:0a:55:02
+PASS nic-apply
+RESULT PASS W3
+==== WINDOW W3 (d) result: PASS (state.json W3 passed); evidence W3/state.txt, W3/rocky.conf.before(+.sha256)
+- switch hfsnfs (vm-hfsnfs) inet 172.31.254.1/24, no physical ports, bytes 0; forwarding 0: expected: MATCH
+- byte copy f3:/var/tmp/hfs-nfs7-keep/nfs7-20261218-r3/rocky.conf.before, SHA-256 c101adf1...4c581 = W0's; second copy in W3/ with the same SHA-256
+- diff copy -> rocky.conf: only the three network1_* lines added: MATCH; rocky.conf now b0ed1e08...fb13
+- pf unchanged (no anchor)
