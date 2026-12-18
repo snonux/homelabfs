@@ -3,6 +3,7 @@ package fsservice
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -173,4 +174,25 @@ func (s *Service) reapObject(ctx context.Context, request RetirementRequest, act
 }
 func validEvidence(r record.FrameRef) bool {
 	return r.Position.Valid() && r.StreamKind == 1 && r.Reporter == nil && r.ReporterIncarnation == nil && r.SHA256 != ([32]byte{})
+}
+
+// startSweep offers every orphan once at start (task 265). Only a journal
+// admission refusal (NoSpace or Quota from admitJournal, before any frame
+// is appended) leaves its orphan, which keeps counting against the budget,
+// and lets the open continue (S4 plan 2.1). Every error that blocked the
+// service (a policy error, a failure after the first append, a store
+// error), whatever its code, fails New: a block is never overwritten by
+// Serving (review 265-1).
+func (s *Service) startSweep(ctx context.Context) error {
+	err := s.sweep(ctx)
+	if err == nil {
+		return nil
+	}
+	if s.State() == Blocked {
+		return fmt.Errorf("start sweep blocked the volume: %w", err)
+	}
+	if errors.Is(err, fsapi.NoSpace) || errors.Is(err, fsapi.Quota) {
+		return nil
+	}
+	return err
 }

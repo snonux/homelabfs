@@ -117,8 +117,10 @@ Run by NFS8 on f3 and Rocky with the real single-node daemon and stock kernel.
 | G9 | SQLite WAL workload with integrity check, across a restart |
 | G10 | Daemon stopped or authority lost: no access to the directory below, no successful write |
 
-The volume budget must fit the whole gate, because deleted files keep counting
-until a reclaim ([D45-1](lab/D45-1-enospc.md)). The daemon's test setups still
+The volume budget must fit the whole gate. Deleted files free their space at once
+when nothing holds them, else when the front end drops its reference (no call in
+flight, `IdleRelease` 300 s, LRU), and leftovers at start (`265`, NFS11-F3, S4 plan
+5); an orphan whose pin a crash left active keeps counting ([D45-1](lab/D45-1-enospc.md)). The daemon's test setups still
 pin it to 4 MiB; `e55` added a reviewed larger budget (`internal/nfsbudget`: default 64 MiB,
 at most 128 MiB; [result](NFS11-result.md)). The gate is also bounded by finding NFS11-F1:
 after about 500 small mutations a serving lifetime stops and cannot reopen (`m55`, `f55`). Every step is rehearsed

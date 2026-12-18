@@ -190,7 +190,14 @@ func (s *Service) executePlanned(ctx context.Context, cred fsapi.Cred, original,
 	case fsapi.TryLock, fsapi.WaitLock, fsapi.GetLock, fsapi.Unlock, fsapi.CancelLock, fsapi.DescriptorClose, fsapi.ProcessExit, fsapi.SessionExit:
 		return s.lockCommand(c)
 	case fsapi.Reap:
-		if err = s.sweep(ctx); err != nil {
+		// With an object, only that one is offered (task 265: a front end
+		// whose last reference of an orphan ended); without, every orphan.
+		if c.Object.Valid() {
+			err = s.reap(ctx, c.Object)
+		} else {
+			err = s.sweep(ctx)
+		}
+		if err != nil {
 			return result, err
 		}
 	case fsapi.Release:

@@ -224,7 +224,19 @@ func failedReply(c *call) []byte {
 // checked answers one NFSv3 call that passed admission: handles of deleted
 // or foreign objects answer STALE before the call reaches the service.
 func (s *Server) checked(ctx context.Context, c *call) []byte {
-	if gated(c) && s.staleHandles(ctx, c) {
+	if !gated(c) {
+		return s.nfs(ctx, c)
+	}
+	// The call is in flight on the objects its handles name until its
+	// reply is ready (task 265, refs.go).
+	d := *c.args
+	ids := s.argHandles(&d, c.proc)
+	s.refs.begin(c.cred, ids)
+	defer func() {
+		s.releaseAll(ctx, s.refs.end(ids))
+		s.releaseAll(ctx, s.refs.expire())
+	}()
+	if s.staleHandles(ctx, c) {
 		e := accepted(c.xid, acceptSuccess)
 		fail(e, c.proc, nfs3ErrStale)
 		return e.b

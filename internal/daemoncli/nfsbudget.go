@@ -19,5 +19,11 @@ func nfsServiceConfig(v volumeIdentity, b nfsbudget.Budget) (fsservice.Config, e
 	if err := b.Apply(&c); err != nil {
 		return fsservice.Config{}, err
 	}
+	// Unlinked files free their space (task 265): the local policy of the
+	// disposable profile reclaims orphans that nothing holds; nfs-serve
+	// installs the front end's reference check.
+	if c.Reclamation, err = fsservice.NewLocalReclamation(*c.Validation); err != nil {
+		return fsservice.Config{}, err
+	}
 	return c, nil
 }

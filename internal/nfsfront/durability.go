@@ -97,7 +97,7 @@ func (s *Server) createExclusive(ctx context.Context, cred fsapi.Cred, dir fsapi
 	}
 	// A failed drop does not fail the reply (settle); a failed Setattr or
 	// commit does.
-	if st := s.settle(ctx, cred, res.Handle, res.Generation, attr.Object); st != nfs3OK {
+	if st := s.settle(ctx, cred, res.Handle, res.Generation, attr.Object, dir, name); st != nfs3OK {
 		return nil, st
 	}
 	if err != nil {
@@ -114,7 +114,7 @@ func (s *Server) exclusiveRetry(ctx context.Context, cred fsapi.Cred, dir fsapi.
 	if res.Attr == nil {
 		return nil, nfs3ErrIO
 	}
-	if st := s.settle(ctx, cred, 0, fsapi.UUID{}, res.Attr.Object); st != nfs3OK {
+	if st := s.settle(ctx, cred, 0, fsapi.UUID{}, res.Attr.Object, dir, name); st != nfs3OK {
 		return nil, st
 	}
 	if !holdsVerifier(res.Attr, v) {
