@@ -451,6 +451,10 @@ func frontendDigest(f record.UUID, to record.Launch) record.Hash {
 	return sha256.Sum256(append(append([]byte("hfs-rc12-frontend-ack\x00"), f[:]...), launchBytes(to)...))
 }
 
+// ServeDigest is the V1 acknowledgement digest a participant at to returns
+// for manifest m (normalnode's transition participant, task 255).
+func ServeDigest(m record.NormalRef, to record.Launch) record.Hash { return serveDigest(m, to) }
+
 func serveDigest(m record.NormalRef, to record.Launch) record.Hash {
 	return sha256.Sum256(append(append([]byte("hfs-rc12-serve\x00"), encodeRef(m)...), launchBytes(to)...))
 }
