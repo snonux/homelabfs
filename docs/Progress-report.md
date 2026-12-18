@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-18 07:09Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-18 07:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -129,6 +129,11 @@ observer's judgement (2026-12-18), not a measurement.
   (`655`), the handover between servers (`755`) and the volume limit (`e55`). The
   connection to the real daemon's settings (`855`) is merged too,
   off by default; its test with a real NFS mount passed on the laptop.
+- **A crash while the journal changes files can leave a volume that does not open**
+  (found 12-18 by the new crash tests `a65`, 40 cases): in one case the first opening
+  fails and the second works; in another every opening fails until someone acts by
+  hand. Confirmed data is intact. The fix is `b65`; it comes before the lab gate and
+  before storage step S5 is coded.
 - **A stuck volume made programs hang** (found 12-17): when the storage was blocked for
   good, the NFS server kept answering "try again later", so programs waited forever. `565`
   is merged and makes it report an error; a check with a real mount follows, before the
@@ -293,3 +298,4 @@ working mount.
 | 12-18 06:05 | merged since 04:05Z: 365 (slow test 23 to 8 min), lab window tools (nothing run on the lab), q55, h55, 355, 965; S4b part 2 in its second review; rehearsal script for the lab window passed, three additions required before it runs on the laptop | none | nothing to steer; three report updates skipped because merges were in progress |
 | 12-18 06:39 | storage step S4 complete (S4b part 2 merged); new measurement: no save or read gets slower with stored data; rehearsal script in final review | none | lab gate b55 does not wait for S5/S6; S5's plan gets its own safety review; estimate 39% to 41% |
 | 12-18 07:09 | lab window rehearsal on the laptop: first run found a bug (the refuse-everything test server did not start), second run with the fix passed all steps; nothing left mounted; 005 sent back (permissions) | none | the fix gets a test and a review before it merges; the lab window waits for it |
+| 12-18 07:35 | first NFS lab window started: step W0 (read only); rehearsal fix reviewed and merged; crash tests a65 written, found two real bugs at journal file change (b65) | none | b65 comes before the lab gate and before S5 coding |
