@@ -69,6 +69,15 @@ func (s *Service) stopPass() {
 	<-s.pass.done
 }
 
+// catalogStatus is the store's last committed checkpoint record, if any.
+func (s *Service) catalogStatus() storage.Committed {
+	if s.applied.Store == nil {
+		return storage.Committed{}
+	}
+	c, _ := s.applied.Store.Committed()
+	return c
+}
+
 // PassStatus reports the background pass: passes completed, the last one,
 // and the block reason after a confirmed mismatch.
 func (s *Service) PassStatus() storage.PassStatus {

@@ -98,6 +98,30 @@ func (s *Store) Totals(ctx context.Context) (Totals, error) {
 	return t, s.cat.err
 }
 
+// Committed is the catalog as the last committed checkpoint record holds
+// it (S4b): what status reports. Released pins are Pins - ActivePins;
+// Entries is Names + Removed.
+type Committed struct {
+	Epoch  uint64
+	Clean  bool
+	Totals Totals
+}
+
+// Committed returns the last committed checkpoint record without the
+// store mutex (status never waits for storage); ok is false before the
+// first commit of this index.
+func (s *Store) Committed() (Committed, bool) {
+	rec := s.committed.Load()
+	if rec == nil {
+		return Committed{}, false
+	}
+	t := rec.Totals
+	n := func(v uint64) int { return int(v) }
+	return Committed{Epoch: rec.Epoch, Clean: rec.Clean, Totals: Totals{Objects: n(t.Objects), Retired: n(t.Retired),
+		Entries: n(t.Names + t.Removed), Receipts: n(t.Receipts), Names: n(t.Names), Removed: n(t.Removed), Pins: n(t.Pins),
+		ActivePins: n(t.ActivePins), Orphans: n(t.Orphans), Bytes: Bytes(t.LogicalBytes), OrphanBytes: Bytes(t.OrphanBytes)}}, true
+}
+
 // VerifyIndex is the index part of the background pass run to the end
 // (plan 2.2): it commits what the layer holds, recounts the index alone
 // against the checkpoint record (checkIndex) and compares the running

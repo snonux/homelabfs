@@ -17,6 +17,10 @@ type Status struct {
 	// Pass is the background checksum pass: passes completed, the last
 	// one (start, end, overdue) and the block reason (S4a A6).
 	Pass storage.PassStatus
+	// Catalog is the last committed checkpoint record (S4b): live and
+	// retired objects, live and removed names, active and released pins,
+	// orphans and orphan bytes; Epoch 0 before the first commit.
+	Catalog storage.Committed
 }
 
 // Status returns immediately without using the worker queue, storage, or mount.
@@ -31,6 +35,7 @@ func (s *Service) Status() Status {
 		status.WaitReason = *reason
 	}
 	status.Pass = s.PassStatus()
+	status.Catalog = s.catalogStatus()
 	return status
 }
 

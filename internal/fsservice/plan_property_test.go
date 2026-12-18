@@ -272,10 +272,10 @@ func checkPlans(t *testing.T, step int, c fsapi.Command, planned bool, image sto
 		bytes  int64
 	}{
 		{config.storageLimits, config.logicalBytes},
-		{storage.Limits{Objects: t0.Objects + t0.Retired}, 1 << 40},
-		{storage.Limits{Objects: t0.Objects + t0.Retired + 1}, 1 << 40},
-		{storage.Limits{Entries: t0.Entries}, 1 << 40},
-		{storage.Limits{Entries: t0.Entries + 1}, 1 << 40},
+		{storage.Limits{Objects: t0.Objects}, 1 << 40},
+		{storage.Limits{Objects: t0.Objects + 1}, 1 << 40},
+		{storage.Limits{Entries: t0.Names}, 1 << 40},
+		{storage.Limits{Entries: t0.Names + 1}, 1 << 40},
 		{storage.Limits{Operations: t0.Receipts}, 1 << 40},
 		{storage.Limits{Operations: t0.Receipts + 1}, 1 << 40},
 		{storage.Limits{}, exact},

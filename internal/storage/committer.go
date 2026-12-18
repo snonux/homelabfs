@@ -132,6 +132,8 @@ func (s *Store) finish(job *commitJob, err error) {
 		s.ready = false
 	} else if l.closing == job.layer {
 		l.closing = nil
+		rec := job.record
+		s.committed.Store(&rec)
 	}
 	if l.job == job {
 		l.job = nil

@@ -70,7 +70,9 @@ func (s *Store) Allocate(ctx context.Context, operation fsapi.UUID) (fsapi.Objec
 		}
 		return id, nil
 	}
-	if t := s.cat.catalogTotals(); len(pending)+t.Objects+t.Retired >= s.config.Limits.Objects {
+	// Live objects only (limits table, S4b): retired allocations are
+	// counted, not limited; their identities stay reserved below.
+	if t := s.cat.catalogTotals(); len(pending)+t.Objects >= s.config.Limits.Objects {
 		return fsapi.ObjectID{}, fsapi.NoSpace
 	}
 	for attempt := 0; attempt < 32; attempt++ {

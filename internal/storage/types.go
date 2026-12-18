@@ -214,6 +214,10 @@ type Store struct {
 	// lastApply is the time of the last applied operation (UnixNano), read
 	// by the background pass to pause under load.
 	lastApply atomic.Int64
+	// committed is the last checkpoint record the committer wrote and
+	// reread (nil before the first commit of this index): status reads it
+	// without the store mutex.
+	committed atomic.Pointer[index.Checkpoint]
 	pass      passState
 	hooks     struct {
 		// afterWrite runs between a write's pwrite and the index update of

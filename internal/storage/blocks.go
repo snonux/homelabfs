@@ -235,6 +235,7 @@ func (s *Store) openIndex(ctx context.Context) error {
 // useIndex makes ix the store's index, with an empty catalog over it.
 func (s *Store) useIndex(ix index.Index) {
 	s.idx = ix
+	s.committed.Store(nil)
 	s.cat = newLayered(ix, s.config.Volume, s.config.Root)
 	s.cat.trigger = triggerFor(s.config.IntervalBytes)
 }
