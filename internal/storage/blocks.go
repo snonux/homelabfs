@@ -232,6 +232,7 @@ func (s *Store) openIndex(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	_ = s.point(ctx, failpoint.StorageIndexCreated)
 	s.useIndex(ix)
 	if err = s.checkPrivate(ctx, indexFile, false); err != nil {
 		_ = ix.Close()
@@ -300,6 +301,24 @@ func (s *Store) readGroups(id fsapi.ObjectID, first, last uint64) (map[uint64]*g
 		return nil, indexErr(err)
 	}
 	return out, nil
+}
+
+// hasSums reports whether the object has any sum record in the index.
+func (s *Store) hasSums(id fsapi.ObjectID) (bool, error) {
+	if s.idx == nil {
+		return false, fsapi.Unavailable
+	}
+	found := false
+	err := s.idx.View(func(r index.Reader) error {
+		return r.Scan(index.Sum, id.Allocation[:], nil, 1, func(_, _ []byte) error {
+			found = true
+			return nil
+		})
+	})
+	if err != nil {
+		return false, indexErr(err)
+	}
+	return found, nil
 }
 
 // indexErr maps an index refusal to the service's error space: a damaged
@@ -373,9 +392,20 @@ func readRange(ctx context.Context, f interface {
 	return buf, nil
 }
 
-// recreatePayload creates an empty private payload file in an object
-// directory and makes it durable (redo only, applyPayload).
-func (s *Store) recreatePayload(ctx context.Context, dir string) error {
+// recreateReclaimed creates an empty private payload file for an object
+// whose payload is missing during the redo and makes it durable
+// (applyPayload). It refuses with ErrIntegrity while the object has any
+// sum record: a Reclaim drops every sum before it unlinks the payload, so
+// sums without a payload are a lost file, never the trace of a Reclaim.
+func (s *Store) recreateReclaimed(ctx context.Context, id fsapi.ObjectID) error {
+	has, err := s.hasSums(id)
+	if err != nil {
+		return err
+	}
+	if has {
+		return fmt.Errorf("%w: payload missing while its object has sums", ErrIntegrity)
+	}
+	dir := objectPath(id)
 	f, err := s.data.Open(ctx, dir+"/payload", os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
@@ -398,13 +428,24 @@ func (s *Store) recreatePayload(ctx context.Context, dir string) error {
 // journal has no rebuild to fall back to, so a refusal here would leave
 // the volume unable to reopen). Outside the redo, and with Trim off (S5:
 // the refusal falls back to a rebuild from genesis), a mismatch is refused.
-func (s *Store) verifyPreImage(buf []byte, first uint64, size int64, recs map[uint64]*groupRecord) error {
+//
+// buf holds one block, first; size is the file's length (bound in
+// applyPayload) and recorded the catalog's size of the object. The
+// mismatch counts as torn only when every byte the record gives the block
+// is inside the file: a torn pwrite never shortens a file, so a block that
+// reaches past the end of the file reads zeros where bytes were confirmed,
+// a loss that is refused (review k55s6 round 1, BLOCKING 1).
+func (s *Store) verifyPreImage(buf []byte, first uint64, size, recorded int64, recs map[uint64]*groupRecord) error {
 	err := verifyBlocks(buf, first, size, recs)
-	if err != nil && s.redo && s.config.Trim && errors.Is(err, ErrIntegrity) {
-		s.redoUnverified++
-		return nil
+	if err == nil || !s.redo || !s.config.Trim || !errors.Is(err, ErrIntegrity) {
+		return err
 	}
-	return err
+	start := int64(first) * BlockSize
+	if start >= size || min(start+BlockSize, recorded) > size {
+		return fmt.Errorf("%w: block %d reaches past the payload's end %d (recorded size %d)", ErrIntegrity, first, size, recorded)
+	}
+	s.redoUnverified++
+	return nil
 }
 
 // verifyBlocks checks the blocks of buf, which starts at block first, against
@@ -434,11 +475,13 @@ func (s *Store) applyPayload(ctx context.Context, op Operation) error {
 	if err := s.checkPrivate(ctx, p, false); s.redo && errors.Is(err, fs.ErrNotExist) {
 		// The redo of a reused store's suffix (S5 R7) writes to an object
 		// whose payload a later Reclaim of the killed run already removed
-		// (the only unlink of a payload; that Reclaim is in the suffix and
-		// is redone). Its sums went with it, so the file comes back empty:
-		// every block reads as a hole, no unverified byte is merged (S6,
-		// found by TestTrimLostCommitAndStaleIndex as a non-root user).
-		if err = s.recreatePayload(ctx, objectPath(op.Object)); err != nil {
+		// (that Reclaim is in the suffix and is redone). Its sums went with
+		// it, so the file comes back empty: every block reads as a hole, no
+		// unverified byte is merged (S6, found by
+		// TestTrimLostCommitAndStaleIndex as a non-root user). A missing
+		// payload whose object still has sums is a loss, not that trace,
+		// and is refused (review k55s6 round 1, BLOCKING 1).
+		if err = s.recreateReclaimed(ctx, op.Object); err != nil {
 			return err
 		}
 	} else if err != nil {
@@ -468,7 +511,7 @@ func (s *Store) applyPayload(ctx context.Context, op Operation) error {
 		bound = info.Size
 	}
 	if op.Kind == Truncate {
-		return s.truncatePayload(ctx, f, op.Object, bound, op.Size)
+		return s.truncatePayload(ctx, f, op.Object, bound, oldSize, op.Size)
 	}
 	end := op.Offset + int64(len(op.Data))
 	size := max(oldSize, end, bound)
@@ -497,7 +540,7 @@ func (s *Store) applyPayload(ctx context.Context, op Operation) error {
 		if e != nil {
 			return e
 		}
-		if e = s.verifyPreImage(old, b, bound, recs); e != nil {
+		if e = s.verifyPreImage(old, b, bound, oldSize, recs); e != nil {
 			return e
 		}
 		copy(buf[start-base:], old)
@@ -528,13 +571,14 @@ func (s *Store) applyPayload(ctx context.Context, op Operation) error {
 	return nil
 }
 
-// truncatePayload cuts or extends a payload. Extending changes no checksum
-// (the new bytes are zeros). Cutting rehashes the cut block after verifying
-// it and drops every record beyond: d / 64 deletes.
+// truncatePayload cuts or extends a payload of oldSize bytes (the file's
+// length during the redo; recorded is the catalog's size). Extending
+// changes no checksum (the new bytes are zeros). Cutting rehashes the cut
+// block after verifying it and drops every record beyond: d / 64 deletes.
 func (s *Store) truncatePayload(ctx context.Context, f interface {
 	ReadAt(context.Context, []byte, int64) (int, error)
 	Truncate(context.Context, int64) error
-}, id fsapi.ObjectID, oldSize, size int64) error {
+}, id fsapi.ObjectID, oldSize, recorded, size int64) error {
 	if size >= oldSize {
 		if err := f.Truncate(ctx, size); err != nil {
 			return err
@@ -555,7 +599,7 @@ func (s *Store) truncatePayload(ctx context.Context, f interface {
 		if e != nil {
 			return e
 		}
-		if e = s.verifyPreImage(old, block, oldSize, recs); e != nil {
+		if e = s.verifyPreImage(old, block, oldSize, recorded, recs); e != nil {
 			return e
 		}
 		rec[block%GroupBlocks] = blockHash(old[:size%BlockSize])

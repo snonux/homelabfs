@@ -3,8 +3,10 @@ package fsservice
 import (
 	"context"
 	"errors"
+	"expvar"
 	"fmt"
 	"io/fs"
+	"log"
 
 	"git.buetow.org/homelabfs/internal/apply"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -40,6 +42,32 @@ type ReuseStatus struct {
 	Refused string
 	// Fallbacks counts rebuilds after a refusal in this service (0 or 1).
 	Fallbacks int
+	// RedoUnverified is the number of torn blocks the start's redo merged
+	// without verifying their old bytes (storage step S6, Trim on only;
+	// storage.Store.RedoUnverified). It is zero on a volume that was not
+	// killed between a payload write and its sum update.
+	RedoUnverified uint64
+}
+
+// redoUnverifiedTotal is the process-wide count of blocks redo merged
+// unverified, exported through expvar (S6, review k55s6 round 1 point 2).
+var redoUnverifiedTotal = expvar.NewInt(RedoUnverifiedVar)
+
+// RedoUnverifiedVar is the expvar name of the process-wide counter of
+// blocks the redo of every service in this process merged unverified.
+const RedoUnverifiedVar = "homelabfs_storage_redo_unverified_blocks_total"
+
+// RedoUnverifiedTotal returns that counter.
+func RedoUnverifiedTotal() int64 { return redoUnverifiedTotal.Value() }
+
+// logStart logs the start's reuse outcome, once per start with Reuse on.
+func (s *Service) logStart() {
+	r := s.Reuse()
+	logf := s.config.Logf
+	if logf == nil {
+		logf = log.Printf
+	}
+	logf("fsservice: start: reuse reused=%v refused=%q fallbacks=%d redo_unverified=%d", r.Reused, r.Refused, r.Fallbacks, r.RedoUnverified)
 }
 
 // Reuse returns the reuse outcome of this service's start.
@@ -57,6 +85,7 @@ func (s *Service) replayOrReuse(ctx context.Context, reader *segment.Reader, ac 
 	if !s.config.Storage.Reuse {
 		return apply.Replay(ctx, w.Data, w.Journal, w.Progress, reader, s.selection, ac)
 	}
+	defer s.logStart()
 	kept, err := holdsStore(ctx, w.Data)
 	if err != nil {
 		return apply.Result{}, err
@@ -66,9 +95,11 @@ func (s *Service) replayOrReuse(ctx context.Context, reader *segment.Reader, ac 
 	}
 	result, err := apply.Recover(ctx, w.Data, w.Journal, w.Progress, reader, s.selection, ac)
 	if err == nil {
+		n := result.Store.RedoUnverified()
 		s.mu.Lock()
-		s.reuse.Reused = true
+		s.reuse.Reused, s.reuse.RedoUnverified = true, n
 		s.mu.Unlock()
+		redoUnverifiedTotal.Add(int64(n))
 		return result, nil
 	}
 	if !errors.Is(err, storage.ErrReuseRefused) || s.config.FreshWorkspace == nil || s.trimmedStart {

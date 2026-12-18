@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -315,5 +316,48 @@ func TestReceiptWindow(t *testing.T) {
 	redo := commitAt(t, f, 110, 115, 12)
 	if n := len(receiptSlots(t, f.store)); n != before+1 || redo.Totals.Receipts != uint64(n) {
 		t.Fatalf("redo commit deleted receipts: %d -> %d", before, n)
+	}
+}
+
+// TestNoTrimAfterAFailedCommit (S6, plan 6.1 item 1; review k55s6 round 1
+// point 4, mutant T16): a commit that fails at C5 (its record reads back
+// different) runs no T2, although its record names a floor; only a
+// commit whose reread succeeded may trim.
+func TestNoTrimAfterAFailedCommit(t *testing.T) {
+	f, _ := reuseFixture(t, true)
+	log := &trimLog{}
+	f.store.config.Trim, f.store.config.Trimmer = true, log
+	var fail atomic.Bool
+	setHook(f.store, func(e string) {
+		log.add(e)
+		if e == "commit-meta" && fail.Load() {
+			// C5's reread then finds another record than C4 wrote.
+			if err := f.store.idx.Update(func(w index.Writer) error {
+				return w.Put(index.Meta, index.StateKey, []byte("not the record"))
+			}); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	f.apply(f.create("a", fsapi.Regular, objectID(20)))
+	var last index.Checkpoint
+	for k := uint64(1); k <= 3; k++ {
+		last = commitAt(t, f, 10*k, 10*k+5, k+1)
+		f.store.trims.Wait()
+	}
+	n := len(log.floors)
+	if n == 0 || MarkSequence(last.NextFloor) == 0 {
+		t.Fatalf("fixture: trims %v, next_floor %d", log.floors, MarkSequence(last.NextFloor))
+	}
+	fail.Store(true)
+	f.apply(f.write(objectID(20), 0, []byte{40}))
+	f.store.NoteSeal(sealMark(f, 40, 4))
+	f.store.Note(journalMark(f, 45, 5))
+	if err := f.store.flushLayer(t.Context(), false); err == nil {
+		t.Fatal("fixture: the commit did not fail at C5")
+	}
+	f.store.trims.Wait()
+	if len(log.floors) != n {
+		t.Fatalf("T2 ran after a failed commit: floors %v", log.floors[n:])
 	}
 }

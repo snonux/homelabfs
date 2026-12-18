@@ -44,7 +44,12 @@ read at most 18 frames per start, while S5 alone grows to 41 files and
 refuses writes from round 10). Found and fixed on the way: the S5 redo
 refused a payload ahead of the record (masked by the K3 fall back); with
 Trim on a torn block is merged and counted (Durability.md, "Journal trim").
-Not built: catalog image 3.0 (Export refuses below a receipt floor), a
+Review k55s6 round 1 (BLOCKED, five points) is addressed: a missing
+payload is recreated only for an object without sums, and a block is torn
+only when its recorded bytes are inside the file (a loss refuses);
+`RedoUnverified` is in `ReuseStatus`, the start log line and an expvar
+counter; tests pin the sync after each trim unlink, no T2 after a failed
+commit, and the 6.1 duplicate refusal for all eight kinds. Not built: catalog image 3.0 (Export refuses below a receipt floor), a
 frame-count window limit, trimming of reservation files and allocations,
 a daemon key.
 
@@ -291,7 +296,7 @@ opens. "Verified checkpoint" in this plan means items 1-4 together.
 | the index at epoch P (catalog, `sum`, ledgers, derived buckets) | R1: bbolt valid meta, marker, volume, root, record CRC; after an unclean stop (`clean` unset or suffix non-empty): the index part of the pass, set digests, totals, derived buckets (D11) | background pass; set digests |
 | the record's `Through` mark | R3: the frame exists in the journal with the same reference; the chain digest recomputed from the anchor equals the record's | - |
 | the journal from the anchor | R2: anchored f55 complete verification (CRC, frame hash, sequence, OPEN/SEAL chain) | f55 tail per commit, background recheck |
-| payload blocks | nothing at open (too large) | verify on every read, F3, the payload part of the pass; a mismatch blocks |
+| payload blocks | nothing at open (too large) | verify on every read, F3, the payload part of the pass; a mismatch blocks. One exception, S6 with Trim on, during redo only: a torn block (every byte its record gives it inside the file) is merged and counted (`RedoUnverified`, in status and logged); see Durability.md "Journal trim" |
 | pre-image records | CRC and content hash; a bad record is absent; lookup only by content hash | - |
 | budgets and totals | not recounted (D6) | the background pass |
 

@@ -52,8 +52,45 @@ func tableCases() []crashCase {
 			cs = append(cs, crashCase{Hook: p, Nth: 1, Arm: armRestart, CutNth: cut, Seed: 1, Ops: ops})
 		}
 	}
-	cs = append(cs, reuseCases()...)
+	cs = append(append(cs, fileCases(ops)...), reuseCases()...)
 	return append(cs, trimCases()...)
+}
+
+// fileCases are task g65's cases: every step of the files the store creates
+// outside the journal (docs/design/Storage-crash-harness.md, file
+// inventory). The format marker and its directories (hit 1 data, hit 2
+// journal), the index file and the root object are made at every start, so
+// they are armed in the second start's replay; objects and payload removals
+// during the workload. Then each progress leftover, planted into every
+// reopen's progress root.
+func fileCases(ops int) []crashCase {
+	var cs []crashCase
+	add := func(h failpoint.Name, arm string, nth ...uint64) {
+		for _, k := range nth {
+			cs = append(cs, crashCase{Hook: h, Nth: k, Arm: arm, Seed: 1, Ops: ops})
+		}
+	}
+	add(failpoint.StorageFormatMarker, armReplay, 1, 2)
+	add(failpoint.StorageFormatDirs, armReplay, 1, 2)
+	add(failpoint.StorageIndexCreated, armReplay, 1)
+	for _, p := range []failpoint.Name{failpoint.StorageObjectDir, failpoint.StorageObjectIdentity, failpoint.StorageObjectPayload} {
+		add(p, armReplay, 1)
+		add(p, armLive, 1, 9)
+	}
+	add(failpoint.StoragePayloadUnlinked, armLive, 1, 3)
+	add(failpoint.StoragePayloadUnlinked, armReap, 1)
+	for _, p := range progressSteps {
+		cs = append(cs, crashCase{Hook: failpoint.ApplyAfterApply, Nth: 3, Arm: armLive, Seed: 1, Ops: ops, Progress: p})
+	}
+	return cs
+}
+
+// startOnly are the points only a start reaches (its fresh workspace's
+// format, index and root object); the seeded soak arms during the workload,
+// so it leaves them to the table. The hard limit needs a slow commit.
+var startOnly = map[failpoint.Name]bool{
+	failpoint.StorageHardLimitWait: true, failpoint.StorageIndexReset: true,
+	failpoint.StorageFormatMarker: true, failpoint.StorageFormatDirs: true, failpoint.StorageIndexCreated: true,
 }
 
 // segmentPoints are the segment writer's rotation stages (4.1): the SEAL is
@@ -144,7 +181,12 @@ func TestCrashCoverage(t *testing.T) {
 func checkRegistered(t *testing.T, cases []crashCase) {
 	covered := map[failpoint.Name]bool{}
 	for _, c := range cases {
-		covered[c.Hook] = true
+		covered[c.row()] = true
+	}
+	for _, p := range progressSteps {
+		if !covered[failpoint.Name("progress."+p)] {
+			t.Errorf("progress step %s has no case", p)
+		}
 	}
 	for _, name := range failpoint.StorageNames() {
 		if !covered[name] && delegated[name] == "" {
@@ -166,15 +208,19 @@ func coverageTable(cases []crashCase, results map[string]result) string {
 	count := map[failpoint.Name]int{}
 	outcomes := map[failpoint.Name]map[string]int{}
 	for _, c := range cases {
-		if outcomes[c.Hook] == nil {
-			outcomes[c.Hook] = map[string]int{}
+		if outcomes[c.row()] == nil {
+			outcomes[c.row()] = map[string]int{}
 		}
-		count[c.Hook]++
-		outcomes[c.Hook][results[c.name()].outcome]++
+		count[c.row()]++
+		outcomes[c.row()][results[c.name()].outcome]++
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n| Point | Cases | %s | %s | %s | Other |\n|---|---|---|---|---|---|\n", outNone, outApplied, outAbsent)
-	for _, name := range append(append(failpoint.StorageNames(), segmentPoints...), removePoints...) {
+	names := append(append(failpoint.StorageNames(), segmentPoints...), removePoints...)
+	for _, p := range progressSteps {
+		names = append(names, failpoint.Name("progress."+p))
+	}
+	for _, name := range names {
 		if d := delegated[name]; d != "" {
 			fmt.Fprintf(&b, "| %s | - | - | - | - | delegated: %s |\n", name, d)
 			continue
@@ -197,7 +243,7 @@ func coverageTable(cases []crashCase, results map[string]result) string {
 func TestStaleIndexMutantDies(t *testing.T) {
 	var cases []crashCase
 	for _, c := range tableCases() {
-		if c.Arm == armLive && (c.Hook == failpoint.StorageCommitMeta || c.Hook == failpoint.StorageLayerDropped || c.Hook == failpoint.ApplyAfterApply) {
+		if c.Arm == armLive && c.Progress == "" && (c.Hook == failpoint.StorageCommitMeta || c.Hook == failpoint.StorageLayerDropped || c.Hook == failpoint.ApplyAfterApply) {
 			cases = append(cases, c)
 		}
 	}
@@ -256,7 +302,7 @@ func TestCrashSeeds(t *testing.T) {
 func seedCases(seeds int) []crashCase {
 	var points []failpoint.Name
 	for _, name := range failpoint.StorageNames() {
-		if delegated[name] == "" && name != failpoint.StorageHardLimitWait && name != failpoint.StorageIndexReset && !reuseOnly(name) {
+		if delegated[name] == "" && !startOnly[name] && !reuseOnly(name) {
 			points = append(points, name)
 		}
 	}

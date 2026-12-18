@@ -2,9 +2,12 @@ package fsservice
 
 import (
 	"errors"
+	"io"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 )
 
 // TestTrimDefaults (S6, B6, B7): Trim is off by default and needs Reuse;
@@ -46,5 +49,64 @@ func TestTrimDefaults(t *testing.T) {
 	set.Segment.MaximumBytes, set.Segment.Recovery.Limits.Bytes = 1<<20, 64<<20
 	if err := configure(&set); err != nil || set.Segment.MaximumBytes != 1<<20 || set.Segment.Recovery.Limits.Bytes != 64<<20 {
 		t.Fatalf("explicit sizes changed: %d %d %v", set.Segment.MaximumBytes, set.Segment.Recovery.Limits.Bytes, err)
+	}
+}
+
+// TestTrimDropsOperationIDs (S6, B4 and B5; review k55s6 round 1 point 5):
+// once the window passes a frame, syncWindow drops its operation ID from
+// the service's issued IDs (s.ids), as DropTo drops it from the applied
+// history's seen identities. A retry with that ID is then no longer
+// refused at issue and reaches the store, whose per-kind preconditions
+// refuse it (apply's TestDuplicateAfterTheWindowIsRefused).
+func TestTrimDropsOperationIDs(t *testing.T) {
+	f := setup(t, "sim")
+	f.c.Storage.Reuse, f.c.Storage.Trim = true, true
+	f.c.Storage.IntervalBytes = 1 << 10
+	f.c.Segment.MaximumBytes = 4 << 10
+	f.start()
+	h := f.create(f.c.Storage.Root, "window").Handle
+	f.writeCommit(h, 0)
+	// The operation IDs of the frames journaled so far (pin and segment
+	// IDs are issued too, and stay; only frames leave with the window).
+	first := map[fsapi.UUID]uint64{}
+	r, err := segment.OpenReader(t.Context(), f.c.Source, f.c.Stream, segment.RecoveryOptions{}, record.Position{Volume: uid(1), Generation: uid(2), Configuration: uid(3), Epoch: 1, Sequence: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		e, err := r.Next(t.Context())
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.service.ids[e.Record.Header.Operation] {
+			first[e.Record.Header.Operation] = e.Reference.Position.Sequence
+		}
+	}
+	_ = r.Close()
+	if len(first) == 0 {
+		t.Fatal("fixture: no journaled operation ID issued")
+	}
+	for i := 1; i <= 300; i++ {
+		f.writeCommit(h, i)
+	}
+	st := f.service.Trim()
+	if st.Trims == 0 || st.Window == 0 {
+		t.Fatalf("no trim: %+v", st)
+	}
+	f.writeCommit(h, 301) // the worker syncs the window before a journal command
+	var kept []fsapi.UUID
+	for id, seq := range first {
+		if seq > st.Window {
+			t.Fatalf("fixture: frame %d above the window %d", seq, st.Window)
+		}
+		if f.service.ids[id] {
+			kept = append(kept, id)
+		}
+	}
+	if len(kept) != 0 {
+		t.Fatalf("%d of %d early operation IDs kept after the window passed them (window %d)", len(kept), len(first), f.service.Trim().Window)
 	}
 }
