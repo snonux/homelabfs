@@ -33,13 +33,22 @@ type catalogState struct {
 }
 
 func catalogOf(s *Store) catalogState {
-	c := s.copyCatalog()
-	return catalogState{c.objects, c.entries, c.pins, c.retired}
+	c := mapsOf(s)
+	return normCatalog(catalogState{c.objects, c.entries, c.pins, c.retired})
+}
+
+// normCatalog gives empty text and references one form (nil), as the
+// index records do.
+func normCatalog(c catalogState) catalogState {
+	for id, o := range c.Objects {
+		c.Objects[id] = normObject(o)
+	}
+	return c
 }
 
 // referenceApply is the full algorithm: install the operation and check the
 // primitive as Apply does, then merge the overlay into a copy of the whole
-// catalog and run the full check of every key (validateCatalog). It is the
+// catalog and run the full check of every key (mapCatalog.validate). It is the
 // oracle for the local check of the touched keys; it never changes s.
 func referenceApply(s *Store, op Operation) (catalogState, error) {
 	op = cloneOperation(op)
@@ -51,7 +60,7 @@ func referenceApply(s *Store, op Operation) (catalogState, error) {
 	if err := v.validatePrimitive(op); err != nil {
 		return catalogState{}, err
 	}
-	next := s.copyCatalog()
+	next := mapsOf(s)
 	for id := range v.ov.gone {
 		delete(next.objects, id)
 	}
@@ -59,10 +68,10 @@ func referenceApply(s *Store, op Operation) (catalogState, error) {
 	maps.Copy(next.entries, v.ov.entries)
 	maps.Copy(next.pins, v.ov.pins)
 	maps.Copy(next.retired, v.ov.retired)
-	if err := next.validateCatalog(); err != nil {
+	if err := next.validate(); err != nil {
 		return catalogState{}, err
 	}
-	return catalogState{next.objects, next.entries, next.pins, next.retired}, nil
+	return normCatalog(catalogState{next.objects, next.entries, next.pins, next.retired}), nil
 }
 
 // differential applies op to the store and to the oracle and demands the
@@ -83,7 +92,7 @@ func differential(t *testing.T, f *fixture, label string, op Operation) bool {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("%s (apply error %v): catalog differs from the full algorithm", label, err)
 	}
-	if _, verr := f.store.VerifyIndex(t.Context()); verr != nil {
+	if verr := verifyRunning(f.store); verr != nil {
 		t.Fatalf("%s (apply error %v): running index: %v", label, err, verr)
 	}
 	return err == nil
@@ -96,7 +105,7 @@ func (f *fixture) pin(id fsapi.ObjectID, pin fsapi.UUID) Operation {
 }
 
 func (f *fixture) release(pin fsapi.UUID) Operation {
-	old := f.store.pins[pin]
+	old := f.catalog().pins[pin]
 	op := f.op(HandleRelease, old.Object)
 	after := old
 	after.Active = false
@@ -165,7 +174,7 @@ func invalidVariants(f *fixture, op Operation) map[string]Operation {
 	add("objects/references-without-ledger", func(o *Operation) bool {
 		for i, c := range o.Objects {
 			if c.Before != 0 && c.After.Attr.Kind == fsapi.Regular {
-				old := f.store.objects[c.After.Attr.Object]
+				old := f.catalog().objects[c.After.Attr.Object]
 				o.Objects[i].After.LedgerRevision = old.LedgerRevision
 				o.Objects[i].After.References = append(slices.Clone(c.After.References), Reference{f.config.Root, "phantom", 99})
 				return true
@@ -176,7 +185,7 @@ func invalidVariants(f *fixture, op Operation) map[string]Operation {
 	add("objects/nlink-without-ledger", func(o *Operation) bool {
 		for i, c := range o.Objects {
 			if c.Before != 0 && c.After.Attr.Kind == fsapi.Regular {
-				old := f.store.objects[c.After.Attr.Object]
+				old := f.catalog().objects[c.After.Attr.Object]
 				o.Objects[i].After.LedgerRevision = old.LedgerRevision
 				o.Objects[i].After.References = slices.Clone(old.References)
 				o.Objects[i].After.Attr.Nlink = old.Attr.Nlink + 1
@@ -206,7 +215,7 @@ func invalidVariants(f *fixture, op Operation) map[string]Operation {
 			return false
 		}
 		c := &o.Objects[0]
-		for k, e := range f.store.entries {
+		for k, e := range f.catalog().entries {
 			if e.Target != nil && *e.Target != c.After.Attr.Object && k.parent == f.config.Root {
 				c.After.LedgerRevision++
 				c.After.References = append(slices.Clone(c.After.References), Reference{k.parent, k.name, e.Revision})
@@ -231,7 +240,7 @@ func invalidVariants(f *fixture, op Operation) map[string]Operation {
 			if c.Before != 0 {
 				continue
 			}
-			for id := range f.store.retired {
+			for id := range f.catalog().retired {
 				o.Objects[i].After.Descriptor.Object = id
 				o.Objects[i].After.Attr.Object = id
 				o.Object = id
@@ -351,7 +360,7 @@ func invalidVariants(f *fixture, op Operation) map[string]Operation {
 		if o.Kind != HandlePin {
 			return false
 		}
-		for id := range f.store.pins {
+		for id := range f.catalog().pins {
 			o.Pins[0].After.ID = id
 			return true
 		}
@@ -435,8 +444,8 @@ func invalidVariants(f *fixture, op Operation) map[string]Operation {
 // that still holds a live name.
 func busyReclaims(f *fixture) map[string]Operation {
 	out := map[string]Operation{}
-	ids := make([]fsapi.ObjectID, 0, len(f.store.objects))
-	for id := range f.store.objects {
+	ids := make([]fsapi.ObjectID, 0, len(f.catalog().objects))
+	for id := range f.catalog().objects {
 		ids = append(ids, id)
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i].Allocation.String() < ids[j].Allocation.String() })
@@ -444,9 +453,9 @@ func busyReclaims(f *fixture) map[string]Operation {
 		if id == f.config.Root {
 			continue
 		}
-		o := f.store.objects[id]
+		o := f.catalog().objects[id]
 		pinned := false
-		for _, p := range f.store.pins {
+		for _, p := range f.catalog().pins {
 			pinned = pinned || p.Active && p.Object == id
 		}
 		switch {
@@ -536,15 +545,15 @@ func differentialDuplicate(t *testing.T, f *fixture, op Operation) bool {
 
 func randomOperation(f *fixture, rng *rand.Rand, next *uint64, pins *[]fsapi.UUID, unlinked *[]fsapi.ObjectID) (Operation, bool) {
 	var files, dirs, emptyDirs []string
-	for k, e := range f.store.entries {
+	for k, e := range f.catalog().entries {
 		if k.parent != f.config.Root || e.Target == nil {
 			continue
 		}
-		o := f.store.objects[*e.Target]
+		o := f.catalog().objects[*e.Target]
 		if o.Attr.Kind == fsapi.Directory {
 			dirs = append(dirs, k.name)
 			empty := true
-			for c, ce := range f.store.entries {
+			for c, ce := range f.catalog().entries {
 				empty = empty && !(c.parent == o.Attr.Object && ce.Target != nil)
 			}
 			if empty {
@@ -557,7 +566,9 @@ func randomOperation(f *fixture, rng *rand.Rand, next *uint64, pins *[]fsapi.UUI
 	sort.Strings(files)
 	sort.Strings(dirs)
 	sort.Strings(emptyDirs)
-	target := func(name string) fsapi.ObjectID { return *f.store.entries[entryKey{f.config.Root, name}].Target }
+	target := func(name string) fsapi.ObjectID {
+		return *f.catalog().entries[entryKey{f.config.Root, name}].Target
+	}
 	newName := func() string { *next++; return fmt.Sprintf("n%d", *next) }
 	switch rng.IntN(12) {
 	case 0, 1:
@@ -592,7 +603,7 @@ func randomOperation(f *fixture, rng *rand.Rand, next *uint64, pins *[]fsapi.UUI
 		name := files[rng.IntN(len(files))]
 		id := target(name)
 		op := f.unlink(name)
-		if f.store.objects[id].Attr.Nlink == 1 {
+		if f.catalog().objects[id].Attr.Nlink == 1 {
 			*unlinked = append(*unlinked, id)
 		}
 		return op, true
@@ -612,14 +623,14 @@ func randomOperation(f *fixture, rng *rand.Rand, next *uint64, pins *[]fsapi.UUI
 		to := newName()
 		// Sometimes replace an existing name of the same kind.
 		same := files
-		if f.store.objects[target(from)].Attr.Kind == fsapi.Directory {
+		if f.catalog().objects[target(from)].Attr.Kind == fsapi.Directory {
 			same = emptyDirs
 		}
 		if len(same) > 1 && rng.IntN(3) == 0 {
 			if pick := same[rng.IntN(len(same))]; pick != from {
 				to = pick
 				replaced := target(pick)
-				if o := f.store.objects[replaced]; o.Attr.Kind == fsapi.Directory || o.Attr.Nlink == 1 {
+				if o := f.catalog().objects[replaced]; o.Attr.Kind == fsapi.Directory || o.Attr.Nlink == 1 {
 					*unlinked = append(*unlinked, replaced)
 				}
 			}
@@ -639,7 +650,7 @@ func randomOperation(f *fixture, rng *rand.Rand, next *uint64, pins *[]fsapi.UUI
 			return f.pin(target(files[rng.IntN(len(files))]), id), true
 		}
 		for i, id := range *pins {
-			if p := f.store.pins[id]; p.Active {
+			if p := f.catalog().pins[id]; p.Active {
 				*pins = slices.Delete(*pins, i, i+1)
 				return f.release(id), true
 			}
@@ -647,12 +658,12 @@ func randomOperation(f *fixture, rng *rand.Rand, next *uint64, pins *[]fsapi.UUI
 		return Operation{}, false
 	default:
 		for i, id := range *unlinked {
-			o, ok := f.store.objects[id]
+			o, ok := f.catalog().objects[id]
 			if !ok || o.Attr.Nlink != 0 || len(o.References) != 0 {
 				continue
 			}
 			busy := false
-			for _, p := range f.store.pins {
+			for _, p := range f.catalog().pins {
 				busy = busy || p.Active && p.Object == id
 			}
 			if busy {
@@ -708,7 +719,7 @@ func applyWorkAt(t *testing.T, kind Kind, others int) (uint64, time.Duration) {
 			apply(f.create("d", fsapi.Directory, objectID(next)))
 			return f.unlink("d")
 		case Rename:
-			if _, ok := f.store.entries[entryKey{f.config.Root, "t"}]; ok && f.store.entries[entryKey{f.config.Root, "t"}].Target != nil {
+			if e, ok := f.name(f.config.Root, "t"); ok && e.Target != nil {
 				return f.rename("t", "u")
 			}
 			return f.rename("u", "t")
@@ -740,14 +751,10 @@ func applyWorkAt(t *testing.T, kind Kind, others int) (uint64, time.Duration) {
 
 // applyKnownFailures marks operation kinds whose Apply work grows with the
 // catalog today, with the step that fixes them. The write row turned on with
-// local apply (S4a A3); rmdir, rename and reclaim may still scan every name
-// or pin and turn on with the index catalog (S4b: ent and pinobj range
-// reads).
-var applyKnownFailures = map[string]string{
-	"rmdir":   "S4b: emptiness from an ent range read",
-	"rename":  "S4b: emptiness from an ent range read",
-	"reclaim": "S4b: pins and names by pinobj and ent range reads",
-}
+// local apply (S4a A3); rmdir, rename and reclaim turned on with the index
+// catalog (S4b B4: ent and pinobj seeks, the directory link rule from the
+// command's own change). None is left.
+var applyKnownFailures = map[string]string{}
 
 // reportWork applies the bound: allocated bytes within 2x+64 KiB (a copy
 // of a 2048-file catalog is far above), time within 4x+50us. A marked row
@@ -779,7 +786,7 @@ func reportWork(t *testing.T, row string, w opWork) {
 }
 
 // TestApplyWorkBoundedByCatalog: rows for rmdir, rename and reclaim, 16 vs
-// 2048 other files. Known failures until S4b.
+// 2048 other files (known failures until S4b B4, unmarked since).
 func TestApplyWorkBoundedByCatalog(t *testing.T) {
 	for _, row := range []struct {
 		name string

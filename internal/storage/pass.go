@@ -29,10 +29,11 @@ import (
 //  5. only then compare. A mismatch blocks the store only after a second
 //     read under the same rules confirms it.
 //
-// At S3 the index holds only block checksums, so the pass has no set
-// digests or totals to recompute (those arrive with the catalog records at
-// S4). It does check that every record belongs to a live regular file and
-// lies within its size.
+// It checks that every sum record belongs to a live regular file and lies
+// within its size. Since S4b the index part also recounts the committed
+// catalog against the checkpoint record's totals and set digests
+// (passCatalog, plan section 6); the sum records are not in the record at
+// S4, so their check stays the payload part's.
 //
 // Pacing: SlicePause between slices; while an operation was applied within
 // BusyWindow the pass waits BusyPause at a time, up to MaxBusyWait per slice
@@ -40,7 +41,8 @@ import (
 // (records / SliceRecords) x SlicePause plus the time to read every stored
 // block once: with the defaults, 10 ms per 64 MiB of payload, so 1 TiB takes
 // under 3 minutes of pauses plus one read of the data. A pass longer than
-// Target (24 h, D7) sets the overdue alert in PassStatus.
+// Target (24 h, D7) sets the overdue alert in PassStatus, and so do
+// MaxCatalogSkips passes in a row whose catalog check was skipped.
 
 // PassOptions pace the background pass. Zero fields take the defaults.
 type PassOptions struct {
@@ -51,10 +53,16 @@ type PassOptions struct {
 	MaxBusyWait  time.Duration // most a slice waits for load to end (default 2 s)
 	Target       time.Duration // alert when a pass takes longer (default 24 h)
 	Interval     time.Duration // RunPass: pause between passes (default 1 min)
+	// MaxCatalogSkips: consecutive passes whose catalog check met a
+	// commit on every attempt before the report is overdue (default 3).
+	MaxCatalogSkips int
 
 	// betweenLooks runs between the read of a group's blocks and the
 	// second look (tests).
 	betweenLooks func(fsapi.ObjectID, uint64)
+	// duringCatalog runs between the catalog recount and the second read
+	// of the checkpoint record (tests).
+	duringCatalog func()
 }
 
 func (o *PassOptions) defaults() {
@@ -79,6 +87,9 @@ func (o *PassOptions) defaults() {
 	if o.Interval == 0 {
 		o.Interval = time.Minute
 	}
+	if o.MaxCatalogSkips <= 0 {
+		o.MaxCatalogSkips = 3
+	}
 }
 
 // PassReport describes one full pass.
@@ -89,6 +100,11 @@ type PassReport struct {
 	Skipped           int // groups skipped: open, changed or gone
 	BusyWaits         int // pauses under load
 	Overdue           bool
+	// CatalogEpoch is the checkpoint record whose totals and set digests
+	// the pass matched with a recount of the index (S4b); 0 when every
+	// attempt met a commit (CatalogSkipped) or the index had no record.
+	CatalogEpoch   uint64
+	CatalogSkipped bool
 }
 
 // PassStatus is the state the volume reports.
@@ -96,6 +112,9 @@ type PassStatus struct {
 	Last    PassReport
 	Passes  int
 	Blocked string // set when a confirmed mismatch blocked the store
+	// CatalogSkips counts the consecutive passes whose catalog check was
+	// skipped (CatalogSkipped); a completed check resets it.
+	CatalogSkips int
 }
 
 type passState struct {
@@ -104,6 +123,7 @@ type passState struct {
 	last   PassReport
 	passes int
 	block  string
+	skips  int // consecutive skipped catalog checks
 }
 
 // ErrBlocked reports a store the pass blocked after a confirmed mismatch.
@@ -113,7 +133,7 @@ var ErrBlocked = fmt.Errorf("%w: store blocked by a confirmed integrity mismatch
 func (s *Store) PassStatus() PassStatus {
 	s.pass.status.Lock()
 	defer s.pass.status.Unlock()
-	return PassStatus{s.pass.last, s.pass.passes, s.pass.block}
+	return PassStatus{s.pass.last, s.pass.passes, s.pass.block, s.pass.skips}
 }
 
 // RunPass runs passes until ctx ends. It returns the error that blocked the
@@ -160,9 +180,21 @@ func (s *Store) VerifyPass(ctx context.Context, o PassOptions) (PassReport, erro
 		}
 		from = append(bytes.Clone(slice[len(slice)-1].key), 0)
 	}
+	if err := s.passCatalog(o, &r); err != nil {
+		return r, err
+	}
 	r.Finished = time.Now()
 	r.Overdue = r.Finished.Sub(r.Started) > o.Target
 	s.pass.status.Lock()
+	switch {
+	case r.CatalogSkipped:
+		s.pass.skips++
+	case r.CatalogEpoch != 0:
+		s.pass.skips = 0
+	}
+	// A catalog check skipped pass after pass is overdue too: an index
+	// fault outside the sealed values would go unseen (review s4b2).
+	r.Overdue = r.Overdue || s.pass.skips >= o.MaxCatalogSkips
 	s.pass.last, s.pass.passes = r, s.pass.passes+1
 	s.pass.status.Unlock()
 	return r, nil
@@ -242,6 +274,60 @@ func (s *Store) confirmIndex(from []byte, limit int, first error) error {
 	return s.blockStore(fmt.Sprintf("index record: %v", first))
 }
 
+// catalogAttempts bounds the recounts of one pass that may meet a commit.
+const catalogAttempts = 3
+
+// passCatalog is the catalog half of the index part (S4b B7, plan 6): a
+// recount of the committed catalog in the index alone, in slices of at
+// most 256 records, against the checkpoint record's totals and set
+// digests. It is optimistic: a commit during the recount (the record's
+// epoch moved) means try again, up to catalogAttempts, then skip until
+// the next pass. A mismatch blocks the store only when a second recount
+// of the same epoch confirms it; the block reason starts with "index
+// record", which the service reports as index-check-failed.
+func (s *Store) passCatalog(o PassOptions, r *PassReport) error {
+	for range catalogAttempts {
+		rec, err := s.checkCommitted(o)
+		switch {
+		case err == nil:
+			r.CatalogEpoch = rec.Epoch
+			return nil
+		case errors.Is(err, errNoRecord):
+			return nil // nothing committed yet: nothing to check
+		case errors.Is(err, errIndexMoved):
+			continue
+		case !mismatch(err):
+			return err
+		}
+		again, err := s.checkCommitted(o)
+		switch {
+		case err == nil, errors.Is(err, errIndexMoved), again.Epoch != rec.Epoch:
+			continue // the index moved on: what failed is gone
+		case !mismatch(err):
+			return err
+		}
+		return s.blockStore(fmt.Sprintf("index record: %v", err))
+	}
+	r.CatalogSkipped = true
+	return nil
+}
+
+// mismatch tells a failed check (IO, a corrupt record) from other errors.
+func mismatch(err error) bool {
+	return errors.Is(err, fsapi.IO) || errors.Is(err, index.ErrCorrupt)
+}
+
+// checkCommitted runs checkIndex under the pass mutex.
+func (s *Store) checkCommitted(o PassOptions) (index.Checkpoint, error) {
+	s.pass.mu.Lock()
+	defer s.pass.mu.Unlock()
+	ix, err := s.passIndex()
+	if err != nil {
+		return index.Checkpoint{}, err
+	}
+	return checkIndex(ix, s.config.Volume, s.config.Root, o.duringCatalog)
+}
+
 // objectFor finds the regular file a sum key names.
 func (s *Store) objectFor(key []byte) (Object, bool) {
 	var id fsapi.ObjectID
@@ -249,7 +335,7 @@ func (s *Store) objectFor(key []byte) (Object, bool) {
 	copy(id.Allocation[:], key[:16])
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	o, ok := s.objects[id]
+	o, ok := s.object(id)
 	return o, ok && o.Attr.Kind == fsapi.Regular
 }
 

@@ -9,8 +9,12 @@
 > Successful operation completion; mmap and guest buffering; Read freshness
 > and authority; Journal prefix verification; Known limits of storage step
 > S4a (a full volume always reopens; reads end with `NO_SPACE` once the
-> journal's service share is used); Performance consequence and
-> validation. This summary is not normative; the text below decides.
+> journal's service share is used); Known limits of storage step S4b (the
+> catalog index is still a derived cache; an index mismatch blocks the pass
+> after a confirmed second recount, refuses the open, or closes the store
+> and blocks the service on its next operation);
+> Performance consequence and validation. This summary is not normative;
+> the text below decides.
 
 > **2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md). Where this
 > document speaks of a guest 9p mount or cache, the
@@ -341,6 +345,38 @@ what it makes weaker:
   the window was one call. No pinned data is ever freed (fail closed). The
   start sweep reclaims only orphans without an active pin; a sweep error
   that blocked the volume fails the open.
+
+## Known limits of storage step S4b (task m55, 2026-12-18)
+
+S4b moves the catalog into `data/index.db` (HFSIDX 2.0, Backing-store
+"Since storage step S4b"). It changes no acknowledgement boundary either:
+
+- **The index is still a derived cache.** It is written without fsync,
+  removed unread and rebuilt from the journal at every start. Its
+  checkpoint record (epoch, totals, set digests, `clean`, last pass) is
+  written, reread and checked, but no start trusts it before S5.
+- **An index mismatch never serves a wrong catalog.** Each trigger has its
+  own outcome:
+  - *Background pass:* a recount that differs from the checkpoint record
+    blocks the store only when a second recount of the same epoch differs
+    too (a commit in between means try again, then skip; consecutive skips
+    raise the pass's overdue alert). The service then stops with
+    `index-check-failed`.
+  - *`VerifyIndex` at open:* the first mismatch refuses the open with `IO`;
+    the service never starts serving.
+  - *A failed index read, or a record that reads back different after a
+    commit (C5):* the store closes its read gate and answers every later
+    call with `Unavailable`; the service blocks on its next operation that
+    reaches the store, read or write, with `operation-failed-preserve-state`
+    (until then its status still says serving).
+
+  A restart rebuilds the index in every case.
+- **The payload digest is not in the record at S4**: the block checksums
+  are written outside the interval layer; the payload part of the pass
+  checks them against the payload instead.
+- **Hard limit.** While a cut is uncommitted and the next layer reaches
+  twice its trigger, the worker waits for the commit (latency, never a
+  refusal).
 
 ## Performance consequence and validation
 

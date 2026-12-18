@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -23,6 +24,32 @@ type fixture struct {
 	config              Config
 	dataDir, journalDir string
 	next                uint64
+	// model, when set, is the catalog the operation builders read instead
+	// of the store (a differential test whose store may be a mutant).
+	model *mapCatalog
+}
+
+// name reads one name (live or removed) from the model or the store.
+func (f *fixture) name(parent fsapi.ObjectID, name string) (Entry, bool) {
+	if f.model != nil {
+		e, ok := f.model.entries[entryKey{parent, name}]
+		return e, ok
+	}
+	f.store.mu.Lock()
+	defer f.store.mu.Unlock()
+	e, ok, err := f.store.cat.entry(entryKey{parent, name})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return e, ok
+}
+
+// catalog is the catalog the operation builders read.
+func (f *fixture) catalog() *mapCatalog {
+	if f.model != nil {
+		return f.model
+	}
+	return mapsOf(f.store)
 }
 
 func fixtureFor(t *testing.T, backend string) *fixture {
@@ -101,6 +128,13 @@ func (f *fixture) op(k Kind, id fsapi.ObjectID) Operation {
 
 func (f *fixture) get(id fsapi.ObjectID) Object {
 	f.t.Helper()
+	if f.model != nil {
+		o, ok := f.model.objects[id]
+		if !ok {
+			f.t.Fatalf("model has no object %v", id)
+		}
+		return cloneObject(o)
+	}
 	o, err := f.store.Stat(f.t.Context(), id)
 	if err != nil {
 		f.t.Fatal(err)
@@ -116,7 +150,7 @@ func (f *fixture) entry(name string, target *fsapi.ObjectID) EntryChange {
 	return f.entryAt(f.config.Root, name, target)
 }
 func (f *fixture) entryAt(parent fsapi.ObjectID, name string, target *fsapi.ObjectID) EntryChange {
-	before, ok := f.store.entries[entryKey{parent, name}]
+	before, ok := f.name(parent, name)
 	if !ok {
 		before = Entry{Parent: parent, Name: name}
 	}
@@ -158,7 +192,7 @@ func (f *fixture) apply(op Operation) {
 		f.t.Fatalf("duplicate kind=%d: %v", op.Kind, err)
 	}
 	// Task 7z4: the running totals and name order follow every apply exactly.
-	if _, err := f.store.VerifyIndex(f.t.Context()); err != nil {
+	if err := verifyRunning(f.store); err != nil {
 		f.t.Fatalf("index after kind=%d: %v", op.Kind, err)
 	}
 }
@@ -196,7 +230,7 @@ func (f *fixture) unlink(name string) Operation {
 	return f.unlinkAt(f.config.Root, name)
 }
 func (f *fixture) unlinkAt(parentID fsapi.ObjectID, name string) Operation {
-	e := f.store.entries[entryKey{parentID, name}]
+	e, _ := f.name(parentID, name)
 	id := *e.Target
 	c := edit(f.get(id))
 	op := f.op(Unlink, id)
@@ -217,7 +251,7 @@ func (f *fixture) rename(old, new string) Operation {
 	return f.renameBetween(f.config.Root, old, f.config.Root, new)
 }
 func (f *fixture) renameBetween(oldParent fsapi.ObjectID, old string, newParent fsapi.ObjectID, new string) Operation {
-	source := f.store.entries[entryKey{oldParent, old}]
+	source, _ := f.name(oldParent, old)
 	id := *source.Target
 	op := f.op(Rename, id)
 	from := f.entryAt(oldParent, old, nil)
@@ -502,4 +536,17 @@ func TestReadBoundsAndMetadataIsolation(t *testing.T) {
 	if _, err = f.store.Read(context.Background(), id, buf, -1); !errors.Is(err, fsapi.Invalid) {
 		t.Fatal(err)
 	}
+}
+
+// verifyRunning recounts the catalog through the layers and compares it
+// with the running totals and set digests, without a commit (VerifyIndex
+// commits first, which a test holding a commit at a gate cannot allow).
+func verifyRunning(s *Store) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, err := recount(layeredSource{s.cat}, s.config.Root)
+	if err == nil && !r.matches(s.cat.totals, s.cat.digests) {
+		err = fmt.Errorf("%w: running totals or set digests differ from a recount", fsapi.IO)
+	}
+	return firstErr(err, s.cat.err)
 }

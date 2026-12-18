@@ -64,23 +64,14 @@ func newPlan(image storage.Image, now fsapi.Timestamp) *plan {
 			src.live[e.Parent] = append(src.live[e.Parent], e.Name)
 		}
 	}
-	// Counted by ID and name key, as the former plan's maps counted them (a
-	// combined logical image could repeat neither, but the count is exact).
-	t := storage.Totals{Position: image.Position, Objects: len(src.objects), Retired: len(image.Retired), Entries: len(src.entries), Receipts: len(image.Receipts)}
-	for _, o := range src.objects {
-		t.Bytes = t.Bytes.Add(o.Attr.Size)
-	}
-	return emptyPlan(src, t, now)
+	// An image repeats no ID and no name key, so its slices count exactly.
+	return emptyPlan(src, storage.ImageTotals(image), now)
 }
 
 // countImage counts one image as the store counts its catalog.
 func countImage(image storage.Image) storage.Totals {
 	workstats.Visited(len(image.Objects))
-	t := storage.Totals{Position: image.Position, Objects: len(image.Objects), Retired: len(image.Retired), Entries: len(image.Entries), Receipts: len(image.Receipts)}
-	for _, o := range image.Objects {
-		t.Bytes = t.Bytes.Add(o.Attr.Size)
-	}
-	return t
+	return storage.ImageTotals(image)
 }
 
 type imageSource struct {

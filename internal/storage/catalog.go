@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/index"
 	"git.buetow.org/homelabfs/internal/workstats"
 )
 
@@ -30,13 +31,13 @@ func (s *Store) Apply(ctx context.Context, op Operation) error {
 	digest := sha256.Sum256(raw)
 	workstats.Encoded(len(raw))
 	workstats.Hashed(len(raw))
+	if err = s.waitLayer(ctx); err != nil {
+		return err
+	}
 	s.mu.Lock()
-	if r, ok := s.receipts[op.Position.Sequence]; ok {
+	if r, ok, e := s.cat.receipt(op.Position.Sequence); ok || e != nil {
 		s.mu.Unlock()
-		if r.ID == op.ID && r.SHA256 == digest {
-			return nil
-		}
-		return fmt.Errorf("%w: conflicting duplicate", fsapi.Stale)
+		return duplicate(r, op, digest, e)
 	}
 	s.mu.Unlock()
 	homes, err := s.operationHomes(op)
@@ -70,14 +71,11 @@ func (s *Store) Apply(ctx context.Context, op Operation) error {
 	if !op.ID.Valid() || !op.Object.Valid() || !validPosition(op.Position, s.config.Volume) || !sameHistory(op.Position, s.position) || op.Position.Sequence == 0 || op.Kind < Create || op.Kind > Reclaim {
 		return fmt.Errorf("%w: operation identity/history", fsapi.Invalid)
 	}
-	if r, ok := s.receipts[op.Position.Sequence]; ok {
-		if r.ID == op.ID && r.SHA256 == digest {
-			return nil
-		}
-		return fmt.Errorf("%w: conflicting duplicate", fsapi.Stale)
+	if r, ok, e := s.cat.receipt(op.Position.Sequence); ok || e != nil {
+		return duplicate(r, op, digest, e)
 	}
-	if _, used := s.index.opids[op.ID]; used {
-		return fmt.Errorf("%w: operation identity reused", fsapi.Stale)
+	if _, used, e := s.cat.operationSlot(op.ID); used || e != nil {
+		return firstErr(e, fmt.Errorf("%w: operation identity reused", fsapi.Stale))
 	}
 	if s.position.Sequence == math.MaxUint64 || op.Position.Sequence != s.position.Sequence+1 {
 		return fmt.Errorf("%w: noncontiguous operation", fsapi.Stale)
@@ -119,10 +117,26 @@ func (s *Store) Apply(ctx context.Context, op Operation) error {
 		}
 	}
 	s.merge(ov, Receipt{op.Position.Sequence, op.ID, digest})
+	if err = s.catalogErr(); err != nil {
+		return err // the store stays closed: a rebuild serves again
+	}
 	s.position = op.Position
 	s.ready = true
 	s.lastApply.Store(time.Now().UnixNano())
+	s.maybeCut()
 	return nil
+}
+
+// duplicate answers an operation whose slot already has a receipt: the
+// same bytes are a no-op, other bytes a conflict.
+func duplicate(r Receipt, op Operation, digest [32]byte, err error) error {
+	if err != nil {
+		return err
+	}
+	if r.ID == op.ID && r.SHA256 == digest {
+		return nil
+	}
+	return fmt.Errorf("%w: conflicting duplicate", fsapi.Stale)
 }
 
 // Stat returns committed metadata for an exact ID, including unlinked objects.
@@ -132,11 +146,14 @@ func (s *Store) Stat(ctx context.Context, id fsapi.ObjectID) (Object, error) {
 	if err := s.readable(ctx); err != nil {
 		return Object{}, err
 	}
-	o, ok := s.objects[id]
+	o, ok, err := s.cat.object(id)
+	if err != nil {
+		return Object{}, err
+	}
 	if !ok {
 		return Object{}, fsapi.NotFound
 	}
-	return cloneObject(o), nil
+	return o, nil
 }
 
 // Lookup resolves one raw logical name without consulting host directory names.
@@ -153,11 +170,14 @@ func (s *Store) Lookup(ctx context.Context, parent fsapi.ObjectID, name string) 
 	if err := s.directory(parent); err != nil {
 		return Entry{}, err
 	}
-	e, ok := s.entries[entryKey{parent, name}]
+	e, ok, err := s.cat.entry(entryKey{parent, name})
+	if err != nil {
+		return Entry{}, err
+	}
 	if !ok || e.Target == nil {
 		return Entry{}, fsapi.NotFound
 	}
-	return cloneEntry(e), nil
+	return e, nil
 }
 
 // ReadDir returns a bounded, sorted raw-name page after the exclusive name cursor.
@@ -175,25 +195,13 @@ func (s *Store) ReadDir(ctx context.Context, parent fsapi.ObjectID, after string
 	if err := s.directory(parent); err != nil {
 		return nil, err
 	}
-	// The secondary name order holds live names only, sorted by raw bytes
-	// within a parent: one seek, then at most limit+1 names (task 7z4).
+	// ent holds live names only, sorted by raw bytes within a parent: one
+	// seek, then at most limit names (task 7z4; S4b).
 	out := make([]Entry, 0)
-	var err error
-	s.index.names.AscendGreaterOrEqual(entryKey{parent, after}, func(k entryKey) bool {
+	err := s.cat.names(parent, after, limit, func(e Entry) bool {
 		workstats.Visited(1)
-		if k.parent != parent {
-			return false
-		}
-		if k.name == after {
-			return true // the cursor is exclusive
-		}
-		e, ok := s.entries[k]
-		if !ok || e.Target == nil {
-			err = fmt.Errorf("%w: name order lists a name the catalog does not hold", fsapi.IO)
-			return false
-		}
-		out = append(out, cloneEntry(e))
-		return len(out) < limit
+		out = append(out, e)
+		return true
 	})
 	if err != nil {
 		s.ready = false
@@ -213,7 +221,10 @@ func (s *Store) Read(ctx context.Context, id fsapi.ObjectID, p []byte, offset in
 	if err := fsapi.ValidateRange(offset, int64(len(p))); err != nil {
 		return 0, err
 	}
-	o, ok := s.objects[id]
+	o, ok, err := s.cat.object(id)
+	if err != nil {
+		return 0, err
+	}
 	if !ok {
 		return 0, fsapi.NotFound
 	}
@@ -250,53 +261,96 @@ func (s *Store) Read(ctx context.Context, id fsapi.ObjectID, p []byte, offset in
 	return int(amount), nil
 }
 
-// copyCatalog copies the four catalog maps (tests compare whole catalogs).
-func (s *Store) copyCatalog() *Store {
-	n := &Store{config: s.config, objects: make(map[fsapi.ObjectID]Object, len(s.objects)), entries: make(map[entryKey]Entry, len(s.entries)), pins: make(map[fsapi.UUID]Pin, len(s.pins)), retired: make(map[fsapi.ObjectID]Descriptor, len(s.retired))}
-	for k, v := range s.objects {
-		n.objects[k] = v
-	}
-	for k, v := range s.entries {
-		n.entries[k] = v
-	}
-	for k, v := range s.pins {
-		n.pins[k] = v
-	}
-	for k, v := range s.retired {
-		n.retired[k] = v
-	}
-	return n
-}
-
 // validateCatalog is the full structural check of a catalog: every rule for
-// every key. It checks no count: counts are admission's (decision P3), so a
-// load, restore or encode never refuses on one. Structural decode bounds
-// stay with the decoders.
+// every key, read through the layers. It checks no count: counts are
+// admission's (decision P3), so a load, restore or encode never refuses on
+// one. Structural decode bounds stay with the decoders.
 func (s *Store) validateCatalog() error {
 	if err := checkRoot(s, s.config); err != nil {
 		return err
 	}
-	for id, o := range s.objects {
-		if err := checkObject(s, s.config, id, o); err != nil {
+	err := s.eachObject(func(o Object) error { return checkObject(s, s.config, o.Attr.Object, o) })
+	if err == nil {
+		err = s.eachEntry(func(e Entry) error { return checkEntry(s, s.config, e) })
+	}
+	if err == nil {
+		err = layeredSource{s.cat}.each(index.Retired, func(_, v []byte) error {
+			d, e := index.DecodeDescriptor(v)
+			return firstErr(e, checkRetired(s, s.config.Volume, d.Object, Descriptor(d)))
+		})
+	}
+	if err == nil {
+		err = s.eachPin(func(p Pin) error { return checkPin(s, p) })
+	}
+	return firstErr(err, s.catalogErr())
+}
+
+// eachObject calls fn for every object in ID order until it fails.
+func (s *Store) eachObject(fn func(Object) error) error {
+	return layeredSource{s.cat}.each(index.Objects, func(_, v []byte) error {
+		r, err := index.DecodeObject(v)
+		if err != nil {
 			return err
 		}
-	}
-	for _, e := range s.entries {
-		if err := checkEntry(s, s.config, e); err != nil {
-			return err
-		}
-	}
-	for id, d := range s.retired {
-		if err := checkRetired(s, s.config.Volume, id, d); err != nil {
-			return err
-		}
-	}
-	for _, p := range s.pins {
-		if err := checkPin(s, p); err != nil {
+		return fn(fromRecord(r))
+	})
+}
+
+// eachEntry calls fn for every name, live then removed, until it fails.
+func (s *Store) eachEntry(fn func(Entry) error) error {
+	for _, b := range []string{index.Entries, index.Tombs} {
+		err := layeredSource{s.cat}.each(b, func(k, v []byte) error {
+			e, err := s.decodeName(b, k, v)
+			if err != nil {
+				return err
+			}
+			return fn(e)
+		})
+		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// decodeName decodes one record of ent (live) or tomb (removed).
+func (s *Store) decodeName(bucket string, k, v []byte) (Entry, error) {
+	parent, name, err := index.ParseNameKey(k)
+	if err != nil {
+		return Entry{}, err
+	}
+	e := Entry{Parent: fsapi.ObjectID{Home: s.config.Volume, Allocation: parent}, Name: name}
+	if bucket == index.Tombs {
+		e.Revision, err = index.DecodeRevision(v)
+		return e, err
+	}
+	r, err := index.DecodeEntry(v)
+	e.Revision, e.Target = r.Revision, &r.Target
+	return e, err
+}
+
+// eachPin calls fn for every pin in ID order until it fails.
+func (s *Store) eachPin(fn func(Pin) error) error {
+	return layeredSource{s.cat}.each(index.Pins, func(k, v []byte) error {
+		id, err := index.ParseUUIDKey(k)
+		r, e := index.DecodePin(v)
+		if err = firstErr(err, e); err != nil {
+			return err
+		}
+		return fn(Pin{ID: id, Object: r.Object, Generation: r.Generation, Incarnation: r.Incarnation, Active: r.Active})
+	})
+}
+
+// eachReceipt calls fn for every receipt in slot order until it fails.
+func (s *Store) eachReceipt(fn func(Receipt) error) error {
+	return layeredSource{s.cat}.each(index.Receipts, func(k, v []byte) error {
+		slot, err := index.ParseSlot(k)
+		r, e := index.DecodeReceipt(v)
+		if err = firstErr(err, e); err != nil {
+			return err
+		}
+		return fn(Receipt{Sequence: slot, ID: r.ID, SHA256: r.SHA256})
+	})
 }
 
 func checkRoot(r catalogReader, c Config) error {
@@ -351,6 +405,34 @@ func checkDirectory(r catalogReader, c Config, id fsapi.ObjectID, o Object) erro
 			}
 		}
 	}
+	if v, ok := r.(*view); !ok || !v.linksHold(id, o) {
+		if err := checkLinks(r, c, id, o); err != nil {
+			return err
+		}
+	}
+	visited := map[fsapi.ObjectID]bool{}
+	cur := id
+	for cur != c.Root {
+		if visited[cur] {
+			return fmt.Errorf("%w: directory ancestry cycle", fsapi.Invalid)
+		}
+		visited[cur] = true
+		v, exists := r.object(cur)
+		if !exists || v.Parent == nil {
+			break
+		}
+		cur = v.Parent.Object
+		if cur.Home != c.Volume {
+			break
+		}
+	}
+	return nil
+}
+
+// checkLinks is the full link rule of a directory: a removed directory has
+// no live name, and a live one without foreign names has two links plus
+// one per subdirectory. It visits the directory's names.
+func checkLinks(r catalogReader, c Config, id fsapi.ObjectID, o Object) error {
 	expected := uint64(2)
 	foreign := false
 	var err error
@@ -370,22 +452,6 @@ func checkDirectory(r catalogReader, c Config, id fsapi.ObjectID, o Object) erro
 	}
 	if o.Attr.Nlink != 0 && o.Attr.Nlink != expected && !foreign {
 		return fmt.Errorf("%w: directory link accounting", fsapi.Invalid)
-	}
-	visited := map[fsapi.ObjectID]bool{}
-	cur := id
-	for cur != c.Root {
-		if visited[cur] {
-			return fmt.Errorf("%w: directory ancestry cycle", fsapi.Invalid)
-		}
-		visited[cur] = true
-		v, exists := r.object(cur)
-		if !exists || v.Parent == nil {
-			break
-		}
-		cur = v.Parent.Object
-		if cur.Home != c.Volume {
-			break
-		}
 	}
 	return nil
 }
@@ -494,7 +560,7 @@ func (s *Store) operationHomes(op Operation) ([]fsapi.UUID, error) {
 		}
 	}
 	for _, change := range op.Objects {
-		if old, ok := s.objects[change.After.Attr.Object]; ok {
+		if old, ok := s.object(change.After.Attr.Object); ok {
 			for _, r := range old.References {
 				add(r.Parent)
 			}
@@ -533,7 +599,7 @@ func (s *Store) operationHomes(op Operation) ([]fsapi.UUID, error) {
 	return result, nil
 }
 func (s *Store) removePayload(ctx context.Context, id fsapi.ObjectID) error {
-	o := s.objects[id]
+	o, _ := s.object(id)
 	if o.Attr.Kind != fsapi.Regular {
 		return nil
 	}

@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/index"
 )
 
 type idWire struct {
@@ -62,9 +63,11 @@ func Format(ctx context.Context, data, journal Filesystem, config Config, root O
 	if root.Descriptor.Object != config.Root || root.Attr.Object != config.Root || root.Attr.Kind != fsapi.Directory || root.Parent == nil || root.Parent.Object != config.Root || root.Parent.EntryRevision != 0 || len(root.References) != 0 || root.Attr.Nlink != 2 || !validPosition(position, config.Volume) || position.Sequence != 0 {
 		return nil, fmt.Errorf("%w: initial root", fsapi.Invalid)
 	}
-	s.objects[config.Root] = cloneObject(root)
 	s.position = position
-	s.rebuildIndex()
+	// Check the catalog in memory first: nothing is written for a bad root.
+	if err = s.cat.loadImage(Image{Objects: []Object{root}}); err != nil {
+		return nil, err
+	}
 	if err = s.validateCatalog(); err != nil {
 		return nil, err
 	}
@@ -74,7 +77,7 @@ func Format(ctx context.Context, data, journal Filesystem, config Config, root O
 	if err = s.openIndex(ctx); err != nil {
 		return nil, err
 	}
-	if err = s.ensureObject(ctx, root.Descriptor, false); err != nil {
+	if err = firstErr(s.cat.loadImage(Image{Objects: []Object{root}}), s.ensureObject(ctx, root.Descriptor, false)); err != nil {
 		_ = s.idx.Close()
 		return nil, err
 	}
@@ -146,8 +149,8 @@ func newStore(data, journal Filesystem, c Config) (*Store, error) {
 	if c.Random == nil {
 		c.Random = rand.Reader
 	}
-	s := &Store{data: data, journal: journal, config: c, objects: make(map[fsapi.ObjectID]Object), entries: make(map[entryKey]Entry), pins: make(map[fsapi.UUID]Pin), retired: make(map[fsapi.ObjectID]Descriptor), receipts: make(map[uint64]Receipt)}
-	s.rebuildIndex()
+	s := &Store{data: data, journal: journal, config: c}
+	s.useIndex(index.NewModelLayout(false, index.V2))
 	return s, nil
 }
 

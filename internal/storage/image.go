@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/index"
 	"git.buetow.org/homelabfs/internal/workstats"
 )
 
@@ -95,39 +96,65 @@ type imageWire struct {
 // preserve an exact matching payload baseline before applying later operations.
 // Export alone does not publish a checkpoint or authorize retention advancement.
 func (s *Store) Export(ctx context.Context) (Image, error) {
+	// Commit first (plan 2.2): the scan then reads the index alone, in
+	// read transactions of at most scanSlice records.
+	if err := s.flushLayer(ctx, false); err != nil {
+		return Image{}, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.readable(ctx); err != nil {
 		return Image{}, err
 	}
-	image := Image{Version: 1, Volume: s.config.Volume, Root: s.config.Root, Position: s.position}
-	workstats.Visited(len(s.objects) + len(s.entries))
-	for _, o := range s.objects {
-		image.Objects = append(image.Objects, cloneObject(o))
+	var payloads []Payload
+	image, err := s.catalogImage(func(o Object) error {
 		if err := s.syncObject(ctx, o); err != nil {
-			s.ready = false
-			return Image{}, err
+			return err
 		}
 		if o.Attr.Kind == fsapi.Regular {
 			// The payload digest comes from the block checksums: no
 			// payload byte is read or hashed (g55).
-			image.Payloads = append(image.Payloads, s.objectDigest(o))
+			payloads = append(payloads, s.objectDigest(o))
 		}
+		return nil
+	})
+	if err != nil {
+		s.ready = false
+		return Image{}, err
 	}
-	for _, e := range s.entries {
-		image.Entries = append(image.Entries, cloneEntry(e))
-	}
-	for _, p := range s.pins {
-		image.Pins = append(image.Pins, p)
-	}
-	for _, d := range s.retired {
-		image.Retired = append(image.Retired, d)
-	}
-	for _, r := range s.receipts {
-		image.Receipts = append(image.Receipts, r)
-	}
+	image.Payloads = payloads
 	sortImage(&image)
 	return image, nil
+}
+
+// catalogImage reads the whole catalog into an image at the installed
+// position, through the layers, in key order; perObject runs for every
+// object. Callers hold s.mu.
+func (s *Store) catalogImage(perObject func(Object) error) (image Image, err error) {
+	image = Image{Version: 1, Volume: s.config.Volume, Root: s.config.Root, Position: s.position}
+	t := s.cat.catalogTotals()
+	workstats.Visited(t.Objects + t.Entries)
+	err = s.eachObject(func(o Object) error {
+		image.Objects = append(image.Objects, o)
+		return perObject(o)
+	})
+	if err == nil {
+		err = s.eachEntry(func(e Entry) error { image.Entries = append(image.Entries, e); return nil })
+	}
+	if err == nil {
+		err = s.eachPin(func(p Pin) error { image.Pins = append(image.Pins, p); return nil })
+	}
+	if err == nil {
+		err = layeredSource{s.cat}.each(index.Retired, func(_, v []byte) error {
+			d, e := index.DecodeDescriptor(v)
+			image.Retired = append(image.Retired, Descriptor(d))
+			return e
+		})
+	}
+	if err == nil {
+		err = s.eachReceipt(func(r Receipt) error { image.Receipts = append(image.Receipts, r); return nil })
+	}
+	return image, firstErr(err, s.catalogErr())
 }
 
 // EncodeImage serializes a clean image using deterministic version 1.0 JSON.
@@ -306,30 +333,9 @@ func validateImage(image Image, limits Limits) error {
 		return fsapi.Invalid
 	}
 	s.position = image.Position
-	for _, o := range image.Objects {
-		if _, ok := s.objects[o.Attr.Object]; ok {
-			return fsapi.Invalid
-		}
-		s.objects[o.Attr.Object] = o
-	}
-	for _, e := range image.Entries {
-		k := entryKey{e.Parent, e.Name}
-		if _, ok := s.entries[k]; ok {
-			return fsapi.Invalid
-		}
-		s.entries[k] = e
-	}
-	for _, p := range image.Pins {
-		if _, ok := s.pins[p.ID]; ok {
-			return fsapi.Invalid
-		}
-		s.pins[p.ID] = p
-	}
-	for _, d := range image.Retired {
-		if _, ok := s.retired[d.Object]; ok {
-			return fsapi.Invalid
-		}
-		s.retired[d.Object] = d
+	// A pure check: the catalog goes into an in-memory index.
+	if err = s.cat.loadImage(image); err != nil {
+		return err
 	}
 	if uint64(len(image.Receipts)) != image.Position.Sequence {
 		return fsapi.Invalid
@@ -343,14 +349,14 @@ func validateImage(image Image, limits Limits) error {
 	}
 	payloads := map[fsapi.ObjectID]bool{}
 	for _, p := range image.Payloads {
-		o, ok := s.objects[p.Object]
+		o, ok := s.object(p.Object)
 		if !ok || o.Attr.Kind != fsapi.Regular || p.Size != o.Attr.Size || payloads[p.Object] {
 			return fsapi.Invalid
 		}
 		payloads[p.Object] = true
 	}
-	for id, o := range s.objects {
-		if o.Attr.Kind == fsapi.Regular && !payloads[id] {
+	for _, o := range image.Objects {
+		if o.Attr.Kind == fsapi.Regular && !payloads[o.Attr.Object] {
 			return fsapi.Invalid
 		}
 	}
@@ -371,29 +377,21 @@ func (s *Store) loadImage(ctx context.Context, image Image) error {
 		if err := s.verifyDescriptor(ctx, o.Descriptor); err != nil {
 			return err
 		}
-		s.objects[o.Attr.Object] = cloneObject(o)
 	}
 	for _, d := range image.Retired {
 		if err := s.verifyDescriptor(ctx, d); err != nil {
 			return err
 		}
-		s.retired[d.Object] = d
 	}
-	for _, e := range image.Entries {
-		s.entries[entryKey{e.Parent, e.Name}] = cloneEntry(e)
-	}
-	for _, p := range image.Pins {
-		s.pins[p.ID] = p
-	}
-	for _, r := range image.Receipts {
-		s.receipts[r.Sequence] = r
+	if err := s.cat.loadImage(image); err != nil {
+		return err
 	}
 	s.position = image.Position
-	s.rebuildIndex()
 	// Rebuild every block checksum from the payload (the index is a derived
-	// cache at S3) and compare the digest with the image.
+	// cache) and compare the digest with the image.
 	for _, p := range image.Payloads {
-		actual, err := s.scanPayload(ctx, s.objects[p.Object], true)
+		o, _ := s.object(p.Object)
+		actual, err := s.scanPayload(ctx, o, true)
 		if err != nil {
 			return err
 		}
@@ -401,8 +399,14 @@ func (s *Store) loadImage(ctx context.Context, image Image) error {
 			return fmt.Errorf("%w: payload is not the selected clean baseline", fsapi.Unavailable)
 		}
 	}
-	return s.validateTree(ctx)
+	if err := s.validateTree(ctx); err != nil {
+		return err
+	}
+	// Write the loaded catalog through to the index (plan 2.2): a start
+	// serves from a committed index with a checkpoint record.
+	return s.flushLayer(ctx, false)
 }
+
 func (s *Store) verifyDescriptor(ctx context.Context, d Descriptor) error {
 	if err := s.checkPrivate(ctx, objectPath(d.Object), true); err != nil {
 		return err

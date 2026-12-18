@@ -42,6 +42,9 @@ type Config struct {
 	Limits   Limits
 	Random   io.Reader
 	Closure  Closure
+	// IntervalBytes is the interval size I that scales the layer's cut
+	// triggers (design D7, S4b): zero is DefaultIntervalBytes.
+	IntervalBytes int64
 }
 
 // Descriptor permanently binds an allocation to its type and creation operation.
@@ -192,33 +195,37 @@ type Store struct {
 	mu            sync.Mutex
 	data, journal Filesystem
 	config        Config
-	objects       map[fsapi.ObjectID]Object
-	entries       map[entryKey]Entry
-	pins          map[fsapi.UUID]Pin
-	retired       map[fsapi.ObjectID]Descriptor
-	receipts      map[uint64]Receipt
 	position      fsapi.Position
 	ready         bool
 	checkpoint    fsapi.UUID
-	index         catalogIndex
-	// idx holds the block checksums (bucket sum); a derived cache at S3,
-	// rebuilt at every start. digests caches one digest per checksum group
-	// per regular file, so the payload digest needs no payload read. guard
-	// is the sequence lock and open-group table the background pass reads.
+	// idx is the HFSIDX 2.0 index: the block checksums (bucket sum, written
+	// by the worker) and the committed catalog (written by the committer);
+	// a derived cache at S4, rebuilt at every start. digests caches one
+	// digest per checksum group per regular file, so the payload digest
+	// needs no payload read. guard is the sequence lock and open-group
+	// table the background pass reads.
 	idx     index.Index
 	digests map[fsapi.ObjectID][][32]byte
-	// cat is the S4b shadow catalog (layer over an HFSIDX 2.0 index), nil
-	// unless attachLayer set it; at B3 the maps stay the source of truth.
+	// cat is the catalog: the interval layers over idx (S4b). Before an
+	// index is opened (and for pure validation and projection) it is over
+	// an in-memory model index.
 	cat   *layered
 	guard *guard
 	// lastApply is the time of the last applied operation (UnixNano), read
 	// by the background pass to pause under load.
 	lastApply atomic.Int64
+	// committed is the last checkpoint record the committer wrote and
+	// reread (nil before the first commit of this index): status reads it
+	// without the store mutex.
+	committed atomic.Pointer[index.Checkpoint]
 	pass      passState
 	hooks     struct {
 		// afterWrite runs between a write's pwrite and the index update of
 		// its checksums (tests of the sequence lock).
 		afterWrite func(fsapi.ObjectID)
+		// commit runs at the committer's named points (cut, commit-pages,
+		// commit-meta, commit-reread, layer-dropped, hard-limit-wait).
+		commit func(string)
 	}
 }
 type entryKey struct {

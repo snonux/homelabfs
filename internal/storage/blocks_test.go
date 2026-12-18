@@ -186,8 +186,11 @@ func TestWriteHashesOnlyWrittenBlocks(t *testing.T) {
 			if d.PayloadHashedBytes != c.want || d.HashedBytes-d.PayloadHashedBytes-int64(len(receipt)) > 2*recordBytes {
 				t.Fatalf("hashed %d payload bytes, %d other (want %d payload, one record)", d.PayloadHashedBytes, d.HashedBytes-d.PayloadHashedBytes, c.want)
 			}
-			if d.IndexRecords > 2 {
-				t.Fatalf("index records %d, want one read and one write", d.IndexRecords)
+			// One sum read and one sum write, plus the catalog records the
+			// apply reads from the index when the layer does not hold them
+			// (slot, operation ID, the object: S4b), a constant.
+			if d.IndexRecords > 8 {
+				t.Fatalf("index records %d, want one sum read and write and a few catalog reads", d.IndexRecords)
 			}
 		})
 	}

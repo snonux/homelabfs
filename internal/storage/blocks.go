@@ -216,14 +216,14 @@ func (s *Store) openIndex(ctx context.Context) error {
 	s.guard = newGuard()
 	host, ok := s.data.(interface{ HostPath() string })
 	if !ok || host.HostPath() == "" {
-		s.idx = index.NewModel(false)
+		s.useIndex(index.NewModelLayout(false, index.V2))
 		return nil
 	}
-	ix, err := index.OpenBolt(filepath.Join(host.HostPath(), indexFile), index.BoltOptions{NoSync: true})
+	ix, err := index.OpenBolt(filepath.Join(host.HostPath(), indexFile), index.BoltOptions{NoSync: true, Layout: index.V2})
 	if err != nil {
 		return err
 	}
-	s.idx = ix
+	s.useIndex(ix)
 	if err = s.checkPrivate(ctx, indexFile, false); err != nil {
 		_ = ix.Close()
 		s.idx = nil
@@ -232,15 +232,34 @@ func (s *Store) openIndex(ctx context.Context) error {
 	return nil
 }
 
-// Close releases the index. The store refuses every later call.
+// useIndex makes ix the store's index, with an empty catalog over it.
+func (s *Store) useIndex(ix index.Index) {
+	s.idx = ix
+	s.committed.Store(nil)
+	s.cat = newLayered(ix, s.config.Volume, s.config.Root)
+	s.cat.trigger = triggerFor(s.config.IntervalBytes)
+}
+
+// Close commits what the layer holds, with the checkpoint record's clean
+// flag set (S4b: written, not trusted before S5), and releases the index.
+// A store that is not serving only waits for a commit in flight. The store
+// refuses every later call.
 func (s *Store) Close() error {
+	s.mu.Lock()
+	serving := s.ready && s.idx != nil && s.cat.err == nil
+	s.mu.Unlock()
+	var err error
+	if serving {
+		err = s.flushLayer(context.Background(), true)
+	}
+	s.waitCommitted()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ready = false
 	if s.idx == nil {
-		return nil
+		return err
 	}
-	err := s.idx.Close()
+	err = firstErr(err, s.idx.Close())
 	s.idx = nil
 	return err
 }
@@ -377,7 +396,8 @@ func (s *Store) applyPayload(ctx context.Context, op Operation) error {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	oldSize := s.objects[op.Object].Attr.Size
+	old, _ := s.object(op.Object)
+	oldSize := old.Attr.Size
 	if op.Kind == Truncate {
 		return s.truncatePayload(ctx, f, op.Object, oldSize, op.Size)
 	}

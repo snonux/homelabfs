@@ -101,7 +101,7 @@ func observeView(ctx context.Context, c fsapi.Command, p *plan, totals storage.T
 		if maxObjects == 0 {
 			maxObjects = 4096
 		}
-		totalObjects := totals.Objects + totals.Retired
+		totalObjects := totals.Objects // live objects only (limits table, S4b)
 		result.Capacity = &fsapi.Capacity{Objects: uint64(maxObjects), ObjectsFree: uint64(max(0, maxObjects-totalObjects)), Bytes: uint64(limits.LogicalBytes), BytesFree: uint64(limits.LogicalBytes) - used}
 	default:
 		return result, false, nil

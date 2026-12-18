@@ -28,7 +28,7 @@ func Project(ctx context.Context, before Snapshot, operations []Operation, limit
 	if err := ValidateSnapshot(before, limits, maxBytes); err != nil {
 		return Snapshot{}, err
 	}
-	s, err := projectionCatalog(before.Image, limits, true)
+	s, err := projectionCatalog(before.Image, limits)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -45,7 +45,10 @@ func Project(ctx context.Context, before Snapshot, operations []Operation, limit
 			return Snapshot{}, err
 		}
 	}
-	out := projectionSnapshot(s, payloads)
+	out, err := projectionSnapshot(s, payloads)
+	if err != nil {
+		return Snapshot{}, err
+	}
 	if err = ValidateSnapshot(out, limits, maxBytes); err != nil {
 		return Snapshot{}, err
 	}
@@ -69,7 +72,7 @@ func ProjectedBytes(ctx context.Context, before Snapshot, operations []Operation
 	if err := ValidateSnapshot(before, limits, maxBytes); err != nil {
 		return 0, err
 	}
-	s, err := projectionCatalog(before.Image, limits, false)
+	s, err := projectionCatalog(before.Image, limits)
 	if err != nil {
 		return 0, err
 	}
@@ -81,7 +84,10 @@ func ProjectedBytes(ctx context.Context, before Snapshot, operations []Operation
 			return 0, err
 		}
 	}
-	image := projectionImage(s)
+	image, err := projectionImage(s)
+	if err != nil {
+		return 0, err
+	}
 	total, err := imageBytes(image, limits, maxBytes)
 	if err != nil {
 		return 0, err
@@ -95,34 +101,18 @@ func ProjectedBytes(ctx context.Context, before Snapshot, operations []Operation
 	return total, nil
 }
 
-func projectionCatalog(image Image, limits Limits, owned bool) (*Store, error) {
+// projectionCatalog loads an image into a store without backing storage:
+// its catalog lives in an in-memory index. The records are encoded copies,
+// so the store never aliases the image.
+func projectionCatalog(image Image, limits Limits) (*Store, error) {
 	s, err := newStore(noopFS{}, noopFS{}, Config{Volume: image.Volume, Root: image.Root, Limits: limits})
 	if err != nil {
 		return nil, err
 	}
 	s.position = image.Position
-	for _, o := range image.Objects {
-		if owned {
-			o = cloneObject(o)
-		}
-		s.objects[o.Attr.Object] = o
+	if err = s.cat.loadImage(image); err != nil {
+		return nil, err
 	}
-	for _, e := range image.Entries {
-		if owned {
-			e = cloneEntry(e)
-		}
-		s.entries[entryKey{e.Parent, e.Name}] = e
-	}
-	for _, p := range image.Pins {
-		s.pins[p.ID] = p
-	}
-	for _, d := range image.Retired {
-		s.retired[d.Object] = d
-	}
-	for _, r := range image.Receipts {
-		s.receipts[r.Sequence] = r
-	}
-	s.rebuildIndex()
 	return s, nil
 }
 
@@ -132,11 +122,11 @@ func projectOperation(s *Store, payloads map[fsapi.ObjectID][]byte, op Operation
 		return err
 	}
 	digest := sha256.Sum256(raw)
-	if old, ok := s.receipts[op.Position.Sequence]; ok {
-		if old.ID == op.ID && old.SHA256 == digest {
+	if old, ok, e := s.cat.receipt(op.Position.Sequence); ok || e != nil {
+		if e == nil && old.ID == op.ID && old.SHA256 == digest {
 			return nil
 		}
-		return fmt.Errorf("%w: conflicting logical duplicate", fsapi.Stale)
+		return firstErr(e, fmt.Errorf("%w: conflicting logical duplicate", fsapi.Stale))
 	}
 	if !op.ID.Valid() || !op.Object.Valid() || !validPosition(op.Position, s.config.Volume) || !sameHistory(op.Position, s.position) || op.Kind < Create || op.Kind > Reclaim {
 		return fsapi.Invalid
@@ -144,8 +134,8 @@ func projectOperation(s *Store, payloads map[fsapi.ObjectID][]byte, op Operation
 	if s.position.Sequence == math.MaxUint64 || op.Position.Sequence != s.position.Sequence+1 {
 		return fsapi.Stale
 	}
-	if _, used := s.index.opids[op.ID]; used {
-		return fsapi.Stale
+	if _, used, e := s.cat.operationSlot(op.ID); used || e != nil {
+		return firstErr(e, fsapi.Stale)
 	}
 	if _, err = s.operationHomes(op); err != nil {
 		return err
@@ -154,7 +144,7 @@ func projectOperation(s *Store, payloads map[fsapi.ObjectID][]byte, op Operation
 	if err != nil {
 		return err
 	}
-	if len(s.receipts) >= s.config.Limits.Operations {
+	if s.cat.catalogTotals().Receipts >= s.config.Limits.Operations {
 		return fsapi.NoSpace
 	}
 	total := int64(0)
@@ -167,12 +157,14 @@ func projectOperation(s *Store, payloads map[fsapi.ObjectID][]byte, op Operation
 		}
 		return nil
 	}
-	for id, o := range s.objects {
-		if _, changed := ov.objects[id]; !changed && !ov.gone[id] {
-			if err = add(o); err != nil {
-				return err
-			}
+	err = s.eachObject(func(o Object) error {
+		if _, changed := ov.objects[o.Attr.Object]; changed || ov.gone[o.Attr.Object] {
+			return nil
 		}
+		return add(o)
+	})
+	if err != nil {
+		return err
 	}
 	for _, o := range ov.objects {
 		if err = add(o); err != nil {
@@ -186,7 +178,7 @@ func projectOperation(s *Store, payloads map[fsapi.ObjectID][]byte, op Operation
 	}
 	s.merge(ov, Receipt{Sequence: op.Position.Sequence, ID: op.ID, SHA256: digest})
 	s.position = op.Position
-	return nil
+	return s.catalogErr()
 }
 
 func projectPayloads(next *view, payloads map[fsapi.ObjectID][]byte, op Operation) {
@@ -211,13 +203,10 @@ func projectPayloads(next *view, payloads map[fsapi.ObjectID][]byte, op Operatio
 	}
 }
 
-func projectionSnapshot(s *Store, data map[fsapi.ObjectID][]byte) Snapshot {
-	image := projectionImage(s)
-	for i := range image.Objects {
-		image.Objects[i] = cloneObject(image.Objects[i])
-	}
-	for i := range image.Entries {
-		image.Entries[i] = cloneEntry(image.Entries[i])
+func projectionSnapshot(s *Store, data map[fsapi.ObjectID][]byte) (Snapshot, error) {
+	image, err := projectionImage(s)
+	if err != nil {
+		return Snapshot{}, err
 	}
 	for i := range image.Payloads {
 		image.Payloads[i].SHA256 = PayloadDigest(data[image.Payloads[i].Object])
@@ -227,32 +216,22 @@ func projectionSnapshot(s *Store, data map[fsapi.ObjectID][]byte) Snapshot {
 	for _, p := range image.Payloads {
 		out.Data = append(out.Data, data[p.Object])
 	}
-	return out
+	return out, nil
 }
 
-func projectionImage(s *Store) Image {
-	image := Image{Version: 1, Volume: s.config.Volume, Root: s.config.Root, Position: s.position}
-	for _, o := range s.objects {
-		image.Objects = append(image.Objects, o)
+func projectionImage(s *Store) (Image, error) {
+	var payloads []Payload
+	image, err := s.catalogImage(func(o Object) error {
 		if o.Attr.Kind == fsapi.Regular {
-			// Hash content has fixed encoded length; the owning projection fills
-			// the actual digest after preflight, without allocating holes here.
-			image.Payloads = append(image.Payloads, Payload{Object: o.Attr.Object, Size: o.Attr.Size})
+			// Hash content has fixed encoded length; the owning projection
+			// fills the actual digest after preflight, without allocating
+			// holes here.
+			payloads = append(payloads, Payload{Object: o.Attr.Object, Size: o.Attr.Size})
 		}
-	}
-	for _, e := range s.entries {
-		image.Entries = append(image.Entries, e)
-	}
-	for _, p := range s.pins {
-		image.Pins = append(image.Pins, p)
-	}
-	for _, d := range s.retired {
-		image.Retired = append(image.Retired, d)
-	}
-	for _, r := range s.receipts {
-		image.Receipts = append(image.Receipts, r)
-	}
-	return image
+		return nil
+	})
+	image.Payloads = payloads
+	return image, err
 }
 
 // CopyImage returns an independent catalog image without I/O or authority.

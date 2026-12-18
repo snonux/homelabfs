@@ -1,32 +1,20 @@
 package storage
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"maps"
 	"math/bits"
-	"slices"
-
-	"github.com/google/btree"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
-	"git.buetow.org/homelabfs/internal/workstats"
 )
 
-// The catalog index is in memory only and changes no format (task 7z4,
-// storage design step S2). It keeps two things next to the catalog maps:
-//
-//   - a secondary order of the live names, keyed by (parent, raw name), so a
-//     READDIR page and a directory's emptiness check seek instead of scanning
-//     and sorting every name in the volume;
-//   - running totals of the counts and sizes the budget checks need, so a
-//     command does not sum every object.
-//
-// Both are rebuilt by a full count whenever the maps are loaded wholesale
-// (format, open, snapshot restore, projection) and changed in step with every
-// applied or projected operation. VerifyIndex compares them with a full
-// recount; the service runs it at open and fails closed on a mismatch.
+// Running totals of the catalog (task 7z4, storage design step S2; since
+// S4b kept by the interval layer, layer.go): the counts and sizes the
+// budget checks need, so a command does not sum every object. A wholesale
+// load (format, open, restore, projection) counts them as it writes the
+// layer; every applied operation moves them. VerifyIndex compares them
+// with a full recount; the service runs it at open and fails closed on a
+// mismatch.
 
 // Bytes is an exact sum of non-negative int64 sizes. 128 bits cannot overflow
 // for any catalog the limits admit, so the running total can be decreased
@@ -56,77 +44,38 @@ func (b Bytes) AtMost(limit int64) bool {
 }
 
 // Totals are the catalog counts the budget checks and STATFS use. Objects
-// counts allocated objects (linked or not), not retired ones; Entries counts
-// names including tombstones; Bytes sums Attr.Size over Objects.
+// counts allocated objects (linked or not, orphans included), not retired
+// ones; Names counts live names, Removed the removed names (tombstones),
+// Entries both; Pins counts every pin, ActivePins the active ones; Orphans
+// and OrphanBytes are the reclaim candidates; Bytes sums Attr.Size over
+// Objects.
 type Totals struct {
 	Position                            fsapi.Position
 	Objects, Retired, Entries, Receipts int
-	Bytes                               Bytes
+	Names, Removed, Pins, ActivePins    int
+	Orphans                             int
+	Bytes, OrphanBytes                  Bytes
 }
 
-func nameKeyLess(a, b entryKey) bool {
-	if c := lessID(a.parent, b.parent); c != 0 {
-		return c < 0
-	}
-	return a.name < b.name // Go compares strings bytewise, as ReadDir always sorted.
-}
-
-type catalogIndex struct {
-	names  *btree.BTreeG[entryKey]
-	totals Totals // Position is filled from Store.position when read.
-	// opids maps each applied operation ID to its slot, so a reused ID is
-	// refused without scanning every receipt (S4a A3).
-	opids map[fsapi.UUID]uint64
-	// orphans is the ordered set of allocated objects with no link and no
-	// reference (the reclaim candidates, root excluded); objectPins lists
-	// every pin of an object, active or released, in creation order (S4a
-	// A4: a reap reads one object's pins without scanning all of them).
-	orphans    *btree.BTreeG[fsapi.ObjectID]
-	objectPins map[fsapi.ObjectID][]fsapi.UUID
-}
-
-func idLess(a, b fsapi.ObjectID) bool { return lessID(a, b) < 0 }
-
-// orphaned reports whether o is a reclaim candidate: allocated, no link,
-// no reference, not the root.
-func (s *Store) orphaned(o Object) bool {
-	return o.Attr.Object != s.config.Root && o.Attr.Nlink == 0 && len(o.References) == 0
-}
-
-// rebuildIndex counts the whole catalog. Callers hold s.mu or own s alone.
-func (s *Store) rebuildIndex() {
-	s.index = fullIndex(s)
-	s.reloadLayer()
-}
-
-func fullIndex(s *Store) catalogIndex {
-	idx := catalogIndex{names: btree.NewG(32, nameKeyLess), opids: make(map[fsapi.UUID]uint64, len(s.receipts)),
-		orphans: btree.NewG(32, idLess), objectPins: map[fsapi.ObjectID][]fsapi.UUID{}}
-	workstats.Visited(len(s.objects) + len(s.entries))
-	ids := slices.SortedFunc(maps.Keys(s.pins), func(a, b fsapi.UUID) int { return bytes.Compare(a[:], b[:]) })
-	for _, id := range ids {
-		p := s.pins[id]
-		idx.objectPins[p.Object] = append(idx.objectPins[p.Object], id)
-	}
-	for seq, r := range s.receipts {
-		idx.opids[r.ID] = seq
-	}
-	for _, o := range s.objects {
-		if s.orphaned(o) {
-			idx.orphans.ReplaceOrInsert(o.Attr.Object)
-		}
-		idx.totals.Objects++
-		idx.totals.Bytes = idx.totals.Bytes.Add(o.Attr.Size)
-	}
-	idx.totals.Retired = len(s.retired)
-	idx.totals.Entries = len(s.entries)
-	idx.totals.Receipts = len(s.receipts)
-	for k, e := range s.entries {
-		if e.Target != nil {
-			idx.names.ReplaceOrInsert(k)
+// ImageTotals counts an image as the store counts its catalog.
+func ImageTotals(image Image) Totals {
+	t := Totals{Position: image.Position, Objects: len(image.Objects), Retired: len(image.Retired), Entries: len(image.Entries),
+		Receipts: len(image.Receipts), Pins: len(image.Pins)}
+	for _, o := range image.Objects {
+		t.Bytes = t.Bytes.Add(o.Attr.Size)
+		if o.Attr.Object != image.Root && o.Attr.Nlink == 0 && len(o.References) == 0 {
+			t.Orphans++
+			t.OrphanBytes = t.OrphanBytes.Add(o.Attr.Size)
 		}
 	}
-	return idx
+	for _, e := range image.Entries {
+		t.Names += boolInt(e.Target != nil)
+	}
+	t.Removed = t.Entries - t.Names
+	for _, p := range image.Pins {
+		t.ActivePins += boolInt(p.Active)
+	}
+	return t
 }
 
 func boolInt(b bool) int {
@@ -144,45 +93,70 @@ func (s *Store) Totals(ctx context.Context) (Totals, error) {
 	if err := s.readable(ctx); err != nil {
 		return Totals{}, err
 	}
-	t := s.index.totals
+	t := s.cat.catalogTotals()
 	t.Position = s.position
-	return t, nil
+	return t, s.cat.err
 }
 
-// VerifyIndex recounts the whole catalog and compares the result with the
-// running totals, the secondary name order, the operation IDs, the orphan
-// set and the pins of every object. A mismatch closes the store's
+// Committed is the catalog as the last committed checkpoint record holds
+// it (S4b): what status reports. Released pins are Pins - ActivePins;
+// Entries is Names + Removed.
+type Committed struct {
+	Epoch  uint64
+	Clean  bool
+	Totals Totals
+}
+
+// Committed returns the last committed checkpoint record without the
+// store mutex (status never waits for storage); ok is false before the
+// first commit of this index.
+func (s *Store) Committed() (Committed, bool) {
+	rec := s.committed.Load()
+	if rec == nil {
+		return Committed{}, false
+	}
+	t := rec.Totals
+	n := func(v uint64) int { return int(v) }
+	return Committed{Epoch: rec.Epoch, Clean: rec.Clean, Totals: Totals{Objects: n(t.Objects), Retired: n(t.Retired),
+		Entries: n(t.Names + t.Removed), Receipts: n(t.Receipts), Names: n(t.Names), Removed: n(t.Removed), Pins: n(t.Pins),
+		ActivePins: n(t.ActivePins), Orphans: n(t.Orphans), Bytes: Bytes(t.LogicalBytes), OrphanBytes: Bytes(t.OrphanBytes)}}, true
+}
+
+// VerifyIndex is the index part of the background pass run to the end
+// (plan 2.2): it commits what the layer holds, recounts the index alone
+// against the checkpoint record (checkIndex) and compares the running
+// totals and set digests with the record. A mismatch closes the store's
 // read gate and returns an IO error: the service refuses to open on it.
 func (s *Store) VerifyIndex(ctx context.Context) (Totals, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	for range 3 {
+		if err := s.flushLayer(ctx, false); err != nil {
+			return Totals{}, err
+		}
+		s.mu.Lock()
+		if s.cat.job == nil && s.cat.current.keys == 0 {
+			defer s.mu.Unlock()
+			return s.verifyCommitted(ctx)
+		}
+		s.mu.Unlock() // a writer slipped in: commit again
+	}
+	return Totals{}, fmt.Errorf("%w: index kept changing during verification", fsapi.Busy)
+}
+
+// verifyCommitted checks an index that holds the whole catalog: s.mu is
+// held, the layer is empty and no commit runs.
+func (s *Store) verifyCommitted(ctx context.Context) (Totals, error) {
 	if err := s.readable(ctx); err != nil {
 		return Totals{}, err
 	}
-	full := fullIndex(s)
-	same := full.totals == s.index.totals && full.names.Len() == s.index.names.Len() && maps.Equal(full.opids, s.index.opids) &&
-		full.orphans.Len() == s.index.orphans.Len() && len(full.objectPins) == len(s.index.objectPins)
-	if same {
-		full.names.Ascend(func(k entryKey) bool {
-			same = s.index.names.Has(k)
-			return same
-		})
+	rec, err := checkIndex(s.idx, s.config.Volume, s.config.Root, nil)
+	if err == nil && (recordTotals(s.cat.totals) != rec.Totals || payloadless(s.cat.digests) != payloadless(rec.Digests)) {
+		err = fmt.Errorf("%w: running catalog totals or set digests differ from checkpoint record %d", fsapi.IO, rec.Epoch)
 	}
-	if same {
-		full.orphans.Ascend(func(id fsapi.ObjectID) bool {
-			same = s.index.orphans.Has(id)
-			return same
-		})
-	}
-	for id, pins := range full.objectPins {
-		// The running list is in creation order, the recount in ID order.
-		same = same && len(pins) == len(s.index.objectPins[id]) && sameSet(pins, s.index.objectPins[id])
-	}
-	if !same {
+	if err != nil {
 		s.ready = false
-		return Totals{}, fmt.Errorf("%w: running catalog totals or name order differ from a full count", fsapi.IO)
+		return Totals{}, s.cat.fail(err)
 	}
-	t := full.totals
+	t := s.cat.catalogTotals()
 	t.Position = s.position
 	return t, nil
 }
@@ -207,11 +181,7 @@ func (s *Store) ObjectAt(ctx context.Context, position fsapi.Position, id fsapi.
 	if err := s.at(ctx, position); err != nil {
 		return Object{}, false, err
 	}
-	o, ok := s.objects[id]
-	if !ok {
-		return Object{}, false, nil
-	}
-	return cloneObject(o), true, nil
+	return s.cat.object(id)
 }
 
 // EntryAt returns one name at position, tombstones included (their revision
@@ -222,15 +192,11 @@ func (s *Store) EntryAt(ctx context.Context, position fsapi.Position, parent fsa
 	if err := s.at(ctx, position); err != nil {
 		return Entry{}, false, err
 	}
-	e, ok := s.entries[entryKey{parent, name}]
-	if !ok {
-		return Entry{}, false, nil
-	}
-	return cloneEntry(e), true, nil
+	return s.cat.entry(entryKey{parent, name})
 }
 
 // NamesAt returns up to limit live names of parent at position, in raw byte
-// order, in logarithmic time plus limit.
+// order: one seek in ent plus limit.
 func (s *Store) NamesAt(ctx context.Context, position fsapi.Position, parent fsapi.ObjectID, limit int) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -238,63 +204,38 @@ func (s *Store) NamesAt(ctx context.Context, position fsapi.Position, parent fsa
 		return nil, err
 	}
 	var names []string
-	if limit < 1 {
-		return names, nil
-	}
-	s.index.names.AscendGreaterOrEqual(entryKey{parent: parent}, func(k entryKey) bool {
-		if k.parent != parent {
-			return false
-		}
-		names = append(names, k.name)
-		return len(names) < limit
-	})
-	return names, nil
+	err := s.cat.names(parent, "", limit, func(e Entry) bool { names = append(names, e.Name); return true })
+	return names, err
 }
 
-func sameSet(a, b []fsapi.UUID) bool {
-	seen := make(map[fsapi.UUID]bool, len(a))
-	for _, id := range a {
-		seen[id] = true
-	}
-	for _, id := range b {
-		if !seen[id] {
-			return false
-		}
-	}
-	return len(seen) == len(a)
-}
-
-// Pin returns one pin by ID, active or released, in constant time.
+// Pin returns one pin by ID, active or released: one index read.
 func (s *Store) Pin(ctx context.Context, id fsapi.UUID) (Pin, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.readable(ctx); err != nil {
 		return Pin{}, false, err
 	}
-	p, ok := s.pins[id]
-	return p, ok, nil
+	return s.cat.pin(id)
 }
 
 // PinsOf returns every pin of one object, active or released, sorted by pin
-// ID as in an exported image: one map read plus the object's pins.
+// ID as in an exported image: one seek in pinobj plus the object's pins.
 func (s *Store) PinsOf(ctx context.Context, object fsapi.ObjectID) ([]Pin, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.readable(ctx); err != nil {
 		return nil, err
 	}
-	ids := s.index.objectPins[object]
-	out := make([]Pin, 0, len(ids))
-	for _, id := range ids {
-		out = append(out, s.pins[id])
+	out, err := s.cat.pinsOf(object)
+	if out == nil && err == nil {
+		out = []Pin{}
 	}
-	slices.SortFunc(out, func(a, b Pin) int { return bytes.Compare(a.ID[:], b.ID[:]) })
-	return out, nil
+	return out, err
 }
 
 // Orphans returns up to limit reclaim candidates (allocated, no link, no
 // reference, not the root) after the exclusive cursor, in ID order: one
-// seek plus limit. A zero cursor starts at the first.
+// seek in orph plus limit. A zero cursor starts at the first.
 func (s *Store) Orphans(ctx context.Context, after fsapi.ObjectID, limit int) ([]fsapi.ObjectID, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -304,13 +245,5 @@ func (s *Store) Orphans(ctx context.Context, after fsapi.ObjectID, limit int) ([
 	if limit < 1 {
 		return nil, fsapi.Invalid
 	}
-	var out []fsapi.ObjectID
-	s.index.orphans.AscendGreaterOrEqual(after, func(id fsapi.ObjectID) bool {
-		if id == after {
-			return true
-		}
-		out = append(out, id)
-		return len(out) < limit
-	})
-	return out, nil
+	return s.cat.orphans(after, limit)
 }

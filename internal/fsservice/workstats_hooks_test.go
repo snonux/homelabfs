@@ -75,11 +75,12 @@ func TestPlanPassesCountVisited(t *testing.T) {
 	}
 	// The store's whole-catalog index passes (VerifyIndex at open, the
 	// rebuild at load) visit every object and name: root, three files, three
-	// names. ReadDir counts each index entry it passes.
+	// names. ReadDir counts each name it returns: since S4b its seek in ent
+	// starts after the cursor, so the cursor itself is not passed.
 	if got := visited(func() { _, _ = store.VerifyIndex(t.Context()) }); got != 7 {
 		t.Fatalf("VerifyIndex visited %d, want 7", got)
 	}
-	if got := visited(func() { _, _ = store.ReadDir(t.Context(), root, "a", 1) }); got != 2 {
-		t.Fatalf("a READDIR page of 1 after a cursor visited %d, want 2", got)
+	if got := visited(func() { _, _ = store.ReadDir(t.Context(), root, "a", 1) }); got != 1 {
+		t.Fatalf("a READDIR page of 1 after a cursor visited %d, want 1", got)
 	}
 }

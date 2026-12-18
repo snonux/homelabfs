@@ -270,6 +270,12 @@ Per-volume observations include:
 - `applied_position`: the actual locally applied source record identity.
 - `backing_slots`: the separate contiguous redo-slot count. It is not a source
   sequence, replicated position or client durability promise.
+- `pass_overdue`: the overdue alert of the last background checksum pass:
+  it took longer than its target, or its catalog check was skipped
+  (it met an index commit on every attempt) in that many passes in a row
+  (`storage.PassOptions.MaxCatalogSkips`, default 3; storage step S4b).
+- `catalog_checks_skipped`: those consecutive skipped catalog checks; a
+  completed check resets it to 0.
 - `sync_position` and `async_position`: JSON `null`. Replica progress is unknown;
   the fixture peer IDs do not establish real partner progress.
 - `profile`: the explicit disposable self-client profile, and

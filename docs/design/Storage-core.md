@@ -1,8 +1,8 @@
 # Storage core: one design for file size, files, catalog copies and journal trim
 
 Task `n55`, 2026-12-17, **revision 4b** (after review rounds 1 to 4 and the
-observer's decisions; sections 12 to 14 map every point). S2 and S3 are
-implemented (see Performance.md). It covers
+observer's decisions; sections 12 to 14 map every point). S2, S3 and S4
+are implemented (see Performance.md and the S4 plan). It covers
 `g55` (file size), `l55` (Export hashing and fsync), `m55` (catalog copy per
 commit) and `k55` (single-node journal trim), and builds on `f55` (verified
 journal tail). Evidence: task `i55`, `docs/Performance.md` "Write cost must not
@@ -243,6 +243,7 @@ anything (`docs/spec/Versioning.md`).
 |---|---|---|
 | Store marker `format.json`, `HOMELABFS-STORE` (S14) | `major` 1 becomes **3**, both roles. Major 2 is reserved for E2 (`Emergency-format.md` l.866-873). A 1.0 store is refused. | S3 |
 | `data/index.db` (new) | bbolt file. Bucket `meta`, key `format`: magic `HFSIDX`, major 1. | S3 |
+| `data/index.db` HFSIDX **2.0** | The catalog buckets below and the checkpoint record `meta/state`. A 1.x index is removed unread at start; a 2.x reader refuses 1.x. Still a derived cache until S5 (rebuilt at every start, `NoSync`). | S4 |
 | `data/preimage/<interval>-<attempt>.log` (new) | magic `HFSPIMG`, major 1. | S5 |
 | Progress root: `APPLIED` (`HFSAPPL` 1), `image-<workspace>-<n>.json` | Bytes unchanged. **No longer written per commit.** Written once per controlled suspend, for the frozen 9p restart path (section 9, S4). Removed with that path by `d55` (NFS10). | S4 |
 | Catalog image JSON, `HOMELABFS-CATALOG` 1.0 (S16) | Off the write path at S4; kept as the export codec for `Capture`, transfer and the frozen 9p paths. Becomes **3.0** at S6: receipts cover only `(receipt_floor, sequence]`. | S6 |
@@ -269,10 +270,11 @@ key and value.
 | `ent` | parent allocation (16), raw name | revision u64, target ObjectID (32): live names only |
 | `tomb` | parent allocation (16), raw name | revision u64: removed names |
 | `pin` | pin UUID | object, generation, incarnation, active |
-| `pinobj` | allocation (16), pin UUID | empty: active pins by object |
+| `pinobj` | allocation (16), pin UUID | empty: every pin of the object, active or released; the `pin` value says which (S4 plan P17) |
 | `ret` | allocation (16) | retired descriptor |
 | `sum` | allocation (16), group u64 | 64 x 32-byte SHA-256, one per block; all zero = hole. The last block of a file is hashed padded with zeros to 4096 bytes. |
 | `op`, `opid` | slot u64; operation UUID | receipt (UUID, SHA-256); slot |
+| `orph` | allocation (16) | empty: derived, the objects with no name and no reference (reclaim candidates; S4 plan P4) |
 | `del` | allocation (16) | epoch u64 of the checkpoint that recorded the reclaim. Stays until the payload file is unlinked and the object's `sum` groups are deleted. |
 
 Checkpoint record (`meta/state`), version 1:
@@ -285,15 +287,18 @@ Checkpoint record (`meta/state`), version 1:
 - for `floor`, `next_floor` and `through`: history digest, selected-prefix
   digest and slot count at that frame;
 - totals: live objects, retired, live names, removed names, pins, **active
-  pins**, logical bytes, receipts;
+  pins**, receipts, orphans, logical bytes, orphan bytes;
 - `clean`: set only by the checkpoint that `Close` writes;
 - four local set digests (catalog = `obj`+`ent`+`tomb`+`ret`, payload =
-  `sum`, ledgers = `pin`+`op`+`del`, derived = `opid`+`pinobj`), so every
-  bucket but `meta` is covered;
+  `sum`, ledgers = `pin`+`op`+`del`, derived = `opid`+`pinobj`+`orph`), so
+  every bucket but `meta` is covered (at S4 the payload digest is zero in
+  the record: the worker writes `sum` directly, outside the layer, and the
+  payload part of the background pass checks it against the payload);
 - last completed background pass; CRC32C.
 
-A **local set digest** is the XOR of `SHA-256(bucket, key length, key, value)`
-over all records. A change costs two hashes. It is for **accident detection on
+A **local set digest** is the XOR of `SHA-256(bucket, 0x00, key length u32,
+key, value)` over all records; the zero byte after the bucket name keeps one
+bucket name from being a prefix of another's input (P17). A change costs two hashes. It is for **accident detection on
 this node only**: XOR of hashes is linear, and a client who chooses names and
 contents can construct a different set with the same value. It is never sent to
 another node, never compared between nodes and never written into an

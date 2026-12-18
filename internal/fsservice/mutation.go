@@ -562,12 +562,15 @@ func (s *Service) admitPlan(p *plan) error {
 }
 
 // admitPlan checks the volume budgets against the source's catalog totals
-// plus this plan's own changes (task 7z4): the same limits and the same
-// result as the former sum over every object, in work bounded by the plan.
-// Limits.Operations is not checked here: the applied operations are journal
-// history, admitted with the journal reserves (journal_budget.go, S4a A5),
-// so a freeing command and a start are not refused at the growing share.
-// Orphans count until reclaimed (fail closed: their bytes are on disk).
+// plus this plan's own changes (task 7z4), in work bounded by the plan.
+// The limits table of design 4.1 (S4b): Limits.Objects bounds live
+// objects, Limits.Entries live names; retired objects and removed names
+// are counted and reported (STATFS, status), not limited, since they only
+// grow until S6 compacts them. Orphans are live objects and count until
+// reclaimed (fail closed: their bytes are on disk). Limits.Operations is
+// not checked here: the applied operations are journal history, admitted
+// with the journal reserves (journal_budget.go, S4a A5), so a freeing
+// command and a start are not refused at the growing share.
 func admitPlan(p *plan, l storage.Limits, logicalBytes int64) error {
 	objects, entries := l.Objects, l.Entries
 	if objects == 0 {
@@ -577,7 +580,7 @@ func admitPlan(p *plan, l storage.Limits, logicalBytes int64) error {
 		entries = 16384
 	}
 	t := p.totals
-	if t.Objects+len(p.created)+t.Retired > objects || t.Entries+len(p.newNames) > entries {
+	if t.Objects+len(p.created) > objects || p.liveNames() > entries {
 		return fsapi.NoSpace
 	}
 	size := t.Bytes
@@ -597,4 +600,24 @@ func admitPlan(p *plan, l storage.Limits, logicalBytes int64) error {
 		return fsapi.NoSpace
 	}
 	return nil
+}
+
+// liveNames is the source's live names with this plan's own changes: a
+// name the plan links counts, one it removes no longer does.
+func (p *plan) liveNames() int {
+	n := p.totals.Names
+	for k, e := range p.entries {
+		old, ok := p.inSource[k]
+		n += liveName(e) - liveName(old)*boolInt(ok)
+	}
+	return n
+}
+
+func liveName(e storage.Entry) int { return boolInt(e.Target != nil) }
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }

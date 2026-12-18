@@ -75,8 +75,8 @@ func TestStorePlanMatchesFullImagePlan(t *testing.T) {
 	logical := f.service.config.Limits.LogicalBytes
 	budgets := map[string]planningConfig{
 		"default":    {root: root, logicalBytes: logical},
-		"objects":    {root: root, logicalBytes: logical, storageLimits: storage.Limits{Objects: totals.Objects + totals.Retired}},
-		"entries":    {root: root, logicalBytes: logical, storageLimits: storage.Limits{Entries: totals.Entries}},
+		"objects":    {root: root, logicalBytes: logical, storageLimits: storage.Limits{Objects: totals.Objects}},
+		"entries":    {root: root, logicalBytes: logical, storageLimits: storage.Limits{Entries: totals.Names}},
 		"operations": {root: root, logicalBytes: logical, storageLimits: storage.Limits{Operations: totals.Receipts}},
 		"bytes":      {root: root, logicalBytes: int64(totals.Bytes.Lo)},
 	}
@@ -210,9 +210,10 @@ func TestRestartRecountsCatalogTotals(t *testing.T) {
 	}
 }
 
-// formerAdmitPlan is the budget check before task 7z4, verbatim in its
-// arithmetic: counts of a plan holding every object and name of the image
-// plus the plan's own, and a sum over every object.
+// formerAdmitPlan is the budget check before task 7z4 in its arithmetic:
+// counts of a plan holding every object and name of the image plus the
+// plan's own, and a sum over every object; since S4b with the limits
+// table of design 4.1 (live objects and live names only).
 func formerAdmitPlan(image storage.Image, p *plan, l storage.Limits, logicalBytes int64) error {
 	objects := map[fsapi.ObjectID]storage.Object{}
 	for _, o := range image.Objects {
@@ -221,12 +222,16 @@ func formerAdmitPlan(image storage.Image, p *plan, l storage.Limits, logicalByte
 	for id, o := range p.objects {
 		objects[id] = o
 	}
-	entries := map[nameKey]bool{}
+	live := map[nameKey]bool{} // live names only (limits table, S4b)
 	for _, e := range image.Entries {
-		entries[nameKey{e.Parent, e.Name}] = true
+		live[nameKey{e.Parent, e.Name}] = e.Target != nil
 	}
-	for _, e := range p.edits { // every name the plan wrote, independent of newNames
-		entries[nameKey{e.Parent, e.Name}] = true
+	for _, e := range p.edits { // every name the plan wrote, in order
+		live[nameKey{e.Parent, e.Name}] = e.After.Target != nil
+	}
+	entries := 0
+	for _, ok := range live {
+		entries += boolInt(ok)
 	}
 	maxObjects, maxEntries := l.Objects, l.Entries
 	if maxObjects == 0 {
@@ -235,7 +240,7 @@ func formerAdmitPlan(image storage.Image, p *plan, l storage.Limits, logicalByte
 	if maxEntries == 0 {
 		maxEntries = 16384
 	}
-	if len(objects)+len(image.Retired) > maxObjects || len(entries) > maxEntries {
+	if len(objects) > maxObjects || entries > maxEntries {
 		return fsapi.NoSpace
 	}
 	var size int64
@@ -298,24 +303,25 @@ func TestPlanEmptyCountsOwnRemovals(t *testing.T) {
 	}
 }
 
-// TestStatfsCountsRetiredObjects (task 7z4, review round 1): a reclaimed
-// object stays counted against the object budget as a retired allocation;
-// STATFS reports it as used, before and after a restart.
-func TestStatfsCountsRetiredObjects(t *testing.T) {
+// TestStatfsCountsLiveObjects (S4b B6, limits table of design 4.1): a
+// reclaimed object is a retired allocation, counted in the status but not
+// against the object budget: STATFS reports it free, before and after a
+// restart, and a create at the budget succeeds.
+func TestStatfsCountsLiveObjects(t *testing.T) {
 	f := setup(t, "sim")
 	proof := &syntheticRetirement{allow: true, retention: f.c.Selection.Through}
 	f.c.Reclamation = proof
-	f.c.Storage.Limits.Objects = 10
+	f.c.Storage.Limits.Objects = 2
 	f.start()
 	root := f.c.Storage.Root
 	free := func() uint64 {
 		t.Helper()
 		return f.ok(fsapi.Command{Operation: fsapi.Statfs, Object: root}).Capacity.ObjectsFree
 	}
-	if got := free(); got != 9 {
-		t.Fatalf("fresh volume: %d objects free, want 9", got)
-	}
 	a := f.create(root, "a")
+	if got := free(); got != 0 {
+		t.Fatalf("root and a: %d objects free, want 0", got)
+	}
 	f.ok(fsapi.Command{Operation: fsapi.Unlink, Parent: root, Name: "a"})
 	f.ok(fsapi.Command{Operation: fsapi.Release, Handle: a.Handle})
 	f.ok(fsapi.Command{Operation: fsapi.Forget, Object: a.Attr.Object, Count: 1})
@@ -326,11 +332,49 @@ func TestStatfsCountsRetiredObjects(t *testing.T) {
 	if totals.Retired != 1 || totals.Objects != 1 || proof.calls == 0 {
 		t.Fatalf("object not retired: %+v, %d reclaim calls", totals, proof.calls)
 	}
-	if got := free(); got != 8 {
-		t.Fatalf("one live and one retired object: %d objects free, want 8", got)
+	if got := free(); got != 1 {
+		t.Fatalf("one live and one retired object: %d objects free, want 1", got)
 	}
 	crashRestart(f)
-	if got := free(); got != 8 {
-		t.Fatalf("after restart: %d objects free, want 8", got)
+	if got := free(); got != 1 {
+		t.Fatalf("after restart: %d objects free, want 1", got)
+	}
+	f.create(root, "b") // live objects at the budget again
+}
+
+// TestRemovedNamesNotLimited (S4b B6): a removed name stays in the
+// catalog (tomb) but counts against no budget: with room for one name,
+// a create after an unlink succeeds and a second live name is refused.
+func TestRemovedNamesNotLimited(t *testing.T) {
+	f := setup(t, "sim")
+	f.c.Storage.Limits.Entries = 1
+	f.start()
+	root := f.c.Storage.Root
+	f.create(root, "a")
+	f.ok(fsapi.Command{Operation: fsapi.Unlink, Parent: root, Name: "a"})
+	f.create(root, "b")
+	file := fsapi.OpenFlags{Access: fsapi.ReadWrite, Create: true, Exclusive: true}
+	if r := f.request(fsapi.Command{Operation: fsapi.Create, Parent: root, Name: "c", Mode: 0o666, Flags: file}); r.Code != fsapi.NoSpace {
+		t.Fatalf("second live name: %v, want NoSpace", r.Code)
+	}
+}
+
+// TestStatusReportsCommittedCatalog (S4b B6): status reports the totals of
+// the last committed checkpoint record, orphans and orphan bytes included.
+func TestStatusReportsCommittedCatalog(t *testing.T) {
+	f := setup(t, "sim")
+	f.start()
+	root := f.c.Storage.Root
+	a := f.create(root, "a")
+	f.ok(fsapi.Command{Operation: fsapi.Write, Handle: a.Handle, Data: make([]byte, 7)})
+	f.ok(fsapi.Command{Operation: fsapi.Unlink, Parent: root, Name: "a"})       // open: an orphan
+	if _, err := f.service.applied.Store.VerifyIndex(t.Context()); err != nil { // commits
+		t.Fatal(err)
+	}
+	c := f.service.Status().Catalog
+	want := storage.Totals{Objects: 2, Entries: 1, Removed: 1, Pins: c.Totals.Pins, ActivePins: c.Totals.ActivePins,
+		Receipts: c.Totals.Receipts, Orphans: 1, Bytes: storage.Bytes{Lo: 7}, OrphanBytes: storage.Bytes{Lo: 7}}
+	if c.Epoch == 0 || c.Totals != want {
+		t.Fatalf("status catalog %+v, want epoch > 0 and %+v", c, want)
 	}
 }

@@ -1,0 +1,264 @@
+package storage
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/index"
+)
+
+// Cut and commit of the interval layer (storage step S4b, commit B4; plan
+// 2.2, design 5.3 "Cut K" and "Committer"). The worker cuts after an apply
+// that reaches a trigger: no I/O, the current layer becomes the closing one
+// with a copy of the totals and set digests at the cut. A committer
+// goroutine then does C4 (one index update: the layer's records and the
+// checkpoint record; NoSync at S4, the index is a derived cache), C5 (reread
+// the record and compare) and C6 (drop the closing layer, under the store
+// mutex). C1-C3 and C7-C9 are S5's and S6's.
+//
+// If the next cut is due while the previous layer is uncommitted, the
+// worker waits at twice the trigger (the memory bound; decision P7: no
+// gradual delay before S5). A failed C4 or C5 blocks the store: it serves
+// nothing until a restart rebuilds it from the journal. Close cuts once more
+// and commits with clean set; the record is written and reread but trusted
+// for nothing before S5.
+
+// trigger is the cut trigger of design D7 scaled by the interval size I:
+// I/2 bytes or I/1024 keys of layer (8 MiB or 16,384 keys at I = 16 MiB),
+// or a layer older than 60 s at an apply. The hard limit is twice either.
+type trigger struct {
+	size, keys int
+	dirty      time.Duration
+}
+
+// DefaultIntervalBytes is the interval size when Config.IntervalBytes is 0.
+const DefaultIntervalBytes = 16 << 20
+
+func triggerFor(interval int64) trigger {
+	if interval <= 0 {
+		interval = DefaultIntervalBytes
+	}
+	return trigger{size: int(max(interval/2, 1)), keys: int(max(interval/1024, 1)), dirty: time.Minute}
+}
+
+func (l *layered) due() bool {
+	c := l.current
+	return c.keys > 0 && (c.size >= l.trigger.size || c.keys >= l.trigger.keys || time.Since(c.since) >= l.trigger.dirty)
+}
+
+func (l *layered) atHardLimit() bool {
+	c := l.current
+	return c.size >= 2*l.trigger.size || c.keys >= 2*l.trigger.keys
+}
+
+// commitJob is the commit of one closing layer.
+type commitJob struct {
+	layer  *layer
+	record index.Checkpoint
+	hook   func(string) // the test hook at the cut, read off the worker
+	done   chan struct{}
+	err    error
+}
+
+// cut moves the current layer to closing with the record of cut K (design
+// C1-C3 are S5's). It refuses while the previous cut is uncommitted.
+func (l *layered) cut(clean bool) (*commitJob, error) {
+	if l.closing != nil {
+		return nil, errCutPending
+	}
+	l.epoch++
+	t := l.totals.clone()
+	rec := index.Checkpoint{Epoch: l.epoch, Totals: recordTotals(t), Clean: clean, Digests: l.digests}
+	l.closing, l.current = l.current, newLayer()
+	l.job = &commitJob{layer: l.closing, record: rec, done: make(chan struct{})}
+	return l.job, nil
+}
+
+func recordTotals(t layerTotals) index.Totals {
+	r := t.records
+	n := func(b string) uint64 { return uint64(r[b]) }
+	return index.Totals{Objects: n(index.Objects), Retired: n(index.Retired), Names: n(index.Entries), Removed: n(index.Tombs),
+		Pins: n(index.Pins), ActivePins: uint64(t.activePins), Receipts: n(index.Receipts), Orphans: n(index.Orphans),
+		LogicalBytes: index.Wide(t.bytes), OrphanBytes: index.Wide(t.orphanBytes)}
+}
+
+// commitIndex is C4 and C5 for one job, off the worker: it reads only the
+// closing layer, which nothing changes after its cut.
+func (l *layered) commitIndex(job *commitJob, hook func(string)) error {
+	raw, err := index.EncodeCheckpoint(job.record)
+	if err != nil {
+		return err
+	}
+	err = l.ix.Update(func(w index.Writer) error {
+		for bucket, t := range job.layer.buckets {
+			var e error
+			t.Ascend(func(r layerRec) bool {
+				if r.value == nil {
+					e = w.Delete(bucket, []byte(r.key))
+				} else {
+					e = w.Put(bucket, []byte(r.key), r.value)
+				}
+				return e == nil
+			})
+			if e != nil {
+				return e
+			}
+		}
+		hook("commit-pages")
+		return w.Put(index.Meta, index.StateKey, raw)
+	})
+	if err != nil {
+		return err
+	}
+	hook("commit-meta")
+	var back []byte
+	err = l.ix.View(func(r index.Reader) (e error) { back, _, e = r.Get(index.Meta, index.StateKey); return })
+	hook("commit-reread")
+	if err == nil && !bytes.Equal(back, raw) {
+		err = fmt.Errorf("%w: checkpoint record %d reads back different", index.ErrCorrupt, job.record.Epoch)
+	}
+	return err
+}
+
+// finish is C6, under the store mutex: drop the committed layer, or keep it
+// and block the store on a failed commit.
+func (s *Store) finish(job *commitJob, err error) {
+	l := s.cat
+	if err != nil {
+		job.err = l.fail(fmt.Errorf("%w: index commit %d: %v", fsapi.IO, job.record.Epoch, err))
+		s.ready = false
+	} else if l.closing == job.layer {
+		l.closing = nil
+		rec := job.record
+		s.committed.Store(&rec)
+	}
+	if l.job == job {
+		l.job = nil
+	}
+}
+
+// runCommit is the committer for one job.
+func (s *Store) runCommit(job *commitJob) {
+	err := s.cat.commitIndex(job, job.hook)
+	s.mu.Lock()
+	s.finish(job, err)
+	job.hook("layer-dropped")
+	s.mu.Unlock()
+	close(job.done)
+}
+
+// hook returns the committer's test hook (a no-op without one). Callers
+// hold s.mu.
+func (s *Store) hook() func(string) {
+	if h := s.hooks.commit; h != nil {
+		return h
+	}
+	return func(string) {}
+}
+
+// startCommit cuts and starts the committer. Callers hold s.mu.
+func (s *Store) startCommit(clean bool) (*commitJob, error) {
+	job, err := s.cat.cut(clean)
+	if err != nil {
+		return nil, err
+	}
+	// The end of the last completed pass (plan 6); zero before the first.
+	if last := s.PassStatus().Last.Finished; !last.IsZero() {
+		job.record.LastPass = fsapi.Timestamp{Seconds: last.Unix(), Nanoseconds: uint32(last.Nanosecond())}
+	}
+	job.hook = s.hook()
+	job.hook("cut")
+	go s.runCommit(job)
+	return job, nil
+}
+
+// maybeCut cuts after an apply that reached a trigger, when the previous
+// layer is committed. Callers hold s.mu.
+func (s *Store) maybeCut() {
+	if l := s.cat; l.closing == nil && l.err == nil && l.due() {
+		_, _ = s.startCommit(false)
+	}
+}
+
+// waitLayer is the hard-limit wait: while the current layer is at twice its
+// trigger and the previous one is uncommitted, the worker waits for the
+// commit. It holds no lock while it waits.
+func (s *Store) waitLayer(ctx context.Context) error {
+	for {
+		s.mu.Lock()
+		l := s.cat
+		if l == nil || l.job == nil || !l.atHardLimit() {
+			s.mu.Unlock()
+			return nil
+		}
+		done, hook := l.job.done, s.hook()
+		s.mu.Unlock()
+		hook("hard-limit-wait")
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// flushLayer waits until every change is committed to the index: it waits
+// for a pending commit, then cuts and commits what is left. With clean it
+// always cuts once more and marks that record clean (Close). It holds no
+// lock while it waits.
+func (s *Store) flushLayer(ctx context.Context, clean bool) error {
+	for {
+		s.mu.Lock()
+		l := s.cat
+		if l.err != nil {
+			s.mu.Unlock()
+			return l.err
+		}
+		if l.job != nil {
+			done := l.job.done
+			s.mu.Unlock()
+			if err := waitDone(ctx, done); err != nil {
+				return err
+			}
+			continue
+		}
+		if l.current.keys == 0 && !clean {
+			s.mu.Unlock()
+			return nil
+		}
+		job, err := s.startCommit(clean)
+		s.mu.Unlock()
+		if err != nil {
+			return err
+		}
+		if err = waitDone(ctx, job.done); err != nil {
+			return err
+		}
+		return job.err
+	}
+}
+
+func waitDone(ctx context.Context, done <-chan struct{}) error {
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// waitCommitted waits for a pending commit, without cutting.
+func (s *Store) waitCommitted() {
+	s.mu.Lock()
+	var done chan struct{}
+	if s.cat != nil && s.cat.job != nil {
+		done = s.cat.job.done
+	}
+	s.mu.Unlock()
+	if done != nil {
+		<-done
+	}
+}

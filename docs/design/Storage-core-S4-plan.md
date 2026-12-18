@@ -30,6 +30,7 @@ coding A3 and A5).
 numbers in [Performance](../Performance.md), limits in
 [Durability](../spec/Durability.md#known-limits-of-storage-step-s4a-task-m55-2026-12-17).
 The rmdir, rename and reclaim rows stay known failures until S4b.
+**S4b (2026-12-18):** B1 to B8 implemented (`m55`); the rows are on (B4).
 
 **Revision 2** (review m55-1, BLOCKED on two points; the observer decided
 both): no count limit on any apply, replay, load or encode path, and only

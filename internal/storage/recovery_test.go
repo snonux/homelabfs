@@ -421,16 +421,16 @@ func TestDurableCreationRetryAfterIdentitySyncFailure(t *testing.T) {
 	// Capture the now-published logical state without performing Export's syncs,
 	// so only the successful CREATE retry can have persisted its identity.
 	image := Image{Version: 1, Volume: f.config.Volume, Root: f.config.Root, Position: f.store.position}
-	for _, o := range f.store.objects {
+	for _, o := range mapsOf(f.store).objects {
 		image.Objects = append(image.Objects, cloneObject(o))
 		if o.Attr.Kind == fsapi.Regular {
 			image.Payloads = append(image.Payloads, Payload{Object: o.Attr.Object, Size: 0, SHA256: PayloadDigest(nil)})
 		}
 	}
-	for _, e := range f.store.entries {
+	for _, e := range mapsOf(f.store).entries {
 		image.Entries = append(image.Entries, e)
 	}
-	for _, r := range f.store.receipts {
+	for _, r := range mapsOf(f.store).receipts {
 		image.Receipts = append(image.Receipts, r)
 	}
 	sortImage(&image)
