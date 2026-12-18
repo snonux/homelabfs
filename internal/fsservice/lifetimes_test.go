@@ -173,10 +173,11 @@ func TestReclaimInterruptedReleaseAndReclaimReplay(t *testing.T) {
 					t.Fatal("uncertain cleanup not gated", proof)
 				}
 				crashRestart(f)
-				if failAt == 1 {
-					f.ok(fsapi.Command{Operation: fsapi.Getattr, Object: id})
-					f.ok(fsapi.Command{Operation: fsapi.Reap})
-				}
+				// Since S4a A4 the start sweep reaps leftover orphans before
+				// the first serve (plan P8), so the interrupted cleanup is
+				// completed by the restart itself; an explicit Reap after it
+				// finds nothing more to do.
+				f.ok(fsapi.Command{Operation: fsapi.Reap})
 				assertCode(t, f.request(fsapi.Command{Operation: fsapi.Getattr, Object: id}), fsapi.NotFound)
 			})
 		}

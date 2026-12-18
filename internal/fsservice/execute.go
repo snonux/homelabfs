@@ -190,7 +190,7 @@ func (s *Service) executePlanned(ctx context.Context, cred fsapi.Cred, original,
 	case fsapi.TryLock, fsapi.WaitLock, fsapi.GetLock, fsapi.Unlock, fsapi.CancelLock, fsapi.DescriptorClose, fsapi.ProcessExit, fsapi.SessionExit:
 		return s.lockCommand(c)
 	case fsapi.Reap:
-		if err = s.reap(ctx); err != nil {
+		if err = s.reapAll(ctx); err != nil {
 			return result, err
 		}
 	case fsapi.Release:
@@ -205,14 +205,14 @@ func (s *Service) executePlanned(ctx context.Context, cred fsapi.Cred, original,
 			return result, err
 		}
 		delete(s.handles, c.Handle)
-		if err = s.reap(ctx); err != nil {
+		if err = s.reap(ctx, h.object); err != nil {
 			return result, err
 		}
 	case fsapi.Forget:
 		if err = s.drop(ctx, c.Object, true, c.Count); err != nil {
 			return result, err
 		}
-		if err = s.reap(ctx); err != nil {
+		if err = s.reap(ctx, c.Object); err != nil {
 			return result, err
 		}
 	default:

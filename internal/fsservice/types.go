@@ -190,14 +190,20 @@ type Service struct {
 	ids               map[fsapi.UUID]bool
 	allocations       map[fsapi.ObjectID]bool
 	lifetimes         map[fsapi.ObjectID]*lifetime
-	handles           map[fsapi.OpenHandle]handle
-	nextHandle        fsapi.OpenHandle
-	lookupCount       uint64
-	locks             []heldLock
-	pending           map[fsapi.UUID]command
-	waits             map[fsapi.UUID]fsapi.LockOwner
-	owners            map[fsapi.LockOwner]bool
-	sessions          map[fsapi.UUID]bool
+	// releases lists the selected HandleRelease frames of each object not
+	// yet reclaimed, in journal order: the drains a reclaim binds
+	// (RetirementRequest.Releases). Filled by discover at start and by
+	// every journaled release; an entry leaves with its reclaim (S4a A4,
+	// replaces a scan of the whole journal per reap).
+	releases    map[fsapi.ObjectID][]record.FrameRef
+	handles     map[fsapi.OpenHandle]handle
+	nextHandle  fsapi.OpenHandle
+	lookupCount uint64
+	locks       []heldLock
+	pending     map[fsapi.UUID]command
+	waits       map[fsapi.UUID]fsapi.LockOwner
+	owners      map[fsapi.LockOwner]bool
+	sessions    map[fsapi.UUID]bool
 }
 
 var _ fsapi.Filesystem = (*Service)(nil)

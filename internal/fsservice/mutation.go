@@ -1,6 +1,7 @@
 package fsservice
 
 import (
+	"bytes"
 	"context"
 	"slices"
 
@@ -80,7 +81,8 @@ func (s *Service) mutate(ctx context.Context, cred fsapi.Cred, c fsapi.Command, 
 		result.Attr = &o.Attr
 	}
 	if c.Operation == fsapi.Unlink || c.Operation == fsapi.Rmdir || c.Operation == fsapi.RenameOp {
-		if err = s.reap(ctx); err != nil {
+		// The objects this command changed include every one it unlinked.
+		if err = s.reap(ctx, sortedIDs(p.changed)...); err != nil {
 			return result, err
 		}
 	}
@@ -585,4 +587,20 @@ func admitPlan(p *plan, l storage.Limits, logicalBytes int64) error {
 		return fsapi.NoSpace
 	}
 	return nil
+}
+
+// sortedIDs returns the keys of m in ID order (home, then allocation), so
+// the frames a reap writes do not depend on map order.
+func sortedIDs[V any](m map[fsapi.ObjectID]V) []fsapi.ObjectID {
+	ids := make([]fsapi.ObjectID, 0, len(m))
+	for id := range m {
+		ids = append(ids, id)
+	}
+	slices.SortFunc(ids, func(a, b fsapi.ObjectID) int {
+		if c := bytes.Compare(a.Home[:], b.Home[:]); c != 0 {
+			return c
+		}
+		return bytes.Compare(a.Allocation[:], b.Allocation[:])
+	})
+	return ids
 }

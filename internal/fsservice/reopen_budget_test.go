@@ -162,8 +162,11 @@ func fill(t *testing.T, f *fixture, c budgetCase) (reopenModel, fsapi.Errno) {
 // check reads every name and byte of the model back.
 func (m reopenModel) check(f *fixture) error {
 	var got []string
-	for after := ""; ; {
-		page := f.try(fsapi.Command{Operation: fsapi.Readdir, Object: f.c.Storage.Root, Limit: 64, After: after})
+	// A traversal continues with the directory revision and generation of
+	// its first page.
+	cursor := fsapi.Command{Operation: fsapi.Readdir, Object: f.c.Storage.Root, Limit: 64}
+	for {
+		page := f.try(cursor)
 		if page.Code != fsapi.OK {
 			return fmt.Errorf("readdir: %v", page.Code)
 		}
@@ -173,7 +176,8 @@ func (m reopenModel) check(f *fixture) error {
 		if len(page.Entries) < 64 {
 			break
 		}
-		after = page.Entries[len(page.Entries)-1].Name
+		cursor.After = page.Entries[len(page.Entries)-1].Name
+		cursor.DirectoryRevision, cursor.Generation = page.DirectoryRevision, page.Generation
 	}
 	var want []string
 	for name := range m.Files {

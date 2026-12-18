@@ -30,7 +30,7 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	handleHigh := c.restartHandle
 	c.restartIDs = nil
 	c.restartHandle = 0
-	s := &Service{config: c, accepted: make(map[*fsapi.Request]bool), queue: make(chan command, c.Limits.Queue), done: make(chan struct{}), ids: ids, nextHandle: handleHigh, allocations: make(map[fsapi.ObjectID]bool), lifetimes: make(map[fsapi.ObjectID]*lifetime), handles: make(map[fsapi.OpenHandle]handle), pending: make(map[fsapi.UUID]command), waits: make(map[fsapi.UUID]fsapi.LockOwner), owners: make(map[fsapi.LockOwner]bool), sessions: make(map[fsapi.UUID]bool)}
+	s := &Service{config: c, accepted: make(map[*fsapi.Request]bool), queue: make(chan command, c.Limits.Queue), done: make(chan struct{}), ids: ids, nextHandle: handleHigh, allocations: make(map[fsapi.ObjectID]bool), lifetimes: make(map[fsapi.ObjectID]*lifetime), releases: make(map[fsapi.ObjectID][]record.FrameRef), handles: make(map[fsapi.OpenHandle]handle), pending: make(map[fsapi.UUID]command), waits: make(map[fsapi.UUID]fsapi.LockOwner), owners: make(map[fsapi.LockOwner]bool), sessions: make(map[fsapi.UUID]bool)}
 	s.setState(Recovering, "replaying-local-history")
 	if err := s.checkRoots(ctx); err != nil {
 		return nil, err
@@ -114,6 +114,17 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	if err != nil {
 		_ = s.writer.Close()
 		return nil, err
+	}
+	// Start sweep (S4a A4, plan P8): reap the orphans a crash or an
+	// earlier generation left, before the first serve, when no front end
+	// can hold a reference. A reclaim that admission refuses leaves its
+	// orphan and the open continues; any other failure fails the open
+	// closed. The frozen controlled profile keeps its old start.
+	if !c.RequireControlledViews {
+		if err = s.reapAll(ctx); err != nil && (s.State() == Blocked || !errors.Is(err, fsapi.NoSpace)) {
+			_ = s.writer.Close()
+			return nil, err
+		}
 	}
 	s.setState(Serving, "")
 	go s.run()
@@ -327,6 +338,11 @@ func (s *Service) discover(ctx context.Context) error {
 	}
 	defer func() { _ = r.Close() }()
 	selected := apply.Selection{Proof: []byte("disposable-local-validation-v1")}
+	type release struct {
+		object fsapi.ObjectID
+		ref    record.FrameRef
+	}
+	var releases []release
 	frames := 0
 	var total int64
 	for {
@@ -360,7 +376,10 @@ func (s *Service) discover(ctx context.Context) error {
 					s.allocations[o.Object] = true
 				}
 			}
-		case record.Commit, record.HandlePin, record.HandleRelease, record.Reclaim:
+		case record.HandleRelease:
+			releases = append(releases, release{p.Object, e.Reference})
+			selected.Effects = append(selected.Effects, e.Reference)
+		case record.Commit, record.HandlePin, record.Reclaim:
 			selected.Effects = append(selected.Effects, e.Reference)
 		}
 	}
@@ -372,6 +391,16 @@ func (s *Service) discover(ctx context.Context) error {
 		s.selection = selected
 	} else {
 		s.selection = cloneSelection(s.config.Selection)
+	}
+	// The drains of every object: the selected releases, in journal order.
+	effects := make(map[record.FrameRef]bool, len(s.selection.Effects))
+	for _, ref := range s.selection.Effects {
+		effects[ref] = true
+	}
+	for _, r := range releases {
+		if effects[r.ref] {
+			s.releases[r.object] = append(s.releases[r.object], r.ref)
+		}
 	}
 	return nil
 }
@@ -484,6 +513,11 @@ func (s *Service) journalProtected(ctx context.Context, id fsapi.UUID, payloads 
 		return s.block(err)
 	}
 	s.selection = cloneSelection(proposal.Selection)
+	for _, e := range proposal.Frames {
+		if release, ok := e.Record.Payload.(record.HandleRelease); ok {
+			s.releases[release.Object] = append(s.releases[release.Object], e.Reference)
+		}
+	}
 	s.publishStatus("")
 	return nil
 }
