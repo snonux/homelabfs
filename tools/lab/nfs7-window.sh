@@ -499,8 +499,34 @@ result_field() { python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get(
 
 # --- W0: preflight (read-only) ---------------------------------------------------------
 
+# KEEP_LS (B5, fill r4): appended to both preflight reads (POSIX sh, read
+# only). "run dirs": every /var/tmp/hfs-nfs7-* but the keep directory, which
+# section 9 keeps. "keep": one line per entry of the keep directory, D for a
+# directory, F for a plain file in one, X for anything else (a symlink, a
+# file at the top, a deeper directory), and J for each line of a run's
+# journal (net.journal on f3, rocky.journal on Rocky). keep_ok judges it.
+# shellcheck disable=SC2016 # the remote shell expands it, not this one.
+KEEP_LS='echo "== run dirs"; ls -d /var/tmp/hfs-nfs7-* 2>/dev/null | grep -vx /var/tmp/hfs-nfs7-keep || true
+echo "== keep"; k=/var/tmp/hfs-nfs7-keep
+if [ -h "$k" ] || { [ -e "$k" ] && [ ! -d "$k" ]; }; then echo "X ."; elif [ -d "$k" ]; then
+	for e in "$k"/* "$k"/.[!.]* "$k"/..?*; do
+		[ -e "$e" ] || [ -h "$e" ] || continue
+		n=${e#"$k"/}
+		if [ -h "$e" ] || [ ! -d "$e" ]; then echo "X $n"; continue; fi
+		echo "D $n"
+		for g in "$e"/* "$e"/.[!.]* "$e"/..?*; do
+			[ -e "$g" ] || [ -h "$g" ] || continue
+			m=${g#"$k"/}
+			if [ -h "$g" ] || [ ! -f "$g" ]; then echo "X $m"; continue; fi
+			echo "F $m"
+			case $m in */net.journal | */rocky.journal) sed "s|^|J $m |" "$g" ;; esac
+		done
+	done
+fi'
+
 f3_preflight() {
-	"${F3[@]}" 'doas -n /bin/sh -s' <<'EOS'
+	{
+		cat <<'EOS'
 c=/zroot/bhyve/rocky/rocky.conf
 echo '== uname'; uname -a
 echo '== vm list'; vm list
@@ -518,10 +544,11 @@ echo '== rocky.conf sha256'; sha256 -q "$c"
 echo '== vm-bhyve.log'; tail -n 200 /zroot/bhyve/rocky/vm-bhyve.log
 echo '== zrepl'; zrepl status --mode dump 2>&1
 echo '== var-tmp dataset'; zfs list -H -o name /var/tmp 2>&1
-echo '== run dirs'; ls -d /var/tmp/hfs-nfs7-* 2>/dev/null || true
 echo '== daemons'; ps -ax -ww -o pid= -o args= | grep -E 'nfs-serve --config /var/tmp/hfs-nfs7-|hfs-zq3-' | grep -v grep || true
 echo '== console'; grep -F 'bhyve console:' /zroot/bhyve/rocky/vm-bhyve.log | tail -n 1; ls -l /dev/nmdm-rocky.1B 2>&1; sockstat -4l -p 5900 2>&1 | awk '$6 == "127.0.0.1:5900" {print "vnc " $6}'
 EOS
+		printf '%s\n' "$KEEP_LS"
+	} | "${F3[@]}" 'doas -n /bin/sh -s'
 }
 
 # console_ok FILE: the "== console" section shows the fbuf VNC listener on
@@ -556,7 +583,8 @@ console_check() {
 }
 
 rocky_preflight() {
-	"${ROCKY[@]}" 'bash -s' <<'EOS'
+	{
+		cat <<'EOS'
 echo '== uname'; uname -r
 echo '== grubby'; grubby --default-kernel
 echo '== rpm'; rpm -q nfs-utils kernel-core || true
@@ -572,6 +600,8 @@ echo '== free'; free -m
 echo '== console'; cat /proc/cmdline; systemctl is-active serial-getty@ttyS0 getty@tty1 || true
 echo '== lan'; ls -l /etc/systemd/network/ 2>&1; nmcli -t -f NAME,UUID,DEVICE connection show --active
 EOS
+		printf '%s\n' "$KEEP_LS"
+	} | "${ROCKY[@]}" 'bash -s'
 }
 
 # repl_done F3: the zrepl dump, read per job (W0 B3). The push job
@@ -643,6 +673,124 @@ for b in bad:
     print("repl: " + b)
 sys.exit(1 if bad else 0)'
 repl_done() { snap_section "$1" zrepl | python3 -c "$REPL_PY"; }
+
+# KEEP_PY HOST RUN REPO (B5): the keep section on stdin. Each entry must be
+# a FINISHED earlier run: a run name other than RUN; only the files that
+# host's tools keep; a committed evidence folder under docs/lab/results/
+# whose plan.json names the run (state.json holds no run name) beside a
+# committed state.json with no pinned step; and a finished journal. A
+# journal is finished when every "intent X" has a later "result X rc=0", no
+# result has another rc, and each change is undone after its last apply:
+# f3 (nfs7-net.sh) switch-apply by rollback-switch, nic-apply by
+# rollback-conf, pf-load by pf-flush; Rocky (nfs7-rocky.sh) prep-net-conn by
+# rollback-conn, prep-net-nft by rollback-nft. W1's packages, rpcbind-off
+# and LAN pin are kept by section 9. Anything else fails (prints why).
+KEEP_PY='
+import json, os, re, subprocess, sys
+host, run, repo = sys.argv[1:4]
+FILES = {"f3": {"net.journal", "rocky.conf.before", "rocky.conf.before.sha256"},
+         "rocky": {"rocky.journal", "dnf-assumeno.txt", "10-hfs-lan.link", "hfsnfs7.nft"}}
+JOURNAL = {"f3": "net.journal", "rocky": "rocky.journal"}[host]
+UNDO = {"f3": {"switch-apply": "rollback-switch", "nic-apply": "rollback-conf", "pf-load": "pf-flush"},
+        "rocky": {"prep-net-conn": "rollback-conn", "prep-net-nft": "rollback-nft"}}[host]
+RUN_RE = re.compile(r"nfs7-[0-9]{8}-r[0-9]{1,3}$")
+LINE = re.compile(r"\S+ (intent|result) ([a-z0-9-]+)((?: \S+)*)$")
+dirs, files, jl, bad = [], {}, {}, []
+for l in sys.stdin.read().splitlines():
+    kind, _, rest = l.partition(" ")
+    if kind == "D":
+        dirs.append(rest)
+    elif kind == "F":
+        d, _, f = rest.partition("/")
+        files.setdefault(d, []).append(f)
+    elif kind == "J":
+        path, _, text = rest.partition(" ")
+        jl.setdefault(path, []).append(text)
+    else:
+        bad.append("not a run directory: %s" % l)
+def tracked(pattern):
+    out = subprocess.run(["git", "-C", repo, "ls-files", "--", pattern], capture_output=True, text=True)
+    return set(out.stdout.split()) if out.returncode == 0 else None
+def evidence(name):
+    plans, states = tracked("docs/lab/results/*/plan.json"), tracked("docs/lab/results/*/state.json")
+    if plans is None or states is None:
+        return "git ls-files failed"
+    for p in sorted(plans):
+        d = os.path.dirname(p)
+        if not re.fullmatch(r"docs/lab/results/[^/]+", d) or d + "/state.json" not in states:
+            continue
+        try:
+            if json.load(open(os.path.join(repo, p))).get("run") != name:
+                continue
+            state = json.load(open(os.path.join(repo, d, "state.json")))
+        except (OSError, ValueError, AttributeError):
+            return "unreadable evidence in " + d
+        pinned = [k for k, v in state.items() if v.get("outcome") == "pinned"]
+        return "%s has pinned steps %s" % (d, pinned) if pinned else None
+    return "no committed docs/lab/results/*/ folder with plan.json naming it and state.json"
+def unfinished(lines):
+    opened, done = {}, []
+    for i, t in enumerate(lines):
+        m = LINE.match(t)
+        if not m:
+            return "unreadable journal line %r" % t
+        what, name, rest = m.group(1), m.group(2), m.group(3).split()
+        if what == "intent":
+            opened[name] = i
+            continue
+        if not rest or rest[0] != "rc=0":
+            return "result %s %s" % (name, rest[0] if rest else "without rc")
+        opened.pop(name, None)
+        done.append((i, name))
+    if opened:
+        return "intent %s without a result" % ", ".join(sorted(opened))
+    for change, undo in sorted(UNDO.items()):
+        last = max([i for i, n in done if n == change], default=None)
+        if last is not None and not any(i > last and n == undo for i, n in done):
+            return "%s not undone (no %s after it)" % (change, undo)
+    return None
+for d in dirs:
+    if not RUN_RE.match(d):
+        bad.append("%s: not a run name" % d)
+        continue
+    if d == run:
+        bad.append("%s: the current run already has a keep directory" % d)
+        continue
+    why = evidence(d)
+    if why:
+        bad.append("%s: %s" % (d, why))
+    extra = sorted(set(files.get(d, [])) - FILES[host])
+    if extra:
+        bad.append("%s: files the tools do not keep: %s" % (d, " ".join(extra)))
+    if JOURNAL not in files.get(d, []):
+        bad.append("%s: no %s" % (d, JOURNAL))
+    else:
+        why = unfinished(jl.get(d + "/" + JOURNAL, [])) if jl.get(d + "/" + JOURNAL) else "empty " + JOURNAL
+        if why:
+            bad.append("%s: %s unfinished: %s" % (d, JOURNAL, why))
+bad += ["%s: a file outside a run directory" % d for d in files if d not in dirs]
+bad += ["%s: a journal outside a run directory" % p for p in jl if p.split("/")[0] not in dirs]
+for b in bad:
+    print(b)
+sys.exit(1 if bad else 0)'
+
+# keep_ok FILE HOST: the read has both B5 sections, no hfs-nfs7-* directory
+# but the keep directory, and keep holds only finished earlier runs.
+keep_ok() {
+	local s why rc=0
+	for s in 'run dirs' keep; do
+		grep -qx "== $s" "$1" || { say "W0: the $2 read has no '$s' section (fail closed)"; return 1; }
+	done
+	if snap_section "$1" 'run dirs' | grep -vqx /var/tmp/hfs-nfs7-keep; then
+		say "W0: an hfs-nfs7-* directory exists on $2 that no record explains"
+		rc=1
+	fi
+	if ! why=$(snap_section "$1" keep | python3 -c "$KEEP_PY" "$2" "$RUN" "$REPO" 2>&1); then
+		while IFS= read -r s; do say "W0: $2 keep: $s"; done <<<"$why"
+		rc=1
+	fi
+	return "$rc"
+}
 kernel_default() {
 	local k
 	k=$(snap_section "$1" uname)
@@ -671,7 +819,8 @@ w0_checks() {
 	[ -z "$(snap_section "$f" sockstat)" ] || { say "W0: something listens on 32049"; bad=1; }
 	[ -z "$(snap_section "$r" 'nfs mounts')" ] || { say "W0: Rocky has an NFS mount"; bad=1; }
 	! grep -q '^network1_' <<<"$(snap_section "$f" rocky.conf)" || { say "W0: rocky.conf has network1 keys"; bad=1; }
-	[ -z "$(snap_section "$f" 'run dirs')" ] || { say "W0: an hfs-nfs7-* directory exists that no record explains"; bad=1; }
+	keep_ok "$f" f3 || bad=1
+	keep_ok "$r" rocky || bad=1
 	repl_done "$f" || { say "W0: replication is not DONE (see the zrepl section)"; bad=1; }
 	kernel_default "$r" || { say "W0: Rocky does not run its default el9 kernel"; bad=1; }
 	[ "$3" = 0 ] || { say "W0: rocky-iormesh-check is not clean (rc $3)"; bad=1; }
