@@ -76,7 +76,7 @@ func (c crashCase) name() string {
 // own apply points all follow the journal fsync of that command.
 func (c crashCase) durable() bool {
 	if c.Arm == armRecover {
-		return true // the first child died after the apply of a durable frame
+		return true // the first child died at the apply of a durable frame; recovery redoes it
 	}
 	switch c.Hook {
 	case failpoint.ApplyBeforeApply, failpoint.ApplyAfterApply, failpoint.StorageOverlayBuilt,

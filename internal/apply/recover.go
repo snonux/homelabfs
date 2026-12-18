@@ -104,32 +104,55 @@ func recoverInto(ctx context.Context, s *storage.Store, rec index.Checkpoint, so
 		return Result{}, err
 	}
 	point(failpoint.RecoverSuffixMeasured)
-	// The effect identities of the kept prefix, for the duplicate rule.
+	seen, err := keptIdentities(h, through)
+	if err != nil {
+		return Result{}, err
+	}
+	result := Result{Store: s, Slots: rec.Through.Slots, Applied: h.entries[h.selected[through]].Reference}
+	if err = redoSuffix(ctx, s, h, through, seen, &result, config, point); err != nil {
+		return Result{}, err
+	}
+	if err = s.RecoverDone(ctx); err != nil {
+		return Result{}, err
+	}
+	point(failpoint.RecoverServing)
+	result.selection, result.history, result.config, result.progress, result.seen = selection, h, config, progress, seen
+	return result, nil
+}
+
+// keptIdentities are the effect identities of the kept prefix (through the
+// mark), for the duplicate rule of the redo.
+func keptIdentities(h history, through int) (map[fsapi.UUID][32]byte, error) {
 	seen := make(map[fsapi.UUID][32]byte, len(h.selected))
 	for _, i := range h.selected[:through+1] {
 		e := h.entries[i]
 		id, err := effectIdentity(e.Record)
 		if err != nil {
-			return Result{}, err
+			return nil, err
 		}
 		if old, ok := seen[e.Record.Header.Operation]; ok && old != id {
-			return Result{}, fmt.Errorf("%w: operation identity reused with different effect", fsapi.Stale)
+			return nil, fmt.Errorf("%w: operation identity reused with different effect", fsapi.Stale)
 		}
 		seen[e.Record.Header.Operation] = id
 	}
-	result := Result{Store: s, Slots: rec.Through.Slots, Applied: h.entries[h.selected[through]].Reference}
+	return seen, nil
+}
+
+// redoSuffix is R7: every selected effect after the mark is redone through
+// the normal apply path, in order, each with its own journal mark.
+func redoSuffix(ctx context.Context, s *storage.Store, h history, through int, seen map[fsapi.UUID][32]byte, result *Result, config Config, point func(failpoint.Name)) error {
 	for n := through + 1; n < len(h.selected); n++ {
 		entry := h.entries[h.selected[n]]
-		if err = hit(ctx, config, BeforeApply); err != nil {
-			return Result{}, err
+		if err := hit(ctx, config, BeforeApply); err != nil {
+			return err
 		}
 		identity, err := effectIdentity(entry.Record)
 		if err != nil {
-			return Result{}, err
+			return err
 		}
 		old, duplicate := seen[entry.Record.Header.Operation]
 		if duplicate && old != identity {
-			return Result{}, fmt.Errorf("%w: operation identity reused with different effect", fsapi.Stale)
+			return fmt.Errorf("%w: operation identity reused with different effect", fsapi.Stale)
 		}
 		var op *storage.Operation
 		if !duplicate {
@@ -141,7 +164,7 @@ func recoverInto(ctx context.Context, s *storage.Store, rec index.Checkpoint, so
 				}
 			}
 			if err != nil {
-				return Result{}, fmt.Errorf("redo source sequence %d: %w", entry.Reference.Position.Sequence, err)
+				return fmt.Errorf("redo source sequence %d: %w", entry.Reference.Position.Sequence, err)
 			}
 		}
 		if duplicate || op == nil {
@@ -149,17 +172,12 @@ func recoverInto(ctx context.Context, s *storage.Store, rec index.Checkpoint, so
 		}
 		seen[entry.Record.Header.Operation] = identity
 		point(failpoint.RecoverRedoWrite)
-		if err = hit(ctx, config, AfterApply); err != nil {
-			return Result{}, err
+		if err := hit(ctx, config, AfterApply); err != nil {
+			return err
 		}
 		result.Applied = entry.Reference
 	}
-	if err = s.RecoverDone(ctx); err != nil {
-		return Result{}, err
-	}
-	point(failpoint.RecoverServing)
-	result.selection, result.history, result.config, result.progress, result.seen = selection, h, config, progress, seen
-	return result, nil
+	return nil
 }
 
 // checkThrough is R3: the record's mark is the through-th selected frame
