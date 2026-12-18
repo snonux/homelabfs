@@ -35,10 +35,11 @@
 #                  card is there, removes the default profile NM already made
 #                  on it (an in-memory profile under /run). Any other profile
 #                  on the card is refused; the LAN connection is never touched
-#   boot-check     read-only (W5b, B6): waits for NetworkManager-wait-online
-#                  to finish (at most 120 s), then: no NM connection on the
-#                  private card, which has MTU 1500; wait-online succeeded in
-#                  under 30 s; wg-quick@wg0 active within 45 s of boot
+#   boot-check     read-only (W5b, B6): waits while NetworkManager-wait-online
+#                  or wg-quick@wg0 still starts (at most 120 s), then: no NM
+#                  connection and no IPv4 on the private card, which has MTU
+#                  1500 (its link may be up); wait-online succeeded in under
+#                  30 s; wg-quick@wg0 active within 45 s of boot
 #   prep-packages  W1: stock nfs-utils from Rocky's own repositories; the
 #                  transaction is refused if it would install or update a
 #                  kernel*, grub2*, systemd*, selinux-policy* or dracut*
@@ -563,12 +564,21 @@ boot_check() {
 	local units w=NetworkManager-wait-online.service g=wg-quick@wg0.service nic t0 t1 wg bad=0 i
 	for ((i = 0; ; i += 5)); do
 		units=$(boot_units) || fail "systemctl show failed"
-		if [ "$(unit_prop "$units" "$w" ActiveState)" != activating ] || [ "$i" -ge "$BOOT_WAIT" ]; then break; fi
+		# Wait while wait-online or wg0 still starts (review round 1: wg0
+		# activating right after wait-online's exit is no late boot).
+		if { [ "$(unit_prop "$units" "$w" ActiveState)" != activating ] && [ "$(unit_prop "$units" "$g" ActiveState)" != activating ]; } ||
+			[ "$i" -ge "$BOOT_WAIT" ]; then break; fi
 		sleep 5
 	done
 	nic=$(new_if)
 	if [ -n "$nic" ]; then
 		grep -q " mtu 1500 " <<<"$(ip -o link show | grep "^[0-9]*: ${nic}[:@]")" || { say "boot-check: $nic has no MTU 1500"; bad=1; }
+		# Section 6 W5b: no NM connection and no IPv4 on the private card;
+		# its link may be up (NM raises it with no profile, r5).
+		if grep -q inet <<<"$(ip -o -4 addr show dev "$nic")"; then
+			say "boot-check: $nic has an IPv4 address before W5c (none expected)"
+			bad=1
+		fi
 		if [ -n "$(nm_on_card "$nic")" ]; then
 			say "boot-check: NetworkManager connection on the private card $nic: $(nm_on_card "$nic" | cut -f4 | tr '\n' ' ')"
 			bad=1

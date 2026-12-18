@@ -53,6 +53,9 @@ ROCKY_B6_FAKES['nmcli'] = T.LOG + '''case "$*" in
 "-t -f UUID,DEVICE,FILENAME,NAME connection show") cat "$FAKE/conns-full" ;;
 "connection delete "*) grep -v "^$3:" "$FAKE/conns-full" > "$FAKE/left"; mv "$FAKE/left" "$FAKE/conns-full" ;;
 esac'''
+# The card's IPv4 addresses (boot-check, review round 1 item 2): none unless a test writes one.
+ROCKY_B6_FAKES['ip'] = T.ROCKY_FAKES['ip'].replace('*) : ;;', '"-o -4 addr show dev "*) cat "$FAKE/ip-addr4" 2>/dev/null ;;\n*) : ;;', 1)
+assert ROCKY_B6_FAKES['ip'] != T.ROCKY_FAKES['ip']
 ROCKY_B6_FAKES['systemctl'] = T.LOG + '''case "$1" in
 show) if [ -f "$FAKE/units-first" ]; then cat "$FAKE/units-first"; rm "$FAKE/units-first"; else cat "$FAKE/units"; fi ;;
 *) echo disabled ;;
@@ -186,6 +189,8 @@ class RockyB6(unittest.TestCase):
         p = self.rk('boot-check')
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn('PASS boot-check: %s; wait-online 2000 ms; wg0 active 12000 ms after boot' % fx.NIC_IF, p.stdout)
+        # r5's card link was UP with no profile (W5b-links.txt): B6 accepts that (section 6, W5b).
+        self.assertIn('state UP', next(l for l in NR['ip -o link show (r5 end)'].splitlines() if fx.NIC_MAC in l))
         self.assertEqual(len([c for c in p.calls if c.startswith('systemctl show')]), 2, 'waited while activating')
         self.assertEqual(self.changes(p), [])
         self.assertEqual(T.tree(self.r.root), t0)
@@ -201,6 +206,43 @@ class RockyB6(unittest.TestCase):
         self.assertEqual(p.returncode, 1)
         self.assertIn('took 9000000..40000000 us (30 s or more, or unreadable)', p.stdout)
         self.assertIn('has no MTU 1500', p.stdout)
+
+    def clean_boot(self, units=None):
+        """nm-private applied, no profile on the card, a boot within the limits."""
+        self.assertEqual(self.rk('nm-private', '--apply').returncode, 0)
+        self.state('r5 end', units or NR['systemctl show boot (ok)'])
+        (self.r.fake / 'conns-full').write_text(''.join(l + '\n' for l in self.conns().splitlines()
+                                                        if l not in card_rows(self.conns())))
+
+    def test_boot_check_fails_on_an_ipv4_address_on_the_card(self):
+        """Section 6 W5b: no IPv4 on the private card before W5c gives it one."""
+        self.clean_boot()
+        (self.r.fake / 'ip-addr4').write_text(NR['ip -o -4 addr show (C)'].splitlines()[1] + '\n')
+        p = self.rk('boot-check')
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn('boot-check: %s has an IPv4 address' % fx.NIC_IF, p.stdout)
+        self.assertIn('ip -o -4 addr show dev %s' % fx.NIC_IF, p.calls)
+
+    def test_boot_check_fails_on_the_card_mtu_alone(self):
+        """Mutant M15: the MTU fault on its own fails boot-check."""
+        self.clean_boot()
+        link = NR['ip -o link show (r5 end)']
+        card = next(l for l in link.splitlines() if fx.NIC_MAC in l)
+        (self.r.fake / 'ip-link').write_text(link.replace(card, card.replace('1500', '9000')))
+        p = self.rk('boot-check')
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn('has no MTU 1500', p.stdout)
+        self.assertNotIn('took', p.stdout)
+        self.assertNotIn('45 s or more is late', p.stdout)
+
+    def test_boot_check_waits_while_wg0_activates(self):
+        """Between wait-online's exit and wg0 active, boot-check waits instead of failing W5b."""
+        self.clean_boot()
+        (self.r.fake / 'units-first').write_text(''.join(
+            l + '\n' for l in fx._units(('active', 'success'), 'activating', (9000000, 11000000, 0))))
+        p = self.rk('boot-check')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(len([c for c in p.calls if c.startswith('systemctl show')]), 2, 'waited while wg0 activated')
 
     def test_dry_run_sweep_reads_only(self):
         """nm-private, boot-check and the rollbacks: every dry run on every
@@ -418,6 +460,63 @@ class UndoW3(unittest.TestCase):
         p = self.main('preflight')
         self.assertEqual(p.returncode, 0, p.stdout[-3000:])
         self.assertIn('RESULT PASS W0', p.stdout)
+
+
+class Wiring(unittest.TestCase):
+    """Review round 1, item 1 (mutants M10, M11): the window itself calls
+    nm-private in W1 after lan-pin, and boot-check in W5b's apply after
+    lan-check, and a failed boot-check stops W5b."""
+
+    def walk(self, until):
+        h = self.h = W.Hosts(self.addCleanup)
+        p = h.main('plan', '--bin', str(h.t / 'hbin'), '--nfsfront-test', str(h.t / 'nft'), '--expect-slot', '5:1')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        for step in W.STEPS[:W.STEPS.index(until)]:
+            p = h.main('preflight') if step == 'W0' else h.main('run', '--step', step, '--apply')
+            self.assertEqual(p.returncode, 0, '%s\n%s' % (step, p.stdout[-2000:]))
+        h.log()
+
+    def rocky_calls(self, *args):
+        p = self.h.main(*args)
+        return p, [c for c in W.calls(self.h.log()) if c.startswith('nfs7-rocky.sh ') and 'pin-check' not in c]
+
+    def test_w1_dry_run_and_apply_call_nm_private_after_lan_pin(self):
+        self.walk('W1')
+        for extra in ([], ['--apply']):
+            with self.subTest(apply=bool(extra)):
+                p, rk = self.rocky_calls('run', '--step', 'W1', *extra)
+                self.assertEqual(p.returncode, 0, p.stdout[-2000:])
+                tail = ' --apply' if extra else ''
+                self.assertEqual(rk, ['nfs7-rocky.sh %s --run %s%s' % (a, W.RUN, tail)
+                                      for a in ('prep-packages', 'lan-pin', 'nm-private')])
+
+    def test_w1_stops_when_nm_private_fails(self):
+        self.walk('W1')
+        (self.h.t / 'rocky-fails-nm-private').touch()
+        p = self.h.main('run', '--step', 'W1', '--apply')
+        self.assertEqual(p.returncode, 1, p.stdout[-2000:])
+        self.assertIn('RESULT STOP W1', p.stdout)
+
+    def test_w5b_apply_calls_boot_check_after_lan_check(self):
+        self.walk('W5b')
+        p, rk = self.rocky_calls('run', '--step', 'W5b', '--apply')
+        self.assertEqual(p.returncode, 0, p.stdout[-2000:])
+        self.assertEqual(rk[-2:], ['nfs7-rocky.sh lan-check --run %s --with-nic' % W.RUN,
+                                   'nfs7-rocky.sh boot-check --run %s' % W.RUN])
+        j = [l.split(' ', 1)[1] for l in self.h.journal()]
+        self.assertEqual(j[j.index('intent W5b'):], ['intent W5b', 'intent rocky-started', 'result rocky-started rc=0',
+                                                     'result W5b rc=0'])
+
+    def test_w5b_stops_when_boot_check_fails(self):
+        self.walk('W5b')
+        (self.h.t / 'rocky-fails-boot-check').touch()
+        p, rk = self.rocky_calls('run', '--step', 'W5b', '--apply')
+        self.assertEqual(p.returncode, 1, p.stdout[-2000:])
+        self.assertEqual(rk[-1:], ['nfs7-rocky.sh boot-check --run %s' % W.RUN])
+        self.assertIn('W5b: NetworkManager, network-online or wg0 not as planned', p.stdout)
+        self.assertIn('RESULT STOP W5b', p.stdout)
+        j = [l.split(' ', 1)[1] for l in self.h.journal()]
+        self.assertEqual(j[j.index('intent W5b'):], ['intent W5b', 'intent rocky-started', 'result W5b rc=1'])
 
 
 class StepDryRunsFromR6(SD.StepDryRuns):

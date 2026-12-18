@@ -220,6 +220,7 @@ start_deadman() {
 start() {
 	if [ "$APPLY" = 0 ] && [ ! -f "$CONFIG" ]; then
 		dry_check "$CONFIG exists (volume-init --apply makes it); $BIN matches bin.sha256"
+		[ ! -e "$BIN" ] || bin_ok
 	else
 		[ -f "$CONFIG" ] || fail "no volume $VOL (volume-init first)"
 		bin_ok
@@ -378,7 +379,9 @@ deadman() {
 
 volume_init() {
 	[ -n "$BIN_SHA" ] || refuse "--bin-sha (the reviewed homelabfs SHA-256) is required"
-	if [ "$APPLY" = 1 ]; then
+	# A dry run skips only the check on what --apply stages; a binary that
+	# is staged already is checked (REVIEW-a55b round 6).
+	if [ "$APPLY" = 1 ] || [ -e "$BIN" ]; then
 		[ -x "$BIN" ] || fail "$BIN missing (stage it first)"
 		[ "$(sha256 -q "$BIN")" = "$BIN_SHA" ] || fail "$BIN does not match --bin-sha"
 	else
