@@ -545,16 +545,20 @@ key). With it off nothing below applies. With it on
   whose payload is missing recreates it empty only when the object has no
   sum record (the trace of a Reclaim the killed run applied: it drops every
   sum before it unlinks); a missing payload whose object still has sums is
-  a loss and is refused, with Trim on or off. With Trim on only, a block
+  a loss and is refused, with Trim on or off
+  (`TestRedoRefusesARemovedPayloadWithSums`). With Trim on only, a block
   whose bytes are ahead of its sum (a kill between the payload write and
   the sum update) is merged and counted instead of refused (shown in
   `fsservice.ReuseStatus.RedoUnverified`, logged in the start line
   `redo_unverified=N`, and added to the expvar counter
   `homelabfs_storage_redo_unverified_blocks_total`; zero after a clean stop), because the redo rewrites it from the journal, and only when
-  every byte the record gives that block lies inside the file (the block
-  starts before the file's end, and the catalog's size, capped at the
-  block's end, does not pass it). A torn pwrite never shortens a file, so
-  zeros read past the end are a loss and are refused. With Reuse alone a
+  every byte the record gives that block lies inside L0 (the payload's
+  length when the redo first opened it, lowered by the redo's Truncates,
+  at most the current length): the block starts before L0 and the
+  catalog's size, capped at the block's end, does not pass it. A torn
+  pwrite never shortens the file the killed run left, so zeros past L0
+  are a loss and are refused, also after a redo write extended the file
+  again (`TestRedoRefusesALossAnEarlierRedoHides`). With Reuse alone a
   mismatch is refused and the service rebuilds, as above. Review k55s6
   round 1 (BLOCKING 1) found the looser first rule; its probe is
   `TestRedoRefusesALostPayload`.

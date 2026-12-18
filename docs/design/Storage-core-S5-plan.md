@@ -49,7 +49,10 @@ payload is recreated only for an object without sums, and a block is torn
 only when its recorded bytes are inside the file (a loss refuses);
 `RedoUnverified` is in `ReuseStatus`, the start log line and an expvar
 counter; tests pin the sync after each trim unlink, no T2 after a failed
-commit, and the 6.1 duplicate refusal for all eight kinds. Not built: catalog image 3.0 (Export refuses below a receipt floor), a
+commit, and the 6.1 duplicate refusal for all eight kinds. Round 2
+(BLOCKED, three points) is addressed: the torn rule is bounded by L0,
+the payload's length at the redo's first open; rule 1a has a test of its
+own; and every 6.2 row names its code and a test. Not built: catalog image 3.0 (Export refuses below a receipt floor), a
 frame-count window limit, trimming of reservation files and allocations,
 a daemon key.
 
@@ -291,19 +294,26 @@ opens. "Verified checkpoint" in this plan means items 1-4 together.
 
 ### 6.2 What a restart trusts and how it checks it (reuse on)
 
+Each row names the code that does the check and a test that fails without
+it (review k55s6 round 2, BLOCKING 3: a row without both is removed).
+Pre-image records and the F3 read-back are not built (status above), so
+nothing reads or trusts them and they have no row.
+
 | Trusted from disk | Checked at open by | Checked later by |
 |---|---|---|
-| the index at epoch P (catalog, `sum`, ledgers, derived buckets) | R1: bbolt valid meta, marker, volume, root, record CRC; after an unclean stop (`clean` unset or suffix non-empty): the index part of the pass, set digests, totals, derived buckets (D11) | background pass; set digests |
-| the record's `Through` mark | R3: the frame exists in the journal with the same reference; the chain digest recomputed from the anchor equals the record's | - |
-| the journal from the anchor | R2: anchored f55 complete verification (CRC, frame hash, sequence, OPEN/SEAL chain) | f55 tail per commit, background recheck |
-| payload blocks | nothing at open (too large) | verify on every read, F3, the payload part of the pass; a mismatch blocks. One exception, S6 with Trim on, during redo only: a torn block (every byte its record gives it inside the file) is merged and counted (`RedoUnverified`, in status and logged); see Durability.md "Journal trim" |
-| pre-image records | CRC and content hash; a bad record is absent; lookup only by content hash | - |
-| budgets and totals | not recounted (D6) | the background pass |
+| the index at epoch P (catalog, `sum`, ledgers, derived buckets) | R1 and D11 at **every** reuse, clean stop or not (`storage.Reopen`, `openKept`): roots and format markers; `index.db` present and private; opened as an existing file; the checkpoint record's CRC and version and a journal mark (`loadRecord`); every catalog record recounted and the derived ones checked (`recount`), with totals and set digests (payload digest aside) equal to the record's, else refused; sum records loaded. Tests: `TestRecoverFallsBackOnMissingStaleCorrupt`, `TestReuseRefusesStaleAndCorrupt`, `TestTrustedCheckpointMutantsDie` | the background pass: the index part (record CRCs) and the catalog against the record (`passCatalog`; `TestPassChecksCatalogAgainstRecord`, `TestPassCatalogConfirmsBeforeBlocking`) |
+| the record's `Through` mark | R3 (`apply.checkThrough`): the frame exists in the journal with the same reference; the chain digest recomputed from the anchor and the slot count equal the record's. Tests: `TestRecoverRefusesAnotherSelectionBeforeTheMark`, `TestRecoverRefusesSlotsThatAreNotReceipts` | - |
+| the journal from the anchor | R2: anchored complete verification (CRC, frame hash, sequence, OPEN/SEAL chain; the first kept OPEN names the anchor), the anchor at the floor or `next_floor` only (`startAnchor`). Tests: `TestRetainedSuffixAnchorAndReaderStart`, `TestTrimLostCommitAndStaleIndex`, `TestTrimUnlinksAndReopens` | f55 tail per commit and the background recheck (`TestCommitTailOpenVerifiesCompletely`, `TestPrefixCheckRemovedSegmentStillBlocks`) |
+| payload blocks | nothing at open (too large) | verify on every read (`readVerified`; `TestVerifyOnReadRefusesDamage`) and the payload part of the background pass (`TestPassBlocksOnConfirmedMismatch`); a mismatch blocks. One exception, S6 with Trim on, during redo only: a torn block is merged and counted (`RedoUnverified`, in status and logged) when every byte its record gives it lies inside L0, the payload's length when the redo first opened it; a missing payload is recreated only for an object without sums. See Durability.md "Journal trim" (`TestRedoOverAPayloadAhead`, `TestRedoRefusesALostPayload`, `TestRedoRefusesALossAnEarlierRedoHides`, `TestRedoRefusesARemovedPayloadWithSums`) |
+| budgets and totals | recounted at every reuse with the index (row 1) and refused on a difference (`TestTrustedCheckpointMutantsDie`) | the background pass (row 1) |
 
 Not trusted at all: the identity of an object created in the lost suffix
-(redo rewrites it, design 5.6); the attempt number of a log file; any file
-older than the anchor. A mismatch in any row blocks the volume and preserves
-every file (with floor none, K3's rebuild).
+(redo rewrites it and drops its sums, design 5.6; `TestRedoCreationDropsLostSums`);
+any journal file older than the anchor (skipped, `TestTrimLeftoversSkippedWhenAnchored`).
+A mismatch in any row blocks the volume and preserves every file: with
+floor none, K3's rebuild into a fresh workspace; with a floor set, the
+start fails closed (`TestReuseRefusalFailsClosedWithoutFreshWorkspace`,
+`TestTrimLostCommitAndStaleIndex`).
 
 ### 6.3 Crash points for the a65 harness
 
