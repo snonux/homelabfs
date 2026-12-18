@@ -425,7 +425,11 @@ scope, feature deferred); the owner may override.* Off by default.
   [EW1 daemon dispatch](../Administration.md#ew1-daemon-dispatch)) the
   command's `Policy` admits exactly the listed UIDs per level, so the daemon
   UID is still denied Recovery (`TestServeAdminPolicyAppliesToLoss`,
-  `TestCommandPolicyAdmitsOnlyListedRecoveryPrincipal`). The checks below apply to an
+  `TestCommandPolicyAdmitsOnlyListedRecoveryPrincipal`,
+  `TestApplyAdminPolicyAdmitsRecoveryPrincipalToLoss`). That is EW1a (l15);
+  the rest of EW1 is task e65 (EW1b). Only the daemon UID can use
+  `admin.CallLoss` today (socket owner and server UID checks), so a
+  recovery principal cannot reach the command yet (EW4). The checks below apply to an
   admitted request, today only in the simulator. `admin.CallLoss` is the client; the `hfsctl
   recovery` CLI is deferred.
 - **Typed-back confirmation.** A served command must have

@@ -459,9 +459,16 @@ operation name is denied and audited once like any unrecognized request.
 
 ## EW1 daemon dispatch
 
-Status: wired, task EW1 (l15), 2026-12-18, off by default. *Decided under
+Status: wired, task EW1a (l15), 2026-12-18, off by default. *Decided under
 Paul's standing rule (fail closed, smallest scope, feature deferred); the
-owner may override.* Code: `internal/daemoncli/emergency.go`,
+owner may override.* **Split (review round 1):** EW1 is split. l15 delivers
+EW1a, this section: the EM24 policy on the replication-serve socket and the
+emergency operations, all refusing every effect. The rest of the EW1 plan row
+is task **e65 (EW1b)**: the fsservice local-only mutation path, the
+normalnode boot gate, host emergency registry installation, the lv3
+(LaunchEvidence) verifier, the activation, admission, exit and retention
+controllers in the daemon, durable approval replay state and the
+`EmergencyEvent` audit lines. Code: `internal/daemoncli/emergency.go`,
 `internal/admin/emergency_serve.go`, `loss.Command.Policy`. Keys:
 [W1 config, EW1 keys](Replication-protocol-W1-config.md#ew1-keys).
 
@@ -484,16 +491,29 @@ owner may override.* Code: `internal/daemoncli/emergency.go`,
   `denied` admin Event (also for a listed recovery principal, whose reply
   names the missing registry) and have no effect. `EmergencyEvent` lines are
   not written until a registry is wired.
-- **Reachability.** The socket stays mode 0600 under a private control
-  directory, and the client refuses a socket not owned by its own UID, so a
-  recovery principal other than root cannot connect yet. Opening the socket to
-  the recovery administrator is the recovery-level enablement of EW4.
-- **CLI.** `homelabfs emergency --config FILE --status|--request FILE` sends
-  one request (re-encoded after a strict decode) and prints the reply.
-- **Not done** (each fails closed today): host registry installation, the
-  normalnode boot gate (`emergency/gate`), the fsservice local-only path
-  (`emergency/local`), activation, admission, exit and retention controllers
-  in the daemon, durable approval replay state, `EmergencyEvent` audit lines.
+- **Reachability.** Only the daemon UID can use the shipped client today,
+  root included in that rule: `privateSocket` (`internal/admin/wire.go`)
+  refuses a socket not owned by the caller's effective UID, and
+  `dialPrivate` refuses a server whose kernel UID differs from the caller's.
+  Since the policy never lists the daemon UID for recovery, no
+  policy-listed recovery principal can reach the Recovery path through
+  `homelabfs emergency` or `admin.CallLoss`: the client fails locally with
+  "admin socket must be owned mode 0600", nothing reaches the server and no
+  audit line is written (`TestEmergencyClientRefusesNonOwnerSocket`). Only a
+  hand-written raw client running as root could connect to the 0600 socket.
+  Giving the recovery administrator a usable client is the recovery-level
+  enablement of EW4.
+- **Policy file location.** The loader checks the file, not its parent
+  directory: whoever can write the parent can swap the file before startup.
+  Keep the policy in a root- or daemon-owned directory that no other user
+  can write; the check runs at startup only.
+- **CLI.** `homelabfs emergency --config FILE --status|--request FILE` (the
+  `hfsctl emergency` contract; no `hfsctl` binary exists) sends one request,
+  re-encoded after a strict decode, and prints the reply. Recovery-level
+  operations are serialized with controls; reads are not
+  (`TestEmergencyHookSerializesRecovery`).
+- **Not done in EW1a** (each fails closed today): everything listed for
+  e65 (EW1b) above, and a client for the recovery administrator (EW4).
 
 ## Snapshot barrier operations (SN08, reserved)
 

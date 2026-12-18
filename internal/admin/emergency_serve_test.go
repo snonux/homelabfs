@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type fakeEmergency struct {
@@ -104,5 +105,76 @@ func TestEmergencyHookAbsentKeepsAdmin10(t *testing.T) {
 	defer mu.Unlock()
 	if len(events) != 1 || events[0].Outcome != "denied" {
 		t.Fatalf("events %+v", events)
+	}
+}
+
+// Reachability (EW1 review round 1): the client refuses a socket its own
+// UID does not own, before connecting, so a policy-listed recovery UID
+// (never the daemon UID) cannot use CallEmergency or CallLoss today: the
+// service sees nothing and no audit line is written. Simulated as root by
+// giving the socket to another UID.
+func TestEmergencyClientRefusesNonOwnerSocket(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root to give the socket to another uid")
+	}
+	c := testConfig(t)
+	f := &fakeEmergency{}
+	c.Emergency = f
+	var events []Event
+	var mu sync.Mutex
+	c.Audit = func(_ context.Context, e Event) error {
+		mu.Lock()
+		defer mu.Unlock()
+		events = append(events, e)
+		return nil
+	}
+	testServer(t, c)
+	if err := os.Lchown(c.SocketPath, 4242, 4242); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Lchown(c.SocketPath, 0, 0) })
+	for _, frame := range []string{`{"operation":"emergency-status","version":1}`, `{"operation":"emergency-apply","version":1}`} {
+		if _, err := CallEmergency(t.Context(), c.SocketPath, []byte(frame)); err == nil || err.Error() != "admin socket must be owned mode 0600" {
+			t.Fatalf("non-owner client: %v", err)
+		}
+	}
+	if _, err := CallLoss(t.Context(), c.SocketPath, LossRequest{Version: 1, Operation: OpAcceptLoss}); err == nil || err.Error() != "admin socket must be owned mode 0600" {
+		t.Fatalf("non-owner loss client: %v", err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	mu.Lock()
+	defer mu.Unlock()
+	if len(f.raws) != 0 || len(events) != 0 {
+		t.Fatalf("service saw %d frames, audit %+v", len(f.raws), events)
+	}
+}
+
+// Recovery-level emergency operations are serialized with controls; reads
+// are not (EW1 review round 1, NON-BLOCKING 3).
+func TestEmergencyHookSerializesRecovery(t *testing.T) {
+	c := testConfig(t)
+	f := &fakeEmergency{}
+	c.Emergency = f
+	s := testServer(t, c)
+	s.control.Lock()
+	done := make(chan error, 1)
+	go func() {
+		_, err := CallEmergency(context.Background(), c.SocketPath, []byte(`{"operation":"emergency-apply","version":1}`))
+		done <- err
+	}()
+	if _, err := CallEmergency(t.Context(), c.SocketPath, []byte(`{"operation":"emergency-status","version":1}`)); err != nil {
+		s.control.Unlock()
+		t.Fatalf("read blocked by the control lock: %v", err)
+	}
+	select {
+	case err := <-done:
+		s.control.Unlock()
+		t.Fatalf("recovery operation not serialized: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	s.control.Unlock()
+	if err := <-done; err == nil || err.Error() != "emergency: refused" {
+		t.Fatalf("apply after unlock: %v", err)
 	}
 }

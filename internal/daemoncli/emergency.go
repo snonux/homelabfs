@@ -20,6 +20,12 @@ package daemoncli
 //     refused, and approve, apply and resume are denied and audited once,
 //     for a policy-listed recovery principal too, with no effect.
 //
+// This is EW1a (l15). The rest of EW1 (registry, boot gate, local-only
+// path, LaunchEvidence verifier, controllers, approval replay, audit
+// lines) is task e65 (EW1b). Only the daemon UID can use admin's client
+// today (socket owner and server UID checks), so no recovery principal
+// reaches the Recovery path through it yet (EW4).
+//
 // Nothing calls either but a peer's request on the socket.
 
 import (

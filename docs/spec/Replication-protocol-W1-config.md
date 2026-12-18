@@ -325,7 +325,8 @@ Tests: `TestServeAcceptLossKey`, `TestAcceptLossCommandRefusesRecovery`, the key
 
 ## EW1 keys
 
-Task EW1 (l15), 2026-12-18, both off by default, read only by
+Task EW1a (l15), 2026-12-18, both off by default (the rest of EW1 is task
+e65, EW1b), read only by
 replication-serve. `all_origin_admin_policy` (clean absolute path, needs
 `all_origin_admin`, may not overlap `volume_dir` or `mountpoint`) loads the
 EM24 policy at startup, fail closed, and applies it to the socket and to the
@@ -341,8 +342,10 @@ whose key lists gain both names; `TestServeAcceptLossKey` unchanged).
 Tests (`internal/daemoncli/emergency_test.go`): `TestEW1KeysRequireAdminAndPolicy`,
 `TestEW1PolicyLoaderFailsClosed`, `TestServeAdminPolicyAppliesToLoss`,
 `TestServeAdminPolicyNarrowsStatus`, `TestServeEmergencyKey`,
-`TestEmergencyCommandPolicy`, `TestEmergencyCLI`; in `admin`
-`TestEmergencyHookServesItsOperations`, `TestEmergencyHookAbsentKeepsAdmin10`;
+`TestEmergencyCommandPolicy`, `TestEmergencyCLI`,
+`TestApplyAdminPolicyAdmitsRecoveryPrincipalToLoss`; in `admin`
+`TestEmergencyHookServesItsOperations`, `TestEmergencyHookAbsentKeepsAdmin10`,
+`TestEmergencyClientRefusesNonOwnerSocket`, `TestEmergencyHookSerializesRecovery`;
 in `recovery/loss` `TestCommandPolicyAdmitsOnlyListedRecoveryPrincipal`,
 `TestCommandInvalidPolicyAdmitsNobody`. Lab steps E01-E04:
 [Emergency lab runbook](../lab/Emergency-E01-E04-runbook.md).

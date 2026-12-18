@@ -276,3 +276,33 @@ func auditOutcomes(t *testing.T, c Config) []string {
 	_ = a.Close()
 	return got
 }
+
+// The accept-loss command applyAdminPolicy wires carries the policy and no
+// Read-only Authorize: the policy's recovery UID is admitted (and then
+// rejected, the daemon having no loss side effects), the daemon UID is
+// denied. Keeping the Read-only Authorize next to the policy (review
+// round 1 mutant) denies the recovery UID, and this test fails.
+func TestApplyAdminPolicyAdmitsRecoveryPrincipalToLoss(t *testing.T) {
+	p := ew1Policy()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	audit, err := admin.OpenAudit(t.Context(), filepath.Join(dir, "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = audit.Close() }()
+	c := Config{NodeID: "n", VolumeID: "v", AllOriginAdmin: true, AllOriginAcceptLoss: true, AllOriginAdminPolicy: writePolicy(t, p, 0o600)}
+	var config admin.Config
+	if err := applyAdminPolicy(c, &config, audit); err != nil || config.Loss == nil || config.Authorize == nil || config.Emergency != nil {
+		t.Fatalf("wiring: %v", err)
+	}
+	r := admin.LossRequest{Version: 1, Operation: admin.OpAcceptLoss}
+	if _, err := config.Loss(t.Context(), admin.Peer{UID: p.DaemonUID}, r); err == nil || err.Error() != "control denied or unsupported" {
+		t.Fatalf("daemon uid: %v", err)
+	}
+	if _, err := config.Loss(t.Context(), admin.Peer{UID: p.Recovery[0]}, r); err == nil || err.Error() == "control denied or unsupported" {
+		t.Fatalf("recovery principal not admitted: %v", err)
+	}
+}

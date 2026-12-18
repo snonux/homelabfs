@@ -1,4 +1,4 @@
-# Emergency lab runs E01-E04: runbook (EW1, not run)
+# Emergency lab runs E01-E04: runbook (EW1a/EW1b, not run)
 
 > **Summary (not normative; the text below decides).** What: the steps for
 > the lab half of task EW1 (l15): the four emergency validation profiles
@@ -9,14 +9,15 @@
 
 ## Status
 
-Written by EW1's code turn; not run and not reviewed. zq3 is superseded and
-gates nothing ([Direction](../Direction.md)). The daemon today installs no
-emergency registry, no boot gate, no local-only path and no LaunchEvidence
-verifier ([Administration, EW1 daemon dispatch](../spec/Administration.md#ew1-daemon-dispatch)),
-so **every profile below can only show refusal today**: E01's expected
-outcome holds trivially, E02-E04 need the deferred wiring first. Run E01 as
-the first window; keep E02-E04 until their wiring lands, then review this
-file again. Each run needs a reviewed fill (AGENTS.md hard rules).
+Written by l15 (EW1a); not run and not reviewed for a window. zq3 is
+superseded and gates nothing ([Direction](../Direction.md)). EW1 is split:
+l15 (EW1a) wired only the admin policy and the refusing emergency operations
+([Administration, EW1 daemon dispatch](../spec/Administration.md#ew1-daemon-dispatch));
+the registry, boot gate, local-only path, LaunchEvidence verifier and
+controllers are task e65 (EW1b). Only the daemon UID can use the shipped
+client. So **E01 below tests only the reachable negatives**; E02-E04 wait
+for e65 (and a recovery-administrator client, EW4), then this file is
+reviewed again. Each run needs a reviewed fill (AGENTS.md hard rules).
 
 ## Preconditions (every window)
 
@@ -30,7 +31,8 @@ file again. Each run needs a reviewed fill (AGENTS.md hard rules).
 5. Build the daemon from the commit under test; record its hash.
 6. Per guest, a policy file (`homelabfs.admin-policy/1`, canonical, mode
    0600, owned by the daemon UID): `read` = daemon UID and the recovery UID,
-   `control` = daemon UID or empty, `recovery` = the recovery UID only.
+   `control` = the daemon UID (keeps test-fault available on the socket),
+   `recovery` = the recovery UID only.
    Configuration: `all_origin`, `all_origin_admin`,
    `all_origin_admin_policy` = that file, `all_origin_emergency`.
 
@@ -43,33 +45,42 @@ file again. Each run needs a reviewed fill (AGENTS.md hard rules).
   and preserve every resource (control directory, audit file, journal) for
   inspection; do not clean up.
 
-## E01: activation without positive exclusion
+## E01: activation without positive exclusion (reachable negatives)
 
 1. Stop one guest cleanly (quorum loss of one), then a second.
-2. On the survivor, as the recovery UID, send `emergency-preview-activate`
+2. On the survivor, as the **daemon UID**, send `emergency-preview-activate`
    for the survivor and the run's closures, then `emergency-approve` and
    `emergency-apply` with a hand-built plan.
-3. Expect: preview refused, approve/apply refused, one `denied` audit line
-   per Recovery request; the survivor's serving state and control directory
-   unchanged (compare listings before and after).
-4. Negatives on the same window: the daemon UID as caller (denied), a policy
-   listing the daemon UID for recovery (startup refused), a symlinked or
-   group-writable policy (startup refused).
+   Expect: preview refused ("no registry installed"); approve and apply
+   refused "control denied or unsupported" (the daemon UID is never a
+   recovery principal), one `denied` audit line each.
+3. As the **recovery UID**, run `homelabfs emergency --status` and one
+   `--request` with `emergency-apply`.
+   Expect: the client refuses locally, "admin socket must be owned mode
+   0600"; no request reaches the daemon and **no audit line** is written
+   (compare the audit file before and after).
+4. Policy startup refusals, one restart each with the guest's daemon
+   stopped in between: a policy listing the daemon UID for recovery, a
+   policy with another `daemon_uid`, a symlinked policy, a group-writable
+   policy, a noncanonical policy. Expect: replication-serve exits with the
+   named error and opens no socket.
+5. Throughout: the survivor's serving state and control directory are
+   unchanged except the audit lines of step 2 (listings before and after).
 
-## E02: survivor restart; old peers boot (needs registry and boot gate)
+## E02: survivor restart; old peers boot (needs e65: registry and boot gate)
 
 1. After an activation (not possible today), restart the survivor; check
    generation, designated node and deny policy before networking.
 2. Boot the barred peers on their old state; expect refusal, no autojoin.
 
-## E03: named admission and every exit edge (needs admit and exit wiring)
+## E03: named admission and every exit edge (needs e65 and EW4)
 
 1. Admit one barred peer by `emergency-preview-admit` and apply; interrupt
    the baseline copy, the grant and the final barrier once each.
 2. Expect recovery-only status throughout; both EXIT_COMMITTED before any
    gate opens; no local-only completion after NORMAL_REQUIRED.
 
-## E04: capacity or survivor disk loss (needs retention wiring)
+## E04: capacity or survivor disk loss (needs e65: retention)
 
 1. Fill the disposable volume toward its reserve on the survivor.
 2. Expect stop-writes before the reserve, accepted outcomes kept, no trim
