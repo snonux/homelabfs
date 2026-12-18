@@ -195,3 +195,129 @@ NON-BLOCKING:
 
 Verdict: BLOCKED
 ```
+
+```text
+Review round 3 for task a55b (branch claude/worker-card-task-vyp1va, e61b49f + 5ef4079)
+Host: vm (uname -n), cloud container; no `ask` CLI, no crap-check (not blockers).
+No tool script changed this round (git diff 072225e..5ef4079 -- tools/lab/*.sh
+is empty); only fixtures, tests and docs/Test-automation.md. Still merges
+cleanly onto origin/main. The recording under docs/lab/results/20261218-nfs7/
+has not changed since the W0 fill (f3cbbdd); the sections the new fixtures
+read ("nm enp0s5 binding", "udev naming") were in that fill.
+
+Checks run:
+- tools/lab discover: 942 tests, 2 failures, 26 skipped. The 2 failures are
+  nfs-cost "ss missing", which fail the same way at the merge base.
+- shellcheck 0.12.0, run from tools/lab and from the repo root, at base
+  611ec1c and at 5ef4079: identical findings (from tools/lab: one SC1091
+  note).
+- Doc checks on 5ef4079: check_doc_size, check_readme_size, doc_index check,
+  check_links --live and the tools/docs unit tests all OK.
+- Mutants: round-1 set 7/7 killed, round-2 additions 2/4 killed. The same
+  two still survive: project_stopped dropping every vmm context, and
+  W5b-slots.txt being appended to.
+
+Round-2 BLOCKING, the four points the orchestrator asked to verify:
+- LanPin: met. Address, MAC, connection name and UUID (7e548eda-...) and
+  binding (interface enp0s5, no MAC) come from fx.lan(), which reads
+  fx.rocky_a() and rocky-extra.txt; lan_host() writes them for the fakes.
+- SlotModel: met. rocky.conf comes from fx.rocky_conf_file() (the
+  recorded `sysrc -a`), vm list from fx.vm_list(phase), and the
+  devices/options lines from fx.f3_a().
+- NOT_RECORDED: met, with disclosed exceptions. Entries are built from
+  recorded values (UUID, LAN address, MAC, nfs-utils version, the
+  vm-hfslab block, plan.json). Entries with no recorded source are named
+  in the commit: who, guest uname, nmdm, mountinfo /, the gssproxy line of
+  the dnf listing, the dnf history ID, the rehearsal lines. The `ip -o`
+  ifindexes (2:, 5:) are also derived rather than recorded.
+- NoHandWrittenHosts: met. It has the nmcli, udevadm, link/ether and
+  network0_ markers (and 30 more) and scans every test_nfs7_*.py plus
+  test_nfs_scripts.py.
+
+Independent grep: an AST scan of every string literal in the tools/lab tests
+that touch the window, for vm list, sysrc/rocky.conf, nmcli, ip, udevadm,
+zrepl, pfctl, sockstat, findmnt, free, sysctl, swapinfo and devices-line
+text, each line checked against the recording, NOT_RECORDED/RECORDED_FORMS
+and the tools' text. It found no unaccounted host output. Fault variations
+remain; they are hand-made by nature and not recorded excerpts:
+- test_nfs7_blockers.py:106 'Job: something_else' (a recorded zrepl dump
+  with the push job renamed).
+- test_nfs7_blockers.py:268 and test_nfs7_tools.py:191: a rocky.conf line
+  `bhyve_options="-s 0:5:3,virtio-rnd"` / `"-s 5:3,virtio-rnd"` (slot named
+  in bhyve_options).
+- test_nfs7_blockers.py:298, :300: devices-line fragments
+  `-s 0:6:0,virtio-net,tap1`, `-s 0:5:1,virtio-net,tap1 -s 0:5:1,fbuf`
+  (wrong slot, duplicate).
+- test_nfs7_blockers.py:229: a known_hosts line holding the throwaway
+  sshd's generated key (not lab state).
+- test_nfs7_tools.py:531, test_nfs7_rehearse.py:273,
+  test_nfs7_window.py:450: the homelabfs daemon stub's ready/status JSON
+  (our daemon's output, not a host's).
+All other hits are commands, READ_ONLY regexes, NOT_RECORDED keys, expected
+tool messages, docstrings or the scan's own probe. The hits in
+test_prepared_lab_preflight, test_vms_sh, test_nfs_guard and
+test_sheet_pass_lines are outside the window tests: not scanned and not
+changed by a55.
+
+Plants (in a copy of tools/lab; the tree was restored, git status clean):
+- New hand-written host strings appended to test_nfs7_blockers.py and run
+  through NoHandWrittenHosts: 13 tried, 6 caught (ip -br addr row, vm list
+  row with "Running (", zrepl Job/Status, sockstat tcp4 row, pfctl
+  "Status: Enabled", a network0_ conf line). 7 pass unseen: sysctl
+  `kstat.zfs.misc.arcstats.size: 999\nhw.physmem: ...`; `free -m`
+  `Mem: 11697 500 11108`; findmnt `/var/tmp/.../mnt-a 172.31.254.1:/ nfs
+  rw,relatime,vers=3`; pfctl anchors `  hfs-nfs7\n  other-anchor`; a vm
+  list row ending in `Stopped`; rocky.conf `memory="16G"\ncpu="8"`; a
+  swapinfo row `/dev/ada0p3 2097152 512 2096640 0%`.
+- Contradicting fixture edits in nfs7_fixtures.py, run with
+  test_nfs7_fixtures + test_nfs7_blockers: 4 tried, 2 caught.
+  SURVIVED fx.lan() 'uuid' -> '0123-uuid' (round 2's own finding,
+          reintroduced inside the fixture module): every test passes.
+  SURVIVED fx.rocky_conf_file() memory="12G" -> "16G": every test passes.
+  CAUGHT   the NOT_RECORDED 'ip -o link show' MAC changed. Only LanPin
+           fails (the tool's own MAC check); test_nfs7_fixtures alone
+           passes.
+  CAUGHT   fx.lan() binding by MAC already (LanPin fails).
+
+BLOCKING:
+- tools/lab/test_nfs7_fixtures.py:112 (Consistency) does not hold the
+  round-3 fixtures against the recording: nfs7_fixtures.py lan() (:297),
+  udev_lan() (:309), rocky_conf_file()/_c() (:318, :323), nft_chains()
+  (:336) and the NOT_RECORDED values built in _not_recorded() (:367).
+  A fixture edit that contradicts the recording therefore passes every
+  test. To see it: in a copy, set 'uuid' in fx.lan() to '0123-uuid', or
+  replace memory="12G" with memory="16G" in rocky_conf_file(); then
+  `python3 -B -m unittest test_nfs7_fixtures test_nfs7_blockers` gives OK.
+  The orchestrator's check "a contradicting fixture edit must fail" is not
+  met for the fixtures this round added.
+  Fix: a consistency case per helper, for example: lan()'s uuid/conn/if
+  equal the rocky-alias.txt nmcli row and the addr section; bind_if and
+  bind_mac equal rocky-extra.txt "nm enp0s5 binding"; rocky_conf_file()
+  parsed back equals f3.txt's rocky.conf section; udev_lan() equals
+  "udev naming"; each NOT_RECORDED value contains only recorded
+  addresses/MACs/UUIDs/versions (or the plan's).
+- tools/lab/test_nfs7_fixtures.py:178 (HOST_MARKERS) only sees literals that
+  carry a listed marker. Hand-written output of sysctl (non-v_free_count
+  keys), free -m, findmnt, pfctl anchors, vm list rows in state Stopped,
+  rocky.conf lines without network0_/network1_, and swapinfo rows passes
+  the guard (7 of the 13 plants above). The orchestrator named these
+  commands, and its check "a new hand-written host string must fail" is
+  not met for them. No such string is in the test files today (independent
+  grep above), so this is a gap in the guard, not a leftover.
+  Fix: add markers for those forms, for example 'arcstats', 'hw.physmem',
+  'vm.stats.', 'Mem:', ':/ nfs', 'Stopped', '/dev/ada', a `^\w+="` conf
+  line, anchor rows. Better, match the line shapes of each recorded
+  section (vm list columns, `key: value` sysctl, `key="value"` conf).
+  Add each plant above to PROBE.
+
+NON-BLOCKING:
+- Fault variations listed above (zrepl job rename, bhyve_options line,
+  devices fragments) are written inline rather than through an fx helper;
+  acceptable as fault inputs.
+- The two round-2 survivors stand (stray non-rocky vmm context in the W1b
+  projection; W5b-slots.txt overwrite untested).
+- dnf_listing's gssproxy line ("0.8.4-6.el9", "108 k") and nfs-utils' "431 k"
+  are invented sizes/versions. They are in NOT_RECORDED and disclosed.
+
+Verdict: BLOCKED
+```
