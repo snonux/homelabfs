@@ -525,3 +525,152 @@ NON-BLOCKING:
 
 Verdict: PASS
 ```
+
+## Review round 6
+
+```
+Review round 6 for task a55b (NFS7 window tools)
+Branch: claude/worker-card-task-vyp1va at 29b6898f, after window r3 (STOP
+at W4's dry run; evidence origin/a55-w0-fill-r3 db9f8fa6,
+docs/lab/results/20261218-nfs7-r3/). Host: vm (cloud container). No `ask`
+CLI and no crap-check script here; neither is a blocker. The container
+restarted mid-round; the suite had finished before it. Plants ran in
+throwaway `git worktree`s inside the repo, never committed.
+
+Checks run:
+- Full tools/lab suite on 29b6898 (git worktree): 973 tests, FAILED
+  (failures=2, skipped=26). Only the known two: test_nfs_scripts
+  HungServer nfs-cost, "ss missing" (no `ss` in this container). No
+  shellcheck failures with 0.12.0.
+- shellcheck 0.12.0 -x on tools/lab/nfs7-*.sh: rc 0, no findings at
+  task-r5 or at 29b6898.
+- Doc checks at 29b6898, all OK:
+  - check_doc_size: 173 live docs;
+  - check_readme_size: 107 lines;
+  - doc_index check: NFS7-r3-fixes.md is listed;
+  - check_links --live;
+  - tools/docs unittests.
+- Plants and mutants in a copy:
+  - Modules for P1-P4: test_nfs7_stepdry, test_nfs7_window,
+    test_nfs7_tools.
+  - Modules for M1-M4: test_nfs7_window, test_nfs7_blockers,
+    test_nfs7_stepdry.
+
+    CAUGHT P1 dry run skips an existing-state check: start() skips the
+              config and bin_ok in every dry run (CONFIG exists from W4 for
+              W6/W7). FAILED: test_restart_falls_back_to_refuse_all.
+    CAUGHT P2 a dry run that writes (serve): volume-init's `cmd mkdir` ->
+              `mkdir`. FAILED: StepDryRuns W4 and W8, test_volume_init,
+              test_serve.
+    CAUGHT P3 a dry run that writes (driver): stage_rocky writes in a
+              dry run. FAILED: StepDryRuns W6, W7, W8 and
+              DryRun.test_every_action_on_every_journal_state.
+    CAUGHT P4 --g8 without the dead-man passes with --apply.
+              FAILED: test_g8_needs_the_dead_man.
+    CAUGHT M1 W3 overwrites an existing copy.
+              FAILED: W3Copy.test_an_earlier_copy_that_differs_is_kept.
+    CAUGHT M2 W3 skips the SHA comparison with W0.
+              FAILED: W3Copy.test_a_byte_copy_other_than_w0s_stops_w3.
+    CAUGHT M3 W5b's new check (one interface, not the LAN one) removed.
+              FAILED: test_w5b_network1_mac_on_more_than_one_interface_fails_closed.
+    CAUGHT M4 lan-check's 10-hfs-lan.link check removed.
+              FAILED: test_w5b_f0_renamed_by_another_link_file_fails_closed,
+              test_lan_check_fails_when_the_name_moved.
+- Probe for the rule (reviewer-only test, not committed;
+  test_r6gap.py, which subclasses test_nfs7_stepdry.StepDryRuns):
+  - Setup: append one line to the staged f3 bin/homelabfs, which W4's
+    apply staged, for W8's dry run only.
+  - Result: W8's dry run gives rc 0 and RESULT PASS W8.
+  - It prints, for all 18 W8 volumes: "+ check: .../bin/homelabfs is
+    executable with SHA-256 ... (made with --apply; checked then)".
+
+Findings per item:
+- The rule: NOT met for one check (BLOCKING below). The other skips are
+  correct.
+  - Correct: start() skips only when config.json is missing. In W6 and
+    W7 the config exists and bin_ok runs; P1 shows that is held.
+  - Correct: stop --g8 skips only when the dead-man is not running, and
+    W6.5's dead-man is started in the same step by `life w6`. With
+    --apply it refuses; P4 shows that is held.
+  - Correct: need_holder skips only when no holder runs. Each step ends
+    with ns-down, so the holder is never earlier-step state. With --apply
+    it fails.
+  - Correct: ns-up's run_base_ok and nfs7-client.py SHA are skipped in
+    every dry run, but stage_rocky's apply re-makes the directory
+    (`mkdir -p`, `chmod 0700`) and the script in the same step, right
+    before ns-up. Acceptable; see NON-BLOCKING.
+  - Not correct: volume-init (nfs7-serve.sh:381-386) skips the staged
+    binary's existence and SHA in EVERY dry run. W8 does not re-stage, so
+    in W8 the binary is earlier-step state (W4). start() for a W8 volume
+    skips bin_ok as well, because the config is missing. The probe shows
+    the result: a W8 dry run passes over a wrong binary. Before 29b6898,
+    W8's dry run checked it.
+- Real mode and test_nfs7_stepdry: met.
+  - The serve and client tools run for real in fake f3 and Rocky roots
+    that keep state. W0-W5c are applied through the real driver. The
+    roots before W4 hold no run directory, as r3's W3/state.txt records,
+    and the test asserts that.
+  - What the roots do not model (switch, NIC, Rocky LAN) is the usual
+    fake host, built from fixtures.
+  - The run name inside the roots is r1's (W.RUN). That is cosmetic.
+  - Every dry run from W4 to W9 and the rollbacks after W4, W5c and W8
+    assert two things: only read-only commands (W.read_only on the call
+    log) and both roots unchanged (tree compare). P2 and P3 fail as
+    required.
+- Audit (W5, W5c, W9, rollback have no such dependency): confirmed.
+  - W5 only runs `vms.sh --dry-run`.
+  - W5c prep-net checks existing state in its dry run: new_if, an
+    existing connection or table must be journaled by this run, and low
+    chains. prep_net_verify (what its own apply makes) runs only with
+    --apply.
+  - W9's serve cleanup checks the pin, PASSED/FAILED and the lifetime on
+    existing state.
+  - The rollback calls (nfs7-rocky.sh rollback, nfs7-net.sh rollback)
+    are unchanged and covered by DryRun on every journal prefix.
+- W3 second copy: met. w3_copy (nfs7-window.sh:768-787):
+  - The copy is a read-only `doas -n cat` into a mktemp file.
+  - Its SHA-256 must equal W0's conf_sha. If not, W3 stops and the temp
+    copy is kept.
+  - An existing rocky.conf.before must be byte-equal (cmp), or W3 stops
+    and the old file is kept. It is never overwritten.
+  - The dry run only prints. r3's recorded copy (W3/state.txt) has the
+    recorded SHA c101adf1... M1 and M2 are caught.
+- W5b lan-check: met.
+  - The rename from the initramfs name enp0s5f0 to enp0s5 by
+    10-hfs-lan.link passes (test_w5b_rename_from_f0_by_the_link_file_passes).
+  - Each of these fails closed:
+    - the name left at f0 (lan_facts: "is on 'enp0s5f0'");
+    - renamed by another .link file;
+    - network1's MAC on more than one interface, or on enp0s5.
+  - M3 and M4 are caught.
+
+BLOCKING:
+- tools/lab/nfs7-serve.sh:381-386 (volume_init) skips a check on EXISTING
+  state in a dry run: the staged bin/homelabfs and its SHA-256. In W8 that
+  binary comes from W4 and is not re-staged. start() (nfs7-serve.sh:221)
+  also skips bin_ok for a W8 volume. W8's dry run therefore passes over a
+  wrong or tampered binary (probe above). --apply still fails closed, but
+  the rule says only checks on what --apply makes may be skipped.
+  Fix, tried here:
+    volume_init: `if [ "$APPLY" = 1 ] || [ -e "$BIN" ]; then <the two
+      checks>; else dry_check ...; fi`
+    start:       in the dry branch, keep the config dry_check and add
+      `[ ! -e "$BIN" ] || bin_ok`
+  With this fix, the probe's W8 dry run fails with "bin/homelabfs does not
+  match --bin-sha", and test_nfs7_stepdry still passes (OK). Make the
+  probe a test in test_nfs7_stepdry (red first).
+
+NON-BLOCKING:
+- ns-up skips run_base_ok in every dry run. When the run directory
+  already exists (the W7 and W8 dry runs), check where it resolves
+  (`realpath` under /var/tmp or /run). That is existing state, and today
+  only ns-up --apply checks it, after stage_rocky has already written
+  through the path.
+- P1 is caught only by test_nfs7_tools (a unit test of start). No step
+  test of test_nfs7_stepdry fails on it. The W6 and W7 step tests could
+  assert that the dry run ran bin_ok ("+ check" absent for an existing
+  config).
+
+Verdict: BLOCKED (one existing-state check skipped in W8's dry run; a
+small fix, shown above, closes it)
+```
