@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-18 00:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-18 01:01Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -42,12 +42,12 @@ This gives up finished 9p work to avoid more of it.**
 
 ## Overall estimate
 
-About **37%** of the whole project, give or take 10 points. This is the
-observer's judgement (2026-12-17), not a measurement.
+About **39%** of the whole project, give or take 10 points. This is the
+observer's judgement (2026-12-18), not a measurement.
 
 | Part | Done, roughly | Why |
 |---|---|---|
-| 1. One machine, used from a VM | 55-60% | Correct in zq3's tests; NFS is connected to the real daemon, off by default; the storage core is being reworked to scale (3 of 6 steps merged); not yet run on the lab over NFS |
+| 1. One machine, used from a VM | 60% | Correct in zq3's tests; NFS is connected to the real daemon, off by default; the storage core is being reworked to scale (3 of 6 steps and the first half of the fourth merged; saves and reads are nearly flat with a real NFS mount); not yet run on the lab over NFS |
 | 2. Replication between machines | 45-50% | Most parts exist and work together in simulation; nothing on real machines |
 | 3. Recovery when a machine fails | 30% | Much designed and simulated; first start, half-formed groups and their settings are wired in, off by default |
 | 4. Emergency mode, security, operations | 20% | Mostly designs and separate pieces |
@@ -115,9 +115,9 @@ observer's judgement (2026-12-17), not a measurement.
     into the index. The plan passed its second review and is
     merged; the first part of S4a (no full copy per save) is merged too: 2,000 small
     saves leave no copies, and a full volume opens again in the tests. The second part
-    (each save checks only what it touches) is written; its safety review sent it back
-    with three points. One is an older bug on main: in rare cases (6 of 120 test runs) a
-    healthy volume is reported as damaged and blocked.
+    (each save checks only what it touches) is merged after three review rounds. The review also
+    found and fixed an older bug: in rare cases (6 of 120 test runs) a healthy volume was
+    reported as damaged and blocked. S4b (file list into the index) has started.
 - **A full volume could not be opened again** (found by `e55`, about 500 small saves
   over NFS). Rule since 12-17: a volume that confirmed saves must always open again.
   Fixed on main by the first part of S4a; only test data was affected. The journal was
@@ -279,3 +279,4 @@ working mount.
 | 12-17 23:35 | merged: lab window plan (on paper), document splits round 2, 765; second S4a part sent back with three points; 255, 465 in review; 865 written | none | nothing to steer; the old bug found by the review probably explains the test that failed by chance |
 | 12-18 00:05 | 465 merged (test no longer fails by chance); 865 passed its review; second S4a part: three fixes pushed, second review running; 255 sent back with two points | none | had the S4a worker start its fixes instead of waiting for an outdated test run |
 | 12-18 00:35 | 865 merged; second S4a part in a short third review (only a document sentence and a test changed); 255 fix pushed; lab window tools being written | none | nothing to steer |
+| 12-18 01:01 | second S4a part merged: a save now checks only what it touches; S4b started; 255 in its second review | none | estimate 37% to 39% |
