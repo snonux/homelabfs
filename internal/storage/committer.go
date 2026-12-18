@@ -205,6 +205,11 @@ func (s *Store) startCommit(clean bool) (*commitJob, error) {
 	if last := s.PassStatus().Last.Finished; !last.IsZero() {
 		job.record.LastPass = fsapi.Timestamp{Seconds: last.Unix(), Nanoseconds: uint32(last.Nanosecond())}
 	}
+	// The journal mark is S5's (A2): with Reuse off the record stays as at
+	// S4b, with no mark (the default path unchanged).
+	if !s.config.Reuse {
+		job.record.Through, job.record.Applied = index.Mark{}, index.FrameRef{}
+	}
 	job.hook = s.hook()
 	job.hook("cut")
 	go s.runCommit(job)
