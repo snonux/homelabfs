@@ -23,6 +23,13 @@ type Config struct {
 	Enabled bool
 	// Service is the filesystem the front end calls; it owns all state.
 	Service fsapi.Filesystem
+	// FinalRefusal tells a refusal that cannot end by itself (a blocked
+	// volume) from one that ends by itself (task 565); pass the
+	// *fsservice.Service. It is a field, not found by type assertion on
+	// Service, so a wrapper around Service cannot drop it (task 765). Outside
+	// tests New refuses a configuration without it: Unavailable would then
+	// answer NFS3ERR_JUKEBOX forever on a blocked volume.
+	FinalRefusal FinalRefuser
 	// Volume and Root identify the exported volume and its root directory.
 	Volume fsapi.UUID
 	Root   fsapi.ObjectID
@@ -111,6 +118,9 @@ func New(c Config) (*Server, error) {
 	}
 	if c.Service == nil || !c.Volume.Valid() || !c.Root.Valid() || c.Root.Home != c.Volume || c.IOBytes < 4096 || c.IOBytes > 1<<20 || len(c.Clients) == 0 {
 		return nil, fmt.Errorf("nfsfront: %w: configuration", fsapi.Invalid)
+	}
+	if c.FinalRefusal == nil && !finalRefusalOptional() {
+		return nil, fmt.Errorf("nfsfront: %w: no final refusal reporter (a blocked volume would answer JUKEBOX forever)", fsapi.Invalid)
 	}
 	if c.MaxConnections == 0 {
 		c.MaxConnections = 4
