@@ -27,8 +27,8 @@ this rule.
 
 **Met for the counted write work since storage step S4a** (below): all
 four dimensions are flat, and since S4a A3/A4 so are the in-memory catalog
-work per apply and the reap; the rmdir, rename and reclaim scans in
-`Store.Apply` remain (S4b). History: task `455` measured, directly on the service, 9.7 ms per 4 KiB
+work per apply and the reap; since S4b rmdir, rename and reclaim seek
+instead of scanning, and the catalog lives in `index.db`. History: task `455` measured, directly on the service, 9.7 ms per 4 KiB
 write in a 64 KiB file and 76 ms in a 4 MiB file, and an average of 7.6 ms over
 10 writes against 35.9 ms over 160. Task `i55` measured all four dimensions
 (below; all four grow) and keeps regression tests; `f55` fixes history, `g55`
@@ -306,16 +306,18 @@ other files (the last row 1 against 1000):
 |---|---|---|
 | write Apply, `TestApplyLocalMatchesFull` | 31 KiB -> 1.2 MiB allocated, 49 µs -> 1.5 ms | 21.4 -> 21.4 KiB, 28 -> 45 µs |
 | reap, `TestReapWorkBoundedByCatalog` | visited 70 -> 8198, journal records 118 -> 12,310, encoded 96 KiB -> 9.7 MiB | visited 0 -> 0, records 2 -> 2, encoded 6.0 -> 6.0 KiB |
-| rmdir Apply, `TestApplyWorkBoundedByCatalog` | grows | 7.8 KiB allocated, 34 -> 457 µs (known failure, S4b) |
-| rename Apply | grows | 8.2 KiB, 32 -> 386 µs (known failure, S4b) |
-| reclaim Apply | grows | 3.6 KiB, 15 -> 155 µs (known failure, S4b) |
+| rmdir Apply, `TestApplyWorkBoundedByCatalog` | grows | 7.8 KiB allocated, 34 -> 457 µs at A6; S4b B4: 13.0 -> 13.0 KiB, 35 -> 57 µs, unmarked |
+| rename Apply | grows | 8.2 KiB, 32 -> 386 µs at A6; S4b: 12.5 -> 12.5 KiB, 36 -> 43 µs |
+| reclaim Apply | grows | 3.6 KiB, 15 -> 155 µs at A6; S4b: 6.0 -> 5.4 KiB, 22 -> 77 µs |
 | 4 KiB write plus commit, `HFS_I55_MEASURE=1`, files | 1.0 -> 3.8 ms | 0.95 -> 1.3 ms |
 
 All `HFS_I55_MEASURE` counters are still the same at every point of every
 dimension; encoded bytes per unit rose from 31.8 to 36.7 KiB because the
 journal reserve (A5) encodes each frame once to size it before admission.
-The rmdir, rename and reclaim rows grow in time only: emptiness and pin
-lookups still scan the names and pins (S4b). `TestManyRestartsManyFiles`
+At A6 the rmdir, rename and reclaim rows grew in time only (emptiness and
+pin lookups scanned the names and pins); S4b B4 replaced the scans with
+seeks (`ent` range of one parent, `pinobj`), and the rows are no longer
+marked. `TestManyRestartsManyFiles`
 (800 files, 5 restarts by default; `HFS_MANY_RESTARTS=files,restarts`)
 takes 26 s at 500 x 5 and 202 s at 1500 x 6 on the sim backend.
 
@@ -360,8 +362,8 @@ time at 1000 files (2.3 against 1.6 ms) and at 32 MiB stored (4.0 ms, data in
 many files) is the whole-catalog copy and check per `Store.Apply`, and the
 reopen replays it per effect (7.0 s after 2,000 writes, above): both go with
 S4a part 2 (A3 local apply; A4 bounded reap; A5 start without `Export`).
-Rmdir, rename and reclaim still scan every name or pin, and the catalog stays
-in memory for the life of the volume: S4b
+Rmdir, rename and reclaim scanned every name or pin, and the catalog stayed
+in memory for the life of the volume, until S4b
 ([plan](design/Storage-core-S4-plan.md)).
 
 ## Work scheduling and connections

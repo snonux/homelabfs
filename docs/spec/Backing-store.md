@@ -157,7 +157,7 @@ Paths below are relative to the data and journal roots, not workload paths:
 ```text
 data/
   format.json
-  index.db                                   # store 3.0: block checksums (bbolt), derived cache
+  index.db                                   # store 3.0: block checksums and (HFSIDX 2, S4b) the catalog; derived cache
   objects/<aa>/<allocation-uuid>/identity.json
   objects/<aa>/<allocation-uuid>/payload       # regular files only
   checkpoints/<checkpoint-uuid>/catalog.json
@@ -193,7 +193,7 @@ disposable data exists).
 each has a SHA-256 in `index.db` (bbolt, bucket `sum`, key allocation UUID plus
 big-endian group number, 64 checksums per record, every value ending with a
 CRC32C over bucket, key and value; bucket `meta`, key `format`: magic `HFSIDX`,
-major 1, minor 0). The last block of a file is hashed padded with zeros; a
+major 2, minor 0 since S4b; major 1 before). The last block of a file is hashed padded with zeros; a
 block of zeros, a hole and a block at or beyond the size have the checksum
 zero, and an all-zero record is not stored. A write hashes only the blocks it
 writes; a partly covered block is read, verified and merged. Every read
@@ -347,6 +347,22 @@ pins, operations) are admission rules only: apply, replay and image loads
 (`Open`, `Restore`, `EncodeImage`) do not enforce them, so a volume that
 admission filled still reopens. On disk nothing changed: store marker 3.0,
 `index.db` HFSIDX 1.0, image 1.0 and `APPLIED` keep their format.
+
+**Since storage step S4b (task `m55`).** The catalog lives in `index.db`,
+**HFSIDX 2.0**: buckets `obj`, `ent` (live names), `tomb` (removed names),
+`pin`, `pinobj` (every pin of an object), `ret`, `op`, `opid` and `orph`
+(derived reclaim candidates), with the checkpoint record in `meta/state`
+(epoch, totals, four set digests, `clean`, last pass; design
+[Storage-core](../design/Storage-core.md) 4.1). The store keeps no catalog
+maps: an applied overlay merges into an in-memory interval layer, reads go
+layer, closing layer, index, and a committer goroutine writes each cut in
+one bbolt update with its record, rereads the record and drops the layer.
+`Export`/`Capture` commit first and read the index in slices of 256
+records; `Open`/`Restore` commit the loaded catalog; `VerifyIndex` and the
+background pass recount the index against the record. The index is still
+a derived cache (`NoSync`, removed unread and rebuilt at every start, a
+1.x file included) until S5. Limits count live objects and live names
+only; retired objects and removed names are counted and reported.
 
 Restart loads a verified checkpoint at C, reconstructs metadata from C, then
 replays the **complete ordered committed suffix** behind closed gates, regardless

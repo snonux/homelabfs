@@ -9,8 +9,10 @@
 > Successful operation completion; mmap and guest buffering; Read freshness
 > and authority; Journal prefix verification; Known limits of storage step
 > S4a (a full volume always reopens; reads end with `NO_SPACE` once the
-> journal's service share is used); Performance consequence and
-> validation. This summary is not normative; the text below decides.
+> journal's service share is used); Known limits of storage step S4b (the
+> catalog index is still a derived cache; an index mismatch stops serving);
+> Performance consequence and validation. This summary is not normative;
+> the text below decides.
 
 > **2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md). Where this
 > document speaks of a guest 9p mount or cache, the
@@ -333,6 +335,27 @@ what it makes weaker:
   counts are checked when a command is admitted, not when an effect is
   applied, replayed or loaded from an image, so a reopen never fails on a
   count limit that admission enforced (plan decision P3).
+
+## Known limits of storage step S4b (task m55, 2026-12-18)
+
+S4b moves the catalog into `data/index.db` (HFSIDX 2.0, Backing-store
+"Since storage step S4b"). It changes no acknowledgement boundary either:
+
+- **The index is still a derived cache.** It is written without fsync,
+  removed unread and rebuilt from the journal at every start. Its
+  checkpoint record (epoch, totals, set digests, `clean`, last pass) is
+  written, reread and checked, but no start trusts it before S5.
+- **An index mismatch stops serving.** A failed index read, a record that
+  reads back different after a commit, or a recount that differs from the
+  record twice for the same epoch (the background pass, `VerifyIndex` at
+  open) closes the store's read gate with `IO`; the service stops with
+  `index-check-failed`. A restart rebuilds the index.
+- **The payload digest is not in the record at S4**: the block checksums
+  are written outside the interval layer; the payload part of the pass
+  checks them against the payload instead.
+- **Hard limit.** While a cut is uncommitted and the next layer reaches
+  twice its trigger, the worker waits for the commit (latency, never a
+  refusal).
 
 ## Performance consequence and validation
 

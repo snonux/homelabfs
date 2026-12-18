@@ -100,7 +100,8 @@ permanent directory descriptor; that descriptor cannot authorize live entries.
 
 `Allocate` creates UUIDv4 identities from cryptographic randomness by default.
 It checks live objects, retired identities, pending reservations and physical
-object-directory existence. A reservation is an immutable, synced
+object-directory existence; `Limits.Objects` bounds live objects and pending
+reservations (retired identities are counted, not limited, since S4b). A reservation is an immutable, synced
 `staging/<operation-uuid>/allocation.json` record containing magic
 `HOMELABFS-ALLOCATION`, major `1`, operation UUID and object ID. Its directory and
 parent are synced. Repeated allocation for the same operation returns the same
@@ -108,9 +109,13 @@ identity. Collisions retry within a bounded attempt budget; retained descriptors
 and reservations prevent deliberate reuse. A reservation cannot be consumed by
 another creation operation.
 
-The in-memory catalog publishes only after successful payload application. The
-store serializes reads with application; any physical apply error closes its
-read gate and preserves the old catalog and partial private resources. Errors
+The catalog publishes only after successful payload application: since
+storage step S4b the checked overlay of an operation merges into the
+in-memory interval layer over `index.db` (HFSIDX 2), which a committer
+goroutine writes to the index in cuts (Backing-store "Since storage step
+S4b"). The store serializes reads with application; any physical apply error,
+and any failed index read or commit, closes its read gate and preserves the
+old catalog and partial private resources. Errors
 after commitment do not imply abort. The later recovery engine must reconcile
 protected history and provide a clean recovery destination when required.
 
@@ -119,7 +124,9 @@ directory parents, pins (including releases), retired allocations, applied
 receipts and exact clean payload digests, taken from the block checksums
 without reading payload (task `g55`). `Export` syncs payloads, immutable
 identity files and directory dependencies, and captures the current installed
-cut. The caller must preserve matching payload bytes before allowing later
+cut; it commits the layer first and reads the catalog from the index in
+slices of at most 256 records. `Open` and `Restore` commit the loaded
+catalog to a new index. The caller must preserve matching payload bytes before allowing later
 application. An older catalog alone cannot bless a dirty baseline: `Open`
 rejects length/hash mismatch, including retained/torn bytes from a later or
 discarded suffix. Missing checkpoint-base payloads are errors. Objects allocated
