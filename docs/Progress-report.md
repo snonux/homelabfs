@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-18 15:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-18 15:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -317,3 +317,4 @@ working mount.
 | 12-18 13:35 | no merge; S5 part 1 passed its second safety review; d65, g65 and S5 part 1 wait for the long test run after f65 (crash tests 50 times under load) | lab window still waits for f2 | nothing to steer |
 | 12-18 14:07 | lab tool fixes from the second W0 merged (review round 5 passed); test run after f65 green, crash tests 50 times under load without a failure; d65 and g65 being brought up to date with main, then S5 part 1 | lab window: tools ready, waits only for f2 | nothing to steer |
 | 12-18 15:05 | d65 merged (more crash tests); g65 brought up to date; S5 part 1 waits behind both | my rule of one long test run after every storage merge made test-only merges queue for hours; lab window still waits for f2 | rule relaxed: test-only merges need no long run of their own; asked to use the idle capacity if the weekly usage allows |
+| 12-18 15:35 | g65 merged (every file outside the journal has a crash test or a stated gap; nothing new found); f2 answers again (Paul had switched f0, f1, f2 off on purpose; f2 woken on his word) | weekly Claude usage at 71% with four days to the reset | budget set: about 7 points a day, at most three cloud sessions, storage merges and the lab window first |
