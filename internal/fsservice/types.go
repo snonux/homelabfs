@@ -112,14 +112,20 @@ type Limits struct {
 type Config struct {
 	// Private one-use controlled restart seeds; no external configuration can
 	// select old native allocator/issuance authority.
-	restartIDs             map[fsapi.UUID]bool
-	restartHandle          fsapi.OpenHandle
-	restartApplied         *apply.BarrieredRestart
-	Source, Reservations   storage.Filesystem
-	Stream                 segment.Stream
-	Authority              record.Authority
-	Storage                storage.Config
-	Workspace              Workspace
+	restartIDs           map[fsapi.UUID]bool
+	restartHandle        fsapi.OpenHandle
+	restartApplied       *apply.BarrieredRestart
+	Source, Reservations storage.Filesystem
+	Stream               segment.Stream
+	Authority            record.Authority
+	Storage              storage.Config
+	Workspace            Workspace
+	// FreshWorkspace supplies a new, empty workspace when Storage.Reuse is
+	// on and the store kept in Workspace is refused (storage step S5,
+	// plan K3): the service then rebuilds from genesis there and the
+	// refused workspace is preserved untouched by the caller. nil: a
+	// refusal fails closed.
+	FreshWorkspace         func(context.Context) (Workspace, error)
 	Selection              apply.Selection
 	Protocol               Protocol
 	Permissions            PermissionPolicy
@@ -168,6 +174,8 @@ type handle struct {
 // It must not be copied. Close drains accepted commands without canceling them.
 type Service struct {
 	sourceCut sync.RWMutex
+	// reuse is the outcome of the start's reuse of a kept store (S5).
+	reuse ReuseStatus
 	// journalIndex caches the verified original journal for controlled
 	// source capture/verification (journal_index.go, task te4).
 	journalIndex journalIndex
