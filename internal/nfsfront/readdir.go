@@ -21,14 +21,21 @@ import (
 // appear, which POSIX allows, but no entry appears twice. "." and ".." are
 // not listed (the service synthesizes no dot entries, as with FUSE).
 
-const (
+// fattrSize is the XDR size of fattr3.
+const fattrSize = 84
+
+// They are variables only so tests can force a full service page and an
+// eviction without listing thousands of entries (task q55, N1 and N2);
+// nothing else writes them.
+var (
 	// maxCookies bounds the cookie table (names are at most 255 bytes, so
-	// the table holds at most about 5 MiB).
+	// the table holds at most about 5 MiB). Eviction is global FIFO: one
+	// listing can evict a cookie another listing still holds, which then
+	// answers BAD_COOKIE (never another listing's entry: cookie numbers are
+	// not reused within a server instance).
 	maxCookies = 1 << 14
 	// maxPageEntries is the service's largest Readdir page.
 	maxPageEntries = 1024
-	// fattrSize is the XDR size of fattr3.
-	fattrSize = 84
 )
 
 type cookieEntry struct {
@@ -92,7 +99,7 @@ func (s *Server) readdir(ctx context.Context, c *call, e *encoder, plus bool) bo
 	// The reply never exceeds one I/O payload, whatever the client asks.
 	maxcount = min(maxcount, uint32(s.c.IOBytes))
 	minEntry := entrySize("", plus)
-	limit := int(min(max(maxcount/uint32(minEntry), 1), maxPageEntries))
+	limit := min(int(max(maxcount/uint32(minEntry), 1)), maxPageEntries)
 	res, status := s.readdirPage(ctx, c.cred, dir, cookie, verf, limit)
 	if status != nfs3OK {
 		e.uint32(status)

@@ -96,7 +96,15 @@ both procedures, every page within its count, READDIRPLUS handles equal
 LOOKUP's), `TestReaddirCookies` (resume after a change, wrong verifier,
 unknown cookie, another directory's cookie, TOOSMALL, NOTDIR),
 `TestCookieTableIsBounded`, `TestMknodStaysUnsupported`,
-`TestCreateAnswersCreatedWhenCleanupFails`.
+`TestCreateAnswersCreatedWhenCleanupFails`. Review 555 follow-ups (task
+`q55`): `TestReaddirFullServicePageIsNotEOF` (a full service page is not
+eof; the page limit is forced to 3, so 7 and 6 entries stand in for more
+than 1024; kills mutant M5), `TestReaddirCookieEvictedByAnotherListing`
+(N2, below), `TestOwnerAndGroupMemberSucceedPerProcedure` (owner and group
+member succeed for MKDIR, SYMLINK, READLINK, LINK, RENAME, READDIR,
+READDIRPLUS, SETATTR server times and size, REMOVE, RMDIR; client times and
+chmod only for the owner), and in `daemoncli`
+`TestNFSServeReportsLeakedReferences` (N3).
 
 Mutants killed: without the Stale resume, `TestReaddirCookies` fails with
 STALE (70); without the verifier check it accepts a wrong verifier; without
@@ -155,6 +163,28 @@ READDIRPLUS 2), so the steps did not pass on a local directory by mistake.
 - **A handle grants access without path search**, as with every NFSv3
   server: a user who holds a file's handle can LINK it elsewhere without
   search permission on its directory. Admission limits who can connect.
+- **Cookie eviction is global FIFO** (review 555 N2). One listing can evict
+  a cookie another listing still holds: that listing then gets
+  `BAD_COOKIE`, never another listing's entries, because cookie numbers are
+  not reused within a server instance
+  (`TestReaddirCookieEvictedByAnotherListing`, table forced to 4 cookies).
+  It needs more than 16,384 entries listed between two pages of one
+  listing. **Linux recovery, from the source only** (`fs/nfs/dir.c`,
+  mainline 7.4-rc7, read 2026-12-18; not run on a kernel): when a page
+  cache fill gets `BAD_COOKIE`, the client drops the directory's page
+  cache, rewinds to cookie 0 and searches again by the file position, so
+  getdents resumes after the same number of entries. That is exact when the
+  directory did not change; if it changed, names may be missed or seen
+  twice. If the uncached retry (`uncached_readdir`) gets `BAD_COOKIE` again,
+  getdents returns end of directory: the listing ends short without an
+  error. A kernel test needs a forced small table in a lab build; not done.
+- **Leaked references are reported** (review 555 N3). A reference the front
+  end failed to drop counts against the service's `Limits.Lookups` and
+  `Limits.Handles`; enough of them make every later CREATE or MKDIR fail
+  until the volume closes. `nfs-serve` reports the count as
+  `leaked_references` in `nfs-status` (an added key; every earlier key is
+  unchanged) and logs it when the front end closes (`NFS front end
+  closed`, a warning when not zero).
 - **READDIRPLUS ignores dircount** (a hint); maxcount bounds the reply.
 - MKDIR and CREATE ignore uid, gid and times in their attributes (owner from
   the caller, group from the service's rules); the client sends a SETATTR
