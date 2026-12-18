@@ -111,3 +111,65 @@ NON-BLOCKING:
 
 Verdict: BLOCKED
 ```
+
+# Review round 2 for task 005
+
+Round-1 fix commit `88b755d6` on `claude/worker-card-task-j25alf`.
+Container `uname -n`: `vm`, 2026-12-18.
+
+```text
+Review round 2 for task 005
+Checks run:
+- Diff 2fd79387..88b755d6: daemoncli acceptLossCommand gets
+  Authorize readOnly (l == admin.Read); loss.Command.Serve refuses
+  unaudited without VolumeID; admin handleLossFrame refuses non-loss
+  frames over maxFrame (16 KiB); new tests TestAcceptLossCommandRefusesRecovery,
+  TestW2PlanMustCutServedVolume, TestLossHookSerializesRecovery,
+  TestLossHookKeepsAdmin10FrameBound; TestServeAcceptLossKey now expects
+  "control denied or unsupported" and the audit
+  [loss-approve:denied accept-loss:denied loss-resume:denied test-fault:denied].
+  Red-first is in the commit message. No test removed.
+- BLOCKING 1 verified: from the daemon UID, loss-approve, accept-loss and
+  loss-resume are denied, one `denied` event each (TestServeAcceptLossKey
+  over the real replication-serve socket; TestAcceptLossCommandRefusesRecovery
+  on the command). Takeover part 4 lines 381-387 ("Today every
+  Recovery-level operation named here takes that path ...") and the W2
+  bullet "No implicit daemon UID (review round 1)" match the code and
+  cite EM24 (Administration.md#privilege-levels-and-the-recovery-administrator-em24);
+  Administration, Configuration and the W1-config doc say `denied` too.
+- go build ./... ok; go vet on admin, daemoncli, recovery/loss ok.
+- go test -race -count=1 on the changed packages and every importer
+  (21 packages with tests, without 9p and simtest): all pass.
+- replication/simtest under -race, alone, -timeout 90m: pass (617 s,
+  07:46:17-07:56:42Z).
+- Frozen 9p importers without -race: controlledruntime (284 s), runtimeprep: pass.
+- Mutants, the round-1 set plus new ones, 13 of 13 killed:
+  drop `Authorize: readOnly` -> TestServeAcceptLossKey, TestAcceptLossCommandRefusesRecovery
+  readOnly returns true -> same two
+  drop the ConfirmEvidence comparison -> TestW2TypedBackRefusals
+  drop the Store/Lineage nil guard -> TestW2UnwiredCommandRefuses
+  "plan must cut this volume" always true -> TestW2PlanMustCutServedVolume (survived in round 1)
+  drop Serve's empty-VolumeID refusal -> TestW2PlanMustCutServedVolume
+  daemon command without VolumeID -> TestServeAcceptLossKey, TestAcceptLossCommandRefusesRecovery (survived in round 1)
+  skip loss audit-line validation -> TestAuditRecordsLossLines
+  no serialization of Recovery-level loss ops -> TestLossHookSerializesRecovery (survived in round 1)
+  serialize reads too -> TestLossHookSerializesRecovery
+  drop the 16 KiB bound for non-loss frames -> TestLossHookKeepsAdmin10FrameBound
+  always set Config.Loss -> TestServeAdminSocket
+  drop "needs all_origin_admin" -> TestW1KeysCombinations
+- TestLossHookSerializesRecovery is timing based; -count=30 with
+  TestLossHookKeepsAdmin10FrameBound: pass.
+- Docs: check_doc_size --base origin/main, check_links on the 4 docs,
+  doc_index check, check_readme_size: all OK. No changed function
+  reaches 50 lines.
+
+BLOCKING: none
+NON-BLOCKING:
+- TestLossHookSerializesRecovery asserts reads reach a peak of 2 or more
+  in flight; this could in principle flake on a very loaded host (it
+  passed 30/30 and under -race).
+- The W1-config "Final check" paragraph was removed as suggested; the
+  results now live only in the commit message.
+
+Verdict: PASS
+```
