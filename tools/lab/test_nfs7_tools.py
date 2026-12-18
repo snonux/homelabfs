@@ -616,6 +616,10 @@ SOCKSTAT = ('cat "$FAKE/sockstat-header"; test -f "$FAKE/port" && '
             'sed "s/@PID@/$(cat "$FAKE/port")/" "$FAKE/sockstat-daemon"; exit 0')
 
 
+SERVE_FAKES = {'daemon': DAEMON, 'sockstat': SOCKSTAT, 'swapinfo': SWAPINFO,
+               'uuidgen': 'echo 0A0B0C0D-0000-4000-8000-000000000001'}
+
+
 def serve_host(rig):
     (rig.fake / 'sockstat-header').write_text(fx.RECORDED_FORMS['sockstat header'])
     for name, key in (('swapinfo', 'swapinfo'), ('sockstat-daemon', 'sockstat daemon')):
@@ -624,8 +628,7 @@ def serve_host(rig):
 
 class Serve(unittest.TestCase):
     def setUp(self):
-        self.r = Rig(self, 'nfs7-serve.sh', {'daemon': DAEMON, 'sockstat': SOCKSTAT, 'swapinfo': SWAPINFO,
-                                             'uuidgen': 'echo 0A0B0C0D-0000-4000-8000-000000000001'})
+        self.r = Rig(self, 'nfs7-serve.sh', SERVE_FAKES)
         serve_host(self.r)
         self.r.text = self.r.text.replace('\nDEADMAN_S=120\n', '\nDEADMAN_S=2\n').replace('\nG8_S=30\n', '\nG8_S=2\n') \
             .replace('\nGRACE_S=10\n', '\nGRACE_S=1\n').replace('\nPOLL_S=5\n', '\nPOLL_S=0.2\n').replace('\nREADY_S=15\n', '\nREADY_S=5\n')

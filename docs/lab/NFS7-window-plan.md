@@ -12,10 +12,10 @@
 > mounts; 5a the mount pin; 6 the window step by step (W0-W9, W1b); 7
 > evidence; 8 rescue steps (R2, B1); 9 defaults chosen; 10 open questions.
 
-Status: round 4 (2026-12-18): fill r1 stopped on B1-B3
+Status: round 5 (2026-12-18): fill r1 stopped on B1-B3
 ([evidence](results/20261218-nfs7/README.md); fixed: [NFS7-lan-pin](NFS7-lan-pin.md)); B1-B3 pass on the real hosts.
 Fill r2 stopped on f2 down and B4 ([r2](results/20261218-nfs7-r2/README.md)); B4, R1, R2 and the W9
-record fixed ([NFS7-r2-fixes](NFS7-r2-fixes.md)); fill r3: W0 passed, W1-W3 applied, STOP at W4's dry run, rolled back ([r3](results/20261218-nfs7-r3/README.md)). Read with [NFS-guest-path](../NFS-guest-path.md), [Lab-operations](../Lab-operations.md),
+record fixed ([NFS7-r2-fixes](NFS7-r2-fixes.md)); fill r3: W0 passed, W1-W3 applied, STOP at W4's dry run, rolled back ([r3](results/20261218-nfs7-r3/README.md)); dry runs fixed ([NFS7-r3-fixes](NFS7-r3-fixes.md)). Read with [NFS-guest-path](../NFS-guest-path.md), [Lab-operations](../Lab-operations.md),
 [Lab-replication](../Lab-replication.md), [Test-automation](../Test-automation.md).
 
 ## 0. Scope and hard rules
@@ -331,7 +331,7 @@ bhyve has no PCI hot-plug: the NIC appears at W5b's start after W2's stop
   - `nfs7-net.sh nic-apply`: byte copy `rocky.conf` to
     `/var/tmp/hfs-nfs7-keep/<run>/rocky.conf.before` (mode 0600, outside
     the run directory, kept until the NIC and switch are rolled back; a
-    second copy and its SHA-256 in `$E/W3/`), then `sysrc -f rocky.conf
+    second copy and its SHA-256 in `$E/W3/`, taken by W3 ([r3](NFS7-r3-fixes.md))), then `sysrc -f rocky.conf
     network1_type=virtio-net network1_switch=hfsnfs
     network1_mac=58:9c:fc:0a:55:02`. No other key changes; the frozen
     `bhyve_options` stays.
