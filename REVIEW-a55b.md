@@ -394,3 +394,134 @@ NON-BLOCKING:
 Verdict: BLOCKED (one missing field in lan_problems; everything else in
 item 1 is met)
 ```
+
+## Review round 5
+
+```
+Review round 5 for task a55b (NFS7 window tools)
+Branch: claude/worker-card-task-vyp1va at 0bc298c0 (after W0 fill r2,
+docs/lab/results/20261218-nfs7-r2). Scope: B4, R1, R2, W9, section 1 only.
+Host: vm (cloud container). No `ask` CLI and no crap-check script here;
+neither is a blocker.
+
+Checks run:
+- Full tools/lab suite on 0bc298c (copy from git archive): 955 tests,
+  FAILED (failures=2, errors=1, skipped=25).
+  - The 2 failures are the known ones, also failing at the merge base:
+    test_nfs_scripts HungServer nfs-cost, "FAIL ss missing" (no `ss` in
+    this container).
+  - The error is test_fill_delta.CommittedFills.test_r33_to_r34...: `git
+    rev-parse` fails because the archive copy is not a git repository.
+    The same class in the git checkout: OK (3 tests, 1 skipped). This is
+    an artefact of the copy, not a defect.
+- shellcheck 0.12.0 on tools/lab/nfs7-*.sh, at base c53b8fe and at
+  0bc298c: the same single finding at both (SC1091 info,
+  nfs7-rehearse.sh:74). Nothing new.
+- Doc checks in a worktree at 0bc298c, all OK:
+  - check_doc_size: 171 live docs;
+  - check_readme_size: 107 lines, 5462 bytes;
+  - doc_index check: NFS7-r2-fixes.md is listed;
+  - check_links --live;
+  - tools/docs unittests: 62 OK.
+- Plants and mutants in a copy (test_nfs7_blockers, test_nfs7_fixtures,
+  test_nfs7_window, test_nfs7_tools):
+    CAUGHT P1 B4: empty `who` treated as a user again (the old line
+              `! grep -qv '^root ' <<<"$users"` restored).
+              FAILED (failures=16, errors=2): B4Who, and the whole-window
+              apply stops at W1b.
+    CAUGHT P2 B4: `who` lines starting "root " dropped, so root on a tty
+              passes. FAILED (failures=1): B4Who.test_a_login_stops.
+    CAUGHT M3 rpcbind_off call removed from prep_packages.
+              FAILED: test_prep_packages_disables_the_rpcbind_it_installs,
+              ..._leaves_an_rpcbind_it_did_not_install.
+    CAUGHT M4 no_portmapper always returns 0.
+              FAILED: test_prep_packages_fails_if_port_111_listens (also
+              test_parse_and_lint, unreachable code).
+    SURVIVED M5 lan-check's port-111 check removed
+              (nfs7-rocky.sh:430 -> `true`). All four modules OK.
+    CAUGHT M6 console_ok counts the nmdm line again.
+              FAILED: Console.test_nmdm_alone_is_no_console.
+    CAUGHT M7 w9_readme returns $E/README.md.
+              FAILED: test_w9_keeps_the_fill_readme,
+              test_pinned_stop_rolls_nothing_back.
+    CAUGHT M8 mark_pinned writes README.md again.
+              FAILED: test_w9_keeps_the_fill_readme, plus an error in
+              test_pinned_stop_rolls_nothing_back.
+
+Findings per item:
+- B4: met.
+  - nfs7-window.sh:747-749 drops blank lines, and an empty `who` passes.
+    Any remaining line STOPs with "someone is logged in on Rocky (who)".
+    That covers root on a tty and any other user.
+  - fx.who() reads r2's b4-who.txt and asserts the lone "0000000" od line
+    before it returns ''. The whole-window fake (test_nfs7_window.py:606)
+    and B4Who use it. The two refusal lines are in NOT_RECORDED, marked
+    as not recorded.
+  - P1 and P2 both fail, as required.
+- R1: met. The claim is correct.
+  - The claim: the client mount (vers=3, proto=tcp, port=32049,
+    mountport=32049, mountproto=tcp, nolock) needs no local rpcbind.
+    nfs7-client.sh:44-45 uses exactly these options on both mounts.
+  - nfs(5), "Options for NFS versions 2 and 3 only": port= and mountport=
+    fall back to "the ... port number advertised by the server's rpcbind
+    service" only "if this option is not specified, or if the specified
+    port value is 0". The page names mountport for "a firewall that
+    blocks the rpcbind protocol".
+  - nfs(5) is only implicit about the nonzero case, so I read mount.nfs in
+    the nfs-utils 2.5.4 source (kernel.org tarball; Rocky's package is
+    2.5.4):
+    - utils/mount/network.c:620-624 nfs_probe_nfsport() and 666-670
+      nfs_probe_mntport() return 1 at once when pm_vers, pm_prot and
+      pm_port are all set. No GETPORT is sent, to the server or locally.
+    - network.c:730-732 derives the MNT version from vers=3, so all three
+      are set for both services.
+    - stropts.c:317-338 nfs_verify_lock_option(): with "nolock" rightmost
+      it returns before start_statd(), so no rpc.statd. That was the only
+      client part that needs a local rpcbind.
+    - Kernel side (from knowledge, not read here): with nolock the client
+      does not start lockd, so nothing registers with the local rpcbind.
+      Given ports mean no rpcbind lookup.
+  - Disabling both rpcbind.socket and rpcbind.service is right, because
+    socket activation would otherwise restart it.
+  - The end state is in plan section 9's rpcbind row and in NFS7-r2-fixes.md
+    R1. The rollback text names both cases: --packages removes rpcbind
+    with the transaction, and without it rpcbind stays disabled.
+  - If something enabled rpcbind again at boot, W1b's post-reboot
+    lan-check would fail closed (nfs7-rocky.sh:430). That check is in the
+    code, but no test covers it (M5, below).
+- R2: met.
+  - Plan section 8 and the lost-SSH STOP (nfs7-window.sh:1207-1211) name
+    `ssh -L 5900:127.0.0.1:5900 f3`, a VNC client on localhost:5900, and
+    that `vm console rocky` gives no login.
+  - The read-only "== console" snapshot section (nfs7-window.sh:523) adds
+    a `vnc <addr>` line from `sockstat -4l -p 5900`.
+  - console_ok counts only `vnc 127.0.0.1:5900`. W0 and W1b STOP without
+    it. r2's f3.txt:619 records "vnc 127.0.0.1:5900".
+- W9: met. w9_readme writes W9-README.md, or W9-README.N.md if that file
+  exists; existing files are never overwritten. mark_pinned writes
+  PINNED.md. test_w9_keeps_the_fill_readme holds r2's README byte-equal
+  through the whole --apply window and the pinned rollbacks. M7 and M8
+  are caught.
+- Section 1: met. NFS7-window-plan.md:41 says "running
+  `5.14.0-741.35.1.el9_9` (W0 r1, r2; 741.33.1 was zq3-r31's pin)".
+
+BLOCKING:
+- none
+
+NON-BLOCKING:
+- M5 survives: no test runs lan-check with something listening on port
+  111. lan-check is W1b's post-reboot proof of R1's end state (and W5b's).
+  The line is correct by reading, but nothing holds it. Suggested test:
+  give the LanPin/lan-check fake fx.NOT_RECORDED['ss port 111
+  (listening)'] and assert a failure that names port 111. This changes no
+  tool, so it does not affect the r3 fill's hashes.
+- The R1 rationale in NFS7-r2-fixes.md rests on mount.nfs behaviour. It
+  could cite the nfs-utils source points above (network.c
+  nfs_probe_nfsport/nfs_probe_mntport early return, stropts.c
+  nfs_verify_lock_option), because nfs(5) states the nonzero-port case
+  only by implication.
+- As the commit says, `ss` on Rocky is assumed. r2 did not record it.
+  The W1 apply fails closed if it is missing (no_portmapper returns 1).
+
+Verdict: PASS
+```
