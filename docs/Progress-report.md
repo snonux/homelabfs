@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 23:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-18 00:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -277,3 +277,4 @@ working mount.
 | 12-17 22:35 | 855 merged (NFS in the real daemon, off by default); 765, 465, 255 and v55 round 2 started | one outdated test failed on main for about 1.5 hours: a package that uses the changed code was not tested before the merge | fixed by the main agent; new rule: test all users of changed code before a merge, full suite after each storage merge; lab window plan to be drafted now |
 | 12-17 23:05 | no merge in this half hour; second S4a part in its safety review; 765 in review; 465 and 255 pushed; lab window plan written, its review found five safety gaps, now corrected | none | nothing to steer; nothing touches the lab before the plan passes |
 | 12-17 23:35 | merged: lab window plan (on paper), document splits round 2, 765; second S4a part sent back with three points; 255, 465 in review; 865 written | none | nothing to steer; the old bug found by the review probably explains the test that failed by chance |
+| 12-18 00:05 | 465 merged (test no longer fails by chance); 865 passed its review; second S4a part: three fixes pushed, second review running; 255 sent back with two points | none | had the S4a worker start its fixes instead of waiting for an outdated test run |
