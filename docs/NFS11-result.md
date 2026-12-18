@@ -145,9 +145,10 @@ over-budget) and has not run again.
   with `timeo=600` (60 s per try) so it tests the budget. The original
   settings stay as a separate check, `soft-default`: a 4 MiB write with
   fsync on a fresh volume, failing if dd fails or the kernel log shows "not
-  responding". It is a known failure now (reported as FAIL KNOWN, exit
-  status unchanged) and must pass after storage step S4; then set
-  `HFS_NFS11_SOFT_REQUIRED=1`. The dev server has no reply trace, so the
+  responding". It was a known failure until storage step S4; since S4
+  (2781a8f6, 2026-12-18: 4 MiB with fsync in 0.2 s, no "not responding")
+  it passes and is required by default (`HFS_NFS11_SOFT_REQUIRED=0` keeps
+  the old report-only mode). The dev server has no reply trace, so the
   script prints each step's wall time and the longest step.
 - **NFS11-F3: REMOVE does not return budget.** On the 4 MiB dev budget: a 3
   MiB file, REMOVE (OK), then another 3 MiB file gets NFS3ERR_NOSPC, also

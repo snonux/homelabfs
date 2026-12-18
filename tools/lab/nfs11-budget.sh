@@ -28,10 +28,10 @@
 #                   It fails if dd fails or the kernel log shows "server ...
 #                   not responding". On 2026-12-17 (Fedora 45, 7.3.4) dd got
 #                   EIO and the kernel logged "nfs: server 127.0.0.1 not
-#                   responding, timed out". By default its result does not
-#                   change the exit status (FAIL KNOWN / PASS UNEXPECTED);
-#                   after S4 set HFS_NFS11_SOFT_REQUIRED=1, which makes it
-#                   part of the criterion.
+#                   responding, timed out". Since storage step S4
+#                   (2781a8f6) it passes and is part of the criterion by
+#                   default; HFS_NFS11_SOFT_REQUIRED=0 restores the old
+#                   report-only mode (FAIL KNOWN / PASS UNEXPECTED).
 #
 # There is no server-side reply trace in hfs-nfs1-dev; every step prints its
 # wall time and the script prints the longest one.
@@ -57,7 +57,7 @@
 # and umount), or as root. Linux only. Environment:
 #   HFS_NFS11_PORT  TCP port (default: a free port in 20000-29999)
 #   HFS_NFS11_BIN   prebuilt hfs-nfs1-dev (default: go build from this repo)
-#   HFS_NFS11_SOFT_REQUIRED=1  soft-default counts as a criterion step
+#   HFS_NFS11_SOFT_REQUIRED=0  soft-default is reported only (default 1: required)
 set -uo pipefail
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
@@ -68,7 +68,7 @@ SUDO=sudo
 RUN= MNT= SERVER_PID= FAILED=0 EXTRA_FAILED=0 DONE=0 STAGE=criterion
 BUDGET=67108864
 LONGEST=0 LONGEST_STEP=none
-SOFT_REQUIRED=${HFS_NFS11_SOFT_REQUIRED:-0}
+SOFT_REQUIRED=${HFS_NFS11_SOFT_REQUIRED:-1}
 
 say() {
 	printf '%s\n' "$*"
@@ -318,11 +318,11 @@ stop_server || say "note: server exit status $? (see $RUN/server-2.err)"
 STAGE=soft
 soft_result() { # soft_result pass|fail DETAIL
 	if [ "$1" = pass ]; then
-		if [ "$SOFT_REQUIRED" = 1 ]; then pass "soft-default ($2)"; else say "PASS UNEXPECTED soft-default ($2): the known failure did not reproduce; after S4 make it required (HFS_NFS11_SOFT_REQUIRED=1)"; fi
+		if [ "$SOFT_REQUIRED" = 1 ]; then pass "soft-default ($2)"; else say "PASS UNEXPECTED soft-default ($2): the known failure did not reproduce (report-only mode, HFS_NFS11_SOFT_REQUIRED=0)"; fi
 	elif [ "$SOFT_REQUIRED" = 1 ]; then
 		fail soft-default "$2"
 	else
-		say "FAIL KNOWN soft-default (finding NFS11-F2, must pass after S4): $2"
+		say "FAIL KNOWN soft-default (finding NFS11-F2, report-only mode): $2"
 	fi
 }
 SOFT_OPTS="vers=3,proto=tcp,port=$PORT,mountport=$PORT,mountproto=tcp,nolock,soft,timeo=30,retrans=2"
