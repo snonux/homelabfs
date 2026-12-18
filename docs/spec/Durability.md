@@ -247,7 +247,9 @@ pieces (64 KiB by default), compares it with the SHA-256 pinned when it was
 verified, and fails closed (`journal-prefix-check-failed`) on any difference,
 short file or missing file. It spreads one pass evenly over `PrefixCheck.Pass`
 (default 5 minutes), also on an idle volume, and starts the next pass when the
-period ends. It holds no lock that a commit needs. The
+period ends. It holds no lock that a commit needs, except that it decides a
+missing file under sourceCut's read lock, after any commit in flight (a SEAL
+rename), for the time of one cursor read. The
 default is about 3.6 MB/s at the 1 GiB journal ceiling. Any read or open error,
 including a transient one, fails closed (the service stops; a restart verifies
 completely).
