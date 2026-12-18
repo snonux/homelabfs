@@ -20,6 +20,7 @@ import (
 // window where O1 is Declined but SELECTED (NO_EFFECT) has not arrived yet;
 // on even seeds after the NO_EFFECT reply.
 func TestTraceHoleThenDecline(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		window := w.Seed%2 == 1
 		w.Bus.Fault(hold(to("PREPARED_ACCEPT", NodeC)))
@@ -98,6 +99,7 @@ func (w *World) grantFrame(c *Call) []byte {
 // its own disk is blocked. A read and O3's next planning cut include the
 // result; O3's staged candidate stays invisible.
 func TestTraceOutsideOriginWithBlockedDisk(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		w.A.Ledger.Blocked = true
 		durable := w.A.Ledger.Durable()
@@ -141,6 +143,7 @@ func TestTraceOutsideOriginWithBlockedDisk(t *testing.T) {
 // choice and result. A lost COMMIT_ACCEPT does not block a remote origin: A
 // is M and holds the evidence itself (O only records the receipt).
 func TestTraceLostReceiptsResend(t *testing.T) {
+	t.Parallel()
 	for _, label := range []string{"PREPARED_ACCEPT", "COMMIT_ACCEPT", "selected"} {
 		t.Run(label, func(t *testing.T) {
 			each(t, func(t *testing.T, w *World) {
@@ -171,6 +174,7 @@ func TestTraceLostReceiptsResend(t *testing.T) {
 // is R02 c3 (TestR02C3PublishedReplayAfterReconnect), which expects REPLIED.
 // Safety holds either way: the history is linearizable with the call pending.
 func TestTraceLostPublishedCurrentlyLeavesReplyUnknown(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		w.Bus.Fault(dropFirst(to("published", NodeC)))
 		c := w.Submit(NodeC, "lost", write("f", 0, "LL"))
@@ -206,6 +210,7 @@ func (w *World) resend(c *Call) {
 // Every message delivered twice: duplicates are idempotent or refused, and
 // the history is unchanged.
 func TestTraceDuplicatedMessages(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		w.Bus.Fault(func(m *Message) Action {
 			if m.Copy {
@@ -256,6 +261,7 @@ func requireDuplicateRefusals(t *testing.T, w *World) {
 // durable COMMIT survives; A's message to the old incarnation is refused by
 // the new lifetime; nothing resolves the slot, so O2 still waits.
 func TestTraceOriginRestartBetweenPhases(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		w.Bus.Fault(hold(to("selected", NodeC)))
 		c := w.Submit(NodeC, "c", write("f", 0, "CC"))

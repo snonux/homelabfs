@@ -61,6 +61,7 @@ func barrierBody(w *World) record.NormalBarrier {
 // m10: a second refusal with a different code is refused and changes
 // nothing; the identical refusal is an idempotent no-op.
 func TestBarrierSecondRefusalWithDifferentCode(t *testing.T) {
+	t.Parallel()
 	w, o, _ := barrierOrigin(t)
 	id := w.uuid("barrier/m10")
 	if _, err := o.SubmitBarrier(w.Ctx, id, origin.FileSync); err != nil {
@@ -84,6 +85,7 @@ func TestBarrierSecondRefusalWithDifferentCode(t *testing.T) {
 // m12: after Revoke and an uncertain barrier sync, WaitBarrier returns the
 // first gating error, in either order. The later event never replaces it.
 func TestBarrierFirstGateWinsRevokeAndUncertainSync(t *testing.T) {
+	t.Parallel()
 	t.Run("uncertain sync then revoke", func(t *testing.T) {
 		w, o, src := barrierOrigin(t)
 		synced, waiting := w.uuid("barrier/synced"), w.uuid("barrier/waiting")

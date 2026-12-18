@@ -34,6 +34,7 @@ var r05Main = r05Variant{partitioned: 10}
 // TestTraceR05AsyncReplicaThroughOwnerChange is the main R05 run in every
 // rotation of A, B and C over the replica machines and every seed.
 func TestTraceR05AsyncReplicaThroughOwnerChange(t *testing.T) {
+	t.Parallel()
 	eachRotation(t, func(t *testing.T, seed uint64, rot Rotation) {
 		r05Run(t, NewDelivery(NewRotated(t, seed, rot), openR05Receiver), r05Main)
 	})
@@ -42,6 +43,7 @@ func TestTraceR05AsyncReplicaThroughOwnerChange(t *testing.T) {
 // TestTraceR05ConcurrentCell is the CC cell: step 3 issues overlapping
 // conflicting writes from D and E on the same range of "f" (ρ0, 8 seeds).
 func TestTraceR05ConcurrentCell(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		r05Run(t, NewDelivery(w, openR05Receiver), r05Variant{cc: true, partitioned: 10})
 	})
@@ -51,6 +53,7 @@ func TestTraceR05ConcurrentCell(t *testing.T) {
 // from its own stream only and nobody forwards old A's stream. The A' gate
 // check and the final external-record comparison both flag it.
 func TestTraceR05DroppedObligationRefuted(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		r05Run(t, NewDelivery(w, openR05Receiver), r05Variant{dropOld: true, partitioned: 10})
 	})

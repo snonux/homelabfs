@@ -427,6 +427,7 @@ func (rejoinPeer) Close() error { return nil }
 // successor resolved NO_EFFECT by closed absence); the others, decline with
 // its adopted DECLINE included, keep every frame.
 func TestTraceRejoinR07(t *testing.T) {
+	t.Parallel()
 	for _, class := range SeedClasses {
 		for _, seed := range seeds {
 			t.Run(fmt.Sprintf("%s/seed%d", class, seed), func(t *testing.T) {
@@ -454,6 +455,7 @@ func TestTraceRejoinR07(t *testing.T) {
 // frame that no retained assertion reaches; it joins the divergent suffix
 // and is preserved, and the stream continues below it.
 func TestTraceRejoinR07TornTail(t *testing.T) {
+	t.Parallel()
 	for _, class := range []string{"staged", "pending", "replied"} {
 		for _, seed := range seeds[:4] {
 			t.Run(fmt.Sprintf("%s/seed%d", class, seed), func(t *testing.T) {
@@ -479,6 +481,7 @@ func TestTraceRejoinR07TornTail(t *testing.T) {
 // the returning A quarantines, moves nothing, never catches up and stays
 // unavailable while the successor keeps serving.
 func TestTraceRejoinR07ConflictQuarantines(t *testing.T) {
+	t.Parallel()
 	for _, seed := range seeds[:4] {
 		t.Run(fmt.Sprintf("seed%d", seed), func(t *testing.T) {
 			rr := returnFormerA(t, servedTransition(t, seed, "staged"), true)
@@ -513,6 +516,7 @@ func TestTraceRejoinR07ConflictQuarantines(t *testing.T) {
 // authority refuses the predecessor-epoch origin streams that hold the
 // selected cut, so they are caught up under the predecessor binding.
 func TestTraceRejoinR07SuccessorBindingRefusesHistory(t *testing.T) {
+	t.Parallel()
 	tw := servedTransition(t, seeds[0], "replied")
 	rr := returnFormerA(t, tw, false)
 	if err := rr.classify(); err != nil {

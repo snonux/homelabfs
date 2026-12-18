@@ -102,6 +102,7 @@ func f03PhaseOneAtA(t *testing.T, cw *CoordWorld) (remote, own *Call) {
 // F03 steps 1-4, variant heal: the healed client and a working bus reopen
 // nothing; the G-06 check, equal counters and the recorded withdrawal do.
 func TestF03EtcdOnlyHealAtA(t *testing.T) {
+	t.Parallel()
 	eachCoord(t, func(t *testing.T, cw *CoordWorld) {
 		remote, _ := f03PhaseOneAtA(t, cw)
 		if err := cw.RevalidateAt(NodeA); err == nil || cw.Gates[NodeA].State() != fence.Gated {
@@ -160,6 +161,7 @@ func f03Promote(t *testing.T, cw *CoordWorld) {
 // F03 steps 5-6, variant promote: a working bus closes no mounted domain;
 // the gate opens only after A's fence.
 func TestF03EtcdOnlyPromoteAtA(t *testing.T) {
+	t.Parallel()
 	eachCoord(t, func(t *testing.T, cw *CoordWorld) {
 		f03Promote(t, cw)
 		cw.Stop(NodeA)
@@ -212,6 +214,7 @@ func f03PhaseTwoAtA(t *testing.T, cw *CoordWorld) (own, remote *Call) {
 // F03 steps 7-8, variant promote2: an allocation in coordination is no
 // close; the successor waits for A's domains until A's fence.
 func TestF03ReplicationOnlyAtA(t *testing.T) {
+	t.Parallel()
 	eachCoord(t, func(t *testing.T, cw *CoordWorld) {
 		f03PhaseTwoAtA(t, cw)
 		cw.Allocate()
@@ -234,6 +237,7 @@ func TestF03ReplicationOnlyAtA(t *testing.T) {
 // A's closure keeps its authority and remote writes complete; reopening at
 // that node needs the same three conditions as at A.
 func TestF03EtcdOnlyAtPartnerAndReplica(t *testing.T) {
+	t.Parallel()
 	for _, n := range []Node{NodeB, NodeC} {
 		t.Run(n.String(), func(t *testing.T) {
 			eachCoord(t, func(t *testing.T, cw *CoordWorld) {
@@ -277,6 +281,7 @@ func TestF03EtcdOnlyAtPartnerAndReplica(t *testing.T) {
 // harness's B nor A's memory learns the other's grants, so owner and remote
 // writes complete in one world only while the later one is blocked anyway.)
 func TestF03ReplicationOnlyAtPartnerAndReplica(t *testing.T) {
+	t.Parallel()
 	t.Run("B", func(t *testing.T) {
 		eachCoord(t, func(t *testing.T, cw *CoordWorld) {
 			cw.DropLinks(NodeB)
@@ -346,6 +351,7 @@ func phaseTwoEnd(t *testing.T, cw *CoordWorld) {
 // its bus links, fail in every closure at once. The machine is A of V1, C
 // of V2 and B of V3 (machine 0); each closure shows its own role's outcome.
 func TestF03ThreePrimary(t *testing.T) {
+	t.Parallel()
 	for _, seed := range seeds {
 		t.Run(seedName(seed), func(t *testing.T) {
 			h := NewHost(t, seed)
@@ -425,6 +431,7 @@ func threePrimaryPhaseTwo(t *testing.T, cws [Rotations]*CoordWorld, roles [Rotat
 // Negative ready-on-links: A reopens on the healthy bus without the G-06
 // check or a recorded withdrawal. The F03 check flags the reopen.
 func TestF03ReadyOnLinksFlagged(t *testing.T) {
+	t.Parallel()
 	eachCoord(t, func(t *testing.T, cw *CoordWorld) {
 		f03PhaseOneAtA(t, cw)
 		cw.HealCoord(NodeA)
@@ -439,6 +446,7 @@ func TestF03ReadyOnLinksFlagged(t *testing.T) {
 // record, the F03 check flags it, and A's cache reads stale data after the
 // successor's first write.
 func TestF03CooperativeMountedCloseRefuted(t *testing.T) {
+	t.Parallel()
 	eachCoord(t, func(t *testing.T, cw *CoordWorld) {
 		f03Promote(t, cw)
 		if err := cw.CountMountedAsClosed(NodeA); !errors.Is(err, fence.ErrG08) {
@@ -456,6 +464,7 @@ func TestF03CooperativeMountedCloseRefuted(t *testing.T) {
 // coordination with A's domains unclosed. The check flags it, and A, whose
 // authority is healthy, serves a stale read.
 func TestF03ActivateOnEtcdRefuted(t *testing.T) {
+	t.Parallel()
 	eachCoord(t, func(t *testing.T, cw *CoordWorld) {
 		f03PhaseTwoAtA(t, cw)
 		cw.Allocate()
@@ -477,6 +486,7 @@ func TestF03ActivateOnEtcdRefuted(t *testing.T) {
 // A replies success to an owner write without B's acceptance. The
 // no-early-success check flags it.
 func TestF03AckOnAuthorityFlagged(t *testing.T) {
+	t.Parallel()
 	eachCoord(t, func(t *testing.T, cw *CoordWorld) {
 		own, _ := f03PhaseTwoAtA(t, cw)
 		coordClean(t, cw)

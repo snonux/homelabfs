@@ -27,6 +27,7 @@ func readFile(t *testing.T, path string) []byte {
 
 // A fixed seed reproduces the seed record and the trace byte for byte.
 func TestSimFaultsReproducible(t *testing.T) {
+	t.Parallel()
 	for _, seed := range []uint64{1, 7} {
 		a, b := faultOpts(t, seed), faultOpts(t, seed)
 		ra, err := RunFaults(t, a)
@@ -49,6 +50,7 @@ func TestSimFaultsReproducible(t *testing.T) {
 
 // The record is canonical JSON in the documented format with every field.
 func TestSimFaultsRecordCanonical(t *testing.T) {
+	t.Parallel()
 	opt := faultOpts(t, 3)
 	r, err := RunFaults(t, opt)
 	if err != nil {
@@ -81,6 +83,7 @@ func TestSimFaultsRecordCanonical(t *testing.T) {
 // A planted oracle bug fails, keeps its artefacts and is minimised to a
 // history no longer than the original.
 func TestSimFaultsPlantedBugMinimized(t *testing.T) {
+	t.Parallel()
 	opt := faultOpts(t, 5)
 	opt.plant = func(tr *sim.ConcurrentTrace) {
 		last := &tr.Reads[len(tr.Reads)-1].View
@@ -123,6 +126,7 @@ func TestSimFaultsPlantedBugMinimized(t *testing.T) {
 // Negative: a held message that is never released leaves the world stuck,
 // which the runner reports as FAIL (eventual progress), not as BLOCKED.
 func TestSimFaultsUnhealedHoldIsStuck(t *testing.T) {
+	t.Parallel()
 	opt := faultOpts(t, 2)
 	opt.Faults, opt.only, opt.noHeal = 1, "hold", true
 	r, err := RunFaults(t, opt)
@@ -136,6 +140,7 @@ func TestSimFaultsUnhealedHoldIsStuck(t *testing.T) {
 
 // Negative: out-of-bound options are refused before anything runs.
 func TestSimFaultsBounds(t *testing.T) {
+	t.Parallel()
 	for name, mut := range map[string]func(*FaultOptions){
 		"calls":  func(o *FaultOptions) { o.Calls = 13 },
 		"few":    func(o *FaultOptions) { o.Calls = 1 },
@@ -157,6 +162,7 @@ func TestSimFaultsBounds(t *testing.T) {
 // temporary directory). Any FAIL verdict fails the test after its record,
 // trace and minimised history are written.
 func TestSimFaultsRun(t *testing.T) {
+	t.Parallel()
 	seed, runs := envUint(t, "HOMELABFS_SIM_SEED", 1), envUint(t, "HOMELABFS_SIM_RUNS", 2)
 	if runs < 1 || runs > 64 {
 		t.Fatalf("HOMELABFS_SIM_RUNS %d outside 1..64", runs)

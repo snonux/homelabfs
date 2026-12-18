@@ -18,6 +18,7 @@ import (
 // new incarnation holds nothing, cannot prove ABORT or regain readiness,
 // and once A learns the restart the old receipt is rejected.
 func TestTraceOwnerOriginSelfRejectionAndLateReceipt(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		if _, err := origin.New(origin.Config{Authority: w.Authority, Stream: w.Stream(NodeA), Launch: w.Launch(NodeA), Session: w.uuid("s"), Next: 1,
 			Source: w.O[NodeC].Source, Peer: originPeer{w.O[NodeC]}}); !errors.Is(err, origin.ErrRefused) {
@@ -95,6 +96,7 @@ func (w *World) knownRestartOfB(t *testing.T, receipt *Message) {
 // normal3 codec refuses an acceptance whose recipient is the origin, so A
 // can never count itself as M (owner-origin self rejection).
 func TestOwnerOriginSelfAcceptanceCannotBeEncoded(t *testing.T) {
+	t.Parallel()
 	w := New(t, 1)
 	w.SubmitOwner("own", write("f", 0, "QQ"))
 	w.A.pump()
@@ -121,6 +123,7 @@ func TestOwnerOriginSelfAcceptanceCannotBeEncoded(t *testing.T) {
 // also losing its unique disk, is a durability gap this model does not
 // exercise: A's ledger here survives.)
 func TestTraceOwnerOriginLateCommitAccept(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		own := w.SubmitOwner("own", write("f", 0, "QQ"))
 		w.A.pump()

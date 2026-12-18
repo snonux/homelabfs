@@ -82,6 +82,7 @@ func (s *Sequencer) acceptedCommit(grant record.NormalRef) bool {
 // only from the grant's own launch, recovery/doc.go:79-81): the slot stays
 // outstanding and the history, with the call pending, is linearizable.
 func TestR02A2OriginCrashInsideCommitSync(t *testing.T) {
+	t.Parallel()
 	eachRotation(t, func(t *testing.T, seed uint64, rot Rotation) {
 		w := NewRotated(t, seed, rot)
 		o := r02Origin(seed)
@@ -179,6 +180,7 @@ func r02LostReplyRetry(t *testing.T, w *World, c *Call, wantOffset int64) *Call 
 // the first result and appends nothing again. The duplicate-append negative
 // (the retry granted as a fresh slot) is refuted by the oracle.
 func TestR02C1LostReplySameOriginRetry(t *testing.T) {
+	t.Parallel()
 	eachRotation(t, func(t *testing.T, seed uint64, rot Rotation) {
 		w := NewRotated(t, seed, rot)
 		o := r02Origin(seed)
@@ -198,6 +200,7 @@ func TestR02C1LostReplySameOriginRetry(t *testing.T) {
 // is lost and retried. The oracle must find one order inside the overlapping
 // intervals that explains both replies, the retry and the read.
 func TestR02C1ConcurrentSameVolume(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		o := r02Origin(w.Seed)
 		peer := []Node{NodeC, NodeD, NodeE}[(int(o)-int(NodeC)+1)%3]
@@ -229,6 +232,7 @@ func TestR02C1ConcurrentSameVolume(t *testing.T) {
 // idempotent) and O replies the slot's result. This closes the liveness gap
 // that TestTraceLostPublishedCurrentlyLeavesReplyUnknown records.
 func TestR02C3PublishedReplayAfterReconnect(t *testing.T) {
+	t.Parallel()
 	eachRotation(t, func(t *testing.T, seed uint64, rot Rotation) {
 		w := NewRotated(t, seed, rot)
 		o := r02Origin(seed)
@@ -270,6 +274,7 @@ func TestR02C3PublishedReplayAfterReconnect(t *testing.T) {
 // (A' has no runtime that could replay PUBLISHED; owed). The successor's
 // cut holds the slot exactly once.
 func TestR02C4LostReplyThenSequencerCrash(t *testing.T) {
+	t.Parallel()
 	for _, class := range []string{"replied", "published"} {
 		t.Run(class, func(t *testing.T) {
 			eachRotation(t, func(t *testing.T, seed uint64, rot Rotation) {
@@ -311,6 +316,7 @@ func TestR02C4LostReplyThenSequencerCrash(t *testing.T) {
 // claim to a grant is refused by the harness, never submitted as a fresh
 // request (the guard behind duplicate-append).
 func TestR02RetryBeforeGrantIsRefused(t *testing.T) {
+	t.Parallel()
 	w := New(t, 1)
 	w.Bus.Fault(hold(to("grant", NodeC)))
 	c := w.Submit(NodeC, "early", write("f", 0, "EE"))
@@ -343,6 +349,7 @@ func (s *Sequencer) grantOf(op record.UUID) record.NormalRef {
 // acceptance; the early-success negative (a reply before the crash) is
 // refuted by the oracle.
 func TestR02B1RemoteDurableCommitAcceptanceLost(t *testing.T) {
+	t.Parallel()
 	eachRotation(t, func(t *testing.T, seed uint64, rot Rotation) {
 		tw := NewTransition(NewRotated(t, seed, rot), "b1", transition.TriggerSequencer)
 		if st := tw.Status(tw.Last).State; st != origin.Committed || tw.History.Reply(tw.Last) != nil || tw.A.grantsFor(tw.Last.ID) != 1 {
@@ -374,6 +381,7 @@ func TestR02B1RemoteDurableCommitAcceptanceLost(t *testing.T) {
 // classifies published (O's reply knowledge is RAM), nothing is DECLINEd
 // and A installs the successor.
 func TestR02RestartAfterPublishedSlot(t *testing.T) {
+	t.Parallel()
 	eachRotation(t, func(t *testing.T, seed uint64, rot Rotation) {
 		w := NewRotated(t, seed, rot)
 		o := r02Origin(seed)

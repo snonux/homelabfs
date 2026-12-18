@@ -63,6 +63,7 @@ func (o *txnOrders) both(t *testing.T) {
 }
 
 func TestTxnRenameAgainstChmod(t *testing.T) {
+	t.Parallel()
 	var orders txnOrders
 	eachRotation(t, func(t *testing.T, seed uint64, rot Rotation) {
 		w := NewTxnWorld(t, seed, rot, NodeD, origintxn.BugNone)
@@ -92,6 +93,7 @@ func TestTxnRenameAgainstChmod(t *testing.T) {
 }
 
 func TestTxnLinkAgainstWrite(t *testing.T) {
+	t.Parallel()
 	var orders txnOrders
 	eachRotation(t, func(t *testing.T, seed uint64, rot Rotation) {
 		w := NewTxnWorld(t, seed, rot, NodeD, origintxn.BugNone)
@@ -113,6 +115,7 @@ func TestTxnLinkAgainstWrite(t *testing.T) {
 }
 
 func TestTxnRenameAgainstBarrier(t *testing.T) {
+	t.Parallel()
 	var orders txnOrders
 	eachRotation(t, func(t *testing.T, seed uint64, rot Rotation) {
 		w := NewTxnWorld(t, seed, rot, NodeD, origintxn.BugNone)
@@ -141,6 +144,7 @@ func TestTxnRenameAgainstBarrier(t *testing.T) {
 // path resolution. A retry while T is in flight is PENDING, and other bytes
 // under the identity are ID_CONFLICT.
 func TestTxnCrossOriginRetry(t *testing.T) {
+	t.Parallel()
 	eachRotation(t, func(t *testing.T, seed uint64, rot Rotation) {
 		w := NewTxnWorld(t, seed, rot, NodeD, origintxn.BugNone)
 		w.Bus.Fault(dropFirst(to("txn:reply", NodeD)))
@@ -177,6 +181,7 @@ func TestTxnCrossOriginRetry(t *testing.T) {
 
 // Owner profile: T originates at A, so O = A and M = B.
 func TestTxnOwnerOrigin(t *testing.T) {
+	t.Parallel()
 	eachRotation(t, func(t *testing.T, seed uint64, rot Rotation) {
 		w := NewTxnWorld(t, seed, rot, NodeA, origintxn.BugNone)
 		rename := w.Execute("rename", NodeA, 1, "rename", "d/f", "g")
@@ -193,6 +198,7 @@ func TestTxnOwnerOrigin(t *testing.T) {
 
 // Cancel: an ABORT wins before the decision is issued and leaves no effect.
 func TestTxnCancelBeforeDecision(t *testing.T) {
+	t.Parallel()
 	eachRotation(t, func(t *testing.T, seed uint64, rot Rotation) {
 		w := NewTxnWorld(t, seed, rot, NodeD, origintxn.BugNone)
 		w.Bus.Fault(hold(to("txn:grant/prepared", NodeD)))
@@ -214,6 +220,7 @@ func TestTxnCancelBeforeDecision(t *testing.T) {
 // Partial witness: with the decision and the first install protected and
 // the second install outstanding, nothing is published.
 func TestTxnPartialInstallIsInvisible(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, carrier *World) {
 		w := NewTxnWorldOn(carrier, NodeD, origintxn.BugNone)
 		w.Bus.Fault(hold(func(m *Message) bool {
@@ -237,6 +244,7 @@ func TestTxnPartialInstallIsInvisible(t *testing.T) {
 // Crash control for NegativeSync: after O and M lose their RAM, O's durable
 // journal alone still proves the committed transaction.
 func TestTxnCommittedSurvivesOriginAndMemoryLoss(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, carrier *World) {
 		w := NewTxnWorldOn(carrier, NodeD, origintxn.BugNone)
 		rename := w.Execute("rename", NodeD, 1, "rename", "d/f", "g")
@@ -257,6 +265,7 @@ func TestTxnCommittedSurvivesOriginAndMemoryLoss(t *testing.T) {
 // from the engine and the history oracle refutes what a client then sees.
 
 func TestTxnNegativeVisibility(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, carrier *World) {
 		w := NewTxnWorldOn(carrier, NodeD, origintxn.BugVisibility)
 		w.Execute("rename", NodeD, 1, "rename", "d/f", "g")
@@ -267,6 +276,7 @@ func TestTxnNegativeVisibility(t *testing.T) {
 }
 
 func TestTxnNegativePrepare(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, carrier *World) {
 		w := NewTxnWorldOn(carrier, NodeD, origintxn.BugPrepare)
 		rename := w.Execute("rename", NodeD, 1, "rename", "d/f", "g")
@@ -281,6 +291,7 @@ func TestTxnNegativePrepare(t *testing.T) {
 }
 
 func TestTxnNegativeResult(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, carrier *World) {
 		w := NewTxnWorldOn(carrier, NodeD, origintxn.BugResult)
 		w.Bus.Fault(hold(to("txn:grant/begin", NodeD)))
@@ -293,6 +304,7 @@ func TestTxnNegativeResult(t *testing.T) {
 }
 
 func TestTxnNegativeSync(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, carrier *World) {
 		w := NewTxnWorldOn(carrier, NodeD, origintxn.BugNone)
 		w.NoSync(NodeD)
@@ -308,6 +320,7 @@ func TestTxnNegativeSync(t *testing.T) {
 // NegativeSelf: the recipient rule refuses O's own memory as the second
 // holder, so no grant exists and nothing is replied.
 func TestTxnNegativeSelf(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, carrier *World) {
 		w := NewTxnWorldOn(carrier, NodeD, origintxn.BugSelf)
 		if w.Seq.Err() == nil || len(w.Seq.Issued()) != 0 {

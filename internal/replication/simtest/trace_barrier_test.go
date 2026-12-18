@@ -68,6 +68,7 @@ func (s *Sequencer) grantedAt(op record.UUID) int {
 // hands DONE to the network before it grants E's write queued behind the
 // barrier. The barrier cut excludes E's write; a read after fsync sees D's.
 func TestTraceBarrierAfterOutsideWrite(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		w.Submit(NodeD, "d", write("f", 0, "DD"))
 		w.Run()
@@ -137,6 +138,7 @@ func requireBarrierFrame(t *testing.T, w *World, n Node, ref record.NormalRef) {
 // returns the gate error, the late DONE is refused, and A, having handed
 // DONE to the network, grants E.
 func TestTraceBarrierGatedErrorSurfaces(t *testing.T) {
+	t.Parallel()
 	t.Run("uncertain", func(t *testing.T) {
 		each(t, func(t *testing.T, w *World) {
 			w.Submit(NodeD, "d", write("f", 0, "DD"))

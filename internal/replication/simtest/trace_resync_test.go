@@ -560,6 +560,7 @@ func (f *resyncFixture) throughs() map[record.OriginStream]uint64 {
 // holder crashing mid-chunk, then replay to CURRENT. The world's history
 // passes the concurrent oracle.
 func TestTraceResyncD04(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []vfs.LossMode{vfs.Lose, vfs.Keep, vfs.Tear} {
 		t.Run(fmt.Sprintf("mode%d", mode), func(t *testing.T) {
 			f := newResyncFixture(t, 3, mode)
@@ -600,6 +601,7 @@ func TestTraceResyncD04(t *testing.T) {
 // verifies blocks the stage (STAGING_BLOCKED); the file is preserved, never
 // overwritten, and nothing is installed.
 func TestTraceResyncCorruptChunkBlocks(t *testing.T) {
+	t.Parallel()
 	f := newResyncFixture(t, 5, vfs.Lose)
 	p := f.behind()
 	flaky, good := f.holders(p, -1)
@@ -648,6 +650,7 @@ func TestTraceResyncCorruptChunkBlocks(t *testing.T) {
 // sequencer, a suffix that differs from the manifest, and a holder serving
 // bytes that do not hash to D are refused before anything is staged.
 func TestTraceResyncRefusals(t *testing.T) {
+	t.Parallel()
 	f := newResyncFixture(t, 8, vfs.Lose)
 	p := f.behind()
 	_, good := f.holders(p, -1)
@@ -693,6 +696,7 @@ func TestTraceResyncRefusals(t *testing.T) {
 // REASSERT of the policy (same serial and fields, naming the old frame)
 // continues the stage; the RESYNC anchors keep the INTENT policy as basis.
 func TestTraceResyncReassertContinues(t *testing.T) {
+	t.Parallel()
 	f := newResyncFixture(t, 13, vfs.Lose)
 	p := f.behind()
 	before := f.throughs()
@@ -722,6 +726,7 @@ func TestTraceResyncReassertContinues(t *testing.T) {
 // again, crashing at every step; each new anchor is higher in index and
 // first sequence, retries write no duplicate, and replay completes.
 func TestTraceResyncSuperseded(t *testing.T) {
+	t.Parallel()
 	f := newResyncFixture(t, 21, vfs.Tear)
 	p2 := f.behind()
 	before := f.throughs()
@@ -774,6 +779,7 @@ func TestTraceResyncSuperseded(t *testing.T) {
 // receiver checkpoint stay at the pre-install state across a crash, and the
 // phase stays INSTALLING; once the pointer names D the same frame appends.
 func TestTraceResyncNoCoverageBeforePointer(t *testing.T) {
+	t.Parallel()
 	f := newResyncFixture(t, 34, vfs.Lose)
 	p := f.behind()
 	f.snapshot()

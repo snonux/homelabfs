@@ -388,6 +388,7 @@ func (r *txnRecovery) recovered(s transition.Status, err error, before selection
 // TestTxnRecoveryClassesServe recovers every class without a controller
 // crash: over the eight seeds for SEQUENCER, and once per class for COLD.
 func TestTxnRecoveryClassesServe(t *testing.T) {
+	t.Parallel()
 	for i, class := range txnClasses {
 		for j, seed := range seeds {
 			trigger := transition.TriggerSequencer
@@ -411,6 +412,7 @@ func TestTxnRecoveryClassesServe(t *testing.T) {
 // the failpoint. The resumed attempt serves, T is visible as a whole or not
 // at all, and its result is the same before and after the crash.
 func TestTxnRecoveryCrashControllerAtEveryFailpoint(t *testing.T) {
+	t.Parallel()
 	for _, trigger := range []transition.Trigger{transition.TriggerSequencer, transition.TriggerCold} {
 		points := transition.ControllerPointsFor(trigger)
 		if len(points) != 104 {
@@ -422,6 +424,7 @@ func TestTxnRecoveryCrashControllerAtEveryFailpoint(t *testing.T) {
 			}
 			class := txnClasses[i%len(txnClasses)]
 			t.Run(fmt.Sprintf("%d/%s/%s", trigger, p, class.name), func(t *testing.T) {
+				t.Parallel() // failpoints are independent worlds (task 365)
 				r := newTxnRecovery(t, seeds[i%len(seeds)], class, SeedClasses[i%len(SeedClasses)], trigger)
 				before, _ := r.verdict()
 				r.tw.CrashAt = p
@@ -439,6 +442,7 @@ func TestTxnRecoveryCrashControllerAtEveryFailpoint(t *testing.T) {
 // failpoint, where the transaction verdict is written and re-verified, so no
 // class depends on the rotation above for it.
 func TestTxnRecoveryEveryClassAtSelection(t *testing.T) {
+	t.Parallel()
 	var points []string
 	for _, p := range transition.ControllerPointsFor(transition.TriggerSequencer) {
 		if strings.HasPrefix(p, "L2.") {
@@ -465,6 +469,7 @@ func TestTxnRecoveryEveryClassAtSelection(t *testing.T) {
 // (class complete: a pre-crash read shows the rename) is refuted by the
 // history oracle, and so is one that applies only one participant's redo.
 func TestTxnRecoveryNegativeSuccessors(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ bug, class string }{{"reverse", "complete"}, {"half", "decision-chosen"}, {"half", "complete"}} {
 		t.Run(c.bug+"/"+c.class, func(t *testing.T) {
 			class := txnClasses[slices.IndexFunc(txnClasses, func(x txnClass) bool { return x.name == c.class })]
@@ -485,6 +490,7 @@ func TestTxnRecoveryNegativeSuccessors(t *testing.T) {
 // Negative: recorded L2 evidence that no longer matches the survey does not
 // verify after a restart: the attempt is held, and nothing is served.
 func TestTxnRecoveryChangedSelectionFailsClosed(t *testing.T) {
+	t.Parallel()
 	class := txnClasses[slices.IndexFunc(txnClasses, func(x txnClass) bool { return x.name == "decision-chosen" })]
 	r := newTxnRecovery(t, 5, class, "replied", transition.TriggerSequencer)
 	r.tw.CrashAt = "M1.before-intent"
