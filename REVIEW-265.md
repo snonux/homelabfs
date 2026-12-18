@@ -136,3 +136,71 @@ Answers to the focus questions:
 
 Verdict: BLOCKED
 ```
+
+# Review round 2 for task 265
+
+Branch `claude/worker-card-cache-eviction-7tetn4` at 41fa22d: the fix
+41fa22d on top of b97c82d, a merge of origin/main 382d2dc (j55). Reviewer
+host: `vm` (cloud).
+
+```text
+Review round 2 for task 265
+Checks run:
+- Cloud run: no `ask` CLI and no crap-check script (not run; not blockers).
+- Merge b97c82d: its change on top of main (b97c82d^2..b97c82d) is,
+  line for line, the round-1 diff fe3f2fe..5390f84. j55's finish() change
+  comes in untouched, with no conflict resolution in fsservice.
+  git merge-tree with the current origin/main (d8f479b, m55 S4b part 1)
+  is clean too.
+- go build ./... OK; go vet on fsservice, nfsfront/..., daemoncli OK.
+- go test -count=1 -race -timeout 30m on the 20 non-frozen packages whose
+  -deps -test include a changed package (now also recovery/transition from
+  main): all ok (fsservice 771 s, nfsfront 189 s, sim 240 s).
+- Without -race: controlledruntime, viewcontrol, guestbridge, runtimeprep,
+  controlledvalidation, replication/simtest: all ok.
+- Doc checks (doc size, links, doc_index check, summary_blocks verify
+  origin/main): all OK.
+- My round-1 probes, re-run under -race: TestReviewStartSweepDoesNotMaskBlock
+  now gets an error from New (previously it served in state 2). The four
+  nfsfront probes pass: READ held before Open, RENAME over a file being
+  written, idle drops racing LOOKUP, STALE after reclaim.
+- The worker's new tests pass: TestStartSweepDoesNotMaskBlock,
+  TestStartSweepNoSpaceAfterAppendFailsNew (apply hook answers NoSpace at
+  BeforeApply for the Reclaim frame just appended: New fails, cause
+  NoSpace), and TestStartSweepAdmissionRefusalKeepsOrphan
+  (Operations = receipts: New serves, the orphan keeps its 8 bytes).
+- Mutants:
+  - Round-1 mutants M1 (Holds false), M3 (no profile check), M5 (no
+    pending), M6 (end ignores unlinked) and M7 (policy ignores pins): all
+    killed again.
+  - New mutants, all killed:
+    - R1, no NoSpace/Quota tolerance: AdmissionRefusal fails, so a full
+      volume stays openable.
+    - R2, no Blocked check: both block tests fail.
+    - R3, startSweep swallows every error: both block tests fail. This
+      mutant survived in round 1.
+    - R4, admitJournal never refuses: AdmissionRefusal fails. The test
+      really goes through the admission refusal before any append.
+
+BLOCKING: none. The round-1 finding is fixed:
+- startSweep returns an error, with its cause wrapped, whenever the
+  service is Blocked. It tolerates NoSpace/Quota only from admission, while
+  the service is still not Blocked.
+- A NoSpace from apply or the store after the Reclaim frame blocks the
+  service and fails New, tested.
+- An admission refusal before any append still lets the volume open,
+  tested. A full volume therefore stays openable.
+
+NON-BLOCKING:
+- TestStartSweepAdmissionRefusalKeepsOrphan's "a frame was appended" check
+  reads s.selection.Through after New has already returned, so it cannot see
+  what the sweep did. The kept orphan and mutant R4 still prove the path.
+  Compare with the journal position before the reopen, or drop the check.
+- Durability.md now lists the crash-pinned-orphan window. Its numbers
+  (References 1024, IdleRelease 300 s, no fence before S6) match the
+  code.
+- origin/main has moved on to d8f479b (m55 S4b part 1). The branch merges
+  cleanly; the merger re-runs the tests after merging.
+
+Verdict: PASS
+```
