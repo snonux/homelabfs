@@ -2,21 +2,27 @@ package normalnode
 
 // The restart driver (task 355, the y45 split's Y5, W1 remainder;
 // Replication-protocol-W1-config.md, "Restart driver (355)"). RunRestart
-// builds one recovery.Machine for the installed closure and drives it with
-// RunRecovery, reporting every status through Replication under the install
-// it was built for. It needs readiness gating; nothing calls it unless a
-// caller asks (replication-serve only with all_origin_restart), so the
-// default path is unchanged.
+// first classifies the installed closure for this node with
+// recovery.ScopeOf (Takeover G-12, "Restart scope for 7r3"), then:
+//   - a restarted A reports WAITING(sequencer-transition) and a restarted B
+//     WAITING(partner-transition): only er3/fr3 resume them, so no restart
+//     machine is built and no collaborator is asked (review 355 round 1:
+//     for A the machine's wait set would be empty, so a local proof alone
+//     would pass EXCLUDING);
+//   - a node that is neither (an origin, a replica, or both) runs the 7r3
+//     recovery.Machine with RunRecovery, but only when the caller knows its
+//     immediate predecessor launch (RestartConfig.Previous); the lifetime
+//     store records no order of incarnations, so the daemon never knows it
+//     and that path is deferred there;
+//   - a node outside S, an authority naming this lifetime itself (a first
+//     start), or no installed authority has nothing to restart.
 //
-// Defaults (Paul's standing rule: fail closed, smallest scope):
-//   - only a node the installed authority names as A or B with an earlier
-//     incarnation is restarting (Previous is that launch); any other node,
-//     or an authority naming this lifetime, has no restart to drive;
-//   - the hint is the installed authority (control-root candidate (a)); the
-//     etcd pointer (b) is not read;
-//   - the run is bound to the install generation (ReportReadinessAt), so a
-//     later install, the same authority included, stops it at its next
-//     report.
+// It needs readiness gating; nothing calls it unless a caller asks
+// (replication-serve only with its --restart flag), so the default path is
+// unchanged. Every report is bound to the install generation
+// (ReportReadinessAt): a later install, the same authority included,
+// refuses the next report. The 7r3 machine's hint is the installed
+// authority (control-root candidate (a)); the etcd pointer (b) is not read.
 
 import (
 	"context"
@@ -28,13 +34,14 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery"
 )
 
-// ErrNoRestart reports that this lifetime has no restart to drive: no
-// installed authority, or one that names no earlier launch of this node.
+// ErrNoRestart reports that this lifetime has no restart to drive.
 var ErrNoRestart = errors.New("normalnode: no restart to drive")
 
-// RestartConfig supplies a restart Machine's collaborators and this node's
-// origin streams of the installed closure (recovery.Config). Streams gets
-// the installed authority and the predecessor launch.
+// RestartConfig supplies the 7r3 restart Machine's collaborators
+// (recovery.Config). Previous returns this node's immediate predecessor
+// launch, or false when it is not known (nothing is driven then). Streams
+// gets the installed authority and that launch. A restart of A or B uses
+// none of them.
 type RestartConfig struct {
 	Excluder  recovery.Excluder
 	Discovery recovery.Discovery
@@ -43,19 +50,20 @@ type RestartConfig struct {
 	Frontend  recovery.Frontend
 	Store     recovery.Store
 	Observed  func() record.Time
+	Previous  func(ctx context.Context) (record.Launch, bool, error)
 	Streams   func(ctx context.Context, authority record.NormalAuthority, previous record.Launch) ([]record.OriginStream, error)
 }
 
-// RunRestart drives one restart pass of the installed closure and returns
-// its last status. It refuses without readiness gating and returns
-// ErrNoRestart when there is nothing to restart; every other error is the
-// machine's, the stream lister's or a refused report.
+// RunRestart runs one restart pass of the installed closure and returns its
+// last status. It refuses without readiness gating and returns ErrNoRestart
+// when there is nothing to restart; every other error is a refused report,
+// the machine's or a collaborator's.
 func (n *Node) RunRestart(ctx context.Context, c RestartConfig) (recovery.Status, error) {
 	if n.repl == nil || n.readiness == nil {
 		return recovery.Status{}, errReadinessOff
 	}
-	if c.Streams == nil {
-		return recovery.Status{}, fmt.Errorf("normalnode: restart without a stream lister")
+	if err := ctx.Err(); err != nil {
+		return recovery.Status{}, err
 	}
 	authority, hash, generation, ok := n.repl.installedAt()
 	if !ok {
@@ -63,9 +71,23 @@ func (n *Node) RunRestart(ctx context.Context, c RestartConfig) (recovery.Status
 	}
 	id := n.lifetime.Identity()
 	successor := record.Launch{Node: id.Node, Incarnation: id.Incarnation}
-	previous, ok := previousLaunch(authority, successor)
-	if !ok {
-		return recovery.Status{}, fmt.Errorf("%w: the installed authority names no earlier launch of node %v", ErrNoRestart, successor.Node)
+	report := func(h record.Hash, s recovery.Status) error { return n.repl.ReportReadinessAt(generation, h, s) }
+	switch scope := recovery.ScopeOf(authority, successor.Node); scope.Path {
+	case recovery.SequencerTransition, recovery.PartnerTransition:
+		return transitionHold(authority, successor, scope.Path, func(s recovery.Status) error { return report(hash, s) })
+	case recovery.Restart:
+	default:
+		return recovery.Status{}, fmt.Errorf("%w: node %v is not in the installed authority's S", ErrNoRestart, successor.Node)
+	}
+	if c.Previous == nil || c.Streams == nil {
+		return recovery.Status{}, fmt.Errorf("normalnode: 7r3 restart without a predecessor or a stream lister")
+	}
+	previous, known, err := c.Previous(ctx)
+	if err != nil {
+		return recovery.Status{}, err
+	}
+	if !known {
+		return recovery.Status{}, fmt.Errorf("%w: 7r3 restart of node %v deferred: its immediate predecessor launch is not known", ErrNoRestart, successor.Node)
 	}
 	streams, err := c.Streams(ctx, authority, previous)
 	if err != nil {
@@ -82,19 +104,22 @@ func (n *Node) RunRestart(ctx context.Context, c RestartConfig) (recovery.Status
 	if err != nil {
 		return recovery.Status{}, err
 	}
-	report := func(h record.Hash, s recovery.Status) error { return n.repl.ReportReadinessAt(generation, h, s) }
 	return RunRecovery(ctx, report, hash, m)
 }
 
-// previousLaunch is this node's launch as A or B in authority when it is an
-// earlier incarnation than successor's.
-func previousLaunch(authority record.NormalAuthority, successor record.Launch) (record.Launch, bool) {
-	for _, l := range []record.Launch{authority.Sequencer, authority.OwnerPartner} {
-		if l.Node == successor.Node && l.Incarnation != successor.Incarnation && l.Incarnation.Valid() {
-			return l, true
-		}
+// transitionHold reports the G-12 hold of a restarted A or B at STARTING.
+// An authority naming this lifetime itself in that role is a first start,
+// not a restart.
+func transitionHold(authority record.NormalAuthority, successor record.Launch, path recovery.Path, report func(recovery.Status) error) (recovery.Status, error) {
+	role, reason := authority.Sequencer, recovery.ReasonSequencer
+	if path == recovery.PartnerTransition {
+		role, reason = authority.OwnerPartner, recovery.ReasonPartner
 	}
-	return record.Launch{}, false
+	if role == successor {
+		return recovery.Status{}, fmt.Errorf("%w: the installed authority names this lifetime itself", ErrNoRestart)
+	}
+	s := recovery.Status{Closure: authority.Closure, Phase: recovery.Starting, Hold: recovery.Waiting, Reason: reason}
+	return s, report(s)
 }
 
 // installedAt returns the installed authority, its hash and the install

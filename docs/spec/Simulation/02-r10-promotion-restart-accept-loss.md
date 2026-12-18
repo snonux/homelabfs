@@ -254,9 +254,10 @@ path refuses every REQUEST, G-09, on an empty baseline), so there is no
 successor-configuration stream to catch up from. Task 255 routes a
 transition's I3 through `Replication.Install`, but no daemon path builds
 that participant or runs a controller. Task 355's restart driver does not
-change this: it runs the `7r3` restart machine for a node the installed
-authority still names (RC15 "Entry": not a rejoin), and in the daemon it
-stops at WAITING(exclusion). It moves to the W1 slice that serves successor
+change this: by G-12 a restarted A or B only reports its transition hold
+(WAITING(sequencer-transition) or WAITING(partner-transition)), and the
+`7r3` machine, for a node that is neither, is a restart under a continuous A
+(RC15 "Entry": not a rejoin) and is deferred in the daemon. It moves to the W1 slice that serves successor
 writes and runs a transition in the daemon.
 
 **Setup.** The R10 world for one seeded class runs one `SEQUENCER` attempt to

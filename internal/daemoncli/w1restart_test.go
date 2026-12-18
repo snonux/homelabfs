@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -91,11 +92,12 @@ func TestServeRestartFlagRefusals(t *testing.T) {
 	}
 }
 
-// A restarted A runs one restart pass at start: it stops at
-// WAITING(exclusion) (the daemon proves no exclusion), reports it through
-// the gate (read over the admin socket) and never opens it. The pass sees
-// only the earlier lifetime's stream, not this lifetime's journal.
-func TestServeRestartFlagReportsWaiting(t *testing.T) {
+// A restarted A runs one restart pass at start: by Takeover G-12 it
+// reports WAITING(sequencer-transition) at STARTING through the gate (read
+// over the admin socket), builds no restart machine and never opens the
+// gate. The stream lister (for the deferred 7r3 path) sees only the earlier
+// lifetime's stream, not this lifetime's journal.
+func TestServeRestartFlagReportsTransitionHold(t *testing.T) {
 	s := newServeCluster(t)
 	first, log := restartSolo(t, s, 0, true, restartKeys)
 	if _, known := first.node.Readiness().Status(uuidN(12)); known || !strings.Contains(log.String(), "nothing to restart") {
@@ -119,7 +121,7 @@ func TestServeRestartFlagReportsWaiting(t *testing.T) {
 	}
 
 	serve, log := restartSolo(t, s, 0, true, restartKeys)
-	want := recovery.Status{Closure: auth.Closure, Phase: recovery.Excluding, Hold: recovery.Waiting, Reason: recovery.ReasonExclusion}
+	want := recovery.Status{Closure: auth.Closure, Phase: recovery.Starting, Hold: recovery.Waiting, Reason: recovery.ReasonSequencer}
 	if got, known := serve.node.Readiness().Status(auth.Closure); !known || got != want {
 		t.Fatalf("restart status %+v %v, want %+v; log:\n%s", got, known, want, log.String())
 	}
@@ -130,7 +132,7 @@ func TestServeRestartFlagReportsWaiting(t *testing.T) {
 	if err != nil || r.Readiness == nil || len(r.Readiness.Closures) != 1 {
 		t.Fatalf("readiness over the socket: %+v %v", r, err)
 	}
-	if c := r.Readiness.Closures[0]; c.Phase != "EXCLUDING" || c.Hold != "WAITING" || c.ServingReady || c.State != "RECOVERING" {
+	if c := r.Readiness.Closures[0]; c.Phase != "STARTING" || c.Hold != "WAITING" || c.WaitReason != recovery.ReasonSequencer || c.ServingReady || c.State != "RECOVERING" {
 		t.Fatalf("readiness row %+v", c)
 	}
 	// The lister: the earlier stream only, never this lifetime's journal.
@@ -156,26 +158,65 @@ func TestServeRestartFlagReportsWaiting(t *testing.T) {
 	if _, err := earlierStreams(t.Context(), backend, auth, previous.Node, serve.roles.Journal); err == nil {
 		t.Fatal("a foreign name was taken as a stream")
 	}
+	if err := os.Remove(bad); err != nil {
+		t.Fatal(err)
+	}
+	// A symlink or a plain file under a journal name refuses: only real
+	// directories are streams, so the current journal cannot be listed
+	// under another name.
+	journals := filepath.Join(s.configs[0].ControlDir, "normal-journal", path.Dir(segment.OriginDirectory(stream)))
+	alias := filepath.Join(journals, uuidN(77).String())
+	if err := os.Symlink(filepath.Join(journals, current.Journal.String()), alias); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := earlierStreams(t.Context(), backend, auth, previous.Node, serve.roles.Journal); err == nil {
+		t.Fatal("a symlink was taken as a stream")
+	}
+	if err := os.Remove(alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(alias, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := earlierStreams(t.Context(), backend, auth, previous.Node, serve.roles.Journal); err == nil {
+		t.Fatal("a plain file was taken as a stream")
+	}
 }
 
-// Without an earlier stream the pass is refused (recovery.New needs one):
-// it is logged, the daemon runs and no status is reported.
-func TestServeRestartFlagWithoutStreamsFailsClosed(t *testing.T) {
+// A plain origin (neither A nor B) would run the 7r3 machine, but the
+// daemon does not know its immediate predecessor launch: the pass logs that
+// there is nothing to restart, asks no collaborator and reports no status.
+func TestServeRestartFlagPlainOriginDeferred(t *testing.T) {
 	s := newServeCluster(t)
-	earlierLifetime(t, s, 0, true, restartKeys)
-	// The test's own disposable journal tree: drop the earlier lifetime's
-	// streams so none is left to recover.
-	if err := os.RemoveAll(filepath.Join(s.configs[0].ControlDir, "normal-journal", "origin-v3")); err != nil {
+	first, _ := restartSolo(t, s, 0, true, restartKeys) // an earlier lifetime of daemon 0
+	closeSolo(t, first)
+	var ids []fsapi.UUID
+	for _, c := range s.configs {
+		id, err := fsapi.ParseUUID(c.NodeID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	sorted := sortedIDs(slices.Clone(ids)...) // sortedIDs sorts in place
+	auth := record.NormalAuthority{Cluster: uuidN(1), Registry: uuidN(10), RegistryRevision: 1, RecoveryGeneration: uuidN(11), Closure: uuidN(12), ManifestVersion: 1, Admitted: sorted,
+		Volumes:   []record.NormalVolume{{Volume: uuidN(7), Generation: uuidN(14), Configuration: uuidN(15), Epoch: 1, Replicas: sorted}},
+		Sequencer: record.Launch{Node: ids[1], Incarnation: uuidN(41)}, OwnerPartner: record.Launch{Node: ids[2], Incarnation: uuidN(42)}, FenceLineage: []record.Hash{{1}}}
+	if err := normalnode.InstallAuthorityFile(s.configs[0].AllOriginAuthority, auth); err != nil {
 		t.Fatal(err)
 	}
 	serve, log := restartSolo(t, s, 0, true, restartKeys)
-	if st := serve.node.Readiness().Statuses(); len(st) != 0 || !strings.Contains(log.String(), "restart driver failed (fail closed)") {
+	if _, _, ok := serve.node.Replication().InstalledAuthority(); !ok {
+		t.Fatal("authority not installed")
+	}
+	if st := serve.node.Readiness().Statuses(); len(st) != 0 || !strings.Contains(log.String(), "nothing to restart") ||
+		!strings.Contains(log.String(), "predecessor launch is not known") {
 		t.Fatalf("statuses %+v; log:\n%s", st, log.String())
 	}
 }
 
 // Default path (task 355): without --restart no pass runs, even on a gated
-// restart of A with an earlier stream; the gate stays empty, as before the
+// restart of A with an earlier stream (no transition hold is reported); the gate stays empty, as before the
 // flag existed, and the default options leave it off.
 // TestW1KeysAbsentChangeNothing and TestNFSKeysAbsentChangeNothing cover
 // the rest of the default path unchanged (no configuration key is added).
@@ -202,16 +243,20 @@ func TestServeRestartFlagAbsentRunsNothing(t *testing.T) {
 	// The same restart with the flag reports (the flag is what runs it).
 	closeSolo(t, serve)
 	serve, _ = restartSolo(t, s, 0, true, gated)
-	if _, known := serve.node.Readiness().Status(auth.Closure); !known {
-		t.Fatal("the flag ran no pass")
+	if st, known := serve.node.Readiness().Status(auth.Closure); !known || st.Reason != recovery.ReasonSequencer {
+		t.Fatalf("the flag ran no pass: %+v", st)
 	}
 }
 
-// The daemon collaborators fail closed: no revocation, no local proof,
-// every later step refused, and only the EXCLUDING intent admitted.
+// The daemon collaborators fail closed: the predecessor is never known, no
+// revocation, no local proof, every later step refused, and only the
+// EXCLUDING intent admitted.
 func TestDaemonRestartCollaboratorsFailClosed(t *testing.T) {
 	ctx := context.Background()
 	c := daemonRestart(nil, fsapi.UUID{})
+	if l, known, err := c.Previous(ctx); known || err != nil || l != (record.Launch{}) {
+		t.Fatalf("predecessor: %v %v %v", l, known, err)
+	}
 	if l, err := c.Excluder.Revoke(ctx, []record.UUID{uuidN(1)}); l != nil || err != nil {
 		t.Fatalf("revoke: %v %v", l, err)
 	}

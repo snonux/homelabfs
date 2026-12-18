@@ -381,10 +381,11 @@ behaviour, and the single-node path zq3 tests is not changed:
   No daemon path builds it; the other participants (closers, surveyors,
   materializers, etcd, fence broker) are not in the daemon.
 - **Restart driver in the daemon.** Task 355: `replication-serve --restart`
-  (off by default) runs one `RunRecovery` pass of a `recovery.Machine`
+  (off by default) runs one restart pass
   ([Restart driver (355)](../Replication-protocol-W1-config.md#restart-driver-355)).
-  Its daemon collaborators prove no exclusion, so it stops at
-  WAITING(exclusion); every later collaborator is not wired.
+  By G-12 a restarted A or B reports its transition hold; the `7r3`
+  `recovery.Machine` for any other node is deferred in the daemon (its
+  immediate predecessor launch is not known).
 - **R07/RC15 deferrals** stay deferred, with the reasons recorded at
   [Simulation R07](../Simulation.md#returning-former-owner-scenario-r07-rc15)
   and [Takeover RC15](../Takeover.md#rc15-returning-owner-implementation-decisions):

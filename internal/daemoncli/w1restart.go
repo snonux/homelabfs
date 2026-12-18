@@ -8,16 +8,24 @@ package daemoncli
 // serve path is unchanged. A flag, not a configuration key: the pass is an
 // operator's per-start request, and the configuration schema stays as it is.
 //
-// Defaults (Paul's standing rule: fail closed, smallest scope, feature
-// deferred). The daemon has no recovery-only sessions, no local cache or
-// client proof, no discovery over EXCLUDING, no seal path to A and no
-// durable intent store yet, so its collaborators never let a restart leave
-// EXCLUDING: Revoke confirms no node and Local proves nothing, which is
-// WAITING(exclusion) for this closure only. Every later collaborator refuses
-// (errRestartNotWired) and the intent store admits only EXCLUDING, whose
-// collaborators have no side effect. The pass reports what it reached
-// through the readiness gate (observable over the admin socket) and never
-// opens it; it runs once per lifetime, since a retry cannot progress.
+// What a pass does (normalnode.RunRestart, Takeover G-12): a restarted A
+// reports WAITING(sequencer-transition) and a restarted B
+// WAITING(partner-transition), through the readiness gate (observable over
+// the admin socket), and never builds a restart machine. A node that is
+// neither would run the 7r3 machine, but the daemon does not know its
+// immediate predecessor launch (the lifetime store records no order of
+// incarnations), so that path is deferred: Previous always answers "not
+// known" and the pass logs that there is nothing to restart.
+//
+// The 7r3 collaborators below are the fail-closed wiring that path will use
+// once its predecessor is known (Paul's standing rule: fail closed,
+// smallest scope, feature deferred). The daemon has no recovery-only
+// sessions, no local cache or client proof, no discovery over EXCLUDING, no
+// seal path to A and no durable intent store yet: Revoke confirms no node
+// and Local proves nothing, which is WAITING(exclusion); every later
+// collaborator refuses (errRestartNotWired) and the intent store admits
+// only EXCLUDING, whose collaborators have no side effect. The gate is never
+// opened; a pass runs once per lifetime.
 
 import (
 	"bytes"
@@ -63,9 +71,17 @@ func (s *replicationServe) serveRestart(ctx context.Context) {
 func daemonRestart(journal segment.Backend, current fsapi.UUID) normalnode.RestartConfig {
 	return normalnode.RestartConfig{Excluder: unprovenExclusion{}, Discovery: unwiredRestart{}, Disk: unwiredRestart{}, Sequencer: unwiredRestart{},
 		Frontend: unwiredRestart{}, Store: exclusionIntents{}, Observed: func() record.Time { return fsapi.WallClock{}.Now() },
+		Previous: unknownPredecessor,
 		Streams: func(ctx context.Context, a record.NormalAuthority, previous record.Launch) ([]record.OriginStream, error) {
 			return earlierStreams(ctx, journal, a, previous.Node, current)
 		}}
+}
+
+// unknownPredecessor is the daemon's predecessor lookup: the lifetime store
+// keeps one unordered file per incarnation, so the immediate predecessor
+// launch is never known (7r3 deferred).
+func unknownPredecessor(ctx context.Context) (record.Launch, bool, error) {
+	return record.Launch{}, false, ctx.Err()
 }
 
 // earlierStreams lists node's origin streams of a's volumes on journal,
@@ -104,6 +120,9 @@ func earlierStreams(ctx context.Context, journal segment.Backend, a record.Norma
 }
 
 // readDirNames returns the entry names of dir, none when it does not exist.
+// Every entry must be a directory (no-follow metadata): a symlink or a
+// plain file under a journal name refuses, so a later Scan never follows
+// one (review 355 round 1, non-blocking).
 func readDirNames(ctx context.Context, journal segment.Backend, dir string) (_ []string, retErr error) {
 	d, err := journal.OpenDir(ctx, dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -117,6 +136,9 @@ func readDirNames(ctx context.Context, journal segment.Backend, dir string) (_ [
 	for {
 		entries, err := d.ReadDir(ctx, 64)
 		for _, e := range entries {
+			if !e.Info.Mode.IsDir() {
+				return nil, fmt.Errorf("restart driver: %s/%s is not a journal directory", dir, e.Name)
+			}
 			names = append(names, e.Name)
 		}
 		if errors.Is(err, io.EOF) {
