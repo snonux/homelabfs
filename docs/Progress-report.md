@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-18 17:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-18 18:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -321,3 +321,4 @@ working mount.
 | 12-18 15:55 | **first NFS lab window on the real machines** (agent's report): W0 to W3 passed (NFS client software on Rocky, network name pinned and proven by a clean restart, clean stop, private network prepared); stopped at W4's preview with nothing applied; rollback passed, Rocky runs again as before | W4: tool fault, its preview needs a file that only the real step creates | fix and a check of W4 to W9 for the same pattern in work; then the window runs again |
 | 12-18 16:35 | no merge; test run after d65 and g65 green; S5 part 1 being brought up to date with main (five files clash), then it merges; S6 written, in final tests; lab tool fix for W4 in work | none | nothing to steer; three cloud sessions, as budgeted |
 | 12-18 17:35 | S5 part 1 merged (a restart can reuse the store; switched off by default); S6 written, its safety review sent it back; lab tool fix in review round 6 | one cloud reviewer hung at a permission prompt; found by the sweep and replaced | nothing to steer |
+| 12-18 18:35 | lab tool fix for W4 merged; fourth lab attempt stopped at read-only W0, nothing changed: the tools count the folder kept from the third attempt as a leftover; S6: all review points fixed, second safety review running (the first found that a lost data file could have been accepted as normal) | lab window: four attempts, each stopped by a different tool fault (W0, W0, W4, W0); each got further or found a new kind of fault, so not yet a loop, but watched | S6: decided to refuse on a missing data file unless a delete explains it |
