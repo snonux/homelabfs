@@ -1,0 +1,16 @@
+# B4 (new): rocky_stop's user check on the real Rocky, 2026-12-18T12:03:49Z
+## who over the driver's ROCKY ssh (no tty, as rocky_stop runs it)
+0000000
+(od of the output above: a lone 0000000 means who printed nothing)
+## the driver line (tools/lab/nfs7-window.sh)
+745:	! grep -qv '^root ' <<<"$users" || { say "STOP $STEP: an interactive user other than root: $users"; return 1; }
+## bash: the check on empty output vs. a root-only line
+empty: STOPs (here-string of an empty value is one empty line; grep -v matches it)
+root-only: passes
+## the fake answer the tests use (tools/lab/nfs7_fixtures.py)
+393:        'who': 'root pts/0\n',  # Rocky's `who` with the operator's root ssh only: not recorded
+## component run: rocky_stop sourced from the driver, dry run, repl_idle replaced by a no-op (it STOPs on its own, see W1b.log)
+$ bash -c "source tools/lab/nfs7-window.sh; APPLY=0 RUN=nfs7-20261218-r2 E=<scratch> STEP=W1b; repl_idle() { echo 'COMPONENT CHECK: repl_idle skipped here (it STOPs: planning-error)'; }; rocky_stop; echo rc=\$?"
+COMPONENT CHECK: repl_idle skipped here (it STOPs: planning-error)
+STOP W1b: an interactive user other than root: 
+rc=1

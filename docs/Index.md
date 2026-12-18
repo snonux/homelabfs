@@ -48,6 +48,8 @@
 - [docs/Snapshots-and-restore.md](Snapshots-and-restore.md) (S): External ZFS snapshots and coordinated restore.
 - [docs/design/Storage-core.md](design/Storage-core.md) (L): Storage core design (decided, not implemented): index, block checksums, checkpoints, journal trim.
 - [docs/design/Storage-core-S4-plan.md](design/Storage-core-S4-plan.md) (M): Plan for storage step S4 (m55, l55 part 2): change list, commit split S4a/S4b, crash tests.
+- [docs/design/Storage-core-S5-plan.md](design/Storage-core-S5-plan.md) (M): Plan for k55 (storage steps S5 reuse and S6 journal trim): one floor mechanism, crash points, switches, rollback.
+- [docs/design/Storage-crash-harness.md](design/Storage-crash-harness.md) (S): Storage crash harness (a65): SIGKILL at named points, reopen oracle, hook x outcome table, findings F1/F2.
 - [docs/Platform-interfaces.md](Platform-interfaces.md) (M): Shared Go core, the FUSE adapters and guest paths.
 - [docs/adr/0001-fuse-library.md](adr/0001-fuse-library.md) (M): ADR: choice of go-fuse v2.9.0 as the FUSE binding.
 
@@ -128,8 +130,11 @@
 - [docs/Lab-operations.md](Lab-operations.md) (M): Lab operations, scripts, results and current state; read before lab work.
 - [docs/Lab-replication.md](Lab-replication.md) (S): Lab replication from f3 to f2; read before recovery.
 - [docs/lab/results/20261218-nfs7/README.md](lab/results/20261218-nfs7/README.md) (S): NFS7 window W0 fill (nfs7-20261218-r1): read-only facts, STOP with three blockers.
+- [docs/lab/results/20261218-nfs7-r2/README.md](lab/results/20261218-nfs7-r2/README.md) (M): NFS7 window W0 fill r2 (nfs7-20261218-r2): B1-B3 pass; STOP on f2 down (replication) and B4; W1/W1b dry runs.
 - [docs/lab/NFS7-window-plan.md](lab/NFS7-window-plan.md) (L): NFS7 (task a55) lab window plan: network, tools, send-queue test, hard mounts, NFS6 profile (not run).
+- [docs/lab/Emergency-E01-E04-runbook.md](lab/Emergency-E01-E04-runbook.md) (S): EW1a/EW1b (tasks l15, e65) emergency lab profiles E01-E04: preconditions and steps (not run).
 - [docs/lab/NFS7-lan-pin.md](lab/NFS7-lan-pin.md) (S): NFS7 W0 blockers B1-B3 fixed: Rocky's LAN name pin and W1b proof before the second NIC, host key alias, per-job replication check.
+- [docs/lab/NFS7-r2-fixes.md](lab/NFS7-r2-fixes.md) (S): NFS7 fixes after W0 fill r2: empty who (B4), rpcbind disabled in W1 (R1), VNC rescue path (R2), W9 record beside the fill README.
 - [docs/Lab-readiness.md](Lab-readiness.md) (S): Plan-bound boot and restoration readiness.
 - [docs/Lab-runner.md](Lab-runner.md) (M): Plan-bound lab runner (hfs-lab).
 - [docs/FreeBSD-test-lab.md](FreeBSD-test-lab.md) (S): Disposable three-VM FreeBSD lab, memory admission and cleanup.

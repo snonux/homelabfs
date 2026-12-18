@@ -211,8 +211,13 @@ def lan_problems(lan):
     row = [l.split(':') for l in raw_section('rocky-alias.txt', 'nmcli') if l.split(':')[3:4] == [up[0][0]]]
     bind = raw_section('rocky-extra.txt', 'nm enp0s5 binding')
     conf = dict(l.split(': ', 1) for l in raw_section('f3.txt', 'rocky.conf') if ': ' in l)
-    want = {'if': up[0][0], 'state': up[0][1], 'addr': up[0][2], 'conn': row[0][0], 'uuid': row[0][1],
-            'bind_if': bind[1], 'bind_mac': bind[2], 'mac': conf['network0_mac']}
+    want = {'if': up[0][0], 'state': up[0][1], 'addr': up[0][2], 'ip': up[0][2].split('/')[0],
+            'conn': row[0][0], 'uuid': row[0][1], 'bind_if': bind[1], 'bind_mac': bind[2],
+            'mac': conf['network0_mac'], 'route_default': raw_section('rocky-alias.txt', 'route')[0].rstrip()}
+    # Every field lan() returns is held against the recording (review a55b
+    # round 4: route_default and ip had no check).
+    for k in sorted(set(lan) - set(want)):
+        bad.append('lan()[%r] has no recorded check' % k)
     for k, v in want.items():
         if lan.get(k) != v:
             bad.append('lan()[%r] = %r, recorded %r' % (k, lan.get(k), v))

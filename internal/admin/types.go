@@ -4,6 +4,7 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 )
 
@@ -83,7 +84,7 @@ type Request struct {
 // status reads, replication lag only on successful lag reads (R21),
 // readiness only on successful readiness reads (R22) and transitions only on
 // successful transition reads (W1) and nfs only on successful nfs reads
-// (task 855).
+// (task 855); loss carries a served loss operation's reply (W2).
 type Response struct {
 	Version        int             `json:"version"`
 	Error          string          `json:"error,omitempty"`
@@ -92,6 +93,9 @@ type Response struct {
 	Readiness      *Readiness      `json:"readiness,omitempty"`
 	Transitions    *Transitions    `json:"transitions,omitempty"`
 	NFS            *NFS            `json:"nfs,omitempty"`
+	Loss           *LossReply      `json:"loss,omitempty"`
+	// Emergency is the reply of a served emergency operation (EW1).
+	Emergency json.RawMessage `json:"emergency,omitempty"`
 }
 
 // Event records the peer and exact target before and after control requests.
@@ -119,7 +123,9 @@ type Event struct {
 // Readiness, nil by default, admits the Read-level "readiness" observation
 // (R22) on the same terms, and Transition, nil by default, the Read-level
 // "transition" observation (RC09 Status, W1), and NFS, nil by default, the
-// Read-level "nfs" observation (task 855, NFS5).
+// Read-level "nfs" observation (task 855, NFS5). Loss, nil by default,
+// serves the accept-loss operations (W2, loss_serve.go); nil leaves them
+// unrecognized, denied and audited, and keeps the admin1.0 frame bound.
 type Config struct {
 	SocketPath                   string
 	NodeID, VolumeID, Generation string
@@ -132,4 +138,8 @@ type Config struct {
 	Readiness                    func(context.Context) (Readiness, error)
 	Transition                   func(context.Context) (Transitions, error)
 	NFS                          func(context.Context) (NFS, error)
+	Loss                         LossHandler
+	// Emergency, nil by default, serves the operations it names (EW1,
+	// emergency_serve.go); nil keeps the admin1.0 denial.
+	Emergency EmergencyService
 }

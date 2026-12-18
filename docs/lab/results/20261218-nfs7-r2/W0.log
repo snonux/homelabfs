@@ -1,0 +1,7 @@
+== W0 2026-12-18T12:00:51Z dry run
+repl: f3_to_f2_freebsd: replication status planning-error, not done
+repl: f3_to_f2_freebsd: Connectivity: reconnecting with exponential backoff (since 2026-12-18 13:53:27.270101376 +0200 EET) (hard fail in 2m35s @ 2026-12-18 14:03:27.270101376 +0200 EET)
+repl: f3_to_f2_freebsd: Status: planning-error
+repl: f3_to_f2_freebsd: Problem: rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: dial tcp 192.168.2.132:8888: i/o timeout"
+W0: replication is not DONE (see the zrepl section)
+RESULT STOP W0 (dry run: nothing to roll back)

@@ -84,7 +84,23 @@ func (a *AuditLog) Record(ctx context.Context, event Event) error {
 	if err != nil {
 		return err
 	}
-	raw = append(raw, '\n')
+	return a.append(append(raw, '\n'))
+}
+
+// RecordLine durably appends one pre-encoded audit line (W2: an accept-loss
+// LossEvent from loss.Command, or an admin1.0 Event) on the same terms as
+// Record. A line that is neither is refused without touching the file.
+func (a *AuditLog) RecordLine(ctx context.Context, line []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := validateAuditLine(line); err != nil {
+		return err
+	}
+	return a.append(append(bytes.Clone(line), '\n'))
+}
+
+func (a *AuditLog) append(raw []byte) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.failure != nil {
@@ -138,19 +154,42 @@ func validateAudit(ctx context.Context, f *os.File) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		line = bytes.TrimSpace(line)
-		if len(line) == 0 || line[0] != '{' {
-			return fmt.Errorf("audit record must be a JSON Event object")
+		if err := validateAuditLine(bytes.TrimSpace(line)); err != nil {
+			return err
 		}
-		d := json.NewDecoder(bytes.NewReader(line))
-		d.DisallowUnknownFields()
-		var event Event
-		if err := d.Decode(&event); err != nil {
-			return fmt.Errorf("invalid audit record: %w", err)
-		}
-		if err := d.Decode(new(any)); err != io.EOF {
-			return fmt.Errorf("trailing audit record data")
-		}
+	}
+	return nil
+}
+
+// validateAuditLine accepts one admin1.0 Event object or, since W2, one
+// LossEvent object that EncodeLossEvent would write.
+func validateAuditLine(line []byte) error {
+	if len(line) == 0 || line[0] != '{' || bytes.IndexByte(line, '\n') >= 0 {
+		return fmt.Errorf("audit record must be a JSON Event object")
+	}
+	var event Event
+	eventErr := strictLine(line, &event)
+	if eventErr == nil {
+		return nil
+	}
+	var loss LossEvent
+	if err := strictLine(line, &loss); err != nil {
+		return fmt.Errorf("invalid audit record: %w", eventErr)
+	}
+	if _, err := EncodeLossEvent(loss); err != nil {
+		return fmt.Errorf("invalid loss audit record: %w", err)
+	}
+	return nil
+}
+
+func strictLine(line []byte, v any) error {
+	d := json.NewDecoder(bytes.NewReader(line))
+	d.DisallowUnknownFields()
+	if err := d.Decode(v); err != nil {
+		return err
+	}
+	if err := d.Decode(new(any)); err != io.EOF {
+		return fmt.Errorf("trailing audit record data")
 	}
 	return nil
 }

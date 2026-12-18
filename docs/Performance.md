@@ -399,8 +399,9 @@ between runs (one 60 MiB run at 4.2 ms), not with size.
 
 **Still grows:** the reopen. The index is a cache rebuilt from the journal
 at every start, so start time grows with journal history (1.5 s for 4,008
-frames). That is known until storage step S5 (task k55: journal trim after a
-verified checkpoint). Rmdir, rename and reclaim times move within tens of
+frames). That is known until the journal is trimmed: S5 lets a restart
+reuse a verified checkpoint, and S6 trims the journal behind it, which is
+what bounds restart time (task k55). Rmdir, rename and reclaim times move within tens of
 microseconds and their allocations are flat; they are no longer marked as
 known failures.
 

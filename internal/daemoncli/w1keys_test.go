@@ -32,7 +32,8 @@ import (
 
 // w1KeyNames are the task 155 configuration keys.
 var w1KeyNames = []string{"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints",
-	"all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition"}
+	"all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss",
+	"all_origin_admin_policy", "all_origin_emergency"}
 
 // configName is the configuration file newServeCluster writes for c.
 func configName(c Config) string { return filepath.Join(filepath.Dir(c.ControlDir), "config.json") }
@@ -213,13 +214,14 @@ func withEtcd(c *Config) {
 func TestW1KeysNeedAllOrigin(t *testing.T) {
 	off := func(c *Config) { c.AllOrigin, c.AllOriginAuthority = false, "" }
 	refusedConfigs(t, map[string]func(*Config){
-		"readiness":  func(c *Config) { off(c); c.AllOriginReadiness = true },
-		"admin":      func(c *Config) { off(c); c.AllOriginAdmin = true },
-		"transition": func(c *Config) { off(c); c.AllOriginTransition = true },
-		"promises":   func(c *Config) { off(c); c.AllOriginPromises, c.AllOriginPromiseGeneration = true, uuidN(11).String() },
-		"generation": func(c *Config) { off(c); c.AllOriginPromiseGeneration = uuidN(11).String() },
-		"etcd ca":    func(c *Config) { off(c); c.AllOriginEtcdCA = "/ca" },
-		"etcd":       func(c *Config) { withEtcd(c); off(c) },
+		"readiness":   func(c *Config) { off(c); c.AllOriginReadiness = true },
+		"admin":       func(c *Config) { off(c); c.AllOriginAdmin = true },
+		"transition":  func(c *Config) { off(c); c.AllOriginTransition = true },
+		"accept loss": func(c *Config) { off(c); c.AllOriginAcceptLoss = true },
+		"promises":    func(c *Config) { off(c); c.AllOriginPromises, c.AllOriginPromiseGeneration = true, uuidN(11).String() },
+		"generation":  func(c *Config) { off(c); c.AllOriginPromiseGeneration = uuidN(11).String() },
+		"etcd ca":     func(c *Config) { off(c); c.AllOriginEtcdCA = "/ca" },
+		"etcd":        func(c *Config) { withEtcd(c); off(c) },
 	})
 }
 
@@ -228,6 +230,7 @@ func TestW1KeysCombinations(t *testing.T) {
 	refusedConfigs(t, map[string]func(*Config){
 		"transition without admin":        func(c *Config) { c.AllOriginReadiness, c.AllOriginTransition = true, true },
 		"transition without readiness":    func(c *Config) { c.AllOriginAdmin, c.AllOriginTransition = true, true },
+		"accept loss without admin":       func(c *Config) { c.AllOriginAcceptLoss = true },
 		"promises without generation":     func(c *Config) { c.AllOriginPromises = true },
 		"promises with a bad generation":  func(c *Config) { c.AllOriginPromises, c.AllOriginPromiseGeneration = true, "not-a-uuid" },
 		"promises with a zero generation": func(c *Config) { c.AllOriginPromises, c.AllOriginPromiseGeneration = true, fsapi.UUID{}.String() },
@@ -334,7 +337,8 @@ func TestServeAdminSocket(t *testing.T) {
 		response.Readiness != nil || response.Transitions != nil || response.ReplicationLag != nil {
 		t.Fatalf("status: %+v %v", response, err)
 	}
-	denied := []string{"readiness", "transition", "replication-lag", "formation", "test-fault", "unknown"}
+	denied := []string{"readiness", "transition", "replication-lag", "formation", "test-fault", "unknown",
+		admin.OpRecoveryEvidence, admin.OpLossPreview, admin.OpLossApprove, admin.OpAcceptLoss, admin.OpLossStatus, admin.OpLossResume}
 	for _, op := range denied {
 		response, err := admin.Call(t.Context(), socket, admin.Request{Version: 1, Operation: op, Fault: "journal-before-sync", Enabled: op == "test-fault"})
 		if err == nil || !strings.Contains(err.Error(), "control denied or unsupported") || response.Readiness != nil || response.Transitions != nil {

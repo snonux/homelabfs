@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"git.buetow.org/homelabfs/internal/failpoint"
 	"io"
 	"sync"
 	"sync/atomic"
@@ -45,6 +46,11 @@ type Config struct {
 	// IntervalBytes is the interval size I that scales the layer's cut
 	// triggers (design D7, S4b): zero is DefaultIntervalBytes.
 	IntervalBytes int64
+	// Failpoints is the crash harness's registry (storagecrash, task a65):
+	// the store hits its named points (failpoint.StorageNames) on it.
+	// Production leaves it nil; only failpoint.NewForTesting can enable a
+	// point, and a nil or disabled registry costs one load per point.
+	Failpoints *failpoint.Registry
 }
 
 // Descriptor permanently binds an allocation to its type and creation operation.

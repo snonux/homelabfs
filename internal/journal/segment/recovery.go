@@ -66,6 +66,20 @@ func recoverStream(ctx context.Context, backend Backend, stream Stream, options 
 	var tail *Tail
 	identities := make(map[record.UUID]struct{}, len(names))
 	for i, name := range names {
+		if name.first == r.Next && name.open && i == len(names)-1 && i > 0 && previous != nil {
+			// Task b65 (a65 F2): the writer died in a rotation after it
+			// created the next segment file and before its OPEN was in it.
+			abandoned, err := abandonedOpen(ctx, backend, stream, name, r.Next)
+			if err != nil {
+				return r, state, err
+			}
+			if abandoned {
+				if err := removeAbandoned(ctx, backend, stream.Directory(), name.base, options.Failpoint); err != nil {
+					return r, state, err
+				}
+				break
+			}
+		}
 		if name.first != r.Next {
 			return r, state, corrupt("segment gap/overlap at %s", name.base)
 		}
@@ -278,6 +292,60 @@ func consume(stream Stream, summary *Summary, state *scanState, r record.Record,
 	state.offset += int64(len(data))
 	summary.Last = state.last
 	return nil
+}
+
+// abandonedOpen reports whether the newest segment file, which follows a
+// verified SEAL, is an interrupted rotation (task b65): empty, or holding only
+// a torn first frame whose visible header is the OPEN this stream expects at
+// next. Such a file holds no record: every acknowledged frame is in the sealed
+// segments before it (the writer syncs the SEAL before it creates the file).
+// A complete first frame is not abandoned; scanFile then verifies it as
+// usual, so any record in the file keeps failing closed.
+func abandonedOpen(ctx context.Context, backend Backend, stream Stream, name segmentName, next uint64) (bool, error) {
+	if name.size == 0 {
+		return true, nil
+	}
+	full := stream.Directory() + "/" + name.base
+	f, err := backend.Open(ctx, full, os.O_RDONLY, 0)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = f.Close() }()
+	data, _, err := readFrame(ctx, newScanWindow(f, name.size), 0, name.size)
+	var frameErr *record.Error
+	if err == nil || !errors.As(err, &frameErr) || frameErr.Kind != record.Torn {
+		return false, nil
+	}
+	if len(data) < 144 {
+		return true, nil
+	}
+	var h record.Header
+	copy(h.Volume[:], data[32:48])
+	copy(h.Generation[:], data[48:64])
+	copy(h.Configuration[:], data[64:80])
+	h.Epoch = binary.BigEndian.Uint64(data[80:88])
+	h.Sequence = binary.BigEndian.Uint64(data[88:96])
+	copy(h.Incarnation[:], data[112:128])
+	if kind := binary.BigEndian.Uint16(data[14:16]); kind != 67 || !stream.matches(h) || h.Sequence != next || stream.Kind == 2 && h.Incarnation != stream.ReporterIncarnation {
+		return false, corrupt("incomplete first frame of %s is not this stream's next OPEN", full)
+	}
+	return true, nil
+}
+
+// removeAbandoned completes an interrupted rotation as the writer would have
+// left it before creating the file: it removes the record-free newest segment
+// file and syncs the directory, so the stream ends in its verified SEAL.
+func removeAbandoned(ctx context.Context, backend Backend, dir, base string, fail func(string) error) error {
+	if err := hit(fail, "before-remove"); err != nil {
+		return err
+	}
+	if err := backend.Unlink(ctx, dir+"/"+base); err != nil {
+		return err
+	}
+	if err := hit(fail, "after-remove"); err != nil {
+		return err
+	}
+	return syncDirectory(ctx, backend, dir, fail)
 }
 
 func defaultLimits(limits Limits) Limits {

@@ -85,9 +85,10 @@ The console check runs read-only on f3 in W0 and again at the start of
 W1b: the last `bhyve console:` line of `vm-bhyve.log`,
 `ls -l /dev/nmdm-rocky.1B` (what `vm console rocky` opens), and the fbuf
 VNC listener on 127.0.0.1:5900. W0 and W1b record that it was tried
-(`$E/W1b-console.txt`, journal `console-check tried`) and STOP if neither
-console nor VNC is there. Rocky's side records `/proc/cmdline` and the
-getty units.
+(`$E/W1b-console.txt`, journal `console-check tried`) and STOP if the VNC
+listener is not there: the nmdm console has no login on Rocky (r2, R2 in
+[NFS7-r2-fixes](NFS7-r2-fixes.md)). Rocky's side records `/proc/cmdline`
+and the getty units.
 
 If Rocky runs but SSH fails after any step (three tries), the driver
 writes `RESULT STOP <step> ROCKY-UNREACHABLE`, runs no rollback and never

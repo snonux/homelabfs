@@ -1,0 +1,9 @@
+8cce3c030c955b335b5131eb408949f81e4ba13104c88bbb84f19c9af7ab6301  /home/paul/git/homelabfs/.claude/worktrees/agent-a2710ac7297690ae8/docs/lab/results/20261218-nfs7-r2/homelabfs.bin
+cbe4b1f22f8233139d80829f882fd3c6a390c999220b91c15023e27db3e8600c  /home/paul/git/homelabfs/.claude/worktrees/agent-a2710ac7297690ae8/docs/lab/results/20261218-nfs7-r2/nfsfront.test.bin
+c22bafb3ffb10a1fafda80ceeb1f506c9a5cd52299782734886e9fc824a6f68f  /home/paul/git/homelabfs/.claude/worktrees/agent-a2710ac7297690ae8/tools/lab/vms.sh
+4e2c73d285bae21bd23e56e6a306af91e6c6353bbb2d5d0ef2c9744ed6920301  /home/paul/git/homelabfs/.claude/worktrees/agent-a2710ac7297690ae8/tools/lab/nfs7-net.sh
+8b828a51bae56fdf6db47213348b9c2f0a5d2b219907486de5e2ba186a01e2e0  /home/paul/git/homelabfs/.claude/worktrees/agent-a2710ac7297690ae8/tools/lab/nfs7-rocky.sh
+864f7dc8cd6c37a9ec3cc7130f566ade410bfdf1f3f969626fd6a594ac0b0051  /home/paul/git/homelabfs/.claude/worktrees/agent-a2710ac7297690ae8/tools/lab/nfs7-serve.sh
+9f525f083acd7b96d9e42a4c647524947671631f8de8ed9c656e59b11d3acb43  /home/paul/git/homelabfs/.claude/worktrees/agent-a2710ac7297690ae8/tools/lab/nfs7-client.sh
+bdf1836bccd718dd62e00082d8ce2c14c6f4765ddc0079396e7a5c3e01506c2d  /home/paul/git/homelabfs/.claude/worktrees/agent-a2710ac7297690ae8/tools/lab/nfs7-client.py
+7da04d79d2dca6da8be47170b2cabc334facf2c3a848085e1b8ef19e0b35ea6e  /home/paul/git/homelabfs/.claude/worktrees/agent-a2710ac7297690ae8/tools/lab/nfs7-window.sh

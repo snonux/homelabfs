@@ -8,11 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
@@ -36,30 +34,12 @@ func CallProcess(ctx context.Context, path string, request Request, pid int) (Re
 
 func callProcess(ctx context.Context, path string, request Request, expectedPID int) (Response, error) {
 	var response Response
-	if err := privateSocket(path); err != nil {
-		return response, err
-	}
-	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
+	c, err := dialPrivate(ctx, path, expectedPID)
 	if err != nil {
 		return response, err
 	}
-	defer func() { _ = conn.Close() }()
-	c := conn.(*net.UnixConn)
-	peer, err := credentials(c)
-	if err != nil {
-		return response, err
-	}
-	if peer.UID != uint32(os.Geteuid()) {
-		return response, fmt.Errorf("admin server uid mismatch")
-	}
-	if expectedPID != 0 && (peer.PID == nil || int(*peer.PID) != expectedPID) {
-		return response, fmt.Errorf("admin server process mismatch or unsupported PID credentials")
-	}
-	deadline := time.Now().Add(ioTimeout)
-	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
-		deadline = d
-	}
-	if err := c.SetDeadline(deadline); err != nil {
+	defer func() { _ = c.Close() }()
+	if err := exchangeDeadline(ctx, c); err != nil {
 		return response, err
 	}
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
