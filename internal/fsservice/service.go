@@ -687,6 +687,14 @@ func configure(c *Config) error {
 	}
 	if c.Segment.MaximumBytes == 0 {
 		c.Segment.MaximumBytes = 16 << 20
+		if c.Storage.Trim {
+			// S6, B6 (D7): segments of half the checkpoint interval, so
+			// a trim frees space within about one interval.
+			c.Segment.MaximumBytes = trimSegmentBytes
+		}
+	}
+	if c.Storage.Trim && c.Segment.Recovery.Limits.Bytes == 0 {
+		c.Segment.Recovery.Limits.Bytes = trimWindowBytes
 	}
 	c.Selection = cloneSelection(c.Selection)
 	return nil

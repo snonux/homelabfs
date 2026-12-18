@@ -1,6 +1,8 @@
 package storagecrash
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +11,8 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/failpoint"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/storage"
 )
 
@@ -168,4 +172,33 @@ func prefixed(round int, name string) string {
 		return ""
 	}
 	return fmt.Sprintf("r%d-%s", round, name)
+}
+
+// TestTrimRefusesControlledPaths (S6, B6, K9): while Trim is on, the
+// controlled cut, the journal info for it and the controlled suspend
+// (which read or rebuild from the complete history) refuse; the service
+// keeps serving.
+func TestTrimRefusesControlledPaths(t *testing.T) {
+	v := format(t, t.TempDir())
+	v.Reuse, v.Trim = true, true
+	n := attach(t, v, nil)
+	defer n.close()
+	if err := n.start(0); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if err := n.service.Controlled(ctx, profile, func(context.Context, *fsservice.ControlledCut) error { return nil }); !errors.Is(err, fsapi.Unavailable) {
+		t.Fatalf("Controlled with Trim on: %v", err)
+	}
+	if _, err := n.service.ControlledJournalInfo(ctx, profile); !errors.Is(err, fsapi.Unavailable) {
+		t.Fatalf("ControlledJournalInfo with Trim on: %v", err)
+	}
+	if _, err := n.service.SuspendControlled(ctx, 1<<20); !errors.Is(err, fsapi.Unavailable) {
+		t.Fatalf("SuspendControlled with Trim on: %v", err)
+	}
+	for i, o := range script(1, 5) {
+		if err := n.run(o, func(string) {}, func() {}); err != nil {
+			t.Fatalf("op %d after the refusals: %v", i, err)
+		}
+	}
 }

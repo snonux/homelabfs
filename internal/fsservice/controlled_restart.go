@@ -29,6 +29,9 @@ type ControlledRestart struct {
 // SuspendControlled closes the service after the runtime joined its old bridge
 // workers. It preserves every journal, catalog, payload and reservation root.
 func (s *Service) SuspendControlled(ctx context.Context, maxBytes int64) (*ControlledRestart, error) {
+	if err := s.refuseTrimmed(); err != nil {
+		return nil, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

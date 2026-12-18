@@ -125,6 +125,26 @@ func (s *Service) trimJournal(ctx context.Context, floor index.Mark) error {
 	return err
 }
 
+// Window defaults with Trim on (S6, B6; design 4.1, 5.3): 8 MiB segments
+// (D7, I/2) and a retained journal of at most 512 MiB. The window's frame
+// count is bounded by those bytes; no separate frame limit is added at S6.
+const (
+	trimSegmentBytes = 8 << 20
+	trimWindowBytes  = 512 << 20
+)
+
+// refuseTrimmed is K9 (S6, B6): the controlled cut, its journal info and
+// the controlled suspend read, export or rebuild from the complete history
+// and the catalog image 1.0, which a trimmed journal and receipt window no
+// longer have. They refuse while Trim is on: the design's minimal
+// fail-closed guard on the frozen 9p path, not new 9p work.
+func (s *Service) refuseTrimmed() error {
+	if s.config.Storage.Trim {
+		return fmt.Errorf("%w: the controlled paths need the complete journal; Storage.Trim is on (S6, K9)", fsapi.Unavailable)
+	}
+	return nil
+}
+
 // openTrim lets T2 unlink (New, once serving) or stops it for good and
 // waits for a running trim (Close, before it takes the source lock).
 func (s *Service) openTrim() {
