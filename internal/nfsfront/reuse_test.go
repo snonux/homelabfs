@@ -11,6 +11,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/nfsbudget"
 	"git.buetow.org/homelabfs/internal/nfsfront/nfsdev"
+	"git.buetow.org/homelabfs/internal/storage"
 )
 
 // newRigReusing is newRigBudget with storage step S5's Reuse switch on.
@@ -109,5 +110,47 @@ func TestReuseReopenTime(t *testing.T) {
 		checkSmall(t, c, c.mnt("/"), acked)
 		t.Logf("reuse %v: %d one-byte writes in %v; reopen in %v (reused %v)", reuse, acked, writes.Round(time.Millisecond), reopen.Round(time.Millisecond), r.vol.Service.Reuse().Reused)
 		r.stop()
+	}
+}
+
+// TestTrimAcrossRestarts (S6, B7): through the NFS front with Reuse and
+// Trim on, closed segments are unlinked while serving, and every restart
+// reuses the workspace from the trimmed journal and serves every
+// acknowledged byte.
+func TestTrimAcrossRestarts(t *testing.T) {
+	r := &rig{t: t, dir: filepath.Join(t.TempDir(), "vol"), open: func(dir string) (*nfsdev.Volume, error) {
+		return nfsdev.OpenTrimming(context.Background(), dir, nfsbudget.Default(), nfsdev.TrimSizes{SegmentBytes: 64 << 10, IntervalBytes: 16 << 10})
+	}}
+	if err := initVolume(r.dir); err != nil {
+		t.Fatal(err)
+	}
+	r.start()
+	t.Cleanup(r.stop)
+	// More than the genesis segment's 1 MiB, so later 64 KiB segments
+	// are sealed and trimmed.
+	acked := exhaustSmallWrites(t, r, 1500)
+	if acked != 1500 {
+		t.Fatalf("acked %d", acked)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for r.vol.Service.Trim().Removed == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if st := r.vol.Service.Trim(); !st.Enabled || st.Removed == 0 || st.Failures != 0 {
+		c := r.vol.Service.Status().Catalog
+		t.Logf("epoch %d floor %d next %d through %d", c.Epoch, storage.MarkSequence(c.Floor), storage.MarkSequence(c.NextFloor), storage.MarkSequence(c.Through))
+		t.Fatalf("trim status: %+v", st)
+	}
+	first := reusePointer(t, r.dir)
+	for range 2 {
+		r.restart()
+		if s := r.vol.Service.Reuse(); !s.Reused || s.Refused != "" {
+			t.Fatalf("restart did not reuse: %+v", s)
+		}
+		if got := reusePointer(t, r.dir); got != first {
+			t.Fatalf("reuse moved workspace %s -> %s", first, got)
+		}
+		c := r.dial()
+		checkSmall(t, c, c.mnt("/"), acked)
 	}
 }
