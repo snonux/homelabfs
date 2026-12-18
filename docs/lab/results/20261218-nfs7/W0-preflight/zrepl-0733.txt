@@ -1,0 +1,39 @@
+Fri 18 Dec 07:33:52 UTC 2026
+Job: f3_to_f2_freebsd
+Type: push
+
+Replication:
+   Attempt #1
+   Status: fan-out-filesystems
+   Started: 2026-12-18 09:33:17 +0200 EET (lasting 37s)
+   Progress: [=====================================>-------------] 147.5 MiB / 194.2 MiB @ 0 B/s
+   NOTE: not all steps could be size-estimated, total estimate is likely imprecise!
+   * zroot/bhyve/freebsd                 STEPPING (step 16/21, 25.8 KiB/12.2 KiB) (some steps lack size estimation) next: @zrepl_20261218_063316_000 => @zrepl_20261218_064316_000
+     zroot/bhyve/homelabfs-lab           STEPPING (step 16/21, 24.2 KiB/12.2 KiB) (some steps lack size estimation) next: @zrepl_20261218_063316_000 => @zrepl_20261218_064316_000
+     zroot/bhyve/homelabfs-lab/hfs-test0 STEPPING (step 16/21, 24.2 KiB/12.2 KiB) (some steps lack size estimation) next: @zrepl_20261218_063316_000 => @zrepl_20261218_064316_000
+     zroot/bhyve/homelabfs-lab/hfs-test1 STEPPING (step 16/21, 24.2 KiB/12.2 KiB) (some steps lack size estimation) next: @zrepl_20261218_063316_000 => @zrepl_20261218_064316_000
+     zroot/bhyve/homelabfs-lab/hfs-test2 STEPPING (step 17/21, 25.8 KiB/12.2 KiB) (some steps lack size estimation) next: @zrepl_20261218_064316_000 => @zrepl_20261218_065316_000
+     zroot/bhyve/rocky                   STEPPING (step 16/21, 147.4 MiB/194.1 MiB) (some steps lack size estimation) next: @zrepl_20261218_063316_000 => @zrepl_20261218_064316_000
+   
+Pruning Sender:
+   ...
+   
+Pruning Receiver:
+   ...
+   
+Snapshotting:
+   Type: periodic
+   Status: Waiting
+   Sleep until: 2026-12-18 09:43:16.381421998 +0200 EET
+   zroot/bhyve/freebsd                 SnapDone 0s snap name: "zrepl_20261218_073316_000"
+   zroot/bhyve/homelabfs-lab           SnapDone 0s snap name: "zrepl_20261218_073316_000"
+   zroot/bhyve/homelabfs-lab/hfs-test0 SnapDone 0s snap name: "zrepl_20261218_073316_000"
+   zroot/bhyve/homelabfs-lab/hfs-test1 SnapDone 0s snap name: "zrepl_20261218_073316_000"
+   zroot/bhyve/homelabfs-lab/hfs-test2 SnapDone 0s snap name: "zrepl_20261218_073316_000"
+   zroot/bhyve/rocky                   SnapDone 0s snap name: "zrepl_20261218_073316_000"
+   
+
+--------------------------------------------------------------------------------
+Job: local_zfs_snapshots
+
+[exited with code 0]

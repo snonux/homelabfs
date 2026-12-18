@@ -4,3 +4,6 @@ __pycache__/
 
 # Locally built PoC binary (go build in tools/poc/fuse-passthrough)
 /tools/poc/fuse-passthrough/fuse-passthrough
+
+# NFS7 window: binaries plan copies into the evidence folder (rebuild from the fill README)
+/docs/lab/results/*-nfs7/*.bin
