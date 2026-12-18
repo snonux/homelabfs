@@ -141,3 +141,39 @@ NON-BLOCKING:
 
 Verdict: BLOCKED
 ```
+
+```text
+Review round 7, re-check of the three blockers only (fix 7b3f1e44 on
+claude/worker-card-task-vyp1va). Checked in a worktree at 7b3f1e44; no long
+suite (it runs locally).
+
+Checks run:
+- shellcheck -x nfs7-window.sh (0.12.0): clean, rc 0.
+- python3 -B -m unittest test_nfs7_keep test_nfs7_tools.Static:
+  Ran 22, OK (test_nfs7_keep now has 19 tests).
+- Large-listing probe (one foreign dir followed by 3000 keep lines,
+  over 64 KiB):
+  - keep_ok gave rc=1 in 50 out of 50 runs, with "W0: an hfs-nfs7-*
+    directory exists on f3 that no record explains";
+  - before the fix it was missed in 4 out of 10 runs.
+- Mutants:
+  - K9a, keep_ok substring match: KILLED (test_other_run_dir_stops,
+    f3 and rocky);
+  - K9b, KEEP_LS substring match: KILLED
+    (test_marks_what_is_not_a_run_directory);
+  - K9c, both: KILLED;
+  - K12, undo anywhere in the journal: KILLED
+    (test_reapplied_after_rollback_stops).
+
+BLOCKING:
+1. Fixed. keep_ok reads a here-string, and the race and SC2337 are gone.
+   The Static lint test passes.
+2. Fixed. hfs-nfs7-keep.old and hfs-nfs7-keep2 stop W0 on f3 and Rocky, and
+   KEEP_LS lists hfs-nfs7-keep.old as a run dir.
+3. Fixed. A re-apply after rollback stops W0.
+No new blocking items.
+
+NON-BLOCKING: round 7's notes 1-7 stand; they were not re-checked.
+
+Verdict: PASS
+```
