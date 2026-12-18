@@ -2,6 +2,7 @@ package storagecrash
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/failpoint"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 const childEnv = "HFS_STORAGECRASH_CHILD"
@@ -45,6 +47,10 @@ type crashCase struct {
 	Ops        int
 	// CutNth is the segment.after-create hit of armRestart's first child.
 	CutNth uint64
+	// Progress plants, in every reopen's progress root, what a kill at one
+	// step of apply's progress publication leaves (progressLeftovers, task
+	// g65). The service never publishes progress at S4.
+	Progress string
 }
 
 func (c crashCase) name() string {
@@ -55,7 +61,19 @@ func (c crashCase) name() string {
 	if c.Seed != 1 {
 		s += fmt.Sprintf("/seed%d", c.Seed)
 	}
+	if c.Progress != "" {
+		s += "/progress-" + c.Progress
+	}
 	return s
+}
+
+// row is the coverage table row of the case: its point, or its progress
+// leftover.
+func (c crashCase) row() failpoint.Name {
+	if c.Progress != "" {
+		return failpoint.Name("progress." + c.Progress)
+	}
+	return c.Hook
 }
 
 // durable reports whether the in-flight command's frame is durable when
@@ -64,7 +82,9 @@ func (c crashCase) name() string {
 func (c crashCase) durable() bool {
 	switch c.Hook {
 	case failpoint.ApplyBeforeApply, failpoint.ApplyAfterApply, failpoint.StorageOverlayBuilt,
-		failpoint.StoragePayloadWritten, failpoint.StorageSumUpdated, failpoint.StorageApplyMerged:
+		failpoint.StoragePayloadWritten, failpoint.StorageSumUpdated, failpoint.StorageApplyMerged,
+		failpoint.StorageObjectDir, failpoint.StorageObjectIdentity, failpoint.StorageObjectPayload,
+		failpoint.StoragePayloadUnlinked:
 		return c.Arm != armReap
 	}
 	return false
@@ -262,10 +282,13 @@ func latestWorkspace(base string) uint64 {
 // reopen serves the volume again through the real open path in a fresh
 // workspace. At the index reset point the crashed workspace's index.db is
 // planted in the new data root; mutant keeps it there.
-func reopen(t *testing.T, v volume, mutant bool) (*node, error) {
+func reopen(t *testing.T, v volume, mutant bool, progress string) (*node, error) {
 	reg, ctl := failpoint.NewForTesting()
 	n := attach(t, v, reg)
 	k := latestWorkspace(v.Base) + 1
+	if progress != "" {
+		n.prepare = func(ws string) error { return plantProgress(ws, progress, uid(1000+k-1)) }
+	}
 	// The newest index.db of a crashed workspace (a child killed early in
 	// its start has none yet).
 	stale := ""
@@ -373,7 +396,7 @@ func runCase(t *testing.T, c crashCase, mutant bool) result {
 	// Task b65: a volume that confirmed saves always reopens, also after a
 	// kill inside a segment rotation (a65 findings F1 and F2, now handled:
 	// any refusal is a failure).
-	n, err := reopen(t, v, mutant)
+	n, err := reopen(t, v, mutant, c.Progress)
 	if err != nil {
 		return result{outFailed, err}
 	}
@@ -403,7 +426,7 @@ func runCase(t *testing.T, c crashCase, mutant bool) result {
 			return result{outFailed, fmt.Errorf("in-flight op %d (%v) lost although its frame was durable at %s", inFlight, ops[inFlight], c.Hook)}
 		}
 	}
-	if err = afterReopen(t, v, n, got, mutant); err != nil {
+	if err = afterReopen(t, v, n, got, mutant, c.Progress); err != nil {
 		return result{outFailed, err}
 	}
 	return result{outcome: outcome}
@@ -412,7 +435,7 @@ func runCase(t *testing.T, c crashCase, mutant bool) result {
 // afterReopen writes once more through the reopened service (which takes
 // the writer through any rotation the kill interrupted), stops it cleanly,
 // reopens a second time and reads everything back. It closes n.
-func afterReopen(t *testing.T, v volume, n *node, got map[string][]byte, mutant bool) error {
+func afterReopen(t *testing.T, v volume, n *node, got map[string][]byte, mutant bool, progress string) error {
 	post := []op{{Kind: "create", Name: "after-reopen"}, {Kind: "write", Name: "after-reopen", Data: []byte("written after the reopen")}}
 	want := clone(got)
 	for _, o := range post {
@@ -427,7 +450,7 @@ func afterReopen(t *testing.T, v volume, n *node, got map[string][]byte, mutant 
 		return err
 	}
 	n.close()
-	m, err := reopen(t, v, mutant)
+	m, err := reopen(t, v, mutant, progress)
 	if err != nil {
 		return fmt.Errorf("second reopen: %w", err)
 	}
@@ -477,7 +500,55 @@ func tableCases() []crashCase {
 			cs = append(cs, crashCase{Hook: p, Nth: 1, Arm: armRestart, CutNth: cut, Seed: 1, Ops: 60})
 		}
 	}
+	// Task g65: every step of the files the store creates outside the
+	// journal. The format marker and its directories (hit 1 data, hit 2
+	// journal), the index file and the root object are made at every start,
+	// so they are armed in the second start's replay; objects and payload
+	// removals during the workload.
+	add(failpoint.StorageFormatMarker, armReplay, false, 1, 2)
+	add(failpoint.StorageFormatDirs, armReplay, false, 1, 2)
+	add(failpoint.StorageIndexCreated, armReplay, false, 1)
+	for _, p := range []failpoint.Name{failpoint.StorageObjectDir, failpoint.StorageObjectIdentity, failpoint.StorageObjectPayload} {
+		add(p, armReplay, false, 1)
+		add(p, armLive, false, 1, 9)
+	}
+	add(failpoint.StoragePayloadUnlinked, armLive, false, 1, 3)
+	add(failpoint.StoragePayloadUnlinked, armReap, false, 1)
+	for _, p := range progressSteps {
+		cs = append(cs, crashCase{Hook: failpoint.ApplyAfterApply, Nth: 3, Arm: armLive, Seed: 1, Ops: ops, Progress: p})
+	}
 	return cs
+}
+
+// progressSteps are the states a kill inside apply's progress publication
+// (apply.publish: image create, write+sync, APPLIED.tmp create, write+sync,
+// rename) leaves in a retained progress root. The last two steps (APPLIED
+// renamed, directory synced) are apply.after_rename and
+// apply.applied_durable, delegated below: only SuspendRestart publishes.
+var progressSteps = []string{"image-empty", "image-written", "applied-tmp-empty", "applied-tmp-written"}
+
+// plantProgress puts the leftover of one progress publication step of the
+// previous workspace (id) into the progress root of the workspace at ws.
+func plantProgress(ws, step string, id fsapi.UUID) error {
+	dir := filepath.Join(ws, "progress")
+	image := fmt.Sprintf("image-%s-%020d.json", id.String(), 0)
+	tmp := fmt.Sprintf("APPLIED.tmp-%s-%020d", id.String(), 0)
+	written := bytes.Repeat([]byte{0x5a}, 242)
+	switch step {
+	case "image-empty":
+		return os.WriteFile(filepath.Join(dir, image), nil, 0o600)
+	case "image-written":
+		return os.WriteFile(filepath.Join(dir, image), []byte("{\"leftover image of a killed publication\"}\n"), 0o600)
+	case "applied-tmp-empty":
+		return os.WriteFile(filepath.Join(dir, tmp), nil, 0o600)
+	case "applied-tmp-written":
+		return os.WriteFile(filepath.Join(dir, tmp), written, 0o600)
+	case "applied-garbage":
+		// Not a crash state (APPLIED only appears by renaming a synced
+		// temp): the negative control of TestProgressPlantReachesOpen.
+		return os.WriteFile(filepath.Join(dir, "APPLIED"), written, 0o600)
+	}
+	return fmt.Errorf("unknown progress step %q", step)
 }
 
 // segmentPoints are the segment writer's rotation stages (4.1): the SEAL is
@@ -488,6 +559,14 @@ var segmentPoints = []failpoint.Name{"segment.before-rename", "segment.before-cr
 // removePoints are recovery's stages when it removes the abandoned segment
 // an after-create kill left (task b65): before and after the unlink.
 var removePoints = []failpoint.Name{"segment.before-remove", "segment.after-remove"}
+
+// startOnly are the points only a start reaches (its fresh workspace's
+// format, index and root object); the seeded soak arms during the workload,
+// so it leaves them to the table. The hard limit needs a slow commit.
+var startOnly = map[failpoint.Name]bool{
+	failpoint.StorageHardLimitWait: true, failpoint.StorageIndexReset: true,
+	failpoint.StorageFormatMarker: true, failpoint.StorageFormatDirs: true, failpoint.StorageIndexCreated: true,
+}
 
 // delegated are the points the service never reaches, with the test that
 // covers them: SuspendRestart's boundaries (no service path calls it at
@@ -527,7 +606,12 @@ func TestCrashCoverage(t *testing.T) {
 	cases := tableCases()
 	covered := map[failpoint.Name]bool{}
 	for _, c := range cases {
-		covered[c.Hook] = true
+		covered[c.row()] = true
+	}
+	for _, p := range progressSteps {
+		if !covered[failpoint.Name("progress."+p)] {
+			t.Errorf("progress step %s has no case", p)
+		}
 	}
 	for _, name := range failpoint.StorageNames() {
 		if !covered[name] && delegated[name] == "" {
@@ -546,11 +630,11 @@ func TestCrashCoverage(t *testing.T) {
 	rows := map[failpoint.Name]*row{}
 	for _, c := range cases {
 		r := results[c.name()]
-		if rows[c.Hook] == nil {
-			rows[c.Hook] = &row{outcomes: map[string]int{}}
+		if rows[c.row()] == nil {
+			rows[c.row()] = &row{outcomes: map[string]int{}}
 		}
-		rows[c.Hook].cases++
-		rows[c.Hook].outcomes[r.outcome]++
+		rows[c.row()].cases++
+		rows[c.row()].outcomes[r.outcome]++
 		switch {
 		case r.outcome == outFailed:
 			t.Errorf("%s: %v", c.name(), r.err)
@@ -560,7 +644,11 @@ func TestCrashCoverage(t *testing.T) {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n| Point | Cases | %s | %s | %s | Other |\n|---|---|---|---|---|---|\n", outNone, outApplied, outAbsent)
-	for _, name := range append(append(failpoint.StorageNames(), segmentPoints...), removePoints...) {
+	names := append(append(failpoint.StorageNames(), segmentPoints...), removePoints...)
+	for _, p := range progressSteps {
+		names = append(names, failpoint.Name("progress."+p))
+	}
+	for _, name := range names {
 		if d := delegated[name]; d != "" {
 			fmt.Fprintf(&b, "| %s | - | - | - | - | delegated: %s |\n", name, d)
 			continue
@@ -583,7 +671,7 @@ func TestCrashCoverage(t *testing.T) {
 func TestStaleIndexMutantDies(t *testing.T) {
 	var cases []crashCase
 	for _, c := range tableCases() {
-		if c.Arm == armLive && (c.Hook == failpoint.StorageCommitMeta || c.Hook == failpoint.StorageLayerDropped || c.Hook == failpoint.ApplyAfterApply) {
+		if c.Arm == armLive && c.Progress == "" && (c.Hook == failpoint.StorageCommitMeta || c.Hook == failpoint.StorageLayerDropped || c.Hook == failpoint.ApplyAfterApply) {
 			cases = append(cases, c)
 		}
 	}
@@ -620,7 +708,7 @@ func TestCrashSeeds(t *testing.T) {
 	}
 	var live []failpoint.Name
 	for _, name := range failpoint.StorageNames() {
-		if delegated[name] == "" && name != failpoint.StorageHardLimitWait && name != failpoint.StorageIndexReset {
+		if delegated[name] == "" && !startOnly[name] {
 			live = append(live, name)
 		}
 	}
@@ -645,4 +733,17 @@ func TestCrashSeeds(t *testing.T) {
 		}
 	}
 	t.Logf("%d of %d seeds reached their point", reached, len(cases))
+}
+
+// TestProgressPlantReachesOpen is the negative control of the progress
+// leftovers: the same plant with a damaged APPLIED (no crash leaves one) must
+// refuse the reopen, so the leftover cases do reach the open's progress root.
+func TestProgressPlantReachesOpen(t *testing.T) {
+	r := runCase(t, crashCase{Hook: failpoint.ApplyAfterApply, Nth: 3, Arm: armLive, Seed: 1, Ops: 60, Progress: "applied-garbage"}, false)
+	// The replay checks APPLIED before it formats the data root, so the
+	// refusal comes before the index reset point.
+	if r.outcome != outFailed || r.err == nil || !strings.Contains(r.err.Error(), "not reached at start: INVALID") {
+		t.Fatalf("damaged APPLIED: outcome %q (%v), want a refused reopen", r.outcome, r.err)
+	}
+	t.Logf("damaged APPLIED refused: %v", r.err)
 }
