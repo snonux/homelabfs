@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-18 04:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-18 06:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -118,8 +118,8 @@ observer's judgement (2026-12-18), not a measurement.
     (each save checks only what it touches) is merged after three review rounds. The review also
     found and fixed an older bug: in rare cases (6 of 120 test runs) a healthy volume was
     reported as damaged and blocked. The first of two parts of S4b (file list into the index) is merged: the
-    new index runs beside the old lists and is compared with them; the second part
-    switches over.
+    new index runs beside the old lists and is compared with them; the second part,
+    which switches over, is written and in its second safety review.
 - **A full volume could not be opened again** (found by `e55`, about 500 small saves
   over NFS). Rule since 12-17: a volume that confirmed saves must always open again.
   Fixed on main by the first part of S4a; only test data was affected. The journal was
@@ -288,3 +288,4 @@ working mount.
 | 12-18 02:35 | j55 merged (ordering bug in the service); 265 sent back with one point; 365 written (slow simulation test 1,379 s to 476 s, agent's figure); 355 written; S4b part 1 and lab tools being fixed | none | nothing to steer |
 | 12-18 03:35 | S4b part 1 merged; 265 passed its second review; S4b part 2 in work | lab window tools failed their second review too (two tests deleted, three planted bugs not caught); 355 sent back (conflict with a takeover rule) | none yet; the lab tools get one more round, then I look at the approach |
 | 12-18 04:05 | 265 merged (deleted files free their space); S4b part 2 well advanced; h55 and q55 written; lab window tools in a third, test-only review | none | nothing to steer |
+| 12-18 06:05 | merged since 04:05Z: 365 (slow test 23 to 8 min), lab window tools (nothing run on the lab), q55, h55, 355, 965; S4b part 2 in its second review; rehearsal script for the lab window passed, three additions required before it runs on the laptop | none | nothing to steer; three report updates skipped because merges were in progress |
