@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math/bits"
 
 	"github.com/google/btree"
@@ -71,6 +72,9 @@ func nameKeyLess(a, b entryKey) bool {
 type catalogIndex struct {
 	names  *btree.BTreeG[entryKey]
 	totals Totals // Position is filled from Store.position when read.
+	// opids maps every applied operation ID to its slot, so Apply refuses
+	// a reused ID without scanning the receipts (S4a A3).
+	opids map[fsapi.UUID]uint64
 }
 
 // rebuildIndex counts the whole catalog. Callers hold s.mu or own s alone.
@@ -79,8 +83,11 @@ func (s *Store) rebuildIndex() {
 }
 
 func fullIndex(s *Store) catalogIndex {
-	idx := catalogIndex{names: btree.NewG(32, nameKeyLess)}
+	idx := catalogIndex{names: btree.NewG(32, nameKeyLess), opids: make(map[fsapi.UUID]uint64, len(s.receipts))}
 	workstats.Visited(len(s.objects) + len(s.entries))
+	for _, r := range s.receipts {
+		idx.opids[r.ID] = r.Sequence
+	}
 	for _, o := range s.objects {
 		idx.totals.Objects++
 		idx.totals.Bytes = idx.totals.Bytes.Add(o.Attr.Size)
@@ -96,46 +103,42 @@ func fullIndex(s *Store) catalogIndex {
 	return idx
 }
 
-// advanceIndex moves the index from s's catalog to next's for one operation
-// that installCatalog applied, before the caller installs next's maps. Only
-// the objects and names the operation names can change (installCatalog writes
-// no others), so the work is bounded by the operation, not the catalog.
-// receipt is the number of receipts the caller adds with the swap.
-func (s *Store) advanceIndex(next *Store, op Operation, receipt int) {
-	ids := make(map[fsapi.ObjectID]bool, len(op.Objects)+1)
-	for _, c := range op.Objects {
-		ids[c.After.Attr.Object] = true
-	}
-	if op.Kind == Reclaim {
-		ids[op.Object] = true
-	}
+// advanceIndex moves the index from s's catalog to the overlay's for one
+// operation, before the caller merges the overlay. Only the objects and
+// names the overlay holds can change, so the work is bounded by the
+// operation, not the catalog. receipt is the number of receipts the caller
+// adds with the merge (with op's identity in opids).
+func (s *Store) advanceIndex(v *overlay, op Operation, receipt int) {
 	t := &s.index.totals
-	for id := range ids {
+	for id, now := range v.objects {
 		if o, ok := s.objects[id]; ok {
 			t.Objects--
 			t.Bytes = t.Bytes.Sub(o.Attr.Size)
 		}
-		if o, ok := next.objects[id]; ok {
+		if now != nil {
 			t.Objects++
-			t.Bytes = t.Bytes.Add(o.Attr.Size)
+			t.Bytes = t.Bytes.Add(now.Attr.Size)
 		}
-		_, was := s.retired[id]
-		_, is := next.retired[id]
-		t.Retired += boolInt(is) - boolInt(was)
 	}
-	for _, c := range op.Entries {
-		k := entryKey{c.After.Parent, c.After.Name}
+	for id := range v.retired {
+		if _, was := s.retired[id]; !was {
+			t.Retired++
+		}
+	}
+	for k, now := range v.entries {
 		old, was := s.entries[k]
-		now, is := next.entries[k]
-		t.Entries += boolInt(is) - boolInt(was)
+		t.Entries += 1 - boolInt(was)
 		if was && old.Target != nil {
 			s.index.names.Delete(k)
 		}
-		if is && now.Target != nil {
+		if now.Target != nil {
 			s.index.names.ReplaceOrInsert(k)
 		}
 	}
 	t.Receipts += receipt
+	if receipt != 0 {
+		s.index.opids[op.ID] = op.Position.Sequence
+	}
 }
 
 func boolInt(b bool) int {
@@ -159,8 +162,9 @@ func (s *Store) Totals(ctx context.Context) (Totals, error) {
 }
 
 // VerifyIndex recounts the whole catalog and compares the result with the
-// running totals and the secondary name order. A mismatch closes the store's
-// read gate and returns an IO error: the service refuses to open on it.
+// running totals, the secondary name order and the operation IDs. A
+// mismatch closes the store's read gate and returns an IO error: the
+// service refuses to open on it.
 func (s *Store) VerifyIndex(ctx context.Context) (Totals, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -168,7 +172,7 @@ func (s *Store) VerifyIndex(ctx context.Context) (Totals, error) {
 		return Totals{}, err
 	}
 	full := fullIndex(s)
-	same := full.totals == s.index.totals && full.names.Len() == s.index.names.Len()
+	same := full.totals == s.index.totals && full.names.Len() == s.index.names.Len() && maps.Equal(full.opids, s.index.opids)
 	if same {
 		full.names.Ascend(func(k entryKey) bool {
 			same = s.index.names.Has(k)

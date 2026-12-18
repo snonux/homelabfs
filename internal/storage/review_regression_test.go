@@ -108,8 +108,11 @@ func TestConfiguredLargeImageLimitsRoundtripAndPublication(t *testing.T) {
 		image.Receipts[i] = Receipt{Sequence: uint64(i) + 1, ID: uuid(uint64(i) + 100000)}
 	}
 	limits := Limits{Operations: operations}
-	if _, err := EncodeImage(image, Limits{}); err == nil {
-		t.Fatal("default admission cap ignored")
+	// Since storage step S4a (plan P3) Limits.Operations is an admission
+	// rule only: an image over it encodes, decodes and opens, so a suspend
+	// or restore never refuses on a count. The byte limit still applies.
+	if _, err := EncodeImage(image, Limits{}); err != nil {
+		t.Fatalf("an image over the default Limits.Operations: %v", err)
 	}
 	raw, err := EncodeImage(image, limits)
 	if err != nil {

@@ -331,7 +331,7 @@ func validateImage(image Image, limits Limits) error {
 		}
 		s.retired[d.Object] = d
 	}
-	if len(image.Receipts) > s.config.Limits.Operations || uint64(len(image.Receipts)) != image.Position.Sequence {
+	if uint64(len(image.Receipts)) != image.Position.Sequence {
 		return fsapi.Invalid
 	}
 	ids := map[fsapi.UUID]bool{}

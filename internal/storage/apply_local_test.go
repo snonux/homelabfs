@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"fmt"
 	"math/rand/v2"
 	"reflect"
@@ -42,10 +43,10 @@ func catalogOf(s *Store) catalogState {
 func referenceApply(s *Store, op Operation) (catalogState, error) {
 	op = cloneOperation(op)
 	next := s.copyCatalog()
-	if err := next.installCatalog(op); err != nil {
+	if err := next.referenceInstall(op); err != nil {
 		return catalogState{}, err
 	}
-	if err := next.validatePrimitive(s, op); err != nil {
+	if err := next.referencePrimitive(s, op); err != nil {
 		return catalogState{}, err
 	}
 	if err := next.validateCatalog(); err != nil {
@@ -695,22 +696,21 @@ func applyWorkAt(t *testing.T, kind Kind, others int) (uint64, time.Duration) {
 }
 
 // applyKnownFailures marks operation kinds whose Apply work grows with the
-// catalog today, with the step that fixes them. The write row turns on with
-// local apply (A3); rmdir, rename and reclaim still scan every name or pin
-// after A3 and turn on with the index catalog (S4b: ent and pinobj range
-// reads).
+// catalog today, with the step that fixes them. The write row turned on
+// with local apply (S4a A3). Rmdir and rename check emptiness by one seek
+// since A3, but still count the parent's live names for its link count, and
+// reclaim scans every pin and name: all three turn on with the index
+// catalog (S4b: ent and pinobj range reads).
 var applyKnownFailures = map[string]string{
-	"write":   "S4a A3: local apply",
-	"rmdir":   "S4b: emptiness from an ent range read",
-	"rename":  "S4b: emptiness from an ent range read",
+	"rmdir":   "S4b: parent link count from an ent range read",
+	"rename":  "S4b: parent link count from an ent range read",
 	"reclaim": "S4b: pins and names by pinobj and ent range reads",
 }
 
 // reportWork applies the bound: allocated bytes within 2x+64 KiB (a copy
 // of a 2048-file catalog is far above), time within 4x+50us. A marked row
 // over the bound is skipped as a known failure; a marked row within it
-// fails on its bytes (deterministic) and only logs on its time (a timing
-// cannot prove a bound).
+// only logs (a timing cannot prove a bound).
 func reportWork(t *testing.T, row string, w opWork) {
 	t.Helper()
 	t.Logf("%s: allocated %d -> %d bytes, median time %v -> %v", row, w.smallBytes, w.largeBytes, w.smallTime, w.largeTime)
@@ -728,8 +728,6 @@ func reportWork(t *testing.T, row string, w opWork) {
 		t.Skipf("known failure (%s): work of one %s Apply grows with the catalog: %s", task, row, strings.Join(over, "; "))
 	case len(over) > 0:
 		t.Fatalf("work of one %s Apply grows with the catalog: %s", row, strings.Join(over, "; "))
-	case marked && row == "write":
-		t.Fatalf("%s is now within its bound: remove its applyKnownFailures mark (%s)", row, task)
 	case marked:
 		t.Logf("%s looks within its bound; remove its mark (%s) when the change that fixes it lands", row, task)
 	}
@@ -745,5 +743,55 @@ func TestApplyWorkBoundedByCatalog(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			reportWork(t, row.name, applyWork(t, row.kind, 16, 2048))
 		})
+	}
+}
+
+// TestNoCountLimitOnApplyOrLoad (S4a A3, plan P3, review m55-1 B1): count
+// limits are admission rules only. With Limits of two pins, two objects,
+// two names and two operations, many pins, files and released pins still
+// apply, and Export, EncodeImage, DecodeImage, Open(image), Capture and
+// Restore of that catalog all succeed: a replay, load, image or restore
+// path never refuses on a count.
+func TestNoCountLimitOnApplyOrLoad(t *testing.T) {
+	f := fixtureFor(t, "simulator")
+	f.config.Limits = Limits{Objects: 2, Entries: 2, Operations: 2, Pins: 2}
+	f.store.config.Limits = f.config.Limits
+	f.store.config.Limits.FileBytes = 16 << 20
+	for i := range 6 {
+		id := objectID(uint64(100 + i))
+		f.apply(f.create(fmt.Sprintf("n%d", i), fsapi.Regular, id))
+		f.apply(f.write(id, 0, []byte("counted at admission only")))
+		for p := range 3 {
+			pin := uuid(uint64(9000 + 10*i + p))
+			f.apply(f.pin(id, pin))
+			f.apply(f.release(pin))
+		}
+	}
+	image, err := f.store.Export(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(image.Pins) != 18 || len(image.Objects) != 7 || len(image.Receipts) != 48 {
+		t.Fatalf("catalog of %d pins, %d objects, %d receipts", len(image.Pins), len(image.Objects), len(image.Receipts))
+	}
+	raw, err := EncodeImage(image, f.config.Limits)
+	if err != nil {
+		t.Fatalf("encode over the count limits: %v", err)
+	}
+	if _, err = DecodeImage(raw, f.config.Limits); err != nil {
+		t.Fatalf("decode over the count limits: %v", err)
+	}
+	snap, err := f.store.Capture(t.Context(), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.reopen(image)
+	g := &fixture{t: t, config: f.config}
+	g.data, g.journal = freshSim(t), freshSim(t)
+	if g.store, err = Restore(t.Context(), g.data, g.journal, f.config, snap, 1<<20); err != nil {
+		t.Fatalf("restore over the count limits: %v", err)
+	}
+	if !bytes.Equal(g.read(objectID(105)), []byte("counted at admission only")) {
+		t.Fatal("restored bytes differ")
 	}
 }
