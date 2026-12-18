@@ -5,10 +5,10 @@
 > performance work or a change to the write path's cost. **Sections:** Write
 > cost must not grow with stored data (Paul, 2026-12-17; per-dimension
 > numbers, f55 journal history, S2 lazy plan, S4a, user-visible cost before
-> and after over NFS, task 065); Work scheduling and connections; Shared Go
-> core; Disk and fairness; Measurement and tests; Implemented admission
-> component; Initial transport measurements; Canary acceptance profiles. This
-> summary is not normative; the text below decides.
+> and after over NFS, task 065, and after S4, 2026-12-18); Work scheduling
+> and connections; Shared Go core; Disk and fairness; Measurement and tests;
+> Implemented admission component; Initial transport measurements; Canary
+> acceptance profiles. This summary is not normative; the text below decides.
 
 [Architecture overview](Architecture.md)
 
@@ -365,6 +365,44 @@ S4a part 2 (A3 local apply; A4 bounded reap; A5 start without `Export`).
 Rmdir, rename and reclaim scanned every name or pin, and the catalog stayed
 in memory for the life of the volume, until S4b
 ([plan](design/Storage-core-S4-plan.md)).
+
+### After storage step S4 (2026-12-18)
+
+`main` at `44fd90a3` (S4a and S4b complete: the HFSIDX 2 index is the
+catalog), same laptop and method as task 065 above, idle (load 0.6-0.9).
+NFS: `tools/lab/nfs-cost.sh`, three runs (range), guarded (task 665).
+Direct: `HFS_I55_MEASURE=1`, three runs. "065" is the table above.
+
+| Measurement | 065 | After S4 |
+|---|---|---|
+| 4 KiB write+commit, direct, history 10 / 1000 commits | 1.5 / 1.6 ms | 1.6 / 1.6-1.7 ms (one run 3.8 / 3.8 ms, noise) |
+| same, files 1 / 1000 | 1.6 / 2.3 ms | 1.6-1.7 / 1.7-1.9 ms |
+| same, stored 64 KiB / 4 MiB / 32 MiB, btrfs | 1.6 / - / 4.0 ms | 1.5-1.6 / 1.6-1.7 / 3.8-4.6 ms |
+| same, stored 64 KiB / 4 MiB / 32 MiB, tmpfs | - | 0.47-0.51 / 0.49-0.53 / 0.48-0.49 ms |
+| 4 KiB write+commit over NFS, 4 MiB file | 8.4-12.1 ms | 1.7-2.7 ms |
+| same over NFS, 4 MiB / 60 MiB stored | 9.9-10.1 / 8.3-16.9 ms | 1.7-2.6 / 1.8-4.2 ms |
+| 64 READs of 64 KiB, 4 MiB / 60 MiB stored (O_DIRECT, remounted) | 0.30-0.34 / 0.35-0.69 s | 0.01-0.02 / 0.01 s |
+| 4 MiB rewrite with fsync, 4 MiB / 60 MiB stored | 0.72-0.74 / 0.61-1.40 s | 0.18-0.29 / 0.19-0.47 s |
+| rmdir / rename / reclaim Apply, 16 vs 2048 files | grew (scans) | 35 -> 57 / 36 -> 43 / 22 -> 77 µs, allocations flat (S4b rows above) |
+| reopen after 2,000 one-byte writes (`TestNFS11F1Evidence`) | 2.6 s (after A3) | 1.5 s (two runs) |
+| nfs11 soft-default (4 MiB with fsync, `timeo=30`) | FAIL KNOWN (EIO) | PASS in 0.2 s; required since 44fd90a3 |
+
+**Flat:** every write and read row, against history, file size, number of
+files and stored data. Every work counter is equal at every point (42.7 KiB
+hashed, 8 index records, 1 fsync per 4 KiB write plus commit). The only
+time that rises is the direct 32 MiB stored-data point on btrfs. That point
+measures 5 writes right after writing 32 MiB without a sync, and the journal
+fsync waits for the page cache to flush that fill. The same point on tmpfs
+is flat (0.48-0.49 ms), and so is the NFS 60 MiB point in run 3 (1.8 ms), so
+the rise comes from the disk, not from HomelabFS work. NFS write times vary
+between runs (one 60 MiB run at 4.2 ms), not with size.
+
+**Still grows:** the reopen. The index is a cache rebuilt from the journal
+at every start, so start time grows with journal history (1.5 s for 4,008
+frames). That is known until storage step S5 (task k55: journal trim after a
+verified checkpoint). Rmdir, rename and reclaim times move within tens of
+microseconds and their allocations are flat; they are no longer marked as
+known failures.
 
 ## Work scheduling and connections
 
