@@ -160,7 +160,8 @@ func (s *Server) level(op string) Level {
 	case op == "status",
 		op == lagOperation && s.config.ReplicationLag != nil,
 		op == readinessOperation && s.config.Readiness != nil,
-		op == transitionOperation && s.config.Transition != nil:
+		op == transitionOperation && s.config.Transition != nil,
+		op == nfsOperation && s.config.NFS != nil:
 		return Read
 	case op == "test-fault":
 		return Control
@@ -184,6 +185,8 @@ func (s *Server) read(ctx context.Context, r Request, authorized bool) Response 
 		return s.readinessResponse(ctx, r)
 	case transitionOperation:
 		return s.transitionResponse(ctx, r)
+	case nfsOperation:
+		return s.nfsResponse(ctx, r)
 	}
 	status, err := s.config.Status(ctx)
 	if err != nil {

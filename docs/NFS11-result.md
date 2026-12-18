@@ -73,8 +73,9 @@ over-budget) and has not run again.
 
 ## Findings
 
-- **NFS11-F1: a serving lifetime ends after about 500 small mutations, and
-  the volume then cannot be reopened.** Every applied operation writes a
+- **NFS11-F1 (fixed by S4a A2, `m55`: 2,000 writes leave 0 images): a serving
+  lifetime ended after about 500 small mutations, and the volume then could
+  not be reopened.** Every applied operation writes a
   full progress image that grows with history, against
   `Apply.MaxProgressBytes` (256 MiB per workspace). Measured: 500 one-byte
   FILE_SYNC writes through NFS, write 500 answers NFS3ERR_NOSPC, with the 4

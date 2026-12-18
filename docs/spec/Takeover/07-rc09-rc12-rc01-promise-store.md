@@ -1,0 +1,445 @@
+# Ownership, fencing and takeover, part 7 of 10: RC09/RC12 decisions; RC01 promise persistence (P1)
+
+> **What:** part 7 of 10 of [Ownership, fencing and takeover](../Takeover.md),
+> lines 2765-3198 of the old single file, moved unchanged except rebased links
+> (task v55). **When:** for the RC09 controller skeleton, RC12 materialize and
+> install, and where a participant persists its promise (RC01 P1).
+> **Sections:** RC09 controller skeleton decisions; RC12 materialize and
+> install decisions; Where a participant persists its promise (P1). This
+> summary is not normative; the text below decides.
+
+<!-- moved text below, unchanged except rebased links (task v55) -->
+### RC09 controller skeleton decisions
+
+Status: task `mz4` (RC09), 2026-12-12. `internal/recovery/transition`
+implements the controller record codec (pinned by hand-assembled golden
+vectors), the `attempts/` and `volumes/` logs on `vfs`, and a controller that
+runs the step list above against six phase-action interfaces (Discoverer,
+Closer, Surveyor, Selector, Materializer, Installer). No participant, etcd,
+broker or serving path is wired; `Status` is not emitted (W1). RC09 found
+these gaps in the addendum and decided them; each is **decided 2026-12-12
+under the owner's delegation; the owner may override.**
+
+- **Completion of a per-participant step.** No instance-less record marks it:
+  it is complete when every instance the action names at that moment has a
+  COMPLETE. A step whose action names no instance is vacuously complete and
+  writes nothing; after a restart the action is asked again.
+- **Decision steps with no listed evidence class.** `C4`, `S4`, `S5`, `L1` and
+  `L2` may complete with empty evidence (for example `S4` when no report is
+  missing), but only after the action's `Verify` accepts it. Every other
+  step's row is read as evidence groups: every item must be of a class the row
+  names, and every group needs at least one item. Classes joined by "or" form
+  one group; a row that needs several kinds of evidence has one group per
+  kind. So `C2` needs an acknowledgement (6) and the old-authority frame ref
+  (1); `M2` and `M3` need a frame ref (1) and the receipt acknowledgement (6);
+  `I5` needs an attestation (3 or 4) and a barrier acknowledgement (6). `C3`
+  (6 or 4), `D4` (1 or 6, the lost-RAM statement) and `S3` (3 or 4) are single
+  groups of alternatives; `D5` needs class 2. Each item's locator must also
+  have the shape of the evidence table: class 1 nonempty, classes 2 and 3
+  empty, class 4 exactly 16 bytes, class 5 at least one key byte plus the
+  8-byte revision, class 6 exactly 32 bytes.
+- **Evidence check before COMPLETE.** The controller rejects evidence outside
+  the step's classes as an action defect (not a hold, not retried) and calls
+  `Verify` before writing COMPLETE. Fresh evidence that does not verify is
+  `WAITING(evidence:<ID>)`. Recorded evidence that no longer verifies after a
+  restart is `QUARANTINED(evidence:<ID>)`, because the step cannot be redone.
+- **Re-verification on resume.** A restarted controller re-verifies every
+  COMPLETE of the log, in log order, before it runs any step.
+- **Volume ownership.** `Create` writes the ATTEMPT record, then one volume
+  INTENT (`Attempt` = this attempt) per member. A member whose current owner is
+  live is refused unless the header lists the owner in `Supersedes`; then a
+  SUPERSEDED record naming the old attempt precedes the new INTENT. The owner
+  is the attempt of the last volume INTENT, unless that attempt's own log ends
+  in FINISHED or SUPERSEDED. A loaded attempt that finds a SUPERSEDED naming
+  it in a member's volume log writes SUPERSEDED in its own log and never acts.
+  `Load` completes a claim interrupted by a crash.
+- **D1 membership.** `D1`, like `D5`, compares the discovered members with the
+  header written at ordinal 1; any difference supersedes the attempt (the
+  caller starts a new attempt with the discovered closure). The
+  comparison runs only on a completing answer: a held `D1` or `D5` (for
+  example `WAITING(discovery)`) carries no members and stays held; duplicate
+  members in an answer are ignored.
+- **PARTNER hold record.** Withdrawn by SN04 (2026-12-13): a `PARTNER`
+  attempt runs the RC02b steps and writes no `WAITING(partner-steps)` HOLD.
+- **Log full.** The hold `NEEDS_OPERATOR(step-log-full)` is in memory only,
+  since its HOLD record would exceed the cap.
+- **Torn tail.** A crash inside a record write (file and directory entry
+  synced, body not) leaves a torn last record, and the log then fails closed
+  as the layout requires. RC09's crash test crashes only between records, so
+  RC13 must exercise this path.
+- **In-memory supersession.** Supersession by another attempt on the same
+  node is noticed at `Load`; a still-running attempt learns it from a
+  participant's refusal of its lower promise.
+- **Status.** A finished attempt reports `state` `SERVING` with phase
+  `SERVING` and step `V1`; a superseded attempt reports `transition` `null`
+  and `wait_reason` `superseded`.
+
+### RC12 materialize and install decisions
+
+Status: task `rz4` (RC12), 2026-12-12, pre-zq3. `internal/recovery/transition`
+implements the `MATERIALIZING` and `INSTALLING` actions (`Materialize` for
+`M1`–`M4`, `Install` for `I1`–`I5` and `V1`, `InstallLocal` for the `I3`
+participant side) against participant interfaces; `internal/journal/record`
+implements kinds 17 and 18; `sequencer.SeedReplacedA` is the replaced-A seed.
+Nothing is wired to a real participant, etcd or broker. The `PARTNER`
+steps `I6`–`I10` were added to the controller later by SN04; these RC12
+actions refuse `PARTNER` requests. Each item below is **decided 2026-12-12
+under the owner's delegation; the owner may override.**
+
+- **Kind 16 hole.** `NormalRef.Kind` widens to 1–18; 16 (reserved by RC01)
+  stays undefined: no payload decodes as 16 and a ref naming it is refused.
+- **Graph rules as a separate entry point.** `VerifyTransitionManifest` takes
+  the two manifest frames, the successor and every predecessor authority and
+  the named frames as explicit inputs; `ResolveForwarded` lets a kind-17
+  frame stand for its `Original`. `VerifyNormalGraph` is unchanged.
+  `NormalAuthority` carries no term, so the manifest graph rule checks
+  epochs only (each common volume's successor epoch exceeds the
+  predecessor's and equals `Promise.Epoch`, RC01 G-P3); term order stays the
+  promise store's rule (P2).
+- **Actions read earlier evidence from the log.** The pair, the recovery
+  refs, the successor hash and the reservation are read from the attempt
+  log's COMPLETE evidence, so a restart rebuilds identical requests. `M1`
+  records the pair as two class-6 items, one per member: the locator is the
+  member's actual launch, the digest binds the role and both launches.
+- **`M1` eligibility.** A candidate (RC03 ranking, best first) is eligible
+  when its actual incarnation answers, it is RecoveryReady and it reports
+  every durable prefix the closure recorded for that node at least as long.
+  The recorded floor is keyed by node: a different disk identity never
+  resets it, so a shorter disk with a new UUID is never eligible; a new disk
+  identity with the recorded prefix intact stays eligible (`M2`/`M3` write
+  the complete graph anyway). The first two eligible candidates on distinct
+  nodes are A and B; otherwise `WAITING(pair-unavailable)`. A recorded pair
+  on one node is `QUARANTINED(pair-not-distinct)` at `M2`/`M3`.
+- **Durable receipt.** `M2`/`M3` complete only from a receipt of the exact
+  incarnation chosen at `M1` that lists every graph ref and the node's own
+  kind-10 frame as durable (read back). Received or applied maxima are never
+  consulted: a receipt without the refs is `WAITING(receipt:<ID>)`.
+  Verification re-reads the receipt by key; a missing receipt never verifies.
+- **`M4` digests.** The second member to complete must report the digest
+  the first recorded; otherwise `QUARANTINED(view-mismatch)`.
+- **`I1`.** The successor input (built by the caller from the `D2`
+  reservation with `M1`'s pair) must name `M1`'s A and B, keep the cluster
+  and recovery generation, list exactly the header's predecessors, have a
+  promise closing one of them, and pass the epoch rule above; otherwise
+  `NEEDS_OPERATOR(successor-authority)`.
+- **`I2` manifest content.** `Transition` is the promise's transition;
+  `Reservation` and `ReservationRevision` are the digest and locator
+  revision of the `D2` class-5 item whose key ends in
+  `transitions/<attempt>`; `Recoveries` are the `M2`/`M3` frame refs;
+  `Frontend` is derived from the attempt (`FrontendFor`), so every retry
+  names the same generation.
+- **`I3`.** `InstallLocal` refuses an installation that does not name the
+  node's exact launch (a restarted node is a new incarnation), then installs
+  the authority (the RC07 floor refuses one the node's durable promise
+  closes, which is how "matching promise" is checked), then calls
+  `authz.ExpectIncarnation` for every other expected launch outside A and B.
+  At a replaced A (no predecessor names its launch as sequencer) it calls
+  `sequencer.SeedReplacedA` with the recovery's sources (only origin-held
+  prefixes count; the longest per stream; a fresh Machine only, except that
+  an identical re-seed while the Machine holds nothing else is a no-op, so
+  an `I3` retry after a lost answer completes; review round 1) and
+  re-seeds `verify.Trust` only with a cut of the successor authority. A
+  fresh successor's grants start at serial 1 without predecessor, so its
+  verifier starts with no trusted cut, and a predecessor's cut is refused.
+- **`I4`/`I5`/`V1`.** The activation read must name `M1`'s A as owner. `I5`
+  holds `QUARANTINED(frontend-not-fresh)` if the derived generation equals a
+  predecessor's, and completes from a class-3 attestation plus an
+  acknowledgement binding the generation and launch. `V1` completes from an
+  acknowledgement binding the member's own `I2` manifest ref. An answer
+  from another incarnation is `WAITING(answer:<ID>)`; a new-S node without
+  an expected incarnation is `WAITING(incarnation:<node>)`.
+
+Open after RC12: wiring to real participants and the coord client (W1),
+`PARTNER` participant actions for real nodes (SN04 added `I6`–`I10` to the
+controller only), splitting oversized reports, and `S2` writers of kind 17.
+
+## Promise persistence and positive domain close addendum (RC01)
+
+Status: specification addendum, task `dz4` (RC01 of the recovery split, dr3
+scope), 2026-12-12, revised after review round 1 (common transition counters
+P1a, one promise per predecessor P1b, etcd counter floors P1c, predecessor
+resolution, floor-before-report order, fence request withdrawal in P7).
+**Partly implemented:** P1, P1c, P1d (task v15), P2, P3 and the P5 authorizer gate by RC07
+(`internal/recovery/promise`, `authz.SetPromiseFloor`; see
+[RC07 implementation notes](08-rc01-close-and-notes.md#rc07-implementation-notes)); P6 and P7 by
+RC08 as a not-wired machine with simulator scenarios only
+(`internal/recovery/fence`; see
+[RC08 implementation notes](08-rc01-close-and-notes.md#rc08-implementation-notes)); P4 is
+unimplemented. Every decision below, including those revisions, was
+**decided 2026-12-12 under the owner's delegation; the owner may override.** It follows
+[Architecture](../../Architecture.md),
+[Cluster and ownership](../../Cluster-and-ownership.md#coordination-without-per-operation-etcd-access),
+the [multi-writer review](../../reviews/20261030-multiwriter-review.md) and the
+[task reconciliation](../../reviews/20261030-task-reconciliation.md) row `dr3`
+("durable promises and positive fencing covering all admitted
+origin/reader/cache domains; etcd grant or timeout alone never stops stale
+local/cached I/O"). It changes no existing record kind, byte, golden or
+serving-path code. The v1 rules it replaces for all-origin use are
+[Promise and history-selection rules](10-v1-controller-and-validation.md#promise-and-history-selection-rules)
+(first two paragraphs) and the gating paragraph of
+[Explicit serving authority](09-v1-authority-and-fence.md#explicit-serving-authority-no-clock-lease-assumption);
+both stay as historical v1 text. The simulator definitions of F01, F02 and
+F04 are in [Simulation](../Simulation.md#takeover-fault-scenarios-f01-f02-f04-rc01).
+The implementation owners are RC07 (promise store and stale-incarnation
+rejection) and RC08 (close/serving gate machine and the three sim scenarios).
+
+### Where a participant persists its promise (P1)
+
+The `CLOSING` row says "persist nondecreasing transition promises before
+acknowledging close" but names no site; the only exact rules are v1's.
+
+Options considered:
+
+1. **Own origin stream** as a new normal kind 16. Rejected. A promise covers
+   a closure, while a stream is per volume and per epoch directory, so the
+   promise would land in a stream of the authority it closes. Stream frames
+   are contiguous from 1, capped at 4096 per instance and cannot be released
+   until `8r3`; a node that holds no stream for some member would need one
+   just to promise. Replicating the frame gives no rollback protection either:
+   a restored pool rolls the stream back together with everything else.
+2. **Both, with the stream as the authoritative copy.** Rejected for the same
+   reasons.
+3. **Chosen: the node's control root is the acceptance site; the stream holds
+   evidence copies only.** The control root already holds the
+   installed-authority candidate (G-06) and the exclusion attestation, outside
+   payload directories, and the v1 rule "load the highest durable promise
+   before network acceptance" needs a local site read before any session
+   opens. The participant's sealed `OriginCloseReport` (and a
+   `ReportEquivalent` written for it) already embeds the exact
+   `TransitionPromise`; that copy is survey evidence, never the floor source.
+   RC07 therefore adds **no** kind-16 record.
+
+**Store layout.** One directory per volume and recovery lineage:
+`promise-v1/<cluster>/<recovery-generation>/<volume>/` in the control root.
+Each accepted promise is one exclusive, never-rewritten file
+`p<epoch20>-<term20>.hfsp`. Its bytes are a store-level envelope, not a
+normal record, in the style of `HFSNSEAL` and `HFSNEXA`:
+
+| Offset | Size | Field | Rule |
+| ---: | ---: | --- | --- |
+| 0 | 8 | magic | `HFSNPRM\0` |
+| 8 | 2 | major | 1 |
+| 10 | 2 | minor | 0 |
+| 12 | 4 | reserved | 0 |
+| 16 | 4 | total length | 24 + body + 4 |
+| 20 | 4 | body length | 48 + promise length |
+| 24 | 16 | `Cluster` | nonzero; equals the directory |
+| 40 | 16 | `RecoveryGeneration` | nonzero; equals the directory |
+| 56 | 16 | `Volume` | nonzero; equals the directory |
+| 72 | n | promise | the exact canonical normal3 field encoding of `TransitionPromise` (same rules as a record body, no record envelope) |
+| end − 4 | 4 | CRC32C | Castagnoli, over every preceding byte |
+
+`Epoch` and `Term` in the file name must equal the decoded promise. Decoding
+accepts only exact canonical bytes. The file and its parent directory are
+synced before the participant acknowledges anything that depends on the
+promise. A partial or undecodable file, or a name that does not match its
+bytes, puts that volume in `QUARANTINED`; it is preserved and never repaired
+automatically. RC07 may delete a strictly lower file of the same kind only
+after the higher file and its parent are synced. The volume's floor is defined
+in P1c below.
+
+**Transition counters (P1a).** A promise's `Epoch` and `Term` must be
+comparable with the per-volume etcd grants (`coord.Grant.History.Epoch` and
+`CoordinatorTerm`), because P3 learns floors from those grants. Today the
+allocator raises each volume by one from that volume's own floor, so the
+counters of the volumes of one closure can differ. A single promise counter
+pair can then not be checked against each volume. RC01 therefore fixes:
+
+- One transition allocates **common counters** for every volume of every
+  predecessor authority it closes: `E = 1 + max(History.Epoch)` and
+  `T = 1 + max(History.CoordinatorTerm)` over all those volumes' current
+  grants (and their policy floors). Every member's new grant records exactly
+  `(E, T)`, and every promise of the transition carries `Epoch = E` and
+  `Term = T`. Each successor `NormalVolume.Epoch` equals `E`.
+- Because every member is raised to the closure maximum, a later transition
+  over any subset or superset again exceeds every floor it meets.
+- **Obligation on RC10 (closure-wide reservation, spec gap 4) and the RC02
+  key codec:** the closure allocation must take this common floor as an input
+  and write all member grants in one etcd transaction. Until then, a
+  multi-volume transition cannot be allocated; single-volume transitions
+  already satisfy the rule with today's `Allocate`. Task `nz4` (RC10)
+  meets this obligation: `coord.Reserve` gives every member the common
+  `(E, T)`, and `coord.Activate` writes all member grants in one transaction.
+
+**One promise per predecessor (P1b).** A transition may close several
+predecessor authorities at once (a closure join; `NormalRecovery.Predecessors`
+is a list). It then issues **one `TransitionPromise` per predecessor
+authority**. All of them share `Transition`, `Epoch`, `Term` and
+`RegistryRevision`; they differ in `PredecessorAuthority` and `Exclusions`.
+A volume belongs to exactly one predecessor authority, so every volume gets
+exactly one promise from the transition, and no two promises of one
+transition ever meet at the same volume floor.
+
+**Volume scope.** A participant applies a promise to every volume of its
+predecessor authority and writes one file per volume. It acknowledges only
+after all of these files are synced. A crash between files leaves some
+volumes raised and others not; that is safe, because raising is monotonic,
+and a retry writes identical bytes (idempotent).
+
+**Resolving the predecessor.** A `TransitionPromise` names neither a cluster
+nor a generation. The participant resolves `PredecessorAuthority` to a
+`NormalAuthority` it retains (its installed authority or a retained
+predecessor, as exact `HFSNOBJ` bytes in the control root) and takes
+`Cluster`, `RecoveryGeneration` and `Volumes` from it. If the hash is unknown
+locally, the participant refuses with `UNKNOWN_PREDECESSOR`, unless the close
+request carries the exact `HFSNOBJ` authority object. It accepts that object
+only if its payload hashes to `PredecessorAuthority`, its `Cluster` and
+`RecoveryGeneration` equal the node's own, and the node is in its `Admitted`;
+it then retains the object and proceeds. Supplying an authority can only
+raise floors, never lower them.
+
+**Counter floors from etcd (P1c).** etcd grants carry counters, not promise
+bytes, so the store holds a second entry kind. A counter floor is the file
+`c<epoch20>-<term20>.hfsc` in the same volume directory, written exclusively
+and synced like a promise file:
+
+| Offset | Size | Field | Rule |
+| ---: | ---: | --- | --- |
+| 0 | 8 | magic | `HFSNPRC\0` |
+| 8 | 2 | major | 1 |
+| 10 | 2 | minor | 0 |
+| 12 | 4 | reserved | 0 |
+| 16 | 4 | total length | 24 + 112 + 4 |
+| 20 | 4 | body length | 112 |
+| 24 | 16 | `Cluster` | nonzero; equals the directory |
+| 40 | 16 | `RecoveryGeneration` | nonzero; equals the directory and `History.Generation` |
+| 56 | 16 | `Volume` | nonzero; equals the directory and `Grant.Volume` |
+| 72 | 16 | `Configuration` | `History.Configuration` of the grant |
+| 88 | 8 | `Epoch` | `History.Epoch`, at least 1 |
+| 96 | 8 | `Term` | `History.CoordinatorTerm`, at least 1 |
+| 104 | 8 | `GrantRevision` | etcd revision of the grant (`Allocation.Revision`), at least 1 |
+| 112 | 8 | `PolicyRevision` | `Grant.PolicyRevision` |
+| 120 | 16 | reserved | 0 |
+| end − 4 | 4 | CRC32C | Castagnoli, over every preceding byte |
+
+The same canonical-decode, naming and quarantine rules as for promise files
+apply. The volume's **floor** is the pair (highest promise file, highest
+counter file). Its **effective counters** are the larger `(Epoch, Term)` of
+the two; because both counters rise together in every allocation, the two
+pairs are never crossed in a valid store, and a crossed pair quarantines the
+volume.
+
+**Retirement at kind 19 (P1d).** *Decided 2026-12-13 under the owner's
+delegation (task v15, scope revised in review round 1); the owner may
+override.* A floor closes only authorities below it, so it cannot close a
+superseded authority whose restored registry reissues grants at or above the
+floor
+([S02](../Backup-policy.md#stale-clients-after-an-older-coordination-restore)).
+A node that installs a kind 19 therefore retires what that record
+supersedes on this node: **the volumes of each predecessor authority the
+record names**, in the node's generation.
+
+Scope. A kind 19 is per closure, while one node generation is shared by
+every closure the node serves. The retirement is therefore per volume, not
+per generation: a volume belongs to exactly one predecessor authority
+(P1b), so another closure's volumes, authorities and promises on the same
+node and generation are untouched. An authority of the node's generation
+that contains at least one retired volume is refused as a whole, so a
+restored registry cannot reopen a retired volume by reissuing it under
+another closure or next to other volumes.
+
+The retirement is one exclusive, never-rewritten file `retired.hfsr` in the
+volume directory, next to that volume's promise and counter files, written
+and synced like a promise file:
+
+| Offset | Size | Field | Rule |
+| ---: | ---: | --- | --- |
+| 0 | 8 | magic | `HFSNPRR\0` |
+| 8 | 2 | major | 1 |
+| 10 | 2 | minor | 0 |
+| 12 | 4 | reserved | 0 |
+| 16 | 4 | total length | 24 + 96 + 4 |
+| 20 | 4 | body length | 96 |
+| 24 | 16 | `Cluster` | nonzero; equals the directory |
+| 40 | 16 | `RecoveryGeneration` | nonzero; the superseded authority's generation; equals the directory |
+| 56 | 16 | `Volume` | nonzero; equals the directory |
+| 72 | 16 | `Successor` | nonzero; the kind 19's `NewGeneration`; differs from `RecoveryGeneration` |
+| 88 | 32 | `Loss` | SHA-256 of the exact kind-19 frame; nonzero |
+| end − 4 | 4 | CRC32C | Castagnoli, over every preceding byte |
+
+The node accepts a retirement only from a frame that decodes as a kind 19 of
+its cluster, starts another generation and names, among its `Predecessors`,
+an authority of the node's own generation that the node resolved as for a
+promise; it is called once per such predecessor. The graph and approval
+checks of the kind 19 stay with the installer. Order: every volume's file
+and directory are synced **before** the successor authority counts as
+installed; a node that finds the kind 19 again after a crash repeats the
+call, and volumes that already hold the same frame are skipped. From the
+durable entry on, the node refuses every grant, acceptance, choice, receipt
+and promise under any authority of its generation over that volume,
+whatever its epoch, and needs neither a complete startup floor nor a grant
+read to do so. The volume's floor stays as it is. A retirement entry that
+does not decode, or does not match its directory, quarantines the volume
+like any other damaged entry, which refuses at least as much.
+
+A different kind 19 for an already retired volume is refused, nothing is
+written for any volume of that predecessor, and the first entry stays. A
+correct run never asks for this: `L2` reserves the closure exclusively for
+one transition, `L6` writes that transition's frame once (a re-run reads it
+back), and from `L2` on the old generation can never be reopened, so no
+second loss transition can name the same predecessor. If it happens anyway,
+two loss records claim the same predecessor; that `L7` stops, the volume
+stays retired (safe), and the operator must resolve the two records before
+anything is installed. No automatic route replaces a retirement.
+
+**Order (P2).** Promises are comparable only within one
+`(Cluster, RecoveryGeneration)` lineage, resolved as above. For a candidate
+`N` against the floor of one volume, with effective counters `(Ef, Tf)`:
+
+| Relation | Outcome |
+| --- | --- |
+| `N` is byte-identical to the highest promise file | Duplicate: succeed without a new file. |
+| `N.Epoch > Ef` **and** `N.Term > Tf`, and `N.RegistryRevision` is at least the promise file's | Accept: write and sync, then acknowledge. |
+| `(N.Epoch, N.Term) = (Ef, Tf)`, the highest entry is a promise file, bytes differ | Conflict: refuse and report both promises; the attempt goes to `QUARANTINED`. |
+| `(N.Epoch, N.Term) = (Ef, Tf)`, the highest entry is a counter file | This is the attempt that etcd allocated while the node had not yet promised (or lost the promise to a restore). Each volume is checked against **its own** grant and floor entry: for every volume `v` of `N`'s predecessor authority, a fresh linearizable `GetGrant(v)` must return exactly `(N.Epoch, N.Term)` (the common counters of P1a), and, where `v`'s highest entry is a counter file, that grant's `Configuration` must equal **that** file's `Configuration`. Every allocation reserves a fresh configuration per volume, so configurations are never compared across volumes. If every volume passes, write the promise file for every volume. etcd serializes allocation, so only one attempt can hold those counters for those configurations. If any volume fails, refuse with `SUPERSEDED` and write nothing. Decided 2026-12-12 under the owner's delegation (review round 2); the owner may override. |
+| Anything else (lower, crossing such as higher epoch with lower or equal term, or a lower registry revision) | Refuse with `SUPERSEDED(Ef, Tf)`; the proposer's attempt must rediscover. |
+| `Ef` or `Tf` is `2^64 − 1` | No further promise is possible in this lineage: `NEEDS_OPERATOR`, recovery only through an authorized new generation. Counters never wrap. |
+| `N` resolves to a different recovery generation | Not comparable: refuse. A new generation enters only through the separately authorized loss/emergency route, never as an ordinary promise. |
+| A volume of `N`'s predecessor authority is retired (P1d) | Refuse, whatever the counters; nothing is written for any volume. |
+
+Both counters must rise strictly, matching "epochs/terms greater than every
+validated promise in that lineage" in the v1 text. Acceptance and promise
+persistence share one serialized state machine per node, as in v1: an
+acceptance that wins the race is in the report; a promise that wins refuses
+every later acceptance under the predecessor authority. A counter floor has
+the same refusing effect: the node refuses every grant, acceptance, choice
+and receipt under any authority whose `NormalVolume.Epoch` for that volume is
+below `Ef`.
+
+**Write order.** The floor file and its parent are synced **before** a close
+report or equivalent that embeds the promise is appended to the node's
+stream. So a crash between the two leaves the root ahead of the stream, never
+behind it, and the stream-above-root check in P3 fires only on real damage.
+
+**Load before accept, and no rollback (P3).** At startup, before the
+recovery-only handshake or any session is admitted, the node loads every
+floor and computes the startup floor per volume from:
+
+1. its control-root floor (promise and counter files);
+2. the `Promise` of every close report and equivalent in its own verified
+   origin streams (the evidence copies);
+3. the latest grant of that volume in etcd, read with linearizable
+   `GetGrant` once in `STARTING` (next to the G-06 (b) read). The grant is
+   never below the activated authority, because activation follows
+   allocation, so the activation registration adds nothing above it.
+
+If (2) exceeds (1), the control root was damaged or rolled back on its own
+(the write order rules out a crash). The volume goes to `QUARANTINED`,
+because the same root holds the installed authority. If the counters of (3)
+exceed the effective counters of (1), the disk was restored to an older state
+or the node missed a transition while offline. The node writes a **counter
+floor** (P1c) from that grant, treats every older authority as closed and
+continues only as a recovery-only participant. It never invents promise
+bytes. etcd is outside the storage rollback domain (an etcd snapshot restore
+is S02 and needs a new generation). If etcd is unreachable, the startup floor
+cannot be completed and the result is `WAITING(coordination)`. No
+old-authority grant, acceptance, choice or receipt is accepted while the
+floor is incomplete. So restoring an older local disk never establishes a
+lower promise, as the v1 rule requires.
+
+**Checkpoints.** The v1 text has checkpoints and replacement catalogs retain
+promised floors. Here the control-root store is outside every checkpoint,
+trim and replacement domain: no checkpoint install, trim or restore reads,
+lowers or replaces it. Whether the all-origin closure checkpoint manifest
+also embeds floors as evidence is left to RC05 (closure checkpoint layout).
+

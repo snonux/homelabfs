@@ -3,9 +3,8 @@
 > **What:** The local administrative socket, its protocol, status fields,
 > privilege levels and admin codecs. **When:** Before changing internal/admin
 > or `homelabfs status`. **Sections:** Replication lag (R21); Readiness (R22);
-> Transition (W1); Socket and authentication; Bounded protocol and audit;
-> Status semantics; Transition status fields (RC02); Explicit test fault; and
-> 4 more. This summary is not normative; the text below decides.
+> Transition (W1); NFS (855); Socket and authentication; Bounded protocol
+> and audit; Status semantics; Transition status fields (RC02); and 5 more. This summary is not normative; the text below decides.
 
 Task `uq3` implements `internal/admin` and `homelabfs status --config FILE`
 for the disposable CLI profile. This interface does not admit normal publication,
@@ -99,6 +98,23 @@ into `VolumeStatus` as the RC02 text below planned. `status` is what the
 single-node daemon zq3 tests serves; adding fields there would change its
 reply. Observation only: an attached attempt's `SERVING` opens no gate and
 reports no readiness.
+
+## NFS (855)
+
+`admin.Config.NFS` is nil by default. Then `nfs` is an unrecognized
+operation exactly as before: denied and audited (`TestNFSOffByDefault`,
+and in the daemon `TestNFSKeysAbsentChangeNothing`). Only `homelabfs
+nfs-serve` sets the hook ([Configuration](Configuration.md)). It is then a
+Read-level observation on the terms of `readiness`: authorized like
+`status`, not audited, no control fields, "nfs unavailable" for a failing
+hook. The reply carries `nfs`: `enabled`, `listen`, `client`,
+`max_connections`, `logical_bytes`, the authority's `epoch` and `serving`,
+`domain_closed` (`Authority.Quiesced`: the front end's cache domain, never a
+guest's page cache) and the front end's counters (`open_connections`,
+`accepted_connections`, `refused_connections`, `limited_connections`,
+`calls`, `jukebox_replies`, `dropped_replies`). `status` is unchanged.
+Observation only: no field opens a gate, and no operation revokes or grants
+the authority.
 
 ## Replication-serve socket (155)
 

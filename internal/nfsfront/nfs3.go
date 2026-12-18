@@ -3,7 +3,9 @@ package nfsfront
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"math"
+	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 )
@@ -129,16 +131,62 @@ func (s *Server) do(ctx context.Context, cred fsapi.Cred, cmd fsapi.Command) (fs
 	}
 	r := fsapi.NewRequest(cred)
 	if err := s.c.Service.Dispatch(ctx, r, cmd); err != nil {
-		return fsapi.Result{}, err
+		return fsapi.Result{}, s.final(cmd, err)
 	}
 	res, err := r.Completion().Wait(context.WithoutCancel(ctx))
 	if err != nil {
 		return fsapi.Result{}, err
 	}
 	if res.Code != fsapi.OK {
-		return res, res.Code
+		return res, s.final(cmd, res.Code)
 	}
 	return res, nil
+}
+
+// FinalRefuser is implemented by a service that can tell a refusal which
+// cannot end by itself (a blocked volume: refused apply, exhausted progress
+// or catalog-image allowance) from one that ends by itself (recovery, a cut
+// not yet applied). fsservice.Service implements it; Config.FinalRefusal
+// carries it (task 765).
+type FinalRefuser interface {
+	FinalRefusal() (cause fsapi.Errno, final bool)
+}
+
+// final turns Unavailable from a service that refuses for good into a final
+// error (task 565): JUKEBOX would make the client retry without end and hang
+// every process on the mount. A write whose refusal space caused answers
+// NoSpace; everything else IO. Other errors, and Unavailable while the
+// refusal is not final, pass unchanged (JUKEBOX).
+func (s *Server) final(cmd fsapi.Command, err error) error {
+	var code fsapi.Errno
+	if !errors.As(err, &code) || code != fsapi.Unavailable || s.c.FinalRefusal == nil {
+		return err
+	}
+	cause, final := s.c.FinalRefusal.FinalRefusal()
+	if !final {
+		return err
+	}
+	if (cause == fsapi.NoSpace || cause == fsapi.Quota) && writes(cmd) {
+		return fsapi.NoSpace
+	}
+	return fsapi.IO
+}
+
+// writes reports a command that stores data: WRITE opens for writing, writes
+// and syncs the written handle; SETATTR of the size truncates. COMMIT and
+// the directory and metadata commits (durability.go) sync by object, not by
+// handle, and answer IO: RFC 1813 lists NFS3ERR_NOSPC for neither COMMIT nor
+// REMOVE (task 765).
+func writes(cmd fsapi.Command) bool {
+	switch cmd.Operation {
+	case fsapi.Write, fsapi.Truncate:
+		return true
+	case fsapi.Sync:
+		return cmd.Handle != 0 && cmd.Durability == fsapi.FileDurability
+	case fsapi.Open:
+		return cmd.Flags.Access != fsapi.ReadOnly
+	}
+	return false
 }
 
 func (s *Server) attr(ctx context.Context, cred fsapi.Cred, id fsapi.ObjectID) (*fsapi.Attr, error) {
@@ -693,3 +741,7 @@ func fileID(id fsapi.ObjectID) uint64 {
 	}
 	return v
 }
+
+// finalRefusalOptional reports whether New may run without
+// Config.FinalRefusal: only in a test binary, for stub services.
+var finalRefusalOptional = testing.Testing

@@ -176,6 +176,7 @@ type Service struct {
 	state             atomic.Uint32
 	status            atomic.Pointer[Status]
 	stopReason        atomic.Pointer[string]
+	blockCause        atomic.Uint32 // fsapi.Errno of the failure that blocked serving (task 565)
 	observedSource    fsapi.Position
 	mu                sync.Mutex
 	closed            bool

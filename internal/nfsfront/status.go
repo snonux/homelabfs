@@ -32,8 +32,11 @@ const (
 
 // statusTable maps every fsapi.Errno explicitly. Unavailable and Interrupted
 // answer JUKEBOX: the client waits and retries, so no stale answer is given
-// while the service is not serving. Busy and WouldBlock have no NFSv3 code and
-// are not transient in general, so they answer IO instead of a retry loop.
+// while the service is not serving. A service that refuses for good (blocked
+// volume) never reaches this as Unavailable: Server.final turns it into IO,
+// or NoSpace for a write, because JUKEBOX would be retried without end (task
+// 565). Busy and WouldBlock have no NFSv3 code and are not transient in
+// general, so they answer IO instead of a retry loop.
 var statusTable = map[fsapi.Errno]uint32{
 	fsapi.OK:           nfs3OK,
 	fsapi.Invalid:      nfs3ErrInval,

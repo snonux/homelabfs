@@ -86,12 +86,20 @@ func TestBehaviorThreeRootStorageAndReplay(t *testing.T) {
 	send(t, local, fsapi.Command{Operation: fsapi.Write, Handle: file.Handle, Data: []byte("acknowledged three-root replay")})
 	for i, want := range []string{l.JournalRoot, l.DataRoot, l.DataRoot, l.JournalRoot, l.ControlRoot} {
 		if !containsPath(want, local.paths[i]) {
-			t.Fatalf("root %d not under %s: %s", i, want, local.paths[i])
+			t.Fatalf("root %d at %s is not under %s", i, local.paths[i], want)
 		}
-		// Root 4 is the progress root: since storage step S4a applying
-		// effects publishes nothing there (only a frozen 9p suspend does).
-		if used := nonemptyFiles(t, local.paths[i]) != 0; used != (i != 4) {
-			t.Fatalf("root %d used=%t at %s", i, used, local.paths[i])
+		// The progress root (index 4) holds no file during normal serving
+		// since storage step S4a A2 (m55): an applied effect publishes no
+		// catalog image, only a controlled suspend does. It must exist in
+		// its configured place; the other roots must hold data.
+		if i == 4 {
+			if st, err := os.Stat(local.paths[i]); err != nil || !st.IsDir() {
+				t.Fatalf("progress root %d missing at %s: %v", i, local.paths[i], err)
+			}
+			continue
+		}
+		if nonemptyFiles(t, local.paths[i]) == 0 {
+			t.Fatalf("root %d not actually used at %s", i, local.paths[i])
 		}
 	}
 	for _, forbidden := range []string{filepath.Join(c.VolumeDir, "source"), filepath.Join(filepath.Dir(local.paths[2]), "journal"), filepath.Join(filepath.Dir(local.paths[2]), "progress")} {

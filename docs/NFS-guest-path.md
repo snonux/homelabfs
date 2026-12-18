@@ -4,12 +4,12 @@
 > G1-G10, safety limits and tasks. **When:** Before any guest-path work; it
 > replaces the 9p path. **Sections:** Decision (Paul, 2026-12-17); Design; Why
 > not FreeBSD's own NFS server over the FUSE mount; What changes compared with
-> 9p; Guest gate (replaces zq3); Safety limits; Tasks; What happens to the 9p
-> work. This summary is not normative; the text below decides.
+> 9p; Guest gate (replaces zq3); Safety limits; NFS5 daemon configuration;
+> Tasks; What happens to the 9p work. This summary is not normative; the text below decides.
 
 [Direction](Direction.md) · [Architecture](Architecture.md) · [Platform interfaces](Platform-interfaces.md)
 
-Status: plan, 2026-12-17. NFS1 (`455`) has a first slice in `internal/nfsfront`, off by default, tested in Go; it ended in **GO** with a real Linux kernel client, off the lab on loopback (7 of 7 runs, go criterion), with one open finding for NFS3 ([NFS1 result](NFS1-result.md)). NFS2 (`555`) added the namespace and attribute procedures, tested in Go and with a real Linux kernel client, off the lab on loopback (23 of 23 steps, [NFS2 result](NFS2-result.md)). NFS3 (`655`) added commit-before-reply for CREATE and every NFS2 namespace and SETATTR reply, durable EXCLUSIVE CREATE, a duplicate request cache, connection deadlines and crash tests, tested in Go; NFS1-F1 is not reproduced on 7.3.4 after a clean stop (0 of 60); after a kill 2 of 20, within G8's 15 s; G8 requires a first-try umount after a clean stop and allows 15 s of retries only after a killed server ([NFS3 result](NFS3-result.md)).
+Status: plan, 2026-12-17. NFS1 (`455`) has a first slice in `internal/nfsfront`, off by default, tested in Go; it ended in **GO** with a real Linux kernel client, off the lab on loopback (7 of 7 runs, go criterion), with one open finding for NFS3 ([NFS1 result](NFS1-result.md)). NFS2 (`555`) added the namespace and attribute procedures, tested in Go and with a real Linux kernel client, off the lab on loopback (23 of 23 steps, [NFS2 result](NFS2-result.md)). NFS3 (`655`) added commit-before-reply for CREATE and every NFS2 namespace and SETATTR reply, durable EXCLUSIVE CREATE, a duplicate request cache, connection deadlines and crash tests, tested in Go; NFS1-F1 is not reproduced on 7.3.4 after a clean stop (0 of 60); after a kill 2 of 20, within G8's 15 s; G8 requires a first-try umount after a clean stop and allows 15 s of retries only after a killed server ([NFS3 result](NFS3-result.md)). NFS5 (`855`) serves it from the daemon as `homelabfs nfs-serve`, off by default, tested in Go; no kernel client has run against it yet ([NFS5 result](NFS5-result.md)).
 
 ## Decision (Paul, 2026-12-17)
 
@@ -40,6 +40,7 @@ pod → Rocky kernel NFSv3 client → host-only network → HomelabFS daemon on 
 | Network | Private host-only network, no physical uplink, no encryption | The traffic never leaves the host |
 | Admission | One listen address, one client address, reserved source ports, filter rules | AUTH_SYS lets any admitted client claim any uid, so pods must not reach the port |
 | Not serving | Answer `NFS3ERR_JUKEBOX`; the client waits and retries | Fits gated I/O during recovery; no stale answer |
+| Blocked for good | Answer `NFS3ERR_IO`, or `NFS3ERR_NOSPC` when space ran out for the data of a WRITE or a SETATTR size (COMMIT and directory commits answer IO, task 765); this holds while not serving too, where it wins over JUKEBOX (task 865); the reporter is the explicit `nfsfront.Config.FinalRefusal`, without which the front end does not start | A state that cannot end by itself must not be retried without end (task 565: JUKEBOX hung the client in state D) |
 | Guest mount | `hard`, fixed ports, stock `nfs-utils` | No custom kernel; no silent I/O errors on a short outage |
 
 ## Why not FreeBSD's own NFS server over the FUSE mount
@@ -138,6 +139,34 @@ off the lab first with the same settings.
   clean restart on its stock kernel; NFS7 checks that and plans it. Nothing on f3
   or Rocky changes before NFS1 has ended in "go".
 
+## NFS5 daemon configuration
+
+Task `855` wires the front end into the daemon as `homelabfs nfs-serve
+--config FILE --disposable-validation`. Every key is off by default and read
+only by that command; `serve` and `mount` refuse them, and with them absent
+the daemon is main's (`TestNFSKeysAbsentChangeNothing`). Defaults, safest
+first (observer decisions under Paul's standing rule):
+
+- `nfs_listen`: one IP address and port on a private network (RFC 1918 or
+  an IPv6 unique local address). The wildcard (`0.0.0.0`, `::`), loopback,
+  link-local, multicast, `255.255.255.255` and public addresses are refused.
+  That the address is on a host-only link is not checked: the operator
+  keeps the port off the LAN; loopback is admitted only inside Go tests. Port 1024-65535, not
+  2049, no default.
+- `nfs_client`: exactly one address of the same family, not the listen
+  address. Client source ports must be reserved (below 1024); no key relaxes
+  that.
+- `nfs_logical_bytes`: required; the budget comes only from `nfsbudget`
+  (4-128 MiB). There is no implicit budget.
+- `nfs_max_connections`: 1-16, default 4. Timeouts and the duplicate cache
+  keep the front end's defaults.
+- The authority is granted epoch 1 at start. A clean stop closes the server
+  first and then revokes; Revoke's nil result is the one "domain closed"
+  condition (`Quiesced`). If it is not reached, the volume stays open until
+  process exit (fail closed).
+- Status is the read-only admin operation `nfs` (`homelabfs nfs-status`);
+  `status` itself is unchanged.
+
 ## Tasks
 
 | Task | Content | After |
@@ -147,7 +176,7 @@ off the lab first with the same settings.
 | `655` NFS3 | Durability, retries, crash tests | `455` |
 | `755` NFS4 | Stable file handles, not-serving and fencing answers ([result](NFS4-result.md)) | `455` |
 | `e55` NFS11 | Volume budget above 4 MiB for NFS-served volumes | `455` |
-| `855` NFS5 | Daemon configuration, off by default | `455`, `e55` |
+| `855` NFS5 | Daemon configuration, off by default ([result](NFS5-result.md)) | `455`, `e55` |
 | `f55` | Core: commit cost must not grow with journal history | `455` |
 | `i55` | Core: measure write cost against history, file size, file count and stored data; [it must not grow](Performance.md#write-cost-must-not-grow-with-stored-data-paul-2026-12-17) | `455` |
 | `g55` | Core: commit cost must not grow with file size; profile, then design | `f55`, `i55`, `n55` |

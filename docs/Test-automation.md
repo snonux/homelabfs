@@ -5,7 +5,8 @@
 > running or adding a test suite, a lab step or a repository check.
 > Sections: approval boundary, runner contract, failure behavior, offline
 > recall workload model, one `-race` run per change, no lost tests at merge,
-> off-lab rehearsal, guest harness sweep, documentation checks.
+> off-lab rehearsal, local NFS runs, guest harness sweep, documentation
+> checks.
 
 [Native integration tests](Integration-tests.md) · [FreeBSD lab](FreeBSD-test-lab.md) · [Live smoke tests](Live-smoke-tests.md)
 
@@ -247,6 +248,13 @@ as follows:
   frozen 9p packages as separate commands, in parallel. `go test` holds back
   the results of every package listed after a slow one, so one slow package
   must never hide the others.
+- **Importers before every merge** (observer, 2026-12-17; main was broken
+  for 3.5 h because `daemoncli` was not run): the pre-merge set is the
+  changed packages plus every package that imports them, tests included
+  (`go list -deps -test` over the tree, filtered to those that reach a
+  changed package). After each storage merge the full plain suite runs on
+  merged main in the cloud (about 12 min); no further storage merge until
+  it is green.
 - **simtest and the 9p packages after the merge** (observer, 2026-12-17,
   until `replication/simtest` is faster under `-race`): before a merge run
   `simtest` without `-race`, and `-race` on the packages near the change and
@@ -316,6 +324,57 @@ a host directory, so neither saw it
 ([D45-1-enospc.md](lab/D45-1-enospc.md)). The reference rehearsal is
 `internal/fsservice/d45_logical_budget_test.go` (`go test
 ./internal/fsservice/ -run TestD45`).
+
+## Local NFS runs (task 665)
+
+**Rule.** Every `tools/lab/nfs*.sh` script that mounts NFS on a workstation
+(today nfs1-gonogo, nfs2-namespace, nfs3-f1-diag, nfs4-authority,
+nfs11-budget, nfs-cost, nfs5-daemon; any new one too) sources `tools/lab/nfs-guard.sh` and:
+
+1. **Mounts in a private mount namespace.** After its preflight the script
+   re-runs itself under `unshare --mount --propagation private` (as a normal
+   user through `sudo -n`, then back to the caller's uid and the user's
+   configured groups with `setpriv --init-groups`). The test mount exists
+   only there: no file manager, indexer or shell sees it, and it goes away
+   with the run. Only an allowlist of variables crosses (`HFS_*`, `PATH`,
+   `HOME`, locale, `TMPDIR`, Go build paths), through a mode-0600 file in
+   a private directory; no value is ever on a command line, where `ps` and
+   sudo's log would show it.
+2. **Puts the mount point under `/var/tmp` or `/run`.** The run directory
+   comes from `HFS_NFS_RUN_BASE` (default `/var/tmp`); a base that resolves
+   anywhere else, such as `/home` or a `TMPDIR` under it, is refused. A
+   symlink is followed: it is accepted only if its target is under
+   `/var/tmp` or `/run`. `TMPDIR` is no longer used for the run directory.
+3. **Runs a no-progress watchdog.** Progress is a line the script prints or
+   a server reply: `bytes_recv` (not `bytes_sent`, which also grows for a
+   soft-mount RPC that timed out unanswered) of the per-op lines for the
+   run's mounts in `/proc/self/mountstats`. After `HFS_NFS_WATCHDOG` seconds without
+   progress (default 120; nfs11-budget 300) it stops the run's own server,
+   checked by PID and command line: SIGTERM with SIGCONT, after
+   `HFS_NFS_WATCHDOG_GRACE` seconds (default 10) SIGQUIT, whose goroutine
+   dump lands in the run's `server*.err`, and SIGKILL only if that fails.
+   The soft mount then answers errors, the blocked step fails, and cleanup
+   unmounts normally. Each signal is printed as a `WATCHDOG` line and kept
+   in the run's `watchdog.log`. A knfsd comparison has no hfs server; there
+   the watchdog only reports. **Hard mounts** (NFS7 on rocky.lan, never on
+   the laptop) are not ended by a stopped server: there the watchdog must
+   fail the server, not stop it (`SIGUSR1` to `nfs-serve`, or
+   `nfs-serve --refuse-all` for a hung daemon; task 865, [NFS7 window
+   plan](lab/NFS7-window-plan.md) section 5).
+
+The normal unmount is still the first try; a forced lazy unmount stays a
+failed step. Why: on 2026-12-17 a hung soft loopback mount under
+`/home/paul/tmp` held the orchestrator and the file manager in state D for
+47 minutes (task 065).
+
+Tests: `tools/lab/test_nfs_guard.py` (run base, namespace, watchdog against
+a SIGSTOPped `hfs-nfs1-dev` and a stub that ignores SIGTERM) and
+`tools/lab/test_nfs_scripts.py` (`GuardWiring` for every `nfs*.sh`;
+`HungServer` runs each script as root against a server that stops answering
+and a mount that blocks until the server is gone).
+
+`tools/lab/nfs-cost.sh` (task 065) measures the user-visible write and read
+cost over a guarded mount; results in [Performance](Performance.md#user-visible-cost-on-main-task-065-2026-12-17).
 
 ## Guest harness sweep
 
@@ -395,7 +454,10 @@ repository root before committing a doc change:
   +10 lines and +2 KiB), which the doc's split removes; and every other
   live doc over 150 lines starts with a summary block (`> **What:** ...
   **When:** ... **Sections:** ...`, or `**Parts:**` for a split doc) in its
-  first 12 lines (task v55).
+  first 12 lines (task v55). With `--base REV` (CI passes the merge base of
+  a pull request, or the commit before a push to main) it also compares the
+  list with its version at REV: no doc newly listed, no count raised, no
+  existing margin raised.
 - `doc_index.py check`: `docs/Index.md` lists every live Markdown file once
   and every other file sits under a listed history folder; the index itself
   stays within 200 lines and 24 KiB and matches `doc_index.py write`
@@ -412,11 +474,13 @@ A live doc over 600 lines becomes an index plus parts with
 `split_doc.py split DOC` (task v55): the doc keeps its title, a summary block
 and the text before its first `##` heading; the rest moves unchanged, except
 rebased link targets, into parts under a folder named after it, each under
-600 lines with its own summary block. The index ends with a section map: an
+600 lines and within 48 KiB with its own summary block (a `##` section over
+48 KiB is cut at a `###` or `####` heading). The index ends with a section map: an
 `<a id>` per old heading, so every old `DOC.md#anchor` link still lands, one
 click from the part. The parts table gives the old line ranges for line
-citations. Each part gets its own indented line under the doc in
-`docs/Index.md` (`SPLITS` in `doc_index.py`). The split's config is in
+citations. The parts folder gets one indented line under the doc in
+`docs/Index.md` (`SPLITS` in `doc_index.py`), with the number of parts and
+their size classes; the doc's Parts table says what each part holds. The split's config is in
 `split_doc.py`; remove the doc from `oversized-docs.txt` in the same change.
 
 `check_doc_size.py` and `doc_index.py` consider only Markdown files git

@@ -1,0 +1,466 @@
+# Ownership, fencing and takeover, part 4 of 10: RC14/RC15 decisions; RC04 restart, report and accept-loss
+
+> **What:** part 4 of 10 of [Ownership, fencing and takeover](../Takeover.md),
+> lines 1454-1907 of the old single file, moved unchanged except rebased links
+> (task v55). **When:** for the RC14 and RC15 decisions, full-cluster restart,
+> exclusion after a cold reboot, the recovery evidence report and accept-loss.
+> **Sections:** RC14 promotion decisions; RC15 returning-owner implementation
+> decisions; Full-cluster restart (gr3); Exclusion after a cold reboot; Manual
+> recovery evidence report; Accept-loss command; and 1 more. This summary is
+> not normative; the text below decides.
+
+<!-- moved text below, unchanged except rebased links (task v55) -->
+### RC14 promotion decisions
+
+Status: task `vz4` (RC14 of the recovery split), 2026-12-12, pre-zq3.
+`internal/recovery/promotion` implements the pair choice (`Choose`), the R01
+owner-origin tail plan (`PlanTail`, `TailPersisted`), the R04 fetch plan and
+serving gate (`PlanFetch`, `Serve`) and the B-loss gate and R06 mapping
+(`ClassifyHead`, `PartnerGate`, `Assess`) as pure functions; the sims are in
+[Simulation](../Simulation.md#promotion-scenarios-r01-r04-r06-rc14). Nothing is
+wired to the controller's participants or the serving path (W1). Each item
+below is **decided 2026-12-12 under the owner's delegation; the owner may
+override.**
+
+- **Coverage across volumes.** "Longest verified durable coverage, compared
+  per volume" is compared lexicographically over the closure's member volumes
+  in ascending volume UUID order (selected serials per volume), never summed.
+  Dominance alone is not a total order, and a sum would trade one volume's
+  backlog for another's.
+- **Answers.** Two status answers for one node (different launches) make the
+  node ineligible for this attempt. A down node gives no answer.
+- **Returning nodes.** A candidate marked returning (a former A or B in a
+  recovery-only launch) is eligible only once its per-frame classification
+  is complete (RC15). The replaced node and the predecessor's A are B' only.
+  `FormerA` is an input: whether a `COLD` attempt passes it is RC16's
+  decision; with it set the former A is B' only.
+- **Preference.** A preferred A' that is unknown, outside some member's R,
+  the replaced node, the former A or otherwise ineligible holds
+  `NEEDS_OPERATOR(preference-refused)` and is never substituted. An eligible
+  preferred A' without a distinct B' is `WAITING(partner-unavailable)`.
+- **M1 ranking.** `Pair.Candidates` is exactly `[A', B']`, so RC12's `M1`
+  cannot fall through to a third node; a node that turns ineligible at `M1`
+  leaves `M1` in `WAITING(pair-unavailable)` and the next attempt chooses
+  again.
+- **PARTNER.** A' is the continuous A in the launch named by the predecessor;
+  only B' is ranked, excluding A's node and every revoked old-B launch (a new,
+  classified launch of the old B's node is eligible). If A does not answer in
+  that launch, `Choose` holds `NEEDS_OPERATOR(sequencer-discontinuous)` and
+  never picks another A'; the caller abandons the profile for the crash path,
+  as the `SURVEYING` row requires.
+- **Owner-origin tail (R01).** B's sealed RAM tail is the A-stream frames
+  B's acceptances name (target and dependencies) plus B's own acceptance
+  frames, which exist only in B's RAM. The plan is the union of A's intact
+  disk and that tail; identical copies are one frame. A tail frame of
+  another creator (a remote W's operation), an acceptance B did not create,
+  or a non-A frame on A's disk is `QUARANTINED(tail-foreign)`; differing
+  bytes at one position are `QUARANTINED(tail-conflict)`. An unsealed or
+  discontinuous tail is not a source and causes no hold: the disk frames are
+  planned and missing RAM is never evidence of absence. `MATERIALIZING`
+  persists the tail when the read-back durable receipts of exactly A' and B'
+  each list every planned frame (`TailPersisted`).
+- **Fetch plan (R04).** A target holds only `delivery.Derive`'s verified
+  discharged prefix of each stream (`CURRENT`, `BEHIND`, `HOLE`); `UNKNOWN`,
+  `LOST` and `UNAVAILABLE` hold nothing, and `CONFLICT` is
+  `QUARANTINED(fetch-conflict)`. It fetches the rest, through the graph's
+  last frame of that stream, from one survey source that preserved it: the
+  creator when it did, else the smallest other holder node, never itself.
+  No such source is `WAITING(fetch-source)`. Its own streams are not
+  fetched.
+- **Serving gate (R04).** Workload I/O on A' opens only when, in this order,
+  the pair is distinct, the graph is not empty, A''s receipt (its exact
+  launch) lists the whole graph, B' is RecoveryReady, B''s receipt lists the
+  whole graph, and A''s own local apply position reaches the cut's last
+  serial. The receipt's `Applied` field stays non-evidence; the apply
+  position is A''s own state, which gates only A' itself.
+- **Head slot.** A durable DECLINE that B did not accept is unretained like
+  no choice at all (A appends it, then waits for B' to retain it). A DECLINE
+  that B accepted is retained: A selects `NO_EFFECT` with M's retained
+  DECLINE.
+- **Partner gate.** The gate never times out. `Install` refuses the revoked
+  launch and a zero launch, refuses a B' that does not retain an unretained
+  head, is a no-op for the same B' again, and refuses a different second B'
+  (a later loss of B' is a new `LoseB`). Only the installed B''s partner
+  receipts count; the old launch's never do.
+- **R06 mapping.** Each closure maps the lost node from its own roles only:
+  A gives the `SEQUENCER` crash path, B the `PARTNER` profile, another member
+  of R kept delivery obligations and no transition, a node outside R nothing
+  (its origin role restarts under `7r3`).
+
+### RC15 returning-owner implementation decisions
+
+Status: task `wz4` (RC15), 2026-12-12, pre-zq3. `internal/recovery/rejoin`
+implements the returning former A or B (`Begin`, `Classify`, `Preserve`,
+`CatchUp`, `HistoryBinding`, `Eligible`, `AdmitPair`, `CheckPair`);
+`segment.ReadOriginLocal` and `segment.QuarantineOriginSuffix`
+(`origin_source_quarantine.go`) generalize the torn-evidence release; the sim
+is R07 in [Simulation](../Simulation.md#returning-former-owner-scenario-r07-rc15).
+Nothing is wired into the daemon or serving. Each item below is **decided
+2026-12-12 under the owner's delegation; the owner may override.**
+
+- **Entry.** A rejoin needs a new launch of the same node and an installed
+  successor authority that names neither the old nor the new launch as A or
+  B. A node the current authority still names is a `7r3` restart, not a
+  rejoin.
+- **Precedence per frame.** A contradiction is `CONFLICT` first. Then a frame
+  the manifest references (an adopted choice included) or a retained
+  obligation pins, or one inside a manifest source prefix held by the
+  returning node's own old launch, is `REQUIRED_SOURCE`. Then a frame
+  byte-identical to a verified durable copy elsewhere is `COVERED`. Otherwise
+  the frame's grant decides. "Held by its own old launch" is implemented as
+  a source whose holder is the stream's origin node (any launch of it): the
+  classified streams are the returning node's own origin streams, so the two
+  agree; a launch-exact check waits for wiring (W1; still deferred after
+  W1's first slice, `zz4`: `internal/recovery/rejoin` has no caller in a
+  running node, and on the serve path an installed authority is never
+  replaced, so no returning node reaches classification). `COVERED` takes the
+  caller's verified held copies as given: the caller must list only copies of
+  selected fragments (a held frame of an unselected grant would otherwise be
+  kept as `COVERED` instead of `DIVERGENT_SUFFIX`).
+- **Evidence of an adopted DECLINE is kept.** Frames bound to a grant whose
+  slot the cut resolved by an adopted durable choice, COMMIT **or DECLINE**
+  (the grant itself, PREPARED/CHOICE/RESULT acceptances, the fixed NO_EFFECT
+  result, a matching selection), are consistent evidence of the adopted
+  history and stay `REQUIRED_SOURCE`. Only a slot resolved NO_EFFECT by sealed
+  closed absence (no durable choice: boundary class `staged`), or a grant the
+  successor never selected, makes its bound frames `DIVERGENT_SUFFIX`. This
+  narrows the table's "by durable DECLINE" case to frames outside the adopted
+  DECLINE's evidence chain.
+- **Grants past the cut.** A grant frame for a serial the cut does not
+  contain (A durably appended it but the survey never saw it issued) is
+  `DIVERGENT_SUFFIX`; another grant at a selected serial is `CONFLICT`. A
+  durable COMMIT whose grant the cut did not adopt is `CONFLICT`.
+- **Unbound frames** (open, frontier, barrier, recovery, close, lifetime
+  frames) stay `REQUIRED_SOURCE` before the first divergent frame and join the
+  suffix after it.
+- **The divergent frames must be a suffix.** `discover` requires a contiguous
+  stream, so a divergent frame followed by a kept frame cannot leave without
+  a hole; it becomes `CONFLICT` and the closure quarantines.
+- **Evidence tree and order.** Divergent frames move unchanged to
+  `origin-v3/divergent-evidence/<mirror of OriginDirectory>/s<sequence20>.<sha256-hex>.frame`
+  (a torn final frame: `.partial`), a sibling of `torn-evidence` with the same
+  private-directory rules. The request must name the exact refs of the whole
+  verified suffix (and the exact torn evidence); a frame inside a sealed
+  instance or below the retained first frame is refused. Files move highest
+  sequence first, each rename followed by an fsync of the evidence directory
+  and then the stream directory, so a crash at any point leaves a contiguous
+  prefix; a retry verifies whichever copy exists and completes. The stream
+  then reopens and continues at the first divergent sequence under the new
+  launch (its first frames in the sim are the R15 receiver's checkpoints).
+- **Catch-up binding.** The predecessor history (the selected cut's origin
+  streams and the node's own continued old stream) keeps its stream
+  identities, which name the predecessor epoch and configuration; per the
+  G-04 route only the frame creator launch changes. It is caught up under the
+  predecessor authority, and that binding comes from current authority:
+  `HistoryBinding` accepts it only if it hashes to a predecessor the installed
+  successor manifest names, names the old launch in its former role, and
+  binds each successor volume's history (same volume and generation) at a
+  lower epoch. The R15 receiver refuses a stream of another epoch or
+  configuration, so it cannot import that history under the successor
+  binding as written. **Limitation:** catch-up of successor-configuration
+  streams and of writes after activation, and installing the successor
+  configuration in the new incarnation, are not implemented or exercised (in
+  the sim the successor writes nothing after activation). The follow-up is
+  W1 (post-zq3 wiring), which owns the successor's post-activation streams;
+  until then the returning node reaches `REPLICA` only for the predecessor
+  history. W1's first slice (`zz4`, 2026-12-17) keeps this deferred: no
+  successor writes after activation on the serve path (every REQUEST is
+  refused, G-09) and the transition install is not routed through
+  `Replication.Install` yet ([Replication-protocol.md "W1 wiring"](../Replication-protocol.md#w1-wiring-first-slice)).
+- **Derived state past the selected cut** (applied tree, published view),
+  which the `DIVERGENT_SUFFIX` row also names, is not handled by
+  `internal/recovery/rejoin`: the package classifies journal streams only.
+  Discarding or preserving the derived state belongs to W1 (serving-path
+  wiring); until then a returning node never serves, so none of it is visible.
+- **State is RAM only.** Every disk step is idempotent, so a crash restarts
+  the rejoin in another launch. A plan with a `CONFLICT` moves nothing.
+- **No failback.** `Eligible(RoleSequencer)`, `AdmitPair` naming the
+  returning node as A' and `CheckPair` with a replaced former owner as A' all
+  return `ErrNoFailback`; B' (and passive replica) needs a completed catch-up.
+  `kz3` is not implemented, so no path in this package grants A.
+
+## Full-cluster restart, evidence report and accept-loss (RC04, gr3)
+
+Status: specification addendum, task `gz4` (RC04 of the recovery split),
+2026-12-12. **Partly implemented:** the full-restart survey, exclusion
+routes and evidence report by RC16 (`xz4`, see
+[RC16 implementation decisions](05-rc04-generations-rc02-entry.md#rc16-implementation-decisions)); accept-loss
+by RC17 (`yz4`, see [RC17 implementation decisions](02-r17-streams-reconciliation.md#rc17-implementation-decisions)),
+in simulation only. It closes planning gaps 13–17 for `gr3` and
+gives RC16 (full restart, sim R09) and RC17 (accept-loss, sim R08) their
+contracts. Every decision below is marked **Decided 2026-12-12 under the
+owner's delegation; the owner may override.** It changes no v1/E2 golden, no
+normal 3.0 or 3.1 byte, no serving-path code and no admin1.0 behavior. The one
+new record kind is specified in
+[Normal-format](../Normal-format.md#loss-recovery-record-rc04-addendum). It does
+not widen the [native fence policy](09-v1-authority-and-fence.md#approved-isolated-fence-policy-native-vm-stop-v1)
+or grant any lab, VM or loss-selection permission.
+
+### Full-cluster restart (gr3)
+
+*Decided 2026-12-12 under the owner's delegation; the owner may override.*
+
+A cold boot of every node is the all-origin transition above, entered with
+every closure's predecessor launches unknown. There is no separate restart
+algorithm.
+
+1. Every node boots `RECOVERING` with workload gates closed. It loads its
+   identity, keys, promise store (RC01/RC07), control root and journals before
+   it accepts any recovery traffic. A node never asserts `ServingReady` from
+   its own disk.
+2. Per closure, the cluster runs `DISCOVERED` → `CLOSING` → `SURVEYING` against
+   **every** predecessor authority it can reach, including authorities older
+   than the last one a node remembers. The survey waits for a sealed report or
+   a verified equivalent from every member of every predecessor S, including
+   origins outside R ([Recovery](../../Recovery.md#failure-policy)).
+3. Each predecessor launch needs positive exclusion by one of the
+   [cold-reboot routes](#exclusion-after-a-cold-reboot) below. A launch that
+   has none counts as unexcluded and blocks the closure.
+4. When the survey is complete and every launch is excluded, selection runs
+   through the ordinary rules (RC11). The transition then finishes
+   `MATERIALIZING` → `INSTALLING` → `SERVING` automatically. Complete history
+   needs no operator approval.
+5. When any of the predecessor reports, equivalents, exclusions or required
+   bytes is missing, the closure stays `BLOCKED` with the
+   [evidence report](#manual-recovery-evidence-report) below. It leaves
+   `BLOCKED` only by gaining evidence (the closure resumes at step 2), by an
+   external baseline restore through `or3`, or by an approved
+   [accept-loss](#accept-loss-command).
+
+**Order independence.** The selected cut is a pure function of the final
+verified evidence set. Node arrival order, the first two nodes up, the largest
+epoch or sequence and report arrival time never select. Selection cannot start
+before the survey is complete, so a report that arrives late cannot change a
+selected cut. A node that returns after its report was replaced by a verified
+equivalent is a returning former member (RC03/RC15), not a survey input.
+
+Options considered: (1) a fast path that serves from the first two nodes with
+matching tails. Rejected: the [all-node reboot](10-v1-controller-and-validation.md#all-node-reboot-and-exceptional-recovery)
+rules forbid it, and an outside-R
+origin can hold the only durable fragment. (2) Let operators mark a node
+"rebooted" as exclusion. Rejected: a reported reboot is not proof. (3)
+**Chosen:** the ordinary transition, with explicit cold-reboot exclusion routes
+and a blocked state that carries an evidence report.
+
+### Exclusion after a cold reboot
+
+*Decided 2026-12-12 under the owner's delegation; the owner may override.*
+
+A node's own claim ("I rebooted", "I shut down cleanly", an audit line or a
+new incarnation UUID) is never exclusion of its earlier launch. Exactly these
+routes exclude a predecessor launch L after a cold reboot:
+
+| Route | Evidence | Scope |
+| --- | --- | --- |
+| `host-boot-succession` | The fence broker's durable launch guard records the host boot ID with every guarded VM launch. L's VM launch carries a host boot ID that differs from the current host boot ID, the guard registry is continuous (never restored from a copy) and the guarded launcher is the only launch path. A host reboot ends every guest of the earlier host boot. | Enrolled `hfs-test0`–`hfs-test2` only, the existing allowlist. |
+| `guard-recorded-stop` | The same guard records that L's exact VM launch ended, observed by the broker's own supervisor, before any later launch of that guest was granted. | Same allowlist. |
+| `native-vm-stop-v1` | The approved [fence](09-v1-authority-and-fence.md#approved-isolated-fence-policy-native-vm-stop-v1) stops a launch that is still running. | Same allowlist. |
+| `lifetime-exclusion` | The four facts of [Positive exclusion](01-recovery-unit-and-restart.md#positive-exclusion-excluding), when the guest kept running and only the daemon restarted. A changed guest boot identity satisfies fact 2 only together with facts 1, 3 and 4. | Any admitted node whose non-local client domains are covered (fact 3). |
+
+The broker's guard registry is a durable root on f3. Its loss, a restore from
+an older copy, the f2 replication sink, an unknown host boot ID or a guest
+outside the allowlist gives no route. The launch then stays unexcluded and the
+closure stays `BLOCKED` with `exclusion-unproven`. Accept-loss cannot approve
+that away: a loss generation still needs positive exclusion of every former
+serving domain ([all-node reboot](10-v1-controller-and-validation.md#all-node-reboot-and-exceptional-recovery)).
+Recording the host boot ID in the guard is broker work for `lv3`. It adds no
+stop, power or reset action.
+
+**Simulation broker.** RC16 and RC17 run against a sim-only broker in
+`simtest` that enrolls **every** sim node, including an outside-R origin W.
+It implements `host-boot-succession` and `guard-recorded-stop` over a sim host
+boot ID and a sim launch guard. That enrollment exists only inside the
+simulator: it does not widen the lab allowlist. A lab run (W4) with a node
+outside `hfs-test0`–`hfs-test2` stays `BLOCKED` with `exclusion-unproven`
+unless the owner enrolls that node by a separate decision.
+
+**Owner attention.** `host-boot-succession` and `guard-recorded-stop` are new
+exclusion **evidence** routes. [Recovery](../../Recovery.md#bootstrap-checkpoints-and-safe-publication)
+says additional fence targets or mechanisms need a separate user decision.
+These add no target and no stop action, only new evidence recorded by the
+existing broker. They are decided here under delegation, and the owner may
+override them independently of the rest of this addendum.
+
+### Manual recovery evidence report
+
+*Decided 2026-12-12 under the owner's delegation; the owner may override.*
+
+The report is an **observation**, not authority. Building, reading or
+approving it changes nothing. Its digest is what an accept-loss plan binds.
+It covers every field `Recovery.md` (Evidence) and the v1 all-node reboot
+section list.
+
+**Encoding.** Canonical JSON, schema `homelabfs.recovery-evidence/1`: UTF-8,
+object keys sorted bytewise, no insignificant whitespace, no duplicate keys,
+no floats. Unsigned 64-bit values are decimal strings. UUIDs are lowercase
+hyphenated. Hashes are lowercase hex. A `NormalRef` is an object with `stream`
+(all `OriginStream` fields), `sequence`, `creator` (`node`, `incarnation`),
+`kind` and `sha256`. An unknown value is JSON `null`, never zero or empty.
+Arrays are sorted by the key named below. Maximum size is 4 MiB. Its SHA-256
+over the exact canonical bytes is the report digest. The Go type and codec
+belong to RC16 (`internal/admin/evidence_codec.go`); how it is served belongs
+to W2.
+
+| Field | Content |
+| --- | --- |
+| `schema` | `"homelabfs.recovery-evidence/1"`. |
+| `cluster`, `closure` | UUIDs. |
+| `observer` | Launch that built the report. |
+| `observed_at` | RFC 3339 UTC. Diagnostic only; never ordering or freshness. |
+| `state`, `wait_reason` | `RECOVERING` or `BLOCKED`; one of `missing-report`, `missing-source`, `exclusion-unproven`, `uncertain-result`, `contradiction`, `missing-dependency`, `emergency-active`, `registry-rollback`. |
+| `authorities` | Every predecessor authority: hash, `recovery_generation`, `registry_revision`, `admitted` S, volumes with `epoch` and `replicas` R, `sequencer`, `owner_partner`. Sorted by hash. |
+| `promise` | Highest known transition promise (registry revision, epoch, term, transition), or `null`. |
+| `issued` | Per sequencer launch, `issued_through` and whether its grant ledger is continuous; `null` when unknown. |
+| `selected` | Per volume, the known selected cut (`serial`, certificate ref) and visible/installed/checkpoint cuts, each `null` when unknown. |
+| `origins` | One entry per member of every predecessor S: `launch`, `in_replicas`, `report` (`COMPLETE`, `SEALED_EMPTY`, `EQUIVALENT`, `MISSING`, `UNKNOWN`), the report or equivalent ref, `lost_ram`. Sorted by launch. |
+| `sources` | Per origin stream and holder: durable `through`, last ref, verified flag. Sorted by stream, then holder. |
+| `exclusions` | Per predecessor launch: `route` (one of the four above or `none`), attestation hash or `null`, `cache_domains_covered`. Sorted by launch. |
+| `slots` | Every missing or uncertain slot: ordered slot, grant ref or `null`, `class` (one of the six boundary classes or `unknown`), known choice, result state (`PENDING`, `INDETERMINATE`, `TERMINAL`), request identity when known. Sorted by serial. |
+| `unknown_outcomes` | `true` whenever any slot or frontier is unknown. Request lists are never claimed exhaustive. |
+| `contradictions` | Pairs of conflicting refs, preserved. |
+| `dependencies` | Missing transaction, home, anchor, payload-base or result refs. |
+| `pins` | Retained snapshots, checkpoints, backup, offline-replica and transfer pins (RC05 categories). |
+| `usable` | Verified checkpoints and complete sources that a recovery could start from. |
+| `choices` | Ordered list of offered actions: `WAIT` (names the missing evidence), `RECOVER_SOURCE` (names a launch or holder), `RESTORE_BASELINE` (names an artifact, `or3`), `ACCEPT_LOSS` (per volume cut, the excluded stream suffixes, count of known excluded slots, `unknown_outcomes`). `ACCEPT_LOSS` appears only when every precondition of accept-loss except approval holds. |
+
+### Accept-loss command
+
+*Decided 2026-12-12 under the owner's delegation; the owner may override.*
+This amends [Administration](../Administration.md#explicit-test-fault): the
+test-fault surface still exposes no loss hook. Accept-loss is a separate,
+recovery-level operation with its own plan and approval.
+
+**Command names.** The future `hfsctl recovery` client (alongside
+`hfsctl emergency`) talks to the local admin socket. None of these is installed
+yet.
+
+| Command | Admin operation | Level | Effect |
+| --- | --- | --- | --- |
+| `hfsctl recovery evidence --closure UUID --out FILE` | `recovery-evidence` | Read | Writes the current canonical report. No effect. |
+| `hfsctl recovery preview accept-loss --closure UUID --evidence FILE --cut MANIFEST --out PLAN` | `loss-preview` | Read | Writes immutable canonical plan bytes and their digest. No effect. |
+| `hfsctl recovery approve --plan PLAN --confirm TEXT --out APPROVAL` | `loss-approve` | Recovery | Writes an approval token after checking the confirmation text. No effect on history. |
+| `hfsctl recovery accept-loss --plan PLAN --approval APPROVAL` | `accept-loss` | Recovery | The destructive step: runs the plan. |
+| `hfsctl recovery status --transition UUID`, `resume --transition UUID` | `loss-status`, `loss-resume` | Read, Recovery | Report or resume the same attempt. Resume never enlarges it. |
+
+**Plan.** Canonical JSON `homelabfs.loss-plan/1` with the evidence digest,
+cluster, closure, a fresh transition UUID, the expected coordination registry
+revision of the closure reservation and the expected policy revision, the
+observed emergency-registry state
+(must show no emergency intent or active generation for any member), the
+predecessor authority hashes, the per-volume loss cut, the baselines (RC05
+closure checkpoint digests), the excluded stream suffixes, the known
+uncertain grants, every holder and stream to preserve, every former launch
+with its exclusion route, the prospective A and B launches, and
+`observed_max_serial`: the largest identity-namespace serial found in the
+surveyed storage evidence (promise stores, transition manifests, kind-19
+records), `0` if none. The namespace itself is allocated at `L2`.
+
+**Approval token.** Canonical JSON `homelabfs.loss-approval/1`: `action`
+(exactly `"accept-loss"`), `plan_sha256`, `closure`, `transition`,
+`expected_registry_revision`, `evidence_sha256`, `acknowledged`
+(`excluded_slots` count, `unknown_outcomes: true`, `excluded_suffixes` count),
+the kernel-observed approver peer (UID, GID, PID), and a fresh nonce. The
+approval digest is the SHA-256 of these bytes. `--confirm` must equal
+`accept-loss <closure-uuid> <first 16 hex of plan_sha256>`. A generic `--yes`,
+`--approved-run`, an emergency approval or a normal-mode approval never
+substitutes. An approval binds one plan. Any change of cut, holders,
+exclusions, prospective pair or registry revision needs a new plan and a new
+approval. The admin socket authenticates peers by kernel credentials only; the
+token is not a credential and grants nothing alone.
+
+**Audit.** These operations use the existing admin audit outcomes
+([Administration](../Administration.md#bounded-protocol-and-audit),
+`internal/admin/server.go`): `denied`, `requested`, `applied`, `rejected`.
+There is no `uncertain` event.
+
+- A Control- or Recovery-level request the server does not admit (unknown
+  operation, wrong UID, a policy that refuses the level, wrong expected
+  target) writes one `denied` event and has no effect. Today every operation
+  named here takes that path, because admin1.0 maps unknown operations to the
+  Recovery level and admits none.
+- An admitted `loss-approve`, `accept-loss` or `loss-resume` first writes
+  `requested`. Failed intent logging denies the effect. Then it verifies the
+  plan, approval, evidence digest, registry revision and emergency state. A
+  failed check writes `rejected` and has no effect. Otherwise it runs, and
+  writes `applied` with the step reached, or `rejected` with the step at which
+  it stopped (for example `L4` waiting on exclusion).
+- If the completion event cannot be written, the reply is an explicit
+  uncertainty error, as for test faults. Only `loss-status` and the durable
+  step store say what happened.
+- Each event adds `plan_sha256`, `approval_sha256`, `transition` and `step`
+  (null when not reached). Read-level `recovery-evidence`, `loss-preview` and
+  `loss-status` are never audited, admitted or refused, like `status` today;
+  a refused Read request only returns `permission denied`.
+
+The audit is diagnostic. The authoritative record is the durable controller
+step store (RC02), the coordination reservation and the
+[loss record](05-rc04-generations-rc02-entry.md#normal3-loss-record).
+
+**Sequence (RC17).** Each step persists intent before acting and verified
+completion after it. A crash at any point resumes the same transition.
+
+| Step | Action and completion predicate |
+| --- | --- |
+| `L0 PLANNED` | Preview only. No durable change. |
+| `L1 APPROVED` | Verify the token against the exact plan bytes, the current evidence digest and the expected registry revision; persist intent. A mismatch refuses with no change. |
+| `L2 RESERVED` | One coordination transaction (RC10) compares the policy revision and requires a normal policy (no emergency policy installed, [Coordination](../Coordination.md)); puts a `loss_hold{closure, transition}` into that policy, which bumps its revision; reserves the closure and registers the transition; allocates a fresh random recovery-generation UUID linked to the predecessors; and allocates the next identity-namespace serial. The controller then refuses to continue, with `registry-rollback`, unless the serial is above `observed_max_serial`; the reservation stays and the closure stays `BLOCKED`. Last, it re-reads the emergency registry (see below). From here the old generation can never be reopened. |
+| `L3 PRESERVED` | Emergency recheck, then preserve every listed holder's old streams, replica copies and control roots: rename into a `loss-preserved/<transition>/` tree on the same pool, sync, and record a manifest of exact file hashes. Re-verify the hashes. Nothing is deleted or rewritten. |
+| `L4 FENCED` | Re-verify positive exclusion of every former launch and serving generation in the plan. Persist the new promise (RC07) at the prospective A and B before any acknowledgement. Missing exclusion stops here, waiting. |
+| `L5 MATERIALIZED` | Install the baseline plus the selected cut into fresh private roots on prospective A and B; verify both durable receipts. |
+| `L6 RECORDED` | New A writes the kind-19 loss record as the record directly after the first `OriginOpen` (kind 1, `NormalOpen`) of its new-generation stream; B holds a verified durable copy. |
+| `L7 INSTALLED` | Retire the predecessor authorities' volumes in every installing node's promise store ([P1d](07-rc09-rc12-rc01-promise-store.md#where-a-participant-persists-its-promise-p1)), then install the new authority (new generation), the identity namespace set and the rejection mapping; verify cache barriers; remove `loss_hold` from the policy by CAS; then `SERVING`. |
+
+**Emergency recheck.** After the `L2` transaction commits, and again before
+each of `L3`–`L7`, the controller reads the emergency registry. If it cannot
+be read, the step waits. If it shows an emergency intent, activation or exit
+for any closure member, the step does not start: the closure is held at that
+step with `emergency-active`, the reservation and `loss_hold` stay, and only a
+superseding plan and approval (after the emergency workflow ends) continue it.
+
+Abandoning before `L2` leaves no effect. After `L2` the attempt can only
+finish, or be superseded by a new plan and approval with a fresh transition
+in the same new lineage. It never returns to the old generation.
+
+### Normal recovery generation and the emergency generation
+
+*Decided 2026-12-12 under the owner's delegation; the owner may override.*
+
+- A normal transition without loss (`er3`, `fr3`, `gr3` with complete history,
+  preferred-owner handoff) keeps the recovery generation and links
+  predecessor configurations.
+- A normal-mode loss allocates a **new** random recovery-generation UUID through
+  the coordination registry CAS at `L2`, linked to the exact predecessor
+  generations. It does not use the emergency host-side control registry and
+  does not change the emergency mode.
+- Emergency activation allocates its own emergency generation through the
+  emergency registry ([Emergency](../Emergency.md)). Emergency exit keeps the
+  emergency generation in the successor normal authorities. A later normal loss
+  then allocates a further generation linked to it.
+- The two flows share one shape (preview, immutable plan digest, separate
+  approval, CAS against an expected predecessor, persisted intent, resume by
+  transition UUID), but their approvals are not interchangeable. An
+  emergency loss plan stays inside the emergency workflow.
+- **Exclusion between the two flows.** The coordination registry and the
+  emergency host-side registry have no joint CAS, so RC04 uses three checks:
+  1. `L2`'s transaction requires a normal policy and puts `loss_hold` into it.
+     Coordination already blocks normal allocation while an emergency policy
+     is installed. Because `L2` bumps the policy revision, any emergency
+     policy install prepared against the earlier revision fails its CAS.
+  2. The emergency recheck after `L2` and before every later step stops the
+     loss at the next step boundary when an emergency intent appears.
+  3. Plan and approval bind the observed emergency state, and `L1` refuses
+     when it changed.
+
+  The matching check on the emergency side is **open** and owned by
+  `qw3`/`rw3`: emergency preview and apply must refuse while a `loss_hold`
+  names a member closure. Until then, an emergency intent registered in the
+  host-side registry after `L2` is caught only at the loss's next step
+  boundary, so a loss step already running (at most one) can overlap an
+  emergency intent. Activation of either flow still needs its own separate
+  approval. `rw3` owns any later composition that imports one lineage's
+  sources into the other.
+  Update (EM11, 2026-12-13): the emergency-side check is specified by
+  Emergency-format D9 and "EM11 registry decisions" and implemented in
+  `internal/emergency/registry` (preview and every new-transition CAS refuse
+  on a scope `loss_hold`); it is no longer open in the simulation layer.
+

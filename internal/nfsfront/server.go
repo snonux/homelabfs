@@ -23,6 +23,13 @@ type Config struct {
 	Enabled bool
 	// Service is the filesystem the front end calls; it owns all state.
 	Service fsapi.Filesystem
+	// FinalRefusal tells a refusal that cannot end by itself (a blocked
+	// volume) from one that ends by itself (task 565); pass the
+	// *fsservice.Service. It is a field, not found by type assertion on
+	// Service, so a wrapper around Service cannot drop it (task 765). Outside
+	// tests New refuses a configuration without it: Unavailable would then
+	// answer NFS3ERR_JUKEBOX forever on a blocked volume.
+	FinalRefusal FinalRefuser
 	// Volume and Root identify the exported volume and its root directory.
 	Volume fsapi.UUID
 	Root   fsapi.ObjectID
@@ -69,6 +76,7 @@ type Server struct {
 	slots    chan struct{}
 	cookies  cookieTable   // READDIR cookies (NFS2, readdir.go)
 	leaked   atomic.Uint64 // references settle could not drop (namespace.go)
+	counters counters      // read-only observation (stats.go)
 
 	mu       sync.Mutex
 	closed   bool
@@ -110,6 +118,9 @@ func New(c Config) (*Server, error) {
 	}
 	if c.Service == nil || !c.Volume.Valid() || !c.Root.Valid() || c.Root.Home != c.Volume || c.IOBytes < 4096 || c.IOBytes > 1<<20 || len(c.Clients) == 0 {
 		return nil, fmt.Errorf("nfsfront: %w: configuration", fsapi.Invalid)
+	}
+	if c.FinalRefusal == nil && !finalRefusalOptional() {
+		return nil, fmt.Errorf("nfsfront: %w: no final refusal reporter (a blocked volume would answer JUKEBOX forever)", fsapi.Invalid)
 	}
 	if c.MaxConnections == 0 {
 		c.MaxConnections = 4
@@ -161,6 +172,7 @@ func (s *Server) Serve(l net.Listener) error {
 			return err
 		}
 		if !s.admit(conn.RemoteAddr()) {
+			s.counters.refused.Add(1)
 			s.trace.log(TraceEvent{Event: "refused", Peer: peerString(conn.RemoteAddr()), Err: "not admitted"})
 			(&served{conn: conn}).close(closeRefused)
 			continue
@@ -168,6 +180,7 @@ func (s *Server) Serve(l net.Listener) error {
 		select {
 		case s.slots <- struct{}{}:
 		default:
+			s.counters.limited.Add(1)
 			s.trace.log(TraceEvent{Event: "refused", Peer: peerString(conn.RemoteAddr()), Err: "connection limit"})
 			(&served{conn: conn}).close(closeRefused)
 			continue
@@ -182,6 +195,8 @@ func (s *Server) Serve(l net.Listener) error {
 		c := &served{conn: conn}
 		s.conns[c] = true
 		s.connWG.Add(1)
+		s.counters.accepted.Add(1)
+		s.counters.open.Add(1)
 		s.mu.Unlock()
 		go s.serveConn(c)
 	}
@@ -284,6 +299,7 @@ func (s *Server) serveRecord(c *served, r *bufio.Reader, peer netip.Addr, ct con
 	if err != nil {
 		return err
 	}
+	s.counters.calls.Add(1)
 	start := time.Now()
 	call := traceHeader(msg)
 	call.Event = "call"
@@ -301,6 +317,7 @@ func (s *Server) serveRecord(c *served, r *bufio.Reader, peer netip.Addr, ct con
 // and the connection ends with a reset. The write deadline is RecordTimeout.
 func (s *Server) reply(c *served, reply []byte, epoch uint64, held bool) error {
 	if held && !s.auth.current(epoch) {
+		s.counters.dropped.Add(1)
 		return errDropped
 	}
 	if reply == nil {
@@ -309,6 +326,7 @@ func (s *Server) reply(c *served, reply []byte, epoch uint64, held bool) error {
 	s.at(beforeWriteDeadline, c)
 	_ = c.conn.SetWriteDeadline(time.Now().Add(s.c.RecordTimeout))
 	if _, reset := c.ending(); reset {
+		s.counters.dropped.Add(1)
 		return errDropped
 	}
 	return writeRecord(c.conn, reply)
@@ -336,6 +354,7 @@ func (s *Server) endConn(c *served, ct connTrace, why error) {
 		ev.Err = why.Error()
 	}
 	ct.event(ev)
+	s.counters.open.Add(^uint64(0))
 	<-s.slots
 	s.connWG.Done()
 }
@@ -355,6 +374,10 @@ func (s *Server) answer(conn *served, peer netip.Addr, msg []byte) (reply []byte
 	}
 	if c.prog == progNFS && c.vers == versNFS && gated(c) {
 		if epoch, held = s.auth.admit(conn); !held {
+			if s.failedForGood() {
+				return failedReply(c), 0, false, ""
+			}
+			s.counters.jukebox.Add(1)
 			return jukebox(c), 0, false, ""
 		}
 	}

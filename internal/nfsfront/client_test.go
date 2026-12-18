@@ -61,7 +61,13 @@ func (r *rig) start() {
 	if r.wrap != nil {
 		r.fs = r.wrap(v.Service)
 	}
-	s, err := New(Config{Enabled: true, Service: r.fs, Volume: v.Info.Volume, Root: v.Info.Root, IOBytes: v.Info.IOBytes, Clients: []netip.Addr{netip.MustParseAddr("127.0.0.1")}, AllowUnreservedPorts: true, Authority: r.auth, RecordTimeout: r.recordTimeout, IdleTimeout: r.idleTimeout})
+	// The real service reports final refusals unless the wrapper reports
+	// its own (task 765: an explicit field, not found on Service).
+	var final FinalRefuser = v.Service
+	if fr, ok := r.fs.(FinalRefuser); ok {
+		final = fr
+	}
+	s, err := New(Config{Enabled: true, Service: r.fs, FinalRefusal: final, Volume: v.Info.Volume, Root: v.Info.Root, IOBytes: v.Info.IOBytes, Clients: []netip.Addr{netip.MustParseAddr("127.0.0.1")}, AllowUnreservedPorts: true, Authority: r.auth, RecordTimeout: r.recordTimeout, IdleTimeout: r.idleTimeout})
 	if err != nil {
 		r.t.Fatal(err)
 	}

@@ -77,7 +77,8 @@ type Request struct {
 // Response is a single bounded reply; status is present only on successful
 // status reads, replication lag only on successful lag reads (R21),
 // readiness only on successful readiness reads (R22) and transitions only on
-// successful transition reads (W1).
+// successful transition reads (W1) and nfs only on successful nfs reads
+// (task 855).
 type Response struct {
 	Version        int             `json:"version"`
 	Error          string          `json:"error,omitempty"`
@@ -85,6 +86,7 @@ type Response struct {
 	ReplicationLag *ReplicationLag `json:"replication_lag,omitempty"`
 	Readiness      *Readiness      `json:"readiness,omitempty"`
 	Transitions    *Transitions    `json:"transitions,omitempty"`
+	NFS            *NFS            `json:"nfs,omitempty"`
 }
 
 // Event records the peer and exact target before and after control requests.
@@ -111,7 +113,8 @@ type Event struct {
 // observation (R21); nil leaves that name unrecognized, denied and audited.
 // Readiness, nil by default, admits the Read-level "readiness" observation
 // (R22) on the same terms, and Transition, nil by default, the Read-level
-// "transition" observation (RC09 Status, W1).
+// "transition" observation (RC09 Status, W1), and NFS, nil by default, the
+// Read-level "nfs" observation (task 855, NFS5).
 type Config struct {
 	SocketPath                   string
 	NodeID, VolumeID, Generation string
@@ -123,4 +126,5 @@ type Config struct {
 	ReplicationLag               func(context.Context) (ReplicationLag, error)
 	Readiness                    func(context.Context) (Readiness, error)
 	Transition                   func(context.Context) (Transitions, error)
+	NFS                          func(context.Context) (NFS, error)
 }
