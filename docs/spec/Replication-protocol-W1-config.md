@@ -235,8 +235,18 @@ over a real earlier lifetime and the admin socket,
 `...WithoutStreamsFailsClosed`, `...Refusals`, `...AbsentRunsNothing`,
 `TestDaemonRestartCollaboratorsFailClosed`). Mutants killed: reporting
 without the install generation, the flag ignored, this lifetime's journal
-listed, every intent admitted, `Local` proving exclusion. Race and suite
-records: the task's commit message.
+listed, every intent admitted, `Local` proving exclusion.
+
+Race run (task 445 rule), commit `08c6d18`,
+`GOMEMLIMIT=3GiB GOMAXPROCS=4 go test -race -count=1`, cloud container `vm`
+(4 CPUs), 2026-12-18: the changed packages and every importer
+(`normalnode`, `daemoncli`, `recovery/transition`, `controlledruntime`,
+`runtimeprep`, three `cmd/` packages without tests), 01:33:31-01:48:03Z,
+all pass; `replication/simtest` alone, 01:53:49-02:18:17Z, pass (1460 s).
+Without `-race`: `retained9plab` and `cmd/hfs-retained9p-operator`, then
+the full suite except those and simtest, 02:23:42-02:28:31Z, all pass.
+staticcheck 2026.1 on `normalnode` and `daemoncli` clean; golangci-lint not
+run (built with go1.25, refuses this go1.26 module).
 
 Not done: every collaborator past EXCLUDING (recovery-only sessions and
 revocation, the local cache and client proofs, discovery, the seal path,
