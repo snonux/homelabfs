@@ -119,6 +119,7 @@ LIVE = [
         ("docs/spec/FUSE-adapter.md", "Restricted local FUSE adapter."),
         ("docs/spec/Configuration.md", "Local daemon configuration and lifecycle CLI."),
         ("docs/spec/Administration.md", "Local administrative socket and status."),
+        ("docs/spec/Emergency-daemon-wiring.md", "EW1b (e65) keys, binding file, status fields, boot gate and witness in replication-serve; defaults taken."),
         ("docs/spec/Observability.md", "Metrics, readiness and alerts."),
         ("docs/spec/CSI.md", "CSI publication for canary volumes (draft)."),
         ("docs/spec/Kernel-policy.md", "Canary kernel and artifact policy."),

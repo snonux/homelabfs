@@ -161,6 +161,30 @@ func (r *Registry) Current() (em.Control, em.ObjectRef, error) {
 	return r.cur.control, r.cur.ref, nil
 }
 
+// CurrentObject returns the exact stored bytes of the current Control and
+// its ref, for a consumer that verifies the object itself (the boot gate).
+// It writes nothing.
+func (r *Registry) CurrentObject(ctx context.Context) ([]byte, em.ObjectRef, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.ready(); err != nil {
+		return nil, em.ObjectRef{}, err
+	}
+	b, err := r.cfg.Host.ReadObject(ctx, r.cur.ref)
+	return b, r.cur.ref, err
+}
+
+// Object returns the stored bytes of one object the current Control
+// references (a grant or a revocation). It writes nothing.
+func (r *Registry) Object(ctx context.Context, ref em.ObjectRef) ([]byte, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.ready(); err != nil {
+		return nil, err
+	}
+	return r.cfg.Host.ReadObject(ctx, ref)
+}
+
 func (r *Registry) ready() error {
 	switch {
 	case r.blocked != nil:

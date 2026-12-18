@@ -344,6 +344,12 @@ refuses to start on any defect. Absent, no binding and no store is opened
 `internal/daemoncli/emergency_control_test.go` and
 `internal/emergency/hostreg`.
 
+Step C3 adds `all_origin_emergency_boot_gate` (bool, needs the control key)
+and `all_origin_emergency_launch_id` (UUID, needs the boot-gate key), both
+off by default: the boot gate runs before the replication listener and
+refuses without a configured launch ID. Rules:
+[Emergency daemon wiring](Emergency-daemon-wiring.md).
+
 Default path: with both keys absent `applyAdminPolicy` sets exactly what W2
 set (`TestW1KeysAbsentChangeNothing` and `TestNFSKeysAbsentChangeNothing`,
 whose key lists gain both names; `TestServeAcceptLossKey` unchanged).

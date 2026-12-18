@@ -228,16 +228,16 @@ func TestEmergencyControlRefusesStart(t *testing.T) {
 		}, "no such file or directory"},
 		{"directory missing", func(t *testing.T, f *hostregtest.Fixture) {
 			f.Enroll()
-			if err := os.Remove(f.Binding.Witness); err != nil {
+			if err := os.Remove(f.Binding.Journal); err != nil {
 				t.Fatal(err)
 			}
-		}, "binding witness"},
+		}, "binding journal"},
 		{"directory group-readable", func(t *testing.T, f *hostregtest.Fixture) {
 			f.Enroll()
-			if err := os.Chmod(f.Binding.Journal, 0o750); err != nil {
+			if err := os.Chmod(f.Binding.Witness, 0o750); err != nil {
 				t.Fatal(err)
 			}
-		}, "binding journal must be a directory owned by the daemon uid with mode 0700"},
+		}, "binding witness must be a directory owned by the daemon uid with mode 0700"},
 		{"pointer missing (never initialized)", func(*testing.T, *hostregtest.Fixture) {}, registry.ErrNotEnrolled.Error()},
 		{"CURRENT older than the frontier", restoreCurrent(func(f *hostregtest.Fixture) { f.Intent(); f.Excluding() }), registry.ErrContinuity.Error()},
 		{"audit frontier missing", func(t *testing.T, f *hostregtest.Fixture) {
@@ -328,7 +328,7 @@ func TestEmergencyControlAbsentChangesNothing(t *testing.T) {
 	serve := startSolo(t, s, 0, defaultServeOptions, func(c *Config) {
 		c.AllOriginAdmin, c.AllOriginAdminPolicy, c.AllOriginEmergency = true, policy, true
 	})
-	if serve.admin.emergency != nil {
+	if serve.emergency != nil {
 		t.Fatal("a registry is installed without the control key")
 	}
 	if in, err := installEmergencyControl(t.Context(), s.configs[0]); in != nil || err != nil {

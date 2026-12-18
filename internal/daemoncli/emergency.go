@@ -194,6 +194,8 @@ type emergencyCommand struct {
 	registry *registry.Registry
 	minor    uint16
 	plan     emergencyPlanner
+	// boot is the boot gate's decision of this lifetime (nil: no gate).
+	boot *hostreg.Boot
 }
 
 // Level is the EM24 level of an emergency operation.
@@ -235,8 +237,10 @@ func (e *emergencyCommand) Serve(ctx context.Context, peer admin.Peer, raw []byt
 // emergencyStatus is the emergency-status reply. Without a registry it is
 // exactly {"registry_installed":false}. A pending registry is unreadable
 // until an authorized resume, so it reports only its state. control_sha256
-// names the current Control record, the last durable progress. The boot
-// gate and its witness arrive with all_origin_emergency_boot_gate (C3).
+// names the current Control record, the last durable progress. With
+// all_origin_emergency_boot_gate, boot_gate is this lifetime's outcome
+// (NORMAL, BARRED, RECOVERING_EMERGENCY) and witness the control revision
+// it made durable; without the key both say not-installed.
 type emergencyStatus struct {
 	RegistryInstalled bool   `json:"registry_installed"`
 	State             string `json:"state,omitempty"`
@@ -267,6 +271,9 @@ func (e *emergencyCommand) status(r emergencyadmin.EmergencyRequest) (json.RawMe
 		return json.RawMessage(`{"registry_installed":false}`), nil
 	}
 	s := emergencyStatus{RegistryInstalled: true, State: "ready", BootGate: "not-installed", Witness: "not-installed"}
+	if e.boot != nil {
+		s.BootGate, s.Witness = e.boot.Outcome.String(), strconv.FormatUint(e.boot.Decision.Witness.Revision, 10)
+	}
 	c, ref, err := e.registry.Current()
 	switch {
 	case errors.Is(err, registry.ErrPending):

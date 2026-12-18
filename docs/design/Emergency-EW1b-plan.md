@@ -568,6 +568,11 @@ owner may override any of them.
     key, and [Storage-crash-harness](Storage-crash-harness.md) for its files. The README status
     paragraph changes only when the first effect is reachable in the daemon (C5), by replacing
     text.
+13. **Where does the daemon get its launch ID?** (found by C3; owner default 2026-12-18.)
+    *Default:* only from the key `all_origin_emergency_launch_id`, absent by default. With the
+    boot-gate key and no valid ID the gate refuses by name ("no launch id configured") before
+    any listener; never the hostname, the machine ID, a PID or another file. C3 also adds
+    `members` to the binding. Detail: [wiring](../spec/Emergency-daemon-wiring.md).
 
 ## 7. Gaps of this plan
 
