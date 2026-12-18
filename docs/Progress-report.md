@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-18 10:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-18 11:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -304,3 +304,4 @@ working mount.
 | 12-18 09:35 | no merge in this half hour; b65 in its safety review; lab tool tests being moved to the real W0 recordings; l15 cut to a smaller first part after its review | none | nothing to steer |
 | 12-18 10:05 | no merge; b65 passed its safety review, merge held for missing tests of one guard; lab tool tests now use the real W0 recordings, second review running; l15 sent back for one wrong error text | none | nothing to steer |
 | 12-18 10:35 | b65 merged (crash at journal file change: volume opens again); l15 merged as a smaller first part of emergency mode; lab tools: second review found hand-made stand-ins still left | lab tools: fifth review round coming | S5 coding released; if the lab tools fail once more I read the review before another round |
+| 12-18 11:05 | no merge; S5 part 1 written, in its tests (off by default); d65 (more crash tests) in review, it reports a new finding F3; lab tools in their third review of the fixes | none | nothing to steer |
