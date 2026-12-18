@@ -17,6 +17,8 @@
 > and blocks the service on its next operation); Reuse of the store across
 > a restart (storage step S5 part 1, off by default: what a reuse trusts,
 > how each part is checked, and the fall back to a rebuild from genesis);
+> Journal trim (storage step S6, off by default: when a segment may be
+> unlinked, how a trimmed journal reopens, what the redo merges);
 > Performance consequence and validation. This summary is not normative;
 > the text below decides.
 
@@ -503,6 +505,47 @@ With it on:
   full replay or nothing. `Service.Reuse()` reports the outcome and reason.
 - **Generation.** A reused workspace serves with a new generation (the
   caller's `Workspace.ID`), so handles from an earlier start stay stale.
+
+## Journal trim (storage step S6, task k55 part 2, 2026-12-18)
+
+Switch `storage.Config.Trim`, **off by default**; it requires `Reuse` (K2)
+and is turned on only in tests and through `nfsdev.OpenTrimming` (no daemon
+key). With it off nothing below applies. With it on
+([S5 plan](../design/Storage-core-S5-plan.md) 4 and 6.1):
+
+- **Floor.** Each record names a `floor` and a `next_floor`, both SEALs.
+  `next_floor` of record K+1 is the last SEAL at or below record K's mark;
+  record K+1's floor is record K's `next_floor` if every holder allows it,
+  so the floor trails the committed records by one (D4). The redo commit
+  raises nothing.
+- **When a segment is unlinked (T2).** Only after a commit whose record was
+  reread (C5) and whose layer was dropped, never for the redo commit, and
+  only closed segments ending at or below that record's floor, oldest
+  first, each followed by a directory sync, and only if the segment after
+  the floor starts with an OPEN naming the floor (`segment.TrimClosed`;
+  the only other unlink is recovery's abandoned rotation file). A failed
+  trim leaves the files for the next one.
+- **What a trimmed start trusts.** The journal starts after the kept
+  record's floor, or after its `next_floor` when the commit that raised
+  the floor was lost (R2). Leftovers of a cut-short trim at or below that
+  anchor are skipped. A journal that starts anywhere else is a stale index:
+  the start fails closed, with no rebuild (genesis is gone), and journal
+  and workspace stay as they are. The history, selection, operation IDs
+  and receipts (D3) are kept only for the retained window; a reference
+  below the floor is refused.
+- **Redo over a payload ahead of the record.** The killed run can have
+  applied operations the record does not cover. With Reuse on, the redo
+  verifies each block it reads against the sums with the file's own length,
+  and a Reclaim whose payload is already gone succeeds. With Trim on only,
+  a block whose bytes are ahead of its sum (a kill between the payload
+  write and the sum update) is merged and counted
+  (`Store.RedoUnverified`) instead of refused, because the redo rewrites it
+  from the journal; with Reuse alone it is refused and the service
+  rebuilds, as above.
+- **Refused while Trim is on (K9).** The controlled cut, its journal info
+  and the controlled suspend, and `Store.Export` once receipts were trimmed
+  (image 1.0 needs every receipt).
+- **Defaults.** 8 MiB segments and a 512 MiB journal window when unset.
 
 ## Performance consequence and validation
 

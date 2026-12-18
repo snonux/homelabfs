@@ -31,6 +31,23 @@ after 2,000 one-byte writes on the test container: 3.28 s with reuse off,
 2.72 s with it on. Most of the rest is three complete journal reads,
 bounded at S6. See section 10 (K17-K20).
 
+**Status S6 (2026-12-18, k55 part 2, branch `claude/worker-card-task-hoikec`,
+on part 1):** built behind `storage.Config.Trim` (off, needs `Reuse`): B1
+(floor chooser, C3, D4 trailing floor), B2 (T2 after C5 in the committer,
+`segment.TrimClosed`, the three `storage.trim-*` crash points with harness
+cases), B3 (anchored open at floor or `next_floor`, leftovers skipped, stale
+index fails closed), B4 (history, selection and operation IDs from the
+anchor), B5 (receipt window), B6 (8 MiB segments, 512 MiB window, K9
+refusals), B7 (`nfsdev.OpenTrimming`; no daemon key, like K17), B8 (lost
+commit, stale index, bounded growth: 12 rounds keep 1-2 journal files and
+read at most 18 frames per start, while S5 alone grows to 41 files and
+refuses writes from round 10). Found and fixed on the way: the S5 redo
+refused a payload ahead of the record (masked by the K3 fall back); with
+Trim on a torn block is merged and counted (Durability.md, "Journal trim").
+Not built: catalog image 3.0 (Export refuses below a receipt floor), a
+frame-count window limit, trimming of reservation files and allocations,
+a daemon key.
+
 Task k55, plan only, 2026-12-18, cloud container (`uname -n`: `vm`), on
 `main` at `611ec1c` (S4a and S4b complete). Read: `docs/design/Storage-core.md`
 sections 1, 3, 4.1, 5.1-5.7, 6, 6.1, 8, 9, 10, 11; the summary, 4.4 and 8 of
