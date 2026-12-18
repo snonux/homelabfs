@@ -2,9 +2,12 @@ package fsservice
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 	"time"
+
+	"git.buetow.org/homelabfs/internal/journal/segment"
 )
 
 // TestPrefixCheckWaitsForSealRename (m55): a commit's append can seal the
@@ -72,3 +75,38 @@ func TestPrefixCheckWaitsForSealRename(t *testing.T) {
 }
 
 func noWait(context.Context) error { return nil }
+
+// TestPrefixCheckRemovedSegmentStillBlocks (m55 review round 2): the
+// wait for a commit in flight must not excuse a file that is really gone.
+// A sealed verified segment removed behind the service, with no commit in
+// flight and the cursor unchanged, fails the recheck with ErrPrefixChanged.
+func TestPrefixCheckRemovedSegmentStillBlocks(t *testing.T) {
+	x := newTailFixture(t, PrefixCheck{Pass: time.Hour})
+	tail := &x.service.tail
+	verified := func() segment.VerifiedSegment {
+		tail.mu.Lock()
+		defer tail.mu.Unlock()
+		v, _ := tail.cursor.Verified(0)
+		return v
+	}
+	for i := 1; i <= 400 && !verified().Sealed; i++ {
+		x.writeCommit(x.handle, i)
+	}
+	first := verified()
+	if !first.Sealed {
+		t.Fatal("no commit sealed the first segment in 400 commits")
+	}
+	if err := x.checkSegmentNow(); err != nil {
+		t.Fatalf("recheck of the intact sealed segment: %v", err)
+	}
+	if err := x.sim.Unlink(t.Context(), first.Name); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.checkSegmentNow(); !errors.Is(err, segment.ErrPrefixChanged) {
+		t.Fatalf("recheck of a removed sealed segment: %v, want ErrPrefixChanged", err)
+	}
+}
+
+func (x *tailFixture) checkSegmentNow() error {
+	return x.service.checkSegment(x.t.Context(), 0, noWait)
+}
