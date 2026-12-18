@@ -225,6 +225,9 @@ func (s *Store) point(ctx context.Context, name failpoint.Name) error {
 
 // startCommit cuts and starts the committer. Callers hold s.mu.
 func (s *Store) startCommit(clean bool) (*commitJob, error) {
+	if err := s.trimReceipts(); err != nil {
+		return nil, err
+	}
 	job, err := s.cat.cut(clean)
 	if err != nil {
 		return nil, err
@@ -243,6 +246,37 @@ func (s *Store) startCommit(clean bool) (*commitJob, error) {
 	job.hook("cut")
 	go s.runCommit(job)
 	return job, nil
+}
+
+// trimReceipts is C4's receipt window (S6, B5, D3): with Trim on, before
+// the cut, it deletes the receipts and operation IDs at or below the floor
+// slot of the last committed record, so the record this commit writes
+// keeps receipts only above a floor no higher than its own (the floor
+// never falls). Duplicates below the floor are the window's (apply's seen
+// set and the store's contiguous positions refuse them). The redo commit
+// deletes none (I7). Callers hold s.mu.
+func (s *Store) trimReceipts() error {
+	c := s.committed.Load()
+	if !s.config.Trim || s.redoCommit || c == nil || c.Floor.Slots <= s.receiptFloor {
+		return nil
+	}
+	l := s.cat
+	for slot := s.receiptFloor + 1; slot <= c.Floor.Slots; slot++ {
+		r, ok, err := l.receipt(slot)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return l.fail(fmt.Errorf("%w: receipt %d below the floor slot %d is missing", fsapi.IO, slot, c.Floor.Slots))
+		}
+		l.write(index.Receipts, index.SlotKey(slot), nil)
+		l.write(index.OperationIDs, index.UUIDKey(r.ID), nil)
+	}
+	if err := s.catalogErr(); err != nil {
+		return err
+	}
+	s.receiptFloor = c.Floor.Slots
+	return nil
 }
 
 // maybeCut cuts after an apply that reached a trigger, when the previous

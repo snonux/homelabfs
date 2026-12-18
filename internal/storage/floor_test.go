@@ -244,3 +244,76 @@ func TestTrimRunsAfterTheRereadOnly(t *testing.T) {
 		t.Fatalf("T2 ran for the redo commit, with Trim off or after StopTrim: %v", log.floors[n:])
 	}
 }
+
+// receiptSlots lists the slots of the receipts the index holds.
+func receiptSlots(t *testing.T, s *Store) []uint64 {
+	t.Helper()
+	var slots []uint64
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.eachReceipt(func(r Receipt) error {
+		if _, ok, err := s.cat.operationSlot(r.ID); !ok || err != nil {
+			t.Fatalf("receipt %d has no opid: %v", r.Sequence, err)
+		}
+		slots = append(slots, r.Sequence)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return slots
+}
+
+// TestReceiptWindow (S6, B5, D3): with Trim on, each commit deletes the
+// receipts and operation IDs at or below the floor slot of the last
+// committed record, so the index keeps receipts only in (floor, slots];
+// every record's slots minus receipts stays at or below its floor slot.
+// Trim off and the redo commit delete none; Export refuses an image with
+// a receipt floor (catalog image 3.0 is not built, K9 callers refuse).
+func TestReceiptWindow(t *testing.T) {
+	f, _ := reuseFixture(t, true)
+	f.store.config.Trim = false
+	f.apply(f.create("a", fsapi.Regular, objectID(20)))
+	for k := uint64(1); k <= 5; k++ {
+		commitAt(t, f, 10*k, 10*k+5, k+1)
+	}
+	if got := receiptSlots(t, f.store); len(got) != 6 || got[0] != 1 {
+		t.Fatalf("Trim off: receipts %v", got)
+	}
+	f.store.config.Trim = true
+	var recs []index.Checkpoint
+	for k := uint64(6); k <= 10; k++ {
+		recs = append(recs, commitAt(t, f, 10*k, 10*k+5, k+1))
+	}
+	last := recs[len(recs)-1]
+	prev := recs[len(recs)-2]
+	if MarkSequence(prev.Floor) == 0 || prev.Floor.Slots == 0 {
+		t.Fatalf("fixture: no floor slot %+v", prev.Floor)
+	}
+	got := receiptSlots(t, f.store)
+	if len(got) == 0 || got[0] != prev.Floor.Slots+1 || got[len(got)-1] != last.Through.Slots {
+		t.Fatalf("receipts %v, want (%d, %d]", got, prev.Floor.Slots, last.Through.Slots)
+	}
+	for _, r := range recs {
+		if r.Totals.Receipts > r.Through.Slots || r.Through.Slots-r.Totals.Receipts > r.Floor.Slots {
+			t.Fatalf("record %d: %d slots, %d receipts, floor slot %d", r.Epoch, r.Through.Slots, r.Totals.Receipts, r.Floor.Slots)
+		}
+	}
+	// A repeat of an operation whose receipt was deleted is refused, not
+	// taken as a duplicate no-op.
+	old := f.write(objectID(20), 0, []byte{1})
+	old.Position.Sequence = 2
+	if err := f.store.Apply(t.Context(), old); !errors.Is(err, fsapi.Stale) {
+		t.Fatalf("repeat below the receipt floor: %v", err)
+	}
+	if _, err := f.store.Export(t.Context()); !errors.Is(err, fsapi.Unavailable) {
+		t.Fatalf("Export below a receipt floor: %v", err)
+	}
+	f.store.mu.Lock()
+	f.store.redoCommit = true
+	f.store.mu.Unlock()
+	before := len(receiptSlots(t, f.store))
+	redo := commitAt(t, f, 110, 115, 12)
+	if n := len(receiptSlots(t, f.store)); n != before+1 || redo.Totals.Receipts != uint64(n) {
+		t.Fatalf("redo commit deleted receipts: %d -> %d", before, n)
+	}
+}

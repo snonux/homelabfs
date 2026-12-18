@@ -253,6 +253,10 @@ type Store struct {
 	// redoUnverified counts the blocks a redo merged although their old
 	// bytes did not match their sums (S6, verifyPreImage).
 	redoUnverified uint64
+	// receiptFloor is the slot at and below which C4 deleted the receipts
+	// and operation IDs (S6, B5, D3): the index holds receipts only in
+	// (receiptFloor, slots]. Zero while nothing was deleted.
+	receiptFloor uint64
 	// trims counts running T2 calls; trimMu runs them one at a time;
 	// trimStopped refuses new ones (S6).
 	trims       sync.WaitGroup

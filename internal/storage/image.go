@@ -103,6 +103,12 @@ func (s *Store) Export(ctx context.Context) (Image, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.receiptFloor != 0 {
+		// Image 1.0 holds every receipt from slot 1; the image with a
+		// receipt floor (plan B5, image 3.0) is not built at S6 and every
+		// caller refuses while Trim is on (K9).
+		return Image{}, fmt.Errorf("%w: the receipts at and below slot %d were trimmed", fsapi.Unavailable, s.receiptFloor)
+	}
 	if err := s.readable(ctx); err != nil {
 		return Image{}, err
 	}

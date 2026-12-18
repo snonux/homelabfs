@@ -133,6 +133,11 @@ func (s *Store) openKept(ctx context.Context) (rec index.Checkpoint, err error) 
 		l.seal = rec.Floor
 	}
 	l.cutSeal = l.seal
+	// The receipt window (B5): receipts are kept in (slots - receipts,
+	// slots]; R5's check bounds that by the record's floor slot.
+	if rec.Totals.Receipts < rec.Through.Slots {
+		s.receiptFloor = rec.Through.Slots - rec.Totals.Receipts
+	}
 	s.committed.Store(&rec)
 	return rec, nil
 }
