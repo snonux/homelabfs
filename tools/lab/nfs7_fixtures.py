@@ -63,6 +63,15 @@ EDITS = {
     'A4': ('A', 'keep', "new f3 preflight section (B5): empty, as r1's run dirs section (no hfs-nfs7-* on f3)"),
     'A5': ('A', 'run dirs', "new Rocky preflight section (B5): empty; r1 recorded no hfs-nfs7-* on Rocky"),
     'A6': ('A', 'keep', 'new Rocky preflight section (B5): empty (from A5)'),
+    'A7': ('A', 'run dir entries', 'new preflight section on f3 and Rocky (B6): empty, as their run dirs (A4, A5)'),
+    'A8': ('A', 'links', "new Rocky section (B6): NOT_RECORDED 'B6 reads (r1)', from the addr names and recorded MACs"),
+    'A9': ('A', 'units', "new Rocky section (B6): NOT_RECORDED 'B6 reads (r1)': a boot without the private card"),
+    'A10': ('A', 'nm config', "new Rocky section (B6): NOT_RECORDED 'B6 reads (r1)'"),
+    'A11': ('A', 'nft tables', "new Rocky section (B6): the table line of the recorded nft ruleset"),
+    'A12': ('A', 'firewalld zone', "new Rocky section (B6): NOT_RECORDED 'B6 reads (r1)', the zone the recorded ruleset falls back to"),
+    'A13': ('A', 'mount helper', "new Rocky section (B6): NOT_RECORDED 'B6 reads (r1)': no mount.nfs (nfs-utils not installed), the kernel's nfs module"),
+    'A14': ('A', 'hosts 172.31.254', "new Rocky section (B6): NOT_RECORDED 'B6 reads (r1)'"),
+    'A15': ('A', 'port 111', 'new Rocky section (B6): empty (r2 recorded nothing on port 111)'),
 }
 
 NOT_RECORDED = {}    # filled at the end of this file (_not_recorded), from recorded values
@@ -143,6 +152,7 @@ def f3_a():
     _put(secs, 'zrepl', section(parse(recorded('zrepl-full-0737.txt')), 'zrepl'))   # A1
     _put(secs, 'console', _console(secs))                                            # A2
     _put(secs, 'keep', [])                                                           # A4
+    _put(secs, 'run dir entries', [])                                                # A7
     return secs
 
 
@@ -154,6 +164,9 @@ def rocky_a():
         free.pop()                                                                   # A3
     _put(secs, 'run dirs', [])                                                       # A5
     _put(secs, 'keep', [])                                                           # A6
+    _put(secs, 'run dir entries', [])                                                # A7
+    for name, body in parse(NOT_RECORDED['B6 reads (r1)']):                          # A8-A15
+        _put(secs, name, body)
     return secs
 
 
@@ -396,6 +409,7 @@ def conf_copy_r3():
 
 
 REC_R4 = HERE.parent.parent / 'docs/lab/results/20261218-nfs7-r4'
+REC_R5 = HERE.parent.parent / 'docs/lab/results/20261218-nfs7-r5'
 KEEP = '/var/tmp/hfs-nfs7-keep'
 
 
@@ -424,8 +438,8 @@ def _keep_from_ls(lines):
 
 def keep_r4(host):
     """r4's keep directory on HOST in the preflight's form (B5): recorded
-    entries; f3's net.journal recorded, Rocky's rocky.journal not
-    (NOT_RECORDED 'rocky.journal r3')."""
+    entries; f3's net.journal from r4's recheck, Rocky's rocky.journal from
+    r5's W0 read (the first real read of it; the files are r3's)."""
     lines = _r4_rechecks(host)
     ls = [i for i, l in enumerate(lines) if l.startswith('+ ') and 'ls -la ' + KEEP in l][0]
     end = next(i for i in range(ls + 1, len(lines)) if lines[i].startswith(('+ ', '/var/tmp/hfs-nfs7-keep')) and not lines[i].endswith(':'))
@@ -437,7 +451,8 @@ def keep_r4(host):
         body = body[:next((i for i, l in enumerate(lines[cat + 1:]) if l.startswith('+ ')), len(body))]
         out += ['J %s/net.journal %s' % (run, l) for l in body]
     else:
-        out += ['J %s/rocky.journal %s' % (run, l) for l in NOT_RECORDED['rocky.journal r3'].splitlines()]
+        out += [l for l in section(parse((REC_R5 / 'W0-preflight/rocky.txt').read_text()), 'keep')
+                if l.startswith('J %s/rocky.journal ' % run)]
     return out
 
 
@@ -446,6 +461,7 @@ def f3_r4():
     directory) with the new keep section from r4's recheck (B5)."""
     secs = parse((REC_R4 / 'W0-preflight/f3.txt').read_text())
     _put(secs, 'keep', keep_r4('f3'))
+    _put(secs, 'run dir entries', [])  # B6: r4's ls -d found the keep directory only
     return secs
 
 
@@ -455,6 +471,9 @@ def rocky_r4():
     secs = parse((REC_R4 / 'W0-preflight/rocky.txt').read_text())
     _put(secs, 'run dirs', [l for l in _r4_rechecks('Rocky') if l == KEEP])
     _put(secs, 'keep', keep_r4('Rocky'))
+    _put(secs, 'run dir entries', [])
+    for name, body in parse(NOT_RECORDED['B6 reads (r5 W0)']):  # B6: r4's Rocky as r5's W0 found it
+        _put(secs, name, body)
     return secs
 
 
@@ -514,19 +533,6 @@ def _not_recorded():
                                       % (L['if'], L['addr'], L['if'], NIC_IF, PLAN['rocky'], NIC_IF),
         'ip -o link show (C, f0)': '2: %sf0: <%s> link/ether %s\n5: %s: <DOWN> link/ether %s\n'
                                    % (L['if'], L['state'], L['mac'], NIC_IF, NIC_MAC),
-        # r3's Rocky keep journal (W1 only; r3 W1.log: intent/result prep-packages,
-        # rpcbind-off, lan-link, lan-conn, rc 0 each; dnf history 83 before, 84 after;
-        # connection uuid and binding as recorded). The exact times are not recorded:
-        # any inside r3's W1 apply (W1.log, 15:48:09Z-15:48:27Z).
-        'rocky.journal r3': ''.join(l + '\n' for l in (
-            '2026-12-18T15:48:10Z intent prep-packages before_id=83',
-            '2026-12-18T15:48:14Z result prep-packages rc=0 dnf_id=84',
-            '2026-12-18T15:48:14Z intent rpcbind-off',
-            '2026-12-18T15:48:15Z result rpcbind-off rc=0',
-            '2026-12-18T15:48:17Z intent lan-link',
-            '2026-12-18T15:48:17Z result lan-link rc=0',
-            '2026-12-18T15:48:17Z intent lan-conn uuid=%s if=%s mac=none' % (L['uuid'], L['bind_if']),
-            '2026-12-18T15:48:17Z result lan-conn rc=0')),
         # R1's refusal case: rpcbind still listening (r2: nothing listened, rpcbind not installed).
         'ss port 111 (listening)': 'tcp   LISTEN 0      4096         *:111             *:*\n',
         # Packages (versions from the recorded dnf cache).
@@ -552,4 +558,338 @@ def _not_recorded():
     })
 
 
+
+# --- B6 (window r5): the private card, NetworkManager and r5's end state --------------
+#
+# Window r5 (REC_R5) stopped after W5b: NetworkManager made its DHCP default
+# profile "Wired connection 1" on the new card, wait-online failed after
+# 60 s and wg0 came up about 62 s late. The fixtures below give the new W0
+# reads (links, units, NM config, firewalld zone, mount helper, /etc/hosts,
+# port 111) and r5's real end state (f3 and Rocky as final/ recorded them),
+# plus the state after `undo-w3` (fill r6's start). EDITS_R5 lists every
+# change against r5's W0 reads; answers no recording holds are NOT_RECORDED.
+
+R5 = 'nfs7-20261218-r5'
+R3 = 'nfs7-20261218-r3'
+NM_RUN = '/run/NetworkManager/system-connections/'
+
+
+def r5(name):
+    return (REC_R5 / name).read_text()
+
+
+def _r5_cmd(name, command):
+    """The output of COMMAND ('+ ...' lines) in r5's recording NAME."""
+    lines, out, on = r5(name).splitlines(), [], False
+    for l in lines:
+        if l.startswith('+ ') or l.startswith('# '):
+            on = l == '+ ' + command
+            continue
+        if on:
+            out.append(l)
+    return out
+
+
+def _links(rows):
+    """`ip -o link show` from (name, flags, mtu, kind, mac) rows; brd and qdisc
+    details are left out (the tools read names, MTU and MACs only)."""
+    return ['%d: %s: <%s> mtu %d state %s\\    link/%s %s' % (i, n, f, m, 'UP' if 'LOWER_UP' in f and n != 'lo' else 'UNKNOWN', k, a)
+            for i, (n, f, m, k, a) in enumerate(rows, 1)]
+
+
+def _flags(name):
+    """Interface flags as r5's `ip -br link` recorded them (W5b-links.txt)."""
+    return next(l.split()[3].strip('<>') for l in r5('W5b-links.txt').splitlines() if l.split()[0] == name)
+
+
+def _units(wait, wg, times=None):
+    """`systemctl show -p Id -p ActiveState -p Result [...]` blocks. WAIT:
+    wait-online's (ActiveState, Result); WG: wg0's ActiveState; TIMES:
+    (start, exit, wg0 active) in microseconds after boot, or None for W0's
+    form (no timestamps)."""
+    rows = [('NetworkManager-wait-online.service', wait[0], wait[1]), ('wg-quick@wg0.service', wg, 'success'),
+            ('firewalld.service', 'active', 'success'), ('rpc-statd.service', 'inactive', 'success'),
+            ('rpcbind.socket', 'inactive', 'success'), ('rpcbind.service', 'inactive', 'success'),
+            ('nfs-server.service', 'inactive', 'success')]
+    out = []
+    for i, (n, a, r) in enumerate(rows[:2] if times else rows):
+        out += [''] if i else []
+        out += ['Id=%s' % n, 'ActiveState=%s' % a, 'Result=%s' % r]
+        if times and i == 0:
+            out += ['ExecMainStartTimestampMonotonic=%d' % times[0], 'ExecMainExitTimestampMonotonic=%d' % times[1],
+                    'ActiveEnterTimestampMonotonic=%d' % (times[1] if a == 'active' else 0)]
+        elif times:
+            out += ['ExecMainStartTimestampMonotonic=%d' % times[2], 'ExecMainExitTimestampMonotonic=%d' % times[2],
+                    'ActiveEnterTimestampMonotonic=%d' % times[2]]
+    return out
+
+
+def _b6_reads(kernel, links, nfs_installed, wait=('active', 'success')):
+    """The B6 sections of W0's Rocky read (rocky_preflight)."""
+    helper = (['-rwsr-xr-x. 1 root root 0 Dec 18 15:48 /usr/sbin/mount.nfs'] if nfs_installed else
+              ["ls: cannot access '/usr/sbin/mount.nfs': No such file or directory"])
+    return [['links', links], ['units', _units(wait, 'active')],
+            ['nm config', ['# NetworkManager configuration: /etc/NetworkManager/NetworkManager.conf', '', '[main]']],
+            ['nft tables', [l.split(' {')[0] for l in section(rocky_a_base(), 'nft') if l.startswith('table ')]],
+            ['firewalld zone', ['public']],
+            ['mount helper', helper + ['/lib/modules/%s/kernel/fs/nfs/nfs.ko.xz' % kernel]],
+            ['hosts 172.31.254', ['0']], ['port 111', []]]
+
+
+def rocky_a_base():
+    return parse(recorded('rocky-alias.txt'))
+
+
+def _lan_rows():
+    return [('lo', _flags('lo'), 65536, 'loopback', '00:00:00:00:00:00'), ('enp0s5', _flags('enp0s5'), 1500, 'ether', LAN_MAC)]
+
+
+WG_ROW = ('wg0', 'POINTOPOINT,NOARP,UP,LOWER_UP', 1420, 'none', '')
+CARD_ROW = (NIC_IF, None, 1500, 'ether', NIC_MAC)
+
+EDITS_R5 = {  # against r5's W0 reads (W0-preflight/f3.txt, rocky.txt)
+    'E1': ('f3 end', 'vm list, vmm, swap, switch list', 'final/f3.txt (19:53:57Z)'),
+    'E2': ('f3 end', 'ifconfig', "vm-hfsnfs: the recorded vm-hfslab block renamed, its inet line W3/state.txt's; members not recorded, left out"),
+    'E3': ('f3 end', 'routes', "172.31.254.0/24 on vm-hfsnfs in the recorded hfslab route's form (not recorded)"),
+    'E4': ('f3 end', 'rocky.conf', "W0's keys plus final/f3.txt's network1 keys, sorted as sysrc -a"),
+    'E5': ('f3 end', 'rocky.conf sha256', 'final/f3.txt'),
+    'E6': ('f3 end', 'vm-bhyve.log', "final/f3.txt's last bhyve devices line appended"),
+    'E7': ('f3 end, r6', 'run dirs, run dir entries', "final/f3.txt's run dirs and its ls -la of the r5 run directory"),
+    'E8': ('f3 end, r6', 'keep', "W0's keep (r3, real) plus r5: names from W3.log, net.journal NOT_RECORDED (r6: plus undo-w3's rollback lines)"),
+    'E9': ('rocky end', 'addr, route', 'final/rocky.txt'),
+    'E10': ('rocky end', 'nmcli', 'W5b-rocky-after.txt (19:51:30Z, before wg0 came up)'),
+    'E11': ('rocky end, r6', 'keep', "W0's keep (r3, real) plus r5: rocky.journal (final/rocky.txt), its line NOT_RECORDED"),
+    'E12': ('rocky end', 'links, units, nm config, ...', "NOT_RECORDED 'B6 reads (r5 end)'; nft tables from final/rocky.txt"),
+    'E13': ('rocky r6', 'links, units, nm config, ...', "NOT_RECORDED 'B6 reads (r5 W0)': Rocky after undo-w3 as at r5's W0"),
+}
+
+
+def _w0_r5(host):
+    return parse(r5('W0-preflight/%s.txt' % host))
+
+
+def _final(host):
+    return parse(r5('final/%s.txt' % host))
+
+
+def _keep_r5(host, undone=False):
+    base = section(_w0_r5(host), 'keep')
+    if host == 'f3':
+        names = ['net.journal', 'rocky.conf.before', 'rocky.conf.before.sha256']
+        journal = NOT_RECORDED['net.journal r5'] + (NOT_RECORDED['net.journal r5 undo-w3'] if undone else '')
+        jname = 'net.journal'
+    else:
+        ls = section(_final('rocky'), 'keep')
+        at = ls.index('%s/%s:' % (KEEP, R5))
+        names = [l for l in ls[at + 1:] if l and not l.startswith('/')]
+        journal, jname = NOT_RECORDED['rocky.journal r5'], 'rocky.journal'
+    out = base + ['D ' + R5] + ['F %s/%s' % (R5, n) for n in names]
+    return out + ['J %s/%s %s' % (R5, jname, l) for l in journal.splitlines()]
+
+
+def _rundir_r5():
+    """f3's run dirs and run dir entries after r5 (final/f3.txt)."""
+    dirs = [l for l in section(_final('f3'), 'run dirs') if l != KEEP]
+    ls = section(_final('f3'), 'run dir')
+    at = ls.index(dirs[0] + ':')
+    entries = ['D ' + dirs[0][len('/var/tmp/'):]]
+    for l in ls[at + 1:]:
+        if not l.strip():
+            break
+        f = l.split()
+        if len(f) >= 9 and f[-1] not in ('.', '..'):
+            entries.append(('D ' if l.startswith('d') else 'F ') + dirs[0][len('/var/tmp/'):] + '/' + f[-1])
+    return dirs, entries
+
+
+def f3_r5_end():
+    """f3 as window r5 left it (final/f3.txt), in W0's preflight form."""
+    secs, fin = _w0_r5('f3'), _final('f3')
+    for name in ('vm list', 'vmm', 'swap', 'switch list'):                         # E1
+        _put(secs, name, section(fin, name))
+    ifc = section(secs, 'ifconfig')
+    a = next(i for i, l in enumerate(ifc) if l.startswith('vm-hfslab:'))
+    b = next(i for i in range(a + 1, len(ifc)) if not ifc[i].startswith('\t'))
+    inet = next(l for l in section(parse(r5('W3/state.txt')), 'ifconfig vm-hfsnfs') if 'inet ' in l)
+    block = [inet if l.startswith('\tinet ') else l.replace('vm-hfslab', 'vm-hfsnfs') for l in ifc[a:b] if 'member:' not in l]
+    ifc += block                                                                     # E2
+    rt = next(l for l in section(secs, 'routes') if l.startswith('172.31.253.0/24'))
+    section(secs, 'routes').append(rt.replace('172.31.253.', '172.31.254.').replace('vm-hfslab', 'vm-hfsnfs'))  # E3
+    conf = section(secs, 'rocky.conf')
+    conf += [l for l in section(fin, 'rocky.conf') if l.startswith('network1_')]
+    conf.sort()                                                                      # E4
+    _put(secs, 'rocky.conf sha256', section(fin, 'rocky.conf')[:1])                 # E5
+    section(secs, 'vm-bhyve.log').append(section(fin, 'last bhyve devices')[-1])    # E6
+    dirs, entries = _rundir_r5()
+    _put(secs, 'run dirs', dirs)                                                     # E7
+    _put(secs, 'run dir entries', entries)
+    _put(secs, 'keep', _keep_r5('f3'))                                               # E8
+    return secs
+
+
+def rocky_r5_end():
+    """Rocky as window r5 left it: the second card up with NM's default
+    profile, wait-online failed, wg0 late (final/rocky.txt, W5b-rocky-*)."""
+    secs, fin = _w0_r5('rocky'), _final('rocky')
+    for name in ('addr', 'route'):                                                   # E9
+        _put(secs, name, section(fin, name))
+    _put(secs, 'nmcli', _r5_cmd('W5b-rocky-after.txt', 'nmcli -t -f NAME,UUID,TYPE,DEVICE connection show'))  # E10
+    _put(secs, 'keep', _keep_r5('rocky'))                                            # E11
+    _put(secs, 'run dir entries', [])
+    for name, body in parse(NOT_RECORDED['B6 reads (r5 end)']):                     # E12
+        _put(secs, name, body)
+    _put(secs, 'nft tables', section(fin, 'nft tables'))
+    return secs
+
+
+def f3_r6_start():
+    """f3 after `undo-w3 --from r5` (fill r6's start): r5's W0 read with
+    r5's run directory and its keep entry, now rolled back (E7, E8)."""
+    secs = _w0_r5('f3')
+    dirs, entries = _rundir_r5()
+    _put(secs, 'run dirs', dirs)
+    _put(secs, 'run dir entries', entries)
+    _put(secs, 'keep', _keep_r5('f3', undone=True))
+    return secs
+
+
+def rocky_r6_start():
+    secs = _w0_r5('rocky')
+    _put(secs, 'keep', _keep_r5('rocky'))                                            # E11
+    _put(secs, 'run dir entries', [])
+    for name, body in parse(NOT_RECORDED['B6 reads (r5 W0)']):                      # E13
+        _put(secs, name, body)
+    return secs
+
+
+def conf_file(secs):
+    """rocky.conf in file form (key="value") from a read's `sysrc -a` section."""
+    return ''.join('%s="%s"\n' % tuple(l.split(': ', 1)) for l in section(secs, 'rocky.conf'))
+
+
+def nm_connections(state):
+    """`nmcli -t -f UUID,DEVICE,FILENAME,NAME connection show` on Rocky.
+    'r5 end': the recorded profiles of W5b-rocky-after.txt, FILENAME from
+    the recorded system-connections listing (W5b-rocky-followup.txt); 'W0':
+    r5's W0 nmcli section in this form. NOT_RECORDED: this field order."""
+    return NOT_RECORDED['nmcli full (%s)' % state]
+
+
+def _not_recorded_b6():
+    kernel = section(_w0_r5('rocky'), 'uname')[0]
+    lan = _lan_rows()
+    wg = ('wg0', 'POINTOPOINT,NOARP,UP,LOWER_UP', 1420, 'none', '')
+    card = (NIC_IF, _flags(NIC_IF), 1500, 'ether', NIC_MAC)
+    # Times of r5's boot (W5b-rocky-followup.txt, EET): NetworkManager started
+    # wait-online with the card at 21:51:14, it failed at 21:52:15, wg-quick
+    # started at 21:52:16. The kernel's start is not recorded: taken as
+    # 21:51:05, between bhyve's start (21:51:01, vm-bhyve.log) and the first
+    # kernel line (21:51:10). A boot without NM's profile is not recorded: any
+    # times well under the checks' limits (30 s, 45 s).
+    r5_times, ok_times = (9000000, 70000000, 71000000), (9000000, 11000000, 12000000)
+    where, d = {}, None
+    for l in _r5_cmd('W5b-rocky-followup.txt', 'ls /etc/NetworkManager/system-connections/ /run/NetworkManager/system-connections/'):
+        if l.endswith(':'):
+            d = l[:-1]
+        elif l:
+            where[l] = d
+    after = [l.split(':') for l in _r5_cmd('W5b-rocky-after.txt', 'nmcli -t -f NAME,UUID,TYPE,DEVICE connection show')]
+    w0 = [l.split(':') for l in section(_w0_r5('rocky'), 'nmcli')]
+
+    def full(rows):
+        out = []
+        for name, uuid, _, dev in rows:  # a profile in neither listing (wg0, external) has no file
+            f = name + '.nmconnection'
+            out.append('%s:%s:%s:%s' % (uuid, dev, where[f] + f if f in where else '', name))
+        return ''.join(l + '\n' for l in out)
+    NOT_RECORDED.update({
+        'B6 reads (r1)': render(_b6_reads(section(rocky_a_base(), 'uname')[0], _links(lan + [wg]), False)),
+        'B6 reads (r5 W0)': render(_b6_reads(kernel, _links(lan + [wg]), True)),
+        'B6 reads (r5 end)': render(_b6_reads(kernel, _links(lan + [card, wg]), True, ('failed', 'exit-code'))),
+        'systemctl show boot (r5 end)': ''.join(l + '\n' for l in _units(('failed', 'exit-code'), 'active', r5_times)),
+        'systemctl show boot (ok)': ''.join(l + '\n' for l in _units(('active', 'success'), 'active', ok_times)),
+        'systemctl show boot (activating)': ''.join(l + '\n' for l in _units(('activating', 'success'), 'inactive', (9000000, 0, 0))),
+        'ip -o link show (r5 end)': ''.join(l + '\n' for l in _links(lan + [card, wg])),
+        'ip -o link show (W0)': ''.join(l + '\n' for l in _links(lan + [wg])),
+        'nmcli full (r5 end)': full(after),
+        'nmcli full (W0)': full(w0),
+        # r5's f3 net.journal: not recorded (final/ lists the names only). W3's
+        # apply (W3.log) ran 19:49:49Z-19:49:51Z: switch-apply, the byte copy
+        # with W0's SHA-256, nic-apply, in nfs7-net.sh's journal form.
+        'net.journal r5': ''.join(l + '\n' for l in (
+            '2026-12-18T19:49:49Z intent switch-apply', '2026-12-18T19:49:50Z result switch-apply rc=0',
+            '2026-12-18T19:49:50Z intent nic-copy',
+            '2026-12-18T19:49:50Z result nic-copy rc=0 sha256=%s' % r5('W3/rocky.conf.before.sha256').split()[0],
+            '2026-12-18T19:49:50Z intent nic-apply', '2026-12-18T19:49:51Z result nic-apply rc=0')),
+        # undo-w3's rollback (fill r6, not run yet): any time after r5.
+        'net.journal r5 undo-w3': ''.join(l + '\n' for l in (
+            '2026-12-19T09:00:00Z intent rollback-conf', '2026-12-19T09:00:00Z result rollback-conf rc=0',
+            '2026-12-19T09:00:01Z intent rollback-switch', '2026-12-19T09:00:01Z result rollback-switch rc=0')),
+        # r5's Rocky rocky.journal: not recorded (final/rocky.txt lists it). W1's
+        # apply (W1.log, 19:48:31Z-19:48:33Z) found nfs-utils installed, which
+        # prep-packages journals as one line; lan-pin found its pin in place.
+        'rocky.journal r5': '2026-12-18T19:48:32Z result prep-packages rc=0 installed-before\n',
+    })
+
+
+def _sub(name, old, new):
+    """A fault: in section NAME, OLD replaced by NEW (each line)."""
+    return lambda secs: _put(secs, name, [l.replace(old, new) for l in section(secs, name)])
+
+
+def _add(name, *lines):
+    return lambda secs: _put(secs, name, section(secs, name) + list(lines))
+
+
+def _drop(name):
+    return lambda secs: secs.remove([name, section(secs, name)])
+
+
+# B6's host faults, one per W5b-W9 assumption W0 checks (test variations,
+# the only hand edits of a Rocky read outside EDITS and EDITS_R5).
+B6_FAULTS = {
+    'wait-online failed': _sub('units', 'ActiveState=active\nResult=success', ''),
+    'wg0 inactive': None, 'firewalld inactive': None, 'rpc-statd active': None, 'rpcbind.socket active': None,
+    'global no-auto-default': _add('nm config', 'no-auto-default=*'),
+    'NM default MTU': _add('nm config', '[connection]', 'ethernet.mtu=9000'),
+    'another nft table': _add('nft tables', 'table ip filter'),
+    'firewalld zone': _sub('firewalld zone', 'public', 'trusted'),
+    'no mount.nfs': lambda secs: _put(secs, 'mount helper', [l for l in section(secs, 'mount helper') if 'mount.nfs' not in l]),
+    'no nfs module': lambda secs: _put(secs, 'mount helper', [l for l in section(secs, 'mount helper') if 'nfs.ko' not in l]
+                                       + ['modinfo: ERROR: Module nfs not found.']),
+    'hosts entry': _sub('hosts 172.31.254', '0', '1'),
+    'port 111': lambda secs: _put(secs, 'port 111', NOT_RECORDED['ss port 111 (listening)'].splitlines()),
+    'default route': _sub('route', 'default via 10.20.0.1 dev enp0s5', 'default via 10.20.0.1 dev wg0'),
+    'ip_forward': _sub('forward', ' = 0', ' = 1'),
+    'LAN MTU': _sub('links', 'enp0s5: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500', 'enp0s5: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 9000'),
+    'no units section': _drop('units'),
+}
+
+
+def _unit_state(unit, state):
+    def edit(secs):
+        body, out, cur = section(secs, 'units'), [], None
+        for l in body:
+            cur = l[3:] if l.startswith('Id=') else cur
+            out.append('ActiveState=' + state if cur == unit and l.startswith('ActiveState=') else l)
+        _put(secs, 'units', out)
+    return edit
+
+
+def _wait_failed(secs):
+    _unit_state('NetworkManager-wait-online.service', 'failed')(secs)
+    _put(secs, 'units', [l.replace('Result=success', 'Result=exit-code', 1) if i == 2 else l
+                         for i, l in enumerate(section(secs, 'units'))])
+
+
+B6_FAULTS.update({
+    'wait-online failed': _wait_failed,
+    'wg0 inactive': _unit_state('wg-quick@wg0.service', 'inactive'),
+    'firewalld inactive': _unit_state('firewalld.service', 'inactive'),
+    'rpc-statd active': _unit_state('rpc-statd.service', 'active'),
+    'rpcbind.socket active': _unit_state('rpcbind.socket', 'active'),
+})
+
+
+_not_recorded_b6()  # first: rocky_a() and lan() read its B6 sections
 _not_recorded()

@@ -496,6 +496,8 @@ if kind == 'nfs7-client.sh':
     sys.exit(0)
 if kind == 'nfs7-rocky.sh':
     sys.exit(3 if args[0] == 'pin-check' and os.path.exists(T + '/rocky-pinned') else 0)
+if kind == 'nfs7-net.sh' and apply and args[0] == 'rollback' and os.path.exists(T + '/net-rollback-fails'):
+    sys.exit(1)  # W3's rollback fails on f3 (undo-w3, B6)
 if kind == 'nfs7-net.sh' and apply and args[0] == 'nic-apply':
     put('nic', '1')  # W3: rocky.conf has network1, Rocky's next start is phase C
 if kind == 'nfs7-net.sh' and apply and args[0] == 'rollback' and os.path.exists(st + 'nic'):
@@ -648,7 +650,7 @@ class Hosts:
 
     def bash(self, body, *args, timeout=240):
         """Source the driver with this tools directory, then run BODY."""
-        prelude = 'source "$SCRIPT"\nLAB=$LABDIR\n'
+        prelude = 'source "$SCRIPT"\nLAB=$LABDIR\n' + ('REPO=$REPODIR\n' if 'REPODIR' in self.env else '')
         return subprocess.run(['bash', '-c', prelude + body, 'nfs7-window.sh'] + list(args), text=True,
                               capture_output=True, timeout=timeout, env=self.env, stdin=subprocess.DEVNULL)
 
@@ -963,7 +965,7 @@ class Preflight(unittest.TestCase):
                                        'kstat.zfs.misc.arcstats.size': 527494912}),
             'already in f3 routes': fx.vary(f3, add={'routes': [fx.NOT_RECORDED['route hfsnfs'].rstrip()]}),
             'network1 keys': fx.vary(f3, sections={'rocky.conf': fx.section(fx.f3_c(), 'rocky.conf')}),
-            'no record explains': fx.vary(f3, add={'run dirs': ['/var/tmp/hfs-nfs7-old']}),
+            'hfs-nfs7-old: not a run directory name': fx.vary(f3, add={'run dirs': ['/var/tmp/hfs-nfs7-old']}),
             'replication is not DONE': fx.vary(f3, sections={'zrepl': fx.section(outage, 'zrepl')}),
             'listens on 32049': fx.vary(f3, sections={'sockstat': [fx.NOT_RECORDED['sockstat daemon'].replace('@PID@', '1').rstrip()]}),
         }

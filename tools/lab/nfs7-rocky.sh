@@ -26,7 +26,19 @@
 #                  the real root's udev renames it by the .link file)
 #   lan-unpin      lan-pin's rollback: refused while network1 is present;
 #                  restores the connection's name binding, removes the
-#                  .link file; takes effect at the next clean reboot
+#                  .link file and nm-private's drop-in; takes effect at the
+#                  next clean reboot
+#   nm-private     W1 (B6, window r5): the NetworkManager drop-in
+#                  conf.d/90-hfs-nfs7-private.conf, no-auto-default for the
+#                  private card's MAC 58:9c:fc:0a:55:02 only (never *), so NM
+#                  makes no DHCP default profile on it at boot; and, if the
+#                  card is there, removes the default profile NM already made
+#                  on it (an in-memory profile under /run). Any other profile
+#                  on the card is refused; the LAN connection is never touched
+#   boot-check     read-only (W5b, B6): waits for NetworkManager-wait-online
+#                  to finish (at most 120 s), then: no NM connection on the
+#                  private card, which has MTU 1500; wait-online succeeded in
+#                  under 30 s; wg-quick@wg0 active within 45 s of boot
 #   prep-packages  W1: stock nfs-utils from Rocky's own repositories; the
 #                  transaction is refused if it would install or update a
 #                  kernel*, grub2*, systemd*, selinux-policy* or dracut*
@@ -41,7 +53,8 @@
 #                  table and the connection this run made; with --packages
 #                  also `dnf history undo` of this run's own transaction
 #                  (which removes the rpcbind it disabled); without it,
-#                  rpcbind stays disabled
+#                  rpcbind stays disabled; nm-private's drop-in stays with
+#                  the NIC (section 9; lan-unpin removes it)
 #   status         read-only state and this run's journal
 #   pin-check      section 5a: any NFS mount from 172.31.254.1 in any mount
 #                  namespace (every /proc/PID/mountinfo). Exit 3 while it
@@ -70,11 +83,14 @@ LAN_IP=10.20.0.123
 LAN_IF=enp0s5
 LAN_MAC=58:9c:fc:4c:38:84
 LINK=$ROOT/etc/systemd/network/10-hfs-lan.link
+NMCONF=$ROOT/etc/NetworkManager/conf.d/90-hfs-nfs7-private.conf
+NM_RUN=/run/NetworkManager/system-connections/
+BOOT_WAIT=${HFS_NFS7_BOOT_WAIT:-120}
 
 APPLY=0 RUN='' PACKAGES=0 ACTION='' WITH_NIC=0 LAN_UUID=''
 
 usage() {
-	echo "Usage: nfs7-rocky.sh {dry-run|prep-packages|prep-net|rollback|status|pin-check|lan-pin|lan-check|lan-unpin} --run nfs7-YYYYMMDD-rN [--apply] [--packages] [--with-nic]" >&2
+	echo "Usage: nfs7-rocky.sh {dry-run|prep-packages|prep-net|rollback|status|pin-check|lan-pin|lan-check|lan-unpin|nm-private|boot-check} --run nfs7-YYYYMMDD-rN [--apply] [--packages] [--with-nic]" >&2
 	exit 2
 }
 say() { printf '%s\n' "$*"; }
@@ -459,7 +475,120 @@ lan_unpin() {
 		cmd rm -f "$LINK"
 		journal "result lan-unlink rc=0"
 	fi
+	if journaled nm-conf && [ -e "$NMCONF" ] && [ "$(cat "$NMCONF")" = "$(nm_text)" ]; then
+		journal "intent nm-unconf"
+		cmd rm -f "$NMCONF"
+		journal "result nm-unconf rc=0"
+	fi
 	say "PASS lan-unpin: takes effect at the next clean reboot of Rocky (vms.sh stop-rocky, start-rocky; never forced)"
+}
+
+# --- W1 and W5b (B6, window r5): NetworkManager on the private card -----------
+
+nm_text() {
+	printf '%s\n' "# HomelabFS NFS7 (task a55, B6): no NetworkManager default profile on the" \
+		"# private NFS7 card (MAC $MAC) only; W5c makes its profile. Rollback:" \
+		"# nfs7-rocky.sh lan-unpin (only once network1 is gone)." '[main]' "no-auto-default+=mac:$MAC"
+}
+
+# nm_on_card IFNAME: "uuid<TAB>device<TAB>file<TAB>name" of every NetworkManager
+# connection active on IFNAME (nmcli -t: NAME last, it may hold a colon).
+nm_on_card() {
+	local uuid dev file name
+	while IFS=: read -r uuid dev file name; do
+		[ "$dev" = "$1" ] && printf '%s\t%s\t%s\t%s\n' "$uuid" "$dev" "$file" "$name"
+	done <<<"$(nmcli -t -f UUID,DEVICE,FILENAME,NAME connection show)"
+	return 0
+}
+
+nm_conf() {
+	if [ -e "$NMCONF" ]; then
+		[ "$(cat "$NMCONF")" = "$(nm_text)" ] || fail "$NMCONF exists with other content; this run did not make it"
+		say "$NMCONF already in place"
+		return 0
+	fi
+	journal "intent nm-conf"
+	say "+ install -m 0644 $NMCONF <<"
+	nm_text
+	if [ "$APPLY" = 1 ]; then
+		nm_text >"$KEEP/${NMCONF##*/}"
+		install -D -m 0644 "$KEEP/${NMCONF##*/}" "$NMCONF"
+	fi
+	journal "result nm-conf rc=0"
+}
+
+# nm_private: the drop-in (read by NetworkManager at its next start, W1b),
+# then NM's default profile on the card, if the card is there, removed.
+nm_private() {
+	local nic uuid dev file name
+	nm_conf
+	nic=$(new_if)
+	if [ -z "$nic" ]; then
+		say "no interface with MAC $MAC: no NetworkManager profile to remove"
+		say "PASS nm-private"
+		return 0
+	fi
+	if [ "$(wc -l <<<"$nic")" != 1 ] || [ "$nic" = "$LAN_IF" ]; then
+		fail "MAC $MAC is on '$(tr '\n' ' ' <<<"$nic")'"
+	fi
+	while IFS=$'\t' read -r uuid dev file name; do
+		[ -n "$uuid" ] || continue
+		if [ "$name" = "$CONN" ] && journaled prep-net-conn; then
+			say "connection $CONN on $nic: made by this run (W5c), kept"
+		elif [ "${file#"$NM_RUN"}" != "$file" ]; then
+			journal "intent nm-auto-del uuid=$uuid"
+			cmd nmcli connection delete "$uuid"
+			journal "result nm-auto-del rc=0"
+		else
+			fail "connection '$name' ($uuid, $file) on $nic is not NetworkManager's default profile; left as it is"
+		fi
+	done <<<"$(nm_on_card "$nic")"
+	say "PASS nm-private ($nic)"
+}
+
+# unit_prop SHOW UNIT KEY: one property of UNIT in `systemctl show` output.
+unit_prop() {
+	awk -v u="$2" -v k="$3=" 'BEGIN {RS = ""; FS = "\n"}
+		{id = ""; v = ""; for (i = 1; i <= NF; i++) {if ($i == "Id=" u) id = u; if (index($i, k) == 1) v = substr($i, length(k) + 1)}
+		 if (id != "") print v}' <<<"$1"
+}
+
+boot_units() {
+	systemctl show -p Id -p ActiveState -p Result -p ExecMainStartTimestampMonotonic -p ExecMainExitTimestampMonotonic \
+		-p ActiveEnterTimestampMonotonic NetworkManager-wait-online.service wg-quick@wg0.service
+}
+
+# boot_check (W5b, read-only): what window r5 lacked. Each failure is printed.
+boot_check() {
+	local units w=NetworkManager-wait-online.service g=wg-quick@wg0.service nic t0 t1 wg bad=0 i
+	for ((i = 0; ; i += 5)); do
+		units=$(boot_units) || fail "systemctl show failed"
+		if [ "$(unit_prop "$units" "$w" ActiveState)" != activating ] || [ "$i" -ge "$BOOT_WAIT" ]; then break; fi
+		sleep 5
+	done
+	nic=$(new_if)
+	if [ -n "$nic" ]; then
+		grep -q " mtu 1500 " <<<"$(ip -o link show | grep "^[0-9]*: ${nic}[:@]")" || { say "boot-check: $nic has no MTU 1500"; bad=1; }
+		if [ -n "$(nm_on_card "$nic")" ]; then
+			say "boot-check: NetworkManager connection on the private card $nic: $(nm_on_card "$nic" | cut -f4 | tr '\n' ' ')"
+			bad=1
+		fi
+	fi
+	t0=$(unit_prop "$units" "$w" ExecMainStartTimestampMonotonic) t1=$(unit_prop "$units" "$w" ExecMainExitTimestampMonotonic)
+	if [ "$(unit_prop "$units" "$w" Result)" != success ] || [ "$(unit_prop "$units" "$w" ActiveState)" != active ]; then
+		say "boot-check: $w $(unit_prop "$units" "$w" ActiveState), result $(unit_prop "$units" "$w" Result)"
+		bad=1
+	elif ! [[ $t0 =~ ^[0-9]+$ && $t1 =~ ^[0-9]+$ ]] || [ $((t1 - t0)) -ge 30000000 ]; then
+		say "boot-check: $w took ${t0:-?}..${t1:-?} us (30 s or more, or unreadable)"
+		bad=1
+	fi
+	wg=$(unit_prop "$units" "$g" ActiveEnterTimestampMonotonic)
+	if [ "$(unit_prop "$units" "$g" ActiveState)" != active ] || ! [[ $wg =~ ^[0-9]+$ ]] || [ "$wg" -ge 45000000 ]; then
+		say "boot-check: $g $(unit_prop "$units" "$g" ActiveState), active since ${wg:-?} us after boot (45 s or more is late)"
+		bad=1
+	fi
+	[ "$bad" = 0 ] || fail "boot-check (B6): NetworkManager, network-online or wg0 not as planned"
+	say "PASS boot-check: ${nic:-no private card}; wait-online $(((t1 - t0) / 1000)) ms; wg0 active $((wg / 1000)) ms after boot"
 }
 
 # --- rollback and status ------------------------------------------------------
@@ -490,6 +619,8 @@ rollback() {
 	elif journaled rpcbind-off; then
 		say "rpcbind.socket and rpcbind.service stay disabled with nfs-utils (end state, plan section 9)"
 	fi
+	! journaled nm-conf || say "$NMCONF stays with the NIC (plan section 9); lan-unpin removes it once network1 is gone"
+	! journaled nm-auto-del || say "nm-auto-del: no undo; NetworkManager makes no default profile on $MAC while the drop-in is in place"
 	say "PASS rollback"
 }
 
@@ -512,7 +643,7 @@ main() {
 		umask 077
 		mkdir -p "$KEEP"
 		chmod 0700 "$KEEP"
-	elif [ "$ACTION" != pin-check ] && [ "$ACTION" != lan-check ]; then
+	elif [ "$ACTION" != pin-check ] && [ "$ACTION" != lan-check ] && [ "$ACTION" != boot-check ]; then
 		say "DRY RUN: nothing is changed (add --apply)"
 	fi
 	case $ACTION in
@@ -528,6 +659,8 @@ main() {
 	lan-pin) lan_pin ;;
 	lan-check) lan_check ;;
 	lan-unpin) lan_unpin ;;
+	nm-private) nm_private ;;
+	boot-check) boot_check ;;
 	*) usage ;;
 	esac
 }

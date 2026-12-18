@@ -101,8 +101,12 @@ class StepDryRuns(unittest.TestCase):
     dry run must pass on what the previous step's apply left."""
 
     @classmethod
+    def hosts(cls):
+        return RealHosts(cls.addClassCleanup)
+
+    @classmethod
     def setUpClass(cls):
-        h = cls.h = RealHosts(cls.addClassCleanup)
+        h = cls.h = cls.hosts()
         p = h.main('plan', '--bin', str(h.t / 'hbin'), '--nfsfront-test', str(h.t / 'nft'), '--expect-slot', '5:1')
         if p.returncode:
             raise AssertionError(p.stderr)
