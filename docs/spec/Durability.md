@@ -334,9 +334,14 @@ acknowledged frame is in the sealed segments. Found by the crash harness
   frame is an ordinary torn tail and still needs `RecoveryOptions.Repair`.
 
 Tests: `internal/journal/segment/rotation_cut_test.go` (both stream kinds,
-every cut of the OPEN, the mutants above) and the harness cases
-`segment.before-rename`, `before-create`, `after-create`, which reopen,
-write again, reopen a second time and read every acknowledged byte back.
+every cut of the OPEN, a removal that must survive a crash losing unsynced
+names, the mutants above) and `rotation_guard_test.go` (a corrupt complete
+OPEN with records behind it, a torn first frame differing only in kind,
+stream or sequence, an empty segment after a `PreviousSeal` anchor: all
+refused and kept), and the harness cases `segment.before-rename`,
+`before-create`, `after-create`, `before-remove`, `after-remove`, which
+reopen, write again, reopen a second time and read every acknowledged byte
+back.
 
 ## Known limits of storage step S4a (task m55, 2026-12-17)
 

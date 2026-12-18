@@ -27,6 +27,10 @@ const (
 	armLive   = "live"   // after the first start, during the workload
 	armReplay = "replay" // after a clean stop, during the second start's replay
 	armReap   = "reap"   // just before the release of the first reap
+	// armRestart: a first child is killed at segment.after-create (CutNth),
+	// leaving an empty next segment; a second child starts the volume again
+	// and is killed at the hook inside that start's recovery (task b65).
+	armRestart = "restart"
 )
 
 // crashCase is one SIGKILL at the Nth hit of Hook.
@@ -39,10 +43,15 @@ type crashCase struct {
 	SlowCommit bool
 	Seed       uint64
 	Ops        int
+	// CutNth is the segment.after-create hit of armRestart's first child.
+	CutNth uint64
 }
 
 func (c crashCase) name() string {
 	s := fmt.Sprintf("%s#%d/%s", strings.TrimPrefix(string(c.Hook), "storage."), c.Nth, c.Arm)
+	if c.CutNth != 0 {
+		s += fmt.Sprintf("/cut%d", c.CutNth)
+	}
 	if c.Seed != 1 {
 		s += fmt.Sprintf("/seed%d", c.Seed)
 	}
@@ -122,6 +131,9 @@ func TestCrashChild(t *testing.T) {
 		}
 		return nil
 	}
+	// Recovery's own stages (the removal of an abandoned segment runs in
+	// the start's first Recover, through the reader) use the same seam.
+	n.c.Segment.Recovery.Failpoint = n.c.Segment.Failpoint
 	armed := false
 	arm := func() {
 		if armed {
@@ -140,6 +152,15 @@ func TestCrashChild(t *testing.T) {
 			<-a.Triggered()
 			kill()
 		}()
+	}
+	if c.Arm == armRestart {
+		arm()
+		if err := n.start(latestWorkspace(spec.Volume.Base) + 1); err != nil {
+			t.Fatal(err)
+		}
+		report("D")
+		n.close()
+		return
 	}
 	if err := n.start(1); err != nil {
 		t.Fatal(err)
@@ -293,9 +314,16 @@ func reopen(t *testing.T, v volume, mutant bool) (*node, error) {
 		return nil, fmt.Errorf("reopen refused: %w", err)
 	}
 	// Every crashed workspace is preserved: its data root still holds its
-	// format marker.
+	// format marker. A start killed in its first journal recovery (the
+	// armRestart cases) dies before it formats its data root, which must
+	// then still be there and empty.
 	for j := uint64(1); j < k; j++ {
-		if _, e := os.Stat(filepath.Join(workspaceDir(v.Base, j), "data", "format.json")); e != nil {
+		data := filepath.Join(workspaceDir(v.Base, j), "data")
+		entries, e := os.ReadDir(data)
+		if e == nil && len(entries) > 0 {
+			_, e = os.Stat(filepath.Join(data, "format.json"))
+		}
+		if e != nil {
 			n.close()
 			return nil, fmt.Errorf("crashed workspace %d not preserved: %v", j, e)
 		}
@@ -308,12 +336,25 @@ func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 // runCase runs one case end to end and returns its outcome.
 func runCase(t *testing.T, c crashCase, mutant bool) result {
 	v := format(t, t.TempDir())
-	acked, inFlight, killed, err := runChild(t, v, c)
+	first := c
+	if c.Arm == armRestart {
+		first = crashCase{Hook: "segment.after-create", Nth: c.CutNth, Arm: armLive, Seed: c.Seed, Ops: c.Ops}
+	}
+	acked, inFlight, killed, err := runChild(t, v, first)
 	if err != nil {
 		return result{outFailed, err}
 	}
 	if !killed {
 		return result{outcome: outNotReached}
+	}
+	if c.Arm == armRestart {
+		// The second child serves no command: the model stays the first's.
+		if _, _, killed, err = runChild(t, v, c); err != nil {
+			return result{outFailed, err}
+		}
+		if !killed {
+			return result{outcome: outNotReached}
+		}
 	}
 	ops := script(c.Seed, c.Ops)
 	before := map[string][]byte{}
@@ -431,6 +472,11 @@ func tableCases() []crashCase {
 	for _, p := range segmentPoints {
 		add(p, armLive, false, 1, 3)
 	}
+	for _, p := range removePoints {
+		for _, cut := range []uint64{1, 3} {
+			cs = append(cs, crashCase{Hook: p, Nth: 1, Arm: armRestart, CutNth: cut, Seed: 1, Ops: 60})
+		}
+	}
 	return cs
 }
 
@@ -438,6 +484,10 @@ func tableCases() []crashCase {
 // synced but the segment not renamed; sealed and renamed, no next segment;
 // the next segment created but its OPEN not written.
 var segmentPoints = []failpoint.Name{"segment.before-rename", "segment.before-create", "segment.after-create"}
+
+// removePoints are recovery's stages when it removes the abandoned segment
+// an after-create kill left (task b65): before and after the unlink.
+var removePoints = []failpoint.Name{"segment.before-remove", "segment.after-remove"}
 
 // delegated are the points the service never reaches, with the test that
 // covers them: SuspendRestart's boundaries (no service path calls it at
@@ -510,7 +560,7 @@ func TestCrashCoverage(t *testing.T) {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n| Point | Cases | %s | %s | %s | Other |\n|---|---|---|---|---|---|\n", outNone, outApplied, outAbsent)
-	for _, name := range append(failpoint.StorageNames(), segmentPoints...) {
+	for _, name := range append(append(failpoint.StorageNames(), segmentPoints...), removePoints...) {
 		if d := delegated[name]; d != "" {
 			fmt.Fprintf(&b, "| %s | - | - | - | - | delegated: %s |\n", name, d)
 			continue

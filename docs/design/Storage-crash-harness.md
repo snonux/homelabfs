@@ -32,7 +32,13 @@ Task a65, 2026-12-18, cloud container (`uname -n`: `vm`), on main at
   a watcher sends SIGKILL to the child. Arming: during the workload
   (`live`), during the replay of a second start (`replay`), or just before
   the release of the first reap (`reap`: hit 1 is the release frame, hit 2
-  the reclaim frame).
+  the reclaim frame). `restart` (task b65) chains two children: the first
+  is killed at `segment.after-create` (hit `cut1` or `cut3`), leaving an
+  empty next segment; the second starts the volume again and is killed at
+  `segment.before-remove` or `after-remove`, inside its start's first
+  journal recovery (the harness passes the segment seam to
+  `Segment.Recovery.Failpoint` too). Such a workspace dies before its data
+  root is formatted; the preservation check then wants that root empty.
 - **Oracle.** The child reports on fd 3 before and after every mutating
   command. The parent builds the model from the acknowledged commands,
   reopens through the real open path in a fresh workspace, plants the
@@ -78,6 +84,8 @@ between runs.
 | segment.before-rename | 2 | 2 | 0 | 0 |  |
 | segment.before-create | 2 | 2 | 0 | 0 |  |
 | segment.after-create | 2 | 2 | 0 | 0 |  |
+| segment.before-remove (`restart`) | 2 | 2 | 0 | 0 |  |
+| segment.after-remove (`restart`) | 2 | 2 | 0 | 0 |  |
 
 Since task b65 (2026-12-18) every case also writes once more through the
 reopened service, stops it, reopens a second time and reads everything back

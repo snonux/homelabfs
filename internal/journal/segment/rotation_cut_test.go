@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -54,6 +55,11 @@ func putFile(t *testing.T, b Backend, name string, data []byte) {
 		t.Fatal(err)
 	}
 	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// The name is durable too, so a crash can only undo what recovery does
+	// to it later (task b65 review M4).
+	if err := b.SyncDir(ctx, path.Dir(name)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -152,7 +158,9 @@ func TestAbandonedNextSegmentIsTornTail(t *testing.T) {
 				if _, err := sim.Stat(ctx, openName(s, next)); !errors.Is(err, os.ErrNotExist) {
 					t.Fatalf("abandoned segment not removed: %v", err)
 				}
-				// Removal is durable: it survives a crash.
+				// Removal is durable: the planted file's name was synced
+				// (putFile), so a crash that loses unsynced namespace
+				// changes would bring it back without the directory sync.
 				sim.Crash()
 				if _, err := sim.Stat(ctx, openName(s, next)); !errors.Is(err, os.ErrNotExist) {
 					t.Fatalf("removal not durable: %v", err)
