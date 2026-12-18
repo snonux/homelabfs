@@ -6,8 +6,8 @@
 > exclusion after a cold reboot, the recovery evidence report and accept-loss.
 > **Sections:** RC14 promotion decisions; RC15 returning-owner implementation
 > decisions; Full-cluster restart (gr3); Exclusion after a cold reboot; Manual
-> recovery evidence report; Accept-loss command; and 1 more. This summary is
-> not normative; the text below decides.
+> recovery evidence report; Accept-loss command, with W2 serving (task 005);
+> and 1 more. This summary is not normative; the text below decides.
 
 <!-- moved text below, unchanged except rebased links (task v55) -->
 ### RC14 promotion decisions
@@ -378,9 +378,13 @@ There is no `uncertain` event.
 
 - A Control- or Recovery-level request the server does not admit (unknown
   operation, wrong UID, a policy that refuses the level, wrong expected
-  target) writes one `denied` event and has no effect. Today every operation
-  named here takes that path, because admin1.0 maps unknown operations to the
-  Recovery level and admits none.
+  target) writes one `denied` event and has no effect. Today every
+  Recovery-level operation named here takes that path: admin1.0 without the
+  W2 hook maps unknown operations to the Recovery level and admits none, and
+  the daemon's served command (W2, below) admits the Read level only, because
+  EM24 gives the recovery level no implicit daemon UID
+  ([Administration](../Administration.md#privilege-levels-and-the-recovery-administrator-em24))
+  and no daemon applies an EM24 policy yet (EW1).
 - An admitted `loss-approve`, `accept-loss` or `loss-resume` first writes
   `requested`. Failed intent logging denies the effect. Then it verifies the
   plan, approval, evidence digest, registry revision and emergency state. A
@@ -398,6 +402,48 @@ There is no `uncertain` event.
 The audit is diagnostic. The authoritative record is the durable controller
 step store (RC02), the coordination reservation and the
 [loss record](05-rc04-generations-rc02-entry.md#normal3-loss-record).
+
+#### W2 serving (task 005)
+
+*Decided 2026-12-18 under Paul's standing rule (fail closed, smallest
+scope, feature deferred); the owner may override.* Off by default.
+
+- **Socket.** `admin.Config.Loss` (nil by default) dispatches the six
+  operation names to `loss.Command.Serve`; nil keeps the admin1.0 denial
+  above. The daemon sets it only with `all_origin_accept_loss` on the
+  replication-serve socket. Only a peer's request runs the command; no
+  daemon path calls it.
+- **No implicit daemon UID (review round 1).** EM24's policy has no
+  implicit daemon UID and `recovery` must not list it
+  ([Administration](../Administration.md#privilege-levels-and-the-recovery-administrator-em24)).
+  Until EW1 applies that policy, the daemon's command gets an `Authorize`
+  that admits the Read level only: `loss-approve`, `accept-loss` and
+  `loss-resume` from any peer, the daemon UID included, write one `denied`
+  event and do nothing (`TestServeAcceptLossKey`,
+  `TestAcceptLossCommandRefusesRecovery`). The checks below apply to an
+  admitted request, today only in the simulator. `admin.CallLoss` is the client; the `hfsctl
+  recovery` CLI is deferred.
+- **Typed-back confirmation.** A served command must have
+  `Command.VolumeID` (`Serve` refuses without it) and also requires, on `loss-approve`, `accept-loss` and `loss-resume`,
+  `confirm_volume` equal to the daemon's volume ID and `confirm_evidence`
+  equal to the full 64-hex evidence digest the plan binds; the plan must
+  cut that volume. A mismatch is `requested`, then `rejected`, with no
+  effect. The confirm text above is unchanged and still required.
+- **What is lost.** Approval still refuses unless the current report, with
+  the plan's digest, offers `ACCEPT_LOSS` (cuts, excluded suffixes, slot
+  count, `unknown_outcomes`); a changed report refuses it.
+- **Audit.** `LossEvent` lines go into the admin audit file through
+  `AuditLog.RecordLine`; reopening the file validates both line types.
+- **Daemon today.** No RC16 survey, durable step store or side effects run
+  in the daemon, so `recovery-evidence` answers "no evidence report",
+  `loss-status` knows no transition and `loss-preview` is not served;
+  `loss-approve`, `accept-loss` and `loss-resume` are denied (above), and
+  even if admitted would be rejected (`loss.ErrUnwired`). The full sequence over a real socket runs against
+  the R08 simulator world (`TestW2AcceptLossOverAdminSocket`).
+- **Not done.** applying the EM24 policy to this command (EW1), coord
+  `loss_hold` and the namespace serial, a durable step
+  store, a daemon evidence source, the typed request-identity wire version,
+  the CLI client, and releasing or superseding a held reservation.
 
 **Sequence (RC17).** Each step persists intent before acting and verified
 completion after it. A crash at any point resumes the same transition.

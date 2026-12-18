@@ -14,9 +14,9 @@ import (
 // Accept-loss command surface (RC17; docs/spec/Takeover.md, "Accept-loss
 // command"): the admin operation names, the request type, the canonical plan
 // and approval documents and the audit record. Representation only: the
-// admin1.0 server does not dispatch any of these operations (it maps them to
-// the Recovery level and admits none, so each gets one denied event), and
-// serving them is W2.
+// admin1.0 server dispatches none of these operations unless Config.Loss
+// is set (W2, loss_serve.go): without it it maps them to the Recovery level
+// and admits none, so each gets one denied event.
 
 // Accept-loss admin operations.
 const (
@@ -204,6 +204,12 @@ type LossRequest struct {
 	Confirm    string `json:"confirm,omitempty"`
 	// Action is the loss-approve action (SN10); absent means accept-loss.
 	Action string `json:"action,omitempty"`
+	// ConfirmVolume and ConfirmEvidence are the volume ID and the full
+	// evidence digest (64 hex) typed back by the operator. A served
+	// command (W2, loss.Command with VolumeID set) requires both on
+	// loss-approve, accept-loss and loss-resume.
+	ConfirmVolume   string `json:"confirm_volume,omitempty"`
+	ConfirmEvidence string `json:"confirm_evidence,omitempty"`
 }
 
 // LossAction is the request's approval action, accept-loss when absent.
