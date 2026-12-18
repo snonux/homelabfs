@@ -43,6 +43,7 @@ RUN = W.RUN
 EVIDENCE = REPO / 'docs/lab/results/20261218-nfs7/W0-preflight/zrepl-full-0737.txt'
 LAN_MAC = '58:9c:fc:4c:38:84'
 NIC_MAC = '58:9c:fc:0a:55:02'
+GIB = W.GIB
 
 
 # --- B3: the replication check -----------------------------------------------------
@@ -81,6 +82,10 @@ class Replication(unittest.TestCase):
 
     def test_other_error_in_the_local_job_fails(self):
         cases = {
+            'an exit status 1 without its dependent-clones line': self.real.replace(
+                "      ), (@2026-08-11-00:05:56-0: zfs exited with error: exit status 1\n",
+                "      ), (@2026-08-11-00:05:56-0: zfs exited with error: exit status 1\n"
+                "      ), (@2026-09-01-00:00:00-0: zfs exited with error: exit status 1\n      stderr:\n", 1),
             'another dataset': self.real.replace(
                 '   zroot/var/log                                 Completed  (destroy 1 of 21 snapshots)',
                 '   zroot/var/log                                 ERROR:destroys failed: (@x: dataset is busy\n      )', 1),
@@ -383,6 +388,67 @@ class Gate(unittest.TestCase):
     def test_w1b_follows_w1_and_w2_follows_w1b(self):
         self.assertIn('W1b needs W1 passed', self.gate({'W0': 'passed'}, 'W1b').stdout)
         self.assertIn('W2 needs W1b passed', self.gate({'W0': 'passed', 'W1': 'passed'}, 'W2').stdout)
+
+
+class W1bDryRun(unittest.TestCase):
+    """Review a55b round 1: W1b's dry run with Rocky running. The live
+    snapshot lists `rocky` under vmm (as the real f3 does), so the start
+    admission is evaluated as the stop would leave it: W0's recorded M0 plus
+    Rocky's 12 GiB, Rocky's context dropped. The commands are only printed."""
+
+    def setUp(self):
+        self.h = W.Hosts(self.addCleanup)
+        h = self.h
+        p = h.main('plan', '--bin', str(h.t / 'hbin'), '--nfsfront-test', str(h.t / 'nft'), '--expect-slot', '5:1')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        h.world('running')
+        self.assertIn('== vmm\nrocky\n', (h.t / 'snap').read_text())
+        (h.e / 'state.json').write_text(json.dumps({'W0': {'outcome': 'passed'}, 'W1': {'outcome': 'passed'}}))
+        (h.e / 'W0-preflight').mkdir(exist_ok=True)
+        self.m0(GIB * 2)
+        (h.e / 'W0-preflight/facts.json').write_text('{"conf_sha": "%s", "kernel": "k"}' % ('c' * 64))
+
+    def m0(self, free_bytes, rocky='Running (53521)'):
+        """W0's recorded f3 read: available M0 = free_bytes (ARC at c_min)."""
+        text = W.snap(rocky=rocky, free=free_bytes // 4096, arc=GIB)
+        (self.h.e / 'W0-preflight/f3.txt').write_text(text)
+
+    def w1b(self):
+        self.h.log()
+        p = self.h.main('run', '--step', 'W1b')
+        p.log = self.h.log()
+        return p
+
+    def test_dry_run_passes_and_only_prints(self):
+        p = self.w1b()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('RESULT PASS W1b', p.stdout)
+        self.assertIn('+ vms.sh --approved-action stop-rocky', p.stdout)
+        self.assertIn('+ vms.sh --approved-action start-rocky', p.stdout)
+        self.assertIn('projected', p.stdout)
+        self.assertNotIn('stays stopped', p.stdout)
+        self.assertEqual([e['cmd'] for e in p.log if not W.read_only(e)], [])
+        self.assertNotIn('W1b', json.loads((self.h.e / 'state.json').read_text()))  # a dry run records no state
+
+    def test_dry_run_refuses_a_low_m0_without_claiming_rocky_stopped(self):
+        self.m0(GIB // 2)  # M0 0.5 GiB + 12 GiB < 13 GiB
+        p = self.w1b()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn('RESULT STOP W1b', p.stdout)
+        self.assertIn('Rocky is running', p.stdout)
+        self.assertNotIn('stays stopped', p.stdout)
+
+    def test_dry_run_still_refuses_what_the_stop_does_not_change(self):
+        (self.h.t / 'snap').write_text(W.snap(rocky='Running (53521)', g0='Running (9)'))
+        p = self.w1b()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn('hfs-test0 is not stopped', p.stdout)
+
+    def test_dry_run_needs_w0s_record(self):
+        (self.h.e / 'W0-preflight/f3.txt').unlink()
+        p = self.w1b()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn('no W0 memory record', p.stdout)
 
 
 class LostSsh(unittest.TestCase):

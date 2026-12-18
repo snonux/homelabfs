@@ -286,7 +286,11 @@ net.inet.ip.forwarding: 0
 '''
 
 
-def snap(rocky='Stopped', g0='Stopped', vmm='', swap=0, free=GIB * 14 // 4096, arc=GIB, daemons=''):
+def snap(rocky='Stopped', g0='Stopped', vmm=None, swap=0, free=GIB * 14 // 4096, arc=GIB, daemons=''):
+    """A read-only f3 snapshot. As on the real f3, a running VM has a vmm
+    context: unless vmm is given, a running Rocky lists `rocky` there."""
+    if vmm is None:
+        vmm = '\n'.join(n for n, st in (('rocky', rocky), ('hfs-test0', g0)) if st != 'Stopped')
     return SNAP.format(rocky=rocky, g0=g0, vmm=vmm, swap=swap, free=free, arc=arc, daemons=daemons)
 
 

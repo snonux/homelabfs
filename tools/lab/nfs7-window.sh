@@ -245,8 +245,10 @@ EOF
 }
 
 # admit_rocky FILE: the phase C admission of section 2, on one snapshot.
+# admit_rocky FILE [AVAIL]: AVAIL replaces the memory read from FILE (the
+# projected dry run below).
 admit_rocky() {
-	local vm avail
+	local vm avail=${2:-}
 	for vm in freebsd hfs-test0 hfs-test1 hfs-test2; do
 		[ "$(vm_state_of "$1" "$vm")" = Stopped ] || { say "admission: $vm is not stopped"; return 1; }
 	done
@@ -255,7 +257,7 @@ admit_rocky() {
 	[ -z "$(snap_section "$1" vmm)" ] || { say "admission: vmm contexts exist: $(snap_section "$1" vmm | tr '\n' ' ')"; return 1; }
 	[ -z "$(snap_section "$1" daemons)" ] || { say "admission: a run daemon or hfs-zq3 launch exists"; return 1; }
 	[ "$(swap_used "$1")" = 0 ] || { say "admission: swap in use"; return 1; }
-	avail=$(mem_available "$1") || { say "admission: no memory evidence"; return 1; }
+	[ -n "$avail" ] || avail=$(mem_available "$1") || { say "admission: no memory evidence"; return 1; }
 	[ "$avail" -ge $((13 * GIB)) ] || { say "admission: available $avail < 13 GiB"; return 1; }
 	say "admission: available $avail bytes"
 }
@@ -264,14 +266,47 @@ admit_rocky() {
 # (ARC shrinks slowly), then vms.sh start-rocky (which only checks the guests).
 rocky_start() {
 	local t0 snap=$E/$STEP-admission.txt
+	if [ "$APPLY" = 0 ] && f3_snapshot >"$snap" && [ "$(vm_state_of "$snap" rocky)" != Stopped ]; then
+		rocky_start_projected "$snap"
+		return
+	fi
 	t0=$(now)
 	until f3_snapshot >"$snap" && admit_rocky "$snap"; do
-		[ $(($(now) - t0)) -lt "$MEM_WAIT" ] || { say "STOP: Rocky start not admitted after $MEM_WAIT s; Rocky stays stopped"; return 1; }
+		if [ $(($(now) - t0)) -ge "$MEM_WAIT" ]; then
+			say "STOP: Rocky start not admitted after $MEM_WAIT s; Rocky $([ "$(vm_state_of "$snap" rocky)" = Stopped ] && echo stays stopped || echo is not stopped)"
+			return 1
+		fi
 		sleep "$MEM_RETRY"
 	done
 	[ "$APPLY" = 1 ] || { say "+ vms.sh --approved-action start-rocky"; return 0; }
 	repl_idle || return 1
 	"$LAB/vms.sh" --approved-action start-rocky
+}
+
+# project_stopped SNAP OUT: SNAP as `vms.sh stop-rocky` would leave it: rocky
+# Stopped and its vmm context gone; every other VM, context, daemon and swap
+# as read.
+project_stopped() {
+	awk '/^== / {sec = $0} sec == "== vm list" && $1 == "rocky" {$NF = "Stopped"} sec == "== vmm" && $0 == "rocky" {next} {print}' "$1" >"$2"
+}
+
+# rocky_start_projected SNAP: a dry run's start admission while Rocky still
+# runs (W1b; review a55b round 1): the stop was only printed, so the live
+# snapshot still holds Rocky's context and memory. Admit on the projection,
+# with available memory = W0's recorded M0 + Rocky's 12 GiB; print the start.
+rocky_start_projected() {
+	local proj=$E/$STEP-admission-projected.txt w0=$E/W0-preflight/f3.txt m0
+	project_stopped "$1" "$proj"
+	if [ ! -f "$w0" ] || ! m0=$(mem_available "$w0"); then
+		say "STOP (dry run): no W0 memory record in $w0; Rocky is running and was not stopped"
+		return 1
+	fi
+	say "dry run: admission projected as after stop-rocky (Rocky's vmm context dropped, available = W0's M0 $m0 + 12 GiB)"
+	admit_rocky "$proj" $((m0 + 12 * GIB)) || {
+		say "STOP (dry run): the projected Rocky start is not admitted; Rocky is running and was not stopped"
+		return 1
+	}
+	say "+ vms.sh --approved-action start-rocky"
 }
 
 # --- section 3: replication -----------------------------------------------------
@@ -786,8 +821,6 @@ w5() {
 	return "$rc"
 }
 
-# slot_after: the new bhyve devices line has the planned network1 slot as
-# virtio-net and no slot twice (W5b).
 # slot_line_ok LINE: one "bhyve devices:" line has network1 as virtio-net at
 # the planned bus 0 slot and function (vm-bhyve 1.7.5: network0's slot,
 # function 1, e.g. 0:5:1) and no bus:slot:function twice (W5b).
@@ -795,10 +828,12 @@ slot_line_ok() {
 	local slots
 	slots=$(awk '{for (i = 1; i < NF; i++) if ($i == "-s") {split($(i+1), a, ","); n = split(a[1], p, ":")
 		if (n == 1) print "0:" p[1] ":0", a[2]; else if (n == 2) print "0:" p[1] ":" p[2], a[2]; else print a[1], a[2]}}' <<<"$1")
-	printf '%s\n' "$slots" >>"$E/W5b-slots.txt"
+	printf '%s\n' "$slots" >"$E/W5b-slots.txt"
 	[ -z "$(cut -d' ' -f1 <<<"$slots" | sort | uniq -d)" ] || { say "W5b: a PCI slot and function is used twice"; return 1; }
 	grep -qx "0:$(plan_get expect_slot) virtio-net" <<<"$slots" || { say "W5b: network1 is not at 0:$(plan_get expect_slot)"; return 1; }
 }
+# slot_after: the newest "bhyve devices:" line of Rocky's vm-bhyve.log, read
+# on f3, checked by slot_line_ok; W5b-slots.txt holds this start's slots only.
 slot_after() {
 	slot_line_ok "$("${F3[@]}" 'doas -n grep -F "bhyve devices:" /zroot/bhyve/rocky/vm-bhyve.log' </dev/null | tail -n 1)"
 }
