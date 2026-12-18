@@ -19,6 +19,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+import nfs7_fixtures as fx
+
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location('nfs7_client', HERE / 'nfs7-client.py')
 client = importlib.util.module_from_spec(spec)
@@ -91,10 +93,9 @@ class Workloads(unittest.TestCase):
 
     def test_mount_of(self):
         mi = Path(self.dir) / 'mountinfo'
-        mi.write_text('22 1 253:0 / / rw - xfs /dev/root rw\n'
-                      '36 35 0:52 / /var/tmp/hfs-nfs7-x/mnt-a rw - nfs 172.31.254.1:/ rw,vers=3\n')
+        mi.write_text(fx.NOT_RECORDED['mountinfo /'] + fx.NOT_RECORDED['mountinfo pin'].replace('@MNT@', '/var/tmp/hfs-nfs7-x/mnt-a'))
         self.assertEqual(client.mount_of('/var/tmp/hfs-nfs7-x/mnt-a/f', str(mi)), ('nfs', '172.31.254.1:/'))
-        self.assertEqual(client.mount_of('/var/tmp/hfs-nfs7-x/mnt-ab', str(mi)), ('xfs', '/dev/root'))
+        self.assertEqual(client.mount_of('/var/tmp/hfs-nfs7-x/mnt-ab', str(mi)), ('xfs', '/dev/mapper/rl-root'))
 
     def test_drill_basic_put_verify(self):
         self.assertEqual(self.run_w('drill')[0], 0)

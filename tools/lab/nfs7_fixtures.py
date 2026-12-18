@@ -1,0 +1,429 @@
+"""Fake-host fixtures for the NFS7 window tests, built from W0's recording.
+
+The fake f3 and Rocky answer with what W0 really read on 2026-12-18 (run
+nfs7-20261218-r1, docs/lab/results/20261218-nfs7/W0-preflight/; nothing
+secret in it), not with hand-written strings. Three phase states of the
+window plan (docs/lab/NFS7-window-plan.md section 1):
+
+- A: Rocky runs (W0, W1, W1b; Rocky as W0 found it).
+- B: Rocky stopped, hfs-test0 the only lab VM that may run (W2-W5); with
+  guest=True hfs-test0 runs (W5's guest test).
+- C: Rocky after W5b's restart: network1 at 0:5:1, enp0s5 pinned (W5b-W9).
+
+A is the recording with the edits A1-A3; B and C are derived from A by
+the edits below. Every edit is listed in EDITS and applied only by the
+functions in this file, so the consistency test (test_nfs7_fixtures.py)
+can hold each fixture against the recording: a section no edit names must
+equal the recorded one, and an edited section must keep what the edit
+does not name. Answers the recording does not hold (the guest, `who`) are
+listed in NOT_RECORDED.
+"""
+from pathlib import Path
+import json
+import re
+
+HERE = Path(__file__).resolve().parent
+REC = HERE.parent.parent / 'docs/lab/results/20261218-nfs7/W0-preflight'
+GIB = 1 << 30
+
+# f3_snapshot's sections, in its order (nfs7-window.sh).
+SNAP_SECTIONS = ('vm list', 'vmm', 'swap', 'sysctl', 'daemons', 'sockstat')
+LAN_MAC = '58:9c:fc:4c:38:84'   # rocky.conf network0_mac, recorded
+NIC_MAC = '58:9c:fc:0a:55:02'   # plan.json mac, recorded
+NIC_IF = 'enp0s5f1'            # network1's name after W5b (C5): net_id's name for 0:5:1, derived
+ROCKY_PID_C = '61234'           # Rocky's bhyve pid after W5b's start: unknown, any number
+GUEST_PID = '62345'             # hfs-test0's bhyve pid in W5: unknown, any number
+
+EDITS = {
+    'A1': ('A', 'zrepl', "f3.txt's 07:29 dump caught f2's outage; W0's re-read at 07:37 "
+           "(zrepl-full-0737.txt, Status: done) replaces it"),
+    'A2': ('A', 'console', "new preflight section, made the way f3_preflight makes it from the recorded "
+           "f3.txt: the last 'bhyve console:' line of vm-bhyve.log, `vnc 127.0.0.1:5900` if the listen "
+           "section has it; the `ls -l /dev/nmdm-rocky.1B` line was not recorded and is left out"),
+    'A3': ('A', 'free', "rocky-alias.txt's last line `rc=0` is the operator's note, not tool output: dropped"),
+    'B1': ('B', 'vm list', 'rocky Running (53521) -> Stopped, its VNC column 127.0.0.1:5900 -> - '
+           '(vm list shows VNC only for a running VM)'),
+    'B2': ('B', 'vmm', 'rocky dropped (no context left)'),
+    'B3': ('B', 'sysctl', "v_free_count + Rocky's 12G (vm list MEMORY) in pages: its memory returns"),
+    'B4': ('B', 'listen', "bhyve's 127.0.0.1:5900 line dropped (Rocky's VNC ends with it)"),
+    'B5': ('B', 'console', 'the vnc line dropped (from B4)'),
+    'B6': ('B guest', 'vm list', 'hfs-test0 Stopped -> Running (GUEST_PID)'),
+    'B7': ('B guest', 'vmm', 'hfs-test0 added'),
+    'B8': ('B guest', 'sysctl', "v_free_count - hfs-test0's 2G (vm list MEMORY) in pages"),
+    'C1': ('C', 'vm list', 'rocky Running (53521) -> Running (ROCKY_PID_C)'),
+    'C2': ('C', 'switch list', 'an hfsnfs row (W3 switch-apply), in hfslab\'s format, 172.31.254.1/24'),
+    'C3': ('C', 'rocky.conf', 'network1_mac, network1_switch, network1_type (W3 nic-apply), sorted as sysrc -a sorts'),
+    'C4': ('C', 'vm-bhyve.log', "a copy of the last recorded 'bhyve devices:' line with network1 "
+           "inserted after network0 at network0's slot, function 1 (vm-bhyve 1.7.5, B1)"),
+    'C5': ('C', 'addr', 'the new NIC, enp0s5f1 DOWN, no address (before W5c); enp0s5 keeps its name (W1 pin)'),
+    'C6': ('C', 'ip -br link', 'not recorded: made from the addr section names and the recorded MACs'),
+}
+
+NOT_RECORDED = {}    # filled at the end of this file (_not_recorded), from recorded values
+RECORDED_FORMS = {}  # likewise: answers in another command's form, each line a recorded excerpt
+
+
+def recorded(name):
+    return (REC / name).read_text()
+
+
+def parse(text):
+    """[[name, [lines]]]; lines before the first `== ` header (a recording's
+    own comment) are dropped."""
+    secs = []
+    for line in text.splitlines():
+        if line.startswith('== '):
+            secs.append([line[3:], []])
+        elif secs:
+            secs[-1][1].append(line)
+    return secs
+
+
+def render(secs):
+    return ''.join('== %s\n' % n + ''.join(l + '\n' for l in body) for n, body in secs)
+
+
+def section(secs, name):
+    for n, body in secs:
+        if n == name:
+            return body
+    raise KeyError(name)
+
+
+def _put(secs, name, body):
+    for s in secs:
+        if s[0] == name:
+            s[1] = body
+            return
+    secs.append([name, body])
+
+
+def _vm(secs, name, state):
+    rows = section(secs, 'vm list')
+    for i, row in enumerate(rows):
+        if row.split()[:1] == [name]:
+            old = re.search(r'(Stopped|Running \(\d+\))\s*$', row).group(1)
+            rows[i] = row[:len(row) - len(old)] + state if row.endswith(old) else row.replace(old, state)
+            return
+    raise KeyError(name)
+
+
+def _memory_pages(secs, vm):
+    size = next(r.split()[4] for r in section(secs, 'vm list') if r.split()[0] == vm)
+    page = int(next(l.split()[1] for l in section(secs, 'sysctl') if l.startswith('hw.pagesize:')))
+    return int(size.rstrip('G')) * GIB // page
+
+
+def _free(secs, delta):
+    rows = section(secs, 'sysctl')
+    for i, l in enumerate(rows):
+        if l.startswith('vm.stats.vm.v_free_count:'):
+            rows[i] = 'vm.stats.vm.v_free_count: %d' % (int(l.split()[1]) + delta)
+
+
+def _console(secs):
+    log = [l for l in section(secs, 'vm-bhyve.log') if 'bhyve console:' in l]
+    vnc = [l for l in section(secs, 'listen') if l.split()[5:6] == ['127.0.0.1:5900']]
+    return log[-1:] + (['vnc 127.0.0.1:5900'] if vnc else [])
+
+
+def _copy(secs):
+    return [[n, list(b)] for n, b in secs]
+
+
+def f3_a():
+    """A: f3.txt as recorded, A1 and A2 applied."""
+    secs = parse(recorded('f3.txt'))
+    _put(secs, 'zrepl', section(parse(recorded('zrepl-full-0737.txt')), 'zrepl'))   # A1
+    _put(secs, 'console', _console(secs))                                            # A2
+    return secs
+
+
+def rocky_a():
+    """A: rocky-alias.txt (W0's Rocky read with the same pinned key), A3."""
+    secs = parse(recorded('rocky-alias.txt'))
+    free = section(secs, 'free')
+    if free and free[-1] == 'rc=0':
+        free.pop()                                                                   # A3
+    return secs
+
+
+def f3_b(guest=False):
+    secs = _copy(f3_a())
+    pages = _memory_pages(secs, 'rocky')
+    _vm(secs, 'rocky', 'Stopped')                                                    # B1
+    rows = section(secs, 'vm list')
+    rows[:] = [r.replace('127.0.0.1:5900', '-'.ljust(14)) if r.startswith('rocky ') else r for r in rows]
+    _put(secs, 'vmm', [l for l in section(secs, 'vmm') if l != 'rocky'])             # B2
+    _free(secs, pages)                                                               # B3
+    _put(secs, 'listen', [l for l in section(secs, 'listen') if '127.0.0.1:5900' not in l])  # B4
+    _put(secs, 'console', _console(secs))                                            # B5
+    if guest:
+        _vm(secs, 'hfs-test0', 'Running (%s)' % GUEST_PID)                           # B6
+        section(secs, 'vmm').append('hfs-test0')                                     # B7
+        _free(secs, -_memory_pages(secs, 'hfs-test0'))                               # B8
+    return secs
+
+
+# A NIC on a `bhyve devices:` line: slot, tap, MAC.
+DEVICE_NIC = re.compile(r'-s (0:\d+:\d+),virtio-net,(tap\d),mac=(\S+?)[ \]]')
+
+
+def _devices_c(line):
+    """C4: network1 after network0, at network0's slot, function 1."""
+    m = re.search(r'-s (\d+):(\d+):(\d+),virtio-net,tap0,mac=\S+', line)
+    nic = '-s %s:%s:%d,virtio-net,tap1,mac=%s' % (m.group(1), m.group(2), int(m.group(3)) + 1, NIC_MAC)
+    return line[:m.end()] + ' ' + nic + line[m.end():]
+
+
+def f3_c():
+    secs = _copy(f3_a())
+    _vm(secs, 'rocky', 'Running (%s)' % ROCKY_PID_C)                                 # C1
+    sw = section(secs, 'switch list')
+    lab = next(r for r in sw if r.startswith('hfslab '))
+    sw.append('hfsnfs' + lab[6:].replace('vm-hfslab', 'vm-hfsnfs')
+              .replace('172.31.253.1/24', '172.31.254.1/24'))                       # C2
+    conf = section(secs, 'rocky.conf')
+    conf += ['network1_mac: %s' % NIC_MAC, 'network1_switch: hfsnfs', 'network1_type: virtio-net']
+    conf.sort()                                                                      # C3
+    log = section(secs, 'vm-bhyve.log')
+    log.append(_devices_c([l for l in log if 'bhyve devices:' in l][-1]))           # C4
+    return secs
+
+
+def rocky_c():
+    secs = _copy(rocky_a())
+    section(secs, 'addr').append('enp0s5f1         DOWN           ')                  # C5
+    return secs
+
+
+def ip_link_c():
+    """C6: `ip -br link` after W5b (not recorded)."""
+    macs = {'lo': '00:00:00:00:00:00', 'enp0s5': LAN_MAC, 'wg0': '', 'enp0s5f1': NIC_MAC}
+    rows = []
+    for l in section(rocky_c(), 'addr'):
+        name, state = l.split()[:2]
+        rows.append('%-16s %-14s %s' % (name, state, macs[name]))
+    return '\n'.join(rows) + '\n'
+
+
+PHASES = {'A': f3_a, 'B': f3_b, 'B guest': lambda: f3_b(True), 'C': f3_c}
+
+
+def f3_pre(phase='A'):
+    """f3_preflight's output in PHASE."""
+    return render(PHASES[phase]())
+
+
+def rocky_pre(phase='A'):
+    return render(rocky_c() if phase == 'C' else rocky_a())
+
+
+def snapshot(phase):
+    """f3_snapshot's output in PHASE: its sections, cut from the preflight."""
+    secs = PHASES[phase]()
+    return render([[n, section(secs, n)] for n in SNAP_SECTIONS])
+
+
+def devices_line(phase):
+    """The last `bhyve devices:` line of Rocky's vm-bhyve.log in PHASE."""
+    return [l for l in section(PHASES[phase](), 'vm-bhyve.log') if 'bhyve devices:' in l][-1] + '\n'
+
+
+def zrepl_dump():
+    """`zrepl status --mode dump` as W0 re-read it (07:37, done)."""
+    return render([['zrepl', section(f3_a(), 'zrepl')]]).split('\n', 1)[1]
+
+
+def kernel():
+    return section(rocky_a(), 'uname')[0]
+
+
+def guids():
+    """{dataset under zroot/bhyve/: guid}, f3 and f2 equal (guids-0733.txt)."""
+    out = {}
+    for l in recorded('guids-0733.txt').splitlines():
+        m = re.match(r'^(\S+)@\S+ f3=(\d+) f2=(\d+) MATCH$', l)
+        if m and m.group(2) == m.group(3):
+            out[m.group(1)] = m.group(2)
+    return out
+
+
+def vary(text, *, vm=None, swap=None, sysctl=None, sections=None, add=None):
+    """Test variations of a snapshot or preflight TEXT, the only hand edits
+    outside EDITS; each test names the host fault it stands for. vm: {name:
+    state}; swap: used KiB; sysctl: {key: value}; sections: {name: lines}
+    replacing a section; add: {name: lines} appended to a section."""
+    secs = parse(text)
+    for name, state in (vm or {}).items():
+        _vm(secs, name, state)
+    if swap is not None:
+        rows = section(secs, 'swap')
+        f = rows[1].split()
+        rows[1] = rows[1].replace(' %s ' % f[2], ' %s ' % swap, 1)
+    for key, value in (sysctl or {}).items():
+        rows = section(secs, 'sysctl')
+        assert any(l.startswith(key + ':') for l in rows), key
+        rows[:] = [('%s: %s' % (key, value)) if l.startswith(key + ':') else l for l in rows]
+    for name, lines in (sections or {}).items():
+        _put(secs, name, list(lines))
+    for name, lines in (add or {}).items():
+        section(secs, name).extend(lines)
+    return render(secs)
+
+
+def mem_available(text):
+    """Section 2's available memory of a snapshot, as the driver computes it."""
+    s = {l.split(':')[0]: int(l.split()[1]) for l in section(parse(text), 'sysctl')}
+    above = max(0, s['kstat.zfs.misc.arcstats.size'] - s['kstat.zfs.misc.arcstats.c_min'])
+    return (s['vm.stats.vm.v_free_count'] + s['vm.stats.vm.v_inactive_count']) * s['hw.pagesize'] + above
+
+
+# --- Answers W0 did not record ------------------------------------------------------------
+#
+# The tool tests need host answers W0 never read (other forms of a command,
+# states after a change, the guest, the rehearsal workstation). Each entry
+# below is built from recorded values (rocky-alias.txt, rocky-extra.txt,
+# f3.txt, plan.json) wherever one exists; what has no recorded source says
+# so in its comment. A test takes these from here, never from its own text.
+# Templates hold @NAME@ placeholders a fake fills at run time.
+
+PLAN = json.loads((REC.parent / 'plan.json').read_text())
+F3_IP = PLAN['f3'].split('/')[0]
+ROCKY_IP = PLAN['rocky'].split('/')[0]
+RUNNING = None  # set below: Rocky's recorded "Running (pid)" state
+
+
+def lan():
+    """Rocky's LAN facts, all recorded: interface, address, MAC, the NM
+    connection (name, UUID) and its binding (interface name, no MAC)."""
+    r, extra = rocky_a(), parse(recorded('rocky-extra.txt'))
+    name, state, addr = section(r, 'addr')[1].split()[:3]
+    conn = next(l.split(':') for l in section(r, 'nmcli') if l.split(':')[3:4] == [name])
+    bind = section(extra, 'nm enp0s5 binding')
+    return {'if': name, 'state': state, 'addr': addr, 'ip': addr.split('/')[0], 'mac': LAN_MAC,
+            'conn': conn[0], 'uuid': conn[1], 'bind_if': bind[1], 'bind_mac': bind[2],
+            'route_default': section(r, 'route')[0].rstrip()}
+
+
+def udev_lan(link_file=None):
+    """`udevadm info -q property` of the LAN NIC: recorded (rocky-extra.txt);
+    LINK_FILE replaces ID_NET_LINK_FILE (the state after W1's pin and reboot)."""
+    lines = section(parse(recorded('rocky-extra.txt')), 'udev naming')
+    if link_file:
+        lines = [('ID_NET_LINK_FILE=' + link_file) if l.startswith('ID_NET_LINK_FILE=') else l for l in lines]
+    return ''.join(l + '\n' for l in lines)
+
+
+def rocky_conf_file():
+    """rocky.conf as the file holds it (key="value"), from the recorded `sysrc -a`."""
+    return ''.join('%s="%s"\n' % tuple(l.split(': ', 1)) for l in section(f3_a(), 'rocky.conf'))
+
+
+def rocky_conf_file_c():
+    """rocky.conf in file form after W3's nic-apply (phase C, edit C3)."""
+    return ''.join('%s="%s"\n' % tuple(l.split(': ', 1)) for l in section(f3_c(), 'rocky.conf'))
+
+
+def vm_bhyve_log():
+    return ''.join(l + '\n' for l in section(f3_a(), 'vm-bhyve.log'))
+
+
+def vm_list(phase):
+    return ''.join(l + '\n' for l in section(PHASES[phase](), 'vm list'))
+
+
+def nft_chains(priority=None, drop_priority=False):
+    """`nft -a list chains` on Rocky: the table, chain and type lines of the
+    recorded ruleset (firewalld only). PRIORITY replaces filter_FORWARD's
+    priority, DROP_PRIORITY removes it: the refusal variations."""
+    out, chain = [], None
+    for l in section(rocky_a(), 'nft'):
+        t = l.strip()
+        if t.startswith('chain '):
+            chain = t.split()[1]
+        if t.startswith(('table ', 'chain ', 'type ')) or t == '}':
+            if t.startswith('type ') and chain == 'filter_FORWARD':
+                if priority:
+                    l = re.sub(r'priority [^;]+;', 'priority %s;' % priority, l)
+                if drop_priority:
+                    l = re.sub(r' priority [^;]+;', ';', l)
+            out.append(l)
+    return '\n'.join(out) + '\n'
+
+
+def dnf_listing(dep='gssproxy', repo='baseos', section_name='Installing dependencies:'):
+    """`dnf --assumeno install nfs-utils`: not recorded. nfs-utils' version
+    and repository are the recorded `dnf -C list available` ones; one
+    dependency line (gssproxy, which el9's nfs-utils requires) for the
+    refusal variations (DEP, REPO, SECTION_NAME). The dependency's version
+    is not recorded: it carries nfs-utils' recorded one (the tool reads
+    names, repositories and sections, not versions)."""
+    ver = next(l.split()[1] for l in recorded('rocky-extra.txt').splitlines() if l.startswith('nfs-utils.'))
+    return (' Package        Architecture  Version            Repository   Size\n' + '=' * 64 + '\n'
+            'Installing:\n nfs-utils      x86_64        %s     baseos       431 k\n%s\n'
+            ' %-14s x86_64        %s     %-12s 108 k\n\nTransaction Summary\n'
+            % (ver, section_name, dep, ver, repo))
+
+
+def _not_recorded():
+    global RUNNING
+    RUNNING = re.search(r'Running \(\d+\)', next(r for r in section(f3_a(), 'vm list') if r.startswith('rocky '))).group(0)
+    L = lan()
+    ver = next(l.split()[1] for l in recorded('rocky-extra.txt').splitlines() if l.startswith('nfs-utils.'))
+    hfslab_if = section(f3_a(), 'ifconfig')
+    start = next(i for i, l in enumerate(hfslab_if) if l.startswith('vm-hfslab:'))
+    end = next(i for i in range(start + 1, len(hfslab_if)) if not hfslab_if[i].startswith('\t'))
+    bridge = [l.replace('vm-hfslab', 'vm-hfsnfs').replace('172.31.253.', F3_IP.rsplit('.', 1)[0] + '.')
+              for l in hfslab_if[start:end]]
+    member = next(l for l in hfslab_if if l.strip().startswith('member: tap0 '))
+    route = next(l for l in section(f3_a(), 'routes') if l.startswith('172.31.253.0/24'))
+    listen = section(f3_a(), 'listen')
+    RECORDED_FORMS.update({  # another command's answer whose text is a recorded excerpt
+        'ifconfig member': member.strip() + '\n',
+        'sockstat header': listen[0] + '\n',
+    })
+    NOT_RECORDED.update({
+        # Other forms of recorded values: the LAN connection's UUID alone; the
+        # initramfs listing (not read) naming the recorded default .link file.
+        'nmcli GENERAL.CON-UUID': L['uuid'] + '\n',
+        'lsinitrd': next(l for l in section(parse(recorded('rocky-extra.txt')), 'udev naming')
+                         if l.startswith('ID_NET_LINK_FILE=')).split('=', 1)[1].lstrip('/') + '\n',
+        # Guest, f3 and console answers W0 did not read.
+        'who': 'root pts/0\n',  # Rocky's `who` with the operator's root ssh only: not recorded
+        'uname -a@hfs-test0': 'FreeBSD hfs-test0\n',  # the guest was not read in W0
+        'nmdm': 'crw-rw----  1 root  dialer  0x9b Dec 17 12:27 /dev/nmdm-rocky.1B\n',  # not listed in W0
+        # Rocky's LAN in the forms nfs7-rocky.sh reads (recorded values).
+        'ip -o -4 addr show': '2: %s    inet %s scope global %s\n' % (L['if'], L['addr'], L['if']),
+        'ip -o -4 addr show (C)': '2: %s    inet %s scope global %s\n5: %s    inet %s scope global %s\n'
+                                  % (L['if'], L['addr'], L['if'], NIC_IF, PLAN['rocky'], NIC_IF),
+        'ip -o link show': '2: %s: <%s> link/ether %s\n' % (L['if'], L['state'], L['mac']),
+        'ip -o link show (C)': '2: %s: <%s> link/ether %s\n5: %s: <DOWN> link/ether %s\n'
+                               % (L['if'], L['state'], L['mac'], NIC_IF, NIC_MAC),
+        'ip route get f3 (C)': '%s dev %s src %s\n' % (F3_IP, NIC_IF, ROCKY_IP),
+        'nmcli connection names': ''.join(l.split(':')[0] + '\n' for l in section(rocky_a(), 'nmcli')),
+        'udevadm (pinned)': udev_lan('/etc/systemd/network/10-hfs-lan.link'),
+        # Packages (versions from the recorded dnf cache).
+        'rpm -q nfs-utils (installed)': 'nfs-utils-%s.x86_64\n' % ver.split(':', 1)[1],
+        'dnf listing': dnf_listing(),
+        'dnf history': 'Transaction ID : @ID@\n',  # the id is the fake's; no history recorded
+        # nft after prep-net: the tool's own out chain on network1.
+        'nft out chain (C)': 'oifname %s counter packets @DROPS@ bytes 0 drop\n' % NIC_IF,
+        # Rocky mounts (no NFS mount was recorded; / is Rocky 9's default LVM root, not recorded).
+        'mountinfo /': '22 1 253:0 / / rw,relatime shared:1 - xfs /dev/mapper/rl-root rw\n',
+        'mountinfo pin': '36 35 0:52 / @MNT@ rw,relatime shared:1 - nfs %s:/ rw,vers=3\n' % F3_IP,
+        # f3 after W3: the bridge from the recorded vm-hfslab block, plan's address.
+        'ifconfig vm-hfsnfs': ''.join(l + '\n' for l in bridge),
+        'route hfsnfs': route.replace('172.31.253.', F3_IP.rsplit('.', 1)[0] + '.').replace('vm-hfslab', 'vm-hfsnfs') + '\n',
+        # f3 sockstat with the run daemon on the plan's port (format of the recorded listen lines).
+        'sockstat daemon': 'root    homelabfs  @PID@  3 tcp4  %s:%d      *:*\n' % (F3_IP, PLAN['port']),
+        # f3 swapinfo: the recorded swap section, its Used column a placeholder.
+        'swapinfo': ''.join(l + '\n' for l in section(f3_a(), 'swap')[:1]) + re.sub(
+            r'^(\S+\s+\d+\s+)0(\s)', r'\1@USED@\2', section(f3_a(), 'swap')[1]) + '\n',
+        # The off-lab rehearsal's workstation namespace (nfs7-rehearse.sh), not f3 or Rocky.
+        'rehearsal addr in use': '2: eth0    inet %s/30 scope global eth0\n' % F3_IP,
+        'rehearsal mountinfo': '40 30 0:50 / @MNT@ rw,relatime - nfs %s:/ rw,vers=3\n' % F3_IP,
+    })
+
+
+_not_recorded()

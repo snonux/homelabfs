@@ -1,0 +1,2 @@
+No ED25519 host key is known for rocky.lan and you have requested strict checking.
+Host key verification failed.
