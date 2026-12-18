@@ -337,3 +337,49 @@ NON-BLOCKING:
   progress. Each change keeps the rules; none loosens a hard rule.
 
 Verdict: BLOCKED
+
+---
+
+Review round 3 for task a55p2
+
+Commit 892c74b on `claude/worker-card-task-jv9m4j`, compared with round 2
+(53a45a9). Reviewer host: `uname -n` = `vm`. Nothing ran against a real host.
+There is no `ask` CLI and no crap-check script in the cloud (not a blocker).
+
+Checks run: <commands and results>
+- Diff 53a45a9..892c74b: one file, tools/lab/test_nfs7_window.py (+76/-4),
+  so the change is test-only. No tool, doc or Go file changed; there is no
+  Go diff against the merge base.
+- The tests added:
+  - `test_rocky_pin_without_f3_marker_stops_rollback_and_w9`: a mount only
+    Rocky's pin-check sees, with no f3 marker; rollback and cleanup return 3
+    and change only `pin --set`.
+  - `test_pin_state_fails_closed`, restored: Rocky unreachable, or an
+    unreadable f3 snapshot with Rocky running or stopped, gives held; Rocky's
+    pin-check reporting pinned gives held; it gives clear only when Rocky's
+    pin-check is clean or Rocky is stopped.
+  - `test_stop_clean_refused_while_pinned`, restored, in three held worlds:
+    rc 3, no change and no stop.
+
+  `changes()` ignores Rocky's `pin-check --apply`, which only writes Rocky's
+  own PINNED marker (§5a). That is acceptable.
+- Test names in tools/lab/*.py, 5258398 against 892c74b: the only name
+  missing is `test_cut_short_window_rolls_back_in_reverse_order`, already
+  explained in round 2 (renamed to
+  `test_cut_short_w5_rolls_back_in_reverse_order`, with a real journal).
+  Against main's merge base: none missing.
+- Mutants on 892c74b: all 37 (round 1 M1-M21, round 2 M22-M37).
+  - 36 killed, M35, M36 and M37 included: they now fail 2, 2 and 3 tests.
+  - M30 survived. It is the known equivalent mutant: the heartbeat's literal
+    `--apply` is reachable only under `APPLY=1`.
+- `pytest -q test_nfs7_tools.py test_nfs7_client.py test_nfs7_window.py
+  test_vms_sh.py`: 133 passed, 112 subtests passed.
+
+BLOCKING: none
+NON-BLOCKING: as in round 2:
+- phase C is read only while a workload is watched;
+- the open items the worker recorded: the zrepl denylist, reply progress
+  counted when a call is received, dnf's second resolution, and W5b's PINNED
+  label.
+
+Verdict: PASS
