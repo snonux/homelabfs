@@ -19,17 +19,22 @@ type BoltOptions struct {
 	// Timeout bounds the wait for the file lock (default 1 s), so a second
 	// open of the same file fails instead of hanging.
 	Timeout time.Duration
+	// Layout selects the format; nil is V1, the S3 index.
+	Layout *Layout
 }
 
-type boltIndex struct{ db *bolt.DB }
+type boltIndex struct {
+	db     *bolt.DB
+	layout *Layout
+}
 
 // minMmap is the address space mapped from the start (design 5.7: at least
 // 1 GiB, twice the file size), so a growing index rarely remaps.
 const minMmap = 1 << 30
 
 // OpenBolt opens or creates a bbolt index at path with mode 0600. It creates
-// the buckets of this version and the format marker in an empty file and
-// refuses a file whose marker is another version (ErrVersion). It selects
+// the buckets of the layout and its format marker in an empty file and
+// refuses a file whose marker is another layout (ErrVersion). It selects
 // the map freelist, kept synced (D1).
 func OpenBolt(path string, o BoltOptions) (Index, error) {
 	if o.Timeout == 0 {
@@ -43,18 +48,18 @@ func OpenBolt(path string, o BoltOptions) (Index, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open index: %w", err)
 	}
-	b := &boltIndex{db}
+	b := &boltIndex{db, layoutOr(o.Layout)}
 	err = b.Update(func(w Writer) error {
 		tx := w.(*boltTx).tx
-		for _, name := range Buckets {
+		for _, name := range b.layout.Buckets {
 			if _, e := tx.CreateBucketIfNotExists([]byte(name)); e != nil {
 				return e
 			}
 		}
-		// A bucket this version does not know means another version.
+		// A bucket this layout does not know means another version.
 		return errors.Join(tx.ForEach(func(name []byte, _ *bolt.Bucket) error {
-			return knownBucket(string(name))
-		}), initFormat(w))
+			return b.layout.knownBucket(string(name))
+		}), b.layout.initFormat(w))
 	})
 	if err != nil {
 		_ = db.Close()
@@ -67,19 +72,22 @@ func OpenBolt(path string, o BoltOptions) (Index, error) {
 }
 
 func (b *boltIndex) View(fn func(Reader) error) error {
-	return b.db.View(func(tx *bolt.Tx) error { return fn(&boltTx{tx}) })
+	return b.db.View(func(tx *bolt.Tx) error { return fn(&boltTx{tx, b.layout}) })
 }
 
 func (b *boltIndex) Update(fn func(Writer) error) error {
-	return b.db.Update(func(tx *bolt.Tx) error { return fn(&boltTx{tx}) })
+	return b.db.Update(func(tx *bolt.Tx) error { return fn(&boltTx{tx, b.layout}) })
 }
 
 func (b *boltIndex) Close() error { return b.db.Close() }
 
-type boltTx struct{ tx *bolt.Tx }
+type boltTx struct {
+	tx     *bolt.Tx
+	layout *Layout
+}
 
 func (t *boltTx) bucket(name string) (*bolt.Bucket, error) {
-	if err := knownBucket(name); err != nil {
+	if err := t.layout.knownBucket(name); err != nil {
 		return nil, err
 	}
 	b := t.tx.Bucket([]byte(name))

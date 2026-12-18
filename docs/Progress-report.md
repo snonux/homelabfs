@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-18 01:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-18 03:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -117,7 +117,9 @@ observer's judgement (2026-12-18), not a measurement.
     saves leave no copies, and a full volume opens again in the tests. The second part
     (each save checks only what it touches) is merged after three review rounds. The review also
     found and fixed an older bug: in rare cases (6 of 120 test runs) a healthy volume was
-    reported as damaged and blocked. S4b (file list into the index) has started.
+    reported as damaged and blocked. The first of two parts of S4b (file list into the index) is merged: the
+    new index runs beside the old lists and is compared with them; the second part
+    switches over.
 - **A full volume could not be opened again** (found by `e55`, about 500 small saves
   over NFS). Rule since 12-17: a volume that confirmed saves must always open again.
   Fixed on main by the first part of S4a; only test data was affected. The journal was
@@ -281,3 +283,7 @@ working mount.
 | 12-18 00:35 | 865 merged; second S4a part in a short third review (only a document sentence and a test changed); 255 fix pushed; lab window tools being written | none | nothing to steer |
 | 12-18 01:01 | second S4a part merged: a save now checks only what it touches; S4b started; 255 in its second review | none | estimate 37% to 39% |
 | 12-18 01:05 | no new merge; S4b part 1, 255's second review, lab window tools and the full test run on main in work | an old, replaced S4a worker became active again and redoes merged work | asked to stop it; asked to start 265 (deleted files free space) beside S4b |
+| 12-18 01:35 | 255 merged (off by default); 265 (deleted files free space) written; lab window tools written, in safety review; 355, j55, 365 started; S4b part 1 in work | none | nothing to steer |
+| 12-18 02:05 | no merge in this half hour; full test run on merged S4a green; 265 and j55 in review; S4b part 1 sent back with one point; lab window tools sent back with three safety bugs (found against stand-ins, no real machine touched) | none | nothing to steer; the old replaced workers were told to stop |
+| 12-18 02:35 | j55 merged (ordering bug in the service); 265 sent back with one point; 365 written (slow simulation test 1,379 s to 476 s, agent's figure); 355 written; S4b part 1 and lab tools being fixed | none | nothing to steer |
+| 12-18 03:35 | S4b part 1 merged; 265 passed its second review; S4b part 2 in work | lab window tools failed their second review too (two tests deleted, three planted bugs not caught); 355 sent back (conflict with a takeover rule) | none yet; the lab tools get one more round, then I look at the approach |
