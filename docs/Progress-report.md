@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-18 07:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-18 08:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -146,7 +146,7 @@ observer's judgement (2026-12-18), not a measurement.
   rises with 32 MiB stored (3.8-4.6 ms); the agent attributes it to the laptop's file
   system, not to HomelabFS (0.48 ms on a memory file system). To be checked on the
   lab's ZFS. Still growing: opening a volume (1.5 s after about 4,000 saves), until
-  storage step S5.
+  storage step S6 (S5 alone does not bound it).
 - The "busy" error when unmounting after a server restart: 18 of 20 runs before, 0 of
   60 now after a normal stop, 2 of 20 after a kill (about 3 s). The main cause was
   probably the directory listing missing in the first slice. Still to test on Rocky.
@@ -299,3 +299,4 @@ working mount.
 | 12-18 06:39 | storage step S4 complete (S4b part 2 merged); new measurement: no save or read gets slower with stored data; rehearsal script in final review | none | lab gate b55 does not wait for S5/S6; S5's plan gets its own safety review; estimate 39% to 41% |
 | 12-18 07:09 | lab window rehearsal on the laptop: first run found a bug (the refuse-everything test server did not start), second run with the fix passed all steps; nothing left mounted; 005 sent back (permissions) | none | the fix gets a test and a review before it merges; the lab window waits for it |
 | 12-18 07:35 | first NFS lab window started: step W0 (read only); rehearsal fix reviewed and merged; crash tests a65 written, found two real bugs at journal file change (b65) | none | b65 comes before the lab gate and before S5 coding |
+| 12-18 08:35 | lab window stopped after W0 as designed, nothing changed on the lab: W0 found three faults in tools and plan (adding a network card would have cut Rocky off the network); fixes written. Merged: 005, S5 plan (two review rounds), a65. b65 fix written | none | accepted the network fix with conditions (console access tried first, never force Rocky, iormesh VMs never touched) |
