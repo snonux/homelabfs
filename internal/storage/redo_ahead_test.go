@@ -50,6 +50,36 @@ func TestRedoOverAPayloadAhead(t *testing.T) {
 			return []Operation{w, f.write(x, 110, b[:10])}
 		}, append(a, b[:20]...), true},
 	}
+	t.Run("torn without trim", func(t *testing.T) {
+		f := reuseOSFixture(t)
+		x := objectID(30)
+		f.apply(f.create("x", fsapi.Regular, x))
+		f.apply(f.write(x, 0, a))
+		f.store.Note(journalMark(f, 3, 2))
+		if err := f.store.flushLayer(t.Context(), false); err != nil {
+			t.Fatal(err)
+		}
+		w := f.write(x, 50, b)
+		p, err := os.OpenFile(filepath.Join(f.dataDir, objectPath(x), "payload"), os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = p.WriteAt(w.Data, w.Offset); err != nil {
+			t.Fatal(err)
+		}
+		_ = p.Close()
+		if err = f.store.Abandon(); err != nil {
+			t.Fatal(err)
+		}
+		s, _, err := Reopen(t.Context(), f.data, f.journal, f.config, f.position())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = s.Abandon() }()
+		if err = s.ApplyAt(t.Context(), w, journalMark(f, 4, 3)); !errors.Is(err, ErrIntegrity) {
+			t.Fatalf("torn block merged with Trim off: %v", err)
+		}
+	})
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			f := reuseOSFixture(t)
@@ -60,6 +90,9 @@ func TestRedoOverAPayloadAhead(t *testing.T) {
 			if err := f.store.flushLayer(t.Context(), false); err != nil {
 				t.Fatal(err)
 			}
+			// The torn block is merged only with Trim on (S6); with Reuse
+			// alone the redo refuses it and the service rebuilds.
+			f.config.Trim = c.torn
 			lost := c.lost(f, x)
 			if last := lost[len(lost)-1]; c.torn {
 				p, err := os.OpenFile(filepath.Join(f.dataDir, objectPath(x), "payload"), os.O_WRONLY, 0)

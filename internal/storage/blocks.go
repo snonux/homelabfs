@@ -374,15 +374,16 @@ func readRange(ctx context.Context, f interface {
 }
 
 // verifyPreImage is verifyBlocks for the old bytes of a block that an
-// apply merges. During the redo of a reused store's suffix (S5 R7) a
-// mismatch is counted, not refused: a kill between a payload pwrite and
+// apply merges. During the redo of a reused store's suffix (S5 R7) with
+// Trim on a mismatch is counted, not refused: a kill between a payload pwrite and
 // its sum update leaves the block's bytes ahead of its sum, and the redo
 // rewrites the block from the journal with fresh sums (S6: a trimmed
 // journal has no rebuild to fall back to, so a refusal here would leave
-// the volume unable to reopen). Outside the redo a mismatch is refused.
+// the volume unable to reopen). Outside the redo, and with Trim off (S5:
+// the refusal falls back to a rebuild from genesis), a mismatch is refused.
 func (s *Store) verifyPreImage(buf []byte, first uint64, size int64, recs map[uint64]*groupRecord) error {
 	err := verifyBlocks(buf, first, size, recs)
-	if err != nil && s.redo && errors.Is(err, ErrIntegrity) {
+	if err != nil && s.redo && s.config.Trim && errors.Is(err, ErrIntegrity) {
 		s.redoUnverified++
 		return nil
 	}
