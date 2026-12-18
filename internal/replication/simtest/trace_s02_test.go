@@ -727,6 +727,7 @@ func s02Restored(t *testing.T, w *World) *s02 {
 // authority of R0 or G1. Reissues at and above the floor are
 // TestS02ReissueAtOrAboveFloorRefused.
 func TestS02OlderCoordinationRestore(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		s := s02Restored(t, w)
 		s.restartAll(promise.StartupReady, promise.StartupReady)
@@ -751,6 +752,7 @@ func TestS02OlderCoordinationRestore(t *testing.T) {
 // Every node then restarts against the reissued grant: the retirement is
 // durable in its control root and the oracle still holds.
 func TestS02ReissueAtOrAboveFloorRefused(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		s := s02Restored(t, w)
 		if v := s.violations(); len(v) != 0 {
@@ -789,6 +791,7 @@ func TestS02ReissueAtOrAboveFloorRefused(t *testing.T) {
 // kind 19). At the floor it installs the reissued authority again, which is
 // the gap v15 closed. The oracle must refute it, and flag no correct node.
 func TestS02MutantWithoutRetirementRefuted(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		s := s02Restored(t, w)
 		s.reissue()
@@ -813,6 +816,7 @@ func TestS02MutantWithoutRetirementRefuted(t *testing.T) {
 // installs again. The
 // oracle must refute it, and flag no correct node.
 func TestS02MutantReusingOldEpochRefuted(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		s := s02Restored(t, w)
 		s.fw.roots[NodeA] = s.fw.disk("trusting/A")

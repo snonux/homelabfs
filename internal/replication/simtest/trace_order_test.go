@@ -14,6 +14,7 @@ import (
 // slot 3 aX plus two zero bytes, on A before its disk applies anything; a
 // staged slot 2 does not affect a slot-1 read.
 func TestTraceOverlapTruncateExtend(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		w.Submit(NodeC, "xy", write("f", 1, "XY"))
 		w.Run()
@@ -54,6 +55,7 @@ func TestTraceOverlapTruncateExtend(t *testing.T) {
 // Overlapping writes from two origins to one offset follow the one grant
 // order: the final bytes are the later grant's, in the published cut order.
 func TestTraceOverlapWrites(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		w.Submit(NodeC, "xy", write("f", 1, "XY"))
 		w.Submit(NodeD, "zw", write("f", 1, "ZW"))
@@ -78,6 +80,7 @@ func TestTraceOverlapWrites(t *testing.T) {
 // offset. A retry of the same claim answers the original result without a
 // second append; a changed claim under the same identity is an ID conflict.
 func TestTraceAppendAppendRetryAndConflict(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		a := w.Submit(NodeC, "aa", Intent{Kind: "append", Name: "f", Data: []byte("aa")})
 		b := w.Submit(NodeD, "bb", Intent{Kind: "append", Name: "f", Data: []byte("bb")})
@@ -112,6 +115,7 @@ func TestTraceAppendAppendRetryAndConflict(t *testing.T) {
 // Two creates of one name resolve against the first result; rename and
 // unlink of one name follow one order (the loser sees not_found).
 func TestTraceCreateCreateAndRenameUnlink(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		c1 := w.Submit(NodeC, "g1", Intent{Kind: "create", Name: "g", Mode: 0o644})
 		c2 := w.Submit(NodeD, "g2", Intent{Kind: "create", Name: "g", Mode: 0o600})
@@ -146,6 +150,7 @@ func TestTraceCreateCreateAndRenameUnlink(t *testing.T) {
 // Trace 3: A publishes O1's chmod first, then authorizes O2's already queued
 // write against that cut and denies it before any grant.
 func TestTraceChmodThenWriteDenied(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		chmod := w.Submit(NodeC, "chmod", Intent{Kind: "chmod", Name: "f", Mode: 0o444})
 		w.RunUntil(func() bool { return w.A.granted(chmod.ID) })

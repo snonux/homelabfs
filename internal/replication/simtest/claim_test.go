@@ -14,6 +14,7 @@ func grantOf(args any) record.NormalGrant {
 // claim.matches is the G-09 guard on A's granted intent: every
 // client-visible field must be the client's own. Each case changes one.
 func TestClaimMatchesRefusesForeignIntent(t *testing.T) {
+	t.Parallel()
 	mode, other := uint16(0o600), uint16(0o644)
 	alloc, wrong := record.ObjectID{Allocation: record.UUID{7}}, record.ObjectID{Allocation: record.UUID{8}}
 	cases := []struct {
@@ -48,6 +49,7 @@ func TestClaimMatchesRefusesForeignIntent(t *testing.T) {
 // A grant whose intent does not carry the client's call is refused before
 // O binds or submits anything: O holds no operation for it afterwards.
 func TestForeignGrantIsNotBound(t *testing.T) {
+	t.Parallel()
 	w := New(t, 1)
 	w.Bus.Fault(hold(to("grant", NodeC)))
 	c := w.Submit(NodeC, "c", write("f", 0, "CC"))

@@ -8,6 +8,7 @@ import (
 // over the other replica machines; D and E stay put, the replica set is the
 // same three machines, and a non-permutation is refused (SN02).
 func TestRotationPlacesRoles(t *testing.T) {
+	t.Parallel()
 	var replicas [Rotations]string
 	for k := range Rotations {
 		w := NewRotated(t, 3, Rotate(k))
@@ -40,6 +41,7 @@ func TestRotationPlacesRoles(t *testing.T) {
 // faults to themselves. One machine crash hits every closure; a restart
 // re-arms the role that machine plays in each.
 func TestClosuresShareHostMachines(t *testing.T) {
+	t.Parallel()
 	h := NewHost(t, 5)
 	ws := [Rotations]*World{h.Closure(Rotate(0)), h.Closure(Rotate(1)), h.Closure(Rotate(2))}
 	for i := range ws {

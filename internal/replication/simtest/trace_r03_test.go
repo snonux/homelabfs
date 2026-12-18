@@ -35,6 +35,7 @@ func r03Class(seeded string) string {
 // RC02b backfill (I10 at A and B'), and the attempt serves with the head
 // published once and nothing lost.
 func TestR03PartnerRestartBackfill(t *testing.T) {
+	t.Parallel()
 	for _, seeded := range SeedClasses {
 		t.Run(r03Class(seeded)+"/"+seeded, func(t *testing.T) {
 			eachRotation(t, func(t *testing.T, seed uint64, rot Rotation) {
@@ -117,6 +118,7 @@ func r03NotReadyBeforeBackfill(t *testing.T, tw *TransitionWorld) {
 // backfill (I8-I10) is flagged, in every rotation (negative
 // ready-before-backfill).
 func TestR03ReadyBeforeBackfillIsCaught(t *testing.T) {
+	t.Parallel()
 	for k := range Rotations {
 		tw := NewTransition(NewRotated(t, 21, Rotate(k)), "pending", transition.TriggerPartner)
 		r03RestartB(t, tw)
