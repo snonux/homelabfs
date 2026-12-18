@@ -30,12 +30,14 @@ cat "$FAKE/ps"''',
     'sysctl': '''case "$2" in
     hw.physmem) echo 17179869184 ;;
     hw.pagesize) echo 4096 ;;
-    vm.stats.vm.v_free_count) echo 3000000 ;;
+    vm.stats.vm.v_free_count) cat "$FAKE/free" 2>/dev/null || echo 3000000 ;;
     vm.stats.vm.v_inactive_count) echo 0 ;;
+    kstat.zfs.misc.arcstats.size) cat "$FAKE/arc" 2>/dev/null || echo 0 ;;
+    kstat.zfs.misc.arcstats.c_min) echo 1073741824 ;;
     *) exit 1 ;;
 esac''',
-    'swapinfo': "printf 'Device 1K-blocks Used Avail Capacity\\n/dev/sw 100 0 100 0%%\\n'",
-    'sysrc': 'echo 2G',
+    'swapinfo': "printf 'Device 1K-blocks Used Avail Capacity\\n/dev/sw 100 %s 100 0%%\\n' \"$(cat \"$FAKE/swap\" 2>/dev/null || echo 0)\"",
+    'sysrc': 'cat "$FAKE/mem" 2>/dev/null || echo 2G',
     'sleep': ':',
 }
 
@@ -58,7 +60,9 @@ def posix_shells():
     return shells
 
 
-class HostScript(unittest.TestCase):
+class HostRig(unittest.TestCase):
+    """Stubs, the extracted HOST script and helpers; no tests of its own."""
+
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix='vms-sh-test-'))
         self.addCleanup(shutil.rmtree, self.tmp)
@@ -122,6 +126,7 @@ class HostScript(unittest.TestCase):
                 self.assertIn('ps -ax -ww -o pid= -o args=', log)
                 self.assertEqual([c for c in log if c.startswith('vm ')], expected)
 
+class HostScript(HostRig):
     def test_start_rocky_without_zq3(self):
         self.context('hfs-test0-stale-name-only')
         self.assert_started('start-rocky', ['vm start rocky'])
@@ -184,6 +189,61 @@ class HostScript(unittest.TestCase):
             with self.subTest(shell=shell):
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 self.assertEqual(log, [])
+
+
+class Guest0(HostRig):
+    """NFS7 phase B (task a55): hfs-test0 alone, after section 2's checks."""
+
+    def assert_guest0_refused(self, needle):
+        for shell, proc, log in self.run_action('start-guest0'):
+            with self.subTest(shell=shell):
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                self.assertIn(needle, proc.stderr)
+                self.assertEqual([c for c in log if c.startswith('vm ')], [])
+
+    def test_start_guest0_alone(self):
+        self.assert_started('start-guest0', ['vm start hfs-test0'])
+
+    def test_check_guest0_starts_nothing(self):
+        for shell, proc, log in self.run_action('check-guest0'):
+            with self.subTest(shell=shell):
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn('would run: vm start hfs-test0', proc.stdout)
+                self.assertEqual([c for c in log if c.startswith('vm ')], [])
+
+    def test_refused_while_another_vm_runs(self):
+        for name in ('rocky', 'freebsd', 'hfs-test1', 'hfs-test2'):
+            with self.subTest(vm=name):
+                self.inventory(running=(name,))
+                self.assert_guest0_refused('%s is not stopped' % name)
+
+    def test_refused_with_another_vmm_context(self):
+        self.context('rocky')
+        self.assert_guest0_refused('other vmm contexts: rocky')
+
+    def test_refused_with_zq3(self):
+        self.context('hfs-zq3-r1')
+        self.assert_refused('start-guest0', 'hfs-zq3-r1')
+
+    def test_refused_with_swap(self):
+        (self.tmp / 'swap').write_text('12\n')
+        self.assert_guest0_refused('swap is in use')
+
+    def test_refused_with_wrong_memory(self):
+        (self.tmp / 'mem').write_text('4G\n')
+        self.assert_guest0_refused('memory is not 2G')
+
+    def test_memory_rule_counts_arc_above_c_min(self):
+        # 1 GiB free: refused; ARC 6 GiB over a 1 GiB floor adds 5 GiB: admitted.
+        (self.tmp / 'free').write_text('262144\n')
+        self.assert_guest0_refused('< 6 GiB')
+        (self.tmp / 'arc').write_text('%d\n' % (6 << 30))
+        self.assert_started('start-guest0', ['vm start hfs-test0'])
+
+    def test_running_guest0_is_not_started_twice(self):
+        self.inventory(running=('hfs-test0',))
+        self.context('hfs-test0')
+        self.assert_started('start-guest0', [])
 
 
 class Lint(unittest.TestCase):

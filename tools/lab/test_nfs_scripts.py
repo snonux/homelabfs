@@ -33,8 +33,11 @@ SCRIPTS = [HERE / 'nfs1-gonogo.sh', HERE / 'nfs3-f1-diag.sh', HERE / 'nfs2-names
 # namespace; besides the guard checks below it gets the static checks only.
 STATIC_ONLY = [HERE / 'nfs5-daemon.sh']
 # Every NFS lab script, present and future (task 665); nfs-guard.sh is the
-# library they share.
-ALL_SCRIPTS = sorted(p for p in HERE.glob('nfs*.sh') if p.name != 'nfs-guard.sh')
+# library they share. The NFS7 window tools (nfs7-*.sh, task a55) are not
+# workstation runs: they run on f3 or Rocky under the plan's own §5 guard and
+# are tested by test_nfs7_tools.py and test_nfs7_window.py.
+ALL_SCRIPTS = sorted(p for p in HERE.glob('nfs*.sh')
+                     if p.name != 'nfs-guard.sh' and not p.name.startswith('nfs7-'))
 
 
 def functions(text):

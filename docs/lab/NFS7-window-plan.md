@@ -12,15 +12,16 @@
 > mounts; 5a the mount pin; 6 the window step by step (W0-W9); 7 evidence;
 > 8 rescue step R2; 9 defaults chosen; 10 open questions.
 
-Status: plan, round 2 (2026-12-17), cloud container (`uname -n`: `vm`).
-Nothing was run against f3, Rocky, f2 or any guest; section 4 lists what
-phase 2 writes. Round 2 fixes review round 1 (`REVIEW-a55.md` on
-`origin/a55-review-1`): hard-mount progress and caps (§5), the mount pin
-(§5a), the memory rule (§2), W3's rollback and the PCI slot check (W0, W3,
-W5b), Rocky's own nftables table (W5c). **Precondition for W6-W8: task
-865** (§4). Read with [NFS-guest-path](../NFS-guest-path.md),
-[Lab-operations](../Lab-operations.md), [Lab-replication](../Lab-replication.md)
-and [Test-automation](../Test-automation.md).
+Status: plan, round 2 (2026-12-17); phase 2 (2026-12-18, `vm`): the §4
+tools exist in `tools/lab/` (`nfs7-*`, `vms.sh start-guest0`), tested with
+fakes only (review round 1 of the tools fixed in round 2). Tool defaults:
+no SIGKILL (§5.3); the G8 window and W7's restart (§5a); the slot from the
+plan's `--expect-slot`.
+Nothing ran against f3, Rocky, f2 or a guest. Round 2 fixed review round 1
+(`REVIEW-a55.md` on `origin/a55-review-1`): §5, §5a, §2, W0/W3/W5b, W5c.
+**Precondition for W6-W8: task 865** (§4). Read with
+[NFS-guest-path](../NFS-guest-path.md), [Lab-operations](../Lab-operations.md),
+[Lab-replication](../Lab-replication.md), [Test-automation](../Test-automation.md).
 
 ## 0. Scope and hard rules
 
@@ -62,7 +63,7 @@ under pressure. Counting only free+inactive cannot reach 16 GiB on a
 |---|---|---|---|---|
 | A (W0-W2) | Rocky only (as found) | 12 GiB | nothing starts; W0 records available `M0` with Rocky running and STOPs unless `M0 + 12 GiB ≥ 13 GiB` (else the Rocky restart in W5b could not be admitted, so Rocky is never stopped) | `nfs7-window.sh preflight` |
 | B (W3-W5) | `hfs-test0` only; Rocky stopped | 2 GiB | Rocky, `freebsd`, `hfs-test1/2` stopped, no other vmm context, swap 0, available ≥ 6 GiB (2 GiB guest + 4 GiB host) | `vms.sh start-guest0` |
-| C (W5b-W9) | Rocky only, plus the run daemon on f3 | 12 GiB + daemon | all four FreeBSD VMs stopped, no other vmm context or `hfs-zq3-*` launch, swap 0, no run daemon yet, available ≥ 13 GiB (12 GiB + 1 GiB margin); during C the daemon's RSS ≤ 512 MiB and swap stays 0 | `nfs7-window.sh` before it calls `vms.sh start-rocky` (vms.sh itself checks only that the guests are stopped; it is not changed) |
+| C (W5b-W9) | Rocky only, plus the run daemon on f3 | 12 GiB + daemon | all four FreeBSD VMs stopped, no other vmm context or `hfs-zq3-*` launch, swap 0, no run daemon yet, available ≥ 13 GiB (12 GiB + 1 GiB margin); during C the daemon's RSS ≤ 512 MiB and swap stays 0 (read on every watchdog poll; a breach or no reading: `fail` and STOP) | `nfs7-window.sh` before it calls `vms.sh start-rocky` (vms.sh itself checks only that the guests are stopped; it is not changed) |
 
 If W5b's check fails, it is re-read every 30 s for 5 min (ARC shrinks
 slowly). Still failing: STOP with Rocky stopped and the operator told;
@@ -181,16 +182,16 @@ the watchdog keeps the server listening and makes it answer errors.
      `NFS3ERR_IO`, the blocked step fails with EIO, dirty pages are
      dropped with an error, and `nfs7-client.sh` unmounts normally.
    - **Wall-clock cap per step**, whatever the progress: W6 each sub-step
-     120 s; W7 300 s; W8-a, b, c, e 600 s each; W8-d 900 s; W8-f 3,000 s
-     (20 × 120 s plus margin). At the cap the watchdog runs `fail` the
-     same way. A step that reaches its cap has failed.
-   - If no completed operation and no `nfs-status` reply follows within
-     `HFS_NFS_WATCHDOG_GRACE` = 10 s of `fail`, the daemon itself is hung:
-     `SIGQUIT` (goroutine dump into the lifetime's `server.err`), then
-     `SIGKILL` of that daemon only (checked by PID and command line), then
-     `nfs7-serve.sh start --refuse-all` on the same address and port in the
-     same step. The client's retries get `NFS3ERR_IO`, and the normal
-     unmount follows.
+     120 s (a drill's counted from its planned action); W7 300 s; W8-a, b,
+     c, e 600 s each; W8-d 900 s; W8-f 3,000 s (20 × 120 s plus margin). At
+     the cap the watchdog runs `fail` the same way; the step has failed.
+   - If no completed operation and no rise of non-JUKEBOX replies follows
+     within `HFS_NFS_WATCHDOG_GRACE` = 10 s of a `fail` (planned or not),
+     the daemon itself is hung: `SIGQUIT` (goroutine dump into the
+     lifetime's `server.err`); no `SIGKILL` (task a55): a daemon that
+     survives `SIGQUIT` stays PINNED for §8. Otherwise `nfs7-serve.sh start
+     --refuse-all` on the same address and port in the same step. The
+     client's retries get `NFS3ERR_IO`, and the normal unmount follows.
    - **No daemon process at all** (it exited or crashed, or W7's restart
      failed in its gap) while a mount exists: straight to
      `start --refuse-all`, no waiting.
@@ -214,14 +215,14 @@ for TCP). The watchdog, not the mount options, bounds a hang.
 **Pin condition:** any NFS mount whose source is `172.31.254.1`, in any
 mount namespace on Rocky (`nfs7-rocky.sh pin-check` reads every
 `/proc/<pid>/mountinfo`, not only the holder's). While it holds, nothing
-may remove: a server answering on `172.31.254.1:32049` (the run daemon,
-or a refuse-all server under `daemon -r`; never neither); the `hfsnfs`
+may remove: a server answering on `172.31.254.1:32049` (the run daemon or
+a refuse-all one; never neither, but for W6.5's ≤ 30 s G8 window and W7's
+restart, each followed by refuse-all if no server comes back); the `hfsnfs`
 switch; Rocky's second NIC in `rocky.conf`; the `hfsnfs` connection; the
-`inet hfsnfs7` table; the namespace's holder. Removing any would leave the
-mount unanswerable for good: every later `sync(2)` and a clean Rocky
-shutdown would block on it, which invites the forbidden force-kill. Every
-rollback and cleanup runs `pin-check` first and is refused while the pin
-holds; the end state of §2 yields to it.
+`inet hfsnfs7` table; the namespace's holder. Losing any leaves the mount
+unanswerable for good: `sync(2)` and a clean Rocky shutdown would block,
+inviting the forbidden force-kill. Every rollback and cleanup runs
+`pin-check` first and is refused while the pin holds; §2's end state yields.
 
 While the pin holds, Rocky is not stopped or rebooted by anyone:
 
