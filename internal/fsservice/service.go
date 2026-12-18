@@ -35,10 +35,14 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	if err := s.checkRoots(ctx); err != nil {
 		return nil, err
 	}
-	if err := s.scanReservations(ctx); err != nil {
+	abandoned, err := s.scanReservations(ctx)
+	if err != nil {
 		return nil, err
 	}
-	if err := s.discover(ctx); err != nil {
+	if err = s.discover(ctx); err != nil {
+		return nil, err
+	}
+	if err = s.holdAbandoned(abandoned); err != nil {
 		return nil, err
 	}
 	c = s.config

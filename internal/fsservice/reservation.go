@@ -34,50 +34,68 @@ func (s *Service) checkRoots(ctx context.Context) error {
 	}
 	return nil
 }
-func (s *Service) scanReservations(ctx context.Context) error {
+
+// scanReservations admits every reservation file before replay. It returns
+// the allocations of abandoned reservations (task i65): an empty file under
+// a valid reservation name is the shape a kill between reserve's exclusive
+// create and its write leaves. reserve never returned that allocation, so
+// no frame can name it; holdAbandoned checks that against the journal.
+func (s *Service) scanReservations(ctx context.Context) ([]fsapi.ObjectID, error) {
+	var abandoned []fsapi.ObjectID
 	f := s.config.Reservations
 	dir, err := f.OpenDir(ctx, ".")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = dir.Close() }()
 	root, err := dir.Stat(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	count := 0
 	for {
 		page, err := dir.ReadDir(ctx, 64)
 		if err != nil && err != io.EOF {
-			return err
+			return nil, err
 		}
 		for _, e := range page {
 			count++
 			if count > s.config.Limits.Reservations {
-				return fsapi.NoSpace
+				return nil, fsapi.NoSpace
 			}
-			if !strings.HasPrefix(e.Name, "allocation-") || !strings.HasSuffix(e.Name, ".hfr") || e.Info.Mode != 0o600 || e.Info.UID != s.config.Storage.OwnerUID || e.Info.Links != 1 || e.Info.Identity.Device != root.Identity.Device || e.Info.Size != 104 {
-				return fsapi.Invalid
+			if !strings.HasPrefix(e.Name, "allocation-") || !strings.HasSuffix(e.Name, ".hfr") || e.Info.Mode != 0o600 || e.Info.UID != s.config.Storage.OwnerUID || e.Info.Links != 1 || e.Info.Identity.Device != root.Identity.Device {
+				return nil, fsapi.Invalid
+			}
+			if e.Info.Size == 0 {
+				allocation, perr := fsapi.ParseUUID(strings.TrimSuffix(strings.TrimPrefix(e.Name, "allocation-"), ".hfr"))
+				if perr != nil {
+					return nil, fsapi.Invalid
+				}
+				abandoned = append(abandoned, fsapi.ObjectID{Home: s.config.Storage.Volume, Allocation: allocation})
+				continue
+			}
+			if e.Info.Size != 104 {
+				return nil, fsapi.Invalid
 			}
 			file, eerr := f.Open(ctx, e.Name, os.O_RDONLY, 0)
 			if eerr != nil {
-				return eerr
+				return nil, eerr
 			}
 			raw := make([]byte, 104)
 			n, eerr := file.ReadAt(ctx, raw, 0)
 			closeErr := file.Close()
 			if eerr != nil {
-				return eerr
+				return nil, eerr
 			}
 			if closeErr != nil {
-				return closeErr
+				return nil, closeErr
 			}
 			if n != len(raw) {
-				return io.ErrUnexpectedEOF
+				return nil, io.ErrUnexpectedEOF
 			}
 			hash := sha256.Sum256(raw[:72])
 			if !bytes.Equal(raw[:8], []byte("HFSRSV01")) || !bytes.Equal(raw[72:], hash[:]) {
-				return fsapi.Invalid
+				return nil, fsapi.Invalid
 			}
 			var id fsapi.ObjectID
 			var op fsapi.UUID
@@ -85,7 +103,7 @@ func (s *Service) scanReservations(ctx context.Context) error {
 			copy(id.Allocation[:], raw[24:40])
 			copy(op[:], raw[40:56])
 			if !bytes.Equal(raw[56:72], make([]byte, 16)) || id.Home != s.config.Storage.Volume || !id.Valid() || !op.Valid() || e.Name != "allocation-"+id.Allocation.String()+".hfr" || s.allocations[id] || s.ids[op] {
-				return fsapi.Stale
+				return nil, fsapi.Stale
 			}
 			s.allocations[id] = true
 			s.ids[op] = true
@@ -93,6 +111,20 @@ func (s *Service) scanReservations(ctx context.Context) error {
 		if err == io.EOF {
 			break
 		}
+	}
+	return abandoned, nil
+}
+
+// holdAbandoned runs after discover, which marks every allocation the
+// journal names. An abandoned reservation of such an allocation was durable
+// once and is now empty: damage, refused. Otherwise its allocation stays
+// held, so reserve never hands it out again; the file is preserved.
+func (s *Service) holdAbandoned(abandoned []fsapi.ObjectID) error {
+	for _, id := range abandoned {
+		if s.allocations[id] {
+			return fmt.Errorf("%w: empty reservation of journaled allocation %s", fsapi.Invalid, id.Allocation)
+		}
+		s.allocations[id] = true
 	}
 	return nil
 }

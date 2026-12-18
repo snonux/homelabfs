@@ -3,8 +3,8 @@
 > **What:** the crash harness `internal/storage/storagecrash` of
 > [Storage-core-S4-plan](Storage-core-S4-plan.md) 4.4: named crash points,
 > SIGKILL of a child process at a named point, reopen and compare with the
-> acknowledged model; its hook x outcome table and two findings (F1, F2,
-> both fixed by task b65).
+> acknowledged model; its hook x outcome table and three findings (F1, F2,
+> fixed by task b65; F3, an empty reservation file, fixed by task i65).
 > **When:** before S5 adds the journal mark to the record, when adding a
 > crash point, or when touching segment rotation or start.
 > **Sections:** how it works; coverage table; findings; gaps.
@@ -115,6 +115,37 @@ cases (see [Durability](../spec/Durability.md#interrupted-segment-rotation-task-
   it, a torn frame of another kind, a corrupt SEAL before it, or an empty
   first segment is still refused (mutants in
   `internal/journal/segment/rotation_cut_test.go`).
+- **F3 (handled, task i65): a kill inside `reserve` refused every reopen**
+  with a bare `INVALID`. This was a kill landing between two steps the code
+  treated as atomic (class c, handled as a durability bug), not a harness
+  race (class b). It showed up intermittently under parallel load as
+  `commit-pages#6/live` (b65 post-merge suite on `32866c0b`). The committer
+  points block off the worker, so under load the worker gets further
+  before the SIGKILL lands.
+  `reserve` (`fsservice/reservation.go`) creates
+  `allocation-<id>.hfr` with `O_CREATE|O_EXCL` and writes its 104 bytes in a
+  second step; a kill between the two left an empty file, and
+  `scanReservations` refused any size other than 104.
+  Evidence (cloud `vm`, 4 CPUs, six busy loops alongside): 1 of 60 runs of
+  the table under load (`commit-reread#6/live`), and 1 of 26 runs of a
+  32-case loop of the committer points at hit 6 (`layer-dropped#6/live`).
+  Both failed with `the index reset point was not reached at start:
+  INVALID`: the refusal came before replay, so it does not depend on the
+  harness's model. The kept data root held two 104-byte reservations and
+  one 0-byte `allocation-d0c0512b-….hfr`. On that root, origin/main refused
+  with `INVALID`; origin/main with only the empty file removed reopened
+  and served the file; the fixed code reopened the root unchanged.
+  The fix: an empty file with a valid reservation name, mode, owner, link
+  count and device is an abandoned reservation. `reserve` never returned
+  it, so no frame can name it. The start checks that after `discover`: an
+  empty reservation whose allocation the journal names is damage and is
+  still refused. The abandoned allocation stays held, so it is never handed
+  out again, and the file is preserved. A short (1-103 byte) or
+  bad-checksum file, a bad name and a nil allocation are still refused.
+  Tests: `TestAbandonedEmptyReservationReopens`,
+  `TestDamagedReservationStillRefused` (`internal/fsservice`). Mutants
+  that fail them: skip the journal check, do not hold the allocation,
+  accept any short size.
 
 ## Gaps
 
@@ -127,3 +158,5 @@ cases (see [Durability](../spec/Durability.md#interrupted-segment-rotation-task-
 - `apply` and `fsservice` tests do not use the harness yet; it is
   self-contained in its package.
 - The seeded soak picks one point per seed, not a random hit of any point.
+- `reserve` has no named crash point: F3 is pinned by planting the empty
+  file in `internal/fsservice`, not by a SIGKILL case in this table.
