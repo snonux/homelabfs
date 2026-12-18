@@ -143,6 +143,7 @@ LIVE = [
         ("docs/Lab-operations.md", "Lab operations, scripts, results and current state; read before lab work."),
         ("docs/Lab-replication.md", "Lab replication from f3 to f2; read before recovery."),
         ("docs/lab/results/20261218-nfs7/README.md", "NFS7 window W0 fill (nfs7-20261218-r1): read-only facts, STOP with three blockers."),
+        ("docs/lab/results/20261218-nfs7-r2/README.md", "NFS7 window W0 fill r2 (nfs7-20261218-r2): B1-B3 pass; STOP on f2 down (replication) and B4; W1/W1b dry runs."),
         ("docs/lab/NFS7-window-plan.md", "NFS7 (task a55) lab window plan: network, tools, send-queue test, hard mounts, NFS6 profile (not run)."),
         ("docs/lab/Emergency-E01-E04-runbook.md", "EW1a/EW1b (tasks l15, e65) emergency lab profiles E01-E04: preconditions and steps (not run)."),
         ("docs/lab/NFS7-lan-pin.md", "NFS7 W0 blockers B1-B3 fixed: Rocky's LAN name pin and W1b proof before the second NIC, host key alias, per-job replication check."),

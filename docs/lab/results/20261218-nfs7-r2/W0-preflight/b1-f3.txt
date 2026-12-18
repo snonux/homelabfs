@@ -1,0 +1,33 @@
+# B1 recheck on f3, read-only, 2026-12-18T12:02:01Z
+# command: ssh f3 'sh -s' < this script (doas -n for root reads)
++ pkg info -x ^vm-bhyve
++ head -3
+vm-bhyve-1.7.5
++ pkg query '%n %v' vm-bhyve
+vm-bhyve 1.7.5
++ grep -n 'cu -l\|nmdm' /usr/local/lib/vm-bhyve/vm-guest /usr/local/lib/vm-bhyve/vm-core
++ head -10
+/usr/local/lib/vm-bhyve/vm-guest:15:# _com: com port - /dev/nmdmXA
+/usr/local/lib/vm-bhyve/vm-core:888:    config::core::get "_console" "console" "nmdm"
+/usr/local/lib/vm-bhyve/vm-core:1185:# connect to the console (nmdm) of the specified guest
+/usr/local/lib/vm-bhyve/vm-core:1186:# we store the nmdm for com1 & com2 in $vm_dir/{guest}/console
+/usr/local/lib/vm-bhyve/vm-core:1189:# the boot loader always using the nmdm device of the first com port listed
+/usr/local/lib/vm-bhyve/vm-core:1251:    cu -l "${_console}"
++ doas -n grep -F 'bhyve devices:' /zroot/bhyve/rocky/vm-bhyve.log
++ tail -n 1
+2026-12-17T12:27:09+02:00:  [bhyve devices: -s 0,hostbridge -s 31,lpc -s 0:4:0,nvme,/zroot/bhyve/rocky/disk0.img -s 0:5:0,virtio-net,tap0,mac=58:9c:fc:4c:38:84 -s 0:6:0,fbuf,tcp=127.0.0.1:5900,vga=io]
++ doas -n grep -F 'bhyve console:' /zroot/bhyve/rocky/vm-bhyve.log
++ tail -n 1
+2026-12-17T12:27:09+02:00:  [bhyve console: -l com1,/dev/nmdm-rocky.1A]
++ ls -l /dev/nmdm-rocky.1A /dev/nmdm-rocky.1B
+crw--w----  1 root tty 0x69 Dec 17 12:27 /dev/nmdm-rocky.1A
+crw--w----  1 root tty 0x6a Dec 17 12:27 /dev/nmdm-rocky.1B
++ doas -n fstat /dev/nmdm-rocky.1B
++ head -5
+USER     CMD          PID   FD MOUNT      INUM MODE         SZ|DV R/W NAME
++ sockstat -4l -p 5900
+USER COMMAND      PID FD PROTO LOCAL ADDRESS         FOREIGN ADDRESS      
+root bhyve      53521  8 tcp4  127.0.0.1:5900        *:*                  
++ doas -n pfctl -s Anchors
++ wc -l
+       0

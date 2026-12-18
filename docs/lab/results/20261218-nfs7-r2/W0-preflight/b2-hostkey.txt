@@ -1,0 +1,15 @@
+# B2 recheck, 2026-12-18T12:02:10Z
+## pin file docs/lab/rocky-known_hosts (host names and key type only)
+rocky,10.20.0.123 ssh-ed25519
+256 SHA256:UCoipW2LqGWOpaRnuShloHwgo0w2sHAUthKdvPt5KsA rocky,10.20.0.123 (ED25519)
+## getent hosts rocky.lan
+10.20.0.123     rocky rocky.lan rocky.lan.buetow.org
+## with the alias (as nfs7-window.sh ROCKY): ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=docs/lab/rocky-known_hosts -o HostKeyAlias=rocky root@rocky.lan hostname
+rocky
+rc=0
+## without the alias (the r1 failure, control)
+No ED25519 host key is known for rocky.lan and you have requested strict checking.
+Host key verification failed.
+rc=255
+## driver line
+62:ROCKY=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$REPO/docs/lab/rocky-known_hosts" -o HostKeyAlias=rocky -o ConnectTimeout=10 root@rocky.lan)

@@ -1,0 +1,19 @@
+# replication recheck, read-only, 2026-12-18T12:13:26Z
+## ssh f3 doas -n zrepl status --mode dump (push job section)
+Job: f3_to_f2_freebsd
+Type: push
+
+Replication:
+   Attempt #1
+   Status: planning
+   Started: 2026-12-18 14:13:17 +0200 EET (lasting 9s)
+   
+Pruning Sender:
+## laptop: ping -c2 -W2 f2
+2 packets transmitted, 0 received, +2 errors, 100% packet loss, time 1002ms
+
+## f3: ping 10.20.0.132 and 192.168.2.132; arp
+f2-lan no answer
+f2-wg no answer
+? (10.20.0.132) at (incomplete) on vm-public expired [bridge]
+zroot/bhyve/rocky#zrepl_CURSOR_G_9e7f9ad55b026cc8_J_f3_to_f2_freebsd	Fri Dec 18 11:43 2026
