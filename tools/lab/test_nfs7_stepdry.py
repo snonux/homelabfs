@@ -1,0 +1,210 @@
+"""Each NFS7 step's dry run on the hosts as the step before it left them.
+
+Fill r3 (docs/lab/results/20261218-nfs7-r3/W4.log) stopped at W4's dry run:
+the driver stages homelabfs on f3 only with --apply, but nfs7-serve.sh
+volume-init required the staged binary before its own dry-run branch. The
+window fakes answered every tool call with exit 0, so no test saw it. Here
+the real nfs7-serve.sh and nfs7-client.sh run in fake f3 and Rocky roots
+(test_nfs7_window's FAKE_SSH, "real" mode), staging writes into those roots,
+and the roots keep their state from step to step: W0-W5c run with --apply
+through the real driver; the state W6, W7 and W8's applies leave is made
+by the real tools' own applies (staging, volume-init, start, stop, mark),
+except the namespace holder, which those steps end with ns-down. Before
+each apply, that step's dry run runs and must pass, call only read-only
+commands, and leave both roots unchanged. The rollback's dry run is checked
+the same way after W4, W5c and W8.
+"""
+from pathlib import Path
+import json
+import os
+import shutil
+import tempfile
+import time
+import unittest
+
+import nfs7_fixtures as fx
+import test_nfs7_tools as T
+import test_nfs7_window as W
+
+RUN = W.RUN
+F3_FAKES = dict(T.SERVE_FAKES)
+VOLUMES_W8 = ['w8-%s-%s' % (p, s) for p in ('p1', 'p2', 'p3') for s in 'abcdef']
+
+
+class RealHosts(W.Hosts):
+    """W.Hosts whose f3 and Rocky run the real serve and client tools in
+    fake roots (the Rocky root under /var/tmp, nfs-guard.sh's run base)."""
+
+    def __init__(self, cleanup):
+        super().__init__(cleanup)
+        (self.t / 'hbin').write_text(T.HOMELABFS)  # the staged homelabfs must run on the fake f3
+        kinds = json.loads((self.t / 'kinds.json').read_text())
+        kinds[W.sha(self.t / 'hbin')] = 'homelabfs.bin'
+        (self.t / 'kinds.json').write_text(json.dumps(kinds))
+        rocky_tmp = Path(tempfile.mkdtemp(prefix='nfs7-rocky-', dir='/var/tmp'))
+        cleanup(shutil.rmtree, rocky_tmp, True)
+        self.roots = {'f3': self.t / 'f3root', 'rocky': rocky_tmp / 'root'}
+        for side, fakes in (('f3', F3_FAKES), ('rocky', T.CLIENT_FAKES)):
+            self.roots[side].mkdir()
+            (self.t / ('root-' + side)).write_text(str(self.roots[side]))
+            for d in ('-bin', '-fake'):
+                (self.t / (side + d)).mkdir()
+            for name, body in dict(T.COMMON, **fakes).items():
+                p = self.t / (side + '-bin') / name
+                p.write_text(body if body.startswith('#!') else '#!/bin/sh\n' + body + '\n')
+                p.chmod(0o755)
+        fake = self.t / 'f3-fake'
+        (fake / 'sockstat-header').write_text(fx.RECORDED_FORMS['sockstat header'])
+        for name, key in (('swapinfo', 'swapinfo'), ('sockstat-daemon', 'sockstat daemon')):
+            (fake / name).write_text(fx.NOT_RECORDED[key])
+        (self.t / 'real').touch()
+        cleanup(self.reap)
+        self.rundir = self.roots['f3'] / ('var/tmp/hfs-nfs7-%s' % RUN)
+        self.rocky_rundir = self.roots['rocky'] / ('var/tmp/hfs-nfs7-%s' % RUN)
+
+    def reap(self):
+        for vol in self.rundir.glob('*/config.json'):
+            (vol.parent / 'deadman.stop').write_text('test end\n')
+        spawned = self.t / 'f3-fake/spawned'
+        for pid in (spawned.read_text().split() if spawned.exists() else []):
+            try:
+                os.kill(int(pid), 15)
+            except ProcessLookupError:
+                pass
+        time.sleep(0.3)
+
+    def tree(self):
+        return T.tree(*self.roots.values())
+
+    def driver(self, body):
+        """BODY in the sourced driver, as an apply of this run."""
+        p = self.bash('RUN=%s E=%s APPLY=1 AF=(--apply)\n%s' % (RUN, self.e, body))
+        if p.returncode:
+            raise AssertionError(p.stdout[-2000:] + p.stderr[-2000:])
+
+    def passed(self, *steps):
+        """Steps whose apply the tools below stand in for, entered as passed."""
+        f = self.e / 'state.json'
+        state = json.loads(f.read_text()) if f.exists() else {}
+        state.update({s: {'outcome': 'passed'} for s in steps})
+        f.write_text(json.dumps(state))
+
+
+def serve_cycle(vol):
+    """A lifetime of VOL started and stopped by the real nfs7-serve.sh, as
+    each W6-W8 drill leaves it (stopped, dead-man told to end)."""
+    return 'serve start --name %s --apply && serve stop --name %s --pin clear --apply\n' % (vol, vol)
+
+
+class StepDryRuns(unittest.TestCase):
+    """r3's rule for every step: (a) dry run, (b) compare, (c) apply. The
+    dry run must pass on what the previous step's apply left."""
+
+    @classmethod
+    def setUpClass(cls):
+        h = cls.h = RealHosts(cls.addClassCleanup)
+        p = h.main('plan', '--bin', str(h.t / 'hbin'), '--nfsfront-test', str(h.t / 'nft'), '--expect-slot', '5:1')
+        if p.returncode:
+            raise AssertionError(p.stderr)
+        cls.dry, cls.roots_before = {}, {}
+        for step in ['W0', 'W1', 'W1b', 'W2', 'W3', 'W4', 'W5', 'W5b', 'W5c']:
+            if step in ('W4', 'W5', 'W5b', 'W5c'):
+                cls.dry_run(step)
+            p = h.main('preflight') if step == 'W0' else h.main('run', '--step', step, '--apply')
+            if p.returncode:
+                raise AssertionError('%s apply\n%s\n%s' % (step, p.stdout[-3000:], p.stderr[-2000:]))
+            if step == 'W4':
+                cls.dry_run('rollback after W4', 'rollback')
+        cls.dry_run('rollback after W5c', 'rollback')
+        cls.dry_run('W6')
+        # W6's apply, as the real tools leave it: nfs7-client.py staged in
+        # Rocky's 0700 run directory (the holder ends with ns-down), w6 run
+        # and stopped.
+        h.driver('client() { :; }\nstage_rocky\n' + serve_cycle('w6') + 'journal "intent W6"\n')
+        h.passed('W6')
+        cls.dry_run('W7')
+        h.driver(serve_cycle('w6') + 'serve mark --name w6 --passed --apply\njournal "intent W7"\n')  # W7: restart, verdict
+        h.passed('W7')
+        cls.dry_run('W8')
+        h.driver(''.join('journal "intent vol %s"\nserve volume-init --name %s --bin-sha "$(plan_get artifacts homelabfs)" --apply\n%s'
+                         'serve mark --name %s --passed --apply\n' % (v, v, serve_cycle(v), v) for v in VOLUMES_W8)
+                 + 'journal "intent W8"\n')
+        h.passed('W8')
+        cls.dry_run('rollback after W8', 'rollback')
+        cls.dry_run('W9', 'cleanup')
+
+    @classmethod
+    def dry_run(cls, name, action='run'):
+        h = cls.h
+        h.log()
+        cls.roots_before[name] = before = h.tree()
+        args = ('run', '--step', name) if action == 'run' else (action,)
+        p = h.main(*args)
+        cls.dry[name] = (p, [e['cmd'] for e in h.log() if not W.read_only(e)], h.tree() != before)
+
+    def check(self, name, result='RESULT PASS'):
+        p, changes, changed = self.dry[name]
+        out = p.stdout + p.stderr
+        self.assertEqual(p.returncode, 0, out[-3000:])
+        if result:
+            self.assertIn('%s %s' % (result, name), out)
+        self.assertEqual(changes, [], name)
+        self.assertFalse(changed, '%s: the dry run changed a fake host' % name)
+        return out
+
+    def test_w4_dry_run_without_a_staged_binary(self):
+        """r3: after W3's apply f3 holds no run directory (W3/state.txt), so
+        nothing is staged; the dry run prints the staging and the checks."""
+        staged = [k for k in self.roots_before['W4'] if '/hfs-nfs7-%s/' % RUN in k]
+        self.assertEqual(staged, [], 'the fake f3 has a staged file before W4')
+        out = self.check('W4')
+        self.assertIn('+ stage homelabfs', out)
+        self.assertIn('bin/homelabfs is executable with SHA-256', out)
+        self.assertNotIn('stage it first', out)
+
+    def test_w4_apply_stages_and_checks(self):
+        """With --apply the staged binary and its SHA-256 are checked as before."""
+        self.assertTrue((self.h.rundir / 'bin/homelabfs').is_file())
+        self.assertTrue((self.h.rundir / 'w6/config.json').is_file())
+        self.assertEqual((self.h.rundir / 'bin.sha256').read_text().strip(), W.sha(self.h.t / 'hbin'))
+
+    def test_w5_dry_run_after_w4(self):
+        self.check('W5')
+
+    def test_w5b_dry_run_after_w5(self):
+        out = self.check('W5b')
+        self.assertIn('lan-check --with-nic', out)
+
+    def test_w5c_dry_run_after_w5b(self):
+        self.check('W5c')
+
+    def test_w6_dry_run_after_w5c(self):
+        """Nothing is staged on Rocky, no holder runs, no lifetime of w6."""
+        self.assertFalse([k for k in self.roots_before['W6'] if k.startswith(str(self.h.rocky_rundir))])
+        out = self.check('W6')
+        self.assertIn('+ stage nfs7-client.py', out)
+        self.assertIn('the holder runs', out)
+        self.assertIn('the dead-man runs', out)  # W6.5's --g8 stop
+
+    def test_w7_dry_run_after_w6(self):
+        self.assertTrue((self.h.rocky_rundir / 'bin/nfs7-client.py').is_file())
+        self.assertFalse((self.h.rocky_rundir / 'holder.pid').exists())
+        self.check('W7')
+
+    def test_w8_dry_run_after_w7(self):
+        """W8 makes its volumes in the step itself: start prints its checks
+        for a volume that volume-init only printed."""
+        out = self.check('W8')
+        self.assertIn('volume-init --apply makes it', out)
+
+    def test_w9_dry_run_after_w8(self):
+        self.check('W9')
+
+    def test_rollback_dry_runs(self):
+        for name in ('rollback after W4', 'rollback after W5c', 'rollback after W8'):
+            with self.subTest(name):
+                self.check(name, result=None)
+
+
+if __name__ == '__main__':
+    unittest.main()

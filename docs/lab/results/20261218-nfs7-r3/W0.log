@@ -1,0 +1,3 @@
+== W0 2026-12-18T15:38:02Z dry run
+RESULT PASS W0
+W0 evidence (N4): commands, output and UTC times of each read are in W0-preflight/ (f3.txt, rocky.txt, rocky-iormesh.txt, f3-net.txt, workstation.txt; rechecks b2-hostkey.txt, b3-repl.txt, rocky-rechecks.txt, repl-recheck.txt); exit status: RESULT PASS W0 above, state.json W0 passed 2026-12-18T15:38:08Z.

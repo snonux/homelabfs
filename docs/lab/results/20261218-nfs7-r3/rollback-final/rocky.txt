@@ -1,0 +1,43 @@
+== 2026-12-18T15:53:09Z read-only end state after the rollback
+== uname
+5.14.0-741.35.1.el9_9.x86_64
+/boot/vmlinuz-5.14.0-741.35.1.el9_9.x86_64
+== uptime
+ 17:53:09 up 0 min,  0 users,  load average: 0.00, 0.00, 0.00
+== addr
+lo               UNKNOWN        127.0.0.1/8 ::1/128 
+enp0s5           UP             10.20.0.123/24 
+wg0              UNKNOWN        192.168.2.123/32 fd42:beef:cafe:2::123/64 
+lo               UNKNOWN        00:00:00:00:00:00 <LOOPBACK,UP,LOWER_UP> 
+enp0s5           UP             58:9c:fc:4c:38:84 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+wg0              UNKNOWN        <POINTOPOINT,NOARP,UP,LOWER_UP> 
+== route
+default via 10.20.0.1 dev enp0s5 proto static metric 100 
+10.20.0.0/24 dev enp0s5 proto kernel scope link src 10.20.0.123 metric 100 
+192.168.2.110 dev wg0 scope link 
+== lan
+ID_NET_LINK_FILE=/etc/systemd/network/10-hfs-lan.link
+ID_NET_NAME=enp0s5
+
+58\:9C\:FC\:4C\:38\:84
+== link file
+total 4
+-rw-r--r--. 1 root root 265 Dec 18 17:48 10-hfs-lan.link
+== rpm
+nfs-utils-2.5.4-45.el9.x86_64
+rpcbind-1.2.6-7.el9_8.1.x86_64
+== rpcbind
+disabled
+disabled
+disabled
+port 111 listeners: 0
+== nfs mounts
+== nft tables
+table inet firewalld
+== who
+0
+== keep
+total 12
+-rw-------. 1 root root  265 Dec 18 17:48 10-hfs-lan.link
+-rw-------. 1 root root 1371 Dec 18 17:48 dnf-assumeno.txt
+-rw-------. 1 root root  416 Dec 18 17:48 rocky.journal

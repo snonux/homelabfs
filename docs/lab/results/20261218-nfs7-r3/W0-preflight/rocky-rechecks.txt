@@ -1,0 +1,58 @@
+# Rocky read-only rechecks (B1 binding, B4 who, R1 rpcbind/port 111, apply prerequisites), 2026-12-18T15:38:22Z
+# command: ssh (strict, rocky-known_hosts, HostKeyAlias=rocky) root@rocky.lan 'bash -s' < this script
++ nmcli -g connection.id,connection.uuid,connection.interface-name,802-3-ethernet.mac-address,match.interface-name,connection.autoconnect connection show 7e548eda-d2b1-4766-8c8c-98e331ac0e30
+enp0s5
+7e548eda-d2b1-4766-8c8c-98e331ac0e30
+enp0s5
+
+yes
++ cat /sys/class/net/enp0s5/address
+58:9c:fc:4c:38:84
++ udevadm info -q property /sys/class/net/enp0s5
++ grep -E '^ID_NET_(NAME|LINK_FILE|NAMING_SCHEME)='
+ID_NET_NAMING_SCHEME=rhel-9.0
+ID_NET_LINK_FILE=/usr/lib/systemd/network/99-default.link
+ID_NET_NAME=enp0s5
++ ls -la /etc/systemd/network/ /run/systemd/network/
+/etc/systemd/network/:
+total 4
+drwxr-xr-x. 2 root root    6 Nov 20 14:02 .
+drwxr-xr-x. 5 root root 4096 Nov 20 14:02 ..
+
+/run/systemd/network/:
+total 0
+drwxr-xr-x.  2 root root  40 Dec 17 12:27 .
+drwxr-xr-x. 20 root root 520 Dec 18 00:55 ..
++ grep -o 'net.ifnames=[^ ]*' /proc/cmdline
+no net.ifnames
++ echo 'no net.ifnames'
++ grep -o 'console=[^ ]*' /proc/cmdline
+no console= on the command line
++ echo 'no console= on the command line'
++ systemctl is-active serial-getty@ttyS0 getty@tty1
+inactive
+active
++ who
++ wc -l
+0
++ rpm -q rpcbind gssproxy
+package rpcbind is not installed
+package gssproxy is not installed
++ true
++ ss -Hlntu '( sport = :111 )'
++ wc -l
+0
++ grep -hE 'rpcbind|nfs|gssproxy' /usr/lib/systemd/system-preset/85-display-manager.preset /usr/lib/systemd/system-preset/90-default.preset /usr/lib/systemd/system-preset/90-epel.preset /usr/lib/systemd/system-preset/90-systemd.preset /usr/lib/systemd/system-preset/99-default-disable.preset
+enable rpcbind.*
+/usr/bin/needs-restarting
+/usr/bin/lsinitrd
+/usr/sbin/udevadm
+/usr/sbin/ss
++ command -v needs-restarting lsinitrd udevadm ss
++ dnf history info last
++ awk '/^Transaction ID/ {print; exit}'
+Transaction ID : 83
++ ls -d '/var/tmp/hfs-nfs7-*'
+ls: cannot access '/var/tmp/hfs-nfs7-*': No such file or directory
++ uptime
+ 17:38:23 up 1 day,  5:11,  0 users,  load average: 0.06, 0.02, 0.00

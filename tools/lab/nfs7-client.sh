@@ -118,6 +118,16 @@ holder_ok() {
 	[ "$(readlink "$PROC/$pid/ns/mnt")" != "$(readlink "$PROC/self/ns/mnt")" ]
 }
 
+# need_holder: the holder runs. A dry run without one (ns-up --apply starts
+# it; fill r3) prints the check and returns 1, so the caller skips what reads
+# the namespace; --apply fails.
+need_holder() {
+	holder_ok && return 0
+	[ "$APPLY" = 0 ] || fail "no live holder (ns-up first)"
+	say "+ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)"
+	return 1
+}
+
 in_ns() { nsenter --target "$(holder_pid)" --mount -- "$@"; }
 
 # ns_mounts: mount points of NFS mounts from F3 in the holder's namespace.
@@ -131,9 +141,13 @@ mounted() { grep -qx -- "$1" <<<"$(ns_mounts)"; }
 
 ns_up() {
 	local i
-	run_base_ok
 	[ -n "$PY_SHA" ] || refuse "--py-sha (the reviewed nfs7-client.py SHA-256) is required"
-	[ "$(sha256sum "$PY" | cut -d' ' -f1)" = "$PY_SHA" ] || fail "$PY does not match --py-sha"
+	if [ "$APPLY" = 1 ]; then
+		run_base_ok
+		[ "$(sha256sum "$PY" | cut -d' ' -f1)" = "$PY_SHA" ] || fail "$PY does not match --py-sha"
+	else
+		say "+ check: $RUNDIR under /var/tmp or /run, mode 0700; $PY has SHA-256 $PY_SHA (staged with --apply; checked then)"
+	fi
 	if holder_ok; then
 		say "holder $(holder_pid) already holds the namespace"
 		return 0
@@ -164,8 +178,7 @@ mount_opts() {
 do_mount() {
 	local mnt=$RUNDIR/mnt-$MNT opts
 	[ -n "$MNT" ] || usage
-	holder_ok || fail "no live holder (ns-up first)"
-	mounted "$mnt" && refuse "$mnt is already mounted"
+	if need_holder; then mounted "$mnt" && refuse "$mnt is already mounted"; fi
 	opts=$(mount_opts)
 	journal "intent mount-$MNT $opts"
 	cmd in_ns mkdir -p -m 0700 "$mnt"
@@ -181,8 +194,7 @@ do_mount() {
 
 refusal_probe() {
 	local mnt=$RUNDIR/mnt-a
-	holder_ok || fail "no live holder (ns-up first)"
-	mounted "$mnt" && refuse "$mnt is mounted"
+	if need_holder; then mounted "$mnt" && refuse "$mnt is mounted"; fi
 	cmd in_ns mkdir -p -m 0700 "$mnt"
 	journal "intent refusal-probe"
 	if cmd in_ns timeout 40 mount -t nfs -o "$PROBE" "$F3:/" "$mnt" && [ "$APPLY" = 1 ]; then
@@ -198,11 +210,10 @@ refusal_probe() {
 do_umount() {
 	local mnt=$RUNDIR/mnt-$MNT
 	[ -n "$MNT" ] || usage
-	holder_ok || fail "no live holder"
-	mounted "$mnt" || {
+	if need_holder && ! mounted "$mnt"; then
 		say "$mnt is not mounted"
 		return 0
-	}
+	fi
 	journal "intent umount-$MNT"
 	cmd in_ns timeout 60 umount "$mnt" || true
 	[ "$APPLY" = 1 ] || return 0
@@ -218,7 +229,7 @@ do_umount() {
 workload() {
 	local args
 	[ -n "$MNT" ] && [ ${#EXTRA[@]} -ge 1 ] || usage
-	holder_ok || fail "no live holder"
+	need_holder || true
 	args=(python3 "$PY" "${EXTRA[0]}" --dir "$RUNDIR/mnt-$MNT")
 	[ -z "$OTHER" ] || args+=(--other "$RUNDIR/mnt-$OTHER")
 	args+=("${EXTRA[@]:1}")

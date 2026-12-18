@@ -759,7 +759,31 @@ rocky_stop() {
 w3() {
 	repl_idle || return 1
 	f3_tool nfs7-net.sh switch-apply --run "$RUN" "${AF[@]}" || return 1
-	f3_tool nfs7-net.sh nic-apply --run "$RUN" --conf-sha "$(fact conf_sha)" "${AF[@]}"
+	f3_tool nfs7-net.sh nic-apply --run "$RUN" --conf-sha "$(fact conf_sha)" "${AF[@]}" || return 1
+	w3_copy
+}
+
+# w3_copy: the plan's second copy of the byte copy nic-apply kept on f3, read
+# only, into $E/W3/ with its SHA-256, which must be W0's (fill r3 took it by
+# hand). An existing copy is never overwritten; it must match.
+w3_copy() {
+	local k=/var/tmp/hfs-nfs7-keep/$RUN/rocky.conf.before d=$E/W3 tmp
+	if [ "$APPLY" = 0 ]; then
+		say "+ copy f3:$k (read-only) to $d/rocky.conf.before and .sha256; its SHA-256 must be W0's $(fact conf_sha)"
+		return 0
+	fi
+	mkdir -p "$d"
+	tmp=$(mktemp "$d/.copy.XXXXXX")
+	"${F3[@]}" "doas -n cat $k" </dev/null >"$tmp" || { rm -f "$tmp"; say "W3: cannot read the byte copy f3:$k"; return 1; }
+	[ "$(sha_of "$tmp")" = "$(fact conf_sha)" ] || { say "W3: the byte copy's SHA-256 $(sha_of "$tmp") is not W0's $(fact conf_sha) (kept as $tmp)"; return 1; }
+	if [ -e "$d/rocky.conf.before" ]; then
+		cmp -s "$tmp" "$d/rocky.conf.before" || { say "W3: $d/rocky.conf.before exists and differs (kept; new copy $tmp)"; return 1; }
+		rm -f "$tmp"
+	else
+		mv "$tmp" "$d/rocky.conf.before"
+	fi
+	sha_of "$d/rocky.conf.before" >"$d/rocky.conf.before.sha256"
+	say "W3: second copy $d/rocky.conf.before, SHA-256 $(cat "$d/rocky.conf.before.sha256") (W0's)"
 }
 
 # stage_f3: the reviewed homelabfs and nfs7-serve.sh into the run's bin
@@ -844,7 +868,7 @@ slot_after() {
 
 w5b() {
 	rocky_start || return 1
-	[ "$APPLY" = 1 ] || return 0
+	[ "$APPLY" = 1 ] || { say "+ slot check (vm-bhyve.log); wait for ssh; uname -r; ip -br link; nfs7-rocky.sh lan-check --with-nic"; return 0; }
 	journal "intent rocky-started"
 	slot_after || return 1
 	rocky_wait || return 1
