@@ -94,6 +94,12 @@ const (
 	// keeps index.db instead of removing it. Never enabled outside the
 	// harness's mutant test.
 	StorageIndexKeep Name = "storage.index-keep"
+	// ReservationBeforeRemove precedes the unlink of an unfinished
+	// reservation file at start (task f65); an error here refuses the start.
+	ReservationBeforeRemove Name = "storage.reservation-before-remove"
+	// ReservationAfterRemove follows that unlink, before the directory
+	// sync; an error here refuses the start.
+	ReservationAfterRemove Name = "storage.reservation-after-remove"
 )
 
 var storageNames = []Name{
@@ -102,6 +108,7 @@ var storageNames = []Name{
 	StorageOverlayBuilt, StoragePayloadWritten, StorageSumUpdated, StorageApplyMerged,
 	StorageCut, StorageCommitPages, StorageCommitMeta, StorageCommitReread,
 	StorageLayerDropped, StorageHardLimitWait, StorageIndexReset, StorageIndexKeep,
+	ReservationBeforeRemove, ReservationAfterRemove,
 }
 
 // StorageNames returns a fresh list of the storage crash points, apply
