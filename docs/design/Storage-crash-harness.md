@@ -4,10 +4,13 @@
 > [Storage-core-S4-plan](Storage-core-S4-plan.md) 4.4: named crash points,
 > SIGKILL of a child process at a named point, reopen and compare with the
 > acknowledged model; its hook x outcome table and two findings (F1, F2,
-> both fixed by task b65).
-> **When:** before S5 adds the journal mark to the record, when adding a
-> crash point, or when touching segment rotation or start.
-> **Sections:** how it works; coverage table; findings; gaps.
+> both fixed by task b65). Since task k55 part 1 (S5) it also runs cases with
+> storage reuse on (`recover` arm, the S5 points, a seeded soak of them and
+> the trusted-checkpoint mutant).
+> **When:** when adding a crash point, or when touching segment rotation,
+> start, the checkpoint record or the reuse of the store.
+> **Sections:** how it works; storage step S5 cases; coverage table;
+> findings; gaps.
 
 Task a65, 2026-12-18, cloud container (`uname -n`: `vm`), on main at
 `2781a8f6` (S4b complete).
@@ -58,6 +61,36 @@ Task a65, 2026-12-18, cloud container (`uname -n`: `vm`), on main at
   `-race`; `TestCrashSeeds` runs 8 seeds (none under `-short`);
   `HFS_CRASH_SEEDS=N` is the soak (60 seeds: about 5 s).
 
+## Storage step S5 cases (task k55 part 1)
+
+Additive (`reuse_test.go`, a `Reuse` flag on the case and the volume):
+
+- **Reuse mode.** Every start reuses the latest workspace with
+  `storage.Config.Reuse` on and a new serving generation; a refused reuse
+  rebuilds from genesis in the next workspace number. The reopen checks
+  every earlier workspace is preserved, then the model comparison and
+  `afterReopen` are the table's.
+- **Points.** `storage.commit-flushed` (after C1) and
+  `storage.commit-tail-covered` (after C2) run live. The recovery points
+  `recover.index-opened`, `index-pass`, `anchored`, `through-checked`,
+  `authorized`, `suffix-measured`, `redo-write`, `redo-committed` and
+  `serving` use the `recover` arm: a first child is killed at
+  `apply.after_apply` (hit 13 or 41), leaving a journal suffix after its
+  last committed record; a second child reuses the workspace and is killed
+  at the point. The parent then reopens (reuse or rebuild) and compares.
+- **Mutant.** `recover.trust-index` (an error skips R3 and the reuse's
+  index pass) is delegated to `TestTrustedCheckpointMutantsDie`. It must
+  fail on a stale checkpoint (the index of another history with the same
+  IDs) and on a corrupt one (one catalog record changed under a valid
+  record CRC). It does: the stale one serves names the volume never had;
+  the corrupt one is still caught by the service's own index check at
+  open. `TestReuseRefusesStaleAndCorrupt` shows the correct outcome for
+  both: a refusal, the kept `index.db` unchanged, and a rebuild that
+  matches the model.
+- **Soak.** `TestCrashSeedsReuse` runs `HFS_CRASH_SEEDS` seeds over the
+  S5 points with reuse on. `TestCrashSeeds` leaves those points to it.
+  60 seeds each: 58 of 60 reached, no failure.
+
 ## Coverage table
 
 One run of `go test -run TestCrashCoverage -v`. The committer points run
@@ -86,6 +119,15 @@ between runs.
 | segment.after-create | 2 | 2 | 0 | 0 |  |
 | segment.before-remove (`restart`) | 2 | 2 | 0 | 0 |  |
 | segment.after-remove (`restart`) | 2 | 2 | 0 | 0 |  |
+| storage.commit-flushed (reuse) | 2 | 1 | 1 | 0 |  |
+| storage.commit-tail-covered (reuse) | 2 | 0 | 2 | 0 |  |
+| recover.index-opened (`replay`, `recover`) | 3 | 3 | 0 | 0 |  |
+| recover.index-pass ... recover.serving (8, `recover`) | 2 each | 2 each | 0 | 0 |  |
+| recover.trust-index | - | - | - | - | delegated: `TestTrustedCheckpointMutantsDie` |
+
+The S5 rows come from the run of task k55 (2026-12-18, `uname -n`: `vm`);
+the table also gained two reuse cases at `storage.commit-pages` and
+`storage.apply-merged`.
 
 Since task b65 (2026-12-18) every case also writes once more through the
 reopened service, stops it, reopens a second time and reads everything back
@@ -127,3 +169,7 @@ cases (see [Durability](../spec/Durability.md#interrupted-segment-rotation-task-
 - `apply` and `fsservice` tests do not use the harness yet; it is
   self-contained in its package.
 - The seeded soak picks one point per seed, not a random hit of any point.
+- S5: pre-image logs, the flusher's own points and C7/C8 do not exist yet
+  (S5 plan status), so their points of plan 6.3 have no case. The
+  simulator way (a) with an index model that loses its last commit (plan
+  3 item 10) is not built either.

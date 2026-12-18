@@ -13,7 +13,9 @@
 > journal's service share is used); Known limits of storage step S4b (the
 > catalog index is still a derived cache; an index mismatch blocks the pass
 > after a confirmed second recount, refuses the open, or closes the store
-> and blocks the service on its next operation);
+> and blocks the service on its next operation); Reuse of the store across
+> a restart (storage step S5 part 1, off by default: what a reuse trusts,
+> how each part is checked, and the fall back to a rebuild from genesis);
 > Performance consequence and validation. This summary is not normative;
 > the text below decides.
 
@@ -417,6 +419,49 @@ S4b moves the catalog into `data/index.db` (HFSIDX 2.0, Backing-store
 - **Hard limit.** While a cut is uncommitted and the next layer reaches
   twice its trigger, the worker waits for the commit (latency, never a
   refusal).
+
+## Reuse of the store across a restart (storage step S5, task k55, 2026-12-18)
+
+Switch `storage.Config.Reuse`, **off by default** and not switched on
+outside tests before `o55` (S7, power cut on FreeBSD/ZFS;
+[S5 plan](../design/Storage-core-S5-plan.md) 8). With it off every start
+rebuilds from genesis as in S4b; nothing below applies. It changes no
+acknowledgement boundary and deletes no journal data (trim is S6).
+
+With it on:
+
+- **Writing.** The index syncs every commit. Before a commit the committer
+  fsyncs every payload file written or truncated in the interval (C1, I2);
+  a failed fsync writes no record and blocks the store. Each record names
+  its journal mark: the last selected frame its catalog holds, the chain
+  digest at it (D5) and the slot count (C2 checks it never goes back).
+- **What a restart trusts, and how it checks it** (plan 6.2):
+
+  | Trusted | Checked before serving |
+  |---|---|
+  | `index.db` and its checkpoint record | R1: format markers; `index.db` present and private; opened as an existing HFSIDX 2.0 file with no write; record CRC, version, a journal mark. D11 at every reuse: every catalog record recounted, derived records checked, totals and set digests equal to the record's. The service's own index verification at open runs as well. |
+  | the record's journal mark | R3: a selected frame of this journal, same reference, same chain digest, slot count equal to the record's receipts. |
+  | the journal | R2: complete verification from genesis (the floor is always none at S5). |
+  | payload blocks | Not at open. Verified on every read, including every block redo reads. |
+
+- **Redo.** The selected effects after the mark are redone through the
+  normal apply path in one layer, without a cut, and committed once at the
+  journal's end (R7, R8). The suffix is bounded: at most 40,960 frames and
+  ten intervals of bytes (R5). Without pre-image logs (not built in part 1),
+  redo can meet a block that a lost interval changed in part. That block
+  fails its checksum, and the reuse is refused; redo never merges unverified
+  bytes.
+- **Fall back.** Any refusal (a missing, stale, foreign or corrupt
+  checkpoint, a mark not in this journal, a suffix over the bound, a redo
+  failure) is `storage.ErrReuseRefused`. The store is closed without a commit.
+  For R1-R5 refusals `index.db` stays byte for byte as it was. The service
+  then rebuilds from genesis in a fresh workspace (`FreshWorkspace`). The
+  refused workspace is preserved, never deleted, and no longer named by
+  nfsdev's `workspaces/REUSE` pointer. Without a fresh workspace the start
+  fails closed. A refusal never yields a shorter history: the result is the
+  full replay or nothing. `Service.Reuse()` reports the outcome and reason.
+- **Generation.** A reused workspace serves with a new generation (the
+  caller's `Workspace.ID`), so handles from an earlier start stay stale.
 
 ## Performance consequence and validation
 

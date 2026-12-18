@@ -49,7 +49,7 @@
 - [docs/design/Storage-core.md](design/Storage-core.md) (L): Storage core design (decided, not implemented): index, block checksums, checkpoints, journal trim.
 - [docs/design/Storage-core-S4-plan.md](design/Storage-core-S4-plan.md) (M): Plan for storage step S4 (m55, l55 part 2): change list, commit split S4a/S4b, crash tests.
 - [docs/design/Storage-core-S5-plan.md](design/Storage-core-S5-plan.md) (M): Plan for k55 (storage steps S5 reuse and S6 journal trim): one floor mechanism, crash points, switches, rollback.
-- [docs/design/Storage-crash-harness.md](design/Storage-crash-harness.md) (S): Storage crash harness (a65): SIGKILL at named points, reopen oracle, hook x outcome table, findings F1/F2.
+- [docs/design/Storage-crash-harness.md](design/Storage-crash-harness.md) (M): Storage crash harness (a65): SIGKILL at named points, reopen oracle, hook x outcome table, findings F1/F2.
 - [docs/Platform-interfaces.md](Platform-interfaces.md) (M): Shared Go core, the FUSE adapters and guest paths.
 - [docs/adr/0001-fuse-library.md](adr/0001-fuse-library.md) (M): ADR: choice of go-fuse v2.9.0 as the FUSE binding.
 
