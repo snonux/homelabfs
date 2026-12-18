@@ -1,10 +1,12 @@
 package fsservice
 
 import (
+	"context"
 	"errors"
 	"sync/atomic"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/apply"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/storage"
 )
@@ -131,5 +133,106 @@ func TestStartSweepKeepsCrashPinnedOrphan(t *testing.T) {
 	attr := f.ok(fsapi.Command{Operation: fsapi.Getattr, Object: a.Attr.Object}).Attr
 	if attr.Nlink != 0 {
 		t.Fatal("not an orphan", attr)
+	}
+}
+
+// errorPolicy answers every retirement with err.
+type errorPolicy struct{ err error }
+
+func (p errorPolicy) AuthorizeRetirement(context.Context, RetirementRequest) (RetirementProof, error) {
+	return RetirementProof{}, p.err
+}
+
+// reopenWith closes the fixture's service and opens it again in a new
+// workspace with policy; it returns New's result.
+func reopenWith(t *testing.T, f *fixture, policy ReclamationPolicy) (*Service, error) {
+	t.Helper()
+	if err := f.service.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.service = nil
+	f.workspace()
+	f.c.Reclamation = policy
+	s, err := New(t.Context(), f.c)
+	if s != nil {
+		f.service = s
+	}
+	return s, err
+}
+
+// Review 265-1 (BLOCKING): a policy error blocks the service; the start
+// sweep must not hide that block behind Serving, also when its code is
+// NoSpace.
+func TestStartSweepDoesNotMaskBlock(t *testing.T) {
+	f := setup(t, "sim")
+	f.start()
+	orphanOf(f, "a")
+	s, err := reopenWith(t, f, errorPolicy{err: fsapi.NoSpace})
+	if err == nil {
+		t.Fatalf("New served after the start sweep blocked the volume: state %v", s.State())
+	}
+	if !errors.Is(err, fsapi.NoSpace) {
+		t.Fatal("cause lost", err)
+	}
+}
+
+// armingPolicy grants like LocalReclamation and arms a failure of the
+// next apply, which is the apply of the Reclaim frame just appended.
+type armingPolicy struct {
+	*LocalReclamation
+	armed *atomic.Bool
+}
+
+func (p armingPolicy) AuthorizeRetirement(ctx context.Context, r RetirementRequest) (RetirementProof, error) {
+	proof, err := p.LocalReclamation.AuthorizeRetirement(ctx, r)
+	if err == nil {
+		p.armed.Store(true)
+	}
+	return proof, err
+}
+
+// A NoSpace from apply after the Reclaim frame was appended blocks the
+// volume: New fails instead of serving.
+func TestStartSweepNoSpaceAfterAppendFailsNew(t *testing.T) {
+	f := setup(t, "sim")
+	var armed atomic.Bool
+	f.c.Apply.Hook = func(_ context.Context, b apply.Boundary) error {
+		if b == apply.BeforeApply && armed.CompareAndSwap(true, false) {
+			return fsapi.NoSpace
+		}
+		return nil
+	}
+	f.start()
+	orphanOf(f, "a")
+	if _, err := reopenWith(t, f, armingPolicy{localPolicy(t, f), &armed}); err == nil || !errors.Is(err, fsapi.NoSpace) {
+		t.Fatal("New after a blocking NoSpace in the start sweep", err)
+	}
+}
+
+// A refusal by the journal admission (before any append) leaves the orphan
+// and New serves; nothing is appended for it.
+func TestStartSweepAdmissionRefusalKeepsOrphan(t *testing.T) {
+	f := setup(t, "sim")
+	f.start()
+	id := orphanOf(f, "a")
+	totals, err := f.service.applied.Store.Totals(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.c.Storage.Limits.Operations = totals.Receipts
+	s, err := reopenWith(t, f, localPolicy(t, f))
+	if err != nil {
+		t.Fatal("New failed on an admission refusal", err)
+	}
+	if s.State() != Serving {
+		t.Fatal("state", s.State())
+	}
+	through := s.selection.Through
+	attr := f.ok(fsapi.Command{Operation: fsapi.Getattr, Object: id}).Attr
+	if attr.Nlink != 0 || attr.Size != 8 {
+		t.Fatal("orphan not kept", attr)
+	}
+	if s.selection.Through != through {
+		t.Fatal("a frame was appended")
 	}
 }
