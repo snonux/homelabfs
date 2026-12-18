@@ -134,12 +134,12 @@ and review). `nfs-serve` gets:
   stopping, so volume calls answer JUKEBOX (`hfs-nfs1-dev` has this but
   serves loopback only). If 865 lacks it, it is added before W6 (§10).
 
-Off-lab rehearsal (n45 rule): every W6-W8 workload runs first on a Linux
-machine through `nfs-guard.sh` with a **soft** mount (hard mounts are never
-used on the laptop), `nfs-serve` in a veth network namespace as in
-`nfs5-daemon.sh`, the same `nfs_logical_bytes`, the same per-lifetime
-mutation counts and the same order; each rehearsal's result and test name
-goes into the fill review. Rehearsed there too: fail-for-good (a write gets
+Off-lab rehearsal (n45 rule), `tools/lab/nfs7-rehearse.sh` (phase 3): every
+W6-W8 workload runs first on Linux through `nfs-guard.sh`, **soft** mounts
+only (never hard on the laptop), `nfs-serve` in a veth network namespace as
+`nfs5-daemon.sh`, the same `nfs_logical_bytes`, per-lifetime mutation counts
+and order (the window's W6-W8 code); its result and test name go to the
+fill review. Rehearsed there too: fail-for-good (a write gets
 EIO within 5 s of `SIGUSR1`), refuse-all, and the **JUKEBOX drill**: with
 the hold on, the watchdog must not count the JUKEBOX replies as progress,
 must run `fail` after `HFS_NFS_WATCHDOG`, and the blocked write must then

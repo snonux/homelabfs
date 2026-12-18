@@ -382,6 +382,18 @@ classes run the real apply sequence first, then every action without
 `--apply` on every journal state it wrote, and accept only read-only calls;
 rollback tests use journals the real steps wrote, never hand-written ones.
 
+The NFS7 off-lab rehearsal (task a55 phase 3) is the exception that runs on
+a workstation: `sudo tools/lab/nfs7-rehearse.sh` (`--dry-run` prints the
+settings and steps). It enters the `nfs-guard.sh` namespace, serves
+`homelabfs nfs-serve` on a veth pair as `nfs5-daemon.sh` does, mounts
+**soft** only (`soft,timeo=30,retrans=2` plus the profile options) and calls
+the window's own W6-W8 functions and watchdog from a sourced
+`nfs7-window.sh`, with local stand-ins for `nfs7-serve.sh` and
+`nfs7-client.sh` and every workload through the real `nfs7-client.py`.
+Extra: EIO within 5 s of `SIGUSR1`. A short `HFS_NFS_WATCHDOG` (such as 20)
+is allowed. One PASS/FAIL line per step, `RESULT`, and `summary.json` in
+the run directory; tests in `test_nfs7_rehearse.py`.
+
 `tools/lab/nfs-cost.sh` (task 065) measures the user-visible write and read
 cost over a guarded mount; results in [Performance](Performance.md#user-visible-cost-on-main-task-065-2026-12-17).
 
