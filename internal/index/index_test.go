@@ -128,7 +128,7 @@ func TestFormatMarkerWritten(t *testing.T) {
 			if e != nil || !ok {
 				return fmt.Errorf("marker %v %v", ok, e)
 			}
-			return checkFormat(v)
+			return V1.checkFormat(v)
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -193,7 +193,7 @@ func rawUpdate(t *testing.T, path string, fn func(*bolt.Tx) error) {
 func TestBoltOtherVersionRefused(t *testing.T) {
 	for name, change := range map[string]func(*bolt.Tx) error{
 		"major 2": func(tx *bolt.Tx) error {
-			v := formatValue()
+			v := V1.formatValue()
 			v[len(Magic)+1] = 2
 			return tx.Bucket([]byte(Meta)).Put(FormatKey, seal(Meta, FormatKey, v))
 		},

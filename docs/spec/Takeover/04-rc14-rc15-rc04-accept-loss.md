@@ -114,8 +114,9 @@ Nothing is wired into the daemon or serving. Each item below is **decided
   W1's first slice, `zz4`, and after task 355: `internal/recovery/rejoin`
   has no caller in a running node, and on the serve path an installed
   authority is never replaced, so no returning node reaches classification;
-  task 355's restart driver runs `recovery.Machine` only for a node the
-  installed authority still names, a `7r3` restart, never a rejoin). `COVERED` takes the
+  task 355's restart driver follows G-12: a restarted A or B only reports
+  its transition hold, and `recovery.Machine` runs only for a node that is
+  neither, a `7r3` restart under a continuous A, never a rejoin). `COVERED` takes the
   caller's verified held copies as given: the caller must list only copies of
   selected fragments (a held frame of an unselected grant would otherwise be
   kept as `COVERED` instead of `DIVERGENT_SUFFIX`).

@@ -207,7 +207,10 @@ type Store struct {
 	// is the sequence lock and open-group table the background pass reads.
 	idx     index.Index
 	digests map[fsapi.ObjectID][][32]byte
-	guard   *guard
+	// cat is the S4b shadow catalog (layer over an HFSIDX 2.0 index), nil
+	// unless attachLayer set it; at B3 the maps stay the source of truth.
+	cat   *layered
+	guard *guard
 	// lastApply is the time of the last applied operation (UnixNano), read
 	// by the background pass to pause under load.
 	lastApply atomic.Int64

@@ -96,6 +96,7 @@ func (s *Store) orphaned(o Object) bool {
 // rebuildIndex counts the whole catalog. Callers hold s.mu or own s alone.
 func (s *Store) rebuildIndex() {
 	s.index = fullIndex(s)
+	s.reloadLayer()
 }
 
 func fullIndex(s *Store) catalogIndex {

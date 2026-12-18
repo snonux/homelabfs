@@ -296,13 +296,16 @@ func (s *Service) finish(cmd command, result fsapi.Result) {
 	if cmd.permit != nil {
 		cmd.permit.Close()
 	}
+	// Publish and leave s.accepted under one s.mu hold (j55): a caller that sees
+	// the reply must find the service done with the request. Complete only closes
+	// a channel; deleting first would let Dispatch admit the request twice.
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := cmd.request.Completion().Complete(result); err != nil {
 		s.setState(Blocked, "completion-failed")
 		_ = cmd.request.Completion().Complete(fsapi.Result{Code: fsapi.IO})
 	}
-	s.mu.Lock()
 	delete(s.accepted, cmd.request)
-	s.mu.Unlock()
 }
 func (s *Service) check(ctx context.Context) error {
 	if s.stopReason.Load() != nil {
