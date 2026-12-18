@@ -287,6 +287,11 @@ func (t *refTable) unlinked(id fsapi.ObjectID) []release {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	r := t.refs[id]
+	// checkUnlinked passes an id named() found held, but that reference can
+	// be dropped (LRU, idle) before this runs, and a call by file handle can
+	// then cache a handle on a new entry without one. The opens term drops
+	// that handle now instead of at the idle rule (task 965, h55 review N2;
+	// TestRefsUnlinkedDropsCachedHandleWithoutLookup).
 	if r == nil || !r.held && len(r.opens) == 0 {
 		return nil
 	}
