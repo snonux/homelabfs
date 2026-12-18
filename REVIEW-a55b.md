@@ -321,3 +321,76 @@ NON-BLOCKING:
 
 Verdict: BLOCKED
 ```
+
+```text
+Review round 4 for task a55b (branch claude/worker-card-task-vyp1va, c53b8fe)
+Host: vm (uname -n), cloud container. Scope per the observer: round-3
+BLOCKING item 1 only. Item 2 (scan markers) is follow-up h65 and is not
+raised. c53b8fe changes only tools/lab/nfs7_fixtures.py (the dnf
+dependency version, the rehearsal brd) and test_nfs7_fixtures.py (new
+HelperConsistency class); no script and no doc changed.
+
+Checks run:
+- tools/lab discover: 948 tests, 2 failures, 26 skipped. The 2 failures are
+  nfs-cost "ss missing", which fail the same way at the merge base.
+- Plants in a copy of tools/lab (the tree was restored; git status clean).
+  HelperConsistency reads the recorded sections straight from the files
+  (raw_section), not through fx, so a fixture edit cannot change what it is
+  compared with.
+
+Round-3 plants: both caught.
+  CAUGHT lan() uuid '0123-uuid'            (test_lan, test_the_reviewers_plants_fail)
+  CAUGHT rocky_conf_file() memory="16G"    (test_rocky_conf_file, ..._plants_fail)
+
+My own plants, at least one per helper (test_nfs7_fixtures unless noted):
+  lan()
+    CAUGHT   conn name 'Wired connection 1'                  (test_lan)
+    CAUGHT   mac 58:9c:fc:4c:38:85                           (test_lan, test_not_recorded_values)
+    SURVIVED route_default 'default via 10.20.0.254 dev enp0s5 ...'
+             It also passes test_nfs7_tools, test_nfs7_window and
+             test_nfs7_blockers.
+    SURVIVED ip '10.20.0.124' (the field is not used by any test or fake)
+  udev_lan()
+    CAUGHT   ID_PATH line dropped                            (test_udev_lan)
+    CAUGHT   naming scheme rhel-9.0 -> rhel-9.2              (test_udev_lan)
+  rocky_conf_file()
+    CAUGHT   network0_mac line dropped                       (test_rocky_conf_file)
+  nft_chains()
+    CAUGHT   the mangle chain line dropped                   (test_nft_chains)
+    CAUGHT   default priority 'filter + 5'                   (test_nft_chains)
+  NOT_RECORDED
+    CAUGHT   'ip -o -4 addr show' address 10.20.0.124/24     (test_not_recorded_values)
+    CAUGHT   'ip -o link show' MAC ...:38:99                 (test_not_recorded_values)
+    CAUGHT   'rpm -q nfs-utils' version 2.5.4-46.el9         (test_not_recorded_values)
+    CAUGHT   'route hfsnfs' left on 172.31.253.0/24: not by the value check
+             (that address is recorded), but by
+             test_nfs7_window.Preflight.test_w0_checks [already in f3 routes]
+    CAUGHT   'ip -o -4 addr show' interface enp0s6: not by test_nfs7_fixtures
+             (interface names are not a checked kind), but by three LanPin
+             tests in test_nfs7_blockers
+
+BLOCKING:
+- tools/lab/test_nfs7_fixtures.py:214 (lan_problems `want`) does not check
+  lan()'s 'route_default' (nfs7_fixtures.py:306). That value feeds the fake
+  `ip route show default` (test_nfs7_tools.py:346/375), which nfs7-rocky.sh
+  prep-net reads (nfs7-rocky.sh:298). A lan() edit that contradicts
+  rocky-alias.txt's route section passes every suite: set route_default to
+  'default via 10.20.0.254 dev enp0s5 proto static metric 100' and
+  `python3 -B -m unittest test_nfs7_fixtures test_nfs7_tools
+  test_nfs7_window test_nfs7_blockers` gives OK. This is item 1's check "a
+  contradicting edit in each helper must fail", not met for one lan()
+  field.
+  Fix (one line): add 'route_default':
+  raw_section('rocky-alias.txt', 'route')[0].rstrip() to `want`. Also
+  check 'ip' (== addr without the prefix), or drop the unused field.
+
+NON-BLOCKING:
+- value_problems knows four kinds (IPv4, MAC, UUID, el version), as the
+  commit says. Interface names and route/network context in NOT_RECORDED
+  are covered only through the behaviour tests (both plants above were
+  caught there, not by the consistency test).
+- lan()['ip'] is unused; check it or remove it (see above).
+
+Verdict: BLOCKED (one missing field in lan_problems; everything else in
+item 1 is met)
+```
