@@ -93,12 +93,12 @@ over-budget) and has not run again.
   refuse new growth, never a restart.
   `TestExhaustedVolumeReopens` checks that rule: about 500 small writes until
   NOSPC, stop, reopen with the same budget, every acknowledged byte readable,
-  REMOVE works. It is skipped as a known failure ("m55/S4"); S4 removes the
-  progress images and then drops the skip. With the skip removed it fails
-  today: "a volume with 500 acknowledged writes does not reopen with the
+  REMOVE works. Before S4a it was skipped as a known failure ("m55/S4");
+  S4 removes the progress images and then drops the skip. With the skip
+  removed it failed then: "a volume with 500 acknowledged writes does not reopen with the
   same settings: ... NO_SPACE".
 
-  **Not openable, not lost.** `TestNFS11F1Evidence` (run on request:
+  **Not openable, not lost (before S4a).** `TestNFS11F1Evidence` (run on request:
   `HFS_NFS11_F1_EVIDENCE=1 go test ./internal/nfsfront -run F1Evidence -v`,
   about 3 minutes) checked this on 2026-12-17:
   - 500 writes were acknowledged before NOSPC;
@@ -124,7 +124,8 @@ over-budget) and has not run again.
   the reopen with the same settings succeeded in 7.0 s into one new
   workspace and left `source/` unchanged. Whether the lab's soft mount
   (NFS11-F2) now passes is for the orchestrator's rerun of
-  `tools/lab/nfs11-budget.sh`.
+  `tools/lab/nfs11-budget.sh`. After A3 (no catalog copy per applied
+  effect) the same reopen takes 2.6 s, the whole run 12.8 s.
 
   **It is also a recovery defect, older than e55.** Acknowledged FILE_SYNC
   writes become unreadable after a restart: the journal bound is checked

@@ -144,49 +144,52 @@ func projectOperation(s *Store, payloads map[fsapi.ObjectID][]byte, op Operation
 	if s.position.Sequence == math.MaxUint64 || op.Position.Sequence != s.position.Sequence+1 {
 		return fsapi.Stale
 	}
-	for _, old := range s.receipts {
-		if old.ID == op.ID {
-			return fsapi.Stale
-		}
+	if _, used := s.index.opids[op.ID]; used {
+		return fsapi.Stale
 	}
 	if _, err = s.operationHomes(op); err != nil {
 		return err
 	}
-	next := s.copyCatalog()
-	if err = next.installCatalog(op); err != nil {
-		return err
-	}
-	if err = next.validatePrimitive(s, op); err != nil {
-		return err
-	}
-	if err = next.validateCatalog(); err != nil {
+	ov, err := s.stage(op)
+	if err != nil {
 		return err
 	}
 	if len(s.receipts) >= s.config.Limits.Operations {
 		return fsapi.NoSpace
 	}
-	var total int64
-	for _, o := range next.objects {
+	total := int64(0)
+	add := func(o Object) error {
 		if o.Attr.Kind == fsapi.Regular {
 			if o.Attr.Size > maxBytes-total {
 				return fsapi.NoSpace
 			}
 			total += o.Attr.Size
 		}
+		return nil
+	}
+	for id, o := range s.objects {
+		if _, changed := ov.objects[id]; !changed && !ov.gone[id] {
+			if err = add(o); err != nil {
+				return err
+			}
+		}
+	}
+	for _, o := range ov.objects {
+		if err = add(o); err != nil {
+			return err
+		}
 	}
 	// A nil payload map is the metadata-only resource preflight. Catalog and
 	// primitive validation above remain identical to the owning projection.
 	if payloads != nil {
-		projectPayloads(next, payloads, op)
+		projectPayloads(&view{base: s, ov: ov}, payloads, op)
 	}
-	s.advanceIndex(next, op, 1)
-	s.objects, s.entries, s.pins, s.retired = next.objects, next.entries, next.pins, next.retired
-	s.receipts[op.Position.Sequence] = Receipt{Sequence: op.Position.Sequence, ID: op.ID, SHA256: digest}
+	s.merge(ov, Receipt{Sequence: op.Position.Sequence, ID: op.ID, SHA256: digest})
 	s.position = op.Position
 	return nil
 }
 
-func projectPayloads(next *Store, payloads map[fsapi.ObjectID][]byte, op Operation) {
+func projectPayloads(next *view, payloads map[fsapi.ObjectID][]byte, op Operation) {
 	for _, c := range op.Objects {
 		if c.Before == 0 && c.After.Attr.Kind == fsapi.Regular {
 			payloads[c.After.Attr.Object] = []byte{}
@@ -194,7 +197,8 @@ func projectPayloads(next *Store, payloads map[fsapi.ObjectID][]byte, op Operati
 	}
 	if op.Kind == Write || op.Kind == Truncate {
 		old := payloads[op.Object]
-		size := next.objects[op.Object].Attr.Size
+		o, _ := next.object(op.Object)
+		size := o.Attr.Size
 		data := make([]byte, int(size))
 		copy(data, old)
 		if op.Kind == Write {

@@ -60,6 +60,10 @@ Unknown/duplicate fields, trailing JSON, malformed UTF-8, unsupported versions,
 invalid UUID spelling and identity mismatches are errors. Values are read once
 per invocation; no hot reload exists. `enable_test_hooks:true` explicitly enables
 the bounded administrative journal-failure toggle; see [local administration](Administration.md).
+The optional `pass_period_ms` (10 ms to one year; 0 or absent selects
+24 hours) sets the period of the background checksum pass, which the daemon
+always runs (storage step S4a, `m55`); a confirmed mismatch stops serving with
+the reason `payload-check-failed`. See [Durability](Durability.md#local-payload-integrity-store-30-task-g55).
 The optional `all_origin` boolean (default `false`, absent by default) turns on
 the all-origin replication wiring (R11). An explicit `"all_origin": false` is
 accepted and means the same as leaving the key out (it was an unknown-key error

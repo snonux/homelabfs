@@ -23,7 +23,13 @@ S3 branch `claude/s3-storage-step-bwbvhv` (g55). Line numbers below are on
 `main` at `8fc9308` unless a branch is named.
 
 Decisions taken here under Paul's standing rule (safest default, record it)
-are marked **P1..P14** and listed in section 8.
+are marked **P1..P16** and listed in section 8 (P15 and P16 were taken while
+coding A3 and A5).
+
+**Status (2026-12-17):** S4a, commits A1 to A7, is implemented (`m55`);
+numbers in [Performance](../Performance.md), limits in
+[Durability](../spec/Durability.md#known-limits-of-storage-step-s4a-task-m55-2026-12-17).
+The rmdir, rename and reclaim rows stay known failures until S4b.
 
 **Revision 2** (review m55-1, BLOCKED on two points; the observer decided
 both): no count limit on any apply, replay, load or encode path, and only
@@ -539,6 +545,8 @@ Known failures un-skipped:
 | P10 | Pass on by default contradicts "new wiring off by default". | Observer's decision: always on, no off switch at S4, rate a setting; a false mismatch cannot outlive a restart because every start rebuilds. Decided again at S5. |
 | P13 | A refused apply must leave no trace (review m55-1 B2). | Observer's decision: per-command overlay validated against the unchanged catalog, merged once on success; no undo list. S4b's layer delta has the same shape. |
 | P14 | NFS has no close, so front-end references must end by rule (265). | At once for an unlinked object with no request in flight; otherwise after 300 s without handle use (setting); LRU when the table is full. |
+| P15 | Pins of an earlier serving generation stay active after a restart (no close evidence; only a fenced reclaim ends them), so "active pins" counted over the whole catalog would refuse every lookup of a reopened volume at the limit (found in A3). | `Limits.Pins` bounds the active pins of the **current** serving generation (its lifetimes), checked before the pin frame is journaled; released pins and earlier generations' pins are recorded, not limited (they cannot grow within a generation); a known growth until S6, listed with released pins. |
+| P16 | Acceptance 12 step 7 reads back after the freeing reserve is used, and every read journals a pin (found in A5). | Three journal tiers, not two: growing client commands stop at 7/8 (segments less max(2, n/8)), freeing client commands at 15/16 (segments less 1), service-written frames (pins, releases, reclaims) at the limit less one start (SEAL+OPEN). `Limits.Operations` is checked with the same tiers, not in `admitPlan`. |
 | P11 | Create still fsyncs identity file and directory. | Kept in S4 (constant per create, not per write); moved to the flusher (F2) in S5. |
 | P12 | Removing the per-commit `Export` drops its per-commit look at identity files under the data root. | Accepted: nothing reads them before a restart, and a restart rebuilds. Outside changes to payload are found by verify-on-read (S3) and the pass. Recorded as a weaker point in `Durability.md` (A7). |
 

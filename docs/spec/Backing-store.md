@@ -333,6 +333,21 @@ state or serve a partially modified file. An acknowledged mutation may still
 need replay rather than a synced payload: the full redo/prefix stays in the
 journal under the [durability contract](Durability.md).
 
+**Since storage step S4a (task `m55`, 2026-12-17).** `Store.Apply` installs
+each effect in a small per-command overlay, checks only the objects, names,
+pins and retirements that effect touches (with the same per-key checks as
+the full `validateCatalog`), and merges the overlay into the catalog and
+its running index once. Applying or replaying an effect has no durability
+barrier and writes no catalog image: the progress root holds `APPLIED` and
+one image only after a controlled suspend (the frozen 9p restart) or a
+`Resume` baseline, within `MaxProgressBytes`. The suspend makes its cut
+durable itself (`Store.Export`: payload, identity and directory barriers)
+before it writes the image and `APPLIED`. Count limits (objects, names,
+pins, operations) are admission rules only: apply, replay and image loads
+(`Open`, `Restore`, `EncodeImage`) do not enforce them, so a volume that
+admission filled still reopens. On disk nothing changed: store marker 3.0,
+`index.db` HFSIDX 1.0, image 1.0 and `APPLIED` keep their format.
+
 Restart loads a verified checkpoint at C, reconstructs metadata from C, then
 replays the **complete ordered committed suffix** behind closed gates, regardless
 of how much partial apply survived. Do not resume from a guessed per-file mtime,

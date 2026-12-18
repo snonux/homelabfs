@@ -190,7 +190,7 @@ func (s *Service) executePlanned(ctx context.Context, cred fsapi.Cred, original,
 	case fsapi.TryLock, fsapi.WaitLock, fsapi.GetLock, fsapi.Unlock, fsapi.CancelLock, fsapi.DescriptorClose, fsapi.ProcessExit, fsapi.SessionExit:
 		return s.lockCommand(c)
 	case fsapi.Reap:
-		if err = s.reap(ctx); err != nil {
+		if err = s.sweep(ctx); err != nil {
 			return result, err
 		}
 	case fsapi.Release:
@@ -205,14 +205,14 @@ func (s *Service) executePlanned(ctx context.Context, cred fsapi.Cred, original,
 			return result, err
 		}
 		delete(s.handles, c.Handle)
-		if err = s.reap(ctx); err != nil {
+		if err = s.reap(ctx, h.object); err != nil {
 			return result, err
 		}
 	case fsapi.Forget:
 		if err = s.drop(ctx, c.Object, true, c.Count); err != nil {
 			return result, err
 		}
-		if err = s.reap(ctx); err != nil {
+		if err = s.reap(ctx, c.Object); err != nil {
 			return result, err
 		}
 	default:
@@ -307,6 +307,9 @@ func (s *Service) acquire(ctx context.Context, id fsapi.ObjectID, lookup bool, f
 func (s *Service) newLifetime(ctx context.Context, id fsapi.ObjectID) (*lifetime, error) {
 	life := &lifetime{}
 	if !s.pinlessLifetime(id) {
+		if err := s.pinRoom(); err != nil {
+			return nil, err
+		}
 		op, err := s.newUUID()
 		if err != nil {
 			return nil, err
@@ -323,6 +326,30 @@ func (s *Service) newLifetime(ctx context.Context, id fsapi.ObjectID) (*lifetime
 	}
 	s.lifetimes[id] = life
 	return life, nil
+}
+
+// pinRoom admits one more pin of this serving generation (storage step S4a,
+// decision P15 in docs/design/Storage-core-S4-plan.md 8). Limits.Pins
+// bounds the active pins this generation holds: one per lifetime that is
+// not pinless. It is checked before the pin's frame is journaled, so the
+// lookup, open or create that needs the pin gets NoSpace and nothing is
+// written. Released pins, and pins of earlier generations (which cannot
+// grow and end only by a fenced reclaim), are recorded but not limited:
+// counting them would refuse every lookup of a reopened volume. No count
+// is checked when a pin is applied or replayed (decision P3).
+func (s *Service) pinRoom() error {
+	limit := s.config.Storage.Limits.Pins
+	if limit == 0 {
+		limit = 4096
+	}
+	held := len(s.lifetimes)
+	if s.lifetimes[s.config.Storage.Root] != nil {
+		held--
+	}
+	if held >= limit {
+		return fsapi.NoSpace // active pins of this serving generation at Limits.Pins
+	}
+	return nil
 }
 
 // pinlessLifetime reports the objects whose references journal no

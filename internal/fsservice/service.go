@@ -30,7 +30,7 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	handleHigh := c.restartHandle
 	c.restartIDs = nil
 	c.restartHandle = 0
-	s := &Service{config: c, accepted: make(map[*fsapi.Request]bool), queue: make(chan command, c.Limits.Queue), done: make(chan struct{}), ids: ids, nextHandle: handleHigh, allocations: make(map[fsapi.ObjectID]bool), lifetimes: make(map[fsapi.ObjectID]*lifetime), handles: make(map[fsapi.OpenHandle]handle), pending: make(map[fsapi.UUID]command), waits: make(map[fsapi.UUID]fsapi.LockOwner), owners: make(map[fsapi.LockOwner]bool), sessions: make(map[fsapi.UUID]bool)}
+	s := &Service{config: c, accepted: make(map[*fsapi.Request]bool), queue: make(chan command, c.Limits.Queue), done: make(chan struct{}), ids: ids, nextHandle: handleHigh, allocations: make(map[fsapi.ObjectID]bool), releases: make(map[fsapi.ObjectID][]record.FrameRef), lifetimes: make(map[fsapi.ObjectID]*lifetime), handles: make(map[fsapi.OpenHandle]handle), pending: make(map[fsapi.UUID]command), waits: make(map[fsapi.UUID]fsapi.LockOwner), owners: make(map[fsapi.LockOwner]bool), sessions: make(map[fsapi.UUID]bool)}
 	s.setState(Recovering, "replaying-local-history")
 	if err := s.checkRoots(ctx); err != nil {
 		return nil, err
@@ -68,21 +68,21 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	if closeErr != nil {
 		return nil, closeErr
 	}
-	image, err := s.applied.Store.Export(ctx)
-	if err != nil {
-		return nil, err
-	}
 	// Task 7z4: commands plan against the store's running totals. Open
 	// recounts the whole catalog, compares it with the running totals and
-	// the secondary name order, and with this export's count, and refuses to
-	// serve on any mismatch. The budgets are then checked on the full count.
+	// the secondary name order, and refuses to serve on any mismatch. The
+	// budgets are then checked on the verified totals; no Export at start
+	// (S4a A5).
 	totals, err := verifyCatalogIndex(s.applied.Store, ctx)
 	if err != nil {
 		return nil, err
 	}
-	counted := newPlan(image, c.Clock.Now())
+	counted, err := storePlan(ctx, s.applied.Store, c.Clock.Now())
+	if err != nil {
+		return nil, err
+	}
 	if counted.totals != totals {
-		return nil, fmt.Errorf("%w: running catalog totals differ from the exported catalog", fsapi.IO)
+		return nil, fmt.Errorf("%w: running catalog totals differ from the verified recount", fsapi.IO)
 	}
 	if err = s.admitPlan(counted); err != nil {
 		return nil, err
@@ -118,6 +118,7 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	s.setState(Serving, "")
 	go s.run()
 	s.startPrefixCheck()
+	s.startPass()
 	return s, nil
 }
 
@@ -205,6 +206,7 @@ func (s *Service) Close() error {
 	s.mu.Unlock()
 	<-s.done
 	s.stopPrefixCheck()
+	s.stopPass()
 	s.sourceCut.Lock()
 	defer s.sourceCut.Unlock()
 	err := s.writer.Close()
@@ -327,6 +329,11 @@ func (s *Service) discover(ctx context.Context) error {
 	}
 	defer func() { _ = r.Close() }()
 	selected := apply.Selection{Proof: []byte("disposable-local-validation-v1")}
+	type release struct {
+		object fsapi.ObjectID
+		ref    record.FrameRef
+	}
+	var releases []release
 	frames := 0
 	var total int64
 	for {
@@ -360,7 +367,10 @@ func (s *Service) discover(ctx context.Context) error {
 					s.allocations[o.Object] = true
 				}
 			}
-		case record.Commit, record.HandlePin, record.HandleRelease, record.Reclaim:
+		case record.HandleRelease:
+			releases = append(releases, release{p.Object, e.Reference})
+			selected.Effects = append(selected.Effects, e.Reference)
+		case record.Commit, record.HandlePin, record.Reclaim:
 			selected.Effects = append(selected.Effects, e.Reference)
 		}
 	}
@@ -373,13 +383,34 @@ func (s *Service) discover(ctx context.Context) error {
 	} else {
 		s.selection = cloneSelection(s.config.Selection)
 	}
+	effects := make(map[record.FrameRef]bool, len(s.selection.Effects))
+	for _, ref := range s.selection.Effects {
+		effects[ref] = true
+	}
+	for _, r := range releases {
+		if effects[r.ref] {
+			s.releases[r.object] = append(s.releases[r.object], r.ref)
+		}
+	}
 	return nil
 }
 func (s *Service) protect(ctx context.Context, id fsapi.UUID, payloads ...any) error {
+	tier := serviceTier
+	for _, p := range payloads {
+		if _, ok := p.(record.Mutation); ok {
+			tier = growingTier
+		}
+	}
+	return s.protectTier(ctx, tier, id, payloads...)
+}
+
+// protectTier is protect with the journal reserve tier the caller chose
+// (journal_budget.go): a client mutation's plan decides growing or freeing.
+func (s *Service) protectTier(ctx context.Context, tier journalTier, id fsapi.UUID, payloads ...any) error {
 	if err := s.checkProtect(ctx, false, id, payloads); err != nil {
 		return err
 	}
-	return s.journalProtected(ctx, id, payloads)
+	return s.journalProtected(ctx, tier, id, payloads)
 }
 
 // protectRecovered protects one effect of a plan that was admitted before a
@@ -393,7 +424,7 @@ func (s *Service) protectRecovered(ctx context.Context, id fsapi.UUID, payload a
 	if err := s.checkProtect(ctx, true, id, payloads); err != nil {
 		return err
 	}
-	return s.journalProtected(ctx, id, payloads)
+	return s.journalProtected(ctx, serviceTier, id, payloads)
 }
 
 // checkProtect is the controlled profile's source preflight of the effects
@@ -417,9 +448,14 @@ func (s *Service) checkProtect(ctx context.Context, recovered bool, id fsapi.UUI
 
 // journalProtected appends the checked effects, has them protected and
 // applies them; any failure after the first append blocks the service.
-func (s *Service) journalProtected(ctx context.Context, id fsapi.UUID, payloads []any) error {
+func (s *Service) journalProtected(ctx context.Context, tier journalTier, id fsapi.UUID, payloads []any) error {
 	s.sourceCut.Lock()
 	defer s.sourceCut.Unlock()
+	// The journal reserves refuse before the first append, so a refused
+	// command leaves nothing behind and the service keeps serving.
+	if err := s.admitJournal(ctx, tier, id, payloads); err != nil {
+		return err
+	}
 	proposal := Proposal{Previous: s.selection.Through, Selection: cloneSelection(s.selection)}
 	for _, p := range payloads {
 		if m, ok := p.(record.Mutation); ok {
@@ -484,6 +520,11 @@ func (s *Service) journalProtected(ctx context.Context, id fsapi.UUID, payloads 
 		return s.block(err)
 	}
 	s.selection = cloneSelection(proposal.Selection)
+	for _, e := range proposal.Frames {
+		if r, ok := e.Record.Payload.(record.HandleRelease); ok {
+			s.releases[r.Object] = append(s.releases[r.Object], e.Reference)
+		}
+	}
 	s.publishStatus("")
 	return nil
 }

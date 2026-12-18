@@ -134,6 +134,11 @@ type Config struct {
 	// PrefixCheck paces the background recheck of the verified journal
 	// (task f55, commit_tail.go). Zero values use the defaults.
 	PrefixCheck PrefixCheck
+	// Pass paces the background checksum pass of the store (g55; storage
+	// step S4a A6). It is always on; Interval is the pass period (default
+	// 24 h, the first pass one period after the start) and the other
+	// fields pace it (storage.PassOptions defaults).
+	Pass storage.PassOptions
 }
 
 type command struct {
@@ -176,6 +181,7 @@ type Service struct {
 	state             atomic.Uint32
 	status            atomic.Pointer[Status]
 	stopReason        atomic.Pointer[string]
+	pass              backgroundPass
 	blockCause        atomic.Uint32 // fsapi.Errno of the failure that blocked serving (task 565)
 	observedSource    fsapi.Position
 	mu                sync.Mutex
@@ -189,15 +195,20 @@ type Service struct {
 	selection         apply.Selection
 	ids               map[fsapi.UUID]bool
 	allocations       map[fsapi.ObjectID]bool
-	lifetimes         map[fsapi.ObjectID]*lifetime
-	handles           map[fsapi.OpenHandle]handle
-	nextHandle        fsapi.OpenHandle
-	lookupCount       uint64
-	locks             []heldLock
-	pending           map[fsapi.UUID]command
-	waits             map[fsapi.UUID]fsapi.LockOwner
-	owners            map[fsapi.LockOwner]bool
-	sessions          map[fsapi.UUID]bool
+	// releases holds, per object, the selected HandleRelease frames that
+	// a reclaim cites in PinsReleased (S4a A4): filled by discover from
+	// the journal it reads anyway and by journalProtected for every
+	// release it appends; an entry leaves with the object's reclaim.
+	releases    map[fsapi.ObjectID][]record.FrameRef
+	lifetimes   map[fsapi.ObjectID]*lifetime
+	handles     map[fsapi.OpenHandle]handle
+	nextHandle  fsapi.OpenHandle
+	lookupCount uint64
+	locks       []heldLock
+	pending     map[fsapi.UUID]command
+	waits       map[fsapi.UUID]fsapi.LockOwner
+	owners      map[fsapi.LockOwner]bool
+	sessions    map[fsapi.UUID]bool
 }
 
 var _ fsapi.Filesystem = (*Service)(nil)

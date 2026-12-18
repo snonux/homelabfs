@@ -28,6 +28,11 @@ func (s *Service) mutate(ctx context.Context, cred fsapi.Cred, c fsapi.Command, 
 		if (c.Operation == fsapi.Create && len(s.handles) >= s.config.Limits.Handles) || s.lookupCount >= uint64(s.config.Limits.Lookups) {
 			return fsapi.Result{}, fsapi.NoSpace
 		}
+		// The new object's first reference needs a pin: refuse before the
+		// commit is journaled, not after.
+		if err := s.pinRoom(); err != nil {
+			return fsapi.Result{}, err
+		}
 		entry, err := p.entry(c.Parent, c.Name)
 		if err != nil {
 			return fsapi.Result{}, err
@@ -56,7 +61,7 @@ func (s *Service) mutate(ctx context.Context, cred fsapi.Cred, c fsapi.Command, 
 		result.Position = s.selection.Through.Position
 		return result, nil
 	}
-	if err = s.protect(ctx, prepared.Operation, *prepared.Mutation); err != nil {
+	if err = s.protectTier(ctx, mutationTier(c, p), prepared.Operation, *prepared.Mutation); err != nil {
 		return result, err
 	}
 
@@ -80,7 +85,13 @@ func (s *Service) mutate(ctx context.Context, cred fsapi.Cred, c fsapi.Command, 
 		result.Attr = &o.Attr
 	}
 	if c.Operation == fsapi.Unlink || c.Operation == fsapi.Rmdir || c.Operation == fsapi.RenameOp {
-		if err = s.reap(ctx); err != nil {
+		// Only the objects this command changed can have lost their last
+		// link (S4a A4).
+		candidates := make([]fsapi.ObjectID, 0, len(prepared.Mutation.Redo.Objects))
+		for _, o := range prepared.Mutation.Redo.Objects {
+			candidates = append(candidates, o.Object)
+		}
+		if err = s.reap(ctx, candidates...); err != nil {
 			return result, err
 		}
 	}
@@ -553,19 +564,20 @@ func (s *Service) admitPlan(p *plan) error {
 // admitPlan checks the volume budgets against the source's catalog totals
 // plus this plan's own changes (task 7z4): the same limits and the same
 // result as the former sum over every object, in work bounded by the plan.
+// Limits.Operations is not checked here: the applied operations are journal
+// history, admitted with the journal reserves (journal_budget.go, S4a A5),
+// so a freeing command and a start are not refused at the growing share.
+// Orphans count until reclaimed (fail closed: their bytes are on disk).
 func admitPlan(p *plan, l storage.Limits, logicalBytes int64) error {
-	objects, entries, operations := l.Objects, l.Entries, l.Operations
+	objects, entries := l.Objects, l.Entries
 	if objects == 0 {
 		objects = 4096
 	}
 	if entries == 0 {
 		entries = 16384
 	}
-	if operations == 0 {
-		operations = 16384
-	}
 	t := p.totals
-	if t.Objects+len(p.created)+t.Retired > objects || t.Entries+len(p.newNames) > entries || t.Receipts >= operations {
+	if t.Objects+len(p.created)+t.Retired > objects || t.Entries+len(p.newNames) > entries {
 		return fsapi.NoSpace
 	}
 	size := t.Bytes

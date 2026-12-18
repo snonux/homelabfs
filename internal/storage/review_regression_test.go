@@ -108,8 +108,11 @@ func TestConfiguredLargeImageLimitsRoundtripAndPublication(t *testing.T) {
 		image.Receipts[i] = Receipt{Sequence: uint64(i) + 1, ID: uuid(uint64(i) + 100000)}
 	}
 	limits := Limits{Operations: operations}
-	if _, err := EncodeImage(image, Limits{}); err == nil {
-		t.Fatal("default admission cap ignored")
+	// No count rule on the encode path (S4a A3, decision P3): an image
+	// above the default Operations limit still encodes; counts are
+	// checked at admission only, so a suspend never refuses on one.
+	if _, err := EncodeImage(image, Limits{}); err != nil {
+		t.Fatal("encode refused a catalog on a count", err)
 	}
 	raw, err := EncodeImage(image, limits)
 	if err != nil {

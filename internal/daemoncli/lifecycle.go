@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
@@ -75,6 +76,7 @@ func openLocalWith(ctx context.Context, c Config, config func(volumeIdentity) (f
 	if err != nil {
 		return nil, err
 	}
+	fc.Pass.Interval = time.Duration(c.PassPeriodMS) * time.Millisecond
 	workspace, err := freshID()
 	if err != nil {
 		return nil, err

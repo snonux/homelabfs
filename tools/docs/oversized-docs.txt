@@ -7,4 +7,4 @@
 # line, so keep it out of the reason); the split removes it with the doc:
 #   margin PATH: +N lines / +M bytes, reason, YYYY-MM-DD
 # Checked by check_doc_size.py.
-1415 104603 docs/design/Storage-core.md
+1415 104597 docs/design/Storage-core.md
