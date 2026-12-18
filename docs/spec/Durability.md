@@ -543,8 +543,10 @@ key). With it off nothing below applies. With it on
   sum before it unlinks); a missing payload whose object still has sums is
   a loss and is refused, with Trim on or off. With Trim on only, a block
   whose bytes are ahead of its sum (a kill between the payload write and
-  the sum update) is merged and counted (`Store.RedoUnverified`) instead of
-  refused, because the redo rewrites it from the journal, and only when
+  the sum update) is merged and counted instead of refused (shown in
+  `fsservice.ReuseStatus.RedoUnverified`, logged in the start line
+  `redo_unverified=N`, and added to the expvar counter
+  `homelabfs_storage_redo_unverified_blocks_total`; zero after a clean stop), because the redo rewrites it from the journal, and only when
   every byte the record gives that block lies inside the file (the block
   starts before the file's end, and the catalog's size, capped at the
   block's end, does not pass it). A torn pwrite never shortens a file, so

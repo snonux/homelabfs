@@ -447,3 +447,56 @@ func TestTrimBoundsJournalAndRestart(t *testing.T) {
 		t.Fatalf("reuse alone: journal %d bytes after %d rounds (first %d), trim %d", s5last.bytes, len(s5), s5[0].bytes, last.bytes)
 	}
 }
+
+// TestRedoUnverifiedIsReported (S6, review k55s6 round 1 point 2): the
+// torn blocks a start's redo merges are shown in ReuseStatus, logged in
+// the start line and added to the exported process counter. A clean stop
+// reports zero in all three (what the lab power-cut test o55 checks on a
+// volume that was not killed mid-write).
+func TestRedoUnverifiedIsReported(t *testing.T) {
+	reopen := func(t *testing.T, v volume) (fsservice.ReuseStatus, []string, int64) {
+		t.Helper()
+		var lines []string
+		before := fsservice.RedoUnverifiedTotal()
+		n := attach(t, v, nil)
+		defer n.close()
+		n.v.Reuse = true
+		n.c.Logf = func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
+		if err := n.start(0); err != nil {
+			t.Fatalf("reopen: %v", err)
+		}
+		return n.service.Reuse(), lines, fsservice.RedoUnverifiedTotal() - before
+	}
+	check := func(t *testing.T, st fsservice.ReuseStatus, lines []string, added int64) {
+		t.Helper()
+		want := fmt.Sprintf("redo_unverified=%d", st.RedoUnverified)
+		if !st.Reused || len(lines) != 1 || !strings.Contains(lines[0], want) || added != int64(st.RedoUnverified) {
+			t.Fatalf("status %+v, log %q, counter +%d", st, lines, added)
+		}
+	}
+	t.Run("clean stop", func(t *testing.T) {
+		v, _ := trimmedVolume(t, 1, 120)
+		st, lines, added := reopen(t, v)
+		check(t, st, lines, added)
+		if st.RedoUnverified != 0 {
+			t.Fatalf("clean stop: %d blocks merged unverified", st.RedoUnverified)
+		}
+	})
+	t.Run("killed between payload write and sum update", func(t *testing.T) {
+		var merged uint64
+		for _, k := range []uint64{4, 31} {
+			v := format(t, t.TempDir())
+			v.Reuse, v.Trim = true, true
+			c := crashCase{Hook: failpoint.StoragePayloadWritten, Nth: k, Arm: armLive, Seed: 3, Ops: 140, Reuse: true, Trim: true}
+			if _, err := crash(t, v, c); err != nil {
+				t.Fatalf("hit %d: %v", k, err)
+			}
+			st, lines, added := reopen(t, v)
+			check(t, st, lines, added)
+			merged += st.RedoUnverified
+		}
+		if merged == 0 {
+			t.Fatal("no kill left a torn block for the redo")
+		}
+	})
+}

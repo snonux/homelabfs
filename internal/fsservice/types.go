@@ -146,6 +146,11 @@ type Config struct {
 	// 24 h, the first pass one period after the start) and the other
 	// fields pace it (storage.PassOptions defaults).
 	Pass storage.PassOptions
+	// Logf receives the service's start line with Storage.Reuse on (the
+	// reuse outcome and the redo's unverified blocks, storage step S6,
+	// review k55s6 round 1 point 2). nil logs through the standard log
+	// package.
+	Logf func(format string, args ...any)
 }
 
 type command struct {
