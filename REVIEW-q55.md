@@ -90,3 +90,53 @@ NON-BLOCKING:
 
 Verdict: BLOCKED
 ```
+
+```text
+Review round 2 for task q55
+Reviewer host: vm (uname -n)
+Fix: 54cb4ae on claude/nfs-owner-group-access-lktdfg (on top of 0e946e1), merged into q55-review-1.
+Scope: only the round-1 blocker.
+
+Checks run:
+- git diff 0e946e1 54cb4ae: docs/NFS-guest-path.md, docs/NFS2-result.md, and comments only in
+  internal/nfsfront/readdir.go and readdir_page_test.go. Filtering the Go diff to non-comment
+  lines leaves nothing, so no code or test logic changed.
+- go vet ./internal/nfsfront ok; go test -count=1 -run TestReaddir ./internal/nfsfront ok.
+  Round 1's full -race run on 0e946e1 still applies, because only comments changed.
+- check_doc_size OK; check_links on NFS2-result.md and NFS-guest-path.md OK.
+  doc_index check fails only on REVIEW-q55.md itself (a review file, not part of the task).
+- Claims checked against fs/nfs/dir.c (7.4-rc7, as in round 1): the call path in NFS2-result
+  section 5 (find_and_lock_cache_page -> nfs_readdir_rewind_search keeps dir_cookie ->
+  nfs_readdir_search_array searches by position only at dir_cookie 0 -> uncached_readdir ->
+  BAD_COOKIE -> end of directory) matches the source. Also checked: 320 bytes per cookie
+  matches the existing "about 5 MiB for 16,384" comment; the default of 4,096 objects matches
+  serveStoreLimits in replserve.go and docs/design/Storage-core.md; G4 is "large directories"
+  (NFS-guest-path.md:112).
+
+Round-1 blocker:
+- FIXED. NFS2-result.md section 5 now says "Known limit: on Linux the listing most likely ends
+  short without an error", with the correct call path, and marks it as from the source only.
+  Section 2 no longer says "the client restarts the listing". The comments in readdir.go
+  (package doc) and in TestReaddirCookieEvictedByAnotherListing say the same thing.
+  The test's last step is now described as a new listing from cookie 0, which is accurate.
+- Known limit and G-test consequence: recorded in docs/NFS-guest-path.md (after the gate
+  table), for G4 and every gate that lists a large directory. It says to compare the listed
+  names with the created names (count and set), to run no listing of the volume alongside, and
+  to keep each directory well below 16,384 entries. A short listing is a gate failure, not a
+  retry.
+- Recommendation filed, not implemented: NFS2-result section 5 records three options. A larger
+  table only raises the threshold. Per-directory eviction helps only partly. Cookies that are
+  the same for the same entry (a keyed hash of directory and name) make the kernel's refill
+  find the old cookie. The doc says this needs its own task and review, and there is no code
+  change. Cookies are still per-instance counters.
+
+BLOCKING: none
+NON-BLOCKING:
+- NFS-guest-path.md:137-138 says "(the default volume's 4,096 objects cannot reach that)".
+  The catalog also allows 16,384 entries, so hard links can give one directory more names than
+  objects. It still cannot exceed 16,384, so the gate rule holds, but "objects" should read
+  "entries (16,384, of 4,096 objects)", or the parenthesis should be dropped.
+- Round-1 non-blocking items are unchanged and left to a follow-up: N3 mutants that survive at
+  0, the missing stranger READLINK and server-time negatives, and the weak mtime check.
+Verdict: PASS
+```
