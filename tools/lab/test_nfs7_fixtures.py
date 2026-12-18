@@ -22,6 +22,7 @@ from pathlib import Path
 import ast
 import json
 import re
+import tempfile
 import unittest
 
 import nfs7_fixtures as fx
@@ -183,7 +184,7 @@ HEADER = re.compile(r'(^|\n)== ')
 COMMANDS = ('nmcli', 'udevadm', 'ip', 'nft', 'vm', 'sysrc', 'dnf', 'rpm', 'ifconfig', 'pfctl', 'doas', 'lsinitrd')
 # Assignments the scan skips: command patterns (READ_ONLY*), the scan's own
 # markers and its probe.
-SCANNER_OWN = ('READ_ONLY', 'HOST_MARKERS', 'PROBE', 'OLD_FAKE_SAMPLES')
+SCANNER_OWN = ('READ_ONLY', 'HOST_MARKERS', 'PROBE')
 # A case pattern of a fake script: the command line the tool sends.
 CASE_PATTERN = re.compile(r'(?m)^"(.*)"\*?\)')
 # What a %s in an expected message stands for in the tools' text: a shell or
@@ -268,9 +269,10 @@ class NoHandWrittenHosts(unittest.TestCase):
 
     def test_the_scan_catches_the_old_fakes(self):
         """Round 2's findings, as they were written, fail the scan."""
-        old = HERE / '_old_fakes_probe.py'
-        old.write_text('OLD_FAKE_SAMPLES = 0\n' + PROBE)
-        self.addCleanup(old.unlink)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        old = Path(tmp.name) / 'old_fakes_probe.py'
+        old.write_text(PROBE)
         self.assertEqual(len(host_text_problems(old)), PROBE_FINDINGS, host_text_problems(old))
 
 
