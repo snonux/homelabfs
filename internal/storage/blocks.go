@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/index"
 	"git.buetow.org/homelabfs/internal/workstats"
@@ -205,9 +206,17 @@ func (g *guard) look(id fsapi.ObjectID, group uint64) (uint64, bool) {
 // from the payload. A data root on the host gets a bbolt index in
 // data/index.db; any other root (vfs.Simulator) gets the in-memory model.
 func (s *Store) openIndex(ctx context.Context) error {
+	// The crash harness plants a stale index.db at this point; the
+	// stale-index mutant (an error at StorageIndexKeep) keeps it. Both are
+	// test-only failpoints, disabled in production.
+	_ = s.point(ctx, failpoint.StorageIndexReset)
+	keep := s.point(ctx, failpoint.StorageIndexKeep) != nil
 	if _, err := s.data.Stat(ctx, indexFile); err == nil {
-		if err = s.data.Unlink(ctx, indexFile); err != nil {
-			return fmt.Errorf("remove derived index: %w", err)
+		// The mutant (keep) opens the stale index instead.
+		if !keep {
+			if err = s.data.Unlink(ctx, indexFile); err != nil {
+				return fmt.Errorf("remove derived index: %w", err)
+			}
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -451,7 +460,12 @@ func (s *Store) applyPayload(ctx context.Context, op Operation) error {
 	if s.hooks.afterWrite != nil {
 		s.hooks.afterWrite(op.Object)
 	}
-	return s.writeGroups(op.Object, size, changed, nil)
+	_ = s.point(ctx, failpoint.StoragePayloadWritten)
+	if err = s.writeGroups(op.Object, size, changed, nil); err != nil {
+		return err
+	}
+	_ = s.point(ctx, failpoint.StorageSumUpdated)
+	return nil
 }
 
 // truncatePayload cuts or extends a payload. Extending changes no checksum

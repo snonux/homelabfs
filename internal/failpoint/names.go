@@ -44,7 +44,66 @@ func known(name Name) bool {
 		PartnerACKTransmit, CommitVisibilityDecision, Apply, ClientReply,
 		EpochPersistence, CheckpointPublication, JournalTrim:
 		return true
-	default:
-		return false
 	}
+	for _, n := range storageNames {
+		if n == name {
+			return true
+		}
+	}
+	return false
 }
+
+// Storage crash points (docs/design/Storage-core-S4-plan.md 4.1, 4.2 and
+// 4.4, task a65). The apply names mirror apply.Boundary ("apply." plus the
+// boundary); the storage names are the store's own points. The store hits
+// them through storage.Config.Failpoints, which production leaves nil; only
+// a NewForTesting registry can enable one. Storage points honour Block,
+// Sleep and Crash; they ignore a returned error, except IndexKeep.
+const (
+	ApplyBeforeApply    Name = "apply.before_apply"
+	ApplyAfterApply     Name = "apply.after_apply"
+	ApplyEffectsDurable Name = "apply.effects_durable"
+	ApplyImageDurable   Name = "apply.image_durable"
+	ApplyBeforePublish  Name = "apply.before_publish"
+	ApplyAfterRename    Name = "apply.after_rename"
+	ApplyAppliedDurable Name = "apply.applied_durable"
+	// StorageOverlayBuilt follows a local apply's checked overlay, before
+	// the first physical change.
+	StorageOverlayBuilt Name = "storage.apply-overlay-built"
+	// StoragePayloadWritten follows a write's pwrite, before its checksums.
+	StoragePayloadWritten Name = "storage.payload-written"
+	// StorageSumUpdated follows the checksum update of a write.
+	StorageSumUpdated Name = "storage.sum-updated"
+	// StorageApplyMerged follows the merge of the overlay into the layer.
+	StorageApplyMerged Name = "storage.apply-merged"
+	// StorageCut follows cut K (committer, under the store mutex).
+	StorageCut Name = "storage.cut"
+	// StorageCommitPages follows C4's page writes, before the meta record.
+	StorageCommitPages Name = "storage.commit-pages"
+	// StorageCommitMeta follows the bbolt commit of C4.
+	StorageCommitMeta Name = "storage.commit-meta"
+	// StorageCommitReread follows C5's reread of the record.
+	StorageCommitReread Name = "storage.commit-reread"
+	// StorageLayerDropped follows C6, under the store mutex.
+	StorageLayerDropped Name = "storage.layer-dropped"
+	// StorageHardLimitWait precedes the worker's wait at the hard limit.
+	StorageHardLimitWait Name = "storage.hard-limit-wait"
+	// StorageIndexReset precedes the removal of index.db at every start.
+	StorageIndexReset Name = "storage.index-reset"
+	// StorageIndexKeep is the stale-index mutant: an error returned here
+	// keeps index.db instead of removing it. Never enabled outside the
+	// harness's mutant test.
+	StorageIndexKeep Name = "storage.index-keep"
+)
+
+var storageNames = []Name{
+	ApplyBeforeApply, ApplyAfterApply, ApplyEffectsDurable, ApplyImageDurable,
+	ApplyBeforePublish, ApplyAfterRename, ApplyAppliedDurable,
+	StorageOverlayBuilt, StoragePayloadWritten, StorageSumUpdated, StorageApplyMerged,
+	StorageCut, StorageCommitPages, StorageCommitMeta, StorageCommitReread,
+	StorageLayerDropped, StorageHardLimitWait, StorageIndexReset, StorageIndexKeep,
+}
+
+// StorageNames returns a fresh list of the storage crash points, apply
+// boundaries first, then in the order a command and a commit reach them.
+func StorageNames() []Name { return append([]Name(nil), storageNames...) }
