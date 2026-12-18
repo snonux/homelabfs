@@ -1,0 +1,134 @@
+package normalnode
+
+// The restart driver (task 355, the y45 split's Y5, W1 remainder;
+// Replication-protocol-W1-config.md, "Restart driver (355)"). RunRestart
+// first classifies the installed closure for this node with
+// recovery.ScopeOf (Takeover G-12, "Restart scope for 7r3"), then:
+//   - a restarted A reports WAITING(sequencer-transition) and a restarted B
+//     WAITING(partner-transition): only er3/fr3 resume them, so no restart
+//     machine is built and no collaborator is asked (review 355 round 1:
+//     for A the machine's wait set would be empty, so a local proof alone
+//     would pass EXCLUDING);
+//   - a node that is neither (an origin, a replica, or both) runs the 7r3
+//     recovery.Machine with RunRecovery, but only when the caller knows its
+//     immediate predecessor launch (RestartConfig.Previous); the lifetime
+//     store records no order of incarnations, so the daemon never knows it
+//     and that path is deferred there;
+//   - a node outside S, an authority naming this lifetime itself (a first
+//     start), or no installed authority has nothing to restart.
+//
+// It needs readiness gating; nothing calls it unless a caller asks
+// (replication-serve only with its --restart flag), so the default path is
+// unchanged. Every report is bound to the install generation
+// (ReportReadinessAt): a later install, the same authority included,
+// refuses the next report. The 7r3 machine's hint is the installed
+// authority (control-root candidate (a)); the etcd pointer (b) is not read.
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery"
+)
+
+// ErrNoRestart reports that this lifetime has no restart to drive.
+var ErrNoRestart = errors.New("normalnode: no restart to drive")
+
+// RestartConfig supplies the 7r3 restart Machine's collaborators
+// (recovery.Config). Previous returns this node's immediate predecessor
+// launch, or false when it is not known (nothing is driven then). Streams
+// gets the installed authority and that launch. A restart of A or B uses
+// none of them.
+type RestartConfig struct {
+	Excluder  recovery.Excluder
+	Discovery recovery.Discovery
+	Disk      recovery.Disk
+	Sequencer recovery.Sequencer
+	Frontend  recovery.Frontend
+	Store     recovery.Store
+	Observed  func() record.Time
+	Previous  func(ctx context.Context) (record.Launch, bool, error)
+	Streams   func(ctx context.Context, authority record.NormalAuthority, previous record.Launch) ([]record.OriginStream, error)
+}
+
+// RunRestart runs one restart pass of the installed closure and returns its
+// last status. It refuses without readiness gating and returns ErrNoRestart
+// when there is nothing to restart; every other error is a refused report,
+// the machine's or a collaborator's.
+func (n *Node) RunRestart(ctx context.Context, c RestartConfig) (recovery.Status, error) {
+	if n.repl == nil || n.readiness == nil {
+		return recovery.Status{}, errReadinessOff
+	}
+	if err := ctx.Err(); err != nil {
+		return recovery.Status{}, err
+	}
+	authority, hash, generation, ok := n.repl.installedAt()
+	if !ok {
+		return recovery.Status{}, fmt.Errorf("%w: no installed authority", ErrNoRestart)
+	}
+	id := n.lifetime.Identity()
+	successor := record.Launch{Node: id.Node, Incarnation: id.Incarnation}
+	report := func(h record.Hash, s recovery.Status) error { return n.repl.ReportReadinessAt(generation, h, s) }
+	switch scope := recovery.ScopeOf(authority, successor.Node); scope.Path {
+	case recovery.SequencerTransition, recovery.PartnerTransition:
+		return transitionHold(authority, successor, scope.Path, func(s recovery.Status) error { return report(hash, s) })
+	case recovery.Restart:
+	default:
+		return recovery.Status{}, fmt.Errorf("%w: node %v is not in the installed authority's S", ErrNoRestart, successor.Node)
+	}
+	if c.Previous == nil || c.Streams == nil {
+		return recovery.Status{}, fmt.Errorf("normalnode: 7r3 restart without a predecessor or a stream lister")
+	}
+	previous, known, err := c.Previous(ctx)
+	if err != nil {
+		return recovery.Status{}, err
+	}
+	if !known {
+		return recovery.Status{}, fmt.Errorf("%w: 7r3 restart of node %v deferred: its immediate predecessor launch is not known", ErrNoRestart, successor.Node)
+	}
+	streams, err := c.Streams(ctx, authority, previous)
+	if err != nil {
+		return recovery.Status{}, err
+	}
+	var attempt record.UUID
+	if _, err := rand.Read(attempt[:]); err != nil {
+		return recovery.Status{}, err
+	}
+	candidate := authority
+	m, err := recovery.New(recovery.Config{Cluster: authority.Cluster, Closure: authority.Closure, Previous: previous, Successor: successor,
+		Attempt: attempt, Streams: streams, Admitted: authority.Admitted, Hints: recovery.Hints{Candidate: &candidate},
+		Observed: c.Observed, Excluder: c.Excluder, Discovery: c.Discovery, Disk: c.Disk, Sequencer: c.Sequencer, Frontend: c.Frontend, Store: c.Store})
+	if err != nil {
+		return recovery.Status{}, err
+	}
+	return RunRecovery(ctx, report, hash, m)
+}
+
+// transitionHold reports the G-12 hold of a restarted A or B at STARTING.
+// An authority naming this lifetime itself in that role is a first start,
+// not a restart.
+func transitionHold(authority record.NormalAuthority, successor record.Launch, path recovery.Path, report func(recovery.Status) error) (recovery.Status, error) {
+	role, reason := authority.Sequencer, recovery.ReasonSequencer
+	if path == recovery.PartnerTransition {
+		role, reason = authority.OwnerPartner, recovery.ReasonPartner
+	}
+	if role == successor {
+		return recovery.Status{}, fmt.Errorf("%w: the installed authority names this lifetime itself", ErrNoRestart)
+	}
+	s := recovery.Status{Closure: authority.Closure, Phase: recovery.Starting, Hold: recovery.Waiting, Reason: reason}
+	return s, report(s)
+}
+
+// installedAt returns the installed authority, its hash and the install
+// generation it was installed by, or false with none.
+func (r *Replication) installedAt() (record.NormalAuthority, record.Hash, uint64, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.authority == nil {
+		return record.NormalAuthority{}, record.Hash{}, 0, false
+	}
+	return *r.authority, r.hash, r.generation, true
+}

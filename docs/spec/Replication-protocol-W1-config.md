@@ -7,8 +7,9 @@
 > [Replication protocol](Replication-protocol.md) ("Not done (remaining W1
 > work)"). When: before changing `internal/daemoncli/w1keys.go`, the serve
 > path's wiring or these keys; before changing the transition participant
-> (task 255). Sections: keys, defaults, default-path proof, tests, race run,
-> not done, transition participant (255).
+> (task 255) or the restart driver (task 355). Sections: keys, defaults,
+> default-path proof, tests, race run, not done, transition participant
+> (255), restart driver (355).
 
 ## Keys
 
@@ -128,9 +129,9 @@ First submission: commit `93bed7e`, the same command and packages,
 
 ## Not done
 
- No daemon path reports a readiness status, attaches a
-transition attempt or runs a restart driver, so the keys enable observation
-and fail-closed gating only. The etcd client was not run against a real
+ No daemon path attaches a transition attempt, and the only status a daemon
+path reports is the restart driver's WAITING(exclusion) (task 355, below),
+so the keys enable observation and fail-closed gating only. The etcd client was not run against a real
 etcd from the daemon (the coord package's own tests cover the client).
 
 ## Transition participant (255)
@@ -179,3 +180,115 @@ Race and suite records: the task's commit messages.
 Not done: a daemon path that runs a controller and builds the participant;
 durable answers; V1 for members outside A and B; the replaced A's
 sequencer and verifier from the node's role state.
+
+## Restart driver (355)
+
+Task 355 (the y45 split's Y5), 2026-12-18, off by default. Code:
+`internal/normalnode/restart.go` (`Node.RunRestart`) and
+`internal/daemoncli/w1restart.go`. `homelabfs replication-serve --config
+FILE --restart` runs one restart pass for the installed closure after the
+node and its admin socket start. It first classifies the closure for this
+node with `recovery.ScopeOf`
+([Takeover G-12](Takeover/01-recovery-unit-and-restart.md#restart-scope-for-7r3-g-12)):
+
+| This node in the installed authority | Pass |
+| --- | --- |
+| A, named with an earlier incarnation | reports WAITING(sequencer-transition) at STARTING; no machine is built, no collaborator is asked |
+| B, named with an earlier incarnation | reports WAITING(partner-transition) at STARTING; likewise |
+| neither A nor B (an origin, a replica, or both) | the `7r3` `recovery.Machine` under `RunRecovery`, only with a known immediate predecessor launch; the daemon never knows it, so this path is deferred there (`ErrNoRestart`, logged) |
+| A or B named with this lifetime (a first start), outside S, or no authority installed | nothing to restart (`ErrNoRestart`, logged) |
+
+Every status goes through `Replication.ReportReadinessAt`, bound to the
+install the pass was built for, so a later install (the same authority
+included) refuses its next report and stops it. The gate is never opened.
+
+Defaults (fail closed, smallest scope, feature deferred):
+- **A flag, not a key.** The pass is an operator's per-start request; the
+  configuration schema is unchanged, so `TestW1KeysAbsentChangeNothing` and
+  `TestNFSKeysAbsentChangeNothing` pass unchanged. The flag is refused
+  without `all_origin_readiness` before anything is built.
+- **A and B only wait** (G-12): only er3/fr3 resume them. Review round 1
+  showed why the machine must not run for A: its EXCLUDING wait set is the
+  nodes a hint names as A, minus the restarting node, so for A it is empty
+  and a local proof alone would pass exclusion. ScopeOf now decides before
+  anything is built.
+- **The `7r3` path** needs this node's immediate predecessor launch
+  (`RestartConfig.Previous`). The lifetime store keeps one unordered file
+  per incarnation, so the daemon answers "not known" and the path is
+  deferred; normalnode runs it when a caller supplies the launch (tests).
+  Its daemon wiring is ready and fails closed:
+  - **Streams** are the node's origin journals of the authority's volumes
+    under `control_dir/normal-journal`, except this lifetime's journal.
+    Every entry must be a directory named by a journal UUID; anything else
+    (a symlink or a plain file included) refuses, and no stream refuses
+    (`recovery.New`).
+  - **Hints:** the installed authority (candidate (a)); the etcd pointer
+    (b) is not read.
+  - **Collaborators.** The daemon has no recovery-only session, no local
+    cache or client proof, no discovery over EXCLUDING, no seal path to A
+    and no durable intent store. So `Revoke` confirms no node and `Local`
+    proves nothing (silence is never exclusion): such a pass would stop at
+    WAITING(exclusion). Discovery, the disk, the sequencer and the frontend
+    refuse; the intent store admits only EXCLUDING, whose collaborators
+    have no side effect, and refuses every later phase.
+- **One pass per lifetime**, visible over the admin `readiness` operation.
+  A failure is logged and leaves the daemon running with the gate closed.
+
+R07/RC15 items stay deferred, with their reasons updated at
+[Simulation R07](Simulation.md#returning-former-owner-scenario-r07-rc15) and
+[Takeover RC15](Takeover.md#rc15-returning-owner-implementation-decisions):
+a restarted A or B only waits for its transition here, the `7r3` path is a
+restart under a continuous A (never a rejoin), and the serve path has no
+successor writes to catch up from.
+
+Tests: `internal/normalnode/restart_test.go`
+(`TestRunRestartReportsTransitionHold` for A and B,
+`TestRunRestartAOrBNeverExcludes` (review trap (c): an Excluder that
+proves everything is never asked), `TestRunRestartReportsExclusionWaiting`
+(a plain origin with a known predecessor: revocation asked of A),
+`...Refusals`, `...StopsAfterReinstall`, `...AbsentChangesNothing`) and
+`internal/daemoncli/w1restart_test.go`
+(`TestServeRestartFlagReportsTransitionHold` over a real earlier lifetime
+and the admin socket, `...PlainOriginDeferred`, `...Refusals`,
+`...AbsentRunsNothing`, `TestDaemonRestartCollaboratorsFailClosed`). Red
+first (round 1): the transition-hold test failed with "EXCLUDING ...
+exclusion, want STARTING ... sequencer-transition" and the trap test with
+"restarted A: 1 exclusion calls".
+
+Mutants killed, with the test that fails: no scope check
+(`TestRunRestartReportsTransitionHold`, `TestRunRestartAOrBNeverExcludes`);
+B given A's reason (`TestRunRestartReportsTransitionHold`); this lifetime
+taken as a restarted A or B, an unknown predecessor driven
+(`TestRunRestartRefusals`); reporting without the install generation
+(`TestRunRestartStopsAfterReinstall`); the flag ignored
+(`TestServeRestartFlagAbsentRunsNothing`); this lifetime's journal listed,
+a non-directory entry listed (`TestServeRestartFlagReportsTransitionHold`);
+every intent admitted, `Local` proving exclusion
+(`TestDaemonRestartCollaboratorsFailClosed`). Not killable without a hook:
+the A/B hold reported without the generation, since nothing can install
+between the authority read and that single report.
+
+Review round 1 run, commit `e6a304e` (the fix merged with main `ed7a194`),
+`GOMEMLIMIT=3GiB GOMAXPROCS=4`, cloud container `vm`, 2026-12-18:
+`-race` over the same changed packages and importers 03:42:27-03:55:57Z,
+all pass; `replication/simtest` with `-race` until 04:22:04Z, pass
+(1561 s); the 9p packages and then the full suite without `-race` until
+04:27:40Z, all pass. staticcheck 2026.1 on `normalnode` and `daemoncli`
+clean.
+
+First submission's race run (task 445 rule), commit `08c6d18`,
+`GOMEMLIMIT=3GiB GOMAXPROCS=4 go test -race -count=1`, cloud container `vm`
+(4 CPUs), 2026-12-18: the changed packages and every importer
+(`normalnode`, `daemoncli`, `recovery/transition`, `controlledruntime`,
+`runtimeprep`, three `cmd/` packages without tests), 01:33:31-01:48:03Z,
+all pass; `replication/simtest` alone, 01:53:49-02:18:17Z, pass (1460 s).
+Without `-race`: `retained9plab` and `cmd/hfs-retained9p-operator`, then
+the full suite except those and simtest, 02:23:42-02:28:31Z, all pass.
+staticcheck 2026.1 on `normalnode` and `daemoncli` clean; golangci-lint not
+run (built with go1.25, refuses this go1.26 module).
+
+Not done: the `7r3` path in the daemon (the immediate predecessor launch,
+then every collaborator past EXCLUDING: recovery-only sessions and
+revocation, the local cache and client proofs, discovery, the seal path,
+frontend registration, a durable intent store), er3/fr3 for a restarted A
+or B, and a periodic driver.

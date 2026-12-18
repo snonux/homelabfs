@@ -15,7 +15,10 @@ import (
 
 func fixtureConfig(t *testing.T) (Config, string) {
 	t.Helper()
-	base := t.TempDir()
+	// shortBase, not t.TempDir: t.TempDir's path holds the test name, and
+	// with a long TMPDIR the admin socket under control/ outgrew the Unix
+	// socket address limit (108 bytes on Linux) for long test names.
+	base := shortBase(t)
 	n, err := initNode(t.Context(), filepath.Join(base, "control"))
 	if err != nil {
 		t.Fatal(err)

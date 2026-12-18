@@ -380,14 +380,19 @@ behaviour, and the single-node path zq3 tests is not changed:
   ([participant](../Replication-protocol-W1-config.md#transition-participant-255)).
   No daemon path builds it; the other participants (closers, surveyors,
   materializers, etcd, fence broker) are not in the daemon.
-- **Restart driver in the daemon.** `RunRecovery` is still driven only by
-  tests; no daemon path runs a `recovery.Machine`.
+- **Restart driver in the daemon.** Task 355: `replication-serve --restart`
+  (off by default) runs one restart pass
+  ([Restart driver (355)](../Replication-protocol-W1-config.md#restart-driver-355)).
+  By G-12 a restarted A or B reports its transition hold; the `7r3`
+  `recovery.Machine` for any other node is deferred in the daemon (its
+  immediate predecessor launch is not known).
 - **R07/RC15 deferrals** stay deferred, with the reasons recorded at
   [Simulation R07](../Simulation.md#returning-former-owner-scenario-r07-rc15)
   and [Takeover RC15](../Takeover.md#rc15-returning-owner-implementation-decisions):
   catch-up from the successor authority needs successor writes after
-  activation (the serve path refuses every REQUEST, G-09) and a routed
-  transition install; the launch-exact "held by its own old launch" check
+  activation (the serve path refuses every REQUEST, G-09) and a transition
+  run in the daemon (task 255 routes I3, but nothing builds the participant);
+  the launch-exact "held by its own old launch" check
   needs `internal/recovery/rejoin` wired into a running node, and on the
   serve path an installed authority is never replaced.
 - **Authenticated formation** (the first-start path to SERVING), its

@@ -39,8 +39,10 @@ import (
 // 3.0), a 1 s dial tick, which redials a closed session, and a failed
 // dial's backoff doubling from the tick up to 30 s (review round 1).
 // etcdTimeout (task 155) is the grant client's dial and request timeout.
+// restart is the --restart flag (task 355, w1restart.go), off by default.
 type serveOptions struct {
 	timeout, tick, maxBackoff, etcdTimeout time.Duration
+	restart                                bool
 }
 
 var defaultServeOptions = serveOptions{timeout: 30 * time.Second, tick: time.Second, maxBackoff: 30 * time.Second, etcdTimeout: 5 * time.Second}
@@ -74,6 +76,7 @@ func runReplicationServe(ctx context.Context, args []string, stderr io.Writer) e
 	f := flag.NewFlagSet("replication-serve", flag.ContinueOnError)
 	f.SetOutput(stderr)
 	config := f.String("config", "", "private version 1 JSON configuration file with all_origin, all_origin_cluster and all_origin_port set")
+	restart := f.Bool("restart", false, "run one restart driver pass at start (needs all_origin_readiness; off by default)")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -84,7 +87,9 @@ func runReplicationServe(ctx context.Context, args []string, stderr io.Writer) e
 	if err != nil {
 		return err
 	}
-	s, err := startReplicationServe(ctx, c, slog.New(slog.NewJSONHandler(stderr, nil)), defaultServeOptions)
+	opts := defaultServeOptions
+	opts.restart = *restart
+	s, err := startReplicationServe(ctx, c, slog.New(slog.NewJSONHandler(stderr, nil)), opts)
 	if err != nil {
 		return err
 	}
@@ -96,6 +101,9 @@ func runReplicationServe(ctx context.Context, args []string, stderr io.Writer) e
 func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts serveOptions) (*replicationServe, error) {
 	if !c.AllOrigin || c.AllOriginCluster == "" || c.AllOriginPort < 1 {
 		return nil, fmt.Errorf("replication-serve requires all_origin, all_origin_cluster and all_origin_port (the all-origin wiring is off by default)")
+	}
+	if opts.restart && !c.AllOriginReadiness {
+		return nil, fmt.Errorf("replication-serve --restart requires all_origin_readiness")
 	}
 	s := &replicationServe{port: uint16(c.AllOriginPort), log: log, opts: opts}
 	loader := cluster.JSONFile{Path: c.AllOriginCluster}
@@ -123,6 +131,7 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	if s.admin, err = startServeAdmin(ctx, c, s.node); err != nil {
 		return nil, s.closeJournal(errors.Join(err, s.node.Close()))
 	}
+	s.serveRestart(ctx) // --restart only (task 355)
 	return s, nil
 }
 

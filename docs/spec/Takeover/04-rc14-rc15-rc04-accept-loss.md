@@ -111,9 +111,12 @@ Nothing is wired into the daemon or serving. Each item below is **decided
   a source whose holder is the stream's origin node (any launch of it): the
   classified streams are the returning node's own origin streams, so the two
   agree; a launch-exact check waits for wiring (W1; still deferred after
-  W1's first slice, `zz4`: `internal/recovery/rejoin` has no caller in a
-  running node, and on the serve path an installed authority is never
-  replaced, so no returning node reaches classification). `COVERED` takes the
+  W1's first slice, `zz4`, and after task 355: `internal/recovery/rejoin`
+  has no caller in a running node, and on the serve path an installed
+  authority is never replaced, so no returning node reaches classification;
+  task 355's restart driver follows G-12: a restarted A or B only reports
+  its transition hold, and `recovery.Machine` runs only for a node that is
+  neither, a `7r3` restart under a continuous A, never a rejoin). `COVERED` takes the
   caller's verified held copies as given: the caller must list only copies of
   selected fragments (a held frame of an unselected grant would otherwise be
   kept as `COVERED` instead of `DIVERGENT_SUFFIX`).
