@@ -164,3 +164,82 @@ NON-BLOCKING:
 
 Verdict: BLOCKED
 ```
+
+# Review round 2 for task m55 (blocking fixes only)
+
+Branch `claude/worker-card-task-8ch9ym` at `1a2cc70`: B1 = `aa9eb18`,
+B2 = `feb5274`, B3 = `e0947e5`, plus merges of origin/main (`a1b2029`,
+`1a2cc70`; merge base now `609cd25`). Cloud container, `uname -n`: `vm`,
+2026-12-18. B1 gets its own verdict so that it can merge alone.
+
+```text
+Review round 2 for task m55
+Checks run:
+- go build ./... ; go vet ./... : ok. gofmt on changed files: clean.
+- go test -count=1 -race -timeout 60m on the 46 packages that are changed
+  (apply, daemoncli, fsservice, journal/segment, nfsfront, storage) or import
+  one (go list -deps -test), less the frozen ones: all ok, no data race
+  (fsservice 694 s, so it still needs more than the default 10 min).
+- Without -race: controlledruntime, controlledvalidation, guestbridge,
+  runtimeprep, viewcontrol, replication/simtest: all ok.
+- Stress loop (6 parallel runs x20 of CommitTailAppendAndSync|
+  CommitTailDamageFound|PrefixCheckIdleAndUnderLoad, 360 iterations):
+  branch 1a2cc70: 0 failures; origin/main 8156e3f + aa9eb18 cherry-picked
+  (clean, builds): 0 failures. Round 1: 10 of 120 on the old head.
+- B1 red check: aa9eb18 with the RLock/RUnlock removed fails
+  TestPrefixCheckWaitsForSealRename ("...-open.hfj missing").
+- B1 a missing segment still blocks: the reviewer's test (unlink the sealed
+  first segment, then checkSegment) returns ErrPrefixChanged on both trees.
+- B2 mutant (pinRoom removed from newLifetime): KILLED by
+  TestPinsLimitThroughLookupsAndOpens ("held lookups [OK x8]: lookup 5 of
+  8 ... want NO_SPACE past Limits.Pins=4").
+- Lost tests vs merge base 609cd25: none. Five 765 tests (nfsfront
+  final_config_test.go) are on main but not on the branch: 765 landed on main
+  after 1a2cc70. A trial merge of current origin/main is clean; nfsfront,
+  daemoncli and fsservice pass on it.
+- The merges: pass_period_ms sits in openLocalWith (nfs-serve gets it) and
+  is in TestNFSKeysAbsentChangeNothing's key list. Nothing they broke was
+  found in the runs above.
+- Docs: check_readme_size, check_doc_size (163 live docs), doc_index check,
+  check_links on the changed docs: all OK.
+
+B1 (aa9eb18, to merge alone):
+  Code: correct, and I found no deadlock. Every append, rotation (seal
+  rename), flush and cursor advance runs under sourceCut's write lock
+  (journalProtected, flushSource, the controlled paths). checkSegment takes
+  the read lock only after a file is missing. It holds no other lock at
+  that point (it releases t.mu first), and it takes sourceCut and then t.mu,
+  the same order as the commit path. Nothing that holds sourceCut waits
+  for the prefix-check goroutine: Close stops the check before it takes
+  sourceCut, and VerifyControlledSource uses TryRLock. A really missing
+  file with an unchanged cursor name still fails closed.
+  BLOCKING:
+  B1-doc. docs/spec/Durability.md:250 ("Background check"): "It holds no
+    lock that a commit needs." That is false after aa9eb18: on a missing
+    file the check takes sourceCut's read lock, which a commit's Lock waits
+    for, and the check itself waits for the commit in flight. The hold is
+    short and rare, but this is the safety spec. Fix it in the same
+    commit, for example: "It holds no lock that a commit needs, except that
+    it decides a missing file under sourceCut's read lock, after any commit
+    in flight (a SEAL rename), for the time of one cursor read." Check the
+    summary block too (it has no claim about locks today).
+  NON-BLOCKING: no branch test pins the "missing" refusal itself: a mutant
+    that returns nil there passes every CommitTail and PrefixCheck test. The
+    reviewer's TestReviewRemovedSegmentStillBlocks (unlink the sealed first
+    segment, expect ErrPrefixChanged) would kill it. Worth adding with B1.
+  Verdict B1: BLOCKED (one-sentence doc fix; the code is ready).
+
+B2 (feb5274): fixed. Lookups and opens alone reach Limits.Pins and get
+  NO_SPACE, a forget makes room, and a reopen with pins held reads back.
+  The mutant dies.
+B3 (e0947e5): fixed. The text (reopen always; deletes until the freeing
+  share; reads until the service share, then NO_SPACE) matches the round 1
+  measurements, and the summary block says the same ("a full volume always
+  reopens; reads end with NO_SPACE once the journal's service share is
+  used").
+
+BLOCKING: B1-doc above (Durability.md:250).
+NON-BLOCKING: the missing-segment test above; the fsservice -race run needs
+  -timeout over 10 min (694 s); merge 765 from main before merging (clean).
+Verdict: BLOCKED (only B1-doc; B2 and B3 PASS)
+```
