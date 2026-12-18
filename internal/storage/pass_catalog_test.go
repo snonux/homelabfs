@@ -2,6 +2,7 @@ package storage
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -152,4 +153,32 @@ func TestPassCatalogConfirmsBeforeBlocking(t *testing.T) {
 			t.Fatalf("confirmation met a commit: %+v, %v, block %q", r, err, f.store.PassStatus().Blocked)
 		}
 	})
+}
+
+// TestPassCatalogSkipsRaiseOverdue (review s4b2 (b)): a catalog check that
+// meets a commit on every attempt is skipped; consecutive skipped passes
+// are counted, and at MaxCatalogSkips the pass report is overdue. A pass
+// whose catalog check completes resets the count.
+func TestPassCatalogSkipsRaiseOverdue(t *testing.T) {
+	f, _ := passFixture(t, "simulator")
+	commitAll(t, f)
+	next := uint64(60)
+	o := quick
+	o.MaxCatalogSkips = 2
+	o.duringCatalog = func() {
+		f.apply(f.create(fmt.Sprintf("s%d", next), fsapi.Directory, objectID(next)))
+		next++
+		commitAll(t, f)
+	}
+	for pass, wantOverdue := range []bool{false, true, true} {
+		r, err := f.store.VerifyPass(t.Context(), o)
+		s := f.store.PassStatus()
+		if err != nil || !r.CatalogSkipped || r.Overdue != wantOverdue || s.CatalogSkips != pass+1 || s.Last.Overdue != wantOverdue {
+			t.Fatalf("pass %d: %+v, %v, status %+v; want %d skips, overdue %v", pass, r, err, s, pass+1, wantOverdue)
+		}
+	}
+	o.duringCatalog = nil
+	if r, err := f.store.VerifyPass(t.Context(), o); err != nil || r.Overdue || f.store.PassStatus().CatalogSkips != 0 {
+		t.Fatalf("completed check: %+v, %v, %d skips; want reset", r, err, f.store.PassStatus().CatalogSkips)
+	}
 }

@@ -14,6 +14,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
 )
 
 func adminFixture(t *testing.T, hooks bool) (Config, string, *localService, *adminService) {
@@ -259,5 +260,21 @@ func TestAdminStatusRefusesAnotherNode(t *testing.T) {
 	var out bytes.Buffer
 	if err := Run(t.Context(), []string{"status", "--config", name}, &out, &out); err == nil || err.Error() != "admin status target mismatch" || out.Len() != 0 {
 		t.Fatalf("status for another node: %v %q", err, out.String())
+	}
+}
+
+// TestAdminStatusShowsCatalogSkips (review s4b2 (b)): the admin status
+// shows the pass's overdue alert and the consecutive skipped catalog
+// checks.
+func TestAdminStatusShowsCatalogSkips(t *testing.T) {
+	var o fsservice.Status
+	o.State = fsservice.Serving
+	o.Pass.CatalogSkips, o.Pass.Last.Overdue = 4, true
+	raw, err := json.Marshal(volumeStatus("v", "g", o))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(raw, []byte(`"pass_overdue":true`)) || !bytes.Contains(raw, []byte(`"catalog_checks_skipped":4`)) || !bytes.Contains(raw, []byte(`"state":"SERVING"`)) {
+		t.Fatalf("admin volume status %s", raw)
 	}
 }

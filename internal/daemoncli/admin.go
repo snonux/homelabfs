@@ -63,9 +63,8 @@ func startAdmin(ctx context.Context, c Config, l *localService, nfs func(context
 		if err := ctx.Err(); err != nil {
 			return admin.Status{}, err
 		}
-		observation := l.service.Status()
-		states := map[fsservice.State]string{fsservice.Recovering: "RECOVERING", fsservice.Serving: "SERVING", fsservice.Blocked: "BLOCKED"}
-		return admin.Status{NodeID: c.NodeID, TestHooksEnabled: c.EnableTestHooks, EnabledFaults: l.faults.enabled(), Volumes: []admin.VolumeStatus{{VolumeID: c.VolumeID, Generation: generation, State: states[observation.State], WaitReason: observation.WaitReason, Profile: validationName, NormalPublication: false, SourcePosition: adminPosition(observation.SourcePosition), AppliedPosition: adminPosition(observation.AppliedPosition), BackingSlots: observation.BackingSlots}}}, nil
+		volume := volumeStatus(c.VolumeID, generation, l.service.Status())
+		return admin.Status{NodeID: c.NodeID, TestHooksEnabled: c.EnableTestHooks, EnabledFaults: l.faults.enabled(), Volumes: []admin.VolumeStatus{volume}}, nil
 	}, NFS: nfs})
 	if err != nil {
 		return nil, err
@@ -78,4 +77,13 @@ func adminPosition(p fsapi.Position) *admin.Position {
 		return nil
 	}
 	return &admin.Position{Volume: p.Volume.String(), Generation: p.Generation.String(), Configuration: p.Configuration.String(), Epoch: p.Epoch, Sequence: p.Sequence}
+}
+
+// volumeStatus is the admin view of one service observation.
+func volumeStatus(volumeID, generation string, o fsservice.Status) admin.VolumeStatus {
+	states := map[fsservice.State]string{fsservice.Recovering: "RECOVERING", fsservice.Serving: "SERVING", fsservice.Blocked: "BLOCKED"}
+	return admin.VolumeStatus{VolumeID: volumeID, Generation: generation, State: states[o.State], WaitReason: o.WaitReason,
+		Profile: validationName, NormalPublication: false, SourcePosition: adminPosition(o.SourcePosition),
+		AppliedPosition: adminPosition(o.AppliedPosition), BackingSlots: o.BackingSlots,
+		PassOverdue: o.Pass.Last.Overdue, CatalogChecksSkipped: o.Pass.CatalogSkips}
 }

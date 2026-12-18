@@ -41,7 +41,8 @@ import (
 // (records / SliceRecords) x SlicePause plus the time to read every stored
 // block once: with the defaults, 10 ms per 64 MiB of payload, so 1 TiB takes
 // under 3 minutes of pauses plus one read of the data. A pass longer than
-// Target (24 h, D7) sets the overdue alert in PassStatus.
+// Target (24 h, D7) sets the overdue alert in PassStatus, and so do
+// MaxCatalogSkips passes in a row whose catalog check was skipped.
 
 // PassOptions pace the background pass. Zero fields take the defaults.
 type PassOptions struct {
@@ -52,6 +53,9 @@ type PassOptions struct {
 	MaxBusyWait  time.Duration // most a slice waits for load to end (default 2 s)
 	Target       time.Duration // alert when a pass takes longer (default 24 h)
 	Interval     time.Duration // RunPass: pause between passes (default 1 min)
+	// MaxCatalogSkips: consecutive passes whose catalog check met a
+	// commit on every attempt before the report is overdue (default 3).
+	MaxCatalogSkips int
 
 	// betweenLooks runs between the read of a group's blocks and the
 	// second look (tests).
@@ -83,6 +87,9 @@ func (o *PassOptions) defaults() {
 	if o.Interval == 0 {
 		o.Interval = time.Minute
 	}
+	if o.MaxCatalogSkips <= 0 {
+		o.MaxCatalogSkips = 3
+	}
 }
 
 // PassReport describes one full pass.
@@ -105,6 +112,9 @@ type PassStatus struct {
 	Last    PassReport
 	Passes  int
 	Blocked string // set when a confirmed mismatch blocked the store
+	// CatalogSkips counts the consecutive passes whose catalog check was
+	// skipped (CatalogSkipped); a completed check resets it.
+	CatalogSkips int
 }
 
 type passState struct {
@@ -113,6 +123,7 @@ type passState struct {
 	last   PassReport
 	passes int
 	block  string
+	skips  int // consecutive skipped catalog checks
 }
 
 // ErrBlocked reports a store the pass blocked after a confirmed mismatch.
@@ -122,7 +133,7 @@ var ErrBlocked = fmt.Errorf("%w: store blocked by a confirmed integrity mismatch
 func (s *Store) PassStatus() PassStatus {
 	s.pass.status.Lock()
 	defer s.pass.status.Unlock()
-	return PassStatus{s.pass.last, s.pass.passes, s.pass.block}
+	return PassStatus{s.pass.last, s.pass.passes, s.pass.block, s.pass.skips}
 }
 
 // RunPass runs passes until ctx ends. It returns the error that blocked the
@@ -175,6 +186,15 @@ func (s *Store) VerifyPass(ctx context.Context, o PassOptions) (PassReport, erro
 	r.Finished = time.Now()
 	r.Overdue = r.Finished.Sub(r.Started) > o.Target
 	s.pass.status.Lock()
+	switch {
+	case r.CatalogSkipped:
+		s.pass.skips++
+	case r.CatalogEpoch != 0:
+		s.pass.skips = 0
+	}
+	// A catalog check skipped pass after pass is overdue too: an index
+	// fault outside the sealed values would go unseen (review s4b2).
+	r.Overdue = r.Overdue || s.pass.skips >= o.MaxCatalogSkips
 	s.pass.last, s.pass.passes = r, s.pass.passes+1
 	s.pass.status.Unlock()
 	return r, nil

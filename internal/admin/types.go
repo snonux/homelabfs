@@ -51,8 +51,13 @@ type VolumeStatus struct {
 	SourcePosition    *Position `json:"source_position"`
 	AppliedPosition   *Position `json:"applied_position"`
 	BackingSlots      uint64    `json:"backing_slots"`
-	SyncPosition      *Position `json:"sync_position"`
-	AsyncPosition     *Position `json:"async_position"`
+	// PassOverdue is the overdue alert of the last background pass (too
+	// long, or the catalog check skipped too many passes in a row);
+	// CatalogChecksSkipped counts those consecutive skips (S4b).
+	PassOverdue          bool      `json:"pass_overdue"`
+	CatalogChecksSkipped int       `json:"catalog_checks_skipped"`
+	SyncPosition         *Position `json:"sync_position"`
+	AsyncPosition        *Position `json:"async_position"`
 }
 
 // Status contains local daemon observations, not distributed readiness evidence.
