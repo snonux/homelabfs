@@ -3,8 +3,8 @@
 > **What:** the crash harness `internal/storage/storagecrash` of
 > [Storage-core-S4-plan](Storage-core-S4-plan.md) 4.4: named crash points,
 > SIGKILL of a child process at a named point, reopen and compare with the
-> acknowledged model; its hook x outcome table and two findings (F1, F2,
-> both fixed by task b65).
+> acknowledged model; its hook x outcome table and three findings (F1, F2,
+> both fixed by task b65; F3, found by task d65, a known failure).
 > **When:** before S5 adds the journal mark to the record, when adding a
 > crash point, or when touching segment rotation or start.
 > **Sections:** how it works; coverage table; findings; gaps.
@@ -47,6 +47,17 @@ Task a65, 2026-12-18, cloud container (`uname -n`: `vm`), on main at
   sent visible, the in-flight command all or nothing, and applied when its
   frame was durable before the point (the apply boundaries and the store's
   apply points). Every crashed workspace must still be on disk.
+- **Reclaims (task d65).** At each reopen the committed catalog totals
+  count every object the workload created and removed exactly once:
+  retired (its reclaim applied once) or still an orphan, never both, never
+  twice (`checkReclaims`). After a `reap` kill the reopened service's start
+  sweep must apply the reclaim (`waitReclaimed`), and the second reopen
+  must show no orphan.
+- **Verdict (task d65).** `TestCrashCoverage` and `TestCrashSeeds` judge
+  every result by one rule (`verdict`, pinned by `TestVerdict`): a reopen
+  refusal fails at every point, inside a rotation or not (the b65 rule;
+  a65's F1/F2 outcomes are unknown outcomes and fail); only the seeds may
+  miss their point.
 - **Coverage rule.** `TestCrashCoverage` fails if a registered point has
   no case and no named delegate, if a case does not reach its point, or if
   an outcome is not allowed for that point.
@@ -54,9 +65,16 @@ Task a65, 2026-12-18, cloud container (`uname -n`: `vm`), on main at
   error at `storage.index-keep` skips the removal at start). It must fail
   at least one case; it fails all six (the format of the fresh replay
   finds the old catalog in the index: `fresh replay destination: INVALID`).
-- **Time.** The table (40 cases, parallel) runs in about 3 s without
-  `-race`; `TestCrashSeeds` runs 8 seeds (none under `-short`);
-  `HFS_CRASH_SEEDS=N` is the soak (60 seeds: about 5 s).
+- **Hard-limit wait in flight (task d65).** Besides the case killed at the
+  first hit, `hard-limit-wait#0/live/inflight` blocks each hit in turn and
+  kills at the first one reached while a client's mutating command is sent
+  and not acknowledged (plan 4.2: the waiting command is not acknowledged);
+  `verdict` fails it if nothing was in flight.
+- **Time.** The table (41 cases, parallel) runs in about 4 s without
+  `-race`; `TestCrashSeeds` runs 200 seeds (plan 4.4; none under
+  `-short`), 18 to 22 s on the 4-CPU cloud container without `-race`
+  (task d65, three runs); `HFS_CRASH_SEEDS=N` changes the count. The seeds
+  draw from the reached points and the three rotation stages.
 
 ## Coverage table
 
@@ -78,7 +96,7 @@ between runs.
 | storage.commit-meta | 2 | 1 | 1 | 0 |  |
 | storage.commit-reread | 2 | 1 | 1 | 0 |  |
 | storage.layer-dropped | 2 | 1 | 1 | 0 |  |
-| storage.hard-limit-wait | 1 | 1 | 0 | 0 |  |
+| storage.hard-limit-wait | 2 | 1 | 1 | 0 |  |
 | storage.index-reset | 1 | 1 | 0 | 0 |  |
 | storage.index-keep | - | - | - | - | delegated: `TestStaleIndexMutantDies` |
 | segment.before-rename | 2 | 2 | 0 | 0 |  |
@@ -115,6 +133,28 @@ cases (see [Durability](../spec/Durability.md#interrupted-segment-rotation-task-
   it, a torn frame of another kind, a corrupt SEAL before it, or an empty
   first segment is still refused (mutants in
   `internal/journal/segment/rotation_cut_test.go`).
+
+- **F3 (known failure, found by task d65): a kill inside a create's
+  reservation file write refuses every reopen** (`INVALID`).
+  `fsservice.reserve` creates `allocation-<id>.hfr` with `O_EXCL`, then
+  writes its 104 bytes, syncs it and the directory. A SIGKILL in between
+  (here: a commit-point kill off the worker while the client's create
+  reserves) leaves an empty or short file, and `loadReservations` refuses
+  any file that is not exactly 104 valid bytes. The create never reached
+  the journal, so nothing confirmed is at stake, but the volume cannot be
+  opened without an operator. Found by the 200 seeds
+  (`layer-dropped#3/live/seed236`; `commit-meta#3`, seed 236, 76 ops,
+  fails about 3 in 20 runs); it reproduces on main at `32866c0`.
+  Default taken (test-only task): the harness accepts exactly this shape
+  as the outcome `killed in a reservation write, reopen refused (known
+  failure d65-F3)` (INVALID, the in-flight command a create, one reservation
+  file shorter than 104 bytes); any other refusal still fails.
+  `TestTornReservationReopens` pins it deterministically (an empty and a
+  50-byte torn file next to a served volume) and is skipped as a known
+  failure; it fails once the volume reopens, to have the mark
+  (`tornKnown`) cleared. The fix (write and sync a temporary name, then
+  rename; or drop a torn reservation, whose create cannot be in the
+  journal) needs its own task.
 
 ## Gaps
 
