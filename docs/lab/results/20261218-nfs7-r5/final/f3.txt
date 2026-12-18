@@ -1,0 +1,58 @@
+== 2026-12-18T19:53:57Z read-only end state after the STOP and rollback
+== vm list
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC             AUTO     STATE
+freebsd    default    bhyveload  4    1G      -               No       Stopped
+iom1       default    uefi       2    2G      -               No       Stopped
+iom2       default    uefi       2    2G      -               No       Stopped
+iom3       default    uefi       2    2G      -               No       Stopped
+rocky      default    uefi       4    12G     127.0.0.1:5900  Yes [1]  Running (51157)
+hfs-test0  hfslab     bhyveload  2    2G      -               No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -               No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -               No       Stopped
+== vmm
+rocky
+== swap
+Device          1K-blocks     Used    Avail Capacity
+/dev/ada0p3       2097152        0  2097152     0%
+== switch list
+NAME    TYPE      IFACE      ADDRESS          PRIVATE  MTU  VLAN  PORTS
+public  manual    vm-public  n/a              no       n/a  n/a   n/a
+hfslab  standard  vm-hfslab  172.31.253.1/24  no       -    -     -
+hfsnfs  standard  vm-hfsnfs  172.31.254.1/24  no       -    -     -
+== forwarding
+net.inet.ip.forwarding: 0
+== rocky.conf
+b0ed1e08fd822b1e0194d05a2405bb9ae12c6cb42586119fc37280bb2906fb13
+network0_mac: 58:9c:fc:4c:38:84
+network0_switch: public
+network0_type: virtio-net
+network1_mac: 58:9c:fc:0a:55:02
+network1_switch: hfsnfs
+network1_type: virtio-net
+== last bhyve devices
+2026-12-18T21:51:01+02:00:  [bhyve devices: -s 0,hostbridge -s 31,lpc -s 0:4:0,nvme,/zroot/bhyve/rocky/disk0.img -s 0:5:0,virtio-net,tap0,mac=58:9c:fc:4c:38:84 -s 0:5:1,virtio-net,tap1,mac=58:9c:fc:0a:55:02 -s 0:6:0,fbuf,tcp=127.0.0.1:5900,vga=io]
+== run dirs
+/var/tmp/hfs-nfs7-keep
+/var/tmp/hfs-nfs7-nfs7-20261218-r5
+== run dir
+/var/tmp/hfs-nfs7-keep:
+total 20
+drwx------   4 root wheel   4 Dec 18 21:49 .
+drwxrwxrwt  97 root wheel 111 Dec 18 21:50 ..
+drwx------   2 root wheel   5 Dec 18 17:52 nfs7-20261218-r3
+drwx------   2 root wheel   5 Dec 18 21:49 nfs7-20261218-r5
+
+/var/tmp/hfs-nfs7-nfs7-20261218-r5:
+total 62
+drwx------   4 root wheel   6 Dec 18 21:50 .
+drwxrwxrwt  97 root wheel 111 Dec 18 21:50 ..
+drwx------   2 root wheel   4 Dec 18 21:50 bin
+-rw-r--r--   1 root wheel  65 Dec 18 21:50 bin.sha256
+-rw-r--r--   1 root wheel 185 Dec 18 21:53 serve.journal
+drwx------   4 root wheel   7 Dec 18 21:53 w6
+== daemons
+none
+== port 32049
+end
+== pf anchors
+       0

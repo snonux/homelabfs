@@ -1,0 +1,57 @@
+==== WINDOW 2026-12-18T19:50:11Z: W5 (a) dry run
+== W5 2026-12-18T19:50:11Z dry run
+admitted: available 15058504872 bytes
+would run: vm start hfs-test0
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
++ vms.sh --approved-action start-guest0; the guest tests; vms.sh --approved-action stop-lab
+RESULT PASS W5
+==== WINDOW 2026-12-18T19:50:17Z: W5 (b) comparison with plan §6 W5 and §2 phase B
+- admission for hfs-test0 alone: Rocky, freebsd, hfs-test1/2, iom1-3 stopped, no other vmm context, swap 0, available 15058504872 B >= 6 GiB: MATCH
+- printed: start-guest0, the guest tests (root and nobody), stop-lab: MATCH
+Verdict: MATCH -> (c) apply.
+==== WINDOW 2026-12-18T19:50:17Z: W5 (c) apply
+== W5 2026-12-18T19:50:17Z apply
+admitted: available 15058626944 bytes
+would run: vm start hfs-test0
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+admitted: available 15059446144 bytes
+Starting hfs-test0
+  * found guest in /zroot/bhyve/homelabfs-lab/hfs-test0
+  * booting...
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+Sending ACPI shutdown to hfs-test0
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+RESULT PASS W5
+==== WINDOW 2026-12-18T19:50:52Z: W5 (d) result: PASS. hfs-test0 alone (FreeBSD 15.1-RELEASE), nfsfront.test SHA-256 a20cee31 = plan; --- PASS: TestSendQueueCountsUnacknowledgedBytes and PASS as root (0.02s) and as nobody (0.03s), no SKIP; guest run dir removed; stop-lab: hfs-test0 Stopped. Expected (§6 W5): MATCH.

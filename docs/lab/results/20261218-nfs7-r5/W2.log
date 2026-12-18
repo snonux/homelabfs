@@ -1,0 +1,31 @@
+==== WINDOW 2026-12-18T19:49:22Z: W2 (a) dry run
+== W2 2026-12-18T19:49:22Z dry run
++ vms.sh --approved-action stop-rocky
+RESULT PASS W2
+==== WINDOW 2026-12-18T19:49:30Z: W2 (b) comparison with plan §6 W2
+- replication idle, who empty, iormesh clean (W2-iormesh.txt), '+ vms.sh --approved-action stop-rocky': MATCH
+Verdict: MATCH -> (c) apply.
+==== W2 vm list before (ssh f3 doas -n vm list):
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC             AUTO     STATE
+freebsd    default    bhyveload  4    1G      -               No       Stopped
+iom1       default    uefi       2    2G      -               No       Stopped
+iom2       default    uefi       2    2G      -               No       Stopped
+iom3       default    uefi       2    2G      -               No       Stopped
+rocky      default    uefi       4    12G     127.0.0.1:5900  Yes [1]  Running (42570)
+hfs-test0  hfslab     bhyveload  2    2G      -               No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -               No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -               No       Stopped
+==== WINDOW 2026-12-18T19:49:30Z: W2 (c) apply
+== W2 2026-12-18T19:49:31Z apply
+Sending ACPI shutdown to rocky
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+RESULT PASS W2
+==== WINDOW 2026-12-18T19:49:42Z: W2 (d) result: PASS. rocky Stopped, no vmm context (W2-after.txt); clean ACPI stop, never forced.

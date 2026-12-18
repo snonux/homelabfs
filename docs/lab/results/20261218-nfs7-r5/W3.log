@@ -1,0 +1,31 @@
+==== WINDOW 2026-12-18T19:49:42Z: W3 (a) dry run
+== W3 2026-12-18T19:49:42Z dry run
+DRY RUN: nothing is changed (add --apply)
++ vm switch create -a 172.31.254.1/24 hfsnfs
+pf: no anchor given; no pf change (plan section 9)
+DRY RUN: nothing is changed (add --apply)
++ cp -p /zroot/bhyve/rocky/rocky.conf /var/tmp/hfs-nfs7-keep/nfs7-20261218-r5/rocky.conf.before
++ chmod 0600 /var/tmp/hfs-nfs7-keep/nfs7-20261218-r5/rocky.conf.before
++ sysrc -f /zroot/bhyve/rocky/rocky.conf network1_type=virtio-net network1_switch=hfsnfs network1_mac=58:9c:fc:0a:55:02
++ copy f3:/var/tmp/hfs-nfs7-keep/nfs7-20261218-r5/rocky.conf.before (read-only) to /home/paul/git/homelabfs/.claude/worktrees/agent-a2710ac7297690ae8/docs/lab/results/20261218-nfs7-r5/W3/rocky.conf.before and .sha256; its SHA-256 must be W0's c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581
+RESULT PASS W3
+==== WINDOW 2026-12-18T19:49:49Z: W3 (b) comparison with plan §6 W3
+- vm switch create -a 172.31.254.1/24 hfsnfs (no uplink, no NAT): MATCH; no pf change (no anchor, §9): MATCH
+- byte copy to keep/<run>/rocky.conf.before 0600, sysrc of exactly the three network1 keys: MATCH
+- second copy into $E/W3/ with SHA-256 = W0's (now done by the tool, r3 fix): MATCH
+Verdict: MATCH -> (c) apply.
+==== WINDOW 2026-12-18T19:49:49Z: W3 (c) apply
+== W3 2026-12-18T19:49:49Z apply
++ vm switch create -a 172.31.254.1/24 hfsnfs
+PASS switch-apply
+pf: no anchor given; no pf change (plan section 9)
++ cp -p /zroot/bhyve/rocky/rocky.conf /var/tmp/hfs-nfs7-keep/nfs7-20261218-r5/rocky.conf.before
++ chmod 0600 /var/tmp/hfs-nfs7-keep/nfs7-20261218-r5/rocky.conf.before
++ sysrc -f /zroot/bhyve/rocky/rocky.conf network1_type=virtio-net network1_switch=hfsnfs network1_mac=58:9c:fc:0a:55:02
+network1_type:  -> virtio-net
+network1_switch:  -> hfsnfs
+network1_mac:  -> 58:9c:fc:0a:55:02
+PASS nic-apply
+W3: second copy /home/paul/git/homelabfs/.claude/worktrees/agent-a2710ac7297690ae8/docs/lab/results/20261218-nfs7-r5/W3/rocky.conf.before, SHA-256 c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581 (W0's)
+RESULT PASS W3
+==== WINDOW 2026-12-18T19:49:55Z: W3 (d) result: PASS. hfsnfs 172.31.254.1/24, no ports, forwarding 0; diff: only the three network1 keys; second copy SHA-256 = W0 (W3/); W3/state.txt.

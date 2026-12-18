@@ -1,0 +1,23 @@
+# replication after the window, read-only, 2026-12-18T19:54:36Z
+Job: f3_to_f2_freebsd
+Type: push
+
+Replication:
+   Attempt #1
+   Status: done
+   Last Run: 2026-12-18 21:53:22 +0200 EET (lasted 3s)
+     zroot/bhyve/freebsd                 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab           DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab/hfs-test0 DONE (step 1/1, 11.2 MiB/11.7 MiB) 
+     zroot/bhyve/homelabfs-lab/hfs-test1 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab/hfs-test2 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/rocky                   DONE (step 1/1, 5.7 MiB/8.0 MiB) 
+   
+Pruning Sender:
+repl_done rc=0
+## newest snapshot @zrepl_20261218_195318_000: guid on f3 and f2 (read-only)
+zroot/bhyve/homelabfs-lab@zrepl_20261218_195318_000 f3=4852843070493542967 f2=4852843070493542967 MATCH
+zroot/bhyve/homelabfs-lab/hfs-test0@zrepl_20261218_195318_000 f3=2207870648172513623 f2=2207870648172513623 MATCH
+zroot/bhyve/homelabfs-lab/hfs-test1@zrepl_20261218_195318_000 f3=8659818200225471664 f2=8659818200225471664 MATCH
+zroot/bhyve/homelabfs-lab/hfs-test2@zrepl_20261218_195318_000 f3=1658853580710595267 f2=1658853580710595267 MATCH
+zroot/bhyve/rocky@zrepl_20261218_195318_000 f3=16637097769556815508 f2=16637097769556815508 MATCH

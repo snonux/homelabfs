@@ -1,0 +1,45 @@
+== 2026-12-18T19:53:58Z read-only end state
+== uname
+5.14.0-741.35.1.el9_9.x86_64
+/boot/vmlinuz-5.14.0-741.35.1.el9_9.x86_64
+ 21:53:58 up 2 min,  0 users,  load average: 0.08, 0.04, 0.01
+== addr
+lo               UNKNOWN        127.0.0.1/8 ::1/128 
+enp0s5           UP             10.20.0.123/24 
+enp0s5f1         UP             fe80::f3b2:6857:a885:d324/64 
+wg0              UNKNOWN        192.168.2.123/32 fd42:beef:cafe:2::123/64 
+== route
+default via 10.20.0.1 dev enp0s5 proto static metric 100 
+10.20.0.0/24 dev enp0s5 proto kernel scope link src 10.20.0.123 metric 100 
+192.168.2.110 dev wg0 scope link 
+== nm
+enp0s5:ethernet:connected:enp0s5
+enp0s5f1:ethernet:connecting (getting IP configuration):Wired connection 1
+lo:loopback:connected (externally):lo
+wg0:wireguard:connected (externally):wg0
+== lan
+ID_NET_LINK_FILE=/etc/systemd/network/10-hfs-lan.link
+== rpcbind
+disabled
+disabled
+disabled
+port 111: 0
+== nfs mounts
+end
+== nft tables
+table inet firewalld
+== who
+0
+== keep
+/var/tmp/hfs-nfs7-keep/:
+nfs7-20261218-r3
+nfs7-20261218-r5
+
+/var/tmp/hfs-nfs7-keep/nfs7-20261218-r3:
+10-hfs-lan.link
+dnf-assumeno.txt
+rocky.journal
+
+/var/tmp/hfs-nfs7-keep/nfs7-20261218-r5:
+rocky.journal
+/var/tmp/hfs-nfs7-keep

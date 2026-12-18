@@ -1,0 +1,14 @@
+==== WINDOW 2026-12-18T19:53:32Z: rollback (a) dry run
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+W3 rollback skipped: Rocky runs; NIC and switch stay (section 9) with the byte copy kept
+==== WINDOW 2026-12-18T19:53:45Z: rollback (b) comparison with plan §6 (Any STOP), §2 and §9
+- pin clear (no NFS mount ever made); unwind: volume w6 has no live lifetime (no daemon was started): MATCH
+- no W5c, guest already stopped (journal: guest0-started ... stopped): nothing to undo: MATCH
+- Rocky runs with network1: W3's rollback needs Rocky stopped and is skipped; NIC and switch stay with the byte copy kept (§9 "After the window": NIC, switch, nfs-utils, LAN pin kept): MATCH with the driver and §9
+- not done by this rollback, on purpose: a third Rocky stop to undo W3 (W5b's own STOP path names W3's rollback only for its listed failures: no start, no SSH, other kernel, lan-check failed; none happened). Left for the morning review.
+- applying it changes nothing on the hosts (serve stop of a lifetime that does not run); applied for the record as §6 says.
+==== WINDOW 2026-12-18T19:53:45Z: rollback (c) apply
+no live lifetime
+W3 rollback skipped: Rocky runs; NIC and switch stay (section 9) with the byte copy kept
+==== WINDOW 2026-12-18T19:55:02Z: rollback (d) result: done. Nothing changed on the hosts except serve.journal (stop of w6 with no lifetime, rc 0). End state in final/{f3,rocky}.txt; replication done, GUIDs of @zrepl_20261218_195318_000 equal on f3 and f2 (replication.txt).

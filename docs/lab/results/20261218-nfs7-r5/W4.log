@@ -1,0 +1,18 @@
+==== WINDOW 2026-12-18T19:49:55Z: W4 (a) dry run
+== W4 2026-12-18T19:49:55Z dry run
++ stage homelabfs (f8b64f8872c08653220117c3720353bed8a72af56d67a89a2e3f1819217d0edd) and nfs7-serve.sh into f3:/var/tmp/hfs-nfs7-nfs7-20261218-r5/bin
+DRY RUN: nothing is changed (add --apply)
++ check: /var/tmp/hfs-nfs7-nfs7-20261218-r5/bin/homelabfs is executable with SHA-256 f8b64f8872c08653220117c3720353bed8a72af56d67a89a2e3f1819217d0edd (made with --apply; checked then)
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261218-r5/w6
++ node-init, config (0600, 172.31.254.1:32049 for 172.31.254.2, 67108864 bytes), volume-init --disposable-validation
+RESULT PASS W4
+==== WINDOW 2026-12-18T19:50:00Z: W4 (b) comparison with plan §6 W4
+- staging of the reviewed homelabfs (SHA-256 = plan.json) and nfs7-serve.sh, the binary check deferred to --apply (r3 fix): MATCH
+- /var/tmp/hfs-nfs7-<run>/w6 mode 0700; node-init; config 0600 with nfs_listen 172.31.254.1:32049, nfs_client 172.31.254.2, 64 MiB; volume-init --disposable-validation: MATCH
+Verdict: MATCH -> (c) apply.
+==== WINDOW 2026-12-18T19:50:00Z: W4 (c) apply
+== W4 2026-12-18T19:50:00Z apply
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261218-r5/w6
+PASS volume-init /var/tmp/hfs-nfs7-nfs7-20261218-r5/w6
+RESULT PASS W4
+==== WINDOW 2026-12-18T19:50:11Z: W4 (d) result: PASS. volume w6 at f3:/var/tmp/hfs-nfs7-nfs7-20261218-r5/w6 (0700), config 0600 (listen 172.31.254.1:32049, client 172.31.254.2, 67108864 B), volume-init exit 0, staged homelabfs SHA-256 = plan (W4/volume.txt).

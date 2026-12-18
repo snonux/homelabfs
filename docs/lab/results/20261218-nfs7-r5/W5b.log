@@ -1,0 +1,36 @@
+==== WINDOW 2026-12-18T19:50:52Z: W5b (a) dry run
+== W5b 2026-12-18T19:50:52Z dry run
+admission: available 15057779472 bytes
++ vms.sh --approved-action start-rocky
++ slot check (vm-bhyve.log); wait for ssh; uname -r; ip -br link; nfs7-rocky.sh lan-check --with-nic
+RESULT PASS W5b
+==== WINDOW 2026-12-18T19:50:59Z: W5b (b) comparison with plan §6 W5b and §2 phase C
+- admission: all four FreeBSD VMs and iom1-3 stopped, no vmm context, no daemon, swap 0, available 15057779472 B >= 13 GiB: MATCH
+- printed: start-rocky; slot check; ssh; uname -r; ip -br link; lan-check --with-nic: MATCH
+Verdict: MATCH -> (c) apply.
+==== WINDOW 2026-12-18T19:50:59Z: W5b (c) apply
+== W5b 2026-12-18T19:50:59Z apply
+admission: available 15057194168 bytes
+Starting rocky
+  * found guest in /zroot/bhyve/rocky
+  * booting...
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+initramfs: -rw-r--r--   1 root     root        41440 Sep 12 15:54 usr/lib/modules/5.14.0-741.35.1.el9_9.x86_64/kernel/drivers/net/virtio_net.ko.xz
+initramfs: -rw-r--r--   1 root     root          763 Sep 12 15:54 usr/lib/systemd/network/99-default.link
+network1: enp0s5f1 (MAC 58:9c:fc:0a:55:02)
+PASS lan-check: 10.20.0.123 on enp0s5 (58:9c:fc:4c:38:84), named by /etc/systemd/network/10-hfs-lan.link, connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 bound by MAC
+RESULT PASS W5b
+==== WINDOW 2026-12-18T19:53:27Z: W5b (d) result: the tool says PASS (state.json W5b passed); the operator's comparison with §6 W5b finds a DIFFERENCE -> window STOP
+- MATCH: 0:5:1 virtio-net, no bus:slot:function twice (W5b-slots.txt); kernel 741.35.1 = W0; enp0s5 holds 10.20.0.123, named by 10-hfs-lan.link (journal: initramfs eth0->enp0s5f0, real root enp0s5f0->enp0s5: the .link held), bound by MAC; network1 = enp0s5f1, MAC 58:9c:fc:0a:55:02; nothing on 111.
+- DIFFERENCE 1: §6 expects the new interface "(enp0s5f1), down". Observed UP: NetworkManager made its default "Wired connection 1" (in-memory, /run, autoconnect yes, ipv4 auto) on enp0s5f1 and runs DHCP on the isolated hfsnfs switch in a loop ("connecting (getting IP configuration)"). No no-auto-default is set in /etc/NetworkManager. The plan's W5c connection (autoconnect no) does not expect a second, auto-activating profile on the same device.
+- DIFFERENCE 2 (effect on Rocky): NetworkManager-wait-online.service FAILED after 60 s (21:52:15 EET) because enp0s5f1 never got an address; wg-quick@wg0 (After network-online) started only at 21:52:16, so Rocky's wg0 was down for ~62 s after boot. It is up now. This repeats at every Rocky boot while network1 exists.
+- Evidence: W5b-rocky-after.txt, W5b-rocky-followup.txt (read-only).
+- Default (fail closed): the window ends here. Nothing more is applied (W5c not run). No hard mount was ever made.
