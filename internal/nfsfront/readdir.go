@@ -15,7 +15,9 @@ import (
 // bounded table from cookie to (directory, name). Cookies are numbered per
 // server instance and the cookie verifier is the instance's write verifier:
 // a cookie from an earlier instance, or one evicted from the table, answers
-// BAD_COOKIE, and the client restarts the listing. When the directory
+// BAD_COOKIE. For an evicted cookie a Linux client most likely ends the
+// listing short without an error (known limit, docs/NFS2-result.md
+// section 5). When the directory
 // changed since a cookie was issued, the listing resumes after the same name
 // at the current revision: entries added or removed meanwhile may or may not
 // appear, which POSIX allows, but no entry appears twice. "." and ".." are

@@ -61,8 +61,9 @@ cookie is 64 bits. The front end keeps a bounded FIFO table from cookie to
 instance's write verifier.
 
 - A cookie from an earlier server instance, of another directory, or
-  evicted from the table answers `BAD_COOKIE`; the client restarts the
-  listing.
+  evicted from the table answers `BAD_COOKIE`, never another listing's
+  entries. For an evicted cookie the Linux client's listing then most
+  likely ends short without an error (section 5, known limit).
 - If the directory changed since the cookie (the service answers Stale),
   the listing resumes after the same name at the current revision. Entries
   added or removed meanwhile may or may not appear (POSIX allows this); no
@@ -168,16 +169,36 @@ READDIRPLUS 2), so the steps did not pass on a local directory by mistake.
   `BAD_COOKIE`, never another listing's entries, because cookie numbers are
   not reused within a server instance
   (`TestReaddirCookieEvictedByAnotherListing`, table forced to 4 cookies).
-  It needs more than 16,384 entries listed between two pages of one
-  listing. **Linux recovery, from the source only** (`fs/nfs/dir.c`,
-  mainline 7.4-rc7, read 2026-12-18; not run on a kernel): when a page
-  cache fill gets `BAD_COOKIE`, the client drops the directory's page
-  cache, rewinds to cookie 0 and searches again by the file position, so
-  getdents resumes after the same number of entries. That is exact when the
-  directory did not change; if it changed, names may be missed or seen
-  twice. If the uncached retry (`uncached_readdir`) gets `BAD_COOKIE` again,
-  getdents returns end of directory: the listing ends short without an
-  error. A kernel test needs a forced small table in a lab build; not done.
+  It needs more than 16,384 cookies issued, by any listings of the
+  volume, between two READDIR calls of one listing.
+  **Known limit: on Linux the listing most likely ends short without an
+  error** (from the source only: `fs/nfs/dir.c`, mainline 7.4-rc7, read
+  2026-12-18 and checked by review q55 round 1; not run on a kernel).
+  When a page cache fill gets `BAD_COOKIE`, `find_and_lock_cache_page`
+  drops the directory's pages and `nfs_readdir_rewind_search` resets the
+  search, but `dir_cookie` keeps the old cookie. The refill from cookie 0
+  gets fresh cookie numbers (this server never reuses one), and
+  `nfs_readdir_search_array` searches by position only when `dir_cookie`
+  is 0, so the old cookie is not found: `BAD_COOKIE` with eof false.
+  `nfs_readdir` then tries `uncached_readdir` with that cookie, which was
+  issued no later than the refused one, so the FIFO table has evicted it
+  too: `BAD_COOKIE` again, and getdents returns end of directory. `ls` and
+  `find` see a partial directory and exit 0; `rm -rf` removes what it saw
+  and then fails at the directory's `rmdir` with `ENOTEMPTY`. A
+  kernel test needs a forced small table in a lab build; not done.
+  **Recommendation (not implemented, filed with q55):** a larger default
+  table only raises the threshold: each listing issues new cookies, so
+  repeated listings of small directories still evict a paused large one,
+  and memory grows (up to about 320 bytes per cookie). Per-directory
+  eviction stops other directories' listings from cutting one, but not
+  concurrent or repeated listings of the same directory. What makes the
+  Linux recovery path work is a cookie that is the same for the same entry
+  on every listing (for example a keyed hash of directory and name, with
+  collisions resolved in the table): the refill from cookie 0 then
+  reissues the old cookie, the client finds it in its cache, and the
+  listing resumes. Combined with per-directory accounting this removes the
+  short listing for an unchanged directory. It changes the cookie format
+  and needs its own task, test against the kernel path, and review.
 - **Leaked references are reported** (review 555 N3). A reference the front
   end failed to drop counts against the service's `Limits.Lookups` and
   `Limits.Handles`; enough of them make every later CREATE or MKDIR fail

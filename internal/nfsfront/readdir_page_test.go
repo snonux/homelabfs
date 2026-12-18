@@ -65,9 +65,10 @@ func TestReaddirFullServicePageIsNotEOF(t *testing.T) {
 
 // A cookie evicted by another listing answers BAD_COOKIE, never another
 // listing's entry (task q55, N2). Eviction is global FIFO over the
-// server's table; the test forces a table of 4 cookies. Linux then drops
-// its directory cache and restarts the listing (docs/NFS2-result.md,
-// section 5), so a restart from cookie 0 must list the whole directory.
+// server's table; the test forces a table of 4 cookies. A Linux client
+// most likely ends that listing short without an error (known limit,
+// docs/NFS2-result.md section 5); a new listing from cookie 0, as a
+// fresh opendir sends, must still list the whole directory.
 func TestReaddirCookieEvictedByAnotherListing(t *testing.T) {
 	setVar(t, &maxCookies, 4)
 	c := newRig(t, nil).dial()
@@ -110,7 +111,7 @@ func TestReaddirCookieEvictedByAnotherListing(t *testing.T) {
 	if p := c.readdir(false, b, pb.entries[1].cookie, pb.verf, 65536); p.status != nfs3OK || !slices.Equal(direntNames(p.entries), []string{"b3", "b4"}) {
 		t.Fatal("resume of b", p.status, direntNames(p.entries))
 	}
-	// The client's recovery: restart from cookie 0.
+	// A new listing from cookie 0 lists the whole directory.
 	if names := direntNames(c.list(false, a, 65536)); !slices.Equal(names, []string{"a1", "a2", "a3"}) {
 		t.Fatal("restart after BAD_COOKIE", names)
 	}
