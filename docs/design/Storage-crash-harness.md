@@ -3,8 +3,8 @@
 > **What:** the crash harness `internal/storage/storagecrash` of
 > [Storage-core-S4-plan](Storage-core-S4-plan.md) 4.4: named crash points,
 > SIGKILL of a child process at a named point, reopen and compare with the
-> acknowledged model; its hook x outcome table and two findings (F1, F2,
-> both fixed by task b65).
+> acknowledged model; its hook x outcome table and findings (F1, F2,
+> fixed by task b65; d65's F3, fixed by task f65).
 > **When:** before S5 adds the journal mark to the record, when adding a
 > crash point, or when touching segment rotation or start.
 > **Sections:** how it works; coverage table; findings; gaps.
@@ -81,6 +81,8 @@ between runs.
 | storage.hard-limit-wait | 1 | 1 | 0 | 0 |  |
 | storage.index-reset | 1 | 1 | 0 | 0 |  |
 | storage.index-keep | - | - | - | - | delegated: `TestStaleIndexMutantDies` |
+| storage.reservation-before-remove | - | - | - | - | delegated: `fsservice.TestTornReservationRemovalStages` (task f65) |
+| storage.reservation-after-remove | - | - | - | - | delegated: `fsservice.TestTornReservationRemovalStages` (task f65) |
 | segment.before-rename | 2 | 2 | 0 | 0 |  |
 | segment.before-create | 2 | 2 | 0 | 0 |  |
 | segment.after-create | 2 | 2 | 0 | 0 |  |
@@ -115,6 +117,15 @@ cases (see [Durability](../spec/Durability.md#interrupted-segment-rotation-task-
   it, a torn frame of another kind, a corrupt SEAL before it, or an empty
   first segment is still refused (mutants in
   `internal/journal/segment/rotation_cut_test.go`).
+- **F3 (task d65; handled by task f65): a kill inside `fsservice.reserve`
+  refused every reopen** (`INVALID`): the O_EXCL create left an empty or
+  short `allocation-*.hfr`. The start now removes exactly that unfinished
+  shape when no journal record cites the allocation, with a
+  directory-synced unlink between the two `storage.reservation-*` points
+  (see [Durability](../spec/Durability.md#unfinished-reservation-files-task-f65-2026-12-18)).
+  `TestTornReservationSeed` repeats d65's seed
+  `layer-dropped#3/live/seed236` (on main 8 of 20 runs refused before the
+  fix); `TestTornReservationReopens` plants an empty and a 50-byte file.
 
 ## Gaps
 

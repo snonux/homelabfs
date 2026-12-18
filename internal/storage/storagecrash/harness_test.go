@@ -499,6 +499,10 @@ var delegated = map[failpoint.Name]string{
 	failpoint.ApplyAfterRename:    "apply.TestEveryApplyBoundaryCrash (in-process, simulator crash)",
 	failpoint.ApplyAppliedDurable: "apply.TestEveryApplyBoundaryCrash (in-process, simulator crash)",
 	failpoint.StorageIndexKeep:    "TestStaleIndexMutantDies (the stale-index mutant)",
+	// Task f65: start points of the torn-reservation removal; the harness
+	// cannot tear a reservation write with SIGKILL on demand.
+	failpoint.ReservationBeforeRemove: "fsservice.TestTornReservationRemovalStages (in-process, simulator crash)",
+	failpoint.ReservationAfterRemove:  "fsservice.TestTornReservationRemovalStages (in-process, simulator crash)",
 }
 
 // runAll runs cases in parallel and returns their results by name.
@@ -537,6 +541,10 @@ func TestCrashCoverage(t *testing.T) {
 	src, err := os.ReadFile(filepath.Join("..", "..", "apply", "crash_test.go"))
 	if err != nil || !strings.Contains(string(src), "func TestEveryApplyBoundaryCrash(") {
 		t.Errorf("delegated test apply.TestEveryApplyBoundaryCrash is gone: %v", err)
+	}
+	src, err = os.ReadFile(filepath.Join("..", "..", "fsservice", "torn_reservation_test.go"))
+	if err != nil || !strings.Contains(string(src), "func TestTornReservationRemovalStages(") {
+		t.Errorf("delegated test fsservice.TestTornReservationRemovalStages is gone: %v", err)
 	}
 	results := runAll(t, cases, false)
 	type row struct {
