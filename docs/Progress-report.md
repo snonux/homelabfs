@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-18 13:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-18 13:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -314,3 +314,4 @@ working mount.
 | 12-18 12:05 | lab tool fixes merged after review round 4; fresh read-only W0 running on the lab; f65, g65, d65 and S5 part 1 in review or waiting; the failure seen once under load (i65) is the same bug as f65, by its branch title | none | nothing to steer |
 | 12-18 12:35 | second read-only W0 stopped, nothing changed: the three earlier tool faults pass on the real hosts; one new tool fault and three smaller points, being fixed; S5 part 1 sent back (five safety checks untested); f65, g65 in review | **blocker for the lab window, needs Paul: f2 does not answer (f0 and f1 neither, by ping from the laptop), so the lab cannot be replicated** | told Paul; the window waits for f2; nothing done on those hosts |
 | 12-18 13:05 | f65 merged (kill while a file is created: volume opens again); g65 passed its review; S5 part 1 in its second review; lab tools in review round 5 | lab window still waits for f2 (f0, f1, f2 give no ping from the laptop since at least 12:16Z) | nothing to steer |
+| 12-18 13:35 | no merge; S5 part 1 passed its second safety review; d65, g65 and S5 part 1 wait for the long test run after f65 (crash tests 50 times under load) | lab window still waits for f2 | nothing to steer |
