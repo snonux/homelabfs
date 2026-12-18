@@ -42,8 +42,9 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 RUN = W.RUN
 EVIDENCE = REPO / 'docs/lab/results/20261218-nfs7/W0-preflight/zrepl-full-0737.txt'
-LAN_MAC = '58:9c:fc:4c:38:84'
-NIC_MAC = '58:9c:fc:0a:55:02'
+LAN_MAC = fx.LAN_MAC
+NIC_MAC = fx.NIC_MAC
+L = fx.lan()  # Rocky's recorded LAN: interface, address, MAC, NM connection and binding
 
 
 # --- B3: the replication check -----------------------------------------------------
@@ -104,7 +105,8 @@ class Replication(unittest.TestCase):
     def test_missing_push_job_or_another_job_with_error_fails(self):
         no_push = self.real.replace('Job: f3_to_f2_freebsd', 'Job: something_else', 1)
         self.assertIn('rc=1', self.done(no_push).stdout)
-        third = self.real.replace('== end', 'Job: third\nType: snap\n   Status: ExecErr\n== end')
+        local = self.real[self.real.index('Job: local_zfs_snapshots'):self.real.index('== end')]
+        third = self.real.replace('== end', local.replace('local_zfs_snapshots', 'third') + '== end')  # the known error elsewhere
         self.assertIn('rc=1', self.done(third).stdout)
 
     def test_w0_checks_use_it(self):
@@ -131,13 +133,13 @@ class Iormesh(unittest.TestCase):
         self.assertIn('rc=0', self.b.run('admit_rocky "$T/s"; echo rc=$?').stdout)
         for vm in ('iom1', 'iom2', 'iom3'):
             with self.subTest(vm):
-                (self.b.t / 's').write_text(snap_iom(**{vm: 'Running (77)'}))
+                (self.b.t / 's').write_text(snap_iom(**{vm: fx.RUNNING}))
                 p = self.b.run('admit_rocky "$T/s"; echo rc=$?')
                 self.assertIn('rc=1', p.stdout)
                 self.assertIn('foreign VM %s' % vm, p.stdout)
 
     def test_w0_stops_on_a_running_iom_vm(self):
-        (self.b.t / 'f3').write_text(fx.vary(fx.f3_pre('A'), vm={'iom2': 'Running (77)'}))
+        (self.b.t / 'f3').write_text(fx.vary(fx.f3_pre('A'), vm={'iom2': fx.RUNNING}))
         (self.b.t / 'r').write_text(fx.rocky_pre('A'))
         p = self.b.run('w0_checks "$T/f3" "$T/r" 0; echo rc=$?')
         self.assertIn('rc=1', p.stdout)
@@ -233,17 +235,17 @@ class RockyHostKey(unittest.TestCase):
 # --- B1: the slot model ---------------------------------------------------------------------
 
 VMLOG_REAL = ''.join(l + '\n' for l in fx.section(fx.f3_a(), 'vm-bhyve.log'))  # recorded
-CONF_REAL = T.CONF.replace('-s 7:0,virtio-9p', '-s 0:7:0,virtio-9p')
+CONF_REAL = fx.rocky_conf_file()  # recorded (sysrc -a), in file form
 
 
 class SlotModel(unittest.TestCase):
     def setUp(self):
         self.r = T.Rig(self, 'nfs7-net.sh', {'vm': T.VM, 'ifconfig': T.IFCONFIG, 'sysrc': T.SYSRC})
+        T.f3_host(self.r)
         self.conf = self.r.path('zroot/bhyve/rocky/rocky.conf')
         self.conf.write_text(CONF_REAL)
         self.log = self.r.path('zroot/bhyve/rocky/vm-bhyve.log')
         self.log.write_text(VMLOG_REAL)
-        (self.r.fake / 'vm-list').write_text(T.vm_list())
 
     def net(self, *args):
         return self.r.run('dry-run', '--run', RUN, *args)
@@ -423,7 +425,7 @@ class W1bDryRun(unittest.TestCase):
         self.assertNotIn('stays stopped', p.stdout)
 
     def test_dry_run_still_refuses_what_the_stop_does_not_change(self):
-        (self.h.t / 'snap').write_text(fx.vary(fx.snapshot('A'), vm={'hfs-test0': 'Running (9)'}))
+        (self.h.t / 'snap').write_text(fx.vary(fx.snapshot('A'), vm={'hfs-test0': fx.RUNNING}))
         p = self.w1b()
         self.assertNotEqual(p.returncode, 0)
         self.assertIn('hfs-test0 is not stopped', p.stdout)
@@ -459,32 +461,50 @@ class LostSsh(unittest.TestCase):
 # --- B1: Rocky's LAN name pin (nfs7-rocky.sh) --------------------------------------------------------
 
 LAN_FAKES = dict(T.ROCKY_FAKES)
-LAN_FAKES['ip'] = T.LOG + '''case "$*" in
-"-o -4 addr show") echo "2: enp0s5    inet 10.20.0.123/24 brd 10.20.0.255 scope global noprefixroute enp0s5"; if test -f "$FAKE/nic"; then echo "3: enp0s5f1    inet 172.31.254.2/24 scope global enp0s5f1"; fi ;;
-"-o link show") echo "1: lo: <LOOPBACK> link/loopback 00:00:00:00:00:00"; echo "2: enp0s5: <UP> mtu 1500 link/ether 58:9c:fc:4c:38:84"; if test -f "$FAKE/nic"; then echo "3: enp0s5f1: <DOWN> mtu 1500 link/ether 58:9c:fc:0a:55:02"; fi ;;
+LAN_FAKES['ip'] = T.LOG + '''c=a; if test -f "$FAKE/nic"; then c=c; fi
+case "$*" in
+"-o -4 addr show") cat "$FAKE/addr-$c" ;;
+"-o link show") cat "$FAKE/link-$c" ;;
 *) : ;;
 esac'''
-LAN_FAKES['nmcli'] = T.LOG + '''f="$FAKE/nm"
+LAN_FAKES['nmcli'] = T.LOG + '''f="$FAKE/nm" u=$(cat "$FAKE/nm-uuid")
 case "$*" in
-"-g GENERAL.CON-UUID device show enp0s5") echo 0123-uuid ;;
-"-g connection.id connection show 0123-uuid") echo enp0s5 ;;
-"-g connection.interface-name connection show 0123-uuid") cat "$f-if" 2>/dev/null; true ;;
-"-g 802-3-ethernet.mac-address connection show 0123-uuid") cat "$f-mac" 2>/dev/null | sed 's/:/\\\\:/g' ;;
-"-g match.interface-name connection show 0123-uuid") cat "$f-match" 2>/dev/null; true ;;
-"connection modify 0123-uuid "*) shift 3; while [ $# -gt 0 ]; do case $1 in
+"-g GENERAL.CON-UUID device show $(cat "$FAKE/nm-dev")") echo "$u" ;;
+"-g connection.interface-name connection show $u") cat "$f-if" 2>/dev/null; true ;;
+"-g 802-3-ethernet.mac-address connection show $u") cat "$f-mac" 2>/dev/null | sed 's/:/\\\\:/g' ;;
+"-g match.interface-name connection show $u") cat "$f-match" 2>/dev/null; true ;;
+"connection modify $u "*) shift 3; while [ $# -gt 0 ]; do case $1 in
   connection.interface-name) printf '%s' "$2" > "$f-if" ;; 802-3-ethernet.mac-address) printf '%s' "$2" > "$f-mac" ;; esac; shift 2; done ;;
 esac'''
-LAN_FAKES['udevadm'] = T.LOG + 'if test -f "$FAKE/linkfile"; then echo "ID_NET_LINK_FILE=$(cat "$FAKE/linkfile")"; fi; echo ID_NET_NAME=enp0s5'
-LAN_FAKES['lsinitrd'] = T.LOG + 'echo usr/lib/systemd/network/99-default.link'
+LAN_FAKES['udevadm'] = T.LOG + 'cat "$FAKE/udev"'
+LAN_FAKES['lsinitrd'] = T.LOG + 'cat "$FAKE/lsinitrd"'
+
+
+def lan_host(rig):
+    """The fake Rocky's LAN answers: recorded (fx.lan(), the udev
+    properties) or built from recorded values (NOT_RECORDED)."""
+    nr = fx.NOT_RECORDED
+    files = {'addr-a': nr['ip -o -4 addr show'], 'addr-c': nr['ip -o -4 addr show (C)'],
+             'link-a': nr['ip -o link show'], 'link-c': nr['ip -o link show (C)'],
+             'nm-uuid': nr['nmcli GENERAL.CON-UUID'], 'nm-dev': L['if'],
+             'nm-if': L['bind_if'], 'nm-mac': L['bind_mac'], 'udev': fx.udev_lan(), 'lsinitrd': nr['lsinitrd']}
+    for name, text in files.items():
+        (rig.fake / name).write_text(text)
+
+
 LINK = 'etc/systemd/network/10-hfs-lan.link'
 LAN_READ_ONLY = T.READ_ONLY_CALLS + [r'ip -o -4 addr show', r'nmcli -g \S+ (device|connection) show \S+',
                                       r'udevadm info -q property /sys/class/net/\S+', r'lsinitrd ?']
 
 
+# Another MAC, recorded: f3's vm-public bridge (ifconfig in f3.txt).
+F3_PUBLIC_MAC = next(l.split()[1] for l in fx.section(fx.f3_a(), 'ifconfig') if l.strip().startswith('ether 58:9c:fc:10'))
+
+
 class LanPin(unittest.TestCase):
     def setUp(self):
         self.r = T.Rig(self, 'nfs7-rocky.sh', LAN_FAKES)
-        (self.r.fake / 'nm-if').write_text('enp0s5')
+        lan_host(self.r)
         self.link = self.r.root / LINK
         self.journal = self.r.root / 'var/tmp/hfs-nfs7-keep' / RUN / 'rocky.journal'
 
@@ -495,7 +515,7 @@ class LanPin(unittest.TestCase):
         p = self.rk('lan-pin')
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn('MACAddress=%s' % LAN_MAC, p.stdout)
-        self.assertIn('nmcli connection modify 0123-uuid', p.stdout)
+        self.assertIn('nmcli connection modify ' + L['uuid'], p.stdout)
         self.assertFalse(self.link.exists())
         for c in p.calls:
             self.assertTrue(any(re.fullmatch(x, c) for x in LAN_READ_ONLY), c)
@@ -505,20 +525,20 @@ class LanPin(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         text = self.link.read_text()
         self.assertIn('[Match]\nMACAddress=%s\n' % LAN_MAC, text)
-        self.assertIn('[Link]\nName=enp0s5\n', text)
+        self.assertIn('[Link]\nName=%s\n' % L['if'], text)
         self.assertEqual(oct(self.link.stat().st_mode & 0o777), '0o644')
         self.assertEqual((self.r.fake / 'nm-mac').read_text(), LAN_MAC)
         self.assertEqual((self.r.fake / 'nm-if').read_text(), '')
         j = self.journal.read_text()
         self.assertIn('intent lan-link', j)
-        self.assertIn('intent lan-conn uuid=0123-uuid if=enp0s5 mac=none', j)
+        self.assertIn('intent lan-conn uuid=%s if=%s mac=none' % (L['uuid'], L['bind_if']), j)
         p = self.rk('lan-pin', '--apply')  # again: nothing to do
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertFalse([c for c in p.calls if 'modify' in c])
         p = self.rk('lan-unpin', '--apply')
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertFalse(self.link.exists())
-        self.assertEqual((self.r.fake / 'nm-if').read_text(), 'enp0s5')
+        self.assertEqual((self.r.fake / 'nm-if').read_text(), L['bind_if'])
         self.assertEqual((self.r.fake / 'nm-mac').read_text(), '')
         self.assertIn('reboot', p.stdout)
 
@@ -531,8 +551,8 @@ class LanPin(unittest.TestCase):
 
     def test_refusals(self):
         cases = {
-            'foreign link file': lambda: self.r.path(LINK).write_text('[Match]\nMACAddress=x\n'),
-            'other MAC on the connection': lambda: (self.r.fake / 'nm-mac').write_text('58:9C:FC:00:00:09'),
+            'foreign link file': lambda: self.r.path(LINK).write_text('[Match]\nMACAddress=%s\n' % F3_PUBLIC_MAC),
+            'other MAC on the connection': lambda: (self.r.fake / 'nm-mac').write_text(F3_PUBLIC_MAC),
             'match.interface-name set': lambda: (self.r.fake / 'nm-match').write_text('enp*'),
         }
         for name, hook in cases.items():
@@ -558,7 +578,7 @@ class LanPin(unittest.TestCase):
         p = self.rk('lan-check')
         self.assertEqual(p.returncode, 1, p.stdout)  # no pin yet
         self.assertEqual(self.rk('lan-pin', '--apply').returncode, 0)
-        (self.r.fake / 'linkfile').write_text('/etc/systemd/network/10-hfs-lan.link')
+        (self.r.fake / 'udev').write_text(fx.NOT_RECORDED['udevadm (pinned)'])
         p = self.rk('lan-check')
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn('PASS lan-check', p.stdout)
@@ -568,13 +588,13 @@ class LanPin(unittest.TestCase):
         (self.r.fake / 'nic').touch()
         p = self.rk('lan-check', '--with-nic')
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn('enp0s5f1', p.stdout)
+        self.assertIn(fx.NIC_IF, p.stdout)
         for c in p.calls:
             self.assertTrue(any(re.fullmatch(x, c) for x in LAN_READ_ONLY), c)
 
     def test_lan_check_fails_when_the_name_moved(self):
         self.assertEqual(self.rk('lan-pin', '--apply').returncode, 0)
-        (self.r.fake / 'linkfile').write_text('/usr/lib/systemd/network/99-default.link')
+        (self.r.fake / 'udev').write_text(fx.udev_lan())  # as recorded: 99-default.link
         p = self.rk('lan-check')
         self.assertEqual(p.returncode, 1)
         self.assertIn('10-hfs-lan.link', p.stderr)

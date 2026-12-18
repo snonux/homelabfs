@@ -881,11 +881,11 @@ class Preflight(unittest.TestCase):
             'Rocky found stopped': fx.f3_pre('B'),
             'M0 ': fx.vary(f3, sysctl={'vm.stats.vm.v_free_count': 0, 'vm.stats.vm.v_inactive_count': 0,
                                        'kstat.zfs.misc.arcstats.size': 527494912}),
-            'already in f3 routes': fx.vary(f3, add={'routes': ['172.31.254.0/24    link#9             U          vm-hfsnfs']}),
+            'already in f3 routes': fx.vary(f3, add={'routes': [fx.NOT_RECORDED['route hfsnfs'].rstrip()]}),
             'network1 keys': fx.vary(f3, sections={'rocky.conf': fx.section(fx.f3_c(), 'rocky.conf')}),
             'no record explains': fx.vary(f3, add={'run dirs': ['/var/tmp/hfs-nfs7-old']}),
             'replication is not DONE': fx.vary(f3, sections={'zrepl': fx.section(outage, 'zrepl')}),
-            'listens on 32049': fx.vary(f3, sections={'sockstat': ['root     homelabfs  1 3  tcp4  *:32049  *:*']}),
+            'listens on 32049': fx.vary(f3, sections={'sockstat': [fx.NOT_RECORDED['sockstat daemon'].replace('@PID@', '1').rstrip()]}),
         }
         for msg, text in bad.items():
             with self.subTest(msg):
