@@ -31,6 +31,11 @@ const (
 	// leaving an empty next segment; a second child starts the volume again
 	// and is killed at the hook inside that start's recovery (task b65).
 	armRestart = "restart"
+	// armRecover (task k55, S5): a first child with Reuse on is killed at
+	// apply.after_apply (CutNth), leaving a journal suffix after the last
+	// committed record; a second child reuses the workspace and is killed
+	// at the hook inside its recovery (recover.*).
+	armRecover = "recover"
 )
 
 // crashCase is one SIGKILL at the Nth hit of Hook.
@@ -45,12 +50,18 @@ type crashCase struct {
 	Ops        int
 	// CutNth is the segment.after-create hit of armRestart's first child.
 	CutNth uint64
+	// Reuse runs the case with storage.Config.Reuse on (task k55, S5):
+	// every start reuses the latest workspace (reuse_test.go).
+	Reuse bool
 }
 
 func (c crashCase) name() string {
 	s := fmt.Sprintf("%s#%d/%s", strings.TrimPrefix(string(c.Hook), "storage."), c.Nth, c.Arm)
 	if c.CutNth != 0 {
 		s += fmt.Sprintf("/cut%d", c.CutNth)
+	}
+	if c.Reuse {
+		s += "/reuse"
 	}
 	if c.Seed != 1 {
 		s += fmt.Sprintf("/seed%d", c.Seed)
@@ -62,6 +73,9 @@ func (c crashCase) name() string {
 // the hook is reached on the worker: the apply boundaries and the store's
 // own apply points all follow the journal fsync of that command.
 func (c crashCase) durable() bool {
+	if c.Arm == armRecover {
+		return true // the first child died after the apply of a durable frame
+	}
 	switch c.Hook {
 	case failpoint.ApplyBeforeApply, failpoint.ApplyAfterApply, failpoint.StorageOverlayBuilt,
 		failpoint.StoragePayloadWritten, failpoint.StorageSumUpdated, failpoint.StorageApplyMerged:
@@ -153,7 +167,7 @@ func TestCrashChild(t *testing.T) {
 			kill()
 		}()
 	}
-	if c.Arm == armRestart {
+	if c.Arm == armRestart || c.Arm == armRecover {
 		arm()
 		if err := n.start(latestWorkspace(spec.Volume.Base) + 1); err != nil {
 			t.Fatal(err)
@@ -263,6 +277,9 @@ func latestWorkspace(base string) uint64 {
 // workspace. At the index reset point the crashed workspace's index.db is
 // planted in the new data root; mutant keeps it there.
 func reopen(t *testing.T, v volume, mutant bool) (*node, error) {
+	if v.Reuse {
+		return reopenReuse(t, v, mutant)
+	}
 	reg, ctl := failpoint.NewForTesting()
 	n := attach(t, v, reg)
 	k := latestWorkspace(v.Base) + 1
@@ -336,9 +353,13 @@ func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 // runCase runs one case end to end and returns its outcome.
 func runCase(t *testing.T, c crashCase, mutant bool) result {
 	v := format(t, t.TempDir())
+	v.Reuse = c.Reuse
 	first := c
 	if c.Arm == armRestart {
 		first = crashCase{Hook: "segment.after-create", Nth: c.CutNth, Arm: armLive, Seed: c.Seed, Ops: c.Ops}
+	}
+	if c.Arm == armRecover {
+		first = crashCase{Hook: failpoint.ApplyAfterApply, Nth: c.CutNth, Arm: armLive, Seed: c.Seed, Ops: c.Ops, Reuse: true}
 	}
 	acked, inFlight, killed, err := runChild(t, v, first)
 	if err != nil {
@@ -347,7 +368,7 @@ func runCase(t *testing.T, c crashCase, mutant bool) result {
 	if !killed {
 		return result{outcome: outNotReached}
 	}
-	if c.Arm == armRestart {
+	if c.Arm == armRestart || c.Arm == armRecover {
 		// The second child serves no command: the model stays the first's.
 		if _, _, killed, err = runChild(t, v, c); err != nil {
 			return result{outFailed, err}
@@ -477,7 +498,7 @@ func tableCases() []crashCase {
 			cs = append(cs, crashCase{Hook: p, Nth: 1, Arm: armRestart, CutNth: cut, Seed: 1, Ops: 60})
 		}
 	}
-	return cs
+	return append(cs, reuseCases()...)
 }
 
 // segmentPoints are the segment writer's rotation stages (4.1): the SEAL is
@@ -620,7 +641,7 @@ func TestCrashSeeds(t *testing.T) {
 	}
 	var live []failpoint.Name
 	for _, name := range failpoint.StorageNames() {
-		if delegated[name] == "" && name != failpoint.StorageHardLimitWait && name != failpoint.StorageIndexReset {
+		if delegated[name] == "" && name != failpoint.StorageHardLimitWait && name != failpoint.StorageIndexReset && !reuseOnly(name) {
 			live = append(live, name)
 		}
 	}
