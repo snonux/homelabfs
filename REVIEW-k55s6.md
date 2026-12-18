@@ -566,3 +566,181 @@ func TestProbeCutThenExtended(t *testing.T) {
 	}
 }
 ```
+
+---
+
+# Durability review round 3 for task k55 part 2 (S6, journal trim)
+
+Branch `origin/claude/worker-card-task-hoikec` at `f6e76f00`. It merged main
+at `2c6ab0a`. Checked: `f0af4cc` (L0), `258f329` (the 1a test) and `f6e76f0`
+(the plan 6.2 table). The review branch merges `f6e76f00` (`4a5bc621`). Host:
+`uname -n` = `vm`. Probes and mutants ran in scratchpad worktrees.
+
+```text
+Review round 3 for task k55 S6 (durability)
+Checks run:
+- go build ./... : ok. golangci-lint 2.5.0 --new-from-rev=origin/main ./... : 0 issues
+- go test -race -count=1 -timeout 60m, the same 72 packages (recomputed after
+  the main merge: unchanged) : all ok, 0 DATA RACE (20m10s)
+- go test -count=1 -timeout 60m, 77 packages with frozen 9p : all ok (7m10s)
+- HFS_CRASH_SEEDS=60 TestCrashCoverage|TestCrashSeeds : ok. TestCrashSeeds
+  reached 53 of 60 seeds and TestCrashSeedsReuse 60 of 60.
+- Probes (appendix B, plus two new ones in appendix C), Trim on unless stated:
+  TestProbeLostPayloadRedo (round 1)    refused (both trim)
+  TestProbeRemovedThenExtended          refused by 1a (both trim)
+  TestProbeCutThenExtended              refused: "block 1 reaches past the payload's
+                                        length 4106 at the redo's first open"
+  TestProbeCutTruncateThenWrite         Truncate up to 3*BlockSize, or down to
+                                        2*BlockSize-100 (above the cut), then a
+                                        merge into block 1: refused, both
+  TestProbeCutExtendedKilledRedo        NOT refused, see BLOCKING 1
+- mutants (worktree; apply, storage and journal/segment in full, plus
+  -run 'Trim|Reuse|Recover' on storagecrash, nfsfront and fsservice):
+  KILLED   M1a 1a sum check off            TestRedoRefusesARemovedPayloadWithSums  (round 2: SURVIVED)
+  KILLED   M1b accept bytes past L0        TestRedoRefusesALossAnEarlierRedoHides, TestRedoRefusesALostPayload
+  KILLED   M3a bound = current length      TestRedoRefusesALossAnEarlierRedoHides
+  KILLED   M3d L0 = length at each open    TestRedoRefusesALossAnEarlierRedoHides
+  SURVIVED M3b no lowering at a redo Truncate   (unreachable, see NON-BLOCKING)
+  SURVIVED M3c a redo Reclaim keeps L0          (unreachable, see NON-BLOCKING)
+- docs: check_links --live and check_readme_size ok. check_doc_size and
+  doc_index check fail only on this review file.
+Round-2 points:
+- 1 (f0af4cc, L0): fixed within one start. TestRedoRefusesALossAnEarlierRedoHides
+  is the round-2 probe as a test, and M3a/M3d die. Truncate up, and Truncate
+  down to a size above the cut, keep the bound (probe). Per object, so several
+  files do not share a bound. It does not hold across a killed redo:
+  BLOCKING 1.
+- 2 (258f329): fixed. M1a now fails TestRedoRefusesARemovedPayloadWithSums
+  (Trim on and off; a fully covering write, so 1b is never reached).
+- 3 (f6e76f0): fixed. The 6.2 table has no rows for unbuilt parts, and it says
+  so. R1/D11 is "at every reuse". Totals are "recounted ... refused on a
+  difference". Each row names its function and tests, and all 21 named tests
+  exist (checked by name).
+Trust rows (plan 6.2 after f6e76f0), each with its code line and test:
+  - index at epoch P: reopen.go openKept (:61 markers, :87 private, :90
+    existing open, :103-110 record and mark, :116-121 recount equal) and
+    pass.go:183 passCatalog. Tests: as named in the row. OK.
+  - Through mark: recover.go:197-220 checkThrough. Tests: as named. OK.
+  - journal from the anchor: recovery.go:236, segment trim.go:134 retained,
+    fsservice/trim.go:170 startAnchor. Later: the f55 tail
+    (TestCommitTailOpenVerifiesCompletely, TestPrefixCheckRemovedSegmentStillBlocks).
+    OK.
+  - payload blocks: blocks.go:666 readVerified (TestVerifyOnReadRefusesDamage)
+    and the pass (TestPassBlocksOnConfirmedMismatch). The exception:
+    blocks.go:455-466 verifyPreImage with L0 (:462), and recreateReclaimed
+    :419. Tests: the four named. All have code and tests, but the L0 cell's
+    guarantee fails across a killed redo (BLOCKING 1).
+  - budgets and totals: reopen.go:119 with TestTrustedCheckpointMutantsDie. OK.
+  - Not trusted: the identity of a suffix creation (format.go:239-242,
+    TestRedoCreationDropsLostSums); journal files older than the anchor
+    (retained, TestTrimLeftoversSkippedWhenAnchored); a mismatch fails closed
+    (reuse.go:105, the two named tests). OK.
+  Durability.md "Journal trim": every bullet is as in round 2, plus the new L0
+  text (Durability.md:555-561): blocks.go:462 with
+  TestRedoRefusesALossAnEarlierRedoHides. Its sentence "zeros past L0 are a
+  loss and are refused, also after a redo write extended the file again" is
+  false when the redo that extended the file was killed (BLOCKING 1). The
+  Trim-off sentence holds: blocks.go:458 `!s.config.Trim`, and every probe
+  refuses with trim=false.
+BLOCKING:
+1. L0 lives only in memory (Store.redoLength, types.go; RecoverDone clears
+   it). A redo that extends a cut payload and is then killed hands the next
+   start a file whose length the redo itself grew. That start's redo takes
+   the grown length as L0, and the loss passes as torn.
+   TestProbeCutExtendedKilledRedo (appendix C): x holds 2*BlockSize of 'A'
+   under the checkpoint. The suffix is w1 (10 bytes at 3*BlockSize) and w2
+   (10 'B' at 2*BlockSize-10). The payload is cut to BlockSize+10 outside the
+   store. Start 1's redo applies w1, which extends the file to 3*BlockSize+10
+   with no refusal, because w1 covers its own block. The store is abandoned
+   (the kill). Start 2's redo applies w1 again, then w2.
+   - Trim off: w2 refused. Correct.
+   - Trim on: "second redo w1 err=<nil> w2 err=<nil> unverified=1". Block 1
+     reads without error: head "AAAAAAAAAA\x00\x00", then zeros, tail
+     "\x00\x00BBBBBBBBBB". 4076 committed bytes are served as zeros under valid
+     sums.
+   The window is a kill or power cut during a start's redo. o55 is a
+   power-cut test, and a restart after a power cut runs exactly this redo.
+   The premise "a torn pwrite never shortens the file the killed run left"
+   holds only when the killed run was a normal run. When it was a redo, the
+   file it left includes the redo's own extensions.
+   Needed: L0 must survive a kill until the redo commit (P+1) is durable. For
+   example, write each object's L0 durably (synced, in the index or a
+   redo-lengths file tied to the kept record's epoch) before the redo's first
+   change to that payload. A later start of the same epoch must use the stored
+   L0, not a new stat. Another option is to refuse the torn exception
+   whenever a previous redo of the same epoch may have run. The worker
+   chooses. Also needed: a test with a redo killed after an extension (this
+   probe's shape, or a storagecrash case at recover.redo-write with a cut
+   payload), and a corrected Durability.md sentence.
+NON-BLOCKING:
+- M3b (no lowering at a redo Truncate) and M3c (a redo Reclaim keeps L0)
+  survive. As the worker states, neither is reachable. After a redo
+  Truncate the sums above the cut are dropped, and the cut block is verified
+  first. After a Reclaim every sum is gone, so a later merge reads holes and
+  verifies nothing. Defence in depth, untested.
+- The L0 rule still cannot tell a torn block from damage inside L0 (for
+  example bit rot in a block that a suffix write partly rewrites). That is the
+  accepted S6 exception, and it is counted and shown (RedoUnverified).
+- The round-2 survivors (T05, T11, T12-T14, T17) are unchanged.
+Verdict: BLOCKED
+```
+
+## Appendix C: round-3 probes (internal/storage, scratch file, not committed)
+
+```go
+// The first restart's redo extends a cut payload (w1) and is killed before
+// w2; the second restart's redo takes the grown length as L0.
+func TestProbeCutExtendedKilledRedo(t *testing.T) {
+	for _, trim := range []bool{false, true} {
+		f := reuseOSFixture(t)
+		x := objectID(30)
+		f.apply(f.create("x", fsapi.Regular, x))
+		f.apply(f.write(x, 0, bytes.Repeat([]byte("A"), 2*BlockSize)))
+		f.store.Note(journalMark(f, 3, 2))
+		if err := f.store.flushLayer(t.Context(), false); err != nil {
+			t.Fatal(err)
+		}
+		w1 := f.write(x, 3*BlockSize, []byte("CCCCCCCCCC"))
+		f.apply(w1)
+		w2 := f.write(x, 2*BlockSize-10, []byte("BBBBBBBBBB"))
+		if err := f.store.Abandon(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(filepath.Join(f.dataDir, objectPath(x), "payload"), BlockSize+10); err != nil {
+			t.Fatal(err)
+		}
+		f.config.Trim = trim
+		s, _, err := Reopen(t.Context(), f.data, f.journal, f.config, f.position())
+		if err != nil {
+			t.Fatal(err)
+		}
+		err1 := s.ApplyAt(t.Context(), w1, journalMark(f, 4, 3))
+		_ = s.Abandon() // killed after w1's redo
+		s, _, err = Reopen(t.Context(), f.data, f.journal, f.config, f.position())
+		if err != nil {
+			t.Fatal(err)
+		}
+		err2 := s.ApplyAt(t.Context(), w1, journalMark(f, 4, 3))
+		err3 := error(nil)
+		if err2 == nil {
+			err3 = s.ApplyAt(t.Context(), w2, journalMark(f, 5, 4))
+		}
+		t.Logf("trim=%v first redo w1 err=%v; second redo w1 err=%v w2 err=%v unverified=%d", trim, err1, err2, err3, s.RedoUnverified())
+		// on success: RecoverDone, then read block 1 (as in appendix B)
+		_ = s.Abandon()
+	}
+}
+// TestProbeCutTruncateThenWrite: the same setup with the suffix
+// f.truncate(x, size) for size 3*BlockSize and 2*BlockSize-100, then
+// f.write(x, BlockSize+100, "BBBBBBBBBB"); the payload cut to BlockSize+10.
+```
+
+Output at `f6e76f00`:
+
+```text
+trim=false first redo w1 err=<nil>; second redo w1 err=<nil> w2 err=IO: payload block checksum mismatch: block 1 unverified=0
+trim=true first redo w1 err=<nil>; second redo w1 err=<nil> w2 err=<nil> unverified=1
+trim=true block1: n=4096 err=<nil> head="AAAAAAAAAA\x00\x00" mid="\x00\x00\x00\x00\x00\x00\x00\x00" tail="\x00\x00BBBBBBBBBB"
+truncate to 12288: tr err=<nil> w2 err=IO: ... block 1 reaches past the payload's length 4106 at the redo's first open (recorded size 12288)
+truncate to 8092: tr err=<nil> w2 err=IO: ... block 1 reaches past the payload's length 4106 at the redo's first open (recorded size 8092)
+```
