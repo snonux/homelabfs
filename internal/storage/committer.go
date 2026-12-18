@@ -89,14 +89,9 @@ func recordTotals(t layerTotals) index.Totals {
 		LogicalBytes: index.Wide(t.bytes), OrphanBytes: index.Wide(t.orphanBytes)}
 }
 
-// commitIndex is C4 and C5 for one job, off the worker: it reads only the
-// closing layer, which nothing changes after its cut.
-func (l *layered) commitIndex(job *commitJob, hook func(string)) error {
-	return l.commitIndexAfter(job, hook, nil)
-}
-
-// commitIndexAfter is commitIndex with the steps before C4 (S5): before
-// runs off the worker first (C1, C2) and a failure stops the commit.
+// commitIndexAfter is C4 and C5 for one job, off the worker: it reads
+// only the closing layer, which nothing changes after its cut. With S5's
+// switch on, before runs first (C1, C2) and a failure stops the commit.
 func (l *layered) commitIndexAfter(job *commitJob, hook func(string), before func() error) error {
 	if before != nil {
 		if err := before(); err != nil {
