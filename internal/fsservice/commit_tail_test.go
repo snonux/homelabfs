@@ -3,6 +3,7 @@ package fsservice
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -598,6 +599,91 @@ func rising(commits *atomic.Int64, from int64) bool {
 	return waitFor(func() bool { return commits.Load() > from }, time.Second)
 }
 
+// readsSeen is what the background check read while a test waited on it.
+type readsSeen struct {
+	took         time.Duration
+	read, shared int64 // pieces read, and of those read under load
+	// lastShared: a piece among the last reads before done was read under
+	// load (taken by the guaranteed share).
+	lastShared bool
+}
+
+// progress measures the background check by the pieces it reads, not by
+// wall time.
+type progress struct {
+	tail  *commitTail
+	from  readSample
+	start time.Time
+}
+
+type readSample struct{ shares, pieces int64 }
+
+// progressHang only stops a run that makes no progress at all; the bounds
+// are counted in pieces read.
+const progressHang = 30 * time.Second
+
+// watchReads starts counting reads. The check counts a piece before it reads
+// it, so the piece counted last may still be read after this returns; it
+// waits for one more piece and counts from before it, so a read under way
+// when the caller acts next is counted.
+func watchReads(t *commitTail) (progress, error) {
+	pr := progress{tail: t, start: time.Now()}
+	pr.from = pr.look()
+	if !waitFor(func() bool { return t.pieces.Load() > pr.from.pieces }, progressHang) {
+		return pr, fmt.Errorf("the check read nothing in %v", progressHang)
+	}
+	return pr, nil
+}
+
+// look samples both counters while no piece is counted between them.
+func (pr progress) look() readSample {
+	for {
+		p := pr.tail.pieces.Load()
+		s := pr.tail.shares.Load()
+		if pr.tail.pieces.Load() == p {
+			return readSample{s, p}
+		}
+	}
+}
+
+// until polls until done and returns the reads since watchReads. It fails
+// when over(pieces read) holds first. lastShared compares the final counters
+// with a sample taken at least two reads before the end: a share counted just
+// ahead of its piece can then only shift one read across the sample.
+func (pr progress) until(done func() bool, over func(read int64) bool) (readsSeen, error) {
+	from, start := pr.from, pr.start
+	look := pr.look
+	seen := []readSample{from}
+	for !done() {
+		now := look()
+		if read := now.pieces - from.pieces; over(read) {
+			return readsSeen{}, fmt.Errorf("not done after %d pieces read (%d under load) in %v",
+				read, now.shares-from.shares, time.Since(start))
+		}
+		if time.Since(start) > progressHang {
+			return readsSeen{}, fmt.Errorf("not done after %v (%d pieces read, %d under load)",
+				progressHang, now.pieces-from.pieces, now.shares-from.shares)
+		}
+		if now.pieces != seen[len(seen)-1].pieces {
+			seen = append(seen, now)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	end := look()
+	window := from
+	for _, s := range seen {
+		if s.pieces <= end.pieces-2 {
+			window = s
+		}
+	}
+	return readsSeen{
+		took:       time.Since(start),
+		read:       end.pieces - from.pieces,
+		shared:     end.shares - from.shares,
+		lastShared: end.shares > window.shares,
+	}, nil
+}
+
 // TestPrefixCheckUnderSteadyLoad (f55 reviews 1 and 2): sixteen writers keep
 // commands running or queued for the whole test (the history limits are
 // raised so they never block the service). The guaranteed share still
@@ -652,27 +738,36 @@ func TestPrefixCheckUnderSteadyLoad(t *testing.T) {
 		commits, stop := x.load(16)
 		defer stop()
 		time.Sleep(pass / 2)
-		_, pieces := x.service.passSize()
-		damage["corrupted"](x)
-		bound := 2 * passBound(check, pieces)
-		start, last, lastRise := time.Now(), commits.Load(), time.Now()
-		for x.service.State() != Blocked {
-			if time.Since(start) > bound {
-				t.Fatalf("corrupted segment not found under load within %v (%d pieces)", bound, pieces)
-			}
-			if c := commits.Load(); c != last {
-				last, lastRise = c, time.Now()
-			}
-			time.Sleep(2 * time.Millisecond)
+		if !waitFor(func() bool { return commits.Load() > 0 }, 30*time.Second) {
+			t.Fatal("the load committed nothing")
 		}
-		took := time.Since(start)
+		_, pieces := x.service.passSize()
+		from, err := watchReads(tail)
+		if err != nil {
+			t.Fatal(err)
+		}
+		damage["corrupted"](x)
+		// The bounds count progress, not wall time (task 465: on a host shared
+		// with other CPU-heavy tests a commit gap or a pass can stretch, and
+		// commits arrive in bursts). The damaged old segment is found within
+		// two passes of reads, and the last reads before it was found were
+		// guaranteed shares: commands ran or waited when they were taken, so
+		// the load still ran. Without the share no piece is read under load.
+		before := commits.Load()
+		found, err := from.until(func() bool { return x.service.State() == Blocked },
+			func(read int64) bool { _, p := x.service.passSize(); return read > 2*max(p, pieces)+2 })
+		if err != nil {
+			t.Fatalf("corrupted segment not found under load: %v (%d pieces at the damage)", err, pieces)
+		}
 		if s := x.service.Status(); s.WaitReason != "journal-prefix-check-failed" {
 			t.Fatalf("blocked by %q, want journal-prefix-check-failed", s.WaitReason)
 		}
-		if quiet := time.Since(lastRise); quiet > 100*time.Millisecond {
-			t.Fatalf("no commit in the %v before the damage was found: the load had stopped", quiet)
+		if found.shared == 0 || !found.lastShared {
+			t.Fatalf("damage not found under load: %d of %d pieces read under load, last reads under load %v",
+				found.shared, found.read, found.lastShared)
 		}
-		t.Logf("corrupted segment found under load after %v (bound %v, %d pieces)", took, bound, pieces)
+		t.Logf("corrupted segment found under load after %v: %d pieces read (%d under load), %d commits, %d pieces at the damage",
+			found.took, found.read, found.shared, commits.Load()-before, pieces)
 	})
 }
 
