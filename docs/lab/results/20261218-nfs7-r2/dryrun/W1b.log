@@ -1,0 +1,4 @@
+== W1b 2026-12-18T12:02:49Z dry run
+console: crw--w----  1 root tty 0x6a Dec 17 12:27 /dev/nmdm-rocky.1B vnc 127.0.0.1:5900 
+STOP: replication busy for 600 s
+RESULT STOP W1b (dry run: nothing to roll back)
