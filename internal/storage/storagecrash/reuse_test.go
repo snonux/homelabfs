@@ -61,7 +61,7 @@ var s5Points = []failpoint.Name{failpoint.StorageCommitFlushed, failpoint.Storag
 
 // reuseOnly reports a point TestCrashSeeds leaves to TestCrashSeedsReuse.
 func reuseOnly(name failpoint.Name) bool {
-	for _, p := range s5Points {
+	for _, p := range append(s5Points, s6Points...) {
 		if p == name {
 			return true
 		}
@@ -69,10 +69,11 @@ func reuseOnly(name failpoint.Name) bool {
 	return false
 }
 
-// TestCrashSeedsReuse is TestCrashSeeds for the S5 points with Reuse on:
-// a random point, hit and workload per seed (HFS_CRASH_SEEDS, default 8;
-// 0 under -short). Commit points run live; recovery points kill the
-// second start after a first kill at a random apply.
+// TestCrashSeedsReuse is TestCrashSeeds for the S5 and S6 points with
+// Reuse on: a random point, hit and workload per seed (HFS_CRASH_SEEDS,
+// default 8; 0 under -short). Commit and trim points run live; recovery
+// points kill the second start after a first kill at a random apply. The
+// trim points and every third seed run with Trim on.
 func TestCrashSeedsReuse(t *testing.T) {
 	seeds := 8
 	if testing.Short() {
@@ -90,10 +91,22 @@ func TestCrashSeedsReuse(t *testing.T) {
 	var cases []crashCase
 	for s := range seeds {
 		seed := uint64(500 + s)
-		h := s5Points[s%len(s5Points)]
+		points := append(s5Points, s6Points...)
+		h := points[s%len(points)]
 		c := crashCase{Hook: h, Nth: 1 + seed*7%20, Arm: armLive, Seed: seed, Ops: 40 + int(seed%40), Reuse: true}
+		// S6: the trim points, and every third seed, run with Trim on
+		// (a longer workload, so the floor rises before the kill).
+		if s%len(points) >= len(s5Points) || s%3 == 2 {
+			c.Trim, c.Ops = true, 80+int(seed%60)
+			if c.Hook == failpoint.StorageTrimBeforeUnlink || c.Hook == failpoint.StorageTrimUnlinked || c.Hook == failpoint.StorageTrimDirSynced {
+				c.Nth = 1 + seed%4
+			}
+		}
 		if !strings.HasPrefix(string(h), "storage.") {
 			c.Nth, c.Arm, c.CutNth = 1, armRecover, 5+seed*11%30
+			if c.Trim {
+				c.CutNth = 60 + seed*11%30
+			}
 		}
 		cases = append(cases, c)
 	}

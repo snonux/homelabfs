@@ -52,7 +52,8 @@ func tableCases() []crashCase {
 			cs = append(cs, crashCase{Hook: p, Nth: 1, Arm: armRestart, CutNth: cut, Seed: 1, Ops: ops})
 		}
 	}
-	return append(cs, reuseCases()...)
+	cs = append(cs, reuseCases()...)
+	return append(cs, trimCases()...)
 }
 
 // segmentPoints are the segment writer's rotation stages (4.1): the SEAL is

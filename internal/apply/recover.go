@@ -79,12 +79,22 @@ func recoverInto(ctx context.Context, s *storage.Store, rec index.Checkpoint, so
 	if err != nil {
 		return Result{}, err
 	}
-	if init, ok := h.entries[h.selected[0]].Record.Payload.(record.VolumeInit); !ok || init.Root != config.Storage.Root {
-		return Result{}, fmt.Errorf("%w: selected genesis", fsapi.Invalid)
+	if h.base == 0 {
+		if init, ok := h.entries[h.selected[0]].Record.Payload.(record.VolumeInit); !ok || init.Root != config.Storage.Root {
+			return Result{}, fmt.Errorf("%w: selected genesis", fsapi.Invalid)
+		}
+	} else if !sameMark(h.anchor, rec.Floor) && !sameMark(h.anchor, rec.NextFloor) {
+		// R2 (S6): a trimmed journal starts after the record's floor, or
+		// after its next_floor when the commit that raised the floor to
+		// it was lost (D4). Anything else is a stale index.
+		return Result{}, fmt.Errorf("%w: the journal starts after frame %d, neither the floor %d nor the next_floor %d of checkpoint %d: stale index", storage.ErrReuseRefused, h.base, storage.MarkSequence(rec.Floor), storage.MarkSequence(rec.NextFloor), rec.Epoch)
 	}
 	point(failpoint.RecoverAnchored)
 	trust := config.Storage.Failpoints != nil && config.Storage.Failpoints.Hit(ctx, failpoint.RecoverTrustIndex) != nil
-	through := sort.SearchInts(h.selected, int(rec.Through.Frame.Position.Sequence)-1)
+	if storage.MarkSequence(rec.Through) <= h.base {
+		return Result{}, fmt.Errorf("%w: checkpoint %d names frame %d, at or below the journal anchor %d", storage.ErrReuseRefused, rec.Epoch, storage.MarkSequence(rec.Through), h.base)
+	}
+	through := sort.SearchInts(h.selected, int(storage.MarkSequence(rec.Through)-h.base)-1)
 	if !trust {
 		if err = checkThrough(h, rec, through); err != nil {
 			return Result{}, err
@@ -187,17 +197,26 @@ func redoSuffix(ctx context.Context, s *storage.Store, h history, through int, s
 func checkThrough(h history, rec index.Checkpoint, through int) error {
 	m := rec.Through
 	seq := m.Frame.Position.Sequence
-	if seq == 0 || seq > uint64(len(h.entries)) || through >= len(h.selected) || h.selected[through] != int(seq)-1 {
-		return fmt.Errorf("%w: checkpoint %d names frame %d, not a selected frame of this journal (%d frames)", storage.ErrReuseRefused, rec.Epoch, seq, len(h.entries))
+	e, ok := h.at(seq)
+	if !ok || through >= len(h.selected) || uint64(h.selected[through]) != seq-h.base-1 {
+		return fmt.Errorf("%w: checkpoint %d names frame %d, not a selected frame of this journal (%d frames after %d)", storage.ErrReuseRefused, rec.Epoch, seq, len(h.entries), h.base)
 	}
-	if indexFrame(h.entries[seq-1].Reference) != m.Frame {
+	if indexFrame(e.Reference) != m.Frame {
 		return fmt.Errorf("%w: checkpoint %d names a different frame at sequence %d", storage.ErrReuseRefused, rec.Epoch, seq)
 	}
 	if h.prefixes[through] != m.History || m.Prefix != m.History {
 		return fmt.Errorf("%w: checkpoint %d chain digest differs from the journal at sequence %d: the store is ahead of or foreign to the journal", storage.ErrReuseRefused, rec.Epoch, seq)
 	}
-	if m.Slots > uint64(through) || rec.Totals.Receipts != m.Slots {
-		return fmt.Errorf("%w: checkpoint %d slot count %d does not fit %d selected effects and %d receipts", storage.ErrReuseRefused, rec.Epoch, m.Slots, through, rec.Totals.Receipts)
+	// Slots: genesis (selected index 0) takes none; a window's every
+	// selected frame takes at most one after the anchor's.
+	most := uint64(through)
+	if h.base != 0 {
+		most = h.anchor.Slots + uint64(through) + 1
+	}
+	// Receipts are kept for the slots above the receipt floor, which is at
+	// most the record's floor slot (D3, S6; zero while nothing is trimmed).
+	if m.Slots > most || rec.Totals.Receipts > m.Slots || m.Slots-rec.Totals.Receipts > rec.Floor.Slots {
+		return fmt.Errorf("%w: checkpoint %d slot count %d does not fit %d selected effects, %d receipts and floor slot %d", storage.ErrReuseRefused, rec.Epoch, m.Slots, through, rec.Totals.Receipts, rec.Floor.Slots)
 	}
 	return nil
 }
@@ -223,4 +242,14 @@ func boundSuffix(h history, through int, c Config) error {
 		return fmt.Errorf("%w: journal suffix of %d frames and %d bytes after the checkpoint exceeds the redo bound (%d frames, %d bytes): more than one index commit must have been lost", storage.ErrReuseRefused, frames, bytes, redoFrames, 10*interval)
 	}
 	return nil
+}
+
+// sameMark compares two journal marks field by field.
+func sameMark(a, b index.Mark) bool {
+	return storage.MarkSequence(a) != 0 && indexFrameEqual(a.Frame, b.Frame) && a.History == b.History && a.Prefix == b.Prefix && a.Slots == b.Slots
+}
+
+func indexFrameEqual(a, b index.FrameRef) bool {
+	same := func(x, y *fsapi.UUID) bool { return x == nil && y == nil || x != nil && y != nil && *x == *y }
+	return a.StreamKind == b.StreamKind && a.Position == b.Position && a.SHA256 == b.SHA256 && same(a.Reporter, b.Reporter) && same(a.ReporterIncarnation, b.ReporterIncarnation)
 }

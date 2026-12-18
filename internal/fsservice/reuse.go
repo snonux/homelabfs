@@ -71,7 +71,8 @@ func (s *Service) replayOrReuse(ctx context.Context, reader *segment.Reader, ac 
 		s.mu.Unlock()
 		return result, nil
 	}
-	if !errors.Is(err, storage.ErrReuseRefused) || s.config.FreshWorkspace == nil {
+	if !errors.Is(err, storage.ErrReuseRefused) || s.config.FreshWorkspace == nil || s.trimmedStart {
+		// S6 (K3): with a floor set there is no genesis to rebuild from.
 		return apply.Result{}, err
 	}
 	s.mu.Lock()

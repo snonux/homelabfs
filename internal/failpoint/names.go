@@ -142,6 +142,17 @@ const (
 	// StorageCommitFloorChosen follows C3: the record's floor and next
 	// floor are chosen (reached with Reuse on, also with Trim off).
 	StorageCommitFloorChosen Name = "storage.commit-floor-chosen"
+
+	// Storage step S6 (task k55 part 2): T2, the trim after a verified
+	// commit, per segment it unlinks behind the committed floor (reached
+	// with Reuse and Trim on).
+
+	// StorageTrimBeforeUnlink precedes the unlink of a closed segment.
+	StorageTrimBeforeUnlink Name = "storage.trim-before-unlink"
+	// StorageTrimUnlinked follows the unlink, before the directory sync.
+	StorageTrimUnlinked Name = "storage.trim-unlinked"
+	// StorageTrimDirSynced follows the directory sync of that unlink.
+	StorageTrimDirSynced Name = "storage.trim-dir-synced"
 )
 
 var storageNames = []Name{
@@ -155,6 +166,7 @@ var storageNames = []Name{
 	RecoverIndexOpened, RecoverIndexPass, RecoverAnchored, RecoverThroughChecked, RecoverAuthorized,
 	RecoverSuffixMeasured, RecoverRedoWrite, RecoverRedoCommitted, RecoverServing, RecoverTrustIndex,
 	StorageCommitFloorChosen,
+	StorageTrimBeforeUnlink, StorageTrimUnlinked, StorageTrimDirSynced,
 }
 
 // StorageNames returns a fresh list of the storage crash points, apply

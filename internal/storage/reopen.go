@@ -245,3 +245,30 @@ func (s *Store) Abandon() error {
 	s.idx = nil
 	return err
 }
+
+// KeptFloor reads the journal floor and next floor of the checkpoint
+// record kept in a data root (storage step S6), without reusing anything:
+// a start needs them before it reads the journal, which a trim made start
+// after the floor. found is false when the root keeps no readable record;
+// the caller then reads from genesis, and Reopen decides the reuse.
+func KeptFloor(ctx context.Context, data Filesystem) (floor, next index.Mark, found bool, err error) {
+	host, ok := data.(interface{ HostPath() string })
+	if !ok || host.HostPath() == "" {
+		return floor, next, false, nil
+	}
+	if _, err = data.Stat(ctx, indexFile); errors.Is(err, fs.ErrNotExist) {
+		return floor, next, false, nil
+	} else if err != nil {
+		return floor, next, false, err
+	}
+	ix, err := index.OpenBolt(filepath.Join(host.HostPath(), indexFile), index.BoltOptions{Layout: index.V2, Existing: true})
+	if err != nil {
+		return floor, next, false, nil
+	}
+	defer func() { err = errors.Join(err, ix.Close()) }()
+	rec, found, rerr := loadRecord(ix)
+	if rerr != nil || !found {
+		return floor, next, false, nil
+	}
+	return rec.Floor, rec.NextFloor, true, nil
+}

@@ -3,6 +3,8 @@ package storage
 import (
 	"context"
 	"errors"
+	"slices"
+	"sync"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -161,5 +163,84 @@ func TestTrimFloorTrailsByOne(t *testing.T) {
 	redo := commitAt(t, f, 90, 95, 10)
 	if MarkSequence(redo.Floor) != MarkSequence(on.Floor) || MarkSequence(redo.NextFloor) != MarkSequence(on.NextFloor) {
 		t.Fatalf("redo commit moved floor %d->%d, next %d->%d", MarkSequence(on.Floor), MarkSequence(redo.Floor), MarkSequence(on.NextFloor), MarkSequence(redo.NextFloor))
+	}
+}
+
+// trimLog records T2 calls and committer points in order.
+type trimLog struct {
+	mu     sync.Mutex
+	events []string
+	floors []uint64
+}
+
+func (l *trimLog) add(e string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.events = append(l.events, e)
+}
+
+func (l *trimLog) Trim(_ context.Context, floor index.Mark) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.events = append(l.events, "trim")
+	l.floors = append(l.floors, MarkSequence(floor))
+	return nil
+}
+
+// TestTrimRunsAfterTheRereadOnly (S6, B2; plan 6.1 items 1, 2 and 7): T2
+// runs only after a commit's record was reread (C5) and its layer dropped,
+// with exactly the record's floor, never for a record without a floor,
+// never for the redo commit (I7), never with Trim off, and never after
+// StopTrim.
+func TestTrimRunsAfterTheRereadOnly(t *testing.T) {
+	f, _ := reuseFixture(t, true)
+	log := &trimLog{}
+	f.store.config.Trim, f.store.config.Trimmer = true, log
+	setHook(f.store, log.add)
+	f.apply(f.create("a", fsapi.Regular, objectID(20)))
+	wait := func() { f.store.trims.Wait() }
+	var recs []index.Checkpoint
+	for k := uint64(1); k <= 5; k++ {
+		recs = append(recs, commitAt(t, f, 10*k, 10*k+5, k+1))
+		wait()
+	}
+	var want []uint64
+	for _, r := range recs {
+		if MarkSequence(r.Floor) != 0 {
+			want = append(want, MarkSequence(r.Floor))
+		}
+	}
+	if len(want) == 0 || !slices.Equal(log.floors, want) {
+		t.Fatalf("trims at floors %v, want %v", log.floors, want)
+	}
+	last := ""
+	for _, e := range log.events {
+		if e == "trim" && last != "layer-dropped" {
+			t.Fatalf("T2 ran after %q, not after the reread and layer drop: %v", last, log.events)
+		}
+		if e != "trim" {
+			last = e
+		}
+	}
+	if !slices.Contains(log.events, "commit-reread") {
+		t.Fatalf("no reread point: %v", log.events)
+	}
+	n := len(log.floors)
+	f.store.mu.Lock()
+	f.store.redoCommit = true
+	f.store.mu.Unlock()
+	commitAt(t, f, 60, 65, 7)
+	wait()
+	f.store.config.Trim = false
+	commitAt(t, f, 70, 75, 8)
+	wait()
+	f.store.config.Trim = true
+	f.store.StopTrim()
+	if r := commitAt(t, f, 80, 85, 9); MarkSequence(r.Floor) == 0 {
+		t.Fatal("fixture: no floor after StopTrim")
+	}
+	wait()
+	if len(log.floors) != n {
+		t.Fatalf("T2 ran for the redo commit, with Trim off or after StopTrim: %v", log.floors[n:])
 	}
 }

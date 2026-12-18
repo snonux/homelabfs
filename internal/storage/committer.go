@@ -166,8 +166,35 @@ func (s *Store) runCommit(job *commitJob) {
 	s.mu.Lock()
 	s.finish(job, err)
 	job.hook("layer-dropped")
+	trim := err == nil && s.config.Trim && s.config.Trimmer != nil && !job.redo && MarkSequence(job.record.Floor) != 0 && !s.trimStopped
+	if trim {
+		s.trims.Add(1)
+	}
 	s.mu.Unlock()
 	close(job.done)
+	if trim {
+		s.runTrim(job.record.Floor)
+	}
+}
+
+// runTrim is T2 for one committed floor (S6, design 5.5, plan 6.1), off
+// the worker and after the commit's C5: the record that names the floor
+// was reread before anything is unlinked. Trims run one at a time; a
+// failed one leaves files for the next, whose floor is never lower.
+func (s *Store) runTrim(floor index.Mark) {
+	defer s.trims.Done()
+	s.trimMu.Lock()
+	defer s.trimMu.Unlock()
+	_ = s.config.Trimmer.Trim(context.Background(), floor)
+}
+
+// StopTrim stops T2 for good and waits for a running trim: the service
+// calls it before it closes, so no trim outlives the journal writer.
+func (s *Store) StopTrim() {
+	s.mu.Lock()
+	s.trimStopped = true
+	s.mu.Unlock()
+	s.trims.Wait()
 }
 
 // hook returns the committer's test hook: the in-package hook, then the
