@@ -47,6 +47,18 @@ Task a65, 2026-12-18, cloud container (`uname -n`: `vm`), on main at
   sent visible, the in-flight command all or nothing, and applied when its
   frame was durable before the point (the apply boundaries and the store's
   apply points). Every crashed workspace must still be on disk.
+- **Reclaims (task d65).** At each reopen the committed catalog totals
+  count every object the workload created and removed exactly once:
+  retired (its reclaim applied once) or still an orphan, never both, never
+  twice (`checkReclaims`). After a `reap` kill the reopened service's start
+  sweep must apply the reclaim (`waitReclaimed`), and the second reopen
+  must show no orphan.
+- **Verdict (task d65).** `TestCrashCoverage` and `TestCrashSeeds` judge
+  every result by one rule (`verdict`, pinned by `TestVerdict`): a reopen
+  refusal fails at every point, inside a rotation or not (the b65 rule;
+  a65's F1/F2 and d65's F3 outcomes are unknown outcomes and fail); only
+  the seeds may
+  miss their point.
 - **Coverage rule.** `TestCrashCoverage` fails if a registered point has
   no case and no named delegate, if a case does not reach its point, or if
   an outcome is not allowed for that point.
@@ -54,9 +66,16 @@ Task a65, 2026-12-18, cloud container (`uname -n`: `vm`), on main at
   error at `storage.index-keep` skips the removal at start). It must fail
   at least one case; it fails all six (the format of the fresh replay
   finds the old catalog in the index: `fresh replay destination: INVALID`).
-- **Time.** The table (40 cases, parallel) runs in about 3 s without
-  `-race`; `TestCrashSeeds` runs 8 seeds (none under `-short`);
-  `HFS_CRASH_SEEDS=N` is the soak (60 seeds: about 5 s).
+- **Hard-limit wait in flight (task d65).** Besides the case killed at the
+  first hit, `hard-limit-wait#0/live/inflight` blocks each hit in turn and
+  kills at the first one reached while a client's mutating command is sent
+  and not acknowledged (plan 4.2: the waiting command is not acknowledged);
+  `verdict` fails it if nothing was in flight.
+- **Time.** The table (41 cases, parallel) runs in about 4 s without
+  `-race`; `TestCrashSeeds` runs 200 seeds (plan 4.4; none under
+  `-short`), 18 to 22 s on the 4-CPU cloud container without `-race`
+  (task d65, three runs); `HFS_CRASH_SEEDS=N` changes the count. The seeds
+  draw from the reached points and the three rotation stages.
 
 ## Coverage table
 
@@ -78,7 +97,7 @@ between runs.
 | storage.commit-meta | 2 | 1 | 1 | 0 |  |
 | storage.commit-reread | 2 | 1 | 1 | 0 |  |
 | storage.layer-dropped | 2 | 1 | 1 | 0 |  |
-| storage.hard-limit-wait | 1 | 1 | 0 | 0 |  |
+| storage.hard-limit-wait | 2 | 1 | 1 | 0 |  |
 | storage.index-reset | 1 | 1 | 0 | 0 |  |
 | storage.index-keep | - | - | - | - | delegated: `TestStaleIndexMutantDies` |
 | storage.reservation-before-remove | - | - | - | - | delegated: `fsservice.TestTornReservationRemovalStages` (task f65) |
@@ -126,6 +145,11 @@ cases (see [Durability](../spec/Durability.md#interrupted-segment-rotation-task-
   `TestTornReservationSeed` repeats d65's seed
   `layer-dropped#3/live/seed236` (on main 8 of 20 runs refused before the
   fix); `TestTornReservationReopens` plants an empty and a 50-byte file.
+  d65 found it with the 200 seeds (`layer-dropped#3/live/seed236`; also
+  `commit-meta#3`, seed 236), reproduced on main at `32866c0`, and first
+  accepted exactly that shape as a known failure; with f65 merged that mark
+  is gone, and `verdict` fails every refusal again (`TestVerdict` pins the
+  old F3 outcome string as not allowed).
 
 ## Gaps
 

@@ -2,11 +2,11 @@ package storage
 
 import (
 	"context"
-	"git.buetow.org/homelabfs/internal/failpoint"
 	"io"
 	"sync"
 	"sync/atomic"
 
+	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/index"
 	"git.buetow.org/homelabfs/internal/vfs"

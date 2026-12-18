@@ -1,26 +1,16 @@
 package storagecrash
 
 import (
-	"bufio"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"sort"
-	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/failpoint"
 )
-
-const childEnv = "HFS_STORAGECRASH_CHILD"
 
 // arm says when the child enables the kill at its hook.
 const (
@@ -41,14 +31,20 @@ type crashCase struct {
 	// SlowCommit sleeps at every commit-pages, so the worker reaches the
 	// hard limit while a commit is pending.
 	SlowCommit bool
-	Seed       uint64
-	Ops        int
+	// InFlight kills at the first hit of Hook (Nth unused) reached while a
+	// client's mutating command is sent and not acknowledged (task d65).
+	InFlight bool
+	Seed     uint64
+	Ops      int
 	// CutNth is the segment.after-create hit of armRestart's first child.
 	CutNth uint64
 }
 
 func (c crashCase) name() string {
 	s := fmt.Sprintf("%s#%d/%s", strings.TrimPrefix(string(c.Hook), "storage."), c.Nth, c.Arm)
+	if c.InFlight {
+		s += "/inflight"
+	}
 	if c.CutNth != 0 {
 		s += fmt.Sprintf("/cut%d", c.CutNth)
 	}
@@ -70,11 +66,6 @@ func (c crashCase) durable() bool {
 	return false
 }
 
-type childSpec struct {
-	Volume volume
-	Case   crashCase
-}
-
 // Outcomes of one case.
 const (
 	outNotReached = "not reached"
@@ -87,165 +78,6 @@ const (
 type result struct {
 	outcome string
 	err     error
-}
-
-// TestCrashChild is the child process. It does nothing in a normal run.
-func TestCrashChild(t *testing.T) {
-	raw := os.Getenv(childEnv)
-	if raw == "" {
-		t.Skip("crash child: run only by the harness")
-	}
-	var spec childSpec
-	if err := json.Unmarshal([]byte(raw), &spec); err != nil {
-		t.Fatal(err)
-	}
-	pipe := os.NewFile(3, "report")
-	var mu sync.Mutex
-	report := func(line string) {
-		mu.Lock()
-		defer mu.Unlock()
-		if _, err := pipe.WriteString(line + "\n"); err != nil {
-			panic(err)
-		}
-	}
-	c := spec.Case
-	reg, ctl := failpoint.NewForTesting()
-	if c.SlowCommit {
-		if _, err := ctl.Enable(failpoint.StorageCommitPages, failpoint.Rule{Action: failpoint.Sleep, Duration: 20 * time.Millisecond}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	kill := func() {
-		report("K")
-		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
-		select {}
-	}
-	// The segment writer's own stages (4.1 rotation row) are not failpoint
-	// names: they come through segment.Options.Failpoint.
-	var segmentArmed atomic.Bool
-	var segmentHits atomic.Uint64
-	n := attach(t, spec.Volume, reg)
-	n.c.Segment.Failpoint = func(stage string) error {
-		if segmentArmed.Load() && "segment."+stage == string(c.Hook) && segmentHits.Add(1) == c.Nth {
-			kill()
-		}
-		return nil
-	}
-	// Recovery's own stages (the removal of an abandoned segment runs in
-	// the start's first Recover, through the reader) use the same seam.
-	n.c.Segment.Recovery.Failpoint = n.c.Segment.Failpoint
-	armed := false
-	arm := func() {
-		if armed {
-			return
-		}
-		armed = true
-		if strings.HasPrefix(string(c.Hook), "segment.") {
-			segmentArmed.Store(true)
-			return
-		}
-		a, err := ctl.Enable(c.Hook, failpoint.Rule{Action: failpoint.Block, Nth: c.Nth})
-		if err != nil {
-			t.Fatal(err)
-		}
-		go func() {
-			<-a.Triggered()
-			kill()
-		}()
-	}
-	if c.Arm == armRestart {
-		arm()
-		if err := n.start(latestWorkspace(spec.Volume.Base) + 1); err != nil {
-			t.Fatal(err)
-		}
-		report("D")
-		n.close()
-		return
-	}
-	if err := n.start(1); err != nil {
-		t.Fatal(err)
-	}
-	if c.Arm == armLive {
-		arm()
-	}
-	for i, o := range script(c.Seed, c.Ops) {
-		at := strconv.Itoa(i)
-		err := n.run(o, func(s string) { report(s + " " + at) }, func() {
-			if c.Arm == armReap {
-				arm()
-			}
-		})
-		if err != nil {
-			t.Fatalf("op %d (%v): %v", i, o, err)
-		}
-	}
-	if c.Arm == armReplay {
-		if err := n.stop(); err != nil {
-			t.Fatal(err)
-		}
-		arm()
-		if err := n.start(2); err != nil {
-			t.Fatal(err)
-		}
-	}
-	report("D")
-	n.close()
-}
-
-// runChild runs one case in a child process and returns what it reported:
-// the acknowledged commands, the one in flight (-1 for none) and whether it
-// was killed at the hook.
-func runChild(t *testing.T, v volume, c crashCase) (acked map[int]bool, inFlight int, killed bool, err error) {
-	raw, err := json.Marshal(childSpec{Volume: v, Case: c})
-	if err != nil {
-		return nil, 0, false, err
-	}
-	r, w, err := os.Pipe()
-	if err != nil {
-		return nil, 0, false, err
-	}
-	defer func() { _ = r.Close() }()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestCrashChild$", "-test.count=1")
-	cmd.Env = append(os.Environ(), childEnv+"="+string(raw))
-	cmd.ExtraFiles = []*os.File{w}
-	var out strings.Builder
-	cmd.Stdout, cmd.Stderr = &out, &out
-	if err = cmd.Start(); err != nil {
-		_ = w.Close()
-		return nil, 0, false, err
-	}
-	_ = w.Close()
-	acked, inFlight = map[int]bool{}, -1
-	done := false
-	scan := bufio.NewScanner(r)
-	for scan.Scan() {
-		f := strings.Fields(scan.Text())
-		switch f[0] {
-		case "K":
-			killed = true
-		case "D":
-			done = true
-		case "S", "A":
-			i, _ := strconv.Atoi(f[1])
-			if f[0] == "S" {
-				inFlight = i
-			} else {
-				acked[i], inFlight = true, -1
-			}
-		}
-	}
-	waitErr := cmd.Wait()
-	var exit *exec.ExitError
-	switch {
-	case killed:
-		if !errors.As(waitErr, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
-			return nil, 0, false, fmt.Errorf("child reached the hook but did not die by SIGKILL: %v\n%s", waitErr, out.String())
-		}
-	case done && waitErr == nil:
-	default:
-		return nil, 0, false, fmt.Errorf("child failed: %v\n%s", waitErr, out.String())
-	}
-	return acked, inFlight, killed, nil
 }
 
 // latestWorkspace is the highest workspace number under base.
@@ -266,8 +98,37 @@ func reopen(t *testing.T, v volume, mutant bool) (*node, error) {
 	reg, ctl := failpoint.NewForTesting()
 	n := attach(t, v, reg)
 	k := latestWorkspace(v.Base) + 1
-	// The newest index.db of a crashed workspace (a child killed early in
-	// its start has none yet).
+	planted := plantStale(t, ctl, v, k)
+	if mutant {
+		if _, err := ctl.Enable(failpoint.StorageIndexKeep, failpoint.Rule{Action: failpoint.ReturnError, Err: errors.New("mutant: keep the stale index")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := n.start(k)
+	select {
+	case e := <-planted:
+		if e != nil {
+			err = fmt.Errorf("plant stale index: %w", e)
+		} else if err != nil {
+			err = fmt.Errorf("reopen refused: %w", err)
+		}
+	default:
+		err = fmt.Errorf("the index reset point was not reached at start: %w", err)
+	}
+	if err == nil {
+		err = checkPreserved(v, k)
+	}
+	if err != nil {
+		n.close()
+		return nil, err
+	}
+	return n, nil
+}
+
+// plantStale copies the newest index.db of a crashed workspace (a child
+// killed early in its start has none yet) into workspace k's data root when
+// the start reaches the index reset point.
+func plantStale(t *testing.T, ctl *failpoint.Control, v volume, k uint64) <-chan error {
 	stale := ""
 	for j := k - 1; j > 0 && stale == ""; j-- {
 		if p := filepath.Join(workspaceDir(v.Base, j), "data", "index.db"); fileExists(p) {
@@ -281,9 +142,9 @@ func reopen(t *testing.T, v volume, mutant bool) (*node, error) {
 	planted := make(chan error, 1)
 	go func() {
 		<-plant.Triggered()
+		defer plant.Release()
 		if stale == "" {
 			planted <- errors.New("no crashed workspace has an index.db")
-			plant.Release()
 			return
 		}
 		raw, err := os.ReadFile(stale)
@@ -291,128 +152,178 @@ func reopen(t *testing.T, v volume, mutant bool) (*node, error) {
 			err = os.WriteFile(filepath.Join(workspaceDir(v.Base, k), "data", "index.db"), raw, 0o600)
 		}
 		planted <- err
-		plant.Release()
 	}()
-	if mutant {
-		if _, err = ctl.Enable(failpoint.StorageIndexKeep, failpoint.Rule{Action: failpoint.ReturnError, Err: errors.New("mutant: keep the stale index")}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	err = n.start(k)
-	select {
-	case e := <-planted:
-		if e != nil {
-			n.close()
-			return nil, fmt.Errorf("plant stale index: %w", e)
-		}
-	default:
-		n.close()
-		return nil, fmt.Errorf("the index reset point was not reached at start: %w", err)
-	}
-	if err != nil {
-		n.close()
-		return nil, fmt.Errorf("reopen refused: %w", err)
-	}
-	// Every crashed workspace is preserved: its data root still holds its
-	// format marker. A start killed in its first journal recovery (the
-	// armRestart cases) dies before it formats its data root, which must
-	// then still be there and empty.
+	return planted
+}
+
+// checkPreserved: every crashed workspace below k is still there, its data
+// root holding its format marker. A start killed in its first journal
+// recovery (the armRestart cases) dies before it formats its data root,
+// which must then still be there and empty.
+func checkPreserved(v volume, k uint64) error {
 	for j := uint64(1); j < k; j++ {
 		data := filepath.Join(workspaceDir(v.Base, j), "data")
-		entries, e := os.ReadDir(data)
-		if e == nil && len(entries) > 0 {
-			_, e = os.Stat(filepath.Join(data, "format.json"))
+		entries, err := os.ReadDir(data)
+		if err == nil && len(entries) > 0 {
+			_, err = os.Stat(filepath.Join(data, "format.json"))
 		}
-		if e != nil {
-			n.close()
-			return nil, fmt.Errorf("crashed workspace %d not preserved: %v", j, e)
+		if err != nil {
+			return fmt.Errorf("crashed workspace %d not preserved: %v", j, err)
 		}
 	}
-	return n, nil
+	return nil
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
-// runCase runs one case end to end and returns its outcome.
-func runCase(t *testing.T, c crashCase, mutant bool) result {
-	v := format(t, t.TempDir())
+// crash runs the case's child (two for armRestart: the second serves no
+// command, so the model stays the first's) and returns the first's reports.
+func crash(t *testing.T, v volume, c crashCase) (reports, error) {
 	first := c
 	if c.Arm == armRestart {
 		first = crashCase{Hook: "segment.after-create", Nth: c.CutNth, Arm: armLive, Seed: c.Seed, Ops: c.Ops}
 	}
-	acked, inFlight, killed, err := runChild(t, v, first)
+	rep, err := runChild(t, v, first)
+	if err != nil || !rep.killed || c.Arm != armRestart {
+		return rep, err
+	}
+	second, err := runChild(t, v, c)
+	rep.killed = second.killed
+	return rep, err
+}
+
+// ackedModel is the model of the commands acknowledged before the one in
+// flight, with the number of creates among them.
+func ackedModel(ops []op, rep reports) (map[string][]byte, int, error) {
+	m := map[string][]byte{}
+	creates := 0
+	for i, o := range ops {
+		if i == rep.inFlight {
+			break
+		}
+		if !rep.acked[i] {
+			if rep.inFlight < 0 {
+				break
+			}
+			return nil, 0, fmt.Errorf("op %d not acknowledged before the in-flight op %d", i, rep.inFlight)
+		}
+		o.applyTo(m)
+		if o.Kind == "create" {
+			creates++
+		}
+	}
+	return m, creates, nil
+}
+
+// runCase runs one case end to end and returns its outcome.
+func runCase(t *testing.T, c crashCase, mutant bool) result {
+	v := format(t, t.TempDir())
+	rep, err := crash(t, v, c)
 	if err != nil {
 		return result{outFailed, err}
 	}
-	if !killed {
+	if !rep.killed {
 		return result{outcome: outNotReached}
 	}
-	if c.Arm == armRestart {
-		// The second child serves no command: the model stays the first's.
-		if _, _, killed, err = runChild(t, v, c); err != nil {
-			return result{outFailed, err}
-		}
-		if !killed {
-			return result{outcome: outNotReached}
-		}
-	}
 	ops := script(c.Seed, c.Ops)
-	before := map[string][]byte{}
-	for i, o := range ops {
-		if i == inFlight {
-			break
-		}
-		if !acked[i] {
-			if inFlight < 0 {
-				break
-			}
-			return result{outFailed, fmt.Errorf("op %d not acknowledged before the in-flight op %d", i, inFlight)}
-		}
-		o.applyTo(before)
+	before, creates, err := ackedModel(ops, rep)
+	if err != nil {
+		return result{outFailed, err}
 	}
 	// Task b65: a volume that confirmed saves always reopens, also after a
-	// kill inside a segment rotation (a65 findings F1 and F2, now handled:
-	// any refusal is a failure).
+	// kill inside a segment rotation (a65 findings F1 and F2) or inside a
+	// reservation write (d65's F3, handled by task f65): any refusal fails.
 	n, err := reopen(t, v, mutant)
 	if err != nil {
 		return result{outFailed, err}
 	}
-	got, err := n.snapshot()
+	got, outcome, err := judge(c, n, ops, rep.inFlight, before)
+	if err == nil && outcome == outApplied && ops[rep.inFlight].Kind == "create" {
+		creates++
+	}
+	if err == nil {
+		err = checkReclaims(n, got, creates, false)
+	}
+	if err == nil && c.Arm == armReap {
+		err = waitReclaimed(n, got, creates)
+	}
 	if err != nil {
 		n.close()
-		return result{outFailed, fmt.Errorf("read back: %w", err)}
+		return result{outFailed, err}
 	}
-	outcome := outNone
-	if inFlight < 0 {
-		if d := diff(got, before); d != "" {
-			n.close()
-			return result{outFailed, fmt.Errorf("after %d acknowledged ops: %s", len(acked), d)}
-		}
-	} else {
-		after := clone(before)
-		ops[inFlight].applyTo(after)
-		outcome = outAbsent
-		if diff(got, after) == "" {
-			outcome = outApplied
-		} else if d := diff(got, before); d != "" {
-			n.close()
-			return result{outFailed, fmt.Errorf("in-flight op %d (%v) neither absent nor applied: %s", inFlight, ops[inFlight], d)}
-		}
-		if outcome == outAbsent && c.durable() {
-			n.close()
-			return result{outFailed, fmt.Errorf("in-flight op %d (%v) lost although its frame was durable at %s", inFlight, ops[inFlight], c.Hook)}
-		}
-	}
-	if err = afterReopen(t, v, n, got, mutant); err != nil {
+	if err = afterReopen(t, v, n, got, creates, c.Arm == armReap, mutant); err != nil {
 		return result{outFailed, err}
 	}
 	return result{outcome: outcome}
 }
 
+// judge reads the reopened volume back and compares it with the model:
+// equal to it with nothing in flight, else the in-flight command all or
+// nothing, and applied when its frame was durable at the point.
+func judge(c crashCase, n *node, ops []op, inFlight int, before map[string][]byte) (map[string][]byte, string, error) {
+	got, err := n.snapshot()
+	if err != nil {
+		return nil, "", fmt.Errorf("read back: %w", err)
+	}
+	if inFlight < 0 {
+		if d := diff(got, before); d != "" {
+			return nil, "", fmt.Errorf("after the acknowledged ops: %s", d)
+		}
+		return got, outNone, nil
+	}
+	after := clone(before)
+	ops[inFlight].applyTo(after)
+	if diff(got, after) == "" {
+		return got, outApplied, nil
+	}
+	if d := diff(got, before); d != "" {
+		return nil, "", fmt.Errorf("in-flight op %d (%v) neither absent nor applied: %s", inFlight, ops[inFlight], d)
+	}
+	if c.durable() {
+		return nil, "", fmt.Errorf("in-flight op %d (%v) lost although its frame was durable at %s", inFlight, ops[inFlight], c.Hook)
+	}
+	return got, outAbsent, nil
+}
+
+// checkReclaims checks the reopened catalog's totals against the model (S4
+// plan 4.1, reap row): every object the workload created and removed is
+// counted exactly once, retired (its reclaim applied once) or an orphan
+// still waiting for it; never both, never twice. With reclaimed, no orphan
+// may be left: the reclaim has been applied.
+func checkReclaims(n *node, model map[string][]byte, creates int, reclaimed bool) error {
+	cat := n.service.Status().Catalog
+	tot, removed := cat.Totals, creates-len(model)
+	switch {
+	case cat.Epoch == 0:
+		return errors.New("reopen committed no checkpoint record")
+	case tot.Retired+tot.Orphans != removed:
+		return fmt.Errorf("%d retired + %d orphans, want the %d removed objects counted once", tot.Retired, tot.Orphans, removed)
+	case tot.Objects != 1+len(model)+tot.Orphans:
+		return fmt.Errorf("%d objects, want root + %d files + %d orphans", tot.Objects, len(model), tot.Orphans)
+	case reclaimed && tot.Orphans != 0:
+		return fmt.Errorf("%d orphans left: a reclaim was not applied", tot.Orphans)
+	}
+	return nil
+}
+
+// waitReclaimed waits until the reopened service's start sweep has applied
+// the reclaim a reap kill left undone (it runs after the start), checking
+// the totals at every look.
+func waitReclaimed(n *node, model map[string][]byte, creates int) error {
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		err := checkReclaims(n, model, creates, true)
+		if err == nil || time.Now().After(deadline) || checkReclaims(n, model, creates, false) != nil {
+			return err
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // afterReopen writes once more through the reopened service (which takes
 // the writer through any rotation the kill interrupted), stops it cleanly,
 // reopens a second time and reads everything back. It closes n.
-func afterReopen(t *testing.T, v volume, n *node, got map[string][]byte, mutant bool) error {
+func afterReopen(t *testing.T, v volume, n *node, got map[string][]byte, creates int, reclaimed, mutant bool) error {
 	post := []op{{Kind: "create", Name: "after-reopen"}, {Kind: "write", Name: "after-reopen", Data: []byte("written after the reopen")}}
 	want := clone(got)
 	for _, o := range post {
@@ -422,11 +333,11 @@ func afterReopen(t *testing.T, v volume, n *node, got map[string][]byte, mutant 
 		}
 		o.applyTo(want)
 	}
-	if err := n.stop(); err != nil {
-		n.close()
+	err := n.stop()
+	n.close()
+	if err != nil {
 		return err
 	}
-	n.close()
 	m, err := reopen(t, v, mutant)
 	if err != nil {
 		return fmt.Errorf("second reopen: %w", err)
@@ -439,218 +350,8 @@ func afterReopen(t *testing.T, v volume, n *node, got map[string][]byte, mutant 
 	if d := diff(again, want); d != "" {
 		return fmt.Errorf("second reopen: %s", d)
 	}
+	if err = checkReclaims(m, want, creates+1, reclaimed); err != nil {
+		return fmt.Errorf("second reopen: %w", err)
+	}
 	return m.stop()
-}
-
-// tableCases are the named cases: every point the service reaches, each at
-// an early and a later hit, with the workload of seed 1.
-func tableCases() []crashCase {
-	const ops = 60
-	var cs []crashCase
-	add := func(h failpoint.Name, arm string, slow bool, nth ...uint64) {
-		for _, k := range nth {
-			cs = append(cs, crashCase{Hook: h, Nth: k, Arm: arm, SlowCommit: slow, Seed: 1, Ops: ops})
-		}
-	}
-	add(failpoint.ApplyBeforeApply, armLive, false, 3, 40)
-	add(failpoint.ApplyAfterApply, armLive, false, 3, 40)
-	add(failpoint.ApplyBeforeApply, armReplay, false, 2, 30)
-	add(failpoint.ApplyAfterApply, armReplay, false, 2, 30)
-	add(failpoint.ApplyBeforeApply, armReap, false, 1, 2) // the release frame, then the reclaim frame
-	add(failpoint.StorageOverlayBuilt, armLive, false, 2, 25)
-	add(failpoint.StoragePayloadWritten, armLive, false, 1, 9)
-	add(failpoint.StorageSumUpdated, armLive, false, 1, 9)
-	add(failpoint.StorageApplyMerged, armLive, false, 2, 25)
-	add(failpoint.StorageCut, armLive, false, 1, 6)
-	add(failpoint.StorageCommitPages, armLive, false, 1, 6)
-	add(failpoint.StorageCommitMeta, armLive, false, 1, 6)
-	add(failpoint.StorageCommitReread, armLive, false, 1, 6)
-	add(failpoint.StorageLayerDropped, armLive, false, 1, 6)
-	add(failpoint.StorageHardLimitWait, armLive, true, 1)
-	add(failpoint.StorageIndexReset, armReplay, false, 1)
-	add(failpoint.StorageCut, armReplay, false, 2)
-	for _, p := range segmentPoints {
-		add(p, armLive, false, 1, 3)
-	}
-	for _, p := range removePoints {
-		for _, cut := range []uint64{1, 3} {
-			cs = append(cs, crashCase{Hook: p, Nth: 1, Arm: armRestart, CutNth: cut, Seed: 1, Ops: 60})
-		}
-	}
-	return cs
-}
-
-// segmentPoints are the segment writer's rotation stages (4.1): the SEAL is
-// synced but the segment not renamed; sealed and renamed, no next segment;
-// the next segment created but its OPEN not written.
-var segmentPoints = []failpoint.Name{"segment.before-rename", "segment.before-create", "segment.after-create"}
-
-// removePoints are recovery's stages when it removes the abandoned segment
-// an after-create kill left (task b65): before and after the unlink.
-var removePoints = []failpoint.Name{"segment.before-remove", "segment.after-remove"}
-
-// delegated are the points the service never reaches, with the test that
-// covers them: SuspendRestart's boundaries (no service path calls it at
-// S4) and the mutant switch.
-var delegated = map[failpoint.Name]string{
-	failpoint.ApplyEffectsDurable: "apply.TestEveryApplyBoundaryCrash (in-process, simulator crash)",
-	failpoint.ApplyImageDurable:   "apply.TestEveryApplyBoundaryCrash (in-process, simulator crash)",
-	failpoint.ApplyBeforePublish:  "apply.TestEveryApplyBoundaryCrash (in-process, simulator crash)",
-	failpoint.ApplyAfterRename:    "apply.TestEveryApplyBoundaryCrash (in-process, simulator crash)",
-	failpoint.ApplyAppliedDurable: "apply.TestEveryApplyBoundaryCrash (in-process, simulator crash)",
-	failpoint.StorageIndexKeep:    "TestStaleIndexMutantDies (the stale-index mutant)",
-	// Task f65: start points of the torn-reservation removal; the harness
-	// cannot tear a reservation write with SIGKILL on demand.
-	failpoint.ReservationBeforeRemove: "fsservice.TestTornReservationRemovalStages (in-process, simulator crash)",
-	failpoint.ReservationAfterRemove:  "fsservice.TestTornReservationRemovalStages (in-process, simulator crash)",
-}
-
-// runAll runs cases in parallel and returns their results by name.
-func runAll(t *testing.T, cases []crashCase, mutant bool) map[string]result {
-	results := map[string]result{}
-	var mu sync.Mutex
-	t.Run("cases", func(t *testing.T) {
-		for _, c := range cases {
-			t.Run(c.name(), func(t *testing.T) {
-				t.Parallel()
-				r := runCase(t, c, mutant)
-				mu.Lock()
-				results[c.name()] = r
-				mu.Unlock()
-			})
-		}
-	})
-	return results
-}
-
-// TestCrashCoverage is the hook x outcome table: SIGKILL of a child at every
-// named point, reopen, compare with the acknowledged model. It fails if a
-// registered point has no case, if a case does not reach its point, or if
-// any reopen loses an acknowledged byte or shows one never sent.
-func TestCrashCoverage(t *testing.T) {
-	cases := tableCases()
-	covered := map[failpoint.Name]bool{}
-	for _, c := range cases {
-		covered[c.Hook] = true
-	}
-	for _, name := range failpoint.StorageNames() {
-		if !covered[name] && delegated[name] == "" {
-			t.Errorf("crash point %s has no case: add one to tableCases or delegated", name)
-		}
-	}
-	src, err := os.ReadFile(filepath.Join("..", "..", "apply", "crash_test.go"))
-	if err != nil || !strings.Contains(string(src), "func TestEveryApplyBoundaryCrash(") {
-		t.Errorf("delegated test apply.TestEveryApplyBoundaryCrash is gone: %v", err)
-	}
-	src, err = os.ReadFile(filepath.Join("..", "..", "fsservice", "torn_reservation_test.go"))
-	if err != nil || !strings.Contains(string(src), "func TestTornReservationRemovalStages(") {
-		t.Errorf("delegated test fsservice.TestTornReservationRemovalStages is gone: %v", err)
-	}
-	results := runAll(t, cases, false)
-	type row struct {
-		cases    int
-		outcomes map[string]int
-	}
-	rows := map[failpoint.Name]*row{}
-	for _, c := range cases {
-		r := results[c.name()]
-		if rows[c.Hook] == nil {
-			rows[c.Hook] = &row{outcomes: map[string]int{}}
-		}
-		rows[c.Hook].cases++
-		rows[c.Hook].outcomes[r.outcome]++
-		switch {
-		case r.outcome == outFailed:
-			t.Errorf("%s: %v", c.name(), r.err)
-		case r.outcome == outNotReached:
-			t.Errorf("%s: the child finished without reaching the point", c.name())
-		}
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "\n| Point | Cases | %s | %s | %s | Other |\n|---|---|---|---|---|---|\n", outNone, outApplied, outAbsent)
-	for _, name := range append(append(failpoint.StorageNames(), segmentPoints...), removePoints...) {
-		if d := delegated[name]; d != "" {
-			fmt.Fprintf(&b, "| %s | - | - | - | - | delegated: %s |\n", name, d)
-			continue
-		}
-		r := rows[name]
-		other := []string{}
-		for o, k := range r.outcomes {
-			if o != outNone && o != outApplied && o != outAbsent {
-				other = append(other, fmt.Sprintf("%s: %d", o, k))
-			}
-		}
-		sort.Strings(other)
-		fmt.Fprintf(&b, "| %s | %d | %d | %d | %d | %s |\n", name, r.cases, r.outcomes[outNone], r.outcomes[outApplied], r.outcomes[outAbsent], strings.Join(other, ", "))
-	}
-	t.Log(b.String())
-}
-
-// TestStaleIndexMutantDies keeps the planted stale index at start (the
-// mutant: no index rebuild). At least one point must then fail.
-func TestStaleIndexMutantDies(t *testing.T) {
-	var cases []crashCase
-	for _, c := range tableCases() {
-		if c.Arm == armLive && (c.Hook == failpoint.StorageCommitMeta || c.Hook == failpoint.StorageLayerDropped || c.Hook == failpoint.ApplyAfterApply) {
-			cases = append(cases, c)
-		}
-	}
-	results := runAll(t, cases, true)
-	killed := 0
-	for name, r := range results {
-		if r.outcome == outFailed {
-			killed++
-			t.Logf("mutant killed by %s: %v", name, r.err)
-		}
-	}
-	if killed == 0 {
-		t.Fatalf("the stale-index mutant survived all %d cases", len(cases))
-	}
-	t.Logf("the stale-index mutant failed %d of %d cases", killed, len(cases))
-}
-
-// TestCrashSeeds is the seeded random soak: a random point, hit and
-// workload per seed. HFS_CRASH_SEEDS=N runs N seeds (default 8; 0 under
-// -short). A seed that does not reach its point counts but does not fail.
-func TestCrashSeeds(t *testing.T) {
-	seeds := 8
-	if testing.Short() {
-		seeds = 0
-	}
-	if v := os.Getenv("HFS_CRASH_SEEDS"); v != "" {
-		var err error
-		if seeds, err = strconv.Atoi(v); err != nil {
-			t.Fatalf("HFS_CRASH_SEEDS=%q: %v", v, err)
-		}
-	}
-	if seeds == 0 {
-		t.Skip("no seeds")
-	}
-	var live []failpoint.Name
-	for _, name := range failpoint.StorageNames() {
-		if delegated[name] == "" && name != failpoint.StorageHardLimitWait && name != failpoint.StorageIndexReset {
-			live = append(live, name)
-		}
-	}
-	var cases []crashCase
-	for s := range seeds {
-		seed := uint64(100 + s)
-		arm := armLive
-		if s%5 == 4 {
-			arm = armReplay
-		}
-		cases = append(cases, crashCase{Hook: live[s%len(live)], Nth: 1 + seed*7%30, Arm: arm, Seed: seed, Ops: 40 + int(seed%40)})
-	}
-	results := runAll(t, cases, false)
-	reached := 0
-	for name, r := range results {
-		switch r.outcome {
-		case outFailed:
-			t.Errorf("%s: %v", name, r.err)
-		case outNotReached:
-		default:
-			reached++
-		}
-	}
-	t.Logf("%d of %d seeds reached their point", reached, len(cases))
 }
