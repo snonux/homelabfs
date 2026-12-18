@@ -247,13 +247,17 @@ attempt's predecessor hashes. The successor writes nothing after activation,
 and a receiver bound to the successor refuses predecessor-epoch streams (run
 4), so "catch-up from current authority" for successor-configuration streams
 and post-activation writes is not exercised; W1 closes it. **W1 (`zz4`,
-2026-12-17): still deferred**, recorded in
+2026-12-17; rechecked by task 355, 2026-12-18): still deferred**, recorded in
 [Replication-protocol.md "W1 wiring"](../Replication-protocol.md#w1-wiring-first-slice):
 no successor writes after activation in the real daemon either (the serve
-path refuses every REQUEST, G-09, on an empty baseline), and a transition's
-install (`transition.InstallLocal`) is not routed through
-`Replication.Install`, so there is no successor-configuration stream to
-catch up from. It moves to the W1 slice that wires the transition install.
+path refuses every REQUEST, G-09, on an empty baseline), so there is no
+successor-configuration stream to catch up from. Task 255 routes a
+transition's I3 through `Replication.Install`, but no daemon path builds
+that participant or runs a controller. Task 355's restart driver does not
+change this: it runs the `7r3` restart machine for a node the installed
+authority still names (RC15 "Entry": not a rejoin), and in the daemon it
+stops at WAITING(exclusion). It moves to the W1 slice that serves successor
+writes and runs a transition in the daemon.
 
 **Setup.** The R10 world for one seeded class runs one `SEQUENCER` attempt to
 `SERVING` (A' = B, B' = C) with the full R10 oracle. The former A restarts in

@@ -7,8 +7,9 @@
 > [Replication protocol](Replication-protocol.md) ("Not done (remaining W1
 > work)"). When: before changing `internal/daemoncli/w1keys.go`, the serve
 > path's wiring or these keys; before changing the transition participant
-> (task 255). Sections: keys, defaults, default-path proof, tests, race run,
-> not done, transition participant (255).
+> (task 255) or the restart driver (task 355). Sections: keys, defaults,
+> default-path proof, tests, race run, not done, transition participant
+> (255), restart driver (355).
 
 ## Keys
 
@@ -128,9 +129,9 @@ First submission: commit `93bed7e`, the same command and packages,
 
 ## Not done
 
- No daemon path reports a readiness status, attaches a
-transition attempt or runs a restart driver, so the keys enable observation
-and fail-closed gating only. The etcd client was not run against a real
+ No daemon path attaches a transition attempt, and the only status a daemon
+path reports is the restart driver's WAITING(exclusion) (task 355, below),
+so the keys enable observation and fail-closed gating only. The etcd client was not run against a real
 etcd from the daemon (the coord package's own tests cover the client).
 
 ## Transition participant (255)
@@ -179,3 +180,65 @@ Race and suite records: the task's commit messages.
 Not done: a daemon path that runs a controller and builds the participant;
 durable answers; V1 for members outside A and B; the replaced A's
 sequencer and verifier from the node's role state.
+
+## Restart driver (355)
+
+Task 355 (the y45 split's Y5), 2026-12-18, off by default. Code:
+`internal/normalnode/restart.go` (`Node.RunRestart`) and
+`internal/daemoncli/w1restart.go`. `homelabfs replication-serve --config
+FILE --restart` runs one `RunRecovery` pass of a `recovery.Machine` for the
+installed closure after the node and its admin socket start. Every status
+goes through `Replication.ReportReadinessAt`, bound to the install the pass
+was built for, so a later install (the same authority included) refuses
+its next report and stops it.
+
+Defaults (fail closed, smallest scope, feature deferred):
+- **A flag, not a key.** The pass is an operator's per-start request; the
+  configuration schema is unchanged, so `TestW1KeysAbsentChangeNothing` and
+  `TestNFSKeysAbsentChangeNothing` pass unchanged. The flag is refused
+  without `all_origin_readiness` before anything is built.
+- **Who restarts.** Only a node that the installed authority names as A or
+  B with an earlier incarnation; that launch is `Previous`. Any other node,
+  an authority naming this lifetime, or none installed has nothing to
+  restart (`ErrNoRestart`, logged). Members other than A and B, and an
+  immediate predecessor that the authority does not name, are deferred: the
+  lifetime store records no order of incarnations.
+- **Streams** are the node's origin journals of the authority's volumes
+  under `control_dir/normal-journal`, except this lifetime's journal. A name
+  that is not a journal UUID refuses; no stream refuses (`recovery.New`).
+- **Hints:** the installed authority (candidate (a)); the etcd pointer (b)
+  is not read.
+- **Collaborators.** The daemon has no recovery-only session, no local cache
+  or client proof, no discovery over EXCLUDING, no seal path to A and no
+  durable intent store. So `Revoke` confirms no node and `Local` proves
+  nothing (silence is never exclusion): the pass stops at
+  WAITING(exclusion), visible over the admin `readiness` operation, and the
+  gate stays closed. Discovery, the disk, the sequencer and the frontend
+  refuse; the intent store admits only EXCLUDING, whose collaborators have
+  no side effect, and refuses every later phase.
+- **One pass per lifetime.** A retry cannot progress with these
+  collaborators; a periodic driver comes with the first real one.
+- **A failure** (no streams, a refused report) is logged and leaves the
+  daemon running with the gate closed.
+
+R07/RC15 items stay deferred, with their reasons updated at
+[Simulation R07](Simulation.md#returning-former-owner-scenario-r07-rc15) and
+[Takeover RC15](Takeover.md#rc15-returning-owner-implementation-decisions):
+this driver is the `7r3` restart of a node the authority still names, never
+a rejoin, and the serve path has no successor writes to catch up from.
+
+Tests: `internal/normalnode/restart_test.go`
+(`TestRunRestartReportsExclusionWaiting`, `...Refusals`,
+`...StopsAfterReinstall`, `...AbsentChangesNothing`) and
+`internal/daemoncli/w1restart_test.go` (`TestServeRestartFlagReportsWaiting`
+over a real earlier lifetime and the admin socket,
+`...WithoutStreamsFailsClosed`, `...Refusals`, `...AbsentRunsNothing`,
+`TestDaemonRestartCollaboratorsFailClosed`). Mutants killed: reporting
+without the install generation, the flag ignored, this lifetime's journal
+listed, every intent admitted, `Local` proving exclusion. Race and suite
+records: the task's commit message.
+
+Not done: every collaborator past EXCLUDING (recovery-only sessions and
+revocation, the local cache and client proofs, discovery, the seal path,
+frontend registration, a durable intent store), restarts of members other
+than A and B, and a periodic driver.

@@ -89,7 +89,11 @@ lifetime. It runs the normal node start (registry, a normal transport
 Endpoint, role state, the session carrier and the accept/dial loops) until
 interrupted, writes origin journals under `control_dir/normal-journal`
 (created 0700; a fresh stream per lifetime, earlier ones kept), never opens
-the disposable volume and serves no filesystem.
+the disposable volume and serves no filesystem. Its flag `--restart` (task
+355, off by default, refused without `all_origin_readiness`) runs one restart
+driver pass at start
+([Restart driver (355)](Replication-protocol-W1-config.md#restart-driver-355));
+it is a flag, not a key, so the configuration schema is unchanged.
 The W1 options (task 155, off by default; [W1 daemon configuration](Replication-protocol-W1-config.md))
 are further keys allowed only with `all_origin:true` and read only by
 `replication-serve`. Absent, they change nothing:
