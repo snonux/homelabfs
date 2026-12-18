@@ -139,7 +139,7 @@ func runNFSServe(ctx context.Context, c Config, output io.Writer, logger *slog.L
 	}
 	l.auth = auth
 	info := local.service.FrontendInfo()
-	server, err := nfsfront.New(nfsFrontConfig(local, n, auth))
+	server, err := newNFSFront(nfsFrontConfig(local, n, auth))
 	if err != nil {
 		return err
 	}
@@ -210,7 +210,8 @@ func (refusedVolume) FinalRefusal() (fsapi.Errno, bool) { return fsapi.IO, true 
 // lock and makes no admin socket; on the configured address it answers NULL
 // and MOUNT, and every volume procedure NFS3ERR_IO, so a hard mount gets an
 // error reply and can be unmounted normally. The root handle it mounts
-// names the configured volume but no object of it.
+// names the configured volume but no object of it. refusedVolume is also
+// its final refusal reporter (task 765), so every volume call is final.
 func runNFSRefuseAll(ctx context.Context, c Config, output io.Writer, logger *slog.Logger) (retErr error) {
 	n, err := nfsSettingsOf(c)
 	if err != nil {
@@ -226,7 +227,7 @@ func runNFSRefuseAll(ctx context.Context, c Config, output io.Writer, logger *sl
 		return err
 	}
 	auth := nfsfront.NewAuthority() // never granted
-	server, err := nfsfront.New(nfsfront.Config{Enabled: true, Service: refusedVolume{}, Volume: volume, Root: fsapi.ObjectID{Home: volume, Allocation: volume}, IOBytes: 1 << 20,
+	server, err := newNFSFront(nfsfront.Config{Enabled: true, Service: refusedVolume{}, FinalRefusal: refusedVolume{}, Volume: volume, Root: fsapi.ObjectID{Home: volume, Allocation: volume}, IOBytes: 1 << 20,
 		Clients: []netip.Addr{n.client}, AllowUnreservedPorts: n.unreservedPorts, MaxConnections: n.maxConnections, Authority: auth})
 	if err != nil {
 		return err
@@ -260,6 +261,23 @@ func runNFSRefuseAll(ctx context.Context, c Config, output io.Writer, logger *sl
 			logger.Info("refuse-all already answers every volume call NFS3ERR_IO; signal ignored", "signal", sig.String())
 		}
 	}
+}
+
+// errNoFinalRefusal: a front-end configuration without a final refusal
+// reporter.
+var errNoFinalRefusal = errors.New("nfs-serve: front end without a final refusal reporter (a blocked volume would answer JUKEBOX forever)")
+
+// newNFSFront starts every nfs-serve front end (normal and refuse-all). It
+// refuses a configuration without FinalRefusal itself, in tests too:
+// nfsfront.New skips that check in a test binary so its own tests can use
+// stub services, which hid a refuse-all front end without a reporter from
+// this package's tests until the NFS7 rehearsal of 2026-12-18 ran the real
+// binary.
+func newNFSFront(c nfsfront.Config) (*nfsfront.Server, error) {
+	if c.FinalRefusal == nil {
+		return nil, errNoFinalRefusal
+	}
+	return nfsfront.New(c)
 }
 
 // nfsFrontConfig is the front end's configuration under nfs-serve.
