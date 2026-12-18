@@ -4,7 +4,7 @@
 # script implements sections 2 (memory and VM order), 3 (replication
 # waits), 5 (the hard-mount watchdog), 5a (the pin) and 6 (W0-W9).
 #
-#   nfs7-window.sh plan      --run RUN --bin HOMELABFS --nfsfront-test BIN --expect-slot N
+#   nfs7-window.sh plan      --run RUN --bin HOMELABFS --nfsfront-test BIN --expect-slot SLOT:FUNCTION
 #                            [--repl PAIR]... [--evidence DIR]
 #   nfs7-window.sh preflight --run RUN [--evidence DIR]          (W0, read-only)
 #   nfs7-window.sh run       --run RUN --step Wn [--apply] [--evidence DIR]
@@ -57,7 +57,9 @@ MEM_WAIT=${HFS_NFS7_MEM_WAIT:-300}
 REPL_WAIT=${HFS_NFS7_REPL_WAIT:-600}
 TOOLS=(vms.sh nfs7-net.sh nfs7-rocky.sh nfs7-serve.sh nfs7-client.sh nfs7-client.py nfs7-window.sh)
 F3=(ssh -o BatchMode=yes -o ConnectTimeout=10 f3)
-ROCKY=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$REPO/docs/lab/rocky-known_hosts" -o ConnectTimeout=10 root@rocky.lan)
+# Rocky: strict checking against the pinned file, which names the host
+# `rocky,10.20.0.123`; the alias makes `rocky.lan` look up that line (W0 B2).
+ROCKY=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$REPO/docs/lab/rocky-known_hosts" -o HostKeyAlias=rocky -o ConnectTimeout=10 root@rocky.lan)
 F2=(ssh -o BatchMode=yes -o ConnectTimeout=10 f2)
 
 ACTION='' RUN='' STEP='' APPLY=0 E='' BIN='' NFT='' SLOT=''
@@ -145,10 +147,11 @@ sha_of() { sha256sum "$1" | cut -d' ' -f1; }
 plan() {
 	local t
 	[ -f "$BIN" ] && [ -f "$NFT" ] || die "plan needs --bin (FreeBSD homelabfs with 865) and --nfsfront-test"
-	[[ $SLOT =~ ^[0-9]{1,2}$ ]] || die "plan needs --expect-slot N: network1's PCI slot from vm-bhyve's code (W0)"
+	[[ $SLOT =~ ^[0-9]{1,2}:[0-7]$ ]] ||
+		die "plan needs --expect-slot SLOT:FUNCTION: network1's PCI slot and function from vm-bhyve's code (W0; 1.7.5 gives 5:1)"
 	{
 		printf '{"run":"%s","switch":"hfsnfs","f3":"172.31.254.1/24","rocky":"172.31.254.2/24","port":32049,' "$RUN"
-		printf '"mac":"58:9c:fc:0a:55:02","expect_slot":%s,"watchdog_s":%s,"grace_s":%s,' "$SLOT" "$WATCHDOG" "$GRACE"
+		printf '"mac":"58:9c:fc:0a:55:02","expect_slot":"%s","watchdog_s":%s,"grace_s":%s,' "$SLOT" "$WATCHDOG" "$GRACE"
 		printf '"repl":[%s],"artifacts":{' "$(printf '"%s",' "${REPL[@]}" | sed 's/,$//')"
 		printf '"homelabfs":"%s","nfsfront.test":"%s"' "$(sha_of "$BIN")" "$(sha_of "$NFT")"
 		for t in "${TOOLS[@]}"; do printf ',"%s":"%s"' "$t" "$(sha_of "$LAB/$t")"; done
@@ -194,8 +197,9 @@ step_gate() {
 	local need=()
 	case $1 in
 	W0 | W9) return 0 ;;
-	W1) need=(W0) ;; W2) need=(W1) ;; W3) need=(W2) ;; W4) need=(W3) ;; W5) need=(W4) ;;
-	W5b) [ "$(state_of W5)" != none ] || die "W5b needs W5 run (passed or failed)"; need=(W3) ;;
+	W1) need=(W0) ;; W1b) need=(W1) ;; W2) need=(W1b) ;; W3) need=(W2) ;; W4) need=(W3) ;; W5) need=(W4) ;;
+	# B1: no second NIC before the LAN name pin was proven by a reboot (W1b).
+	W5b) [ "$(state_of W5)" != none ] || die "W5b needs W5 run (passed or failed)"; need=(W1b W3) ;;
 	W5c) need=(W5b) ;; W6) need=(W5 W5c) ;; W7) need=(W6) ;; W8) need=(W7) ;;
 	*) die "unknown step $1" ;;
 	esac
@@ -221,6 +225,12 @@ mem_available() {
 	echo $(((free + inact) * ps + above))
 }
 vm_state_of() { snap_section "$1" 'vm list' | awk -v n="$2" '$1 == n {print $NF}'; }
+# foreign_running FILE: VMs this window does not own (iormesh's iom1-3 or any
+# other) that are not Stopped. They are observed, never stopped or started:
+# one running stops admission and W0 (plan sections 1 and 2).
+foreign_running() {
+	snap_section "$1" 'vm list' | awk 'NR > 1 && $1 !~ /^(rocky|freebsd|hfs-test[0-2])$/ && $NF != "Stopped" {print $1}'
+}
 swap_used() { snap_section "$1" swap | awk 'NR > 1 {u += $3} END {print u + 0}'; }
 
 f3_snapshot() {
@@ -235,15 +245,19 @@ EOF
 }
 
 # admit_rocky FILE: the phase C admission of section 2, on one snapshot.
+# admit_rocky FILE [AVAIL]: AVAIL replaces the memory read from FILE (the
+# projected dry run below).
 admit_rocky() {
-	local vm avail
+	local vm avail=${2:-}
 	for vm in freebsd hfs-test0 hfs-test1 hfs-test2; do
 		[ "$(vm_state_of "$1" "$vm")" = Stopped ] || { say "admission: $vm is not stopped"; return 1; }
 	done
+	vm=$(foreign_running "$1" | tr '\n' ' ')
+	[ -z "$vm" ] || { say "admission: foreign VM ${vm% } runs (never stopped by this window)"; return 1; }
 	[ -z "$(snap_section "$1" vmm)" ] || { say "admission: vmm contexts exist: $(snap_section "$1" vmm | tr '\n' ' ')"; return 1; }
 	[ -z "$(snap_section "$1" daemons)" ] || { say "admission: a run daemon or hfs-zq3 launch exists"; return 1; }
 	[ "$(swap_used "$1")" = 0 ] || { say "admission: swap in use"; return 1; }
-	avail=$(mem_available "$1") || { say "admission: no memory evidence"; return 1; }
+	[ -n "$avail" ] || avail=$(mem_available "$1") || { say "admission: no memory evidence"; return 1; }
 	[ "$avail" -ge $((13 * GIB)) ] || { say "admission: available $avail < 13 GiB"; return 1; }
 	say "admission: available $avail bytes"
 }
@@ -252,14 +266,47 @@ admit_rocky() {
 # (ARC shrinks slowly), then vms.sh start-rocky (which only checks the guests).
 rocky_start() {
 	local t0 snap=$E/$STEP-admission.txt
+	if [ "$APPLY" = 0 ] && f3_snapshot >"$snap" && [ "$(vm_state_of "$snap" rocky)" != Stopped ]; then
+		rocky_start_projected "$snap"
+		return
+	fi
 	t0=$(now)
 	until f3_snapshot >"$snap" && admit_rocky "$snap"; do
-		[ $(($(now) - t0)) -lt "$MEM_WAIT" ] || { say "STOP: Rocky start not admitted after $MEM_WAIT s; Rocky stays stopped"; return 1; }
+		if [ $(($(now) - t0)) -ge "$MEM_WAIT" ]; then
+			say "STOP: Rocky start not admitted after $MEM_WAIT s; Rocky $([ "$(vm_state_of "$snap" rocky)" = Stopped ] && echo stays stopped || echo is not stopped)"
+			return 1
+		fi
 		sleep "$MEM_RETRY"
 	done
 	[ "$APPLY" = 1 ] || { say "+ vms.sh --approved-action start-rocky"; return 0; }
 	repl_idle || return 1
 	"$LAB/vms.sh" --approved-action start-rocky
+}
+
+# project_stopped SNAP OUT: SNAP as `vms.sh stop-rocky` would leave it: rocky
+# Stopped and its vmm context gone; every other VM, context, daemon and swap
+# as read.
+project_stopped() {
+	awk '/^== / {sec = $0} sec == "== vm list" && $1 == "rocky" {$NF = "Stopped"} sec == "== vmm" && $0 == "rocky" {next} {print}' "$1" >"$2"
+}
+
+# rocky_start_projected SNAP: a dry run's start admission while Rocky still
+# runs (W1b; review a55b round 1): the stop was only printed, so the live
+# snapshot still holds Rocky's context and memory. Admit on the projection,
+# with available memory = W0's recorded M0 + Rocky's 12 GiB; print the start.
+rocky_start_projected() {
+	local proj=$E/$STEP-admission-projected.txt w0=$E/W0-preflight/f3.txt m0
+	project_stopped "$1" "$proj"
+	if [ ! -f "$w0" ] || ! m0=$(mem_available "$w0"); then
+		say "STOP (dry run): no W0 memory record in $w0; Rocky is running and was not stopped"
+		return 1
+	fi
+	say "dry run: admission projected as after stop-rocky (Rocky's vmm context dropped, available = W0's M0 $m0 + 12 GiB)"
+	admit_rocky "$proj" $((m0 + 12 * GIB)) || {
+		say "STOP (dry run): the projected Rocky start is not admitted; Rocky is running and was not stopped"
+		return 1
+	}
+	say "+ vms.sh --approved-action start-rocky"
 }
 
 # --- section 3: replication -----------------------------------------------------
@@ -293,10 +340,8 @@ mark_pinned() {
 	say "PINNED: a mount from 172.31.254.1 is left; server, switch, NIC, connection, table and holder stay"
 	f3_tool nfs7-serve.sh pin --run "$RUN" --set "${AF[@]}" || true
 	[ "$APPLY" = 1 ] || return 0
-	{
-		printf 'PINNED %s: Rocky must not be stopped or rebooted until the pin is released (plan section 5a)\n\n' "$RUN"
-		grep -v '^PINNED ' "$E/README.md" 2>/dev/null || true
-	} >"$E/README.tmp" && mv "$E/README.tmp" "$E/README.md"
+	# Its own file: the fill's README.md is never rewritten.
+	printf 'PINNED %s: Rocky must not be stopped or rebooted until the pin is released (plan section 5a)\n' "$RUN" >"$E/PINNED.md"
 }
 
 # --- section 5.3: the hard-mount watchdog ------------------------------------------
@@ -475,7 +520,39 @@ echo '== zrepl'; zrepl status --mode dump 2>&1
 echo '== var-tmp dataset'; zfs list -H -o name /var/tmp 2>&1
 echo '== run dirs'; ls -d /var/tmp/hfs-nfs7-* 2>/dev/null || true
 echo '== daemons'; ps -ax -ww -o pid= -o args= | grep -E 'nfs-serve --config /var/tmp/hfs-nfs7-|hfs-zq3-' | grep -v grep || true
+echo '== console'; grep -F 'bhyve console:' /zroot/bhyve/rocky/vm-bhyve.log | tail -n 1; ls -l /dev/nmdm-rocky.1B 2>&1; sockstat -4l -p 5900 2>&1 | awk '$6 == "127.0.0.1:5900" {print "vnc " $6}'
 EOS
+}
+
+# console_ok FILE: the "== console" section shows the fbuf VNC listener on
+# f3's 127.0.0.1:5900, Rocky's only console with a login (R2: Rocky has no
+# console=ttyS0 and no serial getty, so `vm console rocky`'s nmdm device
+# gives none; it is recorded, not counted). Reached as
+# `ssh -L 5900:127.0.0.1:5900 f3`, then a VNC client on localhost:5900.
+# Read-only; only `ls` and `sockstat` were run. It is the rescue path of
+# plan section 8 if Rocky loses its LAN address (B1).
+console_ok() {
+	local c
+	c=$(snap_section "$1" console)
+	if grep -q '^vnc 127\.0\.0\.1:5900$' <<<"$c"; then
+		say "console: $(grep -E 'nmdm-rocky\.1B$|^vnc' <<<"$c" | tr '\n' ' ')"
+		return 0
+	fi
+	say "console: no VNC listener on f3 127.0.0.1:5900 for Rocky (rescue path of section 8 missing; the nmdm console has no login)"
+	return 1
+}
+
+# console_check: W1b's read-only console check through f3 before Rocky is
+# stopped; the attempt and its output are recorded in $E/STEP-console.txt.
+console_check() {
+	local f=$E/$STEP-console.txt
+	printf 'console check tried %s (read-only: vm-bhyve.log, ls /dev/nmdm-rocky.1B, sockstat :5900)\n' "$(stamp)" >"$f"
+	f3_preflight 2>&1 | awk '/^== / {on = ($0 == "== console")} on' >>"$f"
+	journal "console-check tried"
+	local verdict rc=0
+	verdict=$(console_ok "$f") || rc=1
+	printf '%s\n' "$verdict" | tee -a "$f"
+	return "$rc"
 }
 
 rocky_preflight() {
@@ -492,17 +569,80 @@ echo '== k3s'; systemctl is-active k3s k3s-agent || true
 echo '== podman'; if command -v podman >/dev/null; then podman network ls; podman network inspect --all 2>/dev/null | grep -i subnet || true; fi
 echo '== nfs mounts'; findmnt -n -t nfs,nfs4 || true
 echo '== free'; free -m
+echo '== console'; cat /proc/cmdline; systemctl is-active serial-getty@ttyS0 getty@tty1 || true
+echo '== lan'; ls -l /etc/systemd/network/ 2>&1; nmcli -t -f NAME,UUID,DEVICE connection show --active
 EOS
 }
 
-# repl_done F3: the zrepl dump says done and shows no transfer or error
-# (a text heuristic; the raw dump is kept for the review).
-repl_done() {
-	local z
-	z=$(snap_section "$1" zrepl)
-	grep -qi 'done' <<<"$z" || return 1
-	! grep -Eqi 'replicating|planning|error' <<<"$z"
-}
+# repl_done F3: the zrepl dump, read per job (W0 B3). The push job
+# f3_to_f2_freebsd must exist, its replication status be done and no line
+# in it name an error, a failure or a transfer in progress. Every other job
+# must be free of errors, except one known, unrelated error that is named
+# exactly: job local_zfs_snapshots, prune of zroot/ROOT/default failing
+# because its snapshots have dependent clones (boot environments). Any other
+# error, in that job too, fails. Prints each reason; the raw dump is kept.
+REPL_PY='
+import re, sys
+PUSH, LOCAL, DS = "f3_to_f2_freebsd", "local_zfs_snapshots", "zroot/ROOT/default"
+BAD = re.compile(r"err|fail", re.I)
+OK = [re.compile(p) for p in (
+    r"^\s+" + re.escape(DS) + r"\s+ERROR:destroys failed: \(@\S+: zfs exited with error: exit status 1$",
+    r"^\s+\), \(@\S+: zfs exited with error: exit status 1$",
+    r"^\s+stderr:$",
+    r"^\s+cannot destroy \x27" + re.escape(DS) + r"@[^\x27]+\x27: snapshot has dependent clones$")]
+jobs, cur, bad = {}, None, []
+for line in sys.stdin.read().splitlines():
+    m = re.match(r"^Job: (\S+)\s*$", line)
+    if m:
+        cur = m.group(1)
+        if cur in jobs:
+            bad.append("job %s listed twice" % cur)
+        jobs[cur] = []
+    elif cur is not None:
+        jobs[cur].append(line)
+    elif BAD.search(line):
+        bad.append("outside any job: " + line.strip())
+def known_block(lines):
+    """Lines of the known prune error removed; None if it is not exactly that."""
+    out, i, seen = [], 0, 0
+    while i < len(lines):
+        if not re.match(r"^\s+" + re.escape(DS) + r"\s+ERROR:", lines[i]):
+            out.append(lines[i]); i += 1; continue
+        block = [lines[i]]; i += 1
+        while i < len(lines) and re.match(r"^ {6,}\S", lines[i]):
+            block.append(lines[i]); i += 1
+        errs = [l for l in block if BAD.search(l) or "cannot" in l]
+        if any(not any(p.match(l) for p in OK) for l in errs):
+            return None
+        if sum("exit status 1" in l for l in errs) != sum("dependent clones" in l for l in errs):
+            return None
+        seen += 1
+    if seen:
+        status = [k for k, l in enumerate(out) if re.match(r"^\s+Status: ExecErr$", l)]
+        if len(status) != 1:
+            return None
+        del out[status[0]]
+    return out
+push = jobs.get(PUSH)
+if push is None:
+    bad.append("job %s missing" % PUSH)
+else:
+    st = [l.split(":", 1)[1].strip() for l in push if re.match(r"^\s+Status:", l)]
+    if not st or st[0].lower() != "done":
+        bad.append("%s: replication status %s, not done" % (PUSH, st[0] if st else "missing"))
+    bad += ["%s: %s" % (PUSH, l.strip()) for l in push if re.search(r"err|fail|replicating|planning", l, re.I)]
+for job, lines in jobs.items():
+    if job == PUSH:
+        continue
+    rest = known_block(lines) if job == LOCAL else lines
+    if rest is None:
+        bad.append("%s: an error that is not the known %s dependent-clones prune error" % (job, DS))
+        continue
+    bad += ["%s: %s" % (job, l.strip()) for l in rest if BAD.search(l)]
+for b in bad:
+    print("repl: " + b)
+sys.exit(1 if bad else 0)'
+repl_done() { snap_section "$1" zrepl | python3 -c "$REPL_PY"; }
 kernel_default() {
 	local k
 	k=$(snap_section "$1" uname)
@@ -516,6 +656,8 @@ w0_checks() {
 	for vm in freebsd hfs-test0 hfs-test1 hfs-test2; do
 		[ "$(vm_state_of "$f" "$vm")" = Stopped ] || { say "W0: $vm is not stopped"; bad=1; }
 	done
+	for vm in $(foreign_running "$f"); do say "W0: foreign VM $vm runs (iormesh or other; never touched): STOP"; bad=1; done
+	console_ok "$f" >/dev/null || { say "W0: $(console_ok "$f")"; bad=1; }
 	[ "$(swap_used "$f")" = 0 ] || { say "W0: swap in use"; bad=1; }
 	[ "$(sysctl_of "$f" net.inet.ip.forwarding)" = 0 ] || { say "W0: f3 forwarding is not 0"; bad=1; }
 	m0=$(mem_available "$f") || m0=0
@@ -559,17 +701,56 @@ fact() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.arg
 
 # --- W1-W5c: preparation -------------------------------------------------------------------
 
-w1() { rocky_tool nfs7-rocky.sh prep-packages --run "$RUN" "${AF[@]}"; }
+# w1: stock nfs-utils, then (B1) Rocky's LAN name pin: the .link file that
+# keeps enp0s5 on MAC 58:9c:fc:4c:38:84 and the LAN connection bound by MAC.
+# Both are runtime-safe: nothing is renamed or reactivated until the next
+# boot, which W1b makes on purpose.
+w1() {
+	rocky_tool nfs7-rocky.sh prep-packages --run "$RUN" "${AF[@]}" || return 1
+	rocky_tool nfs7-rocky.sh lan-pin --run "$RUN" "${AF[@]}"
+}
 
-w2() {
-	local snap=$E/W2-after.txt users
+# rocky_wait: Rocky answers ssh within 300 s.
+rocky_wait() {
+	local i
+	for ((i = 0; i < 60; i++)); do "${ROCKY[@]}" true </dev/null 2>/dev/null && return 0; sleep "$POLL"; done
+	say "Rocky does not answer ssh after its start"
+	return 1
+}
+
+# w1b: B1's proof before any NIC change. The console check (read-only, so
+# the rescue path of section 8 exists), a clean stop as in W2, a start under
+# the memory rule, then lan-check: enp0s5 by the pinned .link file, holding
+# 10.20.0.123, the connection bound by MAC. W5b refuses unless this passed.
+w1b() {
+	console_check || { say "STOP W1b: no console for the rescue path; Rocky is not stopped"; return 1; }
+	rocky_stop || return 1
+	rocky_start || return 1
+	[ "$APPLY" = 1 ] || { say "+ wait for ssh; nfs7-rocky.sh lan-check"; return 0; }
+	journal "intent rocky-started"
+	rocky_wait || return 1
+	[ "$("${ROCKY[@]}" 'uname -r' </dev/null)" = "$(fact kernel)" ] || { say "W1b: another kernel booted"; return 1; }
+	rocky_tool nfs7-rocky.sh lan-check --run "$RUN" || return 1
+	journal "result rocky-started rc=0"
+}
+
+w2() { rocky_stop; }
+
+# rocky_stop: replication idle, nobody logged in, iormesh clean, then
+# vms.sh stop-rocky (clean ACPI stop, bounded wait, never forced).
+# B4: the tools reach Rocky by ssh without a terminal, so they have no line
+# in `who`; empty output means nobody is logged in. Any line (another
+# user, or root on a tty, which is never the tools' own) STOPs.
+rocky_stop() {
+	local snap=$E/$STEP-after.txt users
 	repl_idle || return 1
 	users=$("${ROCKY[@]}" who </dev/null) || return 1
-	! grep -qv '^root ' <<<"$users" || { say "STOP W2: an interactive user other than root: $users"; return 1; }
-	"${ROCKY[@]}" 'bash -s' <"$LAB/rocky-iormesh-check.sh" >"$E/W2-iormesh.txt" 2>&1 || { say "STOP W2: iormesh not clean"; return 1; }
+	users=$(grep -v '^[[:space:]]*$' <<<"$users" || true)
+	[ -z "$users" ] || { say "STOP $STEP: someone is logged in on Rocky (who): $users"; return 1; }
+	"${ROCKY[@]}" 'bash -s' <"$LAB/rocky-iormesh-check.sh" >"$E/$STEP-iormesh.txt" 2>&1 || { say "STOP $STEP: iormesh not clean"; return 1; }
 	[ "$APPLY" = 1 ] || { say "+ vms.sh --approved-action stop-rocky"; return 0; }
 	journal "intent rocky-stopped"
-	"$LAB/vms.sh" --approved-action stop-rocky || { say "STOP W2: Rocky did not stop within the bounded wait; never forced"; return 1; }
+	"$LAB/vms.sh" --approved-action stop-rocky || { say "STOP $STEP: Rocky did not stop within the bounded wait; never forced"; return 1; }
 	f3_snapshot >"$snap"
 	[ "$(vm_state_of "$snap" rocky)" = Stopped ] && ! grep -qx rocky <<<"$(snap_section "$snap" vmm)" || return 1
 	journal "result rocky-stopped rc=0"
@@ -644,27 +825,33 @@ w5() {
 	return "$rc"
 }
 
-# slot_after: the new bhyve devices line has the planned network1 slot as
-# virtio-net and no slot twice (W5b).
-slot_after() {
-	local line slots
-	line=$("${F3[@]}" 'doas -n grep -F "bhyve devices:" /zroot/bhyve/rocky/vm-bhyve.log' </dev/null | tail -n 1)
-	slots=$(awk '{for (i = 1; i < NF; i++) if ($i == "-s") {split($(i+1), a, ","); print a[1], a[2]}}' <<<"$line")
+# slot_line_ok LINE: one "bhyve devices:" line has network1 as virtio-net at
+# the planned bus 0 slot and function (vm-bhyve 1.7.5: network0's slot,
+# function 1, e.g. 0:5:1) and no bus:slot:function twice (W5b).
+slot_line_ok() {
+	local slots
+	slots=$(awk '{for (i = 1; i < NF; i++) if ($i == "-s") {split($(i+1), a, ","); n = split(a[1], p, ":")
+		if (n == 1) print "0:" p[1] ":0", a[2]; else if (n == 2) print "0:" p[1] ":" p[2], a[2]; else print a[1], a[2]}}' <<<"$1")
 	printf '%s\n' "$slots" >"$E/W5b-slots.txt"
-	[ -z "$(cut -d' ' -f1 <<<"$slots" | sed 's/:0$//' | sort | uniq -d)" ] || { say "W5b: a PCI slot is used twice"; return 1; }
-	grep -Eq "^$(plan_get expect_slot)(:0)? virtio-net$" <<<"$slots" || { say "W5b: network1 is not at slot $(plan_get expect_slot)"; return 1; }
+	[ -z "$(cut -d' ' -f1 <<<"$slots" | sort | uniq -d)" ] || { say "W5b: a PCI slot and function is used twice"; return 1; }
+	grep -qx "0:$(plan_get expect_slot) virtio-net" <<<"$slots" || { say "W5b: network1 is not at 0:$(plan_get expect_slot)"; return 1; }
+}
+# slot_after: the newest "bhyve devices:" line of Rocky's vm-bhyve.log, read
+# on f3, checked by slot_line_ok; W5b-slots.txt holds this start's slots only.
+slot_after() {
+	slot_line_ok "$("${F3[@]}" 'doas -n grep -F "bhyve devices:" /zroot/bhyve/rocky/vm-bhyve.log' </dev/null | tail -n 1)"
 }
 
 w5b() {
-	local i
 	rocky_start || return 1
 	[ "$APPLY" = 1 ] || return 0
 	journal "intent rocky-started"
 	slot_after || return 1
-	for ((i = 0; i < 60; i++)); do "${ROCKY[@]}" true </dev/null 2>/dev/null && break; sleep 5; done
+	rocky_wait || return 1
 	[ "$("${ROCKY[@]}" 'uname -r' </dev/null)" = "$(fact kernel)" ] || { say "W5b: another kernel booted"; return 1; }
 	"${ROCKY[@]}" 'ip -br link' </dev/null >"$E/W5b-links.txt" || return 1
-	grep -qi '58:9c:fc:0a:55:02' "$E/W5b-links.txt" || { say "W5b: no interface with the planned MAC"; return 1; }
+	# B1: enp0s5 still holds 10.20.0.123 and network1's function exists.
+	rocky_tool nfs7-rocky.sh lan-check --run "$RUN" --with-nic || { say "W5b: Rocky's LAN or the new NIC is not as planned"; return 1; }
 	journal "result rocky-started rc=0"
 }
 
@@ -944,8 +1131,16 @@ replication() {
 	return "$rc"
 }
 
+# w9's record goes to W9-README.md, never over an existing file (the
+# fill's README.md and an earlier W9 record are kept).
+w9_readme() {
+	local f=$E/W9-README.md n=1
+	while [ -e "$f" ]; do n=$((n + 1)); f=$E/W9-README.$n.md; done
+	printf '%s\n' "$f"
+}
+
 w9() {
-	local v rc=0
+	local v rc=0 readme
 	if [ "$(pin_state)" != clear ]; then
 		mark_pinned
 		final_state
@@ -956,11 +1151,13 @@ w9() {
 	for v in $(volumes); do serve cleanup --name "$v" --pin clear "${AF[@]}" || say "W9: volume $v kept"; done
 	final_state
 	replication || rc=1
+	readme=$(w9_readme)
 	{
 		printf '# NFS7 window %s\n\nSteps:\n' "$RUN"
 		python3 -c 'import json,sys; [print("- %s: %s %s" % (k, v["outcome"], v["why"])) for k, v in sorted(json.load(open(sys.argv[1])).items())]' "$E/state.json" 2>/dev/null
 		printf '\nKept: NIC, switch, nfs-utils (section 9); byte copy in f3:/var/tmp/hfs-nfs7-keep/%s/; failed volumes.\n' "$RUN"
-	} >"$E/README.md"
+	} >"$readme"
+	say "W9: record in $readme"
 	return "$rc"
 }
 
@@ -990,9 +1187,30 @@ run_step() {
 	stop_window "$step" "$rc"
 }
 
+# rocky_lost: Rocky's bhyve runs but ssh does not answer (three tries).
+rocky_lost() {
+	local snap=$E/lost-snapshot.txt i
+	f3_snapshot >"$snap" 2>/dev/null || return 1
+	[ "$(vm_state_of "$snap" rocky)" != Stopped ] || return 1
+	for i in 1 2 3; do
+		"${ROCKY[@]}" true </dev/null 2>/dev/null && return 1
+		[ "$i" = 3 ] || sleep "$POLL"
+	done
+	return 0
+}
+
 stop_window() {
 	local r=0
 	[ "$APPLY" = 1 ] || { say "RESULT STOP $1 (dry run: nothing to roll back)"; return 1; }
+	# B1, section 8: Rocky running without ssh. Stop and report; no rollback
+	# (each needs ssh or a Rocky stop), never a forced stop: the operator
+	# repairs through Rocky's VNC console on f3 (R2).
+	if rocky_lost; then
+		journal "rocky-unreachable $1"
+		say "RESULT STOP $1 ROCKY-UNREACHABLE: Rocky runs but ssh fails; nothing rolled back, Rocky never forced;"
+		say "  rescue through Rocky's VNC console as plan section 8 says: ssh -L 5900:127.0.0.1:5900 f3, then a VNC client on localhost:5900 (vm console rocky gives no login)"
+		return 1
+	fi
 	[ "$2" = 3 ] || [ "$1" = W0 ] || [ "$1" = W9 ] || { rollback_all || r=$?; }
 	if [ "$2" = 3 ] || [ "$r" = 3 ]; then
 		mark_pinned
@@ -1005,7 +1223,7 @@ stop_window() {
 
 step_fn() {
 	case $1 in
-	W0) echo preflight ;; W1) echo w1 ;; W2) echo w2 ;; W3) echo w3 ;; W4) echo w4 ;; W5) echo w5 ;;
+	W0) echo preflight ;; W1) echo w1 ;; W1b) echo w1b ;; W2) echo w2 ;; W3) echo w3 ;; W4) echo w4 ;; W5) echo w5 ;;
 	W5b) echo w5b ;; W5c) echo w5c ;; W6) echo w6 ;; W7) echo w7 ;; W8) echo w8 ;; W9) echo w9 ;;
 	*) die "unknown step $1" ;;
 	esac

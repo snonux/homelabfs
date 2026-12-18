@@ -1,0 +1,41 @@
+# B1 recheck on Rocky, read-only, 2026-12-18T12:01:54Z
+# command: ssh (strict, rocky-known_hosts, HostKeyAlias=rocky) root@rocky.lan 'bash -s' < this script
++ nmcli -t -f NAME,UUID,TYPE,DEVICE connection show
+enp0s5:7e548eda-d2b1-4766-8c8c-98e331ac0e30:802-3-ethernet:enp0s5
+lo:76e28e4d-8a84-4890-a9c5-d3e79f09a061:loopback:lo
+wg0:74f84261-41c0-4187-9f6d-23c69bec5527:wireguard:wg0
++ nmcli -g connection.id,connection.uuid,connection.interface-name,802-3-ethernet.mac-address,match.interface-name,connection.autoconnect connection show 7e548eda-d2b1-4766-8c8c-98e331ac0e30
+enp0s5
+7e548eda-d2b1-4766-8c8c-98e331ac0e30
+enp0s5
+
+yes
+58:9c:fc:4c:38:84
++ cat /sys/class/net/enp0s5/address
++ udevadm info -q property /sys/class/net/enp0s5
++ grep -E '^ID_NET_(NAME|LINK_FILE|NAMING_SCHEME|NAME_PATH|NAME_SLOT)='
+ID_NET_NAMING_SCHEME=rhel-9.0
+ID_NET_NAME_PATH=enp0s5
+ID_NET_LINK_FILE=/usr/lib/systemd/network/99-default.link
+ID_NET_NAME=enp0s5
++ ls -la /etc/systemd/network/ /run/systemd/network/
+/etc/systemd/network/:
+total 4
+drwxr-xr-x. 2 root root    6 Nov 20 14:02 .
+drwxr-xr-x. 5 root root 4096 Nov 20 14:02 ..
+
+/run/systemd/network/:
+total 0
+drwxr-xr-x.  2 root root  40 Dec 17 12:27 .
+drwxr-xr-x. 20 root root 520 Dec 18 00:55 ..
++ ls /usr/lib/systemd/network/99-default.link
+/usr/lib/systemd/network/99-default.link
++ grep -o 'net.ifnames=[^ ]*' /proc/cmdline
+no net.ifnames on the command line
+ls: cannot access '/var/tmp/hfs-nfs7-keep': No such file or directory
+ls: cannot access '/var/tmp/hfs-nfs7-*': No such file or directory
++ echo 'no net.ifnames on the command line'
++ ls -l /var/tmp/hfs-nfs7-keep
++ ls -d '/var/tmp/hfs-nfs7-*'
++ uptime
+ 14:01:55 up 1 day,  1:34,  0 users,  load average: 0.00, 0.00, 0.00

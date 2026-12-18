@@ -1,0 +1,13 @@
+# B3 recheck, 2026-12-18T12:02:15Z: the driver's own repl_done on W0's recorded dump (f3.txt, == zrepl, read at 12:00:5xZ)
+# command: bash -c 'source tools/lab/nfs7-window.sh; repl_done docs/lab/results/20261218-nfs7-r2/W0-preflight/f3.txt'
+repl: f3_to_f2_freebsd: replication status planning-error, not done
+repl: f3_to_f2_freebsd: Connectivity: reconnecting with exponential backoff (since 2026-12-18 13:53:27.270101376 +0200 EET) (hard fail in 2m35s @ 2026-12-18 14:03:27.270101376 +0200 EET)
+repl: f3_to_f2_freebsd: Status: planning-error
+repl: f3_to_f2_freebsd: Problem: rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: dial tcp 192.168.2.132:8888: i/o timeout"
+rc=1
+# jobs in the dump and their Status lines
+Job: f3_to_f2_freebsd
+   Status: planning-error
+   Status: Waiting
+Job: local_zfs_snapshots
+   Status: ExecErr

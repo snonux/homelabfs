@@ -24,6 +24,8 @@ import tempfile
 import time
 import unittest
 
+import nfs7_fixtures as fx
+
 HERE = Path(__file__).resolve().parent
 TOOLS = ['nfs7-net.sh', 'nfs7-rocky.sh', 'nfs7-serve.sh', 'nfs7-client.sh', 'nfs7-window.sh']
 POSIX = {'nfs7-net.sh', 'nfs7-serve.sh'}
@@ -33,13 +35,13 @@ LOG = 'echo "$(basename "$0") $*" >> "$FAKE/calls"\n'
 COMMON = {
     'sha256': LOG + 'sha256sum "$2" | cut -d" " -f1',
     'sysctl': LOG + 'cat "$FAKE/forwarding" 2>/dev/null || echo 0',
-    'pfctl': LOG + 'case "$2" in info) echo "Status: Disabled";; *) :;; esac',
+    'pfctl': LOG + 'case "$2" in info) cat "$FAKE/pf";; *) :;; esac',
     'sleep': 'exec /bin/sleep "$(awk -v s="$1" "BEGIN {print (s > 0.2) ? 0.2 : s}")"',
 }
 VM = LOG + '''case "$1 $2" in
 "list "*) cat "$FAKE/vm-list" ;;
-"switch list") printf 'NAME TYPE IFACE ADDRESS\\n'; cat "$FAKE/switches" 2>/dev/null ;;
-"switch create") echo "$5 standard vm-$5 $4" >> "$FAKE/switches"; echo "inet ${4%/*} netmask 0xffffff00" > "$FAKE/if-vm-$5" ;;
+"switch list") cat "$FAKE/switches" ;;
+"switch create") cat "$FAKE/switch-row-$5" >> "$FAKE/switches"; cp "$FAKE/bridge-$5" "$FAKE/if-vm-$5" ;;
 "switch destroy") sed -i "/^$3 /d" "$FAKE/switches"; rm -f "$FAKE/if-vm-$3" ;;
 esac'''
 IFCONFIG = LOG + 'test -f "$FAKE/if-$1" && cat "$FAKE/if-$1"'
@@ -66,17 +68,18 @@ for kv in rest:
     lines = [l for l in lines if not l.startswith(k + '=')] + ['%s="%s"' % (k, v)]
 open(f, 'w').write('\\n'.join(lines) + '\\n')
 '''
-CONF = 'loader="uefi"\ncpu="4"\nmemory="12G"\nnetwork0_type="virtio-net"\nnetwork0_switch="public"\n' \
-       'bhyve_options="-s 7:0,virtio-9p,share=/x"\n'
-VMLOG = ('Dec 17 10:00:00:  [bhyve options: -c 4 -m 12G -AHPw -s 7:0,virtio-9p,share=/x]\n'
-         'Dec 17 10:00:00:  [bhyve devices: -s 0,hostbridge -s 31,lpc -s 4:0,virtio-blk,/dev/zvol/zroot/x '
-         '-s 5:0,virtio-net,tap0,mac=58:9c:fc:00:00:01]\n')
+CONF = fx.rocky_conf_file()     # rocky.conf as W0 recorded it (sysrc -a), in file form
+VMLOG = fx.vm_bhyve_log()        # Rocky's vm-bhyve.log lines W0 recorded
 
 
-def vm_list(rocky='Stopped'):
-    rows = ['NAME DATASTORE LOADER CPU MEMORY VNC AUTO STATE', 'rocky default uefi 4 12G - No ' + rocky]
-    rows += ['%s default uefi 2 2G - No Stopped' % n for n in ('freebsd', 'hfs-test0', 'hfs-test1', 'hfs-test2')]
-    return '\n'.join(rows) + '\n'
+def f3_host(rig, phase='B'):
+    """The fake f3 in a phase state: vm list, switches, pf and the bridge
+    W3 would make, all from nfs7_fixtures (W0's recording)."""
+    (rig.fake / 'vm-list').write_text(fx.vm_list(phase))
+    (rig.fake / 'switches').write_text(''.join(l + '\n' for l in fx.section(fx.f3_a(), 'switch list')))
+    (rig.fake / 'switch-row-hfsnfs').write_text(fx.section(fx.f3_c(), 'switch list')[-1] + '\n')
+    (rig.fake / 'bridge-hfsnfs').write_text(fx.NOT_RECORDED['ifconfig vm-hfsnfs'])
+    (rig.fake / 'pf').write_text(''.join(l + '\n' for l in fx.section(fx.f3_a(), 'pf')))
 
 
 def alive(pid):
@@ -163,7 +166,7 @@ class Net(unittest.TestCase):
         self.conf = self.r.path('zroot/bhyve/rocky/rocky.conf')
         self.conf.write_text(CONF)
         self.r.path('zroot/bhyve/rocky/vm-bhyve.log').write_text(VMLOG)
-        (self.r.fake / 'vm-list').write_text(vm_list())
+        f3_host(self.r)
         self.keep = self.r.root / 'var/tmp/hfs-nfs7-keep' / RUN
 
     def run_net(self, *args):
@@ -173,9 +176,9 @@ class Net(unittest.TestCase):
         return [c for c in p.calls if re.match(r'(vm switch (create|destroy)|sysrc -f \S+ network)', c)]
 
     def test_dry_run_passes_slot_check_and_changes_nothing(self):
-        p = self.run_net('dry-run', '--expect-slot', '6')
+        p = self.run_net('dry-run', '--expect-slot', '5:1')
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn('PASS slot check: network1 gets 0:6, free', p.stdout)
+        self.assertIn('PASS slot check: network1 gets 0:5:1, free', p.stdout)
         self.assertEqual(self.changed(p), [])
         self.assertFalse(self.keep.exists())
         self.assertEqual(self.conf.read_text(), CONF)
@@ -183,10 +186,10 @@ class Net(unittest.TestCase):
     def test_slot_check_refusals(self):
         cases = {
             'no expect-slot': ((), VMLOG, CONF, 'cannot be determined'),
-            'plan disagrees': (('--expect-slot', '9'), VMLOG, CONF, 'network0 + 1 is 0:6'),
-            'slot in use': (('--expect-slot', '6'), VMLOG.replace('-s 31,lpc', '-s 6:0,ahci -s 31,lpc'), CONF, 'already used'),
-            'in bhyve_options': (('--expect-slot', '6'), VMLOG, CONF + 'bhyve_options="-s 6:0,virtio-rnd"\n', 'appears in bhyve_options'),
-            'no log line': (('--expect-slot', '6'), 'nothing\n', CONF, 'no bhyve options/devices line'),
+            'plan disagrees': (('--expect-slot', '9:0'), VMLOG, CONF, 'vm-bhyve gives network1 0:5:1'),
+            'slot in use': (('--expect-slot', '5:1'), VMLOG.replace(' -s 0:6:0', ' -s 0:5:1,ahci -s 0:6:0'), CONF, 'already used'),
+            'in bhyve_options': (('--expect-slot', '5:1'), VMLOG, CONF + 'bhyve_options="-s 5:3,virtio-rnd"\n', 'appears in bhyve_options'),
+            'no log line': (('--expect-slot', '5:1'), 'nothing\n', CONF, 'no bhyve options/devices line'),
         }
         for name, (extra, log, conf, msg) in cases.items():
             with self.subTest(name):
@@ -199,15 +202,19 @@ class Net(unittest.TestCase):
     def apply_all(self):
         p = self.run_net('switch-apply', '--apply')
         self.assertEqual(p.returncode, 0, p.stderr)
+        self.switch_calls = p.calls
         p = self.run_net('nic-apply', '--apply', '--conf-sha', sha(self.conf))
         self.assertEqual(p.returncode, 0, p.stderr)
         return p
 
     def test_apply_journals_and_changes_exactly_three_keys(self):
         self.apply_all()
-        self.assertIn('vm switch create -a 172.31.254.1/24 hfsnfs', self.r.run('status', '--run', RUN).stdout + (self.r.fake / 'switches').read_text().replace('hfsnfs standard vm-hfsnfs 172.31.254.1/24', 'vm switch create -a 172.31.254.1/24 hfsnfs'))
+        self.assertIn('vm switch create -a 172.31.254.1/24 hfsnfs', self.switch_calls)
+        self.assertIn(fx.section(fx.f3_c(), 'switch list')[-1], (self.r.fake / 'switches').read_text())
         added = set(self.conf.read_text().splitlines()) - set(CONF.splitlines())
-        self.assertEqual(added, {'network1_type="virtio-net"', 'network1_switch="hfsnfs"', 'network1_mac="58:9c:fc:0a:55:02"'})
+        want = {l for l in fx.rocky_conf_file_c().splitlines()} - set(CONF.splitlines())
+        self.assertEqual(added, want)
+        self.assertEqual(len(added), 3)
         self.assertEqual((self.keep / 'rocky.conf.before').read_text(), CONF)
         self.assertEqual(oct((self.keep / 'rocky.conf.before').stat().st_mode & 0o777), '0o600')
         journal = (self.keep / 'net.journal').read_text()
@@ -216,7 +223,7 @@ class Net(unittest.TestCase):
         self.assertLess(journal.index('intent nic-apply'), journal.index('result nic-apply'))
 
     def test_nic_apply_refused_while_rocky_runs(self):
-        (self.r.fake / 'vm-list').write_text(vm_list('Running (4242)'))
+        (self.r.fake / 'vm-list').write_text(fx.vm_list('A'))
         p = self.run_net('nic-apply', '--apply', '--conf-sha', sha(self.conf))
         self.assertEqual(p.returncode, 2)
         self.assertIn('Rocky must be stopped', p.stderr)
@@ -229,9 +236,10 @@ class Net(unittest.TestCase):
         self.assertIn('changed since W0', p.stderr)
 
     def test_switch_apply_refuses_foreign_switch_and_forwarding(self):
-        (self.r.fake / 'switches').write_text('hfsnfs standard vm-hfsnfs -\n')
+        clean = (self.r.fake / 'switches').read_text()
+        (self.r.fake / 'switches').write_text(clean + (self.r.fake / 'switch-row-hfsnfs').read_text())
         self.assertIn('did not make it', self.run_net('switch-apply', '--apply').stderr)
-        (self.r.fake / 'switches').write_text('')
+        (self.r.fake / 'switches').write_text(clean)
         (self.r.fake / 'forwarding').write_text('1\n')
         self.assertIn('forwarding', self.run_net('switch-apply', '--apply').stderr)
 
@@ -243,7 +251,7 @@ class Net(unittest.TestCase):
         (self.keep / 'net.journal').write_text('t intent nic-copy\nt result nic-copy rc=0\nt intent nic-apply\n')
         p = self.run_net('nic-apply', '--apply')
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn('network1_switch="hfsnfs"', self.conf.read_text())
+        self.assertEqual(len(set(self.conf.read_text().splitlines()) - set(CONF.splitlines())), 3)
 
     def test_nic_apply_resumes_after_cut_between_copy_and_hash(self):
         """Cut after `cp -p`, before rocky.conf.before.sha256: the copy is
@@ -272,7 +280,7 @@ class Net(unittest.TestCase):
         self.assertEqual(p.returncode, 3)
         self.assertIn('PINNED', p.stderr)
         (self.r.root / 'var/tmp/hfs-nfs7-PINNED').unlink()
-        (self.r.fake / 'vm-list').write_text(vm_list('Running (4242)'))
+        (self.r.fake / 'vm-list').write_text(fx.vm_list('A'))
         p = self.run_net('rollback', '--apply', '--pin-clear')
         self.assertEqual(p.returncode, 2)
         self.assertIn('Rocky must be stopped', p.stderr)
@@ -294,15 +302,17 @@ class Net(unittest.TestCase):
         """intent journaled, result missing, switch made: rollback undoes it."""
         self.keep.mkdir(parents=True)
         (self.keep / 'net.journal').write_text('t intent switch-apply\n')
-        (self.r.fake / 'switches').write_text('hfsnfs standard vm-hfsnfs 172.31.254.1/24\n')
-        (self.r.fake / 'if-vm-hfsnfs').write_text('inet 172.31.254.1 netmask 0xffffff00\n')
+        with (self.r.fake / 'switches').open('a') as f:
+            f.write((self.r.fake / 'switch-row-hfsnfs').read_text())
+        shutil.copy(self.r.fake / 'bridge-hfsnfs', self.r.fake / ('if-' + BRIDGE))
         p = self.run_net('rollback', '--apply', '--pin-clear')
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn('vm switch destroy hfsnfs', p.calls)
 
     def test_switch_with_member_is_not_destroyed(self):
         self.apply_all()
-        (self.r.fake / 'if-vm-hfsnfs').write_text('inet 172.31.254.1\n\tmember: tap5 flags=3\n')
+        with (self.r.fake / ('if-' + BRIDGE)).open('a') as f:
+            f.write('\t' + fx.RECORDED_FORMS['ifconfig member'])
         p = self.run_net('rollback', '--apply', '--pin-clear')
         self.assertEqual(p.returncode, 2)
         self.assertIn('still has members', p.stderr)
@@ -321,19 +331,20 @@ class Net(unittest.TestCase):
 # --- nfs7-rocky.sh ------------------------------------------------------------------
 
 ROCKY_FAKES = {
-    'rpm': LOG + 'test -f "$FAKE/nfs-utils" && echo nfs-utils-2.5.4-27.el9.x86_64 || exit 1',
+    'rpm': LOG + 'test -f "$FAKE/nfs-utils" && cat "$FAKE/rpm-installed" || { cat "$FAKE/rpm-missing"; exit 1; }',
     'dnf': LOG + '''case "$*" in
 *assumeno*) cat "$FAKE/dnf-list"; exit 1 ;;
-"history info last") echo "Transaction ID : $(cat "$FAKE/dnf-id" 2>/dev/null || echo 41)" ;;
+"history info last") sed "s/@ID@/$(cat "$FAKE/dnf-id" 2>/dev/null || echo 41)/" "$FAKE/dnf-history" ;;
 *" -y install"*|"-y install"*) echo 42 > "$FAKE/dnf-id"; touch "$FAKE/nfs-utils" ;;
 esac''',
     'needs-restarting': LOG + 'exit 0',
     'systemctl': LOG + 'echo disabled',
+    'ss': LOG + 'cat "$FAKE/ss-111" 2>/dev/null; true',
     'mount.nfs': 'exit 0',
     'ip': LOG + '''case "$*" in
-"-o link show") echo "2: enp0s5: <UP> mtu 1500 link/ether 58:9c:fc:00:00:01"; echo "3: enp0s6: <DOWN> mtu 1500 link/ether 58:9c:fc:0a:55:02" ;;
-"route get 172.31.254.1") echo "172.31.254.1 dev enp0s6 src 172.31.254.2" ;;
-"route show default") echo "default via 192.168.1.1 dev enp0s5" ;;
+"-o link show") cat "$FAKE/ip-link" ;;
+"route get "*) cat "$FAKE/ip-route-get" ;;
+"route show default") cat "$FAKE/ip-route-default" ;;
 *) : ;;
 esac''',
     'nmcli': LOG + '''case "$*" in
@@ -346,30 +357,42 @@ esac''',
 "-f "*) touch "$FAKE/table" ;;
 "delete table inet hfsnfs7") rm -f "$FAKE/table" ;;
 "-a list chains") cat "$FAKE/chains" 2>/dev/null || true ;;
-"list chain inet hfsnfs7 out") echo "oifname enp0s6 counter packets $(cat "$FAKE/drops" 2>/dev/null || echo 0) bytes 0 drop" ;;
+"list chain inet hfsnfs7 out") sed "s/@DROPS@/$(cat "$FAKE/drops" 2>/dev/null || echo 0)/" "$FAKE/nft-out" ;;
 esac''',
     'ping': LOG + 'exit 0',
     'nc': LOG + 'echo 1 > "$FAKE/drops"; exit 1',
     'timeout': 'shift; exec "$@"',
     'findmnt': 'exit 0',
 }
-DNF_OK = ''' Package        Architecture  Version            Repository   Size
-================================================================
-Installing:
- nfs-utils      x86_64        1:2.5.4-27.el9     baseos       431 k
-Installing dependencies:
- gssproxy       x86_64        0.8.4-6.el9        baseos       108 k
+NIC_IF = fx.NIC_IF
+BRIDGE = 'vm-hfsnfs'  # nfs7-net.sh's BRIDGE; the fake vm names the bridge's file if-<bridge>
 
-Transaction Summary
-'''
-MOUNTINFO_PIN = '36 35 0:52 / /var/tmp/hfs-nfs7-%s/mnt-a rw,relatime shared:1 - nfs 172.31.254.1:/ rw,vers=3\n' % RUN
-MOUNTINFO_ROOT = '22 1 253:0 / / rw,relatime shared:1 - xfs /dev/mapper/rl-root rw\n'
+
+def rocky_host(rig, phase='C'):
+    """The fake Rocky's answers in a phase state (prep-net runs in C: the new
+    NIC is there), from nfs7_fixtures (W0's recording and NOT_RECORDED)."""
+    nr, c = fx.NOT_RECORDED, '' if phase == 'A' else ' (C)'
+    files = {'ip-link': nr['ip -o link show' + c], 'ip-route-get': nr['ip route get f3 (C)'],
+             'ip-route-default': fx.lan()['route_default'] + '\n', 'conns': nr['nmcli connection names'],
+             'rpm-installed': nr['rpm -q nfs-utils (installed)'], 'dnf-list': fx.dnf_listing_r2(),
+             'dnf-history': nr['dnf history'], 'chains': fx.nft_chains(), 'nft-out': nr['nft out chain (C)'],
+             'rpm-missing': fx.section(fx.rocky_a(), 'rpm')[0] + '\n'}
+    for name, text in files.items():
+        (rig.fake / name).write_text(text)
+
+
+def mountinfo_pin(mnt):
+    return fx.NOT_RECORDED['mountinfo pin'].replace('@MNT@', mnt)
+
+
+MOUNTINFO_PIN = mountinfo_pin('/var/tmp/hfs-nfs7-%s/mnt-a' % RUN)
+MOUNTINFO_ROOT = fx.NOT_RECORDED['mountinfo /']
 
 
 class Rocky(unittest.TestCase):
     def setUp(self):
         self.r = Rig(self, 'nfs7-rocky.sh', ROCKY_FAKES)
-        (self.r.fake / 'dnf-list').write_text(DNF_OK)
+        rocky_host(self.r)
         self.proc(1, MOUNTINFO_ROOT)
         self.keep = self.r.root / 'var/tmp/hfs-nfs7-keep' / RUN
         self.marker = self.r.root / 'var/tmp/hfs-nfs7-PINNED'
@@ -405,11 +428,12 @@ class Rocky(unittest.TestCase):
         self.assertEqual(self.rk('pin-check').returncode, 2)
 
     def test_other_nfs_is_not_a_pin(self):
-        self.proc(5, MOUNTINFO_ROOT + MOUNTINFO_PIN.replace('172.31.254.1', '192.168.1.10'))
+        self.proc(5, MOUNTINFO_ROOT + MOUNTINFO_PIN.replace(fx.F3_IP, '192.168.2.133'))  # f3's wg address
         self.assertEqual(self.rk('pin-check').returncode, 0)
 
     def test_rollback_refused_while_pinned(self):
-        (self.r.fake / 'conns').write_text('hfsnfs\n')
+        with (self.r.fake / 'conns').open('a') as f:
+            f.write('hfsnfs\n')
         (self.r.fake / 'table').touch()
         self.proc(4711, MOUNTINFO_PIN)
         p = self.rk('rollback', '--apply')
@@ -419,10 +443,10 @@ class Rocky(unittest.TestCase):
 
     def test_prep_packages_refuses_forbidden_transactions(self):
         for name, listing, msg in (
-                ('kernel', DNF_OK.replace(' gssproxy ', ' kernel-core '), 'forbidden package kernel-core'),
-                ('systemd', DNF_OK.replace(' gssproxy ', ' systemd-libs '), 'forbidden package systemd-libs'),
-                ('repo', DNF_OK.replace('baseos       108', 'epel         108'), 'repository epel'),
-                ('upgrade', DNF_OK.replace('Installing dependencies:', 'Upgrading:'), 'section Upgrading:')):
+                ('kernel', fx.dnf_listing(dep='kernel-core'), 'forbidden package %s' % 'kernel-core'),
+                ('systemd', fx.dnf_listing(dep='systemd-libs'), 'forbidden package %s' % 'systemd-libs'),
+                ('repo', fx.dnf_listing(repo='epel'), 'repository epel'),
+                ('upgrade', fx.dnf_listing(section_name='Upgrading:'), 'section Upgrading:')):
             with self.subTest(name):
                 (self.r.fake / 'dnf-list').write_text(listing)
                 p = self.rk('prep-packages', '--apply')
@@ -443,18 +467,54 @@ class Rocky(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn('dnf -y history undo 42', p.calls)
 
+    def test_prep_packages_disables_the_rpcbind_it_installs(self):
+        """R1: r2's recorded transaction installs rpcbind (Rocky's preset
+        enables it): W1 disables and stops it at once, then nothing may
+        listen on port 111; the rollback names what happens to it."""
+        self.assertIn(' rpcbind ', fx.dnf_listing_r2())
+        off = 'systemctl disable --now rpcbind.socket rpcbind.service'
+        p = self.rk('prep-packages')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn('+ ' + off, p.stdout)
+        self.assertNotIn(off, p.calls)
+        p = self.rk('prep-packages', '--apply')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(off, p.calls)
+        self.assertLess(p.calls.index([c for c in p.calls if '-y install' in c][0]), p.calls.index(off))
+        journal = (self.keep / 'rocky.journal').read_text()
+        self.assertIn('intent rpcbind-off', journal)
+        self.assertIn('result rpcbind-off rc=0', journal)
+        p = self.rk('rollback', '--apply')
+        self.assertIn('stay disabled', p.stdout)
+        p = self.rk('rollback', '--apply', '--packages')
+        self.assertIn('undone by removing rpcbind', p.stdout)
+
+    def test_prep_packages_leaves_an_rpcbind_it_did_not_install(self):
+        listing = ''.join(l + '\n' for l in fx.dnf_listing_r2().splitlines() if not l.startswith(' rpcbind '))
+        (self.r.fake / 'dnf-list').write_text(listing)
+        p = self.rk('prep-packages', '--apply')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertFalse([c for c in p.calls if 'disable' in c])
+        self.assertIn('left as it is', p.stdout)
+
+    def test_prep_packages_fails_if_port_111_listens(self):
+        (self.r.fake / 'ss-111').write_text(fx.NOT_RECORDED['ss port 111 (listening)'])
+        p = self.rk('prep-packages', '--apply')
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn('port 111', p.stderr)
+
     def test_prep_net_applies_and_checks(self):
         p = self.rk('prep-net', '--apply')
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn('PASS prep-net (enp0s6, drops 0 -> 1)', p.stdout)
+        self.assertIn('PASS prep-net (%s, drops 0 -> 1)' % NIC_IF, p.stdout)
         self.assertIn('ipv4.never-default yes', '\n'.join(p.calls))
         self.assertIn('connection.autoconnect no', '\n'.join(p.calls))
         nft = (self.keep / 'hfsnfs7.nft').read_text()
         self.assertIn('priority -300', nft)
-        self.assertIn('oifname "enp0s6" ip daddr 172.31.254.1 tcp sport 1-1023 tcp dport 32049 accept', nft)
+        self.assertIn('oifname "%s" ip daddr 172.31.254.1 tcp sport 1-1023 tcp dport 32049 accept' % NIC_IF, nft)
 
     def test_prep_net_refuses_lower_priority_chains(self):
-        (self.r.fake / 'chains').write_text('table inet other {\n\tchain early {\n\t\ttype filter hook forward priority raw - 10; policy accept;\n\t}\n}\n')
+        (self.r.fake / 'chains').write_text(fx.nft_chains(priority='raw - 10'))
         p = self.rk('prep-net', '--apply')
         self.assertEqual(p.returncode, 1)
         self.assertIn('below priority -300', p.stderr)
@@ -464,16 +524,15 @@ class Rocky(unittest.TestCase):
         """An unknown symbolic priority cannot be ordered: fail closed. A
         type line without a priority does not reuse the last chain's."""
         for name, chains in (
-                ('unknown name', 'table inet other {\n\tchain c {\n\t\ttype filter hook output priority weird; policy accept;\n\t}\n}\n'),
-                ('no priority', 'table inet a {\n\tchain x {\n\t\ttype filter hook input priority -400; policy accept;\n\t}\n}\n'
-                                'table inet b {\n\tchain y {\n\t\ttype filter hook forward; policy accept;\n\t}\n}\n')):
+                ('unknown name', fx.nft_chains(priority='weird')),
+                ('no priority', fx.nft_chains(drop_priority=True))):
             with self.subTest(name):
                 (self.r.fake / 'chains').write_text(chains)
                 p = self.rk('prep-net', '--apply')
                 self.assertEqual(p.returncode, 1, p.stdout)
                 self.assertFalse((self.r.fake / 'table').exists())
                 if name == 'no priority':
-                    self.assertIn('b y forward ?', p.stderr)
+                    self.assertIn('firewalld filter_FORWARD forward ?', p.stderr)
 
     def test_pin_check_fails_closed_on_unreadable_mountinfo(self):
         d = self.r.root / 'proc/77/mountinfo'
@@ -485,8 +544,9 @@ class Rocky(unittest.TestCase):
         """prep-net cut short after the connection: rollback removes what
         exists, and refuses what this run did not make."""
         self.keep.mkdir(parents=True)
-        (self.keep / 'rocky.journal').write_text('t intent prep-net-conn ifname=enp0s6\n')
-        (self.r.fake / 'conns').write_text('hfsnfs\n')
+        (self.keep / 'rocky.journal').write_text('t intent prep-net-conn ifname=%s\n' % NIC_IF)
+        with (self.r.fake / 'conns').open('a') as f:
+            f.write('hfsnfs\n')
         p = self.rk('rollback', '--apply')
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn('nmcli connection delete hfsnfs', p.calls)
@@ -496,7 +556,8 @@ class Rocky(unittest.TestCase):
         self.assertIn('was not made by this run', p.stderr)
 
     def test_prep_net_refuses_foreign_connection(self):
-        (self.r.fake / 'conns').write_text('hfsnfs\n')
+        with (self.r.fake / 'conns').open('a') as f:
+            f.write('hfsnfs\n')
         p = self.rk('prep-net', '--apply')
         self.assertEqual(p.returncode, 1)
         self.assertIn('this run did not make it', p.stderr)
@@ -549,15 +610,23 @@ open(os.environ['FAKE'] + '/spawned', 'a').write('%d\\n' % p.pid)
 for f in pidfiles:
     open(f, 'w').write('%d\\n' % p.pid)
 '''
-SWAPINFO = ('test -f "$FAKE/swapinfo-fails" && exit 1; echo "Device 1K-blocks Used Avail Capacity"; '
-            'echo "/dev/ada0p3 4194304 $(cat "$FAKE/swap-used" 2>/dev/null || echo 0) 4194304 0%"')
-SOCKSTAT = 'echo "USER COMMAND PID FD PROTO LOCAL FOREIGN"; test -f "$FAKE/port" && echo "root homelabfs $(cat "$FAKE/port") 3 tcp4 172.31.254.1:32049 *:*"; exit 0'
+SWAPINFO = ('test -f "$FAKE/swapinfo-fails" && exit 1; '
+            'sed "s/@USED@/$(cat "$FAKE/swap-used" 2>/dev/null || echo 0)/" "$FAKE/swapinfo"')
+SOCKSTAT = ('cat "$FAKE/sockstat-header"; test -f "$FAKE/port" && '
+            'sed "s/@PID@/$(cat "$FAKE/port")/" "$FAKE/sockstat-daemon"; exit 0')
+
+
+def serve_host(rig):
+    (rig.fake / 'sockstat-header').write_text(fx.RECORDED_FORMS['sockstat header'])
+    for name, key in (('swapinfo', 'swapinfo'), ('sockstat-daemon', 'sockstat daemon')):
+        (rig.fake / name).write_text(fx.NOT_RECORDED[key])
 
 
 class Serve(unittest.TestCase):
     def setUp(self):
         self.r = Rig(self, 'nfs7-serve.sh', {'daemon': DAEMON, 'sockstat': SOCKSTAT, 'swapinfo': SWAPINFO,
                                              'uuidgen': 'echo 0A0B0C0D-0000-4000-8000-000000000001'})
+        serve_host(self.r)
         self.r.text = self.r.text.replace('\nDEADMAN_S=120\n', '\nDEADMAN_S=2\n').replace('\nG8_S=30\n', '\nG8_S=2\n') \
             .replace('\nGRACE_S=10\n', '\nGRACE_S=1\n').replace('\nPOLL_S=5\n', '\nPOLL_S=0.2\n').replace('\nREADY_S=15\n', '\nREADY_S=5\n')
         self.rundir = self.r.root / ('var/tmp/hfs-nfs7-%s' % RUN)
@@ -814,7 +883,7 @@ class Serve(unittest.TestCase):
 CLIENT_FAKES = {
     'nsenter': LOG + 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"',
     'timeout': 'shift; exec "$@"',
-    'mount': LOG + 'for a; do last=$a; done; echo "36 35 0:52 / $last rw - nfs 172.31.254.1:/ rw" >> "$FAKE/holder-mountinfo"',
+    'mount': LOG + 'for a; do last=$a; done; sed "s#@MNT@#$last#" "$FAKE/mountinfo-pin" >> "$FAKE/holder-mountinfo"',
     'umount': LOG + 'test -f "$FAKE/umount-fails" && exit 32; sed -i "\\# $1 #d" "$FAKE/holder-mountinfo"',
     'python3': LOG,
 }
@@ -823,6 +892,7 @@ CLIENT_FAKES = {
 class Client(unittest.TestCase):
     def setUp(self):
         self.r = Rig(self, 'nfs7-client.sh', CLIENT_FAKES, base='/var/tmp')
+        (self.r.fake / 'mountinfo-pin').write_text(fx.NOT_RECORDED['mountinfo pin'])
         self.rundir = self.r.root / ('var/tmp/hfs-nfs7-%s' % RUN)
         (self.rundir / 'bin').mkdir(parents=True)
         self.rundir.chmod(0o700)
@@ -949,6 +1019,7 @@ READ_ONLY_CALLS = [
     r'vm list', r'vm switch list', r'ifconfig \S+', r'sysrc -f \S+ (-n \S+|-a)', r'sha256 -q \S+',
     r'sysctl( -n)? [a-z_.]+', r'pfctl( -a \S+)? -s \S+', r'rpm -q .*', r'dnf .*--assumeno.*',
     r'dnf history (info|list).*', r'needs-restarting -r', r'systemctl (is-active|is-enabled|show|status) .*',
+    r'ss -Hlntu .*',
     r'ip (-o link show|-o -4 addr show dev \S+|-br .*|route get \S+|route show default)', r'nmcli -t( -f NAME)? connection show',
     r'nft (list table inet hfsnfs7|-a list chains|list chain inet hfsnfs7 out)',
 ]
@@ -1039,7 +1110,7 @@ class DryRunSweep(unittest.TestCase):
                    [(None, ('switch-apply', '--run', RUN)), (None, ('nic-apply', '--run', RUN, '--conf-sha', conf)),
                     (None, ('rollback', '--run', RUN, '--pin-clear'))],
                    [[a, '--run', RUN] + x for a, x in (
-                       ('dry-run', ['--expect-slot', '6']), ('switch-apply', []), ('nic-apply', ['--conf-sha', conf]),
+                       ('dry-run', ['--expect-slot', '5:1']), ('switch-apply', []), ('nic-apply', ['--conf-sha', conf]),
                        ('rollback', ['--pin-clear']), ('rollback', []), ('status', []))])
 
     def test_rocky(self):
