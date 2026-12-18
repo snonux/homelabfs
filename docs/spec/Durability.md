@@ -10,7 +10,9 @@
 > and authority; Journal prefix verification; Known limits of storage step
 > S4a (a full volume always reopens; reads end with `NO_SPACE` once the
 > journal's service share is used); Known limits of storage step S4b (the
-> catalog index is still a derived cache; an index mismatch stops serving);
+> catalog index is still a derived cache; an index mismatch blocks the pass
+> after a confirmed second recount, refuses the open, or closes the store
+> and blocks the service on its next operation);
 > Performance consequence and validation. This summary is not normative;
 > the text below decides.
 
@@ -353,11 +355,22 @@ S4b moves the catalog into `data/index.db` (HFSIDX 2.0, Backing-store
   removed unread and rebuilt from the journal at every start. Its
   checkpoint record (epoch, totals, set digests, `clean`, last pass) is
   written, reread and checked, but no start trusts it before S5.
-- **An index mismatch stops serving.** A failed index read, a record that
-  reads back different after a commit, or a recount that differs from the
-  record twice for the same epoch (the background pass, `VerifyIndex` at
-  open) closes the store's read gate with `IO`; the service stops with
-  `index-check-failed`. A restart rebuilds the index.
+- **An index mismatch never serves a wrong catalog.** Each trigger has its
+  own outcome:
+  - *Background pass:* a recount that differs from the checkpoint record
+    blocks the store only when a second recount of the same epoch differs
+    too (a commit in between means try again, then skip; consecutive skips
+    raise the pass's overdue alert). The service then stops with
+    `index-check-failed`.
+  - *`VerifyIndex` at open:* the first mismatch refuses the open with `IO`;
+    the service never starts serving.
+  - *A failed index read, or a record that reads back different after a
+    commit (C5):* the store closes its read gate and answers every later
+    call with `Unavailable`; the service blocks on its next operation that
+    reaches the store, read or write, with `operation-failed-preserve-state`
+    (until then its status still says serving).
+
+  A restart rebuilds the index in every case.
 - **The payload digest is not in the record at S4**: the block checksums
   are written outside the interval layer; the payload part of the pass
   checks them against the payload instead.
