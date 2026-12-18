@@ -48,7 +48,7 @@ const (
 func hasW1Key(c Config) bool {
 	return c.AllOriginReadiness || c.AllOriginPromises || c.AllOriginPromiseGeneration != "" || len(c.AllOriginEtcdEndpoints) > 0 ||
 		c.AllOriginEtcdCA != "" || c.AllOriginEtcdCert != "" || c.AllOriginEtcdKey != "" || c.AllOriginAdmin || c.AllOriginTransition || c.AllOriginAcceptLoss ||
-		c.AllOriginAdminPolicy != "" || c.AllOriginEmergency
+		c.AllOriginAdminPolicy != "" || c.AllOriginEmergency || c.AllOriginEmergencyControl != ""
 }
 
 // checkW1Keys validates the W1 keys. It runs after checkAllOrigin's own
@@ -65,6 +65,8 @@ func checkW1Keys(c Config, statusOnly bool) error {
 		return fmt.Errorf("all_origin_admin_policy requires all_origin_admin")
 	case c.AllOriginEmergency && (!c.AllOriginAdmin || c.AllOriginAdminPolicy == ""):
 		return fmt.Errorf("all_origin_emergency requires all_origin_admin and all_origin_admin_policy")
+	case c.AllOriginEmergencyControl != "" && !c.AllOriginEmergency:
+		return fmt.Errorf("all_origin_emergency_control requires all_origin_emergency")
 	case c.AllOriginPromiseGeneration != "" && !c.AllOriginPromises:
 		return fmt.Errorf("all_origin_promise_generation requires all_origin_promises")
 	case etcd && !c.AllOriginPromises:
@@ -87,7 +89,7 @@ func checkW1Keys(c Config, statusOnly bool) error {
 		}
 	}
 	for _, key := range []struct{ field, path string }{{"all_origin_etcd_ca", c.AllOriginEtcdCA}, {"all_origin_etcd_cert", c.AllOriginEtcdCert}, {"all_origin_etcd_key", c.AllOriginEtcdKey},
-		{"all_origin_admin_policy", c.AllOriginAdminPolicy}} {
+		{"all_origin_admin_policy", c.AllOriginAdminPolicy}, {"all_origin_emergency_control", c.AllOriginEmergencyControl}} {
 		if key.path == "" {
 			continue
 		}
@@ -190,12 +192,21 @@ func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node) (_ *a
 	if c.AllOriginTransition {
 		config.Transition = node.AdminTransitions
 	}
-	if err := applyAdminPolicy(c, &config, a); err != nil {
+	installed, err := installEmergencyControl(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if retErr != nil {
+			retErr = errors.Join(retErr, installed.Close())
+		}
+	}()
+	if err := applyAdminPolicy(c, &config, a, installed); err != nil {
 		return nil, err
 	}
 	s, err := admin.Listen(ctx, config)
 	if err != nil {
 		return nil, err
 	}
-	return &adminService{server: s, audit: a}, nil
+	return &adminService{server: s, audit: a, emergency: installed}, nil
 }

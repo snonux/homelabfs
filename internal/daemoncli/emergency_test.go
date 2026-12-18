@@ -295,7 +295,7 @@ func TestApplyAdminPolicyAdmitsRecoveryPrincipalToLoss(t *testing.T) {
 	defer func() { _ = audit.Close() }()
 	c := Config{NodeID: "n", VolumeID: "v", AllOriginAdmin: true, AllOriginAcceptLoss: true, AllOriginAdminPolicy: writePolicy(t, p, 0o600)}
 	var config admin.Config
-	if err := applyAdminPolicy(c, &config, audit); err != nil || config.Loss == nil || config.Authorize == nil || config.Emergency != nil {
+	if err := applyAdminPolicy(c, &config, audit, nil); err != nil || config.Loss == nil || config.Authorize == nil || config.Emergency != nil {
 		t.Fatalf("wiring: %v", err)
 	}
 	r := admin.LossRequest{Version: 1, Operation: admin.OpAcceptLoss}

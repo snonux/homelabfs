@@ -565,7 +565,7 @@ func TestNFSKeysAbsentChangeNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	mainFields := []string{"format_version", "node_id", "volume_id", "control_dir", "volume_dir", "mountpoint", "enable_test_hooks", "all_origin", "all_origin_authority", "all_origin_cluster", "all_origin_port",
-		"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss", "all_origin_admin_policy", "all_origin_emergency", "pass_period_ms"}
+		"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss", "all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control", "pass_period_ms"}
 	if !slices.Equal(fields, append(slices.Clone(mainFields), nfsKeyNames...)) {
 		t.Fatalf("configuration keys %v", fields)
 	}

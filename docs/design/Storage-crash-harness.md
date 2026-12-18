@@ -126,11 +126,13 @@ point leaves the same state as a kill at the point before it.
 ### Emergency control files (task e65, EW1b)
 
 Outside the journal and outside this harness; the daemon-level crash cases
-come with the commits that write (plan section 4). State after C1:
+come with the commits that write (plan section 4). State after C2:
 
 | File kind (path) | Steps | Read at open by | Short, empty, torn or missing | Crash case |
 |---|---|---|---|---|
 | Admin audit file, `EmergencyEvent` lines (C1) | none yet: nothing appends one before C5 | `admin.OpenAudit` validates every line | a torn or malformed last line refuses the reopen, as for the other line kinds | `TestAuditReopenValidatesEmergencyLines` |
+| Binding file (C2) | written by the operator, never by the daemon | `hostreg.LoadBinding` at startup | any defect refuses the start | `TestEmergencyControlRefusesStart` |
+| Host store `objects/`, `CURRENT`; audit store `objects/`, `FRONTIER` (C2) | none: the daemon opens them read-only | `registry.Open` | missing pointers: not enrolled, start refused. CURRENT one record behind: pending, left pending. Anything else: continuity lost, start refused. Files unchanged in every case | `TestEmergencyControlRefusesStart`, `TestEmergencyControlPendingPublishStaysPending`, `TestOpenRefusesWithoutWriting` |
 
 ## Storage step S5 cases (task k55 part 1)
 

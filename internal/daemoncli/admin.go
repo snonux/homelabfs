@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/emergency/hostreg"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 )
@@ -19,6 +20,9 @@ type testFaults struct{ journalBeforeSync atomic.Bool }
 type adminService struct {
 	server *admin.Server
 	audit  *admin.AuditLog
+	// emergency is the read-only registry of all_origin_emergency_control
+	// (nil without the key; its Close accepts nil).
+	emergency *hostreg.Installed
 }
 
 func (f *testFaults) toggle(ctx context.Context, fault string, enabled bool) error {
@@ -71,7 +75,9 @@ func startAdmin(ctx context.Context, c Config, l *localService, nfs func(context
 	}
 	return &adminService{server: s, audit: a}, nil
 }
-func (a *adminService) close() error { return errors.Join(a.server.Close(), a.audit.Close()) }
+func (a *adminService) close() error {
+	return errors.Join(a.server.Close(), a.audit.Close(), a.emergency.Close())
+}
 func adminPosition(p fsapi.Position) *admin.Position {
 	if !p.Valid() {
 		return nil

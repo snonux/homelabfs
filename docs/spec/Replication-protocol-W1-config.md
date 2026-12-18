@@ -335,6 +335,15 @@ policy) serves the emergency operations, all of which refuse every effect
 because the daemon installs no emergency registry. Rules:
 [Administration, EW1 daemon dispatch](Administration.md#ew1-daemon-dispatch).
 
+EW1b (task e65) adds `all_origin_emergency_control` (step C2, 2026-12-18,
+off by default; clean absolute path of the binding file, needs
+`all_origin_emergency`, may not overlap `volume_dir` or `mountpoint`): the
+daemon opens the enrolled host emergency registry read-only at startup and
+refuses to start on any defect. Absent, no binding and no store is opened
+(`TestEmergencyControlAbsentChangesNothing`). Tests:
+`internal/daemoncli/emergency_control_test.go` and
+`internal/emergency/hostreg`.
+
 Default path: with both keys absent `applyAdminPolicy` sets exactly what W2
 set (`TestW1KeysAbsentChangeNothing` and `TestNFSKeysAbsentChangeNothing`,
 whose key lists gain both names; `TestServeAcceptLossKey` unchanged).
