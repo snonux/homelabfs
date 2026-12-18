@@ -41,7 +41,8 @@ type TrimSizes struct {
 // OpenTrimming is OpenReusing with storage step S6's Trim switch on as
 // well (tests and the o55 gate only; the daemon key is deferred like K17):
 // closed journal segments behind a verified checkpoint's floor are
-// unlinked.
+// unlinked. S6a: a kill in the middle of a rewrite can leave a volume that
+// refuses to open; not for use outside tests until S6b is merged.
 func OpenTrimming(ctx context.Context, dir string, b nfsbudget.Budget, sizes TrimSizes) (*Volume, error) {
 	return open(ctx, dir, func(c *fsservice.Config) error {
 		c.Limits = fsservice.Limits{}
