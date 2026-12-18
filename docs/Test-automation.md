@@ -391,7 +391,8 @@ the window's own W6-W8 functions and watchdog from a sourced
 `nfs7-window.sh`, with local stand-ins for `nfs7-serve.sh` and
 `nfs7-client.sh` and every workload through the real `nfs7-client.py`.
 Extra: EIO within 5 s of `SIGUSR1`. A short `HFS_NFS_WATCHDOG` (such as 20)
-is allowed. One PASS/FAIL line per step, `RESULT`, and `summary.json` in
+is allowed; `HFS_NFS7R_DEADLINE` (default 90 min) bounds the whole run, and
+mount state is read only from `/proc/self/mountinfo`. One PASS/FAIL line per step, `RESULT`, and `summary.json` in
 the run directory; tests in `test_nfs7_rehearse.py`.
 
 `tools/lab/nfs-cost.sh` (task 065) measures the user-visible write and read

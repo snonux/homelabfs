@@ -86,6 +86,18 @@ class Static(unittest.TestCase):
             if re.search(r'\bumount\b', line) and not line.lstrip().startswith('#'):
                 self.assertNotRegex(line, r'(?<!client )\bumount -', line)
 
+    def test_mount_state_only_from_mountinfo(self):
+        code = '\n'.join(l for l in self.text.splitlines() if not l.lstrip().startswith('#'))
+        self.assertNotIn('findmnt', code)
+        self.assertIn('MOUNTINFO=/proc/self/mountinfo', code)
+        for line in code.splitlines():
+            if re.search(r'mnt-|\$m\b|"\$m"|\$MNT', line):
+                self.assertNotRegex(line, r'\b(stat|ls|readlink|realpath|test)\b|\[ -[defL] ', line)
+
+    def test_the_5_s_bound_is_exact(self):
+        steps = '\n'.join(dict(functions(self.text))['r_steps'])
+        self.assertRegex(steps, r'(?m)^\s*r_w6 fail-for-good-eio-5s expect_eio 2-writer 5$')
+
     def test_window_code_is_sourced_not_copied(self):
         self.assertIn('. "$REPO/tools/lab/nfs7-window.sh"', self.text)
         self.assertIn('. "$REPO/tools/lab/nfs-guard.sh"', self.text)
@@ -168,22 +180,24 @@ class DryRun(unittest.TestCase):
 
 
 def fake_bin(t, extra=None):
-    """Fakes on PATH: ip, ss, mount.nfs, nsenter, mount, umount, findmnt.
-    mount and umount log their argv; findmnt answers from $HFS_TEST_T/mounted
-    (an HFS_ variable: the guard passes only allowlisted ones)."""
+    """Fakes on PATH: ip, ss, mount.nfs, nsenter, mount, umount. mount and
+    umount log their argv and keep $HFS_TEST_T/mountinfo, which the tests
+    point MOUNTINFO at (an HFS_ variable: the guard passes only allowlisted
+    ones). There is no findmnt: the script must not need one."""
     b = t / 'bin'
     b.mkdir()
     fakes = {
         'ss': '#!/bin/sh\nexit 0\n',
         'mount.nfs': '#!/bin/sh\nexit 0\n',
         'nsenter': '#!/bin/sh\nshift\nexec "$@"\n',
-        'mount': '#!/bin/sh\necho "$*" >>"$HFS_TEST_T/mount.log"\nfor a; do last=$a; done\necho "$last" >>"$HFS_TEST_T/mounted"\n',
+        'mount': '#!/bin/sh\necho "$*" >>"$HFS_TEST_T/mount.log"\nfor a; do last=$a; done\n'
+                 'echo "40 30 0:50 / $last rw,relatime - nfs 172.31.254.1:/ rw,vers=3" >>"$HFS_TEST_T/mountinfo"\n',
         'umount': '#!/bin/sh\necho "$*" >>"$HFS_TEST_T/umount.log"\n[ -f "$HFS_TEST_T/umount-fails" ] && exit 32\n'
-                  'grep -vx "$1" "$HFS_TEST_T/mounted" >"$HFS_TEST_T/m.tmp"; mv "$HFS_TEST_T/m.tmp" "$HFS_TEST_T/mounted"\n',
-        'findmnt': '#!/bin/sh\nfor a; do case $p in -M) path=$a;; esac; p=$a; done\n'
-                   'grep -qx "$path" "$HFS_TEST_T/mounted" 2>/dev/null && echo 172.31.254.1:/\nexit 0\n',
+                  '[ -f "$HFS_TEST_T/busy-once" ] && { rm "$HFS_TEST_T/busy-once"; exit 16; }\n'
+                  'awk -v p="$1" \'$5 != p\' "$HFS_TEST_T/mountinfo" >"$HFS_TEST_T/m.tmp"\n'
+                  'mv "$HFS_TEST_T/m.tmp" "$HFS_TEST_T/mountinfo"\n',
         'ip': '#!/bin/sh\necho "ip $* $(readlink /proc/self/ns/mnt)" >>"$HFS_TEST_T/ip.log"\n'
-              'case "$*" in "-o addr show") exit 0;; esac\nexit 1\n',
+              'case "$*" in "-o addr show") [ -f "$HFS_TEST_T/addr" ] && cat "$HFS_TEST_T/addr"; exit 0;; esac\nexit 1\n',
     }
     fakes.update(extra or {})
     for name, body in fakes.items():
@@ -221,6 +235,15 @@ class GuardReExec(unittest.TestCase):
         self.assertTrue(netns[0].endswith(ns.group(1)), 'ip ran in the private namespace')
         self.assertNotIn('link del', (self.t / 'ip.log').read_text(), 'removed a link it did not create')
 
+    def test_address_in_use_refused_before_any_netns(self):
+        (self.t / 'addr').write_text('2: eth0    inet 172.31.254.1/30 brd 172.31.254.3 scope global eth0\n')
+        p = run([], self.env)
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn('FAIL preflight: 172.31.254.0/24 is already in use', p.stdout)
+        self.assertIn('RESULT INCOMPLETE', p.stdout)
+        self.assertNotIn('netns add', (self.t / 'ip.log').read_text())
+        self.assertEqual(os.listdir(self.base), [])
+
     def test_home_run_base_refused_before_anything(self):
         home = tempfile.mkdtemp(prefix='hfs-nfs7r-home-', dir=os.path.expanduser('~'))
         self.addCleanup(shutil.rmtree, home, True)
@@ -243,7 +266,8 @@ class NotRoot(unittest.TestCase):
 # A stand-in for homelabfs: node-init, volume-init, nfs-status and an
 # nfs-serve that prints the ready line, holds on SIGUSR2 (every call then a
 # JUKEBOX reply), fails on SIGUSR1, exits 0 on SIGTERM and dumps on SIGQUIT.
-# HFS_STUB_NO_HOLD: the ready line does not declare drill_hold.
+# HFS_STUB_NO_HOLD: the ready line does not declare drill_hold;
+# HFS_STUB_IGNORE_TERM: SIGTERM is ignored.
 STUB = r'''#!/usr/bin/env python3
 import json, os, signal, sys, time
 a = sys.argv[1:]
@@ -266,7 +290,7 @@ def dump(*_):
     sys.exit(2)
 signal.signal(signal.SIGUSR1, lambda *_: flag('failed'))
 signal.signal(signal.SIGUSR2, lambda *_: flag('held'))
-signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+signal.signal(signal.SIGTERM, signal.SIG_IGN if os.environ.get('HFS_STUB_IGNORE_TERM') else (lambda *_: sys.exit(0)))
 signal.signal(signal.SIGQUIT, dump)
 ready = {'profile': 'stub', 'listen': '172.31.254.1:32049', 'fail_for_good': True,
          'drill_hold': not os.environ.get('HFS_STUB_NO_HOLD'), 'refuse_all': '--refuse-all' in a}
@@ -317,13 +341,14 @@ class Shims(unittest.TestCase):
         stub.chmod(0o755)
         self.path = '%s:%s' % (fake_bin(self.t), os.environ['PATH'])
         self.prelude = ('source "%s"\nRDIR=%s E=%s/e STEP=W6 APPLY=1 BIN=%s NS=x\nAF=(--apply)\nmkdir -p "$E/W6"\n'
-                        % (SCRIPT, self.rdir, self.rdir, stub))
+                        'MOUNTINFO=$HFS_TEST_T/mountinfo\n: >"$MOUNTINFO"\n' % (SCRIPT, self.rdir, self.rdir, stub))
 
     def bash(self, body, env=None, timeout=90):
         e = dict(os.environ, HFS_TEST_T=str(self.t), PATH=self.path, HFS_NFS_WATCHDOG='3', HFS_NFS_WATCHDOG_GRACE='2',
                  HFS_NFS7_POLL='1')
         e.update(env or {})
-        cleanup = 'trap \'for f in "$RDIR"/vols/*/life-*/server.pid; do kill -TERM $(cat "$f") 2>/dev/null; done\' EXIT\n'
+        cleanup = ('trap \'for f in "$RDIR"/vols/*/life-*/server.pid; do kill -TERM $(cat "$f") 2>/dev/null; '
+                   'kill -KILL $(cat "$f") 2>/dev/null; done\' EXIT\n')
         return subprocess.run(['bash', '-c', self.prelude + cleanup + body], env=e, capture_output=True, text=True,
                               timeout=timeout, stdin=subprocess.DEVNULL)
 
@@ -392,6 +417,99 @@ class Shims(unittest.TestCase):
                       'w6_jukebox_drill; echo "rc=$? acted=$WD_ACTED"\n', env={'HFS_STUB_NO_HOLD': '1'})
         self.assertIn('planned hold refused', p.stdout)
         self.assertNotIn('rc=0', p.stdout)
+
+
+    def test_unrelated_live_pid_is_never_signalled(self):
+        # server.pid of a run lifetime that names a live process which is not
+        # this volume's nfs-serve (a stale or reused PID).
+        p = self.bash('''serve volume-init --name w6 || exit 9
+L=$RDIR/vols/w6/life-1; mkdir "$L"; echo 1 >"$RDIR/vols/w6/current"; echo run >"$L/mode"
+echo '{"profile":"x","fail_for_good":true,"drill_hold":true}' >"$L/server.out"
+sleep 300 >/dev/null 2>&1 & other=$!; echo $other >"$L/server.pid"; echo $other >"$RDIR/server.pid"
+serve fail --name w6; echo fail=$?
+serve hold --name w6; echo hold=$?
+serve hung --name w6 >/dev/null; echo hung=$?
+serve stop --name w6 --pin clear; echo stop=$?
+VOL=$RDIR/vols/w6; L=$(s_life); [ "$L" = "$RDIR/vols/w6/life-1" ] || s_stop_one "$L" >/dev/null
+r_stop_all; r_deadline_fail
+kill -0 $other && echo OTHER-ALIVE; kill $other
+''')
+        out = p.stdout + p.stderr
+        self.assertIn('fail=2', out)
+        self.assertIn('hold=2', out)
+        self.assertIn('stop=0', out)
+        self.assertIn('OTHER-ALIVE', out)
+        self.assertNotIn('FAIL server-stop', out)
+        self.assertFalse((self.rdir / 'signals.log').exists() and 'life-1' in (self.rdir / 'signals.log').read_text(),
+                         'the unrelated PID was signalled')
+
+    def test_daemon_that_ignores_sigterm_is_a_failed_stop(self):
+        p = self.bash('serve volume-init --name w6 && life w6 >/dev/null || exit 9\n'
+                      'r_stop_all; echo "failed=$FAILED"; s_live && echo STILL-LIVE\n',
+                      env={'HFS_STUB_IGNORE_TERM': '1'}, timeout=120)
+        out = p.stdout + p.stderr
+        self.assertIn('FAIL server-stop: PID', out)
+        self.assertIn('needed SIGQUIT', out)
+        self.assertIn('failed=1', out)
+        self.assertNotIn('STILL-LIVE', out)
+        self.assertIn('goroutine 1 [stub]', (self.rdir / 'vols/w6/life-1/server.err').read_text())
+
+    def test_5_s_bound_of_the_fail_for_good_step(self):
+        # The args r_steps gives the step, run against EIO after 6000 ms
+        # (5 s plus the writer's 1 s interval: passes) and 6001 ms (fails).
+        p = self.bash('''r_w6() { [ "$1" = fail-for-good-eio-5s ] && printf '%s\\n' "${@:2}" >"$HFS_TEST_T/args"; return 0; }
+r_step() { :; }
+r_steps
+mapfile -t args <"$HFS_TEST_T/args"
+for ms in 6000 6001; do
+	printf 'ERROR writer 4 write EIO %s.0\\nRESULT {"error": "EIO", "ok": true}\\n' $ms >"$E/W6/2-writer.out"
+	"${args[@]}" >/dev/null; echo "ms=$ms rc=$?"
+done
+''')
+        self.assertIn('ms=6000 rc=0', p.stdout, p.stdout + p.stderr)
+        self.assertIn('ms=6001 rc=1', p.stdout, p.stdout + p.stderr)
+        self.assertEqual((self.t / 'args').read_text().split(), ['expect_eio', '2-writer', '5'])
+
+    def test_deadline_fails_the_lifetime_and_skips_later_steps(self):
+        p = self.bash('NFS_GUARD_DIR=$RDIR DEADLINE=2\n'
+                      'serve volume-init --name w6 && life w6 >/dev/null || exit 9\n'
+                      'r_deadline_start; sleep 4\n'
+                      'r_step W7-restart W7 true; echo rc=$?\n'
+                      'r_step W8-p1-a W8 true; r_deadline_stop\n'
+                      'cat "$RDIR/steps.tsv"\n')
+        out = p.stdout + p.stderr
+        self.assertTrue((self.rdir / 'deadline').exists(), out)
+        self.assertTrue((self.rdir / 'vols/w6/life-1/failed').exists(), 'no SIGUSR1 at the deadline')
+        self.assertIn('SIGUSR1 to nfs-serve PID', (self.rdir / 'signals.log').read_text())
+        self.assertEqual(out.count('FAIL deadline: HFS_NFS7R_DEADLINE 2 s expired'), 1, out)
+        self.assertIn('FAIL W7-restart: not run: deadline expired', out)
+        self.assertIn('FAIL W8-p1-a: not run: deadline expired', out)
+        self.assertNotIn('PASS W7-restart', out)
+
+    def test_deadline_spares_a_refuse_all_lifetime(self):
+        p = self.bash('NFS_GUARD_DIR=$RDIR DEADLINE=1\n'
+                      'serve volume-init --name w6 && serve start --name w6 --refuse-all >/dev/null || exit 9\n'
+                      'r_deadline_start; sleep 3; r_deadline_stop; VOL=$RDIR/vols/w6; s_live && echo LIVE\n')
+        self.assertTrue((self.rdir / 'deadline').exists(), p.stdout + p.stderr)
+        self.assertIn('LIVE', p.stdout)
+        self.assertFalse((self.rdir / 'signals.log').exists())
+
+    def test_cleanup_tries_one_more_umount_after_the_daemons_stop(self):
+        # The first umount is busy (a workload still blocked on the daemon);
+        # the second, after r_stop_all, works. Never forced or lazy.
+        body = ('''serve volume-init --name w6 && life w6 >/dev/null || exit 9
+client mount --mnt a >/dev/null
+touch "$HFS_TEST_T/busy-once"
+r_unmount_end; pin_state; echo failed=$FAILED
+''')
+        p = self.bash(body)
+        out = p.stdout + p.stderr
+        self.assertIn('PASS unmount mnt-a (second try, after the daemons stopped)', out)
+        self.assertIn('clear', p.stdout.split())
+        self.assertIn('failed=0', out)
+        self.assertEqual((self.t / 'umount.log').read_text().split(), [str(self.rdir / 'mnt-a')] * 2)
+        self.assertFalse(list(self.rdir.glob('vols/w6/life-*/server.pid')) and
+                         subprocess.run(['pgrep', '-f', str(self.rdir / 'vols/w6/config.json')]).returncode == 0)
 
 
 if __name__ == '__main__':
