@@ -32,9 +32,11 @@ const (
 	// and is killed at the hook inside that start's recovery (task b65).
 	armRestart = "restart"
 	// armRecover (task k55, S5): a first child with Reuse on is killed at
-	// apply.after_apply (CutNth), leaving a journal suffix after the last
-	// committed record; a second child reuses the workspace and is killed
-	// at the hook inside its recovery (recover.*).
+	// apply.before_apply (CutNth): that durable frame is not yet applied,
+	// so the journal always has a suffix after the last committed record
+	// (at after_apply a cut could commit the frame before the kill); a
+	// second child reuses the workspace and is killed at the hook inside
+	// its recovery (recover.*).
 	armRecover = "recover"
 )
 
@@ -359,7 +361,7 @@ func runCase(t *testing.T, c crashCase, mutant bool) result {
 		first = crashCase{Hook: "segment.after-create", Nth: c.CutNth, Arm: armLive, Seed: c.Seed, Ops: c.Ops}
 	}
 	if c.Arm == armRecover {
-		first = crashCase{Hook: failpoint.ApplyAfterApply, Nth: c.CutNth, Arm: armLive, Seed: c.Seed, Ops: c.Ops, Reuse: true}
+		first = crashCase{Hook: failpoint.ApplyBeforeApply, Nth: c.CutNth, Arm: armLive, Seed: c.Seed, Ops: c.Ops, Reuse: true}
 	}
 	acked, inFlight, killed, err := runChild(t, v, first)
 	if err != nil {

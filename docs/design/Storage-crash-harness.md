@@ -75,8 +75,8 @@ Additive (`reuse_test.go`, a `Reuse` flag on the case and the volume):
   `recover.index-opened`, `index-pass`, `anchored`, `through-checked`,
   `authorized`, `suffix-measured`, `redo-write`, `redo-committed` and
   `serving` use the `recover` arm: a first child is killed at
-  `apply.after_apply` (hit 13 or 41), leaving a journal suffix after its
-  last committed record; a second child reuses the workspace and is killed
+  `apply.before_apply` (hit 13 or 41): that durable frame is not yet
+  applied, so a journal suffix always follows its last committed record; a second child reuses the workspace and is killed
   at the point. The parent then reopens (reuse or rebuild) and compares.
 - **Mutant.** `recover.trust-index` (an error skips R3 and the reuse's
   index pass) is delegated to `TestTrustedCheckpointMutantsDie`. It must
