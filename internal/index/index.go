@@ -9,8 +9,9 @@
 // damaged record is refused, never returned. Values handed out are copies:
 // they stay valid after the transaction ends.
 //
-// Step S3 uses the buckets meta and sum. The other buckets of design 4.1
-// arrive with S4.
+// An index has a Layout: V1 (HFSIDX 1.0, buckets meta and sum) is the S3
+// index every store opens today; V2 (HFSIDX 2.0) adds the catalog buckets
+// of design 4.1 for storage step S4b. Nothing writes V2 yet.
 package index
 
 import (
@@ -38,15 +39,37 @@ const (
 	Sum  = "sum"
 )
 
-// Buckets lists every bucket an index of this version has.
+// Buckets lists every bucket of layout V1.
 var Buckets = []string{Meta, Sum}
 
-// Format marker: key "format" in Meta, magic HFSIDX, major 1, minor 0.
+// Format marker of layout V1: key "format" in Meta, magic HFSIDX, major 1,
+// minor 0.
 const (
 	Magic = "HFSIDX"
 	Major = 1
 	Minor = 0
 )
+
+// Layout is one index format version: its marker and its buckets. A reader
+// of one layout refuses a file of another (ErrVersion), unread.
+type Layout struct {
+	Major, Minor uint16
+	Buckets      []string
+}
+
+// V1 is HFSIDX 1.0, the S3 index (meta, sum).
+var V1 = &Layout{Major: Major, Minor: Minor, Buckets: Buckets}
+
+// V2 is HFSIDX 2.0 (storage step S4b, decision P6): the V1 buckets plus the
+// catalog, ledger and derived buckets of design 4.1 and the orphan set.
+var V2 = &Layout{Major: 2, Minor: 0, Buckets: []string{Meta, Sum, Objects, Entries, Tombs, Pins, PinsByObject, Retired, Receipts, OperationIDs, Orphans}}
+
+func layoutOr(l *Layout) *Layout {
+	if l == nil {
+		return V1
+	}
+	return l
+}
 
 // FormatKey is the key of the format marker in Meta.
 var FormatKey = []byte("format")
@@ -111,8 +134,8 @@ func checksum(bucket string, key, value []byte) uint32 {
 	return h.Sum32()
 }
 
-func knownBucket(name string) error {
-	for _, b := range Buckets {
+func (l *Layout) knownBucket(name string) error {
+	for _, b := range l.Buckets {
 		if b == name {
 			return nil
 		}
@@ -121,30 +144,30 @@ func knownBucket(name string) error {
 }
 
 // formatValue is the marker value: magic, major, minor.
-func formatValue() []byte {
+func (l *Layout) formatValue() []byte {
 	v := []byte(Magic)
-	v = binary.BigEndian.AppendUint16(v, Major)
-	return binary.BigEndian.AppendUint16(v, Minor)
+	v = binary.BigEndian.AppendUint16(v, l.Major)
+	return binary.BigEndian.AppendUint16(v, l.Minor)
 }
 
-// checkFormat refuses any marker but this version's.
-func checkFormat(v []byte) error {
-	if !bytes.Equal(v, formatValue()) {
+// checkFormat refuses any marker but this layout's.
+func (l *Layout) checkFormat(v []byte) error {
+	if !bytes.Equal(v, l.formatValue()) {
 		return fmt.Errorf("%w: marker %x", ErrVersion, v)
 	}
 	return nil
 }
 
 // initFormat writes the marker into an empty index or checks an existing one.
-func initFormat(w Writer) error {
+func (l *Layout) initFormat(w Writer) error {
 	v, ok, err := w.Get(Meta, FormatKey)
 	if err != nil {
 		return err
 	}
 	if ok {
-		return checkFormat(v)
+		return l.checkFormat(v)
 	}
-	return w.Put(Meta, FormatKey, formatValue())
+	return w.Put(Meta, FormatKey, l.formatValue())
 }
 
 // counted reports index records read or written to workstats.
