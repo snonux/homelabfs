@@ -270,3 +270,40 @@ func TestRedoRefusesALossAnEarlierRedoHides(t *testing.T) {
 	}
 }
 
+// TestRedoRefusesARemovedPayloadWithSums (S6, review k55s6 round 2,
+// BLOCKING 1): rule 1a on its own. The payload is removed outside the
+// store and the suffix's write covers block 1 whole, so the redo merges
+// no block and rule 1b never runs. Only the sums the object still has
+// show that the file was lost (a Reclaim drops them first): the redo
+// refuses, with Trim on and off, instead of recreating an empty payload
+// whose block 0 then reads as damage.
+func TestRedoRefusesARemovedPayloadWithSums(t *testing.T) {
+	for _, trim := range []bool{false, true} {
+		t.Run(fmt.Sprintf("trim=%v", trim), func(t *testing.T) {
+			f := reuseOSFixture(t)
+			x := objectID(30)
+			f.apply(f.create("x", fsapi.Regular, x))
+			f.apply(f.write(x, 0, bytes.Repeat([]byte("A"), 2*BlockSize)))
+			f.store.Note(journalMark(f, 3, 2))
+			if err := f.store.flushLayer(t.Context(), false); err != nil {
+				t.Fatal(err)
+			}
+			w := f.write(x, BlockSize, bytes.Repeat([]byte("B"), BlockSize))
+			if err := f.store.Abandon(); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(f.dataDir, objectPath(x), "payload")); err != nil {
+				t.Fatal(err)
+			}
+			f.config.Trim = trim
+			s, _, err := Reopen(t.Context(), f.data, f.journal, f.config, f.position())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = s.Abandon() }()
+			if err = s.ApplyAt(t.Context(), w, journalMark(f, 4, 3)); !errors.Is(err, ErrIntegrity) {
+				t.Fatalf("redo over a removed payload with sums: %v", err)
+			}
+		})
+	}
+}
