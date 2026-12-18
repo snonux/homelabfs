@@ -245,6 +245,23 @@ class Net(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn('network1_switch="hfsnfs"', self.conf.read_text())
 
+    def test_nic_apply_resumes_after_cut_between_copy_and_hash(self):
+        """Cut after `cp -p`, before rocky.conf.before.sha256: the copy is
+        trusted only if it matches W0's --conf-sha; rollback converges."""
+        self.keep.mkdir(parents=True)
+        shutil.copy(self.conf, self.keep / 'rocky.conf.before')
+        (self.keep / 'net.journal').write_text('t intent nic-copy\n')
+        p = self.run_net('rollback', '--apply', '--pin-clear')
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn('no recorded SHA-256', p.stderr)
+        self.assertEqual(self.run_net('nic-apply', '--apply', '--conf-sha', '0' * 64).returncode, 1)
+        p = self.run_net('nic-apply', '--apply', '--conf-sha', sha(self.conf))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual((self.keep / 'rocky.conf.before.sha256').read_text().strip(), sha(self.keep / 'rocky.conf.before'))
+        p = self.run_net('rollback', '--apply', '--pin-clear')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.conf.read_text(), CONF)
+
     def test_rollback_refusals(self):
         self.apply_all()
         p = self.run_net('rollback', '--apply')
@@ -443,6 +460,27 @@ class Rocky(unittest.TestCase):
         self.assertIn('below priority -300', p.stderr)
         self.assertFalse((self.r.fake / 'table').exists())
 
+    def test_prep_net_refuses_unknown_priorities(self):
+        """An unknown symbolic priority cannot be ordered: fail closed. A
+        type line without a priority does not reuse the last chain's."""
+        for name, chains in (
+                ('unknown name', 'table inet other {\n\tchain c {\n\t\ttype filter hook output priority weird; policy accept;\n\t}\n}\n'),
+                ('no priority', 'table inet a {\n\tchain x {\n\t\ttype filter hook input priority -400; policy accept;\n\t}\n}\n'
+                                'table inet b {\n\tchain y {\n\t\ttype filter hook forward; policy accept;\n\t}\n}\n')):
+            with self.subTest(name):
+                (self.r.fake / 'chains').write_text(chains)
+                p = self.rk('prep-net', '--apply')
+                self.assertEqual(p.returncode, 1, p.stdout)
+                self.assertFalse((self.r.fake / 'table').exists())
+                if name == 'no priority':
+                    self.assertIn('b y forward ?', p.stderr)
+
+    def test_pin_check_fails_closed_on_unreadable_mountinfo(self):
+        d = self.r.root / 'proc/77/mountinfo'
+        d.mkdir(parents=True)
+        p = self.rk('pin-check')
+        self.assertEqual(p.returncode, 2, p.stdout)
+
     def test_rollback_resumes_cut_short_prep_net(self):
         """prep-net cut short after the connection: rollback removes what
         exists, and refuses what this run did not make."""
@@ -477,6 +515,7 @@ if a[0] == 'node-init':
 if a[0] == 'volume-init':
     sys.exit(0)
 if a[0] == 'nfs-status':
+    if os.path.exists(fake + '/status-mute'): sys.exit(1)
     print(open(fake + '/status.json').read() if os.path.exists(fake + '/status.json') else '{"calls":1,"jukebox_replies":0,"dropped_replies":0}'); sys.exit(0)
 refuse = '--refuse-all' in a
 open(fake + '/port', 'w').write(str(os.getpid()))
@@ -510,12 +549,15 @@ open(os.environ['FAKE'] + '/spawned', 'a').write('%d\\n' % p.pid)
 for f in pidfiles:
     open(f, 'w').write('%d\\n' % p.pid)
 '''
+SWAPINFO = ('test -f "$FAKE/swapinfo-fails" && exit 1; echo "Device 1K-blocks Used Avail Capacity"; '
+            'echo "/dev/ada0p3 4194304 $(cat "$FAKE/swap-used" 2>/dev/null || echo 0) 4194304 0%"')
 SOCKSTAT = 'echo "USER COMMAND PID FD PROTO LOCAL FOREIGN"; test -f "$FAKE/port" && echo "root homelabfs $(cat "$FAKE/port") 3 tcp4 172.31.254.1:32049 *:*"; exit 0'
 
 
 class Serve(unittest.TestCase):
     def setUp(self):
-        self.r = Rig(self, 'nfs7-serve.sh', {'daemon': DAEMON, 'sockstat': SOCKSTAT, 'uuidgen': 'echo 0A0B0C0D-0000-4000-8000-000000000001'})
+        self.r = Rig(self, 'nfs7-serve.sh', {'daemon': DAEMON, 'sockstat': SOCKSTAT, 'swapinfo': SWAPINFO,
+                                             'uuidgen': 'echo 0A0B0C0D-0000-4000-8000-000000000001'})
         self.r.text = self.r.text.replace('\nDEADMAN_S=120\n', '\nDEADMAN_S=2\n').replace('\nG8_S=30\n', '\nG8_S=2\n') \
             .replace('\nGRACE_S=10\n', '\nGRACE_S=1\n').replace('\nPOLL_S=5\n', '\nPOLL_S=0.2\n').replace('\nREADY_S=15\n', '\nREADY_S=5\n')
         self.rundir = self.r.root / ('var/tmp/hfs-nfs7-%s' % RUN)
@@ -705,6 +747,57 @@ class Serve(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertFalse(self.vol.exists())
 
+    def test_status_reports_rss_and_swap(self):
+        """Plan section 2, phase C: status gives the daemon's RSS (KiB) and
+        f3's swap in use (KiB); '-' when it cannot be read."""
+        self.init()
+        self.start()
+        out = self.sv('status').stdout
+        self.assertRegex(out, r'\nRSS [1-9][0-9]*\n')
+        self.assertIn('\nSWAP 0\n', out)
+        (self.r.fake / 'swap-used').write_text('2048')
+        self.assertIn('\nSWAP 2048\n', self.sv('status').stdout)
+        (self.r.fake / 'swapinfo-fails').touch()
+        self.assertIn('\nSWAP -\n', self.sv('status').stdout)
+        self.sv('stop', '--apply', '--pin', 'clear')
+        self.assertIn('\nRSS -\n', self.sv('status').stdout)
+
+    def test_g8_needs_the_dead_man(self):
+        self.init()
+        self.start()
+        (self.vol / 'deadman.stop').write_text('x\n')
+        deadline = time.time() + 5
+        while alive(int((self.vol / 'deadman.pid').read_text())) and time.time() < deadline:
+            time.sleep(0.1)
+        p = self.sv('stop', '--apply', '--pin', 'held', '--g8')
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn('dead-man', p.stderr)
+        self.assertNotIn('TERM', self.log())
+
+    def test_start_clears_an_old_g8_window_and_release(self):
+        """W6.5's release must not leave a later G8 stop without refuse-all."""
+        self.init()
+        self.start()
+        self.assertEqual(self.sv('stop', '--apply', '--pin', 'held', '--g8').returncode, 0)
+        self.assertEqual(self.sv('release', '--apply').returncode, 0)
+        self.start()
+        self.assertFalse((self.vol / 'released').exists())
+        self.assertFalse((self.vol / 'g8-deadline.start').exists())
+        self.assertFalse((self.vol / 'deadman.stop').exists())
+
+    def test_deadman_fail_then_hung_without_answer(self):
+        """The dead-man's fail takes the same path as the watchdog's: no
+        nfs-status answer within the grace after SIGUSR1 means hung."""
+        self.init()
+        self.start()
+        (self.r.fake / 'status-mute').touch()
+        (self.vol / 'heartbeat').write_text('0\n')
+        deadline = time.time() + 15
+        while 'refuse-all' not in self.log() and time.time() < deadline:
+            time.sleep(0.2)
+        self.assertRegex(self.log(), r'USR1 \d+\n(.*\n)*QUIT \d+\n(.*\n)*serve \d+ refuse-all')
+        self.assertIn('dead-man: no nfs-status answer', (self.rundir / 'watchdog.log').read_text())
+
     def test_pin_marker(self):
         p = self.r.run('pin', '--run', RUN, '--set', '--apply')
         self.assertEqual(p.returncode, 0, p.stderr)
@@ -814,9 +907,193 @@ class Client(unittest.TestCase):
         self.assertIn('nsenter --target %d --mount -- python3 %s/bin/nfs7-client.py put --dir %s/mnt-a --other %s/mnt-b --size 4096'
                       % (self.holder_pid, self.rundir, self.rundir, self.rundir), p.calls)
 
+    def test_refusal_probe_dry_run_claims_nothing(self):
+        p = self.cl('refusal-probe')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn('PASS', p.stdout)
+        self.assertFalse([c for c in p.calls if c.startswith('mount ')])
+
+    def test_holder_in_this_shells_namespace_is_refused(self):
+        """Section 5.1: a holder that shares this shell's mount namespace
+        would put the hard mount in Rocky's main namespace."""
+        ns = self.r.root / 'proc' / str(self.holder_pid) / 'ns/mnt'
+        ns.unlink()
+        os.symlink('mnt:[1]', ns)
+        p = self.cl('mount', '--mnt', 'a', '--apply')
+        self.assertEqual(p.returncode, 1)
+        self.assertFalse([c for c in p.calls if c.startswith('mount ')])
+
+    def test_second_mount_on_the_same_point_is_refused(self):
+        self.assertEqual(self.cl('mount', '--mnt', 'a', '--apply').returncode, 0)
+        p = self.cl('mount', '--mnt', 'a', '--apply')
+        self.assertEqual(p.returncode, 2)
+        self.assertIn('already mounted', p.stderr)
+        self.assertEqual(len([c for c in p.calls if c.startswith('mount ')]), 0)
+
     def test_no_holder_refuses(self):
         (self.rundir / 'holder.pid').write_text('999999\n')
         self.assertEqual(self.cl('mount', '--mnt', 'a', '--apply').returncode, 1)
+
+
+# --- every dry run on every journal state ------------------------------------------
+#
+# Plan section 4: without --apply a tool prints its changes and runs only
+# read-only checks. For each tool the real apply sequence runs first, and the
+# world (the root tree and the fakes' state) is kept after each action; the
+# journal it wrote is cut after every line (an apply cut short leaves such a
+# prefix). On every (world, journal prefix) every action then runs without
+# --apply: the tree must not change, no signal or daemon may start, the
+# holder must live on, and every faked command it called must be a read.
+
+READ_ONLY_CALLS = [
+    r'vm list', r'vm switch list', r'ifconfig \S+', r'sysrc -f \S+ (-n \S+|-a)', r'sha256 -q \S+',
+    r'sysctl( -n)? [a-z_.]+', r'pfctl( -a \S+)? -s \S+', r'rpm -q .*', r'dnf .*--assumeno.*',
+    r'dnf history (info|list).*', r'needs-restarting -r', r'systemctl (is-active|is-enabled|show|status) .*',
+    r'ip (-o link show|-o -4 addr show dev \S+|-br .*|route get \S+|route show default)', r'nmcli -t( -f NAME)? connection show',
+    r'nft (list table inet hfsnfs7|-a list chains|list chain inet hfsnfs7 out)',
+]
+
+
+def tree(*dirs):
+    out = {}
+    for d in dirs:
+        for p in sorted(d.rglob('*')):
+            if p.name == 'calls' and p.parent.name == 'fake':
+                continue
+            if p.is_symlink():
+                out[str(p)] = ('l', os.readlink(p))
+            elif p.is_dir():
+                out[str(p)] = ('d', p.lstat().st_mode)
+            else:
+                out[str(p)] = ('f', p.lstat().st_mode, p.read_bytes())
+    return out
+
+
+class DryRunSweep(unittest.TestCase):
+    def sweep(self, fixture, journal, applies, actions, check=None):
+        """fixture: a set-up test case whose .r is the tool's Rig; journal:
+        the journal's path in the root; applies: (hook, args) pairs run with
+        --apply in order; actions: the argument lists run without it."""
+        r = fixture.r
+        stash = Path(tempfile.mkdtemp(prefix='nfs7-stash-', dir=r.tmp))
+        jpath = r.root / journal
+
+        def save(n):
+            for d in ('root', 'fake'):
+                shutil.copytree(r.tmp / d, stash / str(n) / d, symlinks=True)
+
+        def load(n):
+            for d in ('root', 'fake'):
+                shutil.rmtree(r.tmp / d)
+                shutil.copytree(stash / str(n) / d, r.tmp / d, symlinks=True)
+
+        lines = lambda: jpath.read_text().splitlines() if jpath.exists() else []
+        save(0)
+        states, seen = [(0, None)], []
+        for n, (hook, args) in enumerate(applies, 1):
+            before = lines()
+            if hook:
+                hook()
+            r.run(*(list(args) + ['--apply']))
+            after = lines()
+            save(n)
+            states += [(n, after[:m]) for m in range(len(before) + 1, len(after) + 1)] or [(n, after)]
+            seen += after[len(before):]
+        self.assertTrue(seen, 'the apply sequence journaled nothing')
+        bad = []
+        for n, journal_lines in states:
+            load(n)
+            if journal_lines is not None:
+                jpath.write_text(''.join(l + '\n' for l in journal_lines))
+            for args in actions:
+                t0 = tree(r.root, r.fake)
+                p = r.run(*args)
+                where = '%s [world %d, %d journal lines]' % (' '.join(args), n, len(journal_lines or []))
+                if tree(r.root, r.fake) != t0:
+                    bad.append('%s: changed %s' % (where, sorted(set(tree(r.root, r.fake).items()) ^ set(t0.items()))[:2]))
+                for c in p.calls:
+                    if not any(re.fullmatch(x, c) for x in READ_ONLY_CALLS):
+                        bad.append('%s: called %s' % (where, c))
+                if check:
+                    bad += ['%s: %s' % (where, m) for m in check()]
+        self.assertEqual(bad, [])
+
+    def fixture(self, cls):
+        f = cls('run')
+        f.run = lambda: None
+        f.setUp()
+        self.addCleanup(f.doCleanups)
+        return f
+
+    def test_the_checks_see_an_apply(self):
+        f = self.fixture(Net)
+        t0 = tree(f.r.root, f.r.fake)
+        p = f.r.run('switch-apply', '--run', RUN, '--apply')
+        self.assertNotEqual(tree(f.r.root, f.r.fake), t0)
+        self.assertTrue([c for c in p.calls if not any(re.fullmatch(x, c) for x in READ_ONLY_CALLS)])
+
+    def test_net(self):
+        f = self.fixture(Net)
+        conf = sha(f.conf)
+        self.sweep(f, 'var/tmp/hfs-nfs7-keep/%s/net.journal' % RUN,
+                   [(None, ('switch-apply', '--run', RUN)), (None, ('nic-apply', '--run', RUN, '--conf-sha', conf)),
+                    (None, ('rollback', '--run', RUN, '--pin-clear'))],
+                   [[a, '--run', RUN] + x for a, x in (
+                       ('dry-run', ['--expect-slot', '6']), ('switch-apply', []), ('nic-apply', ['--conf-sha', conf]),
+                       ('rollback', ['--pin-clear']), ('rollback', []), ('status', []))])
+
+    def test_rocky(self):
+        f = self.fixture(Rocky)
+        pin = lambda: f.proc(4711, MOUNTINFO_ROOT + MOUNTINFO_PIN)
+        unpin = lambda: (f.r.root / 'proc/4711/mountinfo').unlink()
+        self.sweep(f, 'var/tmp/hfs-nfs7-keep/%s/rocky.journal' % RUN,
+                   [(None, ('prep-packages', '--run', RUN)), (None, ('prep-net', '--run', RUN)),
+                    (pin, ('pin-check', '--run', RUN)), (unpin, ('pin-check', '--run', RUN)),
+                    (None, ('rollback', '--run', RUN, '--packages'))],
+                   [[a, '--run', RUN] + x for a, x in (
+                       ('dry-run', []), ('prep-packages', []), ('prep-net', []), ('rollback', []),
+                       ('rollback', ['--packages']), ('status', []), ('pin-check', []))])
+
+    def test_serve(self):
+        f = self.fixture(Serve)
+        f.r.text = f.r.text.replace('\nDEADMAN_S=2\n', '\nDEADMAN_S=600\n').replace('\nG8_S=2\n', '\nG8_S=600\n')
+        (f.rundir / 'bin/nfs7-serve.sh').write_text('exec sleep 300\n')  # a dead-man that only lives
+        b = sha(f.binary)
+        sv = lambda *a: (None, (a[0], '--run', RUN, '--name', 'w6') + a[1:])
+        actions = [['volume-init', '--bin-sha', b], ['start'], ['start', '--refuse-all'], ['fail'], ['hold'], ['hung'],
+                   ['stop', '--pin', 'clear'], ['stop', '--pin', 'held'], ['stop', '--pin', 'held', '--then-refuse-all'],
+                   ['stop', '--pin', 'held', '--restart'], ['stop', '--pin', 'held', '--g8'], ['release'], ['heartbeat'],
+                   ['status'], ['mark', '--passed'], ['mark', '--failed'], ['cleanup', '--pin', 'clear'], ['deadman']]
+        self.sweep(f, 'var/tmp/hfs-nfs7-%s/serve.journal' % RUN,
+                   [sv('volume-init', '--bin-sha', b), sv('start'), sv('hold'), sv('fail'),
+                    sv('stop', '--pin', 'held', '--restart'), sv('stop', '--pin', 'held', '--g8'), sv('release'),
+                    sv('start'), sv('hung'), sv('stop', '--pin', 'clear'), sv('mark', '--passed'),
+                    (None, ('pin', '--run', RUN, '--set')), (None, ('pin', '--run', RUN, '--clear')),
+                    sv('cleanup', '--pin', 'clear')],
+                   [[a[0], '--run', RUN, '--name', 'w6'] + a[1:] for a in actions] +
+                   [['pin', '--run', RUN, '--set'], ['pin', '--run', RUN, '--clear']])
+
+    def test_client(self):
+        f = self.fixture(Client)
+        py = sha(f.rundir / 'bin/nfs7-client.py')
+        cl = lambda *a: (None, (a[0], '--run', RUN) + a[1:])
+        holder = lambda: [] if alive(f.holder_pid) == self.holder_was else ['the holder changed']
+
+        actions = [['ns-up', '--py-sha', py], ['mount', '--mnt', 'a', '--profile', 'p1'], ['mount', '--mnt', 'b', '--profile', 'p2'],
+                   ['refusal-probe'], ['workload', '--mnt', 'a', '--', 'put', '--size', '1'], ['umount', '--mnt', 'a'],
+                   ['mountstats'], ['ns-down'], ['status']]
+        self.holder_was = True
+        orig = f.r.run
+
+        def run(*a, **kw):
+            self.holder_was = alive(f.holder_pid)
+            return orig(*a, **kw)
+        f.r.run = run
+        self.sweep(f, 'var/tmp/hfs-nfs7-%s/client.journal' % RUN,
+                   [cl('ns-up', '--py-sha', py), cl('mount', '--mnt', 'a'), cl('mount', '--mnt', 'b', '--profile', 'p2'),
+                    cl('workload', '--mnt', 'a', '--', 'put', '--size', '1'), cl('umount', '--mnt', 'a'),
+                    cl('umount', '--mnt', 'b'), cl('ns-down')],
+                   [[a[0], '--run', RUN] + a[1:] for a in actions], check=holder)
 
 
 if __name__ == '__main__':

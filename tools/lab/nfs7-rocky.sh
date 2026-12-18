@@ -94,18 +94,23 @@ parse() {
 }
 
 # pin_mounts: "ns pid mountpoint source" for every NFS mount from F3 seen in
-# any process's mountinfo, one line per namespace and mount point.
+# any process's mountinfo, one line per namespace and mount point, and
+# "UNREADABLE pid" for a mountinfo that exists but cannot be read.
 pin_mounts() {
 	local dir pid ns
 	compgen -G "$PROC/[0-9]*/mountinfo" >/dev/null || return 2
 	for dir in "$PROC"/[0-9]*; do
 		pid=${dir##*/}
-		[ -r "$dir/mountinfo" ] || continue
+		[ -e "$dir/mountinfo" ] || continue # the process is gone
+		if [ ! -f "$dir/mountinfo" ] || [ ! -r "$dir/mountinfo" ]; then
+			echo "UNREADABLE $pid"
+			continue
+		fi
 		ns=$(readlink "$dir/ns/mnt" 2>/dev/null) || ns='?'
 		awk -v ns="$ns" -v pid="$pid" -v src="$F3:" '{
 			for (i = 1; i <= NF; i++) if ($i == "-") break
 			if ($(i+1) ~ /^nfs4?$/ && index($(i+2), src) == 1) print ns, pid, $5, $(i+2)
-		}' "$dir/mountinfo" 2>/dev/null || true
+		}' "$dir/mountinfo" 2>/dev/null || { [ -e "$dir" ] || continue; echo "UNREADABLE $pid"; }
 	done | sort -u -k1,1 -k3,3
 }
 
@@ -114,6 +119,9 @@ pin_mounts() {
 pin_check() {
 	local mounts rc=0
 	mounts=$(pin_mounts) || rc=$?
+	# A mountinfo that exists but cannot be read (the process did not just
+	# exit) may hide a mount: fail closed.
+	if grep -q '^UNREADABLE ' <<<"$mounts"; then rc=2; fi
 	if [ "$rc" != 0 ]; then
 		say "PIN-CHECK FAILED: no readable $PROC/PID/mountinfo; treat as pinned"
 		return 2
@@ -192,16 +200,19 @@ table_exists() { nft list table inet "$TABLE" >/dev/null 2>&1; }
 
 # low_chains: base chains (forward, input, output) of other tables with a
 # priority below -300. Symbolic priorities are resolved (raw -300, mangle
-# -150, dstnat -100, filter 0, security 50, srcnat 100).
+# -150, dstnat -100, filter 0, security 50, srcnat 100); a priority that is
+# missing or cannot be resolved is printed as "?" (fail closed).
 low_chains() {
 	nft -a list chains | awk -v mine="$TABLE" '
 		BEGIN { v["raw"] = -300; v["mangle"] = -150; v["dstnat"] = -100; v["filter"] = 0; v["security"] = 50; v["srcnat"] = 100 }
 		$1 == "table" { t = $3; next }
 		$1 == "chain" { c = $2; next }
 		$1 == "type" && t != mine {
-			for (i = 1; i <= NF; i++) { if ($i == "hook") h = $(i+1); if ($i == "priority") p = i }
+			h = ""; p = 0
+			for (i = 1; i <= NF; i++) { if ($i == "hook") { h = $(i+1); sub(/;$/, "", h) } if ($i == "priority") p = i }
 			if (h != "forward" && h != "input" && h != "output") next
-			s = $(p+1); sub(/;$/, "", s)
+			s = p ? $(p+1) : ""; sub(/;$/, "", s)
+			if (!(s in v) && s !~ /^-?[0-9]+$/) { print t, c, h, "?"; next }
 			n = (s in v) ? v[s] : s + 0
 			if ($(p+2) == "+") { o = $(p+3); sub(/;$/, "", o); n += o }
 			if ($(p+2) == "-") { o = $(p+3); sub(/;$/, "", o); n -= o }
