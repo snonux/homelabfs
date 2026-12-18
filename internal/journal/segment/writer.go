@@ -12,8 +12,10 @@ import (
 	"git.buetow.org/homelabfs/internal/workstats"
 )
 
-// NewWriter recovers an exclusively owned stream, then opens or creates its
-// writable segment. The directory hierarchy must already be durable. Append
+// NewWriter recovers an exclusively owned stream, then opens its writable
+// segment, or creates the first one of an empty stream. A stream that ends in
+// a SEAL gets its next segment at the first Append, so NewWriter never adds a
+// frame to a non-empty stream. The directory hierarchy must already be durable. Append
 // accepts newly authored records only; replica import must preserve creator
 // bytes and structural frames through a separate protocol, not this allocator.
 func NewWriter(ctx context.Context, backend Backend, stream Stream, options Options) (*Writer, error) {
@@ -59,6 +61,12 @@ func NewWriter(ctx context.Context, backend Backend, stream Stream, options Opti
 			}
 			return w, nil
 		}
+		// Task b65 (a65 F1): a stream that ends in its SEAL (a rotation cut
+		// short) stays as recovered: the next OPEN is written by the first
+		// Append, together with the record it makes room for. Opening adds
+		// no frame, so a history read just before NewWriter is still the
+		// whole stream.
+		return w, nil
 	}
 	if err := w.create(ctx); err != nil {
 		if w.file != nil {

@@ -2,11 +2,9 @@ package storagecrash
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,8 +18,6 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/failpoint"
-	"git.buetow.org/homelabfs/internal/journal/record"
-	"git.buetow.org/homelabfs/internal/journal/segment"
 )
 
 const childEnv = "HFS_STORAGECRASH_CHILD"
@@ -65,17 +61,6 @@ func (c crashCase) durable() bool {
 	return false
 }
 
-// rotation reports whether the kill can land inside a segment rotation:
-// at the rotation stages, and at the committer's points, which run off the
-// worker while it may be rotating (F1 and F2 are then possible outcomes).
-func (c crashCase) rotation() bool {
-	switch c.Hook {
-	case failpoint.StorageCommitPages, failpoint.StorageCommitMeta, failpoint.StorageCommitReread, failpoint.StorageLayerDropped:
-		return true
-	}
-	return strings.HasPrefix(string(c.Hook), "segment.")
-}
-
 type childSpec struct {
 	Volume volume
 	Case   crashCase
@@ -88,13 +73,6 @@ const (
 	outApplied    = "killed, in-flight applied"
 	outAbsent     = "killed, in-flight absent"
 	outFailed     = "FAILED"
-	// outRefusedOnce is finding F1: the first reopen after a kill in a
-	// segment rotation is refused, the second serves and reads back right.
-	outRefusedOnce = "killed in rotation, first reopen refused (F1), second ok"
-	// outRefusedF2 is finding F2: an empty next segment refuses every
-	// reopen. Expected only at segment.after-create (a ratchet: a fix
-	// turns the case red until the table is updated).
-	outRefusedF2 = "killed in rotation, every reopen refused (F2)"
 )
 
 type result struct {
@@ -327,34 +305,6 @@ func reopen(t *testing.T, v volume, mutant bool) (*node, error) {
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
-// sealedTail reports whether the journal's last frame is a SEAL: the
-// child died in a rotation after the SEAL and before the next OPEN (with or
-// without the rename of the sealed segment).
-func sealedTail(t *testing.T, v volume) bool {
-	n := attach(t, v, nil)
-	defer n.close()
-	var last any
-	c := segment.NewCursor(n.c.Source, n.c.Stream, n.c.Segment.Recovery)
-	err := c.Refresh(context.Background(), func() { last = nil }, func(e segment.Entry) error { last = e.Record.Payload; return nil })
-	_, sealed := last.(record.SegmentSeal)
-	return err == nil && sealed
-}
-
-// emptyOpenSegment reports whether the journal holds an empty open segment
-// file (the next segment created, its OPEN not yet written).
-func emptyOpenSegment(base string) bool {
-	empty := false
-	_ = filepath.WalkDir(filepath.Join(base, "source"), func(p string, d fs.DirEntry, err error) error {
-		if err == nil && strings.HasSuffix(p, "-open.hfj") {
-			if info, e := d.Info(); e == nil && info.Size() == 0 {
-				empty = true
-			}
-		}
-		return nil
-	})
-	return empty
-}
-
 // runCase runs one case end to end and returns its outcome.
 func runCase(t *testing.T, c crashCase, mutant bool) result {
 	v := format(t, t.TempDir())
@@ -379,64 +329,76 @@ func runCase(t *testing.T, c crashCase, mutant bool) result {
 		}
 		o.applyTo(before)
 	}
-	refusedOnce := false
-	sealed, empty := sealedTail(t, v), emptyOpenSegment(v.Base)
+	// Task b65: a volume that confirmed saves always reopens, also after a
+	// kill inside a segment rotation (a65 findings F1 and F2, now handled:
+	// any refusal is a failure).
 	n, err := reopen(t, v, mutant)
-	if err != nil && empty && errors.Is(err, segment.ErrCorrupt) && strings.Contains(err.Error(), "missing/incomplete OPEN") {
-		// Finding F2 (task a65): a kill after the next segment's file is
-		// created and before its OPEN is written leaves an empty open
-		// segment; recovery refuses it as corruption on every reopen
-		// (fsservice admits no segment repair). The acknowledged frames
-		// are all in the sealed segments; nothing reads them back.
-		return result{outcome: outRefusedF2}
-	}
-	if err != nil && sealed && errors.Is(err, segment.ErrPrefixChanged) {
-		// Finding F1 (task a65): after a kill between a segment's SEAL and
-		// the next OPEN, the first reopen replays the sealed history, its
-		// new writer then appends the next OPEN, and the tail check refuses
-		// that frame. The volume fails closed and the next reopen serves.
-		// Counted as its own outcome, not as a pass.
-		refusedOnce = true
-		n, err = reopen(t, v, mutant)
-	}
 	if err != nil {
 		return result{outFailed, err}
 	}
-	defer n.close()
 	got, err := n.snapshot()
 	if err != nil {
+		n.close()
 		return result{outFailed, fmt.Errorf("read back: %w", err)}
 	}
+	outcome := outNone
 	if inFlight < 0 {
 		if d := diff(got, before); d != "" {
+			n.close()
 			return result{outFailed, fmt.Errorf("after %d acknowledged ops: %s", len(acked), d)}
 		}
-		if err = n.stop(); err != nil {
-			return result{outFailed, err}
+	} else {
+		after := clone(before)
+		ops[inFlight].applyTo(after)
+		outcome = outAbsent
+		if diff(got, after) == "" {
+			outcome = outApplied
+		} else if d := diff(got, before); d != "" {
+			n.close()
+			return result{outFailed, fmt.Errorf("in-flight op %d (%v) neither absent nor applied: %s", inFlight, ops[inFlight], d)}
 		}
-		if refusedOnce {
-			return result{outcome: outRefusedOnce}
+		if outcome == outAbsent && c.durable() {
+			n.close()
+			return result{outFailed, fmt.Errorf("in-flight op %d (%v) lost although its frame was durable at %s", inFlight, ops[inFlight], c.Hook)}
 		}
-		return result{outcome: outNone}
 	}
-	after := clone(before)
-	ops[inFlight].applyTo(after)
-	outcome := outAbsent
-	if diff(got, after) == "" {
-		outcome = outApplied
-	} else if d := diff(got, before); d != "" {
-		return result{outFailed, fmt.Errorf("in-flight op %d (%v) neither absent nor applied: %s", inFlight, ops[inFlight], d)}
-	}
-	if outcome == outAbsent && c.durable() {
-		return result{outFailed, fmt.Errorf("in-flight op %d (%v) lost although its frame was durable at %s", inFlight, ops[inFlight], c.Hook)}
-	}
-	if err = n.stop(); err != nil {
+	if err = afterReopen(t, v, n, got, mutant); err != nil {
 		return result{outFailed, err}
 	}
-	if refusedOnce {
-		outcome = outRefusedOnce
-	}
 	return result{outcome: outcome}
+}
+
+// afterReopen writes once more through the reopened service (which takes
+// the writer through any rotation the kill interrupted), stops it cleanly,
+// reopens a second time and reads everything back. It closes n.
+func afterReopen(t *testing.T, v volume, n *node, got map[string][]byte, mutant bool) error {
+	post := []op{{Kind: "create", Name: "after-reopen"}, {Kind: "write", Name: "after-reopen", Data: []byte("written after the reopen")}}
+	want := clone(got)
+	for _, o := range post {
+		if err := n.run(o, func(string) {}, func() {}); err != nil {
+			n.close()
+			return fmt.Errorf("write after reopen (%v): %w", o, err)
+		}
+		o.applyTo(want)
+	}
+	if err := n.stop(); err != nil {
+		n.close()
+		return err
+	}
+	n.close()
+	m, err := reopen(t, v, mutant)
+	if err != nil {
+		return fmt.Errorf("second reopen: %w", err)
+	}
+	defer m.close()
+	again, err := m.snapshot()
+	if err != nil {
+		return fmt.Errorf("second read back: %w", err)
+	}
+	if d := diff(again, want); d != "" {
+		return fmt.Errorf("second reopen: %s", d)
+	}
+	return m.stop()
 }
 
 // tableCases are the named cases: every point the service reaches, each at
@@ -540,10 +502,6 @@ func TestCrashCoverage(t *testing.T) {
 		rows[c.Hook].cases++
 		rows[c.Hook].outcomes[r.outcome]++
 		switch {
-		case (r.outcome == outRefusedF2 || r.outcome == outRefusedOnce) && !c.rotation():
-			t.Errorf("%s: %s, but this point cannot be inside a rotation", c.name(), r.outcome)
-		case c.Hook == "segment.after-create" && r.outcome != outRefusedF2:
-			t.Errorf("%s: %s (err %v), want the known F2 refusal: if F2 is fixed, update the table and the plan", c.name(), r.outcome, r.err)
 		case r.outcome == outFailed:
 			t.Errorf("%s: %v", c.name(), r.err)
 		case r.outcome == outNotReached:
