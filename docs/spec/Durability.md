@@ -18,7 +18,7 @@
 > a restart (storage step S5 part 1, off by default: what a reuse trusts,
 > how each part is checked, and the fall back to a rebuild from genesis);
 > Journal trim (storage step S6, off by default: when a segment may be
-> unlinked, how a trimmed journal reopens, what the redo merges);
+> unlinked, how a trimmed journal reopens, what the redo refuses);
 > Performance consequence and validation. This summary is not normative;
 > the text below decides.
 
@@ -485,16 +485,15 @@ With it on:
   | `index.db` and its checkpoint record | R1: format markers; `index.db` present and private; opened as an existing HFSIDX 2.0 file with no write; record CRC, version, a journal mark. D11 at every reuse: every catalog record recounted, derived records checked, totals and set digests equal to the record's. The service's own index verification at open runs as well. |
   | the record's journal mark | R3: a selected frame of this journal, same reference, same chain digest, slot count equal to the record's receipts. |
   | the journal | R2: complete verification from genesis (the floor is always none at S5). |
-  | payload blocks | Not at open. Verified on every read, including every block redo reads (with Trim on, the one exception is the torn block of "Journal trim" below). |
+  | payload blocks | Not at open. Verified on every read, including every block redo reads, with Trim on or off. |
 
 - **Redo.** The selected effects after the mark are redone through the
   normal apply path in one layer, without a cut, and committed once at the
   journal's end (R7, R8). The suffix is bounded: at most 40,960 frames and
   ten intervals of bytes (R5). Without pre-image logs (not built in part 1),
   redo can meet a block that a lost interval changed in part. That block
-  fails its checksum, and the reuse is refused. With Trim off, redo never
-  merges unverified bytes; with Trim on it merges only a torn block, under
-  the exact rule in "Journal trim" below.
+  fails its checksum, and the reuse is refused. Redo never merges
+  unverified bytes, with Trim on or off.
 - **Fall back.** Any refusal (a missing, stale, foreign or corrupt
   checkpoint, a mark not in this journal, a suffix over the bound, a redo
   failure) is `storage.ErrReuseRefused`. The store is closed without a commit.
@@ -546,22 +545,17 @@ key). With it off nothing below applies. With it on
   sum record (the trace of a Reclaim the killed run applied: it drops every
   sum before it unlinks); a missing payload whose object still has sums is
   a loss and is refused, with Trim on or off
-  (`TestRedoRefusesARemovedPayloadWithSums`). With Trim on only, a block
-  whose bytes are ahead of its sum (a kill between the payload write and
-  the sum update) is merged and counted instead of refused (shown in
-  `fsservice.ReuseStatus.RedoUnverified`, logged in the start line
-  `redo_unverified=N`, and added to the expvar counter
-  `homelabfs_storage_redo_unverified_blocks_total`; zero after a clean stop), because the redo rewrites it from the journal, and only when
-  every byte the record gives that block lies inside L0 (the payload's
-  length when the redo first opened it, lowered by the redo's Truncates,
-  at most the current length): the block starts before L0 and the
-  catalog's size, capped at the block's end, does not pass it. A torn
-  pwrite never shortens the file the killed run left, so zeros past L0
-  are a loss and are refused, also after a redo write extended the file
-  again (`TestRedoRefusesALossAnEarlierRedoHides`). With Reuse alone a
-  mismatch is refused and the service rebuilds, as above. Review k55s6
-  round 1 (BLOCKING 1) found the looser first rule; its probe is
-  `TestRedoRefusesALostPayload`.
+  (`TestRedoRefusesARemovedPayloadWithSums`). Any block that does not
+  match its sums is refused, with Trim on or off: a torn block (a kill
+  between the payload write and the sum update) and a loss alike
+  (`TestRedoRefusesATornBlock`, `TestRedoRefusesALostPayload`,
+  `TestRedoRefusesALossAnEarlierRedoHides`).
+- **Consequence (S6a).** With Reuse alone a refusal rebuilds from genesis.
+  With Trim on there is no genesis: a kill in the middle of a rewrite can
+  leave a volume that refuses to open (`TestTrimKillMidRewriteFailsClosed`).
+  Trim must not be turned on outside tests until S6b (the torn-block
+  exception with a durable L0) is merged. The requirement that reopen time
+  stays bounded also stays open until S6b.
 - **Refused while Trim is on (K9).** The controlled cut, its journal info
   and the controlled suspend, and `Store.Export` once receipts were trimmed
   (image 1.0 needs every receipt).

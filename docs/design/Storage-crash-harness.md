@@ -162,19 +162,22 @@ segments so floors and trims come within a short workload):
 
 - **Points.** `storage.trim-before-unlink`, `trim-unlinked` and
   `trim-dir-synced` (per segment T2 unlinks) at the 1st and 3rd hit, and
-  `storage.commit-floor-chosen` with Trim on, run live. `payload-written`
-  and `sum-updated` run after trims (hits 4 and 31, seed 3): a kill between
-  a payload write and its sum update. `recover.index-opened`, `anchored`,
-  `redo-committed` and `serving` use the `recover` arm after a first start
-  that trimmed (cut at apply 97 of 120).
+  `storage.commit-floor-chosen` with Trim on, run live. `sum-updated` runs
+  after trims (hits 4 and 31, seed 3). A kill at `payload-written` after
+  trims (before the sum update) is not a case: S6a merges no torn block,
+  so the volume refuses to open, which `TestTrimKillMidRewriteFailsClosed`
+  requires (no service, no rebuild, workspace preserved).
+  `recover.index-opened`, `anchored`, `redo-committed` and `serving` use
+  the `recover` arm after a first start that trimmed (cut at apply 97 of
+  120).
 - **Soak.** `TestCrashSeedsReuse` also draws the trim points, and every
   third seed runs with Trim on. 60 seeds: 60 of 60 reached, no failure.
 - **Findings.** The first runs refused reopens that S5's fall back had
   hidden: a redo over a payload its killed run already changed (sums
   ahead, file shorter or longer) and over a Reclaim already applied, and,
-  10 of 53 kills at `payload-written`, a torn block. All three are fixed
-  (Durability.md, "Journal trim"); a sweep of 170 reached kills at the
-  apply points with Trim on then had no refusal.
+  10 of 53 kills at `payload-written`, a torn block. The first two are
+  fixed (Durability.md, "Journal trim"); the torn block is refused (S6a),
+  its exception is S6b.
 - **Other S6 tests** in the package: `TestTrimUnlinksAndReopens`,
   `TestTrimLostCommitAndStaleIndex` (D4 and R2),
   `TestTrimRefusesControlledPaths` (K9) and
