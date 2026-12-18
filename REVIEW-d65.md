@@ -100,8 +100,8 @@ NON-BLOCKING:
    flight, an allowed outcome. Fine as built; the coverage table row
    (2 | 1 | 1 | 0) is the evidence it ends applied.
 5. Timing claim: doc says the table runs in about 4 s and 200 seeds in
-   18-22 s; on this container under parallel load I saw the package at
-   27-28 s and TestCrashCoverage at about 9-10 s. Both well inside budget;
+   18-22 s; on this container I saw the package at 27-28 s on its own and
+   TestCrashCoverage at about 9-10 s while the -race run was going. Both well inside budget;
    consider "about 20-30 s" if it is re-measured.
 6. golangci-lint could not run here (binary go1.25 < module go1.26); the
    merger should run it locally.
