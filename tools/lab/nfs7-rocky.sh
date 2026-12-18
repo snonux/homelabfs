@@ -3,13 +3,27 @@
 # docs/lab/NFS7-window-plan.md sections 4 and 5a, steps W1, W5c and W9.
 #
 # Runs as root on Rocky, always on stdin, so no command line there names it:
-#     ssh -o StrictHostKeyChecking=yes \
+#     ssh -o StrictHostKeyChecking=yes -o HostKeyAlias=rocky \
 #         -o UserKnownHostsFile=docs/lab/rocky-known_hosts root@rocky.lan \
 #         'bash -s -- ACTION --run RUN [--apply]' < tools/lab/nfs7-rocky.sh
 #
 # Actions (a dry run unless --apply; a dry run prints every changing command
 # with its inputs and runs only read-only checks):
 #   dry-run        the read-only checks of prep-packages and prep-net
+#   lan-pin        W1 (B1): /etc/systemd/network/10-hfs-lan.link names the
+#                  NIC with MAC 58:9c:fc:4c:38:84 enp0s5 for good (vm-bhyve
+#                  puts network1 at 0:5:1, slot 5 turns multi-function and
+#                  systemd would name the LAN NIC enp0s5f0), and the LAN
+#                  connection holding 10.20.0.123 is bound by that MAC
+#                  instead of the name. Nothing is renamed or reactivated
+#                  until the next boot (W1b proves it)
+#   lan-check      read-only: enp0s5 holds 10.20.0.123, named by the .link
+#                  file (udev ID_NET_LINK_FILE), connection bound by MAC;
+#                  with --with-nic also the interface with MAC
+#                  58:9c:fc:0a:55:02 (W1b, W5b)
+#   lan-unpin      lan-pin's rollback: refused while network1 is present;
+#                  restores the connection's name binding, removes the
+#                  .link file; takes effect at the next clean reboot
 #   prep-packages  W1: stock nfs-utils from Rocky's own repositories; the
 #                  transaction is refused if it would install or update a
 #                  kernel*, grub2*, systemd*, selinux-policy* or dracut*
@@ -45,11 +59,15 @@ ME=172.31.254.2/24
 TABLE=hfsnfs7
 CONN=hfsnfs
 PORT=32049
+LAN_IP=10.20.0.123
+LAN_IF=enp0s5
+LAN_MAC=58:9c:fc:4c:38:84
+LINK=$ROOT/etc/systemd/network/10-hfs-lan.link
 
-APPLY=0 RUN='' PACKAGES=0 ACTION=''
+APPLY=0 RUN='' PACKAGES=0 ACTION='' WITH_NIC=0 LAN_UUID=''
 
 usage() {
-	echo "Usage: nfs7-rocky.sh {dry-run|prep-packages|prep-net|rollback|status|pin-check} --run nfs7-YYYYMMDD-rN [--apply] [--packages]" >&2
+	echo "Usage: nfs7-rocky.sh {dry-run|prep-packages|prep-net|rollback|status|pin-check|lan-pin|lan-check|lan-unpin} --run nfs7-YYYYMMDD-rN [--apply] [--packages] [--with-nic]" >&2
 	exit 2
 }
 say() { printf '%s\n' "$*"; }
@@ -79,6 +97,7 @@ parse() {
 		case $1 in
 		--apply) APPLY=1 ;;
 		--packages) PACKAGES=1 ;;
+		--with-nic) WITH_NIC=1 ;;
 		--run)
 			[ $# -ge 2 ] || usage
 			RUN=$2
@@ -192,9 +211,11 @@ prep_packages() {
 
 # --- W5c: interface and filter -------------------------------------------------
 
-new_if() {
-	ip -o link show | awk -v m="$MAC" '{for (i = 1; i < NF; i++) if ($i == "link/ether" && $(i+1) == m) {n = $2; sub(/:$/, "", n); sub(/@.*/, "", n); print n}}'
+# if_with_mac MAC: the interface(s) carrying MAC (case does not matter).
+if_with_mac() {
+	ip -o link show | awk -v m="$1" '{for (i = 1; i < NF; i++) if ($i == "link/ether" && tolower($(i+1)) == tolower(m)) {n = $2; sub(/:$/, "", n); sub(/@.*/, "", n); print n}}'
 }
+new_if() { if_with_mac "$MAC"; }
 conn_exists() { grep -qx "$CONN" <<<"$(nmcli -t -f NAME connection show)"; }
 table_exists() { nft list table inet "$TABLE" >/dev/null 2>&1; }
 
@@ -297,6 +318,112 @@ prep_net() {
 	prep_net_verify "$ifname"
 }
 
+# --- W1 (B1): the LAN name pin ------------------------------------------------
+
+link_text() {
+	printf '%s\n' "# HomelabFS NFS7 (task a55, plan W1): keep Rocky's LAN NIC named $LAN_IF" \
+		"# when network1 makes PCI slot 5 multi-function. Rollback: nfs7-rocky.sh" \
+		"# lan-unpin (only once network1 is gone), then a clean reboot." \
+		'[Match]' "MACAddress=$LAN_MAC" '' '[Link]' "Name=$LAN_IF"
+}
+
+# lan_facts: 10.20.0.123 on enp0s5 with the LAN MAC, and the UUID of the
+# NetworkManager connection active there (LAN_UUID). Read-only.
+lan_facts() {
+	local ifn
+	ifn=$(ip -o -4 addr show | awk -v ip="$LAN_IP/" 'index($4, ip) == 1 {print $2}')
+	[ "$ifn" = "$LAN_IF" ] || fail "$LAN_IP is on '${ifn:-nothing}', not on $LAN_IF"
+	[ "$(if_with_mac "$LAN_MAC")" = "$LAN_IF" ] || fail "$LAN_IF does not carry MAC $LAN_MAC"
+	LAN_UUID=$(nmcli -g GENERAL.CON-UUID device show "$LAN_IF")
+	[ -n "$LAN_UUID" ] || fail "no NetworkManager connection is active on $LAN_IF"
+}
+# nm_get FIELD: one property of the LAN connection, unescaped.
+nm_get() { nmcli -g "$1" connection show "$LAN_UUID" | sed 's/\\//g'; }
+lower() { tr '[:upper:]' '[:lower:]'; }
+
+# link_state: ours (the exact file), absent, or FAIL for anything that could
+# name the NIC first: another file there, or an earlier .link file.
+link_state() {
+	local d f
+	for d in "$ROOT/etc/systemd/network" "$ROOT/run/systemd/network" "$ROOT/usr/lib/systemd/network"; do
+		for f in "$d"/*.link; do
+			[ -e "$f" ] && [ "$f" != "$LINK" ] || continue
+			[[ ${f##*/} > ${LINK##*/} ]] || fail "$f sorts before ${LINK##*/} and may name the NIC first"
+		done
+	done
+	[ -e "$LINK" ] || { echo absent; return 0; }
+	[ "$(cat "$LINK")" = "$(link_text)" ] || fail "$LINK exists with other content; this run did not make it"
+	echo ours
+}
+
+lan_pin() {
+	local link ifn mac match
+	lan_facts
+	link=$(link_state) || exit 1
+	ifn=$(nm_get connection.interface-name) mac=$(nm_get 802-3-ethernet.mac-address | lower)
+	match=$(nm_get match.interface-name)
+	[ -z "$match" ] || fail "connection $LAN_UUID has match.interface-name=$match: a binding this plan does not model"
+	[ -z "$mac" ] || [ "$mac" = "$LAN_MAC" ] || fail "connection $LAN_UUID is bound to another MAC $mac"
+	say "LAN: $LAN_IP on $LAN_IF ($LAN_MAC), connection $LAN_UUID if=${ifn:-none} mac=${mac:-none}"
+	if [ "$link" = ours ]; then
+		say "$LINK already in place"
+	else
+		journal "intent lan-link"
+		say "+ install -m 0644 $LINK <<"
+		link_text
+		if [ "$APPLY" = 1 ]; then
+			[ -d "${LINK%/*}" ] || install -d -m 0755 "${LINK%/*}"
+			link_text >"$KEEP/10-hfs-lan.link"
+			install -m 0644 "$KEEP/10-hfs-lan.link" "$LINK"
+		fi
+		journal "result lan-link rc=0"
+	fi
+	if [ "$mac" = "$LAN_MAC" ]; then
+		say "connection $LAN_UUID already bound by MAC"
+	else
+		journal "intent lan-conn uuid=$LAN_UUID if=${ifn:-none} mac=none"
+		cmd nmcli connection modify "$LAN_UUID" 802-3-ethernet.mac-address "$LAN_MAC" connection.interface-name ""
+		journal "result lan-conn rc=0"
+	fi
+	say "PASS lan-pin (applies at the next boot: W1b)"
+}
+
+lan_check() {
+	local file nic
+	lan_facts
+	[ "$(link_state)" = ours ] || fail "$LINK is missing"
+	file=$(udevadm info -q property "/sys/class/net/$LAN_IF" | sed -n 's/^ID_NET_LINK_FILE=//p')
+	[ "$file" = /etc/systemd/network/10-hfs-lan.link ] || fail "$LAN_IF was not named by 10-hfs-lan.link (ID_NET_LINK_FILE=${file:-none})"
+	[ "$(nm_get 802-3-ethernet.mac-address | lower)" = "$LAN_MAC" ] || fail "connection $LAN_UUID is not bound by MAC $LAN_MAC"
+	lsinitrd 2>/dev/null | grep -E '\.link$|virtio_net' | sed 's/^/initramfs: /' || true
+	if [ "$WITH_NIC" = 1 ]; then
+		nic=$(new_if)
+		[ -n "$nic" ] || fail "no interface with MAC $MAC (network1)"
+		say "network1: $nic (MAC $MAC)"
+	fi
+	say "PASS lan-check: $LAN_IP on $LAN_IF ($LAN_MAC), named by $file, connection $LAN_UUID bound by MAC"
+}
+
+lan_unpin() {
+	local line uuid ifn
+	[ -z "$(new_if)" ] || refuse "network1 (MAC $MAC) is present: without the pin systemd would rename $LAN_IF to ${LAN_IF}f0 at the next boot; roll back W3 first"
+	line=$(sed -n 's/.* intent lan-conn \(uuid=.*\)$/\1/p' "$JOURNAL" 2>/dev/null | tail -n 1)
+	if [ -n "$line" ]; then
+		uuid=${line#uuid=} ifn=${line#* if=}
+		uuid=${uuid%% *} ifn=${ifn%% *}
+		[ "$ifn" != none ] || ifn=''
+		journal "intent lan-unconn uuid=$uuid"
+		cmd nmcli connection modify "$uuid" connection.interface-name "$ifn" 802-3-ethernet.mac-address ""
+		journal "result lan-unconn rc=0"
+	fi
+	if journaled lan-link && [ "$(link_state)" = ours ]; then
+		journal "intent lan-unlink"
+		cmd rm -f "$LINK"
+		journal "result lan-unlink rc=0"
+	fi
+	say "PASS lan-unpin: takes effect at the next clean reboot of Rocky (vms.sh stop-rocky, start-rocky; never forced)"
+}
+
 # --- rollback and status ------------------------------------------------------
 
 rollback() {
@@ -344,7 +471,7 @@ main() {
 		umask 077
 		mkdir -p "$KEEP"
 		chmod 0700 "$KEEP"
-	elif [ "$ACTION" != pin-check ]; then
+	elif [ "$ACTION" != pin-check ] && [ "$ACTION" != lan-check ]; then
 		say "DRY RUN: nothing is changed (add --apply)"
 	fi
 	case $ACTION in
@@ -357,6 +484,9 @@ main() {
 	rollback) rollback ;;
 	status) status ;;
 	pin-check) pin_check ;;
+	lan-pin) lan_pin ;;
+	lan-check) lan_check ;;
+	lan-unpin) lan_unpin ;;
 	*) usage ;;
 	esac
 }

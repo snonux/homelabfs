@@ -355,14 +355,14 @@ class Driver(unittest.TestCase):
         return p
 
     def plan(self):
-        p = self.main('plan', '--bin', str(self.b.t / 'hbin'), '--nfsfront-test', str(self.b.t / 'nft'), '--expect-slot', '6')
+        p = self.main('plan', '--bin', str(self.b.t / 'hbin'), '--nfsfront-test', str(self.b.t / 'nft'), '--expect-slot', '5:1')
         self.assertEqual(p.returncode, 0, p.stderr)
         return p
 
     def test_plan_records_hashes(self):
         self.plan()
         plan = json.loads((self.e / 'plan.json').read_text())
-        self.assertEqual(plan['expect_slot'], 6)
+        self.assertEqual(plan['expect_slot'], '5:1')
         self.assertEqual(set(plan['artifacts']), {'homelabfs', 'nfsfront.test', 'vms.sh', 'nfs7-net.sh', 'nfs7-rocky.sh',
                                                    'nfs7-serve.sh', 'nfs7-client.sh', 'nfs7-client.py', 'nfs7-window.sh'})
         self.assertEqual(len((self.e / 'plan.sha256').read_text().strip()), 64)
@@ -444,6 +444,8 @@ def put(name, value):
 def out(text):
     sys.stdout.write(text)
     sys.stdout.flush()
+if host == 'root@rocky.lan' and os.path.exists(T + '/rocky-no-ssh'):
+    sys.exit(255)  # ssh: Rocky runs but does not answer (B1, section 8)
 if kind == 'nfs7-rocky.sh' and os.path.exists(T + '/rocky-unreachable'):
     sys.exit(255)  # ssh: Rocky cannot be reached
 if kind == "heredoc:echo '== vm list'; vm list" and os.path.exists(T + '/snap-fails'):
@@ -518,7 +520,7 @@ if cmd in answers:
     out(text or '')
     sys.exit(rc)
 if cmd.startswith('doas -n grep -F'):
-    out('x: [bhyve devices: -s 0,hostbridge -s 5:0,virtio-net,tap0 -s 6:0,virtio-net,tap1]\n')
+    out('x: [bhyve devices: -s 0,hostbridge -s 0:5:0,virtio-net,tap0 -s 0:5:1,virtio-net,tap1 -s 0:6:0,fbuf]\n')
 elif cmd.startswith('mkdir -m 0755'):
     out(hashlib.sha256(data).hexdigest() + '\n')
 elif '-test.list' in cmd:
@@ -541,11 +543,14 @@ esac
 exit 0
 """
 
+ZREPL_OK = '== zrepl\nJob: f3_to_f2_freebsd\nType: push\nReplication:\n   Status: done\n'
+CONSOLE = '== console\ncrw-rw----  1 root  dialer  0x9b Dec 17 12:27 /dev/nmdm-rocky.1B\n'
 F3_PRE = ('== switch list\nNAME TYPE\npublic standard\n== ifconfig\nem0\n== routes\n'
-          '== rocky.conf\nnetwork0_type: virtio-net\n== rocky.conf sha256\n%s\n== run dirs\n== zrepl\nState: done\n' % ('c' * 64))
+          '== rocky.conf\nnetwork0_type: virtio-net\n== rocky.conf sha256\n%s\n== run dirs\n' % ('c' * 64)
+          + CONSOLE + ZREPL_OK)
 ROCKY_PRE = ('== uname\n5.14.0-741.33.1.el9_9.x86_64\n== grubby\n/boot/vmlinuz-5.14.0-741.33.1.el9_9.x86_64\n'
              '== addr\n== route\n== podman\n== nfs mounts\n')
-STEPS = ['W0', 'W1', 'W2', 'W3', 'W4', 'W5', 'W5b', 'W5c', 'W6', 'W7', 'W8', 'W9']
+STEPS = ['W0', 'W1', 'W1b', 'W2', 'W3', 'W4', 'W5', 'W5b', 'W5c', 'W6', 'W7', 'W8', 'W9']
 TOOL_KINDS = {'nfs7-net.sh', 'nfs7-rocky.sh', 'nfs7-serve.sh', 'nfs7-client.sh'}
 READ_ONLY_HEREDOCS = {"heredoc:echo '== vm list'; vm list", 'heredoc:c=/zroot/bhyve/rocky/rocky.conf',
                       "heredoc:echo '== uname'; uname -r"}
@@ -617,7 +622,7 @@ class Hosts:
         and (unless rocky_only) the f3 marker exists; faults: rocky-unreachable,
         snap-fails."""
         shutil.copy(self.t / ('snap-%s' % rocky), self.t / 'snap')
-        for f in ('f3-pinned', 'rocky-pinned', 'rocky-unreachable', 'snap-fails'):
+        for f in ('f3-pinned', 'rocky-pinned', 'rocky-unreachable', 'snap-fails', 'rocky-no-ssh'):
             (self.t / f).unlink(missing_ok=True)
         if pinned:
             (self.t / 'rocky-pinned').touch()
@@ -655,7 +660,7 @@ def produce(cls):
     """The whole window W0-W9 with --apply through the real steps. Returns
     the hosts, per step the journal lines after it, and per step the calls."""
     h = Hosts(cls.addClassCleanup)
-    p = h.main('plan', '--bin', str(h.t / 'hbin'), '--nfsfront-test', str(h.t / 'nft'), '--expect-slot', '6')
+    p = h.main('plan', '--bin', str(h.t / 'hbin'), '--nfsfront-test', str(h.t / 'nft'), '--expect-slot', '5:1')
     if p.returncode:
         raise AssertionError(p.stderr)
     after, logs = {}, {}
@@ -873,7 +878,7 @@ class Preflight(unittest.TestCase):
     def test_w0_checks(self):
         b = Bash(self)
         f3 = snap(rocky='Running (42)') + ('== switch list\nNAME TYPE\npublic standard\n== ifconfig\nem0\n== routes\n'
-                                          '== rocky.conf\nnetwork0_type: virtio-net\n== run dirs\n== zrepl\nState: done\n')
+                                          '== rocky.conf\nnetwork0_type: virtio-net\n== run dirs\n' + CONSOLE + ZREPL_OK)
         rocky = '== uname\n5.14.0-741.33.1.el9_9.x86_64\n== grubby\n/boot/vmlinuz-5.14.0-741.33.1.el9_9.x86_64\n== addr\n== route\n== podman\n== nfs mounts\n'
         (b.t / 'f3').write_text(f3)
         (b.t / 'r').write_text(rocky)
@@ -885,7 +890,7 @@ class Preflight(unittest.TestCase):
             'already in f3 routes': f3.replace('== routes\n', '== routes\n172.31.254.0/24 link#9\n'),
             'network1 keys': f3.replace('network0_type: virtio-net\n', 'network0_type: virtio-net\nnetwork1_type: virtio-net\n'),
             'no record explains': f3.replace('== run dirs\n', '== run dirs\n/var/tmp/hfs-nfs7-old\n'),
-            'replication is not DONE': f3.replace('State: done', 'State: replicating'),
+            'replication is not DONE': f3.replace('Status: done', 'Status: replicating'),
             'listens on 32049': f3 + '== sockstat\nroot homelabfs 1 3 tcp4 *:32049\n',
         }
         for msg, text in bad.items():

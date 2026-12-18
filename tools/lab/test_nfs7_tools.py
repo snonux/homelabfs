@@ -173,9 +173,9 @@ class Net(unittest.TestCase):
         return [c for c in p.calls if re.match(r'(vm switch (create|destroy)|sysrc -f \S+ network)', c)]
 
     def test_dry_run_passes_slot_check_and_changes_nothing(self):
-        p = self.run_net('dry-run', '--expect-slot', '6')
+        p = self.run_net('dry-run', '--expect-slot', '5:1')
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn('PASS slot check: network1 gets 0:6, free', p.stdout)
+        self.assertIn('PASS slot check: network1 gets 0:5:1, free', p.stdout)
         self.assertEqual(self.changed(p), [])
         self.assertFalse(self.keep.exists())
         self.assertEqual(self.conf.read_text(), CONF)
@@ -183,10 +183,10 @@ class Net(unittest.TestCase):
     def test_slot_check_refusals(self):
         cases = {
             'no expect-slot': ((), VMLOG, CONF, 'cannot be determined'),
-            'plan disagrees': (('--expect-slot', '9'), VMLOG, CONF, 'network0 + 1 is 0:6'),
-            'slot in use': (('--expect-slot', '6'), VMLOG.replace('-s 31,lpc', '-s 6:0,ahci -s 31,lpc'), CONF, 'already used'),
-            'in bhyve_options': (('--expect-slot', '6'), VMLOG, CONF + 'bhyve_options="-s 6:0,virtio-rnd"\n', 'appears in bhyve_options'),
-            'no log line': (('--expect-slot', '6'), 'nothing\n', CONF, 'no bhyve options/devices line'),
+            'plan disagrees': (('--expect-slot', '9:0'), VMLOG, CONF, 'vm-bhyve gives network1 0:5:1'),
+            'slot in use': (('--expect-slot', '5:1'), VMLOG.replace('-s 31,lpc', '-s 5:1,ahci -s 31,lpc'), CONF, 'already used'),
+            'in bhyve_options': (('--expect-slot', '5:1'), VMLOG, CONF + 'bhyve_options="-s 5:3,virtio-rnd"\n', 'appears in bhyve_options'),
+            'no log line': (('--expect-slot', '5:1'), 'nothing\n', CONF, 'no bhyve options/devices line'),
         }
         for name, (extra, log, conf, msg) in cases.items():
             with self.subTest(name):
@@ -1039,7 +1039,7 @@ class DryRunSweep(unittest.TestCase):
                    [(None, ('switch-apply', '--run', RUN)), (None, ('nic-apply', '--run', RUN, '--conf-sha', conf)),
                     (None, ('rollback', '--run', RUN, '--pin-clear'))],
                    [[a, '--run', RUN] + x for a, x in (
-                       ('dry-run', ['--expect-slot', '6']), ('switch-apply', []), ('nic-apply', ['--conf-sha', conf]),
+                       ('dry-run', ['--expect-slot', '5:1']), ('switch-apply', []), ('nic-apply', ['--conf-sha', conf]),
                        ('rollback', ['--pin-clear']), ('rollback', []), ('status', []))])
 
     def test_rocky(self):

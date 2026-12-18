@@ -142,6 +142,7 @@ LIVE = [
         ("docs/Lab-replication.md", "Lab replication from f3 to f2; read before recovery."),
         ("docs/lab/results/20261218-nfs7/README.md", "NFS7 window W0 fill (nfs7-20261218-r1): read-only facts, STOP with three blockers."),
         ("docs/lab/NFS7-window-plan.md", "NFS7 (task a55) lab window plan: network, tools, send-queue test, hard mounts, NFS6 profile (not run)."),
+        ("docs/lab/NFS7-lan-pin.md", "NFS7 W0 blockers B1-B3 fixed: Rocky's LAN name pin and W1b proof before the second NIC, host key alias, per-job replication check."),
         ("docs/Lab-readiness.md", "Plan-bound boot and restoration readiness."),
         ("docs/Lab-runner.md", "Plan-bound lab runner (hfs-lab)."),
         ("docs/FreeBSD-test-lab.md", "Disposable three-VM FreeBSD lab, memory admission and cleanup."),
