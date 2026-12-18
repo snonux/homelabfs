@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-18 12:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-18 12:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -312,3 +312,4 @@ working mount.
 | 12-18 11:05 | no merge; S5 part 1 written, in its tests (off by default); d65 (more crash tests) in review, it reports a new finding F3; lab tools in their third review of the fixes | none | nothing to steer |
 | 12-18 11:35 | no merge; new crash finding (kill while a file is created: volume does not open), fix f65 written, inventory g65 written; S5 part 1 in tests; lab tools in review round 4 | lab tools: my requirement for a detector of hand-made test data had become a loop of its own (reviewer and worker trading test strings) | cut it back: fixtures checked against the recordings stay required, the detector becomes a follow-up (h65); after round 4 merge and fresh W0 |
 | 12-18 12:05 | lab tool fixes merged after review round 4; fresh read-only W0 running on the lab; f65, g65, d65 and S5 part 1 in review or waiting; the failure seen once under load (i65) is the same bug as f65, by its branch title | none | nothing to steer |
+| 12-18 12:35 | second read-only W0 stopped, nothing changed: the three earlier tool faults pass on the real hosts; one new tool fault and three smaller points, being fixed; S5 part 1 sent back (five safety checks untested); f65, g65 in review | **blocker for the lab window, needs Paul: f2 does not answer (f0 and f1 neither, by ping from the laptop), so the lab cannot be replicated** | told Paul; the window waits for f2; nothing done on those hosts |
