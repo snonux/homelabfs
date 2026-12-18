@@ -84,3 +84,15 @@ func TestNFSServeFrontEndSeesFinalRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestNewNFSFrontRefusesMissingFinalRefusal: newNFSFront refuses a
+// configuration without FinalRefusal in a test binary too, where
+// nfsfront.New does not check (finalRefusalOptional). Without this guard
+// the refuse-all front end ran without a reporter unseen by tests until the
+// NFS7 rehearsal of 2026-12-18 (review rfa, mutant M3).
+func TestNewNFSFrontRefusesMissingFinalRefusal(t *testing.T) {
+	t.Parallel()
+	if _, err := newNFSFront(nfsfront.Config{Enabled: true, Service: refusedVolume{}}); !errors.Is(err, errNoFinalRefusal) {
+		t.Fatalf("newNFSFront without FinalRefusal: %v, want errNoFinalRefusal", err)
+	}
+}
