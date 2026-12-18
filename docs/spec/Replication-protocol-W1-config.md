@@ -7,9 +7,10 @@
 > [Replication protocol](Replication-protocol.md) ("Not done (remaining W1
 > work)"). When: before changing `internal/daemoncli/w1keys.go`, the serve
 > path's wiring or these keys; before changing the transition participant
-> (task 255) or the restart driver (task 355). Sections: keys, defaults,
-> default-path proof, tests, race run, not done, transition participant
-> (255), restart driver (355).
+> (task 255), the restart driver (task 355) or the accept-loss key (task
+> 005). Sections: keys, defaults, default-path proof, tests, race run, not
+> done, transition participant (255), restart driver (355), accept-loss key
+> (W2).
 
 ## Keys
 
@@ -27,6 +28,7 @@ controlled runtime still refuse `all_origin`). Code:
 | `all_origin_etcd_endpoints`, `_ca`, `_cert`, `_key` | the promise floor's `GrantReader`: `coord.NewEtcd` with the daemon capability and verified mutual TLS, for the static registry's cluster |
 | `all_origin_admin` | the replication-serve admin socket ([Administration](Administration.md#replication-serve-socket-155)), with `admin.Config.Readiness` when readiness is on |
 | `all_origin_transition` | `admin.Config.Transition` (`Node.AdminTransitions`); needs admin and readiness |
+| `all_origin_accept_loss` | `admin.Config.Loss` (`loss.Command.Serve`); needs admin; [below](#accept-loss-key-w2) |
 
 ## Defaults
 
@@ -292,3 +294,29 @@ then every collaborator past EXCLUDING: recovery-only sessions and
 revocation, the local cache and client proofs, discovery, the seal path,
 frontend registration, a durable intent store), er3/fr3 for a restarted A
 or B, and a periodic driver.
+
+## Accept-loss key (W2)
+
+Task 005, 2026-12-18, off by default. `all_origin_accept_loss` (needs
+`all_origin_admin`) sets `admin.Config.Loss` on the replication-serve socket
+to a `loss.Command` with the node ID, the daemon UID, the configured volume
+ID (typed back by the operator), the audit file's `RecordLine`, the wall
+clock and a random nonce. Code: `internal/daemoncli/acceptloss.go`. Rules:
+[Accept-loss command, W2 serving](Takeover/04-rc14-rc15-rc04-accept-loss.md#w2-serving-task-005).
+
+The daemon has no evidence source, durable step store or loss side effects,
+so the command refuses everything: `recovery-evidence` answers "no evidence
+report", `loss-status` and `loss-preview` error, and `loss-approve`,
+`accept-loss` and `loss-resume` are audited `requested`, then `rejected`.
+
+Default path: with the key absent the socket denies and audits the six names
+as before (`TestServeAdminSocket`), the configuration names no new key and
+the serve wiring is unchanged (`TestW1KeysAbsentChangeNothing`,
+`TestNFSKeysAbsentChangeNothing`, whose key list gains the name).
+
+Tests: `TestServeAcceptLossKey`, the key refusals in
+`TestW1KeysNeedAllOrigin` and `TestW1KeysCombinations`; in `admin`
+`TestLossHookAbsentKeepsAdmin10`, `TestLossHookServesLossOperations`,
+`TestAuditRecordsLossLines`; in `recovery/loss`
+`TestW2AcceptLossOverAdminSocket`, `TestW2TypedBackRefusals`,
+`TestW2UnwiredCommandRefuses`.

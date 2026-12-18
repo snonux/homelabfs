@@ -136,7 +136,9 @@ serve path runs no delivery loop). An existing path at the socket name is
 preserved and refuses the start (the node is closed again). No control is
 admitted: `test-fault`,
 `formation` and every other name are denied and audited
-(`TestServeAdminSocket`).
+(`TestServeAdminSocket`). The accept-loss operations are served only with
+`all_origin_accept_loss` (W2), and then refused, since the daemon has no
+evidence source or loss side effects (`TestServeAcceptLossKey`).
 
 ## Socket and authentication
 
@@ -332,9 +334,15 @@ Intentional loss is the separate recovery-level
 with a plan, a separate approval token and the audit events defined there.
 RC17 (`yz4`) implements the operation names, request type, plan, approval
 and audit record (`internal/admin/loss_codec.go`) and the command logic in
-`internal/recovery/loss`, in simulation only. Until W2 wires it, admin1.0
-keeps denying and auditing these operations like any other unrecognized
-request.
+`internal/recovery/loss`. W2 (task 005, 2026-12-18) serves them only on a
+server whose `admin.Config.Loss` is set (`internal/admin/loss_serve.go`; on
+the replication-serve socket the `all_origin_accept_loss` key). Without it
+admin1.0 keeps denying and auditing them like any other unrecognized request
+(`TestLossHookAbsentKeepsAdmin10`). With it, loss frames may reach 6 MiB, the
+hook owns authorization and the audit (`LossEvent` lines in the same file,
+which `AuditLog.RecordLine` and reopening validate), and every other
+operation keeps the admin1.0 path. See
+[Accept-loss command](Takeover/04-rc14-rc15-rc04-accept-loss.md#w2-serving-task-005).
 
 ## Privilege levels and the recovery administrator (EM24)
 

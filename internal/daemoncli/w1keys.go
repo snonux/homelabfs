@@ -47,7 +47,7 @@ const (
 // hasW1Key reports whether any W1 key is set.
 func hasW1Key(c Config) bool {
 	return c.AllOriginReadiness || c.AllOriginPromises || c.AllOriginPromiseGeneration != "" || len(c.AllOriginEtcdEndpoints) > 0 ||
-		c.AllOriginEtcdCA != "" || c.AllOriginEtcdCert != "" || c.AllOriginEtcdKey != "" || c.AllOriginAdmin || c.AllOriginTransition
+		c.AllOriginEtcdCA != "" || c.AllOriginEtcdCert != "" || c.AllOriginEtcdKey != "" || c.AllOriginAdmin || c.AllOriginTransition || c.AllOriginAcceptLoss
 }
 
 // checkW1Keys validates the W1 keys. It runs after checkAllOrigin's own
@@ -58,6 +58,8 @@ func checkW1Keys(c Config, statusOnly bool) error {
 	switch {
 	case c.AllOriginTransition && (!c.AllOriginAdmin || !c.AllOriginReadiness):
 		return fmt.Errorf("all_origin_transition requires all_origin_admin and all_origin_readiness")
+	case c.AllOriginAcceptLoss && !c.AllOriginAdmin:
+		return fmt.Errorf("all_origin_accept_loss requires all_origin_admin")
 	case c.AllOriginPromiseGeneration != "" && !c.AllOriginPromises:
 		return fmt.Errorf("all_origin_promise_generation requires all_origin_promises")
 	case etcd && !c.AllOriginPromises:
@@ -181,6 +183,9 @@ func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node) (_ *a
 	}
 	if c.AllOriginTransition {
 		config.Transition = node.AdminTransitions
+	}
+	if c.AllOriginAcceptLoss {
+		config.Loss = acceptLossCommand(c, a).Serve
 	}
 	s, err := admin.Listen(ctx, config)
 	if err != nil {

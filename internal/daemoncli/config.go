@@ -58,6 +58,9 @@ type Config struct {
 	AllOriginEtcdKey           string   `json:"all_origin_etcd_key,omitempty"`
 	AllOriginAdmin             bool     `json:"all_origin_admin,omitempty"`
 	AllOriginTransition        bool     `json:"all_origin_transition,omitempty"`
+	// AllOriginAcceptLoss serves the accept-loss operations on the admin
+	// socket (W2, acceptloss.go); needs AllOriginAdmin.
+	AllOriginAcceptLoss bool `json:"all_origin_accept_loss,omitempty"`
 	// PassPeriodMS is the period of the store's background checksum pass
 	// in milliseconds (g55, storage step S4a A6). The pass is always on;
 	// zero takes the default of 24 h. At least 10 ms.
@@ -254,7 +257,7 @@ func jsonFields(dest any) ([]string, error) {
 		return []string{"format_version", "data_root", "journal_root", "control_root", "node_id", "volume_id"}, nil
 	case *Config:
 		return []string{"format_version", "node_id", "volume_id", "control_dir", "volume_dir", "mountpoint", "enable_test_hooks", "all_origin", "all_origin_authority", "all_origin_cluster", "all_origin_port",
-			"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "pass_period_ms",
+			"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss", "pass_period_ms",
 			"nfs_listen", "nfs_client", "nfs_logical_bytes", "nfs_max_connections"}, nil
 	case *nodeIdentity:
 		return []string{"format_version", "node_id"}, nil

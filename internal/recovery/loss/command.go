@@ -12,12 +12,18 @@ import (
 )
 
 // Command is the admin side of accept-loss as the spec's audit rules define
-// it (Takeover.md, "Audit"). It is not wired into the admin1.0 server, which
-// still denies every loss operation (W2 serves them); the simulator drives it
-// directly. Peers are the kernel-observed credentials only.
+// it (Takeover.md, "Audit"). The simulator drives Handle directly; W2
+// serves it on an admin socket through Serve (admin.Config.Loss), which
+// only a configuration key turns on. Peers are the kernel-observed
+// credentials only.
 type Command struct {
 	NodeID    string
 	DaemonUID uint32
+	// VolumeID, when set (W2, a served command), is the volume the
+	// operator must type back on loss-approve, accept-loss and
+	// loss-resume, together with the full evidence digest the plan binds;
+	// the plan must cut that volume. Empty keeps the RC17 simulator rules.
+	VolumeID  string
 	Authorize func(admin.Peer, admin.Level) bool
 	// Audit durably appends one canonical admin.LossEvent line.
 	Audit   func(ctx context.Context, line []byte) error
@@ -28,10 +34,20 @@ type Command struct {
 	Effects Effects
 }
 
+// Errors of a served command (W2).
+var (
+	// ErrNoEvidence: no evidence report is available (no BLOCKED closure
+	// report, or no report source in this process).
+	ErrNoEvidence = errors.New("loss: no evidence report")
+	// ErrUnwired: the process has no step store or side effects.
+	ErrUnwired = errors.New("loss: side effects not wired in this process")
+)
+
 // Reply is one command answer. Uncertain means the completion event could
 // not be written: only loss-status and the step store say what happened.
 type Reply struct {
 	Error     string
+	Evidence  []byte // recovery-evidence
 	Approval  []byte
 	Result    *Result
 	Reached   *Step // loss-status
@@ -82,12 +98,27 @@ func (c *Command) Handle(ctx context.Context, peer admin.Peer, r admin.LossReque
 }
 
 func (c *Command) read(ctx context.Context, r admin.LossRequest) Reply {
+	if r.Operation == admin.OpRecoveryEvidence {
+		if c.Report == nil {
+			return Reply{Error: ErrNoEvidence.Error()}
+		}
+		b, err := c.Report(ctx)
+		if err != nil || len(b) == 0 {
+			return Reply{Error: ErrNoEvidence.Error()}
+		}
+		return Reply{Evidence: b}
+	}
 	if r.Operation != admin.OpLossStatus {
-		return Reply{Error: "not served before W2"}
+		// loss-preview: the plan is a pure function of the report
+		// (Preview); no served preview yet.
+		return Reply{Error: "not served"}
 	}
 	t, err := parseTransition(r.Transition)
 	if err != nil {
 		return Reply{Error: err.Error()}
+	}
+	if c.Store == nil {
+		return Reply{Error: "unknown transition"}
 	}
 	entries, err := c.Store.Load(ctx, t)
 	if err != nil || len(entries) == 0 {
@@ -104,11 +135,17 @@ func (c *Command) read(ctx context.Context, r admin.LossRequest) Reply {
 
 // apply runs an admitted request and returns the step for the event.
 func (c *Command) apply(ctx context.Context, peer admin.Peer, r admin.LossRequest) (Reply, *Step, error) {
+	if err := c.checkTypedBack(r); err != nil {
+		return Reply{}, nil, errors.Join(ErrRefused, err)
+	}
 	if r.Operation == admin.OpLossApprove {
 		return c.approve(ctx, peer, r)
 	}
 	if r.Approval == nil {
 		return Reply{}, nil, errors.Join(ErrRefused, errors.New("loss: no approval token"))
+	}
+	if c.Store == nil || c.Effects.Lineage == nil {
+		return Reply{}, nil, errors.Join(ErrRefused, ErrUnwired)
 	}
 	if r.Operation == admin.OpLossResume {
 		p, err := DecodePlan(r.Plan)
@@ -141,6 +178,9 @@ func (c *Command) approve(ctx context.Context, peer admin.Peer, r admin.LossRequ
 	if err != nil {
 		return Reply{}, nil, errors.Join(ErrRefused, err)
 	}
+	if c.Report == nil {
+		return Reply{}, nil, errors.Join(ErrRefused, ErrNoEvidence)
+	}
 	report, err := c.Report(ctx)
 	if err != nil || admin.RecoveryEvidenceDigest(report) != p.Evidence {
 		return Reply{}, nil, errors.Join(ErrRefused, errors.New("loss: plan binds another evidence report"))
@@ -159,6 +199,50 @@ func (c *Command) approve(ctx context.Context, peer admin.Peer, r admin.LossRequ
 		return Reply{}, nil, err
 	}
 	return Reply{Approval: b}, nil, nil
+}
+
+// checkTypedBack is the W2 confirmation of a served command: the request
+// must carry the volume ID and the full evidence digest of its plan, typed
+// back exactly, and the plan must cut that volume. A command without
+// VolumeID (the simulator) skips it.
+func (c *Command) checkTypedBack(r admin.LossRequest) error {
+	if c.VolumeID == "" {
+		return nil
+	}
+	p, err := DecodePlan(r.Plan)
+	if err != nil {
+		return err
+	}
+	if r.ConfirmVolume != c.VolumeID || r.ConfirmEvidence != hexOf(p.Evidence) {
+		return errors.New("loss: the typed-back volume ID or evidence digest does not match")
+	}
+	for _, cut := range p.Cuts {
+		if cut.Volume.String() == c.VolumeID {
+			return nil
+		}
+	}
+	return errors.New("loss: the plan does not cut this volume")
+}
+
+// Serve is Handle as an admin.LossHandler (W2).
+func (c *Command) Serve(ctx context.Context, peer admin.Peer, r admin.LossRequest) (admin.LossReply, error) {
+	reply := c.Handle(ctx, peer, r)
+	out := admin.LossReply{Evidence: reply.Evidence, Approval: reply.Approval, Uncertain: reply.Uncertain}
+	if reply.Reached != nil {
+		s := reply.Reached.String()
+		out.Reached = &s
+	}
+	if res := reply.Result; res != nil {
+		if res.Reached > L0Planned {
+			s := res.Reached.String()
+			out.Reached = &s
+		}
+		out.Hold, out.Serving = string(res.Hold), res.Serving
+	}
+	if reply.Error != "" {
+		return out, errors.New(reply.Error)
+	}
+	return out, nil
 }
 
 func (c *Command) event(peer admin.Peer, r admin.LossRequest) admin.LossEvent {
