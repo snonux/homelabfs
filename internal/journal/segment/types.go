@@ -63,8 +63,13 @@ type RecoveryOptions struct {
 	Limits Limits
 	// PreviousSeal anchors a retained suffix. Nil requires the stream to start at 1.
 	PreviousSeal *record.FrameRef
-	Repair       func(context.Context, Tail) error
-	Failpoint    func(string) error
+	// Trimmed (storage step S6): PreviousSeal is the floor of a trimmed
+	// journal, and leading segments that end at or below it are leftovers
+	// of an interrupted trim (T2): they are skipped, never read, and still
+	// count against Limits.
+	Trimmed   bool
+	Repair    func(context.Context, Tail) error
+	Failpoint func(string) error
 }
 
 // Options controls a newly authored local stream. Structural supplies stable
@@ -122,10 +127,13 @@ type Writer struct {
 	previous *record.FrameRef
 	segments map[record.UUID]struct{}
 	bytes    int64
-	state    scanState
-	pending  []*completion
-	err      error
-	closed   bool
+	// base is the sequence before the first retained frame: the anchor of
+	// a trimmed stream, 0 from genesis (S6).
+	base    uint64
+	state   scanState
+	pending []*completion
+	err     error
+	closed  bool
 }
 
 // Directory returns the canonical journal-format path for this stream.
