@@ -92,7 +92,7 @@ func differential(t *testing.T, f *fixture, label string, op Operation) bool {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("%s (apply error %v): catalog differs from the full algorithm", label, err)
 	}
-	if _, verr := f.store.VerifyIndex(t.Context()); verr != nil {
+	if verr := verifyRunning(f.store); verr != nil {
 		t.Fatalf("%s (apply error %v): running index: %v", label, err, verr)
 	}
 	return err == nil

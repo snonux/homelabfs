@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -194,8 +195,8 @@ func TestHardLimitWait(t *testing.T) {
 }
 
 // TestCrashBetweenCutAndCommit (plan 4.2, rows 1-3, bbolt): an index.db
-// taken while cut K is not committed holds K-1; a start removes it unread
-// and rebuilds, and serves every name.
+// taken while cut K is not committed holds K-1; a start removes it unread,
+// rebuilds and commits a new index from epoch 1, and serves every name.
 func TestCrashBetweenCutAndCommit(t *testing.T) {
 	f := fixtureFor(t, "os")
 	metadataOps(f, 0, 3)
@@ -223,8 +224,10 @@ func TestCrashBetweenCutAndCommit(t *testing.T) {
 	setHook(f.store, nil)
 	_ = f.store.Close()
 	f.reopen(image)
-	if _, ok := readRecord(t, f.store.idx); ok {
-		t.Fatal("a start read the old index")
+	// The start removed the old index unread and committed the loaded
+	// catalog to a new one (B5): its first record.
+	if rec, ok := readRecord(t, f.store.idx); !ok || rec.Epoch != 1 {
+		t.Fatalf("a start continued the old index: record %v at epoch %d", ok, rec.Epoch)
 	}
 	for i := range 3 {
 		if _, err := f.store.Lookup(t.Context(), f.config.Root, name(i)); err != nil {
@@ -334,4 +337,48 @@ func (s indexSource) get(bucket string, key []byte) (v []byte, ok bool, err erro
 
 func (s indexSource) each(bucket string, fn func(k, v []byte) error) error {
 	return s.ix.View(func(r index.Reader) error { return r.Scan(bucket, nil, nil, maxInt, fn) })
+}
+
+// TestExportReadsCommittedIndex (B5, plan 2.2): Export commits the layer
+// first and then reads the index alone; the image is the whole catalog.
+func TestExportReadsCommittedIndex(t *testing.T) {
+	f := fixtureFor(t, "os")
+	metadataOps(f, 0, 5)
+	want := catalogOf(f.store)
+	image, err := f.store.Export(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.store.mu.Lock()
+	dirty := f.store.cat.current.keys != 0 || f.store.cat.closing != nil
+	f.store.mu.Unlock()
+	if dirty {
+		t.Fatal("Export left the layer uncommitted")
+	}
+	c := newMapCatalog(f.config)
+	c.load(image)
+	got := normCatalog(catalogState{c.objects, c.entries, c.pins, c.retired})
+	if !reflect.DeepEqual(got, want) {
+		t.Fatal("exported image differs from the catalog")
+	}
+	if _, err = checkIndex(f.store.idx, f.config.Volume, f.config.Root); err != nil {
+		t.Fatalf("index after Export: %v", err)
+	}
+}
+
+// TestOpenCommitsLoadedCatalog (B5): Open writes the image's catalog
+// through to the index, whose checkpoint record matches a recount.
+func TestOpenCommitsLoadedCatalog(t *testing.T) {
+	f := fixtureFor(t, "os")
+	metadataOps(f, 0, 4)
+	image := f.image()
+	_ = f.store.Close()
+	f.reopen(image)
+	rec, err := checkIndex(f.store.idx, f.config.Volume, f.config.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Totals.Objects != 5 || rec.Totals.Names != 4 {
+		t.Fatalf("record after Open: %+v, want 5 objects and 4 names", rec.Totals)
+	}
 }

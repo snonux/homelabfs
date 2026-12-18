@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -97,8 +98,8 @@ func TestIndexTotalsFollowAppliesAndSurviveReopen(t *testing.T) {
 }
 
 // TestVerifyIndexRefusesMismatch (task 7z4, negative; S4b): a running
-// total, a set digest or a derived record that differs from a full count
-// is refused with IO and closes the store's read gate, so a service cannot
+// total, a set digest or a derived record that differs from a full count,
+// or a committed index that differs from its checkpoint record, is refused with IO and closes the store's read gate, so a service cannot
 // open on it.
 func TestVerifyIndexRefusesMismatch(t *testing.T) {
 	for name, corrupt := range map[string]func(*Store){
@@ -126,6 +127,22 @@ func TestVerifyIndexRefusesMismatch(t *testing.T) {
 		"lost opid": func(s *Store) {
 			r, _, _ := s.cat.receipt(1)
 			sneak(s, index.OperationIDs, index.UUIDKey(r.ID), nil)
+		},
+		// B5: records changed in the committed index, behind the record.
+		"committed extra name": func(s *Store) {
+			behindRecord(s, index.Entries, index.NameKey(s.config.Root.Allocation, "ghost"), index.EncodeEntry(index.EntryRecord{Revision: 1, Target: objectID(2)}))
+		},
+		"committed lost receipt": func(s *Store) {
+			r, _, _ := s.cat.receipt(1)
+			behindRecord(s, index.Receipts, index.SlotKey(1), nil)
+			behindRecord(s, index.OperationIDs, index.UUIDKey(r.ID), nil)
+		},
+		"stale record": func(s *Store) {
+			behindRecord(s, index.Meta, nil, nil)
+			rec, _, _ := loadRecord(s.idx)
+			rec.Totals.Objects++
+			raw, _ := index.EncodeCheckpoint(rec)
+			behindRecord(s, index.Meta, index.StateKey, raw)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -183,4 +200,25 @@ func TestBytesExact(t *testing.T) {
 // totals or digests: a test's way to make them disagree with the records.
 func sneak(s *Store, bucket string, key, value []byte) {
 	s.cat.current.set(bucket, key, value)
+}
+
+// behindRecord commits what the layer holds, then changes one record in
+// the index alone: the checkpoint record no longer describes the index.
+// A nil key only commits.
+func behindRecord(s *Store, bucket string, key, value []byte) {
+	if err := s.flushLayer(context.Background(), false); err != nil || key == nil {
+		if err != nil {
+			panic(err)
+		}
+		return
+	}
+	err := s.idx.Update(func(w index.Writer) error {
+		if value == nil {
+			return w.Delete(bucket, key)
+		}
+		return w.Put(bucket, key, value)
+	})
+	if err != nil {
+		panic(err)
+	}
 }

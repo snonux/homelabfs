@@ -311,12 +311,6 @@ func moveTiers(t *testing.T, s *Store, rng *rand.Rand) error {
 	return nil
 }
 
-// payloadless drops the payload group, which the layer does not keep.
-func payloadless(d index.Digests) index.Digests {
-	d[index.Payload] = index.Digest{}
-	return d
-}
-
 // finalRecount commits everything and checks that the running set digests
 // equal a recount of the index, and that the index alone serves every read.
 func finalRecount(t *testing.T, s *Store, m *mapCatalog) error {

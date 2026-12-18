@@ -2,6 +2,7 @@ package storage
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -131,4 +132,53 @@ func crossCheck(src catalogSource, root fsapi.ObjectID, b string, k, v []byte, d
 		return fmt.Errorf("%w: %s record %x does not match its source", fsapi.IO, b, key)
 	}
 	return nil
+}
+
+// errIndexMoved: a commit landed while the index was recounted; the
+// recount mixed two cuts and says nothing.
+var errIndexMoved = errors.New("index committed during the recount")
+
+// loadRecord reads the checkpoint record of the index, if any.
+func loadRecord(ix index.Index) (index.Checkpoint, bool, error) {
+	var raw []byte
+	var ok bool
+	if err := ix.View(func(r index.Reader) (e error) { raw, ok, e = r.Get(index.Meta, index.StateKey); return }); err != nil || !ok {
+		return index.Checkpoint{}, false, err
+	}
+	c, err := index.DecodeCheckpoint(raw)
+	return c, err == nil, err
+}
+
+// checkIndex is the index part of the background pass (plan section 6):
+// it recounts the committed catalog in the index alone, in read
+// transactions of at most scanSlice records, checks the derived buckets
+// and compares totals and set digests (the payload group excepted) with
+// the checkpoint record. A commit during the recount (the record's epoch
+// moved) returns errIndexMoved; a mismatch an IO error. It returns the
+// record it checked.
+func checkIndex(ix index.Index, volume fsapi.UUID, root fsapi.ObjectID) (index.Checkpoint, error) {
+	rec, ok, err := loadRecord(ix)
+	if err != nil || !ok {
+		return rec, firstErr(err, fmt.Errorf("%w: index has no checkpoint record", fsapi.IO))
+	}
+	r, err := recount(layeredSource{newLayered(ix, volume, root)}, root)
+	after, _, e := loadRecord(ix)
+	switch {
+	case e != nil:
+		return rec, e
+	case after.Epoch != rec.Epoch:
+		return rec, errIndexMoved
+	case err != nil:
+		return rec, err
+	case recordTotals(r.totals) != rec.Totals || payloadless(r.digests) != payloadless(rec.Digests):
+		return rec, fmt.Errorf("%w: index totals or set digests differ from checkpoint record %d", fsapi.IO, rec.Epoch)
+	}
+	return rec, nil
+}
+
+// payloadless clears the payload group, which the record does not hold at
+// S4 (see above).
+func payloadless(d index.Digests) index.Digests {
+	d[index.Payload] = index.Digest{}
+	return d
 }

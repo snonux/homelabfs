@@ -96,6 +96,11 @@ type imageWire struct {
 // preserve an exact matching payload baseline before applying later operations.
 // Export alone does not publish a checkpoint or authorize retention advancement.
 func (s *Store) Export(ctx context.Context) (Image, error) {
+	// Commit first (plan 2.2): the scan then reads the index alone, in
+	// read transactions of at most scanSlice records.
+	if err := s.flushLayer(ctx, false); err != nil {
+		return Image{}, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.readable(ctx); err != nil {
@@ -394,8 +399,14 @@ func (s *Store) loadImage(ctx context.Context, image Image) error {
 			return fmt.Errorf("%w: payload is not the selected clean baseline", fsapi.Unavailable)
 		}
 	}
-	return s.validateTree(ctx)
+	if err := s.validateTree(ctx); err != nil {
+		return err
+	}
+	// Write the loaded catalog through to the index (plan 2.2): a start
+	// serves from a committed index with a checkpoint record.
+	return s.flushLayer(ctx, false)
 }
+
 func (s *Store) verifyDescriptor(ctx context.Context, d Descriptor) error {
 	if err := s.checkPrivate(ctx, objectPath(d.Object), true); err != nil {
 		return err

@@ -98,20 +98,35 @@ func (s *Store) Totals(ctx context.Context) (Totals, error) {
 	return t, s.cat.err
 }
 
-// VerifyIndex recounts the whole catalog through the layers and compares
-// the result with the running totals and set digests, and the derived
-// buckets (orph, pinobj, opid) with the records they derive from. A
-// mismatch closes the store's read gate and returns an IO error: the
-// service refuses to open on it.
+// VerifyIndex is the index part of the background pass run to the end
+// (plan 2.2): it commits what the layer holds, recounts the index alone
+// against the checkpoint record (checkIndex) and compares the running
+// totals and set digests with the record. A mismatch closes the store's
+// read gate and returns an IO error: the service refuses to open on it.
 func (s *Store) VerifyIndex(ctx context.Context) (Totals, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	for range 3 {
+		if err := s.flushLayer(ctx, false); err != nil {
+			return Totals{}, err
+		}
+		s.mu.Lock()
+		if s.cat.job == nil && s.cat.current.keys == 0 {
+			defer s.mu.Unlock()
+			return s.verifyCommitted(ctx)
+		}
+		s.mu.Unlock() // a writer slipped in: commit again
+	}
+	return Totals{}, fmt.Errorf("%w: index kept changing during verification", fsapi.Busy)
+}
+
+// verifyCommitted checks an index that holds the whole catalog: s.mu is
+// held, the layer is empty and no commit runs.
+func (s *Store) verifyCommitted(ctx context.Context) (Totals, error) {
 	if err := s.readable(ctx); err != nil {
 		return Totals{}, err
 	}
-	r, err := recount(layeredSource{s.cat}, s.config.Root)
-	if err == nil && !r.matches(s.cat.totals, s.cat.digests) {
-		err = fmt.Errorf("%w: running catalog totals or set digests differ from a full count", fsapi.IO)
+	rec, err := checkIndex(s.idx, s.config.Volume, s.config.Root)
+	if err == nil && (recordTotals(s.cat.totals) != rec.Totals || payloadless(s.cat.digests) != payloadless(rec.Digests)) {
+		err = fmt.Errorf("%w: running catalog totals or set digests differ from checkpoint record %d", fsapi.IO, rec.Epoch)
 	}
 	if err != nil {
 		s.ready = false

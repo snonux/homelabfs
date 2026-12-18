@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -191,7 +192,7 @@ func (f *fixture) apply(op Operation) {
 		f.t.Fatalf("duplicate kind=%d: %v", op.Kind, err)
 	}
 	// Task 7z4: the running totals and name order follow every apply exactly.
-	if _, err := f.store.VerifyIndex(f.t.Context()); err != nil {
+	if err := verifyRunning(f.store); err != nil {
 		f.t.Fatalf("index after kind=%d: %v", op.Kind, err)
 	}
 }
@@ -535,4 +536,17 @@ func TestReadBoundsAndMetadataIsolation(t *testing.T) {
 	if _, err = f.store.Read(context.Background(), id, buf, -1); !errors.Is(err, fsapi.Invalid) {
 		t.Fatal(err)
 	}
+}
+
+// verifyRunning recounts the catalog through the layers and compares it
+// with the running totals and set digests, without a commit (VerifyIndex
+// commits first, which a test holding a commit at a gate cannot allow).
+func verifyRunning(s *Store) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, err := recount(layeredSource{s.cat}, s.config.Root)
+	if err == nil && !r.matches(s.cat.totals, s.cat.digests) {
+		err = fmt.Errorf("%w: running totals or set digests differ from a recount", fsapi.IO)
+	}
+	return firstErr(err, s.cat.err)
 }
