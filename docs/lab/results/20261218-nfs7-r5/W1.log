@@ -9,3 +9,38 @@ LAN: 10.20.0.123 on enp0s5 (58:9c:fc:4c:38:84), connection 7e548eda-d2b1-4766-8c
 connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 already bound by MAC
 PASS lan-pin (applies at the next boot: W1b)
 RESULT PASS W1
+
+==== WINDOW 2026-12-18T19:48:24Z: W1 (a) dry run on the real hosts
+== W1 2026-12-18T19:48:24Z dry run
+DRY RUN: nothing is changed (add --apply)
+nfs-utils-2.5.4-45.el9.x86_64
+nfs-utils already installed; nothing to do
+DRY RUN: nothing is changed (add --apply)
+LAN: 10.20.0.123 on enp0s5 (58:9c:fc:4c:38:84), connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 if=none mac=58:9c:fc:4c:38:84
+/etc/systemd/network/10-hfs-lan.link already in place
+connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 already bound by MAC
+PASS lan-pin (applies at the next boot: W1b)
+RESULT PASS W1
+==== WINDOW 2026-12-18T19:48:30Z: W1 (b) comparison with plan §6 W1
+- 'rpm -q nfs-utils' succeeds: record it and do nothing (§6 W1): MATCH (nfs-utils-2.5.4-45.el9, BaseOS, from r3's W1)
+- rpcbind: not installed by this run, so no disable line; it is disabled already and nothing is on 111 (r5-rechecks.txt): MATCH
+- LAN pin: .link in place, connection bound by MAC: nothing to change: MATCH
+- RESULT PASS W1; no '+' change command printed: MATCH
+Verdict: MATCH -> (c) apply.
+==== WINDOW 2026-12-18T19:48:30Z: W1 (c) apply
+== W1 2026-12-18T19:48:31Z apply
+nfs-utils-2.5.4-45.el9.x86_64
+nfs-utils already installed; nothing to do
+nfs-utils-2.5.4-45.el9.x86_64
+No core libraries or services have been updated since boot-up.
+Reboot should not be necessary.
+disabled
+disabled
+static
+PASS prep-packages
+LAN: 10.20.0.123 on enp0s5 (58:9c:fc:4c:38:84), connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 if=none mac=58:9c:fc:4c:38:84
+/etc/systemd/network/10-hfs-lan.link already in place
+connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 already bound by MAC
+PASS lan-pin (applies at the next boot: W1b)
+RESULT PASS W1
+==== WINDOW 2026-12-18T19:48:37Z: W1 (d) result: PASS (state.json W1 passed). Nothing changed: nfs-utils kept from r3; needs-restarting: no reboot; nfs-server, rpcbind disabled, rpc-statd static; no_portmapper passed (nothing on 111); LAN pin already in place.

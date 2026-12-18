@@ -1,0 +1,69 @@
+# W5b follow-up read-only, 2026-12-18T19:51:48Z
++ ip -br addr
+lo               UNKNOWN        127.0.0.1/8 ::1/128 
+enp0s5           UP             10.20.0.123/24 
+enp0s5f1         UP             fe80::f3b2:6857:a885:d324/64 
++ nmcli -t device status
+enp0s5:ethernet:connected:enp0s5
+enp0s5f1:ethernet:connecting (getting IP configuration):Wired connection 1
+lo:loopback:connected (externally):lo
++ nmcli -g connection.autoconnect,ipv4.method,connection.timestamp connection show 2320ceb7-b074-3926-977e-2f7248ed4e94
+yes
+auto
+0
++ ls /etc/NetworkManager/system-connections/ /run/NetworkManager/system-connections/
+/etc/NetworkManager/system-connections/:
+enp0s5.nmconnection
+
+/run/NetworkManager/system-connections/:
+lo.nmconnection
+Wired connection 1.nmconnection
++ grep -rh no-auto-default /etc/NetworkManager/
++ systemctl is-active wg-quick@wg0 NetworkManager-wait-online
+inactive
+activating
++ systemctl list-units --no-pager --state=activating,failed
++ head
+  UNIT                                                            LOAD   ACTIVE     SUB       JOB   DESCRIPTION
+  sys-devices-pci0000:00-0000:00:05.0-virtio0-net-enp0s5f0.device loaded activating tentative       /sys/devices/pci0000:00/0000:00:05.0/virtio0/net/enp0s5f0
+  sys-subsystem-net-devices-enp0s5f0.device                       loaded activating tentative       /sys/subsystem/net/devices/enp0s5f0
+  NetworkManager-wait-online.service                              loaded activating start     start Network Manager Wait Online
+
+LOAD   = Reflects whether the unit definition was properly loaded.
+ACTIVE = The high-level unit activation state, i.e. generalization of SUB.
+SUB    = The low-level unit activation state, values depend on unit type.
+JOB    = Pending job for the unit.
+
++ journalctl -b --no-pager -o short-iso
++ grep -iE 'wg0|wg-quick|wait-online'
++ head
+2026-12-18T21:51:10+0200 rocky systemd[1]: nm-wait-online-initrd.service was skipped because of an unmet condition check (ConditionPathExists=/run/NetworkManager/initrd/neednet).
+2026-12-18T21:51:11+0200 rocky systemd[1]: Created slice Slice /system/wg-quick.
+# W5b follow-up 2, read-only, 2026-12-18T19:53:17Z
++ ip -br addr
+lo               UNKNOWN        127.0.0.1/8 ::1/128 
+enp0s5           UP             10.20.0.123/24 
+enp0s5f1         UP             fe80::f3b2:6857:a885:d324/64 
+wg0              UNKNOWN        192.168.2.123/32 fd42:beef:cafe:2::123/64 
++ nmcli -t device status
+enp0s5:ethernet:connected:enp0s5
+enp0s5f1:ethernet:connecting (getting IP configuration):Wired connection 1
+lo:loopback:connected (externally):lo
+wg0:wireguard:connected (externally):wg0
++ systemctl is-active wg-quick@wg0 NetworkManager-wait-online network-online.target
+active
+failed
+active
++ journalctl -b --no-pager -o short-iso
++ grep -iE 'wg-quick|wait-online|Wired connection 1.*(fail|timeout)|dhcp4 .*timeout'
++ head
+2026-12-18T21:51:10+0200 rocky systemd[1]: nm-wait-online-initrd.service was skipped because of an unmet condition check (ConditionPathExists=/run/NetworkManager/initrd/neednet).
+2026-12-18T21:51:11+0200 rocky systemd[1]: Created slice Slice /system/wg-quick.
+2026-12-18T21:51:14+0200 rocky NetworkManager[838]: <info>  [1797623474.3341] dhcp4 (enp0s5f1): activation: beginning transaction (timeout in 45 seconds)
+2026-12-18T21:52:01+0200 rocky NetworkManager[838]: <info>  [1797623521.0228] dhcp4 (enp0s5f1): activation: beginning transaction (timeout in 45 seconds)
+2026-12-18T21:52:01+0200 rocky NetworkManager[838]: <info>  [1797623521.0620] dhcp4 (enp0s5f1): activation: beginning transaction (timeout in 45 seconds)
+2026-12-18T21:52:15+0200 rocky systemd[1]: NetworkManager-wait-online.service: Main process exited, code=exited, status=1/FAILURE
+2026-12-18T21:52:15+0200 rocky systemd[1]: NetworkManager-wait-online.service: Failed with result 'exit-code'.
+2026-12-18T21:52:16+0200 rocky systemd[1]: Starting WireGuard via wg-quick(8) for wg0...
+2026-12-18T21:52:16+0200 rocky wg-quick[1296]: [#] ip link add wg0 type wireguard
+2026-12-18T21:52:16+0200 rocky wg-quick[1296]: [#] wg setconf wg0 /dev/fd/63
