@@ -124,8 +124,9 @@ are further keys allowed only with `all_origin:true` and read only by
 - `all_origin_accept_loss` (bool, needs `all_origin_admin`): the accept-loss
   operations on that socket (W2,
   [W1 configuration](Replication-protocol-W1-config.md#accept-loss-key-w2)).
-  The daemon has no evidence source or loss side effects yet, so every
-  operation is refused and the Recovery-level ones are audited.
+  The daemon has no evidence source or loss side effects yet and admits
+  the Recovery level for no peer (EM24), so every operation is refused and
+  the Recovery-level ones are audited `denied`.
 
 The NFS front-end keys (task `855`, NFS5) are off by default, read only by
 `nfs-serve` and refused together with `all_origin`; `serve` and `mount`

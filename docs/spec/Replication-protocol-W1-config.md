@@ -301,34 +301,24 @@ Task 005, 2026-12-18, off by default. `all_origin_accept_loss` (needs
 `all_origin_admin`) sets `admin.Config.Loss` on the replication-serve socket
 to a `loss.Command` with the node ID, the daemon UID, the configured volume
 ID (typed back by the operator), the audit file's `RecordLine`, the wall
-clock and a random nonce. Code: `internal/daemoncli/acceptloss.go`. Rules:
+clock, a random nonce and an `Authorize` that admits the Read level only
+(EM24: no implicit daemon UID; review round 1). Code: `internal/daemoncli/acceptloss.go`. Rules:
 [Accept-loss command, W2 serving](Takeover/04-rc14-rc15-rc04-accept-loss.md#w2-serving-task-005).
 
 The daemon has no evidence source, durable step store or loss side effects,
 so the command refuses everything: `recovery-evidence` answers "no evidence
 report", `loss-status` and `loss-preview` error, and `loss-approve`,
-`accept-loss` and `loss-resume` are audited `requested`, then `rejected`.
+`accept-loss` and `loss-resume` are audited `denied`.
 
 Default path: with the key absent the socket denies and audits the six names
 as before (`TestServeAdminSocket`), the configuration names no new key and
 the serve wiring is unchanged (`TestW1KeysAbsentChangeNothing`,
 `TestNFSKeysAbsentChangeNothing`, whose key list gains the name).
 
-Tests: `TestServeAcceptLossKey`, the key refusals in
+Tests: `TestServeAcceptLossKey`, `TestAcceptLossCommandRefusesRecovery`, the key refusals in
 `TestW1KeysNeedAllOrigin` and `TestW1KeysCombinations`; in `admin`
 `TestLossHookAbsentKeepsAdmin10`, `TestLossHookServesLossOperations`,
-`TestAuditRecordsLossLines`; in `recovery/loss`
+`TestAuditRecordsLossLines`, `TestLossHookSerializesRecovery`,
+`TestLossHookKeepsAdmin10FrameBound`; in `recovery/loss`
 `TestW2AcceptLossOverAdminSocket`, `TestW2TypedBackRefusals`,
-`TestW2UnwiredCommandRefuses`.
-
-Final check on commit `da6842ce`, cloud container `vm` (4 CPUs), 2026-12-18,
-`GOMEMLIMIT=3GiB go test -count=1`: the changed packages and every
-importer outside the 9p path (23 packages, `go list -test -deps`) under
-`-race`, 06:15:24-06:18:39Z, all pass; `replication/simtest` under
-`-race` first hit the default 10 min timeout while sharing the CPUs (no
-assertion failed), then alone with `-timeout 90m`, 06:26:53-06:38:00Z,
-pass (666 s); the 9p packages without `-race`, 06:19:27-06:26:48Z, pass;
-the rest of the suite without `-race`, 06:26:56-06:30:17Z, pass. `admin`,
-`daemoncli` and `recovery/loss` pass as UID 65534 (`setpriv`).
-staticcheck 2026.1 on the three packages clean; golangci-lint not run
-(built with go1.25, refuses this go1.26 module).
+`TestW2UnwiredCommandRefuses`, `TestW2PlanMustCutServedVolume`.
