@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding"
 	"encoding/binary"
 	"fmt"
-	"hash"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -69,7 +67,7 @@ func (r *Result) appendable(selection Selection) error {
 		r.blocked = true
 		return fsapi.Unavailable
 	}
-	if r.history.digest == nil || len(r.archive) != 0 {
+	if !r.history.carried || len(r.archive) != 0 {
 		// A baseline (checkpoint) result carries no digest state.
 		return ErrNeedsComplete
 	}
@@ -124,18 +122,15 @@ var ErrNeedsComplete = fmt.Errorf("%w: selection reaches before the appended fra
 // carried state. h's own view (its lengths, sum and digest) is not changed.
 func appendHistory(h history, matched int, appended []segment.Entry, selection Selection, c Config) (history, error) {
 	maxFrames, maxBytes := historyLimits(c)
-	if maxFrames < 1 || maxBytes < 1 || len(selection.Effects) == 0 || len(selection.Effects) > maxFrames || len(h.entries) == 0 || h.digest == nil {
+	if maxFrames < 1 || maxBytes < 1 || len(selection.Effects) == 0 || len(selection.Effects) > maxFrames || len(h.entries) == 0 || !h.carried {
 		return h, fsapi.Invalid
 	}
-	digest, err := cloneDigest(h.digest)
-	if err != nil {
-		return h, err
-	}
+	var err error
 	// The slices grow in place (amortized O(1) per frame). h keeps its own
 	// lengths, so it still reads its old content; only a later extension of
 	// h itself would overwrite next's appended tail, and the Result never
 	// extends an old history again (a failure poisons it).
-	next := history{entries: h.entries, selected: h.selected, prefixes: h.prefixes, bytes: h.bytes, digest: digest}
+	next := history{entries: h.entries, selected: h.selected, prefixes: h.prefixes, bytes: h.bytes, chain: h.chain, carried: true}
 	selected := matched
 	for _, e := range appended {
 		if len(next.entries) >= maxFrames || int64(len(e.Bytes)) > maxBytes-next.bytes {
@@ -151,7 +146,7 @@ func appendHistory(h history, matched int, appended []segment.Entry, selection S
 	if _, ok := next.entries[next.selected[0]].Record.Payload.(record.VolumeInit); !ok {
 		return h, fsapi.Invalid
 	}
-	copy(next.sum[:], digest.Sum(nil))
+	next.sum = next.chain
 	return next, nil
 }
 
@@ -170,14 +165,14 @@ func historyLimits(c Config) (int, int64) {
 // stream checks, the digest input (len, bytes, selected flag) and the
 // selected-prefix digest. It returns the new count of matched effects.
 func (h *history) add(e segment.Entry, selected int, selection Selection, c Config) (int, error) {
-	first := h.entries[0].Reference.Position
-	h.bytes += int64(len(e.Bytes))
+	first := e.Reference.Position
+	if len(h.entries) > 0 {
+		first = h.entries[0].Reference.Position
+	}
 	if e.Reference.StreamKind != 1 || e.Reference.Reporter != nil || e.Reference.ReporterIncarnation != nil || e.Reference.Position.Volume != c.Storage.Volume || e.Reference.Position.Sequence != uint64(len(h.entries))+1 || !sameHistory(e.Reference.Position, first) {
 		return selected, fmt.Errorf("%w: complete genesis owner history required", fsapi.Stale)
 	}
-	_, _ = h.digest.Write(binary.BigEndian.AppendUint64(nil, uint64(len(e.Bytes))))
-	_, _ = h.digest.Write(e.Bytes)
-	workstats.Hashed(len(e.Bytes))
+	h.bytes += int64(len(e.Bytes))
 	flag := byte(0)
 	if selected < len(selection.Effects) && selection.Effects[selected] == e.Reference {
 		h.selected = append(h.selected, len(h.entries))
@@ -186,29 +181,30 @@ func (h *history) add(e segment.Entry, selected int, selection Selection, c Conf
 	} else if selected < len(selection.Effects) && selection.Effects[selected].Position.Sequence <= e.Reference.Position.Sequence {
 		return selected, fmt.Errorf("%w: missing/conflicting selected effect", fsapi.Stale)
 	}
-	_, _ = h.digest.Write([]byte{flag})
+	h.chain = ChainDigest(h.chain, e.Bytes, flag == 1)
 	if flag == 1 {
-		var sum [32]byte
-		copy(sum[:], h.digest.Sum(nil))
-		h.prefixes = append(h.prefixes, sum)
+		h.prefixes = append(h.prefixes, h.chain)
 	}
 	h.entries = append(h.entries, e)
 	return selected, nil
 }
 
-// cloneDigest copies a SHA-256 state; Sum never changes it, Write does.
-func cloneDigest(d hash.Hash) (hash.Hash, error) {
-	m, ok := d.(encoding.BinaryMarshaler)
-	if !ok {
-		return nil, fsapi.Invalid
+// ChainDigest is one step of the chain digest of design D5:
+// SHA-256(previous, u64 big-endian length, frame bytes, selected flag).
+// A history's digest from an anchor is the fold of ChainDigest over the
+// frames after it, starting from the anchor's stored digest.
+func ChainDigest(previous [32]byte, frame []byte, selected bool) [32]byte {
+	d := sha256.New()
+	_, _ = d.Write(previous[:])
+	_, _ = d.Write(binary.BigEndian.AppendUint64(nil, uint64(len(frame))))
+	_, _ = d.Write(frame)
+	flag := byte(0)
+	if selected {
+		flag = 1
 	}
-	state, err := m.MarshalBinary()
-	if err != nil {
-		return nil, err
-	}
-	c := sha256.New()
-	if err = c.(encoding.BinaryUnmarshaler).UnmarshalBinary(state); err != nil {
-		return nil, err
-	}
-	return c, nil
+	_, _ = d.Write([]byte{flag})
+	workstats.Hashed(len(frame))
+	var out [32]byte
+	d.Sum(out[:0])
+	return out
 }

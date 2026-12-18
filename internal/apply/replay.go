@@ -3,9 +3,7 @@ package apply
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
 	"fmt"
-	"hash"
 	"io"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -108,11 +106,17 @@ type history struct {
 	selected []int
 	prefixes [][32]byte
 	sum      [32]byte
-	// digest is the running state of the history digest after the last
-	// entry and bytes the summed frame bytes, so an append-only extension
-	// continues them instead of rehashing (task f55, appendHistory).
-	digest hash.Hash
-	bytes  int64
+	// chain is the chain digest D(n) after the last entry (design D5,
+	// storage step S5 commit A1): D(0) is zero and
+	// D(n) = SHA-256(D(n-1), u64 length, frame bytes, selected flag).
+	// The history digest (sum) is D of the last frame and the prefix
+	// digest of a selected frame is D at that frame. bytes is the summed
+	// frame bytes. An append-only extension continues both from the
+	// carried values (task f55, appendHistory); carried is false only for
+	// a zero history.
+	chain   [32]byte
+	carried bool
+	bytes   int64
 }
 
 // Replay verifies a complete owner stream from genesis, obtains explicit trusted
@@ -218,9 +222,8 @@ func readHistory(ctx context.Context, r entryReader, selection Selection, c Conf
 	if maxFrames < 1 || maxBytes < 1 || len(selection.Effects) == 0 || len(selection.Effects) > maxFrames {
 		return h, fsapi.Invalid
 	}
-	digest := sha256.New()
+	h.carried = true
 	selected := 0
-	var bytes int64
 	for {
 		e, err := r.Next(ctx)
 		if err == io.EOF {
@@ -229,31 +232,12 @@ func readHistory(ctx context.Context, r entryReader, selection Selection, c Conf
 		if err != nil {
 			return h, fmt.Errorf("read selected history: %w", err)
 		}
-		if len(h.entries) >= maxFrames || int64(len(e.Bytes)) > maxBytes-bytes {
+		if len(h.entries) >= maxFrames || int64(len(e.Bytes)) > maxBytes-h.bytes {
 			return h, fsapi.NoSpace
 		}
-		bytes += int64(len(e.Bytes))
-		if e.Reference.StreamKind != 1 || e.Reference.Reporter != nil || e.Reference.ReporterIncarnation != nil || e.Reference.Position.Volume != c.Storage.Volume || e.Reference.Position.Sequence != uint64(len(h.entries))+1 || (len(h.entries) > 0 && !sameHistory(e.Reference.Position, h.entries[0].Reference.Position)) {
-			return h, fmt.Errorf("%w: complete genesis owner history required", fsapi.Stale)
+		if selected, err = h.add(e, selected, selection, c); err != nil {
+			return h, err
 		}
-		_, _ = digest.Write(binary.BigEndian.AppendUint64(nil, uint64(len(e.Bytes))))
-		_, _ = digest.Write(e.Bytes)
-		workstats.Hashed(len(e.Bytes))
-		flag := byte(0)
-		if selected < len(selection.Effects) && selection.Effects[selected] == e.Reference {
-			h.selected = append(h.selected, len(h.entries))
-			selected++
-			flag = 1
-		} else if selected < len(selection.Effects) && selection.Effects[selected].Position.Sequence <= e.Reference.Position.Sequence {
-			return h, fmt.Errorf("%w: missing/conflicting selected effect", fsapi.Stale)
-		}
-		_, _ = digest.Write([]byte{flag})
-		if flag == 1 {
-			var sum [32]byte
-			copy(sum[:], digest.Sum(nil))
-			h.prefixes = append(h.prefixes, sum)
-		}
-		h.entries = append(h.entries, e)
 	}
 	if len(h.entries) == 0 || selected != len(selection.Effects) || h.entries[len(h.entries)-1].Reference != selection.Through {
 		return h, fmt.Errorf("%w: incomplete selected prefix", fsapi.Stale)
@@ -261,8 +245,7 @@ func readHistory(ctx context.Context, r entryReader, selection Selection, c Conf
 	if _, ok := h.entries[h.selected[0]].Record.Payload.(record.VolumeInit); !ok {
 		return h, fsapi.Invalid
 	}
-	copy(h.sum[:], digest.Sum(nil))
-	h.digest, h.bytes = digest, bytes
+	h.sum = h.chain
 	return h, nil
 }
 func sameHistory(a, b record.Position) bool { a.Sequence = 0; b.Sequence = 0; return a == b }
