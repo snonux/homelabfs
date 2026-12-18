@@ -2,11 +2,9 @@ package storagecrash
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,8 +18,6 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/failpoint"
-	"git.buetow.org/homelabfs/internal/journal/record"
-	"git.buetow.org/homelabfs/internal/journal/segment"
 )
 
 const childEnv = "HFS_STORAGECRASH_CHILD"
@@ -31,6 +27,10 @@ const (
 	armLive   = "live"   // after the first start, during the workload
 	armReplay = "replay" // after a clean stop, during the second start's replay
 	armReap   = "reap"   // just before the release of the first reap
+	// armRestart: a first child is killed at segment.after-create (CutNth),
+	// leaving an empty next segment; a second child starts the volume again
+	// and is killed at the hook inside that start's recovery (task b65).
+	armRestart = "restart"
 )
 
 // crashCase is one SIGKILL at the Nth hit of Hook.
@@ -43,10 +43,15 @@ type crashCase struct {
 	SlowCommit bool
 	Seed       uint64
 	Ops        int
+	// CutNth is the segment.after-create hit of armRestart's first child.
+	CutNth uint64
 }
 
 func (c crashCase) name() string {
 	s := fmt.Sprintf("%s#%d/%s", strings.TrimPrefix(string(c.Hook), "storage."), c.Nth, c.Arm)
+	if c.CutNth != 0 {
+		s += fmt.Sprintf("/cut%d", c.CutNth)
+	}
 	if c.Seed != 1 {
 		s += fmt.Sprintf("/seed%d", c.Seed)
 	}
@@ -65,17 +70,6 @@ func (c crashCase) durable() bool {
 	return false
 }
 
-// rotation reports whether the kill can land inside a segment rotation:
-// at the rotation stages, and at the committer's points, which run off the
-// worker while it may be rotating (F1 and F2 are then possible outcomes).
-func (c crashCase) rotation() bool {
-	switch c.Hook {
-	case failpoint.StorageCommitPages, failpoint.StorageCommitMeta, failpoint.StorageCommitReread, failpoint.StorageLayerDropped:
-		return true
-	}
-	return strings.HasPrefix(string(c.Hook), "segment.")
-}
-
 type childSpec struct {
 	Volume volume
 	Case   crashCase
@@ -88,13 +82,6 @@ const (
 	outApplied    = "killed, in-flight applied"
 	outAbsent     = "killed, in-flight absent"
 	outFailed     = "FAILED"
-	// outRefusedOnce is finding F1: the first reopen after a kill in a
-	// segment rotation is refused, the second serves and reads back right.
-	outRefusedOnce = "killed in rotation, first reopen refused (F1), second ok"
-	// outRefusedF2 is finding F2: an empty next segment refuses every
-	// reopen. Expected only at segment.after-create (a ratchet: a fix
-	// turns the case red until the table is updated).
-	outRefusedF2 = "killed in rotation, every reopen refused (F2)"
 )
 
 type result struct {
@@ -144,6 +131,9 @@ func TestCrashChild(t *testing.T) {
 		}
 		return nil
 	}
+	// Recovery's own stages (the removal of an abandoned segment runs in
+	// the start's first Recover, through the reader) use the same seam.
+	n.c.Segment.Recovery.Failpoint = n.c.Segment.Failpoint
 	armed := false
 	arm := func() {
 		if armed {
@@ -162,6 +152,15 @@ func TestCrashChild(t *testing.T) {
 			<-a.Triggered()
 			kill()
 		}()
+	}
+	if c.Arm == armRestart {
+		arm()
+		if err := n.start(latestWorkspace(spec.Volume.Base) + 1); err != nil {
+			t.Fatal(err)
+		}
+		report("D")
+		n.close()
+		return
 	}
 	if err := n.start(1); err != nil {
 		t.Fatal(err)
@@ -315,9 +314,16 @@ func reopen(t *testing.T, v volume, mutant bool) (*node, error) {
 		return nil, fmt.Errorf("reopen refused: %w", err)
 	}
 	// Every crashed workspace is preserved: its data root still holds its
-	// format marker.
+	// format marker. A start killed in its first journal recovery (the
+	// armRestart cases) dies before it formats its data root, which must
+	// then still be there and empty.
 	for j := uint64(1); j < k; j++ {
-		if _, e := os.Stat(filepath.Join(workspaceDir(v.Base, j), "data", "format.json")); e != nil {
+		data := filepath.Join(workspaceDir(v.Base, j), "data")
+		entries, e := os.ReadDir(data)
+		if e == nil && len(entries) > 0 {
+			_, e = os.Stat(filepath.Join(data, "format.json"))
+		}
+		if e != nil {
 			n.close()
 			return nil, fmt.Errorf("crashed workspace %d not preserved: %v", j, e)
 		}
@@ -327,43 +333,28 @@ func reopen(t *testing.T, v volume, mutant bool) (*node, error) {
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
-// sealedTail reports whether the journal's last frame is a SEAL: the
-// child died in a rotation after the SEAL and before the next OPEN (with or
-// without the rename of the sealed segment).
-func sealedTail(t *testing.T, v volume) bool {
-	n := attach(t, v, nil)
-	defer n.close()
-	var last any
-	c := segment.NewCursor(n.c.Source, n.c.Stream, n.c.Segment.Recovery)
-	err := c.Refresh(context.Background(), func() { last = nil }, func(e segment.Entry) error { last = e.Record.Payload; return nil })
-	_, sealed := last.(record.SegmentSeal)
-	return err == nil && sealed
-}
-
-// emptyOpenSegment reports whether the journal holds an empty open segment
-// file (the next segment created, its OPEN not yet written).
-func emptyOpenSegment(base string) bool {
-	empty := false
-	_ = filepath.WalkDir(filepath.Join(base, "source"), func(p string, d fs.DirEntry, err error) error {
-		if err == nil && strings.HasSuffix(p, "-open.hfj") {
-			if info, e := d.Info(); e == nil && info.Size() == 0 {
-				empty = true
-			}
-		}
-		return nil
-	})
-	return empty
-}
-
 // runCase runs one case end to end and returns its outcome.
 func runCase(t *testing.T, c crashCase, mutant bool) result {
 	v := format(t, t.TempDir())
-	acked, inFlight, killed, err := runChild(t, v, c)
+	first := c
+	if c.Arm == armRestart {
+		first = crashCase{Hook: "segment.after-create", Nth: c.CutNth, Arm: armLive, Seed: c.Seed, Ops: c.Ops}
+	}
+	acked, inFlight, killed, err := runChild(t, v, first)
 	if err != nil {
 		return result{outFailed, err}
 	}
 	if !killed {
 		return result{outcome: outNotReached}
+	}
+	if c.Arm == armRestart {
+		// The second child serves no command: the model stays the first's.
+		if _, _, killed, err = runChild(t, v, c); err != nil {
+			return result{outFailed, err}
+		}
+		if !killed {
+			return result{outcome: outNotReached}
+		}
 	}
 	ops := script(c.Seed, c.Ops)
 	before := map[string][]byte{}
@@ -379,64 +370,76 @@ func runCase(t *testing.T, c crashCase, mutant bool) result {
 		}
 		o.applyTo(before)
 	}
-	refusedOnce := false
-	sealed, empty := sealedTail(t, v), emptyOpenSegment(v.Base)
+	// Task b65: a volume that confirmed saves always reopens, also after a
+	// kill inside a segment rotation (a65 findings F1 and F2, now handled:
+	// any refusal is a failure).
 	n, err := reopen(t, v, mutant)
-	if err != nil && empty && errors.Is(err, segment.ErrCorrupt) && strings.Contains(err.Error(), "missing/incomplete OPEN") {
-		// Finding F2 (task a65): a kill after the next segment's file is
-		// created and before its OPEN is written leaves an empty open
-		// segment; recovery refuses it as corruption on every reopen
-		// (fsservice admits no segment repair). The acknowledged frames
-		// are all in the sealed segments; nothing reads them back.
-		return result{outcome: outRefusedF2}
-	}
-	if err != nil && sealed && errors.Is(err, segment.ErrPrefixChanged) {
-		// Finding F1 (task a65): after a kill between a segment's SEAL and
-		// the next OPEN, the first reopen replays the sealed history, its
-		// new writer then appends the next OPEN, and the tail check refuses
-		// that frame. The volume fails closed and the next reopen serves.
-		// Counted as its own outcome, not as a pass.
-		refusedOnce = true
-		n, err = reopen(t, v, mutant)
-	}
 	if err != nil {
 		return result{outFailed, err}
 	}
-	defer n.close()
 	got, err := n.snapshot()
 	if err != nil {
+		n.close()
 		return result{outFailed, fmt.Errorf("read back: %w", err)}
 	}
+	outcome := outNone
 	if inFlight < 0 {
 		if d := diff(got, before); d != "" {
+			n.close()
 			return result{outFailed, fmt.Errorf("after %d acknowledged ops: %s", len(acked), d)}
 		}
-		if err = n.stop(); err != nil {
-			return result{outFailed, err}
+	} else {
+		after := clone(before)
+		ops[inFlight].applyTo(after)
+		outcome = outAbsent
+		if diff(got, after) == "" {
+			outcome = outApplied
+		} else if d := diff(got, before); d != "" {
+			n.close()
+			return result{outFailed, fmt.Errorf("in-flight op %d (%v) neither absent nor applied: %s", inFlight, ops[inFlight], d)}
 		}
-		if refusedOnce {
-			return result{outcome: outRefusedOnce}
+		if outcome == outAbsent && c.durable() {
+			n.close()
+			return result{outFailed, fmt.Errorf("in-flight op %d (%v) lost although its frame was durable at %s", inFlight, ops[inFlight], c.Hook)}
 		}
-		return result{outcome: outNone}
 	}
-	after := clone(before)
-	ops[inFlight].applyTo(after)
-	outcome := outAbsent
-	if diff(got, after) == "" {
-		outcome = outApplied
-	} else if d := diff(got, before); d != "" {
-		return result{outFailed, fmt.Errorf("in-flight op %d (%v) neither absent nor applied: %s", inFlight, ops[inFlight], d)}
-	}
-	if outcome == outAbsent && c.durable() {
-		return result{outFailed, fmt.Errorf("in-flight op %d (%v) lost although its frame was durable at %s", inFlight, ops[inFlight], c.Hook)}
-	}
-	if err = n.stop(); err != nil {
+	if err = afterReopen(t, v, n, got, mutant); err != nil {
 		return result{outFailed, err}
 	}
-	if refusedOnce {
-		outcome = outRefusedOnce
-	}
 	return result{outcome: outcome}
+}
+
+// afterReopen writes once more through the reopened service (which takes
+// the writer through any rotation the kill interrupted), stops it cleanly,
+// reopens a second time and reads everything back. It closes n.
+func afterReopen(t *testing.T, v volume, n *node, got map[string][]byte, mutant bool) error {
+	post := []op{{Kind: "create", Name: "after-reopen"}, {Kind: "write", Name: "after-reopen", Data: []byte("written after the reopen")}}
+	want := clone(got)
+	for _, o := range post {
+		if err := n.run(o, func(string) {}, func() {}); err != nil {
+			n.close()
+			return fmt.Errorf("write after reopen (%v): %w", o, err)
+		}
+		o.applyTo(want)
+	}
+	if err := n.stop(); err != nil {
+		n.close()
+		return err
+	}
+	n.close()
+	m, err := reopen(t, v, mutant)
+	if err != nil {
+		return fmt.Errorf("second reopen: %w", err)
+	}
+	defer m.close()
+	again, err := m.snapshot()
+	if err != nil {
+		return fmt.Errorf("second read back: %w", err)
+	}
+	if d := diff(again, want); d != "" {
+		return fmt.Errorf("second reopen: %s", d)
+	}
+	return m.stop()
 }
 
 // tableCases are the named cases: every point the service reaches, each at
@@ -469,6 +472,11 @@ func tableCases() []crashCase {
 	for _, p := range segmentPoints {
 		add(p, armLive, false, 1, 3)
 	}
+	for _, p := range removePoints {
+		for _, cut := range []uint64{1, 3} {
+			cs = append(cs, crashCase{Hook: p, Nth: 1, Arm: armRestart, CutNth: cut, Seed: 1, Ops: 60})
+		}
+	}
 	return cs
 }
 
@@ -476,6 +484,10 @@ func tableCases() []crashCase {
 // synced but the segment not renamed; sealed and renamed, no next segment;
 // the next segment created but its OPEN not written.
 var segmentPoints = []failpoint.Name{"segment.before-rename", "segment.before-create", "segment.after-create"}
+
+// removePoints are recovery's stages when it removes the abandoned segment
+// an after-create kill left (task b65): before and after the unlink.
+var removePoints = []failpoint.Name{"segment.before-remove", "segment.after-remove"}
 
 // delegated are the points the service never reaches, with the test that
 // covers them: SuspendRestart's boundaries (no service path calls it at
@@ -540,10 +552,6 @@ func TestCrashCoverage(t *testing.T) {
 		rows[c.Hook].cases++
 		rows[c.Hook].outcomes[r.outcome]++
 		switch {
-		case (r.outcome == outRefusedF2 || r.outcome == outRefusedOnce) && !c.rotation():
-			t.Errorf("%s: %s, but this point cannot be inside a rotation", c.name(), r.outcome)
-		case c.Hook == "segment.after-create" && r.outcome != outRefusedF2:
-			t.Errorf("%s: %s (err %v), want the known F2 refusal: if F2 is fixed, update the table and the plan", c.name(), r.outcome, r.err)
 		case r.outcome == outFailed:
 			t.Errorf("%s: %v", c.name(), r.err)
 		case r.outcome == outNotReached:
@@ -552,7 +560,7 @@ func TestCrashCoverage(t *testing.T) {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n| Point | Cases | %s | %s | %s | Other |\n|---|---|---|---|---|---|\n", outNone, outApplied, outAbsent)
-	for _, name := range append(failpoint.StorageNames(), segmentPoints...) {
+	for _, name := range append(append(failpoint.StorageNames(), segmentPoints...), removePoints...) {
 		if d := delegated[name]; d != "" {
 			fmt.Fprintf(&b, "| %s | - | - | - | - | delegated: %s |\n", name, d)
 			continue

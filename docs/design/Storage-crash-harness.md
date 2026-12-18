@@ -3,7 +3,8 @@
 > **What:** the crash harness `internal/storage/storagecrash` of
 > [Storage-core-S4-plan](Storage-core-S4-plan.md) 4.4: named crash points,
 > SIGKILL of a child process at a named point, reopen and compare with the
-> acknowledged model; its hook x outcome table and two findings (F1, F2).
+> acknowledged model; its hook x outcome table and two findings (F1, F2,
+> both fixed by task b65).
 > **When:** before S5 adds the journal mark to the record, when adding a
 > crash point, or when touching segment rotation or start.
 > **Sections:** how it works; coverage table; findings; gaps.
@@ -31,7 +32,13 @@ Task a65, 2026-12-18, cloud container (`uname -n`: `vm`), on main at
   a watcher sends SIGKILL to the child. Arming: during the workload
   (`live`), during the replay of a second start (`replay`), or just before
   the release of the first reap (`reap`: hit 1 is the release frame, hit 2
-  the reclaim frame).
+  the reclaim frame). `restart` (task b65) chains two children: the first
+  is killed at `segment.after-create` (hit `cut1` or `cut3`), leaving an
+  empty next segment; the second starts the volume again and is killed at
+  `segment.before-remove` or `after-remove`, inside its start's first
+  journal recovery (the harness passes the segment seam to
+  `Segment.Recovery.Failpoint` too). Such a workspace dies before its data
+  root is formatted; the preservation check then wants that root empty.
 - **Oracle.** The child reports on fd 3 before and after every mutating
   command. The parent builds the model from the acknowledged commands,
   reopens through the real open path in a fresh workspace, plants the
@@ -67,43 +74,47 @@ between runs.
 | storage.sum-updated | 2 | 0 | 2 | 0 |  |
 | storage.apply-merged | 2 | 1 | 1 | 0 |  |
 | storage.cut | 3 | 2 | 1 | 0 |  |
-| storage.commit-pages | 2 | 1 | 0 | 0 | F1: 1 |
-| storage.commit-meta | 2 | 0 | 1 | 0 | F1: 1 |
-| storage.commit-reread | 2 | 0 | 1 | 1 |  |
-| storage.layer-dropped | 2 | 0 | 1 | 0 | F1: 1 |
+| storage.commit-pages | 2 | 2 | 0 | 0 |  |
+| storage.commit-meta | 2 | 1 | 1 | 0 |  |
+| storage.commit-reread | 2 | 1 | 1 | 0 |  |
+| storage.layer-dropped | 2 | 1 | 1 | 0 |  |
 | storage.hard-limit-wait | 1 | 1 | 0 | 0 |  |
 | storage.index-reset | 1 | 1 | 0 | 0 |  |
 | storage.index-keep | - | - | - | - | delegated: `TestStaleIndexMutantDies` |
-| segment.before-rename | 2 | 0 | 0 | 0 | F1: 2 |
-| segment.before-create | 2 | 0 | 0 | 0 | F1: 2 |
-| segment.after-create | 2 | 0 | 0 | 0 | F2: 2 |
+| segment.before-rename | 2 | 2 | 0 | 0 |  |
+| segment.before-create | 2 | 2 | 0 | 0 |  |
+| segment.after-create | 2 | 2 | 0 | 0 |  |
+| segment.before-remove (`restart`) | 2 | 2 | 0 | 0 |  |
+| segment.after-remove (`restart`) | 2 | 2 | 0 | 0 |  |
+
+Since task b65 (2026-12-18) every case also writes once more through the
+reopened service, stops it, reopens a second time and reads everything back
+(`afterReopen`); any refusal at either reopen is `FAILED`. The F1 and F2
+outcomes are gone from the harness.
 
 ## Findings
 
-Both are pre-existing (not caused by a65) and outside its scope; the
-harness pins them as their own outcomes, never as a pass, and allows them
-only at a rotation stage or a committer point.
+Both were pre-existing (not caused by a65). a65 pinned them as their own
+outcomes; task b65 fixed both at journal open, red first through these
+cases (see [Durability](../spec/Durability.md#interrupted-segment-rotation-task-b65-2026-12-18)).
 
-- **F1: the first reopen after a kill inside a segment rotation is
-  refused.** The writer seals a full segment, then creates the next one.
-  Killed after the SEAL and before the next OPEN, the journal ends in a
-  SEAL. The reopen replays that history, then `segment.NewWriter` finishes
-  the rotation and appends the next OPEN, and `rebuildTail`
-  (`fsservice/commit_tail.go`) refuses it: `verified journal prefix
-  changed: frame N differs from the applied history`. The volume fails
-  closed; the next reopen replays the OPEN too and serves, and reads back
-  equal to the model.
-- **F2: a kill between creating the next segment and writing its OPEN
-  refuses every reopen.** The empty `NNN-open.hfj` is refused by segment
-  recovery as `journal stream corruption: missing/incomplete OPEN`, and
-  fsservice admits no `Recovery.Repair`. Plan 4.1 expects "an unnamed new
-  segment is tail handling". Every acknowledged frame is in the sealed
-  segments, but nothing reads it back without an operator. The
-  `segment.after-create` case asserts this exact refusal, so a fix turns it
-  red until this table and the case are updated.
-
-Default taken (AGENTS.md, safest and smallest): record, do not fix here.
-F1 and F2 need their own task on the journal and start path.
+- **F1 (handled): the first reopen after a kill inside a segment rotation
+  was refused.** Killed after the SEAL and before the next OPEN, the
+  journal ends in a SEAL. The reopen replayed that history, then
+  `segment.NewWriter` finished the rotation and appended the next OPEN, and
+  `rebuildTail` (`fsservice/commit_tail.go`) refused that extra frame:
+  `verified journal prefix changed: frame N differs from the applied
+  history`. The second reopen worked because its replay included the OPEN.
+  Cause fixed: `NewWriter` no longer adds a frame to a stream that ends in
+  its SEAL; the first append writes the OPEN. The prefix check is unchanged.
+- **F2 (handled): a kill between creating the next segment and writing its
+  OPEN refused every reopen** (`missing/incomplete OPEN`). Recovery now
+  treats an empty newest segment, or one holding only a torn OPEN for the
+  next sequence, after a verified SEAL as an interrupted rotation: it holds
+  no record, so recovery removes it and syncs the directory. A record in
+  it, a torn frame of another kind, a corrupt SEAL before it, or an empty
+  first segment is still refused (mutants in
+  `internal/journal/segment/rotation_cut_test.go`).
 
 ## Gaps
 

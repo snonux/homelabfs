@@ -97,7 +97,8 @@ the closed range name and fsyncs the segment directory, then writes/syncs a new
 exclusive OPEN and fsyncs its parent. The closed filename includes the SEAL
 sequence. Seal hash/counts include every preceding complete frame, including OPEN
 and checksums. Calling `Seal` leaves the writer sealed until a later append
-creates its successor. An I/O/failpoint error poisons the writer, fails unresolved
+creates its successor; so does `NewWriter` on a stream that ends in a SEAL
+(it adds no frame to a non-empty stream). An I/O/failpoint error poisons the writer, fails unresolved
 waiters and requires close plus fresh recovery. Bytes may have become durable
 despite an error; they remain uncertain candidates. Resources are preserved.
 
@@ -131,8 +132,13 @@ segment, after a complete OPEN, can return `*TornTail`. A complete fixed header
 must pass bounded framing and stream/sequence/role/capacity checks. Fewer than
 144 final header bytes are also incomplete framing. A physically complete outer
 frame containing malformed/incomplete embedded evidence is corruption, never a
-repairable disk tail. A short or missing OPEN is interrupted creation and gates
-recovery; it is never an initialized empty volume. Closed/interior truncations,
+repairable disk tail. A short or missing OPEN in the first segment is
+interrupted creation and gates recovery; it is never an initialized empty
+volume. A newest open segment after a verified SEAL that is empty, or holds
+only an incomplete first frame whose header is this stream's OPEN at the next
+sequence, is an interrupted rotation: it holds no record, and recovery removes
+it and syncs the directory (task b65; [Durability](Durability.md#interrupted-segment-rotation-task-b65-2026-12-18)).
+Any complete frame there is checked as usual. Closed/interior truncations,
 complete bad checksums, invalid schemas and unsupported versions stay untouched.
 
 The default preserves all torn bytes and returns the tail error.

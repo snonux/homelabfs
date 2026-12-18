@@ -7,7 +7,8 @@
 > acknowledged, what a read may return, or journal verification.
 > **Sections:** Confirmed decisions; Positions and acknowledgement boundary;
 > Successful operation completion; mmap and guest buffering; Read freshness
-> and authority; Journal prefix verification; Known limits of storage step
+> and authority; Journal prefix verification; Interrupted segment rotation
+> (a kill in a rotation reopens as a torn tail); Known limits of storage step
 > S4a (a full volume always reopens; reads end with `NO_SPACE` once the
 > journal's service share is used); Known limits of storage step S4b (the
 > catalog index is still a derived cache; an index mismatch blocks the pass
@@ -302,6 +303,45 @@ verification and replay read the journal twice: once in replay and once to
 rebuild the tail). Since S4a (`m55`) no commit writes a catalog image to
 progress any more; only a controlled suspend publishes one (see
 [Performance](../Performance.md)).
+
+## Interrupted segment rotation (task b65, 2026-12-18)
+
+A volume that confirmed saves always reopens (observer, 2026-12-18). A kill
+inside a segment rotation is tail handling (S4 plan 4.1), not corruption:
+the writer syncs the SEAL before it creates the next segment, so every
+acknowledged frame is in the sealed segments. Found by the crash harness
+(a65 findings F1 and F2, [Storage-crash-harness](../design/Storage-crash-harness.md)).
+
+- **The stream ends in its SEAL** (killed before the SEAL's rename, or
+  before the next segment's file). Recovery finishes the rename as before.
+  Opening a writer adds no frame: the next OPEN is written by the first
+  append, with the record it makes room for. The history replayed at open
+  is therefore the whole stream when the verified tail is pinned (F1: the
+  writer used to append the OPEN between replay and the tail check, which
+  refused it as a changed prefix once). The prefix check is unchanged.
+- **The newest segment holds no record** (killed after creating the next
+  file, before its OPEN was complete). When it follows a verified SEAL and
+  is empty, or holds only an incomplete first frame whose header is this
+  stream's OPEN at the next sequence, recovery removes it and syncs the
+  directory; the stream then ends in its SEAL as above (F2). No record is
+  removed, so no repair authority is needed.
+- **Still refused, and left on disk:** any complete frame in that file that
+  is not a valid OPEN (a record in the "empty" tail), an incomplete first
+  frame of another kind, stream or sequence, an empty or OPEN-less file
+  that is the first segment (no SEAL before it: interrupted creation of the
+  volume's journal), and any damage to the sealed segments before it (a
+  corrupt SEAL fails their scan first). A complete OPEN followed by a torn
+  frame is an ordinary torn tail and still needs `RecoveryOptions.Repair`.
+
+Tests: `internal/journal/segment/rotation_cut_test.go` (both stream kinds,
+every cut of the OPEN, a removal that must survive a crash losing unsynced
+names, the mutants above) and `rotation_guard_test.go` (a corrupt complete
+OPEN with records behind it, a torn first frame differing only in kind,
+stream or sequence, an empty segment after a `PreviousSeal` anchor: all
+refused and kept), and the harness cases `segment.before-rename`,
+`before-create`, `after-create`, `before-remove`, `after-remove`, which
+reopen, write again, reopen a second time and read every acknowledged byte
+back.
 
 ## Known limits of storage step S4a (task m55, 2026-12-17)
 
