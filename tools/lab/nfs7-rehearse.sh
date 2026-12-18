@@ -29,7 +29,18 @@
 # - The run is guarded by nfs-guard.sh (task 665): a private mount namespace
 #   (the namespace stands in for the window's holder), a run directory under
 #   HFS_NFS_RUN_BASE (/var/tmp or /run only), and the guard's soft-mount
-#   watchdog as a backstop behind the window's own watchdog.
+#   watchdog as a backstop behind the window's own watchdog. During the
+#   JUKEBOX hold the backstop cannot act (each JUKEBOX reply adds to
+#   bytes_recv, which the guard counts as progress): only the window
+#   watchdog's fail, at worst watch's own limit (CAP + WD + 4 x GRACE +
+#   2 x POLL), and the overall deadline end a drill that goes wrong.
+# - An overall wall-clock deadline (HFS_NFS7R_DEADLINE): when it expires a
+#   timer sends SIGUSR1 (fail for good) to this run's current run lifetime,
+#   so a blocked workload gets EIO; every later step is skipped and the run
+#   reports FAIL deadline, then cleans up.
+# - Mount state is read from /proc/self/mountinfo only (as nfs7-client.sh's
+#   ns_mounts): outside the workload nothing stats, lists or resolves a
+#   path on or below a mount point.
 # - No dead-man and no G8 refuse-all timer (f3 only); phase C reads the
 #   daemon's own RSS and swap (VmRSS, VmSwap), not f3's swap.
 #
@@ -55,6 +66,7 @@
 #   HFS_NFS_RUN_BASE        run base (default /var/tmp; /var/tmp or /run)
 #   HFS_NFS7R_BIN           prebuilt homelabfs (default: go build)
 #   HFS_NFS7R_PORT          TCP port (default 32049, the window's)
+#   HFS_NFS7R_DEADLINE      seconds for the whole run (default 5400, 90 min)
 set -uo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -72,7 +84,9 @@ PROBE=$(sed -n 's/^PROBE=//p' "$LAB/nfs7-client.sh")
 SOFT=${HARD//32049/$PORT}
 SOFT=${SOFT/,hard,timeo=600,retrans=2/,soft,timeo=30,retrans=2}
 PROBE=${PROBE//32049/$PORT}
-DRY=0 RDIR='' NS='' HOSTIF='' STAGE=setup FAILED=0 ABORT='' W6_BROKEN=''
+DEADLINE=${HFS_NFS7R_DEADLINE:-5400}
+MOUNTINFO=/proc/self/mountinfo # tests point it at a fake
+DRY=0 DEADLINE_PID='' DEADLINE_SEEN=0 RDIR='' NS='' HOSTIF='' STAGE=setup FAILED=0 ABORT='' W6_BROKEN=''
 STARTED=$(date +%s)
 
 say() {
@@ -99,7 +113,7 @@ r_settings() {
 	[[ $PROBE == *noresvport* ]] || { say "FAIL settings: no PROBE in nfs7-client.sh"; bad=1; }
 	[[ $PORT =~ ^[0-9]+$ ]] && [ "$PORT" -ge 1024 ] && [ "$PORT" -le 65535 ] && [ "$PORT" != 2049 ] ||
 		{ say "FAIL settings: HFS_NFS7R_PORT must be 1024-65535 and not 2049"; bad=1; }
-	for v in WATCHDOG GRACE POLL; do
+	for v in WATCHDOG GRACE POLL DEADLINE; do
 		[[ ${!v} =~ ^[1-9][0-9]*$ ]] || { say "FAIL settings: $v (${!v}) must be a positive whole number of seconds"; bad=1; }
 	done
 	return "$bad"
@@ -132,7 +146,7 @@ r_dry_run() {
 		for m in a b; do say "DRY-RUN mount $m $p: mount -t nfs -o $(r_mount_opts "$m" "$p") $SERVER:/ mnt-$m"; done
 	done
 	say "DRY-RUN refusal probe: $PROBE"
-	say "DRY-RUN watchdog $WATCHDOG s, grace $GRACE s, poll $POLL s; guard backstop $(r_guard_wd) s"
+	say "DRY-RUN watchdog $WATCHDOG s, grace $GRACE s, poll $POLL s; guard backstop $(r_guard_wd) s; deadline $DEADLINE s"
 	say "DRY-RUN steps: $(r_step_names | paste -sd ' ')"
 	say "RESULT DRY-RUN (nothing started, nothing mounted)"
 }
@@ -147,7 +161,15 @@ r_step_names() {
 # --- local stand-ins for the window's remote layer ---------------------------------
 
 in_ns() { nsenter --net="/run/netns/$NS" "$@"; }
-r_mounted() { grep -qx "$SERVER:/" <<<"$(findmnt -n -M "$1" -o SOURCE 2>/dev/null)"; }
+# r_mounted DIR: DIR is an NFS mount from $SERVER in this namespace, from
+# mountinfo alone: no syscall on the mount point (findmnt -M would
+# readlink it).
+r_mounted() {
+	awk -v p="$1" -v src="$SERVER:" '{
+		for (i = 1; i <= NF; i++) if ($i == "-") break
+		if ($5 == p && $(i + 1) ~ /^nfs4?$/ && index($(i + 2), src) == 1) found = 1
+	} END { exit !found }' "$MOUNTINFO"
+}
 pin_state() { if r_mounted "$RDIR/mnt-a" || r_mounted "$RDIR/mnt-b"; then echo held; else echo clear; fi; }
 mark_pinned() { say "a mount from $SERVER is left: kept for inspection (never forced or lazy)"; }
 stage_rocky() { return 0; }
@@ -189,7 +211,6 @@ c_mount() {
 	opts=$(r_mount_opts "$1" "$2") || return 2
 	case $opts in *hard*) printf 'REFUSED a hard mount\n' >&2; return 2 ;; esac
 	r_mounted "$m" && { printf 'REFUSED %s is already mounted\n' "$m" >&2; return 2; }
-	[ -d "$m" ] || mkdir -m 0700 "$m" || return 1
 	in_ns timeout 60 mount -t nfs -o "$opts" "$SERVER:/" "$m" || { printf 'error: mount %s failed\n' "$m"; return 1; }
 	r_mounted "$m" || { printf 'error: %s is not an NFS mount from %s\n' "$m" "$SERVER"; return 1; }
 	printf 'mounted %s (%s)\n' "$m" "$opts"
@@ -211,7 +232,6 @@ c_umount() {
 c_probe() {
 	local m=$RDIR/mnt-a
 	r_mounted "$m" && { printf 'REFUSED %s is mounted\n' "$m" >&2; return 2; }
-	[ -d "$m" ] || mkdir -m 0700 "$m" || return 1
 	if in_ns timeout 40 mount -t nfs -o "$PROBE" "$SERVER:/" "$m" 2>>"$RDIR/probe.err"; then
 		c_umount a
 		printf 'error: the noresvport mount succeeded; it must be refused\n'
@@ -437,6 +457,7 @@ r_step() {
 	local name=$1 t0 rc
 	STEP=$2
 	shift 2
+	r_deadline_check
 	if [ -n "$ABORT" ]; then
 		r_fail "$name" "not run: $ABORT"
 		r_record "$name" FAIL 0
@@ -448,6 +469,7 @@ r_step() {
 	"$@"
 	rc=$?
 	if [ "$rc" = 0 ]; then r_pass "$name"; else r_fail "$name" "exit $rc"; r_settle; fi
+	r_deadline_check
 	r_record "$name" "$([ "$rc" = 0 ] && echo PASS || echo FAIL)" $(($(now) - t0))
 	return "$rc"
 }
@@ -499,7 +521,7 @@ r_host_checks() {
 	[ "$(uname -s)" = Linux ] || r_die preflight "Linux only"
 	[ "$(id -u)" = 0 ] || r_die preflight "run as root (sudo): the rehearsal mounts, and nfs7-client.py runs as root as on Rocky"
 	command -v mount.nfs >/dev/null || [ -x /sbin/mount.nfs ] || [ -x /usr/sbin/mount.nfs ] || r_die preflight "mount.nfs missing (nfs-utils)"
-	for t in findmnt timeout ip nsenter unshare ss python3; do command -v "$t" >/dev/null || r_die preflight "$t missing"; done
+	for t in timeout ip nsenter unshare ss python3; do command -v "$t" >/dev/null || r_die preflight "$t missing"; done
 	python3 -c 'import sqlite3' 2>/dev/null || r_die preflight "python3 has no sqlite3 module (W8-d)"
 	t=$(nfs_guard_run_base 2>&1) || r_die preflight "$t"
 	grep -qE "inet ${NET//./\\.}\.[0-9]+/" <<<"$(ip -o addr show)" && r_die preflight "$NET.0/24 is already in use on this host"
@@ -529,6 +551,8 @@ r_setup() {
 	E=$RDIR/evidence APPLY=1 RUN=rehearsal
 	AF=(--apply)
 	mkdir -p "$E" "$RDIR/vols"
+	mkdir -m 0700 "$RDIR/mnt-a" "$RDIR/mnt-b" # mount points, made once before any mount
+	r_deadline_start
 	r_pass "preflight (mount namespace $(readlink /proc/self/ns/mnt), run directory $RDIR, port $PORT)"
 	r_network
 	BIN=${HFS_NFS7R_BIN:-}
@@ -564,10 +588,83 @@ r_stop_all() {
 	nfs_guard_server ""
 }
 
+# r_unmount_end: cleanup's normal umounts, never forced or lazy: one try
+# before the daemons stop, one more after r_stop_all (a workload blocked on
+# the old daemon gets its error once the daemon is gone, which frees the
+# mount).
+r_unmount_end() {
+	local m
+	for m in a b; do
+		r_mounted "$RDIR/mnt-$m" && c_umount "$m" >/dev/null && r_pass "unmount mnt-$m"
+	done
+	r_stop_all
+	for m in a b; do
+		r_mounted "$RDIR/mnt-$m" || continue
+		if c_umount "$m" >/dev/null; then
+			r_pass "unmount mnt-$m (second try, after the daemons stopped)"
+		else
+			r_fail unmount "$RDIR/mnt-$m left mounted for inspection (never forced)"
+		fi
+	done
+}
+
+# --- the overall deadline (HFS_NFS7R_DEADLINE) ------------------------------------------
+
+r_deadline_start() {
+	_r_deadline "$$" &
+	DEADLINE_PID=$!
+}
+
+r_deadline_stop() {
+	[ -n "$DEADLINE_PID" ] || return 0
+	kill -TERM "$DEADLINE_PID" 2>/dev/null
+	wait "$DEADLINE_PID" 2>/dev/null
+	DEADLINE_PID=
+}
+
+# r_deadline_check: once the timer has expired, report FAIL deadline once
+# and set ABORT, so every later step is skipped.
+r_deadline_check() {
+	[ -e "$RDIR/deadline" ] && [ "$DEADLINE_SEEN" = 0 ] || return 0
+	DEADLINE_SEEN=1
+	ABORT="deadline expired"
+	r_fail deadline "HFS_NFS7R_DEADLINE $DEADLINE s expired at $(cat "$RDIR/deadline"); remaining steps skipped"
+}
+
+# _r_deadline OWNER: the timer. Ends with its script; at the deadline it
+# writes $RDIR/deadline and fails the current run lifetime (r_deadline_fail).
+_r_deadline() {
+	local owner=$1 end
+	trap - EXIT INT
+	trap 'exit 0' TERM
+	end=$(($(now) + DEADLINE))
+	while [ "$(now)" -lt "$end" ]; do
+		_nfs_guard_running "$owner" || exit 0
+		sleep 1
+	done
+	stamp >"$RDIR/deadline"
+	r_deadline_fail
+}
+
+# r_deadline_fail: SIGUSR1 to the server the guard records, only if it is a
+# live run lifetime of this run that declared fail_for_good (checked by its
+# lifetime directory and command line, as s_signal does).
+r_deadline_fail() {
+	local pid L VOL
+	pid=$(cat "$RDIR/server.pid" 2>/dev/null)
+	[[ $pid =~ ^[0-9]+$ ]] || return 0
+	L=$(grep -lx -- "$pid" "$RDIR"/vols/*/life-*/server.pid 2>/dev/null | head -n 1)
+	[ -n "$L" ] || return 0
+	L=${L%/server.pid} VOL=${L%/life-*}
+	s_alive "$L" && [ "$(s_mode "$L")" = run ] && s_declares "$L" fail_for_good || return 0
+	printf '%s SIGUSR1 to nfs-serve PID %s (deadline)\n' "$(stamp)" "$pid" >>"$RDIR/signals.log"
+	kill -USR1 "$pid"
+}
+
 r_summary() {
-	python3 - "$RDIR" "$1" "$STARTED" "$WATCHDOG" "$GRACE" "$POLL" "$PORT" "$LOGICAL" "$SOFT" <<'PY'
+	python3 - "$RDIR" "$1" "$STARTED" "$WATCHDOG" "$GRACE" "$POLL" "$PORT" "$LOGICAL" "$SOFT" "$DEADLINE" <<'PY'
 import json, os, sys, time
-d, result, started, wd, grace, poll, port, logical, soft = sys.argv[1:]
+d, result, started, wd, grace, poll, port, logical, soft, deadline = sys.argv[1:]
 steps = []
 if os.path.exists(os.path.join(d, 'steps.tsv')):
     for line in open(os.path.join(d, 'steps.tsv')):
@@ -576,7 +673,7 @@ if os.path.exists(os.path.join(d, 'steps.tsv')):
 out = {'tool': 'nfs7-rehearse.sh', 'result': result, 'host': os.uname().nodename, 'kernel': os.uname().release,
        'started': int(started), 'ended': int(time.time()), 'run_dir': d, 'mount': soft,
        'nfs_logical_bytes': int(logical), 'port': int(port),
-       'watchdog_s': int(wd), 'grace_s': int(grace), 'poll_s': int(poll), 'steps': steps}
+       'deadline_s': int(deadline), 'deadline_expired': os.path.exists(os.path.join(d, 'deadline')), 'watchdog_s': int(wd), 'grace_s': int(grace), 'poll_s': int(poll), 'steps': steps}
 with open(os.path.join(d, 'summary.json'), 'w') as f:
     json.dump(out, f, indent=1, sort_keys=True)
     f.write('\n')
@@ -587,11 +684,9 @@ r_cleanup() {
 	local code=1 result=FAIL m
 	trap - EXIT INT TERM
 	if [ -n "$RDIR" ]; then
-		for m in a b; do
-			r_mounted "$RDIR/mnt-$m" || continue
-			if c_umount "$m" >/dev/null; then r_pass "unmount mnt-$m"; else r_fail unmount "$RDIR/mnt-$m left mounted for inspection (never forced)"; fi
-		done
-		r_stop_all
+		r_deadline_stop
+		r_deadline_check
+		r_unmount_end
 	fi
 	[ -z "$HOSTIF" ] || ip link del "$HOSTIF" 2>/dev/null
 	[ -z "$NS" ] || ip netns del "$NS" 2>/dev/null
