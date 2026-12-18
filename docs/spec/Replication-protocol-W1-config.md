@@ -320,3 +320,15 @@ Tests: `TestServeAcceptLossKey`, the key refusals in
 `TestAuditRecordsLossLines`; in `recovery/loss`
 `TestW2AcceptLossOverAdminSocket`, `TestW2TypedBackRefusals`,
 `TestW2UnwiredCommandRefuses`.
+
+Final check on commit `da6842ce`, cloud container `vm` (4 CPUs), 2026-12-18,
+`GOMEMLIMIT=3GiB go test -count=1`: the changed packages and every
+importer outside the 9p path (23 packages, `go list -test -deps`) under
+`-race`, 06:15:24-06:18:39Z, all pass; `replication/simtest` under
+`-race` first hit the default 10 min timeout while sharing the CPUs (no
+assertion failed), then alone with `-timeout 90m`, 06:26:53-06:38:00Z,
+pass (666 s); the 9p packages without `-race`, 06:19:27-06:26:48Z, pass;
+the rest of the suite without `-race`, 06:26:56-06:30:17Z, pass. `admin`,
+`daemoncli` and `recovery/loss` pass as UID 65534 (`setpriv`).
+staticcheck 2026.1 on the three packages clean; golangci-lint not run
+(built with go1.25, refuses this go1.26 module).
