@@ -169,3 +169,93 @@ NON-BLOCKING:
   check does not apply.
 Verdict: BLOCKED
 ```
+
+# Review round 2 for task s4b2
+
+Reviewer host: `vm` (`uname -n`). Branch `claude/worker-card-task-tfvrv6` at
+2386510: e288f54 (B1 and note (a)), 6fa3fd3 (note (b)), 2386510 (B2), on top
+of a merge of main (9b9f226; h55, q55, a55, 365). Round 2 checks only the
+round-1 fixes and the two required notes.
+
+```text
+Review round 2 for task s4b2
+Checks run:
+- go build ./... ; go vet on storage, fsservice, admin, daemoncli, index: OK.
+- go test -count=1 -race -timeout 30m on the changed packages (storage,
+  index, fsservice, admin, daemoncli) and every package that imports them,
+  tests included (go list -deps -test; 47 packages, frozen 9p and simtest
+  left out): all ok (fsservice 783s, storage 147s, nfsfront 157s, sim 262s,
+  admin, daemoncli, index, nfsbudget, emergency/*, recovery/*, snapshot/*,
+  labrunner, metrics, ...). EXIT 0.
+- Without -race: replication/simtest 211s, controlledruntime 361s,
+  viewcontrol 311s, guestbridge 31s, runtimeprep, controlledvalidation: all
+  ok.
+- Round-1 mutants re-run on 2386510:
+  M1  C5 byte compare off: KILLED (TestCommitRereadMismatchBlocks/older_record_true)
+  M1b no reread: KILLED
+  M2  never remove index.db at start: KILLED (TestDamagedIndexAtStartIsRebuilt x4,
+      TestCrashBetweenCutAndCommit)
+  M3  retired objects counted in admitPlan: KILLED (TestStatfsCountsLiveObjects)
+  M4  block at the first mismatch: KILLED (TestPassCatalogConfirmsBeforeBlocking,
+      both subtests)
+  M5  hard-limit wait never wakes: KILLED, but only by the 10 min test timeout
+  M6  hard-limit wait never waits: KILLED in 10 s (TestHardLimitWait)
+  New mutants on the fixes:
+  M4b errIndexMoved at the confirming recount taken as a mismatch: KILLED
+      (.../second_recount_meets_a_commit)
+  M7  skipped passes not counted: KILLED (TestPassCatalogSkipsRaiseOverdue)
+  M8  overdue not raised at MaxCatalogSkips: KILLED (same)
+  M9  count not reset by a completed check: KILLED (same)
+  M10 admin catalog_checks_skipped not filled: KILLED (TestAdminStatusShowsCatalogSkips)
+- B1: both new cases are present and catch the bug. "gone at the second
+  recount": the ghost name is removed after the first recount; there is no
+  block and CatalogEpoch is set. "second recount meets a commit": a commit
+  lands during the confirming recount (errIndexMoved); there is no block,
+  and the third recount matches the new epoch.
+- B2: Durability.md 358-373 now gives each trigger its outcome. I checked
+  each one against the code:
+  - pass: a confirmed second recount blocks with index-check-failed; a
+    commit in between means try again, then skip; repeated skips set
+    overdue (pass.go passCatalog, VerifyPass; fsservice/background_pass.go).
+  - VerifyIndex at open: refuses the open at the first mismatch
+    (storage/index.go VerifyIndex, fsservice/service.go:76).
+  - A failed read or a C5 mismatch: the store answers Unavailable, and the
+    service blocks with operation-failed-preserve-state on its next command.
+    Every command calls storePlan, and storePlan blocks the service on a
+    store error (execute.go:73-76, Service.block).
+  The summary block (lines 12-15) says the same.
+- (a): M1 dies (above).
+- (b): PassStatus.CatalogSkips counts consecutive skipped passes, and a
+  completed check resets it. PassOptions.MaxCatalogSkips (default 3) sets
+  Overdue. fsservice Status.Pass carries both. The admin volume status has
+  pass_overdue and catalog_checks_skipped, documented in
+  Administration.md. M7-M10 all die.
+- Lost tests since the merge base (04763d0): only the three explained in
+  round 1 (two renames, TestNoLayerByDefault).
+- tools/docs: check_doc_size.py, doc_index.py check, check_readme_size.py,
+  check_links.py (Durability, Administration): OK. The margin line is
+  unchanged.
+- Every function in the fix commits is under 50 lines.
+- Merge with today's origin/main (058fe50): no conflict; go build ok.
+- No golden, format or Takeover.md change in the fix commits.
+BLOCKING: none
+NON-BLOCKING:
+- committer_test.go:193-195 (TestHardLimitWait): e288f54 says a broken
+  wait now fails instead of hanging. That holds for a wait that never
+  waits (M6: 10 s). For a wait that never wakes (M5), the last `<-done`
+  after close(g.open) has no timeout, so the test still hangs until the
+  go test timeout. Use within() or a select with a timeout there as well.
+- execute.go:58-62: a Write through an append handle reads Stat before
+  storePlan. If the store is closed, it returns Unavailable without
+  blocking the service, so the block comes one command later. This matches
+  "its next operation that reaches the store" loosely; one more command
+  closes the gap.
+- admin VolumeStatus: the two fields sit between backing_slots and
+  sync_position, so the field order of the JSON output changes. No strict
+  decoder or golden exists in the repository (commit gap note), and admin
+  protocol 1 still holds, since only fields were added.
+- The round-1 NON-BLOCKING items not covered by the fixes still stand: the
+  4.4 harness, a C5 test at the fsservice level, and pass corruption tests
+  for pin, pinobj, ret and orph.
+Verdict: PASS
+```
