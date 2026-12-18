@@ -192,16 +192,31 @@ nic_keys_only() {
 	[ "$(printf '%s\n' "$delta" | sort)" = "$want" ]
 }
 
+# copy_sha: the byte copy's recorded SHA-256. A cut between `cp -p` and the
+# record leaves none: then only W0's --conf-sha, if the copy matches it, is
+# recorded (with --apply); otherwise FAIL (fail closed).
+copy_sha() {
+	if [ -f "$COPY.sha256" ]; then
+		cat "$COPY.sha256"
+		return 0
+	fi
+	[ -n "$CONF_SHA" ] && [ "$(sha256 -q "$COPY")" = "$CONF_SHA" ] ||
+		fail "byte copy $COPY has no recorded SHA-256; rerun nic-apply with W0's --conf-sha"
+	[ "$APPLY" = 0 ] || printf '%s\n' "$CONF_SHA" >"$COPY.sha256"
+	printf '%s\n' "$CONF_SHA"
+}
+
 nic_apply() {
 	rocky_stopped || refuse "Rocky must be stopped (vm list and $VMM/rocky) before rocky.conf changes"
 	if [ -f "$COPY" ]; then
-		[ "$(sha256 -q "$COPY")" = "$(cat "$COPY.sha256")" ] || fail "byte copy $COPY does not match its SHA-256"
+		copysum=$(copy_sha) || exit 1
+		[ "$(sha256 -q "$COPY")" = "$copysum" ] || fail "byte copy $COPY does not match its SHA-256"
 		if nic_keys_only; then
 			say "rocky.conf already has exactly the three network1 keys"
 			journal "result nic-apply rc=0"
 			return 0
 		fi
-		[ "$(sha256 -q "$CONF")" = "$(cat "$COPY.sha256")" ] || fail "rocky.conf differs from the copy in more than the three keys"
+		[ "$(sha256 -q "$CONF")" = "$copysum" ] || fail "rocky.conf differs from the copy in more than the three keys"
 	else
 		[ -n "$CONF_SHA" ] || refuse "--conf-sha (W0's SHA-256 of rocky.conf) is required"
 		[ "$(sha256 -q "$CONF")" = "$CONF_SHA" ] || fail "rocky.conf changed since W0"
@@ -232,7 +247,7 @@ pin_gate() {
 
 rollback_conf() {
 	[ -f "$COPY" ] || { say "no byte copy: rocky.conf was not changed by this run"; return 0; }
-	want=$(cat "$COPY.sha256")
+	want=$(copy_sha) || exit 1
 	if [ "$(sha256 -q "$CONF")" = "$want" ]; then
 		say "rocky.conf already equals the byte copy"
 		return 0

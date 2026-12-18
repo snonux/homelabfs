@@ -32,10 +32,14 @@
 # mountstats bytes are not progress: a JUKEBOX loop raises both. After
 # HFS_NFS_WATCHDOG (120 s; W8-d 300 s) without progress, or at the step's
 # wall-clock cap, it runs `nfs7-serve.sh fail` (SIGUSR1), never stop. No
-# completed operation and no nfs-status reply within HFS_NFS_WATCHDOG_GRACE
-# (10 s) of fail: `nfs7-serve.sh hung` (SIGQUIT, then refuse-all). No daemon
-# at all while a mount exists: `hung`, which starts refuse-all at once. The
-# f3 heartbeat is touched on every poll (<= 30 s) for the dead-man.
+# completed operation and no rise of non-JUKEBOX replies within
+# HFS_NFS_WATCHDOG_GRACE (10 s) of a fail, planned or not (a bare nfs-status
+# reply is not enough): `nfs7-serve.sh hung` (SIGQUIT, then refuse-all). No
+# daemon at all while a mount exists: `hung`, which starts refuse-all at
+# once. The f3 heartbeat is touched on every poll (<= 30 s). Phase C
+# (section 2) on every poll: the daemon's RSS <= 512 MiB and f3's swap 0,
+# read by `nfs7-serve.sh status`; a breach, or a value that cannot be read,
+# runs fail and STOPs the step.
 #
 # Any STOP runs pin-check, then the rollbacks that are safe at that point in
 # reverse order, none that the pin forbids, and writes RESULT STOP (or
@@ -62,6 +66,11 @@ AF=()
 WD_ACTED=none
 
 say() { printf '%s\n' "$*"; }
+# act CMD...: a changing local command (vms.sh). Runs only with --apply;
+# a dry run prints it.
+act() {
+	if [ "$APPLY" = 1 ]; then "$@"; else say "+ $*"; fi
+}
 die() {
 	printf 'REFUSED %s\n' "$*" >&2
 	exit 2
@@ -221,7 +230,7 @@ echo '== vmm'; ls /dev/vmm 2>/dev/null || true
 echo '== swap'; swapinfo -k
 echo '== sysctl'; sysctl hw.physmem hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count kstat.zfs.misc.arcstats.size kstat.zfs.misc.arcstats.c_min net.inet.ip.forwarding
 echo '== daemons'; ps -ax -ww -o pid= -o args= | grep -E 'nfs-serve --config /var/tmp/hfs-nfs7-|hfs-zq3-' | grep -v grep || true
-echo '== sockstat'; sockstat -4l -p 32049 | awk 'NR > 1' || true
+echo '== sockstat'; s=$(sockstat -4l -p 32049 2>&1) || s="x sockstat failed: $s"; printf '%s\n' "$s" | awk 'NR > 1 || /^x /'
 EOF
 }
 
@@ -304,22 +313,27 @@ except Exception:
     print("-")' "$1"
 }
 
-# serve_look VOL: "ALIVE MODE REPLIES" of the volume's current lifetime.
+# serve_look VOL: "ALIVE MODE REPLIES RSS_KB SWAP_KB" of the volume's
+# current lifetime ("-" for a value that could not be read).
 serve_look() {
-	local out alive mode
-	out=$(serve status --name "$1" 2>/dev/null) || { echo "unknown unknown -"; return; }
+	local out alive mode rss swap
+	out=$(serve status --name "$1" 2>/dev/null) || { echo "unknown unknown - - -"; return; }
 	printf '%s\n' "$out" >>"$E/$STEP/status.log"
 	alive=$(awk '$1 == "ALIVE" {print $2}' <<<"$out")
 	mode=$(awk '$1 == "LIFETIME" {print $4}' <<<"$out")
-	printf '%s %s %s\n' "${alive:-unknown}" "${mode:-unknown}" "$(replies_of "$(sed -n 's/^NFSSTATUS //p' <<<"$out")")"
+	rss=$(awk '$1 == "RSS" {print $2}' <<<"$out")
+	swap=$(awk '$1 == "SWAP" {print $2}' <<<"$out")
+	printf '%s %s %s %s %s\n' "${alive:-unknown}" "${mode:-unknown}" "$(replies_of "$(sed -n 's/^NFSSTATUS //p' <<<"$out")")" \
+		"${rss:--}" "${swap:--}"
 }
 completed() { grep -cE '^(PROGRESS|ERROR) ' "$1" 2>/dev/null || true; }
 
-# watch_tick VOL OUT: one look; sets PROGRESSED, ALIVE, MODE, REPLIES.
+# watch_tick VOL OUT: one look; sets PROGRESSED, ALIVE, MODE, REPLIES, RSS,
+# SWAP.
 watch_tick() {
 	local n
-	serve heartbeat --name "$1" --apply >/dev/null 2>&1 || true
-	read -r ALIVE MODE REPLIES <<<"$(serve_look "$1")"
+	serve heartbeat --name "$1" "${AF[@]}" >/dev/null 2>&1 || true
+	read -r ALIVE MODE REPLIES RSS SWAP <<<"$(serve_look "$1")"
 	n=$(completed "$2")
 	PROGRESSED=0
 	[ "$n" -gt "$W_DONE" ] && PROGRESSED=1
@@ -328,21 +342,35 @@ watch_tick() {
 	[ "$REPLIES" = - ] || W_REPLIES=$REPLIES
 }
 
+# phase_c VOL T: section 2's phase C limits on a live daemon: RSS <= 512 MiB
+# and swap 0. A breach (or no value) runs fail once and marks the STOP.
+phase_c() {
+	local why=''
+	[ "$ALIVE" = yes ] && [ "$W_PHASEC" = 0 ] || return 1
+	[[ $RSS =~ ^[0-9]+$ ]] && [ "$RSS" -le 524288 ] || why="daemon RSS ${RSS} KiB > 512 MiB or unreadable"
+	[[ $SWAP =~ ^[0-9]+$ ]] && [ "$SWAP" = 0 ] || why="${why:+$why; }f3 swap ${SWAP} KiB in use or unreadable"
+	[ -n "$why" ] || return 1
+	W_PHASEC=1
+	wd_fail "$1" "$2" phase-c "phase C: $why; STOP"
+}
+
 # watch_act VOL T: the watchdog's decision for one tick (section 5.3).
 watch_act() {
 	local vol=$1 t=$2
-	if [ "$ALIVE" = no ]; then
+	[ "$PROGRESSED" = 0 ] || [ "$W_FAILED_AT" = 0 ] || W_ANSWERED=1
+	if phase_c "$vol" "$t"; then
+		return 0
+	elif [ "$ALIVE" = no ]; then
 		[ "$W_NODAEMON" = 0 ] || return 0
 		watchdog_line "$STEP $vol: no daemon while mounted: refuse-all at once"
 		W_NODAEMON=1 WD_ACTED=nodaemon
-		serve hung --name "$vol" --apply >>"$E/$STEP/watchdog-actions.log" 2>&1 || W_PINNED=1
+		serve hung --name "$vol" "${AF[@]}" >>"$E/$STEP/watchdog-actions.log" 2>&1 || W_PINNED=1
 	elif [ "$W_FAILED_AT" -gt 0 ]; then
-		[ "$W_HUNG" = 0 ] || return 0
-		if [ "$PROGRESSED" = 1 ] || [ "$REPLIES" != - ]; then return 0; fi
+		[ "$W_HUNG" = 0 ] && [ "$W_ANSWERED" = 0 ] || return 0
 		[ $((t - W_FAILED_AT)) -ge "$GRACE" ] || return 0
-		watchdog_line "$STEP $vol: no completed operation and no nfs-status reply $GRACE s after fail: hung"
+		watchdog_line "$STEP $vol: no completed operation and no non-JUKEBOX reply $GRACE s after fail: hung"
 		W_HUNG=1 WD_ACTED=hung
-		serve hung --name "$vol" --apply >>"$E/$STEP/watchdog-actions.log" 2>&1 || W_PINNED=1
+		serve hung --name "$vol" "${AF[@]}" >>"$E/$STEP/watchdog-actions.log" 2>&1 || W_PINNED=1
 	elif [ "$MODE" != refuse-all ] && [ $((t - W_LAST)) -ge "$W_WD" ]; then
 		wd_fail "$vol" "$t" fail "no progress for $((t - W_LAST)) s (completed operations or non-JUKEBOX replies)"
 	elif [ "$MODE" != refuse-all ] && [ $((t - W_T0)) -ge "$W_CAP" ]; then
@@ -355,21 +383,22 @@ watch_act() {
 wd_fail() {
 	watchdog_line "$STEP $1: $4: fail"
 	W_FAILED_AT=$2 WD_ACTED=$3
-	serve fail --name "$1" --apply >>"$E/$STEP/watchdog-actions.log" 2>&1 && return 0
+	serve fail --name "$1" "${AF[@]}" >>"$E/$STEP/watchdog-actions.log" 2>&1 && return 0
 	watchdog_line "$STEP $1: fail refused: hung path (SIGQUIT, refuse-all)"
 	W_HUNG=1
-	serve hung --name "$1" --apply >>"$E/$STEP/watchdog-actions.log" 2>&1 || W_PINNED=1
+	serve hung --name "$1" "${AF[@]}" >>"$E/$STEP/watchdog-actions.log" 2>&1 || W_PINNED=1
 }
 
 # watch VOL OUT PID CAP WD [N ACTION]: watch the workload PID until it ends.
 # A planned ACTION (fail or hold, the drills) is sent once N operations
-# completed. Sets WD_ACTED (none, fail, cap, hung, nodaemon) and PLANNED_AT.
-# A failed `fail` goes straight to the hung path; a failed `hung` (the
-# daemon survived SIGQUIT) leaves the mount pinned and ends the watch.
+# completed. Sets WD_ACTED (none, fail, cap, hung, nodaemon, phase-c),
+# W_PHASEC and PLANNED_AT. A failed `fail` goes straight to the hung path; a
+# failed `hung` (the daemon survived SIGQUIT) leaves the mount pinned and
+# ends the watch. A planned fail arms the grace like the watchdog's own.
 watch() {
 	local vol=$1 out=$2 pid=$3 t limit
 	W_CAP=$4 W_WD=$5 W_T0=$(now) W_DONE=0 W_REPLIES=- W_FAILED_AT=0 W_HUNG=0 W_NODAEMON=0 W_PINNED=0
-	W_LAST=$W_T0 WD_ACTED=none PLANNED_AT=0
+	W_LAST=$W_T0 WD_ACTED=none PLANNED_AT=0 W_PHASEC=0 W_ANSWERED=0
 	limit=$((W_CAP + W_WD + 4 * GRACE + 2 * POLL))
 	while kill -0 "$pid" 2>/dev/null; do
 		sleep "$POLL"
@@ -378,8 +407,9 @@ watch() {
 		[ "$PROGRESSED" = 0 ] || W_LAST=$t
 		if [ -n "${6:-}" ] && [ "$PLANNED_AT" = 0 ] && [ "$W_DONE" -ge "$6" ]; then
 			PLANNED_AT=$t W_T0=$t # a drill's cap counts from its planned action
+			[ "$7" != fail ] || W_FAILED_AT=$t
 			say "planned drill action: $7"
-			serve "$7" --name "$vol" --apply >>"$E/$STEP/drill-actions.log" 2>&1 || { say "planned $7 refused"; WD_ACTED=refused; }
+			serve "$7" --name "$vol" "${AF[@]}" >>"$E/$STEP/drill-actions.log" 2>&1 || { say "planned $7 refused"; WD_ACTED=refused; }
 			continue
 		fi
 		watch_act "$vol" "$t"
@@ -410,6 +440,10 @@ workload() {
 	pid=$!
 	watch "$vol" "$out" "$pid" "$cap" "$wd" "$n" "$act"
 	rc=$?
+	if [ "$W_PHASEC" = 1 ]; then
+		say "STOP $STEP: phase C limit broken during $name (see watchdog.log)"
+		rc=1
+	fi
 	journal "result $STEP-$name rc=$rc acted=$WD_ACTED"
 	client mountstats >"$E/$STEP/$name.mountstats" 2>&1 || true
 	serve status --name "$vol" >"$E/$STEP/$name.nfs-status" 2>&1 || true
@@ -432,7 +466,7 @@ echo '== sysctl'; sysctl hw.physmem hw.pagesize vm.stats.vm.v_free_count vm.stat
 echo '== ifconfig'; ifconfig -a
 echo '== routes'; netstat -rn -f inet
 echo '== listen'; sockstat -4l
-echo '== sockstat'; sockstat -4l -p 32049 | awk 'NR > 1'
+echo '== sockstat'; s=$(sockstat -4l -p 32049 2>&1) || s="x sockstat failed: $s"; printf '%s\n' "$s" | awk 'NR > 1 || /^x /'
 echo '== pf'; pfctl -s info 2>&1; pfctl -s Anchors 2>&1
 echo '== rocky.conf'; sysrc -f "$c" -a
 echo '== rocky.conf sha256'; sha256 -q "$c"
@@ -558,8 +592,11 @@ stage_f3() {
 	"${F3[@]}" "doas -n /bin/sh -c 'umask 077; mkdir -p $dir && cat >$dir/homelabfs && chmod 0700 $dir/homelabfs'" <"$E/homelabfs.bin" &&
 		"${F3[@]}" "doas -n /bin/sh -c 'umask 077; cat >$dir/nfs7-serve.sh'" <"$LAB/nfs7-serve.sh"
 }
+# w4: volume w6, journaled first like every volume, so rollback and W9
+# find it (its daemon and dead-man) whatever step stops later.
 w4() {
 	stage_f3 || return 1
+	journal "intent vol w6"
 	serve volume-init --name w6 --bin-sha "$(plan_get artifacts homelabfs)" "${AF[@]}"
 }
 
@@ -731,13 +768,33 @@ w6_basic() {
 	serve release --name w6 "${AF[@]}"
 }
 
+# vol_verdict VOL RC: the driver's verdict for a volume (journaled), so W9
+# removes a passed volume and keeps a failed one; returns RC.
+vol_verdict() {
+	local v=passed
+	[ "$2" = 0 ] || v=failed
+	serve mark --name "$1" "--$v" "${AF[@]}" || true
+	journal "result vol $1 $v"
+	return "$2"
+}
+
+# w6: the drills on volume w6; a failure marks w6 failed (kept). W7 gives
+# w6 its final verdict.
 w6() {
 	stage_rocky || return 1
-	w6_refusal && w6_fail_drill && w6_jukebox_drill && w6_refuse_all_drill && w6_basic || return $?
+	if ! { w6_refusal && w6_fail_drill && w6_jukebox_drill && w6_refuse_all_drill && w6_basic; }; then
+		vol_verdict w6 1
+		return
+	fi
 	client ns-down "${AF[@]}"
 }
 
 w7() {
+	w7_body
+	vol_verdict w6 $?
+}
+
+w7_body() {
 	local sum t0
 	stage_rocky || return 1
 	life w6 && mnt a || return 1
@@ -794,8 +851,7 @@ w8_sub() {
 	fi
 	for m in a b; do umnt "$m" || return 3; done
 	stop_clean "$vol" || return $?
-	if [ "$rc" = 0 ]; then serve mark --name "$vol" --passed "${AF[@]}"; else serve mark --name "$vol" --failed "${AF[@]}"; fi
-	return "$rc"
+	vol_verdict "$vol" "$rc"
 }
 
 w8_summary() {
@@ -848,10 +904,14 @@ rollback_all() {
 	fi
 	unwind_mounts || return 1
 	if journaled W5c; then rocky_tool nfs7-rocky.sh rollback --run "$RUN" "${AF[@]}" || return 1; fi
-	if journaled guest0-started; then "$LAB/vms.sh" --approved-action stop-lab || return 1; fi
+	if journaled guest0-started && ! grep -q ' result guest0-started rc=0 stopped$' "$E/journal" 2>/dev/null; then
+		act "$LAB/vms.sh" --approved-action stop-lab || return 1
+	fi
 	f3_snapshot >"$snap" || return 1
 	if [ "$(vm_state_of "$snap" rocky)" = Stopped ]; then
-		if journaled W3; then f3_tool nfs7-net.sh rollback --run "$RUN" --pin-clear "${AF[@]}" || return 1; fi
+		if journaled W3; then
+			f3_tool nfs7-net.sh rollback --run "$RUN" --pin-clear --conf-sha "$(fact conf_sha)" "${AF[@]}" || return 1
+		fi
 		if journaled rocky-stopped; then rocky_start || return 1; fi
 	elif journaled W3; then
 		say "W3 rollback skipped: Rocky runs; NIC and switch stay (section 9) with the byte copy kept"

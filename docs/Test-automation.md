@@ -376,8 +376,11 @@ that stops answering and a mount that blocks until the server is gone).
 The NFS7 window tools (task a55, `tools/lab/nfs7-*`) run on f3 and Rocky
 under the plan's own §5 guard, not `nfs-guard.sh`; they are tested with
 fakes on `PATH` by `test_nfs7_tools.py`, `test_nfs7_client.py` and
-`test_nfs7_window.py` (refusals, journal resume, the hard-mount watchdog),
-and `vms.sh start-guest0` by `test_vms_sh.py`.
+`test_nfs7_window.py` (refusals, journal resume, the hard-mount watchdog,
+phase C), and `vms.sh start-guest0` by `test_vms_sh.py`. Both `DryRun*`
+classes run the real apply sequence first, then every action without
+`--apply` on every journal state it wrote, and accept only read-only calls;
+rollback tests use journals the real steps wrote, never hand-written ones.
 
 `tools/lab/nfs-cost.sh` (task 065) measures the user-visible write and read
 cost over a guarded mount; results in [Performance](Performance.md#user-visible-cost-on-main-task-065-2026-12-17).

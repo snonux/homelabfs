@@ -35,14 +35,18 @@
 #                             same step: --then-refuse-all, --restart (W7: a
 #                             new lifetime, refuse-all if it fails) or --g8
 #                             (W6.5: the dead-man starts refuse-all after 30
-#                             s unless `release` comes first)
+#                             s unless `release` comes first; refused unless
+#                             the dead-man runs)
 #   release                   the normal umount worked and pin-check is
 #                             clear: the dead-man ends
 #   heartbeat                 the driver's liveness, every <= 30 s
 #   deadman                   internal, under daemon(8): heartbeat older
-#                             than 120 s runs the fail path itself, and
-#                             refuse-all when no daemon is left
-#   status                    lifetime, PID, ready line, NFSSTATUS (JSON)
+#                             than 120 s runs the fail path itself (SIGUSR1;
+#                             no nfs-status answer within the grace: hung),
+#                             and refuse-all when no daemon is left
+#   status                    lifetime, PID, ready line, NFSSTATUS (JSON),
+#                             RSS (KiB) of a live daemon and SWAP (KiB in
+#                             use on f3), "-" when unreadable (phase C)
 #   mark --passed|--failed    the driver's verdict for the volume
 #   cleanup --pin clear       removes a passed volume only (never a failed
 #                             one, never while pinned)
@@ -195,8 +199,10 @@ wait_ready() {
 	fail "lifetime $1 not ready within $READY_S s (see its server.err)"
 }
 
+deadman_runs() { [ -f "$VOL/deadman.pid" ] && kill -0 "$(cat "$VOL/deadman.pid")" 2>/dev/null; }
+
 start_deadman() {
-	if [ -f "$VOL/deadman.pid" ] && kill -0 "$(cat "$VOL/deadman.pid")" 2>/dev/null; then return 0; fi
+	if deadman_runs; then return 0; fi
 	[ -f "$SELF" ] || refuse "$SELF missing: the dead-man runs the staged copy (stage it first)"
 	cmd rm -f "$VOL/deadman.stop"
 	cmd daemon -f -p "$VOL/deadman.pid" /bin/sh "$SELF" deadman --run "$RUN" --name "$NAME" --apply
@@ -211,6 +217,8 @@ start() {
 		refuse "lifetime $(current) still runs; stop it first"
 	fi
 	port_in_use && fail "port $PORT is already in use"
+	# A new lifetime starts with no G8 window and no release of an old one.
+	cmd rm -f "$VOL/released" "$VOL/g8-deadline.start" "$VOL/deadman.stop"
 	launch "$MODE"
 	start_deadman
 }
@@ -286,6 +294,7 @@ stop() {
 		[ -n "$AFTER" ] || refuse "pin holds: stop only with --then-refuse-all, --restart or --g8 (section 5a)"
 		[ "$(mode_of "$L")" != refuse-all ] || refuse "pin holds: the refuse-all server is the mount's last answer"
 	fi
+	[ "$AFTER" != g8 ] || deadman_runs || refuse "--g8 needs the dead-man running: it starts refuse-all after the window"
 	journal "intent stop life-$(current) after=${AFTER:-none}"
 	rc=0
 	stop_one || rc=$?
@@ -323,11 +332,23 @@ deadman_tick() {
 		[ -f "$L/deadman.fired" ] && return 0
 		: >"$L/deadman.fired"
 		watchdog "dead-man: no heartbeat for $((t - beat)) s"
-		(signal_daemon USR1 fail_for_good) || (hung) || true
+		deadman_fail
 	elif [ ! -f "$VOL/g8-deadline.start" ]; then
 		watchdog "dead-man: no heartbeat for $((t - beat)) s and no daemon"
 		launch refuse-all || true
 	fi
+}
+
+# deadman_fail: SIGUSR1; with no nfs-status answer within the grace after it
+# (or a refused fail), the hung path: SIGQUIT, then refuse-all.
+deadman_fail() {
+	if (signal_daemon USR1 fail_for_good); then
+		sleep "$GRACE_S"
+		alive "$L" || return 0
+		"$BIN" nfs-status --config "$CONFIG" >/dev/null 2>&1 && return 0
+		watchdog "dead-man: no nfs-status answer $GRACE_S s after SIGUSR1: hung"
+	fi
+	(hung) || true
 }
 
 deadman() {
@@ -359,11 +380,26 @@ volume_init() {
 	say "PASS volume-init $VOL"
 }
 
+# swap_used: KiB of swap in use on f3 (sum of swapinfo's Used column), or
+# "-" when swapinfo fails.
+swap_used() {
+	sw=$(swapinfo -k 2>/dev/null) || { echo -; return 0; }
+	printf '%s\n' "$sw" | awk 'NR > 1 {u += $3} END {print u + 0}'
+}
+
 status() {
 	L=$(life)
 	say "VOLUME $VOL"
 	say "LIFETIME ${L##*/} MODE $(mode_of "$L")"
-	if live; then say "ALIVE yes PID $(cat "$L/server.pid")"; else say "ALIVE no"; fi
+	if live; then
+		say "ALIVE yes PID $(cat "$L/server.pid")"
+		rss=$(ps -o rss= -p "$(cat "$L/server.pid")" 2>/dev/null | tr -d ' ') || rss=''
+		say "RSS ${rss:--}"
+	else
+		say "ALIVE no"
+		say "RSS -"
+	fi
+	say "SWAP $(swap_used)"
 	say "READY $(ready_line "$L")"
 	if alive "$L" && [ "$(mode_of "$L")" = run ]; then
 		say "NFSSTATUS $("$BIN" nfs-status --config "$CONFIG" 2>/dev/null | tr -d '\n' || true)"

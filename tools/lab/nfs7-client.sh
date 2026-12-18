@@ -190,6 +190,7 @@ refusal_probe() {
 		in_ns timeout 60 umount "$mnt" || true
 		fail "the noresvport mount succeeded; it must be refused"
 	fi
+	[ "$APPLY" = 1 ] || return 0
 	journal "result refusal-probe rc=0"
 	say "PASS refusal-probe (mount refused)"
 }

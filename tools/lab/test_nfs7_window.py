@@ -13,10 +13,13 @@ an apply that was cut short, and dry runs that change nothing. Run with:
     python3 -B -m unittest discover -s tools/lab -p 'test_nfs7_*.py' -v
 """
 from pathlib import Path
+import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -27,7 +30,7 @@ GIB = 1 << 30
 
 PRELUDE = '''
 source "$SCRIPT"
-RUN=%s E=$T/e STEP=W6 APPLY=1 AF=(--apply) POLL=1 GRACE=2
+RUN=%s E=$T/e STEP=W6 APPLY=1 AF=(--apply) POLL=1 GRACE=3
 mkdir -p "$E/W6"
 log() { echo "$*" >> "$T/calls"; }
 ''' % RUN
@@ -41,10 +44,13 @@ serve() {
 		n=$(cat "$T/n" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$T/n"
 		echo "LIFETIME life-1 MODE $(cat "$T/mode" 2>/dev/null || echo run)"
 		echo "ALIVE $(cat "$T/alive" 2>/dev/null || echo yes) PID 7"
+		echo "RSS $(cat "$T/rss" 2>/dev/null || echo 300000)"
+		echo "SWAP $(cat "$T/swap" 2>/dev/null || echo 0)"
 		case $(cat "$T/scenario") in
 		jukebox) echo "NFSSTATUS {\"calls\": $((10 + 5 * n)), \"jukebox_replies\": $((5 * n)), \"dropped_replies\": 0}" ;;
 		replies) echo "NFSSTATUS {\"calls\": $((10 + 5 * n)), \"jukebox_replies\": 3, \"dropped_replies\": 0}" ;;
 		mute) [ -f "$T/failed" ] || echo "NFSSTATUS {\"calls\": 10, \"jukebox_replies\": 0, \"dropped_replies\": 0}" ;;
+		static) echo "NFSSTATUS {\"calls\": 10, \"jukebox_replies\": 0, \"dropped_replies\": 0}" ;;
 		esac
 		;;
 	fail) [ -f "$T/fail-refused" ] && return 2; touch "$T/failed" ;;
@@ -108,7 +114,7 @@ class Watchdog(unittest.TestCase):
     def watch(self, scenario, workload, cap=60, wd=3, planned=''):
         (self.b.t / 'scenario').write_text(scenario)
         return self.b.run(WATCH_SERVE + workload + 'watch w6 "$T/out" $! %d %d %s; rc=$?\n'
-                          'echo "rc=$rc acted=$WD_ACTED failed_at=$W_FAILED_AT t0=$W_T0 planned=$PLANNED_AT"\n' % (cap, wd, planned))
+                          'echo "rc=$rc acted=$WD_ACTED failed_at=$W_FAILED_AT t0=$W_T0 planned=$PLANNED_AT phase=$W_PHASEC"\n' % (cap, wd, planned))
 
     def verdict(self, p):
         line = [l for l in p.stdout.splitlines() if l.startswith('rc=')][-1]
@@ -122,7 +128,7 @@ class Watchdog(unittest.TestCase):
         the watchdog fails the lifetime after HFS_NFS_WATCHDOG, never stops it."""
         p = self.watch('jukebox', blocked_writer())
         v = self.verdict(p)
-        self.assertEqual((v['rc'], v['acted']), ('0', 'fail'), p.stdout + p.stderr)
+        self.assertEqual((v['rc'], v['acted']), ('0', 'fail'), p.stdout + p.stderr + (self.b.t / 'out').read_text() + '\n'.join(p.calls))
         self.assertEqual(self.serve_calls(p), ['fail'])
         self.assertGreaterEqual(int(v['failed_at']) - int(v['t0']), 3)
         self.assertIn('no progress for', (self.b.t / 'e/watchdog.log').read_text())
@@ -140,8 +146,10 @@ class Watchdog(unittest.TestCase):
         self.assertEqual(self.serve_calls(p), [])
 
     def test_silence_with_jukebox_only_still_fails(self):
-        p = self.watch('jukebox', silent(8))
-        self.assertEqual(self.verdict(p)['acted'], 'fail', p.stdout)
+        """Nothing completes and only JUKEBOX replies rise: fail; the workload
+        stays silent after it, so hung follows after the grace."""
+        p = self.watch('jukebox', silent(10))
+        self.assertEqual(self.serve_calls(p), ['fail', 'hung'], p.stdout)
 
     def test_hung_after_grace_without_any_answer(self):
         """After fail: no completed operation and no nfs-status reply within
@@ -183,6 +191,69 @@ class Watchdog(unittest.TestCase):
         self.assertEqual(self.serve_calls(p), ['hold', 'fail'], p.stdout)
         self.assertEqual(v['acted'], 'fail')
         self.assertGreaterEqual(int(v['failed_at']) - int(v['planned']), 2)
+
+    def test_status_reply_without_progress_is_not_an_answer(self):
+        """After fail the admin socket still answers but nothing completes and
+        no non-JUKEBOX reply rises: the NFS path is stuck, so hung follows."""
+        p = self.watch('static', r'''(
+	while [ ! -f "$T/hung" ]; do sleep 0.1; done
+	echo "ERROR writer 1 write EIO 1.0" >> "$T/out"
+) &
+''')
+        self.assertEqual(self.serve_calls(p), ['fail', 'hung'], p.stdout)
+        self.assertEqual(self.verdict(p)['acted'], 'hung')
+
+    def test_planned_fail_arms_the_grace(self):
+        """W6.2: a planned fail that gets no answer within the grace goes to
+        hung at once, not after the next HFS_NFS_WATCHDOG."""
+        p = self.watch('mute', r'''(
+	for i in 1 2 3; do echo "PROGRESS writer $i write ok 1.0" >> "$T/out"; sleep 0.2; done
+	while [ ! -f "$T/hung" ]; do sleep 0.1; done
+	echo "ERROR writer 9 write EIO 1.0" >> "$T/out"
+) &
+''', wd=60, planned='3 fail')
+        self.assertEqual(self.serve_calls(p), ['fail', 'hung'], p.stdout)
+
+    def test_phase_c_daemon_rss_over_512_mib_fails_and_stops(self):
+        """Plan section 2, phase C: the daemon's RSS stays <= 512 MiB."""
+        (self.b.t / 'rss').write_text(str(512 * 1024 + 1))
+        p = self.watch('replies', blocked_writer(), wd=60)
+        self.assertEqual(self.serve_calls(p), ['fail'], p.stdout)
+        self.assertIn('phase=1', p.stdout)
+        self.assertIn('phase C: daemon RSS', (self.b.t / 'e/watchdog.log').read_text())
+
+    def test_phase_c_swap_in_use_fails_and_stops(self):
+        (self.b.t / 'swap').write_text('4')
+        p = self.watch('replies', blocked_writer(), wd=60)
+        self.assertEqual(self.serve_calls(p), ['fail'], p.stdout)
+        self.assertIn('phase=1', p.stdout)
+        self.assertIn('phase C: f3 swap', (self.b.t / 'e/watchdog.log').read_text())
+
+    def test_phase_c_unreadable_rss_or_swap_fails_closed(self):
+        for name in ('rss', 'swap'):
+            with self.subTest(name):
+                for f in ('rss', 'swap', 'n', 'failed', 'out', 'calls', 'hung'):
+                    (self.b.t / f).unlink(missing_ok=True)
+                (self.b.t / name).write_text('-')
+                p = self.watch('replies', blocked_writer(), wd=60)
+                self.assertEqual(self.serve_calls(p), ['fail'], p.stdout)
+                self.assertIn('phase=1', p.stdout)
+
+    def test_phase_c_breach_makes_the_workload_stop(self):
+        (self.b.t / 'scenario').write_text('replies')
+        (self.b.t / 'rss').write_text(str(600 * 1024))
+        p = self.b.run(WATCH_SERVE + r'''
+client() {
+	echo "PROGRESS writer 1 write ok 1.0"
+	while [ ! -f "$T/failed" ]; do sleep 0.1; done
+	echo "ERROR writer 2 write EIO 1.0"
+	echo 'RESULT {"error": "EIO", "ok": true}'
+}
+WATCHDOG=60
+workload 9-writer w6 60 60 a '' -- writer; echo "rc=$?"
+''')
+        self.assertIn('rc=1', p.stdout, p.stdout + p.stderr)
+        self.assertIn('STOP W6: phase C', p.stdout)
 
     def test_watchdog_value_is_respected(self):
         p = self.watch('jukebox', silent(5), wd=30)
@@ -342,72 +413,388 @@ class Driver(unittest.TestCase):
         self.assertIn('unsafe argument', p.stderr)
 
 
-ROLLBACK_FAKES = r'''
-serve() { log "serve $*"; }
-client() { log "client $*"; }
-rocky_tool() { log "rocky_tool $*"; }
-f3_tool() { log "f3_tool $*"; }
-rocky_start() { log rocky_start; }
-f3_snapshot() { cat "$T/snap"; }
-LAB=$T
-'''
+# --- the real steps against fake hosts --------------------------------------------
+#
+# The harness runs the real driver (main, run_step and every step function)
+# with ssh replaced by FAKE_SSH on PATH and vms.sh replaced in a copy of the
+# tools directory. FAKE_SSH answers like f3, Rocky and the guest, and logs
+# every remote command with what its stdin carried (a tool, a heredoc, a
+# binary) to $T/ssh.log, so a test can tell read-only calls from changes.
+
+FAKE_SSH = r"""#!PYTHON -S
+import hashlib, json, os, sys, time
+T = os.environ['T']
+cmd = sys.argv[-1]
+host = sys.argv[-2]
+data = sys.stdin.buffer.read() if not sys.stdin.isatty() else b''
+kind = None
+if data:
+    kind = json.load(open(T + '/kinds.json')).get(hashlib.sha256(data).hexdigest())
+    if kind is None:
+        kind = 'heredoc:' + data.decode(errors='replace').splitlines()[0]
+with open(T + '/ssh.log', 'a') as f:
+    f.write(json.dumps({'host': host, 'cmd': cmd, 'stdin': kind}) + '\n')
+args = cmd.split(' -- ', 1)[1].split() if ' -- ' in cmd else []
+apply = '--apply' in args
+st = T + '/state/'
+def get(name, default):
+    return open(st + name).read().strip() if os.path.exists(st + name) else default
+def put(name, value):
+    open(st + name, 'w').write(value)
+def out(text):
+    sys.stdout.write(text)
+    sys.stdout.flush()
+if kind in ('nfs7-serve.sh', 'nfs7-client.sh', 'nfs7-rocky.sh') and not args:
+    sys.exit(0)  # staged by cat, not run
+if kind == 'nfs7-serve.sh':
+    act = args[0]
+    if act == 'status':
+        n = int(get('status-n', '0')) + 1
+        put('status-n', str(n))
+        mode = get('mode', 'run')
+        out('LIFETIME life-1 MODE %s\nALIVE yes PID 7\nRSS 300000\nSWAP 0\n' % mode)
+        if mode == 'run':
+            out('NFSSTATUS {"calls": 9, "jukebox_replies": 1, "dropped_replies": 0, "refused_connections": %d, '
+                '"serving": true, "client": "172.31.254.2"}\n' % n)
+    elif apply and act == 'start':
+        put('mode', 'refuse-all' if '--refuse-all' in args else 'run')
+    elif apply and act in ('fail', 'hung'):
+        put('failed', '1')
+        if act == 'hung':
+            put('mode', 'refuse-all')
+    elif apply and act == 'stop' and '--restart' in args:
+        put('mode', 'run')
+    elif apply and act == 'stop' and '--then-refuse-all' in args:
+        put('mode', 'refuse-all')
+    sys.exit(0)
+if kind == 'nfs7-client.sh':
+    if args[0] != 'workload' or not apply:
+        sys.exit(0)
+    name = args[args.index('--') + 1]
+    if name == 'writer':
+        if os.path.exists(st + 'failed'):
+            os.unlink(st + 'failed')
+        for i in range(3):
+            out('PROGRESS writer %d write ok 1.0\n' % (i + 1))
+        deadline = time.time() + 60
+        while not os.path.exists(st + 'failed') and time.time() < deadline:
+            time.sleep(0.05)
+        out('ERROR writer 4 write EIO 1000.0\nRESULT {"error": "EIO", "ok": true}\n')
+    elif name == 'verify' and get('mode', 'run') == 'refuse-all':
+        out('ERROR verify 1 read EIO 10.0\nRESULT {"error": "EIO", "ok": false}\n')
+    else:
+        out('PROGRESS %s 1 op ok 1.0\nRESULT {"ok": true, "sha256": "ab", "wait_s": 1.0}\n' % name)
+    sys.exit(0)
+if kind == 'nfs7-rocky.sh':
+    sys.exit(3 if args[0] == 'pin-check' and os.path.exists(T + '/rocky-pinned') else 0)
+if kind in ('nfs7-net.sh', 'rocky-iormesh-check.sh'):
+    sys.exit(0)
+if kind == "heredoc:echo '== vm list'; vm list":
+    out(open(T + '/snap').read())
+    sys.exit(0)
+if kind == 'heredoc:c=/zroot/bhyve/rocky/rocky.conf':
+    out(open(T + '/f3pre').read())
+    sys.exit(0)
+if kind == "heredoc:echo '== uname'; uname -r":
+    out(open(T + '/rpre').read())
+    sys.exit(0)
+KERNEL = '5.14.0-741.33.1.el9_9.x86_64'
+answers = {
+    'test -e /var/tmp/hfs-nfs7-PINNED': (None, 0 if os.path.exists(T + '/f3-pinned') else 1),
+    'doas -n zrepl status --mode dump': ('job lab: done\n', 0),
+    'who': ('root pts/0\n', 0),
+    'true': ('', 0),
+    'uname -r': (KERNEL + '\n', 0),
+    'uname -a': ('FreeBSD hfs-test0\n', 0),
+    'ip -br link': ('enp0s6 DOWN 58:9c:fc:0a:55:02\n', 0),
+    'uname -r; findmnt -n -t nfs,nfs4 || true': (KERNEL + '\n', 0),
+}
+if cmd in answers:
+    text, rc = answers[cmd]
+    out(text or '')
+    sys.exit(rc)
+if cmd.startswith('doas -n grep -F'):
+    out('x: [bhyve devices: -s 0,hostbridge -s 5:0,virtio-net,tap0 -s 6:0,virtio-net,tap1]\n')
+elif cmd.startswith('mkdir -m 0755'):
+    out(hashlib.sha256(data).hexdigest() + '\n')
+elif '-test.list' in cmd:
+    out('TestSendQueueCountsUnacknowledgedBytes\n')
+elif '-test.run' in cmd:
+    out('=== RUN   TestSendQueueCountsUnacknowledgedBytes\n--- PASS: TestSendQueueCountsUnacknowledgedBytes (0.01s)\nPASS\n')
+elif cmd.startswith('doas -n zfs list'):
+    out('123\n')
+sys.exit(0)
+"""
+
+FAKE_SSH = FAKE_SSH.replace('PYTHON', sys.executable, 1)
+
+FAKE_VMS = r"""#!/bin/sh
+printf '{"host": "local", "cmd": "vms.sh %s", "stdin": null}\n' "$*" >> "$T/ssh.log"
+case "$*" in
+"--approved-action stop-rocky") cp "$T/snap-stopped" "$T/snap" ;;
+"--approved-action start-rocky") cp "$T/snap-running" "$T/snap" ;;
+esac
+exit 0
+"""
+
+F3_PRE = ('== switch list\nNAME TYPE\npublic standard\n== ifconfig\nem0\n== routes\n'
+          '== rocky.conf\nnetwork0_type: virtio-net\n== rocky.conf sha256\n%s\n== run dirs\n== zrepl\nState: done\n' % ('c' * 64))
+ROCKY_PRE = ('== uname\n5.14.0-741.33.1.el9_9.x86_64\n== grubby\n/boot/vmlinuz-5.14.0-741.33.1.el9_9.x86_64\n'
+             '== addr\n== route\n== podman\n== nfs mounts\n')
+STEPS = ['W0', 'W1', 'W2', 'W3', 'W4', 'W5', 'W5b', 'W5c', 'W6', 'W7', 'W8', 'W9']
+TOOL_KINDS = {'nfs7-net.sh', 'nfs7-rocky.sh', 'nfs7-serve.sh', 'nfs7-client.sh'}
+READ_ONLY_HEREDOCS = {"heredoc:echo '== vm list'; vm list", 'heredoc:c=/zroot/bhyve/rocky/rocky.conf',
+                      "heredoc:echo '== uname'; uname -r"}
+READ_ONLY_CMDS = [r'doas -n zrepl status --mode dump', r'test -e /var/tmp/hfs-nfs7-PINNED', r'who', r'true',
+                  r'uname -r', r'uname -a', r'ip -br link', r'uname -r; findmnt -n -t nfs,nfs4 \|\| true',
+                  r'doas -n grep -F "bhyve devices:" /zroot/bhyve/rocky/vm-bhyve\.log',
+                  r'doas -n zfs list -H -t snapshot -o guid -s creation \S+']
+
+
+def read_only(e):
+    """True for a call that cannot change f3, Rocky, f2 or the guest: a
+    tool's dry run, a reviewed read-only heredoc or check, a listed read."""
+    cmd, kind = e['cmd'], e['stdin']
+    if e['host'] == 'local':
+        return cmd == 'vms.sh --dry-run start-guest0'
+    if kind in TOOL_KINDS:
+        return cmd.startswith(('doas -n /bin/sh -s -- ', 'bash -s -- ')) and '--apply' not in cmd.split()
+    if kind == 'rocky-iormesh-check.sh':
+        return cmd == 'bash -s'
+    if kind in READ_ONLY_HEREDOCS:
+        return cmd in ('doas -n /bin/sh -s', 'bash -s')
+    if kind is None:
+        return any(re.fullmatch(r, cmd) for r in READ_ONLY_CMDS)
+    return False
+
+
+class Hosts:
+    """A temporary workstation: the tools directory (vms.sh faked), fake ssh,
+    an evidence directory, and the hosts' answers."""
+
+    def __init__(self, cleanup):
+        self.t = Path(tempfile.mkdtemp(prefix='nfs7-hosts-'))
+        cleanup(shutil.rmtree, self.t, True)
+        self.e, self.lab, fakebin = self.t / 'e', self.t / 'lab', self.t / 'bin'
+        for d in (self.lab, fakebin, self.t / 'state'):
+            d.mkdir()
+        for f in HERE.iterdir():
+            if f.name.startswith('nfs7-') or f.name == 'rocky-iormesh-check.sh':
+                shutil.copy(f, self.lab / f.name)
+        for name, body in (('vms.sh', FAKE_VMS), ('../bin/ssh', FAKE_SSH)):
+            (self.lab / name).write_text(body)
+            (self.lab / name).chmod(0o755)
+        for name in ('hbin', 'nft'):
+            (self.t / name).write_bytes(name.encode() * 10)
+        kinds = {sha(self.lab / f.name): f.name for f in self.lab.iterdir()}
+        kinds.update({sha(self.t / 'hbin'): 'homelabfs.bin', sha(self.t / 'nft'): 'nfsfront.test.bin'})
+        (self.t / 'kinds.json').write_text(json.dumps(kinds))
+        (self.t / 'snap-running').write_text(snap(rocky='Running (42)'))
+        (self.t / 'snap-stopped').write_text(snap())
+        (self.t / 'f3pre').write_text(snap(rocky='Running (42)') + F3_PRE)
+        (self.t / 'rpre').write_text(ROCKY_PRE)
+        self.world('running')
+        self.env = dict(os.environ, T=str(self.t), SCRIPT=str(SCRIPT), LABDIR=str(self.lab),
+                        PATH='%s:%s' % (fakebin, os.environ['PATH']), HFS_NFS_WATCHDOG='1',
+                        HFS_NFS_WATCHDOG_GRACE='1', HFS_NFS7_POLL='0', HFS_NFS7_MEM_RETRY='0',
+                        HFS_NFS7_MEM_WAIT='0', HFS_NFS7_REPL_WAIT='0')
+
+    def world(self, rocky, pinned=False):
+        shutil.copy(self.t / ('snap-%s' % rocky), self.t / 'snap')
+        for f in ('f3-pinned', 'rocky-pinned'):
+            (self.t / f).unlink(missing_ok=True)
+            if pinned:
+                (self.t / f).touch()
+
+    def bash(self, body, *args, timeout=240):
+        """Source the driver with this tools directory, then run BODY."""
+        prelude = 'source "$SCRIPT"\nLAB=$LABDIR\n'
+        return subprocess.run(['bash', '-c', prelude + body, 'nfs7-window.sh'] + list(args), text=True,
+                              capture_output=True, timeout=timeout, env=self.env, stdin=subprocess.DEVNULL)
+
+    def main(self, *args, timeout=240):
+        p = self.bash('main "$@"', *(list(args) + ['--run', RUN, '--evidence', str(self.e)]), timeout=timeout)
+        return p
+
+    def log(self):
+        f = self.t / 'ssh.log'
+        entries = [json.loads(l) for l in f.read_text().splitlines()] if f.exists() else []
+        f.unlink(missing_ok=True)
+        return entries
+
+    def journal(self):
+        f = self.e / 'journal'
+        return f.read_text().splitlines() if f.exists() else []
+
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def produce(cls):
+    """The whole window W0-W9 with --apply through the real steps. Returns
+    the hosts, per step the journal lines after it, and per step the calls."""
+    h = Hosts(cls.addClassCleanup)
+    p = h.main('plan', '--bin', str(h.t / 'hbin'), '--nfsfront-test', str(h.t / 'nft'), '--expect-slot', '6')
+    if p.returncode:
+        raise AssertionError(p.stderr)
+    after, logs = {}, {}
+    h.log()
+    for step in STEPS:
+        if step == 'W0':
+            p = h.main('preflight')
+        elif step == 'W9':
+            p = h.main('cleanup', '--apply')
+        else:
+            p = h.main('run', '--step', step, '--apply')
+        if p.returncode:
+            raise AssertionError('%s\n%s\n%s' % (step, p.stdout[-3000:], p.stderr[-2000:]))
+        after[step] = h.journal()
+        logs[step] = h.log()
+    return h, after, logs
+
+
+def calls(entries):
+    return ['%s %s' % (e['stdin'] or e['host'], ' '.join(e['cmd'].split(' -- ', 1)[-1].split())) for e in entries]
 
 
 class Rollback(unittest.TestCase):
-    def setUp(self):
-        self.b = Bash(self)
-        (self.b.t / 'e').mkdir()
-        vms = self.b.t / 'vms.sh'
-        vms.write_text('#!/bin/sh\necho "vms.sh $*" >> "$T/calls"\n')
-        vms.chmod(0o755)
+    """Rollback and W9 on journals the real steps wrote (never by hand)."""
 
-    def journal(self, *lines):
-        (self.b.t / 'e/journal').write_text(''.join('t intent %s\n' % l for l in lines))
+    @classmethod
+    def setUpClass(cls):
+        cls.h, cls.after, cls.logs = produce(cls)
 
-    def test_pinned_stop_rolls_nothing_back(self):
-        self.journal('W3', 'rocky-stopped', 'W5c', 'W6', 'vol w6')
-        p = self.b.run(ROLLBACK_FAKES + 'pin_state() { echo held; }\nrollback_all; echo rc=$?')
-        self.assertIn('rc=3', p.stdout)
-        self.assertEqual([c for c in p.calls if not c.startswith('f3_tool nfs7-serve.sh pin')], [])
-        self.assertIn('f3_tool nfs7-serve.sh pin --run %s --set --apply' % RUN, p.calls)
-        self.assertTrue((self.b.t / 'e/README.md').read_text().startswith('PINNED %s' % RUN))
+    def rollback(self, journal, rocky, pinned=False, apply=True):
+        h = self.h
+        h.world(rocky, pinned)
+        (h.e / 'journal').write_text('\n'.join(journal) + '\n')
+        h.log()
+        p = h.main('rollback', *(['--apply'] if apply else []))
+        return p, h.log()
 
-    def test_cut_short_window_rolls_back_in_reverse_order(self):
-        """STOP during W5 (guest started, result missing): stop the lab,
-        W3's rollback with Rocky stopped, then Rocky's start (memory rule)."""
-        self.journal('W1', 'W2', 'rocky-stopped', 'W3', 'W4', 'vol w6', 'W5', 'guest0-started')
-        (self.b.t / 'snap').write_text(snap())
-        p = self.b.run(ROLLBACK_FAKES + 'pin_state() { echo clear; }\nrollback_all; echo rc=$?')
-        self.assertIn('rc=0', p.stdout, p.stderr)
-        self.assertEqual(p.calls, ['serve stop --name w6 --pin clear --apply',
-                                   'vms.sh --approved-action stop-lab',
-                                   'f3_tool nfs7-net.sh rollback --run %s --pin-clear --apply' % RUN,
-                                   'rocky_start'])
+    def test_the_real_steps_journal_volume_w6_and_its_verdict(self):
+        w4 = self.after['W4']
+        self.assertIn('intent vol w6', ' '.join(w4))
+        self.assertEqual(len([l for l in self.after['W9'] if l.endswith(' intent vol w6')]), 1)
+        self.assertIn('result vol w6 passed', ' '.join(self.after['W7']))
+
+    def test_after_w7_rollback_stops_w6_and_its_dead_man(self):
+        p, log = self.rollback(self.after['W7'], 'running')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        c = calls(log)
+        self.assertIn('nfs7-serve.sh stop --run %s --name w6 --pin clear --apply' % RUN, c)
+        self.assertIn('nfs7-client.sh ns-down --run %s --apply' % RUN, c)
+        self.assertIn('W3 rollback skipped', p.stdout)
+
+    def test_after_a_stop_in_w6_rollback_stops_w6(self):
+        cut = self.after['W6']
+        cut = cut[:next(i for i, l in enumerate(cut) if 'intent W6-3-writer' in l) + 1]
+        p, log = self.rollback(cut, 'running')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('nfs7-serve.sh stop --run %s --name w6 --pin clear --apply' % RUN, calls(log))
+
+    def test_cut_short_w5_rolls_back_in_reverse_order(self):
+        """STOP during W5 (guest started, result missing): stop w6's dead-man,
+        stop the lab, W3's rollback with Rocky stopped, then Rocky's start."""
+        cut = self.after['W5']
+        cut = cut[:next(i for i, l in enumerate(cut) if 'intent guest0-started' in l) + 1]
+        p, log = self.rollback(cut, 'stopped')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        changes = [c for c, e in zip(calls(log), log) if not read_only(e)]
+        self.assertEqual(changes, ['nfs7-serve.sh stop --run %s --name w6 --pin clear --apply' % RUN,
+                                   'local vms.sh --approved-action stop-lab',
+                                   'nfs7-net.sh rollback --run %s --pin-clear --conf-sha %s --apply' % (RUN, 'c' * 64),
+                                   'local vms.sh --approved-action start-rocky'])
 
     def test_w3_rollback_skipped_while_rocky_runs(self):
-        self.journal('W3', 'rocky-stopped', 'rocky-started', 'W5c', 'W6', 'vol w6')
-        (self.b.t / 'snap').write_text(snap(rocky='Running (42)'))
-        p = self.b.run(ROLLBACK_FAKES + 'pin_state() { echo clear; }\nrollback_all; echo rc=$?')
-        self.assertIn('rc=0', p.stdout, p.stderr)
+        p, log = self.rollback(self.after['W5c'], 'running')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn('W3 rollback skipped', p.stdout)
-        self.assertIn('client ns-down --apply', p.calls)
-        self.assertIn('rocky_tool nfs7-rocky.sh rollback --run %s --apply' % RUN, p.calls)
-        self.assertFalse([c for c in p.calls if 'nfs7-net.sh' in c or c == 'rocky_start'])
+        c = calls(log)
+        self.assertIn('nfs7-rocky.sh rollback --run %s --apply' % RUN, c)
+        self.assertFalse([x for x in c if x.startswith('nfs7-net.sh') or 'start-rocky' in x])
 
-    def test_pin_state_fails_closed(self):
-        p = self.b.run('f3_snapshot() { return 1; }\npin_state')
-        self.assertEqual(p.stdout.strip(), 'held')
-        (self.b.t / 'snap').write_text(snap(rocky='Running (42)'))
-        p = self.b.run('f3_snapshot() { cat "$T/snap"; }\nF3=(false)\nrocky_tool() { return 2; }\npin_state')
-        self.assertEqual(p.stdout.strip(), 'held')
-        (self.b.t / 'snap').write_text(snap())
-        p = self.b.run('f3_snapshot() { cat "$T/snap"; }\nF3=(false)\npin_state')
-        self.assertEqual(p.stdout.strip(), 'clear', 'Rocky stopped and no f3 marker: no mount can exist')
+    def test_pinned_stop_rolls_nothing_back(self):
+        p, log = self.rollback(self.after['W8'], 'running', pinned=True)
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        changes = [c for c, e in zip(calls(log), log) if not read_only(e)]
+        self.assertEqual(changes, ['nfs7-serve.sh pin --run %s --set --apply' % RUN])
+        self.assertTrue((self.h.e / 'README.md').read_text().startswith('PINNED %s' % RUN))
 
-    def test_stop_clean_refused_while_pinned(self):
-        p = self.b.run(ROLLBACK_FAKES + 'pin_state() { echo held; }\nstop_clean w6; echo rc=$?')
-        self.assertIn('rc=3', p.stdout)
-        self.assertEqual(p.calls, [])
+    def test_w9_cleans_w6_after_it_passed(self):
+        c = calls(self.logs['W9'])
+        self.assertIn('nfs7-serve.sh cleanup --run %s --name w6 --pin clear --apply' % RUN, c)
+
+
+class DryRun(unittest.TestCase):
+    """Plan section 4: without --apply only read-only checks reach a host.
+    Every driver action runs as a dry run on every journal state the real
+    steps produced (each prefix of the full window's journal: an apply cut
+    short leaves a prefix, and W5's failure leaves a prefix too), with Rocky
+    running, stopped, and with the pin held. Prefixes that end in a workload
+    line ("intent W6-2-writer") are skipped: rollback and W9 read only step,
+    volume and guest lines (journaled, volumes), so they equal the prefix
+    before them. With the pin held both return before they read the journal
+    (section 5a), so the pinned worlds run on the full journal only."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.h, cls.after, cls.logs = produce(cls)
+
+    def test_the_classifier_sees_changes(self):
+        self.h.world('running')
+        (self.h.e / 'journal').write_text('\n'.join(self.after['W7']) + '\n')
+        self.h.log()
+        self.h.main('rollback', '--apply')
+        self.assertTrue([e for e in self.h.log() if not read_only(e)])
+
+    def test_every_action_on_every_journal_state(self):
+        h = self.h
+        full = self.after['W9']
+        states = h.t / 'states'
+        states.mkdir(exist_ok=True)
+        for k in range(len(full) + 1):
+            if k and re.search(r' (intent|result) W[0-9]+[bc]?-', full[k - 1]):
+                continue
+            (states / ('%04d' % k)).write_text(''.join(l + '\n' for l in full[:k]))
+        body = r"""
+APPLY=0 AF=() RUN=%s E=%s
+[ ! -e "$T/f3-pinned" ] || ls "$T"/states/* | head -n -1 | xargs rm -f
+mark() { printf '{"host": "mark", "cmd": "%%s", "stdin": null}\n' "$*" >> "$T/ssh.log"; }
+for j in "$T"/states/*; do
+	cp "$j" "$E/journal"
+	mark "rollback ${j##*/}"; (STEP=rollback; rollback_all) >/dev/null 2>&1
+	mark "w9 ${j##*/}"; (STEP=W9; w9) >/dev/null 2>&1
+done
+for s in %s; do
+	mark "step $s"; (STEP=$s; mkdir -p "$E/$s"; "$(step_fn "$s")") >/dev/null 2>&1
+done
+true
+""" % (RUN, h.e, ' '.join(STEPS))
+        for world in (('running', False), ('stopped', False), ('running', True), ('stopped', True)):
+            with self.subTest(world=world):
+                h.world(*world)
+                h.log()
+                p = h.bash(body, timeout=600)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                where, bad, seen = '', [], 0
+                for e in h.log():
+                    if e['host'] == 'mark':
+                        where = e['cmd']
+                        continue
+                    seen += 1
+                    if not read_only(e):
+                        bad.append('%s: %s %s' % (where, e['stdin'] or e['host'], e['cmd']))
+                self.assertGreater(seen, 50)
+                self.assertEqual(bad, [])
+        for action in (['rollback'], ['cleanup'], ['run', '--step', 'W7']):
+            with self.subTest(action=action):
+                h.world('stopped')
+                (h.e / 'journal').write_text(''.join(l + '\n' for l in full))
+                h.log()
+                h.main(*action)
+                self.assertEqual([e['cmd'] for e in h.log() if not read_only(e)], [])
 
 
 class Preflight(unittest.TestCase):
