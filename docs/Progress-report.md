@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-18 14:07Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-18 15:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -316,3 +316,4 @@ working mount.
 | 12-18 13:05 | f65 merged (kill while a file is created: volume opens again); g65 passed its review; S5 part 1 in its second review; lab tools in review round 5 | lab window still waits for f2 (f0, f1, f2 give no ping from the laptop since at least 12:16Z) | nothing to steer |
 | 12-18 13:35 | no merge; S5 part 1 passed its second safety review; d65, g65 and S5 part 1 wait for the long test run after f65 (crash tests 50 times under load) | lab window still waits for f2 | nothing to steer |
 | 12-18 14:07 | lab tool fixes from the second W0 merged (review round 5 passed); test run after f65 green, crash tests 50 times under load without a failure; d65 and g65 being brought up to date with main, then S5 part 1 | lab window: tools ready, waits only for f2 | nothing to steer |
+| 12-18 15:05 | d65 merged (more crash tests); g65 brought up to date; S5 part 1 waits behind both | my rule of one long test run after every storage merge made test-only merges queue for hours; lab window still waits for f2 | rule relaxed: test-only merges need no long run of their own; asked to use the idle capacity if the weekly usage allows |
