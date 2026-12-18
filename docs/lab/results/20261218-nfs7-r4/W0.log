@@ -1,0 +1,4 @@
+== W0 2026-12-18T18:09:07Z dry run
+W0: an hfs-nfs7-* directory exists that no record explains
+RESULT STOP W0 (dry run: nothing to roll back)
+W0 evidence: commands, output and UTC times of each read are in W0-preflight/ (f3.txt, rocky.txt, rocky-iormesh.txt, f3-net.txt, workstation.txt; rechecks r4-rechecks.txt, repl-recheck.txt); exit status: RESULT STOP W0 above, state.json W0 failed. The only failed check: the run-dirs check found f3:/var/tmp/hfs-nfs7-keep (fill r3's keep directory).

@@ -21,7 +21,9 @@
 #                  file (udev ID_NET_LINK_FILE), connection bound by MAC,
 #                  nothing listening on port 111 (R1);
 #                  with --with-nic also the interface with MAC
-#                  58:9c:fc:0a:55:02 (W1b, W5b)
+#                  58:9c:fc:0a:55:02, one, not enp0s5 (W5b: the initramfs
+#                  names the LAN NIC enp0s5f0 once slot 5 has two functions,
+#                  the real root's udev renames it by the .link file)
 #   lan-unpin      lan-pin's rollback: refused while network1 is present;
 #                  restores the connection's name binding, removes the
 #                  .link file; takes effect at the next clean reboot
@@ -432,6 +434,9 @@ lan_check() {
 	if [ "$WITH_NIC" = 1 ]; then
 		nic=$(new_if)
 		[ -n "$nic" ] || fail "no interface with MAC $MAC (network1)"
+		if [ "$(wc -l <<<"$nic")" != 1 ] || [ "$nic" = "$LAN_IF" ]; then
+			fail "MAC $MAC is on '$(tr '\n' ' ' <<<"$nic")', not on one interface other than $LAN_IF"
+		fi
 		say "network1: $nic (MAC $MAC)"
 	fi
 	say "PASS lan-check: $LAN_IP on $LAN_IF ($LAN_MAC), named by $file, connection $LAN_UUID bound by MAC"

@@ -12,10 +12,10 @@
 > mounts; 5a the mount pin; 6 the window step by step (W0-W9, W1b); 7
 > evidence; 8 rescue steps (R2, B1); 9 defaults chosen; 10 open questions.
 
-Status: round 4 (2026-12-18): fill r1 stopped on B1-B3
+Status: round 6 (2026-12-18): fill r1 stopped on B1-B3
 ([evidence](results/20261218-nfs7/README.md); fixed: [NFS7-lan-pin](NFS7-lan-pin.md)); B1-B3 pass on the real hosts.
 Fill r2 stopped on f2 down and B4 ([r2](results/20261218-nfs7-r2/README.md)); B4, R1, R2 and the W9
-record fixed ([NFS7-r2-fixes](NFS7-r2-fixes.md)); next a fresh fill r3. W1-W9 never ran. Read with [NFS-guest-path](../NFS-guest-path.md), [Lab-operations](../Lab-operations.md),
+record fixed ([NFS7-r2-fixes](NFS7-r2-fixes.md)); fill r3: W0 passed, W1-W3 applied, STOP at W4's dry run, rolled back ([r3](results/20261218-nfs7-r3/README.md)); dry runs fixed ([NFS7-r3-fixes](NFS7-r3-fixes.md)); fill r4 W0 stopped on r3's keep dir ([r4](results/20261218-nfs7-r4/README.md)), B5 fixed ([NFS7-r3-fixes](NFS7-r3-fixes.md#b5-fill-r4-w0-and-the-keep-directory)). Read with [NFS-guest-path](../NFS-guest-path.md), [Lab-operations](../Lab-operations.md),
 [Lab-replication](../Lab-replication.md), [Test-automation](../Test-automation.md).
 
 ## 0. Scope and hard rules
@@ -38,7 +38,7 @@ preserved; only reviewed fills run (the tools of §4 and W0's filled plan).
 |---|---|---|
 | f3: FreeBSD 15.1-RELEASE-p2, ~16 GiB RAM | PoC-f3-rocky, FreeBSD-test-lab | `uname -a`, `sysctl hw.physmem` |
 | Rocky: vm-bhyve VM `rocky`, 12 GiB, config `/zroot/bhyve/rocky/rocky.conf`, one virtio-net on the LAN switch | FreeBSD-test-lab, PoC-f3-rocky | `vm info rocky`, `sysrc -f rocky.conf -a` |
-| Rocky: stock kernel default, running `5.14.0-741.35.1.el9_9` (W0 r1, r2; 741.33.1 was zq3-r31's pin) | W0 r1, r2 | `uname -r`, `grubby --default-kernel` |
+| Rocky: stock kernel default, running `5.14.0-741.35.1.el9_9` (W0 r1-r3; 741.33.1 was zq3-r31's pin) | W0 r1-r3 | `uname -r`, `grubby --default-kernel` |
 | Lab guests `hfs-test0..2`, 2 GiB each, switch `hfslab` 172.31.253.1/24, no uplink | Lab-operations | `vm list`, `vm switch list` |
 | f3→f2 zrepl push every 10 min, lab subtree and Rocky | Lab-replication | `doas zrepl status --mode dump` |
 | `rocky.conf` still carries the frozen 9p `bhyve_options` (slot 0:7:0) | PoC-f3-rocky | `sysrc -f rocky.conf -n bhyve_options` |
@@ -331,7 +331,7 @@ bhyve has no PCI hot-plug: the NIC appears at W5b's start after W2's stop
   - `nfs7-net.sh nic-apply`: byte copy `rocky.conf` to
     `/var/tmp/hfs-nfs7-keep/<run>/rocky.conf.before` (mode 0600, outside
     the run directory, kept until the NIC and switch are rolled back; a
-    second copy and its SHA-256 in `$E/W3/`), then `sysrc -f rocky.conf
+    second copy and its SHA-256 in `$E/W3/`, taken by W3 ([r3](NFS7-r3-fixes.md))), then `sysrc -f rocky.conf
     network1_type=virtio-net network1_switch=hfsnfs
     network1_mac=58:9c:fc:0a:55:02`. No other key changes; the frozen
     `bhyve_options` stays.

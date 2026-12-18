@@ -208,3 +208,102 @@ func TestRedoRefusesALostPayload(t *testing.T) {
 		}
 	}
 }
+
+// TestRedoRefusesALossAnEarlierRedoHides (S6, review k55s6 round 2,
+// BLOCKING 1 and 2; the reviewer's appendix B probes): the suffix holds w1,
+// a write that extends the file (the killed run applied it), then w2, a
+// partial write into block 1. The payload is lost outside the store before
+// the reopen: cut short, or removed. w1's redo extends the file again, so
+// a rule bounded by the current length would take block 1's lost bytes as
+// a torn write. The redo must refuse, with Trim on and off:
+//   - "cut then extended": rule 1b is bounded by L0, the payload's length
+//     when the redo first opened it (lowered by a Truncate the redo
+//     applies), not by the length the redo itself has grown;
+//   - "removed then extended": rule 1a alone refuses (the object still has
+//     sums), before w1 can recreate and extend the file.
+func TestRedoRefusesALossAnEarlierRedoHides(t *testing.T) {
+	cases := map[string]func(t *testing.T, payload string){
+		"cut then extended": func(t *testing.T, payload string) {
+			if err := os.Truncate(payload, BlockSize+10); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"removed then extended": func(t *testing.T, payload string) {
+			if err := os.Remove(payload); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, lose := range cases {
+		for _, trim := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/trim=%v", name, trim), func(t *testing.T) {
+				f := reuseOSFixture(t)
+				x := objectID(30)
+				f.apply(f.create("x", fsapi.Regular, x))
+				f.apply(f.write(x, 0, bytes.Repeat([]byte("A"), 2*BlockSize)))
+				f.store.Note(journalMark(f, 3, 2))
+				if err := f.store.flushLayer(t.Context(), false); err != nil {
+					t.Fatal(err)
+				}
+				w1 := f.write(x, 3*BlockSize, []byte("CCCCCCCCCC"))
+				f.apply(w1)
+				w2 := f.write(x, 2*BlockSize-10, []byte("BBBBBBBBBB"))
+				if err := f.store.Abandon(); err != nil {
+					t.Fatal(err)
+				}
+				lose(t, filepath.Join(f.dataDir, objectPath(x), "payload"))
+				f.config.Trim = trim
+				s, _, err := Reopen(t.Context(), f.data, f.journal, f.config, f.position())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = s.Abandon() }()
+				err = s.ApplyAt(t.Context(), w1, journalMark(f, 4, 3))
+				if err == nil {
+					err = s.ApplyAt(t.Context(), w2, journalMark(f, 5, 4))
+				}
+				if !errors.Is(err, ErrIntegrity) || s.RedoUnverified() != 0 {
+					t.Fatalf("redo err=%v unverified=%d, want a refusal", err, s.RedoUnverified())
+				}
+			})
+		}
+	}
+}
+
+// TestRedoRefusesARemovedPayloadWithSums (S6, review k55s6 round 2,
+// BLOCKING 1): rule 1a on its own. The payload is removed outside the
+// store and the suffix's write covers block 1 whole, so the redo merges
+// no block and rule 1b never runs. Only the sums the object still has
+// show that the file was lost (a Reclaim drops them first): the redo
+// refuses, with Trim on and off, instead of recreating an empty payload
+// whose block 0 then reads as damage.
+func TestRedoRefusesARemovedPayloadWithSums(t *testing.T) {
+	for _, trim := range []bool{false, true} {
+		t.Run(fmt.Sprintf("trim=%v", trim), func(t *testing.T) {
+			f := reuseOSFixture(t)
+			x := objectID(30)
+			f.apply(f.create("x", fsapi.Regular, x))
+			f.apply(f.write(x, 0, bytes.Repeat([]byte("A"), 2*BlockSize)))
+			f.store.Note(journalMark(f, 3, 2))
+			if err := f.store.flushLayer(t.Context(), false); err != nil {
+				t.Fatal(err)
+			}
+			w := f.write(x, BlockSize, bytes.Repeat([]byte("B"), BlockSize))
+			if err := f.store.Abandon(); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(f.dataDir, objectPath(x), "payload")); err != nil {
+				t.Fatal(err)
+			}
+			f.config.Trim = trim
+			s, _, err := Reopen(t.Context(), f.data, f.journal, f.config, f.position())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = s.Abandon() }()
+			if err = s.ApplyAt(t.Context(), w, journalMark(f, 4, 3)); !errors.Is(err, ErrIntegrity) {
+				t.Fatalf("redo over a removed payload with sums: %v", err)
+			}
+		})
+	}
+}

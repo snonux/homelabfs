@@ -385,7 +385,11 @@ The window tests' fake f3 and Rocky answer with W0's recording
 (`docs/lab/results/20261218-nfs7/W0-preflight/`) in the plan's phase states
 A, B and C, built by `tools/lab/nfs7_fixtures.py` with every edit listed in
 one table; `test_nfs7_fixtures.py` holds each fixture against the recording
-and walks W0 to W9 as dry runs through those states. Answers the recording
+and walks W0 to W9 as dry runs through those states. `test_nfs7_stepdry.py`
+runs the real serve and client tools in fake f3 and Rocky roots that keep
+their state, and checks each step's dry run (W4-W9, rollback) on what the
+previous apply left ([NFS7-r3-fixes](lab/NFS7-r3-fixes.md)); `test_nfs7_keep.py`
+runs W0's keep check on fill r4's real reads (B5). Answers the recording
 lacks (`ip -o` forms, `GENERAL.CON-UUID`, `udevadm` after the pin, ...) are
 in `fx.NOT_RECORDED`, built from recorded values only. Its
 `NoHandWrittenHosts` scan reads the string literals of every

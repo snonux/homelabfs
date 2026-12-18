@@ -1,0 +1,77 @@
+# r4 read-only rechecks (Rocky after r3, keep dirs), 2026-12-18T18:09:29Z
+## Rocky: ssh (strict, rocky-known_hosts, HostKeyAlias=rocky) root@rocky.lan 'bash -s'
++ rpm -q nfs-utils rpcbind
+nfs-utils-2.5.4-45.el9.x86_64
+rpcbind-1.2.6-7.el9_8.1.x86_64
++ systemctl is-enabled rpcbind.socket rpcbind.service nfs-server
+disabled
+disabled
+disabled
+0
++ ss -Hlntu '( sport = :111 )'
++ wc -l
++ cat /etc/systemd/network/10-hfs-lan.link
++ grep -E 'MACAddress|Name'
+MACAddress=58:9c:fc:4c:38:84
+Name=enp0s5
++ nmcli -g connection.interface-name,802-3-ethernet.mac-address connection show 7e548eda-d2b1-4766-8c8c-98e331ac0e30
+
+58\:9C\:FC\:4C\:38\:84
++ udevadm info -q property /sys/class/net/enp0s5
++ grep ID_NET_LINK_FILE
+ID_NET_LINK_FILE=/etc/systemd/network/10-hfs-lan.link
++ ip -br link
+lo               UNKNOWN        00:00:00:00:00:00 <LOOPBACK,UP,LOWER_UP> 
+enp0s5           UP             58:9c:fc:4c:38:84 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+wg0              UNKNOWN        <POINTOPOINT,NOARP,UP,LOWER_UP> 
++ who
++ wc -l
+0
++ ls -la /var/tmp/hfs-nfs7-keep /var/tmp/hfs-nfs7-keep/nfs7-20261218-r3
+/var/tmp/hfs-nfs7-keep:
+total 4
+drwx------.  3 root root   30 Dec 18 17:48 .
+drwxrwxrwt. 44 root root 4096 Dec 18 17:53 ..
+drwx------.  2 root root   74 Dec 18 17:48 nfs7-20261218-r3
+
+/var/tmp/hfs-nfs7-keep/nfs7-20261218-r3:
+total 12
+drwx------. 2 root root   74 Dec 18 17:48 .
+drwx------. 3 root root   30 Dec 18 17:48 ..
+-rw-------. 1 root root  265 Dec 18 17:48 10-hfs-lan.link
+-rw-------. 1 root root 1371 Dec 18 17:48 dnf-assumeno.txt
+-rw-------. 1 root root  416 Dec 18 17:48 rocky.journal
+/var/tmp/hfs-nfs7-keep
++ ls -d /var/tmp/hfs-nfs7-keep
++ uptime
+ 20:09:29 up  2:16,  0 users,  load average: 0.00, 0.00, 0.00
+## f3: ssh f3 'sh -s' (doas -n for reads)
++ doas -n ls -la /var/tmp/hfs-nfs7-keep /var/tmp/hfs-nfs7-keep/nfs7-20261218-r3
+/var/tmp/hfs-nfs7-keep:
+total 19
+drwx------   3 root wheel   3 Dec 18 17:52 .
+drwxrwxrwt  96 root wheel 110 Dec 18 20:05 ..
+drwx------   2 root wheel   5 Dec 18 17:52 nfs7-20261218-r3
+
+/var/tmp/hfs-nfs7-keep/nfs7-20261218-r3:
+total 21
+drwx------  2 root wheel   5 Dec 18 17:52 .
+drwx------  3 root wheel   3 Dec 18 17:52 ..
+-rw-------  1 root wheel 501 Dec 18 17:52 net.journal
+-rw-------  1 root wheel 420 Oct 24 22:26 rocky.conf.before
+-rw-------  1 root wheel  65 Dec 18 17:52 rocky.conf.before.sha256
++ doas -n sha256 -q /var/tmp/hfs-nfs7-keep/nfs7-20261218-r3/rocky.conf.before
+c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581
++ doas -n cat /var/tmp/hfs-nfs7-keep/nfs7-20261218-r3/net.journal
+2026-12-18T15:52:05Z intent switch-apply
+2026-12-18T15:52:06Z result switch-apply rc=0
+2026-12-18T15:52:06Z intent nic-copy
+2026-12-18T15:52:06Z result nic-copy rc=0 sha256=c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581
+2026-12-18T15:52:06Z intent nic-apply
+2026-12-18T15:52:06Z result nic-apply rc=0
+2026-12-18T15:52:50Z intent rollback-conf
+2026-12-18T15:52:50Z result rollback-conf rc=0
+2026-12-18T15:52:50Z intent rollback-switch
+2026-12-18T15:52:51Z result rollback-switch rc=0
++ ls -d /var/tmp/hfs-nfs7-keep
+/var/tmp/hfs-nfs7-keep

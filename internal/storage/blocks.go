@@ -303,6 +303,20 @@ func (s *Store) readGroups(id fsapi.ObjectID, first, last uint64) (map[uint64]*g
 	return out, nil
 }
 
+// firstLength returns L0 of an object during the redo: its payload's
+// length the first time the redo opened it (length, recorded now), or
+// the value an earlier redo operation left (redoLength).
+func (s *Store) firstLength(id fsapi.ObjectID, length int64) int64 {
+	if v, ok := s.redoLength[id]; ok {
+		return v
+	}
+	if s.redoLength == nil {
+		s.redoLength = map[fsapi.ObjectID]int64{}
+	}
+	s.redoLength[id] = length
+	return length
+}
+
 // hasSums reports whether the object has any sum record in the index.
 func (s *Store) hasSums(id fsapi.ObjectID) (bool, error) {
 	if s.idx == nil {
@@ -430,19 +444,23 @@ func (s *Store) recreateReclaimed(ctx context.Context, id fsapi.ObjectID) error 
 // the refusal falls back to a rebuild from genesis), a mismatch is refused.
 //
 // buf holds one block, first; size is the file's length (bound in
-// applyPayload) and recorded the catalog's size of the object. The
-// mismatch counts as torn only when every byte the record gives the block
-// is inside the file: a torn pwrite never shortens a file, so a block that
-// reaches past the end of the file reads zeros where bytes were confirmed,
-// a loss that is refused (review k55s6 round 1, BLOCKING 1).
-func (s *Store) verifyPreImage(buf []byte, first uint64, size, recorded int64, recs map[uint64]*groupRecord) error {
+// applyPayload), recorded the catalog's size of the object and l0 the
+// payload's length when the redo first opened it, lowered by the redo's
+// Truncates (firstLength). The mismatch counts as torn only when every
+// byte the record gives the block is inside min(size, l0): a torn pwrite
+// never shortens the file the killed run left, so a block that reaches
+// past it reads zeros where bytes were confirmed, a loss that is refused
+// (review k55s6 round 1, BLOCKING 1). The bound is l0, not the current
+// length, because an earlier redo write can extend a file that was cut
+// (round 2, BLOCKING 2).
+func (s *Store) verifyPreImage(buf []byte, first uint64, size, recorded, l0 int64, recs map[uint64]*groupRecord) error {
 	err := verifyBlocks(buf, first, size, recs)
 	if err == nil || !s.redo || !s.config.Trim || !errors.Is(err, ErrIntegrity) {
 		return err
 	}
 	start := int64(first) * BlockSize
-	if start >= size || min(start+BlockSize, recorded) > size {
-		return fmt.Errorf("%w: block %d reaches past the payload's end %d (recorded size %d)", ErrIntegrity, first, size, recorded)
+	if limit := min(size, l0); start >= limit || min(start+BlockSize, recorded) > limit {
+		return fmt.Errorf("%w: block %d reaches past the payload's length %d at the redo's first open (recorded size %d)", ErrIntegrity, first, limit, recorded)
 	}
 	s.redoUnverified++
 	return nil
@@ -503,15 +521,23 @@ func (s *Store) applyPayload(ctx context.Context, op Operation) error {
 	// ends in the journal's state (S6: a trimmed journal cannot fall back
 	// to a rebuild when the redo refuses).
 	bound := oldSize
+	l0 := oldSize
 	if s.redo {
 		info, err := s.data.Stat(ctx, p)
 		if err != nil {
 			return err
 		}
 		bound = info.Size
+		l0 = s.firstLength(op.Object, bound)
 	}
 	if op.Kind == Truncate {
-		return s.truncatePayload(ctx, f, op.Object, bound, oldSize, op.Size)
+		if err := s.truncatePayload(ctx, f, op.Object, bound, oldSize, l0, op.Size); err != nil {
+			return err
+		}
+		if s.redo {
+			s.redoLength[op.Object] = min(l0, op.Size)
+		}
+		return nil
 	}
 	end := op.Offset + int64(len(op.Data))
 	size := max(oldSize, end, bound)
@@ -540,7 +566,7 @@ func (s *Store) applyPayload(ctx context.Context, op Operation) error {
 		if e != nil {
 			return e
 		}
-		if e = s.verifyPreImage(old, b, bound, oldSize, recs); e != nil {
+		if e = s.verifyPreImage(old, b, bound, oldSize, l0, recs); e != nil {
 			return e
 		}
 		copy(buf[start-base:], old)
@@ -578,7 +604,7 @@ func (s *Store) applyPayload(ctx context.Context, op Operation) error {
 func (s *Store) truncatePayload(ctx context.Context, f interface {
 	ReadAt(context.Context, []byte, int64) (int, error)
 	Truncate(context.Context, int64) error
-}, id fsapi.ObjectID, oldSize, recorded, size int64) error {
+}, id fsapi.ObjectID, oldSize, recorded, l0, size int64) error {
 	if size >= oldSize {
 		if err := f.Truncate(ctx, size); err != nil {
 			return err
@@ -599,7 +625,7 @@ func (s *Store) truncatePayload(ctx context.Context, f interface {
 		if e != nil {
 			return e
 		}
-		if e = s.verifyPreImage(old, block, oldSize, recorded, recs); e != nil {
+		if e = s.verifyPreImage(old, block, oldSize, recorded, l0, recs); e != nil {
 			return e
 		}
 		rec[block%GroupBlocks] = blockHash(old[:size%BlockSize])

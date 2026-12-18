@@ -436,6 +436,23 @@ if kind == 'nfs7-rocky.sh' and os.path.exists(T + '/rocky-unreachable'):
     sys.exit(255)  # ssh: Rocky cannot be reached
 if kind == "heredoc:echo '== vm list'; vm list" and os.path.exists(T + '/snap-fails'):
     sys.exit(255)  # ssh: the f3 snapshot cannot be read
+if os.path.exists(T + '/real') and kind in ('nfs7-serve.sh', 'nfs7-client.sh', 'homelabfs.bin', 'nfs7-client.py'):
+    # Real hosts' state (r3 W4): the tool runs in its host's fake root, and
+    # staging writes there, so a dry run sees only what earlier applies left.
+    import re, subprocess
+    side = 'rocky' if kind.startswith('nfs7-client') else 'f3'
+    root = open(T + '/root-' + side).read().strip()
+    text = data.decode().replace('\nROOT=\n', '\nROOT=%s\n' % root, 1).encode() if kind.endswith('.sh') else data
+    if args:
+        env = {'PATH': '%s/%s-bin:/usr/bin:/bin:/usr/sbin:/sbin' % (T, side), 'FAKE': '%s/%s-fake' % (T, side), 'LC_ALL': 'C'}
+        sys.exit(subprocess.run(['sh' if side == 'f3' else 'bash', '-s', '--'] + args, input=text, env=env).returncode)
+    path = root + re.search(r"cat >([^ ']+)", cmd).group(1)
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    open(path, 'wb').write(text)
+    os.chmod(path, 0o700 if kind == 'homelabfs.bin' else 0o600)
+    if kind == 'nfs7-client.py':
+        os.chmod(os.path.dirname(os.path.dirname(path)), 0o700)
+    sys.exit(0)
 if kind in ('nfs7-serve.sh', 'nfs7-client.sh', 'nfs7-rocky.sh') and not args:
     sys.exit(0)  # staged by cat, not run
 if kind == 'nfs7-serve.sh':
@@ -506,6 +523,9 @@ answers = {
     'ip -br link': (rec('links-C'), 0),
     'uname -r; findmnt -n -t nfs,nfs4 || true': (rec('kernel'), 0),
 }
+if cmd.startswith('doas -n cat /var/tmp/hfs-nfs7-keep/') and cmd.endswith('/rocky.conf.before'):
+    # W3's second copy: nic-apply's byte copy exists only after its apply.
+    answers[cmd] = (rec('conf-copy'), 0) if os.path.exists(st + 'nic') else ('', 1)
 if cmd in answers:
     text, rc = answers[cmd]
     out(text or '')
@@ -544,7 +564,8 @@ READ_ONLY_HEREDOCS = {"heredoc:echo '== vm list'; vm list", 'heredoc:c=/zroot/bh
 READ_ONLY_CMDS = [r'doas -n zrepl status --mode dump', r'test -e /var/tmp/hfs-nfs7-PINNED', r'who', r'true',
                   r'uname -r', r'uname -a', r'ip -br link', r'uname -r; findmnt -n -t nfs,nfs4 \|\| true',
                   r'doas -n grep -F "bhyve devices:" /zroot/bhyve/rocky/vm-bhyve\.log',
-                  r'doas -n zfs list -H -t snapshot -o guid -s creation \S+']
+                  r'doas -n zfs list -H -t snapshot -o guid -s creation \S+',
+                  r'doas -n cat /var/tmp/hfs-nfs7-keep/%s/rocky\.conf\.before' % RUN]
 
 
 def read_only(e):
@@ -603,7 +624,7 @@ class Hosts:
         for name, text in (('zrepl', fx.zrepl_dump()), ('kernel', fx.kernel() + '\n'),
                            ('devices-A', fx.devices_line('A')), ('devices-C', fx.devices_line('C')),
                            ('links-C', fx.ip_link_c()), ('guids.json', json.dumps(fx.guids())),
-                           ('who', fx.who()), ('guest-uname', fx.NOT_RECORDED['uname -a@hfs-test0'])):
+                           ('who', fx.who()), ('conf-copy', fx.conf_copy_r3()), ('guest-uname', fx.NOT_RECORDED['uname -a@hfs-test0'])):
             (rec / name).write_text(text)
         self.world('running')
         self.env = dict(os.environ, T=str(self.t), SCRIPT=str(SCRIPT), LABDIR=str(self.lab),
@@ -702,6 +723,18 @@ class Rollback(unittest.TestCase):
         (self.h.e / 'W9-README.2.md').write_text('kept')
         p = self.h.bash('E=%s; w9_readme' % self.h.e)
         self.assertEqual(p.stdout.strip(), str(self.h.e / 'W9-README.3.md'))
+
+    def test_w3_takes_the_second_copy(self):
+        """The plan's second copy in W3/ (r3's operator took it by hand):
+        f3's byte copy, read only, its SHA-256 W0's conf_sha."""
+        d = self.h.e / 'W3'
+        conf_sha = json.loads((self.h.e / 'W0-preflight/facts.json').read_text())['conf_sha']
+        self.assertEqual((d / 'rocky.conf.before').read_text(), fx.conf_copy_r3())
+        self.assertEqual((d / 'rocky.conf.before.sha256').read_text().strip(), conf_sha)
+        self.assertEqual(sha(d / 'rocky.conf.before'), conf_sha)
+        w3 = calls(self.logs['W3'])
+        self.assertIn('f3 doas -n cat /var/tmp/hfs-nfs7-keep/%s/rocky.conf.before' % RUN, w3)
+        self.assertFalse([e['cmd'] for e in self.logs['W3'] if 'rocky.conf.before' in e['cmd'] and not read_only(e)])
 
     def test_the_real_steps_journal_volume_w6_and_its_verdict(self):
         w4 = self.after['W4']
@@ -808,6 +841,41 @@ class Rollback(unittest.TestCase):
     def test_w9_cleans_w6_after_it_passed(self):
         c = calls(self.logs['W9'])
         self.assertIn('nfs7-serve.sh cleanup --run %s --name w6 --pin clear --apply' % RUN, c)
+
+
+class W3Copy(unittest.TestCase):
+    """W3's second copy fails closed: a byte copy that is not W0's, or an
+    earlier copy in W3/ that differs, stops W3; neither is overwritten."""
+
+    def setUp(self):
+        h = self.h = Hosts(self.addCleanup)
+        p = h.main('plan', '--bin', str(h.t / 'hbin'), '--nfsfront-test', str(h.t / 'nft'), '--expect-slot', '5:1')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        for step in ('W0', 'W1', 'W1b', 'W2'):
+            p = h.main('preflight') if step == 'W0' else h.main('run', '--step', step, '--apply')
+            self.assertEqual(p.returncode, 0, p.stdout[-2000:])
+
+    def test_dry_run_prints_the_copy(self):
+        p = self.h.main('run', '--step', 'W3')
+        self.assertEqual(p.returncode, 0, p.stdout[-2000:])
+        self.assertIn('+ copy f3:/var/tmp/hfs-nfs7-keep/%s/rocky.conf.before (read-only)' % RUN, p.stdout)
+        self.assertFalse((self.h.e / 'W3/rocky.conf.before').exists())
+
+    def test_a_byte_copy_other_than_w0s_stops_w3(self):
+        (self.h.t / 'rec/conf-copy').write_text(fx.conf_copy_r3() + fx.rocky_conf_file())
+        p = self.h.main('run', '--step', 'W3', '--apply')
+        self.assertEqual(p.returncode, 1, p.stdout[-2000:])
+        self.assertIn("is not W0's", p.stdout)
+        self.assertFalse((self.h.e / 'W3/rocky.conf.before').exists())
+
+    def test_an_earlier_copy_that_differs_is_kept(self):
+        d = self.h.e / 'W3'
+        d.mkdir()
+        (d / 'rocky.conf.before').write_text(fx.rocky_conf_file())
+        p = self.h.main('run', '--step', 'W3', '--apply')
+        self.assertEqual(p.returncode, 1, p.stdout[-2000:])
+        self.assertIn('exists and differs', p.stdout)
+        self.assertEqual((d / 'rocky.conf.before').read_text(), fx.rocky_conf_file())
 
 
 class DryRun(unittest.TestCase):
