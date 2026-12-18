@@ -21,6 +21,12 @@ type BoltOptions struct {
 	Timeout time.Duration
 	// Layout selects the format; nil is V1, the S3 index.
 	Layout *Layout
+	// Existing opens a file that must already be an index of Layout and
+	// writes nothing at open (storage step S5, R1): no bucket or marker is
+	// created; a missing bucket, an unknown one or another marker refuses
+	// (ErrVersion, ErrCorrupt). A store refused at R1 then keeps its
+	// index.db byte for byte.
+	Existing bool
 }
 
 type boltIndex struct {
@@ -41,6 +47,9 @@ func OpenBolt(path string, o BoltOptions) (Index, error) {
 		o.Timeout = time.Second
 	}
 	mmap := minMmap
+	if _, err := os.Stat(path); o.Existing && err != nil {
+		return nil, fmt.Errorf("open existing index: %w", err)
+	}
 	if info, err := os.Stat(path); err == nil && 2*info.Size() > int64(mmap) {
 		mmap = int(2 * info.Size())
 	}
@@ -49,6 +58,13 @@ func OpenBolt(path string, o BoltOptions) (Index, error) {
 		return nil, fmt.Errorf("open index: %w", err)
 	}
 	b := &boltIndex{db, layoutOr(o.Layout)}
+	if o.Existing {
+		if err = b.checkExisting(); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		return b, nil
+	}
 	err = b.Update(func(w Writer) error {
 		tx := w.(*boltTx).tx
 		for _, name := range b.layout.Buckets {
@@ -69,6 +85,30 @@ func OpenBolt(path string, o BoltOptions) (Index, error) {
 		return nil, err
 	}
 	return b, nil
+}
+
+// checkExisting is the read-only form of OpenBolt's initialization: every
+// bucket of the layout exists, no other one does, and the marker is the
+// layout's.
+func (b *boltIndex) checkExisting() error {
+	return b.db.View(func(tx *bolt.Tx) error {
+		for _, name := range b.layout.Buckets {
+			if tx.Bucket([]byte(name)) == nil {
+				return fmt.Errorf("%w: bucket %s missing", ErrCorrupt, name)
+			}
+		}
+		if err := tx.ForEach(func(name []byte, _ *bolt.Bucket) error { return b.layout.knownBucket(string(name)) }); err != nil {
+			return fmt.Errorf("%w: %v", ErrVersion, err)
+		}
+		v, ok, err := (&boltTx{tx, b.layout}).Get(Meta, FormatKey)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("%w: no format marker", ErrCorrupt)
+		}
+		return b.layout.checkFormat(v)
+	})
 }
 
 func (b *boltIndex) View(fn func(Reader) error) error {

@@ -104,11 +104,15 @@ func (r *Result) applyNew(ctx context.Context, h history, selection Selection, s
 				return eerr
 			}
 			if op != nil {
-				if err = r.Store.Apply(ctx, *op); err != nil {
+				if err = r.Store.ApplyAt(ctx, *op, h.mark(n, r.Slots+1)); err != nil {
 					return err
 				}
 				r.Slots++
+			} else {
+				r.Store.Note(h.mark(n, r.Slots))
 			}
+		} else {
+			r.Store.Note(h.mark(n, r.Slots))
 		}
 		seen[e.Record.Header.Operation] = sum
 		if err = hit(ctx, r.config, AfterApply); err != nil {

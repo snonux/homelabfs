@@ -6,11 +6,14 @@
 > acknowledged model; its hook x outcome table and findings (F1, F2,
 > fixed by task b65; d65's F3, fixed by task f65); the inventory of every
 > file the service creates outside the journal, each with its crash case
-> (task g65).
-> **When:** before S5 adds the journal mark to the record, when adding a
-> crash point or a file the store writes, or when touching segment rotation
-> or start.
-> **Sections:** how it works; file inventory; coverage table; findings; gaps.
+> (task g65). Since task k55 part 1 (S5) it also runs cases with storage
+> reuse on (`recover` arm, the S5 points, a seeded soak of them and the
+> trusted-checkpoint mutant).
+> **When:** when adding a crash point or a file the store writes, or when
+> touching segment rotation, start, the checkpoint record or the reuse of
+> the store.
+> **Sections:** how it works; file inventory; storage step S5 cases;
+> coverage table; findings; gaps.
 
 Task a65, 2026-12-18, cloud container (`uname -n`: `vm`), on main at
 `2781a8f6` (S4b complete).
@@ -120,6 +123,37 @@ point leaves the same state as a kill at the point before it.
 | Daemon files (`node.json`, `volume.json`, `fixture.json`; `workspaces/<uuid>/...` roots; replication journal root) | `writeNewJSON`: create O_EXCL, write, fsync, dir sync. `createPrivate`: mkdir, syncs | `inspectVolume` and `checkNode` at every serve | `initVolume` writes `volume.json` last, after the durable `VOLUME_INIT`. A kill before that leaves no volume: serve refuses, and so does a new Initialize on the preserved partial directory. Initialize had not returned, so nothing was acknowledged and no volume exists; g65 counts this refusal as correct, not as a finding. A leftover partial `workspaces/<uuid>` is never read, because the next start makes a new one | none in this harness, which serves through `fsservice.New`, not the daemon. The daemon's own child-kill test is `daemoncli/crash_test.go` |
 | Lifecycle lock | `flock` on `volume.json`; no file is created | - | the kernel releases it at the kill | - |
 
+## Storage step S5 cases (task k55 part 1)
+
+Additive (`reuse_test.go`, a `Reuse` flag on the case and the volume):
+
+- **Reuse mode.** Every start reuses the latest workspace with
+  `storage.Config.Reuse` on and a new serving generation; a refused reuse
+  rebuilds from genesis in the next workspace number. The reopen checks
+  every earlier workspace is preserved, then the model comparison and
+  `afterReopen` are the table's.
+- **Points.** `storage.commit-flushed` (after C1) and
+  `storage.commit-tail-covered` (after C2) run live. The recovery points
+  `recover.index-opened`, `index-pass`, `anchored`, `through-checked`,
+  `authorized`, `suffix-measured`, `redo-write`, `redo-committed` and
+  `serving` use the `recover` arm: a first child is killed at
+  `apply.before_apply` (hit 13 or 41): that durable frame is not yet
+  applied, so a journal suffix always follows its last committed record; a second child reuses the workspace and is killed
+  at the point. The parent then reopens (reuse or rebuild) and compares.
+- **Mutant.** `recover.trust-index` (an error skips R3 and the reuse's
+  index pass) is delegated to `TestTrustedCheckpointMutantsDie`. It must
+  fail on a stale checkpoint (the index of another history with the same
+  IDs) and on a corrupt one (one catalog record changed under a valid
+  record CRC). It does: the stale one serves names the volume never had;
+  the corrupt one is still caught by the service's own index check at
+  open. `TestReuseRefusesStaleAndCorrupt` shows the correct outcome for
+  both: a refusal, the kept `index.db` unchanged, and a rebuild that
+  matches the model.
+- **Soak.** `TestCrashSeedsReuse` runs `HFS_CRASH_SEEDS` seeds over the
+  S5 points with reuse on. `TestCrashSeeds` leaves those points to it.
+  60 seeds after the merge with d65, f65 and g65: 60 of 60 reached,
+  no failure.
+
 ## Coverage table
 
 One run of `go test -run TestCrashCoverage -v` (task g65, after merging d65 and f65). The committer
@@ -161,6 +195,15 @@ column) varies between runs.
 | progress.image-written (g65) | 1 | 1 | 0 | 0 |  |
 | progress.applied-tmp-empty (g65) | 1 | 1 | 0 | 0 |  |
 | progress.applied-tmp-written (g65) | 1 | 1 | 0 | 0 |  |
+| storage.commit-flushed (reuse) | 2 | 1 | 1 | 0 |  |
+| storage.commit-tail-covered (reuse) | 2 | 0 | 2 | 0 |  |
+| recover.index-opened (`replay`, `recover`) | 3 | 3 | 0 | 0 |  |
+| recover.index-pass ... recover.serving (8, `recover`) | 2 each | 2 each | 0 | 0 |  |
+| recover.trust-index | - | - | - | - | delegated: `TestTrustedCheckpointMutantsDie` |
+
+The S5 rows come from the run of task k55 (2026-12-18, `uname -n`: `vm`);
+the table also gained two reuse cases at `storage.commit-pages` and
+`storage.apply-merged`.
 
 Since task b65 (2026-12-18) every case also writes once more through the
 reopened service, stops it, reopens a second time and reads everything back
@@ -233,3 +276,7 @@ cases (see [Durability](../spec/Durability.md#interrupted-segment-rotation-task-
 - The progress cases plant the state that each publication step leaves
   behind. They do not kill a real publication, since only `SuspendRestart`
   publishes.
+- S5: pre-image logs, the flusher's own points and C7/C8 do not exist yet
+  (S5 plan status), so their points of plan 6.3 have no case. The
+  simulator way (a) with an index model that loses its last commit (plan
+  3 item 10) is not built either.

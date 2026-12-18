@@ -306,12 +306,10 @@ authenticated field (section 4.3).
 
 The history digest becomes a hash chain, `D(n) = SHA-256(D(n-1), length, frame,
 selected flag)`, so that 32 bytes carry it across a checkpoint (**D5**,
-accepted). Today it is one SHA-256 over all frames (`replay.go:235`), which
-cannot be continued once frames are trimmed. It is an in-process value: only
-`apply` computes it, `validationAuthorizer` ignores it, `BarrieredRestart`
-compares it in-process (`restart.go:34`), and no file or message carries it.
-`f55` has no code for it yet and should adopt the chain directly, so S5 need
-not rewrite it. Required property test: for random histories and every cut,
+accepted; built by k55 A1). The old flat SHA-256 could not be continued once
+frames are trimmed. Progress APPLIED records carry the prefix digest, so an
+older APPLIED record fails closed with `Stale` (S5 plan K20); S5 checkpoint
+marks carry it too. `f55`'s `AdvanceAppended` continues the chain. Required property test: for random histories and every cut,
 the carried value equals a full recomputation from the first frame.
 
 Pre-image log: a header (magic, major, volume, interval), then records of

@@ -89,7 +89,7 @@ func TestAppendHistoryEqualsReadHistory(t *testing.T) {
 		if h.sum != full.sum || h.bytes != full.bytes || !slices.Equal(h.selected, full.selected) || !slices.Equal(h.prefixes, full.prefixes) || len(h.entries) != len(full.entries) {
 			t.Fatalf("seed %d: incremental history differs from full recomputation", seed)
 		}
-		if [32]byte(h.digest.Sum(nil)) != full.sum {
+		if h.chain != full.sum {
 			t.Fatalf("seed %d: carried digest state differs", seed)
 		}
 	}
@@ -122,7 +122,7 @@ func TestAppendHistoryRefusesWhatReadHistoryRefuses(t *testing.T) {
 		if _, err := appendHistory(h, len(h.selected), tc.appended, tc.sel, c); err == nil {
 			t.Fatalf("%s: extension accepted", name)
 		}
-		if [32]byte(h.digest.Sum(nil)) != before || h.sum != before {
+		if h.chain != before || h.sum != before {
 			t.Fatalf("%s: refused extension changed the old history", name)
 		}
 	}
@@ -159,5 +159,52 @@ func TestAppendHistoryCountsHashed(t *testing.T) {
 	}
 	if got := workstats.Read().Sub(before).HashedBytes; got != want {
 		t.Fatalf("appendHistory counted %d hashed bytes, want %d", got, want)
+	}
+}
+
+// TestChainDigestFromAnchor (storage step S5, A1; design 4.1 property):
+// for random histories and every cut, folding ChainDigest over the frames
+// after the cut, from the digest carried at the cut, equals the full
+// recomputation; the prefix digest of a selected frame is the chain at
+// it; and changing any frame byte or selected flag changes the result.
+func TestChainDigestFromAnchor(t *testing.T) {
+	ctx := context.Background()
+	for seed := range uint64(100) {
+		rng := rand.New(rand.NewPCG(seed, 5))
+		n := 1 + rng.IntN(40)
+		entries, selected, c := syntheticHistory(rng, n)
+		full, err := readHistory(ctx, &entrySlice{slices.Clone(entries)}, selectionThrough(entries, selected, n), c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		flags := make([]bool, n)
+		for _, i := range full.selected {
+			flags[i] = true
+		}
+		chain := make([][32]byte, n+1)
+		for i := range n {
+			chain[i+1] = ChainDigest(chain[i], entries[i].Bytes, flags[i])
+		}
+		for cut := range n + 1 {
+			d := chain[cut]
+			for i := cut; i < n; i++ {
+				d = ChainDigest(d, entries[i].Bytes, flags[i])
+			}
+			if d != full.sum {
+				t.Fatalf("seed %d cut %d: chain from the anchor differs", seed, cut)
+			}
+		}
+		for k, i := range full.selected {
+			if full.prefixes[k] != chain[i+1] {
+				t.Fatalf("seed %d: prefix %d is not the chain at its frame", seed, k)
+			}
+		}
+		// Negative: one flipped bit or flag changes the digest.
+		i := rng.IntN(n)
+		b := slices.Clone(entries[i].Bytes)
+		b[rng.IntN(len(b))] ^= 1
+		if ChainDigest(chain[i], b, flags[i]) == chain[i+1] || ChainDigest(chain[i], entries[i].Bytes, !flags[i]) == chain[i+1] {
+			t.Fatalf("seed %d: a changed frame keeps its chain digest", seed)
+		}
 	}
 }

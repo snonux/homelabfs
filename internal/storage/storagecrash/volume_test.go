@@ -49,6 +49,8 @@ var profile = fsservice.ValidationProfile{Disposable: true, Name: "storage crash
 type volume struct {
 	Base      string
 	Selection apply.Selection
+	// Reuse: every start reuses the latest workspace (S5, reuse_test.go).
+	Reuse bool
 }
 
 // node is one process's view of the volume: its roots and its config.
@@ -177,6 +179,9 @@ func workspaceDir(base string, k uint64) string { return filepath.Join(base, fmt
 // journal), with a new reclamation policy (one per serving generation).
 func (n *node) start(k uint64) error {
 	n.t.Helper()
+	if n.v.Reuse {
+		return n.startReuse()
+	}
 	if err := os.Mkdir(workspaceDir(n.v.Base, k), 0o700); err != nil {
 		n.t.Fatal(err)
 	}

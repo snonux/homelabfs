@@ -23,6 +23,9 @@ func TestStorageNames(t *testing.T) {
 		// journal (docs/design/Storage-crash-harness.md, file inventory).
 		"storage.format-marker", "storage.format-dirs", "storage.index-created",
 		"storage.object-dir", "storage.object-identity", "storage.object-payload", "storage.payload-unlinked",
+		"storage.commit-flushed", "storage.commit-tail-covered",
+		"recover.index-opened", "recover.index-pass", "recover.anchored", "recover.through-checked", "recover.authorized",
+		"recover.suffix-measured", "recover.redo-write", "recover.redo-committed", "recover.serving", "recover.trust-index",
 	}
 	names := failpoint.StorageNames()
 	if fmt.Sprint(names) != fmt.Sprint(want) {

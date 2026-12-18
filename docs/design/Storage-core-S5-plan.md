@@ -9,12 +9,27 @@
 > already provide, the one floor mechanism that `105`/`8r3` extend with a
 > replica condition, the crash points for the a65 harness, what a restart
 > trusts, the rollback, the measurement and the open questions with defaults.
+> The status paragraph below says what part 1 built and what it did not.
 > **When:** before coding S5 or S6, when reviewing either, and before `105`
 > or `8r3` touch the trim. The design text decides; this plan only orders it.
 > **Sections:** 0 base and scope; 1 inventory; 2 the one trim mechanism;
 > 3 S5 change list; 4 S6 change list; 5 commit order; 6 durability: trust,
 > verification, crash points; 7 segment rotation and b65; 8 switches, gate,
 > rollback; 9 measurement; 10 open questions and defaults.
+
+**Status (2026-12-18, k55 part 1, branch `claude/worker-card-task-bizmtd`):**
+S5 is partly built, behind `storage.Config.Reuse` (off). Built: A1 (chain
+digest), A2 (journal mark, switch; no daemon key yet, K17), C1 and C2 in
+line in the committer, A7 (R1-R5, R7 without pre-images, R8, the K3
+fall back, K10 in nfsdev), and A8 for these (crash points, `recover` arm,
+mutants). Not built: the flusher as its own goroutine with F3 read-back,
+pre-image logs (A5, I3a, R6, R7 c/d), C7, C8, soft back-pressure, the
+index model crash mode (A3), the downgrade test, and acceptance 8.2-8.12
+with reuse on. Without pre-images, a block a lost interval changed in
+part refuses the reuse; the volume is then rebuilt from genesis. Reopen
+after 2,000 one-byte writes on the test container: 3.28 s with reuse off,
+2.72 s with it on. Most of the rest is three complete journal reads,
+bounded at S6. See section 10 (K17-K20).
 
 Task k55, plan only, 2026-12-18, cloud container (`uname -n`: `vm`), on
 `main` at `611ec1c` (S4a and S4b complete). Read: `docs/design/Storage-core.md`
@@ -132,8 +147,10 @@ segment; `Floor` and `NextFloor` stay none in every record S5 writes
    with `D(n) = SHA-256(D(n-1), length, frame, selected flag)`; carry it in
    `history`; f55's `AdvanceAppended` continues it. Property test of 4.1:
    for random histories and every cut, the carried value equals a full
-   recomputation. In-process only: no file or message carries it today
-   (design 4.1), so no golden changes; checked by `go test ./...`.
+   recomputation. No golden carries it, but the progress APPLIED records
+   carry the prefix digest (correction, review k55s5 round 1): an APPLIED
+   record written before the chain fails closed with `Stale`. Accepted
+   default for disposable volumes (K20); checked by `go test ./...`.
 2. **Journal mark at the cut.** The worker records `Through` (last frame of
    the interval, with chain digest, prefix digest, slots) and `Applied` in
    the cut's record. The a65 doc names this ("before S5 adds the journal
@@ -422,6 +439,10 @@ on ZFS with the default interval.
 | K14 | PREPARED frames on the single node. | `preparedHolder` exists even if the service writes none today; an unresolved PREPARED blocks the raise; a position it cannot read is `Unknown`. |
 | K15 | Pre-image logs and freed space under ZFS snapshots. | Counted in `G` (design 5.3); `o55` measures; no snapshot is ever destroyed. |
 | K16 | Restart-time target. | Asserted by work counters (2x plus a constant), not by wall time; wall time is reported. |
+| K17 | Daemon key for `Reuse` (K2) in part 1? | Deferred (smallest scope): the switch exists in `storage.Config`, `fsservice` and `nfsdev.OpenReusing`, for tests and `o55`; the daemon configuration is unchanged, so `TestNFSKeysAbsentChangeNothing` and `TestW1KeysAbsentChangeNothing` are untouched. |
+| K18 | The worker writes `sum` straight to the index (S4b), not through the layer. | Kept at S5 part 1. With reuse on, the sum records can be ahead of the record. Redo verifies every block it reads against them. A creation redone over an old payload drops that object's sums. The index syncs every transaction while reuse is on. |
+| K19 | D11 after an unclean stop only? | At every reuse (stronger). The service's own index verification at open runs as well. |
+| K20 | The chain digest (A1) changes the prefix digest in progress APPLIED records, also with reuse off. | Accepted (review k55s5 round 1): an APPLIED record from an older binary fails closed with `Stale` and the volume is rebuilt in a fresh workspace; only disposable volumes exist. The sum drop on a repeated creation (K18) is not gated on reuse either: on the default path the payload is reset there too, so its old sums are stale; `TestRedoCreationDropsLostSums` covers it. |
 
 Risks without a decision now: the redo path (R7) is the largest new code and
 the least exercised in service, so the crash soak runs R1-R9 three times in

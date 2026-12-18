@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -232,15 +233,43 @@ func open(ctx context.Context, dir string, configure func(*fsservice.Config) err
 	if err != nil {
 		return nil, err
 	}
-	base, err := v.openRoots(ctx, dir, workspace)
+	// Storage step S5 (K10): with Reuse on, the workspace the pointer
+	// names is opened again (a fresh serving generation over the same
+	// roots); a refused one is left in place and a new one replaces it.
+	kept := ""
+	if c.Storage.Reuse {
+		if kept, err = readReusePointer(dir); err != nil {
+			return nil, err
+		}
+	}
+	base, err := v.openRoots(ctx, dir, workspace, kept)
 	if err != nil {
 		return nil, err
 	}
 	c.Source, c.Reservations = v.roots[0], v.roots[1]
 	c.Workspace = fsservice.Workspace{ID: workspace, Data: v.roots[2], Journal: v.roots[3], Progress: v.roots[4]}
+	if c.Storage.Reuse {
+		c.FreshWorkspace = func(ctx context.Context) (fsservice.Workspace, error) {
+			id, e := freshID()
+			if e != nil {
+				return fsservice.Workspace{}, e
+			}
+			nb, roots, e := v.newWorkspace(ctx, dir, id)
+			if e != nil {
+				return fsservice.Workspace{}, e
+			}
+			base = nb
+			return fsservice.Workspace{ID: id, Data: roots[0], Journal: roots[1], Progress: roots[2]}, nil
+		}
+	}
 	v.Service, err = fsservice.New(ctx, c)
 	if err != nil {
 		return nil, fmt.Errorf("nfsdev: replay into workspace %s: %w", base, err)
+	}
+	if c.Storage.Reuse {
+		if err = writeReusePointer(dir, filepath.Base(base)); err != nil {
+			return nil, err
+		}
 	}
 	v.Info = v.Service.FrontendInfo()
 	return v, nil
@@ -272,15 +301,20 @@ func (v *Volume) lockVolume(dir string) error {
 
 // openRoots creates a fresh workspace and opens the source, reservation and
 // workspace roots in that order; v.Close closes them.
-func (v *Volume) openRoots(ctx context.Context, dir string, workspace fsapi.UUID) (string, error) {
+func (v *Volume) openRoots(ctx context.Context, dir string, workspace fsapi.UUID, kept string) (string, error) {
 	base := filepath.Join(dir, "workspaces", workspace.String())
-	paths := []string{filepath.Join(dir, "source"), filepath.Join(dir, "reservations"), filepath.Join(base, "data"), filepath.Join(base, "journal"), filepath.Join(base, "progress")}
-	if err := mkPrivate(base); err != nil {
-		return base, err
+	if kept != "" {
+		base = filepath.Join(dir, "workspaces", kept)
 	}
-	for _, name := range paths[2:] {
-		if err := mkPrivate(name); err != nil {
+	paths := []string{filepath.Join(dir, "source"), filepath.Join(dir, "reservations"), filepath.Join(base, "data"), filepath.Join(base, "journal"), filepath.Join(base, "progress")}
+	if kept == "" {
+		if err := mkPrivate(base); err != nil {
 			return base, err
+		}
+		for _, name := range paths[2:] {
+			if err := mkPrivate(name); err != nil {
+				return base, err
+			}
 		}
 	}
 	for _, name := range paths {
@@ -309,4 +343,75 @@ func (v *Volume) Close() error {
 		v.lock = nil
 	}
 	return err
+}
+
+// newWorkspace creates and opens a further fresh workspace (the S5
+// fallback after a refused reuse); v.Close closes its roots.
+func (v *Volume) newWorkspace(ctx context.Context, dir string, workspace fsapi.UUID) (string, []*vfs.OS, error) {
+	base := filepath.Join(dir, "workspaces", workspace.String())
+	if err := mkPrivate(base); err != nil {
+		return base, nil, err
+	}
+	var roots []*vfs.OS
+	for _, name := range []string{"data", "journal", "progress"} {
+		p := filepath.Join(base, name)
+		if err := mkPrivate(p); err != nil {
+			return base, nil, err
+		}
+		root, err := vfs.NewOS(ctx, p)
+		if err != nil {
+			return base, nil, err
+		}
+		v.roots = append(v.roots, root)
+		roots = append(roots, root)
+	}
+	return base, roots, nil
+}
+
+// reusePointer names the workspace a start with Reuse on serves from
+// (storage step S5, K10). It is written after a successful start; a
+// workspace it no longer names is preserved, never deleted.
+const reusePointer = "REUSE"
+
+func readReusePointer(dir string) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, "workspaces", reusePointer))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	name := strings.TrimSuffix(string(raw), "\n")
+	id, err := fsapi.ParseUUID(name)
+	if err != nil || id.String() != name {
+		return "", fmt.Errorf("nfsdev: %w: reuse pointer %q", fsapi.Invalid, raw)
+	}
+	if _, err = os.Stat(filepath.Join(dir, "workspaces", name, "data")); err != nil {
+		return "", fmt.Errorf("nfsdev: reuse pointer names a missing workspace: %w", err)
+	}
+	return name, nil
+}
+
+// writeReusePointer replaces the pointer durably: write, fsync, rename,
+// directory fsync.
+func writeReusePointer(dir, name string) error {
+	ws := filepath.Join(dir, "workspaces")
+	tmp := filepath.Join(ws, reusePointer+".tmp")
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(name + "\n")
+	err = errors.Join(err, f.Sync(), f.Close())
+	if err != nil {
+		return err
+	}
+	if err = os.Rename(tmp, filepath.Join(ws, reusePointer)); err != nil {
+		return err
+	}
+	d, err := os.Open(ws)
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
 }

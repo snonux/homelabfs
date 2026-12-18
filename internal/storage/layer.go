@@ -40,6 +40,16 @@ type layer struct {
 	// upper bound of the layer's memory, for the cut triggers.
 	keys, size int
 	since      time.Time // first change, for the dirty-time trigger
+	// payloads are the payload files written or truncated in the
+	// interval: C1 fsyncs them before the commit when Reuse is on (S5).
+	payloads map[fsapi.ObjectID]bool
+}
+
+func (l *layer) payload(id fsapi.ObjectID) {
+	if l.payloads == nil {
+		l.payloads = map[fsapi.ObjectID]bool{}
+	}
+	l.payloads[id] = true
 }
 
 func newLayer() *layer { return &layer{buckets: map[string]*btree.BTreeG[layerRec]{}} }
@@ -115,6 +125,10 @@ type layered struct {
 	epoch   uint64
 	job     *commitJob
 	trigger trigger
+	// mark is the journal position the catalog holds (S5, A2): the last
+	// selected frame applied or noted. A cut copies it into its record
+	// as Through and Applied; zero (none) before the first note.
+	mark index.Mark
 	// blind is a test mutant: the bucket whose layer records reads ignore.
 	blind string
 }

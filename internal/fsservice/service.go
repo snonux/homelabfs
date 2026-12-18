@@ -60,7 +60,7 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	ac.Workspace = c.Workspace.ID
 	ac.Authorizer = s.authorizer()
 	if restartApplied == nil {
-		s.applied, err = apply.Replay(ctx, c.Workspace.Data, c.Workspace.Journal, c.Workspace.Progress, reader, s.selection, ac)
+		s.applied, err = s.replayOrReuse(ctx, reader, ac)
 	} else {
 		s.applied, err = restartApplied.Reopen(ctx, c.Workspace.Data, c.Workspace.Journal, c.Workspace.Progress, reader, ac.Authorizer)
 	}

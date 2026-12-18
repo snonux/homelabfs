@@ -118,6 +118,41 @@ const (
 	// StoragePayloadUnlinked follows the unlink of a reclaimed payload,
 	// before the directory sync.
 	StoragePayloadUnlinked Name = "storage.payload-unlinked"
+
+	// Storage step S5 (docs/design/Storage-core-S5-plan.md 6.3, task k55
+	// part 1), reached only with storage.Config.Reuse on.
+
+	// StorageCommitFlushed follows C1: the interval's payload files are
+	// fsynced, the index not yet written.
+	StorageCommitFlushed Name = "storage.commit-flushed"
+	// StorageCommitTailCovered follows C2's check of the journal mark.
+	StorageCommitTailCovered Name = "storage.commit-tail-covered"
+	// RecoverIndexOpened follows R1: the kept index is open, its record
+	// read and checked against the store's identity.
+	RecoverIndexOpened Name = "recover.index-opened"
+	// RecoverIndexPass follows the index part of the pass (D11) at open.
+	RecoverIndexPass Name = "recover.index-pass"
+	// RecoverAnchored follows R2: the journal read and verified from the
+	// anchor (genesis while the floor is none).
+	RecoverAnchored Name = "recover.anchored"
+	// RecoverThroughChecked follows R3: the record's mark found in the
+	// journal with the same reference and chain digest.
+	RecoverThroughChecked Name = "recover.through-checked"
+	// RecoverAuthorized follows R4.
+	RecoverAuthorized Name = "recover.authorized"
+	// RecoverSuffixMeasured follows R5.
+	RecoverSuffixMeasured Name = "recover.suffix-measured"
+	// RecoverRedoWrite follows the redo of one selected effect (R7).
+	RecoverRedoWrite Name = "recover.redo-write"
+	// RecoverRedoCommitted follows R8, the one commit at the journal end.
+	RecoverRedoCommitted Name = "recover.redo-committed"
+	// RecoverServing precedes R9: the reused store is handed to the
+	// service.
+	RecoverServing Name = "recover.serving"
+	// RecoverTrustIndex is the trusted-checkpoint mutant: an error returned
+	// here skips R3 and the index pass (a stale or corrupt record is then
+	// trusted). Never enabled outside the harness's mutant tests.
+	RecoverTrustIndex Name = "recover.trust-index"
 )
 
 var storageNames = []Name{
@@ -129,6 +164,9 @@ var storageNames = []Name{
 	ReservationBeforeRemove, ReservationAfterRemove,
 	StorageFormatMarker, StorageFormatDirs, StorageIndexCreated,
 	StorageObjectDir, StorageObjectIdentity, StorageObjectPayload, StoragePayloadUnlinked,
+	StorageCommitFlushed, StorageCommitTailCovered,
+	RecoverIndexOpened, RecoverIndexPass, RecoverAnchored, RecoverThroughChecked, RecoverAuthorized,
+	RecoverSuffixMeasured, RecoverRedoWrite, RecoverRedoCommitted, RecoverServing, RecoverTrustIndex,
 }
 
 // StorageNames returns a fresh list of the storage crash points, apply

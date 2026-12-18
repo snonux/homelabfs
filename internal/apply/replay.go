@@ -3,12 +3,11 @@ package apply
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
 	"fmt"
-	"hash"
 	"io"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/index"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/storage"
@@ -108,11 +107,17 @@ type history struct {
 	selected []int
 	prefixes [][32]byte
 	sum      [32]byte
-	// digest is the running state of the history digest after the last
-	// entry and bytes the summed frame bytes, so an append-only extension
-	// continues them instead of rehashing (task f55, appendHistory).
-	digest hash.Hash
-	bytes  int64
+	// chain is the chain digest D(n) after the last entry (design D5,
+	// storage step S5 commit A1): D(0) is zero and
+	// D(n) = SHA-256(D(n-1), u64 length, frame bytes, selected flag).
+	// The history digest (sum) is D of the last frame and the prefix
+	// digest of a selected frame is D at that frame. bytes is the summed
+	// frame bytes. An append-only extension continues both from the
+	// carried values (task f55, appendHistory); carried is false only for
+	// a zero history.
+	chain   [32]byte
+	carried bool
+	bytes   int64
 }
 
 // Replay verifies a complete owner stream from genesis, obtains explicit trusted
@@ -179,11 +184,11 @@ func Replay(ctx context.Context, data, journal, progress storage.Filesystem, sou
 		if duplicate && old != identity {
 			return Result{}, fmt.Errorf("%w: operation identity reused with different effect", fsapi.Stale)
 		}
+		var op *storage.Operation
 		if n > 0 && !duplicate {
-			var op *storage.Operation
 			op, err = operation(ctx, s, h, entry, result.Slots+1)
 			if err == nil && op != nil {
-				err = s.Apply(ctx, *op)
+				err = s.ApplyAt(ctx, *op, h.mark(n, result.Slots+1))
 				if err == nil {
 					result.Slots++
 				}
@@ -191,6 +196,9 @@ func Replay(ctx context.Context, data, journal, progress storage.Filesystem, sou
 			if err != nil {
 				return Result{}, fmt.Errorf("apply source sequence %d: %w", entry.Reference.Position.Sequence, err)
 			}
+		}
+		if n == 0 || duplicate || op == nil {
+			s.Note(h.mark(n, result.Slots))
 		}
 		seen[entry.Record.Header.Operation] = identity
 		if err = hit(ctx, config, AfterApply); err != nil {
@@ -218,9 +226,8 @@ func readHistory(ctx context.Context, r entryReader, selection Selection, c Conf
 	if maxFrames < 1 || maxBytes < 1 || len(selection.Effects) == 0 || len(selection.Effects) > maxFrames {
 		return h, fsapi.Invalid
 	}
-	digest := sha256.New()
+	h.carried = true
 	selected := 0
-	var bytes int64
 	for {
 		e, err := r.Next(ctx)
 		if err == io.EOF {
@@ -229,31 +236,12 @@ func readHistory(ctx context.Context, r entryReader, selection Selection, c Conf
 		if err != nil {
 			return h, fmt.Errorf("read selected history: %w", err)
 		}
-		if len(h.entries) >= maxFrames || int64(len(e.Bytes)) > maxBytes-bytes {
+		if len(h.entries) >= maxFrames || int64(len(e.Bytes)) > maxBytes-h.bytes {
 			return h, fsapi.NoSpace
 		}
-		bytes += int64(len(e.Bytes))
-		if e.Reference.StreamKind != 1 || e.Reference.Reporter != nil || e.Reference.ReporterIncarnation != nil || e.Reference.Position.Volume != c.Storage.Volume || e.Reference.Position.Sequence != uint64(len(h.entries))+1 || (len(h.entries) > 0 && !sameHistory(e.Reference.Position, h.entries[0].Reference.Position)) {
-			return h, fmt.Errorf("%w: complete genesis owner history required", fsapi.Stale)
+		if selected, err = h.add(e, selected, selection, c); err != nil {
+			return h, err
 		}
-		_, _ = digest.Write(binary.BigEndian.AppendUint64(nil, uint64(len(e.Bytes))))
-		_, _ = digest.Write(e.Bytes)
-		workstats.Hashed(len(e.Bytes))
-		flag := byte(0)
-		if selected < len(selection.Effects) && selection.Effects[selected] == e.Reference {
-			h.selected = append(h.selected, len(h.entries))
-			selected++
-			flag = 1
-		} else if selected < len(selection.Effects) && selection.Effects[selected].Position.Sequence <= e.Reference.Position.Sequence {
-			return h, fmt.Errorf("%w: missing/conflicting selected effect", fsapi.Stale)
-		}
-		_, _ = digest.Write([]byte{flag})
-		if flag == 1 {
-			var sum [32]byte
-			copy(sum[:], digest.Sum(nil))
-			h.prefixes = append(h.prefixes, sum)
-		}
-		h.entries = append(h.entries, e)
 	}
 	if len(h.entries) == 0 || selected != len(selection.Effects) || h.entries[len(h.entries)-1].Reference != selection.Through {
 		return h, fmt.Errorf("%w: incomplete selected prefix", fsapi.Stale)
@@ -261,8 +249,7 @@ func readHistory(ctx context.Context, r entryReader, selection Selection, c Conf
 	if _, ok := h.entries[h.selected[0]].Record.Payload.(record.VolumeInit); !ok {
 		return h, fsapi.Invalid
 	}
-	copy(h.sum[:], digest.Sum(nil))
-	h.digest, h.bytes = digest, bytes
+	h.sum = h.chain
 	return h, nil
 }
 func sameHistory(a, b record.Position) bool { a.Sequence = 0; b.Sequence = 0; return a == b }
@@ -317,4 +304,16 @@ func effectIdentity(r record.Record) ([32]byte, error) {
 	}
 	workstats.Hashed(len(raw))
 	return sha256.Sum256(raw), nil
+}
+
+// mark is the journal mark of the n-th selected frame with slots applied
+// through it (storage step S5, A2): the frame, the chain digest at it
+// (history and selected-prefix digest are the same value for a selected
+// frame) and the slot count.
+func (h history) mark(n int, slots uint64) index.Mark {
+	return index.Mark{Frame: indexFrame(h.entries[h.selected[n]].Reference), History: h.prefixes[n], Prefix: h.prefixes[n], Slots: slots}
+}
+
+func indexFrame(f record.FrameRef) index.FrameRef {
+	return index.FrameRef{StreamKind: f.StreamKind, Reporter: f.Reporter, ReporterIncarnation: f.ReporterIncarnation, Position: f.Position, SHA256: f.SHA256}
 }

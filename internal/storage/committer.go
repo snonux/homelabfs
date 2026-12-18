@@ -3,7 +3,10 @@ package storage
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/failpoint"
@@ -72,7 +75,7 @@ func (l *layered) cut(clean bool) (*commitJob, error) {
 	}
 	l.epoch++
 	t := l.totals.clone()
-	rec := index.Checkpoint{Epoch: l.epoch, Totals: recordTotals(t), Clean: clean, Digests: l.digests}
+	rec := index.Checkpoint{Epoch: l.epoch, Through: l.mark, Applied: l.mark.Frame, Totals: recordTotals(t), Clean: clean, Digests: l.digests}
 	l.closing, l.current = l.current, newLayer()
 	l.job = &commitJob{layer: l.closing, record: rec, done: make(chan struct{})}
 	return l.job, nil
@@ -86,9 +89,15 @@ func recordTotals(t layerTotals) index.Totals {
 		LogicalBytes: index.Wide(t.bytes), OrphanBytes: index.Wide(t.orphanBytes)}
 }
 
-// commitIndex is C4 and C5 for one job, off the worker: it reads only the
-// closing layer, which nothing changes after its cut.
-func (l *layered) commitIndex(job *commitJob, hook func(string)) error {
+// commitIndexAfter is C4 and C5 for one job, off the worker: it reads
+// only the closing layer, which nothing changes after its cut. With S5's
+// switch on, before runs first (C1, C2) and a failure stops the commit.
+func (l *layered) commitIndexAfter(job *commitJob, hook func(string), before func() error) error {
+	if before != nil {
+		if err := before(); err != nil {
+			return err
+		}
+	}
 	raw, err := index.EncodeCheckpoint(job.record)
 	if err != nil {
 		return err
@@ -143,7 +152,11 @@ func (s *Store) finish(job *commitJob, err error) {
 
 // runCommit is the committer for one job.
 func (s *Store) runCommit(job *commitJob) {
-	err := s.cat.commitIndex(job, job.hook)
+	var before func() error
+	if s.config.Reuse {
+		before = func() error { return s.beforeCommit(job) }
+	}
+	err := s.cat.commitIndexAfter(job, job.hook, before)
 	s.mu.Lock()
 	s.finish(job, err)
 	job.hook("layer-dropped")
@@ -187,6 +200,11 @@ func (s *Store) startCommit(clean bool) (*commitJob, error) {
 	if last := s.PassStatus().Last.Finished; !last.IsZero() {
 		job.record.LastPass = fsapi.Timestamp{Seconds: last.Unix(), Nanoseconds: uint32(last.Nanosecond())}
 	}
+	// The journal mark is S5's (A2): with Reuse off the record stays as at
+	// S4b, with no mark (the default path unchanged).
+	if !s.config.Reuse {
+		job.record.Through, job.record.Applied = index.Mark{}, index.FrameRef{}
+	}
 	job.hook = s.hook()
 	job.hook("cut")
 	go s.runCommit(job)
@@ -196,7 +214,7 @@ func (s *Store) startCommit(clean bool) (*commitJob, error) {
 // maybeCut cuts after an apply that reached a trigger, when the previous
 // layer is committed. Callers hold s.mu.
 func (s *Store) maybeCut() {
-	if l := s.cat; l.closing == nil && l.err == nil && l.due() {
+	if l := s.cat; !s.redo && l.closing == nil && l.err == nil && l.due() {
 		_, _ = s.startCommit(false)
 	}
 }
@@ -279,4 +297,46 @@ func (s *Store) waitCommitted() {
 	if done != nil {
 		<-done
 	}
+}
+
+// beforeCommit is C1 and C2 of design 5.3 for one job when Reuse is on
+// (storage step S5), off the worker. C1 (I2): every payload file written
+// or truncated in the interval is fsynced by an fdatasync that begins
+// after the cut, so after its last write of the interval; a file
+// reclaimed since is gone and needs nothing (its directory was synced by
+// the reclaim). Created objects need nothing here: create syncs the
+// identity, payload and directories on the worker (S4 plan P11). The
+// flusher of design F1-F3 (portions, read-back) is not built at S5 part 1:
+// C1 does F1's fsync in line.
+//
+// C2: the record's journal mark only names frames the service has already
+// read back and verified (the store is applied only after f55's read-back
+// or a complete verification), so the tail covers T(K) by construction.
+// What C2 checks here is that the mark never goes back: its slot count is
+// at least the previous record's.
+func (s *Store) beforeCommit(job *commitJob) error {
+	ctx := context.Background()
+	for id := range job.layer.payloads {
+		p := objectPath(id) + "/payload"
+		f, err := s.data.Open(ctx, p, os.O_RDONLY, 0)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		err = f.Sync(ctx)
+		if e := f.Close(); err == nil {
+			err = e
+		}
+		if err != nil {
+			return fmt.Errorf("C1 payload sync %s: %w", p, err)
+		}
+	}
+	job.hook("commit-flushed")
+	if prev := s.committed.Load(); prev != nil && job.record.Through.Slots < prev.Through.Slots {
+		return fmt.Errorf("%w: C2: record %d marks slot %d behind record %d at %d", fsapi.IO, job.record.Epoch, job.record.Through.Slots, prev.Epoch, prev.Through.Slots)
+	}
+	job.hook("commit-tail-covered")
+	return nil
 }

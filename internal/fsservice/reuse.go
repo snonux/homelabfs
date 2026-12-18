@@ -1,0 +1,105 @@
+package fsservice
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+
+	"git.buetow.org/homelabfs/internal/apply"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/storage"
+)
+
+// Reuse of the store across a restart (storage step S5, plan 3 items 8
+// and 9, K3, K10). With Storage.Reuse off every start replays from genesis
+// into the fresh workspace it is given, as before S5. With it on:
+//
+//   - an empty workspace (no store marker) is formatted by a replay from
+//     genesis, as before;
+//   - a workspace that holds a store is reused through apply.Recover,
+//     which checks the index, the record's journal mark and the journal,
+//     and redoes the suffix;
+//   - a refusal (storage.ErrReuseRefused) while the floor is none falls
+//     back to a replay from genesis into a new workspace from
+//     Config.FreshWorkspace; the refused one is left as it is (preserved,
+//     never deleted). Without FreshWorkspace the refusal fails closed.
+//
+// The serving generation (Workspace.ID) is the caller's and changes with
+// every start even when the roots are reused: client handles of an
+// earlier start must stay stale.
+
+// ReuseStatus reports what the last start did with the kept store.
+type ReuseStatus struct {
+	// Enabled is Storage.Reuse.
+	Enabled bool
+	// Reused: the start served the kept store (R1-R9 passed).
+	Reused bool
+	// Refused is the reason a kept store was not reused ("" if none);
+	// the start then rebuilt from genesis in a fresh workspace.
+	Refused string
+	// Fallbacks counts rebuilds after a refusal in this service (0 or 1).
+	Fallbacks int
+}
+
+// Reuse returns the reuse outcome of this service's start.
+func (s *Service) Reuse() ReuseStatus {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reuse
+}
+
+func (s *Service) replayOrReuse(ctx context.Context, reader *segment.Reader, ac apply.Config) (apply.Result, error) {
+	w := s.config.Workspace
+	s.mu.Lock()
+	s.reuse.Enabled = s.config.Storage.Reuse
+	s.mu.Unlock()
+	if !s.config.Storage.Reuse {
+		return apply.Replay(ctx, w.Data, w.Journal, w.Progress, reader, s.selection, ac)
+	}
+	kept, err := holdsStore(ctx, w.Data)
+	if err != nil {
+		return apply.Result{}, err
+	}
+	if !kept {
+		return apply.Replay(ctx, w.Data, w.Journal, w.Progress, reader, s.selection, ac)
+	}
+	result, err := apply.Recover(ctx, w.Data, w.Journal, w.Progress, reader, s.selection, ac)
+	if err == nil {
+		s.mu.Lock()
+		s.reuse.Reused = true
+		s.mu.Unlock()
+		return result, nil
+	}
+	if !errors.Is(err, storage.ErrReuseRefused) || s.config.FreshWorkspace == nil {
+		return apply.Result{}, err
+	}
+	s.mu.Lock()
+	s.reuse.Refused, s.reuse.Fallbacks = err.Error(), s.reuse.Fallbacks+1
+	s.mu.Unlock()
+	fresh, ferr := s.config.FreshWorkspace(ctx)
+	if ferr != nil {
+		return apply.Result{}, fmt.Errorf("%w (fresh workspace for the rebuild: %v)", err, ferr)
+	}
+	if !fresh.ID.Valid() {
+		return apply.Result{}, fmt.Errorf("%w: invalid fresh workspace", err)
+	}
+	full, rerr := s.reader(ctx)
+	if rerr != nil {
+		return apply.Result{}, rerr
+	}
+	defer func() { _ = full.Close() }()
+	s.config.Workspace = fresh
+	ac.Workspace = fresh.ID
+	return apply.Replay(ctx, fresh.Data, fresh.Journal, fresh.Progress, full, s.selection, ac)
+}
+
+// holdsStore reports whether a workspace data root holds a store (its
+// format marker); an empty root is formatted by the replay.
+func holdsStore(ctx context.Context, data storage.Filesystem) (bool, error) {
+	_, err := data.Stat(ctx, "format.json")
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}

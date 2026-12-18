@@ -21,6 +21,13 @@ const (
 	// leaving an empty next segment; a second child starts the volume again
 	// and is killed at the hook inside that start's recovery (task b65).
 	armRestart = "restart"
+	// armRecover (task k55, S5): a first child with Reuse on is killed at
+	// apply.before_apply (CutNth): that durable frame is not yet applied,
+	// so the journal always has a suffix after the last committed record
+	// (at after_apply a cut could commit the frame before the kill); a
+	// second child reuses the workspace and is killed at the hook inside
+	// its recovery (recover.*).
+	armRecover = "recover"
 )
 
 // crashCase is one SIGKILL at the Nth hit of Hook.
@@ -42,6 +49,9 @@ type crashCase struct {
 	// step of apply's progress publication leaves (plantProgress, task
 	// g65). The service never publishes progress at S4.
 	Progress string
+	// Reuse runs the case with storage.Config.Reuse on (task k55, S5):
+	// every start reuses the latest workspace (reuse_test.go).
+	Reuse bool
 }
 
 func (c crashCase) name() string {
@@ -57,6 +67,9 @@ func (c crashCase) name() string {
 	}
 	if c.Progress != "" {
 		s += "/progress-" + c.Progress
+	}
+	if c.Reuse {
+		s += "/reuse"
 	}
 	return s
 }
@@ -74,6 +87,9 @@ func (c crashCase) row() failpoint.Name {
 // the hook is reached on the worker: the apply boundaries and the store's
 // own apply points all follow the journal fsync of that command.
 func (c crashCase) durable() bool {
+	if c.Arm == armRecover {
+		return true // the first child died at the apply of a durable frame; recovery redoes it
+	}
 	switch c.Hook {
 	case failpoint.ApplyBeforeApply, failpoint.ApplyAfterApply, failpoint.StorageOverlayBuilt,
 		failpoint.StoragePayloadWritten, failpoint.StorageSumUpdated, failpoint.StorageApplyMerged,
@@ -114,6 +130,9 @@ func latestWorkspace(base string) uint64 {
 // planted in the new data root; mutant keeps it there. A progress step
 // plants its leftover in the new progress root (task g65).
 func reopen(t *testing.T, v volume, mutant bool, progress string) (*node, error) {
+	if v.Reuse {
+		return reopenReuse(t, v, mutant)
+	}
 	reg, ctl := failpoint.NewForTesting()
 	n := attach(t, v, reg)
 	k := latestWorkspace(v.Base) + 1
@@ -198,15 +217,19 @@ func checkPreserved(v volume, k uint64) error {
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
-// crash runs the case's child (two for armRestart: the second serves no
-// command, so the model stays the first's) and returns the first's reports.
+// crash runs the case's child (two for armRestart and armRecover: the
+// second serves no command, so the model stays the first's) and returns
+// the first's reports.
 func crash(t *testing.T, v volume, c crashCase) (reports, error) {
 	first := c
 	if c.Arm == armRestart {
 		first = crashCase{Hook: "segment.after-create", Nth: c.CutNth, Arm: armLive, Seed: c.Seed, Ops: c.Ops}
 	}
+	if c.Arm == armRecover {
+		first = crashCase{Hook: failpoint.ApplyBeforeApply, Nth: c.CutNth, Arm: armLive, Seed: c.Seed, Ops: c.Ops, Reuse: true}
+	}
 	rep, err := runChild(t, v, first)
-	if err != nil || !rep.killed || c.Arm != armRestart {
+	if err != nil || !rep.killed || (c.Arm != armRestart && c.Arm != armRecover) {
 		return rep, err
 	}
 	second, err := runChild(t, v, c)
@@ -240,6 +263,7 @@ func ackedModel(ops []op, rep reports) (map[string][]byte, int, error) {
 // runCase runs one case end to end and returns its outcome.
 func runCase(t *testing.T, c crashCase, mutant bool) result {
 	v := format(t, t.TempDir())
+	v.Reuse = c.Reuse
 	rep, err := crash(t, v, c)
 	if err != nil {
 		return result{outFailed, err}

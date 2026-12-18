@@ -24,6 +24,29 @@ import (
 // identical semantic bytes and return without touching payloads or newer names.
 // A gap, stale revision or conflicting duplicate cannot advance the catalog.
 func (s *Store) Apply(ctx context.Context, op Operation) error {
+	return s.apply(ctx, op, nil)
+}
+
+// ApplyAt is Apply for an operation applied from the journal frame that
+// mark names (storage step S5, A2): the mark is recorded with the
+// operation's changes, before a cut can close the layer, so the next
+// checkpoint record names exactly the journal position its catalog
+// holds. A duplicate slot records nothing.
+func (s *Store) ApplyAt(ctx context.Context, op Operation, mark index.Mark) error {
+	return s.apply(ctx, op, &mark)
+}
+
+// Note records the journal mark of a selected frame that changes nothing
+// in the store (genesis, a duplicate effect): the next cut carries it.
+func (s *Store) Note(mark index.Mark) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cat != nil {
+		s.cat.mark = mark
+	}
+}
+
+func (s *Store) apply(ctx context.Context, op Operation, mark *index.Mark) error {
 	op = cloneOperation(op)
 	raw, err := operationBytes(op)
 	if err != nil {
@@ -112,6 +135,7 @@ func (s *Store) Apply(ctx context.Context, op Operation) error {
 		if err = s.applyPayload(ctx, op); err != nil {
 			return err
 		}
+		s.cat.current.payload(op.Object)
 	}
 	if op.Kind == Reclaim {
 		if err = s.removePayload(ctx, op.Object); err != nil {
@@ -124,6 +148,9 @@ func (s *Store) Apply(ctx context.Context, op Operation) error {
 		return err // the store stays closed: a rebuild serves again
 	}
 	s.position = op.Position
+	if mark != nil {
+		s.cat.mark = *mark
+	}
 	s.ready = true
 	s.lastApply.Store(time.Now().UnixNano())
 	s.maybeCut()

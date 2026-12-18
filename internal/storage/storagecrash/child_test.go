@@ -74,7 +74,7 @@ func TestCrashChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	ch := newChild(t, spec)
-	if ch.c.Arm == armRestart {
+	if ch.c.Arm == armRestart || ch.c.Arm == armRecover {
 		ch.arm()
 		if err := ch.n.start(latestWorkspace(spec.Volume.Base) + 1); err != nil {
 			t.Fatal(err)

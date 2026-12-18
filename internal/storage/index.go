@@ -6,6 +6,7 @@ import (
 	"math/bits"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/index"
 )
 
 // Running totals of the catalog (task 7z4, storage design step S2; since
@@ -105,6 +106,9 @@ type Committed struct {
 	Epoch  uint64
 	Clean  bool
 	Totals Totals
+	// Through is the journal mark the record names (S5, A2): the last
+	// selected frame whose changes the record's catalog holds.
+	Through index.Mark
 }
 
 // Committed returns the last committed checkpoint record without the
@@ -117,7 +121,7 @@ func (s *Store) Committed() (Committed, bool) {
 	}
 	t := rec.Totals
 	n := func(v uint64) int { return int(v) }
-	return Committed{Epoch: rec.Epoch, Clean: rec.Clean, Totals: Totals{Objects: n(t.Objects), Retired: n(t.Retired),
+	return Committed{Epoch: rec.Epoch, Clean: rec.Clean, Through: rec.Through, Totals: Totals{Objects: n(t.Objects), Retired: n(t.Retired),
 		Entries: n(t.Names + t.Removed), Receipts: n(t.Receipts), Names: n(t.Names), Removed: n(t.Removed), Pins: n(t.Pins),
 		ActivePins: n(t.ActivePins), Orphans: n(t.Orphans), Bytes: Bytes(t.LogicalBytes), OrphanBytes: Bytes(t.OrphanBytes)}}, true
 }

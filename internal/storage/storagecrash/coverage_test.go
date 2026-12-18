@@ -52,7 +52,7 @@ func tableCases() []crashCase {
 			cs = append(cs, crashCase{Hook: p, Nth: 1, Arm: armRestart, CutNth: cut, Seed: 1, Ops: ops})
 		}
 	}
-	return append(cs, fileCases(ops)...)
+	return append(append(cs, fileCases(ops)...), reuseCases()...)
 }
 
 // fileCases are task g65's cases: every step of the files the store creates
@@ -301,7 +301,7 @@ func TestCrashSeeds(t *testing.T) {
 func seedCases(seeds int) []crashCase {
 	var points []failpoint.Name
 	for _, name := range failpoint.StorageNames() {
-		if delegated[name] == "" && !startOnly[name] {
+		if delegated[name] == "" && !startOnly[name] && !reuseOnly(name) {
 			points = append(points, name)
 		}
 	}
