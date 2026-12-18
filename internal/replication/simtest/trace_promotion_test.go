@@ -490,6 +490,7 @@ func promoOwnerWorld(t *testing.T, seed uint64, rot Rotation, class string) (*Wo
 // machines (SN02), so each machine is the crashed A, the A' with intact RAM
 // and the B' once.
 func TestPromotionR01OwnerOriginTail(t *testing.T) {
+	t.Parallel()
 	for _, class := range promoOwnerClasses {
 		t.Run(class, func(t *testing.T) {
 			eachRotation(t, func(t *testing.T, seed uint64, rot Rotation) {
@@ -578,6 +579,7 @@ func promoOwnerMaterialize(t *testing.T, w *World, pair promotion.Pair, sv promo
 // frame of W's operation, so its tail adds nothing and W's disk is the
 // source; the pair is the former B and C, and the real controller serves.
 func TestPromotionR01RemoteOriginSource(t *testing.T) {
+	t.Parallel()
 	for _, class := range []string{"pending", "result"} {
 		t.Run(class, func(t *testing.T) {
 			eachRotation(t, func(t *testing.T, seed uint64, rot Rotation) {
@@ -605,6 +607,7 @@ func TestPromotionR01RemoteOriginSource(t *testing.T) {
 // caught by the oracle; an outside-R or replaced preferred node is refused.
 // Every class runs in every rotation of A, B and C (SN02).
 func TestPromotionR04LaggingReplicaAsA(t *testing.T) {
+	t.Parallel()
 	for _, class := range SeedClasses {
 		t.Run(class, func(t *testing.T) {
 			eachRotation(t, func(t *testing.T, seed uint64, rot Rotation) {
@@ -703,6 +706,7 @@ func promoLaggingServes(t *testing.T, tw *TransitionWorld, d selection.Decision)
 // closure's history passes CheckConcurrentHistory. Each replica machine is
 // the lost VM once.
 func TestPromotionR06OneVMThreeClosures(t *testing.T) {
+	t.Parallel()
 	for vm := range Rotations {
 		for _, unretained := range []bool{false, true} {
 			head := map[bool]string{false: "head-none", true: "head-owner"}[unretained]

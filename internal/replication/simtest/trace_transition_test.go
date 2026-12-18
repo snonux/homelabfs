@@ -53,6 +53,7 @@ func served(t *testing.T, tw *TransitionWorld, s transition.Status, err error, m
 // TestTransitionSeededClassesServe runs every seeded class over the eight
 // seeds without a crash, for every trigger.
 func TestTransitionSeededClassesServe(t *testing.T) {
+	t.Parallel()
 	for _, trigger := range runnable {
 		t.Run(fmt.Sprint(trigger), func(t *testing.T) {
 			eachClass(t, trigger, func(t *testing.T, tw *TransitionWorld) {
@@ -88,6 +89,7 @@ func atPoint(t *testing.T, i int, trigger transition.Trigger, point string) *Tra
 // controller launch), then the same attempt resumes to SERVING with exactly
 // one restart.
 func TestTransitionCrashControllerAtEveryFailpoint(t *testing.T) {
+	t.Parallel()
 	want := map[transition.Trigger]int{transition.TriggerSequencer: 104, transition.TriggerCold: 104, transition.TriggerPartner: 92}
 	for _, trigger := range runnable {
 		points := transition.ControllerPointsFor(trigger)
@@ -96,6 +98,7 @@ func TestTransitionCrashControllerAtEveryFailpoint(t *testing.T) {
 		}
 		for i, p := range points {
 			t.Run(fmt.Sprintf("%d/%s", trigger, p), func(t *testing.T) {
+				t.Parallel() // failpoints are independent worlds (task 365)
 				tw := atPoint(t, i, trigger, p)
 				tw.Begin()
 				tw.CrashAt = p
@@ -116,6 +119,7 @@ func TestTransitionCrashControllerAtEveryFailpoint(t *testing.T) {
 // persisted state and applies nothing twice. SEQUENCER and COLD have 76
 // points, PARTNER 42 (21 instances, I7's at the head slot's origin W).
 func TestTransitionCrashParticipantAtEveryFailpoint(t *testing.T) {
+	t.Parallel()
 	points := map[transition.Trigger][]string{transition.TriggerSequencer: ParticipantPoints(), transition.TriggerCold: ParticipantPoints(),
 		transition.TriggerPartner: PartnerParticipantPoints()}
 	if len(points[transition.TriggerSequencer]) != 76 || len(points[transition.TriggerPartner]) != 42 {
@@ -129,6 +133,7 @@ func TestTransitionCrashParticipantAtEveryFailpoint(t *testing.T) {
 	for _, trigger := range runnable {
 		for i, p := range points[trigger] {
 			t.Run(fmt.Sprintf("%d/%s", trigger, p), func(t *testing.T) {
+				t.Parallel() // failpoints are independent worlds (task 365)
 				tw := atPoint(t, i, trigger, p)
 				tw.Begin()
 				tw.CrashPart = p
@@ -148,6 +153,7 @@ func TestTransitionCrashParticipantAtEveryFailpoint(t *testing.T) {
 // log fail closed, the attempt does not continue, nothing new is activated
 // or served, and the recorded history (gated reads at B) passes the oracle.
 func TestTransitionTornTailFailsClosed(t *testing.T) {
+	t.Parallel()
 	points := []string{"D1.after-intent", "C1.after-effect", "S1.after-complete", "L1.after-intent", "M1.after-effect", "I1.before-intent", "V1.after-intent"}
 	for i, p := range points {
 		t.Run(p, func(t *testing.T) {
@@ -194,6 +200,7 @@ func firstOfPhase(id string) bool {
 // has not published the head, and otherwise has no instance; no guest is
 // stopped and the successor A' = A serves the selected cut.
 func TestTransitionPartnerRunsRC02b(t *testing.T) {
+	t.Parallel()
 	for _, class := range SeedClasses {
 		t.Run(class, func(t *testing.T) {
 			tw := NewTransition(New(t, 13), class, transition.TriggerPartner)
@@ -227,6 +234,7 @@ func TestTransitionPartnerRunsRC02b(t *testing.T) {
 // TestTransitionNegatives: each injected defect must be caught by the
 // oracle or by the R10 checks.
 func TestTransitionNegatives(t *testing.T) {
+	t.Parallel()
 	t.Run("lost-history", func(t *testing.T) {
 		for _, class := range []string{"published", "replied"} {
 			tw := NewTransition(New(t, 3), class, transition.TriggerSequencer)

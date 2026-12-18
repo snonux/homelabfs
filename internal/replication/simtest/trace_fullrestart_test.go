@@ -43,6 +43,7 @@ func restartReport(t *testing.T, s fullrestart.Status) admin.RecoveryEvidence {
 // selected without approval, identical across orders, equal to the RC13
 // survey of the same disks, and the history oracle passes.
 func TestFullRestartEveryOrderSelectsOneCut(t *testing.T) {
+	t.Parallel()
 	eachRestart(t, func(t *testing.T, rw *RestartWorld) {
 		if !rw.OutsideOnlyFragment() {
 			t.Fatal("no committed slot whose only durable fragment is on the outside origin D")
@@ -106,6 +107,7 @@ func (rw *RestartWorld) mustSelect(t *testing.T) fullrestart.Status {
 // survey bound. The closure is BLOCKED (missing-report, issued frontier
 // unknown) and nothing serves; A's return resumes it to the same cut.
 func TestFullRestartDelayedOwner(t *testing.T) {
+	t.Parallel()
 	eachRestart(t, func(t *testing.T, rw *RestartWorld) {
 		c := rw.Survey()
 		for _, n := range []Node{NodeE, NodeD, NodeC, NodeB} {
@@ -130,6 +132,7 @@ func TestFullRestartDelayedOwner(t *testing.T) {
 
 // TestFullRestartRestoredGuardRegistry is R09 step 7.
 func TestFullRestartRestoredGuardRegistry(t *testing.T) {
+	t.Parallel()
 	eachRestart(t, func(t *testing.T, rw *RestartWorld) {
 		rw.Broker.RestoreOlderCopy()
 		c := rw.Survey()
@@ -147,6 +150,7 @@ func TestFullRestartRestoredGuardRegistry(t *testing.T) {
 
 // TestFullRestartOutsideOriginNeverReturns is R09 step 8.
 func TestFullRestartOutsideOriginNeverReturns(t *testing.T) {
+	t.Parallel()
 	eachRestart(t, func(t *testing.T, rw *RestartWorld) {
 		c := rw.Survey()
 		for _, n := range []Node{NodeA, NodeB, NodeC, NodeE} {
@@ -179,6 +183,7 @@ func TestFullRestartOutsideOriginNeverReturns(t *testing.T) {
 // unreported slot as NO_EFFECT, loses acknowledged writes and the
 // preservation check catches it; the survey itself never selects there.
 func TestFullRestartFirstTwoUpPolicyIsCaught(t *testing.T) {
+	t.Parallel()
 	rw := NewRestart(New(t, seeds[0]), "replied", 0)
 	var naive fullrestart.Status
 	for _, g := range rw.contrib[NodeA].Grants {

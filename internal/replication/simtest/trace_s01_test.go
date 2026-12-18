@@ -118,6 +118,7 @@ type s01World struct {
 }
 
 func TestTraceS01RestoreRoutes(t *testing.T) {
+	t.Parallel()
 	for _, seed := range seeds {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			s := newS01(t, seed)

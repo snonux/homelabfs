@@ -665,6 +665,7 @@ func handedOff(t *testing.T, h *handoffWorld, s handoff.Status, err error, maxRe
 // TestHandoffServesWithWWritingThroughout is the SN17 A -> C handoff over
 // the eight seeds without a crash.
 func TestHandoffServesWithWWritingThroughout(t *testing.T) {
+	t.Parallel()
 	eachHandoff(t, func(t *testing.T, h *handoffWorld) {
 		s, err := h.Drive(1)
 		handedOff(t, h, s, err, 0)
@@ -681,6 +682,7 @@ func (h *handoffWorld) Header() handoff.Header { return h.header }
 // each of the 20 controller failpoints, for every seed, and resumes the same
 // attempt to OPEN with exactly one restart.
 func TestHandoffCrashAtEveryFailpoint(t *testing.T) {
+	t.Parallel()
 	points := handoff.Points()
 	if len(points) != 20 {
 		t.Fatalf("%d failpoints, want 20", len(points))
@@ -719,6 +721,7 @@ func interrupted(t *testing.T, h *handoffWorld, crash bool) {
 // the gated calls stay unanswered, reads stay unavailable, and the attempt
 // ends only SUPERSEDED by the crash-recovery transition.
 func TestHandoffInterruptedTransferNeverReopens(t *testing.T) {
+	t.Parallel()
 	for _, crash := range []bool{false, true} {
 		t.Run(fmt.Sprintf("crash=%v", crash), func(t *testing.T) {
 			eachHandoff(t, func(t *testing.T, h *handoffWorld) {
@@ -770,6 +773,7 @@ func TestHandoffInterruptedTransferNeverReopens(t *testing.T) {
 // ErrFallThrough, TestHandoffInterruptedTransferNeverReopens); these show
 // the oracle catches either history if a defect produced it.
 func TestHandoffNegativesRefuted(t *testing.T) {
+	t.Parallel()
 	eachHandoff(t, func(t *testing.T, h *handoffWorld) {
 		s, err := h.Drive(1)
 		handedOff(t, h, s, err, 0)

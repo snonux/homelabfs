@@ -12,6 +12,7 @@ import (
 // same SELECTED completes the slot. Together with the restart trace, where
 // only the receiver refuses, both sides of the bus check are exercised.
 func TestSenderRefusesAfterDroppingItsSession(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		w.Bus.Fault(hold(to("selected", NodeC)))
 		c := w.Submit(NodeC, "c", write("f", 0, "CC"))

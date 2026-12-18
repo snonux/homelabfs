@@ -142,6 +142,7 @@ func (pw *placementWorld) requirePendingRefused() {
 // S' = S + D; D then writes as an origin and stays outside R, the pair and
 // the recovery sources.
 func TestM01Admission(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		pw := newPlacement(t, w, placementMode{pendingD: true})
 		pw.write(NodeC)
@@ -182,6 +183,7 @@ func TestM01Admission(t *testing.T) {
 // M01.2: move C->D for V; catch-up from the pinned checkpoint plus the
 // suffix while all three origins keep writing.
 func TestM01Move(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		pw := newPlacement(t, w, placementMode{})
 		pw.workload("before")
@@ -235,6 +237,7 @@ func TestM01Move(t *testing.T) {
 // restarts in a new incarnation; the sender crashes and resumes from the
 // pin. No final chunk is fetched twice.
 func TestM01CrashDuringCatchup(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		pw := newPlacement(t, w, placementMode{})
 		pw.workload("before")
@@ -292,6 +295,7 @@ func (pw *placementWorld) stagedChunks() map[string]bool {
 // M01.3: A crashes during catch-up. The attempt ends before I6; the crash
 // path selects A'/B' from {B, C} with R(V) unchanged; D is never named.
 func TestM01SequencerCrashDuringCatchup(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		pw := newPlacement(t, w, placementMode{})
 		pw.workload("before")
@@ -318,6 +322,7 @@ func TestM01SequencerCrashDuringCatchup(t *testing.T) {
 // disk by the new incarnation), then after readiness: the readiness is void,
 // the attempt holds, and a re-install supersedes it.
 func TestM01TargetRestartVoidsReadiness(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		pw := newPlacement(t, w, placementMode{})
 		pw.workload("before")
@@ -352,6 +357,7 @@ func TestM01TargetRestartVoidsReadiness(t *testing.T) {
 // and S unchanged supersedes the stuck attempt, addresses A and B only and
 // reopens grants only at its own V1.
 func TestM01TargetLostAfterQuiesce(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		pw := newPlacement(t, w, placementMode{})
 		pw.workload("before")
@@ -401,6 +407,7 @@ func TestM01TargetLostAfterQuiesce(t *testing.T) {
 // placement attempt with a higher promise and activates from the old R; the
 // installed, never activated authority grants nothing.
 func TestM01F05SequencerCrashBeforeActivation(t *testing.T) {
+	t.Parallel()
 	for _, point := range []string{"I8.after-complete", "I3.after-intent", "I3.after-complete", "I4.before-intent"} {
 		t.Run(point, func(t *testing.T) {
 			each(t, func(t *testing.T, w *World) {
@@ -447,6 +454,7 @@ func TestM01F05SequencerCrashBeforeActivation(t *testing.T) {
 
 // M01.3: a node of S' does not answer I3: WAITING(install), no activation.
 func TestM01InstallWaits(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		pw := newPlacement(t, w, placementMode{})
 		pw.workload("before")
@@ -469,6 +477,7 @@ func TestM01InstallWaits(t *testing.T) {
 // M01.3: the I4 outcome is lost; a linearizable read decides and the
 // activation is applied exactly once.
 func TestM01ActivationOutcomeLost(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		pw := newPlacement(t, w, placementMode{})
 		pw.workload("before")
@@ -491,6 +500,7 @@ func TestM01ActivationOutcomeLost(t *testing.T) {
 // M01.3: A crashes after I4 and before V1. Crash recovery takes the new
 // activation: A'/B' come from {B, D}; C is no candidate.
 func TestM01SequencerCrashAfterActivation(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		pw := newPlacement(t, w, placementMode{})
 		pw.workload("before")
@@ -533,6 +543,7 @@ func (pw *placementWorld) shape() string {
 // the same activated authority and installed bytes as an uncrashed run, and
 // no participant applies a step twice.
 func TestM01ControllerFailpoints(t *testing.T) {
+	t.Parallel()
 	run := func(seed uint64, point string) string {
 		pw := newPlacement(t, New(t, seed), placementMode{})
 		pw.workload("before")
@@ -570,6 +581,7 @@ func TestM01ControllerFailpoints(t *testing.T) {
 // R(V2): D is refused as A', B' and handoff target. A second move for V2
 // makes D eligible.
 func TestM01TwoVolumeClosure(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		pw := newPlacement(t, w, placementMode{twoVolumes: true})
 		pw.workload("before")
@@ -694,6 +706,7 @@ func (pw *placementWorld) requireLostCopyHolds() {
 
 // M01.5: negatives, each with no reservation, allocation or install.
 func TestM01Negatives(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		pw := newPlacement(t, w, placementMode{})
 		pw.workload("before")
@@ -711,6 +724,7 @@ func TestM01Negatives(t *testing.T) {
 // quiesce gate and reopens grants at its own V1. The old plan is then
 // refused; a fresh plan is accepted.
 func TestF05PartnerReplacement(t *testing.T) {
+	t.Parallel()
 	for _, after := range []bool{false, true} {
 		t.Run(fmt.Sprintf("afterI6=%v", after), func(t *testing.T) {
 			each(t, func(t *testing.T, w *World) { partnerReplacement(t, w, after) })
@@ -777,6 +791,7 @@ func (pw *placementWorld) requireFreshPlan(p placement.Plan) {
 // F05.3: two placement plans for the same closure (C->D for V and for V2):
 // exactly one reserves; the other is refused, never merged.
 func TestF05TwoPlans(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		pw := newPlacement(t, w, placementMode{twoVolumes: true})
 		pw.workload("before")
@@ -819,6 +834,7 @@ func TestF05TwoPlans(t *testing.T) {
 // F05.4: a plan naming D while D's admission attempt is live is refused;
 // after admission it is accepted.
 func TestF05AdmissionVersusPlacement(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		pw := newPlacement(t, w, placementMode{pendingD: true})
 		pw.write(NodeC)
@@ -842,6 +858,7 @@ func TestF05AdmissionVersusPlacement(t *testing.T) {
 // placement attempt is live. (The handoff to D after a one-volume move is
 // in TestM01TwoVolumeClosure.)
 func TestF05WorkloadRelocation(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		pw := newPlacement(t, w, placementMode{})
 		pw.workload("before")
@@ -876,6 +893,7 @@ func TestF05WorkloadRelocation(t *testing.T) {
 // F05.6: A and B unreachable, C and D reachable: no pair forms from {C, D}
 // and the closure waits, before and after D is in R(V).
 func TestF05NoArbitraryPair(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, w *World) {
 		pw := newPlacement(t, w, placementMode{})
 		pw.workload("before")

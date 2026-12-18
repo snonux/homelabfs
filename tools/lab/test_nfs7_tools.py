@@ -1,0 +1,1100 @@
+"""Offline tests of the NFS7 window tools (task a55 phase 2).
+
+docs/lab/NFS7-window-plan.md sections 4, 5 and 5a. Nothing here contacts a
+host: each tool is fed on stdin, as the driver feeds it over ssh, with its
+`ROOT=` line pointed at a temporary tree, and every system command it calls
+(vm, sysrc, sha256, ifconfig, sysctl, pfctl, nmcli, nft, dnf, rpm, ip, ping,
+nc, daemon, sockstat, nsenter, unshare, mount, umount, homelabfs) is a fake
+on PATH that logs its call. Covered: every dry run (prints, changes
+nothing), every refusal the plan names, journal resume after an apply that
+was cut short, the mount pin, and the f3 side of the hard-mount watchdog
+(fail, hold, hung, refuse-all, the dead-man). Run with:
+
+    python3 -B -m unittest discover -s tools/lab -p 'test_nfs7_*.py' -v
+"""
+from pathlib import Path
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = Path(__file__).resolve().parent
+TOOLS = ['nfs7-net.sh', 'nfs7-rocky.sh', 'nfs7-serve.sh', 'nfs7-client.sh', 'nfs7-window.sh']
+POSIX = {'nfs7-net.sh', 'nfs7-serve.sh'}
+RUN = 'nfs7-20261218-r1'
+
+LOG = 'echo "$(basename "$0") $*" >> "$FAKE/calls"\n'
+COMMON = {
+    'sha256': LOG + 'sha256sum "$2" | cut -d" " -f1',
+    'sysctl': LOG + 'cat "$FAKE/forwarding" 2>/dev/null || echo 0',
+    'pfctl': LOG + 'case "$2" in info) echo "Status: Disabled";; *) :;; esac',
+    'sleep': 'exec /bin/sleep "$(awk -v s="$1" "BEGIN {print (s > 0.2) ? 0.2 : s}")"',
+}
+VM = LOG + '''case "$1 $2" in
+"list "*) cat "$FAKE/vm-list" ;;
+"switch list") printf 'NAME TYPE IFACE ADDRESS\\n'; cat "$FAKE/switches" 2>/dev/null ;;
+"switch create") echo "$5 standard vm-$5 $4" >> "$FAKE/switches"; echo "inet ${4%/*} netmask 0xffffff00" > "$FAKE/if-vm-$5" ;;
+"switch destroy") sed -i "/^$3 /d" "$FAKE/switches"; rm -f "$FAKE/if-vm-$3" ;;
+esac'''
+IFCONFIG = LOG + 'test -f "$FAKE/if-$1" && cat "$FAKE/if-$1"'
+SYSRC = '''#!/usr/bin/env python3
+import os, re, sys
+open(os.environ['FAKE'] + '/calls', 'a').write('sysrc ' + ' '.join(sys.argv[1:]) + '\\n')
+a = sys.argv[1:]
+f = a[a.index('-f') + 1]
+rest = [x for i, x in enumerate(a) if i not in (a.index('-f'), a.index('-f') + 1)]
+lines = open(f).read().splitlines()
+if rest[0] == '-n':
+    for l in lines:
+        k, _, v = l.partition('=')
+        if k == rest[1]:
+            print(v.strip('"'))
+    sys.exit(0)
+if rest[0] == '-a':
+    for l in lines:
+        k, _, v = l.partition('=')
+        print('%s: %s' % (k, v.strip('"')))
+    sys.exit(0)
+for kv in rest:
+    k, v = kv.split('=', 1)
+    lines = [l for l in lines if not l.startswith(k + '=')] + ['%s="%s"' % (k, v)]
+open(f, 'w').write('\\n'.join(lines) + '\\n')
+'''
+CONF = 'loader="uefi"\ncpu="4"\nmemory="12G"\nnetwork0_type="virtio-net"\nnetwork0_switch="public"\n' \
+       'bhyve_options="-s 7:0,virtio-9p,share=/x"\n'
+VMLOG = ('Dec 17 10:00:00:  [bhyve options: -c 4 -m 12G -AHPw -s 7:0,virtio-9p,share=/x]\n'
+         'Dec 17 10:00:00:  [bhyve devices: -s 0,hostbridge -s 31,lpc -s 4:0,virtio-blk,/dev/zvol/zroot/x '
+         '-s 5:0,virtio-net,tap0,mac=58:9c:fc:00:00:01]\n')
+
+
+def vm_list(rocky='Stopped'):
+    rows = ['NAME DATASTORE LOADER CPU MEMORY VNC AUTO STATE', 'rocky default uefi 4 12G - No ' + rocky]
+    rows += ['%s default uefi 2 2G - No Stopped' % n for n in ('freebsd', 'hfs-test0', 'hfs-test1', 'hfs-test2')]
+    return '\n'.join(rows) + '\n'
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+class Rig:
+    """A temporary root, a fake bin directory and a runner for one tool."""
+
+    def __init__(self, test, tool, fakes, base='/tmp'):
+        self.tmp = Path(tempfile.mkdtemp(prefix='nfs7-', dir=base))
+        test.addCleanup(shutil.rmtree, self.tmp, True)
+        self.root, self.fake, self.bin = self.tmp / 'root', self.tmp / 'fake', self.tmp / 'bin'
+        for d in (self.root, self.fake, self.bin):
+            d.mkdir()
+        for name, body in dict(COMMON, **fakes).items():
+            p = self.bin / name
+            p.write_text(body if body.startswith('#!') else '#!/bin/sh\n' + body + '\n')
+            p.chmod(0o755)
+        self.tool = tool
+        self.text = (HERE / tool).read_text().replace('\nROOT=\n', '\nROOT=%s\n' % self.root, 1)
+        assert ('ROOT=%s' % self.root) in self.text
+
+    def shell(self):
+        return ['sh', '-s', '--'] if self.tool in POSIX else ['bash', '-s', '--']
+
+    def run(self, *args, timeout=60, env=None):
+        e = {'PATH': '%s:/usr/bin:/bin:/usr/sbin:/sbin' % self.bin, 'FAKE': str(self.fake), 'LC_ALL': 'C'}
+        e.update(env or {})
+        calls = self.fake / 'calls'
+        calls.unlink(missing_ok=True)
+        p = subprocess.run(self.shell() + list(args), input=self.text, text=True, capture_output=True,
+                           env=e, timeout=timeout)
+        p.calls = calls.read_text().splitlines() if calls.exists() else []
+        return p
+
+    def path(self, rel):
+        p = self.root / rel.lstrip('/')
+        p.parent.mkdir(parents=True, exist_ok=True)
+        return p
+
+
+class Static(unittest.TestCase):
+    def test_parse_and_lint(self):
+        for tool in TOOLS:
+            with self.subTest(tool=tool):
+                shell = 'dash' if tool in POSIX and shutil.which('dash') else 'bash'
+                subprocess.run([shell, '-n', str(HERE / tool)], check=True)
+                if shutil.which('shellcheck'):
+                    subprocess.run(['shellcheck'] + (['-s', 'sh'] if tool in POSIX else []) + [str(HERE / tool)], check=True)
+
+    def test_never_forced(self):
+        """No tool sends SIGKILL, forces or lazily unmounts, or powers off."""
+        for tool in TOOLS + ['nfs7-client.py']:
+            text = '\n'.join(l for l in (HERE / tool).read_text().splitlines() if not l.lstrip().startswith('#'))
+            with self.subTest(tool=tool):
+                for bad in (r'kill\s+(-s\s+)?-?(9|KILL)\b', r'umount\s+(-[a-zA-Z]*[fl]|--force|--lazy)',
+                            r'vm\s+poweroff|bhyvectl|signal\.SIGKILL|os\.kill\([^)]*9\)'):
+                    self.assertIsNone(re.search(bad, text), bad)
+
+    def test_functions_are_short(self):
+        for tool in TOOLS:
+            lines = (HERE / tool).read_text().splitlines()
+            for i, line in enumerate(lines):
+                m = re.match(r'^([A-Za-z_]\w*)\(\) \{\s*$', line)
+                if m:
+                    end = lines.index('}', i)
+                    self.assertLess(end - i - 1, 50, '%s %s' % (tool, m.group(1)))
+
+
+# --- nfs7-net.sh -----------------------------------------------------------------
+
+class Net(unittest.TestCase):
+    def setUp(self):
+        self.r = Rig(self, 'nfs7-net.sh', {'vm': VM, 'ifconfig': IFCONFIG, 'sysrc': SYSRC})
+        self.conf = self.r.path('zroot/bhyve/rocky/rocky.conf')
+        self.conf.write_text(CONF)
+        self.r.path('zroot/bhyve/rocky/vm-bhyve.log').write_text(VMLOG)
+        (self.r.fake / 'vm-list').write_text(vm_list())
+        self.keep = self.r.root / 'var/tmp/hfs-nfs7-keep' / RUN
+
+    def run_net(self, *args):
+        return self.r.run(args[0], '--run', RUN, *args[1:])
+
+    def changed(self, p):
+        return [c for c in p.calls if re.match(r'(vm switch (create|destroy)|sysrc -f \S+ network)', c)]
+
+    def test_dry_run_passes_slot_check_and_changes_nothing(self):
+        p = self.run_net('dry-run', '--expect-slot', '6')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn('PASS slot check: network1 gets 0:6, free', p.stdout)
+        self.assertEqual(self.changed(p), [])
+        self.assertFalse(self.keep.exists())
+        self.assertEqual(self.conf.read_text(), CONF)
+
+    def test_slot_check_refusals(self):
+        cases = {
+            'no expect-slot': ((), VMLOG, CONF, 'cannot be determined'),
+            'plan disagrees': (('--expect-slot', '9'), VMLOG, CONF, 'network0 + 1 is 0:6'),
+            'slot in use': (('--expect-slot', '6'), VMLOG.replace('-s 31,lpc', '-s 6:0,ahci -s 31,lpc'), CONF, 'already used'),
+            'in bhyve_options': (('--expect-slot', '6'), VMLOG, CONF + 'bhyve_options="-s 6:0,virtio-rnd"\n', 'appears in bhyve_options'),
+            'no log line': (('--expect-slot', '6'), 'nothing\n', CONF, 'no bhyve options/devices line'),
+        }
+        for name, (extra, log, conf, msg) in cases.items():
+            with self.subTest(name):
+                self.r.path('zroot/bhyve/rocky/vm-bhyve.log').write_text(log)
+                self.conf.write_text(conf)
+                p = self.run_net('dry-run', *extra)
+                self.assertEqual(p.returncode, 1, p.stdout)
+                self.assertIn(msg, p.stderr)
+
+    def apply_all(self):
+        p = self.run_net('switch-apply', '--apply')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        p = self.run_net('nic-apply', '--apply', '--conf-sha', sha(self.conf))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p
+
+    def test_apply_journals_and_changes_exactly_three_keys(self):
+        self.apply_all()
+        self.assertIn('vm switch create -a 172.31.254.1/24 hfsnfs', self.r.run('status', '--run', RUN).stdout + (self.r.fake / 'switches').read_text().replace('hfsnfs standard vm-hfsnfs 172.31.254.1/24', 'vm switch create -a 172.31.254.1/24 hfsnfs'))
+        added = set(self.conf.read_text().splitlines()) - set(CONF.splitlines())
+        self.assertEqual(added, {'network1_type="virtio-net"', 'network1_switch="hfsnfs"', 'network1_mac="58:9c:fc:0a:55:02"'})
+        self.assertEqual((self.keep / 'rocky.conf.before').read_text(), CONF)
+        self.assertEqual(oct((self.keep / 'rocky.conf.before').stat().st_mode & 0o777), '0o600')
+        journal = (self.keep / 'net.journal').read_text()
+        for line in ('intent switch-apply', 'result switch-apply rc=0', 'intent nic-copy', 'intent nic-apply', 'result nic-apply rc=0'):
+            self.assertIn(line, journal)
+        self.assertLess(journal.index('intent nic-apply'), journal.index('result nic-apply'))
+
+    def test_nic_apply_refused_while_rocky_runs(self):
+        (self.r.fake / 'vm-list').write_text(vm_list('Running (4242)'))
+        p = self.run_net('nic-apply', '--apply', '--conf-sha', sha(self.conf))
+        self.assertEqual(p.returncode, 2)
+        self.assertIn('Rocky must be stopped', p.stderr)
+        self.assertEqual(self.conf.read_text(), CONF)
+
+    def test_nic_apply_refuses_without_or_wrong_w0_hash(self):
+        self.assertEqual(self.run_net('nic-apply', '--apply').returncode, 2)
+        p = self.run_net('nic-apply', '--apply', '--conf-sha', '0' * 64)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('changed since W0', p.stderr)
+
+    def test_switch_apply_refuses_foreign_switch_and_forwarding(self):
+        (self.r.fake / 'switches').write_text('hfsnfs standard vm-hfsnfs -\n')
+        self.assertIn('did not make it', self.run_net('switch-apply', '--apply').stderr)
+        (self.r.fake / 'switches').write_text('')
+        (self.r.fake / 'forwarding').write_text('1\n')
+        self.assertIn('forwarding', self.run_net('switch-apply', '--apply').stderr)
+
+    def test_nic_apply_resumes_after_cut_short(self):
+        """Cut short after the byte copy, before sysrc: a rerun applies."""
+        self.keep.mkdir(parents=True)
+        shutil.copy(self.conf, self.keep / 'rocky.conf.before')
+        (self.keep / 'rocky.conf.before.sha256').write_text(sha(self.conf) + '\n')
+        (self.keep / 'net.journal').write_text('t intent nic-copy\nt result nic-copy rc=0\nt intent nic-apply\n')
+        p = self.run_net('nic-apply', '--apply')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn('network1_switch="hfsnfs"', self.conf.read_text())
+
+    def test_nic_apply_resumes_after_cut_between_copy_and_hash(self):
+        """Cut after `cp -p`, before rocky.conf.before.sha256: the copy is
+        trusted only if it matches W0's --conf-sha; rollback converges."""
+        self.keep.mkdir(parents=True)
+        shutil.copy(self.conf, self.keep / 'rocky.conf.before')
+        (self.keep / 'net.journal').write_text('t intent nic-copy\n')
+        p = self.run_net('rollback', '--apply', '--pin-clear')
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn('no recorded SHA-256', p.stderr)
+        self.assertEqual(self.run_net('nic-apply', '--apply', '--conf-sha', '0' * 64).returncode, 1)
+        p = self.run_net('nic-apply', '--apply', '--conf-sha', sha(self.conf))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual((self.keep / 'rocky.conf.before.sha256').read_text().strip(), sha(self.keep / 'rocky.conf.before'))
+        p = self.run_net('rollback', '--apply', '--pin-clear')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.conf.read_text(), CONF)
+
+    def test_rollback_refusals(self):
+        self.apply_all()
+        p = self.run_net('rollback', '--apply')
+        self.assertEqual(p.returncode, 2)
+        self.assertIn('--pin-clear', p.stderr)
+        self.r.path('var/tmp/hfs-nfs7-PINNED').write_text('PINNED run %s since x\n' % RUN)
+        p = self.run_net('rollback', '--apply', '--pin-clear')
+        self.assertEqual(p.returncode, 3)
+        self.assertIn('PINNED', p.stderr)
+        (self.r.root / 'var/tmp/hfs-nfs7-PINNED').unlink()
+        (self.r.fake / 'vm-list').write_text(vm_list('Running (4242)'))
+        p = self.run_net('rollback', '--apply', '--pin-clear')
+        self.assertEqual(p.returncode, 2)
+        self.assertIn('Rocky must be stopped', p.stderr)
+        self.assertIn('network1_', self.conf.read_text())
+
+    def test_rollback_restores_and_destroys_switch(self):
+        self.apply_all()
+        p = self.run_net('rollback', '--apply', '--pin-clear')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.conf.read_text(), CONF)
+        self.assertIn('vm switch destroy hfsnfs', p.calls)
+        self.assertIn('result rollback-switch rc=0', (self.keep / 'net.journal').read_text())
+        # A second rollback (resume) finds nothing left to do.
+        p = self.run_net('rollback', '--apply', '--pin-clear')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.changed(p), [])
+
+    def test_rollback_after_cut_short_switch_apply(self):
+        """intent journaled, result missing, switch made: rollback undoes it."""
+        self.keep.mkdir(parents=True)
+        (self.keep / 'net.journal').write_text('t intent switch-apply\n')
+        (self.r.fake / 'switches').write_text('hfsnfs standard vm-hfsnfs 172.31.254.1/24\n')
+        (self.r.fake / 'if-vm-hfsnfs').write_text('inet 172.31.254.1 netmask 0xffffff00\n')
+        p = self.run_net('rollback', '--apply', '--pin-clear')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn('vm switch destroy hfsnfs', p.calls)
+
+    def test_switch_with_member_is_not_destroyed(self):
+        self.apply_all()
+        (self.r.fake / 'if-vm-hfsnfs').write_text('inet 172.31.254.1\n\tmember: tap5 flags=3\n')
+        p = self.run_net('rollback', '--apply', '--pin-clear')
+        self.assertEqual(p.returncode, 2)
+        self.assertIn('still has members', p.stderr)
+        self.assertNotIn('vm switch destroy hfsnfs', p.calls)
+
+    def test_rollback_dry_run_changes_nothing(self):
+        self.apply_all()
+        before = self.conf.read_text()
+        p = self.run_net('rollback', '--pin-clear')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn('+ cp -p', p.stdout)
+        self.assertEqual(self.changed(p), [])
+        self.assertEqual(self.conf.read_text(), before)
+
+
+# --- nfs7-rocky.sh ------------------------------------------------------------------
+
+ROCKY_FAKES = {
+    'rpm': LOG + 'test -f "$FAKE/nfs-utils" && echo nfs-utils-2.5.4-27.el9.x86_64 || exit 1',
+    'dnf': LOG + '''case "$*" in
+*assumeno*) cat "$FAKE/dnf-list"; exit 1 ;;
+"history info last") echo "Transaction ID : $(cat "$FAKE/dnf-id" 2>/dev/null || echo 41)" ;;
+*" -y install"*|"-y install"*) echo 42 > "$FAKE/dnf-id"; touch "$FAKE/nfs-utils" ;;
+esac''',
+    'needs-restarting': LOG + 'exit 0',
+    'systemctl': LOG + 'echo disabled',
+    'mount.nfs': 'exit 0',
+    'ip': LOG + '''case "$*" in
+"-o link show") echo "2: enp0s5: <UP> mtu 1500 link/ether 58:9c:fc:00:00:01"; echo "3: enp0s6: <DOWN> mtu 1500 link/ether 58:9c:fc:0a:55:02" ;;
+"route get 172.31.254.1") echo "172.31.254.1 dev enp0s6 src 172.31.254.2" ;;
+"route show default") echo "default via 192.168.1.1 dev enp0s5" ;;
+*) : ;;
+esac''',
+    'nmcli': LOG + '''case "$*" in
+"-t -f NAME connection show") cat "$FAKE/conns" 2>/dev/null ;;
+"connection add"*) echo hfsnfs >> "$FAKE/conns" ;;
+"connection delete hfsnfs") sed -i /^hfsnfs$/d "$FAKE/conns" ;;
+esac''',
+    'nft': LOG + '''case "$*" in
+"list table inet hfsnfs7") test -f "$FAKE/table" ;;
+"-f "*) touch "$FAKE/table" ;;
+"delete table inet hfsnfs7") rm -f "$FAKE/table" ;;
+"-a list chains") cat "$FAKE/chains" 2>/dev/null || true ;;
+"list chain inet hfsnfs7 out") echo "oifname enp0s6 counter packets $(cat "$FAKE/drops" 2>/dev/null || echo 0) bytes 0 drop" ;;
+esac''',
+    'ping': LOG + 'exit 0',
+    'nc': LOG + 'echo 1 > "$FAKE/drops"; exit 1',
+    'timeout': 'shift; exec "$@"',
+    'findmnt': 'exit 0',
+}
+DNF_OK = ''' Package        Architecture  Version            Repository   Size
+================================================================
+Installing:
+ nfs-utils      x86_64        1:2.5.4-27.el9     baseos       431 k
+Installing dependencies:
+ gssproxy       x86_64        0.8.4-6.el9        baseos       108 k
+
+Transaction Summary
+'''
+MOUNTINFO_PIN = '36 35 0:52 / /var/tmp/hfs-nfs7-%s/mnt-a rw,relatime shared:1 - nfs 172.31.254.1:/ rw,vers=3\n' % RUN
+MOUNTINFO_ROOT = '22 1 253:0 / / rw,relatime shared:1 - xfs /dev/mapper/rl-root rw\n'
+
+
+class Rocky(unittest.TestCase):
+    def setUp(self):
+        self.r = Rig(self, 'nfs7-rocky.sh', ROCKY_FAKES)
+        (self.r.fake / 'dnf-list').write_text(DNF_OK)
+        self.proc(1, MOUNTINFO_ROOT)
+        self.keep = self.r.root / 'var/tmp/hfs-nfs7-keep' / RUN
+        self.marker = self.r.root / 'var/tmp/hfs-nfs7-PINNED'
+        self.marker.parent.mkdir(parents=True, exist_ok=True)
+
+    def proc(self, pid, mountinfo):
+        d = self.r.path('proc/%d/mountinfo' % pid)
+        d.write_text(mountinfo)
+
+    def rk(self, *args):
+        return self.r.run(args[0], '--run', RUN, *args[1:])
+
+    def test_pin_check(self):
+        p = self.rk('pin-check')
+        self.assertEqual(p.returncode, 0, p.stdout)
+        self.assertIn('RESULT NOT PINNED', p.stdout)
+        # A mount from f3 in any process's namespace (not only the holder's).
+        self.proc(4711, MOUNTINFO_ROOT + MOUNTINFO_PIN)
+        p = self.rk('pin-check')
+        self.assertEqual(p.returncode, 3)
+        self.assertIn('PIN ? 4711 /var/tmp/hfs-nfs7-%s/mnt-a 172.31.254.1:/' % RUN, p.stdout)
+        self.assertFalse(self.marker.exists(), 'a dry pin-check writes no marker')
+        p = self.rk('pin-check', '--apply')
+        self.assertEqual(p.returncode, 3)
+        self.assertTrue(self.marker.read_text().startswith('PINNED run %s ' % RUN))
+        (self.r.root / 'proc/4711/mountinfo').unlink()
+        p = self.rk('pin-check', '--apply')
+        self.assertEqual(p.returncode, 0)
+        self.assertFalse(self.marker.exists())
+
+    def test_pin_check_fails_closed(self):
+        shutil.rmtree(self.r.root / 'proc')
+        self.assertEqual(self.rk('pin-check').returncode, 2)
+
+    def test_other_nfs_is_not_a_pin(self):
+        self.proc(5, MOUNTINFO_ROOT + MOUNTINFO_PIN.replace('172.31.254.1', '192.168.1.10'))
+        self.assertEqual(self.rk('pin-check').returncode, 0)
+
+    def test_rollback_refused_while_pinned(self):
+        (self.r.fake / 'conns').write_text('hfsnfs\n')
+        (self.r.fake / 'table').touch()
+        self.proc(4711, MOUNTINFO_PIN)
+        p = self.rk('rollback', '--apply')
+        self.assertEqual(p.returncode, 3)
+        self.assertIn('REFUSED rollback', p.stdout)
+        self.assertFalse([c for c in p.calls if 'delete' in c])
+
+    def test_prep_packages_refuses_forbidden_transactions(self):
+        for name, listing, msg in (
+                ('kernel', DNF_OK.replace(' gssproxy ', ' kernel-core '), 'forbidden package kernel-core'),
+                ('systemd', DNF_OK.replace(' gssproxy ', ' systemd-libs '), 'forbidden package systemd-libs'),
+                ('repo', DNF_OK.replace('baseos       108', 'epel         108'), 'repository epel'),
+                ('upgrade', DNF_OK.replace('Installing dependencies:', 'Upgrading:'), 'section Upgrading:')):
+            with self.subTest(name):
+                (self.r.fake / 'dnf-list').write_text(listing)
+                p = self.rk('prep-packages', '--apply')
+                self.assertEqual(p.returncode, 1, p.stdout)
+                self.assertIn(msg, p.stderr)
+                self.assertFalse([c for c in p.calls if '-y install' in c])
+
+    def test_prep_packages_journals_its_transaction_and_dry_run_installs_nothing(self):
+        p = self.rk('prep-packages')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertFalse([c for c in p.calls if '-y install' in c])
+        p = self.rk('prep-packages', '--apply')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        journal = (self.keep / 'rocky.journal').read_text()
+        self.assertIn('intent prep-packages before_id=41', journal)
+        self.assertIn('result prep-packages rc=0 dnf_id=42', journal)
+        p = self.rk('rollback', '--apply', '--packages')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn('dnf -y history undo 42', p.calls)
+
+    def test_prep_net_applies_and_checks(self):
+        p = self.rk('prep-net', '--apply')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn('PASS prep-net (enp0s6, drops 0 -> 1)', p.stdout)
+        self.assertIn('ipv4.never-default yes', '\n'.join(p.calls))
+        self.assertIn('connection.autoconnect no', '\n'.join(p.calls))
+        nft = (self.keep / 'hfsnfs7.nft').read_text()
+        self.assertIn('priority -300', nft)
+        self.assertIn('oifname "enp0s6" ip daddr 172.31.254.1 tcp sport 1-1023 tcp dport 32049 accept', nft)
+
+    def test_prep_net_refuses_lower_priority_chains(self):
+        (self.r.fake / 'chains').write_text('table inet other {\n\tchain early {\n\t\ttype filter hook forward priority raw - 10; policy accept;\n\t}\n}\n')
+        p = self.rk('prep-net', '--apply')
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('below priority -300', p.stderr)
+        self.assertFalse((self.r.fake / 'table').exists())
+
+    def test_prep_net_refuses_unknown_priorities(self):
+        """An unknown symbolic priority cannot be ordered: fail closed. A
+        type line without a priority does not reuse the last chain's."""
+        for name, chains in (
+                ('unknown name', 'table inet other {\n\tchain c {\n\t\ttype filter hook output priority weird; policy accept;\n\t}\n}\n'),
+                ('no priority', 'table inet a {\n\tchain x {\n\t\ttype filter hook input priority -400; policy accept;\n\t}\n}\n'
+                                'table inet b {\n\tchain y {\n\t\ttype filter hook forward; policy accept;\n\t}\n}\n')):
+            with self.subTest(name):
+                (self.r.fake / 'chains').write_text(chains)
+                p = self.rk('prep-net', '--apply')
+                self.assertEqual(p.returncode, 1, p.stdout)
+                self.assertFalse((self.r.fake / 'table').exists())
+                if name == 'no priority':
+                    self.assertIn('b y forward ?', p.stderr)
+
+    def test_pin_check_fails_closed_on_unreadable_mountinfo(self):
+        d = self.r.root / 'proc/77/mountinfo'
+        d.mkdir(parents=True)
+        p = self.rk('pin-check')
+        self.assertEqual(p.returncode, 2, p.stdout)
+
+    def test_rollback_resumes_cut_short_prep_net(self):
+        """prep-net cut short after the connection: rollback removes what
+        exists, and refuses what this run did not make."""
+        self.keep.mkdir(parents=True)
+        (self.keep / 'rocky.journal').write_text('t intent prep-net-conn ifname=enp0s6\n')
+        (self.r.fake / 'conns').write_text('hfsnfs\n')
+        p = self.rk('rollback', '--apply')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn('nmcli connection delete hfsnfs', p.calls)
+        (self.r.fake / 'table').touch()
+        p = self.rk('rollback', '--apply')
+        self.assertEqual(p.returncode, 2)
+        self.assertIn('was not made by this run', p.stderr)
+
+    def test_prep_net_refuses_foreign_connection(self):
+        (self.r.fake / 'conns').write_text('hfsnfs\n')
+        p = self.rk('prep-net', '--apply')
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('this run did not make it', p.stderr)
+
+
+# --- nfs7-serve.sh ----------------------------------------------------------------------
+
+HOMELABFS = '''#!/usr/bin/env python3
+import json, os, signal, sys, time
+fake = os.environ['FAKE']
+a = sys.argv[1:]
+def log(m):
+    open(fake + '/homelabfs.log', 'a').write(m + '\\n')
+if a[0] == 'node-init':
+    os.makedirs(a[2], exist_ok=True); print(json.dumps({"node_id": "n1"})); sys.exit(0)
+if a[0] == 'volume-init':
+    sys.exit(0)
+if a[0] == 'nfs-status':
+    if os.path.exists(fake + '/status-mute'): sys.exit(1)
+    print(open(fake + '/status.json').read() if os.path.exists(fake + '/status.json') else '{"calls":1,"jukebox_replies":0,"dropped_replies":0}'); sys.exit(0)
+refuse = '--refuse-all' in a
+open(fake + '/port', 'w').write(str(os.getpid()))
+def bye(code):
+    try: os.unlink(fake + '/port')
+    except OSError: pass
+    sys.exit(code)
+signal.signal(signal.SIGUSR1, lambda *_: log('USR1 %d' % os.getpid()))
+signal.signal(signal.SIGUSR2, lambda *_: log('USR2 %d' % os.getpid()))
+signal.signal(signal.SIGTERM, lambda *_: (log('TERM %d' % os.getpid()), bye(0)))
+signal.signal(signal.SIGQUIT, lambda *_: (log('QUIT %d' % os.getpid()), None if os.path.exists(fake + '/ignore-quit') else bye(2)))
+ready = {"profile": "disposable-validation", "listen": "172.31.254.1:32049", "client": "172.31.254.2",
+         "fail_for_good": not os.path.exists(fake + '/no-f4g'), "drill_hold": not os.path.exists(fake + '/no-hold'), "refuse_all": refuse}
+print(json.dumps(ready, separators=(',', ':')), flush=True)
+log('serve %d %s' % (os.getpid(), 'refuse-all' if refuse else 'run'))
+while True:
+    time.sleep(0.05)
+'''
+# daemon(8): detach COMMAND; -p gets the child's PID (-P too, for the tests).
+DAEMON = '''#!/usr/bin/env python3
+import os, subprocess, sys
+a = sys.argv[1:]
+pidfiles, out = [], None
+while a and a[0].startswith('-'):
+    f = a.pop(0)
+    if f in ('-p', '-P'): pidfiles.append(a.pop(0))
+    elif f == '-o': out = a.pop(0)
+o = open(out, 'a') if out else subprocess.DEVNULL
+p = subprocess.Popen(a, stdin=subprocess.DEVNULL, stdout=o, stderr=o, start_new_session=True)
+open(os.environ['FAKE'] + '/spawned', 'a').write('%d\\n' % p.pid)
+for f in pidfiles:
+    open(f, 'w').write('%d\\n' % p.pid)
+'''
+SWAPINFO = ('test -f "$FAKE/swapinfo-fails" && exit 1; echo "Device 1K-blocks Used Avail Capacity"; '
+            'echo "/dev/ada0p3 4194304 $(cat "$FAKE/swap-used" 2>/dev/null || echo 0) 4194304 0%"')
+SOCKSTAT = 'echo "USER COMMAND PID FD PROTO LOCAL FOREIGN"; test -f "$FAKE/port" && echo "root homelabfs $(cat "$FAKE/port") 3 tcp4 172.31.254.1:32049 *:*"; exit 0'
+
+
+class Serve(unittest.TestCase):
+    def setUp(self):
+        self.r = Rig(self, 'nfs7-serve.sh', {'daemon': DAEMON, 'sockstat': SOCKSTAT, 'swapinfo': SWAPINFO,
+                                             'uuidgen': 'echo 0A0B0C0D-0000-4000-8000-000000000001'})
+        self.r.text = self.r.text.replace('\nDEADMAN_S=120\n', '\nDEADMAN_S=2\n').replace('\nG8_S=30\n', '\nG8_S=2\n') \
+            .replace('\nGRACE_S=10\n', '\nGRACE_S=1\n').replace('\nPOLL_S=5\n', '\nPOLL_S=0.2\n').replace('\nREADY_S=15\n', '\nREADY_S=5\n')
+        self.rundir = self.r.root / ('var/tmp/hfs-nfs7-%s' % RUN)
+        (self.rundir / 'bin').mkdir(parents=True)
+        self.binary = self.rundir / 'bin/homelabfs'
+        self.binary.write_text(HOMELABFS)
+        self.binary.chmod(0o700)
+        (self.rundir / 'bin/nfs7-serve.sh').write_text(self.r.text)
+        self.vol = self.rundir / 'w6'
+        self.addCleanup(self.reap)
+
+    def reap(self):
+        (self.vol / 'deadman.stop').parent.mkdir(parents=True, exist_ok=True)
+        (self.vol / 'deadman.stop').write_text('test end\n')
+        spawned = self.r.fake / 'spawned'
+        pids = spawned.read_text().split() if spawned.exists() else []
+        pids += [p.read_text().strip() for p in self.vol.glob('life-*/server.pid')]
+        for pid in pids:
+            try:
+                os.kill(int(pid), 15)
+            except ProcessLookupError:
+                pass
+        time.sleep(0.3)
+
+    def sv(self, *args, **kw):
+        return self.r.run(args[0], '--run', RUN, '--name', 'w6', *args[1:], **kw)
+
+    def log(self):
+        p = self.r.fake / 'homelabfs.log'
+        return p.read_text() if p.exists() else ''
+
+    def init(self):
+        p = self.sv('volume-init', '--apply', '--bin-sha', sha(self.binary))
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def start(self, *extra):
+        p = self.sv('start', '--apply', *extra)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        return p
+
+    def test_volume_init(self):
+        self.assertEqual(self.sv('volume-init', '--apply').returncode, 2)
+        p = self.sv('volume-init', '--apply', '--bin-sha', '0' * 64)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('does not match --bin-sha', p.stderr)
+        p = self.sv('volume-init', '--bin-sha', sha(self.binary))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertFalse(self.vol.exists(), 'dry run made the volume')
+        self.init()
+        config = json.loads((self.vol / 'config.json').read_text())
+        self.assertEqual((config['nfs_listen'], config['nfs_client'], config['nfs_logical_bytes']), ('172.31.254.1:32049', '172.31.254.2', 67108864))
+        self.assertEqual(oct((self.vol / 'config.json').stat().st_mode & 0o777), '0o600')
+        self.assertEqual(oct(self.vol.stat().st_mode & 0o777), '0o700')
+        p = self.sv('volume-init', '--apply', '--bin-sha', sha(self.binary))
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('exists (W4 STOP)', p.stderr)
+
+    def test_fail_and_hold_need_the_declaration(self):
+        self.init()
+        (self.r.fake / 'no-f4g').touch()
+        (self.r.fake / 'no-hold').touch()
+        p = self.sv('start', '--apply')
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('did not declare fail_for_good', p.stderr)
+        p = self.sv('fail', '--apply')
+        self.assertEqual(p.returncode, 2)
+        self.assertIn('did not declare "fail_for_good":true', p.stderr)
+        p = self.sv('hold', '--apply')
+        self.assertEqual(p.returncode, 2)
+        self.assertNotIn('USR', self.log())
+
+    def test_fail_hold_and_status(self):
+        self.init()
+        self.start()
+        self.assertEqual(self.sv('fail').returncode, 0)
+        self.assertNotIn('USR1', self.log(), 'dry run signalled')
+        self.assertEqual(self.sv('hold', '--apply').returncode, 0)
+        self.assertEqual(self.sv('fail', '--apply').returncode, 0)
+        time.sleep(0.3)
+        self.assertRegex(self.log(), r'USR2 \d+\n(.*\n)*USR1 \d+')
+        status = self.sv('status').stdout
+        self.assertIn('ALIVE yes', status)
+        self.assertIn('NFSSTATUS {"calls"', status)
+        self.assertIn('SIGUSR1 to nfs-serve', (self.rundir / 'watchdog.log').read_text())
+        journal = (self.rundir / 'serve.journal').read_text()
+        self.assertIn('intent USR1', journal)
+        self.assertIn('result USR1 rc=0', journal)
+
+    def test_stop_refused_while_pinned(self):
+        self.init()
+        self.start()
+        self.assertEqual(self.sv('stop', '--apply').returncode, 2)
+        p = self.sv('stop', '--apply', '--pin', 'held')
+        self.assertEqual(p.returncode, 2)
+        self.assertIn('pin holds', p.stderr)
+        self.r.path('var/tmp/hfs-nfs7-PINNED').write_text('PINNED run x since y\n')
+        p = self.sv('stop', '--apply', '--pin', 'clear')
+        self.assertEqual(p.returncode, 2)
+        self.assertNotIn('TERM', self.log())
+
+    def test_stop_clean(self):
+        self.init()
+        self.start()
+        p = self.sv('stop', '--apply', '--pin', 'clear')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('exit status 0', p.stdout)
+        self.assertFalse((self.r.fake / 'port').exists())
+        self.assertTrue((self.vol / 'deadman.stop').exists())
+
+    def test_stop_pinned_then_refuse_all_keeps_the_port_answered(self):
+        self.init()
+        self.start()
+        p = self.sv('stop', '--apply', '--pin', 'held', '--then-refuse-all')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('"refuse_all":true', p.stdout)
+        self.assertIn('refuse-all', self.log())
+        p = self.sv('stop', '--apply', '--pin', 'held', '--then-refuse-all')
+        self.assertEqual(p.returncode, 2)
+        self.assertIn('last answer', p.stderr)
+
+    def test_restart_falls_back_to_refuse_all(self):
+        self.init()
+        self.start()
+        p = self.sv('stop', '--apply', '--pin', 'held', '--restart')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual((self.vol / 'current').read_text().strip(), '2')
+        (self.r.fake / 'no-f4g').touch()
+        p = self.sv('stop', '--apply', '--pin', 'held', '--restart')
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('restart failed: refuse-all at once', p.stdout)
+
+    def test_hung_quit_then_refuse_all_and_no_sigkill(self):
+        self.init()
+        self.start()
+        p = self.sv('hung', '--apply')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertRegex(self.log(), r'QUIT \d+\n(.*\n)*serve \d+ refuse-all')
+        self.sv('stop', '--apply', '--pin', 'clear')
+        self.start()
+        (self.r.fake / 'ignore-quit').touch()
+        p = self.sv('hung', '--apply')
+        self.assertEqual(p.returncode, 3)
+        self.assertIn('no SIGKILL', p.stdout)
+        self.assertIn('ALIVE yes', self.sv('status').stdout)
+
+    def test_hung_without_daemon_starts_refuse_all_at_once(self):
+        self.init()
+        p = self.sv('hung', '--apply')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('refuse-all at once', p.stdout)
+        self.assertNotIn('QUIT', self.log())
+
+    def test_deadman_fails_on_missing_heartbeat(self):
+        self.init()
+        self.start()
+        (self.vol / 'heartbeat').write_text('0\n')
+        deadline = time.time() + 10
+        while 'USR1' not in self.log() and time.time() < deadline:
+            time.sleep(0.2)
+        self.assertIn('USR1', self.log())
+        self.assertNotIn('TERM', self.log(), 'the dead-man must fail, never stop')
+        self.assertIn('dead-man: no heartbeat', (self.rundir / 'watchdog.log').read_text())
+
+    def test_deadman_g8_window_starts_refuse_all_without_release(self):
+        self.init()
+        self.start()
+        p = self.sv('stop', '--apply', '--pin', 'held', '--g8')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        deadline = time.time() + 10
+        while 'refuse-all' not in self.log() and time.time() < deadline:
+            self.sv('heartbeat', '--apply')
+            time.sleep(0.3)
+        self.assertIn('refuse-all', self.log())
+
+    def test_cleanup_only_passed_and_unpinned(self):
+        self.init()
+        p = self.sv('cleanup', '--apply', '--pin', 'held')
+        self.assertEqual(p.returncode, 3)
+        p = self.sv('cleanup', '--apply', '--pin', 'clear')
+        self.assertEqual(p.returncode, 2)
+        self.assertIn('not a passed volume', p.stderr)
+        self.sv('mark', '--apply', '--failed')
+        self.sv('mark', '--apply', '--passed')
+        self.assertEqual(self.sv('cleanup', '--apply', '--pin', 'clear').returncode, 2)
+        (self.vol / 'FAILED').unlink()
+        p = self.sv('cleanup', '--apply', '--pin', 'clear')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertFalse(self.vol.exists())
+
+    def test_status_reports_rss_and_swap(self):
+        """Plan section 2, phase C: status gives the daemon's RSS (KiB) and
+        f3's swap in use (KiB); '-' when it cannot be read."""
+        self.init()
+        self.start()
+        out = self.sv('status').stdout
+        self.assertRegex(out, r'\nRSS [1-9][0-9]*\n')
+        self.assertIn('\nSWAP 0\n', out)
+        (self.r.fake / 'swap-used').write_text('2048')
+        self.assertIn('\nSWAP 2048\n', self.sv('status').stdout)
+        (self.r.fake / 'swapinfo-fails').touch()
+        self.assertIn('\nSWAP -\n', self.sv('status').stdout)
+        self.sv('stop', '--apply', '--pin', 'clear')
+        self.assertIn('\nRSS -\n', self.sv('status').stdout)
+
+    def test_g8_needs_the_dead_man(self):
+        self.init()
+        self.start()
+        (self.vol / 'deadman.stop').write_text('x\n')
+        deadline = time.time() + 5
+        while alive(int((self.vol / 'deadman.pid').read_text())) and time.time() < deadline:
+            time.sleep(0.1)
+        p = self.sv('stop', '--apply', '--pin', 'held', '--g8')
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn('dead-man', p.stderr)
+        self.assertNotIn('TERM', self.log())
+
+    def test_start_clears_an_old_g8_window_and_release(self):
+        """W6.5's release must not leave a later G8 stop without refuse-all."""
+        self.init()
+        self.start()
+        self.assertEqual(self.sv('stop', '--apply', '--pin', 'held', '--g8').returncode, 0)
+        self.assertEqual(self.sv('release', '--apply').returncode, 0)
+        self.start()
+        self.assertFalse((self.vol / 'released').exists())
+        self.assertFalse((self.vol / 'g8-deadline.start').exists())
+        self.assertFalse((self.vol / 'deadman.stop').exists())
+
+    def test_deadman_fail_then_hung_without_answer(self):
+        """The dead-man's fail takes the same path as the watchdog's: no
+        nfs-status answer within the grace after SIGUSR1 means hung."""
+        self.init()
+        self.start()
+        (self.r.fake / 'status-mute').touch()
+        (self.vol / 'heartbeat').write_text('0\n')
+        deadline = time.time() + 15
+        while 'refuse-all' not in self.log() and time.time() < deadline:
+            time.sleep(0.2)
+        self.assertRegex(self.log(), r'USR1 \d+\n(.*\n)*QUIT \d+\n(.*\n)*serve \d+ refuse-all')
+        self.assertIn('dead-man: no nfs-status answer', (self.rundir / 'watchdog.log').read_text())
+
+    def test_pin_marker(self):
+        p = self.r.run('pin', '--run', RUN, '--set', '--apply')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        marker = self.r.root / 'var/tmp/hfs-nfs7-PINNED'
+        self.assertTrue(marker.read_text().startswith('PINNED run %s' % RUN))
+        p = self.r.run('pin', '--run', 'nfs7-20261218-r2', '--clear', '--apply')
+        self.assertEqual(p.returncode, 2)
+        self.assertEqual(self.r.run('pin', '--run', RUN, '--clear', '--apply').returncode, 0)
+        self.assertFalse(marker.exists())
+
+
+# --- nfs7-client.sh ----------------------------------------------------------------------
+
+CLIENT_FAKES = {
+    'nsenter': LOG + 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"',
+    'timeout': 'shift; exec "$@"',
+    'mount': LOG + 'for a; do last=$a; done; echo "36 35 0:52 / $last rw - nfs 172.31.254.1:/ rw" >> "$FAKE/holder-mountinfo"',
+    'umount': LOG + 'test -f "$FAKE/umount-fails" && exit 32; sed -i "\\# $1 #d" "$FAKE/holder-mountinfo"',
+    'python3': LOG,
+}
+
+
+class Client(unittest.TestCase):
+    def setUp(self):
+        self.r = Rig(self, 'nfs7-client.sh', CLIENT_FAKES, base='/var/tmp')
+        self.rundir = self.r.root / ('var/tmp/hfs-nfs7-%s' % RUN)
+        (self.rundir / 'bin').mkdir(parents=True)
+        self.rundir.chmod(0o700)
+        (self.rundir / 'bin/nfs7-client.py').write_text((HERE / 'nfs7-client.py').read_text())
+        # A holder like the real one: its own session, parent gone (reaped by init).
+        spawn = subprocess.run([sys.executable, '-c', 'import os, sys, time\nif os.fork(): sys.exit(0)\nos.setsid()\n'
+                                'print(os.getpid(), flush=True)\nos.close(1)\nos.close(2)\ntime.sleep(300)'], capture_output=True, text=True, timeout=10)
+        self.holder_pid = int(spawn.stdout)
+        self.addCleanup(self.kill_holder)
+        proc = self.r.root / 'proc'
+        (proc / 'self/ns').mkdir(parents=True)
+        os.symlink('mnt:[1]', proc / 'self/ns/mnt')
+        hp = proc / str(self.holder_pid)
+        (hp / 'ns').mkdir(parents=True)
+        os.symlink('mnt:[2]', hp / 'ns/mnt')
+        (hp / 'cmdline').write_bytes(b'systemd-inhibit\0--who=hfs-nfs7\0sleep\0infinity\0')
+        (self.r.fake / 'holder-mountinfo').write_text(MOUNTINFO_ROOT)
+        os.symlink(self.r.fake / 'holder-mountinfo', hp / 'mountinfo')
+        (self.rundir / 'holder.pid').write_text('%d\n' % self.holder_pid)
+
+    def kill_holder(self):
+        if alive(self.holder_pid):
+            os.kill(self.holder_pid, 15)
+
+    def cl(self, *args):
+        return self.r.run(args[0], '--run', RUN, *args[1:])
+
+    def test_mount_options_per_profile(self):
+        for mnt, profile, want in (('a', 'p1', 'hard,timeo=600,retrans=2 '), ('b', 'p2', 'retrans=2,actimeo=1,lookupcache=positive,nosharecache '),
+                                   ('a', 'p3', 'retrans=2,noac ')):
+            with self.subTest(mnt=mnt, profile=profile):
+                p = self.cl('mount', '--mnt', mnt, '--profile', profile, '--apply')
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                self.assertIn(want, [c for c in p.calls if c.startswith('mount ')][0] + ' ')
+                self.assertEqual(self.cl('umount', '--mnt', mnt, '--apply').returncode, 0)
+
+    def test_dry_run_mounts_nothing(self):
+        p = self.cl('mount', '--mnt', 'a')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn('+ in_ns timeout 60 mount -t nfs -o vers=3', p.stdout)
+        self.assertFalse([c for c in p.calls if c.startswith('mount ')])
+
+    def test_failed_umount_is_kept_pinned_and_ns_down_refused(self):
+        self.assertEqual(self.cl('mount', '--mnt', 'a', '--apply').returncode, 0)
+        (self.r.fake / 'umount-fails').touch()
+        p = self.cl('umount', '--mnt', 'a', '--apply')
+        self.assertEqual(p.returncode, 3)
+        self.assertIn('never forced or lazy', p.stderr)
+        self.assertEqual([c for c in p.calls if c.startswith('umount')], ['umount %s/mnt-a' % self.rundir])
+        p = self.cl('ns-down', '--apply')
+        self.assertEqual(p.returncode, 3)
+        self.assertIn('PINNED', p.stderr)
+        self.assertTrue(alive(self.holder_pid), 'the holder must stay')
+
+    def test_ns_down_after_normal_umount(self):
+        self.cl('mount', '--mnt', 'a', '--apply')
+        self.assertEqual(self.cl('umount', '--mnt', 'a', '--apply').returncode, 0)
+        p = self.cl('ns-down', '--apply')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse(alive(self.holder_pid))
+        self.assertFalse((self.rundir / 'holder.pid').exists())
+
+    def test_ns_up_checks_the_staged_script(self):
+        p = self.cl('ns-up', '--apply')
+        self.assertEqual(p.returncode, 2)
+        p = self.cl('ns-up', '--apply', '--py-sha', '0' * 64)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('does not match --py-sha', p.stderr)
+        p = self.cl('ns-up', '--apply', '--py-sha', sha(self.rundir / 'bin/nfs7-client.py'))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn('already holds the namespace', p.stdout)
+
+    def test_refusal_probe_must_fail(self):
+        p = self.cl('refusal-probe', '--apply')
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('must be refused', p.stderr)
+        self.assertIn('noresvport', '\n'.join(p.calls))
+
+    def test_workload_runs_in_the_namespace(self):
+        p = self.cl('workload', '--mnt', 'a', '--other', 'b', '--apply', '--', 'put', '--size', '4096')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn('nsenter --target %d --mount -- python3 %s/bin/nfs7-client.py put --dir %s/mnt-a --other %s/mnt-b --size 4096'
+                      % (self.holder_pid, self.rundir, self.rundir, self.rundir), p.calls)
+
+    def test_refusal_probe_dry_run_claims_nothing(self):
+        p = self.cl('refusal-probe')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn('PASS', p.stdout)
+        self.assertFalse([c for c in p.calls if c.startswith('mount ')])
+
+    def test_holder_in_this_shells_namespace_is_refused(self):
+        """Section 5.1: a holder that shares this shell's mount namespace
+        would put the hard mount in Rocky's main namespace."""
+        ns = self.r.root / 'proc' / str(self.holder_pid) / 'ns/mnt'
+        ns.unlink()
+        os.symlink('mnt:[1]', ns)
+        p = self.cl('mount', '--mnt', 'a', '--apply')
+        self.assertEqual(p.returncode, 1)
+        self.assertFalse([c for c in p.calls if c.startswith('mount ')])
+
+    def test_second_mount_on_the_same_point_is_refused(self):
+        self.assertEqual(self.cl('mount', '--mnt', 'a', '--apply').returncode, 0)
+        p = self.cl('mount', '--mnt', 'a', '--apply')
+        self.assertEqual(p.returncode, 2)
+        self.assertIn('already mounted', p.stderr)
+        self.assertEqual(len([c for c in p.calls if c.startswith('mount ')]), 0)
+
+    def test_no_holder_refuses(self):
+        (self.rundir / 'holder.pid').write_text('999999\n')
+        self.assertEqual(self.cl('mount', '--mnt', 'a', '--apply').returncode, 1)
+
+
+# --- every dry run on every journal state ------------------------------------------
+#
+# Plan section 4: without --apply a tool prints its changes and runs only
+# read-only checks. For each tool the real apply sequence runs first, and the
+# world (the root tree and the fakes' state) is kept after each action; the
+# journal it wrote is cut after every line (an apply cut short leaves such a
+# prefix). On every (world, journal prefix) every action then runs without
+# --apply: the tree must not change, no signal or daemon may start, the
+# holder must live on, and every faked command it called must be a read.
+
+READ_ONLY_CALLS = [
+    r'vm list', r'vm switch list', r'ifconfig \S+', r'sysrc -f \S+ (-n \S+|-a)', r'sha256 -q \S+',
+    r'sysctl( -n)? [a-z_.]+', r'pfctl( -a \S+)? -s \S+', r'rpm -q .*', r'dnf .*--assumeno.*',
+    r'dnf history (info|list).*', r'needs-restarting -r', r'systemctl (is-active|is-enabled|show|status) .*',
+    r'ip (-o link show|-o -4 addr show dev \S+|-br .*|route get \S+|route show default)', r'nmcli -t( -f NAME)? connection show',
+    r'nft (list table inet hfsnfs7|-a list chains|list chain inet hfsnfs7 out)',
+]
+
+
+def tree(*dirs):
+    out = {}
+    for d in dirs:
+        for p in sorted(d.rglob('*')):
+            if p.name == 'calls' and p.parent.name == 'fake':
+                continue
+            if p.is_symlink():
+                out[str(p)] = ('l', os.readlink(p))
+            elif p.is_dir():
+                out[str(p)] = ('d', p.lstat().st_mode)
+            else:
+                out[str(p)] = ('f', p.lstat().st_mode, p.read_bytes())
+    return out
+
+
+class DryRunSweep(unittest.TestCase):
+    def sweep(self, fixture, journal, applies, actions, check=None):
+        """fixture: a set-up test case whose .r is the tool's Rig; journal:
+        the journal's path in the root; applies: (hook, args) pairs run with
+        --apply in order; actions: the argument lists run without it."""
+        r = fixture.r
+        stash = Path(tempfile.mkdtemp(prefix='nfs7-stash-', dir=r.tmp))
+        jpath = r.root / journal
+
+        def save(n):
+            for d in ('root', 'fake'):
+                shutil.copytree(r.tmp / d, stash / str(n) / d, symlinks=True)
+
+        def load(n):
+            for d in ('root', 'fake'):
+                shutil.rmtree(r.tmp / d)
+                shutil.copytree(stash / str(n) / d, r.tmp / d, symlinks=True)
+
+        lines = lambda: jpath.read_text().splitlines() if jpath.exists() else []
+        save(0)
+        states, seen = [(0, None)], []
+        for n, (hook, args) in enumerate(applies, 1):
+            before = lines()
+            if hook:
+                hook()
+            r.run(*(list(args) + ['--apply']))
+            after = lines()
+            save(n)
+            states += [(n, after[:m]) for m in range(len(before) + 1, len(after) + 1)] or [(n, after)]
+            seen += after[len(before):]
+        self.assertTrue(seen, 'the apply sequence journaled nothing')
+        bad = []
+        for n, journal_lines in states:
+            load(n)
+            if journal_lines is not None:
+                jpath.write_text(''.join(l + '\n' for l in journal_lines))
+            for args in actions:
+                t0 = tree(r.root, r.fake)
+                p = r.run(*args)
+                where = '%s [world %d, %d journal lines]' % (' '.join(args), n, len(journal_lines or []))
+                if tree(r.root, r.fake) != t0:
+                    bad.append('%s: changed %s' % (where, sorted(set(tree(r.root, r.fake).items()) ^ set(t0.items()))[:2]))
+                for c in p.calls:
+                    if not any(re.fullmatch(x, c) for x in READ_ONLY_CALLS):
+                        bad.append('%s: called %s' % (where, c))
+                if check:
+                    bad += ['%s: %s' % (where, m) for m in check()]
+        self.assertEqual(bad, [])
+
+    def fixture(self, cls):
+        f = cls('run')
+        f.run = lambda: None
+        f.setUp()
+        self.addCleanup(f.doCleanups)
+        return f
+
+    def test_the_checks_see_an_apply(self):
+        f = self.fixture(Net)
+        t0 = tree(f.r.root, f.r.fake)
+        p = f.r.run('switch-apply', '--run', RUN, '--apply')
+        self.assertNotEqual(tree(f.r.root, f.r.fake), t0)
+        self.assertTrue([c for c in p.calls if not any(re.fullmatch(x, c) for x in READ_ONLY_CALLS)])
+
+    def test_net(self):
+        f = self.fixture(Net)
+        conf = sha(f.conf)
+        self.sweep(f, 'var/tmp/hfs-nfs7-keep/%s/net.journal' % RUN,
+                   [(None, ('switch-apply', '--run', RUN)), (None, ('nic-apply', '--run', RUN, '--conf-sha', conf)),
+                    (None, ('rollback', '--run', RUN, '--pin-clear'))],
+                   [[a, '--run', RUN] + x for a, x in (
+                       ('dry-run', ['--expect-slot', '6']), ('switch-apply', []), ('nic-apply', ['--conf-sha', conf]),
+                       ('rollback', ['--pin-clear']), ('rollback', []), ('status', []))])
+
+    def test_rocky(self):
+        f = self.fixture(Rocky)
+        pin = lambda: f.proc(4711, MOUNTINFO_ROOT + MOUNTINFO_PIN)
+        unpin = lambda: (f.r.root / 'proc/4711/mountinfo').unlink()
+        self.sweep(f, 'var/tmp/hfs-nfs7-keep/%s/rocky.journal' % RUN,
+                   [(None, ('prep-packages', '--run', RUN)), (None, ('prep-net', '--run', RUN)),
+                    (pin, ('pin-check', '--run', RUN)), (unpin, ('pin-check', '--run', RUN)),
+                    (None, ('rollback', '--run', RUN, '--packages'))],
+                   [[a, '--run', RUN] + x for a, x in (
+                       ('dry-run', []), ('prep-packages', []), ('prep-net', []), ('rollback', []),
+                       ('rollback', ['--packages']), ('status', []), ('pin-check', []))])
+
+    def test_serve(self):
+        f = self.fixture(Serve)
+        f.r.text = f.r.text.replace('\nDEADMAN_S=2\n', '\nDEADMAN_S=600\n').replace('\nG8_S=2\n', '\nG8_S=600\n')
+        (f.rundir / 'bin/nfs7-serve.sh').write_text('exec sleep 300\n')  # a dead-man that only lives
+        b = sha(f.binary)
+        sv = lambda *a: (None, (a[0], '--run', RUN, '--name', 'w6') + a[1:])
+        actions = [['volume-init', '--bin-sha', b], ['start'], ['start', '--refuse-all'], ['fail'], ['hold'], ['hung'],
+                   ['stop', '--pin', 'clear'], ['stop', '--pin', 'held'], ['stop', '--pin', 'held', '--then-refuse-all'],
+                   ['stop', '--pin', 'held', '--restart'], ['stop', '--pin', 'held', '--g8'], ['release'], ['heartbeat'],
+                   ['status'], ['mark', '--passed'], ['mark', '--failed'], ['cleanup', '--pin', 'clear'], ['deadman']]
+        self.sweep(f, 'var/tmp/hfs-nfs7-%s/serve.journal' % RUN,
+                   [sv('volume-init', '--bin-sha', b), sv('start'), sv('hold'), sv('fail'),
+                    sv('stop', '--pin', 'held', '--restart'), sv('stop', '--pin', 'held', '--g8'), sv('release'),
+                    sv('start'), sv('hung'), sv('stop', '--pin', 'clear'), sv('mark', '--passed'),
+                    (None, ('pin', '--run', RUN, '--set')), (None, ('pin', '--run', RUN, '--clear')),
+                    sv('cleanup', '--pin', 'clear')],
+                   [[a[0], '--run', RUN, '--name', 'w6'] + a[1:] for a in actions] +
+                   [['pin', '--run', RUN, '--set'], ['pin', '--run', RUN, '--clear']])
+
+    def test_client(self):
+        f = self.fixture(Client)
+        py = sha(f.rundir / 'bin/nfs7-client.py')
+        cl = lambda *a: (None, (a[0], '--run', RUN) + a[1:])
+        holder = lambda: [] if alive(f.holder_pid) == self.holder_was else ['the holder changed']
+
+        actions = [['ns-up', '--py-sha', py], ['mount', '--mnt', 'a', '--profile', 'p1'], ['mount', '--mnt', 'b', '--profile', 'p2'],
+                   ['refusal-probe'], ['workload', '--mnt', 'a', '--', 'put', '--size', '1'], ['umount', '--mnt', 'a'],
+                   ['mountstats'], ['ns-down'], ['status']]
+        self.holder_was = True
+        orig = f.r.run
+
+        def run(*a, **kw):
+            self.holder_was = alive(f.holder_pid)
+            return orig(*a, **kw)
+        f.r.run = run
+        self.sweep(f, 'var/tmp/hfs-nfs7-%s/client.journal' % RUN,
+                   [cl('ns-up', '--py-sha', py), cl('mount', '--mnt', 'a'), cl('mount', '--mnt', 'b', '--profile', 'p2'),
+                    cl('workload', '--mnt', 'a', '--', 'put', '--size', '1'), cl('umount', '--mnt', 'a'),
+                    cl('umount', '--mnt', 'b'), cl('ns-down')],
+                   [[a[0], '--run', RUN] + a[1:] for a in actions], check=holder)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -126,6 +126,19 @@ at most 128 MiB; [result](NFS11-result.md)). The gate is also bounded by finding
 after about 500 small mutations a serving lifetime stops and cannot reopen (`m55`, `f55`). Every step is rehearsed
 off the lab first with the same settings.
 
+Known limit for G4 and every gate that lists a large directory (`q55`): READDIR
+cookies live in one FIFO table of 16,384 per server, and each listing issues new
+ones. If more are issued, by any listings, between two READDIR calls of one
+listing, its next call gets `BAD_COOKIE` and a Linux client most likely ends the
+listing short **without an error** (from `fs/nfs/dir.c`, not yet seen on a
+kernel; [NFS2 result section 5](NFS2-result.md#5-findings-and-gaps)). A gate
+step therefore never trusts an exit status alone: it compares the names listed
+with the names it created (count and set), runs no other listing of the volume
+alongside, and keeps one directory well below 16,384 entries (the default volume's
+4,096 objects cannot reach that). A short listing is a gate failure, not
+a retry. The recommended fix, cookies that are the same for the same entry, is
+filed with `q55` and not implemented.
+
 ## Safety limits
 
 `AGENTS.md`'s hard rules apply. On 2026-12-17 Paul agreed to word the NFS rule as
@@ -186,7 +199,7 @@ first (observer decisions under Paul's standing rule):
 | `l55` | Core: no hashing or syncing of every file per command | `n55` |
 | `m55` | Core: no full catalog copy per commit | `n55` |
 | `k55` | Core: journal trim; blocks every canary, not this gate | `f55`, `n55` |
-| `h55` NFS12 | Bounded handle cache in the front end | `755` |
+| `h55` NFS12 | Bounded handle cache in the front end ([result](NFS12-result.md)) | `755` |
 | `955` NFS6 | Mount options and guarantees, two clients | `555`, `655`, `755`, `f55` |
 | `a55` NFS7 | Lab network, tools, rollback | |
 | `b55` NFS8 | The guest gate on f3 and Rocky | `855`, `955`, `a55`, `e55`, `f55`, `g55`, `h55`, `i55`, `l55`, `m55` |

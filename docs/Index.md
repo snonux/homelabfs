@@ -21,6 +21,7 @@
 - [docs/NFS1-result.md](NFS1-result.md) (M): Result of NFS1, the first NFSv3 slice in the daemon (task 455).
 - [docs/NFS2-result.md](NFS2-result.md) (M): Result of NFS2, namespace and attribute operations (task 555).
 - [docs/NFS11-result.md](NFS11-result.md) (M): Result of NFS11, the volume budget for NFS-served volumes (task e55); findings NFS11-F1 to F3.
+- [docs/NFS12-result.md](NFS12-result.md) (S): Result of NFS12, the bounded open-handle cache of the NFS front end (task h55).
 - [docs/NFS3-result.md](NFS3-result.md) (M): Result of NFS3: commit before reply, duplicate cache, crash tests, NFS1-F1 and G8 (task 655).
 - [docs/NFS4-result.md](NFS4-result.md) (M): Result of NFS4, handles, not-serving answers and revocation fencing (task 755).
 - [docs/NFS5-result.md](NFS5-result.md) (M): Result of NFS5, the off-by-default daemon keys and nfs-serve command (task 855).
@@ -126,7 +127,7 @@
 - [docs/Integration-tests.md](Integration-tests.md) (S): Native integration scenarios, assertions and gates.
 - [docs/Lab-operations.md](Lab-operations.md) (M): Lab operations, scripts, results and current state; read before lab work.
 - [docs/Lab-replication.md](Lab-replication.md) (S): Lab replication from f3 to f2; read before recovery.
-- [docs/lab/NFS7-window-plan.md](lab/NFS7-window-plan.md) (M): NFS7 (task a55) lab window plan: network, tools, send-queue test, hard mounts, NFS6 profile (not run).
+- [docs/lab/NFS7-window-plan.md](lab/NFS7-window-plan.md) (L): NFS7 (task a55) lab window plan: network, tools, send-queue test, hard mounts, NFS6 profile (not run).
 - [docs/Lab-readiness.md](Lab-readiness.md) (S): Plan-bound boot and restoration readiness.
 - [docs/Lab-runner.md](Lab-runner.md) (M): Plan-bound lab runner (hfs-lab).
 - [docs/FreeBSD-test-lab.md](FreeBSD-test-lab.md) (S): Disposable three-VM FreeBSD lab, memory admission and cleanup.

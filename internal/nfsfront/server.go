@@ -67,6 +67,11 @@ type Config struct {
 	// least recently used one without a call in flight is dropped. Zero
 	// means DefaultReferences. Keep it below the service's Limits.Lookups.
 	References int
+	// OpenHandles bounds the cached service open handles (opencache.go,
+	// task h55); beyond it the least recently used one is released. Zero
+	// means DefaultOpenHandles, a negative value caches none (one handle per
+	// call). Keep it below the service's Limits.Handles.
+	OpenHandles int
 }
 
 // Connection deadlines used when Config leaves them zero.
@@ -150,6 +155,7 @@ func New(c Config) (*Server, error) {
 		}
 	}
 	s := &Server{c: c, auth: auth, slots: make(chan struct{}, c.MaxConnections), conns: make(map[*served]bool), drc: newDRC(c.DuplicateCacheEntries), trace: newTracer(c.Trace), stop: make(chan struct{}), refs: newRefTable(c.IdleRelease, c.References, time.Now)}
+	s.refs.openLimit = c.OpenHandles
 	// The write verifier changes with every server instance (RFC 1813 WRITE).
 	if _, err := rand.Read(s.verifier[:]); err != nil {
 		return nil, err
@@ -398,6 +404,7 @@ func (s *Server) answer(conn *served, peer netip.Addr, msg []byte) (reply []byte
 			s.counters.jukebox.Add(1)
 			return jukebox(c), 0, false, ""
 		}
+		c.epoch = epoch
 	}
 	reply, cache = s.cached(peer, epoch, c)
 	return reply, epoch, held, cache

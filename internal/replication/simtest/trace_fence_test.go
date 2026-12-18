@@ -133,6 +133,7 @@ func f01Prefix(t *testing.T, fw *FenceWorld) *Call {
 // F01: the replacement activates only after A's positive exclusion; the old
 // A neither acknowledges a write nor serves a stale read after transfer.
 func TestFenceF01PartitionedOwner(t *testing.T) {
+	t.Parallel()
 	eachFence(t, func(t *testing.T, fw *FenceWorld) {
 		f01Prefix(t, fw)
 		fw.Stop(NodeA)
@@ -164,6 +165,7 @@ func TestFenceF01PartitionedOwner(t *testing.T) {
 // F01 negative skip-fence: the gate refuses; forced open, A's live client
 // reads after the successor's write and the oracle refutes the stale read.
 func TestFenceF01SkipFenceRefuted(t *testing.T) {
+	t.Parallel()
 	eachFence(t, func(t *testing.T, fw *FenceWorld) {
 		f01Prefix(t, fw)
 		flagged(t, fw, "unclosed")
@@ -180,6 +182,7 @@ func TestFenceF01SkipFenceRefuted(t *testing.T) {
 // its floor is synced and restarts below P2. The gate check refuses its
 // close record and the restarted node refuses Auth1.
 func TestFenceF01AckWithoutPersistRefused(t *testing.T) {
+	t.Parallel()
 	eachFence(t, func(t *testing.T, fw *FenceWorld) {
 		workload(t, fw, "prefix")
 		fw.Partition(NodeA)
@@ -198,6 +201,7 @@ func TestFenceF01AckWithoutPersistRefused(t *testing.T) {
 // F01-J: a joined transition closes Auth1 with P2a and Auth1b with P2b; the
 // gate needs every domain of both. Half-closed, Auth1b stays open.
 func TestFenceF01JoinVariant(t *testing.T) {
+	t.Parallel()
 	eachFence(t, func(t *testing.T, fw *FenceWorld) {
 		fw.Join()
 		f01Prefix(t, fw)
@@ -258,6 +262,7 @@ func f02Prefix(t *testing.T, fw *FenceWorld) *Descriptor {
 // F02: a paused A that cannot stop keeps the successor gated; old messages,
 // old descriptors and a restored older disk revive nothing.
 func TestFenceF02PauseAndReplay(t *testing.T) {
+	t.Parallel()
 	eachFence(t, func(t *testing.T, fw *FenceWorld) {
 		d := f02Prefix(t, fw)
 		fw.Stop(NodeA)
@@ -325,6 +330,7 @@ func (fw *FenceWorld) restoreOlderRoot(t *testing.T) {
 // F02 negative resume-without-fence: A resumes instead of stopping; forced
 // open, its old descriptor reads after the successor's write.
 func TestFenceF02ResumeWithoutFenceRefuted(t *testing.T) {
+	t.Parallel()
 	eachFence(t, func(t *testing.T, fw *FenceWorld) {
 		d := f02Prefix(t, fw)
 		fw.ForceActivate()
@@ -341,6 +347,7 @@ func TestFenceF02ResumeWithoutFenceRefuted(t *testing.T) {
 // re-admits A's old launch, or an A that takes its floor from a restored
 // root without the etcd read, is flagged by the gate check.
 func TestFenceF02ReviveAndRollbackFlagged(t *testing.T) {
+	t.Parallel()
 	eachFence(t, func(t *testing.T, fw *FenceWorld) {
 		f02Prefix(t, fw)
 		fw.Stop(NodeA)
@@ -396,6 +403,7 @@ func f04Detect(t *testing.T, fw *FenceWorld) {
 // nothing; reopening needs revalidation, a written withdrawal and the
 // controller's recorded acknowledgement (one lost acknowledgement retried).
 func TestFenceF04CoordinationLoss(t *testing.T) {
+	t.Parallel()
 	eachFence(t, func(t *testing.T, fw *FenceWorld) {
 		f04Detect(t, fw)
 		fw.HealQuorum()
@@ -426,6 +434,7 @@ func TestFenceF04CoordinationLoss(t *testing.T) {
 // completes A's fence during it, recorded apart from the detections; after
 // healing, the higher grant supersedes Auth1 and the transition finishes.
 func TestFenceF04FenceDuringQuorumLoss(t *testing.T) {
+	t.Parallel()
 	eachFence(t, func(t *testing.T, fw *FenceWorld) {
 		workload(t, fw, "prefix")
 		fw.Partition(NodeA)
@@ -464,6 +473,7 @@ func TestFenceF04FenceDuringQuorumLoss(t *testing.T) {
 // F04 negatives reopen-on-quorum and withdraw-skipped: a node that reopens
 // on quorum alone, or after G-06 without a recorded withdrawal, is flagged.
 func TestFenceF04ReopenNegativesFlagged(t *testing.T) {
+	t.Parallel()
 	eachFence(t, func(t *testing.T, fw *FenceWorld) {
 		f04Detect(t, fw)
 		fw.HealQuorum()
@@ -485,6 +495,7 @@ func TestFenceF04ReopenNegativesFlagged(t *testing.T) {
 // F04 negative detect-as-fence: promoting on detection records alone leaves
 // A's domains unclosed, and A's live cache serves a stale read.
 func TestFenceF04DetectAsFenceRefuted(t *testing.T) {
+	t.Parallel()
 	eachFence(t, func(t *testing.T, fw *FenceWorld) {
 		workload(t, fw, "prefix")
 		fw.Partition(NodeA)

@@ -253,8 +253,9 @@ func TestWriteAnsweredFileSyncOnlyAfterCommit(t *testing.T) {
 	if rep := <-got; rep.st != nfs3OK || rep.n != 7 || rep.committed != stableFileSync {
 		t.Fatal("WRITE after commit", rep)
 	}
-	if ops := g.seen(); !slices.Equal(ops[:4], []fsapi.Operation{fsapi.Open, fsapi.Write, fsapi.Sync, fsapi.Release}) {
-		t.Fatal("handle not released", ops)
+	// The handle is not released but cached for the next call (task h55).
+	if ops := g.seen(); !slices.Equal(ops[:3], []fsapi.Operation{fsapi.Open, fsapi.Write, fsapi.Sync}) || r.srv.CachedHandles() != 1 {
+		t.Fatal("handle neither released nor cached", ops)
 	}
 }
 

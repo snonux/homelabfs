@@ -15,20 +15,29 @@ import (
 // bounded table from cookie to (directory, name). Cookies are numbered per
 // server instance and the cookie verifier is the instance's write verifier:
 // a cookie from an earlier instance, or one evicted from the table, answers
-// BAD_COOKIE, and the client restarts the listing. When the directory
+// BAD_COOKIE. For an evicted cookie a Linux client most likely ends the
+// listing short without an error (known limit, docs/NFS2-result.md
+// section 5). When the directory
 // changed since a cookie was issued, the listing resumes after the same name
 // at the current revision: entries added or removed meanwhile may or may not
 // appear, which POSIX allows, but no entry appears twice. "." and ".." are
 // not listed (the service synthesizes no dot entries, as with FUSE).
 
-const (
+// fattrSize is the XDR size of fattr3.
+const fattrSize = 84
+
+// They are variables only so tests can force a full service page and an
+// eviction without listing thousands of entries (task q55, N1 and N2);
+// nothing else writes them.
+var (
 	// maxCookies bounds the cookie table (names are at most 255 bytes, so
-	// the table holds at most about 5 MiB).
+	// the table holds at most about 5 MiB). Eviction is global FIFO: one
+	// listing can evict a cookie another listing still holds, which then
+	// answers BAD_COOKIE (never another listing's entry: cookie numbers are
+	// not reused within a server instance).
 	maxCookies = 1 << 14
 	// maxPageEntries is the service's largest Readdir page.
 	maxPageEntries = 1024
-	// fattrSize is the XDR size of fattr3.
-	fattrSize = 84
 )
 
 type cookieEntry struct {
@@ -92,7 +101,7 @@ func (s *Server) readdir(ctx context.Context, c *call, e *encoder, plus bool) bo
 	// The reply never exceeds one I/O payload, whatever the client asks.
 	maxcount = min(maxcount, uint32(s.c.IOBytes))
 	minEntry := entrySize("", plus)
-	limit := int(min(max(maxcount/uint32(minEntry), 1), maxPageEntries))
+	limit := min(int(max(maxcount/uint32(minEntry), 1)), maxPageEntries)
 	res, status := s.readdirPage(ctx, c.cred, dir, cookie, verf, limit)
 	if status != nfs3OK {
 		e.uint32(status)

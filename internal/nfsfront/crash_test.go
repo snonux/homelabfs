@@ -30,9 +30,11 @@ const (
 )
 
 // killAfterCommit kills its own process with SIGKILL when the service
-// receives the first Release after a completed Sync of the chosen
+// receives the first command after a completed Sync of the chosen
 // durability. do waits for the Sync's completion before it dispatches the
-// Release, so the commit is done and no reply has been sent yet.
+// next command (a Release, or the reply's Getattr once the WRITE's handle
+// is cached, task h55), so the commit is done and no reply has been sent
+// yet.
 type killAfterCommit struct {
 	inner fsapi.Filesystem
 	on    fsapi.DurabilityRequest
@@ -40,7 +42,7 @@ type killAfterCommit struct {
 }
 
 func (k *killAfterCommit) Dispatch(ctx context.Context, r *fsapi.Request, c fsapi.Command) error {
-	if c.Operation == fsapi.Release && k.armed.Load() {
+	if k.armed.Load() {
 		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
 		select {} // the signal is fatal; never reach the service again
 	}
