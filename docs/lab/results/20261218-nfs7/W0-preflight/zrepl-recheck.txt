@@ -1,0 +1,50 @@
+Fri 18 Dec 07:36:22 UTC 2026
+Job: f3_to_f2_freebsd
+Type: push
+
+Replication:
+   Attempt #1
+   Status: done
+   Last Run: 2026-12-18 09:34:05 +0200 EET (lasted 49s)
+   NOTE: not all steps could be size-estimated, total estimate is likely imprecise!
+     zroot/bhyve/freebsd                 DONE (step 21/21, 33.9 KiB/12.2 KiB) (some steps lack size estimation) 
+     zroot/bhyve/homelabfs-lab           DONE (step 21/21, 33.9 KiB/12.2 KiB) (some steps lack size estimation) 
+     zroot/bhyve/homelabfs-lab/hfs-test0 DONE (step 21/21, 33.9 KiB/12.2 KiB) (some steps lack size estimation) 
+     zroot/bhyve/homelabfs-lab/hfs-test1 DONE (step 21/21, 33.9 KiB/12.2 KiB) (some steps lack size estimation) 
+     zroot/bhyve/homelabfs-lab/hfs-test2 DONE (step 21/21, 33.9 KiB/12.2 KiB) (some steps lack size estimation) 
+     zroot/bhyve/rocky                   DONE (step 21/21, 164.6 MiB/194.1 MiB) (some steps lack size estimation) 
+   
+Pruning Sender:
+   Status: Done
+   zroot/bhyve/freebsd                 Completed  (destroy 1 of 44 snapshots)
+   zroot/bhyve/homelabfs-lab           Completed  (destroy 1 of 44 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test0 Completed  (destroy 1 of 44 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test1 Completed  (destroy 1 of 44 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test2 Completed  (destroy 1 of 44 snapshots)
+   zroot/bhyve/rocky                   Completed  (destroy 1 of 44 snapshots)
+   
+Pruning Receiver:
+   Status: Done
+   zroot                               skipped: filesystem has no correspondence on sender
+   zroot/bhyve                         skipped: filesystem has no correspondence on sender
+   zroot/bhyve/freebsd                 Completed  (destroy 21 of 63 snapshots)
+   zroot/bhyve/homelabfs-lab           Completed  (destroy 22 of 64 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test0 Completed  (destroy 21 of 63 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test1 Completed  (destroy 21 of 63 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test2 Completed  (destroy 21 of 62 snapshots)
+   zroot/bhyve/rocky                   Completed  (destroy 21 of 62 snapshots)
+   
+Snapshotting:
+   Type: periodic
+   Status: Waiting
+   Sleep until: 2026-12-18 09:43:16.381421998 +0200 EET
+   zroot/bhyve/freebsd                 SnapDone 0s snap name: "zrepl_20261218_073316_000"
+   zroot/bhyve/homelabfs-lab           SnapDone 0s snap name: "zrepl_20261218_073316_000"
+   zroot/bhyve/homelabfs-lab/hfs-test0 SnapDone 0s snap name: "zrepl_20261218_073316_000"
+   zroot/bhyve/homelabfs-lab/hfs-test1 SnapDone 0s snap name: "zrepl_20261218_073316_000"
+   zroot/bhyve/homelabfs-lab/hfs-test2 SnapDone 0s snap name: "zrepl_20261218_073316_000"
+   zroot/bhyve/rocky                   SnapDone 0s snap name: "zrepl_20261218_073316_000"
+   
+
+--------------------------------------------------------------------------------
+Job: local_zfs_snapshots

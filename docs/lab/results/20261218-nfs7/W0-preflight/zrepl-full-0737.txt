@@ -1,0 +1,257 @@
+== zrepl
+Job: f3_to_f2_freebsd
+Type: push
+
+Replication:
+   Attempt #1
+   Status: done
+   Last Run: 2026-12-18 09:34:05 +0200 EET (lasted 49s)
+   NOTE: not all steps could be size-estimated, total estimate is likely imprecise!
+     zroot/bhyve/freebsd                 DONE (step 21/21, 33.9 KiB/12.2 KiB) (some steps lack size estimation) 
+     zroot/bhyve/homelabfs-lab           DONE (step 21/21, 33.9 KiB/12.2 KiB) (some steps lack size estimation) 
+     zroot/bhyve/homelabfs-lab/hfs-test0 DONE (step 21/21, 33.9 KiB/12.2 KiB) (some steps lack size estimation) 
+     zroot/bhyve/homelabfs-lab/hfs-test1 DONE (step 21/21, 33.9 KiB/12.2 KiB) (some steps lack size estimation) 
+     zroot/bhyve/homelabfs-lab/hfs-test2 DONE (step 21/21, 33.9 KiB/12.2 KiB) (some steps lack size estimation) 
+     zroot/bhyve/rocky                   DONE (step 21/21, 164.6 MiB/194.1 MiB) (some steps lack size estimation) 
+   
+Pruning Sender:
+   Status: Done
+   zroot/bhyve/freebsd                 Completed  (destroy 1 of 44 snapshots)
+   zroot/bhyve/homelabfs-lab           Completed  (destroy 1 of 44 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test0 Completed  (destroy 1 of 44 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test1 Completed  (destroy 1 of 44 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test2 Completed  (destroy 1 of 44 snapshots)
+   zroot/bhyve/rocky                   Completed  (destroy 1 of 44 snapshots)
+   
+Pruning Receiver:
+   Status: Done
+   zroot                               skipped: filesystem has no correspondence on sender
+   zroot/bhyve                         skipped: filesystem has no correspondence on sender
+   zroot/bhyve/freebsd                 Completed  (destroy 21 of 63 snapshots)
+   zroot/bhyve/homelabfs-lab           Completed  (destroy 22 of 64 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test0 Completed  (destroy 21 of 63 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test1 Completed  (destroy 21 of 63 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test2 Completed  (destroy 21 of 62 snapshots)
+   zroot/bhyve/rocky                   Completed  (destroy 21 of 62 snapshots)
+   
+Snapshotting:
+   Type: periodic
+   Status: Waiting
+   Sleep until: 2026-12-18 09:43:16.381421998 +0200 EET
+   zroot/bhyve/freebsd                 SnapDone 0s snap name: "zrepl_20261218_073316_000"
+   zroot/bhyve/homelabfs-lab           SnapDone 0s snap name: "zrepl_20261218_073316_000"
+   zroot/bhyve/homelabfs-lab/hfs-test0 SnapDone 0s snap name: "zrepl_20261218_073316_000"
+   zroot/bhyve/homelabfs-lab/hfs-test1 SnapDone 0s snap name: "zrepl_20261218_073316_000"
+   zroot/bhyve/homelabfs-lab/hfs-test2 SnapDone 0s snap name: "zrepl_20261218_073316_000"
+   zroot/bhyve/rocky                   SnapDone 0s snap name: "zrepl_20261218_073316_000"
+   
+
+--------------------------------------------------------------------------------
+Job: local_zfs_snapshots
+Type: snap
+
+Pruning snapshots:
+   Status: ExecErr
+   zroot                                         Completed  (destroy 1 of 21 snapshots)
+   zroot/ROOT                                    Completed  (destroy 1 of 21 snapshots)
+   zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650 Completed  (destroy 1 of 20 snapshots)
+   zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701  Completed  (destroy 1 of 20 snapshots)
+   zroot/ROOT/15.0-RELEASE_2026-03-18_083903     Completed  (destroy 1 of 21 snapshots)
+   zroot/ROOT/15.1-RELEASE_2026-06-20_153835     Completed  (destroy 1 of 20 snapshots)
+   zroot/ROOT/15.1-RELEASE_2026-06-20_153949     Completed  (destroy 1 of 20 snapshots)
+   zroot/ROOT/15.1-RELEASE_2026-08-11_000556     Completed  (destroy 1 of 18 snapshots)
+   zroot/ROOT/default                            ERROR:destroys failed: (@2026-03-18-08:39:03-0: zfs exited with error: exit status 1
+      stderr:
+      cannot destroy 'zroot/ROOT/default@2026-03-18-08:39:03-0': snapshot has dependent clones
+      use '-R' to destroy the following datasets:
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20260608_000000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@pre-15.1-upgrade
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20260721_000000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20260824_000000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20260923_000000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261023_090000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261122_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261204_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261205_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261206_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261208_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261209_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261210_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261211_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261212_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261213_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261214_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261215_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261216_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261217_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903
+      ), (@2026-06-20-15:36:50-0: zfs exited with error: exit status 1
+      stderr:
+      cannot destroy 'zroot/ROOT/default@2026-06-20-15:36:50-0': snapshot has dependent clones
+      use '-R' to destroy the following datasets:
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20260621_000000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20260721_000000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20260824_000000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20260923_000000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261023_090000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261122_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261204_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261205_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261206_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261208_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261209_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261210_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261211_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261212_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261213_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261214_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261215_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261216_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261217_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650
+      ), (@2026-06-20-11:17:01-0: zfs exited with error: exit status 1
+      stderr:
+      cannot destroy 'zroot/ROOT/default@2026-06-20-11:17:01-0': snapshot has dependent clones
+      use '-R' to destroy the following datasets:
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20260621_000000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20260721_000000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20260824_000000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20260923_000000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261023_090000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261122_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261204_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261205_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261206_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261208_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261209_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261210_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261211_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261212_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261213_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261214_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261215_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261216_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261217_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701
+      ), (@2026-06-20-15:38:35-0: zfs exited with error: exit status 1
+      stderr:
+      cannot destroy 'zroot/ROOT/default@2026-06-20-15:38:35-0': snapshot has dependent clones
+      use '-R' to destroy the following datasets:
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20260621_000000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20260721_000000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20260824_000000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20260923_000000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261023_090000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261122_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261204_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261205_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261206_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261208_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261209_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261210_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261211_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261212_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261213_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261214_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261215_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261216_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261217_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835
+      ), (@2026-06-20-15:39:49-0: zfs exited with error: exit status 1
+      stderr:
+      cannot destroy 'zroot/ROOT/default@2026-06-20-15:39:49-0': snapshot has dependent clones
+      use '-R' to destroy the following datasets:
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20260621_000000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20260721_000000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20260824_000000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20260923_000000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261023_090000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261122_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261204_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261205_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261206_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261208_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261209_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261210_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261211_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261212_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261213_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261214_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261215_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261216_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261217_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949
+      ), (@2026-08-11-00:05:56-0: zfs exited with error: exit status 1
+      stderr:
+      cannot destroy 'zroot/ROOT/default@2026-08-11-00:05:56-0': snapshot has dependent clones
+      use '-R' to destroy the following datasets:
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20260824_000000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20260923_000000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261023_090000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261122_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261204_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261205_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261206_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261208_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261209_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261210_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261211_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261212_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261213_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261214_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261215_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261216_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261217_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556
+      )
+      
+   zroot/bhyve                                   Completed  (destroy 1 of 21 snapshots)
+   zroot/bhyve/iom1                              Completed  (destroy 1 of 15 snapshots)
+   zroot/bhyve/iom2                              Completed  (destroy 1 of 15 snapshots)
+   zroot/bhyve/iom3                              Completed  (destroy 1 of 15 snapshots)
+   zroot/home                                    Completed  (destroy 1 of 21 snapshots)
+   zroot/home/paul                               Completed  (destroy 1 of 21 snapshots)
+   zroot/tmp                                     Completed  (destroy 1 of 21 snapshots)
+   zroot/usr                                     Completed  (destroy 1 of 21 snapshots)
+   zroot/usr/ports                               Completed  (destroy 1 of 21 snapshots)
+   zroot/usr/src                                 Completed  (destroy 1 of 21 snapshots)
+   zroot/var                                     Completed  (destroy 1 of 21 snapshots)
+   zroot/var/audit                               Completed  (destroy 1 of 21 snapshots)
+   zroot/var/crash                               Completed  (destroy 1 of 21 snapshots)
+   zroot/var/log                                 Completed  (destroy 1 of 21 snapshots)
+   zroot/var/mail                                Completed  (destroy 1 of 21 snapshots)
+   zroot/var/tmp                                 Completed  (destroy 1 of 21 snapshots)
+   
+Snapshotting:
+   Type: cron
+   State: waiting
+   Sleep until: 2026-12-18 12:00:00 +0200 EET (2h23m5s remaining)
+   zroot                                         SnapDone 0s snap name: "zrepl_local_20261217_100000_000"
+   zroot/ROOT                                    SnapDone 0s snap name: "zrepl_local_20261217_100000_000"
+   zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650 SnapDone 0s snap name: "zrepl_local_20261217_100000_000"
+   zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701  SnapDone 0s snap name: "zrepl_local_20261217_100000_000"
+   zroot/ROOT/15.0-RELEASE_2026-03-18_083903     SnapDone 0s snap name: "zrepl_local_20261217_100000_000"
+   zroot/ROOT/15.1-RELEASE_2026-06-20_153835     SnapDone 0s snap name: "zrepl_local_20261217_100000_000"
+   zroot/ROOT/15.1-RELEASE_2026-06-20_153949     SnapDone 0s snap name: "zrepl_local_20261217_100000_000"
+   zroot/ROOT/15.1-RELEASE_2026-08-11_000556     SnapDone 0s snap name: "zrepl_local_20261217_100000_000"
+   zroot/ROOT/default                            SnapDone 0s snap name: "zrepl_local_20261217_100000_000"
+   zroot/bhyve                                   SnapDone 0s snap name: "zrepl_local_20261217_100000_000"
+   zroot/bhyve/iom1                              SnapDone 0s snap name: "zrepl_local_20261217_100000_000"
+   zroot/bhyve/iom2                              SnapDone 0s snap name: "zrepl_local_20261217_100000_000"
+   zroot/bhyve/iom3                              SnapDone 0s snap name: "zrepl_local_20261217_100000_000"
+   zroot/home                                    SnapDone 0s snap name: "zrepl_local_20261217_100000_000"
+   zroot/home/paul                               SnapDone 0s snap name: "zrepl_local_20261217_100000_000"
+   zroot/tmp                                     SnapDone 0s snap name: "zrepl_local_20261217_100000_000"
+   zroot/usr                                     SnapDone 0s snap name: "zrepl_local_20261217_100000_000"
+   zroot/usr/ports                               SnapDone 0s snap name: "zrepl_local_20261217_100000_000"
+   zroot/usr/src                                 SnapDone 0s snap name: "zrepl_local_20261217_100000_000"
+   zroot/var                                     SnapDone 0s snap name: "zrepl_local_20261217_100000_000"
+   zroot/var/audit                               SnapDone 0s snap name: "zrepl_local_20261217_100000_000"
+   zroot/var/crash                               SnapDone 0s snap name: "zrepl_local_20261217_100000_000"
+   zroot/var/log                                 SnapDone 0s snap name: "zrepl_local_20261217_100000_000"
+   zroot/var/mail                                SnapDone 0s snap name: "zrepl_local_20261217_100000_000"
+   zroot/var/tmp                                 SnapDone 0s snap name: "zrepl_local_20261217_100000_000"
+   
+
+--------------------------------------------------------------------------------
+== end
