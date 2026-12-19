@@ -42,7 +42,8 @@ type TrimSizes struct {
 // well (tests and the o55 gate only; the daemon key is deferred like K17):
 // closed journal segments behind a verified checkpoint's floor are
 // unlinked. S6a: a kill in the middle of a rewrite can leave a volume that
-// refuses to open; not for use outside tests until S6b is merged.
+// refuses to open; not for use outside tests until S6b is merged. Bounded
+// reopen time also stays open until S6b.
 func OpenTrimming(ctx context.Context, dir string, b nfsbudget.Budget, sizes TrimSizes) (*Volume, error) {
 	return open(ctx, dir, func(c *fsservice.Config) error {
 		c.Limits = fsservice.Limits{}

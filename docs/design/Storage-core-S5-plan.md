@@ -236,7 +236,8 @@ segment; `Floor` and `NextFloor` stay none in every record S5 writes
    `journalIndex` and `discover` start at the anchor; selection carries only
    the window.
 5. **B5 receipt window (D3):** C4 deletes `op`/`opid` at or below the floor
-   slot; catalog image 3.0 (receipts in `(receipt_floor, sequence]`); the
+   slot; catalog image 3.0 (receipts in `(receipt_floor, sequence]`) is
+   deferred, not part of S6a (Export refuses below the floor, K9); the
    duplicate tests of design 6.1 for every kind.
 6. **B6 window limits:** 8 MiB segments (D7, scaled `I/2`), 131,072 frames
    and 512 MiB defaults, `Gj` in bytes, frames and segments (design 4.1,
