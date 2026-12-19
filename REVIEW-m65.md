@@ -161,3 +161,174 @@ NON-BLOCKING:
   Commits 1 and 7 need the fixes above (BLOCKING 5, the first bullet here).
 Verdict: BLOCKED
 ```
+
+```
+Review round 2 (m65, S6b plan revision db171a8 on claude/worker-card-task-9eqrd4)
+
+Checks run
+- Read db171a8 in full: 599 lines and 37,279 bytes, under the 600-line
+  limit. The diff against 434cd84c touches only
+  docs/design/Storage-core-S6b-plan.md. The branch tip is still db171a8.
+- Tried each round-1 item against the new steps, in code:
+  - internal/index/bolt.go: OpenBolt and checkExisting refuse a bucket
+    not in Layout.Buckets with ErrVersion.
+  - internal/index/digest.go: Recount walks Layout.Buckets, and GroupOf
+    skips names it does not know.
+  - internal/index/model.go: Model.commit walks only layout.Buckets.
+  - internal/index/index.go: the Writer interface is Put and Delete; it has
+    no bucket create or delete.
+  - No caller iterates the keys of Meta; every reader fetches one key.
+  - Rechecked from round 1: the writer syncs at NewWriter
+    (writer.go:57-63), and fsservice calls replayOrReuse first
+    (service.go:70 before :111).
+- Checked every row of section 3 for a row in section 4's table.
+- Docs only: no build, test or mutant runs.
+
+Round-1 items, retried
+1. J0 (unsynced frames): FIXED.
+   - Step 1 syncs every segment holding a frame after P's mark, then the
+     directory, before R2.
+   - Rows J1-J3 cover the windows. Lemma 0 holds: pass 1's writes come after
+     J0, so every pass reads the same suffix.
+   - TestRedoAfterUnsyncedTailDropped and M-k make the rule testable, and
+     TestRedoSyncsTheJournalFirst pins the order.
+   - Ways I tried to break it:
+     - A torn tail is cut and synced by segment recovery before J0.
+     - A new segment's directory entry is covered by the directory sync.
+     - Recovery appends no frame before P+1, because NewWriter runs after
+       replayOrReuse.
+     None of these breaks Lemma 0.
+2. "absent → refuse" for a legitimate Create: FIXED.
+   - The plan creates or reclaims x → accepted (rule 1). Row E6 and the
+     create-unapplied variants cover it.
+   - Tried a read of x before its Create: reads are not in the plan.
+   - Tried an op on x after its Reclaim: impossible. A Create resets x and
+     a Reclaim discards it (Lemma 4).
+   - M-m holds the "refuse when neither" row.
+3. Acceptance made invisible by a later kill: FIXED.
+   - The record goes in the same Update as the sum (A3), and M-j kills the
+     split.
+   - Tried a block accepted in pass 1, then a power cut:
+     - The sum is synced and the payload lost, so pass 2 mismatches again.
+     - Pass 2 accepts it again and overwrites the record.
+     - The block stays counted once.
+   - Tried a block accepted in pass 1, then consistent in pass 2: the
+     record stays.
+   - The count is never lowered by a pass, and survives P+1 in Meta.
+4. Missing kill points and cases: FIXED for the rows round 1 listed.
+   - K0, K1b, F3a and F3b are added, with named cases.
+   - T4 is in-process.
+   - F1, F5, T2, R5, C3 and D5 have cases; D5 has wantResidual.
+   - The power-cut rows: J3, and the Lemma 3 (ii)/(iii) plants on
+     vfs.Simulator.
+   - New gap: BLOCKING 2 below.
+5. Format and rollback: no version bump. Layout.Optional = {redo} in 2.0.
+   - Upgrade, S6b opens a 2.0 index without the bucket: holds.
+     The bucket is created only by a floored pass 1.
+   - Downgrade while the bucket exists: holds, and fails closed.
+     checkExisting walks every bucket through knownBucket. An S6a binary
+     therefore refuses with ErrVersion ("bucket redo") and changes nothing.
+     The same holds for any older 2.0 binary.
+   - Downgrade after P+1: holds. The bucket is gone, and the Meta key
+     `redo-unverified` is never iterated. Recount and the four digests
+     skip both the bucket and the key, so record P+1's digests compare
+     equal under either binary.
+   - Recovery from a downgrade refusal: one S6b start finishes the redo.
+   - Upgrade in the middle of a redo that an older binary began: does not
+     hold. See BLOCKING 1.
+
+BLOCKING
+1. Lemma 1 and the upgrade rule are false for a redo begun by an S6a
+   binary.
+   - The claim: Lemma 1 says that "a pass that finds no bucket therefore
+     knows that no redo of P has changed anything". Section 2 says that
+     "S6b opens every 2.0 index".
+   - The counterexample:
+     1. An S6a binary with Trim on (tests and lab) holds a floored epoch P.
+     2. S6a starts its redo of P and runs part of it: payload writes,
+        truncates and synced sums.
+     3. S6a is killed before P+1.
+     4. S6b starts and finds no bucket. It treats the start as pass 1 and
+        stats L0 after S6a's changes.
+     L0 is then not "the length the killed normal run left", and every T1
+     decision rests on that wrong premise.
+   - Under SIGKILL I found no lost byte. S6a only redid suffix ops, so the
+     extra length lies inside op ranges that S6b rewrites.
+   - Under a power cut, S6a has no J0, so S6a can apply a frame that the
+     cut then loses. Lemma 0 does not hold for S6a's writes.
+     - If the sum survives (synced) and the payload does not, S6b merges
+       the old bytes and counts them. That is correct and visible.
+     - If the payload survives and the frame does not, a byte with no
+       committed source replaces the committed one. Its sum matches, so it
+       passes silently. Q20's ordering excludes this only when the journal
+       and the payloads are in one ZFS dataset, and the plan does not state
+       that condition.
+   - Fix (one of):
+     (a) An upgrade precondition in section 2, Q5 and the docs commit
+         (commit 9): a floored epoch whose redo began under S6a is not
+         upgraded. Its workspace is discarded, or S6a is first run to P+1.
+         This holds because floors exist only with Trim on, so only in
+         tests and lab volumes.
+     (b) A durable marker that S6a cannot write. Not possible
+         retroactively, which is why (a) is the default.
+   - In both cases, restate Lemma 1 as "no S6b redo of P changed
+     anything", and add the dataset condition to Q20.
+   - Add a case that pins the rule, for example `upgrade-from-s6a`, or
+     record why no case can exist.
+2. E2 and E5 have no named case in section 4.
+   - Section 3 lists E2 (`storage.sum-updated`, normal run, Trim on) and E5
+     (`storage.commit-*`, `cut`, `apply-*`, "as S6a, plus E1 and E3").
+   - Section 4's table has no row for either.
+   - The observer's condition ("every case below exists and passes before
+     any code review") therefore does not cover them.
+   - Under S6b these entry states now go through the new rules: E5's
+     "plus E1 and E3" depends on the new T1 path. So the existing S6a
+     results do not carry over by themselves.
+   - Fix: name the existing trim cases that hit these points with a floor
+     set, with expected "opens" and, for E5's E1/E3 tails, "count ≥ 1". Add
+     the cases that are missing.
+
+NON-BLOCKING
+- J2 is a power-cut row ("frames possibly lost"), but its case
+  `journal-synced#1/redo2` is SIGKILL, so it never loses a frame. Add a
+  Simulator variant of TestRedoAfterUnsyncedTailDropped that crashes before
+  `recover.journal-synced`. Expect a shorter suffix, pass 1 again, opens
+  and matches the model without those frames.
+- Commit 1 needs more than `Layout.Optional`:
+  - The Writer interface has no bucket create or delete. Bolt has
+    DeleteBucket, but the plan's `DeleteBucket(redo)` needs a Writer method
+    on both bolt and the Model.
+  - Model.commit walks only `layout.Buckets`. If knownBucket accepts
+    Optional names while the Model is unchanged, puts to `redo` on a
+    Model-backed store (format.go:165, blocks.go:228) are dropped at commit
+    without an error.
+  - The L0 reread would catch a dropped header. An acceptance record
+    dropped that way would lower the count silently.
+  - Add the Model to TestLayoutOptionalRedoBucket, as a fifth fact.
+- Acceptance records are outside the header digest, and each has only its
+  CRC. A record lost to index damage silently lowers the count, because
+  nothing compares the count. This is a double fault, so non-blocking. A
+  running count key in the same Update would make the loss detectable.
+- Q14 says "the total of every pass". The records are per block and later
+  passes overwrite them, so the total counts blocks, not acceptances.
+  Reword.
+- After a downgrade to S6a, the "last redo" report from the Meta key is no
+  longer shown. A later S6b redo commit also overwrites the key. The residual
+  of an earlier redo then survives only in the logged
+  `recover.unverified-reported` line. Say so in the downgrade rule (commit
+  9), or keep the key per epoch.
+- Q20 says that ZFS "persists each dataset's writes in order". With the
+  ZIL, an fsynced file can survive while earlier unsynced writes to another
+  file in the same dataset are lost. The plan already handles that case:
+  it is Lemma 3 (ii). Reword Q20 to the property actually used: an
+  explicit sync makes that file durable, and the journal, index and
+  payloads are on one dataset.
+- The commit order (1-9, each green on TestCrashCoverage), off by default
+  (Trim off; every new rule gated on a floor, Q2), and the bounded-reopen
+  argument (J0 at most the R5-bounded suffix): unchanged and acceptable.
+
+Verdict: BLOCKED
+- BLOCKING 1: the upgrade precondition, and Lemma 1 restated.
+- BLOCKING 2: E2 and E5 cases named in section 4.
+Round-1 items 1-5 are fixed. Both open items are text and table changes.
+```
