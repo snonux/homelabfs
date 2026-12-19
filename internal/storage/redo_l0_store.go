@@ -42,6 +42,16 @@ type redoL0 struct {
 	// at is the sequence of the frame the redo applies now (the plan's
 	// op index).
 	at uint64
+	// The merge rule (commit 7): cut is cut_i per object of this pass;
+	// pending the acceptances of the write in progress (block → clause);
+	// count the running count of acceptance records, accepted their keys;
+	// report this pass's acceptances; last the Meta key read at Reopen.
+	cut      map[[16]byte]int64
+	pending  map[uint64]byte
+	count    uint64
+	accepted map[string]bool
+	report   []string
+	last     LastRedo
 }
 
 // errUnsealed refuses a redo write before the L0 seal.
@@ -122,7 +132,11 @@ func (s *Store) beginL0(ctx context.Context, rec index.Checkpoint, digest [32]by
 			return err
 		}
 	} else {
-		rd.l0, rd.pass = st.entries, st.pass+1
+		rd.l0, rd.pass, rd.count = st.entries, st.pass+1, st.count
+		rd.accepted = map[string]bool{}
+		for k := range st.accepts {
+			rd.accepted[string(append([]byte{1}, k[:]...))] = true
+		}
 		if err = s.idx.Update(func(w index.Writer) error { return w.Put(index.Redo, redoPassKey, beUint32(rd.pass)) }); err != nil {
 			return refuse("redo pass counter: %v", err)
 		}

@@ -73,6 +73,9 @@ type commitJob struct {
 	// dropRedo deletes the redo bucket with the redo commit's record
 	// (S6b, Lemma 5).
 	dropRedo bool
+	// lastRedo is the Meta value redo-unverified that the redo commit
+	// puts with its record (S6b commit 7, rule 4).
+	lastRedo []byte
 	// blocked are the holders that kept the floor at C3 (status).
 	blocked []Blocked
 	done    chan struct{}
@@ -135,6 +138,9 @@ func (l *layered) commitIndexAfter(job *commitJob, hook func(string), before fun
 			return e
 		}
 		if job.dropRedo {
+			if e := w.Put(index.Meta, index.RedoUnverifiedKey, job.lastRedo); e != nil {
+				return e
+			}
 			if e := w.DeleteBucket(index.Redo); e != nil {
 				return e
 			}
@@ -262,6 +268,13 @@ func (s *Store) startCommit(clean bool) (*commitJob, error) {
 	}
 	job.redo, s.redoCommit = s.redoCommit, false
 	job.dropRedo = job.redo && s.rd.bucket
+	if job.dropRedo {
+		v, err := s.lastRedoValue(job.record.Epoch)
+		if err != nil {
+			return nil, indexErr(err)
+		}
+		job.lastRedo = v
+	}
 	job.guard = s.config.Reuse && !s.s6a(context.Background())
 	if clean {
 		job.closeEnd = s.closeEnd

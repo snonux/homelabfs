@@ -77,6 +77,9 @@ type Config struct {
 	// Production leaves it nil; only failpoint.NewForTesting can enable a
 	// point, and a nil or disabled registry costs one load per point.
 	Failpoints *failpoint.Registry
+	// Logf, when set, logs a floored redo's acceptances before its redo
+	// commit (S6b commit 7, recover.unverified-reported).
+	Logf func(format string, args ...any)
 }
 
 // Descriptor permanently binds an allocation to its type and creation operation.

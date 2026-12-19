@@ -69,6 +69,13 @@ func Reopen(ctx context.Context, data, journal Filesystem, config Config, positi
 	s.position = position
 	// S6b: a floored redo writes nothing before its L0 is sealed.
 	s.rd = redoL0{need: MarkSequence(rec.Floor) != 0 && !s.s6a(ctx)}
+	// The last redo's report, from its Meta key (S6b commit 7).
+	_ = s.idx.View(func(r index.Reader) error {
+		if v, ok, e := r.Get(index.Meta, index.RedoUnverifiedKey); e == nil && ok {
+			s.rd.last, _ = decodeLastRedo(v)
+		}
+		return nil
+	})
 	s.redo = true
 	s.ready = true
 	return s, rec, nil
@@ -209,6 +216,9 @@ func (s *Store) dropAllSums(id fsapi.ObjectID) error {
 // naming the journal end. C8 and C9 do not exist at S5 part 1, so there is
 // nothing to skip.
 func (s *Store) RecoverDone(ctx context.Context) error {
+	if err := s.reportUnverified(ctx); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	s.redo, s.redoCommit = false, true
 	s.mu.Unlock()

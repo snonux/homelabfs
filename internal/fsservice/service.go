@@ -64,6 +64,9 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	}
 	ac := c.Apply
 	ac.Storage = c.Storage
+	if ac.Storage.Logf == nil {
+		ac.Storage.Logf = c.Logf
+	}
 	ac.Workspace = c.Workspace.ID
 	ac.Authorizer = s.authorizer()
 	if restartApplied == nil {

@@ -174,19 +174,18 @@ func TestS6bRecreatePlants(t *testing.T) {
 		}
 		startRefusedKept(t, v, "payload missing while its object has sums", x)
 	})
-	t.Run("plant/removed-then-extended", func(t *testing.T) {
+	// The file comes back shorter than the bytes it kept: those bytes
+	// are not below this pass's cut, so the merge rule refuses. A file
+	// extended past the kept bytes is the D5 residual instead.
+	t.Run("plant/removed-then-recreated-short", func(t *testing.T) {
 		t.Parallel()
 		v, x := before(t)
-		info, err := os.Stat(x)
-		if err != nil {
+		if err := os.Remove(x); err != nil {
 			t.Fatal(err)
 		}
-		if err = os.Remove(x); err != nil {
+		if err := os.WriteFile(x, []byte{0}, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err = os.WriteFile(x, make([]byte, info.Size()+storage.BlockSize), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		startRefusedKept(t, v, "checksum mismatch", x)
+		startRefusedKept(t, v, "not below L0", x)
 	})
 }

@@ -337,6 +337,8 @@ func indexErr(err error) error {
 // writeGroups stores changed records (deleting all-zero ones) and updates the
 // digest cache of the object for a file of size bytes.
 func (s *Store) writeGroups(id fsapi.ObjectID, size int64, changed map[uint64]*groupRecord, drop []uint64) error {
+	var fresh []string
+	var count uint64
 	err := s.idx.Update(func(w index.Writer) error {
 		for g, rec := range changed {
 			var e error
@@ -354,10 +356,17 @@ func (s *Store) writeGroups(id fsapi.ObjectID, size int64, changed map[uint64]*g
 				return e
 			}
 		}
-		return nil
+		// S6b: the acceptance records go with the new sums (rule 4).
+		var e error
+		fresh, count, e = s.putAccepts(w, id)
+		return e
 	})
 	if err != nil {
+		s.rd.pending = nil
 		return indexErr(err)
+	}
+	if len(s.rd.pending) > 0 {
+		s.commitAccepts(id, fresh, count)
 	}
 	d := s.digests[id]
 	n := groups(size)
@@ -493,7 +502,11 @@ func (s *Store) applyPayload(ctx context.Context, op Operation) error {
 		bound = info.Size
 	}
 	if op.Kind == Truncate {
-		return s.truncatePayload(ctx, f, op.Object, bound, op.Size)
+		if err = s.truncatePayload(ctx, f, op.Object, bound, oldSize, op.Size); err != nil {
+			return err
+		}
+		s.noteCut(op.Object, min(op.Size, oldSize))
+		return nil
 	}
 	end := op.Offset + int64(len(op.Data))
 	size := max(oldSize, end, bound)
@@ -523,7 +536,19 @@ func (s *Store) applyPayload(ctx context.Context, op Operation) error {
 			return e
 		}
 		if e = verifyBlocks(old, b, bound, recs); e != nil {
-			return e
+			// S6b merge rule: a floored redo may accept the block.
+			stop := start + BlockSize
+			clause, re := s.mergeAccept(op.Object, b, keptBytes(start, stop, op.Offset, end, oldSize), e)
+			if re != nil {
+				return re
+			}
+			for o := max(start, oldSize); o < stop; o++ {
+				old[o-start] = 0 // the gap merges as zeros (rule 3)
+			}
+			if s.rd.pending == nil {
+				s.rd.pending = map[uint64]byte{}
+			}
+			s.rd.pending[b] = clause
 		}
 		copy(buf[start-base:], old)
 	}
@@ -535,11 +560,28 @@ func (s *Store) applyPayload(ctx context.Context, op Operation) error {
 		rec[b%GroupBlocks] = blockHash(buf[start-base : start-base+min(BlockSize, size-start)])
 		changed[b/GroupBlocks] = rec
 	}
+	if len(s.rd.pending) > 0 {
+		if err = s.redoPoint(ctx, failpoint.RecoverTornMerged); err != nil {
+			s.rd.pending = nil
+			return err
+		}
+		// An accepted block is written whole: its kept bytes as read,
+		// its gap as zeros, so the file matches its new sum.
+		for b := range s.rd.pending {
+			start := int64(b) * BlockSize
+			if _, err = f.WriteAt(ctx, buf[start-base:start-base+min(BlockSize, size-start)], start); err != nil {
+				s.rd.pending = nil
+				return err
+			}
+		}
+	}
 	n, err := f.WriteAt(ctx, op.Data, op.Offset)
 	if err != nil {
+		s.rd.pending = nil
 		return err
 	}
 	if n != len(op.Data) {
+		s.rd.pending = nil
 		return io.ErrShortWrite
 	}
 	if s.hooks.afterWrite != nil {
@@ -554,17 +596,25 @@ func (s *Store) applyPayload(ctx context.Context, op Operation) error {
 }
 
 // truncatePayload cuts or extends a payload of oldSize bytes (the file's
-// length during the redo). Extending
+// length during the redo; si is the catalog's size). Extending
 // changes no checksum (the new bytes are zeros). Cutting rehashes the cut
 // block after verifying it and drops every record beyond: d / 64 deletes.
+// The branch goes by the larger of the two: a run killed between the cut's
+// f.Truncate and its sums (E3) leaves the file at size and the old sums,
+// which only the cut branch verifies and merges (found by
+// truncate-cut#1/live/reuse/trim; the extend branch kept the stale sum).
 func (s *Store) truncatePayload(ctx context.Context, f interface {
 	ReadAt(context.Context, []byte, int64) (int, error)
 	Truncate(context.Context, int64) error
-}, id fsapi.ObjectID, oldSize, size int64) error {
+	WriteAt(context.Context, []byte, int64) (int, error)
+}, id fsapi.ObjectID, oldSize, si, size int64) error {
+	fileLen := oldSize // the cut block is read up to here, zero padded
+	oldSize = max(oldSize, si)
 	if size >= oldSize {
 		if err := f.Truncate(ctx, size); err != nil {
 			return err
 		}
+		_ = s.point(ctx, failpoint.StorageTruncateCut)
 		return s.writeGroups(id, size, nil, nil)
 	}
 	cut := uint64(size / groupBytes)
@@ -576,13 +626,27 @@ func (s *Store) truncatePayload(ctx context.Context, f interface {
 	}
 	rec := recs[cut]
 	block := uint64(size / BlockSize)
+	var merged []byte // the accepted cut block (S6b)
 	if size%BlockSize != 0 && rec[block%GroupBlocks] != (blockSum{}) {
-		old, e := readRange(ctx, f, int64(block)*BlockSize, BlockSize, oldSize)
+		old, e := readRange(ctx, f, int64(block)*BlockSize, BlockSize, fileLen)
 		if e != nil {
 			return e
 		}
 		if e = verifyBlocks(old, block, oldSize, recs); e != nil {
-			return e
+			// S6b merge rule: the kept bytes are [start, size).
+			start := int64(block) * BlockSize
+			clause, re := s.mergeAccept(id, block, keptBytes(start, start+BlockSize, size, start+BlockSize, si), e)
+			if re != nil {
+				return re
+			}
+			for o := max(start, si); o < start+BlockSize; o++ {
+				old[o-start] = 0
+			}
+			if s.rd.pending == nil {
+				s.rd.pending = map[uint64]byte{}
+			}
+			s.rd.pending[block] = clause
+			merged = old[:size%BlockSize]
 		}
 		rec[block%GroupBlocks] = blockHash(old[:size%BlockSize])
 		block++
@@ -596,9 +660,24 @@ func (s *Store) truncatePayload(ctx context.Context, f interface {
 	for g := cut + 1; g < groups(oldSize); g++ {
 		drop = append(drop, g)
 	}
+	if len(s.rd.pending) > 0 {
+		if err = s.redoPoint(ctx, failpoint.RecoverTornMerged); err != nil {
+			s.rd.pending = nil
+			return err
+		}
+	}
 	if err = f.Truncate(ctx, size); err != nil {
+		s.rd.pending = nil
 		return err
 	}
+	for b := range s.rd.pending {
+		// The accepted cut block, written whole (its gap as zeros).
+		if _, err = f.WriteAt(ctx, merged, int64(b)*BlockSize); err != nil {
+			s.rd.pending = nil
+			return err
+		}
+	}
+	_ = s.point(ctx, failpoint.StorageTruncateCut)
 	return s.writeGroups(id, size, map[uint64]*groupRecord{cut: rec}, drop)
 }
 

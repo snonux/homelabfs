@@ -146,6 +146,7 @@ func (s *Store) apply(ctx context.Context, op Operation, mark *index.Mark) error
 			if err = s.ensureObject(ctx, change.After.Descriptor, true); err != nil {
 				return err
 			}
+			s.noteCut(change.After.Descriptor.Object, 0) // cut_i: a Create cuts to 0
 		}
 	}
 	if op.Kind == Write || op.Kind == Truncate {
@@ -161,6 +162,7 @@ func (s *Store) apply(ctx context.Context, op Operation, mark *index.Mark) error
 		if err = s.removePayload(ctx, op.Object); err != nil {
 			return err
 		}
+		s.noteCut(op.Object, 0) // cut_i: a Reclaim cuts to 0
 	}
 	s.merge(ov, Receipt{op.Position.Sequence, op.ID, digest})
 	_ = s.point(ctx, failpoint.StorageApplyMerged)

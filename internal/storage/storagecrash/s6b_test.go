@@ -25,7 +25,8 @@ func init() {
 
 // s6bPoints are the S6b points reached only with Reuse (and a floor).
 var s6bPoints = []failpoint.Name{failpoint.StorageGuardPut, failpoint.StorageCloseCommitted, failpoint.RecoverJournalSynced,
-	failpoint.RecoverL0Scanned, failpoint.RecoverL0Pages, failpoint.RecoverL0Committed, failpoint.RecoverL0Reread, failpoint.RecoverL0Reused, failpoint.RecoverPayloadRecreated}
+	failpoint.RecoverL0Scanned, failpoint.RecoverL0Pages, failpoint.RecoverL0Committed, failpoint.RecoverL0Reread, failpoint.RecoverL0Reused, failpoint.RecoverPayloadRecreated,
+	failpoint.RecoverTornMerged, failpoint.RecoverUnverifiedReported}
 
 // s6aLayout is the index layout of an S6a binary: V2 without optional
 // buckets.
