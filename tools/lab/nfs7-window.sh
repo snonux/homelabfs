@@ -552,7 +552,7 @@ done'
 # script, journals, mount points; the data are on f3's volumes): 4 volume
 # sizes, 256 MiB.
 ROCKY_TOOLS='awk cat chmod cut date df dnf findmnt grep id install ip lsinitrd mkdir mktemp mount nc needs-restarting nft nmcli nsenter ping python3 readlink realpath rm rpm sed setsid sha256sum sleep sort ss stat systemctl systemd-inhibit tail tee timeout tr udevadm umount uname unshare wc who'
-F3_TOOLS='awk cat chmod cut daemon df diff grep head ifconfig mkdir pfctl ps realpath rm sed sha256 sleep sockstat sort swapinfo sysctl sysrc tail touch tr uuidgen vm zfs zrepl'
+F3_TOOLS='awk cat chmod cp cut daemon date df diff grep head ifconfig mkdir pfctl ps realpath rm sed sha256 sleep sockstat sort swapinfo sysctl sysrc tail touch tr uuidgen vm zfs zrepl'
 PY_MODULES='argparse errno fcntl hashlib json mmap os sqlite3 sys time'
 ROCKY_MIN_FREE=268435456
 F3_MIN_FREE=2147483648
