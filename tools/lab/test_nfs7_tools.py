@@ -138,6 +138,15 @@ class Rig:
         p.calls = calls.read_text().splitlines() if calls.exists() else []
         return p
 
+    def spawn(self, out, *args):
+        """run's call in the background, its output into the file OUT."""
+        e = {'PATH': '%s:/usr/bin:/bin:/usr/sbin:/sbin' % self.bin, 'FAKE': str(self.fake), 'LC_ALL': 'C'}
+        p = subprocess.Popen(self.shell() + list(args), stdin=subprocess.PIPE, stdout=out.open('w'),
+                             stderr=subprocess.STDOUT, text=True, env=e)
+        p.stdin.write(self.text)
+        p.stdin.close()
+        return p
+
     def path(self, rel):
         p = self.root / rel.lstrip('/')
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -628,7 +637,21 @@ SOCKSTAT = ('cat "$FAKE/sockstat-header"; test -f "$FAKE/port" && '
             'sed "s/@PID@/$(cat "$FAKE/port")/" "$FAKE/sockstat-daemon"; exit 0')
 
 
-SERVE_FAKES = {'daemon': DAEMON, 'sockstat': SOCKSTAT, 'swapinfo': SWAPINFO,
+# cat(1), which holds a dead-man tick at its decision point (task n65): with
+# FAKE/hold-tick, the first read of a heartbeat after FAKE/held is cleared
+# takes the value, marks FAKE/held and waits for FAKE/go before it answers.
+CAT = '''for a; do f=$a; done
+case ${f-} in */heartbeat)
+	if [ -e "$FAKE/hold-tick" ] && mkdir "$FAKE/held" 2>/dev/null; then
+		v=$(/bin/cat "$@") || exit 1
+		while [ ! -e "$FAKE/go" ]; do /bin/sleep 0.02; done
+		: >"$FAKE/passed"
+		printf '%s\\n' "$v"
+		exit 0
+	fi ;;
+esac
+exec /bin/cat "$@"'''
+SERVE_FAKES = {'daemon': DAEMON, 'cat': CAT, 'sockstat': SOCKSTAT, 'swapinfo': SWAPINFO,
                'uuidgen': 'python3 -c "import uuid; print(str(uuid.uuid4()).upper())"'}  # any new UUID
 
 
@@ -668,6 +691,49 @@ class Serve(unittest.TestCase):
             except ProcessLookupError:
                 pass
         time.sleep(0.3)
+
+    def deadman_runs(self):
+        """The dead-man drops deadman.pid when it ends (task n65)."""
+        try:
+            return alive(int((self.vol / 'deadman.pid').read_text()))
+        except (FileNotFoundError, ValueError):
+            return False
+
+    def hold_tick(self):
+        """Hold the dead-man's next tick once it has read the heartbeat
+        (it holds the volume lock then); False if the dead-man ended."""
+        for f in ('held', 'go', 'passed'):
+            shutil.rmtree(self.r.fake / f, True) if f == 'held' else (self.r.fake / f).unlink(missing_ok=True)
+        (self.r.fake / 'hold-tick').touch()
+        deadline = time.time() + 20
+        while not (self.r.fake / 'held').exists():
+            if not self.deadman_runs() or time.time() > deadline:
+                return False
+            time.sleep(0.02)
+        return True
+
+    def let_go(self):
+        (self.r.fake / 'go').touch()
+        deadline = time.time() + 10
+        while not (self.r.fake / 'passed').exists() and time.time() < deadline:
+            time.sleep(0.02)
+        (self.r.fake / 'hold-tick').unlink(missing_ok=True)
+
+    def during_held_tick(self, *args):
+        """ARGS (an --apply action) while a dead-man tick is held after its
+        heartbeat read: the tick goes on once the action has ended (no lock)
+        or waits for the lock; then a second hold proves that tick ended."""
+        self.assertTrue(self.hold_tick(), 'no dead-man tick to hold')
+        out = self.r.tmp / 'during.out'
+        p = self.r.spawn(out, args[0], '--run', RUN, '--name', 'w6', *args[1:])
+        deadline = time.time() + 30
+        while p.poll() is None and 'waiting for the lock' not in out.read_text() and time.time() < deadline:
+            time.sleep(0.02)
+        self.let_go()
+        self.assertEqual(p.wait(timeout=60), 0, out.read_text())
+        if self.hold_tick():
+            self.let_go()
+        return out.read_text()
 
     def sv(self, *args, **kw):
         return self.r.run(args[0], '--run', RUN, '--name', 'w6', *args[1:], **kw)
@@ -854,24 +920,78 @@ class Serve(unittest.TestCase):
         self.assertFalse((self.rundir / 'watchdog.log').exists() and
                          'dead-man' in (self.rundir / 'watchdog.log').read_text())
 
+    def stale_failed_lifetime(self):
+        """A run lifetime the dead-man failed once already (deadman.fired)
+        and a heartbeat older than DEADMAN_S: ticks look and do nothing."""
+        self.init()
+        self.start()
+        (self.vol / 'life-1/deadman.fired').touch()
+        (self.vol / 'heartbeat').write_text('0\n')
+
     def test_start_under_a_running_deadman_with_a_stale_heartbeat(self):
         """Task n65: a dead-man that still runs (a G8 window, no release)
-        with a heartbeat older than DEADMAN_S. start refreshed the heartbeat
-        only after the new lifetime was ready, so the dead-man failed it
-        (USR1). Not covered (a gap, task n65): a tick that read the old
-        heartbeat before start's write can still launch refuse-all once
-        start has cleared the window; that needs start to stop a running
-        dead-man first (or a lock), a design change of its own."""
+        and a heartbeat older than DEADMAN_S. A tick that read it before
+        start's write failed the new lifetime (USR1), or started refuse-all
+        once start had cleared the window. Ticks and start share the lock."""
         self.r.text = self.r.text.replace('\nG8_S=2\n', '\nG8_S=600\n')  # the window does not end in this test
         (self.rundir / 'bin/nfs7-serve.sh').write_text(self.r.text)
         self.init()
         self.start()
         self.assertEqual(self.sv('stop', '--apply', '--pin', 'held', '--g8').returncode, 0)
         (self.vol / 'heartbeat').write_text('0\n')
-        (self.r.fake / 'daemon-slow').touch()
-        self.start()
-        time.sleep(0.5)
+        self.during_held_tick('start', '--apply')
         self.assertNotIn('USR1', self.log(), 'the running dead-man failed the new lifetime')
+        self.assertNotIn('refuse-all', self.log(), 'the running dead-man started refuse-all during start')
+        self.assertEqual(sorted(p.name for p in self.vol.glob('life-*')), ['life-1', 'life-2'])
+
+    def test_stop_clean_under_a_tick_with_a_stale_heartbeat(self):
+        """Task n65 (on main before it): stop --pin clear writes deadman.stop
+        after the daemon has exited. A tick that read an old heartbeat saw
+        no daemon and started refuse-all on a cleanly stopped volume."""
+        self.stale_failed_lifetime()
+        self.during_held_tick('stop', '--apply', '--pin', 'clear')
+        self.assertNotIn('refuse-all', self.log(), 'the dead-man started refuse-all after a clean stop')
+        self.assertEqual(sorted(p.name for p in self.vol.glob('life-*')), ['life-1'])
+
+    def test_restart_under_a_tick_with_a_stale_heartbeat(self):
+        """Task n65: W7/W8's stop --restart launches the new lifetime while
+        the dead-man runs. A tick that read an old heartbeat (W6.5 to W7 can
+        take longer than DEADMAN_S) failed the new lifetime at once."""
+        self.stale_failed_lifetime()
+        self.during_held_tick('stop', '--apply', '--pin', 'held', '--restart')
+        self.assertNotIn('USR1', self.log(), 'the dead-man failed the restarted lifetime')
+        self.assertEqual((self.vol / 'current').read_text().strip(), '2')
+
+    def test_lock_stale_is_removed_held_fails_closed(self):
+        """Task n65's stale rule: a lock whose PID no longer runs is
+        removed; a lock whose PID runs is kept and the action fails after
+        LOCK_S, with nothing started and the lock left for inspection."""
+        self.r.text = self.r.text.replace('\nLOCK_S=$((2 * GRACE_S + READY_S + 10))\n', '\nLOCK_S=1\n')
+        self.init()
+        gone = subprocess.Popen(['true'])
+        gone.wait()
+        (self.vol / 'lock').mkdir()
+        (self.vol / 'lock/pid').write_text('%d\n' % gone.pid)
+        p = self.start()
+        self.assertIn('stale lock of PID %d removed' % gone.pid, p.stdout)
+        self.assertFalse((self.vol / 'lock').exists(), 'start left its lock')
+        (self.vol / 'lock').mkdir()
+        (self.vol / 'lock/pid').write_text('%d\n' % os.getpid())
+        p = self.sv('stop', '--apply', '--pin', 'clear')
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn('not removed: inspect it', p.stderr)
+        self.assertEqual((self.vol / 'lock/pid').read_text().strip(), str(os.getpid()))
+        self.assertNotIn('TERM', self.log())
+
+    def test_start_right_after_a_clean_stop_keeps_a_dead_man(self):
+        """W6's stop_clean then life: whether the told-to-end dead-man has
+        ended or not, the new lifetime has one that ticks."""
+        self.init()
+        self.start()
+        self.assertEqual(self.sv('stop', '--apply', '--pin', 'clear').returncode, 0)
+        self.start()
+        self.assertTrue(self.hold_tick(), 'no dead-man after start')
+        self.let_go()
 
     def test_deadman_g8_window_starts_refuse_all_without_release(self):
         self.init()
@@ -919,7 +1039,7 @@ class Serve(unittest.TestCase):
         self.start()
         (self.vol / 'deadman.stop').write_text('x\n')
         deadline = time.time() + 5
-        while alive(int((self.vol / 'deadman.pid').read_text())) and time.time() < deadline:
+        while self.deadman_runs() and time.time() < deadline:
             time.sleep(0.1)
         p = self.sv('stop', '--apply', '--pin', 'held', '--g8')
         self.assertEqual(p.returncode, 2, p.stdout)
