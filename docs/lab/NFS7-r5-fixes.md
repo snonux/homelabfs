@@ -79,9 +79,12 @@ W1 to W5b passed. Rocky started with the second NIC at `0:5:1`, and
     [r6-undo dry run](results/20261219-nfs7-r6-undo/README.md) keeps run
     `nfs7-20261219-r6` and that folder (re-plan there: the tool hashes
     changed). The window after it takes `nfs7-20261219-r7` and its own
-    folder. The driver refuses W0-W9 in a folder whose journal has
-    `undo-w3`, and `undo-w3` in one with window steps. `from_evidence` and
-    W0's keep check both refuse a run named by two committed folders.
+    folder. The driver refuses W0-W9 and `rollback` in a folder whose
+    journal has `undo-w3`, and `undo-w3` in one with window steps. Both
+    guards read the journal, which only an apply writes, so a mix is
+    caught at the first apply of the other kind. `plan` has no guard: it
+    is local and both kinds of run use it. `from_evidence` and W0's keep
+    check both refuse a run named by two committed folders.
   - What is reviewed before `--apply` is RUN's `plan.json` (tool hashes) and
     the dry run's output. The dry run runs every read-only part for real.
     Steps, in this order:

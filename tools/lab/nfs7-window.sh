@@ -1724,7 +1724,7 @@ stop_window() {
 	return 1
 }
 
-# undo_free: a window's steps never run in an undo-w3 run's folder (B7).
+# undo_free: no window action (W0-W9, rollback) runs in an undo-w3 run's folder (B7).
 undo_free() {
 	! grep -q ' intent undo-w3$' "$E/journal" 2>/dev/null ||
 		die "$E is undo-w3's run; a window takes the next run number and its own folder (B7)"
@@ -1751,11 +1751,12 @@ main() {
 		;;
 	rollback)
 		plan_ok
+		undo_free
 		STEP=rollback
 		mkdir -p "$E/rollback"
 		rollback_all
 		;;
-	cleanup) plan_ok && run_step W9 w9 ;;
+	cleanup) plan_ok && undo_free && run_step W9 w9 ;;
 	undo-w3)
 		[ -n "$FROM" ] || usage
 		plan_ok

@@ -383,13 +383,14 @@ class OneRunOneFolder(unittest.TestCase):
 
     def test_window_steps_refused_in_undo_w3s_folder(self):
         (self.h.e / 'journal').write_text('t intent undo-w3\nt result undo-w3 rc=0\n')
-        for args in (('preflight',), ('run', '--step', 'W1')):
+        for args in (('preflight',), ('run', '--step', 'W1'), ('rollback',), ('cleanup',)):
             p = self.main(*args)
-            self.assertEqual(p.returncode, 2, p.stdout)
+            self.assertEqual(p.returncode, 2, (args, p.stdout))
             self.assertIn("is undo-w3's run; a window takes the next run number and its own folder", p.stderr)
 
     def test_undo_w3_refused_in_a_windows_folder(self):
-        (self.h.e / 'journal').write_text('t intent W0\nt result W0 rc=0\n')
+        # W0 never journals; W1 is the first window step that writes an intent.
+        (self.h.e / 'journal').write_text('t intent W1\nt result W1 rc=0\n')
         p = self.main('undo-w3', '--from', R5)
         self.assertEqual(p.returncode, 2, p.stdout)
         self.assertIn("undo-w3 runs under its own run, never a window's", p.stderr)
