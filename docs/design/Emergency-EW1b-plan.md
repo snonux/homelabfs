@@ -13,8 +13,8 @@
 
 ## 0. Status and scope
 
-Task e65, 2026-12-18, cloud container (`uname -n`: `vm`), on main at `1c1c1d63`. Plan only:
-nothing here is implemented, nothing ran on the lab.
+Task e65. Status 2026-12-19: C1-C5 built, off by default, never run on the lab. C6-C9 not written:
+they wait for the broker's file store (W9), C9 also for Q1. See [wiring](../spec/Emergency-daemon-wiring.md).
 
 Source: the EW1 row of `REPORT.md` on branch
 `origin/plan-report/20261213-emergency-membership-split` (section 2.2, "Post-zq3 stubs"): *wire

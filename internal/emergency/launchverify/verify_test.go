@@ -334,6 +334,18 @@ func TestLaunchVerifierRefusals(t *testing.T) {
 			o := other(t, func(c *worldConfig) { c.transition = id(0x30) })
 			w.attach(o.signed...)
 		}, "binding mismatch"},
+		{"right node and VM, another incarnation", func(t *testing.T, w *world) {
+			o := other(t, func(c *worldConfig) {
+				c.request = func(r *codec.Request) { r.Target.Launch.Incarnation = rid(0x5a) }
+			})
+			w.attach(o.signed...)
+		}, "attestation covers another launch"},
+		{"right node and VM, another launch ID", func(t *testing.T, w *world) {
+			o := other(t, func(c *worldConfig) {
+				c.request = func(r *codec.Request) { r.Target.Launch.Launch = rid(0x5b) }
+			})
+			w.attach(o.signed...)
+		}, "attestation covers another launch"},
 		{"request binds other fence predecessors", func(t *testing.T, w *world) {
 			o := other(t, func(c *worldConfig) {
 				c.request = func(r *codec.Request) {
