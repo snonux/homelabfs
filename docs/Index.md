@@ -134,11 +134,13 @@
 - [docs/lab/results/20261218-nfs7-r2/README.md](lab/results/20261218-nfs7-r2/README.md) (M): NFS7 window W0 fill r2 (nfs7-20261218-r2): B1-B3 pass; STOP on f2 down (replication) and B4; W1/W1b dry runs.
 - [docs/lab/results/20261218-nfs7-r3/README.md](lab/results/20261218-nfs7-r3/README.md) (M): NFS7 window r3 (nfs7-20261218-r3): W0 PASS; W1-W3 applied, STOP at W4 dry run (tool defect), rolled back.
 - [docs/lab/results/20261218-nfs7-r4/README.md](lab/results/20261218-nfs7-r4/README.md) (S): NFS7 window W0 fill r4 (nfs7-20261218-r4): STOP on r3's keep directory (B5); all other checks pass.
+- [docs/lab/results/20261218-nfs7-r5/README.md](lab/results/20261218-nfs7-r5/README.md) (M): NFS7 window r5 (nfs7-20261218-r5): W0 PASS; W1-W5b applied, STOP after W5b (NM default profile on the new NIC).
 - [docs/lab/NFS7-window-plan.md](lab/NFS7-window-plan.md) (L): NFS7 (task a55) lab window plan: network, tools, send-queue test, hard mounts, NFS6 profile (not run).
 - [docs/lab/Emergency-E01-E04-runbook.md](lab/Emergency-E01-E04-runbook.md) (S): EW1a/EW1b (tasks l15, e65) emergency lab profiles E01-E04: preconditions and steps (not run).
 - [docs/lab/NFS7-lan-pin.md](lab/NFS7-lan-pin.md) (S): NFS7 W0 blockers B1-B3 fixed: Rocky's LAN name pin and W1b proof before the second NIC, host key alias, per-job replication check.
 - [docs/lab/NFS7-r2-fixes.md](lab/NFS7-r2-fixes.md) (S): NFS7 fixes after W0 fill r2: empty who (B4), rpcbind disabled in W1 (R1), VNC rescue path (R2), W9 record beside the fill README.
 - [docs/lab/NFS7-r3-fixes.md](lab/NFS7-r3-fixes.md) (S): NFS7 fixes after window r3: dry runs print checks on what only an apply makes (W4-W8), W3 takes the second rocky.conf copy, W5b enp0s5f0 rename check; W0 accepts finished runs in the keep directory (B5, fill r4).
+- [docs/lab/NFS7-r5-fixes.md](lab/NFS7-r5-fixes.md) (M): NFS7 fixes after window r5: NetworkManager drop-in for the private card only (B6), W5b boot-check, undo-w3 before r6, W0 reads what W5c-W9 assume on Rocky and f3 (network, services, tools, /var/tmp).
 - [docs/Lab-readiness.md](Lab-readiness.md) (S): Plan-bound boot and restoration readiness.
 - [docs/Lab-runner.md](Lab-runner.md) (M): Plan-bound lab runner (hfs-lab).
 - [docs/FreeBSD-test-lab.md](FreeBSD-test-lab.md) (S): Disposable three-VM FreeBSD lab, memory admission and cleanup.

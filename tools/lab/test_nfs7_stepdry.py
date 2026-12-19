@@ -101,8 +101,12 @@ class StepDryRuns(unittest.TestCase):
     dry run must pass on what the previous step's apply left."""
 
     @classmethod
+    def hosts(cls):
+        return RealHosts(cls.addClassCleanup)
+
+    @classmethod
     def setUpClass(cls):
-        h = cls.h = RealHosts(cls.addClassCleanup)
+        h = cls.h = cls.hosts()
         p = h.main('plan', '--bin', str(h.t / 'hbin'), '--nfsfront-test', str(h.t / 'nft'), '--expect-slot', '5:1')
         if p.returncode:
             raise AssertionError(p.stderr)
@@ -126,6 +130,13 @@ class StepDryRuns(unittest.TestCase):
         h.driver(serve_cycle('w6') + 'serve mark --name w6 --passed --apply\njournal "intent W7"\n')  # W7: restart, verdict
         h.passed('W7')
         cls.dry_run('W8')
+        # REVIEW-a55b round 6: a staged binary W4 left must be checked in W8's
+        # dry run too. One line appended, the dry run, then the binary back.
+        staged = h.rundir / 'bin/homelabfs'
+        good = staged.read_bytes()
+        staged.write_bytes(good + b'# changed after W4\n')
+        cls.dry_run('W8', key='W8 changed binary')
+        staged.write_bytes(good)
         h.driver(''.join('journal "intent vol %s"\nserve volume-init --name %s --bin-sha "$(plan_get artifacts homelabfs)" --apply\n%s'
                          'serve mark --name %s --passed --apply\n' % (v, v, serve_cycle(v), v) for v in VOLUMES_W8)
                  + 'journal "intent W8"\n')
@@ -134,13 +145,13 @@ class StepDryRuns(unittest.TestCase):
         cls.dry_run('W9', 'cleanup')
 
     @classmethod
-    def dry_run(cls, name, action='run'):
+    def dry_run(cls, name, action='run', key=None):
         h = cls.h
         h.log()
-        cls.roots_before[name] = before = h.tree()
+        cls.roots_before[key or name] = before = h.tree()
         args = ('run', '--step', name) if action == 'run' else (action,)
         p = h.main(*args)
-        cls.dry[name] = (p, [e['cmd'] for e in h.log() if not W.read_only(e)], h.tree() != before)
+        cls.dry[key or name] = (p, [e['cmd'] for e in h.log() if not W.read_only(e)], h.tree() != before)
 
     def check(self, name, result='RESULT PASS'):
         p, changes, changed = self.dry[name]
@@ -190,6 +201,16 @@ class StepDryRuns(unittest.TestCase):
         self.assertTrue((self.h.rocky_rundir / 'bin/nfs7-client.py').is_file())
         self.assertFalse((self.h.rocky_rundir / 'holder.pid').exists())
         self.check('W7')
+
+    def test_w8_dry_run_stops_on_a_changed_staged_binary(self):
+        """The reviewer's probe (REVIEW-a55b round 6): W4 staged bin/homelabfs;
+        changed before W8's dry run, that dry run must fail, read-only."""
+        p, changes, changed = self.dry['W8 changed binary']
+        out = p.stdout + p.stderr
+        self.assertNotEqual(p.returncode, 0, out[-3000:])
+        self.assertIn('bin/homelabfs does not match --bin-sha', out)
+        self.assertEqual(changes, [])
+        self.assertFalse(changed, 'the dry run changed a fake host')
 
     def test_w8_dry_run_after_w7(self):
         """W8 makes its volumes in the step itself: start prints its checks

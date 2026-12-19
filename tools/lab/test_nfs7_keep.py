@@ -115,11 +115,12 @@ class W0Keep(unittest.TestCase):
     def test_other_run_dir_stops(self):
         # Names that merely contain "keep" are other directories too: only the
         # exact /var/tmp/hfs-nfs7-keep is excluded (review round 7, item 2).
+        # B6: a run directory with no listing of its own, or on Rocky, stops.
         for host in ('f3', 'rocky'):
             for name in (R3, 'keep.old', 'keep2'):
                 with self.subTest(host=host, name=name):
                     add = lambda s, n=name: fx._put(s, 'run dirs', ['/var/tmp/hfs-nfs7-' + n])
-                    self.stops(keep_hosts(**{host: add}), 'an hfs-nfs7-* directory exists on %s' % host)
+                    self.stops(keep_hosts(**{host: add}), '%s keep: /var/tmp/hfs-nfs7-%s: ' % (host, name))
 
     def test_missing_listing_stops(self):
         """r4's f3 read as recorded (old tools): no keep section."""
@@ -154,8 +155,8 @@ class KeepFixture(unittest.TestCase):
                         self.assertTrue([r for r in rec if r.split()[-1:] == [rest.split('/')[-1]]])
                     elif host == 'f3':
                         self.assertIn(rest.split(' ', 1)[1], rec)
-                    else:
-                        self.assertIn(rest.split(' ', 1)[1] + '\n', fx.NOT_RECORDED['rocky.journal r3'])
+                    else:  # r3's rocky.journal as r5's W0 first read it
+                        self.assertIn(l, (fx.REC_R5 / 'W0-preflight/rocky.txt').read_text().splitlines())
 
 
 class KeepListing(unittest.TestCase):
@@ -168,7 +169,7 @@ class KeepListing(unittest.TestCase):
         build(t / 'var/tmp')
         p = subprocess.run(['bash', '-c', 'source "$1"; printf "%s\\n" "$KEEP_LS"', 'k', str(W.SCRIPT)],
                            capture_output=True, text=True, check=True)
-        snippet = p.stdout.replace('/var/tmp/hfs-nfs7-', '%s/var/tmp/hfs-nfs7-' % t)
+        snippet = p.stdout.replace('/var/tmp/hfs-nfs7-', '%s/var/tmp/hfs-nfs7-' % t).replace('b=/var/tmp', 'b=%s/var/tmp' % t)
         out = subprocess.run(['sh', '-s'], input=snippet, capture_output=True, text=True, check=True).stdout
         return fx.parse(out.replace(str(t), ''))
 
@@ -199,6 +200,7 @@ class KeepListing(unittest.TestCase):
         keep = fx.section(secs, 'keep')
         for want in ('X rocky.conf.before', 'X link', 'X %s/deeper' % R3):
             self.assertIn(want, keep)
+        self.assertEqual(sorted(fx.section(secs, 'run dir entries')), sorted(['D hfs-nfs7-' + R3, 'D hfs-nfs7-keep.old']))
 
 
 class KeepIsNeverCleaned(unittest.TestCase):

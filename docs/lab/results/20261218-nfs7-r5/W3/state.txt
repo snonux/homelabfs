@@ -1,0 +1,21 @@
+== 2026-12-18T19:49:51Z read-only
+== diff copy conf
+18a19,21
+> network1_type="virtio-net"
+> network1_switch="hfsnfs"
+> network1_mac="58:9c:fc:0a:55:02"
+== vm switch info hfsnfs
+------------------------
+Virtual Switch: hfsnfs
+------------------------
+  type: standard
+  ident: vm-hfsnfs
+  vlan: -
+  physical-ports: -
+  bytes-in: 0 (0.000B)
+  bytes-out: 0 (0.000B)
+
+== ifconfig vm-hfsnfs
+	inet 172.31.254.1 netmask 0xffffff00 broadcast 172.31.254.255
+== forwarding
+net.inet.ip.forwarding: 0

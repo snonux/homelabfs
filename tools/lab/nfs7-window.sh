@@ -10,6 +10,7 @@
 #   nfs7-window.sh run       --run RUN --step Wn [--apply] [--evidence DIR]
 #   nfs7-window.sh rollback  --run RUN [--apply] [--evidence DIR]
 #   nfs7-window.sh cleanup   --run RUN [--apply] [--evidence DIR] (= W9)
+#   nfs7-window.sh undo-w3   --run RUN --from OLDRUN [--apply] [--evidence DIR] (B6)
 #
 # Without --apply every step is a dry run: it calls each tool's own dry run
 # and prints every changing command with its inputs; only read-only checks
@@ -62,7 +63,7 @@ F3=(ssh -o BatchMode=yes -o ConnectTimeout=10 f3)
 ROCKY=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$REPO/docs/lab/rocky-known_hosts" -o HostKeyAlias=rocky -o ConnectTimeout=10 root@rocky.lan)
 F2=(ssh -o BatchMode=yes -o ConnectTimeout=10 f2)
 
-ACTION='' RUN='' STEP='' APPLY=0 E='' BIN='' NFT='' SLOT=''
+ACTION='' RUN='' STEP='' APPLY=0 E='' BIN='' NFT='' SLOT='' FROM=''
 REPL=()
 AF=()
 WD_ACTED=none
@@ -89,7 +90,7 @@ watchdog_line() {
 }
 
 usage() {
-	sed -n '6,12p' "${BASH_SOURCE[0]}" >&2
+	sed -n '6,13p' "${BASH_SOURCE[0]}" >&2
 	exit 2
 }
 
@@ -99,10 +100,10 @@ parse() {
 	while [ $# -gt 0 ]; do
 		case $1 in
 		--apply) APPLY=1 ;;
-		--run | --step | --evidence | --bin | --nfsfront-test | --expect-slot | --repl)
+		--run | --step | --evidence | --bin | --nfsfront-test | --expect-slot | --repl | --from)
 			[ $# -ge 2 ] || usage
 			case $1 in
-			--run) RUN=$2 ;; --step) STEP=$2 ;; --evidence) E=$2 ;; --bin) BIN=$2 ;;
+			--run) RUN=$2 ;; --step) STEP=$2 ;; --evidence) E=$2 ;; --bin) BIN=$2 ;; --from) FROM=$2 ;;
 			--nfsfront-test) NFT=$2 ;; --expect-slot) SLOT=$2 ;; --repl) REPL+=("$2") ;;
 			esac
 			shift
@@ -111,6 +112,7 @@ parse() {
 		esac
 		shift
 	done
+	[ -z "$FROM" ] || [[ $FROM =~ ^nfs7-[0-9]{8}-r[0-9]{1,3}$ && $FROM != "$RUN" ]] || usage
 	[[ $RUN =~ ^nfs7-([0-9]{8})-r[0-9]{1,3}$ ]] || usage
 	E=${E:-$REPO/docs/lab/results/${BASH_REMATCH[1]}-nfs7}
 	[ "$APPLY" = 0 ] || AF=(--apply)
@@ -504,7 +506,10 @@ result_field() { python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get(
 # section 9 keeps. "keep": one line per entry of the keep directory, D for a
 # directory, F for a plain file in one, X for anything else (a symlink, a
 # file at the top, a deeper directory), and J for each line of a run's
-# journal (net.journal on f3, rocky.journal on Rocky). keep_ok judges it.
+# journal (net.journal on f3, rocky.journal on Rocky). "run dir entries"
+# (B6, window r5): each run directory as D (X if not a plain directory) and
+# its entries as D, F or X, so W0 can accept a failed window's kept volumes.
+# keep_ok judges it.
 # shellcheck disable=SC2016 # the remote shell expands it, not this one.
 KEEP_LS='echo "== run dirs"; ls -d /var/tmp/hfs-nfs7-* 2>/dev/null | grep -vx /var/tmp/hfs-nfs7-keep || true
 echo "== keep"; k=/var/tmp/hfs-nfs7-keep
@@ -522,8 +527,35 @@ if [ -h "$k" ] || { [ -e "$k" ] && [ ! -d "$k" ]; }; then echo "X ."; elif [ -d 
 			case $m in */net.journal | */rocky.journal) sed "s|^|J $m |" "$g" ;; esac
 		done
 	done
-fi'
+fi
+echo "== run dir entries"; b=/var/tmp
+for d in "$b"/hfs-nfs7-*; do
+	[ "$d" != "$b"/hfs-nfs7-keep ] && { [ -e "$d" ] || [ -h "$d" ]; } || continue
+	n=${d#"$b"/}
+	if [ -h "$d" ] || [ ! -d "$d" ]; then echo "X $n"; continue; fi
+	echo "D $n"
+	for e in "$d"/* "$d"/.[!.]* "$d"/..?*; do
+		[ -e "$e" ] || [ -h "$e" ] || continue
+		m=${e#"$b"/}
+		if [ -h "$e" ]; then echo "X $m"; elif [ -d "$e" ]; then echo "D $m"; elif [ -f "$e" ]; then echo "F $m"; else echo "X $m"; fi
+	done
+done'
 
+# What the later steps run on each host (B6 review round 2, condition e):
+# the external commands of nfs7-rocky.sh, nfs7-client.sh, nfs7-client.py,
+# nfs7-serve.sh, nfs7-net.sh and this driver's own remote calls. W0 reads
+# each with command -v, the client's Python modules with an import, and
+# /var/tmp's real path and free space (TOOLS_PY). The free-space minimums
+# come from the plan's volumes (section 9: 64 MiB each; w6 and W8's 18):
+# f3 holds them all, 19 x 64 MiB = 1216 MiB plus the staged binary and
+# logs, rounded up to 2 GiB; Rocky holds only the run directory (client
+# script, journals, mount points; the data are on f3's volumes): 4 volume
+# sizes, 256 MiB.
+ROCKY_TOOLS='awk cat chmod cut date df dnf findmnt grep id install ip lsinitrd mkdir mktemp mount nc needs-restarting nft nmcli nsenter ping python3 readlink realpath rm rpm sed setsid sha256sum sleep sort ss stat systemctl systemd-inhibit tail tee timeout tr udevadm umount uname unshare wc who'
+F3_TOOLS='awk cat chmod cut daemon df diff grep head ifconfig mkdir pfctl ps realpath rm sed sha256 sleep sockstat sort swapinfo sysctl sysrc tail touch tr uuidgen vm zfs zrepl'
+PY_MODULES='argparse errno fcntl hashlib json mmap os sqlite3 sys time'
+ROCKY_MIN_FREE=268435456
+F3_MIN_FREE=2147483648
 f3_preflight() {
 	{
 		cat <<'EOS'
@@ -546,6 +578,11 @@ echo '== zrepl'; zrepl status --mode dump 2>&1
 echo '== var-tmp dataset'; zfs list -H -o name /var/tmp 2>&1
 echo '== daemons'; ps -ax -ww -o pid= -o args= | grep -E 'nfs-serve --config /var/tmp/hfs-nfs7-|hfs-zq3-' | grep -v grep || true
 echo '== console'; grep -F 'bhyve console:' /zroot/bhyve/rocky/vm-bhyve.log | tail -n 1; ls -l /dev/nmdm-rocky.1B 2>&1; sockstat -4l -p 5900 2>&1 | awk '$6 == "127.0.0.1:5900" {print "vnc " $6}'
+EOS
+		printf "TOOLS='%s'\n" "$F3_TOOLS"
+		cat <<'EOS'
+echo '== tools'; for c in $TOOLS; do if command -v "$c" >/dev/null 2>&1; then echo "ok $c"; else echo "MISSING $c"; fi; done
+echo '== var tmp'; realpath /var/tmp 2>&1; df -k /var/tmp 2>&1
 EOS
 		printf '%s\n' "$KEEP_LS"
 	} | "${F3[@]}" 'doas -n /bin/sh -s'
@@ -599,6 +636,20 @@ echo '== nfs mounts'; findmnt -n -t nfs,nfs4 || true
 echo '== free'; free -m
 echo '== console'; cat /proc/cmdline; systemctl is-active serial-getty@ttyS0 getty@tty1 || true
 echo '== lan'; ls -l /etc/systemd/network/ 2>&1; nmcli -t -f NAME,UUID,DEVICE connection show --active
+echo '== links'; ip -o link show
+echo '== units'; systemctl show -p Id -p ActiveState -p Result NetworkManager-wait-online.service wg-quick@wg0.service firewalld.service rpc-statd.service rpcbind.socket rpcbind.service nfs-server.service
+echo '== nm config'; NetworkManager --print-config 2>&1
+echo '== nft tables'; nft list tables
+echo '== firewalld zone'; firewall-cmd --get-default-zone 2>&1
+echo '== mount helper'; ls -l /usr/sbin/mount.nfs 2>&1; modinfo -F filename nfs 2>&1
+echo '== hosts 172.31.254'; grep -c '172\.31\.254\.' /etc/hosts || true
+echo '== port 111'; ss -Hlntu '( sport = :111 )'
+EOS
+		printf "TOOLS='%s'\nPYMODS='%s'\n" "$ROCKY_TOOLS" "${PY_MODULES// /, }"
+		cat <<'EOS'
+echo '== tools'; for c in $TOOLS; do if command -v "$c" >/dev/null 2>&1; then echo "ok $c"; else echo "MISSING $c"; fi; done
+echo '== python modules'; if python3 -c "import $PYMODS" 2>/dev/null; then echo ok; else echo FAILED; fi
+echo '== var tmp'; realpath /var/tmp 2>&1; df -B1 -T /var/tmp 2>&1
 EOS
 		printf '%s\n' "$KEEP_LS"
 	} | "${ROCKY[@]}" 'bash -s'
@@ -683,22 +734,34 @@ repl_done() { snap_section "$1" zrepl | python3 -c "$REPL_PY"; }
 # result has another rc, and each change is undone after its last apply:
 # f3 (nfs7-net.sh) switch-apply by rollback-switch, nic-apply by
 # rollback-conf, pf-load by pf-flush; Rocky (nfs7-rocky.sh) prep-net-conn by
-# rollback-conn, prep-net-nft by rollback-nft. W1's packages, rpcbind-off
-# and LAN pin are kept by section 9. Anything else fails (prints why).
+# rollback-conn, prep-net-nft by rollback-nft. W1's packages, rpcbind-off,
+# LAN pin and NetworkManager drop-in (nm-conf, B6) are kept by section 9.
+# Run directories (lines "R path" and "E type path", B6): on f3 only, each
+# /var/tmp/hfs-nfs7-<run> of an earlier run with such an evidence folder,
+# holding only bin/, bin.sha256, serve.journal and the volume directories
+# that run's committed journal names ("intent vol NAME"): a failed window's
+# kept volumes (section 7). W0 also finds no run daemon and nothing on 32049.
+# Anything else fails (prints why).
 KEEP_PY='
 import json, os, re, subprocess, sys
 host, run, repo = sys.argv[1:4]
 FILES = {"f3": {"net.journal", "rocky.conf.before", "rocky.conf.before.sha256"},
-         "rocky": {"rocky.journal", "dnf-assumeno.txt", "10-hfs-lan.link", "hfsnfs7.nft"}}
+         "rocky": {"rocky.journal", "dnf-assumeno.txt", "10-hfs-lan.link", "hfsnfs7.nft", "90-hfs-nfs7-private.conf"}}
 JOURNAL = {"f3": "net.journal", "rocky": "rocky.journal"}[host]
 UNDO = {"f3": {"switch-apply": "rollback-switch", "nic-apply": "rollback-conf", "pf-load": "pf-flush"},
         "rocky": {"prep-net-conn": "rollback-conn", "prep-net-nft": "rollback-nft"}}[host]
 RUN_RE = re.compile(r"nfs7-[0-9]{8}-r[0-9]{1,3}$")
 LINE = re.compile(r"\S+ (intent|result) ([a-z0-9-]+)((?: \S+)*)$")
-dirs, files, jl, bad = [], {}, {}, []
+dirs, files, jl, bad, rundirs, entries = [], {}, {}, [], [], {}
 for l in sys.stdin.read().splitlines():
     kind, _, rest = l.partition(" ")
-    if kind == "D":
+    if kind == "R":
+        rundirs.append(rest)
+    elif kind == "E":
+        t, _, rel = rest.partition(" ")
+        d, _, n = rel.partition("/")
+        entries.setdefault(d, set()).add((t, n))
+    elif kind == "D":
         dirs.append(rest)
     elif kind == "F":
         d, _, f = rest.partition("/")
@@ -711,7 +774,7 @@ for l in sys.stdin.read().splitlines():
 def tracked(pattern):
     out = subprocess.run(["git", "-C", repo, "ls-files", "--", pattern], capture_output=True, text=True)
     return set(out.stdout.split()) if out.returncode == 0 else None
-def evidence(name):
+def evidence(name, folder=None):
     plans, states = tracked("docs/lab/results/*/plan.json"), tracked("docs/lab/results/*/state.json")
     if plans is None or states is None:
         return "git ls-files failed"
@@ -726,6 +789,8 @@ def evidence(name):
         except (OSError, ValueError, AttributeError):
             return "unreadable evidence in " + d
         pinned = [k for k, v in state.items() if v.get("outcome") == "pinned"]
+        if folder is not None:
+            folder.append(d)
         return "%s has pinned steps %s" % (d, pinned) if pinned else None
     return "no committed docs/lab/results/*/ folder with plan.json naming it and state.json"
 def unfinished(lines):
@@ -768,33 +833,213 @@ for d in dirs:
         why = unfinished(jl.get(d + "/" + JOURNAL, [])) if jl.get(d + "/" + JOURNAL) else "empty " + JOURNAL
         if why:
             bad.append("%s: %s unfinished: %s" % (d, JOURNAL, why))
+def volumes(d):
+    j = d + "/journal"
+    if j not in (tracked(j) or set()):
+        return None
+    return {m.group(1) for m in re.finditer(r" intent vol ([a-z0-9-]+)$", open(os.path.join(repo, j)).read(), re.M)}
+for p in rundirs:
+    if p == "/var/tmp/hfs-nfs7-keep":
+        continue
+    n = p[len("/var/tmp/"):] if p.startswith("/var/tmp/hfs-nfs7-") else p
+    name = n[len("hfs-nfs7-"):]
+    if host != "f3":
+        bad.append("%s: a run directory on Rocky; only f3 keeps a failed window run directory" % p)
+    elif n == p or not RUN_RE.match(name):
+        bad.append("%s: not a run directory name" % p)
+    elif name == run:
+        bad.append("%s: the current run already has a run directory" % p)
+    elif ("D", "") not in entries.get(n, set()):
+        bad.append("%s: not a plain directory" % p)
+    else:
+        found = []
+        why = evidence(name, found)
+        vols = volumes(found[0]) if found and not why else None
+        if why or vols is None:
+            bad.append("%s: %s" % (p, why or "no committed journal in " + found[0]))
+            continue
+        keep = {("D", ""), ("D", "bin"), ("F", "bin.sha256"), ("F", "serve.journal")} | {("D", v) for v in vols}
+        extra = sorted("%s %s" % e for e in entries[n] - keep)
+        if extra:
+            bad.append("%s: entries a failed window does not keep: %s" % (p, ", ".join(extra)))
+bad += ["%s: entries of a directory the run dirs read did not list" % d for d in entries
+        if "/var/tmp/" + d not in rundirs]
 bad += ["%s: a file outside a run directory" % d for d in files if d not in dirs]
 bad += ["%s: a journal outside a run directory" % p for p in jl if p.split("/")[0] not in dirs]
 for b in bad:
     print(b)
 sys.exit(1 if bad else 0)'
 
-# keep_ok FILE HOST: the read has both B5 sections, no hfs-nfs7-* directory
-# but the keep directory, and keep holds only finished earlier runs.
+# keep_ok FILE HOST: the read has the B5 and B6 sections; keep holds only
+# finished earlier runs, and every other hfs-nfs7-* directory is a failed
+# window's run directory that KEEP_PY accepts.
 keep_ok() {
-	local s why rc=0
-	for s in 'run dirs' keep; do
+	local s why
+	for s in 'run dirs' keep 'run dir entries'; do
 		grep -qx "== $s" "$1" || { say "W0: the $2 read has no '$s' section (fail closed)"; return 1; }
 	done
-	# A here-string, not a pipe: under pipefail, grep -q quitting early would
-	# kill snap_section with SIGPIPE and turn a found directory into "none"
-	# (fail open on a large listing; review a55b5 round 7, item 1). The
-	# here-string adds one newline even to an empty section, so the empty
-	# line is excluded too: no directories at all is not a foreign one.
-	if grep -vqx -e /var/tmp/hfs-nfs7-keep -e '' <<<"$(snap_section "$1" 'run dirs')"; then
-		say "W0: an hfs-nfs7-* directory exists on $2 that no record explains"
-		rc=1
+	why=$({
+		snap_section "$1" keep
+		snap_section "$1" 'run dirs' | sed '/^$/d; s/^/R /'
+		snap_section "$1" 'run dir entries' | sed 's/^/E /'
+	} | python3 -c "$KEEP_PY" "$2" "$RUN" "$REPO" 2>&1) && return 0
+	while IFS= read -r s; do say "W0: $2 keep: $s"; done <<<"$why"
+	return 1
+}
+
+# ASSUME_PY FILE MAC LAN_IF (B6, window r5): what W5b-W9 assume of Rocky's
+# network and services, checked read-only in W0 (NFS7-r5-fixes, "What W6-W9
+# assume"). Prints each failure; exit 1 if any, or if a section is missing.
+ASSUME_PY='
+import re, sys
+path, mac, lan = sys.argv[1:4]
+secs, cur = {}, None
+for l in open(path).read().splitlines():
+    if l.startswith("== "):
+        cur = l[3:]
+        secs[cur] = []
+    elif cur is not None:
+        secs[cur].append(l)
+need = ("links", "units", "nm config", "nft tables", "firewalld zone", "mount helper", "hosts 172.31.254",
+        "port 111", "route", "forward", "rpm", "nmcli")
+missing = [s for s in need if s not in secs]
+if missing:
+    print("no section(s) %s in the read (fail closed)" % ", ".join(missing))
+    sys.exit(1)
+bad, links = [], {}
+for l in secs["links"]:
+    m = re.match(r"\d+: ([^:@ ]+)(?:@\S+)?: .* mtu (\d+) ", l)
+    a = re.search(r"link/ether ([0-9A-Fa-f:]{17})", l)
+    if m:
+        links[m.group(1)] = (int(m.group(2)), a.group(1).lower() if a else "")
+card = sorted(n for n, (_, a) in links.items() if a == mac)
+if card:
+    bad.append("the private card (MAC %s) is present as %s: an earlier run left its W3; "
+               "run nfs7-window.sh undo-w3 --from that run first (NFS7-r5-fixes, B6)" % (mac, " ".join(card)))
+if links.get(lan, (0, ""))[0] != 1500:
+    bad.append("%s has no MTU 1500 (links); the private card and the f3 bridge are planned at 1500" % lan)
+on_card = [l.split(":")[0] for l in secs["nmcli"] if l.split(":")[3:4] and l.split(":")[3] in card]
+if on_card:
+    bad.append("NetworkManager connection(s) on the private card: %s" % ", ".join(on_card))
+units = {}
+for block in "\n".join(secs["units"]).split("\n\n"):
+    kv = dict(l.split("=", 1) for l in block.splitlines() if "=" in l)
+    if "Id" in kv:
+        units[kv["Id"]] = kv
+def unit(n, k):
+    return units.get(n, {}).get(k, "?")
+w = "NetworkManager-wait-online.service"
+if (unit(w, "ActiveState"), unit(w, "Result")) != ("active", "success"):
+    bad.append("%s is %s (result %s) this boot: network-online and wg0 wait on it" % (w, unit(w, "ActiveState"), unit(w, "Result")))
+for n in ("wg-quick@wg0.service", "firewalld.service"):
+    if unit(n, "ActiveState") != "active":
+        bad.append("%s is %s, not active" % (n, unit(n, "ActiveState")))
+for n in ("rpc-statd.service", "rpcbind.socket", "rpcbind.service", "nfs-server.service"):
+    if unit(n, "ActiveState") != "inactive":
+        bad.append("%s is %s: the mounts use nolock and fixed ports, no RPC service (R1)" % (n, unit(n, "ActiveState")))
+main, sec = [], None
+for l in secs["nm config"]:
+    if l.startswith("["):
+        sec = l.strip()
+    elif sec == "[main]" and re.match(r"no-auto-default\+?=", l):
+        main += [v.strip() for v in re.split(r"[,;]", l.split("=", 1)[1])]
+    if re.match(r"ethernet\.mtu\s*=", l):
+        bad.append("NetworkManager sets a default MTU: %s" % l)
+if "*" in main:
+    bad.append("NetworkManager has a global no-auto-default=*: only the private card may be left out")
+if [l for l in secs["nft tables"] if l.strip()] != ["table inet firewalld"]:
+    bad.append("nft tables %s: W5c expects firewalld alone beside its own table" % [l for l in secs["nft tables"] if l.strip()])
+if secs["firewalld zone"] != ["public"]:
+    bad.append("firewalld default zone %s, not public (the private card joins it)" % secs["firewalld zone"])
+helper = secs["mount helper"]
+if any(l.startswith("nfs-utils-") for l in secs["rpm"]) and not any(
+        re.match(r"-..[xs]\S* .* /usr/sbin/mount\.nfs$", l) for l in helper):
+    bad.append("nfs-utils is installed but /usr/sbin/mount.nfs is not an executable file")
+if not any(re.match(r"/lib/modules/\S+/nfs\.ko(\.xz)?$", l) for l in helper):
+    bad.append("no nfs kernel module for the running kernel (modinfo nfs)")
+if secs["hosts 172.31.254"] != ["0"]:
+    bad.append("/etc/hosts names 172.31.254.0/24 (%s): the plan uses addresses only" % secs["hosts 172.31.254"])
+if [l for l in secs["port 111"] if l.strip()]:
+    bad.append("something listens on port 111 (R1)")
+if not any(re.match(r"default via \S+ dev %s( |$)" % re.escape(lan), l) for l in secs["route"]):
+    bad.append("the default route is not on %s" % lan)
+if "net.ipv4.ip_forward = 0" not in secs["forward"]:
+    bad.append("net.ipv4.ip_forward is not 0")
+for b in bad:
+    print(b)
+sys.exit(1 if bad else 0)'
+
+# rocky_assumed FILE: ASSUME_PY on W0's Rocky read; prints each failure.
+rocky_assumed() {
+	local why s
+	why=$(python3 -c "$ASSUME_PY" "$1" 58:9c:fc:0a:55:02 enp0s5 2>&1) && return 0
+	while IFS= read -r s; do say "W0: Rocky: $s"; done <<<"$why"
+	return 1
+}
+# TOOLS_PY FILE HOST TOOLS MODULES MIN_BYTES: W0's tools, python modules
+# and var tmp sections (B6 review round 2, condition e); fail closed.
+TOOLS_PY='
+import sys
+path, host, tools, mods, need = sys.argv[1:6]
+need = int(need)
+secs, cur = {}, None
+for l in open(path).read().splitlines():
+    if l.startswith("== "):
+        cur = l[3:]
+        secs[cur] = []
+    elif cur is not None:
+        secs[cur].append(l)
+want = ["tools", "var tmp"] + (["python modules"] if mods else [])
+missing = [s for s in want if s not in secs]
+if missing:
+    print("no section(s) %s in the read (fail closed)" % ", ".join(missing))
+    sys.exit(1)
+why = {"nc": "W5c drop-counter probe (prep-net)", "ping": "W5c reach check (prep-net)",
+       "python3": "W6-W8 workloads (nfs7-client.py)", "unshare": "the namespace holder (nfs7-client.sh ns-up)",
+       "nsenter": "every client call in the namespace", "setsid": "the namespace holder",
+       "systemd-inhibit": "the namespace holder", "timeout": "bounded client and probe calls",
+       "daemon": "nfs7-serve.sh lifetimes and the dead-man", "uuidgen": "nfs7-serve.sh volume-init",
+       "sha256": "binary and rocky.conf checks", "vm": "nfs7-net.sh (W3)"}
+seen = {}
+for l in secs["tools"]:
+    f = l.split()
+    if len(f) == 2 and f[0] in ("ok", "MISSING"):
+        seen[f[1]] = f[0]
+bad = []
+for t in tools.split():
+    if seen.get(t) != "ok":
+        bad.append("%s %s (command -v): %s needs it" % (t, "is missing" if seen.get(t) == "MISSING" else "was not read", why.get(t, "a later step")))
+if mods and secs["python modules"] != ["ok"]:
+    bad.append("python3 cannot import %s (nfs7-client.py, W6-W8)" % mods)
+vt = [l for l in secs["var tmp"] if l.strip()]
+if not vt or vt[0] != "/var/tmp":
+    bad.append("/var/tmp resolves to %s, not /var/tmp (the run directories must lie under it)" % (vt[0] if vt else "nothing"))
+head = [i for i, l in enumerate(vt) if l.startswith("Filesystem")]
+avail = None
+if head and head[0] + 1 < len(vt):
+    cols, row = vt[head[0]].split(), vt[head[0] + 1].split()
+    unit = {"1B-blocks": 1, "1024-blocks": 1024}.get(next((c for c in cols if c.endswith("-blocks")), ""))
+    col = next((i for i, c in enumerate(cols) if c in ("Available", "Avail")), None)
+    if unit and col is not None and col < len(row) and row[col].isdigit():
+        avail = int(row[col]) * unit
+if avail is None:
+    bad.append("no free space read for /var/tmp (df; fail closed)")
+elif avail < need:
+    bad.append("/var/tmp has %d MiB free, below the %d MiB the plan needs" % (avail >> 20, need >> 20))
+for b in bad:
+    print(b)
+sys.exit(1 if bad else 0)'
+
+# host_tools FILE f3|Rocky: TOOLS_PY on that host's W0 read; prints each failure.
+host_tools() {
+	local why s
+	if [ "$2" = f3 ]; then
+		why=$(python3 -c "$TOOLS_PY" "$1" f3 "$F3_TOOLS" '' "$F3_MIN_FREE" 2>&1) && return 0
+	else
+		why=$(python3 -c "$TOOLS_PY" "$1" Rocky "$ROCKY_TOOLS" "${PY_MODULES// /, }" "$ROCKY_MIN_FREE" 2>&1) && return 0
 	fi
-	if ! why=$(snap_section "$1" keep | python3 -c "$KEEP_PY" "$2" "$RUN" "$REPO" 2>&1); then
-		while IFS= read -r s; do say "W0: $2 keep: $s"; done <<<"$why"
-		rc=1
-	fi
-	return "$rc"
+	while IFS= read -r s; do say "W0: $2: $s"; done <<<"$why"
+	return 1
 }
 kernel_default() {
 	local k
@@ -823,9 +1068,12 @@ w0_checks() {
 	done
 	[ -z "$(snap_section "$f" sockstat)" ] || { say "W0: something listens on 32049"; bad=1; }
 	[ -z "$(snap_section "$r" 'nfs mounts')" ] || { say "W0: Rocky has an NFS mount"; bad=1; }
-	! grep -q '^network1_' <<<"$(snap_section "$f" rocky.conf)" || { say "W0: rocky.conf has network1 keys"; bad=1; }
+	! grep -q '^network1_' <<<"$(snap_section "$f" rocky.conf)" || { say "W0: rocky.conf has network1 keys (an earlier run's W3: undo-w3 first, B6)"; bad=1; }
 	keep_ok "$f" f3 || bad=1
 	keep_ok "$r" rocky || bad=1
+	rocky_assumed "$r" || bad=1
+	host_tools "$f" f3 || bad=1
+	host_tools "$r" Rocky || bad=1
 	repl_done "$f" || { say "W0: replication is not DONE (see the zrepl section)"; bad=1; }
 	kernel_default "$r" || { say "W0: Rocky does not run its default el9 kernel"; bad=1; }
 	[ "$3" = 0 ] || { say "W0: rocky-iormesh-check is not clean (rc $3)"; bad=1; }
@@ -859,9 +1107,13 @@ fact() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.arg
 # keeps enp0s5 on MAC 58:9c:fc:4c:38:84 and the LAN connection bound by MAC.
 # Both are runtime-safe: nothing is renamed or reactivated until the next
 # boot, which W1b makes on purpose.
+# B6 (window r5): then the NetworkManager drop-in that keeps NM from making a
+# DHCP default profile on the private card (read at W1b's boot), and the
+# removal of such a profile if the card is already there.
 w1() {
 	rocky_tool nfs7-rocky.sh prep-packages --run "$RUN" "${AF[@]}" || return 1
-	rocky_tool nfs7-rocky.sh lan-pin --run "$RUN" "${AF[@]}"
+	rocky_tool nfs7-rocky.sh lan-pin --run "$RUN" "${AF[@]}" || return 1
+	rocky_tool nfs7-rocky.sh nm-private --run "$RUN" "${AF[@]}"
 }
 
 # rocky_wait: Rocky answers ssh within 300 s.
@@ -1022,7 +1274,7 @@ slot_after() {
 
 w5b() {
 	rocky_start || return 1
-	[ "$APPLY" = 1 ] || { say "+ slot check (vm-bhyve.log); wait for ssh; uname -r; ip -br link; nfs7-rocky.sh lan-check --with-nic"; return 0; }
+	[ "$APPLY" = 1 ] || { say "+ slot check (vm-bhyve.log); wait for ssh; uname -r; ip -br link; nfs7-rocky.sh lan-check --with-nic; nfs7-rocky.sh boot-check"; return 0; }
 	journal "intent rocky-started"
 	slot_after || return 1
 	rocky_wait || return 1
@@ -1030,6 +1282,55 @@ w5b() {
 	"${ROCKY[@]}" 'ip -br link' </dev/null >"$E/W5b-links.txt" || return 1
 	# B1: enp0s5 still holds 10.20.0.123 and network1's function exists.
 	rocky_tool nfs7-rocky.sh lan-check --run "$RUN" --with-nic || { say "W5b: Rocky's LAN or the new NIC is not as planned"; return 1; }
+	# B6 (window r5): no NM profile on the card, network-online without the
+	# 60 s wait, wg0 on time. Read-only; a failure is a STOP.
+	rocky_tool nfs7-rocky.sh boot-check --run "$RUN" || { say "W5b: NetworkManager, network-online or wg0 not as planned"; return 1; }
+	journal "result rocky-started rc=0"
+}
+
+# from_evidence: the committed evidence folder whose plan.json names FROM.
+from_evidence() {
+	python3 -c 'import glob,json,os,sys
+d = [os.path.dirname(p) for p in sorted(glob.glob(sys.argv[1] + "/docs/lab/results/*/plan.json")) if json.load(open(p)).get("run") == sys.argv[2]]
+print(d[0]) if len(d) == 1 else sys.exit("undo-w3: %d evidence folders name %s" % (len(d), sys.argv[2]))' "$REPO" "$FROM"
+}
+
+# undo_w3 (B6, window r5): FROM's W3 is still applied: its W5b started Rocky
+# with network1 and its rollback skipped W3 (Rocky ran). Under this run's
+# reviewed fill, before its W0: W2's checks and clean stop, FROM's W3
+# rollback (byte copy back, checked against FROM's W0 SHA-256; switch
+# destroyed), start-rocky under section 2's memory rule, ssh, FROM's
+# kernel, lan-check and boot-check. Every tool call names FROM, so this
+# run has no keep or run directory before its W0. A failed rollback after
+# the stop starts Rocky again as it was.
+undo_w3() {
+	local fe conf kernel snap=$E/undo-w3-before.txt
+	fe=$(from_evidence) || return 1
+	conf=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["conf_sha"])' "$fe/W0-preflight/facts.json") || return 1
+	kernel=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["kernel"])' "$fe/W0-preflight/facts.json") || return 1
+	grep -q ' intent W3$' "$fe/journal" || { say "undo-w3: $FROM's journal has no W3: nothing to undo"; return 1; }
+	local RUN=$FROM
+	[ "$(pin_state)" = clear ] || { say "undo-w3: the pin of section 5a holds or cannot be read; nothing is done"; return 1; }
+	f3_tool nfs7-net.sh status --run "$FROM" || return 1
+	f3_snapshot >"$snap" || return 1
+	if [ "$(vm_state_of "$snap" rocky)" != Stopped ]; then rocky_stop || return 1; fi
+	if [ "$APPLY" = 0 ]; then
+		say "+ nfs7-net.sh rollback --run $FROM --pin-clear --conf-sha $conf --apply (Rocky stopped)"
+		say "+ vms.sh --approved-action start-rocky (section 2's admission, read after the stop)"
+		say "+ wait for ssh; uname -r = $kernel; nfs7-rocky.sh lan-check; nfs7-rocky.sh boot-check"
+		return 0
+	fi
+	if ! f3_tool nfs7-net.sh rollback --run "$FROM" --pin-clear --conf-sha "$conf" --apply; then
+		say "undo-w3: W3's rollback failed; Rocky is started again as it was, or without network1 if only the switch destroy failed; not checked here: check ssh and nfs7-rocky.sh lan-check by hand"
+		rocky_start
+		return 1
+	fi
+	rocky_start || return 1
+	journal "intent rocky-started"
+	rocky_wait || return 1
+	[ "$("${ROCKY[@]}" 'uname -r' </dev/null)" = "$kernel" ] || { say "undo-w3: another kernel booted"; return 1; }
+	rocky_tool nfs7-rocky.sh lan-check --run "$FROM" || return 1
+	rocky_tool nfs7-rocky.sh boot-check --run "$FROM" || return 1
 	journal "result rocky-started rc=0"
 }
 
@@ -1333,7 +1634,7 @@ w9() {
 	{
 		printf '# NFS7 window %s\n\nSteps:\n' "$RUN"
 		python3 -c 'import json,sys; [print("- %s: %s %s" % (k, v["outcome"], v["why"])) for k, v in sorted(json.load(open(sys.argv[1])).items())]' "$E/state.json" 2>/dev/null
-		printf '\nKept: NIC, switch, nfs-utils (section 9); byte copy in f3:/var/tmp/hfs-nfs7-keep/%s/; failed volumes.\n' "$RUN"
+		printf '\nKept: NIC, switch, nfs-utils, LAN pin, NetworkManager drop-in for the private card (section 9); byte copy in f3:/var/tmp/hfs-nfs7-keep/%s/; failed volumes.\n' "$RUN"
 	} >"$readme"
 	say "W9: record in $readme"
 	return "$rc"
@@ -1389,7 +1690,7 @@ stop_window() {
 		say "  rescue through Rocky's VNC console as plan section 8 says: ssh -L 5900:127.0.0.1:5900 f3, then a VNC client on localhost:5900 (vm console rocky gives no login)"
 		return 1
 	fi
-	[ "$2" = 3 ] || [ "$1" = W0 ] || [ "$1" = W9 ] || { rollback_all || r=$?; }
+	[ "$2" = 3 ] || [ "$1" = W0 ] || [ "$1" = W9 ] || [ "$1" = undo-w3 ] || { rollback_all || r=$?; }
 	if [ "$2" = 3 ] || [ "$r" = 3 ]; then
 		mark_pinned
 		say "RESULT STOP PINNED $1"
@@ -1424,6 +1725,10 @@ main() {
 		rollback_all
 		;;
 	cleanup) plan_ok && run_step W9 w9 ;;
+	undo-w3)
+		[ -n "$FROM" ] || usage
+		plan_ok && run_step undo-w3 undo_w3
+		;;
 	*) usage ;;
 	esac
 }

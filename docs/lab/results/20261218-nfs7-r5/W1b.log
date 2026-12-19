@@ -1,0 +1,45 @@
+
+==== WINDOW 2026-12-18T19:48:37Z: W1b (a) dry run on the real gate
+== W1b 2026-12-18T19:48:37Z dry run
+console: crw--w----  1 root tty 0x6a Dec 18 17:52 /dev/nmdm-rocky.1B vnc 127.0.0.1:5900 
++ vms.sh --approved-action stop-rocky
+dry run: admission projected as after stop-rocky (Rocky's vmm context dropped, available = W0's M0 14692516216 + 12 GiB)
+admission: available 27577418104 bytes
++ vms.sh --approved-action start-rocky
++ wait for ssh; nfs7-rocky.sh lan-check
+RESULT PASS W1b
+==== WINDOW 2026-12-18T19:48:46Z: W1b (b) comparison with plan §6 W1b
+- console: VNC 127.0.0.1:5900: MATCH; W2's checks passed, stop printed: MATCH
+- projected admission (M0 14692516216 + 12 GiB = 27577418104 B >= 13 GiB): MATCH; start printed; then wait for ssh and lan-check: MATCH
+Verdict: MATCH -> (c) apply.
+==== WINDOW 2026-12-18T19:48:46Z: W1b (c) apply
+== W1b 2026-12-18T19:48:46Z apply
+console: crw--w----  1 root tty 0x6a Dec 18 17:52 /dev/nmdm-rocky.1B vnc 127.0.0.1:5900 
+Sending ACPI shutdown to rocky
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+admission: available 15087665448 bytes
+Starting rocky
+  * found guest in /zroot/bhyve/rocky
+  * booting...
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+initramfs: -rw-r--r--   1 root     root        41440 Sep 12 15:54 usr/lib/modules/5.14.0-741.35.1.el9_9.x86_64/kernel/drivers/net/virtio_net.ko.xz
+initramfs: -rw-r--r--   1 root     root          763 Sep 12 15:54 usr/lib/systemd/network/99-default.link
+PASS lan-check: 10.20.0.123 on enp0s5 (58:9c:fc:4c:38:84), named by /etc/systemd/network/10-hfs-lan.link, connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 bound by MAC
+RESULT PASS W1b
+==== WINDOW 2026-12-18T19:49:22Z: W1b (d) result: PASS. Clean ACPI stop, admission 15087665448 B, start, ssh; kernel = W0; lan-check: enp0s5 named by 10-hfs-lan.link, bound by MAC, nothing on port 111; initramfs lines as in r3 (99-default.link, virtio_net).

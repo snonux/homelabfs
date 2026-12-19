@@ -187,7 +187,9 @@ def raw_section(name, header):
     return out
 
 
-RECORDING = ''.join(p.read_text() for p in fx.REC.parent.rglob('*') if p.is_file())
+# Every NFS7 recording (r1-r5): B6's fixtures take r5's (fx.REC_R5).
+RECORDINGS = sorted(fx.REC.parent.parent.glob('20261218-nfs7*'))
+RECORDING = ''.join(p.read_text() for d in RECORDINGS for p in d.rglob('*') if p.is_file())
 # The plan's own addresses also cover its networks' network and broadcast
 # addresses (the hfsnfs bridge's broadcast).
 PLAN_NETS = {str(a) for k in ('f3', 'rocky') for n in [ipaddress.ip_interface(PLAN[k]).network]
@@ -307,7 +309,7 @@ WINDOW_TESTS = sorted(p.name for p in HERE.glob('test_nfs7_*.py')) + ['test_nfs_
 def host_text_problems(path):
     """String literals in PATH holding host output that is neither a recorded
     excerpt nor built by nfs7_fixtures. Allowed: a substring of the
-    recording (docs/lab/results/20261218-nfs7/), of a NOT_RECORDED or
+    NFS7 recordings (docs/lab/results/20261218-nfs7*/), of a NOT_RECORDED or
     RECORDED_FORMS entry, or of the tools' own text (commands, messages,
     heredoc kinds); a command line (first word a host command) whose every
     word is in the tools' text or the recording; a NOT_RECORDED or
@@ -316,7 +318,7 @@ def host_text_problems(path):
     patterns (the commands it answers) are dropped first, if every literal
     word of each is in the tools; the rest is scanned. Skipped: docstrings
     and the SCANNER_OWN assignments."""
-    rec = ''.join(p.read_text() for p in fx.REC.parent.rglob('*') if p.is_file())
+    rec = RECORDING
     tools = ''.join(p.read_text() for p in sorted(HERE.glob('nfs7-*')) + [HERE / 'vms.sh', HERE / 'rocky-iormesh-check.sh'])
     built = ''.join(fx.NOT_RECORDED.values()) + ''.join(fx.RECORDED_FORMS.values())
     keys = set(fx.NOT_RECORDED) | set(fx.RECORDED_FORMS)

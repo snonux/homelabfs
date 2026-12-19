@@ -15,7 +15,7 @@
 Status: round 6 (2026-12-18): fill r1 stopped on B1-B3
 ([evidence](results/20261218-nfs7/README.md); fixed: [NFS7-lan-pin](NFS7-lan-pin.md)); B1-B3 pass on the real hosts.
 Fill r2 stopped on f2 down and B4 ([r2](results/20261218-nfs7-r2/README.md)); B4, R1, R2 and the W9
-record fixed ([NFS7-r2-fixes](NFS7-r2-fixes.md)); fill r3: W0 passed, W1-W3 applied, STOP at W4's dry run, rolled back ([r3](results/20261218-nfs7-r3/README.md)); dry runs fixed ([NFS7-r3-fixes](NFS7-r3-fixes.md)); fill r4 W0 stopped on r3's keep dir ([r4](results/20261218-nfs7-r4/README.md)), B5 fixed ([NFS7-r3-fixes](NFS7-r3-fixes.md#b5-fill-r4-w0-and-the-keep-directory)). Read with [NFS-guest-path](../NFS-guest-path.md), [Lab-operations](../Lab-operations.md),
+record fixed ([NFS7-r2-fixes](NFS7-r2-fixes.md)); fill r3: W0 passed, W1-W3 applied, STOP at W4's dry run, rolled back ([r3](results/20261218-nfs7-r3/README.md)); dry runs fixed ([NFS7-r3-fixes](NFS7-r3-fixes.md)); fill r4 W0 stopped on r3's keep dir ([r4](results/20261218-nfs7-r4/README.md)), B5 fixed ([NFS7-r3-fixes](NFS7-r3-fixes.md#b5-fill-r4-w0-and-the-keep-directory)); window r5: W1-W5b applied, STOP after W5b ([r5](results/20261218-nfs7-r5/README.md)), B6 fixed, W0 reads Rocky's assumptions, `undo-w3` ([NFS7-r5-fixes](NFS7-r5-fixes.md)). Read with [NFS-guest-path](../NFS-guest-path.md), [Lab-operations](../Lab-operations.md),
 [Lab-replication](../Lab-replication.md), [Test-automation](../Test-automation.md).
 
 ## 0. Scope and hard rules
@@ -294,7 +294,7 @@ keeps every failed resource and writes `RESULT STOP <step> <reason>`
   own; `needs-restarting -r` asks for a reboot.
 - Then (B1) `nfs7-rocky.sh lan-pin`: `10-hfs-lan.link` names MAC
   `58:9c:fc:4c:38:84` `enp0s5`; a name-only LAN connection is bound by that
-  MAC ([detail](NFS7-lan-pin.md#the-pin-w1-nfs7-rockysh-lan-pin)).
+  MAC ([detail](NFS7-lan-pin.md#the-pin-w1-nfs7-rockysh-lan-pin)). Then (B6) `nfs7-rocky.sh nm-private`: drop-in `90-hfs-nfs7-private.conf`, no NM default profile for MAC `58:9c:fc:0a:55:02` ([D1](NFS7-r5-fixes.md)).
 - Rollback: `dnf history undo <id>` (this run's only); `lan-unpin` and a
   clean reboot once network1 is gone. Evidence: `$E/W1.log`.
 
@@ -390,12 +390,12 @@ Rocky, and in this window no guest runs with Rocky at all.
 
 - Commands: the §2 memory check, then `vms.sh --approved-action
   start-rocky`; the new bhyve line in `vm-bhyve.log` (slots); pinned SSH
-  within 300 s; `uname -r`; `ip -br link`; `lan-check --with-nic`.
+  within 300 s; `uname -r`; `ip -br link`; `lan-check --with-nic`; `boot-check` (B6).
 - Expected: `0:5:1` virtio-net, no bus:slot:function twice; the W0
   kernel; `enp0s5` still holds 10.20.0.123; a new interface with MAC
-  `58:9c:fc:0a:55:02` (`enp0s5f1`), down.
+  `58:9c:fc:0a:55:02` (`enp0s5f1`): no NM connection and no IPv4 on the private card, link may be up (B6: NM raises it).
 - STOP if bhyve does not start (slot clash), Rocky is not up in 300 s,
-  another kernel booted, or `lan-check` fails. No SSH: §8's B1 case. Else
+  another kernel booted, or `lan-check` or `boot-check` fails. No SSH: §8's B1 case. Else
   **W3's rollback**: `Stopped` (bhyve exited, or `stop-rocky`), restore the
   byte copy, `start-rocky`. Never forced; a stuck stop: wait, read the log
   and console, tell the operator.
@@ -575,7 +575,7 @@ No login: clean `vm stop rocky`, restore the byte copy, start. Each action is re
 | Item | Default | Why |
 |---|---|---|
 | Network | new switch `hfsnfs`, `172.31.254.0/24`, f3 `.1`, Rocky `.2`, no uplink or NAT; not the guests' `hfslab` | Rocky stays off the guests' segment; W0 checks the subnet |
-| After the window | NIC, switch, nfs-utils, LAN pin kept; connection not autoconnect, table runtime only; byte copy kept | removing them costs another Rocky outage; W3's rollback and `lan-unpin` are ready. Reminder (like u35): when HomelabFS is done, remove the LAN pin or keep it on purpose |
+| After the window | NIC, switch, nfs-utils, LAN pin, NM drop-in `90-hfs-nfs7-private.conf` kept (NM's removed default profile not restored); connection not autoconnect, table runtime only; byte copy kept | removing them costs another Rocky outage; W3's rollback and `lan-unpin` (also removes the drop-in) are ready. Reminder (like u35): when HomelabFS is done, remove the LAN pin and drop-in or keep them on purpose ([NFS7-r5-fixes](NFS7-r5-fixes.md)) |
 | B1 LAN pin | W1 `.link` by MAC and connection bound by MAC; W1b reboot proof before the NIC; slot `0:5` function 1 | systemd renames the LAN NIC once slot 5 is multi-function |
 | B2, B3, iormesh, tool mode | `HostKeyAlias=rocky`; replication per job, one named known error; foreign VMs STOP, never stopped; tools mode 100755 | [NFS7-lan-pin](NFS7-lan-pin.md) |
 | rpcbind (R1) | W1 disables and stops the rpcbind nfs-utils pulls in (preset enables it); kept disabled | the client needs none (`vers=3`, fixed ports, `nolock`): [R1](NFS7-r2-fixes.md#r1-rpcbind) |
