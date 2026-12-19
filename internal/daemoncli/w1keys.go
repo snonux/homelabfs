@@ -32,6 +32,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/emergency/hostreg"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
@@ -48,7 +49,8 @@ const (
 func hasW1Key(c Config) bool {
 	return c.AllOriginReadiness || c.AllOriginPromises || c.AllOriginPromiseGeneration != "" || len(c.AllOriginEtcdEndpoints) > 0 ||
 		c.AllOriginEtcdCA != "" || c.AllOriginEtcdCert != "" || c.AllOriginEtcdKey != "" || c.AllOriginAdmin || c.AllOriginTransition || c.AllOriginAcceptLoss ||
-		c.AllOriginAdminPolicy != "" || c.AllOriginEmergency
+		c.AllOriginAdminPolicy != "" || c.AllOriginEmergency || c.AllOriginEmergencyControl != "" ||
+		c.AllOriginEmergencyBootGate || c.AllOriginEmergencyLaunchID != "" || c.AllOriginEmergencyApply
 }
 
 // checkW1Keys validates the W1 keys. It runs after checkAllOrigin's own
@@ -65,6 +67,14 @@ func checkW1Keys(c Config, statusOnly bool) error {
 		return fmt.Errorf("all_origin_admin_policy requires all_origin_admin")
 	case c.AllOriginEmergency && (!c.AllOriginAdmin || c.AllOriginAdminPolicy == ""):
 		return fmt.Errorf("all_origin_emergency requires all_origin_admin and all_origin_admin_policy")
+	case c.AllOriginEmergencyControl != "" && !c.AllOriginEmergency:
+		return fmt.Errorf("all_origin_emergency_control requires all_origin_emergency")
+	case c.AllOriginEmergencyBootGate && c.AllOriginEmergencyControl == "":
+		return fmt.Errorf("all_origin_emergency_boot_gate requires all_origin_emergency_control")
+	case c.AllOriginEmergencyLaunchID != "" && !c.AllOriginEmergencyBootGate:
+		return fmt.Errorf("all_origin_emergency_launch_id requires all_origin_emergency_boot_gate")
+	case c.AllOriginEmergencyApply && !c.AllOriginEmergencyBootGate:
+		return fmt.Errorf("all_origin_emergency_apply requires all_origin_emergency_boot_gate")
 	case c.AllOriginPromiseGeneration != "" && !c.AllOriginPromises:
 		return fmt.Errorf("all_origin_promise_generation requires all_origin_promises")
 	case etcd && !c.AllOriginPromises:
@@ -87,7 +97,7 @@ func checkW1Keys(c Config, statusOnly bool) error {
 		}
 	}
 	for _, key := range []struct{ field, path string }{{"all_origin_etcd_ca", c.AllOriginEtcdCA}, {"all_origin_etcd_cert", c.AllOriginEtcdCert}, {"all_origin_etcd_key", c.AllOriginEtcdKey},
-		{"all_origin_admin_policy", c.AllOriginAdminPolicy}} {
+		{"all_origin_admin_policy", c.AllOriginAdminPolicy}, {"all_origin_emergency_control", c.AllOriginEmergencyControl}} {
 		if key.path == "" {
 			continue
 		}
@@ -164,7 +174,7 @@ func grantReader(client *coord.Client) promise.GrantReader {
 // all_origin_admin is set. Status names the node and no volume (the serve
 // path serves no filesystem); readiness and transition are admitted only
 // with their keys. The target generation is this lifetime's incarnation.
-func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node) (_ *adminService, retErr error) {
+func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, installed *hostreg.Installed, boot *hostreg.Boot) (_ *adminService, retErr error) {
 	if !c.AllOriginAdmin {
 		return nil, nil
 	}
@@ -190,8 +200,11 @@ func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node) (_ *a
 	if c.AllOriginTransition {
 		config.Transition = node.AdminTransitions
 	}
-	if err := applyAdminPolicy(c, &config, a); err != nil {
+	if err := applyAdminPolicy(c, &config, a, installed); err != nil {
 		return nil, err
+	}
+	if cmd, ok := config.Emergency.(*emergencyCommand); ok {
+		cmd.boot = boot
 	}
 	s, err := admin.Listen(ctx, config)
 	if err != nil {

@@ -124,6 +124,19 @@ point leaves the same state as a kill at the point before it.
 | Daemon files (`node.json`, `volume.json`, `fixture.json`; `workspaces/<uuid>/...` roots; replication journal root) | `writeNewJSON`: create O_EXCL, write, fsync, dir sync. `createPrivate`: mkdir, syncs | `inspectVolume` and `checkNode` at every serve | `initVolume` writes `volume.json` last, after the durable `VOLUME_INIT`. A kill before that leaves no volume: serve refuses, and so does a new Initialize on the preserved partial directory. Initialize had not returned, so nothing was acknowledged and no volume exists; g65 counts this refusal as correct, not as a finding. A leftover partial `workspaces/<uuid>` is never read, because the next start makes a new one | none in this harness, which serves through `fsservice.New`, not the daemon. The daemon's own child-kill test is `daemoncli/crash_test.go` |
 | Lifecycle lock | `flock` on `volume.json`; no file is created | - | the kernel releases it at the kill | - |
 
+### Emergency control files (task e65, EW1b)
+
+Outside the journal and outside this harness; the daemon-level crash cases
+come with the commits that write (plan section 4). State after C5:
+
+| File kind (path) | Steps | Read at open by | Short, empty, torn or missing | Crash case |
+|---|---|---|---|---|
+| Admin audit file, `EmergencyEvent` lines (C1, written by C5) | append, fsync (`AuditLog.RecordLine`): `requested` before the effect | `admin.OpenAudit` validates every line | a torn or malformed last line refuses the reopen, as for the other line kinds | `TestAuditReopenValidatesEmergencyLines` |
+| Binding file (C2) | written by the operator, never by the daemon | `hostreg.LoadBinding` at startup | any defect refuses the start | `TestEmergencyControlRefusesStart` |
+| Host store `objects/`, `CURRENT`; audit store `objects/`, `FRONTIER` (C2) | none: the daemon opens them read-only | `registry.Open` | missing pointers: not enrolled, start refused. CURRENT one record behind: pending, left pending. Anything else: continuity lost, start refused. Files unchanged in every case | `TestEmergencyControlRefusesStart`, `TestEmergencyControlPendingPublishStaysPending`, `TestOpenRefusesWithoutWriting` |
+| Boot witness (`<witness>/BOOT`, `BOOT.tmp`) (C3) | `hostreg.WriteWitness`: temp create and truncate, write, fsync, rename, dir sync; only when the decision's witness differs | `hostreg.ReadWitness` in the boot gate, before any listener | missing, torn or noncanonical: the boot refuses. A leftover `BOOT.tmp` is never read and is truncated by the next write | `TestWitnessPersistedBeforeActing` (stop before create, sync and rename: the old witness stays), `TestBootGateRefuseOpensNoListener` |
+| Approval replay (`<witness>/approvals/<nonce>`, `ORDINAL`, `ORDINAL.tmp`) (C5) | `hostreg.ReplayStore.Consume`: exclusive create, write, fsync, dir sync; then the pointer by temp, fsync, rename, dir sync; both before the effect | `ReplayStore.Load` when the admin socket is built | a record above the pointer counts as consumed; anything missing, torn or noncanonical refuses apply, not the start | `TestReplayStoreCrashPoints`, `TestReplayRecordSyncedBeforeEffect` |
+
 ## Storage step S5 cases (task k55 part 1)
 
 Additive (`reuse_test.go`, a `Reuse` flag on the case and the volume):

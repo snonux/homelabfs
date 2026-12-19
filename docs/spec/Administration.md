@@ -515,8 +515,24 @@ controllers in the daemon, durable approval replay state and the
   re-encoded after a strict decode, and prints the reply. Recovery-level
   operations are serialized with controls; reads are not
   (`TestEmergencyHookSerializesRecovery`).
-- **Not done in EW1a** (each fails closed today): everything listed for
-  e65 (EW1b) above, and a client for the recovery administrator (EW4).
+- **Audit lines (EW1b C1).** The audit file accepts one more line kind at
+  append and at reopen: an exact canonical `EmergencyEvent`, checked by a
+  validator `emergencyadmin` registers. C5 writes them (apply key).
+- **EW1b keys (task e65).** `all_origin_emergency_control` (C2) installs
+  the enrolled registry read-only; `all_origin_emergency_boot_gate` and
+  `all_origin_emergency_launch_id` (C3) run the boot gate before the
+  replication listener; `all_origin_emergency_apply` (C5) adds emergency
+  audit lines and the durable approval replay state. C4's verifier is a library with no daemon path yet. Rules, files, status fields and defaults:
+  [Emergency daemon wiring](Emergency-daemon-wiring.md).
+- **Launch ID** (owner default, 2026-12-18). The daemon takes this
+  launch's ID only from `all_origin_emergency_launch_id`. With the
+  boot-gate key set and the ID absent or not a nonzero lowercase UUID, the
+  gate refuses the start with "no launch id configured", before any
+  listener. It is never derived from the hostname, the machine ID, a PID
+  or any other file.
+- **Not done yet** (each fails closed today): the rest of e65 (EW1b; plan:
+  [Emergency-EW1b-plan](../design/Emergency-EW1b-plan.md)), and a client
+  for the recovery administrator (EW4).
 
 ## Snapshot barrier operations (SN08, reserved)
 
