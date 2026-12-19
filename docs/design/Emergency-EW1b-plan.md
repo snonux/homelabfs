@@ -575,7 +575,7 @@ owner may override any of them.
     `members` to the binding. Detail: [wiring](../spec/Emergency-daemon-wiring.md).
 14. **C4 needs three format decisions** (found 2026-12-18): one attestation for several old
     launches, the cluster guard from per-VM tombstones, the form-2 `run`/`recovery` pins.
-    *Decision (2026-12-19):* deferred, fail closed, no partial accept path. Detail: wiring, C4.
+    *Decision (2026-12-19):* fail-closed default for each, implemented. Detail: wiring, C4.
 
 ## 7. Gaps of this plan
 

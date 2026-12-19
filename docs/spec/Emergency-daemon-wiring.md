@@ -1,16 +1,16 @@
 # Emergency daemon wiring (EW1b, task e65)
 
 > **What:** how `replication-serve` wires the emergency registry, the boot
-> gate and the apply key (EW1b steps C1 to C3 and C5), every key off by
-> default, with the defaults taken. **When:** before changing or testing a
+> gate, the launch evidence verifier and the apply key (EW1b steps C1 to
+> C5), every key off by default, with the defaults taken. **When:** before changing or testing a
 > daemon emergency key, the binding or witness files, or the approval
 > replay state. **Sections:** Keys; Binding file (C2); Status and
-> previews (C2); Boot gate (C3); C4 is deferred; Apply key (C5); Tests. This
-> summary is not normative; the text below decides.
+> previews (C2); Boot gate (C3); Launch evidence verifier (C4); Apply key
+> (C5); Tests. This summary is not normative; the text below decides.
 
-Status: wired in `replication-serve`, off by default, steps C1 to C3 and C5
-of the [EW1b plan](../design/Emergency-EW1b-plan.md), 2026-12-19; C4 is
-deferred. *Defaults taken
+Status: wired in `replication-serve`, off by default, steps C1 to C5
+of the [EW1b plan](../design/Emergency-EW1b-plan.md), 2026-12-19; C4's
+verifier is a library the daemon cannot reach yet. *Defaults taken
 under Paul's standing rule (fail closed, smallest scope, feature deferred);
 the owner may override.* This page extends
 [Administration, EW1 daemon dispatch](Administration.md#ew1-daemon-dispatch).
@@ -101,36 +101,55 @@ Defaults and consequences:
 - No enrollment tool exists; no lab run enrolls a registry until a reviewed
   fill says where it lives (plan Q2).
 
-## C4 is deferred: three format questions
+## Launch evidence verifier (C4)
 
-**Decision (orchestrator, 2026-12-19, under the standing rule):** plan step
-C4 (the pinned form-2 LaunchEvidence verifier and a read-only guard reader)
-is deferred. The verifier stays the refusing default
-(`DefaultLaunchEvidenceVerifier`), the daemon has no guard source
-(`ErrNoGuardSource`), and no partial accept path is written. The three
-questions below are a follow-up spec item; C4 is written only after the
-spec answers them. Found 2026-12-18.
+**Decision (observer, through the orchestrator, 2026-12-19, standing
+rule):** the three format questions found on 2026-12-18 take the fail-closed
+default each. They are defaults, not spec text from Takeover; a later spec
+may replace them, and every one only refuses more.
 
-1. **One attestation, several old launches.** A `native-vm-stop-v1`
-   request names one `Target` (one VM, one launch), and the signed
-   attestation embeds that one request
-   ([Takeover](Takeover/09-v1-authority-and-fence.md)). A LaunchEvidence
-   carries one `attestation` Artifact but must cover every `old_launches`
-   entry of its Plan, and a three-member Plan has at least two. No format
-   says how one Artifact proves several stops.
-2. **The cluster guard.** The frontier, the witness and each CAS bind one
-   `guard_revision` and `guard_sha256`. The broker keeps one tombstone per
-   VM (`guard/<vm>`), each with its own revision, and none for a VM that
-   was never fenced. No rule derives the one value from the many.
-3. **The form-2 request's `run` and `recovery`.** The strict codec pins
-   both. No text says which emergency identifiers they are (the binding's
-   run, the Plan's transition, or others).
+1. **Coverage: one attestation per old launch.** The `attestation` Artifact
+   of a LaunchEvidence is an *attestation set*:
+   `"HFS-LAUNCH-ATTESTATIONS-1\0" || count:u16 || (length:u32 || bytes)*`,
+   big endian, no trailing bytes. `count` equals the Plan's `old_launches`,
+   and entry *i* is the signed `native-vm-stop-v1` form-2 attestation whose
+   request targets exactly old launch *i* (enrolled VM of that node, same
+   incarnation and launch). A missing, extra, repeated or reordered entry
+   refuses. No attestation is inferred from another.
+2. **Guard: derived from exactly the fenced VMs' tombstones.** Every VM the
+   Plan fences must have its own broker tombstone (`guard/<vm>`) that
+   revokes the fenced launch and equals the binding its attestation signed.
+   The one guard is `revision` = the sum of those tombstones' revisions and
+   `sha256` = SHA-256 over `"HFS-LAUNCH-GUARD-1\0" || count:u16` and, sorted
+   by VM, `vm || guard || revision:u64 || tombstone SHA-256`. The evidence's
+   `guard_revision` and `guard_sha256` must equal it. A VM never fenced, a
+   missing or moved tombstone, or a mismatch refuses.
+3. **Pins: exact, no defaults.** The request's `run` must equal the Plan's
+   `run`, which must equal the binding's `run`; its `recovery` must equal
+   the Plan's `transition` (reading taken here: the transition is the one
+   recovery identifier a Plan names; flagged for review). The form-2 binding
+   (Plan reference, fence predecessors, successor references, descriptors),
+   serving generations and views must equal what the Plan names for that
+   launch's domain. The policy, allowlist and attestation-key digests and
+   the host boot come from the binding file. Anything else refuses.
 
-Consequence: every start with the boot-gate key refuses outside tests, so
-the apply key's code below is reached only through test seams.
+Code: `internal/emergency/launchverify` (`New`, `EncodeSet`, `DeriveGuard`,
+`PlanGuard`), read-only `fencebroker.ReadGuard`, and
+`hostreg.Installed.LaunchVerifier`. Only verifier version 2 with coverage
+form 2 and request 2.0 is admitted; everything else stays
+`ErrVerifierUnimplemented`. The verifier is built only from the binding's
+pins and a read-only broker store; with a pin or the store missing it is
+the refusing default. No key selects it (D11).
 
-Steps that wait for C4 (or for the broker, task W9): C6 (the activation
-controller needs the verifier, `Guards` and `Exclusion`), C7 (admission and
+**Off by default, and not reachable in the daemon:** the daemon has no
+broker store (the file store is broker task W9), so it builds no pinned
+verifier and still has no guard source (`ErrNoGuardSource`). Every start
+with the boot-gate key therefore still refuses outside tests, and the apply
+key's code below is reached only through test seams.
+
+Steps that wait for the broker's file store and signing side (task W9): C6
+(the activation controller needs a broker store for the verifier and the
+guard, a broker-signed approval and `Exclusion`), C7 (admission and
 revocation run on the activated registry and use LaunchEvidence), C8 (exit
 follows an activation). C9 (the local-only path) is opened only by C6's
 activator, and it also waits for the mapping from the service's v1 frames
@@ -169,7 +188,7 @@ replay state is durable. Without the key they are denied as before.
     here, so a signature cannot be checked. Rejected before the approval
     is consumed.
   - With a verifier, apply would still be rejected with "no activation
-    controller" (C6, which waits for C4), again before consumption.
+    controller" (C6, which waits for the broker store), again before consumption.
   - `emergency-resume` is denied until that controller exists.
   The verifier and the effect are test-only seams, nil in the daemon.
 
@@ -185,4 +204,10 @@ witness (`TestWitnessPersistedBeforeActing`), launch-ID and replay-store
 tests (`replay_test.go`). C5: `internal/admin/emergencyadmin/replay_test.go`
 (`TestApprovalReplayRefusedAfterRestart`) and
 `internal/daemoncli/emergency_apply_test.go` (`TestAuditUnavailableDeniesEffect`,
-`TestReplayRecordSyncedBeforeEffect`, `TestApplyRefusals`).
+`TestReplayRecordSyncedBeforeEffect`, `TestApplyRefusals`). C4:
+`internal/emergency/launchverify/verify_test.go`
+(`TestLaunchVerifierAcceptsPinnedForm2`, `TestLaunchVerifierRefusals` with
+one row per refusal, `TestLaunchVerifierAdmitsOnlyVersion2Form2`,
+`TestVerifierComesOnlyFromPins`, `TestDeriveGuard`, `FuzzDecodeSet`),
+`internal/fencebroker/guardread_test.go` (`TestReadGuard`) and
+`internal/emergency/hostreg/launch_test.go`.
