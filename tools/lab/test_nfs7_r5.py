@@ -195,7 +195,7 @@ class RockyB6(unittest.TestCase):
         self.assertEqual(T.tree(self.r.root), t0)
 
     def test_boot_check_slow_wait_online_and_card_mtu(self):
-        self.state('r5 end', ''.join(l + '\n' for l in fx._units(('active', 'success'), 'active', (9000000, 40000000, 41000000))))
+        self.state('r5 end', fx.FAULT_ANSWERS['systemctl show boot (wait-online 31 s)'])
         (self.r.fake / 'conns-full').write_text(''.join(l + '\n' for l in self.conns().splitlines()
                                                         if l not in card_rows(self.conns())))
         (self.r.fake / 'ip-link').write_text(fx.FAULTS['ip link: card MTU 9000'](NR['ip -o link show (r5 end)']))
@@ -233,8 +233,7 @@ class RockyB6(unittest.TestCase):
     def test_boot_check_waits_while_wg0_activates(self):
         """Between wait-online's exit and wg0 active, boot-check waits instead of failing W5b."""
         self.clean_boot()
-        (self.r.fake / 'units-first').write_text(''.join(
-            l + '\n' for l in fx._units(('active', 'success'), 'activating', (9000000, 11000000, 0))))
+        (self.r.fake / 'units-first').write_text(fx.FAULT_ANSWERS['systemctl show boot (wg0 activating)'])
         p = self.rk('boot-check')
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(len([c for c in p.calls if c.startswith('systemctl show')]), 2, 'waited while wg0 activated')

@@ -19,17 +19,25 @@ Where a fake's answer comes from (the sinks):
   sys.stderr.write).
 
 What a sink may hold: names, attributes of nfs7_fixtures (fx), and calls.
-The arguments of a named nfs7_fixtures helper select what it builds
-(fx.dnf_listing(dep='kernel-core'), fx.FAULTS['zrepl: no push job']); a
-constant passed by position to any other call is a selector too (a phase,
-a section or key name, a path): fx.section(s, 'vm list'). A constant
-elsewhere (a list element, a dict value, a keyword argument, either side of
-str.replace, a joined or concatenated part, what fx's generic editors vary,
-_put, _add, _sub, _line and render insert) is data and must not hold a
-letter or digit once its %-placeholders are removed ('\\n' and '%s: %s'
-are formatting). Names are followed to their assignments, loop targets
-and, for a function parameter, to every call of that function; a call of a
-function of the same file is followed into its return values.
+A selector is not an answer: a positional str constant, name or path given
+to an fx function (fx.section(s, 'vm list'), fx.snapshot(phase),
+fx.NOT_RECORDED['udevadm (pinned)']), the first argument of .get, the
+arguments of str methods that only select (split, strip, startswith, ...)
+and of open, Path, int and mkdtemp, and a call of a function of the same
+file (its parameters are followed to this call). Everything else is data
+and must not hold a letter or digit once its %-placeholders are removed
+('\\n' and '%s: %s' are formatting): a list, dict or tuple element (also
+inside an fx call), keyword text (fx.mountinfo_pin(m, server='...')), a
+.get default, the arguments of any other call (textwrap.dedent,
+base64.b64decode, json.dumps), either side of str.replace, a joined,
+concatenated or f-string part, what fx's generic editors vary, _put, _add,
+_sub, _line and render insert. Names are followed to their assignments
+(nearest binding first), loop targets, function parameters (to every call
+of that function), self.attr assignments in the class, and across modules:
+module.NAME and `from module import NAME` resolve in the scanned or local
+modules; a name from a non-stdlib module the scan cannot read that reaches
+a sink is reported. A call of a function of the same (or an imported)
+module is followed into its return values.
 
 Not host answers, so not scanned (each by command name): HomelabFS's own
 programs, whose protocol no recording holds (W6-W8 never ran): the
@@ -42,6 +50,7 @@ import ast
 import fnmatch
 import re
 import shlex
+import sys
 
 # HomelabFS's own tools: a fake-ssh branch that tests for one answers for it.
 OWN_TOOLS = ('nfs7-serve.sh', 'nfs7-client.sh', 'nfs7-client.py', 'nfs7-rocky.sh', 'nfs7-net.sh', 'homelabfs.bin',
@@ -58,6 +67,14 @@ DATA_CALLS = ('str', 'bytes', 'repr', 'format')
 # put into an answer is data. Every other fx function is a named helper whose
 # arguments select what it builds.
 FX_TEXT_EDITORS = ('vary', '_put', '_add', '_sub', '_line', 'render')
+FIXTURES = 'nfs7_fixtures'
+# Methods whose arguments only select (separators, prefixes, counts), and
+# calls whose arguments are paths or numbers; .get selects by its first
+# argument only (its default is an answer). Any other call's arguments are data.
+SELECTOR_METHODS = ('split', 'rsplit', 'strip', 'lstrip', 'rstrip', 'startswith', 'endswith', 'index', 'find',
+                    'rfind', 'count', 'partition', 'rpartition', 'splitlines', 'read_text', 'read_bytes', 'read',
+                    'removeprefix', 'removesuffix')
+SELECTOR_CALLS = ('open', 'Path', 'int', 'len', 'range', 'float', 'mkdtemp')
 FMT = re.compile(r'%(?:\(\w+\))?[-#0 +]*\d*(?:\.\d+)?[sdifrxXc%]|\{\d*\}|\\[nt0]')
 STORE_DIRS = ('fake', 'rec')
 LOG_TARGET = re.compile(r'(^|/)(calls|ssh|[\w.-]*\.log)$')
@@ -200,9 +217,17 @@ class Module:
             for c in ast.iter_child_nodes(n):
                 self.parent[c] = n
         self.functions = {}
+        self.modules = {}    # alias -> module name (import X as A)
+        self.imported = {}   # name -> (module name, attribute) (from X import Y as Z)
         for n in ast.walk(tree):
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 self.functions.setdefault(n.name, []).append(n)
+            elif isinstance(n, ast.Import):
+                for a in n.names:
+                    self.modules[a.asname or a.name.split('.')[0]] = a.name if a.asname else a.name.split('.')[0]
+            elif isinstance(n, ast.ImportFrom) and n.module:
+                for a in n.names:
+                    self.imported[a.asname or a.name] = (n.module, a.name)
 
     def line(self, node):
         return self.base + getattr(node, 'lineno', 0)
@@ -247,6 +272,8 @@ class Scanner:
         probe) are not fakes."""
         self.paths = [Path(p) for p in paths]
         self.skip = set(skip)
+        self.dirs = sorted({p.parent for p in self.paths})
+        self.extra = {}      # modules read only to resolve names (not scanned for sinks)
         self.mods = {}
         self.reads = set()
         self.fakes = []      # (module, constant node, text, own, body) for shell fakes
@@ -499,6 +526,63 @@ class Scanner:
                 scope = m.scope(scope)
         return out
 
+    # -- other modules -------------------------------------------------------
+
+    def module(self, name):
+        """The Module NAME refers to: FIXTURES for nfs7_fixtures, a scanned or
+        local (same directory) module, or None (one the scan cannot read)."""
+        if name == FIXTURES:
+            return FIXTURES
+        if name + '.py' in self.mods:
+            return self.mods[name + '.py']
+        if name not in self.extra:
+            self.extra[name] = None
+            for d in self.dirs:
+                f = d / (name + '.py')
+                if f.is_file() and name != 'nfs7_fakescan':
+                    self.extra[name] = Module(ast.parse(f.read_text()), f.name)
+                    break
+        return self.extra[name]
+
+    def is_fx(self, m, e):
+        """True if E names the nfs7_fixtures module."""
+        return isinstance(e, ast.Name) and m.modules.get(e.id) == FIXTURES and \
+            not any(isinstance(x, ast.Name) and x.id == e.id for x in [])
+
+    def module_attr(self, mod, attr, m, node, data, seen):
+        """Check ATTR of module MOD (a name), used at NODE of M."""
+        mm = self.module(mod)
+        if mm == FIXTURES:
+            return []
+        if mm is None:
+            if not data or mod.split('.')[0] in sys.stdlib_module_names:
+                return []  # a path, or a runtime value (sys.argv, os.environ)
+            return [(m.name, m.line(node), '%s.%s (a module the scan cannot read)' % (mod, attr))]
+        key = ('mod', mm.name, attr, data)
+        if key in seen:
+            return []
+        seen = seen | {key}
+        found = list(self._bindings_in(mm, mm.tree, attr, seen))
+        if not found and attr in mm.imported:
+            return self.module_attr(*mm.imported[attr], mm, node, data, seen) if mm.imported[attr][0] else []
+        return [p for m2, v in found for p in self.check(m2, v, data, seen)]
+
+    def self_attr(self, m, e, data, seen):
+        """Check what self.ATTR (E) is assigned anywhere in its class."""
+        n = e
+        while n in m.parent and not isinstance(n, ast.ClassDef):
+            n = m.parent[n]
+        if not isinstance(n, ast.ClassDef):
+            return []
+        out = []
+        for x in ast.walk(n):
+            if isinstance(x, ast.Assign):
+                for t in x.targets:
+                    if isinstance(t, ast.Attribute) and t.attr == e.attr and isinstance(t.value, ast.Name) \
+                            and t.value.id in ('self', 'cls'):
+                        out += self.check(m, x.value, data, seen)
+        return out
+
     # -- checking an expression --------------------------------------------
 
     def check(self, m, e, data=True, seen=frozenset()):
@@ -516,11 +600,17 @@ class Scanner:
         if isinstance(e, ast.JoinedStr):
             return [p for v in e.values for p in c(v.value if isinstance(v, ast.FormattedValue) else v, data)]
         if isinstance(e, ast.Name):
-            return [p for mm, v in self.bindings(m, e, seen) for p in self.check(mm, v, data, seen)]
+            found = self.bindings(m, e, seen)
+            if not found and e.id in m.imported:
+                return self.module_attr(*m.imported[e.id], m, e, data, seen)
+            return [p for mm, v in found for p in self.check(mm, v, data, seen)]
         if isinstance(e, ast.Attribute):
-            if isinstance(e.value, ast.Name) and e.value.id == 'fx':
-                return []
-            return c(e.value, False)
+            base = e.value
+            if isinstance(base, ast.Name) and base.id in m.modules and not self.bindings(m, base, seen):
+                return self.module_attr(m.modules[base.id], e.attr, m, e, data, seen)
+            if isinstance(base, ast.Name) and base.id in ('self', 'cls'):
+                return self.self_attr(m, e, data, seen)
+            return c(base, False)
         if isinstance(e, ast.Subscript):
             dicts = self.dicts(m, e.value, seen) if isinstance(e.value, ast.Name) else []
             if dicts:
@@ -551,28 +641,60 @@ class Scanner:
     def _check_call(self, m, e, data, seen):
         c = lambda x, d=True: self.check(m, x, d, seen)  # noqa: E731
         f = e.func
-        out = []
-        if isinstance(f, ast.Attribute):
-            if isinstance(f.value, ast.Name) and f.value.id == 'fx':
-                if f.attr not in FX_TEXT_EDITORS:
-                    return []  # a named helper: its arguments name what it builds
-                select = True
-            elif f.attr in DATA_METHODS:
+        if not data:
+            return []  # a call in a path or key: its value names a file, not an answer
+        out, select, first = [], False, 0
+        if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id in m.modules \
+                and not self.bindings(m, f.value, seen):
+            mm = self.module(m.modules[f.value.id])
+            if mm == FIXTURES:
+                return self._fx_call(m, e, seen)
+            if isinstance(mm, Module) and f.attr in mm.functions:
+                out += self._returns(mm, f.attr, seen)  # another module's helper: its returns
+            select = f.attr in SELECTOR_CALLS
+        elif isinstance(f, ast.Attribute):
+            if f.attr in DATA_METHODS:
                 return c(f.value) + [p for a in e.args for p in c(a)] + [p for k in e.keywords for p in c(k.value)]
-            else:
-                select = True
-                out += c(f.value, data)
+            out += c(f.value, data)
+            select = f.attr in SELECTOR_METHODS
+            first = 1 if f.attr == 'get' else 0
             if f.attr in m.functions and isinstance(f.value, ast.Name) and f.value.id in ('self', 'cls'):
                 out += self._returns(m, f.attr, seen)
+                select = True  # its parameters are followed to this call
         elif isinstance(f, ast.Name):
-            select = f.id not in DATA_CALLS
             if f.id in m.functions:
                 out += self._returns(m, f.id, seen)
+                select = True
+            elif f.id in m.imported:
+                mm = self.module(m.imported[f.id][0])
+                if mm == FIXTURES:
+                    return self._fx_call(m, e, seen)
+                if isinstance(mm, Module) and m.imported[f.id][1] in mm.functions:
+                    out += self._returns(mm, m.imported[f.id][1], seen)
+            select = select or f.id in SELECTOR_CALLS
         else:
-            select = False
             out += c(f, data)
+        for i, a in enumerate(e.args):
+            sel = select or i < first
+            out += c(a, not sel) if not isinstance(a, (ast.List, ast.Tuple, ast.Set, ast.Dict)) else c(a)
+        for k in e.keywords:
+            out += c(k.value)
+        return out
+
+    def _fx_call(self, m, e, seen):
+        """A call of an nfs7_fixtures function. A positional str constant or
+        name (followed: what it holds is checked as a key), or a path built
+        from constants and names, selects (a phase, a key, a section or file
+        name, a path); everything else is data: lists, dicts, tuples,
+        keyword text, a generic editor's insertions."""
+        c = lambda x, d=True: self.check(m, x, d, seen)  # noqa: E731
+        out = []
         for a in e.args:
-            out += c(a, not select) if not isinstance(a, (ast.List, ast.Tuple, ast.Set, ast.Dict)) else c(a)
+            if isinstance(a, (ast.Constant, ast.Name, ast.Attribute)) or isinstance(a, ast.BinOp) \
+                    and isinstance(a.op, (ast.Mod, ast.Add, ast.Div)) and isinstance(a.left, ast.Constant):
+                out += c(a, False)
+            else:
+                out += c(a)
         for k in e.keywords:
             out += c(k.value)
         return out
