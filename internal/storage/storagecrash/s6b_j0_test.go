@@ -215,6 +215,9 @@ func simSource(t *testing.T, v volume) (*vfs.Simulator, int) {
 func startOn(t *testing.T, v volume, src storage.Filesystem, reg *failpoint.Registry) (*node, error) {
 	t.Helper()
 	n := attach(t, v, reg)
+	if sim, ok := src.(*vfs.Simulator); ok {
+		src = ownedSim{sim}
+	}
 	if src != nil {
 		n.c.Source = src
 	}
@@ -225,6 +228,18 @@ func startOn(t *testing.T, v volume, src storage.Filesystem, reg *failpoint.Regi
 		return nil, err
 	}
 	return n, nil
+}
+
+// ownedSim is a simulated source root owned by this process: the
+// simulator reports UID 0, and the service admits a root only when it is
+// owned by the store's owner (os.Getuid(); the root check of fsservice
+// reservation.go), so without it the fixture ran only as root.
+type ownedSim struct{ *vfs.Simulator }
+
+func (o ownedSim) Stat(ctx context.Context, name string) (vfs.Info, error) {
+	info, err := o.Simulator.Stat(ctx, name)
+	info.UID, info.GID = uint32(os.Getuid()), uint32(os.Getgid())
+	return info, err
 }
 
 // failAt returns a registry whose point fails the start.
