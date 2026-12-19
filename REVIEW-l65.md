@@ -29,7 +29,8 @@ Checks run:
       5-minute test timeout)
   M5 kill at hit Nth+1 instead of Nth : SURVIVED (see NON-BLOCKING 4)
 - Doc checks: check_doc_size.py OK; summary_blocks and links OK. The harness
-  doc is 338 lines / 24126 bytes after the merge (limits are 600 lines and 48 KiB).
+  doc is 338 lines / 24126 bytes on the branch and 351 / 26301 merged with
+  main (limits are 600 lines and 48 KiB).
 - Tests: no Test function was removed (killWhenInFlight became killInTurn and
   kept its behaviour for InFlight); TestHardLimitUnderLoad is new. No golden or
   format files were touched. Only storagecrash test files and its design doc
