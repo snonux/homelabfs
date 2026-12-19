@@ -213,6 +213,15 @@ func (f *Fixture) Enroll() {
 		if err == nil {
 			err = hostreg.WriteWitness(f.Binding.Witness, gate.Witness{Registry: ID(0x0a), Revision: 1, Control: ref, GuardRevision: 1})
 		}
+		// The approval replay directory and its ordinal pointer (C5): the
+		// daemon never creates them.
+		replay := filepath.Join(f.Binding.Witness, hostreg.ReplayDir)
+		if err == nil {
+			err = os.Mkdir(replay, 0o700)
+		}
+		if err == nil {
+			err = os.WriteFile(filepath.Join(replay, hostreg.ReplayOrdinal), []byte("0\n"), 0o600)
+		}
 		if err != nil {
 			f.t.Fatal(err)
 		}
