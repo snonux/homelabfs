@@ -10,7 +10,7 @@
 #   nfs7-window.sh run       --run RUN --step Wn [--apply] [--evidence DIR]
 #   nfs7-window.sh rollback  --run RUN [--apply] [--evidence DIR]
 #   nfs7-window.sh cleanup   --run RUN [--apply] [--evidence DIR] (= W9)
-#   nfs7-window.sh undo-w3   --run RUN --from OLDRUN [--apply] [--evidence DIR] (B6)
+#   nfs7-window.sh undo-w3   --run RUN --from OLDRUN [--apply] [--evidence DIR] (B6; B7: RUN is its own)
 #
 # Without --apply every step is a dry run: it calls each tool's own dry run
 # and prints every changing command with its inputs; only read-only checks
@@ -296,14 +296,18 @@ project_stopped() {
 # runs (W1b; review a55b round 1): the stop was only printed, so the live
 # snapshot still holds Rocky's context and memory. Admit on the projection,
 # with available memory = W0's recorded M0 + Rocky's 12 GiB; print the start.
+# undo-w3 runs before any W0 of its run (B7, G2): M0_LIVE=1 takes M0 from
+# SNAP itself, read now with Rocky running, as W0 reads its M0.
+M0_LIVE=0
 rocky_start_projected() {
-	local proj=$E/$STEP-admission-projected.txt w0=$E/W0-preflight/f3.txt m0
+	local proj=$E/$STEP-admission-projected.txt w0=$E/W0-preflight/f3.txt m0 what="W0's M0"
+	[ "$M0_LIVE" = 0 ] || { w0=$1; what="M0 read now with Rocky running ($1)"; }
 	project_stopped "$1" "$proj"
 	if [ ! -f "$w0" ] || ! m0=$(mem_available "$w0"); then
-		say "STOP (dry run): no W0 memory record in $w0; Rocky is running and was not stopped"
+		say "STOP (dry run): no $([ "$M0_LIVE" = 0 ] && echo W0 || echo snapshot) memory record in $w0; Rocky is running and was not stopped"
 		return 1
 	fi
-	say "dry run: admission projected as after stop-rocky (Rocky's vmm context dropped, available = W0's M0 $m0 + 12 GiB)"
+	say "dry run: admission projected as after stop-rocky (Rocky's vmm context dropped, available = $what $m0 + 12 GiB)"
 	admit_rocky "$proj" $((m0 + 12 * GIB)) || {
 		say "STOP (dry run): the projected Rocky start is not admitted; Rocky is running and was not stopped"
 		return 1
@@ -778,13 +782,22 @@ def evidence(name, folder=None):
     plans, states = tracked("docs/lab/results/*/plan.json"), tracked("docs/lab/results/*/state.json")
     if plans is None or states is None:
         return "git ls-files failed"
+    named = []
     for p in sorted(plans):
         d = os.path.dirname(p)
-        if not re.fullmatch(r"docs/lab/results/[^/]+", d) or d + "/state.json" not in states:
+        if not re.fullmatch(r"docs/lab/results/[^/]+", d):
             continue
         try:
-            if json.load(open(os.path.join(repo, p))).get("run") != name:
-                continue
+            if json.load(open(os.path.join(repo, p))).get("run") == name:
+                named.append(d)
+        except (OSError, ValueError, AttributeError):
+            return "unreadable evidence in " + d
+    if len(named) > 1:
+        return "%d committed folders name it (one run, one folder; B7): %s" % (len(named), " ".join(named))
+    for d in named:
+        if d + "/state.json" not in states:
+            continue
+        try:
             state = json.load(open(os.path.join(repo, d, "state.json")))
         except (OSError, ValueError, AttributeError):
             return "unreadable evidence in " + d
@@ -1150,7 +1163,7 @@ w2() { rocky_stop; }
 rocky_stop() {
 	local snap=$E/$STEP-after.txt users
 	repl_idle || return 1
-	users=$("${ROCKY[@]}" who </dev/null) || return 1
+	users=$("${ROCKY[@]}" who </dev/null) || { say "STOP $STEP: Rocky does not answer ssh (who); not stopped"; return 1; }
 	users=$(grep -v '^[[:space:]]*$' <<<"$users" || true)
 	[ -z "$users" ] || { say "STOP $STEP: someone is logged in on Rocky (who): $users"; return 1; }
 	"${ROCKY[@]}" 'bash -s' <"$LAB/rocky-iormesh-check.sh" >"$E/$STEP-iormesh.txt" 2>&1 || { say "STOP $STEP: iormesh not clean"; return 1; }
@@ -1295,28 +1308,39 @@ d = [os.path.dirname(p) for p in sorted(glob.glob(sys.argv[1] + "/docs/lab/resul
 print(d[0]) if len(d) == 1 else sys.exit("undo-w3: %d evidence folders name %s" % (len(d), sys.argv[2]))' "$REPO" "$FROM"
 }
 
-# undo_w3 (B6, window r5): FROM's W3 is still applied: its W5b started Rocky
-# with network1 and its rollback skipped W3 (Rocky ran). Under this run's
-# reviewed fill, before its W0: W2's checks and clean stop, FROM's W3
-# rollback (byte copy back, checked against FROM's W0 SHA-256; switch
-# destroyed), start-rocky under section 2's memory rule, ssh, FROM's
-# kernel, lan-check and boot-check. Every tool call names FROM, so this
-# run has no keep or run directory before its W0. A failed rollback after
-# the stop starts Rocky again as it was.
+# undo_w3 (B6, window r5; B7): FROM's W3 is still applied: its W5b started
+# Rocky with network1 and its rollback skipped W3 (Rocky ran). Its own run
+# (B7: never a window's run, so one run name has one evidence folder), in
+# D4's order: (0) FROM's evidence, Rocky answers ssh if it runs; (1) the
+# pin; f3 exactly as FROM's W3 left it (nfs7-net.sh undo-check: the
+# rollback's read-only part, real in the dry run too); (2) W2's checks and
+# a clean stop; (3) FROM's W3 rollback (byte copy back, checked against
+# FROM's W0 SHA-256; switch destroyed); (4) start-rocky under section 2's
+# memory rule (the dry run: projected from the snapshot read now); (5) ssh,
+# FROM's kernel, lan-check and boot-check. Every tool call names FROM, so
+# this run has no keep or run directory. A failed rollback after the stop
+# starts Rocky again as it was.
 undo_w3() {
-	local fe conf kernel snap=$E/undo-w3-before.txt
+	local fe conf kernel slot snap=$E/undo-w3-before.txt
 	fe=$(from_evidence) || return 1
 	conf=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["conf_sha"])' "$fe/W0-preflight/facts.json") || return 1
 	kernel=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["kernel"])' "$fe/W0-preflight/facts.json") || return 1
+	slot=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["expect_slot"])' "$fe/plan.json") || return 1
 	grep -q ' intent W3$' "$fe/journal" || { say "undo-w3: $FROM's journal has no W3: nothing to undo"; return 1; }
-	local RUN=$FROM
+	local RUN=$FROM M0_LIVE=1
+	f3_snapshot >"$snap" || { say "undo-w3: cannot read f3 (snapshot); nothing is done"; return 1; }
+	if [ "$(vm_state_of "$snap" rocky)" != Stopped ] && ! "${ROCKY[@]}" true </dev/null; then
+		say "undo-w3: Rocky runs but does not answer ssh; nothing is done (plan section 8: Rocky's VNC console)"
+		return 1
+	fi
 	[ "$(pin_state)" = clear ] || { say "undo-w3: the pin of section 5a holds or cannot be read; nothing is done"; return 1; }
-	f3_tool nfs7-net.sh status --run "$FROM" || return 1
-	f3_snapshot >"$snap" || return 1
+	local rc=0
+	f3_tool nfs7-net.sh undo-check --run "$FROM" --pin-clear --expect-slot "$slot" --conf-sha "$conf" || rc=$?
+	[ "$rc" = 0 ] || { say "undo-w3: f3 is not as $FROM's W3 left it (nfs7-net.sh undo-check rc $rc above; 3: pinned); nothing is done"; return 1; }
 	if [ "$(vm_state_of "$snap" rocky)" != Stopped ]; then rocky_stop || return 1; fi
 	if [ "$APPLY" = 0 ]; then
-		say "+ nfs7-net.sh rollback --run $FROM --pin-clear --conf-sha $conf --apply (Rocky stopped)"
-		say "+ vms.sh --approved-action start-rocky (section 2's admission, read after the stop)"
+		say "+ nfs7-net.sh rollback --run $FROM --pin-clear --conf-sha $conf --apply (Rocky stopped; its read-only part passed in undo-check above)"
+		rocky_start || return 1
 		say "+ wait for ssh; uname -r = $kernel; nfs7-rocky.sh lan-check; nfs7-rocky.sh boot-check"
 		return 0
 	fi
@@ -1700,6 +1724,12 @@ stop_window() {
 	return 1
 }
 
+# undo_free: no window action (W0-W9, rollback) runs in an undo-w3 run's folder (B7).
+undo_free() {
+	! grep -q ' intent undo-w3$' "$E/journal" 2>/dev/null ||
+		die "$E is undo-w3's run; a window takes the next run number and its own folder (B7)"
+}
+
 step_fn() {
 	case $1 in
 	W0) echo preflight ;; W1) echo w1 ;; W1b) echo w1b ;; W2) echo w2 ;; W3) echo w3 ;; W4) echo w4 ;; W5) echo w5 ;;
@@ -1712,22 +1742,27 @@ main() {
 	parse "$@"
 	case $ACTION in
 	plan) plan ;;
-	preflight) plan_ok && run_step W0 preflight ;;
+	preflight) plan_ok && undo_free && run_step W0 preflight ;;
 	run)
 		plan_ok
+		undo_free
 		step_gate "$STEP"
 		run_step "$STEP" "$(step_fn "$STEP")"
 		;;
 	rollback)
 		plan_ok
+		undo_free
 		STEP=rollback
 		mkdir -p "$E/rollback"
 		rollback_all
 		;;
-	cleanup) plan_ok && run_step W9 w9 ;;
+	cleanup) plan_ok && undo_free && run_step W9 w9 ;;
 	undo-w3)
 		[ -n "$FROM" ] || usage
-		plan_ok && run_step undo-w3 undo_w3
+		plan_ok
+		! grep -Eq ' intent W[0-9]' "$E/journal" 2>/dev/null ||
+			die "undo-w3 runs under its own run, never a window's: $E/journal has window steps (B7)"
+		run_step undo-w3 undo_w3
 		;;
 	*) usage ;;
 	esac

@@ -1144,7 +1144,8 @@ class DryRunSweep(unittest.TestCase):
                     (None, ('rollback', '--run', RUN, '--pin-clear'))],
                    [[a, '--run', RUN] + x for a, x in (
                        ('dry-run', ['--expect-slot', '5:1']), ('switch-apply', []), ('nic-apply', ['--conf-sha', conf]),
-                       ('rollback', ['--pin-clear']), ('rollback', []), ('status', []))])
+                       ('rollback', ['--pin-clear']), ('rollback', []), ('status', []),
+                       ('undo-check', ['--pin-clear', '--expect-slot', '5:1', '--conf-sha', conf]))])
 
     def test_rocky(self):
         f = self.fixture(Rocky)
