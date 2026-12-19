@@ -448,3 +448,106 @@ Verdict: BLOCKED. One item: U3 must be closed in code with an
 S6a-refused guard bucket, plus its case and mutant. Round-2 item 2 is fixed,
 U1 is correct for every other shape, and the split lost nothing.
 ```
+
+```
+Review round 4 (m65, S6b plan: 12cea9d, the source; b55ca52, the re-split):
+re-check of the round-3 item only
+
+Checks run
+- `split_doc.py verify docs/design/Storage-core-S6b-plan.md` at b55ca52:
+  OK. 43 kept plus 705 moved lines equal the 748 source lines at
+  12cea9d5, in 3 parts. Every old anchor resolves, and the links in 8
+  files resolve.
+- `doc_index.py check`, `check_doc_size.py` and `check_links.py --live`:
+  OK.
+- Read every `s6b-open` passage: 01 §1 Lemma 1 and §2; 02 rows U3-U5, the
+  section 4 cases, TestLayoutOptionalRedoBucket and M-p/M-q; 03 commit 1
+  and Q5/Q21.
+- Reused: checkpoint records are written only at committer.go:127, and
+  checkExisting refuses an unknown bucket (bolt.go:93-110).
+
+The four points asked
+1. Same transaction as every floored commit: yes.
+   - The bucket is put in the Update of every commit whose record names a
+     floor (C4 and P+1).
+   - TestLayoutOptionalRedoBucket checks this, and M-q dies.
+2. Deleted only by a clean stop with an empty suffix: yes, as written.
+   - CloseClean(end) runs after the writer is closed. The bucket is deleted
+     only when the record's Through equals the journal end.
+   - It is never deleted by Close, Abandon, a refused start, P+1 or a
+     commit with a suffix left.
+   - U4 and U5 have cases, and M-p dies.
+3. S6a refuses while the bucket exists: yes.
+   - The bucket is not in the S6a layout, and checkExisting refuses it with
+     ErrVersion.
+   - `plant/downgrade-after-crash` requires a byte-identical index.db and
+     payloads.
+4. Cases and mutants named:
+   - plant/downgrade-after-crash, plant/downgrade-after-clean-stop;
+   - close-committed#1/live/trim, commit-pages#close/live/trim;
+   - M-p and M-q, both of which make downgrade-after-crash open.
+
+BLOCKING
+1. The guard has a hole after a clean stop. The bucket is put only at
+   floored commits and never at open (03, commit 1: "No bucket is created
+   at open"), and `s6b-epoch` survives a clean stop. Two orders of events
+   get round both guards:
+   (a) S6b restarts and crashes before its first commit.
+       1. S6b stops cleanly. `s6b-open` is deleted, the record is P, and
+          `s6b-epoch` = P.
+       2. S6b starts again and accepts writes, so the suffix grows. It is
+          killed before its first floored commit.
+       3. On disk: record P, `s6b-epoch` = P, a suffix, and no guard bucket.
+       Either the reader row ("a missing s6b-open is legitimate only after
+       a clean stop") refuses this normal crash under S6b: a false refusal
+       with no case. Or S6b treats it as pass 1, and a downgrade lets S6a
+       open, start a redo of P and be killed. Back on S6b, U1 passes (no
+       redo bucket, a fresh key, a suffix) and Lemma 1 is false again:
+       U3 is open again.
+   (b) S6a writes a suffix after a clean S6b stop.
+       1. S6b stops cleanly and the binary is downgraded.
+       2. S6a runs, accepts writes and is killed before any commit.
+       3. S6a restarts, runs part of the redo of P, and is killed.
+       4. S6b starts: record P is S6b's, `s6b-epoch` = P is fresh, there
+          are no buckets, and the suffix is not empty.
+       U1 passes, and an S6a redo has changed the files: Lemma 1 is false.
+       The round-3 argument ("anything S6a then commits leaves s6b-epoch
+       stale") covers only an S6a that commits. An S6a that crashes before
+       its first commit is not covered.
+   - Fix, in commit 1, and the safe default:
+     (i) CloseClean's Update deletes both `s6b-open` and `s6b-epoch`.
+     (ii) Every S6b start on a floored record puts both, in one synced
+          Update, after U1 and the redo checks and before NewWriter.
+          Nothing may append a frame before it.
+   - Then:
+     - for (a), the bucket is present before any new frame;
+     - for (b), the key is missing, so U1 refuses any suffix S6a left;
+     - for a clean S6a stop with an empty suffix, U2 opens and (ii) puts
+       the keys again.
+   - Also:
+     - Restate the reader row: a missing bucket and a missing key with an
+       empty suffix means a clean stop. A missing bucket with a present
+       key means corrupt.
+     - Add the kill points `storage.guard-put` (new) and a kill after it,
+       before the first frame.
+     - Add the cases:
+       - `before_apply#1/restart-after-clean/trim`: opens under S6b; the
+         S6a layout refuses.
+       - `plant/s6a-suffix-after-clean-stop`: an S6a-mode store crashes
+         with a suffix after a clean S6b stop; S6b refuses with U1, and
+         every file is kept.
+     - Add the mutants:
+       - M-r: the guard is not put at start; restart-after-clean then opens
+         under the S6a layout.
+       - M-s: `s6b-epoch` is kept at a clean stop; the S6a-suffix plant
+         then opens.
+
+NON-BLOCKING
+- Say that a clean-stop commit puts neither key, or deletes them after its
+  own floored put in the same Update, so that the delete wins.
+
+Verdict: BLOCKED. Round 3's mechanism is correct for a crash while S6b
+runs: the four checks asked pass, and verify passes. The window after a
+clean stop is still open. Put both keys at every floored S6b start and
+delete both at a clean stop, with the two cases and mutants above.
+```
