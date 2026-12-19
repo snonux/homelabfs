@@ -152,7 +152,7 @@ LIVE = [
         ("docs/lab/NFS7-lan-pin.md", "NFS7 W0 blockers B1-B3 fixed: Rocky's LAN name pin and W1b proof before the second NIC, host key alias, per-job replication check."),
         ("docs/lab/NFS7-r2-fixes.md", "NFS7 fixes after W0 fill r2: empty who (B4), rpcbind disabled in W1 (R1), VNC rescue path (R2), W9 record beside the fill README."),
         ("docs/lab/NFS7-r3-fixes.md", "NFS7 fixes after window r3: dry runs print checks on what only an apply makes (W4-W8), W3 takes the second rocky.conf copy, W5b enp0s5f0 rename check; W0 accepts finished runs in the keep directory (B5, fill r4)."),
-        ("docs/lab/NFS7-r5-fixes.md", "NFS7 fixes after window r5: NetworkManager drop-in for the private card only (B6), W5b boot-check, undo-w3 before r6, W0 reads what W5c-W9 assume about Rocky."),
+        ("docs/lab/NFS7-r5-fixes.md", "NFS7 fixes after window r5: NetworkManager drop-in for the private card only (B6), W5b boot-check, undo-w3 before r6, W0 reads what W5c-W9 assume on Rocky and f3 (network, services, tools, /var/tmp)."),
         ("docs/Lab-readiness.md", "Plan-bound boot and restoration readiness."),
         ("docs/Lab-runner.md", "Plan-bound lab runner (hfs-lab)."),
         ("docs/FreeBSD-test-lab.md", "Disposable three-VM FreeBSD lab, memory admission and cleanup."),

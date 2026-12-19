@@ -72,6 +72,10 @@ EDITS = {
     'A13': ('A', 'mount helper', "new Rocky section (B6): NOT_RECORDED 'B6 reads (r1)': no mount.nfs (nfs-utils not installed), the kernel's nfs module"),
     'A14': ('A', 'hosts 172.31.254', "new Rocky section (B6): NOT_RECORDED 'B6 reads (r1)'"),
     'A15': ('A', 'port 111', 'new Rocky section (B6): empty (r2 recorded nothing on port 111)'),
+    'A16': ('A', 'tools', "new f3 and Rocky section (B6 round 2): 'ok' for each of the driver's ROCKY_TOOLS / F3_TOOLS"),
+    'A17': ('A', 'python modules', "new Rocky section (B6 round 2): 'ok', the import of PY_MODULES"),
+    'A18': ('A', 'var tmp', "new f3 and Rocky section (B6 round 2): realpath /var/tmp, then df; Rocky's df row from "
+            "20261216-zq3-r39 rocky-disk (recorded), f3's built from r35's zfs list in the recorded df -k form"),
 }
 
 NOT_RECORDED = {}    # filled at the end of this file (_not_recorded), from recorded values
@@ -153,6 +157,7 @@ def f3_a():
     _put(secs, 'console', _console(secs))                                            # A2
     _put(secs, 'keep', [])                                                           # A4
     _put(secs, 'run dir entries', [])                                                # A7
+    _f3_tools(secs)                                                                  # A16, A18
     return secs
 
 
@@ -462,6 +467,7 @@ def f3_r4():
     secs = parse((REC_R4 / 'W0-preflight/f3.txt').read_text())
     _put(secs, 'keep', keep_r4('f3'))
     _put(secs, 'run dir entries', [])  # B6: r4's ls -d found the keep directory only
+    _f3_tools(secs)
     return secs
 
 
@@ -633,7 +639,49 @@ def _b6_reads(kernel, links, nfs_installed, wait=('active', 'success')):
             ['nft tables', [l.split(' {')[0] for l in section(rocky_a_base(), 'nft') if l.startswith('table ')]],
             ['firewalld zone', ['public']],
             ['mount helper', helper + ['/lib/modules/%s/kernel/fs/nfs/nfs.ko.xz' % kernel]],
-            ['hosts 172.31.254', ['0']], ['port 111', []]]
+            ['hosts 172.31.254', ['0']], ['port 111', []]] + _tool_reads('rocky')
+
+
+# Condition (e) of B6 review round 2: what W0 reads of the tools, Python
+# modules and /var/tmp the later steps need. The lists are the driver's own.
+_WINDOW = (HERE / 'nfs7-window.sh').read_text()
+ROCKY_DISK = HERE.parent.parent / 'docs/lab/results/20261216-zq3-r39-filled-plan/facts/rocky-disk-20261216T124117Z.txt'
+F3_DISK_FORM = HERE.parent.parent / 'docs/lab/results/20261030-n10-preparation/before-inspection-guard.json'
+F3_ZFS = HERE.parent.parent / 'docs/lab/results/20261214-zq3-r35-filled-plan/facts/f3-phase1-20261215T053244Z.txt'
+
+
+def tool_list(name):
+    """ROCKY_TOOLS, F3_TOOLS or PY_MODULES as nfs7-window.sh sets it."""
+    return re.search(r"(?m)^%s='([^']*)'$" % name, _WINDOW).group(1).split()
+
+
+def _rocky_df():
+    """`df -B1 -T` of / on Rocky (/var/tmp is on the root file system), as
+    recorded on 2026-12-16: the header and the first row for /."""
+    lines = ROCKY_DISK.read_text().splitlines()
+    return [next(l for l in lines if l.startswith('Filesystem')), next(l for l in lines if l.endswith('% /'))]
+
+
+def _f3_df():
+    """f3's `df -k /var/tmp`: the recorded FreeBSD df -k header; the row
+    built from r35's `zfs list` of zroot/var/tmp (used 7.42G, avail 326G)."""
+    header = json.loads(F3_DISK_FORM.read_text())['disk'].splitlines()[0]
+    used, avail = (next(l for l in F3_ZFS.read_text().splitlines() if l.startswith('zroot/var/tmp\t')).split('\t')[1:3])
+    kib = [round(float(v.rstrip('G')) * 1024 * 1024) for v in (used, avail)]
+    return [header, 'zroot/var/tmp             %d %d %d     %d%%    /var/tmp'
+            % (kib[0] + kib[1], kib[0], kib[1], round(100 * kib[0] / (kib[0] + kib[1])))]
+
+
+def _tool_reads(host):
+    tools = [['tools', ['ok ' + c for c in tool_list('ROCKY_TOOLS' if host == 'rocky' else 'F3_TOOLS')]]]
+    if host == 'rocky':
+        return tools + [['python modules', ['ok']], ['var tmp', ['/var/tmp'] + _rocky_df()]]
+    return tools + [['var tmp', ['/var/tmp'] + _f3_df()]]
+
+
+def _f3_tools(secs):
+    for name, body in parse(NOT_RECORDED['tools reads (f3)']):
+        _put(secs, name, body)
 
 
 def rocky_a_base():
@@ -661,6 +709,7 @@ EDITS_R5 = {  # against r5's W0 reads (W0-preflight/f3.txt, rocky.txt)
     'E11': ('rocky end, r6', 'keep', "W0's keep (r3, real) plus r5: rocky.journal (final/rocky.txt), its line NOT_RECORDED"),
     'E12': ('rocky end', 'links, units, nm config, ...', "NOT_RECORDED 'B6 reads (r5 end)'; nft tables from final/rocky.txt"),
     'E13': ('rocky r6', 'links, units, nm config, ...', "NOT_RECORDED 'B6 reads (r5 W0)': Rocky after undo-w3 as at r5's W0"),
+    'E14': ('f3 end, r6', 'tools, var tmp', "NOT_RECORDED 'tools reads (f3)', as A16 and A18"),
 }
 
 
@@ -724,6 +773,7 @@ def f3_r5_end():
     _put(secs, 'run dirs', dirs)                                                     # E7
     _put(secs, 'run dir entries', entries)
     _put(secs, 'keep', _keep_r5('f3'))                                               # E8
+    _f3_tools(secs)                                                                  # E14
     return secs
 
 
@@ -750,6 +800,7 @@ def f3_r6_start():
     _put(secs, 'run dirs', dirs)
     _put(secs, 'run dir entries', entries)
     _put(secs, 'keep', _keep_r5('f3', undone=True))
+    _f3_tools(secs)                                                                  # E14
     return secs
 
 
@@ -829,6 +880,8 @@ def _not_recorded_b6():
         # apply (W1.log, 19:48:31Z-19:48:33Z) found nfs-utils installed, which
         # prep-packages journals as one line; lan-pin found its pin in place.
         'rocky.journal r5': '2026-12-18T19:48:32Z result prep-packages rc=0 installed-before\n',
+        # Condition (e): f3's tools and /var/tmp (realpath and df not recorded).
+        'tools reads (f3)': render(_tool_reads('f3')),
     })
 
 
@@ -864,6 +917,35 @@ B6_FAULTS = {
     'LAN MTU': _sub('links', 'enp0s5: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500', 'enp0s5: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 9000'),
     'no units section': _drop('units'),
 }
+
+
+def _line(name, old, new):
+    """A fault: in section NAME, the line OLD replaced by NEW."""
+    return lambda secs: _put(secs, name, [new if l == old else l for l in section(secs, name)])
+
+
+def tool_faults(host):
+    """Condition (e)'s faults on HOST's read ('rocky' or 'f3'): each tool
+    missing, the Python import failing, /var/tmp elsewhere, too little
+    space, a section missing. Name -> (edit, the message W0 must print)."""
+    who = 'Rocky' if host == 'rocky' else 'f3'
+    tools = tool_list('ROCKY_TOOLS' if host == 'rocky' else 'F3_TOOLS')
+    out = {'no %s' % c: (_line('tools', 'ok ' + c, 'MISSING ' + c), 'W0: %s: %s is missing (command -v)' % (who, c))
+           for c in tools}
+    if host == 'rocky':
+        out['python modules'] = (_line('python modules', 'ok', 'FAILED'), 'W0: Rocky: python3 cannot import argparse, errno')
+        out['no python modules section'] = (_drop('python modules'), 'W0: Rocky: no section(s) python modules')
+    df = _rocky_df() if host == 'rocky' else _f3_df()
+    row = df[1].split()
+    col = 4 if host == 'rocky' else 3
+    out['/var/tmp elsewhere'] = (_line('var tmp', '/var/tmp', '/tmp'), 'W0: %s: /var/tmp resolves to /tmp' % who)
+    out['/var/tmp full'] = (_line('var tmp', df[1], df[1].replace(' %s ' % row[col], ' 1 ', 1)),
+                            'W0: %s: /var/tmp has 0 MiB free, below the %d MiB' % (who, 256 if host == 'rocky' else 2048))
+    out['no df'] = (lambda secs: _put(secs, 'var tmp', section(secs, 'var tmp')[:1]),
+                    'W0: %s: no free space read for /var/tmp (df; fail closed)' % who)
+    out['no tools section'] = (_drop('tools'), 'W0: %s: no section(s) tools' % who)
+    out['no var tmp section'] = (_drop('var tmp'), 'W0: %s: no section(s) var tmp' % who)
+    return out
 
 
 def _unit_state(unit, state):
