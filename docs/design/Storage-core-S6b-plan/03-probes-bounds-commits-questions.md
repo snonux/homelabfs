@@ -217,6 +217,14 @@ Taken while implementing (branch `claude/m65-s6b-impl`, commits 1-9,
 2026-12-19) under the standing rule: the safest default, recorded here and
 in the commit that took it.
 
+- **F2 delegated (commit 6).** `recover.payload-recreated` is not reachable
+  by a killed run: the service commits the record that covers a write
+  before it reclaims the object, so no suffix holds a Write and its
+  object's Reclaim (a probe of 30 seeds and a reap tail, with and without
+  SlowCommit, found none). F2 is the in-process
+  `storage.TestRecreateCutThenReopened` (the start cut at the point, the
+  next pass opens), with `TestRecreateNeedsALaterReclaim`; the coverage
+  table lists the point as delegated.
 - **truncate-cut (commit 7a).** The redo of a downward Truncate chooses its
   branch by max(file length, S_i), reads the cut block up to the file's own
   length (zero padded), and keeps `[start, size)` of it under the merge
@@ -229,8 +237,11 @@ in the commit that took it.
 - **Held cases (7b).** `storage.layer-dropped` cannot be held while a later
   apply's sums wait: apply holds the store lock from its overlay through
   the sums, and the layer is dropped under that lock. The held arm covers
-  commit-pages, commit-meta, commit-reread and commit-floor-chosen;
-  layer-dropped keeps its plain kill cases.
+  commit-pages, commit-meta, commit-reread and commit-floor-chosen (and
+  commit-meta for held-truncate); layer-dropped keeps its plain kill
+  cases (`layer-dropped#1/live/reuse/trim`, `#1/redo2`), so
+  `layer-dropped#1/held` and `#1/held-truncate` of section 4 are not
+  cases.
 - **R3 at the last redo write (7b).** Case R3 kills at
   `recover.redo-write#last` on the extend tail, whose last redone op is
   the Truncate up of interest, rather than at a fixed hit number.
@@ -247,7 +258,8 @@ in the commit that took it.
   kept workspace is unchanged.
 - **simSource (7c).** The J2/J3 fixture leaves only the last, in-flight
   frame unsynced; leaving more made `before-j0` depend on scheduling under
-  load.
+  load. Its simulated root reports this process's uid (`ownedSim`), as the
+  service's root admission requires, so it also runs as non-root.
 - **Measurement (8).** A cut pass is a start failed by a returned error at
   the point (in process), so its counters can be read; the kill outcomes
   are the section 4 cases. Under `-race` the large N is 16,000.
