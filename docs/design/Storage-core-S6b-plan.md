@@ -1,22 +1,5 @@
 # Storage core step S6b: torn-block exception with a durable L0 (m65)
 
-> **What:** the plan for task `m65`, storage step **S6b**. It is a plan
-> only, with no code. S6b brings back the torn-block exception that S6a
-> removed, this time bound by a **durable L0** (option (a) of review k55s6
-> round 3): each object's payload length when the redo of epoch P first
-> looks at it is synced into the index before the redo's first change and
-> is reused by every later start of the same epoch. The redo reads only
-> durable journal frames, and every acceptance is recorded durably. The
-> plan gives the merge rule, where L0 lives, every kill point with its
-> outcome, the crash harness cases, the reviewer's probes on paper, the
-> measure for bounded reopen time, the commit order, and the open questions
-> with their defaults.
-> **When:** before coding S6b, when reviewing it, and before Trim is turned
-> on anywhere outside tests.
-> **Sections:** 0 base and scope; 1 the rule; 2 where L0 lives; 3 kill
-> points; 4 crash harness cases; 5 the probes on paper; 6 bounded reopen
-> time and when Trim may go on; 7 commits; 8 open questions.
-
 Task m65, plan only, 2026-12-19, cloud container, on `main` at `07c1ea2`.
 Read: `REVIEW-k55s6.md` rounds 1-4 with appendices B and C (branch
 `origin/k55s6-review-1`); [S5 plan](Storage-core-S5-plan.md) (status,
@@ -25,7 +8,7 @@ store" and "Journal trim"; [crash harness](Storage-crash-harness.md);
 `internal/storage/{blocks,reopen,committer}.go`, `internal/apply/recover.go`,
 `internal/index/{index,bolt,digest}.go`, `internal/journal/segment/writer.go`,
 `internal/fsservice/service.go`. Decisions taken under the standing rule
-(safest default, recorded) are **Q1..Q20** in section 8.
+(safest default, recorded) are **Q1..Q21** in section 8.
 
 **Review m65 round 1 (BLOCKED, `REVIEW-m65.md` on `origin/m65-review-1`)
 is addressed:** (1) the redo reads only durable frames (J0, rows J1-J3);
@@ -36,6 +19,19 @@ are added; (5) no format version change: `redo` is an optional bucket of
 HFSIDX 2.0 (Q5). Non-blocking: old commits 6 and 7 merged; clause D counts
 only applied ops; the ZFS ordering assumption (Q20); the outside
 cut-then-extend case named (D5).
+
+**Review m65 round 2 (BLOCKED, `b5283458`) is addressed as well:**
+- (1) A redo begun by an S6a binary is excluded by an upgrade
+  precondition, enforced where it can be: a Meta key `s6b-epoch`, which
+  S6b writes with every record, plus the check U1. Lemma 1 is restated
+  for S6b redos only, Q20 gains the one-dataset condition, and the cases
+  `upgrade-from-s6a` pin the rule.
+- (2) E2 and E5 have named cases, and a `held` arm makes E5's E1 and E3
+  tails reachable.
+- The non-blocking points are fixed: J2's Simulator variant, the Writer's
+  bucket delete and the Model, a running count key, the wording of Q14
+  and Q20, and the downgrade note on the Meta key.
+- The plan is split into an index plus parts (AGENTS.md).
 
 ## 0. Base and scope
 
@@ -61,10 +57,21 @@ cut-then-extend case named (D5).
   only after it is durable (design W2 before W4/W6). If that is false, it
   is an S5 finding and S6b stops until it is fixed.
 - **Crash model (Q20).** SIGKILL keeps the page cache. A power cut loses
-  unsynced writes. The file system persists each dataset's writes in
-  order, as ZFS transaction groups do. o55 runs only on ZFS. `index.db`,
-  the payloads and the journal of a volume are each in one dataset, so a
-  rollback takes a whole dataset back.
+  any write that was not synced. Two properties are used:
+  - an explicit fsync makes that file durable (the ZIL may keep it while
+    earlier unsynced writes to other files are lost; that is Lemma 3
+    (ii));
+  - the journal, `index.db` and the payloads of a volume are on **one**
+    ZFS dataset, so a rollback or a transaction-group boundary takes all
+    three back together.
+
+  o55 runs only on ZFS. Another file system, or a layout that splits these
+  across datasets, needs its own power-cut run first.
+- **Upgrade precondition (round 2, point 1).** A floored epoch whose redo
+  began under S6a is never continued by S6b. Its workspace is discarded,
+  or S6a is first run to a clean stop. Floors exist only with Trim on, so
+  this concerns tests and lab volumes only. S6b enforces what it can
+  through check U1 (section 2).
 
 ## 1. The rule
 
@@ -131,11 +138,15 @@ otherwise.
   after P's mark, and the journal directory, before R2 reads the suffix.
   Every frame in the plan is therefore durable, and every later pass of P
   reads the same suffix.
-- *Lemma 1 (L0 is the length before any redo).* The bucket is written in one
-  synced transaction before the first change that any pass of P makes, to
-  a payload or to the index. A pass that finds no bucket therefore knows
-  that no redo of P has changed anything, and its stat is the length the
-  killed normal run left.
+- *Lemma 1 (L0 is the length before any S6b redo).* The bucket is written
+  in one synced transaction before the first change that any S6b pass of P
+  makes, to a payload or to the index. A pass that finds no bucket
+  therefore knows that no **S6b** redo of P has changed anything. A redo of
+  P by an older binary is excluded by the upgrade precondition (section 0),
+  and U1 enforces it except in one shape: an S6a redo of an epoch whose
+  record S6b wrote, after a downgrade. That shape is procedural only
+  (Q21). With both in place, the stat is the length the killed normal run
+  left.
 - *Lemma 2 (a normal run never shortens a file except by a suffix op).*
   `pwrite` only grows a file or overwrites bytes. Truncate and Reclaim are
   suffix ops (by Lemma 0 and the precondition). An offset below `S_i` and
@@ -148,8 +159,9 @@ otherwise.
   landed but its `pwrite` did not (power cut: sums are synced per
   transaction, K18, payloads only at C1); (iii) a sector of its write was
   torn (power cut); (iv) damage in place: bit rot, an outside write inside
-  the length, or an outside cut then extension before pass 1. Causes (i) to (iii) change only bytes inside applied suffix ops' ranges,
-  which the redo rewrites. The kept bytes outside those ranges are as they
+  the length, or an outside cut then extension before pass 1. Causes (i)
+  to (iii) change only bytes inside applied suffix ops' ranges, which the
+  redo rewrites. The kept bytes outside those ranges are as they
   were committed. Cause (iv) is the residual that round 3 accepted. It is
   recorded durably and shown (rule 4, Q16).
 - *Lemma 4 (discarded bytes do not matter).* Every op acts per offset. No
@@ -175,6 +187,35 @@ otherwise.
   the index again once P+1 is committed and refuses it (`knownBucket`,
   fail closed) only while the bucket exists, the remedy being one S6b
   start that finishes the redo.
+- **Index API (commit 1).**
+  - `Writer` gains `DeleteBucket(name)`, for optional buckets only, on
+    bolt and on `index.Model`.
+  - A `Put` to an optional bucket creates it if it is missing.
+  - `Model.commit` walks `Buckets` and `Optional`. Otherwise a `redo` put
+    on a Model-backed store would be dropped at commit without an error.
+- **Meta keys** (read by key only, outside every digest):
+  - `redo-unverified`: the last redo's total.
+  - `s6b-epoch` (round 2): the epoch of the record it was put with. S6b
+    puts it in every commit `Update` that writes a record (C4 and P+1), so
+    under S6b it always equals the kept record's epoch. An S6a commit
+    leaves it behind.
+- **Check U1 (upgrade, floor set, after R5, before anything is written).**
+  The start is refused when all three hold:
+  - there is no `redo` bucket;
+  - `s6b-epoch` is missing or differs from the kept record's epoch;
+  - the suffix is not empty.
+
+  The reason given is "floored epoch P was written by an older binary and
+  has a suffix to redo; finish it under that binary to a clean stop, or
+  discard the workspace". With an empty suffix there is no redo, so the
+  start opens and the next commit writes the key. This catches every S6a
+  record with a suffix, including an S6a redo after S6a commits. What it
+  cannot see is an S6a redo begun over a record that S6b wrote (after a
+  downgrade). That stays procedural (Q21).
+- **Downgrade note.** An S6a binary neither shows `redo-unverified` nor
+  keeps it current, and the next S6b redo commit overwrites it. An earlier
+  redo's residual then survives only in its logged
+  `recover.unverified-reported` line. The commit 9 docs say so.
 - **Records** (each value carries the index's CRC, `checksum(bucket, key,
   value)`):
   - Key `\x00header`: version 1, the kept record's epoch, the SHA-256 of
@@ -191,6 +232,10 @@ otherwise.
   - **Pass counter.** Key `\x02pass`: u32, raised by one in its own synced
     transaction when a pass starts (step 4 below), so acceptance records
     name their pass.
+  - **Running count.** Key `\x03count`: u64, the number of acceptance
+    records. It is raised in the same `Update` that puts a new record (not
+    when a record is overwritten). The reader compares it with the records
+    it finds, and a difference refuses ("redo acceptance records lost").
 - **Write order (first pass of epoch P, floor set).**
   1. J0: sync every segment file holding a frame after P's mark, then the
      journal directory (`recover.journal-synced`).
@@ -220,7 +265,7 @@ otherwise.
 
   | State found | Action |
   |---|---|
-  | no bucket | first pass: steps 3-6 above |
+  | no bucket, U1 passes | first pass: steps 3-6 above |
   | header or entry CRC, version, length or entry digest wrong | refuse: "redo L0 record corrupt" |
   | header names another epoch or record digest | refuse: "redo L0 record is stale (epoch E, kept P)" |
   | header suffix end differs from this pass's plan | refuse: "redo suffix changed between attempts" |
@@ -228,6 +273,8 @@ otherwise.
   | `absent` for an `x` that the plan neither creates nor reclaims | refuse: a missing payload of a committed object |
   | `absent` for an `x` that the plan creates or reclaims | accepted (rule 1) |
   | an acceptance record for an object not in `X`, or of another epoch | refuse: "redo acceptance record corrupt" |
+  | `\x03count` differs from the number of acceptance records | refuse: "redo acceptance records lost" |
+  | no bucket, `s6b-epoch` missing or stale, suffix not empty (U1) | refuse: "floored epoch P was written by an older binary" |
   | bucket present while the record names no floor | refuse; with no floor this leads to the K3 rebuild |
 
   Every refusal keeps `index.db` and every payload as they are and names
@@ -247,7 +294,7 @@ in `failpoint.StorageNames()`.
 | E2 | `storage.sum-updated` | consistent | verified merge | nothing unverified |
 | E3 | `storage.truncate-cut` *new*, between `f.Truncate` and `writeGroups`, down and up | down: file shorter, the old sum covers the whole block; up: file longer | down: kept bytes `[start, size)` lie below L0 → T; up: no mismatch (zero padding hashes the same) | Lemma 3 (i) |
 | E4 | `storage.payload-unlinked` (Reclaim) | sums dropped first, then the file unlinked | earlier ops: holes, nothing read; a missing file → tightened 1a → recreated | Lemma 4 |
-| E5 | `storage.commit-*`, `cut`, `apply-*` | as S6a | as S6a, plus E1 and E3 | unchanged |
+| E5 | `storage.commit-floor-chosen`, `commit-pages`, `commit-meta`, `commit-reread`, `layer-dropped`, `cut`, `apply-overlay-built`, `apply-merged`, `apply.before_apply`, `apply.after_apply` | a commit or apply step cut short; the worker may sit at E1 or E3 of another op at the same moment (the `held` arm makes that certain) | pass 1 as for E1-E3: a torn tail is accepted by T and recorded; otherwise every merge verifies | as E1-E3; the commit points are all or nothing (bbolt) |
 | E6 | `apply.before_apply` on a Create frame | the frame is durable, the Create not applied, no payload | pass 1: L0(x) = `absent`, and the plan creates x | rule 1; the redo's Create makes the file |
 
 **The journal (review round 1, point 1).**
@@ -257,6 +304,14 @@ in `failpoint.StorageNames()`.
 | J1 | SIGKILL after a frame write and before its sync (no point: the writer's own window) | complete frames in the page cache only | J0 makes them durable, then they are redone; an in-flight command becomes applied ("all or nothing") | Lemma 0 |
 | J2 | power cut before `recover.journal-synced` *new* | those frames are possibly lost; no bucket yet | a shorter suffix, pass 1 again | no redo state names a frame before J0 |
 | J3 | any kill after J0, including a power cut in a pass or after P+1 | frames durable | the same suffix end in every pass; R3 finds every frame P+1 names | Lemma 0 |
+
+**Upgrade from an older binary (review round 2, point 1).**
+
+| # | Point | On disk | Next start | Why safe |
+|---|---|---|---|---|
+| U1 | the first S6b start on a floored epoch whose record an older binary wrote (no `s6b-epoch`, or a stale one), with a suffix; also after a partial S6a redo | no bucket, an old or missing key, maybe S6a's partial redo writes | refused before anything is written, every file kept (check U1) | Lemma 1 holds only for S6b redos; U1 keeps S6b from taking such a state as pass 1 |
+| U2 | the same with an empty suffix (a clean S6a stop) | no redo to do | opens; the next commit writes `s6b-epoch` | no L0 is needed |
+| U3 | an S6a redo over a record that S6b wrote (after a downgrade) | key = P, partial S6a redo | not detectable; excluded by the downgrade rule (Q21) | procedural; tests and lab only |
 
 **Pass 1 of epoch P, until the first change.**
 
@@ -321,7 +376,7 @@ in `failpoint.StorageNames()`.
 | K0 | `storage.commit-floor-chosen` in the redo commit (raises nothing) | bucket, P | the same epoch again | nothing committed |
 | K1 | `storage.commit-flushed` (C1 fsync done) | as K0; payloads synced | as K0 | nothing committed |
 | K1b | `recover.unverified-reported` *new* | as K1 | as K1; the total is logged again | the records are still in the bucket |
-| K2 | `storage.commit-pages` (layer, record P+1, Meta key and bucket deletion staged) | as K1 | as K1 | bbolt all or nothing |
+| K2 | `storage.commit-pages` (layer, record P+1, both Meta keys and the bucket deletion staged) | as K1 | as K1 | bbolt all or nothing |
 | K3 | `storage.commit-meta`, `commit-reread`, `layer-dropped`, `recover.redo-committed`, `recover.serving` | P+1, the Meta key, no bucket | epoch P+1; "last redo" reported from Meta | Lemma 5 |
 | K4 | the first normal commit P+2 and its T2 (`storage.trim-*`) | as S6 | as S6 (I7) | unchanged |
 | K5 | a kill mid-rewrite after serving at P+1 | E1-E6 for P+1 | pass 1 of P+1, a new bucket | the epoch is bound in the header |
@@ -354,17 +409,31 @@ New arms:
   is killed at the case's point in its redo. The parent reopens, and the
   volume must open and match the model (`afterReopen`).
 - **`redo3`:** as `redo2`, then child 3 is killed at `redo-write#last`.
-  **`plant`:** after a child's kill the parent changes the workspace and
-  requires the outcome; on a refusal `index.db` and payloads unchanged.
+- **`plant`:** after a child's kill, the parent changes the workspace and
+  requires the outcome. On a refusal, `index.db` and the payloads must be
+  unchanged.
+- **`held`** (round 2, point 2): the child blocks the worker at a hit of
+  `storage.payload-written` (or `truncate-cut`) while a commit job is
+  queued, lets the committer run to the case's commit point, and is killed
+  there. Like `hard-limit-wait#0/live/inflight`, it tries each hit in turn,
+  and `verdict` fails the case unless the held point was reached when the
+  kill came.
 
 | Kill point | Case name | Expected |
 |---|---|---|
 | E1 | `payload-written#4/live/trim`, `#31` | opens; count ≥ 1 |
+| E2 | `sum-updated#4/live/reuse/trim`, `#31` (existing S6 cases, floor set) | opens; count 0 |
+| E5 | `commit-floor-chosen` with Trim (the existing 4 cases); new `commit-pages#1/live/trim`, `commit-meta#1/live/trim`, `commit-reread#1/live/trim`, `layer-dropped#1/live/trim`, `cut#1/live/trim`, `apply-overlay-built#1/live/trim`, `apply-merged#1/live/trim`, `before_apply#13/live/trim`, `after_apply#13/live/trim` | opens |
+| E5 + E1 | `commit-pages#1/held/trim`, `commit-meta#1/held/trim`, `commit-reread#1/held/trim`, `layer-dropped#1/held/trim`, `commit-floor-chosen#1/held/trim` (held at `payload-written`) | opens; count ≥ 1 |
+| E5 + E3 | `commit-meta#1/held-truncate/trim`, `layer-dropped#1/held-truncate/trim` (held at `truncate-cut`, down) | opens; count ≥ 1 |
+| U1 | `plant/upgrade-from-s6a` (after a kill mid-rewrite, the parent deletes `s6b-epoch`: a record an older binary wrote, with a suffix) | refused, reason U1, every file kept |
+| U1 | `plant/upgrade-from-s6a-clean` (`s6b-epoch` deleted after a clean stop: empty suffix) | opens; the next commit writes the key |
+| U1 | in-process `TestUpgradeFromS6aRedoRefused` (an S6a-mode store, a test option that skips the key, runs part of a redo and is killed; then S6b starts) | refused, reason U1 |
 | E3 | `truncate-cut#1/live/trim`, `#3`, `truncate-cut#2/live/trim/up` | opens |
 | E4 | `payload-unlinked#1/reap/trim` | opens; reclaim applied once |
 | E6 | `before_apply#create/recover/trim` | opens |
 | J1 | in-process `TestRedoSyncsTheJournalFirst` (below) | opens |
-| J2 | `journal-synced#1/redo2` | opens |
+| J2 | `journal-synced#1/redo2` (SIGKILL); in-process `TestRedoAfterUnsyncedTailDropped/before-j0` (power cut) | opens; the power-cut variant opens without the lost frames and matches the model |
 | J3 | in-process `TestRedoAfterUnsyncedTailDropped` (below) | opens |
 | P1 | `suffix-measured#1/redo2` | opens |
 | P2 | `l0-scanned#1/redo2` | opens; no bucket after child 2 |
@@ -409,16 +478,24 @@ because SIGKILL cannot drop page-cache data):
   open and match the model, including those two frames. Red without J0:
   pass 2 refuses with "redo suffix changed between attempts". A second
   variant lets pass 1 commit P+1 before the crash; the next start must open
-  (R3 finds every frame).
+  (R3 finds every frame). Variant `before-j0` (J2): the crash comes
+  before `recover.journal-synced`. The suffix is shorter, pass 1 runs again
+  and opens, and the model matches without those frames, which were never
+  acknowledged.
 - `TestRedoSyncsTheJournalFirst` (J1): the journal backend records calls.
   J0's syncs (the segments after the mark, then the directory) must come
   before the first read of the suffix.
 - The plants of Lemma 3 (ii) and (iii): a durable sum ahead of the payload
   bytes, and a half-written block inside an op's range. Both must open.
-- Format (section 2): `TestLayoutOptionalRedoBucket` must show four
-  things. S6b opens a 2.0 index without the bucket. The S6a layout opens
-  S6b's index once P+1 is committed. The S6a layout refuses while the
-  bucket exists. `Recount` ignores the bucket and the Meta key.
+- Format (section 2): `TestLayoutOptionalRedoBucket` must show six
+  things:
+  - S6b opens a 2.0 index without the bucket;
+  - the S6a layout opens S6b's index once P+1 is committed;
+  - the S6a layout refuses while the bucket exists;
+  - `Recount` ignores the bucket and the Meta keys;
+  - on `index.Model`, puts to `redo` survive commit and `DeleteBucket`
+    removes them;
+  - `\x03count` is compared: a deleted record refuses.
 
 Mutants that must die:
 
@@ -429,7 +506,8 @@ transaction. M-g: a redo write before the seal. M-h: the header rewritten
 by pass 2. M-i: the header epoch not compared. M-j: the acceptance record
 in its own transaction after the sum. M-k: J0 removed. M-l: the plan
 counting a skipped duplicate Truncate for clause D. M-m: `absent` refused
-although the plan creates x. M2a-c (status, log and expvar) must die as well. `TestCrashSeedsReuse`
+although the plan creates x. M-n: U1 removed (`upgrade-from-s6a` opens).
+M-o: `Model.commit` without `Optional`. M2a-c (status, log and expvar) must die as well. `TestCrashSeedsReuse`
 draws the new points too: every third seed runs with Trim on and a `redo2`
 second kill.
 
@@ -519,9 +597,11 @@ and passes `TestCrashCoverage` on its own: a point and its cases arrive
 together. Trim stays off by default throughout.
 
 1. **Precondition and format.** Pin "apply after durable". Add
-   `Layout.Optional` with `redo`, and the Meta key tolerance. Red:
-   `TestLayoutOptionalRedoBucket`. No on-disk change: the bucket is never
-   created at open.
+   `Layout.Optional` with `redo`, `Writer.DeleteBucket` on bolt and the
+   Model, and `Model.commit` over the optional buckets. Every record commit
+   puts `s6b-epoch`, so volumes carry the key before any floor is read.
+   Red: `TestLayoutOptionalRedoBucket`; M-o dies. On disk, only one Meta
+   key is added (S6a ignores it); the bucket is never created at open.
 2. **J0.** Sync the suffix segments and the directory before R2, floor set,
    with `recover.journal-synced` and its cases. Red:
    `TestRedoAfterUnsyncedTailDropped`; M-k dies.
@@ -531,25 +611,27 @@ together. Trim stays off by default throughout.
    `storage.BeginRedo`. Red: `TestSuffixPlan`, which covers X, truncates,
    creates, reclaims, skipped duplicates and the end mark; M-l dies.
 5. **Durable L0, no exception yet.** The section 2 write order, the seal
-   guard, the pass counter, the cleanup in P+1, the points `l0-*`, and the
-   cases P1-P4, F1, R1, R2, R4 and K0-K3 (without the merge, these use a
+   guard, the pass counter, the running count, U1, the cleanup in P+1, the
+   points `l0-*`, and the cases P1-P4, F1, R1, R2, R4, U1 and K0-K3 (without the merge, these use a
    workload with no torn block). Red: `TestRedoL0WrittenOnceAndDropped`;
-   M-f, M-g, M-h and M-m die.
+   M-f, M-g, M-h, M-m and M-n die.
 6. **Tightened 1a.** `payload-recreated`, F2, C1-C3, D2. Red:
    `TestRecreateNeedsALaterReclaim`.
 7. **The merge rule, durable acceptances and every remaining case.** Rules
    1-5 with T1-T3 and D, gap zeros, the acceptance records,
    `redo-unverified`, status, log and expvar. The points `truncate-cut`,
    `torn-merged` and `unverified-reported`, the arms `redo2`, `redo3` and
-   `plant`, `wantRefused` and `wantResidual`, and every remaining section 4
+   `plant` and `held`, `wantRefused` and `wantResidual`, and every remaining section 4
    row. `TestTrimKillMidRewriteFailsClosed` becomes
    `TestTrimKillMidRewriteReopens`. Red: that test and `TestRedoMergeRule`
    (the twin, T1-T4, the plants of Lemma 3 ii and iii). The probes in
    `TestRedoRefusesALossAnEarlierRedoHides` stay refused. M-a to M-e, M-i,
    M-j and M2a-c die.
 8. **Measurement.** Section 6, items 1 and 2.
-9. **Docs.** Durability.md "Journal trim" (the S6b rule, J0, acceptance
-   records, the residual, the downgrade rule); the S5 plan's status and
+9. **Docs.** Durability.md "Journal trim": the S6b rule, J0, the
+   acceptance records, the residual, the upgrade precondition and U1, and
+   the downgrade rule with its note on `redo-unverified` (section 2). Also
+   the S5 plan's status and
    6.2 "payload blocks" row; the crash harness's "Storage step S6b cases"
    and coverage table; the help of `types.go` and `OpenTrimming`.
 
@@ -576,9 +658,11 @@ Review is asked for only when commit 7 is green.
   legitimate minimum" check (T2 covers it).
 - **Q12 Power-cut states** are covered by in-process plants on
   `vfs.Simulator` and by `o55`. The harness stays SIGKILL-only.
-- **Q14 RedoUnverified** is the total of every pass of the epoch, from the
-  durable records. After P+1 the Meta key keeps the last redo's total until
-  the next redo commit replaces it.
+- **Q14 RedoUnverified** counts **blocks**, not acceptances: the number of
+  distinct (object, block) acceptance records over every pass of the
+  epoch. A later pass that accepts the same block overwrites its record.
+  After P+1, the Meta key keeps the last redo's total until the next redo
+  commit replaces it.
 - **Q13, Q15** No daemon key; Trim outside tests only under the four
   conditions of section 6.
 - **Q16 Accepted residual.** Damage inside every length in a kept byte
@@ -591,9 +675,21 @@ Review is asked for only when commit 7 is green.
   the in-flight "all or nothing" the harness already allows.
 - **Q19 The pass counter** costs one synced transaction per later pass. It
   is kept, because acceptance records then name their pass.
-- **Q20 Crash model:** the file system persists each dataset's writes in
-  order (ZFS). o55 runs only on ZFS. Another file system needs its own
-  power-cut run first.
+- **Q20 Crash model:** an explicit fsync makes that file durable, and
+  the journal, `index.db` and the payloads of a volume are on one ZFS
+  dataset (section 0). With the ZIL, a synced file can survive while
+  earlier unsynced writes to other files are lost; that is Lemma 3 (ii).
+  o55 runs only on ZFS. Another file system, or a split across datasets,
+  needs its own power-cut run first.
+- **Q21 Upgrade from S6a.** A floored epoch whose redo began under S6a is
+  discarded, or run to a clean stop under S6a, before S6b starts.
+  - U1 enforces this for every record an older binary wrote while a suffix
+    remains.
+  - One shape stays procedural: an S6a redo over a record that S6b wrote,
+    after a downgrade. No marker that S6a never writes can show it. It is
+    covered by the downgrade rule: return to S6b only from a clean S6a
+    stop.
+  - Tests and lab volumes only, since floors need Trim.
 
 No question here needs Paul. Each has its default, and the reviewer of S6b
 checks them.
