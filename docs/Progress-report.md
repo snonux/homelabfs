@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-19 04:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-19 05:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -330,3 +330,4 @@ working mount.
 | 12-19 03:05 | resumed at 02:39Z after Paul's usage reset (pacing dropped on his word). Preview of the undo of attempt 5 on the real hosts stopped, nothing applied: the undo tool's status check always fails while the second network card exists. S6b plan: first safety review sent it back (5 points). e65: three missing tests | **lab tools, sixth stop in a row on a tool fault** (W0, W0, W4, W0, W5b real difference, undo preview). Each is new and none applied anything wrongly, but the tools keep meeting states their tests never built | fix (B7) in the cloud; I ask for the undo and all later steps to be run end to end against attempt 5's recorded state before the next real preview |
 | 12-19 04:05 | merged: emergency mode wiring C1 to C5 (e65, off by default; C6 to C9 wait for a part not built yet) and the S6b plan (safety review passed in round 5; an older program version refuses storage left by an unfinished S6b restart) | lab tools: fix B7 with the end-to-end test still in work | none |
 | 12-19 04:35 | lab tools: a test now runs the whole chain (undo, W0 to W9, rollback) on attempt 5's recorded state; it found 511 commands whose answers in the tests were guesses, not recordings. This explains the six stops | my demand to record all of them read-only could not be met (only 5 are readable today) | changed: answers are mined from the evidence of attempts 2 to 5; the rest sits in a list that may only shrink and is recorded step by step in the real lab; review limited to one round plus a sample |
+| 12-19 05:35 | merged: h65 (rule that catches hand-written answers in the lab tests) and l65 (the load-sensitive crash test is steady now); S6b code at step 6; a flaky lab tool test found, fix n65 in work | lab tool fix B7: review sent it back once (cleanup and rollback must refuse to run in an undo folder) | none |
