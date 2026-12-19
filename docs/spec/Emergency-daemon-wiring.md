@@ -126,8 +126,10 @@ may replace them, and every one only refuses more.
    missing or moved tombstone, or a mismatch refuses.
 3. **Pins: exact, no defaults.** The request's `run` must equal the Plan's
    `run`, which must equal the binding's `run`; its `recovery` must equal
-   the Plan's `transition` (reading taken here: the transition is the one
-   recovery identifier a Plan names; flagged for review). The form-2 binding
+   the Plan's `transition` (the per-attempt identifier, as the attempt UUID
+   is in form 1; accepted in review round 3 and stated in
+   [Takeover part 9](Takeover/09-v1-authority-and-fence.md); the owner may
+   override). The form-2 binding
    (Plan reference, fence predecessors, successor references, descriptors),
    serving generations and views must equal what the Plan names for that
    launch's domain. The policy, allowlist and attestation-key digests and
