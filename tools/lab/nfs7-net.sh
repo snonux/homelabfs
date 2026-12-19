@@ -22,7 +22,16 @@
 #                Refused while the mount pin of section 5a holds: the f3
 #                marker /var/tmp/hfs-nfs7-PINNED exists, or the driver did
 #                not pass --pin-clear after nfs7-rocky.sh pin-check.
-#   status       read-only state and this run's journal
+#   undo-check   read-only, never with --apply (B7): f3 is exactly as this
+#                run's W3 left it, so undo-w3's rollback can restore it:
+#                Rocky's last start had network0 and network1 at
+#                --expect-slot, nothing else; rocky.conf is the byte copy plus
+#                the three network1 keys; the copy's SHA-256 is W0's
+#                --conf-sha; the switch exists and this run made it; the pin
+#                is clear (--pin-clear). The rollback's own checks, before the
+#                stop that its dry run needs.
+#   status       read-only state and this run's journal: a report that checks
+#                nothing (exit 0); the W0 checks are dry-run, W3's undo-check
 #
 # Journal: /var/tmp/hfs-nfs7-keep/RUN/net.journal. Each apply writes
 # "intent STEP" before it acts and "result STEP rc=N" after, so a cut-short
@@ -49,7 +58,7 @@ MAC=58:9c:fc:0a:55:02
 APPLY=0 RUN='' EXPECT_SLOT='' CONF_SHA='' PIN_CLEAR=0 PF_ANCHOR=''
 
 usage() {
-	echo "Usage: nfs7-net.sh {dry-run|switch-apply|nic-apply|rollback|status} --run nfs7-YYYYMMDD-rN [--apply] [--expect-slot SLOT:FUNCTION] [--conf-sha SHA] [--pin-clear] [--pf-anchor NAME]" >&2
+	echo "Usage: nfs7-net.sh {dry-run|switch-apply|nic-apply|rollback|undo-check|status} --run nfs7-YYYYMMDD-rN [--apply] [--expect-slot SLOT:FUNCTION] [--conf-sha SHA] [--pin-clear] [--pf-anchor NAME]" >&2
 	exit 2
 }
 say() { printf '%s\n' "$*"; }
@@ -128,6 +137,12 @@ bhyve_slots() {
 		done
 }
 
+# slot_list: print the slots of Rocky's last start (read-only, no verdict).
+slot_list() {
+	say "slots of Rocky's last bhyve start:"
+	printf '%s\n' "$1" | sed 's/^/  /'
+}
+
 # slot_check: the PCI slot and function vm-bhyve will give network1 must be
 # known (the filled plan's --expect-slot, cross-checked with vm-bhyve
 # 1.7.5's rule: every NIC in network0's slot, the function counted up, so
@@ -135,8 +150,7 @@ bhyve_slots() {
 # last start, and its slot not named in bhyve_options. Fail closed.
 slot_check() {
 	slots=$(bhyve_slots) || slots=
-	say "slots of Rocky's last bhyve start:"
-	printf '%s\n' "$slots" | sed 's/^/  /'
+	slot_list "$slots"
 	say "vm-bhyve slot code (read-only, for the reviewer):"
 	grep -n '_slot\|_func' "$VMBHYVE_LIB"/vm-run 2>/dev/null | sed 's/^/  /' || say "  (not readable)"
 	[ -n "$slots" ] || fail "slot check: no bhyve options/devices line in $VMLOG"
@@ -154,8 +168,8 @@ slot_check() {
 	say "PASS slot check: network1 gets $guess, free (slot ${guess%:*} becomes multi-function: Rocky's LAN pin of W1 must hold)"
 }
 
-# Read-only checks shared by the dry run and the applies.
-check_dry() {
+# state_lines: the read-only state the dry run, undo-check and status print.
+state_lines() {
 	say "f3 state for $RUN (read-only)"
 	say "rocky: $(vm_state rocky)"
 	if switch_exists; then say "switch $SWITCH: present"; else say "switch $SWITCH: absent"; fi
@@ -163,6 +177,11 @@ check_dry() {
 	say "rocky.conf network1 keys: $(network1_keys | tr '\n' ' ')"
 	say "rocky.conf sha256: $(sha256 -q "$CONF")"
 	pfctl -s info 2>/dev/null | head -n 1 | sed 's/^/pf: /' || say "pf: not readable"
+}
+
+# Read-only checks shared by the dry run and the applies.
+check_dry() {
+	state_lines
 	slot_check
 }
 
@@ -252,6 +271,11 @@ pin_gate() {
 rollback_conf() {
 	[ -f "$COPY" ] || { say "no byte copy: rocky.conf was not changed by this run"; return 0; }
 	want=$(copy_sha) || exit 1
+	# G1 (B7): the copy is checked before anything else, so the dry run
+	# checks it too, even while Rocky runs and the restore is refused.
+	[ "$(sha256 -q "$COPY")" = "$want" ] || fail "byte copy $COPY does not match its SHA-256 $want"
+	[ -z "$CONF_SHA" ] || [ "$want" = "$CONF_SHA" ] || fail "the byte copy's recorded SHA-256 $want is not W0's --conf-sha $CONF_SHA"
+	say "PASS byte copy $COPY: SHA-256 $want = its record$([ -z "$CONF_SHA" ] || echo ' = --conf-sha')"
 	if [ "$(sha256 -q "$CONF")" = "$want" ]; then
 		say "rocky.conf already equals the byte copy"
 		return 0
@@ -291,8 +315,57 @@ pf_apply() {
 	journal "result pf-load rc=0"
 }
 
+# slot_check_w3: the state after W3 and W5b (B7): Rocky's last start had
+# exactly two virtio-net, network0 at B:S:F and network1 at the filled
+# plan's --expect-slot, which vm-bhyve 1.7.5 gives as B:S:F+1; no slot and
+# function twice. A third NIC, another slot or a start without network1
+# fails (the rollback was planned for W3's state only).
+slot_check_w3() {
+	slots=$(bhyve_slots) || slots=
+	slot_list "$slots"
+	[ -n "$slots" ] || fail "undo-check: no bhyve options/devices line in $VMLOG"
+	[ -n "$EXPECT_SLOT" ] || fail "undo-check: needs --expect-slot (the filled plan's network1 slot)"
+	[ -z "$(printf '%s\n' "$slots" | awk '{print $1}' | sort | uniq -d)" ] || fail "undo-check: a PCI slot and function is used twice"
+	nets=$(printf '%s\n' "$slots" | awk '$2=="virtio-net" {print $1}')
+	[ "$(printf '%s\n' "$nets" | grep -c .)" = 2 ] ||
+		fail "undo-check: want network0 and network1 (two virtio-net) as W3 and W5b left them, found: $(printf '%s\n' "$nets" | tr '\n' ' ')"
+	n0=$(printf '%s\n' "$nets" | head -n 1)
+	n1=$(printf '%s\n' "$nets" | tail -n 1)
+	[ "$n1" = "0:$EXPECT_SLOT" ] || fail "undo-check: network1 is at $n1, the filled plan says 0:$EXPECT_SLOT"
+	[ "$(printf '%s\n' "$n0" | awk -F: '{print $1 ":" $2 ":" $3 + 1}')" = "$n1" ] ||
+		fail "undo-check: network0 at $n0 does not give network1 0:$EXPECT_SLOT (network0's slot, next function)"
+	say "PASS slot check (undo): network0 $n0, network1 $n1, nothing else"
+}
+
+# undo_check: the read-only part of rollback, before Rocky is stopped (B7).
+undo_check() {
+	[ "$APPLY" = 0 ] || refuse "undo-check is read-only; it takes no --apply"
+	[ -n "$CONF_SHA" ] || refuse "undo-check needs --conf-sha (W0's SHA-256 of rocky.conf)"
+	pin_gate
+	state_lines
+	slot_check_w3
+	[ -f "$JOURNAL" ] || fail "undo-check: no journal $JOURNAL: W3 of $RUN did not run here"
+	sed 's/^/journal: /' "$JOURNAL"
+	for s in switch-apply nic-apply; do
+		grep -q " result $s rc=0\$" "$JOURNAL" || fail "undo-check: the journal has no \"result $s rc=0\""
+	done
+	! grep -q ' intent rollback-' "$JOURNAL" || fail "undo-check: the journal holds a rollback already; resume it with rollback by hand"
+	[ -f "$COPY" ] || fail "undo-check: no byte copy $COPY"
+	copysum=$(copy_sha) || exit 1
+	[ "$copysum" = "$CONF_SHA" ] || fail "undo-check: the byte copy's recorded SHA-256 $copysum is not W0's $CONF_SHA"
+	[ "$(sha256 -q "$COPY")" = "$copysum" ] || fail "undo-check: byte copy $COPY does not match its SHA-256 $copysum"
+	nic_keys_only || fail "undo-check: rocky.conf is not the byte copy plus W3's three keys (network1_type virtio-net, network1_switch $SWITCH, network1_mac $MAC)"
+	switch_exists || fail "undo-check: switch $SWITCH is absent: not W3's state"
+	bridge_exists || fail "undo-check: bridge $BRIDGE is absent: not W3's state"
+	say "members of $BRIDGE: $(bridge_members | tr '\n' ' ')"
+	say "PASS undo-check: f3 is as $RUN's W3 left it; the rollback restores the byte copy (SHA-256 $copysum) once Rocky is stopped and destroys switch $SWITCH once it has no member"
+}
+
+# status: a report, no verdict (B7: it never runs a check whose fail exits).
 status() {
-	check_dry || true
+	state_lines
+	slots=$(bhyve_slots 2>&1) || slots="(vm-bhyve.log not readable: $slots)"
+	slot_list "$slots"
 	say "members of $BRIDGE: $(bridge_members | tr '\n' ' ')"
 	[ -e "$PINNED" ] && say "PINNED marker: $(head -n 1 "$PINNED")"
 	[ -f "$JOURNAL" ] && sed 's/^/journal: /' "$JOURNAL"
@@ -313,6 +386,7 @@ main() {
 	switch-apply) switch_apply && pf_apply ;;
 	nic-apply) nic_apply ;;
 	rollback) pin_gate && rollback_conf && rollback_switch && say "PASS rollback (keep directory $KEEP kept)" ;;
+	undo-check) undo_check ;;
 	status) status ;;
 	*) usage ;;
 	esac

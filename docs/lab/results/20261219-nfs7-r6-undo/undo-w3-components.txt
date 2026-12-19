@@ -1,0 +1,33 @@
+# Components after the STOP, read-only, 2026-12-19T02:40:47Z. NOT the reviewed dry run: the parts of undo_w3 the STOP cut off, each in its own tool's dry run.
+
+## 1. rocky_stop (W2's checks, dry run): bash -c 'source tools/lab/nfs7-window.sh; APPLY=0 RUN=nfs7-20261218-r5 E=<scratch> STEP=undo-w3; rocky_stop'
++ vms.sh --approved-action stop-rocky
+rc=0
+12 programs, all systemd's
+iormesh-check: clean
+
+## 2. nfs7-net.sh rollback --run nfs7-20261218-r5 --pin-clear --conf-sha c101adf1... (the tool's own dry run on f3, no --apply)
+DRY RUN: nothing is changed (add --apply)
+REFUSED Rocky must be stopped to restore rocky.conf (bhyve has no PCI hot-plug)
+rc=2
+
+## 3. f3 read: the keep copy's SHA-256 and r5's net.journal (read-only)
+c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581
+c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581
+2026-12-18T19:49:50Z intent switch-apply
+2026-12-18T19:49:50Z result switch-apply rc=0
+2026-12-18T19:49:51Z intent nic-copy
+2026-12-18T19:49:51Z result nic-copy rc=0 sha256=c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581
+2026-12-18T19:49:51Z intent nic-apply
+2026-12-18T19:49:51Z result nic-apply rc=0
+
+## 4. Rocky now (read-only): kernel, lan-check, boot-check under r5 (read-only tools)
+initramfs: -rw-r--r--   1 root     root        41440 Sep 12 15:54 usr/lib/modules/5.14.0-741.35.1.el9_9.x86_64/kernel/drivers/net/virtio_net.ko.xz
+initramfs: -rw-r--r--   1 root     root          763 Sep 12 15:54 usr/lib/systemd/network/99-default.link
+PASS lan-check: 10.20.0.123 on enp0s5 (58:9c:fc:4c:38:84), named by /etc/systemd/network/10-hfs-lan.link, connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 bound by MAC
+lan-check rc=0
+boot-check: NetworkManager connection on the private card enp0s5f1: Wired connection 1 
+boot-check: NetworkManager-wait-online.service failed, result exit-code
+boot-check: wg-quick@wg0.service active, active since 67211225 us after boot (45 s or more is late)
+FAIL boot-check (B6): NetworkManager, network-online or wg0 not as planned
+boot-check rc=1

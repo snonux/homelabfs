@@ -480,7 +480,7 @@ class UndoW3(unittest.TestCase):
         self.assertEqual(p.returncode, 0, out[-3000:])
         conf = json.loads((fx.REC_R5 / 'W0-preflight/facts.json').read_text())['conf_sha']
         for want in ('+ vms.sh --approved-action stop-rocky',
-                     '+ nfs7-net.sh rollback --run %s --pin-clear --conf-sha %s --apply (Rocky stopped)' % (R5, conf),
+                     '+ nfs7-net.sh rollback --run %s --pin-clear --conf-sha %s --apply (Rocky stopped' % (R5, conf),
                      '+ vms.sh --approved-action start-rocky', 'nfs7-rocky.sh lan-check; nfs7-rocky.sh boot-check',
                      'RESULT PASS undo-w3'):
             self.assertIn(want, out)
