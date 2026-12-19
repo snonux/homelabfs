@@ -2,11 +2,11 @@
 
 > **What:** part 1 of 3 of
 > [Storage core step S6b: torn-block exception with a durable L0 (m65)](../Storage-core-S6b-plan.md),
-> lines 36-282 of the old single file, moved unchanged except rebased links
+> lines 44-319 of the old single file, moved unchanged except rebased links
 > (task v55). **When:** for the crash model, the upgrade precondition, the
-> merge rule with Lemmas 0-5, the redo bucket, check U1 and the reader table.
-> **Sections:** 0. Base and scope; 1. The rule; 2. Where L0 lives. This
-> summary is not normative; the text below decides.
+> merge rule with Lemmas 0-5, the redo bucket, check U1, the guard bucket
+> s6b-open and the reader table. **Sections:** 0. Base and scope; 1. The rule;
+> 2. Where L0 lives. This summary is not normative; the text below decides.
 
 <!-- moved text below, unchanged except rebased links (task v55) -->
 ## 0. Base and scope
@@ -46,8 +46,12 @@
 - **Upgrade precondition (round 2, point 1).** A floored epoch whose redo
   began under S6a is never continued by S6b. Its workspace is discarded,
   or S6a is first run to a clean stop. Floors exist only with Trim on, so
-  this concerns tests and lab volumes only. S6b enforces what it can
-  through check U1 (section 2).
+  this concerns tests and lab volumes only. It is enforced in code from
+  both sides (section 2):
+  - check U1 stops S6b from continuing an epoch that an older binary
+    wrote;
+  - the guard bucket `s6b-open` stops an S6a binary from opening an
+    epoch that S6b left with a suffix.
 
 ## 1. The rule
 
@@ -118,11 +122,12 @@ otherwise.
   in one synced transaction before the first change that any S6b pass of P
   makes, to a payload or to the index. A pass that finds no bucket
   therefore knows that no **S6b** redo of P has changed anything. A redo of
-  P by an older binary is excluded by the upgrade precondition (section 0),
-  and U1 enforces it except in one shape: an S6a redo of an epoch whose
-  record S6b wrote, after a downgrade. That shape is procedural only
-  (Q21). With both in place, the stat is the length the killed normal run
-  left.
+  P by an older binary cannot have happened either:
+  - if an older binary wrote P, U1 refuses whenever a suffix remains;
+  - if S6b wrote P and left a suffix, `s6b-open` is present, so S6a
+    refuses to open the index (U3).
+
+  So the stat is the length the killed normal run left.
 - *Lemma 2 (a normal run never shortens a file except by a suffix op).*
   `pwrite` only grows a file or overwrites bytes. Truncate and Reclaim are
   suffix ops (by Lemma 0 and the precondition). An offset below `S_i` and
@@ -154,15 +159,38 @@ otherwise.
 ## 2. Where L0 lives
 
 - **No format version change (Q5).** The index stays HFSIDX 2.0. `Layout`
-  gains `Optional []string`. `V2.Optional = {redo}`: a known bucket that
-  open neither creates nor requires (`checkExisting` and `OpenBolt` accept
-  it when present). `Recount` and the digests skip it already, because
-  `GroupOf("redo")` is false. The Meta key `redo-unverified` is read by key
-  only, like `StateKey`. So S6b opens every 2.0 index; the bucket exists
-  only while a redo of a floored epoch is in flight; an S6a binary opens
-  the index again once P+1 is committed and refuses it (`knownBucket`,
-  fail closed) only while the bucket exists, the remedy being one S6b
-  start that finishes the redo.
+  gains `Optional []string`, and `V2.Optional = {redo, s6b-open}`: known
+  buckets that open neither creates nor requires (`checkExisting` and
+  `OpenBolt` accept them when present). `Recount` and the digests skip
+  both, because `GroupOf` does not know them. The Meta keys are read by
+  key only, like `StateKey`. So S6b opens every 2.0 index, and an S6a
+  binary (whose layout has no `Optional`) refuses with `ErrVersion`, fail
+  closed, while either bucket exists.
+- **Guard bucket `s6b-open` (round 3; Q21).** It holds one key, `epoch`,
+  the epoch of the record it was put with.
+  - **Put:** in the `Update` of every commit whose record names a floor,
+    whether C4 or the redo commit P+1, idempotently. The first floored
+    record and the bucket therefore become durable together, and no
+    floored S6b record exists without it.
+  - **Deleted:** only in the `Update` of a **clean-stop commit that leaves
+    the suffix empty**. `fsservice` closes the writer, then calls
+    `Store.CloseClean(end)` with the last frame of the journal. The final
+    commit's `Update` deletes `s6b-open` only when its record's `Through`
+    is exactly `end`. Otherwise the bucket stays.
+  - **Never deleted** by `Close` or `Abandon`, by a failed or refused
+    start, by the redo commit P+1, or by any commit with a suffix left.
+  - **Effect:** after any S6b crash (SIGKILL, power cut, failed close) the
+    bucket is on disk, so S6a refuses the index and no S6a redo over an
+    S6b record can start (U3). After a clean S6b stop the bucket is gone,
+    S6a may open, and anything S6a then commits leaves `s6b-epoch` stale,
+    which U1 catches.
+  - **Remedy text in S6a's refusal path:** none, because S6a cannot be
+    changed. In S6b's docs and start line: "start S6b to a clean stop, then
+    downgrade". The `redo` bucket uses the same remedy.
+  - **Reader (S6b, floor set):** a missing `s6b-open` is legitimate only
+    after a clean stop. U1 then sees the suffix empty, or `s6b-epoch`
+    stale. A present `s6b-open` whose record names no floor is refused
+    (corrupt), because floors never go back to none.
 - **Index API (commit 1).**
   - `Writer` gains `DeleteBucket(name)`, for optional buckets only, on
     bolt and on `index.Model`.
@@ -186,8 +214,8 @@ otherwise.
   discard the workspace". With an empty suffix there is no redo, so the
   start opens and the next commit writes the key. This catches every S6a
   record with a suffix, including an S6a redo after S6a commits. What it
-  cannot see is an S6a redo begun over a record that S6b wrote (after a
-  downgrade). That stays procedural (Q21).
+  cannot see, an S6a redo begun over a record that S6b wrote, cannot start
+  at all: `s6b-open` makes S6a refuse the index (U3).
 - **Downgrade note.** An S6a binary neither shows `redo-unverified` nor
   keeps it current, and the next S6b redo commit overwrites it. An earlier
   redo's residual then survives only in its logged
@@ -252,6 +280,7 @@ otherwise.
   | `\x03count` differs from the number of acceptance records | refuse: "redo acceptance records lost" |
   | no bucket, `s6b-epoch` missing or stale, suffix not empty (U1) | refuse: "floored epoch P was written by an older binary" |
   | bucket present while the record names no floor | refuse; with no floor this leads to the K3 rebuild |
+  | `s6b-open` present while the record names no floor | refuse: corrupt (floors never go back to none) |
 
   Every refusal keeps `index.db` and every payload as they are and names
   its reason in the start line. No refusal deletes the bucket.

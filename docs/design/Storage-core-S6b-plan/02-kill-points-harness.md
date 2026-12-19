@@ -2,7 +2,7 @@
 
 > **What:** part 2 of 3 of
 > [Storage core step S6b: torn-block exception with a durable L0 (m65)](../Storage-core-S6b-plan.md),
-> lines 283-513 of the old single file, moved unchanged except rebased links
+> lines 320-559 of the old single file, moved unchanged except rebased links
 > (task v55). **When:** for every kill point (E, U, J, P, F, A, R, T, C, K, D
 > rows) and its named harness case, in-process test and mutant. **Sections:**
 > 3. Kill points; 4. Crash harness cases. This summary is not normative; the
@@ -40,7 +40,9 @@ in `failpoint.StorageNames()`.
 |---|---|---|---|---|
 | U1 | the first S6b start on a floored epoch whose record an older binary wrote (no `s6b-epoch`, or a stale one), with a suffix; also after a partial S6a redo | no bucket, an old or missing key, maybe S6a's partial redo writes | refused before anything is written, every file kept (check U1) | Lemma 1 holds only for S6b redos; U1 keeps S6b from taking such a state as pass 1 |
 | U2 | the same with an empty suffix (a clean S6a stop) | no redo to do | opens; the next commit writes `s6b-epoch` | no L0 is needed |
-| U3 | an S6a redo over a record that S6b wrote (after a downgrade) | key = P, partial S6a redo | not detectable; excluded by the downgrade rule (Q21) | procedural; tests and lab only |
+| U3 | S6b wrote floored record P and crashed with a suffix (any kill, any time); then a downgrade | `s6b-open` present, record P, the suffix | **S6a refuses (`ErrVersion`), every file kept**; after the remedy (S6b to a clean stop) S6a opens | no S6a redo over an S6b record can start |
+| U4 | `storage.close-committed` *new*, after the clean-stop commit | no `s6b-open` (suffix empty) or `s6b-open` (suffix left) | S6b opens; S6a opens only in the first case | the bucket is deleted only with an empty suffix |
+| U5 | a kill during the clean-stop commit (`storage.commit-pages` at close) | bbolt keeps the old meta: `s6b-open` present | S6b opens; S6a refuses | all or nothing |
 
 **Pass 1 of epoch P, until the first change.**
 
@@ -151,12 +153,15 @@ New arms:
 | Kill point | Case name | Expected |
 |---|---|---|
 | E1 | `payload-written#4/live/trim`, `#31` | opens; count ≥ 1 |
-| E2 | `sum-updated#4/live/reuse/trim`, `#31` (existing S6 cases, floor set) | opens; count 0 |
+| E2 | `sum-updated#4/live/reuse/trim`, `#31` (existing S6 cases, floor set) | opens; count 0. This is deterministic: payload writes run on the one apply worker, so at this kill no other op sits between its `pwrite` and its sum. A concurrent writer would make the case fail red, never falsely green |
 | E5 | `commit-floor-chosen` with Trim (the existing 4 cases); new `commit-pages#1/live/trim`, `commit-meta#1/live/trim`, `commit-reread#1/live/trim`, `layer-dropped#1/live/trim`, `cut#1/live/trim`, `apply-overlay-built#1/live/trim`, `apply-merged#1/live/trim`, `before_apply#13/live/trim`, `after_apply#13/live/trim` | opens |
 | E5 + E1 | `commit-pages#1/held/trim`, `commit-meta#1/held/trim`, `commit-reread#1/held/trim`, `layer-dropped#1/held/trim`, `commit-floor-chosen#1/held/trim` (held at `payload-written`) | opens; count ≥ 1 |
 | E5 + E3 | `commit-meta#1/held-truncate/trim`, `layer-dropped#1/held-truncate/trim` (held at `truncate-cut`, down) | opens; count ≥ 1 |
 | U1 | `plant/upgrade-from-s6a` (after a kill mid-rewrite, the parent deletes `s6b-epoch`: a record an older binary wrote, with a suffix) | refused, reason U1, every file kept |
 | U1 | `plant/upgrade-from-s6a-clean` (`s6b-epoch` deleted after a clean stop: empty suffix) | opens; the next commit writes the key |
+| U3 | `plant/downgrade-after-crash` (after a mid-run kill under S6b, and again after a kill in the redo after P+1, the parent opens `index.db` with the S6a layout, V2 without `Optional`) | refused (`ErrVersion`); `index.db` and every payload byte-identical before and after |
+| U3 | `plant/downgrade-after-clean-stop` (S6b stopped cleanly, journal end = record `Through`) | the S6a layout opens; then `plant/upgrade-from-s6a-clean` applies |
+| U4, U5 | `close-committed#1/live/trim`, `commit-pages#close/live/trim` | opens under S6b; `s6b-open` absent after U4 with an empty suffix, present after U5 |
 | U1 | in-process `TestUpgradeFromS6aRedoRefused` (an S6a-mode store, a test option that skips the key, runs part of a redo and is killed; then S6b starts) | refused, reason U1 |
 | E3 | `truncate-cut#1/live/trim`, `#3`, `truncate-cut#2/live/trim/up` | opens |
 | E4 | `payload-unlinked#1/reap/trim` | opens; reclaim applied once |
@@ -216,12 +221,13 @@ because SIGKILL cannot drop page-cache data):
   before the first read of the suffix.
 - The plants of Lemma 3 (ii) and (iii): a durable sum ahead of the payload
   bytes, and a half-written block inside an op's range. Both must open.
-- Format (section 2): `TestLayoutOptionalRedoBucket` must show six
-  things:
-  - S6b opens a 2.0 index without the bucket;
-  - the S6a layout opens S6b's index once P+1 is committed;
-  - the S6a layout refuses while the bucket exists;
-  - `Recount` ignores the bucket and the Meta keys;
+- Format (section 2): `TestLayoutOptionalRedoBucket` covers both optional
+  buckets, `redo` and `s6b-open`, and must show seven things:
+  - S6b opens a 2.0 index without them;
+  - the S6a layout refuses while either one exists;
+  - the S6a layout opens once both are gone (after a clean stop);
+  - `Recount` ignores both buckets and the Meta keys;
+  - `s6b-open` is put in the same `Update` as a floored record;
   - on `index.Model`, puts to `redo` survive commit and `DeleteBucket`
     removes them;
   - `\x03count` is compared: a deleted record refuses.
@@ -236,7 +242,10 @@ by pass 2. M-i: the header epoch not compared. M-j: the acceptance record
 in its own transaction after the sum. M-k: J0 removed. M-l: the plan
 counting a skipped duplicate Truncate for clause D. M-m: `absent` refused
 although the plan creates x. M-n: U1 removed (`upgrade-from-s6a` opens).
-M-o: `Model.commit` without `Optional`. M2a-c (status, log and expvar) must die as well. `TestCrashSeedsReuse`
+M-o: `Model.commit` without `Optional`. M-p: `s6b-open` deleted at
+`Close` or at any commit with a suffix left. M-q: `s6b-open` never written.
+Both M-p and M-q make `plant/downgrade-after-crash` open, so both must die.
+M2a-c (status, log and expvar) must die as well. `TestCrashSeedsReuse`
 draws the new points too: every third seed runs with Trim on and a `redo2`
 second kill.
 

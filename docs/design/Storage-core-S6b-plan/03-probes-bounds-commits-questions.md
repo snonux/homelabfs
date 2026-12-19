@@ -2,7 +2,7 @@
 
 > **What:** part 3 of 3 of
 > [Storage core step S6b: torn-block exception with a durable L0 (m65)](../Storage-core-S6b-plan.md),
-> lines 514-695 of the old single file, moved unchanged except rebased links
+> lines 560-748 of the old single file, moved unchanged except rebased links
 > (task v55). **When:** for the reviewer's probes on paper, the reopen-time
 > bound and when Trim may go on, the commit order and Q1-Q21. **Sections:** 5.
 > The probes on paper; 6. Bounded reopen time, and when Trim may go on; 7.
@@ -98,9 +98,13 @@ together. Trim stays off by default throughout.
 1. **Precondition and format.** Pin "apply after durable". Add
    `Layout.Optional` with `redo`, `Writer.DeleteBucket` on bolt and the
    Model, and `Model.commit` over the optional buckets. Every record commit
-   puts `s6b-epoch`, so volumes carry the key before any floor is read.
-   Red: `TestLayoutOptionalRedoBucket`; M-o dies. On disk, only one Meta
-   key is added (S6a ignores it); the bucket is never created at open.
+   puts `s6b-epoch`, and every floored record commit puts `s6b-open`.
+   `Store.CloseClean(end)` deletes `s6b-open` only when the suffix is empty,
+   with the point `storage.close-committed`, and the cases U3-U5 arrive
+   with it. Red: `TestLayoutOptionalRedoBucket` and
+   `plant/downgrade-after-crash`; M-o, M-p and M-q die. On disk: one Meta
+   key, plus the guard bucket on floored volumes only (Trim on). No bucket
+   is created at open.
 2. **J0.** Sync the suffix segments and the directory before R2, floor set,
    with `recover.journal-synced` and its cases. Red:
    `TestRedoAfterUnsyncedTailDropped`; M-k dies.
@@ -145,9 +149,9 @@ Review is asked for only when commit 7 is green.
   including the path without J0.
 - **Q3, Q4** One transaction for every L0 entry, up front, so a pass reads
   a complete bucket or none; a missing entry means corrupt: refuse.
-- **Q5 No version bump.** `redo` is an optional bucket of 2.0. S6a opens
-  the index again once P+1 is committed and refuses it only while a redo is
-  in flight. A bucket from another epoch is refused, never deleted
+- **Q5 No version bump.** `redo` and `s6b-open` are optional buckets of
+  2.0. S6a opens an S6b index only after a clean S6b stop and refuses it
+  otherwise. A bucket from another epoch is refused, never deleted
   automatically.
 - **Q6-Q9** Clause D counts only later applied Truncates and Reclaims;
   `absent` is legitimate only when the plan creates or reclaims x; gap
@@ -180,15 +184,18 @@ Review is asked for only when commit 7 is green.
   earlier unsynced writes to other files are lost; that is Lemma 3 (ii).
   o55 runs only on ZFS. Another file system, or a split across datasets,
   needs its own power-cut run first.
-- **Q21 Upgrade from S6a.** A floored epoch whose redo began under S6a is
-  discarded, or run to a clean stop under S6a, before S6b starts.
-  - U1 enforces this for every record an older binary wrote while a suffix
-    remains.
-  - One shape stays procedural: an S6a redo over a record that S6b wrote,
-    after a downgrade. No marker that S6a never writes can show it. It is
-    covered by the downgrade rule: return to S6b only from a clean S6a
-    stop.
-  - Tests and lab volumes only, since floors need Trim.
+- **Q21 Upgrade and downgrade (code rules).** Neither binary may redo a
+  floored epoch the other one left with a suffix:
+  - **S6a to S6b:** U1 refuses a floored start whose `s6b-epoch` is missing
+    or stale while a suffix remains. The remedy is to run S6a to a clean
+    stop, or discard the workspace.
+  - **S6b to S6a:** the guard bucket `s6b-open` makes S6a refuse the index
+    (`ErrVersion`) until S6b has stopped cleanly with an empty suffix
+    (U3). The remedy is to start S6b to a clean stop, then downgrade.
+
+  The rule is fail closed both ways, and it affects tests and lab volumes
+  only, since floors need Trim. The marker does not have to be read by
+  S6a: S6a's refusal of an unknown bucket is the marker (round 3).
 
 No question here needs Paul. Each has its default, and the reviewer of S6b
 checks them.
