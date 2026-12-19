@@ -226,6 +226,21 @@ func TestW1KeysNeedAllOrigin(t *testing.T) {
 	})
 }
 
+// Each emergency key alone, with all_origin unset, is refused: every row
+// sets exactly one key, so each depends on its own term of hasW1Key
+// (review of C1/C2: an assertion on a config with all_origin set proved
+// nothing).
+func TestEmergencyKeysNeedAllOrigin(t *testing.T) {
+	off := func(c *Config) { c.AllOrigin, c.AllOriginAuthority = false, "" }
+	refusedConfigs(t, map[string]func(*Config){
+		"admin policy": func(c *Config) { off(c); c.AllOriginAdminPolicy = "/policy.json" },
+		"emergency":    func(c *Config) { off(c); c.AllOriginEmergency = true },
+		"control":      func(c *Config) { off(c); c.AllOriginEmergencyControl = "/binding.json" },
+		"boot gate":    func(c *Config) { off(c); c.AllOriginEmergencyBootGate = true },
+		"launch id":    func(c *Config) { off(c); c.AllOriginEmergencyLaunchID = uuidN(12).String() },
+	})
+}
+
 // The keys refuse inconsistent sets.
 func TestW1KeysCombinations(t *testing.T) {
 	refusedConfigs(t, map[string]func(*Config){

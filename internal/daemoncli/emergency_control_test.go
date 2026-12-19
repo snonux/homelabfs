@@ -371,12 +371,6 @@ func TestEmergencyControlAbsentChangesNothing(t *testing.T) {
 			}
 		})
 	}
-	// serve, mount and nfs-serve refuse the key like every W1 key.
-	c := s.configs[0]
-	c.AllOriginEmergencyControl = f.BindingFile
-	if !hasW1Key(c) {
-		t.Fatal("the control key is not a W1 key")
-	}
 }
 
 // controlCommand is an emergencyCommand over the fixture's registry, with
