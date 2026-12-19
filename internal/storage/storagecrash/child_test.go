@@ -74,7 +74,7 @@ func TestCrashChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	ch := newChild(t, spec)
-	if ch.c.Arm == armRestart || ch.c.Arm == armRecover {
+	if ch.c.Arm == armRestart || redoArm(ch.c.Arm) {
 		ch.arm()
 		if err := ch.n.start(latestWorkspace(spec.Volume.Base) + 1); err != nil {
 			t.Fatal(err)
@@ -175,6 +175,17 @@ func (ch *child) arm() {
 		ch.segmentOn.Store(true)
 	case ch.c.InFlight:
 		go ch.killWhenInFlight()
+	case ch.c.Label == "last" && ch.c.Hook == failpoint.RecoverRedoWrite:
+		// After the last redo op nothing changes on disk before the redo
+		// commit's cut, the first cut of a reuse: kill there (S6b).
+		a, err := ch.ctl.Enable(failpoint.StorageCut, failpoint.Rule{Action: failpoint.Block, Nth: 1})
+		if err != nil {
+			ch.t.Fatal(err)
+		}
+		go func() {
+			<-a.Triggered()
+			ch.kill()
+		}()
 	default:
 		a, err := ch.ctl.Enable(ch.c.Hook, failpoint.Rule{Action: failpoint.Block, Nth: ch.c.Nth})
 		if err != nil {

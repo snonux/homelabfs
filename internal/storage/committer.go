@@ -70,6 +70,9 @@ type commitJob struct {
 	// closeEnd is the journal end of a clean stop (CloseClean), else 0.
 	guard    bool
 	closeEnd uint64
+	// dropRedo deletes the redo bucket with the redo commit's record
+	// (S6b, Lemma 5).
+	dropRedo bool
 	// blocked are the holders that kept the floor at C3 (status).
 	blocked []Blocked
 	done    chan struct{}
@@ -128,8 +131,16 @@ func (l *layered) commitIndexAfter(job *commitJob, hook func(string), before fun
 			}
 		}
 		hook("commit-pages")
-		if e := w.Put(index.Meta, index.StateKey, raw); e != nil || !job.guard {
+		if e := w.Put(index.Meta, index.StateKey, raw); e != nil {
 			return e
+		}
+		if job.dropRedo {
+			if e := w.DeleteBucket(index.Redo); e != nil {
+				return e
+			}
+		}
+		if !job.guard {
+			return nil
 		}
 		// S6b: the guard goes with the record, in the same transaction.
 		return guardRecord(w, job.record, job.closeEnd)
@@ -250,6 +261,7 @@ func (s *Store) startCommit(clean bool) (*commitJob, error) {
 		job.record.Through, job.record.Applied, job.record.NextFloor = index.Mark{}, index.FrameRef{}, index.Mark{}
 	}
 	job.redo, s.redoCommit = s.redoCommit, false
+	job.dropRedo = job.redo && s.rd.bucket
 	job.guard = s.config.Reuse && !s.s6a(context.Background())
 	if clean {
 		job.closeEnd = s.closeEnd

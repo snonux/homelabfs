@@ -31,6 +31,7 @@ func TestStorageNames(t *testing.T) {
 		// Task m65 (S6b): the guard of a floored volume.
 		"storage.guard-put", "storage.close-committed", "storage.guard-skip",
 		"recover.journal-synced",
+		"recover.l0-scanned", "recover.l0-pages", "recover.l0-committed", "recover.l0-reread", "recover.l0-reused",
 	}
 	names := failpoint.StorageNames()
 	if fmt.Sprint(names) != fmt.Sprint(want) {

@@ -104,6 +104,7 @@ func (s *Store) s6a(ctx context.Context) bool {
 // guard bucket (floors never go back to none).
 func (s *Store) BeginRedo(ctx context.Context, plan RedoPlan) error {
 	if s.s6a(ctx) {
+		s.rd.sealed = true
 		return nil
 	}
 	rec := s.committed.Load()
@@ -111,19 +112,52 @@ func (s *Store) BeginRedo(ctx context.Context, plan RedoPlan) error {
 		return refuse("redo without a kept record")
 	}
 	var g guardState
-	err := s.idx.View(func(r index.Reader) (e error) { g, e = readGuard(r); return })
+	var st redoState
+	err := s.idx.View(func(r index.Reader) (e error) {
+		if g, e = readGuard(r); e == nil {
+			st, e = loadRedo(r)
+		}
+		return
+	})
 	if err != nil {
 		return refuse("guard: %v", err)
 	}
 	floored := MarkSequence(rec.Floor) != 0
-	if err = checkGuard(g, rec.Epoch, floored, plan.Frames); err != nil || !floored {
+	if err = checkGuard(g, rec.Epoch, floored, plan.Frames); err != nil {
 		return err
+	}
+	if !floored {
+		if st.present {
+			return refuse("redo bucket present while checkpoint %d names no floor", rec.Epoch)
+		}
+		return nil
+	}
+	// Every refusal of the redo bucket comes before the first write, so
+	// a refused start changes nothing (plan section 2, fail closed).
+	var first bool
+	var digest [32]byte
+	if plan.Frames == 0 {
+		// No redo: a bucket left here names a suffix that is gone.
+		if st.present {
+			return refuse("redo suffix changed between attempts: a redo bucket with no suffix")
+		}
+	} else {
+		if digest, err = recordDigest(*rec); err != nil {
+			return refuse("record digest: %v", err)
+		}
+		if first, err = checkRedo(st, rec.Epoch, digest, true, plan); err != nil {
+			return err
+		}
 	}
 	if err = s.idx.Update(func(w index.Writer) error { return putGuard(w, rec.Epoch) }); err != nil {
 		return refuse("guard put: %v", err)
 	}
 	_ = s.point(ctx, failpoint.StorageGuardPut)
-	return nil
+	if plan.Frames == 0 {
+		s.rd.sealed = true
+		return nil
+	}
+	return s.beginL0(ctx, *rec, digest, plan, st, first)
 }
 
 // CloseClean is Close for a service that stopped cleanly with end the

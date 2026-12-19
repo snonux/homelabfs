@@ -191,6 +191,19 @@ const (
 	// synced, before the start reads any frame. An error returned here
 	// fails the start (in-process power-cut tests).
 	RecoverJournalSynced Name = "recover.journal-synced"
+	// The durable L0 of a floored redo (S6b commit 5, plan section 2
+	// steps 3-5). An error returned at any of them fails the start.
+	// RecoverL0Scanned follows the stat of every object of the plan (Lpass).
+	RecoverL0Scanned Name = "recover.l0-scanned"
+	// RecoverL0Pages is inside the first pass's L0 transaction, before its
+	// commit.
+	RecoverL0Pages Name = "recover.l0-pages"
+	// RecoverL0Committed follows that transaction's (synced) commit.
+	RecoverL0Committed Name = "recover.l0-committed"
+	// RecoverL0Reread follows the byte-for-byte reread of the bucket.
+	RecoverL0Reread Name = "recover.l0-reread"
+	// RecoverL0Reused follows a later pass's raise of the pass counter.
+	RecoverL0Reused Name = "recover.l0-reused"
 )
 
 var storageNames = []Name{
@@ -209,6 +222,7 @@ var storageNames = []Name{
 	StorageTrimBeforeUnlink, StorageTrimUnlinked, StorageTrimDirSynced,
 	StorageGuardPut, StorageCloseCommitted, StorageGuardSkip,
 	RecoverJournalSynced,
+	RecoverL0Scanned, RecoverL0Pages, RecoverL0Committed, RecoverL0Reread, RecoverL0Reused,
 }
 
 // StorageNames returns a fresh list of the storage crash points, apply

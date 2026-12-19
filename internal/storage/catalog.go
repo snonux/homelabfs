@@ -106,6 +106,9 @@ func (s *Store) apply(ctx context.Context, op Operation, mark *index.Mark) error
 	if s.checkpoint.Valid() {
 		return fsapi.Busy
 	}
+	if err = s.checkSealed(); err != nil {
+		return err
+	}
 	if !op.ID.Valid() || !op.Object.Valid() || !validPosition(op.Position, s.config.Volume) || !sameHistory(op.Position, s.position) || op.Position.Sequence == 0 || op.Kind < Create || op.Kind > Reclaim {
 		return fmt.Errorf("%w: operation identity/history", fsapi.Invalid)
 	}

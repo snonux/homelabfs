@@ -106,6 +106,9 @@ func sourceFrames(t *testing.T, v volume) (frames []frameAt, rec guardFound) {
 		offsets[file] += int64(len(e.Bytes))
 	}
 	for _, f := range files {
+		if f.first <= storage.MarkSequence(anchor) {
+			continue // a trim's leftover at or below the anchor
+		}
 		if offsets[f.name] != f.size {
 			t.Fatalf("segment %s: frames cover %d of %d bytes", f.name, offsets[f.name], f.size)
 		}
@@ -214,7 +217,9 @@ func simSource(t *testing.T, v volume) (*vfs.Simulator, int) {
 func startOn(t *testing.T, v volume, src storage.Filesystem, reg *failpoint.Registry) (*node, error) {
 	t.Helper()
 	n := attach(t, v, reg)
-	n.c.Source = src
+	if src != nil {
+		n.c.Source = src
+	}
 	n.v.Reuse = true
 	err := n.start(0)
 	if err != nil {

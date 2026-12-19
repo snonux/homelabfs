@@ -67,6 +67,8 @@ func Reopen(ctx context.Context, data, journal Filesystem, config Config, positi
 	}
 	position.Sequence = rec.Through.Slots
 	s.position = position
+	// S6b: a floored redo writes nothing before its L0 is sealed.
+	s.rd = redoL0{need: MarkSequence(rec.Floor) != 0 && !s.s6a(ctx)}
 	s.redo = true
 	s.ready = true
 	return s, rec, nil

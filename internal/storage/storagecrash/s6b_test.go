@@ -24,7 +24,8 @@ func init() {
 }
 
 // s6bPoints are the S6b points reached only with Reuse (and a floor).
-var s6bPoints = []failpoint.Name{failpoint.StorageGuardPut, failpoint.StorageCloseCommitted, failpoint.RecoverJournalSynced}
+var s6bPoints = []failpoint.Name{failpoint.StorageGuardPut, failpoint.StorageCloseCommitted, failpoint.RecoverJournalSynced,
+	failpoint.RecoverL0Scanned, failpoint.RecoverL0Pages, failpoint.RecoverL0Committed, failpoint.RecoverL0Reread, failpoint.RecoverL0Reused}
 
 // s6aLayout is the index layout of an S6a binary: V2 without optional
 // buckets.
@@ -340,6 +341,15 @@ func TestLayoutOptionalRedoBucket(t *testing.T) {
 	m.Rollback(1)
 	if ok, err := get(); !ok || err != nil {
 		t.Fatalf("rollback lost the optional bucket: %v %v", ok, err)
+	}
+	// 7 (commit 5): \x03count is compared with the acceptance records, so
+	// a deleted record (count above the records) or a stray count refuses.
+	for _, count := range []uint64{1, 7} {
+		rv, _ := redoPass1(t)
+		editIndex(t, rv, func(w index.Writer) error {
+			return w.Put(index.Redo, []byte("\x03count"), binary.BigEndian.AppendUint64(nil, count))
+		})
+		startRefused(t, rv, "redo acceptance records lost")
 	}
 }
 

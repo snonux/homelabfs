@@ -259,6 +259,8 @@ type Store struct {
 	// closeEnd is the journal end a clean stop names (CloseClean, S6b):
 	// the final commit deletes the guard when its record names it.
 	closeEnd uint64
+	// rd is the durable L0 of a floored redo (S6b, redo_l0_store.go).
+	rd redoL0
 	// receiptFloor is the slot at and below which C4 deleted the receipts
 	// and operation IDs (S6, B5, D3): the index holds receipts only in
 	// (receiptFloor, slots]. Zero while nothing was deleted.
