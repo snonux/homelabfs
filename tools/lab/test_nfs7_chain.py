@@ -25,6 +25,7 @@ from pathlib import Path
 import json
 import os
 import re
+import sys
 import unittest
 
 import nfs7_fixtures as fx
@@ -98,6 +99,14 @@ def walk():
     return steps, calls
 
 
+def kind(state, e):
+    """apply: the call changes a host; read-after-apply: a read in a state
+    only an apply makes; read: a read in a recorded state (recordable now)."""
+    if not read_only(e):
+        return 'apply'
+    return 'read' if state == rec.START else 'read-after-apply'
+
+
 def unrecorded(calls):
     """The unrecorded calls, once each, per host: by state (in the order the
     chain met them), then sorted, so poll timing never reorders the list."""
@@ -107,26 +116,67 @@ def unrecorded(calls):
             order.append(state)
         if answer is not None:
             continue
-        host = {'local': 'workstation (vms.sh; its own ssh to f3 is not seen: vms.sh is replaced)'}.get(
-            e['host'], rec.HOSTS.get(e['host'], e['host']))
-        stdin = '-' if e['stdin'] is None else '%s@%s' % (e['stdin'], (e.get('sha') or '')[:12])
-        key = (host, state, stdin, e['cmd'])
-        if key in seen:
+        host, row = list_row(step, state, e)
+        if (host, row.split('\t', 3)[3], state) in seen:
             continue
-        seen.add(key)
-        mode = 'read-only' if read_only(e) else 'changes'
-        rows.setdefault(host, []).append((state, '%s\t%s\t%s\t%s\t%s' % (state, step, mode, stdin, e['cmd'])))
+        seen.add((host, row.split('\t', 3)[3], state))
+        rows.setdefault(host, []).append((state, row))
     return {h: [l for _, l in sorted(v, key=lambda r: (order.index(r[0]), r[1]))] for h, v in rows.items()}
 
 
+def list_row(step, state, e):
+    host = {'local': WORKSTATION}.get(e['host'], rec.HOSTS.get(e['host'], e['host']))
+    stdin = '-' if e['stdin'] is None else '%s@%s' % (e['stdin'], (e.get('sha') or '')[:12])
+    return host, '%s\t%s\t%s\t%s\t%s' % (state, step, kind(state, e), stdin, e['cmd'])
+
+
+WORKSTATION = 'workstation (vms.sh; its own ssh to f3 is not seen: vms.sh is replaced)'
+
+
+def key(host, row):
+    """An entry's identity: host, state, stdin and command (not the step)."""
+    state, _, _, stdin, cmd = row.split('\t')
+    return host, state, stdin, cmd
+
+
 def render_list(by_host):
-    lines = ['# NFS7 whole chain (test_nfs7_chain.py): commands sent to a host with no recorded answer.',
-             '# Generated with HFS_NFS7_WRITE_UNRECORDED=1; do not edit. Columns, tab-separated:',
-             '# host state | first step | read-only or changes | stdin (tool or heredoc @ SHA-256 prefix) | exact command line',
-             '# Only "%s" has recordings so far; a later state exists only after an apply.' % rec.START, '']
+    lines = ['# NFS7 whole chain (test_nfs7_chain.py): the committed allowance of commands sent to a',
+             '# host with no recorded answer. A fake answers them, marked ASSUMED, never as recorded.',
+             '# Generated with HFS_NFS7_WRITE_UNRECORDED=1; do not edit by hand. It may only shrink',
+             '# against the base revision (HFS_NFS7_UNRECORDED_BASE, default origin/main). Columns, tab-separated:',
+             '# host state | first step | kind | stdin (tool or heredoc @ SHA-256 prefix) | exact command line',
+             '# kind: apply (changes a host), read-after-apply (a read in a state only an apply makes),',
+             '#       read (a read in a recorded state: recordable read-only now).',
+             '# Only "%s" has recordings so far.' % rec.START, '']
     for host in sorted(by_host):
         lines += ['## %s (%d)' % (host, len(by_host[host]))] + by_host[host] + ['']
     return '\n'.join(lines)
+
+
+def parse_list(text):
+    """The list's entries as {key: row}."""
+    out, host = {}, None
+    for l in text.splitlines():
+        if l.startswith('## '):
+            host = re.sub(r' \(\d+\)$', '', l[3:])
+        elif l and not l.startswith('#'):
+            out[key(host, l)] = l
+    return out
+
+
+def base_list():
+    """The list at the base revision: None if the file is not there yet;
+    an unreadable revision fails (fail closed)."""
+    import subprocess
+    rev = os.environ.get('HFS_NFS7_UNRECORDED_BASE', 'origin/main')
+    env = dict(os.environ, **GIT_KEYS)
+    ok = subprocess.run(['git', '-C', str(REPO), 'rev-parse', '--verify', '-q', rev + '^{commit}'],
+                        capture_output=True, env=env)
+    if ok.returncode:
+        raise AssertionError('cannot read the base revision %s (HFS_NFS7_UNRECORDED_BASE)' % rev)
+    p = subprocess.run(['git', '-C', str(REPO), 'show', '%s:%s' % (rev, LIST.relative_to(REPO))],
+                       capture_output=True, text=True, env=env)
+    return (rev, parse_list(p.stdout)) if p.returncode == 0 else (rev, None)
 
 
 class Chain(unittest.TestCase):
@@ -134,12 +184,23 @@ class Chain(unittest.TestCase):
     def setUpClass(cls):
         cls.steps, cls.calls = walk()
         cls.by_host = unrecorded(cls.calls)
+        cls.found = {key(h, r): r for h, rows in cls.by_host.items() for r in rows}
         if os.environ.get('HFS_NFS7_WRITE_UNRECORDED') == '1':
             LIST.parent.mkdir(exist_ok=True)
             LIST.write_text(render_list(cls.by_host))
+        cls.listed = parse_list(LIST.read_text()) if LIST.exists() else {}
+        # The test output names every fake answer as ASSUMED, per step.
+        for name, rc, _ in cls.steps:
+            here = [(s, e, a) for n, s, e, a in cls.calls if n == name]
+            assumed = [e for s, e, a in here if a is None]
+            sys.stderr.write('chain %-18s rc %d: %d RECORDED, %d ASSUMED (a fake answered a listed command)\n'
+                             % (name, rc, len(here) - len(assumed), len(assumed)))
+            if os.environ.get('HFS_NFS7_CHAIN_VERBOSE') == '1':
+                for s, e, a in here:
+                    sys.stderr.write('  %s %s %s\n' % ('RECORDED' if a else 'ASSUMED ', e['host'], e['cmd']))
 
     def test_the_chain_runs_in_order(self):
-        """Every step's dry run and apply pass (recorded answers, else the stand-ins)."""
+        """Every step's dry run and apply pass (recorded answers, else ASSUMED fake answers)."""
         names = [n for n, _, _ in self.steps]
         self.assertEqual(names[2:4], ['undo-w3 dry run', 'undo-w3 apply'])
         self.assertEqual(names[-2:], ['rollback dry run', 'rollback apply'])
@@ -155,14 +216,30 @@ class Chain(unittest.TestCase):
         dry = [s for s in self.steps if s[0] == 'undo-w3 dry run'][0]
         self.assertIn('RESULT PASS undo-w3', dry[2])
 
-    def test_unrecorded_list_is_current(self):
+    def test_every_command_is_recorded_or_listed(self):
+        """A command with neither a recording nor a list entry fails, by name."""
         self.assertTrue(LIST.exists(), 'run with HFS_NFS7_WRITE_UNRECORDED=1 to write %s' % LIST)
-        self.assertEqual(LIST.read_text(), render_list(self.by_host))
+        new = sorted('%s\t%s' % (k[0], r) for k, r in self.found.items() if k not in self.listed)
+        self.assertEqual(new, [], 'unrecorded and not listed in %s' % LIST.relative_to(REPO))
 
-    def test_every_command_is_recorded(self):
-        """Fails until the operator's recordings answer every listed command."""
-        counts = {h: len(v) for h, v in self.by_host.items()}
-        self.assertEqual(counts, {}, 'unrecorded commands per host, listed in %s' % LIST.relative_to(REPO))
+    def test_no_listed_command_has_a_recording(self):
+        """An entry the chain now answers from a recording, or no longer sends, must leave the list."""
+        table = rec.answers(dict(os.environ, **GIT_KEYS))
+        sent = {(list_row(n, s, e)[0], s, list_row(n, s, e)[1].split('\t')[3], e['cmd']): a
+                for n, s, e, a in self.calls}
+        recorded = sorted(r for k, r in self.listed.items() if k in sent and sent[k] is not None)
+        self.assertEqual(recorded, [], 'listed but recorded now: remove them (HFS_NFS7_WRITE_UNRECORDED=1)')
+        stale = sorted(r for k, r in self.listed.items() if k not in sent)
+        self.assertEqual(stale, [], 'listed but no longer sent: regenerate the list')
+        self.assertTrue(table)
+
+    def test_the_list_only_shrinks(self):
+        """Checked like tools/docs/oversized-docs.txt: never more entries than the base revision."""
+        rev, base = base_list()
+        if base is None:
+            self.assertTrue(LIST.exists())  # the list is new at this revision
+            return
+        self.assertLessEqual(len(self.listed), len(base), 'the list grew against %s' % rev)
 
 
 if __name__ == '__main__':

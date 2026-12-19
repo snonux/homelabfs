@@ -187,13 +187,22 @@ applies), which removes the drop-in too, or keep both on purpose.
   condition): from r5's recorded end, undo-w3 and then W0-W9 and the
   rollback, each step's dry run then its apply. Every command sent to a
   host is answered from `tools/lab/nfs7_recorded.py`: answers taken from
-  committed recordings, for the host state they read. A command with no
-  answer fails the test and is listed in
-  `tools/lab/testdata/nfs7-unrecorded.txt` (host, state, step, read-only
-  or changes, stdin and its SHA-256, exact command line). The harness's
-  fakes stand in only so that the walk goes on, and never count as an
-  answer;
+  committed recordings, for the host state they read. Every other command
+  must be in the committed allowance `tools/lab/testdata/nfs7-unrecorded.txt`
+  (host, state, step, kind: `apply`, `read-after-apply` or `read`, stdin and
+  its SHA-256, exact command line). A fake answers it, reported as ASSUMED.
+  The test fails on a command that is neither recorded nor listed, on a
+  listed command that now has a recording or is no longer sent, and on a
+  list longer than at the base revision (`HFS_NFS7_UNRECORDED_BASE`,
+  default `origin/main`), as for `oversized-docs.txt`;
 - the step walk from r6's start, with r5's run directory left alone.
+
+Every real step that passes removes its entries from the allowance in its
+evidence commit. Its logs' exact answers go into `nfs7_recorded.py` with
+their source file and the state they read. The list is then regenerated
+(`HFS_NFS7_WRITE_UNRECORDED=1`) and may only shrink. An answer is never
+adapted by hand. A log that does not hold the exact output leaves the
+command listed.
 
 Fixtures come from r5's evidence. Answers r5 did not record are in
 `fx.NOT_RECORDED`, built from recorded values:

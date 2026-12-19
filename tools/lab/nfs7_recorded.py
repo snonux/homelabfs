@@ -21,6 +21,24 @@ Rules for an answer here:
   the recorded commit;
 - the exit status is the recorded one; where a log shows only that the
   driver went on, the driver's own rule for going on is named.
+
+Mined and not taken (B7 follow-up, 2026-12-19): r3's and r5's windows
+(W1-W5b, rollback) and the W0 fills r2-r5 hold no exact answer for a listed
+command, for these reasons:
+- 470 of the 511 entries cannot match any earlier log. Their command line
+  names the chain's own runs, or their stdin tool changed since (nfs7-rocky.sh,
+  nfs7-net.sh, nfs7-serve.sh and the preflight heredocs), or they are an
+  apply or a vms.sh action.
+- 41 entries are blocked by the host state alone: who, true, uname -r,
+  ip -br link, the iormesh check, the f3 snapshot heredoc (unchanged since
+  r5), the zrepl dump, test -e PINNED, the devices line, and guest true and
+  uname -a. r3 and r5 logged exact outputs of some of them at the same step,
+  for example W1b-admission.txt, W2-after.txt, W5b-admission.txt,
+  W2-iormesh.txt, W5b-links.txt and W5/uname.txt. Those runs were in another
+  host state: their own leftovers, no undo-w3, no nm-private. The chain's
+  states after undo-w3's apply were never reached on the lab.
+- undo-w3-components.txt's lines after "rc=0" in section 1 are not raw
+  output of rocky-iormesh-check.sh (it never prints "12 programs").
 """
 from pathlib import Path
 import hashlib
