@@ -28,6 +28,13 @@ type acceptApproval struct{}
 
 func (acceptApproval) VerifyApproval(em.Approval, em.Plan) error { return nil }
 
+// refuseApproval is a verifier that finds every signature bad.
+type refuseApproval struct{}
+
+var errBadSignature = errors.New("approval signature does not verify")
+
+func (refuseApproval) VerifyApproval(em.Approval, em.Plan) error { return errBadSignature }
+
 // applyRig is an enrolled registry, an admin audit file and what one
 // daemon lifetime builds over them. start() is a new lifetime over the
 // same files.
@@ -286,6 +293,8 @@ func TestApplyRefusals(t *testing.T) {
 			errNoApprovalVerifier.Error(), []string{"emergency-apply requested", "emergency-apply rejected"}},
 		{"no activation controller (the daemon's state)", func(_ *applyRig, c *emergencyCommand) { c.apply.effect = nil }, nil,
 			errNoActivationController.Error(), []string{"emergency-apply requested", "emergency-apply rejected"}},
+		{"verifier refuses the signature", func(_ *applyRig, c *emergencyCommand) { c.apply.approvals = refuseApproval{} }, nil,
+			errBadSignature.Error(), []string{"emergency-apply requested", "emergency-apply rejected"}},
 		{"expired window", nil, func(r *applyRig, d *doc) {
 			d.NotBefore, d.NotAfter = r.now.Add(-time.Hour).Format(time.RFC3339Nano), r.now.Format(time.RFC3339Nano)
 		}, "outside its execution window", []string{"emergency-apply requested", "emergency-apply rejected"}},

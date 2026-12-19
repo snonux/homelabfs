@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
@@ -52,10 +53,22 @@ func listening(addr string) bool {
 	return true
 }
 
-// passThrough is a decision that keeps the normal Authorizer.
+// gated stands for the gate's Authorizer: a value distinct from the normal
+// Authorizer it wraps, so a test can tell which one the endpoint got.
+type gated struct{ transport.Authorizer }
+
+func (g gated) Advertise() ([]byte, error) { return g.Authorizer.(transport.Negotiator).Advertise() }
+func (g gated) Negotiate(peer cluster.Identity, session fsapi.UUID, descriptor []byte) error {
+	return g.Authorizer.(transport.Negotiator).Negotiate(peer, session, descriptor)
+}
+
+// passThrough is a decision whose Authorizer wraps the normal one in gated.
 func passThrough(active bool, saw *transport.Authorizer, installed *bool, addr string, t *testing.T) *EmergencyBoot {
 	return &EmergencyBoot{Active: active,
-		Authorizer: func(normal transport.Authorizer) (transport.Authorizer, error) { *saw = normal; return normal, nil },
+		Authorizer: func(normal transport.Authorizer) (transport.Authorizer, error) {
+			*saw = normal
+			return gated{normal}, nil
+		},
 		Install: func(s EmergencySessions) error {
 			if s == nil || listening(addr) {
 				t.Error("Install ran without the endpoint or after it listened")
@@ -86,8 +99,9 @@ func TestBootGateAbsentKeepsNormalAuthorizer(t *testing.T) {
 }
 
 // The hook runs once the incarnation is fixed and before the listener; a
-// decision that is not active keeps the normal behaviour, with the
-// Authorizer the hook returned and Install called before Listen.
+// decision that is not active keeps the normal behaviour, the endpoint
+// gets the Authorizer the hook returned (not the normal one it was given),
+// and Install is called before Listen.
 func TestBootGateHookRunsBeforeListener(t *testing.T) {
 	cfg, addr := gateConfig(t, "")
 	var saw transport.Authorizer
@@ -108,7 +122,7 @@ func TestBootGateHookRunsBeforeListener(t *testing.T) {
 	if self != n.Identity() || !self.Incarnation.Valid() || self.Node != id(3) {
 		t.Fatalf("hook identity %+v, node %+v", self, n.Identity())
 	}
-	if got, ok := saw.(endpointAuthorizer); !ok || got.r != n.repl || !installed || n.authorizer != saw {
+	if got, ok := saw.(endpointAuthorizer); !ok || got.r != n.repl || !installed || n.authorizer != (gated{saw}) {
 		t.Fatalf("hook saw %#v, installed %v", saw, installed)
 	}
 	if installedAuthority, err := n.InstallAuthority(); installedAuthority || err != nil {
