@@ -2,11 +2,12 @@
 
 > **What:** part 1 of 3 of
 > [Storage core step S6b: torn-block exception with a durable L0 (m65)](../Storage-core-S6b-plan.md),
-> lines 44-319 of the old single file, moved unchanged except rebased links
+> lines 58-358 of the old single file, moved unchanged except rebased links
 > (task v55). **When:** for the crash model, the upgrade precondition, the
-> merge rule with Lemmas 0-5, the redo bucket, check U1, the guard bucket
-> s6b-open and the reader table. **Sections:** 0. Base and scope; 1. The rule;
-> 2. Where L0 lives. This summary is not normative; the text below decides.
+> merge rule with Lemmas 0-5, the redo bucket, check U1, the guard (s6b-open,
+> s6b-epoch) and its states, and the reader table. **Sections:** 0. Base and
+> scope; 1. The rule; 2. Where L0 lives. This summary is not normative; the
+> text below decides.
 
 <!-- moved text below, unchanged except rebased links (task v55) -->
 ## 0. Base and scope
@@ -50,8 +51,9 @@
   both sides (section 2):
   - check U1 stops S6b from continuing an epoch that an older binary
     wrote;
-  - the guard bucket `s6b-open` stops an S6a binary from opening an
-    epoch that S6b left with a suffix.
+  - the guard bucket `s6b-open`, put at every floored S6b start and kept
+    until a clean stop, stops an S6a binary from opening any epoch that
+    S6b may have left with a suffix.
 
 ## 1. The rule
 
@@ -123,9 +125,14 @@ otherwise.
   makes, to a payload or to the index. A pass that finds no bucket
   therefore knows that no **S6b** redo of P has changed anything. A redo of
   P by an older binary cannot have happened either:
-  - if an older binary wrote P, U1 refuses whenever a suffix remains;
-  - if S6b wrote P and left a suffix, `s6b-open` is present, so S6a
-    refuses to open the index (U3).
+  - when no guard is on disk (no `s6b-open`, no `s6b-epoch`), the last S6b
+    run ended in a clean stop with an empty suffix, or an older binary
+    wrote P. Any suffix then comes from an older binary, and U1 refuses it.
+    This covers order (b) of round 4;
+  - when the guard is on disk, S6a could not open the index after S6b put
+    it (U3). The guard is put at every floored S6b start before any frame
+    is appended and before any redo write, and also with every floored
+    record. Order (a) of round 4 is covered by this.
 
   So the stat is the length the killed normal run left.
 - *Lemma 2 (a normal run never shortens a file except by a suffix op).*
@@ -168,29 +175,47 @@ otherwise.
   closed, while either bucket exists.
 - **Guard bucket `s6b-open` (round 3; Q21).** It holds one key, `epoch`,
   the epoch of the record it was put with.
-  - **Put:** in the `Update` of every commit whose record names a floor,
-    whether C4 or the redo commit P+1, idempotently. The first floored
-    record and the bucket therefore become durable together, and no
-    floored S6b record exists without it.
-  - **Deleted:** only in the `Update` of a **clean-stop commit that leaves
-    the suffix empty**. `fsservice` closes the writer, then calls
-    `Store.CloseClean(end)` with the last frame of the journal. The final
-    commit's `Update` deletes `s6b-open` only when its record's `Through`
-    is exactly `end`. Otherwise the bucket stays.
+  - **The guard** is `s6b-open` and the Meta key `s6b-epoch` together.
+    For a floored record, S6b always puts or deletes the two in the same
+    `Update`.
+  - **Put (round 4, ii):** by the **guard put**, one synced `Update` at
+    every S6b start whose kept record names a floor. It runs after U1 and
+    the reader checks pass, before the L0 write (step 3a below), before
+    `NewWriter`, and so before any frame is appended or any redo write is
+    made (`storage.guard-put` after it). It is also put in the `Update` of
+    every floored commit (C4 and P+1), idempotently. The first floored
+    record and the guard therefore become durable together.
+  - **Deleted (round 4, i):** both keys, only in the `Update` of a
+    **clean-stop commit that leaves the suffix empty**. `fsservice` closes
+    the writer, then calls `Store.CloseClean(end)` with the last frame of
+    the journal. The final commit's `Update` writes the record and, only
+    when its `Through` is exactly `end`, puts neither key and deletes both.
+    When `Through` is not `end`, it is an ordinary floored commit and puts
+    both.
   - **Never deleted** by `Close` or `Abandon`, by a failed or refused
     start, by the redo commit P+1, or by any commit with a suffix left.
-  - **Effect:** after any S6b crash (SIGKILL, power cut, failed close) the
-    bucket is on disk, so S6a refuses the index and no S6a redo over an
-    S6b record can start (U3). After a clean S6b stop the bucket is gone,
-    S6a may open, and anything S6a then commits leaves `s6b-epoch` stale,
-    which U1 catches.
+  - **Effect:**
+    - After any S6b start on a floored record, until its clean stop, the
+      guard is on disk. S6a refuses the index (U3, U6), so no S6a redo
+      over an S6b record can start.
+    - After a clean S6b stop, neither key is on disk. S6a may open, but
+      any suffix S6a then leaves, committed or not, meets a missing key,
+      and U1 refuses it (U7).
   - **Remedy text in S6a's refusal path:** none, because S6a cannot be
     changed. In S6b's docs and start line: "start S6b to a clean stop, then
     downgrade". The `redo` bucket uses the same remedy.
-  - **Reader (S6b, floor set):** a missing `s6b-open` is legitimate only
-    after a clean stop. U1 then sees the suffix empty, or `s6b-epoch`
-    stale. A present `s6b-open` whose record names no floor is refused
-    (corrupt), because floors never go back to none.
+  - **Reader (S6b, floor set), the guard states:**
+
+    | `s6b-open` | `s6b-epoch` | suffix | Meaning and action |
+    |---|---|---|---|
+    | present | = P | any | S6b ran since its last clean stop (or crashed): continue (redo or open); the guard put is a no-op |
+    | absent | absent | empty | clean stop (S6b's, or an older binary's): open; the guard put writes both |
+    | absent | absent | not empty | an older binary wrote it, or wrote a suffix after a clean stop: **refuse (U1)** |
+    | absent | present | any | corrupt: S6b deletes both together; refuse |
+    | present | absent or ≠ P | any | corrupt: S6b puts both together; refuse |
+
+    A present `s6b-open` whose record names no floor is refused as corrupt,
+    because floors never go back to none.
 - **Index API (commit 1).**
   - `Writer` gains `DeleteBucket(name)`, for optional buckets only, on
     bolt and on `index.Model`.
@@ -199,23 +224,20 @@ otherwise.
     on a Model-backed store would be dropped at commit without an error.
 - **Meta keys** (read by key only, outside every digest):
   - `redo-unverified`: the last redo's total.
-  - `s6b-epoch` (round 2): the epoch of the record it was put with. S6b
-    puts it in every commit `Update` that writes a record (C4 and P+1), so
-    under S6b it always equals the kept record's epoch. An S6a commit
-    leaves it behind.
+  - `s6b-epoch` (round 2, round 4): the epoch of the kept record when it
+    was put. S6b puts it at the guard put and in every commit `Update` that
+    writes a record, except a clean-stop commit with an empty suffix,
+    which deletes it. While present, it therefore equals the kept record's
+    epoch. An S6a commit does not touch it, but S6a can only run when it
+    is absent (U3).
 - **Check U1 (upgrade, floor set, after R5, before anything is written).**
-  The start is refused when all three hold:
-  - there is no `redo` bucket;
-  - `s6b-epoch` is missing or differs from the kept record's epoch;
-  - the suffix is not empty.
-
-  The reason given is "floored epoch P was written by an older binary and
-  has a suffix to redo; finish it under that binary to a clean stop, or
-  discard the workspace". With an empty suffix there is no redo, so the
-  start opens and the next commit writes the key. This catches every S6a
-  record with a suffix, including an S6a redo after S6a commits. What it
-  cannot see, an S6a redo begun over a record that S6b wrote, cannot start
-  at all: `s6b-open` makes S6a refuse the index (U3).
+  The start is refused when there is no guard (no `s6b-open`, no
+  `s6b-epoch`) and the suffix is not empty (row 3 of the table above). The
+  reason given is "floored epoch P has a suffix that an older binary left;
+  finish it under that binary to a clean stop, or discard the workspace".
+  This holds whether that binary wrote P or S6b did before a clean stop,
+  and whether the older binary committed or not. With an empty suffix
+  there is no redo: the start opens, and the guard put writes both keys.
 - **Downgrade note.** An S6a binary neither shows `redo-unverified` nor
   keeps it current, and the next S6b redo commit overwrites it. An earlier
   redo's residual then survives only in its logged
@@ -243,7 +265,10 @@ otherwise.
 - **Write order (first pass of epoch P, floor set).**
   1. J0: sync every segment file holding a frame after P's mark, then the
      journal directory (`recover.journal-synced`).
-  2. R2 to R5 as today; nothing is written.
+  2. R2 to R5 as today; then U1 and the reader checks. Nothing is written.
+  2a. The **guard put** (above): one synced `Update` with `s6b-open` and
+     `s6b-epoch` = P (`storage.guard-put`). With an empty suffix the start
+     goes on to `NewWriter` from here.
   3. Build the suffix plan; stat every `x` in `X`. This is Lpass
      (`recover.l0-scanned`).
   4. One `ix.Update` puts the header, every L0 entry and `\x02pass = 1`
@@ -278,7 +303,8 @@ otherwise.
   | `absent` for an `x` that the plan creates or reclaims | accepted (rule 1) |
   | an acceptance record for an object not in `X`, or of another epoch | refuse: "redo acceptance record corrupt" |
   | `\x03count` differs from the number of acceptance records | refuse: "redo acceptance records lost" |
-  | no bucket, `s6b-epoch` missing or stale, suffix not empty (U1) | refuse: "floored epoch P was written by an older binary" |
+  | no guard (`s6b-open` and `s6b-epoch` both absent), suffix not empty (U1) | refuse: "floored epoch P has a suffix that an older binary left" |
+  | half a guard (one of `s6b-open`, `s6b-epoch` present, or the epoch not P) | refuse: corrupt guard |
   | bucket present while the record names no floor | refuse; with no floor this leads to the K3 rebuild |
   | `s6b-open` present while the record names no floor | refuse: corrupt (floors never go back to none) |
 

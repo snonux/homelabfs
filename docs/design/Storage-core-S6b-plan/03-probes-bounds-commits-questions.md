@@ -2,7 +2,7 @@
 
 > **What:** part 3 of 3 of
 > [Storage core step S6b: torn-block exception with a durable L0 (m65)](../Storage-core-S6b-plan.md),
-> lines 560-748 of the old single file, moved unchanged except rebased links
+> lines 613-810 of the old single file, moved unchanged except rebased links
 > (task v55). **When:** for the reviewer's probes on paper, the reopen-time
 > bound and when Trim may go on, the commit order and Q1-Q21. **Sections:** 5.
 > The probes on paper; 6. Bounded reopen time, and when Trim may go on; 7.
@@ -99,12 +99,17 @@ together. Trim stays off by default throughout.
    `Layout.Optional` with `redo`, `Writer.DeleteBucket` on bolt and the
    Model, and `Model.commit` over the optional buckets. Every record commit
    puts `s6b-epoch`, and every floored record commit puts `s6b-open`.
-   `Store.CloseClean(end)` deletes `s6b-open` only when the suffix is empty,
-   with the point `storage.close-committed`, and the cases U3-U5 arrive
-   with it. Red: `TestLayoutOptionalRedoBucket` and
-   `plant/downgrade-after-crash`; M-o, M-p and M-q die. On disk: one Meta
-   key, plus the guard bucket on floored volumes only (Trim on). No bucket
-   is created at open.
+   The guard put runs at every floored start (after U1, before `NewWriter`,
+   point `storage.guard-put`). `Store.CloseClean(end)` deletes both keys
+   only when the suffix is empty (point `storage.close-committed`). U1 and
+   the guard-state table come in here too, and so do the cases U1-U8.
+   - Red: `TestLayoutOptionalRedoBucket`, `plant/downgrade-after-crash`,
+     `before_apply#1/restart-after-clean/trim` and
+     `plant/s6a-suffix-after-clean-stop`.
+   - M-n, M-o, M-p, M-q, M-r and M-s die.
+   - On disk: one Meta key, plus the guard bucket on floored volumes only
+     (Trim on). Open itself creates no bucket: the guard put is a start
+     step of S6b's floored start.
 2. **J0.** Sync the suffix segments and the directory before R2, floor set,
    with `recover.journal-synced` and its cases. Red:
    `TestRedoAfterUnsyncedTailDropped`; M-k dies.
@@ -115,9 +120,9 @@ together. Trim stays off by default throughout.
    creates, reclaims, skipped duplicates and the end mark; M-l dies.
 5. **Durable L0, no exception yet.** The section 2 write order, the seal
    guard, the pass counter, the running count, U1, the cleanup in P+1, the
-   points `l0-*`, and the cases P1-P4, F1, R1, R2, R4, U1 and K0-K3 (without the merge, these use a
+   points `l0-*`, and the cases P1-P4, F1, R1, R2, R4 and K0-K3 (without the merge, these use a
    workload with no torn block). Red: `TestRedoL0WrittenOnceAndDropped`;
-   M-f, M-g, M-h, M-m and M-n die.
+   M-f, M-g, M-h and M-m die.
 6. **Tightened 1a.** `payload-recreated`, F2, C1-C3, D2. Red:
    `TestRecreateNeedsALaterReclaim`.
 7. **The merge rule, durable acceptances and every remaining case.** Rules
@@ -186,12 +191,16 @@ Review is asked for only when commit 7 is green.
   needs its own power-cut run first.
 - **Q21 Upgrade and downgrade (code rules).** Neither binary may redo a
   floored epoch the other one left with a suffix:
-  - **S6a to S6b:** U1 refuses a floored start whose `s6b-epoch` is missing
-    or stale while a suffix remains. The remedy is to run S6a to a clean
-    stop, or discard the workspace.
-  - **S6b to S6a:** the guard bucket `s6b-open` makes S6a refuse the index
-    (`ErrVersion`) until S6b has stopped cleanly with an empty suffix
-    (U3). The remedy is to start S6b to a clean stop, then downgrade.
+  - **The guard:** `s6b-open` and `s6b-epoch` together. S6b puts it at
+    every floored start before any frame and with every floored commit,
+    and deletes it only at a clean stop with an empty suffix (round 4).
+  - **S6a to S6b:** U1 refuses a floored start with no guard and a
+    non-empty suffix, whether the older binary wrote P or only the suffix
+    after a clean S6b stop. The remedy is to run S6a to a clean stop, or to
+    discard the workspace.
+  - **S6b to S6a:** the guard makes S6a refuse the index (`ErrVersion`)
+    from S6b's first floored start until its clean stop (U3, U6b). The
+    remedy is to start S6b to a clean stop, then downgrade.
 
   The rule is fail closed both ways, and it affects tests and lab volumes
   only, since floors need Trim. The marker does not have to be read by

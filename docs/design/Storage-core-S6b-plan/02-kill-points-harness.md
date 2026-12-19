@@ -2,7 +2,7 @@
 
 > **What:** part 2 of 3 of
 > [Storage core step S6b: torn-block exception with a durable L0 (m65)](../Storage-core-S6b-plan.md),
-> lines 320-559 of the old single file, moved unchanged except rebased links
+> lines 359-612 of the old single file, moved unchanged except rebased links
 > (task v55). **When:** for every kill point (E, U, J, P, F, A, R, T, C, K, D
 > rows) and its named harness case, in-process test and mutant. **Sections:**
 > 3. Kill points; 4. Crash harness cases. This summary is not normative; the
@@ -38,11 +38,15 @@ in `failpoint.StorageNames()`.
 
 | # | Point | On disk | Next start | Why safe |
 |---|---|---|---|---|
-| U1 | the first S6b start on a floored epoch whose record an older binary wrote (no `s6b-epoch`, or a stale one), with a suffix; also after a partial S6a redo | no bucket, an old or missing key, maybe S6a's partial redo writes | refused before anything is written, every file kept (check U1) | Lemma 1 holds only for S6b redos; U1 keeps S6b from taking such a state as pass 1 |
-| U2 | the same with an empty suffix (a clean S6a stop) | no redo to do | opens; the next commit writes `s6b-epoch` | no L0 is needed |
-| U3 | S6b wrote floored record P and crashed with a suffix (any kill, any time); then a downgrade | `s6b-open` present, record P, the suffix | **S6a refuses (`ErrVersion`), every file kept**; after the remedy (S6b to a clean stop) S6a opens | no S6a redo over an S6b record can start |
-| U4 | `storage.close-committed` *new*, after the clean-stop commit | no `s6b-open` (suffix empty) or `s6b-open` (suffix left) | S6b opens; S6a opens only in the first case | the bucket is deleted only with an empty suffix |
-| U5 | a kill during the clean-stop commit (`storage.commit-pages` at close) | bbolt keeps the old meta: `s6b-open` present | S6b opens; S6a refuses | all or nothing |
+| U1 | the first S6b start on a floored epoch whose record an older binary wrote, with a suffix; also after a partial S6a redo | no guard, maybe S6a's partial redo writes | refused before anything is written, every file kept (check U1) | Lemma 1 holds only for S6b redos; U1 keeps S6b from taking such a state as pass 1 |
+| U2 | the same with an empty suffix (a clean S6a or S6b stop) | no guard, no redo to do | opens; the guard put writes both keys before `NewWriter` | no L0 is needed |
+| U3 | S6b started on (or wrote) floored record P and crashed with a suffix (any kill, any time); then a downgrade | guard present, record P, the suffix | **S6a refuses (`ErrVersion`), every file kept**; after the remedy (S6b to a clean stop) S6a opens | no S6a redo over an S6b record can start |
+| U4 | `storage.close-committed` *new*, after the clean-stop commit | suffix empty: neither key; suffix left: both keys | S6b opens; S6a opens only in the first case | the guard is deleted only with an empty suffix |
+| U5 | a kill during the clean-stop commit (`storage.commit-pages` at close) | bbolt keeps the old meta: guard present | S6b opens; S6a refuses | all or nothing |
+| U6 | order (a): after a clean stop, S6b starts again; a kill before or at `storage.guard-put` *new* | no guard, record P, no new frame (nothing appends before the guard put) | S6b: U2 again, opens; S6a: opens, and the suffix is empty | no frame exists without the guard |
+| U6b | order (a): a kill after `storage.guard-put`, before the first frame or any time before the first floored commit | guard present (epoch P), record P, maybe a suffix | S6b continues (row 1 of the guard table); **S6a refuses** | the guard precedes every frame |
+| U7 | order (b): after a clean S6b stop, S6a runs, writes a suffix, and crashes before any commit, maybe after part of a redo of P | no guard, record P (S6b's), a suffix | **S6b refuses (U1)**, every file kept | the clean stop deleted `s6b-epoch`, so S6a's suffix meets a missing key |
+| U8 | the guard put itself, a power cut during it | bbolt keeps the old meta: no guard | as U6 | all or nothing |
 
 **Pass 1 of epoch P, until the first change.**
 
@@ -157,8 +161,13 @@ New arms:
 | E5 | `commit-floor-chosen` with Trim (the existing 4 cases); new `commit-pages#1/live/trim`, `commit-meta#1/live/trim`, `commit-reread#1/live/trim`, `layer-dropped#1/live/trim`, `cut#1/live/trim`, `apply-overlay-built#1/live/trim`, `apply-merged#1/live/trim`, `before_apply#13/live/trim`, `after_apply#13/live/trim` | opens |
 | E5 + E1 | `commit-pages#1/held/trim`, `commit-meta#1/held/trim`, `commit-reread#1/held/trim`, `layer-dropped#1/held/trim`, `commit-floor-chosen#1/held/trim` (held at `payload-written`) | opens; count ≥ 1 |
 | E5 + E3 | `commit-meta#1/held-truncate/trim`, `layer-dropped#1/held-truncate/trim` (held at `truncate-cut`, down) | opens; count ≥ 1 |
-| U1 | `plant/upgrade-from-s6a` (after a kill mid-rewrite, the parent deletes `s6b-epoch`: a record an older binary wrote, with a suffix) | refused, reason U1, every file kept |
-| U1 | `plant/upgrade-from-s6a-clean` (`s6b-epoch` deleted after a clean stop: empty suffix) | opens; the next commit writes the key |
+| U1 | `plant/upgrade-from-s6a` (after a kill mid-rewrite, the parent deletes both `s6b-open` and `s6b-epoch`: a record an older binary wrote, with a suffix) | refused, reason U1, every file kept |
+| U1 (corrupt) | `plant/guard-half` (delete only `s6b-open`, then only `s6b-epoch`) | refused as corrupt, every file kept |
+| U2 | `plant/upgrade-from-s6a-clean` (a clean stop: neither key, empty suffix) | opens; the guard put writes both keys before the first frame |
+| U6 | `guard-put#1/restart-after-clean/trim` (kill at the guard put of a restart after a clean stop) | opens under S6b; the guard is present after the kill, so the S6a layout refuses |
+| U6, U6b | `before_apply#1/restart-after-clean/trim` (restart after a clean stop, killed at the first apply) | opens under S6b; the S6a layout refuses |
+| U7 | `plant/s6a-suffix-after-clean-stop` (after a clean S6b stop, an S6a-mode store, a test option that never touches the guard, accepts writes and is killed before any commit; a second variant also runs part of a redo of P and is killed) | S6b refuses with U1, every file kept |
+| U8 | in-process `TestGuardPutPowerCut` (`vfs.Simulator` crash inside the guard put) | as U6: opens; no frame was appended |
 | U3 | `plant/downgrade-after-crash` (after a mid-run kill under S6b, and again after a kill in the redo after P+1, the parent opens `index.db` with the S6a layout, V2 without `Optional`) | refused (`ErrVersion`); `index.db` and every payload byte-identical before and after |
 | U3 | `plant/downgrade-after-clean-stop` (S6b stopped cleanly, journal end = record `Through`) | the S6a layout opens; then `plant/upgrade-from-s6a-clean` applies |
 | U4, U5 | `close-committed#1/live/trim`, `commit-pages#close/live/trim` | opens under S6b; `s6b-open` absent after U4 with an empty suffix, present after U5 |
@@ -227,7 +236,9 @@ because SIGKILL cannot drop page-cache data):
   - the S6a layout refuses while either one exists;
   - the S6a layout opens once both are gone (after a clean stop);
   - `Recount` ignores both buckets and the Meta keys;
-  - `s6b-open` is put in the same `Update` as a floored record;
+  - `s6b-open` and `s6b-epoch` are put in the same `Update` as a floored
+    record and by the guard put, and both are deleted by a clean stop with
+    an empty suffix;
   - on `index.Model`, puts to `redo` survive commit and `DeleteBucket`
     removes them;
   - `\x03count` is compared: a deleted record refuses.
@@ -245,6 +256,9 @@ although the plan creates x. M-n: U1 removed (`upgrade-from-s6a` opens).
 M-o: `Model.commit` without `Optional`. M-p: `s6b-open` deleted at
 `Close` or at any commit with a suffix left. M-q: `s6b-open` never written.
 Both M-p and M-q make `plant/downgrade-after-crash` open, so both must die.
+M-r: no guard put at start, so `before_apply#1/restart-after-clean/trim`
+opens under the S6a layout. M-s: `s6b-epoch` kept at a clean stop, so
+`plant/s6a-suffix-after-clean-stop` opens. Both must die.
 M2a-c (status, log and expvar) must die as well. `TestCrashSeedsReuse`
 draws the new points too: every third seed runs with Trim on and a `redo2`
 second kill.
