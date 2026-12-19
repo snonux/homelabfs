@@ -363,6 +363,138 @@ Passed in this round: `557b46b3` and `983ba9ed`. Blocked: C3 (items 1, 2)
 and C5 (item 3). All three are missing tests; I found no wrong behaviour in
 the code as written.
 
+## Review round 3: C4 (c40f4b18), the round-2 fixes (f3030e74), C1-C5 as a unit
+
+Reviewed on `claude/worker-card-task-q0nu48` at `f3030e7`. Host `vm`; no
+`ask`, no `crap-check.sh` (not run, not a blocker).
+
+```text
+Review round 3 for task e65
+Checks run:
+  - go build ./..., go vet over the 13 packages that depend on the changed
+    packages (go list -deps -test), gofmt: clean.
+  - go test -race -count=1 over those 13: 7 ok (controlledruntime 976 s,
+    normalnode, hostreg, launchverify, fencebroker, retained9plab,
+    runtimeprep); daemoncli failed once in TestNFSServeRefuseAll
+    (nfsfail_test.go:284, "bind: address already in use"), the known NFS
+    port flake, a fourth test this time and with no daemoncli mutant
+    running. daemoncli -race alone, twice: ok, ok.
+  - launchverify, fencebroker, hostreg, normalnode, daemoncli as uid 65534:
+    all PASS.
+  - Trial merge with origin/main (43 commits ahead of the merge base):
+    clean; build and vet clean; daemoncli, emergency/..., normalnode,
+    fencebroker, admin/... pass; doc size and index checks pass.
+  - Docs on the task branch: check_doc_size --base, doc_index check,
+    check_links: OK. Lost tests against 5b92be8: 0 (10 added). No golden,
+    v1/E2 format, Takeover or Emergency-format spec, takeover code or
+    fencebroker/codec file in the diff; fencebroker gains only
+    guardread.go and its test.
+  - golangci-lint: NOT RUN (go1.25 binary, go1.26 module).
+  - Item 2, f3030e74, each fix checked with its mutant:
+    endpoint keeps the plain Authorizer: killed by
+    TestBootGateHookRunsBeforeListener (emergency_gate_test.go:126);
+    WriteWitness error ignored: killed by
+    TestBootRefusesWhenWitnessNotPersisted (boot_witness_test.go:63);
+    VerifyApproval removed: killed by TestApplyRefusals "verifier refuses
+    the signature" (emergency_apply_test.go:334); Admit before
+    VerifyApproval: killed by the same row (:341). All three round-2
+    blockers are closed.
+  - Item 1, C4. Refusal rows: 32 counted in TestLaunchVerifierRefusals.
+    Mutants: 28 run, 25 killed, 2 equivalent, 1 survived (blocking 1).
+    Killed: recovery := generation; run pin; attestation count; target
+    check removed whole; tombstone against the attested binding; guard
+    revision only; guard digest only; artifact length and digest; allowlist
+    pin; key pin; policy pin; mechanism; host boot; form-2 binding; request
+    domain; evidence union of generations and views; any verifier version;
+    incomplete pins; duplicate VM; trailing set bytes; ReadGuard VM;
+    ReadGuard revocation; unvalidated binding in hostreg.
+    Equivalent: domain.Launch against the old launch (Plan.Validate already
+    refuses it, control_plan.go:271); target VM alone (the codec's
+    enrolment check ties VM to node).
+    Survived but minor: a node with two enrolled targets accepted.
+  - Recovery pin, judged against the specs. Takeover part 9 defines the
+    request field only as "recovery UUID"; in form 1 it is the attempt
+    UUID (Takeover part 5, l.411). Emergency-format part 2 (l.126-139)
+    defines the form-2 binding and says nothing about run or recovery.
+    The Plan's transition is the emergency's per-attempt identifier, and
+    LaunchEvidence carries the same transition, so "recovery = Plan
+    transition" is the direct analogue of form 1. The other candidate, the
+    Plan's generation, names the result and not the attempt. The choice
+    cannot weaken the check: the request also binds the exact Plan
+    ObjectRef, and a wrong value refuses (row "recovery is not the plan's
+    transition"; the recovery := generation mutant is killed). I accept
+    it. It is marked as a delegated default in the wiring spec; a spec
+    sentence in Takeover part 9 should fix it when the owner confirms.
+  - Off by default: C4 adds no key. No non-test code calls
+    Installed.LaunchVerifier, launchverify.New, PlanGuard or ReadGuard
+    (grep over internal and cmd). The daemon still has no guard source, so
+    every start with the boot-gate key refuses, and apply still has no
+    verifier. New with a missing pin or a nil store returns the refusing
+    default (TestVerifierComesOnlyFromPins).
+  - Broker read API: Getter has only Get; AttestationPath and ReadGuard
+    wrap existing unexported helpers and write nothing. ReadGuard refuses
+    a missing tombstone, a corrupt one, one of another VM and one that
+    does not revoke the launch (TestReadGuard, two mutants killed).
+  - Item 3, C1-C5 as a unit. Six keys, all absent by default, each needing
+    the one before it and all_origin (TestEmergencyKeysNeedAllOrigin, six
+    rows; TestW1KeysAbsentChangeNothing and TestNFSKeysAbsentChangeNothing
+    carry all six names). Without keys the start is as on main. With all
+    keys the daemon refuses at the guard. Nothing in C1-C5 mutates the
+    registry: no signer, no Reconcile caller, apply rejected. Safe to
+    merge once the two items below are fixed.
+BLOCKING:
+  1. C4, internal/emergency/launchverify/verify.go:346, untested rule.
+     Replacing `r.Target.Launch != codecLaunch(launch)` by a comparison of
+     the node alone passes the whole launchverify package. No row has an
+     attestation for the right node and VM but another incarnation or
+     launch ID; "one attestation twice" and "another order" both differ in
+     the node. Rule 1 of the C4 defaults says the request targets exactly
+     old launch i, "same incarnation and launch", and a tombstone revokes
+     by incarnation or launch ID (fencebroker/records.go:141), so the later
+     checks do not fully stand in for it. Fix: one row, same node and VM,
+     another incarnation (and one with another launch ID), expecting
+     "attestation covers another launch".
+  2. docs/design/Emergency-EW1b-plan.md:16-17, false status. Section 0
+     still says "Plan only: nothing here is implemented", and the plan
+     nowhere says that C6 to C9 are not written and wait for the broker's
+     file store (W9). Only the wiring spec says it
+     (Emergency-daemon-wiring.md:150-157). The plan's Q3 and step C6 read
+     as if C6 follows with test seams. The plan is at 596 of 600 lines, so
+     replace the two lines of section 0: C1-C5 implemented, off by
+     default; C6-C9 not written, waiting for W9 (and C9 for plan Q1); link
+     to the wiring spec.
+NON-BLOCKING:
+  1. Guard revision as a sum. It only grows for a fixed set of VMs, but a
+     later Plan that fences fewer VMs derives a lower value than an
+     earlier one. The boot gate refuses a guard below its witness, so this
+     fails closed, but it could block a legitimate later launch. To decide
+     before C6 binds this value into the frontier and the witness.
+  2. The attestation set is a new small container format, and a
+     LaunchEvidence `attestation` Artifact now means a set. It is recorded
+     as a delegated default in the wiring spec only; Emergency-format part
+     2 still describes one attestation. A cross-reference there belongs to
+     the owner's confirmation.
+  3. vmOf accepts nothing but exactly one enrolled target per node; the
+     "two targets" case is not pinned.
+  4. VerifyLaunchEvidence is 66 lines.
+  5. C4's red was observed with New stubbed to the refusing default, after
+     a draft existed (disclosed). Sound as evidence that the test depends
+     on the verifier; again not a test written first.
+  6. Still open from round 2 and listed by the worker: binding member
+     count and order, sync-drop mutants (crash harness), replay file owner
+     check, comment wording, functions over 50 lines.
+  7. The NFS port flake now fails about one multi-package run in one. It
+     makes every full race run of daemoncli look red; worth a task of its
+     own before the merge gate depends on it.
+  8. The merger should rerun the race set on the merge result; I ran only
+     the near packages without -race on a trial merge.
+Verdict: BLOCKED
+```
+
+Both blocking items are small: one test row pair and a two-line status
+replacement. The round-2 blockers are closed, and I found no wrong
+behaviour in C1 to C5.
+
 ---
 
 # Earlier rounds on this branch: the plan-only phase of e65 (kept unchanged)
