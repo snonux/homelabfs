@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-19 01:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-19 02:09Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -326,3 +326,4 @@ working mount.
 | 12-18 23:05 | work restarted at 21:45Z on Paul's word (he has a usage reset for the morning); lab fix for W5b written, in review; S6 round 3 fixed, third safety review running; plan for the rest of emergency mode (e65) merged, coding started | weekly usage 91%; work pauses cleanly if it runs out before the reset | my usage limits withdrawn |
 | 12-18 23:35 | S6 failed its third safety review; lab fix for W5b back from review with two points (one: the plan expected the private card down, but the link comes up anyway) | **loop cut**: three review rounds found three ways for S6's handling of half-written blocks to accept a lost data file | S6 split: S6a (trim without that handling; any mismatch refuses; off by default) merges after a short review; S6b (the handling, with its own plan, safety review and kill tests at every restart point) later. Until S6b, trim stays off and reopen time stays unbounded |
 | 12-19 01:35 | S6a merged (trim of old journal history, off by default; refuses on any mismatch; not for use outside tests until S6b); lab fix for W5b in review round 3; e65 paused | weekly usage about 95%: no lab attempt before Paul's reset | told the main agent to spend the rest on the lab fix and S6a |
+| 12-19 02:09 | lab fix for W5b merged after review round 3 (private card left alone by NetworkManager, startup check, undo of attempt 5's leftovers, W0 reads what later steps need); S6a's test run green (agent's report; one known load-sensitive test, l65) | **paused for the weekly usage reset** (about 95% used); no cloud session running; lab in attempt 5's recorded state | next after the reset: undo dry run and apply, W0 a sixth time, then the window |
