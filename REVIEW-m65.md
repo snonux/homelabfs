@@ -551,3 +551,105 @@ runs: the four checks asked pass, and verify passes. The window after a
 clean stop is still open. Put both keys at every floored S6b start and
 delete both at a clean stop, with the two cases and mutants above.
 ```
+
+```
+Review round 5 (m65, S6b plan: c856624, the source; 55ffd67, the re-split):
+re-check of the round-4 hole
+
+Checks run
+- `split_doc.py verify docs/design/Storage-core-S6b-plan.md` at 55ffd67:
+  OK. 57 kept plus 753 moved lines equal the 810 source lines at
+  c8566246, in 3 parts. Every old anchor resolves, and the links in 8
+  files resolve.
+- `doc_index.py check`, `check_doc_size.py` and `check_links.py --live`:
+  OK.
+- Read 01 §1 (Lemma 1), §2 (the guard, the guard-state table, the Meta
+  keys, U1, the write order and the reader), 02 rows U1-U8 with their
+  cases and mutants, and 03 (commit 1 and Q21).
+- Reused: checkpoint records are written only at committer.go:127, and
+  checkExisting refuses an unknown bucket with ErrVersion.
+
+The points asked
+1. One guard, always put or deleted in one Update: yes.
+   - The guard is `s6b-open` and `s6b-epoch` together. S6b always puts or
+     deletes the two in the same Update.
+   - Half a guard (either one alone, or an epoch other than P) is refused
+     as corrupt, in both the guard table and the reader table.
+2. A clean stop deletes both: yes.
+   - CloseClean(end) runs after the writer is closed. Only when Through is
+     exactly end does its Update put neither key and delete both;
+     otherwise it is an ordinary floored commit that puts both.
+   - This also settles round 4's non-blocking note: the delete wins.
+3. The guard put at every floored start: yes.
+   - It is step 2a, one synced Update (`storage.guard-put` after it).
+   - It runs after J0, R2-R5, U1 and the reader checks, and before the L0
+     write (steps 3-4), NewWriter, any frame and any redo write.
+   - With an empty suffix the start goes from here to NewWriter.
+   - A power cut inside it (U8) leaves the old meta, which is handled
+     as U6.
+4. The guard-state table is complete: all five rows are listed, for a set
+   floor.
+
+   | open    | epoch    | suffix    | action               |
+   |---------|----------|-----------|----------------------|
+   | present | P        | any       | continue             |
+   | absent  | absent   | empty     | open, then put       |
+   | absent  | absent   | not empty | refuse (U1)          |
+   | absent  | present  | any       | refuse, corrupt      |
+   | present | absent/≠P| any       | refuse, corrupt      |
+
+   A guard present while the record names no floor is refused as well.
+   - Order (a), S6b restarts after a clean stop and is killed:
+     - Before the guard put, no frame exists, so both binaries open (U6).
+     - After it, the guard is on disk: S6b continues, and the S6a layout
+       refuses (U6b).
+     - The round-4 hole is closed.
+   - Order (b), S6a runs after a clean S6b stop and crashes with a
+     suffix, committed or not, and with or without part of a redo:
+     there is no guard and the suffix is not empty, so S6b refuses (U1)
+     and keeps every file (U7). The hole is closed.
+5. The new cases exist, with expected outcomes:
+   - `guard-put#1/restart-after-clean/trim` and
+     `before_apply#1/restart-after-clean/trim` (U6, U6b);
+   - `plant/s6a-suffix-after-clean-stop` and its redo variant (U7);
+   - in-process TestGuardPutPowerCut (U8);
+   - `plant/guard-half` (corrupt);
+   - M-r and M-s, each tied to the case that kills it, both in commit 1
+     with M-n to M-q.
+
+One more attempt to get round the guard; none worked.
+- A frame appended after CloseClean: the writer is closed before `end` is
+  read, so CloseClean's empty-suffix test sees every frame.
+- A frame appended before the guard put, at start: only NewWriter appends,
+  and it comes after step 2a. Segment recovery only cuts a torn tail.
+- A refusal after the guard put (a reader or T1 refusal mid-pass): the
+  guard stays, so S6a stays refused. This fails closed.
+- The first floored record: it is put in the same Update as the guard, so
+  no floored record is ever without its guard.
+- An S6a commit after a clean S6b stop: the keys stay absent, so a suffix
+  refuses and an empty suffix opens. The procedural remedy is now a code
+  rule.
+- An S6a redo bucket left in flight: none exists. The `redo` bucket is
+  S6b's, and S6a refuses it.
+- An unfloored epoch: it is outside Lemma 1, and the no-floor path is the
+  existing S6a rules plus the K3 rebuild (Q2).
+
+BLOCKING
+- None.
+
+NON-BLOCKING
+- U6's row says "a kill before or at `storage.guard-put`: no guard". The
+  point fires after the guard Update (01 §2), and the case
+  `guard-put#1/restart-after-clean/trim` expects the guard present, so the
+  S6a layout refuses. The case is right. Reword the row to "before the
+  guard put (U8 or earlier): no guard; at the point: as U6b".
+- `plant/guard-half` deletes one key at a time, but it does not plant
+  `s6b-open` present with `s6b-epoch` ≠ P. A missing epoch compare would
+  survive. Add `plant/guard-stale-epoch` (expected: refused as corrupt,
+  every file kept). This state is reachable only through corruption.
+
+Verdict: PASS. The round-4 hole is closed: the guard is put at every
+floored start before any frame, and a clean stop deletes both keys. The
+guard table is complete, orders (a) and (b) refuse or open correctly, and
+the cases and mutants are named. Two wording and plant nits remain.
+```
