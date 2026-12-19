@@ -687,6 +687,26 @@ class Serve(unittest.TestCase):
         self.assertEqual(p.returncode, 1)
         self.assertIn('exists (W4 STOP)', p.stderr)
 
+    def test_dry_runs_check_an_existing_staged_binary(self):
+        """Only checks on what --apply itself makes may be skipped (REVIEW-a55b
+        round 6): a staged binary that exists is checked in a dry run too."""
+        good = sha(self.binary)
+        (self.rundir / 'bin.sha256').write_text(good + '\n')
+        with self.binary.open('a') as f:
+            f.write('# changed after W4\n')
+        p = self.sv('volume-init', '--bin-sha', good)
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn('bin/homelabfs does not match --bin-sha', p.stderr)
+        p = self.sv('start')
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn('bin/homelabfs does not match the reviewed SHA-256', p.stderr)
+        self.assertFalse(self.vol.exists())
+        self.binary.unlink()
+        for args in (('volume-init', '--bin-sha', good), ('start',)):
+            p = self.sv(*args)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn('(made with --apply; checked then)', p.stdout)
+
     def test_fail_and_hold_need_the_declaration(self):
         self.init()
         (self.r.fake / 'no-f4g').touch()

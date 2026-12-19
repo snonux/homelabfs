@@ -45,9 +45,13 @@ W1 to W5b passed. Rocky started with the second NIC at `0:5:1`, and
   - `lan-unpin` removes the drop-in (journal `nm-unconf`). It is refused while
     the card is present, and it removes only content this run wrote.
 - **D3, the W5b boot check.** New read-only `nfs7-rocky.sh boot-check`, run
-  after `lan-check --with-nic`. While wait-online is still activating, it
-  waits up to `HFS_NFS7_BOOT_WAIT` (120 s). Then it requires:
-  - no NM connection on the private card;
+  after `lan-check --with-nic`. While wait-online or wg0 is still
+  activating, it waits up to `HFS_NFS7_BOOT_WAIT` (120 s). Then it requires:
+  - no NM connection and no IPv4 address on the private card. The link may
+    be UP: the card is not unmanaged, and in r5 NM raised it before it
+    started any profile (`W5b-rocky-after.txt`: carrier connected, then
+    `disconnected`). §6 W5b says the same; r5's "expects … down" no longer
+    applies;
   - the card's MTU is 1500;
   - `NetworkManager-wait-online` is active with result success, and took
     less than 30 s from start to exit (the unit did not fail);
@@ -59,7 +63,9 @@ W1 to W5b passed. Rocky started with the second NIC at `0:5:1`, and
   `nfs7-window.sh undo-w3 --run R6 --from nfs7-20261218-r5 [--apply]`, run
   under r6's reviewed fill before r6's W0. Rationale: W0 stops on the
   `network1` keys and the switch, and adopting them would weaken W0's checks.
-  It runs with `--run r5`, so r6 gets no keep directory before its W0. Steps:
+  It runs with `--run r5`, so r6 gets no keep directory before its W0.
+  W0 cannot pass before it, so what is reviewed before `undo-w3 --apply` is
+  r6's `plan.json` (tool hashes) and the output of `undo-w3`'s dry run. Steps:
   1. pin check;
   2. W2's checks and a clean stop;
   3. r5's `nfs7-net.sh rollback` with r5's W0 `conf_sha`
@@ -68,7 +74,7 @@ W1 to W5b passed. Rocky started with the second NIC at `0:5:1`, and
   5. SSH, kernel, `lan-check` and `boot-check`.
 
   If the rollback fails, Rocky is started again as it was, and nothing more
-  is done. A STOP of `undo-w3` never runs the window's rollback chain.
+  is done: SSH and `lan-check` are then the operator's to check. A STOP of `undo-w3` never runs the window's rollback chain.
 - **D5, r5's leftovers that W0 keeps.**
   - r5's keep entry: accepted as for B5 (its journal ends `rocky-stopped`
     after W3's rollback by `undo-w3`).
@@ -109,12 +115,17 @@ Added to §9's "After the window" list:
 - the auto-made profile removed by `nm-auto-del` is not restored.
 
 Reminder (like u35): when HomelabFS is done, remove the NIC, then run
-`lan-unpin`, which removes the drop-in too, or keep both on purpose.
+`lan-unpin --run <the run whose rocky.journal has nm-conf>` (r6 if its W1
+applies), which removes the drop-in too, or keep both on purpose.
 
 ## Tests and gaps
 
 `tools/lab/test_nfs7_r5.py` covers:
-- `nm-private` and `boot-check` on fakes;
+- `nm-private` and `boot-check` on fakes (each boot-check fault on its own,
+  an IPv4 address on the card, the wait while wg0 activates);
+- the window's own calls: W1's dry run and apply call `nm-private` after
+  `lan-pin`, W5b's apply calls `boot-check` after `lan-check` and stops when
+  it fails (review round 1, mutants M10, M11);
 - W0 on r5's real end state (it STOPs with each reason) and on r6's start;
 - each assumption fault;
 - `undo-w3` dry run, apply, and failed rollback;
@@ -129,4 +140,8 @@ Fixtures come from r5's evidence. Answers r5 did not record are in
 Not proven on the lab:
 - `undo-w3`;
 - NM's `no-auto-default.state` behaviour after the profile is deleted;
-- the 30 s and 45 s thresholds.
+- the 30 s and 45 s thresholds;
+- a default profile with no device at that moment (between two DHCP
+  attempts) is not seen by `nm-private` (it lists by DEVICE); not r6's path,
+  since the card is absent at W1, and boot-check's wait-online limit still
+  catches such a boot.

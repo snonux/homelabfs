@@ -1228,7 +1228,7 @@ undo_w3() {
 		return 0
 	fi
 	if ! f3_tool nfs7-net.sh rollback --run "$FROM" --pin-clear --conf-sha "$conf" --apply; then
-		say "undo-w3: W3's rollback failed; Rocky is started again as it was"
+		say "undo-w3: W3's rollback failed; Rocky is started again as it was; not checked here: check ssh and nfs7-rocky.sh lan-check by hand"
 		rocky_start
 		return 1
 	fi

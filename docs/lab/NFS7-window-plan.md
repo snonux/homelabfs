@@ -294,7 +294,7 @@ keeps every failed resource and writes `RESULT STOP <step> <reason>`
   own; `needs-restarting -r` asks for a reboot.
 - Then (B1) `nfs7-rocky.sh lan-pin`: `10-hfs-lan.link` names MAC
   `58:9c:fc:4c:38:84` `enp0s5`; a name-only LAN connection is bound by that
-  MAC ([detail](NFS7-lan-pin.md#the-pin-w1-nfs7-rockysh-lan-pin)).
+  MAC ([detail](NFS7-lan-pin.md#the-pin-w1-nfs7-rockysh-lan-pin)). Then (B6) `nfs7-rocky.sh nm-private`: drop-in `90-hfs-nfs7-private.conf`, no NM default profile for MAC `58:9c:fc:0a:55:02` ([D1](NFS7-r5-fixes.md)).
 - Rollback: `dnf history undo <id>` (this run's only); `lan-unpin` and a
   clean reboot once network1 is gone. Evidence: `$E/W1.log`.
 
@@ -393,9 +393,9 @@ Rocky, and in this window no guest runs with Rocky at all.
   within 300 s; `uname -r`; `ip -br link`; `lan-check --with-nic`; `boot-check` (B6).
 - Expected: `0:5:1` virtio-net, no bus:slot:function twice; the W0
   kernel; `enp0s5` still holds 10.20.0.123; a new interface with MAC
-  `58:9c:fc:0a:55:02` (`enp0s5f1`), down.
+  `58:9c:fc:0a:55:02` (`enp0s5f1`): no NM connection and no IPv4 on the private card, link may be up (B6: NM raises it).
 - STOP if bhyve does not start (slot clash), Rocky is not up in 300 s,
-  another kernel booted, or `lan-check` fails. No SSH: §8's B1 case. Else
+  another kernel booted, or `lan-check` or `boot-check` fails. No SSH: §8's B1 case. Else
   **W3's rollback**: `Stopped` (bhyve exited, or `stop-rocky`), restore the
   byte copy, `start-rocky`. Never forced; a stuck stop: wait, read the log
   and console, tell the operator.

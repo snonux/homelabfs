@@ -28,6 +28,12 @@ An audit of W4-W9 and the rollback found the same fault in these places:
 | W6, W7, W8 | `mount`, `refusal-probe`, `workload`, `umount`: the namespace holder (`ns-up --apply`) | the holder check is printed; whatever reads the namespace is skipped |
 | W6.5 | `stop --g8`: the dead-man running (`start --apply`) | printed |
 | W8 | `start` of a `w8-*` volume: its `config.json` (`volume-init --apply` in the same sub-step) | printed, with the binary check |
+
+The binary that W4 staged exists before W6-W8, so their dry runs check it.
+`volume-init` and `start` skip the binary check only while `bin/homelabfs`
+is not staged yet (REVIEW-a55b round 6: a changed binary passed W8's dry run;
+`test_nfs7_stepdry` now appends a line to it and requires
+`bin/homelabfs does not match --bin-sha`).
 | W5b | nothing failed, but the dry run did not say what it skips | prints the slot check, ssh wait, kernel, links and `lan-check --with-nic` |
 
 These had no such dependency: W5 (`vms.sh --dry-run start-guest0` reads

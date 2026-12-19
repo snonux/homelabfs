@@ -494,6 +494,9 @@ if kind == 'nfs7-client.sh':
     else:
         out('PROGRESS %s 1 op ok 1.0\nRESULT {"ok": true, "sha256": "ab", "wait_s": 1.0}\n' % name)
     sys.exit(0)
+if kind == 'nfs7-rocky.sh' and os.path.exists(T + '/rocky-fails-' + args[0]):
+    out('FAIL %s (fake)\n' % args[0])
+    sys.exit(1)  # that nfs7-rocky.sh action fails on Rocky (B6 wiring)
 if kind == 'nfs7-rocky.sh':
     sys.exit(3 if args[0] == 'pin-check' and os.path.exists(T + '/rocky-pinned') else 0)
 if kind == 'nfs7-net.sh' and apply and args[0] == 'rollback' and os.path.exists(T + '/net-rollback-fails'):
