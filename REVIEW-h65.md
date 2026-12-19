@@ -56,3 +56,53 @@ NON-BLOCKING:
 - Overlap with B7 (the whole-chain recorded fake host): no B7 branch was visible among the origin branches I can list, so I could not compare. h65 edits nfs7_fixtures.py (an append at the end), test_nfs7_tools.py (COMMON, ROCKY_FAKES, SERVE_FAKES, Rig.__init__, START), test_nfs7_blockers/r5/window/client/stepdry and test_nfs7_fixtures. A B7 that rewrites the same fakes will conflict in test_nfs7_tools.py's fake dicts, and its new fakes must pass this scan.
 
 Verdict: BLOCKED
+
+---
+
+Review round 2 for task h65
+Branch: claude/nfs-port-111-fault-test-d9zacr at c3634cc (merged into h65-review-1). Host: `uname -n` = vm (cloud). No `ask` CLI and no crap-check script; neither is counted as a blocker.
+
+Checks run:
+- Full suite: `python3 -B -m unittest discover -s tools/lab -p 'test_*.py'`. 1045 tests, FAILED (failures=2, skipped=27). The 2 failures are the same pre-existing test_nfs_scripts HungServer pair ("ss missing", the same on origin/main). Skips went from 29 to 27 because of git history, not the change: test_fill_delta r33_to_r34 and the 08313a1 sheet test need pinned commits that this clone fetched during round 1.
+- No `.sh` changed. The moved answers keep their values:
+  - the `_units`, `dnf_listing` and `nft_chains` calls are now named FAULT_ANSWERS entries built by the same calls;
+  - dnf ids, drops and systemctl moved from NOT_RECORDED to ASSUMED with unchanged values.
+- Doc checks:
+  - `check_doc_size --base origin/main`: OK.
+  - `check_links docs/Test-automation.md`: OK.
+  - `doc_index.py check`: fails only on this review file, REVIEW-h65.md (not in the index), which exists only on the review branch. It does not concern the task branch.
+- Round-1 evasion probe re-run against nfs7_fakescan at c3634cc:
+  - Now CAUGHT:
+    - E5 `other.X` and E6 `from other import X`;
+    - E25, an unreadable module's name (reported as "a module the scan cannot read");
+    - E10 `textwrap.dedent('...')` and E11 `base64.b64decode('...')`;
+    - E12 `fx.render_section(<literal>)`, E13 `fx.mountinfo_pin(server='...')` and E14 `fx.section(<literal>)`;
+    - E24 a `.get` default.
+  - Everything caught in round 1 is still caught.
+  - Still missed, as recorded non-blocking in round 1 and listed as gaps in the commit: numbers, subprocess `input=`, `print(file=)`, `shutil.copy*`, env variables, lambdas, awk, echo into the log then cat.
+- Planted in the real tree at test_nfs7_blockers.py:579, each followed by `NoHandWrittenHosts.test_window_tests_take_host_answers_from_the_fixtures`:
+  - CAUGHT:
+    - P5, round 1's how-to-see: `T.NM_MATCH_X` defined in test_nfs7_tools.py. It now reports "test_nfs7_tools.py:1206: answer file self.r.fake / 'nm-match' holds 'enp*'".
+    - `fx.NOT_RECORDED.get('nope', 'enp*')`.
+    - `fx.render_section([['m', ['enp*']]], 'm')`.
+  - New evasions:
+    - N3, an aliased from-import (`from test_nfs7_tools import NM_MATCH_X as NMX`): CAUGHT.
+    - N6, a default parameter of a function in another module (`T.nm()` with `def nm(v='enp*')`): CAUGHT.
+    - N7, a list element in another module (`T.NMS[0]`): CAUGHT.
+    - N8, a str method on another module's constant (`T.NMLOW.upper()`): CAUGHT.
+    - N1, `getattr(T, 'NM_MATCH_X')`: CAUGHT, but only because the name string 'NM_MATCH_X' is treated as data. The value itself is not resolved.
+    - N2, a dict filled by subscript inside another module's function (`T.answers()['m']`, where `d = {}; d['m'] = 'enp*'; return d`): MISSED.
+    - N4, the attribute of another module's object (`self.r.nm_answer`, set as `self.nm_answer = 'enp*'` in T.Rig.__init__): MISSED.
+    - N5, a class attribute in another module (`T.Rig.NM` with `class Rig: NM = 'enp*'`): MISSED.
+    - N9, a lambda constant in another module (`T.NML()` with `NML = lambda: 'enp*'`): MISSED.
+
+BLOCKING: none. Both round-1 items are fixed for the routes and the how-to-see they named:
+1. module.NAME, from-imports (aliases too) and functions in other modules are resolved, and an unreadable module is reported.
+2. fx helper arguments, `.get` defaults and value-producing call arguments are checked.
+
+NON-BLOCKING:
+- New evasions N2, N4, N5 and N9 still pass. They are attribute chains through another module's class or instance (`T.Rig.NM`, `self.r.<attr>` set in Rig), a dict filled by subscript inside a returned function, and a lambda. N4 is the most realistic, because the tests reach everything through `self.r`. A follow-up should resolve `Module.Class.ATTR`, attributes of instances of scanned classes, and subscript stores in returned dicts, and add a plant for each to PROBE.
+- N1 (`getattr`) is caught only by accident, because the name string is treated as data. Fine as a fail-closed result.
+- Round 1's other non-blocking items: ASSUMED split, uuidgen, nmcli con-name, f-string plant (now at PROBE line "plant: an f-string") and the test_nfs_scripts note were taken. Numbers and the other listed routes remain open gaps, as stated in the commit.
+
+Verdict: PASS
