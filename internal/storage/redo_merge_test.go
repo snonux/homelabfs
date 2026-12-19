@@ -167,3 +167,134 @@ func redoRecords(t *testing.T, s *Store) int {
 	}
 	return n
 }
+
+// TestRedoRefusesMismatchAboveThisPassCut is T4 (plan section 4): within
+// one pass, a Truncate cuts x to 40 (cut_i = 40), a write extends it, and
+// a mismatch then shows at 45, at or above this pass's cut: no kill
+// explains it (this pass dropped those sums), so a later write's merge
+// refuses although the byte is below L0 and Lpass. The afterWrite hook
+// plants it mid-pass.
+func TestRedoRefusesMismatchAboveThisPassCut(t *testing.T) {
+	x := objectID(20)
+	const at = 36
+	f, s, cut := tornFixture(t, func(f *fixture) Operation { return f.truncate(x, 40) }, func(string) {})
+	o := PlanObject{Create: -1, Reclaim: -1, Truncates: []PlanTruncate{{Op: at, Size: 40}}}
+	plan := RedoPlan{Frames: 3, End: RedoEnd{Sequence: at + 2}, Objects: map[fsapi.ObjectID]*PlanObject{x: &o}}
+	if err := s.BeginRedo(t.Context(), plan); err != nil {
+		t.Fatalf("begin redo: %v", err)
+	}
+	path := filepath.Join(f.dataDir, objectPath(x), "payload")
+	s.hooks.afterWrite = func(fsapi.ObjectID) {
+		s.hooks.afterWrite = nil
+		writeAt(t, path, 45, []byte{0xff})
+	}
+	// Each later op is built on the reopened store's state.
+	f.store = s
+	for k, build := range []func() Operation{
+		func() Operation { return cut },
+		func() Operation { return f.write(x, 50, bytes.Repeat([]byte("B"), 10)) },
+	} {
+		if err := s.ApplyAt(t.Context(), build(), journalMark(f, at+uint64(k), 5)); err != nil {
+			t.Fatalf("redo op %d: %v", k, err)
+		}
+	}
+	err := s.ApplyAt(t.Context(), f.write(x, 0, bytes.Repeat([]byte("C"), 5)), journalMark(f, at+2, 5))
+	if !errors.Is(err, ErrIntegrity) || !strings.Contains(err.Error(), "this pass's cut (40)") {
+		t.Fatalf("got %v, want a refusal at this pass's cut", err)
+	}
+	if n := redoRecords(t, s); n != 0 {
+		t.Fatalf("a refused merge left %d acceptance records", n)
+	}
+}
+
+// TestRedoMergeLemma3Plants are the plants of Lemma 3 (ii) and (iii): a
+// durable sum ahead of the payload bytes (the killed run's sums landed,
+// its pwrite did not), and a half-written block inside the op's range
+// (the pwrite landed in part). Both open: the merge accepts the block by
+// T and writes it whole from the kept bytes and the op's data.
+func TestRedoMergeLemma3Plants(t *testing.T) {
+	x := objectID(20)
+	const at = 36
+	want := append(append([]byte{35}, bytes.Repeat([]byte("A"), 49)...), append(bytes.Repeat([]byte("B"), 10), bytes.Repeat([]byte("A"), 40)...)...)
+	plants := map[string]struct {
+		ahead bool
+		plant func(path string)
+	}{
+		"ii sum ahead of the payload": {ahead: true, plant: func(p string) { writeAt(t, p, 50, bytes.Repeat([]byte("A"), 10)) }},
+		"iii half-written block":      {plant: func(p string) { writeAt(t, p, 50, bytes.Repeat([]byte("B"), 5)) }},
+	}
+	for name, c := range plants {
+		t.Run(name, func(t *testing.T) {
+			f, s, w := tornFixture(t, func(f *fixture) Operation {
+				w := f.write(x, 50, bytes.Repeat([]byte("B"), 10))
+				if c.ahead {
+					// The killed run applied w: its sums are in the
+					// index (written straight, K18); the plant then
+					// puts the payload's old bytes back.
+					if err := f.store.ApplyAt(f.t.Context(), w, journalMark(f, at, 5)); err != nil {
+						f.t.Fatal(err)
+					}
+				}
+				return w
+			}, c.plant)
+			o := PlanObject{Create: -1, Reclaim: -1}
+			plan := RedoPlan{Frames: 3, End: RedoEnd{Sequence: at + 2}, Objects: map[fsapi.ObjectID]*PlanObject{x: &o}}
+			if err := s.BeginRedo(t.Context(), plan); err != nil {
+				t.Fatalf("begin redo: %v", err)
+			}
+			if err := s.ApplyAt(t.Context(), w, journalMark(f, at, 5)); err != nil {
+				t.Fatalf("redo write: %v", err)
+			}
+			if u := s.RedoUnverified(); u.Total != 1 {
+				t.Fatalf("report %+v, want one acceptance", u)
+			}
+			got := make([]byte, len(want)+1)
+			n, err := s.Read(t.Context(), x, got, 0)
+			if err != nil && !errors.Is(err, io.EOF) || !bytes.Equal(got[:n], want) {
+				t.Fatalf("read %q, %v", got[:n], err)
+			}
+		})
+	}
+}
+
+// TestRedoUsesTheDurableL0 is Lemma 2 (R3, mutant M-a): pass 1 redoes a
+// write into block 1 (x grows from 100 to 4106) and is killed, so pass 2
+// starts with Lpass 4106 over the bucket's L0 of 100. A byte of block 0
+// damaged between the passes at 150 is kept by pass 2's later write into
+// block 0: below Lpass but not below the durable L0, so the merge refuses
+// with the bound 100 (the first kept byte at or above it). Taking L0 again
+// at pass 2 would raise the bound to 4106 and accept. (A Truncate up would
+// not do: it notes this pass's cut at the old size.)
+func TestRedoUsesTheDurableL0(t *testing.T) {
+	x := objectID(20)
+	const at = 36
+	f, s, grow := tornFixture(t, func(f *fixture) Operation { return f.write(x, 4096, bytes.Repeat([]byte("E"), 10)) }, func(string) {})
+	o := PlanObject{Create: -1, Reclaim: -1}
+	plan := RedoPlan{Frames: 3, End: RedoEnd{Sequence: at + 2}, Objects: map[fsapi.ObjectID]*PlanObject{x: &o}}
+	if err := s.BeginRedo(t.Context(), plan); err != nil {
+		t.Fatalf("pass 1: %v", err)
+	}
+	if err := s.ApplyAt(t.Context(), grow, journalMark(f, at, 5)); err != nil {
+		t.Fatalf("pass 1 write: %v", err)
+	}
+	if err := s.Abandon(); err != nil { // the kill after pass 1's write
+		t.Fatal(err)
+	}
+	writeAt(t, filepath.Join(f.dataDir, objectPath(x), "payload"), 150, []byte{0xff})
+	s2, _, err := Reopen(t.Context(), f.data, f.journal, f.config, f.position())
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	t.Cleanup(func() { _ = s2.Close() })
+	if err = s2.BeginRedo(t.Context(), plan); err != nil {
+		t.Fatalf("pass 2: %v", err)
+	}
+	if err = s2.ApplyAt(t.Context(), grow, journalMark(f, at, 5)); err != nil {
+		t.Fatalf("pass 2 write: %v", err)
+	}
+	f.store = s2
+	err = s2.ApplyAt(t.Context(), f.write(x, 0, bytes.Repeat([]byte("C"), 5)), journalMark(f, at+1, 5))
+	if !errors.Is(err, ErrIntegrity) || !strings.Contains(err.Error(), "not below L0, Lpass and this pass's cut (100)") {
+		t.Fatalf("got %v, want a refusal at the durable L0", err)
+	}
+}

@@ -143,27 +143,24 @@ func segmentFiles(t *testing.T, v volume) []segFile {
 }
 
 // simSource copies the volume's source root into a simulator. Every byte
-// is synced except the frames after the kept record's mark, which are
-// written and left unsynced: what a kill between a frame's write and its
-// sync leaves (J1).
+// is synced except the last frame, the killed run's in-flight one (killed
+// before its apply), which is written and left unsynced: what a kill
+// between a frame's write and its sync leaves (J1). Only a frame never
+// applied can be unsynced: the writer syncs a frame before it is applied,
+// so the frames before it after the mark were synced (marking them
+// unsynced too modelled a state no kill leaves, and failed under load,
+// when the floor lags and applied frames follow the mark).
 func simSource(t *testing.T, v volume) (*vfs.Simulator, int) {
 	t.Helper()
 	ctx := context.Background()
 	frames, rec := sourceFrames(t, v)
 	through := storage.MarkSequence(rec.record.Through)
-	cut := map[string]int64{}
-	tail := 0
-	for _, f := range frames {
-		if f.seq > through {
-			if _, ok := cut[f.file]; !ok {
-				cut[f.file] = f.offset
-			}
-			tail++
-		}
+	if len(frames) == 0 || frames[len(frames)-1].seq <= through {
+		t.Fatalf("want an in-flight frame after mark %d", through)
 	}
-	if tail == 0 || len(cut) != 1 {
-		t.Fatalf("want the frames after mark %d in one segment: %d frames in %d files", through, tail, len(cut))
-	}
+	last := frames[len(frames)-1]
+	cut := map[string]int64{last.file: last.offset}
+	tail := 1
 	sim, err := vfs.NewSimulator(vfs.Config{})
 	if err != nil {
 		t.Fatal(err)

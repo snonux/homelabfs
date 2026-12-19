@@ -519,7 +519,7 @@ func TestTrimKillMidRewriteReopens(t *testing.T) {
 			}
 			st := n.service.Reuse()
 			start := lines[len(lines)-1]
-			want := fmt.Sprintf("redo_unverified=%d", st.RedoUnverified)
+			want := fmt.Sprintf(" redo_unverified=%d ", st.RedoUnverified)
 			if !st.Reused || st.RedoUnverified == 0 || len(st.RedoRecords) == 0 || !strings.Contains(start, want) {
 				t.Fatalf("status %+v, start line %q", st, start)
 			}

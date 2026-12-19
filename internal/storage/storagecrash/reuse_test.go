@@ -69,11 +69,11 @@ func reuseOnly(name failpoint.Name) bool {
 	return false
 }
 
-// TestCrashSeedsReuse is TestCrashSeeds for the S5 and S6 points with
+// TestCrashSeedsReuse is TestCrashSeeds for the S5, S6 and S6b points with
 // Reuse on: a random point, hit and workload per seed (HFS_CRASH_SEEDS,
 // default 8; 0 under -short). Commit and trim points run live; recovery
 // points kill the second start after a first kill at a random apply. The
-// trim points and every third seed run with Trim on.
+// trim points, the S6b points and every third seed run with Trim on.
 func TestCrashSeedsReuse(t *testing.T) {
 	seeds := 8
 	if testing.Short() {
@@ -91,7 +91,7 @@ func TestCrashSeedsReuse(t *testing.T) {
 	var cases []crashCase
 	for s := range seeds {
 		seed := uint64(500 + s)
-		points := append(s5Points, s6Points...)
+		points := append(append(append([]failpoint.Name(nil), s5Points...), s6Points...), s6bPoints...)
 		h := points[s%len(points)]
 		c := crashCase{Hook: h, Nth: 1 + seed*7%20, Arm: armLive, Seed: seed, Ops: 40 + int(seed%40), Reuse: true}
 		// S6: the trim points, and every third seed, run with Trim on
@@ -108,6 +108,18 @@ func TestCrashSeedsReuse(t *testing.T) {
 				c.CutNth = 60 + seed*11%30
 			}
 		}
+		// S6b: its points run with Trim on and a second kill in the redo
+		// (armRecover: a first kill at an apply); the merge points after
+		// a torn first kill at a payload write.
+		if s%len(points) >= len(s5Points)+len(s6Points) {
+			c.Trim, c.Ops = true, 80+int(seed%60)
+			if !strings.HasPrefix(string(h), "storage.") {
+				c.CutNth = 60 + seed*11%30
+			}
+			if h == failpoint.RecoverTornMerged || h == failpoint.RecoverUnverifiedReported {
+				c.Arm, c.CutNth, c.EntryHook, c.EntryNth = armRedo2, 0, failpoint.StoragePayloadWritten, 1+seed%40
+			}
+		}
 		cases = append(cases, c)
 	}
 	results := runAll(t, cases, false)
@@ -115,6 +127,9 @@ func TestCrashSeedsReuse(t *testing.T) {
 	for name, r := range results {
 		switch r.outcome {
 		case outFailed:
+			if errors.Is(r.err, errEntryShort) {
+				continue // the seed's entry left too short a suffix: not reached
+			}
 			t.Errorf("%s: %v", name, r.err)
 		case outNotReached:
 		default:
