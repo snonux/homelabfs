@@ -60,6 +60,14 @@ type volume struct {
 	// Interval, when set, replaces intervalBytes (a tail case's entry: a
 	// floor that lags the kill by many commands; S6b commit 7b).
 	Interval int64
+	// Operations, when set, raises the store's applied-operation limit
+	// (the receipts; S6b's TestRestartBoundedByHistory at N = 64,000).
+	Operations int
+	// Handles, when set, raises the service's handle limit; it also
+	// widens the operation-ID budget (newUUID), which a long trimmed run
+	// fills: some IDs are not dropped with the window (finding of S6b
+	// commit 8, a gap of S6, not of the redo).
+	Handles int
 }
 
 // node is one process's view of the volume: its roots and its config.
@@ -173,6 +181,12 @@ func attach(t testing.TB, v volume, fp *failpoint.Registry) *node {
 	}
 	if v.LogicalBytes != 0 {
 		n.c.Limits.LogicalBytes = v.LogicalBytes
+	}
+	if v.Handles != 0 {
+		n.c.Limits.Handles = v.Handles
+	}
+	if v.Operations != 0 {
+		n.c.Storage.Limits.Operations = v.Operations
 	}
 	if v.Trim {
 		n.c.Storage.Trim = true

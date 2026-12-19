@@ -46,7 +46,10 @@ type TrimStatus struct {
 	// Window is the sequence the applied history and selection start
 	// after: the worker drops them to Anchor before its next journal
 	// command.
-	Window   uint64
+	Window uint64
+	// Synced is the number of segment files J0 synced at this start (S6b
+	// plan section 6: at most the suffix's segments).
+	Synced   int
 	Trims    int
 	Removed  int
 	Failures int
@@ -207,9 +210,13 @@ func (s *Service) startAnchor(ctx context.Context) error {
 // before any redo depends on it, and every later start reads the same
 // suffix (Lemma 0). A failed sync fails the start.
 func (s *Service) syncSuffix(ctx context.Context, rec index.Checkpoint) error {
-	if _, err := segment.SyncAfter(ctx, s.config.Source, s.config.Stream, s.config.Segment.Recovery.Limits, storage.MarkSequence(rec.Through)); err != nil {
+	synced, err := segment.SyncAfter(ctx, s.config.Source, s.config.Stream, s.config.Segment.Recovery.Limits, storage.MarkSequence(rec.Through))
+	if err != nil {
 		return fmt.Errorf("%w: %w", fsapi.IO, err)
 	}
+	s.trim.mu.Lock()
+	s.trim.status.Synced = synced
+	s.trim.mu.Unlock()
 	if fp := s.config.Storage.Failpoints; fp != nil {
 		return fp.Hit(ctx, failpoint.RecoverJournalSynced)
 	}

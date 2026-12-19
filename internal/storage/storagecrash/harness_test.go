@@ -138,6 +138,9 @@ func entryCase(c crashCase) crashCase {
 
 // script is the case's workload.
 func (c crashCase) script() []op {
+	if c.Workload == "onebyte" {
+		return oneByteScript(c.Ops)
+	}
 	t := tails[c.Workload]
 	return append(append(append([]op(nil), t.setup...), script(c.Seed, c.Ops)...), t.ops...)
 }
