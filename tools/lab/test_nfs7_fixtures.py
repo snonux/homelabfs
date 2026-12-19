@@ -292,7 +292,13 @@ WINDOW_TESTS = sorted(p.name for p in HERE.glob('test_nfs7_*.py'))
 # knows, each on a line marked "plant", beside forms a fake may use (lines
 # marked "allowed"). The scan must report exactly the plants' lines.
 PROBE = r"""
+import base64
+import textwrap
 import nfs7_fixtures as fx
+import test_nfs7_probe_other as O
+from test_nfs7_probe_other import UNAME
+from somewhere_unscanned import ANSWER
+RUN = 'nfs7-20261218-r9'
 LOG = 'echo "$(basename "$0") $*" >> "$FAKE/calls"\n'
 PROBE_FAKES = {
     'udevadm': LOG + 'echo ID_NET_NAME=enp0s5',  # plant: a shell fake prints it
@@ -335,16 +341,35 @@ class Probe:
             f.write('hfsnfs\n')  # plant: appended
         (self.fake / 'udev').write_text(fx.NOT_RECORDED['udevadm (pinned)'])  # allowed: NOT_RECORDED
         (self.fake / 'vm-list').write_text(''.join(l + '\n' for l in fx.section(fx.f3_a(), 'vm list')))  # allowed
-        (self.fake / 'chains').write_text(fx.nft_chains(priority='raw - 10'))  # allowed: a named helper
+        (self.fake / 'chains').write_text(fx.nft_chains(priority='raw - 10'))  # plant: a helper's keyword text
         (self.fake / 'zrepl').write_text(fx.FAULTS['zrepl: no push job'](fx.zrepl_dump()))  # allowed: a named fault
         (self.fake / 'pf').write_text('%s\n' % fx.kernel())  # allowed: formatting only
         (self.fake / 'rpre').write_text(fx.vary(fx.rocky_pre(phase), swap=10))  # allowed: a number
+        (self.fake / 'nm-match').write_text(O.NM_MATCH)  # another module's constant (planted there)
+        (self.fake / 'uname').write_text(UNAME)  # an imported constant (planted there)
+        (self.fake / 'who').write_text(ANSWER)  # plant: a name from a module the scan cannot read
+        (self.fake / 'kernel').write_text(textwrap.dedent('5.14.0-1.el9.x86_64\n'))  # plant: a call outside fx
+        (self.fake / 'guids').write_text(base64.b64decode('MTIzNDU2Cg=='))  # plant: a call outside fx
+        (self.fake / 'udev').write_text(fx.NOT_RECORDED.get('nope', 'ID_NET_NAME=enp0s5\n'))  # plant: a .get default
+        (self.fake / 'c').write_text(fx.render_section([['console', ['vnc 127.0.0.1:5901']]], 'console'))  # plant
+        (self.fake / 'r').write_text('\n'.join(fx.section([['uname', ['5.14.0-2.el9']]], 'uname')))  # plant
+        (self.fake / 'mountinfo').write_text(fx.mountinfo_pin('/m', server='10.9.9.9'))  # plant: helper keyword text
+        (self.fake / 'addr4').write_text(f'inet {phase} scope global\n')  # plant: an f-string
+        self.ans = 'root     tty1'  # plant: an attribute of self
+        (self.fake / 'tty').write_text(self.ans)
+        (self.fake / 'pin').write_text(fx.mountinfo_pin('/var/tmp/hfs-nfs7-%s/mnt-a' % RUN))  # allowed: a path
+        (self.fake / 'udev').write_text(fx.NOT_RECORDED.get('udevadm (pinned)'))  # allowed: a key
+        (self.fake / 'vm-list').write_text(fx.render_section(fx.f3_a(), 'vm list'))  # allowed: a recorded section
 """
-SCAN_PLANTS = 14
+PROBE_OTHER = r"""
+NM_MATCH = 'enp*'  # plant: read by test_nfs7_probe.py as O.NM_MATCH
+UNAME = 'FreeBSD hfs-test0\n'  # plant: imported by test_nfs7_probe.py
+"""
+SCAN_PLANTS = 26
 
 
-def probe_lines(marker):
-    return [i for i, l in enumerate(PROBE.splitlines(), 1) if '# ' + marker in l]
+def probe_lines(marker, text=PROBE, name='test_nfs7_probe.py'):
+    return [(name, i) for i, l in enumerate(text.splitlines(), 1) if '# ' + marker in l]
 
 
 class NoHandWrittenHosts(unittest.TestCase):
@@ -362,12 +387,14 @@ class NoHandWrittenHosts(unittest.TestCase):
     def test_the_scan_reports_exactly_the_plants(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        probe = Path(tmp.name) / 'test_nfs7_probe.py'
+        probe, other = Path(tmp.name) / 'test_nfs7_probe.py', Path(tmp.name) / 'test_nfs7_probe_other.py'
         probe.write_text(PROBE)
-        found = fakescan.scan([probe])
-        lines = sorted({int(re.search(r':(\d+): ', f).group(1)) for f in found})
-        self.assertEqual(len(probe_lines('plant')), SCAN_PLANTS)
-        self.assertEqual(lines, probe_lines('plant'), '\n'.join(found))
+        other.write_text(PROBE_OTHER)
+        found = fakescan.scan([probe, other])
+        lines = sorted({(f.split(':')[0], int(re.search(r':(\d+): ', f).group(1))) for f in found})
+        plants = probe_lines('plant') + probe_lines('plant', PROBE_OTHER, other.name)
+        self.assertEqual(len(plants), SCAN_PLANTS)
+        self.assertEqual(lines, sorted(plants), '\n'.join(found))
 
     def test_the_scan_sees_every_kind_of_fake(self):
         """From the window tests themselves: shell fakes in a fake dict, the

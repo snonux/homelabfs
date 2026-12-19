@@ -987,8 +987,9 @@ _not_recorded()
 # The window tests' fakes answer only from the loader above or from here; a
 # string constant a fake returns anywhere else fails test_nfs7_fixtures
 # NoHandWrittenHosts (nfs7_fakescan.py, on the tests' syntax trees).
-# START: answers a fake store starts from that no recording holds (the
-# fakes read them instead of printing a default). FAULTS: named edits of a
+# NOT_RECORDED (built from recorded values) and ASSUMED (the fakes' own
+# values): answers a fake store starts from (the fakes read them instead of
+# printing a default). FAULTS: named edits of a
 # recorded (or NOT_RECORDED) answer into the one host fault a test shows.
 # FAULT_ANSWERS: whole answers for a fault no recording holds.
 
@@ -1007,6 +1008,11 @@ NOT_RECORDED.update({
                                              if l.startswith('net.inet.ip.forwarding:')).split(': ', 1)[1] + '\n',
     # swapinfo's Used column as recorded (the swapinfo entry's @USED@).
     'swapinfo used': section(f3_a(), 'swap')[1].split()[2] + '\n',
+})
+
+# The fakes' own starting values: assumed, not recorded and not built from a
+# recording (review h65 round 1), so kept apart from NOT_RECORDED.
+ASSUMED = {
     # The fake dnf's transaction ids (no history recorded): before and after W1's install.
     'dnf history id': '41\n',
     'dnf history id (after install)': '42\n',
@@ -1015,7 +1021,7 @@ NOT_RECORDED.update({
     'nft drops (after the probe)': '1\n',
     # systemctl's answer to anything but show (is-enabled of the rpcbind units after W1).
     'systemctl (other)': 'disabled\n',
-})
+}
 
 
 def _replace(old, new):
@@ -1086,6 +1092,19 @@ FAULT_ANSWERS = {
     'sysctl -n net.inet.ip.forwarding (on)': '1\n',
     # f3's swap in use, KiB (phase C).
     'swapinfo used (2048 KiB)': '2048\n',
+    # Rocky's boot units: wait-online took 31 s (9 s .. 40 s); wg0 still activating.
+    'systemctl show boot (wait-online 31 s)': ''.join(
+        l + '\n' for l in _units(('active', 'success'), 'active', (9000000, 40000000, 41000000))),
+    'systemctl show boot (wg0 activating)': ''.join(
+        l + '\n' for l in _units(('active', 'success'), 'activating', (9000000, 11000000, 0))),
+    # W1's transaction listing with a forbidden package, repository or section.
+    'dnf listing (kernel-core)': dnf_listing(dep='kernel-core'),
+    'dnf listing (systemd-libs)': dnf_listing(dep='systemd-libs'),
+    'dnf listing (epel)': dnf_listing(repo='epel'),
+    'dnf listing (Upgrading:)': dnf_listing(section_name='Upgrading:'),
+    # nft chains below prep-net's priority, and with a symbolic priority nft does not know.
+    'nft chains (raw - 10)': nft_chains(priority='raw - 10'),
+    'nft chains (unknown name)': nft_chains(priority='weird'),
     # W5b: the LAN card's f0 name renamed by the recorded default .link, not the pin.
     'udevadm (W5b, default .link)': NOT_RECORDED['udevadm (W5b)'].replace(
         '/etc/systemd/network/10-hfs-lan.link', udev_lan().split('ID_NET_LINK_FILE=')[1].split()[0]),

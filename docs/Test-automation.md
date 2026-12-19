@@ -393,13 +393,17 @@ runs W0's keep check on fill r4's real reads (B5); `test_nfs7_r5.py` runs
 W0, `undo-w3` and the step walk from window r5's end state (B6,
 [NFS7-r5-fixes](lab/NFS7-r5-fixes.md)). Answers the recording
 lacks (`ip -o` forms, `GENERAL.CON-UUID`, `udevadm` after the pin, ...) are
-in `fx.NOT_RECORDED`, built from recorded values only; faults come from
+in `fx.NOT_RECORDED`, built from recorded values only; the fakes' own
+starting values (dnf ids, drop counters) are `fx.ASSUMED`; faults come from
 named helpers (`fx.FAULTS`, `fx.FAULT_ANSWERS`). Its `NoHandWrittenHosts`
 test checks on the syntax tree of every `test_nfs7_*.py`
 (`tools/lab/nfs7_fakescan.py`, task h65) that a fake answers only through
 the fixtures: a string or bytes constant a fake returns as a command's
 output anywhere else (an answer file, a shell fake's echo, a Python fake's
-print) fails it. HomelabFS's own tool stubs are exempt by command name.
+print), also through another module, a `.get` default or a helper's
+keyword, fails it. HomelabFS's own tool stubs are exempt by command name;
+`test_nfs_scripts.py` (the nfs1-5 guest-path scripts, not the NFS7
+window) is not scanned.
 
 The NFS7 off-lab rehearsal (task a55 phase 3) is the exception that runs on
 a workstation: `sudo tools/lab/nfs7-rehearse.sh` (`--dry-run` prints the

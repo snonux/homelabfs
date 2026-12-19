@@ -94,8 +94,9 @@ def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-# Each fake store's starting answers no recording holds (fx.NOT_RECORDED):
-# the fakes read these files instead of printing a default (task h65).
+# Each fake store's starting answers (fx.NOT_RECORDED, built from recorded
+# values, or fx.ASSUMED, the fakes' own): the fakes read these files instead
+# of printing a default (task h65).
 START = {'forwarding': 'sysctl -n net.inet.ip.forwarding', 'swap-used': 'swapinfo used',
          'dnf-id': 'dnf history id', 'dnf-id-installed': 'dnf history id (after install)',
          'drops': 'nft drops', 'drops-probed': 'nft drops (after the probe)', 'systemctl': 'systemctl (other)'}
@@ -103,7 +104,7 @@ START = {'forwarding': 'sysctl -n net.inet.ip.forwarding', 'swap-used': 'swapinf
 
 def start(fake):
     for name, key in START.items():
-        (fake / name).write_text(fx.NOT_RECORDED[key])
+        (fake / name).write_text(fx.ASSUMED[key] if key in fx.ASSUMED else fx.NOT_RECORDED[key])
 
 
 class Rig:
@@ -362,7 +363,7 @@ esac''',
 esac''',
     'nmcli': LOG + '''case "$*" in
 "-t -f NAME connection show") cat "$FAKE/conns" 2>/dev/null ;;
-"connection add"*) while [ $# -gt 0 ] && [ "$1" != con-name ]; do shift; done; echo "$2" >> "$FAKE/conns" ;;
+"connection add"*) while [ $# -gt 1 ] && [ "$1" != con-name ]; do shift; done; [ "$1" != con-name ] || echo "$2" >> "$FAKE/conns" ;;
 "connection delete hfsnfs") sed -i /^hfsnfs$/d "$FAKE/conns" ;;
 esac''',
     'nft': LOG + '''case "$*" in
@@ -452,10 +453,10 @@ class Rocky(unittest.TestCase):
 
     def test_prep_packages_refuses_forbidden_transactions(self):
         for name, listing, msg in (
-                ('kernel', fx.dnf_listing(dep='kernel-core'), 'forbidden package %s' % 'kernel-core'),
-                ('systemd', fx.dnf_listing(dep='systemd-libs'), 'forbidden package %s' % 'systemd-libs'),
-                ('repo', fx.dnf_listing(repo='epel'), 'repository epel'),
-                ('upgrade', fx.dnf_listing(section_name='Upgrading:'), 'section Upgrading:')):
+                ('kernel', fx.FAULT_ANSWERS['dnf listing (kernel-core)'], 'forbidden package %s' % 'kernel-core'),
+                ('systemd', fx.FAULT_ANSWERS['dnf listing (systemd-libs)'], 'forbidden package %s' % 'systemd-libs'),
+                ('repo', fx.FAULT_ANSWERS['dnf listing (epel)'], 'repository epel'),
+                ('upgrade', fx.FAULT_ANSWERS['dnf listing (Upgrading:)'], 'section Upgrading:')):
             with self.subTest(name):
                 (self.r.fake / 'dnf-list').write_text(listing)
                 p = self.rk('prep-packages', '--apply')
@@ -523,7 +524,7 @@ class Rocky(unittest.TestCase):
         self.assertIn('oifname "%s" ip daddr 172.31.254.1 tcp sport 1-1023 tcp dport 32049 accept' % NIC_IF, nft)
 
     def test_prep_net_refuses_lower_priority_chains(self):
-        (self.r.fake / 'chains').write_text(fx.nft_chains(priority='raw - 10'))
+        (self.r.fake / 'chains').write_text(fx.FAULT_ANSWERS['nft chains (raw - 10)'])
         p = self.rk('prep-net', '--apply')
         self.assertEqual(p.returncode, 1)
         self.assertIn('below priority -300', p.stderr)
@@ -533,7 +534,7 @@ class Rocky(unittest.TestCase):
         """An unknown symbolic priority cannot be ordered: fail closed. A
         type line without a priority does not reuse the last chain's."""
         for name, chains in (
-                ('unknown name', fx.nft_chains(priority='weird')),
+                ('unknown name', fx.FAULT_ANSWERS['nft chains (unknown name)']),
                 ('no priority', fx.nft_chains(drop_priority=True))):
             with self.subTest(name):
                 (self.r.fake / 'chains').write_text(chains)
@@ -626,7 +627,7 @@ SOCKSTAT = ('cat "$FAKE/sockstat-header"; test -f "$FAKE/port" && '
 
 
 SERVE_FAKES = {'daemon': DAEMON, 'sockstat': SOCKSTAT, 'swapinfo': SWAPINFO,
-               'uuidgen': 'cat /proc/sys/kernel/random/uuid'}  # a volume's UUID: any new one
+               'uuidgen': 'python3 -c "import uuid; print(str(uuid.uuid4()).upper())"'}  # any new UUID
 
 
 def serve_host(rig):
