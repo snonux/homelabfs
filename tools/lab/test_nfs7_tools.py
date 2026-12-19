@@ -620,7 +620,7 @@ open(os.environ['FAKE'] + '/spawned', 'a').write('%d\\n' % p.pid)
 for f in pidfiles:
     open(f, 'w').write('%d\\n' % p.pid)
 if os.path.exists(os.environ['FAKE'] + '/daemon-slow'):  # a loaded host: the child runs first
-    time.sleep(float(open(os.environ['FAKE'] + '/daemon-slow').read()))
+    time.sleep(1)
 '''
 SWAPINFO = ('test -f "$FAKE/swapinfo-fails" && exit 1; '
             'sed "s/@USED@/$(cat "$FAKE/swap-used")/" "$FAKE/swapinfo"')
@@ -847,7 +847,7 @@ class Serve(unittest.TestCase):
         write read a missing heartbeat as 0 (or an earlier lifetime's as
         stale) and failed the daemon start had just made ready."""
         self.init()
-        (self.r.fake / 'daemon-slow').write_text('1\n')
+        (self.r.fake / 'daemon-slow').touch()
         self.start()
         time.sleep(0.5)
         self.assertNotIn('USR1', self.log(), 'the dead-man failed a daemon start had just made ready')
