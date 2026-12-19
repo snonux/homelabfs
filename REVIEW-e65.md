@@ -161,11 +161,14 @@ Review round 2 for task e65 (partial, paused)
 Checks run:
   - go build ./..., go vet over the 17 packages that depend on the changed
     packages, gofmt: clean.
-  - go test -race over those 17 packages: STARTED, NOT FINISHED at the pause
-    (no package result printed yet; the result must be read or rerun on
-    resume). Plain go test under mutation ran the unmutated daemoncli,
-    normalnode and emergency/... packages green only indirectly; not a
-    substitute.
+  - go test -race over those 17 packages: finished as this was written,
+    exit 1. 11 ok (controlledruntime 796 s, normalnode, hostreg, registry,
+    gate, ...); daemoncli FAILED once: TestNFSServeReadyDeclaresFailControls,
+    nfsfail_test.go:157 "listen tcp 127.0.0.2:41981: bind: address already
+    in use". My mutant runs of daemoncli ran on the same host at the same
+    time, so this is probably a port collision of mine and not the change
+    (the test and NFS code are outside the diff), but it is NOT confirmed:
+    daemoncli -race must be rerun alone on resume.
   - Lost tests against 9e70515: 0 missing, 14 added. Links in the five
     changed docs: OK. README size: OK. The size and index checks fail in my
     tree only on REVIEW-e65.md itself (a review-branch file).
@@ -232,7 +235,7 @@ NON-BLOCKING (so far):
   6. Over 50 lines: Boot 53, Start 56, checkW1Keys 57.
   7. Plan doc at 596 of 600 lines and 48,380 of 49,152 bytes.
 Still unchecked:
-  - the -race result over the 17 packages, and a non-root run;
+  - daemoncli -race rerun alone (see above), and a non-root run;
   - the outcome table row by row against gate/boot.go for Normal and
     Barred frames (gate.Authorizer behaviour after Install), and that no
     listener or outbound dial exists before the gate in startReplication-
