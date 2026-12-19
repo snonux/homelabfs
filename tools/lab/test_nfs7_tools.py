@@ -607,7 +607,7 @@ while True:
 '''
 # daemon(8): detach COMMAND; -p gets the child's PID (-P too, for the tests).
 DAEMON = '''#!/usr/bin/env python3
-import os, subprocess, sys
+import os, subprocess, sys, time
 a = sys.argv[1:]
 pidfiles, out = [], None
 while a and a[0].startswith('-'):
@@ -619,6 +619,8 @@ p = subprocess.Popen(a, stdin=subprocess.DEVNULL, stdout=o, stderr=o, start_new_
 open(os.environ['FAKE'] + '/spawned', 'a').write('%d\\n' % p.pid)
 for f in pidfiles:
     open(f, 'w').write('%d\\n' % p.pid)
+if os.path.exists(os.environ['FAKE'] + '/daemon-slow'):  # a loaded host: the child runs first
+    time.sleep(float(open(os.environ['FAKE'] + '/daemon-slow').read()))
 '''
 SWAPINFO = ('test -f "$FAKE/swapinfo-fails" && exit 1; '
             'sed "s/@USED@/$(cat "$FAKE/swap-used")/" "$FAKE/swapinfo"')
@@ -838,6 +840,19 @@ class Serve(unittest.TestCase):
         p = self.sv('stop', '--apply', '--pin', 'clear')
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn('exit status 0', p.stdout)
+
+    def test_deadman_first_tick_sees_the_new_heartbeat(self):
+        """Task n65: start wrote the heartbeat only after daemon(8) had
+        started the dead-man. A dead-man whose first tick ran before that
+        write read a missing heartbeat as 0 (or an earlier lifetime's as
+        stale) and failed the daemon start had just made ready."""
+        self.init()
+        (self.r.fake / 'daemon-slow').write_text('1\n')
+        self.start()
+        time.sleep(0.5)
+        self.assertNotIn('USR1', self.log(), 'the dead-man failed a daemon start had just made ready')
+        self.assertFalse((self.rundir / 'watchdog.log').exists() and
+                         'dead-man' in (self.rundir / 'watchdog.log').read_text())
 
     def test_deadman_g8_window_starts_refuse_all_without_release(self):
         self.init()

@@ -209,12 +209,16 @@ wait_ready() {
 
 deadman_runs() { [ -f "$VOL/deadman.pid" ] && kill -0 "$(cat "$VOL/deadman.pid")" 2>/dev/null; }
 
+# start_deadman: the heartbeat is written first (task n65). A dead-man whose
+# first tick ran before it read a missing heartbeat as 0, or an earlier
+# lifetime's as stale, and sent SIGUSR1 to the daemon start had just made
+# ready; a dead-man that runs already would do the same at its next tick.
 start_deadman() {
+	[ "$APPLY" = 0 ] || now >"$VOL/heartbeat"
 	if deadman_runs; then return 0; fi
 	[ -f "$SELF" ] || refuse "$SELF missing: the dead-man runs the staged copy (stage it first)"
 	cmd rm -f "$VOL/deadman.stop"
 	cmd daemon -f -p "$VOL/deadman.pid" /bin/sh "$SELF" deadman --run "$RUN" --name "$NAME" --apply
-	[ "$APPLY" = 0 ] || now >"$VOL/heartbeat"
 }
 
 start() {
