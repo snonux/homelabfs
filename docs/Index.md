@@ -64,7 +64,8 @@
 - [docs/spec/Replication-protocol-W1-config.md](spec/Replication-protocol-W1-config.md) (M): Part of the replication protocol: replication-serve's W1 configuration keys (task 155) and the transition participant (255).
 - [docs/spec/Takeover.md](spec/Takeover.md) (S): Ownership, fencing, takeover and closure recovery (safety spec).
   - [docs/spec/Takeover/](spec/Takeover/) (10 parts, M): pick one part from the doc's Parts table; never load the folder whole.
-- [docs/spec/Durability.md](spec/Durability.md) (M): Durability and read-freshness contract (safety spec).
+- [docs/spec/Durability.md](spec/Durability.md) (S): Durability and read-freshness contract (safety spec).
+  - [docs/spec/Durability/](spec/Durability/) (3 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Emergency.md](spec/Emergency.md) (S): Emergency activation, admission and exit protocol.
   - [docs/spec/Emergency/](spec/Emergency/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Emergency-format.md](spec/Emergency-format.md) (S): Emergency-capable on-disk format 2.0 (safety spec).
