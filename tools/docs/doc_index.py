@@ -78,6 +78,7 @@ LIVE = [
         ("docs/design/Storage-core.md", "Storage core design (decided, not implemented): index, block checksums, checkpoints, journal trim."),
         ("docs/design/Storage-core-S4-plan.md", "Plan for storage step S4 (m55, l55 part 2): change list, commit split S4a/S4b, crash tests."),
         ("docs/design/Storage-core-S5-plan.md", "Plan for k55 (storage steps S5 reuse and S6 journal trim): one floor mechanism, crash points, switches, rollback."),
+        ("docs/design/Storage-core-S6b-plan.md", "Plan for m65 (storage step S6b): torn-block exception with a durable per-epoch L0, kill points, crash cases, probes on paper."),
         ("docs/design/Storage-crash-harness.md", "Storage crash harness (a65): SIGKILL at named points, reopen oracle, hook x outcome table, findings F1/F2, inventory of files outside the journal (g65), storage reuse cases (k55 S5)."),
         ("docs/design/Emergency-EW1b-plan.md", "Plan for EW1b (e65): emergency wiring into the daemon, off by default; commits, rules, crash points, lab E02-E04 needs, open questions."),
         ("docs/Platform-interfaces.md", "Shared Go core, the FUSE adapters and guest paths."),
@@ -184,6 +185,7 @@ LIVE = [
 
 # Docs split into an index plus parts (task v55): doc -> parts folder.
 SPLITS = {
+    "docs/design/Storage-core-S6b-plan.md": "docs/design/Storage-core-S6b-plan/",
     "docs/spec/Emergency-format.md": "docs/spec/Emergency-format/",
     "docs/spec/Backup-policy.md": "docs/spec/Backup-policy/",
     "docs/spec/Journal-format.md": "docs/spec/Journal-format/",
