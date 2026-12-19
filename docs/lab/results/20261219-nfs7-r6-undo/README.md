@@ -1,4 +1,4 @@
-# NFS7 undo-w3 dry run for r6 (from r5), 2026-12-19: round 1 STOP (B7), round 2 PASS
+# NFS7 undo-w3 dry run for r6 (from r5), 2026-12-19: round 1 STOP (B7), round 2 PASS, round 3 applied (PASS)
 
 > **What:** the dry run of `nfs7-window.sh undo-w3 --run nfs7-20261219-r6
 > --from nfs7-20261218-r5` on the real hosts (main `07c1ea20`, B6 merged),
@@ -6,7 +6,8 @@
 > ([NFS7-r5-fixes](../../NFS7-r5-fixes.md)). Nothing was applied.
 > **When:** before any `undo-w3 --apply`. **Sections:** round 1
 > (outcome; comparison with D4; the defect; components; replication;
-> artifacts); round 2 (after B7, in `round2/`).
+> artifacts); round 2 (after B7, in `round2/`); round 3 (the reviewed
+> apply, in `round3-dry/` and `apply/`).
 
 **Round 1 outcome: the dry run STOPs at its second step and does not match D4.**
 `undo-w3.log`: `FAIL slot check: want exactly one virtio-net (network0),
@@ -152,3 +153,45 @@ Observations (not differences from D4):
   `pin-snapshot.txt`, `pin-check.log` and the snapshots at the top of
   this folder. Round 1's recorded files are among them. Move the apply's
   output out (as was done here), or the recorded tests read new data.
+
+## Round 3: the reviewed apply, PASS (`round3-dry/`, `apply/`)
+
+The steps of review item 5 (REVIEW-a55.md on a55-review-1 at 47def39)
+were run from 3c66688 after the go. The plan was copied, not re-planned:
+`apply/plan.json` is `8ad10298…5472`.
+
+- **Fresh dry run** (`round3-dry/`), 08:47:20-08:47:30Z: rc 0,
+  `RESULT PASS undo-w3`. The `PASS undo-check` line equals round 2's.
+  M0 with Rocky running is 14828148408 bytes, at least 13958643712
+  (13 GiB, the review's condition for O1).
+- **Apply** (`apply/`), 08:47:46-08:48:26Z: rc 0, `RESULT PASS undo-w3`.
+  - `apply/journal`: Rocky stopped 08:47:55-08:48:01Z with the clean ACPI
+    stop. Rocky started 08:48:04Z, and `result rocky-started rc=0` came
+    at 08:48:26Z.
+  - `PASS byte copy` `c101adf1…4c581` = record = `--conf-sha`, then
+    `cp -p` and `vm switch destroy hfsnfs`, then `PASS rollback` (the
+    keep directory is kept).
+  - Admission after the stop: available 15039472784 bytes.
+  - `PASS lan-check` (enp0s5 by MAC) and `PASS boot-check: no private
+    card; wait-online 48 ms; wg0 active 7087 ms after boot`. The kernel
+    check passed: the driver stops on another kernel.
+- **End state** (`apply/end-state.txt`, read by hand, read-only,
+  08:48:38Z):
+  - Rocky runs (pid 28201) with one NIC, virtio-net at 0:5:0; network1
+    is gone.
+  - `rocky.conf` has no network1 keys, and its SHA-256 equals the byte
+    copy (`c101adf1…`).
+  - Switch `hfsnfs` is absent; `vm switch list` shows public and hfslab.
+  - r5's net.journal ends with rollback-conf and rollback-switch, both
+    rc 0. Forwarding is 0.
+  - On Rocky: `uname -r` is 5.14.0-741.35.1.el9_9.x86_64, `ip -br link`
+    shows lo, enp0s5 and wg0, and `who` is empty.
+- **Round 1's files** at the top are unchanged:
+  `git diff --exit-code 3c66688` gives rc 0. `apply/journal` is
+  copied to `journal` here, so the driver refuses W0-W9 for r6 in this
+  folder (B7).
+- **Cosmetic, O4:** the apply's log shows `DRY RUN: nothing is changed`
+  once. That header is printed by `nfs7-net.sh undo-check`, which is
+  always read-only; it is not the driver's mode.
+- The `*.bin` copies in the two sub-folders were removed (`.gitignore`
+  covers only the top level).

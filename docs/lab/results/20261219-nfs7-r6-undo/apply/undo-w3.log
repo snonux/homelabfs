@@ -1,0 +1,58 @@
+== undo-w3 2026-12-19T08:47:46Z apply
+DRY RUN: nothing is changed (add --apply)
+f3 state for nfs7-20261218-r5 (read-only)
+rocky: (51157)
+switch hfsnfs: present
+forwarding: 0
+rocky.conf network1 keys: network1_type="virtio-net" network1_switch="hfsnfs" network1_mac="58:9c:fc:0a:55:02" 
+rocky.conf sha256: b0ed1e08fd822b1e0194d05a2405bb9ae12c6cb42586119fc37280bb2906fb13
+pf: Status: Enabled for 10 days 23:35:03          Debug: Urgent
+slots of Rocky's last bhyve start:
+  0:7:0 virtio-9p
+  0:0:0 hostbridge
+  0:31:0 lpc
+  0:4:0 nvme
+  0:5:0 virtio-net
+  0:5:1 virtio-net
+  0:6:0 fbuf
+PASS slot check (undo): network0 0:5:0, network1 0:5:1, nothing else
+journal: 2026-12-18T19:49:50Z intent switch-apply
+journal: 2026-12-18T19:49:50Z result switch-apply rc=0
+journal: 2026-12-18T19:49:51Z intent nic-copy
+journal: 2026-12-18T19:49:51Z result nic-copy rc=0 sha256=c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581
+journal: 2026-12-18T19:49:51Z intent nic-apply
+journal: 2026-12-18T19:49:51Z result nic-apply rc=0
+members of vm-hfsnfs: tap1 
+PASS undo-check: f3 is as nfs7-20261218-r5's W3 left it; the rollback restores the byte copy (SHA-256 c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581) once Rocky is stopped and destroys switch hfsnfs once it has no member
+Sending ACPI shutdown to rocky
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+PASS byte copy /var/tmp/hfs-nfs7-keep/nfs7-20261218-r5/rocky.conf.before: SHA-256 c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581 = its record = --conf-sha
++ cp -p /var/tmp/hfs-nfs7-keep/nfs7-20261218-r5/rocky.conf.before /zroot/bhyve/rocky/rocky.conf
++ vm switch destroy hfsnfs
+PASS rollback (keep directory /var/tmp/hfs-nfs7-keep/nfs7-20261218-r5 kept)
+admission: available 15039472784 bytes
+Starting rocky
+  * found guest in /zroot/bhyve/rocky
+  * booting...
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+initramfs: -rw-r--r--   1 root     root        41440 Sep 12 15:54 usr/lib/modules/5.14.0-741.35.1.el9_9.x86_64/kernel/drivers/net/virtio_net.ko.xz
+initramfs: -rw-r--r--   1 root     root          763 Sep 12 15:54 usr/lib/systemd/network/99-default.link
+PASS lan-check: 10.20.0.123 on enp0s5 (58:9c:fc:4c:38:84), named by /etc/systemd/network/10-hfs-lan.link, connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 bound by MAC
+PASS boot-check: no private card; wait-online 48 ms; wg0 active 7087 ms after boot
+RESULT PASS undo-w3
