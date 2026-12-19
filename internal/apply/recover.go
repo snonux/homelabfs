@@ -130,7 +130,13 @@ func recoverInto(ctx context.Context, s *storage.Store, rec index.Checkpoint, so
 	if err = s.RecoverDone(ctx); err != nil {
 		return Result{}, err
 	}
-	point(failpoint.RecoverServing)
+	// An error here fails the start after the redo commit (S6b: the
+	// in-process power cut after P+1; the harness only blocks here).
+	if fp := config.Storage.Failpoints; fp != nil {
+		if err = fp.Hit(ctx, failpoint.RecoverServing); err != nil {
+			return Result{}, err
+		}
+	}
 	result.selection, result.history, result.config, result.progress, result.seen = selection, h, config, progress, seen
 	return result, nil
 }

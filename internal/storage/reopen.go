@@ -248,23 +248,31 @@ func (s *Store) Abandon() error {
 // after the floor. found is false when the root keeps no readable record;
 // the caller then reads from genesis, and Reopen decides the reuse.
 func KeptFloor(ctx context.Context, data Filesystem) (floor, next index.Mark, found bool, err error) {
+	rec, found, err := KeptRecord(ctx, data)
+	return rec.Floor, rec.NextFloor, found, err
+}
+
+// KeptRecord reads the checkpoint record kept in a data root, without
+// reusing anything (KeptFloor; S6b's J0 needs its mark). found is false
+// when the root keeps no readable record.
+func KeptRecord(ctx context.Context, data Filesystem) (rec index.Checkpoint, found bool, err error) {
 	host, ok := data.(interface{ HostPath() string })
 	if !ok || host.HostPath() == "" {
-		return floor, next, false, nil
+		return rec, false, nil
 	}
 	if _, err = data.Stat(ctx, indexFile); errors.Is(err, fs.ErrNotExist) {
-		return floor, next, false, nil
+		return rec, false, nil
 	} else if err != nil {
-		return floor, next, false, err
+		return rec, false, err
 	}
 	ix, err := index.OpenBolt(filepath.Join(host.HostPath(), indexFile), index.BoltOptions{Layout: index.V2, Existing: true})
 	if err != nil {
-		return floor, next, false, nil
+		return rec, false, nil
 	}
 	defer func() { err = errors.Join(err, ix.Close()) }()
 	rec, found, rerr := loadRecord(ix)
 	if rerr != nil || !found {
-		return floor, next, false, nil
+		return index.Checkpoint{}, false, nil
 	}
-	return rec.Floor, rec.NextFloor, true, nil
+	return rec, true, nil
 }

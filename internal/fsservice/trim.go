@@ -175,7 +175,8 @@ func (s *Service) startAnchor(ctx context.Context) error {
 	if kept, err := holdsStore(ctx, s.config.Workspace.Data); err != nil || !kept {
 		return err
 	}
-	floor, next, found, err := storage.KeptFloor(ctx, s.config.Workspace.Data)
+	rec, found, err := storage.KeptRecord(ctx, s.config.Workspace.Data)
+	floor, next := rec.Floor, rec.NextFloor
 	if err != nil || !found || storage.MarkSequence(floor) == 0 {
 		return err
 	}
@@ -196,6 +197,22 @@ func (s *Service) startAnchor(ctx context.Context) error {
 		return fmt.Errorf("%w: a trimmed journal is served only by the disposable validation profile at S6", fsapi.Unavailable)
 	}
 	s.trim.status.Anchor = s.anchor
+	return s.syncSuffix(ctx, rec)
+}
+
+// syncSuffix is J0 of storage step S6b (task m65, plan section 2): with a
+// floor set, every segment that may hold a frame after the kept record's
+// mark, and the journal directory, are synced before the start reads a
+// frame. A frame the killed run wrote but did not sync is then durable
+// before any redo depends on it, and every later start reads the same
+// suffix (Lemma 0). A failed sync fails the start.
+func (s *Service) syncSuffix(ctx context.Context, rec index.Checkpoint) error {
+	if _, err := segment.SyncAfter(ctx, s.config.Source, s.config.Stream, s.config.Segment.Recovery.Limits, storage.MarkSequence(rec.Through)); err != nil {
+		return fmt.Errorf("%w: %w", fsapi.IO, err)
+	}
+	if fp := s.config.Storage.Failpoints; fp != nil {
+		return fp.Hit(ctx, failpoint.RecoverJournalSynced)
+	}
 	return nil
 }
 

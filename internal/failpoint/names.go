@@ -186,6 +186,11 @@ const (
 	// returned here makes the store act as an S6a binary, which neither
 	// reads nor writes the guard. Never enabled outside the harness.
 	StorageGuardSkip Name = "storage.guard-skip"
+	// RecoverJournalSynced follows J0 (S6b): every segment that may hold a
+	// frame after the kept record's mark, and the journal directory, are
+	// synced, before the start reads any frame. An error returned here
+	// fails the start (in-process power-cut tests).
+	RecoverJournalSynced Name = "recover.journal-synced"
 )
 
 var storageNames = []Name{
@@ -203,6 +208,7 @@ var storageNames = []Name{
 	StorageCommitFloorChosen,
 	StorageTrimBeforeUnlink, StorageTrimUnlinked, StorageTrimDirSynced,
 	StorageGuardPut, StorageCloseCommitted, StorageGuardSkip,
+	RecoverJournalSynced,
 }
 
 // StorageNames returns a fresh list of the storage crash points, apply

@@ -30,6 +30,7 @@ func TestStorageNames(t *testing.T) {
 		"storage.trim-before-unlink", "storage.trim-unlinked", "storage.trim-dir-synced",
 		// Task m65 (S6b): the guard of a floored volume.
 		"storage.guard-put", "storage.close-committed", "storage.guard-skip",
+		"recover.journal-synced",
 	}
 	names := failpoint.StorageNames()
 	if fmt.Sprint(names) != fmt.Sprint(want) {
