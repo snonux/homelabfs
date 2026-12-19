@@ -150,6 +150,101 @@ Verdict: BLOCKED
   `hostregtest`; no command imports that package
   (`go list -deps ./cmd/...`: 0 matches).
 
+## Review round 2 (partial, paused)
+
+Paused on the orchestrator's usage stop; resumes after the reset. Reviewed so
+far: `557b46b3` (review fix), `dbc0a2a4` (C3), `983ba9ed` (C4 boundary, docs)
+on `claude/worker-card-task-q0nu48`. Host `vm`. **No verdict yet.**
+
+```text
+Review round 2 for task e65 (partial, paused)
+Checks run:
+  - go build ./..., go vet over the 17 packages that depend on the changed
+    packages, gofmt: clean.
+  - go test -race over those 17 packages: STARTED, NOT FINISHED at the pause
+    (no package result printed yet; the result must be read or rerun on
+    resume). Plain go test under mutation ran the unmutated daemoncli,
+    normalnode and emergency/... packages green only indirectly; not a
+    substitute.
+  - Lost tests against 9e70515: 0 missing, 14 added. Links in the five
+    changed docs: OK. README size: OK. The size and index checks fail in my
+    tree only on REVIEW-e65.md itself (a review-branch file).
+  - Item 1 (557b46b3): VERIFIED. Each of the five hasW1Key terms removed in
+    turn; each mutant fails its own row of TestEmergencyKeysNeedAllOrigin
+    (w1keys_test.go:199 "accepted"). Round-1 blocker closed.
+  - Mutants on C3, 41 run: 35 killed, 6 survived.
+    Killed, ordering (normalnode.Start): gate error ignored; gate moved
+    after Listen; gate moved after startReplication; Install skipped;
+    Install after Listen; Active not recorded; InstallAuthority allowed;
+    startup installs; decision on a non-Normal endpoint accepted.
+    Killed, launch ID: fallback to the incarnation; fallback to node_id in
+    the daemon; uppercase accepted; zero accepted; launch key without the
+    gate key; gate key without the control key; gate built without its key;
+    gate key ignored.
+    Killed, other: no guard source taken as revision 1; missing witness
+    taken as zero; witness not written; negotiate always; Active false;
+    self among the peers; witness owner and canonical checks;
+    CurrentObject on a pending registry; boot not in status.
+  - Item 3 (983ba9ed): the three C4 questions agree with the code and
+    Takeover part 9 (one Target per request, codec/request.go:39; one
+    Attestation artifact against OldLaunches, control_launch.go:28,39;
+    per-VM guard tombstones, Takeover/09 l.333; Run and Recovery pinned,
+    codec/verifier.go:55,124). The verifier refuses by default
+    (DefaultLaunchEvidenceVerifier, control_launch.go:116, and a nil
+    verifier takes it, :161).
+BLOCKING (so far):
+  1. internal/normalnode/node.go:146-150, untested criterion. Replacing
+     `cfg.Transport.Authorizer, err = boot.Authorizer(...)` by
+     `_, err = boot.Authorizer(...)`, so the endpoint keeps the plain normal
+     Authorizer and the gate's is never on it, passes all of normalnode,
+     daemoncli and emergency/... (go test -count=1). The plan's C3 is "the
+     emergency Authorizer installed". Cause:
+     TestBootGateHookRunsBeforeListener's hook returns the Authorizer it
+     was given (emergency_gate_test.go:111 asserts n.authorizer == saw), and
+     in the daemon tests the barred node has no authority, so the normal
+     Authorizer refuses anyway. Fix: a hook that returns a distinct wrapper
+     and an assertion that the endpoint uses it (or a frame the gate alone
+     refuses).
+  2. internal/emergency/hostreg/boot.go:98-102, untested safety rule.
+     Ignoring WriteWitness's error (boot proceeds, witness not durable)
+     passes hostreg, daemoncli and normalnode. The plan says a failed
+     witness sync is a Refuse, and the witness must be durable before the
+     daemon acts. TestWitnessPersistedBeforeActing exercises WriteWitness
+     alone, never Boot. Fix: a Boot test with witnessHook failing that
+     expects ErrBootRefused and the old witness.
+NON-BLOCKING (so far):
+  1. Binding "members" (format change to C2's binding): only hostreg and
+     its tests use it; hostreg is not on main; docs name the field. Its
+     validation is not pinned: accepting any member count and accepting an
+     unsorted list both survive (binding.go:74-80).
+  2. WriteWitness without the file sync or the directory sync survives;
+     only a crash harness can see it (plan section 4), note for C5 on.
+  3. The C3 commit lists the 15 refusal rows as including "uppercase" and
+     "control unreadable, corrupt"; the daemon table has neither (it has
+     "control pending"; uppercase is in hostreg's TestBootRefusesWithout-
+     LaunchID). The count of 15 is right.
+  4. RecoveringEmergency is never run through Installed.Boot or Start
+     (commit states it). Code treats it as Barred (Active): no authority.
+  5. Boot's comment "A refusal writes nothing" and WriteWitness's "any
+     failure leaves the old witness" do not hold for a failure after the
+     temporary file or after the rename (BOOT.tmp left; new witness in
+     place). Fail-safe direction, wording only.
+  6. Over 50 lines: Boot 53, Start 56, checkW1Keys 57.
+  7. Plan doc at 596 of 600 lines and 48,380 of 49,152 bytes.
+Still unchecked:
+  - the -race result over the 17 packages, and a non-root run;
+  - the outcome table row by row against gate/boot.go for Normal and
+    Barred frames (gate.Authorizer behaviour after Install), and that no
+    listener or outbound dial exists before the gate in startReplication-
+    Serve (read, looked right, not yet argued in full);
+  - default path proof for C3 (TestBootGateAbsentKeepsNormalAuthorizer and
+    the absent-key tests read, not mutated);
+  - Administration and Emergency-daemon-wiring claims line by line;
+  - false-pass read of the C3 tests beyond the mutants above.
+Verdict: none (paused); two blocking findings stand so far
+```
+
+
 ---
 
 # Earlier rounds on this branch: the plan-only phase of e65 (kept unchanged)
