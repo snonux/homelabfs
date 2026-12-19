@@ -498,3 +498,81 @@ NON-BLOCKING:
   - The undo-w3 folder test's W1 journal line (my earlier note) is now in.
 Verdict: PASS
 ```
+
+# Re-check of B7's merge with main (baca09c, merge 63a260e)
+
+```text
+Review round B7-on-main re-check for task a55
+Checks run (clean worktrees of baca09c and origin/main 538406c, host vm):
+  - test_nfs7_fixtures.NoHandWrittenHosts at baca09c -> 3 tests OK. The probe
+    diff only adds lines (SCAN_PLANTS 26 -> 33); the scan reports exactly the
+    33 plant lines, so every old plant is still reported.
+  - my own probes (scratchpad attack.py, attack2.py), each one probe file
+    given to fakescan.scan(), with a control (same code, file outside
+    harness/) run on baca09c and on origin/main:
+      reported, as asked: an answer written to harness/<other name> (Python
+      test and shell); a shell fake that cats, cps, mvs, lns, dds, heads,
+      seds, greps a harness file; `s=$(cat ..); echo "$s"`; a Python fake
+      that prints open(harness).read() or a name bound to it, or writes it
+      into an answer file, or passes the path to shutil/subprocess.
+      NOT reported (see BLOCKING): 10 forms.
+  - fx.snapshot_after_stop(SNAP) == the old literal edit of test_nfs7_chain
+    AND of test_nfs7_r6undo (both True, 1093 bytes, differs from SNAP).
+    It is in fx.ASSUMED_HELPERS, its docstring says ASSUMED, and both uses
+    carry the word. test_assumed_snapshots_are_listed passes.
+  - rec.answers() takes no argument; recorded.json rows have exactly
+    host, cmd, kind, sha, out, rc, source (test passes).
+  - full tools/lab suite, baca09c: Ran 1065, failures=2, skipped=29.
+    full tools/lab suite, origin/main: Ran 1045, failures=2, skipped=29.
+    The same 2 on both: test_nfs_scripts.HungServer (test_nfs_cost,
+    test_run_base_under_home_is_refused). The worker's other 6 (5
+    parse_and_lint, rehearse SC2015) need shellcheck, which this VM does
+    not have, so they are skipped here on both sides; I cannot confirm
+    the count 8, only that head and base fail alike (2 = 2).
+  - check_doc_size.py --base origin/main, doc_index.py check -> OK.
+  - not run: shellcheck (not in this VM).
+BLOCKING:
+  tools/lab/nfs7_fakescan.py:943-952 with :916-940 and :113-134. HARNESS_FILES
+  is an escape hatch. A write to harness/start|state|step skips the content
+  check (`continue` at :952), so a hand-written host answer may be stored
+  there: `(self.t / 'harness' / 'state').write_text('FreeBSD hfs-test0\n')`
+  is quiet. The only guard left is the leak check on the fakes, and it
+  follows one assignment only. Each of these fakes prints that text to the
+  host command and the scan reports nothing at baca09c; the same code with
+  the file outside harness/ IS reported, at baca09c and on origin/main:
+    Python fake:
+      with open(T + '/harness/state') as f: s = f.read()  ...  print(s)
+      s = open(T + '/harness/state').read(); x = s.strip(); print(x)
+      s = ''; s += open(T + '/harness/state').read(); print(s)
+      def g(): return open(T + '/harness/state').read()  ...  print(g())
+      sys.exit(open(T + '/harness/state').read())
+      for line in open(T + '/harness/state'): print(line)
+      d['s'] = open(T + '/harness/state').read(); print(d['s'])
+    shell fake:
+      s="$(cat "$T/harness/state")"; echo "$s"      (quoted assignment)
+      s=$(cat "$T/harness/state"); u=$s; echo "$u"
+      s=$(cat "$T/harness/state"); case $s in *) u=$s ;; esac; echo "$u"
+  How to see it: python3 <scratchpad>/attack2.py tools/lab prints
+  "harness=QUIET control=reported" for E1-E8, E11, E15. Also a Python fake
+  writing open(T + '/harness/label', 'w') is quiet, against the docstring
+  ("a write to another name under harness/ is reported").
+  Suggested fix (the worker decides): do not track where harness content
+  flows; allow-list its uses. In a fake, a harness read, and every name
+  bound from one in any way, may appear only in a comparison
+  (==, startswith, `case $v in`, test), in a write to a HARNESS_FILES
+  name, or in a log write; any other appearance is reported. And/or check
+  what the tests write into harness files (labels only: rec.START, a step
+  name), so the store cannot hold an answer at all. Add the forms above
+  to the probe as plants.
+NON-BLOCKING:
+  - Two more quiet forms hide the path and are quiet in the control as
+    well, so they are h65's own gap, not this change's:
+    `h="$T/harness"; cat "$h/state"` and `cd "$T/harness" && cat state`.
+  - The scan itself does not know ASSUMED_HELPERS; the mark is carried by
+    the name, the docstring, the list and the chain test. Fine for one
+    helper; if more come, let the scan print the uses.
+  - The real fakes (FAKE_SSH, FAKE_VMS) use none of the escaping forms; I
+    found no hand-written answer in harness/ in the tree. The finding is
+    about the scan's promise, not about a present cheat.
+Verdict: BLOCKED
+```
