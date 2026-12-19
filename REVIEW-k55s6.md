@@ -744,3 +744,124 @@ trim=true block1: n=4096 err=<nil> head="AAAAAAAAAA\x00\x00" mid="\x00\x00\x00\x
 truncate to 12288: tr err=<nil> w2 err=IO: ... block 1 reaches past the payload's length 4106 at the redo's first open (recorded size 12288)
 truncate to 8092: tr err=<nil> w2 err=IO: ... block 1 reaches past the payload's length 4106 at the redo's first open (recorded size 8092)
 ```
+
+---
+
+# Review round 4 (S6a removal)
+
+Branch `origin/claude/worker-card-task-hoikec` at `feb0ecb9`: `4c23f9a`
+(code and tests) and `c8297fc` (docs), with merges of main at `687809f` and
+`feb0ecb`. The review branch merges `feb0ecb9`. Host: `uname -n` = `vm`.
+Old-code reds and mutants ran in a scratchpad worktree.
+
+```text
+Review round 4 for task k55 S6a (removal of the torn-block merge)
+Checks run:
+- go build ./... : ok. golangci-lint --new-from-rev=origin/main ./... : 0 issues
+- go test -race -count=1 -timeout 60m, 72 packages (importers of apply, storage,
+  checkpoint, journal and fsservice, minus frozen 9p; recomputed) : all ok,
+  0 DATA RACE (19m36s)
+- go test -count=1 -timeout 60m, 77 packages with frozen 9p : one failure,
+  viewcontrol TestRemovedDirectoriesStillFillSourceBytes ("pair 23 grew the
+  source cut by 2418 bytes, pair 2 by 2400"), under full-suite load. Rerun
+  alone 3 times : ok, ok, ok. The branch does not touch viewcontrol (no diff
+  to main). A load flake in frozen 9p, not S6a.
+- nfsfront TestStalledConnectionsReleaseSlots : did not recur (race and plain
+  both ok).
+- HFS_CRASH_SEEDS=60 TestCrashCoverage|TestCrashSeeds : ok. TestCrashSeeds
+  reached 53 of 60 seeds and TestCrashSeedsReuse 60 of 60.
+- Old-code reds (687809f with 4c23f9a's test files):
+  TestRedoRefusesATornBlock FAILS (torn/trim=true and applied_then_torn/trim=true:
+  "redo err=<nil>, want a refusal"); TestRedoRefusesALossAnEarlierRedoHides
+  FAILS (cut,_extended,_redo_killed/trim=true); TestTrimKillMidRewriteFailsClosed
+  FAILS (hit=4 and hit=31: "a volume killed mid-rewrite with Trim on opened").
+  All pass at feb0ecb9.
+- mutants (worktree at feb0ecb9):
+  KILLED M1a sum check off          TestRedoRefusesARemovedPayloadWithSums
+  KILLED M1e never recreate          TestRedoOverAPayloadAhead
+  KILLED M4  merge put back (a merge-read mismatch ignored when redo && Trim)
+             TestRedoRefusesATornBlock, TestRedoRefusesALostPayload,
+             TestRedoRefusesALossAnEarlierRedoHides, TestTrimKillMidRewriteFailsClosed
+- docs: check_links --live and check_readme_size ok. check_doc_size and
+  doc_index check fail only on this review file.
+Items:
+1. Fully removed, confirmed. In internal/ and cmd/ there is no
+   verifyPreImage, firstLength, redoLength, redoUnverified, RedoUnverified,
+   redo_unverified, unverified_blocks or expvar left. The only "torn" or "L0"
+   left in storage, fsservice and nfsdev is help text (types.go:68,
+   reuse.go:49) and the unrelated reservation code. Both merge reads now call
+   verifyBlocks directly (blocks.go applyPayload and truncatePayload), the
+   same with Trim on or off. The only redo-specific payload behaviour left is
+   S5's: blocks are verified with the file's own length, a missing payload is
+   recreated under rule 1a, and a Reclaim of a gone payload succeeds. None of
+   them merges a byte that fails its sum. Durability.md:496-497 "Redo never
+   merges unverified bytes, with Trim on or off" is true as written. The
+   start line keeps reused, refused and fallbacks, and it now also names
+   the reason when a trimmed start fails closed.
+2. Confirmed. TestRedoRefusesALossAnEarlierRedoHides covers all three probes
+   ("removed then extended", "cut then extended", "cut, extended, redo
+   killed"), each requiring ErrIntegrity with Trim on and off.
+   TestRedoRefusesATornBlock and TestTrimKillMidRewriteFailsClosed are red on
+   687809f (above). TestTrimKillMidRewriteFailsClosed also requires no
+   service, no new workspace, the killed workspace preserved and the reason in
+   the start line.
+3. Rule 1a is independent of the merge, confirmed.
+   - No sums: the recreated file is empty. Every block then has a zero sum and
+     reads as a hole (blocks.go, the `recs[...] == blockSum{}` skip in
+     applyPayload). No byte is read or verified, and the bytes merged are the
+     zeros the sums record.
+   - Sums present: refused (ErrIntegrity), whether Trim is on or not.
+   - With 1a removed and no merge, a removed payload under a fully covering
+     write would reopen and fail only at read time. 1a makes that fail closed
+     at start.
+   The recreate path came from 608f76b (a Reclaim in the suffix), not from the
+   merge. M1a and M1e die. Keep it.
+4. Stated plainly in four places:
+   - the plan status (lines 52-59): "a kill in the middle of a rewrite can
+     leave a volume that refuses to open ... Trim must not be turned on
+     outside tests until S6b ... reopen time stays bounded stays open until
+     S6b";
+   - Durability.md "Consequence (S6a)" (lines 553-558), with the same three
+     facts;
+   - storage.Config.Trim (types.go:65-69), with all three;
+   - nfsdev.OpenTrimming (budget.go:44-45): "can leave a volume that refuses
+     to open; not for use outside tests until S6b is merged".
+   OpenTrimming does not repeat the reopen-time sentence (NON-BLOCKING).
+5. A fair correction, not a weakening. The old test copied index.db at C3 and
+   let writes continue, then restored the copy. That rolled sum records back
+   under newer payload bytes. With Reuse on the index syncs every
+   transaction (types.go:51, plan K18), so a real kill cannot leave sums
+   older than the payload bytes they cover; the restored copy simulated
+   damage, not a lost commit. The worker's numbers confirm it: before, 3 of 30
+   runs passed with files missing (the old merge accepted the rolled-back
+   blocks), and with the merge gone 10 of 30 refused. The test's subject is
+   still exercised: record P+1 lost after a trim, the start anchored at
+   P's next_floor (D4), and the stale index failing closed. The suffix now
+   holds catalog-only creates. Payload writes over a lost commit with Trim on
+   stay covered by real kills in trimCases (commit-floor-chosen and trim-*
+   at hits 1 and 3, sum-updated at 4 and 31, all live with Reuse and Trim).
+6. Partly refuted. The plan does promise catalog image 3.0 for S6: §4 item 5
+   (B5, "catalog image 3.0 (receipts in (receipt_floor, sequence])"), and §5
+   lists B5 in the S6 merge. Nothing assigns it to S6a or S6b. The S6a status
+   (line 59) does say "Not built: catalog image 3.0 (Export refuses below a
+   receipt floor)". The code fails closed: image.go:106 refuses Export once
+   receipts were trimmed (TestReceiptWindow), and every controlled caller is
+   refused while Trim is on (K9, TestTrimRefusesControlledPaths). So this is
+   no safety gap and no false claim about the current state, but §4/§5 still
+   read as part of this merge (NON-BLOCKING).
+BLOCKING:
+(none)
+NON-BLOCKING:
+- Plan §4 item 5 and §5: mark catalog image 3.0 as deferred (not S6a) and
+  name the task that owns it, so the change list matches the status line.
+- nfsdev.OpenTrimming's help does not say that bounded reopen time stays open
+  until S6b (types.go and the docs do).
+- An object whose content is all zeros has no sum records, so 1a recreates
+  its lost payload empty. A later read past the rewritten range then fails
+  with IO ("payload shorter than its size"), not silently, and no non-zero
+  byte was ever lost. (Reasoned from readRange; not probed.)
+- The plain run's viewcontrol flake (above), in a frozen 9p package.
+- Round-2/3 survivors T05, T11, T12-T14 and T17 are unchanged (redundant guards).
+  M3b and M3c are gone with L0.
+Verdict: PASS
+```
