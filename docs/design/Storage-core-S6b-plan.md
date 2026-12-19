@@ -5,16 +5,17 @@
 > removed, this time bound by a **durable L0** (option (a) of review k55s6
 > round 3): each object's payload length when the redo of epoch P first
 > looks at it is synced into the index before the redo's first change and
-> is reused by every later start of the same epoch. The plan gives the
-> merge rule, where L0 lives, every kill point with its outcome, the crash
-> harness cases, the reviewer's three probes worked on paper, the measure
-> for bounded reopen time, the commit order, and the open questions with
-> their defaults.
+> is reused by every later start of the same epoch. The redo reads only
+> durable journal frames, and every acceptance is recorded durably. The
+> plan gives the merge rule, where L0 lives, every kill point with its
+> outcome, the crash harness cases, the reviewer's probes on paper, the
+> measure for bounded reopen time, the commit order, and the open questions
+> with their defaults.
 > **When:** before coding S6b, when reviewing it, and before Trim is turned
 > on anywhere outside tests.
 > **Sections:** 0 base and scope; 1 the rule; 2 where L0 lives; 3 kill
-> points; 4 crash harness cases; 5 the three probes on paper; 6 bounded
-> reopen time and when Trim may go on; 7 commits; 8 open questions.
+> points; 4 crash harness cases; 5 the probes on paper; 6 bounded reopen
+> time and when Trim may go on; 7 commits; 8 open questions.
 
 Task m65, plan only, 2026-12-19, cloud container, on `main` at `07c1ea2`.
 Read: `REVIEW-k55s6.md` rounds 1-4 with appendices B and C (branch
@@ -22,486 +23,577 @@ Read: `REVIEW-k55s6.md` rounds 1-4 with appendices B and C (branch
 sections 4, 6, 8, 9); [Durability](../spec/Durability.md) "Reuse of the
 store" and "Journal trim"; [crash harness](Storage-crash-harness.md);
 `internal/storage/{blocks,reopen,committer}.go`, `internal/apply/recover.go`,
-`internal/index/{index,bolt}.go`. Decisions taken under the standing rule
-(safest default, recorded) are **Q1..Q16** in section 8.
+`internal/index/{index,bolt,digest}.go`, `internal/journal/segment/writer.go`,
+`internal/fsservice/service.go`. Decisions taken under the standing rule
+(safest default, recorded) are **Q1..Q20** in section 8.
+
+**Review m65 round 1 (BLOCKED, `REVIEW-m65.md` on `origin/m65-review-1`)
+is addressed:** (1) the redo reads only durable frames (J0, rows J1-J3);
+(2) an `absent` L0 is legitimate when the suffix creates or reclaims the
+object; (3) each acceptance is durable with its sum, and the total of all
+passes is carried through P+1 (rows A1-A3); (4) the missing rows and cases
+are added; (5) no format version change: `redo` is an optional bucket of
+HFSIDX 2.0 (Q5). Non-blocking: old commits 6 and 7 merged; clause D counts
+only applied ops; the ZFS ordering assumption (Q20); the outside
+cut-then-extend case named (D5).
 
 ## 0. Base and scope
 
-- **Why S6b.** S6a refuses every block that fails its sums during the redo,
-  with Trim on or off. With a floor set there is no genesis to rebuild
-  from, so a SIGKILL between a payload `pwrite` and its sum update during
-  normal running can leave a volume that never opens again
-  (`TestTrimKillMidRewriteFailsClosed`). Trim therefore stays off outside
-  tests, and "reopen time stays bounded" stays open.
-- **Why the three earlier rounds failed.** Each time, the merge took a
+- **Why S6b.** S6a refuses every block that fails its sums during the redo.
+  With a floor set there is no genesis to rebuild from, so a SIGKILL
+  between a payload `pwrite` and its sum update can leave a volume that
+  never opens again (`TestTrimKillMidRewriteFailsClosed`). Trim therefore
+  stays off outside tests, and "reopen time stays bounded" stays open.
+- **Why the earlier rounds failed.** Each time, the merge took a
   mismatching block as "torn by the kill" while the mismatch came from a
-  lost byte. Round 1: payload removed outside the store. Round 2: the
-  file was cut and then extended by an earlier redo op, so its current
-  length hid the cut. Round 3: L0 was in memory only, so a redo killed
-  after extending a cut file handed the next start a grown length.
-- **What S6b adds.** A durable per-epoch L0, a per-pass start length, a
-  "discarded later" clause built from a pre-scan of the suffix, a tighter
-  rule 1a, and the counter and status of round 2 (M2a-c) back again.
-- **Out of scope.** Pre-image logs (A5), F3 read-back, catalog image 3.0, a
-  daemon key for Trim, simulator crashes (way a). 9p and zq3 stay frozen.
-  Nothing here touches production data, PVs or NFS.
-- **Precondition, checked in commit 1:** the killed run applies a frame
-  only after it is durable (design W2 before W4/W6). Then every payload
-  change on disk comes from a frame of the suffix. If a test shows
-  otherwise, that is an S5 finding and S6b stops until it is fixed.
+  lost byte. Round 1: the payload was removed outside the store. Round 2:
+  the file was cut and then extended by an earlier redo op. Round 3: L0
+  was in memory only, so a redo killed after extending a cut file handed
+  the next start a grown length.
+- **What S6b adds.** A journal sync before the suffix is read (J0), a
+  durable per-epoch L0, a per-pass start length, a "discarded later"
+  clause from a pre-scan of the suffix, a tighter rule 1a, and durable
+  acceptance records with the counter and status of round 2 (M2a-c).
+- **Out of scope.** Pre-image logs (A5), the F3 read-back, catalog image
+  3.0, a daemon key for Trim, and simulator crashes in the harness (way a).
+  9p and zq3 stay frozen. Nothing here touches production data, PVs or NFS.
+- **Precondition, pinned in commit 1:** the killed run applies a frame
+  only after it is durable (design W2 before W4/W6). If that is false, it
+  is an S5 finding and S6b stops until it is fixed.
+- **Crash model (Q20).** SIGKILL keeps the page cache. A power cut loses
+  unsynced writes. The file system persists each dataset's writes in
+  order, as ZFS transaction groups do. o55 runs only on ZFS. `index.db`,
+  the payloads and the journal of a volume are each in one dataset, so a
+  rollback takes a whole dataset back.
 
 ## 1. The rule
 
 Terms, for one object `x` during the redo of epoch P (the kept record):
 
-- **Suffix plan.** Built by `apply` right after R5 (`boundSuffix`) from the
-  selected frames after the mark. It holds the set `X` of objects whose
-  payload any suffix op changes (Write, Truncate, Create, Reclaim). For
-  each `x` it holds its Truncates as (op index, size) and the index of its
-  last Reclaim, if any. It also holds the suffix end mark: the last selected
-  frame and its chain digest.
-- **L0(x).** The payload length of `x`, or `absent`, as stat'ed by the
-  first pass of epoch P before that pass changes anything. Durable (section
-  2). Later passes load it and never stat it again.
-- **Lpass(x).** The same stat, taken by every pass at its own start, before
-  the pass changes anything. In memory only, taken again by each pass.
-- **cut_i(x).** The smallest size that this pass's ops before op i have
-  cut `x` to. A Create counts as a cut to 0, and so does a Reclaim. With no
-  such op it is infinite.
+- **Suffix plan.** Built by `apply` after J0 and R5 from the selected frames
+  after the mark, with the duplicate rule `redoSuffix` uses: an op whose
+  identity is already in `seen` is skipped, and an op without a store
+  effect has none. The plan holds only **applied** ops:
+  the set `X` of objects whose payload one changes (Write, Truncate,
+  Create, Reclaim); per `x` its Truncates as (op index, size) and the
+  index of its Create and Reclaim; and the suffix end mark (last selected
+  frame, chain digest).
+- **L0(x).** The payload length of `x`, or `absent`. It is stat'ed by the
+  first pass of epoch P before that pass changes anything, and it is
+  durable (section 2). Later passes load it and never stat it again.
+- **Lpass(x).** The same stat, taken by every pass at its own start before
+  it changes anything. It is in memory only and is taken again by each
+  pass.
+- **cut_i(x).** The smallest size that this pass's applied ops before op i
+  have cut `x` to. A Create or a Reclaim counts as a cut to 0. With no such
+  op it is infinite.
 - **S_i(x).** The object's size in the redo's catalog layer just before op
   i (today's `oldSize`).
-- **Kept bytes of op i in block b.** The bytes that the merge takes from
-  the file and the op does not write: for a Write, the offsets of `b`
-  outside the op's range and below `S_i`; for a downward Truncate, the
-  offsets of the cut block in `[start(b), size)`. Offsets of `b` at or above
-  `S_i` are the gap of an extending write. Their content is zeros by
-  definition.
-- **Discarded later.** Offset `o` of `x` is discarded later if a suffix op
-  after i is a Truncate of `x` to a size of at most `o`, or a Reclaim of
-  `x`. No op copies bytes between offsets, so such a byte never reaches the
-  state that P+1 commits (Lemma 4).
+- **Kept bytes of op i in block b.** The bytes the merge takes from the
+  file and the op does not write: for a Write, the offsets of `b` outside
+  the op's range and below `S_i`; for a downward Truncate, the cut block's
+  `[start(b), size)`. Offsets at or above `S_i` are the gap of an
+  extending write, zeros by definition.
+- **Discarded later.** Offset `o` of `x` is discarded later if an applied
+  op of the plan after i is a Truncate of `x` to a size of at most `o`, or
+  a Reclaim of `x`.
 
-**Merge rule (replaces S6a's blanket refusal, only when the kept record
-names a floor, Q2).** When the redo reads block `b` to merge it and `b`
-fails its sums:
+**Merge rule (only when the kept record names a floor, Q2).** When the
+redo reads block `b` to merge it and `b` fails its sums:
 
-1. If `L0(x)` is `absent`: accept only if `x` is reclaimed later in the
-   suffix (then every byte of `x` is discarded later). Otherwise refuse.
-2. Otherwise accept only if **every** kept byte at offset `o` is either
-   discarded later, or satisfies all of (T1) `o < L0(x)`, (T2)
+1. If `L0(x)` is `absent`, T1 fails for every offset, so only clause D can
+   accept. After this pass's Create, no mismatch can arise, because the
+   Create dropped every sum.
+2. Otherwise, accept only if **every** kept byte at offset `o` is either
+   discarded later, or meets all of (T1) `o < L0(x)`, (T2)
    `o < Lpass(x)`, (T3) `o < cut_i(x)`.
-3. On acceptance the gap offsets (at or above `S_i`) are merged as zeros,
+3. On acceptance, the gap offsets (at or above `S_i`) are merged as zeros,
    not as the file's bytes. The kept bytes come from the file as read.
-4. Every acceptance is counted per block (`RedoUnverified`), logged with
-   object, block, pass and clause (T or D), and shown in `ReuseStatus` and
-   the start line. The expvar counter of round 2 comes back as well.
+4. Every acceptance is written as an acceptance record in the **same index
+   transaction** as the block's new sum (section 2). The total of all
+   passes of the epoch goes to `ReuseStatus.RedoUnverified`, the start line
+   (`redo_unverified=N`, with object, block, pass and clause per record),
+   and the expvar counter. Commit P+1 carries the total on (Meta key
+   `redo-unverified`).
 5. Anything else is refused (`ErrIntegrity`, then `ErrReuseRefused`). With
-   a floor set the start fails closed and every file is kept.
+   a floor set, the start fails closed and every file is kept.
 
-**Tightened rule 1a** (with a floor set): a missing payload is recreated
-empty only if the object has no sum record **and** the suffix reclaims it
-after this op. With no floor, S5's rule 1a is unchanged (Q9).
+**Tightened rule 1a (with a floor set).** A payload that is missing at a
+Write or Truncate that this pass's own Create does not precede is
+recreated empty only when the object has no sum record **and** the plan
+applies a Reclaim of it after this op. With no floor, S5's rule 1a is unchanged (Q9).
 
-**Safety argument.** "Lost committed byte" means a byte that the journal
-through the suffix end defines but P+1 does not hold, while its sum says
+**Safety argument.** A "lost committed byte" is a byte that the journal
+through the suffix end defines, that P+1 does not hold, and whose sum says
 otherwise.
 
+- *Lemma 0 (only durable frames).* J0 syncs every segment holding a frame
+  after P's mark, and the journal directory, before R2 reads the suffix.
+  Every frame in the plan is therefore durable, and every later pass of P
+  reads the same suffix.
 - *Lemma 1 (L0 is the length before any redo).* The bucket is written in one
-  synced transaction before the first change of any pass of epoch P,
-  whether to a payload or to the index (section 2). A pass that finds no
-  bucket therefore knows that no redo of P has changed anything, and its
-  stat is the length that the killed normal run left. Damage between
-  passes is caught by T2, not by L0.
+  synced transaction before the first change that any pass of P makes, to
+  a payload or to the index. A pass that finds no bucket therefore knows
+  that no redo of P has changed anything, and its stat is the length the
+  killed normal run left.
 - *Lemma 2 (a normal run never shortens a file except by a suffix op).*
-  `pwrite` only grows a file or overwrites bytes in it. Truncate and Reclaim
-  are suffix ops, which the plan knows. An offset below `S_i` and at or
-  above L0 was therefore either cut by a later suffix op (discarded later)
-  or lost outside the store (refused by T1).
-- *Lemma 3 (a mismatch inside every length is the kill's or is damage).*
-  If every kept byte is below L0, Lpass and cut_i, the bytes are in the
-  file the pass started with. A mismatch then has one of four causes. (i)
-  A suffix op's `pwrite` landed but its sum did not (SIGKILL). (ii) A
-  suffix op's sum landed but its `pwrite` did not: sums are synced per
-  transaction (K18), payloads only at C1 (power cut). (iii) A sector of a
-  suffix op's write was torn (power cut). (iv) Damage in place (bit rot,
-  an outside write inside the length). Causes (i) to (iii) change only bytes
-  inside some suffix op's range, and the redo rewrites those. The kept bytes
-  outside them are as they were committed. Cause (iv) is the residual that
-  review round 3 accepted. It is counted and shown, never silent.
-- *Lemma 4 (discarded bytes do not matter).* Ops act per offset, so the
-  value at `o` after a later Truncate to at most `o`, or after a Reclaim,
-  does not depend on `o`'s earlier value.
+  `pwrite` only grows a file or overwrites bytes. Truncate and Reclaim are
+  suffix ops (by Lemma 0 and the precondition). An offset below `S_i` and
+  at or above L0 was therefore either cut by a later applied op (clause D)
+  or lost outside the store (T1 refuses it).
+- *Lemma 3 (a mismatch inside every length is the kill's, or damage).* If
+  every kept byte is below L0, Lpass and cut_i, the bytes are in the file
+  the pass started with. The mismatch then has one of four causes: (i) a
+  suffix op's `pwrite` landed but its sum did not (SIGKILL); (ii) its sum
+  landed but its `pwrite` did not (power cut: sums are synced per
+  transaction, K18, payloads only at C1); (iii) a sector of its write was
+  torn (power cut); (iv) damage in place: bit rot, an outside write inside
+  the length, or an outside cut then extension before pass 1. Causes (i) to (iii) change only bytes inside applied suffix ops' ranges,
+  which the redo rewrites. The kept bytes outside those ranges are as they
+  were committed. Cause (iv) is the residual that round 3 accepted. It is
+  recorded durably and shown (rule 4, Q16).
+- *Lemma 4 (discarded bytes do not matter).* Every op acts per offset. No
+  op copies bytes between offsets. The plan lists only ops that are
+  applied, and Lemma 0 makes the list the same in every pass. The value at
+  `o` after a later applied Truncate to at most `o`, or after a Reclaim,
+  therefore does not depend on `o`'s earlier value.
 - *Lemma 5 (cleanup is atomic and comes after the data).* The bucket is
-  deleted in the same index transaction that writes record P+1. That
-  transaction comes after C1 has synced every payload the redo changed
-  (`commitIndexAfter`'s `before`). A start sees either P with its complete
-  bucket, or P+1 with none.
+  deleted in the same index transaction that writes record P+1 and the
+  `redo-unverified` key. That transaction runs after C1 has synced every
+  payload the redo changed (`commitIndexAfter`'s `before`). A start
+  therefore sees either P with its complete bucket, or P+1 with none.
 
 ## 2. Where L0 lives
 
-- **Bucket.** A new index bucket `redo` in the layout. HFSIDX goes from 2.0
-  to 2.1. The bolt open refuses unknown buckets (`knownBucket`), so an S6a
-  binary refuses an S6b index, which fails closed (Q5). The bucket is left
-  out of the set digests and of the D11 recount (`digest.go` walks
-  `Layout.Buckets`, which gains a "derived, not digested" flag). The
-  background pass never sees the bucket, because it does not exist while
-  the store serves (Lemma 5).
-- **Records.** Every value carries the index's own CRC (`checksum(bucket,
-  key, value)`).
-  - Key `\x00header`, value: version 1; the kept record's epoch; the
-    SHA-256 of the encoded record P (`EncodeCheckpoint`); the suffix end
-    mark (sequence, frame reference, chain digest); the entry count; and
-    the SHA-256 of all entries sorted by key.
-  - Key: object ID (16 bytes). Value: flag (`present` or `absent`) and
-    length (u64, zero when absent).
+- **No format version change (Q5).** The index stays HFSIDX 2.0. `Layout`
+  gains `Optional []string`. `V2.Optional = {redo}`: a known bucket that
+  open neither creates nor requires (`checkExisting` and `OpenBolt` accept
+  it when present). `Recount` and the digests skip it already, because
+  `GroupOf("redo")` is false. The Meta key `redo-unverified` is read by key
+  only, like `StateKey`. So S6b opens every 2.0 index; the bucket exists
+  only while a redo of a floored epoch is in flight; an S6a binary opens
+  the index again once P+1 is committed and refuses it (`knownBucket`,
+  fail closed) only while the bucket exists, the remedy being one S6b
+  start that finishes the redo.
+- **Records** (each value carries the index's CRC, `checksum(bucket, key,
+  value)`):
+  - Key `\x00header`: version 1, the kept record's epoch, the SHA-256 of
+    the encoded record P (`EncodeCheckpoint`), the suffix end mark
+    (sequence, frame reference, chain digest), the entry count, and the
+    SHA-256 of all L0 entries sorted by key.
+  - **L0 entry.** Key: the object ID (16 bytes). Value: a flag (`present`
+    or `absent`) and the length (u64, zero when absent).
+  - **Acceptance record.** Key: `\x01`, object ID, block (u64). Value:
+    clause (T or D), pass number, and epoch P. It is put in the same
+    `Update` as the block's sum (`writeGroups` takes the acceptance). It
+    is not covered by the header digest, and a later pass that accepts the
+    same block overwrites it.
+  - **Pass counter.** Key `\x02pass`: u32, raised by one in its own synced
+    transaction when a pass starts (step 4 below), so acceptance records
+    name their pass.
 - **Write order (first pass of epoch P, floor set).**
-  1. R1 to R5 as today; nothing is written.
-  2. Build the suffix plan; stat every `x` in `X`; this is Lpass
+  1. J0: sync every segment file holding a frame after P's mark, then the
+     journal directory (`recover.journal-synced`).
+  2. R2 to R5 as today; nothing is written.
+  3. Build the suffix plan; stat every `x` in `X`. This is Lpass
      (`recover.l0-scanned`).
-  3. One `ix.Update` puts the header and every entry
-     (`recover.l0-pages` inside, before the commit returns). bbolt syncs
-     on commit (Reuse sets no `NoSync`) (`recover.l0-committed`).
-  4. Read the bucket again in a new read transaction and compare it byte
-     for byte (`recover.l0-reread`), as C5 does.
-  5. Only now may the first redo op run. A guard in the store refuses any
-     redo write (payload write, truncate, recreate, unlink, sum or catalog
-     put) before the bucket is sealed for this epoch: a programming error
-     fails closed.
-- **Later passes of the same epoch.** Load the bucket, check it (below),
-  stat for Lpass only, write nothing to the bucket (`recover.l0-reused`).
-  There is no insert, no overwrite, and no partial bucket: one transaction
-  writes all of it.
+  4. One `ix.Update` puts the header, every L0 entry and `\x02pass = 1`
+     (`recover.l0-pages` inside it). bbolt syncs on commit, because Reuse
+     sets no `NoSync` (`recover.l0-committed`).
+  5. Read the bucket back in a new read transaction and compare it byte for
+     byte (`recover.l0-reread`), as C5 does.
+  6. Only now may the first redo op run. A guard in the store refuses any
+     redo write before the bucket is sealed for this epoch: a payload
+     write, truncate, recreate or unlink, or a sum or catalog put. A
+     violation is a programming error and fails closed.
+- **Later passes of the same epoch.** J0, R2-R5, load and check the bucket
+  (table below), stat for Lpass, then one synced `Update` that raises
+  `\x02pass` (`recover.l0-reused`). Header and L0 entries are never
+  rewritten.
 - **Cleanup.** The redo commit P+1 (`RecoverDone` → `flushLayer` with
-  `job.redo`) adds `DeleteBucket(redo)` to the same `Update` that puts the
-  layer and record P+1. The bucket is never deleted anywhere else.
-- **Reader (fail closed).** With a floor set:
+  `job.redo`) adds two things to the `Update` that puts the layer and
+  record P+1: `Put(meta, redo-unverified, {epoch P+1, from P, total,
+  digest of the acceptance records})` and `DeleteBucket(redo)`. The total is also logged before that `Update` (`recover.unverified-reported`).
+  The next start reports the Meta key as "last redo". Nothing else deletes
+  the bucket.
+- **Reader (fail closed, floor set).**
 
   | State found | Action |
   |---|---|
-  | no bucket | first pass: steps 2-5 above |
-  | header CRC, version, length or entry digest wrong; an entry CRC wrong | refuse: "redo L0 record corrupt" |
+  | no bucket | first pass: steps 3-6 above |
+  | header or entry CRC, version, length or entry digest wrong | refuse: "redo L0 record corrupt" |
   | header names another epoch or record digest | refuse: "redo L0 record is stale (epoch E, kept P)" |
   | header suffix end differs from this pass's plan | refuse: "redo suffix changed between attempts" |
-  | entry count or key set differs from the plan's `X` | refuse: "redo L0 record incomplete" |
-  | `absent` for an `x` that the suffix does not reclaim later | refuse (rule 1, tightened 1a) |
+  | L0 entry count or key set differs from the plan's `X` | refuse: "redo L0 record incomplete" |
+  | `absent` for an `x` that the plan neither creates nor reclaims | refuse: a missing payload of a committed object |
+  | `absent` for an `x` that the plan creates or reclaims | accepted (rule 1) |
+  | an acceptance record for an object not in `X`, or of another epoch | refuse: "redo acceptance record corrupt" |
   | bucket present while the record names no floor | refuse; with no floor this leads to the K3 rebuild |
 
-  Every refusal keeps `index.db` and every payload as they are, and
-  names its reason in the start line. No refusal deletes the bucket.
+  Every refusal keeps `index.db` and every payload as they are and names
+  its reason in the start line. No refusal deletes the bucket.
 
 ## 3. Kill points
 
-States E1 to E5 are what a killed **normal run** (Trim on, floor set) can
-leave. Points marked *new* are registered in `failpoint.StorageNames()`. The
-columns: on disk after the kill; what the next start does; why no lost
-committed byte can pass.
+Each row gives what is on disk after the kill, what the next start does,
+and why no lost committed byte can pass. Points marked *new* are registered
+in `failpoint.StorageNames()`.
 
-**Entry states (the killed normal run).**
+**Entry states (the killed normal run, Trim on, floor set).**
 
 | # | Point | On disk | Next start | Why safe |
 |---|---|---|---|---|
-| E1 | `storage.payload-written` | new bytes of op j, old sums | pass 1: the block fails its sums; its kept bytes are below L0 = Lpass → accepted (T), counted | Lemma 3 (i): only j's range differs, and j is redone |
-| E2 | `storage.sum-updated` | bytes and sums agree | verified merge, nothing accepted | nothing unverified |
-| E3 | `storage.truncate-cut` *new*, between `f.Truncate` and `writeGroups` (down and up) | down: file shorter, the old sum of the cut block covers the full block; up: file longer, sums unchanged | down: the cut block's kept bytes `[start, size)` lie below L0 (the cut length) → (T). Up: no mismatch, because zero padding hashes the same | Lemma 3 (i); the bytes above the cut are the truncate's own effect |
-| E4 | `storage.payload-unlinked` (Reclaim) | sums dropped first, then the file unlinked | earlier ops on `x`: no sums, so holes and no read; a missing file → tightened 1a (reclaimed later) → recreated | Lemma 4: everything of `x` is discarded later |
-| E5 | `storage.commit-*`, `cut`, `apply-*` (existing) | as S6a | as S6a, plus E1/E3 if a rewrite was cut short | unchanged |
+| E1 | `storage.payload-written` | new bytes of op j, old sums | pass 1: mismatch; kept bytes below L0 = Lpass → accepted (T) and recorded | Lemma 3 (i) |
+| E2 | `storage.sum-updated` | consistent | verified merge | nothing unverified |
+| E3 | `storage.truncate-cut` *new*, between `f.Truncate` and `writeGroups`, down and up | down: file shorter, the old sum covers the whole block; up: file longer | down: kept bytes `[start, size)` lie below L0 → T; up: no mismatch (zero padding hashes the same) | Lemma 3 (i) |
+| E4 | `storage.payload-unlinked` (Reclaim) | sums dropped first, then the file unlinked | earlier ops: holes, nothing read; a missing file → tightened 1a → recreated | Lemma 4 |
+| E5 | `storage.commit-*`, `cut`, `apply-*` | as S6a | as S6a, plus E1 and E3 | unchanged |
+| E6 | `apply.before_apply` on a Create frame | the frame is durable, the Create not applied, no payload | pass 1: L0(x) = `absent`, and the plan creates x | rule 1; the redo's Create makes the file |
 
-**Pass 1 of epoch P, before and during the L0 write.**
+**The journal (review round 1, point 1).**
+
+| # | Point | On disk | Next start | Why safe |
+|---|---|---|---|---|
+| J1 | SIGKILL after a frame write and before its sync (no point: the writer's own window) | complete frames in the page cache only | J0 makes them durable, then they are redone; an in-flight command becomes applied ("all or nothing") | Lemma 0 |
+| J2 | power cut before `recover.journal-synced` *new* | those frames are possibly lost; no bucket yet | a shorter suffix, pass 1 again | no redo state names a frame before J0 |
+| J3 | any kill after J0, including a power cut in a pass or after P+1 | frames durable | the same suffix end in every pass; R3 finds every frame P+1 names | Lemma 0 |
+
+**Pass 1 of epoch P, until the first change.**
 
 | # | Point | On disk | Next start | Why safe |
 |---|---|---|---|---|
 | P1 | `recover.index-opened` … `recover.suffix-measured` | nothing written by the redo | pass 1 again | nothing changed |
-| P2 | `recover.l0-scanned` *new* | the same: stats are in memory | pass 1 again, same stats | nothing changed |
-| P3 | `recover.l0-pages` *new*, inside the transaction; also a power cut during the bbolt commit | bbolt keeps the old meta page: no bucket | pass 1 again | bbolt commits all or nothing; no redo change before step 5 |
-| P4 | `recover.l0-committed`, `recover.l0-reread` *new* | complete bucket; files unchanged | pass 2 loads it; Lpass equals L0 | Lemma 1 |
+| P2 | `recover.l0-scanned` *new* | the same | pass 1 again | nothing changed |
+| P3 | `recover.l0-pages` *new*; a power cut during the commit | bbolt keeps the old meta: no bucket | pass 1 again | all or nothing; no change before step 6 |
+| P4 | `recover.l0-committed`, `recover.l0-reread` *new* | complete bucket, files unchanged | pass 2 loads it; Lpass = L0 | Lemma 1 |
+| F1 | `apply.before_apply` of the first suffix op, after P4 | as P4 | as P4 | Lemma 1 |
 
-**Between the L0 write and the first change, and the first change itself.**
+**The first change and the redo ops.**
 
 | # | Point | On disk | Next start | Why safe |
 |---|---|---|---|---|
-| F1 | `recover.l0-reread` hit, and the before-apply hit of the first suffix op | bucket; nothing else | as P4 | Lemma 1 |
-| F2 | `recover.payload-recreated` *new* (tightened 1a) | bucket says `absent`; an empty file exists | pass 2: `absent` and reclaimed later → content of `x` discarded; recreation is not needed again | rule 1, Lemma 4 |
-| F3 | `storage.object-payload` during a redo Create (reset to 0, sums dropped) | file at 0, no sums | pass 2: the Create resets again; cut_i = 0 afterwards | every byte of `x` comes from this pass; no read verifies against stale sums |
-| F4 | `storage.payload-written` during the redo | pass 1's bytes for op i, old sums | pass 2: mismatch; kept bytes below min(L0, Lpass) → (T) | Lemma 3 (i) |
-| F5 | `storage.sum-updated` during the redo | consistent | no mismatch | - |
+| F2 | `recover.payload-recreated` *new* (tightened 1a) | bucket; an empty file | pass 2: present now, no sums, holes | Lemma 4: x is reclaimed later |
+| F3 | `storage.object-payload` in a redo Create | file at 0, no sums | the Create resets again; cut_i = 0 after it | every byte of x comes from this pass |
+| F3a | `storage.object-dir` in a redo Create | directory only | the repeated Create (format.go) makes identity and payload | as F3 |
+| F3b | `storage.object-identity` in a redo Create | directory and identity | as F3a | as F3 |
+| F4 | `storage.payload-written` in the redo | pass 1's bytes, old sums | mismatch; kept bytes below min(L0, Lpass) → T | Lemma 3 (i) |
+| F5 | `storage.sum-updated` in the redo | consistent | no mismatch | - |
+
+**Acceptance records (review round 1, point 3).**
+
+| # | Point | On disk | Next start | Why safe and visible |
+|---|---|---|---|---|
+| A1 | `recover.torn-merged` *new*, accepted, before the `pwrite` | as before the op; no record | the next pass decides again the same way | the decision depends only on L0, Lpass and the plan |
+| A2 | `storage.payload-written` after an acceptance | op bytes, old sum, no record | mismatch again, accepted again, recorded | as A1 |
+| A3 | `storage.sum-updated` after an acceptance | new sum **and** the record (one transaction) | the block is now consistent, but the record stays and is counted | rule 4: the count survives every pass and P+1 |
 
 **Repeated passes of the same epoch.**
 
 | # | Point | On disk | Next start | Why safe |
 |---|---|---|---|---|
-| R1 | `recover.redo-write` at the first, a middle and the last op, pass 1 | bucket; some ops redone | pass 2 starts from the mark again with the stored L0 | the bucket is never rewritten (Q3); Lpass is fresh |
-| R2 | the same in pass 2, then pass 3 completes (`redo3` arm) | the same | pass 3, the same L0 | as R1; this pins "never stat L0 again" |
-| R3 | a redo Write extends `x`, then a kill (the shape of CutExtendedKilledRedo, **without** damage) | file longer than L0 | pass 2: Lpass > L0. Kept bytes below `S_i` and at or above L0 occur only if the content was longer than the file at L0, which Lemma 2 makes a later suffix cut (D) or a loss | Lemma 2; T1 uses the durable L0, not the grown length |
-| R4 | `recover.torn-merged` *new*, after an acceptance and before its `pwrite` | as before the op | the next pass decides again, the same way | the decision depends only on durable L0, Lpass and the plan |
-| R5 | a redo Write into a gap past `S_i`, killed after its `pwrite` | gap bytes on disk | pass 2 merges the gap as zeros (rule 3) | the gap is zeros by definition |
+| R1 | `recover.redo-write` at the first, a middle and the last op of pass 1 | bucket; some ops redone | pass 2 from the mark, the stored L0 | header and L0 are never rewritten; Lpass is fresh |
+| R2 | the same in pass 2, then pass 3 (`redo3`) | the same | the same L0 | pins "never stat L0 again" |
+| R3 | a redo Write extends x, then a kill | file longer than L0 | Lpass > L0; T1 uses the durable L0 | Lemma 2 |
+| R4 | `recover.l0-reused` *new* (pass counter raised) | bucket, pass + 1 | as R1 | nothing else changed |
+| R5 | a redo Write into a gap past `S_i`, killed after its `pwrite` | gap bytes on disk | the gap is merged as zeros (rule 3) | zeros by definition |
 
-**Around Truncate (up or down) in the redo.**
-
-| # | Point | On disk | Next start | Why safe |
-|---|---|---|---|---|
-| T1 | `storage.truncate-cut` in pass 1, down to size s (op k) | file at s, below L0; old sums | pass 2, ops i < k: kept bytes at or above s lie past Lpass, but op k cuts to s later → (D). At op k: the cut block's kept bytes lie below s ≤ L0, Lpass → (T) | Lemma 4 for `o ≥ s`; Lemma 3 for `o < s` |
-| T2 | `storage.truncate-cut` in pass 1, up | file longer; no new sums | no mismatch | zero padding |
-| T3 | `storage.sum-updated` after the truncate's `writeGroups` (pass 1) | sums above s dropped | pass 2, ops i < k: holes, so no read; op k cuts again | holes read as zeros, and op k discards them |
-| T4 | a later op of pass 2 merges at `o ≥ s` after op k | - | cut_i ≤ s, so T3 fails: refuse unless (D) | a mismatch there cannot come from a kill: this pass dropped those sums |
-
-**Around Reclaim and recreation (rule 1a).**
+**Truncate inside the redo.**
 
 | # | Point | On disk | Next start | Why safe |
 |---|---|---|---|---|
-| C1 | pass 1 Reclaim: after the sums are dropped, before the unlink | file present, no sums | earlier ops: holes, no read; the Reclaim redone | Lemma 4 |
-| C2 | `storage.payload-unlinked` in pass 1 | file gone, L0 `present` | pass 2: missing and no sums and reclaimed later → recreate (F2); Lpass `absent` | Lemma 4 |
-| C3 | the payload is missing **with** sums, or **without** a later Reclaim | - | refuse | round 1 BLOCKING 1; the round-4 note on all-zero objects is now refused at start |
+| T1 | `storage.truncate-cut` in pass 1, down to s (op k) | file at s < L0, old sums | ops i < k: bytes at or above s → D; op k: kept bytes below s ≤ L0, Lpass → T | Lemmas 3 and 4 |
+| T2 | `storage.truncate-cut` in pass 1, up | file longer | no mismatch | zero padding |
+| T3 | `storage.sum-updated` after the truncate's `writeGroups` | sums above s dropped | ops i < k: holes; op k cuts again | Lemma 4 |
+| T4 | a mismatch at `o ≥ cut_i` in the same pass | - | refused (T3) unless D | this pass dropped those sums; no kill explains it |
 
-**Around the redo commit P+1.**
+**Reclaim and recreation.**
 
 | # | Point | On disk | Next start | Why safe |
 |---|---|---|---|---|
-| K1 | `storage.commit-flushed` in the redo commit (C1 fsync done) | bucket; record P; payloads synced | pass again, with the stored L0 | nothing committed |
-| K2 | `storage.commit-pages` in the redo commit (layer, record P+1 and the bucket deletion staged) | as K1 | as K1 | bbolt all or nothing |
-| K3 | `storage.commit-meta`, `storage.commit-reread`, `recover.redo-committed`, `recover.serving` | record P+1, no bucket | start of epoch P+1: its suffix is empty or new; a fresh bucket only if it has payload changes | Lemma 5 |
-| K4 | the first normal commit P+2 and its T2 (`storage.trim-*`, recover arm) | as S6 | as S6 (I7: no T2 for P+1) | unchanged |
-| K5 | a kill mid-rewrite after serving at P+1 | E1-E4 for epoch P+1 | pass 1 of P+1 writes its own bucket | the epoch is bound in the header |
+| C1 | pass 1 Reclaim after the sums are dropped, before the unlink | file, no sums | holes; the Reclaim is redone | Lemma 4 |
+| C2 | `storage.payload-unlinked` in pass 1 | file gone, L0 `present` | missing, no sums, reclaimed later → recreated (F2) | Lemma 4 |
+| C3 | a missing payload **with** sums, or without a later Reclaim or an earlier Create | - | refused | round 1 BLOCKING 1; all-zero objects refused at start |
 
-**Damage (must refuse, every file kept).** D1: payload cut before pass 1
-(CutThenExtended). D2: payload removed (LostPayloadRedo,
-RemovedThenExtended). D3: payload cut between pass 1 and pass 2 (T2 sees
-Lpass below the kept bytes). D4: bucket corrupt, stale, incomplete, for
-another suffix end, or present with no floor (reader table). D5: bit rot
-inside every length: accepted and counted (Lemma 3 iv); this is the residual,
-stated and not hidden.
+**Redo commit P+1.**
 
-Out of the crash model, stated as a residual risk: a synced bbolt
-transaction that vanishes while later payload writes survive. Both live in
-one data root (one ZFS dataset), so a rollback takes both back together.
+| # | Point | On disk | Next start | Why safe |
+|---|---|---|---|---|
+| K0 | `storage.commit-floor-chosen` in the redo commit (raises nothing) | bucket, P | the same epoch again | nothing committed |
+| K1 | `storage.commit-flushed` (C1 fsync done) | as K0; payloads synced | as K0 | nothing committed |
+| K1b | `recover.unverified-reported` *new* | as K1 | as K1; the total is logged again | the records are still in the bucket |
+| K2 | `storage.commit-pages` (layer, record P+1, Meta key and bucket deletion staged) | as K1 | as K1 | bbolt all or nothing |
+| K3 | `storage.commit-meta`, `commit-reread`, `layer-dropped`, `recover.redo-committed`, `recover.serving` | P+1, the Meta key, no bucket | epoch P+1; "last redo" reported from Meta | Lemma 5 |
+| K4 | the first normal commit P+2 and its T2 (`storage.trim-*`) | as S6 | as S6 (I7) | unchanged |
+| K5 | a kill mid-rewrite after serving at P+1 | E1-E6 for P+1 | pass 1 of P+1, a new bucket | the epoch is bound in the header |
+
+**Damage (must be refused, every file kept).** D1: the payload cut before
+pass 1. D2: removed. D3: cut between passes (T2). D4: the bucket corrupt,
+stale, incomplete, for another suffix, with an `absent` that the plan
+neither creates nor reclaims, with a foreign acceptance record, or present
+without a floor. D5 is the residual (Lemma 3 iv: bit rot, or an outside
+cut and extend before pass 1, inside every length): accepted, recorded,
+counted.
+
+Outside the model: a synced bbolt transaction that vanishes while later
+writes to the same dataset survive (Q20).
 
 ## 4. Crash harness cases
 
-The observer's condition: every case below exists and passes **before**
-any code review of S6b. Cases use the S6 settings (16 KiB segments; Trim
-cut at apply 97 of 120, so a floor is set). The verdict gains
-`wantRefused` for planted damage only. `TestVerdict` pins that no
-SIGKILL-only case may refuse.
+The observer's condition: every case below exists and passes **before** any
+code review of S6b. Cases use the S6 settings (16 KiB segments; Trim with
+a cut at apply 97 of 120, so a floor is set). The verdict gains
+`wantRefused` (planted damage only) and `wantResidual` (D5 only: opens with
+`RedoUnverified ≥ 1`, and the model check differs exactly at the planted
+bytes). `TestVerdict` pins that no SIGKILL-only case may refuse or differ.
 
 New arms:
-
-- `redo2`: child 1 runs the workload with Trim on and is killed at
-  `storage.payload-written` (hits 4 and 31, seed 3, which leave a torn
-  block; today `TestTrimKillMidRewriteFailsClosed`). Child 2 reuses the
-  workspace and is killed at the case's point in its redo. The parent then
-  reopens: the volume must open and match the model; `afterReopen` as usual.
-- `redo3`: like `redo2`, then child 3 is killed at `recover.redo-write`
-  (the last hit), then the parent reopens.
-- `plant`: after a child's kill the parent changes the workspace (cut or
-  remove a payload, flip a CRC, rewrite the header) and requires a
-  refusal, an unchanged `index.db` and payload set, and the reason in the
-  start line.
+- **`redo2`:** child 1 runs the workload with Trim on and is killed at its
+  entry point. The default is `storage.payload-written` (hits 4 and 31,
+  seed 3), which leaves a torn block. Variant `create-unapplied`:
+  `apply.before_apply` on a Create frame. Child 2 reuses the workspace and
+  is killed at the case's point in its redo. The parent reopens, and the
+  volume must open and match the model (`afterReopen`).
+- **`redo3`:** as `redo2`, then child 3 is killed at `redo-write#last`.
+  **`plant`:** after a child's kill the parent changes the workspace and
+  requires the outcome; on a refusal `index.db` and payloads unchanged.
 
 | Kill point | Case name | Expected |
 |---|---|---|
-| E1 | `payload-written#4/live/trim`, `#31` | opens; `RedoUnverified` ≥ 1; model holds |
-| E3 | `truncate-cut#1/live/trim`, `#3` (down), `truncate-cut#2/live/trim/up` | opens |
-| E4 | `payload-unlinked#1/reap/trim` | opens; the reclaim applied once |
+| E1 | `payload-written#4/live/trim`, `#31` | opens; count ≥ 1 |
+| E3 | `truncate-cut#1/live/trim`, `#3`, `truncate-cut#2/live/trim/up` | opens |
+| E4 | `payload-unlinked#1/reap/trim` | opens; reclaim applied once |
+| E6 | `before_apply#create/recover/trim` | opens |
+| J1 | in-process `TestRedoSyncsTheJournalFirst` (below) | opens |
+| J2 | `journal-synced#1/redo2` | opens |
+| J3 | in-process `TestRedoAfterUnsyncedTailDropped` (below) | opens |
 | P1 | `suffix-measured#1/redo2` | opens |
 | P2 | `l0-scanned#1/redo2` | opens; no bucket after child 2 |
 | P3 | `l0-pages#1/redo2` | opens; no bucket after child 2 |
-| P4 | `l0-committed#1/redo2`, `l0-reread#1/redo2` | opens; the bucket after child 2 equals the one the parent's pass loads |
+| P4 | `l0-committed#1/redo2`, `l0-reread#1/redo2`, `l0-committed#1/redo2/create-unapplied` | opens; the bucket loaded equals child 2's |
+| F1 | `before_apply#first/redo2` | opens |
 | F2 | `payload-recreated#1/redo2` (reap workload) | opens |
-| F3 | `object-payload#1/redo2` | opens |
+| F3, F3a, F3b | `object-payload#1/redo2`, `object-dir#1/redo2`, `object-identity#1/redo2` (all `create-unapplied`) | opens |
 | F4 | `payload-written#1/redo2`, `#2` | opens; counted |
-| R1 | `redo-write#1/redo2`, `#mid`, `#last` | opens; the loaded bucket equals child 2's, byte for byte |
-| R2 | `redo-write#last/redo3`, `l0-reused#1/redo3` | opens; the bucket was written once (header unchanged) |
-| R3 | `redo-write#1/redo2/extend` (workload: the suffix extends a file before a merge) | opens; L0 < Lpass seen |
-| R4 | `torn-merged#1/redo2` | opens; the same count in the parent |
-| T1 | `truncate-cut#1/redo2` (suffix: write, truncate down, write) | opens; clause D seen |
+| F5 | `sum-updated#1/redo2` | opens |
+| A1 | `torn-merged#1/redo2` | opens; count ≥ 1 |
+| A2 | `payload-written#after-accept/redo2` | opens; count ≥ 1 |
+| A3 | `sum-updated#after-accept/redo2` | opens; count ≥ 1 although the block is consistent |
+| R1 | `redo-write#1/redo2`, `#mid`, `#last`, `redo-write#1/redo2/create-unapplied` | opens; the bucket unchanged byte for byte except the pass counter |
+| R2, R4 | `redo-write#last/redo3`, `l0-reused#1/redo3` | opens; the header written once; pass = 3 |
+| R3 | `redo-write#1/redo2/extend` | opens; L0 < Lpass seen |
+| R5 | `payload-written#gap/redo2/gap` | opens; the gap reads zeros |
+| T1 | `truncate-cut#1/redo2` (write, truncate down, write) | opens; clause D seen |
+| T2 | `truncate-cut#up/redo2` | opens |
 | T3 | `sum-updated#k/redo2/truncate` | opens |
+| T4 | in-process `TestRedoRefusesMismatchAboveThisPassCut` (an `afterWrite` hook plants it mid-pass) | refused |
 | C1, C2 | `payload-unlinked#1/redo2` (reap) | opens |
-| K1 | `commit-flushed#1/redo2` | opens; the bucket is still present |
-| K2 | `commit-pages#1/redo2` | opens; the bucket is still present |
-| K3 | `commit-meta#1/redo2`, `redo-committed#1/redo2`, `serving#1/redo2` | opens; no bucket; epoch P+1 |
+| C3 | `plant/removed-with-sums`, `plant/removed-not-reclaimed` (an all-zero object) | refused |
+| K0 | `commit-floor-chosen#redo/redo2` | opens; bucket present |
+| K1, K1b | `commit-flushed#1/redo2`, `unverified-reported#1/redo2` | opens; bucket present |
+| K2 | `commit-pages#1/redo2` | opens; bucket present |
+| K3 | `commit-meta#1/redo2`, `commit-reread#1/redo2`, `layer-dropped#1/redo2`, `redo-committed#1/redo2`, `serving#1/redo2` | opens; no bucket; Meta `redo-unverified` = child 2's total |
 | K4 | `trim-before-unlink#1/recover/trim` (existing) | opens |
-| K5 | `payload-written#4/redo2/again` (kill after serving at P+1) | opens; a new header names P+1 |
+| K5 | `payload-written#4/redo2/again` | opens; the header names P+1 |
 | D1 | `plant/cut-then-extended` | refused |
 | D2 | `plant/removed`, `plant/removed-then-extended` | refused |
-| D3 | `plant/cut-between-passes` (after a `redo2` kill) | refused |
-| D4 | `plant/l0-crc`, `l0-stale-epoch`, `l0-suffix-end`, `l0-missing-entry`, `l0-extra-entry`, `l0-absent-not-reclaimed`, `l0-without-floor` | refused |
+| D3 | `plant/cut-between-passes` | refused |
+| D4 | `plant/l0-crc`, `l0-stale-epoch`, `l0-suffix-end`, `l0-missing-entry`, `l0-extra-entry`, `l0-absent-uncreated`, `l0-foreign-accept`, `l0-without-floor` | refused |
+| D5 | `plant/bitrot-inside`, `plant/outside-cut-and-extend` | `wantResidual` |
 
-Also needed:
+In-process cases (`internal/storage` and `fsservice`, on `vfs.Simulator`,
+because SIGKILL cannot drop page-cache data):
 
-- Mutants that must die, run like round 2's: M-a: L0 taken again at every
-  pass. M-b: T2 dropped (Lpass not checked). M-c: the gap merged from the
-  file instead of zeros. M-d: clause D for an *earlier* cut. M-e: tightened
-  1a without the "reclaimed later" check. M-f: the bucket deleted in a
-  transaction of its own before P+1. M-g: a redo write allowed before the
-  seal. M-h: the bucket rewritten by pass 2. M-i: the header epoch not
-  compared. M-j: the acceptance not counted (and M2a-c for the status, log
-  and expvar).
-- `TestCrashSeedsReuse` draws the new points too; every third seed runs
-  with Trim on and a `redo2` second kill.
-- In-process tests in `internal/storage`, because SIGKILL cannot make
-  states (ii) and (iii) of Lemma 3: plant a durable sum ahead of the payload
-  bytes (a power-cut lost `pwrite`), and a half-written block inside an op's
-  range. Both must open. The simulator (way a) is still not built. `o55`
-  covers this on ZFS.
+- `TestRedoAfterUnsyncedTailDropped` (J3): the killed run leaves two
+  complete frames written and not synced. Pass 1 runs to `l0-committed`;
+  then `Simulator.Crash()` drops every unsynced write; then pass 2 must
+  open and match the model, including those two frames. Red without J0:
+  pass 2 refuses with "redo suffix changed between attempts". A second
+  variant lets pass 1 commit P+1 before the crash; the next start must open
+  (R3 finds every frame).
+- `TestRedoSyncsTheJournalFirst` (J1): the journal backend records calls.
+  J0's syncs (the segments after the mark, then the directory) must come
+  before the first read of the suffix.
+- The plants of Lemma 3 (ii) and (iii): a durable sum ahead of the payload
+  bytes, and a half-written block inside an op's range. Both must open.
+- Format (section 2): `TestLayoutOptionalRedoBucket` must show four
+  things. S6b opens a 2.0 index without the bucket. The S6a layout opens
+  S6b's index once P+1 is committed. The S6a layout refuses while the
+  bucket exists. `Recount` ignores the bucket and the Meta key.
 
-## 5. The three probes on paper
+Mutants that must die:
 
-Setup in all three (appendices B and C): `x` holds 2×4096 bytes of `A`
-under checkpoint P. The suffix is w1 (10 `C` at 3×4096) and w2 (10 `B` at
-2×4096−10). The killed normal run applied w1, so the file was 12298 bytes
-before any damage. A floor is set. The plan: `X = {x}`; no Truncate, no Reclaim.
+M-a: L0 taken again at every pass. M-b: T2 dropped. M-c: the gap merged
+from the file. M-d: clause D for an *earlier* cut. M-e: tightened 1a
+without "reclaimed later". M-f: the bucket deleted outside the P+1
+transaction. M-g: a redo write before the seal. M-h: the header rewritten
+by pass 2. M-i: the header epoch not compared. M-j: the acceptance record
+in its own transaction after the sum. M-k: J0 removed. M-l: the plan
+counting a skipped duplicate Truncate for clause D. M-m: `absent` refused
+although the plan creates x. M2a-c (status, log and expvar) must die as well. `TestCrashSeedsReuse`
+draws the new points too: every third seed runs with Trim on and a `redo2`
+second kill.
 
-- **RemovedThenExtended** (payload removed outside the store; its sums remain):
-  pass 1 stats `absent`, so L0 = `absent`. w1 finds the payload missing; the
-  object has sums, and the suffix does not reclaim it → refused
-  (tightened 1a). Even with 1a off: L0 is `absent`, `x` is not reclaimed
-  later → rule 1 refuses at w2. **Refused** both ways.
+## 5. The probes on paper
+
+Setup (appendices B and C): `x` holds 2×4096 bytes of `A` under checkpoint
+P. The suffix is w1 (10 `C` at 3×4096) and w2 (10 `B` at 2×4096−10). The
+killed normal run applied w1, so the file was 12298 bytes before any
+damage. A floor is set. The plan: `X = {x}`; no Truncate, Create or Reclaim.
+
+- **RemovedThenExtended** (payload removed outside the store; its sums
+  remain): L0 = `absent`, and the plan neither creates nor reclaims x, so
+  the reader refuses. Without that row: at w1 the payload is missing and
+  has sums, so tightened 1a refuses. Without 1a too: rule 1 refuses at w2.
+  **Refused** three ways.
 - **CutThenExtended** (cut to 4106 before pass 1): L0 = Lpass = 4106. w1
-  covers its own block, so nothing is read, and the file grows to 12298. w2
-  merges block 1: its kept bytes are 4096..8181, all below `S_i` = 12298.
-  Offsets 4106..8181 are at or above L0, so T1 fails. No later Truncate or
-  Reclaim, so D fails too. **Refused**.
-- **CutExtendedKilledRedo** (pass 1 applies w1, killed; pass 2): pass 1 has
-  written L0 = 4106 durably before w1. Pass 2 loads L0 = 4106 and stats
-  Lpass = 12298. Redoing w1 again reads nothing. w2: T1 fails at 4106..8181
-  (the durable L0, not 12298), and D fails. **Refused**. Round 3's code
-  took 12298.
-- **Same probe, cut between the passes** (D3): L0 = 12298 (pass 1 saw the
-  whole file), then the cut to 4106, then pass 2: Lpass = 4106. T2 fails
-  at 4106..8181, though T1 holds. **Refused**.
-- **The legitimate twin** (no cut; pass 1 killed between w2's `pwrite` and
-  its sum): L0 = Lpass = 12298, kept bytes 4096..8181, all below
-  both, so T holds. **Accepted, counted 1**, and the bytes are the
-  committed `A`s.
+  covers its block and regrows the file to 12298. w2 merges block 1, with
+  kept bytes 4096..8181. Offsets 4106..8181 fail T1, and no later cut
+  exists for clause D. **Refused**.
+- **CutExtendedKilledRedo** (pass 1 applies w1 and is killed): pass 1 had
+  written L0 = 4106 durably. Pass 2: Lpass = 12298, and T1 fails at
+  4106..8181 (the durable L0). **Refused**.
+- **Cut between the passes** (D3): L0 = 12298, then the cut to 4106, then
+  pass 2: Lpass = 4106, so T2 fails at 4106..8181 although T1 holds.
+  **Refused**.
+- **The legitimate twin** (no damage; pass 1 killed between w2's `pwrite`
+  and its sum): L0 = Lpass = 12298, and kept bytes 4096..8181 lie below
+  both. **Accepted**: one durable record, counted 1 in every later pass and
+  carried by P+1.
+- **Unsynced tail** (round m65-1, point 1): w2's frame is complete but not
+  synced at the kill. J0 syncs it before R2, so a power cut in pass 1
+  keeps it and pass 2 finds the same suffix end. **Opens**.
+- **Create not applied** (round m65-1, point 2): the suffix is Create(y),
+  Write(y), and the kill comes before the Create. L0(y) = `absent`. A kill
+  at `l0-committed`, then pass 2: the plan creates y, so the reader
+  accepts; the Create cuts y to 0, and the write merges nothing.
+  **Opens**.
+- **Acceptance then kill** (round m65-1, point 3): pass 1 accepts block 1
+  of the twin; the record and the sum land in one transaction; then a kill.
+  Pass 2 finds block 1 consistent, and `RedoUnverified` = 1 from the
+  record. **Visible**.
 
 ## 6. Bounded reopen time, and when Trim may go on
 
-**What "bounded" means.** Every start after any kill of section 3 opens
-(no fail-closed for a legitimate kill). Its work is bounded independently
-of history N:
+**What "bounded" means.** Every start after any SIGKILL row of section 3,
+and after any power cut once J0 has run, opens. Its work does not depend on
+the history N:
 
-- frames read and verified ≤ the window bound of S5 plan 9
-  (`ceil(5×2I/f) + ceil((I/2)/f)`);
-- frames redone ≤ the R5 bound (40,960 frames, ten intervals);
-- L0 cost per pass: stats ≤ |X| ≤ suffix frames, plus one synced
-  transaction of ≤ |X| × 30 bytes on pass 1 and none later;
-- reads verified by the merge ≤ two blocks per redone op.
+frames read and verified stay under the S5 plan 9 window bound; frames
+redone under the R5 bound (40,960 frames, ten intervals); J0 syncs at most
+the suffix's segments and one directory; L0 costs per pass at most |X|
+stats and one synced transaction (pass 1: at most |X| × 30 bytes; later:
+the counter); acceptance records stay at or below the blocks redone, in
+existing transactions; the merge verifies at most two blocks per op.
 
 **Measured by:**
 
 1. `TestRestartBoundedByHistory` (S5 plan 9; today
-   `TestTrimBoundsJournalAndRestart`), extended. At N = 4,000 and 64,000
-   one-byte commits, each round ends with a SIGKILL at
-   `storage.payload-written`, not a clean stop. It asserts: every reopen
-   opens; frames verified and redone stay under the fixed bounds; work
-   counters at 64,000 are at most twice those at 4,000 plus a constant; L0
-   entries ≤ the suffix objects; exactly one L0 sync on pass 1 and none on
-   later passes. Wall time is reported, not asserted.
-2. `TestRepeatedRedoBounded`: the same volume killed in its redo k = 1, 2,
-   5 times in a row, then opened. The work per pass is the same within a
-   constant, and the bucket is written once.
+   `TestTrimBoundsJournalAndRestart`), extended: N = 4,000 and 64,000
+   one-byte commits, each round ending in a SIGKILL at
+   `storage.payload-written`. It asserts: every reopen opens; frames
+   verified and redone stay under the bounds; counters at 64,000 are at
+   most twice those at 4,000 plus a constant; at most |X| L0 entries; J0
+   syncs at most the suffix segments; exactly one L0 sync on pass 1. Wall
+   time is reported, not asserted.
+2. `TestRepeatedRedoBounded`: kill k = 1, 2 and 5 times in the redo, then
+   open. The work per pass is the same within a constant, and the header
+   is written once.
 3. The numbers go into `Performance.md` next to the S6 rows. `o55` repeats
-   them on ZFS at canary size.
+   them on ZFS.
 
-**When Trim may be turned on outside tests.** All of these must hold (Q15):
+**When Trim may be turned on outside tests (Q15).** All of these must hold:
 
-1. S6b is merged after its own durability review (PASS), with every case
-   in section 4 passing before that review.
-2. Measurements 1 and 2 hold.
-3. `o55` (S7: power cut on FreeBSD/ZFS during writes, truncates, commits,
-   trims and **during the redo**, many rounds) has passed. A nonzero
-   `RedoUnverified` in o55 is not a failure by itself; o55's model check of
-   every byte decides.
-4. Then only on disposable lab and canary volumes (AGENTS.md), through
-   `nfsdev.OpenTrimming` or a daemon key added by its own task. Never on
-   production.
-
-Until then `types.go`, `OpenTrimming`'s help and Durability.md keep
-saying "not for use outside tests".
+(1) S6b merged after its own durability review (PASS), every section 4
+case passing before it; (2) measurements 1 and 2 hold; (3) `o55` (S7) has
+passed: power cuts on FreeBSD/ZFS during writes, truncates, commits, trims
+**and the redo** (a nonzero `RedoUnverified` is not a failure by itself;
+o55's byte check of the model decides); (4) only on disposable lab and
+canary volumes (AGENTS.md), through `nfsdev.OpenTrimming` or a daemon key
+from its own task. Never on production.
 
 ## 7. Commits, in order
 
 Each commit is red first (the named test fails on the commit before it,
-recorded in the message) and changes nothing while no record names a floor.
-Trim stays off by default throughout.
+recorded in the message), changes nothing while no record names a floor,
+and passes `TestCrashCoverage` on its own: a point and its cases arrive
+together. Trim stays off by default throughout.
 
-1. **Precondition and layout.** A test pins "apply after durable" (section
-   0), red only if it is false. Index layout 2.1 with the `redo` bucket,
-   kept out of digests and the recount. Red: `TestLayoutRedoBucket` (an S6a
-   open refuses the bucket; S6b opens it; the digest ignores it).
-2. **L0 codec and reader.** Header and entry encoding, and the reader table
-   of section 2 as pure functions. Red: `TestRedoL0Reader` (one case per
-   row, including every refusal).
-3. **Suffix plan.** `apply` builds the plan after R5; `storage.BeginRedo`
-   takes it. Red: `TestSuffixPlan` (X, truncates, reclaims, end mark).
-4. **Durable L0, no exception yet.** The write order of section 2, the
-   seal guard, cleanup in the P+1 transaction, the points `l0-scanned`,
-   `l0-pages`, `l0-committed`, `l0-reread` and `l0-reused`, and their
-   harness cases P1-P4 and K1-K3 (the coverage rule demands them in the
-   same commit). These cases use a workload without a torn block, because
-   the exception is not in yet. Red: `TestRedoL0WrittenOnceAndDropped`,
-   and mutants M-f, M-g, M-h die.
-5. **Tightened 1a.** `payload-recreated`, F2, C1-C3, D2. Red:
-   `TestRecreateNeedsALaterReclaim` (an all-zero object with its payload
-   lost now refuses at start).
-6. **The merge rule.** Rule 1-5 of section 1 with T1-T3, D, gap zeros and
-   the counter, status, log and expvar. `storage.truncate-cut` and
-   `recover.torn-merged` are registered. `TestTrimKillMidRewriteFailsClosed`
-   becomes `TestTrimKillMidRewriteReopens`. Red: that test, and
-   `TestRedoMergeRule` (the legitimate twin of section 5, T1-T4 and the
-   planted states ii and iii). The three probes in
-   `TestRedoRefusesALossAnEarlierRedoHides` stay as they are and must stay
-   green (refused). Mutants M-a to M-e, M-i and M-j die.
-7. **Harness arms and cases.** `redo2`, `redo3` and `plant`, every row of
-   section 4, the verdict's `wantRefused`, the seeds. Red: the coverage
-   rule fails until each new point has its case.
-8. **Measurement.** Section 6, items 1 and 2, with the numbers.
-9. **Docs.** Durability.md "Journal trim": replace "Consequence (S6a)"
-   with the S6b rule and residual. The S5 plan's status. The crash harness's
-   "Storage step S6b cases" section and its coverage table. The help text
-   of `types.go` and `OpenTrimming`. The trust table row "payload blocks"
-   of S5 plan 6.2.
+1. **Precondition and format.** Pin "apply after durable". Add
+   `Layout.Optional` with `redo`, and the Meta key tolerance. Red:
+   `TestLayoutOptionalRedoBucket`. No on-disk change: the bucket is never
+   created at open.
+2. **J0.** Sync the suffix segments and the directory before R2, floor set,
+   with `recover.journal-synced` and its cases. Red:
+   `TestRedoAfterUnsyncedTailDropped`; M-k dies.
+3. **L0 codec and reader.** The section 2 table as pure functions. Red:
+   `TestRedoL0Reader`, one case per row.
+4. **Suffix plan.** Built with `redoSuffix`'s duplicate rule; passed in by
+   `storage.BeginRedo`. Red: `TestSuffixPlan`, which covers X, truncates,
+   creates, reclaims, skipped duplicates and the end mark; M-l dies.
+5. **Durable L0, no exception yet.** The section 2 write order, the seal
+   guard, the pass counter, the cleanup in P+1, the points `l0-*`, and the
+   cases P1-P4, F1, R1, R2, R4 and K0-K3 (without the merge, these use a
+   workload with no torn block). Red: `TestRedoL0WrittenOnceAndDropped`;
+   M-f, M-g, M-h and M-m die.
+6. **Tightened 1a.** `payload-recreated`, F2, C1-C3, D2. Red:
+   `TestRecreateNeedsALaterReclaim`.
+7. **The merge rule, durable acceptances and every remaining case.** Rules
+   1-5 with T1-T3 and D, gap zeros, the acceptance records,
+   `redo-unverified`, status, log and expvar. The points `truncate-cut`,
+   `torn-merged` and `unverified-reported`, the arms `redo2`, `redo3` and
+   `plant`, `wantRefused` and `wantResidual`, and every remaining section 4
+   row. `TestTrimKillMidRewriteFailsClosed` becomes
+   `TestTrimKillMidRewriteReopens`. Red: that test and `TestRedoMergeRule`
+   (the twin, T1-T4, the plants of Lemma 3 ii and iii). The probes in
+   `TestRedoRefusesALossAnEarlierRedoHides` stay refused. M-a to M-e, M-i,
+   M-j and M2a-c die.
+8. **Measurement.** Section 6, items 1 and 2.
+9. **Docs.** Durability.md "Journal trim" (the S6b rule, J0, acceptance
+   records, the residual, the downgrade rule); the S5 plan's status and
+   6.2 "payload blocks" row; the crash harness's "Storage step S6b cases"
+   and coverage table; the help of `types.go` and `OpenTrimming`.
 
-Commits 4-7 may be squashed for review, but case and code arrive together.
-The review is not asked for until commit 7 is green (the observer's
-condition).
+Review is asked for only when commit 7 is green.
 
 ## 8. Open questions and the defaults taken
 
-- **Q1 Where L0 lives.** An index bucket, not a separate file: one
-  durability mechanism, a CRC per record, all-or-nothing writes, and
-  cleanup atomic with P+1.
-- **Q2 Gate.** The exception applies only when the kept record names a
-  floor (genesis gone), whatever the switch says. With no floor, S6a's
-  refusal plus the K3 rebuild is safer and is kept.
-- **Q3 One transaction for all objects, up front.** Not lazily per object:
-  a pass reads either a complete bucket or none, and the cost is one sync.
-- **Q4 A missing entry** in a present bucket means corrupt: refuse.
-- **Q5 A bucket from another epoch** (for example after a downgrade and
-  upgrade) means stale: refuse, never deleted automatically. The S6a binary
-  refuses the 2.1 layout anyway.
-- **Q6 Clause D** counts only later Truncate and Reclaim, not later
-  overwrites. That is the smallest set that lets T1 (section 3) open.
-- **Q7 An `absent` L0** needs a later Reclaim; otherwise refuse.
-- **Q8 Gap bytes** are merged as zeros only on the exception path. The
-  verified path keeps S5's file-length merge.
-- **Q9 Tightened 1a** applies only with a floor set; the Trim-off path is
-  unchanged.
-- **Q10 No payload identity** (inode or birth time) in L0. Damage inside
-  every length is residual (iv), counted.
-- **Q11 No early "Lpass below every legitimate minimum" check.** T2 already
-  refuses where it matters, and an early check risks refusing a
-  legitimate state.
-- **Q12 Power-cut states** (Lemma 3 ii, iii) are covered by in-process
-  plants and by `o55`. The simulator (way a) is not built in S6b.
-- **Q13 No daemon key.** Turning Trim on stays a test and `OpenTrimming`
-  matter until section 6's conditions hold.
-- **Q14 RedoUnverified** counts per start, not across passes, and every
-  acceptance is logged by object and block.
-- **Q15 Trim outside tests** only under all four conditions of section 6.
-- **Q16 Accepted residual.** Bit rot or an outside write inside every
-  length, in a kept byte of a block that a suffix op partly rewrites, is
-  merged and counted. Closing it needs pre-image records (A5), which is out
-  of scope.
+- **Q1 Where L0 lives:** an index bucket (one durability mechanism, a CRC
+  per record, cleanup atomic with P+1).
+- **Q2 Gate:** a floor named by the kept record (genesis gone), whatever
+  the switch says. With no floor, S6a plus the K3 rebuild is kept,
+  including the path without J0.
+- **Q3, Q4** One transaction for every L0 entry, up front, so a pass reads
+  a complete bucket or none; a missing entry means corrupt: refuse.
+- **Q5 No version bump.** `redo` is an optional bucket of 2.0. S6a opens
+  the index again once P+1 is committed and refuses it only while a redo is
+  in flight. A bucket from another epoch is refused, never deleted
+  automatically.
+- **Q6-Q9** Clause D counts only later applied Truncates and Reclaims;
+  `absent` is legitimate only when the plan creates or reclaims x; gap
+  bytes are zeros only on the exception path; tightened 1a only with a
+  floor set.
+- **Q10, Q11** No payload identity in L0; no early "Lpass below every
+  legitimate minimum" check (T2 covers it).
+- **Q12 Power-cut states** are covered by in-process plants on
+  `vfs.Simulator` and by `o55`. The harness stays SIGKILL-only.
+- **Q14 RedoUnverified** is the total of every pass of the epoch, from the
+  durable records. After P+1 the Meta key keeps the last redo's total until
+  the next redo commit replaces it.
+- **Q13, Q15** No daemon key; Trim outside tests only under the four
+  conditions of section 6.
+- **Q16 Accepted residual.** Damage inside every length in a kept byte
+  (Lemma 3 iv, D5) is merged, recorded durably and counted. Closing it
+  needs pre-image records (A5).
+- **Q17 J0's scope:** every segment holding a frame after P's mark, plus
+  the directory. That is no wider than the suffix and makes no assumption
+  about what rotation synced.
+- **Q18 An unacknowledged frame made durable by J0** is redone. That is
+  the in-flight "all or nothing" the harness already allows.
+- **Q19 The pass counter** costs one synced transaction per later pass. It
+  is kept, because acceptance records then name their pass.
+- **Q20 Crash model:** the file system persists each dataset's writes in
+  order (ZFS). o55 runs only on ZFS. Another file system needs its own
+  power-cut run first.
 
-No question here needs Paul: each has its default, and the reviewer of S6b
+No question here needs Paul. Each has its default, and the reviewer of S6b
 checks them.
