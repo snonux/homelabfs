@@ -267,3 +267,76 @@ NON-BLOCKING:
 
 Verdict: BLOCKED
 ```
+
+# Review round 3 for task a55 (B6), condition (e) only
+
+Reviewed: `claude/worker-card-task-vyp1va` at `dfb7c0d` (one commit on top
+of `05c7811`). Reviewer host (`uname -n`): `vm`.
+
+```text
+Review round 3 for task a55
+Checks run:
+- ask info, crap-check.sh, shellcheck: not available here (no Go changed;
+  the orchestrator runs shellcheck). bash -n nfs7-window.sh: OK.
+- Full tools/lab suite at dfb7c0d (clean worktree): 1043 tests, 2 failures,
+  29 skipped. The 2 failures are the same test_nfs_scripts.HungServer cases
+  ("FAIL ss missing"). 1043 = 1038 + 5 new. No new failure.
+- Mutants (7): 6 killed, 1 survived.
+  Killed: no Rocky tools check (52 failures); no f3 tools check (34); free
+  space not compared (2); Python import ignored (1); realpath ignored (2);
+  `nc` dropped from ROCKY_TOOLS (1).
+  Survived: R4, a tool with no line at all in the read is accepted
+  (`!= "ok"` changed to `== "MISSING"`).
+- Docs at dfb7c0d: check_readme_size, check_doc_size --base origin/main,
+  doc_index check, check_links --live and the tools/docs unittest: all OK.
+  NFS7-r5-fixes.md 167 lines with a summary block; plan 600 lines. The
+  NFS7-r3-fixes table is whole again (round 2 note).
+
+The four points:
+1. MET. Every round 2 item is read in W0 and checked fail closed: nc,
+   python3, unshare, nsenter, setsid, systemd-inhibit, timeout, ping
+   (`== tools`, command -v); sqlite3, mmap, fcntl and the other imports of
+   nfs7-client.py (`== python modules`); /var/tmp's real path and free
+   space on Rocky and on f3 (`== var tmp`). Each tool on each host has its
+   own fault case, and a missing section stops W0. Removing a check fails
+   the tests (mutants above).
+2. MET. F3_MIN_FREE is 2 GiB: 19 volumes (w6 and W8's 18, 3 profiles x 6)
+   x 64 MiB (nfs7-serve.sh LOGICAL=67108864) = 1216 MiB, plus binary and
+   logs, rounded up. I checked both numbers against the tools. Rocky's
+   256 MiB holds no volume data (script, journals, mount points); it is a
+   chosen margin, stated as such.
+3. MET. The new lines are `command -v` (a shell builtin), one
+   `python3 -c 'import ...'`, `realpath /var/tmp` and `df` on that one
+   path. None writes to the hosts and none touches the network or another
+   mount. No timeout wraps them; like W0's other reads they rely on ssh's
+   ConnectTimeout. A stall would need /var/tmp's own filesystem to hang.
+4. MET, with two base commands left out (see NON-BLOCKING). My own sweep of
+   nfs7-rocky.sh, nfs7-client.sh, nfs7-client.py, nfs7-serve.sh,
+   nfs7-net.sh and the driver's remote calls found no other command or
+   module outside ROCKY_TOOLS, F3_TOOLS and PY_MODULES. nfs7-client.py
+   starts no subprocess, and a test compares its imports with PY_MODULES.
+
+BLOCKING: none
+
+NON-BLOCKING:
+- F3_TOOLS lacks `cp` (nfs7-net.sh:229, 261: W3's byte copy and its
+  rollback) and `date` (nfs7-net.sh:64, nfs7-serve.sh:89-90). Both are
+  FreeBSD base, and r5's W3 ran both on f3 (W3.log, the journal's time
+  stamps), so no real-host risk; add the two words at merge for a complete
+  list.
+- R4: no test for a tool that the read does not list at all. The code
+  fails closed ("was not read"); one case would pin it.
+- The free-space minimums are constants with the sum in a comment. No test
+  ties them to LOGICAL or to the volume count, so a later change of either
+  would not move them.
+- `python3 -c` without `-B` could write a .pyc if a standard module had
+  none. The rpm ships them, so nothing is written in practice; `-B` would
+  make the read strictly read-only.
+- If W0 finds `nc` missing on Rocky, the plan has no step that installs it
+  (W1 installs nfs-utils only). The fill would stop at W0, before any
+  change; the operator then needs a decision.
+- Unchanged from round 2: undo-w3, NetworkManager's handling of the
+  drop-in, and the boot limits are proven only on fakes.
+
+Verdict: PASS
+```
