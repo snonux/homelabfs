@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-19 05:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-19 08:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -331,3 +331,4 @@ working mount.
 | 12-19 04:05 | merged: emergency mode wiring C1 to C5 (e65, off by default; C6 to C9 wait for a part not built yet) and the S6b plan (safety review passed in round 5; an older program version refuses storage left by an unfinished S6b restart) | lab tools: fix B7 with the end-to-end test still in work | none |
 | 12-19 04:35 | lab tools: a test now runs the whole chain (undo, W0 to W9, rollback) on attempt 5's recorded state; it found 511 commands whose answers in the tests were guesses, not recordings. This explains the six stops | my demand to record all of them read-only could not be met (only 5 are readable today) | changed: answers are mined from the evidence of attempts 2 to 5; the rest sits in a list that may only shrink and is recorded step by step in the real lab; review limited to one round plus a sample |
 | 12-19 05:35 | merged: h65 (rule that catches hand-written answers in the lab tests) and l65 (the load-sensitive crash test is steady now); S6b code at step 6; a flaky lab tool test found, fix n65 in work | lab tool fix B7: review sent it back once (cleanup and rollback must refuse to run in an undo folder) | none |
+| 12-19 08:05 | S6b code complete on its branch, safety review next; the flaky lab test (n65) turned out to be a real timing fault in the serving script that W6 to W8 would have hit | **loop cut**: lab tool fix B7 passed review at 05:53Z, then waited 3.5 h on an argument between its tests and the rule against hand-written test answers (h65) | B7 merges with the rule unchanged and a visible exceptions list; rule hardening is follow-up p65 after the window; W6 onwards waits for n65, the steps before it do not |
