@@ -62,11 +62,14 @@ type Config struct {
 	// record is carried unchanged (a trimmed volume stays anchored) and
 	// nothing is unlinked. Gated like Reuse (plan 8).
 	//
-	// S6a: the redo merges no unverified block, and with a floor set there
-	// is no genesis to rebuild from, so a kill in the middle of a rewrite
-	// can leave a volume that refuses to open. Do not turn Trim on outside
-	// tests until S6b (the torn-block exception with a durable L0) is
-	// merged; bounded reopen time also stays open until S6b.
+	// S6b (task m65): with a floor set the redo syncs the suffix first
+	// (J0), writes a durable per-epoch L0, and merges a block that fails
+	// its sums only when every kept byte is below L0, the pass's start
+	// length and its earlier cuts, or is discarded later; each such block
+	// is an acceptance record counted in RedoUnverified. Anything else
+	// refuses, and with a floor set the start fails closed (no genesis).
+	// Do not turn Trim on outside tests before o55 (S7) has passed
+	// (Durability.md "Journal trim"); downgrade only after a clean stop.
 	Trim bool
 	// Holders are the floor holders C3 asks (S6, plan 2); nil: none.
 	Holders []FloorHolder

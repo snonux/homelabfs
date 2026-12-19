@@ -3,11 +3,13 @@
 > **What:** part 3 of 3 of
 > [Storage core step S6b: torn-block exception with a durable L0 (m65)](../Storage-core-S6b-plan.md),
 > lines 613-810 of the old single file, moved unchanged except rebased links
-> (task v55). **When:** for the reviewer's probes on paper, the reopen-time
-> bound and when Trim may go on, the commit order and Q1-Q21. **Sections:** 5.
-> The probes on paper; 6. Bounded reopen time, and when Trim may go on; 7.
-> Commits, in order; 8. Open questions and the defaults taken. This summary is
-> not normative; the text below decides.
+> (task v55); section 9 added by the implementation (commit 9). **When:** for
+> the reviewer's probes on paper, the reopen-time bound and when Trim may go
+> on, the commit order, Q1-Q21 and the implementation's decisions.
+> **Sections:** 5. The probes on paper; 6. Bounded reopen time, and when Trim
+> may go on; 7. Commits, in order; 8. Open questions and the defaults taken;
+> 9. Implementation decisions. This summary is not normative; the text below
+> decides.
 
 <!-- moved text below, unchanged except rebased links (task v55) -->
 ## 5. The probes on paper
@@ -208,3 +210,50 @@ Review is asked for only when commit 7 is green.
 
 No question here needs Paul. Each has its default, and the reviewer of S6b
 checks them.
+
+## 9. Implementation decisions
+
+Taken while implementing (branch `claude/m65-s6b-impl`, commits 1-9,
+2026-12-19) under the standing rule: the safest default, recorded here and
+in the commit that took it.
+
+- **truncate-cut (commit 7a).** The redo of a downward Truncate chooses its
+  branch by max(file length, S_i), reads the cut block up to the file's own
+  length (zero padded), and keeps `[start, size)` of it under the merge
+  rule. Choosing by the file length alone took the extend branch and kept a
+  stale sum (case `truncate-cut#1/live`).
+- **The report names every pass (7b).** `RedoUnverified` and the start
+  line list the acceptance records of all passes of the epoch, loaded from
+  the bucket at a later pass, not only this pass's (rule 4; the T1 "D"
+  check found the gap).
+- **Held cases (7b).** `storage.layer-dropped` cannot be held while a later
+  apply's sums wait: apply holds the store lock from its overlay through
+  the sums, and the layer is dropped under that lock. The held arm covers
+  commit-pages, commit-meta, commit-reread and commit-floor-chosen;
+  layer-dropped keeps its plain kill cases.
+- **R3 at the last redo write (7b).** Case R3 kills at
+  `recover.redo-write#last` on the extend tail, whose last redone op is
+  the Truncate up of interest, rather than at a fixed hit number.
+- **K5 epochs (7b).** The second workload commits more records, so K5
+  checks the header epoch against the kept record's epoch (equal, and
+  above Meta `redo-unverified`'s), not against Meta's.
+- **removed-then-extended is residual (7c).** A payload removed outside the
+  store and then extended past L0 before pass 1 leaves kept bytes below
+  every length that the redo cannot tell from a torn block; the plant
+  requires it accepted and recorded (Lemma 3 iv), not refused.
+- **l0-without-floor (7c).** A `redo` bucket on a record that names no
+  floor refuses the reuse ("names no floor"); with no floor nothing was
+  trimmed, so the start falls back to a rebuild in a new workspace and the
+  kept workspace is unchanged.
+- **simSource (7c).** The J2/J3 fixture leaves only the last, in-flight
+  frame unsynced; leaving more made `before-j0` depend on scheduling under
+  load.
+- **Measurement (8).** A cut pass is a start failed by a returned error at
+  the point (in process), so its counters can be read; the kill outcomes
+  are the section 4 cases. Under `-race` the large N is 16,000.
+- **Finding (8), an S6 gap, not the redo's.** With Trim on, the service's
+  operation-ID set (`newUUID`) keeps IDs the window does not drop, so a
+  long trimmed run reaches `NO_SPACE` at its ID budget (about 13,000
+  one-byte writes with default limits). Not fixed in m65; the measurement
+  raises `Limits.Handles` and the operation limit
+  ([Performance](../../Performance.md)).

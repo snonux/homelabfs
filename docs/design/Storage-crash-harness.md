@@ -8,13 +8,15 @@
 > file the service creates outside the journal, each with its crash case
 > (task g65). Since task k55 part 1 (S5) it also runs cases with storage
 > reuse on (`recover` arm, the S5 points, a seeded soak of them and the
-> trusted-checkpoint mutant), and since part 2 (S6) cases with journal
-> trim on as well.
+> trusted-checkpoint mutant), since part 2 (S6) cases with journal
+> trim on as well, and since task m65 (S6b) every kill point of the S6b
+> plan with its case.
 > **When:** when adding a crash point or a file the store writes, or when
 > touching segment rotation, start, the checkpoint record, the reuse of
 > the store or the trim.
 > **Sections:** how it works; file inventory; storage step S5 cases;
-> storage step S6 cases; coverage table; findings; gaps.
+> storage step S6 cases; storage step S6b cases; coverage table; findings;
+> gaps.
 
 Task a65, 2026-12-18, cloud container (`uname -n`: `vm`), on main at
 `2781a8f6` (S4b complete).
@@ -182,6 +184,60 @@ segments so floors and trims come within a short workload):
   `TestTrimLostCommitAndStaleIndex` (D4 and R2),
   `TestTrimRefusesControlledPaths` (K9) and
   `TestTrimBoundsJournalAndRestart` (acceptance numbers).
+
+## Storage step S6b cases (task m65)
+
+Every kill point of the [S6b plan](Storage-core-S6b-plan.md) section 3
+has the harness case its section 4 names; the cases arrived with their
+points, commits 1-7 (branch `claude/m65-s6b-impl`). With a floor set the
+redo merges a torn block under the S6b rule, so a kill at
+`payload-written` after trims reopens (`TestTrimKillMidRewriteReopens`,
+which replaces `TestTrimKillMidRewriteFailsClosed`).
+
+- **Files.** `s6b_test.go` (guard, U1-U8, plants of commit 1),
+  `s6b_j0_test.go` (J0, J2/J3 with a simulated power cut over
+  `vfs.Simulator`), `s6b_l0_test.go` (P, F, R, K rows),
+  `s6b_recreate_test.go` (tightened 1a, C1-C3, D2), `s6b_merge_test.go`
+  (E, A, T, R rows and the entry and op tables), `s6b_damage_test.go`
+  (D rows: damage plants and L0 plants), `s6b_bound_test.go` (section 6
+  measurements).
+- **Arms.** `redo2` and `redo3` (a second or third child killed in the
+  redo, at an entry or a labelled op: `create`, `cut`, `up`, `last`),
+  `after-accept`, `held` and `held-truncate` (a later apply held at a
+  commit point while the case's point kills), and `plant` (the parent
+  changes the workspace between children). A case may require the
+  acceptance records (`Unverified`: none, some, a clause D record, or the
+  last redo's from Meta) and a workload tail (`truncate`, `extend`, `gap`,
+  `writes`, `reap`) set up before the seeded script, with a 32 KiB
+  interval so the floor lags the kill.
+- **Outcomes.** `wantRefused` (the start fails closed with a named reason
+  and keeps every file) and `wantResidual` (the start opens, and the
+  damage is accepted, recorded and shown: Lemma 3 iv).
+- **Soak.** `TestCrashSeedsReuse` also draws the S6b points with Trim on.
+- **Mutants.** M-a to M-s and M2a-M2c each die by a named case (plan
+  section 4 list; commit messages record the killing case).
+
+The S6b rows of one `TestCrashCoverage` run (2026-12-19, 172 cases, all
+reopen):
+
+| Point | Cases | killed, nothing in flight | killed, in-flight applied | killed, in-flight absent | Other |
+|---|---|---|---|---|---|
+| storage.payload-written | 8 | 0 | 8 | 0 |  |
+| storage.sum-updated | 7 | 0 | 7 | 0 |  |
+| storage.truncate-cut | 7 | 0 | 7 | 0 |  |
+| storage.commit-pages, commit-meta, commit-reread | 8, 6, 5 | 4, 2, 1 | 4, 4, 4 | 0 |  |
+| storage.commit-floor-chosen | 6 | 1 | 5 | 0 |  |
+| storage.guard-put, close-committed | 1 each | 1 each | 0 | 0 |  |
+| storage.guard-skip | - | - | - | - | delegated: `TestS6bPlants`, `TestUpgradeFromS6aRedoRefused` |
+| recover.journal-synced | 2 | 0 | 2 | 0 |  |
+| recover.l0-scanned, l0-pages, l0-reread, l0-reused | 1 each | 0 | 1 each | 0 |  |
+| recover.l0-committed | 2 | 0 | 2 | 0 |  |
+| recover.payload-recreated | - | - | - | - | delegated: `storage.TestRecreateCutThenReopened`, `TestRecreateNeedsALaterReclaim` |
+| recover.redo-write | 8 | 2 | 6 | 0 |  |
+| recover.torn-merged, unverified-reported | 1 each | 0 | 1 each | 0 |  |
+
+The other section 4 rows run outside the table, as named tests of the
+files above (entry, op, plant, held and in-process cases).
 
 ## Coverage table
 

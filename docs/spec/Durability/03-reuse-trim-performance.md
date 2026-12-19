@@ -1,15 +1,18 @@
 # Durability and read freshness, part 3 of 3: Reuse, journal trim and performance
 
 > **What:** part 3 of 3 of [Durability and read freshness](../Durability.md),
-> lines 466-594 of the old single file, moved unchanged except rebased links
-> (task v55). **When:** for reuse of the store across a restart (S5), journal
-> trim (S6) with the S6b redo of a torn block, and the performance
-> consequence. **Sections:** Reuse of the store across a restart (storage step
-> S5, task k55, 2026-12-18); Journal trim (storage step S6, task k55 part 2,
-> 2026-12-18); Performance consequence and validation. This summary is not
+> lines 466-594 of the old single file, moved with rebased links (task v55);
+> task m65 (commit 9b) then added the S6b text. **When:** for reuse of the
+> store across a restart (S5), journal trim (S6) with the S6b redo of a torn
+> block, and the performance consequence. **Sections:** Reuse of the store
+> across a restart (storage step S5, task k55, 2026-12-18); Journal trim
+> (storage step S6, task k55 part 2, 2026-12-18), with Redo of a torn block
+> (storage step S6b: J0, durable L0, the merge rule, acceptance records and
+> the residual, upgrade and U1, downgrade, bounded reopen, when Trim may go
+> on); Performance consequence and validation. This summary is not
 > normative; the text below decides.
 
-<!-- moved text below, unchanged except rebased links (task v55) -->
+<!-- moved text below (task v55); the S6b subsection was added by task m65 -->
 ## Reuse of the store across a restart (storage step S5, task k55, 2026-12-18)
 
 Switch `storage.Config.Reuse`, **off by default** and not switched on
@@ -96,17 +99,85 @@ key). With it off nothing below applies. With it on
   match its sums is refused, with Trim on or off: a torn block (a kill
   between the payload write and the sum update) and a loss alike
   (`TestRedoRefusesATornBlock`, `TestRedoRefusesALostPayload`,
-  `TestRedoRefusesALossAnEarlierRedoHides`).
-- **Consequence (S6a).** With Reuse alone a refusal rebuilds from genesis.
-  With Trim on there is no genesis: a kill in the middle of a rewrite can
-  leave a volume that refuses to open (`TestTrimKillMidRewriteFailsClosed`).
-  Trim must not be turned on outside tests until S6b (the torn-block
-  exception with a durable L0) is merged. The requirement that reopen time
-  stays bounded also stays open until S6b.
+  `TestRedoRefusesALossAnEarlierRedoHides`). With a floor set, S6b's
+  merge rule (below) accepts a mismatch whose kept bytes are all inside
+  the lengths, and refuses every other one.
+- **Consequence.** With Reuse alone a refusal rebuilds from genesis.
+  With Trim on there is no genesis, so a refused redo leaves a volume that
+  does not open (S6a: `TestTrimKillMidRewriteFailsClosed`). S6b (below)
+  makes a kill between a payload write and its sum update reopen
+  (`TestTrimKillMidRewriteReopens`) and bounds the reopen's work.
 - **Refused while Trim is on (K9).** The controlled cut, its journal info
   and the controlled suspend, and `Store.Export` once receipts were trimmed
   (image 1.0 needs every receipt).
 - **Defaults.** 8 MiB segments and a 512 MiB journal window when unset.
+
+### Redo of a torn block (storage step S6b, task m65, 2026-12-19)
+
+Applies only with Trim on and a kept record that names a floor (the
+[S6b plan](../../design/Storage-core-S6b-plan.md) decides; its sections
+are cited by number). With no floor, everything above is unchanged.
+
+- **Precondition.** The killed run applies a frame only after it is
+  durable (pinned in a test, commit 1). The journal, `index.db` and the
+  payloads are on one ZFS dataset; another layout needs its own power-cut
+  run first (plan 0).
+- **J0.** Before the start reads the suffix, every segment file that may
+  hold a frame after the kept record's mark, and the journal directory,
+  are synced (`segment.SyncAfter`, `recover.journal-synced`). A failed sync
+  fails the start. Every later pass therefore reads the same suffix.
+- **Durable L0.** The first redo pass of epoch P stats every payload the
+  suffix changes (the set X), writes those lengths (L0), a header naming
+  P, its record digest and the suffix end, and a pass counter to the
+  optional index bucket `redo` in one synced transaction, and reads it
+  back, before the first redo write. Later passes of P load and check it
+  and only raise the pass counter. A bucket that is corrupt, stale, for
+  another suffix, incomplete, or names a missing payload the plan neither
+  creates nor reclaims refuses the start (plan 2, reader table). The redo
+  commit P+1 deletes the bucket in the same transaction as its record.
+- **Merge rule (plan 1).** A block that fails its sums is accepted only if
+  every byte the merge keeps from the file is either discarded by a later
+  applied Truncate to at most its offset or a later Reclaim (clause D), or
+  below all of L0, this pass's starting length and this pass's smallest
+  earlier cut of the object (clause T). The gap of an extending write
+  merges as zeros. Anything else is refused ("kept byte N is not below L0,
+  Lpass and this pass's cut"), and with a floor set the start fails closed
+  and keeps every file. A missing payload is recreated empty only when the
+  object has no sums and the suffix reclaims it later (tightened rule 1a).
+- **Acceptance records and the residual.** Every accepted block is written
+  as an acceptance record (object, block, clause, pass, epoch) in the same
+  index transaction as its new sum, with a running count; a count that
+  differs from the records refuses. The total of all passes of the epoch
+  is `ReuseStatus.RedoUnverified` with `RedoRecords`, the start line
+  (`redo_unverified=N ... records=[...]`) and the expvar
+  `homelabfs_redo_unverified`; P+1 stores it in Meta `redo-unverified`,
+  shown as the last redo (`LastRedo`). The residual (plan 1, Lemma 3 iv):
+  damage in place inside every length (bit rot, an outside write, or an
+  outside cut and extension before pass 1) is accepted, recorded and shown,
+  not detected; a nonzero count is not a failure by itself.
+- **Upgrade and U1.** A floored epoch whose redo began under S6a is never
+  continued by S6b. Every floored S6b start puts the guard (bucket
+  `s6b-open` and Meta `s6b-epoch`) before it appends or redoes anything,
+  and only a clean stop with an empty suffix deletes it; an S6a binary
+  refuses an index that holds the guard or the `redo` bucket. A floored
+  start with no guard and a non-empty suffix is refused (U1: "floored
+  epoch P has a suffix that an older binary left; finish it under that
+  binary to a clean stop, or discard the workspace").
+- **Downgrade.** Start S6b to a clean stop, then downgrade. An S6a binary
+  neither shows `redo-unverified` nor keeps it current, and the next S6b
+  redo commit overwrites it; an earlier redo's residual then survives only
+  in its logged `recover.unverified-reported` line.
+- **Bounded reopen.** The reopen's work follows the suffix, not the
+  history: frames redone and read, L0 entries, J0's synced files, one L0
+  sync on pass 1 (`TestRestartBoundedByHistory`,
+  `TestRepeatedRedoBounded`; numbers in
+  [Performance](../../Performance.md)).
+- **When Trim may go on outside tests (plan 6, Q15).** Only after S6b is
+  merged after its durability review, the measurements hold, and o55 (S7:
+  power cuts on FreeBSD/ZFS during writes, truncates, commits, trims and
+  the redo) has passed; then only on disposable lab and canary volumes,
+  through `nfsdev.OpenTrimming` or a daemon key from its own task. Never
+  on production. Until then Trim stays off by default.
 
 ## Performance consequence and validation
 
