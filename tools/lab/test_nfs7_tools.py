@@ -640,7 +640,10 @@ class Serve(unittest.TestCase):
     def setUp(self):
         self.r = Rig(self, 'nfs7-serve.sh', SERVE_FAKES)
         serve_host(self.r)
-        self.r.text = self.r.text.replace('\nDEADMAN_S=120\n', '\nDEADMAN_S=2\n').replace('\nG8_S=30\n', '\nG8_S=2\n') \
+        # DEADMAN_S keeps its real 120 s (task n65): the dead-man tests set the
+        # heartbeat to 0, and a short one let each test's own dead-man fail its
+        # daemon on a slow step (heartbeat in whole seconds).
+        self.r.text = self.r.text.replace('\nG8_S=30\n', '\nG8_S=2\n') \
             .replace('\nGRACE_S=10\n', '\nGRACE_S=1\n').replace('\nPOLL_S=5\n', '\nPOLL_S=0.2\n').replace('\nREADY_S=15\n', '\nREADY_S=5\n')
         self.rundir = self.r.root / ('var/tmp/hfs-nfs7-%s' % RUN)
         (self.rundir / 'bin').mkdir(parents=True)
@@ -822,6 +825,19 @@ class Serve(unittest.TestCase):
         self.assertIn('USR1', self.log())
         self.assertNotIn('TERM', self.log(), 'the dead-man must fail, never stop')
         self.assertIn('dead-man: no heartbeat', (self.rundir / 'watchdog.log').read_text())
+
+    def test_deadman_quiet_while_the_heartbeat_is_fresh(self):
+        """Task n65: a slow step (a loaded host) must not let a test's own
+        dead-man fail its daemon. start writes the heartbeat in whole seconds,
+        so a 2 s DEADMAN_S fired after 1-2 s: USR1 in a dry run's log, or a
+        USR1 during the fake's exit after TERM (exit status 138)."""
+        self.init()
+        self.start()
+        time.sleep(2.5)
+        self.assertNotIn('USR1', self.log(), 'the dead-man failed a daemon with a fresh heartbeat')
+        p = self.sv('stop', '--apply', '--pin', 'clear')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('exit status 0', p.stdout)
 
     def test_deadman_g8_window_starts_refuse_all_without_release(self):
         self.init()
@@ -1160,7 +1176,7 @@ class DryRunSweep(unittest.TestCase):
 
     def test_serve(self):
         f = self.fixture(Serve)
-        f.r.text = f.r.text.replace('\nDEADMAN_S=2\n', '\nDEADMAN_S=600\n').replace('\nG8_S=2\n', '\nG8_S=600\n')
+        f.r.text = f.r.text.replace('\nDEADMAN_S=120\n', '\nDEADMAN_S=600\n').replace('\nG8_S=2\n', '\nG8_S=600\n')
         (f.rundir / 'bin/nfs7-serve.sh').write_text('exec sleep 300\n')  # a dead-man that only lives
         b = sha(f.binary)
         sv = lambda *a: (None, (a[0], '--run', RUN, '--name', 'w6') + a[1:])
