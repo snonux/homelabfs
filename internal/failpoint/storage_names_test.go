@@ -32,6 +32,7 @@ func TestStorageNames(t *testing.T) {
 		"storage.guard-put", "storage.close-committed", "storage.guard-skip",
 		"recover.journal-synced",
 		"recover.l0-scanned", "recover.l0-pages", "recover.l0-committed", "recover.l0-reread", "recover.l0-reused",
+		"recover.payload-recreated",
 	}
 	names := failpoint.StorageNames()
 	if fmt.Sprint(names) != fmt.Sprint(want) {

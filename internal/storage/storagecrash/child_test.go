@@ -121,10 +121,11 @@ func (ch *child) workload() {
 	if err := ch.n.start(1); err != nil {
 		t.Fatal(err)
 	}
-	if c.Arm == armLive && c.Label != "close" {
+	if c.Arm == armLive && c.Label != "close" && c.Label != "tail" {
 		ch.arm()
 	}
-	for i, o := range script(c.Seed, c.Ops) {
+	ops := c.script()
+	for i, o := range ops {
 		if c.Prefix != "" {
 			o.Name = c.Prefix + o.Name
 			if o.To != "" {
@@ -142,7 +143,9 @@ func (ch *child) workload() {
 			}
 		}
 		err := ch.n.run(o, func(s string) { ch.report(s + " " + at) }, func() {
-			if c.Arm == armReap {
+			// Label "tail" arms before the release of the reap
+			// workload's last op (reapTail).
+			if c.Arm == armReap || c.Label == "tail" && i == len(ops)-1 {
 				ch.arm()
 			}
 		})

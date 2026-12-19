@@ -39,7 +39,7 @@ func killedTrimReports(t *testing.T, c crashCase) (v volume, before, after map[s
 	if err != nil || !rep.killed || rep.inFlight < 0 {
 		t.Fatalf("%s: killed %v, in flight %d, %v", c.name(), rep.killed, rep.inFlight, err)
 	}
-	ops := script(c.Seed, c.Ops)
+	ops := c.script()
 	before, _, err = ackedModel(ops, rep)
 	if err != nil {
 		t.Fatal(err)

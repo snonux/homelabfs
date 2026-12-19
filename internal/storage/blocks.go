@@ -409,6 +409,9 @@ func (s *Store) recreateReclaimed(ctx context.Context, id fsapi.ObjectID) error 
 	if has {
 		return fmt.Errorf("%w: payload missing while its object has sums", ErrIntegrity)
 	}
+	if err = s.mayRecreate(id); err != nil {
+		return err
+	}
 	dir := objectPath(id)
 	f, err := s.data.Open(ctx, dir+"/payload", os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -421,7 +424,10 @@ func (s *Store) recreateReclaimed(ctx context.Context, id fsapi.ObjectID) error 
 	if err != nil {
 		return err
 	}
-	return s.data.SyncDir(ctx, dir)
+	if err = s.data.SyncDir(ctx, dir); err != nil || !s.rd.need {
+		return err
+	}
+	return s.redoPoint(ctx, failpoint.RecoverPayloadRecreated)
 }
 
 // verifyBlocks checks the blocks of buf, which starts at block first, against

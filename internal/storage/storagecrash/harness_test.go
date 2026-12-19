@@ -58,7 +58,16 @@ const (
 	entryTries  = 8
 )
 
-var errEntryShort = errors.New("redo entry left a suffix shorter than three frames")
+var errEntryShort = errors.New("redo entry left a suffix shorter than the case needs")
+
+// entryFrames is the suffix a case's entry must leave: entryFrames, or one
+// frame for the reap workload (its entry kills at the tail's Reclaim).
+func (c crashCase) entryFrames() int {
+	if c.Workload == "reap" {
+		return 1
+	}
+	return entryFrames
+}
 
 // suffixFrames is the number of journal frames after the kept record.
 func suffixFrames(t *testing.T, v volume) int {
@@ -80,7 +89,36 @@ func suffixFrames(t *testing.T, v volume) int {
 // points 40-119 chose it, where commit-pages#30 with SlowCommit varied
 // between one and five frames). Commit 7 adds payload-written entries.
 func entryCase(c crashCase) crashCase {
-	return crashCase{Hook: failpoint.ApplyBeforeApply, Nth: 104, Arm: armLive, Seed: c.Seed, Ops: c.Ops, Reuse: true, Trim: true}
+	e := crashCase{Hook: failpoint.ApplyBeforeApply, Nth: 104, Arm: armLive, Seed: c.Seed, Ops: c.Ops, Reuse: true, Trim: true, Workload: c.Workload}
+	if c.EntryHook != "" || c.EntryLabel != "" {
+		e.Nth = 1
+	}
+	if c.EntryHook != "" {
+		e.Hook = c.EntryHook
+	}
+	if c.EntryNth != 0 {
+		e.Nth = c.EntryNth
+	}
+	e.Label = c.EntryLabel
+	return e
+}
+
+// script is the case's workload.
+func (c crashCase) script() []op {
+	ops := script(c.Seed, c.Ops)
+	if c.Workload == "reap" {
+		ops = append(ops, reapTail...)
+	}
+	return ops
+}
+
+// reapTail is the reap workload's tail: the reaped file's write is the
+// op right before its reap, so a suffix can hold both (a Write and the
+// Reclaim that removes its payload).
+var reapTail = []op{
+	{Kind: "create", Name: "reaped"},
+	{Kind: "write", Name: "reaped", Data: []byte("written right before the reap")},
+	{Kind: "reap", Name: "reaped"},
 }
 
 // redoCase is a redo2 or redo3 case at the point, with the entry's
@@ -133,6 +171,18 @@ type crashCase struct {
 	// ExpectEach, when set, runs after each child of a multi-child case
 	// is killed, with the child's number (1 for the first).
 	ExpectEach func(v volume, child int) error `json:"-"`
+	// EntryHook, EntryNth and EntryLabel, when set, move a redo2 or redo3
+	// entry kill (entryCase; the hook defaults to apply.before_apply).
+	EntryHook  failpoint.Name
+	EntryNth   uint64
+	EntryLabel string
+	// Workload "reap" appends reapTail to the script: a write and, right
+	// after it, the reap of the same file (S6b commit 6, plan section 4
+	// "reap workload").
+	Workload string
+	// Middle, when set, is redo3's middle child's hook (Nth 1) in place
+	// of the last redo write.
+	Middle failpoint.Name
 }
 
 func (c crashCase) name() string {
@@ -158,6 +208,20 @@ func (c crashCase) name() string {
 	}
 	if c.Trim {
 		s += "/trim"
+	}
+	if c.EntryHook != "" || c.EntryNth != 0 || c.EntryLabel != "" {
+		e := entryCase(c)
+		hit := fmt.Sprint(e.Nth)
+		if e.Label != "" {
+			hit = e.Label
+		}
+		s += fmt.Sprintf("/entry-%s#%s", strings.TrimPrefix(strings.TrimPrefix(string(e.Hook), "storage."), "apply."), hit)
+	}
+	if c.Workload != "" {
+		s += "/" + c.Workload
+	}
+	if c.Middle != "" {
+		s += "/after-" + strings.TrimPrefix(strings.TrimPrefix(string(c.Middle), "storage."), "recover.")
 	}
 	return s
 }
@@ -326,7 +390,11 @@ func crash(t *testing.T, v volume, c crashCase) (reports, error) {
 	case armRestart, armRecover, armRedo2:
 		children = append(children, c)
 	case armRedo3:
-		children = append(children, crashCase{Hook: failpoint.RecoverRedoWrite, Label: "last", Arm: armRedo2, Seed: c.Seed, Ops: c.Ops, Reuse: true, Trim: true}, c)
+		middle := crashCase{Hook: failpoint.RecoverRedoWrite, Label: "last", Arm: armRedo2, Seed: c.Seed, Ops: c.Ops, Reuse: true, Trim: true, Workload: c.Workload}
+		if c.Middle != "" {
+			middle.Hook, middle.Nth, middle.Label = c.Middle, 1, ""
+		}
+		children = append(children, middle, c)
 	}
 	var rep reports
 	for i, child := range children {
@@ -339,7 +407,7 @@ func crash(t *testing.T, v volume, c crashCase) (reports, error) {
 		if err != nil || !r.killed {
 			return rep, err
 		}
-		if i == 0 && (c.Arm == armRedo2 || c.Arm == armRedo3) && suffixFrames(t, v) < entryFrames {
+		if i == 0 && (c.Arm == armRedo2 || c.Arm == armRedo3) && suffixFrames(t, v) < c.entryFrames() {
 			return rep, errEntryShort
 		}
 		if c.ExpectEach != nil {
@@ -397,7 +465,7 @@ func runCase(t *testing.T, c crashCase, mutant bool) result {
 			return result{outFailed, fmt.Errorf("after the kill: %w", err)}
 		}
 	}
-	ops := script(c.Seed, c.Ops)
+	ops := c.script()
 	before, creates, err := ackedModel(ops, rep)
 	if err != nil {
 		return result{outFailed, err}

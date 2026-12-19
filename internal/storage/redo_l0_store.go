@@ -39,6 +39,9 @@ type redoL0 struct {
 	pass   uint32
 	l0     map[[16]byte]L0Entry
 	lpass  map[[16]byte]L0Entry
+	// at is the sequence of the frame the redo applies now (the plan's
+	// op index).
+	at uint64
 }
 
 // errUnsealed refuses a redo write before the L0 seal.
@@ -153,3 +156,25 @@ func (s *Store) rereadL0(want map[string][]byte) error {
 }
 
 func beUint32(v uint32) []byte { return []byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)} }
+
+// mayRecreate is tightened rule 1a (plan section 1, commit 6): with a
+// floor set, a payload missing at the redo Write or Truncate of frame
+// s.rd.at is recreated empty only when no Create of this pass precedes
+// the op and the plan applies a Reclaim of the object after it (Lemma 4;
+// the caller has refused an object with sums). With no floor, S5's rule
+// 1a is unchanged (Q9). Anything else is a lost payload (C3, D2).
+func (s *Store) mayRecreate(id fsapi.ObjectID) error {
+	if !s.rd.need {
+		return nil
+	}
+	o, at := s.rd.plan.Objects[id], int64(s.rd.at)
+	switch {
+	case o == nil:
+		return fmt.Errorf("%w: payload of %s missing, and the redo plan does not name it", ErrIntegrity, id.Allocation)
+	case o.Create >= 0 && int64(o.Create) < at:
+		return fmt.Errorf("%w: payload of %s missing after this pass created it", ErrIntegrity, id.Allocation)
+	case o.Reclaim < 0 || int64(o.Reclaim) <= at:
+		return fmt.Errorf("%w: payload of %s missing, and no later Reclaim in the suffix removes it", ErrIntegrity, id.Allocation)
+	}
+	return nil
+}

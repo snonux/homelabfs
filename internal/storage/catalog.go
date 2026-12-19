@@ -149,6 +149,9 @@ func (s *Store) apply(ctx context.Context, op Operation, mark *index.Mark) error
 		}
 	}
 	if op.Kind == Write || op.Kind == Truncate {
+		if mark != nil {
+			s.rd.at = MarkSequence(*mark)
+		}
 		if err = s.applyPayload(ctx, op); err != nil {
 			return err
 		}

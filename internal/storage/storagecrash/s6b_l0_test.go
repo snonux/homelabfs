@@ -190,7 +190,12 @@ func TestRedoL0WrittenOnceAndDropped(t *testing.T) {
 // background committer decides the suffix.
 func redoPass1(t *testing.T) (volume, map[string][]byte) {
 	t.Helper()
-	entry := entryCase(crashCase{Seed: 1, Ops: 120})
+	return redoPass1At(t, entryCase(crashCase{Seed: 1, Ops: 120}))
+}
+
+// redoPass1At is redoPass1 for the given entry case.
+func redoPass1At(t *testing.T, entry crashCase) (volume, map[string][]byte) {
+	t.Helper()
 	for try := 0; ; try++ {
 		v := killedTrim(t, entry)
 		if _, err := startOn(t, v, nil, failAt(t, failpoint.RecoverL0Committed)); err == nil {

@@ -204,6 +204,9 @@ const (
 	RecoverL0Reread Name = "recover.l0-reread"
 	// RecoverL0Reused follows a later pass's raise of the pass counter.
 	RecoverL0Reused Name = "recover.l0-reused"
+	// RecoverPayloadRecreated follows tightened rule 1a's recreation of
+	// an empty payload in a floored redo (S6b commit 6, F2).
+	RecoverPayloadRecreated Name = "recover.payload-recreated"
 )
 
 var storageNames = []Name{
@@ -223,6 +226,7 @@ var storageNames = []Name{
 	StorageGuardPut, StorageCloseCommitted, StorageGuardSkip,
 	RecoverJournalSynced,
 	RecoverL0Scanned, RecoverL0Pages, RecoverL0Committed, RecoverL0Reread, RecoverL0Reused,
+	RecoverPayloadRecreated,
 }
 
 // StorageNames returns a fresh list of the storage crash points, apply
