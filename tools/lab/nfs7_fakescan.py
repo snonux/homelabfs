@@ -39,6 +39,20 @@ modules; a name from a non-stdlib module the scan cannot read that reaches
 a sink is reported. A call of a function of the same (or an imported)
 module is followed into its return values.
 
+The chain harness's bookkeeping (B7, test_nfs7_chain) is not a host
+answer: the step being run, the hosts' state label and the state the
+recorded answers belong to. It lives only in the files HARNESS_FILES under
+$T/harness/ (HARNESS_DIR), never in a fake's answer store. A write to
+another name under harness/ is reported. In return, the scan checks that
+no fake hands harness content to a host command: a Python fake must not
+print a harness read (or a name bound to one), nor write it anywhere but
+harness/ or a log, nor name a harness path outside open() and
+os.path.exists(); a shell fake
+must not print a harness read ($(cat "$T/harness/x") or a variable set
+from one) except into harness/ or a log, nor use a harness path other
+than in $(cat ...), a test -e or as a redirect target (no cat to stdout,
+no cp).
+
 Not host answers, so not scanned (each by command name): HomelabFS's own
 programs, whose protocol no recording holds (W6-W8 never ran): the
 homelabfs binary stubs (OWN_PROGRAMS), the driver functions that call
@@ -82,6 +96,42 @@ SHELL_VAR = re.compile(r'\$(\w+|\{[^}]*\}|[*@#?$!0-9])')
 FAKE_PATH = re.compile(r'"?\$\{?(?:FAKE|T|HFS_TEST_T)\}?/([^"\s;)|&]+)"?')
 NOT_A_READ = re.compile(r'(>>?|<<?|\btest\s+-\w|\[\s+-\w|\b(?:rm|touch|mkdir|mv)(?:\s+-\w+)*)\s*$')
 FAKE_DICT = re.compile(r'(?i)(fakes?|^common)$')
+# The chain harness's bookkeeping files (see the module docstring): their
+# only directory and their only names.
+HARNESS_DIR = 'harness'
+HARNESS_FILES = ('start', 'state', 'step')
+HARNESS_READ = re.compile(r'\$\(cat\s+"?\$\{?(?:FAKE|T|HFS_TEST_T)\}?/harness/[^"\s;)]*"?\s*\)')
+HARNESS_SHELL = re.compile(r'\$\{?(?:FAKE|T|HFS_TEST_T)\}?/harness/')
+
+
+def is_harness(value):
+    """True if the path text VALUE lies in the harness directory."""
+    return isinstance(value, str) and (value == HARNESS_DIR or value.startswith(HARNESS_DIR + '/')
+                                       or '/%s/' % HARNESS_DIR in value or value.endswith('/' + HARNESS_DIR))
+
+
+def shell_harness_problems(text):
+    """Where shell TEXT hands harness content to a host command (see the
+    module docstring): (line, why)."""
+    taint = set(re.findall(r'(\w+)=' + HARNESS_READ.pattern, text))
+    bad = []
+    for line in text.splitlines():
+        for seg in re.split(r'\s(?:;;|;|&&|\|\||\|)\s|;\s', line):
+            had = bool(HARNESS_READ.search(seg)) or any(re.search(r'\$\{?%s\}?(?!\w)' % v, seg) for v in taint)
+            rest = HARNESS_READ.sub('', seg)
+            target = re.search(r'>>?\s*"?([^"\s;]+)"?\s*$', rest)
+            tpath = target.group(1) if target else ''
+            if target:
+                rest = rest[:target.start()]
+                h = HARNESS_SHELL.search(tpath)
+                if h and tpath[h.end():].strip('"') not in HARNESS_FILES:
+                    bad.append((line, 'writes a harness file not in HARNESS_FILES'))
+            if HARNESS_SHELL.search(rest) and not re.match(r'\s*(?:if\s+|then\s+)?(?:\[|test)\s+-e\s', rest):
+                bad.append((line, 'uses a harness file other than to read it into a value'))
+            if had and re.search(r'(?:^|\s|\))(?:echo|printf|cat)(?:\s|$)', rest):
+                if not (HARNESS_SHELL.search(tpath) or LOG_TARGET.search(tpath.strip('"'))):
+                    bad.append((line, 'prints harness content'))
+    return bad
 
 
 def answer_text(value):
@@ -138,7 +188,8 @@ def shell_outputs(text):
     printf that writes literal text somewhere other than a log."""
     bad = []
     for line in text.splitlines():
-        for part in [line] + _substitutions(line):
+        # A harness read is a value (shell_harness_problems checks where it goes).
+        for part in [HARNESS_READ.sub('$HARNESS', line)] + _substitutions(line):
             part = re.sub(r'(?<![\w$])\d+(?=>)', '', part)  # fd numbers: 2>x, >&2 stay redirects
             try:
                 lex = shlex.shlex(part, posix=False, punctuation_chars=';&|()<>')
@@ -169,6 +220,8 @@ def _echo_problem(line, cmd):
             plain = _shell_literal(target.strip('"\'')).rstrip('/')
             if not (t.endswith('&') or target.startswith('&')) and LOG_TARGET.search(plain):
                 return []  # a log line, not an answer
+            if not (t.endswith('&') or target.startswith('&')) and HARNESS_SHELL.search(target):
+                return []  # the harness's bookkeeping, not an answer (shell_harness_problems checks the name)
             i += 2
             continue
         words.append(t)
@@ -183,7 +236,9 @@ def shell_reads(text):
     for m in FAKE_PATH.finditer(text):
         if NOT_A_READ.search(text[max(0, m.start() - 24):m.start()]):
             continue
-        out.add(SHELL_VAR.sub('*', m.group(1)).rstrip('/'))
+        name = SHELL_VAR.sub('*', m.group(1)).rstrip('/')
+        if not is_harness(name):
+            out.add(name)
     return out
 
 
@@ -353,6 +408,8 @@ class Scanner:
                 if 'r' not in mode:
                     continue
                 parts = [c.value for c in ast.walk(n.args[0]) if isinstance(c, ast.Constant) and isinstance(c.value, str)]
+                if parts and is_harness(parts[-1].strip('/')):
+                    continue
                 if parts:
                     out.add(parts[-1].strip('/') + ('*' if not isinstance(n.args[0], ast.Constant)
                                                    and not isinstance(getattr(n.args[0], 'right', None), ast.Constant) else ''))
@@ -832,11 +889,67 @@ class Scanner:
             n = p
         return False
 
+    def harness_name(self, target):
+        """For a path TARGET in the harness directory, its last component;
+        None for any other path."""
+        consts = [c.value for c in sorted((c for c in ast.walk(target) if isinstance(c, ast.Constant)
+                                           and isinstance(c.value, str)), key=lambda c: (c.lineno, c.col_offset))]
+        if not any(is_harness(c) for c in consts):
+            return None
+        return consts[-1].rstrip('/').rsplit('/', 1)[-1] if consts else ''
+
+    def _harness_reads(self, node):
+        return [c for c in ast.walk(node) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
+                and c.func.id == 'open' and c.args and self.harness_name(c.args[0]) is not None]
+
+    def py_harness_problems(self, sub):
+        """Where a Python fake hands harness content to a host command."""
+        bad, taint = [], set()
+        for n in ast.walk(sub.tree):
+            if isinstance(n, ast.Assign) and self._harness_reads(n.value):
+                taint |= {t.id for t in n.targets if isinstance(t, ast.Name)}
+
+        def tainted(e):
+            return bool(self._harness_reads(e)) or any(isinstance(x, ast.Name) and x.id in taint for x in ast.walk(e))
+        opens = set()
+        for n in ast.walk(sub.tree):
+            fn = ast.unparse(n.func) if isinstance(n, ast.Call) else ''
+            if fn in ('open', 'os.path.exists') and n.args:
+                opens |= {id(c) for c in ast.walk(n.args[0])}
+        for n in ast.walk(sub.tree):
+            if isinstance(n, ast.Constant) and is_harness(n.value) and id(n) not in opens:
+                bad.append((sub.line(n), 'a harness path outside open() and os.path.exists()'))
+            if not isinstance(n, ast.Call):
+                continue
+            f = n.func
+            name = f.id if isinstance(f, ast.Name) else ast.unparse(f) if isinstance(f, ast.Attribute) else ''
+            args = list(n.args) + [k.value for k in n.keywords]
+            if name in ('out', 'print', 'sys.stdout.write', 'sys.stderr.write') and any(tainted(a) for a in args):
+                bad.append((sub.line(n), 'prints harness content'))
+            elif isinstance(f, ast.Attribute) and f.attr == 'write' and any(tainted(a) for a in args):
+                tgt = self._opened(sub, f.value)
+                if tgt is None:
+                    for w in ast.walk(sub.tree):
+                        if isinstance(w, ast.withitem) and isinstance(w.optional_vars, ast.Name) \
+                                and isinstance(f.value, ast.Name) and w.optional_vars.id == f.value.id:
+                            tgt = self._opened(sub, w.context_expr)
+                text = ' '.join(c.value for c in ast.walk(tgt) if isinstance(c, ast.Constant)
+                                and isinstance(c.value, str)) if tgt is not None else ''
+                if tgt is None or not (self.harness_name(tgt) is not None or LOG_TARGET.search(text.strip())):
+                    bad.append((sub.line(n), 'writes harness content outside harness/ and the logs'))
+        return bad
+
     def problems(self):
         """Every hand-written host answer in the scanned files."""
         bad = []
         for m in self.mods.values():
             for target, content in self.writes(m):
+                h = self.harness_name(target)
+                if h is not None:
+                    if h not in HARNESS_FILES:
+                        bad.append('%s:%d: harness file %s is not one of %s' % (
+                            m.name, m.line(target), ast.unparse(target), ', '.join(HARNESS_FILES)))
+                    continue
                 if self.is_store(m, target):
                     for mod, line, v in self.check(m, content):
                         bad.append('%s:%d: answer file %s holds %r' % (mod, line, ast.unparse(target), v))
@@ -848,9 +961,13 @@ class Scanner:
                     continue
                 for whole, lit in shell_outputs(line):
                     bad.append('%s:%d: shell fake prints %r (%s)' % (m.name, m.line(node), lit, whole[:80]))
+            for line, why in shell_harness_problems(text):
+                bad.append('%s:%d: shell fake %s (%s)' % (m.name, m.line(node), why, line.strip()[:80]))
             if not body and re.search(r'<<-?\s*[\'"]?\w', text):
                 bad.append('%s:%d: shell fake answers from a heredoc' % (m.name, m.line(node)))
         for m, node, sub, own in self.pyfakes:
+            for line, why in self.py_harness_problems(sub):
+                bad.append('%s:%d: Python fake %s' % (sub.name, line, why))
             if own:
                 continue
             for call in self.py_outputs(sub):

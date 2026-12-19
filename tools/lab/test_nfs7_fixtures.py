@@ -307,6 +307,11 @@ PROBE_FAKES = {
     'lsinitrd': LOG + 'cat <<END',  # plant: a heredoc
     'nmcli': LOG + 'cat "$FAKE/nm"; echo "$1" >> "$FAKE/conns"',  # allowed: the store, an argument
     'dnf': LOG + 'echo 42 > "$FAKE/dnf-id"',  # plant: a literal into the store
+    'vmx': LOG + 'cat "$T/harness/step"',  # plant: a harness file printed
+    'vmy': LOG + 'cp "$T/harness/state" "$T/snap"',  # plant: a harness file copied into an answer
+    'vmw': LOG + 's=$(cat "$T/harness/state"); echo "$s"',  # plant: a harness value printed
+    'vmz': LOG + 'printf %s "$(cat "$T/harness/step")" > "$T/harness/state"',  # allowed: harness to harness
+    'vmv': LOG + 'echo W1 > "$T/harness/label"',  # plant: not a harness file
 }
 SSH = '''#!/usr/bin/env python3
 import sys
@@ -317,6 +322,9 @@ if cmd in answers:
     print(text)
 print('FreeBSD hfs-test0')  # plant: printed directly
 print(open('/t/rec/' + cmd).read())  # allowed: the recorded answers
+step = open('/t/harness/step').read()  # allowed: the harness's bookkeeping, read
+print(open('/t/harness/state').read())  # plant: harness content printed
+sys.stderr.write(step)  # plant: a harness value printed
 '''
 LINK = '2: enp0s5: <UP> mtu 1500 link/ether 58:9c:fc:00:00:01\n'  # plant: a module constant
 
@@ -360,12 +368,14 @@ class Probe:
         (self.fake / 'pin').write_text(fx.mountinfo_pin('/var/tmp/hfs-nfs7-%s/mnt-a' % RUN))  # allowed: a path
         (self.fake / 'udev').write_text(fx.NOT_RECORDED.get('udevadm (pinned)'))  # allowed: a key
         (self.fake / 'vm-list').write_text(fx.render_section(fx.f3_a(), 'vm list'))  # allowed: a recorded section
+        (self.t / 'harness' / 'step').write_text('W1')  # allowed: the harness's bookkeeping
+        (self.t / 'harness' / 'answer').write_text(fx.kernel())  # plant: not a harness file
 """
 PROBE_OTHER = r"""
 NM_MATCH = 'enp*'  # plant: read by test_nfs7_probe.py as O.NM_MATCH
 UNAME = 'FreeBSD hfs-test0\n'  # plant: imported by test_nfs7_probe.py
 """
-SCAN_PLANTS = 26
+SCAN_PLANTS = 33
 
 
 def probe_lines(marker, text=PROBE, name='test_nfs7_probe.py'):

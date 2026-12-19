@@ -461,6 +461,28 @@ def low_memory(snap):
     return re.sub(r'arcstats\.size: \d+', 'arcstats.size: ' + cmin, snap)
 
 
+def snapshot_after_stop(snap):
+    """ASSUMED, not recorded: f3_snapshot's output right after `vms.sh
+    --approved-action stop-rocky`, built from SNAP, a snapshot recorded with
+    Rocky running (r6-undo's pin-snapshot.txt). Every `Running (pid)` row
+    of the vm list reads Stopped and rocky leaves the vmm list (as f3_b's B1
+    and B2); memory, swap and daemons stay as SNAP had them. No run recorded
+    f3's snapshot in this state after r5's end. Every call a fake answers
+    from it comes after an apply, so it is never RECORDED: it is in
+    tools/lab/testdata/nfs7-unrecorded.txt, which may only shrink
+    (test_nfs7_chain)."""
+    secs = parse(snap)
+    for row in list(section(secs, 'vm list')):
+        if re.search(r'Running \(\d+\)\s*$', row):
+            _vm(secs, row.split()[0], 'Stopped')
+    _put(secs, 'vmm', [l for l in section(secs, 'vmm') if l != 'rocky'])
+    return render(secs)
+
+
+# Named helpers whose output is ASSUMED (no recording holds it).
+ASSUMED_HELPERS = ('snapshot_after_stop',)
+
+
 REC_R4 = HERE.parent.parent / 'docs/lab/results/20261218-nfs7-r4'
 REC_R5 = HERE.parent.parent / 'docs/lab/results/20261218-nfs7-r5'
 KEEP = '/var/tmp/hfs-nfs7-keep'

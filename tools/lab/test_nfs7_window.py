@@ -421,21 +421,24 @@ if data:
 with open(T + '/ssh.log', 'a') as f:
     f.write(json.dumps({'host': host, 'cmd': cmd, 'stdin': kind,
                         'sha': hashlib.sha256(data).hexdigest() if data else None,
-                        'state': open(T + '/rec-state').read() if os.path.exists(T + '/rec-state') else None}) + '\n')
-# The whole-chain test (B7): a recorded answer for this host state wins; a
-# tool's apply (other than pin-check's marker) moves the hosts to a new state.
+                        'state': open(T + '/harness/state').read() if os.path.exists(T + '/harness/state') else None}) + '\n')
+# The whole-chain test (B7): while the hosts are in the state the recordings
+# were made in (harness/start), a recorded answer wins; a tool's apply (other
+# than pin-check's marker) moves the hosts to a new state. harness/ is the
+# harness's bookkeeping, never an answer (nfs7_fakescan.HARNESS_FILES).
 if os.path.exists(T + '/recorded.json'):
-    state = open(T + '/rec-state').read()
-    for a in json.load(open(T + '/recorded.json')):
-        if a['host'] == host and a['state'] == state and a['cmd'] == ' '.join(cmd.split()) \
-                and (a['sha'] == (hashlib.sha256(data).hexdigest() if data else None)):
-            sys.stdout.write(a['out'])
-            sys.exit(a['rc'])
-    step = open(T + '/rec-step').read()
+    state = open(T + '/harness/state').read()
+    if state == open(T + '/harness/start').read():
+        for a in json.load(open(T + '/recorded.json')):
+            if a['host'] == host and a['cmd'] == ' '.join(cmd.split()) \
+                    and (a['sha'] == (hashlib.sha256(data).hexdigest() if data else None)):
+                sys.stdout.write(a['out'])
+                sys.exit(a['rc'])
+    step = open(T + '/harness/step').read()
     if ' -- ' in cmd and '--apply' in cmd.split() and cmd.split(' -- ', 1)[1].split()[0] != 'pin-check' \
             and not state.startswith('in %s, ' % step):
         # One state per apply from its first change on: poll order never splits it.
-        open(T + '/rec-state', 'w').write('in %s, from %s %s on' % (step, kind, cmd.split(' -- ', 1)[1].split()[0]))
+        open(T + '/harness/state', 'w').write('in %s, from %s %s on' % (step, kind, cmd.split(' -- ', 1)[1].split()[0]))
 args = cmd.split(' -- ', 1)[1].split() if ' -- ' in cmd else []
 apply = '--apply' in args
 st = T + '/state/'
@@ -570,12 +573,12 @@ sys.exit(0)
 FAKE_SSH = FAKE_SSH.replace('PYTHON', sys.executable, 1)
 
 FAKE_VMS = r"""#!/bin/sh
-state=; [ -e "$T/rec-state" ] && state=$(cat "$T/rec-state")
+state=; [ -e "$T/harness/state" ] && state=$(cat "$T/harness/state")
 printf '{"host": "local", "cmd": "vms.sh %s", "stdin": null, "state": "%s"}\n' "$*" "$state" >> "$T/ssh.log"
 # The whole-chain test (B7): an approved action moves the hosts to a new state.
 case "$*" in --approved-action*)
-	if [ -e "$T/rec-state" ]; then
-		case $state in "in $(cat "$T/rec-step"), "*) ;; *) printf 'in %s, from vms.sh %s on' "$(cat "$T/rec-step")" "$2" > "$T/rec-state" ;; esac
+	if [ -e "$T/harness/state" ]; then
+		case $state in "in $(cat "$T/harness/step"), "*) ;; *) printf 'in %s, from vms.sh %s on' "$(cat "$T/harness/step")" "$2" > "$T/harness/state" ;; esac
 	fi ;;
 esac
 case "$*" in

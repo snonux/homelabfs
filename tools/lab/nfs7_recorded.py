@@ -87,9 +87,12 @@ def heredoc(script, func):
     return m.group(2)
 
 
-def _window_then(git_env=None):
-    text = subprocess.run(['git', '-C', str(REPO), 'show', '%s:tools/lab/nfs7-window.sh' % recorded_commit()],
-                          capture_output=True, check=True, env=git_env).stdout
+def _window_then():
+    # safe.directory: the non-root run (setpriv nobody) reads a checkout it
+    # does not own; this one git read trusts it (test_nfs7_keep.GIT_ENV).
+    text = subprocess.run(['git', '-c', 'safe.directory=' + str(REPO), '-C', str(REPO), 'show',
+                           '%s:tools/lab/nfs7-window.sh' % recorded_commit()],
+                          capture_output=True, check=True).stdout
     if sha(text) != tool_shas()['nfs7-window.sh']:
         raise AssertionError('the recorded commit does not hold the recorded nfs7-window.sh')
     return text.decode()
@@ -102,16 +105,18 @@ def _components(n):
     return parts[parts.index(str(n)) + 1].splitlines()
 
 
-def answers(git_env=None):
-    """Every recorded answer: dicts host, state, cmd, kind, sha, out, rc, source."""
+def answers():
+    """Every recorded answer: dicts host, cmd, kind, sha, out, rc, source.
+    All were recorded in START; the state label is harness bookkeeping
+    ($T/harness/start), never part of an answer (nfs7_fakescan)."""
     tools = tool_shas()
     out = []
 
     def add(host, cmd, kind, data_sha, text, rc, source):
-        out.append({'host': host, 'state': START, 'cmd': norm(cmd), 'kind': kind, 'sha': data_sha,
+        out.append({'host': host, 'cmd': norm(cmd), 'kind': kind, 'sha': data_sha,
                     'out': text, 'rc': rc, 'source': source})
 
-    snap = heredoc(_window_then(git_env), 'f3_snapshot')
+    snap = heredoc(_window_then(), 'f3_snapshot')
     add('f3', 'doas -n /bin/sh -s', 'heredoc', sha(snap), _ev('pin-snapshot.txt'), 0,
         "pin-snapshot.txt: pin_state's f3_snapshot (heredoc of %s)" % recorded_commit())
     add('Rocky', 'bash -s -- pin-check --run %s' % R5, 'nfs7-rocky.sh', tools['nfs7-rocky.sh'],
@@ -136,7 +141,7 @@ def answers(git_env=None):
 def lookup(table, host, state, cmd, kind, data_sha):
     """The recorded answer for one call, or None."""
     for a in table:
-        if (a['host'], a['state'], a['cmd']) != (host, state, norm(cmd)):
+        if state != START or (a['host'], a['cmd']) != (host, norm(cmd)):
             continue
         if a['kind'] is None and kind is None:
             return a

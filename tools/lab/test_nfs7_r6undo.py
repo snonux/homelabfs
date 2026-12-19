@@ -85,8 +85,8 @@ def snap_section(text, name):
 
 SNAP = ev('pin-snapshot.txt')            # f3_snapshot during the dry run (Rocky running)
 VM_RUNNING = ''.join(l + '\n' for l in snap_section(SNAP, 'vm list'))
-VM_STOPPED = re.sub(r'Running \(\d+\)', 'Stopped', VM_RUNNING)
-SNAP_STOPPED = SNAP.replace(VM_RUNNING, VM_STOPPED).replace('== vmm\nrocky\n', '== vmm\n')
+SNAP_STOPPED = fx.snapshot_after_stop(SNAP)   # ASSUMED: Rocky stopped (nfs7_fixtures)
+VM_STOPPED = ''.join(l + '\n' for l in snap_section(SNAP_STOPPED, 'vm list'))
 assert SNAP_STOPPED.count('Stopped') == 8 and '== vmm\n== swap' in SNAP_STOPPED
 
 
