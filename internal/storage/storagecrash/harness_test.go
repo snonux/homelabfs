@@ -35,9 +35,13 @@ type crashCase struct {
 	Hook failpoint.Name
 	Nth  uint64
 	Arm  string
-	// SlowCommit sleeps at every commit-pages, so the worker reaches the
-	// hard limit while a commit is pending.
+	// SlowCommit holds each commit at commit-meta until the worker has
+	// reached the hard limit with it pending (holdCommit; a timed sleep at
+	// commit-pages before task l65).
 	SlowCommit bool
+	// SlowWorker sleeps at every apply.before_apply: the worker of a loaded
+	// host, slower than any commit (task l65's regression test only).
+	SlowWorker time.Duration
 	// InFlight kills at the first hit of Hook (Nth unused) reached while a
 	// client's mutating command is sent and not acknowledged (task d65).
 	InFlight bool
@@ -239,7 +243,7 @@ func crash(t *testing.T, v volume, c crashCase) (reports, error) {
 		return rep, err
 	}
 	second, err := runChild(t, v, c)
-	rep.killed = second.killed
+	rep.killed, rep.output = second.killed, second.output
 	return rep, err
 }
 
@@ -275,7 +279,7 @@ func runCase(t *testing.T, c crashCase, mutant bool) result {
 		return result{outFailed, err}
 	}
 	if !rep.killed {
-		return result{outcome: outNotReached}
+		return result{outcome: outNotReached, err: fmt.Errorf("child output:\n%s", rep.output)}
 	}
 	ops := script(c.Seed, c.Ops)
 	before, creates, err := ackedModel(ops, rep)

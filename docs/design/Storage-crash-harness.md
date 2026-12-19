@@ -80,6 +80,18 @@ Task a65, 2026-12-18, cloud container (`uname -n`: `vm`), on main at
   kills at the first one reached while a client's mutating command is sent
   and not acknowledged (plan 4.2: the waiting command is not acknowledged);
   `verdict` fails it if nothing was in flight.
+- **Held commit (task l65).** Both hard-limit cases (`SlowCommit`) hold
+  each commit at `commit-meta` until the worker reaches the hard-limit
+  wait with it pending; a hit that is passed lets the held commit go and
+  holds the next. Before l65 a 20 ms sleep at `commit-pages` let the
+  commit finish first when the worker was slow (a loaded host), so the
+  case ended without reaching its point. `commit-meta` is after the index
+  transaction, so the worker's own index writes (a reclaim's) never wait
+  for the held commit. A workload that ends without the point lets the
+  commit go and fails as not reached. `TestHardLimitUnderLoad` runs both
+  cases with the worker slowed to 30 ms per apply (red before l65) and an
+  unreachable hit (must end, not reached). A not-reached verdict quotes
+  the end of the child's output (a refused reuse names its reason there).
 - **Time.** The table (62 cases since g65, parallel) runs in about 6 s
   without `-race`; `TestCrashSeeds` runs 200 seeds (plan 4.4; none under
   `-short`), 18 to 22 s on the 4-CPU cloud container without `-race`
@@ -324,6 +336,15 @@ cases (see [Durability](../spec/Durability.md#interrupted-segment-rotation-task-
 - The progress cases plant the state that each publication step leaves
   behind. They do not kill a real publication, since only `SuspendRestart`
   publishes.
+- l65: the S5 cases `recover.redo-write` and `recover.redo-committed`
+  at cut 13 missed their point under load at `fce2f7cf` (before f5262d2,
+  608f76b and 4c23f9a changed the redo over payloads the killed run had
+  already changed). At `07c1ea2` none missed in over 200 loaded runs, nor with
+  any commit of the first child delayed (2 to 300 ms, commits 1 to 6) or
+  its kill delayed (1 to 100 ms). A redo can still refuse a reuse by
+  design (a block a lost interval changed in part), and which interval is
+  lost depends on commit timing; if they miss again, the verdict now shows
+  the refusal reason.
 - S5: pre-image logs, the flusher's own points and C7/C8 do not exist yet
   (S5 plan status), so their points of plan 6.3 have no case. The
   simulator way (a) with an index model that loses its last commit (plan
