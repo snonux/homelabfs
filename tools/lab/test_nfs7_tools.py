@@ -974,7 +974,15 @@ class Serve(unittest.TestCase):
         (self.vol / 'lock/pid').write_text('%d\n' % gone.pid)
         p = self.start()
         self.assertIn('stale lock of PID %d removed' % gone.pid, p.stdout)
-        self.assertFalse((self.vol / 'lock').exists(), 'start left its lock')
+        try:  # only the dead-man start began may hold it now, for a tick
+            holder = (self.vol / 'lock/pid').read_text().strip()
+        except FileNotFoundError:
+            holder = None
+        self.assertIn(holder, (None, '', (self.vol / 'deadman.pid').read_text().strip()), 'start left its lock')
+        (self.vol / 'deadman.stop').write_text('test\n')  # no tick takes the lock below
+        deadline = time.time() + 10
+        while (self.deadman_runs() or (self.vol / 'lock').exists()) and time.time() < deadline:
+            time.sleep(0.05)
         (self.vol / 'lock').mkdir()
         (self.vol / 'lock/pid').write_text('%d\n' % os.getpid())
         p = self.sv('stop', '--apply', '--pin', 'clear')
