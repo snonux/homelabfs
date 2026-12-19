@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-19 02:09Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-19 03:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -327,3 +327,4 @@ working mount.
 | 12-18 23:35 | S6 failed its third safety review; lab fix for W5b back from review with two points (one: the plan expected the private card down, but the link comes up anyway) | **loop cut**: three review rounds found three ways for S6's handling of half-written blocks to accept a lost data file | S6 split: S6a (trim without that handling; any mismatch refuses; off by default) merges after a short review; S6b (the handling, with its own plan, safety review and kill tests at every restart point) later. Until S6b, trim stays off and reopen time stays unbounded |
 | 12-19 01:35 | S6a merged (trim of old journal history, off by default; refuses on any mismatch; not for use outside tests until S6b); lab fix for W5b in review round 3; e65 paused | weekly usage about 95%: no lab attempt before Paul's reset | told the main agent to spend the rest on the lab fix and S6a |
 | 12-19 02:09 | lab fix for W5b merged after review round 3 (private card left alone by NetworkManager, startup check, undo of attempt 5's leftovers, W0 reads what later steps need); S6a's test run green (agent's report; one known load-sensitive test, l65) | **paused for the weekly usage reset** (about 95% used); no cloud session running; lab in attempt 5's recorded state | next after the reset: undo dry run and apply, W0 a sixth time, then the window |
+| 12-19 03:05 | resumed at 02:39Z after Paul's usage reset (pacing dropped on his word). Preview of the undo of attempt 5 on the real hosts stopped, nothing applied: the undo tool's status check always fails while the second network card exists. S6b plan: first safety review sent it back (5 points). e65: three missing tests | **lab tools, sixth stop in a row on a tool fault** (W0, W0, W4, W0, W5b real difference, undo preview). Each is new and none applied anything wrongly, but the tools keep meeting states their tests never built | fix (B7) in the cloud; I ask for the undo and all later steps to be run end to end against attempt 5's recorded state before the next real preview |
