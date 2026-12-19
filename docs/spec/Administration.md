@@ -517,11 +517,12 @@ controllers in the daemon, durable approval replay state and the
   (`TestEmergencyHookSerializesRecovery`).
 - **Audit lines (EW1b C1).** The audit file accepts one more line kind at
   append and at reopen: an exact canonical `EmergencyEvent`, checked by a
-  validator `emergencyadmin` registers. Nothing writes one before C5.
+  validator `emergencyadmin` registers. C5 writes them (apply key).
 - **EW1b keys (task e65).** `all_origin_emergency_control` (C2) installs
   the enrolled registry read-only; `all_origin_emergency_boot_gate` and
   `all_origin_emergency_launch_id` (C3) run the boot gate before the
-  replication listener. Rules, files, status fields and defaults:
+  replication listener; `all_origin_emergency_apply` (C5) adds emergency
+  audit lines and the durable approval replay state. C4 is deferred. Rules, files, status fields and defaults:
   [Emergency daemon wiring](Emergency-daemon-wiring.md).
 - **Launch ID** (owner default, 2026-12-18). The daemon takes this
   launch's ID only from `all_origin_emergency_launch_id`. With the

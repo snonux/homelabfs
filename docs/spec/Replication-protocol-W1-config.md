@@ -347,7 +347,10 @@ refuses to start on any defect. Absent, no binding and no store is opened
 Step C3 adds `all_origin_emergency_boot_gate` (bool, needs the control key)
 and `all_origin_emergency_launch_id` (UUID, needs the boot-gate key), both
 off by default: the boot gate runs before the replication listener and
-refuses without a configured launch ID. Rules:
+refuses without a configured launch ID. Step C5 adds
+`all_origin_emergency_apply` (bool, needs the boot-gate key, off by
+default): emergency audit lines and the durable approval replay state; no
+request has an effect yet. Rules:
 [Emergency daemon wiring](Emergency-daemon-wiring.md).
 
 Default path: with both keys absent `applyAdminPolicy` sets exactly what W2

@@ -355,6 +355,10 @@ func TestBootGateKeyAbsentBuildsNoGate(t *testing.T) {
 			emergencyControlKeys(policy, f.BindingFile)(c)
 			c.AllOriginEmergencyLaunchID = testLaunch
 		}, "all_origin_emergency_launch_id requires all_origin_emergency_boot_gate"},
+		{"apply without gate", func(c *Config) {
+			emergencyControlKeys(policy, f.BindingFile)(c)
+			c.AllOriginEmergencyApply = true
+		}, "all_origin_emergency_apply requires all_origin_emergency_boot_gate"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newServeCluster(t)

@@ -501,8 +501,9 @@ func checkUUIDSet(what string, set []string, max int) error {
 // a fresh approval once; resume presents the recorded approval again or a
 // fresh approval of the same plan. A refusal consumes nothing. Capacity is
 // fixed; a full guard refuses new approvals instead of forgetting old ones.
-// The guard is in memory; durable replay state belongs to the emergency
-// registry (EW1).
+// NewEmergencyApprovalGuard keeps this state in memory only;
+// OpenEmergencyApprovalGuard (replay.go) loads it from a replay store and
+// makes each record durable before the approval is admitted (EW1b C5).
 type EmergencyApprovalGuard struct {
 	mu           sync.Mutex
 	policy       admin.Policy
@@ -511,6 +512,11 @@ type EmergencyApprovalGuard struct {
 	nonces       map[string]consumedApproval
 	transitions  map[string]string
 	lastOrdinal  uint64
+	// store is the durable replay state (nil: memory only). failed is set
+	// by a store error: the durable state is then unknown and the guard
+	// refuses everything for the rest of this lifetime.
+	store  ApprovalReplayStore
+	failed error
 }
 
 type consumedApproval struct{ transition, plan, approval string }
@@ -549,6 +555,9 @@ func (g *EmergencyApprovalGuard) Admit(op string, planDoc, approvalDoc []byte, n
 	sum := EmergencyApprovalDigest(approvalDoc)
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.failed != nil {
+		return fmt.Errorf("admin: approval replay state unknown: %w", g.failed)
+	}
 	return g.consume(op, plan, a, hex.EncodeToString(sum[:]))
 }
 
@@ -601,6 +610,15 @@ func (g *EmergencyApprovalGuard) consume(op string, plan EmergencyPlanDocument, 
 	}
 	if len(g.nonces) >= g.capacity {
 		return errors.New("admin: approval guard is full")
+	}
+	if g.store != nil {
+		// Durable first: an approval is never admitted on a record that a
+		// restart could forget.
+		c := ConsumedApproval{Nonce: a.Nonce, Transition: rec.transition, PlanSHA256: rec.plan, ApprovalSHA256: rec.approval, Ordinal: ordinal}
+		if err := g.store.Consume(c); err != nil {
+			g.failed = err
+			return fmt.Errorf("admin: approval replay state unknown: %w", err)
+		}
 	}
 	g.nonces[a.Nonce] = rec
 	g.transitions[plan.Transition] = plan.PlanSHA256

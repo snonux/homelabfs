@@ -114,6 +114,14 @@ func applyAdminPolicy(c Config, config *admin.Config, audit *admin.AuditLog, ins
 		if installed != nil {
 			cmd.registry, cmd.minor = installed.Registry, installed.Binding.Minor
 		}
+		if c.AllOriginEmergencyApply && installed != nil {
+			// A replay state that cannot be read refuses effects, not the
+			// start (plan, section 4).
+			a := &applyState{auditLine: audit.RecordLine, now: time.Now}
+			a.guard, a.guardErr = emergencyadmin.OpenEmergencyApprovalGuard(*policy, hostreg.MaxReplayRecords,
+				hostreg.NewReplayStore(installed.Binding.Witness, uint32(os.Geteuid())))
+			cmd.apply = a
+		}
 		config.Emergency = cmd
 	}
 	return nil
@@ -196,6 +204,8 @@ type emergencyCommand struct {
 	plan     emergencyPlanner
 	// boot is the boot gate's decision of this lifetime (nil: no gate).
 	boot *hostreg.Boot
+	// apply is set by all_origin_emergency_apply (emergencyapply.go).
+	apply *applyState
 }
 
 // Level is the EM24 level of an emergency operation.
@@ -220,6 +230,9 @@ func (e *emergencyCommand) Serve(ctx context.Context, peer admin.Peer, raw []byt
 			return e.status(r)
 		}
 		return e.preview(ctx, r)
+	}
+	if e.apply != nil {
+		return e.serveApply(ctx, peer, r, allowed)
 	}
 	event := admin.Event{Time: time.Now().UTC(), Peer: peer, NodeID: e.nodeID, VolumeID: e.volumeID, Generation: e.generation, Operation: r.Operation, Outcome: "denied"}
 	if err := e.audit(ctx, event); err != nil {

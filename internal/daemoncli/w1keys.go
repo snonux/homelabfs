@@ -50,7 +50,7 @@ func hasW1Key(c Config) bool {
 	return c.AllOriginReadiness || c.AllOriginPromises || c.AllOriginPromiseGeneration != "" || len(c.AllOriginEtcdEndpoints) > 0 ||
 		c.AllOriginEtcdCA != "" || c.AllOriginEtcdCert != "" || c.AllOriginEtcdKey != "" || c.AllOriginAdmin || c.AllOriginTransition || c.AllOriginAcceptLoss ||
 		c.AllOriginAdminPolicy != "" || c.AllOriginEmergency || c.AllOriginEmergencyControl != "" ||
-		c.AllOriginEmergencyBootGate || c.AllOriginEmergencyLaunchID != ""
+		c.AllOriginEmergencyBootGate || c.AllOriginEmergencyLaunchID != "" || c.AllOriginEmergencyApply
 }
 
 // checkW1Keys validates the W1 keys. It runs after checkAllOrigin's own
@@ -73,6 +73,8 @@ func checkW1Keys(c Config, statusOnly bool) error {
 		return fmt.Errorf("all_origin_emergency_boot_gate requires all_origin_emergency_control")
 	case c.AllOriginEmergencyLaunchID != "" && !c.AllOriginEmergencyBootGate:
 		return fmt.Errorf("all_origin_emergency_launch_id requires all_origin_emergency_boot_gate")
+	case c.AllOriginEmergencyApply && !c.AllOriginEmergencyBootGate:
+		return fmt.Errorf("all_origin_emergency_apply requires all_origin_emergency_boot_gate")
 	case c.AllOriginPromiseGeneration != "" && !c.AllOriginPromises:
 		return fmt.Errorf("all_origin_promise_generation requires all_origin_promises")
 	case etcd && !c.AllOriginPromises:
