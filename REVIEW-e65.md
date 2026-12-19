@@ -495,6 +495,54 @@ Both blocking items are small: one test row pair and a two-line status
 replacement. The round-2 blockers are closed, and I found no wrong
 behaviour in C1 to C5.
 
+## Review round 4: the two round-3 items (a975561a)
+
+Reviewed `a975561a` on `claude/worker-card-task-q0nu48`, only against the
+two round-3 blocking items. Host `vm`; no `ask`, no `crap-check.sh`.
+
+```text
+Review round 4 for task e65
+Checks run:
+  - Diff f3030e7..a975561: 12 test lines in launchverify/verify_test.go and
+    three docs; no production code. go build ./..., go vet and gofmt on
+    launchverify: clean.
+  - go test -race -count=1 on launchverify, hostreg, fencebroker: ok, ok,
+    ok. Importers not rerun (tests and docs only).
+  - Item 1: TestLaunchVerifierRefusals now has 34 rows. The two new ones
+    sign a request for the right node and VM with another incarnation, and
+    with another launch ID; both expect "attestation covers another
+    launch". Three mutants at verify.go:346, all killed: node compared
+    alone (the round-3 survivor), incarnation unchecked, launch ID
+    unchecked; each fails its own row at verify_test.go:398.
+  - Item 2: plan section 0 now reads "C1-C5 built, off by default, never
+    run on the lab. C6-C9 not written: they wait for the broker's file
+    store (W9), C9 also for Q1", with a link to the wiring spec. True
+    against the branch. The plan stays at 596 lines (48,459 bytes).
+  - Docs: check_doc_size --base, doc_index check, check_links on the three
+    changed docs: OK.
+  - The commit also adds one sentence to Takeover part 9 (a form-2
+    request's run is the Plan's run, its recovery the Plan's transition),
+    marked as a delegated default the owner may override, and the wiring
+    spec points to it. It defines two request fields only; it touches no
+    proof obligation, no authority or fence rule, and nothing the NFS
+    cache domain rule depends on.
+BLOCKING: none
+NON-BLOCKING:
+  1. Takeover part 9 and the wiring spec say the recovery pin was
+     "accepted in review". That is my reading in round 3, not the owner's
+     confirmation; the text does say the owner may override.
+  2. Carried over, unchanged: the non-blocking items of rounds 2 and 3
+     (guard revision as a sum, to decide before C6; the attestation set
+     not cross-referenced in Emergency-format; binding member count and
+     order; sync-drop mutants for the crash harness; replay file owner
+     check; functions over 50 lines; the NFS port flake; a full race run
+     on the merge result).
+Verdict: PASS
+```
+
+With this, C1 to C5 (and the fixes `557b46b3`, `f3030e74`, `a975561a`)
+have no open blocking finding from rounds 1 to 4.
+
 ---
 
 # Earlier rounds on this branch: the plan-only phase of e65 (kept unchanged)
