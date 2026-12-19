@@ -1,0 +1,37 @@
+# replication before undo-w3's dry run, read-only, 2026-12-19T02:39:34Z
+Job: f3_to_f2_freebsd
+Type: push
+
+Replication:
+   Attempt #1
+   Status: done
+   Last Run: 2026-12-19 04:33:22 +0200 EET (lasted 3s)
+     zroot/bhyve/freebsd                 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab           DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab/hfs-test0 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab/hfs-test1 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab/hfs-test2 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/rocky                   DONE (step 1/1, 1.1 MiB/1.9 MiB) 
+   
+Pruning Sender:
+repl_done rc=0
+## newest snapshot @zrepl_20261219_023318_000: guid on f3 and f2 (read-only)
+cannot open 'zroot/bhyve/homelabfs-lab@zrepl_20261219_023318_000': dataset does not exist
+zroot/bhyve/homelabfs-lab@zrepl_20261219_023318_000 f3= f2=cannot open 'zdata/sink/f3/zroot/bhyve/homelabfs-lab@zrepl_20261219_023318_000': dataset does not exist DIFFER
+cannot open 'zroot/bhyve/homelabfs-lab/hfs-test0@zrepl_20261219_023318_000': dataset does not exist
+zroot/bhyve/homelabfs-lab/hfs-test0@zrepl_20261219_023318_000 f3= f2=cannot open 'zdata/sink/f3/zroot/bhyve/homelabfs-lab/hfs-test0@zrepl_20261219_023318_000': dataset does not exist DIFFER
+cannot open 'zroot/bhyve/homelabfs-lab/hfs-test1@zrepl_20261219_023318_000': dataset does not exist
+zroot/bhyve/homelabfs-lab/hfs-test1@zrepl_20261219_023318_000 f3= f2=cannot open 'zdata/sink/f3/zroot/bhyve/homelabfs-lab/hfs-test1@zrepl_20261219_023318_000': dataset does not exist DIFFER
+cannot open 'zroot/bhyve/homelabfs-lab/hfs-test2@zrepl_20261219_023318_000': dataset does not exist
+zroot/bhyve/homelabfs-lab/hfs-test2@zrepl_20261219_023318_000 f3= f2=cannot open 'zdata/sink/f3/zroot/bhyve/homelabfs-lab/hfs-test2@zrepl_20261219_023318_000': dataset does not exist DIFFER
+zroot/bhyve/rocky@zrepl_20261219_023318_000 f3=5142279896406689119 f2=5142279896406689119 MATCH
+## per dataset: its newest snapshot on f3, guid on f3 and f2 (read-only), 2026-12-19T02:39:44Z
+zroot/bhyve/homelabfs-lab@zrepl_20261219_023319_000 f3=1382079600531609853 f2=1382079600531609853 MATCH
+zroot/bhyve/homelabfs-lab/hfs-test0@zrepl_20261219_023319_000 f3=2861590587726200471 f2=2861590587726200471 MATCH
+zroot/bhyve/homelabfs-lab/hfs-test1@zrepl_20261219_023319_000 f3=9722675137010931962 f2=9722675137010931962 MATCH
+zroot/bhyve/homelabfs-lab/hfs-test2@zrepl_20261219_023319_000 f3=10044709364483797713 f2=10044709364483797713 MATCH
+zroot/bhyve/rocky@zrepl_20261219_023318_000 f3=5142279896406689119 f2=5142279896406689119 MATCH
+## why the first try differed: the lab datasets' snapshot list on f3
+zroot/bhyve/homelabfs-lab@zrepl_20261219_021319_000	Sat Dec 19  4:13 2026
+zroot/bhyve/homelabfs-lab@zrepl_20261219_022319_000	Sat Dec 19  4:23 2026
+zroot/bhyve/homelabfs-lab@zrepl_20261219_023319_000	Sat Dec 19  4:33 2026

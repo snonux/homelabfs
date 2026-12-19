@@ -148,6 +148,7 @@ LIVE = [
         ("docs/lab/results/20261218-nfs7-r3/README.md", "NFS7 window r3 (nfs7-20261218-r3): W0 PASS; W1-W3 applied, STOP at W4 dry run (tool defect), rolled back."),
         ("docs/lab/results/20261218-nfs7-r4/README.md", "NFS7 window W0 fill r4 (nfs7-20261218-r4): STOP on r3's keep directory (B5); all other checks pass."),
         ("docs/lab/results/20261218-nfs7-r5/README.md", "NFS7 window r5 (nfs7-20261218-r5): W0 PASS; W1-W5b applied, STOP after W5b (NM default profile on the new NIC)."),
+        ("docs/lab/results/20261219-nfs7-r6-undo/README.md", "NFS7 undo-w3 dry run (r6 from r5): STOP at nfs7-net.sh status (B7), does not match D4; nothing applied."),
         ("docs/lab/NFS7-window-plan.md", "NFS7 (task a55) lab window plan: network, tools, send-queue test, hard mounts, NFS6 profile (not run)."),
         ("docs/lab/Emergency-E01-E04-runbook.md", "EW1a/EW1b (tasks l15, e65) emergency lab profiles E01-E04: preconditions and steps (not run)."),
         ("docs/lab/NFS7-lan-pin.md", "NFS7 W0 blockers B1-B3 fixed: Rocky's LAN name pin and W1b proof before the second NIC, host key alias, per-job replication check."),
