@@ -97,13 +97,6 @@ func (s *Store) s6a(ctx context.Context) bool {
 	return s.point(ctx, failpoint.StorageGuardSkip) != nil
 }
 
-// RedoPlan is what apply hands the store before the redo of a reused
-// store's suffix (S6b): the number of selected frames after the kept
-// record's mark.
-type RedoPlan struct {
-	Frames int
-}
-
 // BeginRedo runs after R5 and before anything of the redo is written
 // (S6b plan section 2): with a floor named by the kept record, U1 and the
 // guard-state table, then the guard put. Any refusal wraps
@@ -122,20 +115,9 @@ func (s *Store) BeginRedo(ctx context.Context, plan RedoPlan) error {
 	if err != nil {
 		return refuse("guard: %v", err)
 	}
-	if MarkSequence(rec.Floor) == 0 {
-		if g.open {
-			return refuse("guard corrupt: s6b-open present while checkpoint %d names no floor", rec.Epoch)
-		}
-		return nil
-	}
-	switch {
-	case g.open && g.epochKey && g.openEpoch == rec.Epoch && g.epochValue == rec.Epoch:
-	case !g.open && !g.epochKey:
-		if plan.Frames > 0 {
-			return refuse("U1: floored epoch %d has a suffix of %d frames that an older binary left; finish it under that binary to a clean stop, or discard the workspace", rec.Epoch, plan.Frames)
-		}
-	default:
-		return refuse("guard corrupt: s6b-open %v (epoch %d), s6b-epoch %v (%d), kept checkpoint %d", g.open, g.openEpoch, g.epochKey, g.epochValue, rec.Epoch)
+	floored := MarkSequence(rec.Floor) != 0
+	if err = checkGuard(g, rec.Epoch, floored, plan.Frames); err != nil || !floored {
+		return err
 	}
 	if err = s.idx.Update(func(w index.Writer) error { return putGuard(w, rec.Epoch) }); err != nil {
 		return refuse("guard put: %v", err)
