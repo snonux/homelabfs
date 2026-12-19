@@ -469,3 +469,32 @@ NON-BLOCKING:
 
 Verdict: BLOCKED
 ```
+
+# Re-check of the B7 blocking item (273bc74)
+
+```text
+Review round B7 re-check for task a55
+Checks run (clean worktree of 273bc74, host vm):
+  - red first: test_nfs7_r6undo.OneRunOneFolder with the 992677f driver ->
+    1 failure, "0 != 2 : (('rollback',), '')"; with the 273bc74 driver -> OK.
+  - mutant: undo_free removed from rollback) -> OneRunOneFolder FAILED (killed).
+  - mutant: undo_free removed from cleanup)  -> OneRunOneFolder FAILED (killed).
+  - python3 -m unittest test_nfs7_r6undo test_nfs7_chain test_nfs7_window
+    -> Ran 62 tests, OK.
+  - bash -n tools/lab/nfs7-window.sh -> ok.
+  - check_doc_size.py --base origin/main, doc_index.py check,
+    check_links.py docs/lab/NFS7-r5-fixes.md -> all OK.
+  - sweep of main(): plan (no guard, local, stated in D4), preflight, run,
+    rollback, cleanup all call plan_ok then undo_free; undo-w3 has the
+    opposite guard (refuses a journal with ' intent W[0-9]'). No other
+    action exists; anything else goes to usage.
+  - not run here: shellcheck (not in this VM; the orchestrator runs it),
+    the full tools/lab suite (the order asked for three modules).
+BLOCKING: none
+NON-BLOCKING:
+  - The test asserts on rollback before cleanup in one loop, so on the old
+    driver only rollback is reported; the cleanup guard is proven by the
+    mutant above, not by the red run. A subTest per action would show both.
+  - The undo-w3 folder test's W1 journal line (my earlier note) is now in.
+Verdict: PASS
+```
