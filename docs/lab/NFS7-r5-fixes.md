@@ -1,5 +1,14 @@
 # NFS7 window: fixes after window r5 (B6, NetworkManager on the private card)
 
+> **Summary (not normative; the text below decides).** What: why window r5
+> stopped after W5b (NetworkManager's default profile on the new private
+> card) and the fixes: the card-only drop-in, W5b's boot check, `undo-w3`
+> before fill r6, r5's leftovers W0 accepts, and what W0 now reads of the
+> later steps' assumptions (network, services, tools, /var/tmp). When:
+> before fill r6 and its review. Sections: B6, what r5 showed; the fix
+> (D1-D6); what W5c-W9 assume (checked by W0); §9 end state, rollback and
+> reminder; tests and gaps.
+
 Part of the [window plan](NFS7-window-plan.md) (task a55). The plan is at
 its line limit, so this page explains the round after
 [window r5](results/20261218-nfs7-r5/README.md). Earlier rounds:
@@ -73,8 +82,11 @@ W1 to W5b passed. Rocky started with the second NIC at `0:5:1`, and
   4. §2's admission and `start-rocky`;
   5. SSH, kernel, `lan-check` and `boot-check`.
 
-  If the rollback fails, Rocky is started again as it was, and nothing more
-  is done: SSH and `lan-check` are then the operator's to check. A STOP of `undo-w3` never runs the window's rollback chain.
+  If the rollback fails, Rocky is started again as it was (or without
+  network1, when only the switch destroy failed), and nothing more is done: SSH and `lan-check` are then the operator's to check. A STOP of `undo-w3` never runs the window's rollback chain.
+  A start refused after a good rollback (§2's admission, or replication busy
+  for the whole wait) leaves Rocky stopped with a STOP: the operator starts
+  it with `vms.sh --approved-action start-rocky` once admitted.
 - **D5, r5's leftovers that W0 keeps.**
   - r5's keep entry: accepted as for B5 (its journal ends `rocky-stopped`
     after W3's rollback by `undo-w3`).
@@ -90,9 +102,11 @@ W1 to W5b passed. Rocky started with the second NIC at `0:5:1`, and
     resources).
   - Any other entry, and any run directory on Rocky, stops W0.
 - **D6, what W6-W9 assume.** W0 now reads each assumption below read-only on
-  Rocky. A missing section stops W0 (fail closed).
+  Rocky, and the tools and /var/tmp rows on f3 too (review round 2,
+  condition e: a sweep of every step script and the driver's own remote
+  calls). A missing section stops W0 (fail closed).
 
-## What W5c-W9 assume about Rocky (checked by W0)
+## What W5c-W9 assume about Rocky and f3 (checked by W0)
 
 | Assumption | Why it matters | W0 read (`nfs7-window.sh preflight`) |
 |---|---|---|
@@ -107,6 +121,9 @@ W1 to W5b passed. Rocky started with the second NIC at `0:5:1`, and
 | `/usr/sbin/mount.nfs` executable once nfs-utils is installed; an `nfs` module for the running kernel | W6-W8 mount through it | `ls -l`, `modinfo -F filename nfs` |
 | `/etc/hosts` names nothing in 172.31.254.0/24 | the plan uses addresses only (no DNS) | `grep -c` |
 | default route on enp0s5; `ip_forward` 0; nothing in 172.31.254.0/24 | the private net stays private | `ip route`, `sysctl`, `ip addr` |
+| Rocky has every command the steps run (`ROCKY_TOOLS` in `nfs7-window.sh`: `nc`, `ping`, `python3`, `unshare`, `nsenter`, `setsid`, `systemd-inhibit`, `timeout`, `dnf`, `nft`, `nmcli`, ...); f3 likewise (`F3_TOOLS`: `daemon`, `uuidgen`, `sha256`, `sockstat`, `vm`, `pfctl`, ...) | a missing one fails a later step, after W3 (r5 review round 2: no `nc` makes W5c report a drop counter that did not rise) | `command -v` for each (`== tools`) |
+| `python3` imports every module of `nfs7-client.py` (`sqlite3`, `mmap`, `fcntl`, ...) | W6-W8 workloads | `python3 -c 'import ...'` (`== python modules`) |
+| `/var/tmp` resolves to `/var/tmp` on both hosts, with at least 2 GiB free on f3 and 256 MiB on Rocky | run directories must lie under it (`nfs7-client.sh` run-base rule); f3 holds 19 volumes of 64 MiB (w6 and W8's 18: 1216 MiB) plus the binary and logs; Rocky only the run directory | `realpath`, `df` (`== var tmp`) |
 
 ## §9 end state, rollback and reminder
 
@@ -126,6 +143,9 @@ applies), which removes the drop-in too, or keep both on purpose.
 - the window's own calls: W1's dry run and apply call `nm-private` after
   `lan-pin`, W5b's apply calls `boot-check` after `lan-check` and stops when
   it fails (review round 1, mutants M10, M11);
+- each tool, the Python import, /var/tmp's real path and free space, and
+  each of these sections missing, on both hosts (`W0Tools`, review round 2);
+  the Rocky read's own lines also run in the test container and parse;
 - W0 on r5's real end state (it STOPs with each reason) and on r6's start;
 - each assumption fault;
 - `undo-w3` dry run, apply, and failed rollback;

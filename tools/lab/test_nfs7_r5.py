@@ -376,6 +376,85 @@ class NetOnR5End(unittest.TestCase):
         self.assertEqual(T.tree(r.root, r.fake), t0)
 
 
+class W0Tools(unittest.TestCase):
+    """B6 review round 2, condition (e): W0 reads, read-only, every tool,
+    Python module and the /var/tmp space the later steps need, on both
+    hosts, and stops on each one missing (fail closed)."""
+
+    def test_r6_start_passes_with_the_tools_read(self):
+        rc, out = w0(fx.f3_r6_start(), fx.rocky_r6_start())
+        self.assertEqual(rc, 0, out)
+
+    def test_each_fault_stops_w0(self):
+        for host in ('rocky', 'f3'):
+            for name, (edit, want) in fx.tool_faults(host).items():
+                with self.subTest(host=host, fault=name):
+                    f3, rocky = fx.f3_r6_start(), fx.rocky_r6_start()
+                    edit(rocky if host == 'rocky' else f3)
+                    rc, out = w0(f3, rocky)
+                    self.assertEqual(rc, 1, out)
+                    self.assertIn(want, out)
+                    other = 'W0: f3: ' if host == 'rocky' else 'W0: Rocky: '
+                    self.assertEqual([l for l in out.splitlines() if l.startswith(other)], [], out)
+
+    def test_the_reviewers_items_are_read(self):
+        """Round 2's list, and the sweep of the step scripts."""
+        rocky, f3, mods = fx.tool_list('ROCKY_TOOLS'), fx.tool_list('F3_TOOLS'), fx.tool_list('PY_MODULES')
+        for c in ('nc', 'python3', 'unshare', 'nsenter', 'setsid', 'systemd-inhibit', 'timeout', 'ping', 'realpath', 'df',
+                  'dnf', 'needs-restarting', 'lsinitrd', 'udevadm', 'nft', 'nmcli', 'sha256sum', 'mount', 'umount', 'ss'):
+            self.assertIn(c, rocky)
+        for c in ('daemon', 'uuidgen', 'sha256', 'sockstat', 'swapinfo', 'pfctl', 'sysrc', 'vm', 'zfs', 'zrepl', 'df', 'realpath'):
+            self.assertIn(c, f3)
+        client = (W.HERE / 'nfs7-client.py').read_text()
+        imports = set(re.findall(r'(?m)^\s*import (\w+)$', client))
+        self.assertTrue({'sqlite3', 'mmap', 'fcntl'} <= imports)
+        self.assertEqual(sorted(imports - set(mods)), [], 'every module nfs7-client.py imports is read')
+
+    def sent(self, func, var):
+        p = subprocess.run(['bash', '-c', 'source "$1"; %s=(sh -c cat x); %s' % (var, func), 'x', str(W.SCRIPT)],
+                           capture_output=True, text=True, timeout=60, input='')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout
+
+    def test_preflights_send_the_lists_and_sections(self):
+        r = self.sent('rocky_preflight', 'ROCKY')
+        self.assertIn("\nTOOLS='%s'\nPYMODS='%s'\n" % (' '.join(fx.tool_list('ROCKY_TOOLS')),
+                                                                     ', '.join(fx.tool_list('PY_MODULES'))), r)
+        self.assertTrue(r.startswith("echo '== uname'"), 'the first line names the read (READ_ONLY_HEREDOCS)')
+        for s in ("echo '== tools'", "echo '== python modules'", "echo '== var tmp'; realpath /var/tmp 2>&1; df -B1 -T /var/tmp"):
+            self.assertIn(s, r)
+        f = self.sent('f3_preflight', 'F3')
+        self.assertIn("\nTOOLS='%s'\n" % ' '.join(fx.tool_list('F3_TOOLS')), f)
+        self.assertTrue(f.startswith('c=/zroot/bhyve/rocky/rocky.conf\n'), 'the first line names the read')
+        for s in ("echo '== tools'", "echo '== var tmp'; realpath /var/tmp 2>&1; df -k /var/tmp"):
+            self.assertIn(s, f)
+
+    def test_rockys_read_lines_run_and_parse_here(self):
+        """The Rocky read's own lines, run in this (Linux) container: each
+        line has the form TOOLS_PY parses, and TOOLS_PY judges it."""
+        sent = self.sent('rocky_preflight', 'ROCKY').splitlines()
+        keep = [l for l in sent if l.startswith(('TOOLS=', 'PYMODS=', "echo '== tools'", "echo '== python modules'", "echo '== var tmp'"))]
+        self.assertEqual(len(keep), 5)
+        p = subprocess.run(['bash', '-c', '\n'.join(keep)], capture_output=True, text=True, timeout=60)
+        secs = dict((n, b) for n, b in fx.parse(p.stdout))
+        self.assertEqual(sorted(secs), ['python modules', 'tools', 'var tmp'])
+        self.assertEqual([l.split()[1] for l in secs['tools']], fx.tool_list('ROCKY_TOOLS'))
+        self.assertTrue(all(l.split()[0] in ('ok', 'MISSING') for l in secs['tools']))
+        self.assertIn(secs['python modules'], (['ok'], ['FAILED']))
+        self.assertTrue(secs['var tmp'][1].startswith('Filesystem') and '1B-blocks' in secs['var tmp'][1], secs['var tmp'])
+        import tempfile
+        with tempfile.NamedTemporaryFile('w', suffix='.txt') as tmp:
+            tmp.write(p.stdout)
+            tmp.flush()
+            q = subprocess.run(['bash', '-c', 'source "$1"; host_tools "$2" Rocky', 'x', str(W.SCRIPT), tmp.name],
+                               capture_output=True, text=True, timeout=60)
+        missing = [l.split()[1] for l in secs['tools'] if l.startswith('MISSING')]
+        for c in missing:
+            self.assertIn('W0: Rocky: %s is missing (command -v)' % c, q.stdout)
+        self.assertNotIn('no free space read', q.stdout)
+        self.assertNotIn('no section', q.stdout)
+
+
 # Only the git keys: K.GIT_ENV copies os.environ and would replace the fakes' PATH.
 GIT_KEYS = {k: v for k, v in K.GIT_ENV.items() if k.startswith('GIT_CONFIG_')}
 

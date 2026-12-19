@@ -541,6 +541,21 @@ for d in "$b"/hfs-nfs7-*; do
 	done
 done'
 
+# What the later steps run on each host (B6 review round 2, condition e):
+# the external commands of nfs7-rocky.sh, nfs7-client.sh, nfs7-client.py,
+# nfs7-serve.sh, nfs7-net.sh and this driver's own remote calls. W0 reads
+# each with command -v, the client's Python modules with an import, and
+# /var/tmp's real path and free space (TOOLS_PY). The free-space minimums
+# come from the plan's volumes (section 9: 64 MiB each; w6 and W8's 18):
+# f3 holds them all, 19 x 64 MiB = 1216 MiB plus the staged binary and
+# logs, rounded up to 2 GiB; Rocky holds only the run directory (client
+# script, journals, mount points; the data are on f3's volumes): 4 volume
+# sizes, 256 MiB.
+ROCKY_TOOLS='awk cat chmod cut date df dnf findmnt grep id install ip lsinitrd mkdir mktemp mount nc needs-restarting nft nmcli nsenter ping python3 readlink realpath rm rpm sed setsid sha256sum sleep sort ss stat systemctl systemd-inhibit tail tee timeout tr udevadm umount uname unshare wc who'
+F3_TOOLS='awk cat chmod cut daemon df diff grep head ifconfig mkdir pfctl ps realpath rm sed sha256 sleep sockstat sort swapinfo sysctl sysrc tail touch tr uuidgen vm zfs zrepl'
+PY_MODULES='argparse errno fcntl hashlib json mmap os sqlite3 sys time'
+ROCKY_MIN_FREE=268435456
+F3_MIN_FREE=2147483648
 f3_preflight() {
 	{
 		cat <<'EOS'
@@ -563,6 +578,11 @@ echo '== zrepl'; zrepl status --mode dump 2>&1
 echo '== var-tmp dataset'; zfs list -H -o name /var/tmp 2>&1
 echo '== daemons'; ps -ax -ww -o pid= -o args= | grep -E 'nfs-serve --config /var/tmp/hfs-nfs7-|hfs-zq3-' | grep -v grep || true
 echo '== console'; grep -F 'bhyve console:' /zroot/bhyve/rocky/vm-bhyve.log | tail -n 1; ls -l /dev/nmdm-rocky.1B 2>&1; sockstat -4l -p 5900 2>&1 | awk '$6 == "127.0.0.1:5900" {print "vnc " $6}'
+EOS
+		printf "TOOLS='%s'\n" "$F3_TOOLS"
+		cat <<'EOS'
+echo '== tools'; for c in $TOOLS; do if command -v "$c" >/dev/null 2>&1; then echo "ok $c"; else echo "MISSING $c"; fi; done
+echo '== var tmp'; realpath /var/tmp 2>&1; df -k /var/tmp 2>&1
 EOS
 		printf '%s\n' "$KEEP_LS"
 	} | "${F3[@]}" 'doas -n /bin/sh -s'
@@ -624,6 +644,12 @@ echo '== firewalld zone'; firewall-cmd --get-default-zone 2>&1
 echo '== mount helper'; ls -l /usr/sbin/mount.nfs 2>&1; modinfo -F filename nfs 2>&1
 echo '== hosts 172.31.254'; grep -c '172\.31\.254\.' /etc/hosts || true
 echo '== port 111'; ss -Hlntu '( sport = :111 )'
+EOS
+		printf "TOOLS='%s'\nPYMODS='%s'\n" "$ROCKY_TOOLS" "${PY_MODULES// /, }"
+		cat <<'EOS'
+echo '== tools'; for c in $TOOLS; do if command -v "$c" >/dev/null 2>&1; then echo "ok $c"; else echo "MISSING $c"; fi; done
+echo '== python modules'; if python3 -c "import $PYMODS" 2>/dev/null; then echo ok; else echo FAILED; fi
+echo '== var tmp'; realpath /var/tmp 2>&1; df -B1 -T /var/tmp 2>&1
 EOS
 		printf '%s\n' "$KEEP_LS"
 	} | "${ROCKY[@]}" 'bash -s'
@@ -950,6 +976,71 @@ rocky_assumed() {
 	while IFS= read -r s; do say "W0: Rocky: $s"; done <<<"$why"
 	return 1
 }
+# TOOLS_PY FILE HOST TOOLS MODULES MIN_BYTES: W0's tools, python modules
+# and var tmp sections (B6 review round 2, condition e); fail closed.
+TOOLS_PY='
+import sys
+path, host, tools, mods, need = sys.argv[1:6]
+need = int(need)
+secs, cur = {}, None
+for l in open(path).read().splitlines():
+    if l.startswith("== "):
+        cur = l[3:]
+        secs[cur] = []
+    elif cur is not None:
+        secs[cur].append(l)
+want = ["tools", "var tmp"] + (["python modules"] if mods else [])
+missing = [s for s in want if s not in secs]
+if missing:
+    print("no section(s) %s in the read (fail closed)" % ", ".join(missing))
+    sys.exit(1)
+why = {"nc": "W5c drop-counter probe (prep-net)", "ping": "W5c reach check (prep-net)",
+       "python3": "W6-W8 workloads (nfs7-client.py)", "unshare": "the namespace holder (nfs7-client.sh ns-up)",
+       "nsenter": "every client call in the namespace", "setsid": "the namespace holder",
+       "systemd-inhibit": "the namespace holder", "timeout": "bounded client and probe calls",
+       "daemon": "nfs7-serve.sh lifetimes and the dead-man", "uuidgen": "nfs7-serve.sh volume-init",
+       "sha256": "binary and rocky.conf checks", "vm": "nfs7-net.sh (W3)"}
+seen = {}
+for l in secs["tools"]:
+    f = l.split()
+    if len(f) == 2 and f[0] in ("ok", "MISSING"):
+        seen[f[1]] = f[0]
+bad = []
+for t in tools.split():
+    if seen.get(t) != "ok":
+        bad.append("%s %s (command -v): %s needs it" % (t, "is missing" if seen.get(t) == "MISSING" else "was not read", why.get(t, "a later step")))
+if mods and secs["python modules"] != ["ok"]:
+    bad.append("python3 cannot import %s (nfs7-client.py, W6-W8)" % mods)
+vt = [l for l in secs["var tmp"] if l.strip()]
+if not vt or vt[0] != "/var/tmp":
+    bad.append("/var/tmp resolves to %s, not /var/tmp (the run directories must lie under it)" % (vt[0] if vt else "nothing"))
+head = [i for i, l in enumerate(vt) if l.startswith("Filesystem")]
+avail = None
+if head and head[0] + 1 < len(vt):
+    cols, row = vt[head[0]].split(), vt[head[0] + 1].split()
+    unit = {"1B-blocks": 1, "1024-blocks": 1024}.get(next((c for c in cols if c.endswith("-blocks")), ""))
+    col = next((i for i, c in enumerate(cols) if c in ("Available", "Avail")), None)
+    if unit and col is not None and col < len(row) and row[col].isdigit():
+        avail = int(row[col]) * unit
+if avail is None:
+    bad.append("no free space read for /var/tmp (df; fail closed)")
+elif avail < need:
+    bad.append("/var/tmp has %d MiB free, below the %d MiB the plan needs" % (avail >> 20, need >> 20))
+for b in bad:
+    print(b)
+sys.exit(1 if bad else 0)'
+
+# host_tools FILE f3|Rocky: TOOLS_PY on that host's W0 read; prints each failure.
+host_tools() {
+	local why s
+	if [ "$2" = f3 ]; then
+		why=$(python3 -c "$TOOLS_PY" "$1" f3 "$F3_TOOLS" '' "$F3_MIN_FREE" 2>&1) && return 0
+	else
+		why=$(python3 -c "$TOOLS_PY" "$1" Rocky "$ROCKY_TOOLS" "${PY_MODULES// /, }" "$ROCKY_MIN_FREE" 2>&1) && return 0
+	fi
+	while IFS= read -r s; do say "W0: $2: $s"; done <<<"$why"
+	return 1
+}
 kernel_default() {
 	local k
 	k=$(snap_section "$1" uname)
@@ -981,6 +1072,8 @@ w0_checks() {
 	keep_ok "$f" f3 || bad=1
 	keep_ok "$r" rocky || bad=1
 	rocky_assumed "$r" || bad=1
+	host_tools "$f" f3 || bad=1
+	host_tools "$r" Rocky || bad=1
 	repl_done "$f" || { say "W0: replication is not DONE (see the zrepl section)"; bad=1; }
 	kernel_default "$r" || { say "W0: Rocky does not run its default el9 kernel"; bad=1; }
 	[ "$3" = 0 ] || { say "W0: rocky-iormesh-check is not clean (rc $3)"; bad=1; }
@@ -1228,7 +1321,7 @@ undo_w3() {
 		return 0
 	fi
 	if ! f3_tool nfs7-net.sh rollback --run "$FROM" --pin-clear --conf-sha "$conf" --apply; then
-		say "undo-w3: W3's rollback failed; Rocky is started again as it was; not checked here: check ssh and nfs7-rocky.sh lan-check by hand"
+		say "undo-w3: W3's rollback failed; Rocky is started again as it was, or without network1 if only the switch destroy failed; not checked here: check ssh and nfs7-rocky.sh lan-check by hand"
 		rocky_start
 		return 1
 	fi
