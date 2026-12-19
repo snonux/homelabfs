@@ -653,3 +653,238 @@ floored start before any frame, and a clean stop deletes both keys. The
 guard table is complete, orders (a) and (b) refuse or open correctly, and
 the cases and mutants are named. Two wording and plant nits remain.
 ```
+
+```
+Review round 1 (m65 S6b implementation): claude/m65-s6b-impl at 2bc414d,
+base main
+
+Checks run (scratchpad worktrees, never the repo checkout)
+- go build ./... and go vet on storage, fsservice, journal and apply: OK.
+- TestCrashCoverage -v (full table, no race): PASS, 174 subtests. Among
+  them are 72 S6b cases (redo2, redo3, held, restart-after-clean, close,
+  guard-put, journal-synced and the recover/trim rows). I read each
+  case's result line.
+- Spot runs with -v, all PASS:
+  - storagecrash, 40 subtests: TestS6bPlants (6 plants), TestS6bRecreatePlants,
+    TestS6bDamagePlants (5), TestS6bL0Plants (D4), TestUpgradeFromS6aRedoRefused,
+    TestGuardPutPowerCut, TestRedoAfterUnsyncedTailDropped (before-j0,
+    after-j0, after-p1), TestRedoSyncsTheJournalFirst,
+    TestLayoutOptionalRedoBucket, TestRedoL0WrittenOnceAndDropped,
+    TestRedoAgainAtNextEpoch, TestTrimKillMidRewriteReopens.
+  - storage, 46 tests: TestRedoMergeLemma3Plants (ii, iii),
+    TestRedoRefusesMismatchAboveThisPassCut (T4), TestRecreateCutThenReopened
+    (F2), TestRecreateNeedsALaterReclaim, TestRedoUsesTheDurableL0,
+    TestRedoL0Reader, TestRedoMergeRule, TestRedoWriteBeforeSealRefused.
+- The kill-point table: every row of plan section 3 was mapped to its
+  case in code. Read-only mapping by a helper; I checked each gap it
+  reported in the code myself.
+- Mutants, each applied by hand in a separate worktree, the tests run,
+  then reverted:
+  - M-q: s6b-open never written. KILLED by TestS6bPlants (downgrade-after-
+    crash, guard-half), TestRedoAfterUnsyncedTailDropped and others.
+  - M-p: the guard deleted at every floored commit. KILLED by
+    plant/downgrade-after-crash and others.
+  - M-r: no guard put at start. KILLED by
+    guard-put#1/restart-after-clean and before_apply#1/restart-after-clean
+    ("guard not on a floored record"), plant/upgrade-from-s6a-clean,
+    TestGuardPutPowerCut and TestLayoutOptionalRedoBucket.
+  - M-s: s6b-epoch kept at a clean stop. KILLED by
+    plant/s6a-suffix-after-clean-stop, downgrade-after-clean-stop and
+    upgrade-from-s6a-clean.
+  - M-n: U1 removed. KILLED by plant/upgrade-from-s6a,
+    s6a-suffix-after-clean-stop, TestUpgradeFromS6aRedoRefused and
+    TestRedoL0Reader.
+  - M-k: J0 removed (no SyncAfter). KILLED by
+    TestRedoAfterUnsyncedTailDropped/after-j0 and /after-p1, and by
+    TestRedoSyncsTheJournalFirst.
+  - J0 ordering: J0 moved after replayOrReuse, so it syncs after the redo
+    has read the suffix. KILLED by TestRedoSyncsTheJournalFirst,
+    TestRedoAfterUnsyncedTailDropped and TestCrashCoverage.
+  - M-g: the seal guard off. KILLED by TestRedoWriteBeforeSealRefused.
+  - Extra M-epoch: the guard's epoch compare removed (my round-5 nit).
+    KILLED by TestRedoL0Reader (unit level).
+  - Extra M-p2: the guard deleted at any Close, even with a suffix left.
+    SURVIVED. See NON-BLOCKING.
+- -race on storage, storagecrash, journal (emergency, record, segment),
+  apply and fsservice: all ok. storagecrash failed once, under load from
+  the mutant runs: two redo2 cases ran out of their 8 entry tries ("redo
+  entry left a suffix outside the bounds the case needs"). Rerun alone
+  under -race: ok (699.8s). See NON-BLOCKING.
+- HFS_CRASH_SEEDS=60: TestCrashSeeds PASS (49 of 60 seeds reached their
+  point); TestCrashSeedsReuse PASS (50 of 60), including S6b points
+  (guard-put, close-committed, l0-*, journal-synced, torn-merged,
+  unverified-reported, payload-recreated) and the trim points.
+- Docs: split_doc.py verify at the split commit e358ea47 is OK for both
+  docs.
+  - Durability.md: 36 kept plus 558 moved lines equal the 594 source lines.
+  - The S6b plan: 57 kept plus 753 moved lines equal its 810 source lines.
+  The split lost nothing.
+  - At 2bc414d verify FAILs both. The deliberate later edits caused this
+    (commit 9b's S6b text in Durability/03, and plan section 9). It is the
+    same tool limit as the five pre-existing FAILs on main.
+  - doc_index.py check, check_doc_size.py, check_readme_size.py and
+    check_links.py --live: OK.
+  - tools/docs/oversized-docs.txt: unchanged (Storage-core.md only).
+    Durability.md stayed below its limits and was split before it went
+    over them.
+- Trim off by default: see item 4.
+- dd8b610: see item 5.
+
+Item 1: every kill point has its named case, and the case passes
+- These rows MATCH, and their cases passed in my runs:
+  - E1-E6; J1-J3 (J3 with one unsynced frame, section 9);
+  - U1-U7; P1-P3; F1, F3, F3a, F3b, F4, F5;
+  - A1-A3; R2, R4, R3, R5; T1, T2, T4; C1, C2;
+  - K0-K3; D4, D5; Lemma 3 (ii, iii);
+  - F2, in-process (section 9).
+- Weaker but acceptable (NON-BLOCKING): P4, R1, K1b, K5, U8, C3, D1-D3.
+- K4 has no case, and T3's case does not reach T3 (BLOCKING 1 and 2).
+
+Item 2: mutants
+- The 8 named mutants I re-killed: M-q, M-p, M-r, M-s, M-n, M-k, M-g, and
+  the J0 ordering mutant. All die, and each by the case the plan names
+  for it.
+
+Item 3: the four section 9 decisions
+a. layer-dropped held cases cannot be built: CONFIRMED in code.
+   - Store.apply (catalog.go:97-98) takes s.mu before the overlay and holds
+     it, with a deferred unlock, through applyPayload. Both
+     storage.payload-written and storage.sum-updated fire under that lock
+     (blocks.go:590-594), and so does the merge.
+   - runCommit takes s.mu before job.hook("layer-dropped")
+     (committer.go:191-193).
+   - A worker held at payload-written therefore keeps the committer out of
+     layer-dropped.
+   - commitIndexAfter runs outside s.mu, so the other four held cases are
+     real. All four passed with seed3.
+b. F2 in-process only: ACCEPTED.
+   - TestRecreateCutThenReopened and TestRecreateNeedsALaterReclaim pass.
+   - The point is also hit by TestCrashSeedsReuse
+     (recover.payload-recreated, seeds 523 and 549, PASS).
+   - The argument that no killed run leaves a Write and its object's
+     Reclaim in one suffix is recorded.
+c. removed-then-extended opens with the damage recorded: SAFE under
+   Durability's rules, and it need not refuse.
+   - An outside removal plus recreation at the same length, all zeros, is
+     on disk the same as an outside cut to 0 and extension. That is the
+     D5 residual (Lemma 3 iv, Q16), which Durability/03 lists as accepted,
+     recorded and shown.
+   - Telling the two apart would need a payload identity in L0, which Q10
+     declined.
+   - wantResidual checks that the volume opens, that RedoUnverified ≥ 1,
+     and that it differs from the model only in [0, w.Off).
+   - A shorter recreation is still refused (TestS6bRecreatePlants), and a
+     plain removal is refused (absent L0).
+   - The doc fixes are NON-BLOCKING.
+d. Measurement "cut" passes are failed starts, not kills: CONFIRMED.
+   - TestRepeatedRedoBounded and TestRestartBoundedByHistory cut a pass
+     with failpoint.ReturnError at apply.after_apply (Nth = pass).
+   - fsservice.New returns that error before NewWriter. CloseClean is
+     called only from Service.Close (service.go:243), so a cut pass never
+     deletes the guard.
+   - The kill outcomes are the section 4 cases. Acceptable.
+
+Item 4: Trim off by default outside tests: CONFIRMED.
+- storage.Config.Trim is false at its zero value.
+- No production construction site sets it: daemoncli/nfsbudget.go,
+  daemoncli/initialize.go, normalnode/empty_baseline.go and
+  nfsdev/volume.go have no Trim reference, and cmd/ has none.
+- The only setter is nfsdev.OpenTrimming (budget.go:51). Its only caller
+  is internal/nfsfront/reuse_test.go.
+- fsservice still refuses Trim without Reuse (service.go:651). It serves a
+  trimmed journal only under the validation profile (trim.go:197-199).
+
+Item 5: dd8b610 is test-only: CONFIRMED.
+- It changes one file, internal/storage/storagecrash/s6b_j0_test.go:
+  ownedSim wraps vfs.Simulator so that Stat reports this process's uid
+  and gid.
+- No product file changes.
+
+Item 6: -race and seeds: PASS, with the load note above.
+
+Item 7: Durability split: the split lost nothing (verify OK at e358ea47).
+The doc checks and the oversized list are OK. The verify FAILs at HEAD
+come from deliberate post-split edits, so they are not blocking.
+
+BLOCKING
+1. K4 has no case.
+   - The plan (02 §4) names `trim-before-unlink#1/recover/trim (existing)`.
+     No such case exists. trimCases kills trim-before-unlink, trim-unlinked
+     and trim-dir-synced only with armLive, in the first start
+     (trim_test.go:34-37). The recover-arm trim cases (:46-48) stop at
+     index-opened, anchored, redo-committed and serving.
+   - TestCrashSeedsReuse also draws the trim points only live.
+   - So no case kills T2 of the first normal commit after a redo commit
+     P+1. That is K4's state: the guard on, Meta redo-unverified set, the
+     redo bucket just deleted.
+   - TestRedoAgainAtNextEpoch passes through that state without killing
+     in it.
+   - Fix: a redo2 or recover-arm case that serves after P+1 and is killed
+     at trim-before-unlink (and trim-unlinked) of the next commit, expected
+     "opens and matches the model". Or mark K4 delegated, with a test that
+     really kills there.
+2. T3's case does not reach T3.
+   - T3 is "storage.sum-updated after the truncate's writeGroups". The
+     truncate path has no point after its writeGroups: blocks.go:680-681
+     ends at storage.truncate-cut and then writeGroups.
+   - The named case `sum-updated#1/redo2/reuse/trim/entry-truncate-cut#cut/
+     truncate` uses the "truncate" tail (harness_test.go:162: write tr@100,
+     then truncate tr to 1000, entry killed at the truncate's cut). In the
+     redo, sum-updated#1 is the write's sum update, before the truncate is
+     redone.
+   - The state "the truncate's sums dropped and its acceptance recorded,
+     the next op not yet run" is never killed.
+   - Fix: kill at the redo point after the truncate. That is either
+     recover.redo-write#last on the truncate tail, which the harness maps
+     to the redo commit's first cut (child_test.go:249-259), or a new point
+     after the truncate's writeGroups. Expected: "opens, model; clause D
+     record present".
+
+NON-BLOCKING
+- M-p2 survives. Deleting the guard at any CloseClean, even when the final
+  record's Through is not the journal end, is equivalent today: at a clean
+  Close the writer is closed and the worker has drained, so the last record
+  reaches `end`. U4's "suffix left → guard kept" branch has no case. Add an
+  in-process test that calls CloseClean(end) with end beyond Through, or
+  state why the branch is unreachable.
+- Refusal plants check less than the plan.
+  - The plan (02 §4 "plant") wants index.db and every payload unchanged on
+    a refusal. startRefusedKept (s6b_recreate_test.go:40-74), used by C3,
+    D1, D2 (removed) and D3, checks only that no file was removed and that
+    the planted file is unchanged.
+  - The reason: a merge refusal comes after the L0 write and some redo ops.
+    Record this in section 9, and assert that a second start refuses again
+    for the same reason (fail closed and stable).
+- Load flake: under -race with other heavy jobs, a redo2 case can run out
+  of its 8 entry tries and fail red. This is not a false pass. Under CI
+  load, raise entryTries or report "not reached" the way the seeds do.
+- K5 (TestRedoAgainAtNextEpoch) reopens and checks only that snapshot()
+  works. Add the model diff the other redo cases have.
+- Further weak checks:
+  - K1b has no per-case check ("bucket present" is not asserted).
+  - R1 and P4 check bucketAt only, not "unchanged byte for byte except
+    the pass counter". The byte compare is in redo3's onceAcross and in
+    TestRedoL0WrittenOnceAndDropped.
+  - U8 restores the pre-start index.db instead of a Simulator crash.
+    That is fine, given bbolt's atomic commit.
+  - E5 has 2 floor-chosen cases, not the plan's 4.
+- Doc and plan consistency:
+  - Plan 02 §3/§4 still lists D2 removed-then-extended as refused, and K4,
+    T3 and E5 as above. Update them to match section 9.
+  - Durability/03's residual list should name "a removal and recreation
+    from outside".
+  - The stale comment at s6b_j0_test.go:25-27 says the redo2 J2 case does
+    not exist yet.
+  - errCount is labelled "power cut", but it is a returned error
+    (s6b_bound_test.go:266).
+- split_doc.py cannot verify a split doc that was edited later. Add a mode
+  that verifies against the split commit (or a recorded hash). Five live
+  docs now fail verify at HEAD for this reason alone.
+- The op-ID set NO_SPACE with Trim on is filed separately, as stated, and
+  is not judged here.
+
+Verdict: BLOCKED. Two harness gaps: K4 has no case, and T3's case does not
+reach its point. The guard, J0, U1, the seal, the merge rule, Trim off by
+default, the test-only fix, race, seeds 60 and the Durability split all
+hold. Each named mutant I re-ran dies.
+```
