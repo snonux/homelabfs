@@ -135,3 +135,135 @@ Note: branch `a55-review-1` already existed on the remote with the phase 1
 plan review of `claude/worker-card-task-c7hjyu` (round 1 BLOCKED, round 2
 PASS). It was merged here, not overwritten; that review's text is this file at
 commit `3766d72`.
+
+# Review round 2 for task a55 (B6)
+
+Reviewed: `claude/worker-card-task-vyp1va` at `05c7811` (one commit on top
+of `f86b97f`). Reviewer host (`uname -n`): `vm`. The orchestrator's
+conditions (a) to (g) were not in the round 1 order, so they are checked
+here for the first time.
+
+```text
+Review round 2 for task a55
+Checks run:
+- ask info, crap-check.sh: not available in the cloud (not run; no Go changed).
+- shellcheck: not installed here; the orchestrator runs it locally. bash -n
+  nfs7-rocky.sh nfs7-serve.sh nfs7-window.sh: OK.
+- Full tools/lab suite at 05c7811 (clean worktree): 1038 tests, 2 failures,
+  29 skipped. The 2 failures are the same test_nfs_scripts.HungServer cases
+  as on the base ("FAIL ss missing"). 1038 = 1028 + 10 new. No new failure.
+- Mutants (9 applied, all killed):
+  M11 (W1 without nm-private): 3 Wiring failures.
+  M10 (W5b apply without boot-check): 2 Wiring failures.
+  M15 (MTU fault not fatal): 1 failure.
+  IPv4 on the card not fatal: killed. No wait while wg0 activates: killed.
+  volume-init skips an existing staged binary: 2 failures (test_nfs7_tools
+  and the W8 dry run in test_nfs7_stepdry). start skips it: killed.
+  nm-private before lan-pin: killed. W5b ignores a failed boot-check: killed.
+- Docs at 05c7811: check_readme_size OK; check_doc_size --base origin/main
+  OK; doc_index check OK; check_links --live OK; tools/docs unittest 62 OK.
+  NFS7-window-plan.md 600 lines, 40164 bytes; NFS7-r5-fixes.md 147 lines.
+
+Round 1 items:
+1. Wiring tests: FIXED. M10 and M11 fail now.
+2. W5b expectation: FIXED. Plan §6 W5b (line 396) and boot-check both say no
+   NM connection and no IPv4 on the private card, link may be up; the STOP
+   list names boot-check and W1 names nm-private.
+3. Staged binary (a55b round 6): FIXED. A line appended to the staged
+   bin/homelabfs fails W8's dry run with "does not match --bin-sha",
+   read-only; volume-init and start skip the check only while the binary
+   is not staged.
+
+Observer conditions:
+(a) MET. The drop-in holds only `no-auto-default+=mac:58:9c:fc:0a:55:02`;
+    a test rejects any `*` and proves the LAN profile row unchanged and no
+    nmcli call naming its UUID or `modify`. W0 stops on a global `*`.
+(b) MET. nm-conf and nm-auto-del are journaled, with a dry run that changes
+    nothing; a profile not under /run/NetworkManager/system-connections/ is
+    refused with no delete. Plan §9 names the drop-in and the profile that
+    is not restored; the reminder names lan-unpin and its run; rollback
+    prints both lines.
+(c) MET. boot-check is read-only (no changing call in its tests): no
+    connection, no IPv4, wait-online success in under 30 s, wg0 active
+    under 45 s. Lost SSH: stop_window's rocky_lost reports
+    ROCKY-UNREACHABLE and rolls nothing back (test_nfs7_blockers.py:491);
+    Rocky stops only through vms.sh stop-rocky (`vm stop`).
+(d) MET, with the stated gaps. Compared f3_r5_end and rocky_r5_end with
+    final/f3.txt, final/rocky.txt, W3/state.txt and W5b-rocky-*.txt: vm
+    list, vmm, swap, switch list, the network1 keys, rocky.conf SHA-256
+    b0ed1e08..., the last bhyve line, the run directory entries, both keep
+    listings, addr, route, nmcli and nft tables are the recorded text.
+    Built, not recorded (all in fx.NOT_RECORDED): r5's net.journal and
+    rocky.journal (forms match nfs7-net.sh, prep_packages and r3's real
+    journal), boot timings, `ip -o link`, units, NM config, zone, mount
+    helper. Small differences that no check reads: the vm-hfsnfs block has
+    no member line although Rocky runs with tap1; wg0 shows `state UP`
+    (real: UNKNOWN); the nmcli section has no wg0 row.
+(e) NOT MET. See BLOCKING 1.
+(f) MET. Accepted: r5's keep entries (journal finished), and on f3 only a
+    plain run directory of a committed earlier run holding bin/, bin.sha256,
+    serve.journal and the volumes its journal names. Each of these stops
+    W0, by test and mutant: a Rocky run directory, a stray file, an unnamed
+    volume, a symlink, an unknown run, the current run's directory, a
+    missing section.
+(g) MET. Order: evidence and facts of r5, pin check, nfs7-net.sh status,
+    snapshot, W2's checks and clean stop, r5's rollback, admission and
+    start, SSH, kernel, lan-check, boot-check. What a failure leaves:
+    - before the stop (evidence, pin, status, replication busy, someone
+      logged in, iormesh not clean): nothing changed;
+    - the stop does not finish in the bounded wait: Rocky as it is, never
+      forced;
+    - the rollback fails: Rocky is started again. nfs7-net.sh restores
+      rocky.conf before it destroys the switch, so Rocky never starts with
+      network1 and no switch;
+    - admission or replication refuses the start after a good rollback:
+      Rocky stays stopped, STOP reported;
+    - no SSH, another kernel, lan-check or boot-check fails: STOP, no
+      rollback chain.
+    Journal: intent undo-w3, rocky-stopped, rocky-started, result undo-w3,
+    in r6's evidence; r5's net.journal gets rollback-conf and
+    rollback-switch. The apply test pins the changing calls to exactly
+    four: pin-check --run r5, stop-rocky, r5's net rollback, start-rocky.
+    No call names lan-pin or lan-unpin, iom1-3, another VM, f0, f1 or f2;
+    vms.sh start-rocky refuses unless hfs-test0-2 are stopped.
+
+BLOCKING:
+1. Condition (e), tools/lab/nfs7-window.sh:602-626 (rocky_preflight) and
+   ASSUME_PY: W0 does not read these things the later steps need on Rocky.
+   - `nc` (nfs7-rocky.sh:351, W5c's prep_net_verify). If nc is not
+     installed, `timeout 10 nc` exits 127, the tool takes that as "did not
+     reach f3", the drop counter does not rise, and W5c fails with "the
+     out drop counter did not rise". That is a STOP after W3 and W5b, with
+     the card in Rocky again. No recorded read shows nc on Rocky.
+   - `python3` with the sqlite3, mmap and fcntl modules (nfs7-client.sh:233,
+     nfs7-client.py:282): every W6-W8 workload.
+   - `unshare`, `nsenter`, `setsid`, `systemd-inhibit`, `timeout`
+     (nfs7-client.sh:131, 159, 185) and `ping` (nfs7-rocky.sh:347).
+   - /var/tmp on Rocky resolving under /var/tmp (nfs7-client.sh:104) and
+     having free space.
+   On f3 the serve tool's commands (daemon, uuidgen, sha256, sockstat) are
+   FreeBSD base; free space in /var/tmp for the volumes is not read.
+   To see it: no `== ` section in rocky_preflight names any of them, and
+   B6_FAULTS has no such fault. Wanted: one read-only W0 section (for
+   example `command -v` for each and `python3 -c 'import sqlite3, mmap,
+   fcntl'`), a fail-closed check in ASSUME_PY, a row in the assumption
+   table, and a fault test for each.
+
+NON-BLOCKING:
+- docs/lab/NFS7-r3-fixes.md:31-36: the new paragraph sits inside the
+  table, so the `| W5b | ...` row after it is no longer part of the table.
+  Move the paragraph below that row.
+- undo-w3's message "Rocky is started again as it was" is not exact when
+  rollback-conf passed and the switch destroy failed: Rocky then starts
+  without network1. That is safe; the message could say so.
+- After a good rollback, a refused start (replication busy for the whole
+  wait, or admission) leaves Rocky stopped. It is reported; the operator
+  note for undo-w3 should name it.
+- Still proven only on fakes, as stated: undo-w3, NM's handling of
+  `no-auto-default+=mac:` and of the deleted profile, the 30 s and 45 s
+  limits, and that the card link is up without a profile in r6
+  (boot-check accepts either).
+- Doc sizes pass; NFS7-window-plan.md stays at 600 lines.
+
+Verdict: BLOCKED
+```
