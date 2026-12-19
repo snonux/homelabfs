@@ -292,9 +292,9 @@ class Memory(unittest.TestCase):
         cases = {
             'guest running': (snap('B guest'), 'hfs-test0 is not stopped'),
             'Rocky running': (snap('A'), 'vmm contexts exist: rocky'),
-            'vmm context': (snap(sections={'vmm': ['hfs-test0']}), 'vmm contexts exist'),
-            'zq3 launch': (snap(sections={'daemons': [' 77 bhyve: hfs-zq3-r1']}), 'run daemon or hfs-zq3'),
-            'run daemon': (snap(sections={'daemons': [' 78 homelabfs nfs-serve --config /var/tmp/hfs-nfs7-x/w6/config.json']}), 'run daemon'),
+            'vmm context': (fx.FAULTS['snapshot: a vmm context for hfs-test0'](snap()), 'vmm contexts exist'),
+            'zq3 launch': (fx.FAULTS['snapshot: a zq3 launch'](snap()), 'run daemon or hfs-zq3'),
+            'run daemon': (fx.FAULTS['snapshot: a run daemon'](snap()), 'run daemon'),
             'swap': (snap(swap=10), 'swap in use'),
             'memory': (snap(sysctl=LOW), '< 13 GiB'),
         }
@@ -968,9 +968,9 @@ class Preflight(unittest.TestCase):
                                        'kstat.zfs.misc.arcstats.size': 527494912}),
             'already in f3 routes': fx.vary(f3, add={'routes': [fx.NOT_RECORDED['route hfsnfs'].rstrip()]}),
             'network1 keys': fx.vary(f3, sections={'rocky.conf': fx.section(fx.f3_c(), 'rocky.conf')}),
-            'hfs-nfs7-old: not a run directory name': fx.vary(f3, add={'run dirs': ['/var/tmp/hfs-nfs7-old']}),
+            'hfs-nfs7-old: not a run directory name': fx.FAULTS['f3: a run directory with another name'](f3),
             'replication is not DONE': fx.vary(f3, sections={'zrepl': fx.section(outage, 'zrepl')}),
-            'listens on 32049': fx.vary(f3, sections={'sockstat': [fx.NOT_RECORDED['sockstat daemon'].replace('@PID@', '1').rstrip()]}),
+            'listens on 32049': fx.FAULTS['f3: a daemon on the plan port'](f3),
         }
         for msg, text in bad.items():
             with self.subTest(msg):
@@ -981,7 +981,7 @@ class Preflight(unittest.TestCase):
         (b.t / 'f3').write_text(f3)
         p = b.run('w0_checks "$T/f3" "$T/r" 1; echo rc=$?')
         self.assertIn('iormesh-check is not clean', p.stdout)
-        (b.t / 'r').write_text(fx.vary(rocky, add={'nfs mounts': ['/mnt 10.0.0.1:/x nfs']}))
+        (b.t / 'r').write_text(fx.FAULTS['rocky: an NFS mount'](rocky))
         self.assertIn('Rocky has an NFS mount', b.run('w0_checks "$T/f3" "$T/r" 0').stdout)
 
 

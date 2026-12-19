@@ -34,7 +34,7 @@ RUN = 'nfs7-20261218-r1'
 LOG = 'echo "$(basename "$0") $*" >> "$FAKE/calls"\n'
 COMMON = {
     'sha256': LOG + 'sha256sum "$2" | cut -d" " -f1',
-    'sysctl': LOG + 'cat "$FAKE/forwarding" 2>/dev/null || echo 0',
+    'sysctl': LOG + 'cat "$FAKE/forwarding"',
     'pfctl': LOG + 'case "$2" in info) cat "$FAKE/pf";; *) :;; esac',
     'sleep': 'exec /bin/sleep "$(awk -v s="$1" "BEGIN {print (s > 0.2) ? 0.2 : s}")"',
 }
@@ -94,6 +94,19 @@ def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+# Each fake store's starting answers (fx.NOT_RECORDED, built from recorded
+# values, or fx.ASSUMED, the fakes' own): the fakes read these files instead
+# of printing a default (task h65).
+START = {'forwarding': 'sysctl -n net.inet.ip.forwarding', 'swap-used': 'swapinfo used',
+         'dnf-id': 'dnf history id', 'dnf-id-installed': 'dnf history id (after install)',
+         'drops': 'nft drops', 'drops-probed': 'nft drops (after the probe)', 'systemctl': 'systemctl (other)'}
+
+
+def start(fake):
+    for name, key in START.items():
+        (fake / name).write_text(fx.ASSUMED[key] if key in fx.ASSUMED else fx.NOT_RECORDED[key])
+
+
 class Rig:
     """A temporary root, a fake bin directory and a runner for one tool."""
 
@@ -107,6 +120,7 @@ class Rig:
             p = self.bin / name
             p.write_text(body if body.startswith('#!') else '#!/bin/sh\n' + body + '\n')
             p.chmod(0o755)
+        start(self.fake)
         self.tool = tool
         self.text = (HERE / tool).read_text().replace('\nROOT=\n', '\nROOT=%s\n' % self.root, 1)
         assert ('ROOT=%s' % self.root) in self.text
@@ -240,7 +254,7 @@ class Net(unittest.TestCase):
         (self.r.fake / 'switches').write_text(clean + (self.r.fake / 'switch-row-hfsnfs').read_text())
         self.assertIn('did not make it', self.run_net('switch-apply', '--apply').stderr)
         (self.r.fake / 'switches').write_text(clean)
-        (self.r.fake / 'forwarding').write_text('1\n')
+        (self.r.fake / 'forwarding').write_text(fx.FAULT_ANSWERS['sysctl -n net.inet.ip.forwarding (on)'])
         self.assertIn('forwarding', self.run_net('switch-apply', '--apply').stderr)
 
     def test_nic_apply_resumes_after_cut_short(self):
@@ -334,11 +348,11 @@ ROCKY_FAKES = {
     'rpm': LOG + 'test -f "$FAKE/nfs-utils" && cat "$FAKE/rpm-installed" || { cat "$FAKE/rpm-missing"; exit 1; }',
     'dnf': LOG + '''case "$*" in
 *assumeno*) cat "$FAKE/dnf-list"; exit 1 ;;
-"history info last") sed "s/@ID@/$(cat "$FAKE/dnf-id" 2>/dev/null || echo 41)/" "$FAKE/dnf-history" ;;
-*" -y install"*|"-y install"*) echo 42 > "$FAKE/dnf-id"; touch "$FAKE/nfs-utils" ;;
+"history info last") sed "s/@ID@/$(cat "$FAKE/dnf-id")/" "$FAKE/dnf-history" ;;
+*" -y install"*|"-y install"*) cp "$FAKE/dnf-id-installed" "$FAKE/dnf-id"; touch "$FAKE/nfs-utils" ;;
 esac''',
     'needs-restarting': LOG + 'exit 0',
-    'systemctl': LOG + 'echo disabled',
+    'systemctl': LOG + 'cat "$FAKE/systemctl"',
     'ss': LOG + 'cat "$FAKE/ss-111" 2>/dev/null; true',
     'mount.nfs': 'exit 0',
     'ip': LOG + '''case "$*" in
@@ -349,7 +363,7 @@ esac''',
 esac''',
     'nmcli': LOG + '''case "$*" in
 "-t -f NAME connection show") cat "$FAKE/conns" 2>/dev/null ;;
-"connection add"*) echo hfsnfs >> "$FAKE/conns" ;;
+"connection add"*) while [ $# -gt 1 ] && [ "$1" != con-name ]; do shift; done; [ "$1" != con-name ] || echo "$2" >> "$FAKE/conns" ;;
 "connection delete hfsnfs") sed -i /^hfsnfs$/d "$FAKE/conns" ;;
 esac''',
     'nft': LOG + '''case "$*" in
@@ -357,10 +371,10 @@ esac''',
 "-f "*) touch "$FAKE/table" ;;
 "delete table inet hfsnfs7") rm -f "$FAKE/table" ;;
 "-a list chains") cat "$FAKE/chains" 2>/dev/null || true ;;
-"list chain inet hfsnfs7 out") sed "s/@DROPS@/$(cat "$FAKE/drops" 2>/dev/null || echo 0)/" "$FAKE/nft-out" ;;
+"list chain inet hfsnfs7 out") sed "s/@DROPS@/$(cat "$FAKE/drops")/" "$FAKE/nft-out" ;;
 esac''',
     'ping': LOG + 'exit 0',
-    'nc': LOG + 'echo 1 > "$FAKE/drops"; exit 1',
+    'nc': LOG + 'cp "$FAKE/drops-probed" "$FAKE/drops"; exit 1',
     'timeout': 'shift; exec "$@"',
     'findmnt': 'exit 0',
 }
@@ -381,11 +395,7 @@ def rocky_host(rig, phase='C'):
         (rig.fake / name).write_text(text)
 
 
-def mountinfo_pin(mnt):
-    return fx.NOT_RECORDED['mountinfo pin'].replace('@MNT@', mnt)
-
-
-MOUNTINFO_PIN = mountinfo_pin('/var/tmp/hfs-nfs7-%s/mnt-a' % RUN)
+MOUNTINFO_PIN = fx.mountinfo_pin('/var/tmp/hfs-nfs7-%s/mnt-a' % RUN)
 MOUNTINFO_ROOT = fx.NOT_RECORDED['mountinfo /']
 
 
@@ -428,12 +438,12 @@ class Rocky(unittest.TestCase):
         self.assertEqual(self.rk('pin-check').returncode, 2)
 
     def test_other_nfs_is_not_a_pin(self):
-        self.proc(5, MOUNTINFO_ROOT + MOUNTINFO_PIN.replace(fx.F3_IP, '192.168.2.133'))  # f3's wg address
+        self.proc(5, MOUNTINFO_ROOT + fx.mountinfo_pin('/var/tmp/hfs-nfs7-%s/mnt-a' % RUN, fx.F3_WG_IP))
         self.assertEqual(self.rk('pin-check').returncode, 0)
 
     def test_rollback_refused_while_pinned(self):
         with (self.r.fake / 'conns').open('a') as f:
-            f.write('hfsnfs\n')
+            f.write(fx.FAULT_ANSWERS['nmcli connection names (hfsnfs)'])
         (self.r.fake / 'table').touch()
         self.proc(4711, MOUNTINFO_PIN)
         p = self.rk('rollback', '--apply')
@@ -443,10 +453,10 @@ class Rocky(unittest.TestCase):
 
     def test_prep_packages_refuses_forbidden_transactions(self):
         for name, listing, msg in (
-                ('kernel', fx.dnf_listing(dep='kernel-core'), 'forbidden package %s' % 'kernel-core'),
-                ('systemd', fx.dnf_listing(dep='systemd-libs'), 'forbidden package %s' % 'systemd-libs'),
-                ('repo', fx.dnf_listing(repo='epel'), 'repository epel'),
-                ('upgrade', fx.dnf_listing(section_name='Upgrading:'), 'section Upgrading:')):
+                ('kernel', fx.FAULT_ANSWERS['dnf listing (kernel-core)'], 'forbidden package %s' % 'kernel-core'),
+                ('systemd', fx.FAULT_ANSWERS['dnf listing (systemd-libs)'], 'forbidden package %s' % 'systemd-libs'),
+                ('repo', fx.FAULT_ANSWERS['dnf listing (epel)'], 'repository epel'),
+                ('upgrade', fx.FAULT_ANSWERS['dnf listing (Upgrading:)'], 'section Upgrading:')):
             with self.subTest(name):
                 (self.r.fake / 'dnf-list').write_text(listing)
                 p = self.rk('prep-packages', '--apply')
@@ -514,7 +524,7 @@ class Rocky(unittest.TestCase):
         self.assertIn('oifname "%s" ip daddr 172.31.254.1 tcp sport 1-1023 tcp dport 32049 accept' % NIC_IF, nft)
 
     def test_prep_net_refuses_lower_priority_chains(self):
-        (self.r.fake / 'chains').write_text(fx.nft_chains(priority='raw - 10'))
+        (self.r.fake / 'chains').write_text(fx.FAULT_ANSWERS['nft chains (raw - 10)'])
         p = self.rk('prep-net', '--apply')
         self.assertEqual(p.returncode, 1)
         self.assertIn('below priority -300', p.stderr)
@@ -524,7 +534,7 @@ class Rocky(unittest.TestCase):
         """An unknown symbolic priority cannot be ordered: fail closed. A
         type line without a priority does not reuse the last chain's."""
         for name, chains in (
-                ('unknown name', fx.nft_chains(priority='weird')),
+                ('unknown name', fx.FAULT_ANSWERS['nft chains (unknown name)']),
                 ('no priority', fx.nft_chains(drop_priority=True))):
             with self.subTest(name):
                 (self.r.fake / 'chains').write_text(chains)
@@ -546,7 +556,7 @@ class Rocky(unittest.TestCase):
         self.keep.mkdir(parents=True)
         (self.keep / 'rocky.journal').write_text('t intent prep-net-conn ifname=%s\n' % NIC_IF)
         with (self.r.fake / 'conns').open('a') as f:
-            f.write('hfsnfs\n')
+            f.write(fx.FAULT_ANSWERS['nmcli connection names (hfsnfs)'])
         p = self.rk('rollback', '--apply')
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn('nmcli connection delete hfsnfs', p.calls)
@@ -557,7 +567,7 @@ class Rocky(unittest.TestCase):
 
     def test_prep_net_refuses_foreign_connection(self):
         with (self.r.fake / 'conns').open('a') as f:
-            f.write('hfsnfs\n')
+            f.write(fx.FAULT_ANSWERS['nmcli connection names (hfsnfs)'])
         p = self.rk('prep-net', '--apply')
         self.assertEqual(p.returncode, 1)
         self.assertIn('this run did not make it', p.stderr)
@@ -611,13 +621,13 @@ for f in pidfiles:
     open(f, 'w').write('%d\\n' % p.pid)
 '''
 SWAPINFO = ('test -f "$FAKE/swapinfo-fails" && exit 1; '
-            'sed "s/@USED@/$(cat "$FAKE/swap-used" 2>/dev/null || echo 0)/" "$FAKE/swapinfo"')
+            'sed "s/@USED@/$(cat "$FAKE/swap-used")/" "$FAKE/swapinfo"')
 SOCKSTAT = ('cat "$FAKE/sockstat-header"; test -f "$FAKE/port" && '
             'sed "s/@PID@/$(cat "$FAKE/port")/" "$FAKE/sockstat-daemon"; exit 0')
 
 
 SERVE_FAKES = {'daemon': DAEMON, 'sockstat': SOCKSTAT, 'swapinfo': SWAPINFO,
-               'uuidgen': 'echo 0A0B0C0D-0000-4000-8000-000000000001'}
+               'uuidgen': 'python3 -c "import uuid; print(str(uuid.uuid4()).upper())"'}  # any new UUID
 
 
 def serve_host(rig):
@@ -847,7 +857,7 @@ class Serve(unittest.TestCase):
         out = self.sv('status').stdout
         self.assertRegex(out, r'\nRSS [1-9][0-9]*\n')
         self.assertIn('\nSWAP 0\n', out)
-        (self.r.fake / 'swap-used').write_text('2048')
+        (self.r.fake / 'swap-used').write_text(fx.FAULT_ANSWERS['swapinfo used (2048 KiB)'])
         self.assertIn('\nSWAP 2048\n', self.sv('status').stdout)
         (self.r.fake / 'swapinfo-fails').touch()
         self.assertIn('\nSWAP -\n', self.sv('status').stdout)
