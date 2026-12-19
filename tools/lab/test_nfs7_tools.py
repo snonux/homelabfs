@@ -141,8 +141,9 @@ class Rig:
     def spawn(self, out, *args):
         """run's call in the background, its output into the file OUT."""
         e = {'PATH': '%s:/usr/bin:/bin:/usr/sbin:/sbin' % self.bin, 'FAKE': str(self.fake), 'LC_ALL': 'C'}
-        p = subprocess.Popen(self.shell() + list(args), stdin=subprocess.PIPE, stdout=out.open('w'),
-                             stderr=subprocess.STDOUT, text=True, env=e)
+        with out.open('w') as f:
+            p = subprocess.Popen(self.shell() + list(args), stdin=subprocess.PIPE, stdout=f,
+                                 stderr=subprocess.STDOUT, text=True, env=e)
         p.stdin.write(self.text)
         p.stdin.close()
         return p
@@ -719,11 +720,13 @@ class Serve(unittest.TestCase):
             time.sleep(0.02)
         (self.r.fake / 'hold-tick').unlink(missing_ok=True)
 
-    def during_held_tick(self, *args):
+    def during_held_tick(self, *args, need_tick=True):
         """ARGS (an --apply action) while a dead-man tick is held after its
         heartbeat read: the tick goes on once the action has ended (no lock)
-        or waits for the lock; then a second hold proves that tick ended."""
-        self.assertTrue(self.hold_tick(), 'no dead-man tick to hold')
+        or waits for the lock; then a second hold proves that tick ended.
+        need_tick=False: with no dead-man left to hold, ARGS runs alone."""
+        held = self.hold_tick()
+        self.assertTrue(held or not need_tick, 'no dead-man tick to hold')
         out = self.r.tmp / 'during.out'
         p = self.r.spawn(out, args[0], '--run', RUN, '--name', 'w6', *args[1:])
         deadline = time.time() + 30
