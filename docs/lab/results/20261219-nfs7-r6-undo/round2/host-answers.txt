@@ -1,0 +1,27 @@
+# The 5 'read' rows of tools/lab/testdata/nfs7-unrecorded.txt (state
+# "r5 end (r6-undo dry run, 2026-12-19)", step "undo-w3 dry run"), as the
+# round-2 dry run of 2026-12-19 (main 5ba457f9) met them on the real hosts.
+# Tool SHA-256s: artifacts.txt in this folder. Columns: host | command |
+# stdin | rc | output | source.
+#
+# 1. Rocky | true | - | 0 | (empty)
+#    source: undo-w3.log goes on past "Rocky runs but does not answer ssh"
+#    (08:31:5xZ); repeated by hand at 08:32:22Z with the driver's ssh
+#    options: rc=0, 0 bytes.
+# 2. Rocky | who | - | 0 | (empty)
+#    source: the driver only prints who's output when it is not empty, and
+#    went on to "+ vms.sh --approved-action stop-rocky"; repeated by hand
+#    at 08:32:22Z: rc=0, 0 bytes.
+# 3. Rocky | bash -s | rocky-iormesh-check.sh@bdf7f0c132a4 | 0 | undo-w3-iormesh.txt
+#    source: the driver's own redirect (rocky_stop, stdout and stderr), rc 0
+#    because the driver went on to the stop line.
+# 4. f3 | test -e /var/tmp/hfs-nfs7-PINNED | - | 1 | (empty)
+#    source: pin_state went on to pin-check (pin-check.log: RESULT NOT
+#    PINNED), which only happens on a non-zero rc; repeated by hand at
+#    08:32:22Z: rc=1, no output.
+# 5. f3 | doas -n /bin/sh -s -- undo-check --run nfs7-20261218-r5 --pin-clear
+#    --expect-slot 5:1 --conf-sha c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581
+#    | nfs7-net.sh@c48aa1ee682d | 0 | undo-check.out
+#    source: undo-w3.log lines "f3 state for ..." to "PASS undo-check ..."
+#    (stdout and stderr, tee'd by run_step); rc 0 because the driver went on
+#    past "undo-w3: f3 is not as ... left it".
