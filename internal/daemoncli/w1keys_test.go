@@ -33,7 +33,8 @@ import (
 // w1KeyNames are the task 155 configuration keys.
 var w1KeyNames = []string{"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints",
 	"all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss",
-	"all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control"}
+	"all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control",
+	"all_origin_emergency_boot_gate", "all_origin_emergency_launch_id"}
 
 // configName is the configuration file newServeCluster writes for c.
 func configName(c Config) string { return filepath.Join(filepath.Dir(c.ControlDir), "config.json") }
@@ -222,6 +223,21 @@ func TestW1KeysNeedAllOrigin(t *testing.T) {
 		"generation":  func(c *Config) { off(c); c.AllOriginPromiseGeneration = uuidN(11).String() },
 		"etcd ca":     func(c *Config) { off(c); c.AllOriginEtcdCA = "/ca" },
 		"etcd":        func(c *Config) { withEtcd(c); off(c) },
+	})
+}
+
+// Each emergency key alone, with all_origin unset, is refused: every row
+// sets exactly one key, so each depends on its own term of hasW1Key
+// (review of C1/C2: an assertion on a config with all_origin set proved
+// nothing).
+func TestEmergencyKeysNeedAllOrigin(t *testing.T) {
+	off := func(c *Config) { c.AllOrigin, c.AllOriginAuthority = false, "" }
+	refusedConfigs(t, map[string]func(*Config){
+		"admin policy": func(c *Config) { off(c); c.AllOriginAdminPolicy = "/policy.json" },
+		"emergency":    func(c *Config) { off(c); c.AllOriginEmergency = true },
+		"control":      func(c *Config) { off(c); c.AllOriginEmergencyControl = "/binding.json" },
+		"boot gate":    func(c *Config) { off(c); c.AllOriginEmergencyBootGate = true },
+		"launch id":    func(c *Config) { off(c); c.AllOriginEmergencyLaunchID = uuidN(12).String() },
 	})
 }
 

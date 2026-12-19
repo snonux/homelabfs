@@ -124,6 +124,9 @@ func (n *Node) InstallAuthority() (bool, error) {
 	if n.repl == nil {
 		return false, fmt.Errorf("normalnode: replication wiring off")
 	}
+	if n.emergencyActive {
+		return false, ErrEmergencyActive
+	}
 	n.installMu.Lock()
 	defer n.installMu.Unlock()
 	if n.repl.Installed() {

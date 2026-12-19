@@ -28,18 +28,21 @@ const (
 // digests and the public key 64 lowercase hex digits, directories clean
 // absolute paths. Every field is required.
 type Binding struct {
-	Schema            string `json:"schema"`
-	Registry          string `json:"registry"`
-	Cluster           string `json:"cluster"`
-	Run               string `json:"run"`
-	Minor             uint16 `json:"minor"`
-	FrontierKeyID     string `json:"frontier_key_id"`
-	FrontierPublicKey string `json:"frontier_public_key"`
-	HostBoot          string `json:"host_boot"`
-	HostStore         string `json:"host_store"`
-	AuditStore        string `json:"audit_store"`
-	Witness           string `json:"witness"`
-	Journal           string `json:"journal"`
+	Schema   string `json:"schema"`
+	Registry string `json:"registry"`
+	Cluster  string `json:"cluster"`
+	Run      string `json:"run"`
+	Minor    uint16 `json:"minor"`
+	// Members are the enrolled members (C3: the boot gate's identity
+	// check and the peers it bars): a sorted set of exactly three.
+	Members           []string `json:"members"`
+	FrontierKeyID     string   `json:"frontier_key_id"`
+	FrontierPublicKey string   `json:"frontier_public_key"`
+	HostBoot          string   `json:"host_boot"`
+	HostStore         string   `json:"host_store"`
+	AuditStore        string   `json:"audit_store"`
+	Witness           string   `json:"witness"`
+	Journal           string   `json:"journal"`
 	// Broker pins (D11): the launch verifier is chosen by these alone (C4).
 	BrokerPolicySHA256         string `json:"broker_policy_sha256"`
 	BrokerAllowlistSHA256      string `json:"broker_allowlist_sha256"`
@@ -66,6 +69,14 @@ func (b Binding) Validate() error {
 		{"frontier_key_id", b.FrontierKeyID}, {"host_boot", b.HostBoot}} {
 		if err := admin.CheckUUID(u.value); err != nil {
 			return fmt.Errorf("hostreg: binding %s: %w", u.field, err)
+		}
+	}
+	if len(b.Members) != em.MembersPerAuthority {
+		return fmt.Errorf("hostreg: binding names %d members, want %d", len(b.Members), em.MembersPerAuthority)
+	}
+	for i, m := range b.Members {
+		if err := admin.CheckUUID(m); err != nil || i > 0 && b.Members[i-1] >= m {
+			return fmt.Errorf("hostreg: binding members are not a sorted set of UUIDs")
 		}
 	}
 	zero := strings.Repeat("0", 64)

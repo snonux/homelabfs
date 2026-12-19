@@ -73,6 +73,16 @@ type Config struct {
 	// daemon opens the enrolled host registry read-only at startup and
 	// refuses to start if it cannot. Absent, no registry is installed.
 	AllOriginEmergencyControl string `json:"all_origin_emergency_control,omitempty"`
+	// AllOriginEmergencyBootGate runs the emergency boot gate before the
+	// replication listener opens (EW1b C3, bootgate.go); needs
+	// AllOriginEmergencyControl. Absent, the start is as before.
+	AllOriginEmergencyBootGate bool `json:"all_origin_emergency_boot_gate,omitempty"`
+	// AllOriginEmergencyLaunchID is this launch's ID, the only source the
+	// boot gate takes it from (owner default 2026-12-18: nothing implicit;
+	// never the hostname, the machine ID, a PID or another file); needs
+	// AllOriginEmergencyBootGate. Absent or malformed, the gate refuses the
+	// start ("no launch id configured").
+	AllOriginEmergencyLaunchID string `json:"all_origin_emergency_launch_id,omitempty"`
 	// PassPeriodMS is the period of the store's background checksum pass
 	// in milliseconds (g55, storage step S4a A6). The pass is always on;
 	// zero takes the default of 24 h. At least 10 ms.
@@ -269,7 +279,7 @@ func jsonFields(dest any) ([]string, error) {
 		return []string{"format_version", "data_root", "journal_root", "control_root", "node_id", "volume_id"}, nil
 	case *Config:
 		return []string{"format_version", "node_id", "volume_id", "control_dir", "volume_dir", "mountpoint", "enable_test_hooks", "all_origin", "all_origin_authority", "all_origin_cluster", "all_origin_port",
-			"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss", "all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control", "pass_period_ms",
+			"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss", "all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control", "all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "pass_period_ms",
 			"nfs_listen", "nfs_client", "nfs_logical_bytes", "nfs_max_connections"}, nil
 	case *nodeIdentity:
 		return []string{"format_version", "node_id"}, nil

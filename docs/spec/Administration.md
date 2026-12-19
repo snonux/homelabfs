@@ -518,28 +518,17 @@ controllers in the daemon, durable approval replay state and the
 - **Audit lines (EW1b C1).** The audit file accepts one more line kind at
   append and at reopen: an exact canonical `EmergencyEvent`, checked by a
   validator `emergencyadmin` registers. Nothing writes one before C5.
-- **Control key (EW1b C2).** `all_origin_emergency_control` (needs
-  `all_origin_emergency`) names the binding file
-  `homelabfs.emergency-binding/1` (`internal/emergency/hostreg`): registry,
-  cluster and run, object minor, frontier key ID and public key, host boot
-  ID, the host-store, audit-store, witness and journal directories and the
-  three broker pin digests; no private key. The file is checked like the
-  policy file; each directory must exist, mode 0700, owned by the daemon
-  UID, outside `volume_dir`, `mountpoint`, `control_dir` and each other.
-  The registry is opened once at startup, read-only (no signer, no approval
-  verifier). A defect, a registry never enrolled or lost continuity refuses
-  the start; nothing is created, enrolled or reconciled. `emergency-status`
-  then answers `registry_installed` true with `state` (`ready`, or `pending`
-  and nothing else), `mode`, `revision`, `phase`, `transition`, `generation`,
-  `designated`, `control_sha256` (the current Control, the last durable
-  progress) and `boot_gate` and `witness`, both `not-installed` until C3.
-  A preview checks its plan with `Registry.Preview` and returns the plan
-  document; the plan must answer the request (action, node, closures).
-  *Defaults:* the daemon has no plan source and no `loss_hold` source, so
-  its previews refuse by name; `loss: true` previews are refused; approve,
-  apply and resume stay denied and audited (a listed recovery principal is
-  told the registry is read-only); the accept-loss command reads the
-  emergency state through `registry.LossObserver`.
+- **EW1b keys (task e65).** `all_origin_emergency_control` (C2) installs
+  the enrolled registry read-only; `all_origin_emergency_boot_gate` and
+  `all_origin_emergency_launch_id` (C3) run the boot gate before the
+  replication listener. Rules, files, status fields and defaults:
+  [Emergency daemon wiring](Emergency-daemon-wiring.md).
+- **Launch ID** (owner default, 2026-12-18). The daemon takes this
+  launch's ID only from `all_origin_emergency_launch_id`. With the
+  boot-gate key set and the ID absent or not a nonzero lowercase UUID, the
+  gate refuses the start with "no launch id configured", before any
+  listener. It is never derived from the hostname, the machine ID, a PID
+  or any other file.
 - **Not done yet** (each fails closed today): the rest of e65 (EW1b; plan:
   [Emergency-EW1b-plan](../design/Emergency-EW1b-plan.md)), and a client
   for the recovery administrator (EW4).

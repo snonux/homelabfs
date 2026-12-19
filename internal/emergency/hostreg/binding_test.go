@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -20,7 +21,7 @@ func TestBindingCanonicalRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, err := hostreg.LoadBinding(f.BindingFile, uint32(os.Geteuid()))
-	if err != nil || b != f.Binding {
+	if err != nil || !reflect.DeepEqual(b, f.Binding) {
 		t.Fatalf("load: %+v %v", b, err)
 	}
 	again, err := hostreg.EncodeBinding(b)
