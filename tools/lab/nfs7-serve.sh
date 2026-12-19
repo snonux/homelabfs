@@ -209,12 +209,7 @@ wait_ready() {
 
 deadman_runs() { [ -f "$VOL/deadman.pid" ] && kill -0 "$(cat "$VOL/deadman.pid")" 2>/dev/null; }
 
-# start_deadman: the heartbeat is written first (task n65). A dead-man whose
-# first tick ran before it read a missing heartbeat as 0, or an earlier
-# lifetime's as stale, and sent SIGUSR1 to the daemon start had just made
-# ready; a dead-man that runs already would do the same at its next tick.
 start_deadman() {
-	[ "$APPLY" = 0 ] || now >"$VOL/heartbeat"
 	if deadman_runs; then return 0; fi
 	[ -f "$SELF" ] || refuse "$SELF missing: the dead-man runs the staged copy (stage it first)"
 	cmd rm -f "$VOL/deadman.stop"
@@ -234,6 +229,11 @@ start() {
 		refuse "lifetime $(current) still runs; stop it first"
 	fi
 	port_in_use && fail "port $PORT is already in use"
+	# A fresh heartbeat before anything else (task n65): a dead-man that
+	# runs, or the new one's first tick, must not read a missing heartbeat
+	# as 0 or an earlier lifetime's as stale, and then fail the new
+	# lifetime (SIGUSR1) or start refuse-all while this start runs.
+	[ "$APPLY" = 0 ] || now >"$VOL/heartbeat"
 	# A new lifetime starts with no G8 window and no release of an old one.
 	cmd rm -f "$VOL/released" "$VOL/g8-deadline.start" "$VOL/deadman.stop"
 	launch "$MODE"

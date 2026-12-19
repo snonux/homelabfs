@@ -854,6 +854,23 @@ class Serve(unittest.TestCase):
         self.assertFalse((self.rundir / 'watchdog.log').exists() and
                          'dead-man' in (self.rundir / 'watchdog.log').read_text())
 
+    def test_start_under_a_running_deadman_with_a_stale_heartbeat(self):
+        """Task n65: a dead-man that still runs (a G8 window, no release)
+        with a heartbeat older than DEADMAN_S. start refreshed the heartbeat
+        only after the new lifetime was ready, so the dead-man failed it
+        (USR1), or started refuse-all once start had cleared the window."""
+        self.r.text = self.r.text.replace('\nG8_S=2\n', '\nG8_S=600\n')  # the window does not end in this test
+        (self.rundir / 'bin/nfs7-serve.sh').write_text(self.r.text)
+        self.init()
+        self.start()
+        self.assertEqual(self.sv('stop', '--apply', '--pin', 'held', '--g8').returncode, 0)
+        (self.vol / 'heartbeat').write_text('0\n')
+        (self.r.fake / 'daemon-slow').touch()
+        self.start()
+        time.sleep(0.5)
+        self.assertNotIn('USR1', self.log(), 'the running dead-man failed the new lifetime')
+        self.assertNotIn('refuse-all', self.log(), 'the running dead-man started refuse-all during start')
+
     def test_deadman_g8_window_starts_refuse_all_without_release(self):
         self.init()
         self.start()
