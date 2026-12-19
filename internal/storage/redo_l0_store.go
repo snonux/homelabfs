@@ -3,9 +3,11 @@ package storage
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io/fs"
+	"sort"
 
 	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -134,8 +136,17 @@ func (s *Store) beginL0(ctx context.Context, rec index.Checkpoint, digest [32]by
 	} else {
 		rd.l0, rd.pass, rd.count = st.entries, st.pass+1, st.count
 		rd.accepted = map[string]bool{}
+		keys := make([][24]byte, 0, len(st.accepts))
 		for k := range st.accepts {
 			rd.accepted[string(append([]byte{1}, k[:]...))] = true
+			keys = append(keys, k)
+		}
+		// The report names the earlier passes' records too (rule 4).
+		sort.Slice(keys, func(i, j int) bool { return bytes.Compare(keys[i][:], keys[j][:]) < 0 })
+		rd.report = nil
+		for _, k := range keys {
+			a := st.accepts[k]
+			rd.report = append(rd.report, acceptReport(k[:16], binary.BigEndian.Uint64(k[16:]), a.Pass, a.Clause))
 		}
 		if err = s.idx.Update(func(w index.Writer) error { return w.Put(index.Redo, redoPassKey, beUint32(rd.pass)) }); err != nil {
 			return refuse("redo pass counter: %v", err)

@@ -41,7 +41,7 @@ func trimCases() []crashCase {
 	// pwrite and the sum update is TestTrimKillMidRewriteReopens (S6b: the
 	// merge rule accepts the torn block).
 	for _, k := range []uint64{4, 31} {
-		cs = append(cs, crashCase{Hook: failpoint.StorageSumUpdated, Nth: k, Arm: armLive, Seed: 3, Ops: 140, Reuse: true, Trim: true})
+		cs = append(cs, crashCase{Hook: failpoint.StorageSumUpdated, Nth: k, Arm: armLive, Seed: 3, Ops: 140, Reuse: true, Trim: true, Unverified: "none"}) // E2
 	}
 	for _, h := range []failpoint.Name{failpoint.RecoverIndexOpened, failpoint.RecoverAnchored, failpoint.RecoverRedoCommitted, failpoint.RecoverServing} {
 		cs = append(cs, crashCase{Hook: h, Nth: 1, Arm: armRecover, CutNth: 97, Seed: 1, Ops: ops, Reuse: true, Trim: true})

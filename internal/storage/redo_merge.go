@@ -148,6 +148,13 @@ func (s *Store) putAccepts(w index.Writer, id fsapi.ObjectID) ([]string, uint64,
 	return fresh, count, nil
 }
 
+// acceptReport names one acceptance record in the report.
+func acceptReport(alloc []byte, b uint64, pass uint32, clause byte) string {
+	var a fsapi.UUID
+	copy(a[:], alloc)
+	return fmt.Sprintf("object=%s block=%d pass=%d clause=%c", a, b, pass, clause)
+}
+
 // commitAccepts takes the keys and count putAccepts wrote, once their
 // Update committed, and logs each acceptance.
 func (s *Store) commitAccepts(id fsapi.ObjectID, fresh []string, count uint64) {
@@ -158,14 +165,15 @@ func (s *Store) commitAccepts(id fsapi.ObjectID, fresh []string, count uint64) {
 		s.rd.accepted[k] = true
 	}
 	for b, clause := range s.rd.pending {
-		s.rd.report = append(s.rd.report, fmt.Sprintf("object=%s block=%d pass=%d clause=%c", id.Allocation, b, s.rd.pass, clause))
+		s.rd.report = append(s.rd.report, acceptReport(id.Allocation[:], b, s.rd.pass, clause))
 	}
 	s.rd.count = count
 	s.rd.pending = nil
 }
 
 // RedoUnverified is a floored redo's report: Total acceptance records of
-// the epoch's passes, the records this pass accepted, and the last redo
+// the epoch's passes, each of those records (its pass and clause), and the
+// last redo
 // as the kept Meta key names it (zero if none).
 type RedoUnverified struct {
 	Total   uint64

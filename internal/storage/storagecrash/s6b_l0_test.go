@@ -107,7 +107,7 @@ func s6bL0Cases() []crashCase {
 		return redoCase(armRedo2, h, nth, label, expect)
 	}
 	present := bucketAt(1, 2)
-	return []crashCase{
+	cs := []crashCase{
 		r2(failpoint.RecoverSuffixMeasured, 1, "", noBucket),                    // P1
 		r2(failpoint.RecoverL0Scanned, 1, "", noBucket),                         // P2
 		r2(failpoint.RecoverL0Pages, 1, "", noBucket),                           // P3
@@ -122,12 +122,47 @@ func s6bL0Cases() []crashCase {
 		r2(failpoint.StorageCommitFloorChosen, 1, "redo", present),              // K0
 		r2(failpoint.StorageCommitFlushed, 1, "", present),                      // K1
 		r2(failpoint.StorageCommitPages, 1, "", present),                        // K2
-		r2(failpoint.StorageCommitMeta, 1, "", noBucket),                        // K3
-		r2(failpoint.StorageCommitReread, 1, "", noBucket),                      // K3
-		r2(failpoint.StorageLayerDropped, 1, "", noBucket),                      // K3
-		r2(failpoint.RecoverRedoCommitted, 1, "", noBucket),                     // K3
-		r2(failpoint.RecoverServing, 1, "", noBucket),                           // K3
+		r2(failpoint.StorageCommitMeta, 1, "", lastRedoKept),                    // K3
+		r2(failpoint.StorageCommitReread, 1, "", lastRedoKept),                  // K3
+		r2(failpoint.StorageLayerDropped, 1, "", lastRedoKept),                  // K3
+		r2(failpoint.RecoverRedoCommitted, 1, "", lastRedoKept),                 // K3
+		r2(failpoint.RecoverServing, 1, "", lastRedoKept),                       // K3
 	}
+	for i := len(cs) - 5; i < len(cs); i++ {
+		cs[i].Unverified = "last" // K3
+	}
+	return cs
+}
+
+// lastRedoKept is K3's check after child 2: no bucket, and Meta
+// redo-unverified names the redo commit P+1 from P with child 2's total
+// (the default entry tears no block: 0). The reopen reports it as the last
+// redo (Unverified "last").
+func lastRedoKept(v volume, child int) error {
+	if err := noBucket(v, child); err != nil || child != 2 {
+		return err
+	}
+	var raw []byte
+	err := readIndexCopy(indexPath(v, 0), index.V2, func(ix index.Index) error {
+		return ix.View(func(r index.Reader) error {
+			b, ok, e := r.Get(index.Meta, index.RedoUnverifiedKey)
+			if ok {
+				raw = append([]byte(nil), b...)
+			}
+			return e
+		})
+	})
+	switch {
+	case err != nil:
+		return err
+	case len(raw) < 24:
+		return fmt.Errorf("Meta redo-unverified %x", raw)
+	}
+	epoch, from, total := binary.BigEndian.Uint64(raw), binary.BigEndian.Uint64(raw[8:]), binary.BigEndian.Uint64(raw[16:])
+	if epoch != from+1 || total != 0 {
+		return fmt.Errorf("Meta redo-unverified: epoch %d from %d total %d", epoch, from, total)
+	}
+	return nil
 }
 
 // TestRedoL0WrittenOnceAndDropped (S6b commit 5): pass 1 writes the

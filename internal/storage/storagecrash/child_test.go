@@ -36,8 +36,10 @@ type child struct {
 	mu   sync.Mutex
 	pipe *os.File
 	// inFlight is true between a mutating command's "S" and its "A".
-	inFlight    atomic.Bool
-	armed       bool
+	inFlight atomic.Bool
+	armed    bool
+	// op is the index of the op whose mutating command is in flight.
+	op          atomic.Int64
 	segmentOn   atomic.Bool
 	segmentHits atomic.Uint64
 }
@@ -121,10 +123,14 @@ func (ch *child) workload() {
 	if err := ch.n.start(1); err != nil {
 		t.Fatal(err)
 	}
-	if c.Arm == armLive && c.Label != "close" && c.Label != "tail" {
+	ops := c.script()
+	target := armOp(c.Label, ops)
+	if c.Arm == armHeld || c.Arm == armHeldTruncate {
+		go ch.hold(tears(ops))
+	}
+	if c.Arm == armLive && c.Label != "close" && c.Label != "tail" && target < 0 {
 		ch.arm()
 	}
-	ops := c.script()
 	for i, o := range ops {
 		if c.Prefix != "" {
 			o.Name = c.Prefix + o.Name
@@ -142,7 +148,15 @@ func (ch *child) workload() {
 				t.Fatal(err)
 			}
 		}
-		err := ch.n.run(o, func(s string) { ch.report(s + " " + at) }, func() {
+		err := ch.n.run(o, func(s string) {
+			if s == "S" {
+				ch.op.Store(int64(i))
+			}
+			if s == "S" && c.Arm == armLive && i == target {
+				ch.arm() // a label naming an op (armOp): at its mutating command
+			}
+			ch.report(s + " " + at)
+		}, func() {
 			// Label "tail" arms before the release of the reap
 			// workload's last op (reapTail).
 			if c.Arm == armReap || c.Label == "tail" && i == len(ops)-1 {
@@ -167,6 +181,43 @@ func (ch *child) workload() {
 	}
 }
 
+// hold is the held arm: it blocks each hit of the held point in turn;
+// while an op that tears is held, it waits a while for the committer to
+// reach the case's point and kills there, else releases the hit.
+func (ch *child) hold(tear []bool) {
+	held := failpoint.StoragePayloadWritten
+	if ch.c.Arm == armHeldTruncate {
+		held = failpoint.StorageTruncateCut
+	}
+	// Each commit waits at its first stage, before every point a held
+	// case kills at, so a cut job is still on its way when an op is held.
+	if _, err := ch.ctl.Enable(failpoint.StorageCommitFlushed, failpoint.Rule{Action: failpoint.Sleep, Duration: 50 * time.Millisecond}); err != nil {
+		panic(err)
+	}
+	for {
+		h, err := ch.ctl.Enable(held, failpoint.Rule{Action: failpoint.Block, Nth: 1})
+		if err != nil {
+			panic(err)
+		}
+		<-h.Triggered()
+		if i := ch.op.Load(); ch.inFlight.Load() && i < int64(len(tear)) && tear[i] {
+			p, err := ch.ctl.Enable(ch.c.Hook, failpoint.Rule{Action: failpoint.Block, Nth: 1})
+			if err != nil {
+				panic(err)
+			}
+			select {
+			case <-p.Triggered():
+				ch.kill() // the worker is still held
+			case <-time.After(300 * time.Millisecond):
+				if err = ch.ctl.Disable(ch.c.Hook); err != nil {
+					panic(err)
+				}
+			}
+		}
+		h.Release()
+	}
+}
+
 // arm enables the kill at the case's hook once.
 func (ch *child) arm() {
 	if ch.armed {
@@ -178,6 +229,23 @@ func (ch *child) arm() {
 		ch.segmentOn.Store(true)
 	case ch.c.InFlight:
 		go ch.killWhenInFlight()
+	case ch.c.Label == "after-accept":
+		// A2, A3: kill at the hook's first hit after the redo accepted a
+		// torn block (recover.torn-merged), before its record commits.
+		merged, err := ch.ctl.Enable(failpoint.RecoverTornMerged, failpoint.Rule{Action: failpoint.Block, Nth: 1})
+		if err != nil {
+			ch.t.Fatal(err)
+		}
+		go func() {
+			<-merged.Triggered()
+			a, err := ch.ctl.Enable(ch.c.Hook, failpoint.Rule{Action: failpoint.Block, Nth: 1})
+			if err != nil {
+				panic(err)
+			}
+			merged.Release()
+			<-a.Triggered()
+			ch.kill()
+		}()
 	case ch.c.Label == "last" && ch.c.Hook == failpoint.RecoverRedoWrite:
 		// After the last redo op nothing changes on disk before the redo
 		// commit's cut, the first cut of a reuse: kill there (S6b).

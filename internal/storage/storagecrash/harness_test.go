@@ -1,6 +1,7 @@
 package storagecrash
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -33,6 +34,14 @@ const (
 	// but its last restartTail commands, stops cleanly, enables the kill,
 	// starts again (with Reuse: the same workspace) and runs the rest.
 	armRestartAfterClean = "restart-after-clean"
+	// armHeld and armHeldTruncate (S6b, plan section 4 "held"): the live
+	// child holds the worker at storage.payload-written of a write (or
+	// storage.truncate-cut of a cut) whose redo must mismatch, lets the
+	// committer run to the case's point and kills there; a hit where the
+	// committer does not get there in time is released and the next one
+	// tried.
+	armHeld         = "held"
+	armHeldTruncate = "held-truncate"
 	// armRedo2 (task m65, S6b): a first child with Reuse and Trim on is
 	// killed at the case's entry point (entryCase), leaving a floored
 	// record and a suffix; a second child reuses the workspace and is
@@ -58,10 +67,21 @@ const (
 	entryTries  = 8
 )
 
-var errEntryShort = errors.New("redo entry left a suffix shorter than the case needs")
+var errEntryShort = errors.New("redo entry left a suffix outside the bounds the case needs")
 
 // entryFrames is the suffix a case's entry must leave: entryFrames, or one
 // frame for the reap workload (its entry kills at the tail's Reclaim).
+// entryFits reports whether the entry's suffix fits the case: long
+// enough, and for a tail holding its need mark and not its avoid mark.
+func (c crashCase) entryFits(t *testing.T, v volume) bool {
+	tl := tails[c.Workload]
+	if tl.need == nil {
+		return suffixFrames(t, v) >= c.entryFrames()
+	}
+	need, avoid := suffixHolds(t, v, tl.need), suffixHolds(t, v, tl.avoid)
+	return need && !avoid
+}
+
 func (c crashCase) entryFrames() int {
 	if c.Workload == "reap" {
 		return 1
@@ -70,6 +90,19 @@ func (c crashCase) entryFrames() int {
 }
 
 // suffixFrames is the number of journal frames after the kept record.
+// suffixHolds reports whether a frame of the suffix holds mark.
+func suffixHolds(t *testing.T, v volume, mark []byte) bool {
+	t.Helper()
+	frames, rec := sourceFrames(t, v)
+	through := storage.MarkSequence(rec.record.Through)
+	for _, f := range frames {
+		if f.seq > through && bytes.Contains(f.data, mark) {
+			return true
+		}
+	}
+	return false
+}
+
 func suffixFrames(t *testing.T, v volume) int {
 	t.Helper()
 	frames, rec := sourceFrames(t, v)
@@ -105,11 +138,67 @@ func entryCase(c crashCase) crashCase {
 
 // script is the case's workload.
 func (c crashCase) script() []op {
-	ops := script(c.Seed, c.Ops)
-	if c.Workload == "reap" {
-		ops = append(ops, reapTail...)
+	t := tails[c.Workload]
+	return append(append(append([]op(nil), t.setup...), script(c.Seed, c.Ops)...), t.ops...)
+}
+
+// tails are the workloads' tails after the seeded script (plan section
+// 4). A tail's setup (a create and a write at 0) runs before the seeded
+// script, so it is committed long before the kill; its ops of interest
+// run after it. A tail case runs with tailInterval, so the floor lags the
+// kill, and its entry must leave a suffix that holds the need bytes (the
+// first op of interest's data) and not the avoid bytes (the setup's;
+// entryFits):
+//   - truncate (T1, T3): a partial write into block 0, then a cut down
+//     inside it, so the redo of the write meets the cut block (clause D);
+//   - extend (T2, R3): a write past the end, then a Truncate up;
+//   - gap (R5): a write past the end, leaving a gap above S_i;
+//   - writes (F4): two partial writes into one block.
+var tails = map[string]tail{
+	"reap":     {ops: reapTail},
+	"truncate": setupThen("tr", bytes.Repeat([]byte("A"), 8192), op{Kind: "write", Name: "tr", Off: 100, Data: bytes.Repeat([]byte("B"), 50)}, op{Kind: "truncate", Name: "tr", Size: 1000}),
+	"extend":   setupThen("ex", bytes.Repeat([]byte("E"), 5000), op{Kind: "write", Name: "ex", Off: 9000, Data: bytes.Repeat([]byte("F"), 100)}, op{Kind: "truncate", Name: "ex", Size: 12000}),
+	"gap":      setupThen("gp", bytes.Repeat([]byte("G"), 100), op{Kind: "write", Name: "gp", Off: 6000, Data: bytes.Repeat([]byte("H"), 100)}),
+	"writes":   setupThen("tw", bytes.Repeat([]byte("W"), 5000), op{Kind: "write", Name: "tw", Off: 100, Data: bytes.Repeat([]byte("X"), 50)}, op{Kind: "write", Name: "tw", Off: 3000, Data: bytes.Repeat([]byte("Y"), 50)}),
+}
+
+// tailInterval is a tail case's commit interval: 16 times intervalBytes.
+const tailInterval = 16 * intervalBytes
+
+// tail is a workload's tail: its setup before the seeded script, its ops
+// after it, and its suffix marks.
+type tail struct {
+	setup, ops  []op
+	need, avoid []byte
+}
+
+// setupThen is a tail: create name and write setup at 0 before the
+// seeded script, then ops (the first a write: its data is the need mark).
+func setupThen(name string, setup []byte, ops ...op) tail {
+	pre := []op{{Kind: "create", Name: name}, {Kind: "write", Name: name, Data: setup}}
+	return tail{setup: pre, ops: ops, need: ops[0].Data, avoid: setup}
+}
+
+// armOp is the op a live child arms its kill right before (-1: none):
+// label "create" the last Create, "cut" the last Truncate down, "up" the
+// last Truncate up, "last" the last op (S6b commit 7b).
+func armOp(label string, ops []op) int {
+	if label == "last" {
+		return len(ops) - 1
 	}
-	return ops
+	m := map[string][]byte{}
+	at := -1
+	for i, o := range ops {
+		size := int64(len(m[o.Name]))
+		switch {
+		case label == "create" && o.Kind == "create",
+			label == "cut" && o.Kind == "truncate" && o.Size < size,
+			label == "up" && o.Kind == "truncate" && o.Size > size:
+			at = i
+		}
+		o.applyTo(m)
+	}
+	return at
 }
 
 // reapTail is the reap workload's tail: the reaped file's write is the
@@ -183,6 +272,10 @@ type crashCase struct {
 	// Middle, when set, is redo3's middle child's hook (Nth 1) in place
 	// of the last redo write.
 	Middle failpoint.Name
+	// Unverified, when set, checks the reopen's acceptance records (S6b
+	// rule 4): "none" (count 0), "some" (count >= 1), "D" (a clause D
+	// record among them) or "last" (the last redo reported from Meta).
+	Unverified string
 }
 
 func (c crashCase) name() string {
@@ -243,6 +336,9 @@ func (c crashCase) durable() bool {
 		// The entry child's point decides whether its in-flight frame
 		// was durable (armRecover's entry is apply.before_apply).
 		return c.Arm == armRecover || entryCase(c).durable()
+	}
+	if c.Arm == armHeld || c.Arm == armHeldTruncate {
+		return true // killed while the held op's frame is durable
 	}
 	switch c.Hook {
 	case failpoint.ApplyBeforeApply, failpoint.ApplyAfterApply, failpoint.StorageOverlayBuilt,
@@ -381,6 +477,9 @@ func crash(t *testing.T, v volume, c crashCase) (reports, error) {
 	}
 	if c.Arm == armRecover {
 		first = crashCase{Hook: failpoint.ApplyBeforeApply, Nth: c.CutNth, Arm: armLive, Seed: c.Seed, Ops: c.Ops, Reuse: true, Trim: c.Trim}
+		if c.Label == "create" {
+			first.Nth, first.Label = 1, "create" // E6: a Create's frame durable, not applied
+		}
 	}
 	if c.Arm == armRedo2 || c.Arm == armRedo3 {
 		first = entryCase(c)
@@ -407,7 +506,7 @@ func crash(t *testing.T, v volume, c crashCase) (reports, error) {
 		if err != nil || !r.killed {
 			return rep, err
 		}
-		if i == 0 && (c.Arm == armRedo2 || c.Arm == armRedo3) && suffixFrames(t, v) < c.entryFrames() {
+		if i == 0 && (c.Arm == armRedo2 || c.Arm == armRedo3) && !c.entryFits(t, v) {
 			return rep, errEntryShort
 		}
 		if c.ExpectEach != nil {
@@ -450,6 +549,9 @@ func runCase(t *testing.T, c crashCase, mutant bool) result {
 	for try := 0; try < entryTries; try++ {
 		v = format(t, t.TempDir())
 		v.Reuse, v.Trim = c.Reuse, c.Trim
+		if tails[c.Workload].need != nil {
+			v.Interval = tailInterval
+		}
 		if rep, err = crash(t, v, c); !errors.Is(err, errEntryShort) {
 			break
 		}
@@ -480,6 +582,9 @@ func runCase(t *testing.T, c crashCase, mutant bool) result {
 	got, outcome, err := judge(c, n, ops, rep.inFlight, before)
 	if err == nil && outcome == outApplied && ops[rep.inFlight].Kind == "create" {
 		creates++
+	}
+	if err == nil {
+		err = checkUnverified(c, n)
 	}
 	if err == nil {
 		err = checkReclaims(n, got, creates, false)
@@ -594,4 +699,55 @@ func afterReopen(t *testing.T, v volume, n *node, got map[string][]byte, creates
 		return fmt.Errorf("second reopen: %w", err)
 	}
 	return m.stop()
+}
+
+// checkUnverified is the verdict on the reopen's acceptance records.
+func checkUnverified(c crashCase, n *node) error {
+	if c.Unverified == "" {
+		return nil
+	}
+	st := n.service.Reuse()
+	ok := false
+	switch c.Unverified {
+	case "none":
+		ok = st.RedoUnverified == 0
+	case "some":
+		ok = st.RedoUnverified >= 1
+	case "last":
+		ok = st.LastRedo.Epoch != 0 && st.LastRedo.Epoch == st.LastRedo.From+1
+	case "D":
+		for _, r := range st.RedoRecords {
+			ok = ok || strings.HasSuffix(r, "clause=D")
+		}
+	}
+	if !ok {
+		return fmt.Errorf("unverified %q: count %d, records %v", c.Unverified, st.RedoUnverified, st.RedoRecords)
+	}
+	return nil
+}
+
+// tears reports, for each op of ops, whether a kill between its payload
+// change and its sums leaves a block whose redo must mismatch: a write
+// whose partly covered end block keeps nonzero old bytes, or a cut down
+// inside a block whose cut-off bytes are nonzero (the model's view).
+func tears(ops []op) []bool {
+	const bs = 4096
+	out := make([]bool, len(ops))
+	nonzero := func(b []byte) bool { return bytes.ContainsFunc(b, func(r rune) bool { return r != 0 }) }
+	m := map[string][]byte{}
+	for i, o := range ops {
+		old := m[o.Name]
+		size := int64(len(old))
+		switch o.Kind {
+		case "write":
+			end := o.Off + int64(len(o.Data))
+			start := o.Off - o.Off%bs
+			out[i] = o.Off%bs != 0 && start < size && nonzero(old[start:min(o.Off, size)]) ||
+				end%bs != 0 && end < size && nonzero(old[end:min(end-end%bs+bs, size)])
+		case "truncate":
+			out[i] = o.Size < size && o.Size%bs != 0 && nonzero(old[o.Size:min(o.Size-o.Size%bs+bs, size)])
+		}
+		o.applyTo(m)
+	}
+	return out
 }

@@ -57,6 +57,9 @@ type volume struct {
 	// LogicalBytes, when set, raises the service's logical byte limit
 	// (long workloads of TestTrimBoundsJournalAndRestart).
 	LogicalBytes int64
+	// Interval, when set, replaces intervalBytes (a tail case's entry: a
+	// floor that lags the kill by many commands; S6b commit 7b).
+	Interval int64
 }
 
 // node is one process's view of the volume: its roots and its config.
@@ -165,6 +168,9 @@ func attach(t testing.TB, v volume, fp *failpoint.Registry) *node {
 	n.c.Reservations = n.open(filepath.Join(v.Base, "reservations"))
 	n.c.Selection = v.Selection
 	n.c.Storage.Failpoints = fp
+	if v.Interval != 0 {
+		n.c.Storage.IntervalBytes = v.Interval
+	}
 	if v.LogicalBytes != 0 {
 		n.c.Limits.LogicalBytes = v.LogicalBytes
 	}

@@ -45,7 +45,7 @@ type ReuseStatus struct {
 	Fallbacks int
 	// RedoUnverified counts the acceptance records of this start's
 	// floored redo, all passes of its epoch (S6b rule 4): blocks the redo
-	// merged without their sums. RedoRecords names this pass's.
+	// merged without their sums. RedoRecords names each one.
 	RedoUnverified uint64
 	RedoRecords    []string
 	// LastRedo is the last redo commit's report (Meta redo-unverified).

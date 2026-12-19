@@ -56,6 +56,7 @@ type frameAt struct {
 	file   string
 	offset int64
 	size   int
+	data   []byte
 }
 
 func sourceFrames(t *testing.T, v volume) (frames []frameAt, rec guardFound) {
@@ -102,7 +103,7 @@ func sourceFrames(t *testing.T, v volume) (frames []frameAt, rec guardFound) {
 				file = f.name
 			}
 		}
-		frames = append(frames, frameAt{seq, file, offsets[file], len(e.Bytes)})
+		frames = append(frames, frameAt{seq, file, offsets[file], len(e.Bytes), append([]byte(nil), e.Bytes...)})
 		offsets[file] += int64(len(e.Bytes))
 	}
 	for _, f := range files {
