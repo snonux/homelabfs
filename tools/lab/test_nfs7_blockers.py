@@ -69,33 +69,21 @@ class Replication(unittest.TestCase):
         self.assertIn('rc=0', p.stdout, p.stdout + p.stderr)
 
     def test_push_job_error_fails(self):
-        bad = self.real.replace('     zroot/bhyve/rocky                   DONE (step 21/21',
-                                '     zroot/bhyve/rocky                   ERROR (step 20/21', 1)
+        bad = fx.FAULTS['zrepl: push job error'](self.real)
         self.assertNotEqual(bad, self.real)
         p = self.done(bad)
         self.assertIn('rc=1', p.stdout)
         self.assertIn('f3_to_f2_freebsd', p.stdout)
 
     def test_push_job_planning_error_fails(self):
-        bad = self.real.replace('   Status: done\n', '   Status: planning-error\n', 1)
+        bad = fx.FAULTS['zrepl: push job planning-error'](self.real)
         p = self.done(bad)
         self.assertIn('rc=1', p.stdout)
 
     def test_other_error_in_the_local_job_fails(self):
-        cases = {
-            'an exit status 1 without its dependent-clones line': self.real.replace(
-                "      ), (@2026-08-11-00:05:56-0: zfs exited with error: exit status 1\n",
-                "      ), (@2026-08-11-00:05:56-0: zfs exited with error: exit status 1\n"
-                "      ), (@2026-09-01-00:00:00-0: zfs exited with error: exit status 1\n      stderr:\n", 1),
-            'another dataset': self.real.replace(
-                '   zroot/var/log                                 Completed  (destroy 1 of 21 snapshots)',
-                '   zroot/var/log                                 ERROR:destroys failed: (@x: dataset is busy\n      )', 1),
-            'another reason on the known dataset': self.real.replace(
-                "snapshot has dependent clones", 'dataset is busy', 1),
-            'a snapshotting error': self.real.replace(
-                '   State: waiting\n', '   State: waiting\n   zroot/usr SnapErr: zfs snapshot failed\n', 1),
-        }
-        for name, text in cases.items():
+        for name in ('zrepl: exit status 1 without its dependent-clones line', 'zrepl: another dataset fails',
+                     'zrepl: another reason on the known dataset', 'zrepl: a snapshotting error'):
+            text = fx.FAULTS[name](self.real)
             with self.subTest(name):
                 self.assertNotEqual(text, self.real)
                 p = self.done(text)
@@ -103,11 +91,8 @@ class Replication(unittest.TestCase):
                 self.assertIn('local_zfs_snapshots', p.stdout)
 
     def test_missing_push_job_or_another_job_with_error_fails(self):
-        no_push = self.real.replace('Job: f3_to_f2_freebsd', 'Job: something_else', 1)
-        self.assertIn('rc=1', self.done(no_push).stdout)
-        local = self.real[self.real.index('Job: local_zfs_snapshots'):self.real.index('== end')]
-        third = self.real.replace('== end', local.replace('local_zfs_snapshots', 'third') + '== end')  # the known error elsewhere
-        self.assertIn('rc=1', self.done(third).stdout)
+        self.assertIn('rc=1', self.done(fx.FAULTS['zrepl: no push job'](self.real)).stdout)
+        self.assertIn('rc=1', self.done(fx.FAULTS['zrepl: the known error in a third job'](self.real)).stdout)
 
     def test_w0_checks_use_it(self):
         self.assertIn(self.real.split('\n== end')[0], fx.f3_pre('A'))
@@ -295,9 +280,9 @@ class SlotAfter(unittest.TestCase):
     def test_wrong_place_or_duplicate_fails(self):
         a = fx.devices_line('A').strip()
         cases = {
-            'slot 6': a + ' -s 0:6:0,virtio-net,tap1',
+            'slot 6': fx.FAULTS['devices: network1 at slot 6'](a),
             'missing': a,
-            'duplicate': a.replace(' -s 0:6:0', ' -s 0:5:1,virtio-net,tap1 -s 0:5:1,fbuf -s 0:6:0'),
+            'duplicate': fx.FAULTS['devices: network1 twice at 0:5:1'](a),
         }
         for name, line in cases.items():
             with self.subTest(name):
@@ -324,8 +309,8 @@ class PlanSlot(unittest.TestCase):
 
 # --- B1: the console check ------------------------------------------------------------------------
 
-CONSOLE_OK = fx.render([['console', fx.section(fx.f3_a(), 'console')]])  # A: log line and VNC
-CONSOLE_B = fx.render([['console', fx.section(fx.f3_b(), 'console')]])   # B: Rocky stopped, no VNC
+CONSOLE_OK = fx.render_section(fx.f3_a(), 'console')  # A: log line and VNC
+CONSOLE_B = fx.render_section(fx.f3_b(), 'console')   # B: Rocky stopped, no VNC
 
 
 class Console(unittest.TestCase):
@@ -591,7 +576,7 @@ class LanPin(unittest.TestCase):
         cases = {
             'foreign link file': lambda: self.r.path(LINK).write_text('[Match]\nMACAddress=%s\n' % F3_PUBLIC_MAC),
             'other MAC on the connection': lambda: (self.r.fake / 'nm-mac').write_text(F3_PUBLIC_MAC),
-            'match.interface-name set': lambda: (self.r.fake / 'nm-match').write_text('enp*'),
+            'match.interface-name set': lambda: (self.r.fake / 'nm-match').write_text(fx.FAULT_ANSWERS['nmcli match.interface-name']),
         }
         for name, hook in cases.items():
             with self.subTest(name):
@@ -656,8 +641,7 @@ class LanPin(unittest.TestCase):
 
     def test_w5b_f0_renamed_by_another_link_file_fails_closed(self):
         self.w5b()
-        (self.r.fake / 'udev').write_text(fx.NOT_RECORDED['udevadm (W5b)'].replace(
-            '/etc/systemd/network/10-hfs-lan.link', fx.udev_lan().split('ID_NET_LINK_FILE=')[1].split()[0]))
+        (self.r.fake / 'udev').write_text(fx.FAULT_ANSWERS['udevadm (W5b, default .link)'])
         p = self.rk('lan-check', '--with-nic')
         self.assertEqual(p.returncode, 1, p.stdout)
         self.assertIn('was not named by 10-hfs-lan.link', p.stderr)
@@ -669,6 +653,19 @@ class LanPin(unittest.TestCase):
         p = self.rk('lan-check', '--with-nic')
         self.assertEqual(p.returncode, 1, p.stdout)
         self.assertIn('not on one interface', p.stderr)
+
+    def test_lan_check_fails_when_port_111_listens(self):
+        """Review a55b round 5, M5: with the pin in place, lan-check fails
+        while something listens on port 111 (R1), and names the port."""
+        self.assertEqual(self.rk('lan-pin', '--apply').returncode, 0)
+        (self.r.fake / 'udev').write_text(fx.NOT_RECORDED['udevadm (pinned)'])
+        p = self.rk('lan-check')
+        self.assertEqual(p.returncode, 0, p.stderr)  # the same host, port 111 quiet: passes
+        (self.r.fake / 'ss-111').write_text(fx.NOT_RECORDED['ss port 111 (listening)'])
+        p = self.rk('lan-check')
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn('port 111', p.stderr)
+        self.assertNotIn('PASS lan-check', p.stdout)
 
     def test_lan_check_fails_when_the_name_moved(self):
         self.assertEqual(self.rk('lan-pin', '--apply').returncode, 0)

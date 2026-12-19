@@ -51,6 +51,29 @@ NOT_NORMATIVE = "This summary is not normative; the text below decides."
 # inclusive line ranges of the source; together they cover every line from
 # the first `## ` heading to the end.
 SPLITS = {
+    "docs/design/Storage-core-S6b-plan.md": {
+        "rev": "c8566246d3e0597d36fcb49a6c6c0dc4f9da480e",
+        "dir": "docs/design/Storage-core-S6b-plan",
+        "what": "the plan for task m65, storage step S6b (plan only, no code): the torn-block "
+                "exception bound by a durable per-epoch L0, the journal sync J0 before the redo, "
+                "durable acceptance records, the upgrade check U1 and the guard bucket s6b-open, every kill point with its "
+                "outcome, the crash harness cases, the probes on paper, bounded reopen time, "
+                "the commit order and the open questions with their defaults.",
+        "when": "before coding S6b, when reviewing it, and before Trim is turned on anywhere "
+                "outside tests; load only the part you need.",
+        "parts": [
+            ("01-scope-rule-l0.md", "Scope, the merge rule and where L0 lives",
+             58, 358, "for the crash model, the upgrade precondition, the merge rule with "
+                      "Lemmas 0-5, the redo bucket, check U1, the guard (s6b-open, s6b-epoch) "
+                      "and its states, and the reader table."),
+            ("02-kill-points-harness.md", "Kill points and crash harness cases",
+             359, 612, "for every kill point (E, U, J, P, F, A, R, T, C, K, D rows) and its "
+                       "named harness case, in-process test and mutant."),
+            ("03-probes-bounds-commits-questions.md", "Probes, bounded reopen time, commits, open questions",
+             613, 810, "for the reviewer's probes on paper, the reopen-time bound and when Trim "
+                       "may go on, the commit order and Q1-Q21."),
+        ],
+    },
     "docs/spec/Emergency-format.md": {
         "rev": BASE,
         "dir": "docs/spec/Emergency-format",

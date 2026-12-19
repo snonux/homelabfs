@@ -227,3 +227,15 @@ func TestLossHookKeepsAdmin10FrameBound(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// EW1b C1: without the emergencyadmin validator registered (this test
+// binary does not link it), an EmergencyEvent line stays refused.
+func TestAuditRefusesEmergencyLineWithoutValidator(t *testing.T) {
+	if emergencyLine.Load() != nil {
+		t.Skip("an emergency validator is linked into this test binary")
+	}
+	line := []byte(`{"time":"2026-12-13T10:00:00Z","peer":{"uid":7,"gid":0,"pid":0},"node_id":"n","operation":"emergency-apply","outcome":"denied","transition":null,"action":null,"plan_sha256":null,"approval_sha256":null,"approver":null,"not_before":null,"not_after":null}`)
+	if err := validateAuditLine(line); err == nil {
+		t.Fatal("emergency line accepted without a validator")
+	}
+}

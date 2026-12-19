@@ -49,6 +49,7 @@ class RealHosts(W.Hosts):
             (self.t / ('root-' + side)).write_text(str(self.roots[side]))
             for d in ('-bin', '-fake'):
                 (self.t / (side + d)).mkdir()
+            T.start(self.t / (side + '-fake'))
             for name, body in dict(T.COMMON, **fakes).items():
                 p = self.t / (side + '-bin') / name
                 p.write_text(body if body.startswith('#!') else '#!/bin/sh\n' + body + '\n')

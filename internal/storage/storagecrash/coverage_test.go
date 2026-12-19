@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/failpoint"
 )
@@ -146,7 +147,7 @@ func verdict(c crashCase, r result, mustReach bool) error {
 		return r.err
 	case outNotReached:
 		if mustReach {
-			return errors.New("the child finished without reaching the point")
+			return fmt.Errorf("the child finished without reaching the point: %v", r.err)
 		}
 		return nil
 	case outNone:
@@ -174,6 +175,37 @@ func TestCrashCoverage(t *testing.T) {
 		}
 	}
 	t.Log(coverageTable(cases, results))
+}
+
+// TestHardLimitUnderLoad is task l65's regression test: the hard-limit
+// cases must reach their point also when the worker is slower than any
+// commit, as on a loaded host. With a timed slow commit they did not: the
+// commit finished before the layer reached twice its trigger.
+func TestHardLimitUnderLoad(t *testing.T) {
+	var cases []crashCase
+	for _, c := range tableCases() {
+		if c.Hook == failpoint.StorageHardLimitWait {
+			c.SlowWorker = 30 * time.Millisecond
+			cases = append(cases, c)
+		}
+	}
+	if len(cases) != 2 {
+		t.Fatalf("%d hard-limit cases, want 2", len(cases))
+	}
+	// The negative: a workload too short for its hit still ends, the held
+	// commit let go at every hit passed and at the end, and fails the
+	// table's rule as not reached.
+	short := cases[0]
+	short.Nth = 1000
+	results := runAll(t, append(cases, short), false)
+	for _, c := range cases {
+		if err := verdict(c, results[c.name()], true); err != nil {
+			t.Errorf("%s: %v", c.name(), err)
+		}
+	}
+	if r := results[short.name()]; r.outcome != outNotReached || verdict(short, r, true) == nil {
+		t.Errorf("%s: outcome %q (%v), want not reached and a failed verdict", short.name(), r.outcome, r.err)
+	}
 }
 
 // checkRegistered fails for a registered point with neither a case nor a

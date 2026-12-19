@@ -58,7 +58,7 @@ ROCKY_B6_FAKES['ip'] = T.ROCKY_FAKES['ip'].replace('*) : ;;', '"-o -4 addr show 
 assert ROCKY_B6_FAKES['ip'] != T.ROCKY_FAKES['ip']
 ROCKY_B6_FAKES['systemctl'] = T.LOG + '''case "$1" in
 show) if [ -f "$FAKE/units-first" ]; then cat "$FAKE/units-first"; rm "$FAKE/units-first"; else cat "$FAKE/units"; fi ;;
-*) echo disabled ;;
+*) cat "$FAKE/systemctl" ;;
 esac'''
 
 
@@ -132,8 +132,7 @@ class RockyB6(unittest.TestCase):
 
     def test_refuses_a_profile_on_the_card_it_did_not_find_in_run(self):
         """A profile on the card stored in /etc (made by someone) is not NM's default."""
-        etc = lan_rows(self.conns())[0].split(':')[2].rsplit('/', 1)[0] + '/'
-        (self.r.fake / 'conns-full').write_text(self.conns().replace(fx.NM_RUN + 'Wired', etc + 'Wired'))
+        (self.r.fake / 'conns-full').write_text(fx.FAULTS['nm: the card profile stored in /etc'](self.conns()))
         p = self.rk('nm-private', '--apply')
         self.assertEqual(p.returncode, 1, p.stdout)
         self.assertIn("is not NetworkManager's default profile; left as it is", p.stderr)
@@ -196,12 +195,10 @@ class RockyB6(unittest.TestCase):
         self.assertEqual(T.tree(self.r.root), t0)
 
     def test_boot_check_slow_wait_online_and_card_mtu(self):
-        self.state('r5 end', ''.join(l + '\n' for l in fx._units(('active', 'success'), 'active', (9000000, 40000000, 41000000))))
+        self.state('r5 end', fx.FAULT_ANSWERS['systemctl show boot (wait-online 31 s)'])
         (self.r.fake / 'conns-full').write_text(''.join(l + '\n' for l in self.conns().splitlines()
                                                         if l not in card_rows(self.conns())))
-        link = NR['ip -o link show (r5 end)']
-        card = next(l for l in link.splitlines() if fx.NIC_MAC in l)
-        (self.r.fake / 'ip-link').write_text(link.replace(card, card.replace('1500', '9000')))
+        (self.r.fake / 'ip-link').write_text(fx.FAULTS['ip link: card MTU 9000'](NR['ip -o link show (r5 end)']))
         p = self.rk('boot-check')
         self.assertEqual(p.returncode, 1)
         self.assertIn('took 9000000..40000000 us (30 s or more, or unreadable)', p.stdout)
@@ -226,9 +223,7 @@ class RockyB6(unittest.TestCase):
     def test_boot_check_fails_on_the_card_mtu_alone(self):
         """Mutant M15: the MTU fault on its own fails boot-check."""
         self.clean_boot()
-        link = NR['ip -o link show (r5 end)']
-        card = next(l for l in link.splitlines() if fx.NIC_MAC in l)
-        (self.r.fake / 'ip-link').write_text(link.replace(card, card.replace('1500', '9000')))
+        (self.r.fake / 'ip-link').write_text(fx.FAULTS['ip link: card MTU 9000'](NR['ip -o link show (r5 end)']))
         p = self.rk('boot-check')
         self.assertEqual(p.returncode, 1, p.stdout)
         self.assertIn('has no MTU 1500', p.stdout)
@@ -238,8 +233,7 @@ class RockyB6(unittest.TestCase):
     def test_boot_check_waits_while_wg0_activates(self):
         """Between wait-online's exit and wg0 active, boot-check waits instead of failing W5b."""
         self.clean_boot()
-        (self.r.fake / 'units-first').write_text(''.join(
-            l + '\n' for l in fx._units(('active', 'success'), 'activating', (9000000, 11000000, 0))))
+        (self.r.fake / 'units-first').write_text(fx.FAULT_ANSWERS['systemctl show boot (wg0 activating)'])
         p = self.rk('boot-check')
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(len([c for c in p.calls if c.startswith('systemctl show')]), 2, 'waited while wg0 activated')

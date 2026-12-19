@@ -102,6 +102,11 @@ def render(secs):
     return ''.join('== %s\n' % n + ''.join(l + '\n' for l in body) for n, body in secs)
 
 
+def render_section(secs, name):
+    """Section NAME of SECS alone, rendered (one section of a read)."""
+    return render([[name, section(secs, name)]])
+
+
 def section(secs, name):
     for n, body in secs:
         if n == name:
@@ -1018,3 +1023,132 @@ B6_FAULTS.update({
 
 _not_recorded_b6()  # first: rocky_a() and lan() read its B6 sections
 _not_recorded()
+
+
+# --- Fault inputs and the fakes' starting answers (task h65) --------------------------
+#
+# The window tests' fakes answer only from the loader above or from here; a
+# string constant a fake returns anywhere else fails test_nfs7_fixtures
+# NoHandWrittenHosts (nfs7_fakescan.py, on the tests' syntax trees).
+# NOT_RECORDED (built from recorded values) and ASSUMED (the fakes' own
+# values): answers a fake store starts from (the fakes read them instead of
+# printing a default). FAULTS: named edits of a
+# recorded (or NOT_RECORDED) answer into the one host fault a test shows.
+# FAULT_ANSWERS: whole answers for a fault no recording holds.
+
+F3_WG_IP = next(l.split()[1] for l in section(f3_a(), 'ifconfig')[
+    next(i for i, l in enumerate(section(f3_a(), 'ifconfig')) if l.startswith('wg0:')):] if l.strip().startswith('inet '))
+
+
+def mountinfo_pin(mnt, server=F3_IP):
+    """Rocky's mountinfo line of an NFS mount of SERVER:/ at MNT."""
+    return NOT_RECORDED['mountinfo pin'].replace('@MNT@', mnt).replace(F3_IP + ':/', server + ':/')
+
+
+NOT_RECORDED.update({
+    # sysctl -n's form of f3's recorded net.inet.ip.forwarding.
+    'sysctl -n net.inet.ip.forwarding': next(l for l in recorded('f3.txt').splitlines()
+                                             if l.startswith('net.inet.ip.forwarding:')).split(': ', 1)[1] + '\n',
+    # swapinfo's Used column as recorded (the swapinfo entry's @USED@).
+    'swapinfo used': section(f3_a(), 'swap')[1].split()[2] + '\n',
+})
+
+# The fakes' own starting values: assumed, not recorded and not built from a
+# recording (review h65 round 1), so kept apart from NOT_RECORDED.
+ASSUMED = {
+    # The fake dnf's transaction ids (no history recorded): before and after W1's install.
+    'dnf history id': '41\n',
+    'dnf history id (after install)': '42\n',
+    # The out chain's drop counter before and after prep-net's probe (the tool's own chain).
+    'nft drops': '0\n',
+    'nft drops (after the probe)': '1\n',
+    # systemctl's answer to anything but show (is-enabled of the rpcbind units after W1).
+    'systemctl (other)': 'disabled\n',
+}
+
+
+def _replace(old, new):
+    def edit(text):
+        assert old in text, 'fault input: %r is not in the answer' % old
+        return text.replace(old, new, 1)
+    return edit
+
+
+def _zrepl_third_job(text):
+    local = text[text.index('Job: local_zfs_snapshots'):text.index('== end')]
+    return text.replace('== end', local.replace('local_zfs_snapshots', 'third') + '== end')
+
+
+def _nm_profile_in_etc(conns):
+    lan_row = next(l for l in conns.splitlines() if l.split(':')[0] == lan()['uuid'])
+    return conns.replace(NM_RUN + 'Wired', lan_row.split(':')[2].rsplit('/', 1)[0] + '/Wired')
+
+
+def _card_mtu(mtu):
+    def edit(link):
+        card = next(l for l in link.splitlines() if NIC_MAC in l)
+        return link.replace(card, card.replace(' mtu 1500 ', ' mtu %d ' % mtu))
+    return edit
+
+
+FAULTS = {
+    # zrepl status dumps (W0 B3; the recorded 07:37 dump edited).
+    'zrepl: push job error': _replace('     zroot/bhyve/rocky                   DONE (step 21/21',
+                                      '     zroot/bhyve/rocky                   ERROR (step 20/21'),
+    'zrepl: push job planning-error': _replace('   Status: done\n', '   Status: planning-error\n'),
+    'zrepl: exit status 1 without its dependent-clones line': _replace(
+        "      ), (@2026-08-11-00:05:56-0: zfs exited with error: exit status 1\n",
+        "      ), (@2026-08-11-00:05:56-0: zfs exited with error: exit status 1\n"
+        "      ), (@2026-09-01-00:00:00-0: zfs exited with error: exit status 1\n      stderr:\n"),
+    'zrepl: another dataset fails': _replace(
+        '   zroot/var/log                                 Completed  (destroy 1 of 21 snapshots)',
+        '   zroot/var/log                                 ERROR:destroys failed: (@x: dataset is busy\n      )'),
+    'zrepl: another reason on the known dataset': _replace('snapshot has dependent clones', 'dataset is busy'),
+    'zrepl: a snapshotting error': _replace('   State: waiting\n',
+                                            '   State: waiting\n   zroot/usr SnapErr: zfs snapshot failed\n'),
+    'zrepl: no push job': _replace('Job: f3_to_f2_freebsd', 'Job: something_else'),
+    'zrepl: the known error in a third job': _zrepl_third_job,
+    # The bhyve devices line (W5b's slot check), from devices_line('A').
+    'devices: network1 at slot 6': lambda line: line + ' -s 0:6:0,virtio-net,tap1',
+    'devices: network1 twice at 0:5:1': _replace(' -s 0:6:0', ' -s 0:5:1,virtio-net,tap1 -s 0:5:1,fbuf -s 0:6:0'),
+    # f3 snapshots (the memory rule's refusals).
+    'snapshot: a vmm context for hfs-test0': lambda t: vary(t, sections={'vmm': ['hfs-test0']}),
+    'snapshot: a zq3 launch': lambda t: vary(t, sections={'daemons': [' 77 bhyve: hfs-zq3-r1']}),
+    'snapshot: a run daemon': lambda t: vary(t, sections={'daemons': [
+        ' 78 homelabfs nfs-serve --config /var/tmp/hfs-nfs7-x/w6/config.json']}),
+    # W0 preflight reads.
+    'f3: a run directory with another name': lambda t: vary(t, add={'run dirs': ['/var/tmp/hfs-nfs7-old']}),
+    'f3: a daemon on the plan port': lambda t: vary(t, sections={'sockstat': [
+        NOT_RECORDED['sockstat daemon'].replace('@PID@', '1').rstrip()]}),
+    'rocky: an NFS mount': lambda t: vary(t, add={'nfs mounts': ['/mnt 10.0.0.1:/x nfs']}),
+    # Rocky's NetworkManager and links (B6).
+    'nm: the card profile stored in /etc': _nm_profile_in_etc,
+    'ip link: card MTU 9000': _card_mtu(9000),
+}
+
+FAULT_ANSWERS = {
+    # nmcli -g match.interface-name of the LAN connection: matched by name, not MAC.
+    'nmcli match.interface-name': 'enp*',
+    # A connection named as nfs7-rocky.sh's private one that this run did not make.
+    'nmcli connection names (hfsnfs)': 'hfsnfs\n',
+    # f3 forwards packets (nfs7-net.sh refuses).
+    'sysctl -n net.inet.ip.forwarding (on)': '1\n',
+    # f3's swap in use, KiB (phase C).
+    'swapinfo used (2048 KiB)': '2048\n',
+    # Rocky's boot units: wait-online took 31 s (9 s .. 40 s); wg0 still activating.
+    'systemctl show boot (wait-online 31 s)': ''.join(
+        l + '\n' for l in _units(('active', 'success'), 'active', (9000000, 40000000, 41000000))),
+    'systemctl show boot (wg0 activating)': ''.join(
+        l + '\n' for l in _units(('active', 'success'), 'activating', (9000000, 11000000, 0))),
+    # W1's transaction listing with a forbidden package, repository or section.
+    'dnf listing (kernel-core)': dnf_listing(dep='kernel-core'),
+    'dnf listing (systemd-libs)': dnf_listing(dep='systemd-libs'),
+    'dnf listing (epel)': dnf_listing(repo='epel'),
+    'dnf listing (Upgrading:)': dnf_listing(section_name='Upgrading:'),
+    # nft chains below prep-net's priority, and with a symbolic priority nft does not know.
+    'nft chains (raw - 10)': nft_chains(priority='raw - 10'),
+    'nft chains (unknown name)': nft_chains(priority='weird'),
+    # W5b: the LAN card's f0 name renamed by the recorded default .link, not the pin.
+    'udevadm (W5b, default .link)': NOT_RECORDED['udevadm (W5b)'].replace(
+        '/etc/systemd/network/10-hfs-lan.link', udev_lan().split('ID_NET_LINK_FILE=')[1].split()[0]),
+}

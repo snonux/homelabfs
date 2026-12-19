@@ -19,13 +19,13 @@ Run with:
     python3 -B -m unittest discover -s tools/lab -p 'test_nfs7_*.py' -v
 """
 from pathlib import Path
-import ast
 import ipaddress
 import json
 import re
 import tempfile
 import unittest
 
+import nfs7_fakescan as fakescan
 import nfs7_fixtures as fx
 import test_nfs7_window as W
 
@@ -285,108 +285,125 @@ class HelperConsistency(unittest.TestCase):
         self.assertNotEqual(fx.udev_lan('/etc/x.link').splitlines(), raw_section('rocky-extra.txt', 'udev naming'))
 
 
-# Text that marks host output (f3, Rocky, the guest, the rehearsal namespace):
-# the orchestrator's markers (nmcli, udevadm, link/ether, network0_) and the
-# forms the earlier fakes invented.
-HOST_MARKERS = ('nmcli', 'udevadm', 'link/ether', 'network0_', 'network1_', 'bhyve devices', 'bhyve options',
-                'Running (', 'v_free_count', '.el9', 'inet ', 'tcp4', '1K-blocks', 'Status: ', 'mac=', '58:9c:fc',
-                'ID_NET_', 'enp0s', 'Transaction', 'nfs-utils-', ' - nfs ', ' - xfs ', 'DATASTORE', 'kernel-core',
-                'GENERAL.', 'mtu ', 'scope global', 'netmask', 'member: ', 'table inet', 'standard vm-',
-                'vm-hfs', 'MACAddress=')
-HEADER = re.compile(r'(^|\n)== ')
-COMMANDS = ('nmcli', 'udevadm', 'ip', 'nft', 'vm', 'sysrc', 'dnf', 'rpm', 'ifconfig', 'pfctl', 'doas', 'lsinitrd')
-# Assignments the scan skips: command patterns (READ_ONLY*), the scan's own
-# markers and its probe.
-SCANNER_OWN = ('READ_ONLY', 'HOST_MARKERS', 'PROBE')
-# A case pattern of a fake script: the command line the tool sends.
-CASE_PATTERN = re.compile(r'(?m)^"(.*)"\*?\)')
-# What a %s in an expected message stands for in the tools' text: a shell or
-# awk variable.
-TOOL_VAR = r'(?:" )?\$(?:\w+|\{[^}]*\})'
-WINDOW_TESTS = sorted(p.name for p in HERE.glob('test_nfs7_*.py')) + ['test_nfs_scripts.py']
+# The NFS7 window tests: their fakes answer only through nfs7_fixtures.
+WINDOW_TESTS = sorted(p.name for p in HERE.glob('test_nfs7_*.py'))
+
+# The probe (task h65): one hand-written host answer per sink the scan
+# knows, each on a line marked "plant", beside forms a fake may use (lines
+# marked "allowed"). The scan must report exactly the plants' lines.
+PROBE = r"""
+import base64
+import textwrap
+import nfs7_fixtures as fx
+import test_nfs7_probe_other as O
+from test_nfs7_probe_other import UNAME
+from somewhere_unscanned import ANSWER
+RUN = 'nfs7-20261218-r9'
+LOG = 'echo "$(basename "$0") $*" >> "$FAKE/calls"\n'
+PROBE_FAKES = {
+    'udevadm': LOG + 'echo ID_NET_NAME=enp0s5',  # plant: a shell fake prints it
+    'sysctl': LOG + 'cat "$FAKE/forwarding" 2>/dev/null || echo 0',  # plant: a default answer
+    'ip': LOG + 'case "$*" in "-o link show") echo "2: enp0s5: mtu 1500" ;; esac',  # plant: in a case branch
+    'lsinitrd': LOG + 'cat <<END',  # plant: a heredoc
+    'nmcli': LOG + 'cat "$FAKE/nm"; echo "$1" >> "$FAKE/conns"',  # allowed: the store, an argument
+    'dnf': LOG + 'echo 42 > "$FAKE/dnf-id"',  # plant: a literal into the store
+}
+SSH = '''#!/usr/bin/env python3
+import sys
+cmd = sys.argv[-1]
+answers = {'who': ('root     pts/0', 0)}  # plant: an answer table
+if cmd in answers:
+    text, rc = answers[cmd]
+    print(text)
+print('FreeBSD hfs-test0')  # plant: printed directly
+print(open('/t/rec/' + cmd).read())  # allowed: the recorded answers
+'''
+LINK = '2: enp0s5: <UP> mtu 1500 link/ether 58:9c:fc:00:00:01\n'  # plant: a module constant
 
 
-def host_text_problems(path):
-    """String literals in PATH holding host output that is neither a recorded
-    excerpt nor built by nfs7_fixtures. Allowed: a substring of the
-    NFS7 recordings (docs/lab/results/20261218-nfs7*/), of a NOT_RECORDED or
-    RECORDED_FORMS entry, or of the tools' own text (commands, messages,
-    heredoc kinds); a command line (first word a host command) whose every
-    word is in the tools' text or the recording; a NOT_RECORDED or
-    RECORDED_FORMS key; an expected message whose lines are in the tools'
-    text with each %s standing for a variable. In a fake script the case
-    patterns (the commands it answers) are dropped first, if every literal
-    word of each is in the tools; the rest is scanned. Skipped: docstrings
-    and the SCANNER_OWN assignments."""
-    rec = RECORDING
-    tools = ''.join(p.read_text() for p in sorted(HERE.glob('nfs7-*')) + [HERE / 'vms.sh', HERE / 'rocky-iormesh-check.sh'])
-    built = ''.join(fx.NOT_RECORDED.values()) + ''.join(fx.RECORDED_FORMS.values())
-    keys = set(fx.NOT_RECORDED) | set(fx.RECORDED_FORMS)
-
-    def sent(pattern):  # every literal word of a case pattern is in the tools
-        return all(w in tools for w in pattern.split() if '$' not in w and '"' not in w and w != '*')
-
-    def tool_template(v):  # each line, %s as a variable, is in the tools
-        return '%s' in v and all(re.search(re.escape(l).replace('%s', TOOL_VAR), tools)
-                                 for l in v.split('\n') if l)
-    tree = ast.parse(path.read_text())
-    skip = set()
-    for n in ast.walk(tree):
-        body = getattr(n, 'body', None)
-        if isinstance(body, list) and body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
-            skip.add(id(body[0].value))
-        if isinstance(n, ast.Assign) and any(k in getattr(t, 'id', '') for t in n.targets for k in SCANNER_OWN):
-            skip.update(id(c) for c in ast.walk(n.value))
-    bad = []
-    for n in ast.walk(tree):
-        if not (isinstance(n, ast.Constant) and isinstance(n.value, str)) or id(n) in skip:
-            continue
-        v = n.value
-        if '$FAKE' in v or v.startswith('case "$*"'):
-            # A fake script: drop the commands it answers (when the tools
-            # send them); what is left is its own text and must be clean.
-            if all(sent(c) for c in CASE_PATTERN.findall(v)):
-                v = CASE_PATTERN.sub('', v)
-        if not (any(m in v for m in HOST_MARKERS) or HEADER.search(v)):
-            continue
-        own = v[len('heredoc:'):] if v.startswith('heredoc:') else v
-        words = v.split()
-        command = bool(words) and words[0] in COMMANDS and all(w in tools or w in rec for w in words)
-        if not (v in rec or v in built or own in tools or command or v in keys or tool_template(v)):
-            bad.append('%s:%d: %r' % (path.name, n.lineno, v[:120]))
-    return bad
+def lan():
+    return 'inet 10.20.0.123/24 scope global enp0s5\n'  # plant: a helper's return value
 
 
-# The probe: round 2's findings as they were written, plus hand-written output
-# hidden inside a fake script and a template the tools never print. Each
-# string below must fail the scan.
-PROBE = """LAN = 'echo 0123-uuid; echo "2: enp0s5    inet 10.20.0.123/24 brd 10.20.0.255 scope global enp0s5"'
-UDEV = 'echo ID_NET_NAME=enp0s5'
-CONF = 'loader="uefi"\\nnetwork0_type="virtio-net"\\n'
-LINK = '2: enp0s5: <UP> mtu 1500 link/ether 58:9c:fc:00:00:01'
-NM = 'nmcli connection modify 0123-uuid'
-FAKE_IP = 'case "$*" in\\n"-o link show") echo "2: enp0s5: mtu 1500" ;;\\nesac # $FAKE'
-FAKE_NM = 'case "$*" in\\n"-g GENERAL.HWADDR device show") cat "$FAKE/x" ;;\\nesac'
-TEMPLATE = 'inet %s scope global'
+class Probe:
+    def put(self, name, text):
+        (self.fake / name).write_text(text)
+
+    def test(self, phase):
+        (self.fake / 'nm').write_text('0123-uuid\n')  # plant: written directly
+        (self.fake / 'link').write_text(LINK)
+        (self.fake / 'addr').write_text(lan())
+        self.put('udev', fx.udev_lan().replace('99-default', '10-hfs-lan'))  # plant: an edit, through a parameter
+        (self.fake / 'snap').write_text(fx.vary(fx.snapshot(phase), sections={'vmm': ['rocky']}))  # plant: a generic edit
+        for name, text in (('route', 'default via 10.20.0.1 dev enp0s5\n'),):  # plant: a loop's tuple
+            (self.fake / name).write_text(text)
+        with (self.fake / 'conns').open('a') as f:
+            f.write('hfsnfs\n')  # plant: appended
+        (self.fake / 'udev').write_text(fx.NOT_RECORDED['udevadm (pinned)'])  # allowed: NOT_RECORDED
+        (self.fake / 'vm-list').write_text(''.join(l + '\n' for l in fx.section(fx.f3_a(), 'vm list')))  # allowed
+        (self.fake / 'chains').write_text(fx.nft_chains(priority='raw - 10'))  # plant: a helper's keyword text
+        (self.fake / 'zrepl').write_text(fx.FAULTS['zrepl: no push job'](fx.zrepl_dump()))  # allowed: a named fault
+        (self.fake / 'pf').write_text('%s\n' % fx.kernel())  # allowed: formatting only
+        (self.fake / 'rpre').write_text(fx.vary(fx.rocky_pre(phase), swap=10))  # allowed: a number
+        (self.fake / 'nm-match').write_text(O.NM_MATCH)  # another module's constant (planted there)
+        (self.fake / 'uname').write_text(UNAME)  # an imported constant (planted there)
+        (self.fake / 'who').write_text(ANSWER)  # plant: a name from a module the scan cannot read
+        (self.fake / 'kernel').write_text(textwrap.dedent('5.14.0-1.el9.x86_64\n'))  # plant: a call outside fx
+        (self.fake / 'guids').write_text(base64.b64decode('MTIzNDU2Cg=='))  # plant: a call outside fx
+        (self.fake / 'udev').write_text(fx.NOT_RECORDED.get('nope', 'ID_NET_NAME=enp0s5\n'))  # plant: a .get default
+        (self.fake / 'c').write_text(fx.render_section([['console', ['vnc 127.0.0.1:5901']]], 'console'))  # plant
+        (self.fake / 'r').write_text('\n'.join(fx.section([['uname', ['5.14.0-2.el9']]], 'uname')))  # plant
+        (self.fake / 'mountinfo').write_text(fx.mountinfo_pin('/m', server='10.9.9.9'))  # plant: helper keyword text
+        (self.fake / 'addr4').write_text(f'inet {phase} scope global\n')  # plant: an f-string
+        self.ans = 'root     tty1'  # plant: an attribute of self
+        (self.fake / 'tty').write_text(self.ans)
+        (self.fake / 'pin').write_text(fx.mountinfo_pin('/var/tmp/hfs-nfs7-%s/mnt-a' % RUN))  # allowed: a path
+        (self.fake / 'udev').write_text(fx.NOT_RECORDED.get('udevadm (pinned)'))  # allowed: a key
+        (self.fake / 'vm-list').write_text(fx.render_section(fx.f3_a(), 'vm list'))  # allowed: a recorded section
 """
-PROBE_FINDINGS = 8
+PROBE_OTHER = r"""
+NM_MATCH = 'enp*'  # plant: read by test_nfs7_probe.py as O.NM_MATCH
+UNAME = 'FreeBSD hfs-test0\n'  # plant: imported by test_nfs7_probe.py
+"""
+SCAN_PLANTS = 26
+
+
+def probe_lines(marker, text=PROBE, name='test_nfs7_probe.py'):
+    return [(name, i) for i, l in enumerate(text.splitlines(), 1) if '# ' + marker in l]
 
 
 class NoHandWrittenHosts(unittest.TestCase):
-    def test_window_tests_take_host_output_from_the_recording(self):
-        """Every window-related test file: no host output written by hand."""
-        self.assertIn('test_nfs7_tools.py', WINDOW_TESTS)
-        for name in WINDOW_TESTS:
-            with self.subTest(name):
-                self.assertEqual(host_text_problems(HERE / name), [])
+    """The window tests' fakes answer only through nfs7_fixtures: the loader
+    of the recorded real-host outputs (with NOT_RECORDED and RECORDED_FORMS)
+    or a named fault-input helper (FAULTS, FAULT_ANSWERS, the typed
+    builders). nfs7_fakescan.py checks it on the Python syntax trees (task
+    h65); it replaces the text-marker list of review rounds 2-4."""
 
-    def test_the_scan_catches_the_old_fakes(self):
-        """Round 2's findings, as they were written, fail the scan."""
+    def test_window_tests_take_host_answers_from_the_fixtures(self):
+        self.assertIn('test_nfs7_tools.py', WINDOW_TESTS)
+        self.assertIn('test_nfs7_window.py', WINDOW_TESTS)
+        self.assertEqual(fakescan.scan([HERE / n for n in WINDOW_TESTS], skip=['PROBE']), [])
+
+    def test_the_scan_reports_exactly_the_plants(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        old = Path(tmp.name) / 'old_fakes_probe.py'
-        old.write_text(PROBE)
-        self.assertEqual(len(host_text_problems(old)), PROBE_FINDINGS, host_text_problems(old))
+        probe, other = Path(tmp.name) / 'test_nfs7_probe.py', Path(tmp.name) / 'test_nfs7_probe_other.py'
+        probe.write_text(PROBE)
+        other.write_text(PROBE_OTHER)
+        found = fakescan.scan([probe, other])
+        lines = sorted({(f.split(':')[0], int(re.search(r':(\d+): ', f).group(1))) for f in found})
+        plants = probe_lines('plant') + probe_lines('plant', PROBE_OTHER, other.name)
+        self.assertEqual(len(plants), SCAN_PLANTS)
+        self.assertEqual(lines, sorted(plants), '\n'.join(found))
+
+    def test_the_scan_sees_every_kind_of_fake(self):
+        """From the window tests themselves: shell fakes in a fake dict, the
+        fake ssh (a Python program), and the answer files fakes read."""
+        s = fakescan.Scanner([HERE / n for n in WINDOW_TESTS], skip=['PROBE'])
+        self.assertTrue([t for m, _, t, own, body in s.fakes if m.name == 'test_nfs7_tools.py' and '$FAKE/ip-link' in t])
+        self.assertTrue([sub for _, _, sub, own in s.pyfakes if sub.name.endswith(':FAKE_SSH') and not own])
+        for name in ('udev', 'ss-111', 'ip-link', 'forwarding', 'snap', 'f3', 'r', 'units-first'):
+            self.assertIn(name, s.reads)
 
 
 # Each step in the phase state the plan has it in (section 1).

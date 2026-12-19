@@ -17,6 +17,7 @@ import (
 	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/emergency/hostreg"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/normalnode"
@@ -43,6 +44,10 @@ import (
 type serveOptions struct {
 	timeout, tick, maxBackoff, etcdTimeout time.Duration
 	restart                                bool
+	// guard is the launch-guard source of the emergency boot gate. No
+	// configuration sets it: the daemon has none until the broker store
+	// exists (C4), so outside tests every gated boot refuses at the guard.
+	guard hostreg.GuardReader
 }
 
 var defaultServeOptions = serveOptions{timeout: 30 * time.Second, tick: time.Second, maxBackoff: 30 * time.Second, etcdTimeout: 5 * time.Second}
@@ -63,8 +68,13 @@ type replicationServe struct {
 	roles    *normalnode.RoleConfig // the role state handed to Start
 	grants   *coord.Client          // all_origin_etcd grant client, or nil
 	admin    *adminService          // all_origin_admin socket, or nil
-	ready    bool                   // dial loop only
-	backoff  dialBackoff            // dial loop only
+	// emergency is the read-only registry of all_origin_emergency_control
+	// and boot the decision of all_origin_emergency_boot_gate (nil without
+	// their keys). The registry is opened before the node starts.
+	emergency *hostreg.Installed
+	boot      *hostreg.Boot
+	ready     bool        // dial loop only
+	backoff   dialBackoff // dial loop only
 
 	mu      sync.Mutex // guards lastErr (both loops report)
 	lastErr string
@@ -117,6 +127,9 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	if err == nil {
 		s.roles, err = serveRoles(s.journal)
 	}
+	if err == nil {
+		s.emergency, err = installEmergencyControl(ctx, c)
+	}
 	if err != nil {
 		return nil, s.closeJournal(err)
 	}
@@ -124,11 +137,11 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	s.node, err = normalnode.Start(ctx, normalnode.Config{ControlDir: c.ControlDir, Node: node, Loader: loader,
 		Transport: transport.Config{Local: local, Network: transport.TCP{}, Limits: transport.Limits{Message: 1 << 20, Queue: 64, Bytes: 4 << 20, Operations: 64},
 			MaxConnections: 16, Timeout: opts.timeout, Normal: true},
-		Replication: serveReplication(c, s.roles, grantReader(s.grants))})
+		Replication: serveReplication(c, s.roles, grantReader(s.grants)), Emergency: s.emergencyGate(c)})
 	if err != nil {
 		return nil, s.closeJournal(err)
 	}
-	if s.admin, err = startServeAdmin(ctx, c, s.node); err != nil {
+	if s.admin, err = startServeAdmin(ctx, c, s.node, s.emergency, s.boot); err != nil {
 		return nil, s.closeJournal(errors.Join(err, s.node.Close()))
 	}
 	s.serveRestart(ctx) // --restart only (task 355)
@@ -174,7 +187,7 @@ func (s *replicationServe) closeJournal(err error) error {
 	if s.journal != nil {
 		err = errors.Join(err, s.journal.Close())
 	}
-	return err
+	return errors.Join(err, s.emergency.Close())
 }
 
 // serveRoles is the serve path's role state: the empty committed baseline,
