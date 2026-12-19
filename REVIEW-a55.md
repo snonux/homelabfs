@@ -340,3 +340,132 @@ NON-BLOCKING:
 
 Verdict: PASS
 ```
+
+# Review of B7 for task a55 (one round)
+
+Reviewed: `claude/worker-card-task-vyp1va`, commits `3256510` and `992677f`
+on top of the undo evidence `9e60e98`. Only the B7 diff was reviewed
+(tools/lab and docs/lab; the branch also carries merges of main).
+Reviewer host (`uname -n`): `vm`.
+
+```text
+Review round 1 for task a55 (B7)
+Checks run:
+- ask info, crap-check.sh, shellcheck: not available here (B7 changed no
+  Go; the orchestrator runs shellcheck). bash -n nfs7-net.sh
+  nfs7-window.sh: OK.
+- Full tools/lab suite at 992677f (clean worktree): 1061 tests, 2 failures,
+  29 skipped. The 2 failures are the known test_nfs_scripts.HungServer
+  cases ("FAIL ss missing"). The chain test is green.
+- Red first: test_nfs7_r6undo against the old nfs7-net.sh and
+  nfs7-window.sh (9e60e98): 30 failures, with the real host's lines "FAIL
+  slot check: want exactly one virtio-net (network0), found: 0:5:0 0:5:1"
+  and "RESULT STOP undo-w3 (dry run: nothing to roll back)".
+- Mutants on the tools (15, all killed). The worker's six: no undo-check
+  call (6 failures); M0_LIVE off (3); network1 slot equality off (3); ssh
+  check off (1); rocky.conf delta check off (3); G1 copy check off (1).
+  Mine: two-NIC count off; a begun rollback accepted; copy SHA not compared
+  with --conf-sha; absent switch accepted; undo_free off; window steps
+  allowed before undo-w3; two folders for one run accepted; G1's --conf-sha
+  comparison off; undo-check accepting --apply.
+- Mutants on the list (2, both caught): an entry removed fails
+  test_every_command_is_recorded_or_listed; an entry added that the chain
+  does not send fails test_no_listed_command_has_a_recording.
+- Probe: `cleanup` and `rollback` in a folder whose journal has
+  `intent undo-w3`: both run, rc 0, not refused (see BLOCKING 1).
+- Docs at 992677f: check_readme_size, check_doc_size --base origin/main,
+  doc_index check, check_links --live and the tools/docs unittest: all OK.
+  NFS7-r5-fixes.md 222 lines, 14283 bytes, with a summary block.
+
+The six points:
+1. MET. `status` prints the state and the slot list and judges nothing.
+   `undo-check` refuses --apply and passes only on: two virtio-net at
+   0:5:0 and the plan's 5:1 with no slot twice; rocky.conf = byte copy
+   plus W3's three keys; the copy's recorded and real SHA-256 = --conf-sha;
+   switch and bridge present; journal with switch-apply and nic-apply
+   rc=0 and no rollback begun. Each other state has a named failure and a
+   fault case. undo-w3 runs in D4's order: r5's evidence, snapshot, ssh,
+   pin, undo-check, W2's checks and stop, rollback, admission and start,
+   checks.
+2. MET. rollback_conf compares the copy with its record and with
+   --conf-sha before the "already equal" return, before the refusal while
+   Rocky runs and before `cp`; the dry run prints the PASS line. Only the
+   pin gate runs earlier.
+3. MET. The dry run calls rocky_start, which prints the projection:
+   available = M0 read now with Rocky running + 12 GiB, and stops if it is
+   not admitted.
+4. NOT MET in one part. Met: preflight and `run --step` are refused in an
+   undo folder; undo-w3 is refused in a folder with window steps;
+   from_evidence and W0's keep lookup refuse a run named by two committed
+   folders; no committed pair of folders shares a run name today. Not met:
+   see BLOCKING 1.
+5. MET. test_nfs7_chain walks undo-w3 (r6), W0-W9 and the rollback (r7)
+   from r5's recorded end, each dry run then apply. nfs7_recorded.py
+   takes answers only from the committed r6-undo files and matches on host,
+   state, command line and stdin SHA-256 (command only when there is no
+   stdin). The list is committed with a kind column, must equal what the
+   walk finds, and may not grow against the base revision. Fake answers
+   are reported as ASSUMED per step; the dry run of undo-w3 shows 5
+   RECORDED and 5 ASSUMED.
+6. The worker's strict reading is right as the default. Using an earlier
+   window's read for a state after undo-w3 would assert that undo-w3
+   restores that state, which nothing has proven on the lab. Of the 41 I
+   checked 11 against r5's files:
+   - guest `uname -a` at W5 (W5/uname.txt): raw output, and the guest does
+     not depend on Rocky's or f3's leftovers. Could be used safely.
+   - f3 snapshot heredoc at W1b, W2 and W5b (W1b-admission.txt,
+     W2-after.txt, W5b-admission.txt): the heredoc reads vm list, vmm,
+     swap, memory, daemons and port 32049 only, none of which the
+     leftovers touch. Usable with low risk, but only if "same step of an
+     earlier window" is accepted as the same state.
+   - Rocky `uname -r` after a reboot: depends on the kernel only; r5 holds
+     it raw in W5b-rocky-after.txt. Low risk under the same condition.
+   - iormesh check (W2-iormesh.txt): holds a time stamp, PIDs and counts,
+     so it is exact for one boot only. Not usable.
+   - the devices line at W5b: W5b-slots.txt is the driver's parsed list,
+     not the grep's raw output, and the log will have more starts. Not
+     usable.
+   - `ip -br link` at W5b (W5b-links.txt): read with NetworkManager's
+     profile active; the card's state without it is B6's open point. Not
+     usable.
+   - zrepl dump: changes with time, not with the step. Not usable.
+   - `who`, `true`, `test -e ...PINNED`: no raw output was recorded.
+   So at most five entries could be taken, none of them a check that
+   decides a step. Leaving them listed loses nothing.
+
+BLOCKING:
+1. tools/lab/nfs7-window.sh:1758 (`cleanup`) and :1752 (`rollback`): these
+   two window actions are not guarded by undo_free. With a journal holding
+   `intent undo-w3`, `cleanup` runs W9 and `rollback` runs the rollback
+   chain under the undo run's name. docs/lab/NFS7-r5-fixes.md D4 says "The
+   driver refuses W0-W9 in a folder whose journal has undo-w3", which is
+   false for W9. With --apply, W9 calls `nfs7-rocky.sh pin-check` and
+   `rollback --run <undo run> --apply`, which make a keep directory for the
+   undo run on Rocky, against "RUN gets no keep or run directory"; the next
+   W0 then stops on it. To see it: test_nfs7_r6undo.OneRunOneFolder with
+   the journal of test_window_steps_refused_in_undo_w3s_folder, then
+   `main cleanup` and `main rollback`: rc 0, no refusal. The test covers
+   preflight and W1 only. Wanted: undo_free in both actions and the two
+   cases in that test, or D4's sentence narrowed to what the driver does.
+
+NON-BLOCKING:
+- Both folder guards read the journal, which only an apply writes. After
+  an undo-w3 dry run alone a window step is still accepted in that folder,
+  and after a W0 alone (never journaled) undo-w3 is accepted. Mixing is
+  caught at the first apply of the other kind, so it fails closed. The
+  test for the reverse case uses a journal with `intent W0`, a line the
+  real W0 never writes; `intent W1` would be the real case.
+- test_the_list_only_shrinks compares the number of entries, not the set.
+  Every tool edit changes the SHA in the keys, so a set comparison is not
+  possible as designed; the other two tests keep the list equal to what
+  the walk finds.
+- KEEP_PY's evidence lookup now loads every docs/lab/results/*/plan.json.
+  One unreadable or non-object plan.json in any results folder would stop
+  every W0 keep check. Fail closed; all are readable today.
+- undo-check prints the bridge members but does not require tap1 while
+  Rocky runs; the rollback's own member check covers the destroy.
+- Still not proven on the lab: undo-w3's apply, and every state after it
+  (14 states, 506 of the 511 list entries are applies or reads after one).
+
+Verdict: BLOCKED
+```
