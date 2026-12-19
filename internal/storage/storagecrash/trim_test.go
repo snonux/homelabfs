@@ -35,12 +35,12 @@ func trimCases() []crashCase {
 			cs = append(cs, crashCase{Hook: h, Nth: k, Arm: armLive, Seed: 1, Ops: ops, Reuse: true, Trim: true})
 		}
 	}
-	// A kill between a payload pwrite and its sum update, after trims:
-	// the redo merges the torn block (no rebuild to fall back to).
-	for _, h := range []failpoint.Name{failpoint.StoragePayloadWritten, failpoint.StorageSumUpdated} {
-		for _, k := range []uint64{4, 31} {
-			cs = append(cs, crashCase{Hook: h, Nth: k, Arm: armLive, Seed: 3, Ops: 140, Reuse: true, Trim: true})
-		}
+	// A kill after a payload's sum update, after trims: file and sums
+	// agree, the redo ends in the journal's state. A kill between the
+	// pwrite and the sum update is not a case here: with Trim on it leaves
+	// a volume that refuses to open (S6a; TestTrimKillMidRewriteFailsClosed).
+	for _, k := range []uint64{4, 31} {
+		cs = append(cs, crashCase{Hook: failpoint.StorageSumUpdated, Nth: k, Arm: armLive, Seed: 3, Ops: 140, Reuse: true, Trim: true})
 	}
 	for _, h := range []failpoint.Name{failpoint.RecoverIndexOpened, failpoint.RecoverAnchored, failpoint.RecoverRedoCommitted, failpoint.RecoverServing} {
 		cs = append(cs, crashCase{Hook: h, Nth: 1, Arm: armRecover, CutNth: 97, Seed: 1, Ops: ops, Reuse: true, Trim: true})
@@ -251,52 +251,64 @@ func TestTrimLostCommitAndStaleIndex(t *testing.T) {
 	if err := n.start(0); err != nil {
 		t.Fatal(err)
 	}
-	var (
-		held    *failpoint.Activation
-		copied  = make(chan storage.Committed, 1)
-		stopped *failpoint.Activation
-		p       storage.Committed
-	)
+	// Record P's copy must not roll back a sum whose payload bytes stay:
+	// the index syncs every transaction while Reuse is on (K18), so a lost
+	// commit loses catalog records, never such a sum, and a copy that did
+	// would be damage, which the redo refuses (S6a). A command in flight
+	// when commit P+1 is held at C3 finishes after the copy, so from the
+	// hold on the workload only creates empty files: their redo over the
+	// kept store writes no payload block.
 	runRound(t, n, 0, 21, 160, want, func() bool {
 		c := n.service.Status().Catalog
-		if held == nil && storage.MarkSequence(c.NextFloor) > storage.MarkSequence(c.Floor) && storage.MarkSequence(c.NextFloor) > storage.MarkSequence(n.service.Trim().Anchor) {
-			var err error
-			if held, err = ctl.Enable(failpoint.StorageCommitFloorChosen, failpoint.Rule{Action: failpoint.Block}); err != nil {
-				t.Fatal(err)
-			}
-			go func() {
-				<-held.Triggered()
-				// Commit P+1 waits at C3: record P is the durable one and the
-				// committer has no write transaction open.
-				rec := n.service.Status().Catalog
-				raw, err := os.ReadFile(indexDB)
-				if err == nil {
-					err = os.WriteFile(saved, raw, 0o600)
-				}
-				if err != nil {
-					panic(err)
-				}
-				held.Release()
-				copied <- rec
-			}()
-		}
-		if held != nil && stopped == nil {
-			select {
-			case p = <-copied:
-			default:
-			}
-		}
-		if storage.MarkSequence(p.NextFloor) != 0 && stopped == nil && storage.MarkSequence(n.service.Trim().Anchor) >= storage.MarkSequence(p.NextFloor) {
-			var err error
-			if stopped, err = ctl.Enable(failpoint.StorageTrimBeforeUnlink, failpoint.Rule{Action: failpoint.ReturnError, Err: errors.New("test: no more trims")}); err != nil {
-				t.Fatal(err)
-			}
-			return true // only commit P+1 (and the clean stop's) will be lost
-		}
-		return false
+		return storage.MarkSequence(c.NextFloor) > storage.MarkSequence(c.Floor) && storage.MarkSequence(c.NextFloor) > storage.MarkSequence(n.service.Trim().Anchor)
 	})
+	held, err := ctl.Enable(failpoint.StorageCommitFloorChosen, failpoint.Rule{Action: failpoint.Block})
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := make(chan storage.Committed, 1)
+	go func() {
+		<-held.Triggered()
+		// Commit P+1 waits at C3: record P is the durable one and the
+		// committer has no write transaction open.
+		rec := n.service.Status().Catalog
+		raw, err := os.ReadFile(indexDB)
+		if err == nil {
+			err = os.WriteFile(saved, raw, 0o600)
+		}
+		if err != nil {
+			panic(err)
+		}
+		held.Release()
+		copied <- rec
+	}()
+	var p storage.Committed
+	for i := 0; ; i++ {
+		select {
+		case p = <-copied:
+		default:
+			if i == 5000 {
+				t.Fatal("commit P+1 never reached C3")
+			}
+			o := op{Kind: "create", Name: fmt.Sprintf("r0-pad%04d", i)}
+			if err := n.run(o, func(string) {}, func() {}); err != nil {
+				t.Fatalf("pad %d: %v", i, err)
+			}
+			o.applyTo(want)
+			continue
+		}
+		break
+	}
+	// Commit P+1's T2 runs after the release; then no more trims, so only
+	// commit P+1 (and the clean stop's) will be lost.
+	for deadline := time.Now().Add(time.Minute); storage.MarkSequence(n.service.Trim().Anchor) < storage.MarkSequence(p.NextFloor) && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err = ctl.Enable(failpoint.StorageTrimBeforeUnlink, failpoint.Rule{Action: failpoint.ReturnError, Err: errors.New("test: no more trims")}); err != nil {
+		t.Fatal(err)
+	}
 	st := n.service.Trim()
-	if stopped == nil || storage.MarkSequence(st.Anchor) != storage.MarkSequence(p.NextFloor) {
+	if storage.MarkSequence(st.Anchor) != storage.MarkSequence(p.NextFloor) {
 		t.Fatalf("trim after record P (floor %d, next_floor %d): %+v", storage.MarkSequence(p.Floor), storage.MarkSequence(p.NextFloor), st)
 	}
 	if err := n.stop(); err != nil {
@@ -304,7 +316,7 @@ func TestTrimLostCommitAndStaleIndex(t *testing.T) {
 	}
 	n.close()
 	copyFile(t, saved, indexDB) // the commits after record P are lost
-	n, err := reopenReuse(t, v, false)
+	n, err = reopenReuse(t, v, false)
 	if err != nil {
 		t.Fatalf("lost commit after a trim: %v", err)
 	}
@@ -448,55 +460,68 @@ func TestTrimBoundsJournalAndRestart(t *testing.T) {
 	}
 }
 
-// TestRedoUnverifiedIsReported (S6, review k55s6 round 1 point 2): the
-// torn blocks a start's redo merges are shown in ReuseStatus, logged in
-// the start line and added to the exported process counter. A clean stop
-// reports zero in all three (what the lab power-cut test o55 checks on a
-// volume that was not killed mid-write).
-func TestRedoUnverifiedIsReported(t *testing.T) {
-	reopen := func(t *testing.T, v volume) (fsservice.ReuseStatus, []string, int64) {
-		t.Helper()
-		var lines []string
-		before := fsservice.RedoUnverifiedTotal()
-		n := attach(t, v, nil)
-		defer n.close()
-		n.v.Reuse = true
-		n.c.Logf = func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
-		if err := n.start(0); err != nil {
-			t.Fatalf("reopen: %v", err)
-		}
-		return n.service.Reuse(), lines, fsservice.RedoUnverifiedTotal() - before
+// TestTrimStartLine (plan 3 item 9): a start with Reuse on logs one line
+// with its reuse outcome; a clean stop of a trimmed volume reopens with
+// reused=true and no refusal.
+func TestTrimStartLine(t *testing.T) {
+	v, _ := trimmedVolume(t, 1, 120)
+	var lines []string
+	n := attach(t, v, nil)
+	defer n.close()
+	n.v.Reuse = true
+	n.c.Logf = func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
+	if err := n.start(0); err != nil {
+		t.Fatalf("reopen: %v", err)
 	}
-	check := func(t *testing.T, st fsservice.ReuseStatus, lines []string, added int64) {
-		t.Helper()
-		want := fmt.Sprintf("redo_unverified=%d", st.RedoUnverified)
-		if !st.Reused || len(lines) != 1 || !strings.Contains(lines[0], want) || added != int64(st.RedoUnverified) {
-			t.Fatalf("status %+v, log %q, counter +%d", st, lines, added)
-		}
+	st := n.service.Reuse()
+	if !st.Reused || st.Refused != "" || len(lines) != 1 || !strings.Contains(lines[0], "reused=true") {
+		t.Fatalf("status %+v, log %q", st, lines)
 	}
-	t.Run("clean stop", func(t *testing.T) {
-		v, _ := trimmedVolume(t, 1, 120)
-		st, lines, added := reopen(t, v)
-		check(t, st, lines, added)
-		if st.RedoUnverified != 0 {
-			t.Fatalf("clean stop: %d blocks merged unverified", st.RedoUnverified)
-		}
-	})
-	t.Run("killed between payload write and sum update", func(t *testing.T) {
-		var merged uint64
-		for _, k := range []uint64{4, 31} {
+}
+
+// TestTrimKillMidRewriteFailsClosed (S6a, the split of review k55s6 round
+// 3): a kill between a payload pwrite and its sum update, after trims,
+// leaves a block no sum covers. The redo does not merge it, and with a
+// floor set there is no genesis to rebuild from: the start fails closed.
+// No service, no new workspace, the killed one preserved, and the start
+// line names the refusal. This is why Trim stays off outside tests until
+// S6b (the torn-block exception with a durable L0).
+func TestTrimKillMidRewriteFailsClosed(t *testing.T) {
+	for _, k := range []uint64{4, 31} {
+		t.Run(fmt.Sprintf("hit=%d", k), func(t *testing.T) {
 			v := format(t, t.TempDir())
 			v.Reuse, v.Trim = true, true
 			c := crashCase{Hook: failpoint.StoragePayloadWritten, Nth: k, Arm: armLive, Seed: 3, Ops: 140, Reuse: true, Trim: true}
-			if _, err := crash(t, v, c); err != nil {
-				t.Fatalf("hit %d: %v", k, err)
+			rep, err := crash(t, v, c)
+			if err != nil || !rep.killed {
+				t.Fatalf("hit %d: killed %v, %v", k, rep.killed, err)
 			}
-			st, lines, added := reopen(t, v)
-			check(t, st, lines, added)
-			merged += st.RedoUnverified
-		}
-		if merged == 0 {
-			t.Fatal("no kill left a torn block for the redo")
-		}
-	})
+			if len(journalFiles(t, v)) == 0 {
+				t.Fatal("no journal")
+			}
+			before := latestWorkspace(v.Base)
+			var lines []string
+			n := attach(t, v, nil)
+			defer n.close()
+			n.v.Reuse = true
+			n.c.Logf = func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
+			err = n.start(0)
+			if err == nil || n.service != nil {
+				t.Fatalf("a volume killed mid-rewrite with Trim on opened: %v", err)
+			}
+			if !errors.Is(err, storage.ErrReuseRefused) && !errors.Is(err, storage.ErrIntegrity) {
+				t.Fatalf("start failed for another reason: %v", err)
+			}
+			t.Logf("refused: %v", err)
+			if got := latestWorkspace(v.Base); got != before {
+				t.Fatalf("workspaces %d -> %d: a rebuild ran with a floor set", before, got)
+			}
+			if err = checkPreserved(v, before+1); err != nil {
+				t.Fatal(err)
+			}
+			if len(lines) != 1 || !strings.Contains(lines[0], "reused=false") || strings.Contains(lines[0], `refused=""`) {
+				t.Fatalf("start line %q", lines)
+			}
+		})
+	}
 }

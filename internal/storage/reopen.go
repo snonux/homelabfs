@@ -208,22 +208,13 @@ func (s *Store) dropAllSums(id fsapi.ObjectID) error {
 // nothing to skip.
 func (s *Store) RecoverDone(ctx context.Context) error {
 	s.mu.Lock()
-	s.redo, s.redoCommit, s.redoLength = false, true, nil
+	s.redo, s.redoCommit = false, true
 	s.mu.Unlock()
 	if err := s.flushLayer(ctx, false); err != nil {
 		return err
 	}
 	_ = s.point(ctx, failpoint.RecoverRedoCommitted)
 	return nil
-}
-
-// RedoUnverified is the number of blocks the redo of this store merged
-// although their old bytes did not match their sums: a kill between a
-// payload pwrite and its sum update (S6, verifyPreImage).
-func (s *Store) RedoUnverified() uint64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.redoUnverified
 }
 
 // Point hits a named storage crash point from a caller that drives the
