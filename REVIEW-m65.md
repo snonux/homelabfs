@@ -332,3 +332,119 @@ Verdict: BLOCKED
 - BLOCKING 2: E2 and E5 cases named in section 4.
 Round-1 items 1-5 are fixed. Both open items are text and table changes.
 ```
+
+```
+Review round 3 (m65, S6b plan: eaa8564, round-2 fixes; 58d4e2b, the split)
+
+Checks run
+- Read the index, docs/design/Storage-core-S6b-plan.md, and its three parts:
+  01-scope-rule-l0.md (258 lines), 02-kill-points-harness.md (242) and
+  03-probes-bounds-commits-questions.md (194).
+- Docs checks in a scratchpad worktree at 58d4e2b:
+  - `split_doc.py verify`: Storage-core-S6b-plan OK. 35 kept plus 660
+    moved lines equal the 695 source lines at eaa85645, in 3 parts. Every
+    old anchor resolves, and the links in 8 files resolve. The split lost
+    nothing.
+  - Nine other FAIL lines come from the Takeover, Replication-protocol and
+    Simulation splits. The same nine FAILs show on origin/main (1c0a57ef),
+    and this branch touches none of those files. Pre-existing, not
+    blocking.
+  - `doc_index.py check`, `check_doc_size.py` and `check_links.py --live`:
+    OK. The tools/docs unittests: OK.
+- Code: checkpoint records are written in one place only,
+  internal/storage/committer.go:127 (Put Meta/StateKey). A key put in "every
+  commit Update that writes a record" therefore reaches every record.
+- Reused from round 2: checkExisting (bolt.go:93-110) refuses any bucket
+  the layout does not know with ErrVersion.
+
+Item 2: E2 and E5 named cases: FIXED.
+- E2: `sum-updated#4/live/reuse/trim` and `#31` (existing, floor set),
+  expected "opens; count 0".
+- E5: one case per listed point (the four `commit-floor-chosen` cases, and
+  `commit-pages`, `commit-meta`, `commit-reread`, `layer-dropped`, `cut`,
+  `apply-overlay-built`, `apply-merged`, `before_apply#13` and
+  `after_apply#13` with /live/trim), expected "opens".
+- E5's E1 and E3 tails are made certain by the new `held` arm, at five
+  commit points held at `payload-written` and two held at `truncate-cut`,
+  with "count ≥ 1".
+- `held` cannot pass falsely: verdict fails the case unless the held point
+  was reached when the kill came.
+- Every row in section 3 now has a case in section 4 (U3 aside; see
+  item 1).
+
+Item 1: upgrade in the middle of an S6a redo.
+- U1 does what it claims. Ways I tried to break it:
+  - An S6a record with a suffix: the key is missing or stale, so U1
+    refuses.
+  - A downgrade, S6a commits, then an upgrade: the key is stale, so U1
+    refuses.
+  - S6a killed mid-redo of its own record: U1 refuses.
+  - A clean S6a stop with an empty suffix: opens, and the next commit
+    writes the key (U2).
+  - S6b killed mid-redo, then a downgrade: the redo bucket makes S6a refuse
+    (ErrVersion).
+  - The Meta key lost to damage: U1 refuses (fail closed).
+  - S6b's own records always carry the key, because the one writer,
+    committer.go:127, puts it in the same Update. The K5 case catches a P+1
+    without the key.
+  - U1 runs after R5 and before any write.
+  - The cases (`plant/upgrade-from-s6a`, `-clean`, in-process
+    TestUpgradeFromS6aRedoRefused) and M-n pin U1.
+  - Lemma 1 is restated for S6b redos, and Q20 states the fsync and
+    one-dataset property with the ZIL caveat. Both are correct now.
+- The gap (U3, Q21): S6b writes record P with the key, then a SIGKILL or
+  power cut in the normal run leaves a suffix. A downgraded S6a starts a
+  redo of P and is killed. Back on S6b: no bucket, the key equals P, and
+  the suffix is not empty, so U1 passes. Lemma 1 is false again for this
+  state, with the power-cut exposure from round 2.
+- Judgement: not acceptable as procedure only. Close it in code.
+  - Q21's premise, "No marker that S6a never writes can show it", is
+    false. The plan already uses a marker that S6a cannot get past: the
+    refusal of an unknown bucket. A marker does not have to be read by
+    S6a; S6a only has to be stopped from opening.
+  - The fix is cheap and uses the same mechanism as the redo bucket, so it
+    is fail closed.
+
+BLOCKING
+1. Close U3 in code.
+   - The guard: an optional bucket (e.g. `s6b-open`) that is present
+     whenever S6b holds a floored epoch whose suffix may be non-empty.
+     - It is put in the first floored record commit's Update.
+     - It is deleted only in the Update of a commit that leaves the suffix
+       empty, at a clean S6b stop.
+   - The effect: after any S6b crash the bucket remains, and an S6a binary
+     refuses the index (checkExisting, ErrVersion). An S6a redo over an S6b
+     record can then never start.
+   - After a clean S6b stop the bucket is gone. S6a may open, and anything
+     it commits leaves `s6b-epoch` stale, which U1 already catches.
+   - Remedy text: "start S6b to a clean stop, then downgrade". This is the
+     same remedy the redo bucket uses.
+   - The bucket must be deleted only in a commit with an empty suffix.
+     Deleting it at Close with a suffix left would reopen the gap.
+   - Plan changes:
+     - Rewrite U3 as "S6a refuses (ErrVersion), every file kept".
+     - Add a case such as `plant/downgrade-after-crash`: after a mid-run
+       kill under S6b, the S6a layout refuses and the files are unchanged.
+       Add a second case: after a clean stop it opens.
+     - Add a mutant: the guard bucket deleted with a suffix left, or never
+       written. It must die.
+     - Make Q21 a code rule and drop "procedural".
+     - Add the bucket to TestLayoutOptionalRedoBucket's list (Optional,
+       skipped by Recount).
+   - If the worker shows that this cannot be done, the default stays fail
+     closed: S6b refuses a floored start when it cannot rule out U3. It
+     cannot rule it out, so a procedural-only rule is not the safe default.
+
+NON-BLOCKING
+- E2 expects "count 0". That holds only while payload writes are serialized
+  on one worker. If a concurrent torn block ever appears at that kill, the
+  case fails red, not falsely green. Keep "count 0", but say why it is
+  deterministic.
+- The pre-existing split_doc.py verify FAILs (Takeover/04,
+  Replication-protocol/05, Simulation/02) belong to their owners. They are
+  not this task's.
+
+Verdict: BLOCKED. One item: U3 must be closed in code with an
+S6a-refused guard bucket, plus its case and mutant. Round-2 item 2 is fixed,
+U1 is correct for every other shape, and the split lost nothing.
+```
