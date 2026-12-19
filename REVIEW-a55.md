@@ -576,3 +576,127 @@ NON-BLOCKING:
     about the scan's promise, not about a present cheat.
 Verdict: BLOCKED
 ```
+
+# Review of the real undo-w3 dry run, round 2 (a55-r6-undo at 3c66688)
+
+```text
+Review round r6-undo dry run 2 for task a55
+Checks run (worktree of 3c66688, host vm; nothing on the lab was touched):
+  - git diff origin/main 3c66688 -- tools/lab -> empty: the tools are
+    main's 5ba457f. sha256sum of plan.json = plan.sha256 = 8ad10298...5472;
+    nfs7-net.sh c48aa1ee, nfs7-window.sh b74501b9, vms.sh c22bafb3,
+    nfs7-rocky.sh 9a524da9, rocky-iormesh-check.sh bdf7f0c1 all equal
+    plan.json / round2/artifacts.txt.
+  - round 1's files at the top (undo-w3.log, pin-snapshot.txt,
+    pin-check.log, undo-w3-components.txt, artifacts.txt, replication.txt)
+    are unchanged against main; only README.md, plan.json, plan.sha256
+    changed there.
+  - python3 -m unittest test_nfs7_r6undo test_nfs7_chain test_nfs7_fixtures
+    at 3c66688 -> Ran 36, OK (the readers still read round 1).
+  - round2/undo-check.out is byte-equal to the log's lines from
+    "f3 state for" to "PASS undo-check" (diff empty).
+  - read undo_w3, rocky_start, rocky_start_projected, project_stopped,
+    admit_rocky, mem_available, pin_state, run_step (nfs7-window.sh) and
+    undo_check, rollback_conf (nfs7-net.sh) against the log.
+  - not run: shellcheck (not in this VM); no host command.
+
+1. D4 steps 0-5: MATCH, in order.
+   0: no message; r5's facts give conf_sha c101adf1...4c581 and kernel
+      5.14.0-741.35.1.el9_9.x86_64, r5's journal has W3, plan slot 5:1.
+   1: pin clear (round2/pin-check.log RESULT NOT PINNED), then undo-check:
+      slots 0:5:0 and 0:5:1 virtio-net, no third; the three network1 keys;
+      journal switch-apply, nic-copy (c101adf1), nic-apply, no rollback;
+      switch present, member tap1; "PASS undo-check". That is exactly the
+      post-W3 state D4 names, nothing more.
+   2: the stop line. 3: the rollback line. 4: admission line and the start
+      line. 5: the ssh/kernel/lan-check/boot-check line. RESULT PASS.
+2. G1: the rollback line carries --conf-sha c101adf1...4c581. The copy is
+   checked first: in the dry run inside undo-check (record = --conf-sha,
+   file = record, nfs7-net.sh:353-356); in the apply rollback_conf checks
+   it at :273-278, before the Rocky-stopped refusal (:283) and before cp.
+   G2: "admission: available 27713719528 bytes" is shown, with the line
+   that says how it was projected.
+3. O1: NON-BLOCKING, with one condition for the apply (item 5, step 2).
+   - The tool computes what the plan and D4 say: M0 + 12 GiB
+     (14828817640 + 12884901888 = 27713719528). The plan's premise is
+     what is wrong: on f3 Rocky's 12 GiB is mostly not counted as used
+     while it runs (free 6.33 GB + inactive 3.15 GB + ARC 5.87 GB = 15.35
+     of 16.88 GB physmem with Rocky running). So the projection adds
+     12 GiB that is already in M0.
+   - The apply does not use the projection. rocky_start with APPLY=1
+     reads a real snapshot after the stop and runs admit_rocky on it:
+     four guests and foreign VMs stopped, no vmm context, no daemon,
+     swap 0, real available >= 13 GiB, retried for MEM_WAIT. So an
+     unsafe start cannot pass, and a safe start is not refused.
+   - What the over-count can do: forecast "admitted" in the dry run (and
+     in a window's W0, plan section 2) when the real admission after the
+     stop will refuse. Then Rocky stays stopped, never forced: fail
+     closed for memory, but the forecast's purpose ("Rocky is never
+     stopped if it cannot be restarted") is not met. undo-w3 --apply has
+     no memory gate before the stop; the reviewed dry run is the gate.
+   - Here it holds without the +12 GiB: M0 alone is 14828817640 >=
+     13958643712 (13 GiB), margin 870 MB, and stopping Rocky can only
+     free memory. Hence the condition: M0 alone >= 13 GiB in a dry run
+     taken right before the apply.
+   - Later fix (not for this apply; plan section 2 and
+     rocky_start_projected): project available = M0 + what Rocky's bhyve
+     really holds (its RSS), not + 12 GiB; or require M0 >= 13 GiB.
+4. O2: cosmetic. project_stopped sets rocky's last field, so
+   "Running (51157)" becomes "Running Stopped" and awk rejoins the row
+   with single spaces. The projected file is read only by admit_rocky,
+   through vm_state_of ($NF = Stopped) and foreign_running (rocky is
+   excluded by name). No reader takes a column by position. No test or
+   recording reads undo-w3-admission-projected.txt.
+5. O3: how the apply must be run. Use sub-folders; do not move round 1
+   (that needs reader changes and another review). The driver appends to
+   $E/undo-w3.log and $E/pin-check.log and overwrites $E/pin-snapshot.txt,
+   so E must not be the top folder. from_evidence and W0's keep check
+   look only at docs/lab/results/*/plan.json one level deep, so a
+   sub-folder with a copy of the plan is not a second folder for the run.
+   From the repo root of a checkout of 3c66688 (tools = plan hashes):
+     T=docs/lab/results/20261219-nfs7-r6-undo
+     # step 1: the reviewed plan, copied, never re-planned
+     mkdir "$T/round3-dry" "$T/apply"
+     for d in round3-dry apply; do cp -p "$T/plan.json" "$T/plan.sha256" "$T/homelabfs.bin" "$T/$d/"; done
+     sha256sum "$T/apply/plan.json"     # must be 8ad10298dfc62fe84f03c0a41427b36a1dffd620c4e1f681a58114eab8535472
+     # step 2: a fresh dry run right before the apply (read-only)
+     tools/lab/nfs7-window.sh undo-w3 --run nfs7-20261219-r6 --from nfs7-20261218-r5 --evidence "$T/round3-dry"
+     #   go on only if: rc 0, RESULT PASS undo-w3, the same PASS undo-check
+     #   line, and the number before "+ 12 GiB" is >= 13958643712
+     # step 3: the apply
+     tools/lab/nfs7-window.sh undo-w3 --run nfs7-20261219-r6 --from nfs7-20261218-r5 --evidence "$T/apply" --apply
+     # step 4: prove round 1 is untouched, keep B7's folder guard at the top
+     git diff --exit-code 3c66688 -- "$T/undo-w3.log" "$T/pin-snapshot.txt" "$T/pin-check.log" "$T/undo-w3-components.txt" "$T/artifacts.txt" "$T/replication.txt" "$T/plan.json" "$T/plan.sha256"
+     cp -p "$T/apply/journal" "$T/journal"   # top folder then refuses W0-W9 for r6 (undo_free reads $E/journal)
+     # step 5: commit without the binaries (.gitignore covers *.bin only one level deep)
+     rm "$T/round3-dry/"*.bin "$T/apply/"*.bin    # inside the repo; or git add the files by name
+     git add "$T/round3-dry" "$T/apply" "$T/journal" "$T/README.md"
+   If the apply stops, keep everything as it is (failed resources are
+   preserved) and report; do not rerun in the same sub-folder.
+6. The 5 'read' rows: fit to move into the recordings.
+   - Commands equal the list rows byte for byte (rows 12, 13, 14, 138,
+     139 of nfs7-unrecorded.txt, state "r5 end (r6-undo dry run,
+     2026-12-19)"), stdin SHA prefixes bdf7f0c132a4 and c48aa1ee682d
+     equal the tools.
+   - undo-check (rc 0, round2/undo-check.out) and the iormesh check
+     (rc 0, round2/undo-w3-iormesh.txt) have the driver's own output.
+   - true (rc 0, empty), who (rc 0, empty) and test -e (non-zero, empty)
+     follow from the driver's control flow in undo-w3.log, which is the
+     primary source. Only test -e's exact rc 1 rests on the hand repeat
+     of 08:32:22Z, for which no raw transcript is committed.
+BLOCKING: none
+NON-BLOCKING:
+  - O1's later fix above; W0's rule in plan section 2 has the same premise.
+  - host-answers.txt: name the driver's control flow as the source for
+    rows 1, 2, 4 and say that rc 1 (not just non-zero) is from the hand
+    repeat. In the recording, round2/undo-w3-iormesh.txt has a time line
+    and a process count that will differ in any later read.
+  - pin_state treats any non-zero rc of the f3 `test -e` as "no marker",
+    an ssh failure (255) included. The snapshot over the same ssh one
+    line before succeeded, so not a finding for this run; worth a look
+    in the next tool change.
+  - The README's round-2 table says the byte copy "was checked in
+    undo-check": true; the log has no separate "PASS byte copy" line in a
+    dry run, the SHA is in the PASS undo-check line.
+Verdict: PASS (the --apply may run as specified in item 5, steps 1-5)
+```
