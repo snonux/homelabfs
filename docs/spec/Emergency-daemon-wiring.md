@@ -78,7 +78,7 @@ Defaults and consequences:
   malformed: "no launch id configured". Never the hostname, the machine ID,
   a PID or another file (owner default, 2026-12-18).
 - **Guard.** The daemon has no launch-guard source until the broker store
-  exists (C4), and the guard is checked before the phase. So outside tests
+  exists (C4, below), and the guard is checked before the phase. So outside tests
   **every start with the boot-gate key refuses**, a normal one included.
 - **Witness** (`homelabfs.emergency-witness/1`, canonical JSON: registry,
   revision, control length and digest, guard revision). Replaced by
@@ -90,6 +90,34 @@ Defaults and consequences:
   normal mode. How a grantee's session is bound is C7's question.
 - No enrollment tool exists; no lab run enrolls a registry until a reviewed
   fill says where it lives (plan Q2).
+
+## C4 is not written: three decisions it needs
+
+Plan step C4 (the pinned form-2 LaunchEvidence verifier and a read-only
+guard reader) was stopped before any code. Its accept path needs three
+mappings that no spec defines, and for each the only safe default is to
+keep refusing, which is what the daemon does today
+(`DefaultLaunchEvidenceVerifier`, `ErrNoGuardSource`). Found 2026-12-18.
+
+1. **One attestation, several old launches.** A `native-vm-stop-v1`
+   request names one `Target` (one VM, one launch), and the signed
+   attestation embeds that one request
+   ([Takeover](Takeover/09-v1-authority-and-fence.md)). A LaunchEvidence
+   carries one `attestation` Artifact but must cover every `old_launches`
+   entry of its Plan, and a three-member Plan has at least two. No format
+   says how one Artifact proves several stops.
+2. **The cluster guard.** The frontier, the witness and each CAS bind one
+   `guard_revision` and `guard_sha256`. The broker keeps one tombstone per
+   VM (`guard/<vm>`), each with its own revision, and none for a VM that
+   was never fenced. No rule derives the one value from the many.
+3. **The form-2 request's `run` and `recovery`.** The strict codec pins
+   both. No text says which emergency identifiers they are (the binding's
+   run, the Plan's transition, or others).
+
+Until an owner decision fills these in, the verifier stays the refusing
+default and the daemon has no guard source, so every start with the
+boot-gate key refuses. C5 (approvals, replay, audit lines) does not depend
+on C4 and can proceed with the test-only guard seam.
 
 ## Tests
 
