@@ -17,6 +17,8 @@
 > and blocks the service on its next operation); Reuse of the store across
 > a restart (storage step S5 part 1, off by default: what a reuse trusts,
 > how each part is checked, and the fall back to a rebuild from genesis);
+> Journal trim (storage step S6, off by default: when a segment may be
+> unlinked, how a trimmed journal reopens, what the redo refuses);
 > Performance consequence and validation. This summary is not normative;
 > the text below decides.
 
@@ -483,15 +485,15 @@ With it on:
   | `index.db` and its checkpoint record | R1: format markers; `index.db` present and private; opened as an existing HFSIDX 2.0 file with no write; record CRC, version, a journal mark. D11 at every reuse: every catalog record recounted, derived records checked, totals and set digests equal to the record's. The service's own index verification at open runs as well. |
   | the record's journal mark | R3: a selected frame of this journal, same reference, same chain digest, slot count equal to the record's receipts. |
   | the journal | R2: complete verification from genesis (the floor is always none at S5). |
-  | payload blocks | Not at open. Verified on every read, including every block redo reads. |
+  | payload blocks | Not at open. Verified on every read, including every block redo reads, with Trim on or off. |
 
 - **Redo.** The selected effects after the mark are redone through the
   normal apply path in one layer, without a cut, and committed once at the
   journal's end (R7, R8). The suffix is bounded: at most 40,960 frames and
   ten intervals of bytes (R5). Without pre-image logs (not built in part 1),
   redo can meet a block that a lost interval changed in part. That block
-  fails its checksum, and the reuse is refused; redo never merges unverified
-  bytes.
+  fails its checksum, and the reuse is refused. Redo never merges
+  unverified bytes, with Trim on or off.
 - **Fall back.** Any refusal (a missing, stale, foreign or corrupt
   checkpoint, a mark not in this journal, a suffix over the bound, a redo
   failure) is `storage.ErrReuseRefused`. The store is closed without a commit.
@@ -503,6 +505,61 @@ With it on:
   full replay or nothing. `Service.Reuse()` reports the outcome and reason.
 - **Generation.** A reused workspace serves with a new generation (the
   caller's `Workspace.ID`), so handles from an earlier start stay stale.
+
+## Journal trim (storage step S6, task k55 part 2, 2026-12-18)
+
+Switch `storage.Config.Trim`, **off by default**; it requires `Reuse` (K2)
+and is turned on only in tests and through `nfsdev.OpenTrimming` (no daemon
+key). With it off nothing below applies. With it on
+([S5 plan](../design/Storage-core-S5-plan.md) 4 and 6.1):
+
+- **Floor.** Each record names a `floor` and a `next_floor`, both SEALs.
+  `next_floor` of record K+1 is the last SEAL at or below record K's mark;
+  record K+1's floor is record K's `next_floor` if every holder allows it,
+  so the floor trails the committed records by one (D4). The redo commit
+  raises nothing.
+- **When a segment is unlinked (T2).** Only after a commit whose record was
+  reread (C5) and whose layer was dropped, never for the redo commit, and
+  only closed segments ending at or below that record's floor, oldest
+  first, each followed by a directory sync, and only if the segment after
+  the floor starts with an OPEN naming the floor (`segment.TrimClosed`;
+  the only other unlink is recovery's abandoned rotation file). A failed
+  trim leaves the files for the next one.
+- **What a trimmed start trusts.** The journal starts after the kept
+  record's floor, or after its `next_floor` when the commit that raised
+  the floor was lost (R2). Leftovers of a cut-short trim at or below that
+  anchor are skipped. A journal that starts anywhere else is a stale index:
+  the start fails closed, with no rebuild (genesis is gone), and journal
+  and workspace stay as they are. The history, selection, operation IDs
+  and receipts (D3) are kept only for the retained window; a reference
+  below the floor is refused. An operation journaled again with the same
+  ID after its first apply left the window is no longer caught by a
+  receipt; the store refuses it by the kind's precondition (design
+  Storage-core.md 6.1), tested for create, unlink, rename, write,
+  truncate, setattr, link and reclaim (`TestDuplicateAfterTheWindowIsRefused`).
+- **Redo over a payload ahead of the record.** The killed run can have
+  applied operations the record does not cover. With Reuse on, the redo
+  verifies each block it reads against the sums with the file's own length,
+  and a Reclaim whose payload is already gone succeeds. A Write or Truncate
+  whose payload is missing recreates it empty only when the object has no
+  sum record (the trace of a Reclaim the killed run applied: it drops every
+  sum before it unlinks); a missing payload whose object still has sums is
+  a loss and is refused, with Trim on or off
+  (`TestRedoRefusesARemovedPayloadWithSums`). Any block that does not
+  match its sums is refused, with Trim on or off: a torn block (a kill
+  between the payload write and the sum update) and a loss alike
+  (`TestRedoRefusesATornBlock`, `TestRedoRefusesALostPayload`,
+  `TestRedoRefusesALossAnEarlierRedoHides`).
+- **Consequence (S6a).** With Reuse alone a refusal rebuilds from genesis.
+  With Trim on there is no genesis: a kill in the middle of a rewrite can
+  leave a volume that refuses to open (`TestTrimKillMidRewriteFailsClosed`).
+  Trim must not be turned on outside tests until S6b (the torn-block
+  exception with a durable L0) is merged. The requirement that reopen time
+  stays bounded also stays open until S6b.
+- **Refused while Trim is on (K9).** The controlled cut, its journal info
+  and the controlled suspend, and `Store.Export` once receipts were trimmed
+  (image 1.0 needs every receipt).
+- **Defaults.** 8 MiB segments and a 512 MiB journal window when unset.
 
 ## Performance consequence and validation
 

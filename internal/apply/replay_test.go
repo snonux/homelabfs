@@ -43,6 +43,15 @@ type fixture struct {
 	names       map[string]record.EntryState
 	next        uint64
 	journalHook func(string) error
+	// journaled is every record append wrote, in order (the duplicate
+	// tests of duplicate_test.go journal some again).
+	journaled []journaledRecord
+}
+
+type journaledRecord struct {
+	id       fsapi.UUID
+	payload  any
+	selected bool
 }
 
 func uid(n uint64) fsapi.UUID {
@@ -129,6 +138,7 @@ func (f *fixture) authority() record.Authority {
 }
 func (f *fixture) append(id fsapi.UUID, p any, selected bool) record.FrameRef {
 	f.t.Helper()
+	f.journaled = append(f.journaled, journaledRecord{id, p, selected})
 	receipt, err := f.writer.Append(f.t.Context(), record.Record{Header: f.header(id), Payload: p})
 	if err != nil {
 		f.t.Fatal(err)

@@ -1,0 +1,246 @@
+"""The whole NFS7 chain from r5's recorded end state (B7, observer condition).
+
+In order, each step's dry run and then its apply:
+- undo-w3 --from r5, in its own run (nfs7-20261219-r6);
+- the window in the next run (nfs7-20261219-r7): W0, W1, W1b, W2, W3, W4,
+  W5, W5b, W5c, W6, W7, W8, W9 (cleanup);
+- the rollback.
+
+The start is r5's end as recorded: f3 and Rocky's reads are r5's end
+(nfs7_fixtures f3_r5_end and rocky_r5_end: the second card, the NM profile
+and the switch present), and the f3 snapshot is the r6-undo dry run's.
+
+Every command sent to f3, Rocky or the guest is looked up in
+nfs7_recorded (answers taken from committed recordings, for the host state
+they read). A recorded answer is what the host answers. A command without
+one is UNRECORDED. It is listed with its host, state, stdin and exact
+command line in testdata/nfs7-unrecorded.txt, and test_every_command_is_recorded
+fails while that list is not empty. To let the chain go on and find every
+such command in one walk, the harness's existing fakes (test_nfs7_window's
+FAKE_SSH and FAKE_VMS) stand in for an unrecorded answer. A stand-in is
+never counted as an answer. Regenerate the list with
+HFS_NFS7_WRITE_UNRECORDED=1.
+"""
+from pathlib import Path
+import json
+import os
+import re
+import sys
+import unittest
+
+import nfs7_fixtures as fx
+import nfs7_recorded as rec
+import test_nfs7_keep as K
+import test_nfs7_window as W
+
+REPO = W.HERE.parent.parent
+UNDO, WIN, R5 = 'nfs7-20261219-r6', 'nfs7-20261219-r7', fx.R5
+LIST = W.HERE / 'testdata/nfs7-unrecorded.txt'
+GIT_KEYS = {k: v for k, v in K.GIT_ENV.items() if k.startswith('GIT_CONFIG_')}
+SSH_HOST = {'f3': 'f3', 'Rocky': 'root@rocky.lan', 'guest': 'root@172.31.253.11'}
+SNAP = (rec.UNDO_EV / 'pin-snapshot.txt').read_text()
+SNAP_STOPPED = re.sub(r'Running \(\d+\)', 'Stopped', SNAP).replace('== vmm\nrocky\n', '== vmm\n')
+WINDOW_STEPS = ['W1', 'W1b', 'W2', 'W3', 'W4', 'W5', 'W5b', 'W5c', 'W6', 'W7', 'W8']
+
+
+def read_only(e):
+    """W.read_only, with W3's second-copy read for any run."""
+    return W.read_only(e) or (e['stdin'] is None and re.fullmatch(
+        r'doas -n cat /var/tmp/hfs-nfs7-keep/nfs7-\d{8}-r\d+/rocky\.conf\.before', e['cmd']) is not None)
+
+
+def walk():
+    """Run the chain once. Returns the steps [(name, rc, output tail)] and
+    the calls [(step, state, entry, answer or None)]."""
+    h = W.Hosts(unittest.TestCase().addCleanup)
+    h.env.update(GIT_KEYS, REPODIR=str(REPO))
+    table = rec.answers(dict(os.environ, **GIT_KEYS))
+    for a in table:
+        a['host'] = SSH_HOST[a['host']]
+    (h.t / 'recorded.json').write_text(json.dumps(table))
+    (h.t / 'snap-running').write_text(SNAP)
+    (h.t / 'snap-stopped').write_text(SNAP_STOPPED)
+    (h.t / 'f3pre').write_text(fx.render(fx.f3_r5_end()))
+    (h.t / 'rpre').write_text(fx.render(fx.rocky_r5_end()))
+    h.world('running')
+    e_undo, e_win = h.t / 'e-undo', h.t / 'e-win'
+    (h.t / 'rec-state').write_text(rec.START)
+    steps, calls = [], []
+
+    def main(name, e, run, *args):
+        # The hosts' state moves at each change (FAKE_SSH, FAKE_VMS); each call carries the state it met.
+        (h.t / 'rec-step').write_text(name)
+        h.log()
+        p = h.bash('main "$@"', *(list(args) + ['--run', run, '--evidence', str(e)]))
+        for entry in h.log():
+            answer = None if entry['host'] == 'local' else rec.lookup(
+                table, entry['host'], entry['state'], entry['cmd'], None if entry['stdin'] is None else 'x', entry.get('sha'))
+            calls.append((name, entry['state'], entry, answer))
+        steps.append((name, p.returncode, (p.stdout + p.stderr)[-1500:]))
+        return p
+
+    def dry_and_apply(name, e, run, *args):
+        main(name + ' dry run', e, run, *args)
+        return main(name + ' apply', e, run, *(list(args) + ['--apply']))
+
+    for e, run in ((e_undo, UNDO), (e_win, WIN)):
+        e.mkdir()
+        main('plan ' + run, e, run, 'plan', '--bin', str(h.t / 'hbin'), '--nfsfront-test', str(h.t / 'nft'),
+             '--expect-slot', '5:1')
+    dry_and_apply('undo-w3', e_undo, UNDO, 'undo-w3', '--from', R5)
+    # Stand-ins for the reads after undo-w3: r6's start (nfs7_fixtures).
+    (h.t / 'f3pre').write_text(fx.render(fx.f3_r6_start()))
+    (h.t / 'rpre').write_text(fx.render(fx.rocky_r6_start()))
+    main('W0', e_win, WIN, 'preflight')
+    for step in WINDOW_STEPS:
+        dry_and_apply(step, e_win, WIN, 'run', '--step', step)
+    dry_and_apply('W9', e_win, WIN, 'cleanup')
+    dry_and_apply('rollback', e_win, WIN, 'rollback')
+    return steps, calls
+
+
+def kind(state, e):
+    """apply: the call changes a host; read-after-apply: a read in a state
+    only an apply makes; read: a read in a recorded state (recordable now)."""
+    if not read_only(e):
+        return 'apply'
+    return 'read' if state == rec.START else 'read-after-apply'
+
+
+def unrecorded(calls):
+    """The unrecorded calls, once each, per host: by state (in the order the
+    chain met them), then sorted, so poll timing never reorders the list."""
+    seen, rows, order = set(), {}, []
+    for step, state, e, answer in calls:
+        if state not in order:
+            order.append(state)
+        if answer is not None:
+            continue
+        host, row = list_row(step, state, e)
+        if (host, row.split('\t', 3)[3], state) in seen:
+            continue
+        seen.add((host, row.split('\t', 3)[3], state))
+        rows.setdefault(host, []).append((state, row))
+    return {h: [l for _, l in sorted(v, key=lambda r: (order.index(r[0]), r[1]))] for h, v in rows.items()}
+
+
+def list_row(step, state, e):
+    host = {'local': WORKSTATION}.get(e['host'], rec.HOSTS.get(e['host'], e['host']))
+    stdin = '-' if e['stdin'] is None else '%s@%s' % (e['stdin'], (e.get('sha') or '')[:12])
+    return host, '%s\t%s\t%s\t%s\t%s' % (state, step, kind(state, e), stdin, e['cmd'])
+
+
+WORKSTATION = 'workstation (vms.sh; its own ssh to f3 is not seen: vms.sh is replaced)'
+
+
+def key(host, row):
+    """An entry's identity: host, state, stdin and command (not the step)."""
+    state, _, _, stdin, cmd = row.split('\t')
+    return host, state, stdin, cmd
+
+
+def render_list(by_host):
+    lines = ['# NFS7 whole chain (test_nfs7_chain.py): the committed allowance of commands sent to a',
+             '# host with no recorded answer. A fake answers them, marked ASSUMED, never as recorded.',
+             '# Generated with HFS_NFS7_WRITE_UNRECORDED=1; do not edit by hand. It may only shrink',
+             '# against the base revision (HFS_NFS7_UNRECORDED_BASE, default origin/main). Columns, tab-separated:',
+             '# host state | first step | kind | stdin (tool or heredoc @ SHA-256 prefix) | exact command line',
+             '# kind: apply (changes a host), read-after-apply (a read in a state only an apply makes),',
+             '#       read (a read in a recorded state: recordable read-only now).',
+             '# Only "%s" has recordings so far.' % rec.START, '']
+    for host in sorted(by_host):
+        lines += ['## %s (%d)' % (host, len(by_host[host]))] + by_host[host] + ['']
+    return '\n'.join(lines)
+
+
+def parse_list(text):
+    """The list's entries as {key: row}."""
+    out, host = {}, None
+    for l in text.splitlines():
+        if l.startswith('## '):
+            host = re.sub(r' \(\d+\)$', '', l[3:])
+        elif l and not l.startswith('#'):
+            out[key(host, l)] = l
+    return out
+
+
+def base_list():
+    """The list at the base revision: None if the file is not there yet;
+    an unreadable revision fails (fail closed)."""
+    import subprocess
+    rev = os.environ.get('HFS_NFS7_UNRECORDED_BASE', 'origin/main')
+    env = dict(os.environ, **GIT_KEYS)
+    ok = subprocess.run(['git', '-C', str(REPO), 'rev-parse', '--verify', '-q', rev + '^{commit}'],
+                        capture_output=True, env=env)
+    if ok.returncode:
+        raise AssertionError('cannot read the base revision %s (HFS_NFS7_UNRECORDED_BASE)' % rev)
+    p = subprocess.run(['git', '-C', str(REPO), 'show', '%s:%s' % (rev, LIST.relative_to(REPO))],
+                       capture_output=True, text=True, env=env)
+    return (rev, parse_list(p.stdout)) if p.returncode == 0 else (rev, None)
+
+
+class Chain(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.steps, cls.calls = walk()
+        cls.by_host = unrecorded(cls.calls)
+        cls.found = {key(h, r): r for h, rows in cls.by_host.items() for r in rows}
+        if os.environ.get('HFS_NFS7_WRITE_UNRECORDED') == '1':
+            LIST.parent.mkdir(exist_ok=True)
+            LIST.write_text(render_list(cls.by_host))
+        cls.listed = parse_list(LIST.read_text()) if LIST.exists() else {}
+        # The test output names every fake answer as ASSUMED, per step.
+        for name, rc, _ in cls.steps:
+            here = [(s, e, a) for n, s, e, a in cls.calls if n == name]
+            assumed = [e for s, e, a in here if a is None]
+            sys.stderr.write('chain %-18s rc %d: %d RECORDED, %d ASSUMED (a fake answered a listed command)\n'
+                             % (name, rc, len(here) - len(assumed), len(assumed)))
+            if os.environ.get('HFS_NFS7_CHAIN_VERBOSE') == '1':
+                for s, e, a in here:
+                    sys.stderr.write('  %s %s %s\n' % ('RECORDED' if a else 'ASSUMED ', e['host'], e['cmd']))
+
+    def test_the_chain_runs_in_order(self):
+        """Every step's dry run and apply pass (recorded answers, else ASSUMED fake answers)."""
+        names = [n for n, _, _ in self.steps]
+        self.assertEqual(names[2:4], ['undo-w3 dry run', 'undo-w3 apply'])
+        self.assertEqual(names[-2:], ['rollback dry run', 'rollback apply'])
+        bad = [(n, rc, out) for n, rc, out in self.steps if rc != 0]
+        self.assertEqual(bad, [])
+
+    def test_recorded_answers_are_served(self):
+        """At r5's end, the recorded snapshot, zrepl dump and pin-check answer."""
+        used = {(a['host'], a['cmd']) for _, state, _, a in self.calls if a is not None}
+        self.assertIn(('f3', 'doas -n /bin/sh -s'), used)
+        self.assertIn(('root@rocky.lan', 'bash -s -- pin-check --run %s' % R5), used)
+        self.assertIn(('f3', 'doas -n zrepl status --mode dump'), used)
+        dry = [s for s in self.steps if s[0] == 'undo-w3 dry run'][0]
+        self.assertIn('RESULT PASS undo-w3', dry[2])
+
+    def test_every_command_is_recorded_or_listed(self):
+        """A command with neither a recording nor a list entry fails, by name."""
+        self.assertTrue(LIST.exists(), 'run with HFS_NFS7_WRITE_UNRECORDED=1 to write %s' % LIST)
+        new = sorted('%s\t%s' % (k[0], r) for k, r in self.found.items() if k not in self.listed)
+        self.assertEqual(new, [], 'unrecorded and not listed in %s' % LIST.relative_to(REPO))
+
+    def test_no_listed_command_has_a_recording(self):
+        """An entry the chain now answers from a recording, or no longer sends, must leave the list."""
+        table = rec.answers(dict(os.environ, **GIT_KEYS))
+        sent = {(list_row(n, s, e)[0], s, list_row(n, s, e)[1].split('\t')[3], e['cmd']): a
+                for n, s, e, a in self.calls}
+        recorded = sorted(r for k, r in self.listed.items() if k in sent and sent[k] is not None)
+        self.assertEqual(recorded, [], 'listed but recorded now: remove them (HFS_NFS7_WRITE_UNRECORDED=1)')
+        stale = sorted(r for k, r in self.listed.items() if k not in sent)
+        self.assertEqual(stale, [], 'listed but no longer sent: regenerate the list')
+        self.assertTrue(table)
+
+    def test_the_list_only_shrinks(self):
+        """Checked like tools/docs/oversized-docs.txt: never more entries than the base revision."""
+        rev, base = base_list()
+        if base is None:
+            self.assertTrue(LIST.exists())  # the list is new at this revision
+            return
+        self.assertLessEqual(len(self.listed), len(base), 'the list grew against %s' % rev)
+
+
+if __name__ == '__main__':
+    unittest.main()

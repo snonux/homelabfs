@@ -5,7 +5,7 @@
 > performance work or a change to the write path's cost. **Sections:** Write
 > cost must not grow with stored data (Paul, 2026-12-17; per-dimension
 > numbers, f55 journal history, S2 lazy plan, S4a, user-visible cost before
-> and after over NFS, task 065, and after S4, 2026-12-18); Work scheduling
+> and after over NFS, task 065, after S4, and after S6 journal trim, 2026-12-18); Work scheduling
 > and connections; Shared Go core; Disk and fairness; Measurement and tests;
 > Implemented admission component; Initial transport measurements; Canary
 > acceptance profiles. This summary is not normative; the text below decides.
@@ -404,6 +404,27 @@ reuse a verified checkpoint, and S6 trims the journal behind it, which is
 what bounds restart time (task k55). Rmdir, rename and reclaim times move within tens of
 microseconds and their allocations are flat; they are no longer marked as
 known failures.
+
+### After storage step S6 (2026-12-18, task k55 part 2)
+
+`TestTrimBoundsJournalAndRestart` (`internal/storage/storagecrash`), cloud
+container (`uname -n`: `vm`), branch `claude/worker-card-task-hoikec`: 12
+rounds of 100 harness commands, each round ending with a clean stop and a
+reuse restart; 64 KiB segments, 2 KiB checkpoint interval. Wall time is
+reported, not asserted (K16).
+
+| After round | S5 (Reuse) journal | S5 frames read, restart | S6 (Reuse+Trim) journal | S6 frames read, restart |
+|---|---|---|---|---|
+| 1 | 6 files, 287 KB | 398, 170 ms | 1 file, 11 KB | 12, 6 ms |
+| 5 | 23 files, 1.41 MB | 1,964, 833 ms | 1 file, 9 KB | 12, 13 ms |
+| 9 | 41 files, 2.58 MB | 3,539, 1.36 s | 1 file, 11 KB | 13, 15 ms |
+| 10-12 | writes refused (journal history limit, `NO_SPACE`) | - | 1-2 files, 9-19 KB | 6-18, 17-19 ms |
+
+**Bounded with S6:** the journal on disk, the frames a start reads and
+verifies, and the in-memory history follow the retained window, not the
+history. **Still grows slowly:** the S6 restart (6 -> 19 ms) with the
+catalog itself (the index pass at reuse recounts every catalog record);
+allocations and reservation files are not trimmed at S6.
 
 ## Work scheduling and connections
 

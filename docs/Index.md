@@ -50,6 +50,7 @@
 - [docs/design/Storage-core-S4-plan.md](design/Storage-core-S4-plan.md) (M): Plan for storage step S4 (m55, l55 part 2): change list, commit split S4a/S4b, crash tests.
 - [docs/design/Storage-core-S5-plan.md](design/Storage-core-S5-plan.md) (M): Plan for k55 (storage steps S5 reuse and S6 journal trim): one floor mechanism, crash points, switches, rollback.
 - [docs/design/Storage-crash-harness.md](design/Storage-crash-harness.md) (M): Storage crash harness (a65): SIGKILL at named points, reopen oracle, hook x outcome table, findings F1/F2, inventory of files outside the journal (g65), storage reuse cases (k55 S5).
+- [docs/design/Emergency-EW1b-plan.md](design/Emergency-EW1b-plan.md) (M): Plan for EW1b (e65): emergency wiring into the daemon, off by default; commits, rules, crash points, lab E02-E04 needs, open questions.
 - [docs/Platform-interfaces.md](Platform-interfaces.md) (M): Shared Go core, the FUSE adapters and guest paths.
 - [docs/adr/0001-fuse-library.md](adr/0001-fuse-library.md) (M): ADR: choice of go-fuse v2.9.0 as the FUSE binding.
 
@@ -134,6 +135,7 @@
 - [docs/lab/results/20261218-nfs7-r3/README.md](lab/results/20261218-nfs7-r3/README.md) (M): NFS7 window r3 (nfs7-20261218-r3): W0 PASS; W1-W3 applied, STOP at W4 dry run (tool defect), rolled back.
 - [docs/lab/results/20261218-nfs7-r4/README.md](lab/results/20261218-nfs7-r4/README.md) (S): NFS7 window W0 fill r4 (nfs7-20261218-r4): STOP on r3's keep directory (B5); all other checks pass.
 - [docs/lab/results/20261218-nfs7-r5/README.md](lab/results/20261218-nfs7-r5/README.md) (M): NFS7 window r5 (nfs7-20261218-r5): W0 PASS; W1-W5b applied, STOP after W5b (NM default profile on the new NIC).
+- [docs/lab/results/20261219-nfs7-r6-undo/README.md](lab/results/20261219-nfs7-r6-undo/README.md) (S): NFS7 undo-w3 dry run (r6 from r5): STOP at nfs7-net.sh status (B7), does not match D4; nothing applied.
 - [docs/lab/NFS7-window-plan.md](lab/NFS7-window-plan.md) (L): NFS7 (task a55) lab window plan: network, tools, send-queue test, hard mounts, NFS6 profile (not run).
 - [docs/lab/Emergency-E01-E04-runbook.md](lab/Emergency-E01-E04-runbook.md) (S): EW1a/EW1b (tasks l15, e65) emergency lab profiles E01-E04: preconditions and steps (not run).
 - [docs/lab/NFS7-lan-pin.md](lab/NFS7-lan-pin.md) (S): NFS7 W0 blockers B1-B3 fixed: Rocky's LAN name pin and W1b proof before the second NIC, host key alias, per-job replication check.

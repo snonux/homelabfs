@@ -54,7 +54,7 @@ func TestReuseCommitSyncsPayloadFirst(t *testing.T) {
 		mu.Unlock()
 		want := []string{"cut", "commit-pages", "commit-meta", "commit-reread", "layer-dropped"}
 		if reuse {
-			want = []string{"cut", "commit-flushed", "commit-tail-covered", "commit-pages", "commit-meta", "commit-reread", "layer-dropped"}
+			want = []string{"cut", "commit-flushed", "commit-tail-covered", "commit-floor-chosen", "commit-pages", "commit-meta", "commit-reread", "layer-dropped"}
 		}
 		if !slices.Equal(got, want) {
 			t.Fatalf("reuse %v: points %v, want %v", reuse, got, want)

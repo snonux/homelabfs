@@ -58,6 +58,9 @@ type ControlledJournal struct {
 // ControlledJournalInfo returns actual journal identity only for the named
 // local disposable profile. The root descriptor is the service's admitted root.
 func (s *Service) ControlledJournalInfo(ctx context.Context, profile ValidationProfile) (ControlledJournal, error) {
+	if err := s.refuseTrimmed(); err != nil {
+		return ControlledJournal{}, err
+	}
 	if s.config.Validation == nil || *s.config.Validation != profile || !profile.Disposable {
 		return ControlledJournal{}, fsapi.Permission
 	}
@@ -77,6 +80,9 @@ func (s *Service) ControlledJournalInfo(ctx context.Context, profile ValidationP
 // every native command. The named disposable profile and Unix policy must match.
 // An admitted closure runs despite caller cancellation, just like Dispatch.
 func (s *Service) Controlled(ctx context.Context, profile ValidationProfile, run func(context.Context, *ControlledCut) error) error {
+	if err := s.refuseTrimmed(); err != nil {
+		return err
+	}
 	if run == nil || s.config.Validation == nil || profile != *s.config.Validation || !profile.Disposable || s.config.Permissions == nil || s.config.Reclamation != nil {
 		return fsapi.Permission
 	}

@@ -61,6 +61,8 @@ type verifiedSegment struct {
 	raw  [32]byte
 	// sealed: the segment ends in its SEAL and may never change again.
 	sealed bool
+	// id is the segment identity of its OPEN.
+	id record.UUID
 }
 
 // NewCursor binds a cursor to a stream; nothing is read until Refresh.
@@ -79,7 +81,7 @@ func NewCursor(backend Backend, stream Stream, options RecoveryOptions) *Cursor 
 // clears its frames on any Refresh error).
 func (c *Cursor) Refresh(ctx context.Context, reset func(), visit func(Entry) error) error {
 	if c.valid {
-		names, err := discover(ctx, c.fs, c.stream.Directory(), c.options.Limits)
+		names, err := discoverRetained(ctx, c.fs, c.stream.Directory(), c.options)
 		if err == nil && c.prefixIntact(ctx, names) {
 			if err = c.scan(ctx, names, visit); err == nil {
 				return nil
@@ -97,7 +99,7 @@ func (c *Cursor) rebuild(ctx context.Context, reset func(), visit func(Entry) er
 	if _, err := Recover(ctx, c.fs, c.stream, c.options); err != nil {
 		return err
 	}
-	names, err := discover(ctx, c.fs, c.stream.Directory(), c.options.Limits)
+	names, err := discoverRetained(ctx, c.fs, c.stream.Directory(), c.options)
 	if err != nil {
 		return err
 	}
@@ -277,7 +279,7 @@ func (c *Cursor) finishSegment(n segmentName, i int) error {
 	if c.summary.Last == math.MaxUint64 {
 		return fmt.Errorf("sequence exhausted: %w", ErrLimit)
 	}
-	c.verified[i] = verifiedSegment{name: n, size: n.size, raw: [32]byte(c.raw.Sum(nil)), sealed: c.summary.Seal != nil}
+	c.verified[i] = verifiedSegment{name: n, size: n.size, raw: [32]byte(c.raw.Sum(nil)), sealed: c.summary.Seal != nil, id: c.summary.Open.Segment}
 	c.next = c.summary.Last + 1
 	if c.summary.Seal != nil {
 		c.previous = cloneReference(c.summary.Seal)

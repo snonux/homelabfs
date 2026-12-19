@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"sort"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/index"
@@ -23,6 +24,12 @@ type Selection struct {
 	Through record.FrameRef
 	Effects []record.FrameRef
 	Proof   []byte
+	// Anchor (storage step S6) is the journal floor a trimmed history
+	// starts after: a SEAL with the chain digest at it. Zero: the history
+	// starts at genesis and Effects starts with VOLUME_INIT. Set: Effects
+	// lists only the selected frames after it, and only Recover and the
+	// Advance paths of a reused store accept it.
+	Anchor index.Mark
 }
 
 // Authorization binds exact history bytes and the complete effect selection.
@@ -118,6 +125,21 @@ type history struct {
 	chain   [32]byte
 	carried bool
 	bytes   int64
+	// seals are the SEAL frames of the history, in order (storage step
+	// S6): a journal floor is always a SEAL, and the store learns the
+	// last one before each applied frame (noteSeal).
+	seals []sealAt
+	// base is the sequence of the anchor (0 for genesis): entries[i] is
+	// the frame at sequence base+i+1 (S6). anchor is its mark.
+	base   uint64
+	anchor index.Mark
+}
+
+// sealAt is one SEAL frame: its reference, the chain digest at it and the
+// selected-prefix digest of the last selected frame before it.
+type sealAt struct {
+	ref           record.FrameRef
+	chain, prefix [32]byte
 }
 
 // Replay verifies a complete owner stream from genesis, obtains explicit trusted
@@ -137,6 +159,9 @@ func Replay(ctx context.Context, data, journal, progress storage.Filesystem, sou
 	}
 	if source == nil || config.Authorizer == nil || !config.Workspace.Valid() || len(selection.Proof) == 0 || len(selection.Proof) > 1<<20 {
 		return Result{}, fmt.Errorf("%w: explicit trusted selection required", fsapi.Invalid)
+	}
+	if anchored(selection) {
+		return Result{}, fmt.Errorf("%w: a replay starts at genesis, not at a journal floor", fsapi.Invalid)
 	}
 	if err := distinctRoots(ctx, data, journal, progress); err != nil {
 		return Result{}, err
@@ -184,6 +209,9 @@ func Replay(ctx context.Context, data, journal, progress storage.Filesystem, sou
 		if duplicate && old != identity {
 			return Result{}, fmt.Errorf("%w: operation identity reused with different effect", fsapi.Stale)
 		}
+		if n > 0 {
+			h.noteSeal(s, n, result.Slots)
+		}
 		var op *storage.Operation
 		if n > 0 && !duplicate {
 			op, err = operation(ctx, s, h, entry, result.Slots+1)
@@ -226,6 +254,13 @@ func readHistory(ctx context.Context, r entryReader, selection Selection, c Conf
 	if maxFrames < 1 || maxBytes < 1 || len(selection.Effects) == 0 || len(selection.Effects) > maxFrames {
 		return h, fsapi.Invalid
 	}
+	if anchored(selection) {
+		a := selection.Anchor
+		if a.Frame.StreamKind != 1 || a.Frame.Reporter != nil || a.Frame.ReporterIncarnation != nil || a.Frame.Position.Volume != c.Storage.Volume || a.Frame.Position.Sequence == 0 {
+			return h, fmt.Errorf("%w: journal anchor", fsapi.Invalid)
+		}
+		h.base, h.anchor, h.chain = a.Frame.Position.Sequence, a, a.History
+	}
 	h.carried = true
 	selected := 0
 	for {
@@ -246,11 +281,28 @@ func readHistory(ctx context.Context, r entryReader, selection Selection, c Conf
 	if len(h.entries) == 0 || selected != len(selection.Effects) || h.entries[len(h.entries)-1].Reference != selection.Through {
 		return h, fmt.Errorf("%w: incomplete selected prefix", fsapi.Stale)
 	}
-	if _, ok := h.entries[h.selected[0]].Record.Payload.(record.VolumeInit); !ok {
+	if _, ok := h.entries[h.selected[0]].Record.Payload.(record.VolumeInit); !ok && h.base == 0 {
 		return h, fsapi.Invalid
 	}
 	h.sum = h.chain
 	return h, nil
+}
+
+// anchored reports a selection of a trimmed history (S6).
+func anchored(s Selection) bool { return storage.MarkSequence(s.Anchor) != 0 }
+
+// FrameOf is the journal frame reference of an index mark.
+func FrameOf(m index.Mark) record.FrameRef {
+	f := m.Frame
+	return record.FrameRef{StreamKind: f.StreamKind, Reporter: f.Reporter, ReporterIncarnation: f.ReporterIncarnation, Position: f.Position, SHA256: record.Hash(f.SHA256)}
+}
+
+// at returns the entry of a journal sequence in the window, if held.
+func (h history) at(seq uint64) (segment.Entry, bool) {
+	if seq <= h.base || seq-h.base > uint64(len(h.entries)) {
+		return segment.Entry{}, false
+	}
+	return h.entries[seq-h.base-1], true
 }
 func sameHistory(a, b record.Position) bool { a.Sequence = 0; b.Sequence = 0; return a == b }
 func cloneSelection(s Selection) Selection {
@@ -312,6 +364,19 @@ func effectIdentity(r record.Record) ([32]byte, error) {
 // frame) and the slot count.
 func (h history) mark(n int, slots uint64) index.Mark {
 	return index.Mark{Frame: indexFrame(h.entries[h.selected[n]].Reference), History: h.prefixes[n], Prefix: h.prefixes[n], Slots: slots}
+}
+
+// noteSeal passes the store the last SEAL before the n-th selected frame,
+// with the slot count applied before that frame (S6: the store's next_floor
+// candidates). The store ignores a SEAL it already has.
+func (h history) noteSeal(s *storage.Store, n int, slots uint64) {
+	seq := h.entries[h.selected[n]].Reference.Position.Sequence
+	i := sort.Search(len(h.seals), func(i int) bool { return h.seals[i].ref.Position.Sequence >= seq })
+	if i == 0 {
+		return
+	}
+	a := h.seals[i-1]
+	s.NoteSeal(index.Mark{Frame: indexFrame(a.ref), History: a.chain, Prefix: a.prefix, Slots: slots})
 }
 
 func indexFrame(f record.FrameRef) index.FrameRef {

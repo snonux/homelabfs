@@ -1,0 +1,145 @@
+"""Recorded host answers for the NFS7 whole-chain test (B7, observer condition).
+
+Each answer is one command a tool sent to a host, with what the host printed
+and its exit status, taken from a committed recording and nothing else. An
+answer holds for one host state only: the state the recording read. The
+chain test (test_nfs7_chain.py) runs undo-w3 and the window W0-W9 and the
+rollback in order, and looks up every command sent to f3, Rocky and the
+guest by (host, state, command line, stdin and its SHA-256). A command with
+no answer here is unrecorded: the test lists it, with its exact command
+line, in testdata/nfs7-unrecorded.txt, and fails.
+
+States: START is r5's end state as the r6-undo dry run read it
+(docs/lab/results/20261219-nfs7-r6-undo/, 2026-12-19): r5's W3 and W5b
+still in place. No other state has a recording yet; every state after the
+first apply is its own and starts empty.
+
+Rules for an answer here:
+- the source file and the lines taken are named;
+- a remote tool's answer holds only for the tool SHA-256 the recording ran
+  (artifacts.txt); a heredoc's only for the heredoc text of the driver at
+  the recorded commit;
+- the exit status is the recorded one; where a log shows only that the
+  driver went on, the driver's own rule for going on is named.
+
+Mined and not taken (B7 follow-up, 2026-12-19): r3's and r5's windows
+(W1-W5b, rollback) and the W0 fills r2-r5 hold no exact answer for a listed
+command, for these reasons:
+- 470 of the 511 entries cannot match any earlier log. Their command line
+  names the chain's own runs, or their stdin tool changed since (nfs7-rocky.sh,
+  nfs7-net.sh, nfs7-serve.sh and the preflight heredocs), or they are an
+  apply or a vms.sh action.
+- 41 entries are blocked by the host state alone: who, true, uname -r,
+  ip -br link, the iormesh check, the f3 snapshot heredoc (unchanged since
+  r5), the zrepl dump, test -e PINNED, the devices line, and guest true and
+  uname -a. r3 and r5 logged exact outputs of some of them at the same step,
+  for example W1b-admission.txt, W2-after.txt, W5b-admission.txt,
+  W2-iormesh.txt, W5b-links.txt and W5/uname.txt. Those runs were in another
+  host state: their own leftovers, no undo-w3, no nm-private. The chain's
+  states after undo-w3's apply were never reached on the lab.
+- undo-w3-components.txt's lines after "rc=0" in section 1 are not raw
+  output of rocky-iormesh-check.sh (it never prints "12 programs").
+"""
+from pathlib import Path
+import hashlib
+import re
+import subprocess
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent.parent
+UNDO_EV = REPO / 'docs/lab/results/20261219-nfs7-r6-undo'
+R5 = 'nfs7-20261218-r5'
+START = 'r5 end (r6-undo dry run, 2026-12-19)'
+HOSTS = {'f3': 'f3', 'root@rocky.lan': 'Rocky', 'root@172.31.253.11': 'guest'}
+
+
+def sha(data):
+    return hashlib.sha256(data if isinstance(data, bytes) else data.encode()).hexdigest()
+
+
+def norm(cmd):
+    """A command line with runs of blanks as one (safe_args ends in a blank)."""
+    return ' '.join(cmd.split())
+
+
+def _ev(name):
+    return (UNDO_EV / name).read_text()
+
+
+def tool_shas():
+    """artifacts.txt: the tool SHA-256s the r6-undo dry run ran."""
+    out = {}
+    for l in _ev('artifacts.txt').splitlines():
+        m = re.fullmatch(r'(\S+\.(?:sh|py)) ([0-9a-f]{64})', l)
+        if m:
+            out[m.group(1)] = m.group(2)
+    return out
+
+
+def recorded_commit():
+    """The driver's commit the r6-undo dry run ran (README: main `...`)."""
+    return re.search(r'main `([0-9a-f]{7,40})`', _ev('README.md')).group(1)
+
+
+def heredoc(script, func):
+    """The heredoc FUNC of SCRIPT sends on stdin, as bash sends it."""
+    m = re.search(r"(?ms)^%s\(\) \{\n.*?<<'(\w+)'\n(.*?\n)\1\n" % re.escape(func), script)
+    return m.group(2)
+
+
+def _window_then(git_env=None):
+    text = subprocess.run(['git', '-C', str(REPO), 'show', '%s:tools/lab/nfs7-window.sh' % recorded_commit()],
+                          capture_output=True, check=True, env=git_env).stdout
+    if sha(text) != tool_shas()['nfs7-window.sh']:
+        raise AssertionError('the recorded commit does not hold the recorded nfs7-window.sh')
+    return text.decode()
+
+
+def _components(n):
+    """Section N of undo-w3-components.txt (its lines, header dropped)."""
+    text = _ev('undo-w3-components.txt')
+    parts = re.split(r'(?m)^## (\d+)\. .*\n', text)
+    return parts[parts.index(str(n)) + 1].splitlines()
+
+
+def answers(git_env=None):
+    """Every recorded answer: dicts host, state, cmd, kind, sha, out, rc, source."""
+    tools = tool_shas()
+    out = []
+
+    def add(host, cmd, kind, data_sha, text, rc, source):
+        out.append({'host': host, 'state': START, 'cmd': norm(cmd), 'kind': kind, 'sha': data_sha,
+                    'out': text, 'rc': rc, 'source': source})
+
+    snap = heredoc(_window_then(git_env), 'f3_snapshot')
+    add('f3', 'doas -n /bin/sh -s', 'heredoc', sha(snap), _ev('pin-snapshot.txt'), 0,
+        "pin-snapshot.txt: pin_state's f3_snapshot (heredoc of %s)" % recorded_commit())
+    add('Rocky', 'bash -s -- pin-check --run %s' % R5, 'nfs7-rocky.sh', tools['nfs7-rocky.sh'],
+        _ev('pin-check.log'), 0,
+        'pin-check.log; rc 0: pin_state says clear only on rc 0, and undo-w3.log goes on past the pin')
+    repl = _ev('replication.txt').splitlines()
+    add('f3', 'doas -n zrepl status --mode dump', None, None,
+        ''.join(l + '\n' for l in repl[1:repl.index('repl_done rc=0')]), 0,
+        'replication.txt: the dump before "repl_done rc=0"')
+    c4 = _components(4)
+    lan_rc = next(i for i, l in enumerate(c4) if l.startswith('lan-check rc='))
+    boot_rc = next(i for i, l in enumerate(c4) if l.startswith('boot-check rc='))
+    # lan-check printed one line (the one before its rc); boot-check printed
+    # every line between the two rc lines. The initramfs lines are lsinitrd's.
+    for action, first, last in (('lan-check', lan_rc - 1, lan_rc), ('boot-check', lan_rc + 1, boot_rc)):
+        add('Rocky', 'bash -s -- %s --run %s' % (action, R5), 'nfs7-rocky.sh', tools['nfs7-rocky.sh'],
+            ''.join(l + '\n' for l in c4[first:last]), int(c4[last].split('=')[1]),
+            'undo-w3-components.txt section 4 (%s)' % action)
+    return out
+
+
+def lookup(table, host, state, cmd, kind, data_sha):
+    """The recorded answer for one call, or None."""
+    for a in table:
+        if (a['host'], a['state'], a['cmd']) != (host, state, norm(cmd)):
+            continue
+        if a['kind'] is None and kind is None:
+            return a
+        if a['kind'] is not None and a['sha'] == data_sha:
+            return a
+    return None

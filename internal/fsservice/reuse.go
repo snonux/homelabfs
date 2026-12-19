@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 
 	"git.buetow.org/homelabfs/internal/apply"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -36,10 +37,24 @@ type ReuseStatus struct {
 	// Reused: the start served the kept store (R1-R9 passed).
 	Reused bool
 	// Refused is the reason a kept store was not reused ("" if none);
-	// the start then rebuilt from genesis in a fresh workspace.
+	// the start then rebuilt from genesis in a fresh workspace, or, with a
+	// floor set or no FreshWorkspace, failed closed.
 	Refused string
 	// Fallbacks counts rebuilds after a refusal in this service (0 or 1).
 	Fallbacks int
+}
+
+// logStart logs the start's reuse outcome, once per start with Reuse on
+// (plan 3 item 9: a refusal is logged and shown in status). With Trim on
+// a refusal leaves a volume that does not open (S6a: no torn-block
+// exception); the line names the reason.
+func (s *Service) logStart() {
+	r := s.Reuse()
+	logf := s.config.Logf
+	if logf == nil {
+		logf = log.Printf
+	}
+	logf("fsservice: start: reuse reused=%v refused=%q fallbacks=%d", r.Reused, r.Refused, r.Fallbacks)
 }
 
 // Reuse returns the reuse outcome of this service's start.
@@ -57,6 +72,7 @@ func (s *Service) replayOrReuse(ctx context.Context, reader *segment.Reader, ac 
 	if !s.config.Storage.Reuse {
 		return apply.Replay(ctx, w.Data, w.Journal, w.Progress, reader, s.selection, ac)
 	}
+	defer s.logStart()
 	kept, err := holdsStore(ctx, w.Data)
 	if err != nil {
 		return apply.Result{}, err
@@ -71,7 +87,12 @@ func (s *Service) replayOrReuse(ctx context.Context, reader *segment.Reader, ac 
 		s.mu.Unlock()
 		return result, nil
 	}
-	if !errors.Is(err, storage.ErrReuseRefused) || s.config.FreshWorkspace == nil {
+	if !errors.Is(err, storage.ErrReuseRefused) || s.config.FreshWorkspace == nil || s.trimmedStart {
+		// S6 (K3): with a floor set there is no genesis to rebuild from:
+		// the start fails closed, and the start line names the reason.
+		s.mu.Lock()
+		s.reuse.Refused = err.Error()
+		s.mu.Unlock()
 		return apply.Result{}, err
 	}
 	s.mu.Lock()

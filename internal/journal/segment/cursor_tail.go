@@ -9,6 +9,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 // ErrTailChanged reports that the stream no longer continues the cursor's
@@ -76,7 +78,7 @@ func (c *Cursor) extend(ctx context.Context, visit func(Entry) error) error {
 	// The tail was rotated: its open name became the closed name its SEAL
 	// publishes. List the directory once and compare only names and sizes of
 	// the verified segments; their bytes are the background check's job.
-	names, err := discover(ctx, c.fs, dir, c.options.Limits)
+	names, err := discoverRetained(ctx, c.fs, dir, c.options)
 	if err != nil {
 		return err
 	}
@@ -126,6 +128,27 @@ func (c *Cursor) Verified(i int) (VerifiedSegment, bool) {
 	}
 	v := c.verified[i]
 	return VerifiedSegment{Name: c.stream.Directory() + "/" + v.name.base, Size: v.size, SHA256: v.raw, Sealed: v.sealed}, true
+}
+
+// DropThrough forgets the verified segments a trim (T2, storage step S6)
+// unlinked: the leading sealed segments ending at or below anchor, the
+// floor, which the cursor's later complete verifications start after. A
+// valid cursor stays valid: the remaining verified bytes are unchanged.
+// Like every Cursor method it needs the caller's lock.
+func (c *Cursor) DropThrough(anchor record.FrameRef) {
+	at := anchor.Position.Sequence
+	k := 0
+	for k < len(c.verified) && c.verified[k].sealed && !c.verified[k].name.open && c.verified[k].name.last <= at {
+		delete(c.ids, c.verified[k].id)
+		k++
+	}
+	if k == len(c.verified) && k > 0 {
+		// Never drop the tail: Extend resumes from it.
+		k--
+	}
+	c.verified = append([]verifiedSegment(nil), c.verified[k:]...)
+	c.options.PreviousSeal = cloneReference(&anchor)
+	c.options.Trimmed = true
 }
 
 // VerifiedSegments is the number of verified segments.

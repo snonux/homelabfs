@@ -129,6 +129,10 @@ type layered struct {
 	// selected frame applied or noted. A cut copies it into its record
 	// as Through and Applied; zero (none) before the first note.
 	mark index.Mark
+	// seal is the last SEAL noted before the newest applied frame and
+	// cutSeal the one at the last cut (S6): a cut's next_floor is the last
+	// SEAL at or below the previous cut's mark (design 5.5).
+	seal, cutSeal index.Mark
 	// blind is a test mutant: the bucket whose layer records reads ignore.
 	blind string
 }

@@ -6,8 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"slices"
@@ -43,6 +45,18 @@ func (s *Store) Note(mark index.Mark) {
 	defer s.mu.Unlock()
 	if s.cat != nil {
 		s.cat.mark = mark
+	}
+}
+
+// NoteSeal records a journal SEAL the history passed before its next
+// applied frame (S6): the mark of the SEAL frame, with the chain digest at
+// it, the selected-prefix digest and the slot count before it. Older or
+// equal SEALs are ignored.
+func (s *Store) NoteSeal(mark index.Mark) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cat != nil && MarkSequence(mark) > MarkSequence(s.cat.seal) {
+		s.cat.seal = mark
 	}
 }
 
@@ -633,7 +647,16 @@ func (s *Store) removePayload(ctx context.Context, id fsapi.ObjectID) error {
 	if o.Attr.Kind != fsapi.Regular {
 		return nil
 	}
-	if err := s.checkPrivate(ctx, objectPath(id)+"/payload", false); err != nil {
+	err := s.checkPrivate(ctx, objectPath(id)+"/payload", false)
+	if s.redo && errors.Is(err, fs.ErrNotExist) {
+		// The redo of a reused store's suffix (S5 R7) reaches a Reclaim
+		// its killed run already applied: the payload unlink is not
+		// covered by the record. The overlay checked the reclaim against
+		// the record; only the unlink is already done (S6, found by the
+		// trim crash cases: a trimmed journal cannot fall back).
+		return s.dropSums(id, o.Attr.Size)
+	}
+	if err != nil {
 		return err
 	}
 	if err := s.dropSums(id, o.Attr.Size); err != nil {

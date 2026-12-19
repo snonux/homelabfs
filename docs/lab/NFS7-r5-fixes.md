@@ -3,7 +3,7 @@
 > **Summary (not normative; the text below decides).** What: why window r5
 > stopped after W5b (NetworkManager's default profile on the new private
 > card) and the fixes: the card-only drop-in, W5b's boot check, `undo-w3`
-> before fill r6, r5's leftovers W0 accepts, and what W0 now reads of the
+> before fill r6 (its own run since B7, the r6-undo stop), r5's leftovers W0 accepts, and what W0 now reads of the
 > later steps' assumptions (network, services, tools, /var/tmp). When:
 > before fill r6 and its review. Sections: B6, what r5 showed; the fix
 > (D1-D6); what W5c-W9 assume (checked by W0); §9 end state, rollback and
@@ -68,19 +68,46 @@ W1 to W5b passed. Rocky started with the second NIC at `0:5:1`, and
 
   If SSH to Rocky is lost at any point, the window stops and reports. Rocky is
   never forced.
-- **D4, cleaning up before r6.** New driver action
-  `nfs7-window.sh undo-w3 --run R6 --from nfs7-20261218-r5 [--apply]`, run
-  under r6's reviewed fill before r6's W0. Rationale: W0 stops on the
-  `network1` keys and the switch, and adopting them would weaken W0's checks.
-  It runs with `--run r5`, so r6 gets no keep directory before its W0.
-  W0 cannot pass before it, so what is reviewed before `undo-w3 --apply` is
-  r6's `plan.json` (tool hashes) and the output of `undo-w3`'s dry run. Steps:
-  1. pin check;
-  2. W2's checks and a clean stop;
-  3. r5's `nfs7-net.sh rollback` with r5's W0 `conf_sha`
-     (`c101adf1…4c581`, r5's W3 copy);
-  4. §2's admission and `start-rocky`;
-  5. SSH, kernel, `lan-check` and `boot-check`.
+- **D4, cleaning up before the next window (B6; B7 after the r6-undo dry
+  run).** Driver action
+  `nfs7-window.sh undo-w3 --run RUN --from nfs7-20261218-r5 [--apply]`, run
+  before the next window's W0. Rationale: W0 stops on the `network1` keys
+  and the switch, and adopting them would weaken W0's checks. Its tool calls
+  name `--run r5`, so RUN gets no keep or run directory.
+  - **Its own run (B7).** RUN is undo-w3's alone: one run name, one
+    evidence folder. The committed
+    [r6-undo dry run](results/20261219-nfs7-r6-undo/README.md) keeps run
+    `nfs7-20261219-r6` and that folder (re-plan there: the tool hashes
+    changed). The window after it takes `nfs7-20261219-r7` and its own
+    folder. The driver refuses W0-W9 in a folder whose journal has
+    `undo-w3`, and `undo-w3` in one with window steps. `from_evidence` and
+    W0's keep check both refuse a run named by two committed folders.
+  - What is reviewed before `--apply` is RUN's `plan.json` (tool hashes) and
+    the dry run's output. The dry run runs every read-only part for real.
+    Steps, in this order:
+    0. r5's evidence (`conf_sha`, kernel, `expect_slot`, W3 in its journal);
+       the f3 snapshot; if Rocky runs, it must answer SSH;
+    1. the pin check; then `nfs7-net.sh undo-check` (read-only, B7): f3 is
+       as r5's W3 left it. That means two virtio-net in Rocky's last start,
+       network0 and network1 at `5:1` and nothing else; `rocky.conf` the
+       byte copy plus the three keys; the copy's SHA-256 recorded and real
+       `c101adf1…4c581` (r5's W0); the switch and bridge present; the journal
+       with switch-apply and nic-apply and no rollback. This is the
+       rollback's read-only part, before the stop its own dry run needs.
+       Anything else stops with its reason, before any change;
+    2. W2's checks and a clean stop;
+    3. r5's `nfs7-net.sh rollback` with `conf_sha` (printed in the dry run).
+       The rollback itself first checks the byte copy against its recorded
+       SHA-256 and `--conf-sha`, in its dry run too, before its refusal
+       while Rocky runs (G1). It fails before `cp`, never after;
+    4. §2's admission and `start-rocky`. The dry run reads the snapshot now
+       and shows the projected admission: available = M0 read with Rocky
+       running + 12 GiB, as W1b does from W0's M0 (G2);
+    5. SSH, kernel, `lan-check` and `boot-check`.
+
+  B7's defect: `nfs7-net.sh status` ran W0's slot check (exactly one
+  virtio-net), whose `fail` exits the shell, so `|| true` could not catch it
+  and every undo-w3 stopped. `status` is now a report that checks nothing.
 
   If the rollback fails, Rocky is started again as it was (or without
   network1, when only the switch destroy failed), and nothing more is done: SSH and `lan-check` are then the operator's to check. A STOP of `undo-w3` never runs the window's rollback chain.
@@ -149,7 +176,33 @@ applies), which removes the drop-in too, or keep both on purpose.
 - W0 on r5's real end state (it STOPs with each reason) and on r6's start;
 - each assumption fault;
 - `undo-w3` dry run, apply, and failed rollback;
+- B7 (`tools/lab/test_nfs7_r6undo.py`): f3 rebuilt from the r6-undo
+  evidence, with the real `nfs7-net.sh`. The fake reproduces the evidence's
+  read-only lines. undo-w3's dry run passes and reaches D4's steps in
+  order. Each fault stops it with its reason and changes nothing: a third
+  NIC, another slot or switch, another config SHA-256, too little memory,
+  lost SSH, a pin, a journal that is not W3's. The apply restores the copy,
+  and the lookups refuse two folders for one run;
+- the whole chain (`tools/lab/test_nfs7_chain.py`, the observer's B7
+  condition): from r5's recorded end, undo-w3 and then W0-W9 and the
+  rollback, each step's dry run then its apply. Every command sent to a
+  host is answered from `tools/lab/nfs7_recorded.py`: answers taken from
+  committed recordings, for the host state they read. Every other command
+  must be in the committed allowance `tools/lab/testdata/nfs7-unrecorded.txt`
+  (host, state, step, kind: `apply`, `read-after-apply` or `read`, stdin and
+  its SHA-256, exact command line). A fake answers it, reported as ASSUMED.
+  The test fails on a command that is neither recorded nor listed, on a
+  listed command that now has a recording or is no longer sent, and on a
+  list longer than at the base revision (`HFS_NFS7_UNRECORDED_BASE`,
+  default `origin/main`), as for `oversized-docs.txt`;
 - the step walk from r6's start, with r5's run directory left alone.
+
+Every real step that passes removes its entries from the allowance in its
+evidence commit. Its logs' exact answers go into `nfs7_recorded.py` with
+their source file and the state they read. The list is then regenerated
+(`HFS_NFS7_WRITE_UNRECORDED=1`) and may only shrink. An answer is never
+adapted by hand. A log that does not hold the exact output leaves the
+command listed.
 
 Fixtures come from r5's evidence. Answers r5 did not record are in
 `fx.NOT_RECORDED`, built from recorded values:
@@ -158,7 +211,9 @@ Fixtures come from r5's evidence. Answers r5 did not record are in
 - r5's net and Rocky journals.
 
 Not proven on the lab:
-- `undo-w3`;
+- `undo-w3` (B7's fix: its dry run is next, in the r6-undo folder);
+- `undo-check` refuses a state where the rollback was already begun or
+  Rocky was started without network1; such a state is the operator's;
 - NM's `no-auto-default.state` behaviour after the profile is deleted;
 - the 30 s and 45 s thresholds;
 - a default profile with no device at that moment (between two DHCP

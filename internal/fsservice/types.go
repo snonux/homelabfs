@@ -8,6 +8,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/apply"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/index"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/storage"
@@ -145,6 +146,11 @@ type Config struct {
 	// 24 h, the first pass one period after the start) and the other
 	// fields pace it (storage.PassOptions defaults).
 	Pass storage.PassOptions
+	// Logf receives the service's start line with Storage.Reuse on (the
+	// reuse outcome and the redo's unverified blocks, storage step S6,
+	// review k55s6 round 1 point 2). nil logs through the standard log
+	// package.
+	Logf func(format string, args ...any)
 }
 
 type command struct {
@@ -221,6 +227,14 @@ type Service struct {
 	waits       map[fsapi.UUID]fsapi.LockOwner
 	owners      map[fsapi.LockOwner]bool
 	sessions    map[fsapi.UUID]bool
+	// anchor is the journal floor the retained journal starts after (S6,
+	// trim.go): zero for genesis. Guarded by sourceCut once serving.
+	anchor index.Mark
+	// trimmedStart: the kept record names a floor, so the journal may be
+	// trimmed and there is no genesis to rebuild from.
+	trimmedStart bool
+	trim         trimState
+	prepared     preparedHolder
 }
 
 var _ fsapi.Filesystem = (*Service)(nil)

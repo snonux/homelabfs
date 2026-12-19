@@ -419,7 +419,23 @@ if data:
     if kind is None:
         kind = 'heredoc:' + data.decode(errors='replace').splitlines()[0]
 with open(T + '/ssh.log', 'a') as f:
-    f.write(json.dumps({'host': host, 'cmd': cmd, 'stdin': kind}) + '\n')
+    f.write(json.dumps({'host': host, 'cmd': cmd, 'stdin': kind,
+                        'sha': hashlib.sha256(data).hexdigest() if data else None,
+                        'state': open(T + '/rec-state').read() if os.path.exists(T + '/rec-state') else None}) + '\n')
+# The whole-chain test (B7): a recorded answer for this host state wins; a
+# tool's apply (other than pin-check's marker) moves the hosts to a new state.
+if os.path.exists(T + '/recorded.json'):
+    state = open(T + '/rec-state').read()
+    for a in json.load(open(T + '/recorded.json')):
+        if a['host'] == host and a['state'] == state and a['cmd'] == ' '.join(cmd.split()) \
+                and (a['sha'] == (hashlib.sha256(data).hexdigest() if data else None)):
+            sys.stdout.write(a['out'])
+            sys.exit(a['rc'])
+    step = open(T + '/rec-step').read()
+    if ' -- ' in cmd and '--apply' in cmd.split() and cmd.split(' -- ', 1)[1].split()[0] != 'pin-check' \
+            and not state.startswith('in %s, ' % step):
+        # One state per apply from its first change on: poll order never splits it.
+        open(T + '/rec-state', 'w').write('in %s, from %s %s on' % (step, kind, cmd.split(' -- ', 1)[1].split()[0]))
 args = cmd.split(' -- ', 1)[1].split() if ' -- ' in cmd else []
 apply = '--apply' in args
 st = T + '/state/'
@@ -436,9 +452,11 @@ if kind == 'nfs7-rocky.sh' and os.path.exists(T + '/rocky-unreachable'):
     sys.exit(255)  # ssh: Rocky cannot be reached
 if kind == "heredoc:echo '== vm list'; vm list" and os.path.exists(T + '/snap-fails'):
     sys.exit(255)  # ssh: the f3 snapshot cannot be read
-if os.path.exists(T + '/real') and kind in ('nfs7-serve.sh', 'nfs7-client.sh', 'homelabfs.bin', 'nfs7-client.py'):
+if (os.path.exists(T + '/real') and kind in ('nfs7-serve.sh', 'nfs7-client.sh', 'homelabfs.bin', 'nfs7-client.py')) or \
+        (os.path.exists(T + '/real-net') and kind == 'nfs7-net.sh' and args):
     # Real hosts' state (r3 W4): the tool runs in its host's fake root, and
     # staging writes there, so a dry run sees only what earlier applies left.
+    # real-net (B7): nfs7-net.sh runs too, on a fake f3 built from evidence.
     import re, subprocess
     side = 'rocky' if kind.startswith('nfs7-client') else 'f3'
     root = open(T + '/root-' + side).read().strip()
@@ -552,13 +570,27 @@ sys.exit(0)
 FAKE_SSH = FAKE_SSH.replace('PYTHON', sys.executable, 1)
 
 FAKE_VMS = r"""#!/bin/sh
-printf '{"host": "local", "cmd": "vms.sh %s", "stdin": null}\n' "$*" >> "$T/ssh.log"
+state=; [ -e "$T/rec-state" ] && state=$(cat "$T/rec-state")
+printf '{"host": "local", "cmd": "vms.sh %s", "stdin": null, "state": "%s"}\n' "$*" "$state" >> "$T/ssh.log"
+# The whole-chain test (B7): an approved action moves the hosts to a new state.
+case "$*" in --approved-action*)
+	if [ -e "$T/rec-state" ]; then
+		case $state in "in $(cat "$T/rec-step"), "*) ;; *) printf 'in %s, from vms.sh %s on' "$(cat "$T/rec-step")" "$2" > "$T/rec-state" ;; esac
+	fi ;;
+esac
 case "$*" in
 "--approved-action stop-rocky") cp "$T/snap-stopped" "$T/snap" ;;
 "--approved-action start-rocky") if [ -e "$T/state/nic" ]; then cp "$T/snap-C" "$T/snap"; else cp "$T/snap-running" "$T/snap"; fi ;;
 "--approved-action start-guest0") cp "$T/snap-guest" "$T/snap" ;;
 "--approved-action stop-lab") cp "$T/snap-stopped" "$T/snap" ;;
 esac
+# real-net (B7): the fake f3's own `vm list` follows the stop and the start.
+if [ -e "$T/real-net" ]; then
+	case "$*" in
+	"--approved-action stop-rocky") cp "$T/f3-fake/vm-list-stopped" "$T/f3-fake/vm-list" ;;
+	"--approved-action start-rocky") cp "$T/f3-fake/vm-list-running" "$T/f3-fake/vm-list" ;;
+	esac
+fi
 exit 0
 """
 

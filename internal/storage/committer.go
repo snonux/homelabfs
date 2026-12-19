@@ -63,8 +63,13 @@ type commitJob struct {
 	layer  *layer
 	record index.Checkpoint
 	hook   func(string) // the test hook at the cut, read off the worker
-	done   chan struct{}
-	err    error
+	// redo marks the one commit of a recovery (R8): C3 raises no floor
+	// for it and T2 does not run after it (I7).
+	redo bool
+	// blocked are the holders that kept the floor at C3 (status).
+	blocked []Blocked
+	done    chan struct{}
+	err     error
 }
 
 // cut moves the current layer to closing with the record of cut K (design
@@ -75,7 +80,8 @@ func (l *layered) cut(clean bool) (*commitJob, error) {
 	}
 	l.epoch++
 	t := l.totals.clone()
-	rec := index.Checkpoint{Epoch: l.epoch, Through: l.mark, Applied: l.mark.Frame, Totals: recordTotals(t), Clean: clean, Digests: l.digests}
+	rec := index.Checkpoint{Epoch: l.epoch, Through: l.mark, Applied: l.mark.Frame, NextFloor: l.cutSeal, Totals: recordTotals(t), Clean: clean, Digests: l.digests}
+	l.cutSeal = l.seal
 	l.closing, l.current = l.current, newLayer()
 	l.job = &commitJob{layer: l.closing, record: rec, done: make(chan struct{})}
 	return l.job, nil
@@ -160,8 +166,35 @@ func (s *Store) runCommit(job *commitJob) {
 	s.mu.Lock()
 	s.finish(job, err)
 	job.hook("layer-dropped")
+	trim := err == nil && s.config.Trim && s.config.Trimmer != nil && !job.redo && MarkSequence(job.record.Floor) != 0 && !s.trimStopped
+	if trim {
+		s.trims.Add(1)
+	}
 	s.mu.Unlock()
 	close(job.done)
+	if trim {
+		s.runTrim(job.record.Floor)
+	}
+}
+
+// runTrim is T2 for one committed floor (S6, design 5.5, plan 6.1), off
+// the worker and after the commit's C5: the record that names the floor
+// was reread before anything is unlinked. Trims run one at a time; a
+// failed one leaves files for the next, whose floor is never lower.
+func (s *Store) runTrim(floor index.Mark) {
+	defer s.trims.Done()
+	s.trimMu.Lock()
+	defer s.trimMu.Unlock()
+	_ = s.config.Trimmer.Trim(context.Background(), floor)
+}
+
+// StopTrim stops T2 for good and waits for a running trim: the service
+// calls it before it closes, so no trim outlives the journal writer.
+func (s *Store) StopTrim() {
+	s.mu.Lock()
+	s.trimStopped = true
+	s.mu.Unlock()
+	s.trims.Wait()
 }
 
 // hook returns the committer's test hook: the in-package hook, then the
@@ -192,6 +225,9 @@ func (s *Store) point(ctx context.Context, name failpoint.Name) error {
 
 // startCommit cuts and starts the committer. Callers hold s.mu.
 func (s *Store) startCommit(clean bool) (*commitJob, error) {
+	if err := s.trimReceipts(); err != nil {
+		return nil, err
+	}
 	job, err := s.cat.cut(clean)
 	if err != nil {
 		return nil, err
@@ -203,12 +239,44 @@ func (s *Store) startCommit(clean bool) (*commitJob, error) {
 	// The journal mark is S5's (A2): with Reuse off the record stays as at
 	// S4b, with no mark (the default path unchanged).
 	if !s.config.Reuse {
-		job.record.Through, job.record.Applied = index.Mark{}, index.FrameRef{}
+		job.record.Through, job.record.Applied, job.record.NextFloor = index.Mark{}, index.FrameRef{}, index.Mark{}
 	}
+	job.redo, s.redoCommit = s.redoCommit, false
 	job.hook = s.hook()
 	job.hook("cut")
 	go s.runCommit(job)
 	return job, nil
+}
+
+// trimReceipts is C4's receipt window (S6, B5, D3): with Trim on, before
+// the cut, it deletes the receipts and operation IDs at or below the floor
+// slot of the last committed record, so the record this commit writes
+// keeps receipts only above a floor no higher than its own (the floor
+// never falls). Duplicates below the floor are the window's (apply's seen
+// set and the store's contiguous positions refuse them). The redo commit
+// deletes none (I7). Callers hold s.mu.
+func (s *Store) trimReceipts() error {
+	c := s.committed.Load()
+	if !s.config.Trim || s.redoCommit || c == nil || c.Floor.Slots <= s.receiptFloor {
+		return nil
+	}
+	l := s.cat
+	for slot := s.receiptFloor + 1; slot <= c.Floor.Slots; slot++ {
+		r, ok, err := l.receipt(slot)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return l.fail(fmt.Errorf("%w: receipt %d below the floor slot %d is missing", fsapi.IO, slot, c.Floor.Slots))
+		}
+		l.write(index.Receipts, index.SlotKey(slot), nil)
+		l.write(index.OperationIDs, index.UUIDKey(r.ID), nil)
+	}
+	if err := s.catalogErr(); err != nil {
+		return err
+	}
+	s.receiptFloor = c.Floor.Slots
+	return nil
 }
 
 // maybeCut cuts after an apply that reached a trigger, when the previous
@@ -338,5 +406,35 @@ func (s *Store) beforeCommit(job *commitJob) error {
 		return fmt.Errorf("%w: C2: record %d marks slot %d behind record %d at %d", fsapi.IO, job.record.Epoch, job.record.Through.Slots, prev.Epoch, prev.Through.Slots)
 	}
 	job.hook("commit-tail-covered")
+	s.chooseFloor(ctx, job)
+	job.hook("commit-floor-chosen")
 	return nil
+}
+
+// chooseFloor is C3 (storage step S6, design 5.5, plan 2): the record's
+// floor and next_floor. Floor and next_floor of record K-1 are the
+// previous committed record's. With Trim on, the floor becomes record
+// K-1's next_floor if every holder lets it go (ChooseFloor), so a floor
+// is always a SEAL with one more committed record above it than the
+// record that first named it (D4); the redo commit of a recovery raises
+// nothing and keeps the previous next_floor (I7). With Trim off the floor
+// is carried unchanged (a trimmed volume stays anchored) and next_floor
+// is none, so no record written with Trim off authorizes a trim.
+func (s *Store) chooseFloor(ctx context.Context, job *commitJob) {
+	var prev index.Checkpoint
+	if p := s.committed.Load(); p != nil {
+		prev = *p
+	}
+	rec := &job.record
+	switch {
+	case !s.config.Trim:
+		rec.Floor, rec.NextFloor = prev.Floor, index.Mark{}
+	case job.redo:
+		rec.Floor, rec.NextFloor = prev.Floor, prev.NextFloor
+	default:
+		rec.Floor, job.blocked = ChooseFloor(ctx, prev.Floor, prev.NextFloor, s.config.Holders)
+		if MarkSequence(rec.NextFloor) < MarkSequence(rec.Floor) {
+			rec.NextFloor = rec.Floor
+		}
+	}
 }

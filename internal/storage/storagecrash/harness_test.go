@@ -52,6 +52,9 @@ type crashCase struct {
 	// Reuse runs the case with storage.Config.Reuse on (task k55, S5):
 	// every start reuses the latest workspace (reuse_test.go).
 	Reuse bool
+	// Trim runs the case with storage.Config.Trim on as well (task k55
+	// part 2, S6; trim_test.go). It needs Reuse.
+	Trim bool
 }
 
 func (c crashCase) name() string {
@@ -70,6 +73,9 @@ func (c crashCase) name() string {
 	}
 	if c.Reuse {
 		s += "/reuse"
+	}
+	if c.Trim {
+		s += "/trim"
 	}
 	return s
 }
@@ -226,7 +232,7 @@ func crash(t *testing.T, v volume, c crashCase) (reports, error) {
 		first = crashCase{Hook: "segment.after-create", Nth: c.CutNth, Arm: armLive, Seed: c.Seed, Ops: c.Ops}
 	}
 	if c.Arm == armRecover {
-		first = crashCase{Hook: failpoint.ApplyBeforeApply, Nth: c.CutNth, Arm: armLive, Seed: c.Seed, Ops: c.Ops, Reuse: true}
+		first = crashCase{Hook: failpoint.ApplyBeforeApply, Nth: c.CutNth, Arm: armLive, Seed: c.Seed, Ops: c.Ops, Reuse: true, Trim: c.Trim}
 	}
 	rep, err := runChild(t, v, first)
 	if err != nil || !rep.killed || (c.Arm != armRestart && c.Arm != armRecover) {
@@ -263,7 +269,7 @@ func ackedModel(ops []op, rep reports) (map[string][]byte, int, error) {
 // runCase runs one case end to end and returns its outcome.
 func runCase(t *testing.T, c crashCase, mutant bool) result {
 	v := format(t, t.TempDir())
-	v.Reuse = c.Reuse
+	v.Reuse, v.Trim = c.Reuse, c.Trim
 	rep, err := crash(t, v, c)
 	if err != nil {
 		return result{outFailed, err}

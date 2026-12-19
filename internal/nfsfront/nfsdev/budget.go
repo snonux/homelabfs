@@ -29,3 +29,32 @@ func OpenReusing(ctx context.Context, dir string, b nfsbudget.Budget) (*Volume, 
 		return err
 	})
 }
+
+// TrimSizes are test sizes for OpenTrimming: zero keeps the default.
+type TrimSizes struct {
+	// SegmentBytes is the journal segment size (Trim default 8 MiB).
+	SegmentBytes uint64
+	// IntervalBytes is the checkpoint interval (storage default).
+	IntervalBytes int64
+}
+
+// OpenTrimming is OpenReusing with storage step S6's Trim switch on as
+// well (tests and the o55 gate only; the daemon key is deferred like K17):
+// closed journal segments behind a verified checkpoint's floor are
+// unlinked. S6a: a kill in the middle of a rewrite can leave a volume that
+// refuses to open; not for use outside tests until S6b is merged. Bounded
+// reopen time also stays open until S6b.
+func OpenTrimming(ctx context.Context, dir string, b nfsbudget.Budget, sizes TrimSizes) (*Volume, error) {
+	return open(ctx, dir, func(c *fsservice.Config) error {
+		c.Limits = fsservice.Limits{}
+		err := b.Apply(c)
+		c.Storage.Reuse, c.Storage.Trim = true, true
+		if sizes.SegmentBytes != 0 {
+			c.Segment.MaximumBytes = sizes.SegmentBytes
+		}
+		if sizes.IntervalBytes != 0 {
+			c.Storage.IntervalBytes = sizes.IntervalBytes
+		}
+		return err
+	})
+}

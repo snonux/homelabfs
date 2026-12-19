@@ -107,10 +107,15 @@ func operation(ctx context.Context, s *storage.Store, h history, e segment.Entry
 }
 func prior(h history, e segment.Entry, ref record.FrameRef) (segment.Entry, error) {
 	n := ref.Position.Sequence
-	if n == 0 || n >= e.Reference.Position.Sequence || n > uint64(len(h.entries)) || h.entries[n-1].Reference != ref {
+	if n != 0 && n <= h.base {
+		// Design 5.5: a reference below the journal floor is refused.
+		return segment.Entry{}, fmt.Errorf("%w: prior dependency %d is below the journal floor %d", fsapi.Stale, n, h.base)
+	}
+	p, ok := h.at(n)
+	if n == 0 || n >= e.Reference.Position.Sequence || !ok || p.Reference != ref {
 		return segment.Entry{}, fmt.Errorf("%w: exact prior dependency missing", fsapi.Stale)
 	}
-	return h.entries[n-1], nil
+	return p, nil
 }
 func mutation(ctx context.Context, s Catalog, op *storage.Operation, m record.Mutation) error {
 	if err := arguments(op, m.Intent.Arguments); err != nil {

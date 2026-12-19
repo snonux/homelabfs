@@ -413,6 +413,49 @@ def conf_copy_r3():
     return (REC_R3 / 'W3/rocky.conf.before').read_text()
 
 
+def conf_after_w3():
+    """rocky.conf after W3's nic-apply, in file form: the byte copy (r3's
+    recording) plus the three keys sysrc appends, in nic-apply's argument
+    order (type, switch, mac), with phase C's values. Its SHA-256 is the one
+    the r6-undo dry run read on f3 (b0ed1e08..., B7)."""
+    keys = {l.split('=')[0]: l for l in rocky_conf_file_c().splitlines() if l.startswith('network1_')}
+    return conf_copy_r3() + ''.join(keys['network1_' + k] + '\n' for k in ('type', 'switch', 'mac'))
+
+
+def _network1_arg(line):
+    return re.findall(r'-s \S+,virtio-net,\S+?(?= -s |\])', line)[-1]
+
+
+def devices_line_third():
+    """Phase C's devices line with a third virtio-net after network1 (a B7
+    fault, not recorded): network1's argument again at the next function,
+    its tap and MAC's last octet counted up by one."""
+    line = devices_line('C')
+    n1 = _network1_arg(line)
+    m = re.fullmatch(r'-s (\d+):(\d+):(\d+),virtio-net,tap(\d+),mac=(\S+):([0-9a-f]{2})', n1)
+    n2 = '-s %s:%s:%d,virtio-net,tap%d,mac=%s:%02x' % (m.group(1), m.group(2), int(m.group(3)) + 1,
+                                                    int(m.group(4)) + 1, m.group(5), int(m.group(6), 16) + 1)
+    return line.replace(n1, n1 + ' ' + n2, 1)
+
+
+def devices_line_moved(slot):
+    """Phase C's devices line with network1 at SLOT (bus:slot:function), a
+    B7 fault, not recorded."""
+    line = devices_line('C')
+    n1 = _network1_arg(line)
+    return line.replace(n1, re.sub(r'^-s \S+?,', '-s %s,' % slot, n1), 1)
+
+
+def low_memory(snap):
+    """An f3 snapshot with section 2's available memory cut down (a B7
+    fault, not recorded): 100000 free pages, no inactive page, the ARC at
+    c_min."""
+    cmin = re.search(r'arcstats\.c_min: (\d+)', snap).group(1)
+    snap = re.sub(r'v_free_count: \d+', 'v_free_count: 100000', snap)
+    snap = re.sub(r'v_inactive_count: \d+', 'v_inactive_count: 0', snap)
+    return re.sub(r'arcstats\.size: \d+', 'arcstats.size: ' + cmin, snap)
+
+
 REC_R4 = HERE.parent.parent / 'docs/lab/results/20261218-nfs7-r4'
 REC_R5 = HERE.parent.parent / 'docs/lab/results/20261218-nfs7-r5'
 KEEP = '/var/tmp/hfs-nfs7-keep'

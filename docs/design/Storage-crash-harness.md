@@ -8,12 +8,13 @@
 > file the service creates outside the journal, each with its crash case
 > (task g65). Since task k55 part 1 (S5) it also runs cases with storage
 > reuse on (`recover` arm, the S5 points, a seeded soak of them and the
-> trusted-checkpoint mutant).
+> trusted-checkpoint mutant), and since part 2 (S6) cases with journal
+> trim on as well.
 > **When:** when adding a crash point or a file the store writes, or when
-> touching segment rotation, start, the checkpoint record or the reuse of
-> the store.
+> touching segment rotation, start, the checkpoint record, the reuse of
+> the store or the trim.
 > **Sections:** how it works; file inventory; storage step S5 cases;
-> coverage table; findings; gaps.
+> storage step S6 cases; coverage table; findings; gaps.
 
 Task a65, 2026-12-18, cloud container (`uname -n`: `vm`), on main at
 `2781a8f6` (S4b complete).
@@ -154,6 +155,34 @@ Additive (`reuse_test.go`, a `Reuse` flag on the case and the volume):
   60 seeds after the merge with d65, f65 and g65: 60 of 60 reached,
   no failure.
 
+## Storage step S6 cases (task k55 part 2)
+
+Additive (`trim_test.go`, a `Trim` flag on the case and the volume; 16 KiB
+segments so floors and trims come within a short workload):
+
+- **Points.** `storage.trim-before-unlink`, `trim-unlinked` and
+  `trim-dir-synced` (per segment T2 unlinks) at the 1st and 3rd hit, and
+  `storage.commit-floor-chosen` with Trim on, run live. `sum-updated` runs
+  after trims (hits 4 and 31, seed 3). A kill at `payload-written` after
+  trims (before the sum update) is not a case: S6a merges no torn block,
+  so the volume refuses to open, which `TestTrimKillMidRewriteFailsClosed`
+  requires (no service, no rebuild, workspace preserved).
+  `recover.index-opened`, `anchored`, `redo-committed` and `serving` use
+  the `recover` arm after a first start that trimmed (cut at apply 97 of
+  120).
+- **Soak.** `TestCrashSeedsReuse` also draws the trim points, and every
+  third seed runs with Trim on. 60 seeds: 60 of 60 reached, no failure.
+- **Findings.** The first runs refused reopens that S5's fall back had
+  hidden: a redo over a payload its killed run already changed (sums
+  ahead, file shorter or longer) and over a Reclaim already applied, and,
+  10 of 53 kills at `payload-written`, a torn block. The first two are
+  fixed (Durability.md, "Journal trim"); the torn block is refused (S6a),
+  its exception is S6b.
+- **Other S6 tests** in the package: `TestTrimUnlinksAndReopens`,
+  `TestTrimLostCommitAndStaleIndex` (D4 and R2),
+  `TestTrimRefusesControlledPaths` (K9) and
+  `TestTrimBoundsJournalAndRestart` (acceptance numbers).
+
 ## Coverage table
 
 One run of `go test -run TestCrashCoverage -v` (task g65, after merging d65 and f65). The committer
@@ -200,6 +229,12 @@ column) varies between runs.
 | recover.index-opened (`replay`, `recover`) | 3 | 3 | 0 | 0 |  |
 | recover.index-pass ... recover.serving (8, `recover`) | 2 each | 2 each | 0 | 0 |  |
 | recover.trust-index | - | - | - | - | delegated: `TestTrustedCheckpointMutantsDie` |
+| storage.commit-floor-chosen (reuse, trim) | 4 | 1 | 3 | 0 |  |
+| storage.trim-before-unlink, trim-unlinked, trim-dir-synced (trim) | 2 each | 0 | 0 | 2 each |  |
+
+With S6 (task k55 part 2) `payload-written` and `sum-updated` have 4 cases
+each (2 with trim) and the four `recover` points run once more with trim;
+all reopen.
 
 The S5 rows come from the run of task k55 (2026-12-18, `uname -n`: `vm`);
 the table also gained two reuse cases at `storage.commit-pages` and
