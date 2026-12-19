@@ -256,6 +256,9 @@ type Store struct {
 	// redoCommit marks the next cut as the recovery's one commit (R8):
 	// C3 raises no floor for it and T2 skips it (S6, I7).
 	redoCommit bool
+	// closeEnd is the journal end a clean stop names (CloseClean, S6b):
+	// the final commit deletes the guard when its record names it.
+	closeEnd uint64
 	// receiptFloor is the slot at and below which C4 deleted the receipts
 	// and operation IDs (S6, B5, D3): the index holds receipts only in
 	// (receiptFloor, slots]. Zero while nothing was deleted.

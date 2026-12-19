@@ -61,7 +61,7 @@ var s5Points = []failpoint.Name{failpoint.StorageCommitFlushed, failpoint.Storag
 
 // reuseOnly reports a point TestCrashSeeds leaves to TestCrashSeedsReuse.
 func reuseOnly(name failpoint.Name) bool {
-	for _, p := range append(s5Points, s6Points...) {
+	for _, p := range append(append(s5Points, s6Points...), s6bPoints...) {
 		if p == name {
 			return true
 		}

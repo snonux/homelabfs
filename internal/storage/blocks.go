@@ -257,10 +257,14 @@ func (s *Store) useIndex(ix index.Index) {
 func (s *Store) Close() error {
 	s.mu.Lock()
 	serving := s.ready && s.idx != nil && s.cat.err == nil
+	closeEnd := s.closeEnd
 	s.mu.Unlock()
 	var err error
 	if serving {
 		err = s.flushLayer(context.Background(), true)
+		if closeEnd != 0 && err == nil {
+			_ = s.point(context.Background(), failpoint.StorageCloseCommitted)
+		}
 	}
 	s.waitCommitted()
 	s.mu.Lock()

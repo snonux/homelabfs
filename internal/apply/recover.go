@@ -114,6 +114,11 @@ func recoverInto(ctx context.Context, s *storage.Store, rec index.Checkpoint, so
 		return Result{}, err
 	}
 	point(failpoint.RecoverSuffixMeasured)
+	// S6b: U1, the guard checks and the guard put, before anything of the
+	// redo is written and before the service's writer appends a frame.
+	if err = s.BeginRedo(ctx, storage.RedoPlan{Frames: len(h.selected) - 1 - through}); err != nil {
+		return Result{}, err
+	}
 	seen, err := keptIdentities(h, through)
 	if err != nil {
 		return Result{}, err

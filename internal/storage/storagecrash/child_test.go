@@ -93,6 +93,11 @@ func TestCrashChild(t *testing.T) {
 func newChild(t *testing.T, spec childSpec) *child {
 	reg, ctl := failpoint.NewForTesting()
 	ch := &child{t: t, c: spec.Case, ctl: ctl, pipe: os.NewFile(3, "report")}
+	if ch.c.S6a {
+		if _, err := ctl.Enable(failpoint.StorageGuardSkip, failpoint.Rule{Action: failpoint.ReturnError, Err: errors.New("S6a binary: no guard")}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if ch.c.SlowCommit {
 		if _, err := ctl.Enable(failpoint.StorageCommitPages, failpoint.Rule{Action: failpoint.Sleep, Duration: 20 * time.Millisecond}); err != nil {
 			t.Fatal(err)
@@ -116,11 +121,26 @@ func (ch *child) workload() {
 	if err := ch.n.start(1); err != nil {
 		t.Fatal(err)
 	}
-	if c.Arm == armLive {
+	if c.Arm == armLive && c.Label != "close" {
 		ch.arm()
 	}
 	for i, o := range script(c.Seed, c.Ops) {
+		if c.Prefix != "" {
+			o.Name = c.Prefix + o.Name
+			if o.To != "" {
+				o.To = c.Prefix + o.To
+			}
+		}
 		at := strconv.Itoa(i)
+		if c.Arm == armRestartAfterClean && i == c.Ops-restartTail {
+			if err := ch.n.stop(); err != nil {
+				t.Fatal(err)
+			}
+			ch.arm()
+			if err := ch.n.start(2); err != nil {
+				t.Fatal(err)
+			}
+		}
 		err := ch.n.run(o, func(s string) { ch.report(s + " " + at) }, func() {
 			if c.Arm == armReap {
 				ch.arm()
@@ -129,6 +149,9 @@ func (ch *child) workload() {
 		if err != nil {
 			t.Fatalf("op %d (%v): %v", i, o, err)
 		}
+	}
+	if c.Label == "close" {
+		ch.arm() // the kill comes in the clean stop after this
 	}
 	if c.Arm == armReplay {
 		if err := ch.n.stop(); err != nil {

@@ -28,7 +28,15 @@ const (
 	// second child reuses the workspace and is killed at the hook inside
 	// its recovery (recover.*).
 	armRecover = "recover"
+	// armRestartAfterClean (task m65, S6b U6): the child runs the script
+	// but its last restartTail commands, stops cleanly, enables the kill,
+	// starts again (with Reuse: the same workspace) and runs the rest.
+	armRestartAfterClean = "restart-after-clean"
 )
+
+// restartTail is the number of commands armRestartAfterClean runs after
+// its restart.
+const restartTail = 20
 
 // crashCase is one SIGKILL at the Nth hit of Hook.
 type crashCase struct {
@@ -55,10 +63,26 @@ type crashCase struct {
 	// Trim runs the case with storage.Config.Trim on as well (task k55
 	// part 2, S6; trim_test.go). It needs Reuse.
 	Trim bool
+	// Label replaces the hit number in the case name (S6b: "close" arms
+	// the kill only at the clean stop after the workload).
+	Label string
+	// S6a runs the child as an S6a binary (storage.guard-skip, task m65):
+	// it neither reads nor writes the S6b guard.
+	S6a bool
+	// Prefix is put before every file name of the script, so a second
+	// workload on the same volume makes new files.
+	Prefix string
+	// Expect, when set, runs on the volume after the kill and before any
+	// reopen (S6b: what the guard holds, what an S6a layout does).
+	Expect func(v volume) error `json:"-"`
 }
 
 func (c crashCase) name() string {
-	s := fmt.Sprintf("%s#%d/%s", strings.TrimPrefix(string(c.Hook), "storage."), c.Nth, c.Arm)
+	hit := fmt.Sprint(c.Nth)
+	if c.Label != "" {
+		hit = c.Label
+	}
+	s := fmt.Sprintf("%s#%s/%s", strings.TrimPrefix(string(c.Hook), "storage."), hit, c.Arm)
 	if c.InFlight {
 		s += "/inflight"
 	}
@@ -276,6 +300,11 @@ func runCase(t *testing.T, c crashCase, mutant bool) result {
 	}
 	if !rep.killed {
 		return result{outcome: outNotReached}
+	}
+	if c.Expect != nil {
+		if err = c.Expect(v); err != nil {
+			return result{outFailed, fmt.Errorf("after the kill: %w", err)}
+		}
 	}
 	ops := script(c.Seed, c.Ops)
 	before, creates, err := ackedModel(ops, rep)

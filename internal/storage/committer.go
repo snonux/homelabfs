@@ -66,6 +66,10 @@ type commitJob struct {
 	// redo marks the one commit of a recovery (R8): C3 raises no floor
 	// for it and T2 does not run after it (I7).
 	redo bool
+	// guard writes the S6b guard keys with the record (Reuse on, S6b);
+	// closeEnd is the journal end of a clean stop (CloseClean), else 0.
+	guard    bool
+	closeEnd uint64
 	// blocked are the holders that kept the floor at C3 (status).
 	blocked []Blocked
 	done    chan struct{}
@@ -124,7 +128,11 @@ func (l *layered) commitIndexAfter(job *commitJob, hook func(string), before fun
 			}
 		}
 		hook("commit-pages")
-		return w.Put(index.Meta, index.StateKey, raw)
+		if e := w.Put(index.Meta, index.StateKey, raw); e != nil || !job.guard {
+			return e
+		}
+		// S6b: the guard goes with the record, in the same transaction.
+		return guardRecord(w, job.record, job.closeEnd)
 	})
 	if err != nil {
 		return err
@@ -242,6 +250,10 @@ func (s *Store) startCommit(clean bool) (*commitJob, error) {
 		job.record.Through, job.record.Applied, job.record.NextFloor = index.Mark{}, index.FrameRef{}, index.Mark{}
 	}
 	job.redo, s.redoCommit = s.redoCommit, false
+	job.guard = s.config.Reuse && !s.s6a(context.Background())
+	if clean {
+		job.closeEnd = s.closeEnd
+	}
 	job.hook = s.hook()
 	job.hook("cut")
 	go s.runCommit(job)

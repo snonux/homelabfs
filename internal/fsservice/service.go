@@ -230,8 +230,14 @@ func (s *Service) Close() error {
 	defer s.sourceCut.Unlock()
 	err := s.writer.Close()
 	// Release the store's index file (g55); the store serves nothing after.
+	// The final commit names the journal's last selected frame: when its
+	// record reaches it (the suffix is empty), the S6b guard goes (U4).
 	if s.applied.Store != nil {
-		err = errors.Join(err, s.applied.Store.Close())
+		var end uint64
+		if e := s.selection.Effects; len(e) > 0 && err == nil {
+			end = e[len(e)-1].Position.Sequence
+		}
+		err = errors.Join(err, s.applied.Store.CloseClean(end))
 	}
 	return err
 }

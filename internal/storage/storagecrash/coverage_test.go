@@ -53,7 +53,7 @@ func tableCases() []crashCase {
 		}
 	}
 	cs = append(append(cs, fileCases(ops)...), reuseCases()...)
-	return append(cs, trimCases()...)
+	return append(append(cs, trimCases()...), s6bGuardCases()...)
 }
 
 // fileCases are task g65's cases: every step of the files the store creates

@@ -171,6 +171,21 @@ const (
 	StorageTrimUnlinked Name = "storage.trim-unlinked"
 	// StorageTrimDirSynced follows the directory sync of that unlink.
 	StorageTrimDirSynced Name = "storage.trim-dir-synced"
+
+	// Storage step S6b (task m65, docs/design/Storage-core-S6b-plan.md
+	// sections 2 and 3): the guard of a floored volume.
+
+	// StorageGuardPut follows the guard put of a start whose kept record
+	// names a floor: s6b-open and s6b-epoch are durable, before the writer
+	// appends any frame and before any redo write (U6, U6b).
+	StorageGuardPut Name = "storage.guard-put"
+	// StorageCloseCommitted follows the clean-stop commit (U4): with an
+	// empty suffix it deleted the guard, else it kept it.
+	StorageCloseCommitted Name = "storage.close-committed"
+	// StorageGuardSkip is the S6a switch of the upgrade cases: an error
+	// returned here makes the store act as an S6a binary, which neither
+	// reads nor writes the guard. Never enabled outside the harness.
+	StorageGuardSkip Name = "storage.guard-skip"
 )
 
 var storageNames = []Name{
@@ -187,6 +202,7 @@ var storageNames = []Name{
 	RecoverSuffixMeasured, RecoverRedoWrite, RecoverRedoCommitted, RecoverServing, RecoverTrustIndex,
 	StorageCommitFloorChosen,
 	StorageTrimBeforeUnlink, StorageTrimUnlinked, StorageTrimDirSynced,
+	StorageGuardPut, StorageCloseCommitted, StorageGuardSkip,
 }
 
 // StorageNames returns a fresh list of the storage crash points, apply
