@@ -248,6 +248,121 @@ Verdict: none (paused); two blocking findings stand so far
 ```
 
 
+## Review round 2 (final): 557b46b3, C3, 983ba9ed, C5
+
+Completes the partial round above. Reviewed `557b46b3`, `dbc0a2a4` (C3),
+`983ba9ed` (docs) and `5b92be8e` (C5) on `claude/worker-card-task-q0nu48`.
+C4, now in work, is not part of this round. Host `vm`; no `ask`, no
+`crap-check.sh` (not run, not a blocker).
+
+```text
+Review round 2 for task e65
+Checks run:
+  - go build ./..., go vet over the 18 packages that depend on the changed
+    packages (go list -deps -test), gofmt: clean.
+  - go test -race -count=1 over those 18: 12 ok (controlledruntime 1012 s,
+    normalnode 27 s, hostreg, registry, gate, emergencyadmin, ...),
+    daemoncli FAILED once in TestNFSServeRequiresReservedPorts
+    (nfskeys_test.go:525, "listen tcp 127.0.0.2:43871: bind: address
+    already in use"). daemoncli -race rerun alone three times: ok, ok, ok
+    (26-28 s). Three different NFS tests have now failed this way, only
+    while another test process ran on the host; the tests and the NFS code
+    are outside the diff (freePort in replserve_test.go:57 releases the
+    port before it is used). Not caused by this change.
+  - emergencyadmin, hostreg, normalnode as uid 65534: PASS. daemoncli as
+    uid 65534: one run, same NFS bind failure (TestNFSServeFailForGood)
+    while the race run was active; not rerun.
+  - golangci-lint: NOT RUN (go1.25 binary, go1.26 module).
+  - Docs on the task branch (review file set aside): check_doc_size --base,
+    doc_index check, check_links on the five changed docs: OK. The plan is
+    at 596 of 600 lines and 48,399 of 49,152 bytes.
+  - Lost tests: 0 missing against 9e70515 (27 added in this round's
+    commits). No golden, v1/E2 format, Takeover spec or takeover code in
+    the diff.
+  - 557b46b3: verified (see the partial round); round-1 blocker closed.
+  - C3 outcomes against gate/boot.go:115-140 and the plan's table:
+    Refuse: every refusal returns before WriteWitness and before
+    startReplication and Listen; 15 rows through the real start check the
+    dial, the admin socket and the fixture bytes. Normal: witness written,
+    listens, three daemons READY. Barred: witness written, listens, no
+    authority at startup or through InstallAuthority, no session either
+    way. RecoveringEmergency: handled as active, like Barred; not run
+    through Boot or Start by any test (stated by the worker).
+    Launch ID: only Config.AllOriginEmergencyLaunchID reaches Boot;
+    empty, malformed, uppercase and zero refuse "no launch id configured".
+    Default path: without the gate key no hook is built and Start is as
+    before (two mutants killed).
+  - 983ba9ed: accurate (partial round). C5 keeps C4 deferred and refusing.
+  - Mutants, C3: 41 run, 35 killed, 6 survived (partial round).
+    Mutants, C5: 31 run, 27 killed, 1 equivalent (memory before store: the
+    sticky failure hides it), 3 survived.
+    Killed, C5: key ignored; apply state without the key; key without the
+    gate key; key not a W1 key; a failed "requested" or "denied" audit
+    append ignored; unlisted peer allowed; approve served; no Admit; nil
+    verifier skipped; nil guard skipped; rejected reported as applied;
+    store error not sticky; failed flag unchecked; load error ignored;
+    over capacity; contradicting records; last ordinal or transitions not
+    loaded; nil store; pointer above the records; misnamed record; no
+    exclusive create; directory mode; ordinal written before the record;
+    missing ORDINAL read as zero.
+BLOCKING:
+  1. C3, internal/normalnode/node.go:146-150, untested criterion.
+     `_, err = boot.Authorizer(cfg.Transport.Authorizer)` (the endpoint
+     keeps the plain normal Authorizer) passes normalnode, daemoncli and
+     emergency/... . The test hook returns the Authorizer it was given
+     (emergency_gate_test.go:111), and a barred daemon has no authority,
+     so the normal Authorizer refuses anyway. Fix: a hook returning a
+     distinct wrapper and an assertion that the endpoint uses it.
+  2. C3, internal/emergency/hostreg/boot.go:98-102, untested safety rule.
+     Ignoring WriteWitness's error, so the boot proceeds on a witness that
+     is not durable, passes hostreg, daemoncli and normalnode. The plan
+     makes a failed witness sync a Refuse. TestWitnessPersistedBeforeActing
+     exercises WriteWitness alone. Fix: a Boot test with witnessHook
+     failing that expects ErrBootRefused and the old witness.
+  3. C5, internal/daemoncli/emergencyapply.go:147-149, untested gate.
+     Removing the VerifyApproval call passes the whole daemoncli package,
+     and so does moving Admit in front of it. The only verifier in the
+     tests accepts everything (emergency_apply_test.go:29) and
+     TestApplyRefusals has no row where it refuses. So nothing shows that
+     an approval with a bad signature is rejected, or that it is rejected
+     before it is consumed. The commit lists "consume before verifying" as
+     a killed mutant; I could not reproduce that. The daemon has no
+     verifier today, so nothing is exposed now, but this is the check that
+     C6 will rely on. Fix: a refusing verifier row that expects
+     "rejected", no effect, and a byte-identical replay state.
+NON-BLOCKING:
+  1. C3: binding "members" count and order checks are not pinned (two
+     surviving mutants, binding.go:74-80). The format change itself
+     touches nothing outside hostreg and its tests; hostreg is not on main.
+  2. C3 and C5: dropping a file or directory sync survives everywhere
+     (WriteWitness; the replay store's are covered only by step hooks).
+     Only the crash harness can see these (plan section 4).
+  3. C5: the owner check on a replay file survives (replay.go:128); the
+     doc lists "foreign-owned" as refused.
+  4. C5: a crash between the exclusive create and the file sync can leave
+     a torn record, which makes the state unknown for good; the daemon
+     never deletes. Fail closed and documented, but there is no described
+     repair step for the operator.
+  5. C5: with a damaged replay state the daemon answers "no approval
+     verifier", since that check comes first (emergencyapply.go:130-136).
+     Harmless today; the order matters once a verifier exists.
+  6. C3 commit text names refusal rows ("uppercase", "control unreadable,
+     corrupt") that the daemon table does not have; the count 15 is right.
+  7. Comments: Boot's "a refusal writes nothing" and WriteWitness's "any
+     failure leaves the old witness" do not hold after the temporary file
+     or the rename. Wording only; the direction is fail safe.
+  8. Over 50 lines: Start 56, Boot 53, checkW1Keys 59, Load 50.
+  9. The NFS port flake above deserves its own task: freePort hands out a
+     port it has already closed.
+  10. C5's race run of the frozen 9p importers was unfinished at commit
+     time; it passed here.
+Verdict: BLOCKED
+```
+
+Passed in this round: `557b46b3` and `983ba9ed`. Blocked: C3 (items 1, 2)
+and C5 (item 3). All three are missing tests; I found no wrong behaviour in
+the code as written.
+
 ---
 
 # Earlier rounds on this branch: the plan-only phase of e65 (kept unchanged)
