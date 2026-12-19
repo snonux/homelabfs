@@ -53,7 +53,7 @@ type baselineReader struct {
 // excludes source/apply/read/administrative mutation for this call. The returned
 // bytes are independent of subsequent writes. It grants no retention permission.
 func (r *Result) Capture(ctx context.Context, stream segment.Stream, maxPayloadBytes int64) (Baseline, error) {
-	if r.blocked || r.Store == nil || len(r.history.entries) == 0 {
+	if r.blocked || r.Store == nil || len(r.history.entries) == 0 || r.history.base != 0 {
 		return Baseline{}, fsapi.Unavailable
 	}
 	frames := make([][]byte, len(r.history.entries))

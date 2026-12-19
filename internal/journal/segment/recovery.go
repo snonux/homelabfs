@@ -59,7 +59,7 @@ func recoverStream(ctx context.Context, backend Backend, stream Stream, options 
 		}
 		r.Next = previous.Position.Sequence + 1
 	}
-	names, err := discover(ctx, backend, stream.Directory(), options.Limits)
+	names, err := discoverRetained(ctx, backend, stream.Directory(), options)
 	if err != nil {
 		return r, state, err
 	}

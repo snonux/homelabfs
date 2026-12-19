@@ -151,22 +151,24 @@ func sameAuthority(a, b record.Authority) bool { return reflect.DeepEqual(a, b) 
 // the new tail. t.mu is held.
 func (s *Service) rebuildTail(ctx context.Context) error {
 	t := &s.tail
-	t.cursor = segment.NewCursor(s.config.Source, s.config.Stream, s.config.Segment.Recovery)
+	t.cursor = segment.NewCursor(s.config.Source, s.config.Stream, s.recovery())
 	t.writer, t.authority = nil, record.Authority{}
 	// Pin only bytes equal to the applied history, which the complete
 	// verification (Replay or Advance) has just compared with the journal:
 	// bytes that changed in between are refused here, not pinned for the
-	// background check to compare against.
-	n := 0
+	// background check to compare against. A trimmed journal starts after
+	// the anchor, as the applied history does (S6).
+	base, last := s.applied.HistorySpan()
+	n := uint64(0)
 	err := t.cursor.Refresh(ctx, func() { n = 0 }, func(e segment.Entry) error {
-		if !s.applied.HistoryFrameMatches(n, e.Bytes) {
-			return fmt.Errorf("%w: frame %d differs from the applied history", segment.ErrPrefixChanged, n+1)
+		if seq := e.Reference.Position.Sequence; seq != base+n+1 || !s.applied.HistoryFrameMatches(seq, e.Bytes) {
+			return fmt.Errorf("%w: frame %d differs from the applied history", segment.ErrPrefixChanged, seq)
 		}
 		n++
 		return nil
 	})
-	if err == nil && n != s.applied.HistoryFrames() {
-		err = fmt.Errorf("%w: %d frames, applied history has %d", segment.ErrPrefixChanged, n, s.applied.HistoryFrames())
+	if err == nil && base+n != last {
+		err = fmt.Errorf("%w: frames through %d, applied history through %d", segment.ErrPrefixChanged, base+n, last)
 	}
 	if err != nil {
 		t.cursor.Invalidate()

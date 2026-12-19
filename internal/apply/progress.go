@@ -46,6 +46,12 @@ func checkProgress(ctx context.Context, f storage.Filesystem, c Config, h histor
 	if err != nil {
 		return 0, err
 	}
+	if h.base != 0 {
+		// Progress images index the history from genesis; a trimmed
+		// history has none to compare (S6: controlled restarts refuse
+		// while Trim is on).
+		return 0, fmt.Errorf("%w: applied image of a trimmed history", fsapi.Stale)
+	}
 	p, err := decodeProgress(raw)
 	if err != nil {
 		return 0, err

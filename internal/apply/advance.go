@@ -43,7 +43,7 @@ func (r *Result) advance(ctx context.Context, source entryReader, selection Sele
 	if err != nil {
 		return err
 	}
-	if len(h.entries) < len(r.history.entries) || len(selection.Effects) < len(r.selection.Effects) {
+	if h.base != r.history.base || len(h.entries) < len(r.history.entries) || len(selection.Effects) < len(r.selection.Effects) {
 		return fsapi.Stale
 	}
 	for i, e := range r.history.entries {
@@ -98,6 +98,7 @@ func (r *Result) applyNew(ctx context.Context, h history, selection Selection, s
 		if duplicate && old != sum {
 			return fsapi.Stale
 		}
+		h.noteSeal(r.Store, n, r.Slots)
 		if !duplicate {
 			op, eerr := operation(ctx, r.Store, h, e, r.Slots+1)
 			if eerr != nil {

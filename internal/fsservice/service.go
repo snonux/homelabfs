@@ -38,11 +38,18 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	if err := s.scanReservations(ctx); err != nil {
 		return nil, err
 	}
+	if err := s.startAnchor(ctx); err != nil {
+		return nil, err
+	}
 	if err := s.discover(ctx); err != nil {
 		return nil, err
 	}
 	if err := s.removeTorn(ctx); err != nil {
 		return nil, err
+	}
+	if s.config.Storage.Trim {
+		s.config.Storage.Trimmer = trimmer{s}
+		s.config.Storage.Holders = append(slices.Clone(s.config.Storage.Holders), &s.prepared)
 	}
 	c = s.config
 	restartApplied := c.restartApplied
@@ -100,6 +107,7 @@ func New(ctx context.Context, c Config) (*Service, error) {
 		return s.header(id)
 	}
 	options.NewSegment = func() fsapi.UUID { id, _ := s.newUUID(); return id }
+	options.Recovery = s.recovery()
 	s.writer, err = segment.NewWriter(ctx, c.Source, c.Stream, options)
 	if err != nil {
 		return nil, err
@@ -125,6 +133,7 @@ func New(ctx context.Context, c Config) (*Service, error) {
 		return nil, err
 	}
 	s.setState(Serving, "")
+	s.openTrim()
 	go s.run()
 	s.startPrefixCheck()
 	s.startPass()
@@ -216,6 +225,7 @@ func (s *Service) Close() error {
 	<-s.done
 	s.stopPrefixCheck()
 	s.stopPass()
+	s.closeTrim()
 	s.sourceCut.Lock()
 	defer s.sourceCut.Unlock()
 	err := s.writer.Close()
@@ -331,8 +341,8 @@ func (s *Service) check(ctx context.Context) error {
 	return err
 }
 func (s *Service) reader(ctx context.Context) (*segment.Reader, error) {
-	p := fsapi.Position{Volume: s.config.Stream.Volume, Generation: s.config.Stream.Generation, Configuration: s.config.Stream.Configuration, Epoch: s.config.Stream.Epoch, Sequence: 1}
-	return segment.OpenReader(ctx, s.config.Source, s.config.Stream, s.config.Segment.Recovery, p)
+	p := fsapi.Position{Volume: s.config.Stream.Volume, Generation: s.config.Stream.Generation, Configuration: s.config.Stream.Configuration, Epoch: s.config.Stream.Epoch, Sequence: 1 + s.anchor.Frame.Position.Sequence}
+	return segment.OpenReader(ctx, s.config.Source, s.config.Stream, s.recovery(), p)
 }
 func (s *Service) discover(ctx context.Context) error {
 	r, err := s.reader(ctx)
@@ -340,7 +350,7 @@ func (s *Service) discover(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = r.Close() }()
-	selected := apply.Selection{Proof: []byte("disposable-local-validation-v1")}
+	selected := apply.Selection{Proof: []byte("disposable-local-validation-v1"), Anchor: s.anchor}
 	type release struct {
 		object fsapi.ObjectID
 		ref    record.FrameRef
@@ -358,6 +368,7 @@ func (s *Service) discover(ctx context.Context) error {
 		}
 		frames++
 		total += int64(len(e.Bytes))
+		s.prepared.see(e)
 		if frames > s.config.Apply.MaxFrames || total > s.config.Apply.MaxBytes {
 			return fsapi.NoSpace
 		}
@@ -463,6 +474,10 @@ func (s *Service) checkProtect(ctx context.Context, recovered bool, id fsapi.UUI
 func (s *Service) journalProtected(ctx context.Context, tier journalTier, id fsapi.UUID, payloads []any) error {
 	s.sourceCut.Lock()
 	defer s.sourceCut.Unlock()
+	// A trim since the last command moved the journal's start (S6).
+	if err := s.syncWindow(); err != nil {
+		return err
+	}
 	// The journal reserves refuse before the first append, so a refused
 	// command leaves nothing behind and the service keeps serving.
 	if err := s.admitJournal(ctx, tier, id, payloads); err != nil {
@@ -624,6 +639,9 @@ func configure(c *Config) error {
 	if c.Stream.Kind != 1 || c.Stream.Volume != c.Storage.Volume || c.Stream.Generation != c.Authority.Generation || c.Stream.Configuration != c.Authority.Configuration || c.Stream.Epoch != c.Authority.Epoch || c.Authority.Volume != c.Storage.Volume || c.Storage.Root.Home != c.Storage.Volume || !c.Workspace.ID.Valid() || c.Storage.Closure != nil {
 		return fsapi.Invalid
 	}
+	if c.Storage.Trim && !c.Storage.Reuse {
+		return fmt.Errorf("%w: Storage.Trim requires Storage.Reuse (S6, K2)", fsapi.Invalid)
+	}
 	if c.Clock == nil {
 		c.Clock = fsapi.WallClock{}
 	}
@@ -669,6 +687,14 @@ func configure(c *Config) error {
 	}
 	if c.Segment.MaximumBytes == 0 {
 		c.Segment.MaximumBytes = 16 << 20
+		if c.Storage.Trim {
+			// S6, B6 (D7): segments of half the checkpoint interval, so
+			// a trim frees space within about one interval.
+			c.Segment.MaximumBytes = trimSegmentBytes
+		}
+	}
+	if c.Storage.Trim && c.Segment.Recovery.Limits.Bytes == 0 {
+		c.Segment.Recovery.Limits.Bytes = trimWindowBytes
 	}
 	c.Selection = cloneSelection(c.Selection)
 	return nil

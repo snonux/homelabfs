@@ -43,7 +43,7 @@ type BarrieredRestart struct {
 // an image of the same name with other bytes, or without its APPLIED (an
 // earlier suspend stopped between the two), refuses the suspend (Stale).
 func (r *Result) SuspendRestart(ctx context.Context, source *segment.Reader, maxBytes int64) (*BarrieredRestart, error) {
-	if r == nil || r.Store == nil || r.blocked || len(r.archive) != 0 || source == nil || maxBytes < 1 || maxBytes > 16<<20 {
+	if r == nil || r.Store == nil || r.blocked || len(r.archive) != 0 || source == nil || maxBytes < 1 || maxBytes > 16<<20 || r.history.base != 0 {
 		return nil, fsapi.Unavailable
 	}
 	h, err := readHistory(ctx, source, r.selection, r.config)

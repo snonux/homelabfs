@@ -362,3 +362,43 @@ func TestRecoverRefusesAnUnboundedSuffix(t *testing.T) {
 	f.oracle(res.Store)
 	_ = res.Store.Close()
 }
+
+// TestRecoverRedoesAReclaimItsKilledRunApplied (S6; found by the trim
+// crash cases): a Reclaim unlinks the payload when it is applied, before
+// any commit covers it. A kill before that commit leaves a kept store
+// whose record precedes the Reclaim and whose payload is already gone; the
+// redo of the suffix must accept that instead of refusing the reuse, which
+// a trimmed journal could not fall back from.
+func TestRecoverRedoesAReclaimItsKilledRunApplied(t *testing.T) {
+	f := reuseFixture(t)
+	id := oid(20)
+	f.create("a", id)
+	f.write(id, 0, []byte("retained"))
+	f.next++
+	f.append(uid(f.next), record.HandlePin{Pin: uid(70), Object: id, ServingGeneration: uid(71), Incarnation: uid(7), Reasons: 1}, true)
+	f.unlink("a")
+	f.next++
+	f.append(uid(f.next), record.HandleRelease{Pin: uid(70), Object: id, ServingGeneration: uid(71), Incarnation: uid(7), Reason: 1}, true)
+	r := keptStore(t, f)
+	obj := f.objects[id]
+	f.next++
+	f.append(uid(f.next), record.Reclaim{Object: id, ExpectedObjectRevision: obj.meta.Revision, ExpectedLedgerRevision: obj.ledger, Retention: f.selection.Effects[0]}, true)
+	delete(f.objects, id)
+	payloads, err := filepath.Glob(filepath.Join(r.dataDir, "objects", "*", "*", "payload"))
+	if err != nil || len(payloads) != 1 {
+		t.Fatalf("payloads %v %v", payloads, err)
+	}
+	if err = os.Remove(payloads[0]); err != nil {
+		t.Fatal(err)
+	}
+	again, err := f.recover(r)
+	if err != nil {
+		t.Fatalf("reuse after the killed run's reclaim: %v", err)
+	}
+	defer func() { _ = again.Store.Close() }()
+	f.oracle(again.Store)
+	if _, err = again.Store.Stat(t.Context(), id); !errors.Is(err, fsapi.NotFound) {
+		t.Fatalf("reclaimed object retained: %v", err)
+	}
+	// Outside a redo a missing payload is still refused.
+}

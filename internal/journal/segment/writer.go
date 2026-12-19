@@ -36,6 +36,9 @@ func NewWriter(ctx context.Context, backend Backend, stream Stream, options Opti
 		return nil, ErrLimit
 	}
 	w := &Writer{fs: backend, stream: stream, opts: options, next: r.Next, state: state, previous: cloneReference(options.Recovery.PreviousSeal), segments: make(map[record.UUID]struct{}, len(r.Segments)+1)}
+	if p := options.Recovery.PreviousSeal; p != nil {
+		w.base = p.Position.Sequence
+	}
 	for _, s := range r.Segments {
 		w.segments[s.Open.Segment] = struct{}{}
 		w.bytes += s.Size
@@ -430,11 +433,32 @@ func cloneOpen(open record.SegmentOpen) record.SegmentOpen {
 func (w *Writer) Usage() Usage {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	u := Usage{Frames: int64(w.next) - 1, Bytes: w.bytes, Segments: len(w.segments), SegmentBytes: int64(w.opts.MaximumBytes), BytesLimit: w.opts.Recovery.Limits.Bytes, SegmentsLimit: w.opts.Recovery.Limits.Segments}
+	u := Usage{Frames: int64(w.next - 1 - w.base), Bytes: w.bytes, Segments: len(w.segments), SegmentBytes: int64(w.opts.MaximumBytes), BytesLimit: w.opts.Recovery.Limits.Bytes, SegmentsLimit: w.opts.Recovery.Limits.Segments}
 	if w.current.Seal == nil {
 		u.Left = int64(w.current.Open.MaximumBytes) - w.state.offset - sealBytes
 	}
 	return u
+}
+
+// Released tells the writer that a trim (TrimClosed, storage step S6)
+// unlinked these closed segments of its stream: their bytes, frames and
+// identities no longer count against its limits. The current segment is
+// never among them.
+func (w *Writer) Released(removed []Removed) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, r := range removed {
+		if r.Segment == w.current.Open.Segment {
+			continue
+		}
+		if _, ok := w.segments[r.Segment]; ok {
+			delete(w.segments, r.Segment)
+			w.bytes -= r.Size
+		}
+		if r.Last > w.base && r.Last < w.next {
+			w.base = r.Last
+		}
+	}
 }
 
 // Usage is a writer's view of its stream; see Writer.Usage. Rotation is the

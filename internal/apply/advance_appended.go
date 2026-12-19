@@ -75,7 +75,7 @@ func (r *Result) appendable(selection Selection) error {
 		r.blocked = true
 		return fsapi.Stale
 	}
-	old := uint64(len(r.history.entries))
+	old := r.history.base + uint64(len(r.history.entries))
 	for _, e := range selection.Effects[len(r.selection.Effects):] {
 		if e.Position.Sequence <= old {
 			return ErrNeedsComplete
@@ -101,16 +101,21 @@ func (r *Result) seenEffects() (map[fsapi.UUID][32]byte, error) {
 	return seen, nil
 }
 
-// HistoryFrameMatches reports whether frame i (0-based, sequence i+1) of
-// the applied history has exactly these bytes, and HistoryFrames how many
-// frames it holds. A caller that pins a verified journal view (fsservice's
+// HistoryFrameMatches reports whether the frame at journal sequence seq of
+// the applied history has exactly these bytes, and HistorySpan which
+// sequences it holds: (base, last], base being its anchor (0 from
+// genesis; S6). A caller that pins a verified journal view (fsservice's
 // tail) uses them to pin only bytes equal to the applied history.
-func (r *Result) HistoryFrameMatches(i int, raw []byte) bool {
-	return i >= 0 && i < len(r.history.entries) && bytes.Equal(r.history.entries[i].Bytes, raw)
+func (r *Result) HistoryFrameMatches(seq uint64, raw []byte) bool {
+	e, ok := r.history.at(seq)
+	return ok && bytes.Equal(e.Bytes, raw)
 }
 
-// HistoryFrames is the number of frames in the applied history.
-func (r *Result) HistoryFrames() int { return len(r.history.entries) }
+// HistorySpan returns the anchor sequence and the last sequence of the
+// applied history.
+func (r *Result) HistorySpan() (base, last uint64) {
+	return r.history.base, r.history.base + uint64(len(r.history.entries))
+}
 
 // ErrNeedsComplete: AdvanceAppended cannot decide this selection from the
 // appended frames alone; use Advance. The result is not poisoned.
@@ -130,7 +135,7 @@ func appendHistory(h history, matched int, appended []segment.Entry, selection S
 	// lengths, so it still reads its old content; only a later extension of
 	// h itself would overwrite next's appended tail, and the Result never
 	// extends an old history again (a failure poisons it).
-	next := history{entries: h.entries, selected: h.selected, prefixes: h.prefixes, bytes: h.bytes, chain: h.chain, carried: true}
+	next := history{entries: h.entries, selected: h.selected, prefixes: h.prefixes, bytes: h.bytes, chain: h.chain, carried: true, seals: h.seals, base: h.base, anchor: h.anchor}
 	selected := matched
 	for _, e := range appended {
 		if len(next.entries) >= maxFrames || int64(len(e.Bytes)) > maxBytes-next.bytes {
@@ -143,7 +148,7 @@ func appendHistory(h history, matched int, appended []segment.Entry, selection S
 	if selected != len(selection.Effects) || next.entries[len(next.entries)-1].Reference != selection.Through {
 		return h, fmt.Errorf("%w: incomplete selected prefix", fsapi.Stale)
 	}
-	if _, ok := next.entries[next.selected[0]].Record.Payload.(record.VolumeInit); !ok {
+	if _, ok := next.entries[next.selected[0]].Record.Payload.(record.VolumeInit); !ok && next.base == 0 {
 		return h, fsapi.Invalid
 	}
 	next.sum = next.chain
@@ -168,8 +173,10 @@ func (h *history) add(e segment.Entry, selected int, selection Selection, c Conf
 	first := e.Reference.Position
 	if len(h.entries) > 0 {
 		first = h.entries[0].Reference.Position
+	} else if h.base > 0 {
+		first = h.anchor.Frame.Position
 	}
-	if e.Reference.StreamKind != 1 || e.Reference.Reporter != nil || e.Reference.ReporterIncarnation != nil || e.Reference.Position.Volume != c.Storage.Volume || e.Reference.Position.Sequence != uint64(len(h.entries))+1 || !sameHistory(e.Reference.Position, first) {
+	if e.Reference.StreamKind != 1 || e.Reference.Reporter != nil || e.Reference.ReporterIncarnation != nil || e.Reference.Position.Volume != c.Storage.Volume || e.Reference.Position.Sequence != h.base+uint64(len(h.entries))+1 || !sameHistory(e.Reference.Position, first) {
 		return selected, fmt.Errorf("%w: complete genesis owner history required", fsapi.Stale)
 	}
 	h.bytes += int64(len(e.Bytes))
@@ -184,6 +191,13 @@ func (h *history) add(e segment.Entry, selected int, selection Selection, c Conf
 	h.chain = ChainDigest(h.chain, e.Bytes, flag == 1)
 	if flag == 1 {
 		h.prefixes = append(h.prefixes, h.chain)
+	}
+	if _, ok := e.Record.Payload.(record.SegmentSeal); ok {
+		a := sealAt{ref: e.Reference, chain: h.chain, prefix: h.anchor.Prefix}
+		if len(h.prefixes) > 0 {
+			a.prefix = h.prefixes[len(h.prefixes)-1]
+		}
+		h.seals = append(h.seals, a)
 	}
 	h.entries = append(h.entries, e)
 	return selected, nil

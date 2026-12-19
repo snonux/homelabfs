@@ -125,6 +125,19 @@ func (s *Store) openKept(ctx context.Context) (rec index.Checkpoint, err error) 
 	}
 	l := s.cat
 	l.totals, l.digests, l.epoch, l.mark = r.totals, r.digests, rec.Epoch, rec.Through
+	// The last SEAL known at or below the mark: the record's next_floor
+	// (or its floor). Older than the true one is safe: next_floor only
+	// trails further (S6).
+	l.seal = rec.NextFloor
+	if MarkSequence(rec.Floor) > MarkSequence(l.seal) {
+		l.seal = rec.Floor
+	}
+	l.cutSeal = l.seal
+	// The receipt window (B5): receipts are kept in (slots - receipts,
+	// slots]; R5's check bounds that by the record's floor slot.
+	if rec.Totals.Receipts < rec.Through.Slots {
+		s.receiptFloor = rec.Through.Slots - rec.Totals.Receipts
+	}
 	s.committed.Store(&rec)
 	return rec, nil
 }
@@ -195,7 +208,7 @@ func (s *Store) dropAllSums(id fsapi.ObjectID) error {
 // nothing to skip.
 func (s *Store) RecoverDone(ctx context.Context) error {
 	s.mu.Lock()
-	s.redo = false
+	s.redo, s.redoCommit = false, true
 	s.mu.Unlock()
 	if err := s.flushLayer(ctx, false); err != nil {
 		return err
@@ -227,4 +240,31 @@ func (s *Store) Abandon() error {
 	err := s.idx.Close()
 	s.idx = nil
 	return err
+}
+
+// KeptFloor reads the journal floor and next floor of the checkpoint
+// record kept in a data root (storage step S6), without reusing anything:
+// a start needs them before it reads the journal, which a trim made start
+// after the floor. found is false when the root keeps no readable record;
+// the caller then reads from genesis, and Reopen decides the reuse.
+func KeptFloor(ctx context.Context, data Filesystem) (floor, next index.Mark, found bool, err error) {
+	host, ok := data.(interface{ HostPath() string })
+	if !ok || host.HostPath() == "" {
+		return floor, next, false, nil
+	}
+	if _, err = data.Stat(ctx, indexFile); errors.Is(err, fs.ErrNotExist) {
+		return floor, next, false, nil
+	} else if err != nil {
+		return floor, next, false, err
+	}
+	ix, err := index.OpenBolt(filepath.Join(host.HostPath(), indexFile), index.BoltOptions{Layout: index.V2, Existing: true})
+	if err != nil {
+		return floor, next, false, nil
+	}
+	defer func() { err = errors.Join(err, ix.Close()) }()
+	rec, found, rerr := loadRecord(ix)
+	if rerr != nil || !found {
+		return floor, next, false, nil
+	}
+	return rec.Floor, rec.NextFloor, true, nil
 }
