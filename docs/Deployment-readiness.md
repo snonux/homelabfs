@@ -148,11 +148,18 @@ Keep each profile's result separate and make no untested reliability claims.
 | Fencing contract and isolated implementation | `eq3`, `lv3` | No production fence authority |
 | Isolated lifecycle spec and harness integration | `hv3`, `mv3` | No production f3sctl/UPS changes |
 | Supported canary kernels | `iv3` | Before guest compatibility (`zq3` then, NFS gate `b55` now) |
-| All-origin model/schema/service and guest gates | `dz3`, `ez3`, `fz3`, `6r3` | Before new normal replication `4r3` (the guest gate no longer blocks it, 2026-12-17); `fq3` remains old fixed-owner history |
+| All-origin model/schema/service and native gates | `dz3`, `ez3`, `fz3`, `6r3`, `205`, `jr3` | Parent `4r3` closed by its R20 split; that is not native proof. `205` waits for `105` and real fencing `s15`; `fq3` remains old fixed-owner history |
 | Numeric canary profiles | `jv3` | Before canary alerts `qr3` and acceptance |
 | Canary snapshot/restore policy and tooling | `kv3`, `nv3` | No production backup-policy changes |
 | Isolated deployment exercise scripts and runs | `ov3`, `pv3` | Separate from bounded live smoke; no production fault injection |
 | Canary deployment and test task decomposition | `yr3` | Creates installation, smoke, cleanup and evidence tasks only |
+
+Completion sequencing (Paul, 2026-12-20): use non-conflicting off-lab capacity
+for the ready CSI specification `ur3` and snapshot barrier `t15`, rather than
+leaving the release tail until after the core proofs. `or3` still waits for
+`t15` and `8r3`; `nv3` waits for `or3` and packaging `tr3`; `tr3` waits for the
+native transaction chain through `aw3`; `cw3` waits for `b55`. These dependency
+chains share the bounded lab schedule and never authorize production changes.
 
 `yr3` attaches concrete isolated setup dependencies to `pv3` before execution
 and creates separate live canary installation and Stage 2 run tasks. Installation
