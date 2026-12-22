@@ -5,9 +5,10 @@
 > default and not reachable from any configuration key; part of
 > [Checkpoints](Checkpoints.md) (E1, E5, E6) and the evidence source of the
 > [retention GC](Checkpoints-W3-daemon-retention.md). When: before changing
-> `internal/checkpoint/closurestore` or a format below.
-> Sections: the store, publication, archive artifact, `VerifyArchive`,
-> decisions, default path, tests, not done.
+> `internal/checkpoint/closurestore`, `internal/checkpoint/baseline`,
+> `logicalview.Store.CheckpointState` or a format below.
+> Sections: the store, publication, archive artifact, `VerifyArchive`, baseline
+> artifact, decisions, default path, tests, not done.
 
 2026-12-22. Only unit tests with synthetic data have run it: no lab run, and
 nothing in the daemon opens a store yet.
@@ -97,6 +98,49 @@ checkpoint names the frame at its cut, the archived frame must be that one.
 A gap, a cut below `through` or an unlisted stream is `ErrRefused`; damage is
 `ErrCorrupt`. Nothing is cached: each call rereads the whole range.
 
+## Baseline artifact
+
+Format decision of 2026-12-22 (left to this task by the owner). E6 names one
+artifact and the digests of three parts "inside the baseline", and defines no
+bytes for them. Version 1 (big-endian, `internal/checkpoint/baseline`):
+
+| Bytes | Field | Must equal in the manifest |
+| ---: | --- | --- |
+| 8 | magic `HFSNBASE` | |
+| 4 + 4 | version 1, reserved 0 | |
+| 16 + 16 | cluster, closure | `Cluster`, `Closure` |
+| 32 | authority hash | `Authority`, and K's |
+| 8 | serial of K | `Cut` |
+| 178 | K's certificate (encoded `NormalRef`) | `Cut` |
+| 16 + 16 | volume, generation | the one `VolumeCut` |
+| 3 x (8 + 32) | length and SHA-256 of each section | `Catalog`, `Payload`, `Ledgers` |
+| rest | the three sections, in that order | |
+
+- **Catalog**: `storage.EncodeImage`, the strict versioned codec of the local
+  store. It gives each file's size and digest.
+- **Payload**: the file contents concatenated in catalog order, holes included.
+- **Ledgers**: the canonical JSON of `logicalview.RecoveryState`, the view's
+  existing recovery form, with K as its only version and without that version's
+  images: claims, retired and admitted identities, allocations, handles, source
+  coverage and frontiers. Every vector that comes from a map is sorted.
+
+The same state gives the same bytes. Bounds: 256 MiB catalog, 512 MiB payload,
+255 MiB ledgers; larger is refused when writing and when reading.
+`Decode(manifest, bytes)` needs the manifest: a field that differs, an unknown
+version, a wrong length, a digest, a section that is not in canonical form, or
+sections of different cuts are all `ErrInvalid`. So everything is bound to D and
+the artifact needs no checksum of its own. Decoding proves no authority:
+`logicalview.Restore` with its verifier decides.
+
+`logicalview.Store.CheckpointState(cut)` takes the state. It refuses while a
+candidate is open, a version is pinned, or selected, visible and `cut` are not
+the same. It copies the ledgers and shares the immutable images, so the encoding
+can run after the gate opened again.
+
+Not reused, and why: the v1 local baseline (`checkpoint-v1`) binds one stream
+and `apply.Baseline`, not a closure's K; the plain recovery JSON embeds images
+in base64 and would give no separate catalog and payload digest.
+
 ## Decisions
 
 Safest defaults, taken without a question (AGENTS.md):
@@ -106,14 +150,18 @@ Safest defaults, taken without a question (AGENTS.md):
   above the 1024 instances a stream may retain.
 - **The archive reuses the seal** instead of a new header: it already carries
   bounds and digest, and it is the object an anchor refers to.
+- **One volume per baseline.** A's role state has exactly one volume per
+  authority; a closure of more is refused (`Unsupported`), not half written.
+- **An unknown baseline version is refused**, never skipped or converted. A new
+  field means version 2.
 - **Nothing is deleted**: superseded manifests, artifacts of failed attempts and
   temporary files stay. The store grows with every checkpoint.
 
 ## Default path
 
 Nothing opens a store. New code in shared packages is
-`OriginSource.SealedInstance` and `segment.VerifySealedInstance`, which nothing
-else calls.
+`OriginSource.SealedInstance`, `segment.VerifySealedInstance` and
+`logicalview.Store.CheckpointState`, which nothing else calls.
 
 ## Tests
 
@@ -126,6 +174,10 @@ else calls.
 - `archive_test.go`: coverage, reuse, the chain after a trim, the cut, the
   format, and that `receiver.NewStageHolder` (E5) accepts the artifacts.
 - `internal/journal/segment/origin_source_instance_test.go`.
+- `internal/checkpoint/baseline/baseline_test.go`: round trip, every single
+  changed byte, every manifest field, consistent but wrong sections.
+- `internal/logicalview/checkpoint_test.go`: a view restored from the artifact
+  alone, same bytes for the same state, refusals.
 
 ## Not done
 
