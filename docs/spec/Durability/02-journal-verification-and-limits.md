@@ -277,6 +277,24 @@ no catalog record (`Store.Allocated`, live or retired) names it.
   file stays and the limit still ends the volume**. Removing them needs the
   replicated proof of `105`/`8r3`.
 
+**Downgrade.** No format changed: a binary from before vb5 opens the volume,
+in both directions, and leaves files again, which the next vb5 start removes.
+Two things to know first:
+
+- *It may refuse creates at once.* It counts the root, every creation in the
+  retained journal and every file against `Limits.Reservations`. With 4,096
+  or more creations in the retained journal (all of them with Trim off) the
+  volume opens, reads, writes and deletes, but each create, mkdir and symlink
+  gets `NO_SPACE`. No data is lost; the way out is the newer binary.
+- *With Trim on it no longer knows a trimmed identity.* It draws against
+  files and retained frames only, not against the catalog, and vb5 removed
+  the files. Only the 122 random bits of a UUID then keep a new identity
+  apart from a trimmed one; if one did repeat, the store would refuse the
+  create (Storage-core.md 6.1) and the service would block. Trim is off by
+  default and on only in tests.
+
+Read from the code, not run with an old binary.
+
 **What is weaker.** The files no longer stand as second evidence against a
 journal root that was rolled back or lost behind the service's back while
 the reservation root was not. An identity handed out after that point can
