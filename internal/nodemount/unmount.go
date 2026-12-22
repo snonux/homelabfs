@@ -138,12 +138,15 @@ func (m *Manager) joinUmount(ctx context.Context, e *entry) (*child, Record, err
 		if w.Window {
 			w.overrun(w.GaveUp-w.Unattended >= window)
 		}
+		w.Unreported = true
 		return nil
 	})
+	if uerr == nil {
+		r, uerr = m.reportFault(e)
+	}
 	if uerr != nil {
 		return c, r, uerr
 	}
-	m.report(r, slog.LevelError)
 	return c, r, err
 }
 
@@ -200,12 +203,12 @@ func (m *Manager) attempt(ctx context.Context, e *entry, here mountEntry) error 
 			w := m.newWait(*r, state)
 			w.Window = w.Window && current < 0 // an authority that came back had its window
 			r.Waits = append(r.Waits, w)
-		} else if w := &r.Waits[current]; now-w.Last > 2*retryEvery {
-			w.Unattended += now - w.Last - retryEvery
+		} else if w := &r.Waits[current]; now-w.Last > 2*retryEvery || w.GaveUp > 0 {
+			w.Unattended += now - w.Last // after giving up any gap is a pause, not a retry
 		}
 		w := &r.Waits[len(r.Waits)-1]
 		w.Attempts++
-		w.Starting, w.Last = true, now
+		w.Starting, w.Last, w.LastWorked = true, now, false
 		return nil
 	})
 	if superseded && len(r.Waits) > 1 {
@@ -260,7 +263,7 @@ func (m *Manager) finish(ctx context.Context, e *entry, c *child, final Phase, b
 		level = slog.LevelError
 	}
 	m.report(r, level)
-	return r, nil
+	return m.reported(e)
 }
 
 // umountEnded records when the umount ended, before anything waits for the
@@ -280,23 +283,42 @@ func (m *Manager) umountEnded(e *entry, c *child) (Record, error) {
 		end := m.sys.boottime()
 		if c != nil && c.finished >= w.First {
 			end = c.finished
+		} else if w.LastWorked { // seen to end by a call that then failed
+			end = w.Last
 		} else {
 			w.UpperBound = true
 		}
 		w.Done = max(end-w.First, 1)
 		if w.Window && w.Done > window {
 			w.overrun(!w.UpperBound && w.Done-w.Unattended > window)
+		} else if w.OverrunUnproven { // the driver had only given up early
+			w.Overrun, w.OverrunUnproven = false, false
 		}
 		w.Defect = defect(*w)
+		w.Unreported = w.Unreported || w.Defect != before.Defect ||
+			w.Overrun && (!before.Overrun || w.OverrunUnproven != before.OverrunUnproven)
 		return nil
 	})
-	if err != nil || r.bind() {
+	if err != nil || r.bind() || !r.openWait().Unreported {
 		return r, err // for a publication this is the end of the wait
 	}
-	if w := r.openWait(); w.Overrun != before.Overrun || w.OverrunUnproven != before.OverrunUnproven || w.Defect != before.Defect {
-		m.report(r, slog.LevelError)
+	return m.reportFault(e)
+}
+
+// reportFault reports the last wait, whose fault is on record as Unreported.
+func (m *Manager) reportFault(e *entry) (Record, error) {
+	m.report(m.get(e), slog.LevelError)
+	return m.reported(e)
+}
+
+// reported notes that the last wait was reported. A driver that dies before this
+// is durable leaves the report to the next one: twice is better than never.
+func (m *Manager) reported(e *entry) (Record, error) {
+	r := m.get(e)
+	if !r.Waits[len(r.Waits)-1].Unreported {
+		return r, nil
 	}
-	return r, nil
+	return m.update(e, func(r *Record) error { r.Waits[len(r.Waits)-1].Unreported = false; return nil })
 }
 
 // defect applies gate G8: after a clean stop the first attempt must work.
@@ -316,10 +338,10 @@ func (m *Manager) giveUp(e *entry, why Outcome, c *child) (Record, error) {
 		w := &r.Waits[len(r.Waits)-1]
 		if first = w.GaveUp == 0; first {
 			w.GaveUp = max(m.sys.boottime()-w.First, 1)
-			w.Overrun = w.Window && why == OutcomeBusy
+			w.Unreported = true
 		}
-		if w.Overrun && why == OutcomeBusy {
-			w.overrun(true) // an attempt at or after the end of the window found it busy
+		if w.Window && why == OutcomeBusy && (first || w.Overrun) {
+			w.overrun(w.Last-w.First >= window) // busy when the window was over, or only shortly before
 		}
 		w.Outcome = why
 		w.Defect = defect(*w)
@@ -329,7 +351,9 @@ func (m *Manager) giveUp(e *entry, why Outcome, c *child) (Record, error) {
 		return r, err
 	}
 	if first {
-		m.report(r, slog.LevelError)
+		if r, err = m.reportFault(e); err != nil {
+			return r, err
+		}
 	}
 	return r, fail(CodeInternal, "umount-"+string(why), "%s after %d attempts: %s", r.Target, r.Waits[len(r.Waits)-1].Attempts, c)
 }
@@ -339,6 +363,7 @@ func (m *Manager) report(r Record, level slog.Level) {
 }
 
 func (m *Manager) reportWait(r Record, w Wait, level slog.Level) {
+	w.Unreported = false
 	m.c.Log.Log(context.Background(), level, "nfs umount wait", "volume", r.ID.Volume, "view", r.ID.View,
 		"stage", r.ID.Stage, "publication", r.ID.Publication, "target", r.Target, "attempts", w.Attempts,
 		"outcome", string(w.Outcome), "done_seconds", w.Done.Seconds(), "gone_seconds", w.Gone.Seconds(), "gave_up_seconds", w.GaveUp.Seconds(),
