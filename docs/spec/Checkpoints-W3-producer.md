@@ -33,7 +33,11 @@ therefore one file, and two checkpoints share what did not change.
 `CURRENT` is 120 bytes, big-endian: `magic:"HFSNCURR"`, `version:u32=1`,
 `reserved:u32=0`, `cluster:UUID`, `closure:UUID`, `D:bytes[32]`,
 `manifest-length:u64`, then the SHA-256 of the preceding 88 bytes. Any other
-size, version, reserved value or sum is `ErrCorrupt`.
+size, version, reserved value or sum is `ErrCorrupt`. The open that creates the
+directory writes a `CURRENT` with D and length zero, "nothing published", before
+any other file but temporary ones. So **a missing `CURRENT` beside an artifact or
+a manifest was lost**: the open refuses with `ErrCorrupt` and starts no second
+chain.
 
 ## Publication
 
@@ -91,13 +95,16 @@ The caller excludes a trim meanwhile (the authority lease).
 
 ## VerifyArchive
 
-`VerifyArchive(stream, through)` is what a retention lease needs before a trim.
-It starts at the `Anchor` of the stream's cut in the current checkpoint, walks
-back through the predecessors until their archives reach from there to
-`through` without a gap, and reads each artifact again in full. Where a
-checkpoint names the frame at its cut, the archived frame must be that one.
-A gap, a cut below `through` or an unlisted stream is `ErrRefused`; damage is
-`ErrCorrupt`. Nothing is cached: each call rereads the whole range.
+`VerifyArchive(stream, from, through)` is what a retention lease needs before a
+trim. It walks back from the current checkpoint through the predecessors until
+their archives hold `from` to `through` without a gap, and reads each artifact
+of that range again in full. Where a checkpoint names the frame at its cut, the
+archived frame must be that one. A `from` below the chain's `Anchor`, a gap, a
+cut below `through` or an unlisted stream is `ErrRefused`; damage is
+`ErrCorrupt`. So success never leaves open which frames it is about. Nothing is
+cached: each call rereads the whole range. The retention pass gives as `from`
+the first frame still on the disk, or the end of the instance that an
+interrupted trim left in part.
 
 ## Baseline artifact
 

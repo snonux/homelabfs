@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"slices"
@@ -50,7 +51,9 @@ type witness struct {
 	dirty    map[string]bool // written, not synced since
 	unlinked map[string]bool // renamed into place, directory not synced since
 	step     func(op string) error
-	after    func(op string) error // the step happened, its result is lost
+	after    func(op string) error   // the step happened, its result is lost
+	meta     func(vfs.Info) vfs.Info // edits what an open file's Stat says
+	short    bool                    // writes lose their last byte, silently
 }
 
 func newWitness(t *testing.T, c vfs.Config) *witness {
@@ -132,11 +135,18 @@ type witnessFile struct {
 }
 
 func (f witnessFile) Stat(ctx context.Context) (vfs.Info, error) {
-	return f.File.(vfs.Statter).Stat(ctx)
+	i, err := f.File.(vfs.Statter).Stat(ctx)
+	if f.w.meta != nil {
+		i = f.w.meta(i)
+	}
+	return i, err
 }
 
 func (f witnessFile) WriteAt(ctx context.Context, p []byte, off int64) (n int, err error) {
 	f.w.dirty[f.name] = true
+	if f.w.short {
+		p = p[:len(p)-1]
+	}
 	err = f.w.do("write", func() error { n, err = f.File.WriteAt(ctx, p, off); return err })
 	if err != nil {
 		n, _ = f.File.WriteAt(ctx, p[:len(p)/2], off)
@@ -270,7 +280,7 @@ func (f *fixture) wantWhole(why string, cuts ...uint64) {
 			}
 		}
 		sealed := c.Manifest.Archive[len(c.Manifest.Archive)-1].Last
-		if err := f.s.VerifyArchive(f.t.Context(), testStream, sealed); err != nil {
+		if err := f.s.VerifyArchive(f.t.Context(), testStream, 1, sealed); err != nil {
 			f.t.Fatalf("%s: %v", why, err)
 		}
 	}
@@ -473,6 +483,10 @@ func TestPublishRefusals(t *testing.T) {
 	if _, err := f.s.Publish(t.Context(), sibling, nil); !errors.Is(err, ErrRefused) {
 		t.Fatalf("a sibling replaced the current checkpoint: %v", err)
 	}
+	sibling.Predecessor = &record.Hash{7}
+	if _, err := f.s.Publish(t.Context(), sibling, nil); !errors.Is(err, ErrRefused) {
+		t.Fatalf("the successor of another checkpoint: %v", err)
+	}
 	if _, err := Open(t.Context(), f.w, id(1), record.UUID{}); err == nil {
 		t.Fatal("opened without a closure")
 	}
@@ -512,6 +526,120 @@ func TestPointerIdentity(t *testing.T) {
 		if _, err := Open(t.Context(), f.w, id(1), id(9)); !errors.Is(err, ErrCorrupt) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// CURRENT exists before anything it could name, so no other file beside its
+// absence is a new store: not a manifest, nor an artifact alone.
+func TestLostPointerIsNotANewStore(t *testing.T) {
+	f := newFixture(t, vfs.Config{}, 7)
+	if _, err := f.s.Put(t.Context(), []byte("artifact")); err != nil {
+		t.Fatal(err)
+	}
+	f.open()
+	f.wantWhole("artifact, nothing published", 0)
+	if err := f.w.Unlink(t.Context(), f.s.dir+"/"+pointerName); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(t.Context(), f.w, id(1), id(9)); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("a lost pointer: %v", err)
+	}
+}
+
+// Creating the store may fail or crash at any step: the next open creates it.
+func TestCreateFailureAtEveryStep(t *testing.T) {
+	for _, names := range []vfs.LossMode{vfs.Lose, vfs.Keep} {
+		for k := 0; ; k++ {
+			w := newWitness(t, vfs.Config{NamespaceLoss: names})
+			seen := 0
+			w.step = func(string) error {
+				if seen++; seen == k+1 {
+					return errInjected
+				}
+				return nil
+			}
+			s, err := Open(t.Context(), w, id(1), id(9))
+			w.step = nil
+			if seen <= k {
+				if err != nil || k < 10 {
+					t.Fatalf("%d steps, %v", k, err)
+				}
+				break
+			}
+			if s != nil || !errors.Is(err, errInjected) {
+				t.Fatalf("step %d: %v", k, err)
+			}
+			w.Crash()
+			if s, err = Open(t.Context(), w, id(1), id(9)); err != nil {
+				t.Fatalf("step %d: %v", k, err)
+			}
+			if _, ok, err := s.Current(); ok || err != nil {
+				t.Fatalf("step %d: %v, %v", k, ok, err)
+			}
+		}
+	}
+}
+
+// A file with another mode or a second link is not the store's, and neither is
+// a manifest under another one's name or of another closure.
+func TestForeignFilesFailClosed(t *testing.T) {
+	for name, edit := range map[string]func(f *fixture, c Checkpoint){
+		"mode": func(f *fixture, c Checkpoint) {
+			f.w.meta = func(i vfs.Info) vfs.Info { i.Mode = 0o644; return i }
+		},
+		"link": func(f *fixture, c Checkpoint) {
+			f.w.meta = func(i vfs.Info) vfs.Info { i.Links = 2; return i }
+		},
+		"other manifest": func(f *fixture, c Checkpoint) {
+			c.Manifest.Checkpoint = id(201)
+			raw, err := record.EncodeClosureCheckpoint(c.Manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.overwrite(manifestName(c.Digest), raw)
+		},
+		"other closure": func(f *fixture, c Checkpoint) {
+			m := c.Manifest
+			m.Closure = id(10)
+			raw, err := record.EncodeClosureCheckpoint(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := record.ClosureCheckpointDigest(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.s.publish(t.Context(), manifestName(d), raw); err != nil {
+				t.Fatal(err)
+			}
+			f.overwrite(pointerName, pointer{cluster: id(1), closure: id(9), digest: d, length: uint64(len(raw))}.encode())
+		},
+	} {
+		f := newFixture(t, vfs.Config{}, 7)
+		if err := f.checkpoint(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		c, _, _ := f.s.Current()
+		edit(f, c)
+		if _, err := Open(t.Context(), f.w, id(1), id(9)); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A write that ends early without an error is a failed one.
+func TestShortWriteIsNoArtifact(t *testing.T) {
+	f := newFixture(t, vfs.Config{}, 7)
+	f.w.short = true
+	if _, err := f.s.Put(t.Context(), []byte("artifact")); !errors.Is(err, io.ErrShortWrite) {
+		t.Fatalf("a short write: %v", err)
+	}
+	f.w.short = false
+	if _, err := f.s.Put(t.Context(), nil); !errors.Is(err, ErrRefused) {
+		t.Fatalf("an empty artifact: %v", err)
+	}
+	if _, err := f.s.Put(t.Context(), []byte("artifact")); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -558,7 +686,7 @@ func TestDamageFailsClosed(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, baseErr := s.Get(t.Context(), cur.Manifest.Baseline)
-			archErr := s.VerifyArchive(t.Context(), testStream, 6)
+			archErr := s.VerifyArchive(t.Context(), testStream, 1, 6)
 			if want := []error{baseErr, archErr}[c.file-2]; !errors.Is(want, ErrCorrupt) {
 				t.Fatalf("damage not seen: %v, %v", baseErr, archErr)
 			}
@@ -578,7 +706,7 @@ func TestDamageFailsClosed(t *testing.T) {
 			if err := f.w.Unlink(t.Context(), f.s.dir+"/"+[]string{p, m, b, a}[i]); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := Open(t.Context(), f.w, id(1), id(9)); i > 0 && !errors.Is(err, ErrCorrupt) {
+			if _, err := Open(t.Context(), f.w, id(1), id(9)); !errors.Is(err, ErrCorrupt) {
 				t.Fatalf("file %d: %v", i, err)
 			}
 		}

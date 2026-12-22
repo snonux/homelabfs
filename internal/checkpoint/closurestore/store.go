@@ -8,7 +8,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"strings"
 	"sync"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -35,7 +37,10 @@ const Root = "closure-v3"
 // MaxArtifact bounds one artifact, which is read and written as a whole.
 const MaxArtifact = 1 << 30
 
-const pointerName = "CURRENT"
+const (
+	pointerName = "CURRENT"
+	tempPrefix  = "tmp-"
+)
 
 // Store is the only user of its directory while it is open.
 type Store struct {
@@ -73,6 +78,9 @@ func Open(ctx context.Context, b Backend, cluster, closure record.UUID) (*Store,
 	s := &Store{b: b, dir: dir, cluster: cluster, closure: closure, durable: map[record.ArtifactRef]bool{}, archived: map[archiveKey]record.ArchiveRef{}}
 	raw, err := s.read(ctx, pointerName, pointerSize, pointerSize)
 	if errors.Is(err, fs.ErrNotExist) {
+		if err := s.create(ctx); err != nil {
+			return nil, err
+		}
 		return s, nil
 	}
 	if err != nil {
@@ -84,6 +92,9 @@ func Open(ctx context.Context, b Backend, cluster, closure record.UUID) (*Store,
 	}
 	if p.cluster != cluster || p.closure != closure {
 		return nil, fmt.Errorf("%w: the pointer is of another closure", ErrCorrupt)
+	}
+	if p.digest == (record.Hash{}) && p.length == 0 {
+		return s, nil // nothing published yet
 	}
 	c, err := s.load(ctx, p.digest)
 	if err != nil {
@@ -103,6 +114,36 @@ func Open(ctx context.Context, b Backend, cluster, closure record.UUID) (*Store,
 	}
 	s.current = &c
 	return s, nil
+}
+
+// create makes the pointer of an empty store, which names nothing. It comes
+// before any other file, so a file beside no pointer means that it was lost,
+// and with it the chain: that is not a new store.
+func (s *Store) create(ctx context.Context) (retErr error) {
+	d, err := s.b.OpenDir(ctx, s.dir)
+	if err != nil {
+		return err
+	}
+	defer func() { retErr = errors.Join(retErr, d.Close()) }()
+	for {
+		entries, err := d.ReadDir(ctx, 64)
+		for _, e := range entries {
+			if !strings.HasPrefix(e.Name, tempPrefix) {
+				return fmt.Errorf("%w: %s is missing beside %s", ErrCorrupt, pointerName, e.Name)
+			}
+		}
+		if errors.Is(err, io.EOF) || err == nil && len(entries) == 0 {
+			break
+		}
+		if err != nil {
+			return err
+		}
+	}
+	temp, err := s.spool(ctx, pointer{cluster: s.cluster, closure: s.closure}.encode())
+	if err != nil {
+		return err
+	}
+	return s.expose(ctx, temp, s.dir+"/"+pointerName)
 }
 
 // present checks an artifact's metadata only; Get verifies its bytes.
@@ -283,7 +324,8 @@ func artifacts(m record.ClosureCheckpoint) []record.ArtifactRef {
 	return out
 }
 
-// pointer is the content of CURRENT.
+// pointer is the content of CURRENT. Digest and length are zero until the
+// first checkpoint is published.
 type pointer struct {
 	cluster, closure record.UUID
 	digest           record.Hash

@@ -24,13 +24,13 @@ func TestArchiveCoversSealedInstances(t *testing.T) {
 		t.Fatalf("archive %+v", a)
 	}
 	for through, ok := range map[uint64]bool{0: false, 1: true, 6: true, 7: false, 8: false} {
-		if err := f.s.VerifyArchive(t.Context(), testStream, through); (err == nil) != ok || err != nil && !errors.Is(err, ErrRefused) {
+		if err := f.s.VerifyArchive(t.Context(), testStream, 1, through); (err == nil) != ok || err != nil && !errors.Is(err, ErrRefused) {
 			t.Errorf("through %d: %v", through, err)
 		}
 	}
 	other := testStream
 	other.Journal = id(60)
-	if err := f.s.VerifyArchive(t.Context(), other, 1); !errors.Is(err, ErrRefused) {
+	if err := f.s.VerifyArchive(t.Context(), other, 1, 1); !errors.Is(err, ErrRefused) {
 		t.Fatalf("a stream no checkpoint lists: %v", err)
 	}
 	f.append(3)
@@ -75,7 +75,7 @@ func TestVerifyArchiveWalksTheChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.open()
-	if err := f.s.VerifyArchive(t.Context(), testStream, 12); err != nil {
+	if err := f.s.VerifyArchive(t.Context(), testStream, 1, 12); err != nil {
 		t.Fatal(err)
 	}
 	for through, want := range map[uint64]bool{3: true, 12: true, 13: false} {
@@ -90,7 +90,7 @@ func TestVerifyArchiveWalksTheChain(t *testing.T) {
 	if err := f.w.Unlink(t.Context(), f.s.dir+"/"+manifestName(first.Digest)); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.s.VerifyArchive(t.Context(), testStream, 12); !errors.Is(err, ErrCorrupt) {
+	if err := f.s.VerifyArchive(t.Context(), testStream, 1, 12); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("a missing predecessor: %v", err)
 	}
 	g := newFixture(t, vfs.Config{}, 13)
@@ -98,7 +98,7 @@ func TestVerifyArchiveWalksTheChain(t *testing.T) {
 	if err := publish(1); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.s.VerifyArchive(t.Context(), testStream, 12); !errors.Is(err, ErrRefused) {
+	if err := f.s.VerifyArchive(t.Context(), testStream, 1, 12); !errors.Is(err, ErrRefused) {
 		t.Fatalf("a gap at the anchor: %v", err)
 	}
 }
@@ -123,7 +123,7 @@ func TestVerifyArchiveChecksTheCut(t *testing.T) {
 	if _, err := f.s.Publish(t.Context(), m, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.s.VerifyArchive(t.Context(), testStream, 6); !errors.Is(err, ErrCorrupt) {
+	if err := f.s.VerifyArchive(t.Context(), testStream, 1, 6); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("another frame at the cut: %v", err)
 	}
 }
@@ -157,25 +157,96 @@ func TestVerifyArchiveHoldsReferencesToTheirBytes(t *testing.T) {
 		}
 		m.Sources[0].Through, m.Sources[0].Last = 5, &last
 	})
-	if err := f.s.VerifyArchive(t.Context(), testStream, 5); err != nil {
+	if err := f.s.VerifyArchive(t.Context(), testStream, 1, 5); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.s.VerifyArchive(t.Context(), testStream, 6); !errors.Is(err, ErrRefused) {
+	if err := f.s.VerifyArchive(t.Context(), testStream, 1, 6); !errors.Is(err, ErrRefused) {
 		t.Fatalf("past the cut: %v", err)
 	}
 	f = newFixture(t, vfs.Config{}, 7)
 	f.publishEdited(func(m *record.ClosureCheckpoint) { m.Sources[0].Anchor = 4 })
-	if err := f.s.VerifyArchive(t.Context(), testStream, 6); err != nil {
-		t.Fatalf("from a later anchor: %v", err)
+	for from, ok := range map[uint64]bool{0: false, 1: false, 3: false, 4: true, 5: true, 6: true, 7: false} {
+		if err := f.s.VerifyArchive(t.Context(), testStream, from, 6); (err == nil) != ok || err != nil && !errors.Is(err, ErrRefused) {
+			t.Errorf("frames %d to 6 of a chain from 4: %v", from, err)
+		}
 	}
 	f = newFixture(t, vfs.Config{}, 7)
 	f.publishEdited(func(m *record.ClosureCheckpoint) { m.Archive = m.Archive[:1]; m.Archive[0].Last = 6 })
-	if err := f.s.VerifyArchive(t.Context(), testStream, 6); !errors.Is(err, ErrCorrupt) {
+	if err := f.s.VerifyArchive(t.Context(), testStream, 1, 6); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("a reference past its artifact: %v", err)
 	}
 	f.open()
 	if _, err := f.s.Archive(t.Context(), testStream, f.src); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("a wrong reference reused: %v", err)
+	}
+}
+
+// The proof reads the archives of its range only: damage below it, which an
+// earlier proof was for, does not count.
+func TestVerifyArchiveReadsItsRange(t *testing.T) {
+	f := newFixture(t, vfs.Config{}, 10)
+	if err := f.checkpoint(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	c, _, _ := f.s.Current()
+	name := artifactName(c.Manifest.Archive[0].Artifact.SHA256)
+	raw, err := f.s.read(t.Context(), name, 0, MaxArtifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw[len(raw)-1] ^= 1
+	f.overwrite(name, raw)
+	for from, ok := range map[uint64]bool{3: false, 4: true, 5: true} {
+		if err := f.s.VerifyArchive(t.Context(), testStream, from, 9); (err == nil) != ok || err != nil && !errors.Is(err, ErrCorrupt) {
+			t.Errorf("from %d: %v", from, err)
+		}
+	}
+}
+
+// Two checkpoints of one chain that name different frames at a cut, or
+// different archives of one instance, disprove each other.
+func TestVerifyArchiveComparesTheChain(t *testing.T) {
+	for name, edit := range map[string]func(f *fixture, m *record.ClosureCheckpoint){
+		"frame": func(f *fixture, m *record.ClosureCheckpoint) {
+			last := *m.Sources[0].Last
+			last.SHA256[0] ^= 1
+			m.Sources[0].Last = &last
+		},
+		"archive": func(f *fixture, m *record.ClosureCheckpoint) {
+			other, err := f.s.Put(t.Context(), []byte("another archive"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.Archive[1].Artifact = other
+		},
+	} {
+		f := newFixture(t, vfs.Config{}, 7)
+		if err := f.checkpoint(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		f.publishEdited(func(m *record.ClosureCheckpoint) {
+			edit(f, m)
+			m.Archive = m.Archive[1:] // so the proof needs the predecessor
+		})
+		if err := f.s.VerifyArchive(t.Context(), testStream, 1, 3); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("another %s: %v", name, err)
+		}
+	}
+}
+
+// lowerOnly shows a source's instances as an interrupted trim leaves them: the
+// first one below the anchor, whole.
+type lowerOnly struct{ *segment.OriginSource }
+
+func (l lowerOnly) LowerInstances() []segment.OriginInstance { return l.OriginSource.Instances()[:1] }
+func (l lowerOnly) Instances() []segment.OriginInstance      { return l.OriginSource.Instances()[1:] }
+
+// Whole instances below the anchor are archived too, first.
+func TestArchiveIncludesLowerInstances(t *testing.T) {
+	f := newFixture(t, vfs.Config{}, 7)
+	refs, err := f.s.Archive(t.Context(), testStream, lowerOnly{f.src})
+	if err != nil || len(refs) != 2 || refs[0].First != 1 || refs[1].First != 4 {
+		t.Fatalf("%+v, %v", refs, err)
 	}
 }
 

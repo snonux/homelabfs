@@ -140,7 +140,7 @@ func (c *checkpointWorld) current(why string) (m record.ClosureCheckpoint, ok bo
 		if i+1 < len(m.Archive) && m.Archive[i+1].Stream == a.Stream {
 			continue
 		}
-		if err := s.VerifyArchive(t.Context(), a.Stream, a.Last); err != nil {
+		if err := s.VerifyArchive(t.Context(), a.Stream, 1, a.Last); err != nil {
 			t.Fatalf("%s: %v", why, err)
 		}
 	}
@@ -555,7 +555,7 @@ func (c *checkpointWorld) trim(archived bool) (record.OriginStream, uint64) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.VerifyArchive(ctx, stream, through); archived != (err == nil) {
+	if err := s.VerifyArchive(ctx, stream, 1, through); archived != (err == nil) {
 		t.Fatalf("archived %v: %v", archived, err)
 	}
 	cur, _, err := s.Current()
@@ -614,7 +614,7 @@ func TestCheckpointAfterATrim(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := s.VerifyArchive(t.Context(), stream, through); err != nil {
+		if err := s.VerifyArchive(t.Context(), stream, 1, through); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -733,9 +733,12 @@ func TestCheckpointStopsOnAPromise(t *testing.T) {
 			t.Fatal(err)
 		}
 		floor.accepted.Store(k < 0)
-		seen, moving := 0, false
+		seen, renames, moving := 0, 0, false
 		step := func(op string) error {
-			moving = moving || strings.HasPrefix(op, "rename") && strings.HasSuffix(op, "/CURRENT")
+			if strings.HasPrefix(op, "rename") && strings.HasSuffix(op, "/CURRENT") {
+				renames++
+				moving = renames == 2 // the first one creates the empty store
+			}
 			if seen == k {
 				floor.accepted.Store(true)
 			}

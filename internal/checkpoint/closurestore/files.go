@@ -55,7 +55,7 @@ func (s *Store) spool(ctx context.Context, data []byte) (_ string, retErr error)
 	if _, err := rand.Read(id[:]); err != nil {
 		return "", err
 	}
-	name := s.dir + "/tmp-" + hex.EncodeToString(id[:])
+	name := s.dir + "/" + tempPrefix + hex.EncodeToString(id[:])
 	f, err := s.b.Open(ctx, name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return "", err

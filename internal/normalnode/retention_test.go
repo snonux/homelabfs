@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -328,9 +329,21 @@ func (l *gcLeases) Acquire(ctx context.Context, _ record.UUID) (RetentionLease, 
 
 func (l *gcLease) Evidence() RetentionEvidence { return l.ev }
 
-func (l *gcLease) VerifyArchive(context.Context, record.OriginStream, uint64) error {
+// VerifyArchive also holds the caller to its range: from must reach the lowest
+// frame on the disk, or the end of its instance when that is partly unlinked.
+func (l *gcLease) VerifyArchive(_ context.Context, stream record.OriginStream, from, through uint64) error {
 	l.l.mu.Lock()
 	defer l.l.mu.Unlock()
+	lowest := uint64(1)
+	for lowest < through && !exists(l.l.f.disk, fmt.Sprintf("%s/s%020d.hfsn", segment.OriginDirectory(stream), lowest)) {
+		lowest++
+	}
+	if l.l.f.src.Remnant() {
+		lowest += uint64(gcLimits.Instance.Segments) - 1
+	}
+	if from == 0 || from > lowest || from > through {
+		l.l.f.t.Errorf("archive proof of frames %d to %d, but the trim can unlink from %d", from, through, lowest)
+	}
 	if l.l.onVerify != nil {
 		l.l.onVerify()
 	}

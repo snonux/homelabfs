@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -76,5 +77,18 @@ func TestVerifySealedInstanceIsExact(t *testing.T) {
 	}
 	if _, _, err := VerifySealedInstance(stream, seal(good), slices.Concat(a, b, originFrame(t, 4))); err == nil {
 		t.Fatal("other bytes than the seal's verified")
+	}
+	// Another valid frame 3 of the same length: only the digest tells.
+	r, err := record.DecodeNormal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Operation[15] ^= 1
+	swapped, err := record.EncodeNormal(r)
+	if err != nil || len(swapped) != len(c) {
+		t.Fatal(len(swapped), err)
+	}
+	if _, _, err := VerifySealedInstance(stream, seal(good), slices.Concat(a, b, swapped)); err == nil {
+		t.Fatal("another frame 3 verified")
 	}
 }

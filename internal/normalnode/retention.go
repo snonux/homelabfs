@@ -84,8 +84,10 @@ type RetentionLeaser interface {
 type RetentionLease interface {
 	Evidence() RetentionEvidence
 	// VerifyArchive proves that durable, published archives of the
-	// checkpoint chain hold stream's frames through through byte-exactly.
-	VerifyArchive(ctx context.Context, stream record.OriginStream, through uint64) error
+	// checkpoint chain hold stream's frames from through through
+	// byte-exactly. It must refuse when the chain begins above from. from is in
+	// the lowest instance the trim can unlink, a partly unlinked one included.
+	VerifyArchive(ctx context.Context, stream record.OriginStream, from, through uint64) error
 	Release(ctx context.Context) error
 }
 
@@ -342,7 +344,11 @@ func (t *gcTrim) run(ctx context.Context, in delivery.Input, src *segment.Origin
 	if through == 0 || slices.ContainsFunc(grant.Floors, func(f record.CategoryFloor) bool { return f.State == record.FloorUnknown }) {
 		return false, nil
 	}
-	if err := t.lease.VerifyArchive(ctx, t.g.o.Stream, through); err != nil {
+	from := low
+	if src.Remnant() {
+		from = low - 1 // the end of the instance that is partly unlinked
+	}
+	if err := t.lease.VerifyArchive(ctx, t.g.o.Stream, from, through); err != nil {
 		return false, fmt.Errorf("retention archive: %w", err)
 	}
 	var reopened bool

@@ -130,10 +130,11 @@ func (s *Store) Archived(ctx context.Context, stream record.OriginStream, throug
 }
 
 // VerifyArchive proves that the published checkpoint chain holds stream's
-// frames from the chain's anchor through through: it reads every archive
-// artifact of that range again and verifies each byte. Where a checkpoint of
-// the chain names the frame at its cut, the archived one must be that frame.
-func (s *Store) VerifyArchive(ctx context.Context, stream record.OriginStream, through uint64) error {
+// frames from through through, both included: it reads every archive artifact
+// of that range again and verifies each byte. It refuses a from below the
+// chain's anchor, of which no archive says anything. Where a checkpoint of the
+// chain names the frame at its cut, the archived one must be that frame.
+func (s *Store) VerifyArchive(ctx context.Context, stream record.OriginStream, from, through uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.err != nil {
@@ -143,20 +144,17 @@ func (s *Store) VerifyArchive(ctx context.Context, stream record.OriginStream, t
 		return fmt.Errorf("%w: no published checkpoint", ErrRefused)
 	}
 	cut, ok := sourceCut(s.current.Manifest, stream)
-	if !ok || through < cut.Anchor || through > cut.Through {
-		return fmt.Errorf("%w: the current checkpoint does not cover the stream through %d", ErrRefused, through)
+	if !ok || from == 0 || from < cut.Anchor || through < from || through > cut.Through {
+		return fmt.Errorf("%w: the current checkpoint does not cover frames %d to %d of the stream", ErrRefused, from, through)
 	}
-	refs, ends, err := s.chain(ctx, stream, cut.Anchor, through)
+	refs, ends, err := s.chain(ctx, stream, from, through)
 	if err != nil {
 		return err
 	}
-	next := cut.Anchor
-	for _, a := range refs {
-		if next > through {
-			break
-		}
-		if a.First != next {
-			break // a gap: reported below
+	next := from
+	for i, a := range refs {
+		if next > through || !follows(i, a, next) {
+			break // a gap is reported below
 		}
 		if err := s.verifyOne(ctx, a, ends); err != nil {
 			return err
@@ -190,8 +188,8 @@ func (s *Store) verifyOne(ctx context.Context, a record.ArchiveRef, ends map[uin
 }
 
 // chain collects stream's archives from the current checkpoint back until
-// they reach anchor, and the frame each checkpoint names at its cut.
-func (s *Store) chain(ctx context.Context, stream record.OriginStream, anchor, through uint64) ([]record.ArchiveRef, map[uint64]record.NormalRef, error) {
+// they reach from, and the frame each checkpoint names at its cut.
+func (s *Store) chain(ctx context.Context, stream record.OriginStream, from, through uint64) ([]record.ArchiveRef, map[uint64]record.NormalRef, error) {
 	found, ends := map[uint64]record.ArchiveRef{}, map[uint64]record.NormalRef{}
 	for c := *s.current; ; {
 		if cut, ok := sourceCut(c.Manifest, stream); ok && cut.Last != nil {
@@ -201,7 +199,7 @@ func (s *Store) chain(ctx context.Context, stream record.OriginStream, anchor, t
 			ends[cut.Through] = *cut.Last
 		}
 		for _, a := range c.Manifest.Archive {
-			if a.Stream != stream || a.Last < anchor {
+			if a.Stream != stream || a.Last < from {
 				continue
 			}
 			if old, ok := found[a.FirstIndex]; ok && old != a {
@@ -214,7 +212,7 @@ func (s *Store) chain(ctx context.Context, stream record.OriginStream, anchor, t
 			refs = append(refs, a)
 		}
 		slices.SortFunc(refs, func(a, b record.ArchiveRef) int { return cmp.Compare(a.FirstIndex, b.FirstIndex) })
-		if c.Manifest.Predecessor == nil || contiguous(refs, anchor, through) {
+		if c.Manifest.Predecessor == nil || contiguous(refs, from, through) {
 			return refs, ends, nil
 		}
 		var err error
@@ -224,9 +222,15 @@ func (s *Store) chain(ctx context.Context, stream record.OriginStream, anchor, t
 	}
 }
 
+// follows reports whether refs[i] = a holds the frame next. Only the first may
+// begin below it: a proof may start inside an instance.
+func follows(i int, a record.ArchiveRef, next uint64) bool {
+	return a.First == next || i == 0 && a.First < next
+}
+
 func contiguous(refs []record.ArchiveRef, next, through uint64) bool {
-	for _, a := range refs {
-		if next > through || a.First != next {
+	for i, a := range refs {
+		if next > through || !follows(i, a, next) {
 			break
 		}
 		next = a.Last + 1
