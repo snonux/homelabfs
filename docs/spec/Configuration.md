@@ -167,7 +167,7 @@ All fields are required:
 - `dir`: a directory of this daemon alone, outside `control_dir`, `volume_dir` and
   `mountpoint`. `nfs-csi-init --config FILE --disposable-validation` makes it, once,
   with an empty record file; it refuses an existing one. It holds `records/`,
-  the lock and `stop` (how the last server stopped).
+  the lock, `stop` (how the last server stopped) and `supervisor.lock`.
 - `api_port` (1024-65535, not 2049 and not `nfs_listen`'s), on `nfs_listen`'s address; `api_cert`,
   `api_key`, `api_client_ca` (one PEM certificate).
 - `etcd_endpoints`, `etcd_ca`, `etcd_cert`, `etcd_key`: the claim store, with a
@@ -179,7 +179,8 @@ All fields are required:
 Missing or foreign records, bad files or a taken export port refuse the start. An
 unreachable etcd does not: a recorded stage answers `NFS3ERR_JUKEBOX` until its claim
 was checked. An API port that is taken is logged and retried. The ready line adds
-`csi_listen`, and `drill_hold` is false: SIGUSR2 is ignored.
+`csi_listen`, and `drill_hold` is false: SIGUSR2 is ignored. `nfs-supervise` runs this
+daemon and answers in its place when it is gone ([supervisor](CSI-supervisor.md)).
 
 `homelabfs authority-install --config FILE --authority FILE --cluster UUID` is
 the local authority installer (G-06, task y25). It runs offline (it never

@@ -150,8 +150,8 @@ Each successfully reconstructed local volume has a separate socket at
 private mode 0700 directory owned by the effective daemon UID; the socket is mode
 0600 and owned by that UID. Ancestor symlinks are refused. Existing socket paths
 are preserved and refused, including stale sockets after a crash. Inspect a stale
-path and confirm no daemon owns it before an administrator removes it. No stale
-socket recovery or automatic deletion is implemented. Keep the absolute socket
+path and confirm no daemon owns it before an administrator removes it. The daemon never
+deletes one; only the [CSI supervisor](CSI-supervisor.md#the-stale-admin-socket) does. Keep the absolute socket
 path within the platform's Unix socket pathname limit (typically 104 bytes on
 FreeBSD and 108 bytes on Linux, including the terminating NUL).
 
