@@ -49,34 +49,51 @@ func lockDir(path string) (*os.File, error) {
 // install copies the binary into dir under a name with its SHA-256, in place of
 // whatever has that name.
 func install(dir *os.File, binary io.Reader) (name string, err error) {
-	at := int(dir.Fd())
-	if err := unix.Unlinkat(at, installTemp, 0); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return "", fmt.Errorf("remove an old copy: %w", err)
-	}
-	fd, err := unix.Openat(at, installTemp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o500)
-	if err != nil {
-		return "", fmt.Errorf("install: %w", err)
-	}
-	f := os.NewFile(uintptr(fd), installTemp)
 	sum := sha256.New()
-	_, err = io.Copy(io.MultiWriter(f, sum), binary)
-	if err = errors.Join(err, f.Chmod(0o500), f.Sync(), f.Close()); err == nil {
+	err = place(dir, installTemp, 0o500, io.TeeReader(binary, sum), func() string {
 		name = "homelabfs-csi-" + hex.EncodeToString(sum.Sum(nil))
-		err = unix.Renameat(at, installTemp, at, name)
-	}
+		return name
+	})
 	if err != nil {
-		_ = unix.Unlinkat(at, installTemp, 0)
 		return "", fmt.Errorf("install: %w", err)
 	}
-	return name, dir.Sync()
+	return name, nil
+}
+
+// place writes a file under a temporary name and puts it, whole and durable, in
+// place of whatever has the name that is asked for after the content was read. A
+// temporary file that a killed process left is replaced.
+func place(dir *os.File, temp string, mode os.FileMode, content io.Reader, name func() string) error {
+	at := int(dir.Fd())
+	if err := unix.Unlinkat(at, temp, 0); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("remove %s: %w", temp, err)
+	}
+	fd, err := unix.Openat(at, temp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o200)
+	if err != nil {
+		return fmt.Errorf("make %s: %w", temp, err)
+	}
+	f := os.NewFile(uintptr(fd), temp)
+	_, err = io.Copy(f, content)
+	if err = errors.Join(err, f.Chmod(mode), f.Sync(), f.Close()); err == nil {
+		err = unix.Renameat(at, temp, at, name())
+	}
+	if err != nil {
+		_ = unix.Unlinkat(at, temp, 0)
+		return err
+	}
+	return dir.Sync()
 }
 
 // nodeArgv is the driver's command line on the guest.
-func nodeArgv(binary string, cluster csirecord.ID, n nodeEntry) []string {
-	return []string{guestInstallDir + "/" + binary, "node",
+func nodeArgv(binary string, cluster csirecord.ID, n nodeEntry, metrics string) []string {
+	argv := []string{guestInstallDir + "/" + binary, "node",
 		"--endpoint=unix:///var/lib/kubelet/plugins/" + csidriver.DriverName + "/csi.sock",
 		"--cluster=" + cluster.String(), "--worker=" + n.Worker, "--host-api=" + n.HostAPI,
 		"--credentials=/etc/homelabfs-csi", "--state=/var/lib/homelabfs-csi"}
+	if metrics != "" {
+		argv = append(argv, "--metrics-dir="+metrics)
+	}
+	return argv
 }
 
 func unitName() (string, error) {

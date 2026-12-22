@@ -241,7 +241,7 @@ func TestUnitContract(t *testing.T) {
 		t.Errorf("unit %v, specified %v", got, c.Unit)
 	}
 	want := strings.NewReplacer("=CLUSTER", "="+cluster, "=WORKER", "=worker-a", "=HOST_API", "=10.9.0.1:7443").Replace(strings.Join(c.Node, "\n"))
-	argv := nodeArgv("NAME", parseID(t, cluster), nodeEntry{Node: "n", Worker: "worker-a", HostAPI: "10.9.0.1:7443"})
+	argv := nodeArgv("NAME", parseID(t, cluster), nodeEntry{Node: "n", Worker: "worker-a", HostAPI: "10.9.0.1:7443"}, "")
 	if argv[0] != guestInstallDir+"/NAME" || strings.Join(argv[1:], "\n") != want {
 		t.Errorf("arguments %q", argv)
 	}

@@ -48,7 +48,8 @@ func (l *logBuffer) String() string {
 // guest is the stand-in for the mount library, which one driver at a time has open.
 type guest struct {
 	*fakehost.Guest
-	open bool
+	open    bool
+	observe func(nodemount.Record, nodemount.Wait)
 }
 
 func (g *guest) Close() error { g.open = false; return nil }
@@ -58,6 +59,7 @@ type nodeRig struct {
 	host   *fakehost.Host
 	guest  *guest
 	filter func(context.Context) error
+	every  time.Duration
 	log    logBuffer
 }
 
@@ -66,28 +68,34 @@ func newNodeRig(t *testing.T) *nodeRig {
 	state := t.TempDir()
 	must(t, os.Chmod(state, 0o700))
 	addr := netip.MustParseAddrPort("10.9.0.1:7443")
-	r := &nodeRig{guest: &guest{Guest: fakehost.NewGuest()}, filter: guestFilter,
+	r := &nodeRig{guest: &guest{Guest: fakehost.NewGuest()}, filter: guestFilter, every: time.Hour,
 		host: fakehost.New(t, fakehost.Claims(t, fakehost.ID(10)), "worker-a", 2, addr.Addr())}
 	r.config = nodeConfig{socket: filepath.Join(t.TempDir(), "s"), cluster: parseID(t, cluster), worker: "worker-a", host: addr, state: state}
 	return r
 }
 
-// start runs the node service until stop is called.
+// start runs the node service until stop is called, and waits until it answers.
 func (r *nodeRig) start(t *testing.T) (c csi.NodeClient, stop func() error) {
+	t.Helper()
+	stop = r.run(t)
+	return csi.NewNodeClient(dial(t, r.config.socket)), stop
+}
+
+func (r *nodeRig) run(t *testing.T) (stop func() error) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		done <- serveNode(ctx, r.config, nodeParts{host: r.host, boot: fakehost.ID(20), filter: r.filter,
+		done <- serveNode(ctx, r.config, nodeParts{host: r.host, boot: fakehost.ID(20), filter: r.filter, every: r.every,
 			open: func(c nodemount.Config) (mounts, error) {
 				if r.guest.open || c.Server != r.config.host.Addr() || c.StateDir != filepath.Join(r.config.state, "mounts") || c.Export != (csidriver.Export{Host: r.host}) || c.Observe == nil {
 					return nil, errors.New("a wrong configuration of the mount library, or a second driver")
 				}
-				r.guest.open = true
+				r.guest.open, r.guest.observe = true, c.Observe
 				return r.guest, nil
 			}}, slog.New(slog.NewTextHandler(&r.log, nil)))
 	}()
-	return csi.NewNodeClient(dial(t, r.config.socket)), func() error { cancel(); return <-done }
+	return func() error { cancel(); return <-done }
 }
 
 // dial waits for the socket.

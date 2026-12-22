@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
@@ -39,6 +40,7 @@ type nodeParts struct {
 	boot   csirecord.ID
 	filter func(context.Context) error
 	open   func(nodemount.Config) (mounts, error)
+	every  time.Duration // between two metrics files
 }
 
 func openMounts(c nodemount.Config) (mounts, error) { return nodemount.Open(c) }
@@ -78,9 +80,23 @@ func serveNode(ctx context.Context, c nodeConfig, p nodeParts, log *slog.Logger)
 	if err := dir.Close(); err != nil {
 		return err
 	}
+	var metricsDir *os.File
+	if c.metrics != "" {
+		// Root writes there, so nobody else may.
+		if metricsDir, err = openDir(c.metrics, false); err != nil {
+			return fmt.Errorf("metrics: %w", err)
+		}
+		defer func() { _ = metricsDir.Close() }()
+	}
 	l, err := listen(c.socket)
 	if err != nil {
 		return err
+	}
+	if metricsDir != nil {
+		work, cancel := context.WithCancel(context.WithoutCancel(ctx)) // until the last call has ended
+		var running sync.WaitGroup
+		running.Go(func() { writeMetrics(work, metricsDir, c.worker, &waits, p.every, log) })
+		defer func() { cancel(); running.Wait() }()
 	}
 	log.Info("CSI node service", "worker", c.worker, "host", c.host.String(), "boot", p.boot.String(), "socket", c.socket)
 	err = serve(ctx, l, log, func(s *grpc.Server) { csi.RegisterNodeServer(s, node) })

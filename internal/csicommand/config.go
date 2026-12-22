@@ -151,6 +151,9 @@ func parseHost(text string) (netip.AddrPort, error) {
 	return p, nil
 }
 
+// metricsArg is the only argument that can be left out: then there are no metrics.
+const metricsArg = "metrics-dir"
+
 // parseArgs takes exactly the named arguments, each once, as --name=value. Its
 // errors do not repeat an argument that it does not know: it could be a secret.
 func parseArgs(args []string, names ...string) (map[string]string, error) {
@@ -166,7 +169,7 @@ func parseArgs(args []string, names ...string) (map[string]string, error) {
 		out[name] = value
 	}
 	for _, name := range names {
-		if out[name] == "" {
+		if out[name] == "" && name != metricsArg {
 			return nil, fmt.Errorf("--%s is missing", name)
 		}
 	}
@@ -203,15 +206,21 @@ func parseController(args []string) (c controllerConfig, err error) {
 	return c, errors.Join(err, checkPath("views", c.views))
 }
 
-type launchConfig struct{ node, nodes, install string }
+type launchConfig struct{ node, nodes, install, metrics string }
 
 func parseLaunch(args []string) (c launchConfig, err error) {
-	a, err := parseArgs(args, "node", "nodes", "install-dir")
+	a, err := parseArgs(args, "node", "nodes", "install-dir", metricsArg)
 	if err != nil {
 		return c, err
 	}
-	c = launchConfig{a["node"], a["nodes"], a["install-dir"]}
-	return c, errors.Join(checkPath("nodes", c.nodes), checkPath("install-dir", c.install))
+	c = launchConfig{a["node"], a["nodes"], a["install-dir"], a[metricsArg]}
+	if c.metrics != "" { // a path on the guest, for the driver; "$" is systemd's
+		err = checkPath(metricsArg, c.metrics)
+		if strings.Contains(c.metrics, "$") {
+			err = fmt.Errorf("--%s has a $", metricsArg)
+		}
+	}
+	return c, errors.Join(err, checkPath("nodes", c.nodes), checkPath("install-dir", c.install))
 }
 
 type nodeConfig struct {
@@ -221,14 +230,15 @@ type nodeConfig struct {
 	host        netip.AddrPort
 	credentials string
 	state       string
+	metrics     string // empty: none
 }
 
 func parseNode(args []string) (c nodeConfig, err error) {
-	a, err := parseArgs(args, "endpoint", "cluster", "worker", "host-api", "credentials", "state")
+	a, err := parseArgs(args, "endpoint", "cluster", "worker", "host-api", "credentials", "state", metricsArg)
 	if err != nil {
 		return c, err
 	}
-	c = nodeConfig{worker: a["worker"], credentials: a["credentials"], state: a["state"]}
+	c = nodeConfig{worker: a["worker"], credentials: a["credentials"], state: a["state"], metrics: a[metricsArg]}
 	if c.socket, err = parseEndpoint(a["endpoint"]); err != nil {
 		return c, err
 	}
@@ -245,6 +255,12 @@ func parseNode(args []string) (c nodeConfig, err error) {
 		return c, err
 	}
 	trees := []string{c.credentials, c.state, filepath.Dir(c.socket)}
+	if c.metrics != "" {
+		if err := checkPath(metricsArg, c.metrics); err != nil {
+			return c, err
+		}
+		trees = append(trees, c.metrics)
+	}
 	for i, x := range trees {
 		for _, y := range trees[i+1:] {
 			if strings.HasPrefix(x+"/", y+"/") || strings.HasPrefix(y+"/", x+"/") {

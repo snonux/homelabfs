@@ -146,8 +146,10 @@ round, fails.
   **`views.json`** is `{"views": [{"volume", "view", "read_only", "subtree"}]}`: exactly
   these fields, in this order. A node, worker, host address or view that is there twice is
   an error, in every line and not only in this node's.
-- **Arguments** are `--name=value`, all required, each once. An error never repeats
-  an argument that it does not know.
+- **Arguments** are `--name=value`, each once, and all required but one: with
+  `--metrics-dir=DIR`, which no manifest has, `node-launch` lets the driver write its
+  [metrics](CSI-driver.md#metrics) there. An error never repeats an argument that it
+  does not know.
 - The guest filter check ([open](CSI-driver.md#the-guest-filter-check)) has to exist
   before `node` may stage anything.
 

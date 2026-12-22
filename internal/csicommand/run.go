@@ -86,7 +86,7 @@ func runLaunch(ctx context.Context, args []string, log *slog.Logger) (err error)
 	if err := errors.Join(err, self.Close()); err != nil {
 		return err
 	}
-	return launch(ctx, b, nodeArgv(name, nodes.Cluster, node), log)
+	return launch(ctx, b, nodeArgv(name, nodes.Cluster, node, c.metrics), log)
 }
 
 func runNode(ctx context.Context, args []string, log *slog.Logger) error {
@@ -110,5 +110,5 @@ func runNode(ctx context.Context, args []string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	return serveNode(ctx, c, nodeParts{host: host, boot: boot, filter: guestFilter, open: openMounts}, log)
+	return serveNode(ctx, c, nodeParts{host: host, boot: boot, filter: guestFilter, open: openMounts, every: metricsEvery}, log)
 }

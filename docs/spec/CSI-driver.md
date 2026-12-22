@@ -158,7 +158,14 @@ rules with the reviewed NFS7 ones, and those are not settled for CSI workers.
 counters `homelabfs_csi_umount_waits_total`, `…_attempts_total`,
 `…_wait_seconds_total`, `…_overruns_total` and `…_defects_total`, by volume,
 view and outcome. An effort that gave up and ended later counts once for each
-outcome. Nothing serves them yet.
+outcome. They start from zero with each driver.
+
+**Off by default.** With `--metrics-dir=DIR` the node service writes them to
+`DIR/homelabfs-csi-<worker>.prom`, every 30 s and once when it stops, for the
+textfile collector of node_exporter: there is
+[no listener](Observability.md#exposition-and-listener-gap-10-decision). DIR is on the
+guest, belongs to root and can be written by nobody else, or the driver does not
+start. A write that fails later is logged and stops nothing.
 
 ## Tests
 
