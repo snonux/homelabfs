@@ -14,7 +14,7 @@ import (
 
 // Store is the broker's durable store under /var/db/homelabfs-fence. Put is
 // atomic and durable before it returns (temporary file, fsync, rename,
-// directory fsync). The file-backed store is part of W9.
+// directory fsync). The file-backed store is filestore.Store.
 type Store interface {
 	// Get returns the bytes of name or an error wrapping ErrNotFound.
 	Get(name string) ([]byte, error)
@@ -40,9 +40,6 @@ func statePath(req record.Hash) string   { return opDir(req) + "state" }
 func guardPath(vm record.UUID) string    { return "guard/" + hex.EncodeToString(vm[:]) }
 func attestPath(ref record.Hash) string  { return "attest/" + hex.EncodeToString(ref[:]) + ".bin" }
 func auditPath(seq uint64) string        { return fmt.Sprintf("audit/%020d.bin", seq) }
-func isRequestPath(name string) bool {
-	return strings.HasPrefix(name, "ops/") && strings.HasSuffix(name, "/request.bin")
-}
 func requestDigestOf(name string) (h record.Hash, ok bool) {
 	s := strings.TrimSuffix(strings.TrimPrefix(name, "ops/"), "/request.bin")
 	b, err := hex.DecodeString(s)

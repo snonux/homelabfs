@@ -12,16 +12,14 @@ import (
 )
 
 // loadState returns the operation's state, writing StepAccepted with the
-// current clock as its start when the state record never landed.
+// current clock as its start when the state record never landed. checkStore has
+// refused a state that was there and is lost.
 func (b *Broker) loadState(d record.Hash) (opState, error) {
-	raw, err := b.cfg.Store.Get(statePath(d))
-	if err == nil {
-		return decodeState(raw)
-	}
+	st, err := readState(b.cfg.Store, d)
 	if !errors.Is(err, ErrNotFound) {
-		return opState{}, err
+		return st, err
 	}
-	st := opState{Request: d, Step: StepAccepted, Started: wireTime(b.cfg.Clock.Now())}
+	st = opState{Request: d, Step: StepAccepted, Started: wireTime(b.cfg.Clock.Now())}
 	return st, b.putState(st)
 }
 
@@ -58,36 +56,17 @@ func (b *Broker) resume(ctx context.Context, raw []byte, d record.Hash, req code
 	return Result{}, err
 }
 
-// loadGuard returns the VM's tombstone, its exact bytes and whether it
-// exists.
-func (b *Broker) loadGuard(vm record.UUID) (tombstone, []byte, bool, error) {
-	raw, err := b.cfg.Store.Get(guardPath(vm))
-	if errors.Is(err, ErrNotFound) {
-		return tombstone{}, nil, false, nil
-	}
-	if err != nil {
-		return tombstone{}, nil, false, err
-	}
-	t, err := decodeTombstone(raw)
-	return t, raw, err == nil, err
-}
-
 // guard makes the tombstone revoking the target launch durable before any
-// stop can be signalled. A launch already revoked (a crash after the write,
+// stop can be signalled. A VM without one was never guarded: checkStore has
+// refused a lost one. A launch already revoked (a crash after the write,
 // or an earlier UNKNOWN operation) is not written again.
 func (b *Broker) guard(req codec.Request, st opState) (opState, error) {
 	vm, launch := req.Target.VM, req.Target.Launch
-	t, _, ok, err := b.loadGuard(vm)
+	t, _, ok, err := readTombstone(b.cfg.Store, vm)
 	if err != nil {
-		if err = corruptGuardIncident(vm, err); errors.Is(err, ErrIncident) {
-			return st, errors.Join(err, b.audit(EventIncident, st.Request, vm, 0, err.Error()))
-		}
 		return st, err
 	}
 	if !ok {
-		if err := b.guardIncident(vm); err != nil {
-			return st, errors.Join(err, b.audit(EventIncident, st.Request, vm, 0, err.Error()))
-		}
 		t = tombstone{Guard: guardID(vm), VM: vm}
 	}
 	if !t.revokes(launch) {
@@ -114,10 +93,11 @@ func (b *Broker) guard(req codec.Request, st opState) (opState, error) {
 // checkGuard proves the tombstone of the operation is still the durable
 // current guard revoking the launch. Anything else is a manual incident.
 func (b *Broker) checkGuard(req codec.Request, st opState) ([]byte, error) {
-	t, raw, ok, err := b.loadGuard(req.Target.VM)
+	t, raw, ok, err := readTombstone(b.cfg.Store, req.Target.VM)
 	switch {
-	case errors.Is(err, ErrCorrupt) || err == nil && !ok:
-		err = fmt.Errorf("%w: tombstone of VM %v missing or corrupt", ErrIncident, req.Target.VM)
+	case err == nil && !ok:
+		err = fmt.Errorf("%w: tombstone of VM %v is missing", ErrIncident, req.Target.VM)
+	case errors.Is(err, ErrIncident):
 	case err != nil:
 		return nil, err
 	case t.Revision != st.GuardRevision || !t.revokes(req.Target.Launch):
@@ -212,14 +192,12 @@ func (b *Broker) observe(ctx context.Context, req codec.Request, t codec.Enrolle
 }
 
 func (b *Broker) nextOrdinal() (uint64, error) {
-	var n uint64
-	raw, err := b.cfg.Store.Get(ordinalPath)
-	switch {
-	case err == nil:
-		if n, err = decodeOrdinal(raw); err != nil {
-			return 0, err
-		}
-	case !errors.Is(err, ErrNotFound):
+	ops, err := readOperations(b.cfg.Store)
+	if err != nil {
+		return 0, err
+	}
+	n, err := readOrdinal(b.cfg.Store, ops)
+	if err != nil {
 		return 0, err
 	}
 	n++
@@ -277,12 +255,9 @@ func (b *Broker) unknown(req codec.Request, st opState, reason string) (opState,
 }
 
 func (b *Broker) completed(st opState) (Result, error) {
-	att, err := b.cfg.Store.Get(attestPath(st.Attestation))
+	att, err := readAttestation(b.cfg.Store, st.Request, st.Attestation)
 	if err != nil {
 		return Result{}, err
-	}
-	if sha256.Sum256(att) != st.Attestation {
-		return Result{}, fmt.Errorf("%w: stored attestation differs from its reference", ErrCorrupt)
 	}
 	return Result{Outcome: Completed, Request: st.Request, Attestation: att, Ref: st.Attestation, Ordinal: st.Ordinal}, nil
 }

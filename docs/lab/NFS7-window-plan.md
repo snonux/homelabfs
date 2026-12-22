@@ -9,13 +9,13 @@
 > (phase 2), before reviewing them, and before the window opens.
 > Sections: 0 status and scope; 1 facts the plan rests on; 2 memory and VM
 > order; 3 replication; 4 tools to write (phase 2); 5 the guard for hard
-> mounts; 5a the mount pin; 6 the window step by step (W0-W9, W1b); 7
+> mounts; 5a the mount pin; 6 the window step by step (W0-W9, W1a, W1b); 7
 > evidence; 8 rescue steps (R2, B1); 9 defaults chosen; 10 open questions.
 
 Status: round 6 (2026-12-18): fill r1 stopped on B1-B3
 ([evidence](results/20261218-nfs7/README.md); fixed: [NFS7-lan-pin](NFS7-lan-pin.md)); B1-B3 pass on the real hosts.
 Fill r2 stopped on f2 down and B4 ([r2](results/20261218-nfs7-r2/README.md)); B4, R1, R2 and the W9
-record fixed ([NFS7-r2-fixes](NFS7-r2-fixes.md)); fill r3: W0 passed, W1-W3 applied, STOP at W4's dry run, rolled back ([r3](results/20261218-nfs7-r3/README.md)); dry runs fixed ([NFS7-r3-fixes](NFS7-r3-fixes.md)); fill r4 W0 stopped on r3's keep dir ([r4](results/20261218-nfs7-r4/README.md)), B5 fixed ([NFS7-r3-fixes](NFS7-r3-fixes.md#b5-fill-r4-w0-and-the-keep-directory)); window r5: W1-W5b applied, STOP after W5b ([r5](results/20261218-nfs7-r5/README.md)), B6 fixed, W0 reads Rocky's assumptions, `undo-w3` ([NFS7-r5-fixes](NFS7-r5-fixes.md)). Read with [NFS-guest-path](../NFS-guest-path.md), [Lab-operations](../Lab-operations.md),
+record fixed ([NFS7-r2-fixes](NFS7-r2-fixes.md)); fill r3: W0 passed, W1-W3 applied, STOP at W4's dry run, rolled back ([r3](results/20261218-nfs7-r3/README.md)); dry runs fixed ([NFS7-r3-fixes](NFS7-r3-fixes.md)); fill r4 W0 stopped on r3's keep dir ([r4](results/20261218-nfs7-r4/README.md)), B5 fixed ([NFS7-r3-fixes](NFS7-r3-fixes.md#b5-fill-r4-w0-and-the-keep-directory)); window r5: W1-W5b applied, STOP after W5b ([r5](results/20261218-nfs7-r5/README.md)), B6 fixed, W0 reads Rocky's assumptions, `undo-w3` ([NFS7-r5-fixes](NFS7-r5-fixes.md)). Fill r8 (B3: f3's pf drops all traffic to f3's own address): the server runs in a jail, proven in W1a ([NFS7-r8-jail](NFS7-r8-jail.md)). **Window r8 (2026-12-23): W0 to W9 passed ([r8](results/20261223-nfs7-r8/README.md)).** Read with [NFS-guest-path](../NFS-guest-path.md), [Lab-operations](../Lab-operations.md),
 [Lab-replication](../Lab-replication.md), [Test-automation](../Test-automation.md).
 
 ## 0. Scope and hard rules
@@ -66,7 +66,7 @@ slowly). Still failing: STOP with Rocky stopped and the operator told;
 this needs memory used by something unexpected, since W0 proved the
 budget with Rocky running.
 
-Order: A (W1b: `stop-rocky`, `start-rocky`, the LAN pin proof) →
+Order: A (W1a: f3's switch, jail and self-test, Rocky untouched; W1b: `stop-rocky`, `start-rocky`, the LAN pin proof) →
 `stop-rocky` (clean ACPI stop, bounded wait 120 s) → B (`start-guest0`,
 W5, `stop-lab`) → `start-rocky` → C. Rocky is stopped twice, both times
 before any NIC change or NFS mount exists; after W6 starts it is
@@ -103,9 +103,10 @@ cleanup and rollback can resume. Tests as `test_vms_sh.py` and
 | Tool | Runs on | Actions | Rollback |
 |---|---|---|---|
 | `vms.sh --approved-action start-guest0` | f3 (via ssh) | start `hfs-test0` only; refuse if Rocky, `freebsd` or `hfs-test1/2` run, available (§2) < 6 GiB, swap > 0, config memory ≠ 2G, a zq3 launch exists | `stop-lab` (existing) |
-| `nfs7-net.sh` | f3 | `dry-run` (includes the PCI slot check of W0), `switch-apply`, `nic-apply` (Rocky must be stopped), `rollback`, `status` | `rollback` (W3): refused while the pin of §5a holds; else, Rocky stopped, restore `rocky.conf` from the byte copy and compare SHA-256, then `vm switch destroy hfsnfs` only if it has no member |
+| `nfs7-net.sh` | f3 | `dry-run` (includes the PCI slot check of W0), `switch-apply`, `nic-apply` (Rocky must be stopped), `rollback`, `status` | `rollback` (W3; `--keep-switch`: only `rocky.conf`): refused while the pin of §5a holds; else, unless `rocky.conf` is W0's by `--conf-sha`, Rocky stopped, restore it from the byte copy and compare SHA-256, then `vm switch destroy hfsnfs` only if it has no member |
+| `nfs7-jail.sh` | f3 | `dry-run`, `apply` (epair, VNET jail `hfsnfs7` with 172.31.254.1), `verify`, `self-test` (a second jail in Rocky's place), `rollback`, `status` | `rollback` before `nfs7-net.sh`'s: refused while the pin holds or a process runs in the jail |
 | `nfs7-rocky.sh` | Rocky (root, stdin) | `dry-run`, `prep-packages`, `prep-net` (connection, nftables table), `rollback`, `status`, `pin-check` (§5a) | refused while the pin holds; else `nft delete table inet hfsnfs7`, `nmcli connection delete hfsnfs`, `dnf history undo <id>` only for a transaction this run made |
-| `nfs7-serve.sh` | f3 | `volume-init`, `start`, `start --refuse-all`, `fail`, `stop` (SIGTERM, clean), `status` (`nfs-status`), `cleanup` (removes only a passed run's volume) | `stop` refused while the pin holds unless a refuse-all server takes the port in the same step; a failed lifetime's directory is kept |
+| `nfs7-serve.sh` | f3, daemon in the jail | `volume-init`, `start`, `start --refuse-all`, `fail`, `stop` (SIGTERM, clean), `status` (`nfs-status`), `cleanup` (removes only a passed run's volume) | `stop` refused while the pin holds unless a refuse-all server takes the port in the same step; a failed lifetime's directory is kept |
 | `nfs7-client.sh` + `nfs7-client.py` | Rocky (root, stdin) | namespace, run base, mounts, the W6-W8 workloads; one progress line per **completed** operation (returned, with its result) | normal `umount`; on failure the namespace and mount are kept (§5a, §8) |
 | `nfs7-window.sh` | workstation | `plan` (filled plan and its SHA-256), `preflight` (W0, read-only), `run --step Wn`, `rollback`, `cleanup`; the memory rule of §2; the hard-mount watchdog (§5) | calls the tools' rollbacks in reverse order, each subject to §5a |
 
@@ -164,7 +165,7 @@ the watchdog keeps the server listening and makes it answer errors.
      `NFS3ERR_IO`, the blocked step fails with EIO, dirty pages are
      dropped with an error, and `nfs7-client.sh` unmounts normally.
    - **Wall-clock cap per step**, whatever the progress: W6 each sub-step
-     120 s (a drill's counted from its planned action); W7 300 s; W8-a, b,
+     120 s, W6.3 150 s (a drill's counted from its planned action); W7 300 s; W8-a, b,
      c, e 600 s each; W8-d 900 s; W8-f 3,000 s (20 × 120 s plus margin). At
      the cap the watchdog runs `fail` the same way; the step has failed.
    - If no completed operation and no rise of non-JUKEBOX replies follows
@@ -199,8 +200,8 @@ mount namespace on Rocky (`nfs7-rocky.sh pin-check` reads every
 `/proc/<pid>/mountinfo`, not only the holder's). While it holds, nothing
 may remove: a server answering on `172.31.254.1:32049` (the run daemon or
 a refuse-all one; never neither, but for W6.5's ≤ 30 s G8 window and W7's
-restart, each followed by refuse-all if no server comes back); the `hfsnfs`
-switch; Rocky's second NIC in `rocky.conf`; the `hfsnfs` connection; the
+restart, each followed by refuse-all if no server comes back); the jail
+`hfsnfs7` and its epair; the `hfsnfs` switch; Rocky's second NIC in `rocky.conf`; the `hfsnfs` connection; the
 `inet hfsnfs7` table; the namespace's holder. Losing any leaves the mount
 unanswerable for good: `sync(2)` and a clean Rocky shutdown would block,
 inviting the forbidden force-kill. Every rollback and cleanup runs
@@ -230,7 +231,7 @@ or through R2; then the ordinary rollbacks run.
 StrictHostKeyChecking=yes -o UserKnownHostsFile=docs/lab/rocky-known_hosts
 -o HostKeyAlias=rocky root@rocky.lan 'bash -s' < script` (never on Rocky's
 command line). Driver: `tools/lab/nfs7-window.sh` (executable). Fixed
-values (§9): switch `hfsnfs` (bridge `vm-hfsnfs`), f3 `172.31.254.1/24`,
+values (§9): switch `hfsnfs` (bridge `vm-hfsnfs`), jail `172.31.254.1/24`,
 Rocky `172.31.254.2/24`, port `32049`, NIC MAC `58:9c:fc:0a:55:02`.
 
 Any STOP: the driver stops dependent work, runs `pin-check`, then the
@@ -249,7 +250,8 @@ keeps every failed resource and writes `RESULT STOP <step> <reason>`
     sysctl hw.physmem hw.pagesize vm.stats.vm.v_free_count
     vm.stats.vm.v_inactive_count kstat.zfs.misc.arcstats.size
     kstat.zfs.misc.arcstats.c_min net.inet.ip.forwarding; ifconfig -a;
-    netstat -rn -f inet; sockstat -4l; pfctl -s info; pfctl -s Anchors;
+    netstat -rn -f inet; sockstat -4l; pfctl -s info, Anchors, rules, ethernet;
+    the jail facts ([list](NFS7-r8-jail.md#w0-facts));
     sysrc -f /zroot/bhyve/rocky/rocky.conf -a; sha256 .../rocky.conf;
     tail -n 200 /zroot/bhyve/rocky/vm-bhyve.log; zrepl status --mode dump;
     zfs list -H -o name /var/tmp; ls -d /var/tmp/hfs-nfs7-*`;
@@ -298,11 +300,22 @@ keeps every failed resource and writes `RESULT STOP <step> <reason>`
 - Rollback: `dnf history undo <id>` (this run's only); `lan-unpin` and a
   clean reboot once network1 is gone. Evidence: `$E/W1.log`.
 
+### W1a. f3: switch, jail and self-test (Rocky running, untouched)
+
+- Commands (dry run, then apply): `nfs7-net.sh switch-apply` (`vm switch
+  create hfsnfs`: no address, uplink or NAT; it persists in vm-bhyve's
+  configuration); stage `homelabfs` and `nfs7-serve.sh` in
+  `/var/tmp/hfs-nfs7-<run>/bin`; `nfs7-jail.sh apply`; `nfs7-jail.sh
+  self-test`: volume `selftest` is served in the jail and called from a
+  throw-away jail with Rocky's address ([checks](NFS7-r8-jail.md#the-self-test)).
+- Expected: `PASS self-test`; tester jail, server and volume gone. STOP on any
+  BAD line: Rocky was never stopped. **Rollback:** jail and epair, then the switch.
+
 ### W1b. Rocky: reboot proof of the LAN pin (before any NIC change)
 
 - Console check; W2's checks and `stop-rocky`; §2's admission,
   `start-rocky`; SSH in 300 s; W0 kernel; `lan-check` (enp0s5 named by
-  the `.link`, 10.20.0.123, bound by MAC, nothing on port 111). W2 and W5b need W1b `passed`.
+  the `.link`, 10.20.0.123, bound by MAC, nothing on port 111). W1b needs W1a, W2 and W5b need W1b `passed`.
   STOP on any failure (no console: Rocky is not stopped; no SSH: §8).
 
 ### W2. Rocky: clean stop (phase A → B)
@@ -316,18 +329,14 @@ keeps every failed resource and writes `RESULT STOP <step> <reason>`
 - Expected: `rocky` `Stopped` within 120 s; `/dev/vmm/rocky` gone.
 - STOP if the bounded wait ends without `Stopped`. Never force-killed: the
   window stops, Rocky is left as it is, the operator is told.
-- Rollback: `vms.sh --approved-action start-rocky` (memory rule of §2).
-- Evidence: `$E/W2.log`, `vm list` before and after.
+- Rollback: `vms.sh --approved-action start-rocky` (§2). Evidence: `$E/W2.log`, `vm list` before and after.
 
-### W3. f3: private switch and Rocky's second NIC (Rocky stopped)
+### W3. f3: Rocky's second NIC (Rocky stopped)
 
-bhyve has no PCI hot-plug: the NIC appears at W5b's start after W2's stop
-(phase B needs both anyway); kernel and boot entry do not change.
+bhyve has no PCI hot-plug: the NIC appears at W5b's start; kernel and boot entry do not change.
 
 - Commands (dry run, then apply):
-  - `nfs7-net.sh switch-apply`: `vm switch create -a 172.31.254.1/24
-    hfsnfs` (no `vm switch add`: no uplink, no NAT). It persists in
-    vm-bhyve's system configuration across f3 reboots.
+  - `nfs7-jail.sh verify`: switch and jail are as W1a left them.
   - `nfs7-net.sh nic-apply`: byte copy `rocky.conf` to
     `/var/tmp/hfs-nfs7-keep/<run>/rocky.conf.before` (mode 0600, outside
     the run directory, kept until the NIC and switch are rolled back; a
@@ -335,27 +344,19 @@ bhyve has no PCI hot-plug: the NIC appears at W5b's start after W2's stop
     network1_type=virtio-net network1_switch=hfsnfs
     network1_mac=58:9c:fc:0a:55:02`. No other key changes; the frozen
     `bhyve_options` stays.
-  - f3 filter: if pf is enabled **and** the loaded ruleset already hooks an
-    anchor this plan may use, load into it: `pass in quick on vm-hfsnfs
-    proto tcp from 172.31.254.2 port < 1024 to 172.31.254.1 port 32049`;
-    `block in quick on vm-hfsnfs`; `block in quick on !vm-hfsnfs to
-    172.31.254.0/24`. Otherwise no pf change (§9).
-- Expected: `hfsnfs` with address and no ports; `ifconfig vm-hfsnfs`
-  shows `inet 172.31.254.1`; forwarding still 0; `rocky.conf` differs from
-  the copy only by the three keys (`diff`).
-- STOP if the switch or bridge exists, another key changed, or forwarding
-  is not 0.
+- Expected: forwarding still 0; `rocky.conf` differs from the copy only by
+  the three keys (`diff`). STOP if another key changed or forwarding is not 0.
 - **Rollback (complete, reviewed with this plan, no separate review):**
   with Rocky `Stopped` (it is here; after W5b see there), copy
-  `rocky.conf.before` back and compare its SHA-256 with W0's; flush the pf
-  anchor if loaded; `vm switch destroy hfsnfs`; then
-  `vms.sh --approved-action start-rocky` after the §2 memory check.
-  Refused while the pin of §5a holds.
+  `rocky.conf.before` back and compare its SHA-256 with W0's; `nfs7-jail.sh
+  rollback`; `vm switch destroy hfsnfs`; then
+  `vms.sh --approved-action start-rocky` after the §2 memory check, also when jail or
+  switch cannot go ([r8](NFS7-r8-jail.md)). Refused while the pin of §5a holds.
 - Evidence: `$E/W3/` (log, diff, copy, SHA-256, `vm switch info hfsnfs`).
 
 ### W4. Disposable volume (f3)
 
-- Commands: `nfs7-serve.sh volume-init --run <run> --name w6`:
+- Commands (W1a's staged binary): `nfs7-serve.sh volume-init --run <run> --name w6`:
   `/var/tmp/hfs-nfs7-<run>/w6/` (mode 0700, daemon user),
   `homelabfs node-init`, a config (mode 0600) with `volume_dir`,
   `nfs_listen` `172.31.254.1:32049`, `nfs_client` `172.31.254.2`,
@@ -390,7 +391,7 @@ Rocky, and in this window no guest runs with Rocky at all.
 
 - Commands: the §2 memory check, then `vms.sh --approved-action
   start-rocky`; the new bhyve line in `vm-bhyve.log` (slots); pinned SSH
-  within 300 s; `uname -r`; `ip -br link`; `lan-check --with-nic`; `boot-check` (B6).
+  within 300 s; `uname -r`; `ip -br link`; `lan-check --with-nic`; `boot-check` (B6); `nfs7-jail.sh verify`.
 - Expected: `0:5:1` virtio-net, no bus:slot:function twice; the W0
   kernel; `enp0s5` still holds 10.20.0.123; a new interface with MAC
   `58:9c:fc:0a:55:02` (`enp0s5f1`): no NM connection and no IPv4 on the private card, link may be up (B6: NM raises it).
@@ -411,21 +412,21 @@ Rocky, and in this window no guest runs with Rocky at all.
 
   ```text
   table inet hfsnfs7 {
-    chain fwd { type filter hook forward priority -300; policy accept;
-      ip daddr 172.31.254.0/24 counter drop; oifname "<new>" counter drop }
+    chain forw { type filter hook forward priority -300; policy accept;
+      ip daddr 172.31.254.0/24 counter drop; oifname "<new>" counter drop; }
     chain in { type filter hook input priority -300; policy accept;
       iifname "<new>" ct state established,related accept
-      iifname "<new>" counter drop }
+      iifname "<new>" counter drop; }
     chain out { type filter hook output priority -300; policy accept;
       oifname "<new>" ip daddr 172.31.254.1 tcp sport 1-1023 tcp dport 32049 accept
       oifname "<new>" ip daddr 172.31.254.1 icmp type echo-request accept
-      oifname "<new>" counter drop }
+      oifname "<new>" counter drop; }
   }
   ```
 
   A drop in any base chain is final, so a k3s/flannel ACCEPT in the
   iptables-nft FORWARD chain (priority 0) cannot let pod traffic past
-  `fwd`: a root container with a reserved source port behind MASQUERADE is
+  `forw`: a root container with a reserved source port behind MASQUERADE is
   dropped before it leaves. Processes in Rocky's own network namespace
   (host-network pods included) are trusted like the guest kernel
   (AUTH_SYS); `out` still lets only reserved source ports to port 32049
@@ -434,7 +435,7 @@ Rocky, and in this window no guest runs with Rocky at all.
   base chain with a priority below -300 (else STOP); `ping -c 3
   172.31.254.1` answers; `ip route get 172.31.254.1` uses the new
   interface; default route unchanged; a probe from an unreserved port
-  (`nc -p 40000 -w 3 172.31.254.1 32049`) fails and the `out` drop
+  (`socat`, source port 40000, 3 s) fails and the `out` drop
   counter rises (the table is reached). No network-namespace probe of the
   forward path: a named namespace on Rocky would trip the iormesh check;
   priority -300 is the proof, and W0's `ip_forward` and k3s state are
@@ -454,8 +455,8 @@ fail-for-good). `HARD` =
 `vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2`.
 
 1. **Refusal** (`soft,retry=0,timeo=30,retrans=2`, never succeeds): a mount
-   with `noresvport` fails within 30 s and `nfs-status` counts one more
-   `refused`.
+   with `noresvport` fails within 40 s, W5c's `out` drop counter rises and
+   `nfs-status` counts no `refused`. f3's own refusal: off the lab (NFS5).
 2. **Fail drill**, before any other hard-mount use: mount `HARD` on
    `mnt-a`; `dd if=/dev/urandom of=mnt-a/drill bs=64k count=16
    conv=fsync` passes; a writer loop (`dd ... oflag=sync`, 1 s apart);
@@ -465,7 +466,7 @@ fail-for-good). `HARD` =
    `nfs7-serve.sh hold` (865's drill hold). Expected: `nfs-status` shows
    JUKEBOX replies rising and the writer completes nothing; the watchdog
    counts no progress and runs `fail` after 120 s (`WATCHDOG` line, at
-   most 130 s after the hold); the writer gets EIO; `umount` at the first
+   most 140 s after the hold); the writer gets EIO; `umount` at the first
    try; stop.
 4. **Refuse-all drill:** `nfs7-serve.sh start --refuse-all`; a `HARD`
    mount fails, or every read gets EIO and the umount works at the first
@@ -533,7 +534,7 @@ JSON, `mountstats`, `nfs-status`, server logs) and `$E/W8/summary.json`.
   pinned state of §5a (server, switch, NIC, connection and table stay;
   inhibitor and marker files in place; `RESULT STOP PINNED`); only
   unpinned cleanups run. **Not pinned:** every run daemon on f3 stopped;
-  `nfs7-rocky.sh rollback` (table, connection); passed volumes and the run
+  `nfs7-rocky.sh rollback` (table, connection); `nfs7-jail.sh rollback`; passed volumes and the run
   directories of passed steps removed on f3 and Rocky; the NIC, switch and
   nfs-utils kept (§9), with `/var/tmp/hfs-nfs7-keep/<run>/` (the byte
   copy) kept until W3's rollback runs at a later planned Rocky stop.
@@ -574,13 +575,13 @@ No login: clean `vm stop rocky`, restore the byte copy, start. Each action is re
 
 | Item | Default | Why |
 |---|---|---|
-| Network | new switch `hfsnfs`, `172.31.254.0/24`, f3 `.1`, Rocky `.2`, no uplink or NAT; not the guests' `hfslab` | Rocky stays off the guests' segment; W0 checks the subnet |
-| After the window | NIC, switch, nfs-utils, LAN pin, NM drop-in `90-hfs-nfs7-private.conf` kept (NM's removed default profile not restored); connection not autoconnect, table runtime only; byte copy kept | removing them costs another Rocky outage; W3's rollback and `lan-unpin` (also removes the drop-in) are ready. Reminder (like u35): when HomelabFS is done, remove the LAN pin and drop-in or keep them on purpose ([NFS7-r5-fixes](NFS7-r5-fixes.md)) |
+| Network | new switch `hfsnfs`, `172.31.254.0/24`, f3 `.1`, Rocky `.2`, no uplink or NAT; `.1` is the jail's, f3 has no address there; not the guests' `hfslab` | Rocky stays off the guests' segment; W0 checks the subnet |
+| After the window | NIC, switch, nfs-utils, LAN pin, NM drop-in `90-hfs-nfs7-private.conf` kept (NM's removed default profile not restored); connection not autoconnect, table runtime only; byte copy kept | removing them costs another Rocky outage; W3's rollback and `lan-unpin` (also removes the drop-in) are ready. The driver's `rollback` then ends with 1 and names the manual command (Rocky stopped, or `rocky.conf` W0's): `nfs7-net.sh rollback --run RUN --pin-clear --conf-sha SHA --apply`, SHA = `conf_sha` in W0's `facts.json`. Reminder (like u35): when HomelabFS is done, remove the LAN pin and drop-in or keep them on purpose ([NFS7-r5-fixes](NFS7-r5-fixes.md)) |
 | B1 LAN pin | W1 `.link` by MAC and connection bound by MAC; W1b reboot proof before the NIC; slot `0:5` function 1 | systemd renames the LAN NIC once slot 5 is multi-function |
 | B2, B3, iormesh, tool mode | `HostKeyAlias=rocky`; replication per job, one named known error; foreign VMs STOP, never stopped; tools mode 100755 | [NFS7-lan-pin](NFS7-lan-pin.md) |
 | rpcbind (R1) | W1 disables and stops the rpcbind nfs-utils pulls in (preset enables it); kept disabled | the client needs none (`vers=3`, fixed ports, `nolock`): [R1](NFS7-r2-fixes.md#r1-rpcbind) |
 | Reboot | one clean Rocky stop/start (no PCI hot-plug), shared with phase B; no kernel or GRUB change | "no reboot unless shown to be needed" |
-| f3 filter | a pf anchor only if one is already hooked in; no main-ruleset edit, no global sysctl | f3's firewall is production configuration. Without pf, f3 still accepts packets for 172.31.254.1 arriving on its LAN interface (weak host model, forwarding 0 does not stop that); isolation then rests on the daemon's one-client, reserved-port check |
+| f3 filter | no pf change; the server in a jail, so pf never sees the traffic; the daemon's own source checks and Rocky's `out` chain filter | pf.conf is production configuration of four hosts ([NFS7-r8-jail](NFS7-r8-jail.md)) |
 | Rocky filter | own nftables table at priority -300, runtime only | final drop before k3s rules |
 | Port, volume | `32049`; 64 MiB per volume under `/var/tmp/hfs-nfs7-<run>/`, synthetic data | NFS5 rule, `nfsbudget` default; no new dataset |
 | Lifetimes | fresh per sub-step, < 400 mutations (W8-b: 577, see W8) | margin to NFS11-F1 (fixed by `m55`) |
@@ -593,8 +594,7 @@ No login: clean `vm stop rocky`, restore the byte copy, start. Each action is re
 ## 10. Open questions (each with the default taken)
 
 1. **865's scope:** settled; 865 has the drill hold and the precedence (§4).
-2. **f3 pf** without a usable anchor: a reviewed gonf anchor hook? Default:
-   no change in this window; recorded in the run record.
+2. **f3 pf:** settled in fill r8: no change, not even an anchor; the jail (§9).
 3. **k3s on Rocky, keeping NIC and switch, forced unmount, two hosts:**
    the table covers pods either way; kept; never pre-authorized (R2); two
    caches on one host, marked in `summary.json`.

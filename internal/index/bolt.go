@@ -88,8 +88,8 @@ func OpenBolt(path string, o BoltOptions) (Index, error) {
 }
 
 // checkExisting is the read-only form of OpenBolt's initialization: every
-// bucket of the layout exists, no other one does, and the marker is the
-// layout's.
+// bucket of the layout exists, no other one does (an optional one may),
+// and the marker is the layout's.
 func (b *boltIndex) checkExisting() error {
 	return b.db.View(func(tx *bolt.Tx) error {
 		for _, name := range b.layout.Buckets {
@@ -126,11 +126,19 @@ type boltTx struct {
 	layout *Layout
 }
 
-func (t *boltTx) bucket(name string) (*bolt.Bucket, error) {
+// bucket returns a bucket of the layout. A missing optional one is nil
+// (read as empty) unless create is set, which creates it.
+func (t *boltTx) bucket(name string, create bool) (*bolt.Bucket, error) {
 	if err := t.layout.knownBucket(name); err != nil {
 		return nil, err
 	}
 	b := t.tx.Bucket([]byte(name))
+	if b == nil && t.layout.optional(name) {
+		if !create {
+			return nil, nil
+		}
+		return t.tx.CreateBucket([]byte(name))
+	}
 	if b == nil {
 		return nil, fmt.Errorf("%w: bucket %s missing", ErrCorrupt, name)
 	}
@@ -138,8 +146,8 @@ func (t *boltTx) bucket(name string) (*bolt.Bucket, error) {
 }
 
 func (t *boltTx) Get(bucket string, key []byte) ([]byte, bool, error) {
-	b, err := t.bucket(bucket)
-	if err != nil {
+	b, err := t.bucket(bucket, false)
+	if err != nil || b == nil {
 		return nil, false, err
 	}
 	counted(1)
@@ -152,8 +160,8 @@ func (t *boltTx) Get(bucket string, key []byte) ([]byte, bool, error) {
 }
 
 func (t *boltTx) Scan(bucket string, prefix, from []byte, limit int, fn func(key, value []byte) error) error {
-	b, err := t.bucket(bucket)
-	if err != nil {
+	b, err := t.bucket(bucket, false)
+	if err != nil || b == nil {
 		return err
 	}
 	if bytes.Compare(from, prefix) < 0 {
@@ -175,7 +183,7 @@ func (t *boltTx) Scan(bucket string, prefix, from []byte, limit int, fn func(key
 }
 
 func (t *boltTx) Put(bucket string, key, value []byte) error {
-	b, err := t.bucket(bucket)
+	b, err := t.bucket(bucket, true)
 	if err != nil {
 		return err
 	}
@@ -184,10 +192,21 @@ func (t *boltTx) Put(bucket string, key, value []byte) error {
 }
 
 func (t *boltTx) Delete(bucket string, key []byte) error {
-	b, err := t.bucket(bucket)
-	if err != nil {
+	b, err := t.bucket(bucket, false)
+	if err != nil || b == nil {
 		return err
 	}
 	counted(1)
 	return b.Delete(key)
+}
+
+func (t *boltTx) DeleteBucket(bucket string) error {
+	if !t.layout.optional(bucket) {
+		return fmt.Errorf("%w: %q is not optional", ErrBucket, bucket)
+	}
+	counted(1)
+	if err := t.tx.DeleteBucket([]byte(bucket)); err != nil && !errors.Is(err, bolt.ErrBucketNotFound) {
+		return err
+	}
+	return nil
 }

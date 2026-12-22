@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -412,9 +413,27 @@ func TestAdmissionEvidenceCountsProbes(t *testing.T) {
 	}
 }
 
+// refreshQueued waits until a goroutine is parked in sync.Mutex.Lock called
+// directly by refreshSince, whose only direct contended lock here is refreshMu.
+// It reports false when none is parked within limit.
+func refreshQueued(limit time.Duration) bool {
+	stacks := make([]byte, 1<<20)
+	for deadline := time.Now().Add(limit); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		n := runtime.Stack(stacks, true)
+		for _, stack := range strings.Split(string(stacks[:n]), "\n\n") {
+			state, _, _ := strings.Cut(stack, "\n")
+			if strings.Contains(state, "[sync.Mutex.Lock") && strings.Contains(stack, ".(*Admission).refreshSince(") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // TestRefreshRecordsRefreshLockWait: a refresh queued behind another
 // holder of the admission's refresh lock records that wait, and its own
-// probe, in the request's RequestTiming (task c45 review round 1).
+// probe, in the request's RequestTiming (task c45 review round 1). It waits
+// until the refresh is queued, however late its goroutine starts (pb5).
 func TestRefreshRecordsRefreshLockWait(t *testing.T) {
 	r := newSourceRigProtocol(t, guestbridge.ControlledProtocol())
 	a := r.admission
@@ -423,8 +442,12 @@ func TestRefreshRecordsRefreshLockWait(t *testing.T) {
 	a.refreshMu.Lock()
 	done := make(chan error, 1)
 	go func() { done <- a.Refresh(ctx) }()
-	time.Sleep(5 * time.Millisecond)
+	queued := refreshQueued(30 * time.Second)
+	time.Sleep(5 * time.Millisecond) // the recorded wait began before this sleep
 	a.refreshMu.Unlock()
+	if !queued {
+		t.Fatal("the refresh never queued for refreshMu")
+	}
 	require(t, <-done)
 	if timing := guestbridge.RequestTimingOf(ctx); timing.RefreshWait < 5*time.Millisecond || timing.Probes != 1 {
 		t.Fatalf("refresh wait %v, probes %d", timing.RefreshWait, timing.Probes)

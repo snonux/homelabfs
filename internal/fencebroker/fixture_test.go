@@ -56,13 +56,15 @@ func fixtureAllowlist() codec.Allowlist {
 	return codec.Allowlist{HostKeySHA256: hashOf(0xa1), Datastore: codec.Datastore, Root: codec.DatastoreRoot, AttestationKey: key, Targets: targets}
 }
 
+var encodedAllowlist = sync.OnceValues(func() ([]byte, error) { return codec.EncodeAllowlist(fixtureAllowlist()) })
+
 func allowlistBytes(t testing.TB) []byte {
 	t.Helper()
-	b, err := codec.EncodeAllowlist(fixtureAllowlist())
+	b, err := encodedAllowlist()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return b
+	return slices.Clone(b)
 }
 
 // oldLaunch is the launch of the VM with index i that a request fences.
@@ -156,7 +158,7 @@ type fakeExecutor struct {
 	mu    sync.Mutex
 	t     testing.TB
 	clock *fakeClock
-	store *MemStore
+	store Reader
 	vms   map[record.UUID]*vmState
 
 	stopCalls, observeCalls int
@@ -171,7 +173,7 @@ type fakeExecutor struct {
 	inventoryErr            error
 }
 
-func newExecutor(t testing.TB, clock *fakeClock, store *MemStore) *fakeExecutor {
+func newExecutor(t testing.TB, clock *fakeClock, store Reader) *fakeExecutor {
 	return &fakeExecutor{t: t, clock: clock, store: store, vms: map[record.UUID]*vmState{}, hostBoot: hostBoot, inventory: collateral()}
 }
 

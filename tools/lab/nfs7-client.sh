@@ -192,10 +192,20 @@ do_mount() {
 	say "PASS mount $mnt ($opts)"
 }
 
+# out_drops: packets W5c's table (nfs7-rocky.sh) dropped on output.
+out_drops() { nft list chain inet hfsnfs7 out | awk '/counter/ && /drop/ {for (i = 1; i <= NF; i++) if ($i == "packets") print $(i+1)}' | tail -n 1; }
+
+# The mount must fail because Rocky's own table drops a connection from an
+# unreserved port: its counter rises, and nothing reaches f3 (w6_refusal).
+# f3's own refusal of such a port is proven off the lab (nfs5-daemon.sh).
 refusal_probe() {
-	local mnt=$RUNDIR/mnt-a
+	local mnt=$RUNDIR/mnt-a before='' after
 	if need_holder; then mounted "$mnt" && refuse "$mnt is mounted"; fi
 	cmd in_ns mkdir -p -m 0700 "$mnt"
+	if [ "$APPLY" = 1 ]; then
+		before=$(out_drops) || before=''
+		[ -n "$before" ] || fail "no out drop counter: W5c's table is not loaded"
+	fi
 	journal "intent refusal-probe"
 	if cmd in_ns timeout 40 mount -t nfs -o "$PROBE" "$F3:/" "$mnt" && [ "$APPLY" = 1 ]; then
 		journal "result refusal-probe rc=1 mounted"
@@ -203,8 +213,13 @@ refusal_probe() {
 		fail "the noresvport mount succeeded; it must be refused"
 	fi
 	[ "$APPLY" = 1 ] || return 0
+	after=$(out_drops) || after=''
+	if [ "${after:-0}" -le "$before" ]; then
+		journal "result refusal-probe rc=1 not-dropped"
+		fail "the mount failed, but the out drop counter did not rise ($before -> $after)"
+	fi
 	journal "result refusal-probe rc=0"
-	say "PASS refusal-probe (mount refused)"
+	say "PASS refusal-probe (mount refused, out drops $before -> $after)"
 }
 
 do_umount() {

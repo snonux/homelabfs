@@ -407,7 +407,7 @@ class NoHandWrittenHosts(unittest.TestCase):
 
 
 # Each step in the phase state the plan has it in (section 1).
-WALK = [('W0', 'A'), ('W1', 'A'), ('W1b', 'A'), ('W2', 'A'), ('W3', 'B'), ('W4', 'B'), ('W5', 'B'),
+WALK = [('W0', 'A'), ('W1', 'A'), ('W1a', 'A'), ('W1b', 'A'), ('W2', 'A'), ('W3', 'B'), ('W4', 'B'), ('W5', 'B'),
         ('W5b', 'B'), ('W5c', 'C'), ('W6', 'C'), ('W7', 'C'), ('W8', 'C'), ('W9', 'C')]
 
 

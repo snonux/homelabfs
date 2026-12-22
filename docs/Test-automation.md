@@ -5,8 +5,8 @@
 > running or adding a test suite, a lab step or a repository check.
 > Sections: approval boundary, runner contract, failure behavior, offline
 > recall workload model, one `-race` run per change, no lost tests at merge,
-> off-lab rehearsal, local NFS runs, guest harness sweep, documentation
-> checks.
+> off-lab rehearsal, local NFS runs, guest harness sweep, storage crash
+> harness runs, documentation checks.
 
 [Native integration tests](Integration-tests.md) · [FreeBSD lab](FreeBSD-test-lab.md) · [Live smoke tests](Live-smoke-tests.md)
 
@@ -128,6 +128,26 @@ native reads, whose backoff applies in every build. Measured 2026-12-06,
   of budget Y, not asserted"). The modelled budget and admission alarm are
   asserted in every build, and plain `go test` (or `HFS_RACE_FULL=1` under
   `-race`) still asserts the measured budget.
+
+Task kb5 did the same for `internal/fencebroker`.
+`TestNoSingleFileChangePermitsMore` removes, swaps and rolls back every single
+broker record at every recorded state (125 states, 36,627 changes, 22 questions
+each). The whole table runs in plain `go test`, which fails if a state or change
+goes missing, so **a change to this package needs the plain run as well as
+`-race`**. A race run compares only the six states after an answer, in memory
+and over files, and logs how many it skipped: the broker answers one call at a
+time, so the table proves record rules, not freedom from data races.
+
+```sh
+go test -count=1 -run '^TestNoSingleFileChangePermitsMore$' -v ./internal/fencebroker
+HFS_RACE_FULL=1 go test -race -count=1 -timeout 55m ./internal/fencebroker   # whole table
+```
+
+Measured 2026-12-22 on 4 CPUs, whole package: `-race` 14 s, and 44 s beside 12
+busy processes (before: 90 s alone, 325-334 s beside other work); plain 13 s;
+`HFS_RACE_FULL=1` 59 s. With the store copy tests of lb5 the `-race` run takes
+30 s, and 62 s beside 12 busy processes. Questions that only read share one broker and no store
+is copied, which is most of the gain and drops nothing.
 
 ## One full `-race` run per change (task 445)
 
@@ -397,7 +417,11 @@ their state, and checks each step's dry run (W4-W9, rollback) on what the
 previous apply left ([NFS7-r3-fixes](lab/NFS7-r3-fixes.md)); `test_nfs7_keep.py`
 runs W0's keep check on fill r4's real reads (B5); `test_nfs7_r5.py` runs
 W0, `undo-w3` and the step walk from window r5's end state (B6,
-[NFS7-r5-fixes](lab/NFS7-r5-fixes.md)). Answers the recording
+[NFS7-r5-fixes](lab/NFS7-r5-fixes.md)). `test_nfs7_jail.py` runs `nfs7-jail.sh`
+(fill r8) with the real `nfs7-serve.sh` on `nfs7_jailmodel.py`, a model of f3's
+jails, epairs, bridge and pf that nobody recorded: each assumption is listed
+with its source and the lab check that fails if it is wrong
+([NFS7-r8-jail](lab/NFS7-r8-jail.md#what-is-assumed)). Answers the recording
 lacks (`ip -o` forms, `GENERAL.CON-UUID`, `udevadm` after the pin, ...) are
 in `fx.NOT_RECORDED`, built from recorded values only; the fakes' own
 starting values (dnf ids, drop counters) are `fx.ASSUMED`; faults come from
@@ -493,6 +517,10 @@ pinned lib9p source or test input must refresh its pin in the same change;
 two pins went stale unnoticed for that reason until the zq3-r30 fill ran
 the suite (task xx4).
 
+## Storage crash harness runs
+
+See [Running it](design/Storage-crash-harness.md#running-it): tmpfs, always with `-timeout`.
+
 ## Documentation checks
 
 The AGENTS.md documentation rule (tasks r55/s55, 2026-12-17) is checked by
@@ -536,7 +564,9 @@ click from the part. The parts table gives the old line ranges for line
 citations. The parts folder gets one indented line under the doc in
 `docs/Index.md` (`SPLITS` in `doc_index.py`), with the number of parts and
 their size classes; the doc's Parts table says what each part holds. The split's config is in
-`split_doc.py`; remove the doc from `oversized-docs.txt` in the same change.
+`split_doc.py` (a doc that is mostly prose before its first `##` sets `keep`
+and names its parts' `topics`; the parts of a history doc stay under its
+history entry, without a line of their own); remove the doc from `oversized-docs.txt` in the same change.
 
 `check_doc_size.py` and `doc_index.py` consider only Markdown files git
 tracks (`git ls-files`), so untracked local agent worktrees under
@@ -558,6 +588,9 @@ move of the old README status entries into `docs/status-log/`;
 `split_doc.py verify` re-proves every split (byte-identical text, old anchors,
 links of every doc that cites it) and `summary_blocks.py verify` that the v55
 summary blocks were pure insertions. These three need old commits, so they
-are run by hand, not in CI.
+are run by hand, not in CI. They prove a move, not today's text: once moved
+text is edited they fail on main, so run them in a `git worktree` at the
+commit of the move: `d6e71f7d` for the status log, `edac42d2` for the summary
+blocks, `61b6de26` for the splits of 2026-12-17.
 
 CI may build artifacts, lint the runner, and prepare test plans. Any job that runs either integration stage or live smoke stage is started by hand for one reviewed plan. There are no scheduled unattended runs of these suites.

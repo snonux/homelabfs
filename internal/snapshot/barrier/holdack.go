@@ -111,8 +111,12 @@ func (m *Machine) HoldAck(ctx context.Context, raw []byte) (admin.SnapshotBarrie
 		return admin.SnapshotBarrierStatus{}, ErrCrash
 	}
 	if len(st.acks) == len(a.entries) {
-		if err := m.release(ctx, a); err != nil {
+		err := m.release(ctx, a)
+		if err != nil && !errors.Is(err, errPins) {
 			return admin.SnapshotBarrierStatus{}, err
+		}
+		if st.terminal.Phase == snapshot.PhaseAborted {
+			return admin.SnapshotBarrierStatus{}, refuse(RefuseAborted, "the authority changed")
 		}
 	}
 	return m.Status(set)
@@ -130,6 +134,11 @@ func (m *Machine) heldOrRefuse(ctx context.Context, set record.UUID, st *setStat
 		return refuse(RefuseAborted, "set %s", set)
 	case m.active == nil || m.active.set != set || st.step < stepHeld:
 		return refuse(RefuseNotHeld, "set %s is not in B4", set)
+	case m.current() != nil:
+		if err := m.abort(ctx, st, snapshot.ReasonTransition); err != nil && !errors.Is(err, errPins) {
+			return err
+		}
+		return refuse(RefuseAborted, "the authority changed")
 	case m.expired(m.active.start, st.requested.HoldMS):
 		if err := m.abort(ctx, st, snapshot.ReasonHoldTimeout); errors.Is(err, errPins) {
 			return refuse(RefuseAborted, "hold deadline passed; %v", err)

@@ -1,0 +1,37 @@
+== W1b 2026-12-22T22:25:42Z dry run
+console: crw--w----  1 root tty 0x87 Dec 22 19:46 /dev/nmdm-rocky.1B vnc 127.0.0.1:5900 
++ vms.sh --approved-action stop-rocky
+dry run: admission projected as after stop-rocky (Rocky's vmm context dropped, available = W0's M0 14913078936 + 12 GiB)
+admission: available 27797980824 bytes
++ vms.sh --approved-action start-rocky
++ wait for ssh; nfs7-rocky.sh lan-check
+RESULT PASS W1b
+== W1b 2026-12-22T22:26:10Z apply
+console: crw--w----  1 root tty 0x87 Dec 22 19:46 /dev/nmdm-rocky.1B vnc 127.0.0.1:5900 
+Sending ACPI shutdown to rocky
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+admission: available 15441577336 bytes
+Starting rocky
+  * found guest in /zroot/bhyve/rocky
+  * booting...
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+initramfs: -rw-r--r--   1 root     root        41440 Sep 12 15:54 usr/lib/modules/5.14.0-741.35.1.el9_9.x86_64/kernel/drivers/net/virtio_net.ko.xz
+initramfs: -rw-r--r--   1 root     root          763 Sep 12 15:54 usr/lib/systemd/network/99-default.link
+PASS lan-check: 10.20.0.123 on enp0s5 (58:9c:fc:4c:38:84), named by /etc/systemd/network/10-hfs-lan.link, connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 bound by MAC
+RESULT PASS W1b

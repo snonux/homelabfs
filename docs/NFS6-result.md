@@ -15,8 +15,9 @@
 
 **Measured** (2026-12-22) on the workstation, one run: every step passed for
 all three profiles. By the rule in section 2 the choice is **P2**. The mounts
-were soft and on one host (section 7); Rocky's kernel and hard mounts are
-still to be shown by NFS7 (W6-W8) and NFS8.
+were soft and on one host (section 7); Hard mounts from
+Rocky's kernel confirm P2 ([NFS7 r8](lab/results/20261223-nfs7-r8/README.md)); two guests
+are still to be shown.
 
 ## 2. Chosen profile
 

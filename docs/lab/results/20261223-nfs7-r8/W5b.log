@@ -1,0 +1,42 @@
+== W5b 2026-12-22T22:27:45Z dry run
+admission: available 15444262128 bytes
++ vms.sh --approved-action start-rocky
++ slot check (vm-bhyve.log); nfs7-jail.sh verify; wait for ssh; uname -r; ip -br link; nfs7-rocky.sh lan-check --with-nic; nfs7-rocky.sh boot-check
+RESULT PASS W5b
+== W5b 2026-12-22T22:27:46Z apply
+admission: available 15444266224 bytes
+Starting rocky
+  * found guest in /zroot/bhyve/rocky
+  * booting...
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+DRY RUN: nothing is changed (add --apply)
+ok: net.link.bridge.pfil_member is 0 (f3 filters no bridged frame)
+ok: net.link.bridge.pfil_bridge is 0 (f3 filters no bridged frame)
+ok: net.link.bridge.ipfw is 0 (f3 filters no bridged frame)
+ok: vm-hfsnfs exists without an IPv4 address
+ok: hfsnfs7h is a member of vm-hfsnfs
+ok: hfsnfs7h is up
+ok: hfsnfs7h has no IPv4 address
+ok: f3 has no address in 172.31.254.0/24
+ok: jail hfsnfs7 has path /var/tmp/hfs-nfs7-nfs7-20261223-r8
+ok: jail hfsnfs7 has its own network stack: lo0 and hfsnfs7j only, pf's own pflog0 aside (it has: lo0 pflog0 hfsnfs7j)
+ok: hfsnfs7j has MAC 58:9c:fc:0a:55:01
+ok: hfsnfs7j has 172.31.254.1/24
+ok: hfsnfs7j is up
+ok: hfsnfs7j has transmit checksum offload off
+ok: the root's link /var/tmp/hfs-nfs7-nfs7-20261223-r8/var/tmp/hfs-nfs7-nfs7-20261223-r8
+PASS verify
+initramfs: -rw-r--r--   1 root     root        41440 Sep 12 15:54 usr/lib/modules/5.14.0-741.35.1.el9_9.x86_64/kernel/drivers/net/virtio_net.ko.xz
+initramfs: -rw-r--r--   1 root     root          763 Sep 12 15:54 usr/lib/systemd/network/99-default.link
+network1: enp0s5f1 (MAC 58:9c:fc:0a:55:02)
+PASS lan-check: 10.20.0.123 on enp0s5 (58:9c:fc:4c:38:84), named by /etc/systemd/network/10-hfs-lan.link, connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 bound by MAC
+PASS boot-check: enp0s5f1; wait-online 56 ms; wg0 active 7267 ms after boot
+RESULT PASS W5b
