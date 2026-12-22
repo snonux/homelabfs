@@ -239,7 +239,11 @@ The front end can enforce this since task `oa5` (`internal/nfsfront`:
   `NFS3ERR_STALE`, for uid 0 too; so does `..` of a directory that has left.
   A path that keeps changing during the check answers JUKEBOX. The check needs
   no state from before a restart. A handle from outside costs one search of the
-  subtree, on every call. FSSTAT reports the whole volume.
+  subtree, on every call, or up to four while the subtree changes. As long as
+  entries anywhere in the subtree keep changing, such a call may answer JUKEBOX
+  every time and never STALE, so a hard mount repeats it without end. This fails
+  closed; an answer for a handle inside the view rests only on the directories
+  of its own path. FSSTAT reports the whole volume.
 - **Moves during a call.** No RENAME, REMOVE or RMDIR through a view of the same
   `ViewSet` runs between the check of a call and its reply. A change that does
   not come through that `ViewSet` (a FUSE mount or another server on the same
@@ -540,8 +544,12 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 - A `ViewSet` is fixed when it is built, but `Stage` and `Unstage` open and
   close views. The daemon needs to add and remove one while the others serve.
 - A guest that keeps using a handle from outside its subtree makes every such
-  call search the subtree. A limit or a short negative cache is worth deciding
-  before the daemon serves views.
+  call search the subtree. The search holds the `ViewSet`'s shared lock, so it
+  delays every RENAME, REMOVE and RMDIR of the volume, through any view: with 300
+  directories and four such callers the worst RENAME took 235 ms, against 16 ms
+  when quiet, and it grows with the subtree. While the subtree keeps changing the
+  guest also repeats the call without end (JUKEBOX, see Subtree above). A limit
+  or a short negative cache is worth deciding before the daemon serves views.
 - The host API, first caller of the records. It must provision each volume's claim.
 - A way to remove an unproven stage from a claim after a fence, and to resolve a
   claim that contradicts the host's records.
