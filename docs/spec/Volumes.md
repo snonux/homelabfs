@@ -180,7 +180,7 @@ retirement does not grant permission to boot or modify a received sink.
 
 Support RW/RO and subtree views of one canonical volume with fresh
 permissions and cache coherence. Over the NFS guest path this is limited for now:
-RO and subtree views are refused until the front end enforces them, and an RO
+RO and subtree views are refused until the daemon serves them, and an RO
 mount is refused while another mount holds the UUID RW
 ([CSI decisions](CSI.md#decisions) D7, D8). Reject malformed/escaping subtree paths, absent
 required subdirectories, conflicting UUID mappings and a second history for one UUID before

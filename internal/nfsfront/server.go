@@ -95,6 +95,7 @@ type Server struct {
 	counters counters      // read-only observation (stats.go)
 	refs     *refTable     // kept service references (refs.go)
 	edges    edgeTable     // where objects were seen, for a subtree view (confine.go)
+	moves    *sync.RWMutex // shared by a ViewSet with a subtree view, else nil (confine.go)
 	idleOnce sync.Once
 
 	mu       sync.Mutex
