@@ -1,0 +1,123 @@
+"""Offline tests of guestgate-rehearse.sh (task tb5). This container has no NFS
+client, so the rehearsal itself is not run here. With the stub nfs-serve and
+the fake mount of test_nfs7_rehearse.py, a plain directory in place of the
+mount and made-up mount counters, whole attempts go through guestgate.sh's
+functions, the real workloads and the real evaluator.
+
+    python3 -B -m unittest discover -s tools/lab -p 'test_guestgate_rehearse.py' -v
+"""
+from pathlib import Path
+import os
+import subprocess
+import sys
+import unittest
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import guestgate_eval as ev  # noqa: E402
+import test_nfs7_rehearse as nfs7r  # noqa: E402
+
+SCRIPT = HERE / 'guestgate-rehearse.sh'
+
+# The clients refuse a directory that is no NFS mount: a copy of the two files
+# with that check off. Counters: every read-back asked the server.
+LOCAL = r'''
+RUN=rehearsal
+mkdir -p "$RDIR/mnt-a" "$RDIR/mnt-b" "$RDIR/vols" "$HFS_TEST_T/lab"
+: >"$HFS_TEST_T/hosts"
+sed 's/^REQUIRE_MOUNT = True$/REQUIRE_MOUNT = None/' "$LAB/nfs7-client.py" >"$HFS_TEST_T/lab/nfs7-client.py"
+cp "$LAB/guestgate-client.py" "$LAB/nfs7-serve.sh" "$LAB/nfs7-client.sh" "$HFS_TEST_T/lab/"
+LAB=$HFS_TEST_T/lab
+eval "real_$(declare -f client)"
+client() {
+	[ "$1" != mountstats ] || { cat "$HFS_TEST_T/stats"; return; }
+	real_client "$@"
+}
+eval "real_$(declare -f gate_rocky)"
+gate_rocky() {
+	case $1 in
+	kernlog) printf 'KERNLOG BEGIN\nKERNLOG END rc=0\n' ;;
+	superblock) echo 'NFSFS GONE after 0 s' ;;
+	facts) echo '{"kernel": "'"$(uname -r)"'", "boot_id": "b", "selinux": "Disabled", "tainted": 0, "modules_loaded": 3, "foreign_modules": [], "kernel_vendor": "Other"}' ;;
+	*) real_gate_rocky "$@" ;;
+	esac
+}
+eval "real_$(declare -f s_volume_init)"
+s_volume_init() { rm -f "$RDIR"/mnt-a/*; real_s_volume_init; } # a new volume is empty
+port_in_use() { return 1; }
+nfs_guard_server() { :; }
+'''
+
+
+class Rehearse(nfs7r.Shims):
+    def setUp(self):
+        super().setUp()
+        self.prelude = self.prelude.replace(str(nfs7r.SCRIPT), str(SCRIPT)) + LOCAL
+        stub = self.t / 'stub'
+        stub.write_text(stub.read_text().replace("{'profile': 'stub',", "{'profile': 'stub', 'logical_bytes': 67108864,"))
+        import guestgate_fixtures as fx
+        (self.t / 'stats').write_text(fx.mountstats(500, 64 << 20, READDIRPLUS=9))
+
+    def steps(self, *cases):
+        table = '\n'.join('%s %s' % c for c in cases)
+        return self.bash('r_cases() { cat <<X\n%s\nX\n}\nr_steps; echo failed=$FAILED\n' % table)
+
+    def test_attempts_pass_end_to_end(self):
+        p = self.steps(('G3', 'kill'), ('G6', 'locks'), ('G8', 'clean'))
+        self.assertIn('failed=0', p.stdout, p.stdout + p.stderr)
+        for s in ('PASS G3-kill', 'PASS G6-locks', 'SKIP G8-clean', 'EXPECTED SELinux is Disabled'):
+            self.assertIn(s, p.stdout)
+        self.assertEqual(list((self.rdir / 'vols').iterdir()), [])
+
+    def test_a_clean_restart_under_open_files(self):
+        p = self.steps(('G8', 'open'))
+        self.assertIn('PASS G8-open', p.stdout, p.stdout + p.stderr)
+
+    def test_sqlite_needs_reads_after_the_restart(self):
+        """One set of counters for all: the old mount shows no new READ."""
+        p = self.steps(('G9', 'between'))
+        self.assertIn('failed=1', p.stdout, p.stdout + p.stderr)
+        self.assertIn('FOUND check: 0 READ calls', p.stdout)
+
+    def test_the_pods_exchange(self):
+        p = self.steps(('G7', 'pods'))
+        self.assertIn('PASS G7-pods', p.stdout, p.stdout + p.stderr)
+
+    def test_a_cached_read_back_is_found(self):
+        import guestgate_fixtures as fx
+        (self.t / 'stats').write_text(fx.mountstats())
+        p = self.steps(('G8', 'open'))
+        self.assertIn('failed=1', p.stdout, p.stdout + p.stderr)
+        self.assertIn('page cache', p.stdout)
+        self.assertEqual([d.name for d in (self.rdir / 'vols').iterdir()], ['g8-open-01'])
+
+
+for _name in [n for n in dir(nfs7r.Shims) if n.startswith('test_')]:
+    if _name not in Rehearse.__dict__:
+        setattr(Rehearse, _name, None)  # only the rig
+
+
+class Command(unittest.TestCase):
+    def go(self, *args, **env):
+        return subprocess.run(['bash', str(SCRIPT), *args], capture_output=True, text=True, env=dict(os.environ, **env), stdin=subprocess.DEVNULL)
+
+    def test_dry_run_names_every_case(self):
+        p = self.go('--dry-run')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        steps = [l for l in p.stdout.splitlines() if l.startswith('DRY-RUN steps:')][0]
+        for g, cases in ev.TABLE.items():
+            for c, _, _ in cases:
+                self.assertIn('%s-%s' % (g, c), steps)
+        self.assertNotIn('hard', p.stdout)
+
+    def test_refusals(self):
+        self.assertEqual(self.go('--apply').returncode, 2)
+        self.assertEqual(self.go('--dry-run', HFS_NFS_RUN_BASE=str(Path.home())).returncode, 1)
+
+    def test_no_hard_mount_and_no_host(self):
+        code = '\n'.join(l for l in SCRIPT.read_text().splitlines() if not l.lstrip().startswith('#') and 'SKIP' not in l)
+        self.assertNotRegex(code, r'(?i)\bhard\b|umount -|\bssh\b|vms\.sh|\$\{F3|\$\{ROCKY')
+
+
+if __name__ == '__main__':
+    unittest.main()
