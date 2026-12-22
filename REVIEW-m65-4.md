@@ -1,7 +1,6 @@
 # REVIEW m65, round 4: the changed growth rule (B2) and the lockstep harness
 
-DRAFT: the long runs are still running; results are added
-below as they finish.
+Final. The round-5 re-check of the fixes is REVIEW-m65-5.md.
 
 - Reviewed: `origin/claude/m65-s6b-harness-gaps-lcgy7t` at 8d873a8e, then 5b210cd8:
   - 520a9d01 (product: round 3's B2, by a changed rule);
@@ -55,7 +54,8 @@ What survives each of them:
 | Mf | ok | ok | 0 fail | **fails** |
 | Mj | ok | ok | 74 fail (refusals) | ok |
 
-The whole storagecrash package under Me and Mj: running, added below.
+The whole storagecrash package under Me and under Mj passes too, so no
+test there catches them.
 
 My T4 test (scratch `zz_t4_test.go` in `internal/storage`, on
 `tornFixture`):
@@ -336,13 +336,37 @@ still gone from the suite: N1.
   `check_links.py --live`: 191 files ok.
 - `-race` with TMPDIR on tmpfs: storage, apply, index, journal, failpoint,
   fsservice: ok.
-- storagecrash on tmpfs, `-timeout 60m`, three times plain and once with
-  `-race`: running.
-- Mutants: see the table. The whole storagecrash package under Me and Mj:
-  running.
+- storagecrash on tmpfs, `-timeout 60m`, at 8d873a8e:
+  - plain run 1: **FAIL**, by the harness hang N5 (pre-existing; under my
+    parallel mutant load);
+  - plain runs 2 and 3: ok (185 s, 192 s);
+  - `-race`: ok (667 s).
+  - Plain runs 2 and 3 plus the worker's runs (four on the laptop, five on
+    tmpfs) make enough clean plain runs. I did not add a fourth.
+- Mutants: see the table. Under Me and Mj the whole storagecrash package
+  also passes (rc 0), so nothing in the suite caught them. Under Me the
+  whole storage package fails only my scratch T4 test.
+
+## NON-BLOCKING (added)
+
+- **N5. Harness hang in `hard-limit-wait#1/live` (SlowCommit); predates
+  m65.**
+  - The child sat at 0% CPU for 31 minutes.
+  - I preserved its volume in my scratchpad (`hung-hardlimit/`), then sent
+    it SIGQUIT for a goroutine dump:
+    - the commit was held at commit-meta (`holdCommit`);
+    - the worker sat in `waitLayer`'s select, after its
+      `hook("hard-limit-wait")`;
+    - `killInTurn` still waited for its first trigger.
+  - Cause: `arm()` enables the SlowCommit hold synchronously but starts
+    `go ch.killInTurn()`, which enables the case's hook only once it runs.
+    Under load the worker hit the hard limit first. The hit found no
+    activation, and nothing ever releases the held commit.
+  - Fix: enable the first activation in `arm()` before starting the
+    goroutine. `killInTurn` and SlowCommit are unchanged by m65 (on main).
 
 ## Verdict
 
-**BLOCKED** on B3 (missing tests). The changed rule itself holds against
-my random model (20,000 seeds) and the free-committer generators; B2 is
-resolved. Final numbers of the long runs follow.
+**BLOCKED** on B3 (missing tests). The changed rule holds against my
+random model (20,000 seeds) and the free-committer generators. B2 is
+resolved.
