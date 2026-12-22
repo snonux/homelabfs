@@ -21,6 +21,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 import nfs7_fixtures as fx
@@ -55,6 +56,9 @@ def secs():
     s = fx.f3_a() if pid_of('rocky') else fx.f3_b(guest=bool(pid_of('hfs-test0')))
     for vm in ('rocky', 'hfs-test0'):
         fx._vm(s, vm, 'Running (%%s)' %% pid_of(vm) if pid_of(vm) else 'Stopped')
+    for vm in ('hfs-test1', 'iom1'):
+        if rd('other-' + vm): fx._vm(s, vm, 'Running (99)')
+    if rd('swap'): fx._put(s, 'swap', [] if rd('swap') == 'unread' else ['Device 1K-blocks Used Avail Capacity', '/dev/ada0p3 2097152 %%s 0 0%%%%' %% rd('swap')])
     return s
 def spawn(vm):
     p = subprocess.Popen(['/usr/bin/sleep', '900'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -76,12 +80,14 @@ elif me == 'vm':
     elif a[0] == 'start': log('start ' + a[1]); spawn(a[1])
     elif a[0] == 'stop':
         log('stop ' + a[1])
-        if not (a[1] == 'rocky' and rd('rocky-hangs')) and pid_of(a[1]): os.kill(int(pid_of(a[1])), signal.SIGTERM)
+        if rd('other-' + a[1]): os.unlink(T + '/other-' + a[1])
+        if a[1] == 'rocky' and rd('rocky-hangs'): open(T + '/rocky-stopping', 'w')
+        elif pid_of(a[1]): os.kill(int(pid_of(a[1])), signal.SIGTERM)
         time.sleep(0.2)
 elif me == 'ps':
     vms = {pid_of(v): v for v in ('rocky', 'hfs-test0') if pid_of(v)}
     def args(p):
-        if p in vms: return 'bhyve: %%s (bhyve)' %% vms[p]
+        if p in vms: return rd('title') or 'bhyve: %%s (bhyve)' %% vms[p]
         w = open('/proc/%%s/cmdline' %% p).read().split('\0')[:-1]
         while w and (w[0].startswith('/') and 'python' in w[0] or w[0] == '-B'): w.pop(0)
         return ' '.join([os.path.basename(w[0])] + w[1:])
@@ -95,7 +101,7 @@ elif me == 'ps':
         st = open('/proc/%%s/stat' %% p).read().rsplit(')', 1)[1].split()[0]
         print({'args=': lambda: args(p), 'lstart=': lambda: 'Thu Dec 24 10:00:%%02d 2026' %% (int(p) %% 60), 'wchan=': lambda: 'kqread',
                'state=': lambda: st, 'pid=': lambda: p}[cols[0]]())
-elif me == 'procstat': print('  PID COMM OSREL PATH\n%%s bhyve 1501000 /usr/sbin/bhyve' %% a[1])
+elif me == 'procstat': print('  PID COMM OSREL PATH\n%%s bhyve 1501000 %%s' %% (a[1], rd('binary') or '/usr/sbin/bhyve'))
 elif me == 'pwait':
     while alive(a[1]): time.sleep(0.05)
     print('%%s: exited with status 1.' %% a[1])
@@ -126,6 +132,25 @@ F3_NAMES = ('snapshot vm ps procstat pwait pgrep pkill stat sysctl sysrc swapinf
 SSH = r'''#!/bin/sh
 echo "ssh $*" >> "$T/ssh"
 f3() { env -i T="$T" PATH="$T/f3:/usr/bin:/bin:/usr/sbin:/sbin" "$@"; }
+# $T/fault-CALL holds "MODE COUNT": the next COUNT such calls fail (nothing
+# reaches f3), lose (done, but the reply is lost) or hang (never return).
+k=none
+case "$*" in
+*"-- resume "*) k=resume ;;
+*"-- key-off "*) k=key-off ;;
+*"-- 'st"*) k=${*##*-- \'}; k=${k%\'} ;;
+*' f3 doas -n /bin/sh -s') k=snapshot ;;
+esac
+m=
+if [ -s "$T/fault-$k" ]; then
+	read m n < "$T/fault-$k"
+	if [ "$n" -gt 1 ]; then echo "$m $((n - 1))" > "$T/fault-$k"; else rm "$T/fault-$k"; fi
+	case $m in
+	fail) echo 'Connection timed out during banner exchange' >&2; exit 255 ;;
+	hang) exec /usr/bin/sleep 3600 ;;
+	esac
+fi
+remote() {
 case "$*" in
 *root@rocky.lan*)
 	p=$(cat "$T/pid-rocky"); case $(sed 's/.*) //' "/proc/$p/stat" 2>/dev/null) in ''|Z*) exit 255 ;; esac
@@ -133,8 +158,8 @@ case "$*" in
 	*' who') cat "$T/who" 2>/dev/null || : ;;
 	*' bash -s -- '*) cat >/dev/null; ! [ -e "$T/lan-bad" ] ;;
 	*' bash -s') cat > "$T/stdin.$$"; if grep -q iormesh "$T/stdin.$$"; then echo clean; exit 0; fi
-		echo "boot b$p"; cat "$T/rocky-look"; echo end ;;
-	*is-system-running) if [ -e "$T/rocky-hangs" ]; then echo stopping; else echo running; fi ;;
+		echo "boot b$p"; if [ -e "$T/rocky-stopping" ]; then sed 's/^state .*/state stopping/' "$T/rocky-look"; else cat "$T/rocky-look"; fi; echo end ;;
+	*is-system-running) if [ -e "$T/rocky-stopping" ]; then echo stopping; else echo running; fi ;;
 	esac ;;
 *172.31.253.11*) case "$*" in *shutdown*) kill "$(cat "$T/pid-hfs-test0")" ;; esac ;;
 *' f3 doas -n /bin/sh -s -- '*)
@@ -146,10 +171,13 @@ case "$*" in
 *' f3 doas -n /bin/sh -s') cat >/dev/null; f3 snapshot ;;
 *' f3 doas -n tee '*) cat > "$T/root${*##* tee }" ;;
 *' f3 doas -n zrepl '*) echo idle ;;
-*' f3 test -e /var/tmp/hfs-nfs7-PINNED') exit 1 ;;
+*' f3 test -e /var/tmp/hfs-nfs7-PINNED') exit "$(cat "$T/pinned" 2>/dev/null || echo 1)" ;;
 observe) sleep 0.3 ;;
 *) echo "unexpected ssh $*" >&2; exit 99 ;;
 esac
+}
+if [ "$m" = lose ]; then (remote "$@"); exit 255; fi
+remote "$@"
 '''
 
 # hfs-fence: the messages and files of internal/fencebroker/sshexec
@@ -182,6 +210,7 @@ if '-apply' not in a:
 os.mkdir(o['evidence'])
 j = open(o['evidence'] + '/journal.jsonl', 'a')
 def note(**k): j.write(json.dumps(k, separators=(',', ':')) + '\n'); j.flush()
+if g['pid'] != guest and rd('defect') == 'arms-changed': note(step='arm')
 if g['pid'] != guest: note(step='refused', error=changed); fail(changed)
 note(step='arm'); open(T + '/waiter', 'w').write(guest); note(step='running'); note(step='stop', attempt=1)
 subprocess.run([T + '/f3/vm', 'stop', 'hfs-test0'])
@@ -237,7 +266,8 @@ class Lab(unittest.TestCase):
         write(root / 'COPYRIGHT', 'c')
         self.env = {'T': str(self.t), 'HOME': str(self.t), 'PATH': '%s/bin:/usr/bin:/bin:/usr/sbin:/sbin' % self.t,
                     'HFS_FENCE_TICK': '0.2', 'HFS_FENCE_GUEST_WAIT': '5', 'HFS_FENCE_CUT': '3', 'HFS_FENCE_LATE': '3',
-                    'HFS_NFS7_MEM_RETRY': '1', 'HFS_NFS7_MEM_WAIT': '2', 'HFS_NFS7_POLL': '0.2', 'HFS_NFS7_REPL_WAIT': '1'}
+                    'HFS_NFS7_MEM_RETRY': '1', 'HFS_NFS7_MEM_WAIT': '2', 'HFS_NFS7_POLL': '0.2', 'HFS_NFS7_REPL_WAIT': '1',
+                    'HFS_FENCE_RETRY': '4', 'HFS_FENCE_SETTLE': '1'}
         self.vm('start', 'rocky')
         (self.t / 'calls').unlink()
 
@@ -283,6 +313,23 @@ class Lab(unittest.TestCase):
         self.ok(self.drive('plan', '--bin', str(self.t / 'hfs-fence')))
         self.ok(self.drive('facts'))
         self.ok(self.drive('install', '--apply'))
+
+    def journal(self, text, ago=0):
+        with open(self.t / 'e/journal', 'a') as f:
+            f.write('%s %s\n' % (time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - ago)), text))
+
+    def owed(self, guest=False, down=True):
+        """As a window leaves it that died, by default with Rocky down."""
+        self.to_window()
+        with open(self.t / 'e/state', 'a') as f:
+            f.write('%d window started\n' % time.time())
+        if down:
+            self.journal('intent rocky-stopped')
+            self.vm('stop', 'rocky')
+            self.journal('result rocky-stopped rc=0')
+        if guest:
+            self.journal('intent guest-started')
+            self.vm('start', 'hfs-test0')
 
 
 class HostScript(Lab):
@@ -425,11 +472,12 @@ class Window(Lab):
         out = self.ok(self.drive('window', '--apply'), 1)
         self.assertIn('CANCELLED', out)
         self.assertEqual(self.calls(), ['stop rocky'])
+        self.assertIn('STOP: Rocky is not healthy', out)
         self.assertEqual(self.pid('rocky'), rocky)
         self.assertNotIn('restrict', self.keys.read_text())
         # It stops late: finish starts it again.
-        (self.t / 'rocky-hangs').unlink()
         os.kill(int(rocky), signal.SIGTERM)
+        (self.t / 'rocky-stopping').unlink()
         self.assertIn('PASS Rocky is healthy', self.ok(self.drive('finish', '--apply')))
         self.assertEqual(self.calls(), ['stop rocky', 'start rocky'])
 
@@ -445,9 +493,7 @@ class Window(Lab):
         self.ok(self.drive('uninstall', '--reviewed', '--apply'))
 
     def test_rocky_never_starts_beside_a_guest(self):
-        self.to_window()
-        self.vm('stop', 'rocky')
-        self.vm('start', 'hfs-test0')
+        self.owed(guest=True)
         os.kill(int(self.pid('hfs-test0')), signal.SIGSTOP)
         write(self.t / 'f3/sleep', '#!/bin/sh\nexec /usr/bin/sleep 0.01\n')
         self.assertIn('nothing is forced', self.ok(self.drive('finish', '--apply'), 1))
@@ -456,9 +502,7 @@ class Window(Lab):
         self.assertIn('PASS Rocky is healthy', self.ok(self.drive('finish', '--apply')))
 
     def test_finish_continues_a_suspended_guest(self):
-        self.to_window()
-        self.vm('stop', 'rocky')
-        self.vm('start', 'hfs-test0')
+        self.owed(guest=True)
         pid, start = self.ok(self.host('guest')).split()
         self.ok(self.host('suspend', pid, start, 'apply'))
         write(self.t / 'e/suspended', '%s %s\n' % (pid, start))
@@ -467,7 +511,7 @@ class Window(Lab):
         self.assertTrue(self.pid('rocky'))
 
     def test_unhealthy_rocky_is_a_stop(self):
-        self.to_window()
+        self.owed(down=False)
         write(self.t / 'rocky-look', LOOK + 'failed sshd.service\n')
         self.assertIn('new failed unit sshd.service', self.ok(self.drive('finish', '--apply'), 1))
         write(self.t / 'rocky-look', LOOK)
@@ -475,7 +519,7 @@ class Window(Lab):
         self.ok(self.drive('finish', '--apply'), 1)
 
     def test_replication_error_is_a_stop(self):
-        self.to_window()
+        self.owed(down=False)
         write(self.t / 'zrepl', 'Job: f3_to_f2_freebsd\n  Status: Error\n')
         self.assertIn('replication is not done', self.ok(self.drive('finish', '--apply'), 1))
 
@@ -509,6 +553,7 @@ class Sources(unittest.TestCase):
     def test_nothing_forces(self):
         for script in (HOST, WINDOW):
             code = '\n'.join(l for l in script.read_text().splitlines() if not l.lstrip().startswith('#'))
+            code = re.sub(r'kill -KILL "\$(TAIL|FENCE_PID)"', '', code)  # the driver's own two children
             self.assertNotRegex(code, r'poweroff|vm destroy|bhyvectl|(?<!p)kill -(9|KILL)|--force|rm -r')
 
 

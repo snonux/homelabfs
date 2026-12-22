@@ -90,13 +90,24 @@ down() { # down NAME: no vm-bhyve state, vmm context or process shows it
 	procs=$(named "$1")
 	if [ -n "$procs" ]; then bad "processes name $1: $procs"; else ok "no process names $1"; fi
 }
+# in_flight: a vms.sh call cut on the workstation may still go on here, and
+# then start or stop a VM after this check.
+in_flight() {
+	table=$(ps -ax -ww -o pid= -o args=) || refuse 'ps failed'
+	calls=$(printf '%s\n' "$table" | grep -E -- "-- '?(start|stop)-(rocky|lab|guest0)'?( |\$)" || true)
+	if [ -n "$calls" ]; then bad "lifecycle call still runs: $calls"; else ok 'no lifecycle call runs'; fi
+}
 rocky_down() {
+	in_flight
 	down rocky
 	ctx=$(contexts)
 	zq3=$(printf '%s\n' "$ctx" | grep '^hfs-zq3-' || true)$(named hfs-zq3- prefix)
 	if [ -n "$zq3" ]; then bad "direct launch: $zq3"; else ok 'no hfs-zq3 launch'; fi
 }
-guests_down() { for g in hfs-test0 hfs-test1 hfs-test2; do down "$g"; done; }
+guests_down() {
+	in_flight
+	for g in hfs-test0 hfs-test1 hfs-test2; do down "$g"; done
+}
 
 start_of() { ps -ww -p "$1" -o lstart= | awk 'NF {$1 = $1; gsub(/ /, "_"); print}'; }
 guest() {
@@ -238,8 +249,15 @@ key_line() {
 	LINE=$(printf 'restrict,command="doas -n /bin/sh %s \\"$SSH_ORIGINAL_COMMAND\\"" ssh-ed25519 %s s15-%s' /var/db/homelabfs-fence/bin/hfs-fence-host "$2" "$1")
 }
 ours() { [ "$(cat "$ROOT/exercise-run" 2>/dev/null)" = "$1" ] || refuse "$ROOT was not installed by $1"; }
-# swap_keys: replace the file whole; owner and mode come from cp -p.
+# The key file is replaced whole, by a copy made with cp -p (owner and mode).
+# The copy goes on every exit, also one that a killed call left.
+new_keys() {
+	trap 'rm -f "$KEYS.s15"' EXIT
+	rm -f "$KEYS.s15"
+	cp -p "$KEYS" "$KEYS.s15"
+}
 swap_keys() { mv "$KEYS.s15" "$KEYS"; }
+no_final_newline() { [ -n "$(tail -c 1 "$1")" ]; }
 
 install_dirs() {
 	[ ! -e "$ROOT" ] && [ ! -L "$ROOT" ] || refuse "$ROOT exists"
@@ -264,19 +282,26 @@ install_finish() {
 	cmd chmod 0500 "$HELPER.new"
 	cmd mv "$HELPER.new" "$HELPER"
 	cp -p "$KEYS" "$ROOT/authorized_keys.before"
-	cp -p "$KEYS" "$KEYS.s15"
-	{ cat "$KEYS"; [ -z "$(tail -c 1 "$KEYS")" ] || echo; printf '%s\n' "$LINE"; } >"$KEYS.s15"
+	new_keys
+	{ cat "$KEYS"; ! no_final_newline "$KEYS" || echo; printf '%s\n' "$LINE"; } >"$KEYS.s15"
 	swap_keys
 	ok "installed; key line enabled"
 }
 key_off() {
 	key_file
 	key_line "$1" "$2"
-	if ! grep -Fqx -- "$LINE" "$KEYS"; then ok 'key line is not there'; return 0; fi
+	if ! grep -Fqx -- "$LINE" "$KEYS"; then
+		[ "$APPLY" = 0 ] || rm -f "$KEYS.s15"
+		ok 'key line is not there'
+		return 0
+	fi
 	if [ "$APPLY" = 0 ]; then echo "+ remove from $KEYS: $LINE"; return 0; fi
-	cp -p "$KEYS" "$KEYS.s15"
+	new_keys
 	grep -Fvx -- "$LINE" "$KEYS" >"$KEYS.s15" || [ $? = 1 ]
 	[ "$(wc -l <"$KEYS.s15")" -eq $(($(wc -l <"$KEYS") - 1)) ] || refuse 'more than one line would go'
+	# The install added a final newline if there was none: take it back too.
+	before=$ROOT/authorized_keys.before
+	if [ -s "$before" ] && no_final_newline "$before" && { cat "$before"; echo; } | cmp -s - "$KEYS.s15"; then cat "$before" >"$KEYS.s15"; fi
 	swap_keys
 	if cmp -s "$KEYS" "$ROOT/authorized_keys.before"; then ok 'authorized_keys is byte-identical to before'; else note 'authorized_keys differs from before the install: read the difference'; fi
 }
