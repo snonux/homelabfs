@@ -1,6 +1,8 @@
 # Isolated fence exercise (s15)
 
-Status: **not run**. The code was tested against fakes only. This runbook is
+Status: **not run**. The code was tested against fakes only. The prepared run
+(task 7b5, `hfs-test0` only) is the [run-sheet](Fence-exercise-sheet.md); its
+scripts do the steps below. This runbook is
 for the local orchestrator. It stops disposable guests `hfs-test0..2` and
 nothing else, and it is not a fence proof: every result says
 `fence_proof: false`. The rules are in
