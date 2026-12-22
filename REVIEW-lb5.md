@@ -148,8 +148,8 @@ My own probes were Go tests, added with `-overlay`:
    revoked launch. **Decision 2** (no automatic repair) is acceptable once B1 is
    fixed, because the manual step depends on the right diagnosis. **Decision 4**
    (new guests, UUIDs and key) is the safe direction.
-6. **kb5.** Ten checks from the last review, removed one at a time, each fail a
-   test, nine of them the one the report names (the tenth stops earlier, at the
+6. **kb5.** Twelve checks from the last review, removed one at a time, each fail a
+   test, eleven of them one the report names (the twelfth stops earlier, at the
    rollback test). The short `-race` run skips 97 of 103 distinct states and says
    so; plain `go test` covers all of them and fails if the count changes. The
    broker answers one call at a time, so nothing is lost as long as both runs are
