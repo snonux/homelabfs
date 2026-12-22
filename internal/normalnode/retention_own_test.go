@@ -2,11 +2,13 @@ package normalnode
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/replication/delivery"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
 	"git.buetow.org/homelabfs/internal/retention"
 )
 
@@ -19,6 +21,16 @@ func ownCheckpointOf(origin, incarnation record.UUID, through uint64) record.Nor
 		f.Sources = []record.SourceCoverage{{Stream: s, Holder: self, Through: through, Last: last}}
 	}
 	return record.NormalRecord{Creator: self, Payload: f}
+}
+
+// refusedCheckpoint encodes and is higher than ownCheckpointOf(id(3), _, 4),
+// but does not name the frame it is durable through, so no receiver takes it.
+func refusedCheckpoint() record.NormalRecord {
+	r := ownCheckpointOf(id(3), id(99), 6)
+	f := r.Payload.(record.NormalFrontier)
+	f.Sources = nil
+	r.Payload = f
+	return r
 }
 
 func ownPolicy(replica record.UUID) record.NormalRecord {
@@ -49,17 +61,24 @@ func TestRetentionKeepsOwnEvidence(t *testing.T) {
 	for name, c := range map[string]struct {
 		at2, at5 *record.NormalRecord // frames 2 and 5 of 8
 		through  uint64               // what may go: whole instances of three
+		at3, at6 *record.NormalRecord // the last frames of the first two instances
 	}{
-		"only checkpoint in the first instance": {at2: new(ownCheckpointOf(id(3), id(99), 4))},
-		"checkpoint at zero":                    {at2: new(ownCheckpointOf(id(3), id(99), 0))},
-		"checkpoint in the second instance":     {at5: new(ownCheckpointOf(id(3), id(99), 4)), through: 3},
-		"superseded checkpoint":                 {at2: new(ownCheckpointOf(id(3), id(99), 4)), at5: new(ownCheckpointOf(id(3), id(99), 5)), through: 3},
-		"checkpoints of two streams":            {at2: new(ownCheckpointOf(id(3), id(99), 4)), at5: new(ownCheckpointOf(id(4), id(99), 5))},
-		"decreasing checkpoint of one launch":   {at2: new(ownCheckpointOf(id(3), id(99), 4)), at5: new(ownCheckpointOf(id(3), id(99), 3))},
-		"lower checkpoint of the next launch":   {at2: new(ownCheckpointOf(id(3), id(98), 4)), at5: new(ownCheckpointOf(id(3), id(99), 3)), through: 3},
-		"replica policy":                        {at2: new(ownPolicy(id(4)))},
-		"first of two policies":                 {at2: new(ownPolicy(id(4))), at5: new(ownPolicy(id(3)))},
-		"replica policy in the second instance": {at5: new(ownPolicy(id(4))), through: 3},
+		"checkpoint in the last frame of an instance":       {at3: new(ownCheckpointOf(id(3), id(99), 4))},
+		"replica policy in the last frame of an instance":   {at3: new(ownPolicy(id(4)))},
+		"checkpoint in the last frame of the second":        {at6: new(ownCheckpointOf(id(3), id(99), 4)), through: 3},
+		"replica policy in the last frame of the second":    {at6: new(ownPolicy(id(4))), through: 3},
+		"refused checkpoint does not supersede a valid one": {at2: new(ownCheckpointOf(id(3), id(99), 4)), at5: new(refusedCheckpoint())},
+		"refused checkpoint alone holds nothing":            {at2: new(refusedCheckpoint()), through: 6},
+		"only checkpoint in the first instance":             {at2: new(ownCheckpointOf(id(3), id(99), 4))},
+		"checkpoint at zero":                                {at2: new(ownCheckpointOf(id(3), id(99), 0))},
+		"checkpoint in the second instance":                 {at5: new(ownCheckpointOf(id(3), id(99), 4)), through: 3},
+		"superseded checkpoint":                             {at2: new(ownCheckpointOf(id(3), id(99), 4)), at5: new(ownCheckpointOf(id(3), id(99), 5)), through: 3},
+		"checkpoints of two streams":                        {at2: new(ownCheckpointOf(id(3), id(99), 4)), at5: new(ownCheckpointOf(id(4), id(99), 5))},
+		"decreasing checkpoint of one launch":               {at2: new(ownCheckpointOf(id(3), id(99), 4)), at5: new(ownCheckpointOf(id(3), id(99), 3))},
+		"lower checkpoint of the next launch":               {at2: new(ownCheckpointOf(id(3), id(98), 4)), at5: new(ownCheckpointOf(id(3), id(99), 3)), through: 3},
+		"replica policy":                                    {at2: new(ownPolicy(id(4)))},
+		"first of two policies":                             {at2: new(ownPolicy(id(4))), at5: new(ownPolicy(id(3)))},
+		"replica policy in the second instance":             {at5: new(ownPolicy(id(4))), through: 3},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -70,6 +89,10 @@ func TestRetentionKeepsOwnEvidence(t *testing.T) {
 					f.writeOwn(*c.at2)
 				case n == 5 && c.at5 != nil:
 					f.writeOwn(*c.at5)
+				case n == 3 && c.at3 != nil:
+					f.writeOwn(*c.at3)
+				case n == 6 && c.at6 != nil:
+					f.writeOwn(*c.at6)
 				default:
 					f.write(1)
 				}
@@ -90,6 +113,25 @@ func TestRetentionKeepsOwnEvidence(t *testing.T) {
 				t.Fatalf("%+v, want through %d", o, c.through)
 			}
 		})
+	}
+}
+
+// A checkpoint that cannot be read back fails the pass: skipping it would let
+// an older one, or none, decide what may go.
+func TestOwnEvidenceUnreadableCheckpoint(t *testing.T) {
+	ctx := context.Background()
+	if _, err := receiver.ValidateCheckpoint(refusedCheckpoint()); !errors.Is(err, receiver.ErrCheckpoint) {
+		t.Fatalf("the refused checkpoint of the table is valid: %v", err)
+	}
+	f := newGCFixture(t, 1, 1)
+	f.writeOwn(ownCheckpointOf(id(3), id(99), 4))
+	frames, _ := ownFrames(t, f.src)
+	if pins, err := ownEvidencePins(ctx, id(2), deliveryStream(id(2)), frames, f.src); err != nil || len(pins) != 1 {
+		t.Fatalf("readable: %+v, %v", pins, err)
+	}
+	frames[1].Ref.SHA256[0] ^= 1
+	if pins, err := ownEvidencePins(ctx, id(2), deliveryStream(id(2)), frames, f.src); err == nil {
+		t.Fatalf("an unreadable checkpoint is ignored: %+v", pins)
 	}
 }
 

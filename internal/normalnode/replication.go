@@ -140,7 +140,8 @@ func (r *Replication) Authorizer() *authz.Authorizer { return r.auth }
 // install (an authority the Authorizer refuses, or A's read source failing)
 // leaves no authority installed anywhere: neither here nor in the
 // Authorizer, whose expectations are cleared too. A retention pass in progress
-// is stopped first, and Install waits for it to end (authorityLease).
+// is stopped first, and Install waits for it to end (authorityLease); calls
+// that wait together install in any order.
 func (r *Replication) Install(authority record.NormalAuthority) error {
 	done, err := r.lease.change(context.Background())
 	if err != nil {

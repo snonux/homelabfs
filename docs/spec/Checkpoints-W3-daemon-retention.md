@@ -80,7 +80,12 @@ its last unlink, the reopen and the release of the `RetentionLease`.
   admitted node, so it can hold up a promotion. That costs availability, not
   safety.
 - **A canceled wait changes nothing.** I3 ends the wait with its caller's
-  context.
+  context. This holds for the wait only: when a step after the install fails,
+  such as seeding the roles, I3 returns an error and keeps no answer, but the
+  successor stays installed. A retry repeats the whole I3.
+- **No order among waiting changes.** Two that wait for the same pass run in any
+  order, whichever was called first. A caller that needs an order must wait for
+  the first call to return.
 - **A canceled I3 never installs.** I3 waits for the participant's other
   requests, for the pass and for Replication's lock, and looks at its context
   again after each. `Answer` and V1 wait for a running I3, and so for its pass,
@@ -157,7 +162,11 @@ replace them. The loop pins them there itself, as RECOVERY
 
 A checkpoint is written only when its copy advances, so a quiet foreign stream,
 or one whose origin left S, holds the journal from its last checkpoint on. That
-retains too much, never too little; see "Not done" 9 and 10.
+never deletes too much, but the journal then fills up to its instance bound and
+**appends stop** (`segment.ErrLimit`) although everything is archived and
+delivered. It does not free itself: the checkpoint that would move the pin
+cannot be appended either. One writing node beside idle ones is enough. Task qb5
+("Not done" 10) must solve this **before the loop is wired**.
 
 ## Files a trim writes
 
@@ -349,6 +358,7 @@ the remnant's seal counted before a roll, and `Sender.derive` split in two
 9. A `Receiver` on the same own stream keeps an `OriginCursor`
    (`receiver/own.go`) that a trim can leave below the new base; its `Flush`
    would then fail (from reading, not run).
-10. Letting own-stream evidence go: a receiver that writes a quiet stream's
+10. **Required before wiring (task qb5).** Letting own-stream evidence go: a receiver that writes a quiet stream's
     checkpoint again near the tail, and a checkpoint that names the latest
-    `ReplicaPolicy` frames. Until then "Own-stream evidence" keeps them.
+    `ReplicaPolicy` frames. Until then "Own-stream evidence" keeps them, and
+    a quiet stream ends in `ErrLimit`.
