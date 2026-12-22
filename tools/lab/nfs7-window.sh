@@ -587,6 +587,7 @@ j=$(jls name 2>&1) || j="FAILED $j"; echo "jails:" $j
 i=$(ifconfig -l 2>&1) || i="FAILED $i"; echo "interfaces:" $i
 e=$(pfctl -s ethernet 2>/dev/null) || e=FAILED; echo "pf ether rules:" $e
 echo "ifconfig_DEFAULT:" $(sysrc -n ifconfig_DEFAULT 2>/dev/null)
+k=$(freebsd-version -k 2>&1) || k="FAILED $k"; echo "installed kernel:" $k; echo "running kernel:" $(uname -r)
 echo '== rocky.conf'; sysrc -f "$c" -a
 echo '== rocky.conf sha256'; sha256 -q "$c"
 echo '== vm-bhyve.log'; tail -n 200 /zroot/bhyve/rocky/vm-bhyve.log
@@ -758,14 +759,14 @@ repl_done() { snap_section "$1" zrepl | python3 -c "$REPL_PY"; }
 # jail.journal (nfs7-jail.sh, fill r8) must end with its finished rollback.
 # Run directories (lines "R path" and "E type path", B6): on f3 only, each
 # /var/tmp/hfs-nfs7-<run> of an earlier run with such an evidence folder,
-# holding only bin/, bin.sha256, serve.journal and the volume directories
+# holding only bin/, bin.sha256, serve.journal, watchdog.log and the volumes
 # that run's committed journal names ("intent vol NAME"): a failed window's
 # kept volumes (section 7). W0 also finds no run daemon and nothing on 32049.
 # Anything else fails (prints why).
 KEEP_PY='
 import json, os, re, subprocess, sys
 host, run, repo = sys.argv[1:4]
-FILES = {"f3": {"net.journal", "jail.journal", "rocky.conf.before", "rocky.conf.before.sha256"},
+FILES = {"f3": {"net.journal", "jail.journal", "self-test-end.log", "rocky.conf.before", "rocky.conf.before.sha256"},
          "rocky": {"rocky.journal", "dnf-assumeno.txt", "10-hfs-lan.link", "hfsnfs7.nft", "90-hfs-nfs7-private.conf"}}
 JOURNAL = {"f3": "net.journal", "rocky": "rocky.journal"}[host]
 UNDO = {"f3": {"switch-apply": "rollback-switch", "nic-apply": "rollback-conf", "pf-load": "pf-flush"},
@@ -901,7 +902,8 @@ for p in rundirs:
             bad.append("%s: %s" % (p, why or "no committed journal in " + found[0]))
             continue
         # selftest: the volume of a failed self-test in W1a (nfs7-jail.sh).
-        keep = {("D", ""), ("D", "bin"), ("D", "selftest"), ("F", "bin.sha256"), ("F", "serve.journal")} | {("D", v) for v in vols}
+        keep = {("D", ""), ("D", "bin"), ("D", "selftest"), ("F", "bin.sha256"), ("F", "serve.journal"),
+                ("F", "watchdog.log")} | {("D", v) for v in vols}
         extra = sorted("%s %s" % e for e in entries[n] - keep)
         if extra:
             bad.append("%s: entries a failed window does not keep: %s" % (p, ", ".join(extra)))
@@ -1102,7 +1104,7 @@ net.link.bridge.pfil_member 0
 net.link.bridge.pfil_bridge 0
 net.link.bridge.ipfw 0
 if_epair present'
-	for k in jails interfaces 'pf ether rules' ifconfig_DEFAULT; do
+	for k in jails interfaces 'pf ether rules' ifconfig_DEFAULT 'installed kernel' 'running kernel'; do
 		grep -q "^$k:" <<<"$s" || { say "W0: f3: '$k' was not read (fail closed)"; bad=1; }
 	done
 	! grep -q '^[a-zA-Z_ ]*: FAILED' <<<"$s" || { say "W0: f3: a read failed: $(grep ': FAILED' <<<"$s")"; bad=1; }
@@ -1112,6 +1114,9 @@ if_epair present'
 	[ -z "$v" ] || { say "W0: f3: pf has Ethernet rules, which see bridged frames: $v"; bad=1; }
 	v=$(sed -n 's/^ifconfig_DEFAULT: *//p' <<<"$s")
 	[ -z "$v" ] || { say "W0: f3: rc.conf's ifconfig_DEFAULT ($v) would configure a new epair through devd"; bad=1; }
+	# A kernel installed since the last boot: kldload would take its if_epair.ko.
+	k=$(sed -n 's/^installed kernel: *//p' <<<"$s") v=$(sed -n 's/^running kernel: *//p' <<<"$s")
+	[ -n "$k" ] && [ "$k" = "$v" ] || { say "W0: f3: the installed kernel (${k:-none}) is not the running kernel (${v:-none}): f3 waits for a reboot, no module is loaded before it"; bad=1; }
 	grep -q '^Status: ' <<<"$(snap_section "$1" pf)" || { say "W0: f3: pf's state and rules were not read"; bad=1; }
 	return "$bad"
 }
@@ -1673,6 +1678,10 @@ unwind_mounts() {
 	client ns-down "${AF[@]}"
 }
 
+# net_rollback [--keep-switch]: W3's rollback, rocky.conf's bytes checked
+# against W0's; with --keep-switch the switch stays.
+net_rollback() { f3_tool nfs7-net.sh rollback --run "$RUN" --pin-clear --conf-sha "$(fact conf_sha)" "$@" "${AF[@]}"; }
+
 # jail_rollback: the server's jail and epair (pin clear only).
 jail_rollback() {
 	journaled W1a || return 0
@@ -1685,8 +1694,12 @@ jail_rollback() {
 # (section 9). The jail and its epair go before the switch (W1a), and with
 # Rocky running too: they need no Rocky stop. Before W3 the switch goes the
 # same way. Exit 3 while the pin holds.
+# A jail or a switch that cannot be removed must not leave Rocky stopped
+# (review of r8, N1): it is noted, the switch stays, rocky.conf goes back to
+# W0's bytes, which name no private switch, and Rocky starts; exit 1. Only a
+# rocky.conf that is not proven to be W0's keeps Rocky stopped.
 rollback_all() {
-	local snap=$E/rollback-snapshot.txt
+	local snap=$E/rollback-snapshot.txt rc=0 r=0
 	if [ "$(pin_state)" != clear ]; then
 		mark_pinned
 		return 3
@@ -1696,19 +1709,42 @@ rollback_all() {
 	if journaled guest0-started && ! grep -q ' result guest0-started rc=0 stopped$' "$E/journal" 2>/dev/null; then
 		act "$LAB/vms.sh" --approved-action stop-lab || return 1
 	fi
-	jail_rollback || return 1
+	jail_rollback || r=$?
+	[ "$r" != 3 ] || { mark_pinned; return 3; }
+	[ "$r" = 0 ] || { say "rollback: the server's jail is not removed (rc $r, above): it and the switch stay"; rc=1; }
 	f3_snapshot >"$snap" || return 1
 	if [ "$(vm_state_of "$snap" rocky)" = Stopped ]; then
 		if journaled W3 || journaled W1a; then
-			f3_tool nfs7-net.sh rollback --run "$RUN" --pin-clear --conf-sha "$(fact conf_sha)" "${AF[@]}" || return 1
+			conf_back "$rc" || { r=$?; [ "$r" = 4 ] || return "$r"; rc=1; }
 		fi
 		if journaled rocky-stopped; then rocky_start || return 1; fi
 	elif journaled W3; then
 		say "W3 rollback skipped: Rocky runs; NIC and switch stay (section 9) with the byte copy kept"
-	elif journaled W1a; then
-		f3_tool nfs7-net.sh rollback --run "$RUN" --pin-clear --conf-sha "$(fact conf_sha)" "${AF[@]}" || return 1
+	elif journaled W1a && [ "$rc" = 0 ]; then
+		net_rollback || return 1
 	fi
-	return 0
+	return "$rc"
+}
+
+# conf_back RC: with Rocky stopped, rocky.conf is W0's again and, if RC (the
+# jail's rollback) is 0, the switch is gone. 0: both; 4: rocky.conf only, the
+# switch stays and Rocky can start; 1: rocky.conf not proven; 3: pinned.
+conf_back() {
+	local r=1
+	if [ "$1" = 0 ]; then
+		r=0
+		net_rollback || r=$?
+		case $r in 0) return 0 ;; 3) mark_pinned; return 3 ;; esac
+		say "rollback: W3's rollback failed (rc $r); now rocky.conf alone, the switch stays"
+	fi
+	r=0
+	net_rollback --keep-switch || r=$?
+	case $r in
+	0) return 4 ;;
+	3) mark_pinned; return 3 ;;
+	esac
+	say "rollback: rocky.conf is not proven to be W0's; Rocky is not started: compare it with the byte copy (section 7)"
+	return 1
 }
 
 final_state() {

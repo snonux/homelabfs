@@ -73,13 +73,40 @@ commands, for seconds.
 - **From the LAN or wg0:** f3 has no 172.31.254.x address and no route to it,
   and forwarding is 0. The weak host model, by which f3 would have accepted a
   LAN packet for its own 172.31.254.1, no longer applies.
-- **From the jail:** its stack has only `lo0` and `hfsnfs7j`, with no default
-  route. It reaches Rocky's private address and nothing else.
+- **From the jail:** its stack has only `lo0`, `hfsnfs7j` and pf's idle
+  `pflog0` (below), with no default route. It reaches Rocky's private address
+  and nothing else.
 - **To f3 itself:** a frame sent to the bridge's or `hfsnfs7h`'s MAC, and
   every broadcast, enters f3's stack, where pf drops it as before.
 - **Other guests:** the bridge has no uplink; only Rocky's second NIC joins.
 - **Who may call:** the daemon admits 172.31.254.2 from a reserved port only;
   Rocky's own nftables table limits what leaves Rocky (W5c).
+
+### What the kernel puts into a new stack
+
+Every `VNET_SYSINIT` in `sys/` of the 15.1-RELEASE source was listed and
+checked against every interface cloner and every `if_attach()` in the network
+code (blocker B4). Four create an interface in every new network stack; the
+others attach a cloner with no first unit, or make none:
+
+| Interface | Source | On f3 |
+|---|---|---|
+| `lo0` | `net/if_loop.c` | always (GENERIC) |
+| `pflog0` | `netpfil/pf/if_pflog.c` | **yes**: pflog is loaded, f3 itself has `pflog0` (r7's W0) |
+| `pfsync0` | `netpfil/pf/if_pfsync.c` | no: own module, f3's list has no `pfsync0` |
+| `enc0` | `net/if_enc.c` | no: own module, not in GENERIC, f3's list has no `enc0` |
+
+f3's own stack ran the same initialisers, so its list shows which are loaded.
+`verify` accepts `pflog0` if it is there and refuses every other name.
+`pflog0` is harmless: it logs for a pf enabled in the same stack, and a new
+stack's pf is loaded but not enabled (`pfattach_vnet()`; only `DIOCSTART`
+hooks it in).
+
+No initialiser makes a process that belongs to the jail. pf adds an interrupt
+thread "pf send" to f3's `intr` process for each stack (on f3: yes), pfsync the
+same, `ip_mroute` a kernel task thread (neither is loaded). Kernel processes
+have the credentials of process 0, so `ps -J` never shows them and `rollback`
+does not trip over them. devd is told of interfaces in f3's own stack only.
 
 ## W0 facts
 
@@ -87,7 +114,9 @@ W0 stops unless its read of f3 shows: `kern.features.vimage` 1; `if_epair`
 in `/boot/kernel` or loaded; `net.link.bridge.pfil_member`, `pfil_bridge` and
 `ipfw` 0; no jail or interface named `hfsnfs7*` and no `epair*`; no
 172.31.254.x address; no pf Ethernet rules (they do see bridged frames);
-`ifconfig_DEFAULT` empty (devd would configure a new epair with it). A line
+`ifconfig_DEFAULT` empty (devd would configure a new epair with it);
+`freebsd-version -k` equal to `uname -r` (else `kldload` would take the
+`if_epair.ko` of a kernel that is installed but not running). A line
 that is missing or a read that failed stops it too. pf's state, anchors and
 rules stay recorded; that they were read is checked, their content is not
 judged.
@@ -107,7 +136,9 @@ private address and MAC (the server's ARP entry then stays right for Rocky):
 6. Control: a broadcast ping raises pf's block counter, so step 5 can fail.
 
 The tester is removed on a pass, a failure, a lost ssh or a signal, and the
-server stopped after it. After a `SIGKILL` of the script `rollback` does it.
+server stopped after it. With ssh lost the output pipe is closed, so these
+last lines go to `/var/tmp/hfs-nfs7-keep/<run>/self-test-end.log` and are
+shown from there. After a `SIGKILL` of the script `rollback` does it.
 The volume is removed on a pass and kept on a failure. If the tester cannot
 be removed the step fails: Rocky must not get an address that is in use.
 
@@ -137,6 +168,15 @@ while the pin of section 5a is clear and no process runs in the jail. The end
 state keeps the switch (without an address) and Rocky's NIC. A later run
 makes its own jail. `if_epair` stays loaded until f3's next reboot: unloading
 a VNET module on a production host risks a panic and gains nothing.
+
+A failed jail rollback does not leave Rocky stopped. The driver notes it,
+keeps the switch, has `nfs7-net.sh rollback --keep-switch` put `rocky.conf`
+back to W0's bytes (which name no private switch), starts Rocky under the
+usual memory rule and still ends with 1. A failed switch destroy is handled
+the same way. Rocky stays stopped only if the pin holds, if `rocky.conf` is not
+proven to be W0's, or if the memory rule refuses (it does while a server of
+the run still lives). `jail -R` is used, not `-r`: it reads no `/etc/jail.conf`.
+
 `undo-w3` is unchanged, and refuses while an `hfsnfs7*` interface is on the
 bridge. W0 of a later run accepts this run's `jail.journal` only if it ends
 with the finished rollback.
@@ -157,6 +197,8 @@ by one and expects that. **All are unproven until W1a ran on f3.**
 | `epair-create` | `ifconfig epair create` prints epairNa; the ends can be renamed | epair(4), ifconfig(8) | nfs7-jail.sh: "not epairNa" |
 | `epair-txcsum` | -txcsum -txcsum6 on one end holds for both ends | epair(4), sys/net/if_epair.c | nfs7-jail.sh: "has transmit checksum offload off" |
 | `epair-vnet` | an end moved with `vnet JAIL` leaves f3 and keeps its name and MAC | ifconfig(8), sys/net/if.c if_vmove() | nfs7-jail.sh: "has its own network stack: lo0 and" |
+| `jail-pflog` | a new stack gets `lo0` and, while pflog is loaded as on f3, `pflog0`; nothing else f3 has loaded makes one | sys/netpfil/pf/if_pflog.c vnet_pflog_init(), sys/net/if_loop.c vnet_loif_init(); r7's `f3.txt` | nfs7-jail.sh: "pf's own pflog0 aside" |
+| `jail-R` | `jail -R` removes a jail by its name and reads no jail.conf | usr.sbin/jail/jail.c main(), state.c start_state(), jail(8) | nfs7-jail.sh: "is still there after $GONE_S s" |
 | `epair-mac` | the MAC set before the move is there after it | share/examples/jails/jib | nfs7-jail.sh: "has MAC $JMAC" |
 | `epair-destroy` | destroying one renamed end destroys both | epair(4), sys/net/if_clone.c if_clone_destroy() | nfs7-jail.sh: "is still there after $GONE_S s" |
 | `ifconfig-j` | `ifconfig -j` needs no ifconfig in the jail | ifconfig(8), sbin/ifconfig/ifconfig.c | nfs7-jail.sh: "has $JADDR/24" |
@@ -172,7 +214,8 @@ Read from source and checked by W0 or by a later step only: `vm switch create`
 without `-a` leaves the bridge without an address and `vm switch list` prints
 `-` for it (`switch-apply`, W0); devd leaves a new epair alone when rc.conf
 does not name it (`verify`: no IPv4 address); `pfctl -s ethernet` lists
-Ethernet rules (W0). Not covered by W1a at all: real NFS traffic between
+Ethernet rules (W0); `freebsd-version -k` prints the installed kernel in the
+form of `uname -r` (W0: another form stops it). Not covered by W1a at all: real NFS traffic between
 Rocky's virtio NIC and the epair. W5c's ping and W6.1-W6.2 are the first to
 show it, and they come after Rocky's stop.
 

@@ -20,7 +20,8 @@
 #                W0's SHA-256 of rocky.conf)
 #   rollback     W3's rollback: restore rocky.conf from the byte copy (Rocky
 #                stopped) and compare SHA-256, destroy the switch only if
-#                it has no member (nfs7-jail.sh rollback first).
+#                it has no member (nfs7-jail.sh rollback first);
+#                --keep-switch: rocky.conf only, when that rollback failed.
 #                Refused while the mount pin of section 5a holds: the f3
 #                marker /var/tmp/hfs-nfs7-PINNED exists, or the driver did
 #                not pass --pin-clear after nfs7-rocky.sh pin-check.
@@ -57,10 +58,10 @@ BRIDGE=vm-hfsnfs
 JAIL_END=hfsnfs7h # nfs7-jail.sh's member of the bridge
 MAC=58:9c:fc:0a:55:02
 
-APPLY=0 RUN='' EXPECT_SLOT='' CONF_SHA='' PIN_CLEAR=0
+APPLY=0 RUN='' EXPECT_SLOT='' CONF_SHA='' PIN_CLEAR=0 KEEP_SWITCH=0
 
 usage() {
-	echo "Usage: nfs7-net.sh {dry-run|switch-apply|nic-apply|rollback|undo-check|status} --run nfs7-YYYYMMDD-rN [--apply] [--expect-slot SLOT:FUNCTION] [--conf-sha SHA] [--pin-clear]" >&2
+	echo "Usage: nfs7-net.sh {dry-run|switch-apply|nic-apply|rollback|undo-check|status} --run nfs7-YYYYMMDD-rN [--apply] [--expect-slot SLOT:FUNCTION] [--conf-sha SHA] [--pin-clear] [--keep-switch]" >&2
 	exit 2
 }
 say() { printf '%s\n' "$*"; }
@@ -92,6 +93,7 @@ parse() {
 		case $1 in
 		--apply) APPLY=1 ;;
 		--pin-clear) PIN_CLEAR=1 ;;
+		--keep-switch) KEEP_SWITCH=1 ;;
 		--run | --expect-slot | --conf-sha)
 			[ $# -ge 2 ] || usage
 			case $1 in
@@ -291,6 +293,7 @@ rollback_conf() {
 }
 
 rollback_switch() {
+	[ "$KEEP_SWITCH" = 0 ] || { say "switch $SWITCH kept (--keep-switch)"; return 0; }
 	switch_exists || { say "switch $SWITCH absent"; return 0; }
 	journaled switch-apply || refuse "switch $SWITCH was not made by this run; left as it is"
 	[ -z "$(bridge_members)" ] || refuse "switch $SWITCH still has members: $(bridge_members)"

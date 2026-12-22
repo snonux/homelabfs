@@ -25,7 +25,7 @@ import test_nfs7_tools as T
 
 HERE = Path(__file__).resolve().parent
 RUN = T.RUN
-CHANGES = re.compile(r'(jail -(c|r)|kldload|ifconfig .*(create|name|addm|deletem|destroy|vnet|ether|up$|txcsum|ifdisabled))')
+CHANGES = re.compile(r'(jail -(c|r|R)|kldload|ifconfig .*(create|name|addm|deletem|destroy|vnet|ether|up$|txcsum|ifdisabled))')
 FORBIDDEN = re.compile(r'service|pfctl .*-(f|F|e|d|a)\b|sysctl .*=|kldunload|vm (stop|poweroff)|sysrc')
 
 
@@ -166,6 +166,22 @@ class Jail(unittest.TestCase):
         (self.r.fake / 'forwarding').write_text(fx.FAULT_ANSWERS['sysctl -n net.inet.ip.forwarding (on)'])
         self.assertIn('BAD: net.link.bridge.pfil_member is 0', self.jl('verify').stdout)
 
+    def test_pflog0_is_expected_and_nothing_else(self):
+        """B4: with pflog loaded (f3) every new stack has a pflog0; without it
+        only lo0. Any other interface is refused: enc0 and pfsync0, which the
+        kernel would add the same way, and a second pflog."""
+        self.ok('apply', '--apply')
+        self.assertIn('pflog0', self.ok('verify').stdout, 'the model answers as f3: pflog0 is there')
+        extra = self.r.fake / 'stack-ifs'
+        extra.write_text(fx.STACK_IFS_WITHOUT_PFLOG)
+        self.assertNotIn('hfsnfs7j pflog0', self.ok('verify').stdout)
+        for ifs in fx.STACK_IFS_WRONG:
+            with self.subTest(ifs):
+                extra.write_text(ifs)
+                p = self.jl('verify')
+                self.assertEqual(p.returncode, 1, p.stdout)
+                self.assertIn('BAD: jail hfsnfs7 has its own network stack: lo0 and hfsnfs7j only', p.stdout)
+
     # --- cut short ----------------------------------------------------------------------
 
     def cut(self, n, *args):
@@ -214,7 +230,7 @@ class Jail(unittest.TestCase):
         self.assertIn("if_epair stays loaded until f3's next reboot", p.stdout)
         self.assertEqual([x.name for x in self.rundir.iterdir()], [])
         self.assertTrue(self.journal().endswith(' result jail-rollback rc=0\n'))
-        order = [next(i for i, c in enumerate(p.calls) if x in c) for x in ('hfsnfs7j -vnet', 'jail -r', 'hfsnfs7h destroy')]
+        order = [next(i for i, c in enumerate(p.calls) if x in c) for x in ('hfsnfs7j -vnet', 'jail -R hfsnfs7', 'hfsnfs7h destroy')]
         self.assertEqual(order, sorted(order))
         self.ok('rollback', '--pin-clear', '--apply')
 
@@ -374,6 +390,58 @@ class Jail(unittest.TestCase):
         self.assertNotEqual(p.wait(timeout=30), 0)
         self.assertEqual(self.world()[0], ['hfsnfs7'], out.read_text())
         self.assertFalse(self.serving())
+
+    def lose_ssh(self, before=lambda: None):
+        """The self-test's output pipe closes while it runs, as when ssh is
+        lost: no signal is sent. BEFORE runs just before that."""
+        self.ready()
+        (self.r.fake / 'slow-nc').touch()
+        env = {'PATH': '%s:/usr/bin:/bin:/usr/sbin:/sbin' % self.r.bin, 'FAKE': str(self.r.fake), 'LC_ALL': 'C'}
+        p = subprocess.Popen(['sh', '-s', '--', 'self-test', '--run', RUN, '--bin-sha', self.sha, '--apply'], text=True, env=env,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        p.stdin.write(self.r.text)
+        p.stdin.close()
+        deadline = time.time() + 20
+        while not (self.r.fake / 'in-nc').exists() and time.time() < deadline:
+            time.sleep(0.02)
+        self.assertIn('hfsnfs7t', self.world()[0])
+        before()
+        p.stdout.close()
+        (self.r.fake / 'slow-nc').unlink()
+        return p
+
+    def lost(self, p):
+        self.assertNotEqual(p.wait(timeout=40), 0)
+        self.assertEqual(self.world()[0], ['hfsnfs7'], 'the tester was left')
+        self.assertFalse(self.serving(), 'the server was left')
+        self.assertIn('result tester-remove rc=0', self.journal())
+        self.assertTrue((self.rundir / 'selftest/FAILED').exists())
+
+    def test_self_test_lost_ssh_removes_the_tester(self):
+        self.lost(self.lose_ssh())
+
+    def test_self_test_lost_ssh_stops_the_server_after_a_held_lock(self):
+        """Review of r8, N2: a dead-man tick holds the volume lock, so stop has
+        to say that it waits, into a pipe that is closed."""
+        lock = self.rundir / 'selftest/lock'
+
+        def hold():
+            deadline = time.time() + 20
+            while time.time() < deadline:
+                try:
+                    lock.mkdir()
+                    break
+                except FileExistsError:
+                    time.sleep(0.005)
+            (lock / 'pid').write_text('%d\n' % os.getpid())
+        p = self.lose_ssh(hold)
+        end = self.keep / 'self-test-end.log'
+        deadline = time.time() + 15
+        while p.poll() is None and time.time() < deadline and not (end.exists() and 'waiting for the lock' in end.read_text()):
+            time.sleep(0.02)
+        (lock / 'pid').unlink()
+        lock.rmdir()
+        self.lost(p)
 
     # --- the model ----------------------------------------------------------------------------
 

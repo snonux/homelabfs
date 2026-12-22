@@ -103,7 +103,7 @@ cleanup and rollback can resume. Tests as `test_vms_sh.py` and
 | Tool | Runs on | Actions | Rollback |
 |---|---|---|---|
 | `vms.sh --approved-action start-guest0` | f3 (via ssh) | start `hfs-test0` only; refuse if Rocky, `freebsd` or `hfs-test1/2` run, available (§2) < 6 GiB, swap > 0, config memory ≠ 2G, a zq3 launch exists | `stop-lab` (existing) |
-| `nfs7-net.sh` | f3 | `dry-run` (includes the PCI slot check of W0), `switch-apply`, `nic-apply` (Rocky must be stopped), `rollback`, `status` | `rollback` (W3): refused while the pin of §5a holds; else, Rocky stopped, restore `rocky.conf` from the byte copy and compare SHA-256, then `vm switch destroy hfsnfs` only if it has no member |
+| `nfs7-net.sh` | f3 | `dry-run` (includes the PCI slot check of W0), `switch-apply`, `nic-apply` (Rocky must be stopped), `rollback`, `status` | `rollback` (W3; `--keep-switch`: only `rocky.conf`): refused while the pin of §5a holds; else, Rocky stopped, restore `rocky.conf` from the byte copy and compare SHA-256, then `vm switch destroy hfsnfs` only if it has no member |
 | `nfs7-jail.sh` | f3 | `dry-run`, `apply` (epair, VNET jail `hfsnfs7` with 172.31.254.1), `verify`, `self-test` (a second jail in Rocky's place), `rollback`, `status` | `rollback` before `nfs7-net.sh`'s: refused while the pin holds or a process runs in the jail |
 | `nfs7-rocky.sh` | Rocky (root, stdin) | `dry-run`, `prep-packages`, `prep-net` (connection, nftables table), `rollback`, `status`, `pin-check` (§5a) | refused while the pin holds; else `nft delete table inet hfsnfs7`, `nmcli connection delete hfsnfs`, `dnf history undo <id>` only for a transaction this run made |
 | `nfs7-serve.sh` | f3, daemon in the jail | `volume-init`, `start`, `start --refuse-all`, `fail`, `stop` (SIGTERM, clean), `status` (`nfs-status`), `cleanup` (removes only a passed run's volume) | `stop` refused while the pin holds unless a refuse-all server takes the port in the same step; a failed lifetime's directory is kept |
@@ -350,8 +350,8 @@ bhyve has no PCI hot-plug: the NIC appears at W5b's start; kernel and boot entry
   with Rocky `Stopped` (it is here; after W5b see there), copy
   `rocky.conf.before` back and compare its SHA-256 with W0's; `nfs7-jail.sh
   rollback`; `vm switch destroy hfsnfs`; then
-  `vms.sh --approved-action start-rocky` after the §2 memory check.
-  Refused while the pin of §5a holds.
+  `vms.sh --approved-action start-rocky` after the §2 memory check, also when jail or
+  switch cannot go ([r8](NFS7-r8-jail.md)). Refused while the pin of §5a holds.
 - Evidence: `$E/W3/` (log, diff, copy, SHA-256, `vm switch info hfsnfs`).
 
 ### W4. Disposable volume (f3)

@@ -754,11 +754,15 @@ def _tool_reads(host):
 def _jail_facts():
     """W0's jail facts (fill r8, B3). The sysctl values, the module and the
     empty jail list were read on f3 on 2026-12-22 (task a55's record; no
-    recording file); interface names from f3.txt."""
+    recording file); interface names from f3.txt. ASSUMED: that
+    `freebsd-version -k` prints what `uname -r` does when the running kernel is
+    the installed one (bin/freebsd-version/freebsd-version.sh.in,
+    kernel_version(), releng/15.1); the value is f3.txt's uname."""
     names = [l.split(':')[0] for l in section(parse(recorded('f3.txt')), 'ifconfig') if l[:1].strip()]
+    release = section(parse(recorded('f3.txt')), 'uname')[0].split()[2]
     return ['kern.features.vimage: 1', 'net.link.bridge.pfil_member: 0', 'net.link.bridge.pfil_bridge: 0',
             'net.link.bridge.ipfw: 0', 'if_epair: present', 'jails:', 'interfaces: ' + ' '.join(names),
-            'pf ether rules:', 'ifconfig_DEFAULT:']
+            'pf ether rules:', 'ifconfig_DEFAULT:', 'installed kernel: ' + release, 'running kernel: ' + release]
 
 
 def _f3_tools(secs):
@@ -1008,6 +1012,14 @@ def _line(name, old, new):
     return lambda secs: _put(secs, name, [new if l == old else l for l in section(secs, name)])
 
 
+# ASSUMED: what the kernel puts into a new network stack, `ifconfig -l`'s
+# order aside (sys/net/if_loop.c, sys/netpfil/pf/if_pflog.c, if_pfsync.c,
+# sys/net/if_enc.c, releng/15.1). f3's own list has pflog0 (f3.txt), so with
+# pflog0 is what f3 should give; without it is a host that has no pflog.
+STACK_IFS_WITHOUT_PFLOG = 'lo0\n'
+STACK_IFS_WRONG = ('lo0 pflog0 enc0', 'lo0 pflog0 pfsync0', 'lo0 pflog0 pflog1', 'lo0 re0', 'pflog0')
+
+
 def jail_wrong_facts(good):
     """ASSUMED: nfs7_jailmodel.py's state after `nfs7-jail.sh apply` (GOOD),
     each time with one fact made wrong: {verify's line: state}."""
@@ -1042,6 +1054,10 @@ JAIL_FAULTS = {
     'pf ether rules': (_line('jail facts', 'pf ether rules:', 'pf ether rules: ether block in all'), 'pf has Ethernet rules'),
     'pf ether unread': (_line('jail facts', 'pf ether rules:', 'pf ether rules: FAILED'), 'a read failed: pf ether rules'),
     'ifconfig_DEFAULT': (_line('jail facts', 'ifconfig_DEFAULT:', 'ifconfig_DEFAULT: DHCP'), "ifconfig_DEFAULT (DHCP)"),
+    'another kernel installed': (_sub('jail facts', 'installed kernel: ', 'installed kernel: 0'), 'is not the running kernel'),
+    'installed kernel unread': (_sub('jail facts', 'installed kernel: ', 'installed kernel: FAILED '), 'a read failed: installed kernel'),
+    'installed kernel empty': (lambda secs: _put(secs, 'jail facts', [l.split(': ')[0] + ':' if 'kernel: ' in l else l
+                                                                      for l in section(secs, 'jail facts')]), 'is not the running kernel'),
     'no jail facts section': (_drop('jail facts'), "'jails' was not read (fail closed)"),
     'pf not read': (lambda secs: _put(secs, 'pf', []), "pf's state and rules were not read"),
 }

@@ -42,6 +42,11 @@ ASSUMPTIONS = {
                      'nfs7-jail.sh', 'has transmit checksum offload off'),
     'epair-vnet': ('an end moved with `vnet JAIL` leaves f3 and keeps its name and MAC', 'ifconfig(8), sys/net/if.c if_vmove()',
                    'nfs7-jail.sh', 'has its own network stack: lo0 and'),
+    'jail-pflog': ("a new stack gets lo0 and, while pflog is loaded as on f3, pf's own pflog0; nothing else that f3 has loaded makes one",
+                   'sys/netpfil/pf/if_pflog.c vnet_pflog_init(), sys/net/if_loop.c vnet_loif_init(); f3.txt of r7 shows pflog0, no enc0 or pfsync0',
+                   'nfs7-jail.sh', "pf's own pflog0 aside"),
+    'jail-R': ('`jail -R` removes a jail by its name and reads no jail.conf', 'usr.sbin/jail/jail.c main(), state.c start_state(), jail(8)',
+               'nfs7-jail.sh', 'is still there after $GONE_S s'),
     'epair-mac': ('the MAC set before the move is there after it', 'share/examples/jails/jib',
                   'nfs7-jail.sh', 'has MAC $JMAC'),
     'epair-destroy': ('destroying one renamed end destroys both', 'epair(4), sys/net/if_clone.c if_clone_destroy()',
@@ -76,7 +81,7 @@ FAULTS = {
     'accepts-any-port': 'the daemon answers an unreserved port',
     'refusal-not-counted': 'the daemon does not count a refusal',
     'ping': 'ping gets no answer',
-    'jail-remove': 'jail -r fails',
+    'jail-remove': 'jail -R fails',
     'pfctl': 'pfctl prints no counters',
     'ps': 'ps fails',
 }
@@ -148,6 +153,13 @@ def show_bridge(s):
     return text.replace('\tgroups: bridge', member + '\tgroups: bridge', 1)
 
 
+def stack_ifs():
+    """What the kernel puts into every new network stack: lo0 and, with pflog
+    loaded as on f3, pflog0. A test's $FAKE/stack-ifs says otherwise."""
+    path = FAKE + '/stack-ifs'
+    return open(path).read().split() if os.path.exists(path) else ['lo0', 'pflog0']
+
+
 def visible(s, jail):
     return {n: i for n, i in s['ifs'].items() if i['vnet'] == jail}
 
@@ -160,7 +172,7 @@ def ifconfig(s, a):
             die('ifconfig: jail not found')
     mine = visible(s, jail)
     if a == ['-l']:
-        print(' '.join((['lo0'] if jail else ['re0', 'lo0', BRIDGE]) + sorted(mine)))
+        print(' '.join((stack_ifs() if jail else ['re0', 'lo0', BRIDGE, 'pflog0']) + sorted(mine)))
     elif a == ['-a']:
         sys.stdout.write((show_bridge(s) or '') + ''.join(show_if(s, n, i) for n, i in mine.items()))
     elif a == ['-g', 'epair']:
@@ -235,6 +247,8 @@ def change_if(s, name, a):
 
 def jail(s, a):
     if a[0] == '-r':
+        die('model: jail -r would read /etc/jail.conf; the tool uses -R')
+    if a[0] == '-R':
         if fault('jail-remove') or a[1] not in s['jails']:
             die('jail: "%s" not found' % a[1])
         for i in visible(s, a[1]).values():  # f3 gets them back when the jail is gone

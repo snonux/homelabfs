@@ -200,10 +200,11 @@ end_move() {
 
 # pair_remove JAIL HEND JEND: the jail's end is taken back first, so that it
 # is on f3 whatever a dying jail still holds, then the jail, then the pair
-# (destroying one end destroys both).
+# (destroying one end destroys both). -R, not -r: that would run what an
+# /etc/jail.conf says about a jail of this name, or of every name.
 pair_remove() {
 	! in_jail "$1" "$3" || cmd ifconfig "$3" -vnet "$1"
-	! jail_up "$1" || cmd jail -r "$1"
+	! jail_up "$1" || cmd jail -R "$1"
 	if on_host "$2"; then
 		! is_member "$2" || cmd ifconfig "$BRIDGE" deletem "$2"
 		cmd ifconfig "$2" destroy
@@ -282,7 +283,11 @@ want() {
 has() { printf '%s\n' "$1" | grep -Eq -- "$2"; }
 hasnt() { [ -n "$1" ] && ! has "$1" "$2"; }
 sysctl_zero() { [ "$(sysctl -n "$1" 2>/dev/null)" = 0 ]; }
-only_ends() { [ "$(ifconfig -j "$1" -l 2>/dev/null | tr ' ' '\n' | sort | tr '\n' ' ')" = "$2 lo0 " ]; }
+# only_ends NAMES JEND: a jail's interfaces are lo0 and JEND, and at most
+# pflog0: while pflog is loaded, as on f3, the kernel puts one into every new
+# network stack (sys/netpfil/pf/if_pflog.c, vnet_pflog_init). It logs only for
+# a pf that is enabled in that stack, and here none is.
+only_ends() { [ "$(printf '%s\n' "$1" | tr ' ' '\n' | grep -vx pflog0 | sort | tr '\n' ' ')" = "$2 lo0 " ]; }
 
 verify() {
 	BADS=0
@@ -298,7 +303,8 @@ verify() {
 	want "$HEND has no IPv4 address" hasnt "$h" '^[[:space:]]inet '
 	want "f3 has no address in 172.31.254.0/24" hasnt "$(ifconfig -a)" 'inet 172\.31\.254\.'
 	want "jail $JAIL has path $RUNDIR" [ "$(jls -j "$JAIL" path 2>/dev/null)" = "$RUNDIR" ]
-	want "jail $JAIL has its own network stack: lo0 and $JEND only" only_ends "$JAIL" "$JEND"
+	l=$(ifconfig -j "$JAIL" -l 2>/dev/null) || l=
+	want "jail $JAIL has its own network stack: lo0 and $JEND only, pf's own pflog0 aside (it has: $l)" only_ends "$l" "$JEND"
 	want "$JEND has MAC $JMAC" has "$j" "ether $JMAC"
 	want "$JEND has $JADDR/24" has "$j" "inet $JADDR netmask 0xffffff00"
 	want "$JEND is up" has "$j" 'flags=[0-9a-f]+<UP,'
@@ -445,9 +451,18 @@ tester_gone() {
 
 # self_end: whatever ends the self-test (a failed command, a lost ssh), the
 # tester goes first, then the server stops. Its volume is kept: it failed.
+# With ssh lost, stdout is a closed pipe and every line written to it fails,
+# here and in nfs7-serve.sh, whose stop would end at its first line. So the
+# lines go to a file in the keep directory and are shown from there.
 self_end() {
 	set +e
 	trap '' INT TERM HUP PIPE
+	end=$KEEP/self-test-end.log
+	true 2>/dev/null >>"$end" || end=/dev/null
+	self_undo >>"$end" 2>&1
+	cat "$end" 2>/dev/null
+}
+self_undo() {
 	tester_gone
 	srv stop --pin clear
 	[ ! -d "$RUNDIR/$SELF" ] || srv mark --failed

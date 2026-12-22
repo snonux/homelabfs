@@ -309,6 +309,12 @@ class W0FromR5(unittest.TestCase):
             with self.subTest(name):
                 self.stops(self.edit_dir(edit), fx.rocky_r6_start(), want)
 
+    def test_the_watchdogs_log_is_kept(self):
+        """Review of r8, N6: nfs7-serve.sh writes watchdog.log beside
+        serve.journal; a failed window keeps it."""
+        s = self.edit_dir(lambda s: fx._put(s, 'run dir entries', fx.section(s, 'run dir entries') + ['F hfs-nfs7-%s/watchdog.log' % R5]))
+        self.assertEqual(w0(s, fx.rocky_r6_start()), (0, ''))
+
     def test_current_runs_run_directory_stops(self):
         self.stops(fx.f3_r6_start(), fx.rocky_r6_start(), 'the current run already has a run directory', run=R5)
 

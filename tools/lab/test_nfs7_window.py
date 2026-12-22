@@ -531,11 +531,15 @@ if kind == 'nfs7-rocky.sh':
     sys.exit(3 if args[0] == 'pin-check' and os.path.exists(T + '/rocky-pinned') else 0)
 if kind == 'nfs7-net.sh' and apply and args[0] == 'rollback' and os.path.exists(T + '/net-rollback-fails'):
     sys.exit(1)  # W3's rollback fails on f3 (undo-w3, B6)
+if kind == 'nfs7-net.sh' and apply and args[0] == 'rollback' and os.path.exists(T + '/switch-stays') and '--keep-switch' not in args:
+    sys.exit(1)  # only the switch's part of it does
 if kind == 'nfs7-net.sh' and apply and args[0] == 'nic-apply':
     put('nic', '1')  # W3: rocky.conf has network1, Rocky's next start is phase C
 if kind == 'nfs7-net.sh' and apply and args[0] == 'rollback' and os.path.exists(st + 'nic'):
     os.unlink(st + 'nic')
 if kind == 'nfs7-jail.sh':
+    if apply and os.path.exists(T + '/jail-pinned-' + args[0]):
+        sys.exit(3)
     sys.exit(1 if os.path.exists(T + '/jail-fails-' + args[0]) and (apply or args[0] == 'verify') else 0)
 if kind in ('nfs7-net.sh', 'rocky-iormesh-check.sh'):
     sys.exit(0)
@@ -821,6 +825,58 @@ class Rollback(unittest.TestCase):
                                    'nfs7-jail.sh rollback --run %s --pin-clear --apply' % RUN,
                                    'nfs7-net.sh rollback --run %s --pin-clear --conf-sha %s --apply' % (RUN, fx.section(fx.f3_a(), 'rocky.conf sha256')[0]),
                                    'local vms.sh --approved-action start-rocky'])
+
+    def failing(self, name):
+        (self.h.t / name).touch()
+        self.addCleanup((self.h.t / name).unlink)
+
+    def rocky_back(self, cut):
+        """Rollback of journal CUT with Rocky stopped: its changing calls."""
+        p, log = self.rollback(cut, 'stopped')
+        return p, [c for c, e in zip(calls(log), log) if not read_only(e)]
+
+    CONF_SHA = fx.section(fx.f3_a(), 'rocky.conf sha256')[0]
+    NET = 'nfs7-net.sh rollback --run %s --pin-clear --conf-sha %s ' % (RUN, CONF_SHA)
+    START = 'local vms.sh --approved-action start-rocky'
+
+    def test_a_failed_jail_rollback_still_starts_rocky(self):
+        """Review of r8, N1: rocky.conf goes back to W0's bytes, so Rocky
+        needs no switch; the switch stays; Rocky starts; still rc 1."""
+        self.failing('jail-fails-rollback')
+        for step in ('W3', 'W2'):
+            with self.subTest(step):
+                p, c = self.rocky_back(self.after[step])
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertEqual(c[-2:], [self.NET + '--keep-switch --apply', self.START])
+                self.assertNotIn(self.NET + '--apply', c, 'the switch stays')
+                self.assertIn('jail is not removed', p.stdout)
+
+    def test_a_failed_switch_destroy_still_starts_rocky(self):
+        self.failing('switch-stays')
+        p, c = self.rocky_back(self.after['W3'])
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertEqual(c[-3:], [self.NET + '--apply', self.NET + '--keep-switch --apply', self.START])
+
+    def test_rocky_stays_stopped_when_its_conf_is_not_w0s(self):
+        self.failing('net-rollback-fails')
+        self.failing('jail-fails-rollback')
+        p, c = self.rocky_back(self.after['W3'])
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertNotIn(self.START, c)
+        self.assertIn("rocky.conf is not proven to be W0's; Rocky is not started", p.stdout)
+
+    def test_a_pin_seen_by_the_jail_tool_starts_nothing(self):
+        """The pin rules come first: nfs7-jail.sh's exit 3 ends the rollback."""
+        self.failing('jail-pinned-rollback')
+        p, c = self.rocky_back(self.after['W3'])
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertFalse([x for x in c if x.startswith('nfs7-net.sh') or x == self.START])
+
+    def test_a_failed_jail_rollback_keeps_the_switch_while_rocky_runs(self):
+        self.failing('jail-fails-rollback')
+        p, log = self.rollback(self.after['W1a'], 'running')
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertFalse([x for x in calls(log) if x.startswith('nfs7-net.sh') or 'start-rocky' in x])
 
     def test_w3_rollback_skipped_while_rocky_runs(self):
         p, log = self.rollback(self.after['W5c'], 'running')

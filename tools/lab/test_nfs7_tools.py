@@ -18,6 +18,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -343,6 +344,20 @@ class Net(unittest.TestCase):
         self.assertEqual(p.returncode, 2)
         self.assertIn('still has members', p.stderr)
         self.assertNotIn('vm switch destroy hfsnfs', p.calls)
+
+    def test_rollback_keep_switch_restores_the_conf_only(self):
+        """After a failed jail rollback (review of r8, N1) the bridge still has
+        a member: rocky.conf no longer names the switch, which stays."""
+        self.apply_all()
+        with (self.r.fake / ('if-' + BRIDGE)).open('a') as f:
+            f.write('\t' + fx.RECORDED_FORMS['ifconfig member'])
+        p = self.run_net('rollback', '--apply', '--pin-clear', '--keep-switch')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.conf.read_text(), CONF)
+        self.assertNotIn('vm switch destroy hfsnfs', p.calls)
+        self.assertNotIn('rollback-switch', (self.keep / 'net.journal').read_text())
+        self.r.path('var/tmp/hfs-nfs7-PINNED').write_text('PINNED run %s since x\n' % RUN)
+        self.assertEqual(self.run_net('rollback', '--apply', '--pin-clear', '--keep-switch').returncode, 3)
 
     def test_rollback_dry_run_changes_nothing(self):
         self.apply_all()
@@ -885,7 +900,12 @@ class Serve(unittest.TestCase):
         log = (self.rundir / 'watchdog.log').read_text()
         self.assertEqual(log.count('jail hfsnfs7 is gone'), 1, log)
         self.assertNotIn('refuse-all', self.log())
-        self.assertEqual(self.sv('hung', '--apply').returncode, 1)
+        # launch itself refuses (review of r8, N8), before a lifetime is made.
+        lives = sorted(self.vol.glob('life-*'))
+        p = self.sv('hung', '--apply')
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('is absent: no server can start', p.stderr)
+        self.assertEqual(sorted(self.vol.glob('life-*')), lives)
         (self.r.fake / 'jailmodel.json').write_text(state)
         (self.vol / 'heartbeat').write_text('0\n')
         deadline = time.time() + 15
@@ -905,18 +925,38 @@ class Serve(unittest.TestCase):
         line = subprocess.run(['/bin/ps', '-ww', '-p', pid, '-o', 'command='], text=True, capture_output=True).stdout
         self.assertIn('nfs-serve --config /var/tmp/hfs-nfs7-%s/w6/config.json' % RUN, line)
 
+    def freeze_deadman(self):
+        """SIGSTOP the dead-man while it does not hold the volume lock."""
+        pid = int((self.vol / 'deadman.pid').read_text())
+        self.addCleanup(lambda: alive(pid) and os.kill(pid, signal.SIGCONT))
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            os.kill(pid, signal.SIGSTOP)
+            time.sleep(0.05)
+            if not (self.vol / 'lock').exists():
+                return pid
+            os.kill(pid, signal.SIGCONT)
+            time.sleep(0.03)
+        self.fail('the dead-man always held the lock')
+
     def test_cleanup_waits_for_the_dead_man(self):
         """W1a removes its volume seconds after the stop: a dead-man still in
         its poll would find its directory gone and loop on."""
         self.init()
         self.start()
-        self.sv('stop', '--apply', '--pin', 'clear')
+        pid = self.freeze_deadman()  # between two ticks: it cannot end by itself
+        self.assertEqual(self.sv('stop', '--apply', '--pin', 'clear').returncode, 0)
         self.sv('mark', '--apply', '--passed')
-        pid = int((self.vol / 'deadman.pid').read_text()) if (self.vol / 'deadman.pid').exists() else None
-        self.assertEqual(self.sv('cleanup', '--apply', '--pin', 'clear').returncode, 0)
+        out = self.r.tmp / 'cleanup.out'
+        p = self.r.spawn(out, 'cleanup', '--run', RUN, '--name', 'w6', '--apply', '--pin', 'clear')
+        time.sleep(1.5)
+        self.assertIsNone(p.poll(), 'cleanup did not wait: ' + out.read_text())
+        self.assertTrue(self.vol.exists())
+        os.kill(pid, signal.SIGCONT)
+        self.assertEqual(p.wait(timeout=60), 0, out.read_text())
         self.assertFalse(self.vol.exists())
         deadline = time.time() + 5  # it drops its PID file, then exits
-        while pid and alive(pid) and Path('/proc/%d/stat' % pid).read_text().rsplit(')', 1)[1].split()[0] != 'Z':
+        while alive(pid) and Path('/proc/%d/stat' % pid).read_text().rsplit(')', 1)[1].split()[0] != 'Z':
             self.assertLess(time.time(), deadline, 'the dead-man lives on without its volume')
             time.sleep(0.05)
 
