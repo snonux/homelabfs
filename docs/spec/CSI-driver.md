@@ -1,14 +1,14 @@
 # CSI driver services
 
+> **What:** the CSI services in `internal/csidriver`: capabilities, PV form, codes, recovery.
+> **When:** you change them, or look up a code or what follows an interrupted call.
+> **Sections:** advertised, static PV, error codes (none final while something is
+> left), interrupted calls, state directory, guest filter, metrics, tests.
+
 Part of [CSI](CSI.md), whose rules it implements. **Not in use:**
 `internal/csidriver` (Linux only, task `va5`) is a library that no command
 links; `TestNoCommandLinksTheDriver` checks that. It has never spoken to a
 kubelet, a real host API backend or a real NFS server, only to stand-ins.
-
-Read this when you change the services, their codes or what they do after an
-interruption. Sections: What it advertises, The static PV, Error codes (and why
-kubelet must not get a final one), Interrupted calls, State directory, The guest
-filter check, Metrics, Tests (random walks, csi-sanity).
 
 It holds the CSI Identity, Controller and Node services. The Node asks its host
 through `csihostapi.Client` ([host API](CSI-host-api.md)) and mounts through
