@@ -210,8 +210,8 @@ be published then; P2, the P1 reader and the P4 alias cannot.
 ### Mount options
 
 `vers=3,proto=tcp,port=P,mountport=P,mountproto=tcp,nolock,hard,timeo=600,retrans=2`,
-source `<host-only address of f<n>>:/`, plus the cache options that NFS6
-(`955`) fixes. These are cluster configuration, not PV or StorageClass
+source `<host-only address of f<n>>:/`, plus NFS6's cache options
+`actimeo=1,lookupcache=positive` ([result](../NFS6-result.md)). These are cluster configuration, not PV or StorageClass
 `mountOptions`: a PV that names mount options is refused, so no PV can ask for
 `soft`, `noresvport` or another server. `P` and the address come from the host
 API. The guest uses the stock kernel and stock `nfs-utils`; rpcbind and
@@ -473,6 +473,7 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
   refusal per view rather than per volume, and claim-gated admission.
 - The host API, its record bytes, and the claim key in Coordination.
 - Who keeps a refuse-all server up when the daemon is gone.
-- NFS6 (`955`): cache options and the staleness bound. NFS8 (`b55`): G7
+- NFS6 (`955`) measured about 1 s of staleness on one host; D7 can be
+  reconsidered once D8 is built. NFS8 (`b55`): G7
   (SELinux), G8 and G10 on Rocky's kernel.
 - A positive proof that an old Rocky launch ended, for K01 and D5.

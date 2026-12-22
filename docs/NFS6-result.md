@@ -13,14 +13,14 @@
 
 ## 1. Status
 
-**Not measured** (2026-12-22). The cloud container's kernel has no NFS client,
-so this document has no measured value. The script is complete and
-tested offline; section 5 has the command for a real Linux machine. Until it
-has run, the profile below is a provisional choice, and `955` stays open.
+**Measured** (2026-12-22) on the workstation, one run: every step passed for
+all three profiles. By the rule in section 2 the choice is **P2**. The mounts
+were soft and on one host (section 7); Rocky's kernel and hard mounts are
+still to be shown by NFS7 (W6-W8) and NFS8.
 
 ## 2. Chosen profile
 
-Provisional, P2, for a guest:
+P2, for a guest:
 
 ```
 vers=3,proto=tcp,port=PORT,mountport=PORT,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive
@@ -51,9 +51,14 @@ and its median `fsync` and SQLite times are at most 1.25 times P1's. Otherwise
 take P1 and state its 60 s. P3 is not a candidate for guests; it is measured
 as the lower limit of staleness.
 
+**Outcome.** Every P2 step passed. Median `fsync` 1.8 ms against P1's 1.7 ms,
+median SQLite transaction 7.9 ms against 8.2 ms: both within 1.25 times. P2 is
+kept.
+
 ## 3. Guaranteed and not guaranteed
 
-"Basis" says why we expect it. Nothing here is confirmed by an NFS6 run yet.
+"Basis" says why we expect it. The run in section 4 agrees with every row, within
+the limits of section 7.
 
 | Statement, for P2 | Basis | Checked by step |
 |---|---|---|
@@ -62,7 +67,7 @@ as the lower limit of staleness.
 | flock and POSIX locks exclude processes in **one mount** | `nolock` keeps them in the guest kernel | `locks` |
 | SQLite in WAL mode works for processes of **one guest** | locks and shared memory are local | `sqlite` |
 | A rename is atomic on the server; another client may resolve the old name for a time | one journal commit | `rename` |
-| `stat`, a read through a file already open, a directory listing and a removed name are old for about 1 s at most | `actimeo=1` | `views` |
+| `stat`, a read through a file already open, a directory listing and a removed name are old for about 1 s at most (measured: 1.04 s) | `actimeo=1` | `views` |
 
 **Not guaranteed, with any profile:**
 
@@ -80,27 +85,37 @@ as the lower limit of staleness.
 
 ## 4. Results
 
-**Not measured.** The script prints this table filled in (`evidence/table.md`);
-replace it here together with the kernel, the commit and `uname -n`.
+Workstation, Linux 7.3.4-300.fc45.x86_64, nfs-utils 2.9.2, script and daemon
+from `b364d34f`, one run of about 5 minutes on 2026-12-22, `RESULT ALL STEPS
+PASS`:
 
 | Measurement (median / max) | P1 | P2 | P3 |
 |---|---|---|---|
-| fsync of 4 KiB, ms | not measured | not measured | not measured |
-| fsynced data after kill -9 | not measured | not measured | not measured |
-| msync of 4 MiB, ms | not measured | not measured | not measured |
-| locks conflict in one mount | not measured | not measured | not measured |
-| locks conflict between clients | not measured | not measured | not measured |
-| SQLite transaction, ms | not measured | not measured | not measured |
-| SQLite after restart | not measured | not measured | not measured |
-| rename seen by the other, max s | not measured | not measured | not measured |
-| stale: reopen, max s | not measured | not measured | not measured |
-| stale: stat, max s | not measured | not measured | not measured |
-| stale: held, max s | not measured | not measured | not measured |
-| stale: negative, max s | not measured | not measured | not measured |
-| stale: unlink, max s | not measured | not measured | not measured |
-| stale: readdir, max s | not measured | not measured | not measured |
-| stale: mmap, max s | not measured | not measured | not measured |
-| late dirty page replaced newer data | not measured | not measured | not measured |
+| fsync of 4 KiB, ms | 1.7 / 2.2 | 1.8 / 2.4 | 0.0 / 0.0 |
+| fsynced data after kill -9 | intact | intact | intact |
+| msync of 4 MiB, ms | 175.9 / 181.1 | 174.4 / 180.6 | 174.7 / 178.3 |
+| locks conflict in one mount | {"fcntl": true, "flock": true} | {"fcntl": true, "flock": true} | {"fcntl": true, "flock": true} |
+| locks conflict between clients | {"fcntl": false, "flock": false} | {"fcntl": false, "flock": false} | {"fcntl": false, "flock": false} |
+| SQLite transaction, ms | 8.2 / 12.8 | 7.9 / 12.4 | 9.8 / 21.4 |
+| SQLite after restart | ok, 500 rows | ok, 500 rows | ok, 500 rows |
+| rename seen by the other, max s | 30.00 | 1.00 | 0.00 |
+| stale: reopen, max s | 0.00 | 0.00 | 0.00 |
+| stale: stat, max s | 58.00 | 1.04 | 0.00 |
+| stale: held, max s | 57.99 | 1.04 | 0.00 |
+| stale: negative, max s | 55.02 | 0.00 | 0.00 |
+| stale: unlink, max s | 55.01 | 1.02 | 0.00 |
+| stale: readdir, max s | 0.00 | 0.00 | 0.00 |
+| stale: mmap, max s | not seen | not seen | not seen |
+| late dirty page replaced newer data | True | True | False |
+
+How to read it:
+
+- P3's `fsync` of 0.0 ms is not a gain: with `noac` the write itself is
+  synchronous and has already paid. The script does not time that write.
+- "late dirty page: True" is the danger named in section 3: with P1 and P2 the
+  old client's page did replace the newer data. P3's "False" is one attempt
+  in one order, not a guarantee.
+- After the `kill -9` both mounts unmounted at the first try, in all profiles.
 
 "held" is a read through a file opened before the change, "negative" a name
 that did not exist, "unlink" a name that was removed. "not seen" means still
