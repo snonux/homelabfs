@@ -82,6 +82,9 @@ func TestRedoTruncateUpOverTheKilledRunsState(t *testing.T) {
 			ahead: []growOp{{5000, 10, 'B'}}, ops: []growOp{{off: 185}, {off: 9000}}},
 		{name: "stale sums above the cut in a later group and no later write", applied: 1, plant: cut(185),
 			ahead: []growOp{{300 << 10, 10, 'B'}}, ops: []growOp{{off: 185}, {off: 600 << 10}}},
+		// One op grows over the stale group: its cached digest must go too.
+		{name: "stale sums in a later group inside the grown range", applied: 0, plant: cut(100),
+			ahead: []growOp{{300 << 10, 10, 'B'}}, ops: []growOp{{off: 600 << 10}}},
 		// A write past the end grows the file as a Truncate up does.
 		{name: "power cut, a gap write's grown range lost and its sums durable", applied: 3, plant: cut(100),
 			ops: []growOp{{9000, 10, 'B'}, {5000, 10, 'C'}, {6000, 10, 'D'}}},
