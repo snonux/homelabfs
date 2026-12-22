@@ -362,6 +362,12 @@ nfs11-budget, nfs-cost, nfs5-daemon; any new one too) sources `tools/lab/nfs-gua
    `nfs-serve --refuse-all` for a hung daemon; task 865, [NFS7 window
    plan](lab/NFS7-window-plan.md) section 5).
 
+The one Go test that mounts NFS, `TestRealNFSMount` in `internal/nodemount`
+(task ua5), keeps the same three rules itself: `unshare --mount`, `/var/tmp`, and
+a watchdog (60 s) that stops its own server; its mount is soft. It is skipped
+unless run as root with `HFS_NODEMOUNT_NFS=1`. `HFS_NODEMOUNT_HARD=1` uses the
+library's hard options and is only for a disposable VM.
+
 The normal unmount is still the first try; a forced lazy unmount stays a
 failed step. Why: on 2026-12-17 a hung soft loopback mount under
 `/home/paul/tmp` held the orchestrator and the file manager in state D for
