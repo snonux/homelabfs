@@ -1,0 +1,142 @@
+package sshexec
+
+import (
+	"context"
+	"encoding/hex"
+	"fmt"
+	"reflect"
+
+	"git.buetow.org/homelabfs/internal/fencebroker"
+	"git.buetow.org/homelabfs/internal/fencebroker/codec"
+	"git.buetow.org/homelabfs/internal/journal/record"
+)
+
+// Executor is the fencebroker.Executor of native-vm-stop-v1 over SSH. It
+// acts only on the exact targets and launches of one guarded Enrolment.
+type Executor struct {
+	client    *Client
+	clock     fencebroker.Clock
+	enrolment Enrolment
+}
+
+var _ fencebroker.Executor = (*Executor)(nil)
+
+// New refuses an invalid enrolment, one without a proven launch guard, and
+// one made against another host key than the SSH path pins.
+func New(ssh SSH, clock fencebroker.Clock, e Enrolment) (*Executor, error) {
+	if err := ssh.validate(); err != nil {
+		return nil, err
+	}
+	key, err := ssh.HostKeySHA256()
+	if err != nil {
+		return nil, err
+	}
+	if key != e.HostKeySHA256 {
+		return nil, fmt.Errorf("%w: enrolled host key differs from the pinned one", ErrConfig)
+	}
+	return newExecutor(NewClient(ssh), clock, e)
+}
+
+func newExecutor(c *Client, clock fencebroker.Clock, e Enrolment) (*Executor, error) {
+	if clock == nil {
+		return nil, fmt.Errorf("%w: no clock", ErrConfig)
+	}
+	if err := e.Validate(); err != nil {
+		return nil, err
+	}
+	if e.LaunchGuard == noGuard {
+		return nil, ErrUnguarded
+	}
+	return &Executor{client: c, clock: clock, enrolment: e}, nil
+}
+
+// guest returns the enrolled guest only if the call names it exactly: every
+// enrolled identity of the target and the launch.
+func (x *Executor) guest(c fencebroker.Call) (Guest, error) {
+	for _, g := range x.enrolment.Guests {
+		t, l, err := g.codec()
+		if err != nil {
+			return Guest{}, err
+		}
+		if t.Name == c.Target.Name && reflect.DeepEqual(t, c.Target) && l == c.Launch {
+			return g, nil
+		}
+	}
+	return Guest{}, fmt.Errorf("%w: %q is not an enrolled launch", ErrTarget, c.Target.Name)
+}
+
+// Arm starts supervision of every enrolled launch. It must succeed while the
+// guests run, before any stop: an exit nobody supervised is never proven.
+func (x *Executor) Arm(ctx context.Context) error {
+	for _, g := range x.enrolment.Guests {
+		if err := x.client.arm(ctx, fencebroker.RPCBudget, g); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Stop implements fencebroker.Executor.
+func (x *Executor) Stop(ctx context.Context, c fencebroker.Call) error {
+	g, err := x.guest(c)
+	if err != nil {
+		return err
+	}
+	return x.client.stop(ctx, c.Deadline.Sub(x.clock.Now()), g, c.Request, c.Attempt)
+}
+
+// Observe implements fencebroker.Executor. An error or any flag that is not
+// set leaves the operation without positive completion.
+func (x *Executor) Observe(ctx context.Context, c fencebroker.Call) (fencebroker.Observation, error) {
+	g, err := x.guest(c)
+	if err != nil {
+		return fencebroker.Observation{}, err
+	}
+	o, err := x.client.observe(ctx, c.Deadline.Sub(x.clock.Now()), g)
+	if err != nil {
+		return fencebroker.Observation{}, err
+	}
+	boot, err := hexUUID(g.Boot)
+	if err != nil {
+		return fencebroker.Observation{}, err
+	}
+	return fencebroker.Observation{Launch: c.Launch, Exited: o.Exited, NoDomain: o.NoDomain, NoReplacement: o.NoReplacement,
+		Continuous: o.Continuous, HostBoot: boot, Stopped: o.Stopped}, nil
+}
+
+// codec returns the guest's allowlist entry and launch.
+func (g Guest) codec() (codec.EnrolledTarget, codec.NodeLaunch, error) {
+	t := codec.EnrolledTarget{Name: g.Name, ConfigPath: g.ConfigPath, Datasets: g.Datasets}
+	var l codec.NodeLaunch
+	for _, f := range []struct {
+		s    string
+		into *record.UUID
+	}{{g.VM, &t.VM}, {g.Node, &t.Node}, {g.Cluster, &t.Cluster}, {g.Node, &l.Node}, {g.Incarnation, &l.Incarnation}, {g.Launch, &l.Launch}} {
+		u, err := parseUUID(f.s)
+		if err != nil {
+			return t, l, err
+		}
+		*f.into = u
+	}
+	sum, err := parseHash(g.ConfigSHA256)
+	if err != nil {
+		return t, l, err
+	}
+	t.ConfigSHA256 = sum
+	for _, d := range g.Disks {
+		if sum, err = parseHash(d); err != nil {
+			return t, l, err
+		}
+		t.Disks = append(t.Disks, sum)
+	}
+	return t, l, nil
+}
+
+func parseHash(s string) (h record.Hash, err error) {
+	b, err := hex.DecodeString(s)
+	if err != nil || len(b) != len(h) || hex.EncodeToString(b) != s {
+		return h, fmt.Errorf("%w: digest %q", ErrConfig, s)
+	}
+	copy(h[:], b)
+	return h, nil
+}

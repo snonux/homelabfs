@@ -1,0 +1,238 @@
+package sshexec
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+
+	"git.buetow.org/homelabfs/internal/fencebroker"
+)
+
+const usage = `usage:
+  hfs-fence helper-sha256
+  hfs-fence preflight -config FILE -out FILE [-allowlist FILE -attestation-key HEX]
+  hfs-fence exercise -config FILE -enrolment FILE -target NAME -run ID [-evidence DIR -apply]`
+
+var runPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+
+// ErrUnknownOutcome: the exercise ended without positive completion.
+var ErrUnknownOutcome = errors.New("sshexec: outcome UNKNOWN; preserve the guest, the host records and the evidence")
+
+// CLI runs the hfs-fence command.
+func CLI(ctx context.Context, args []string, out io.Writer) error {
+	return cli{out: out, clock: SystemClock{}, client: func(s SSH) *Client { return NewClient(s) }}.run(ctx, args)
+}
+
+type cli struct {
+	out    io.Writer
+	clock  fencebroker.Clock
+	client func(SSH) *Client
+}
+
+func (c cli) run(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return errors.New(usage)
+	}
+	switch args[0] {
+	case "helper-sha256":
+		_, err := fmt.Fprintln(c.out, HelperSHA256())
+		return err
+	case "preflight":
+		return c.preflight(ctx, args[1:])
+	case "exercise":
+		return c.exercise(ctx, args[1:])
+	}
+	return errors.New(usage)
+}
+
+func parse(name string, args []string, define func(*flag.FlagSet)) error {
+	f := flag.NewFlagSet(name, flag.ContinueOnError)
+	f.SetOutput(io.Discard)
+	define(f)
+	if err := f.Parse(args); err != nil {
+		return fmt.Errorf("%w\n%s", err, usage)
+	}
+	if f.NArg() != 0 {
+		return errors.New(usage)
+	}
+	return nil
+}
+
+func loadConfig(path string) (Config, string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, "", err
+	}
+	cfg, err := DecodeConfig(raw)
+	if err != nil {
+		return Config{}, "", err
+	}
+	key, err := cfg.SSH.HostKeySHA256()
+	return cfg, key, err
+}
+
+func (c cli) preflight(ctx context.Context, args []string) error {
+	var config, out, allow, attest string
+	if err := parse("preflight", args, func(f *flag.FlagSet) {
+		f.StringVar(&config, "config", "", "")
+		f.StringVar(&out, "out", "", "")
+		f.StringVar(&allow, "allowlist", "", "")
+		f.StringVar(&attest, "attestation-key", "", "")
+	}); err != nil {
+		return err
+	}
+	if out == "" || (allow == "") != (attest == "") {
+		return errors.New(usage)
+	}
+	cfg, key, err := loadConfig(config)
+	if err != nil {
+		return err
+	}
+	e, err := Preflight(ctx, c.client(cfg.SSH), cfg, key)
+	if err != nil {
+		return err
+	}
+	if allow != "" {
+		public, err := parseHash(attest)
+		if err != nil {
+			return err
+		}
+		raw, err := e.Allowlist(public)
+		if err != nil {
+			return err
+		}
+		if err := writeNew(allow, raw); err != nil {
+			return err
+		}
+	}
+	raw, err := e.Encode()
+	if err != nil {
+		return err
+	}
+	if err := writeNew(out, raw); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(c.out, "enrolled %d guest(s); launch guard: %s\n", len(e.Guests), e.LaunchGuard)
+	return err
+}
+
+func (c cli) exercise(ctx context.Context, args []string) error {
+	var config, enrolment, target, run, evidence string
+	var apply bool
+	if err := parse("exercise", args, func(f *flag.FlagSet) {
+		f.StringVar(&config, "config", "", "")
+		f.StringVar(&enrolment, "enrolment", "", "")
+		f.StringVar(&target, "target", "", "")
+		f.StringVar(&run, "run", "", "")
+		f.StringVar(&evidence, "evidence", "", "")
+		f.BoolVar(&apply, "apply", false, "")
+	}); err != nil {
+		return err
+	}
+	if !runPattern.MatchString(run) || apply != (evidence != "") {
+		return errors.New(usage)
+	}
+	cfg, key, err := loadConfig(config)
+	if err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(enrolment)
+	if err != nil {
+		return err
+	}
+	e, err := DecodeEnrolment(raw)
+	if err != nil {
+		return err
+	}
+	if key != e.HostKeySHA256 {
+		return fmt.Errorf("%w: enrolled host key differs from the pinned one", ErrConfig)
+	}
+	client := c.client(cfg.SSH)
+	if !apply {
+		return c.dryRun(ctx, client, e, target, run)
+	}
+	return c.apply(ctx, client, e, target, run, evidence, raw)
+}
+
+// dryRun only rechecks the enrolled guest, read-only.
+func (c cli) dryRun(ctx context.Context, client *Client, e Enrolment, target, run string) error {
+	x, err := newExercise(client, c.clock, e, target, run, nil)
+	if err != nil {
+		return err
+	}
+	if err := client.recheck(ctx, e, x.guest); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(c.out, "dry run %s: %s (pid %s) matches its enrolment; -apply would arm its supervisor and send at most %d graceful ACPI stops within %s. Nothing was changed.\n",
+		run, target, x.guest.PID, fencebroker.Attempts, fencebroker.TotalBudget)
+	return err
+}
+
+func (c cli) apply(ctx context.Context, client *Client, e Enrolment, target, run, evidence string, raw []byte) (retErr error) {
+	// A used evidence directory refuses: a run is never repeated over it.
+	if err := os.Mkdir(evidence, 0o700); err != nil {
+		return err
+	}
+	if err := writeNew(filepath.Join(evidence, "enrolment.json"), raw); err != nil {
+		return err
+	}
+	journal, err := os.OpenFile(filepath.Join(evidence, "journal.jsonl"), os.O_WRONLY|os.O_CREATE|os.O_EXCL|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() { retErr = errors.Join(retErr, journal.Close()) }()
+	if err := syncDir(evidence); err != nil {
+		return err
+	}
+	res, err := Exercise(ctx, client, c.clock, e, target, run, func(ev Event) error {
+		if err := json.NewEncoder(journal).Encode(ev); err != nil {
+			return err
+		}
+		return journal.Sync()
+	})
+	if err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(res, "", "  ")
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	if err := writeNew(filepath.Join(evidence, "result.json"), b); err != nil {
+		return err
+	}
+	if _, err := c.out.Write(b); err != nil {
+		return err
+	}
+	if res.Outcome != OutcomeStopped {
+		return ErrUnknownOutcome
+	}
+	return nil
+}
+
+// writeNew creates path durably and never replaces a file.
+func writeNew(path string, data []byte) (retErr error) {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(path))
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
+}

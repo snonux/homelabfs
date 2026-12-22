@@ -428,6 +428,51 @@ incident audit record instead of writing a fresh tombstone. The policy's
 external evidence copy of the tombstone is W9 work; this machine keeps only the
 host-local store copy.
 
+### SSH executor and enrolment (s15)
+
+Decided 2026-12-22 under the owner's delegation; the owner may override.
+`internal/fencebroker/sshexec` implements the `Executor`, the enrolment
+preflight and the isolated exercise (`cmd/hfs-fence`,
+[runbook](../../lab/Fence-exercise.md)). It has been tested against fakes only,
+the daemon does not import it, and it grants no lab action.
+
+**Path.** The client sends one line to a root-owned helper on f3 behind an SSH
+forced command, with f3's pinned host key and no ssh configuration, agent,
+forwarding or multiplexing. The helper knows `inspect`, `arm`, `stop` and
+`observe`, only for `hfs-test0..2` in datastore `hfslab`. It cannot start,
+reset or power off a VM. A reply counts only if ssh exits 0 in time and the
+reply carries this call's token, the pinned helper digest and the closing
+line. Everything else is no answer, which is never evidence about the VM.
+
+**Launch identity.** Name, VM UUID, config digest, host boot (`kern.boot_id`,
+never a clock), bhyve pid and process start, and the run's launch UUID. The
+helper checks all of them against the live process, under `lockf`, before each
+`vm stop`. Each counted attempt signals at most once.
+
+**Supervision.** `arm` starts a detached `pwait -v` on the enrolled bhyve
+process while it runs and checks the identity again once the waiter sleeps in
+`kqread`. Only that waiter's exit event is an exit. A process that is merely
+missing, a lost supervisor or a rebooted host stays unproven for good, and an
+exit status other than 1 (guest power-off) is refused: 0 is a reboot, which
+vm-bhyve restarts. No domain means no process and no `/dev/vmm` context of
+that name; no replacement means also `Stopped` in `vm list`.
+
+**Enrolment.** The preflight is read-only. It refuses unless each guest runs
+with 2G in `hfslab` without autostart, Rocky is `Stopped`, every identity is
+present, and the operator supplied node, cluster, incarnation and launch UUIDs
+and stated that all clients run inside the guests. A disk identity is SHA-256
+of `HFS native-vm-stop-v1 disk`, NUL, the guest dataset GUID in decimal, NUL,
+the file name, NUL and the inode number in decimal. The preflight can write
+the matching `allowlist.bin`.
+
+**Launch guard, not available yet.** No vm-bhyve launch path calls the broker's
+`CheckLaunch`. The helper therefore reports `launch_guard=none` and the
+`Executor` refuses such an enrolment, so by the restart-inhibition row above
+the policy stays unavailable. The exercise may run without the guard; its
+result always says `fence_proof: false`. The guard, the file store with the
+external tombstone copy, the collateral inventory and the broker process
+remain open.
+
 ### Profiles and reserved decisions
 
 | Profile/choice | Decision and limitation |
