@@ -25,7 +25,9 @@ import (
 //     that the view's claim then refuses, and stays bound
 //     until its owner goroutine has closed its socket (conn.go). Only a bound
 //     connection can carry a reply under this authority. A connection that
-//     never had a volume call admitted answers only NULL, MOUNT and JUKEBOX.
+//     never had a volume call admitted answers only NULL, MOUNT and refusals
+//     without volume state: JUKEBOX, NFS3ERR_IO (a final refusal or a refused
+//     claim) and RPC errors such as a refused authentication flavor.
 //   - Revoke stops admission, asks every bound connection to end with a
 //     reset (linger 0: unsent bytes are discarded), and waits until the
 //     registry is empty and no admitted call is left. A call admitted before

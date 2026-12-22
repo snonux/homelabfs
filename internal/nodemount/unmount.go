@@ -58,7 +58,7 @@ func (m *Manager) Unmount(ctx context.Context, target string, id Identity) (Reco
 				}
 			}
 		}
-		r.Phase = PhaseUnmounting
+		r.Phase, r.Retiring = PhaseUnmounting, true
 		return nil
 	}); err != nil {
 		return m.get(e), err
@@ -90,7 +90,7 @@ func (m *Manager) detach(ctx context.Context, e *entry, final Phase) (Record, er
 		if here == nil {
 			return m.finish(ctx, e, c, final, began)
 		}
-		if err := ours(r, *here); err != nil {
+		if err := m.ours(r, *here); err != nil {
 			return r, err
 		}
 		if attempted {
@@ -204,38 +204,34 @@ func (m *Manager) newWait(r Record, s ExportState) Wait {
 // finish records that the mount is gone. c is the child that ended last, nil if
 // this process saw none.
 func (m *Manager) finish(ctx context.Context, e *entry, c *child, final Phase, began time.Duration) (Record, error) {
-	r := m.get(e)
-	waited := false
+	r, err := m.umountEnded(e, c)
+	if err != nil {
+		return r, err
+	}
 	// Nothing at the target is not enough for a staged mount: a copy in
 	// another mount namespace still has the page cache and can still write.
 	if !r.bind() && r.Mounts > 0 {
 		err := m.absent(r, "mounted-elsewhere")
 		for reasonOf(err) == "superblock-alive" && m.sys.boottime()-began < window && pause(ctx, lockPoll) == nil {
-			waited = true // the last pages are being written: normally a moment
-			err = m.absent(r, "mounted-elsewhere")
+			err = m.absent(r, "mounted-elsewhere") // the last pages are being written: normally a moment
 		}
 		if err != nil {
 			return r, err
 		}
 	}
-	r, err := m.update(e, func(r *Record) error {
+	r, err = m.update(e, func(r *Record) error {
 		r.Phase = final
-		n := len(r.Waits)
-		if n == 0 || r.Waits[n-1].Mount != r.Mounts || r.Waits[n-1].Outcome == OutcomeUnmounted {
+		w := r.openWait()
+		if w == nil {
 			// Nothing had to be unmounted; a wait of 0 is recorded too.
 			r.Waits = append(r.Waits, Wait{Mount: r.Mounts, Authority: r.MountAuthority, Stop: StopUnknown,
 				First: m.sys.boottime(), FirstWall: time.Now().UTC(), Outcome: OutcomeUnmounted})
 			return nil
 		}
-		w := &r.Waits[n-1]
-		end := m.sys.boottime()
-		if c != nil && c.finished > w.First && !waited {
-			end = c.finished
+		w.Outcome = OutcomeUnmounted
+		if !r.bind() {
+			w.Gone = max(m.sys.boottime()-w.First, w.Done)
 		}
-		w.UpperBound = c == nil || !c.known
-		w.Done, w.Outcome = max(end-w.First, 1), OutcomeUnmounted
-		w.Overrun = w.Overrun || w.Window && w.Done > window
-		w.Defect = defect(*w)
 		return nil
 	})
 	if err != nil {
@@ -247,6 +243,27 @@ func (m *Manager) finish(ctx context.Context, e *entry, c *child, final Phase, b
 	}
 	m.report(r, level)
 	return r, nil
+}
+
+// umountEnded records when the umount ended, before anything waits for the
+// superblock: a later call or driver could not tell the two apart any more.
+func (m *Manager) umountEnded(e *entry, c *child) (Record, error) {
+	r := m.get(e)
+	if w := r.openWait(); w == nil || w.Done > 0 {
+		return r, nil
+	}
+	return m.update(e, func(r *Record) error {
+		w := r.openWait()
+		end := m.sys.boottime()
+		if c != nil && c.finished > w.First {
+			end = c.finished
+		}
+		w.UpperBound = c == nil || !c.known
+		w.Done = max(end-w.First, 1)
+		w.Overrun = w.Overrun || w.Window && w.Done > window
+		w.Defect = defect(*w)
+		return nil
+	})
 }
 
 // defect applies gate G8: after a clean stop the first attempt must work.
@@ -288,7 +305,7 @@ func (m *Manager) report(r Record, level slog.Level) {
 func (m *Manager) reportWait(r Record, w Wait, level slog.Level) {
 	m.c.Log.Log(context.Background(), level, "nfs umount wait", "volume", r.ID.Volume, "view", r.ID.View,
 		"stage", r.ID.Stage, "publication", r.ID.Publication, "target", r.Target, "attempts", w.Attempts,
-		"outcome", string(w.Outcome), "done_seconds", w.Done.Seconds(), "gave_up_seconds", w.GaveUp.Seconds(),
+		"outcome", string(w.Outcome), "done_seconds", w.Done.Seconds(), "gone_seconds", w.Gone.Seconds(), "gave_up_seconds", w.GaveUp.Seconds(),
 		"window", w.Window, "server_stop", string(w.Stop), "overrun", w.Overrun, "defect", w.Defect)
 	if m.c.Observe != nil {
 		m.c.Observe(r, w)

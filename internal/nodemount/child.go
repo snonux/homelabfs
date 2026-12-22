@@ -36,11 +36,10 @@ func (c *child) ended() bool {
 	}
 }
 
-// busy reports EBUSY: umount.nfs exits 16, umount itself 32 for any failure,
-// and both say "is busy" in the C locale. After a driver restart only the text is
-// left.
+// busy reports EBUSY. Only the text tells: umount.nfs exits 16 (EX_FILEIO) and
+// umount 32 for any failed umount(2), and both say "is busy" in the C locale.
 func (c *child) busy() bool {
-	return c.known && c.code == 16 || (!c.known || c.code != 0) && strings.Contains(c.output, "is busy")
+	return (!c.known || c.code != 0) && strings.Contains(c.output, "is busy")
 }
 
 // runner starts children and finds those of an earlier driver process.

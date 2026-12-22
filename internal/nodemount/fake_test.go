@@ -24,6 +24,11 @@ const (
 	rootID   = 14868532337183084562 // above 1<<63, as a real fileid was
 )
 
+// rootFS is the guest's local filesystem. Only tests that need it put it into
+// the table.
+var rootFS = mountEntry{ID: 1, Device: "8:1", Root: "/", Target: "/", FSType: "xfs", Source: "/dev/vda1",
+	Options: []string{"rw"}, SBOptions: []string{"rw"}}
+
 // fakeKernel stands for the guest: its mounts, its clock, its children. It
 // outlives a Manager, so reopening one is a driver restart.
 type fakeKernel struct {
@@ -48,6 +53,8 @@ type fakeKernel struct {
 	state    ExportState
 	stateErr error
 	asked    int
+	onAsk    func() // runs once, during the next question to the host
+	device   string // what stat says instead of the mount's device
 }
 
 // step is what one child does.
@@ -92,7 +99,7 @@ func (k *fakeKernel) list(all bool) []mountEntry {
 
 func (k *fakeKernel) stat(path string) (string, uint64, error) {
 	k.mu.Lock()
-	here, gate := at(k.table, path), k.statGate
+	here, gate, device := at(k.table, path), k.statGate, k.device
 	k.mu.Unlock()
 	if len(here) == 0 {
 		return "8:1", 2, nil
@@ -100,10 +107,20 @@ func (k *fakeKernel) stat(path string) (string, uint64, error) {
 	if gate != nil {
 		<-gate
 	}
-	return here[0].Device, k.inode, nil
+	if device == "" {
+		device = here[0].Device
+	}
+	return device, k.inode, nil
 }
 
 func (k *fakeKernel) ExportState(context.Context, Identity) (ExportState, error) {
+	k.mu.Lock()
+	hook := k.onAsk
+	k.onAsk = nil
+	k.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.asked++
@@ -188,7 +205,13 @@ func (k *fakeKernel) effect(argv []string) {
 		seen := strings.NewReplacer("actimeo=1", "acregmin=1,acregmax=1,acdirmin=1,acdirmax=1", "lookupcache=positive", "lookupcache=pos").Replace(argv[4])
 		e.SBOptions = append(strings.Split(seen, ","), "local_lock=all", "addr=10.9.0.1")
 	} else {
-		from := at(k.table, argv[3])[0]
+		// Without a mount there, bind takes the local directory.
+		from := mountEntry{Device: rootFS.Device, Root: argv[3], FSType: rootFS.FSType, Source: rootFS.Source,
+			Options: rootFS.Options, SBOptions: rootFS.SBOptions}
+		if staged := at(k.table, argv[3]); len(staged) > 0 {
+			from = staged[0]
+		}
+		e.Device, e.Root, e.FSType = from.Device, from.Root, from.FSType
 		e.Source, e.SBOptions, e.Options = from.Source, from.SBOptions, from.Options
 		if argv[2] == "bind,ro" {
 			e.Options = []string{"ro", "relatime"}
@@ -198,6 +221,13 @@ func (k *fakeKernel) effect(argv []string) {
 		k.mutate(&e)
 	}
 	k.table = append(k.table, e)
+}
+
+// set changes the guest while children may run.
+func (k *fakeKernel) set(change func()) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	change()
 }
 
 func (k *fakeKernel) umountCount() int {
