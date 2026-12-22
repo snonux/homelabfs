@@ -67,8 +67,9 @@ production migration inventory. Player reads Navidrome music and Syncthing data;
 Navidrome/beets-art share a music directory; Immich has aliased video PVs;
 Shuriken mounts a parent tree. Reproduce these shapes with small synthetic
 fixtures. Distinct PVC names do not imply independent data. Define supported
-same-owner co-location, aliasing and nested-root behavior, or explicitly reject
-unsupported cross-owner sharing. Include transitive multi-volume placement in
+sharing, aliasing and nested-root behavior, or explicitly reject it. A client
+needs every required volume ServingReady at its colocated host, not a common
+owner ([CSI decision D3](spec/CSI.md#decisions)). Include multi-volume clients in
 tests without changing production scheduling. Earth remote mounts are recorded
 as future context; replacement of remote NFS access is outside this project.
 

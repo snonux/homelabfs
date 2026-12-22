@@ -6,13 +6,13 @@
 > Roles; Access modes; Guest cache domains and generations; ServingReady and
 > what the export answers; Staging: the NFS mount; Unmounting: bounded retry,
 > never forced; Generation-scoped idempotent publish and unpublish (K03);
-> Multi-volume pods (K05, gv3 P2); RWO exclusivity and the old guest; and 4
+> Multi-volume pods (K05, gv3 P2); RWO exclusivity and the old guest; and 5
 > more. This summary is not normative; the text below decides.
 
 Status: task `ur3`, reworked 2026-12-22 for the [local NFS guest path](../NFS-guest-path.md)
-from the 9p draft of 2026-12-13 (`SN26`). **Not in use.** Only the node's
-mount library exists (`internal/nodemount`, task `ua5`: mounts, identity check,
-umount rule, node records); nothing calls it. The choices in
+from the 9p draft of 2026-12-13 (`SN26`). **Not in use.** Two parts exist and
+nothing calls them: the node's mount library (`internal/nodemount`, task `ua5`)
+and the host's [records and claims](#record-bytes-and-claim-steps) (task `qa5`). The choices in
 [Decisions](#decisions) are the defaults in force under Paul's standing rule;
 he may override each. Nothing here grants an installation, a listener, a
 credential, a VM window, a fence enrollment or a lab run. Scope is disposable
@@ -184,7 +184,16 @@ What a view's export answers to volume calls:
 | Stage record current, for RW the claim held, ServingReady | Served | Normal |
 | Recovering, or the stage record or claim not verified yet after a restart | `NFS3ERR_JUKEBOX` | I/O waits, then continues |
 | Stage record retired, claim held by another worker, or no stage record at all | `NFS3ERR_IO` | Clear failure; a leftover mount can be unmounted |
-| Volume blocked for good | `NFS3ERR_IO` (`FinalRefusal`) | The same; wins over JUKEBOX |
+| Volume blocked for good | `NFS3ERR_IO` (`FinalRefusal`); a write admitted on a volume blocked by space gets `NFS3ERR_NOSPC` | The same; wins over JUKEBOX |
+
+The front end can answer so since task `pa5` (`internal/nfsfront/claim.go`);
+the daemon does not use it yet. Each view has its own claim source, a local
+in-memory answer: current, refused, or unknown, which is also the default. A
+refused view answers IO even while its authority is revoked, and leaves the
+volume's other views serving. To take a view's right away, the host first
+changes the source, then revokes the authority, and gives up the claim only
+after `Revoke` returned nil. The source alone does not stop a call already
+admitted.
 
 So the **export itself enforces the claim**: under all-origin, X's host is a
 valid origin even after the volume moved to Y, and nothing else would stop X's
@@ -272,9 +281,9 @@ mounts and superblocks. The library refuses to start anywhere else.
    matches the current stage record in every point of step 5 is reused
    (idempotent). Any other mount of the view goes through the umount rule
    first; if it stays, `UNAVAILABLE`.
-3. `Stage` at the host: for RW it takes the claim, then durably allocates `s`,
-   grants the front end, and returns address, port and the expected root
-   `fileid`. A claim held elsewhere: `UNAVAILABLE`, see
+3. `Stage` at the host: it durably allocates `s`, takes the claim for that `s`,
+   records the stage as complete, grants the front end, and returns address,
+   port and the expected root `fileid`. A claim held elsewhere: `UNAVAILABLE`, see
    [RWO exclusivity](#rwo-exclusivity-and-the-old-guest).
 4. Sync the node's own record of `s`, then run `mount` as one tracked child. A
    mount attempt can block if serving stops meanwhile. After its deadline the
@@ -382,9 +391,9 @@ host allocates `g` when it durably records `P` under the current `s`.
   [step rule](Takeover/10-v1-controller-and-validation.md#durable-controller-state-and-resumable-steps)
   says. A lost reply is resolved by repeating the identical request.
 
-The byte schema of the host's records is later work; this section fixes the
-semantics. The node's own records are JSON files, one per target and
-generation (`internal/nodemount`, format 1).
+The host's bytes and step order: [Record bytes](#record-bytes-and-claim-steps). The
+node's own records are JSON files, one per target and generation
+(`internal/nodemount`, format 1).
 
 ## Multi-volume pods (K05, gv3 P2)
 
@@ -411,15 +420,15 @@ P2 is blocked today on two counts: it needs RO and subtree views, which the
 daemon does not serve yet (D8), and
 its `player-music` and `player-sync` read UUIDs that P1 and P3 write (D7).
 
-The same-owner requirement for dependent sets ([Volumes](Volumes.md#proposed-initial-sharing-policy-and-the-five-patterns))
-was written for the fixed-owner model. Under all-origin it is a locality
-choice, not a publication precondition (D3).
+Dependent sets need no common owner ([Volumes](Volumes.md#proposed-initial-sharing-policy-and-the-five-patterns)).
+Under all-origin, colocating their preferred owners is a locality choice, not a
+publication precondition (D3).
 
 ## RWO exclusivity and the old guest
 
 A volume held RW has one **claim**: (volume UUID, worker, `s`), durable at the
-holder's host and in a shared claim store with atomic compare-and-set (its key
-in [Coordination](Coordination.md) is open). To move it from worker X to Y, Y's
+holder's host and in a shared claim store with atomic compare-and-set
+([key and bytes](Coordination.md#publication-claims-qa5)). To move it from worker X to Y, Y's
 node service asks its host, which finds the claim held by X. One of two routes
 must complete:
 
@@ -451,6 +460,12 @@ guest-plus-host [profiles](Takeover/09-v1-authority-and-fence.md#profiles-and-re
 So on the shared f3s hosts only route 1 exists, K02 cannot complete, and a
 partitioned RWO publication stays blocked. That is the intended outcome, not a
 failure to fix in CSI.
+
+## Record bytes and claim steps
+
+How a host stores its stage records, how it takes and gives up a volume's RWO
+claim, and in which order: [CSI records and claims](CSI-records.md) (task `qa5`,
+`internal/csirecord`). The claim's bytes: [Coordination](Coordination.md).
 
 ## Host API security
 
@@ -509,7 +524,7 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 |---|---|---|---|
 | D1 | Access modes | RWO and ROX | RWX: [no recall between guests](#access-modes); the plan excludes it. RWO only: ROX costs little more once D8 is built |
 | D2 | Host API transport | mTLS on the host-only network, bound to the host's address there, on its own port; no LAN or WireGuard listener | SSH forced command: latency per call, keys in the guest. vsock: bhyve support and identity binding unproven |
-| D3 | Same-owner coupling for dependent sets | Dropped: every member ServingReady at the colocated host is enough. Colocating A stays a placement preference | Keeping it brings back the ownership move and a placement deadlock. Volumes and Canary-volumes follow it since `za5` |
+| D3 | Same-owner coupling for dependent sets | Dropped: every member ServingReady at the colocated host is enough. Colocating A stays a placement preference | Keeping it brings back the ownership move and a placement deadlock. Volumes and Canary-volumes follow it since `za5`, Canary-patterns since `0b5` |
 | D4 | Is CSI required for the canary? | No for the Stage 2 baseline (bounded I/O through the real Rocky NFS mount); yes for any K01–K05 profile | Always: the baseline would wait for CSI, the host API and credentials |
 | D5 | Moving RWO off a worker that does not cooperate | (a) Not possible on shared hosts; stays blocked | (b) Design a guest-plus-host fence: the only way to complete K02, but needs a mechanism, inventory, approval and evidence, and may stop Rocky. (c) Accept host-side revocation as the fence: it proves that X's guest gets no later successful write, but its processes and cached reads go on, and the plan requires a clean unmount or a fence |
 | D6 | Who submits a fence for a CSI move | Only the HomelabFS recovery controller; CSI asks through the host API | A broker principal for the CSI controller: gives a Deployment fencing authority, and it cannot bind the request's fields |
@@ -520,13 +535,17 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 
 - Front-end work that this needs and that does not exist: the daemon serving
   a `ViewSet` (D8; one listener and authority per view, with
-  `ViewSet.Holds` as the reclamation policy's reference check), a final
-  refusal per view rather than per volume, and claim-gated admission.
+  `ViewSet.Holds` as the reclamation policy's reference check), and a claim
+  source per view that reads the host's stage records and the claim store.
 - A `ViewSet` is fixed when it is built, but `Stage` and `Unstage` open and
   close views. The daemon needs to add and remove one while the others serve.
 - A guest that keeps using a handle from outside its subtree makes every such
   call search the subtree. A limit or a short negative cache is worth deciding
   before the daemon serves views.
+- The host API, first caller of the records. It must provision each volume's claim.
+- A way to remove an unproven stage from a claim after a fence, and to resolve a
+  claim that contradicts the host's records.
+- A nearly full record file: readoption, and so `Unpublish`, could fail; reserve space in `Publish`.
 - **A late page can take about 30 s.** After a umount returned, Linux may leave
   a page dirtied through a mapping to its periodic writeback (measured: 28.8 s
   on 7.3.4). `NodeUnstageVolume` then answers `superblock-alive` and succeeds on
@@ -541,7 +560,6 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
   until its next grant or the daemon's exit, because nothing reaches the
   service while it is revoked. `Unstage` needs a way to drop them, or they
   count against the volume's limits and keep unlinked files' space.
-- The host API, its record bytes, and the claim key in Coordination.
 - Who keeps a refuse-all server up when the daemon is gone.
 - NFS6 (`955`) measured about 1 s of staleness on one host, not between two
   guests; D7 can be reconsidered once that is measured and D8 is built. NFS8 (`b55`): G7

@@ -23,7 +23,8 @@ import (
 type ViewSet struct{ servers []*Server }
 
 // NewViewSet builds one Server per configuration, in order. Every view
-// needs its own Authority, and all must name the same volume and root. The
+// needs its own Authority and a Claim source, so none serves without a stage
+// record (docs/spec/CSI.md), and all must name the same volume and root. The
 // service's limits hold for all views together, so References and
 // OpenHandles left at zero get an equal share of their defaults. It starts
 // nothing; the caller runs Serve on each Server with that view's listener.
@@ -42,6 +43,9 @@ func NewViewSet(configs ...Config) (*ViewSet, error) {
 			return nil, fmt.Errorf("nfsfront: %w: view %d needs its own authority", fsapi.Invalid, i)
 		}
 		seen[c.Authority] = true
+		if c.Claim == nil {
+			return nil, fmt.Errorf("nfsfront: %w: view %d has no claim source", fsapi.Invalid, i)
+		}
 		if c.Volume != configs[0].Volume || c.Root != configs[0].Root {
 			return nil, fmt.Errorf("nfsfront: %w: view %d is of another volume", fsapi.Invalid, i)
 		}

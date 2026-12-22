@@ -43,7 +43,10 @@
 #   deadman                   internal, under daemon(8): heartbeat older
 #                             than 120 s runs the fail path itself (SIGUSR1;
 #                             no nfs-status answer within the grace: hung),
-#                             and refuse-all when no daemon is left
+#                             and refuse-all when no daemon is left. Each
+#                             tick, and each start, stop, fail, hold, hung
+#                             and release with --apply, holds the volume
+#                             lock $VOL/lock (task n65; see "the volume lock")
 #   status                    lifetime, PID, ready line, NFSSTATUS (JSON),
 #                             RSS (KiB) of a live daemon and SWAP (KiB in
 #                             use on f3), "-" when unreadable (phase C)
@@ -70,6 +73,9 @@ GRACE_S=10
 READY_S=15
 STOP_S=15
 POLL_S=5
+# A tick holds the volume lock through the fail path at most: SIGUSR1, the
+# grace, SIGQUIT, the grace and a refuse-all start.
+LOCK_S=$((2 * GRACE_S + READY_S + 10))
 
 APPLY=0 RUN='' NAME='' BIN_SHA='' PIN='' MODE=run AFTER='' VERDICT='' PINOP=''
 
@@ -207,6 +213,55 @@ wait_ready() {
 	fail "lifetime $1 not ready within $READY_S s (see its server.err)"
 }
 
+# --- the volume lock (task n65) ------------------------------------------------
+
+# One lock per volume, the directory $VOL/lock (mkdir is atomic; f3's tool
+# list has no lockf). With --apply, start, stop (with its --restart or
+# --then-refuse-all), fail, hold, hung and release hold it for the whole
+# action, and the dead-man for each tick: its look, its fail or refuse-all
+# and its decision to end. So no tick acts on a heartbeat, lifetime or G8
+# window it read before an action changed them. The holder's PID is in
+# $VOL/lock/pid. Stale rule: a lock whose recorded PID no longer runs
+# (kill -0; every holder runs as root) is removed, after its PID is read
+# again; a lock with no PID yet, or whose PID runs, is never removed: an
+# action waits LOCK_S and then fails closed (inspect $VOL/lock by hand), a
+# tick skips its look. A reused PID only keeps a stale lock held: closed.
+LOCKED=0
+lock_try() {
+	if mkdir "$VOL/lock" 2>/dev/null; then
+		echo $$ >"$VOL/lock/pid"
+		LOCKED=1
+		return 0
+	fi
+	held=$(cat "$VOL/lock/pid" 2>/dev/null) || return 1
+	case $held in '' | *[!0-9]*) return 1 ;; esac
+	! kill -0 "$held" 2>/dev/null || return 1
+	[ "$(cat "$VOL/lock/pid" 2>/dev/null)" = "$held" ] || return 1
+	say "stale lock of PID $held removed"
+	rm -rf "$VOL/lock"
+	mkdir "$VOL/lock" 2>/dev/null || return 1
+	echo $$ >"$VOL/lock/pid"
+	LOCKED=1
+}
+unlock() {
+	[ "$LOCKED" = 1 ] || return 0
+	LOCKED=0
+	[ "$(cat "$VOL/lock/pid" 2>/dev/null)" != $$ ] || rm -rf "$VOL/lock"
+}
+# lock: an action's lock, released when the action exits.
+lock() {
+	[ "$APPLY" = 1 ] && [ -d "$VOL" ] || return 0
+	trap unlock EXIT
+	trap 'exit 1' INT TERM HUP
+	i=0
+	until lock_try; do
+		[ "$i" -gt 0 ] || say "waiting for the lock $VOL/lock (PID $(cat "$VOL/lock/pid" 2>/dev/null || echo none))"
+		[ "$i" -lt $((LOCK_S * 10)) ] || fail "$VOL/lock held over $LOCK_S s (PID $(cat "$VOL/lock/pid" 2>/dev/null || echo none)); not removed: inspect it"
+		sleep 0.1
+		i=$((i + 1))
+	done
+}
+
 deadman_runs() { [ -f "$VOL/deadman.pid" ] && kill -0 "$(cat "$VOL/deadman.pid")" 2>/dev/null; }
 
 start_deadman() {
@@ -214,7 +269,6 @@ start_deadman() {
 	[ -f "$SELF" ] || refuse "$SELF missing: the dead-man runs the staged copy (stage it first)"
 	cmd rm -f "$VOL/deadman.stop"
 	cmd daemon -f -p "$VOL/deadman.pid" /bin/sh "$SELF" deadman --run "$RUN" --name "$NAME" --apply
-	[ "$APPLY" = 0 ] || now >"$VOL/heartbeat"
 }
 
 start() {
@@ -230,6 +284,11 @@ start() {
 		refuse "lifetime $(current) still runs; stop it first"
 	fi
 	port_in_use && fail "port $PORT is already in use"
+	# A fresh heartbeat before anything else (task n65): a dead-man that
+	# runs, or the new one's first tick, must not read a missing heartbeat
+	# as 0 or an earlier lifetime's as stale, and then fail the new
+	# lifetime (SIGUSR1) or start refuse-all while this start runs.
+	[ "$APPLY" = 0 ] || now >"$VOL/heartbeat"
 	# A new lifetime starts with no G8 window and no release of an old one.
 	cmd rm -f "$VOL/released" "$VOL/g8-deadline.start" "$VOL/deadman.stop"
 	launch "$MODE"
@@ -319,7 +378,15 @@ stop() {
 	journal "result stop rc=$rc"
 	case $AFTER in
 	then-refuse-all) launch refuse-all ;;
-	restart) (launch run) || { watchdog "restart failed: refuse-all at once"; launch refuse-all; return 1; } ;;
+	restart)
+		# A fresh heartbeat first (task n65), as in start; if it cannot be
+		# written, or the launch fails, refuse-all at once.
+		if ! { now >"$VOL/heartbeat" && (launch run); }; then
+			watchdog "restart failed: refuse-all at once"
+			launch refuse-all
+			return 1
+		fi
+		;;
 	g8) now >"$VOL/g8-deadline.start" && say "G8 window: refuse-all in $G8_S s unless release" ;;
 	'') printf 'stopped\n' >"$VOL/deadman.stop" ;;
 	esac
@@ -367,10 +434,23 @@ deadman_fail() {
 	(hung) || true
 }
 
+# deadman: each tick under the volume lock (a held lock skips the tick). It
+# decides to end under the lock too and then drops deadman.pid, so a start
+# that holds the lock either sees it run on (and removes deadman.stop) or
+# starts a new one.
 deadman() {
 	[ "$APPLY" = 1 ] || refuse "deadman runs only under daemon(8) with --apply"
-	while [ ! -f "$VOL/deadman.stop" ]; do
-		deadman_tick
+	trap unlock EXIT
+	trap 'exit 1' INT TERM HUP
+	while :; do
+		if lock_try; then
+			if [ -f "$VOL/deadman.stop" ]; then
+				rm -f "$VOL/deadman.pid"
+				return 0
+			fi
+			deadman_tick
+			unlock
+		fi
 		sleep "$POLL_S"
 	done
 }
@@ -461,12 +541,12 @@ main() {
 	if [ "$APPLY" = 1 ] && [ ! -d "$RUNDIR" ]; then mkdir -m 0700 "$RUNDIR"; fi
 	case $ACTION in
 	volume-init) volume_init ;;
-	start) start ;;
-	fail) signal_daemon USR1 fail_for_good ;;
-	hold) signal_daemon USR2 drill_hold ;;
-	hung) hung ;;
-	stop) stop ;;
-	release) cmd touch "$VOL/released" "$VOL/deadman.stop" ;;
+	start) lock; start ;;
+	fail) lock; signal_daemon USR1 fail_for_good ;;
+	hold) lock; signal_daemon USR2 drill_hold ;;
+	hung) lock; hung ;;
+	stop) lock; stop ;;
+	release) lock; cmd touch "$VOL/released" "$VOL/deadman.stop" ;;
 	heartbeat) if [ "$APPLY" = 1 ]; then now >"$VOL/heartbeat"; else say "+ heartbeat $VOL"; fi ;;
 	deadman) deadman ;;
 	status) status ;;

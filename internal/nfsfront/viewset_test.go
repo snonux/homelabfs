@@ -10,10 +10,11 @@ import (
 
 // viewSetRig serves three views of one volume: RW, RO and an RO subtree.
 type viewSetRig struct {
-	set   *ViewSet
-	auths []*Authority
-	rigs  []*rig
-	tree  viewTree
+	set    *ViewSet
+	auths  []*Authority
+	claims []*fakeClaim
+	rigs   []*rig
+	tree   viewTree
 }
 
 func newViewSetRig(t *testing.T, r *rig, wrap func(i int) fsapi.Filesystem) *viewSetRig {
@@ -26,7 +27,11 @@ func newViewSetRig(t *testing.T, r *rig, wrap func(i int) fsapi.Filesystem) *vie
 			t.Fatal(err)
 		}
 		v.auths = append(v.auths, a)
-		configs = append(configs, r.viewConfig(wrap(i), view, a))
+		c := r.viewConfig(wrap(i), view, a)
+		claim := newFakeClaim(ClaimCurrent)
+		c.Claim = claim
+		v.claims = append(v.claims, claim)
+		configs = append(configs, c)
 	}
 	set, err := NewViewSet(configs...)
 	if err != nil {
@@ -160,19 +165,26 @@ func TestViewSetHolds(t *testing.T) {
 
 func TestViewSetConfiguration(t *testing.T) {
 	r := newRig(t, nil)
-	config := func(a *Authority) Config { return r.viewConfig(nil, View{}, a) }
+	config := func(a *Authority) Config {
+		c := r.viewConfig(nil, View{}, a)
+		c.Claim = newFakeClaim(ClaimCurrent)
+		return c
+	}
 	a, b := NewAuthority(), NewAuthority()
 	other := config(b)
 	other.Volume[0] ^= 0xff
 	other.Root.Home = other.Volume
 	disabled := config(b)
 	disabled.Enabled = false
+	unclaimed := config(b)
+	unclaimed.Claim = nil
 	for name, cs := range map[string][]Config{
 		"no view":              nil,
 		"no authority":         {config(a), config(nil)},
 		"one shared authority": {config(a), config(a)},
 		"two volumes":          {config(a), other},
 		"a disabled view":      {config(a), disabled},
+		"no claim source":      {config(a), unclaimed},
 	} {
 		if _, err := NewViewSet(cs...); err == nil {
 			t.Error("accepted", name)

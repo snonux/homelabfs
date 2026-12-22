@@ -77,6 +77,15 @@ class RealHosts(W.Hosts):
     def tree(self):
         return T.tree(*self.roots.values())
 
+    def settle(self):
+        """Each dead-man told to end has ended: under the volume lock it
+        drops deadman.pid, then frees the lock as it exits (task n65)."""
+        deadline = time.time() + 15
+        for stop in self.rundir.glob('*/deadman.stop'):
+            while ((stop.parent / 'deadman.pid').exists() or (stop.parent / 'lock').exists()) \
+                    and time.time() < deadline:
+                time.sleep(0.05)
+
     def driver(self, body):
         """BODY in the sourced driver, as an apply of this run."""
         p = self.bash('RUN=%s E=%s APPLY=1 AF=(--apply)\n%s' % (RUN, self.e, body))
@@ -149,6 +158,7 @@ class StepDryRuns(unittest.TestCase):
     def dry_run(cls, name, action='run', key=None):
         h = cls.h
         h.log()
+        h.settle()
         cls.roots_before[key or name] = before = h.tree()
         args = ('run', '--step', name) if action == 'run' else (action,)
         p = h.main(*args)
