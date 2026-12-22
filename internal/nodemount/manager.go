@@ -110,7 +110,8 @@ type Config struct {
 	// Observe, if set, gets every wait when it ends or gives up, after it is
 	// durable: the hook for the driver's metric. A wait that gave up, or
 	// showed a fault while its superblock lived, is given again when it ends:
-	// count by Mount, Authority and First.
+	// count by Mount, Authority and First. Open gives the faults that a driver
+	// recorded and died before it could report, so it may not use the Manager.
 	Observe func(Record, Wait)
 }
 
@@ -233,12 +234,22 @@ func (m *Manager) reload() error {
 		return fmt.Errorf("boot ID: %q, %w", bootID, err)
 	}
 	for _, r := range records {
+		changed := false
 		if r.BootID != bootID && !r.Phase.retired() {
 			r.Phase, r.Child = PhaseRebooted, ""
 			if n := len(r.Waits); n > 0 && r.Waits[n-1].Outcome != OutcomeUnmounted {
 				r.Waits[n-1].unconfirm()
 				r.Waits[n-1].Outcome = OutcomeRebooted
 			}
+			changed = true
+		}
+		for i, w := range r.Waits { // the last driver died before it could say so
+			if w.Unreported {
+				m.reportWait(r, w, slog.LevelError)
+				r.Waits[i].Unreported, changed = false, true
+			}
+		}
+		if changed {
 			if err := save(m.c.StateDir, r); err != nil {
 				return err
 			}
@@ -428,6 +439,7 @@ func (m *Manager) join(ctx context.Context, e *entry) (*child, Record, error) {
 	r, err := m.update(e, func(r *Record) error {
 		if n := len(r.Waits); c != nil && r.Child == "umount" && n > 0 {
 			r.Waits[n-1].Starting, r.Waits[n-1].Last = false, c.finished
+			r.Waits[n-1].LastWorked = c.known && c.code == 0
 		}
 		r.Child = ""
 		return nil

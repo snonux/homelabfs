@@ -50,7 +50,8 @@ func hasW1Key(c Config) bool {
 	return c.AllOriginReadiness || c.AllOriginPromises || c.AllOriginPromiseGeneration != "" || len(c.AllOriginEtcdEndpoints) > 0 ||
 		c.AllOriginEtcdCA != "" || c.AllOriginEtcdCert != "" || c.AllOriginEtcdKey != "" || c.AllOriginAdmin || c.AllOriginTransition || c.AllOriginAcceptLoss ||
 		c.AllOriginAdminPolicy != "" || c.AllOriginEmergency || c.AllOriginEmergencyControl != "" ||
-		c.AllOriginEmergencyBootGate || c.AllOriginEmergencyLaunchID != "" || c.AllOriginEmergencyApply
+		c.AllOriginEmergencyBootGate || c.AllOriginEmergencyLaunchID != "" || c.AllOriginEmergencyApply ||
+		c.AllOriginPlacement
 }
 
 // checkW1Keys validates the W1 keys. It runs after checkAllOrigin's own
@@ -142,6 +143,9 @@ func serveReplication(c Config, roles *normalnode.RoleConfig, grants promise.Gra
 	if c.AllOriginPromises {
 		generation, _ := fsapi.ParseUUID(c.AllOriginPromiseGeneration) // checked by loadConfig
 		r.Promises = &normalnode.PromiseOptions{Generation: generation, Grants: grants}
+	}
+	if c.AllOriginPlacement {
+		r.Placement = &normalnode.PlacementOptions{} // W6 (task q15)
 	}
 	return r
 }
