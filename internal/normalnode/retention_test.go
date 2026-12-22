@@ -284,7 +284,7 @@ type gcLeases struct {
 	pins        []retention.Pin
 	edit        func(*record.ClosureCheckpoint, *RetentionEvidence)
 	archiveErr  error
-	onAcquire   func()
+	onAcquire   func(ctx context.Context)
 	onVerify    func()
 	taken, held int
 }
@@ -300,7 +300,7 @@ func (gcNoHolds) RecoveryHolds(record.UUID) ([]retention.Pin, error) { return ni
 
 func (l *gcLeases) set(edit func(l *gcLeases)) { l.mu.Lock(); defer l.mu.Unlock(); edit(l) }
 
-func (l *gcLeases) Acquire(context.Context, record.UUID) (RetentionLease, error) {
+func (l *gcLeases) Acquire(ctx context.Context, _ record.UUID) (RetentionLease, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.held != 0 {
@@ -309,7 +309,7 @@ func (l *gcLeases) Acquire(context.Context, record.UUID) (RetentionLease, error)
 	l.taken++
 	l.held++
 	if l.onAcquire != nil {
-		l.onAcquire()
+		l.onAcquire(ctx)
 	}
 	var lease record.UUID
 	sum := sha256.Sum256([]byte{byte(l.taken), byte(l.taken >> 8), byte(l.taken >> 16), 7})
@@ -623,16 +623,17 @@ func TestRetentionReplicaSetAndAuthority(t *testing.T) {
 	f.wantIntact("no authority")
 }
 
-// An authority installed while a pass runs, the same one included, refuses
-// that pass before anything is unlinked.
+// The last check before the first unlink: an install generation that moved
+// during the pass refuses it. Every install waits for the pass (task fb5), so
+// the test moves the generation itself.
 func TestRetentionReinstallRefusesPass(t *testing.T) {
 	f := newGCFixture(t, 8, 7)
 	var node atomic.Pointer[Node]
-	f.leases.onAcquire = func() {
+	f.leases.onAcquire = func(context.Context) {
 		if n := node.Load(); n != nil {
-			if err := n.repl.Install(testAuthorityValue()); err != nil {
-				t.Error(err)
-			}
+			n.repl.mu.Lock()
+			n.repl.generation++
+			n.repl.mu.Unlock()
 		}
 	}
 	f.replicas[id(4)].offline.Store(true) // blocks until node is set

@@ -5,14 +5,16 @@
 > and not reachable from any configuration key; part of
 > [Checkpoints](Checkpoints.md) (retention, E4, E5). When: before changing
 > `internal/normalnode/retention.go`, `retention.GrantFor`,
-> `delivery.Sender.Maintain`, `segment.PublishOriginFile` or
-> `segment.OriginSource.Reopen`, or before wiring the loop into the daemon.
-> Sections: one pass, files a trim writes, what retains, decisions,
-> failures, default path, tests, not done.
+> `delivery.Sender.Maintain`, `segment.PublishOriginFile`,
+> `segment.OriginSource.Reopen` or `Replication.Install`, or before wiring the
+> loop into the daemon.
+> Sections: one pass, the authority lease, own-stream evidence, files a trim
+> writes, what retains, decisions, failures, default path, tests, not done.
 
 2026-12-22. First slice of W3 (recovery split), changed after durability review
 rounds 1 and 2 (`REVIEW-105.md`, B1-B4; `REVIEW-105-2.md`, B5, M1-M5). It has only run in unit tests with fake
-evidence: no lab run, and no daemon command starts it.
+evidence: no lab run, and no daemon command starts it. The authority lease and
+the own-stream evidence were added by task fb5 (first slice of W3 slice 2).
 
 ## One pass
 
@@ -21,9 +23,9 @@ evidence: no lab run, and no daemon command starts it.
 that `OriginSource`; nobody may open a second one. Every `Interval` (default
 one minute) it:
 
-1. reads the installed authority and its install generation, and takes a fresh
-   all-category lease (`RetentionLeaser`). The lease carries the evidence
-   gathered under it;
+1. holds the installed authority ("The authority lease"), reads it and its
+   install generation, and takes a fresh all-category lease
+   (`RetentionLeaser`). The lease carries the evidence gathered under it;
 2. verifies the exact closure checkpoint object with `closure.VerifyObject`
    (RC22) against that authority;
 3. enters `Sender.Maintain`, which excludes delivery passes, and gets the
@@ -42,7 +44,56 @@ Trim appends a `SourceRelease` frame and unlinks only once every replica's
 durable checkpoint reaches that frame. So the first pass that finds a
 releasable prefix normally ends `ErrNotDischarged` and a later one unlinks.
 The generation is checked again after the release frame and before the anchor
-and the first unlink: a reinstalled authority refuses the pass.
+and the first unlink: a reinstalled authority refuses the pass. Since every
+install now waits for the pass, that check is a second guard.
+
+## The authority lease
+
+`authorityLease` (`internal/normalnode/authority_lease.go`) is this node's part
+of the E4 lease. A pass holds it from before it reads the authority until after
+its last unlink, the reopen and the release of the `RetentionLease`.
+
+- **Who takes it.** `Replication.Install`, so also `Node.InstallAuthority` and
+  the startup install; the transition participant's I3, as one change from
+  before the install until the replaced A's roles are seeded and INSTALLING is
+  reported; and `AttachReads`, which uninstalls the authority when it fails.
+- **A change has priority.** It cancels the pass, which stops between two steps
+  as on `Close`, and waits until the pass has ended. No pass starts while a
+  change waits or runs. The canceled pass reports that the authority is
+  changing. A later pass finishes the trim if the installed history still
+  allows it; otherwise the partly trimmed journal stays as it is, and it opens.
+- **How long a change waits.** For the delivery pass the GC may be waiting for
+  (`PassTimeout`), one write or sync, and the reopen, which reads every retained
+  byte. There is no timeout: `Install` waits rather than change the authority
+  under a trim, and the old one stays installed meanwhile. I3 ends the wait
+  with its caller's context and has then changed nothing.
+- **A canceled I3 never installs.** I3 waits for the participant's other
+  requests, for the pass and for Replication's lock, and looks at its context
+  again after each. `Answer` and V1 wait for a running I3, and so for its pass,
+  only until their own deadline.
+- **Deadlock rule.** A lease holder, `Exclusive` and the archive check run
+  inside the pass. They must not install an authority and must honor their
+  context.
+- **Not covered.** `ExpectIncarnation` outside I3 and the first-seen pin of an
+  origin do not change the authority or R(v). `SetDeliveryReplicas` waits for
+  the pass through `Maintain`. A transition is in progress elsewhere before I3
+  and until V1; that is the RECOVERY category's survey, which nobody supplies.
+
+## Own-stream evidence
+
+A node reads some frames back only from its own stream, so an archive does not
+replace them. The loop pins them there itself, as RECOVERY
+(`ownEvidencePins`):
+
+- per foreign stream, the checkpoint that a restarting receiver takes as its
+  latest. Without it, a copy that lost frames opens as merely short instead of
+  LOST, although their creator may have released them on that checkpoint;
+- every retained `ReplicaPolicy` frame, from the first: a chain is verified
+  from its first frame, and a checkpoint cannot name a policy yet (RC22).
+
+A checkpoint is written only when its copy advances, so a quiet foreign stream,
+or one whose origin left S, holds the journal from its last checkpoint on. That
+retains too much, never too little; see "Not done" 9 and 10.
 
 ## Files a trim writes
 
@@ -96,7 +147,8 @@ list; another frame at its cut; a replica of R(v) without a known launch; an
 offline or lagging replica; any `PinCategories` category, or Checkpoint,
 Membership or Replica (removed replicas), not surveyed; a pin or recovery hold;
 an unresolved grant or an open transaction in the checkpoint; an archive that
-starts after the first retained frame, or does not verify; a stream that
+starts after the first retained frame, or does not verify; the own-stream
+evidence above; an authority that is changing; a stream that
 already holds 4096 anchors (`retention.ErrAnchors`, before the release frame).
 
 "Current launch" means the launch the delivery loop was given. If a replica
@@ -136,6 +188,11 @@ Safest defaults, taken without a question (AGENTS.md):
 - **The archive check sits with the lease holder**, which knows where the
   archives are; the loop never assumes that a listed archive is readable.
 
+- **`Install` waits; it is not refused** while a pass runs. A refusal would
+  need every caller to retry, and the pass can be stopped at any step.
+- **Own-stream evidence is pinned as RECOVERY**, the only calculator category
+  besides the surveyed ones that takes a pin.
+
 ## Failures
 
 - `Close` stops a trim between two steps, never inside a write. A trim cut by
@@ -164,7 +221,8 @@ With `Retention` nil nothing is built, `Node.RetentionObservation` reports
 false and no goroutine starts. `Retention` without `Enabled`, or without a
 delivery loop holding the stream, refuses the start. `internal/daemoncli` is
 unchanged. Default-visible code: a boolean and the anchor bound set when an
-`OriginSource` is opened, one attempt to sync `origin-spool-v3/` per open (it
+`OriginSource` is opened, an uncontended mutex and counter in `Install`,
+`AttachReads` and I3, one attempt to sync `origin-spool-v3/` per open (it
 does not exist unless something was published), `Append` calling the same write through a parameter,
 the remnant's seal counted before a roll, and `Sender.derive` split in two
 (`input`, then `Derive`).
@@ -176,6 +234,11 @@ the remnant's seal counted before a roll, and `Sender.derive` split in two
 - `internal/normalnode/retention_fault_test.go`: one failed step and one `Close`
   at every step of a trim and its reopen, live and with a crash; the anchor and
   instance bounds; each guard on its own.
+- `internal/normalnode/retention_authority_test.go`: an `Install` at every step
+  of a trim and its reopen, live and with a crash; a successor between two
+  unlinks; I3, `Install` and `AttachReads` against the lease.
+- `internal/normalnode/retention_own_test.go`: the own-stream evidence, also
+  against a real `Receiver`.
 - `internal/retention/trim_fault_test.go`: the same for `Trim` alone, for three
   data-loss modes; `TestTrimExposedFilesSurviveCrash` (a restart at every step,
   then a crash) and `TestTrimRenameWithUnknownOutcome`. `TestTrimCrashAtEveryBoundary` crashes at every step.
@@ -189,10 +252,18 @@ the remnant's seal counted before a roll, and `Sender.derive` split in two
 
 ## Not done
 
-1. Checkpoint producer in the daemon: publish closure checkpoints with
-   archives, survey the categories and hold the E4 lease. The generation check
-   is before the first unlink only, so `Replication.Install` and transitions
-   must take that lease too; today an `Install` during the unlinks succeeds.
+1. Checkpoint producer in the daemon. The authority lease is done; missing are:
+   - the archive: write a stream's sealed instances as artifacts, publish them
+     durably, and implement `VerifyArchive` on them;
+   - the baseline artifact of A's committed view with its catalog, payload and
+     ledger digests; no format for that artifact is defined yet;
+   - capture and publication at A: hold the capture gate, run
+     `closure.Capture` over A's stream and its copies, publish the object and
+     its root pointer, and take the authority lease meanwhile;
+   - the way of a published checkpoint to the other creators, which trim their
+     own streams against it (needs the transport of item 3);
+   - the survey: every category needs a real source. Until each has one, the
+     lease holder must leave it out of `Surveyed`, and nothing is trimmed.
 2. `replication-serve` wiring: rolling origin journals, the delivery loop, the
    append exclusion, earlier-lifetime streams and copy trims, an off-by-default
    key and an admin observation.
@@ -200,13 +271,14 @@ the remnant's seal counted before a roll, and `Sender.derive` split in two
    the `AdvanceResync` driver and the `ReplicaPolicy` chain with its floors.
 4. `fsservice` bootstrap from an installed baseline plus suffix.
 5. A replica floor in the v1 local trim (`internal/fsservice/trim.go`).
-6. Retiring superseded stages and the spool files of resync installs. Old
-   reclaim intents and a trim's own spool files are done:
-   [W3 cleanup](Checkpoints-W3-cleanup.md).
-7. Anchor compaction: done in task ib5 ([rules](Checkpoints-W3-cleanup.md#anchor-compaction)).
-   `InstallResync` now checks its bounds before it writes (W3 cleanup).
+6. Retiring superseded stages, old reclaim intents and spool files: done
+   ([W3 cleanup](Checkpoints-W3-cleanup.md)), but nothing in the daemon calls
+   the stage part before resync itself is wired.
+7. Anchor compaction: done ([rules](Checkpoints-W3-cleanup.md#anchor-compaction)).
+   `InstallResync` checks its bounds before it writes (W3 cleanup).
 8. Room for receiver checkpoints when several own streams are full at once.
    Room for the release frame is done (W3 cleanup).
 9. Done: a `Receiver` on a trimmed own stream (W3 cleanup).
-10. No category names this node's latest receiver checkpoints and
-    `ReplicaPolicy` frames; whether they may go with a released prefix is open.
+10. Letting own-stream evidence go: a receiver that writes a quiet stream's
+    checkpoint again near the tail, and a checkpoint that names the latest
+    `ReplicaPolicy` frames. Until then "Own-stream evidence" keeps them.

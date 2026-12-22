@@ -1,0 +1,83 @@
+package normalnode
+
+import (
+	"context"
+	"errors"
+	"sync"
+)
+
+// authorityLease is this node's part of the E4 retention lease (task fb5;
+// docs/spec/Checkpoints-W3-daemon-retention.md, "The authority lease"): while
+// a retention pass holds it, no authority is installed, uninstalled or
+// replaced here. One pass holds it at a time. A change has priority: it
+// cancels the pass, waits until it has ended and keeps new ones out until the
+// change is done. Changes do not exclude each other; Replication's lock does.
+//
+// A holder must not start a change of the same Replication, and a change must
+// not wait for a pass by other means. Take it before Replication's lock.
+type authorityLease struct {
+	mu      sync.Mutex
+	changes int // running or waiting
+	holder  *authorityHold
+}
+
+type authorityHold struct {
+	cancel context.CancelCauseFunc
+	ended  chan struct{}
+}
+
+var (
+	errAuthorityChange = errors.New("normalnode: the installed authority is changing")
+	errAuthorityLeased = errors.New("normalnode: another retention pass holds the authority")
+)
+
+// take gives one pass the lease or refuses at once. The pass runs under the
+// returned context, whose cause is errAuthorityChange once a change waits, and
+// calls release after its last write.
+func (l *authorityLease) take(ctx context.Context) (held context.Context, release func(), err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	switch {
+	case l.changes > 0:
+		return nil, nil, errAuthorityChange
+	case l.holder != nil:
+		return nil, nil, errAuthorityLeased
+	}
+	held, cancel := context.WithCancelCause(ctx)
+	h := &authorityHold{cancel: cancel, ended: make(chan struct{})}
+	l.holder = h
+	return held, sync.OnceFunc(func() {
+		l.mu.Lock()
+		l.holder = nil
+		l.mu.Unlock()
+		cancel(nil)
+		close(h.ended)
+	}), nil
+}
+
+// change waits for the running pass to end and keeps others out until done. It
+// fails when ctx has ended by then, with or without a wait; then nothing may
+// be changed.
+func (l *authorityLease) change(ctx context.Context) (done func(), err error) {
+	l.mu.Lock()
+	l.changes++
+	h := l.holder
+	l.mu.Unlock()
+	done = sync.OnceFunc(func() {
+		l.mu.Lock()
+		l.changes--
+		l.mu.Unlock()
+	})
+	if h != nil {
+		h.cancel(errAuthorityChange)
+		select {
+		case <-h.ended:
+		case <-ctx.Done():
+		}
+	}
+	if err := ctx.Err(); err != nil { // also when the pass ended first
+		done()
+		return nil, err
+	}
+	return done, nil
+}
