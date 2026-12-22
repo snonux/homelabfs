@@ -2,7 +2,6 @@ package logicalview_test
 
 import (
 	"bytes"
-	"encoding/json"
 	"reflect"
 	"slices"
 	"testing"
@@ -63,7 +62,15 @@ func TestCheckpointStateRestoresFromBaselineArtifact(t *testing.T) {
 		}
 		return raw, sections
 	}
+	// The state is a copy: changing it leaves the view and later states alone.
+	state, err := f.view.CheckpointState(t.Context(), cut)
+	if err != nil {
+		t.Fatal(err)
+	}
 	raw, sections := encode()
+	for i := range state.Claims {
+		state.Claims[i].Evidence.Selected.Slot.Serial++
+	}
 	for range 8 {
 		if again, _ := encode(); !bytes.Equal(raw, again) {
 			t.Fatal("the same state gives other bytes")
@@ -76,13 +83,15 @@ func TestCheckpointStateRestoresFromBaselineArtifact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var transfer bytes.Buffer
-	if err := json.NewEncoder(&transfer).Encode(b.Recovery()); err != nil {
-		t.Fatal(err)
-	}
-	restored, err := logicalview.Restore(t.Context(), f.config, &transfer, []byte("recovery"))
+	// A new lifetime picks a random generation; the open handle needs its own.
+	config := f.config
+	config.Generation = uid(98)
+	restored, err := b.Restore(t.Context(), config, []byte("recovery"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if restored.Generation() != f.config.Generation || config.Generation != uid(98) {
+		t.Fatal("generation", restored.Generation())
 	}
 	if got := readFile(t, restored, f.file); got != "latest" {
 		t.Fatal(got)

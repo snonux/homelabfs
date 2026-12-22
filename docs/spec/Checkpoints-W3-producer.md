@@ -138,7 +138,9 @@ The same state gives the same bytes. Bounds: 256 MiB catalog, 512 MiB payload,
 version, a wrong length, a digest, a section that is not in canonical form, or
 sections of different cuts are all `ErrInvalid`. So everything is bound to D and
 the artifact needs no checksum of its own. Decoding proves no authority:
-`logicalview.Restore` with its verifier decides.
+`logicalview.Restore` with its verifier decides. `Baseline.Restore` calls it
+with the view generation of the baseline in place of the configured one: open
+handles are of that generation, and a new lifetime would pick a random one.
 
 `logicalview.Store.CheckpointState(cut)` takes the state. It refuses while a
 candidate is open, a version is pinned, or selected, visible and `cut` are not

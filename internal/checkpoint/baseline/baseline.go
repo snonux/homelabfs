@@ -7,6 +7,7 @@ package baseline
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
@@ -75,6 +76,18 @@ func (b Baseline) Recovery() logicalview.RecoveryState {
 	state := b.State
 	state.Versions = []logicalview.RecoveryVersion{{Cut: state.Versions[0].Cut, Pins: state.Versions[0].Pins, Images: []storage.Snapshot{b.Snapshot}}}
 	return state
+}
+
+// Restore opens the baseline as a view under c, whose verifier decides about
+// it and proof. The view keeps the generation it had, whatever c says: its
+// open handles are of that generation.
+func (b Baseline) Restore(ctx context.Context, c logicalview.Config, proof []byte) (*logicalview.Store, error) {
+	var state bytes.Buffer
+	if err := json.NewEncoder(&state).Encode(b.Recovery()); err != nil {
+		return nil, err
+	}
+	c.Generation = b.State.Generation
+	return logicalview.Restore(ctx, c, &state, proof)
 }
 
 // check holds the parts to each other.
