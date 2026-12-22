@@ -215,8 +215,9 @@ func (p *checkpointer) leased(ctx context.Context, f func(context.Context) error
 		held, release, err := p.r.lease.take(ctx)
 		if err == nil {
 			defer release()
-			if err = f(held); err != nil && errors.Is(context.Cause(held), errAuthorityChange) {
-				err = fmt.Errorf("%w: %w", errAuthorityChange, err)
+			err = f(held)
+			if cause := context.Cause(held); err != nil && errors.Is(cause, errAuthorityChange) {
+				err = fmt.Errorf("%w: %w", cause, err)
 			}
 			return err
 		}

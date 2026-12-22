@@ -762,3 +762,29 @@ func TestCheckpointStopsOnAPromise(t *testing.T) {
 		}
 	}
 }
+
+// A promise interrupts the lease holder: a capture stops at its next step and
+// says why. A change of the floor that closes nothing costs only a retry.
+func TestCheckpointIsInterruptedByAPromise(t *testing.T) {
+	c := newCheckpointWorld(t)
+	c.create("one", "two")
+	seen := 0
+	step := func(string) error {
+		if seen++; seen == 3 {
+			c.a.lease.interrupt(errAuthorityFloor)
+		}
+		return nil
+	}
+	c.disk.step.Store(&step)
+	if err := c.p.pass(t.Context()); !errors.Is(err, errAuthorityFloor) {
+		t.Fatalf("interrupted: %v", err)
+	}
+	c.disk.step.Store(nil)
+	if _, ok := c.current("interrupted"); ok || c.a.snapshot.held(holdCheckpoint) {
+		t.Fatalf("published %v, or holds the gate", ok)
+	}
+	c.pass()
+	if _, ok := c.current("retry"); !ok {
+		t.Fatal("the retry published nothing")
+	}
+}

@@ -150,7 +150,9 @@ capture:
 
 1. Takes the authority lease. A retention pass and another capture are waited
    for; an install or another change of the authority is not: it cancels the
-   capture and waits until it has let go.
+   capture and waits until it has let go. A promise of this node cancels it
+   too, but waits for nothing: one accepted while the pointer is already being
+   renamed does not undo that publication.
 2. Archives the sealed instances of every listed stream, admission open.
 3. Closes the closure gate of the snapshot barrier (`snapshot_gate.go`; there is
    no second gate) under its own hold, drains, and reads K, A's own stream and
