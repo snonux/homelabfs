@@ -4,7 +4,7 @@ docs/lab/NFS7-window-plan.md sections 4, 5 and 5a. Nothing here contacts a
 host: each tool is fed on stdin, as the driver feeds it over ssh, with its
 `ROOT=` line pointed at a temporary tree, and every system command it calls
 (vm, sysrc, sha256, ifconfig, sysctl, pfctl, nmcli, nft, dnf, rpm, ip, ping,
-nc, daemon, sockstat, nsenter, unshare, mount, umount, homelabfs) is a fake
+socat, daemon, sockstat, nsenter, unshare, mount, umount, homelabfs) is a fake
 on PATH that logs its call. Covered: every dry run (prints, changes
 nothing), every refusal the plan names, journal resume after an apply that
 was cut short, the mount pin, and the f3 side of the hard-mount watchdog
@@ -18,6 +18,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -25,10 +26,11 @@ import time
 import unittest
 
 import nfs7_fixtures as fx
+import nfs7_jailmodel as model
 
 HERE = Path(__file__).resolve().parent
-TOOLS = ['nfs7-net.sh', 'nfs7-rocky.sh', 'nfs7-serve.sh', 'nfs7-client.sh', 'nfs7-window.sh']
-POSIX = {'nfs7-net.sh', 'nfs7-serve.sh'}
+TOOLS = ['nfs7-net.sh', 'nfs7-jail.sh', 'nfs7-rocky.sh', 'nfs7-serve.sh', 'nfs7-client.sh', 'nfs7-window.sh']
+POSIX = {'nfs7-net.sh', 'nfs7-jail.sh', 'nfs7-serve.sh'}
 RUN = 'nfs7-20261218-r1'
 
 LOG = 'echo "$(basename "$0") $*" >> "$FAKE/calls"\n'
@@ -41,7 +43,7 @@ COMMON = {
 VM = LOG + '''case "$1 $2" in
 "list "*) cat "$FAKE/vm-list" ;;
 "switch list") cat "$FAKE/switches" ;;
-"switch create") cat "$FAKE/switch-row-$5" >> "$FAKE/switches"; cp "$FAKE/bridge-$5" "$FAKE/if-vm-$5" ;;
+"switch create") cat "$FAKE/switch-row-$3" >> "$FAKE/switches"; cp "$FAKE/bridge-$3" "$FAKE/if-vm-$3" ;;
 "switch destroy") sed -i "/^$3 /d" "$FAKE/switches"; rm -f "$FAKE/if-vm-$3" ;;
 esac'''
 IFCONFIG = LOG + 'test -f "$FAKE/if-$1" && cat "$FAKE/if-$1"'
@@ -68,6 +70,7 @@ for kv in rest:
     lines = [l for l in lines if not l.startswith(k + '=')] + ['%s="%s"' % (k, v)]
 open(f, 'w').write('\\n'.join(lines) + '\\n')
 '''
+F3_JAIL_FAKES = model.fakes(LOG)  # f3's jail side: ASSUMED (nfs7_jailmodel.py)
 CONF = fx.rocky_conf_file()     # rocky.conf as W0 recorded it (sysrc -a), in file form
 VMLOG = fx.vm_bhyve_log()        # Rocky's vm-bhyve.log lines W0 recorded
 
@@ -233,7 +236,7 @@ class Net(unittest.TestCase):
 
     def test_apply_journals_and_changes_exactly_three_keys(self):
         self.apply_all()
-        self.assertIn('vm switch create -a 172.31.254.1/24 hfsnfs', self.switch_calls)
+        self.assertIn('vm switch create hfsnfs', self.switch_calls)
         self.assertIn(fx.section(fx.f3_c(), 'switch list')[-1], (self.r.fake / 'switches').read_text())
         added = set(self.conf.read_text().splitlines()) - set(CONF.splitlines())
         want = {l for l in fx.rocky_conf_file_c().splitlines()} - set(CONF.splitlines())
@@ -342,6 +345,42 @@ class Net(unittest.TestCase):
         self.assertIn('still has members', p.stderr)
         self.assertNotIn('vm switch destroy hfsnfs', p.calls)
 
+    def test_rollback_keep_switch_restores_the_conf_only(self):
+        """After a failed jail rollback (review of r8, N1) the bridge still has
+        a member: rocky.conf no longer names the switch, which stays."""
+        self.apply_all()
+        with (self.r.fake / ('if-' + BRIDGE)).open('a') as f:
+            f.write('\t' + fx.RECORDED_FORMS['ifconfig member'])
+        p = self.run_net('rollback', '--apply', '--pin-clear', '--keep-switch')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.conf.read_text(), CONF)
+        self.assertNotIn('vm switch destroy hfsnfs', p.calls)
+        self.assertNotIn('rollback-switch', (self.keep / 'net.journal').read_text())
+        self.r.path('var/tmp/hfs-nfs7-PINNED').write_text('PINNED run %s since x\n' % RUN)
+        self.assertEqual(self.run_net('rollback', '--apply', '--pin-clear', '--keep-switch').returncode, 3)
+
+    def test_rollback_judges_rocky_conf_itself_by_conf_sha(self):
+        """Review 2, P1: W0's SHA-256 decides, whatever became of the copy."""
+        w0 = sha(self.conf)
+        for keep in ((), ('--keep-switch',)):
+            for copy in ('missing', 'empty'):
+                for conf in ('W3', 'W0'):
+                    with self.subTest(copy=copy, conf=conf, keep=keep):
+                        self.doCleanups()
+                        self.setUp()
+                        self.apply_all()
+                        for f in ('rocky.conf.before', 'rocky.conf.before.sha256'):
+                            (self.keep / f).unlink()
+                        if copy == 'empty':
+                            (self.keep / 'rocky.conf.before').touch()
+                        if conf == 'W0':
+                            self.conf.write_text(CONF)
+                        before = self.conf.read_text()
+                        p = self.run_net('rollback', '--apply', '--pin-clear', '--conf-sha', w0, *keep)
+                        self.assertEqual(p.returncode, 0 if conf == 'W0' else 1, p.stdout + p.stderr)
+                        self.assertEqual('vm switch destroy hfsnfs' in p.calls, conf == 'W0' and not keep)
+                        self.assertEqual(self.conf.read_text(), before)
+
     def test_rollback_dry_run_changes_nothing(self):
         self.apply_all()
         before = self.conf.read_text()
@@ -378,13 +417,14 @@ esac''',
 esac''',
     'nft': LOG + '''case "$*" in
 "list table inet hfsnfs7") test -f "$FAKE/table" ;;
-"-f "*) touch "$FAKE/table" ;;
+"-c -f -") cat >/dev/null; test ! -f "$FAKE/nft-refuses" ;;
+"-f "*) test -f "$FAKE/nft-fails" && exit 1; touch "$FAKE/table" ;;
 "delete table inet hfsnfs7") rm -f "$FAKE/table" ;;
 "-a list chains") cat "$FAKE/chains" 2>/dev/null || true ;;
 "list chain inet hfsnfs7 out") sed "s/@DROPS@/$(cat "$FAKE/drops")/" "$FAKE/nft-out" ;;
 esac''',
     'ping': LOG + 'exit 0',
-    'nc': LOG + 'cp "$FAKE/drops-probed" "$FAKE/drops"; exit 1',
+    'socat': LOG + 'cp "$FAKE/drops-probed" "$FAKE/drops"; exit 1',
     'timeout': 'shift; exec "$@"',
     'findmnt': 'exit 0',
 }
@@ -533,6 +573,23 @@ class Rocky(unittest.TestCase):
         self.assertIn('priority -300', nft)
         self.assertIn('oifname "%s" ip daddr 172.31.254.1 tcp sport 1-1023 tcp dport 32049 accept' % NIC_IF, nft)
 
+    def test_prep_net_parses_the_table_first(self):
+        """A table nft refuses stops the dry run too, before the journal."""
+        (self.r.fake / 'nft-refuses').touch()
+        for extra in ([], ['--apply']):
+            p = self.rk('prep-net', *extra)
+            self.assertEqual(p.returncode, 1, p.stdout)
+            self.assertIn('nft does not accept the table', p.stderr)
+        self.assertFalse((self.r.fake / 'table').exists())
+        self.assertNotIn('prep-net-nft', (self.keep / 'rocky.journal').read_text())
+
+    def test_prep_net_records_a_failed_load(self):
+        """An intent without a result would stop the next W0 (KEEP_PY)."""
+        (self.r.fake / 'nft-fails').touch()
+        p = self.rk('prep-net', '--apply')
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn('result prep-net-nft rc=1', (self.keep / 'rocky.journal').read_text())
+
     def test_prep_net_refuses_lower_priority_chains(self):
         (self.r.fake / 'chains').write_text(fx.FAULT_ANSWERS['nft chains (raw - 10)'])
         p = self.rk('prep-net', '--apply')
@@ -592,12 +649,13 @@ a = sys.argv[1:]
 def log(m):
     open(fake + '/homelabfs.log', 'a').write(m + '\\n')
 if a[0] == 'node-init':
-    os.makedirs(a[2], exist_ok=True); print(json.dumps({"node_id": "n1"})); sys.exit(0)
+    os.makedirs(os.environ.get('JAILROOT', '') + a[2], exist_ok=True); print(json.dumps({"node_id": "n1"})); sys.exit(0)
 if a[0] == 'volume-init':
     sys.exit(0)
 if a[0] == 'nfs-status':
     if os.path.exists(fake + '/status-mute'): sys.exit(1)
-    print(open(fake + '/status.json').read() if os.path.exists(fake + '/status.json') else '{"calls":1,"jukebox_replies":0,"dropped_replies":0}'); sys.exit(0)
+    print(open(fake + '/status.json').read() if os.path.exists(fake + '/status.json') else '{"calls":1,"jukebox_replies":0,"dropped_replies":0,"refused_connections":%d}'
+          % (int(open(fake + '/refused').read()) if os.path.exists(fake + '/refused') else 0)); sys.exit(0)
 refuse = '--refuse-all' in a
 open(fake + '/port', 'w').write(str(os.getpid()))
 def bye(code):
@@ -634,32 +692,37 @@ if os.path.exists(os.environ['FAKE'] + '/daemon-slow'):  # a loaded host: the ch
 '''
 SWAPINFO = ('test -f "$FAKE/swapinfo-fails" && exit 1; '
             'sed "s/@USED@/$(cat "$FAKE/swap-used")/" "$FAKE/swapinfo"')
-SOCKSTAT = ('cat "$FAKE/sockstat-header"; test -f "$FAKE/port" && '
-            'sed "s/@PID@/$(cat "$FAKE/port")/" "$FAKE/sockstat-daemon"; exit 0')
 
 
 # cat(1), which holds a dead-man tick at its decision point (task n65): with
-# FAKE/hold-tick, the first read of a heartbeat after FAKE/held is cleared
-# takes the value, marks FAKE/held and waits for FAKE/go before it answers.
+# FAKE/hold-tick-NAME (heartbeat, g8-deadline.start), the first read of the
+# volume's NAME after FAKE/held is cleared takes the value, marks FAKE/held and
+# waits for FAKE/go before it answers.
 CAT = '''for a; do f=$a; done
-case ${f-} in */heartbeat)
-	if [ -e "$FAKE/hold-tick" ] && mkdir "$FAKE/held" 2>/dev/null; then
-		v=$(/bin/cat "$@") || exit 1
-		while [ ! -e "$FAKE/go" ]; do /bin/sleep 0.02; done
-		: >"$FAKE/passed"
-		printf '%s\\n' "$v"
-		exit 0
+if [ -e "$FAKE/hold-tick-${f##*/}" ] && mkdir "$FAKE/held" 2>/dev/null; then
+	v=$(/bin/cat "$@") || exit 1
+	while [ ! -e "$FAKE/go" ]; do /bin/sleep 0.02; done
+	: >"$FAKE/passed"
+	printf '%s\\n' "$v"
+	exit 0
+fi
+exec /bin/cat "$@"'''
+# rm(1), which holds the first removal of a volume lock (task 4b5): with
+# FAKE/hold-rm it marks FAKE/rm-held and waits for FAKE/rm-go, then removes.
+RM = '''for a; do f=$a; done
+case ${f-} in */lock)
+	if [ -e "$FAKE/hold-rm" ] && mkdir "$FAKE/rm-held" 2>/dev/null; then
+		while [ ! -e "$FAKE/rm-go" ]; do /bin/sleep 0.02; done
 	fi ;;
 esac
-exec /bin/cat "$@"'''
-SERVE_FAKES = {'daemon': DAEMON, 'cat': CAT, 'sockstat': SOCKSTAT, 'swapinfo': SWAPINFO,
+exec /bin/rm "$@"'''
+SERVE_FAKES = {**F3_JAIL_FAKES, 'daemon': DAEMON, 'cat': CAT, 'rm': RM, 'swapinfo': SWAPINFO,
                'uuidgen': 'python3 -c "import uuid; print(str(uuid.uuid4()).upper())"'}  # any new UUID
 
 
 def serve_host(rig):
-    (rig.fake / 'sockstat-header').write_text(fx.RECORDED_FORMS['sockstat header'])
-    for name, key in (('swapinfo', 'swapinfo'), ('sockstat-daemon', 'sockstat daemon')):
-        (rig.fake / name).write_text(fx.NOT_RECORDED[key])
+    (rig.fake / 'swapinfo').write_text(fx.NOT_RECORDED['swapinfo'])
+    (rig.fake / 'bridge-hfsnfs').write_text(fx.NOT_RECORDED['ifconfig vm-hfsnfs'])
 
 
 class Serve(unittest.TestCase):
@@ -678,6 +741,7 @@ class Serve(unittest.TestCase):
         self.binary.chmod(0o700)
         (self.rundir / 'bin/nfs7-serve.sh').write_text(self.r.text)
         self.vol = self.rundir / 'w6'
+        model.ready_jail(self.r.fake, self.rundir)
         self.addCleanup(self.reap)
 
     def reap(self):
@@ -700,12 +764,20 @@ class Serve(unittest.TestCase):
         except (FileNotFoundError, ValueError):
             return False
 
-    def hold_tick(self):
-        """Hold the dead-man's next tick once it has read the heartbeat
-        (it holds the volume lock then); False if the dead-man ended."""
+    def arm_tick(self, name='heartbeat'):
+        """The next read of the volume's file NAME is held (CAT)."""
         for f in ('held', 'go', 'passed'):
             shutil.rmtree(self.r.fake / f, True) if f == 'held' else (self.r.fake / f).unlink(missing_ok=True)
-        (self.r.fake / 'hold-tick').touch()
+        (self.r.fake / ('hold-tick-' + name)).touch()
+
+    def disarm_tick(self):
+        for f in self.r.fake.glob('hold-tick-*'):
+            f.unlink(missing_ok=True)
+
+    def hold_tick(self, name='heartbeat'):
+        """Hold the dead-man's next tick once it has read NAME (it holds the
+        volume lock then); False if the dead-man ended."""
+        self.arm_tick(name)
         deadline = time.time() + 20
         while not (self.r.fake / 'held').exists():
             if not self.deadman_runs() or time.time() > deadline:
@@ -718,7 +790,7 @@ class Serve(unittest.TestCase):
         deadline = time.time() + 10
         while not (self.r.fake / 'passed').exists() and time.time() < deadline:
             time.sleep(0.02)
-        (self.r.fake / 'hold-tick').unlink(missing_ok=True)
+        self.disarm_tick()
 
     def during_held_tick(self, *args, need_tick=True):
         """ARGS (an --apply action) while a dead-man tick is held after its
@@ -847,6 +919,84 @@ class Serve(unittest.TestCase):
         self.assertIn('exit status 0', p.stdout)
         self.assertFalse((self.r.fake / 'port').exists())
         self.assertTrue((self.vol / 'deadman.stop').exists())
+
+    def test_a_gone_jail_is_refused_and_told_once(self):
+        """Fill r8: without the jail nothing starts, the port check does not
+        pass for a failed read, and the dead-man says it once and keeps
+        looking; with the jail back it starts refuse-all."""
+        self.init()
+        self.start()
+        state = (self.r.fake / 'jailmodel.json').read_text()
+        (self.r.fake / 'fault-netstat-j').touch()
+        self.assertIn('or netstat failed', self.sv('stop', '--apply', '--pin', 'clear').stdout)
+        self.assertIn('or netstat failed', self.sv('start', '--apply').stderr)
+        (self.r.fake / 'fault-netstat-j').unlink()
+        self.start()
+        (self.r.fake / 'jailmodel.json').unlink()  # the jail and its processes are gone
+        os.kill(int((self.r.fake / 'port').read_text()), 15)
+        time.sleep(1.5)
+        log = (self.rundir / 'watchdog.log').read_text()
+        self.assertEqual(log.count('jail hfsnfs7 is gone'), 1, log)
+        self.assertNotIn('refuse-all', self.log())
+        # launch itself refuses (review of r8, N8), before a lifetime is made.
+        lives = sorted(self.vol.glob('life-*'))
+        p = self.sv('hung', '--apply')
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('is absent: no server can start', p.stderr)
+        self.assertEqual(sorted(self.vol.glob('life-*')), lives)
+        (self.r.fake / 'jailmodel.json').write_text(state)
+        (self.vol / 'heartbeat').write_text('0\n')
+        deadline = time.time() + 15
+        while 'refuse-all' not in self.log() and time.time() < deadline:
+            time.sleep(0.2)
+        self.assertIn('refuse-all', self.log(), (self.rundir / 'watchdog.log').read_text())
+
+    def test_the_config_names_the_jails_paths(self):
+        """homelabfs takes no link in the config's directories, so they are
+        named from the jail's root; --config itself is the run's path."""
+        self.init()
+        c = json.loads((self.vol / 'config.json').read_text())
+        self.assertEqual((c['control_dir'], c['volume_dir'], c['mountpoint']), ('/w6/control', '/w6/volume', '/w6/fuse-unused'))
+        self.assertTrue((self.vol / 'control').is_dir(), 'node-init ran with the jail root')
+        self.start()
+        pid = (self.vol / 'life-1/server.pid').read_text().strip()
+        line = subprocess.run(['/bin/ps', '-ww', '-p', pid, '-o', 'command='], text=True, capture_output=True).stdout
+        self.assertIn('nfs-serve --config /var/tmp/hfs-nfs7-%s/w6/config.json' % RUN, line)
+
+    def freeze_deadman(self):
+        """SIGSTOP the dead-man while it does not hold the volume lock."""
+        pid = int((self.vol / 'deadman.pid').read_text())
+        self.addCleanup(lambda: alive(pid) and os.kill(pid, signal.SIGCONT))
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            os.kill(pid, signal.SIGSTOP)
+            time.sleep(0.05)
+            if not (self.vol / 'lock').exists():
+                return pid
+            os.kill(pid, signal.SIGCONT)
+            time.sleep(0.03)
+        self.fail('the dead-man always held the lock')
+
+    def test_cleanup_waits_for_the_dead_man(self):
+        """W1a removes its volume seconds after the stop: a dead-man still in
+        its poll would find its directory gone and loop on."""
+        self.init()
+        self.start()
+        pid = self.freeze_deadman()  # between two ticks: it cannot end by itself
+        self.assertEqual(self.sv('stop', '--apply', '--pin', 'clear').returncode, 0)
+        self.sv('mark', '--apply', '--passed')
+        out = self.r.tmp / 'cleanup.out'
+        p = self.r.spawn(out, 'cleanup', '--run', RUN, '--name', 'w6', '--apply', '--pin', 'clear')
+        time.sleep(1.5)
+        self.assertIsNone(p.poll(), 'cleanup did not wait: ' + out.read_text())
+        self.assertTrue(self.vol.exists())
+        os.kill(pid, signal.SIGCONT)
+        self.assertEqual(p.wait(timeout=60), 0, out.read_text())
+        self.assertFalse(self.vol.exists())
+        deadline = time.time() + 5  # it drops its PID file, then exits
+        while alive(pid) and Path('/proc/%d/stat' % pid).read_text().rsplit(')', 1)[1].split()[0] != 'Z':
+            self.assertLess(time.time(), deadline, 'the dead-man lives on without its volume')
+            time.sleep(0.05)
 
     def test_stop_pinned_then_refuse_all_keeps_the_port_answered(self):
         self.init()
@@ -999,6 +1149,191 @@ class Serve(unittest.TestCase):
         self.assertEqual((self.vol / 'lock/pid').read_text().strip(), str(os.getpid()))
         self.assertNotIn('TERM', self.log())
 
+    def retool(self, *edits):
+        """Change constants of the tool, in the staged copy too."""
+        for old, new in edits:
+            self.assertIn(old, self.r.text)
+            self.r.text = self.r.text.replace(old, new)
+        (self.rundir / 'bin/nfs7-serve.sh').write_text(self.r.text)
+
+    def wait_for(self, cond, seconds, why):
+        deadline = time.time() + seconds
+        while not cond():
+            self.assertLess(time.time(), deadline, why)
+            time.sleep(0.02)
+
+    def wd_log(self):
+        p = self.rundir / 'watchdog.log'
+        return p.read_text() if p.exists() else ''
+
+    def stale_lock(self):
+        """The lock of an action that died without its EXIT trap, put there
+        while no tick holds the lock. Returns its PID, which is gone."""
+        gone = subprocess.Popen(['true'])
+        gone.wait()
+        lock = self.vol / 'lock'
+        self.wait_for(lambda: self.try_mkdir(lock), 20, 'the dead-man always held the lock')
+        (lock / 'pid').write_text('%d\n' % gone.pid)
+        return gone.pid
+
+    def try_mkdir(self, d):
+        try:
+            d.mkdir()
+        except FileExistsError:
+            return False
+        return True
+
+    def test_two_contenders_on_one_stale_lock_never_both_hold_it(self):
+        """Task 4b5 (n65 review, non-blocking 1): stop and a dead-man tick find
+        the same dead PID. stop is held right before it removes the lock. If
+        the tick can remove it too, it takes its own lock, which stop then
+        removes: both act at once. The tick must not get the lock meanwhile."""
+        self.init()
+        self.start()
+        self.wait_for(self.deadman_runs, 10, 'no dead-man')
+        pid = self.freeze_deadman()  # stop meets the stale lock first
+        gone = self.stale_lock()
+        (self.r.fake / 'hold-rm').touch()
+        self.arm_tick()
+        out = self.r.tmp / 'stop.out'
+        p = self.r.spawn(out, 'stop', '--run', RUN, '--name', 'w6', '--apply', '--pin', 'clear')
+        self.wait_for((self.r.fake / 'rm-held').exists, 20, 'stop did not remove the stale lock')
+        os.kill(pid, signal.SIGCONT)
+        deadline = time.time() + 2  # ten polls of the dead-man
+        while not (self.r.fake / 'held').exists() and time.time() < deadline:
+            time.sleep(0.02)
+        ticked = (self.r.fake / 'held').exists()
+        if not ticked:
+            self.disarm_tick()
+        (self.r.fake / 'rm-go').touch()
+        if ticked:  # the tick is inside its look now: stop must not act
+            self.wait_for(lambda: p.poll() is not None or 'waiting for the lock' in out.read_text(), 30, out.read_text())
+            both = p.poll() is not None
+            self.let_go()
+            self.assertFalse(both, 'stop ran while a tick held the lock: two holders')
+        self.assertEqual(p.wait(timeout=60), 0, out.read_text())
+        self.assertFalse(ticked, 'the tick removed the lock that stop was removing')
+        self.assertEqual(out.read_text().count('stale lock of PID %d removed' % gone), 1, out.read_text())
+        self.wait_for(lambda: not self.deadman_runs(), 20, 'the dead-man did not end')
+        self.assertFalse((self.vol / 'lock.break').exists(), 'the removal left its own lock')
+
+    def test_a_lock_taken_since_the_look_is_not_removed(self):
+        """Task 4b5: the PID is read again inside the removal, so a contender
+        that lost the race does not remove the winner's lock."""
+        self.init()
+        gone = self.stale_lock()
+        (self.vol / 'lock/pid').write_text('%d\n' % os.getpid())
+        self.r.text = self.r.text.replace('\nmain "$@"\n', '''
+parse "$@"
+lock_break "$LIVE" || echo live-kept
+lock_break "$GONE" || echo other-kept
+cat "$VOL/lock/pid"
+echo "$GONE" >"$VOL/lock/pid"
+lock_break "$GONE" && [ ! -e "$VOL/lock" ] && echo removed
+''')
+        p = self.sv('stop', '--apply', env={'GONE': str(gone), 'LIVE': str(os.getpid())})
+        self.assertEqual(p.stdout, 'live-kept\nother-kept\n%d\nremoved\n' % os.getpid(), p.stderr)
+        self.assertFalse((self.vol / 'lock.break').exists())
+
+    def test_a_dead_removal_fails_closed(self):
+        """Task 4b5: a removal killed half way leaves lock.break. Nobody
+        removes the stale lock then; the action fails and says why."""
+        self.retool(('\nLOCK_S=$((2 * GRACE_S + READY_S + 10))\n', '\nLOCK_S=1\n'))
+        self.init()
+        self.stale_lock()
+        (self.vol / 'lock.break').mkdir()
+        p = self.sv('start', '--apply')
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn('not removed: inspect it', p.stderr)
+        self.assertIn('lock.break', p.stderr)
+        self.assertTrue((self.vol / 'lock').exists() and (self.vol / 'lock.break').exists())
+        self.assertNotIn('serve', self.log())
+
+    def test_a_stuck_lock_is_reported_once_by_the_dead_man(self):
+        """Task 4b5 (non-blocking 2): a lock with no PID, or with a reused
+        one, makes every tick skip its look. The dead-man says so once per
+        holder after LOCK_S, never for a short hold, and acts again as soon as
+        the lock is free."""
+        self.retool(('\nLOCK_S=$((2 * GRACE_S + READY_S + 10))\n', '\nLOCK_S=2\n'))
+        self.init()
+        self.start()
+        self.wait_for(self.deadman_runs, 10, 'no dead-man')
+        self.wait_for(lambda: self.try_mkdir(self.vol / 'lock'), 20, 'the dead-man always held the lock')  # killed before its PID
+        (self.vol / 'heartbeat').write_text('0\n')
+        time.sleep(0.8)
+        self.assertNotIn('dead-man', self.wd_log(), 'a short hold is no stuck lock')
+        self.wait_for(lambda: 'lock held' in self.wd_log(), 10, 'no WATCHDOG line for a lock with no PID')
+        self.assertIn('(PID none)', self.wd_log())
+        time.sleep(2.5)
+        self.assertEqual(self.wd_log().count('lock held'), 1, self.wd_log())
+        self.assertNotIn('USR1', self.log(), 'the tick acted without the lock')
+        (self.vol / 'lock/pid').write_text('%d\n' % os.getpid())  # another holder: said again
+        self.wait_for(lambda: '(PID %d)' % os.getpid() in self.wd_log(), 10, 'no WATCHDOG line for a reused PID')
+        self.assertEqual(self.wd_log().count('lock held'), 2, self.wd_log())
+        shutil.rmtree(self.vol / 'lock')
+        self.wait_for(lambda: 'USR1' in self.log(), 10, 'the dead-man did not act once the lock was free')
+
+    def test_every_action_waits_for_the_lock_and_fails_closed(self):
+        """Task 4b5 (non-blocking 3 and 5): fail, hold, hung, release and
+        cleanup take the volume lock too. Held by a live PID, each fails
+        after LOCK_S with nothing signalled, started, released or removed."""
+        self.retool(('\nLOCK_S=$((2 * GRACE_S + READY_S + 10))\n', '\nLOCK_S=1\n'))
+        self.init()
+        self.start()
+        (self.vol / 'deadman.stop').write_text('test\n')  # no tick takes the lock below
+        self.wait_for(lambda: not self.deadman_runs() and not (self.vol / 'lock').exists(), 10, 'the dead-man did not end')
+        os.kill(int((self.vol / 'life-1/server.pid').read_text()), signal.SIGTERM)  # cleanup's own rule: no lifetime
+        self.wait_for((self.vol / 'life-1/server.exit').exists, 10, 'the daemon did not end')
+        self.assertEqual(self.sv('mark', '--apply', '--passed').returncode, 0)
+        before = self.log()
+        (self.vol / 'lock').mkdir()
+        (self.vol / 'lock/pid').write_text('%d\n' % os.getpid())
+        for args in (('fail',), ('hold',), ('hung',), ('release',), ('cleanup', '--pin', 'clear')):
+            with self.subTest(args[0]):
+                p = self.sv(*args, '--apply')
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn('not removed: inspect it', p.stderr)
+        self.assertEqual(self.log(), before)
+        self.assertFalse((self.vol / 'released').exists())
+        self.assertEqual([d.name for d in self.vol.glob('life-*')], ['life-1'])
+
+    def test_release_against_a_tick_at_the_end_of_the_g8_window(self):
+        """Task 4b5 (non-blocking 3): the tick has seen that no release came
+        and is about to start refuse-all when release arrives. release waits
+        for it: whatever the tick starts is there when release returns, and
+        nothing starts after that."""
+        self.init()
+        self.start()
+        self.assertEqual(self.sv('stop', '--apply', '--pin', 'held', '--g8').returncode, 0)
+        self.assertTrue(self.hold_tick('g8-deadline.start'), 'no tick in the G8 window')
+        time.sleep(2.1)  # the window (2 s here) is over; the held tick took its time before
+        self.let_go()
+        self.assertTrue(self.hold_tick('g8-deadline.start'), 'no tick at the end of the window')
+        out = self.r.tmp / 'release.out'
+        p = self.r.spawn(out, 'release', '--run', RUN, '--name', 'w6', '--apply')
+        self.wait_for(lambda: p.poll() is not None or 'waiting for the lock' in out.read_text(), 30, 'release hangs')
+        early = p.poll() is not None
+        self.let_go()
+        self.assertEqual(p.wait(timeout=60), 0, out.read_text())
+        lives = sorted(d.name for d in self.vol.glob('life-*'))
+        self.wait_for(lambda: not self.deadman_runs(), 20, 'the dead-man did not end')
+        self.assertFalse(early, 'release did not wait for the tick')
+        self.assertEqual(sorted(d.name for d in self.vol.glob('life-*')), lives, 'a lifetime started after the release')
+
+    def test_a_dead_man_without_its_volume_ends(self):
+        """Task 4b5 (non-blocking 5): with its volume gone no tick can take
+        the lock or see deadman.stop, so the dead-man looped for good."""
+        self.init()
+        self.start()
+        self.wait_for(self.deadman_runs, 10, 'no dead-man')
+        pid = self.freeze_deadman()
+        self.assertEqual(self.sv('stop', '--apply', '--pin', 'clear').returncode, 0)
+        self.vol.rename(self.r.tmp / 'gone')
+        os.kill(pid, signal.SIGCONT)
+        self.wait_for(lambda: not alive(pid) or Path('/proc/%d/stat' % pid).read_text().rsplit(')', 1)[1].split()[0] == 'Z',
+                      5, 'the dead-man lives on without its volume')
+        self.assertIn('dead-man: no volume', self.wd_log())
+
     def test_start_right_after_a_clean_stop_keeps_a_dead_man(self):
         """W6's stop_clean then life: whether the told-to-end dead-man has
         ended or not, the new lifetime has one that ticks."""
@@ -1100,6 +1435,7 @@ class Serve(unittest.TestCase):
 # --- nfs7-client.sh ----------------------------------------------------------------------
 
 CLIENT_FAKES = {
+    'nft': LOG + 'test -f "$FAKE/table" || exit 1; sed "s/@DROPS@/$(cat "$FAKE/drops")/" "$FAKE/nft-out"',
     'nsenter': LOG + 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"',
     'timeout': 'shift; exec "$@"',
     'mount': LOG + 'for a; do last=$a; done; sed "s#@MNT@#$last#" "$FAKE/mountinfo-pin" >> "$FAKE/holder-mountinfo"',
@@ -1112,6 +1448,8 @@ class Client(unittest.TestCase):
     def setUp(self):
         self.r = Rig(self, 'nfs7-client.sh', CLIENT_FAKES, base='/var/tmp')
         (self.r.fake / 'mountinfo-pin').write_text(fx.NOT_RECORDED['mountinfo pin'])
+        (self.r.fake / 'nft-out').write_text(fx.NOT_RECORDED['nft out chain (C)'])
+        (self.r.fake / 'table').touch()  # W5c loaded it
         self.rundir = self.r.root / ('var/tmp/hfs-nfs7-%s' % RUN)
         (self.rundir / 'bin').mkdir(parents=True)
         self.rundir.chmod(0o700)
@@ -1190,6 +1528,29 @@ class Client(unittest.TestCase):
         self.assertIn('must be refused', p.stderr)
         self.assertIn('noresvport', '\n'.join(p.calls))
 
+    def refused_probe(self, counted):
+        """The probe with a mount that fails; COUNTED: W5c's out chain counts it."""
+        count = 'cp "$FAKE/drops-probed" "$FAKE/drops"; ' if counted else ''
+        (self.r.bin / 'mount').write_text('#!/bin/sh\n' + LOG + count + 'exit 32\n')
+        return self.cl('refusal-probe', '--apply')
+
+    def test_refusal_probe_needs_a_counted_drop(self):
+        """r7 review B2: W5c's table drops the probe on Rocky, so the proof
+        is Rocky's own counter; a mount that fails otherwise proves nothing."""
+        p = self.refused_probe(counted=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn('PASS refusal-probe (mount refused, out drops 0 -> 1)', p.stdout)
+        p = self.refused_probe(counted=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('did not rise (1 -> 1)', p.stderr)
+
+    def test_refusal_probe_needs_the_table(self):
+        (self.r.fake / 'table').unlink()
+        p = self.refused_probe(counted=True)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("W5c's table is not loaded", p.stderr)
+        self.assertFalse([c for c in p.calls if c.startswith('mount ')])
+
     def test_workload_runs_in_the_namespace(self):
         p = self.cl('workload', '--mnt', 'a', '--other', 'b', '--apply', '--', 'put', '--size', '4096')
         self.assertEqual(p.returncode, 0, p.stderr)
@@ -1238,9 +1599,9 @@ READ_ONLY_CALLS = [
     r'vm list', r'vm switch list', r'ifconfig \S+', r'sysrc -f \S+ (-n \S+|-a)', r'sha256 -q \S+',
     r'sysctl( -n)? [a-z_.]+', r'pfctl( -a \S+)? -s \S+', r'rpm -q .*', r'dnf .*--assumeno.*',
     r'dnf history (info|list).*', r'needs-restarting -r', r'systemctl (is-active|is-enabled|show|status) .*',
-    r'ss -Hlntu .*',
+    r'ss -Hlntu .*', r'jls( -j \S+)? (path|jid|name)', r'netstat -j \S+ -an -p tcp', r'jexec \S+ \S+/bin/homelabfs nfs-status --config \S+',
     r'ip (-o link show|-o -4 addr show dev \S+|-br .*|route get \S+|route show default)', r'nmcli -t( -f [A-Z,]+)? connection show',
-    r'nft (list table inet hfsnfs7|-a list chains|list chain inet hfsnfs7 out)',
+    r'nft (list table inet hfsnfs7|-a list chains|list chain inet hfsnfs7 out|-c -f -)',
 ]
 
 

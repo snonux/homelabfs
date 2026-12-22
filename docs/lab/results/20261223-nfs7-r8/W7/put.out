@@ -1,0 +1,20 @@
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py put --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a --file w7.bin --size 1048576
+PROGRESS put 1 create ok 11.9
+PROGRESS put 2 write ok 0.1
+PROGRESS put 3 write ok 0.1
+PROGRESS put 4 write ok 0.1
+PROGRESS put 5 write ok 0.1
+PROGRESS put 6 write ok 0.1
+PROGRESS put 7 write ok 0.1
+PROGRESS put 8 write ok 0.0
+PROGRESS put 9 write ok 0.1
+PROGRESS put 10 write ok 0.1
+PROGRESS put 11 write ok 0.1
+PROGRESS put 12 write ok 0.1
+PROGRESS put 13 write ok 0.0
+PROGRESS put 14 write ok 0.1
+PROGRESS put 15 write ok 0.0
+PROGRESS put 16 write ok 0.1
+PROGRESS put 17 write ok 0.0
+PROGRESS put 18 fsync ok 90.2
+RESULT {"mutations": 17, "ok": true, "operations": 18, "sha256": "975851722e727e08f7431838e95f2481487841b0da7385aed42299c7228b3408", "workload": "put"}

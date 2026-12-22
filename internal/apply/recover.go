@@ -114,8 +114,17 @@ func recoverInto(ctx context.Context, s *storage.Store, rec index.Checkpoint, so
 		return Result{}, err
 	}
 	point(failpoint.RecoverSuffixMeasured)
+	// S6b: U1, the guard checks and the guard put, before anything of the
+	// redo is written and before the service's writer appends a frame.
 	seen, err := keptIdentities(h, through)
 	if err != nil {
+		return Result{}, err
+	}
+	plan, err := suffixPlan(h, through, seen, config.Storage.Volume)
+	if err != nil {
+		return Result{}, err
+	}
+	if err = s.BeginRedo(ctx, plan); err != nil {
 		return Result{}, err
 	}
 	result := Result{Store: s, Slots: rec.Through.Slots, Applied: h.entries[h.selected[through]].Reference}
@@ -125,7 +134,13 @@ func recoverInto(ctx context.Context, s *storage.Store, rec index.Checkpoint, so
 	if err = s.RecoverDone(ctx); err != nil {
 		return Result{}, err
 	}
-	point(failpoint.RecoverServing)
+	// An error here fails the start after the redo commit (S6b: the
+	// in-process power cut after P+1; the harness only blocks here).
+	if fp := config.Storage.Failpoints; fp != nil {
+		if err = fp.Hit(ctx, failpoint.RecoverServing); err != nil {
+			return Result{}, err
+		}
+	}
 	result.selection, result.history, result.config, result.progress, result.seen = selection, h, config, progress, seen
 	return result, nil
 }

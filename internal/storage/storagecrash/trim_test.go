@@ -3,6 +3,7 @@ package storagecrash
 import (
 	"context"
 	"errors"
+	"expvar"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -37,10 +38,10 @@ func trimCases() []crashCase {
 	}
 	// A kill after a payload's sum update, after trims: file and sums
 	// agree, the redo ends in the journal's state. A kill between the
-	// pwrite and the sum update is not a case here: with Trim on it leaves
-	// a volume that refuses to open (S6a; TestTrimKillMidRewriteFailsClosed).
+	// pwrite and the sum update is TestTrimKillMidRewriteReopens (S6b: the
+	// merge rule accepts the torn block).
 	for _, k := range []uint64{4, 31} {
-		cs = append(cs, crashCase{Hook: failpoint.StorageSumUpdated, Nth: k, Arm: armLive, Seed: 3, Ops: 140, Reuse: true, Trim: true})
+		cs = append(cs, crashCase{Hook: failpoint.StorageSumUpdated, Nth: k, Arm: armLive, Seed: 3, Ops: 140, Reuse: true, Trim: true, Unverified: "none"}) // E2
 	}
 	for _, h := range []failpoint.Name{failpoint.RecoverIndexOpened, failpoint.RecoverAnchored, failpoint.RecoverRedoCommitted, failpoint.RecoverServing} {
 		cs = append(cs, crashCase{Hook: h, Nth: 1, Arm: armRecover, CutNth: 97, Seed: 1, Ops: ops, Reuse: true, Trim: true})
@@ -479,25 +480,23 @@ func TestTrimStartLine(t *testing.T) {
 	}
 }
 
-// TestTrimKillMidRewriteFailsClosed (S6a, the split of review k55s6 round
-// 3): a kill between a payload pwrite and its sum update, after trims,
-// leaves a block no sum covers. The redo does not merge it, and with a
-// floor set there is no genesis to rebuild from: the start fails closed.
-// No service, no new workspace, the killed one preserved, and the start
-// line names the refusal. This is why Trim stays off outside tests until
-// S6b (the torn-block exception with a durable L0).
-func TestTrimKillMidRewriteFailsClosed(t *testing.T) {
+// TestTrimKillMidRewriteReopens (S6b commit 7; was S6a's
+// TestTrimKillMidRewriteFailsClosed): a kill between a payload pwrite and
+// its sum update, after trims, leaves a block no sum covers. With S6b's
+// merge rule the redo accepts the torn block (its kept bytes are below
+// L0, Lpass and this pass's cut), records it, and the volume opens in the
+// model's state. The count shows in the status, the start line and the
+// expvar counter (M2a-c).
+func TestTrimKillMidRewriteReopens(t *testing.T) {
 	for _, k := range []uint64{4, 31} {
 		t.Run(fmt.Sprintf("hit=%d", k), func(t *testing.T) {
 			v := format(t, t.TempDir())
 			v.Reuse, v.Trim = true, true
-			c := crashCase{Hook: failpoint.StoragePayloadWritten, Nth: k, Arm: armLive, Seed: 3, Ops: 140, Reuse: true, Trim: true}
+			// In lockstep, so the kept record names a floor by then.
+			c := crashCase{Hook: failpoint.StoragePayloadWritten, Nth: k, Arm: armLive, Seed: 3, Ops: 140, Reuse: true, Trim: true, Lockstep: true}
 			rep, err := crash(t, v, c)
 			if err != nil || !rep.killed {
 				t.Fatalf("hit %d: killed %v, %v", k, rep.killed, err)
-			}
-			if len(journalFiles(t, v)) == 0 {
-				t.Fatal("no journal")
 			}
 			before := latestWorkspace(v.Base)
 			var lines []string
@@ -505,22 +504,28 @@ func TestTrimKillMidRewriteFailsClosed(t *testing.T) {
 			defer n.close()
 			n.v.Reuse = true
 			n.c.Logf = func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
-			err = n.start(0)
-			if err == nil || n.service != nil {
-				t.Fatalf("a volume killed mid-rewrite with Trim on opened: %v", err)
+			if err = n.start(0); err != nil {
+				t.Fatalf("a volume killed mid-rewrite with Trim on did not open: %v", err)
 			}
-			if !errors.Is(err, storage.ErrReuseRefused) && !errors.Is(err, storage.ErrIntegrity) {
-				t.Fatalf("start failed for another reason: %v", err)
-			}
-			t.Logf("refused: %v", err)
 			if got := latestWorkspace(v.Base); got != before {
-				t.Fatalf("workspaces %d -> %d: a rebuild ran with a floor set", before, got)
+				t.Fatalf("workspaces %d -> %d", before, got)
 			}
-			if err = checkPreserved(v, before+1); err != nil {
+			ops := c.script()
+			model, _, err := ackedModel(ops, rep)
+			if err != nil {
 				t.Fatal(err)
 			}
-			if len(lines) != 1 || !strings.Contains(lines[0], "reused=false") || strings.Contains(lines[0], `refused=""`) {
-				t.Fatalf("start line %q", lines)
+			if _, _, err = judge(c, n, ops, rep.inFlight, model); err != nil {
+				t.Fatal(err)
+			}
+			st := n.service.Reuse()
+			start := lines[len(lines)-1]
+			want := fmt.Sprintf(" redo_unverified=%d ", st.RedoUnverified)
+			if !st.Reused || st.RedoUnverified == 0 || len(st.RedoRecords) == 0 || !strings.Contains(start, want) {
+				t.Fatalf("status %+v, start line %q", st, start)
+			}
+			if got := expvar.Get("homelabfs_redo_unverified"); got == nil || got.String() != fmt.Sprint(st.RedoUnverified) {
+				t.Fatalf("expvar %v, want %d", got, st.RedoUnverified)
 			}
 		})
 	}

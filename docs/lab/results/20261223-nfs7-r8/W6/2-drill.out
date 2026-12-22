@@ -1,0 +1,20 @@
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py drill --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PROGRESS drill 1 create ok 9.5
+PROGRESS drill 2 write ok 0.0
+PROGRESS drill 3 write ok 0.0
+PROGRESS drill 4 write ok 0.0
+PROGRESS drill 5 write ok 0.0
+PROGRESS drill 6 write ok 0.0
+PROGRESS drill 7 write ok 0.1
+PROGRESS drill 8 write ok 0.1
+PROGRESS drill 9 write ok 0.0
+PROGRESS drill 10 write ok 0.0
+PROGRESS drill 11 write ok 0.1
+PROGRESS drill 12 write ok 0.1
+PROGRESS drill 13 write ok 0.1
+PROGRESS drill 14 write ok 0.1
+PROGRESS drill 15 write ok 0.0
+PROGRESS drill 16 write ok 0.0
+PROGRESS drill 17 write ok 0.0
+PROGRESS drill 18 fsync ok 97.1
+RESULT {"mutations": 17, "ok": true, "operations": 18, "sha256": "877d976c8b12e43b9c1aade45d1b187f01aec9d2a16f071f0d67f317717559a5", "workload": "drill"}
