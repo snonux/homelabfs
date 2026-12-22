@@ -1,0 +1,54 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: homelabfs-csi-controller
+  namespace: homelabfs-csi
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: homelabfs-csi-controller
+  template:
+    metadata:
+      labels:
+        app: homelabfs-csi-controller
+    spec:
+      serviceAccountName: homelabfs-csi-controller
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        homelabfs.buetow.org/canary: "true"
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: controller
+          image: ${DRIVER_IMAGE}
+          command: [/homelabfs-csi]
+          args:
+            - controller
+            - --endpoint=unix:///run/homelabfs-csi/csi.sock
+            - --views=/config/views.json
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - {name: socket, mountPath: /run/homelabfs-csi}
+            - {name: config, mountPath: /config, readOnly: true}
+      volumes:
+        - name: socket
+          emptyDir: {}
+        - name: config
+          configMap:
+            name: homelabfs-csi
+            items:
+              - {key: views.json, path: views.json}

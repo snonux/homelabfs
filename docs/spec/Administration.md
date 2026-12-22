@@ -12,7 +12,8 @@ cluster recovery, emergency activation, membership changes, fencing, host/VM
 lifecycle, history loss or snapshot restoration. Unrecognized control operations
 are denied and audited, including requests from the daemon owner. The snapshot
 barrier operations are admitted only with their opt-in hook
-([W10](#snapshot-barrier-operations-sn08-reserved)); no daemon command sets it.
+([W10](#snapshot-barrier-operations-sn08-reserved)), which only
+`replication-serve` with `all_origin_snapshot_holder` sets.
 
 The representation-only [normal3 observation codec](Normal-format.md#transport-and-observation-seams)
 keeps complete origin/frontier identities and explicit unknown cuts. It is a
@@ -549,8 +550,10 @@ operation: denied and audited with one `denied` event, the Read-level names
 included (`TestSnapshotHookAbsentKeepsAdmin10`); with document fields such a
 request is an `invalid request` without an event. With the hook
 (`barrier.Service`, `internal/admin/snapshot_serve.go`) the first four rows are
-served; `rollback-preview` and `backup-release` stay denied. No daemon command
-sets the hook: the closure gate a barrier needs does not exist yet.
+served; `rollback-preview` and `backup-release` stay denied. `replication-serve`
+sets the hook with `all_origin_snapshot_holder`
+([9b5](Backup-policy.md#daemon-wiring-decisions-9b5)); it still refuses every
+request with `barrier-conflict`, because it has no checkpoint producer.
 
 | Operation | Level | Audit once admitted |
 | --- | --- | --- |
