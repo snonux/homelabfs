@@ -2,10 +2,12 @@ package storagecrash
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"strconv"
@@ -14,8 +16,11 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
+	"git.buetow.org/homelabfs/internal/apply"
 	"git.buetow.org/homelabfs/internal/failpoint"
+	"git.buetow.org/homelabfs/internal/storage"
 )
 
 const childEnv = "HFS_STORAGECRASH_CHILD"
@@ -35,12 +40,111 @@ type child struct {
 	mu   sync.Mutex
 	pipe *os.File
 	// inFlight is true between a mutating command's "S" and its "A".
-	inFlight    atomic.Bool
-	armed       bool
+	inFlight atomic.Bool
+	armed    bool
+	// op is the index of the op whose mutating command is in flight.
+	op          atomic.Int64
 	segmentOn   atomic.Bool
 	segmentHits atomic.Uint64
 	// hold is a SlowCommit case's held commit (holdCommit).
 	hold *failpoint.Activation
+	// step is a Lockstep case's pace; nil without it.
+	step *lockstep
+	// frames counts the redo's applies of a case with AtFrame.
+	frames uint64
+}
+
+// lockstep makes a child's commits a function of its script alone (task
+// db5). The worker starts each apply, and the client each command, only
+// when no commit is pending (and, for the client, the last floor's trim is
+// done), so every cut, record and floor falls at the same command on any
+// disk or CPU. From the first frame of op Hold on, commits are held at
+// commit-flushed: the kept record stays the last one before that frame,
+// and every frame from it on is in the suffix.
+type lockstep struct {
+	ctl           *failpoint.Control
+	cuts, dropped *failpoint.Activation
+	// held stops the waits: a commit is held from here to the kill. Set by
+	// the worker (Hold) or by the client between two commands (held arm).
+	held bool
+}
+
+// lockstepWait bounds a wait for the committer: a stuck one fails the
+// child, never the assertion of a case.
+const lockstepWait = 2 * time.Minute
+
+func newLockstep(ctl *failpoint.Control) (*lockstep, error) {
+	l := &lockstep{ctl: ctl}
+	for _, p := range []struct {
+		name failpoint.Name
+		to   **failpoint.Activation
+	}{{failpoint.StorageCut, &l.cuts}, {failpoint.StorageLayerDropped, &l.dropped}} {
+		// A rule that never fires, to count the hits.
+		a, err := ctl.Enable(p.name, failpoint.Rule{Action: failpoint.Block, Nth: math.MaxUint64})
+		if err != nil {
+			return nil, err
+		}
+		*p.to = a
+	}
+	return l, nil
+}
+
+// wait returns once ready does; what names it in the failure.
+func (l *lockstep) wait(what string, ready func() bool) {
+	for began := time.Now(); !ready(); time.Sleep(50 * time.Microsecond) {
+		if time.Since(began) > lockstepWait {
+			panic("lockstep: " + what)
+		}
+	}
+}
+
+// idle reports that every cut layer is committed and dropped.
+func (l *lockstep) idle() bool { return l.dropped.Hits() == l.cuts.Hits() }
+
+// beforeApply runs on the worker right before each apply.
+func (ch *child) beforeApply() {
+	l := ch.step
+	if l == nil || l.held {
+		return
+	}
+	l.wait("a commit before an apply", l.idle)
+	if ch.c.Hold == 0 || !ch.inFlight.Load() || ch.op.Load() < int64(ch.c.Hold) {
+		return
+	}
+	l.held = true
+	if _, err := l.ctl.Enable(failpoint.StorageCommitFlushed, failpoint.Rule{Action: failpoint.Block}); err != nil {
+		panic(err)
+	}
+	// With a commit held, the worker would wait for ever at the hard
+	// limit, or in a reclaim (it needs the commit of the object's writes):
+	// the case's Hold is too far before its kill.
+	time.AfterFunc(lockstepWait, func() {
+		panic(fmt.Sprintf("lockstep: no kill by op %d with commits held since op %d", ch.op.Load(), ch.c.Hold))
+	})
+	full, err := l.ctl.Enable(failpoint.StorageHardLimitWait, failpoint.Rule{Action: failpoint.Block, Nth: 1})
+	if err != nil {
+		panic(err)
+	}
+	go func() {
+		<-full.Triggered()
+		panic(fmt.Sprintf("lockstep: the hard limit is reached at op %d with commits held since op %d", ch.op.Load(), ch.c.Hold))
+	}()
+}
+
+// afterOp runs on the client after each command of the script.
+func (ch *child) afterOp() {
+	l := ch.step
+	if l == nil || l.held {
+		return
+	}
+	l.wait("a commit after a command", l.idle)
+	if !ch.c.Trim {
+		return
+	}
+	floor := storage.MarkSequence(ch.n.service.Status().Catalog.Floor)
+	l.wait("a trim after a command", func() bool {
+		return storage.MarkSequence(ch.n.service.Trim().Anchor) >= floor
+	})
 }
 
 // report writes one line to the parent and tracks the command in flight.
@@ -75,10 +179,15 @@ func TestCrashChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	ch := newChild(t, spec)
-	if ch.c.Arm == armRestart || ch.c.Arm == armRecover {
-		ch.arm()
+	if ch.c.Arm == armRestart || redoArm(ch.c.Arm) {
+		if ch.c.AtFrame == 0 {
+			ch.arm()
+		}
 		if err := ch.n.start(latestWorkspace(spec.Volume.Base) + 1); err != nil {
 			t.Fatal(err)
+		}
+		if ch.c.Serve {
+			ch.serve()
 		}
 	} else {
 		ch.workload()
@@ -98,12 +207,42 @@ func TestCrashChild(t *testing.T) {
 func newChild(t *testing.T, spec childSpec) *child {
 	reg, ctl := failpoint.NewForTesting()
 	ch := &child{t: t, c: spec.Case, ctl: ctl, pipe: os.NewFile(3, "report")}
+	if ch.c.S6a {
+		if _, err := ctl.Enable(failpoint.StorageGuardSkip, failpoint.Rule{Action: failpoint.ReturnError, Err: errors.New("S6a binary: no guard")}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if d := ch.c.SlowWorker; d > 0 {
 		if _, err := ctl.Enable(failpoint.ApplyBeforeApply, failpoint.Rule{Action: failpoint.Sleep, Duration: d}); err != nil {
 			t.Fatal(err)
 		}
 	}
+	if ch.c.Interval != 0 {
+		spec.Volume.Interval = ch.c.Interval
+	}
 	ch.n = attach(t, spec.Volume, reg)
+	if ch.c.AtFrame != 0 {
+		hook := ch.n.c.Apply.Hook
+		ch.n.c.Apply.Hook = func(ctx context.Context, b apply.Boundary) error {
+			if b == apply.BeforeApply {
+				ch.armAtFrame()
+			}
+			return hook(ctx, b)
+		}
+	}
+	if ch.c.Lockstep {
+		var err error
+		if ch.step, err = newLockstep(ctl); err != nil {
+			t.Fatal(err)
+		}
+		hook := ch.n.c.Apply.Hook
+		ch.n.c.Apply.Hook = func(ctx context.Context, b apply.Boundary) error {
+			if b == apply.BeforeApply {
+				ch.beforeApply()
+			}
+			return hook(ctx, b)
+		}
+	}
 	ch.n.c.Segment.Failpoint = func(stage string) error {
 		if ch.segmentOn.Load() && "segment."+stage == string(ch.c.Hook) && ch.segmentHits.Add(1) == ch.c.Nth {
 			ch.kill()
@@ -121,19 +260,54 @@ func (ch *child) workload() {
 	if err := ch.n.start(1); err != nil {
 		t.Fatal(err)
 	}
-	if c.Arm == armLive {
+	ops := c.script()
+	target := armOp(c.Label, ops)
+	tear := tears(ops)
+	if c.Arm == armLive && c.Label != "close" && c.Label != "tail" && target < 0 {
 		ch.arm()
 	}
-	for i, o := range script(c.Seed, c.Ops) {
+	for i, o := range ops {
+		if c.Prefix != "" {
+			o.Name = c.Prefix + o.Name
+			if o.To != "" {
+				o.To = c.Prefix + o.To
+			}
+		}
 		at := strconv.Itoa(i)
-		err := ch.n.run(o, func(s string) { ch.report(s + " " + at) }, func() {
-			if c.Arm == armReap {
+		if c.Arm == armRestartAfterClean && i == c.Ops-restartTail {
+			if err := ch.n.stop(); err != nil {
+				t.Fatal(err)
+			}
+			ch.arm()
+			if err := ch.n.start(2); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.Arm == armHeld && tear[i] && o.Kind == "write" || c.Arm == armHeldTruncate && tear[i] && o.Kind == "truncate" {
+			ch.holdWorker()
+		}
+		err := ch.n.run(o, func(s string) {
+			if s == "S" {
+				ch.op.Store(int64(i))
+			}
+			if s == "S" && c.Arm == armLive && i == target {
+				ch.arm() // a label naming an op (armOp): at its mutating command
+			}
+			ch.report(s + " " + at)
+		}, func() {
+			// Label "tail" arms before the release of the reap
+			// workload's last op (reapTail).
+			if c.Arm == armReap || c.Label == "tail" && i == len(ops)-1 {
 				ch.arm()
 			}
 		})
 		if err != nil {
 			t.Fatalf("op %d (%v): %v", i, o, err)
 		}
+		ch.afterOp()
+	}
+	if c.Label == "close" {
+		ch.arm() // the kill comes in the clean stop after this
 	}
 	if c.Arm == armReplay {
 		if err := ch.n.stop(); err != nil {
@@ -144,6 +318,53 @@ func (ch *child) workload() {
 			t.Fatal(err)
 		}
 	}
+}
+
+// serve is a Serve case's second child after its redo committed P+1: it
+// runs the rest of the script, from the command after the entry's
+// in-flight one (whose durable frame the redo applied).
+func (ch *child) serve() {
+	ops := ch.c.script()
+	for i := ch.c.From; i < len(ops); i++ {
+		if err := ch.n.run(ops[i], func(s string) { ch.report(s + " " + strconv.Itoa(i)) }, func() {}); err != nil {
+			ch.t.Fatalf("op %d (%v) after the redo: %v", i, ops[i], err)
+		}
+		ch.afterOp()
+	}
+}
+
+// holdWorker is the held arm, called right before the first op whose redo
+// must mismatch once a record names a floor. A held case is in lockstep,
+// so no commit is pending. The op's open is an apply and cuts (at
+// intervalBytes every apply does): that commit is held at its first stage.
+// When the op's own apply is held between its payload change and its sums,
+// the commit is let go to the case's point, and the kill comes there with
+// the worker still held.
+func (ch *child) holdWorker() {
+	if ch.step.held || storage.MarkSequence(ch.n.service.Status().Catalog.Floor) == 0 {
+		return
+	}
+	held := failpoint.StoragePayloadWritten
+	if ch.c.Arm == armHeldTruncate {
+		held = failpoint.StorageTruncateCut
+	}
+	block := func(p failpoint.Name) *failpoint.Activation {
+		a, err := ch.ctl.Enable(p, failpoint.Rule{Action: failpoint.Block, Nth: 1})
+		if err != nil {
+			panic(err)
+		}
+		return a
+	}
+	ch.step.held = true
+	commit, worker, point := block(failpoint.StorageCommitFlushed), block(held), block(ch.c.Hook)
+	time.AfterFunc(lockstepWait, func() { panic("held: the worker or its commit did not get to its point") })
+	go func() {
+		<-commit.Triggered()
+		<-worker.Triggered()
+		commit.Release()
+		<-point.Triggered()
+		ch.kill()
+	}()
 }
 
 // arm enables the kill at the case's hook once.
@@ -160,6 +381,34 @@ func (ch *child) arm() {
 		ch.segmentOn.Store(true)
 	case ch.c.InFlight || ch.c.SlowCommit:
 		go ch.killInTurn()
+	case ch.c.Label == "after-accept":
+		// A2, A3: kill at the hook's first hit after the redo accepted a
+		// torn block (recover.torn-merged), before its record commits.
+		merged, err := ch.ctl.Enable(failpoint.RecoverTornMerged, failpoint.Rule{Action: failpoint.Block, Nth: 1})
+		if err != nil {
+			ch.t.Fatal(err)
+		}
+		go func() {
+			<-merged.Triggered()
+			a, err := ch.ctl.Enable(ch.c.Hook, failpoint.Rule{Action: failpoint.Block, Nth: 1})
+			if err != nil {
+				panic(err)
+			}
+			merged.Release()
+			<-a.Triggered()
+			ch.kill()
+		}()
+	case ch.c.Label == "last" && ch.c.Hook == failpoint.RecoverRedoWrite:
+		// After the last redo op nothing changes on disk before the redo
+		// commit's cut, the first cut of a reuse: kill there (S6b).
+		a, err := ch.ctl.Enable(failpoint.StorageCut, failpoint.Rule{Action: failpoint.Block, Nth: 1})
+		if err != nil {
+			ch.t.Fatal(err)
+		}
+		go func() {
+			<-a.Triggered()
+			ch.kill()
+		}()
 	default:
 		a, err := ch.ctl.Enable(ch.c.Hook, failpoint.Rule{Action: failpoint.Block, Nth: ch.c.Nth})
 		if err != nil {
@@ -273,15 +522,15 @@ func runChild(t *testing.T, v volume, c crashCase) (reports, error) {
 			return reports{}, fmt.Errorf("child reached the hook but did not die by SIGKILL: %v\n%s", waitErr, out.String())
 		}
 	case rep.done && waitErr == nil:
-		rep.output = tail(out.String(), 4096)
+		rep.output = lastBytes(out.String(), 4096)
 	default:
 		return reports{}, fmt.Errorf("child failed: %v\n%s", waitErr, out.String())
 	}
 	return rep, nil
 }
 
-// tail is the last n bytes of s.
-func tail(s string, n int) string {
+// lastBytes is the last n bytes of s.
+func lastBytes(s string, n int) string {
 	if len(s) > n {
 		return "..." + s[len(s)-n:]
 	}

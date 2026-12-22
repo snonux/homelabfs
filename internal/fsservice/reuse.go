@@ -3,6 +3,7 @@ package fsservice
 import (
 	"context"
 	"errors"
+	"expvar"
 	"fmt"
 	"io/fs"
 	"log"
@@ -42,7 +43,18 @@ type ReuseStatus struct {
 	Refused string
 	// Fallbacks counts rebuilds after a refusal in this service (0 or 1).
 	Fallbacks int
+	// RedoUnverified counts the acceptance records of this start's
+	// floored redo, all passes of its epoch (S6b rule 4): blocks the redo
+	// merged without their sums. RedoRecords names each one.
+	RedoUnverified uint64
+	RedoRecords    []string
+	// LastRedo is the last redo commit's report (Meta redo-unverified).
+	LastRedo storage.LastRedo
 }
+
+// redoUnverified is the expvar counter of the last start's
+// RedoUnverified (S6b rule 4).
+var redoUnverified = expvar.NewInt("homelabfs_redo_unverified")
 
 // logStart logs the start's reuse outcome, once per start with Reuse on
 // (plan 3 item 9: a refusal is logged and shown in status). With Trim on
@@ -54,7 +66,8 @@ func (s *Service) logStart() {
 	if logf == nil {
 		logf = log.Printf
 	}
-	logf("fsservice: start: reuse reused=%v refused=%q fallbacks=%d", r.Reused, r.Refused, r.Fallbacks)
+	logf("fsservice: start: reuse reused=%v refused=%q fallbacks=%d redo_unverified=%d last_redo_unverified=%d records=%v",
+		r.Reused, r.Refused, r.Fallbacks, r.RedoUnverified, r.LastRedo.Total, r.RedoRecords)
 }
 
 // Reuse returns the reuse outcome of this service's start.
@@ -82,9 +95,12 @@ func (s *Service) replayOrReuse(ctx context.Context, reader *segment.Reader, ac 
 	}
 	result, err := apply.Recover(ctx, w.Data, w.Journal, w.Progress, reader, s.selection, ac)
 	if err == nil {
+		u := result.Store.RedoUnverified()
 		s.mu.Lock()
 		s.reuse.Reused = true
+		s.reuse.RedoUnverified, s.reuse.RedoRecords, s.reuse.LastRedo = u.Total, u.Records, u.Last
 		s.mu.Unlock()
+		redoUnverified.Set(int64(u.Total))
 		return result, nil
 	}
 	if !errors.Is(err, storage.ErrReuseRefused) || s.config.FreshWorkspace == nil || s.trimmedStart {

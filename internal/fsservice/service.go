@@ -64,6 +64,9 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	}
 	ac := c.Apply
 	ac.Storage = c.Storage
+	if ac.Storage.Logf == nil {
+		ac.Storage.Logf = c.Logf
+	}
 	ac.Workspace = c.Workspace.ID
 	ac.Authorizer = s.authorizer()
 	if restartApplied == nil {
@@ -230,8 +233,14 @@ func (s *Service) Close() error {
 	defer s.sourceCut.Unlock()
 	err := s.writer.Close()
 	// Release the store's index file (g55); the store serves nothing after.
+	// The final commit names the journal's last selected frame: when its
+	// record reaches it (the suffix is empty), the S6b guard goes (U4).
 	if s.applied.Store != nil {
-		err = errors.Join(err, s.applied.Store.Close())
+		var end uint64
+		if e := s.selection.Effects; len(e) > 0 && err == nil {
+			end = e[len(e)-1].Position.Sequence
+		}
+		err = errors.Join(err, s.applied.Store.CloseClean(end))
 	}
 	return err
 }
@@ -302,7 +311,7 @@ func (s *Service) evaluate(ctx context.Context, cmd command) fsapi.Result {
 	defer func() { s.activePermit = previous }()
 	result, err := s.execute(ctx, cmd.request.Credentials(), cmd.value)
 	if err != nil {
-		return fsapi.Result{Code: errno(err)}
+		return fsapi.Result{Code: errno(err), NotOwner: errors.Is(err, errNotOwner)}
 	}
 	result.Generation = s.config.Workspace.ID
 	if err = s.check(ctx); err != nil {

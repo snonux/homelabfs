@@ -1,8 +1,7 @@
 # CSI records and claims
 
-Part of [CSI](CSI.md); moved out of it unchanged on 2026-12-22. Not in use: the
-[host API](CSI-host-api.md) uses the request types of `internal/csirecord`
-and its tests call the records, but no daemon does.
+Part of [CSI](CSI.md); moved out of it unchanged on 2026-12-22. Off by
+default: only a daemon with [`nfs_csi`](Configuration.md#nfs-csi) opens them.
 
 Implemented by task `qa5` in `internal/csirecord`, with defaults.
 
@@ -52,6 +51,19 @@ refused; creating one is a separate setup step.
 - **Restart.** A stage accepts calls only after readoption under the new export
   authority, which reads the claim. An unreachable store means JUKEBOX; a claim of
   another worker, or one that contradicts the records, `NFS3ERR_IO`. Records stay.
+- **Lost claim key.** Never provision a lost key again while any host may have a
+  stage of the volume: **a serving host does not look at its claim**. It looks
+  only at a `Stage`, a `ClaimStatus` or a repeated `Publish`, and serves on until
+  then. Another worker could stage meanwhile, and both hosts would write. First
+  stop that host's daemon or withdraw its export.
+  - Once it looks, a missing key, or a free claim where it has a complete stage,
+    means JUKEBOX; a claim of another worker means `NFS3ERR_IO`. After that
+    worker's `Unstage` the claim is free again and the answer goes back to JUKEBOX,
+    so JUKEBOX does **not** show that nobody else wrote.
+  - The operator may restore the old value only if no other worker has staged
+    since: otherwise the old guest could write its old pages over newer data. A
+    free claim whose `Highest` is not 0 shows that one has. If in doubt, do not
+    restore it.
 - **Guest reboot.** `rebooted` needs the host's own observation that the old VM
   process ended. The old `s` moves to the claim's `Unproven` list, which keeps every
   other worker out; at 128 entries this worker too. Nothing removes an entry yet:

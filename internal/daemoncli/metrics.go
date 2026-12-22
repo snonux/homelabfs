@@ -214,7 +214,15 @@ func runMetrics(ctx context.Context, args []string, stderr io.Writer) error {
 		return err
 	}
 	// Compared before any lookup: a path in the mount must not be touched.
-	for _, own := range []string{c.ControlDir, c.VolumeDir, c.Mountpoint} {
+	trees := []string{c.ControlDir, c.VolumeDir, c.Mountpoint}
+	if c.NFSCSI != "" {
+		csi, _, err := loadCSI(c)
+		if err != nil {
+			return err
+		}
+		trees = append(trees, csi.Dir)
+	}
+	for _, own := range trees {
 		if clean := filepath.Clean(*dir); containsPath(own, clean) || containsPath(clean, own) {
 			return fmt.Errorf("the textfile directory overlaps %s", own)
 		}

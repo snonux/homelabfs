@@ -42,6 +42,10 @@
 # read by `nfs7-serve.sh status`; a breach, or a value that cannot be read,
 # runs fail and STOPs the step.
 #
+# The server runs in a VNET jail on f3 (nfs7-jail.sh, fill r8): f3's pf drops
+# all traffic to an address of f3 itself. W1a makes switch and jail and proves
+# the path with a second jail in Rocky's place, before Rocky is ever stopped.
+#
 # Any STOP runs pin-check, then the rollbacks that are safe at that point in
 # reverse order, none that the pin forbids, and writes RESULT STOP (or
 # RESULT STOP PINNED). Never: kill -9, umount -f or -l, vm poweroff.
@@ -56,7 +60,8 @@ POLL=${HFS_NFS7_POLL:-5}
 MEM_RETRY=${HFS_NFS7_MEM_RETRY:-30}
 MEM_WAIT=${HFS_NFS7_MEM_WAIT:-300}
 REPL_WAIT=${HFS_NFS7_REPL_WAIT:-600}
-TOOLS=(vms.sh nfs7-net.sh nfs7-rocky.sh nfs7-serve.sh nfs7-client.sh nfs7-client.py nfs7-window.sh)
+SSH_S=${HFS_NFS7_SSH_S:-2} # the slowest ssh call W6.3's limits allow for (r7 review N2)
+TOOLS=(vms.sh nfs7-net.sh nfs7-jail.sh nfs7-rocky.sh nfs7-serve.sh nfs7-client.sh nfs7-client.py nfs7-window.sh)
 F3=(ssh -o BatchMode=yes -o ConnectTimeout=10 f3)
 # Rocky: strict checking against the pinned file, which names the host
 # `rocky,10.20.0.123`; the alias makes `rocky.lan` look up that line (W0 B2).
@@ -152,7 +157,7 @@ plan() {
 	[[ $SLOT =~ ^[0-9]{1,2}:[0-7]$ ]] ||
 		die "plan needs --expect-slot SLOT:FUNCTION: network1's PCI slot and function from vm-bhyve's code (W0; 1.7.5 gives 5:1)"
 	{
-		printf '{"run":"%s","switch":"hfsnfs","f3":"172.31.254.1/24","rocky":"172.31.254.2/24","port":32049,' "$RUN"
+		printf '{"run":"%s","switch":"hfsnfs","f3":"172.31.254.1/24","rocky":"172.31.254.2/24","port":32049,"jail":"hfsnfs7",' "$RUN"
 		printf '"mac":"58:9c:fc:0a:55:02","expect_slot":"%s","watchdog_s":%s,"grace_s":%s,' "$SLOT" "$WATCHDOG" "$GRACE"
 		printf '"repl":[%s],"artifacts":{' "$(printf '"%s",' "${REPL[@]}" | sed 's/,$//')"
 		printf '"homelabfs":"%s","nfsfront.test":"%s"' "$(sha_of "$BIN")" "$(sha_of "$NFT")"
@@ -193,13 +198,14 @@ EOF
 }
 state_of() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2],{}).get("outcome","none"))' "$E/state.json" "$1" 2>/dev/null || echo none; }
 
+# W1b needs W1a: no Rocky stop before the self-test proved f3's side (B3).
 # step_gate: a step runs only after the steps it depends on (W5 failing
 # sends the window to W5b and then W9; W6-W8 need W5 and W5c passed).
 step_gate() {
 	local need=()
 	case $1 in
 	W0 | W9) return 0 ;;
-	W1) need=(W0) ;; W1b) need=(W1) ;; W2) need=(W1b) ;; W3) need=(W2) ;; W4) need=(W3) ;; W5) need=(W4) ;;
+	W1) need=(W0) ;; W1a) need=(W1) ;; W1b) need=(W1a) ;; W2) need=(W1b) ;; W3) need=(W2) ;; W4) need=(W3) ;; W5) need=(W4) ;;
 	# B1: no second NIC before the LAN name pin was proven by a reboot (W1b).
 	W5b) [ "$(state_of W5)" != none ] || die "W5b needs W5 run (passed or failed)"; need=(W1b W3) ;;
 	W5c) need=(W5b) ;; W6) need=(W5 W5c) ;; W7) need=(W6) ;; W8) need=(W7) ;;
@@ -343,7 +349,7 @@ pin_state() {
 }
 
 mark_pinned() {
-	say "PINNED: a mount from 172.31.254.1 is left; server, switch, NIC, connection, table and holder stay"
+	say "PINNED: a mount from 172.31.254.1 is left; server, jail, switch, NIC, connection, table and holder stay"
 	f3_tool nfs7-serve.sh pin --run "$RUN" --set "${AF[@]}" || true
 	[ "$APPLY" = 1 ] || return 0
 	# Its own file: the fill's README.md is never rewritten.
@@ -528,7 +534,7 @@ if [ -h "$k" ] || { [ -e "$k" ] && [ ! -d "$k" ]; }; then echo "X ."; elif [ -d 
 			m=${g#"$k"/}
 			if [ -h "$g" ] || [ ! -f "$g" ]; then echo "X $m"; continue; fi
 			echo "F $m"
-			case $m in */net.journal | */rocky.journal) sed "s|^|J $m |" "$g" ;; esac
+			case $m in */net.journal | */jail.journal | */rocky.journal) sed "s|^|J $m |" "$g" ;; esac
 		done
 	done
 fi
@@ -547,7 +553,7 @@ done'
 
 # What the later steps run on each host (B6 review round 2, condition e):
 # the external commands of nfs7-rocky.sh, nfs7-client.sh, nfs7-client.py,
-# nfs7-serve.sh, nfs7-net.sh and this driver's own remote calls. W0 reads
+# nfs7-serve.sh, nfs7-net.sh, nfs7-jail.sh and this driver's own remote calls. W0 reads
 # each with command -v, the client's Python modules with an import, and
 # /var/tmp's real path and free space (TOOLS_PY). The free-space minimums
 # come from the plan's volumes (section 9: 64 MiB each; w6 and W8's 18):
@@ -555,8 +561,8 @@ done'
 # logs, rounded up to 2 GiB; Rocky holds only the run directory (client
 # script, journals, mount points; the data are on f3's volumes): 4 volume
 # sizes, 256 MiB.
-ROCKY_TOOLS='awk cat chmod cut date df dnf findmnt grep id install ip lsinitrd mkdir mktemp mount nc needs-restarting nft nmcli nsenter ping python3 readlink realpath rm rpm sed setsid sha256sum sleep sort ss stat systemctl systemd-inhibit tail tee timeout tr udevadm umount uname unshare wc who'
-F3_TOOLS='awk cat chmod cp cut daemon date df diff grep head ifconfig mkdir pfctl ps realpath rm sed sha256 sleep sockstat sort swapinfo sysctl sysrc tail touch tr uuidgen vm zfs zrepl'
+ROCKY_TOOLS='awk cat chmod cut date df dnf findmnt grep id install ip lsinitrd mkdir mktemp mount needs-restarting nft nmcli nsenter ping python3 readlink realpath rm rpm sed setsid sha256sum sleep socat sort ss stat systemctl systemd-inhibit tail tee timeout tr udevadm umount uname unshare wc who'
+F3_TOOLS='awk cat chmod cp cut daemon date df diff grep head ifconfig jail jexec jls kldload kldstat ln mkdir nc netstat od pfctl ping ps readlink realpath rm rmdir sed sha256 sleep sockstat sort swapinfo sysctl sysrc tail touch tr uniq uuidgen vm zfs zrepl'
 PY_MODULES='argparse errno fcntl hashlib json mmap os sqlite3 sys time'
 ROCKY_MIN_FREE=268435456
 F3_MIN_FREE=2147483648
@@ -574,7 +580,14 @@ echo '== ifconfig'; ifconfig -a
 echo '== routes'; netstat -rn -f inet
 echo '== listen'; sockstat -4l
 echo '== sockstat'; s=$(sockstat -4l -p 32049 2>&1) || s="x sockstat failed: $s"; printf '%s\n' "$s" | awk 'NR > 1 || /^x /'
-echo '== pf'; pfctl -s info 2>&1; pfctl -s Anchors 2>&1
+echo '== pf'; pfctl -s info 2>&1; pfctl -s Anchors 2>&1; pfctl -s rules 2>&1
+echo '== jail facts'; sysctl kern.features.vimage net.link.bridge.pfil_member net.link.bridge.pfil_bridge net.link.bridge.ipfw 2>&1
+if [ -f /boot/kernel/if_epair.ko ] || kldstat -q -m if_epair; then echo 'if_epair: present'; else echo 'if_epair: absent'; fi
+j=$(jls name 2>&1) || j="FAILED $j"; echo "jails:" $j
+i=$(ifconfig -l 2>&1) || i="FAILED $i"; echo "interfaces:" $i
+e=$(pfctl -s ethernet 2>/dev/null) || e=FAILED; echo "pf ether rules:" $e
+echo "ifconfig_DEFAULT:" $(sysrc -n ifconfig_DEFAULT 2>/dev/null)
+k=$(freebsd-version -k 2>&1) || k="FAILED $k"; echo "installed kernel:" $k; echo "running kernel:" $(uname -r)
 echo '== rocky.conf'; sysrc -f "$c" -a
 echo '== rocky.conf sha256'; sha256 -q "$c"
 echo '== vm-bhyve.log'; tail -n 200 /zroot/bhyve/rocky/vm-bhyve.log
@@ -650,9 +663,12 @@ echo '== hosts 172.31.254'; grep -c '172\.31\.254\.' /etc/hosts || true
 echo '== port 111'; ss -Hlntu '( sport = :111 )'
 EOS
 		printf "TOOLS='%s'\nPYMODS='%s'\n" "$ROCKY_TOOLS" "${PY_MODULES// /, }"
+		# W5c's table text, for the parse check below (nft -c loads nothing).
+		sed -n '/^\(TABLE\|F3\|PORT\)=/p;/^nft_file() {/,/^}/p' "$LAB/nfs7-rocky.sh"
 		cat <<'EOS'
 echo '== tools'; for c in $TOOLS; do if command -v "$c" >/dev/null 2>&1; then echo "ok $c"; else echo "MISSING $c"; fi; done
 echo '== python modules'; if python3 -c "import $PYMODS" 2>/dev/null; then echo ok; else echo FAILED; fi
+echo '== nft table'; if nft_file enp0s5f1 | nft -c -f - 2>&1; then echo ok; else echo FAILED; fi
 echo '== var tmp'; realpath /var/tmp 2>&1; df -B1 -T /var/tmp 2>&1
 EOS
 		printf '%s\n' "$KEEP_LS"
@@ -740,16 +756,17 @@ repl_done() { snap_section "$1" zrepl | python3 -c "$REPL_PY"; }
 # rollback-conf, pf-load by pf-flush; Rocky (nfs7-rocky.sh) prep-net-conn by
 # rollback-conn, prep-net-nft by rollback-nft. W1's packages, rpcbind-off,
 # LAN pin and NetworkManager drop-in (nm-conf, B6) are kept by section 9.
+# jail.journal (nfs7-jail.sh, fill r8) must end with its finished rollback.
 # Run directories (lines "R path" and "E type path", B6): on f3 only, each
 # /var/tmp/hfs-nfs7-<run> of an earlier run with such an evidence folder,
-# holding only bin/, bin.sha256, serve.journal and the volume directories
+# holding only bin/, bin.sha256, serve.journal, watchdog.log and the volumes
 # that run's committed journal names ("intent vol NAME"): a failed window's
 # kept volumes (section 7). W0 also finds no run daemon and nothing on 32049.
 # Anything else fails (prints why).
 KEEP_PY='
 import json, os, re, subprocess, sys
 host, run, repo = sys.argv[1:4]
-FILES = {"f3": {"net.journal", "rocky.conf.before", "rocky.conf.before.sha256"},
+FILES = {"f3": {"net.journal", "jail.journal", "self-test-end.log", "rocky.conf.before", "rocky.conf.before.sha256"},
          "rocky": {"rocky.journal", "dnf-assumeno.txt", "10-hfs-lan.link", "hfsnfs7.nft", "90-hfs-nfs7-private.conf"}}
 JOURNAL = {"f3": "net.journal", "rocky": "rocky.journal"}[host]
 UNDO = {"f3": {"switch-apply": "rollback-switch", "nic-apply": "rollback-conf", "pf-load": "pf-flush"},
@@ -827,6 +844,16 @@ def unfinished(lines):
         if last is not None and not any(i > last and n == undo for i, n in done):
             return "%s not undone (no %s after it)" % (change, undo)
     return None
+def jail_left(lines):
+    """nfs7-jail.sh: its rollback ends with "result jail-rollback rc=0" only
+    once jail, tester and epairs are gone, whatever failed before; nothing
+    may come after it."""
+    for t in lines:
+        if not LINE.match(t):
+            return "unreadable journal line %r" % t
+    if not lines or not re.search(r" result jail-rollback rc=0$", lines[-1]):
+        return "no jail-rollback at its end"
+    return None
 for d in dirs:
     if not RUN_RE.match(d):
         bad.append("%s: not a run name" % d)
@@ -843,6 +870,9 @@ for d in dirs:
     if JOURNAL not in files.get(d, []):
         bad.append("%s: no %s" % (d, JOURNAL))
     else:
+        why = jail_left(jl.get(d + "/jail.journal", [])) if "jail.journal" in files.get(d, []) else None
+        if why:
+            bad.append("%s: jail.journal unfinished: %s" % (d, why))
         why = unfinished(jl.get(d + "/" + JOURNAL, [])) if jl.get(d + "/" + JOURNAL) else "empty " + JOURNAL
         if why:
             bad.append("%s: %s unfinished: %s" % (d, JOURNAL, why))
@@ -871,7 +901,9 @@ for p in rundirs:
         if why or vols is None:
             bad.append("%s: %s" % (p, why or "no committed journal in " + found[0]))
             continue
-        keep = {("D", ""), ("D", "bin"), ("F", "bin.sha256"), ("F", "serve.journal")} | {("D", v) for v in vols}
+        # selftest: the volume of a failed self-test in W1a (nfs7-jail.sh).
+        keep = {("D", ""), ("D", "bin"), ("D", "selftest"), ("F", "bin.sha256"), ("F", "serve.journal"),
+                ("F", "watchdog.log")} | {("D", v) for v in vols}
         extra = sorted("%s %s" % e for e in entries[n] - keep)
         if extra:
             bad.append("%s: entries a failed window does not keep: %s" % (p, ", ".join(extra)))
@@ -1002,16 +1034,18 @@ for l in open(path).read().splitlines():
         secs[cur] = []
     elif cur is not None:
         secs[cur].append(l)
-want = ["tools", "var tmp"] + (["python modules"] if mods else [])
+want = ["tools", "var tmp"] + (["python modules", "nft table"] if mods else [])
 missing = [s for s in want if s not in secs]
 if missing:
     print("no section(s) %s in the read (fail closed)" % ", ".join(missing))
     sys.exit(1)
-why = {"nc": "W5c drop-counter probe (prep-net)", "ping": "W5c reach check (prep-net)",
+why = {"socat": "W5c drop-counter probe (prep-net)", "ping": "W5c reach check (prep-net)",
        "python3": "W6-W8 workloads (nfs7-client.py)", "unshare": "the namespace holder (nfs7-client.sh ns-up)",
        "nsenter": "every client call in the namespace", "setsid": "the namespace holder",
        "systemd-inhibit": "the namespace holder", "timeout": "bounded client and probe calls",
-       "daemon": "nfs7-serve.sh lifetimes and the dead-man", "uuidgen": "nfs7-serve.sh volume-init",
+       "jail": "the server\x27s jail (nfs7-jail.sh)", "jexec": "homelabfs in the jail", "jls": "the jail checks",
+       "kldload": "if_epair (nfs7-jail.sh)", "netstat": "the port check in the jail", "nc": "W1a\x27s self-test",
+       "od": "W1a\x27s self-test", "daemon": "nfs7-serve.sh lifetimes and the dead-man", "uuidgen": "nfs7-serve.sh volume-init",
        "sha256": "binary and rocky.conf checks", "vm": "nfs7-net.sh (W3)"}
 seen = {}
 for l in secs["tools"]:
@@ -1024,6 +1058,8 @@ for t in tools.split():
         bad.append("%s %s (command -v): %s needs it" % (t, "is missing" if seen.get(t) == "MISSING" else "was not read", why.get(t, "a later step")))
 if mods and secs["python modules"] != ["ok"]:
     bad.append("python3 cannot import %s (nfs7-client.py, W6-W8)" % mods)
+if mods and secs["nft table"] != ["ok"]:
+    bad.append("nft does not accept W5c\x27s table: %s" % " ".join(secs["nft table"]))
 vt = [l for l in secs["var tmp"] if l.strip()]
 if not vt or vt[0] != "/var/tmp":
     bad.append("/var/tmp resolves to %s, not /var/tmp (the run directories must lie under it)" % (vt[0] if vt else "nothing"))
@@ -1054,6 +1090,36 @@ host_tools() {
 	while IFS= read -r s; do say "W0: $2: $s"; done <<<"$why"
 	return 1
 }
+# jail_facts FILE: what the server's jail rests on (fill r8, B3), from W0's
+# f3 read; prints each fact that does not hold. A line that is missing, or a
+# read that failed, fails too. pf's rules are recorded, not judged: the jail
+# is there because they drop everything for f3 on the bridge.
+jail_facts() {
+	local s bad=0 k v
+	s=$(snap_section "$1" 'jail facts')
+	while read -r k v; do
+		grep -qx "$k: $v" <<<"$s" || { say "W0: f3: $k is not $v ($(grep "^$k:" <<<"$s" || echo 'not read')): the server's jail needs it"; bad=1; }
+	done <<<'kern.features.vimage 1
+net.link.bridge.pfil_member 0
+net.link.bridge.pfil_bridge 0
+net.link.bridge.ipfw 0
+if_epair present'
+	for k in jails interfaces 'pf ether rules' ifconfig_DEFAULT 'installed kernel' 'running kernel'; do
+		grep -q "^$k:" <<<"$s" || { say "W0: f3: '$k' was not read (fail closed)"; bad=1; }
+	done
+	! grep -q '^[a-zA-Z_ ]*: FAILED' <<<"$s" || { say "W0: f3: a read failed: $(grep ': FAILED' <<<"$s")"; bad=1; }
+	v=$(grep -E '^(jails|interfaces):' <<<"$s" | tr ' ' '\n' | grep -E '^(hfsnfs7|epair[0-9])' | tr '\n' ' ')
+	[ -z "$v" ] || { say "W0: f3: jails or interfaces of an earlier run, or an epair of someone else: $v"; bad=1; }
+	v=$(sed -n 's/^pf ether rules: *//p' <<<"$s")
+	[ -z "$v" ] || { say "W0: f3: pf has Ethernet rules, which see bridged frames: $v"; bad=1; }
+	v=$(sed -n 's/^ifconfig_DEFAULT: *//p' <<<"$s")
+	[ -z "$v" ] || { say "W0: f3: rc.conf's ifconfig_DEFAULT ($v) would configure a new epair through devd"; bad=1; }
+	# A kernel installed since the last boot: kldload would take its if_epair.ko.
+	k=$(sed -n 's/^installed kernel: *//p' <<<"$s") v=$(sed -n 's/^running kernel: *//p' <<<"$s")
+	[ -n "$k" ] && [ "$k" = "$v" ] || { say "W0: f3: the installed kernel (${k:-none}) is not the running kernel (${v:-none}): f3 waits for a reboot, no module is loaded before it"; bad=1; }
+	grep -q '^Status: ' <<<"$(snap_section "$1" pf)" || { say "W0: f3: pf's state and rules were not read"; bad=1; }
+	return "$bad"
+}
 kernel_default() {
 	local k
 	k=$(snap_section "$1" uname)
@@ -1082,6 +1148,7 @@ w0_checks() {
 	[ -z "$(snap_section "$f" sockstat)" ] || { say "W0: something listens on 32049"; bad=1; }
 	[ -z "$(snap_section "$r" 'nfs mounts')" ] || { say "W0: Rocky has an NFS mount"; bad=1; }
 	! grep -q '^network1_' <<<"$(snap_section "$f" rocky.conf)" || { say "W0: rocky.conf has network1 keys (an earlier run's W3: undo-w3 first, B6)"; bad=1; }
+	jail_facts "$f" || bad=1
 	keep_ok "$f" f3 || bad=1
 	keep_ok "$r" rocky || bad=1
 	rocky_assumed "$r" || bad=1
@@ -1128,6 +1195,21 @@ w1() {
 	rocky_tool nfs7-rocky.sh lan-pin --run "$RUN" "${AF[@]}" || return 1
 	rocky_tool nfs7-rocky.sh nm-private --run "$RUN" "${AF[@]}"
 }
+
+# w1a (fill r8, B3): f3's side of the private network, made and proven while
+# Rocky runs untouched: vm-bhyve's switch without an address, the server's
+# jail, then the self-test: a disposable volume served in the jail and called
+# from a second jail that has Rocky's address for these seconds. Creating the
+# switch only makes a bridge; Rocky's own NIC keys (W3) are what needs Rocky
+# stopped. The self-test's server and volume are gone before W1b.
+w1a() {
+	f3_tool nfs7-net.sh switch-apply --run "$RUN" "${AF[@]}" || return 1
+	stage_f3 || return 1
+	f3_tool nfs7-jail.sh apply --run "$RUN" "${AF[@]}" || return 1
+	f3_tool nfs7-jail.sh self-test --run "$RUN" --bin-sha "$(plan_get artifacts homelabfs)" "${AF[@]}"
+}
+# jail_verify: the jail is as W1a left it (read-only).
+jail_verify() { f3_tool nfs7-jail.sh verify --run "$RUN"; }
 
 # rocky_wait: Rocky answers ssh within 300 s.
 rocky_wait() {
@@ -1177,7 +1259,7 @@ rocky_stop() {
 
 w3() {
 	repl_idle || return 1
-	f3_tool nfs7-net.sh switch-apply --run "$RUN" "${AF[@]}" || return 1
+	jail_verify || { say "STOP W3: the server's jail is not as W1a left it"; return 1; }
 	f3_tool nfs7-net.sh nic-apply --run "$RUN" --conf-sha "$(fact conf_sha)" "${AF[@]}" || return 1
 	w3_copy
 }
@@ -1206,7 +1288,7 @@ w3_copy() {
 }
 
 # stage_f3: the reviewed homelabfs and nfs7-serve.sh into the run's bin
-# directory on f3 (stdin, never a command line), then volume w6.
+# directory on f3 (stdin, never a command line).
 stage_f3() {
 	local dir=/var/tmp/hfs-nfs7-$RUN/bin
 	if [ "$APPLY" = 0 ]; then
@@ -1217,9 +1299,9 @@ stage_f3() {
 		"${F3[@]}" "doas -n /bin/sh -c 'umask 077; cat >$dir/nfs7-serve.sh'" <"$LAB/nfs7-serve.sh"
 }
 # w4: volume w6, journaled first like every volume, so rollback and W9
-# find it (its daemon and dead-man) whatever step stops later.
+# find it (its daemon and dead-man) whatever step stops later. The binary is
+# the one W1a staged; volume-init checks its SHA-256.
 w4() {
-	stage_f3 || return 1
 	journal "intent vol w6"
 	serve volume-init --name w6 --bin-sha "$(plan_get artifacts homelabfs)" "${AF[@]}"
 }
@@ -1287,9 +1369,11 @@ slot_after() {
 
 w5b() {
 	rocky_start || return 1
-	[ "$APPLY" = 1 ] || { say "+ slot check (vm-bhyve.log); wait for ssh; uname -r; ip -br link; nfs7-rocky.sh lan-check --with-nic; nfs7-rocky.sh boot-check"; return 0; }
+	[ "$APPLY" = 1 ] || { say "+ slot check (vm-bhyve.log); nfs7-jail.sh verify; wait for ssh; uname -r; ip -br link; nfs7-rocky.sh lan-check --with-nic; nfs7-rocky.sh boot-check"; return 0; }
 	journal "intent rocky-started"
 	slot_after || return 1
+	# Rocky's tap has joined the bridge: still no checksum offload, no pf.
+	jail_verify || { say "W5b: the server's jail changed with Rocky's start"; return 1; }
 	rocky_wait || return 1
 	[ "$("${ROCKY[@]}" 'uname -r' </dev/null)" = "$(fact kernel)" ] || { say "W5b: another kernel booted"; return 1; }
 	"${ROCKY[@]}" 'ip -br link' </dev/null >"$E/W5b-links.txt" || return 1
@@ -1403,7 +1487,8 @@ w6_refusal() {
 	client refusal-probe "${AF[@]}" || return 1
 	[ "$APPLY" = 1 ] || return 0
 	after=$(nfs_field w6 refused_connections)
-	[ "${after:-0}" -gt "${before:-0}" ] || { say "W6.1: the refusal was not counted ($before -> $after)"; return 1; }
+	# The probe itself checks Rocky's drop counter; f3 must not see the port.
+	[ -n "$before" ] && [ "$after" = "$before" ] || { say "W6.1: f3 counted a refused connection ($before -> $after): W5c's table let it out"; return 1; }
 }
 
 w6_fail_drill() {
@@ -1416,15 +1501,26 @@ w6_fail_drill() {
 	umnt a && stop_clean w6
 }
 
+# W6.3's limits (r7 review N2), for ssh calls of up to SSH_S seconds. A tick
+# is POLL plus two calls (heartbeat, status). The hold is planned in one tick
+# and takes one more call; an operation that completed before it is seen in
+# the next tick and restarts the no-progress time; the watchdog then acts in
+# the first tick WATCHDOG seconds later.
+hold_limit() { echo $((WATCHDOG + 2 * (POLL + 2 * SSH_S) + SSH_S)); }
+JUKEBOX_RETRY=5 # Linux's NFS client asks again 5 s after a JUKEBOX answer (NFS_JUKEBOX_RETRY_TIME)
+
 w6_jukebox_drill() {
 	life w6 || return 1
 	mnt a || return 1
-	workload 3-writer w6 120 "$WATCHDOG" a '' 3 hold -- writer --max-seconds $((WATCHDOG + 60))
+	# The no-progress time starts again if an operation completes just after
+	# the hold, so the cap must lie above hold_limit.
+	workload 3-writer w6 $(($(hold_limit) + GRACE)) "$WATCHDOG" a '' 3 hold -- writer --max-seconds $((WATCHDOG + 60))
 	[ "$APPLY" = 1 ] || return 0
 	[ "$WD_ACTED" = fail ] || { say "W6.3: the watchdog did not fail the held lifetime ($WD_ACTED)"; return 1; }
-	[ $((W_FAILED_AT - PLANNED_AT)) -le $((WATCHDOG + GRACE)) ] || { say "W6.3: fail came $((W_FAILED_AT - PLANNED_AT)) s after the hold"; return 1; }
+	[ $((W_FAILED_AT - PLANNED_AT)) -le "$(hold_limit)" ] || { say "W6.3: fail came $((W_FAILED_AT - PLANNED_AT)) s after the hold"; return 1; }
 	grep -q '"jukebox_replies": *[1-9]' "$E/$STEP/status.log" || { say "W6.3: no JUKEBOX reply seen"; return 1; }
-	expect_eio 3-writer $((WATCHDOG + GRACE + POLL)) || return 1
+	# The fail's own call, and the client's next try, come after the limit.
+	expect_eio 3-writer $(($(hold_limit) + SSH_S + JUKEBOX_RETRY)) || return 1
 	umnt a && stop_clean w6
 }
 
@@ -1582,12 +1678,28 @@ unwind_mounts() {
 	client ns-down "${AF[@]}"
 }
 
+# net_rollback [--keep-switch]: W3's rollback, rocky.conf's bytes checked
+# against W0's; with --keep-switch the switch stays.
+net_rollback() { f3_tool nfs7-net.sh rollback --run "$RUN" --pin-clear --conf-sha "$(fact conf_sha)" "$@" "${AF[@]}"; }
+
+# jail_rollback: the server's jail and epair (pin clear only).
+jail_rollback() {
+	journaled W1a || return 0
+	f3_tool nfs7-jail.sh rollback --run "$RUN" --pin-clear "${AF[@]}"
+}
+
 # rollback_all: section 6's STOP: pin-check, then the rollbacks that are
 # safe at this point, in reverse order. W3's rollback needs Rocky stopped:
-# once Rocky runs with its NIC (W5b) it is skipped and NIC and switch stay
-# (section 9). Exit 3 while the pin holds.
+# once Rocky runs with its NIC (W5b) it is skipped, NIC and switch stay
+# (section 9) and this ends with 1. The jail and its epair go before the
+# switch (W1a), and with Rocky running too: they need no Rocky stop. While
+# rocky.conf is W0's the switch goes the same way. Exit 3 while the pin holds.
+# A jail or a switch that cannot be removed must not leave Rocky stopped
+# (review of r8, N1): it is noted, the switch stays, rocky.conf goes back to
+# W0's bytes, which name no private switch, and Rocky starts; exit 1. Only a
+# rocky.conf that is not proven to be W0's keeps Rocky stopped.
 rollback_all() {
-	local snap=$E/rollback-snapshot.txt
+	local snap=$E/rollback-snapshot.txt rc=0 r=0
 	if [ "$(pin_state)" != clear ]; then
 		mark_pinned
 		return 3
@@ -1597,16 +1709,52 @@ rollback_all() {
 	if journaled guest0-started && ! grep -q ' result guest0-started rc=0 stopped$' "$E/journal" 2>/dev/null; then
 		act "$LAB/vms.sh" --approved-action stop-lab || return 1
 	fi
+	jail_rollback || r=$?
+	[ "$r" != 3 ] || { mark_pinned; return 3; }
+	[ "$r" = 0 ] || { say "rollback: the server's jail is not removed (rc $r, above): it and the switch stay"; rc=1; }
 	f3_snapshot >"$snap" || return 1
 	if [ "$(vm_state_of "$snap" rocky)" = Stopped ]; then
-		if journaled W3; then
-			f3_tool nfs7-net.sh rollback --run "$RUN" --pin-clear --conf-sha "$(fact conf_sha)" "${AF[@]}" || return 1
+		if journaled W3 || journaled W1a; then
+			conf_back "$rc" || { r=$?; [ "$r" = 4 ] || return "$r"; rc=1; }
+			journal "result rocky-conf-w0 rc=0"
 		fi
 		if journaled rocky-stopped; then rocky_start || return 1; fi
-	elif journaled W3; then
-		say "W3 rollback skipped: Rocky runs; NIC and switch stay (section 9) with the byte copy kept"
+	elif journaled W3 || journaled W1a; then
+		[ "$rc" != 0 ] || conf_w0 || rc=1
+		[ "$rc" != 0 ] || net_rollback || rc=$?
+		[ "$rc" != 3 ] || { mark_pinned; return 3; }
+		[ "$rc" = 0 ] || {
+			say "W3 rollback skipped: Rocky runs; the switch, and the NIC if rocky.conf has it, stay (section 9) with the byte copy kept"
+			say "  later, Rocky stopped or rocky.conf W0's: nfs7-net.sh rollback --run $RUN --pin-clear --conf-sha $(fact conf_sha) --apply"
+			rc=1
+		}
 	fi
-	return 0
+	return "$rc"
+}
+
+# conf_w0: by the journal W3 did not run, or rocky.conf was proven to be W0's
+# after it. nfs7-net.sh proves it again before it removes the switch.
+conf_w0() { [ "$(awk '/ intent W3$/ {n = 1} / result rocky-conf-w0 rc=0$/ {n = 0} END {print n + 0}' "$E/journal")" = 0 ]; }
+
+# conf_back RC: with Rocky stopped, rocky.conf is W0's again and, if RC (the
+# jail's rollback) is 0, the switch is gone. 0: both; 4: rocky.conf only, the
+# switch stays and Rocky can start; 1: rocky.conf not proven; 3: pinned.
+conf_back() {
+	local r=1
+	if [ "$1" = 0 ]; then
+		r=0
+		net_rollback || r=$?
+		case $r in 0) return 0 ;; 3) mark_pinned; return 3 ;; esac
+		say "rollback: W3's rollback failed (rc $r); now rocky.conf alone, the switch stays"
+	fi
+	r=0
+	net_rollback --keep-switch || r=$?
+	case $r in
+	0) return 4 ;;
+	3) mark_pinned; return 3 ;;
+	esac
+	say "rollback: rocky.conf is not proven to be W0's; Rocky is not started: compare it with the byte copy (section 7)"
+	return 1
 }
 
 final_state() {
@@ -1652,13 +1800,14 @@ w9() {
 	unwind_mounts || rc=1
 	rocky_tool nfs7-rocky.sh rollback --run "$RUN" "${AF[@]}" || rc=1
 	for v in $(volumes); do serve cleanup --name "$v" --pin clear "${AF[@]}" || say "W9: volume $v kept"; done
+	jail_rollback || rc=1
 	final_state
 	replication || rc=1
 	readme=$(w9_readme)
 	{
 		printf '# NFS7 window %s\n\nSteps:\n' "$RUN"
 		python3 -c 'import json,sys; [print("- %s: %s %s" % (k, v["outcome"], v["why"])) for k, v in sorted(json.load(open(sys.argv[1])).items())]' "$E/state.json" 2>/dev/null
-		printf '\nKept: NIC, switch, nfs-utils, LAN pin, NetworkManager drop-in for the private card (section 9); byte copy in f3:/var/tmp/hfs-nfs7-keep/%s/; failed volumes.\n' "$RUN"
+		printf '\nKept: NIC, switch (without an address on f3), nfs-utils, LAN pin, NetworkManager drop-in for the private card (section 9); the server jail and its epair are removed, if_epair stays loaded until the next reboot of f3; byte copy in f3:/var/tmp/hfs-nfs7-keep/%s/; failed volumes.\n' "$RUN"
 	} >"$readme"
 	say "W9: record in $readme"
 	return "$rc"
@@ -1732,7 +1881,7 @@ undo_free() {
 
 step_fn() {
 	case $1 in
-	W0) echo preflight ;; W1) echo w1 ;; W1b) echo w1b ;; W2) echo w2 ;; W3) echo w3 ;; W4) echo w4 ;; W5) echo w5 ;;
+	W0) echo preflight ;; W1) echo w1 ;; W1a) echo w1a ;; W1b) echo w1b ;; W2) echo w2 ;; W3) echo w3 ;; W4) echo w4 ;; W5) echo w5 ;;
 	W5b) echo w5b ;; W5c) echo w5c ;; W6) echo w6 ;; W7) echo w7 ;; W8) echo w8 ;; W9) echo w9 ;;
 	*) die "unknown step $1" ;;
 	esac

@@ -1,0 +1,81 @@
+== W5c 2026-12-22T22:28:10Z dry run
+DRY RUN: nothing is changed (add --apply)
+interface enp0s5f1 (MAC 58:9c:fc:0a:55:02)
++ nmcli connection add type ethernet ifname enp0s5f1 con-name hfsnfs ipv4.method manual ipv4.addresses 172.31.254.2/24 ipv4.never-default yes ipv6.method disabled connection.autoconnect no
++ nmcli connection up hfsnfs
++ nft -f /var/tmp/hfs-nfs7-keep/nfs7-20261223-r8/hfsnfs7.nft <<
+  table inet hfsnfs7 {
+    chain forw {
+      type filter hook forward priority -300; policy accept;
+      ip daddr 172.31.254.0/24 counter drop
+      oifname "enp0s5f1" counter drop
+    }
+    chain in {
+      type filter hook input priority -300; policy accept;
+      iifname "enp0s5f1" ct state established,related accept
+      iifname "enp0s5f1" counter drop
+    }
+    chain out {
+      type filter hook output priority -300; policy accept;
+      oifname "enp0s5f1" ip daddr 172.31.254.1 tcp sport 1-1023 tcp dport 32049 accept
+      oifname "enp0s5f1" ip daddr 172.31.254.1 icmp type echo-request accept
+      oifname "enp0s5f1" counter drop
+    }
+  }
+RESULT PASS W5c
+== W5c 2026-12-22T22:28:15Z apply
+interface enp0s5f1 (MAC 58:9c:fc:0a:55:02)
++ nmcli connection add type ethernet ifname enp0s5f1 con-name hfsnfs ipv4.method manual ipv4.addresses 172.31.254.2/24 ipv4.never-default yes ipv6.method disabled connection.autoconnect no
+Connection 'hfsnfs' (4eb954d8-fac8-4d8d-99e9-eff7930ee560) successfully added.
++ nmcli connection up hfsnfs
+Connection successfully activated (D-Bus active path: /org/freedesktop/NetworkManager/ActiveConnection/4)
++ nft -f /var/tmp/hfs-nfs7-keep/nfs7-20261223-r8/hfsnfs7.nft <<
+  table inet hfsnfs7 {
+    chain forw {
+      type filter hook forward priority -300; policy accept;
+      ip daddr 172.31.254.0/24 counter drop
+      oifname "enp0s5f1" counter drop
+    }
+    chain in {
+      type filter hook input priority -300; policy accept;
+      iifname "enp0s5f1" ct state established,related accept
+      iifname "enp0s5f1" counter drop
+    }
+    chain out {
+      type filter hook output priority -300; policy accept;
+      oifname "enp0s5f1" ip daddr 172.31.254.1 tcp sport 1-1023 tcp dport 32049 accept
+      oifname "enp0s5f1" ip daddr 172.31.254.1 icmp type echo-request accept
+      oifname "enp0s5f1" counter drop
+    }
+  }
+PING 172.31.254.1 (172.31.254.1) 56(84) bytes of data.
+64 bytes from 172.31.254.1: icmp_seq=1 ttl=64 time=0.214 ms
+64 bytes from 172.31.254.1: icmp_seq=2 ttl=64 time=0.282 ms
+64 bytes from 172.31.254.1: icmp_seq=3 ttl=64 time=0.257 ms
+
+--- 172.31.254.1 ping statistics ---
+3 packets transmitted, 3 received, 0% packet loss, time 2064ms
+rtt min/avg/max/mdev = 0.214/0.251/0.282/0.028 ms
+table inet hfsnfs7 {
+	chain forw {
+		type filter hook forward priority raw; policy accept;
+		ip daddr 172.31.254.0/24 counter packets 0 bytes 0 drop
+		oifname "enp0s5f1" counter packets 0 bytes 0 drop
+	}
+
+	chain in {
+		type filter hook input priority raw; policy accept;
+		iifname "enp0s5f1" ct state established,related accept
+		iifname "enp0s5f1" counter packets 0 bytes 0 drop
+	}
+
+	chain out {
+		type filter hook output priority raw; policy accept;
+		oifname "enp0s5f1" ip daddr 172.31.254.12026/12/23 00:28:21 socat[2482] E connecting to AF=2 172.31.254.1:32049: Connection timed out
+ tcp sport 1-1023 tcp dport 32049 accept
+		oifname "enp0s5f1" ip daddr 172.31.254.1 icmp type echo-request accept
+		oifname "enp0s5f1" counter packets 2 bytes 120 drop
+	}
+}
+PASS prep-net (enp0s5f1, drops 0 -> 2)
+RESULT PASS W5c

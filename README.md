@@ -2,7 +2,7 @@
 
 <img align="right" src="docs/homelabfs-logo.png" alt="HomelabFS logo: three rose-colored angular paths interlock around a central hexagonal volume, forming a geometric knot that represents replication." width="180" height="180">
 
-**Validation phase — the single-node local core is implemented and was tested from a VM over 9p (zq3, best run r40). The way into the VM now moves to a local NFS mount, served by the daemon itself; its first slices work off the lab. Parts of the distributed protocol exist, switched off by default and never run on the lab.**
+**Validation phase — the single-node local core is implemented and was tested from a VM over 9p (zq3, best run r40). The way into the VM now moves to a local NFS mount, served by the daemon itself; its first lab window with hard mounts passed (2026-12-23). Parts of the distributed protocol exist, switched off by default and never run on the lab.**
 
 HomelabFS is a planned distributed filesystem for the f3s homelab: local ZFS
 storage on FreeBSD hosts, with replication and workload failover written in
@@ -16,10 +16,11 @@ project. Read [why HomelabFS exists](docs/Motivation-and-goals.md).
 
 ## Status
 
-As of 2026-12-22: the guest path moved from 9p to a
+As of 2026-12-23: the guest path moved from 9p to a
 [local NFS mount](docs/NFS-guest-path.md) with the stock Rocky kernel (Paul,
 2026-12-17); 9p, the custom kernel and zq3 are frozen. **NFS guest gate
-(G1-G10): none run on the lab yet.** The NFS front end (`internal/nfsfront`,
+(G1-G10): not run yet; its preparation NFS7 [passed on the
+lab](docs/lab/results/20261223-nfs7-r8/README.md).** The NFS front end (`internal/nfsfront`,
 served by the daemon's off-by-default `nfs-serve` command) works off the lab, on
 a loopback Linux kernel client: NFS1 ended in GO (7 of 7 runs), NFS2 passed 23 of 23 steps;
 NFS4 handles, STALE, JUKEBOX and revocation fencing pass their kernel-client

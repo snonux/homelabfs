@@ -71,7 +71,16 @@ func clone(m map[string][]byte) map[string][]byte {
 // script is the seeded workload: n commands that all succeed on a fresh
 // volume. Writes straddle block and group boundaries; renames and unlinks
 // keep the live set small; reaps unlink a file that is held open.
-func script(seed uint64, n int) []op {
+func script(seed uint64, n int) []op { return seededScript(seed, n, 0, 300) }
+
+// wideScript is script with growth in most writes and truncates: a write
+// starts up to 9,000 bytes past the end, a Truncate goes up to 12,000 past
+// it (free_test.go).
+func wideScript(seed uint64, n int) []op { return seededScript(seed, n, 9000, 12000) }
+
+// seededScript is script with writes that start up to past bytes after the
+// end and truncates below up bytes after it.
+func seededScript(seed uint64, n, past, up int) []op {
 	rng := rand.New(rand.NewPCG(seed, 0xa65))
 	m := map[string][]byte{}
 	var ops []op
@@ -98,10 +107,10 @@ func script(seed uint64, n int) []op {
 			for i := range data {
 				data[i] = byte(rng.Uint32())
 			}
-			o = op{Kind: "write", Name: name, Off: int64(rng.IntN(len(m[name]) + 1)), Data: data}
+			o = op{Kind: "write", Name: name, Off: int64(rng.IntN(len(m[name]) + past + 1)), Data: data}
 		case k < 70:
 			name := live[rng.IntN(len(live))]
-			o = op{Kind: "truncate", Name: name, Size: int64(rng.IntN(len(m[name]) + 300))}
+			o = op{Kind: "truncate", Name: name, Size: int64(rng.IntN(len(m[name]) + up))}
 		case k < 80:
 			o = op{Kind: "rename", Name: live[rng.IntN(len(live))], To: fmt.Sprintf("f%03d", next)}
 			next++

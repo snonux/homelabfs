@@ -12,7 +12,9 @@ With `all_origin` it needs `all_origin_admin`, whose socket answers it; `serve`,
 `mount` and `nfs-serve` answer on the per-volume socket. `nfs-serve
 --refuse-all` has no admin socket, so its scrape fails. Without the key there is
 no sampler and `metrics` stays an unrecognized operation, denied and audited.
-There is no network listener with or without it.
+There is no network listener with or without it. One thing is kept with the key
+absent: the worker's progress mark, one clock read and two atomic stores per
+operation, which nothing then reads.
 
 - The admin operation `metrics` is Read level, authorized like `status`, not
   audited and without control fields. Its reply is the one exception to the
@@ -34,7 +36,7 @@ There is no network listener with or without it.
   known path makes one hang; a stuck sampler would delay the stop, never a scrape.
 - `homelabfs metrics --config FILE --textfile DIR` is the textfile bridge. DIR
   must exist, contain no symlink component and not overlap the control, volume
-  or mount directory. It must belong to the caller or root and be writable by
+  or mount directory, nor the `dir` of an `nfs_csi` file. It must belong to the caller or root and be writable by
   its owner only (a sticky directory is refused too): the bridge runs as the
   daemon's UID, normally root, and whoever can write there could replace its
   files. An exporter with another account needs read access only. A failed or rejected scrape still replaces the node's file
@@ -52,6 +54,14 @@ There is no network listener with or without it.
   age are sampled, so they show up to 5 s late. For `serve` and `mount`, `ready`
   says nothing about the mount itself. **Never kill a daemon because `ready` is
   false** ([Recovery](../Recovery.md)). Neither opens a gate.
+- What `ready` cannot see: a hang before the worker's queue, for example inside
+  the NFS front end, leaves the worker idle and `ready` true. Operations that
+  each take just under 15 s stay ready too, however long the queue behind them.
+- With [`nfs_csi`](Configuration.md#nfs-csi) the front end serves only while the
+  claim is current as well. So a volume that is not staged, or whose claim is not
+  verified yet, is live and not ready; no rule pages for that. The host API's own
+  readiness (whether a Stage may be sent) is another condition: it is true for an
+  unstaged volume. `metrics` opens no socket beside the host API's.
 
 ## What the daemon emits
 
@@ -59,7 +69,7 @@ There is no network listener with or without it.
 | --- | --- | --- | --- |
 | health | build, sampler | yes | yes |
 | `homelabfs_operation_age_seconds` | `Service.OperationAge` | yes | absent (no volume worker) |
-| `homelabfs_frontend_serving` | listener, `nfsfront.Authority` | `nfs-serve` only | absent |
+| `homelabfs_frontend_serving` | listener, `nfsfront.Authority`, with `nfs_csi` the claim gate | `nfs-serve` only | absent |
 | `homelabfs_admin_state` | `fsservice.Status` | yes | from the closure status |
 | other readiness families | `recovery.Status` of the installed closure | absent | with `all_origin_readiness` |
 | frontier, retention and lag, placement | none wired | absent | absent |
@@ -83,6 +93,9 @@ Two rules are new in [homelabfs.rules.yml](../ops/alerts/homelabfs.rules.yml):
 | --- | --- | --- |
 | `HomelabFSSnapshotStale` | `homelabfs_snapshot_age_seconds > 60` or `homelabfs_operation_age_seconds > 60` | 5m (page) |
 | `HomelabFSVolumeBlocked` | `homelabfs_admin_state{admin_state="BLOCKED"} == 1` unless `homelabfs_operator_needed == 1` | 0m (page) |
+
+Operations of 15 to 60 s, also many in a row, make the volume not ready but page
+nobody. That gap is a choice of thresholds, left for later calibration.
 
 The file is checked offline only (`TestRuleFilePromtool` runs promtool when it is
 on PATH or in `HOMELABFS_PROMTOOL`). It is installed in no Prometheus.

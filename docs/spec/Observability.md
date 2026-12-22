@@ -214,7 +214,7 @@ family is absent, not zero.
 | `homelabfs_bridge_last_run_timestamp_seconds` | gauge | `node` | Bridge-owned: Unix time the file was written; one per node file. |
 | `homelabfs_snapshot_age_seconds` | gauge | `volume` | Age of the published snapshot the exposition was built from. |
 | `homelabfs_operation_age_seconds` | gauge | `volume` | Time the volume's worker has been in its present operation, 0 when idle (`fsservice.Service.OperationAge`, read at the scrape); absent without a volume worker (p15). |
-| `homelabfs_frontend_serving` | gauge 0/1 | `volume` | `nfs-serve` only: 1 while the listener is open and the authority admits volume calls; 0 before, during a hold, with a closed domain and while closing (p15). |
+| `homelabfs_frontend_serving` | gauge 0/1 | `volume` | `nfs-serve` only: 1 while the listener is open and the authority admits volume calls; 0 before, during a hold, with a closed domain and while closing (p15). With `nfs_csi` also 0 without a current claim, so while unstaged. |
 | `homelabfs_metrics_dropped_series_total` | counter | `volume`, `reason` (`origin_cap`, `series_budget`, `reply_bound`) | Series not emitted from that volume's reply because of a bound. |
 
 ## Liveness and readiness
