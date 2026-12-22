@@ -20,7 +20,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("usage: homelabfs -version | node-init --control DIR | authority-install --config FILE --authority FILE --cluster UUID | replication-serve --config FILE [--restart] | emergency --config FILE --status|--request FILE | volume-init|inspect|status|mount|serve|nfs-serve|nfs-status|nfs-csi-init --config FILE | behavior --disposable-validation [options] (see docs/spec/Configuration.md)")
+		return fmt.Errorf("usage: homelabfs -version | node-init --control DIR | authority-install --config FILE --authority FILE --cluster UUID | replication-serve --config FILE [--restart] | emergency --config FILE --status|--request FILE | volume-init|inspect|status|mount|serve|nfs-serve|nfs-supervise|nfs-status|nfs-csi-init --config FILE | behavior --disposable-validation [options] (see docs/spec/Configuration.md)")
 	}
 	if args[0] == "behavior" {
 		return runBehaviorCommand(ctx, args[1:], stdout, stderr)
@@ -92,6 +92,9 @@ func runVolumeCommand(ctx context.Context, args []string, output, stderr io.Writ
 		return encodeVolume(output, identity, err)
 	}
 	logger := slog.New(slog.NewJSONHandler(stderr, nil))
+	if v.command == "nfs-supervise" {
+		return runNFSSupervise(ctx, v.config, c, output, stderr, logger) // task ta5
+	}
 	if v.command == "nfs-serve" && v.refuseAll {
 		return runNFSRefuseAll(ctx, c, output, logger)
 	}
@@ -120,7 +123,7 @@ func encodeVolume(output io.Writer, v volumeIdentity, err error) error {
 func parseVolumeFlags(args []string, stderr io.Writer) (volumeFlags, error) {
 	v := volumeFlags{command: args[0]}
 	switch v.command {
-	case "volume-init", "inspect", "status", "mount", "serve", "nfs-serve", "nfs-status":
+	case "volume-init", "inspect", "status", "mount", "serve", "nfs-serve", "nfs-supervise", "nfs-status":
 	default:
 		return v, fmt.Errorf("unknown command %q", v.command)
 	}
@@ -151,6 +154,8 @@ func (v volumeFlags) check() error {
 		return fmt.Errorf("volume-init requires --disposable-validation; normal volume initialization is not implemented")
 	case v.command == "nfs-serve" && (!v.validation || v.selfClient || v.selfTest):
 		return fmt.Errorf("nfs-serve requires --disposable-validation (also with --refuse-all) and takes no --self-client or --self-test (task 855)")
+	case v.command == "nfs-supervise" && (!v.validation || v.selfClient || v.selfTest):
+		return fmt.Errorf("nfs-supervise requires --disposable-validation and takes no other flag but --config (task ta5)")
 	case (v.command == "mount" || v.command == "serve") && (!v.validation || !v.selfClient):
 		return fmt.Errorf("normal publication is unsupported: real Protocol and native credential/traversal/cache/mmap admission remain unimplemented; validation requires --disposable-validation --self-client")
 	}
