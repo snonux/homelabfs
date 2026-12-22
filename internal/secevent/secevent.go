@@ -29,6 +29,26 @@ const (
 	AuthzFrameDenied
 	// AuthzNegotiationRefused: the normal-role Authorizer refused negotiation.
 	AuthzNegotiationRefused
+	// HostAPIConnectionRefused: the CSI host publication API closed a
+	// connection unserved: its address is not admitted, or a bound is full.
+	HostAPIConnectionRefused
+	// HostAPIHandshakeFailed: no TLS session: no certificate, an untrusted or
+	// expired one, a wrong protocol, or a timeout.
+	HostAPIHandshakeFailed
+	// HostAPIWorkerRefused: a trusted certificate that is not the colocated
+	// worker's node service.
+	HostAPIWorkerRefused
+	// HostAPICredentialExpired: a request on an open connection whose client
+	// certificate has expired since.
+	HostAPICredentialExpired
+	// HostAPIRequestMalformed: an oversize, malformed or invalid request.
+	HostAPIRequestMalformed
+	// HostAPIRequestExpired: a request that missed its deadline before it ran.
+	HostAPIRequestExpired
+	// HostAPIViewRefused: a volume and view outside the canary allowlist.
+	HostAPIViewRefused
+	// HostAPIOperationRefused: an unknown operation, or one this host refuses.
+	HostAPIOperationRefused
 	reasonEnd
 )
 
@@ -37,6 +57,14 @@ var reasonNames = [...]string{
 	TransportNegotiationRefused: "transport-negotiation-refused",
 	AuthzFrameDenied:            "authz-frame-denied",
 	AuthzNegotiationRefused:     "authz-negotiation-refused",
+	HostAPIConnectionRefused:    "hostapi-connection-refused",
+	HostAPIHandshakeFailed:      "hostapi-handshake-failed",
+	HostAPIWorkerRefused:        "hostapi-worker-refused",
+	HostAPICredentialExpired:    "hostapi-credential-expired",
+	HostAPIRequestMalformed:     "hostapi-request-malformed",
+	HostAPIRequestExpired:       "hostapi-request-expired",
+	HostAPIViewRefused:          "hostapi-view-refused",
+	HostAPIOperationRefused:     "hostapi-operation-refused",
 }
 
 // Valid reports whether r is a defined reason.
@@ -51,8 +79,9 @@ func (r Reason) String() string {
 
 // Event is one bounded security event. Zero identifiers mean "not known at
 // this layer" (the transport, for example, never knows a volume). Kind and
-// Direction are the transport frame kind and direction, when there is one. At
-// is stamped by the Sink.
+// Direction are the transport frame kind and direction, when there is one; for
+// a HostAPI reason Kind is the operation's number in csihostapi. At is stamped
+// by the Sink.
 type Event struct {
 	Reason                Reason
 	Cluster, Peer, Volume fsapi.UUID

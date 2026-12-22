@@ -10,9 +10,10 @@
 > more. This summary is not normative; the text below decides.
 
 Status: task `ur3`, reworked 2026-12-22 for the [local NFS guest path](../NFS-guest-path.md)
-from the 9p draft of 2026-12-13 (`SN26`). **Not in use.** Two parts exist and
-nothing calls them: the node's mount library (`internal/nodemount`, task `ua5`)
-and the host's [records and claims](#record-bytes-and-claim-steps) (task `qa5`). The choices in
+from the 9p draft of 2026-12-13 (`SN26`). **Not in use.** Three libraries exist
+and nothing starts them: the node's mount library (`internal/nodemount`, task `ua5`),
+the host's [records and claims](#record-bytes-and-claim-steps) (task `qa5`) and
+the [host API server](#host-api-security) (`internal/csihostapi`, task `ra5`). The choices in
 [Decisions](#decisions) are the defaults in force under Paul's standing rule;
 he may override each. Nothing here grants an installation, a listener, a
 credential, a VM window, a fence enrollment or a lab run. Scope is disposable
@@ -242,8 +243,9 @@ The front end can enforce this since task `oa5` (`internal/nfsfront`:
   subtree, on every call, or up to four while the subtree changes. As long as
   entries anywhere in the subtree keep changing, such a call may answer JUKEBOX
   every time and never STALE, so a hard mount repeats it without end. This fails
-  closed; an answer for a handle inside the view rests only on the directories
-  of its own path. FSSTAT reports the whole volume.
+  closed. An answer for a handle inside the view rests only on the directories
+  of its own path once that path is known; until then, for example after a
+  restart, it needs the same search. FSSTAT reports the whole volume.
 - **Moves during a call.** No RENAME, REMOVE or RMDIR through a view of the same
   `ViewSet` runs between the check of a call and its reply. A change that does
   not come through that `ViewSet` (a FUSE mount or another server on the same
@@ -311,8 +313,9 @@ guarantee.
 
 ### Keeping pods off the port
 
-Pods must not reach any export or the host API. The host admits one client
-address and reserved source ports; the guest's filter rules (NFS7) drop pod
+Pods must not reach any export or the host API. For both, the host admits one
+client address and only reserved source ports (below 1024), which an
+unprivileged process on the guest cannot bind; the guest's filter rules (NFS7) drop pod
 traffic to the host-only network. The node service checks before staging that
 those rules are present and refuses with `guest-filter-missing` if not. It
 never installs them. A pod with `hostNetwork` or privileged rights is outside
@@ -349,14 +352,20 @@ after a server restart a normal umount can answer `EBUSY` for a few seconds
    stays on record.
 6. **A umount that does not return** is not killed and not doubled. The call
    returns `DEADLINE_EXCEEDED` after 15 s, and later calls join the running
-   attempt.
+   attempt. An unmount that waits for a running `mount` is on record before it
+   waits: that generation then only ends, and staging or publishing it again
+   answers `UNAVAILABLE`.
 7. **Record every wait**: volume, view, `s`, number of attempts, seconds from
    the first attempt to the end of the umount (the target is free) or to
    giving up, and how the server stopped (clean, killed or unknown), in the
    node's durable record, the log and a metric. A wait of 0 is recorded too.
    The 15 s of rule 3 and gate G8 mean this end of the umount. When the
    [superblock was gone](#proof-that-a-view-is-gone) is recorded apart from it:
-   the unmount succeeds only then, but a late page is not an overrun.
+   the unmount succeeds only then, but a late page is not an overrun. Two cases
+   are inconclusive for G8, neither pass nor failure: an overrun marked
+   unproven (nobody tried for part of the time, or nobody saw the end), and an
+   unconfirmed attempt (the driver died before it could say that its umount
+   started). An overrun or a defect is reported when the umount ends.
 
 Gate G8 is stricter than this rule and unchanged by it: after a **clean** stop
 the first attempt must work. The driver still retries then, because it cannot
@@ -388,7 +397,9 @@ host allocates `g` when it durably records `P` under the current `s`.
   refused.
 - **Guest reboot.** The boot ID differs, so `s` and every `g` under it are
   stale. New calls allocate new ones; the old `s` keeps its obligations (K01).
-- **Unpublish** names `(P, g)`, **unstage** names `(volume, view, s)`. Both
+  The new boot cannot end the old `s` or its `g`: a reboot is not an umount.
+- **Unpublish** names `(P, g)`, **unstage** names `(volume, view, s)`, both with
+  the caller's boot ID, which must be that of `s` while `s` is current. Both
   are successful no-ops if that generation is retired or older than the
   current one: a stale call never revokes a newer valid mount. Kubernetes
   passes no generation, so the node service reads it from its own durable
@@ -477,33 +488,11 @@ claim, and in which order: [CSI records and claims](CSI-records.md) (task `qa5`,
 
 ## Host API security
 
-The host API follows [Security](../Security.md#administration-and-etcd):
-authenticated service credentials, narrowly scoped to volume publication,
-preferably mutual TLS.
-
-- **Identities.** One client certificate per worker node service, whose
-  identity names the worker. The controller service has none. Workload pods
-  never receive one.
-- **Authorization at the host.** A node service may call only its colocated
-  host (r0→f0, r1→f1, r2→f2), only for views in the canary allowlist, and only
-  `Status`, `Stage`/`Unstage`, `Publish`/`Unpublish`, `ClaimStatus`,
-  `RequestExclusion` and `ExclusionStatus`. It is refused admin, emergency,
-  membership, snapshot, recovery and replication operations (SEC06).
-- **The API does not protect the export.** NFS calls carry no certificate.
-  Reaching the NFS port is what grants data access, hence
-  [the port rules](#keeping-pods-off-the-port).
-- **Kubernetes side.** Node and controller services each run under their own
-  service account, with RBAC limited to what the CSI sidecars need (read PVs,
-  PVCs, nodes and CSINode; write events). No workload namespace gets access to
-  the driver's secrets; the certificate is mounted only into the DaemonSet.
-- **Separation.** These credentials are distinct from replication transport,
-  etcd and fence broker keys; none grants the rights of another.
-- **Bounds.** Fixed connection cap, per-request deadline and request size cap;
-  oversize or malformed requests are refused before decoding (SEC07). Expiry
-  fails closed for new requests and never ends a published mount.
-- **Events.** Refusals are logged through `internal/secevent` without file
-  contents or credentials, and the SEC coverage map in
-  [Security](../Security.md) gains host-API rows when the API exists.
+The one server through which a node service asks its colocated host to stage and
+publish: mutual TLS, one worker per host, a view allowlist, exactly eight
+operations, fixed bounds and security events. What it checks and answers, and
+what the node service must do: [CSI host publication API](CSI-host-api.md) (task
+`ra5`, `internal/csihostapi`).
 
 ## Restart handling (K01–K05)
 
@@ -554,7 +543,27 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
   when quiet, and it grows with the subtree. While the subtree keeps changing the
   guest also repeats the call without end (JUKEBOX, see Subtree above). A limit
   or a short negative cache is worth deciding before the daemon serves views.
-- The host API, first caller of the records. It must provision each volume's claim.
+- A backend of the host API in the daemon, which calls the records, checks
+  ServingReady and starts the server (`sa5`). Provisioning a volume's claim stays an admin
+  step: the API has no operation for it. Also open: where certificates live and
+  how they are renewed, and the API's port.
+- A privileged process on the guest without a certificate can keep the 4
+  handshake places busy and so delay new connections, not open ones. A pod's port
+  can become a reserved one through source NAT, so the guest's filter rules stay the protection.
+- For `sa5`: give the host API its own `secevent.Sink`. Refusals before
+  authentication could otherwise use up the budget of a shared one and hide
+  transport events. `Config.Log` needs a rate limit too: with a failed record store every request writes a line.
+- For `sa5`: an authority transition while `Stage` runs can leave the stage under
+  the replaced authority, where every call is refused and the claim blocks other
+  workers. The backend must exclude that or compare again and readopt, as the
+  `Backend` contract says, with a test.
+- For `sa5`: after a guest reboot only the daemon can end the old stage: it must see
+  the old VM process end and call `EndBoot`, or finish an `Unstage` that was
+  already recorded. Until then the worker cannot stage the volume again.
+- For `sa5`: a `Stage` of the old boot may still run when the host sees the VM
+  end; `EndBoot` must then be applied to the record it leaves. Needs a test.
+- For `sa5`: a panic in a backend call ends the whole storage daemon. Decide
+  whether that is wanted.
 - A way to remove an unproven stage from a claim after a fence, and to resolve a
   claim that contradicts the host's records.
 - A nearly full record file: readoption, and so `Unpublish`, could fail; reserve space in `Publish`.

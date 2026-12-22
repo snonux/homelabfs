@@ -79,7 +79,7 @@ func (s Stage) validate() error {
 	if !s.Volume.Valid() || !s.Boot.Valid() || !validName(s.View) || s.Generation == 0 || s.Publications == nil {
 		return bad("identity")
 	}
-	if s.Authority.check() != nil {
+	if s.Authority.Check() != nil {
 		return bad("authority")
 	}
 	switch s.State {

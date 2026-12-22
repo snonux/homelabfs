@@ -3,6 +3,9 @@ package csirecord
 import (
 	"context"
 	"errors"
+	"math"
+	"reflect"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/coord"
@@ -76,7 +79,7 @@ func TestInterruptedEndKeepsItsReason(t *testing.T) {
 		}
 		want(t, first(ctx, ref(volA, s), a, func(context.Context) error { return stop }), stop, "interrupted end")
 		want(t, second(ctx, ref(volA, s), a, revoked), ErrEnding, "other end")
-		_, err := x.Stage(ctx, stageReq(volA, boot1, a))
+		_, err := x.stage(ctx, stageReq(volA, boot1, a))
 		want(t, err, ErrEnding, "stage while ending")
 		want(t, first(ctx, ref(volA, s), a, revoked), nil, "resumed end")
 		if c := mustClaim(t, claims, volA); (c.Worker != "") != reboot {
@@ -90,10 +93,10 @@ func TestLostRaceRemovesIntent(t *testing.T) {
 	claims := &lateClaims{MemoryClaims: memoryClaims(t, volA), hold: true}
 	x, fs := newHost(t, claims, "r0", 2)
 	y, _ := newHost(t, claims, "r1", 3)
-	_, err := x.Stage(ctx, stageReq(volA, boot1, auth(102, 1)))
+	_, err := x.stage(ctx, stageReq(volA, boot1, auth(102, 1)))
 	want(t, err, coord.ErrUnavailable, "lost claim write")
 	mustStage(t, y, stageReq(volA, boot1, auth(103, 1)))
-	_, err = x.Stage(ctx, stageReq(volA, boot1, auth(102, 1)))
+	_, err = x.stage(ctx, stageReq(volA, boot1, auth(102, 1)))
 	want(t, err, ErrClaimHeld, "resumed stage")
 	fs.Crash()
 	if left := reopen(t, fs, claims, 110).Stages(); len(left) != 0 {
@@ -117,7 +120,7 @@ func TestHeldStageRechecksClaim(t *testing.T) {
 		x, _ := newHost(t, claims, "r0", 2)
 		mustStage(t, x, stageReq(volA, boot1, auth(102, 1)))
 		setClaim(t, claims, c.change)
-		_, err := x.Stage(ctx, stageReq(volA, boot1, auth(102, 1)))
+		_, err := x.stage(ctx, stageReq(volA, boot1, auth(102, 1)))
 		want(t, err, c.err, name+": repeated stage")
 		want(t, x.Readopt(ctx, volA, auth(102, 2)), c.err, name+": readopt")
 	}
@@ -153,13 +156,52 @@ func TestNewRecordStoreHoldsNoOldClaim(t *testing.T) {
 	ctx := t.Context()
 	claims := &lateClaims{MemoryClaims: memoryClaims(t, volA), hold: true}
 	z, _ := newHost(t, claims, "r0", 9)
-	_, err := z.Stage(ctx, stageReq(volA, boot1, auth(109, 1)))
+	_, err := z.stage(ctx, stageReq(volA, boot1, auth(109, 1)))
 	want(t, err, coord.ErrUnavailable, "lost claim write")
 	x, _ := newHost(t, claims, "r0", 2)
 	s := mustStage(t, x, stageReq(volA, boot1, auth(102, 1)))
-	_, err = z.Stage(ctx, stageReq(volA, boot1, auth(109, 1)))
+	_, err = z.stage(ctx, stageReq(volA, boot1, auth(109, 1)))
 	want(t, err, ErrClaimMismatch, "same generation, other store")
 	want(t, x.EndBoot(ctx, ref(volA, s), auth(102, 1), revoked), nil, "end boot")
-	_, err = z.Stage(ctx, stageReq(volA, boot1, auth(109, 1)))
+	_, err = z.stage(ctx, stageReq(volA, boot1, auth(109, 1)))
 	want(t, err, ErrClaimMismatch, "only unproven left, other store")
+}
+
+// TestStageNeedsTheInstalledAuthority: a request with any other authority
+// leaves no record and no claim, also when it resumes an unfinished stage.
+func TestStageNeedsTheInstalledAuthority(t *testing.T) {
+	claims := &lateClaims{MemoryClaims: memoryClaims(t, volA), hold: true}
+	x, _ := newHost(t, claims, "r0", 2)
+	installed := auth(102, 5)
+	epoch, closure := installed, installed
+	epoch.Epoch = math.MaxUint64
+	closure.Closure = strings.Repeat("cd", 32)
+	refused := func(what string) {
+		t.Helper()
+		for _, a := range []Authority{auth(102, 4), auth(102, 6), epoch, closure, auth(103, 5)} {
+			before := mustClaim(t, claims, volA)
+			stages := x.Stages()
+			_, err := x.Stage(t.Context(), stageReq(volA, boot1, a), installed)
+			want(t, err, ErrStaleAuthority, what)
+			if !reflect.DeepEqual(before, mustClaim(t, claims, volA)) || !reflect.DeepEqual(stages, x.Stages()) {
+				t.Fatalf("%s: %+v changed something", what, a)
+			}
+		}
+	}
+	refused("new stage")
+	_, err := x.Stage(t.Context(), stageReq(volA, boot1, installed), Authority{})
+	want(t, err, ErrStaleAuthority, "nothing installed")
+	_, err = x.Stage(t.Context(), stageReq(volA, boot1, installed), installed)
+	want(t, err, coord.ErrUnavailable, "lost claim write")
+	if cur, _ := x.Current(volA); cur.State != Claiming {
+		t.Fatalf("stage: %+v", cur)
+	}
+	refused("unfinished stage")
+	s, err := x.Stage(t.Context(), stageReq(volA, boot1, installed), installed)
+	want(t, err, nil, "installed authority")
+	refused("current stage")
+	next := installed
+	next.Epoch++
+	want(t, x.Readopt(t.Context(), volA, next), nil, "readopt")
+	want(t, x.EndBoot(t.Context(), ref(volA, s), next, revoked), nil, "end boot")
 }

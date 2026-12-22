@@ -86,6 +86,7 @@
 - [docs/spec/View-barriers.md](spec/View-barriers.md) (M): Stopped domains, reserved drains and view installation.
 - [docs/spec/Checkpoints.md](spec/Checkpoints.md) (S): Checkpoints, bootstrap and all-origin reclamation.
   - [docs/spec/Checkpoints/](spec/Checkpoints/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
+- [docs/spec/Checkpoints-W3-daemon-retention.md](spec/Checkpoints-W3-daemon-retention.md) (M): W3 daemon retention GC of the own origin stream (off by default).
 - [docs/spec/Versioning.md](spec/Versioning.md) (M): Versioning and rolling-upgrade compatibility.
 - [docs/spec/Power-lifecycle.md](spec/Power-lifecycle.md) (M): Isolated cluster shutdown, maintenance and cold start.
 - [docs/spec/Backup-policy.md](spec/Backup-policy.md) (S): Disposable canary backup and restore policy.
@@ -110,6 +111,7 @@
 - [docs/spec/Observability.md](spec/Observability.md) (M): Metrics, readiness and alerts.
 - [docs/spec/CSI.md](spec/CSI.md) (M): CSI publication for canary volumes (draft).
 - [docs/spec/CSI-records.md](spec/CSI-records.md) (S): CSI stage records on the host and the RWO claim: bytes and order of steps.
+- [docs/spec/CSI-host-api.md](spec/CSI-host-api.md) (S): CSI host publication API: certificates, authorization, bounds, events and node client rules.
 - [docs/spec/Kernel-policy.md](spec/Kernel-policy.md) (M): Canary kernel and artifact policy.
 - [docs/spec/Acceptance-profiles.md](spec/Acceptance-profiles.md) (M): Synthetic canary acceptance profiles.
 - [docs/spec/Disposable-behavior.md](spec/Disposable-behavior.md) (M): Disposable native behavior command.

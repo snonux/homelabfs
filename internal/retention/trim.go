@@ -21,7 +21,9 @@ package retention
 //  8. drop the lease.
 //
 // A crash at any step leaves a stream the anchored opener accepts, and a
-// retry under a fresh lease finishes the same order. The intent is evidence,
+// retry under a fresh lease finishes the same order. So does a failed write:
+// the release frame and the anchor are published by rename from the spool.
+// Cancellation stops only between steps, never inside a write. The intent is evidence,
 // never permission: Trim never reads one back. fsservice is untouched and
 // keeps its genesis-only no-trim rule.
 
@@ -49,6 +51,9 @@ var (
 	ErrGrant = errors.New("retention: grant does not admit a trim")
 	// ErrStale: the Target view disagrees with its directory; reopen it.
 	ErrStale = errors.New("retention: trim target view is stale")
+	// ErrAnchors: the release needs one more anchor than the opener accepts
+	// (anchors are never removed); nothing was written.
+	ErrAnchors = errors.New("retention: the stream holds the maximum number of anchors")
 )
 
 // StreamGrant is one stream's part of an E4 grant: Checkpoint is the bound
@@ -119,8 +124,10 @@ func Undischarged(lag []delivery.Lag, incremental []record.Launch, release recor
 // TrimConfig binds one trim. Own is H's open own origin stream (it receives
 // the release frame); Target is the stream or copy to trim, opened on Backend
 // after the last trim of its directory (it may be Own). Intents and IntentDir
-// hold the reclaim intents, outside every stream directory. Through, when
-// nonzero, caps the released prefix.
+// hold the reclaim intents, outside every stream directory. The
+// release frame and the anchor are renamed from segment.OriginSpool on Own's
+// backend, which must be Backend's file system. Through, when nonzero, caps
+// the released prefix.
 type TrimConfig struct {
 	Self         record.Launch
 	Own          *segment.OriginSource
@@ -138,7 +145,9 @@ type TrimConfig struct {
 // TrimResult reports one trim. Through is the released prefix (0: nothing
 // to trim), Release the release frame and Reused whether it already
 // existed. Anchor is the anchor this call wrote, Reclaimed the instance
-// indexes it removed, Undischarged the replicas that blocked it.
+// indexes it removed, Undischarged the replicas that blocked it. Changed
+// reports that Target's files may differ from its view, or that Own may
+// refuse further appends: reopen before any further use.
 type TrimResult struct {
 	Through      uint64
 	Release      record.NormalRef
@@ -146,10 +155,11 @@ type TrimResult struct {
 	Anchor       *segment.OriginAnchor
 	Reclaimed    []uint64
 	Undischarged []record.Launch
+	Changed      bool
 }
 
 // Trim runs the trim order above once. It returns ErrNotDischarged,
-// ErrGrant or ErrStale without unlinking anything; any other error may leave
+// ErrGrant, ErrStale or ErrAnchors without unlinking anything; any other error may leave
 // a partial trim that the opener accepts and a retry finishes.
 func Trim(ctx context.Context, cfg TrimConfig) (res TrimResult, err error) {
 	if err := cfg.validate(); err != nil {
@@ -172,7 +182,10 @@ func Trim(ctx context.Context, cfg TrimConfig) (res TrimResult, err error) {
 	if n == 0 {
 		return res, nil
 	}
-	rel, err := t.release(ctx, n, sg)
+	if t.needsAnchor(n) && cfg.Target.AnchorsFull() {
+		return res, ErrAnchors
+	}
+	rel, err := t.release(ctx, n, sg, &res)
 	if err != nil {
 		return res, err
 	}
@@ -302,15 +315,12 @@ func (t *trim) reclaim(ctx context.Context, n uint64, rel releaseFrame, res *Tri
 		return err
 	}
 	if anchor != nil {
-		b, err := segment.EncodeOriginAnchor(*anchor)
-		if err != nil {
-			return err
-		}
-		if err := writeExclusive(ctx, t.cfg.Backend, t.dir, segment.OriginAnchorName(anchor.Index), b); err != nil {
+		if err := t.publishAnchor(ctx, *anchor, res); err != nil {
 			return err
 		}
 		res.Anchor = anchor
 	}
+	res.Changed = true
 	for _, s := range steps {
 		if err := t.unlinkInstance(ctx, s); err != nil {
 			return err
@@ -320,10 +330,15 @@ func (t *trim) reclaim(ctx context.Context, n uint64, rel releaseFrame, res *Tri
 	return nil
 }
 
+func (t *trim) needsAnchor(n uint64) bool {
+	a := t.authoritative()
+	return a == nil || a.First < n+1
+}
+
 // newAnchor returns the RELEASE anchor for n, or nil when an existing anchor
 // already starts at or above n+1 (a retry, or a release below an anchor).
 func (t *trim) newAnchor(n uint64, rel releaseFrame) (*segment.OriginAnchor, error) {
-	if a := t.authoritative(); a != nil && a.First >= n+1 {
+	if !t.needsAnchor(n) {
 		return nil, nil
 	}
 	in, ok := t.instanceEnding(n)

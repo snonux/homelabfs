@@ -67,18 +67,30 @@ func stageReq(volume, boot ID, a Authority) StageRequest {
 }
 
 func ref(volume ID, stage uint64) StageRef {
-	return StageRef{Volume: volume, View: "music-writer", Stage: stage}
+	return StageRef{Volume: volume, View: "music-writer", Boot: boot1, Stage: stage}
+}
+
+// refBoot is ref for a caller in another guest boot than boot1.
+func refBoot(volume, boot ID, stage uint64) StageRef {
+	r := ref(volume, stage)
+	r.Boot = boot
+	return r
 }
 
 func pubReq(volume ID, stage uint64, pod string, a Authority) PublishRequest {
 	return PublishRequest{StageRef: ref(volume, stage), Pod: pod, Target: "/pods/" + pod + "/mount", Mode: SingleNodeWriter, Authority: a}
 }
 
+// stage is Stage for a caller that sends the installed authority.
+func (s *Store) stage(ctx context.Context, r StageRequest) (uint64, error) {
+	return s.Stage(ctx, r, r.Authority)
+}
+
 func revoked(context.Context) error { return nil }
 
 func mustStage(t *testing.T, s *Store, r StageRequest) uint64 {
 	t.Helper()
-	g, err := s.Stage(t.Context(), r)
+	g, err := s.stage(t.Context(), r)
 	if err != nil {
 		t.Fatalf("stage: %v", err)
 	}
