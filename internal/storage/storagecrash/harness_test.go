@@ -270,6 +270,9 @@ type crashCase struct {
 	// SlowWorker sleeps at every apply.before_apply: the worker of a loaded
 	// host, slower than any commit (task l65's regression test only).
 	SlowWorker time.Duration
+	// ArmDelay holds up the goroutine of a SlowCommit kill (killInTurn), as
+	// a loaded host may (task 4c5's tests only).
+	ArmDelay time.Duration
 	// InFlight kills at the first hit of Hook (Nth unused) reached while a
 	// client's mutating command is sent and not acknowledged (task d65).
 	InFlight bool

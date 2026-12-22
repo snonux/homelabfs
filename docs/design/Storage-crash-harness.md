@@ -94,6 +94,14 @@ Task a65, 2026-12-18, cloud container (`uname -n`: `vm`), on main at
   cases with the worker slowed to 30 ms per apply (red before l65) and an
   unreachable hit (must end, not reached). A not-reached verdict quotes
   the end of the child's output (a refused reuse names its reason there).
+- **Hung child (task 4c5).** A child that reports nothing for 5 minutes
+  (`childSilence`; it reports every command) gets SIGQUIT, then SIGKILL, and
+  its case fails as `the child hung`, with the case's name and the stack of
+  every goroutine (`TestHungChildIsNamed`). Before, one such child held the
+  package until its timeout. The known cause is fixed: a hard-limit case
+  left its hook to the kill's goroutine, and on a loaded host the worker
+  passed the hook first and waited for ever for the held commit
+  (`TestHardLimitArmIsNotLate`).
 - **Time.** The table (62 cases since g65, parallel) runs in about 6 s
   without `-race`; `TestCrashSeeds` runs 200 seeds (plan 4.4; none under
   `-short`), 18 to 22 s on the 4-CPU cloud container without `-race`

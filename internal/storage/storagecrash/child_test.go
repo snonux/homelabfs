@@ -380,7 +380,9 @@ func (ch *child) arm() {
 	case strings.HasPrefix(string(ch.c.Hook), "segment."):
 		ch.segmentOn.Store(true)
 	case ch.c.InFlight || ch.c.SlowCommit:
-		go ch.killInTurn()
+		// Enabled here and not in the goroutine: the worker must not pass
+		// the hook with the commit held and no kill to come (task 4c5).
+		go ch.killInTurn(ch.blockHook())
 	case ch.c.Label == "after-accept":
 		// A2, A3: kill at the hook's first hit after the redo accepted a
 		// torn block (recover.torn-merged), before its record commits.
@@ -442,12 +444,10 @@ func (ch *child) holdCommit() {
 // With SlowCommit such a hit waits for the pending commit, which is the
 // held one: it is let go (once it is held) and the next commit held,
 // before the hit is released.
-func (ch *child) killInTurn() {
-	for hits := uint64(1); ; hits++ {
-		a, err := ch.ctl.Enable(ch.c.Hook, failpoint.Rule{Action: failpoint.Block, Nth: 1})
-		if err != nil {
-			panic(err)
-		}
+// a is the first hit's activation.
+func (ch *child) killInTurn(a *failpoint.Activation) {
+	time.Sleep(ch.c.ArmDelay)
+	for hits := uint64(1); ; hits, a = hits+1, ch.blockHook() {
 		<-a.Triggered()
 		if ch.c.InFlight && ch.inFlight.Load() || !ch.c.InFlight && hits == ch.c.Nth {
 			ch.kill()
@@ -457,6 +457,15 @@ func (ch *child) killInTurn() {
 			ch.holdCommit()
 		}
 	}
+}
+
+// blockHook blocks the next hit of the case's hook.
+func (ch *child) blockHook() *failpoint.Activation {
+	a, err := ch.ctl.Enable(ch.c.Hook, failpoint.Rule{Action: failpoint.Block, Nth: 1})
+	if err != nil {
+		panic(err)
+	}
+	return a
 }
 
 // reports is what a child said on its pipe.
@@ -492,8 +501,12 @@ func readReports(r io.Reader) reports {
 
 // runChild runs one case in a child process and returns what it reported:
 // the acknowledged commands, the one in flight and whether it was killed at
-// the hook.
+// the hook. A child that hangs is stopped and fails (childSilence).
 func runChild(t *testing.T, v volume, c crashCase) (reports, error) {
+	return runChildWithin(t, v, c, childSilence)
+}
+
+func runChildWithin(t *testing.T, v volume, c crashCase, silence time.Duration) (reports, error) {
 	raw, err := json.Marshal(childSpec{Volume: v, Case: c})
 	if err != nil {
 		return reports{}, err
@@ -513,8 +526,12 @@ func runChild(t *testing.T, v volume, c crashCase) (reports, error) {
 	if err != nil {
 		return reports{}, err
 	}
-	rep := readReports(r)
+	dog := watch(r, cmd.Process, silence)
+	rep := readReports(dog)
 	waitErr := cmd.Wait()
+	if err = dog.verdict(c, rep.inFlight, out.String()); err != nil {
+		return reports{}, err
+	}
 	var exit *exec.ExitError
 	switch {
 	case rep.killed:
