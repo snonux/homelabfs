@@ -1,0 +1,4 @@
+WATCHDOG SIGUSR1 to nfs-serve PID 50117 (life-1, fail_for_good)
++ kill -USR1 50117
+WATCHDOG SIGUSR2 to nfs-serve PID 50989 (life-2, drill_hold)
++ kill -USR2 50989

@@ -1,0 +1,167 @@
+== W1a 2026-12-22T22:25:00Z dry run
+DRY RUN: nothing is changed (add --apply)
++ vm switch create hfsnfs
++ stage homelabfs (654d796866e274537c56e72c57970bfc59db160ae15d0216c799ed3e032a66a5) and nfs7-serve.sh into f3:/var/tmp/hfs-nfs7-nfs7-20261223-r8/bin
+DRY RUN: nothing is changed (add --apply)
++ check: bridge vm-hfsnfs exists (nfs7-net.sh switch-apply --apply makes it; checked then)
++ kldload if_epair
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8
++ mkdir -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/var/tmp
++ ln -s ../.. /var/tmp/hfs-nfs7-nfs7-20261223-r8/var/tmp/hfs-nfs7-nfs7-20261223-r8
++ ifconfig epair create (its ends renamed hfsnfs7h and hfsnfs7j)
++ ifconfig epairNa name hfsnfs7h
++ ifconfig epairNb name hfsnfs7j
++ ifconfig hfsnfs7h -txcsum -txcsum6
++ ifconfig hfsnfs7h inet6 ifdisabled -auto_linklocal
++ ifconfig vm-hfsnfs addm hfsnfs7h
++ ifconfig hfsnfs7h up
++ ifconfig hfsnfs7j ether 58:9c:fc:0a:55:01
++ jail -c name=hfsnfs7 path=/var/tmp/hfs-nfs7-nfs7-20261223-r8 host.hostname=hfsnfs7 vnet persist children.max=0
++ ifconfig hfsnfs7j vnet hfsnfs7
++ ifconfig -j hfsnfs7 hfsnfs7j inet6 ifdisabled -auto_linklocal
++ ifconfig -j hfsnfs7 hfsnfs7j inet 172.31.254.1/24 up
+DRY RUN: nothing is changed (add --apply)
++ check: verify passes (the jail is made with --apply; checked then)
++ nfs7-serve.sh volume-init, start --name selftest --apply (the staged copy, on f3)
++ ifconfig epair create (its ends renamed hfsnfs7th and hfsnfs7tj)
++ ifconfig epairNa name hfsnfs7th
++ ifconfig epairNb name hfsnfs7tj
++ ifconfig hfsnfs7th -txcsum -txcsum6
++ ifconfig hfsnfs7th inet6 ifdisabled -auto_linklocal
++ ifconfig vm-hfsnfs addm hfsnfs7th
++ ifconfig hfsnfs7th up
++ ifconfig hfsnfs7tj ether 58:9c:fc:0a:55:02
++ jail -c name=hfsnfs7t path=/ host.hostname=hfsnfs7t vnet persist children.max=0 allow.raw_sockets
++ ifconfig hfsnfs7tj vnet hfsnfs7t
++ ifconfig -j hfsnfs7t hfsnfs7tj inet6 ifdisabled -auto_linklocal
++ ifconfig -j hfsnfs7t hfsnfs7tj inet 172.31.254.2/24 up
++ ping, NULL calls from ports 905 and 40905, pf's counters, a broadcast ping as control
++ remove jail hfsnfs7t, hfsnfs7th and hfsnfs7tj
++ nfs7-serve.sh stop, mark --passed, cleanup --name selftest --apply; verify
+RESULT PASS W1a
+== W1a 2026-12-22T22:25:14Z apply
++ vm switch create hfsnfs
+PASS switch-apply
++ kldload if_epair
++ mkdir -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/var/tmp
++ ln -s ../.. /var/tmp/hfs-nfs7-nfs7-20261223-r8/var/tmp/hfs-nfs7-nfs7-20261223-r8
++ ifconfig epair create (its ends renamed hfsnfs7h and hfsnfs7j)
++ ifconfig epair0a name hfsnfs7h
+hfsnfs7h
++ ifconfig epair0b name hfsnfs7j
+hfsnfs7j
++ ifconfig hfsnfs7h -txcsum -txcsum6
++ ifconfig hfsnfs7h inet6 ifdisabled -auto_linklocal
++ ifconfig vm-hfsnfs addm hfsnfs7h
++ ifconfig hfsnfs7h up
++ ifconfig hfsnfs7j ether 58:9c:fc:0a:55:01
++ jail -c name=hfsnfs7 path=/var/tmp/hfs-nfs7-nfs7-20261223-r8 host.hostname=hfsnfs7 vnet persist children.max=0
++ ifconfig hfsnfs7j vnet hfsnfs7
++ ifconfig -j hfsnfs7 hfsnfs7j inet6 ifdisabled -auto_linklocal
++ ifconfig -j hfsnfs7 hfsnfs7j inet 172.31.254.1/24 up
+ok: net.link.bridge.pfil_member is 0 (f3 filters no bridged frame)
+ok: net.link.bridge.pfil_bridge is 0 (f3 filters no bridged frame)
+ok: net.link.bridge.ipfw is 0 (f3 filters no bridged frame)
+ok: vm-hfsnfs exists without an IPv4 address
+ok: hfsnfs7h is a member of vm-hfsnfs
+ok: hfsnfs7h is up
+ok: hfsnfs7h has no IPv4 address
+ok: f3 has no address in 172.31.254.0/24
+ok: jail hfsnfs7 has path /var/tmp/hfs-nfs7-nfs7-20261223-r8
+ok: jail hfsnfs7 has its own network stack: lo0 and hfsnfs7j only, pf's own pflog0 aside (it has: lo0 pflog0 hfsnfs7j)
+ok: hfsnfs7j has MAC 58:9c:fc:0a:55:01
+ok: hfsnfs7j has 172.31.254.1/24
+ok: hfsnfs7j is up
+ok: hfsnfs7j has transmit checksum offload off
+ok: the root's link /var/tmp/hfs-nfs7-nfs7-20261223-r8/var/tmp/hfs-nfs7-nfs7-20261223-r8
+PASS verify
+PASS apply
+ok: net.link.bridge.pfil_member is 0 (f3 filters no bridged frame)
+ok: net.link.bridge.pfil_bridge is 0 (f3 filters no bridged frame)
+ok: net.link.bridge.ipfw is 0 (f3 filters no bridged frame)
+ok: vm-hfsnfs exists without an IPv4 address
+ok: hfsnfs7h is a member of vm-hfsnfs
+ok: hfsnfs7h is up
+ok: hfsnfs7h has no IPv4 address
+ok: f3 has no address in 172.31.254.0/24
+ok: jail hfsnfs7 has path /var/tmp/hfs-nfs7-nfs7-20261223-r8
+ok: jail hfsnfs7 has its own network stack: lo0 and hfsnfs7j only, pf's own pflog0 aside (it has: lo0 pflog0 hfsnfs7j)
+ok: hfsnfs7j has MAC 58:9c:fc:0a:55:01
+ok: hfsnfs7j has 172.31.254.1/24
+ok: hfsnfs7j is up
+ok: hfsnfs7j has transmit checksum offload off
+ok: the root's link /var/tmp/hfs-nfs7-nfs7-20261223-r8/var/tmp/hfs-nfs7-nfs7-20261223-r8
+PASS verify
+removed: jail hfsnfs7t, hfsnfs7th, hfsnfs7tj
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/selftest
+PASS volume-init /var/tmp/hfs-nfs7-nfs7-20261223-r8/selftest
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/selftest/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/selftest/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/selftest/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/selftest/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"90f66bae-fe56-11f1-af77-e8ff1ed7f3d7","generation":"579b32cf-2d70-4df1-995c-41e949b43050","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/selftest/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/selftest/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name selftest --apply
++ ifconfig epair create (its ends renamed hfsnfs7th and hfsnfs7tj)
++ ifconfig epair1a name hfsnfs7th
+hfsnfs7th
++ ifconfig epair1b name hfsnfs7tj
+hfsnfs7tj
++ ifconfig hfsnfs7th -txcsum -txcsum6
++ ifconfig hfsnfs7th inet6 ifdisabled -auto_linklocal
++ ifconfig vm-hfsnfs addm hfsnfs7th
++ ifconfig hfsnfs7th up
++ ifconfig hfsnfs7tj ether 58:9c:fc:0a:55:02
++ jail -c name=hfsnfs7t path=/ host.hostname=hfsnfs7t vnet persist children.max=0 allow.raw_sockets
++ ifconfig hfsnfs7tj vnet hfsnfs7t
++ ifconfig -j hfsnfs7t hfsnfs7tj inet6 ifdisabled -auto_linklocal
++ ifconfig -j hfsnfs7t hfsnfs7tj inet 172.31.254.2/24 up
+No ALTQ support in kernel
+ALTQ related functions disabled
+ok: netstat sees the daemon listen on port 32049 in jail hfsnfs7
+PING 172.31.254.1 (172.31.254.1): 56 data bytes
+64 bytes from 172.31.254.1: icmp_seq=0 ttl=64 time=0.146 ms
+64 bytes from 172.31.254.1: icmp_seq=1 ttl=64 time=0.086 ms
+64 bytes from 172.31.254.1: icmp_seq=2 ttl=64 time=0.095 ms
+
+--- 172.31.254.1 ping statistics ---
+3 packets transmitted, 3 packets received, 0.0% packet loss
+round-trip min/avg/max/stddev = 0.086/0.109/0.146/0.026 ms
+ok: ping 172.31.254.1 from 172.31.254.2
+ok: NULL call from port 905 is answered
+ok: the daemon refused nothing so far (0)
+ok: NULL call from port 40905 gets no answer
+ok: the daemon counted that refusal (0 -> 1)
+No ALTQ support in kernel
+ALTQ related functions disabled
+ok: pf counted no IPv4 packet on vm-hfsnfs hfsnfs7h hfsnfs7th (0 -> 0)
+No ALTQ support in kernel
+ALTQ related functions disabled
+No ALTQ support in kernel
+ALTQ related functions disabled
+ok: control: a broadcast ping raises pf's block counter (0 -> 4)
++ ifconfig hfsnfs7tj -vnet hfsnfs7t
++ jail -R hfsnfs7t
++ ifconfig vm-hfsnfs deletem hfsnfs7th
++ ifconfig hfsnfs7th destroy
+removed: jail hfsnfs7t, hfsnfs7th, hfsnfs7tj
++ kill -TERM 37043
+exit status 0
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/selftest/PASSED
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/selftest
+ok: net.link.bridge.pfil_member is 0 (f3 filters no bridged frame)
+ok: net.link.bridge.pfil_bridge is 0 (f3 filters no bridged frame)
+ok: net.link.bridge.ipfw is 0 (f3 filters no bridged frame)
+ok: vm-hfsnfs exists without an IPv4 address
+ok: hfsnfs7h is a member of vm-hfsnfs
+ok: hfsnfs7h is up
+ok: hfsnfs7h has no IPv4 address
+ok: f3 has no address in 172.31.254.0/24
+ok: jail hfsnfs7 has path /var/tmp/hfs-nfs7-nfs7-20261223-r8
+ok: jail hfsnfs7 has its own network stack: lo0 and hfsnfs7j only, pf's own pflog0 aside (it has: lo0 pflog0 hfsnfs7j)
+ok: hfsnfs7j has MAC 58:9c:fc:0a:55:01
+ok: hfsnfs7j has 172.31.254.1/24
+ok: hfsnfs7j is up
+ok: hfsnfs7j has transmit checksum offload off
+ok: the root's link /var/tmp/hfs-nfs7-nfs7-20261223-r8/var/tmp/hfs-nfs7-nfs7-20261223-r8
+PASS verify
+PASS self-test
+RESULT PASS W1a

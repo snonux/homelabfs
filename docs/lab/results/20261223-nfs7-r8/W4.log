@@ -1,0 +1,9 @@
+== W4 2026-12-22T22:27:04Z dry run
+DRY RUN: nothing is changed (add --apply)
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6
++ node-init, config (0600, 172.31.254.1:32049 for 172.31.254.2, 67108864 bytes), volume-init --disposable-validation
+RESULT PASS W4
+== W4 2026-12-22T22:27:09Z apply
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6
+PASS volume-init /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6
+RESULT PASS W4

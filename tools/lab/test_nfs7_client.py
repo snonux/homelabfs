@@ -16,6 +16,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -143,6 +144,16 @@ class Workloads(unittest.TestCase):
         rc, _, r = self.run_w('rename', '--other', self.dir)
         self.assertEqual(rc, 0, r)
         self.assertEqual(set(r['delay_s']), {'same-dir', 'cross-dir', 'over-existing'})
+        # A slow first open that already sees the new data is not stale (the
+        # rehearsal of fill r7: 0.5 ms on noac mounts counted as old data).
+        real = client.slurp
+        with mock.patch.object(client, 'slurp', lambda p: (time.sleep(0.002), real(p))[1]):
+            rc, _, r = self.run_w('staleness', '--other', self.dir, '--count', '3', '--must-see')
+        self.assertEqual((rc, r['delays'][0]['data_s']), (0, 0.0))
+        old = iter([b'v0', b'v0'])
+        with mock.patch.object(client, 'slurp', lambda p: next(old, None) or real(p)):
+            rc, _, r = self.run_w('staleness', '--other', self.dir, '--count', '3', '--must-see')
+        self.assertFalse(r['ok'], 'the first open after the close saw old data')
         rc, _, r = self.run_w('staleness', '--other', self.dir, '--count', '3', '--must-see')
         self.assertEqual(rc, 0, r)
         self.assertEqual(len(r['delays']), 3)

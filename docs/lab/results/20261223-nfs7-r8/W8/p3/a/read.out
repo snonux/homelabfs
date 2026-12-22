@@ -1,0 +1,3 @@
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py verify --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b --file fsync.bin --direct --sha256 671d24ce3126ed0c69be7c2de768879f2a12cca6a50aea145f7b13d24339f923
+PROGRESS verify 1 read ok 8.0
+RESULT {"mutations": 0, "ok": true, "operations": 1, "sha256": "671d24ce3126ed0c69be7c2de768879f2a12cca6a50aea145f7b13d24339f923", "wait_s": 0.008, "workload": "verify"}

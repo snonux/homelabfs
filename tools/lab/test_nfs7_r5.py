@@ -23,6 +23,7 @@ r6_start after undo-w3):
 from pathlib import Path
 import json
 import re
+import shutil
 import subprocess
 import unittest
 
@@ -308,6 +309,12 @@ class W0FromR5(unittest.TestCase):
             with self.subTest(name):
                 self.stops(self.edit_dir(edit), fx.rocky_r6_start(), want)
 
+    def test_the_watchdogs_log_is_kept(self):
+        """Review of r8, N6: nfs7-serve.sh writes watchdog.log beside
+        serve.journal; a failed window keeps it."""
+        s = self.edit_dir(lambda s: fx._put(s, 'run dir entries', fx.section(s, 'run dir entries') + ['F hfs-nfs7-%s/watchdog.log' % R5]))
+        self.assertEqual(w0(s, fx.rocky_r6_start()), (0, ''))
+
     def test_current_runs_run_directory_stops(self):
         self.stops(fx.f3_r6_start(), fx.rocky_r6_start(), 'the current run already has a run directory', run=R5)
 
@@ -394,7 +401,7 @@ class W0Tools(unittest.TestCase):
     def test_the_reviewers_items_are_read(self):
         """Round 2's list, and the sweep of the step scripts."""
         rocky, f3, mods = fx.tool_list('ROCKY_TOOLS'), fx.tool_list('F3_TOOLS'), fx.tool_list('PY_MODULES')
-        for c in ('nc', 'python3', 'unshare', 'nsenter', 'setsid', 'systemd-inhibit', 'timeout', 'ping', 'realpath', 'df',
+        for c in ('socat', 'python3', 'unshare', 'nsenter', 'setsid', 'systemd-inhibit', 'timeout', 'ping', 'realpath', 'df',
                   'dnf', 'needs-restarting', 'lsinitrd', 'udevadm', 'nft', 'nmcli', 'sha256sum', 'mount', 'umount', 'ss'):
             self.assertIn(c, rocky)
         for c in ('daemon', 'uuidgen', 'sha256', 'sockstat', 'swapinfo', 'pfctl', 'sysrc', 'vm', 'zfs', 'zrepl', 'df', 'realpath'):
@@ -415,7 +422,7 @@ class W0Tools(unittest.TestCase):
         self.assertIn("\nTOOLS='%s'\nPYMODS='%s'\n" % (' '.join(fx.tool_list('ROCKY_TOOLS')),
                                                                      ', '.join(fx.tool_list('PY_MODULES'))), r)
         self.assertTrue(r.startswith("echo '== uname'"), 'the first line names the read (READ_ONLY_HEREDOCS)')
-        for s in ("echo '== tools'", "echo '== python modules'", "echo '== var tmp'; realpath /var/tmp 2>&1; df -B1 -T /var/tmp"):
+        for s in ("echo '== tools'", "echo '== python modules'", "echo '== nft table'; if nft_file ", "echo '== var tmp'; realpath /var/tmp 2>&1; df -B1 -T /var/tmp"):
             self.assertIn(s, r)
         f = self.sent('f3_preflight', 'F3')
         self.assertIn("\nTOOLS='%s'\n" % ' '.join(fx.tool_list('F3_TOOLS')), f)
@@ -423,15 +430,32 @@ class W0Tools(unittest.TestCase):
         for s in ("echo '== tools'", "echo '== var tmp'; realpath /var/tmp 2>&1; df -k /var/tmp"):
             self.assertIn(s, f)
 
+    def test_a_real_nft_accepts_the_table_w0_sends(self):
+        """r7 review B1: no fake parses nft's language. A user and network
+        namespace of its own; nft -c loads nothing."""
+        ns = ['unshare', '--user', '--map-root-user', '--net']
+        if not shutil.which('nft') or subprocess.run(ns + ['nft', 'list', 'ruleset'], capture_output=True).returncode:
+            self.skipTest('needs nft and an unprivileged user namespace')
+        sent = self.sent('rocky_preflight', 'ROCKY').splitlines()
+        first = sent.index('F3=172.31.254.1')
+        read = [l for l in sent if l.startswith("echo '== nft table'")]
+        for edit, want in (('', 'ok'), (' | sed "s/chain forw/chain fwd/"', 'FAILED')):
+            text = '\n'.join(sent[first:sent.index('}', first) + 1] + read).replace('nft_file enp0s5f1', 'nft_file enp0s5f1' + edit)
+            p = subprocess.run(ns + ['bash', '-c', text], capture_output=True, text=True, timeout=60)
+            self.assertEqual(p.stdout.splitlines()[-1], want, p.stdout + p.stderr)
+
     def test_rockys_read_lines_run_and_parse_here(self):
         """The Rocky read's own lines, run in this (Linux) container: each
         line has the form TOOLS_PY parses, and TOOLS_PY judges it."""
         sent = self.sent('rocky_preflight', 'ROCKY').splitlines()
-        keep = [l for l in sent if l.startswith(('TOOLS=', 'PYMODS=', "echo '== tools'", "echo '== python modules'", "echo '== var tmp'"))]
-        self.assertEqual(len(keep), 5)
+        keep = [l for l in sent if l.startswith(('TOOLS=', 'PYMODS=', "echo '== tools'", "echo '== python modules'", "echo '== nft table'", "echo '== var tmp'"))]
+        self.assertEqual(len(keep), 6)
+        table = '\n'.join(sent[sent.index('F3=172.31.254.1'):sent.index('}', sent.index('F3=172.31.254.1')) + 1])
+        keep.insert(0, table)
         p = subprocess.run(['bash', '-c', '\n'.join(keep)], capture_output=True, text=True, timeout=60)
         secs = dict((n, b) for n, b in fx.parse(p.stdout))
-        self.assertEqual(sorted(secs), ['python modules', 'tools', 'var tmp'])
+        self.assertEqual(sorted(secs), ['nft table', 'python modules', 'tools', 'var tmp'])
+        self.assertIn(secs['nft table'][-1], ('ok', 'FAILED'))  # FAILED without root or nft; the parse: NftTable
         self.assertEqual([l.split()[1] for l in secs['tools']], fx.tool_list('ROCKY_TOOLS'))
         self.assertTrue(all(l.split()[0] in ('ok', 'MISSING') for l in secs['tools']))
         self.assertIn(secs['python modules'], (['ok'], ['FAILED']))

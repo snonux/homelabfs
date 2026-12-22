@@ -1,15 +1,15 @@
 # CSI host publication API
 
-Part of [CSI](CSI.md), whose section "Host API security" it is. **Not in use:**
-`internal/csihostapi` is a library that nothing starts. It holds the server and,
-since `va5`, the node service's client.
+Part of [CSI](CSI.md), whose section "Host API security" it is. **Off by
+default:** only a daemon with [`nfs_csi`](Configuration.md#nfs-csi) starts it.
+The package also holds the node service's client (`va5`), which nothing starts.
 
 The host API follows [Security](../Security.md#administration-and-etcd):
 authenticated service credentials, narrowly scoped to volume publication,
 preferably mutual TLS.
 
 Built by task `ra5` as `internal/csihostapi`: a server over a `Backend`
-interface, which the daemon does not have yet. The package comment lists its
+interface, which is `internal/csihost` in the daemon (`sa5`). The package comment lists its
 checks in order and the wire format.
 
 - **Identities.** One client certificate per worker node service, whose
@@ -54,6 +54,28 @@ checks in order and the wire format.
   and the node's record: the generation has no record, so it is ended. A first
   record whose write failed is removed before anything else is asked, because it
   could otherwise come back as live after a driver restart.
+  **The claim's safety rests on this rule**, for `s` and for `g`: without it, and
+  without the next one, a late `Unstage` frees the claim under a live mount.
+- **At the host: a repeat moves the authority** (`sa5`). It holds the claim against a
+  node service that breaks the rule above. A `Stage` or `Publish` that finds its
+  generation already recorded revokes the front end, takes a higher epoch, readopts
+  the records and grants, and only then answers; a complete stage's claim is read
+  first, and an unreachable store changes nothing. Every end of a stage takes a higher
+  epoch too. An older `Unstage`, `Unpublish` or `Stage` is then `stale-authority`. Not
+  so after an `Unpublish`, because each ending pod would then disturb all others:
+  a `Publish` that comes later leaves a record without a mount. That blocks
+  `Unstage` until the node service retires it, and never ends a live publication.
+- **What a move costs.** Pods on the mount lose the connection, wait on
+  `NFS3ERR_JUKEBOX` and repeat their calls: no `NFS3ERR_IO`, no lost write. As at a
+  daemon restart, the duplicate request cache does not outlive the epoch. So a
+  RENAME, REMOVE, MKDIR or the like that is under way at that instant can be
+  carried out and yet be reported as failed (`ENOENT`, `EEXIST`). kubelet repeats
+  a finished stage or publication mostly after its own restart. If a call does not
+  leave the service within 5 s, the answer is `export-not-closed` and the
+  export waits until it has.
+- **A lost reply does not move it without end.** A request moves the authority only
+  if it names the current one, so once; a copy is `stale-authority`. The caller reads
+  `Status` and asks again until it gets an answer.
 - **Late `Stage`: write the intent first, look at every contact.** Before a
   `Stage` of a view is sent, the node service has durably noted that it asks for
   it under this boot and authority. It reads `Status` after each `Unstage`, and again at
@@ -105,9 +127,11 @@ checks in order and the wire format.
   is checked for every request, also on an open connection. It
   fails closed for new requests and never ends a published mount.
 - **Deadline and stop.** Neither interrupts a durable step that has begun. The
-  reply can be lost; the caller repeats the identical request.
+  reply can be lost; the caller reads `Status` and repeats the request.
 - **Events.** The server's own refusals (connection, certificate, bounds, form,
   view, operation) are logged through `internal/secevent` without file
   contents or credentials ([reasons and tests](../Security.md#sec-coverage-map-em22)).
+  The daemon gives the API a sink of its own and logs at most one line of them in
+  10 s, and at most 10 internal errors a minute.
   A refusal by the backend, such as `claim-held` or not ready, is a normal answer
   that kubelet retries, not a security event: it would crowd out the others.

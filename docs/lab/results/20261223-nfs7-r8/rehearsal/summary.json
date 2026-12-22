@@ -1,0 +1,149 @@
+{
+ "deadline_expired": false,
+ "deadline_s": 5400,
+ "ended": 1797975682,
+ "grace_s": 10,
+ "host": "earth",
+ "kernel": "7.3.4-300.fc45.x86_64",
+ "mount": "vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2",
+ "nfs_logical_bytes": 67108864,
+ "poll_s": 5,
+ "port": 32049,
+ "result": "PASS",
+ "run_dir": "/var/tmp/hfs-nfs7r.CLkwL6",
+ "started": 1797975256,
+ "steps": [
+  {
+   "result": "PASS",
+   "seconds": 9,
+   "step": "W6.1-refusal"
+  },
+  {
+   "result": "PASS",
+   "seconds": 16,
+   "step": "W6.2-fail-drill"
+  },
+  {
+   "result": "PASS",
+   "seconds": 0,
+   "step": "fail-for-good-eio-5s"
+  },
+  {
+   "result": "PASS",
+   "seconds": 131,
+   "step": "W6.3-jukebox-drill"
+  },
+  {
+   "result": "PASS",
+   "seconds": 1,
+   "step": "W6.4-refuse-all"
+  },
+  {
+   "result": "PASS",
+   "seconds": 5,
+   "step": "W6.5-basic"
+  },
+  {
+   "result": "PASS",
+   "seconds": 11,
+   "step": "W7-restart"
+  },
+  {
+   "result": "PASS",
+   "seconds": 11,
+   "step": "W8-p1-a"
+  },
+  {
+   "result": "PASS",
+   "seconds": 5,
+   "step": "W8-p1-b"
+  },
+  {
+   "result": "PASS",
+   "seconds": 6,
+   "step": "W8-p1-c"
+  },
+  {
+   "result": "PASS",
+   "seconds": 11,
+   "step": "W8-p1-d"
+  },
+  {
+   "result": "PASS",
+   "seconds": 92,
+   "step": "W8-p1-e"
+  },
+  {
+   "result": "PASS",
+   "seconds": 5,
+   "step": "W8-p1-f"
+  },
+  {
+   "result": "PASS",
+   "seconds": 11,
+   "step": "W8-p2-a"
+  },
+  {
+   "result": "PASS",
+   "seconds": 6,
+   "step": "W8-p2-b"
+  },
+  {
+   "result": "PASS",
+   "seconds": 5,
+   "step": "W8-p2-c"
+  },
+  {
+   "result": "PASS",
+   "seconds": 11,
+   "step": "W8-p2-d"
+  },
+  {
+   "result": "PASS",
+   "seconds": 5,
+   "step": "W8-p2-e"
+  },
+  {
+   "result": "PASS",
+   "seconds": 6,
+   "step": "W8-p2-f"
+  },
+  {
+   "result": "PASS",
+   "seconds": 11,
+   "step": "W8-p3-a"
+  },
+  {
+   "result": "PASS",
+   "seconds": 11,
+   "step": "W8-p3-b"
+  },
+  {
+   "result": "PASS",
+   "seconds": 9,
+   "step": "W8-p3-c"
+  },
+  {
+   "result": "PASS",
+   "seconds": 25,
+   "step": "W8-p3-d"
+  },
+  {
+   "result": "PASS",
+   "seconds": 11,
+   "step": "W8-p3-e"
+  },
+  {
+   "result": "PASS",
+   "seconds": 7,
+   "step": "W8-p3-f"
+  },
+  {
+   "result": "PASS",
+   "seconds": 0,
+   "step": "W8-summary"
+  }
+ ],
+ "tool": "nfs7-rehearse.sh",
+ "watchdog_s": 120
+}

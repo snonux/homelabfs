@@ -153,6 +153,33 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
 - `nfs_logical_bytes` (required): the volume budget, checked by
   `nfsbudget.New` (4-128 MiB in whole MiB).
 - `nfs_max_connections` (optional, 1-16, default 4).
+- `nfs_csi` (absolute path, optional; needs the keys above): CSI publication,
+  below.
+
+<a id="nfs-csi"></a>**CSI publication (`sa5`), off by default.** `nfs_csi` names a
+second private JSON file (mode 0600). With it, `nfs-serve` serves the volume only
+while a [CSI stage](CSI.md) allows it, and serves the
+[host API](CSI-host-api.md); without it, it opens, writes and starts nothing new.
+All fields are required:
+
+- `format_version` (1), `cluster_id` (UUID), `worker` and `view` (DNS labels). The
+  view is the read-write whole volume, the only kind served (D8).
+- `dir`: a directory of this daemon alone, outside `control_dir`, `volume_dir` and
+  `mountpoint`. `nfs-csi-init --config FILE --disposable-validation` makes it, once,
+  with an empty record file; it refuses an existing one. It holds `records/`,
+  the lock and `stop` (how the last server stopped).
+- `api_port` (1024-65535, not 2049 and not `nfs_listen`'s), on `nfs_listen`'s address; `api_cert`,
+  `api_key`, `api_client_ca` (one PEM certificate).
+- `etcd_endpoints`, `etcd_ca`, `etcd_cert`, `etcd_key`: the claim store, with a
+  [publication identity](Coordination.md#publication-claims-qa5) of its own. Both
+  keys must be the daemon's own files, without group or other access; certificates
+  must belong to it or to root and be writable by nobody else. All must be regular
+  files: a symbolic link is refused.
+
+Missing or foreign records, bad files or a taken export port refuse the start. An
+unreachable etcd does not: a recorded stage answers `NFS3ERR_JUKEBOX` until its claim
+was checked. An API port that is taken is logged and retried. The ready line adds
+`csi_listen`, and `drill_hold` is false: SIGUSR2 is ignored.
 
 `homelabfs authority-install --config FILE --authority FILE --cluster UUID` is
 the local authority installer (G-06, task y25). It runs offline (it never
