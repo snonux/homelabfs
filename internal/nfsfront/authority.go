@@ -221,11 +221,16 @@ func failedReply(c *call) []byte {
 	return e.b
 }
 
-// checked answers one NFSv3 call that passed admission: handles of deleted
-// or foreign objects answer STALE before the call reaches the service.
+// checked answers one NFSv3 call that passed admission: a mutation through a
+// read-only view answers ROFS (view.go), and handles of deleted or foreign
+// objects, or of objects outside a subtree view (confine.go), answer STALE,
+// before the call reaches the service.
 func (s *Server) checked(ctx context.Context, c *call) []byte {
 	if !gated(c) {
 		return s.nfs(ctx, c)
+	}
+	if s.c.View.ReadOnly && mutates(c.proc) {
+		return refused(c, nfs3ErrROFS)
 	}
 	// The call is in flight on the objects its handles name until its
 	// reply is ready (task 265, refs.go).
@@ -237,10 +242,19 @@ func (s *Server) checked(ctx context.Context, c *call) []byte {
 		s.releaseAll(ctx, s.refs.end(ids))
 		s.releaseAll(ctx, s.refs.expire())
 	}()
+	defer s.hold(c.proc)()
+	if err := s.confine(ctx, ids); err != nil {
+		return refused(c, objectStatus(err))
+	}
 	if s.staleHandles(ctx, c) {
-		e := accepted(c.xid, acceptSuccess)
-		fail(e, c.proc, nfs3ErrStale)
-		return e.b
+		return refused(c, nfs3ErrStale)
 	}
 	return s.nfs(ctx, c)
+}
+
+// refused is the reply to a call refused before it ran, without attributes.
+func refused(c *call, status uint32) []byte {
+	e := accepted(c.xid, acceptSuccess)
+	fail(e, c.proc, status)
+	return e.b
 }

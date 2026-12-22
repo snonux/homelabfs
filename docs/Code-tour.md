@@ -51,7 +51,8 @@ lives in `internal/guestbridge`, `internal/viewcontrol`, `internal/controlledrun
 `internal/logicalview` and `internal/retained9plab`; the guest
 side is the five-patch Linux 6.1.190 series under
 [tools/integration/linux9p](../tools/integration/linux9p).
-`internal/failpoint` provides named
+`internal/nodemount` (Linux only, [CSI](spec/CSI.md)) mounts, checks and unmounts
+the guest's NFS mounts; nothing imports it yet. `internal/failpoint` provides named
 fault injection, `internal/vfs` supplies rooted local I/O and a deterministic
 crash simulator, and `internal/labrunner` provides the external plan-bound test
 controller. The [local daemon CLI](spec/Configuration.md) implements node/volume
