@@ -219,6 +219,27 @@ func TestDirectoryBelow(t *testing.T) {
 			t.Fatalf("%+v accepted", e)
 		}
 	}
+	// The directory was removed: the kernel adds a suffix that no path can have.
+	removed := want
+	removed.Root += "//deleted"
+	if !isDirectoryBelow(table, stagePath, removed) {
+		t.Fatal("removed directory not recognised")
+	}
+	removed.Root = "/@data/other//deleted"
+	if isDirectoryBelow(table, stagePath, removed) {
+		t.Fatal("another removed directory accepted")
+	}
+	// Of stacked mounts the last one is on top.
+	upper := kubelet
+	upper.Device, upper.Root = "8:4", "/"
+	if stacked := append(slices.Clone(table), upper); isDirectoryBelow(stacked, stagePath, want) ||
+		!isDirectoryBelow(stacked, stagePath, mountEntry{Device: "8:4", Root: "/stage", FSType: "btrfs", Source: "/dev/vdb"}) {
+		t.Fatal("the covered mount was used")
+	}
+	// /kub does not hold /kubelet/stage.
+	if !isDirectoryBelow([]mountEntry{rootFS, sibling}, stagePath, mountEntry{Device: "8:1", Root: stagePath, FSType: "xfs", Source: "/dev/vda1"}) {
+		t.Fatal("a sibling was used")
+	}
 	if isDirectoryBelow(nil, stagePath, want) {
 		t.Fatal("accepted without a mount table")
 	}
