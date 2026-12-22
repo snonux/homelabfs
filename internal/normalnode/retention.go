@@ -225,21 +225,24 @@ func (g *retentionGC) record(p gcPass) (stopped bool) {
 
 // pass runs one GC pass under one lease. It holds the installed authority
 // until it has ended, the reopen and the lease's release included; a change of
-// the authority cancels it between two steps.
+// the authority, or a promise of this node, cancels it between two steps.
 func (g *retentionGC) pass(ctx context.Context) (p gcPass) {
 	ctx, release, err := g.repl.lease.take(ctx)
 	if err != nil {
 		return gcPass{err: err}
 	}
 	defer func() {
-		if p.err != nil && errors.Is(context.Cause(ctx), errAuthorityChange) {
-			p.err = fmt.Errorf("%w: %w", errAuthorityChange, p.err)
+		if cause := context.Cause(ctx); p.err != nil && errors.Is(cause, errAuthorityChange) {
+			p.err = fmt.Errorf("%w: %w", cause, p.err)
 		}
 		release()
 	}()
 	authority, hash, generation, ok := g.repl.installedAt()
 	if !ok {
 		return gcPass{err: errRetentionNoAuthority}
+	}
+	if err := g.floorOpen(authority); err != nil {
+		return gcPass{err: err}
 	}
 	lease, err := g.o.Leases.Acquire(ctx, g.o.Stream.Volume)
 	if err != nil {
@@ -261,6 +264,14 @@ func (g *retentionGC) pass(ctx context.Context) (p gcPass) {
 		return t.run(ctx, in, src, &p)
 	})
 	return p
+}
+
+// floorOpen refuses an authority that a promise of this node has closed.
+func (g *retentionGC) floorOpen(a record.NormalAuthority) error {
+	if err := g.repl.auth.Closed(a); err != nil {
+		return fmt.Errorf("%w: %w", errAuthorityFloor, err)
+	}
+	return nil
 }
 
 // gcTrim is one pass's verified evidence.
@@ -449,6 +460,9 @@ func (t *gcTrim) config(src *segment.OriginSource, grant retention.StreamGrant, 
 			// pass's release frame, so only a reused one is ever discharged.
 			if _, _, generation, ok := t.g.repl.installedAt(); !ok || generation != t.generation {
 				return nil, errRetentionReinstalled
+			}
+			if err := t.g.floorOpen(t.authority); err != nil {
+				return nil, err
 			}
 			return retention.Undischarged(lag, replicas, release), nil
 		})}

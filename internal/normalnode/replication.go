@@ -157,14 +157,14 @@ func (r *Replication) Install(authority record.NormalAuthority) error {
 		return err
 	}
 	defer done()
-	_, err = r.installChanging(authority)
+	_, err = r.installChanging(context.Background(), authority)
 	return err
 }
 
 // installChanging is Install inside a change of the authority lease, which the
-// caller holds. It returns the generation it ran as: every call that reaches
-// the lock, failed or not, starts a new generation.
-func (r *Replication) installChanging(authority record.NormalAuthority) (uint64, error) {
+// caller holds. It returns the generation it ran as: every call that gets the
+// lock before ctx ends, failed or not, starts a new generation.
+func (r *Replication) installChanging(ctx context.Context, authority record.NormalAuthority) (uint64, error) {
 	hash, err := record.NormalAuthorityHash(authority)
 	if err != nil {
 		return 0, err
@@ -173,6 +173,10 @@ func (r *Replication) installChanging(authority record.NormalAuthority) (uint64,
 	if r.closed {
 		r.mu.Unlock()
 		return 0, fmt.Errorf("normalnode: replication closed")
+	}
+	if err := ctx.Err(); err != nil { // the lock was the last wait
+		r.mu.Unlock()
+		return 0, err
 	}
 	r.generation++
 	generation := r.generation
