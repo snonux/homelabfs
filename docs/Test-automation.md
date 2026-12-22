@@ -145,7 +145,8 @@ HFS_RACE_FULL=1 go test -race -count=1 -timeout 55m ./internal/fencebroker   # w
 
 Measured 2026-12-22 on 4 CPUs, whole package: `-race` 14 s, and 44 s beside 12
 busy processes (before: 90 s alone, 325-334 s beside other work); plain 13 s;
-`HFS_RACE_FULL=1` 59 s. Questions that only read share one broker and no store
+`HFS_RACE_FULL=1` 59 s. With the store copy tests of lb5 the `-race` run takes
+30 s, and 62 s beside 12 busy processes. Questions that only read share one broker and no store
 is copied, which is most of the gain and drops nothing.
 
 ## One full `-race` run per change (task 445)
