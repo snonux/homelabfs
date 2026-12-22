@@ -49,7 +49,10 @@ NOT_NORMATIVE = "This summary is not normative; the text below decides."
 # doc: rev (source commit), dir (parts folder), what/when (index summary),
 # parts: (file, title, first line, last line, when-to-read), 1-based
 # inclusive line ranges of the source; together they cover every line from
-# the first `## ` heading to the end.
+# the first `## ` heading to the end. Optional: keep (last kept line, for a doc
+# whose text mostly precedes its first `## `; the parts then start after it),
+# topics ({file: "a; b"}, named instead of headings where a part is prose
+# without headings) and split_on (date of the split, default 2026-12-17).
 SPLITS = {
     "docs/design/Storage-core-S6b-plan.md": {
         "rev": "c8566246d3e0597d36fcb49a6c6c0dc4f9da480e",
@@ -401,6 +404,11 @@ def section_names(lines, limit=10):
     return "; ".join(names)
 
 
+def part_sections(cfg, name, moved, limit):
+    """What a part holds: its configured topics, else its heading names."""
+    return cfg.get("topics", {}).get(name) or section_names(moved, limit=limit)
+
+
 def wrap(text, prefix="> ", width=78):
     """Fill text into lines of at most width; link texts are never broken."""
     text = re.sub(r"\[[^\]]*\]\([^)]*\)", lambda m: m.group(0).replace(" ", "\0"), text)
@@ -420,7 +428,7 @@ def part_header(cfg, doc_title, i, n, first, last, moved):
     head = [f"# {doc_title}, part {i + 1} of {n}: {title}\n", "\n"]
     head += wrap(f"**What:** part {i + 1} of {n} of [{doc_title}]({parent}), lines {first}-{last} "
                  f"of the old single file, moved unchanged except rebased links (task v55). "
-                 f"**When:** {when} **Sections:** {section_names(moved, limit=6)}. {NOT_NORMATIVE}")
+                 f"**When:** {when} **Sections:** {part_sections(cfg, name, moved, 6)}. {NOT_NORMATIVE}")
     return head + ["\n", MOVED]
 
 
@@ -428,7 +436,9 @@ def plan(doc):
     """Compute everything the split writes: {path: text} plus the anchor map."""
     cfg = dict(SPLITS[doc], doc=doc)
     src = source_lines(doc, cfg["rev"])
-    keep = first_h2(src) - 1
+    keep = cfg.get("keep", first_h2(src) - 1)
+    if not 1 <= keep < first_h2(src):
+        raise ValueError(f"{doc}: keep {keep} must be before the first ## heading")
     parts = cfg["parts"]
     if parts[0][2] != keep + 1 or parts[-1][3] != len(src):
         raise ValueError(f"{doc}: parts must cover lines {keep + 1}-{len(src)}")
@@ -524,13 +534,13 @@ def index_text(cfg, src, keep, old, where):
                 f"table below; every old section link lands in the section map at the end. "
                 f"{NOT_NORMATIVE}")
     out += ["\n", KEPT_BEGIN] + src[1:keep] + [KEPT_END, "\n", "## Parts\n", "\n"]
-    out += wrap(f"Split on 2026-12-17 (task v55) from this file at commit `{cfg['rev'][:8]}`. The "
+    out += wrap(f"Split on {cfg.get('split_on', '2026-12-17')} (task v55) from this file at commit `{cfg['rev'][:8]}`. The "
                 f"parts hold the rest of the old text unchanged except rebased links; "
                 f"`python3 tools/docs/split_doc.py verify {doc}` proves it. Line numbers cited "
                 f"elsewhere refer to the old single file: find them in the last column.", prefix="")
     out += ["\n", "| Part | Sections | Old lines |\n", "|---|---|---|\n"]
     for i, (name, title, first, last, _) in enumerate(parts):
-        names = section_names(src[first - 1:last], limit=99)
+        names = part_sections(cfg, name, src[first - 1:last], 99)
         out.append(f"| [{i + 1}. {title}]({rel}/{name}) | {names} | {first}-{last} |\n")
     out += ["\n", "## Section map\n", "\n"]
     out += wrap("Every heading of the old single file under its old anchor, so links to "

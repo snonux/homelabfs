@@ -536,7 +536,9 @@ click from the part. The parts table gives the old line ranges for line
 citations. The parts folder gets one indented line under the doc in
 `docs/Index.md` (`SPLITS` in `doc_index.py`), with the number of parts and
 their size classes; the doc's Parts table says what each part holds. The split's config is in
-`split_doc.py`; remove the doc from `oversized-docs.txt` in the same change.
+`split_doc.py` (a doc that is mostly prose before its first `##` sets `keep`
+and names its parts' `topics`; the parts of a history doc stay under its
+history entry, without a line of their own); remove the doc from `oversized-docs.txt` in the same change.
 
 `check_doc_size.py` and `doc_index.py` consider only Markdown files git
 tracks (`git ls-files`), so untracked local agent worktrees under
