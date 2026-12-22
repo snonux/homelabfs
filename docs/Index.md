@@ -47,7 +47,7 @@
 - [docs/Emergency-mode.md](Emergency-mode.md) (S): Single-node emergency mode, fencing, rejoin and exit.
 - [docs/Security.md](Security.md) (M): Transport security, admission, authorization and the SEC test map.
 - [docs/Snapshots-and-restore.md](Snapshots-and-restore.md) (S): External ZFS snapshots and coordinated restore.
-- [docs/design/Storage-core.md](design/Storage-core.md) (L): Storage core design (decided, not implemented): index, block checksums, checkpoints, journal trim.
+- [docs/design/Storage-core.md](design/Storage-core.md) (L): Storage core design (decided; S2-S4 implemented, S5 and S6 partly built and off): index, block checksums, checkpoints, journal trim.
 - [docs/design/Storage-core-S4-plan.md](design/Storage-core-S4-plan.md) (M): Plan for storage step S4 (m55, l55 part 2): change list, commit split S4a/S4b, crash tests.
 - [docs/design/Storage-core-S5-plan.md](design/Storage-core-S5-plan.md) (M): Plan for k55 (storage steps S5 reuse and S6 journal trim): one floor mechanism, crash points, switches, rollback.
 - [docs/design/Storage-core-S6b-plan.md](design/Storage-core-S6b-plan.md) (S): Plan for m65 (storage step S6b): torn-block exception with a durable per-epoch L0, kill points, crash cases, probes on paper.
@@ -65,6 +65,7 @@
 - [docs/spec/Replication-protocol-W1-config.md](spec/Replication-protocol-W1-config.md) (M): Part of the replication protocol: replication-serve's W1 configuration keys (task 155) and the transition participant (255).
 - [docs/spec/Takeover.md](spec/Takeover.md) (S): Ownership, fencing, takeover and closure recovery (safety spec).
   - [docs/spec/Takeover/](spec/Takeover/) (10 parts, M): pick one part from the doc's Parts table; never load the folder whole.
+- [docs/spec/Fence-store.md](spec/Fence-store.md) (M): Fence broker store (8b5, lb5): file store, record checks, external tombstone copy, readers, installation check.
 - [docs/spec/Durability.md](spec/Durability.md) (M): Durability and read-freshness contract (safety spec).
 - [docs/spec/Emergency.md](spec/Emergency.md) (S): Emergency activation, admission and exit protocol.
   - [docs/spec/Emergency/](spec/Emergency/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
@@ -77,6 +78,7 @@
 - [docs/spec/Static-cluster.md](spec/Static-cluster.md) (M): Static cluster membership and durable node lifetimes.
 - [docs/spec/Preferred-owner.md](spec/Preferred-owner.md) (S): Periodic preferred ownership and cooperative handoff.
   - [docs/spec/Preferred-owner/](spec/Preferred-owner/) (2 parts, M): pick one part from the doc's Parts table; never load the folder whole.
+- [docs/spec/Preferred-owner-W6-wiring.md](spec/Preferred-owner-W6-wiring.md) (S): W6 placement request counters at frontend admission (off by default) and the remaining handoff slices.
 - [docs/spec/Transactions.md](spec/Transactions.md) (S): Cross-volume transactions.
   - [docs/spec/Transactions/](spec/Transactions/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Volumes.md](spec/Volumes.md) (M): Volumes and replication-group boundaries.
@@ -105,12 +107,14 @@
 - [docs/spec/Admission.md](spec/Admission.md) (M): Bounded admission and owned resources.
 - [docs/spec/FUSE-adapter.md](spec/FUSE-adapter.md) (M): Restricted local FUSE adapter.
 - [docs/spec/Configuration.md](spec/Configuration.md) (M): Local daemon configuration and lifecycle CLI.
-- [docs/spec/Administration.md](spec/Administration.md) (M): Local administrative socket and status.
+- [docs/spec/Administration.md](spec/Administration.md) (L): Local administrative socket and status.
 - [docs/spec/Emergency-daemon-wiring.md](spec/Emergency-daemon-wiring.md) (M): EW1b (e65) keys, binding file, status fields, boot gate and witness in replication-serve; defaults taken.
 - [docs/spec/Observability.md](spec/Observability.md) (M): Metrics, readiness and alerts.
 - [docs/spec/CSI.md](spec/CSI.md) (M): CSI publication for canary volumes (draft).
 - [docs/spec/CSI-records.md](spec/CSI-records.md) (S): CSI stage records on the host and the RWO claim: bytes and order of steps.
 - [docs/spec/CSI-host-api.md](spec/CSI-host-api.md) (S): CSI host publication API: certificates, authorization, bounds, events and node client rules.
+- [docs/spec/CSI-driver.md](spec/CSI-driver.md) (M): CSI driver services: capabilities, PV form, error codes, interrupted calls, csi-sanity and its skips.
+- [docs/spec/CSI-deployment.md](spec/CSI-deployment.md) (S): CSI deployment manifests (never applied): decisions, how the node service runs, what the missing command must provide.
 - [docs/spec/Kernel-policy.md](spec/Kernel-policy.md) (M): Canary kernel and artifact policy.
 - [docs/spec/Acceptance-profiles.md](spec/Acceptance-profiles.md) (M): Synthetic canary acceptance profiles.
 - [docs/spec/Disposable-behavior.md](spec/Disposable-behavior.md) (M): Disposable native behavior command.
@@ -137,15 +141,13 @@
 - [docs/Integration-tests.md](Integration-tests.md) (S): Native integration scenarios, assertions and gates.
 - [docs/Lab-operations.md](Lab-operations.md) (M): Lab operations, scripts, results and current state; read before lab work.
 - [docs/Lab-replication.md](Lab-replication.md) (S): Lab replication from f3 to f2; read before recovery.
-- [docs/lab/results/20261218-nfs7/README.md](lab/results/20261218-nfs7/README.md) (S): NFS7 window W0 fill (nfs7-20261218-r1): read-only facts, STOP with three blockers.
-- [docs/lab/results/20261218-nfs7-r2/README.md](lab/results/20261218-nfs7-r2/README.md) (M): NFS7 window W0 fill r2 (nfs7-20261218-r2): B1-B3 pass; STOP on f2 down (replication) and B4; W1/W1b dry runs.
-- [docs/lab/results/20261218-nfs7-r3/README.md](lab/results/20261218-nfs7-r3/README.md) (M): NFS7 window r3 (nfs7-20261218-r3): W0 PASS; W1-W3 applied, STOP at W4 dry run (tool defect), rolled back.
-- [docs/lab/results/20261218-nfs7-r4/README.md](lab/results/20261218-nfs7-r4/README.md) (S): NFS7 window W0 fill r4 (nfs7-20261218-r4): STOP on r3's keep directory (B5); all other checks pass.
 - [docs/lab/results/20261218-nfs7-r5/README.md](lab/results/20261218-nfs7-r5/README.md) (M): NFS7 window r5 (nfs7-20261218-r5): W0 PASS; W1-W5b applied, STOP after W5b (NM default profile on the new NIC).
 - [docs/lab/results/20261219-nfs7-r6-undo/README.md](lab/results/20261219-nfs7-r6-undo/README.md) (M): NFS7 undo-w3 dry run (r6 from r5): round 1 STOP at nfs7-net.sh status (B7); round 2 after B7 PASS, matches D4; round 3 applied, PASS: network1 and switch gone, Rocky up on 741.35.1.
 - [docs/lab/results/20261222-nfs7-r7/README.md](lab/results/20261222-nfs7-r7/README.md) (S): NFS7 fill r7 (nfs7-20261222-r7): W0 rounds, the nc, nftables and W6.1 faults found before any apply.
+- [docs/lab/results/20261223-nfs7-r8/README.md](lab/results/20261223-nfs7-r8/README.md) (S): NFS7 window r8 (nfs7-20261223-r8): W0 to W9 PASS, hard NFS mounts from Rocky; results, limits and end state.
 - [docs/lab/NFS7-window-plan.md](lab/NFS7-window-plan.md) (L): NFS7 (task a55) lab window plan: network, tools, send-queue test, hard mounts, NFS6 profile (not run).
 - [docs/lab/Emergency-E01-E04-runbook.md](lab/Emergency-E01-E04-runbook.md) (S): EW1a/EW1b (tasks l15, e65) emergency lab profiles E01-E04: preconditions and steps (not run).
+- [docs/lab/Fence-store.md](lab/Fence-store.md) (S): Fence broker store (lb5): install store, copy and key on f3, check them, and act on an incident (not run).
 - [docs/lab/Fence-exercise.md](lab/Fence-exercise.md) (S): Isolated fence exercise (s15): install the f3 helper, enrol hfs-test0..2, dry run, bounded ACPI stop, negative cases (not run).
 - [docs/lab/NFS7-lan-pin.md](lab/NFS7-lan-pin.md) (S): NFS7 W0 blockers B1-B3 fixed: Rocky's LAN name pin and W1b proof before the second NIC, host key alias, per-job replication check.
 - [docs/lab/NFS7-r2-fixes.md](lab/NFS7-r2-fixes.md) (S): NFS7 fixes after W0 fill r2: empty who (B4), rpcbind disabled in W1 (R1), VNC rescue path (R2), W9 record beside the fill README.
@@ -185,11 +187,11 @@ Frozen or superseded material, one line per folder. Open a file only when
 a task names it.
 
 - [docs/Status-log.md](Status-log.md) (6 files): README status entries up to 2026-12-17, moved unchanged.
-- [docs/lab/results/](lab/results/) (184 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era); later runs are live.
+- [docs/lab/results/](lab/results/) (188 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), and NFS7 r1 to r4; later runs are live.
 - [docs/lab/](lab/) (28 files): Frozen 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17).
 - [docs/design/](design/) (6 files): Frozen retained-9p design notes (et4, hh4, s64, vj4, vv4, xf4).
 - [docs/spec/](spec/) (7 files): Frozen retained-9p bridge specs (`Retained-9p-*.md`).
 - [docs/reviews/](reviews/) (2 files): Reviews and task reconciliation of 2026-10-30.
 - [tools/integration/](../tools/integration/) (6 files): Frozen 9p guest kernel series, lib9p backend and artifact tooling.
 - [tools/lab/retained9p/](../tools/lab/retained9p/) (2 files): Frozen zq3 lab tooling (also `tools/lab/directlaunch/`).
-- [internal/guestbridge/](../internal/guestbridge/) (9 files): Frozen 9p bridge and zq3 runtime package notes (also `viewcontrol`, `controlledruntime`, `runtimeprep`, `controlledvalidation`).
+- [internal/guestbridge/](../internal/guestbridge/) (14 files): Frozen 9p bridge and zq3 runtime package notes (also `viewcontrol`, `controlledruntime`, `runtimeprep`, `controlledvalidation`).

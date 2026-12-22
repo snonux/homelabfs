@@ -42,12 +42,9 @@ over 255, and `ps` shows bhyve as `bhyve: NAME (bhyve)`.
 
    The key can then do nothing else. Remove the line after the exercise.
 
-The exercise needs no broker store. Before a broker first runs, its store also
-needs, below `/var/db/homelabfs-fence` and root-owned, the directories `ops`,
-`guard`, `attest` and `audit` with mode 0700, and the preflight's
-`allowlist.bin` with mode 0400. Make them once: a missing one later is an
-incident, never made again. The attestation key and the dataset have no
-procedure yet ([remaining slices](../spec/Takeover/09-v1-authority-and-fence.md#remaining-slices-of-8b5)).
+The exercise needs no broker store. That one has its own
+[installation](Fence-store.md); install it before the helper, because its
+dataset is mounted over this directory.
 
 ## Configuration
 

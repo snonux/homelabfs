@@ -1,0 +1,15 @@
+# Neither service calls the Kubernetes API, and no sidecar here does. So there is
+# no Role and no binding, and no pod gets a token.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: homelabfs-csi-controller
+  namespace: homelabfs-csi
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: homelabfs-csi-node
+  namespace: homelabfs-csi
+automountServiceAccountToken: false

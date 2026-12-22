@@ -57,6 +57,13 @@ import (
 // Promises, nil by default, binds the durable promise floor (RC07, W1) to
 // the Authorizer and completes each volume's startup floor before an
 // authority is installed. It needs Enabled.
+//
+// Placement, nil by default, counts original frontend requests for the
+// preferred-owner policy (task q15, W6; placement.go). It needs Enabled.
+//
+// SnapshotGate, false by default, gives A's closure the admission gate of the
+// snapshot barrier (task 9b5, snapshot_gate.go). It needs Roles. Admission
+// then stays closed after every install until AdmitSnapshots.
 type ReplicationConfig struct {
 	Enabled       bool
 	AuthorityFile string
@@ -68,6 +75,8 @@ type ReplicationConfig struct {
 	Retention     *RetentionOptions
 	Readiness     *ReadinessOptions
 	Promises      *PromiseOptions
+	Placement     *PlacementOptions
+	SnapshotGate  bool
 }
 
 // Dependencies reports this node's coverage for a session with peer: the
@@ -114,6 +123,7 @@ type Replication struct {
 	// report bound to one install (ReportReadinessAt) is refused after any
 	// later install, the same authority included (ABA).
 	generation uint64
+	snapshot   *snapshotGate // the snapshot barrier's gate (SnapshotGate), or nil
 	closed     bool
 }
 
@@ -156,6 +166,7 @@ func (r *Replication) install(authority record.NormalAuthority) (uint64, error) 
 	}
 	r.generation++
 	generation := r.generation
+	r.snapshot.installed(generation)
 	dropped := r.dropAllLocked()
 	hooks := r.hooksLocked()
 	r.forgetStatusLocked(authority.Closure, hash) // R22: before the authority changes

@@ -1,0 +1,9 @@
+# The driver's own namespace. No workload runs here. The node pod needs host
+# paths, which every stricter Pod Security level refuses.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: homelabfs-csi
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/enforce-version: v1.36

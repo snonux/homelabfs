@@ -48,7 +48,7 @@ Rocky.
 ## End state
 
 Rocky running, no NFS mount, all other VMs stopped, swap 0, no process of the run
-on f3 ([f3](operator/f3-end.txt), [W9](W9-README.2.md)); snapshot GUIDs equal on f2
+on f3 ([f3](operator/f3-end.txt), [W9](W9-record.txt)); snapshot GUIDs equal on f2
 ([replication](replication.txt)). Kept as planned: Rocky's second card and the
 switch `hfsnfs`, the LAN pin and `90-hfs-nfs7-private.conf`; `if_epair` stays loaded
 until f3 reboots. Undo at a later Rocky stop: W3's rollback, with the copy in

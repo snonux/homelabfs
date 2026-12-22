@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -222,7 +223,7 @@ func (m *Manager) conflicts(want Record) error {
 		return stagedFor(s.rec, want.ID)
 	}
 	for target, o := range m.entries {
-		if target != want.Target && o.rec.holds() && !o.rec.bind() &&
+		if target != want.Target && o.rec.Holds() && !o.rec.bind() &&
 			(o.rec.Source == want.Source && o.rec.Port == want.Port || o.rec.ID.Volume == want.ID.Volume && o.rec.ID.View == want.ID.View) {
 			return fail(CodeUnavailable, "older-mount", "%s holds the same export or view", target)
 		}
@@ -243,6 +244,61 @@ func (m *Manager) absent(r Record, reason string) error {
 		}
 	}
 	return m.written(r)
+}
+
+// Clear proves, before the host is asked for a stage and so before the view's
+// port is known, that the guest has no mount and no superblock that could be the
+// view's: every one of the server must belong to the port of another view's
+// record. It changes no mount. Until it succeeds the host must not be asked to
+// serve the view, because an older mount could then write under the new stage.
+func (m *Manager) Clear(volume, view string) error {
+	explained := map[uint16]bool{}
+	read := func() error {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		for target, e := range m.entries {
+			if err := e.settle(); err != nil {
+				return err
+			}
+			switch r := e.rec; {
+			case !r.Holds():
+			case r.ID.Volume == volume && r.ID.View == view:
+				return fail(CodeUnavailable, "older-mount", "%s still belongs to %+v", target, r.ID)
+			default:
+				explained[r.Port] = true
+			}
+		}
+		return nil
+	}
+	if err := read(); err != nil {
+		return err
+	}
+	mounts, err := m.sys.allMounts()
+	if err != nil {
+		return &Error{Code: CodeInternal, Reason: "mount-namespaces", Err: err}
+	}
+	alive, err := m.sys.superblocks()
+	if err != nil {
+		return &Error{Code: CodeInternal, Reason: "superblocks", Err: err}
+	}
+	// Again: another view can have been mounted during the scan.
+	if err := read(); err != nil {
+		return err
+	}
+	source := sourceOf(m.c.Server)
+	for _, x := range mounts {
+		p, _ := option(x.SBOptions, "port")
+		port, err := strconv.ParseUint(p, 10, 16)
+		if x.Source == source && (err != nil || !explained[uint16(port)]) {
+			return fail(CodeUnavailable, "older-mount", "%s port %q is mounted at %s in some mount namespace and in no record", source, p, x.Target)
+		}
+	}
+	for _, s := range alive {
+		if s.server == m.c.Server && !explained[s.port] {
+			return fail(CodeUnavailable, "superblock-alive", "the kernel still holds data of %s port %d, which is in no record", source, s.port)
+		}
+	}
+	return nil
 }
 
 // written proves that the kernel has no superblock of r's export left, and so

@@ -12,12 +12,14 @@ import (
 	"regexp"
 
 	"git.buetow.org/homelabfs/internal/fencebroker"
+	"git.buetow.org/homelabfs/internal/fencebroker/filestore"
 )
 
 const usage = `usage:
   hfs-fence helper-sha256
   hfs-fence preflight -config FILE -out FILE [-allowlist FILE -attestation-key HEX]
-  hfs-fence exercise -config FILE -enrolment FILE -target NAME -run ID [-evidence DIR -apply]`
+  hfs-fence exercise -config FILE -enrolment FILE -target NAME -run ID [-evidence DIR -apply]
+  hfs-fence store-check -store DIR -copy DIR`
 
 var runPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
@@ -26,13 +28,14 @@ var ErrUnknownOutcome = errors.New("sshexec: outcome UNKNOWN; preserve the guest
 
 // CLI runs the hfs-fence command.
 func CLI(ctx context.Context, args []string, out io.Writer) error {
-	return cli{out: out, clock: SystemClock{}, client: func(s SSH) *Client { return NewClient(s) }}.run(ctx, args)
+	return cli{out: out, clock: SystemClock{}, client: func(s SSH) *Client { return NewClient(s) }, host: filestore.SystemHost()}.run(ctx, args)
 }
 
 type cli struct {
 	out    io.Writer
 	clock  fencebroker.Clock
 	client func(SSH) *Client
+	host   filestore.Host
 }
 
 func (c cli) run(ctx context.Context, args []string) error {
@@ -45,6 +48,8 @@ func (c cli) run(ctx context.Context, args []string) error {
 		return err
 	case "preflight":
 		return c.preflight(ctx, args[1:])
+	case "store-check":
+		return c.storeCheck(ctx, args[1:])
 	case "exercise":
 		return c.exercise(ctx, args[1:])
 	}
@@ -120,6 +125,35 @@ func (c cli) preflight(ctx context.Context, args []string) error {
 	}
 	_, err = fmt.Fprintf(c.out, "enrolled %d guest(s); launch guard: %s\n", len(e.Guests), e.Guests[0].LaunchGuard)
 	return err
+}
+
+// storeCheck reports on the installed broker store of this host, read-only.
+func (c cli) storeCheck(ctx context.Context, args []string) error {
+	var store, copied string
+	if err := parse("store-check", args, func(f *flag.FlagSet) {
+		f.StringVar(&store, "store", "", "")
+		f.StringVar(&copied, "copy", "", "")
+	}); err != nil {
+		return err
+	}
+	if store == "" || copied == "" {
+		return errors.New(usage)
+	}
+	failed := 0
+	for _, f := range filestore.CheckInstallation(ctx, store, copied, c.host) {
+		line := "ok    " + f.What
+		if f.Err != nil {
+			failed++
+			line = fmt.Sprintf("FAIL  %s: %v", f.What, f.Err)
+		}
+		if _, err := fmt.Fprintln(c.out, line); err != nil {
+			return err
+		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("%w: %d failed; nothing was changed", filestore.ErrInstall, failed)
+	}
+	return nil
 }
 
 func (c cli) exercise(ctx context.Context, args []string) error {
