@@ -544,7 +544,8 @@ owner's delegation; the owner may override.* They belong to the
 
 `admin.Config.Snapshot` is nil by default. Then each name below is an unknown
 operation: denied and audited with one `denied` event, the Read-level names
-included (`TestSnapshotHookAbsentKeepsAdmin10`). With the hook
+included (`TestSnapshotHookAbsentKeepsAdmin10`); with document fields such a
+request is an `invalid request` without an event. With the hook
 (`barrier.Service`, `internal/admin/snapshot_serve.go`) the first four rows are
 served; `rollback-preview` and `backup-release` stay denied. No daemon command
 sets the hook: the closure gate a barrier needs does not exist yet.
@@ -567,7 +568,8 @@ sets the hook: the closure gate a barrier needs does not exist yet.
   256 KiB allowlist travels with the request; all others keep 16 KiB.
 - **Reply and audit.** `snapshot` holds `status` or a named `refusal`. The
   events carry `snapshot` with `set`, `phase`, `reason`, `node` and `dataset`
-  as known; a failure without a named refusal has reason `error`.
+  as known; a failure without a named refusal has reason `error`. An abort
+  is `applied` once `ABORTED` is durable, even if its pins still fail.
 - **Waiting.** A request returns at once; the barrier runs under its own
   deadlines, and status never waits. `step-running` refuses a control that
   could not get the machine within 500 ms; nothing changed.

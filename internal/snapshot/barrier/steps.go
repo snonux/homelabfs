@@ -263,6 +263,10 @@ func (m *Machine) release(ctx context.Context, a *active) error {
 	return nil
 }
 
+// errPins marks an abort that is durable although its pins could not be
+// installed.
+var errPins = errors.New("barrier: the set is aborted, but its pins are not installed")
+
 // abort writes ABORTED, reopens the gate and keeps (re-installs) the pins.
 func (m *Machine) abort(ctx context.Context, st *setState, reason snapshot.Reason) error {
 	if _, err := m.write(ctx, st, snapshot.PhaseAborted, func(b *snapshot.Barrier) { b.Reason = reason }); err != nil {
@@ -277,7 +281,10 @@ func (m *Machine) abort(ctx context.Context, st *setState, reason snapshot.Reaso
 		m.reopen = true
 		_ = m.reopenGate(ctx) // a failure stays pending and is retried
 	}
-	return m.installPins(st.requested.Set)
+	if err := m.installPins(st.requested.Set); err != nil {
+		return fmt.Errorf("%w: %w", errPins, err)
+	}
+	return nil
 }
 
 // reopenGate reopens admission after a terminal record. A failed Open stays

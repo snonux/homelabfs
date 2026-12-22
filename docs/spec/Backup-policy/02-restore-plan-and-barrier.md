@@ -247,7 +247,9 @@ last phase reached, then reopens admission: a deadline expiry (`gate-timeout`,
 `cut-timeout`, `hold-timeout`); `snapshot-barrier-release --abort`
 (`operator`); a promotion, transition, loss, membership change or emergency
 action on the closure (`transition`); a refused or contradictory component
-(`ack-refused`); or a restart (`restart`). An abort reopens the **gate**. It
+(`ack-refused`); or a restart (`restart`). While the record cannot be
+written, for example on a full disk, admission stays closed past every
+deadline: the reopen needs a durable `ABORTED`. An abort reopens the **gate**. It
 never releases the **pins**. The set is then `INCOMPLETE`: it stays pinned and
 charged until a `DISCARD` release, and every later hold-ack for it is refused
 with `barrier-aborted`.

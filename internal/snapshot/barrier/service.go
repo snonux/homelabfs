@@ -19,11 +19,14 @@ const (
 	// failed pin install is retried.
 	servicePoll = 50 * time.Millisecond
 	// acquireTimeout bounds an admin call's wait for the machine and
-	// reopenTimeout one Gate.Open, which may run inside an admin call (a
-	// failed reopen stays pending and is retried). Together they leave the
-	// admin server half of its two seconds for the records and the reply.
+	// reopenTimeout a Gate.Open inside an admin call or NewService (a failed
+	// reopen stays pending for the driver). Together they leave the admin
+	// server half of its two seconds for the records and the reply.
 	acquireTimeout = 500 * time.Millisecond
 	reopenTimeout  = 500 * time.Millisecond
+	// driverReopenTimeout bounds a Gate.Open of the driver: twice the
+	// longest gate_ms, since reopening may have to reach as far as closing.
+	driverReopenTimeout = 2 * snapshot.MaxGateMS * time.Millisecond
 )
 
 // Service runs one Machine for the admin socket (W10): it implements
@@ -32,19 +35,25 @@ const (
 // capture or a hold, and status is answered from the last published state.
 //
 // Gate.Close and Capturer.Capture get a context that ends with their
-// phase's deadline, with an operator abort and with Close; they must honor
-// it. Record writes are never canceled: an admin caller that gives up
+// phase's deadline, with an operator abort and with Close; a Gate.Open of the
+// driver gets one that ends with driverReopenTimeout and with Close. All must
+// honor it. Pinner.SetPins gets none and must return by itself. A record that
+// cannot be written holds the pause past every deadline, because admission
+// reopens only after a durable terminal record. Record writes are never canceled: an admin caller that gives up
 // cannot leave a half-written record behind. Config.Now must be safe for
 // concurrent use.
 //
 // No daemon command builds a Service yet: a closure gate for Config.Gate
-// does not exist (doc.go).
+// does not exist, and neither does the abort on a change of authority, which
+// must come before any daemon key (doc.go).
 type Service struct {
 	m      *Machine
 	now    func() time.Duration
 	report func(error)
 
-	lock chan struct{} // guards m and failed
+	lock chan struct{} // guards m, failed and driving
+	// driving marks a machine call of the driver.
+	driving bool
 	// failed are the pins whose last install failed; retried by the driver.
 	failed map[record.UUID][]retention.Pin
 	pins   Pinner
@@ -68,7 +77,8 @@ type view struct {
 }
 
 // NewService opens the machine over log (ending an interrupted barrier with
-// ABORTED(restart)) and starts the driver. report, when set, receives the
+// ABORTED(restart) and reopening a gate that outlived the last service) and
+// starts the driver, which retries a reopen that failed here. report, when set, receives the
 // errors of driver steps, which are retried until their deadline aborts.
 // The caller closes the log after Close.
 func NewService(ctx context.Context, log *Log, cfg Config, report func(error)) (*Service, error) {
@@ -94,8 +104,11 @@ func NewService(ctx context.Context, log *Log, cfg Config, report func(error)) (
 }
 
 // Close stops the driver and ends a running step. It writes no record and
-// opens no gate: a barrier that has not ended is ended by the next
-// NewService over the log, as after a crash. Later calls are refused.
+// opens no gate: the next NewService over the log ends a barrier that has not
+// ended and reopens admission, as after a crash. Until then a closed gate
+// that outlives the service stays closed. Later controls are refused; status
+// and an exact repeat of a known request are still answered from the last
+// published state.
 func (s *Service) Close() {
 	s.stop()
 	<-s.done
@@ -116,6 +129,9 @@ func (s *Service) BarrierRequest(ctx context.Context, request, allowlist []byte)
 		return admin.SnapshotBarrierStatus{}, err
 	}
 	defer s.release()
+	if len(s.failed) > 0 { // retried by the driver only between barriers
+		return admin.SnapshotBarrierStatus{}, refuse(RefuseBusy, "the pins of an earlier set are not installed yet")
+	}
 	return s.m.Request(context.WithoutCancel(ctx), request, allowlist)
 }
 
@@ -152,7 +168,12 @@ func (s *Service) BarrierRelease(ctx context.Context, set string, abort bool) (a
 	}
 	defer s.release()
 	id, _ := fsapi.ParseUUID(set) // BarrierStatus parsed it
-	return s.m.Abort(context.WithoutCancel(ctx), id, snapshot.ReasonOperator)
+	st, err = s.m.Abort(context.WithoutCancel(ctx), id, snapshot.ReasonOperator)
+	if errors.Is(err, errPins) {
+		s.report(err) // the abort is durable; the driver retries the pins
+		return s.m.Status(id)
+	}
+	return st, err
 }
 
 // preempt counts a waiting abort and ends the running step; while one
@@ -263,7 +284,9 @@ func (s *Service) advance() bool {
 	}
 	defer func() { <-s.lock }()
 	if s.m.active != nil || s.m.ReopenPending() {
+		s.driving = true
 		_, err := s.m.Advance(context.WithoutCancel(s.run))
+		s.driving = false
 		var r *Refusal
 		if err != nil && !errors.As(err, &r) { // no-barrier: only a reopen was pending
 			s.report(err)
@@ -312,7 +335,12 @@ func (g serviceGate) Close(_ context.Context, closure record.UUID) error {
 }
 
 func (g serviceGate) Open(ctx context.Context, closure record.UUID) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), reopenTimeout)
+	ctx, limit := context.WithoutCancel(ctx), reopenTimeout
+	if g.s.driving {
+		g.s.publish() // the terminal record is durable: status need not wait
+		ctx, limit = g.s.run, driverReopenTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	return g.gate.Open(ctx, closure)
 }
