@@ -138,6 +138,9 @@ are further keys allowed only with `all_origin:true` and read only by
   every node: with it, A admits work only once B, which needs it too, has
   exchanged the snapshot records
   ([bb5](Backup-policy.md#records-in-as-stream-and-on-b-bb5)).
+- `all_origin_placement` (bool): the placement request counters (task q15,
+  [W6 wiring](Preferred-owner-W6-wiring.md)). In memory only; since
+  `replication-serve` serves no filesystem, they count nothing yet.
 
 The NFS front-end keys (task `855`, NFS5) are off by default, read only by
 `nfs-serve` and refused together with `all_origin`; `serve` and `mount`

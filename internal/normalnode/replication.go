@@ -61,6 +61,9 @@ import (
 // SnapshotGate, false by default, gives A's closure the admission gate of the
 // snapshot barrier (task 9b5, snapshot_gate.go). It needs Roles. Admission
 // then stays closed after every install until AdmitSnapshots.
+//
+// Placement, nil by default, counts original frontend requests for the
+// preferred-owner policy (task q15, W6; placement.go). It needs Enabled.
 type ReplicationConfig struct {
 	Enabled       bool
 	AuthorityFile string
@@ -73,6 +76,7 @@ type ReplicationConfig struct {
 	Readiness     *ReadinessOptions
 	Promises      *PromiseOptions
 	SnapshotGate  bool
+	Placement     *PlacementOptions
 }
 
 // Dependencies reports this node's coverage for a session with peer: the

@@ -47,7 +47,7 @@
 - [docs/Emergency-mode.md](Emergency-mode.md) (S): Single-node emergency mode, fencing, rejoin and exit.
 - [docs/Security.md](Security.md) (M): Transport security, admission, authorization and the SEC test map.
 - [docs/Snapshots-and-restore.md](Snapshots-and-restore.md) (S): External ZFS snapshots and coordinated restore.
-- [docs/design/Storage-core.md](design/Storage-core.md) (L): Storage core design (decided, not implemented): index, block checksums, checkpoints, journal trim.
+- [docs/design/Storage-core.md](design/Storage-core.md) (L): Storage core design (decided; S2-S4 implemented, S5 and S6 partly built and off): index, block checksums, checkpoints, journal trim.
 - [docs/design/Storage-core-S4-plan.md](design/Storage-core-S4-plan.md) (M): Plan for storage step S4 (m55, l55 part 2): change list, commit split S4a/S4b, crash tests.
 - [docs/design/Storage-core-S5-plan.md](design/Storage-core-S5-plan.md) (M): Plan for k55 (storage steps S5 reuse and S6 journal trim): one floor mechanism, crash points, switches, rollback.
 - [docs/design/Storage-core-S6b-plan.md](design/Storage-core-S6b-plan.md) (S): Plan for m65 (storage step S6b): torn-block exception with a durable per-epoch L0, kill points, crash cases, probes on paper.
@@ -77,6 +77,7 @@
 - [docs/spec/Static-cluster.md](spec/Static-cluster.md) (M): Static cluster membership and durable node lifetimes.
 - [docs/spec/Preferred-owner.md](spec/Preferred-owner.md) (S): Periodic preferred ownership and cooperative handoff.
   - [docs/spec/Preferred-owner/](spec/Preferred-owner/) (2 parts, M): pick one part from the doc's Parts table; never load the folder whole.
+- [docs/spec/Preferred-owner-W6-wiring.md](spec/Preferred-owner-W6-wiring.md) (S): W6 placement request counters at frontend admission (off by default) and the remaining handoff slices.
 - [docs/spec/Transactions.md](spec/Transactions.md) (S): Cross-volume transactions.
   - [docs/spec/Transactions/](spec/Transactions/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Volumes.md](spec/Volumes.md) (M): Volumes and replication-group boundaries.
@@ -190,4 +191,4 @@ a task names it.
 - [docs/reviews/](reviews/) (2 files): Reviews and task reconciliation of 2026-10-30.
 - [tools/integration/](../tools/integration/) (6 files): Frozen 9p guest kernel series, lib9p backend and artifact tooling.
 - [tools/lab/retained9p/](../tools/lab/retained9p/) (2 files): Frozen zq3 lab tooling (also `tools/lab/directlaunch/`).
-- [internal/guestbridge/](../internal/guestbridge/) (9 files): Frozen 9p bridge and zq3 runtime package notes (also `viewcontrol`, `controlledruntime`, `runtimeprep`, `controlledvalidation`).
+- [internal/guestbridge/](../internal/guestbridge/) (14 files): Frozen 9p bridge and zq3 runtime package notes (also `viewcontrol`, `controlledruntime`, `runtimeprep`, `controlledvalidation`).
