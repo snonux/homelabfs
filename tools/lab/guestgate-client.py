@@ -279,6 +279,7 @@ def as_user(uid, gid, groups, fn):
             os.setgroups(groups)
             os.setgid(gid)
             os.setuid(uid)
+            os.umask(0o022)  # the modes below do not depend on the caller's
             text = outcome(fn)
         except BaseException as e:  # the parent must hear of everything
             text = 'child: %r' % (e,)
@@ -289,6 +290,34 @@ def as_user(uid, gid, groups, fn):
         text = f.read().decode()
     os.waitpid(pid, 0)
     return text
+
+
+def create_as(at, name, uid, gid, directory=False):
+    """Creates name as this user, in no other group, and gives the outcome."""
+    if directory:
+        return as_user(uid, gid, [], lambda: os.mkdir(name, 0o755, dir_fd=at))
+    return as_user(uid, gid, [], lambda: os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644, dir_fd=at))
+
+
+# (check, path, directory). A new object has its creator's uid and always its
+# parent's gid, with or without setgid there (docs/spec/Filesystem-service.md);
+# a new directory also inherits setgid.
+CREATED = (('created-owner', 'd1777/mine', False), ('created-group', 'dgroup/mine', False),
+           ('created-setgid', 'dsetgid/mine', False), ('created-setgid-dir', 'dsetgid/sub', True))
+
+
+OWNERS = {
+    'chown': {'uid': A, 'gid': GS, 'mode': '0640'},
+    'created-owner': {'uid': A, 'gid': 0, 'mode': '0644'},
+    'created-group': {'uid': A, 'gid': GS, 'mode': '0644'},
+    'created-setgid': {'uid': A, 'gid': GS, 'mode': '0644'},
+    'created-setgid-dir': {'uid': A, 'gid': GS, 'mode': '2755'},
+}
+
+
+def owner_of(at, name):
+    st = os.stat(name, dir_fd=at)
+    return {'uid': st.st_uid, 'gid': st.st_gid, 'mode': '%04o' % (st.st_mode & 0o7777)}
 
 
 def w_ids(run, a):
@@ -308,13 +337,15 @@ def w_ids(run, a):
         os.chmod(name, mode, dir_fd=at)
     for spec in (('f600', 0o600, A, GA), ('f640', 0o640, A, GA), ('f640s', 0o640, A, GS), ('f644', 0o644, A, GA)):
         run.op('put', put, *spec, mutation=True)
-    for spec in (('d700', 0o700, A, GA), ('d755', 0o755, A, GA), ('d1777', 0o1777, 0, 0)):
+    for spec in (('d700', 0o700, A, GA), ('d755', 0o755, A, GA), ('d1777', 0o1777, 0, 0),
+                 ('dgroup', 0o755, A, GS), ('dsetgid', 0o2755, A, GS)):
         run.op('mkdir', lambda s=spec: (os.mkdir(s[0], 0o700, dir_fd=at), own(*s)), mutation=True)
     for name in ('d700/x', 'd1777/x'):
         run.op('put', put, name, 0o644, A, GA, mutation=True)
     opened = lambda name, flags: lambda: os.open(name, flags, 0o644, dir_fd=at)
-    st, _ = run.op('stat', lambda: os.stat('f640s', dir_fd=at))
-    checks = {'chown': (st.st_uid, st.st_gid) == (A, GS), 'mode': st.st_mode & 0o7777 == 0o640}
+    # What the server has; the evaluator compares it with the rule.
+    owners = {'chown': run.op('stat', owner_of, at, 'f640s')[0]}
+    checks = {}
     tries = [
         ('owner-read', A, GA, [], opened('f600', os.O_RDONLY), {'ok'}),
         ('other-read-denied', B, GO, [], opened('f600', os.O_RDONLY), {'EACCES'}),
@@ -333,11 +364,11 @@ def w_ids(run, a):
     for name, uid, gid, groups, fn, want in tries:
         seen[name], _ = run.op(name, as_user, uid, gid, groups, fn)
         checks[name] = seen[name] in want
-    seen['create'], _ = run.op('created-owner', as_user, A, GA, [], opened('d1777/mine', os.O_WRONLY | os.O_CREAT | os.O_EXCL), mutation=True)
-    st = os.stat('d1777/mine', dir_fd=at) if seen['create'] == 'ok' else None
-    checks['created-owner'] = st is not None and (st.st_uid, st.st_gid) == (A, GA)
+    for name, path, directory in CREATED:
+        seen[name], _ = run.op(name, create_as, at, path, A, GA, directory, mutation=True)
+        owners[name] = run.op('stat', owner_of, at, path)[0] if seen[name] == 'ok' else {'error': seen[name]}
     os.close(at)
-    return run.finish(all(checks.values()), checks=checks, answers=seen)
+    return run.finish(all(checks.values()) and owners == OWNERS, checks=checks, answers=seen, owners=owners)
 
 
 def w_sqlite_paced(run, a):

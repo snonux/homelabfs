@@ -210,6 +210,33 @@ class G1toG7(Case):
         shutil.rmtree(self.root / 'G2')
         self.assertVerdict(self.result_edit('G2', 'ids', 'ids.out', checks=checks), ev.INCONCLUSIVE, 'not all')
 
+    def test_g2_owners(self):
+        """The recorded owners decide, not the client's own verdict."""
+        broken = (({'created_owner': (20001, 30001, '0644')}, 'created-owner: is 20001:30001 0644, not 20001:0 0644'),
+                  ({'created_group': (20001, 30001, '0644')}, 'created-group: is 20001:30001'),
+                  ({'created_setgid': (0, 30002, '0644')}, 'created-setgid: is 0:30002'),
+                  ({'created_setgid_dir': (20001, 30002, '0755')}, 'created-setgid-dir: is 20001:30002 0755, not 20001:30002 2755'),
+                  ({'chown': (20001, 30001, '0640')}, 'chown: is 20001:30001'))
+        for changed, text in broken:
+            with self.subTest(text):
+                shutil.rmtree(self.root / 'G2', True)
+                self.assertVerdict(self.result_edit('G2', 'ids', 'ids.out', owners=fx.owners(**changed)), ev.FAIL, text)
+        none = fx.owners()
+        none['created-group'] = {'error': 'EACCES'}
+        shutil.rmtree(self.root / 'G2')
+        self.assertVerdict(self.result_edit('G2', 'ids', 'ids.out', owners=none), ev.FAIL, 'created-group: not created, EACCES')
+
+    def test_g2_an_owner_that_was_not_recorded_is_no_pass(self):
+        some = fx.owners()
+        some.pop('created-setgid')
+        no_gid, no_mode = fx.owners(), fx.owners()
+        del no_gid['created-group']['gid']
+        no_mode['created-group']['mode'] = 420
+        for owners, text in ((None, 'not all 5 owners'), (some, 'not all 5 owners'), (no_gid, 'gid is missing'), (no_mode, 'has no mode')):
+            with self.subTest(text):
+                shutil.rmtree(self.root / 'G2', True)
+                self.assertVerdict(self.result_edit('G2', 'ids', 'ids.out', owners=owners), ev.INCONCLUSIVE, text)
+
     def test_g3_a_lost_or_changed_record(self):
         lost = 'HAVE sync 10 %s\n' % fx.sha('rec10')
         def drop(t):

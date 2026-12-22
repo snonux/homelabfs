@@ -76,12 +76,18 @@ def pods():
     return '\n'.join(lines) + '\n'
 
 
+def owners(**changed):
+    """What G2 recorded of every owner; changed: {check: (uid, gid, mode)}."""
+    table = dict(ev.OWNERS, **{k.replace('_', '-'): v for k, v in changed.items()})
+    return {k: {'uid': u, 'gid': g, 'mode': m} for k, (u, g, m) in table.items()}
+
+
 def files_of(gate, case):
     """{name: text} of the evidence that only this case has."""
     if gate == 'G1':
         return {'basic.out': log('basic', 7, sha256=sha('d'), read_sha256=sha('d'), statfs_total=67108864)}
     if gate == 'G2':
-        return {'ids.out': log('ids', 30, checks={k: True for k in ev.IDS})}
+        return {'ids.out': log('ids', 36, checks={k: True for k in ev.IDS}, answers={}, owners=owners())}
     if gate == 'G3':
         return {'acks.out': acks(60), 'check.out': have(60), 'check.mountstats': mountstats(4, 60 * 4096), 'kill.txt': KILLED}
     if gate == 'G4' and case == 'names':

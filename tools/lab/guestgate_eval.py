@@ -389,18 +389,35 @@ def g1(a):
     a.part(data)
 
 
-IDS = ('chown', 'mode', 'owner-read', 'other-read-denied', 'group-read', 'supplementary-read', 'other-write-denied',
-       'group-write-denied', 'chown-denied', 'chmod-denied', 'dir-search-denied', 'dir-create-denied', 'sticky-unlink-denied',
-       'created-owner', 'truncate-denied')
+IDS = ('owner-read', 'other-read-denied', 'group-read', 'supplementary-read', 'other-write-denied', 'group-write-denied',
+       'chown-denied', 'chmod-denied', 'dir-search-denied', 'dir-create-denied', 'sticky-unlink-denied', 'truncate-denied')
+# (uid, gid, mode). A new object has its creator's uid and always its parent's
+# gid, with or without setgid there; a new directory also inherits setgid
+# (docs/spec/Filesystem-service.md). The creator 20001:30001 is in none of the
+# parents' groups 0 and 30002.
+OWNERS = {'chown': (20001, 30002, '0640'), 'created-owner': (20001, 0, '0644'), 'created-group': (20001, 30002, '0644'),
+          'created-setgid': (20001, 30002, '0644'), 'created-setgid-dir': (20001, 30002, '2755')}
 
 
 def g2(a):
     r = workload(a, 'ids', 'ids')
-    checks = r.get('checks')
+    checks, answers, owners = r.get('checks'), r.get('answers'), r.get('owners')
     if not isinstance(checks, dict) or set(checks) != set(IDS) or not all(isinstance(v, bool) for v in checks.values()):
-        raise Gap('ids: not all %d checks were made' % len(IDS))
-    bad = sorted(k for k, v in checks.items() if not v)
-    a.rule(not bad, 'owner, group or permission rule broken: %s' % ' '.join(bad))
+        raise Gap('ids: not all %d permission checks were made' % len(IDS))
+    if not isinstance(owners, dict) or set(owners) != set(OWNERS) or not all(isinstance(v, dict) for v in owners.values()):
+        raise Gap('ids: not all %d owners were recorded' % len(OWNERS))
+    answers = answers if isinstance(answers, dict) else {}
+    bad = ['%s=%s' % (k, answers.get(k)) for k, v in sorted(checks.items()) if not v]
+    a.rule(not bad, 'permission rule broken: %s' % ' '.join(bad))
+    for name, want in OWNERS.items():
+        have = owners[name]
+        if 'error' in have:
+            a.rule(False, '%s: not created, %s' % (name, have['error']))
+            continue
+        uid, gid = (number(have, k, 0, 2**32 - 1, name, whole=True) for k in ('uid', 'gid'))
+        if not isinstance(have.get('mode'), str) or not re.fullmatch('[0-7]{4}', have['mode']):
+            raise Gap('ids: %s has no mode' % name)
+        a.rule((uid, gid, have['mode']) == want, '%s: is %d:%d %s, not %d:%d %s' % ((name, uid, gid, have['mode']) + want))
 
 
 def g3(a):

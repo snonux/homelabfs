@@ -228,10 +228,36 @@ class Ids(Local):
         # As on Rocky: the run directory is closed, the volume's root is open.
         self.vol.chmod(0o755)
 
+    def parents_group(self):
+        """Linux gives a new object its creator's gid unless the parent has
+        setgid. The service always gives the parent's: done here afterwards."""
+        real = gc.create_as
+
+        def create(at, name, *args):
+            answer = real(at, name, *args)
+            if answer == 'ok':
+                os.chown(name, -1, os.stat(os.path.dirname(name), dir_fd=at).st_gid, dir_fd=at)
+            return answer
+        return mock.patch.object(gc, 'create_as', create)
+
     def test_ids(self):
-        rc, ids = self.run_gate('ids')
+        with self.parents_group():
+            rc, ids = self.run_gate('ids')
         self.assertEqual(rc, 0, ids)
         self.assertPass(self.judged('G2', 'ids', ids=ids))
+
+    def test_the_two_programs_have_one_rule(self):
+        self.assertEqual({k: (v['uid'], v['gid'], v['mode']) for k, v in gc.OWNERS.items()}, ev.OWNERS)
+
+    def test_the_creators_group_is_wrong_without_setgid(self):
+        """The rule of this local Linux directory, which is not the service's."""
+        rc, ids = self.run_gate('ids')
+        self.assertEqual(rc, 1)
+        a = self.judged('G2', 'ids', ids=ids)
+        text = ' '.join(a.fails)
+        self.assertIn('created-owner: is 20001:30001 0644, not 20001:0 0644', text)
+        self.assertIn('created-group: is 20001:30001 0644, not 20001:30002 0644', text)
+        self.assertNotIn('created-setgid', text)
 
     def test_a_server_that_checks_nothing(self):
         with mock.patch.object(gc, 'as_user', lambda uid, gid, groups, fn: gc.outcome(fn)):
