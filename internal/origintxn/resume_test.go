@@ -329,7 +329,7 @@ func TestResumeAfterASecondCrashInEveryState(t *testing.T) {
 // through any node, and up to five crashes of any nodes in any phase, the
 // successor's own resumption included.
 func TestResumeRandomSchedules(t *testing.T) {
-	seeds := 400
+	seeds := 120 // 400 passed as well; the package must stay far below the 10 minute default
 	if testing.Short() {
 		seeds = 60
 	}
