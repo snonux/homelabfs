@@ -212,7 +212,7 @@ within it without a mutant.
 | `doc_index.py check`, `check_links.py --live`, `check_doc_size.py`, `check_readme_size.py` | ok |
 | `-race`: `normalnode` 60 s, `delivery`, `receiver`, `retention` | ok |
 | `-race`: `daemoncli`, `recovery/transition`, `retained9plab`, `runtimeprep`, 4 commands without tests | ok |
-| `-race`: `controlledruntime` | **still running** when this was pushed; the result follows in a second commit |
+| `-race`: `controlledruntime` | ok, 1614 s |
 
 **Merging with ib5** conflicts in two files: the W3 spec and a comment in
 `retention_test.go`. With the comment resolved, the retention, authority and
