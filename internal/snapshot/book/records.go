@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/snapshot/barrier"
@@ -143,17 +144,25 @@ func (r *Records) send(ctx context.Context, joining bool) error {
 // RELEASED: if B is lost and A is the next sequencer's partner, that one must
 // not end the set otherwise.
 func (r *Records) Permit(ctx context.Context, released []byte) error {
+	return r.permit(ctx, record.SnapshotPermit, item{record.SnapshotItemPermit, bytes.Clone(released)})
+}
+
+// PermitRelease implements barrier.Records. A keeps the permit as above.
+func (r *Records) PermitRelease(ctx context.Context, release []byte) error {
+	return r.permit(ctx, record.SnapshotPermitRelease, item{record.SnapshotItemReleasePermit, bytes.Clone(release)})
+}
+
+func (r *Records) permit(ctx context.Context, op uint8, i item) error {
 	if r.broken != nil {
 		return r.broken
 	}
-	a, err := r.link.Ask(ctx, record.SnapshotAsk{Op: record.SnapshotPermit, Body: released})
+	a, err := r.link.Ask(ctx, record.SnapshotAsk{Op: op, Body: i.body})
 	if err != nil {
 		return err
 	}
 	if a.State != record.SnapshotOK {
 		return errors.New("snapshot book: B did not permit the release")
 	}
-	i := item{record.SnapshotItemPermit, bytes.Clone(released)}
 	r.sent[i.key()] = true
 	return r.book.put(context.WithoutCancel(ctx), i, 0)
 }
@@ -163,4 +172,11 @@ func (r *Records) Permitted(set record.UUID) []byte {
 	r.book.mu.Lock()
 	defer r.book.mu.Unlock()
 	return r.book.permits[set]
+}
+
+// PermittedReleases implements barrier.Records.
+func (r *Records) PermittedReleases(set record.UUID) [][]byte {
+	r.book.mu.Lock()
+	defer r.book.mu.Unlock()
+	return slices.Clone(r.book.releasePermits[set])
 }

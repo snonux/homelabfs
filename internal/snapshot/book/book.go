@@ -3,7 +3,8 @@
 // "Records in A's stream"). The sequencer A writes each record into its own
 // origin stream. A Book is the node's durable copy of every such record it
 // wrote, was sent as the owner partner B, or fetched from B, plus the
-// permits B gave: a RELEASED payload it recorded before A wrote the record.
+// permits B gave: a RELEASED or kind 26 payload it recorded before A wrote the
+// record.
 //
 // A Book grants nothing and never leaves out what it lost: it knows how many
 // items it was told to hold, and a node whose books together hold fewer does
@@ -17,6 +18,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -32,7 +34,7 @@ const itemCount = 0
 // told exist. No service opens: a missing set could lose its pins.
 var ErrMissing = errors.New("snapshot book: records of earlier sets are missing on A and B")
 
-// item is one record frame or permit (record.SnapshotItemRecord/Permit).
+// item is one record frame or permit (record.SnapshotItem*).
 type item struct {
 	kind uint8
 	body []byte
@@ -58,8 +60,14 @@ type Book struct {
 	at      map[position]record.NormalRef
 	ended   map[record.UUID]bool
 	permits map[record.UUID][]byte
-	want    uint64
-	unsaved []item // in this node's stream, not in the file yet
+	// terminals are the known terminal records and their phase; releases every
+	// known kind 26 payload of a set, written or only permitted; releasePermits
+	// the permitted ones among them.
+	terminals      map[record.NormalRef]record.SnapshotPhase
+	releases       map[record.UUID][]record.BackupRelease
+	releasePermits map[record.UUID][][]byte
+	want           uint64
+	unsaved        []item // in this node's stream, not in the file yet
 }
 
 // Open opens (creating it if absent) the book of volume in the file name.
@@ -70,7 +78,8 @@ func Open(ctx context.Context, fsys vfs.FS, name string, self record.Launch, clu
 	if err != nil {
 		return nil, err
 	}
-	b := &Book{self: self, cluster: cluster, volume: volume, log: log, at: map[position]record.NormalRef{}, ended: map[record.UUID]bool{}, permits: map[record.UUID][]byte{}}
+	b := &Book{self: self, cluster: cluster, volume: volume, log: log, at: map[position]record.NormalRef{}, ended: map[record.UUID]bool{}, permits: map[record.UUID][]byte{},
+		terminals: map[record.NormalRef]record.SnapshotPhase{}, releases: map[record.UUID][]record.BackupRelease{}, releasePermits: map[record.UUID][][]byte{}}
 	for _, e := range log.Entries() {
 		if err := b.replay(e); err != nil {
 			return nil, errors.Join(fmt.Errorf("snapshot book: entry %d: %w", e.Ref.Sequence, err), log.Close())
@@ -80,7 +89,7 @@ func Open(ctx context.Context, fsys vfs.FS, name string, self record.Launch, clu
 }
 
 func (b *Book) replay(e barrier.Entry) error {
-	if len(e.Body) < 8 || e.Kind > uint16(record.SnapshotItemPermit) {
+	if len(e.Body) < 8 || e.Kind > uint16(record.SnapshotItemReleasePermit) {
 		return errors.New("unknown entry")
 	}
 	i := item{uint8(e.Kind), e.Body[8:]}
@@ -178,6 +187,20 @@ func (b *Book) check(i item) (apply func(), err error) {
 			return nil, nil
 		}
 		return func() { b.items, b.permits[r.Set] = append(b.items, i), i.body }, nil
+	case record.SnapshotItemReleasePermit:
+		// Two permits of one set that differ are kept: only a record tells
+		// which of them took effect (barrier.Machine).
+		r, err := decodeRelease(i.body)
+		if err != nil {
+			return nil, err
+		}
+		if b.releasePermitted(r.Set, i.body) {
+			return nil, nil
+		}
+		return func() {
+			b.items, b.releasePermits[r.Set] = append(b.items, i), append(b.releasePermits[r.Set], i.body)
+			b.releases[r.Set] = append(b.releases[r.Set], r)
+		}, nil
 	}
 	r, err := record.DecodeNormal(i.body)
 	if err != nil {
@@ -199,8 +222,13 @@ func (b *Book) check(i item) (apply func(), err error) {
 	}
 	return func() {
 		b.items, b.at[at] = append(b.items, i), ref
-		if p, ok := r.Payload.(record.SnapshotBarrier); ok && p.Phase.Terminal() {
-			b.ended[p.Set] = true
+		switch p := r.Payload.(type) {
+		case record.SnapshotBarrier:
+			if p.Phase.Terminal() {
+				b.ended[p.Set], b.terminals[ref] = true, p.Phase
+			}
+		case record.BackupRelease:
+			b.releases[p.Set] = append(b.releases[p.Set], p)
 		}
 	}, nil
 }
@@ -215,6 +243,19 @@ func decodePermit(body []byte) (record.SnapshotBarrier, error) {
 		return b, errors.New("a permit names no RELEASED record")
 	}
 	return b, nil
+}
+
+func decodeRelease(body []byte) (record.BackupRelease, error) {
+	v, err := record.DecodeSnapshotPayload(record.NormalBackupReleaseKind, body)
+	if err != nil {
+		return record.BackupRelease{}, err
+	}
+	r, _ := v.(record.BackupRelease) // the kind fixes the type
+	return r, nil
+}
+
+func (b *Book) releasePermitted(set record.UUID, body []byte) bool {
+	return slices.ContainsFunc(b.releasePermits[set], func(old []byte) bool { return bytes.Equal(old, body) })
 }
 
 // count is how many items this node holds or was told exist.
@@ -314,6 +355,8 @@ func (b *Book) Answer(ctx context.Context, ask record.SnapshotAsk, while func(fu
 		err = b.putLocked(ctx, item{ask.Item, ask.Body}, ask.Index)
 	case ask.Op == record.SnapshotPermit:
 		err = b.permit(ctx, ask.Body, while)
+	case ask.Op == record.SnapshotPermitRelease:
+		err = b.permitRelease(ctx, ask.Body, while)
 	default:
 		err = errors.New("unknown operation")
 	}
@@ -344,4 +387,33 @@ func (b *Book) permit(ctx context.Context, body []byte, while func(func() error)
 		}
 	}
 	return while(func() error { return b.putLocked(ctx, item{record.SnapshotItemPermit, bytes.Clone(body)}, 0) })
+}
+
+// permitRelease records a kind 26 payload that no known record or permit of
+// its set contradicts: the terminal record it names is held here, REPLACE and
+// DISCARD come first, and RETIRE follows a REPLACE this node holds. The checks
+// of the backup itself are A's. A repeat is answered whatever happened since.
+func (b *Book) permitRelease(ctx context.Context, body []byte, while func(func() error) error) error {
+	r, err := decodeRelease(body)
+	if err != nil {
+		return err
+	}
+	if b.releasePermitted(r.Set, body) {
+		return nil
+	}
+	phase, ok := b.terminals[r.Barrier]
+	if !ok || r.Mode == record.ReleaseReplace && phase != record.SnapshotReleased {
+		return fmt.Errorf("set %s: its terminal record is not held here, or does not admit the mode", r.Set)
+	}
+	for _, old := range b.releases[r.Set] {
+		if r.Mode != record.ReleaseRetire || old.Mode != record.ReleaseReplace {
+			return fmt.Errorf("set %s has another release", r.Set)
+		}
+	}
+	if p := r.Previous; p != nil && b.at[position{p.Stream, p.Sequence}] != *p {
+		return fmt.Errorf("set %s: its REPLACE is not held here", r.Set)
+	}
+	return while(func() error {
+		return b.putLocked(ctx, item{record.SnapshotItemReleasePermit, bytes.Clone(body)}, 0)
+	})
 }

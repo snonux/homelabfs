@@ -141,6 +141,10 @@ are further keys allowed only with `all_origin:true` and read only by
   every node: with it, A admits work only once B, which needs it too, has
   exchanged the snapshot records
   ([bb5](Backup-policy.md#records-in-as-stream-and-on-b-bb5)).
+- `all_origin_snapshot_signer` (64 lowercase hex digits, needs
+  `all_origin_snapshot_holder`): the Ed25519 public key of the recovery-set
+  seals. Without it `backup-release` refuses every REPLACE
+  ([ab5](Backup-policy.md#backup-ownership-and-release-record-kind-26)).
 
 The NFS front-end keys (task `855`, NFS5) are off by default, read only by
 `nfs-serve` and refused together with `all_origin`; `serve` and `mount`

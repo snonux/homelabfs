@@ -193,8 +193,11 @@ func try(t *testing.T, r *Records, payload any) (record.NormalRef, error) {
 		t.Fatal(err)
 	}
 	kind := record.NormalSnapshotBarrierKind
-	if _, ok := payload.(record.SnapshotHoldAck); ok {
+	switch payload.(type) {
+	case record.SnapshotHoldAck:
 		kind = record.NormalSnapshotHoldAckKind
+	case record.BackupRelease:
+		kind = record.NormalBackupReleaseKind
 	}
 	return r.Append(t.Context(), r.book.self, kind, body)
 }

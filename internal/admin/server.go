@@ -109,6 +109,10 @@ func (s *Server) handle(c *net.UnixConn) {
 		s.handleLossFrame(c, peer, maxSnapshotFrame)
 		return
 	}
+	if s.config.BackupRelease != nil {
+		s.handleLossFrame(c, peer, maxFrame)
+		return
+	}
 	raw, err := readFrame(c)
 	if err != nil {
 		_ = writeFrame(c, Response{Version: protocolVersion, Error: "invalid request frame"})
@@ -128,15 +132,28 @@ func (s *Server) handle(c *net.UnixConn) {
 // handleLossFrame is handle for a server with Config.Loss (W2),
 // Config.Emergency (EW1) or Config.Snapshot (W10): frames up to limit;
 // loss, emergency and snapshot operations go to their hook, every other request
-// takes the admin1.0 path unchanged, its 16 KiB frame bound included.
+// takes the admin1.0 path unchanged, its 16 KiB frame bound included. Only a
+// backup-release (Config.BackupRelease, ab5) may exceed limit.
 func (s *Server) handleLossFrame(c *net.UnixConn, peer Peer, limit int) {
-	raw, err := readFrameLimit(c, limit)
+	bound := limit
+	if s.config.BackupRelease != nil {
+		bound = maxBackupReleaseFrame
+	}
+	raw, err := readFrameLimit(c, bound)
 	if err != nil {
 		_ = writeFrame(c, Response{Version: protocolVersion, Error: "invalid request frame"})
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), ioTimeout)
 	defer cancel()
+	if response, ok := s.serveBackupRelease(ctx, peer, raw); ok {
+		_ = writeFrameLimit(c, response, maxSnapshotFrame)
+		return
+	}
+	if len(raw) > limit {
+		_ = writeFrame(c, Response{Version: protocolVersion, Error: "invalid request frame"})
+		return
+	}
 	if response, ok := s.serveLoss(ctx, peer, raw); ok {
 		_ = writeFrameLimit(c, response, maxLossFrame)
 		return

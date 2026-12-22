@@ -19,6 +19,8 @@ type pairRecords struct {
 	recorded       []byte // the permit B holds
 	keepAnyway     bool   // B records the permit although its answer is permit
 	asks           int
+	// recordedRelease is the kind 26 permit B holds, more a second one.
+	recordedRelease, more []byte
 }
 
 func (p *pairRecords) Settle(context.Context) error { return p.settle }
@@ -32,6 +34,23 @@ func (p *pairRecords) Permit(_ context.Context, body []byte) error {
 }
 
 func (p *pairRecords) Permitted(record.UUID) []byte { return p.recorded }
+
+func (p *pairRecords) PermitRelease(_ context.Context, body []byte) error {
+	p.asks++
+	if p.permit == nil || p.keepAnyway {
+		p.recordedRelease = bytes.Clone(body)
+	}
+	return p.permit
+}
+
+func (p *pairRecords) PermittedReleases(record.UUID) (out [][]byte) {
+	for _, b := range [][]byte{p.recordedRelease, p.more} {
+		if b != nil {
+			out = append(out, b)
+		}
+	}
+	return out
+}
 
 func pair(w *world) *pairRecords {
 	p := &pairRecords{Log: w.log()}

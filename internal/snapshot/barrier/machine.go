@@ -2,6 +2,7 @@ package barrier
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"slices"
@@ -104,6 +105,12 @@ type Config struct {
 	Current   func() error
 	Replaced  bool
 	Crash     func(Point) bool
+	// Signer is the pinned signer of the recovery-set seals; without one every
+	// REPLACE is refused. Referenced returns nil only when no restore, catch-up
+	// or transfer pin names the set; without it every RETIRE is refused. A
+	// RETIRE that B permitted is final: Open completes it without asking again.
+	Signer     ed25519.PublicKey
+	Referenced func(set record.UUID) error
 }
 
 type ackKey struct {
@@ -114,6 +121,7 @@ type ackKey struct {
 type ackState struct {
 	ref    record.NormalRef
 	digest [32]byte
+	ack    snapshot.HoldAck
 }
 
 // setState is everything the log says about one set, plus its last step.
@@ -126,8 +134,9 @@ type setState struct {
 	cut       *snapshot.Barrier
 	cutRef    *record.NormalRef
 	acks      map[ackKey]ackState
-	release   *snapshot.BackupRelease
-	replace   *record.NormalRef
+	release   *snapshot.BackupRelease // the latest kind 26: it decides the pins
+	releases  map[snapshot.Mode]*releaseState
+	asked     []byte // the kind 26 payload B was asked to permit, not written yet
 	step      int
 }
 
@@ -158,7 +167,9 @@ type Machine struct {
 // pins, ends every set that has no terminal record and then reopens admission
 // when there is any set. A set B permitted ends RELEASED, because its
 // sequencer may have reported it so; every other one ends ABORTED(restart), or
-// ABORTED(transition) with Config.Replaced. It never gates or captures. When the pins or a record
+// ABORTED(transition) with Config.Replaced. A kind 26 payload that B permitted
+// and no record settled is written and changes the pins, for the same reason.
+// It never gates or captures. When the pins or a record
 // fail, Open fails with the gate as it found it: the caller keeps admission
 // and retention stopped and retries. A failed reopen stays pending
 // (ReopenPending).
@@ -206,6 +217,11 @@ func (m *Machine) recover(ctx context.Context) error {
 		}
 		if m.crash(PointRecovered) {
 			return ErrCrash
+		}
+	}
+	for _, set := range m.sortedSets() {
+		if err := m.complete(ctx, set, m.sets[set]); err != nil {
+			return err
 		}
 	}
 	// The gate may have outlived the last machine, closed by a set ended

@@ -20,6 +20,9 @@
 // boundary resumes without a second capture or an early release, and an
 // interrupted set stays pinned until a kind 26 release.
 //
+// BackupRelease (ab5, release.go) writes that kind 26: REPLACE, DISCARD or
+// RETIRE. B permits it first, as it does RELEASED, and Open completes it.
+//
 // Service runs the machine for the admin socket (W10), for one installed
 // authority. A promise that closes the authority ends the running barrier with
 // reason transition (Config.Current); an install ends the service, and the

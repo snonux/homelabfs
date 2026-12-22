@@ -494,3 +494,111 @@ func TestSnapshotDamagedRecordsRefuseTheStart(t *testing.T) {
 		})
 	}
 }
+
+// ab5: the signer is a public key and needs the holder key.
+func TestSnapshotSignerKey(t *testing.T) {
+	good := strings.Repeat("0a", 32)
+	refusedConfigs(t, map[string]func(*Config){
+		"without the holder": func(c *Config) { c.AllOriginAdmin, c.AllOriginSnapshotSigner = true, good },
+		"too short": func(c *Config) {
+			c.AllOriginAdmin, c.AllOriginSnapshotHolder, c.AllOriginSnapshotSigner = true, testHolder, good[2:]
+		},
+		"upper case": func(c *Config) {
+			c.AllOriginAdmin, c.AllOriginSnapshotHolder, c.AllOriginSnapshotSigner = true, testHolder, strings.ToUpper(good)
+		},
+	})
+	s := newServeCluster(t)
+	for _, key := range []string{"", good} {
+		serve := startSolo(t, s, 0, defaultServeOptions, func(c *Config) {
+			c.AllOriginAdmin, c.AllOriginSnapshotHolder, c.AllOriginSnapshotSigner = true, testHolder, key
+		})
+		if c := serve.snapshot.config(normalnode.SnapshotInstall{}, nil); hex.EncodeToString(c.Signer) != key || c.Referenced != nil {
+			t.Fatalf("signer %x, want %s", c.Signer, key)
+		}
+		closeSolo(t, serve)
+	}
+}
+
+// discard is a confirmed DISCARD of set as the admin server hands it on.
+func (s *snapshotCluster) discard(set record.UUID, outcome string) admin.BackupReleaseInput {
+	s.t.Helper()
+	h, err := record.NormalAuthorityHash(s.auth)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	req := admin.BackupReleaseRequest{Schema: admin.BackupReleaseRequestSchema, Closure: s.auth.Closure.String(), Set: set.String(), Mode: admin.BackupDiscard,
+		ExpectedAuthoritySHA256: hex.EncodeToString(h[:]), Outcome: &outcome}
+	raw, err := admin.EncodeBackupReleaseRequest(req)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	d := sha256.Sum256(raw)
+	token, err := admin.EncodeBackupReleaseApproval(admin.BackupReleaseApproval{Schema: admin.BackupReleaseApprovalSchema, Action: admin.OpBackupRelease, Mode: req.Mode,
+		Closure: req.Closure, Set: req.Set, RequestSHA256: hex.EncodeToString(d[:]), Nonce: strings.Repeat("01", 32)})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return admin.BackupReleaseInput{Request: raw, Approval: token}
+}
+
+// ab5 over three daemons: the socket denies backup-release to the daemon UID,
+// with and without a policy, and the pins hold. Handed to the service the
+// release drops the pins on A and B, and the next sequencer still knows it.
+func TestSnapshotBackupRelease(t *testing.T) {
+	s := newSnapshotCluster(t, withFixedCapture)
+	set, kept := uuidN(0x51), uuidN(0x52)
+	for _, u := range []record.UUID{set, kept} {
+		s.hold(u, s.auth)
+		if r, err := s.call(0, admin.SnapshotRequest{Operation: admin.OpSnapshotBarrierRelease, Set: u.String(), Abort: true}); err != nil {
+			t.Fatalf("abort: %+v %v", r, err)
+		}
+	}
+	in := s.discard(set, "INCOMPLETE")
+	call := admin.BackupReleaseCall{Request: in.Request, Confirm: admin.BackupReleaseConfirmText(admin.BackupDiscard, set.String(), in.Request)}
+	if r, err := admin.CallBackupRelease(t.Context(), filepath.Join(s.configs[0].ControlDir, serveAdminSocket), call); err == nil || err.Error() != "control denied or unsupported" {
+		t.Fatalf("the daemon UID released a set: %+v %v", r, err)
+	}
+	s.wantPins(0, 2)
+	if _, err := s.serves[1].snapshot.BackupRelease(t.Context(), in); err == nil || !strings.Contains(err.Error(), barrier.RefuseNotSequencer) {
+		t.Fatalf("B released a set: %v", err)
+	}
+	out, err := s.serves[0].snapshot.BackupRelease(t.Context(), in)
+	if err != nil || out.Status.Pinned {
+		t.Fatalf("%+v %v", out, err)
+	}
+	s.wantPins(0, 1)
+	s.wantPins(1, 1)
+	if r, err := s.status(0, set); err != nil || r.Status.Pinned {
+		t.Fatalf("status: %+v %v", r.Status, err)
+	}
+	s.restarted(1, 2, withFixedCapture)
+	s.wantPins(1, 1)
+	again, err := s.serves[1].snapshot.BackupRelease(t.Context(), in)
+	if err != nil || again.RecordSHA256 != out.RecordSHA256 {
+		t.Fatalf("repeated at the next sequencer: %+v %v", again, err)
+	}
+	if r, err := s.status(1, kept); err != nil || !r.Status.Pinned {
+		t.Fatalf("the other set: %+v %v", r.Status, err)
+	}
+}
+
+// The policy file reaches the hook; the daemon UID stays denied.
+func TestSnapshotBackupReleasePolicy(t *testing.T) {
+	me := uint32(os.Geteuid())
+	raw, err := admin.EncodePolicy(admin.Policy{Schema: admin.PolicySchema, DaemonUID: me, Realm: uuidN(0x21).String(), Read: []uint32{me, me + 1}, Control: []uint32{me}, Recovery: []uint32{me + 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(t.TempDir(), "policy.json")
+	if err := os.WriteFile(name, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config := admin.Config{BackupRelease: &admin.BackupReleaseHook{}}
+	if err := applyAdminPolicy(Config{AllOriginAdminPolicy: name}, &config, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	p := config.BackupRelease.Policy
+	if !p.Allows(admin.Peer{UID: me + 1}, admin.Recovery) || p.Allows(admin.Peer{UID: me}, admin.Recovery) {
+		t.Fatalf("policy %+v", p)
+	}
+}

@@ -252,8 +252,8 @@ the owner may override*.
   abort and every restart reinstalls them. `pinned` reports the rule, not the
   pin table.
 - **Release order.** Replay refuses a kind 26 after a `DISCARD` or `RETIRE`
-  of the same set and a second `REPLACE`; the future `backup-release`
-  operation must refuse both before writing.
+  of the same set and a second `REPLACE`, except the same payload written by
+  another sequencer (ab5); `backup-release` refuses both before writing.
 - **Refusals added.** `allowlist-refused` (closure, cluster, plan, allowlist
   digest, schema, or coverage of the installed authority's recovery unit:
   one `data` and one `journal` entry, or one `volume-parent`, per replica of
@@ -279,7 +279,7 @@ the owner may override*.
 - **Not implemented here.** The `I6`-equivalent closure gate (the machine
   takes a `Gate` interface; since 9b5, below); the scan of earlier sequencer
   streams by a successor A (since bb5, below); the `backup-release` operation and its
-  REPLACE checks (only the kind 26 codec and the pin rule exist); the admin
+  REPLACE checks (since [ab5](02-restore-plan-and-barrier.md#backup-ownership-and-release-record-kind-26)); the admin
   server dispatch (since W10, below); the S01 and S02 sims (SN10, SN11).
 
 ### W10 implementation decisions
@@ -323,8 +323,8 @@ smallest scope); the owner may override.*
   pending. So `Open` must never end a closing that another owner holds.
 - **Change of authority.** The precondition t15 set for any daemon key is met
   by [task 9b5](#daemon-wiring-decisions-9b5).
-- **Not implemented here.** `backup-release` and `rollback-preview`; an
-  `hfsctl snapshot` command; the lab part.
+- **Not implemented here.** `backup-release` (since ab5); `rollback-preview`;
+  an `hfsctl snapshot` command; the lab part.
 
 ### Daemon wiring decisions (9b5)
 
@@ -334,7 +334,8 @@ closed, smallest scope); the owner may override.*
 
 - **Key.** `all_origin_snapshot_holder` (needs `all_origin_admin`) names the
   hold tool and turns the barrier on for `replication-serve`. Absent, there is
-  no gate, log, goroutine or served operation.
+  no gate, log, goroutine or served operation. `all_origin_snapshot_signer`
+  (ab5) pins the seal's public key; without it every REPLACE is refused.
 - **No capture yet.** The daemon has no checkpoint producer and no durable
   copies of the other origins' streams. A therefore refuses every request with
   `barrier-conflict` before any effect. The parts behind that refusal are
@@ -404,6 +405,8 @@ closed, smallest scope); the owner may override.*
   two `CUT` records, or with `RELEASED` and `ABORTED`, opens no service. A
   `REQUESTED` record that only a dead A had gives way to a later request of
   the same set.
+- **Release permits (ab5).** The book also holds permitted kind 26 payloads,
+  as its own item kind. A binary older than ab5 refuses a book that has one.
 - **Limits.** A set that B permitted while A lost its session stays open until
   B answers or the next install. A new B that never got a record cannot tell
   that records exist, so a pair without a node of the old pair starts
@@ -490,5 +493,5 @@ or the lab, and no restore runs on a real pool. Each item is *decided
   rejoin route is not a new mechanism: `rejoin.Begin` refuses a node the
   current authority still names, so a restored replica catches up through the
   ordinary R15 receiver and R16 sender (in S01, a direct append of the
-  current frames, see below). The `backup-release` operation and its REPLACE
-  checks are still not implemented.
+  current frames, see below). `backup-release` runs the seal, record, hold-ack
+  and inventory checks of this validator (`restore.CheckSealed`, ab5).

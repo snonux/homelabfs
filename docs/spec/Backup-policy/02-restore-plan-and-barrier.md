@@ -199,9 +199,10 @@ The future `hfsctl snapshot` client sends these operations to the local admin
 socket of the closure's current sequencer A. Another node refuses with
 `not-sequencer`. The four `snapshot-*` operations are served only with an
 opt-in server hook, which only `replication-serve` sets, and only with
-`all_origin_snapshot_holder` (9b5); without it, and always
-for `backup-release`, admin1.0 denies and audits them like any unknown
-operation
+`all_origin_snapshot_holder` (9b5). `backup-release` (ab5) has its own hook,
+set with the same key, and needs the Recovery level of
+`all_origin_admin_policy`. Without its hook admin1.0 denies and audits an
+operation like any unknown one
 ([Administration](../Administration.md#snapshot-barrier-operations-sn08-reserved)).
 
 | Command | Admin operation | Level | Effect |
@@ -419,6 +420,46 @@ fresh nonce. `--confirm` must equal `backup-release <mode> <set-uuid>
 [accept-loss](../Takeover.md#accept-loss-command), `--yes`, `--approved-run` and
 other approvals never substitute, and the token grants nothing alone. Daemon
 GC never infers a release from age, count or schedule.
+
+**The operation (ab5).** Off by default. *Decided 2026-12-22 under the owner's
+standing rule (fail closed, smallest scope); the owner may override.*
+
+- **Request.** Canonical JSON `homelabfs.backup-release-request/1`: `closure`,
+  `set`, `mode`, `expected_authority_sha256`, `set_sha256` (REPLACE and
+  RETIRE), `inventory` with `sequence` and `sha256` (REPLACE) and `outcome`
+  (DISCARD: `CAPTURED` or `INCOMPLETE`, which must be the set's); a field of
+  another mode is `null`. The manifest, the seal and the whole inventory chain
+  travel with a REPLACE.
+- **Approval.** One call: the server compares `confirm` with the text above and
+  only then writes the token, from the peer it observed and a fresh nonce. The
+  record holds the token's SHA-256; the reply returns the token, and the
+  `requested` audit event holds all it is made of. REPLACE takes neither.
+- **Order.** Every check; then B holds every record; then B
+  [permits](#release-permit) the exact payload, durably, only while its
+  authority is open and nothing it knows of the set contradicts it; then A
+  writes kind 26; then the pins change in one step. A refusal before the ask
+  to B has no effect. After it only B's answer decides: the set keeps its pins,
+  the call answers `release-pending`, the same request resumes the same payload
+  and no other release of the set is taken.
+- **Next sequencer.** It writes the one payload that was permitted and that no
+  record settled. A permit that does not fit the set refuses the open. Two
+  open permits change nothing, and the set stays pinned.
+- **Repeats.** A request for what a record already did returns that record's
+  result, on any later sequencer. A record holds no request digest, so its
+  content is compared: mode, set and, by mode, set digest and inventory
+  record, or outcome. Other content is `release-conflict`.
+- **RETIRE** needs a survey of the restore, catch-up and transfer pins. Without
+  one it is refused (`set-referenced`), as in today's daemon. A survey must
+  count a permitted RETIRE as final: the next sequencer completes it without
+  asking again.
+- **Refusals.** `unknown-set`, `not-terminal`, `not-pinned`, `mode-refused`,
+  `set-refused`, `approval-refused`, `set-referenced`, `release-conflict`,
+  `release-pending`, `partner-unavailable`, and `authority-changed`,
+  `barrier-busy`, `malformed-document`, `not-sequencer` and `step-running` as
+  for the barrier.
+- **Not checked.** The inventory is not signed, and a chain cut short at its
+  end is still a chain. A DISCARD or RETIRE does not look whether another
+  backup exists: that is what the approver confirms.
 
 ### Bounded defaults and owner decisions
 

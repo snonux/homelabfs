@@ -161,6 +161,10 @@ func TestSnapshotControlKinds(t *testing.T) {
 		"permit": SnapshotAsk{Nonce: nonce, Op: SnapshotPermit, Body: make([]byte, 983040)},
 		"item":   SnapshotAnswer{Nonce: nonce, State: SnapshotOK, Count: 2, Item: SnapshotItemPermit, Body: []byte("p")},
 		"end":    SnapshotAnswer{Nonce: nonce, State: SnapshotEnd, Count: 2},
+		// ab5: a permit of a kind 26 payload, asked for and stored.
+		"release permit":       SnapshotAsk{Nonce: nonce, Op: SnapshotPermitRelease, Body: make([]byte, 983040)},
+		"store release permit": SnapshotAsk{Nonce: nonce, Op: SnapshotStore, Index: 1, Item: SnapshotItemReleasePermit, Body: []byte("p")},
+		"release permit item":  SnapshotAnswer{Nonce: nonce, State: SnapshotOK, Count: 2, Item: SnapshotItemReleasePermit, Body: []byte("p")},
 	}
 	for name, p := range good {
 		b, err := EncodeControl(NormalControl{f.ao, p})
@@ -187,7 +191,9 @@ func TestSnapshotControlKinds(t *testing.T) {
 		"store without a body": SnapshotAsk{Nonce: nonce, Op: SnapshotStore, Item: SnapshotItemRecord},
 		"store without a kind": SnapshotAsk{Nonce: nonce, Op: SnapshotStore, Body: []byte("x")},
 		"permit too large":     SnapshotAsk{Nonce: nonce, Op: SnapshotPermit, Body: make([]byte, 983041)},
-		"unknown operation":    SnapshotAsk{Nonce: nonce, Op: 4, Body: []byte("x")},
+		"unknown operation":    SnapshotAsk{Nonce: nonce, Op: 5, Body: []byte("x")},
+		"release without body": SnapshotAsk{Nonce: nonce, Op: SnapshotPermitRelease},
+		"unknown item":         SnapshotAsk{Nonce: nonce, Op: SnapshotStore, Item: 4, Body: []byte("x")},
 		"busy with an item":    SnapshotAnswer{Nonce: nonce, State: SnapshotBusy, Item: SnapshotItemRecord, Body: []byte("x")},
 		"unknown state":        SnapshotAnswer{Nonce: nonce, State: 4},
 		"no nonce":             SnapshotAnswer{State: SnapshotOK},

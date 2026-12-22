@@ -127,7 +127,8 @@ type BackupRelease struct {
 }
 
 // SnapshotAsk operations. A keeps the records of kinds 24 to 26 in its own
-// stream; B holds a copy of each and, before A writes RELEASED, a permit.
+// stream; B holds a copy of each and, before A writes RELEASED or any kind 26
+// record, a permit.
 const (
 	// SnapshotFetch asks for the item at Index of what B holds.
 	SnapshotFetch uint8 = iota + 1
@@ -136,12 +137,15 @@ const (
 	// SnapshotPermit asks B to permit the RELEASED payload Body: B records
 	// it durably only while it has not promised the authority away.
 	SnapshotPermit
+	// SnapshotPermitRelease asks the same for the kind 26 payload Body (ab5).
+	SnapshotPermitRelease
 )
 
 // Items of a SnapshotAsk or SnapshotAnswer body.
 const (
-	SnapshotItemRecord uint8 = iota + 1 // an exact HFSNREC frame of kind 24 to 26
-	SnapshotItemPermit                  // a permitted RELEASED payload
+	SnapshotItemRecord        uint8 = iota + 1 // an exact HFSNREC frame of kind 24 to 26
+	SnapshotItemPermit                         // a permitted RELEASED payload
+	SnapshotItemReleasePermit                  // a permitted kind 26 payload
 )
 
 // SnapshotAnswer states. Only SnapshotOK says that what was asked holds.
@@ -154,9 +158,9 @@ const (
 // SnapshotAsk is control kind 12, from the sequencer A to its owner partner B.
 type SnapshotAsk struct {
 	Nonce UUID
-	Op    uint8 `wire:"enum=1:3"`
+	Op    uint8 `wire:"enum=1:4"`
 	Index uint64
-	Item  uint8  `wire:"max=2"`
+	Item  uint8  `wire:"max=3"`
 	Body  []byte `wire:"max=983040"`
 }
 
@@ -166,7 +170,7 @@ type SnapshotAnswer struct {
 	Nonce UUID
 	State uint8 `wire:"enum=1:3"`
 	Count uint64
-	Item  uint8  `wire:"max=2"`
+	Item  uint8  `wire:"max=3"`
 	Body  []byte `wire:"max=983040"`
 }
 

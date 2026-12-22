@@ -28,6 +28,12 @@ type Records interface {
 	Permit(ctx context.Context, released []byte) error
 	// Permitted returns the RELEASED payload B permitted for set, or nil.
 	Permitted(set record.UUID) []byte
+	// PermitRelease is Permit for a kind 26 payload. B also refuses one that
+	// contradicts what it knows of the set.
+	PermitRelease(ctx context.Context, release []byte) error
+	// PermittedReleases returns every kind 26 payload permitted for set, those
+	// whose record exists included.
+	PermittedReleases(set record.UUID) [][]byte
 }
 
 var _ Records = (*Log)(nil)
@@ -41,6 +47,12 @@ func (l *Log) Permit(context.Context, []byte) error { return nil }
 
 // Permitted returns nil: Permit records nothing.
 func (l *Log) Permitted(record.UUID) []byte { return nil }
+
+// PermitRelease returns nil, as Permit does.
+func (l *Log) PermitRelease(context.Context, []byte) error { return nil }
+
+// PermittedReleases returns nil: PermitRelease records nothing.
+func (l *Log) PermittedReleases(record.UUID) [][]byte { return nil }
 
 // errPartner marks a step that waits for B: the records are durable on A.
 var errPartner = errors.New("barrier: B has not confirmed")

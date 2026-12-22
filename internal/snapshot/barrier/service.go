@@ -187,6 +187,34 @@ func (s *Service) BarrierRelease(ctx context.Context, set string, abort bool) (a
 	return st, err
 }
 
+// BackupRelease runs one backup-release (admin.BackupReleaser). It waits for B
+// at most three times adminPartnerTimeout.
+func (s *Service) BackupRelease(ctx context.Context, in admin.BackupReleaseInput) (admin.BackupReleaseResult, error) {
+	if err := s.acquire(ctx); err != nil {
+		return admin.BackupReleaseResult{}, err
+	}
+	defer s.release()
+	out, err := s.m.BackupRelease(context.WithoutCancel(ctx), in)
+	if errors.Is(err, errReleasePins) {
+		s.report(err) // the release is durable; the driver retries the pins
+		err = nil
+	}
+	if err == nil {
+		s.republish(out.Status)
+	}
+	return out, err
+}
+
+// republish replaces the published state of an ended set, which publish keeps.
+func (s *Service) republish(status admin.SnapshotBarrierStatus) {
+	set, _ := fsapi.ParseUUID(status.Set) // the machine spelled it
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.views[set]
+	v.status, v.at = status, s.now()
+	s.views[set] = v
+}
+
 // preempt counts a waiting abort and ends the running step; while one
 // waits, the driver starts no step.
 func (s *Service) preempt(n int) {
@@ -233,7 +261,7 @@ func (s *Service) publish() {
 	defer s.mu.Unlock()
 	for set, st := range s.m.sets {
 		if v, ok := s.views[set]; ok && v.status.Outcome != nil {
-			continue // an ended set changes only through kind 26, not served here
+			continue // an ended set changes only in BackupRelease, which republishes it
 		}
 		if status, err := s.m.Status(set); err == nil {
 			s.views[set] = view{status: status, request: st.requested.Request, at: at}
@@ -403,6 +431,12 @@ func (r serviceRecords) Permit(_ context.Context, released []byte) error {
 	ctx, end := r.ask()
 	defer end()
 	return r.Records.Permit(ctx, released)
+}
+
+func (r serviceRecords) PermitRelease(_ context.Context, release []byte) error {
+	ctx, end := r.ask()
+	defer end()
+	return r.Records.PermitRelease(ctx, release)
 }
 
 type serviceGate struct {

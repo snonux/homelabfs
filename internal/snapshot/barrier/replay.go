@@ -219,34 +219,7 @@ func (m *Machine) applyAck(ref record.NormalRef, a snapshot.HoldAck, digest [32]
 	if _, dup := st.acks[k]; dup {
 		return errors.New("second kind 25 for an entry")
 	}
-	st.acks[k] = ackState{ref: ref, digest: digest}
+	st.acks[k] = ackState{ref: ref, digest: digest, ack: a}
 	st.step = stepHeld
-	return nil
-}
-
-func (m *Machine) applyRelease(ref record.NormalRef, r snapshot.BackupRelease) error {
-	st := m.sets[r.Set]
-	if st == nil || !slices.Contains(st.ends, r.Barrier) {
-		return errors.New("kind 26 without a terminal kind 24 of its set")
-	}
-	if st.release != nil && st.release.Mode != snapshot.ModeReplace {
-		return errors.New("kind 26 after DISCARD or RETIRE")
-	}
-	if r.Mode == snapshot.ModeReplace && st.replace != nil {
-		return errors.New("second REPLACE of a set")
-	}
-	if r.Mode == snapshot.ModeReplace && st.terminal.Phase != snapshot.PhaseReleased {
-		return errors.New("REPLACE of a set that did not end RELEASED")
-	}
-	if r.Mode == snapshot.ModeDiscard && st.replace != nil {
-		return errors.New("DISCARD after REPLACE")
-	}
-	if r.Mode == snapshot.ModeRetire && (st.replace == nil || *r.Previous != *st.replace) {
-		return errors.New("RETIRE without the set's REPLACE")
-	}
-	if r.Mode == snapshot.ModeReplace {
-		st.replace = ptrTo(ref)
-	}
-	st.release = &r
 	return nil
 }

@@ -17,7 +17,8 @@ import (
 // admin1.0 bound for them (a 256 KiB allowlist travels with the request).
 // The server owns authorization, the expected-target binding and the audit;
 // the service, internal/snapshot/barrier.Service, owns every barrier check.
-// rollback-preview and backup-release stay reserved: denied and audited.
+// rollback-preview stays reserved, and so does backup-release without its own
+// hook (backup_release_serve.go): denied and audited.
 
 // maxSnapshotFrame bounds one snapshot request or reply frame: the
 // allowlist and request documents in base64, or a status that lists 256
@@ -55,6 +56,12 @@ type SnapshotAudit struct {
 	Reason  string `json:"reason,omitempty"`
 	Node    string `json:"node,omitempty"`
 	Dataset string `json:"dataset,omitempty"`
+	// The fields of backup-release (ab5). With the event's peer they are
+	// everything the approval token holds.
+	Mode           string `json:"mode,omitempty"`
+	RequestSHA256  string `json:"request_sha256,omitempty"`
+	ApprovalSHA256 string `json:"approval_sha256,omitempty"`
+	ApprovalNonce  string `json:"approval_nonce,omitempty"`
 }
 
 // SnapshotService runs the barrier. No call waits for a gate, a capture or

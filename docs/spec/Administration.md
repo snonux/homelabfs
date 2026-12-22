@@ -548,10 +548,10 @@ operation: denied and audited with one `denied` event, the Read-level names
 included (`TestSnapshotHookAbsentKeepsAdmin10`); with document fields such a
 request is an `invalid request` without an event. With the hook
 (`barrier.Service`, `internal/admin/snapshot_serve.go`) the first four rows are
-served; `rollback-preview` and `backup-release` stay denied. `replication-serve`
-sets the hook with `all_origin_snapshot_holder`
+served; `rollback-preview` stays denied. `Config.BackupRelease` serves
+[`backup-release`](Backup-policy.md#backup-ownership-and-release-record-kind-26) (ab5) to the policy's Recovery principals, never the daemon UID; else it is denied. `replication-serve` sets both with `all_origin_snapshot_holder`
 ([9b5](Backup-policy.md#daemon-wiring-decisions-9b5)); it still refuses every
-request with `barrier-conflict`, because it has no checkpoint producer.
+barrier with `barrier-conflict`, because it has no checkpoint producer.
 
 | Operation | Level | Audit once admitted |
 | --- | --- | --- |
@@ -567,8 +567,8 @@ request with `barrier-conflict`, because it has no checkpoint producer.
   document bytes, base64); release takes `set` and optional `abort`, and
   without `abort` only reports. Controls may add the expected target. A
   foreign, missing, duplicate, null or unknown field is an invalid request.
-- **Frames.** These four operations use frames up to 512 KiB, because a
-  256 KiB allowlist travels with the request; all others keep 16 KiB.
+- **Frames.** These four operations use frames up to 512 KiB, because a 256 KiB
+  allowlist travels with the request; `backup-release` 8 MiB; others 16 KiB.
 - **Reply and audit.** `snapshot` holds `status` or a named `refusal`. The
   events carry `snapshot` with `set`, `phase`, `reason`, `node` and `dataset`
   as known; a failure without a named refusal has reason `error`. An abort
