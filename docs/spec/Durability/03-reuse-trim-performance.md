@@ -5,11 +5,12 @@
 > task m65 (commit 9b) then added the S6b text. **When:** for reuse of the
 > store across a restart (S5), journal trim (S6) with the S6b redo of a torn
 > block, and the performance consequence. **Sections:** Reuse of the store
-> across a restart (storage step S5, task k55, 2026-12-18); Journal trim
+> across a restart (storage step S5, task k55, 2026-12-18), with the
+> operator rule on `IntervalBytes` after a crash; Journal trim
 > (storage step S6, task k55 part 2, 2026-12-18), with Redo of a torn block
 > (storage step S6b: J0, durable L0, the merge rule, acceptance records and
-> the residual, upgrade and U1, downgrade, bounded reopen, when Trim may go
-> on); Performance consequence and validation. This summary is not
+> the residual, upgrade and U1, a blocked stop, downgrade, bounded reopen,
+> when Trim may go on); Performance consequence and validation. This summary is not
 > normative; the text below decides.
 
 <!-- moved text below (task v55); the S6b subsection was added by task m65 -->
@@ -44,6 +45,16 @@ With it on:
   redo can meet a block that a lost interval changed in part. That block
   fails its checksum, and the reuse is refused. Redo never merges
   unverified bytes, with Trim on or off.
+- **Do not lower `IntervalBytes` after a crash (operator rule, task 0c5).**
+  The byte bound is ten times the `storage.Config.IntervalBytes` of the
+  **new** start (0 is 16 MiB), not of the run that crashed. A start with a
+  smaller value can therefore refuse a healthy kept store ("journal suffix
+  of N frames and M bytes after the checkpoint exceeds the redo bound").
+  Without a floor that costs a rebuild from genesis; with a floor (Trim on)
+  the volume does not start. The refusal changes no file: start again with
+  the old value or a larger one. To lower the value, first stop the service
+  cleanly, then change it. No daemon key sets it today; only code does
+  (`nfsdev.TrimSizes`). Test: `TestLowerIntervalAfterCrashRefuses`.
 - **Fall back.** Any refusal (a missing, stale, foreign or corrupt
   checkpoint, a mark not in this journal, a suffix over the bound, a redo
   failure) is `storage.ErrReuseRefused`. The store is closed without a commit.
@@ -163,8 +174,22 @@ are cited by number). With no floor, everything above is unchanged.
   start with no guard and a non-empty suffix is refused (U1: "floored
   epoch P has a suffix that an older binary left; finish it under that
   binary to a clean stop, or discard the workspace").
-- **Downgrade.** Start S6b to a clean stop, then downgrade. An S6a binary
-  neither shows `redo-unverified` nor keeps it current, and the next S6b
+- **A blocked stop keeps the guard (task 0c5).** A clean stop is one of a
+  service that nothing blocked, whose journal writer vouches that the file
+  ends at the last selected frame (`Service.cleanEnd`,
+  `segment.Writer.End`). Any other normal stop keeps the guard, and the
+  next start takes the crash path: J0, then the redo of every complete
+  COMMIT in the file. A command answered as failed may then be there, whole,
+  or be absent; an error never promised a rollback
+  ([Filesystem service](../Filesystem-service.md)). Before, such a stop
+  dropped the guard with a suffix left, and U1 refused every later start.
+  Half a frame at the end (a short write) still refuses every start, with
+  Trim on or off: the service never repairs a torn tail
+  (`TestBlockedCloseTornFrame`).
+- **Downgrade.** Start S6b to a clean stop, then downgrade. A start on a
+  journal that ends in an unselected frame (a SEAL, or a MUTATION without
+  its COMMIT) needs one more journaled command before its stop is clean.
+  An S6a binary neither shows `redo-unverified` nor keeps it current, and the next S6b
   redo commit overwrites it; an earlier redo's residual then survives only
   in its logged `recover.unverified-reported` line.
 - **Bounded reopen.** The reopen's work follows the suffix, not the

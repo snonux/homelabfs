@@ -197,6 +197,7 @@ type Service struct {
 	stopReason        atomic.Pointer[string]
 	pass              backgroundPass
 	blockCause        atomic.Uint32 // fsapi.Errno of the failure that blocked serving (task 565)
+	endedBlocked      bool          // a failure had blocked serving when the worker ended; set before done closes (cleanEnd, task 0c5)
 	observedSource    fsapi.Position
 	mu                sync.Mutex
 	closed            bool
