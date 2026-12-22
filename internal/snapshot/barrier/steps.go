@@ -98,6 +98,9 @@ func (m *Machine) admit(ctx context.Context, req admin.SnapshotBarrierRequest, a
 	if m.cfg.Creator != m.cfg.Authority.Sequencer {
 		return admin.SnapshotAllowlist{}, nil, refuse(RefuseNotSequencer, "this node is not the closure's sequencer")
 	}
+	if err := m.current(); err != nil {
+		return admin.SnapshotAllowlist{}, nil, refuse(RefuseAuthorityChanged, "%v", err)
+	}
 	if err := m.reopenGate(ctx); err != nil {
 		return admin.SnapshotAllowlist{}, nil, refuse(RefuseBusy, "admission reopen pending: %v", err)
 	}
@@ -169,6 +172,9 @@ func (m *Machine) Advance(ctx context.Context) (admin.SnapshotBarrierStatus, err
 // step runs one step; done means the barrier ended or is held.
 func (m *Machine) step(ctx context.Context, a *active) (bool, error) {
 	req := a.st.requested
+	if m.current() != nil {
+		return true, m.abort(ctx, a.st, snapshot.ReasonTransition)
+	}
 	switch a.st.step {
 	case stepRequested:
 		if m.expired(a.start, req.GateMS) {
@@ -230,6 +236,9 @@ func (m *Machine) cut(ctx context.Context, a *active) (bool, error) {
 	if c.Authority != m.authHash {
 		return true, errors.New("barrier: capture under another authority")
 	}
+	if m.current() != nil { // the capture may have taken long
+		return true, m.abort(ctx, a.st, snapshot.ReasonTransition)
+	}
 	cuts, floors := append([]record.NormalCut(nil), c.Cuts...), append([]snapshot.Floor(nil), c.Floors...)
 	snapshot.SortCuts(cuts)
 	snapshot.SortFloors(floors)
@@ -244,8 +253,22 @@ func (m *Machine) cut(ctx context.Context, a *active) (bool, error) {
 	return false, nil
 }
 
-// release runs B5: RELEASED with every hold-ack, then reopen admission.
+// current reports why the configured authority no longer holds, or nil.
+func (m *Machine) current() error {
+	if m.cfg.Current == nil {
+		return nil
+	}
+	return m.cfg.Current()
+}
+
+// release runs B5: RELEASED with every hold-ack, then reopen admission. The
+// authority is checked with every hold in hand and admission still closed:
+// that check is the point at which the set is complete. An authority that
+// changed before it ends the barrier with ABORTED(transition).
 func (m *Machine) release(ctx context.Context, a *active) error {
+	if m.current() != nil {
+		return m.abort(ctx, a.st, snapshot.ReasonTransition)
+	}
 	var refs []record.NormalRef
 	for _, s := range a.st.acks {
 		refs = append(refs, s.ref)
@@ -267,7 +290,9 @@ func (m *Machine) release(ctx context.Context, a *active) error {
 // installed.
 var errPins = errors.New("barrier: the set is aborted, but its pins are not installed")
 
-// abort writes ABORTED, reopens the gate and keeps (re-installs) the pins.
+// abort writes ABORTED, keeps (re-installs) the pins and then reopens the
+// gate. Pins that cannot be installed do not keep the pause: the abort is
+// durable, and the error (errPins) has the caller retry them.
 func (m *Machine) abort(ctx context.Context, st *setState, reason snapshot.Reason) error {
 	if _, err := m.write(ctx, st, snapshot.PhaseAborted, func(b *snapshot.Barrier) { b.Reason = reason }); err != nil {
 		return err
@@ -277,12 +302,13 @@ func (m *Machine) abort(ctx context.Context, st *setState, reason snapshot.Reaso
 	}
 	a := m.active
 	m.active = nil
+	pins := m.installPins(st.requested.Set)
 	if a != nil && a.gated {
 		m.reopen = true
 		_ = m.reopenGate(ctx) // a failure stays pending and is retried
 	}
-	if err := m.installPins(st.requested.Set); err != nil {
-		return fmt.Errorf("%w: %w", errPins, err)
+	if pins != nil {
+		return fmt.Errorf("%w: %w", errPins, pins)
 	}
 	return nil
 }
