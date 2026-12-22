@@ -58,6 +58,13 @@ them.
 
 ## Run
 
+Run `hfs-fence` from another host, not on f3, and first close every session on
+f3 whose command line has the guest's name as a word (for example an open
+`vm console hfs-test0`): the helper counts it as the guest, and the exercise
+ends UNKNOWN. A word `rocky` in a command line there makes the tools refuse.
+Measure `vm list` on f3 first: `arm` calls it four times, and a call of more
+than about 2 s makes `arm` fail (`supervisor did not arm`).
+
 Rocky must be stopped cleanly, no `hfs-zq3-*` launch may exist, and the guests started with
 `tools/lab/vms.sh` (never by these tools). No other lab run may use the guests.
 
