@@ -20,7 +20,9 @@ import (
 // what a restart would build, no more and no less.
 
 // trimmingConfig turns Reuse and Trim on with small intervals and segments
-// and leaves every limit at its default.
+// and leaves every limit at its default. With the default interval and
+// segment size small writes reach a limit before the first trim (Durability
+// part 3, "small writes can reach a limit before the first trim").
 func trimmingConfig(c *Config) {
 	c.Storage.Reuse, c.Storage.Trim = true, true
 	c.Storage.IntervalBytes = 1 << 10
@@ -29,7 +31,8 @@ func trimmingConfig(c *Config) {
 	c.Logf = func(string, ...any) {}
 }
 
-// TestTrimmedRunPastIDBudget: with the default limits, a trimmed run of
+// TestTrimmedRunPastIDBudget: with the default limits, but a 1 KiB interval
+// and 4 KiB segments (trimmingConfig), a trimmed run of
 // open and close cycles, one in four with a one-byte write, issues more IDs
 // that no frame header carries (one pin per cycle, one segment per
 // rotation) than the operation-ID budget holds (4,096 frames, 2 x 4,096

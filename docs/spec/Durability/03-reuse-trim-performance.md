@@ -112,11 +112,25 @@ key). With it off nothing below applies. With it on
   and the controlled suspend, and `Store.Export` once receipts were trimmed
   (image 1.0 needs every receipt).
 - **Defaults.** 8 MiB segments and a 512 MiB journal window when unset.
-  The frame limit does not follow them: with `Apply.MaxFrames` at its
-  default of 4,096, small writes reach that limit before the first 8 MiB
-  segment closes, so nothing is ever trimmed and growing commands get
-  `NO_SPACE` (seen at one-byte write 1,789; open, found by q65). The NFS
-  volume budget sets 131,072 frames.
+- **Open: small writes can reach a limit before the first trim** (found by
+  q65, measured by its review; to be fixed before Trim goes on anywhere).
+  The floor rises only after several checkpoints, and a checkpoint is cut
+  per `Storage.IntervalBytes` (default 16 MiB) or every 60 s, so fast small
+  writes make too few of them. Growing commands then get `NO_SPACE` with no
+  trim at all, whichever limit comes first: the frame limit
+  (`Apply.MaxFrames`, default 4,096) or the operation limit (7/8 of 16,384
+  receipts). One-byte writes to one file, as fast as they go:
+
+  | Sizes | `NO_SPACE` at write | Trims |
+  | --- | --- | --- |
+  | all defaults | 1,788 | 0 |
+  | default frame limit, 64 KiB segments | 1,763 | 0 |
+  | defaults, frame limit 131,072 | 14,334 | 0 |
+  | the 64 MiB NFS volume budget's sizes | 14,334 | 0 |
+  | the same with a 4 MiB interval | none in 17,000 | 10 |
+
+  So neither a smaller segment nor the NFS budget's 131,072 frames is
+  enough; the interval must fit the limits.
 
 ### Operation IDs under Trim (task q65, 2026-12-22)
 
@@ -128,7 +142,8 @@ key). With it off nothing below applies. With it on
 - **How long a caller may repeat an ID: not at all.** No caller can. An
   `fsapi.Command` carries no operation ID, so a client's retry is a new
   operation with a new ID. The one entry that takes an ID from its caller
-  (`PlanControlled`) refuses while Trim is on (K9). A repeated ID can so
+  (`PlanControlled`) is reached only through `Service.Controlled`, which
+  refuses while Trim is on (K9). A repeated ID can so
   only come from a bug or from two equal random UUIDs.
 - **Why forgetting at the floor is safe.** A frame at or below the floor is
   never replayed, and a restart already forgets its ID. If the ID came back
@@ -148,7 +163,9 @@ key). With it off nothing below applies. With it on
 - **Between a commit and its trim** the live set still holds the IDs that a
   restart at the new floor would drop. It never lacks one a restart keeps.
 - Tests: `TestTrimmedRunPastIDBudget`, `TestLiveIDSetEqualsRestart`,
-  `TestIDSetAfterKill`, `TestDropToKeepsSplitOperation`. With Trim off
+  `TestIDSetAfterKill`, `TestDropToKeepsSplitOperation`. They keep the
+  default limits but set a 1 KiB interval and 4 KiB segments, so they do not
+  show that a run with the default sizes works (see above). With Trim off
   every issued ID is kept, as before.
 
 ### Redo of a torn block (storage step S6b, task m65, 2026-12-19)
