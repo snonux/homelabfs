@@ -105,6 +105,7 @@ LIVE = [
         ("docs/spec/View-barriers.md", "Stopped domains, reserved drains and view installation."),
         ("docs/spec/Checkpoints.md", "Checkpoints, bootstrap and all-origin reclamation."),
         ("docs/spec/Checkpoints-W3-daemon-retention.md", "W3 daemon retention GC of the own origin stream (off by default)."),
+        ("docs/spec/Checkpoints-W3-producer.md", "W3 checkpoint producer: store, publication, archive and baseline formats (off by default)."),
         ("docs/spec/Versioning.md", "Versioning and rolling-upgrade compatibility."),
         ("docs/spec/Power-lifecycle.md", "Isolated cluster shutdown, maintenance and cold start."),
         ("docs/spec/Backup-policy.md", "Disposable canary backup and restore policy."),

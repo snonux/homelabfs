@@ -1,0 +1,303 @@
+package closurestore
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"sync"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+)
+
+// Backend is the private storage root the store shares with the journals.
+type Backend = segment.Backend
+
+var (
+	// ErrCorrupt marks a present file that does not verify, or one that a
+	// durable file names and that is missing. Nothing is repaired.
+	ErrCorrupt = errors.New("closure store: corrupt")
+	// ErrUncertain marks a rename whose durability is unknown: every later
+	// call fails until the store is opened again.
+	ErrUncertain = errors.New("closure store: uncertain publication")
+	// ErrRefused marks a manifest that may not become current.
+	ErrRefused = errors.New("closure store: publication refused")
+)
+
+// Root holds every closure's directory, beside origin-v3 and replica-v3.
+const Root = "closure-v3"
+
+// MaxArtifact bounds one artifact, which is read and written as a whole.
+const MaxArtifact = 1 << 30
+
+const pointerName = "CURRENT"
+
+// Store is the only user of its directory while it is open.
+type Store struct {
+	mu               sync.Mutex
+	b                Backend
+	dir              string
+	cluster, closure record.UUID
+	current          *Checkpoint
+	durable          map[record.ArtifactRef]bool // known durable in this lifetime
+	err              error
+}
+
+// Checkpoint is one published manifest with its digest D and exact object.
+type Checkpoint struct {
+	Digest   record.Hash
+	Manifest record.ClosureCheckpoint
+	Object   []byte
+}
+
+// Open opens or creates the store of one closure. It syncs the directory
+// before it reads a name: one it finds may come from a rename that an earlier
+// lifetime never made durable. The bytes behind a name always were.
+func Open(ctx context.Context, b Backend, cluster, closure record.UUID) (*Store, error) {
+	if b == nil || cluster == (record.UUID{}) || closure == (record.UUID{}) {
+		return nil, errors.New("closure store: incomplete identity")
+	}
+	dir, err := makeDirectory(ctx, b, Root, cluster.String(), closure.String())
+	if err != nil {
+		return nil, err
+	}
+	if err := b.SyncDir(ctx, dir); err != nil {
+		return nil, err
+	}
+	s := &Store{b: b, dir: dir, cluster: cluster, closure: closure, durable: map[record.ArtifactRef]bool{}}
+	raw, err := s.read(ctx, pointerName, pointerSize, pointerSize)
+	if errors.Is(err, fs.ErrNotExist) {
+		return s, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	p, err := decodePointer(raw)
+	if err != nil {
+		return nil, err
+	}
+	if p.cluster != cluster || p.closure != closure {
+		return nil, fmt.Errorf("%w: the pointer is of another closure", ErrCorrupt)
+	}
+	c, err := s.load(ctx, p.digest)
+	if err != nil {
+		return nil, err
+	}
+	if p.length != uint64(len(c.Object)) {
+		return nil, fmt.Errorf("%w: the pointer gives another manifest length", ErrCorrupt)
+	}
+	for _, ref := range artifacts(c.Manifest) {
+		if err := s.present(ctx, ref); err != nil {
+			return nil, err
+		}
+		s.durable[ref] = true
+	}
+	s.current = &c
+	return s, nil
+}
+
+// present checks an artifact's metadata only; Get verifies its bytes.
+func (s *Store) present(ctx context.Context, ref record.ArtifactRef) error {
+	i, err := s.b.Stat(ctx, s.dir+"/"+artifactName(ref.SHA256))
+	if errors.Is(err, fs.ErrNotExist) || err == nil && (!private(i) || uint64(i.Size) != ref.Length) {
+		return fmt.Errorf("%w: artifact %s is missing or has a wrong size", ErrCorrupt, ref.Name)
+	}
+	return err
+}
+
+// load reads and verifies the manifest d.
+func (s *Store) load(ctx context.Context, d record.Hash) (Checkpoint, error) {
+	raw, err := s.read(ctx, manifestName(d), 1, record.MaxFrame)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Checkpoint{}, fmt.Errorf("%w: manifest %x is missing", ErrCorrupt, d)
+	}
+	if err != nil {
+		return Checkpoint{}, err
+	}
+	m, err := record.DecodeClosureCheckpoint(raw)
+	if err != nil {
+		return Checkpoint{}, fmt.Errorf("%w: manifest %x: %w", ErrCorrupt, d, err)
+	}
+	if got, err := record.ClosureCheckpointDigest(m); err != nil || got != d || m.Cluster != s.cluster || m.Closure != s.closure {
+		return Checkpoint{}, fmt.Errorf("%w: manifest %x is another one", ErrCorrupt, d)
+	}
+	return Checkpoint{Digest: d, Manifest: m, Object: raw}, nil
+}
+
+// Current returns the published checkpoint; ok is false when there is none.
+func (s *Store) Current() (c Checkpoint, ok bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil || s.current == nil {
+		return Checkpoint{}, false, s.err
+	}
+	return *s.current, true, nil
+}
+
+// Reference returns the reference of data: named by its digest.
+func Reference(data []byte) record.ArtifactRef {
+	sum := sha256.Sum256(data)
+	root := sha256.New()
+	for rest := data; len(rest) > 0; {
+		n := min(len(rest), int(record.ClosureChunkSize))
+		chunk := sha256.Sum256(rest[:n])
+		root.Write(chunk[:])
+		rest = rest[n:]
+	}
+	ref := record.ArtifactRef{Name: hex.EncodeToString(sum[:]), Length: uint64(len(data)), SHA256: sum, ChunkSize: record.ClosureChunkSize}
+	copy(ref.ChunkRoot[:], root.Sum(nil))
+	return ref
+}
+
+// Put makes an artifact durable. It publishes nothing: only a manifest names
+// artifacts, and only Publish makes one current.
+func (s *Store) Put(ctx context.Context, data []byte) (record.ArtifactRef, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return record.ArtifactRef{}, s.err
+	}
+	if len(data) == 0 || len(data) > MaxArtifact {
+		return record.ArtifactRef{}, fmt.Errorf("%w: an artifact of %d bytes", ErrRefused, len(data))
+	}
+	ref := Reference(data)
+	if err := s.publish(ctx, artifactName(ref.SHA256), data); err != nil {
+		return record.ArtifactRef{}, err
+	}
+	s.durable[ref] = true
+	return ref, nil
+}
+
+// Get reads an artifact and verifies every byte against ref.
+func (s *Store) Get(ctx context.Context, ref record.ArtifactRef) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.get(ctx, ref)
+}
+
+func (s *Store) get(ctx context.Context, ref record.ArtifactRef) ([]byte, error) {
+	if ref.Length == 0 || ref.Length > MaxArtifact {
+		return nil, fmt.Errorf("%w: artifact %s has length %d", ErrCorrupt, ref.Name, ref.Length)
+	}
+	data, err := s.read(ctx, artifactName(ref.SHA256), int64(ref.Length), int64(ref.Length))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%w: artifact %s is missing", ErrCorrupt, ref.Name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if Reference(data) != ref {
+		return nil, fmt.Errorf("%w: artifact %s does not verify", ErrCorrupt, ref.Name)
+	}
+	return data, nil
+}
+
+// Publish makes m durable and then current. m must succeed the current
+// checkpoint exactly, and every artifact it names must have been made durable
+// by this store. permit, if set, is asked right before the pointer moves; its
+// error leaves the old checkpoint current. Publishing the current one again
+// does nothing.
+func (s *Store) Publish(ctx context.Context, m record.ClosureCheckpoint, permit func() error) (Checkpoint, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return Checkpoint{}, s.err
+	}
+	d, err := record.ClosureCheckpointDigest(m)
+	if err != nil {
+		return Checkpoint{}, err
+	}
+	if s.current != nil && s.current.Digest == d {
+		return *s.current, nil
+	}
+	if err := s.admissible(m); err != nil {
+		return Checkpoint{}, err
+	}
+	raw, err := record.EncodeClosureCheckpoint(m)
+	if err != nil {
+		return Checkpoint{}, err
+	}
+	if err := s.publish(ctx, manifestName(d), raw); err != nil {
+		return Checkpoint{}, err
+	}
+	temp, err := s.spool(ctx, pointer{cluster: s.cluster, closure: s.closure, digest: d, length: uint64(len(raw))}.encode())
+	if err != nil {
+		return Checkpoint{}, err
+	}
+	if permit != nil {
+		if err := permit(); err != nil {
+			_ = s.b.Unlink(context.WithoutCancel(ctx), temp)
+			return Checkpoint{}, err
+		}
+	}
+	if err := s.expose(ctx, temp, s.dir+"/"+pointerName); err != nil {
+		return Checkpoint{}, err
+	}
+	s.current = &Checkpoint{Digest: d, Manifest: m, Object: raw}
+	return *s.current, nil
+}
+
+func (s *Store) admissible(m record.ClosureCheckpoint) error {
+	if m.Cluster != s.cluster || m.Closure != s.closure {
+		return fmt.Errorf("%w: a checkpoint of another closure", ErrRefused)
+	}
+	if (m.Predecessor == nil) != (s.current == nil) || s.current != nil && *m.Predecessor != s.current.Digest {
+		return fmt.Errorf("%w: it does not succeed the current checkpoint", ErrRefused)
+	}
+	for _, ref := range artifacts(m) {
+		if !s.durable[ref] {
+			return fmt.Errorf("%w: artifact %s is not known to be durable", ErrRefused, ref.Name)
+		}
+	}
+	return nil
+}
+
+func artifacts(m record.ClosureCheckpoint) []record.ArtifactRef {
+	out := []record.ArtifactRef{m.Baseline}
+	for _, a := range m.Archive {
+		out = append(out, a.Artifact)
+	}
+	return out
+}
+
+// pointer is the content of CURRENT.
+type pointer struct {
+	cluster, closure record.UUID
+	digest           record.Hash
+	length           uint64
+}
+
+var pointerMagic = [8]byte{'H', 'F', 'S', 'N', 'C', 'U', 'R', 'R'}
+
+const pointerSize = 8 + 4 + 4 + 16 + 16 + sha256.Size + 8 + sha256.Size
+
+func (p pointer) encode() []byte {
+	b := append(make([]byte, 0, pointerSize), pointerMagic[:]...)
+	b = binary.BigEndian.AppendUint32(b, 1)
+	b = binary.BigEndian.AppendUint32(b, 0)
+	b = append(append(append(b, p.cluster[:]...), p.closure[:]...), p.digest[:]...)
+	b = binary.BigEndian.AppendUint64(b, p.length)
+	sum := sha256.Sum256(b)
+	return append(b, sum[:]...)
+}
+
+func decodePointer(b []byte) (p pointer, err error) {
+	if len(b) == pointerSize {
+		copy(p.cluster[:], b[16:])
+		copy(p.closure[:], b[32:])
+		copy(p.digest[:], b[48:])
+		p.length = binary.BigEndian.Uint64(b[80:])
+	}
+	if !bytes.Equal(b, p.encode()) {
+		return pointer{}, fmt.Errorf("%w: the pointer is damaged or of an unknown version", ErrCorrupt)
+	}
+	return p, nil
+}

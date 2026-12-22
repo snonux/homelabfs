@@ -1,0 +1,215 @@
+package closurestore
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/binary"
+	"fmt"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+)
+
+// An archive artifact holds one sealed instance of one stream: a 120-byte
+// header (magic, version, reserved, stream), the instance's exact 80-byte seal
+// and its exact frames. The seal bounds the frames and binds them by digest.
+var archiveMagic = [8]byte{'H', 'F', 'S', 'N', 'A', 'R', 'C', 'H'}
+
+const (
+	archiveHeader = 8 + 4 + 4 + 4*16 + 8 + 2*16
+	archivePrefix = archiveHeader + segment.OriginSealSize
+)
+
+func archiveHead(s record.OriginStream) []byte {
+	b := append(make([]byte, 0, archivePrefix), archiveMagic[:]...)
+	b = binary.BigEndian.AppendUint32(b, 1)
+	b = binary.BigEndian.AppendUint32(b, 0)
+	for _, id := range []record.UUID{s.Cluster, s.Volume, s.Generation, s.Configuration} {
+		b = append(b, id[:]...)
+	}
+	b = binary.BigEndian.AppendUint64(b, s.Epoch)
+	return append(append(b, s.Origin[:]...), s.Journal[:]...)
+}
+
+// DecodeArchive verifies an archive artifact of stream: every byte, and every
+// frame's identity and position. It returns the frame references.
+func DecodeArchive(stream record.OriginStream, data []byte) (segment.OriginInstance, []record.NormalRef, error) {
+	if len(data) < archivePrefix || !bytes.Equal(data[:archiveHeader], archiveHead(stream)) {
+		return segment.OriginInstance{}, nil, fmt.Errorf("%w: archive of another stream or of an unknown version", ErrCorrupt)
+	}
+	in, refs, err := segment.VerifySealedInstance(stream, data[archiveHeader:archivePrefix], data[archivePrefix:])
+	if err != nil {
+		return segment.OriginInstance{}, nil, fmt.Errorf("%w: archive: %w", ErrCorrupt, err)
+	}
+	return in, refs, nil
+}
+
+// Instances is the part of segment.OriginSource an archive reads.
+type Instances interface {
+	SealedInstance(ctx context.Context, index int) (segment.SealedInstance, error)
+	Instances() []segment.OriginInstance
+	LowerInstances() []segment.OriginInstance
+}
+
+// Archive makes every sealed instance src still holds durable as an artifact
+// and returns their references in stream order. An instance the current
+// checkpoint already names is not read again: a sealed instance never
+// changes. The caller excludes a trim of src.
+func (s *Store) Archive(ctx context.Context, stream record.OriginStream, src Instances) ([]record.ArchiveRef, error) {
+	cur, _, err := s.Current()
+	if err != nil {
+		return nil, err
+	}
+	known := map[uint64]record.ArchiveRef{}
+	for _, a := range cur.Manifest.Archive {
+		if a.Stream == stream {
+			known[a.FirstIndex] = a
+		}
+	}
+	var out []record.ArchiveRef
+	for _, in := range append(src.LowerInstances(), src.Instances()...) {
+		if !in.Sealed {
+			continue
+		}
+		ref, ok := known[uint64(in.Index)]
+		if !ok {
+			if ref, err = s.archiveOne(ctx, stream, src, in); err != nil {
+				return nil, err
+			}
+		}
+		if ref.LastIndex != uint64(in.Index) || ref.First != in.First || ref.Last != in.Last {
+			return nil, fmt.Errorf("%w: instance %d is archived with other bounds", ErrCorrupt, in.Index)
+		}
+		out = append(out, ref)
+	}
+	return out, nil
+}
+
+func (s *Store) archiveOne(ctx context.Context, stream record.OriginStream, src Instances, in segment.OriginInstance) (record.ArchiveRef, error) {
+	sealed, err := src.SealedInstance(ctx, in.Index)
+	if err != nil {
+		return record.ArchiveRef{}, err
+	}
+	data := slices.Concat(archiveHead(stream), sealed.Seal, sealed.Frames)
+	got, _, err := DecodeArchive(stream, data)
+	if err != nil {
+		return record.ArchiveRef{}, err
+	}
+	artifact, err := s.Put(ctx, data)
+	return record.ArchiveRef{Stream: stream, FirstIndex: uint64(got.Index), LastIndex: uint64(got.Index), First: got.First, Last: got.Last, Artifact: artifact}, err
+}
+
+// VerifyArchive proves that the published checkpoint chain holds stream's
+// frames from the chain's anchor through through: it reads every archive
+// artifact of that range again and verifies each byte. Where a checkpoint of
+// the chain names the frame at its cut, the archived one must be that frame.
+func (s *Store) VerifyArchive(ctx context.Context, stream record.OriginStream, through uint64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return s.err
+	}
+	if s.current == nil {
+		return fmt.Errorf("%w: no published checkpoint", ErrRefused)
+	}
+	cut, ok := sourceCut(s.current.Manifest, stream)
+	if !ok || through < cut.Anchor || through > cut.Through {
+		return fmt.Errorf("%w: the current checkpoint does not cover the stream through %d", ErrRefused, through)
+	}
+	refs, ends, err := s.chain(ctx, stream, cut.Anchor, through)
+	if err != nil {
+		return err
+	}
+	next := cut.Anchor
+	for _, a := range refs {
+		if next > through {
+			break
+		}
+		if a.First != next {
+			break // a gap: reported below
+		}
+		if err := s.verifyOne(ctx, a, ends); err != nil {
+			return err
+		}
+		next = a.Last + 1
+	}
+	if next <= through {
+		return fmt.Errorf("%w: no archive of the chain holds frame %d", ErrRefused, next)
+	}
+	return nil
+}
+
+func (s *Store) verifyOne(ctx context.Context, a record.ArchiveRef, ends map[uint64]record.NormalRef) error {
+	data, err := s.get(ctx, a.Artifact)
+	if err != nil {
+		return err
+	}
+	in, refs, err := DecodeArchive(a.Stream, data)
+	if err != nil {
+		return err
+	}
+	if uint64(in.Index) != a.FirstIndex || a.LastIndex != a.FirstIndex || in.First != a.First || in.Last != a.Last {
+		return fmt.Errorf("%w: archive %s is of another instance", ErrCorrupt, a.Artifact.Name)
+	}
+	for _, r := range refs {
+		if want, ok := ends[r.Sequence]; ok && want != r {
+			return fmt.Errorf("%w: a checkpoint names another frame at %d", ErrCorrupt, r.Sequence)
+		}
+	}
+	return nil
+}
+
+// chain collects stream's archives from the current checkpoint back until
+// they reach anchor, and the frame each checkpoint names at its cut.
+func (s *Store) chain(ctx context.Context, stream record.OriginStream, anchor, through uint64) ([]record.ArchiveRef, map[uint64]record.NormalRef, error) {
+	found, ends := map[uint64]record.ArchiveRef{}, map[uint64]record.NormalRef{}
+	for c := *s.current; ; {
+		if cut, ok := sourceCut(c.Manifest, stream); ok && cut.Last != nil {
+			if old, ok := ends[cut.Through]; ok && old != *cut.Last {
+				return nil, nil, fmt.Errorf("%w: two checkpoints name different frames at %d", ErrCorrupt, cut.Through)
+			}
+			ends[cut.Through] = *cut.Last
+		}
+		for _, a := range c.Manifest.Archive {
+			if a.Stream != stream || a.Last < anchor {
+				continue
+			}
+			if old, ok := found[a.FirstIndex]; ok && old != a {
+				return nil, nil, fmt.Errorf("%w: two archives of instance %d", ErrCorrupt, a.FirstIndex)
+			}
+			found[a.FirstIndex] = a
+		}
+		refs := make([]record.ArchiveRef, 0, len(found))
+		for _, a := range found {
+			refs = append(refs, a)
+		}
+		slices.SortFunc(refs, func(a, b record.ArchiveRef) int { return cmp.Compare(a.FirstIndex, b.FirstIndex) })
+		if c.Manifest.Predecessor == nil || contiguous(refs, anchor, through) {
+			return refs, ends, nil
+		}
+		var err error
+		if c, err = s.load(ctx, *c.Manifest.Predecessor); err != nil {
+			return nil, nil, err
+		}
+	}
+}
+
+func contiguous(refs []record.ArchiveRef, next, through uint64) bool {
+	for _, a := range refs {
+		if next > through || a.First != next {
+			break
+		}
+		next = a.Last + 1
+	}
+	return next > through
+}
+
+func sourceCut(m record.ClosureCheckpoint, stream record.OriginStream) (record.SourceCut, bool) {
+	i := slices.IndexFunc(m.Sources, func(c record.SourceCut) bool { return c.Stream == stream })
+	if i < 0 {
+		return record.SourceCut{}, false
+	}
+	return m.Sources[i], true
+}

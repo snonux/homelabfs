@@ -1,0 +1,146 @@
+package closurestore
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// publish makes data durable as name, a content-addressed file. An existing
+// file must hold exactly data and is never replaced. It is durable: a file
+// gets its name only once its bytes are synced, and Open or this lifetime's
+// own publication synced the name. Before the rename a failure leaves name
+// absent and the store usable. From the rename on the outcome is unknown, and
+// the store refuses everything until it is reopened.
+func (s *Store) publish(ctx context.Context, name string, data []byte) error {
+	target := s.dir + "/" + name
+	switch _, err := s.b.Stat(ctx, target); {
+	case err == nil:
+		return s.confirm(ctx, name, data)
+	case !errors.Is(err, fs.ErrNotExist):
+		return err
+	}
+	temp, err := s.spool(ctx, data)
+	if err != nil {
+		return err
+	}
+	return s.expose(ctx, temp, target)
+}
+
+// confirm verifies that the existing file name holds data.
+func (s *Store) confirm(ctx context.Context, name string, data []byte) error {
+	got, err := s.read(ctx, name, int64(len(data)), int64(len(data)))
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(got, data) {
+		return fmt.Errorf("%w: %s holds other bytes than its name says", ErrCorrupt, name)
+	}
+	return nil
+}
+
+// spool writes data to a fresh private file and syncs it. The file is removed
+// again when that fails; one a crash leaves behind is never read.
+func (s *Store) spool(ctx context.Context, data []byte) (_ string, retErr error) {
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return "", err
+	}
+	name := s.dir + "/tmp-" + hex.EncodeToString(id[:])
+	f, err := s.b.Open(ctx, name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		if retErr = errors.Join(retErr, f.Close()); retErr != nil {
+			_ = s.b.Unlink(context.WithoutCancel(ctx), name)
+		}
+	}()
+	n, err := f.WriteAt(ctx, data, 0)
+	if err != nil {
+		return "", err
+	}
+	if n != len(data) {
+		return "", io.ErrShortWrite
+	}
+	return name, f.Sync(ctx)
+}
+
+// expose renames a synced file to target and syncs the directory. The two
+// steps are not cut by ctx: canceled between them, a sound store would become
+// uncertain.
+func (s *Store) expose(ctx context.Context, temp, target string) error {
+	if err := ctx.Err(); err != nil {
+		_ = s.b.Unlink(context.WithoutCancel(ctx), temp)
+		return err
+	}
+	ctx = context.WithoutCancel(ctx)
+	err := s.b.Rename(ctx, temp, target)
+	if err == nil {
+		err = s.b.SyncDir(ctx, s.dir)
+	}
+	if err != nil {
+		s.err = fmt.Errorf("%w: %w", ErrUncertain, err)
+		return s.err
+	}
+	return nil
+}
+
+// read returns the whole private file name, whose size lies in [lo, hi].
+func (s *Store) read(ctx context.Context, name string, lo, hi int64) (_ []byte, retErr error) {
+	f, err := s.b.Open(ctx, s.dir+"/"+name, os.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { retErr = errors.Join(retErr, f.Close()) }()
+	st, ok := f.(vfs.Statter)
+	if !ok {
+		return nil, errors.New("closure store: the backend has no descriptor metadata")
+	}
+	info, err := st.Stat(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !private(info) || info.Size < lo || info.Size > hi {
+		return nil, fmt.Errorf("%w: %s has a wrong mode, link count or size", ErrCorrupt, name)
+	}
+	data := make([]byte, info.Size)
+	if n, err := f.ReadAt(ctx, data, 0); n != len(data) {
+		return nil, errors.Join(io.ErrUnexpectedEOF, err)
+	}
+	return data, nil
+}
+
+func private(i vfs.Info) bool { return i.Mode == 0o600 && i.Links == 1 }
+
+// makeDirectory creates dir's components as private directories and makes
+// each name durable, also one that an earlier lifetime created.
+func makeDirectory(ctx context.Context, b Backend, components ...string) (string, error) {
+	parent := "."
+	for _, c := range components {
+		dir := c
+		if parent != "." {
+			dir = parent + "/" + c
+		}
+		if err := b.Mkdir(ctx, dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return "", err
+		}
+		if err := b.SyncDir(ctx, parent); err != nil {
+			return "", err
+		}
+		parent = dir
+	}
+	return parent, nil
+}
+
+func artifactName(sum record.Hash) string { return "artifact-" + hex.EncodeToString(sum[:]) }
+func manifestName(d record.Hash) string   { return "manifest-" + hex.EncodeToString(d[:]) }

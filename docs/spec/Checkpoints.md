@@ -20,7 +20,9 @@ Implemented since, off by default: the daemon's retention GC loop for its own
 origin stream, [W3 daemon retention GC](Checkpoints-W3-daemon-retention.md)
 (task 105). A trim now publishes its files by rename, which replaces the RC20
 decision "Anchor writes"; the RC21 install-time seal and anchor use the same
-spool, not the stage directory, and every open syncs it. Distributed
+spool, not the stage directory, and every open syncs it. The local publication of closure
+checkpoints with their artifacts is [W3 checkpoint
+producer](Checkpoints-W3-producer.md) (task fb5). Distributed
 publication, bootstrap and resync remain unimplemented.
 
 ## Parts
