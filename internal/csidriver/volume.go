@@ -5,6 +5,7 @@ package csidriver
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
@@ -95,16 +96,19 @@ func checkCapability(c *csi.VolumeCapability) (csirecord.Mode, error) {
 }
 
 const (
-	kubernetesPrefix = "csi.storage.k8s.io/" // kubelet adds these because of podInfoOnMount
+	kubernetesPrefix = "csi.storage.k8s.io/"
 	podUIDKey        = kubernetesPrefix + "pod.uid"
 	ephemeralKey     = kubernetesPrefix + "ephemeral"
 )
+
+// kubeletKeys are what kubelet adds because of podInfoOnMount.
+var kubeletKeys = []string{podUIDKey, kubernetesPrefix + "pod.name", kubernetesPrefix + "pod.namespace", kubernetesPrefix + "serviceAccount.name", ephemeralKey}
 
 // checkContext refuses PV attributes. None has a meaning yet, and a PV that asks
 // for something must not be published without it.
 func checkContext(attributes map[string]string) error {
 	for k, v := range attributes {
-		if !strings.HasPrefix(k, kubernetesPrefix) || k == ephemeralKey && v != "false" {
+		if !slices.Contains(kubeletKeys, k) || k == ephemeralKey && v != "false" {
 			return fail(codes.InvalidArgument, "volume-attribute-refused", "%q", k)
 		}
 	}
@@ -112,7 +116,8 @@ func checkContext(attributes map[string]string) error {
 }
 
 func checkPath(p, reason string) error {
-	if !filepath.IsAbs(p) || filepath.Clean(p) != p || p == "/" {
+	// The library's own rule: a path it refuses must not cost a claim first.
+	if !filepath.IsAbs(p) || filepath.Clean(p) != p || p == "/" || len(p) > 4000 || strings.ContainsFunc(p, func(c rune) bool { return c < ' ' || c == 0x7f }) {
 		return fail(codes.InvalidArgument, reason, "%q is not an absolute, clean path", p)
 	}
 	return nil

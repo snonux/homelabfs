@@ -67,9 +67,9 @@ func TestNodeStats(t *testing.T) {
 	r.want(err, codes.FailedPrecondition, "mount-gone")
 	r.node.statfs = good
 	// An unmount that gave up.
-	rec := r.guest.records[r.target("pod-1")]
+	rec := r.guest.Known[r.target("pod-1")]
 	rec.Phase, rec.Waits = nodemount.PhaseUnmounting, []nodemount.Wait{{GaveUp: time.Second, Outcome: nodemount.OutcomeBusy}}
-	r.guest.records[r.target("pod-1")] = rec
+	r.guest.Known[r.target("pod-1")] = rec
 	if h := r.health(viewA); h != "DEGRADED UmountBusy" {
 		t.Fatalf("health %s", h)
 	}

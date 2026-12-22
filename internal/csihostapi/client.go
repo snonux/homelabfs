@@ -218,11 +218,27 @@ func (c *Client) dial(ctx context.Context) (net.Conn, error) {
 	return nil, errors.New("no reserved source port is free")
 }
 
+// Answered reports whether a call's error, nil included, is the host's own
+// answer, readable or not. Without one the request may still be carried out, now
+// or later: the server does not stop because the caller has gone.
+func Answered(err error) bool {
+	if err == nil {
+		return true
+	}
+	var e *Error
+	return errors.As(err, &e) && e.Reason != reasonUnreachable && e.Reason != reasonDeadline
+}
+
+const (
+	reasonUnreachable = "host-unreachable"
+	reasonDeadline    = "host-deadline"
+)
+
 // broken is a call whose outcome is unknown.
 func broken(ctx context.Context, o Operation, err error) error {
-	e := &Error{CodeUnavailable, "host-unreachable"}
+	e := &Error{CodeUnavailable, reasonUnreachable}
 	if ctx.Err() != nil {
-		e = &Error{CodeDeadline, "host-deadline"}
+		e = &Error{CodeDeadline, reasonDeadline}
 	}
 	return fmt.Errorf("%w: %s: %v", e, o, err)
 }

@@ -28,8 +28,8 @@ func TestNodeLifecycleIsIdempotent(t *testing.T) {
 	twice(func() error { return r.publish(viewA, "pod-1") })
 	twice(func() error { return r.publish(viewA, "pod-2") }) // pods share the staged mount
 	s := r.host.Current(volA)
-	if r.guest.mounts != 3 || s.Generation != 1 || len(s.Publications) != 2 || s.Publications[0].Pod != "pod-1" {
-		t.Fatalf("%d mounts, stage %+v", r.guest.mounts, s)
+	if r.guest.Made != 3 || s.Generation != 1 || len(s.Publications) != 2 || s.Publications[0].Pod != "pod-1" {
+		t.Fatalf("%d mounts, stage %+v", r.guest.Made, s)
 	}
 	r.want(r.unstage(viewA), codes.FailedPrecondition, "live-publications")
 	twice(func() error { return r.unpublish(viewA, "pod-1") })
@@ -85,8 +85,8 @@ func TestNodeRefusals(t *testing.T) {
 			p.VolumeCapability = c.capability
 			_, err = r.node.NodePublishVolume(t.Context(), p)
 			r.want(err, c.code, c.reason)
-			if calls := r.host.Calls(); len(calls) != 0 || r.guest.mounts != 1 {
-				t.Fatalf("calls %v, %d mounts", calls, r.guest.mounts)
+			if calls := r.host.Calls(); len(calls) != 0 || r.guest.Made != 1 {
+				t.Fatalf("calls %v, %d mounts", calls, r.guest.Made)
 			}
 		})
 	}
@@ -136,17 +136,17 @@ func TestNodeStageNotReady(t *testing.T) {
 	r.filter = errors.New("no table")
 	r.want(r.stage(viewA), codes.FailedPrecondition, "guest-filter-missing")
 	r.filter = nil
-	r.guest.leaked = true
+	r.guest.Leaked = true
 	r.want(r.stage(viewA), codes.Unavailable, "older-mount")
-	if calls := r.host.Calls(); len(calls) != 0 || r.guest.mounts != 0 {
-		t.Fatalf("calls %v, %d mounts", calls, r.guest.mounts)
+	if calls := r.host.Calls(); len(calls) != 0 || r.guest.Made != 0 {
+		t.Fatalf("calls %v, %d mounts", calls, r.guest.Made)
 	}
-	r.guest.leaked = false
+	r.guest.Leaked = false
 	r.ok(r.stage(viewA))
 	r.host.SetReady(csihostapi.ReasonRecovering)
 	r.want(r.publish(viewA, "pod-1"), codes.Unavailable, "recovering")
 	r.want(r.stage(viewA), codes.Unavailable, "recovering")
-	if r.guest.mounts != 1 || !r.guest.mounted[r.staging(viewA)] {
+	if r.guest.Made != 1 || !r.guest.Mounted[r.staging(viewA)] {
 		t.Fatal("a mount changed while the host was not ready")
 	}
 }
@@ -161,7 +161,7 @@ func TestNodeClaimHeldElsewhere(t *testing.T) {
 	x.restart()
 	x.ok(x.stage(viewA))
 	r.want(r.stage(viewA), codes.Unavailable, "claim-held")
-	if r.guest.mounts != 0 {
+	if r.guest.Made != 0 {
 		t.Fatal("mounted without the claim")
 	}
 	x.ok(x.unstage(viewA))
@@ -201,8 +201,8 @@ func TestNodeInterruptedCalls(t *testing.T) {
 							r.ok(step(r))
 						}
 						r.clean(viewA)
-						if r.guest.mounts != 2 {
-							t.Fatalf("%d mounts", r.guest.mounts)
+						if r.guest.Made != 2 {
+							t.Fatalf("%d mounts", r.guest.Made)
 						}
 					})
 				}
@@ -216,8 +216,8 @@ func TestNodeInterruptedCalls(t *testing.T) {
 func TestNodeResumesAfterInterruptedUnmount(t *testing.T) {
 	busy := refuse(nodemount.CodeInternal, "umount-busy")
 	for name, interrupt := range map[string]func(*rig){
-		"busy":             func(r *rig) { r.guest.umount = busy },
-		"superblock alive": func(r *rig) { r.guest.umount = refuse(nodemount.CodeUnavailable, "superblock-alive") },
+		"busy":             func(r *rig) { r.guest.UmountErr = busy },
+		"superblock alive": func(r *rig) { r.guest.UmountErr = refuse(nodemount.CodeUnavailable, "superblock-alive") },
 		"lost call":        func(r *rig) { r.host.Fail(csihostapi.OpStatus, fakehost.Lost) },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -229,7 +229,7 @@ func TestNodeResumesAfterInterruptedUnmount(t *testing.T) {
 			}
 			r.restart()
 			r.ok(r.stage(viewA))
-			if s := r.host.Current(volA); s.Generation != 2 || !r.guest.mounted[r.staging(viewA)] {
+			if s := r.host.Current(volA); s.Generation != 2 || !r.guest.Mounted[r.staging(viewA)] {
 				t.Fatalf("stage %+v", s)
 			}
 			r.ok(r.publish(viewA, "pod-1"))
@@ -249,10 +249,10 @@ func TestNodeResumesAfterInterruptedUnmount(t *testing.T) {
 	// While it stays busy, everything stays.
 	r := newRig(t)
 	r.ok(r.stage(viewA))
-	r.guest.umount = busy
+	r.guest.UmountErr = busy
 	r.want(r.unstage(viewA), codes.Internal, "umount-busy")
-	r.guest.umount = busy
-	r.want(r.stage(viewA), codes.Internal, "umount-busy")
+	r.guest.UmountErr = busy
+	r.want(r.stage(viewA), codes.Unavailable, "umount-busy")
 	if calls := r.host.Calls(); !reflect.DeepEqual(calls, []string{"Stage"}) || r.host.Claim(volA).Worker != "r0" {
 		t.Fatalf("calls %v", calls)
 	}
@@ -263,7 +263,8 @@ func TestNodeResumesAfterInterruptedUnmount(t *testing.T) {
 func TestNodeStageWhileHostIsClosing(t *testing.T) {
 	r := newRig(t)
 	r.ok(r.stage(viewA))
-	r.guest.records, r.guest.mounted = map[string]nodemount.Record{}, map[string]bool{}
+	r.guest.Known, r.guest.Mounted = map[string]nodemount.Record{}, map[string]bool{}
+	r.host.Interrupt()
 	r.host.Interrupt()
 	r.want(r.unstage(viewA), codes.Internal, "internal")
 	if s := r.host.Current(volA); s.State != csirecord.Closing {
@@ -277,24 +278,24 @@ func TestNodeStageWhileHostIsClosing(t *testing.T) {
 
 func TestNodeMountFailure(t *testing.T) {
 	r := newRig(t)
-	r.guest.mount = errMount
-	r.want(r.stage(viewA), codes.Internal, "mount-failed")
+	r.guest.MountErr = errMount
+	r.want(r.stage(viewA), codes.Unavailable, "mount-failed")
 	r.ok(r.stage(viewA)) // the same stage
-	r.guest.mount = errMount
-	r.want(r.publish(viewA, "pod-1"), codes.Internal, "mount-failed")
+	r.guest.MountErr = errMount
+	r.want(r.publish(viewA, "pod-1"), codes.Unavailable, "mount-failed")
 	r.ok(r.publish(viewA, "pod-1"))
 	if s := r.host.Current(volA); s.Generation != 1 || len(s.Publications) != 1 {
 		t.Fatalf("stage %+v", s)
 	}
 	r.ok(r.unpublish(viewA, "pod-1"), r.unstage(viewA))
 	// A pod that gives up after the failure leaves nothing either.
-	r.guest.mount = errMount
-	r.want(r.stage(viewA), codes.Internal, "mount-failed")
+	r.guest.MountErr = errMount
+	r.want(r.stage(viewA), codes.Unavailable, "mount-failed")
 	r.ok(r.unstage(viewA))
 	r.clean(viewA)
 	// A failed mount whose stage has ended meanwhile does not block a new one.
-	r.guest.mount = errMount
-	r.want(r.stage(viewA), codes.Internal, "mount-failed")
+	r.guest.MountErr = errMount
+	r.want(r.stage(viewA), codes.Unavailable, "mount-failed")
 	r.ok(r.endAtHost(viewA))
 	r.ok(r.stage(viewA))
 }
@@ -313,8 +314,8 @@ func (r *rig) endAtHost(v view) error {
 func TestNodeOlderMount(t *testing.T) {
 	r := newRig(t)
 	r.ok(r.stage(viewA), r.endAtHost(viewA))
-	r.guest.umount = refuse(nodemount.CodeInternal, "umount-busy")
-	r.want(r.stage(viewA), codes.Internal, "umount-busy")
+	r.guest.UmountErr = refuse(nodemount.CodeInternal, "umount-busy")
+	r.want(r.stage(viewA), codes.Unavailable, "umount-busy")
 	if s := r.host.Current(volA); s != nil {
 		t.Fatalf("staged beside the older mount: %+v", s)
 	}
@@ -323,8 +324,8 @@ func TestNodeOlderMount(t *testing.T) {
 	q.StagingTargetPath = r.target("other")
 	_, err := r.node.NodeStageVolume(t.Context(), q)
 	r.ok(err)
-	if len(r.guest.mounted) != 1 || !r.guest.mounted[r.target("other")] || r.host.Current(volA).Generation != 3 {
-		t.Fatalf("mounts %v, stage %+v", r.guest.mounted, r.host.Current(volA))
+	if len(r.guest.Mounted) != 1 || !r.guest.Mounted[r.target("other")] || r.host.Current(volA).Generation != 3 {
+		t.Fatalf("mounts %v, stage %+v", r.guest.Mounted, r.host.Current(volA))
 	}
 	r.ok(r.unstage(viewA)) // the old path has nothing; the stage is the other path's
 	if r.host.Current(volA) == nil {
@@ -362,7 +363,7 @@ func TestNodeLateStage(t *testing.T) {
 	r := newRig(t)
 	r.host.Fail(csihostapi.OpStage, fakehost.Reply)
 	r.want(r.stage(viewA), codes.Unavailable, "host-unreachable")
-	r.guest.leaked = true
+	r.guest.Leaked = true
 	r.want(r.unstage(viewA), codes.Unavailable, "older-mount")
 	if r.host.Current(volA) == nil {
 		t.Fatal("the stage was ended without proof")
@@ -390,7 +391,7 @@ func TestNodeGuestReboot(t *testing.T) {
 	r := newRig(t)
 	r.ok(r.stage(viewA), r.publish(viewA, "pod-1"))
 	r.boot = boot2
-	r.guest.reboot()
+	r.guest.Reboot()
 	r.restart()
 	r.host.Calls()
 	r.ok(r.unpublish(viewA, "pod-1"), r.unstage(viewA)) // kubelet cleans up
@@ -412,8 +413,8 @@ func TestNodeDaemonRestart(t *testing.T) {
 	r.ok(r.stage(viewA), r.publish(viewA, "pod-1"))
 	r.host.Restart()
 	r.ok(r.stage(viewA), r.publish(viewA, "pod-1"), r.publish(viewA, "pod-2"))
-	if s := r.host.Current(volA); s.Generation != 1 || len(s.Publications) != 2 || r.guest.mounts != 3 {
-		t.Fatalf("stage %+v, %d mounts", s, r.guest.mounts)
+	if s := r.host.Current(volA); s.Generation != 1 || len(s.Publications) != 2 || r.guest.Made != 3 {
+		t.Fatalf("stage %+v, %d mounts", s, r.guest.Made)
 	}
 	r.host.Restart()
 	r.ok(r.unpublish(viewA, "pod-1"), r.unpublish(viewA, "pod-2"), r.unstage(viewA))
@@ -426,21 +427,21 @@ func TestNodeConflicts(t *testing.T) {
 	other := r.publishRequest(viewA, "pod-1")
 	other.VolumeContext[podUIDKey] = "pod-2"
 	_, err := r.node.NodePublishVolume(t.Context(), other)
-	r.want(err, codes.AlreadyExists, "target-busy")
+	r.want(err, codes.Unavailable, "target-busy")
 	readonly := r.publishRequest(viewA, "pod-1")
 	readonly.Readonly = true
 	_, err = r.node.NodePublishVolume(t.Context(), readonly)
-	r.want(err, codes.AlreadyExists, "target-conflict")
+	r.want(err, codes.Unavailable, "target-conflict")
 	r.want(r.unpublish(viewB, "pod-1"), codes.FailedPrecondition, "path-conflict")
 	_, err = r.node.NodeUnstageVolume(t.Context(), &csi.NodeUnstageVolumeRequest{VolumeId: viewB.handle(), StagingTargetPath: r.staging(viewA)})
 	r.want(err, codes.FailedPrecondition, "path-conflict")
 	// A mount that no record explains is preserved, and so is a file.
-	r.guest.mounted[r.target("unknown")] = true
+	r.guest.Mounted[r.target("unknown")] = true
 	r.want(r.unpublish(viewA, "unknown"), codes.FailedPrecondition, "unknown-mount")
 	r.ok(os.WriteFile(r.target("file"), nil, 0o600))
 	r.want(r.unpublish(viewA, "file"), codes.Internal, "target-not-removed")
 	// The mount is gone below a record (K04).
-	delete(r.guest.mounted, r.staging(viewA))
+	delete(r.guest.Mounted, r.staging(viewA))
 	r.want(r.publish(viewA, "pod-3"), codes.FailedPrecondition, "mount-gone")
 	if n := len(r.host.Current(volA).Publications); n != 1 {
 		t.Fatalf("%d publications", n)
@@ -449,7 +450,8 @@ func TestNodeConflicts(t *testing.T) {
 	if !r.node.take(volA) {
 		t.Fatal("volume is busy")
 	}
-	r.want(r.stage(viewA), codes.Aborted, "call-running")
+	r.want(r.stage(view{volA, "music-state"}), codes.Aborted, "call-running")
+	r.want(r.stage(viewA), codes.Unavailable, "call-running") // its mount must not be forgotten
 	r.want(r.unpublish(viewA, "pod-1"), codes.Aborted, "call-running")
 	r.ok(r.stage(viewB))
 }
@@ -496,7 +498,7 @@ func TestNewNodeNeedsEverything(t *testing.T) {
 	r := newRig(t)
 	for i, change := range []func(*NodeConfig){
 		func(c *NodeConfig) { c.Worker = "" }, func(c *NodeConfig) { c.Boot = csirecord.ID{} }, func(c *NodeConfig) { c.Host = nil },
-		func(c *NodeConfig) { c.Mounts = nil }, func(c *NodeConfig) { c.GuestFilter = nil },
+		func(c *NodeConfig) { c.Mounts = nil }, func(c *NodeConfig) { c.GuestFilter = nil }, func(c *NodeConfig) { c.StateDir = "" },
 	} {
 		c := r.node.c
 		change(&c)

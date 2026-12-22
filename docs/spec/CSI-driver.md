@@ -5,6 +5,11 @@ Part of [CSI](CSI.md), whose rules it implements. **Not in use:**
 links; `TestNoCommandLinksTheDriver` checks that. It has never spoken to a
 kubelet, a real host API backend or a real NFS server, only to stand-ins.
 
+Read this when you change the services, their codes or what they do after an
+interruption. Sections: What it advertises, The static PV, Error codes (and why
+kubelet must not get a final one), Interrupted calls, State directory, The guest
+filter check, Metrics, Tests (random walks, csi-sanity).
+
 It holds the CSI Identity, Controller and Node services. The Node asks its host
 through `csihostapi.Client` ([host API](CSI-host-api.md)) and mounts through
 `internal/nodemount`. A caller must still supply the process, its socket, the
@@ -30,8 +35,12 @@ weaker than it says. With it, RWOP is refused.
   example `6f1c…/music-writer`. Another spelling is `NOT_FOUND`.
 - **Refused**, by the Controller's validation and again by the Node:
   mount options, block access, a mount group, an `fsType` other than empty or
-  `nfs`, any volume attribute except those that kubelet adds itself, inline
-  ephemeral volumes.
+  `nfs`, any volume attribute except the five that kubelet adds itself
+  (`csi.storage.k8s.io/` with `pod.name`, `pod.namespace`, `pod.uid`,
+  `serviceAccount.name`, `ephemeral`), inline ephemeral volumes. Service account
+  tokens are not requested, so they are refused too.
+- **Paths** with control characters or over 4,000 bytes are refused before the
+  host is asked.
 - Secrets and publish context in a request are ignored: nothing uses them.
 - Publishing needs `podInfoOnMount: true`; without the pod UID it is refused
   (`pod-info-missing`).
@@ -52,7 +61,40 @@ before an unknown volume.
 | The target is recorded with another pod or mode | `ALREADY_EXISTS` |
 | Unknown volume or view | `NOT_FOUND` |
 | Host, mount, umount or `statfs` did not end in time | `DEADLINE_EXCEEDED` |
-| `umount-busy` and unknown errors | `INTERNAL` |
+| `umount-busy`, `intent-write` and unknown errors | `INTERNAL` |
+
+### No final code while something may be left
+
+If a stage of the view may exist at the host, or a mount of it in the guest,
+`NodeStageVolume` answers **only `UNAVAILABLE` or `DEADLINE_EXCEEDED`**. Any other
+code of the table becomes `UNAVAILABLE`; the message keeps its reason. This starts
+just before the first `Stage` request is sent and ends when a look at the host
+found nothing and no `Stage` is unanswered. It covers `mount-failed`,
+`target-directory`, `record-write`, `malformed-response`, `umount-busy`, and on a
+repeat also `guest-filter-missing`, `view-enforcement-missing` and `call-running`
+(CSI says `ABORTED` there: a deliberate deviation). `NodePublishVolume` does the
+same for its target from its first `Publish` request on, or if a record of the
+view is there. Refused request fields stay final: such a request asked for
+nothing. Unstage and unpublish keep their codes; kubelet repeats them anyway.
+
+The reason is kubelet (read in Kubernetes v1.35.0):
+
+- `isFinalError` in `pkg/volume/csi/csi_client.go:711`: only `Canceled`,
+  `DeadlineExceeded`, `Unavailable`, `ResourceExhausted` and `Aborted` are not
+  final.
+- `markDeviceErrorState` in
+  `pkg/volume/util/operationexecutor/operation_generator.go:673`: after a final
+  error an uncertain device counts as not mounted. `markVolumeErrorState` (`:702`)
+  does so for a pod's volume.
+- `unmountDetachDevices` in
+  `pkg/kubelet/volumemanager/reconciler/reconciler_common.go:283`: only a device
+  that may be mounted gets a `NodeUnstageVolume`.
+
+So a final code after the claim was taken would leave a claim that nobody ends.
+
+**Limit:** which targets were asked for is not kept across a driver restart. A
+publish whose first try lost its answer can then get a final code. What is left
+is a publication without a mount, and `NodeUnstageVolume` ends it.
 
 ## Interrupted calls
 
@@ -60,6 +102,11 @@ Beyond the [K03 rules](CSI.md#generation-scoped-idempotent-publish-and-unpublish
 the services must finish what another call left, because Kubernetes need not
 repeat it:
 
+- **A stage or publication without a live record here** is ended first, and a new
+  one is taken ([rule](CSI-host-api.md)). The exception is a bind mount that is
+  live here while the host does not list it: a pod may use it, so
+  `NodePublishVolume` answers `older-mount` and leaves it to
+  `NodeUnpublishVolume`.
 - **Unstage stopped after the umount, then a new stage.** The mount of `s` has
   ended, so `s` cannot be mounted again. `NodeStageVolume` first ends it at the
   host and then takes a new one. The same holds for an `s` that the host is
@@ -69,11 +116,28 @@ repeat it:
 - **A `Publish` request that arrives late**, after its target was unpublished,
   leaves a publication without a mount. `NodeUnstageVolume` retires it, once
   the staged mount is proven gone: then no bind mount of it can exist.
-- **A `Stage` request that arrives late**: `Status` is read after `Unstage` and
-  again at the next call for any volume. Only a stage of the own boot is ended.
+- **A `Stage` request that arrives late** is looked for at every contact, that is
+  at each stage, unstage, publish, unpublish, stats or health call for any volume
+  ([rule and limit](CSI-host-api.md)). A look that fails is made again at the next
+  contact. While the host does not answer at all, only the first call waits for a
+  look (at most 5 s); the looks go on once the host has answered something.
+- **A `statfs` that still runs** would make a umount busy. The umount waits for it
+  up to 5 s, then answers `DEADLINE_EXCEEDED` (`statfs-running`). No new one
+  starts while a call works on the volume.
 - **No node record.** A path at which something is mounted that no record
   explains is refused and preserved. If the node's state directory is lost
   while mounts exist, somebody has to clean up by hand.
+
+## State directory
+
+`NodeConfig.StateDir` holds one small JSON file per view that this node ever
+asked for, `<volume UUID>.<view>.json`, with the boot ID and authority of the last
+request. It is written durably before that request is sent; if that fails,
+nothing is asked (`intent-write`). Files are never deleted: the allowlist bounds
+their number, and one of an earlier boot is ignored. The directory must belong to
+the driver's user and be writable by nobody else. It must survive driver restarts
+and must not be the mount library's. `NewNode` fails on a file it cannot read,
+since that may be the only trace of a claim.
 
 ## The guest filter check
 
@@ -97,7 +161,20 @@ outcome. Nothing serves them yet.
 `internal/csidriver/fakehost`, a host over the real stage records and claims
 that can lose requests and replies or deliver them late.
 `TestCSINodeServiceOverTheLibrary` in `internal/nodemount` runs the Node over
-the real mount library and a simulated kernel.
+the real mount library and a simulated kernel. `TestCSINodeServiceLateRequest` in
+`internal/csihostapi` pauses requests inside the real server, over mTLS, until
+their caller has gone on.
+
+**Random walks** (`internal/csidriver/walk`, after the review of `va5`):
+`TestNodeRandomWalks` runs over the stand-in guest, `TestCSINodeRandomWalks` in
+`internal/nodemount` over the real library. Two workers share the claims. The
+walk models what kubelet believes, by the source above, and mixes calls with
+lost, unanswered and late requests of all four kinds, guest faults, restarts of
+driver and daemon, and guest reboots. It checks after every step: no mount without
+a record and the claim; no success without a mount; no stage that kubelet has
+forgotten. At the end, once faults stop, no mount and no claim may be left. Seeds
+are fixed, and each test stops after about 20 s. `HFS_CSI_WALKS=20000` searches
+longer, without that limit.
 
 **csi-sanity** (csi-test v5.6.0, pinned in the module `tools/csi-sanity`, so that
 its dependencies stay out of the root module) is off unless asked for, because it

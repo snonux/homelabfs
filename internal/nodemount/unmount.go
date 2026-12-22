@@ -27,6 +27,12 @@ func (m *Manager) Unmount(ctx context.Context, target string, id Identity) (Reco
 		return Record{}, err
 	}
 	defer e.release()
+	m.mu.Lock()
+	err = e.settle()
+	m.mu.Unlock()
+	if err != nil {
+		return m.get(e), err
+	}
 	r := m.get(e)
 	switch {
 	case r.Phase == "":

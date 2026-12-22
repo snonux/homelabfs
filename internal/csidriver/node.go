@@ -17,6 +17,7 @@ import (
 	"github.com/container-storage-interface/spec/lib/go/csi"
 	"golang.org/x/sys/unix"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"git.buetow.org/homelabfs/internal/csihostapi"
 	"git.buetow.org/homelabfs/internal/csirecord"
@@ -50,6 +51,11 @@ type NodeConfig struct {
 	// Mounts must mount from Host's address only (nodemount.Config.Server) and
 	// ask Export{Host} about exports.
 	Mounts Mounts
+	// StateDir holds one small file for every view that this driver ever asked
+	// a stage for. It must exist on a local filesystem, belong to root, be
+	// closed to group and other writers, survive the driver and be no other
+	// directory's use, that of nodemount included.
+	StateDir string
 	// GuestFilter reports whether the guest's filter rules that keep pods away
 	// from the host-only network are present. There is no default: without them
 	// nothing is staged.
@@ -81,11 +87,25 @@ type Node struct {
 
 	mu    sync.Mutex
 	busy  map[csirecord.ID]bool // volumes with a running call
-	look  map[view]bool         // views whose Unstage ended; to be looked at again
 	stats map[csirecord.ID]*statfsCall
+	// intents are the durable ones.
+	intents map[view]intent
+	// look has every view that the host may have staged without a mount record
+	// here, or beside one. A look that finds no record and no stage takes it out
+	// again, unless it is late.
+	look map[view]bool
+	// late has the authority of a Stage request that got no answer. It can still
+	// arrive, however much later, until the host has another authority: from then
+	// on the host refuses it.
+	late map[view]csirecord.Authority
+	// asked has the targets for which a publication was asked and not ended.
+	asked map[string]view
+	// silent: the last look got no answer from the host.
+	silent bool
 }
 
-// NewNode checks the configuration. It asks and changes nothing.
+// NewNode checks the configuration and reads the intents. It asks and changes
+// nothing.
 func NewNode(c NodeConfig) (*Node, error) {
 	if c.Worker == "" || !c.Boot.Valid() || c.Host == nil || c.Mounts == nil || c.GuestFilter == nil {
 		return nil, errors.New("csidriver: worker, boot ID, host, mounts and guest filter check are required")
@@ -93,7 +113,18 @@ func NewNode(c NodeConfig) (*Node, error) {
 	if c.Log == nil {
 		c.Log = slog.Default()
 	}
-	return &Node{c: c, statfs: statfs, busy: map[csirecord.ID]bool{}, look: map[view]bool{}, stats: map[csirecord.ID]*statfsCall{}}, nil
+	intents, err := loadIntents(c.StateDir)
+	if err != nil {
+		return nil, fmt.Errorf("csidriver: state directory: %w", err)
+	}
+	n := &Node{c: c, statfs: statfs, busy: map[csirecord.ID]bool{}, stats: map[csirecord.ID]*statfsCall{},
+		intents: intents, look: map[view]bool{}, late: map[view]csirecord.Authority{}, asked: map[string]view{}}
+	for v, i := range intents {
+		if i.Boot == c.Boot { // the stage of an earlier boot is not ours to end
+			n.look[v], n.late[v] = true, i.Authority
+		}
+	}
+	return n, nil
 }
 
 // NodeGetInfo names the worker. It reports no topology: a volume can be
@@ -121,18 +152,42 @@ func (n *Node) NodeStageVolume(ctx context.Context, q *csi.NodeStageVolumeReques
 	if err != nil {
 		return nil, err
 	}
+	// Every other code would make kubelet forget the device, and with it the
+	// NodeUnstageVolume that ends the stage (docs/spec/CSI-driver.md).
+	if err := n.stageOnce(ctx, v, q.GetStagingTargetPath(), mode); err != nil {
+		return nil, retryIf(n.mayBeStaged(v), err)
+	}
+	return &csi.NodeStageVolumeResponse{}, nil
+}
+
+func (n *Node) stageOnce(ctx context.Context, v view, path string, mode csirecord.Mode) error {
 	done, err := n.begin(ctx, v)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer done()
 	if err := n.c.GuestFilter(ctx); err != nil {
-		return nil, fail(codes.FailedPrecondition, "guest-filter-missing", "%v", err)
+		return fail(codes.FailedPrecondition, "guest-filter-missing", "%v", err)
 	}
-	if err := n.stage(ctx, v, q.GetStagingTargetPath(), mode); err != nil {
-		return nil, statusOf(err)
+	return n.stage(ctx, v, path, mode)
+}
+
+// mayBeStaged reports whether the host may hold a stage of v for this node, or
+// the guest a mount of it.
+func (n *Node) mayBeStaged(v view) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.look[v] || len(n.staged(v)) != 0
+}
+
+// retryIf turns a final error into UNAVAILABLE, with its reason, if something may
+// be left that kubelet has to end.
+func retryIf(left bool, err error) error {
+	s := status.Convert(statusOf(err))
+	if left && s.Code() != codes.Unavailable && s.Code() != codes.DeadlineExceeded {
+		return status.Error(codes.Unavailable, s.Message())
 	}
-	return &csi.NodeStageVolumeResponse{}, nil
+	return s.Err()
 }
 
 // stage follows docs/spec/CSI.md "Steps of NodeStageVolume".
@@ -141,40 +196,81 @@ func (n *Node) stage(ctx context.Context, v view, path string, mode csirecord.Mo
 	if err != nil {
 		return err
 	}
-	// Step 2. Only a mount of the host's current stage at this path is reused.
-	cur, reuse := n.own(st), false
+	// Step 2. Only the host's current stage that this node has a live record of
+	// is mounted or used. An Unstage was never sent for that one; for any other an
+	// earlier request may still be on its way and would end it under the mount.
+	cur, known, mounted := n.own(st), false, false
 	for _, r := range n.staged(v) {
-		if r.Target == path && !r.Retiring && cur != nil && cur.Generation == r.ID.Stage {
-			reuse = r.Holds() // a mount that failed left nothing; it is tried again
+		if r.Target == path && !r.Retiring && cur != nil && cur.State == csirecord.Staged && cur.Generation == r.ID.Stage {
+			known, mounted = true, r.Holds() // a mount that failed left nothing; it is tried again
 			continue
 		}
-		if _, err := n.c.Mounts.Unmount(ctx, r.Target, r.ID); err != nil {
+		if err := n.umount(ctx, v, r.Target, r.ID); err != nil {
 			return err
 		}
 	}
-	if !reuse {
-		if cur != nil && (n.unmounted(v, cur.Generation) || cur.State == csirecord.Closing || cur.State == csirecord.Releasing) {
-			// An interrupted NodeUnstageVolume, or the umount above: this stage's
-			// mount has ended, and a new mount needs a new stage.
-			if err := n.end(ctx, v); err != nil {
-				return err
-			}
-			if st, err = n.ready(ctx, v); err != nil {
-				return err
-			}
+	if cur != nil && !known {
+		if err := n.end(ctx, v); err != nil {
+			return err
 		}
+		// What the host stages from here on is newer than every Unstage sent.
+		if st, err = n.ready(ctx, v); err != nil {
+			return err
+		}
+	}
+	if !mounted {
 		if err := n.c.Mounts.Clear(v.Volume.String(), v.Name); err != nil {
 			return err
 		}
 	}
 	// Step 3.
-	s, err := n.c.Host.Stage(ctx, csirecord.StageRequest{Volume: v.Volume, View: v.Name, Boot: n.c.Boot, Mode: mode, Authority: st.Authority})
+	s, err := n.askStage(ctx, csirecord.StageRequest{Volume: v.Volume, View: v.Name, Boot: n.c.Boot, Mode: mode, Authority: st.Authority})
 	if err != nil {
 		return err
 	}
 	// Steps 4 and 5.
 	_, err = n.c.Mounts.Stage(ctx, nodemount.StageRequest{ID: v.identity(s.Stage, 0), Target: path, Port: s.Export.Port(), FileID: s.RootFileID})
 	return err
+}
+
+// askStage sends the request after its intent is durable.
+func (n *Node) askStage(ctx context.Context, q csirecord.StageRequest) (csihostapi.StageResult, error) {
+	v := view{q.Volume, q.View}
+	i := intent{Format: intentFormat, Volume: q.Volume, View: q.View, Boot: n.c.Boot, Authority: q.Authority}
+	n.mu.Lock()
+	known := n.intents[v] == i
+	n.mu.Unlock()
+	if !known {
+		if err := saveIntent(n.c.StateDir, i); err != nil {
+			return csihostapi.StageResult{}, fail(codes.Internal, "intent-write", "%v", err)
+		}
+	}
+	n.mu.Lock()
+	n.intents[v], n.look[v] = i, true
+	_, earlier := n.late[v]
+	n.late[v] = q.Authority
+	n.mu.Unlock()
+	s, err := n.c.Host.Stage(ctx, q)
+	if !earlier && csihostapi.Answered(err) {
+		n.mu.Lock()
+		delete(n.late, v)
+		n.mu.Unlock()
+	}
+	return s, err
+}
+
+// status asks the host for its report on a view.
+func (n *Node) status(ctx context.Context, v view) (csihostapi.StatusResult, error) {
+	st, err := n.c.Host.Status(ctx, v.Volume, v.Name)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if csihostapi.Answered(err) {
+		n.silent = false
+	}
+	if a, ok := n.late[v]; ok && err == nil && st.Authority.Check() == nil && st.Authority != a {
+		delete(n.late, v)
+	}
+	return st, err
 }
 
 // NodeUnstageVolume unmounts the view and then ends its stage at the host.
@@ -191,6 +287,7 @@ func (n *Node) NodeUnstageVolume(ctx context.Context, q *csi.NodeUnstageVolumeRe
 	if err := n.unmount(ctx, v, q.GetStagingTargetPath(), false); err != nil {
 		return nil, statusOf(err)
 	}
+	n.lookLater(v)
 	if err := n.end(ctx, v); err != nil {
 		return nil, statusOf(err)
 	}
@@ -211,16 +308,29 @@ func (n *Node) NodePublishVolume(ctx context.Context, q *csi.NodePublishVolumeRe
 	if pod == "" {
 		return nil, fail(codes.InvalidArgument, "pod-info-missing", "the CSIDriver object must set podInfoOnMount")
 	}
-	done, err := n.begin(ctx, v)
-	if err != nil {
-		return nil, err
-	}
-	defer done()
 	p := csirecord.PublishRequest{StageRef: csirecord.StageRef{Volume: v.Volume, View: v.Name, Boot: n.c.Boot}, Pod: pod, Target: q.GetTargetPath(), Mode: mode}
-	if err := n.publish(ctx, v, p, q.GetStagingTargetPath(), q.GetReadonly()); err != nil {
-		return nil, statusOf(err)
+	if err := n.publishOnce(ctx, v, p, q.GetStagingTargetPath(), q.GetReadonly()); err != nil {
+		return nil, retryIf(n.mayBePublished(v, p.Target), err)
 	}
 	return &csi.NodePublishVolumeResponse{}, nil
+}
+
+func (n *Node) publishOnce(ctx context.Context, v view, p csirecord.PublishRequest, staging string, readonly bool) error {
+	done, err := n.begin(ctx, v)
+	if err != nil {
+		return err
+	}
+	defer done()
+	return n.publish(ctx, v, p, staging, readonly)
+}
+
+// mayBePublished reports whether the host may hold a publication of v at target,
+// or the guest a mount.
+func (n *Node) mayBePublished(v view, target string) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	r, ok := n.c.Mounts.Lookup(target)
+	return n.asked[target] == v || ok && v.of(r.ID) && !ended(r)
 }
 
 func (n *Node) publish(ctx context.Context, v view, p csirecord.PublishRequest, staging string, readonly bool) error {
@@ -237,10 +347,23 @@ func (n *Node) publish(ctx context.Context, v view, p csirecord.PublishRequest, 
 	if _, err := n.c.Mounts.Stage(ctx, nodemount.StageRequest{ID: s.ID, Target: s.Target, Port: s.Port, ReadOnly: s.ReadOnly, FileID: s.FileID}); err != nil {
 		return err
 	}
-	// An interrupted NodeUnpublishVolume of this target is finished first: its
-	// generation cannot be mounted again.
-	if old, ok := n.c.Mounts.Lookup(p.Target); ok && (old.Retiring || old.Phase == nodemount.PhaseUnmounted) &&
-		(old.Holds() || slices.ContainsFunc(cur.Publications, func(x csirecord.Publication) bool { return x.Generation == old.ID.Publication })) {
+	// As for a stage: only a publication that this node has a live record of is
+	// bound or used. Any other one at the target is ended first, because an
+	// earlier Unpublish of it may still be on its way.
+	old, ok := n.c.Mounts.Lookup(p.Target)
+	live := ok && !ended(old)
+	var listed uint64
+	for _, x := range cur.Publications {
+		if x.Target == p.Target {
+			listed = x.Generation
+		}
+	}
+	switch {
+	case live && !old.Retiring && listed != 0 && old.ID == v.identity(s.ID.Stage, listed):
+	case live && !old.Retiring && old.Holds() && v.of(old.ID) && old.ID.Stage == s.ID.Stage:
+		// A pod may use it: that is for NodeUnpublishVolume to end.
+		return fail(codes.Unavailable, "older-mount", "%s is bound under publication %d, which the host does not list", p.Target, old.ID.Publication)
+	case live || listed != 0:
 		if err := n.unpublish(ctx, v, p.Target); err != nil {
 			return err
 		}
@@ -249,6 +372,9 @@ func (n *Node) publish(ctx context.Context, v view, p csirecord.PublishRequest, 
 		}
 	}
 	p.Stage, p.Authority = s.ID.Stage, st.Authority
+	n.mu.Lock()
+	n.asked[p.Target] = v
+	n.mu.Unlock()
 	g, err := n.c.Host.Publish(ctx, p)
 	if err != nil {
 		return err
@@ -278,7 +404,7 @@ func (n *Node) unpublish(ctx context.Context, v view, target string) error {
 	if err := n.unmount(ctx, v, target, true); err != nil {
 		return err
 	}
-	st, err := n.c.Host.Status(ctx, v.Volume, v.Name)
+	st, err := n.status(ctx, v)
 	if err != nil {
 		return err
 	}
@@ -291,6 +417,9 @@ func (n *Node) unpublish(ctx context.Context, v view, target string) error {
 			}
 		}
 	}
+	n.mu.Lock()
+	delete(n.asked, target)
+	n.mu.Unlock()
 	// Rmdir removes only an empty directory with nothing mounted on it.
 	if err := unix.Rmdir(target); err != nil && !errors.Is(err, unix.ENOENT) {
 		return fail(codes.Internal, "target-not-removed", "%s: %v", target, err)
@@ -313,30 +442,50 @@ func (n *Node) unmount(ctx context.Context, v view, path string, publication boo
 		}
 		return err
 	}
-	_, err := n.c.Mounts.Unmount(ctx, path, r.ID)
+	return n.umount(ctx, v, path, r.ID)
+}
+
+// umount waits for a running statfs of the volume first: that would keep the
+// mount busy. A new one does not start while the call has the volume.
+func (n *Node) umount(ctx context.Context, v view, path string, id nodemount.Identity) error {
+	n.mu.Lock()
+	c := n.stats[v.Volume]
+	n.mu.Unlock()
+	if c != nil {
+		ctx, cancel := context.WithTimeout(ctx, statPatience)
+		defer cancel()
+		select {
+		case <-c.done:
+		case <-ctx.Done():
+			return fail(codes.DeadlineExceeded, "statfs-running", "statfs of %s has not returned", c.path)
+		}
+	}
+	_, err := n.c.Mounts.Unmount(ctx, path, id)
 	return err
 }
 
 // end ends every stage of the view that the host holds for this boot, after
 // proving that nothing of the view is mounted here. A stage of another boot is
-// not this node service's to end. It repeats, because a Stage request that was
-// given up can arrive after the first Unstage and take the claim again.
-func (n *Node) end(ctx context.Context, v view) (err error) {
-	n.remember(v, false)
-	defer func() {
-		if err != nil {
-			n.remember(v, true)
-		}
-	}()
+// not this node service's to end, and one with a live record here is still
+// wanted. It repeats, because a Stage request that was given up can arrive after
+// the first Unstage and take the claim again.
+//
+// An Unstage names only a generation without a live record. Such a generation is
+// never mounted afterwards, so the request does no harm when it arrives late.
+func (n *Node) end(ctx context.Context, v view) error {
 	for range lateStages {
-		st, err := n.c.Host.Status(ctx, v.Volume, v.Name)
+		if len(n.staged(v)) != 0 {
+			return nil
+		}
+		st, err := n.status(ctx, v)
 		if err != nil {
 			return err
 		}
 		cur := n.own(st)
-		if cur == nil || len(n.staged(v)) != 0 { // or it is staged at another path
+		if cur == nil {
 			return nil
 		}
+		n.lookLater(v)
 		if !n.unmounted(v, cur.Generation) {
 			if err := n.c.Mounts.Clear(v.Volume.String(), v.Name); err != nil {
 				return err
@@ -354,7 +503,6 @@ func (n *Node) end(ctx context.Context, v view) (err error) {
 		if err := n.c.Host.Unstage(ctx, csihostapi.UnstageRequest{StageRef: n.ref(v, cur), Authority: st.Authority}); err != nil {
 			return err
 		}
-		n.remember(v, true)
 	}
 	return fail(codes.Unavailable, "late-stage", "the host staged %s again %d times", v.handle(), lateStages)
 }
@@ -382,7 +530,7 @@ func authorized(st csihostapi.StatusResult) error {
 
 // ready asks the host for ServingReady.
 func (n *Node) ready(ctx context.Context, v view) (csihostapi.StatusResult, error) {
-	st, err := n.c.Host.Status(ctx, v.Volume, v.Name)
+	st, err := n.status(ctx, v)
 	if err == nil && !st.Ready {
 		err = notReady(st)
 	}
@@ -412,8 +560,14 @@ func (n *Node) own(st csihostapi.StatusResult) *csirecord.Stage {
 // that may still exist, and those that failed and may be tried again.
 func (n *Node) staged(v view) []nodemount.Record {
 	return slices.DeleteFunc(n.c.Mounts.Records(), func(r nodemount.Record) bool {
-		return !v.of(r.ID) || r.ID.Publication != 0 || r.Phase == nodemount.PhaseUnmounted || r.Phase == nodemount.PhaseRebooted
+		return !v.of(r.ID) || r.ID.Publication != 0 || ended(r)
 	})
+}
+
+// ended reports whether a record's generation is retired: it is never mounted
+// again.
+func ended(r nodemount.Record) bool {
+	return r.Phase == nodemount.PhaseUnmounted || r.Phase == nodemount.PhaseRebooted
 }
 
 // unmounted reports whether this node proved that the mount of a stage is gone.
@@ -423,13 +577,13 @@ func (n *Node) unmounted(v view, stage uint64) bool {
 	})
 }
 
-// begin takes the volume for one call and first looks again at the other views
-// that were unstaged before.
+// begin takes the volume for one call and first looks for stages that nobody
+// here knows of.
 func (n *Node) begin(ctx context.Context, v view) (done func(), err error) {
 	if !n.take(v.Volume) {
 		return nil, fail(codes.Aborted, "call-running", "another call works on volume %s", v.Volume)
 	}
-	n.lookAgain(ctx)
+	n.lookAgain(ctx, v.Volume)
 	return func() { n.give(v.Volume) }, nil
 }
 
@@ -449,32 +603,48 @@ func (n *Node) give(volume csirecord.ID) {
 	delete(n.busy, volume)
 }
 
-func (n *Node) remember(v view, look bool) {
+func (n *Node) lookLater(v view) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if look {
-		n.look[v] = true
-	} else {
-		delete(n.look, v)
-	}
+	n.look[v] = true
 }
 
-// lookAgain is the look at the next contact after an Unstage. It never fails
-// the call that it runs in: what it could not do stays for the next one.
-func (n *Node) lookAgain(ctx context.Context) {
+// lookAgain is the look at every contact: it ends the stages that the host holds
+// for this boot and no record here explains. It never fails the call that it
+// runs in: what it could not do stays for the next one. held is the volume that
+// the call has, if any. After a look without an answer there is none until the
+// host has answered something, so an outage costs one call the time.
+func (n *Node) lookAgain(ctx context.Context, held csirecord.ID) {
 	n.mu.Lock()
 	views := slices.Collect(maps.Keys(n.look))
+	silent := n.silent
 	n.mu.Unlock()
+	if silent {
+		return
+	}
 	ctx, cancel := context.WithTimeout(ctx, lookTimeout)
 	defer cancel()
 	for _, v := range views {
-		if ctx.Err() != nil || !n.take(v.Volume) {
-			continue // the call that has the volume asks the host itself
+		if v.Volume != held && !n.take(v.Volume) {
+			continue // the call that has the volume looks itself
 		}
-		if err := n.end(ctx, v); err != nil {
-			n.c.Log.Warn("CSI: a view that was unstaged could not be looked at again", "view", v.handle(), "error", err)
+		err := n.end(ctx, v)
+		if v.Volume != held {
+			n.give(v.Volume)
 		}
-		n.give(v.Volume)
+		n.mu.Lock()
+		if _, late := n.late[v]; err == nil && !late && len(n.staged(v)) == 0 {
+			delete(n.look, v)
+		}
+		n.silent = n.silent || !csihostapi.Answered(err)
+		silent = n.silent
+		n.mu.Unlock()
+		if err != nil {
+			n.c.Log.Warn("CSI: a view could not be looked at again", "view", v.handle(), "error", err)
+		}
+		if silent {
+			return
+		}
 	}
 }
 

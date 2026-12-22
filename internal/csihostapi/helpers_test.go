@@ -117,6 +117,8 @@ type recordBackend struct {
 	status func(*StatusResult)
 	staged func(*StageResult)
 	claim  func(*csirecord.Claim)
+	// pause, if set, can hold a call; what it returns runs after the call.
+	pause func(Operation) func()
 }
 
 func newRecordBackend(t *testing.T) *recordBackend {
@@ -178,6 +180,16 @@ func (b *recordBackend) settle(ctx context.Context, volume csirecord.ID) error {
 	return b.store.Readopt(ctx, volume, a)
 }
 
+func (b *recordBackend) held(o Operation) (after func()) {
+	b.mu.Lock()
+	pause := b.pause
+	b.mu.Unlock()
+	if pause == nil {
+		return func() {}
+	}
+	return pause(o)
+}
+
 func (b *recordBackend) enter(ctx context.Context) error {
 	b.calls.Add(1)
 	if b.before != nil {
@@ -204,6 +216,7 @@ func (b *recordBackend) Status(ctx context.Context, volume csirecord.ID, _ strin
 }
 
 func (b *recordBackend) Stage(ctx context.Context, r csirecord.StageRequest) (StageResult, error) {
+	defer b.held(OpStage)()
 	if err := b.enter(ctx); err != nil {
 		return StageResult{}, err
 	}
@@ -226,6 +239,7 @@ func (b *recordBackend) Stage(ctx context.Context, r csirecord.StageRequest) (St
 }
 
 func (b *recordBackend) Unstage(ctx context.Context, r csirecord.StageRef, a csirecord.Authority) error {
+	defer b.held(OpUnstage)()
 	if err := b.enter(ctx); err != nil {
 		return err
 	}
@@ -233,6 +247,7 @@ func (b *recordBackend) Unstage(ctx context.Context, r csirecord.StageRef, a csi
 }
 
 func (b *recordBackend) Publish(ctx context.Context, r csirecord.PublishRequest) (uint64, error) {
+	defer b.held(OpPublish)()
 	if err := b.enter(ctx); err != nil {
 		return 0, err
 	}
@@ -240,6 +255,7 @@ func (b *recordBackend) Publish(ctx context.Context, r csirecord.PublishRequest)
 }
 
 func (b *recordBackend) Unpublish(ctx context.Context, r csirecord.PublishRequest, g uint64) error {
+	defer b.held(OpUnpublish)()
 	if err := b.enter(ctx); err != nil {
 		return err
 	}

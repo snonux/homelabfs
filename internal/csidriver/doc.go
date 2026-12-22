@@ -18,10 +18,17 @@
 //   - Every request to the host carries this guest boot's own ID and the
 //     authority that Status just reported. A stage of another boot is never
 //     ended, whatever the host reports about it.
-//   - After an Unstage it looks at the view again, at once and at the next
-//     contact: a Stage request that was given up can still arrive late.
+//   - Only a stage or publication with a live durable record here is mounted or
+//     bound; any other is ended first. So an Unstage or Unpublish that arrives
+//     late names a generation that is never mounted again.
+//   - Before a Stage is sent, a durable intent says so. After an Unstage the view
+//     is looked at again, at once and at the next contact, also after a restart:
+//     a Stage request that was given up can still arrive late.
+//   - While a stage or mount may be left, a failed stage or publish answers only
+//     UNAVAILABLE or DEADLINE_EXCEEDED: kubelet forgets the volume otherwise.
 //   - A half-finished unmount is finished before the same path is used again.
-//   - One call at a time works on a volume; a second one gets ABORTED.
+//   - One call at a time works on a volume; a second one gets ABORTED,
+//     or UNAVAILABLE by the rule above.
 //
 // Errors are gRPC statuses whose message starts with a stable reason.
 package csidriver

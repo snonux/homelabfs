@@ -249,7 +249,7 @@ func (m *Manager) absent(r Record, reason string) error {
 // Clear proves, before the host is asked for a stage and so before the view's
 // port is known, that the guest has no mount and no superblock that could be the
 // view's: every one of the server must belong to the port of another view's
-// record. It changes nothing. Until it succeeds the host must not be asked to
+// record. It changes no mount. Until it succeeds the host must not be asked to
 // serve the view, because an older mount could then write under the new stage.
 func (m *Manager) Clear(volume, view string) error {
 	explained := map[uint16]bool{}
@@ -257,6 +257,9 @@ func (m *Manager) Clear(volume, view string) error {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		for target, e := range m.entries {
+			if err := e.settle(); err != nil {
+				return err
+			}
 			switch r := e.rec; {
 			case !r.Holds():
 			case r.ID.Volume == volume && r.ID.View == view:

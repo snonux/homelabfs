@@ -5,7 +5,9 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -84,6 +86,66 @@ func TestClientReservedSourcePort(t *testing.T) {
 		if _, err := c.Status(t.Context(), volA, "music-writer"); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// The kernel's NFS client uses the ports from 665 on.
+func TestClientSourcePortRange(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	h := running(t, nil)
+	c := h.newClient(h.addr)
+	c.anyPort = false
+	for range 20 {
+		conn, err := c.dial(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := conn.LocalAddr().(*net.TCPAddr).Port; p < 512 || p > 664 {
+			t.Errorf("source port %d", p)
+		}
+		_ = conn.Close()
+	}
+}
+
+func TestClientRefusesAnotherViewsStage(t *testing.T) {
+	h := running(t, nil)
+	c := h.newClient(h.addr)
+	if _, err := c.Stage(t.Context(), h.stageA()); err != nil {
+		t.Fatal(err)
+	}
+	st, err := c.Status(t.Context(), volA, "music-writer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(Response{Version: Version, Result: raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr, _, _ := h.scripted(append(binary.BigEndian.AppendUint32(nil, uint32(len(body))), body...))
+	other := h.newClient(addr)
+	if _, err := other.Status(t.Context(), volA, "music-writer"); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []ViewRequest{{volB, "music-writer"}, {volA, "music-state"}} {
+		_, err := other.Status(t.Context(), v.Volume, v.View)
+		wantError(t, err, CodeInternal, "malformed-response")
+	}
+}
+
+func TestAnswered(t *testing.T) {
+	for reason, want := range map[string]bool{"host-unreachable": false, "host-deadline": false, "malformed-response": true, "claim-held": true} {
+		if Answered(fmt.Errorf("x: %w", &Error{CodeUnavailable, reason})) != want {
+			t.Error(reason)
+		}
+	}
+	if !Answered(nil) || Answered(errors.New("x")) {
+		t.Error("no answer of the host")
 	}
 }
 

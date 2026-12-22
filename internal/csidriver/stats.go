@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"git.buetow.org/homelabfs/internal/csirecord"
 	"git.buetow.org/homelabfs/internal/metrics"
 	"git.buetow.org/homelabfs/internal/nodemount"
 )
@@ -47,7 +48,7 @@ func (n *Node) NodeGetVolumeStats(ctx context.Context, q *csi.NodeGetVolumeStats
 	if err != nil {
 		return nil, err
 	}
-	n.lookAgain(ctx)
+	n.lookAgain(ctx, csirecord.ID{})
 	if r, ok := n.c.Mounts.Lookup(path); !ok || !v.of(r.ID) || !r.Holds() {
 		return nil, fail(codes.NotFound, "not-published", "%s is not at %s", v.handle(), path)
 	}
@@ -86,6 +87,10 @@ func (n *Node) usage(ctx context.Context, v view, path string) (unix.Statfs_t, e
 	for {
 		n.mu.Lock()
 		c := n.stats[v.Volume]
+		if c == nil && n.busy[v.Volume] { // it may unmount
+			n.mu.Unlock()
+			return unix.Statfs_t{}, fail(codes.Aborted, "call-running", "another call works on volume %s", v.Volume)
+		}
 		if c == nil {
 			c = &statfsCall{path: path, began: time.Now(), done: make(chan struct{})}
 			n.stats[v.Volume] = c
@@ -121,7 +126,7 @@ func (n *Node) NodeGetVolumeHealth(ctx context.Context, q *csi.NodeGetVolumeHeal
 	if err != nil {
 		return nil, err
 	}
-	n.lookAgain(ctx)
+	n.lookAgain(ctx, csirecord.ID{})
 	h := &csi.VolumeHealth{VolumeId: q.GetVolumeId()}
 	seen := map[string]bool{}
 	add := func(kind csi.VolumeHealthErrorType, reason, message string) {

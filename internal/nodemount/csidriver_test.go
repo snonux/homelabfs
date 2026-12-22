@@ -26,7 +26,7 @@ func TestCSINodeServiceOverTheLibrary(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		server, volume := netip.MustParseAddr("10.9.0.1"), fakehost.ID(10)
 		host := fakehost.New(t, fakehost.Claims(t, volume), "r0", 2, server)
-		guest, dir := nodemount.NewFakeGuest(t), t.TempDir()
+		guest, dir, intents := nodemount.NewFakeGuest(t), t.TempDir(), t.TempDir()
 		var waits csidriver.WaitMetrics
 		var m *nodemount.Manager
 		var node *csidriver.Node
@@ -39,7 +39,7 @@ func TestCSINodeServiceOverTheLibrary(t *testing.T) {
 			}
 			m = guest.Open(t, dir, server, csidriver.Export{Host: host}, waits.Observe)
 			var err error
-			node, err = csidriver.NewNode(csidriver.NodeConfig{Worker: "r0", Boot: fakehost.ID(20), Host: host, Mounts: m, GuestFilter: func(context.Context) error { return nil }})
+			node, err = csidriver.NewNode(csidriver.NodeConfig{Worker: "r0", Boot: fakehost.ID(20), Host: host, Mounts: m, StateDir: intents, GuestFilter: func(context.Context) error { return nil }})
 			if err != nil {
 				t.Fatal(err)
 			}

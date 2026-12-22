@@ -17,7 +17,8 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// Port and FileID describe every view's export.
+// Port is the export's of volume ID(10), the next one's of ID(11), and so on.
+// FileID is every view's root.
 const (
 	Port   = 20490
 	FileID = 14868532337183084562
@@ -48,11 +49,14 @@ type Host struct {
 	auth   csirecord.Authority
 	reason csihostapi.Reason
 	answer csihostapi.Answer
-	faults map[csihostapi.Operation]Fault
+	faults map[csihostapi.Operation][]Fault
 	late   []func()
 	log    []string
 	boots  []csirecord.ID
-	revoke error
+	revoke int // revocations that fail
+
+	// Garble makes the answer of the next successful Stage unreadable.
+	Garble bool
 }
 
 // Claims makes the claim store that the hosts of a test share.
@@ -78,7 +82,7 @@ func New(t testing.TB, claims *csirecord.MemoryClaims, worker string, store byte
 	if err := csirecord.Create(context.Background(), fs, ID(1), ID(store), worker); err != nil {
 		t.Fatal(err)
 	}
-	h := &Host{t: t, fs: fs, claims: claims, server: server, faults: map[csihostapi.Operation]Fault{},
+	h := &Host{t: t, fs: fs, claims: claims, server: server, faults: map[csihostapi.Operation][]Fault{},
 		auth: csirecord.Authority{Incarnation: ID(store + 100), Epoch: 1, Closure: strings.Repeat("ab", 32)}}
 	h.open()
 	return h
@@ -132,19 +136,26 @@ func (h *Host) SetAnswer(a csihostapi.Answer) {
 	h.answer = a
 }
 
-// Fail gives the next request of o a fault.
+// Fail gives the next request of o a fault; called again, the one after that.
 func (h *Host) Fail(o csihostapi.Operation, f Fault) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.faults[o] = f
+	h.faults[o] = append(h.faults[o], f)
 }
 
-// Interrupt makes the next Unstage fail after its end was recorded, before the
+// Heal takes back every fault that did not happen yet.
+func (h *Host) Heal() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.faults, h.revoke, h.reason, h.answer = map[csihostapi.Operation][]Fault{}, 0, "", ""
+}
+
+// Interrupt makes one more Unstage fail after its end was recorded, before the
 // front end is revoked.
 func (h *Host) Interrupt() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.revoke = errors.New("revocation failed")
+	h.revoke++
 }
 
 // Deliver carries out the requests that are late.
@@ -155,6 +166,44 @@ func (h *Host) Deliver() {
 	h.mu.Unlock()
 	for _, do := range late {
 		do()
+	}
+}
+
+// Waiting is the number of late requests.
+func (h *Host) Waiting() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.late)
+}
+
+// DeliverOne carries out the i-th late request only.
+func (h *Host) DeliverOne(i int) {
+	h.mu.Lock()
+	do := h.late[i]
+	h.late = slices.Delete(h.late, i, i+1)
+	h.mu.Unlock()
+	do()
+}
+
+// EndOtherBoots is the host seeing that every VM process but boot's ended. A
+// stage that the old boot had begun to end is finished as the daemon would.
+func (h *Host) EndOtherBoots(boot csirecord.ID) {
+	h.t.Helper()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	revoked := func(context.Context) error { return nil }
+	for _, s := range h.store.Stages() {
+		if s.Boot == boot {
+			continue
+		}
+		r := csirecord.StageRef{Volume: s.Volume, View: s.View, Boot: s.Boot, Stage: s.Generation}
+		err := h.store.EndBoot(context.Background(), r, h.auth, revoked)
+		if errors.Is(err, csirecord.ErrEnding) {
+			err = h.store.Unstage(context.Background(), r, h.auth, revoked)
+		}
+		if err != nil {
+			h.t.Fatal(err)
+		}
 	}
 }
 
@@ -199,8 +248,10 @@ var errGone = &csihostapi.Error{Code: csihostapi.CodeUnavailable, Reason: "host-
 // call runs do under o's fault. A nil boot is an operation without one.
 func (h *Host) call(o csihostapi.Operation, boot *csirecord.ID, do func() error) error {
 	h.mu.Lock()
-	f := h.faults[o]
-	delete(h.faults, o)
+	var f Fault
+	if q := h.faults[o]; len(q) > 0 {
+		f, h.faults[o] = q[0], q[1:]
+	}
 	if boot != nil {
 		h.log = append(h.log, string(o))
 		if !slices.Contains(h.boots, *boot) {
@@ -255,9 +306,16 @@ func (h *Host) Stage(ctx context.Context, q csirecord.StageRequest) (r csihostap
 	err = h.call(csihostapi.OpStage, &q.Boot, func() error {
 		store, auth := h.state()
 		s, err := store.Stage(context.WithoutCancel(ctx), q, auth)
-		r = csihostapi.StageResult{Stage: s, Export: netip.AddrPortFrom(h.server, Port), RootFileID: FileID}
+		r = csihostapi.StageResult{Stage: s, Export: netip.AddrPortFrom(h.server, Port+uint16(q.Volume[15])-10), RootFileID: FileID}
+		if err == nil && h.Garble {
+			h.Garble = false
+			err = &csihostapi.Error{Code: csihostapi.CodeUnavailable, Reason: "garbled"}
+		}
 		return err
 	})
+	if e := (*csihostapi.Error)(nil); errors.As(err, &e) && e.Reason == "garbled" {
+		err = &csihostapi.Error{Code: csihostapi.CodeInternal, Reason: "malformed-response"}
+	}
 	return r, err
 }
 
@@ -268,9 +326,11 @@ func (h *Host) Unstage(ctx context.Context, q csihostapi.UnstageRequest) error {
 		return store.Unstage(context.WithoutCancel(ctx), q.StageRef, q.Authority, func(context.Context) error {
 			h.mu.Lock()
 			defer h.mu.Unlock()
-			err := h.revoke
-			h.revoke = nil
-			return err
+			if h.revoke > 0 {
+				h.revoke--
+				return errors.New("revocation failed")
+			}
+			return nil
 		})
 	})
 }

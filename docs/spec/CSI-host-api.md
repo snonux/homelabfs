@@ -41,10 +41,30 @@ checks in order and the wire format.
   run after a later `Unstage` and take the free claim again. That is safe but
   blocks other workers. Closing stops only a request that was not fully sent:
   TCP still delivers what the guest's kernel holds. A reset instead of a normal
-  close narrows this. So it also reads `Status` after an `Unstage`, and again at
-  its next contact, because the late `Stage` can come after the first look. It
-  unstages again only a stage that has its **own** boot ID and that it did not
-  ask for. It never ends a stage or publication of another boot.
+  close narrows this, and the server never stops a request because its caller has
+  gone. Hence two rules for requests that arrive late. In both, the node service
+  touches only what has its **own** boot ID, never another boot's.
+- **Late `Unstage` and `Unpublish`: mount only what has a live record.** The node
+  service never mounts a stage, nor binds a publication, that the host reports
+  but its own durable records do not hold as live (`Retiring` and ended ones are
+  not live). It ends that generation first and asks for a new one. It sends
+  `Unstage` or `Unpublish` only for a generation without a live record. So a late
+  one always names a generation that is never mounted again, and is a no-op by
+  the time a new one exists. This also covers a crash between the host's answer
+  and the node's record: the generation has no record, so it is ended. A first
+  record whose write failed is removed before anything else is asked, because it
+  could otherwise come back as live after a driver restart.
+- **Late `Stage`: write the intent first, look at every contact.** Before the
+  first `Stage` of a view under this boot and authority, the node service durably
+  notes that it asks for it. It reads `Status` after each `Unstage`, and again at
+  its next contact for any volume, also if the first look found nothing and also
+  after a driver restart. It ends a stage of its own boot that no record
+  explains. If a `Stage` got no answer, it looks at every contact until `Status`
+  reports another authority: from then on the host refuses the old request.
+  **Limit:** a node that gets no CSI call at all does not look. Until its next
+  one, the late `Stage` holds the claim and other workers get `claim-held`; no
+  data is at risk. Any CSI node call that names a volume ends it, and so does the
+  end of the VM process, which the host sees itself.
 - **The client** (`csihostapi.Client`) opens one connection per request, from a
   free source port in 512-664, and resets it before it returns, so no request can
   overtake its repeat on an open connection. The kernel's NFS client uses 665-1023.
