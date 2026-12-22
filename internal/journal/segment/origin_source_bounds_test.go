@@ -98,6 +98,8 @@ func TestReserveReleaseOffByDefault(t *testing.T) {
 	}
 	for _, limit := range []OriginLimits{
 		{Instance: Limits{Segments: 100}, Instances: 1},
+		{Instance: Limits{Segments: 1}, Instances: 100}, // N4: each release seals the one before
+		{Instance: Limits{Bytes: 2*ReleaseRoomBytes - 1}, Instances: 100},
 		{Instance: Limits{Segments: releaseRoomFrames}, Instances: 2},
 		{Instance: Limits{Bytes: releaseRoomFrames * ReleaseRoomBytes}, Instances: 2},
 	} {

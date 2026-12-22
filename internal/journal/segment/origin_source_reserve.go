@@ -42,17 +42,18 @@ var ErrNoRoom = fmt.Errorf("origin source: no room for the frame, nothing writte
 // It reads the retained stream to count the slots that are already open. In a
 // stream that has no room for them it still turns on, and Reserve reports
 // Short. It lasts for the lifetime of s, a Reopen included, and is off by
-// default. A source is refused with ErrLimit when nothing in it could ever be
-// released: one of a single instance, which never seals, and one of two when
-// the release frames need the whole second one, so that new work stops before
-// the first is sealed.
+// default. A source is refused with ErrLimit when it could stay full for good:
+// one of a single instance, which never seals; one of two when the release
+// frames need the whole second one, so that new work stops before the first is
+// sealed; and one whose instances do not hold two release frames, where each
+// release seals the one before and so needs yet another.
 func (s *OriginSource) ReserveRelease(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.err != nil {
 		return s.err
 	}
-	if s.instances < 2 || s.instances == 2 && s.withheld() == uint64(s.limit.Segments) {
+	if s.instances < 2 || s.limit.Segments < 2 || s.limit.Bytes < 2*ReleaseRoomBytes || s.instances == 2 && s.withheld() == uint64(s.limit.Segments) {
 		return ErrLimit
 	}
 	slots := map[record.NormalRef]openSlot{}
@@ -84,6 +85,9 @@ func (s *OriginSource) ExpectGrants(n int) error {
 		s.expected = n
 		if !s.owed().and(s.releaseRoom()).fits(s, s.sealFiles(), s.next-s.openFirst, s.openBytes) {
 			s.expected = before
+			if s.err != nil {
+				return s.err
+			}
 			return ErrNoRoom
 		}
 	}
@@ -93,10 +97,14 @@ func (s *OriginSource) ExpectGrants(n int) error {
 
 // Admits returns ErrNoRoom when Append would refuse the frame for want of
 // room, so a caller can ask before it sends or stages anything. It answers for
-// the present state; only other appends can change that.
+// the present state; only other appends can change that. A source that refuses
+// every append, after a torn one, returns that error instead: no trim helps.
 func (s *OriginSource) Admits(data []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.err != nil {
+		return s.err
+	}
 	if _, err := s.admit(data, false); err != nil {
 		return err
 	}

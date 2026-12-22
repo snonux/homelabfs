@@ -95,6 +95,29 @@ func TestAdmitsAtHardBound(t *testing.T) {
 	}
 }
 
+// A source that an earlier append left torn says so, full or not: no trim can
+// make room in it (review ib5 round 2, N1).
+func TestTornSourceIsNotFull(t *testing.T) {
+	for _, last := range []uint64{5, 6} { // room for one frame, or none
+		f := newAnchorFixture(t)
+		f.limit.Instances = 2
+		s := f.mustOpen(t)
+		f.append(t, s, 1, last)
+		if err := s.ReserveRelease(f.ctx); err == nil {
+			t.Fatal("two instances of three frames cannot keep room")
+		}
+		torn := errors.New("torn")
+		s.err = torn
+		if err := s.Admits(originFrame(t, last+1)); !errors.Is(err, torn) || errors.Is(err, ErrNoRoom) {
+			t.Fatalf("admits after %d: %v", last, err)
+		}
+		s.reserve = true
+		if err := s.ExpectGrants(9); !errors.Is(err, torn) || errors.Is(err, ErrNoRoom) || s.expected != 0 {
+			t.Fatalf("expect after %d: %v", last, err)
+		}
+	}
+}
+
 // Kinds that finish something without a counted slot come before new work.
 func TestFinishingKinds(t *testing.T) {
 	finishing := []uint16{record.TxnResultKind, record.TxnInstallKind, record.TxnViewBarrierKind, record.TxnCompleteKind, record.NormalRecoveryKind}
