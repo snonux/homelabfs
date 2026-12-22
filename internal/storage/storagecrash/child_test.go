@@ -42,6 +42,8 @@ type child struct {
 	op          atomic.Int64
 	segmentOn   atomic.Bool
 	segmentHits atomic.Uint64
+	// hold is a SlowCommit case's held commit (holdCommit).
+	hold *failpoint.Activation
 }
 
 // report writes one line to the parent and tracks the command in flight.
@@ -84,6 +86,10 @@ func TestCrashChild(t *testing.T) {
 	} else {
 		ch.workload()
 	}
+	if ch.c.SlowCommit {
+		// Not reached: let the held commit go, so the close can commit.
+		_ = ch.ctl.Disable(failpoint.StorageCommitMeta)
+	}
 	ch.report("D")
 	ch.n.close()
 }
@@ -100,8 +106,8 @@ func newChild(t *testing.T, spec childSpec) *child {
 			t.Fatal(err)
 		}
 	}
-	if ch.c.SlowCommit {
-		if _, err := ctl.Enable(failpoint.StorageCommitPages, failpoint.Rule{Action: failpoint.Sleep, Duration: 20 * time.Millisecond}); err != nil {
+	if d := ch.c.SlowWorker; d > 0 {
+		if _, err := ctl.Enable(failpoint.ApplyBeforeApply, failpoint.Rule{Action: failpoint.Sleep, Duration: d}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -126,7 +132,7 @@ func (ch *child) workload() {
 	ops := c.script()
 	target := armOp(c.Label, ops)
 	if c.Arm == armHeld || c.Arm == armHeldTruncate {
-		go ch.hold(tears(ops))
+		go ch.holdWorker(tears(ops))
 	}
 	if c.Arm == armLive && c.Label != "close" && c.Label != "tail" && target < 0 {
 		ch.arm()
@@ -181,10 +187,10 @@ func (ch *child) workload() {
 	}
 }
 
-// hold is the held arm: it blocks each hit of the held point in turn;
+// holdWorker is the held arm: it blocks each hit of the held point in turn;
 // while an op that tears is held, it waits a while for the committer to
 // reach the case's point and kills there, else releases the hit.
-func (ch *child) hold(tear []bool) {
+func (ch *child) holdWorker(tear []bool) {
 	held := failpoint.StoragePayloadWritten
 	if ch.c.Arm == armHeldTruncate {
 		held = failpoint.StorageTruncateCut
@@ -224,11 +230,14 @@ func (ch *child) arm() {
 		return
 	}
 	ch.armed = true
+	if ch.c.SlowCommit {
+		ch.holdCommit() // after the start, which commits
+	}
 	switch {
 	case strings.HasPrefix(string(ch.c.Hook), "segment."):
 		ch.segmentOn.Store(true)
-	case ch.c.InFlight:
-		go ch.killWhenInFlight()
+	case ch.c.InFlight || ch.c.SlowCommit:
+		go ch.killInTurn()
 	case ch.c.Label == "after-accept":
 		// A2, A3: kill at the hook's first hit after the redo accepted a
 		// torn block (recover.torn-merged), before its record commits.
@@ -269,18 +278,40 @@ func (ch *child) arm() {
 	}
 }
 
-// killWhenInFlight blocks every hit of the hook in turn and kills at the
-// first one reached while a mutating command is sent and not acknowledged;
-// re-enabling releases a hit that came between commands.
-func (ch *child) killWhenInFlight() {
-	for {
+// holdCommit holds the next commit at commit-meta until it is called
+// again, which lets the held one go (Enable releases the activation it
+// replaces). A SlowCommit case's worker then reaches the hard limit with
+// that commit pending however slow it is: a timed sleep at commit-pages
+// let the commit finish first on a loaded host (task l65). commit-meta is
+// after the index transaction, so the worker's own index writes (a
+// reclaim's) do not wait for the held commit.
+func (ch *child) holdCommit() {
+	a, err := ch.ctl.Enable(failpoint.StorageCommitMeta, failpoint.Rule{Action: failpoint.Block, Nth: 1})
+	if err != nil {
+		panic(err)
+	}
+	ch.hold = a
+}
+
+// killInTurn blocks every hit of the hook in turn and kills at the first
+// one reached while a mutating command is sent and not acknowledged
+// (InFlight), or else at the Nth; re-enabling releases a hit it passes.
+// With SlowCommit such a hit waits for the pending commit, which is the
+// held one: it is let go (once it is held) and the next commit held,
+// before the hit is released.
+func (ch *child) killInTurn() {
+	for hits := uint64(1); ; hits++ {
 		a, err := ch.ctl.Enable(ch.c.Hook, failpoint.Rule{Action: failpoint.Block, Nth: 1})
 		if err != nil {
 			panic(err)
 		}
 		<-a.Triggered()
-		if ch.inFlight.Load() {
+		if ch.c.InFlight && ch.inFlight.Load() || !ch.c.InFlight && hits == ch.c.Nth {
 			ch.kill()
+		}
+		if ch.c.SlowCommit {
+			<-ch.hold.Triggered()
+			ch.holdCommit()
 		}
 	}
 }
@@ -291,6 +322,9 @@ type reports struct {
 	inFlight int // -1 for none
 	killed   bool
 	done     bool
+	// output is the tail of a child's output when it finished without
+	// reaching its point, for the not-reached verdict.
+	output string
 }
 
 func readReports(r io.Reader) reports {
@@ -345,8 +379,17 @@ func runChild(t *testing.T, v volume, c crashCase) (reports, error) {
 			return reports{}, fmt.Errorf("child reached the hook but did not die by SIGKILL: %v\n%s", waitErr, out.String())
 		}
 	case rep.done && waitErr == nil:
+		rep.output = lastBytes(out.String(), 4096)
 	default:
 		return reports{}, fmt.Errorf("child failed: %v\n%s", waitErr, out.String())
 	}
 	return rep, nil
+}
+
+// lastBytes is the last n bytes of s.
+func lastBytes(s string, n int) string {
+	if len(s) > n {
+		return "..." + s[len(s)-n:]
+	}
+	return s
 }

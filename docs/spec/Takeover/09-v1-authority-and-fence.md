@@ -268,6 +268,10 @@ authorization:Artifact`, with `Target = vm:uuid || launch:NodeLaunch`.
   A descriptor's first byte is its SuccessorDescriptor tag; tag 1 must decode as
   exactly one Authority, tag 2 is at most 65,536 bytes and is compared byte for
   byte with the descriptor resolved from the Plan by the emergency codec.
+  In a form-2 request `run` is the Plan's `run` and `recovery` is the Plan's
+  `transition`, the emergency's per-attempt identifier, as the attempt UUID is
+  in form 1 (delegated default of task e65, 2026-12-19, accepted in review;
+  the owner may override).
 
 `Authority`, `Artifact` and `NodeLaunch` are the Journal format and Emergency
 format schemas; `ObjectRef`, `PredecessorAuthority` and `ProspectiveRef` are

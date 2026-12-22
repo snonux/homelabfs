@@ -82,6 +82,18 @@ Task a65, 2026-12-18, cloud container (`uname -n`: `vm`), on main at
   kills at the first one reached while a client's mutating command is sent
   and not acknowledged (plan 4.2: the waiting command is not acknowledged);
   `verdict` fails it if nothing was in flight.
+- **Held commit (task l65).** Both hard-limit cases (`SlowCommit`) hold
+  each commit at `commit-meta` until the worker reaches the hard-limit
+  wait with it pending; a hit that is passed lets the held commit go and
+  holds the next. Before l65 a 20 ms sleep at `commit-pages` let the
+  commit finish first when the worker was slow (a loaded host), so the
+  case ended without reaching its point. `commit-meta` is after the index
+  transaction, so the worker's own index writes (a reclaim's) never wait
+  for the held commit. A workload that ends without the point lets the
+  commit go and fails as not reached. `TestHardLimitUnderLoad` runs both
+  cases with the worker slowed to 30 ms per apply (red before l65) and an
+  unreachable hit (must end, not reached). A not-reached verdict quotes
+  the end of the child's output (a refused reuse names its reason there).
 - **Time.** The table (62 cases since g65, parallel) runs in about 6 s
   without `-race`; `TestCrashSeeds` runs 200 seeds (plan 4.4; none under
   `-short`), 18 to 22 s on the 4-CPU cloud container without `-race`
@@ -125,6 +137,19 @@ point leaves the same state as a kill at the point before it.
 | Origin source (resync temp and rename, quarantine and torn renames) | `segment/origin_source_*` | replication origin | - | none: this is replication, not the service (`origin_source_*_test.go`) |
 | Daemon files (`node.json`, `volume.json`, `fixture.json`; `workspaces/<uuid>/...` roots; replication journal root) | `writeNewJSON`: create O_EXCL, write, fsync, dir sync. `createPrivate`: mkdir, syncs | `inspectVolume` and `checkNode` at every serve | `initVolume` writes `volume.json` last, after the durable `VOLUME_INIT`. A kill before that leaves no volume: serve refuses, and so does a new Initialize on the preserved partial directory. Initialize had not returned, so nothing was acknowledged and no volume exists; g65 counts this refusal as correct, not as a finding. A leftover partial `workspaces/<uuid>` is never read, because the next start makes a new one | none in this harness, which serves through `fsservice.New`, not the daemon. The daemon's own child-kill test is `daemoncli/crash_test.go` |
 | Lifecycle lock | `flock` on `volume.json`; no file is created | - | the kernel releases it at the kill | - |
+
+### Emergency control files (task e65, EW1b)
+
+Outside the journal and outside this harness; the daemon-level crash cases
+come with the commits that write (plan section 4). State after C5:
+
+| File kind (path) | Steps | Read at open by | Short, empty, torn or missing | Crash case |
+|---|---|---|---|---|
+| Admin audit file, `EmergencyEvent` lines (C1, written by C5) | append, fsync (`AuditLog.RecordLine`): `requested` before the effect | `admin.OpenAudit` validates every line | a torn or malformed last line refuses the reopen, as for the other line kinds | `TestAuditReopenValidatesEmergencyLines` |
+| Binding file (C2) | written by the operator, never by the daemon | `hostreg.LoadBinding` at startup | any defect refuses the start | `TestEmergencyControlRefusesStart` |
+| Host store `objects/`, `CURRENT`; audit store `objects/`, `FRONTIER` (C2) | none: the daemon opens them read-only | `registry.Open` | missing pointers: not enrolled, start refused. CURRENT one record behind: pending, left pending. Anything else: continuity lost, start refused. Files unchanged in every case | `TestEmergencyControlRefusesStart`, `TestEmergencyControlPendingPublishStaysPending`, `TestOpenRefusesWithoutWriting` |
+| Boot witness (`<witness>/BOOT`, `BOOT.tmp`) (C3) | `hostreg.WriteWitness`: temp create and truncate, write, fsync, rename, dir sync; only when the decision's witness differs | `hostreg.ReadWitness` in the boot gate, before any listener | missing, torn or noncanonical: the boot refuses. A leftover `BOOT.tmp` is never read and is truncated by the next write | `TestWitnessPersistedBeforeActing` (stop before create, sync and rename: the old witness stays), `TestBootGateRefuseOpensNoListener` |
+| Approval replay (`<witness>/approvals/<nonce>`, `ORDINAL`, `ORDINAL.tmp`) (C5) | `hostreg.ReplayStore.Consume`: exclusive create, write, fsync, dir sync; then the pointer by temp, fsync, rename, dir sync; both before the effect | `ReplayStore.Load` when the admin socket is built | a record above the pointer counts as consumed; anything missing, torn or noncanonical refuses apply, not the start | `TestReplayStoreCrashPoints`, `TestReplayRecordSyncedBeforeEffect` |
 
 ## Storage step S5 cases (task k55 part 1)
 
@@ -367,6 +392,15 @@ cases (see [Durability](../spec/Durability.md#interrupted-segment-rotation-task-
 - The progress cases plant the state that each publication step leaves
   behind. They do not kill a real publication, since only `SuspendRestart`
   publishes.
+- l65: the S5 cases `recover.redo-write` and `recover.redo-committed`
+  at cut 13 missed their point under load at `fce2f7cf` (before f5262d2,
+  608f76b and 4c23f9a changed the redo over payloads the killed run had
+  already changed). At `07c1ea2` none missed in over 200 loaded runs, nor with
+  any commit of the first child delayed (2 to 300 ms, commits 1 to 6) or
+  its kill delayed (1 to 100 ms). A redo can still refuse a reuse by
+  design (a block a lost interval changed in part), and which interval is
+  lost depends on commit timing; if they miss again, the verdict now shows
+  the refusal reason.
 - S5: pre-image logs, the flusher's own points and C7/C8 do not exist yet
   (S5 plan status), so their points of plan 6.3 have no case. The
   simulator way (a) with an index model that loses its last commit (plan

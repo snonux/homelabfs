@@ -292,9 +292,9 @@ class Memory(unittest.TestCase):
         cases = {
             'guest running': (snap('B guest'), 'hfs-test0 is not stopped'),
             'Rocky running': (snap('A'), 'vmm contexts exist: rocky'),
-            'vmm context': (snap(sections={'vmm': ['hfs-test0']}), 'vmm contexts exist'),
-            'zq3 launch': (snap(sections={'daemons': [' 77 bhyve: hfs-zq3-r1']}), 'run daemon or hfs-zq3'),
-            'run daemon': (snap(sections={'daemons': [' 78 homelabfs nfs-serve --config /var/tmp/hfs-nfs7-x/w6/config.json']}), 'run daemon'),
+            'vmm context': (fx.FAULTS['snapshot: a vmm context for hfs-test0'](snap()), 'vmm contexts exist'),
+            'zq3 launch': (fx.FAULTS['snapshot: a zq3 launch'](snap()), 'run daemon or hfs-zq3'),
+            'run daemon': (fx.FAULTS['snapshot: a run daemon'](snap()), 'run daemon'),
             'swap': (snap(swap=10), 'swap in use'),
             'memory': (snap(sysctl=LOW), '< 13 GiB'),
         }
@@ -419,7 +419,26 @@ if data:
     if kind is None:
         kind = 'heredoc:' + data.decode(errors='replace').splitlines()[0]
 with open(T + '/ssh.log', 'a') as f:
-    f.write(json.dumps({'host': host, 'cmd': cmd, 'stdin': kind}) + '\n')
+    f.write(json.dumps({'host': host, 'cmd': cmd, 'stdin': kind,
+                        'sha': hashlib.sha256(data).hexdigest() if data else None,
+                        'state': open(T + '/harness/state').read() if os.path.exists(T + '/harness/state') else None}) + '\n')
+# The whole-chain test (B7): while the hosts are in the state the recordings
+# were made in (harness/start), a recorded answer wins; a tool's apply (other
+# than pin-check's marker) moves the hosts to a new state. harness/ is the
+# harness's bookkeeping, never an answer (nfs7_fakescan.HARNESS_FILES).
+if os.path.exists(T + '/recorded.json'):
+    state = open(T + '/harness/state').read()
+    if state == open(T + '/harness/start').read():
+        for a in json.load(open(T + '/recorded.json')):
+            if a['host'] == host and a['cmd'] == ' '.join(cmd.split()) \
+                    and (a['sha'] == (hashlib.sha256(data).hexdigest() if data else None)):
+                sys.stdout.write(a['out'])
+                sys.exit(a['rc'])
+    step = open(T + '/harness/step').read()
+    if ' -- ' in cmd and '--apply' in cmd.split() and cmd.split(' -- ', 1)[1].split()[0] != 'pin-check' \
+            and not state.startswith('in %s, ' % step):
+        # One state per apply from its first change on: poll order never splits it.
+        open(T + '/harness/state', 'w').write('in %s, from %s %s on' % (step, kind, cmd.split(' -- ', 1)[1].split()[0]))
 args = cmd.split(' -- ', 1)[1].split() if ' -- ' in cmd else []
 apply = '--apply' in args
 st = T + '/state/'
@@ -436,9 +455,11 @@ if kind == 'nfs7-rocky.sh' and os.path.exists(T + '/rocky-unreachable'):
     sys.exit(255)  # ssh: Rocky cannot be reached
 if kind == "heredoc:echo '== vm list'; vm list" and os.path.exists(T + '/snap-fails'):
     sys.exit(255)  # ssh: the f3 snapshot cannot be read
-if os.path.exists(T + '/real') and kind in ('nfs7-serve.sh', 'nfs7-client.sh', 'homelabfs.bin', 'nfs7-client.py'):
+if (os.path.exists(T + '/real') and kind in ('nfs7-serve.sh', 'nfs7-client.sh', 'homelabfs.bin', 'nfs7-client.py')) or \
+        (os.path.exists(T + '/real-net') and kind == 'nfs7-net.sh' and args):
     # Real hosts' state (r3 W4): the tool runs in its host's fake root, and
     # staging writes there, so a dry run sees only what earlier applies left.
+    # real-net (B7): nfs7-net.sh runs too, on a fake f3 built from evidence.
     import re, subprocess
     side = 'rocky' if kind.startswith('nfs7-client') else 'f3'
     root = open(T + '/root-' + side).read().strip()
@@ -552,13 +573,27 @@ sys.exit(0)
 FAKE_SSH = FAKE_SSH.replace('PYTHON', sys.executable, 1)
 
 FAKE_VMS = r"""#!/bin/sh
-printf '{"host": "local", "cmd": "vms.sh %s", "stdin": null}\n' "$*" >> "$T/ssh.log"
+state=; [ -e "$T/harness/state" ] && state=$(cat "$T/harness/state")
+printf '{"host": "local", "cmd": "vms.sh %s", "stdin": null, "state": "%s"}\n' "$*" "$state" >> "$T/ssh.log"
+# The whole-chain test (B7): an approved action moves the hosts to a new state.
+case "$*" in --approved-action*)
+	if [ -e "$T/harness/state" ]; then
+		case $state in "in $(cat "$T/harness/step"), "*) ;; *) printf 'in %s, from vms.sh %s on' "$(cat "$T/harness/step")" "$2" > "$T/harness/state" ;; esac
+	fi ;;
+esac
 case "$*" in
 "--approved-action stop-rocky") cp "$T/snap-stopped" "$T/snap" ;;
 "--approved-action start-rocky") if [ -e "$T/state/nic" ]; then cp "$T/snap-C" "$T/snap"; else cp "$T/snap-running" "$T/snap"; fi ;;
 "--approved-action start-guest0") cp "$T/snap-guest" "$T/snap" ;;
 "--approved-action stop-lab") cp "$T/snap-stopped" "$T/snap" ;;
 esac
+# real-net (B7): the fake f3's own `vm list` follows the stop and the start.
+if [ -e "$T/real-net" ]; then
+	case "$*" in
+	"--approved-action stop-rocky") cp "$T/f3-fake/vm-list-stopped" "$T/f3-fake/vm-list" ;;
+	"--approved-action start-rocky") cp "$T/f3-fake/vm-list-running" "$T/f3-fake/vm-list" ;;
+	esac
+fi
 exit 0
 """
 
@@ -968,9 +1003,9 @@ class Preflight(unittest.TestCase):
                                        'kstat.zfs.misc.arcstats.size': 527494912}),
             'already in f3 routes': fx.vary(f3, add={'routes': [fx.NOT_RECORDED['route hfsnfs'].rstrip()]}),
             'network1 keys': fx.vary(f3, sections={'rocky.conf': fx.section(fx.f3_c(), 'rocky.conf')}),
-            'hfs-nfs7-old: not a run directory name': fx.vary(f3, add={'run dirs': ['/var/tmp/hfs-nfs7-old']}),
+            'hfs-nfs7-old: not a run directory name': fx.FAULTS['f3: a run directory with another name'](f3),
             'replication is not DONE': fx.vary(f3, sections={'zrepl': fx.section(outage, 'zrepl')}),
-            'listens on 32049': fx.vary(f3, sections={'sockstat': [fx.NOT_RECORDED['sockstat daemon'].replace('@PID@', '1').rstrip()]}),
+            'listens on 32049': fx.FAULTS['f3: a daemon on the plan port'](f3),
         }
         for msg, text in bad.items():
             with self.subTest(msg):
@@ -981,7 +1016,7 @@ class Preflight(unittest.TestCase):
         (b.t / 'f3').write_text(f3)
         p = b.run('w0_checks "$T/f3" "$T/r" 1; echo rc=$?')
         self.assertIn('iormesh-check is not clean', p.stdout)
-        (b.t / 'r').write_text(fx.vary(rocky, add={'nfs mounts': ['/mnt 10.0.0.1:/x nfs']}))
+        (b.t / 'r').write_text(fx.FAULTS['rocky: an NFS mount'](rocky))
         self.assertIn('Rocky has an NFS mount', b.run('w0_checks "$T/f3" "$T/r" 0').stdout)
 
 

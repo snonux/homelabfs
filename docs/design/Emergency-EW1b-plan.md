@@ -13,8 +13,8 @@
 
 ## 0. Status and scope
 
-Task e65, 2026-12-18, cloud container (`uname -n`: `vm`), on main at `1c1c1d63`. Plan only:
-nothing here is implemented, nothing ran on the lab.
+Task e65. Status 2026-12-19: C1-C5 built, off by default, never run on the lab. C6-C9 not written:
+they wait for the broker's file store (W9), C9 also for Q1. See [wiring](../spec/Emergency-daemon-wiring.md).
 
 Source: the EW1 row of `REPORT.md` on branch
 `origin/plan-report/20261213-emergency-membership-split` (section 2.2, "Post-zq3 stubs"): *wire
@@ -568,6 +568,14 @@ owner may override any of them.
     key, and [Storage-crash-harness](Storage-crash-harness.md) for its files. The README status
     paragraph changes only when the first effect is reachable in the daemon (C5), by replacing
     text.
+13. **Where does the daemon get its launch ID?** (found by C3; owner default 2026-12-18.)
+    *Default:* only from the key `all_origin_emergency_launch_id`, absent by default. With the
+    boot-gate key and no valid ID the gate refuses by name ("no launch id configured") before
+    any listener; never the hostname, the machine ID, a PID or another file. C3 also adds
+    `members` to the binding. Detail: [wiring](../spec/Emergency-daemon-wiring.md).
+14. **C4 needs three format decisions** (found 2026-12-18): one attestation for several old
+    launches, the cluster guard from per-VM tombstones, the form-2 `run`/`recovery` pins.
+    *Decision (2026-12-19):* fail-closed default for each, implemented. Detail: wiring, C4.
 
 ## 7. Gaps of this plan
 

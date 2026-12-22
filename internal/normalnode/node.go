@@ -36,7 +36,38 @@ type Config struct {
 	// Replication is the all-origin wiring (R11). Its zero value is off: no
 	// replication service is built and startup is unchanged.
 	Replication ReplicationConfig
+	// Emergency is the emergency boot gate (EW1b C3). Nil, the default,
+	// changes nothing. Set, Start calls it once the incarnation is fixed
+	// and before any replication state or listener exists; an error
+	// refuses the start. It needs a Normal endpoint.
+	Emergency EmergencyGate
 }
+
+// EmergencyGate decides the boot of one lifetime from evidence it loads
+// itself. Whatever it must persist is durable when it returns.
+type EmergencyGate func(ctx context.Context, self cluster.Identity) (*EmergencyBoot, error)
+
+// EmergencySessions pins or revokes a peer's sessions at the endpoint.
+type EmergencySessions interface {
+	Revoke(peer fsapi.UUID)
+	ExpectIncarnation(peer, incarnation fsapi.UUID) error
+}
+
+// EmergencyBoot is a boot the gate did not refuse.
+type EmergencyBoot struct {
+	// Active: an emergency is active. This lifetime installs no normal
+	// authority, at startup or later, so it is never READY and dials nobody.
+	Active bool
+	// Authorizer wraps the lifetime's normal Authorizer; the result is the
+	// endpoint's Authorizer.
+	Authorizer func(normal transport.Authorizer) (transport.Authorizer, error)
+	// Install runs after the endpoint exists and before it listens.
+	Install func(sessions EmergencySessions) error
+}
+
+// ErrEmergencyActive refuses a normal authority while the emergency boot
+// gate found an active emergency.
+var ErrEmergencyActive = errors.New("normalnode: the emergency boot gate found an active emergency; no normal authority in this lifetime")
 
 // Node holds exclusive incarnation admission until sockets and attached services
 // have drained. Every fresh lifetime starts RECOVERING; this API exposes no gate
@@ -57,6 +88,9 @@ type Node struct {
 	services    []io.Closer
 
 	formationMu sync.Mutex // serializes the formation steps (W1)
+
+	emergencyActive bool                 // EmergencyBoot.Active: no normal authority
+	authorizer      transport.Authorizer // what the endpoint was built with
 
 	installMu     sync.Mutex // serializes InstallAuthority
 	authorityFile string
@@ -90,6 +124,16 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 		return nil, err
 	}
 	n := &Node{lifetime: lifetime}
+	var boot *EmergencyBoot
+	if cfg.Emergency != nil {
+		if boot, err = cfg.Emergency(ctx, lifetime.Identity()); err == nil && (boot == nil || boot.Authorizer == nil || boot.Install == nil || !cfg.Transport.Normal) {
+			err = fmt.Errorf("the emergency boot gate needs a normal endpoint and a complete decision")
+		}
+		if err != nil {
+			return nil, errors.Join(err, n.Close())
+		}
+		n.emergencyActive = boot.Active
+	}
 	if err = n.startReplication(ctx, cfg.Replication, registry.Cluster(), cfg.ControlDir); err != nil {
 		return nil, errors.Join(err, n.Close())
 	}
@@ -99,10 +143,21 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 	if err = n.normalAuthorizer(&cfg.Transport); err != nil {
 		return nil, errors.Join(err, n.Close())
 	}
+	if boot != nil {
+		if cfg.Transport.Authorizer, err = boot.Authorizer(cfg.Transport.Authorizer); err != nil {
+			return nil, errors.Join(err, n.Close())
+		}
+	}
+	n.authorizer = cfg.Transport.Authorizer
 	cfg.Transport.Registry, cfg.Transport.Identity = registry, lifetime.Identity()
 	n.endpoint, err = transport.New(cfg.Transport)
 	if err != nil {
 		return nil, errors.Join(err, n.Close())
+	}
+	if boot != nil {
+		if err = boot.Install(n.endpoint); err != nil {
+			return nil, errors.Join(err, n.Close())
+		}
 	}
 	if err = n.endpoint.Listen(ctx); err != nil {
 		return nil, errors.Join(err, n.Close())
@@ -162,6 +217,9 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 	}
 	if err := n.startDelivery(c.Delivery); err != nil {
 		return err
+	}
+	if n.emergencyActive {
+		return nil // no normal authority in an active emergency: unready
 	}
 	authority, ok, err := LoadAuthorityFile(c.AuthorityFile)
 	switch {

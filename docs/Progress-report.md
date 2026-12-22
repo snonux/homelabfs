@@ -7,11 +7,12 @@
 > progress next; Check log. This summary is not normative; the text below
 > decides.
 
-Kept by the observer session; checked every 30 minutes and committed when it
-changes.
-Last update: 2026-12-19 03:05Z. Sources: README, `docs/Direction.md`, the zq3
-run records, task notes and git. Run results are as recorded there, not
-re-verified by the observer.
+Kept by the observer session; driven by worker/reviewer completion events, checked
+every 30 minutes during an active lab window and less often otherwise; committed
+when it changes.
+Last update: 2026-12-20 09:42Z (planning/task cleanup, no new run). Sources:
+README, `docs/Direction.md`, the zq3 run records, task notes and git. Run results
+are as recorded there, not re-verified by the observer.
 
 ## Verdict
 
@@ -38,7 +39,7 @@ This gives up finished 9p work to avoid more of it.**
 | zq3 never reached | T5; stronger proof for T11 |
 | Distributed parts in the default daemon | None |
 | Distributed parts behind the off-by-default switch | Sessions, READY, session carrier, role constructors; three nodes writing together work in simulation (R20), asynchronous delivery (R21), readiness and restart (R22); never on the lab |
-| Open tasks | about 65 (not a progress measure, per Direction.md) |
+| Open tasks | 31 pending in `ask list`, 14 ready after the 12-20 cleanup; further pending dependencies remain (counts are not a progress measure) |
 
 ## Overall estimate
 
@@ -172,8 +173,9 @@ observer's judgement (2026-12-18), not a measurement.
     old "ready" status after the owner's authority changed. That is fixed. Open: a fresh start has no defined way to become ready yet;
     zz4 must settle that first.
   - zz4 (W1, wiring into the daemon): first slice merged, with an explicit
-    first-start rule. `z45` (confirmed first start) is merged too; `055`
-    (half-formed groups) and `155` (settings) are merged, off by default. Then `255` and `355`.
+    first-start rule. `z45` (confirmed first start), `055` (half-formed groups),
+    `155` (settings), `255` and `355` are merged. Parent y45 closed on 12-20;
+    native recovery proof remains in `105` + `s15` -> `205`.
 
 **Known gaps:**
 - Since 2026-12-16, kernel, podman and crun updates are held on Rocky and all
@@ -190,11 +192,21 @@ observer's judgement (2026-12-18), not a measurement.
 
 ## What would show real progress next
 
-1. Saving that no longer
-   slows down as data grows (storage step S4), and the remaining
-   NFS tasks (`955`); then the NFS gate on the lab (`b55`).
-2. The rest of W1 wired into the daemon, still off by default.
-3. Replication running between the three lab guests.
+1. Merge `n65`, finish `955` and `a55`, then pass the NFS gate (`b55`); remove
+   the frozen 9p path promptly afterwards (`d55`). S5/S6 do not gate `b55`.
+2. Run the native recovery chain `105` + `s15` -> `205`, leading to replication
+   and recovery between the three lab guests. The W1/y45 implementation parent
+   is complete, but that is not native evidence.
+3. Finish `m65` -> `q65`, then the FreeBSD/ZFS power-cut proof `o55` before
+   canaries. Keep the ready CSI/snapshot tail (`ur3`, `t15`) moving in
+   non-conflicting off-lab capacity.
+
+Planning cleanup (Paul, 2026-12-20): closed satisfied parent tasks `y45`, `4r3`,
+`5r3`, `7r3`, `dr3`, `er3`, `fr3`, `gr3` and `hr3`; deleted duplicate `o65`
+while keeping its fix inside `n65`; encoded the lane dependencies and cleared
+six stale started markers with handoffs. No code or lab state changed. The 41%
+estimate is unchanged because this produced no new implementation or run
+evidence.
 
 **Warning sign:** the NFS front end growing into a second 9p project: special
 kernel changes, its own cache protocol, or several correction rounds without a
@@ -328,3 +340,8 @@ working mount.
 | 12-19 01:35 | S6a merged (trim of old journal history, off by default; refuses on any mismatch; not for use outside tests until S6b); lab fix for W5b in review round 3; e65 paused | weekly usage about 95%: no lab attempt before Paul's reset | told the main agent to spend the rest on the lab fix and S6a |
 | 12-19 02:09 | lab fix for W5b merged after review round 3 (private card left alone by NetworkManager, startup check, undo of attempt 5's leftovers, W0 reads what later steps need); S6a's test run green (agent's report; one known load-sensitive test, l65) | **paused for the weekly usage reset** (about 95% used); no cloud session running; lab in attempt 5's recorded state | next after the reset: undo dry run and apply, W0 a sixth time, then the window |
 | 12-19 03:05 | resumed at 02:39Z after Paul's usage reset (pacing dropped on his word). Preview of the undo of attempt 5 on the real hosts stopped, nothing applied: the undo tool's status check always fails while the second network card exists. S6b plan: first safety review sent it back (5 points). e65: three missing tests | **lab tools, sixth stop in a row on a tool fault** (W0, W0, W4, W0, W5b real difference, undo preview). Each is new and none applied anything wrongly, but the tools keep meeting states their tests never built | fix (B7) in the cloud; I ask for the undo and all later steps to be run end to end against attempt 5's recorded state before the next real preview |
+| 12-19 04:05 | merged: emergency mode wiring C1 to C5 (e65, off by default; C6 to C9 wait for a part not built yet) and the S6b plan (safety review passed in round 5; an older program version refuses storage left by an unfinished S6b restart) | lab tools: fix B7 with the end-to-end test still in work | none |
+| 12-19 04:35 | lab tools: a test now runs the whole chain (undo, W0 to W9, rollback) on attempt 5's recorded state; it found 511 commands whose answers in the tests were guesses, not recordings. This explains the six stops | my demand to record all of them read-only could not be met (only 5 are readable today) | changed: answers are mined from the evidence of attempts 2 to 5; the rest sits in a list that may only shrink and is recorded step by step in the real lab; review limited to one round plus a sample |
+| 12-19 05:35 | merged: h65 (rule that catches hand-written answers in the lab tests) and l65 (the load-sensitive crash test is steady now); S6b code at step 6; a flaky lab tool test found, fix n65 in work | lab tool fix B7: review sent it back once (cleanup and rollback must refuse to run in an undo folder) | none |
+| 12-19 08:05 | S6b code complete on its branch, safety review next; the flaky lab test (n65) turned out to be a real timing fault in the serving script that W6 to W8 would have hit | **loop cut**: lab tool fix B7 passed review at 05:53Z, then waited 3.5 h on an argument between its tests and the rule against hand-written test answers (h65) | B7 merges with the rule unchanged and a visible exceptions list; rule hardening is follow-up p65 after the window; W6 onwards waits for n65, the steps before it do not |
+| 12-19 08:35 | lab tool fix B7 merged; **preview of the undo passed on the real hosts** and matches the plan, its review is running; S6b written, all planned crash cases pass, reopen work flat from 4,000 to 64,000 writes (agent's figures), safety review running | new finding q65: with trim on, the set of operation IDs is never trimmed and a long run fails with no space after about 13,000 writes; trim is off outside tests, must be fixed before it is turned on | none |
