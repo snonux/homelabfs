@@ -36,23 +36,19 @@ func (s *Service) journaledID(id fsapi.UUID) {
 	}
 }
 
-// reservedID records the operation of a reservation file. The file outlives
-// the frames of its create, and a start refuses two files with one
-// operation, so a trim must not forget it.
-func (s *Service) reservedID(id fsapi.UUID) {
-	s.ids[id] = true
-	if s.config.Storage.Trim {
-		if s.reserved == nil {
-			s.reserved = make(map[fsapi.UUID]bool)
-		}
-		s.reserved[id] = true
-	}
+// reservedID records the reservation file of id by its operation. A file
+// normally goes with its create (reservation_release.go, task vb5), but one
+// whose unlink failed can outlive the frames, and a start refuses two files
+// with one operation, so a trim must not forget it.
+func (s *Service) reservedID(op fsapi.UUID, id fsapi.ObjectID) {
+	s.ids[op] = true
+	s.reserved[op] = reservation{id: id}
 }
 
 // forgetIDs drops the operations no retained frame carries any more.
 func (s *Service) forgetIDs(dropped []fsapi.UUID) {
 	for _, id := range dropped {
-		if !s.reserved[id] {
+		if _, held := s.reserved[id]; !held {
 			delete(s.ids, id)
 		}
 	}

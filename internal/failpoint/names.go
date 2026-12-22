@@ -94,12 +94,18 @@ const (
 	// keeps index.db instead of removing it. Never enabled outside the
 	// harness's mutant test.
 	StorageIndexKeep Name = "storage.index-keep"
-	// ReservationBeforeRemove precedes the unlink of an unfinished
-	// reservation file at start (task f65); an error here refuses the start.
+	// ReservationBeforeRemove precedes the unlink of a reservation file: an
+	// unfinished one at start (task f65), one nothing needs any more after
+	// its create or at start (task vb5). An error here refuses a start and
+	// keeps the file of a create.
 	ReservationBeforeRemove Name = "storage.reservation-before-remove"
 	// ReservationAfterRemove follows that unlink, before the directory
 	// sync; an error here refuses the start.
 	ReservationAfterRemove Name = "storage.reservation-after-remove"
+	// ReservationDirSynced follows the directory sync that makes a new
+	// reservation file and every removal before it durable (task vb5): in
+	// reserve, before the create's first frame, and at start.
+	ReservationDirSynced Name = "storage.reservation-dir-synced"
 	// Files the store creates outside the journal (task g65; inventory in
 	// docs/design/Storage-crash-harness.md). All follow the step they name.
 	// StorageFormatMarker follows a root's format.json (hit 1 data, 2 journal).
@@ -225,7 +231,7 @@ var storageNames = []Name{
 	StorageOverlayBuilt, StoragePayloadWritten, StorageSumUpdated, StorageApplyMerged,
 	StorageCut, StorageCommitPages, StorageCommitMeta, StorageCommitReread,
 	StorageLayerDropped, StorageHardLimitWait, StorageIndexReset, StorageIndexKeep,
-	ReservationBeforeRemove, ReservationAfterRemove,
+	ReservationBeforeRemove, ReservationAfterRemove, ReservationDirSynced,
 	StorageFormatMarker, StorageFormatDirs, StorageIndexCreated,
 	StorageObjectDir, StorageObjectIdentity, StorageObjectPayload, StoragePayloadUnlinked,
 	StorageCommitFlushed, StorageCommitTailCovered,

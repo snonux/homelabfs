@@ -424,7 +424,8 @@ reported, not asserted (K16).
 verifies, and the in-memory history follow the retained window, not the
 history. **Still grows slowly:** the S6 restart (6 -> 19 ms) with the
 catalog itself (the index pass at reuse recounts every catalog record);
-allocations and reservation files are not trimmed at S6.
+retired allocations are not trimmed at S6 (reservation files are removed since
+task vb5).
 
 ### After storage step S6b (2026-12-19, task m65 commit 8)
 

@@ -73,7 +73,7 @@ func TestTrimmedRunPastIDBudget(t *testing.T) {
 // the reservation files and the journal after the service's floor.
 func restartSet(t *testing.T, s *Service) map[fsapi.UUID]bool {
 	t.Helper()
-	p := &Service{config: s.config, anchor: s.anchor, ids: map[fsapi.UUID]bool{}, allocations: map[fsapi.ObjectID]bool{}, releases: map[fsapi.ObjectID][]record.FrameRef{}}
+	p := &Service{config: s.config, anchor: s.anchor, ids: map[fsapi.UUID]bool{}, allocations: map[fsapi.ObjectID]bool{}, reserved: map[fsapi.UUID]reservation{}, releases: map[fsapi.ObjectID][]record.FrameRef{}}
 	if err := p.scanReservations(t.Context()); err != nil {
 		t.Fatalf("a restart refuses the reservations: %v", err)
 	}
