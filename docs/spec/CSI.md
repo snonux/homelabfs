@@ -14,9 +14,9 @@ from the 9p draft of 2026-12-13 (`SN26`). **Not in use.** The
 host side runs in the daemon since task `sa5`, off by default
 ([`nfs_csi`](Configuration.md#nfs-csi)): the [records and claims](#record-bytes-and-claim-steps)
 (`qa5`), the [host API](#host-api-security) (`ra5`) and the backend between them and the
-export (`internal/csihost`). Nothing starts the guest side: the
-[driver's CSI services](CSI-driver.md) (`internal/csidriver`, `va5`) and the node's
-mount library (`internal/nodemount`, `ua5`). The choices in
+export (`internal/csihost`). Nothing starts the guest side, the command
+[`homelabfs-csi`](CSI-deployment.md#state-of-the-command) (`sb5`): the [driver's services](CSI-driver.md)
+(`va5`) and the node's mount library (`internal/nodemount`, `ua5`). The choices in
 [Decisions](#decisions) are the defaults in force under Paul's standing rule;
 he may override each. Nothing here grants an installation, a listener, a
 credential, a VM window, a fence enrollment or a lab run. Scope is disposable

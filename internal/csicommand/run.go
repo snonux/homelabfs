@@ -6,33 +6,35 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
+
+	"github.com/container-storage-interface/spec/lib/go/csi"
+	"google.golang.org/grpc"
 
 	"git.buetow.org/homelabfs/internal/csidriver"
 	"git.buetow.org/homelabfs/internal/csihostapi"
 )
 
-// errNotBuilt ends every mode after its checks have passed.
-var errNotBuilt = errors.New("the configuration is good, but this service is not built yet")
-
 // Run runs one mode of the command until ctx ends. The log goes to stderr.
 func Run(ctx context.Context, args []string, stderr io.Writer) error {
+	log := slog.New(slog.NewJSONHandler(stderr, nil))
 	mode := ""
 	if len(args) != 0 {
 		mode = args[0]
 	}
 	switch mode {
 	case "controller":
-		return runController(args[1:])
+		return runController(ctx, args[1:], log)
 	case "node-launch":
-		return runLaunch(args[1:])
+		return runLaunch(ctx, args[1:], log)
 	case "node":
-		return runNode(args[1:])
+		return runNode(ctx, args[1:], log)
 	}
 	return errors.New("usage: homelabfs-csi controller|node-launch|node ARGUMENTS (docs/spec/CSI-deployment.md)")
 }
 
-func runController(args []string) error {
+func runController(ctx context.Context, args []string, log *slog.Logger) error {
 	c, err := parseController(args)
 	if err != nil {
 		return err
@@ -41,13 +43,19 @@ func runController(args []string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := csidriver.NewController(views); err != nil {
+	controller, err := csidriver.NewController(views)
+	if err != nil {
 		return err
 	}
-	return errNotBuilt
+	l, err := listen(c.socket)
+	if err != nil {
+		return err
+	}
+	log.Info("CSI controller service", "views", len(views), "socket", c.socket)
+	return serve(ctx, l, log, func(s *grpc.Server) { csi.RegisterControllerServer(s, controller) })
 }
 
-func runLaunch(args []string) error {
+func runLaunch(ctx context.Context, args []string, log *slog.Logger) (err error) {
 	c, err := parseLaunch(args)
 	if err != nil {
 		return err
@@ -56,17 +64,32 @@ func runLaunch(args []string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := nodes.find(c.node); err != nil {
-		return err
-	}
-	dir, err := openDir(c.install, false)
+	node, err := nodes.find(c.node)
 	if err != nil {
 		return err
 	}
-	return errors.Join(errNotBuilt, dir.Close())
+	dir, err := lockDir(c.install)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, dir.Close()) }()
+	b, err := dialBus(ctx, busSocket)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = b.Close() }()
+	self, err := os.Open("/proc/self/exe")
+	if err != nil {
+		return err
+	}
+	name, err := install(dir, self)
+	if err := errors.Join(err, self.Close()); err != nil {
+		return err
+	}
+	return launch(ctx, b, nodeArgv(name, nodes.Cluster, node), log)
 }
 
-func runNode(args []string) error {
+func runNode(ctx context.Context, args []string, log *slog.Logger) error {
 	c, err := parseNode(args)
 	if err != nil {
 		return err
@@ -79,11 +102,13 @@ func runNode(args []string) error {
 		return err
 	}
 	// It checks that the certificate is this worker's, and opens nothing.
-	if _, err := csihostapi.NewClient(csihostapi.ClientConfig{Cluster: c.cluster, Worker: c.worker, Host: c.host, Certificate: cert, ServerCA: ca}); err != nil {
+	host, err := csihostapi.NewClient(csihostapi.ClientConfig{Cluster: c.cluster, Worker: c.worker, Host: c.host, Certificate: cert, ServerCA: ca})
+	if err != nil {
 		return err
 	}
-	if _, _, err := prepareState(c.state); err != nil {
+	boot, err := csidriver.BootID()
+	if err != nil {
 		return err
 	}
-	return errNotBuilt
+	return serveNode(ctx, c, nodeParts{host: host, boot: boot, filter: guestFilter, open: openMounts}, log)
 }

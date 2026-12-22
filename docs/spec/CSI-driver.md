@@ -13,7 +13,7 @@ daemon's real backend, in one process.
 
 It holds the CSI Identity, Controller and Node services. The Node asks its host
 through `csihostapi.Client` ([host API](CSI-host-api.md)) and mounts through
-`internal/nodemount`. A caller must still supply the process, its socket, the
+`internal/nodemount`. The command supplies the process, its socket, the
 certificates and the configuration.
 
 ## What it advertises

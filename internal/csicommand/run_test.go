@@ -16,19 +16,13 @@ func TestRunRefusesWithoutAMode(t *testing.T) {
 	}
 }
 
-// Until the services are wired, every mode refuses after its checks have passed.
-func TestRunRefusesByDefault(t *testing.T) {
-	config := file(t, goodNodes)
+// Without the guest's bus the launcher installs nothing.
+func TestLaunchNeedsTheBus(t *testing.T) {
+	if _, err := os.Stat(busSocket); err == nil {
+		t.Skip("this machine has a system bus")
+	}
 	install := t.TempDir()
-	for _, args := range [][]string{
-		{"controller", "--endpoint=unix://" + filepath.Join(t.TempDir(), "s"), "--views=" + file(t, goodViews)},
-		{"node-launch", "--node=worker-a.example.invalid", "--nodes=" + config, "--install-dir=" + install},
-	} {
-		wantError(t, Run(t.Context(), args, io.Discard), "not built yet")
-	}
-	if os.Geteuid() == 0 {
-		wantError(t, Run(t.Context(), nodeArgs(t, "worker-a"), io.Discard), "not built yet")
-	}
+	wantError(t, Run(t.Context(), []string{"node-launch", "--node=worker-a.example.invalid", "--nodes=" + file(t, goodNodes), "--install-dir=" + install}, io.Discard), "system bus")
 	if left, err := os.ReadDir(install); err != nil || len(left) != 0 {
 		t.Fatal(left, err)
 	}

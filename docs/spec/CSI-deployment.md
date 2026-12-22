@@ -25,10 +25,12 @@ StorageClass, no provisioner and no Secret.
 
 ## State of the command
 
-`cmd/homelabfs-csi` over `internal/csicommand` (task `sb5`; Linux only). Built: the
-arguments, `nodes.json` and `views.json`, and every check of the credentials and the
-state directory. **Every mode then refuses:** the services are not wired yet, and
-there is no image.
+`cmd/homelabfs-csi` over `internal/csicommand` (task `sb5`; Linux only) has the three
+modes `controller`, `node-launch` and `node`, with every check named below.
+**It stages nothing yet:** the check of the guest's filter rules is not built, so
+each `NodeStageVolume` answers `guest-filter-missing` before the host is asked.
+There is no image either. It has run against stand-ins only, never against a
+kubelet, Rocky or a real host.
 
 ## Decisions
 
@@ -61,8 +63,11 @@ in the pod's cgroup when the pod stops. So the pod does not contain the driver:
 
 1. `node-launch` copies its own binary to the guest, under a name with its
    SHA-256, and looks up its worker by the node's name. An unknown node is an error.
+   It locks the directory of the binaries, so a second launcher on the node fails.
 2. It stops every unit `homelabfs-csi-node-*.service` that an earlier launcher
-   left, and waits until each is gone: two drivers cannot share the state directory.
+   left, and waits until each is `inactive` or `failed`: two drivers cannot share the
+   state directory. It does not wait until systemd forgets the unit, because that
+   keeps an ended one for as long as a mount child of it goes on.
 3. Over the system bus it asks the guest's systemd (`StartTransientUnit`) for a
    new unit `homelabfs-csi-node-<random>.service` that runs `homelabfs-csi node`.
    systemd gives it the guest's own namespaces and **a cgroup outside the pod's**.
@@ -74,14 +79,20 @@ in the pod's cgroup when the pod stops. So the pod does not contain the driver:
    unit ends by itself it exits with an error, and kubelet starts it again.
 
 If the launcher is killed, the driver goes on until the next launcher or an
-administrator stops the unit. That loses no mount.
+administrator stops the unit. That loses no mount. On its stop the driver waits 40 s
+for running calls, cancels them, and waits 15 s more. If it still does not end, the
+unit counts as `failed` while the process lives, and the lock on `mounts` keeps the
+next driver out until it is gone.
+
+The driver logs to the guest's journal alone, under the unit's name, which the
+launcher's own log says. A failed call is logged with its status, never its request.
 
 **This is a design from the documentation of systemd, not a result.** Nobody has
-run it on Rocky. Open, for the task that builds the command: that a child survives
+run it on Rocky. Open: that a child survives
 the stop of the pod and of the unit (test with a blocked `mount`); that
 systemd accepts root without capabilities on the bus; the SELinux types (`spc_t`
-for the pod, and the label that the copied binary gets), together with gate G7;
-where the driver's log goes besides the guest's journal.
+for the pod, and the label that the copied binary gets), together with gate G7.
+Old binaries stay in the guest's directory until the administrator removes them.
 
 **The pod is not a sandbox.** It has no privileged flag, no host namespace and no
 capability, but whoever can start units on the guest is root there. The
@@ -100,7 +111,7 @@ round, fails.
   "node-launch": ["node-launch", "--node=$(NODE_NAME)", "--nodes=/config/nodes.json", "--install-dir=/guest-libexec"],
   "registrar": ["--csi-address=/plugin/csi.sock", "--kubelet-registration-path=/var/lib/kubelet/plugins/csi.homelabfs.buetow.org/csi.sock"],
   "node": ["node", "--endpoint=unix:///var/lib/kubelet/plugins/csi.homelabfs.buetow.org/csi.sock", "--cluster=CLUSTER", "--worker=WORKER", "--host-api=HOST_API", "--credentials=/etc/homelabfs-csi", "--state=/var/lib/homelabfs-csi"],
-  "unit": {"Name": "homelabfs-csi-node-RANDOM.service", "KillMode": "process", "SendSIGKILL": "no", "Restart": "no", "OOMPolicy": "continue", "TimeoutStopSec": "60"},
+  "unit": {"Name": "homelabfs-csi-node-RANDOM.service", "Type": "exec", "CollectMode": "inactive-or-failed", "KillMode": "process", "SendSIGKILL": "no", "Restart": "no", "OOMPolicy": "continue", "TimeoutStopSec": "60"},
   "host_paths": {
     "/run/dbus": "node-launch: the guest's system bus",
     "/usr/local/libexec/homelabfs-csi": "node-launch: installed binaries",
