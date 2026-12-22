@@ -238,10 +238,16 @@ func (m *Manager) reload() error {
 		if r.BootID != bootID && !r.Phase.retired() {
 			r.Phase, r.Child = PhaseRebooted, ""
 			if n := len(r.Waits); n > 0 && r.Waits[n-1].Outcome != OutcomeUnmounted {
-				r.Waits[n-1].unconfirm()
-				r.Waits[n-1].Outcome = OutcomeRebooted
+				w := &r.Waits[n-1]
+				w.unconfirm()
+				w.Outcome = OutcomeRebooted
+				if d := defect(*w); d != w.Defect {
+					w.Defect, w.Unreported = d, true
+				}
 			}
-			changed = true
+			if err := save(m.c.StateDir, r); err != nil { // before it is reported
+				return err
+			}
 		}
 		for i, w := range r.Waits { // the last driver died before it could say so
 			if w.Unreported {
@@ -440,6 +446,7 @@ func (m *Manager) join(ctx context.Context, e *entry) (*child, Record, error) {
 		if n := len(r.Waits); c != nil && r.Child == "umount" && n > 0 {
 			r.Waits[n-1].Starting, r.Waits[n-1].Last = false, c.finished
 			r.Waits[n-1].LastWorked = c.known && c.code == 0
+			r.Waits[n-1].Busy = r.Waits[n-1].Busy || c.busy()
 		}
 		r.Child = ""
 		return nil
