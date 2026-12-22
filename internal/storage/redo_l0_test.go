@@ -10,7 +10,8 @@ import (
 )
 
 // redoFixture is a complete, valid redo bucket for epoch 7 with two
-// objects: x present (8192 bytes), y absent and created by the plan.
+// objects: x present (8192 bytes), y absent and created by the plan, its
+// L0 key starting with 1 as an acceptance key does.
 type redoFixture struct {
 	epoch   uint64
 	record  [32]byte
@@ -23,7 +24,7 @@ type redoFixture struct {
 }
 
 func newRedoFixture() *redoFixture {
-	x, y := objectID(20), objectID(21)
+	x, y := objectID(20), objectID(firstByte(1, 21))
 	f := &redoFixture{epoch: 7, record: [32]byte{1, 2, 3}, pass: 1}
 	f.plan = RedoPlan{Frames: 3, End: RedoEnd{Sequence: 99, Frame: [32]byte{9}, Chain: [32]byte{8}}, Objects: map[fsapi.ObjectID]*PlanObject{
 		x: {Create: -1, Reclaim: -1}, y: {Create: 0, Reclaim: -1},
@@ -121,7 +122,7 @@ func TestRedoL0Reader(t *testing.T) {
 		{name: "absent, neither created nor reclaimed", mutate: func(f *redoFixture) { f.entries[x.Allocation] = L0Entry{} }, floored: true, want: "missing payload"},
 		{name: "absent, created", mutate: func(f *redoFixture) {}, floored: true},
 		{name: "absent, reclaimed", mutate: func(f *redoFixture) {
-			f.plan.Objects[objectID(21)] = &PlanObject{Create: -1, Reclaim: 2}
+			f.plan.Objects[objectID(firstByte(1, 21))] = &PlanObject{Create: -1, Reclaim: 2}
 		}, floored: true},
 		{name: "acceptance of an object outside X", mutate: func(f *redoFixture) {
 			f.accepts[string(acceptKey(z, 0))] = acceptance{ClauseT, 1, 7}

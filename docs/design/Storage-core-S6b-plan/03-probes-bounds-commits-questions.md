@@ -276,3 +276,10 @@ in the commit that took it.
   next_floor is above its floor; the entry (`tailInterval`, 92nd apply)
   leaves such a P and `floorDue` checks it. T3 is `redo-write#last` on the
   truncate tail. No product change was needed.
+- **Telling the bucket's keys apart (code review round 2).** An L0 entry's
+  key is a raw random allocation, so one in 256 starts with `\x01` like an
+  acceptance key. `lastRedoValue` told them apart by the prefix alone and
+  counted such entries in Meta `redo-unverified`: a false report, not
+  damage. The key's length decides (16 or 25 bytes), as `loadRedo` always
+  did (`TestLastRedoCountsAcceptancesOnly`). `redo` is the only bucket S6b
+  scans whose keys are of mixed kinds; the format is unchanged.

@@ -212,11 +212,16 @@ func (s *Store) RedoUnverified() RedoUnverified {
 }
 
 // lastRedoValue is the Meta value the redo commit of epoch puts: the total
-// and the digest of every acceptance record in the bucket.
+// and the digest of every acceptance record in the bucket. The prefix alone
+// does not tell one: an L0 entry's key is a raw allocation, which can start
+// with 1 too, so the length decides, as in loadRedo.
 func (s *Store) lastRedoValue(epoch uint64) ([]byte, error) {
 	var recs [][2][]byte
 	err := s.idx.View(func(r index.Reader) error {
 		return r.Scan(index.Redo, []byte{1}, nil, maxInt, func(k, v []byte) error {
+			if len(k) != acceptKeyLen {
+				return nil
+			}
 			recs = append(recs, [2][]byte{bytes.Clone(k), bytes.Clone(v)})
 			return nil
 		})

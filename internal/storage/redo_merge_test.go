@@ -2,7 +2,9 @@ package storage
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -21,7 +23,7 @@ func tornFixture(t *testing.T, op func(*fixture) Operation, plant func(path stri
 	t.Helper()
 	f := reuseOSFixture(t)
 	f.config.Trim, f.store.config.Trim = true, true
-	x := objectID(20)
+	x := commitObject
 	f.apply(f.create("a", fsapi.Regular, x))
 	f.apply(f.write(x, 0, bytes.Repeat([]byte("A"), 100)))
 	for k := uint64(1); k <= 3; k++ {
@@ -65,7 +67,7 @@ func writeAt(t *testing.T, path string, off int64, data []byte) {
 // The cut rows (E3) redo a Truncate the killed run cut short between
 // f.Truncate and its sums: the file at the new size, the old sum.
 func TestRedoMergeRule(t *testing.T) {
-	x := objectID(20)
+	x := commitObject
 	const at = 36
 	torn := func(path string) { writeAt(t, path, 50, bytes.Repeat([]byte("B"), 10)) }
 	cases := []struct {
@@ -144,6 +146,14 @@ func TestRedoMergeRule(t *testing.T) {
 			if u := s.RedoUnverified(); u.Total != 1 || len(u.Records) != 1 {
 				t.Fatalf("report %+v", u)
 			}
+			// The redo commit's Meta value agrees with the live count.
+			raw, err := s.lastRedoValue(99)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if l, ok := decodeLastRedo(raw); !ok || l.Total != 1 {
+				t.Fatalf("last redo value %+v, want total 1", l)
+			}
 			if c.read != nil {
 				got := make([]byte, len(c.read)+1)
 				n, err := s.Read(t.Context(), x, got, 0)
@@ -160,12 +170,67 @@ func redoRecords(t *testing.T, s *Store) int {
 	t.Helper()
 	n := 0
 	err := s.idx.View(func(r index.Reader) error {
-		return r.Scan(index.Redo, []byte{1}, nil, maxInt, func(_, _ []byte) error { n++; return nil })
+		return r.Scan(index.Redo, []byte{1}, nil, maxInt, func(k, _ []byte) error {
+			if len(k) == acceptKeyLen {
+				n++
+			}
+			return nil
+		})
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return n
+}
+
+// TestLastRedoCountsAcceptancesOnly (m65 review 2, B1): the redo commit's
+// Meta value totals and hashes the acceptance records and no other record of
+// the bucket, whatever byte an L0 entry's allocation starts with (0 to 3 are
+// the first bytes of the bucket's other keys), as loadRedo reads them.
+func TestLastRedoCountsAcceptancesOnly(t *testing.T) {
+	for b := byte(0); b <= 4; b++ {
+		for _, accepted := range []int{0, 1, 2} {
+			t.Run(fmt.Sprintf("first byte %d, %d accepted", b, accepted), func(t *testing.T) {
+				x, y := objectID(20), objectID(firstByte(b, 21))
+				f := newRedoFixture()
+				f.entries = map[[16]byte]L0Entry{x.Allocation: {Present: true, Length: 8192}, y.Allocation: {Present: true, Length: 4096}}
+				f.accepts = map[string]acceptance{}
+				h := sha256.New()
+				// In key order: x's allocation is below y's.
+				for _, k := range [][]byte{acceptKey(x, 1), acceptKey(y, 0)}[:accepted] {
+					a := acceptance{ClauseT, 1, 7}
+					f.accepts[string(k)] = a
+					h.Write(k)
+					h.Write(encodeAccept(a))
+				}
+				f.count = uint64(accepted)
+				m := f.write(t, nil)
+				s := &Store{idx: m}
+				s.rd.epoch = 7
+				raw, err := s.lastRedoValue(8)
+				if err != nil {
+					t.Fatal(err)
+				}
+				l, ok := decodeLastRedo(raw)
+				if !ok || l.Epoch != 8 || l.From != 7 {
+					t.Fatalf("value %x", raw)
+				}
+				if l.Total != uint64(accepted) {
+					t.Errorf("Total %d, want %d", l.Total, accepted)
+				}
+				if !bytes.Equal(l.Digest[:], h.Sum(nil)) {
+					t.Errorf("Digest %x, want %x", l.Digest, h.Sum(nil))
+				}
+				var st redoState
+				if err = m.View(func(r index.Reader) (e error) { st, e = loadRedo(r); return }); err != nil {
+					t.Fatal(err)
+				}
+				if len(st.entries) != 2 || len(st.accepts) != accepted {
+					t.Errorf("loadRedo: %d entries, %d acceptances", len(st.entries), len(st.accepts))
+				}
+			})
+		}
+	}
 }
 
 // TestRedoRefusesMismatchAboveThisPassCut is T4 (plan section 4): within
@@ -175,7 +240,7 @@ func redoRecords(t *testing.T, s *Store) int {
 // refuses although the byte is below L0 and Lpass. The afterWrite hook
 // plants it mid-pass.
 func TestRedoRefusesMismatchAboveThisPassCut(t *testing.T) {
-	x := objectID(20)
+	x := commitObject
 	const at = 36
 	f, s, cut := tornFixture(t, func(f *fixture) Operation { return f.truncate(x, 40) }, func(string) {})
 	o := PlanObject{Create: -1, Reclaim: -1, Truncates: []PlanTruncate{{Op: at, Size: 40}}}
@@ -213,7 +278,7 @@ func TestRedoRefusesMismatchAboveThisPassCut(t *testing.T) {
 // (the pwrite landed in part). Both open: the merge accepts the block by
 // T and writes it whole from the kept bytes and the op's data.
 func TestRedoMergeLemma3Plants(t *testing.T) {
-	x := objectID(20)
+	x := commitObject
 	const at = 36
 	want := append(append([]byte{35}, bytes.Repeat([]byte("A"), 49)...), append(bytes.Repeat([]byte("B"), 10), bytes.Repeat([]byte("A"), 40)...)...)
 	plants := map[string]struct {
@@ -266,7 +331,7 @@ func TestRedoMergeLemma3Plants(t *testing.T) {
 // at pass 2 would raise the bound to 4106 and accept. (A Truncate up would
 // not do: it notes this pass's cut at the old size.)
 func TestRedoUsesTheDurableL0(t *testing.T) {
-	x := objectID(20)
+	x := commitObject
 	const at = 36
 	f, s, grow := tornFixture(t, func(f *fixture) Operation { return f.write(x, 4096, bytes.Repeat([]byte("E"), 10)) }, func(string) {})
 	o := PlanObject{Create: -1, Reclaim: -1}

@@ -127,7 +127,10 @@ func lastRedoEpoch(path string) (epoch uint64, err error) {
 // acceptance is durable, and the Truncate redone after it has cut the
 // payload to 1000 bytes and its sums (block 0 rehashed, block 1 dropped).
 // At the write's own storage.sum-updated the redone write has filled the
-// cut block again: 4096 bytes.
+// cut block again: 4096 bytes. Only the length and block 1's sum tell T3
+// from the states before it. Block 0's sum cannot in this workload: the
+// redone write merges the block from the 1000-byte file, zeros above, so
+// its sum already equals the cut block's; that check is for consistency.
 func t3State(v volume, child int) error {
 	if child != 2 {
 		return nil

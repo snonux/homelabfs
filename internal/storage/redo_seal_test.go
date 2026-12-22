@@ -14,7 +14,7 @@ import (
 func TestRedoWriteBeforeSealRefused(t *testing.T) {
 	f := reuseOSFixture(t)
 	f.config.Trim, f.store.config.Trim = true, true
-	x := objectID(20)
+	x := commitObject
 	f.apply(f.create("a", fsapi.Regular, x))
 	for k := uint64(1); k <= 3; k++ {
 		commitAt(t, f, 10*k, 10*k+5, k+1)

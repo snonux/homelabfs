@@ -21,7 +21,7 @@ func flooredReopen(t *testing.T, gone ...fsapi.ObjectID) (*fixture, *Store, Oper
 	t.Helper()
 	f := reuseOSFixture(t)
 	f.config.Trim, f.store.config.Trim = true, true
-	f.apply(f.create("a", fsapi.Regular, objectID(20)))
+	f.apply(f.create("a", fsapi.Regular, commitObject))
 	f.apply(f.create("b", fsapi.Regular, objectID(21)))
 	for k := uint64(1); k <= 3; k++ {
 		commitAt(t, f, 10*k, 10*k+5, k+2) // two creates, then k writes
@@ -53,7 +53,7 @@ func flooredReopen(t *testing.T, gone ...fsapi.ObjectID) (*fixture, *Store, Oper
 // object after it. Every other missing payload fails closed and leaves
 // the payload missing.
 func TestRecreateNeedsALaterReclaim(t *testing.T) {
-	x, b := objectID(20), objectID(21)
+	x, b := commitObject, objectID(21)
 	const at = 36
 	cases := []struct {
 		name   string
