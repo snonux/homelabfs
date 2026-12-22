@@ -560,6 +560,9 @@ move of the old README status entries into `docs/status-log/`;
 `split_doc.py verify` re-proves every split (byte-identical text, old anchors,
 links of every doc that cites it) and `summary_blocks.py verify` that the v55
 summary blocks were pure insertions. These three need old commits, so they
-are run by hand, not in CI.
+are run by hand, not in CI. They prove a move, not today's text: once moved
+text is edited they fail on main, so run them in a `git worktree` at the
+commit of the move: `d6e71f7d` for the status log, `edac42d2` for the summary
+blocks, `61b6de26` for the splits of 2026-12-17.
 
 CI may build artifacts, lint the runner, and prepare test plans. Any job that runs either integration stage or live smoke stage is started by hand for one reviewed plan. There are no scheduled unattended runs of these suites.
