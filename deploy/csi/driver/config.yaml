@@ -1,0 +1,17 @@
+# No secrets. One line per worker in nodes.json, one per view in views.json, the
+# same views as in the hosts' allowlist.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: homelabfs-csi
+  namespace: homelabfs-csi
+data:
+  nodes.json: |
+    {"cluster": "${CLUSTER_UUID}", "nodes": [
+      {"node": "${WORKER_NODE}", "worker": "${WORKER}", "host_api": "${HOST_API}"}
+    ]}
+  views.json: |
+    {"views": [
+      {"volume": "${MUSIC_UUID}", "view": "music-writer", "read_only": false, "subtree": false},
+      {"volume": "${SYNC_DATA_UUID}", "view": "sync-data", "read_only": false, "subtree": false}
+    ]}

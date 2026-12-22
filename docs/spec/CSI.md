@@ -61,8 +61,8 @@ NFSv3 shapes the rest of this document in four ways:
 
 | Component | Runs | Responsibility | Never |
 |---|---|---|---|
-| Controller service | One Deployment in the canary namespace | Validates static canary PVs (`volumeHandle` = canonical volume UUID + view ID from the [canary mapping](../Canary-volumes.md)) and volume capabilities against the access modes | Creates or deletes volumes, datasets or exports (no `CreateVolume`); talks to a guest or a host API; holds host API, host admin, replication, etcd or broker credentials; submits or relays a fence |
-| Node service | DaemonSet on canary workers, one per Rocky guest | `NodeStageVolume`: one NFS mount per (volume, view) per guest; `NodePublishVolume`: bind mount into the pod target; the [umount rule](#unmounting-bounded-retry-never-forced); asks only the colocated host for readiness, the endpoint and the [RWO claim](#rwo-exclusivity-and-the-old-guest) | Mounts from any other host or the production NFS server; infers readiness from etcd, Kubernetes or a successful `mount`; forces or detaches a mount; loads a kernel module; edits firewall rules |
+| Controller service | One Deployment in the driver's own namespace ([manifests](CSI-deployment.md)) | Validates static canary PVs (`volumeHandle` = canonical volume UUID + view ID from the [canary mapping](../Canary-volumes.md)) and volume capabilities against the access modes | Creates or deletes volumes, datasets or exports (no `CreateVolume`); talks to a guest or a host API; holds host API, host admin, replication, etcd or broker credentials; submits or relays a fence |
+| Node service | DaemonSet on canary workers, one per Rocky guest; its pod starts the service as a [unit of the guest](CSI-deployment.md#the-node-service) | `NodeStageVolume`: one NFS mount per (volume, view) per guest; `NodePublishVolume`: bind mount into the pod target; the [umount rule](#unmounting-bounded-retry-never-forced); asks only the colocated host for readiness, the endpoint and the [RWO claim](#rwo-exclusivity-and-the-old-guest) | Mounts from any other host or the production NFS server; infers readiness from etcd, Kubernetes or a successful `mount`; forces or detaches a mount; loads a kernel module; edits firewall rules |
 | Host publication API | Each FreeBSD host f0–f2, beside the HomelabFS daemon | Authorizes the caller and the (worker, volume, view) association; reports per-closure ServingReady; durably records stage and publication generations and RWO claims; opens and closes the view's export; keeps an export answering while a stage record exists | Grants admin, emergency, membership, snapshot or recovery actions; admits calls on a volume the daemon has not marked ServingReady; submits a fence itself |
 
 There is no dynamic provisioning: the canary mapping creates no volumes, and
@@ -327,7 +327,7 @@ traffic to the host-only network. The node service checks before staging that
 those rules are present and refuses with `guest-filter-missing` if not
 ([hook](CSI-driver.md#the-guest-filter-check); the real check is open). It
 never installs them. A pod with `hostNetwork` or privileged rights is outside
-this protection, so the canary namespace admits none but the driver.
+this protection, so the canary namespaces admit none. The driver has its own.
 
 ## Unmounting: bounded retry, never forced
 
@@ -580,14 +580,13 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
   a page dirtied through a mapping to its periodic writeback (measured: 28.8 s
   on 7.3.4). `NodeUnstageVolume` then answers `superblock-alive` and succeeds on
   a later call. Flushing before the umount would shorten this, but can block.
-- **Pod stop kills children.** The library never kills a mount or umount
-  child, but a container runtime kills every process of a stopped pod. The
-  driver's packaging must start it, or its children, outside the pod's cgroup.
+- **Pod stop kills children.** A container runtime kills every process of a stopped
+  pod, mount children too. So the driver runs [outside the pod's cgroup](CSI-deployment.md#the-node-service): designed, not tried on Rocky.
 - The front end does not report its root `fileid`, which `Stage` must return.
 - Retired node records are never deleted; a retention rule is needed before
   long use.
-- For the driver: the command, its packaging and `CSIDriver` object, the real
-  guest filter check, and an endpoint for its metrics.
+- For the driver: the [command and image](CSI-deployment.md#what-the-command-must-provide)
+  that the manifests name, the real guest filter check, and an endpoint for its metrics.
 - A revoked view keeps its service references (lookups and cached handles)
   until its next grant or the daemon's exit, because nothing reaches the
   service while it is revoked. `Unstage` needs a way to drop them, or they
