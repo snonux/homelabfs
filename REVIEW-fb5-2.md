@@ -18,7 +18,7 @@
 | `check_links.py --live`, `check_doc_size.py --base e62cbb55`, `check_readme_size.py` | OK |
 | `doc_index.py check` | OK at 255d0990 (checked in an unpacked copy); on this branch it fails only because this file has no index line, as with earlier reviews |
 | `tools/docs` unit tests, on this branch | 62 run, 1 failure: `test_committed_index_is_current`, because of this file |
-| `go test -race`, changed packages and importers | RUNNING: the changed packages and 16 packages in all are ok so far, no race |
+| `go test -race`, changed packages and importers | passed: 60 packages with tests, no failure, no race |
 | crap-check.sh | not available here |
 
 Own tests (scratch files put in through `go test -overlay`; not committed):
@@ -148,4 +148,5 @@ Smaller:
 
 ## Verdict
 
-PASS, provisional: the rest of the race runs is still running.
+PASS. Nothing blocks slices 1 to 3 while the producer stays off and unwired. Settle
+N1 to N4 before the wiring, and N8 and N9 with the lease and the restore.
