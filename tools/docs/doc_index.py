@@ -162,6 +162,7 @@ LIVE = [
         ("docs/lab/NFS7-r3-fixes.md", "NFS7 fixes after window r3: dry runs print checks on what only an apply makes (W4-W8), W3 takes the second rocky.conf copy, W5b enp0s5f0 rename check; W0 accepts finished runs in the keep directory (B5, fill r4)."),
         ("docs/lab/NFS7-r5-fixes.md", "NFS7 fixes after window r5: NetworkManager drop-in for the private card only (B6), W5b boot-check, undo-w3 before r6, W0 reads what W5c-W9 assume on Rocky and f3 (network, services, tools, /var/tmp)."),
         ("docs/lab/NFS7-r8-jail.md", "NFS7 fill r8 (B3): the server in a VNET jail on f3 so that pf never sees its traffic; setup, isolation, self-test W1a before Rocky stops, W0 facts, assumed FreeBSD behaviour."),
+        ("REPORT-a55.md", "Worker report of task a55, fill r8 preparation (drop at merge)."),
         ("docs/Lab-readiness.md", "Plan-bound boot and restoration readiness."),
         ("docs/Lab-runner.md", "Plan-bound lab runner (hfs-lab)."),
         ("docs/FreeBSD-test-lab.md", "Disposable three-VM FreeBSD lab, memory admission and cleanup."),
