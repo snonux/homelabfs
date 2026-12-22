@@ -242,6 +242,7 @@ func (s *Server) checked(ctx context.Context, c *call) []byte {
 		s.releaseAll(ctx, s.refs.end(ids))
 		s.releaseAll(ctx, s.refs.expire())
 	}()
+	defer s.hold(c.proc)()
 	if err := s.confine(ctx, ids); err != nil {
 		return refused(c, objectStatus(err))
 	}

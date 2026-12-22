@@ -262,6 +262,13 @@ func (s *Server) lookup(ctx context.Context, c *call, e *encoder) bool {
 	// The lookup reference is kept by the drop rule (refs.go, task 265):
 	// NFS clients hold no server state, so the front end ends it itself.
 	child := res.Attr.Object
+	if s.c.View.confined() && string(name) == ".." {
+		if err := s.dotdot(ctx, dir, child); err != nil {
+			s.releaseAll(ctx, []release{{id: child, cred: c.cred}})
+			fail(e, c.proc, objectStatus(err))
+			return true
+		}
+	}
 	if err := s.keepRef(ctx, c.cred, child, dir, string(name)); err != nil {
 		e.uint32(statusOf(err))
 		s.postAttr(ctx, e, c.cred, dir)

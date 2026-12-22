@@ -100,10 +100,11 @@ newer data of another, and there is no recall. The NFS plan supports
 The records below are keyed by worker and never by owner, so enabling RWX later
 would need no placement change and no ownership move. It would need a decision by
 Paul and an application contract that says: no file written from two workers,
-no locks between workers, stale reads for the time NFS6 (`955`) measures.
+no locks between workers, stale reads for the time NFS6 (`955`) measured, confirmed between two guests.
 
 **RO beside RW.** The plan allows readers elsewhere "short delays" while one
-guest writes. The length is not measured yet, so the default (D7) refuses it:
+guest writes. `955` measured about 1 s between two mounts on one host, but
+nothing between two guests, so the default (D7) refuses it:
 while any staged mount holds a UUID RW, no other staged mount holds any view of
 that UUID, in another guest or in the same one. Several RO mounts may
 coexist while nothing holds the UUID RW.
@@ -225,10 +226,17 @@ The front end can enforce this since task `oa5` (`internal/nfsfront`:
   LINK and also COMMIT answer `NFS3ERR_ROFS`, whatever their arguments; ACCESS
   offers no write. A view that is not serving answers JUKEBOX or IO first.
 - **Subtree.** The subtree's directory is the export's `/` and its own `..`. A
-  handle of an object that is not below it at the time of the call answers
-  `NFS3ERR_STALE`, for uid 0 too. The check follows moves made through other
-  views and needs no state from before a restart. A handle from outside costs
-  one search of the subtree. FSSTAT reports the whole volume.
+  handle of an object that is not below it at any moment of the call answers
+  `NFS3ERR_STALE`, for uid 0 too; so does `..` of a directory that has left.
+  A path that keeps changing during the check answers JUKEBOX. The check needs
+  no state from before a restart. A handle from outside costs one search of the
+  subtree, on every call. FSSTAT reports the whole volume.
+- **Moves during a call.** No RENAME, REMOVE or RMDIR through a view of the same
+  `ViewSet` runs between the check of a call and its reply. A change that does
+  not come through that `ViewSet` (a FUSE mount or another server on the same
+  service, another origin of the volume) can still land there. If it moves the
+  object out of the view just then, that one call still reads or changes it
+  outside the view; the next one answers STALE.
 - **Subtree identity.** The view is bound to the directory's object, not its
   path. The host resolves the canary mapping's path once, at `Stage`; a renamed
   directory stays exported, a deleted one answers STALE.
@@ -501,11 +509,11 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 |---|---|---|---|
 | D1 | Access modes | RWO and ROX | RWX: [no recall between guests](#access-modes); the plan excludes it. RWO only: ROX costs little more once D8 is built |
 | D2 | Host API transport | mTLS on the host-only network, bound to the host's address there, on its own port; no LAN or WireGuard listener | SSH forced command: latency per call, keys in the guest. vsock: bhyve support and identity binding unproven |
-| D3 | Same-owner coupling for dependent sets | Dropped: every member ServingReady at the colocated host is enough. Colocating A stays a placement preference | Keeping it brings back the ownership move and a placement deadlock. A later task amends Volumes and Canary-volumes |
+| D3 | Same-owner coupling for dependent sets | Dropped: every member ServingReady at the colocated host is enough. Colocating A stays a placement preference | Keeping it brings back the ownership move and a placement deadlock. Volumes and Canary-volumes follow it since `za5` |
 | D4 | Is CSI required for the canary? | No for the Stage 2 baseline (bounded I/O through the real Rocky NFS mount); yes for any K01–K05 profile | Always: the baseline would wait for CSI, the host API and credentials |
 | D5 | Moving RWO off a worker that does not cooperate | (a) Not possible on shared hosts; stays blocked | (b) Design a guest-plus-host fence: the only way to complete K02, but needs a mechanism, inventory, approval and evidence, and may stop Rocky. (c) Accept host-side revocation as the fence: it proves that X's guest gets no later successful write, but its processes and cached reads go on, and the plan requires a clean unmount or a fence |
 | D6 | Who submits a fence for a CSI move | Only the HomelabFS recovery controller; CSI asks through the host API | A broker principal for the CSI controller: gives a Deployment fencing authority, and it cannot bind the request's fields |
-| D7 | RO mounts while another mount holds the UUID RW | Refused | Allow with a stated staleness bound: matches the plan; reconsider when `955` has measured it and D8 is built |
+| D7 | RO mounts while another mount holds the UUID RW | Refused | Allow with a stated staleness bound: matches the plan; reconsider when D8 is built and the bound is measured between two guests (`955`: about 1 s, on one host) |
 | D8 | RO and subtree views | Refused until the daemon serves them with the front end's enforcement (built in `oa5`), one listener per view | Guest `ro` flag and guest bind of a subtree: enforced only by the guest. One export for all views: NFS calls name no view, so the host could not tell an RO view's mutation from an RW view's |
 
 ## Open
@@ -514,6 +522,11 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
   a `ViewSet` (D8; one listener and authority per view, with
   `ViewSet.Holds` as the reclamation policy's reference check), a final
   refusal per view rather than per volume, and claim-gated admission.
+- A `ViewSet` is fixed when it is built, but `Stage` and `Unstage` open and
+  close views. The daemon needs to add and remove one while the others serve.
+- A guest that keeps using a handle from outside its subtree makes every such
+  call search the subtree. A limit or a short negative cache is worth deciding
+  before the daemon serves views.
 - **A late page can take about 30 s.** After a umount returned, Linux may leave
   a page dirtied through a mapping to its periodic writeback (measured: 28.8 s
   on 7.3.4). `NodeUnstageVolume` then answers `superblock-alive` and succeeds on
@@ -530,7 +543,7 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
   count against the volume's limits and keep unlinked files' space.
 - The host API, its record bytes, and the claim key in Coordination.
 - Who keeps a refuse-all server up when the daemon is gone.
-- NFS6 (`955`) measured about 1 s of staleness on one host; D7 can be
-  reconsidered once D8 is built. NFS8 (`b55`): G7
+- NFS6 (`955`) measured about 1 s of staleness on one host, not between two
+  guests; D7 can be reconsidered once that is measured and D8 is built. NFS8 (`b55`): G7
   (SELinux), G8 and G10 on Rocky's kernel.
 - A positive proof that an old Rocky launch ended, for K01 and D5.

@@ -15,11 +15,15 @@ import (
 //   - It remembers one edge per object: the directory it was found in, and
 //     that directory's revision. A directory's revision changes with every
 //     change of its entries, so an equal revision (one GETATTR) proves the
-//     edge; otherwise that directory is read again. Edges up to the view's
-//     directory prove the object.
+//     edge; otherwise that directory is read again.
 //   - When an edge is missing or gone (after a restart, a rename, another
-//     hard link) the subtree is searched. "Not found" is believed only if no
-//     directory read changed meanwhile.
+//     hard link) the subtree is searched.
+//   - Edges are read one after the other, so each alone proves nothing about
+//     the whole path: a second view can move things in between. An answer,
+//     "inside" or "not found", is believed only after the revisions of the
+//     directories it rests on were compared once more and none had changed.
+//     Then all its edges held at one moment during the call. Otherwise the
+//     check starts again, and after confineTries the answer is JUKEBOX.
 //
 // It uses GETATTR and READDIR only, never LOOKUP: these take no service
 // reference, so a check journals no pin. A call with a handle from outside
@@ -27,9 +31,18 @@ import (
 // limit. The checks run as uid 0, because the caller may lack permission on
 // an ancestor; the call itself runs with the caller's credentials.
 //
-// The check and the call are separate service commands. A rename through
-// another view between them takes effect after the call, as if the call had
-// come first.
+// What holds, and what does not. The check proves that the object was in the
+// view at one moment of the call, not that it still is when the call's own
+// service commands run after it. The servers of one ViewSet close that gap
+// with a shared lock (hold): no RENAME, REMOVE or RMDIR of any of them runs
+// between the check of a call and the last command that makes its reply. The
+// gap stays open for a change that does not come through the ViewSet: another
+// front end on the same service (FUSE, a Server outside the set) or another
+// origin of the volume. If such a change moves the object out of the view in
+// that gap, the call still reads or changes the object, outside the view by
+// then, once; the next call answers STALE. LOOKUP ".." is checked again after
+// it ran (dotdot), so the directory it names was in the view at one moment of
+// the call, but its attributes in the reply may be from another moment.
 
 const (
 	// maxEdges bounds the remembered edges; without one the search runs.
@@ -37,8 +50,9 @@ const (
 	// maxClimb bounds one walk over remembered edges, which concurrent
 	// renames could tie into a loop.
 	maxClimb = 1 << 12
-	// confineTries bounds how often a changing subtree is searched within
-	// one call; then the client is asked to retry (JUKEBOX).
+	// confineTries bounds how often one check starts again because the
+	// directories it read changed; then the client is asked to retry
+	// (JUKEBOX).
 	confineTries = 4
 )
 
@@ -101,52 +115,123 @@ func (s *Server) confine(ctx context.Context, ids []fsapi.ObjectID) error {
 	return nil
 }
 
-// inside returns nil if id is the view's directory or below it.
+// hold keeps the namespace changes of the other views of a ViewSet out of a
+// confined call, from its check to its reply, and the other way round. A
+// server outside a ViewSet has no lock. The service runs one command at a
+// time anyway, so waiting here costs little.
+func (s *Server) hold(proc uint32) (release func()) {
+	switch {
+	case s.moves == nil:
+	case proc == procRename || proc == procRemove || proc == procRmdir:
+		s.moves.Lock()
+		return s.moves.Unlock
+	case s.c.View.confined():
+		s.moves.RLock()
+		return s.moves.RUnlock
+	}
+	return func() {}
+}
+
+// step is a directory a proof rests on, at the revision it was read.
+type step struct {
+	dir      fsapi.ObjectID
+	revision uint64
+}
+
+// inside returns nil if id is the view's directory or was below it at one
+// moment since the call to inside.
 func (s *Server) inside(ctx context.Context, id fsapi.ObjectID) error {
+	_, err := s.locate(ctx, id)
+	return err
+}
+
+// locate is inside, and returns the directory id was in at that moment (the
+// view's directory is its own parent).
+func (s *Server) locate(ctx context.Context, id fsapi.ObjectID) (parent fsapi.ObjectID, err error) {
 	a, err := s.attr(ctx, fsapi.Cred{}, id)
 	if err != nil {
-		return err // also Stale for an object without names
+		return parent, err // also Stale for an object without names
 	}
 	if id == s.c.View.Subtree {
 		if a.Kind != fsapi.Directory {
-			return fsapi.Stale
+			return parent, fsapi.Stale
 		}
-		return nil
+		return id, nil
 	}
-	if ok, err := s.climb(ctx, id); ok || err != nil {
-		return err
+	for range confineTries {
+		found := true
+		path, err := s.climb(ctx, id)
+		if err == nil && path == nil {
+			path, found, err = s.search(ctx, id)
+		}
+		if err != nil {
+			return parent, err
+		}
+		same, err := s.unchanged(ctx, path)
+		switch {
+		case err != nil:
+			return parent, err
+		case same && found:
+			return path[0].dir, nil
+		case same:
+			return parent, fsapi.Stale
+		}
 	}
-	return s.search(ctx, id)
+	return parent, fsapi.Unavailable
 }
 
-// climb proves id over remembered edges. ok is false when one is missing or
-// gone.
-func (s *Server) climb(ctx context.Context, id fsapi.ObjectID) (ok bool, err error) {
-	for range maxClimb {
-		if id == s.c.View.Subtree {
-			return true, nil
+// unchanged reports that every directory still has the revision it was read
+// at, so all of them had it together. Nothing read proves nothing.
+func (s *Server) unchanged(ctx context.Context, path []step) (bool, error) {
+	for _, p := range path {
+		now, err := s.revision(ctx, p.dir)
+		if err != nil || now != p.revision {
+			return false, gone(err)
 		}
+	}
+	return len(path) > 0, nil
+}
+
+// dotdot checks the result of LOOKUP ".." in dir: Stale if dir is no longer
+// in the view, Unavailable (the client asks again) if it is, but in another
+// directory than parent.
+func (s *Server) dotdot(ctx context.Context, dir, parent fsapi.ObjectID) error {
+	now, err := s.locate(ctx, dir)
+	if err == nil && now != parent {
+		err = fsapi.Unavailable
+	}
+	return err
+}
+
+// climb follows remembered edges from id to the view's directory and returns
+// the directories passed, id's own first; nil when an edge is missing or
+// gone. The caller confirms the path with unchanged.
+func (s *Server) climb(ctx context.Context, id fsapi.ObjectID) (path []step, err error) {
+	for range maxClimb {
 		e, known := s.edges.get(id)
 		if !known {
-			return false, nil
+			return nil, nil
 		}
 		revision, err := s.revision(ctx, e.dir)
 		if err != nil {
-			return false, gone(err)
+			return nil, gone(err)
 		}
 		if revision != e.revision {
 			found := false
-			_, err := s.scanDir(ctx, e.dir, func(ent fsapi.DirEntry) bool {
+			revision, err = s.scanDir(ctx, e.dir, func(ent fsapi.DirEntry) bool {
 				found = ent.Object == id
 				return !found
 			})
 			if err != nil || !found {
-				return false, gone(err)
+				return nil, gone(err)
 			}
 		}
-		id = e.dir
+		path = append(path, step{dir: e.dir, revision: revision})
+		if id = e.dir; id == s.c.View.Subtree {
+			return path, nil
+		}
 	}
-	return false, nil
+	return nil, nil
 }
 
 // gone turns the error of a directory that no longer exists, or that changed
@@ -167,54 +252,38 @@ func (s *Server) revision(ctx context.Context, dir fsapi.ObjectID) (uint64, erro
 }
 
 // search looks for id in the whole subtree and remembers every edge on the
-// way. It returns Stale only when nothing it read changed meanwhile, or when
-// the view's directory itself is gone.
-func (s *Server) search(ctx context.Context, id fsapi.ObjectID) error {
-	for range confineTries {
-		if _, err := s.revision(ctx, s.c.View.Subtree); err != nil {
-			return err
-		}
-		found, settled, err := s.searchOnce(ctx, id)
-		switch {
-		case found || err != nil:
-			return err
-		case settled:
-			return fsapi.Stale
-		}
+// way. It returns the path to id as climb does or, when id is not there,
+// every directory read; nil when a directory went away or changed while it
+// was read. The caller confirms either with unchanged. The error is Stale
+// when the view's directory itself is gone.
+func (s *Server) search(ctx context.Context, id fsapi.ObjectID) (path []step, found bool, err error) {
+	if _, err := s.revision(ctx, s.c.View.Subtree); err != nil {
+		return nil, false, err
 	}
-	return fsapi.Unavailable
-}
-
-func (s *Server) searchOnce(ctx context.Context, id fsapi.ObjectID) (found, settled bool, err error) {
-	read := map[fsapi.ObjectID]uint64{}
+	var read []step
+	from := map[fsapi.ObjectID]int{s.c.View.Subtree: -1} // index in read of the directory it was seen in
 	for queue := []fsapi.ObjectID{s.c.View.Subtree}; len(queue) > 0; queue = queue[1:] {
 		dir := queue[0]
-		if _, again := read[dir]; again {
-			continue
-		}
 		revision, err := s.scanDir(ctx, dir, func(ent fsapi.DirEntry) bool {
-			found = found || ent.Object == id
-			if ent.Kind == fsapi.Directory {
+			found = ent.Object == id
+			if _, seen := from[ent.Object]; ent.Kind == fsapi.Directory && !seen {
+				from[ent.Object] = len(read)
 				queue = append(queue, ent.Object)
 			}
 			return !found
 		})
-		if found {
-			return true, false, nil
-		}
 		if err != nil {
-			// Removed or changed since its entry was read: search again.
-			return false, false, gone(err)
+			return nil, false, gone(err)
 		}
-		read[dir] = revision
-	}
-	for dir, before := range read {
-		now, err := s.revision(ctx, dir)
-		if err != nil || now != before {
-			return false, false, gone(err)
+		read = append(read, step{dir: dir, revision: revision})
+		if found {
+			for i := len(read) - 1; i >= 0; i = from[read[i].dir] {
+				path = append(path, read[i])
+			}
+			return path, true, nil
 		}
 	}
-	return false, true, nil
+	return read, false, nil
 }
 
 // scanDir reads dir at one revision, which it returns, remembers each

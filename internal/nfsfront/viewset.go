@@ -3,13 +3,16 @@ package nfsfront
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"sync"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // ViewSet is the front end of one volume with one Server per view (task
-// oa5). The servers share only the filesystem service: each has its own
-// listener, authority, connections, duplicate request cache, READDIR
+// oa5). The servers share only the filesystem service and, with a subtree
+// view, the lock that keeps moves out of its calls (confine.go): each has
+// its own listener, authority, connections, duplicate request cache, READDIR
 // cookies and references, so revoking or closing one leaves the others
 // serving. Nothing outside tests uses it yet; the daemon still runs its one
 // Server.
@@ -30,6 +33,10 @@ func NewViewSet(configs ...Config) (*ViewSet, error) {
 	}
 	v := &ViewSet{}
 	seen := make(map[*Authority]bool)
+	var moves *sync.RWMutex
+	if slices.ContainsFunc(configs, func(c Config) bool { return c.View.confined() }) {
+		moves = new(sync.RWMutex)
+	}
 	for i, c := range configs {
 		if c.Authority == nil || seen[c.Authority] {
 			return nil, fmt.Errorf("nfsfront: %w: view %d needs its own authority", fsapi.Invalid, i)
@@ -48,6 +55,7 @@ func NewViewSet(configs ...Config) (*ViewSet, error) {
 		if err != nil {
 			return nil, fmt.Errorf("view %d: %w", i, err)
 		}
+		s.moves = moves
 		v.servers = append(v.servers, s)
 	}
 	return v, nil
