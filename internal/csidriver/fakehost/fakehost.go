@@ -40,6 +40,16 @@ const (
 	Running
 )
 
+// Daemon is a real backend that takes the place of the Host's own records.
+type Daemon interface {
+	csihostapi.Backend
+	Restart()
+	Transition()
+	EndOtherBoots(boot csirecord.ID)
+	Interrupt()
+	Current(volume csirecord.ID) *csirecord.Stage
+}
+
 // Host is one worker's host.
 type Host struct {
 	t      testing.TB
@@ -57,6 +67,8 @@ type Host struct {
 	log    []string
 	boots  []csirecord.ID
 	revoke int // revocations that fail
+	daemon Daemon
+	lives  int // restarts of daemon
 
 	// Garble makes the answer of the next successful Stage unreadable.
 	Garble bool
@@ -104,11 +116,20 @@ func (h *Host) open() {
 	}
 }
 
+// Use lets d answer the requests that arrive. Faults and SetReady still work;
+// SetAnswer, Garble and EndBoot do not.
+func (h *Host) Use(d Daemon) { h.daemon = d }
+
 // Restart is a restart of the daemon: a new export authority, the same records.
 func (h *Host) Restart() {
 	h.t.Helper()
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.daemon != nil {
+		h.lives++
+		h.daemon.Restart()
+		return
+	}
 	h.auth.Incarnation[1]++
 	h.open()
 }
@@ -118,6 +139,10 @@ func (h *Host) Transition() {
 	h.t.Helper()
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.daemon != nil {
+		h.daemon.Transition()
+		return
+	}
 	h.auth.Epoch++
 	for _, s := range h.store.Stages() {
 		if err := readopt(h.store, s.Volume, h.auth); err != nil {
@@ -179,6 +204,10 @@ func (h *Host) Heal() {
 func (h *Host) Interrupt() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.daemon != nil {
+		h.daemon.Interrupt()
+		return
+	}
 	h.revoke++
 }
 
@@ -215,6 +244,10 @@ func (h *Host) EndOtherBoots(boot csirecord.ID) {
 	h.t.Helper()
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.daemon != nil {
+		h.daemon.EndOtherBoots(boot)
+		return
+	}
 	revoked := func(context.Context) error { return nil }
 	for _, s := range h.store.Stages() {
 		if s.Boot == boot {
@@ -251,6 +284,9 @@ func (h *Host) Boots() []csirecord.ID {
 func (h *Host) Current(volume csirecord.ID) *csirecord.Stage {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.daemon != nil {
+		return h.daemon.Current(volume)
+	}
 	if s, ok := h.store.Current(volume); ok {
 		return &s
 	}
@@ -299,6 +335,12 @@ func (h *Host) call(o csihostapi.Operation, boot *csirecord.ID, do func(Fault) e
 	return nil
 }
 
+func (h *Host) life() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.lives
+}
+
 func (h *Host) state() (*csirecord.Store, csirecord.Authority) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -306,10 +348,16 @@ func (h *Host) state() (*csirecord.Store, csirecord.Authority) {
 }
 
 // Status implements csidriver.Host.
-func (h *Host) Status(_ context.Context, volume csirecord.ID, view string) (r csihostapi.StatusResult, err error) {
-	err = h.call(csihostapi.OpStatus, nil, func(Fault) error {
+func (h *Host) Status(ctx context.Context, volume csirecord.ID, view string) (r csihostapi.StatusResult, err error) {
+	err = h.call(csihostapi.OpStatus, nil, func(Fault) (err error) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
+		if h.daemon != nil {
+			if r, err = h.daemon.Status(ctx, volume, view); err == nil && h.reason != "" {
+				r.Ready, r.Reason = false, h.reason
+			}
+			return err
+		}
 		r = csihostapi.StatusResult{Ready: h.reason == "", Reason: h.reason, Answer: csihostapi.AnswerRefusing, Stop: csihostapi.StopUnknown, Authority: h.auth}
 		if s, ok := h.store.Current(volume); ok && s.View == view {
 			r.Stage, r.Answer = &s, csihostapi.AnswerServing
@@ -328,7 +376,15 @@ func (h *Host) Status(_ context.Context, volume csirecord.ID, view string) (r cs
 // Stage implements csidriver.Host.
 func (h *Host) Stage(ctx context.Context, q csirecord.StageRequest) (r csihostapi.StageResult, err error) {
 	begun, checked := h.state()
-	err = h.call(csihostapi.OpStage, &q.Boot, func(f Fault) error {
+	life := h.life()
+	err = h.call(csihostapi.OpStage, &q.Boot, func(f Fault) (err error) {
+		if h.daemon != nil {
+			if f == Running && life != h.life() {
+				return errGone // one step at a time: it waits, and passes no check first
+			}
+			r, err = h.daemon.Stage(context.WithoutCancel(ctx), q)
+			return err
+		}
 		store, auth := h.state()
 		if f == Running {
 			if store != begun {
@@ -356,6 +412,9 @@ func (h *Host) Stage(ctx context.Context, q csirecord.StageRequest) (r csihostap
 // Unstage implements csidriver.Host.
 func (h *Host) Unstage(ctx context.Context, q csihostapi.UnstageRequest) error {
 	return h.call(csihostapi.OpUnstage, &q.Boot, func(Fault) error {
+		if h.daemon != nil {
+			return h.daemon.Unstage(context.WithoutCancel(ctx), q.StageRef, q.Authority)
+		}
 		store, _ := h.state()
 		return store.Unstage(context.WithoutCancel(ctx), q.StageRef, q.Authority, func(context.Context) error {
 			h.mu.Lock()
@@ -372,6 +431,10 @@ func (h *Host) Unstage(ctx context.Context, q csihostapi.UnstageRequest) error {
 // Publish implements csidriver.Host.
 func (h *Host) Publish(ctx context.Context, q csirecord.PublishRequest) (g uint64, err error) {
 	err = h.call(csihostapi.OpPublish, &q.Boot, func(Fault) (err error) {
+		if h.daemon != nil {
+			g, err = h.daemon.Publish(context.WithoutCancel(ctx), q)
+			return err
+		}
 		store, _ := h.state()
 		g, err = store.Publish(context.WithoutCancel(ctx), q)
 		return err
@@ -382,6 +445,9 @@ func (h *Host) Publish(ctx context.Context, q csirecord.PublishRequest) (g uint6
 // Unpublish implements csidriver.Host.
 func (h *Host) Unpublish(ctx context.Context, q csihostapi.UnpublishRequest) error {
 	return h.call(csihostapi.OpUnpublish, &q.Boot, func(Fault) error {
+		if h.daemon != nil {
+			return h.daemon.Unpublish(context.WithoutCancel(ctx), q.PublishRequest, q.Publication)
+		}
 		store, _ := h.state()
 		return store.Unpublish(context.WithoutCancel(ctx), q.PublishRequest, q.Publication)
 	})

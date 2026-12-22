@@ -168,11 +168,12 @@ All fields are required:
   `mountpoint`. `nfs-csi-init --config FILE --disposable-validation` makes it, once,
   with an empty record file; it refuses an existing one. It holds `records/`,
   the lock and `stop` (how the last server stopped).
-- `api_port` (1024-65535, not 2049), on `nfs_listen`'s address; `api_cert`,
+- `api_port` (1024-65535, not 2049 and not `nfs_listen`'s), on `nfs_listen`'s address; `api_cert`,
   `api_key`, `api_client_ca` (one PEM certificate).
 - `etcd_endpoints`, `etcd_ca`, `etcd_cert`, `etcd_key`: the claim store, with a
   [publication identity](Coordination.md#publication-claims-qa5) of its own. Both
-  keys must be the daemon's own files, without group or other access.
+  keys must be the daemon's own files, without group or other access; certificates
+  must belong to it or to root and be writable by nobody else.
 
 Missing or foreign records, bad files or a taken export port refuse the start. An
 unreachable etcd does not: a recorded stage answers `NFS3ERR_JUKEBOX` until its claim

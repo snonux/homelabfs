@@ -218,11 +218,11 @@ const (
 	CodeDenied  Code = "denied"  // this caller may never do this
 	CodeInvalid Code = "invalid" // the request can never work
 	CodeRefused Code = "refused" // conflicts with the records or a decision
-	// CodeUnavailable: try again later, with the identical request. As with
-	// CodeDeadline the outcome can be unknown: a claim write whose reply was
-	// lost is one of these.
+	// CodeUnavailable: try again later, with the same request under the authority
+	// that Status then reports. As with CodeDeadline the outcome can be unknown: a
+	// claim write whose reply was lost is one of these.
 	CodeUnavailable Code = "unavailable"
-	CodeDeadline    Code = "deadline" // the outcome is unknown; repeat the identical request
+	CodeDeadline    Code = "deadline" // the outcome is unknown; repeat the request likewise
 	CodeInternal    Code = "internal"
 )
 
@@ -256,6 +256,19 @@ func (e *Error) Error() string { return "csihostapi: " + string(e.Code) + ": " +
 //     that has worked, Status is not Ready (ReasonUnverified) and tries again.
 //   - The claim, and revoking an export before its claim is released:
 //     csirecord decides both.
+//   - Requests that arrive late. An Unstage or Unpublish can be carried out long
+//     after its caller gave it up, and csirecord returns the same s or g to a
+//     repeated Stage or Publish. If the guest then mounts or binds it, the late
+//     request ends it under the mount and frees the claim. The claim's safety
+//     therefore rests on two rules, each enough for this case alone. The node
+//     service mounts and binds only a generation of which it holds a live record,
+//     and never one it has already asked to end (docs/spec/CSI-host-api.md). And
+//     the Backend, before it answers a Stage or Publish with a generation that was
+//     recorded already, moves the authority: revoke, a higher epoch, readopt,
+//     grant. It also moves it at every end of a stage, whether or not the
+//     authority was ever granted. A caller therefore reads Status before each
+//     request. After Unpublish the authority may stay: a late Publish adds a
+//     record without a mount, which only the node service's rule retires.
 //   - A guest reboot. From a new boot, Stage answers other-stage and Unstage,
 //     Publish and Unpublish answer other-boot while the old boot's stage is
 //     there: csirecord compares the boot IDs. That stage ends through
@@ -274,8 +287,8 @@ func (e *Error) Error() string { return "csihostapi: " + string(e.Code) + ": " +
 //
 // If the server rejects a StageResult, for example one without a root file ID,
 // the caller gets internal although the stage exists and holds the claim.
-// Status shows it, and the identical request succeeds once the Backend returns
-// a complete result.
+// Status shows it, and a repeated request succeeds once the Backend returns a
+// complete result.
 //
 // ctx ends at the request's deadline, never because the caller went away or
 // the server stops. After it ends the Backend must return soon, but must first

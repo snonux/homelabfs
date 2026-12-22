@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"runtime/debug"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -68,6 +69,11 @@ type Config struct {
 //
 // One step runs at a time; a call that finds another running gets
 // csirecord.ErrBusy. So no Stage runs across an authority transition.
+//
+// Requests can arrive late, in any order. So a Stage or Publish that answers what
+// is recorded already moves the authority before it answers, and every end of a
+// stage moves it too: an Unstage, Unpublish or Stage that was sent before is then
+// stale (csihostapi.Backend).
 type Backend struct {
 	c    Config
 	turn chan struct{}
@@ -77,7 +83,8 @@ type Backend struct {
 
 	mu sync.Mutex
 	// installed is the authority that the export has now or, while it does not
-	// serve, will have next. Its epoch is above every one already withdrawn.
+	// serve, will have next. Its epoch is above every one that was granted or
+	// reported by Status before and is over.
 	installed csirecord.Authority
 	adopted   bool // the record, or its absence, was checked under installed
 	failed    bool // the record store failed
@@ -157,10 +164,15 @@ func (b *Backend) view() (installed csirecord.Authority, adopted, failed, broken
 	return b.installed, b.adopted, b.failed, b.broken
 }
 
-// next moves installed above every epoch the front end ever had.
+// next ends the installed authority, if it was adopted, and moves installed above
+// it and above every epoch the front end ever had. An adopted one can be in a
+// request that is still on its way, also if it was never granted.
 func (b *Backend) next(adopted bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.adopted {
+		b.installed.Epoch++
+	}
 	if last, _ := b.c.Authority.Serving(); b.installed.Epoch <= last {
 		b.installed.Epoch = last + 1
 	}
@@ -243,12 +255,13 @@ func (b *Backend) doubt(ctx context.Context, err error) {
 // denied is false if err says nothing about the claim.
 func claimState(err error) (state nfsfront.ClaimState, denied bool) {
 	switch {
+	case errors.Is(err, csirecord.ErrNoClaim), errors.Is(err, csirecord.ErrClaimFree), errors.Is(err, csirecord.ErrCorrupt):
+		// A lost claim, also one provisioned again, is no other worker's. Waiting
+		// keeps the guest's unwritten pages while an operator looks; IO would drop
+		// them.
+		return nfsfront.ClaimUnknown, true
 	case errors.Is(err, csirecord.ErrClaimHeld), errors.Is(err, csirecord.ErrClaimMismatch):
 		return nfsfront.ClaimRefused, true
-	case errors.Is(err, csirecord.ErrNoClaim), errors.Is(err, csirecord.ErrCorrupt):
-		// A lost claim is no other worker's. Waiting keeps the guest's unwritten
-		// pages while an operator looks; IO would drop them.
-		return nfsfront.ClaimUnknown, true
 	}
 	return nfsfront.ClaimUnknown, false
 }
@@ -301,8 +314,12 @@ func (b *Backend) Stage(ctx context.Context, r csirecord.StageRequest) (st csiho
 		if err := b.enterBoot(ctx, r.Boot); err != nil {
 			return err
 		}
+		_, recorded := b.current()
 		installed, _, _, _ := b.view()
 		generation, err := b.c.Records.Stage(ctx, r, installed)
+		if recorded {
+			b.ended() // it drops a stage whose claim another worker got first
+		}
 		// Whatever Stage returned, it can have left a record of a guest whose VM
 		// process has ended meanwhile.
 		over, endErr := b.endBoot(ctx)
@@ -315,6 +332,11 @@ func (b *Backend) Stage(ctx context.Context, r csirecord.StageRequest) (st csiho
 		}
 		if endErr != nil {
 			return endErr // not served; the repeated request looks again
+		}
+		if recorded {
+			if err := b.move(ctx); err != nil {
+				return err
+			}
 		}
 		if err := b.serve(); err != nil {
 			return err
@@ -331,14 +353,35 @@ func (b *Backend) Unstage(ctx context.Context, r csirecord.StageRef, a csirecord
 		if err := b.mine(r.Volume, r.View); err != nil {
 			return err
 		}
+		_, recorded := b.current()
 		err := b.c.Records.Unstage(ctx, r, a, b.revoke)
-		b.ended()
+		if recorded {
+			b.ended()
+		}
 		return err
 	})
 }
 
+// move gives the recorded stage and its publications the next authority: revoke,
+// higher epoch, readopt; the caller serves. A guest that uses the mount loses its
+// connection and repeats its calls, which are answered JUKEBOX until then. If the
+// move fails half way the export goes on waiting, and settle finishes it.
+//
+// It cannot go on without end: only a request that names the installed authority
+// gets here, and it moves that once. So a copy of it is stale, and a caller that
+// lost the reply moves it again only by asking Status and sending a new request.
+func (b *Backend) move(ctx context.Context) error {
+	b.c.Gate.set(nfsfront.ClaimUnknown)
+	b.next(false)
+	if err := b.readopt(ctx); err != nil {
+		return err
+	}
+	b.next(true)
+	return nil
+}
+
 // ended installs the next authority once no stage is left, so that a request
-// from before the end is stale.
+// from before the end is stale. The caller saw one before.
 func (b *Backend) ended() {
 	if _, adopted, _, _ := b.view(); !adopted {
 		return
@@ -355,13 +398,38 @@ func (b *Backend) Publish(ctx context.Context, r csirecord.PublishRequest) (g ui
 		if err := errors.Join(b.mine(r.Volume, r.View), b.ready()); err != nil {
 			return err
 		}
-		g, err = b.c.Records.Publish(ctx, r)
-		return err
+		before, _ := b.current()
+		if g, err = b.c.Records.Publish(ctx, r); err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(before.Publications, func(p csirecord.Publication) bool { return p.Generation == g }) {
+			return nil
+		}
+		// Without its claim the stage would not be served again after the move.
+		if err := b.verify(ctx); err != nil {
+			return err
+		}
+		if err := b.move(ctx); err != nil {
+			return err
+		}
+		return b.serve()
 	})
 	return g, err
 }
 
-// Unpublish implements csihostapi.Backend.
+// verify checks the current stage's claim, and withdraws the export if the claim
+// is denied.
+func (b *Backend) verify(ctx context.Context) error {
+	installed, _, _, _ := b.view()
+	err := b.c.Records.Readopt(ctx, b.c.Volume, installed) // the same authority: only a look
+	b.doubt(ctx, err)
+	return err
+}
+
+// Unpublish implements csihostapi.Backend. It does not move the authority: that
+// would reset the connection of every other pod whenever one ends. A Publish that
+// arrives after it only adds a record that nothing is bound under. That keeps the
+// stage from ending until the node service retires it, and exposes nothing.
 func (b *Backend) Unpublish(ctx context.Context, r csirecord.PublishRequest, publication uint64) error {
 	return b.step(func() error {
 		if err := b.mine(r.Volume, r.View); err != nil {
@@ -371,12 +439,22 @@ func (b *Backend) Unpublish(ctx context.Context, r csirecord.PublishRequest, pub
 	})
 }
 
-// Claim implements csihostapi.Backend.
+// Claim implements csihostapi.Backend. If the answer is not the claim of a
+// complete stage here, that is looked at again, alone, and acted on.
 func (b *Backend) Claim(ctx context.Context, volume csirecord.ID) (c csirecord.Claim, err error) {
 	defer b.contain(&err)
 	if err := b.mine(volume, b.c.View); err != nil {
 		return c, err
 	}
 	r, err := csirecord.ReadClaim(ctx, b.c.Claims, volume)
+	_, denied := claimState(err)
+	if cur, ok := b.current(); ok && cur.State == csirecord.Staged && (denied || err == nil && (r.Claim.Worker != b.c.Worker || r.Claim.Stage != cur.Generation)) {
+		_ = b.step(func() error { // the caller gets what was read
+			if _, adopted, _, _ := b.view(); !adopted {
+				return nil // settle looks
+			}
+			return b.verify(ctx)
+		})
+	}
 	return r.Claim, err
 }

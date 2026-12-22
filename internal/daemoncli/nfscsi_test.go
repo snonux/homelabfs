@@ -9,15 +9,18 @@ import (
 	"crypto/x509/pkix"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"math/big"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -123,6 +126,20 @@ func (r *csiRig) save() {
 	if err := os.WriteFile(r.c.NFSCSI, raw, 0o600); err != nil {
 		r.t.Fatal(err)
 	}
+}
+
+// twoCAs is a file with the client CA twice.
+func (r *csiRig) twoCAs() string {
+	r.t.Helper()
+	raw, err := os.ReadFile(r.file.APIClientCA)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	name := filepath.Join(filepath.Dir(r.c.NFSCSI), "two.crt")
+	if err := os.WriteFile(name, append(slices.Clone(raw), raw...), 0o600); err != nil {
+		r.t.Fatal(err)
+	}
+	return name
 }
 
 func (r *csiRig) init() {
@@ -340,6 +357,10 @@ func TestCSIServeSignals(t *testing.T) {
 	_ = stop()
 }
 
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
 // TestCSIServeRefusesToStart where the records or the file are not what they
 // must be, and leaves the directory as it is.
 func TestCSIServeRefusesToStart(t *testing.T) {
@@ -347,7 +368,8 @@ func TestCSIServeRefusesToStart(t *testing.T) {
 	serve := func() error {
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		defer cancel()
-		return Run(ctx, []string{"nfs-serve", "--config", r.config, "--disposable-validation"}, io.Discard, io.Discard)
+		started := writerFunc(func(p []byte) (int, error) { cancel(); return len(p), nil }) // the ready line
+		return Run(ctx, []string{"nfs-serve", "--config", r.config, "--disposable-validation"}, started, io.Discard)
 	}
 	want := func(what, text string) {
 		t.Helper()
@@ -371,6 +393,8 @@ func TestCSIServeRefusesToStart(t *testing.T) {
 		"overlaps":              func(f *csiFile) { f.Dir = filepath.Join(r.c.ControlDir, "csi") },
 		"format":                func(f *csiFile) { f.FormatVersion = 2 },
 		"exactly one PEM":       func(f *csiFile) { f.APIClientCA = f.APIKey },
+		"must hold exactly one": func(f *csiFile) { f.APIClientCA = r.twoCAs() },
+		"is nfs_listen's port":  func(f *csiFile) { f.APIPort = int(netip.MustParseAddrPort(r.c.NFSListen).Port()) },
 		"is not one for":        func(f *csiFile) { f.APICert, f.APIKey = f.EtcdCert, f.EtcdKey },
 	} {
 		if text == "incarnation or claim" { // the memory store has the right cluster; the real one takes the file's
@@ -391,13 +415,43 @@ func TestCSIServeRefusesToStart(t *testing.T) {
 		r.file = good
 	}
 	r.save()
-	if err := os.Chmod(r.file.EtcdKey, 0o640); err != nil {
+	for field, name := range map[string]string{"api_key": r.file.APIKey, "etcd_key": r.file.EtcdKey} {
+		if err := os.Chmod(name, 0o640); err != nil {
+			t.Fatal(err)
+		}
+		want("readable key", field+" must")
+		if err := os.Chmod(name, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The three CAs of this rig are one file, so the first field is named.
+	for field, name := range map[string]string{"api_cert": r.file.APICert, "etcd_cert": r.file.EtcdCert, "api_client_ca": r.file.APIClientCA} {
+		for _, mode := range []os.FileMode{0o664, 0o646} {
+			if err := os.Chmod(name, mode); err != nil {
+				t.Fatal(err)
+			}
+			want("writable certificate", field+" must")
+		}
+		if err := os.Chmod(name, 0o644); err != nil { // reading it is no harm
+			t.Fatal(err)
+		}
+	}
+	etcdCA := filepath.Join(filepath.Dir(r.c.NFSCSI), "etcd-ca.crt")
+	raw, err := os.ReadFile(r.file.EtcdCA)
+	if err != nil {
 		t.Fatal(err)
 	}
-	want("readable key", "etcd_key")
-	if err := os.Chmod(r.file.EtcdKey, 0o600); err != nil {
+	if err := os.WriteFile(etcdCA, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(etcdCA, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	r.file.EtcdCA = etcdCA
+	r.save()
+	want("writable etcd CA", "etcd_ca must")
+	r.file = good
+	r.save()
 	if err := os.Remove(filepath.Join(r.file.Dir, "records", "records")); err != nil {
 		t.Fatal(err)
 	}
@@ -485,6 +539,9 @@ func TestCSIKeyAbsentChangesNothing(t *testing.T) {
 		slices.Sort(names)
 		return slices.Compact(names)
 	}
+	// Go keeps one goroutine for good after the first signal.Notify of a process.
+	_, stopSignals := nfsServeSignals()
+	stopSignals()
 	g0, f0 := stableGoroutines(), stableFDs(t)
 
 	// Reference: the parts that nfs-serve is made of, without its wiring.
@@ -538,6 +595,152 @@ func TestCSIKeyAbsentChangesNothing(t *testing.T) {
 	}
 	if g, f := settledGoroutines(g0), stableFDs(t); g != g0 || len(f) != len(f0) {
 		t.Errorf("left: goroutines %d -> %d, files %d -> %d", g0, g, len(f0), len(f))
+	}
+}
+
+// TestCSIStopNeedsAClosedDomain: while the front end may still answer, the stop is
+// no clean one and the next daemon cannot have the records.
+func TestCSIStopNeedsAClosedDomain(t *testing.T) {
+	r := newCSIRig(t)
+	r.init()
+	h, err := openCSI(t.Context(), r.c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeStop(r.file.Dir, csihostapi.StopKilled); err != nil {
+		t.Fatal(err)
+	}
+	notClosed := errors.New("not closed")
+	if err := errors.Join(h.stopped(notClosed, false, true), h.close()); !errors.Is(err, notClosed) {
+		t.Fatal(err)
+	}
+	if _, err := openCSI(t.Context(), r.c); err == nil || !strings.Contains(err.Error(), "another daemon") {
+		t.Fatal("the lock was given up:", err)
+	}
+	if s := readStop(r.file.Dir); s != csihostapi.StopKilled {
+		t.Fatal("recorded as", s)
+	}
+	if err := errors.Join(h.stopped(nil, true, true), h.close()); err != nil {
+		t.Fatal(err)
+	}
+	if s := readStop(r.file.Dir); s != csihostapi.StopClean {
+		t.Fatal("recorded as", s)
+	}
+	if h, err = openCSI(t.Context(), r.c); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestCSIPortTakenAtStart: the export serves without the host API, which comes up
+// once its port is free.
+func TestCSIPortTakenAtStart(t *testing.T) {
+	r := newCSIRig(t)
+	r.init()
+	taken, err := net.Listen("tcp", net.JoinHostPort("127.0.0.2", itoa(r.file.APIPort)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, stop := startNFSServe(t, r.config)
+	for deadline := time.Now().Add(30 * time.Second); r.nfsStatus() != nfs3StatusIO; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) { // JUKEBOX until the backend looked
+			t.Fatal("the export does not answer")
+		}
+	}
+	if err := taken.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r.stage()
+	r.wantNFS("staged", 0)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestCSIRepeatsUnderAPod: a pod writes without a pause while Stage and Publish are
+// repeated, each of which moves the authority. Its calls see lost connections and
+// JUKEBOX, never an error, and every write that was answered is there.
+func TestCSIRepeatsUnderAPod(t *testing.T) {
+	r := newCSIRig(t)
+	r.init()
+	_, stop := startNFSServe(t, r.config)
+	staged := r.stage()
+	first := dialRPC(t, r.c.NFSListen)
+	root := first.mountRoot(t)
+	create := be32(opaque(opaque(nil, root), []byte("data")), 0) // UNCHECKED
+	create = be32(be32(create, 1), 0o644)                        // mode
+	for range 5 {
+		create = be32(create, 0)
+	}
+	body, err := first.call(100003, 3, 8, create)
+	if err != nil || len(body) < 12 || binary.BigEndian.Uint32(body) != 0 || binary.BigEndian.Uint32(body[4:]) != 1 {
+		t.Fatalf("CREATE: %v %x", err, body)
+	}
+	file := slices.Clone(body[12 : 12+binary.BigEndian.Uint32(body[8:])])
+
+	const repeats = 12
+	pod := csirecord.PublishRequest{StageRef: csirecord.StageRef{Volume: r.volume, View: r.file.View, Boot: csiTestBoot, Stage: staged.Stage}, Pod: "pod-1", Target: "/pods/1/mount", Mode: csirecord.SingleNodeWriter}
+	publish := func() {
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			var g csihostapi.PublishResult
+			pod.Authority = r.ready().Authority
+			if e := r.call(csihostapi.OpPublish, pod, &g); e == nil {
+				return
+			} else if e.Reason != "busy" || time.Now().After(deadline) {
+				t.Error(e)
+				return
+			}
+		}
+	}
+	publish()
+	before := r.ready().Authority.Epoch
+	var over atomic.Bool
+	var made atomic.Int64
+	written := make(chan int, 1)
+	go func() {
+		client := &retryingClient{t: t, addr: r.c.NFSListen, c: first}
+		n := 0
+		for ; !over.Load() || n < 100; n++ {
+			write := binary.BigEndian.AppendUint64(opaque(nil, file), uint64(n)*8)
+			stable := uint32(n % 3 & 2) // mostly UNSTABLE, some FILE_SYNC
+			write = opaque(be32(be32(write, 8), stable), binary.BigEndian.AppendUint64(nil, uint64(n)+1))
+			if s := client.status(7, write, 30*time.Second); s != 0 {
+				t.Errorf("WRITE %d answered %d", n, s)
+				break
+			}
+			made.Add(1)
+		}
+		written <- n
+	}()
+	for range repeats {
+		if again := r.stage(); again != staged {
+			t.Errorf("staged as %+v, first %+v", again, staged)
+		}
+		publish()
+	}
+	during := made.Load()
+	over.Store(true)
+	n := <-written
+	if st := r.ready(); st.Authority.Epoch < before+2*repeats || len(st.Stage.Publications) != 1 {
+		t.Errorf("epoch %d after %d: %+v", st.Authority.Epoch, before, st)
+	}
+	reader := &retryingClient{t: t, addr: r.c.NFSListen}
+	if s := reader.status(1, opaque(nil, file), 30*time.Second); s != 0 {
+		t.Fatal("GETATTR:", s)
+	}
+	for i := range n {
+		args := be32(binary.BigEndian.AppendUint64(opaque(nil, file), uint64(i)*8), 8)
+		body, err := reader.c.call(100003, 3, 6, args)
+		if err != nil || len(body) < 8 || binary.BigEndian.Uint32(body) != 0 || binary.BigEndian.Uint64(body[len(body)-8:]) != uint64(i)+1 {
+			t.Fatalf("write %d of %d is lost: %v %x", i, n, err, body)
+		}
+	}
+	t.Log(n, "writes,", during, "of them during", 2*repeats, "moves")
+	_ = reader.c.conn.Close()
+	if err := stop(); err != nil {
+		t.Fatal(err)
 	}
 }
 

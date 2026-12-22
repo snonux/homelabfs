@@ -192,10 +192,10 @@ What a view's export answers to volume calls:
 | Volume blocked for good | `NFS3ERR_IO` (`FinalRefusal`); a write admitted on a volume blocked by space gets `NFS3ERR_NOSPC` | The same; wins over JUKEBOX |
 
 The front end can answer so since task `pa5` (`internal/nfsfront/claim.go`), and
-the daemon does under `nfs_csi`. A claim key that is missing or unreadable is no
+the daemon does under `nfs_csi`. A claim that is missing, unreadable or free is no
 other worker's, so it answers JUKEBOX until an operator acts: IO would drop the
-guest's unwritten pages. If a running host learns that its claim is gone, it
-withdraws the export at once. A stage that is not complete or is ending has no
+guest's unwritten pages. If a running host learns that its claim is gone (`Stage`,
+`ClaimStatus`, a repeated `Publish`), it withdraws the export at once. A stage that is not complete or is ending has no
 mount to serve and answers IO. Each view has its own claim source, a local
 in-memory answer: current, refused, or unknown, which is also the default. A
 refused view answers IO even while its authority is revoked, and leaves the
@@ -403,7 +403,8 @@ A publication's identity is
 host allocates `g` when it durably records `P` under the current `s`.
 
 - **Publish.** An identical request for a recorded `P` under the current `s`
-  returns the same `g` and mount, with no new effect. A different `P` with the
+  returns the same `g` and mount; the host only
+  [moves the authority](CSI-host-api.md). A different `P` with the
   same target path is refused. The record is synced before the bind mount
   appears.
 - **Daemon restart or authority transition.** `s` and `g` stay valid, because
@@ -424,7 +425,8 @@ host allocates `g` when it durably records `P` under the current `s`.
 - **Unstage with live publications** of the same `s` is refused.
 - **Interrupted calls.** Every step persists its intent first, as the
   [step rule](Takeover/10-v1-controller-and-validation.md#durable-controller-state-and-resumable-steps)
-  says. A lost reply is resolved by repeating the identical request.
+  says. A lost reply is resolved by repeating the request under the
+  authority that `Status` reports.
 
 The host's bytes and step order: [Record bytes](#record-bytes-and-claim-steps). The
 node's own records are JSON files, one per target and generation

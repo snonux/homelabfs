@@ -118,7 +118,7 @@ func TestRestart(t *testing.T) {
 }
 
 // TestDeniedClaim: a claim of another worker, or one that contradicts the
-// records, answers IO; a missing claim keeps waiting. Both at a restart and when
+// records, answers IO; a missing or free claim keeps waiting. Both at a restart and when
 // a repeated Stage finds out.
 func TestDeniedClaim(t *testing.T) {
 	other := newClaims(t)
@@ -137,12 +137,37 @@ func TestDeniedClaim(t *testing.T) {
 	if _, err := theirs.Stage(t.Context(), csirecord.StageRequest{Volume: volA, View: testView, Boot: boot2, Mode: csirecord.SingleNodeWriter, Authority: a}, a); err != nil {
 		t.Fatal(err)
 	}
+	// A claim that names this worker and its record store, but a later stage.
+	older := newClaims(t)
+	ours, err := vfs.NewSimulator(vfs.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := csirecord.Create(t.Context(), ours, testCluster, tid(2), "r0"); err != nil {
+		t.Fatal(err)
+	}
+	twin, err := csirecord.Open(t.Context(), ours, older, tid(90))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := csirecord.StageRequest{Volume: volA, View: testView, Boot: boot1, Mode: csirecord.SingleNodeWriter, Authority: a}
+	s, err := twin.Stage(t.Context(), r, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := twin.Unstage(t.Context(), ref(boot1, s), a, func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := twin.Stage(t.Context(), r, a); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		name   string
 		store  csirecord.ClaimStore
 		answer csihostapi.Answer
 	}{
-		{"free claim", newClaims(t), csihostapi.AnswerRefusing},
+		{"free claim", newClaims(t), csihostapi.AnswerWaiting},
+		{"own claim of another stage", older, csihostapi.AnswerRefusing},
 		{"other holder", other, csihostapi.AnswerRefusing},
 		{"no claim", csirecord.NewMemoryClaims(testCluster), csihostapi.AnswerWaiting},
 	} {
@@ -282,6 +307,7 @@ func TestCrashAtEveryRecordStep(t *testing.T) {
 		if check(err) != nil {
 			return err
 		}
+		p.Authority = h.status().Authority // a repeated Publish moved it
 		if err := check(h.Unpublish(t.Context(), p, g)); err != nil {
 			return err
 		}

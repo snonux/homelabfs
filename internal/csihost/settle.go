@@ -93,33 +93,49 @@ func (b *Backend) settle(ctx context.Context) error {
 		_, err := b.endBoot(ctx)
 		return err
 	}
-	// Nothing of an earlier epoch may be left before the next one is granted.
-	if err := b.c.Authority.Revoke(ctx); err != nil {
+	if err := b.readopt(ctx); err != nil {
 		return err
 	}
-	b.next(false)
-	stage, staged := b.current()
-	if staged {
-		installed, _, _, _ := b.view()
-		if err := b.c.Records.Readopt(ctx, b.c.Volume, installed); err != nil {
-			state, _ := claimState(err)
-			b.c.Gate.set(state)
-			return err
-		}
+	// Before the stage counts as adopted: if the guest's process cannot be looked
+	// at, the next pass must start here again, not take the stage as settled.
+	over, err := b.endBoot(ctx)
+	if err != nil && !over {
+		return err
 	}
 	b.next(true)
-	if over, err := b.endBoot(ctx); over || err != nil {
-		return err
-	}
+	stage, staged := b.current()
 	if !staged || stage.State != csirecord.Staged {
 		b.c.Gate.set(nfsfront.ClaimRefused)
-		return nil
+		return err
+	}
+	if over {
+		return err
 	}
 	if err := b.serve(); err != nil {
 		return err
 	}
 	b.c.Log.Info("CSI stage readopted; the export serves", "volume", b.c.Volume.String(), "view", b.c.View, "stage", stage.Generation, "epoch", b.epoch())
 	return nil
+}
+
+// readopt closes the export and puts the stage, if there is one, under the
+// installed authority, which reads its claim.
+func (b *Backend) readopt(ctx context.Context) error {
+	// Nothing of an earlier epoch may be left before the next one is granted.
+	if err := b.c.Authority.Revoke(ctx); err != nil {
+		return &csihostapi.Error{Code: csihostapi.CodeUnavailable, Reason: "export-not-closed"}
+	}
+	b.next(false)
+	if _, staged := b.current(); !staged {
+		return nil
+	}
+	installed, _, _, _ := b.view()
+	err := b.c.Records.Readopt(ctx, b.c.Volume, installed)
+	if err != nil {
+		state, _ := claimState(err)
+		b.c.Gate.set(state)
+	}
+	return err
 }
 
 func (b *Backend) epoch() uint64 { installed, _, _, _ := b.view(); return installed.Epoch }

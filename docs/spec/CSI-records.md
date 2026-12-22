@@ -51,6 +51,10 @@ refused; creating one is a separate setup step.
 - **Restart.** A stage accepts calls only after readoption under the new export
   authority, which reads the claim. An unreachable store means JUKEBOX; a claim of
   another worker, or one that contradicts the records, `NFS3ERR_IO`. Records stay.
+- **Lost claim key.** A missing key, or a free claim where this host has a complete
+  stage, means JUKEBOX. Provisioning the key again does not repair that: the
+  operator must restore the old value. While the claim is free another worker
+  can take it; then this host answers `NFS3ERR_IO`.
 - **Guest reboot.** `rebooted` needs the host's own observation that the old VM
   process ended. The old `s` moves to the claim's `Unproven` list, which keeps every
   other worker out; at 128 entries this worker too. Nothing removes an entry yet:

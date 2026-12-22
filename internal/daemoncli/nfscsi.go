@@ -130,6 +130,9 @@ func loadCSI(c Config) (f csiFile, cluster csirecord.ID, err error) {
 	case f.APIPort < 1024 || f.APIPort > 65535 || f.APIPort == nfsReservedPort:
 		return f, cluster, fmt.Errorf("nfs_csi: api_port %d", f.APIPort)
 	}
+	if export, err := netip.ParseAddrPort(c.NFSListen); err == nil && int(export.Port()) == f.APIPort {
+		return f, cluster, fmt.Errorf("nfs_csi: api_port %d is nfs_listen's port", f.APIPort)
+	}
 	if err := outside(c, "nfs_csi: dir", f.Dir, true); err != nil {
 		return f, cluster, err
 	}
@@ -141,14 +144,31 @@ func loadCSI(c Config) (f csiFile, cluster csirecord.ID, err error) {
 	return f, csirecord.ID(id), nil
 }
 
-// csiPrivateKey is checkPrivateKeyFile's rule for the two keys of the file.
-func csiPrivateKey(field, name string) error {
+// checkFiles is checkPrivateKeyFile's rule for the two keys. The certificates may
+// be read by anyone but written only by root or the daemon's user: who can change
+// api_client_ca can issue the worker's identity.
+func (f csiFile) checkFiles() error {
+	var err error
+	for _, x := range []struct {
+		field, name string
+		private     bool
+	}{{"api_key", f.APIKey, true}, {"etcd_key", f.EtcdKey, true}, {"api_cert", f.APICert, false}, {"api_client_ca", f.APIClientCA, false}, {"etcd_ca", f.EtcdCA, false}, {"etcd_cert", f.EtcdCert, false}} {
+		err = errors.Join(err, csiFileMode(x.field, x.name, x.private))
+	}
+	return err
+}
+
+func csiFileMode(field, name string, private bool) error {
 	var st unix.Stat_t
 	if err := unix.Lstat(name, &st); err != nil {
 		return fmt.Errorf("nfs_csi: %s: %w", field, err)
 	}
-	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Uid != uint32(os.Geteuid()) || st.Mode&0o077 != 0 {
+	regular, own := st.Mode&unix.S_IFMT == unix.S_IFREG, st.Uid == uint32(os.Geteuid())
+	switch {
+	case private && (!regular || !own || st.Mode&0o077 != 0):
 		return fmt.Errorf("nfs_csi: %s must be a regular file owned by the daemon uid with no group or other access: %s", field, name)
+	case !regular || !own && st.Uid != 0 || st.Mode&0o022 != 0:
+		return fmt.Errorf("nfs_csi: %s must be a regular file owned by root or the daemon uid and written by nobody else: %s", field, name)
 	}
 	return nil
 }
@@ -206,6 +226,8 @@ type csiHost struct {
 	records *csirecord.Store
 	// closers run in reverse order.
 	closers []func() error
+	// retained: the front end's domain is open, so nothing here is given up.
+	retained bool
 }
 
 // openCSI opens the records under the directory's lock. It listens nowhere.
@@ -232,7 +254,7 @@ func openCSI(ctx context.Context, c Config) (_ *csiHost, err error) {
 	if err := unix.Flock(int(h.dir.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		return nil, fmt.Errorf("nfs_csi: another daemon uses %s: %w", h.file.Dir, err)
 	}
-	if err := errors.Join(csiPrivateKey("api_key", h.file.APIKey), csiPrivateKey("etcd_key", h.file.EtcdKey)); err != nil {
+	if err := h.file.checkFiles(); err != nil {
 		return nil, err
 	}
 	h.stop = readStop(h.file.Dir)
@@ -253,7 +275,22 @@ func openCSI(ctx context.Context, c Config) (_ *csiHost, err error) {
 	return h, err
 }
 
+// stopped takes the outcome of the front end's end: err, and whether its domain is
+// closed. served says that it ever listened. An open domain may still answer, so
+// the records' lock stays held as long as this process lives, and the stop file
+// says killed.
+func (h *csiHost) stopped(err error, closed, served bool) error {
+	h.retained = !closed
+	if err == nil && closed && served {
+		err = writeStop(h.file.Dir, csihostapi.StopClean)
+	}
+	return err
+}
+
 func (h *csiHost) close() error {
+	if h.retained {
+		return nil
+	}
 	var err error
 	for i := len(h.closers) - 1; i >= 0; i-- {
 		err = errors.Join(err, h.closers[i]())
@@ -328,12 +365,7 @@ func runNFSCSIServe(ctx context.Context, c Config, n *nfsSettings, output io.Wri
 	if err != nil {
 		return err
 	}
-	retained := false
-	defer func() {
-		if !retained {
-			retErr = errors.Join(retErr, h.close())
-		}
-	}()
+	defer func() { retErr = errors.Join(retErr, h.close()) }()
 	var policy *fsservice.LocalReclamation
 	var identity volumeIdentity
 	local, err := openLocalWith(ctx, c, func(v volumeIdentity) (fsservice.Config, error) {
@@ -350,12 +382,7 @@ func runNFSCSIServe(ctx context.Context, c Config, n *nfsSettings, output io.Wri
 	served := false
 	defer func() {
 		err := l.close()
-		// The records' lock stays held as long as an open domain may answer.
-		retained = !auth.Quiesced()
-		if err == nil && served {
-			err = writeStop(h.file.Dir, csihostapi.StopClean)
-		}
-		retErr = errors.Join(retErr, err)
+		retErr = errors.Join(retErr, h.stopped(err, auth.Quiesced(), served))
 	}()
 	info := local.service.FrontendInfo()
 	api, sink, err := h.apiConfig(n, info.Volume, logger)

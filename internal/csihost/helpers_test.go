@@ -102,6 +102,7 @@ type fakeLaunches struct {
 	over   map[string]bool
 	err    error
 	during func() // runs once, after Current answered
+	looked func() // runs at every Ended
 }
 
 func (f *fakeLaunches) Current(context.Context) (string, error) {
@@ -112,7 +113,12 @@ func (f *fakeLaunches) Current(context.Context) (string, error) {
 	}
 	return now, f.err
 }
-func (f *fakeLaunches) Ended(_ context.Context, l string) (bool, error) { return f.over[l], f.err }
+func (f *fakeLaunches) Ended(_ context.Context, l string) (bool, error) {
+	if f.looked != nil {
+		f.looked()
+	}
+	return f.over[l], f.err
+}
 
 // reboot ends the current process and starts the next.
 func (f *fakeLaunches) reboot() { f.over[f.now] = true; f.now += "+" }
