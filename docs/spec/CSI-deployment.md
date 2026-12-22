@@ -87,11 +87,14 @@ next driver out until it is gone.
 The driver logs to the guest's journal alone, under the unit's name, which the
 launcher's own log says. A failed call is logged with its status, never its request.
 
-**This is a design from the documentation of systemd, not a result.** Nobody has
-run it on Rocky. Open: that a child survives
-the stop of the pod and of the unit (test with a blocked `mount`); that
-systemd accepts root without capabilities on the bus; the SELinux types (`spc_t`
-for the pod, and the label that the copied binary gets), together with gate G7.
+**Tried with systemd 255 in private namespaces, 2026-12-22** (`TestSystemd`; Rocky
+has another version, and nobody has run it there). systemd and its bus accept root
+without any capability. The driver is in `system.slice`, not in the launcher's
+cgroup. A blocked child survives the stop of the unit, which does not wait for it;
+the ended unit stays loaded until the child ends, and the next driver starts beside
+it. The driver and the child were stand-ins. A killed launcher's driver is stopped by
+the next one. Open: the stop of a real pod by a container runtime; the SELinux types
+(`spc_t` for the pod, and the label that the copied binary gets), with gate G7.
 Old binaries stay in the guest's directory until the administrator removes them.
 
 **The pod is not a sandbox.** It has no privileged flag, no host namespace and no
@@ -157,6 +160,14 @@ driver's own validation. Names follow the
 [canary mapping](../Canary-volumes.md#identity-derivation-and-durable-manifest).
 
 ## Checks
+
+`go test ./internal/csicommand` tests the command: the services over the stand-ins of
+`va5` through a real socket, the launcher against a fake systemd. The run above is off
+unless asked for, because it needs root, systemd and dbus-daemon:
+
+```sh
+HFS_CSI_SYSTEMD=1 go test -run '^TestSystemd$' -v ./internal/csicommand
+```
 
 `go test ./deploy/csi` needs no network, no cluster and no other tool. It fills in the variables
 and checks every object against the schemas of Kubernetes v1.36.5, the version of
