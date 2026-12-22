@@ -374,7 +374,7 @@ NETWORK ID    NAME        DRIVER
 == nfs mounts
 == free
                total        used        free      shared  buff/cache   available
-Mem:           11697         526       10950           8         492       11170
+Mem:           11697         528       10947           8         493       11168
 Swap:           7051           0        7051
 == console
 BOOT_IMAGE=(hd0,gpt2)/vmlinuz-5.14.0-741.35.1.el9_9.x86_64 root=/dev/mapper/rlm_rocky-root ro crashkernel=1G-2G:192M,2G-64G:256M,64G-:512M resume=/dev/mapper/rlm_rocky-swap rd.lvm.lv=rlm_rocky/root rd.lvm.lv=rlm_rocky/swap
@@ -507,10 +507,12 @@ ok wc
 ok who
 == python modules
 ok
+== nft table
+ok
 == var tmp
 /var/tmp
 Filesystem                 Type   1B-blocks        Used   Available Use% Mounted on
-/dev/mapper/rlm_rocky-root xfs  65963819008 20007956480 45955862528  31% /
+/dev/mapper/rlm_rocky-root xfs  65963819008 20008751104 45955067904  31% /
 == run dirs
 == keep
 D nfs7-20261218-r3

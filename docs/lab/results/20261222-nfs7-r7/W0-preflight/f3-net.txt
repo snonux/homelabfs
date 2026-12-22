@@ -5,7 +5,7 @@ switch hfsnfs: absent
 forwarding: 0
 rocky.conf network1 keys: 
 rocky.conf sha256: c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581
-pf: Status: Enabled for 0 days 01:04:16           Debug: Urgent
+pf: Status: Enabled for 0 days 01:39:17           Debug: Urgent
 slots of Rocky's last bhyve start:
   0:7:0 virtio-9p
   0:0:0 hostbridge

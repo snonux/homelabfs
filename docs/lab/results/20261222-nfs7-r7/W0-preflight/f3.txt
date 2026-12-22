@@ -22,9 +22,9 @@ Device          1K-blocks     Used    Avail Capacity
 == sysctl
 hw.physmem: 16879837184
 hw.pagesize: 4096
-vm.stats.vm.v_free_count: 3220734
-vm.stats.vm.v_inactive_count: 114912
-kstat.zfs.misc.arcstats.size: 637436400
+vm.stats.vm.v_free_count: 3221359
+vm.stats.vm.v_inactive_count: 259988
+kstat.zfs.misc.arcstats.size: 634824880
 kstat.zfs.misc.arcstats.c_min: 527494912
 net.inet.ip.forwarding: 0
 == ifconfig
@@ -127,15 +127,15 @@ root    syslogd    5835  7 udp4  *:514                 *:*
 ??      ??           ?? ?? udp4  *:56709               *:*                  
 == sockstat
 == pf
-Status: Enabled for 0 days 01:04:11           Debug: Urgent
+Status: Enabled for 0 days 01:39:12           Debug: Urgent
 
 State Table                          Total             Rate
-  current entries                       11               
-  searches                          508187          132.0/s
-  inserts                              502            0.1/s
-  removals                             491            0.1/s
+  current entries                       10               
+  searches                          537921           90.4/s
+  inserts                              628            0.1/s
+  removals                             618            0.1/s
 Counters
-  match                               8200            2.1/s
+  match                              12524            2.1/s
   bad-offset                             0            0.0/s
   fragment                               0            0.0/s
   short                                  0            0.0/s
@@ -152,6 +152,79 @@ Counters
   synproxy                               0            0.0/s
   map-failed                             0            0.0/s
   translate                              0            0.0/s
+block drop in log all
+pass in quick on re0 inet proto tcp from 10.99.0.2 to 10.20.0.138 port = http flags S/SA keep state
+pass in quick on re0 inet proto tcp from 10.99.0.2 to 10.20.0.138 port = https flags S/SA keep state
+pass in quick on re0 inet proto tcp from 10.99.0.2 to 10.20.0.138 port = 2323 flags S/SA keep state
+pass in quick on re0 inet proto tcp from 10.99.0.2 to (re0) port = ssh flags S/SA keep state
+pass in quick on re0 inet proto tcp from 10.99.0.2 to (re0) port = 2222 flags S/SA keep state
+pass in quick on re0 inet proto tcp from 10.99.0.2 to (vm-public) port = ssh flags S/SA keep state
+pass in quick on re0 inet proto tcp from 10.99.0.2 to (vm-public) port = 2222 flags S/SA keep state
+pass in quick on re0 inet proto tcp from 10.99.0.4 to 10.20.0.138 port = http flags S/SA keep state
+pass in quick on re0 inet proto tcp from 10.99.0.4 to 10.20.0.138 port = https flags S/SA keep state
+pass in quick on re0 inet proto tcp from 10.99.0.4 to 10.20.0.138 port = 2323 flags S/SA keep state
+pass in quick on re0 inet proto tcp from 10.99.0.4 to (re0) port = ssh flags S/SA keep state
+pass in quick on re0 inet proto tcp from 10.99.0.4 to (re0) port = 2222 flags S/SA keep state
+pass in quick on re0 inet proto tcp from 10.99.0.4 to (vm-public) port = ssh flags S/SA keep state
+pass in quick on re0 inet proto tcp from 10.99.0.4 to (vm-public) port = 2222 flags S/SA keep state
+pass in quick on re0 inet proto tcp from 10.99.0.3 to 10.20.0.138 port = https flags S/SA keep state
+pass in quick on vm-public inet proto tcp from 10.99.0.2 to 10.20.0.138 port = http flags S/SA keep state
+pass in quick on vm-public inet proto tcp from 10.99.0.2 to 10.20.0.138 port = https flags S/SA keep state
+pass in quick on vm-public inet proto tcp from 10.99.0.2 to 10.20.0.138 port = 2323 flags S/SA keep state
+pass in quick on vm-public inet proto tcp from 10.99.0.2 to (re0) port = ssh flags S/SA keep state
+pass in quick on vm-public inet proto tcp from 10.99.0.2 to (re0) port = 2222 flags S/SA keep state
+pass in quick on vm-public inet proto tcp from 10.99.0.2 to (vm-public) port = ssh flags S/SA keep state
+pass in quick on vm-public inet proto tcp from 10.99.0.2 to (vm-public) port = 2222 flags S/SA keep state
+pass in quick on vm-public inet proto tcp from 10.99.0.4 to 10.20.0.138 port = http flags S/SA keep state
+pass in quick on vm-public inet proto tcp from 10.99.0.4 to 10.20.0.138 port = https flags S/SA keep state
+pass in quick on vm-public inet proto tcp from 10.99.0.4 to 10.20.0.138 port = 2323 flags S/SA keep state
+pass in quick on vm-public inet proto tcp from 10.99.0.4 to (re0) port = ssh flags S/SA keep state
+pass in quick on vm-public inet proto tcp from 10.99.0.4 to (re0) port = 2222 flags S/SA keep state
+pass in quick on vm-public inet proto tcp from 10.99.0.4 to (vm-public) port = ssh flags S/SA keep state
+pass in quick on vm-public inet proto tcp from 10.99.0.4 to (vm-public) port = 2222 flags S/SA keep state
+pass in quick on vm-public inet proto tcp from 10.99.0.3 to 10.20.0.138 port = https flags S/SA keep state
+pass in quick on tap inet proto udp from <wg_guests> to (re0) port = 56709 keep state
+pass in quick on tap inet proto udp from <wg_guests> to (vm-public) port = 56709 keep state
+pass in quick on vm-public proto udp from any to (re0) port = 56709 keep state
+pass in quick on vm-public proto udp from any to (vm-public) port = 56709 keep state
+pass in quick on vm-public from <trusted_lan> to (re0) flags S/SA keep state
+pass in quick on vm-public from <trusted_lan> to (vm-public) flags S/SA keep state
+pass in quick on re0 proto udp from any to (re0) port = 56709 keep state
+pass in quick on re0 proto udp from any to (vm-public) port = 56709 keep state
+pass in quick on re0 from <trusted_lan> to (re0) flags S/SA keep state
+pass in quick on re0 from <trusted_lan> to (vm-public) flags S/SA keep state
+pass in quick on wg0 all flags S/SA keep state
+pass out quick all flags S/SA keep state
+pass in quick on re0 inet proto carp from <carp_pair> to 224.0.0.18 no state
+pass in quick on vm-public inet proto carp from <carp_pair> to 224.0.0.18 no state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type unreach keep state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type toobig keep state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type timex keep state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type paramprob keep state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type echoreq keep state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type echorep keep state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type routersol keep state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type routeradv keep state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type neighbrsol keep state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type neighbradv keep state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type groupqry keep state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type grouprep keep state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type groupterm keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type unreach keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type toobig keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type timex keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type paramprob keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type echoreq keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type echorep keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type routersol keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type routeradv keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type neighbrsol keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type neighbradv keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type groupqry keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type grouprep keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type groupterm keep state
+pass in quick on re0 inet proto icmp all keep state
+pass in quick on vm-public inet proto icmp all keep state
 == rocky.conf
 bhyve_options: -s 0:7:0,virtio-9p,homelabfs_poc=/var/tmp/homelabfs-9p-poc/share
 cpu: 4
@@ -379,44 +452,44 @@ Type: push
 Replication:
    Attempt #1
    Status: done
-   Last Run: 2026-12-22 20:46:07 +0200 EET (lasted 3s)
+   Last Run: 2026-12-22 21:16:07 +0200 EET (lasted 3s)
      zroot/bhyve/freebsd                 DONE (step 1/1, 1.6 KiB/624 B) 
      zroot/bhyve/homelabfs-lab           DONE (step 1/1, 1.6 KiB/624 B) 
      zroot/bhyve/homelabfs-lab/hfs-test0 DONE (step 1/1, 1.6 KiB/624 B) 
      zroot/bhyve/homelabfs-lab/hfs-test1 DONE (step 1/1, 1.6 KiB/624 B) 
      zroot/bhyve/homelabfs-lab/hfs-test2 DONE (step 1/1, 1.6 KiB/624 B) 
-     zroot/bhyve/rocky                   DONE (step 1/1, 959.1 KiB/1.8 MiB) 
+     zroot/bhyve/rocky                   DONE (step 1/1, 2.1 MiB/3.5 MiB) 
    
 Pruning Sender:
    Status: Done
-   zroot/bhyve/freebsd                 Completed  (destroy 1 of 33 snapshots)
-   zroot/bhyve/homelabfs-lab           Completed  (destroy 2 of 33 snapshots)
-   zroot/bhyve/homelabfs-lab/hfs-test0 Completed  (destroy 1 of 33 snapshots)
-   zroot/bhyve/homelabfs-lab/hfs-test1 Completed  (destroy 1 of 33 snapshots)
-   zroot/bhyve/homelabfs-lab/hfs-test2 Completed  (destroy 1 of 33 snapshots)
-   zroot/bhyve/rocky                   Completed  (destroy 1 of 33 snapshots)
+   zroot/bhyve/freebsd                 Completed  (destroy 1 of 32 snapshots)
+   zroot/bhyve/homelabfs-lab           Completed  (destroy 1 of 33 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test0 Completed  (destroy 1 of 32 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test1 Completed  (destroy 1 of 32 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test2 Completed  (destroy 1 of 32 snapshots)
+   zroot/bhyve/rocky                   Completed  (destroy 1 of 32 snapshots)
    
 Pruning Receiver:
    Status: Done
    zroot                               skipped: filesystem has no correspondence on sender
    zroot/bhyve                         skipped: filesystem has no correspondence on sender
-   zroot/bhyve/freebsd                 Completed  (destroy 1 of 27 snapshots)
-   zroot/bhyve/homelabfs-lab           Completed  (destroy 2 of 27 snapshots)
-   zroot/bhyve/homelabfs-lab/hfs-test0 Completed  (destroy 1 of 27 snapshots)
-   zroot/bhyve/homelabfs-lab/hfs-test1 Completed  (destroy 1 of 27 snapshots)
-   zroot/bhyve/homelabfs-lab/hfs-test2 Completed  (destroy 1 of 27 snapshots)
-   zroot/bhyve/rocky                   Completed  (destroy 1 of 27 snapshots)
+   zroot/bhyve/freebsd                 Completed  (destroy 1 of 26 snapshots)
+   zroot/bhyve/homelabfs-lab           Completed  (destroy 1 of 27 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test0 Completed  (destroy 1 of 26 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test1 Completed  (destroy 1 of 26 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test2 Completed  (destroy 1 of 26 snapshots)
+   zroot/bhyve/rocky                   Completed  (destroy 1 of 26 snapshots)
    
 Snapshotting:
    Type: periodic
    Status: Waiting
-   Sleep until: 2026-12-22 20:56:03.508041547 +0200 EET
-   zroot/bhyve/freebsd                 SnapDone 0s snap name: "zrepl_20261222_184603_000"
-   zroot/bhyve/homelabfs-lab           SnapDone 0s snap name: "zrepl_20261222_184603_000"
-   zroot/bhyve/homelabfs-lab/hfs-test0 SnapDone 0s snap name: "zrepl_20261222_184603_000"
-   zroot/bhyve/homelabfs-lab/hfs-test1 SnapDone 0s snap name: "zrepl_20261222_184603_000"
-   zroot/bhyve/homelabfs-lab/hfs-test2 SnapDone 0s snap name: "zrepl_20261222_184603_000"
-   zroot/bhyve/rocky                   SnapDone 0s snap name: "zrepl_20261222_184603_000"
+   Sleep until: 2026-12-22 21:26:03.57384543 +0200 EET
+   zroot/bhyve/freebsd                 SnapDone 0s snap name: "zrepl_20261222_191603_000"
+   zroot/bhyve/homelabfs-lab           SnapDone 0s snap name: "zrepl_20261222_191603_000"
+   zroot/bhyve/homelabfs-lab/hfs-test0 SnapDone 0s snap name: "zrepl_20261222_191603_000"
+   zroot/bhyve/homelabfs-lab/hfs-test1 SnapDone 0s snap name: "zrepl_20261222_191603_000"
+   zroot/bhyve/homelabfs-lab/hfs-test2 SnapDone 0s snap name: "zrepl_20261222_191603_000"
+   zroot/bhyve/rocky                   SnapDone 0s snap name: "zrepl_20261222_191603_000"
    
 
 --------------------------------------------------------------------------------
@@ -429,7 +502,7 @@ Pruning snapshots:
 Snapshotting:
    Type: cron
    State: waiting
-   Sleep until: 2026-12-23 12:00:00 +0200 EET (15h9m46s remaining)
+   Sleep until: 2026-12-23 12:00:00 +0200 EET (14h34m46s remaining)
    
 
 --------------------------------------------------------------------------------
@@ -469,6 +542,7 @@ ok sysrc
 ok tail
 ok touch
 ok tr
+ok uniq
 ok uuidgen
 ok vm
 ok zfs
@@ -476,7 +550,7 @@ ok zrepl
 == var tmp
 /var/tmp
 Filesystem    1024-blocks    Used     Avail Capacity  Mounted on
-zroot/var/tmp   349816036 8500404 341315632     2%    /var/tmp
+zroot/var/tmp   349819728 8500396 341319332     2%    /var/tmp
 == run dirs
 /var/tmp/hfs-nfs7-nfs7-20261218-r5
 == keep

@@ -1,11 +1,11 @@
 == time
-Tue 22 Dec 18:50:15 UTC 2026
+Tue 22 Dec 19:25:16 UTC 2026
 == directories (recorded only)
 no-iormesh-directory
 == processes by command line
 no-iormesh-process
 == processes by cwd and exe
-no-process-in-an-iormesh-directory (150 processes read)
+no-process-in-an-iormesh-directory (145 processes read)
 == network namespaces
 named=0 run-netns-entries=0
 other-netns pid=781 net:[4026532206]

@@ -5,7 +5,7 @@
 [W0 evidence](W0-preflight/) · [W1 dry run](W1.log)
 
 Task a55. Base: main `6678aa75` (n65 merged: volume lock and dead-man fixes in
-`nfs7-serve.sh`) plus one tool change made for this fill, below. Everything so
+`nfs7-serve.sh`) plus the tool changes made for this fill, below. Everything so
 far was read-only: no VM was started or stopped and nothing was written on f3,
 Rocky or f2.
 
@@ -24,32 +24,56 @@ heredoc that carries the tool list. The three recorded answers of
 `nfs7_recorded.py` proves that the script is unchanged outside
 `prep_net_verify`, which none of them runs.
 
-## Round 2: W0 PASS (18:50Z)
+## Round 2 (18:50Z): W0 passed, the review blocked
 
-| Fact | Observed |
-|---|---|
-| VMs | rocky Running (pid 6387); freebsd, iom1-3, hfs-test0..2 Stopped |
-| f3 memory | free 3220734 + inactive 114912 pages, ARC 109941488 B above c_min; swap 0; forwarding 0 |
-| rocky.conf | SHA-256 `c101adf1…4c581`, as in r5; no `network1_*` |
-| Slots | network1 gets `0:5:1`, free |
-| Rocky | running and default kernel `5.14.0-741.35.1.el9_9`; nfs-utils 2.5.4-45; LAN pin in place; no NFS mount |
-| iormesh | clean |
-| Keep directories | r3 and r5 on both hosts, accepted; f3 keeps r5's run directory |
-| Replication | done, last run 18:46:07Z, all six DONE |
+[round2-blocked](round2-blocked/), plan `bfe1ab76…`. W0 and the W1 dry run
+passed, but the independent review found two window steps that could never pass:
 
-f3 had been powered off and was started at about 17:45Z today; Rocky started
-with it.
+- **B1, W5c:** the nftables table did not parse: `fwd` is a reserved word, and
+  each chain's last rule lacked `;`. No fake parses nft's language.
+- **B2, W6.1:** the step waited for f3 to count a refused connection, but W5c's
+  own table drops the unreserved source port on Rocky.
 
-**W1 dry run** ([W1.log](W1.log)): `RESULT PASS W1`. nfs-utils and the LAN pin
-are there. One change is planned: `90-hfs-nfs7-private.conf`, which stops
-NetworkManager's default profile on the private card (fix B6 of r5).
+Fixed at `c3a15525`: a table that parses; `nft -c` in `prep-net` (dry run too)
+and, read-only, in W0; a failed load gets a journal result; W6.1 now needs
+Rocky's `out` drop counter to rise and f3 to count nothing. f3's own refusal is
+proven off the lab only (`nfs5-daemon.sh`). `nfs7_recorded.py` carries the
+recordings over for this one reviewed hash of `nfs7-rocky.sh`, which differs from
+the recorded version only in functions that `prep-net` alone calls.
+
+The rehearsal, now with the real table loaded, then failed twice
+([before](rehearsal/fail-before-fixes.txt)), both faults of the tools:
+
+- **W6.3:** cap and watchdog were both 120 s. A write that completed just after
+  the hold restarted the watchdog's time, so the cap came first. The cap is now
+  140 s and `fail` may come 135 s after the hold.
+- **W8-p3-f:** a first open of 0.5 ms or more counted as old data. The delay is
+  now 0 if the first look saw the new data.
+
+That log ends with a shell syntax message: the script was edited while it ran.
+The [second rehearsal](rehearsal/pass-c3a15525.txt), from an unchanged checkout
+of `c3a15525`, passed every step ([summary](rehearsal/summary.json)).
+
+## Round 3: W0 PASS (19:25Z)
+
+The facts are those of round 2: Rocky running on its default kernel
+`5.14.0-741.35.1.el9_9`, `rocky.conf` `c101adf1…4c581`, the lab guests stopped
+([W0-preflight](W0-preflight/)). New: Rocky's `nft` accepts W5c's table, and W0
+records f3's pf rules. **W1 dry run** ([W1.log](W1.log)): `RESULT PASS W1`, one
+change planned, `90-hfs-nfs7-private.conf` (fix B6 of r5).
+
+f3 had been powered off and was started at about 17:45Z at Paul's request;
+Rocky started with it. f3's free memory is read again before W1b (rule M0).
 
 ## Artifacts
 
 `plan.json` SHA-256
-`bfe1ab76c80bc5d60824351c402c8b149612a6a70054d09b9cf5796228c88f18`; build flags
-and hashes in [artifacts.txt](artifacts.txt). `homelabfs` was built twice with
-the same hash. It and `nfsfront.test` differ from r5 because main moved on.
+`1b0d7cf47a66b9ac226f9d0d84379dd194261d662fa51f54fe9fc766e2252e27`; hashes in
+[artifacts.txt](artifacts.txt). Both binaries are built from `6678aa75` with
+go1.27.4: `GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build -trimpath
+-buildvcs=false -a ./cmd/homelabfs`, and `go test -trimpath -buildvcs=false -c
+./internal/nfsfront` with the same environment. `homelabfs` was built twice with
+the same hash.
 
 ## Decisions carried into the window
 
