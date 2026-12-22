@@ -2,7 +2,8 @@
 
 > **What:** independent durability and exclusivity review of bb5 and
 > `dbcbbe55`, head `6dca320f`, merge base `afbd2fd5`. **When:** before merging
-> bb5. **Sections:** Checks run; Blocking; Non-blocking; Answers; Verdict.
+> bb5. **Sections:** Checks run; Blocking; Non-blocking;
+> Answers; Verdict; Reproduction of B1.
 > Drop this file at merge.
 
 No code was changed and no lab host was contacted. The worker left no report,
@@ -15,11 +16,11 @@ so the commit messages were read as claims.
 | Build and vet, linux and freebsd/amd64 | clean |
 | `golangci-lint` | 10 findings, none in a file this branch changes |
 | README size, doc size with `--base`, index, live links, `tools/docs` tests | pass |
-| `-race` of the changed packages and importers | still running, no failure so far |
-| `-race` of `internal/controlledruntime` | still running |
+| `-race` of the changed packages and all other importers | all 85 pass or have no tests; no race reported |
+| `-race` of `internal/controlledruntime` | its 180 tests ran in two halves, both pass; skipped tests were not counted |
 | `TestNFSServeConnectionLimit`, `-race`, 66 runs here and 66 on `afbd2fd5`, on a loaded machine | 0 failures on both; the worker's failure was not reproduced |
 | Own fault test, three nodes, real books, streams and barrier machines | finds B1 |
-| Mutants of the guards | survivors in N4 |
+| 50 mutants of the guards | survivors in N4; one (`Service.Pins` never fails) did not build and says nothing |
 | `crap-check.sh` | not installed, not run |
 
 ## BLOCKING
@@ -137,3 +138,73 @@ snapshot and placement tests of `normalnode` and `daemoncli` pass.
 ## Verdict
 
 BLOCKED on B1 and B2.
+
+## Reproduction of B1
+
+Put this in `internal/daemoncli` and run `go test -run ProbeSplitDaemons -v`.
+B's recorded permit reaches A as `BUSY`, which A treats like a lost answer. All
+three daemons run throughout; the node outside the pair is not asked.
+
+```go
+package daemoncli
+
+import (
+	"context"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+)
+
+// The split over three real daemons: each pair keeps a node of the one before.
+func TestProbeSplitDaemons(t *testing.T) {
+	s := newSnapshotCluster(t, withFixedCapture)
+	set := uuidN(0x51)
+	s.hold(set, s.auth)
+	b := s.serves[1]
+	b.node.Replication().AnswerSnapshots(func(ctx context.Context, ask record.SnapshotAsk, while func(func() error) error) (record.SnapshotAnswer, error) {
+		a, err := b.snapshot.book.Answer(ctx, ask, while)
+		if ask.Op == record.SnapshotPermit { // recorded, but A does not get the OK
+			t.Logf("B permits: state %d %v", a.State, err)
+			a.State = record.SnapshotBusy
+		}
+		return a, err
+	})
+	for _, e := range s.allow.Entries {
+		if _, err := s.ack(set, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, pair := range [][2]int{{0, 2}, {2, 1}} {
+		s.restarted(pair[0], pair[1], withFixedCapture)
+		r, err := s.status(pair[0], set)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("A=%d B=%d reports %s", pair[0], pair[1], r.Status.Phase)
+	}
+	s.stop()
+	opts := defaultServeOptions
+	opts.tick, opts.capture = opts.tick/20, withFixedCapture
+	for _, c := range s.configs {
+		if err := os.Remove(c.AllOriginAuthority); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.start(opts)
+	s.auth = s.install(2, 0)
+	time.Sleep(4 * time.Second)
+	v, _ := s.serves[2].snapshot.current()
+	t.Logf("A=2 B=0: service %v, holds %v", v != nil, s.serves[2].node.Replication().SnapshotHolds())
+	for _, l := range strings.Split(s.logs[2].String(), "\n") {
+		if strings.Contains(l, "ended both") {
+			t.Log(l)
+		}
+	}
+	if v == nil {
+		t.Error("no service")
+	}
+}
+```
