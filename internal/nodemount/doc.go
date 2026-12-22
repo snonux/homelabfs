@@ -19,7 +19,10 @@
 //   - Every intent is synced before its child starts, and every wait is kept in
 //     the record, logged and passed to Config.Observe.
 //   - A mount that is not exactly what was asked for is refused and unmounted
-//     by the same rule. A mount the records do not explain is preserved.
+//     by the same rule, also a bind of the local directory after the staged
+//     mount vanished. A mount the records do not explain is preserved.
+//   - The end of the umount and the end of the superblock are recorded apart.
+//     The window and gate G8 are about the first (docs/spec/CSI.md rule 7).
 //
 // The caller (the node service) keeps the rest: ServingReady, the claim,
 // Stage and Unstage at the host, and the guest filter check.

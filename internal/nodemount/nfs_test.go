@@ -395,7 +395,7 @@ func (r *nfsRun) silentServer(inode uint64) {
 		t.Fatal(err)
 	}
 	t.Logf("the late page was written within %.1f s", time.Since(resumed).Seconds())
-	if w := rec.Waits[len(rec.Waits)-1]; w.Attempts != 1 || !w.UpperBound {
+	if w := rec.Waits[len(rec.Waits)-1]; w.Attempts != 1 || w.UpperBound || w.Gone <= w.Done {
 		t.Fatalf("wait %+v", w)
 	}
 	r.stage(4, inode)

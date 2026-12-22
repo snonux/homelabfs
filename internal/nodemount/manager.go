@@ -229,7 +229,7 @@ func (m *Manager) reload() error {
 	for _, r := range records {
 		if r.BootID != bootID && !r.Phase.retired() {
 			r.Phase, r.Child = PhaseRebooted, ""
-			if n := len(r.Waits); n > 0 && r.Waits[n-1].Done == 0 {
+			if n := len(r.Waits); n > 0 && r.Waits[n-1].Outcome != OutcomeUnmounted {
 				r.Waits[n-1].Outcome = OutcomeRebooted
 			}
 			if err := save(m.c.StateDir, r); err != nil {
