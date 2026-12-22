@@ -66,7 +66,8 @@
 - [docs/spec/Takeover.md](spec/Takeover.md) (S): Ownership, fencing, takeover and closure recovery (safety spec).
   - [docs/spec/Takeover/](spec/Takeover/) (10 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Fence-store.md](spec/Fence-store.md) (M): Fence broker store (8b5, lb5): file store, record checks, external tombstone copy, readers, installation check.
-- [docs/spec/Durability.md](spec/Durability.md) (M): Durability and read-freshness contract (safety spec).
+- [docs/spec/Durability.md](spec/Durability.md) (S): Durability and read-freshness contract (safety spec).
+  - [docs/spec/Durability/](spec/Durability/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Emergency.md](spec/Emergency.md) (S): Emergency activation, admission and exit protocol.
   - [docs/spec/Emergency/](spec/Emergency/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Emergency-format.md](spec/Emergency-format.md) (S): Emergency-capable on-disk format 2.0 (safety spec).
