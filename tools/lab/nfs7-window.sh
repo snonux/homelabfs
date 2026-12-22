@@ -1690,10 +1690,10 @@ jail_rollback() {
 
 # rollback_all: section 6's STOP: pin-check, then the rollbacks that are
 # safe at this point, in reverse order. W3's rollback needs Rocky stopped:
-# once Rocky runs with its NIC (W5b) it is skipped and NIC and switch stay
-# (section 9). The jail and its epair go before the switch (W1a), and with
-# Rocky running too: they need no Rocky stop. Before W3 the switch goes the
-# same way. Exit 3 while the pin holds.
+# once Rocky runs with its NIC (W5b) it is skipped, NIC and switch stay
+# (section 9) and this ends with 1. The jail and its epair go before the
+# switch (W1a), and with Rocky running too: they need no Rocky stop. While
+# rocky.conf is W0's the switch goes the same way. Exit 3 while the pin holds.
 # A jail or a switch that cannot be removed must not leave Rocky stopped
 # (review of r8, N1): it is noted, the switch stays, rocky.conf goes back to
 # W0's bytes, which name no private switch, and Rocky starts; exit 1. Only a
@@ -1716,15 +1716,25 @@ rollback_all() {
 	if [ "$(vm_state_of "$snap" rocky)" = Stopped ]; then
 		if journaled W3 || journaled W1a; then
 			conf_back "$rc" || { r=$?; [ "$r" = 4 ] || return "$r"; rc=1; }
+			journal "result rocky-conf-w0 rc=0"
 		fi
 		if journaled rocky-stopped; then rocky_start || return 1; fi
-	elif journaled W3; then
-		say "W3 rollback skipped: Rocky runs; NIC and switch stay (section 9) with the byte copy kept"
-	elif journaled W1a && [ "$rc" = 0 ]; then
-		net_rollback || return 1
+	elif journaled W3 || journaled W1a; then
+		[ "$rc" != 0 ] || conf_w0 || rc=1
+		[ "$rc" != 0 ] || net_rollback || rc=$?
+		[ "$rc" != 3 ] || { mark_pinned; return 3; }
+		[ "$rc" = 0 ] || {
+			say "W3 rollback skipped: Rocky runs; the switch, and the NIC if rocky.conf has it, stay (section 9) with the byte copy kept"
+			say "  later, Rocky stopped or rocky.conf W0's: nfs7-net.sh rollback --run $RUN --pin-clear --conf-sha $(fact conf_sha) --apply"
+			rc=1
+		}
 	fi
 	return "$rc"
 }
+
+# conf_w0: by the journal W3 did not run, or rocky.conf was proven to be W0's
+# after it. nfs7-net.sh proves it again before it removes the switch.
+conf_w0() { [ "$(awk '/ intent W3$/ {n = 1} / result rocky-conf-w0 rc=0$/ {n = 0} END {print n + 0}' "$E/journal")" = 0 ]; }
 
 # conf_back RC: with Rocky stopped, rocky.conf is W0's again and, if RC (the
 # jail's rollback) is 0, the switch is gone. 0: both; 4: rocky.conf only, the

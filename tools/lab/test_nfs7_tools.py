@@ -359,6 +359,28 @@ class Net(unittest.TestCase):
         self.r.path('var/tmp/hfs-nfs7-PINNED').write_text('PINNED run %s since x\n' % RUN)
         self.assertEqual(self.run_net('rollback', '--apply', '--pin-clear', '--keep-switch').returncode, 3)
 
+    def test_rollback_judges_rocky_conf_itself_by_conf_sha(self):
+        """Review 2, P1: W0's SHA-256 decides, whatever became of the copy."""
+        w0 = sha(self.conf)
+        for keep in ((), ('--keep-switch',)):
+            for copy in ('missing', 'empty'):
+                for conf in ('W3', 'W0'):
+                    with self.subTest(copy=copy, conf=conf, keep=keep):
+                        self.doCleanups()
+                        self.setUp()
+                        self.apply_all()
+                        for f in ('rocky.conf.before', 'rocky.conf.before.sha256'):
+                            (self.keep / f).unlink()
+                        if copy == 'empty':
+                            (self.keep / 'rocky.conf.before').touch()
+                        if conf == 'W0':
+                            self.conf.write_text(CONF)
+                        before = self.conf.read_text()
+                        p = self.run_net('rollback', '--apply', '--pin-clear', '--conf-sha', w0, *keep)
+                        self.assertEqual(p.returncode, 0 if conf == 'W0' else 1, p.stdout + p.stderr)
+                        self.assertEqual('vm switch destroy hfsnfs' in p.calls, conf == 'W0' and not keep)
+                        self.assertEqual(self.conf.read_text(), before)
+
     def test_rollback_dry_run_changes_nothing(self):
         self.apply_all()
         before = self.conf.read_text()

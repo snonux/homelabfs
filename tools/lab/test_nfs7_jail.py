@@ -439,6 +439,7 @@ class Jail(unittest.TestCase):
         deadline = time.time() + 15
         while p.poll() is None and time.time() < deadline and not (end.exists() and 'waiting for the lock' in end.read_text()):
             time.sleep(0.02)
+        p.send_signal(signal.SIGPIPE)  # review 2, P4: self_end ignores it to its end
         (lock / 'pid').unlink()
         lock.rmdir()
         self.lost(p)

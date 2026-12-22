@@ -207,11 +207,12 @@ class Chain(unittest.TestCase):
                     sys.stderr.write('  %s %s %s\n' % ('RECORDED' if a else 'ASSUMED ', e['host'], e['cmd']))
 
     def test_the_chain_runs_in_order(self):
-        """Every step's dry run and apply pass (recorded answers, else ASSUMED fake answers)."""
+        """Every step's dry run and apply pass, the rollback after W9 ends with
+        1 because NIC and switch stay (review 2, P2) (recorded answers, else ASSUMED fake answers)."""
         names = [n for n, _, _ in self.steps]
         self.assertEqual(names[2:4], ['undo-w3 dry run', 'undo-w3 apply'])
         self.assertEqual(names[-2:], ['rollback dry run', 'rollback apply'])
-        bad = [(n, rc, out) for n, rc, out in self.steps if rc != 0]
+        bad = [(n, rc, out) for n, rc, out in self.steps if rc != int(n.startswith('rollback'))]
         self.assertEqual(bad, [])
 
     def test_recorded_answers_are_served(self):

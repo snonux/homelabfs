@@ -182,10 +182,10 @@ class StepDryRuns(unittest.TestCase):
         p = h.main(*args)
         cls.dry[key or name] = (p, [e['cmd'] for e in h.log() if not W.read_only(e)], h.tree() != before)
 
-    def check(self, name, result='RESULT PASS'):
+    def check(self, name, result='RESULT PASS', rc=0):
         p, changes, changed = self.dry[name]
         out = p.stdout + p.stderr
-        self.assertEqual(p.returncode, 0, out[-3000:])
+        self.assertEqual(p.returncode, rc, out[-3000:])
         if result:
             self.assertIn('%s %s' % (result, name), out)
         self.assertEqual(changes, [], name)
@@ -271,9 +271,10 @@ class StepDryRuns(unittest.TestCase):
         self.check('W9')
 
     def test_rollback_dry_runs(self):
-        for name in ('rollback after W4', 'rollback after W5c', 'rollback after W8'):
+        # 1: Rocky runs with the NIC; NIC and switch stay (review 2, P2)
+        for name, rc in (('rollback after W4', 0), ('rollback after W5c', 1), ('rollback after W8', 1)):
             with self.subTest(name):
-                self.check(name, result=None)
+                self.check(name, result=None, rc=rc)
 
 
 if __name__ == '__main__':

@@ -273,6 +273,14 @@ pin_gate() {
 }
 
 rollback_conf() {
+	# W0's SHA-256 judges rocky.conf itself, whatever became of the copy.
+	if [ -n "$CONF_SHA" ]; then
+		if [ "$(sha256 -q "$CONF")" = "$CONF_SHA" ]; then
+			say "PASS rocky.conf is W0's (--conf-sha)"
+			return 0
+		fi
+		[ -s "$COPY" ] || fail "rocky.conf is not W0's (--conf-sha $CONF_SHA) and there is no byte copy $COPY to restore"
+	fi
 	[ -f "$COPY" ] || { say "no byte copy: rocky.conf was not changed by this run"; return 0; }
 	want=$(copy_sha) || exit 1
 	# G1 (B7): the copy is checked before anything else, so the dry run

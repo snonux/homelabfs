@@ -175,7 +175,9 @@ back to W0's bytes (which name no private switch), starts Rocky under the
 usual memory rule and still ends with 1. A failed switch destroy is handled
 the same way. Rocky stays stopped only if the pin holds, if `rocky.conf` is not
 proven to be W0's, or if the memory rule refuses (it does while a server of
-the run still lives). `jail -R` is used, not `-r`: it reads no `/etc/jail.conf`.
+the run still lives). The next `rollback` removes the switch with Rocky
+running, since `rocky.conf` is W0's; if NIC or switch stay, it says so, names
+the manual command and ends with 1. `jail -R` is used, not `-r`: it reads no `/etc/jail.conf`.
 
 `undo-w3` is unchanged, and refuses while an `hfsnfs7*` interface is on the
 bridge. W0 of a later run accepts this run's `jail.journal` only if it ends
