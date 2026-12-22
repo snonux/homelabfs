@@ -7,11 +7,12 @@
 > progress next; Check log. This summary is not normative; the text below
 > decides.
 
-Kept by the observer session; checked every 30 minutes and committed when it
-changes.
-Last update: 2026-12-19 08:35Z. Sources: README, `docs/Direction.md`, the zq3
-run records, task notes and git. Run results are as recorded there, not
-re-verified by the observer.
+Kept by the observer session; driven by worker/reviewer completion events, checked
+every 30 minutes during an active lab window and less often otherwise; committed
+when it changes.
+Last update: 2026-12-20 09:42Z (planning/task cleanup, no new run). Sources:
+README, `docs/Direction.md`, the zq3 run records, task notes and git. Run results
+are as recorded there, not re-verified by the observer.
 
 ## Verdict
 
@@ -38,7 +39,7 @@ This gives up finished 9p work to avoid more of it.**
 | zq3 never reached | T5; stronger proof for T11 |
 | Distributed parts in the default daemon | None |
 | Distributed parts behind the off-by-default switch | Sessions, READY, session carrier, role constructors; three nodes writing together work in simulation (R20), asynchronous delivery (R21), readiness and restart (R22); never on the lab |
-| Open tasks | about 65 (not a progress measure, per Direction.md) |
+| Open tasks | 31 pending in `ask list`, 14 ready after the 12-20 cleanup; further pending dependencies remain (counts are not a progress measure) |
 
 ## Overall estimate
 
@@ -172,8 +173,9 @@ observer's judgement (2026-12-18), not a measurement.
     old "ready" status after the owner's authority changed. That is fixed. Open: a fresh start has no defined way to become ready yet;
     zz4 must settle that first.
   - zz4 (W1, wiring into the daemon): first slice merged, with an explicit
-    first-start rule. `z45` (confirmed first start) is merged too; `055`
-    (half-formed groups) and `155` (settings) are merged, off by default. Then `255` and `355`.
+    first-start rule. `z45` (confirmed first start), `055` (half-formed groups),
+    `155` (settings), `255` and `355` are merged. Parent y45 closed on 12-20;
+    native recovery proof remains in `105` + `s15` -> `205`.
 
 **Known gaps:**
 - Since 2026-12-16, kernel, podman and crun updates are held on Rocky and all
@@ -190,11 +192,21 @@ observer's judgement (2026-12-18), not a measurement.
 
 ## What would show real progress next
 
-1. Saving that no longer
-   slows down as data grows (storage step S4), and the remaining
-   NFS tasks (`955`); then the NFS gate on the lab (`b55`).
-2. The rest of W1 wired into the daemon, still off by default.
-3. Replication running between the three lab guests.
+1. Merge `n65`, finish `955` and `a55`, then pass the NFS gate (`b55`); remove
+   the frozen 9p path promptly afterwards (`d55`). S5/S6 do not gate `b55`.
+2. Run the native recovery chain `105` + `s15` -> `205`, leading to replication
+   and recovery between the three lab guests. The W1/y45 implementation parent
+   is complete, but that is not native evidence.
+3. Finish `m65` -> `q65`, then the FreeBSD/ZFS power-cut proof `o55` before
+   canaries. Keep the ready CSI/snapshot tail (`ur3`, `t15`) moving in
+   non-conflicting off-lab capacity.
+
+Planning cleanup (Paul, 2026-12-20): closed satisfied parent tasks `y45`, `4r3`,
+`5r3`, `7r3`, `dr3`, `er3`, `fr3`, `gr3` and `hr3`; deleted duplicate `o65`
+while keeping its fix inside `n65`; encoded the lane dependencies and cleared
+six stale started markers with handoffs. No code or lab state changed. The 41%
+estimate is unchanged because this produced no new implementation or run
+evidence.
 
 **Warning sign:** the NFS front end growing into a second 9p project: special
 kernel changes, its own cache protocol, or several correction rounds without a

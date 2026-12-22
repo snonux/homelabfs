@@ -184,6 +184,15 @@ first (observer decisions under Paul's standing rule):
 
 ## Tasks
 
+Execution order (Paul, 2026-12-20): `n65` gets its fresh review and merge;
+`955` runs off the lab in parallel with `a55`'s preflight/window. `a55` may
+prepare through W5c before `n65`, but W6 onward requires the merged serve-lifetime
+fix. `b55` waits for the dependencies below and `n65`, not for S5/S6, emergency
+wiring or documentation cleanup. Record G1-G10 separately and resume a failed
+gate on the same reviewed candidate rather than repeating earlier passes; the
+failed state and evidence stay preserved. After `b55` passes, `d55` is the next
+NFS task because removing frozen 9p code reduces the later test burden.
+
 | Task | Content | After |
 |---|---|---|
 | `455` NFS1 | First slice in the daemon, library or own code, go/no-go | |
@@ -201,8 +210,9 @@ first (observer decisions under Paul's standing rule):
 | `k55` | Core: journal trim; blocks every canary, not this gate | `f55`, `n55` |
 | `h55` NFS12 | Bounded handle cache in the front end ([result](NFS12-result.md)) | `755` |
 | `955` NFS6 | Mount options and guarantees, two clients | `555`, `655`, `755`, `f55` |
-| `a55` NFS7 | Lab network, tools, rollback | |
-| `b55` NFS8 | The guest gate on f3 and Rocky | `855`, `955`, `a55`, `e55`, `f55`, `g55`, `h55`, `i55`, `l55`, `m55` |
+| `n65` | NFS7 serve-lifetime locking and stale-heartbeat fix | existing branch; fresh review, then merge |
+| `a55` NFS7 | Lab network, tools, rollback | W6 onward: `n65` |
+| `b55` NFS8 | The guest gate on f3 and Rocky | `855`, `955`, `a55`, `e55`, `f55`, `g55`, `h55`, `i55`, `l55`, `m55`, `n65` |
 | `c55` NFS9 | Align the remaining documents | |
 | `d55` NFS10 | Remove the 9p code and custom kernel patches | `b55` |
 

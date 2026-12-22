@@ -13,9 +13,10 @@ changes it. It does not lift any hard rule in `AGENTS.md`. The direction of
 
 ## Current direction
 
-1. **Two lines of work, side by side.** The NFS guest path (NFS1-NFS10) and the
-   distributed core (first the y45 split: `z45`, `055`, `155`, `255`, `355`).
-   If capacity is short, NFS1 and the distributed core go first.
+1. **Two lines of work, side by side.** The NFS guest path (now `955`, `a55`,
+   `b55`, then `d55`) and the distributed native proof (now `105` plus `s15`,
+   then `205`). The y45 split is complete. If capacity is short, the NFS gate
+   and the native proof go first.
 2. **9p is frozen.** No new 9p, custom-kernel, exporter or zq3 work, and no zq3
    lab window. The code stays unchanged as the way back until the NFS gate has
    passed; then NFS10 removes it.
@@ -32,10 +33,46 @@ changes it. It does not lift any hard rule in `AGENTS.md`. The direction of
 6. **Measure progress** by the furthest NFS gate passed and by the distributed
    parts that run in the real daemon, not by the number of closed tasks.
 
-When choosing work, prefer: NFS1 and the y45 split, then the other NFS tasks,
-then further core wiring, then review follow-ups. Further core wiring (the W and
-EW tasks) starts after NFS1 and the y45 split, with at most two tasks at a time
-(observer decision, 2026-12-17).
+7. **Optimize wall-clock completion time (Paul, 2026-12-20).** Keep the scope
+   and safety bar; remove waiting, duplicate work and late dependency surprises:
+   - **P0, NFS:** review and merge `n65`; run `955` off the lab in parallel with
+     `a55`'s preflight/window; then run `b55`. `a55` may prepare through W5c
+     before `n65`, but W6 onward and `b55` require its fix. S5/S6, emergency
+     wiring and documentation cleanup do not gate `b55`. Record each G gate
+     separately and resume a failed gate on the same reviewed candidate instead
+     of repeating earlier passes. After `b55`, do `d55` promptly to remove the
+     frozen 9p path and its test burden.
+   - **Native distributed proof:** `105` (daemon retention/resync) and `s15`
+     (real isolated fence executor) precede `205`; `jr3` and the dependent
+     native suites carry the later acceptance. Closing the old parent tasks is
+     bookkeeping, not native evidence. Do not reopen their completed children
+     or start new simulation-only work instead.
+   - **Storage:** finish `m65`, then `q65`; `j65` follows `m65`, and `o55` runs
+     after both `m65` and `q65`. `k55` is their parent. None of these gates
+     `b55`; the power-cut proof still gates canaries.
+   - **Release tail:** use non-conflicting capacity for the already-ready `ur3`
+     and `t15`, then their CSI/snapshot dependents. Keep packaging (`tr3`),
+     restore (`or3`/`nv3`) and deployed smoke (`cw3`) dependencies visible.
+     Shared-host and canary use still waits for the applicable gates.
+   - **Defer:** `e65`, `m15`, `n15` and `o15` wait for `205`; `p65` waits for
+     `a55`; `k65` waits for `b55` and becomes obsolete if `d55` removes its
+     target. `p55`, `u55` and the remaining `v55` work do not displace P0 work.
+   - **Orchestration:** use a fresh orchestrator context per day or milestone;
+     worker/reviewer completion notifications drive handoffs where the harness
+     provides them. Do not rely on frequent polling to notice finished work.
+     Keep the 30-minute observer cadence for an active lab window, but use
+     notifications or a lower cadence when no window or live worker needs it.
+     Use the fixed worker-prompt checklist before every launch. Ordinary tasks
+     keep the two-round review budget; independent durability/fencing review is
+     not skipped, and non-blocking findings become follow-ups rather than new
+     rounds.
+
+When choosing work, resume genuinely active started tasks first, then launch
+non-conflicting ready work in waves in the lane order above. The NFS P0 tasks
+carry `+p0`; select them with `ask ready +p0 sort:priority-,urgency-`. At most
+two core wiring tasks run at once (observer decision, 2026-12-17); tasks sharing
+files or a lab resource still serialize or use isolated worktrees. A paused or
+merely parent task is not an active worker.
 
 # Earlier direction (2026-12-14), history
 

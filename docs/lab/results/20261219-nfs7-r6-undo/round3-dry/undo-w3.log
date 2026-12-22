@@ -1,0 +1,33 @@
+== undo-w3 2026-12-19T08:47:20Z dry run
+DRY RUN: nothing is changed (add --apply)
+f3 state for nfs7-20261218-r5 (read-only)
+rocky: (51157)
+switch hfsnfs: present
+forwarding: 0
+rocky.conf network1 keys: network1_type="virtio-net" network1_switch="hfsnfs" network1_mac="58:9c:fc:0a:55:02" 
+rocky.conf sha256: b0ed1e08fd822b1e0194d05a2405bb9ae12c6cb42586119fc37280bb2906fb13
+pf: Status: Enabled for 10 days 23:34:37          Debug: Urgent
+slots of Rocky's last bhyve start:
+  0:7:0 virtio-9p
+  0:0:0 hostbridge
+  0:31:0 lpc
+  0:4:0 nvme
+  0:5:0 virtio-net
+  0:5:1 virtio-net
+  0:6:0 fbuf
+PASS slot check (undo): network0 0:5:0, network1 0:5:1, nothing else
+journal: 2026-12-18T19:49:50Z intent switch-apply
+journal: 2026-12-18T19:49:50Z result switch-apply rc=0
+journal: 2026-12-18T19:49:51Z intent nic-copy
+journal: 2026-12-18T19:49:51Z result nic-copy rc=0 sha256=c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581
+journal: 2026-12-18T19:49:51Z intent nic-apply
+journal: 2026-12-18T19:49:51Z result nic-apply rc=0
+members of vm-hfsnfs: tap1 
+PASS undo-check: f3 is as nfs7-20261218-r5's W3 left it; the rollback restores the byte copy (SHA-256 c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581) once Rocky is stopped and destroys switch hfsnfs once it has no member
++ vms.sh --approved-action stop-rocky
++ nfs7-net.sh rollback --run nfs7-20261218-r5 --pin-clear --conf-sha c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581 --apply (Rocky stopped; its read-only part passed in undo-check above)
+dry run: admission projected as after stop-rocky (Rocky's vmm context dropped, available = M0 read now with Rocky running (docs/lab/results/20261219-nfs7-r6-undo/round3-dry/undo-w3-admission.txt) 14828148408 + 12 GiB)
+admission: available 27713050296 bytes
++ vms.sh --approved-action start-rocky
++ wait for ssh; uname -r = 5.14.0-741.35.1.el9_9.x86_64; nfs7-rocky.sh lan-check; nfs7-rocky.sh boot-check
+RESULT PASS undo-w3

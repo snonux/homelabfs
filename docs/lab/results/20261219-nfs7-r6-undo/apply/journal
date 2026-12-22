@@ -1,0 +1,6 @@
+2026-12-19T08:47:46Z intent undo-w3
+2026-12-19T08:47:55Z intent rocky-stopped
+2026-12-19T08:48:01Z result rocky-stopped rc=0
+2026-12-19T08:48:04Z intent rocky-started
+2026-12-19T08:48:26Z result rocky-started rc=0
+2026-12-19T08:48:26Z result undo-w3 rc=0

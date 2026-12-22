@@ -1,0 +1,44 @@
+# read-only end-state read after undo-w3 --apply (2026-12-19T08:48:38Z), by hand
+== f3: nfs7-net.sh status --run nfs7-20261218-r5 (report only, B7)
+DRY RUN: nothing is changed (add --apply)
+f3 state for nfs7-20261218-r5 (read-only)
+rocky: (28201)
+switch hfsnfs: absent
+forwarding: 0
+rocky.conf network1 keys: 
+rocky.conf sha256: c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581
+pf: Status: Enabled for 10 days 23:35:51          Debug: Urgent
+slots of Rocky's last bhyve start:
+  0:7:0 virtio-9p
+  0:0:0 hostbridge
+  0:31:0 lpc
+  0:4:0 nvme
+  0:5:0 virtio-net
+  0:6:0 fbuf
+members of vm-hfsnfs: 
+journal: 2026-12-18T19:49:50Z intent switch-apply
+journal: 2026-12-18T19:49:50Z result switch-apply rc=0
+journal: 2026-12-18T19:49:51Z intent nic-copy
+journal: 2026-12-18T19:49:51Z result nic-copy rc=0 sha256=c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581
+journal: 2026-12-18T19:49:51Z intent nic-apply
+journal: 2026-12-18T19:49:51Z result nic-apply rc=0
+journal: 2026-12-19T08:48:02Z intent rollback-conf
+journal: 2026-12-19T08:48:02Z result rollback-conf rc=0
+journal: 2026-12-19T08:48:02Z intent rollback-switch
+journal: 2026-12-19T08:48:02Z result rollback-switch rc=0
+rc=0
+== f3: sha256 of rocky.conf and of r5's byte copy
+c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581
+c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581
+== f3: vm switch list
+NAME    TYPE      IFACE      ADDRESS          PRIVATE  MTU  VLAN  PORTS
+public  manual    vm-public  n/a              no       n/a  n/a   n/a
+hfslab  standard  vm-hfslab  172.31.253.1/24  no       -    -     -
+== Rocky: uname -r
+5.14.0-741.35.1.el9_9.x86_64
+== Rocky: ip -br link
+lo               UNKNOWN        00:00:00:00:00:00 <LOOPBACK,UP,LOWER_UP> 
+enp0s5           UP             58:9c:fc:4c:38:84 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+wg0              UNKNOWN        <POINTOPOINT,NOARP,UP,LOWER_UP> 
+== Rocky: who
+rc=0
