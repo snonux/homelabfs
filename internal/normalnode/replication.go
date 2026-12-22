@@ -57,6 +57,9 @@ import (
 // Promises, nil by default, binds the durable promise floor (RC07, W1) to
 // the Authorizer and completes each volume's startup floor before an
 // authority is installed. It needs Enabled.
+//
+// Placement, nil by default, counts original frontend requests for the
+// preferred-owner policy (task q15, W6; placement.go). It needs Enabled.
 type ReplicationConfig struct {
 	Enabled       bool
 	AuthorityFile string
@@ -68,6 +71,7 @@ type ReplicationConfig struct {
 	Retention     *RetentionOptions
 	Readiness     *ReadinessOptions
 	Promises      *PromiseOptions
+	Placement     *PlacementOptions
 }
 
 // Dependencies reports this node's coverage for a session with peer: the
