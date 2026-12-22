@@ -1,5 +1,5 @@
 // Package csirecord keeps the durable CSI publication records of one worker's
-// colocated host (task qa5; docs/spec/CSI.md "Record bytes and claim steps"
+// colocated host (task qa5; docs/spec/CSI-records.md
 // and docs/spec/Coordination.md "Publication claims"): stage generations,
 // publication generations and the shared RWO claim of each volume.
 //

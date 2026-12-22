@@ -184,7 +184,16 @@ What a view's export answers to volume calls:
 | Stage record current, for RW the claim held, ServingReady | Served | Normal |
 | Recovering, or the stage record or claim not verified yet after a restart | `NFS3ERR_JUKEBOX` | I/O waits, then continues |
 | Stage record retired, claim held by another worker, or no stage record at all | `NFS3ERR_IO` | Clear failure; a leftover mount can be unmounted |
-| Volume blocked for good | `NFS3ERR_IO` (`FinalRefusal`) | The same; wins over JUKEBOX |
+| Volume blocked for good | `NFS3ERR_IO` (`FinalRefusal`); a write admitted on a volume blocked by space gets `NFS3ERR_NOSPC` | The same; wins over JUKEBOX |
+
+The front end can answer so since task `pa5` (`internal/nfsfront/claim.go`);
+the daemon does not use it yet. Each view has its own claim source, a local
+in-memory answer: current, refused, or unknown, which is also the default. A
+refused view answers IO even while its authority is revoked, and leaves the
+volume's other views serving. To take a view's right away, the host first
+changes the source, then revokes the authority, and gives up the claim only
+after `Revoke` returned nil. The source alone does not stop a call already
+admitted.
 
 So the **export itself enforces the claim**: under all-origin, X's host is a
 valid origin even after the volume moved to Y, and nothing else would stop X's
@@ -454,62 +463,9 @@ failure to fix in CSI.
 
 ## Record bytes and claim steps
 
-Implemented by task `qa5` in `internal/csirecord`, with defaults and no caller.
-
-**Host record file.** One file `records` in its own directory, at most 1 MiB, holds
-all records of one worker: a line `homelabfs.csi-records/1 ` plus the lowercase hex
-SHA-256 of the rest, then one canonical JSON object without a final newline. A
-reader accepts only the exact bytes the writer makes; unknown, missing, duplicate,
-reordered or respelled fields and `null` lists are refused. UUIDs are lowercase
-and hyphenated, counters are JSON integers up to 2^64-1.
-
-| Object | Fields in order |
-|---|---|
-| File | `Format` (1), `Cluster`, `Store` (random ID of this file, made once), `Worker`, `LastStage`, `LastPublication`, `Stages` (ascending by volume, at most one per volume: D7) |
-| Stage | `Volume`, `View`, `Boot`, `Generation` (`s`), `State`, `End`, `Authority`, `Publications` (ascending by generation) |
-| `Authority` | `Incarnation`, `Epoch`, `Closure` (hex SHA-256 naming the closure authority vector) |
-| Publication | `Generation` (`g`), `Pod`, `Target` (clean absolute path, unique in the file), `Mode` |
-
-Format 1 holds RWO stages only; ROX and RWX are refused (D1, D8). Every change
-replaces the file: temporary file, file sync, rename, directory sync. After a
-failed write the outcome is unknown, so the store refuses every call until it is
-opened again, except the listings `Current` and `Stages`, which answer from the
-last state known to be durable. Opening writes the file back before trusting it: a
-killed process can leave a visible change that is not durable. A missing file is
-refused; creating one is a separate setup step.
-
-| Stage state, durable before the next action | Meaning | Next action |
-|---|---|---|
-| `claiming` | `s` allocated, claim outcome unknown; never returned to a caller, so nothing is mounted | Compare-and-set the claim to `s` |
-| `staged` | The claim names `s` | Serve, publish |
-| `closing` | `End` decided: `unmounted`, `rebooted`, or `abandoned` (from `claiming`); no publications left | Revoke the front end, wait for nil |
-| `releasing` | `s` retired | Release the claim, then remove the record |
-
-- **Generations.** `s` is one above both `LastStage` and the claim's `Highest`,
-  as read before the claim is taken. An `s` that `Stage` **returned** for a volume
-  is never returned for another stage of it, by any worker, even after a rollback
-  of the host's file, as long as the claim store itself is not rolled back. An `s`
-  that was only allocated can be in two hosts' records, so (volume, `s`) without
-  the worker is not a unique key. Retired generations need no record.
-- **Abandoning** rewrites an unchanged claim, because a claim write with a lost
-  reply can still commit later. The rewrite makes it lose.
-- **Restart.** A stage accepts calls only after readoption under the new export
-  authority, which reads the claim. An unreachable store means JUKEBOX; a claim of
-  another worker, or one that contradicts the records, `NFS3ERR_IO`. Records stay.
-- **Guest reboot.** `rebooted` needs the host's own observation that the old VM
-  process ended. The old `s` moves to the claim's `Unproven` list, which keeps every
-  other worker out; at 128 entries this worker too. Nothing removes an entry yet:
-  that is route 2, which has no approved mechanism (D5).
-- **Lost or replaced record file.** The claim also names `Store`, so a new file does
-  not hold the old claim; an operator must resolve it. A new file knows no old
-  generation: a stale `Unstage` or `Unpublish` can be refused as unknown or
-  mismatched, instead of being the no-op of K03.
-- **Rolled-back record file.** If the claim still names the file's stage,
-  readoption accepts it. Later publications are then missing, their `g` can be
-  issued again, and `Unstage` does not see them: only the node's `mountinfo`
-  check protects those mounts.
-- **Limit for D8.** The claim records RW stages only. RO views need a new claim
-  format that shows RO stages to other hosts, or D7 cannot hold between guests.
+How a host stores its stage records, how it takes and gives up a volume's RWO
+claim, and in which order: [CSI records and claims](CSI-records.md) (task `qa5`,
+`internal/csirecord`). The claim's bytes: [Coordination](Coordination.md).
 
 ## Host API security
 
@@ -579,8 +535,8 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 
 - Front-end work that this needs and that does not exist: the daemon serving
   a `ViewSet` (D8; one listener and authority per view, with
-  `ViewSet.Holds` as the reclamation policy's reference check), a final
-  refusal per view rather than per volume, and claim-gated admission.
+  `ViewSet.Holds` as the reclamation policy's reference check), and a claim
+  source per view that reads the host's stage records and the claim store.
 - A `ViewSet` is fixed when it is built, but `Stage` and `Unstage` open and
   close views. The daemon needs to add and remove one while the others serve.
 - A guest that keeps using a handle from outside its subtree makes every such

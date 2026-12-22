@@ -124,6 +124,7 @@ LIVE = [
         ("docs/spec/Emergency-daemon-wiring.md", "EW1b (e65) keys, binding file, status fields, boot gate and witness in replication-serve; defaults taken."),
         ("docs/spec/Observability.md", "Metrics, readiness and alerts."),
         ("docs/spec/CSI.md", "CSI publication for canary volumes (draft)."),
+        ("docs/spec/CSI-records.md", "CSI stage records on the host and the RWO claim: bytes and order of steps."),
         ("docs/spec/Kernel-policy.md", "Canary kernel and artifact policy."),
         ("docs/spec/Acceptance-profiles.md", "Synthetic canary acceptance profiles."),
         ("docs/spec/Disposable-behavior.md", "Disposable native behavior command."),

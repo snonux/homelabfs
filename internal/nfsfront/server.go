@@ -59,6 +59,10 @@ type Config struct {
 	// Nil keeps the NFS1 single-node behaviour: the server serves under its
 	// own fixed authority. The daemon wiring (NFS5) passes its own.
 	Authority *Authority
+	// Claim, if set, also gates every such call on the view's stage record
+	// and claim (claim.go, task pa5); it needs an Authority. Nil adds no
+	// gate, as in the daemon today.
+	Claim ClaimSource
 	// IdleRelease drops a kept service reference whose handle was not used
 	// for this long (refs.go, task 265); zero means DefaultIdleRelease, and
 	// a set value must be at least one second.
@@ -149,6 +153,9 @@ func New(c Config) (*Server, error) {
 		return nil, fmt.Errorf("nfsfront: %w: connection limit", fsapi.Invalid)
 	}
 	if err := c.defaults(); err != nil {
+		return nil, err
+	}
+	if err := c.checkClaim(); err != nil {
 		return nil, err
 	}
 	if err := c.View.normalize(c.Volume, c.Root); err != nil {
@@ -405,14 +412,11 @@ func (s *Server) answer(conn *served, peer netip.Addr, msg []byte) (reply []byte
 		return nil, 0, false, ""
 	}
 	if c.prog == progNFS && c.vers == versNFS && gated(c) {
-		if epoch, held = s.auth.admit(conn); !held {
-			if s.failedForGood() {
-				return failedReply(c), 0, false, ""
-			}
-			s.counters.jukebox.Add(1)
-			return jukebox(c), 0, false, ""
+		var refusal uint32
+		if epoch, refusal = s.admitCall(conn); refusal != nfs3OK {
+			return refused(c, refusal), 0, false, ""
 		}
-		c.epoch = epoch
+		c.epoch, held = epoch, true
 	}
 	reply, cache = s.cached(peer, epoch, c)
 	return reply, epoch, held, cache
