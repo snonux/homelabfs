@@ -234,6 +234,14 @@ func TestVerifyArchiveComparesTheChain(t *testing.T) {
 	}
 }
 
+// Archives that overlap prove no range: one of the two is wrong.
+func TestOverlappingArchivesAreNotContiguous(t *testing.T) {
+	refs := []record.ArchiveRef{{First: 1, Last: 3}, {First: 3, Last: 6}}
+	if contiguous(refs, 2, 6) || !contiguous(refs, 2, 3) {
+		t.Fatal("overlap")
+	}
+}
+
 // lowerOnly shows a source's instances as an interrupted trim leaves them: the
 // first one below the anchor, whole.
 type lowerOnly struct{ *segment.OriginSource }

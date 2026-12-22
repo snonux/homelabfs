@@ -144,7 +144,7 @@ func (s *Store) VerifyArchive(ctx context.Context, stream record.OriginStream, f
 		return fmt.Errorf("%w: no published checkpoint", ErrRefused)
 	}
 	cut, ok := sourceCut(s.current.Manifest, stream)
-	if !ok || from == 0 || from < cut.Anchor || through < from || through > cut.Through {
+	if !ok || from < cut.Anchor || through < from || through > cut.Through {
 		return fmt.Errorf("%w: the current checkpoint does not cover frames %d to %d of the stream", ErrRefused, from, through)
 	}
 	refs, ends, err := s.chain(ctx, stream, from, through)

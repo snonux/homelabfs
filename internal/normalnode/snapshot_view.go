@@ -14,7 +14,8 @@ import (
 
 // SnapshotEvidence supplies what A cannot derive itself. Streams returns the
 // verified durable prefix of every other stream in the closure's obligation
-// inventory; Meta the checkpoint's artifacts for the joined view; Publish
+// inventory, and gets a cut without A's own frames, which are read after it:
+// it may open the gate; Meta the checkpoint's artifacts for the joined view; Publish
 // makes the encoded manifest durable under its digest. The checkpoint producer
 // (checkpoint.go) is one.
 type SnapshotEvidence interface {
@@ -31,12 +32,15 @@ func (r *Replication) SnapshotCapturer(generation uint64, e SnapshotEvidence) ba
 // capturer is SnapshotCapturer for the owner of gate.
 func (r *Replication) capturer(gate SnapshotGate, e SnapshotEvidence) barrier.Capturer {
 	return barrier.ClosureCapturer{Publish: e.Publish, View: func(ctx context.Context, id record.UUID) (ckpt.View, ckpt.Meta, error) {
-		cut, err := gate.cut(ctx, id)
+		cut, own, err := gate.cut(ctx, id)
 		if err != nil {
 			return ckpt.View{}, ckpt.Meta{}, err
 		}
 		others, err := e.Streams(ctx, cut)
 		if err != nil {
+			return ckpt.View{}, ckpt.Meta{}, err
+		}
+		if cut.Own, err = own(ctx); err != nil {
 			return ckpt.View{}, ckpt.Meta{}, err
 		}
 		view, err := cut.View(others)
@@ -67,19 +71,26 @@ type SnapshotCut struct {
 // SnapshotCut reads the cut for the install generation. The barrier's hold
 // must be in place and A's Machine drained; otherwise it fails.
 func (r *Replication) SnapshotCut(ctx context.Context, generation uint64, id record.UUID) (SnapshotCut, error) {
-	return r.SnapshotGate(generation).cut(ctx, id)
-}
-
-// cut is SnapshotCut under the hold of the gate's owner.
-func (s SnapshotGate) cut(ctx context.Context, id record.UUID) (SnapshotCut, error) {
-	r, generation := s.r, s.generation
-	cl, err := r.snapshotClosure(generation, id)
+	out, own, err := r.SnapshotGate(generation).cut(ctx, id)
 	if err != nil {
 		return SnapshotCut{}, err
 	}
+	out.Own, err = own(ctx)
+	return out, err
+}
+
+// cut is SnapshotCut under the hold of the gate's owner, from memory alone: own
+// reads A's stream up to the cut. Its durable frames never change, so the gate
+// may be open again by then.
+func (s SnapshotGate) cut(ctx context.Context, id record.UUID) (_ SnapshotCut, own func(context.Context) (ckpt.Stream, error), err error) {
+	r, generation := s.r, s.generation
+	cl, err := r.snapshotClosure(generation, id)
+	if err != nil {
+		return SnapshotCut{}, nil, err
+	}
 	in, ok := r.SnapshotInstalled()
 	if !ok || in.Generation != generation {
-		return SnapshotCut{}, ErrSnapshotAuthority
+		return SnapshotCut{}, nil, ErrSnapshotAuthority
 	}
 	out := SnapshotCut{Authority: in.Authority, Own: ckpt.Stream{Stream: cl.serial.Stream()}}
 	var next uint64
@@ -94,10 +105,14 @@ func (s SnapshotGate) cut(ctx context.Context, id record.UUID) (SnapshotCut, err
 		return nil
 	})
 	if err != nil {
-		return SnapshotCut{}, err
+		return SnapshotCut{}, nil, err
 	}
-	out.Own.Anchor, out.Own.Frames, err = readOwn(ctx, cl.source.source, next)
-	return out, err
+	return out, func(ctx context.Context) (ckpt.Stream, error) {
+		stream := out.Own
+		var err error
+		stream.Anchor, stream.Frames, err = readOwn(ctx, cl.source.source, next)
+		return stream, err
+	}, nil
 }
 
 // readOwn reads the durable frames of A's stream below next. Every appended

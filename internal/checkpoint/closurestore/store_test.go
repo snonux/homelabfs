@@ -635,8 +635,10 @@ func TestShortWriteIsNoArtifact(t *testing.T) {
 		t.Fatalf("a short write: %v", err)
 	}
 	f.w.short = false
-	if _, err := f.s.Put(t.Context(), nil); !errors.Is(err, ErrRefused) {
-		t.Fatalf("an empty artifact: %v", err)
+	for _, size := range []int{0, MaxArtifact + 1} { // never touched, so not in memory
+		if _, err := f.s.Put(t.Context(), make([]byte, size)); !errors.Is(err, ErrRefused) {
+			t.Fatalf("an artifact of %d bytes: %v", size, err)
+		}
 	}
 	if _, err := f.s.Put(t.Context(), []byte("artifact")); err != nil {
 		t.Fatal(err)

@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
@@ -19,6 +23,19 @@ import (
 	"git.buetow.org/homelabfs/internal/retention"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
+
+// readHook runs a function before each file of a journal is opened to be read.
+type readHook struct {
+	segment.Backend
+	read *atomic.Pointer[func(name string)]
+}
+
+func (h readHook) Open(ctx context.Context, name string, flag int, mode fs.FileMode) (vfs.File, error) {
+	if f := h.read.Load(); f != nil && flag == os.O_RDONLY {
+		(*f)(name)
+	}
+	return h.Backend.Open(ctx, name, flag, mode)
+}
 
 // rollingJournals are SegmentJournals whose instances seal every three frames.
 type rollingJournals struct{ SegmentJournals }
@@ -40,12 +57,18 @@ type checkpointWorld struct {
 	*gateWorld
 	disk *gcDisk
 	p    *checkpointer
+	read *atomic.Pointer[func(name string)] // of every node's journal
 	edit func([]CheckpointStream) []CheckpointStream
 }
 
 func newCheckpointWorld(t *testing.T) *checkpointWorld {
 	t.Helper()
-	w, b := newRoleWorldWith(t, 1, func(_ int, c *RoleConfig) { c.Journals = rollingJournals{c.Journals.(SegmentJournals)} })
+	read := &atomic.Pointer[func(string)]{}
+	w, b := newRoleWorldWith(t, 1, func(_ int, c *RoleConfig) {
+		j := c.Journals.(SegmentJournals)
+		j.Backend = readHook{j.Backend, read}
+		c.Journals = rollingJournals{j}
+	})
 	g := &gateWorld{roleBus: b, a: w.nodes[roleA].r}
 	g.a.attachSnapshotGate()
 	w.install()
@@ -60,7 +83,7 @@ func newCheckpointWorld(t *testing.T) *checkpointWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := &checkpointWorld{gateWorld: g, disk: &gcDisk{faultDisk: &faultDisk{Simulator: sim}}, edit: func(s []CheckpointStream) []CheckpointStream { return s }}
+	c := &checkpointWorld{gateWorld: g, read: read, disk: &gcDisk{faultDisk: &faultDisk{Simulator: sim}}, edit: func(s []CheckpointStream) []CheckpointStream { return s }}
 	c.disk.inTrim.Store(true) // its steps are always counted here
 	c.producer()
 	return c
@@ -164,7 +187,14 @@ func TestCheckpointPublishesClosure(t *testing.T) {
 		return nil
 	}
 	c.disk.step.Store(&open)
+	reads := 0
+	openRead := func(name string) { reads++; _ = open("read " + name) } // nor for a disk that is slow or hangs
+	c.read.Store(&openRead)
 	c.pass()
+	c.read.Store(nil)
+	if reads == 0 {
+		t.Fatal("no journal was read")
+	}
 	first, ok := c.current("first")
 	if !ok || first.Cut.Slot.Serial != 2 || len(first.Slots) != 2 || len(first.Sources) != 3 || first.Predecessor != nil || len(first.Archive) == 0 {
 		t.Fatalf("first: %+v", first)
@@ -492,7 +522,10 @@ func TestCheckpointLoop(t *testing.T) {
 	n := &Node{repl: c.a}
 	o := c.p.o
 	o.Interval = time.Millisecond
-	if err := n.startCheckpoints(ReplicationConfig{Checkpoints: &o}); err != nil {
+	if err := n.startCheckpoints(ReplicationConfig{Checkpoints: &o}); err == nil || !strings.Contains(err.Error(), "promise") || n.checkpoints != nil {
+		t.Fatalf("started without the promise floor: %v", err)
+	}
+	if err := n.startCheckpoints(ReplicationConfig{Checkpoints: &o, Promises: &PromiseOptions{}}); err != nil {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(gcWait); ; time.Sleep(time.Millisecond) {
@@ -790,4 +823,95 @@ func TestCheckpointIsInterruptedByAPromise(t *testing.T) {
 	if _, ok := c.current("retry"); !ok {
 		t.Fatal("the retry published nothing")
 	}
+}
+
+// The state can be read while the disk hangs in the open of the store.
+func TestCheckpointObservationWhileTheDiskHangs(t *testing.T) {
+	c := newCheckpointWorld(t)
+	c.create("one", "two")
+	n := &Node{repl: c.a, checkpoints: c.p}
+	entered, hung := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	step := func(string) error { once.Do(func() { close(entered); <-hung }); return nil }
+	c.disk.step.Store(&step)
+	passed := make(chan error, 1)
+	go func() { passed <- c.p.pass(t.Context()) }()
+	<-entered
+	seen := make(chan CheckpointObservation, 1)
+	go func() { o, _ := n.CheckpointObservation(); seen <- o }()
+	select {
+	case <-seen:
+	case <-time.After(2 * time.Second):
+		t.Error("the observation waits for the disk")
+	}
+	close(hung)
+	if err := <-passed; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Close cancels a barrier's capture too and waits for it: nothing touches the
+// disk or publishes afterwards, and a later capture is refused.
+func TestCheckpointCloseEndsABarrierCapture(t *testing.T) {
+	c := newCheckpointWorld(t)
+	c.create("one", "two")
+	if err := c.gate.Close(t.Context(), c.id); err != nil {
+		t.Fatal(err)
+	}
+	entered, hung := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	step := func(string) error { once.Do(func() { close(entered); <-hung }); return nil }
+	c.disk.step.Store(&step)
+	capturer := checkpointCapturer{c.p, c.in.Generation}
+	captured := make(chan error, 1)
+	go func() { _, err := capturer.Capture(t.Context(), c.id); captured <- err }()
+	<-entered
+	close(c.p.done) // no loop runs here
+	closed := make(chan error, 1)
+	go func() { closed <- c.p.Close() }()
+	select {
+	case <-closed:
+		t.Error("closed over a capture of the barrier")
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(hung)
+	if err := <-captured; !errors.Is(err, context.Canceled) {
+		t.Errorf("the capture went on: %v", err)
+	}
+	if err := <-closed; err != nil {
+		t.Fatal(err)
+	}
+	c.disk.step.Store(nil)
+	if _, ok := c.current("closed"); ok {
+		t.Error("published after Close")
+	}
+	if _, err := capturer.Capture(t.Context(), c.id); !errors.Is(err, errCheckpointClosed) {
+		t.Errorf("captured after Close: %v", err)
+	}
+}
+
+// Admission opens after the bound even if nobody opens it, and a bound that
+// runs out late ends no later hold.
+func TestCheckpointAdmissionBound(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ended := 0
+		end := func() { ended++ }
+		open := openAfter(time.Second, end)
+		time.Sleep(time.Second - 1)
+		if synctest.Wait(); ended != 0 {
+			t.Fatal("opened early")
+		}
+		time.Sleep(time.Nanosecond)
+		if synctest.Wait(); ended != 1 {
+			t.Fatal("not opened by the bound")
+		}
+		if open(); ended != 1 {
+			t.Fatal("opened twice")
+		}
+		openAfter(time.Second, end)()
+		time.Sleep(2 * time.Second)
+		if synctest.Wait(); ended != 2 {
+			t.Fatal("opened again after the capture")
+		}
+	})
 }

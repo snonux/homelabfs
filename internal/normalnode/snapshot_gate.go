@@ -188,6 +188,12 @@ func (s SnapshotGate) Close(ctx context.Context, id record.UUID) error {
 		return errors.New("normalnode: no snapshot gate")
 	}
 	g.hold(s.owner)
+	return s.drain(ctx, id)
+}
+
+// drain is Close once the owner's hold is in place.
+func (s SnapshotGate) drain(ctx context.Context, id record.UUID) error {
+	g := s.r.snapshot
 	cl, err := s.r.snapshotClosure(s.generation, id)
 	if err != nil {
 		return err

@@ -154,7 +154,8 @@ in base64 and would give no separate catalog and payload digest.
 ## Capture at A
 
 `ReplicationConfig.Checkpoints` (`normalnode/checkpoint.go`) starts the producer.
-It needs `Roles` and `SnapshotGate`. Only the installed sequencer A captures. One
+It needs `Roles`, `SnapshotGate` and `Promises`: without the promise floor a
+capture on a hung disk would keep the old authority permitted. Only the installed sequencer A captures. One
 capture:
 
 1. Takes the authority lease. A retention pass and another capture are waited
@@ -164,16 +165,26 @@ capture:
    renamed does not undo that publication.
 2. Archives the sealed instances of every listed stream, admission open.
 3. Closes the closure gate of the snapshot barrier (`snapshot_gate.go`; there is
-   no second gate) under its own hold, drains, and reads K, A's own stream and
-   the view's state at K. Then it opens the gate; no write of a checkpoint
-   happens with it closed. `Drain` (2 s) bounds the wait: work that does not
-   drain ends the pass, admission opens and the loop retries.
-4. Reads the other origins' durable copies, writes the baseline, and lets
-   `closure.Capture` map and verify all of it.
+   no second gate) under its own hold, drains, and takes K, the end of A's own
+   stream and the view's state at K. Then it opens the gate.
+4. Reads A's own stream up to that end and the other origins' durable copies,
+   writes the baseline, and lets `closure.Capture` map and verify all of it.
 5. Publishes. The last question before the pointer moves is whether the install
    is still current (`SnapshotCurrent`): no later install, and no promise that
    closed the authority. The same question comes before step 2, so a closed
    authority writes nothing.
+
+**How long admission is closed.** The loop reads and writes no checkpoint or
+journal file with the gate closed. It takes three values from memory; not even
+the tail of A's stream is read then, because frames below the noted end never
+change and the lease excludes a trim. In all, one pass keeps admission closed for
+at most `Drain` (2 s), counted from the hold: work that does not drain ends the
+pass, and a timer opens the gate if anything else hangs. A capture that finds
+the gate open, or the view past K, refuses; the loop retries.
+
+**This holds for the loop only.** The barrier holds its own gate around its whole
+capture. The wait for the lease, archive, reads, baseline and publication then
+all happen with admission closed, bounded only by the context the barrier gives.
 
 The caller supplies what A cannot know: the **inventory**, at least one stream of
 every admitted node with A's durable copy of it, and the latest **promise**. A
@@ -193,6 +204,10 @@ the inventory no longer lists, refuses the capture.
   nothing shows that A's view, which starts at its committed baseline, continues
   it. After a transition the producer reports that and publishes nothing.
 - After `ErrUncertain` the next capture opens the store again.
+- **Close** cancels the loop's and the barrier's capture, waits for both, and
+  refuses later ones. A disk that hangs keeps it waiting, as it keeps an install
+  waiting: `CheckpointObservation.ChangesWaiting` shows those, and the
+  observation itself never waits for a disk.
 - A's own stream, and the other copies together, are bounded by 256 MiB each in
   memory.
 
@@ -237,7 +252,8 @@ a parameter now; the barrier's is unchanged.
 - `internal/normalnode/checkpoint_test.go`: three nodes in memory. A failed step
   at every step of a publication, live and with a crash; an install at every
   step; the inventory, the bounded drain, the barrier, a real `retention.Trim`
-  between two checkpoints, and a released gap. Each published checkpoint is
+  between two checkpoints, a released gap, no disk access at the closed gate, and
+  Close during a barrier's capture. Each published checkpoint is
   verified from the disk: manifest, baseline and archives.
 
 ## Not done
@@ -261,3 +277,23 @@ a parameter now; the barrier's is unchanged.
 5. Removing superseded checkpoints and temporary files.
 6. The cost of `VerifyArchive` on a long chain: a retention pass that waits for
    a discharge repeats it.
+7. **BUSY during a capture (decide before wiring; review N2).** While the gate is
+   closed a request is answered with a final `BUSY`. No origin resubmits it, and
+   the NFS front end maps it to an I/O error. So each capturing pass can fail
+   guest writes. The options:
+   - *a. Wait at admission (recommended).* A new submission waits for the
+     producer's own hold, which `Drain` bounds, and is answered `BUSY` only when
+     that bound or its own context ends, or when a barrier or an install holds the
+     gate. It changes one place, the refusal in `Replication.Request`. The wait
+     must be outside the stream lock, or the drain could not finish.
+   - *b. Resubmit at the origin.* The origin takes `BUSY` as "not admitted" and
+     sends the request again under a new operation. This also covers the barrier,
+     but it needs a consumer of `RequestReply` and a proof that the first
+     operation can never be admitted.
+   - *c. Accept BUSY.* Only for a lab run without guest writes.
+
+   The default until then: the producer stays unwired.
+8. Limits left from the review of slices 1 to 3: more than 4096 new slots between
+   two checkpoints fit no manifest (N5), a copy rebuilt with other instance
+   bounds does not match its archive (N6), a damaged archive artifact is not
+   written again (N7), and failed attempts leave files behind (N12, with 5).

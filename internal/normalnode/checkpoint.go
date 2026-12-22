@@ -8,10 +8,11 @@ package normalnode
 //  1. takes the authority lease, so no retention pass and no change of the
 //     authority runs meanwhile; a change cancels it;
 //  2. archives the sealed instances of every listed stream, admission open;
-//  3. closes the closure gate, drains, and reads K, A's own stream and the
-//     view's state at K; then the loop opens the gate again;
-//  4. joins the other origins' durable copies, writes the baseline, and
-//     verifies the manifest over all of it (closure.Capture);
+//  3. closes the closure gate, drains, and takes K, the end of A's own stream
+//     and the view's state at K from memory; then the loop opens the gate again;
+//  4. reads A's own stream up to that end and the other origins' durable
+//     copies, writes the baseline, and verifies the manifest over all of it
+//     (closure.Capture);
 //  5. publishes the manifest and moves the pointer (closurestore), if the
 //     install still holds.
 //
@@ -46,7 +47,8 @@ const (
 )
 
 // CheckpointOptions configures the checkpoint producer. Nil, the default,
-// runs none; it needs Roles and SnapshotGate.
+// runs none; it needs Roles, SnapshotGate and Promises: without the promise
+// floor a capture on a hung disk would keep a closed authority permitted.
 //
 // Backend holds closurestore's directory. Streams returns the complete
 // obligation inventory beside A's current own stream: for every admitted node
@@ -55,7 +57,7 @@ const (
 // and shared, and excluded from trims by the authority lease. Promise returns
 // the latest promise of the authority's lineage, nil if there is none: the
 // producer cannot know it. Interval spaces the loop (zero: one minute). Drain
-// bounds how long the loop keeps admission closed to drain (zero: 2 s).
+// bounds how long one pass of the loop keeps admission closed (zero: 2 s).
 type CheckpointOptions struct {
 	Backend  closurestore.Backend
 	Streams  func(context.Context, record.NormalAuthority) ([]CheckpointStream, error)
@@ -80,28 +82,37 @@ type CheckpointSource interface {
 // CheckpointObservation is the producer's state. Published counts the loop's
 // and the barrier's checkpoints; Current is the last one's digest. Err is of
 // the loop's last pass; a pass with nothing to publish has none.
+// ChangesWaiting is RetentionObservation's: changes of the authority that wait
+// for the lease, for a capture on a hung disk as long as that hangs.
 type CheckpointObservation struct {
 	Passes, Published uint64
 	Current           record.Hash
 	Err               error
+	ChangesWaiting    int
 }
 
 var (
 	errCheckpointLineage = errors.New("normalnode: the published checkpoint is of another authority, and nothing shows that A's view continues it")
+	errCheckpointClosed  = errors.New("normalnode: the checkpoint producer is closed")
 	errCheckpointIdle    = errors.New("normalnode: nothing new to checkpoint")
 )
 
 type checkpointer struct {
 	o         CheckpointOptions
 	r         *Replication
+	ctx       context.Context // ends every capture
 	cancel    context.CancelFunc
-	done      chan struct{}
+	done      chan struct{} // the loop returned
 	closeOnce sync.Once
 
-	mu    sync.Mutex // guards the fields below; never held across a capture
+	// The authority lease guards these: every capture holds it.
 	store *closurestore.Store
 	of    [2]record.UUID // store's cluster and closure
-	obs   CheckpointObservation
+
+	mu       sync.Mutex // guards the fields below; never held across disk work
+	obs      CheckpointObservation
+	closed   bool
+	captures sync.WaitGroup // the barrier's
 }
 
 func (n *Node) startCheckpoints(c ReplicationConfig) error {
@@ -112,11 +123,12 @@ func (n *Node) startCheckpoints(c ReplicationConfig) error {
 	if err != nil {
 		return err
 	}
+	if c.Promises == nil {
+		return errors.New("the checkpoint producer needs the promise floor")
+	}
 	n.checkpoints = p
 	n.services = append(n.services, p)
-	ctx, cancel := context.WithCancel(context.Background())
-	p.cancel = cancel
-	go p.run(ctx)
+	go p.run(p.ctx)
 	return nil
 }
 
@@ -133,7 +145,9 @@ func newCheckpointer(r *Replication, o CheckpointOptions) (*checkpointer, error)
 	if o.Drain == 0 {
 		o.Drain = defaultCheckpointDrain
 	}
-	return &checkpointer{o: o, r: r, cancel: func() {}, done: make(chan struct{})}, nil
+	p := &checkpointer{o: o, r: r, done: make(chan struct{})}
+	p.ctx, p.cancel = context.WithCancel(context.Background())
+	return p, nil
 }
 
 func (p *checkpointer) run(ctx context.Context) {
@@ -154,12 +168,17 @@ func (p *checkpointer) run(ctx context.Context) {
 	}
 }
 
-// Close cancels the capture in flight and waits for it. A publication stops
-// before its next rename, never between a rename and its sync.
+// Close cancels the captures in flight, the barrier's included, refuses new
+// ones and waits. A publication stops before its next rename, never between a
+// rename and its sync.
 func (p *checkpointer) Close() error {
 	p.closeOnce.Do(func() {
+		p.mu.Lock()
+		p.closed = true
+		p.mu.Unlock()
 		p.cancel()
 		<-p.done
+		p.captures.Wait()
 		p.r.StopSnapshots()
 	})
 	return nil
@@ -174,7 +193,9 @@ func (n *Node) CheckpointObservation() (CheckpointObservation, bool) {
 	p := n.checkpoints
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.obs, true
+	o := p.obs
+	o.ChangesWaiting = p.r.lease.waiting()
+	return o, true
 }
 
 // CheckpointCapturer captures for a snapshot barrier of the install
@@ -193,6 +214,11 @@ type checkpointCapturer struct {
 }
 
 func (c checkpointCapturer) Capture(ctx context.Context, id record.UUID) (out barrier.Capture, err error) {
+	ctx, end, err := c.p.begin(ctx)
+	if err != nil {
+		return out, err
+	}
+	defer end()
 	err = c.p.leased(ctx, func(ctx context.Context) error {
 		a, _, generation, ok := c.p.r.installedAt()
 		if !ok || generation != c.generation || a.Closure != id {
@@ -206,6 +232,20 @@ func (c checkpointCapturer) Capture(ctx context.Context, id record.UUID) (out ba
 		return err
 	})
 	return out, err
+}
+
+// begin registers a capture of the barrier: Close ends its context and waits
+// for end.
+func (p *checkpointer) begin(ctx context.Context) (_ context.Context, end func(), err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return nil, nil, errCheckpointClosed
+	}
+	p.captures.Add(1)
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(p.ctx, cancel)
+	return ctx, func() { stop(); cancel(); p.captures.Done() }, nil
 }
 
 // leased runs f under the authority lease. It waits for a retention pass or
@@ -263,25 +303,34 @@ func (p *checkpointer) pass(ctx context.Context) error {
 }
 
 // capture closes the gate for the shortest time a capture allows: e opens it
-// as soon as the state at K is in hand.
+// as soon as the state at K is in hand, before any disk is read or written,
+// and it is open again after Drain whatever hangs. What the capture had not
+// taken by then it refuses to take at an open gate.
 func (p *checkpointer) capture(ctx context.Context, e *checkpointEvidence) error {
 	gate := SnapshotGate{r: p.r, generation: e.generation, owner: holdCheckpoint}
-	e.captured = func() { _ = gate.Open(ctx, e.a.Closure) }
+	p.r.snapshot.hold(holdCheckpoint)
+	e.captured = openAfter(p.o.Drain, func() { p.r.snapshot.end(holdCheckpoint) })
 	defer e.captured()
 	drain, cancel := context.WithTimeout(ctx, p.o.Drain)
 	defer cancel()
-	if err := gate.Close(drain, e.a.Closure); err != nil {
+	if err := gate.drain(drain, e.a.Closure); err != nil {
 		return err
 	}
 	_, err := p.r.capturer(gate, e).Capture(ctx, e.a.Closure)
 	return err
 }
 
+// openAfter returns a function that runs end once; after d it has run anyway.
+func openAfter(d time.Duration, end func()) func() {
+	once := sync.OnceFunc(end)
+	t := time.AfterFunc(d, once)
+	return func() { t.Stop(); once() }
+}
+
 // open returns the closure's store. One left uncertain by a failed rename is
-// opened again, which syncs and verifies what it finds.
+// opened again, which syncs and verifies what it finds. The caller holds the
+// authority lease.
 func (p *checkpointer) open(ctx context.Context, a record.NormalAuthority) (*closurestore.Store, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	of := [2]record.UUID{a.Cluster, a.Closure}
 	if p.store != nil && p.of == of {
 		if _, _, err := p.store.Current(); err == nil {
