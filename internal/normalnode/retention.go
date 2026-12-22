@@ -1,8 +1,9 @@
 package normalnode
 
-// Daemon retention GC (task 105, W3; docs/spec/Checkpoints.md, "W3 daemon
-// retention GC"). With ReplicationConfig.Retention set, Start runs a loop
-// that trims this node's own origin stream with retention.Trim. Each pass:
+// Daemon retention GC (task 105, W3;
+// docs/spec/Checkpoints-W3-daemon-retention.md). With
+// ReplicationConfig.Retention set, Start runs a loop that trims this node's
+// own origin stream with retention.Trim. Each pass:
 //
 //  1. takes a fresh all-category lease (E4) and the evidence gathered under
 //     it, and verifies the closure checkpoint against the installed authority;
@@ -42,14 +43,19 @@ const defaultRetentionInterval = time.Minute
 // RetentionOptions configures the retention GC of one own origin stream. Nil,
 // the default, runs none. Stream must be this node's own and among the
 // delivery loop's Held; its source is shared with that loop and trimmed on
-// Backend. Intents/IntentDir is an existing private directory outside every
-// stream directory for the reclaim intents. Exclusive runs its argument while
+// Backend. Journal is this node's current origin journal ID, and Stream must
+// be of it (an earlier journal's stream is refused); with Roles set it must
+// also be theirs. Intents/IntentDir is an existing private directory outside
+// every stream directory for the reclaim intents, and Spool one on Backend
+// from which the trim renames its files into the stream. Exclusive runs its argument while
 // every other append to the source is excluded: a trim appends a release
 // frame at the next free sequence. WindowFrames keeps that many frames more
 // than any category needs. Interval spaces the passes (zero: one minute).
 type RetentionOptions struct {
 	Stream       record.OriginStream
+	Journal      record.UUID
 	Backend      segment.Backend
+	Spool        string
 	Intents      vfs.FS
 	IntentDir    string
 	Leases       RetentionLeaser
@@ -122,7 +128,8 @@ type retentionGC struct {
 	obs       RetentionObservation
 }
 
-func (n *Node) startRetention(o *RetentionOptions, d *DeliveryOptions) error {
+func (n *Node) startRetention(c ReplicationConfig) error {
+	o, d := c.Retention, c.Delivery
 	if o == nil {
 		return nil
 	}
@@ -131,7 +138,9 @@ func (n *Node) startRetention(o *RetentionOptions, d *DeliveryOptions) error {
 	switch {
 	case !held || o.Stream.Origin != id.Node:
 		return fmt.Errorf("retention needs the delivery loop to hold this node's own stream")
-	case o.Backend == nil || o.Intents == nil || o.IntentDir == "" || o.Leases == nil || o.Exclusive == nil || o.Interval < 0:
+	case o.Stream.Journal != o.Journal || c.Roles != nil && c.Roles.Journal != o.Journal:
+		return fmt.Errorf("retention trims only the stream of this node's current origin journal")
+	case o.Backend == nil || o.Spool == "" || o.Intents == nil || o.IntentDir == "" || o.Leases == nil || o.Exclusive == nil || o.Interval < 0:
 		return fmt.Errorf("invalid retention configuration")
 	}
 	g := &retentionGC{o: *o, self: record.Launch{Node: id.Node, Incarnation: id.Incarnation}, repl: n.repl, sender: n.delivery.sender, done: make(chan struct{})}
@@ -163,8 +172,8 @@ func (g *retentionGC) run(ctx context.Context) {
 }
 
 // Close cancels the pass in flight and waits for it, a reopen after a trim
-// included. A trim cut this way is the same as a crash at that step: the next
-// lifetime finishes it.
+// included. The trim stops between two steps, never inside a write, and
+// leaves a stream that opens; the next lifetime finishes it.
 func (g *retentionGC) Close() error {
 	g.closeOnce.Do(func() {
 		g.cancel()
@@ -206,6 +215,7 @@ func (g *retentionGC) record(p gcPass) (stopped bool) {
 	o.Passes++
 	o.Blocked, o.Undischarged, o.Err, o.Stopped = p.blocked, p.trim.Undischarged, p.err, p.stop
 	if n := len(p.trim.Reclaimed); n > 0 {
+		o.Blocked = nil // it finished an earlier release
 		o.Trims++
 		o.Reclaimed += n
 		o.Through = max(o.Through, p.trim.Through)
@@ -286,7 +296,7 @@ func (t *gcTrim) run(ctx context.Context, in delivery.Input, src *segment.Origin
 	err = t.g.o.Exclusive(ctx, func() error {
 		var err error
 		p.trim, err = retention.Trim(ctx, t.config(src, grant, through, in.Replicas, rep.Lag))
-		if len(p.trim.Reclaimed) == 0 && (err == nil || untouched(err)) {
+		if !p.trim.Changed {
 			return err
 		}
 		reopened = true
@@ -295,12 +305,6 @@ func (t *gcTrim) run(ctx context.Context, in delivery.Input, src *segment.Origin
 		return errors.Join(err, p.stop)
 	})
 	return reopened, err
-}
-
-// untouched reports a Trim error returned before its first file change in
-// the stream directory other than the release frame.
-func untouched(err error) bool {
-	return errors.Is(err, retention.ErrNotDischarged) || errors.Is(err, retention.ErrGrant) || errors.Is(err, retention.ErrStale) || errors.Is(err, errRetentionReinstalled)
 }
 
 // checkReplicas requires a current launch of every other node of R(v): one
@@ -421,7 +425,7 @@ func blockers(rep retention.Report, grant retention.StreamGrant, stream record.O
 func (t *gcTrim) config(src *segment.OriginSource, grant retention.StreamGrant, through uint64, replicas []record.Launch, lag []delivery.Lag) retention.TrimConfig {
 	o := t.g.o
 	return retention.TrimConfig{Self: t.g.self, Own: src, OwnStream: o.Stream, Target: src, TargetStream: o.Stream, Backend: o.Backend,
-		Intents: o.Intents, IntentDir: o.IntentDir, Through: through,
+		Intents: o.Intents, IntentDir: o.IntentDir, Spool: o.Spool, Through: through,
 		Leases: passLease{retention.Grant{Lease: t.ev.Lease, Authority: t.hash, Checkpoint: t.ev.Checkpoint, Streams: []retention.StreamGrant{grant}}},
 		Discharge: retention.DischargeFunc(func(_ context.Context, release record.NormalRef) ([]record.Launch, error) {
 			// The last check before anything is unlinked. lag predates this

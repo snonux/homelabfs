@@ -220,7 +220,7 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 	if err := n.startDelivery(c.Delivery); err != nil {
 		return err
 	}
-	if err := n.startRetention(c.Retention, c.Delivery); err != nil {
+	if err := n.startRetention(c); err != nil {
 		return err
 	}
 	if n.emergencyActive {

@@ -21,7 +21,7 @@ func (s *OriginSource) Reopen(ctx context.Context) error {
 	if s.err != nil {
 		return s.err
 	}
-	fresh, err := OpenRollingOriginSource(ctx, s.backend, s.stream, OriginLimits{Instance: s.limit, Instances: s.instances})
+	fresh, err := OpenRollingOriginSource(ctx, s.backend, s.stream, OriginLimits{Instance: s.limit, Instances: s.instances, Anchors: s.maxAnchors})
 	if err == nil && (fresh.next != s.next || fresh.openFirst != s.openFirst || fresh.openBytes != s.openBytes) {
 		err = fmt.Errorf("origin source tail changed across a reopen: %w", ErrCorrupt)
 	}

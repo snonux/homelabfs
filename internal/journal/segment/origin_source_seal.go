@@ -20,10 +20,12 @@ var originSealMagic = [8]byte{'H', 'F', 'S', 'N', 'S', 'E', 'A', 'L'}
 
 // OriginLimits bounds a rolling origin source. Instance bounds each instance
 // (zero fields select 4096 frames / 64 MiB, also the hard maximum); Instances
-// bounds the instance count (zero selects MaxOriginInstances).
+// bounds the instance count (zero selects MaxOriginInstances) and Anchors the
+// anchor files (zero selects 4096, also the hard maximum).
 type OriginLimits struct {
 	Instance  Limits
 	Instances int
+	Anchors   int
 }
 
 // OriginInstance describes one verified instance of a rolling origin source.
@@ -70,10 +72,10 @@ func decodeOriginSeal(b []byte) (originSeal, error) {
 
 // sealOpen seals the current open instance before a rollover. Any failure is
 // uncertain and poisons the source; a partial seal blocks reopen.
-func (s *OriginSource) sealOpen(ctx context.Context) error {
+func (s *OriginSource) sealOpen(ctx context.Context, write originWriter) error {
 	seal := originSeal{index: s.base + uint64(len(s.sealed)), first: s.openFirst, last: s.next - 1, bytes: uint64(s.openBytes)}
 	copy(seal.sha256[:], s.openHash.Sum(nil))
-	if err := s.write(ctx, originSealName(int(seal.index)), seal.encode()); err != nil {
+	if err := write(ctx, originSealName(int(seal.index)), seal.encode()); err != nil {
 		return err
 	}
 	s.sealed = append(s.sealed, seal)

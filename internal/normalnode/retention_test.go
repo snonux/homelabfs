@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"io/fs"
 	"os"
 	"path"
 	"strings"
@@ -25,9 +26,12 @@ import (
 // covers and archives the stream through cover. No daemon producer of such a
 // lease exists yet.
 
-const gcIntents = "gc-intents"
+const (
+	gcIntents = "gc-intents"
+	gcSpool   = "gc-spool"
+)
 
-var gcWait = 20 * time.Second
+var gcWait = 5 * time.Second
 
 // gcDisk fails unlinks while failUnlink is set, after allow more of them.
 type gcDisk struct {
@@ -35,30 +39,101 @@ type gcDisk struct {
 	failUnlink atomic.Bool
 	allow      atomic.Int64
 	unlinks    atomic.Int64
+	inTrim     atomic.Bool                  // set while Exclusive runs
+	step       atomic.Pointer[func() error] // runs before each mutating step of a trim
+}
+
+func (d *gcDisk) mutate() error {
+	if f := d.step.Load(); f != nil && d.inTrim.Load() {
+		return (*f)()
+	}
+	return nil
+}
+
+func (d *gcDisk) Open(ctx context.Context, name string, flag int, mode fs.FileMode) (vfs.File, error) {
+	if flag&os.O_CREATE != 0 {
+		if err := d.mutate(); err != nil {
+			return nil, err
+		}
+	}
+	f, err := d.faultDisk.Open(ctx, name, flag, mode)
+	if err != nil {
+		return nil, err
+	}
+	return gcFile{f, d}, nil
+}
+
+func (d *gcDisk) Rename(ctx context.Context, from, to string) error {
+	if err := d.mutate(); err != nil {
+		return err
+	}
+	return d.faultDisk.Rename(ctx, from, to)
+}
+
+func (d *gcDisk) SyncDir(ctx context.Context, name string) error {
+	if err := d.mutate(); err != nil {
+		return err
+	}
+	return d.faultDisk.SyncDir(ctx, name)
+}
+
+// gcFile fails writes halfway and syncs.
+type gcFile struct {
+	vfs.File
+	d *gcDisk
+}
+
+func (f gcFile) Stat(ctx context.Context) (vfs.Info, error) { return f.File.(vfs.Statter).Stat(ctx) }
+
+func (f gcFile) WriteAt(ctx context.Context, p []byte, off int64) (int, error) {
+	if err := f.d.mutate(); err != nil {
+		n, _ := f.File.WriteAt(ctx, p[:len(p)/2], off)
+		return n, err
+	}
+	return f.File.WriteAt(ctx, p, off)
+}
+
+func (f gcFile) Sync(ctx context.Context) error {
+	if err := f.d.mutate(); err != nil {
+		return err
+	}
+	return f.File.Sync(ctx)
 }
 
 func (d *gcDisk) Unlink(ctx context.Context, name string) error {
+	if err := d.mutate(); err != nil {
+		return err
+	}
 	if d.failUnlink.Load() && d.allow.Add(-1) < 0 {
 		return errInjected
 	}
-	d.unlinks.Add(1)
+	if !strings.HasPrefix(name, gcSpool+"/") {
+		d.unlinks.Add(1)
+	}
 	return d.faultDisk.Unlink(ctx, name)
 }
 
 type gcFixture struct {
 	*deliveryFixture
-	t      *testing.T
-	disk   *gcDisk
-	src    *segment.OriginSource
-	append sync.Mutex // every append to src
-	frames map[uint64][]byte
-	leases *gcLeases
+	t       *testing.T
+	disk    *gcDisk
+	src     *segment.OriginSource
+	append  sync.Mutex // every append to src
+	frames  map[uint64][]byte
+	leases  *gcLeases
+	trimCtx atomic.Pointer[context.Context] // the running pass's
 }
+
+var gcLimits = segment.OriginLimits{Instance: segment.Limits{Segments: 3, Bytes: 64 << 10}, Instances: 32}
 
 func openGCSource(t *testing.T, disk segment.Backend) *segment.OriginSource {
 	t.Helper()
-	src, err := segment.OpenRollingOriginSource(context.Background(), disk, deliveryStream(id(2)),
-		segment.OriginLimits{Instance: segment.Limits{Segments: 3, Bytes: 64 << 10}, Instances: 32})
+	return openGCSourceLimits(t, disk, gcLimits)
+}
+
+func openGCSourceLimits(t *testing.T, disk segment.Backend, limit segment.OriginLimits) *segment.OriginSource {
+	t.Helper()
+	src, err := segment.OpenRollingOriginSource(context.Background(), disk, deliveryStream(id(2)), limit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,15 +142,22 @@ func openGCSource(t *testing.T, disk segment.Backend) *segment.OriginSource {
 
 func newGCFixture(t *testing.T, frames int, cover uint64) *gcFixture {
 	t.Helper()
+	return newGCFixtureLimits(t, frames, cover, gcLimits)
+}
+
+func newGCFixtureLimits(t *testing.T, frames int, cover uint64, limit segment.OriginLimits) *gcFixture {
+	t.Helper()
 	d := newDeliveryFixture(t)
 	f := &gcFixture{deliveryFixture: d, t: t, disk: &gcDisk{faultDisk: d.disk}, frames: map[uint64][]byte{}}
-	if err := d.disk.Mkdir(context.Background(), gcIntents, 0o700); err != nil {
-		t.Fatal(err)
+	for _, dir := range []string{gcIntents, gcSpool} {
+		if err := d.disk.Mkdir(context.Background(), dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := d.disk.SyncDir(context.Background(), "."); err != nil {
 		t.Fatal(err)
 	}
-	f.src = openGCSource(t, f.disk)
+	f.src = openGCSourceLimits(t, f.disk, limit)
 	f.write(frames)
 	f.leases = &gcLeases{f: f, cover: cover, archiveFrom: 1, surveyed: allSurveyed()}
 	return f
@@ -98,31 +180,42 @@ func (f *gcFixture) write(k int) {
 	f.append.Lock()
 	defer f.append.Unlock()
 	for range k {
-		n := nextSeq(f.src)
-		r := record.NormalRecord{Stream: deliveryStream(id(2)), Sequence: n, Operation: id(byte(80 + n)),
-			Creator: record.Launch{Node: id(2), Incarnation: id(99)}, Payload: record.OriginOpen{Segment: id(70), MaximumBytes: 1024}}
-		if n > 1 { // any owed kind that may follow any frame
-			r.Payload = record.OriginSeal{Segment: id(70), First: n - 1, Last: n - 1, Bytes: 1, SHA256: record.Hash{1}}
-		}
-		b, err := record.EncodeNormal(r)
-		if err != nil {
+		if err := f.appendOne(); err != nil {
 			f.t.Fatal(err)
 		}
-		if _, err := f.src.Append(context.Background(), b); err != nil {
-			f.t.Fatal(err)
-		}
-		f.frames[n] = b
 	}
+}
+
+// appendOne needs f.append held.
+func (f *gcFixture) appendOne() error {
+	n := nextSeq(f.src)
+	r := record.NormalRecord{Stream: deliveryStream(id(2)), Sequence: n, Operation: id(byte(80 + n)),
+		Creator: record.Launch{Node: id(2), Incarnation: id(99)}, Payload: record.OriginOpen{Segment: id(70), MaximumBytes: 1024}}
+	if n > 1 { // any owed kind that may follow any frame
+		r.Payload = record.OriginSeal{Segment: id(70), First: n - 1, Last: n - 1, Bytes: 1, SHA256: record.Hash{1}}
+	}
+	b, err := record.EncodeNormal(r)
+	if err != nil {
+		return err
+	}
+	if _, err := f.src.Append(context.Background(), b); err != nil {
+		return err
+	}
+	f.frames[n] = b
+	return nil
 }
 
 func (f *gcFixture) config(t *testing.T) ReplicationConfig {
 	opts := f.options(t)
 	opts.Held = []delivery.Held{{Stream: deliveryStream(id(2)), Source: f.src}}
-	return ReplicationConfig{Enabled: true, Delivery: opts, Retention: &RetentionOptions{Stream: deliveryStream(id(2)), Backend: f.disk, Intents: f.disk,
+	return ReplicationConfig{Enabled: true, Delivery: opts, Retention: &RetentionOptions{Stream: deliveryStream(id(2)), Journal: id(50), Backend: f.disk, Spool: gcSpool, Intents: f.disk,
 		IntentDir: gcIntents, Leases: f.leases, Interval: 2 * time.Millisecond,
-		Exclusive: func(_ context.Context, trim func() error) error {
+		Exclusive: func(ctx context.Context, trim func() error) error {
 			f.append.Lock()
 			defer f.append.Unlock()
+			f.trimCtx.Store(&ctx)
+			f.disk.inTrim.Store(true)
+			defer f.disk.inTrim.Store(false)
 			return trim()
 		}}}
 }
@@ -631,6 +724,8 @@ func TestRetentionOffByDefaultAndRefusals(t *testing.T) {
 		"no exclusion": func(c *ReplicationConfig) { c.Retention.Exclusive = nil },
 		"no leases":    func(c *ReplicationConfig) { c.Retention.Leases = nil },
 		"no backend":   func(c *ReplicationConfig) { c.Retention.Backend = nil },
+		"no spool":     func(c *ReplicationConfig) { c.Retention.Spool = "" },
+		"no journal":   func(c *ReplicationConfig) { c.Retention.Journal = record.UUID{} },
 		"no intents":   func(c *ReplicationConfig) { c.Retention.IntentDir = "" },
 		"negative":     func(c *ReplicationConfig) { c.Retention.Interval = -1 },
 	} {
