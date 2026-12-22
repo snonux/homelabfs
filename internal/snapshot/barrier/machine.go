@@ -250,7 +250,7 @@ func (m *Machine) decide(ctx context.Context, b snapshot.Barrier) error {
 		return err
 	}
 	if err := m.log.Decide(ctx, body); err != nil {
-		return fmt.Errorf("%w: %w", errPartner, err)
+		return partner(err)
 	}
 	if m.crash(PointDecided) {
 		return ErrCrash

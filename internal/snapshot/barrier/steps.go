@@ -183,7 +183,7 @@ func (m *Machine) step(ctx context.Context, a *active) (bool, error) {
 			if limit, reason := phaseLimit(a.st); m.expired(a.start, limit) {
 				return true, m.abort(ctx, a.st, reason)
 			}
-			return true, fmt.Errorf("%w: %w", errPartner, err)
+			return true, partner(err)
 		}
 	}
 	switch a.st.step {
@@ -292,7 +292,7 @@ func (m *Machine) release(ctx context.Context, a *active) error {
 		if m.expired(a.start, a.st.requested.HoldMS) {
 			return m.abort(ctx, a.st, snapshot.ReasonHoldTimeout)
 		}
-		return fmt.Errorf("%w: %w", errPartner, err)
+		return partner(err)
 	}
 	b := m.terminal(a.st, snapshot.PhaseReleased)
 	for _, s := range a.st.acks {
@@ -315,7 +315,7 @@ func (m *Machine) release(ctx context.Context, a *active) error {
 func (m *Machine) finish(ctx context.Context, a *active) error {
 	err := m.log.Settle(ctx) // B decides only over records it holds
 	if err != nil {
-		err = fmt.Errorf("%w: %w", errPartner, err)
+		err = partner(err)
 	} else {
 		err = m.decide(ctx, *a.end)
 	}

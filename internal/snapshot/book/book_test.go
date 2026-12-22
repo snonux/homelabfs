@@ -415,7 +415,10 @@ func TestUncertainWriteEndsTheRecords(t *testing.T) {
 		if _, err := try(t, r, end); err == nil {
 			t.Fatal("appended after an uncertain write")
 		}
-		if err := r.Decide(t.Context(), body); err == nil || b.book.last[set].end != nil {
+		if err := r.Settle(t.Context()); !errors.Is(err, barrier.ErrUncertain) {
+			t.Fatalf("settled after an uncertain write: %v", err)
+		}
+		if err := r.Decide(t.Context(), body); !errors.Is(err, barrier.ErrUncertain) || b.book.last[set].end != nil {
 			t.Fatalf("decision after an uncertain write: %v", err)
 		}
 		a.crash()

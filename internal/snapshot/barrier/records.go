@@ -3,6 +3,7 @@ package barrier
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
@@ -18,7 +19,7 @@ type Records interface {
 	// Append makes one record durable on A and returns its ref.
 	Append(ctx context.Context, creator record.Launch, kind uint16, body []byte) (record.NormalRef, error)
 	// Settle returns nil once B durably holds every known record. The Machine
-	// calls it before every effect of a barrier.
+	// calls it before every effect of a barrier. After ErrUncertain it fails.
 	Settle(ctx context.Context) error
 	// Decide returns nil once B and then A durably hold the terminal payload
 	// end as the decision of this authority for its set. B records it only
@@ -45,5 +46,18 @@ func (l *Log) Decide(context.Context, []byte) error { return nil }
 // Decided returns nil: Decide records nothing.
 func (l *Log) Decided(record.UUID) []byte { return nil }
 
+// ErrUncertain marks an error of a Records after a write to A's own stream
+// that may or may not be durable. It decides and appends nothing any more; the
+// next install finds out. Admission stays closed until then.
+var ErrUncertain = errors.New("barrier: a record may or may not be durable in A's stream")
+
 // errPartner marks a step that waits for B: the records are durable on A.
 var errPartner = errors.New("barrier: B has not confirmed")
+
+// partner marks an error of Settle or Decide as B's, unless it is A's own.
+func partner(err error) error {
+	if errors.Is(err, ErrUncertain) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", errPartner, err)
+}

@@ -60,7 +60,7 @@ type Service struct {
 	lock chan struct{} // guards m, failed and driving
 	// driving marks a machine call of the driver.
 	driving bool
-	// waiting is the last reported failure to reach B.
+	// waiting is the last reported failure to reach B or A's own stream.
 	waiting string
 	// failed are the pins whose last install failed; retried by the driver.
 	failed map[record.UUID][]retention.Pin
@@ -310,9 +310,9 @@ func (s *Service) advance() bool {
 		case err == nil:
 			s.waiting = ""
 		case errors.As(err, &r): // no-barrier: only a reopen was pending
-		case !errors.Is(err, errPartner):
+		case !errors.Is(err, errPartner) && !errors.Is(err, ErrUncertain):
 			s.report(err)
-		case err.Error() != s.waiting: // B may stay away for long: once per cause
+		case err.Error() != s.waiting: // this may last until the next install: once per cause
 			s.waiting = err.Error()
 			s.report(err)
 		}

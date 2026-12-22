@@ -104,3 +104,7 @@ no outcome. Admission does not wait for B: with a pending `ABORTED` it reopens
 at once, because A asks for no `RELEASED` any more; with a pending `RELEASED`
 at `hold_ms`, because every hold is in hand and nothing later changes the set.
 If B refuses for good, the next install ends the set.
+
+**When A's own write is uncertain.** If the write of a record into A's stream
+fails, it may be there all the same. A then writes and decides nothing more,
+and admission stays closed until the next install, which reads the stream.

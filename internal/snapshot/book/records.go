@@ -98,7 +98,7 @@ func (r *Records) Append(ctx context.Context, creator record.Launch, kind uint16
 	if err != nil {
 		// The record may be in the stream all the same. Nothing may follow
 		// it, a decision least of all: it could contradict it.
-		r.broken = fmt.Errorf("snapshot book: a record may or may not be in A's stream: %w", err)
+		r.broken = fmt.Errorf("snapshot book: %w: %w", barrier.ErrUncertain, err)
 		return record.NormalRef{}, r.broken
 	}
 	ref, err := record.NormalReference(frame)
@@ -123,7 +123,12 @@ func setOf(payload any) record.UUID {
 
 // Settle implements barrier.Records: it sends B, in order, what B does not
 // hold yet.
-func (r *Records) Settle(ctx context.Context) error { return r.send(ctx, false) }
+func (r *Records) Settle(ctx context.Context) error {
+	if r.broken != nil {
+		return r.broken
+	}
+	return r.send(ctx, false)
+}
 
 // send tells B with every record how many exist. Within Join that is all of
 // them, because a new B with only a part of them must not serve without A.
