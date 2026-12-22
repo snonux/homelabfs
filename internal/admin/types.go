@@ -84,7 +84,8 @@ type Request struct {
 // status reads, replication lag only on successful lag reads (R21),
 // readiness only on successful readiness reads (R22) and transitions only on
 // successful transition reads (W1) and nfs only on successful nfs reads
-// (task 855); loss carries a served loss operation's reply (W2).
+// (task 855); loss carries a served loss operation's reply (W2) and
+// snapshot a served snapshot barrier operation's (W10).
 type Response struct {
 	Version        int             `json:"version"`
 	Error          string          `json:"error,omitempty"`
@@ -96,6 +97,7 @@ type Response struct {
 	Loss           *LossReply      `json:"loss,omitempty"`
 	// Emergency is the reply of a served emergency operation (EW1).
 	Emergency json.RawMessage `json:"emergency,omitempty"`
+	Snapshot  *SnapshotReply  `json:"snapshot,omitempty"`
 }
 
 // Event records the peer and exact target before and after control requests.
@@ -112,6 +114,8 @@ type Event struct {
 	ExpectedNode       string    `json:"expected_node,omitempty"`
 	ExpectedVolume     string    `json:"expected_volume,omitempty"`
 	ExpectedGeneration string    `json:"expected_generation,omitempty"`
+	// Snapshot is present only for a served snapshot operation (W10).
+	Snapshot *SnapshotAudit `json:"snapshot,omitempty"`
 }
 
 // Config supplies observations and narrowly scoped hooks. Recovery is always denied.
@@ -142,4 +146,7 @@ type Config struct {
 	// Emergency, nil by default, serves the operations it names (EW1,
 	// emergency_serve.go); nil keeps the admin1.0 denial.
 	Emergency EmergencyService
+	// Snapshot, nil by default, serves the snapshot barrier operations (W10,
+	// snapshot_serve.go); nil keeps the admin1.0 denial and frame bound.
+	Snapshot SnapshotService
 }

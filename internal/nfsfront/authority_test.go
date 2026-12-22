@@ -92,6 +92,10 @@ func TestNotServingAnswersJukebox(t *testing.T) {
 			t.Fatal("not serving: reply shape", proc)
 		}
 	}
+	// A refused flavor is told so, not to wait.
+	if d := c.raw(progNFS, versNFS, procGetattr, authNone, fhArgs(root).b); d.uint32() != replyDenied || d.uint32() != rejectAuthError || d.uint32() != authTooWeak {
+		t.Fatal("not serving: AUTH_NONE got another answer than the authentication error")
+	}
 	if n := len(g.commands()); n != 0 {
 		t.Fatal("not serving: commands reached the service", n)
 	}

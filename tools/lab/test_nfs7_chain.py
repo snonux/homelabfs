@@ -26,11 +26,13 @@ import json
 import os
 import re
 import sys
+import time
 import unittest
 
 import nfs7_fixtures as fx
 import nfs7_recorded as rec
 import test_nfs7_keep as K
+import test_nfs7_tools as T
 import test_nfs7_window as W
 
 REPO = W.HERE.parent.parent
@@ -254,6 +256,46 @@ class Chain(unittest.TestCase):
         stale = sorted(r for k, r in self.listed.items() if k not in sent)
         self.assertEqual(stale, [], 'listed but no longer sent: regenerate the list')
         self.assertTrue(table)
+
+    def test_new_lifetimes_after_an_old_heartbeat(self):
+        """Task n65 (observer): the chain's own nfs7-serve.sh calls for w6,
+        W4 to W7 in the order the walk sent them, replayed against the real
+        tool and dead-man (test_nfs7_tools.Serve's fake f3). Before each call
+        that stops or starts a lifetime, the heartbeat is 195 s old (W6.5 to
+        W7's umnt, mnt, stop --g8, umnt without a watch tick) and a dead-man
+        tick is held right after its heartbeat read (the held-tick fake; no
+        sleeps decide the order). Each new lifetime gets no SIGUSR1, and no
+        lifetime starts that the calls did not start (no refuse-all)."""
+        calls = [e['cmd'].split(' -- ', 1)[1].split() for n, _, e, _ in self.calls
+                 if n in ('W4 apply', 'W6 apply', 'W7 apply') and e['stdin'] == 'nfs7-serve.sh'
+                 and ' -- ' in e['cmd'] and '--apply' in e['cmd'].split() and '--name w6 ' in e['cmd'] + ' ']
+        self.assertEqual([c[0] for c in calls].count('start'), 5, calls)  # W6's lives and W7's
+        srv = T.Serve('test_volume_init')
+        srv.setUp()
+        self.addCleanup(srv.doCleanups)
+        srv.r.text = srv.r.text.replace('\nG8_S=2\n', '\nG8_S=30\n')  # f3's: the window releases well within it
+        (srv.rundir / 'bin/nfs7-serve.sh').write_text(srv.r.text)
+        modes, done = [], []
+        for c in calls:
+            act, extra = c[0], [a for i, a in enumerate(c[1:], 1)
+                                if a not in ('--run', '--name', '--apply', '--bin-sha') and c[i - 1] not in ('--run', '--name', '--bin-sha')]
+            done.append(' '.join([act] + extra))
+            if act == 'volume-init':
+                srv.init()
+                continue
+            if act not in ('start', 'stop', 'release'):
+                self.assertEqual(srv.sv(act, '--apply', *extra).returncode, 0, done)
+                continue
+            (srv.vol / 'heartbeat').write_text('%d\n' % (int(time.time()) - 195))
+            srv.during_held_tick(act, '--apply', *extra, need_tick=False)
+            if act == 'start' or set(extra) & {'--restart', '--then-refuse-all'}:
+                modes.append('refuse-all' if set(extra) & {'--refuse-all', '--then-refuse-all'} else 'run')
+                pid = (srv.vol / ('life-%d/server.pid' % len(modes))).read_text().strip()
+                self.assertNotIn('USR1 %s\n' % pid, srv.log(), 'the dead-man failed the new lifetime after: %s' % done)
+            lives = sorted(srv.vol.glob('life-*'), key=lambda d: int(d.name[5:]))
+            self.assertEqual([(d / 'mode').read_text().strip() for d in lives], modes,
+                             'a lifetime the calls did not start, after: %s' % done)
+        self.assertEqual(modes, ['run', 'run', 'refuse-all', 'run', 'run', 'run'])
 
     def test_the_list_only_shrinks(self):
         """Checked like tools/docs/oversized-docs.txt: never more entries than the base revision."""

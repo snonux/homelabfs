@@ -43,9 +43,10 @@ A permitted view is instead `(volume UUID, relative subtree, access policy)`:
 it shares its volume's owner, history and accounting. A read-only view is not
 another replica or another group.
 
-Only the active owner serves workload reads and writes, including read-only
-views. Passive replicas do not become usable merely because a directory or
-FUSE mount exists locally. Apply the [durability/freshness contract](Durability.md)
+A host serves workload reads and writes, including read-only views, only while
+it is an admitted origin and the volume is ServingReady there; the preferred
+owner is a [locality choice](Preferred-owner.md). A replica does not become
+usable merely because a directory or FUSE mount exists locally. Apply the [durability/freshness contract](Durability.md)
 and [ownership gates](../Cluster-and-ownership.md) independently to each group.
 Ordinary daemon mutations and fsync retain the confirmed durable-local-journal
 plus synchronous-partner-memory boundary; this spec adds no stronger guarantee.
@@ -71,12 +72,13 @@ the administrative namespace and must enforce every child's authority and access
 policy. Individual child-directory exports remain possible. An export does not
 grant serving authority or bypass readiness checks.
 
-The canary plan must record host mount, share tag, guest mount and published
-subtree for each UUID/view. Missing required shares block publication. Dynamic
-share addition/removal and guest remount behavior need deployment validation;
+Over NFS each (volume, view) gets [its own export and guest mount](CSI.md#one-export-per-view).
+The canary plan must record host mount, export address and port, guest mount and published
+subtree for each UUID/view. Missing required exports block publication. Dynamic
+export addition/removal and guest remount behavior need deployment validation;
 this policy promises neither hot-plug nor transparent takeover. Never export raw
 ZFS data to avoid a mount/export restriction. Test native FUSE and the separate
-Rocky/9p path independently; 9p is outside the native three-guest matrix.
+Rocky/NFS path independently; NFS and 9p are outside the native three-guest matrix.
 
 **Decision record:** Paul selected A on 2026-10-28. This is not approval to install,
 mount, change bhyve configuration or execute a test.
@@ -100,8 +102,9 @@ rename or linking across those separate mounts.
 
 Symlinks are ordinary stored link text, not cross-group transactions or serving
 authority. Traversal succeeds only through already published authorized views
-on the active owner. Reject publication that requires cross-owner traversal;
-never fetch workload reads from a passive replica to resolve it. Ordinary symlink
+at the client's colocated host. Do not publish while a volume that the traversal
+needs is not ServingReady there; never read from a replica that is not
+ServingReady to resolve it. Ordinary symlink
 traversal supplies no transaction or atomic snapshot across separate volumes.
 
 **Decision record:** Paul selected B on 2026-10-28: add cross-volume transaction
@@ -175,30 +178,36 @@ retirement does not grant permission to boot or modify a received sink.
 
 ## Proposed initial sharing policy and the five patterns
 
-Support same-owner RW/RO and subtree views of one canonical volume with fresh
-permissions and cache coherence. Reject malformed/escaping subtree paths, absent
-required subdirectories, conflicting UUID mappings and independent owners before
+Support RW/RO and subtree views of one canonical volume with fresh
+permissions and cache coherence. Over the NFS guest path this is limited for now:
+RO and subtree views are refused until the daemon serves them, and an RO
+mount is refused while another mount holds the UUID RW
+([CSI decisions](CSI.md#decisions) D7, D8). Reject malformed/escaping subtree paths, absent
+required subdirectories, conflicting UUID mappings and a second history for one UUID before
 publication, with an explicit reason and no usable partial mount set. Read-only
 policy must cover all mutations through that view; it does not replace Unix
 permissions. Numeric credentials must survive the actual access path. Required
 adapter/export enforcement that is unavailable blocks that profile.
 
-Keep separate canonical volumes for independent private/shared roots and
-coordinate placement of the complete client dependency graph. If client A
-needs music plus sync data, and those volumes have other writers/readers, the
-same-owner requirement applies transitively to every dependent client. Keep
-publication pending or reject with a placement-conflict reason until the whole
-set can serve on one owner. Do not silently merge UUIDs, copy shared bytes,
-start a partial client, or move only one member while incompatible clients
-remain active. This adds coordinated placement, not a cross-volume transaction
-or a shared failover epoch. The later fixture/CSI specs define its orchestration.
+Keep separate canonical volumes for independent private/shared roots. A client
+that needs several volumes, such as music plus sync data, is published only when
+every one of them is ServingReady at the client's colocated host; until then
+publication stays pending with the readiness reason. The volumes need no common
+owner, and other clients of them add no placement condition
+([CSI decision D3](CSI.md#decisions)). Colocating their preferred owners is a
+locality preference; publication never requests, moves or waits for ownership.
+Do not silently merge UUIDs, copy shared bytes or start a partial client. This
+adds neither a cross-volume transaction nor a shared failover epoch; the common
+owner that [Transactions](Transactions.md) requires within one transaction
+closure is a separate rule and stays. The [CSI spec](CSI.md#multi-volume-pods-k05-gv3-p2)
+defines the orchestration.
 
 | Canary pattern | Proposed mapping and publication policy |
 |---|---|
-| P1: music reader/artwork writer | One music UUID with RO/RW views on one owner; separate private writer-state volume colocated there. Same-owner sharing is the explicit shared-volume exception. |
-| P2: multi-volume reader | Separate music, sync-data and private/library volumes, all required by this client on one owner. Include P1/P3 clients in transitive placement; reject split-owner or missing-subtree publication. |
+| P1: music reader/artwork writer | One music UUID with RO/RW views; separate private writer-state volume. The writer needs both ServingReady at its colocated host. |
+| P2: multi-volume reader | Separate music, sync-data and private/library volumes, all required by this client to be ServingReady at its colocated host. Reject missing-subtree publication. |
 | P3: updater/subtree reader | Separate config and data volumes; publish the permitted subtree of the data UUID to P2, never as another canonical root. Notifications and application recovery remain unproven. |
-| P4: RW/RO aliases | Both claims resolve to one video UUID/history and owner. Support the two access policies; reject a request assigning either alias another identity/owner. If the transport cannot enforce them, block the alias profile rather than copy it. |
+| P4: RW/RO aliases | Both claims resolve to one video UUID and history. Support the two access policies; reject a request assigning either alias another identity or history. If the transport cannot enforce them, block the alias profile rather than copy it. |
 | P5: parent/child relative layout | Proposed initial limitation: reject the complete parent-aggregation/overlapping-root publication as unsupported. Do not construct a parent view spanning P3's independent root and a generator-output root, or count separate source/output mounts as a pass. |
 
 P3's restricted subtree view is an alias within one configured root, not a
@@ -211,10 +220,12 @@ specified**, not passed. These are proposed initial scope choices for review,
 implementation scope choices under Paul's delegation, not claims about the
 current PoC. P5 remains an explicitly unsupported initial publication pattern.
 
-Cross-node shared workload access is outside the baseline. Supporting it would
+Access from several workers follows the [CSI access modes](CSI.md#access-modes):
+read-only views may be published on several workers while no mount holds the UUID
+RW; writers on several workers (RWX) are refused. Supporting them would
 need a separate read-freshness, locks, cache and fencing design; read-only flags
-alone do not supply that design. Current ownership transfer restarts workloads
-after safe recovery, rather than migrating open handles.
+alone do not supply that design. An ownership transfer moves no workload. Moving
+a workload to another worker restarts it, rather than migrating open handles.
 
 ## Review and later validation
 
@@ -226,6 +237,6 @@ fixtures only after the [resource budget](../Deployment-readiness.md) is ready.
 Later approved runs must check UUID/view identity, denied parent modifications,
 non-overlap, complete placement, alias RO enforcement, `EXDEV` without effects,
 same-volume rename/link semantics, stale-owner blocking and lifecycle interruption.
-Record native and 9p evidence separately, including unsupported and not-run cases.
+Record native and guest (NFS) evidence separately, including unsupported and not-run cases.
 No tests, builds, deployment or infrastructure operations established this draft;
 each execution retains its own [explicit approval](../Test-automation.md).

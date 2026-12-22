@@ -39,13 +39,17 @@ type Entry struct {
 // snapshot kinds in the HFSNREC union: refs name log positions in Stream.
 // Append returns only after the entry and its file are synced. Open drops a
 // torn tail (an incomplete or checksum-failing last entry) and refuses any
-// earlier damage. A Log is not safe for concurrent use.
+// earlier damage. After a failed write or sync, the next Append first removes
+// the failed bytes durably, because a shorter entry over a longer one would
+// leave a rest that Open takes for damage; while that fails, nothing is
+// appended. A Log is not safe for concurrent use.
 type Log struct {
 	fs      vfs.FS
 	name    string
 	stream  record.OriginStream
 	f       vfs.File
 	size    int64
+	dirty   bool // a failed append may have left bytes after size
 	entries []Entry
 }
 
@@ -170,13 +174,23 @@ func (l *Log) Append(ctx context.Context, creator record.Launch, kind uint16, bo
 	if creator.Node != l.stream.Origin || len(frame) > maxFrame {
 		return record.NormalRef{}, errors.New("barrier log: creator is not the stream origin, or frame too large")
 	}
+	if l.dirty {
+		if err := l.f.Truncate(ctx, l.size); err != nil {
+			return record.NormalRef{}, fmt.Errorf("barrier log: remove a failed append: %w", err)
+		}
+		if err := l.f.Sync(ctx); err != nil {
+			return record.NormalRef{}, fmt.Errorf("barrier log: remove a failed append: sync: %w", err)
+		}
+	}
 	entry := encodeEntry(frame)
+	l.dirty = true // until the entry is synced
 	if _, err := l.f.WriteAt(ctx, entry, l.size); err != nil {
 		return record.NormalRef{}, fmt.Errorf("barrier log: write: %w", err)
 	}
 	if err := l.f.Sync(ctx); err != nil {
 		return record.NormalRef{}, fmt.Errorf("barrier log: sync: %w", err)
 	}
+	l.dirty = false
 	if err := l.add(frame); err != nil {
 		return record.NormalRef{}, err
 	}

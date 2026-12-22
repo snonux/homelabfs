@@ -11,7 +11,8 @@ for the disposable CLI profile. This interface does not admit normal publication
 cluster recovery, emergency activation, membership changes, fencing, host/VM
 lifecycle, history loss or snapshot restoration. Unrecognized control operations
 are denied and audited, including requests from the daemon owner. The snapshot
-barrier operation names are reserved below, not admitted.
+barrier operations are admitted only with their opt-in hook
+([W10](#snapshot-barrier-operations-sn08-reserved)); no daemon command sets it.
 
 The representation-only [normal3 observation codec](Normal-format.md#transport-and-observation-seams)
 keeps complete origin/frontier identities and explicit unknown cuts. It is a
@@ -536,14 +537,18 @@ controllers in the daemon, durable approval replay state and the
 
 ## Snapshot barrier operations (SN08, reserved)
 
-Status: reservation only, task SN08, 2026-12-13. *Decided 2026-12-13 under the
-owner's delegation; the owner may override.* These names are reserved for the
+Status: names reserved by SN08 (2026-12-13); the four barrier operations are
+served since W10 (task `t15`, 2026-12-22), off by default. *Decided under the
+owner's delegation; the owner may override.* They belong to the
 [barrier, hold and release protocol](Backup-policy.md#admin-barrier-operations).
-**None is admitted.** Until a later wiring task installs them, admin1.0 treats
-each as an unknown operation: a Control- or Recovery-level name is denied and
-audited with one `denied` event and has no effect, and the Read-level
-names return `permission denied` without an audit event, as for the
-[accept-loss names](Takeover.md#accept-loss-command).
+
+`admin.Config.Snapshot` is nil by default. Then each name below is an unknown
+operation: denied and audited with one `denied` event, the Read-level names
+included (`TestSnapshotHookAbsentKeepsAdmin10`); with document fields such a
+request is an `invalid request` without an event. With the hook
+(`barrier.Service`, `internal/admin/snapshot_serve.go`) the first four rows are
+served; `rollback-preview` and `backup-release` stay denied. No daemon command
+sets the hook: the closure gate a barrier needs does not exist yet.
 
 | Operation | Level | Audit once admitted |
 | --- | --- | --- |
@@ -554,12 +559,24 @@ names return `permission denied` without an audit event, as for the
 | `rollback-preview` | Read | none (writes a plan; no effect, like `loss-preview`) |
 | `backup-release` | Recovery | `requested`, then `applied` or `rejected`, with `set`, `mode`, `request_sha256` and `approval_sha256` |
 
-Admission will keep the existing frame limits, two-second deadlines and
-expected-target binding. A barrier request returns at once; the barrier runs
-under its own deadlines, never inside a socket deadline. The audit is
-diagnostic: the authoritative state is the kind 24–26 records on the
-sequencer's stream. No snapshot, hold, restore or shell hook is added to the
-test-fault surface.
+- **Fields.** Besides `version` and `operation`: status takes `set`; request
+  takes `request` and `allowlist`; hold-ack takes `ack` (exact canonical
+  document bytes, base64); release takes `set` and optional `abort`, and
+  without `abort` only reports. Controls may add the expected target. A
+  foreign, missing, duplicate, null or unknown field is an invalid request.
+- **Frames.** These four operations use frames up to 512 KiB, because a
+  256 KiB allowlist travels with the request; all others keep 16 KiB.
+- **Reply and audit.** `snapshot` holds `status` or a named `refusal`. The
+  events carry `snapshot` with `set`, `phase`, `reason`, `node` and `dataset`
+  as known; a failure without a named refusal has reason `error`. An abort
+  is `applied` once `ABORTED` is durable, even if its pins still fail.
+- **Waiting.** A request returns at once; the barrier runs under its own
+  deadlines, and status never waits. `step-running` refuses a control that
+  could not get the machine within 500 ms; nothing changed.
+
+The audit is diagnostic: the authoritative state is the kind 24–26 records on
+the sequencer's stream. No snapshot, hold, restore or shell hook is added to
+the test-fault surface.
 
 ## Validation boundaries
 

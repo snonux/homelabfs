@@ -4,8 +4,9 @@
 > allocation, closure reservation and reads. **When:** Before changing
 > internal/coordination or its etcd use. **Sections:** Principal capabilities
 > and namespace; Policy and manual emergency admission; Allocation and
-> uncertain outcomes; Closure reservation (RC02 addendum); Reads,
-> notifications and simulation; Validation scope and dependencies. This
+> uncertain outcomes; Closure reservation (RC02 addendum);
+> Publication claims (qa5); Reads, notifications and simulation; Validation
+> scope and dependencies. This
 > summary is not normative; the text below decides.
 
 All-origin boundary (`cz3`): the API below remains the implemented v1
@@ -335,6 +336,48 @@ value layout.
   no change.
 - **Model.** `spec/tla/Coordination.tla` still models only the per-volume
   grant CAS; the closure race is covered by the contract test, not a model.
+
+## Publication claims (qa5)
+
+Status: implemented by task `qa5` in `internal/csirecord`
+(`claim.go`, `etcd.go`), 2026-12-22, for etcd and memory, without a caller.
+Decided under Paul's standing rule. [CSI](CSI.md#rwo-exclusivity-and-the-old-guest)
+says when a claim may move; this section fixes the key and its bytes.
+
+| Suffix | Meaning | Publisher | Daemon, Controller, Operator |
+|---|---|---|---|
+| `claims/<volume-uuid>` | The worker that holds the volume RW, or blocks it | read/write | none |
+
+**Publisher** is a separate etcd identity for the host publication API, with this
+one range (`ClaimPermissions`). The three capabilities above and `Permissions`
+are unchanged. RBAC cannot limit a host to its own claims, because the key is per
+volume: every publisher identity is trusted to use this code.
+
+The value is canonical JSON, format 1, at most 64 KiB, exact re-encoding, with
+hyphenated lowercase UUID strings. Fields in order:
+
+| Field | Meaning |
+|---|---|
+| `Format`, `Cluster`, `Volume` | 1, and the identity of the key |
+| `Highest` | Largest stage generation the claim ever named, or that was abandoned before the claim named it; never decreases |
+| `Worker`, `Store` | The holder and the ID of its record file; empty and zero when free |
+| `Stage`, `View`, `Boot` | The holder's current stage; zero and empty if it has none |
+| `Unproven` | Ascending list of `Stage`, `View`, `Boot`: stages whose guest ended without proof, at most 128 |
+
+- **Compare-and-set.** Every write is one transaction that compares the key's
+  exact modification revision. A lost reply is an unknown outcome and is resolved
+  by reading the claim.
+- **Free** means a stored value with an empty `Worker`. A holder without a stage
+  but with `Unproven` entries is not free: it blocks every other worker.
+- **No expiry.** There is no lease, timestamp or takeover call. Only the holder's
+  own code writes a held claim. An unreachable holder keeps it.
+- **A missing key is not a free claim.** Staging refuses it. `ProvisionClaim`
+  creates the free value once, as an admin step for each canary volume.
+- **Never deleted.** Restoring an old etcd snapshot or recreating the namespace
+  can bring back an old holder. That needs the controlled recovery procedure, as
+  for every key here, with all publications stopped.
+- **No serving authority.** A claim excludes other workers' RW stages. It says
+  nothing about ownership, takeover or the right to serve.
 
 ## Reads, notifications and simulation
 
