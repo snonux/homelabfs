@@ -196,7 +196,7 @@ New arms:
 | R5 | `payload-written#gap/redo2/gap` | opens; the gap reads zeros |
 | T1 | `truncate-cut#1/redo2` (write, truncate down, write) | opens; clause D seen |
 | T2 | `truncate-cut#up/redo2` | opens |
-| T3 | `sum-updated#k/redo2/truncate` | opens |
+| T3 | `redo-write#last/redo2/truncate` (entry `truncate-cut#cut`: killed at the redo commit's cut, after the redone Truncate's sums) | opens; clause D record present; the cut block's sum matches and the sums above s are gone |
 | T4 | in-process `TestRedoRefusesMismatchAboveThisPassCut` (an `afterWrite` hook plants it mid-pass) | refused |
 | C1, C2 | `payload-unlinked#1/redo2` (reap) | opens |
 | C3 | `plant/removed-with-sums`, `plant/removed-not-reclaimed` (an all-zero object) | refused |
@@ -204,7 +204,7 @@ New arms:
 | K1, K1b | `commit-flushed#1/redo2`, `unverified-reported#1/redo2` | opens; bucket present |
 | K2 | `commit-pages#1/redo2` | opens; bucket present |
 | K3 | `commit-meta#1/redo2`, `commit-reread#1/redo2`, `layer-dropped#1/redo2`, `redo-committed#1/redo2`, `serving#1/redo2` | opens; no bucket; Meta `redo-unverified` = child 2's total |
-| K4 | `trim-before-unlink#1/recover/trim` (existing) | opens |
+| K4 | `trim-before-unlink#1/redo2/serve`, `trim-unlinked#1/redo2/serve` (child 2 serves after P+1 and is killed in T2 of P+2) | opens, model; the record is P+2 with P's next_floor as its floor, guard on, no bucket |
 | K5 | `payload-written#4/redo2/again` | opens; the header names P+1 |
 | D1 | `plant/cut-then-extended` | refused |
 | D2 | `plant/removed`, `plant/removed-then-extended` | refused |

@@ -83,6 +83,9 @@ func TestCrashChild(t *testing.T) {
 		if err := ch.n.start(latestWorkspace(spec.Volume.Base) + 1); err != nil {
 			t.Fatal(err)
 		}
+		if ch.c.Serve {
+			ch.serve()
+		}
 	} else {
 		ch.workload()
 	}
@@ -183,6 +186,18 @@ func (ch *child) workload() {
 		ch.arm()
 		if err := ch.n.start(2); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+// serve is a Serve case's second child after its redo committed P+1: it
+// runs the rest of the script, from the command after the entry's
+// in-flight one (whose durable frame the redo applied).
+func (ch *child) serve() {
+	ops := ch.c.script()
+	for i := ch.c.From; i < len(ops); i++ {
+		if err := ch.n.run(ops[i], func(s string) { ch.report(s + " " + strconv.Itoa(i)) }, func() {}); err != nil {
+			ch.t.Fatalf("op %d (%v) after the redo: %v", i, ops[i], err)
 		}
 	}
 }

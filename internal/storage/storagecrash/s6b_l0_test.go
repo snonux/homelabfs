@@ -250,6 +250,10 @@ func redoPass1At(t *testing.T, entry crashCase) (volume, map[string][]byte) {
 // under the data root dir (storage objectPath).
 func objectFile(t *testing.T, dir string, key []byte) string {
 	t.Helper()
+	return payloadPath(dir, key)
+}
+
+func payloadPath(dir string, key []byte) string {
 	var a fsapi.UUID
 	copy(a[:], key)
 	s := a.String()

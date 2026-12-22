@@ -225,7 +225,7 @@ which replaces `TestTrimKillMidRewriteFailsClosed`).
   `s6b_recreate_test.go` (tightened 1a, C1-C3, D2), `s6b_merge_test.go`
   (E, A, T, R rows and the entry and op tables), `s6b_damage_test.go`
   (D rows: damage plants and L0 plants), `s6b_bound_test.go` (section 6
-  measurements).
+  measurements), `s6b_gaps_test.go` (K4 and T3, code review round 1).
 - **Arms.** `redo2` and `redo3` (a second or third child killed in the
   redo, at an entry or a labelled op: `create`, `cut`, `up`, `last`),
   `after-accept`, `held` and `held-truncate` (a later apply held at a
@@ -235,6 +235,11 @@ which replaces `TestTrimKillMidRewriteFailsClosed`).
   last redo's from Meta) and a workload tail (`truncate`, `extend`, `gap`,
   `writes`, `reap`) set up before the seeded script, with a 32 KiB
   interval so the floor lags the kill.
+- **Serve (K4).** A `redo2/serve` case's second child runs the rest of the
+  script once its redo committed P+1, and is killed in T2 of P+2. The model
+  is both children's acknowledged commands; the entry's in-flight frame
+  must be durable, so the redo applied it. The entry must leave a next_floor
+  above the floor (`floorDue`), or P+2 has nothing to trim.
 - **Outcomes.** `wantRefused` (the start fails closed with a named reason
   and keeps every file) and `wantResidual` (the start opens, and the
   damage is accepted, recorded and shown: Lemma 3 iv).

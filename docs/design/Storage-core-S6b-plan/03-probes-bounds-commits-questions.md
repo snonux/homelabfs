@@ -269,3 +269,10 @@ in the commit that took it.
   one-byte writes with default limits). Not fixed in m65; the measurement
   raises `Limits.Handles` and the operation limit
   ([Performance](../../Performance.md)).
+- **K4 and T3 (code review round 1).** K4's named case did not exist, and
+  T3's was killed at the write's `sum-updated`, before the Truncate. K4 is
+  now two `redo2/serve` cases: the second child runs the rest of the script
+  after P+1. P+1 keeps P's floor and next_floor, so P+2 trims only if P's
+  next_floor is above its floor; the entry (`tailInterval`, 92nd apply)
+  leaves such a P and `floorDue` checks it. T3 is `redo-write#last` on the
+  truncate tail. No product change was needed.

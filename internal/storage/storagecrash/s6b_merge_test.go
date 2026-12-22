@@ -107,8 +107,9 @@ func s6bEntryCases() []crashCase {
 //   - E6: a Create's frame durable and not applied, then a kill at the
 //     redo's first apply;
 //   - F3, F3a, F3b, P4 and R1 on the create-unapplied entry;
-//   - T1, T3: the truncate tail killed at its cut (file at s, old sums);
-//     the redo of the earlier partial write needs clause D;
+//   - T1, F5: the truncate tail killed at its cut (file at s, old sums);
+//     the redo of the earlier partial write needs clause D (T3, after the
+//     redone Truncate, is in s6bGapCases);
 //   - T2, R3: the extend tail, its last write durable and unapplied;
 //     pass 1 extends the file past L0 (checked after child 2 for R3);
 //   - R5: the gap tail, killed after the redo's pwrite into the gap.
@@ -131,11 +132,11 @@ func s6bOpCases() []crashCase {
 	}
 	t1 := tail(failpoint.StorageTruncateCut, "", "truncate", failpoint.StorageTruncateCut, "cut")
 	t1.Unverified = "D"
-	t3 := tail(failpoint.StorageSumUpdated, "", "truncate", failpoint.StorageTruncateCut, "cut")
-	t3.Unverified = "D"
+	f5 := tail(failpoint.StorageSumUpdated, "", "truncate", failpoint.StorageTruncateCut, "cut")
+	f5.Unverified = "D"
 	r3 := tail(failpoint.RecoverRedoWrite, "last", "extend", failpoint.ApplyBeforeApply, "last")
 	r3.ExpectEach = lpassAboveL0
-	return append(cs, t1, t3,
+	return append(cs, t1, f5,
 		tail(failpoint.StorageTruncateCut, "up", "extend", failpoint.ApplyBeforeApply, "last"), r3,
 		tail(failpoint.StoragePayloadWritten, "", "gap", failpoint.ApplyBeforeApply, "last"))
 }

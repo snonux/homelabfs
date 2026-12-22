@@ -74,6 +74,9 @@ var errEntryShort = errors.New("redo entry left a suffix outside the bounds the 
 // entryFits reports whether the entry's suffix fits the case: long
 // enough, and for a tail holding its need mark and not its avoid mark.
 func (c crashCase) entryFits(t *testing.T, v volume) bool {
+	if c.Serve && !floorDue(t, v) {
+		return false
+	}
 	tl := tails[c.Workload]
 	if tl.need == nil {
 		return suffixFrames(t, v) >= c.entryFrames()
@@ -152,7 +155,7 @@ func (c crashCase) script() []op {
 // kill, and its entry must leave a suffix that holds the need bytes (the
 // first op of interest's data) and not the avoid bytes (the setup's;
 // entryFits):
-//   - truncate (T1, T3): a partial write into block 0, then a cut down
+//   - truncate (T1, F5, T3): a partial write into block 0, then a cut down
 //     inside it, so the redo of the write meets the cut block (clause D);
 //   - extend (T2, R3): a write past the end, then a Truncate up;
 //   - gap (R5): a write past the end, leaving a gap above S_i;
@@ -279,6 +282,11 @@ type crashCase struct {
 	// Middle, when set, is redo3's middle child's hook (Nth 1) in place
 	// of the last redo write.
 	Middle failpoint.Name
+	// Serve (K4): a redo2 case whose second child, once its redo committed
+	// P+1 and it serves, runs the script's remaining commands and is killed
+	// at the hook during them. crash sets From, the first of them.
+	Serve bool
+	From  int
 	// Unverified, when set, checks the reopen's acceptance records (S6b
 	// rule 4): "none" (count 0), "some" (count >= 1), "D" (a clause D
 	// record among them) or "last" (the last redo reported from Meta).
@@ -320,6 +328,9 @@ func (c crashCase) name() string {
 	if c.Workload != "" {
 		s += "/" + c.Workload
 	}
+	if c.Serve {
+		s += "/serve"
+	}
 	if c.Middle != "" {
 		s += "/after-" + strings.TrimPrefix(strings.TrimPrefix(string(c.Middle), "storage."), "recover.")
 	}
@@ -339,6 +350,9 @@ func (c crashCase) row() failpoint.Name {
 // the hook is reached on the worker: the apply boundaries and the store's
 // own apply points all follow the journal fsync of that command.
 func (c crashCase) durable() bool {
+	if c.Serve {
+		return false // a committer's point: it says nothing of the in-flight frame
+	}
 	if redoArm(c.Arm) {
 		// The entry child's point decides whether its in-flight frame
 		// was durable (armRecover's entry is apply.before_apply).
@@ -504,10 +518,21 @@ func crash(t *testing.T, v volume, c crashCase) (reports, error) {
 	}
 	var rep reports
 	for i, child := range children {
+		serve := i > 0 && child.Serve
+		if serve {
+			if rep.inFlight < 0 || !entryCase(c).durable() {
+				return rep, errors.New("a Serve case needs an entry killed with a durable frame in flight")
+			}
+			// The redo applies that frame: the model goes on after it.
+			child.From = rep.inFlight + 1
+		}
 		r, err := runChild(t, v, child)
-		if i == 0 {
+		switch {
+		case i == 0:
 			rep = r
-		} else {
+		case serve:
+			rep = rep.then(r)
+		default:
 			rep.killed, rep.output = r.killed, r.output
 		}
 		if err != nil || !r.killed {
@@ -523,6 +548,17 @@ func crash(t *testing.T, v volume, c crashCase) (reports, error) {
 		}
 	}
 	return rep, nil
+}
+
+// then is the reports of a child that ran the script to a durable in-flight
+// command, followed by next's, which went on after that command.
+func (rep reports) then(next reports) reports {
+	rep.acked[rep.inFlight] = true
+	for i := range next.acked {
+		rep.acked[i] = true
+	}
+	rep.inFlight, rep.killed, rep.done, rep.output = next.inFlight, next.killed, next.done, next.output
+	return rep
 }
 
 // ackedModel is the model of the commands acknowledged before the one in
@@ -556,7 +592,7 @@ func runCase(t *testing.T, c crashCase, mutant bool) result {
 	for try := 0; try < entryTries; try++ {
 		v = format(t, t.TempDir())
 		v.Reuse, v.Trim = c.Reuse, c.Trim
-		if tails[c.Workload].need != nil {
+		if tails[c.Workload].need != nil || c.Serve {
 			v.Interval = tailInterval
 		}
 		if rep, err = crash(t, v, c); !errors.Is(err, errEntryShort) {
