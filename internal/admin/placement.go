@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"slices"
 )
 
 // placementOperation is the opt-in placement observation (W6, task q15).
@@ -18,9 +19,10 @@ type Placement struct {
 	Role       string `json:"role"` // none, reporter or collector
 	Closure    string `json:"closure"`
 	SentWindow uint64 `json:"sent_window"` // newest window sent to the collector; 0 is none
-	// Refusals counts the sessions the collector closed right after a summary,
-	// before any outlived one; Refused says that the node therefore stopped
-	// sending to that launch.
+	// Accepted: the collector acknowledged a summary of this install. Refusals
+	// counts those it did not acknowledge within a minute, before the first it
+	// did. Refused: the node therefore stopped and tries one an hour.
+	Accepted  bool   `json:"accepted"`
 	Refusals  int    `json:"refusals"`
 	Refused   bool   `json:"refused"`
 	Rejected  uint64 `json:"rejected"` // received summaries that did not count
@@ -28,6 +30,9 @@ type Placement struct {
 	// Open are the rounds before their deadline, Rounds the newest closed ones.
 	Open   []PlacementOpenRound `json:"open"`
 	Rounds []PlacementRound     `json:"rounds"`
+	// Truncated: older rounds, and then the hosts, were left out to fit one
+	// admin frame.
+	Truncated bool `json:"truncated"`
 }
 
 // PlacementOpenRound names the hosts heard so far.
@@ -86,8 +91,42 @@ func (s *Server) placementResponse(ctx context.Context, r Request) Response {
 		return response
 	}
 	response.Placement = &p
-	if raw, err := json.Marshal(response); err != nil || len(raw)+1 > maxFrame {
-		return Response{Version: protocolVersion, Error: "placement exceeds admin bound"}
+	for {
+		raw, err := json.Marshal(response)
+		if err == nil && len(raw)+1 <= maxFrame {
+			return response
+		}
+		if err != nil || !p.shrink() {
+			return Response{Version: protocolVersion, Error: "placement exceeds admin bound"}
+		}
 	}
-	return response
+}
+
+// shrink leaves out the oldest round, or the newest one's and the open rounds'
+// hosts once it is the last. It reports false when nothing is left to omit.
+func (p *Placement) shrink() bool {
+	p.Truncated = true
+	if len(p.Rounds) > 1 {
+		p.Rounds = p.Rounds[1:]
+		return true
+	}
+	hosts := false
+	p.Rounds = slices.Clone(p.Rounds)
+	for i := range p.Rounds {
+		r := &p.Rounds[i]
+		hosts = hosts || len(r.Hosts) > 0
+		r.Hosts = nil
+		if r.Decision != nil {
+			d := *r.Decision
+			hosts = hosts || len(d.Constrained)+len(d.Ineligible) > 0
+			d.Constrained, d.Ineligible = nil, nil
+			r.Decision = &d
+		}
+	}
+	p.Open = slices.Clone(p.Open)
+	for i := range p.Open {
+		hosts = hosts || len(p.Open[i].Received) > 0
+		p.Open[i].Received = nil
+	}
+	return hosts
 }

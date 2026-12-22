@@ -45,17 +45,45 @@ func allRoles(t *testing.T, seed uint64) *exchangeWorld {
 	return newExchangeWorld(t, seed, roleA, roleB, roleC)
 }
 
-// tick runs every exchange twice, A first: a reporter sends on a session it
-// has seen READY before.
+// tick runs every exchange, A first, as often as a reporter must see a session
+// READY, and waits for the acknowledgements.
 func (e *exchangeWorld) tick() {
-	for range 2 {
+	for range placementSteady {
 		for _, i := range []int{roleA, roleB, roleC} {
 			if e.x[i] != nil {
 				e.x[i].tick(e.t.Context())
 			}
 		}
 		e.n.settle()
+		for _, x := range e.x {
+			if x != nil {
+				x.acks.Wait()
+			}
+		}
+		e.n.settle()
 	}
+}
+
+// older makes A close the session on a summary, as software before W6 does.
+func (e *exchangeWorld) older() {
+	a := e.nodes[roleA].r
+	e.n.carriers[roleA].placement = func(c record.NormalControl, _ []byte) { a.CloseSession(c.Header.Session) }
+}
+
+// refusedMinutes runs the buckets and opens every session again that A closed;
+// it returns how many.
+func (e *exchangeWorld) refusedMinutes(from, upTo uint64) (lost int) {
+	a, c := e.nodes[roleA], e.nodes[roleC]
+	for b := from; b <= upTo; b++ {
+		e.at(b)
+		if !a.r.readySession(c.launch).Valid() { // the sockets end at C too
+			c.r.CloseSession(c.r.readySession(a.launch))
+			lost++
+			e.n.open(roleA, roleC)
+			e.tick()
+		}
+	}
+	return lost
 }
 
 // at moves the clock to the start of bucket b and ticks.
@@ -116,6 +144,19 @@ func (e *exchangeWorld) summaries() (out []sentWire) {
 	return out
 }
 
+func (e *exchangeWorld) acknowledgements() (n int) {
+	e.n.mu.Lock()
+	defer e.n.mu.Unlock()
+	for _, w := range e.n.wires {
+		if c, err := record.DecodeControl(w.frame.Body); err == nil {
+			if _, ok := c.Payload.(record.PlacementAck); ok {
+				n++
+			}
+		}
+	}
+	return n
+}
+
 func (e *exchangeWorld) rejected() uint64 {
 	e.x[roleA].mu.Lock()
 	defer e.x[roleA].mu.Unlock()
@@ -153,6 +194,9 @@ func TestPlacementExchangeCollectsRounds(t *testing.T) {
 		for i, c := range e.n.carriers {
 			if err := c.LastError(); err != nil || e.x[i].lastErr != nil {
 				t.Fatalf("role %d: %v %v", i, err, e.x[i].lastErr)
+			}
+			if v := e.x[i].view(); v.Accepted != (i != roleA) {
+				t.Fatalf("role %d: view %+v", i, v)
 			}
 		}
 		if e.rejected() != 0 {
@@ -253,11 +297,9 @@ func TestPlacementExchangeOverExpiringSessions(t *testing.T) {
 }
 
 // A session that expires right after a summary, minute after minute, is no
-// refusal once one session outlived a summary on the same launch of A.
+// refusal: A acknowledged it.
 func TestPlacementExchangeExpiryRightAfterASummary(t *testing.T) {
 	e := allRoles(t, 9)
-	e.clock.set(100, 10)
-	e.tick() // the first summary's session is still there
 	for b := uint64(101); b <= 106; b++ {
 		e.at(b)
 		e.n.open(roleA, roleC)
@@ -351,31 +393,69 @@ func TestPlacementExchangeForgetsOnInstall(t *testing.T) {
 	}
 }
 
-// A peer that refuses kind 20 (its key is off, or it is older) closes the
-// session at once. After two such sessions, and none that outlived a summary,
-// the reporter stops for that launch, so the session is not lost every minute.
+// An A of older software closes the session on a summary. After two the
+// reporter stops, so the session is not lost every minute; then it tries one an
+// hour. An A that acknowledges one ends that (a refusal can be a mistake: two
+// sessions that ended for another reason).
 func TestPlacementExchangeStopsForAPeerThatRefuses(t *testing.T) {
-	e := newExchangeWorld(t, 8, roleC)
-	a, c := e.nodes[roleA], e.nodes[roleC]
-	reopened := 0
-	for b := uint64(101); b <= 110; b++ {
-		e.at(b)
-		if !a.r.readySession(c.launch).Valid() { // A closed it: the sockets end at C too
-			c.r.CloseSession(c.r.readySession(a.launch))
-			e.tick()
-			reopened++
-			e.n.open(roleA, roleC)
-		}
+	e := allRoles(t, 8)
+	take := e.n.carriers[roleA].placement
+	e.older()
+	if lost := e.refusedMinutes(101, 162); lost != placementRefusals {
+		t.Fatalf("%d sessions lost in the first hour", lost)
 	}
-	if got := len(e.summaries()); got != placementRefusals || reopened != placementRefusals {
-		t.Fatalf("%d summaries sent, %d sessions reopened", got, reopened)
+	if v := e.x[roleC].view(); !v.Refused || v.Accepted || v.Refusals != placementRefusals || v.SentWindow != 101 {
+		t.Fatalf("view %+v", v)
 	}
-	if v := e.x[roleC].view(); !v.Refused || !strings.Contains(e.n.carriers[roleA].LastError().Error(), "not admitted") {
-		t.Fatalf("view %+v, A: %v", v, e.n.carriers[roleA].LastError())
+	if lost := e.refusedMinutes(163, 223); lost != 1 {
+		t.Fatalf("%d sessions lost in the second hour", lost)
 	}
-	e.at(111)
-	if err := c.r.Ready(); err != nil {
-		t.Fatalf("the session is lost again: %v", err)
+	if v := e.x[roleC].view(); !v.Refused || v.SentWindow != 162 {
+		t.Fatalf("view %+v", v)
+	}
+	e.n.carriers[roleA].placement = take
+	if lost := e.refusedMinutes(224, 230); lost != 0 {
+		t.Fatalf("%d sessions lost", lost)
+	}
+	if v := e.x[roleC].view(); v.Refused || !v.Accepted || v.Refusals != 0 || v.SentWindow != 229 {
+		t.Fatalf("view after A took one: %+v", v)
+	}
+}
+
+// What one install's A accepted says nothing about the next: it is asked
+// again, and may refuse.
+func TestPlacementExchangeAcceptanceEndsWithTheInstall(t *testing.T) {
+	e := allRoles(t, 17)
+	e.at(101)
+	if v := e.x[roleC].view(); !v.Accepted {
+		t.Fatalf("view %+v", v)
+	}
+	e.install()
+	e.tick()
+	if v := e.x[roleC].view(); v.Accepted {
+		t.Fatalf("view after the install %+v", v)
+	}
+	e.older()
+	e.n.open(roleA, roleB)
+	e.n.open(roleA, roleC)
+	if lost := e.refusedMinutes(102, 110); lost != placementRefusals {
+		t.Fatalf("%d sessions lost", lost)
+	}
+}
+
+// An acknowledgement counts only from A and only for the newest summary.
+func TestPlacementExchangeAcknowledgementIsForTheSummary(t *testing.T) {
+	e := newExchangeWorld(t, 18, roleC) // A never answers
+	e.at(101)
+	a, x := e.nodes[roleA].launch, e.x[roleC]
+	x.acknowledged(e.nodes[roleB].launch, x.reporter.sent)
+	x.acknowledged(a, record.Hash{1})
+	if x.view().Accepted {
+		t.Fatal("accepted")
+	}
+	x.acknowledged(a, x.reporter.sent)
+	if !x.view().Accepted {
+		t.Fatal("not accepted")
 	}
 }
 
@@ -425,9 +505,11 @@ func TestPlacementExchangeWaitsForReady(t *testing.T) {
 		t.Fatalf("view %+v, %d sent", v, len(e.summaries())-sent)
 	}
 	ready(true)
-	e.x[roleC].tick(t.Context())
+	for range placementSteady - 1 {
+		e.x[roleC].tick(t.Context())
+	}
 	if v := e.x[roleC].view(); v.SentWindow != 0 {
-		t.Fatal("sent on a session seen READY only once")
+		t.Fatal("sent on a session just seen READY")
 	}
 	e.x[roleC].tick(t.Context())
 	if v := e.x[roleC].view(); v.SentWindow != 100 {
@@ -482,7 +564,7 @@ func TestPlacementExchangeView(t *testing.T) {
 			t.Fatalf("B's count %d", *h.Requests)
 		}
 	}
-	if v := e.x[roleB].view(); v.Role != "reporter" || v.SentWindow != 106 || len(v.Rounds) != 0 || v.Refused {
+	if v := e.x[roleB].view(); v.Role != "reporter" || !v.Accepted || v.SentWindow != 106 || len(v.Rounds) != 0 || v.Refused {
 		t.Fatalf("B's view %+v", v)
 	}
 	if v := newPlacementExchange(e.x[roleB].counters, nil).view(); v.Role != "none" || v.Closure != "" {
@@ -490,11 +572,21 @@ func TestPlacementExchangeView(t *testing.T) {
 	}
 }
 
-// blockedLink accepts manifests and holds every later send until its context
-// ends.
+// blockedLink holds every summary and acknowledgement until its context ends.
 type blockedLink struct {
 	Link
 	entered chan struct{}
+}
+
+// block makes the link from one role to another a blockedLink.
+func (e *exchangeWorld) block(from, to int) *blockedLink {
+	c := e.n.carriers[from]
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	l := c.links[e.nodes[to].launch.Node]
+	link := &blockedLink{Link: l.link, entered: make(chan struct{}, 8)}
+	l.link = link
+	return link
 }
 
 func (l *blockedLink) Send(ctx context.Context, class transport.Class, wire []byte) error {
@@ -503,7 +595,8 @@ func (l *blockedLink) Send(ctx context.Context, class transport.Class, wire []by
 		return err
 	}
 	if c, err := record.DecodeControl(f.Body); err == nil {
-		if _, ok := c.Payload.(record.PlacementSummary); ok {
+		_, summary := c.Payload.(record.PlacementSummary)
+		if _, ack := c.Payload.(record.PlacementAck); summary || ack {
 			l.entered <- struct{}{}
 			<-ctx.Done()
 			return ctx.Err()
@@ -516,12 +609,7 @@ func (l *blockedLink) Send(ctx context.Context, class transport.Class, wire []by
 // lock that a request or the operator's view needs.
 func TestPlacementExchangeCloseDuringASend(t *testing.T) {
 	e := allRoles(t, 12)
-	carrier := e.n.carriers[roleB]
-	link := &blockedLink{entered: make(chan struct{}, 1)}
-	carrier.mu.Lock()
-	l := carrier.links[e.nodes[roleA].launch.Node]
-	link.Link, l.link = l.link, link
-	carrier.mu.Unlock()
+	link := e.block(roleB, roleA)
 	e.clock.set(101, 0)
 	e.x[roleB].start(time.Millisecond)
 	select {
@@ -621,5 +709,92 @@ func TestPlacementExchangeSummaryBeforeTheTimer(t *testing.T) {
 	e.n.settle()
 	if got := e.x[roleA].view().Open; e.rejected() != 0 || got[len(got)-1].Last != 105 || len(got[len(got)-1].Received) != 2 {
 		t.Fatalf("%d rejected, open %+v", e.rejected(), got)
+	}
+}
+
+// Once A acknowledged a summary, later ones without an answer are lost
+// messages, not a refusal.
+func TestPlacementExchangeAcceptanceLasts(t *testing.T) {
+	e := allRoles(t, 19)
+	e.at(101)
+	e.n.carriers[roleA].placement = nil // drops them, unanswered
+	for b := uint64(102); b <= 110; b++ {
+		e.at(b)
+	}
+	if v := e.x[roleC].view(); !v.Accepted || v.Refused || v.Refusals != 0 || v.SentWindow != 109 {
+		t.Fatalf("view %+v", v)
+	}
+}
+
+// A sends at most one acknowledgement per host at a time and none after Close,
+// which ends a hanging one and waits for it. A reporter sends none.
+func TestPlacementExchangeAcknowledgementsAreBounded(t *testing.T) {
+	e := allRoles(t, 20)
+	link := e.block(roleA, roleC)
+	a, c := e.x[roleA], e.nodes[roleC].launch
+	a.acknowledge(c, record.Hash{1})
+	<-link.entered
+	a.acknowledge(c, record.Hash{2})
+	a.mu.Lock()
+	sending := len(a.acking)
+	a.mu.Unlock()
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	a.mu.Lock()
+	left := len(a.acking)
+	a.mu.Unlock()
+	if sending != 1 || left != 0 || len(link.entered) != 0 {
+		t.Fatalf("%d being sent, %d after Close, %d more sent", sending, left, len(link.entered))
+	}
+	a.acknowledge(c, record.Hash{3})
+	a.acks.Wait()
+	if v := a.view(); len(a.acking) != 0 || !strings.Contains(v.LastError, "canceled") {
+		t.Fatalf("view %+v", v)
+	}
+	a.mu.Lock()
+	a.lastErr = nil
+	a.mu.Unlock()
+	a.acknowledge(c, record.Hash{3})
+	a.acks.Wait()
+	if v := a.view(); v.LastError != "" {
+		t.Fatalf("sent after Close: %+v", v)
+	}
+	before := e.acknowledgements()
+	e.x[roleC].acknowledge(e.nodes[roleA].launch, record.Hash{4})
+	e.x[roleC].acks.Wait()
+	if v := e.x[roleC].view(); e.acknowledgements() != before || v.LastError != "" {
+		t.Fatalf("a reporter acknowledged: %+v", v)
+	}
+}
+
+// installingLink installs an authority again while a summary is being sent.
+type installingLink struct {
+	Link
+	install func()
+}
+
+func (l installingLink) Send(context.Context, transport.Class, []byte) error {
+	l.install()
+	return nil
+}
+
+// A send that outlives its install leaves no trace in the next one.
+func TestPlacementExchangeInstallDuringASend(t *testing.T) {
+	e := allRoles(t, 21)
+	e.at(101)
+	x, c, sent := e.x[roleC], e.n.carriers[roleC], 0
+	c.mu.Lock()
+	l := c.links[e.nodes[roleA].launch.Node]
+	l.link = installingLink{l.link, func() {
+		sent++
+		e.install()
+		x.acknowledged(record.Launch{}, record.Hash{}) // follows the install
+	}}
+	c.mu.Unlock()
+	e.clock.set(102, 0)
+	x.tick(t.Context())
+	if v := x.view(); sent != 1 || v.SentWindow != 0 || v.Accepted {
+		t.Fatalf("%d sent, view %+v", sent, v)
 	}
 }

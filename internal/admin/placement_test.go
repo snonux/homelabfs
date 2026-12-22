@@ -50,3 +50,42 @@ func TestPlacementIsReadObservation(t *testing.T) {
 		t.Fatalf("restricted read answered: %+v", response)
 	}
 }
+
+// A large S does not lose the whole view: the oldest rounds go first, then the
+// hosts, and the reply says so.
+func TestPlacementViewIsCutToTheFrame(t *testing.T) {
+	c := testConfig(t)
+	hosts := 20
+	view := func() Placement {
+		p := Placement{Role: "collector", Open: []PlacementOpenRound{{Last: 9, Received: make([]string, hosts)}}}
+		for last := uint64(6); last <= 8; last++ {
+			r := PlacementRound{Last: last, Decision: &PlacementDecision{Action: "hold", Ineligible: make([]PlacementIneligible, hosts)}}
+			for range hosts {
+				r.Hosts = append(r.Hosts, PlacementHost{Node: strings.Repeat("n", 36), Causes: []string{"missing"}})
+			}
+			p.Rounds = append(p.Rounds, r)
+		}
+		return p
+	}
+	kept := view()
+	c.Placement = func(context.Context) (Placement, error) { return kept, nil }
+	testServer(t, c)
+	for _, x := range []struct {
+		hosts, rounds int
+		detail, cut   bool
+	}{{20, 3, true, false}, {90, 1, true, true}, {400, 1, false, true}} {
+		hosts = x.hosts
+		kept = view()
+		r, err := call(t, c, Request{Operation: "placement"})
+		if err != nil || r.Placement == nil {
+			t.Fatalf("%d hosts: %v", x.hosts, err)
+		}
+		p := r.Placement
+		if len(p.Rounds) != x.rounds || p.Truncated != x.cut || (len(p.Rounds[0].Hosts) > 0) != x.detail || p.Rounds[len(p.Rounds)-1].Last != 8 || p.Rounds[0].Decision.Action != "hold" {
+			t.Fatalf("%d hosts: %d rounds, truncated %v", x.hosts, len(p.Rounds), p.Truncated)
+		}
+		if len(kept.Rounds) != 3 || len(kept.Rounds[2].Hosts) != x.hosts || len(kept.Open[0].Received) != x.hosts || len(kept.Rounds[2].Decision.Ineligible) != x.hosts {
+			t.Fatal("the node's own view was changed")
+		}
+	}
+}

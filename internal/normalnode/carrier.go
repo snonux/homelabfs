@@ -50,9 +50,9 @@ type SessionCarrier struct {
 	repl    *Replication
 	planner Planner
 	observe func(record.NormalControl)
-	// placement takes a PlacementSummary's frame (W6), or nil: refused. Set
-	// before the first session.
-	placement func(frame []byte)
+	// placement takes PlacementSummary and PlacementAck frames (W6); nil drops
+	// a summary. Set before the first session.
+	placement func(c record.NormalControl, frame []byte)
 
 	mu      sync.Mutex
 	links   map[fsapi.UUID]*carrierLink // by peer node

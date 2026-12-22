@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"hash/crc32"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -38,6 +39,50 @@ func TestSummaryIsAControlBody(t *testing.T) {
 	}
 	if _, err := record.EncodeControl(record.NormalControl{Header: s.Header, Payload: record.PlacementSummary(nil)}); err == nil {
 		t.Fatal("an empty summary encoded")
+	}
+}
+
+// The control codec's size bound holds the largest valid summary and refuses
+// more, in both directions.
+func TestLargestSummaryFitsTheControlBound(t *testing.T) {
+	uuids := func(n int) (out []record.UUID) {
+		for i := range n {
+			out = append(out, record.UUID{1, byte(i)})
+		}
+		return out
+	}
+	c, err := NewCounter(launchB, uuids(MaxDomains), at(100, 0), Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Register(closureX, uuids(MaxVolumes)); err != nil {
+		t.Fatal(err)
+	}
+	frame, _ := summarize(t, c, launchB, 104)
+	got, err := record.DecodeControl(frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%d bytes", len(got.Payload.(record.PlacementSummary)))
+	got.Payload = make(record.PlacementSummary, record.MaxPlacementSummary)
+	max, err := record.EncodeControl(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := record.DecodeControl(max); err != nil {
+		t.Fatal(err)
+	}
+	got.Payload = make(record.PlacementSummary, record.MaxPlacementSummary+1)
+	if _, err := record.EncodeControl(got); err == nil {
+		t.Fatal("encoded above the bound")
+	}
+	b := append(bytes.Clone(max[:len(max)-4]), 0, 0, 0, 0, 0)
+	for _, at := range []int{16, 20} { // the frame's and the body's length
+		binary.BigEndian.PutUint32(b[at:], binary.BigEndian.Uint32(max[at:])+1)
+	}
+	binary.BigEndian.PutUint32(b[len(b)-4:], crc32.Checksum(b[:len(b)-4], castagnoli))
+	if _, err := record.DecodeControl(b); err == nil || !strings.Contains(err.Error(), "summary size") {
+		t.Fatalf("decoded above the bound: %v", err)
 	}
 }
 

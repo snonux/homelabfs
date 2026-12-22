@@ -136,8 +136,9 @@ are further keys allowed only with `all_origin:true` and read only by
   shows what it would propose (task q15,
   [W6 wiring](Preferred-owner-W6-wiring.md)). In memory only; since
   `replication-serve` serves no filesystem, every count is zero. Set it on the
-  sequencer's node first: a node without it closes the session a summary
-  arrives on, and the sender stops after two such closes.
+  sequencer's node first: without it that node drops the summaries (older
+  software closes the session on one), and a sender stops after two without an
+  answer, then tries one an hour.
 - `all_origin_snapshot_holder` (1-255 printable ASCII bytes, needs
   `all_origin_admin`): the hold tool's name; it turns the snapshot barrier on
   ([daemon wiring](Backup-policy.md#daemon-wiring-decisions-9b5)). Without a

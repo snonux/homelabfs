@@ -28,8 +28,17 @@ func TestPlacementSummaryRules(t *testing.T) {
 	ready(t, atB, nodeC, session)
 	h := voteHeader(t, nodeC, nodeA, session)
 	good := summaryFrame(t, nodeC, nodeA, session, h)
-	if atA.Check(ident(nodeC), good, transport.Incoming) == nil || atC.Check(ident(nodeA), good, transport.Outgoing) == nil {
-		t.Fatal("a summary passed by default")
+	ackBody, err := record.EncodeControl(record.NormalControl{Header: voteHeader(t, nodeA, nodeC, session), Payload: record.PlacementAck{Summary: record.Hash{1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ack := frame(nodeA, nodeC, session, transport.NormalControl, transport.Live, ackBody)
+	// By default a summary only passes in, to be dropped; nothing passes out.
+	if err := atA.Check(ident(nodeC), good, transport.Incoming); err != nil {
+		t.Fatalf("incoming by default: %v", err)
+	}
+	if atC.Check(ident(nodeA), good, transport.Outgoing) == nil || atC.Check(ident(nodeA), ack, transport.Incoming) == nil || atA.Check(ident(nodeC), ack, transport.Outgoing) == nil {
+		t.Fatal("the exchange passed by default")
 	}
 	for _, a := range []*Authorizer{atA, atB, atC} {
 		a.AdmitPlacementSummaries()
@@ -39,6 +48,16 @@ func TestPlacementSummaryRules(t *testing.T) {
 	}
 	if err := atC.Check(ident(nodeA), good, transport.Outgoing); err != nil {
 		t.Fatalf("outgoing at C: %v", err)
+	}
+	if err := atC.Check(ident(nodeA), ack, transport.Incoming); err != nil {
+		t.Fatalf("acknowledgement at C: %v", err)
+	}
+	backBody, err := record.EncodeControl(record.NormalControl{Header: h, Payload: record.PlacementAck{Summary: record.Hash{1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if atA.Check(ident(nodeC), frame(nodeC, nodeA, session, transport.NormalControl, transport.Live, backBody), transport.Incoming) == nil {
+		t.Fatal("an acknowledgement from an origin")
 	}
 	edit := func(f func(*record.ControlHeader)) transport.Frame {
 		x := h

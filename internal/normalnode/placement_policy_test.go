@@ -56,7 +56,12 @@ func repeat(r policy.Reason, n int) []policy.Reason { return slices.Repeat([]pol
 func TestPlacementPolicyProposesOnly(t *testing.T) {
 	e := policyWorld(t, 21)
 	installed := e.nodes[roleA].r.generation
-	other := func() int { e.n.mu.Lock(); n := len(e.n.wires); e.n.mu.Unlock(); return n - len(e.summaries()) }
+	other := func() int {
+		e.n.mu.Lock()
+		n := len(e.n.wires)
+		e.n.mu.Unlock()
+		return n - len(e.summaries()) - e.acknowledgements()
+	}
 	before := other()
 	got := e.minutes(101, 118)
 	want := slices.Concat(repeat(0, 1), repeat(policy.Incomplete, 5), // windows 99 to 103

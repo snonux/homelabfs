@@ -77,7 +77,7 @@ func TestPlacementExchangeBetweenDaemons(t *testing.T) {
 		c.AllOriginPlacement, c.AllOriginAdmin = true, true
 		writeAllOrigin(t, configName(*c), *c)
 	}
-	s.start(serveOptions{timeout: 5 * time.Second, tick: 20 * time.Millisecond, maxBackoff: 200 * time.Millisecond, etcdTimeout: time.Second})
+	s.start(serveOptions{timeout: 30 * time.Second, tick: 20 * time.Millisecond, maxBackoff: 200 * time.Millisecond, etcdTimeout: time.Second})
 	auth := s.install(0, 1)
 	view := func(m int) *admin.Placement {
 		r, err := admin.Call(t.Context(), filepath.Join(s.configs[m].ControlDir, serveAdminSocket), admin.Request{Version: 1, Operation: "placement"})
@@ -94,6 +94,7 @@ func TestPlacementExchangeBetweenDaemons(t *testing.T) {
 		}
 		return false
 	})
+	s.await("A's acknowledgements", func() bool { return view(1).Accepted && view(2).Accepted })
 	for m, role := range []string{"collector", "reporter", "reporter"} {
 		v := view(m)
 		if v.Role != role || v.Closure != auth.Closure.String() || (v.SentWindow != 0) != (m > 0) || v.Refused || v.Rejected != 0 {
@@ -105,20 +106,27 @@ func TestPlacementExchangeBetweenDaemons(t *testing.T) {
 	}
 }
 
-// With the key on C only, A refuses C's summary as it refuses any unknown
-// message: the session closes and comes back READY. That C stops after the
-// second such loss is TestPlacementExchangeStopsForAPeerThatRefuses.
+// With the key on C only, A drops C's summary and every session stays. That C
+// stops after the second one without an answer is
+// TestPlacementSummaryWithoutTheKeyIsDropped in normalnode.
 func TestPlacementKeyOnOneDaemonOnly(t *testing.T) {
 	s := newServeCluster(t)
 	for m := range s.configs {
 		s.configs[m].AllOriginPlacement = m == 2
 		writeAllOrigin(t, configName(s.configs[m]), s.configs[m])
 	}
-	s.start(serveOptions{timeout: 5 * time.Second, tick: 20 * time.Millisecond, maxBackoff: 200 * time.Millisecond, etcdTimeout: time.Second})
+	s.start(serveOptions{timeout: 30 * time.Second, tick: 20 * time.Millisecond, maxBackoff: 200 * time.Millisecond, etcdTimeout: time.Second})
 	s.install(0, 1)
-	s.await("A to refuse a summary", func() bool {
+	view := func() admin.Placement {
 		v, err := s.serves[2].node.AdminPlacement(t.Context())
-		return err == nil && v.Refusals > 0
-	})
-	s.await("every session READY", s.allReady)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	s.await("C's first summary", func() bool { return view().SentWindow != 0 })
+	time.Sleep(200 * time.Millisecond) // a refusal would close the session at once
+	if err := s.serves[0].node.Carrier().LastError(); err != nil || view().Accepted || !s.allReady() {
+		t.Fatalf("A: %v, C's view %+v, all READY %v", err, view(), s.allReady())
+	}
 }

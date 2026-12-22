@@ -76,7 +76,8 @@ type Authorizer struct {
 	events secevent.Hook
 	// formation admits FormationVote frames (W1, z45); false by default.
 	formation bool
-	// placement admits PlacementSummary frames (W6, q15); false by default.
+	// placement admits outgoing PlacementSummary and all PlacementAck frames
+	// (W6, q15); false by default.
 	placement bool
 }
 
@@ -103,9 +104,10 @@ func (a *Authorizer) AdmitFormationVotes() {
 	a.formation = true
 }
 
-// AdmitPlacementSummaries lets PlacementSummary frames pass Check (W6, q15).
-// Only a lifetime that exchanges them calls it; without it every summary is
-// denied, in both directions. It cannot be undone.
+// AdmitPlacementSummaries lets a lifetime send PlacementSummary frames and
+// send and take PlacementAck frames (W6, q15). Only one that exchanges them
+// calls it. An incoming summary that keeps the rules passes without it, so
+// that its receiver can drop it and keep the session. It cannot be undone.
 func (a *Authorizer) AdmitPlacementSummaries() {
 	a.mu.Lock()
 	defer a.mu.Unlock()

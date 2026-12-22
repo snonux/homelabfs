@@ -23,7 +23,7 @@ func (n *Node) AdminPlacement(context.Context) (admin.Placement, error) {
 func (x *placementExchange) view() admin.Placement {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	v := admin.Placement{Enabled: true, Role: "none", SentWindow: x.sentWindow, Refusals: x.refusals, Refused: x.refused, Rejected: x.rejected,
+	v := admin.Placement{Enabled: true, Role: "none", SentWindow: x.reporter.sentWindow, Accepted: x.reporter.accepted, Refusals: x.reporter.refusals, Refused: x.reporter.refused, Rejected: x.rejected,
 		Open: []admin.PlacementOpenRound{}, Rounds: []admin.PlacementRound{}}
 	if x.lastErr != nil {
 		v.LastError = x.lastErr.Error()

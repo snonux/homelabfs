@@ -412,12 +412,24 @@ const (
 	ControlFormationVoteKind // W1 authenticated first-start formation (z45)
 
 	ControlPlacementSummaryKind uint16 = 20 // W6 placement counters (q15)
+	ControlPlacementAckKind     uint16 = 23 // W6; 21 and 22 are the transfer messages
 )
+
+// MaxPlacementSummary bounds a PlacementSummary's bytes. The largest valid one
+// (16 domains, five buckets of 64 volumes) is below 8 KiB.
+const MaxPlacementSummary = 16 << 10
 
 // PlacementSummary is the body of a kind 20 control frame after its header.
 // It is opaque here: package placement/count owns its layout and checks it,
 // and refuses what it does not accept without harm to the session.
 type PlacementSummary []byte
+
+// PlacementAck is the collector's answer to a PlacementSummary it took from
+// the session, counted or not: this lifetime of A exchanges summaries. It says
+// nothing about the round.
+type PlacementAck struct {
+	Summary Hash // SHA-256 of the summary's complete control frame
+}
 
 // FormationVote phases.
 const (

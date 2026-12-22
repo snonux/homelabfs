@@ -39,8 +39,10 @@ round; the operator reads them (below).
 
 - **Reporter** (every host of S but A): once per window, as soon as the minute
   ended, it sends its summary on its READY session with A, in class Live. It
-  uses a session only one tick after it saw it READY, since READY travels on
-  another connection. A failed send is not repeated: that round is incomplete.
+  uses a session only after it saw it READY on four ticks (about 3 s): its own
+  READY travels on another connection, and an A that has not handled it yet
+  closes the session on a summary. That makes this race unlikely, not
+  impossible. A failed send is not repeated: that round is incomplete.
 - **Collector** (A): a round per window, opened when the minute ended, by A's
   timer or by the first summary that arrives; A's own summary is added in
   process; it closes 90 s later on the monotonic clock. A minute that the loop
@@ -48,18 +50,31 @@ round; the operator reads them (below).
 - **What never counts:** a summary of another authority, closure, launch or
   session than the current one, a repeated or reordered one (serial), a late
   one, one for a minute not yet over. The Authorizer refuses the first four and
-  the session closes; the collector checks all of them again and only counts a
+  the session closes (also with the key off); the collector checks all of them again and only counts a
   rejection. A summary taken on the then current session stays when that
   session ends, because an idle session expires every 30 s; a new launch of the
   host drops it. A session change drops one that is still held for a round not
   yet open.
 - **Install:** every install, the same authority included, drops the collector,
   its rounds and the reporter's state. The first round after it is incomplete.
-- **A that refuses summaries** (key off, or older software) closes the session
-  at once. After two such sessions, and none that lasted 5 s after a summary,
-  the reporter stops for that install. So set the key on A's node first.
-- **Shutdown:** the exchange is the first service to stop; a send in progress
-  is canceled (it is also bounded by 5 s) and holds no lock.
+- **Acknowledgement:** A answers each summary it takes from a session, counted
+  or not, with a `PlacementAck` (control kind 23: the summary's SHA-256; class
+  Live), outside the carrier's worker and at most one per host at a time. It
+  says that this A exchanges summaries, nothing about the round. Only the one
+  for the newest summary counts, and it holds until the next install. A
+  session that survives proves nothing: the summary may still wait in a buffer.
+- **A that does not answer:** one with the key off drops the summary and keeps
+  the session; older software closes the session. After two summaries without
+  an answer within a minute the reporter stops, then tries one an hour, until
+  A answers. So an older A costs two sessions, then one an hour, per reporter
+  and install. Set the key on A's node first.
+- **A slow A:** a summary waits in the session's send queue as long as the
+  transport lets any message wait (30 s write timeout in the daemon). It has no
+  deadline of its own, because ending a queued send closes the session with
+  everything queued on it. It takes one place in that queue; the reporter's
+  next summary waits for it, nothing else does.
+- **Shutdown:** the exchange is the first service to stop. Only then is a send
+  in progress canceled, which ends its session. No send holds a lock.
 
 ## Policy
 
@@ -89,7 +104,9 @@ rounds.
 The admin operation `placement` ([Administration](Administration.md#replication-serve-socket-155),
 `Node.AdminPlacement`; nil hook: an unrecognized operation) is a Read-level
 observation on the terms of `readiness` and replies with `placement`: `enabled`, `role` (`none`,
-`reporter`, `collector`), `closure`, `sent_window`, `refusals`, `refused`,
+`reporter`, `collector`), `closure`, `sent_window`, `accepted` (A
+acknowledged a summary of this install), `refusals` (those it did not, before
+the first it did), `refused` (stopped; one try an hour),
 `rejected`, `last_error`, `open` (rounds before their deadline, with the hosts
 heard so far) and `rounds` (the newest three closed ones: `round`, `last`,
 `complete`, per host `requests` and `causes`, and `decision`: `action` (`hold`
@@ -97,7 +114,8 @@ or `propose`), `reason`, `target`, `streak`, `constrained`, `ineligible`;
 `null` if the round could not be evaluated). `requests` is `null`, never
 0, for a host that did not report. Causes: `missing`, `incomplete`,
 `chain-gap`, `clock`, `duplicate`. A window is named by its last minute (Unix
-time / 60).
+time / 60). A reply above one admin frame (16 KiB, a large S) leaves out the
+oldest rounds, then all hosts, and says `truncated`.
 
 ## What counts
 
@@ -145,9 +163,12 @@ Safest defaults, taken without a question (AGENTS.md):
 - **No counter checkpoint.** A graceful restart also starts incomplete;
   CONTINUED is not produced.
 - **Kind 20 is opaque in `record`.** `placement/count` keeps its only codec; a
-  body it refuses is a rejected summary, not a broken session.
-- **No resend and no acknowledgement.** A lost summary costs one round and, by
-  its chain gap, the next.
+  body it refuses is a rejected summary, not a broken session. `record` bounds
+  the body at 16 KiB; the largest valid one has 6,956 bytes.
+- **No resend.** A lost summary costs one round and, by its chain gap, the next.
+- **An acknowledgement, not a count of quick losses.** Idle sessions expire
+  every 30 s in the daemon, often right after a summary, so such losses do not
+  tell an A that refuses from one that takes summaries.
 
 ## Cost of the counters' lock
 
@@ -162,15 +183,18 @@ much as before (0.12-0.4 us).
 ## Default path
 
 With `Placement` nil, `PlacementFrontend` returns the given filesystem itself
-and nothing is built. Default-visible code is two nil checks at start. Control
-kind 20 now decodes, but the Authorizer denies it, so its session closes as
-before.
+and nothing is built. Default-visible code is two nil checks at start. Without
+the key a node sends neither kind 20 nor 23 (the Authorizer denies both on the
+way out) and refuses kind 23. One thing differs from software before W6, and
+only when a peer has the key: an incoming kind 20 that keeps every session rule
+is dropped instead of closing the session. No other message takes a new path.
 
 ## Tests
 
 `internal/normalnode/placement_test.go` (`TestPlacement*`, a fake clock and the
 real collector), `placement_exchange_test.go` and `placement_policy_test.go`
-there (three nodes over the carrier, one fake clock), `internal/daemoncli/placement_test.go` (the key, and
+there (three nodes over the carrier, one fake clock), `placement_socket_test.go`
+(real sockets, an A that stops reading), `internal/daemoncli/placement_test.go` (the key, and
 three daemons over sockets), `internal/replication/authz/placement_test.go`, and
 `TestFlagMakesTheBucketsWindowsIncomplete` in `internal/placement/count`.
 
