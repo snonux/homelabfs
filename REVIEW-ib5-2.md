@@ -11,8 +11,6 @@ or wrongly report an acknowledged frame.
 One finding should be fixed soon (N1): on a full stream, `Machine` hides an
 uncertain append behind "waiting for room".
 
-**Draft:** the race run is still going for six slow packages (see Checks).
-
 ## BLOCKING
 
 None.
@@ -197,8 +195,7 @@ My model did not catch the first two either, in 300 streams each.
 | gofmt; golangci-lint on the five changed packages | clean |
 | Docs: index, links, sizes, README | pass |
 | `-race`, the five packages | pass; `normalnode` on the second run (below) |
-| `-race`, 22 of 28 direct importers | pass (one has no tests) |
-| `-race`, `controlledruntime`, `viewcontrol`, `fsservice`, `simtest`, `storagecrash`, `sim` | **still running** |
+| `-race`, all 28 direct importers | pass (`nfsdev` has no tests) |
 
 `TestDeliveryCatchesUpOfflineReplicaAndAdminLagReturnsToZero` failed once in the
 race run. It is an old flake: repeated alone it failed 1 time in 180 on this
