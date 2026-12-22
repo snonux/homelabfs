@@ -5,8 +5,8 @@ package normalnode
 // counters and a SessionCarrier, one loop sends this node's summary to the
 // installed sequencer A once a minute, on their READY session; on A it opens
 // a collection round per minute, adds A's own summary in process and closes
-// the round 90 s later. Rounds are kept for the operator only: nothing here
-// decides or acts on one. A summary that is lost, refused or late makes its
+// the round 90 s later. Rounds are kept for the operator only, each with what
+// the policy makes of it (placement_policy.go): nothing acts on one. A summary that is lost, refused or late makes its
 // round INCOMPLETE and nothing else.
 
 import (
@@ -18,6 +18,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/placement/count"
+	"git.buetow.org/homelabfs/internal/placement/policy"
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
@@ -34,8 +35,12 @@ const (
 	placementRefusals = 2
 )
 
-// placementRound is one closed round.
-type placementRound struct{ count.Round }
+// placementRound is one closed round; decision is nil when the policy could
+// not evaluate it.
+type placementRound struct {
+	count.Round
+	decision *placementDecision
+}
 
 // placementExchange is one lifetime's reporter and, on A, collector. Its lock
 // is taken before the counters' and Replication's, and never held over a send.
@@ -67,6 +72,9 @@ type placementExchange struct {
 	open      []uint64 // unfinished rounds' windows, oldest first
 	rounds    []placementRound
 	rejected  uint64
+	activated time.Duration // when this lifetime first saw the install
+	state     policy.State
+	prove     func(record.UUID, *policy.Eligibility) // shows further facts about a host; nil shows none
 }
 
 func newPlacementExchange(p *placementCounters, carrier *SessionCarrier) *placementExchange {
@@ -155,6 +163,8 @@ func (x *placementExchange) followLocked() {
 		x.bound, x.lastErr = b, nil
 		x.seen, x.sentOn, x.tried, x.sentWindow, x.refusals, x.refused, x.accepted = fsapi.UUID{}, fsapi.UUID{}, 0, 0, 0, false, false
 		x.collector, x.opened, x.open, x.rounds, x.rejected = nil, 0, nil, nil, 0
+		x.state = policy.State{}
+		_, x.activated = x.now()
 	}
 	if !ok || b.sequencer != r.local {
 		return
@@ -217,7 +227,7 @@ func (x *placementExchange) collectLocked(bucket uint64) {
 		if err != nil {
 			return last+count.LiveBuckets <= x.opened // the collector dropped it
 		}
-		x.rounds = append(x.rounds, placementRound{r})
+		x.rounds = append(x.rounds, placementRound{r, x.decideLocked(r, mono)})
 		return true
 	})
 	x.rounds = x.rounds[max(0, len(x.rounds)-placementRoundsKept):]

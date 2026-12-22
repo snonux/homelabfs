@@ -43,6 +43,26 @@ type PlacementRound struct {
 	Last     uint64          `json:"last"`
 	Complete bool            `json:"complete"`
 	Hosts    []PlacementHost `json:"hosts"`
+	// Decision is what the policy makes of the round; null when it could not
+	// evaluate it. A proposal is shown and never carried out.
+	Decision *PlacementDecision `json:"decision"`
+}
+
+// PlacementDecision is the policy's outcome for one round.
+type PlacementDecision struct {
+	Action      string                `json:"action"` // hold or propose
+	Reason      string                `json:"reason"`
+	Target      string                `json:"target"`      // the candidate, if any
+	Streak      int                   `json:"streak"`      // complete rounds in a row with this candidate
+	Constrained []string              `json:"constrained"` // hosts outside R hotter than every host in R
+	Ineligible  []PlacementIneligible `json:"ineligible"`
+}
+
+// PlacementIneligible is a placement host that cannot be a target, and the
+// first fact missing.
+type PlacementIneligible struct {
+	Node   string `json:"node"`
+	Reason string `json:"reason"`
 }
 
 // PlacementHost is one host's five-minute count; null when it did not report.

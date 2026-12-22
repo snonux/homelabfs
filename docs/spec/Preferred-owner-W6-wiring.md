@@ -1,14 +1,14 @@
 # W6 placement wiring (task q15)
 
-> **What:** how the placement counters and the exchange of their summaries are
-> wired into `internal/normalnode`, off by default, and what of W6 is not
+> **What:** how the placement counters, the exchange of their summaries and the
+> policy (proposal only) are wired into `internal/normalnode`, off by default, and what of W6 is not
 > wired; part of [Preferred owner](Preferred-owner.md). **When:** before
 > changing `internal/normalnode/placement*.go`, wrapping a frontend of the replicated
-> path, or taking the next W6 slice. **Sections:** what runs, exchange,
+> path, or taking the next W6 slice. **Sections:** what runs, exchange, policy,
 > operator view, what counts, when a window is incomplete, decisions, cost of the lock, default path,
 > tests, not done.
 
-2026-12-22: the counters and the summary exchange. Unit tests and in-process
+2026-12-22: the counters, the summary exchange and the policy as a proposal. Unit tests and in-process
 daemons only; no lab run.
 
 ## What runs
@@ -34,7 +34,7 @@ path has to go through `PlacementFrontend` when it is wired.
 
 ## Exchange
 
-`internal/normalnode/placement_exchange.go`. Nothing decides or acts on a
+`internal/normalnode/placement_exchange.go`. Nothing acts on a
 round; the operator reads them (below).
 
 - **Reporter** (every host of S but A): once per window, as soon as the minute
@@ -61,6 +61,29 @@ round; the operator reads them (below).
 - **Shutdown:** the exchange is the first service to stop; a send in progress
   is canceled (it is also bounded by 5 s) and holds no lock.
 
+## Policy
+
+`internal/normalnode/placement_policy.go`. A evaluates each round once, when it
+closes, with `placement/policy` and its defaults, and stores the outcome with
+the round. **Nobody reads a proposal but the operator:** there is no handoff
+controller, no message and no record. Unanswered, it comes again every three
+rounds.
+
+- **Time** is the monotonic time of this lifetime. Tenure counts from when this
+  lifetime first saw the install. So a restart of A and every install, the same
+  authority included, wait for the full 15 minutes, and nothing is written. An
+  attempt that ended before the restart is unknown; its 10-minute cooldown is
+  shorter than that wait. A step of the wall clock changes neither.
+- **Eligibility:** only membership in every member's R and the admission of the
+  current launch are known. Source readiness, platform barriers,
+  compatibility, reserve and partner have no source yet and are false. **So in
+  the daemon no host is eligible and no proposal can appear**; with
+  enough demand the reason is `no-eligible`, and the first missing fact is
+  shown per host. Tests supply the facts.
+- **Blocked** while a readiness gate is attached and the closure is not
+  ServingReady under it.
+- Confirmation is dropped with every install and never stored.
+
 ## Operator view
 
 The admin operation `placement` ([Administration](Administration.md#replication-serve-socket-155),
@@ -69,7 +92,9 @@ observation on the terms of `readiness` and replies with `placement`: `enabled`,
 `reporter`, `collector`), `closure`, `sent_window`, `refusals`, `refused`,
 `rejected`, `last_error`, `open` (rounds before their deadline, with the hosts
 heard so far) and `rounds` (the newest three closed ones: `round`, `last`,
-`complete`, and per host `requests` and `causes`). `requests` is `null`, never
+`complete`, per host `requests` and `causes`, and `decision`: `action` (`hold`
+or `propose`), `reason`, `target`, `streak`, `constrained`, `ineligible`;
+`null` if the round could not be evaluated). `requests` is `null`, never
 0, for a host that did not report. Causes: `missing`, `incomplete`,
 `chain-gap`, `clock`, `duplicate`. A window is named by its last minute (Unix
 time / 60).
@@ -144,8 +169,8 @@ before.
 ## Tests
 
 `internal/normalnode/placement_test.go` (`TestPlacement*`, a fake clock and the
-real collector), `placement_exchange_test.go` there (three nodes over the
-carrier, one fake clock), `internal/daemoncli/placement_test.go` (the key, and
+real collector), `placement_exchange_test.go` and `placement_policy_test.go`
+there (three nodes over the carrier, one fake clock), `internal/daemoncli/placement_test.go` (the key, and
 three daemons over sockets), `internal/replication/authz/placement_test.go`, and
 `TestFlagMakesTheBucketsWindowsIncomplete` in `internal/placement/count`.
 
@@ -153,22 +178,23 @@ three daemons over sockets), `internal/replication/authz/placement_test.go`, and
 
 In this order; each is a slice of its own:
 
-1. **Policy.** Feed complete rounds to `placement/policy`; eligibility from
-   real readiness and capacity; tenure and cooldown that survive a restart, or
-   a full wait after one. Reports a proposal only.
-2. **Transfer path.** Codecs and carrier for the transfer messages (control
+1. **Transfer path.** Codecs and carrier for the transfer messages (control
    21 and 22) and the frames of record kinds 20 and 21, the image from real
    role state, and `ImportTransfer` at the target.
-3. **Handoff controller.** `placement/handoff` with real phase actions: the
+2. **Handoff controller.** `placement/handoff` with real phase actions: the
    etcd reservation, the gate on frontend admission, the cooperative close,
    install and reopen; resume after a crash at each of its 20 failpoints; the
    fall-through to crash recovery. It needs the replacement of an installed
    authority (R17/R19), which the node still refuses, and view barriers for
    mounted domains (G-08).
-4. **Counter checkpoint** (`HFSNPCC`) for CONTINUED after a graceful stop.
+3. **Counter checkpoint** (`HFSNPCC`) for CONTINUED after a graceful stop.
 
 Open points:
 
+- **Eligibility sources** for the five unknown facts: source readiness and
+  reserve need a report from each host, the partner needs B' capacity, the
+  barriers need G-08. The handoff controller also has to end attempts, so that
+  the cooldown is measured.
 - **A clock that jumped far ahead and was set back** gives no summary until it
   catches up or the node restarts.
 - `fuseadapter.Config.Service` takes a `*fsservice.Service`, not the interface,

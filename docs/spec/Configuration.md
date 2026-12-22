@@ -132,7 +132,8 @@ are further keys allowed only with `all_origin:true` and read only by
   socket and the `hfsctl emergency` operations (EW1,
   [W1 configuration](Replication-protocol-W1-config.md#ew1-keys)).
 - `all_origin_placement` (bool): the placement request counters and the
-  exchange of their summaries with the sequencer once a minute (task q15,
+  exchange of their summaries with the sequencer once a minute, which only
+  shows what it would propose (task q15,
   [W6 wiring](Preferred-owner-W6-wiring.md)). In memory only; since
   `replication-serve` serves no filesystem, every count is zero. Set it on the
   sequencer's node first: a node without it closes the session a summary

@@ -44,13 +44,13 @@ func (x *placementExchange) view() admin.Placement {
 		v.Open = append(v.Open, o)
 	}
 	for _, r := range x.rounds {
-		v.Rounds = append(v.Rounds, placementRoundView(r.Round))
+		v.Rounds = append(v.Rounds, placementRoundView(r))
 	}
 	return v
 }
 
-func placementRoundView(r count.Round) admin.PlacementRound {
-	out := admin.PlacementRound{Round: r.Round, Last: r.Last, Complete: r.Complete}
+func placementRoundView(r placementRound) admin.PlacementRound {
+	out := admin.PlacementRound{Round: r.Round.Round, Last: r.Last, Complete: r.Complete}
 	for _, c := range r.Counts {
 		h := admin.PlacementHost{Node: c.Node.String(), Causes: []string{}}
 		causes := r.Causes[c.Node]
@@ -65,7 +65,25 @@ func placementRoundView(r count.Round) admin.PlacementRound {
 		}
 		out.Hosts = append(out.Hosts, h)
 	}
+	if r.decision != nil {
+		out.Decision = r.decision.view()
+	}
 	return out
+}
+
+func (d *placementDecision) view() *admin.PlacementDecision {
+	v := &admin.PlacementDecision{Action: d.Action.String(), Reason: d.Reason.String(), Streak: d.Streak,
+		Constrained: []string{}, Ineligible: []admin.PlacementIneligible{}}
+	if d.Target.Valid() {
+		v.Target = d.Target.String()
+	}
+	for _, c := range d.Constrained {
+		v.Constrained = append(v.Constrained, c.Node.String())
+	}
+	for _, h := range d.ineligible {
+		v.Ineligible = append(v.Ineligible, admin.PlacementIneligible{Node: h.node.String(), Reason: h.reason})
+	}
+	return v
 }
 
 var placementCauses = []struct {
