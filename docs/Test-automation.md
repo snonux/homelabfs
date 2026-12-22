@@ -417,7 +417,11 @@ their state, and checks each step's dry run (W4-W9, rollback) on what the
 previous apply left ([NFS7-r3-fixes](lab/NFS7-r3-fixes.md)); `test_nfs7_keep.py`
 runs W0's keep check on fill r4's real reads (B5); `test_nfs7_r5.py` runs
 W0, `undo-w3` and the step walk from window r5's end state (B6,
-[NFS7-r5-fixes](lab/NFS7-r5-fixes.md)). Answers the recording
+[NFS7-r5-fixes](lab/NFS7-r5-fixes.md)). `test_nfs7_jail.py` runs `nfs7-jail.sh`
+(fill r8) with the real `nfs7-serve.sh` on `nfs7_jailmodel.py`, a model of f3's
+jails, epairs, bridge and pf that nobody recorded: each assumption is listed
+with its source and the lab check that fails if it is wrong
+([NFS7-r8-jail](lab/NFS7-r8-jail.md#what-is-assumed)). Answers the recording
 lacks (`ip -o` forms, `GENERAL.CON-UUID`, `udevadm` after the pin, ...) are
 in `fx.NOT_RECORDED`, built from recorded values only; the fakes' own
 starting values (dnf ids, drop counters) are `fx.ASSUMED`; faults come from
