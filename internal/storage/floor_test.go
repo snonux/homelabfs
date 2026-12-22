@@ -84,11 +84,15 @@ func sealMark(f *fixture, seq, slots uint64) index.Mark {
 	return m
 }
 
+// commitObject is the object commitAt writes. Its L0 key starts with 1, as an
+// acceptance key does (m65 B1), so every floored redo fixture has one.
+var commitObject = objectID(firstByte(1, 20))
+
 // commitAt applies one write, notes a SEAL at seal (0: none) and the
 // selected frame at seq, and commits; it returns the record.
 func commitAt(t *testing.T, f *fixture, seal, seq, slots uint64) index.Checkpoint {
 	t.Helper()
-	f.apply(f.write(objectID(20), 0, []byte{byte(seq)}))
+	f.apply(f.write(commitObject, 0, []byte{byte(seq)}))
 	if seal != 0 {
 		f.store.NoteSeal(sealMark(f, seal, slots-1))
 	}
@@ -112,7 +116,7 @@ func commitAt(t *testing.T, f *fixture, seal, seq, slots uint64) index.Checkpoin
 func TestTrimFloorTrailsByOne(t *testing.T) {
 	f, _ := reuseFixture(t, true)
 	f.store.config.Trim = true
-	f.apply(f.create("a", fsapi.Regular, objectID(20)))
+	f.apply(f.create("a", fsapi.Regular, commitObject))
 	var recs []index.Checkpoint
 	for k := uint64(1); k <= 5; k++ {
 		recs = append(recs, commitAt(t, f, 10*k, 10*k+5, k+1))
@@ -198,7 +202,7 @@ func TestTrimRunsAfterTheRereadOnly(t *testing.T) {
 	log := &trimLog{}
 	f.store.config.Trim, f.store.config.Trimmer = true, log
 	setHook(f.store, log.add)
-	f.apply(f.create("a", fsapi.Regular, objectID(20)))
+	f.apply(f.create("a", fsapi.Regular, commitObject))
 	wait := func() { f.store.trims.Wait() }
 	var recs []index.Checkpoint
 	for k := uint64(1); k <= 5; k++ {
@@ -273,7 +277,7 @@ func receiptSlots(t *testing.T, s *Store) []uint64 {
 func TestReceiptWindow(t *testing.T) {
 	f, _ := reuseFixture(t, true)
 	f.store.config.Trim = false
-	f.apply(f.create("a", fsapi.Regular, objectID(20)))
+	f.apply(f.create("a", fsapi.Regular, commitObject))
 	for k := uint64(1); k <= 5; k++ {
 		commitAt(t, f, 10*k, 10*k+5, k+1)
 	}
@@ -301,7 +305,7 @@ func TestReceiptWindow(t *testing.T) {
 	}
 	// A repeat of an operation whose receipt was deleted is refused, not
 	// taken as a duplicate no-op.
-	old := f.write(objectID(20), 0, []byte{1})
+	old := f.write(commitObject, 0, []byte{1})
 	old.Position.Sequence = 2
 	if err := f.store.Apply(t.Context(), old); !errors.Is(err, fsapi.Stale) {
 		t.Fatalf("repeat below the receipt floor: %v", err)
@@ -339,7 +343,7 @@ func TestNoTrimAfterAFailedCommit(t *testing.T) {
 			}
 		}
 	})
-	f.apply(f.create("a", fsapi.Regular, objectID(20)))
+	f.apply(f.create("a", fsapi.Regular, commitObject))
 	var last index.Checkpoint
 	for k := uint64(1); k <= 3; k++ {
 		last = commitAt(t, f, 10*k, 10*k+5, k+1)
@@ -350,7 +354,7 @@ func TestNoTrimAfterAFailedCommit(t *testing.T) {
 		t.Fatalf("fixture: trims %v, next_floor %d", log.floors, MarkSequence(last.NextFloor))
 	}
 	fail.Store(true)
-	f.apply(f.write(objectID(20), 0, []byte{40}))
+	f.apply(f.write(commitObject, 0, []byte{40}))
 	f.store.NoteSeal(sealMark(f, 40, 4))
 	f.store.Note(journalMark(f, 45, 5))
 	if err := f.store.flushLayer(t.Context(), false); err == nil {

@@ -198,6 +198,15 @@ func TestNFSServeFailForGood(t *testing.T) {
 		t.Fatal("FSSTAT before fail:", st)
 	}
 	sigs <- syscall.SIGUSR1
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) { // until the signal was handled
+		s, err := admin.Call(t.Context(), socketPath(c), admin.Request{Version: 1, Operation: "status"})
+		if err == nil && s.Status != nil && len(s.Status.Volumes) == 1 && s.Status.Volumes[0].State == "BLOCKED" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("never blocked: %+v %v", s, err)
+		}
+	}
 	wellFormedIO(t, r, root)
 	if r.jukebox != 0 {
 		t.Fatalf("%d JUKEBOX answers after fail", r.jukebox)

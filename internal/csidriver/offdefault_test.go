@@ -8,9 +8,9 @@ import (
 	"testing"
 )
 
-// No command links the driver or its libraries, so nothing can start it and the
-// storage daemon is the same program as before. Its packaging changes this test
-// for its own command only.
+// No command links the driver or the mount library, so nothing can start them. Its
+// packaging changes this test for its own command only. The daemon does link the
+// host's side, which nfs_csi turns on (task sa5, off by default).
 func TestNoCommandLinksTheDriver(t *testing.T) {
 	for _, system := range []string{"linux", "freebsd"} {
 		cmd := exec.Command("go", "list", "-deps", "../../cmd/...")
@@ -24,6 +24,10 @@ func TestNoCommandLinksTheDriver(t *testing.T) {
 			t.Fatalf("only %d packages", len(deps))
 		}
 		for _, d := range deps {
+			switch strings.TrimPrefix(d, "git.buetow.org/homelabfs/internal/") {
+			case "csihost", "csihostapi", "csirecord":
+				continue
+			}
 			for _, part := range []string{"/internal/csi", "/internal/nodemount", "container-storage-interface"} {
 				if strings.Contains(d, part) {
 					t.Errorf("%s: a command links %s", system, d)

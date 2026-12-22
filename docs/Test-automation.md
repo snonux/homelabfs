@@ -5,8 +5,8 @@
 > running or adding a test suite, a lab step or a repository check.
 > Sections: approval boundary, runner contract, failure behavior, offline
 > recall workload model, one `-race` run per change, no lost tests at merge,
-> off-lab rehearsal, local NFS runs, guest harness sweep, documentation
-> checks.
+> off-lab rehearsal, local NFS runs, guest harness sweep, storage crash
+> harness runs, documentation checks.
 
 [Native integration tests](Integration-tests.md) · [FreeBSD lab](FreeBSD-test-lab.md) · [Live smoke tests](Live-smoke-tests.md)
 
@@ -520,6 +520,10 @@ Among them `OwnedInputPinTests` compares every pin in
 pinned lib9p source or test input must refresh its pin in the same change;
 two pins went stale unnoticed for that reason until the zq3-r30 fill ran
 the suite (task xx4).
+
+## Storage crash harness runs
+
+See [Running it](design/Storage-crash-harness.md#running-it): tmpfs, always with `-timeout`.
 
 ## Documentation checks
 

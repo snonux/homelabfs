@@ -1,0 +1,51 @@
+== W3 2026-12-22T22:26:58Z dry run
+DRY RUN: nothing is changed (add --apply)
+ok: net.link.bridge.pfil_member is 0 (f3 filters no bridged frame)
+ok: net.link.bridge.pfil_bridge is 0 (f3 filters no bridged frame)
+ok: net.link.bridge.ipfw is 0 (f3 filters no bridged frame)
+ok: vm-hfsnfs exists without an IPv4 address
+ok: hfsnfs7h is a member of vm-hfsnfs
+ok: hfsnfs7h is up
+ok: hfsnfs7h has no IPv4 address
+ok: f3 has no address in 172.31.254.0/24
+ok: jail hfsnfs7 has path /var/tmp/hfs-nfs7-nfs7-20261223-r8
+ok: jail hfsnfs7 has its own network stack: lo0 and hfsnfs7j only, pf's own pflog0 aside (it has: lo0 pflog0 hfsnfs7j)
+ok: hfsnfs7j has MAC 58:9c:fc:0a:55:01
+ok: hfsnfs7j has 172.31.254.1/24
+ok: hfsnfs7j is up
+ok: hfsnfs7j has transmit checksum offload off
+ok: the root's link /var/tmp/hfs-nfs7-nfs7-20261223-r8/var/tmp/hfs-nfs7-nfs7-20261223-r8
+PASS verify
+DRY RUN: nothing is changed (add --apply)
++ cp -p /zroot/bhyve/rocky/rocky.conf /var/tmp/hfs-nfs7-keep/nfs7-20261223-r8/rocky.conf.before
++ chmod 0600 /var/tmp/hfs-nfs7-keep/nfs7-20261223-r8/rocky.conf.before
++ sysrc -f /zroot/bhyve/rocky/rocky.conf network1_type=virtio-net network1_switch=hfsnfs network1_mac=58:9c:fc:0a:55:02
++ copy f3:/var/tmp/hfs-nfs7-keep/nfs7-20261223-r8/rocky.conf.before (read-only) to docs/lab/results/20261223-nfs7-r8/W3/rocky.conf.before and .sha256; its SHA-256 must be W0's c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581
+RESULT PASS W3
+== W3 2026-12-22T22:27:02Z apply
+DRY RUN: nothing is changed (add --apply)
+ok: net.link.bridge.pfil_member is 0 (f3 filters no bridged frame)
+ok: net.link.bridge.pfil_bridge is 0 (f3 filters no bridged frame)
+ok: net.link.bridge.ipfw is 0 (f3 filters no bridged frame)
+ok: vm-hfsnfs exists without an IPv4 address
+ok: hfsnfs7h is a member of vm-hfsnfs
+ok: hfsnfs7h is up
+ok: hfsnfs7h has no IPv4 address
+ok: f3 has no address in 172.31.254.0/24
+ok: jail hfsnfs7 has path /var/tmp/hfs-nfs7-nfs7-20261223-r8
+ok: jail hfsnfs7 has its own network stack: lo0 and hfsnfs7j only, pf's own pflog0 aside (it has: lo0 pflog0 hfsnfs7j)
+ok: hfsnfs7j has MAC 58:9c:fc:0a:55:01
+ok: hfsnfs7j has 172.31.254.1/24
+ok: hfsnfs7j is up
+ok: hfsnfs7j has transmit checksum offload off
+ok: the root's link /var/tmp/hfs-nfs7-nfs7-20261223-r8/var/tmp/hfs-nfs7-nfs7-20261223-r8
+PASS verify
++ cp -p /zroot/bhyve/rocky/rocky.conf /var/tmp/hfs-nfs7-keep/nfs7-20261223-r8/rocky.conf.before
++ chmod 0600 /var/tmp/hfs-nfs7-keep/nfs7-20261223-r8/rocky.conf.before
++ sysrc -f /zroot/bhyve/rocky/rocky.conf network1_type=virtio-net network1_switch=hfsnfs network1_mac=58:9c:fc:0a:55:02
+network1_type:  -> virtio-net
+network1_switch:  -> hfsnfs
+network1_mac:  -> 58:9c:fc:0a:55:02
+PASS nic-apply
+W3: second copy docs/lab/results/20261223-nfs7-r8/W3/rocky.conf.before, SHA-256 c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581 (W0's)
+RESULT PASS W3

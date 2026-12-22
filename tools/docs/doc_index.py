@@ -153,11 +153,10 @@ LIVE = [
         ("docs/Integration-tests.md", "Native integration scenarios, assertions and gates."),
         ("docs/Lab-operations.md", "Lab operations, scripts, results and current state; read before lab work."),
         ("docs/Lab-replication.md", "Lab replication from f3 to f2; read before recovery."),
-        ("docs/lab/results/20261218-nfs7-r3/README.md", "NFS7 window r3 (nfs7-20261218-r3): W0 PASS; W1-W3 applied, STOP at W4 dry run (tool defect), rolled back."),
         ("docs/lab/results/20261218-nfs7-r5/README.md", "NFS7 window r5 (nfs7-20261218-r5): W0 PASS; W1-W5b applied, STOP after W5b (NM default profile on the new NIC)."),
         ("docs/lab/results/20261219-nfs7-r6-undo/README.md", "NFS7 undo-w3 dry run (r6 from r5): round 1 STOP at nfs7-net.sh status (B7); round 2 after B7 PASS, matches D4; round 3 applied, PASS: network1 and switch gone, Rocky up on 741.35.1."),
         ("docs/lab/results/20261222-nfs7-r7/README.md", "NFS7 fill r7 (nfs7-20261222-r7): W0 rounds, the nc, nftables and W6.1 faults found before any apply."),
-        ("docs/lab/results/20261223-nfs7-r8/README.md", "NFS7 fill r8 (nfs7-20261223-r8): W0 PASS with the server's jail; the window itself is not in it yet."),
+        ("docs/lab/results/20261223-nfs7-r8/README.md", "NFS7 window r8 (nfs7-20261223-r8): W0 to W9 PASS, hard NFS mounts from Rocky; results, limits and end state."),
         ("docs/lab/NFS7-window-plan.md", "NFS7 (task a55) lab window plan: network, tools, send-queue test, hard mounts, NFS6 profile (not run)."),
         ("docs/lab/Emergency-E01-E04-runbook.md", "EW1a/EW1b (tasks l15, e65) emergency lab profiles E01-E04: preconditions and steps (not run)."),
         ("docs/lab/Fence-store.md", "Fence broker store (lb5): install store, copy and key on f3, check them, and act on an incident (not run)."),
@@ -200,6 +199,7 @@ LIVE = [
 # Docs split into an index plus parts (task v55): doc -> parts folder.
 SPLITS = {
     "docs/design/Storage-core-S6b-plan.md": "docs/design/Storage-core-S6b-plan/",
+    "docs/spec/Durability.md": "docs/spec/Durability/",
     "docs/spec/Emergency-format.md": "docs/spec/Emergency-format/",
     "docs/spec/Backup-policy.md": "docs/spec/Backup-policy/",
     "docs/spec/Journal-format.md": "docs/spec/Journal-format/",
@@ -233,11 +233,6 @@ FROZEN_DESIGNS = [
     "vv4-family-retirement.md", "xf4-view-advance.md",
 ]
 
-# NFS7 fills that only read (W0) and that a later fill replaced: r1, r2, r4. What
-# they found is in docs/lab/NFS7-*-fixes.md and NFS7-lan-pin.md (task tb5: the
-# index is at its line limit).
-SUPERSEDED_NFS7_FILLS = ["", "-r2", "-r4"]
-
 # (link target relative to the repo, patterns, description). Pattern forms:
 # "dir/" is a folder (recursive); "dated:dir/" is every entry of dir whose
 # name starts with a date YYYYMMDD on or before FROZEN_ON (recursive); any
@@ -245,8 +240,9 @@ SUPERSEDED_NFS7_FILLS = ["", "-r2", "-r4"]
 HISTORY = [
     ("docs/Status-log.md", ["docs/Status-log.md", "docs/status-log/"],
      "README status entries up to 2026-12-17, moved unchanged."),
-    ("docs/lab/results/", ["dated:docs/lab/results/"] + [f"docs/lab/results/20261218-nfs7{n}/" for n in SUPERSEDED_NFS7_FILLS],
-     f"Lab run records and fill reviews dated up to {FROZEN_ON} (9p and zq3 era) and the read-only NFS7 fills r1, r2 and r4; later runs are live."),
+    # NFS7 r1 to r4 ended before or early in their window; r8 (live) passed.
+    ("docs/lab/results/", ["dated:docs/lab/results/"] + [f"docs/lab/results/20261218-nfs7{r}/" for r in ("", "-r2", "-r3", "-r4")],
+     f"Lab run records and fill reviews dated up to {FROZEN_ON} (9p and zq3 era), and NFS7 r1 to r4; later runs are live."),
     ("docs/lab/", [f"docs/lab/{n}" for n in FROZEN_LAB_DOCS],
      "Frozen 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17)."),
     ("docs/design/", [f"docs/design/{n}" for n in FROZEN_DESIGNS],

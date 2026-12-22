@@ -1,0 +1,13 @@
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py rename --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a --other /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+PROGRESS rename 1 mkdir ok 8.7
+PROGRESS rename 2 mkdir ok 6.1
+PROGRESS rename 3 create ok 7.2
+PROGRESS rename 4 write ok 0.0
+PROGRESS rename 5 fsync ok 1.9
+PROGRESS rename 6 create ok 6.3
+PROGRESS rename 7 write ok 0.0
+PROGRESS rename 8 fsync ok 2.3
+PROGRESS rename 9 rename-same-dir ok 2.9
+PROGRESS rename 10 rename-cross-dir ok 2.5
+PROGRESS rename 11 rename-over-existing ok 24.0
+RESULT {"delay_s": {"cross-dir": 30.011, "over-existing": 60.02, "same-dir": 0.0}, "mutations": 9, "ok": true, "operations": 11, "workload": "rename"}

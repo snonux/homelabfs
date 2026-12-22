@@ -153,3 +153,30 @@ func discoverRetained(ctx context.Context, backend Backend, dir string, options 
 	}
 	return retained(names, options)
 }
+
+// SyncAfter is J0 of storage step S6b (task m65,
+// docs/design/Storage-core-S6b-plan.md section 2, Q17): it syncs every
+// segment file that may hold a frame after sequence after (the open
+// segment and every closed one ending above it), then the stream
+// directory, so every frame a redo reads after a kept mark is durable
+// before anything depends on it. It returns the number of files synced.
+func SyncAfter(ctx context.Context, backend Backend, stream Stream, limits Limits, after uint64) (int, error) {
+	names, err := discover(ctx, backend, stream.Directory(), limits)
+	if err != nil {
+		return 0, err
+	}
+	synced := 0
+	for _, n := range names {
+		if !n.open && n.last <= after {
+			continue
+		}
+		if err = syncExisting(ctx, backend, stream.Directory()+"/"+n.base, nil); err != nil {
+			return synced, fmt.Errorf("J0 sync %s: %w", n.base, err)
+		}
+		synced++
+	}
+	if err = syncDirectory(ctx, backend, stream.Directory(), nil); err != nil {
+		return synced, fmt.Errorf("J0 directory sync: %w", err)
+	}
+	return synced, nil
+}

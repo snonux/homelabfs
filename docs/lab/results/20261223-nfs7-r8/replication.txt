@@ -1,0 +1,65 @@
+Job: f3_to_f2_freebsd
+Type: push
+
+Replication:
+   Attempt #1
+   Status: done
+   Last Run: 2026-12-23 00:56:07 +0200 EET (lasted 3s)
+     zroot/bhyve/freebsd                 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab           DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab/hfs-test0 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab/hfs-test1 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab/hfs-test2 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/rocky                   DONE (step 1/1, 2.6 MiB/3.9 MiB) 
+   
+Pruning Sender:
+   Status: Done
+   zroot/bhyve/freebsd                 Completed  (destroy 1 of 34 snapshots)
+   zroot/bhyve/homelabfs-lab           Completed  (destroy 1 of 33 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test0 Completed  (destroy 1 of 34 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test1 Completed  (destroy 1 of 34 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test2 Completed  (destroy 1 of 34 snapshots)
+   zroot/bhyve/rocky                   Completed  (destroy 1 of 34 snapshots)
+   
+Pruning Receiver:
+   Status: Done
+   zroot                               skipped: filesystem has no correspondence on sender
+   zroot/bhyve                         skipped: filesystem has no correspondence on sender
+   zroot/bhyve/freebsd                 Completed  (destroy 1 of 30 snapshots)
+   zroot/bhyve/homelabfs-lab           Completed  (destroy 1 of 30 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test0 Completed  (destroy 1 of 30 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test1 Completed  (destroy 1 of 30 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test2 Completed  (destroy 1 of 30 snapshots)
+   zroot/bhyve/rocky                   Completed  (destroy 1 of 30 snapshots)
+   
+Snapshotting:
+   Type: periodic
+   Status: Waiting
+   Sleep until: 2026-12-23 01:06:03.932881633 +0200 EET
+   zroot/bhyve/freebsd                 SnapDone 0s snap name: "zrepl_20261222_225603_000"
+   zroot/bhyve/homelabfs-lab           SnapDone 0s snap name: "zrepl_20261222_225603_000"
+   zroot/bhyve/homelabfs-lab/hfs-test0 SnapDone 0s snap name: "zrepl_20261222_225603_000"
+   zroot/bhyve/homelabfs-lab/hfs-test1 SnapDone 0s snap name: "zrepl_20261222_225604_000"
+   zroot/bhyve/homelabfs-lab/hfs-test2 SnapDone 0s snap name: "zrepl_20261222_225604_000"
+   zroot/bhyve/rocky                   SnapDone 0s snap name: "zrepl_20261222_225604_000"
+   
+
+--------------------------------------------------------------------------------
+Job: local_zfs_snapshots
+Type: snap
+
+Pruning snapshots:
+   ...
+   
+Snapshotting:
+   Type: cron
+   State: waiting
+   Sleep until: 2026-12-23 12:00:00 +0200 EET (11h1m25s remaining)
+   
+
+--------------------------------------------------------------------------------
+zroot/bhyve/homelabfs-lab 8905618884615612498 zdata/sink/f3/zroot/bhyve/homelabfs-lab 8905618884615612498
+zroot/bhyve/homelabfs-lab/hfs-test0 9827028729659677244 zdata/sink/f3/zroot/bhyve/homelabfs-lab/hfs-test0 9827028729659677244
+zroot/bhyve/homelabfs-lab/hfs-test1 17757871745659556879 zdata/sink/f3/zroot/bhyve/homelabfs-lab/hfs-test1 17757871745659556879
+zroot/bhyve/homelabfs-lab/hfs-test2 16567000792603393339 zdata/sink/f3/zroot/bhyve/homelabfs-lab/hfs-test2 16567000792603393339
+zroot/bhyve/rocky 504698586204642125 zdata/sink/f3/zroot/bhyve/rocky 504698586204642125
