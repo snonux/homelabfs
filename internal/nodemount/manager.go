@@ -108,8 +108,9 @@ type Config struct {
 	Mount, Umount string
 	Log           *slog.Logger // default slog.Default()
 	// Observe, if set, gets every wait when it ends or gives up, after it is
-	// durable: the hook for the driver's metric. A wait that gave up and
-	// ended later is given twice.
+	// durable: the hook for the driver's metric. A wait that gave up, or
+	// showed a fault while its superblock lived, is given again when it ends:
+	// count by Mount, Authority and First.
 	Observe func(Record, Wait)
 }
 
@@ -230,6 +231,7 @@ func (m *Manager) reload() error {
 		if r.BootID != bootID && !r.Phase.retired() {
 			r.Phase, r.Child = PhaseRebooted, ""
 			if n := len(r.Waits); n > 0 && r.Waits[n-1].Outcome != OutcomeUnmounted {
+				r.Waits[n-1].unconfirm()
 				r.Waits[n-1].Outcome = OutcomeRebooted
 			}
 			if err := save(m.c.StateDir, r); err != nil {
@@ -336,7 +338,8 @@ func (m *Manager) update(e *entry, change func(*Record) error) (Record, error) {
 	return r.clone(), nil
 }
 
-// start records that a child may run and then starts it.
+// start records that a child may run and then starts it. An attempt that change
+// announced (Wait.Starting) is confirmed or taken back afterwards.
 func (m *Manager) start(e *entry, kind string, argv []string, change func(*Record) error) (Record, error) {
 	r, err := m.update(e, func(r *Record) error {
 		r.Child = kind
@@ -351,13 +354,32 @@ func (m *Manager) start(e *entry, kind string, argv []string, change func(*Recor
 		if e.child, err = m.run.adopt(r.key()); err == nil {
 			err = errRunning
 		}
-		return r, &Error{Code: CodeDeadline, Reason: kind + "-running", Err: err}
+		r, uerr := m.announced(e, false)
+		return r, &Error{Code: CodeDeadline, Reason: kind + "-running", Err: errors.Join(err, uerr)}
 	}
 	if err != nil {
+		_, aerr := m.announced(e, false)
 		r, uerr := m.update(e, func(r *Record) error { r.Child = ""; return nil })
-		return r, &Error{Code: CodeInternal, Reason: kind + "-not-started", Err: errors.Join(err, uerr)}
+		return r, &Error{Code: CodeInternal, Reason: kind + "-not-started", Err: errors.Join(err, aerr, uerr)}
 	}
-	return r, nil
+	return m.announced(e, true)
+}
+
+// announced settles the attempt that the last wait announced, if any: its child
+// was started, or certainly was not.
+func (m *Manager) announced(e *entry, started bool) (Record, error) {
+	r := m.get(e)
+	if n := len(r.Waits); n == 0 || !r.Waits[n-1].Starting {
+		return r, nil
+	}
+	return m.update(e, func(r *Record) error {
+		w := &r.Waits[len(r.Waits)-1]
+		w.Starting = false
+		if !started {
+			w.Attempts--
+		}
+		return nil
+	})
 }
 
 // join waits for the entry's child and takes it out of the record. A record
@@ -374,7 +396,13 @@ func (m *Manager) join(ctx context.Context, e *entry) (*child, Record, error) {
 			return nil, r, fail(CodeDeadline, r.Child+"-running", "%s of %s has not returned", r.Child, r.Target)
 		}
 	}
-	r, err := m.update(e, func(r *Record) error { r.Child = ""; return nil })
+	r, err := m.update(e, func(r *Record) error {
+		if n := len(r.Waits); c != nil && r.Child == "umount" && n > 0 {
+			r.Waits[n-1].Starting, r.Waits[n-1].Last = false, c.finished
+		}
+		r.Child = ""
+		return nil
+	})
 	if err == nil {
 		e.child = nil
 	}

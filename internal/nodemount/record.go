@@ -70,10 +70,22 @@ type Wait struct {
 	Authority string   `json:"authority"`
 	Window    bool     `json:"window"` // the authority had changed: 15 s of retries
 	Stop      StopKind `json:"server_stop"`
-	Attempts  int      `json:"attempts"`
+	// Attempts counts the umount children that were started. Starting: the last
+	// of them is only announced, no driver has said yet that it exists.
+	Attempts int  `json:"attempts"`
+	Starting bool `json:"starting,omitempty"`
+	// Unconfirmed counts announced attempts that nobody knows to have run: the
+	// driver died, and the mount was still there. They are not in Attempts
+	// and are no defect; for gate G8 they make the wait inconclusive.
+	Unconfirmed int `json:"unconfirmed_attempts,omitempty"`
 
 	First     time.Duration `json:"first_boottime_ns"`
 	FirstWall time.Time     `json:"first_wall"`
+	// Last is the end of the last attempt, or its start while the end is not
+	// known. Unattended is the time after First in which no umount ran and none
+	// was about to: no driver, no call, or no answer from the host.
+	Last       time.Duration `json:"last_boottime_ns,omitempty"`
+	Unattended time.Duration `json:"unattended_ns,omitempty"`
 	// GaveUp, Done and Gone are measured from First; 0 while it has not
 	// happened. Done is the end of the umount: the target is free. Only it
 	// counts for the 15 s window and gate G8.
@@ -86,12 +98,31 @@ type Wait struct {
 
 	Outcome Outcome `json:"outcome"`
 	// UpperBound: no driver saw the umount end, so Done is when the mount was
-	// found gone. An Overrun that rests on it is not proven.
+	// found gone. A driver that adopted the child did see it.
 	UpperBound bool `json:"upper_bound,omitempty"`
 	// Overrun: a retry window ended before the umount did (gate G8 fails).
 	Overrun bool `json:"overrun,omitempty"`
+	// OverrunUnproven: without the Unattended time, or with the real end instead
+	// of an UpperBound, the umount may have ended inside the window. For gate G8
+	// that is neither a pass nor a failure: the run is to be repeated.
+	OverrunUnproven bool `json:"overrun_unproven,omitempty"`
 	// Defect is DefectRetryAfterCleanStop or empty.
 	Defect string `json:"defect,omitempty"`
+}
+
+// unconfirm settles an announced attempt that nobody knows to have run.
+func (w *Wait) unconfirm() {
+	if w.Starting {
+		w.Starting = false
+		w.Attempts--
+		w.Unconfirmed++
+	}
+}
+
+// overrun records an overrun. One that was proven stays so.
+func (w *Wait) overrun(proven bool) {
+	w.OverrunUnproven = !proven && (!w.Overrun || w.OverrunUnproven)
+	w.Overrun = true
 }
 
 // DefectRetryAfterCleanStop marks a wait after a clean server stop, where gate
@@ -128,16 +159,24 @@ type Record struct {
 	Child          string    `json:"child,omitempty"` // "mount" or "umount" while one may run
 	// Mismatch is why the identity check refused the mount.
 	Mismatch string `json:"mismatch,omitempty"`
-	// Retiring: Unmount was called for this generation. Until it succeeds
-	// nothing else may take the record out of PhaseUnmounting.
+	// Retiring: an Unmount of this generation has begun, in any phase. Only
+	// Unmount works on the record from then on. One that was refused, or never
+	// got its turn on the target, has not begun.
 	Retiring bool   `json:"retiring,omitempty"`
 	Waits    []Wait `json:"waits,omitempty"`
 }
 
-// Abnormal reports why the volume is to be reported abnormal, or "".
+// Abnormal reports why the volume is to be reported abnormal, or "". While only
+// the superblock is left, an overrun is a reason and a late page is none.
 func (r Record) Abnormal() string {
-	if r.Phase == PhaseUnmounting && len(r.Waits) > 0 && r.Waits[len(r.Waits)-1].GaveUp > 0 {
-		return "umount-" + string(r.Waits[len(r.Waits)-1].Outcome)
+	if r.Phase != PhaseUnmounting || len(r.Waits) == 0 {
+		return ""
+	}
+	switch w := r.Waits[len(r.Waits)-1]; {
+	case w.Done > 0 && w.Overrun:
+		return "umount-overrun"
+	case w.Done == 0 && w.GaveUp > 0:
+		return "umount-" + string(w.Outcome)
 	}
 	return ""
 }

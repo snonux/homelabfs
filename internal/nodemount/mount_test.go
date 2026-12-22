@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -104,9 +105,14 @@ func TestRefusedMountThatIsBusyStaysRefused(t *testing.T) {
 	})
 }
 
+// An Unmount behind the running child ends the generation, although it could not
+// begin its umount: the caller was told to come back for the unmount, so no
+// Stage may finish the mount meanwhile.
 func TestBlockedMountIsJoined(t *testing.T) {
 	bubble(t, func(t *testing.T, r *rig) {
 		hold := make(chan struct{})
+		release := sync.OnceFunc(func() { close(hold) })
+		defer release()
 		r.mounting = []step{{hold: hold}}
 		for i := range 4 {
 			if i == 2 {
@@ -124,10 +130,26 @@ func TestBlockedMountIsJoined(t *testing.T) {
 		if len(r.argv) != 1 {
 			t.Fatalf("commands %q", r.argv)
 		}
-		close(hold)
-		r.stage(1)
-		if len(r.argv) != 1 {
-			t.Fatalf("commands %q", r.argv)
+		if rec, _ := r.m.Lookup(stagePath); rec.Phase != PhaseMounting || !rec.Retiring {
+			t.Fatalf("the unmount left no trace: %+v", rec)
+		}
+		_, err = r.m.Stage(t.Context(), stageReq(1))
+		wantReason(t, err, CodeUnavailable, "unmounting")
+		release()
+		synctest.Wait()
+		for range 2 { // the mount worked, and the intent outlives the driver
+			_, err = r.m.Stage(t.Context(), stageReq(1))
+			wantReason(t, err, CodeUnavailable, "unmounting")
+			r.restart()
+		}
+		if len(r.argv) != 1 || len(r.table) != 1 {
+			t.Fatalf("commands %q, mounts %v", r.argv, r.table)
+		}
+		if rec, err := r.unmount(1); err != nil || rec.Phase != PhaseUnmounted || len(r.table) != 0 {
+			t.Fatalf("%+v, %v", rec, err)
+		}
+		if rec := r.stage(2); rec.Retiring {
+			t.Fatalf("%+v", rec)
 		}
 	})
 }
