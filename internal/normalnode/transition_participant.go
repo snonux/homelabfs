@@ -199,7 +199,8 @@ func (p *TransitionParticipant) Answer(ctx context.Context, k transition.Key, to
 // installLocked is I3: the successor through Replication.Install, then
 // INSTALLING under its hash, all in one change of the authority lease: a
 // retention pass ends before the install, and none starts before the roles are
-// seeded and the report is made.
+// seeded and the report is made. A failure after the install (seeding, report)
+// keeps no answer but leaves the successor installed; a retry repeats I3.
 func (p *TransitionParticipant) installLocked(ctx context.Context, k transition.Key, inst transition.Installation) (transition.Answer, error) {
 	a := inst.Authority
 	hash, err := record.NormalAuthorityHash(a)

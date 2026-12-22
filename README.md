@@ -16,19 +16,21 @@ project. Read [why HomelabFS exists](docs/Motivation-and-goals.md).
 
 ## Status
 
-As of 2026-12-17: the guest path moved from 9p to a
+As of 2026-12-22: the guest path moved from 9p to a
 [local NFS mount](docs/NFS-guest-path.md) with the stock Rocky kernel (Paul,
 2026-12-17); 9p, the custom kernel and zq3 are frozen. **NFS guest gate
-(G1-G10): none run on the lab yet.** The NFS front end (`internal/nfsfront`, not
-yet in the daemon's configuration) works off the lab, on a loopback Linux
-kernel client: NFS1 ended in GO (7 of 7 runs), NFS2 passed 23 of 23 steps;
+(G1-G10): none run on the lab yet.** The NFS front end (`internal/nfsfront`,
+served by the daemon's off-by-default `nfs-serve` command) works off the lab, on
+a loopback Linux kernel client: NFS1 ended in GO (7 of 7 runs), NFS2 passed 23 of 23 steps;
 NFS4 handles, STALE, JUKEBOX and revocation fencing pass their kernel-client
 script ([result](docs/NFS4-result.md)). **zq3, closed:** high-water mark
 T1-T4, T6-T10 and T11 (weaker) in
 [r40](docs/lab/results/20261216-zq3-r40/README.md) (2026-12-16); T5 never
 passed. **Storage core:** the design is decided
-([Storage core](docs/design/Storage-core.md)); steps S2 (lazy plan) and
-S3 (block checksums, verify on read) are implemented, the later steps are open. **Distributed core:** no part
+([Storage core](docs/design/Storage-core.md)); steps S2 (lazy plan),
+S3 (block checksums, verify on read) and S4 (file list in the index) are
+implemented; S5 (store reuse at restart) and S6 (journal trim) are partly built
+and switched off. **Distributed core:** no part
 runs in the default daemon; behind the off-by-default `all_origin` switch,
 sessions, READY, the session carrier, authenticated first-start formation
 (z45), asynchronous delivery (R21) and readiness gating (R22) are wired, and

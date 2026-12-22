@@ -21,6 +21,7 @@ import (
 type authorityLease struct {
 	mu      sync.Mutex
 	changes int // running or waiting
+	waits   int // of these, waiting for holder
 	holder  *authorityHold
 }
 
@@ -59,6 +60,13 @@ func (l *authorityLease) take(ctx context.Context) (held context.Context, releas
 	}), nil
 }
 
+// waiting counts the changes that wait for the running pass.
+func (l *authorityLease) waiting() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.waits
+}
+
 // interrupt stops the running pass at its next step and waits for nothing: the
 // promise floor changed. It keeps no pass out; each one asks the floor itself,
 // after take. A change of the floor that leaves the authority open costs a
@@ -79,6 +87,9 @@ func (l *authorityLease) change(ctx context.Context) (done func(), err error) {
 	l.mu.Lock()
 	l.changes++
 	h := l.holder
+	if h != nil {
+		l.waits++
+	}
 	l.mu.Unlock()
 	done = sync.OnceFunc(func() {
 		l.mu.Lock()
@@ -91,6 +102,9 @@ func (l *authorityLease) change(ctx context.Context) (done func(), err error) {
 		case <-h.ended:
 		case <-ctx.Done():
 		}
+		l.mu.Lock()
+		l.waits--
+		l.mu.Unlock()
 	}
 	if err := ctx.Err(); err != nil { // also when the pass ended first
 		done()

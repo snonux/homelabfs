@@ -80,7 +80,7 @@ func run[T interface{ Check() error }](ctx context.Context, s *Server, q Request
 	view, ok := s.views[k]
 	if !ok {
 		// The same answer whether or not the volume or view exists.
-		return nil, s.refuse(secevent.HostAPIViewRefused, o, k.volume, CodeDenied, "view-not-allowed")
+		return nil, s.refuse(secevent.HostAPIViewRefused, o, k.volume, CodeDenied, ReasonViewNotAllowed)
 	}
 	if err := r.Check(); err != nil {
 		e, _ := wireError(err)

@@ -37,9 +37,12 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// defaultRetentionInterval spaces the GC passes; each rereads the retained
-// journal after a trim, so it is far slower than delivery.
-const defaultRetentionInterval = time.Minute
+const (
+	// defaultRetentionInterval spaces the GC passes; each rereads the retained
+	// journal after a trim, so it is far slower than delivery.
+	defaultRetentionInterval = time.Minute
+	defaultReleaseTimeout    = 10 * time.Second
+)
 
 // RetentionOptions configures the retention GC of one own origin stream. Nil,
 // the default, runs none. Stream must be this node's own and among the
@@ -51,16 +54,18 @@ const defaultRetentionInterval = time.Minute
 // argument while every other append to the source is excluded: a trim appends
 // a release frame at the next free sequence. WindowFrames keeps that many frames more
 // than any category needs. Interval spaces the passes (zero: one minute).
+// ReleaseTimeout bounds RetentionLease.Release (zero: 10 s).
 type RetentionOptions struct {
-	Stream       record.OriginStream
-	Journal      record.UUID
-	Backend      segment.Backend
-	Intents      vfs.FS
-	IntentDir    string
-	Leases       RetentionLeaser
-	Exclusive    func(ctx context.Context, trim func() error) error
-	WindowFrames uint64
-	Interval     time.Duration
+	Stream         record.OriginStream
+	Journal        record.UUID
+	Backend        segment.Backend
+	Intents        vfs.FS
+	IntentDir      string
+	Leases         RetentionLeaser
+	Exclusive      func(ctx context.Context, trim func() error) error
+	WindowFrames   uint64
+	Interval       time.Duration
+	ReleaseTimeout time.Duration
 }
 
 // RetentionLeaser takes a fresh E4 lease of a volume. It must refuse rather
@@ -72,13 +77,16 @@ type RetentionLeaser interface {
 
 // RetentionLease excludes membership, closure, checkpoint, backup, transfer,
 // emergency, promotion, release and pin changes until Release, which the
-// loop calls once per pass, after the last unlink or on any refusal.
+// loop calls once per pass, after the last unlink or on any refusal. Release
+// must return once its ctx ends, which only ReleaseTimeout does: a change of
+// the authority waits for it. A lease whose Release failed may still be held;
+// its holder must then refuse the next Acquire or prove it gone.
 type RetentionLease interface {
 	Evidence() RetentionEvidence
 	// VerifyArchive proves that durable, published archives of the
 	// checkpoint chain hold stream's frames through through byte-exactly.
 	VerifyArchive(ctx context.Context, stream record.OriginStream, through uint64) error
-	Release() error
+	Release(ctx context.Context) error
 }
 
 // RetentionEvidence is what the lease holder surveyed under the lease. Lease
@@ -105,6 +113,9 @@ type RetentionEvidence struct {
 // could be released, and Err is nil when the pass trimmed or had nothing to
 // do. Stopped is the failure that ended the loop, if any: the shared source
 // could not be reopened after a trim, and it now refuses appends.
+// ChangesWaiting counts the changes of the authority (Install, I3,
+// AttachReads) that wait for the running pass right now; one that stays means
+// that the pass hangs, and with it the change.
 type RetentionObservation struct {
 	Passes       uint64
 	Trims        int
@@ -114,6 +125,8 @@ type RetentionObservation struct {
 	Undischarged []record.Launch
 	Err          error
 	Stopped      error
+
+	ChangesWaiting int
 }
 
 type retentionGC struct {
@@ -138,14 +151,21 @@ func (n *Node) startRetention(c ReplicationConfig) error {
 	switch {
 	case !held || o.Stream.Origin != id.Node:
 		return fmt.Errorf("retention needs the delivery loop to hold this node's own stream")
+	case c.Promises == nil:
+		// Without the floor an authority ends only by an Install, which waits
+		// for the pass: a hung pass would keep a replaced authority permitted.
+		return fmt.Errorf("retention needs the promise floor (Promises)")
 	case o.Stream.Journal != o.Journal || c.Roles != nil && c.Roles.Journal != o.Journal:
 		return fmt.Errorf("retention trims only the stream of this node's current origin journal")
-	case o.Backend == nil || o.Intents == nil || o.IntentDir == "" || o.Leases == nil || o.Exclusive == nil || o.Interval < 0:
+	case o.Backend == nil || o.Intents == nil || o.IntentDir == "" || o.Leases == nil || o.Exclusive == nil || o.Interval < 0 || o.ReleaseTimeout < 0:
 		return fmt.Errorf("invalid retention configuration")
 	}
 	g := &retentionGC{o: *o, self: record.Launch{Node: id.Node, Incarnation: id.Incarnation}, repl: n.repl, sender: n.delivery.sender, done: make(chan struct{})}
 	if g.o.Interval == 0 {
 		g.o.Interval = defaultRetentionInterval
+	}
+	if g.o.ReleaseTimeout == 0 {
+		g.o.ReleaseTimeout = defaultReleaseTimeout
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	g.cancel = cancel
@@ -193,6 +213,7 @@ func (n *Node) RetentionObservation() (RetentionObservation, bool) {
 	defer g.mu.Unlock()
 	o := g.obs
 	o.Blocked, o.Undischarged = slices.Clone(o.Blocked), slices.Clone(o.Undischarged)
+	o.ChangesWaiting = g.repl.lease.waiting()
 	return o, true
 }
 
@@ -248,7 +269,11 @@ func (g *retentionGC) pass(ctx context.Context) (p gcPass) {
 	if err != nil {
 		return gcPass{err: err}
 	}
-	defer func() { p.err = errors.Join(p.err, lease.Release()) }()
+	defer func() { // also under a canceled pass, but never without a bound
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), g.o.ReleaseTimeout)
+		defer cancel()
+		p.err = errors.Join(p.err, lease.Release(ctx))
+	}()
 	ev := lease.Evidence()
 	in := ev.Inputs
 	in.Authority = authority

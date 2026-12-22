@@ -24,6 +24,6 @@
 //   - The end of the umount and the end of the superblock are recorded apart.
 //     The window and gate G8 are about the first (docs/spec/CSI.md rule 7).
 //
-// The caller (the node service) keeps the rest: ServingReady, the claim,
+// The caller (the node service, internal/csidriver) keeps the rest: ServingReady, the claim,
 // Stage and Unstage at the host, and the guest filter check.
 package nodemount

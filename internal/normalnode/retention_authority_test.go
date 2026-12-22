@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
@@ -249,6 +250,66 @@ func TestTransitionParticipantTakesLease(t *testing.T) {
 		t.Fatalf("lease after I3: %v", err)
 	}
 	release()
+}
+
+// The canceled pass itself says that the authority is changing, whatever its
+// step returned; so does one that a promise cancels.
+func TestRetentionCanceledPassSaysWhy(t *testing.T) {
+	for _, cause := range []error{errAuthorityChange, errAuthorityFloor} {
+		f := newGCFixture(t, 8, 7)
+		cfg, _ := setup(t)
+		cfg.Replication = f.config(t)
+		cfg.Replication.Retention.Interval = time.Hour // only the pass below
+		cfg.Replication.AuthorityFile = writeAuthority(t, cfg, id(1), 0o600)
+		n, err := Start(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = n.Close() })
+		installed := make(chan error, 1)
+		f.leases.onAcquire = func(ctx context.Context) {
+			if cause == errAuthorityFloor {
+				installed <- acceptPromise(n)
+			} else {
+				go func() { installed <- n.repl.Install(testAuthorityValue()) }()
+			}
+			<-ctx.Done()
+		}
+		p := n.retention.pass(context.Background())
+		if err := <-installed; err != nil {
+			t.Fatal(err)
+		}
+		if !errors.Is(p.err, cause) || !errors.Is(p.err, context.Canceled) {
+			t.Errorf("canceled pass: %v, want %v", p.err, cause)
+		}
+	}
+}
+
+// AttachReads keeps passes out until it has uninstalled the authority: the
+// read source that fails it runs before that.
+func TestAttachReadsHoldsLease(t *testing.T) {
+	a := testAuthorityValue()
+	r, err := NewReplication(a.Sequencer, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Install(a); err != nil {
+		t.Fatal(err)
+	}
+	var taken error
+	if err := r.AttachReads(ReadSourceFunc(func(record.NormalAuthority) (sequencer.ReadConfig, error) {
+		_, release, err := r.lease.take(context.Background())
+		if err == nil {
+			release()
+		}
+		taken = err
+		return sequencer.ReadConfig{}, errInjected
+	})); !errors.Is(err, errInjected) || r.Installed() {
+		t.Fatalf("attach: %v", err)
+	}
+	if !errors.Is(taken, errAuthorityChange) {
+		t.Fatalf("lease in the middle of AttachReads: %v", taken)
+	}
 }
 
 // A failed AttachReads uninstalls the authority, so it waits as well.

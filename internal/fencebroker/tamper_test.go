@@ -144,6 +144,47 @@ func memStore(t *testing.T, files map[string][]byte) fencebroker.Store {
 	return m
 }
 
+// overlay is a store over files it never changes: writes stay in top, so
+// that a table of thousands of stores need not copy each one.
+type overlay struct {
+	files, top map[string][]byte
+}
+
+func overlayStore(_ *testing.T, files map[string][]byte) fencebroker.Store {
+	return &overlay{files: files, top: map[string][]byte{}}
+}
+
+func (o *overlay) Get(name string) ([]byte, error) {
+	b, ok := o.top[name]
+	if !ok {
+		b, ok = o.files[name]
+	}
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", fencebroker.ErrNotFound, name)
+	}
+	return bytes.Clone(b), nil
+}
+
+func (o *overlay) Put(name string, data []byte) error {
+	o.top[name] = bytes.Clone(data)
+	return nil
+}
+
+func (o *overlay) List(prefix string) (out []string, err error) {
+	for n := range o.files {
+		if strings.HasPrefix(n, prefix) {
+			out = append(out, n)
+		}
+	}
+	for n := range o.top {
+		if _, ok := o.files[n]; !ok && strings.HasPrefix(n, prefix) {
+			out = append(out, n)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
 func diskStore(t *testing.T, files map[string][]byte) fencebroker.Store {
 	t.Helper()
 	dir := newFileStore(t, nil)
@@ -173,9 +214,11 @@ type answer struct {
 	ordinal     uint64
 }
 
+// A question that reads only may share its broker with the others that do.
 type question struct {
-	name string
-	ask  func(*fencebroker.StoreRig, *fencebroker.Broker, fencebroker.Store) answer
+	name  string
+	reads bool
+	ask   func(*fencebroker.StoreRig, *fencebroker.Broker, fencebroker.Store) answer
 }
 
 func yes(err error) answer {
@@ -192,7 +235,7 @@ func questions(results map[string]fencebroker.Result) (q []question) {
 		authorizeCall("grant 2", 2),
 	})
 	for _, c := range calls {
-		q = append(q, question{c.name, func(r *fencebroker.StoreRig, b *fencebroker.Broker, _ fencebroker.Store) answer {
+		q = append(q, question{c.name, false, func(r *fencebroker.StoreRig, b *fencebroker.Broker, _ fencebroker.Store) answer {
 			res, err := c.run(r, b)
 			switch {
 			case err != nil:
@@ -204,12 +247,12 @@ func questions(results map[string]fencebroker.Result) (q []question) {
 		}})
 	}
 	for name, vm := range map[string]byte{"launch old": 0, "launch other": 1} {
-		q = append(q, question{name, func(r *fencebroker.StoreRig, b *fencebroker.Broker, _ fencebroker.Store) answer {
+		q = append(q, question{name, true, func(r *fencebroker.StoreRig, b *fencebroker.Broker, _ fencebroker.Store) answer {
 			return yes(b.CheckLaunch(r.VM(vm), r.Old(vm)))
 		}})
 	}
 	for n := range byte(3) {
-		q = append(q, question{fmt.Sprintf("launch fresh %d", n), func(r *fencebroker.StoreRig, b *fencebroker.Broker, _ fencebroker.Store) answer {
+		q = append(q, question{fmt.Sprintf("launch fresh %d", n), true, func(r *fencebroker.StoreRig, b *fencebroker.Broker, _ fencebroker.Store) answer {
 			return yes(b.CheckLaunch(r.VM(0), r.Fresh(n)))
 		}})
 	}
@@ -217,9 +260,9 @@ func questions(results map[string]fencebroker.Result) (q []question) {
 		vm     byte
 		launch func(*fencebroker.StoreRig) codec.NodeLaunch
 	}{"B": {0, old(0)}, "C": {0, fresh(0)}, "D": {1, old(1)}} {
-		q = append(q, question{"verify " + name, func(r *fencebroker.StoreRig, _ *fencebroker.Broker, _ fencebroker.Store) answer {
+		q = append(q, question{"verify " + name, true, func(r *fencebroker.StoreRig, _ *fencebroker.Broker, _ fencebroker.Store) answer {
 			return yes(r.VerifyOn(results[name], on.launch(r)))
-		}}, question{"guard " + name, func(r *fencebroker.StoreRig, _ *fencebroker.Broker, s fencebroker.Store) answer {
+		}}, question{"guard " + name, true, func(r *fencebroker.StoreRig, _ *fencebroker.Broker, s fencebroker.Store) answer {
 			_, err := fencebroker.ReadGuard(s, r.VM(on.vm), on.launch(r))
 			return yes(err)
 		}})
@@ -229,24 +272,54 @@ func questions(results map[string]fencebroker.Result) (q []question) {
 
 type opener func(*testing.T, map[string][]byte) fencebroker.Store
 
-// ask puts one question to a freshly started broker over its own copy.
-func ask(t *testing.T, open opener, files map[string][]byte, at time.Duration, q question) answer {
+// noWrites fails the test when a question that claims to read only writes.
+type noWrites struct {
+	fencebroker.Store
+	t *testing.T
+}
+
+func (n noWrites) Put(name string, _ []byte) error {
+	n.t.Errorf("a read-only question wrote %s", name)
+	return errKilled
+}
+
+// ask puts every question to a broker started over its own copy of files. The
+// questions that only read share one.
+func ask(t *testing.T, open opener, files map[string][]byte, at time.Duration, qs []question) []answer {
 	t.Helper()
-	s := open(t, files)
-	if c, ok := s.(interface{ Close() error }); ok {
-		defer func() { _ = c.Close() }()
+	out := make([]answer, len(qs))
+	run := func(reads bool, which []int) {
+		s := open(t, files)
+		if c, ok := s.(interface{ Close() error }); ok {
+			defer func() { _ = c.Close() }()
+		}
+		if reads {
+			s = noWrites{s, t}
+		}
+		r := fencebroker.NewStoreRig(t)
+		r.Advance(at)
+		r.Host(false, 0)
+		b, err := r.TryStart(s)
+		if errors.Is(err, fencebroker.ErrConfig) {
+			return // no broker, no permission
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, i := range which {
+			out[i] = qs[i].ask(r, b, s)
+		}
 	}
-	r := fencebroker.NewStoreRig(t)
-	r.Advance(at)
-	r.Host(false, 0)
-	b, err := r.TryStart(s)
-	if errors.Is(err, fencebroker.ErrConfig) {
-		return answer{} // no broker, no permission
+	var readers []int
+	for i, q := range qs {
+		if q.reads {
+			readers = append(readers, i)
+		} else {
+			run(false, []int{i})
+		}
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	return q.ask(r, b, s)
+	run(true, readers)
+	return out
 }
 
 type change struct {
@@ -292,6 +365,15 @@ func sameKind(a, b string, kind func(string) string) bool {
 	return strings.Contains(a, "/") && kind(a)[:3] == kind(b)[:3]
 }
 
+// tableStates is the number of recorded states and tableChanges that of the
+// compared changes of the whole table, so that none is lost unnoticed.
+const tableStates, tableChanges = 125, 36627
+
+// fullTable reports whether this run compares every state. The race detector
+// makes the table many times slower and the broker answers one call at a time,
+// so a race run takes only the states after an answer.
+func fullTable() bool { return !raceEnabled || os.Getenv("HFS_RACE_FULL") == "1" }
+
 // Every single-file change at every reachable state makes the broker answer
 // the same or refuse more, never permit more, stop more or reuse an ordinal.
 // One change cannot be noticed: undoing the newest write before the broker
@@ -299,53 +381,63 @@ func sameKind(a, b string, kind func(string) string) bool {
 // the snapshot before it covers.
 func TestNoSingleFileChangePermitsMore(t *testing.T) {
 	states, results := record(t)
+	if len(states) != tableStates {
+		t.Errorf("%d states recorded, want %d", len(states), tableStates)
+	}
 	qs := questions(results)
-	t.Logf("%d states, %d questions", len(states), len(qs))
 	seen := map[string]bool{}
+	compared, skipped := 0, 0
 	for _, s := range states {
 		// A kill and a repeated call mostly end in the state without a kill.
-		if id := fmt.Sprint(s.files, s.at, s.previous, s.older); seen[id] {
+		id := fmt.Sprint(s.files, s.at, s.previous, s.older)
+		if seen[id] {
 			continue
-		} else {
-			seen[id] = true
 		}
+		seen[id] = true
+		if !fullTable() && !strings.HasSuffix(s.name, " answered") {
+			skipped++
+			continue
+		}
+		cs := changes(s)
+		compared += len(cs)
 		t.Run(s.name, func(t *testing.T) {
 			t.Parallel()
-			compare(t, memStore, s, changes(s), qs)
+			compare(t, overlayStore, s, cs, qs)
 		})
 	}
 	// Over real files: the last state, which has the most records.
 	i := slices.IndexFunc(states, func(s snapshot) bool { return s.name == "D answered" })
 	all := changes(states[i])
 	for part := range 4 {
+		var mine []change
+		for n, c := range all {
+			// Without the audit's many pairs, which the memory runs cover.
+			if n%4 == part && !strings.HasPrefix(c.name, "content of audit/") && !strings.HasPrefix(c.name, "exchange audit/") {
+				mine = append(mine, c)
+			}
+		}
+		compared += len(mine)
 		t.Run(fmt.Sprintf("files %d", part), func(t *testing.T) {
 			t.Parallel()
-			var mine []change
-			for n, c := range all {
-				// Without the audit's many pairs, which the memory runs cover.
-				if n%4 == part && !strings.HasPrefix(c.name, "content of audit/") && !strings.HasPrefix(c.name, "exchange audit/") {
-					mine = append(mine, c)
-				}
-			}
 			compare(t, diskStore, states[i], mine, qs)
 		})
+	}
+	t.Logf("%d states, %d of them distinct, %d skipped in a race run, %d changes, %d questions", len(states), len(seen), skipped, compared, len(qs))
+	if fullTable() && compared != tableChanges {
+		t.Errorf("%d changes compared, want %d", compared, tableChanges)
 	}
 }
 
 func compare(t *testing.T, open opener, s snapshot, cs []change, qs []question) {
 	t.Helper()
-	base := make([]answer, len(qs))
-	for i, q := range qs {
-		base[i] = ask(t, open, s.files, s.at, q)
-	}
+	base := ask(t, open, s.files, s.at, qs)
 	for _, c := range cs {
 		if s.previous != nil && maps.EqualFunc(c.files, s.previous, bytes.Equal) {
 			continue
 		}
-		for i, q := range qs {
-			got := ask(t, open, c.files, s.at, q)
+		for i, got := range ask(t, open, c.files, s.at, qs) {
 			if got.rank > base[i].rank || got.stops > base[i].stops || got.rank == 2 && got.ordinal < base[i].ordinal {
-				t.Errorf("%s: %s = %+v, unchanged %+v", c.name, q.name, got, base[i])
+				t.Errorf("%s: %s = %+v, unchanged %+v", c.name, qs[i].name, got, base[i])
 			}
 		}
 	}

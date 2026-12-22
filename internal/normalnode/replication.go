@@ -46,7 +46,7 @@ import (
 // sender and its catch-up loop) for one volume; it needs Enabled.
 //
 // Retention, nil by default, starts the retention GC of one stream the
-// delivery loop holds (task 105, W3); it needs Delivery.
+// delivery loop holds (task 105, W3); it needs Delivery and Promises.
 //
 // Readiness, nil by default, turns on readiness gating (R22): the node then
 // serves the installed closure only while its reported status is
@@ -58,6 +58,9 @@ import (
 // Promises, nil by default, binds the durable promise floor (RC07, W1) to
 // the Authorizer and completes each volume's startup floor before an
 // authority is installed. It needs Enabled.
+//
+// Placement, nil by default, counts original frontend requests for the
+// preferred-owner policy (task q15, W6; placement.go). It needs Enabled.
 //
 // SnapshotGate, false by default, gives A's closure the admission gate of the
 // snapshot barrier (task 9b5, snapshot_gate.go). It needs Roles. Admission
@@ -76,6 +79,7 @@ type ReplicationConfig struct {
 	Retention     *RetentionOptions
 	Readiness     *ReadinessOptions
 	Promises      *PromiseOptions
+	Placement     *PlacementOptions
 	SnapshotGate  bool
 	Checkpoints   *CheckpointOptions
 }
@@ -150,7 +154,8 @@ func (r *Replication) Authorizer() *authz.Authorizer { return r.auth }
 // install (an authority the Authorizer refuses, or A's read source failing)
 // leaves no authority installed anywhere: neither here nor in the
 // Authorizer, whose expectations are cleared too. A retention pass in progress
-// is stopped first, and Install waits for it to end (authorityLease).
+// is stopped first, and Install waits for it to end (authorityLease); calls
+// that wait together install in any order.
 func (r *Replication) Install(authority record.NormalAuthority) error {
 	done, err := r.lease.change(context.Background())
 	if err != nil {
