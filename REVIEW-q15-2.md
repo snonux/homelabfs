@@ -12,7 +12,7 @@ mutants ran in a clone in a temporary directory and are not committed.
 | `go vet ./...` (linux); freebsd vet of the changed packages | ok |
 | `gofmt -l` on the changed packages | clean |
 | `go test -race`: placement/..., admin/..., journal/..., authz, transport, metrics, normalnode, daemoncli | ok |
-| `go test -race`: the other importers | RUNNING |
+| `go test -race`: the other 59 importers with tests | 58 ok, no race reported; `internal/controlledruntime` hit my 40 min limit in `TestZQ3T1ReplayDetectsNonCachelessGuest` (frozen 9p path). It passes without `-race` (306 s), and with `-race` minus the four `TestZQ3T1*` tests (554 s) |
 | `golangci-lint run ./...` | 10 issues, all in files this change does not touch |
 | README size, doc size (`--base 2881f27c`), links of the 6 changed docs, index | ok at `a381ceb3`; on this review branch the index check names only this file |
 | `crap-check.sh` | not available here, not run |
@@ -134,4 +134,5 @@ evidence from A, or keep counting quick losses after `accepted`.
 
 ## Verdict
 
-BLOCKED: B1 and B2. (Race run of the other importers still to be added.)
+BLOCKED: B1 and B2. Both are in the reporter half of `placement_exchange.go`
+and need the key; the default path is not affected.
