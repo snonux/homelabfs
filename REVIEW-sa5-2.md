@@ -93,7 +93,8 @@ slice 2, the command that provisions a claim.
 - **M1. A first `Publish` does not read the claim**, only a repeated one does. It would be
   a cheap additional look in case 1 of B2.
 - **M2. The link test's exception holds for every command** (`offdefault_test.go:373`).
-  Only `homelabfs` and `hfs-controlled-runtime`, through `daemoncli`, need it. Listing
+  Four link the host packages today: `homelabfs`, `hfs-controlled-runtime`,
+  `hfs-runtime-prep` and `hfs-retained9p-operator`. The other five do not. Listing
   dependencies per command would keep the old guard for the others.
 - **M3. Certificates that are symbolic links are now refused** (`csiFileMode` uses
   `Lstat`), which is how several certificate tools install them. Fail closed, so
