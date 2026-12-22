@@ -55,6 +55,7 @@ func s6bEntryCases() []crashCase {
 	for _, k := range []uint64{4, 31} {
 		c := live(failpoint.StoragePayloadWritten, k)
 		c.Seed, c.Ops, c.Unverified = 3, 140, "some"
+		c.Lockstep = true // the kept record names a floor by then
 		cs = append(cs, c)
 	}
 	for _, h := range []failpoint.Name{failpoint.StorageCommitPages, failpoint.StorageCommitMeta, failpoint.StorageCommitReread,
@@ -93,10 +94,10 @@ func s6bEntryCases() []crashCase {
 	// commit-reread is the last held state before the drop.
 	for _, h := range []failpoint.Name{failpoint.StorageCommitPages, failpoint.StorageCommitMeta, failpoint.StorageCommitReread,
 		failpoint.StorageCommitFloorChosen} {
-		cs = append(cs, crashCase{Hook: h, Nth: 1, Arm: armHeld, Seed: 3, Ops: 140, Reuse: true, Trim: true, Unverified: "some"})
+		cs = append(cs, crashCase{Hook: h, Nth: 1, Arm: armHeld, Seed: 3, Ops: 140, Reuse: true, Trim: true, Unverified: "some", Lockstep: true})
 	}
 	for _, h := range []failpoint.Name{failpoint.StorageCommitMeta} {
-		cs = append(cs, crashCase{Hook: h, Nth: 1, Arm: armHeldTruncate, Seed: 1, Ops: 120, Reuse: true, Trim: true, Unverified: "some"})
+		cs = append(cs, crashCase{Hook: h, Nth: 1, Arm: armHeldTruncate, Seed: 1, Ops: 120, Reuse: true, Trim: true, Unverified: "some", Lockstep: true})
 	}
 	return append(cs, s6bOpCases()...)
 }
@@ -111,7 +112,8 @@ func s6bEntryCases() []crashCase {
 //     the redo of the earlier partial write needs clause D (T3, after the
 //     redone Truncate, is in s6bGapCases);
 //   - T2, R3: the extend tail, its last write durable and unapplied;
-//     pass 1 extends the file past L0 (checked after child 2 for R3);
+//     pass 1 extends the file past L0 (checked after child 2 for R3); T1
+//     and T2 kill in the redo of the Truncate they name (RedoOp);
 //   - R5: the gap tail, killed after the redo's pwrite into the gap.
 func s6bOpCases() []crashCase {
 	up := crashCase{Hook: failpoint.StorageTruncateCut, Nth: 1, Label: "up", Arm: armLive, Seed: 1, Ops: 120, Reuse: true, Trim: true}
@@ -119,7 +121,7 @@ func s6bOpCases() []crashCase {
 	cs := []crashCase{up, e6}
 	created := func(h failpoint.Name, expect func(volume, int) error) crashCase {
 		c := redoCase(armRedo2, h, 1, "", expect)
-		c.EntryLabel = "create"
+		c.EntryLabel, c.EntryHold = "create", 111 // the last Create is op 112
 		return c
 	}
 	cs = append(cs, created(failpoint.StorageObjectPayload, nil), created(failpoint.StorageObjectDir, nil),
@@ -131,13 +133,28 @@ func s6bOpCases() []crashCase {
 		return c
 	}
 	t1 := tail(failpoint.StorageTruncateCut, "", "truncate", failpoint.StorageTruncateCut, "cut")
-	t1.Unverified = "D"
+	t1.Unverified, t1.RedoOp = "D", &op{Kind: "truncate", Size: 1000}
 	f5 := tail(failpoint.StorageSumUpdated, "", "truncate", failpoint.StorageTruncateCut, "cut")
 	f5.Unverified = "D"
 	r3 := tail(failpoint.RecoverRedoWrite, "last", "extend", failpoint.ApplyBeforeApply, "last")
 	r3.ExpectEach = lpassAboveL0
-	return append(cs, t1, f5,
-		tail(failpoint.StorageTruncateCut, "up", "extend", failpoint.ApplyBeforeApply, "last"), r3,
+	// Task db5, two kills: record P holds f030 empty; the suffix (held from
+	// its Truncate up to 185, op 115 after the tail's two setup ops) also
+	// holds a write past it, which the first run applied. Pass 1 redoes the
+	// Truncate over the longer file and is killed between the cut and its
+	// sums; the reopen must redo both.
+	up2 := tail(failpoint.StorageTruncateCut, "ahead", "extend", failpoint.ApplyBeforeApply, "last")
+	up2.EntryHold, up2.RedoOp = 2+115, &op{Kind: "truncate", Size: 185}
+	t2 := tail(failpoint.StorageTruncateCut, "up", "extend", failpoint.ApplyBeforeApply, "last")
+	t2.RedoOp = &op{Kind: "truncate", Size: 12000}
+	// The reset before a redone write past the end (task db5).
+	gap := tail(failpoint.StorageTruncateCut, "gap", "gap", failpoint.ApplyBeforeApply, "last")
+	gap.RedoOp = &op{Kind: "write", Off: 6000}
+	// Task db5, one kill: a torn write into a range a Truncate up of the
+	// same suffix grew.
+	grow := crashCase{Hook: failpoint.StoragePayloadWritten, Nth: 1, Label: "last", Arm: armLive, Seed: 1, Ops: 120, Reuse: true, Trim: true,
+		Workload: "grow", Lockstep: true, Hold: 2 + 120}
+	return append(cs, t1, f5, up2, grow, t2, gap, r3,
 		tail(failpoint.StoragePayloadWritten, "", "gap", failpoint.ApplyBeforeApply, "last"))
 }
 
@@ -177,7 +194,7 @@ func TestRedoAgainAtNextEpoch(t *testing.T) {
 	v := format(t, t.TempDir())
 	v.Reuse, v.Trim = true, true
 	entry := entryCase(redoCase(armRedo2, failpoint.ApplyBeforeApply, 1, "", nil))
-	again := crashCase{Hook: failpoint.StoragePayloadWritten, Nth: 4, Arm: armLive, Seed: 3, Ops: 140, Reuse: true, Trim: true, Prefix: "again-"}
+	again := crashCase{Hook: failpoint.StoragePayloadWritten, Nth: 4, Arm: armLive, Seed: 3, Ops: 140, Reuse: true, Trim: true, Prefix: "again-", Lockstep: true}
 	cut := crashCase{Hook: failpoint.RecoverL0Committed, Nth: 1, Arm: armRedo2, Seed: 1, Ops: 120, Reuse: true, Trim: true}
 	for i, c := range []crashCase{entry, again, cut} {
 		rep, err := runChild(t, v, c)

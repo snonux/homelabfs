@@ -492,7 +492,8 @@ func TestTrimKillMidRewriteReopens(t *testing.T) {
 		t.Run(fmt.Sprintf("hit=%d", k), func(t *testing.T) {
 			v := format(t, t.TempDir())
 			v.Reuse, v.Trim = true, true
-			c := crashCase{Hook: failpoint.StoragePayloadWritten, Nth: k, Arm: armLive, Seed: 3, Ops: 140, Reuse: true, Trim: true}
+			// In lockstep, so the kept record names a floor by then.
+			c := crashCase{Hook: failpoint.StoragePayloadWritten, Nth: k, Arm: armLive, Seed: 3, Ops: 140, Reuse: true, Trim: true, Lockstep: true}
 			rep, err := crash(t, v, c)
 			if err != nil || !rep.killed {
 				t.Fatalf("hit %d: killed %v, %v", k, rep.killed, err)

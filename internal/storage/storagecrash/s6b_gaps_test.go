@@ -22,12 +22,13 @@ import (
 // and before the next step.
 
 // A K4 case's script and entry. With tailInterval (runCase) the entry
-// killed before its 92nd apply, a client's Truncate, leaves record P with a
-// next_floor above its floor (floorDue), as at 90 and 95 (a probe of 60 to
-// 130 in steps of 5). One commit then takes many commands, so no P+3 overtakes the
-// trim of P+2 before the kill. The second child runs the rest.
+// killed before its 95th apply, during op 31 (a client's Truncate), with
+// the commits held from op 29 on, leaves record P with a next_floor above
+// its floor (floorDue; checkEntry requires it). The second child runs the
+// rest in lockstep, so no P+3 overtakes the trim of P+2 before the kill.
 const (
-	k4Entry = 92
+	k4Entry = 95
+	k4Hold  = 29
 	k4Ops   = 200
 )
 
@@ -47,7 +48,7 @@ func floorDue(t *testing.T, v volume) bool {
 func s6bGapCases() []crashCase {
 	k4 := func(h failpoint.Name, unlinked bool) crashCase {
 		c := redoCase(armRedo2, h, 1, "", k4State(unlinked))
-		c.Ops, c.EntryNth, c.Serve = k4Ops, k4Entry, true
+		c.Ops, c.EntryNth, c.EntryHold, c.Serve = k4Ops, k4Entry, k4Hold, true
 		return c
 	}
 	// redo-write#last kills at the redo commit's cut: the Truncate, the

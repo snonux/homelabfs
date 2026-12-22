@@ -5,8 +5,8 @@
 > running or adding a test suite, a lab step or a repository check.
 > Sections: approval boundary, runner contract, failure behavior, offline
 > recall workload model, one `-race` run per change, no lost tests at merge,
-> off-lab rehearsal, local NFS runs, guest harness sweep, documentation
-> checks.
+> off-lab rehearsal, local NFS runs, guest harness sweep, storage crash
+> harness runs, documentation checks.
 
 [Native integration tests](Integration-tests.md) · [FreeBSD lab](FreeBSD-test-lab.md) · [Live smoke tests](Live-smoke-tests.md)
 
@@ -492,6 +492,30 @@ Among them `OwnedInputPinTests` compares every pin in
 pinned lib9p source or test input must refresh its pin in the same change;
 two pins went stale unnoticed for that reason until the zq3-r30 fill ran
 the suite (task xx4).
+
+## Storage crash harness runs (task db5)
+
+`internal/storage/storagecrash` syncs after every command of every child,
+so the file system under `TMPDIR` decides its run time. Run it on tmpfs and
+always name a timeout:
+
+```sh
+mkdir -p /dev/shm/hfs
+TMPDIR=/dev/shm/hfs go test -count=1 -timeout 60m ./internal/storage/storagecrash
+```
+
+- `TestRestartBoundedByHistory` writes 4,000 and then 64,000 one-byte
+  commands, each with its fsync: 91 s on tmpfs, more than 10 minutes on
+  btrfs. Go's default limit is 10 minutes per package, so without
+  `-timeout` the package dies there. The sizes stay: the proof compares two
+  history sizes a factor of 16 apart. `-short` uses 500 and 4,000.
+- SIGKILL keeps the page cache, so tmpfs proves the same as a disk here. A
+  power cut is not what this package tests.
+- Run it on a disk as well before a merge that changes the committer or the
+  redo: slow and fast fsync give different interleavings of the cases that
+  leave the committer free. The redo entries run in lockstep with it and do
+  not depend on it ([crash harness](design/Storage-crash-harness.md),
+  Lockstep).
 
 ## Documentation checks
 

@@ -3,8 +3,10 @@ package storagecrash
 import (
 	"encoding/binary"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -73,47 +75,31 @@ func startRefusedKept(t *testing.T, v volume, want, planted string) {
 	}
 }
 
-// plantEntries are entry kills (apply.before_apply, 120 ops) whose X
-// often holds a kept object with sums (seed 1) or one without sums, an
-// all-zero object that the suffix does not reclaim (found by a probe of
-// seeds 1-4, kill points 40-119; seed 3 #74 and #80 reclaim theirs, so
-// their start rightly opens).
-var plantEntries = map[bool][]crashCase{
-	true: {
-		{Hook: failpoint.ApplyBeforeApply, Nth: 40, Arm: armLive, Seed: 1, Ops: 120, Reuse: true, Trim: true},
-		{Hook: failpoint.ApplyBeforeApply, Nth: 54, Arm: armLive, Seed: 1, Ops: 120, Reuse: true, Trim: true},
-		{Hook: failpoint.ApplyBeforeApply, Nth: 84, Arm: armLive, Seed: 1, Ops: 120, Reuse: true, Trim: true},
-		{Hook: failpoint.ApplyBeforeApply, Nth: 90, Arm: armLive, Seed: 1, Ops: 120, Reuse: true, Trim: true},
-	},
-	false: {
-		{Hook: failpoint.ApplyBeforeApply, Nth: 48, Arm: armLive, Seed: 3, Ops: 120, Reuse: true, Trim: true},
-		{Hook: failpoint.ApplyBeforeApply, Nth: 60, Arm: armLive, Seed: 3, Ops: 120, Reuse: true, Trim: true},
-		{Hook: failpoint.ApplyBeforeApply, Nth: 90, Arm: armLive, Seed: 2, Ops: 120, Reuse: true, Trim: true},
-	},
-}
-
-// xVolume returns a volume after a pass-1 cut (redoPass1At over
-// plantEntries[sums]) and the payload path of a non-empty object of X
-// that the kept record holds (no redo Create of the suffix makes it),
-// with sums or without.
+// xVolume returns a volume after a pass-1 cut (redoPass1Of) and the
+// payload path of a non-empty object of X that the kept record holds (no
+// redo Create of the suffix makes it). With sums it is of the default
+// entry; without, the one all-zero object of the entry killed before
+// apply 50 of seed 3 (during op 17, commits held from op 15 on), which the
+// suffix does not reclaim. Both entries are in lockstep (task db5).
 func xVolume(t *testing.T, sums bool) (volume, string) {
 	t.Helper()
-	for try := 0; try < 4; try++ {
-		for _, e := range plantEntries[sums] {
-			v, b := redoPass1At(t, e)
-			if x := xObject(t, v, b, sums); x != "" {
-				return v, x
-			}
-		}
+	c := crashCase{Seed: 1, Ops: 120}
+	if !sums {
+		c = crashCase{Seed: 3, Ops: 120, EntryNth: 50, EntryHold: 15}
 	}
-	t.Fatalf("no entry left a kept object of X (sums %v)", sums)
-	return volume{}, ""
+	v, b := redoPass1Of(t, entryCase(c))
+	x := xObject(t, v, b, sums)
+	if x == "" {
+		t.Fatalf("the entry left no kept object of X (sums %v)", sums)
+	}
+	return v, x
 }
 
 func xObject(t *testing.T, v volume, b map[string][]byte, wantSums bool) string {
 	t.Helper()
 	data := filepath.Join(workspaceDir(v.Base, latestWorkspace(v.Base)), "data")
-	for k, val := range b {
+	for _, k := range slices.Sorted(maps.Keys(b)) {
+		val := b[k]
 		if len(k) != 16 || val[0] != 1 || binary.BigEndian.Uint64(val[1:]) == 0 {
 			continue
 		}

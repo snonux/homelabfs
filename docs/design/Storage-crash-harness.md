@@ -228,17 +228,42 @@ which replaces `TestTrimKillMidRewriteFailsClosed`).
   measurements), `s6b_gaps_test.go` (K4 and T3, code review round 1).
 - **Arms.** `redo2` and `redo3` (a second or third child killed in the
   redo, at an entry or a labelled op: `create`, `cut`, `up`, `last`),
-  `after-accept`, `held` and `held-truncate` (a later apply held at a
-  commit point while the case's point kills), and `plant` (the parent
+  `after-accept`, `held` and `held-truncate` (the commit before a torn op
+  is held until that op's apply is between its payload and its sums, then
+  let go to the case's point, which kills), and `plant` (the parent
   changes the workspace between children). A case may require the
   acceptance records (`Unverified`: none, some, a clause D record, or the
   last redo's from Meta) and a workload tail (`truncate`, `extend`, `gap`,
-  `writes`, `reap`) set up before the seeded script, with a 32 KiB
+  `writes`, `grow`, `reap`) set up before the seeded script, with a 32 KiB
   interval so the floor lags the kill.
+- **Lockstep (task db5).** A redo entry, and every other first child whose
+  case needs a floor or a certain suffix, runs in step with its committer:
+  each apply waits until no commit is pending, and each command also until
+  the last floor's trim is done. From op `Hold` on, commits block at
+  `commit-flushed`: the kept record stays the one before that op, and every
+  frame from it on is in the suffix. Record, floors, suffix and the kinds
+  of L0 entries then depend on the script alone, on any disk or CPU
+  (`TestEntriesAreDeterministic`). `checkEntry` asserts what the case needs
+  and nothing is retried. Before, the background committer decided it, and
+  on fast storage the record reached too far. The other live cases, the
+  history bound and the hard-limit cases keep a free committer: that
+  concurrency is what they test.
+- **Per-op arm (task db5).** A `redo2` case with a `RedoOp` kills in the
+  redo of that op only. The parent decodes the suffix, finds the one frame of
+  the op, and the child enables the kill at that frame's `apply.before_apply`.
+  After the kill the length of the op's payload must be the one only that op
+  gives. Before, a label in a redo child was only a name, and the kill came
+  at the hook's first hit in the whole redo.
+- **Truncate up (task db5).** `truncate-cut#ahead/redo2` (two kills) and
+  `payload-written#last/live/grow` (one kill) were refused at the reopen
+  until the redo cut before it extends (S6b plan part 1, "Growth
+  and cut in the redo"). The first was seen once in 17 full runs, when a loaded
+  committer left a scripted Truncate up in the suffix.
 - **Serve (K4).** A `redo2/serve` case's second child runs the rest of the
   script once its redo committed P+1, and is killed in T2 of P+2. The model
   is both children's acknowledged commands; the entry's in-flight frame
-  must be durable, so the redo applied it. The entry must leave a next_floor
+  must be durable, so the redo applied it. Both children are in lockstep, so
+  no P+3 overtakes the trim. The entry must leave a next_floor
   above the floor (`floorDue`), or P+2 has nothing to trim.
 - **Outcomes.** `wantRefused` (the start fails closed with a named reason
   and keeps every file) and `wantResidual` (the start opens, and the

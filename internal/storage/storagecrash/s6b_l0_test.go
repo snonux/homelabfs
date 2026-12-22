@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/index"
+	"git.buetow.org/homelabfs/internal/storage"
 )
 
 // Storage step S6b commit 5 (task m65; plan sections 2 and 4, P1-P4, F1,
@@ -219,31 +221,71 @@ func TestRedoL0WrittenOnceAndDropped(t *testing.T) {
 	}
 }
 
-// redoPass1 kills the entry case and cuts a first redo start after its
-// L0 commit; it returns the volume and the bucket. The entry is retried
-// (runCase's bound) until pass 1 records a present L0 entry: the
-// background committer decides the suffix.
-func redoPass1(t *testing.T) (volume, map[string][]byte) {
-	t.Helper()
-	return redoPass1At(t, entryCase(crashCase{Seed: 1, Ops: 120}))
-}
-
-// redoPass1At is redoPass1 for the given entry case.
-func redoPass1At(t *testing.T, entry crashCase) (volume, map[string][]byte) {
-	t.Helper()
-	for try := 0; ; try++ {
-		v := killedTrim(t, entry)
-		if _, err := startOn(t, v, nil, failAt(t, failpoint.RecoverL0Committed)); err == nil {
-			t.Fatal("pass 1 was not cut")
-		}
-		b1, present, err := redoBucket(indexPath(v, 0))
-		if err != nil || !present || redoPass(b1) != 1 {
-			t.Fatalf("after pass 1: %d records, pass %d, %v", len(b1), redoPass(b1), err)
-		}
-		if len(b1) >= 4 || try == entryTries-1 {
-			return v, b1
+// TestEntriesAreDeterministic (task db5): every redo2 and redo3 entry of
+// the table, run twice beside each other, leaves the same kept record,
+// floors, suffix and kinds of L0 entries; the default one has three present
+// L0 entries.
+func TestEntriesAreDeterministic(t *testing.T) {
+	entries := map[string]crashCase{}
+	for _, c := range append(tableCases(), crashCase{Arm: armRedo2, Seed: 1, Ops: 120}) {
+		if c.Arm == armRedo2 || c.Arm == armRedo3 {
+			e := entryCase(c)
+			if e.Interval == 0 {
+				t.Fatalf("%s: the entry has no interval of its own", c.name())
+			}
+			entries[fmt.Sprintf("%s/hold%d/interval%d/%s", e.name(), e.Hold, e.Interval, e.Workload)] = e
 		}
 	}
+	state := func(t *testing.T, e crashCase) string {
+		v, b := redoPass1Of(t, e)
+		_, rec := sourceFrames(t, v)
+		var present, absent int
+		for k, val := range b {
+			if len(k) == 16 {
+				present += int(val[0])
+				absent += 1 - int(val[0])
+			}
+		}
+		r := rec.record
+		return fmt.Sprintf("record %d through %d floor %d next_floor %d, suffix %d frames, L0 %d present %d absent", r.Epoch, storage.MarkSequence(r.Through),
+			storage.MarkSequence(r.Floor), storage.MarkSequence(r.NextFloor), suffixFrames(t, v), present, absent)
+	}
+	def := entryCase(crashCase{Seed: 1, Ops: 120})
+	for name, e := range entries {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a, b := state(t, e), state(t, e)
+			if a != b {
+				t.Fatalf("two runs differ:\n%s\n%s", a, b)
+			}
+			if e.Hold == def.Hold && e.Nth == def.Nth && e.Workload == "" && !strings.Contains(a, "L0 3 present") {
+				t.Fatalf("the default entry left %s, want three present L0 entries", a)
+			}
+			t.Log(a)
+		})
+	}
+}
+
+// redoPass1 kills the default entry case and cuts a first redo start after
+// its L0 commit; it returns the volume and the bucket, which holds present
+// L0 entries (entryCase).
+func redoPass1(t *testing.T) (volume, map[string][]byte) {
+	t.Helper()
+	return redoPass1Of(t, entryCase(crashCase{Seed: 1, Ops: 120}))
+}
+
+// redoPass1Of is redoPass1 for the given entry child.
+func redoPass1Of(t *testing.T, entry crashCase) (volume, map[string][]byte) {
+	t.Helper()
+	v := killedTrim(t, entry)
+	if _, err := startOn(t, v, nil, failAt(t, failpoint.RecoverL0Committed)); err == nil {
+		t.Fatal("pass 1 was not cut")
+	}
+	b1, present, err := redoBucket(indexPath(v, 0))
+	if err != nil || !present || redoPass(b1) != 1 {
+		t.Fatalf("after pass 1: %d records, pass %d, %v", len(b1), redoPass(b1), err)
+	}
+	return v, b1
 }
 
 // objectFile is the payload path of the object whose allocation is key,

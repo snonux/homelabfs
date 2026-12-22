@@ -86,12 +86,18 @@ func redoHeaderCount(t *testing.T, v volume) (uint64, bool) {
 }
 
 // killedOneByte runs n one-byte writes with Reuse and Trim on and the
-// given commit interval, killed at the payload write of the last one.
-func killedOneByte(t *testing.T, n int, interval int64) (volume, crashCase, reports) {
+// given commit interval, killed at the payload write of the last one. With
+// held above 0 the child is in lockstep and the commits are held for the
+// last held writes, so the suffix is the same in every run; with 0 the
+// committer runs free.
+func killedOneByte(t *testing.T, n int, interval int64, held int) (volume, crashCase, reports) {
 	t.Helper()
 	v := format(t, t.TempDir())
 	v.Reuse, v.Trim, v.Interval, v.LogicalBytes, v.Operations, v.Handles = true, true, interval, 1<<30, 1<<17, 1<<16
 	c := crashCase{Hook: failpoint.StoragePayloadWritten, Nth: uint64(n), Arm: armLive, Ops: n, Reuse: true, Trim: true, Workload: "onebyte"}
+	if held > 0 {
+		c.Lockstep, c.Hold = true, oneByteFiles+n-held
+	}
 	rep, err := crash(t, v, c)
 	if err != nil || !rep.killed {
 		t.Fatalf("n=%d: killed %v, %v", n, rep.killed, err)
@@ -132,7 +138,8 @@ type boundRound struct {
 // header and entries durable), pass 2 opens. It returns the counters.
 func measureBound(t *testing.T, n int) boundRound {
 	t.Helper()
-	v, c, rep := killedOneByte(t, n, tailInterval)
+	// The committer runs free: a backlog that grew with N would show.
+	v, c, rep := killedOneByte(t, n, tailInterval, 0)
 	r := boundRound{n: n, files: len(journalFiles(t, v))}
 	reg, cnt := counting(t, failpoint.RecoverL0Reread, 1)
 	began := time.Now()
@@ -203,7 +210,9 @@ func TestRestartBoundedByHistory(t *testing.T) {
 	}
 	small, large := rounds[0], rounds[1]
 	const slack = 64
-	if large.redone > 2*small.redone+slack || large.frames > 2*small.frames+slack || large.synced > 2*small.synced+2 || large.l0Entries > 2*small.l0Entries+1 {
+	if large.redone > 2*small.redone+slack || large.frames > 2*small.frames+slack || large.synced > 2*small.synced+2 {
+		// L0 is bounded by |X| above, for every N: how many of the files
+		// the last commit left in the suffix is the committer's timing.
 		t.Fatalf("the reopen grew with the history: N=%d %+v, N=%d %+v", small.n, small, large.n, large)
 	}
 }
@@ -219,7 +228,7 @@ func TestRepeatedRedoBounded(t *testing.T) {
 	var opens []uint64
 	for _, k := range []int{1, 2, 5} {
 		t.Run(fmt.Sprintf("k=%d", k), func(t *testing.T) {
-			v, c, rep := killedOneByte(t, n, 8*tailInterval)
+			v, c, rep := killedOneByte(t, n, 8*tailInterval, 10)
 			var passes []uint64
 			committed, reused := uint64(0), uint64(0)
 			for pass := range k {

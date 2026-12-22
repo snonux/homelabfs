@@ -21,8 +21,9 @@ import (
 
 // tornCase is the torn entry of the damage plants: killed after the pwrite
 // of command 19 (write f006 @1735 +5557 over 2613 bytes), its sums not
-// updated, so block 0 keeps the bytes [0, 1735) and fails its sum.
-var tornCase = crashCase{Hook: failpoint.StoragePayloadWritten, Nth: 4, Arm: armLive, Seed: 3, Ops: 140, Reuse: true, Trim: true}
+// updated, so block 0 keeps the bytes [0, 1735) and fails its sum. In
+// lockstep, so the kept record names a floor by then (task db5).
+var tornCase = crashCase{Hook: failpoint.StoragePayloadWritten, Nth: 4, Arm: armLive, Seed: 3, Ops: 140, Reuse: true, Trim: true, Lockstep: true}
 
 // torn is a volume killed at tornCase: the model with the in-flight write
 // applied (its frame is durable), the write, and its payload path.

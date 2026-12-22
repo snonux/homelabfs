@@ -360,6 +360,9 @@ func killedTrim(t *testing.T, c crashCase) volume {
 	t.Helper()
 	v := format(t, t.TempDir())
 	v.Reuse, v.Trim = true, true
+	if tails[c.Workload].need != nil {
+		v.Interval = tailInterval // as runCase
+	}
 	rep, err := crash(t, v, c)
 	if err != nil || !rep.killed {
 		t.Fatalf("%s: killed %v, %v", c.name(), rep.killed, err)
@@ -425,7 +428,7 @@ func editIndex(t *testing.T, v volume, fn func(index.Writer) error) {
 }
 
 // midRun is a kill under S6b with a journal suffix after a floored record.
-var midRun = crashCase{Hook: failpoint.ApplyBeforeApply, Nth: 110, Arm: armLive, Seed: 1, Ops: 120, Reuse: true, Trim: true}
+var midRun = crashCase{Hook: failpoint.ApplyBeforeApply, Nth: 110, Arm: armLive, Seed: 1, Ops: 120, Reuse: true, Trim: true, Lockstep: true}
 
 // TestS6bPlants are the plant cases of commit 1 (plan section 4): after a
 // child's kill the parent changes the workspace and requires the outcome.
@@ -521,8 +524,7 @@ func TestS6bPlants(t *testing.T) {
 
 // TestUpgradeFromS6aRedoRefused (U1, in-process): an older binary wrote
 // floored record P (no guard); an S6a-mode store runs part of the redo of
-// its suffix and stops in it (an error at its first redo apply; the kept
-// suffix is one frame). S6b
+// its suffix and stops in it (an error at its first redo apply). S6b
 // then refuses the start before anything is written.
 func TestUpgradeFromS6aRedoRefused(t *testing.T) {
 	v := killedTrim(t, midRun)

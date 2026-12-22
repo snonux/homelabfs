@@ -37,9 +37,8 @@ const (
 	// armHeld and armHeldTruncate (S6b, plan section 4 "held"): the live
 	// child holds the worker at storage.payload-written of a write (or
 	// storage.truncate-cut of a cut) whose redo must mismatch, lets the
-	// committer run to the case's point and kills there; a hit where the
-	// committer does not get there in time is released and the next one
-	// tried.
+	// commit held before it run to the case's point and kills there
+	// (holdWorker).
 	armHeld         = "held"
 	armHeldTruncate = "held-truncate"
 	// armRedo2 (task m65, S6b): a first child with Reuse and Trim on is
@@ -57,42 +56,48 @@ func redoArm(arm string) bool {
 	return arm == armRecover || arm == armRedo2 || arm == armRedo3
 }
 
-// The redo2 and redo3 entry needs a suffix of entryFrames frames after
-// the kept record. The background committer decides how far the record
-// reaches when the entry is killed, so under load a suffix can be
-// shorter: crash then returns errEntryShort and runCase formats a fresh
-// volume, at most entryTries times (the last error fails the case).
+// A redo2 or redo3 entry runs in lockstep with its committer and, with a
+// Hold, holds the commits from that op on (task db5), so its kept record,
+// floor and suffix are the same in every run. entryInterval is its commit
+// interval: at intervalBytes every apply cuts, and two applies after a held
+// commit reach the hard limit. entryFrames is the least suffix.
 const (
-	entryFrames = 3
-	entryTries  = 8
+	entryInterval = 4 * intervalBytes
+	entryFrames   = 3
 )
 
-var errEntryShort = errors.New("redo entry left a suffix outside the bounds the case needs")
+// errEntry marks an entry that does not fit its case (checkEntry). Only
+// TestCrashSeedsReuse, whose entries are drawn from a seed, passes it over.
+var errEntry = errors.New("the entry does not fit the case")
 
-// entryFrames is the suffix a case's entry must leave: entryFrames, or one
-// frame for the reap workload (its entry kills at the tail's Reclaim).
-// entryFits reports whether the entry's suffix fits the case: long
-// enough, and for a tail holding its need mark and not its avoid mark.
-func (c crashCase) entryFits(t *testing.T, v volume) bool {
-	if c.Serve && !floorDue(t, v) {
-		return false
+// checkEntry requires of an entry what its case needs: a floored record, a
+// suffix of entryFrames (one frame for the reap workload, whose entry kills
+// at the tail's Reclaim), for a tail one with its need mark and without its
+// avoid mark, and for a Serve case a floor that is due. The entry is
+// deterministic, so a failure is a wrong constant and never a matter of
+// another try.
+func (c crashCase) checkEntry(t *testing.T, v volume) error {
+	g, err := readGuard(indexPath(v, 0))
+	if err != nil {
+		return err
 	}
-	tl := tails[c.Workload]
-	if tl.need == nil {
-		return suffixFrames(t, v) >= c.entryFrames()
-	}
-	need, avoid := suffixHolds(t, v, tl.need), suffixHolds(t, v, tl.avoid)
-	return need && !avoid
-}
-
-func (c crashCase) entryFrames() int {
+	frames, want := suffixFrames(t, v), entryFrames
 	if c.Workload == "reap" {
-		return 1
+		want = 1
 	}
-	return entryFrames
+	switch tl := tails[c.Workload]; {
+	case storage.MarkSequence(g.record.Floor) == 0:
+		return fmt.Errorf("%w: record %d has no floor", errEntry, g.record.Epoch)
+	case c.Serve && !floorDue(t, v):
+		return fmt.Errorf("%w: record %d has no next_floor above its floor", errEntry, g.record.Epoch)
+	case frames < want:
+		return fmt.Errorf("%w: a suffix of %d frames, want at least %d", errEntry, frames, want)
+	case tl.need != nil && (!suffixHolds(t, v, tl.need) || suffixHolds(t, v, tl.avoid)):
+		return fmt.Errorf("%w: the suffix does not start between the tail's setup and its first op", errEntry)
+	}
+	return nil
 }
 
-// suffixFrames is the number of journal frames after the kept record.
 // suffixHolds reports whether a frame of the suffix holds mark.
 func suffixHolds(t *testing.T, v volume, mark []byte) bool {
 	t.Helper()
@@ -106,6 +111,7 @@ func suffixHolds(t *testing.T, v volume, mark []byte) bool {
 	return false
 }
 
+// suffixFrames is the number of journal frames after the kept record.
 func suffixFrames(t *testing.T, v volume) int {
 	t.Helper()
 	frames, rec := sourceFrames(t, v)
@@ -118,16 +124,28 @@ func suffixFrames(t *testing.T, v volume) int {
 	return n
 }
 
-// entryCase is the first child of a redo2 or redo3 case: killed before
-// command 104 applies, its frame durable, with seed 1 and 120 commands (a
-// floored record, a suffix of three frames, one present L0 entry and no
-// torn block, the same in repeated runs; a probe of seeds 1-4 and kill
-// points 40-119 chose it, where commit-pages#30 with SlowCommit varied
-// between one and five frames). Commit 7 adds payload-written entries.
+// entryCase is the first child of a redo2 or redo3 case, by default killed
+// before apply 104 with seed 1 and 120 commands: during op 34 (a create),
+// its frame durable, with the commits held from op 32 on. The kept record
+// is floored and the suffix holds writes to kept files with sums (three
+// present L0 entries) and the create, and tears no block. A tail's entry
+// holds from its first op of interest on.
 func entryCase(c crashCase) crashCase {
-	e := crashCase{Hook: failpoint.ApplyBeforeApply, Nth: 104, Arm: armLive, Seed: c.Seed, Ops: c.Ops, Reuse: true, Trim: true, Workload: c.Workload}
+	e := crashCase{Hook: failpoint.ApplyBeforeApply, Nth: 104, Arm: armLive, Seed: c.Seed, Ops: c.Ops, Reuse: true, Trim: true, Workload: c.Workload,
+		Lockstep: true, Hold: c.EntryHold, Interval: entryInterval}
 	if c.EntryHook != "" || c.EntryLabel != "" {
 		e.Nth = 1
+	} else if c.EntryNth == 0 {
+		e.Hold = 32
+	}
+	if t := tails[c.Workload]; t.need != nil {
+		e.Interval = tailInterval
+		if c.EntryHold == 0 {
+			e.Hold = len(t.setup) + c.Ops
+		}
+	}
+	if c.Serve {
+		e.Interval = tailInterval
 	}
 	if c.EntryHook != "" {
 		e.Hook = c.EntryHook
@@ -152,20 +170,23 @@ func (c crashCase) script() []op {
 // 4). A tail's setup (a create and a write at 0) runs before the seeded
 // script, so it is committed long before the kill; its ops of interest
 // run after it. A tail case runs with tailInterval, so the floor lags the
-// kill, and its entry must leave a suffix that holds the need bytes (the
-// first op of interest's data) and not the avoid bytes (the setup's;
-// entryFits):
+// kill, and its entry holds the commits from the first op of interest on:
+// its suffix holds the need bytes (that op's data) and not the avoid bytes
+// (the setup's; checkEntry):
 //   - truncate (T1, F5, T3): a partial write into block 0, then a cut down
 //     inside it, so the redo of the write meets the cut block (clause D);
 //   - extend (T2, R3): a write past the end, then a Truncate up;
 //   - gap (R5): a write past the end, leaving a gap above S_i;
-//   - writes (F4): two partial writes into one block.
+//   - writes (F4): two partial writes into one block;
+//   - grow (E1 after a Truncate up, task db5): a Truncate up, then two
+//     partial writes into one block of the grown range.
 var tails = map[string]tail{
 	"reap":     {ops: reapTail},
 	"truncate": setupThen("tr", bytes.Repeat([]byte("A"), 8192), op{Kind: "write", Name: "tr", Off: 100, Data: bytes.Repeat([]byte("B"), 50)}, op{Kind: "truncate", Name: "tr", Size: 1000}),
 	"extend":   setupThen("ex", bytes.Repeat([]byte("E"), 5000), op{Kind: "write", Name: "ex", Off: 9000, Data: bytes.Repeat([]byte("F"), 100)}, op{Kind: "truncate", Name: "ex", Size: 12000}),
 	"gap":      setupThen("gp", bytes.Repeat([]byte("G"), 100), op{Kind: "write", Name: "gp", Off: 6000, Data: bytes.Repeat([]byte("H"), 100)}),
 	"writes":   setupThen("tw", bytes.Repeat([]byte("W"), 5000), op{Kind: "write", Name: "tw", Off: 100, Data: bytes.Repeat([]byte("X"), 50)}, op{Kind: "write", Name: "tw", Off: 3000, Data: bytes.Repeat([]byte("Y"), 50)}),
+	"grow":     setupThen("gr", bytes.Repeat([]byte("J"), 100), op{Kind: "truncate", Name: "gr", Size: 9000}, op{Kind: "write", Name: "gr", Off: 5000, Data: bytes.Repeat([]byte("K"), 50)}, op{Kind: "write", Name: "gr", Off: 6000, Data: bytes.Repeat([]byte("L"), 50)}),
 }
 
 // tailInterval is a tail case's commit interval: 16 times intervalBytes.
@@ -179,10 +200,14 @@ type tail struct {
 }
 
 // setupThen is a tail: create name and write setup at 0 before the
-// seeded script, then ops (the first a write: its data is the need mark).
+// seeded script, then ops (the first write's data is the need mark).
 func setupThen(name string, setup []byte, ops ...op) tail {
 	pre := []op{{Kind: "create", Name: name}, {Kind: "write", Name: name, Data: setup}}
-	return tail{setup: pre, ops: ops, need: ops[0].Data, avoid: setup}
+	need := ops[0].Data
+	if need == nil {
+		need = ops[1].Data
+	}
+	return tail{setup: pre, ops: ops, need: need, avoid: setup}
 }
 
 // armOp is the op a live child arms its kill right before (-1: none):
@@ -287,6 +312,22 @@ type crashCase struct {
 	// at the hook during them. crash sets From, the first of them.
 	Serve bool
 	From  int
+	// Lockstep runs the child in step with its committer, and Hold, when
+	// set, is the op from whose first frame on commits are held (lockstep):
+	// the kept record, its floor and the suffix then depend on the script
+	// only (task db5).
+	Lockstep bool
+	Hold     int
+	// EntryHold is a redo2 or redo3 entry's Hold, for an entry moved by
+	// EntryHook, EntryNth or EntryLabel; 0 there holds nothing, and the
+	// suffix is what the last commit before the kill left.
+	EntryHold int
+	// RedoOp, when set, arms a redo2 case's kill inside the redo of that op
+	// of the suffix only (redo_op_test.go); crash sets AtFrame, its frame.
+	RedoOp  *op
+	AtFrame uint64
+	// Interval, when set, is this child's commit interval.
+	Interval int64
 	// Unverified, when set, checks the reopen's acceptance records (S6b
 	// rule 4): "none" (count 0), "some" (count >= 1), "D" (a clause D
 	// record among them) or "last" (the last redo reported from Meta).
@@ -497,7 +538,7 @@ func crash(t *testing.T, v volume, c crashCase) (reports, error) {
 		first = crashCase{Hook: "segment.after-create", Nth: c.CutNth, Arm: armLive, Seed: c.Seed, Ops: c.Ops}
 	}
 	if c.Arm == armRecover {
-		first = crashCase{Hook: failpoint.ApplyBeforeApply, Nth: c.CutNth, Arm: armLive, Seed: c.Seed, Ops: c.Ops, Reuse: true, Trim: c.Trim}
+		first = crashCase{Hook: failpoint.ApplyBeforeApply, Nth: c.CutNth, Arm: armLive, Seed: c.Seed, Ops: c.Ops, Reuse: true, Trim: c.Trim, Lockstep: true}
 		if c.Label == "create" {
 			first.Nth, first.Label = 1, "create" // E6: a Create's frame durable, not applied
 		}
@@ -525,6 +566,16 @@ func crash(t *testing.T, v volume, c crashCase) (reports, error) {
 			}
 			// The redo applies that frame: the model goes on after it.
 			child.From = rep.inFlight + 1
+			// In lockstep no P+3 overtakes the trim of P+2.
+			child.Lockstep = true
+		}
+		var target redoTarget
+		if i == len(children)-1 && c.RedoOp != nil {
+			var err error
+			if target, err = redoTargetOf(t, v, *c.RedoOp); err != nil {
+				return rep, err
+			}
+			child.AtFrame = target.frame
 		}
 		r, err := runChild(t, v, child)
 		switch {
@@ -538,8 +589,15 @@ func crash(t *testing.T, v volume, c crashCase) (reports, error) {
 		if err != nil || !r.killed {
 			return rep, err
 		}
-		if i == 0 && (c.Arm == armRedo2 || c.Arm == armRedo3) && !c.entryFits(t, v) {
-			return rep, errEntryShort
+		if child.AtFrame != 0 {
+			if err = target.reached(v); err != nil {
+				return rep, err
+			}
+		}
+		if i == 0 && (c.Arm == armRedo2 || c.Arm == armRedo3) {
+			if err = c.checkEntry(t, v); err != nil {
+				return rep, err
+			}
 		}
 		if c.ExpectEach != nil {
 			if err = c.ExpectEach(v, i+1); err != nil {
@@ -586,19 +644,12 @@ func ackedModel(ops []op, rep reports) (map[string][]byte, int, error) {
 
 // runCase runs one case end to end and returns its outcome.
 func runCase(t *testing.T, c crashCase, mutant bool) result {
-	var v volume
-	var rep reports
-	var err error
-	for try := 0; try < entryTries; try++ {
-		v = format(t, t.TempDir())
-		v.Reuse, v.Trim = c.Reuse, c.Trim
-		if tails[c.Workload].need != nil || c.Serve {
-			v.Interval = tailInterval
-		}
-		if rep, err = crash(t, v, c); !errors.Is(err, errEntryShort) {
-			break
-		}
+	v := format(t, t.TempDir())
+	v.Reuse, v.Trim = c.Reuse, c.Trim
+	if tails[c.Workload].need != nil || c.Serve {
+		v.Interval = tailInterval
 	}
+	rep, err := crash(t, v, c)
 	if err != nil {
 		return result{outFailed, err}
 	}

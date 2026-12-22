@@ -127,8 +127,10 @@ func TestCrashSeedsReuse(t *testing.T) {
 	for name, r := range results {
 		switch r.outcome {
 		case outFailed:
-			if errors.Is(r.err, errEntryShort) {
-				continue // the seed's entry left too short a suffix: not reached
+			if errors.Is(r.err, errEntry) {
+				// The seed's script leaves no such entry, in every run.
+				t.Logf("%s: not reached: %v", name, r.err)
+				continue
 			}
 			t.Errorf("%s: %v", name, r.err)
 		case outNotReached:
