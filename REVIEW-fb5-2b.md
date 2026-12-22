@@ -4,9 +4,7 @@
 > `origin/claude/fb5-checkpoint-producer`; new since round 1 (REVIEW-fb5-2.md):
 > a3666450, 894f70cc, 952ce066, c45147c1, 851d18c7. One blocking finding: a new
 > test fails under `-race`. No durability failure found. The N2 decision is
-> unsafe at the place the spec names. Report only: no code changed. INTERIM:
-> some mutants and simtest are still running.
-
+> unsafe at the place the spec names. Report only: no code changed.
 ## BLOCKING
 
 **B1. The branch fails its race run: `TestCheckpointAdmissionBound`
@@ -53,6 +51,7 @@ Ordered by weight. 1 to 3 should be settled before anything is wired.
    - `Quiescent()` in `cut`.
    - `context.WithTimeout(ctx, p.o.Drain)` with 30 s: the drain test asks for
      the error, not for the time.
+   - `CheckpointObservation.ChangesWaiting` is never set.
    - `create` without the directory sync, and a zero digest with a nonzero length.
 5. **Two stores on one directory still overwrite each other's pointer** (round 1,
    N10, second half). A stale store published over a newer checkpoint; the proof
@@ -77,7 +76,7 @@ Ordered by weight. 1 to 3 should be settled before anything is wired.
 | N9 restore generation | closed | `TestCheckpointStateRestoresFromBaselineArtifact` |
 | N10 lost `CURRENT` | closed; lock and mode are not (5) | `TestLostPointerIsNotANewStore` |
 | N11 eleven untested guards | closed: all eleven mutants are killed now | several |
-| N13 observation waits for the disk | mutants running | `TestCheckpointObservationWhileTheDiskHangs` |
+| N13 observation waits for the disk | closed | `TestCheckpointObservationWhileTheDiskHangs` |
 | N14 no `Red first:` | closed for three commits; see 6 | |
 
 ## The admission hold
@@ -161,7 +160,10 @@ the barrier's own hold. The rest of the merge from main was not reviewed here.
   journal: 0 issues.
 - Docs checks pass, except that this report is in no index (as in earlier reviews).
 - crap-check.sh is not available here.
-- Running: the last mutants; simtest without `-race`.
+- simtest without `-race`: pass (165 s). It did not run under `-race`.
+- 50 mutants of the fixes, the new guards and the eleven survivors of round 1:
+  the survivors are those of item 4. One was a no-op and two did not compile;
+  these three say nothing.
 
 ## Verdict
 
