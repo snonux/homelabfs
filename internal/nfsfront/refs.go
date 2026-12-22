@@ -389,6 +389,7 @@ func (s *Server) releaseAll(ctx context.Context, out []release) {
 // keepRef keeps the lookup reference a call acquired for id (found under
 // name in dir), or forgets it at once when the table does not keep it.
 func (s *Server) keepRef(ctx context.Context, cred fsapi.Cred, id, dir fsapi.ObjectID, name string) error {
+	s.sawEntry(id, dir, name)
 	extra, evicted := s.refs.keep(cred, id, nameKey{dir: dir, name: name})
 	s.releaseAll(ctx, evicted)
 	if !extra {
