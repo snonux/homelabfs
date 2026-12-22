@@ -102,6 +102,33 @@ func TestExerciseDryRunThenApply(t *testing.T) {
 	}
 }
 
+// The dry run rechecks the live guest: one that restarted, or is gone, since
+// its enrolment must not be reported as matching.
+func TestDryRunRefusesAChangedProcess(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(*cliRig)
+		want   string
+	}{
+		"other start": {func(r *cliRig) { r.put("lstart", "Tue Dec 22 10:11:13 2026\n") }, "changed since enrolment"},
+		"other pid": {func(r *cliRig) {
+			r.tamper = func(_, reply string) string { return strings.Replace(reply, "\nstate=4242\n", "\nstate=4343\n", 1) }
+		}, "changed since enrolment"},
+		"stopped": {func(r *cliRig) { r.put("vms/hfs-test0", stoppedRow) }, `"start" reported 0 times`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newCLI(t)
+			r.preflight()
+			c.change(r)
+			err := r.exercise(SystemClock{})
+			if !errors.Is(err, ErrPreflight) || !strings.Contains(err.Error(), c.want) || r.out.Len() != 0 {
+				t.Fatalf("err %v, output %q", err, r.out.String())
+			}
+			r.wantNoStop()
+		})
+	}
+}
+
 func TestExerciseEndsUnknown(t *testing.T) {
 	for name, c := range map[string]struct {
 		file  string
