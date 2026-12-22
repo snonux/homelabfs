@@ -1,0 +1,99 @@
+package fencebroker
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/fencebroker/codec"
+	"git.buetow.org/homelabfs/internal/journal/record"
+)
+
+// StoreRig runs the broker with the package's fakes over another Store.
+type StoreRig struct {
+	r   *rig
+	cfg Config
+}
+
+// NewStoreRig returns a rig whose VM exits after one observation.
+func NewStoreRig(t testing.TB) *StoreRig {
+	r := newRig(t)
+	r.exec.exitAfter = 1
+	return &StoreRig{r: r, cfg: r.config()}
+}
+
+// Allowlist is the rig's allowlist.bin.
+func (s *StoreRig) Allowlist() []byte { return allowlistBytes(s.r.t) }
+
+// Request is a stop request for the first VM.
+func (s *StoreRig) Request() []byte { return encode(s.r.t, request(s.r.t, 0, 0x5a)) }
+
+// RequestOn is a stop request with its own nonce for launch l of VM index vm.
+func (s *StoreRig) RequestOn(vm byte, l codec.NodeLaunch, nonce byte) []byte {
+	q := request(s.r.t, vm, nonce)
+	q.Target.Launch = l
+	return encode(s.r.t, q)
+}
+
+// VM and Old are the enrolled VM with index i and its first launch.
+func (s *StoreRig) VM(i byte) record.UUID       { return uid(0x10 + i) }
+func (s *StoreRig) Old(i byte) codec.NodeLaunch { return oldLaunch(i) }
+func (s *StoreRig) Fresh(n byte) codec.NodeLaunch {
+	return codec.NodeLaunch{Node: uid(0x20), Incarnation: uid(0xb0 + n), Launch: uid(0xc0 + n)}
+}
+
+// Host replaces the simulated host by one with running VMs. A signalled VM
+// exits after one observation, or never; loseReplies loses the next replies.
+func (s *StoreRig) Host(hang bool, loseReplies int) {
+	s.r.exec.vms = map[record.UUID]*vmState{}
+	s.r.exec.exitAfter, s.r.exec.loseStopReply = 1, loseReplies
+	if hang {
+		s.r.exec.exitAfter = -1
+	}
+}
+
+// Elapsed and Advance read and move the broker clock.
+func (s *StoreRig) Elapsed() time.Duration  { return s.r.clock.Now().Sub(t0) }
+func (s *StoreRig) Advance(d time.Duration) { s.r.clock.Advance(d) }
+
+// Authorize records l as the recovery launch of the first VM.
+func (s *StoreRig) Authorize(l codec.NodeLaunch) error {
+	return s.r.b.AuthorizeRecoveryLaunch(s.r.t.Context(), uid(0x10), l, recovery)
+}
+
+// VerifyOn checks a completed result that stopped launch l.
+func (s *StoreRig) VerifyOn(res Result, l codec.NodeLaunch) error {
+	return verifier(s.r.t, s.r).Verify(fenceAtt(res, l))
+}
+
+// Target is the VM and launch that Request fences.
+func (s *StoreRig) Target() (record.UUID, codec.NodeLaunch) { return uid(0x10), oldLaunch(0) }
+
+// Start is a broker process start over store.
+func (s *StoreRig) Start(store Store) *Broker {
+	s.r.t.Helper()
+	b, err := s.TryStart(store)
+	if err != nil {
+		s.r.t.Fatal(err)
+	}
+	return b
+}
+
+// TryStart is Start for a store that may be refused.
+func (s *StoreRig) TryStart(store Store) (*Broker, error) {
+	s.r.exec.store, s.cfg.Store = store, store
+	b, err := New(s.cfg)
+	s.r.b = b
+	return b, err
+}
+
+// Context is the test's context.
+func (s *StoreRig) Context() context.Context { return s.r.t.Context() }
+
+// Stops counts the stops sent to the fake host.
+func (s *StoreRig) Stops() int { return s.r.exec.stopCalls }
+
+// Verify checks a completed result as the takeover side does.
+func (s *StoreRig) Verify(res Result) error {
+	return verifier(s.r.t, s.r).Verify(fenceAtt(res, oldLaunch(0)))
+}

@@ -144,12 +144,12 @@ pins and a read-only broker store; with a pin or the store missing it is
 the refusing default. No key selects it (D11).
 
 **Off by default, and not reachable in the daemon:** the daemon has no
-broker store (the file store is broker task W9), so it builds no pinned
+broker store (the file store of 8b5 exists, nothing opens it), so it builds no pinned
 verifier and still has no guard source (`ErrNoGuardSource`). Every start
 with the boot-gate key therefore still refuses outside tests, and the apply
 key's code below is reached only through test seams.
 
-Steps that wait for the broker's file store and signing side (task W9): C6
+Steps that wait for the broker process and its signing side (task W9): C6
 (the activation controller needs a broker store for the verifier and the
 guard, a broker-signed approval and `Exclusion`), C7 (admission and
 revocation run on the activated registry and use LaunchEvidence), C8 (exit
