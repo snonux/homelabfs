@@ -209,7 +209,7 @@ NFS task because removing frozen 9p code reduces the later test burden.
 | `m55` | Core: no full catalog copy per commit | `n55` |
 | `k55` | Core: journal trim; blocks every canary, not this gate | `f55`, `n55` |
 | `h55` NFS12 | Bounded handle cache in the front end ([result](NFS12-result.md)) | `755` |
-| `955` NFS6 | Mount options and guarantees, two clients | `555`, `655`, `755`, `f55` |
+| `955` NFS6 | Mount options and guarantees, two clients ([result](NFS6-result.md): script ready, not measured) | `555`, `655`, `755`, `f55` |
 | `n65` | NFS7 serve-lifetime locking and stale-heartbeat fix | existing branch; fresh review, then merge |
 | `a55` NFS7 | Lab network, tools, rollback | W6 onward: `n65` |
 | `b55` NFS8 | The guest gate on f3 and Rocky | `855`, `955`, `a55`, `e55`, `f55`, `g55`, `h55`, `i55`, `l55`, `m55`, `n65` |
