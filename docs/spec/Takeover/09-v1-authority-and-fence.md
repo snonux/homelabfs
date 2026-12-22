@@ -4,7 +4,7 @@
 > lines 3572-4001 of the old single file, moved unchanged except rebased links
 > (task v55). **When:** for the fixed-owner v1 appendix: authority scope,
 > explicit serving authority and the native-vm-stop-v1 fence policy (SN18,
-> SN19). **Sections:** Appendix: scoped fixed-owner v1 design and evidence;
+> SN19, and the SSH executor and enrolment of s15). **Sections:** Appendix: scoped fixed-owner v1 design and evidence;
 > Authority and transition scope; Explicit serving authority; no clock lease
 > assumption; Approved isolated fence policy: native-vm-stop-v1. This summary
 > is not normative; the text below decides.
@@ -16,7 +16,8 @@ The remainder records the `eq3`/`gq3`/transaction-composition design in its orig
 fixed-owner representation. Its normal role, majority and one-stream clauses are
 historical scope, not exceptions to the all-origin contract above. The narrow
 native fence policy is retained as an applicable policy constraint; its controller
-and broker remain unimplemented. Record names and v1 model results below must not
+remains unimplemented, and its broker exists only in parts
+([status](#ssh-executor-and-enrolment-s15)). Record names and v1 model results below must not
 be advertised as all-origin report/selection implementations or proofs.
 Exception: the controller rules that
 [RC02](05-rc04-generations-rc02-entry.md#which-v1-controller-rules-stay-normative) lists as normative.
@@ -24,7 +25,9 @@ Exception: the controller rules that
 Status: design contract for `eq3`, 2026-10-28. Paul approved the narrow graceful
 native VM-only `native-vm-stop-v1` fence policy below. Policy approval does not
 authorize installation, a VM lifecycle window or a disruptive test run.
-The controller, fence broker and its attestations are unimplemented. The bounded
+The controller is unimplemented. The fence broker's machine, codecs and SSH
+executor exist as code that nothing runs; no attestation was ever made on a
+host. The bounded
 `gq3` model below complements `fq3` normal commitment; wider unmodeled protocol
 obligations and `lv3` implementation/validation remain gates. This
 document establishes no working automatic failover or production fence authority.
@@ -220,7 +223,8 @@ recovery. A replicated old guard/VM snapshot cannot restore authority.
 Decided 2026-12-13 under the owner's delegation; the owner may override. This
 pins the `lv3` prerequisites above. It grants no installation, credential,
 enrollment or VM action. `internal/fencebroker/codec` implements the codecs and
-the verifier; the broker machine and executor are separate work (SN19, W9).
+the verifier; the broker machine is SN19 and the executor
+[s15](#ssh-executor-and-enrolment-s15).
 
 **Mechanism.** `native-vm-stop-v1` has mechanism UUID
 `31562d83-ba9a-477d-9c71-404bc8fa4b76`. The journal FENCE `mechanism` field
@@ -347,8 +351,9 @@ state and tombstone record bytes.
 
 Decided 2026-12-13 under the owner's delegation; the owner may override.
 `internal/fencebroker` implements this machine over an `Executor` interface
-(graceful stop, supervisor observation) and a `Store` interface; the SSH
-executor, file store and enrolment preflight are W9. It grants no lab action.
+(graceful stop, supervisor observation) and a `Store` interface. The SSH
+executor and enrolment preflight are [s15](#ssh-executor-and-enrolment-s15);
+the file store is open. It grants no lab action.
 
 **Admission.** Before any durable action the broker refuses: any profile other
 than native direct-FUSE (shared canary, Rocky/9p probe and guest-plus-host are
@@ -425,14 +430,80 @@ attestations bound to the earlier revision stop verifying; the run records its
 close before any rejoin. A missing or corrupt tombstone for a VM with a guarded
 operation is a manual incident: admission and the guard step refuse with an
 incident audit record instead of writing a fresh tombstone. The policy's
-external evidence copy of the tombstone is W9 work; this machine keeps only the
+external evidence copy of the tombstone is open; this machine keeps only the
 host-local store copy.
+
+### SSH executor and enrolment (s15)
+
+Decided 2026-12-22 under the owner's delegation; the owner may override.
+`internal/fencebroker/sshexec` implements the `Executor`, the enrolment
+preflight and the isolated exercise (`cmd/hfs-fence`,
+[runbook](../../lab/Fence-exercise.md)). It has been tested against fakes only,
+the daemon does not import it, and it grants no lab action.
+
+**Path.** The client sends one line to a root-owned helper on f3 behind an SSH
+forced command, with f3's pinned host key and no ssh configuration, agent,
+forwarding or multiplexing. The helper knows `inspect`, `arm`, `stop` and
+`observe`, only for `hfs-test0..2` in datastore `hfslab`. It cannot start,
+reset or power off a VM. A reply counts only if ssh exits 0 in time and the
+reply carries this call's token, the pinned helper digest and the closing
+line. Everything else is no answer, which is never evidence about the VM.
+
+**Launch identity.** Name, VM UUID, config digest, host boot (`kern.boot_id`,
+never a clock), bhyve pid and process start, the run's launch UUID and the
+enrolled launch guard. The helper checks all of them against the live host,
+under `lockf`, before each `vm stop`. Each counted attempt runs at most one
+`vm stop`; vm-bhyve 1.7.5 sends SIGTERM twice within it, one second apart.
+
+Limits of that check, until a launch guard exists:
+
+- `vm stop` looks the process up again by name. A guest that restarts between
+  the check and the signal can get the signal in its new launch. The target is
+  still only that lab guest, and the new launch is never reported as stopped.
+- `lockf` serialises the helper's own calls only, not `vm` commands of others.
+- `vm stop` succeeds even when it finds no process, so an accepted stop does
+  not show that a signal was sent. Only the observation counts.
+
+**Supervision.** `arm` starts a detached `pwait -v` on the enrolled bhyve
+process while it runs and checks the identity again once the waiter sleeps in
+`kqread`. Only that waiter's exit event is an exit. A process that is merely
+missing, a lost supervisor or a rebooted host stays unproven for good, and an
+exit status other than 1 (guest power-off) is refused: 0 is a reboot, which
+vm-bhyve restarts. No domain means no process and no `/dev/vmm` context of
+that name; no replacement means no process and `Stopped` in `vm list`. Any
+process that has the name as a whole word counts, whatever its title looks like
+(`bhyve: NAME (bhyve)`, `N: NAME (N)`), except the helper's own. A failing
+`ps`, `vm list` or `ls` is no answer.
+
+**Rocky.** Enrolment, `arm` and `stop` refuse while a process, a vmm context
+or `vm list` shows `rocky` as anything but stopped, and while any `hfs-zq3-*`
+process or context exists: a direct launch holds Rocky's disk although
+`vm list` says `Stopped`.
+
+**Enrolment.** The preflight is read-only. It refuses unless each guest runs
+with 2G in `hfslab` without autostart, Rocky is stopped, every identity is
+present, and the operator supplied node, cluster, incarnation and launch UUIDs
+and stated that all clients run inside the guests. A disk identity is SHA-256
+of `HFS native-vm-stop-v1 disk`, NUL, the guest dataset GUID in decimal, NUL,
+the file name, NUL and the inode number in decimal. The preflight can write
+the matching `allowlist.bin`. The policy also asks the preflight to
+demonstrate management access while the guests are partitioned. It does not do
+that yet; the path uses only f3's own SSH, but this stays open.
+
+**Launch guard, not available yet.** No vm-bhyve launch path calls the broker's
+`CheckLaunch`. The helper therefore reports `launch_guard=none` and the
+`Executor` refuses such an enrolment. An enrolment that claims a guard is
+refused by the host on every call, unless the guard is the host's own. So by the restart-inhibition row above
+the policy stays unavailable. The exercise may run without the guard; its
+result always says `fence_proof: false`. The guard, the file store with the
+external tombstone copy, the collateral inventory, the partition demonstration
+and the broker process remain open.
 
 ### Profiles and reserved decisions
 
 | Profile/choice | Decision and limitation |
 |---|---|
-| Native direct-FUSE test clients entirely inside an enrolled guest | Paul approved the graceful whole-VM policy above; implementation and `lv3` evidence remain pending. Hung/paused guests can prevent progress. All F01/F02 safety assertions still require blocked promotion in that case; successful failover is not promised. |
+| Native direct-FUSE test clients entirely inside an enrolled guest | Paul approved the graceful whole-VM policy above; the implementation is partial and `lv3` evidence remains pending. Hung/paused guests can prevent progress. All F01/F02 safety assertions still require blocked promotion in that case; successful failover is not promised. |
 | Native hard-stop alternative | A separate proposal could allow terminating only a verified disposable bhyve launch after the graceful deadline, positively proving execution stopped and retaining the guard. This could cover paused-VM progress, but adds abrupt power-loss/data-recovery risk and requires a revised policy and explicit approval. It is not enabled by this document or ordinary run flags. |
 | Shared f3s canary or existing Rocky/9p probe | Bounded non-disruptive smoke only. No grant to stop Rocky, r0–r2, production guests, physical hosts or shared power. Automatic takeover/cache-fence capability stays unpublished. Guest-only fencing is insufficient when a stale host daemon/local client remains able to serve. |
 | Isolated guest-plus-host/9p deployment | Future supported profile must enroll every host and guest execution/cache domain with independently reachable control and positive exclusion proof. No actual physical power/console route is selected or presumed from IQ. It remains blocked until a separate isolated target inventory, concrete mechanism, approval and evidence exist. |
