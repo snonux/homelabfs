@@ -25,6 +25,7 @@
 - [docs/NFS3-result.md](NFS3-result.md) (M): Result of NFS3: commit before reply, duplicate cache, crash tests, NFS1-F1 and G8 (task 655).
 - [docs/NFS4-result.md](NFS4-result.md) (M): Result of NFS4, handles, not-serving answers and revocation fencing (task 755).
 - [docs/NFS5-result.md](NFS5-result.md) (M): Result of NFS5, the off-by-default daemon keys and nfs-serve command (task 855).
+- [docs/NFS6-result.md](NFS6-result.md) (M): NFS6, the Linux mount profile, its guarantees and limits, and the script that measures it (task 955).
 - [docs/Kubernetes-and-migration.md](Kubernetes-and-migration.md) (S): Canary volume publication on k3s, pod placement and scope limits.
 - [docs/Filesystem-semantics.md](Filesystem-semantics.md) (S): File operations, permissions and f3s workload compatibility.
 - [docs/Canary-patterns.md](Canary-patterns.md) (M): Five representative synthetic canary workload patterns.

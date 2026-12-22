@@ -514,7 +514,7 @@ cross-host result.
 | Sub-step | Clients | Workload (`nfs7-client.py`) | Expected | STOP |
 |---|---|---|---|---|
 | a fsync | 1, then 2 | 64 writes of 4 KiB, each `fsync`, latency each; clean stop, new lifetime, `O_DIRECT` read via `mnt-b` | SHA-256 equal after restart | data differs |
-| b mmap | 1 | 4 MiB file, `MAP_SHARED`, 1 byte per 4 KiB page, `msync(MS_SYNC)` (`mmap.flush()`), 8 rounds, time each; `O_DIRECT` read via `mnt-b` | each round visible after its msync; times recorded (G5's later bound) | content differs, a round > 60 s |
+| b mmap | 1 | 4 MiB file, `MAP_SHARED`, 1 byte per 4 KiB page, `msync(MS_SYNC)` (`mmap.flush()`), 8 rounds, time each; `O_DIRECT` read via `mnt-b`. **Exception to the 400: 577 real mutations** (576 WRITEs of 64 KiB, measured in [NFS6](../NFS6-result.md#6-findings) F2; the client counts 105 for 1 MiB I/O); accepted because `m55` fixed NFS11-F1 and all three profiles passed it off the lab | each round visible after its msync; times recorded (G5's later bound) | content differs, a round > 60 s |
 | c locks | 1 | in `mnt-a` only, two processes: `flock` exclusive conflict (`LOCK_NB` → `EWOULDBLOCK`), `fcntl` byte-range conflict, release, the other takes it | conflicts seen; no lock RPC (`nolock`) | a conflict not seen |
 | d SQLite WAL | 1 | `sqlite3`, `journal_mode=WAL`, `synchronous=FULL`, 50 transactions of 10 rows, checkpoint, close; clean stop, new lifetime, `PRAGMA integrity_check` | `ok`, 500 rows | not `ok`, wrong count |
 | e rename | 1, then 2 | rename in a directory, across directories, over an existing file; `mnt-a` renames, `mnt-b` times until the new name resolves and the old gives `ENOENT` | names right; delay measured | wrong content |
@@ -583,7 +583,7 @@ No login: clean `vm stop rocky`, restore the byte copy, start. Each action is re
 | f3 filter | a pf anchor only if one is already hooked in; no main-ruleset edit, no global sysctl | f3's firewall is production configuration. Without pf, f3 still accepts packets for 172.31.254.1 arriving on its LAN interface (weak host model, forwarding 0 does not stop that); isolation then rests on the daemon's one-client, reserved-port check |
 | Rocky filter | own nftables table at priority -300, runtime only | final drop before k3s rules |
 | Port, volume | `32049`; 64 MiB per volume under `/var/tmp/hfs-nfs7-<run>/`, synthetic data | NFS5 rule, `nfsbudget` default; no new dataset |
-| Lifetimes | fresh per sub-step, < 400 mutations | margin to NFS11-F1 (fixed by `m55`) |
+| Lifetimes | fresh per sub-step, < 400 mutations (W8-b: 577, see W8) | margin to NFS11-F1 (fixed by `m55`) |
 | W5 | `hfs-test0` alone, Rocky stopped; a failure stops W6-W8 | memory; FreeBSD `FIONWRITE` |
 | Hard mounts | 865's fail-for-good, refuse-all and drill hold; progress = completed operations or non-JUKEBOX replies; caps per step | §5 |
 | Workload user | root inside the namespace | volume root 0700 (NFS5 gap); permissions are G2 (`b55`) |
