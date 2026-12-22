@@ -723,7 +723,8 @@ class Serve(unittest.TestCase):
     def during_held_tick(self, *args, need_tick=True):
         """ARGS (an --apply action) while a dead-man tick is held after its
         heartbeat read: the tick goes on once the action has ended (no lock)
-        or waits for the lock; then a second hold proves that tick ended.
+        or waits for the lock; then two more holds prove that this tick and
+        the first full one after the action have ended.
         need_tick=False: with no dead-man left to hold, ARGS runs alone."""
         held = self.hold_tick()
         self.assertTrue(held or not need_tick, 'no dead-man tick to hold')
@@ -734,8 +735,12 @@ class Serve(unittest.TestCase):
             time.sleep(0.02)
         self.let_go()
         self.assertEqual(p.wait(timeout=60), 0, out.read_text())
-        if self.hold_tick():
-            self.let_go()
+        # Twice: the first hold proves only that the held tick ended. The next
+        # tick is the first that reads what ARGS left behind (a stale heartbeat
+        # after --restart, say), and it has ended once a third can be held.
+        for _ in range(2):
+            if self.hold_tick():
+                self.let_go()
         return out.read_text()
 
     def sv(self, *args, **kw):
