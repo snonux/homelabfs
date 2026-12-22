@@ -9,7 +9,39 @@ import (
 	ckpt "git.buetow.org/homelabfs/internal/checkpoint/closure"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/snapshot/barrier"
 )
+
+// SnapshotEvidence supplies what A cannot derive itself. Streams returns the
+// verified durable prefix of every other stream in the closure's obligation
+// inventory; Meta the checkpoint's artifacts for the joined view; Publish
+// makes the encoded manifest durable under its digest. No production source
+// exists yet (the checkpoint producer is task fb5).
+type SnapshotEvidence interface {
+	Streams(ctx context.Context, cut SnapshotCut) ([]ckpt.Stream, error)
+	Meta(ctx context.Context, view ckpt.View) (ckpt.Meta, error)
+	Publish(ctx context.Context, digest record.Hash, manifest []byte) error
+}
+
+// SnapshotCapturer captures the closure of one install at its closed gate.
+func (r *Replication) SnapshotCapturer(generation uint64, e SnapshotEvidence) barrier.Capturer {
+	return barrier.ClosureCapturer{Publish: e.Publish, View: func(ctx context.Context, id record.UUID) (ckpt.View, ckpt.Meta, error) {
+		cut, err := r.SnapshotCut(ctx, generation, id)
+		if err != nil {
+			return ckpt.View{}, ckpt.Meta{}, err
+		}
+		others, err := e.Streams(ctx, cut)
+		if err != nil {
+			return ckpt.View{}, ckpt.Meta{}, err
+		}
+		view, err := cut.View(others)
+		if err != nil {
+			return ckpt.View{}, ckpt.Meta{}, err
+		}
+		meta, err := e.Meta(ctx, view)
+		return view, meta, err
+	}}
+}
 
 // maxSnapshotOwnBytes bounds what a capture reads of A's own stream into
 // memory; a longer stream fails the capture.

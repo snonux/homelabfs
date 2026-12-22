@@ -50,7 +50,7 @@ func hasW1Key(c Config) bool {
 	return c.AllOriginReadiness || c.AllOriginPromises || c.AllOriginPromiseGeneration != "" || len(c.AllOriginEtcdEndpoints) > 0 ||
 		c.AllOriginEtcdCA != "" || c.AllOriginEtcdCert != "" || c.AllOriginEtcdKey != "" || c.AllOriginAdmin || c.AllOriginTransition || c.AllOriginAcceptLoss ||
 		c.AllOriginAdminPolicy != "" || c.AllOriginEmergency || c.AllOriginEmergencyControl != "" ||
-		c.AllOriginEmergencyBootGate || c.AllOriginEmergencyLaunchID != "" || c.AllOriginEmergencyApply
+		c.AllOriginEmergencyBootGate || c.AllOriginEmergencyLaunchID != "" || c.AllOriginEmergencyApply || c.AllOriginSnapshotHolder != ""
 }
 
 // checkW1Keys validates the W1 keys. It runs after checkAllOrigin's own
@@ -75,6 +75,8 @@ func checkW1Keys(c Config, statusOnly bool) error {
 		return fmt.Errorf("all_origin_emergency_launch_id requires all_origin_emergency_boot_gate")
 	case c.AllOriginEmergencyApply && !c.AllOriginEmergencyBootGate:
 		return fmt.Errorf("all_origin_emergency_apply requires all_origin_emergency_boot_gate")
+	case c.AllOriginSnapshotHolder != "" && (!c.AllOriginAdmin || !validHolder(c.AllOriginSnapshotHolder)):
+		return fmt.Errorf("all_origin_snapshot_holder requires all_origin_admin and 1 to 255 printable ASCII bytes")
 	case c.AllOriginPromiseGeneration != "" && !c.AllOriginPromises:
 		return fmt.Errorf("all_origin_promise_generation requires all_origin_promises")
 	case etcd && !c.AllOriginPromises:
@@ -135,7 +137,8 @@ func checkPrivateKeyFile(name string) error {
 // the authority file, the role state and a carrier, and nothing else.
 // grants is nil unless the etcd keys are set.
 func serveReplication(c Config, roles *normalnode.RoleConfig, grants promise.GrantReader) normalnode.ReplicationConfig {
-	r := normalnode.ReplicationConfig{Enabled: true, AuthorityFile: c.AllOriginAuthority, Roles: roles, Carrier: &normalnode.CarrierOptions{}}
+	r := normalnode.ReplicationConfig{Enabled: true, AuthorityFile: c.AllOriginAuthority, Roles: roles, Carrier: &normalnode.CarrierOptions{},
+		SnapshotGate: c.AllOriginSnapshotHolder != ""}
 	if c.AllOriginReadiness {
 		r.Readiness = &normalnode.ReadinessOptions{}
 	}
@@ -174,7 +177,7 @@ func grantReader(client *coord.Client) promise.GrantReader {
 // all_origin_admin is set. Status names the node and no volume (the serve
 // path serves no filesystem); readiness and transition are admitted only
 // with their keys. The target generation is this lifetime's incarnation.
-func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, installed *hostreg.Installed, boot *hostreg.Boot) (_ *adminService, retErr error) {
+func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, installed *hostreg.Installed, boot *hostreg.Boot, snapshot *snapshotServe) (_ *adminService, retErr error) {
 	if !c.AllOriginAdmin {
 		return nil, nil
 	}
@@ -199,6 +202,9 @@ func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, insta
 	}
 	if c.AllOriginTransition {
 		config.Transition = node.AdminTransitions
+	}
+	if snapshot != nil {
+		config.Snapshot = snapshot
 	}
 	if err := applyAdminPolicy(c, &config, a, installed); err != nil {
 		return nil, err

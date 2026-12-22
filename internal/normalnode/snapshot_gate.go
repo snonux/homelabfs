@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -13,7 +14,7 @@ import (
 )
 
 // The closure gate of the snapshot barrier (task 9b5;
-// docs/spec/Backup-policy/04-daemon-wiring.md). It exists only with
+// docs/spec/Backup-policy/03-stale-clients-restore-sn09-sn10.md). It exists only with
 // ReplicationConfig.SnapshotGate; without it no request is checked.
 //
 // Admission is one point: Replication.Request, inside the stream lock, is the
@@ -266,4 +267,23 @@ func (r *Replication) snapshotClosure(generation uint64, id record.UUID) (*closu
 		return nil, fmt.Errorf("%w: no role state attached", ErrNotReady)
 	}
 	return r.roles.closureFor(hash)
+}
+
+// SnapshotConflict reports why no barrier may start under the installed
+// authority (barrier.Config.Conflict): this node is not a ready A with a READY
+// session to B, or a transition over the closure has not reached SERVING.
+func (n *Node) SnapshotConflict() error {
+	if err := n.repl.OwnerOriginReady(); err != nil {
+		return err
+	}
+	id, _, _ := n.repl.InstalledAuthority()
+	n.mu.Lock()
+	attached := slices.Clone(n.transitions)
+	n.mu.Unlock()
+	for _, a := range attached {
+		if s := a.source.Status(); a.closure == id && s.State != "SERVING" {
+			return fmt.Errorf("normalnode: a transition over the closure is %s", s.State)
+		}
+	}
+	return nil
 }

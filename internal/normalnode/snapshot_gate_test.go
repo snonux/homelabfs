@@ -250,17 +250,42 @@ func TestSnapshotCutCaptures(t *testing.T) {
 			t.Fatalf("%s: view accepted", name)
 		}
 	}
-	v, err := cut.View([]ckpt.Stream{other})
-	if err != nil {
-		t.Fatal(err)
+	e := &fakeEvidence{streams: []ckpt.Stream{other}}
+	c, err := g.a.SnapshotCapturer(g.in.Generation, e).Capture(t.Context(), g.id)
+	if err != nil || len(c.Cuts) != 1 || c.Cuts[0].Selected != cut.Cut || len(c.Floors) != 2 || c.Checkpoint != e.digest || e.digest == (record.Hash{}) {
+		t.Fatalf("capture: %+v, published %x, %v", c, e.digest, err)
 	}
+	if m, err := record.DecodeClosureCheckpoint(e.manifest); err != nil || m.Cut != cut.Cut {
+		t.Fatalf("published manifest: %+v %v", m.Cut, err)
+	}
+	e.fail = errors.New("not durable")
+	if _, err := g.a.SnapshotCapturer(g.in.Generation, e).Capture(t.Context(), g.id); !errors.Is(err, e.fail) {
+		t.Fatalf("capture without a published manifest: %v", err)
+	}
+}
+
+// fakeEvidence is the checkpoint producer the daemon does not have yet.
+type fakeEvidence struct {
+	streams  []ckpt.Stream
+	fail     error
+	digest   record.Hash
+	manifest []byte
+}
+
+func (e *fakeEvidence) Streams(context.Context, SnapshotCut) ([]ckpt.Stream, error) {
+	return e.streams, nil
+}
+
+func (e *fakeEvidence) Meta(context.Context, ckpt.View) (ckpt.Meta, error) {
 	h := record.Hash{1}
-	c, err := barrier.ClosureCapturer{View: func(context.Context, record.UUID) (ckpt.View, ckpt.Meta, error) {
-		return v, ckpt.Meta{Checkpoint: record.UUID{0x0c}, Baseline: record.ArtifactRef{Name: "baseline", Length: 1, SHA256: h, ChunkSize: record.ClosureChunkSize, ChunkRoot: h}, Catalog: h, Payload: h, Ledgers: h}, nil
-	}}.Capture(t.Context(), g.id)
-	if err != nil || len(c.Cuts) != 1 || c.Cuts[0].Selected != cut.Cut || len(c.Floors) != 2 {
-		t.Fatalf("capture: %+v %v", c, err)
+	return ckpt.Meta{Checkpoint: record.UUID{0x0c}, Baseline: record.ArtifactRef{Name: "baseline", Length: 1, SHA256: h, ChunkSize: record.ClosureChunkSize, ChunkRoot: h}, Catalog: h, Payload: h, Ledgers: h}, nil
+}
+
+func (e *fakeEvidence) Publish(_ context.Context, digest record.Hash, manifest []byte) error {
+	if e.fail == nil {
+		e.digest, e.manifest = digest, manifest
 	}
+	return e.fail
 }
 
 // originStream reads role's durable origin stream from its journal.
