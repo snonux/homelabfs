@@ -229,12 +229,23 @@ func Answered(err error) bool {
 	return errors.As(err, &e) && e.Reason != reasonUnreachable && e.Reason != reasonDeadline
 }
 
+// OutcomeKnown reports whether a call's error, nil included, also settles what
+// the call did: nothing of it can take effect later. Every answer does so, except
+// that of a host whose record store failed: its last write may be there after a
+// restart of the daemon.
+func OutcomeKnown(err error) bool {
+	var e *Error
+	return Answered(err) && (!errors.As(err, &e) || e.Reason != reasonRecordsFailed)
+}
+
 // ReasonViewNotAllowed is the refusal of a view outside the allowlist.
 const ReasonViewNotAllowed = "view-not-allowed"
 
 const (
 	reasonUnreachable = "host-unreachable"
 	reasonDeadline    = "host-deadline"
+
+	reasonRecordsFailed = "records-failed"
 )
 
 // broken is a call whose outcome is unknown.

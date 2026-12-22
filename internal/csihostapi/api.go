@@ -279,7 +279,9 @@ func (e *Error) Error() string { return "csihostapi: " + string(e.Code) + ": " +
 //
 // ctx ends at the request's deadline, never because the caller went away or
 // the server stops. After it ends the Backend must return soon, but must first
-// finish a durable step it has begun.
+// finish a durable step it has begun. Once Stage has returned, nothing of it may
+// create a stage later: the node service stores that conclusion. The exception is
+// csirecord.ErrFailed (records-failed), after which a restart can show the stage.
 //
 // An error is an *Error with a stable reason, or wraps one of the errors of
 // internal/csirecord or internal/coord. Anything else is reported to the
@@ -306,7 +308,7 @@ var backendErrors = []struct {
 	code   Code
 	reason string
 }{
-	{csirecord.ErrFailed, CodeInternal, "records-failed"},
+	{csirecord.ErrFailed, CodeInternal, reasonRecordsFailed},
 	{csirecord.ErrCorrupt, CodeInternal, "records-corrupt"},
 	{csirecord.ErrNoRecords, CodeInternal, "records-missing"},
 	{coord.ErrDenied, CodeInternal, "claim-store-denied"},

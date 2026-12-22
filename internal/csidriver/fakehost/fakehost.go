@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/csihostapi"
@@ -85,7 +86,7 @@ func New(t testing.TB, claims *csirecord.MemoryClaims, worker string, store byte
 	if err := csirecord.Create(context.Background(), fs, ID(1), ID(store), worker); err != nil {
 		t.Fatal(err)
 	}
-	h := &Host{t: t, fs: fs, claims: claims, server: server, faults: map[csihostapi.Operation][]Fault{},
+	h := &Host{t: t, fs: &recordFS{FS: fs}, claims: claims, server: server, faults: map[csihostapi.Operation][]Fault{},
 		auth: csirecord.Authority{Incarnation: ID(store + 100), Epoch: 1, Closure: strings.Repeat("ab", 32)}}
 	h.open()
 	return h
@@ -111,6 +112,27 @@ func (h *Host) Restart() {
 	defer h.mu.Unlock()
 	h.auth.Incarnation[1]++
 	h.open()
+}
+
+// FailRecords makes the next write of the record file fail after its rename: the
+// store knows no outcome and refuses everything until Restart, which finds the
+// new record.
+func (h *Host) FailRecords() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.fs.(*recordFS).fail.Store(true)
+}
+
+type recordFS struct {
+	vfs.FS
+	fail atomic.Bool
+}
+
+func (f *recordFS) SyncDir(ctx context.Context, name string) error {
+	if f.fail.Swap(false) {
+		return errors.New("broken disk")
+	}
+	return f.FS.SyncDir(ctx, name)
 }
 
 // Transition changes the export authority within the same daemon.

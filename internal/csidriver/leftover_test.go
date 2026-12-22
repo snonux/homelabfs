@@ -637,3 +637,32 @@ func TestNodeIntentIsSynced(t *testing.T) {
 		t.Fatalf("synced %v", synced)
 	}
 }
+
+// rb5: a host whose record store failed does not know whether it staged. After
+// the daemon's restart the stage is there, and other views of the volume wait
+// for its end.
+func TestNodeFailedRecordsAreNoOutcome(t *testing.T) {
+	other := view{volA, "music-state"}
+	for name, restart := range map[string]bool{"same driver": false, "driver restart": true} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.host.FailRecords()
+			r.want(r.stage(viewA), codes.Unavailable, "records-failed")
+			r.ok(r.unstage(viewA)) // the failed store shows no stage
+			r.ok(r.unstage(viewB)) // nor at the next contact
+			if r.node.silent {
+				t.Fatal("the host answered")
+			}
+			if restart {
+				r.restart()
+				r.ok(r.unstage(viewB)) // its first look finds nothing either
+			}
+			r.host.Restart()
+			if r.host.Current(volA) == nil {
+				t.Fatal("the restarted daemon finds no stage")
+			}
+			r.ok(r.stage(other), r.unstage(other))
+			r.clean(viewA)
+		})
+	}
+}

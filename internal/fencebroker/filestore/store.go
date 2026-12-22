@@ -1,8 +1,9 @@
 // Package filestore is the file-backed fencebroker.Store: the broker's
 // durable store on the fence host, laid out as
 // docs/spec/Takeover/09-v1-authority-and-fence.md pins it ("Pinned fence
-// artefact formats (SN18)" and "File store (8b5)"). No command opens one yet
-// and the daemon does not import it.
+// artefact formats (SN18)"); docs/spec/Fence-store.md has its rules. No
+// command opens one for writing yet and the daemon does not import it. Open
+// always needs the external tombstone copy; Read is for every other process.
 //
 // Everything fails closed. Only names of the pinned layout are reachable; a
 // symlink, a foreign owner, a writable mode, a second link or a missing
@@ -59,6 +60,9 @@ const (
 // lost directory is noticed instead of read as a store without guards.
 var layoutDirs = []string{"attest", "audit", "guard", "ops"}
 
+// copyDirs are the directories of the external tombstone copy.
+var copyDirs = []string{"guard"}
+
 var (
 	operation = regexp.MustCompile(`\A[0-9a-f]{64}\z`)
 	immutable = regexp.MustCompile(`\A(allowlist\.bin|ops/[0-9a-f]{64}/request\.bin|attest/[0-9a-f]{64}\.bin|audit/[0-9]{20}\.bin)\z`)
@@ -72,6 +76,18 @@ func checkName(name string) error {
 	return nil
 }
 
+// checkName also refuses what this store's layout does not have.
+func (s *Store) checkName(name string) error {
+	if err := checkName(name); err != nil {
+		return err
+	}
+	dir, _, nested := strings.Cut(name, "/")
+	if nested && !slices.Contains(s.dirs, dir) || name == "ordinal" && !slices.Contains(s.dirs, "ops") {
+		return fmt.Errorf("%w: %q in a tombstone copy", ErrName, name)
+	}
+	return nil
+}
+
 // Store implements fencebroker.Store. It is safe for concurrent use and holds
 // an exclusive lock on its root directory until Close.
 type Store struct {
@@ -80,25 +96,74 @@ type Store struct {
 	root   *os.File
 	id     unix.Stat_t // the locked root directory
 	uid    int
-	failed error // sticky: ErrClosed, ErrBroken or ErrReplaced
+	dirs   []string // its layout directories
+	failed error    // sticky: ErrClosed, ErrBroken or ErrReplaced
 	sync   func(*os.File) error
 	rename func(from int, old string, to int, name string) error
 }
 
 var _ fencebroker.Store = (*Store)(nil)
 
-// Open opens the installed store at dir (/var/db/homelabfs-fence on the fence
-// host). It must be root's with mode 0700, below directories only root can
-// change, and no other process may have it open.
-func Open(dir string) (*Store, error) {
-	if err := checkPath(dir); err != nil {
-		return nil, err
-	}
-	if err := checkParents(dir, 0); err != nil {
-		return nil, err
-	}
-	return open(dir, 0)
+// Copied is an open store with its external tombstone copy.
+type Copied struct {
+	fencebroker.Store
+	store, copy *Store
 }
+
+// Open opens the installed store at dir (/var/db/homelabfs-fence on the fence
+// host) with its external tombstone copy at copyDir. Both must be root's with
+// mode 0700, below directories only root can change, on different file
+// systems, and no other process may have them open.
+func Open(dir, copyDir string) (*Copied, error) {
+	if err := checkPlaces(dir, copyDir, 0); err != nil {
+		return nil, err
+	}
+	return openCopied(dir, copyDir, 0)
+}
+
+func checkPlaces(dir, copyDir string, uid int) error {
+	for _, d := range []string{dir, copyDir} {
+		if err := checkPath(d); err != nil {
+			return err
+		}
+		if err := checkParents(d, uid); err != nil {
+			return err
+		}
+	}
+	return checkApart(dir, copyDir)
+}
+
+// checkApart refuses a copy on the file system of the store: one rollback
+// would take both back.
+func checkApart(dir, copyDir string) error {
+	var a, b unix.Stat_t
+	if err := errors.Join(unix.Lstat(dir, &a), unix.Lstat(copyDir, &b)); err != nil {
+		return fmt.Errorf("store and tombstone copy: %w", err)
+	}
+	if a.Dev == b.Dev {
+		return fmt.Errorf("%w: the tombstone copy %s is on the file system of the store", ErrUnsafe, copyDir)
+	}
+	return nil
+}
+
+func openCopied(dir, copyDir string, uid int) (*Copied, error) {
+	s, err := open(dir, uid)
+	if err != nil {
+		return nil, err
+	}
+	c, err := openWith(copyDir, uid, copyDirs, (*os.File).Sync)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("tombstone copy: %w", err), s.Close())
+	}
+	both, err := fencebroker.WithCopy(s, c)
+	if err != nil {
+		return nil, errors.Join(err, c.Close(), s.Close())
+	}
+	return &Copied{Store: both, store: s, copy: c}, nil
+}
+
+// Close releases the store and the copy.
+func (c *Copied) Close() error { return errors.Join(c.store.Close(), c.copy.Close()) }
 
 // parents are the directories above dir, the nearest first.
 func parents(dir string) (out []string) {
@@ -119,9 +184,15 @@ func checkParents(dir string, uid int) error {
 }
 
 // OpenUnprivileged is for tests and simulations only: the store belongs to the
-// calling user and the directories above it are not checked. A broker that may
-// stop a VM uses Open.
+// calling user, the directories above it are not checked and it has no copy.
+// A broker that may stop a VM uses Open.
 func OpenUnprivileged(dir string) (*Store, error) { return open(dir, os.Getuid()) }
+
+// OpenCopiedUnprivileged is OpenUnprivileged with a copy, which may be on the
+// file system of the store.
+func OpenCopiedUnprivileged(dir, copyDir string) (*Copied, error) {
+	return openCopied(dir, copyDir, os.Getuid())
+}
 
 func checkPath(dir string) error {
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || dir == "/" {
@@ -146,9 +217,24 @@ func checkStat(what string, st *unix.Stat_t, kind uint32, uid int) error {
 	return nil
 }
 
-func open(dir string, uid int) (*Store, error) { return openWith(dir, uid, (*os.File).Sync) }
+func open(dir string, uid int) (*Store, error) {
+	return openWith(dir, uid, layoutDirs, (*os.File).Sync)
+}
 
-func openWith(dir string, uid int, syncFile func(*os.File) error) (*Store, error) {
+func openWith(dir string, uid int, dirs []string, syncFile func(*os.File) error) (*Store, error) {
+	s, err := openRoot(dir, uid, dirs)
+	if err != nil {
+		return nil, err
+	}
+	s.sync, s.rename = syncFile, unix.Renameat
+	if err := s.start(); err != nil {
+		return nil, errors.Join(err, s.root.Close())
+	}
+	return s, nil
+}
+
+// openRoot opens and checks the root directory. It neither locks nor writes.
+func openRoot(dir string, uid int, dirs []string) (*Store, error) {
 	if err := checkPath(dir); err != nil {
 		return nil, err
 	}
@@ -156,8 +242,12 @@ func openWith(dir string, uid int, syncFile func(*os.File) error) (*Store, error
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{path: dir, root: root, uid: uid, sync: syncFile, rename: unix.Renameat}
-	if err := s.start(); err != nil {
+	s := &Store{path: dir, root: root, uid: uid, dirs: dirs}
+	err = unix.Fstat(int(root.Fd()), &s.id)
+	if err == nil && uint32(s.id.Mode)&0o7777 != 0o700 {
+		err = fmt.Errorf("%w: store has mode %o", ErrUnsafe, s.id.Mode)
+	}
+	if err != nil {
 		return nil, errors.Join(err, root.Close())
 	}
 	return s, nil
@@ -166,23 +256,13 @@ func openWith(dir string, uid int, syncFile func(*os.File) error) (*Store, error
 // start locks the store and makes every name in it durable: a killed broker
 // may have left a renamed record whose directory was never synced.
 func (s *Store) start() error {
-	fi, err := s.root.Stat()
-	if err != nil {
-		return err
-	}
-	if fi.Mode().Perm() != 0o700 {
-		return fmt.Errorf("%w: store has mode %v", ErrUnsafe, fi.Mode())
-	}
-	if err := unix.Fstat(int(s.root.Fd()), &s.id); err != nil {
-		return err
-	}
 	if err := unix.Flock(int(s.root.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		return fmt.Errorf("%w: %w", ErrLocked, err)
 	}
 	if err := s.usable(); err != nil {
 		return err
 	}
-	for _, d := range layoutDirs {
+	for _, d := range s.dirs {
 		if err := s.within(d, func(chain []*os.File) error {
 			if d == "ops" {
 				if err := s.syncOperations(chain[1]); err != nil {
@@ -281,7 +361,7 @@ func (s *Store) within(dir string, fn func(chain []*os.File) error) (retErr erro
 
 // Get implements fencebroker.Store.
 func (s *Store) Get(name string) ([]byte, error) {
-	if err := checkName(name); err != nil {
+	if err := s.checkName(name); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
@@ -337,7 +417,7 @@ func (s *Store) read(dir *os.File, name string) (data []byte, retErr error) {
 // are written once: the same bytes again succeed, others are refused, as is
 // any write of the allowlist.
 func (s *Store) Put(name string, data []byte) error {
-	if err := checkName(name); err != nil {
+	if err := s.checkName(name); err != nil {
 		return err
 	}
 	if name == fencebroker.AllowlistPath {
@@ -437,7 +517,7 @@ func (s *Store) List(prefix string) ([]string, error) {
 		return nil, err
 	}
 	var all []string
-	for _, d := range layoutDirs {
+	for _, d := range s.dirs {
 		if !strings.HasPrefix(d+"/", prefix) && !strings.HasPrefix(prefix, d+"/") {
 			continue
 		}
@@ -448,7 +528,7 @@ func (s *Store) List(prefix string) ([]string, error) {
 		all = append(all, names...)
 	}
 	for _, name := range []string{fencebroker.AllowlistPath, "ordinal"} {
-		if !strings.HasPrefix(name, prefix) {
+		if !strings.HasPrefix(name, prefix) || s.checkName(name) != nil {
 			continue
 		}
 		if _, err := s.get(name); err == nil {
