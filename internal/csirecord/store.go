@@ -297,7 +297,7 @@ func (s *Store) takeClaim(ctx context.Context, cur *Stage, r StageRequest) (uint
 				return 0, err
 			}
 		}
-		switch err := s.claims.swap(ctx, c.Revision, c.Claim.take(s.owner, *cur)); {
+		switch err := swapClaim(ctx, s.claims, c, c.Claim.take(s.owner, *cur)); {
 		case err == nil:
 			cur.State = Staged
 			return cur.Generation, s.put(ctx, *cur)
@@ -308,7 +308,8 @@ func (s *Store) takeClaim(ctx context.Context, cur *Stage, r StageRequest) (uint
 	return 0, coord.ErrConflict
 }
 
-// nextStage is above every generation of this host and of this volume.
+// nextStage is above every generation of this host and above the claim's
+// Highest as it was read. Another host can allocate the same one meanwhile.
 func (s *Store) nextStage(highest uint64) (uint64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -437,7 +438,7 @@ func (s *Store) release(ctx context.Context, cur Stage) error {
 		default:
 			return nil
 		}
-		if err := s.claims.swap(ctx, r.Revision, c); !errors.Is(err, coord.ErrConflict) {
+		if err := swapClaim(ctx, s.claims, r, c); !errors.Is(err, coord.ErrConflict) {
 			return err
 		}
 	}

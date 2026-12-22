@@ -359,7 +359,7 @@ hyphenated lowercase UUID strings. Fields in order:
 | Field | Meaning |
 |---|---|
 | `Format`, `Cluster`, `Volume` | 1, and the identity of the key |
-| `Highest` | Largest stage generation the claim ever named; never decreases |
+| `Highest` | Largest stage generation the claim ever named, or that was abandoned before the claim named it; never decreases |
 | `Worker`, `Store` | The holder and the ID of its record file; empty and zero when free |
 | `Stage`, `View`, `Boot` | The holder's current stage; zero and empty if it has none |
 | `Unproven` | Ascending list of `Stage`, `View`, `Boot`: stages whose guest ended without proof, at most 128 |

@@ -22,7 +22,8 @@ var (
 	// ErrNoRecords means the host has no record file. It is never created on open.
 	ErrNoRecords = errors.New("csirecord: no record file")
 	// ErrFailed means an earlier write has an unknown durable outcome. Every
-	// call is refused until the store is opened again.
+	// call that can return an error is refused until the store is opened again.
+	// Current and Stages still answer, from the last state known to be durable.
 	ErrFailed = errors.New("csirecord: record store failed; reopen it")
 	// ErrBusy means another call on this volume is running; retry later.
 	ErrBusy = errors.New("csirecord: volume operation in progress")

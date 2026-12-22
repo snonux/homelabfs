@@ -15,8 +15,9 @@ const MaxUnproven = 128
 
 // Claim is the shared RWO claim of one volume. An empty Worker means free.
 // A holder with Stage zero has nothing staged but still blocks every other
-// worker, because of Unproven. Highest is the largest stage generation the
-// claim ever named; it never decreases, whoever holds the claim.
+// worker, because of Unproven. Highest is the largest stage generation that the
+// claim ever named or that was abandoned before the claim named it. It never
+// decreases, whoever holds the claim.
 type Claim struct {
 	Format   uint64
 	Cluster  ID
@@ -106,6 +107,15 @@ func (c Claim) names(o owner, s Stage) (bool, error) {
 		return false, fmt.Errorf("%w: stage %d has another view or boot", ErrClaimMismatch, s.Generation)
 	}
 	return true, nil
+}
+
+// swapClaim replaces the claim that was read. It refuses a step that would lower
+// Highest or name a generation that may already have been returned.
+func swapClaim(ctx context.Context, store ClaimStore, old ClaimRecord, next Claim) error {
+	if next.Highest < old.Claim.Highest || next.Stage != 0 && next.Stage != old.Claim.Stage && next.Stage <= old.Claim.Highest {
+		return fmt.Errorf("%w: stage %d, highest %d after %d", ErrClaimMismatch, next.Stage, next.Highest, old.Claim.Highest)
+	}
+	return store.swap(ctx, old.Revision, next)
 }
 
 // takeable returns nil only if this host may put a stage into the claim.

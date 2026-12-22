@@ -374,9 +374,8 @@ host allocates `g` when it durably records `P` under the current `s`.
   [step rule](Takeover/10-v1-controller-and-validation.md#durable-controller-state-and-resumable-steps)
   says. A lost reply is resolved by repeating the identical request.
 
-The bytes and the order of the steps are in
-[Record bytes and claim steps](#record-bytes-and-claim-steps).
-The node's own records are JSON files, one per target and generation
+The host's bytes and step order: [Record bytes](#record-bytes-and-claim-steps). The
+node's own records are JSON files, one per target and generation
 (`internal/nodemount`, format 1).
 
 ## Multi-volume pods (K05, gv3 P2)
@@ -447,16 +446,14 @@ failure to fix in CSI.
 
 ## Record bytes and claim steps
 
-Implemented by task `qa5` in `internal/csirecord`, without a caller. Decisions
-here are defaults under Paul's standing rule.
+Implemented by task `qa5` in `internal/csirecord`, with defaults and no caller.
 
-**Host record file.** One file `records` in a directory of its own holds all
-records of one worker. It is one line, `homelabfs.csi-records/1 ` plus the
-lowercase hex SHA-256 of the rest, and then one canonical JSON object without a
-final newline. At most 1 MiB. A reader accepts only the exact bytes the writer
-makes: unknown, missing, duplicate, reordered or differently spelled fields,
-`null` lists and trailing bytes are refused. UUIDs are lowercase and hyphenated,
-counters are JSON integers up to 2^64-1.
+**Host record file.** One file `records` in its own directory, at most 1 MiB, holds
+all records of one worker: a line `homelabfs.csi-records/1 ` plus the lowercase hex
+SHA-256 of the rest, then one canonical JSON object without a final newline. A
+reader accepts only the exact bytes the writer makes; unknown, missing, duplicate,
+reordered or respelled fields and `null` lists are refused. UUIDs are lowercase
+and hyphenated, counters are JSON integers up to 2^64-1.
 
 | Object | Fields in order |
 |---|---|
@@ -468,13 +465,12 @@ counters are JSON integers up to 2^64-1.
 Format 1 holds RWO stages only; ROX and RWX are refused (D1, D8). Every change
 replaces the file: temporary file, file sync, rename, directory sync. After a
 failed write the outcome is unknown, so the store refuses every call until it is
-opened again. Opening writes the file back before it is trusted, because a
+opened again, except the listings `Current` and `Stages`, which answer from the
+last state known to be durable. Opening writes the file back before trusting it: a
 killed process can leave a visible change that is not durable. A missing file is
 refused; creating one is a separate setup step.
 
-**Steps of a stage.** Each state is durable before the next action.
-
-| State | Meaning | Next action |
+| Stage state, durable before the next action | Meaning | Next action |
 |---|---|---|
 | `claiming` | `s` allocated, claim outcome unknown; never returned to a caller, so nothing is mounted | Compare-and-set the claim to `s` |
 | `staged` | The claim names `s` | Serve, publish |
@@ -482,27 +478,30 @@ refused; creating one is a separate setup step.
 | `releasing` | `s` retired | Release the claim, then remove the record |
 
 - **Generations.** `s` is one above both `LastStage` and the claim's `Highest`,
-  so it is never reused for a volume, not even by another worker or after a
-  rollback of the host's file. Retired generations need no record: a generation
-  not above the counter and not current is retired.
-- **Abandoning.** A claim write with a lost reply can still commit later.
-  Abandoning therefore rewrites an unchanged claim, which makes the late write
-  lose.
-- **Restart.** Every stage must be readopted under the new export authority
-  before any call on it is accepted. Readoption reads the claim. An unreachable
-  store means JUKEBOX. A claim that names another worker or contradicts the
-  records means `NFS3ERR_IO`, and the records stay for inspection.
+  as read before the claim is taken. An `s` that `Stage` **returned** for a volume
+  is never returned for another stage of it, by any worker, even after a rollback
+  of the host's file, as long as the claim store itself is not rolled back. An `s`
+  that was only allocated can be in two hosts' records, so (volume, `s`) without
+  the worker is not a unique key. Retired generations need no record.
+- **Abandoning** rewrites an unchanged claim, because a claim write with a lost
+  reply can still commit later. The rewrite makes it lose.
+- **Restart.** A stage accepts calls only after readoption under the new export
+  authority, which reads the claim. An unreachable store means JUKEBOX; a claim of
+  another worker, or one that contradicts the records, `NFS3ERR_IO`. Records stay.
 - **Guest reboot.** `rebooted` needs the host's own observation that the old VM
-  process ended. The old `s` moves to the claim's `Unproven` list, which keeps
-  every other worker out. Nothing removes an entry yet: that is route 2, which
-  has no approved mechanism (D5). At 128 entries the worker cannot stage the
-  volume again either.
-- **Lost or replaced record file.** The claim also names `Store`. The same
-  worker with a new file does not hold the old claim; an operator must resolve it.
-
-**Limit for D8.** The claim records RW stages only. Before RO views are allowed,
-RO stages must become visible to other hosts too, or D7 cannot be enforced
-between guests. That needs a new claim format.
+  process ended. The old `s` moves to the claim's `Unproven` list, which keeps every
+  other worker out; at 128 entries this worker too. Nothing removes an entry yet:
+  that is route 2, which has no approved mechanism (D5).
+- **Lost or replaced record file.** The claim also names `Store`, so a new file does
+  not hold the old claim; an operator must resolve it. A new file knows no old
+  generation: a stale `Unstage` or `Unpublish` can be refused as unknown or
+  mismatched, instead of being the no-op of K03.
+- **Rolled-back record file.** If the claim still names the file's stage,
+  readoption accepts it. Later publications are then missing, their `g` can be
+  issued again, and `Unstage` does not see them: only the node's `mountinfo`
+  check protects those mounts.
+- **Limit for D8.** The claim records RW stages only. RO views need a new claim
+  format that shows RO stages to other hosts, or D7 cannot hold between guests.
 
 ## Host API security
 
@@ -574,11 +573,10 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
   a `ViewSet` (D8; one listener and authority per view, with
   `ViewSet.Holds` as the reclamation policy's reference check), a final
   refusal per view rather than per volume, and claim-gated admission.
-- The host API. It is the first caller of the
-  [records](#record-bytes-and-claim-steps) and must provision each volume's claim.
-- Removing an unproven stage from a claim after a fence, and the operator's way
-  out of a claim that contradicts the host's records.
-- RO stages in the claim store, needed before D8 is lifted.
+- The host API, first caller of the records. It must provision each volume's claim.
+- A way to remove an unproven stage from a claim after a fence, and to resolve a
+  claim that contradicts the host's records.
+- A nearly full record file: readoption, and so `Unpublish`, could fail; reserve space in `Publish`.
 - **A late page can take about 30 s.** After a umount returned, Linux may leave
   a page dirtied through a mapping to its periodic writeback (measured: 28.8 s
   on 7.3.4). `NodeUnstageVolume` then answers `superblock-alive` and succeeds on
@@ -595,6 +593,5 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
   count against the volume's limits and keep unlinked files' space.
 - Who keeps a refuse-all server up when the daemon is gone.
 - NFS6 (`955`) measured about 1 s of staleness on one host; D7 can be
-  reconsidered once D8 is built. NFS8 (`b55`): G7
-  (SELinux), G8 and G10 on Rocky's kernel.
+  reconsidered once D8 is built. NFS8 (`b55`): G7 (SELinux), G8 and G10 on Rocky.
 - A positive proof that an old Rocky launch ended, for K01 and D5.
