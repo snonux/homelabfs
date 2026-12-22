@@ -286,7 +286,9 @@ never drops the `BACKUP` pins of an advertised set, and never brings back
 `outcome` (`null`, `CAPTURED` or `INCOMPLETE`), `abort_reason`,
 `checkpoint_sha256`, `waiting` (allowlist entries without an ack),
 `deadline_remaining_ms` (`null` outside a bounded phase) and `pinned` (bool).
-These are observations: status opens no gate and releases no pin.
+These are observations: status opens no gate and releases no pin. An ended
+set does not mean that admission is open again: its terminal record is
+published first, and A then opens the gate, with retries.
 
 ### External hold-acknowledgement record (kind 25)
 

@@ -232,9 +232,8 @@ func TestServiceGateNeverDrains(t *testing.T) {
 		t.Fatalf("second barrier during the drain: %v after %v", err, time.Since(begin))
 	}
 	w.wantAbort(w.await(set, "ABORTED"), "gate-timeout", false)
-	if w.gate.isClosed() {
-		t.Fatal("admission stays closed after gate-timeout")
-	}
+	// Status shows the end before the driver has opened the gate.
+	eventually(t, "admission open after gate-timeout", func() bool { return !w.gate.isClosed() })
 	if _, err := w.s.BarrierStatus(t.Context(), id(0x52).String()); refusal(err) != RefuseUnknownSet {
 		t.Fatalf("the refused request left a set: %v", err)
 	}
@@ -281,9 +280,7 @@ func TestServiceHoldTimeout(t *testing.T) {
 		t.Fatalf("release without abort: %+v %v", st, err)
 	}
 	w.wantAbort(w.await(set, "ABORTED"), "hold-timeout", true)
-	if w.gate.isClosed() || w.pins.held() != 2 {
-		t.Fatalf("gate closed %v pins %d", w.gate.isClosed(), w.pins.held())
-	}
+	eventually(t, "admission open and both pins held after hold-timeout", func() bool { return !w.gate.isClosed() && w.pins.held() == 2 })
 	if _, err := w.s.BarrierHoldAck(t.Context(), ack(t, set, allowlist().Entries[0])); refusal(err) != RefuseAborted {
 		t.Fatalf("late ack: %v", err)
 	}

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -84,11 +85,15 @@ type s01Entry struct {
 	storage snapshot.StorageEntry
 }
 
-// s01Gate stops admission; when stuck it never finishes draining.
-type s01Gate struct{ closed, reopened, stuck bool }
+// s01Gate stops admission; when stuck it never finishes draining. The flags
+// are atomic because the driver opens it after status has shown the end.
+type s01Gate struct {
+	closed, reopened atomic.Bool
+	stuck            bool
+}
 
 func (g *s01Gate) Close(ctx context.Context, _ record.UUID) error {
-	g.closed = true
+	g.closed.Store(true)
 	if g.stuck {
 		<-ctx.Done()
 		return ctx.Err()
@@ -96,7 +101,8 @@ func (g *s01Gate) Close(ctx context.Context, _ record.UUID) error {
 	return nil
 }
 func (g *s01Gate) Open(context.Context, record.UUID) error {
-	g.closed, g.reopened = false, true
+	g.reopened.Store(true)
+	g.closed.Store(false)
 	return nil
 }
 
@@ -372,13 +378,13 @@ func (s *s01World) barrier() {
 		s.t.Fatal(err)
 	}
 	st, err := s.m.Advance(s.ctx)
-	if err != nil || st.Step != "B4" || !s.gate.closed {
+	if err != nil || st.Step != "B4" || !s.gate.closed.Load() {
 		s.t.Fatalf("not held: %+v %v", st, err)
 	}
 	for i, e := range s.entries {
 		st = s.snapshotTool(i, e)
 	}
-	if st.Phase != "RELEASED" || s.gate.closed || !s.gate.reopened {
+	if st.Phase != "RELEASED" || s.gate.closed.Load() || !s.gate.reopened.Load() {
 		s.t.Fatalf("not released and reopened: %+v", st)
 	}
 	s.readLog()

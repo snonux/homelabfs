@@ -253,8 +253,11 @@ func (a *s01Admin) checkEnded(f s01Fault, request []byte) {
 		if got := s.phases(); got != f.records {
 			s.t.Fatalf("%s: records %q, want %q", when, got, f.records)
 		}
-		if s.gate.closed {
-			s.t.Fatalf("%s: admission stays closed", when)
+		// Status shows the end before the driver has opened the gate.
+		for end := time.Now().Add(10 * time.Second); s.gate.closed.Load(); time.Sleep(2 * time.Millisecond) {
+			if time.Now().After(end) {
+				s.t.Fatalf("%s: admission stays closed", when)
+			}
 		}
 		if got := len(s.pins.Pins()); (got > 0) != f.pinned {
 			s.t.Fatalf("%s: %d pins, want pinned %v", when, got, f.pinned)

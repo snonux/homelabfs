@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"sync"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
@@ -244,13 +245,17 @@ func (m *Machine) append(ctx context.Context, b snapshot.Barrier) (record.Normal
 
 func ptrTo[T any](v T) *T { return &v }
 
-// MemPins is an in-memory Pinner: the RAM pin table a restart loses.
+// MemPins is an in-memory Pinner: the RAM pin table a restart loses. It is
+// safe for concurrent use: the driver installs pins while others read them.
 type MemPins struct {
+	mu   sync.Mutex
 	sets map[record.UUID][]retention.Pin
 }
 
 // SetPins replaces the set's pins.
 func (p *MemPins) SetPins(set record.UUID, pins []retention.Pin) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.sets == nil {
 		p.sets = map[record.UUID][]retention.Pin{}
 	}
@@ -264,6 +269,8 @@ func (p *MemPins) SetPins(set record.UUID, pins []retention.Pin) error {
 
 // Pins returns every held pin, ordered by holder then position.
 func (p *MemPins) Pins() []retention.Pin {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	var out []retention.Pin
 	for _, ps := range p.sets {
 		out = append(out, ps...)
