@@ -155,7 +155,7 @@ func admit(r, want Record) error {
 		return fail(CodeUnavailable, "older-mount", "%s still belongs to %+v: unmount it first", r.Target, r.ID)
 	case r.Phase != PhaseFailed && !r.same(want): // nothing is mounted after a failure
 		return fail(CodeRefused, "target-conflict", "%+v was recorded with other parameters", r.ID)
-	case r.Phase == PhaseUnmounting && r.Mismatch == "":
+	case r.Phase == PhaseUnmounting && (r.Retiring || r.Mismatch == ""):
 		return fail(CodeUnavailable, "unmounting", "%+v is being unmounted", r.ID)
 	}
 	return nil
@@ -211,7 +211,8 @@ func (m *Manager) launch(ctx context.Context, e *entry, want Record) error {
 	return err
 }
 
-// conflicts checks want against the other records; the caller holds m.mu.
+// conflicts checks want against the other records; the caller holds m.mu. The
+// view is compared as well as the export: the host may give it another port.
 func (m *Manager) conflicts(want Record) error {
 	if want.bind() {
 		s := m.entries[want.Staged]
@@ -222,8 +223,8 @@ func (m *Manager) conflicts(want Record) error {
 	}
 	for target, o := range m.entries {
 		if target != want.Target && o.rec.holds() && !o.rec.bind() &&
-			o.rec.Source == want.Source && o.rec.Port == want.Port {
-			return fail(CodeUnavailable, "older-mount", "%s holds the same export", target)
+			(o.rec.Source == want.Source && o.rec.Port == want.Port || o.rec.ID.Volume == want.ID.Volume && o.rec.ID.View == want.ID.View) {
+			return fail(CodeUnavailable, "older-mount", "%s holds the same export or view", target)
 		}
 	}
 	return nil
@@ -283,7 +284,7 @@ func (m *Manager) settle(ctx context.Context, e *entry, fresh bool) (Record, err
 		}
 		return r, fail(CodeInternal, "mount-failed", "%s", c)
 	}
-	if err := ours(r, *here); err != nil {
+	if err := m.ours(r, *here); err != nil {
 		return r, err
 	}
 	if r.Observed == nil {
@@ -303,13 +304,31 @@ func (m *Manager) settle(ctx context.Context, e *entry, fresh bool) (Record, err
 }
 
 // ours reports whether the mount at r's target is the one r's child made. The
-// target was free when the child started and its command names r.Source, so
-// until the mount was observed the source decides.
-func ours(r Record, here mountEntry) error {
-	if r.Observed != nil && *observe(here) == *r.Observed || r.Observed == nil && here.Source == r.Source {
+// target was free when the child started and its command names what it mounts,
+// so until the mount was observed that decides: r.Source, or for a bind also the
+// local directory below the staged mount, which the child binds if the staged
+// mount vanished after the check. The identity check refuses that one.
+func (m *Manager) ours(r Record, here mountEntry) error {
+	unknown := fail(CodeRefused, "unknown-mount", "%s on %s is not the recorded mount; it is preserved", here.Source, here.Target)
+	if r.Observed != nil {
+		if *observe(here) == *r.Observed {
+			return nil
+		}
+		return unknown
+	}
+	if here.Source == r.Source {
 		return nil
 	}
-	return fail(CodeRefused, "unknown-mount", "%s on %s is not the recorded mount; it is preserved", here.Source, here.Target)
+	if r.bind() {
+		all, err := m.sys.mounts()
+		if err != nil {
+			return &Error{Code: CodeInternal, Reason: "mountinfo", Err: err}
+		}
+		if isDirectoryBelow(all, r.Staged, here) {
+			return nil
+		}
+	}
+	return unknown
 }
 
 // reject unmounts a mount that failed the identity check, by the umount rule.
@@ -344,7 +363,7 @@ func (m *Manager) verify(ctx context.Context, e *entry, r Record) error {
 	if here == nil {
 		return fail(CodeRefused, "mount-gone", "%s is no longer mounted", r.Target)
 	}
-	if err := ours(r, *here); err != nil {
+	if err := m.ours(r, *here); err != nil {
 		return err
 	}
 	if here.FSType != "nfs" || here.Root != "/" {

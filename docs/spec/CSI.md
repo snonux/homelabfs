@@ -280,7 +280,8 @@ mounts and superblocks. The library refuses to start anywhere else.
    [source, port and superblock](#proof-that-a-view-is-gone). One that
    matches the current stage record in every point of step 5 is reused
    (idempotent). Any other mount of the view goes through the umount rule
-   first; if it stays, `UNAVAILABLE`.
+   first; if it stays, `UNAVAILABLE`. The node's own record of a mount of the
+   same volume and view counts too, whatever port the host names now.
 3. `Stage` at the host: it durably allocates `s`, takes the claim for that `s`,
    records the stage as complete, grants the front end, and returns address,
    port and the expected root `fileid`. A claim held elsewhere: `UNAVAILABLE`, see
@@ -346,9 +347,12 @@ after a server restart a normal umount can answer `EBUSY` for a few seconds
    returns `DEADLINE_EXCEEDED` after 15 s, and later calls join the running
    attempt.
 7. **Record every wait**: volume, view, `s`, number of attempts, seconds from
-   the first attempt to success or to giving up, and how the server stopped
-   (clean, killed or unknown), in the node's durable record, the log and a
-   metric. A wait of 0 is recorded too.
+   the first attempt to the end of the umount (the target is free) or to
+   giving up, and how the server stopped (clean, killed or unknown), in the
+   node's durable record, the log and a metric. A wait of 0 is recorded too.
+   The 15 s of rule 3 and gate G8 mean this end of the umount. When the
+   [superblock was gone](#proof-that-a-view-is-gone) is recorded apart from it:
+   the unmount succeeds only then, but a late page is not an overrun.
 
 Gate G8 is stricter than this rule and unchanged by it: after a **clean** stop
 the first attempt must work. The driver still retries then, because it cannot

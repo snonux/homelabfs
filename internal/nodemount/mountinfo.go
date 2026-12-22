@@ -89,6 +89,27 @@ func at(entries []mountEntry, target string) []mountEntry {
 	return out
 }
 
+// isDirectoryBelow reports whether e shows the local directory path that a mount
+// at path covers, or covered: the same filesystem and the same place in it.
+func isDirectoryBelow(entries []mountEntry, path string, e mountEntry) bool {
+	var holder *mountEntry // of path's parent; of a stack the last, which is on top
+	for i, x := range entries {
+		if within(filepath.Dir(path), x.Target) && (holder == nil || len(x.Target) >= len(holder.Target)) {
+			holder = &entries[i]
+		}
+	}
+	if holder == nil {
+		return false
+	}
+	rel, err := filepath.Rel(holder.Target, path)
+	return err == nil && e.Device == holder.Device && e.Source == holder.Source && e.FSType == holder.FSType &&
+		e.Root == filepath.Join(holder.Root, rel)
+}
+
+func within(path, dir string) bool {
+	return dir == "/" || path == dir || strings.HasPrefix(path, dir+"/")
+}
+
 func readMounts(path string) ([]mountEntry, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
