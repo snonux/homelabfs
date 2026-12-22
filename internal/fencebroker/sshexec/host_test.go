@@ -65,13 +65,13 @@ exec /usr/bin/grep "$@"`,
 	"ls":       `[ ! -e "$FAKE/ls-fails" ] || exit 1; exec /bin/ls "$@"`,
 	"daemon":   `shift; "$@" </dev/null >/dev/null 2>&1 &`,
 	"lockf":    `[ "$1 $2 $3" = '-kn -t 2' ] || exit 64; [ -e "$4" ] || exit 69; shift 3; exec flock -o -w 2 "$@"`,
-	"stat":     `case $2 in %u) cat "$FAKE/uid" ;; %u:%Op) echo 0:40700 ;; %i) echo 77 ;; *) exit 1 ;; esac`,
+	"stat":     `case $2 in %u) if grep -Fqx -- "$3" "$FAKE/foreign"; then echo 1001; else cat "$FAKE/uid"; fi ;; %u:%Op) echo 0:40700 ;; %i) echo 77 ;; *) exit 1 ;; esac`,
 	"sha256":   `sha256sum "$2" | cut -d' ' -f1`,
 	"sysrc":    `sed -n "s/^$4=\"\(.*\)\"/\1/p" "$2"`,
 	"sysctl":   `cat "$FAKE/boot"`,
 	"procstat": `printf 'PID COMM OSREL PATH\n%s bhyve 1500000 %s\n' "$2" "$(cat "$FAKE/binary")"`,
 	"zfs":      `echo 9001; echo 8001`,
-	"sync":     `:`,
+	"sync":     `[ ! -e "$FAKE/slow-sync" ] || sleep 0.3`,
 }
 
 const (
@@ -98,7 +98,7 @@ type host struct {
 func newHost(t *testing.T) *host {
 	t.Helper()
 	h := &host{t: t, dir: t.TempDir()}
-	for _, d := range []string{"bin", "vms", "vmm", "root/bin", "root/launch", "lab/hfs-test0"} {
+	for _, d := range []string{"bin", "vms", "vmm", "root/bin", "root/launch", "lab/hfs-test0", "zroot/bhyve"} {
 		if err := os.MkdirAll(filepath.Join(h.dir, d), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -111,7 +111,7 @@ func newHost(t *testing.T) *host {
 	}
 	h.install("none")
 	for name, text := range map[string]string{
-		"root/lock": "", "calls": "", "processes": "", "uid": "0\n", "boot": "0123456789abcdef", "binary": "/usr/sbin/bhyve",
+		"root/lock": "", "calls": "", "foreign": "", "processes": "", "uid": "0\n", "boot": "0123456789abcdef", "binary": "/usr/sbin/bhyve",
 		"lstart": "Tue Dec 22  10:11:12 2026\n", "exit-status": "1", "vmm/hfs-test0": "",
 		"vms/hfs-test0": runningRow, "vms/rocky": "default uefi 4 12G - No Stopped",
 		"lab/hfs-test0/hfs-test0.conf": "uuid=\"" + vmUUID + "\"\nmemory=\"2G\"\n",
@@ -119,9 +119,52 @@ func newHost(t *testing.T) *host {
 	} {
 		h.put(name, text)
 	}
-	// End a supervisor still waiting before the directory goes away.
-	t.Cleanup(func() { h.put("exit", "9"); time.Sleep(60 * time.Millisecond) })
+	// End a supervisor still waiting before the directory goes away. Two looks:
+	// a process that is just starting its program shows no environment.
+	t.Cleanup(func() {
+		h.put("exit", "9")
+		deadline := time.Now().Add(20 * time.Second)
+		for quiet := 0; quiet < 2; time.Sleep(10 * time.Millisecond) {
+			if quiet++; h.processes() != 0 {
+				quiet = 0
+			}
+			if time.Now().After(deadline) {
+				t.Error("the supervisor did not end")
+				return
+			}
+		}
+	})
 	return h
+}
+
+// processes counts the host's processes that still run, by their environment.
+// The supervisor is detached, so nothing else leads to it.
+func (h *host) processes() int {
+	n := 0
+	environs, _ := filepath.Glob("/proc/[0-9]*/environ")
+	for _, name := range environs {
+		if b, err := os.ReadFile(name); err == nil && strings.Contains("\x00"+string(b), "\x00FAKE="+h.dir+"\x00") {
+			n++
+		}
+	}
+	return n
+}
+
+// A supervisor that is slow to end is gone before its directory is removed.
+func TestCleanupWaitsForTheSupervisor(t *testing.T) {
+	t.Parallel()
+	var h *host
+	t.Run("host", func(t *testing.T) {
+		h = newHost(t)
+		h.armed()
+		if h.processes() == 0 {
+			t.Fatal("the supervisor is not found")
+		}
+		h.put("slow-sync", "")
+	})
+	if n := h.processes(); n != 0 {
+		t.Fatalf("%d processes left", n)
+	}
 }
 
 // install writes the helper with the test's locations and launch guard.
@@ -135,6 +178,7 @@ func (h *host) install(guard string) {
 		"VMM=/dev/vmm\n":                                                      "VMM=" + h.dir + "/vmm\n",
 		"GUARD=none\n":                                                        "GUARD=" + guard + "\n",
 		"for d in / /var /var/db ":                                            "for d in / ",
+		"for d in /zroot /zroot/bhyve ":                                       "for d in " + h.dir + "/zroot " + h.dir + "/zroot/bhyve ",
 	} {
 		if strings.Count(src, from) != 1 {
 			h.t.Fatalf("helper line %q not found once", from)
@@ -609,6 +653,7 @@ func TestFailedToolIsNotAnEmptyHost(t *testing.T) {
 
 func TestHelperRefusesSymlinks(t *testing.T) {
 	for path, want := range map[string]string{
+		"zroot": "not a real directory", "zroot/bhyve": "not a real directory",
 		"root/launch": "not a real directory", "root/lock": "not a regular file",
 		"lab/hfs-test0": "not a real directory", "lab/hfs-test0/hfs-test0.conf": "not a regular file", "lab/hfs-test0/disk1.img": "not a regular file",
 	} {
@@ -625,6 +670,28 @@ func TestHelperRefusesSymlinks(t *testing.T) {
 			if _, err := h.client.inspect(t.Context(), "hfs-test0"); err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("err %v", err)
 			}
+		})
+	}
+}
+
+// Whoever owns a directory above the configuration or the disks can replace
+// them, so each one must be root's: at enrolment and again before a stop.
+func TestHelperRefusesForeignDirectoryOwners(t *testing.T) {
+	for _, path := range []string{"zroot", "zroot/bhyve", "lab", "lab/hfs-test0", "lab/hfs-test0/hfs-test0.conf"} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			h := newHost(t)
+			g := h.armed()
+			full := filepath.Join(h.dir, path)
+			h.put("foreign", full+"\n")
+			want := full + " is not root-owned"
+			if _, err := h.client.inspect(t.Context(), "hfs-test0"); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("inspect: %v", err)
+			}
+			if err := h.client.stop(t.Context(), rpc, g, request, 1); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("stop: %v", err)
+			}
+			h.wantNoStop()
 		})
 	}
 }
