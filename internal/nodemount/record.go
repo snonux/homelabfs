@@ -85,6 +85,7 @@ type Wait struct {
 	// known. Unattended is the time after First in which no umount ran and none
 	// was about to: no driver, no call, or no answer from the host.
 	Last       time.Duration `json:"last_boottime_ns,omitempty"`
+	LastWorked bool          `json:"last_worked,omitempty"` // Last is the end of a umount that exited 0
 	Unattended time.Duration `json:"unattended_ns,omitempty"`
 	// GaveUp, Done and Gone are measured from First; 0 while it has not
 	// happened. Done is the end of the umount: the target is free. Only it
@@ -100,7 +101,9 @@ type Wait struct {
 	// UpperBound: no driver saw the umount end, so Done is when the mount was
 	// found gone. A driver that adopted the child did see it.
 	UpperBound bool `json:"upper_bound,omitempty"`
-	// Overrun: a retry window ended before the umount did (gate G8 fails).
+	// Overrun: a retry window ended before the umount did (gate G8 fails). A
+	// driver that gives up just before the 15 s are over sets it unproven, and
+	// an end inside them takes it back.
 	Overrun bool `json:"overrun,omitempty"`
 	// OverrunUnproven: without the Unattended time, or with the real end instead
 	// of an UpperBound, the umount may have ended inside the window. For gate G8
@@ -108,6 +111,9 @@ type Wait struct {
 	OverrunUnproven bool `json:"overrun_unproven,omitempty"`
 	// Defect is DefectRetryAfterCleanStop or empty.
 	Defect string `json:"defect,omitempty"`
+	// Unreported: a fault is on record, and no driver has said yet that it
+	// reported it. The next one does, when it starts.
+	Unreported bool `json:"unreported,omitempty"`
 }
 
 // unconfirm settles an announced attempt that nobody knows to have run.
@@ -119,9 +125,10 @@ func (w *Wait) unconfirm() {
 	}
 }
 
-// overrun records an overrun. One that was proven stays so.
+// overrun records an overrun. One that was proven stays so. After an unconfirmed
+// attempt nothing is proven: First may be long before the first real umount.
 func (w *Wait) overrun(proven bool) {
-	w.OverrunUnproven = !proven && (!w.Overrun || w.OverrunUnproven)
+	w.OverrunUnproven = (!proven || w.Unconfirmed > 0) && (!w.Overrun || w.OverrunUnproven)
 	w.Overrun = true
 }
 
