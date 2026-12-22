@@ -28,21 +28,23 @@ import (
 // stream opens from its authoritative anchor (RC05): the suffix starts at
 // instance base and sequence first, and sealed lower runs stay outside it.
 type OriginSource struct {
-	mu        sync.Mutex
-	backend   Backend
-	stream    record.OriginStream
-	next      uint64
-	first     uint64
-	base      uint64
-	limit     Limits
-	instances int
-	anchors   []OriginAnchor
-	lower     []originSeal
-	sealed    []originSeal
-	openFirst uint64
-	openBytes int64
-	openHash  hash.Hash
-	err       error
+	mu         sync.Mutex
+	backend    Backend
+	stream     record.OriginStream
+	next       uint64
+	first      uint64
+	base       uint64
+	limit      Limits
+	instances  int
+	maxAnchors int
+	anchors    []OriginAnchor
+	lower      []originSeal
+	partial    bool // see Remnant
+	sealed     []originSeal
+	openFirst  uint64
+	openBytes  int64
+	openHash   hash.Hash
+	err        error
 }
 
 // OriginDirectory keeps all v3 bytes outside immutable v1/E2 segment paths.
@@ -82,7 +84,7 @@ func OpenRollingOriginSource(ctx context.Context, backend Backend, stream record
 	if err := s.adopt(ctx, p, layout.highFrame, true); err != nil {
 		return nil, err
 	}
-	if err := backend.SyncDir(ctx, OriginDirectory(stream)); err != nil {
+	if err := syncOriginDirectories(ctx, backend, stream); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -97,7 +99,7 @@ func newOriginSource(backend Backend, stream record.OriginStream, limit OriginLi
 	if err != nil {
 		return nil, err
 	}
-	return &OriginSource{backend: backend, stream: stream, next: 1, first: 1, limit: limit.Instance, instances: limit.Instances}, nil
+	return &OriginSource{backend: backend, stream: stream, next: 1, first: 1, limit: limit.Instance, instances: limit.Instances, maxAnchors: limit.Anchors}, nil
 }
 
 // adopt verifies a planned layout's frames through last (lower runs, the
@@ -107,6 +109,7 @@ func (s *OriginSource) adopt(ctx context.Context, p originPlan, last uint64, res
 		return err
 	}
 	s.base, s.first, s.anchors, s.lower = p.base, p.first, p.anchors, p.lower
+	s.partial = len(p.remnants) > 0
 	if err := s.verify(ctx, last, p.top, resync); err != nil {
 		return err
 	}
@@ -123,7 +126,10 @@ func (l OriginLimits) normalize() (OriginLimits, error) {
 	if l.Instances == 0 {
 		l.Instances = MaxOriginInstances
 	}
-	if l.Instance.Segments < 1 || l.Instance.Segments > 4096 || l.Instance.Bytes < 1 || l.Instance.Bytes > 64<<20 || l.Instances < 1 || l.Instances > MaxOriginInstances {
+	if l.Anchors == 0 {
+		l.Anchors = maxOriginAnchors
+	}
+	if l.Instance.Segments < 1 || l.Instance.Segments > 4096 || l.Instance.Bytes < 1 || l.Instance.Bytes > 64<<20 || l.Instances < 1 || l.Instances > MaxOriginInstances || l.Anchors < 1 || l.Anchors > maxOriginAnchors {
 		return l, ErrLimit
 	}
 	return l, nil
@@ -186,6 +192,21 @@ func (s *OriginSource) resetOpen(first uint64) {
 // Cancellation or any uncertain I/O poisons this instance until full reopen.
 // The caller must not mutate data while Append is executing.
 func (s *OriginSource) Append(ctx context.Context, data []byte) (record.NormalRef, error) {
+	return s.append(ctx, data, s.write)
+}
+
+// originWriter makes one new complete file of the stream directory durable.
+type originWriter func(ctx context.Context, name string, data []byte) error
+
+// poison records an uncertain write; one that did not create its name is not.
+func (s *OriginSource) poison(err error) error {
+	if !errors.Is(err, ErrNotPublished) {
+		s.err = err
+	}
+	return err
+}
+
+func (s *OriginSource) append(ctx context.Context, data []byte, write originWriter) (record.NormalRef, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.err != nil {
@@ -208,12 +229,11 @@ func (s *OriginSource) Append(ctx context.Context, data []byte) (record.NormalRe
 		}
 		return ref, nil
 	}
-	if err := s.rollIfFull(ctx, int64(len(data))); err != nil {
+	if err := s.rollIfFull(ctx, int64(len(data)), write); err != nil {
 		return record.NormalRef{}, err
 	}
-	if err := s.write(ctx, originName(s.next), data); err != nil {
-		s.err = err
-		return record.NormalRef{}, err
+	if err := write(ctx, originName(s.next), data); err != nil {
+		return record.NormalRef{}, s.poison(err)
 	}
 	s.next++
 	s.openBytes += int64(len(data))
@@ -222,7 +242,9 @@ func (s *OriginSource) Append(ctx context.Context, data []byte) (record.NormalRe
 }
 
 // rollIfFull seals a nonempty open instance that cannot take size more bytes.
-func (s *OriginSource) rollIfFull(ctx context.Context, size int64) error {
+// Every seal file counts against the instance bound, as it does on open: also
+// the one of a partly unlinked instance (Remnant).
+func (s *OriginSource) rollIfFull(ctx context.Context, size int64, write originWriter) error {
 	if s.next == math.MaxUint64 {
 		return ErrLimit
 	}
@@ -230,12 +252,15 @@ func (s *OriginSource) rollIfFull(ctx context.Context, size int64) error {
 	if count < uint64(s.limit.Segments) && size <= s.limit.Bytes-s.openBytes {
 		return nil
 	}
-	if count == 0 || len(s.lower)+len(s.sealed)+1 >= s.instances || size > s.limit.Bytes {
+	seals := len(s.lower) + len(s.sealed)
+	if s.partial {
+		seals++
+	}
+	if count == 0 || seals+1 >= s.instances || size > s.limit.Bytes {
 		return ErrLimit
 	}
-	if err := s.sealOpen(ctx); err != nil {
-		s.err = err
-		return err
+	if err := s.sealOpen(ctx, write); err != nil {
+		return s.poison(err)
 	}
 	return nil
 }
@@ -305,7 +330,7 @@ func (s *OriginSource) discover(ctx context.Context) (l originLayout, retErr err
 					return l, ErrLimit
 				}
 			case originAnchorFile:
-				if l.anchors = append(l.anchors, n); len(l.anchors) > maxOriginAnchors {
+				if l.anchors = append(l.anchors, n); len(l.anchors) > s.maxAnchors {
 					return l, ErrLimit
 				}
 			default:
