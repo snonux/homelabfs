@@ -25,6 +25,6 @@
 // Only ProfileNative is accepted; the shared canary, Rocky/9p probe and
 // guest-plus-host profiles are refused. The Executor (ACPI stop and
 // supervisor observation) and the Store are interfaces: the SSH executor and
-// the enrolment preflight are in sshexec, the file store is still open.
+// the enrolment preflight are in sshexec, the file store is in filestore.
 // Nothing here performs I/O or runs in the lab.
 package fencebroker
