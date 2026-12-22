@@ -21,6 +21,9 @@ over 255, and `ps` shows bhyve as `bhyve: NAME (bhyve)`.
   hold it. If it does, `observe` after `arm` fails and nothing is stopped.
 - bhyve exits with status 1 after an ACPI power-off (0 is a reboot).
 - A bhyve started from a descriptor shows as `N: NAME (N)`.
+- `/zroot`, `/zroot/bhyve`, `/zroot/bhyve/homelabfs-lab` and each guest
+  directory are real directories (`stat -f '%HT %u'` shows `Directory 0`), not
+  symlinks, and root-owned.
 - `daemon`, `procstat`, `sha256`, `timeout` and `vm` are in the helper's `PATH`.
 
 ## Install the helper (once, as root on f3)

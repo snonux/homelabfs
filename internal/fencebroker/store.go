@@ -14,7 +14,7 @@ import (
 
 // Store is the broker's durable store under /var/db/homelabfs-fence. Put is
 // atomic and durable before it returns (temporary file, fsync, rename,
-// directory fsync). The file-backed store is part of W9.
+// directory fsync). The file-backed store is filestore.Store.
 type Store interface {
 	// Get returns the bytes of name or an error wrapping ErrNotFound.
 	Get(name string) ([]byte, error)
