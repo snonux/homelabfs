@@ -190,4 +190,4 @@ a task names it.
 - [docs/reviews/](reviews/) (2 files): Reviews and task reconciliation of 2026-10-30.
 - [tools/integration/](../tools/integration/) (6 files): Frozen 9p guest kernel series, lib9p backend and artifact tooling.
 - [tools/lab/retained9p/](../tools/lab/retained9p/) (2 files): Frozen zq3 lab tooling (also `tools/lab/directlaunch/`).
-- [internal/guestbridge/](../internal/guestbridge/) (9 files): Frozen 9p bridge and zq3 runtime package notes (also `viewcontrol`, `controlledruntime`, `runtimeprep`, `controlledvalidation`).
+- [internal/guestbridge/](../internal/guestbridge/) (14 files): Frozen 9p bridge and zq3 runtime package notes (also `viewcontrol`, `controlledruntime`, `runtimeprep`, `controlledvalidation`).
