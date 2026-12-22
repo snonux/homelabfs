@@ -5,7 +5,7 @@
 > change what an own stream accepts, or what a trim leaves behind.
 > **Sections:** Room (classes, what a slot owes, proof, limits, what callers
 > get), Resync install at the bounds, Receiver on a trimmed own stream, What is
-> removed, Default path, Not done. Not normative; the text below decides.
+> removed, Superseded resync stages, Default path, Not done. Not normative; the text below decides.
 
 Part of [W3 daemon retention](Checkpoints-W3-daemon-retention.md), first slice,
 2026-12-22: what keeps a trimmed stream inside its bounds, and what is removed
@@ -187,7 +187,7 @@ per lifetime, after each pass that called `Trim`, and after a failed cleanup.
 | Files | Removed when | Kept |
 |---|---|---|
 | `reclaim-<lease>` intents | nothing is left below the authoritative RELEASE anchor, and the intent's release frame is older than that anchor's | the intents of the current anchor's release; torn, renamed or foreign files; intents of another stream or origin journal |
-| `origin-spool-v3/tmp-<lease>-release` and `-anchor` | always: every earlier trim is settled, because the source was opened or reopened after it | every other name, so also the files of a resync install, which may be running |
+| `origin-spool-v3/tmp-<lease>-release` and `-anchor` | always: every earlier trim is settled, because the source was opened or reopened after it | every other name, so also the files of a resync install, which may be running (see below) |
 
 - An intent is evidence and never permission, and nothing reads one to decide.
   Removing one changes no trim.
@@ -203,17 +203,55 @@ per lifetime, after each pass that called `Trim`, and after a failed cleanup.
   in use. `RetentionOptions` states it. Copy trims, when added, must run on the
   same goroutine.
 
+## Superseded resync stages
+
+`Receiver.RetireResync` removes them. Nothing calls it yet, as nothing in the
+daemon runs a resync; whoever wires resync calls it after an install and once
+after a start.
+
+A stage goes, together with its install root `root-<D>`, when the root pointer
+names another stage and the policy in that stage's `INTENT` has a **higher
+serial**. The serial counts per volume and replica and across promotions. E5
+allows this from `INSTALLING` on; waiting for the pointer is stricter, because
+until then the older stage is the one that a crash comes back to. So the
+pointer's directory is synced first: after a failed sync the new pointer can be
+visible and still be undone.
+
+| Files | Removed when | Kept |
+|---|---|---|
+| stage `<D>/` and `root-<D>/` | superseded as above | the installed stage and its root; an equal or higher serial; a stage in `Kept` |
+| `tmp-*` in the gated directory | a pointer exists | |
+| `tmp-*` in a stage or install root | with the stage; also from a directory without `INTENT`, which is no stage yet | those of a stage that stays |
+| `origin-spool-v3/tmp-<32 hex digits>` | always: installs hold the same lock | files of a trim (other names), unknown names |
+
+- **Order:** install root, chunks, tables and `STAGED`, manifest, `INTENT`, with
+  a directory sync after each group. After a crash the rest is a stage that
+  lacks parts, and the next call finishes it.
+- **Kept and reported.** Every file is checked before the first one goes. A
+  stage with a damaged file (`STAGING_BLOCKED`), a file no stage writes, or one
+  that cannot be checked any more because its table or manifest is missing,
+  stays whole and is listed in `Kept` for the operator. This reads the whole
+  stage once.
+- If the pointer, its manifest or its `INTENT` cannot be read, or they name
+  different policies, no stage is removed.
+- A stage that is pinned again later is staged from nothing.
+- A second receiver that installs on the same backend could lose a spool file;
+  its install fails before the pointer and is repeated.
+- A backend without `Rmdir` keeps the emptied directories.
+- Nothing serves an old checkpoint from its stage or install root today. A
+  holder that does must keep it from being retired while D is advertised.
+
 ## Default path
 
-With `Retention` nil nothing calls `ReserveRelease` or the cleanup. Every append
+With `Retention` nil nothing calls `ReserveRelease` or the cleanup, and nothing
+at all calls `RetireResync`. Every append
 then checks one boolean more, and every written frame one counter; a cursor compares its position with the base,
 which is 1 without an anchor. The changed error handling at the hard bound
 ("What the caller gets") applies there too.
 
 ## Not done
 
-1. Superseded resync stages (`replica-gated-v3/.../<D>/`) and the spool files
-   of crashed resync installs.
+1. A caller for `RetireResync`: it comes with the wiring of resync itself.
 2. Anchor compaction: a stream still stops being trimmed after 4096 anchors.
 3. A replica floor in the v1 local trim: one more `storage.FloorHolder`. It
    needs a mapping from v1 journal frames to replicated v3 frames, which does
