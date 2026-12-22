@@ -38,3 +38,10 @@
 2026-12-22T22:32:13Z intent W6-5-basic
 2026-12-22T22:32:18Z result W6-5-basic rc=0 acted=none
 2026-12-22T22:32:45Z result W6 rc=0
+2026-12-22T22:33:15Z intent W7
+2026-12-22T22:33:18Z intent W7-put
+2026-12-22T22:33:24Z result W7-put rc=0 acted=none
+2026-12-22T22:33:25Z intent W7-read
+2026-12-22T22:33:32Z result W7-read rc=0 acted=none
+2026-12-22T22:33:48Z result vol w6 passed
+2026-12-22T22:33:48Z result W7 rc=0

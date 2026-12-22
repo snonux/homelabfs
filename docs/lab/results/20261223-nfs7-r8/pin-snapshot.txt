@@ -16,9 +16,9 @@ Device          1K-blocks     Used    Avail Capacity
 == sysctl
 hw.physmem: 16879837184
 hw.pagesize: 4096
-vm.stats.vm.v_free_count: 3345023
-vm.stats.vm.v_inactive_count: 26667
-kstat.zfs.misc.arcstats.size: 819469336
+vm.stats.vm.v_free_count: 3343281
+vm.stats.vm.v_inactive_count: 26677
+kstat.zfs.misc.arcstats.size: 823742432
 kstat.zfs.misc.arcstats.c_min: 527494912
 net.inet.ip.forwarding: 0
 == daemons
