@@ -2,3 +2,29 @@
 2026-12-22T22:25:00Z result W1 rc=0
 2026-12-22T22:25:14Z intent W1a
 2026-12-22T22:25:28Z result W1a rc=0
+2026-12-22T22:26:10Z intent W1b
+2026-12-22T22:26:10Z console-check tried
+2026-12-22T22:26:14Z intent rocky-stopped
+2026-12-22T22:26:19Z result rocky-stopped rc=0
+2026-12-22T22:26:20Z intent rocky-started
+2026-12-22T22:26:41Z result rocky-started rc=0
+2026-12-22T22:26:41Z result W1b rc=0
+2026-12-22T22:26:50Z intent W2
+2026-12-22T22:26:53Z intent rocky-stopped
+2026-12-22T22:26:58Z result rocky-stopped rc=0
+2026-12-22T22:26:58Z result W2 rc=0
+2026-12-22T22:27:02Z intent W3
+2026-12-22T22:27:03Z result W3 rc=0
+2026-12-22T22:27:09Z intent W4
+2026-12-22T22:27:09Z intent vol w6
+2026-12-22T22:27:10Z result W4 rc=0
+2026-12-22T22:27:11Z intent W5
+2026-12-22T22:27:13Z intent guest0-started
+2026-12-22T22:27:40Z result guest0-started rc=0 stopped
+2026-12-22T22:27:40Z result W5 rc=0
+2026-12-22T22:27:46Z intent W5b
+2026-12-22T22:27:48Z intent rocky-started
+2026-12-22T22:28:10Z result rocky-started rc=0
+2026-12-22T22:28:10Z result W5b rc=0
+2026-12-22T22:28:15Z intent W5c
+2026-12-22T22:28:21Z result W5c rc=0
