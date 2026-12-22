@@ -14,9 +14,9 @@ delegation; the owner may override. **SN13 (task k15) implemented** the pure
 collectors, the exposition encoder and parser, the bridge merge and the alert
 rule file (`internal/metrics`, `docs/ops/alerts/homelabfs.rules.yml`; see
 [SN13 implementation notes](#sn13-implementation-notes)); the request counters
-belong to SN15; the admin `metrics` operation, the `homelabfs metrics` CLI and
-wiring into the daemon wait for zq3/W-tasks. Nothing here is served, and no lab
-run is implied.
+belong to SN15. **W5 (task p15)** wired the admin `metrics` operation, the
+`homelabfs metrics` bridge and the health probe, off by default and with only
+part of the families: [daemon wiring](Observability-daemon-wiring.md).
 
 ## Principles
 
@@ -141,7 +141,7 @@ Options considered for this fix:
 | One file per volume, `homelabfs-<volume_id>.prom` | Valid per file, but every file repeats HELP/TYPE for shared families; whether node_exporter merges equal families across files depends on its version, so correctness would rest on an external behaviour HomelabFS does not pin. |
 | Process-wide families fetched once from one socket, unlabelled | Needs a designated socket and still breaks when one daemon serves several volumes and another socket answers first; per-volume labelling is simpler and has no special case. |
 
-Until W-tasks wire the operation, admin1.0 denies and audits `metrics` like any
+Without the daemon's `metrics` key, admin1.0 denies and audits `metrics` like any
 unrecognized operation (`Administration.md:3-7`).
 
 Rejected alternatives (owner may choose instead):
@@ -227,7 +227,7 @@ exactly one closure, so per-volume values are its closure's row
 | --- | --- | --- | --- |
 | `homelabfs_up` | gauge (1) | `volume` | Liveness of the daemon serving the volume: emitted whenever that socket's exposition is produced. Waiting is never a liveness failure (`Readiness.Alive` is always true); a liveness probe keys only on a successful scrape. |
 | `homelabfs_readiness` | gauge 0/1 | `volume`, `condition` | `condition="alive"` ← `Readiness.Alive`; `"recovery_ready"` ← `Readiness.RecoveryReady`; `"serving_ready"` ← `Readiness.ServingReady`. |
-| `homelabfs_admin_state` | gauge 0/1 | `volume`, `admin_state` | One-hot of `Readiness.Admin`. |
+| `homelabfs_admin_state` | gauge 0/1 | `volume`, `admin_state` | One-hot of `Readiness.Admin`; without a closure status, of the volume's own `VolumeStatus.State` (p15). |
 | `homelabfs_restart_phase` | gauge 0/1 | `volume`, `phase` | One-hot of `Status.Phase`. |
 | `homelabfs_restart_hold` | gauge 0/1 | `volume`, `hold` | One-hot of `Status.Hold`. |
 | `homelabfs_restart_phase_seconds` | gauge | `volume` | Time since the current phase or hold was entered (controller monotonic time). `recovery.Status` carries no entry time today; W1 must add it to the published snapshot (SN13 takes it as an optional input), and the family is absent until then. |

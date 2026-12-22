@@ -147,6 +147,11 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
   `nfsbudget.New` (4-128 MiB in whole MiB).
 - `nfs_max_connections` (optional, 1-16, default 4).
 
+`metrics` (bool, off by default, with `all_origin` only together with
+`all_origin_admin`) serves the read-only `metrics` operation on the admin socket
+for `homelabfs metrics` and `homelabfs health`
+([daemon wiring](Observability-daemon-wiring.md)).
+
 `homelabfs authority-install --config FILE --authority FILE --cluster UUID` is
 the local authority installer (G-06, task y25). It runs offline (it never
 starts, contacts or signals a daemon; a running `replication-serve` with no

@@ -335,3 +335,37 @@ tests:
             exp_annotations:
               summary: "Reclaimable journal bytes on volume v1 are not decreasing while admission is throttled or paused"
               description: "Space that could be reclaimed is not; check the reclaimer and `homelabfs status`."
+
+  # p15: a stale snapshot, and a BLOCKED volume with and without a held closure.
+  - interval: 1m
+    input_series:
+      - series: 'homelabfs_snapshot_age_seconds{volume="v1",node="n1"}'
+        values: '61x10'
+      - series: 'homelabfs_snapshot_age_seconds{volume="v2",node="n1"}'
+        values: '60x10'
+      - series: 'homelabfs_admin_state{admin_state="BLOCKED",volume="v1",node="n1"}'
+        values: '1x10'
+      - series: 'homelabfs_admin_state{admin_state="BLOCKED",volume="v2",node="n1"}'
+        values: '0x10'
+      - series: 'homelabfs_admin_state{admin_state="BLOCKED",volume="v3",node="n1"}'
+        values: '1x10'
+      - series: 'homelabfs_operator_needed{volume="v3",node="n1"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: HomelabFSSnapshotStale
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: HomelabFSSnapshotStale
+        exp_alerts:
+          - exp_labels: {severity: page, volume: v1, node: n1}
+            exp_annotations:
+              summary: "HomelabFS on node n1 answers for volume v1 from a stale snapshot"
+              description: "The daemon cannot read its own state; every other series of this volume is as old as the snapshot."
+      - eval_time: 1m
+        alertname: HomelabFSVolumeBlocked
+        exp_alerts:
+          - exp_labels: {severity: page, admin_state: BLOCKED, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Volume v1 on node n1 is BLOCKED"
+              description: "The volume refuses work for good; `homelabfs status` shows the wait reason. A held closure pages as HomelabFSOperatorNeeded instead."

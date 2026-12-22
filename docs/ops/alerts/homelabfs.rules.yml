@@ -1,9 +1,11 @@
 # HomelabFS alert rules (task SN13; normative source docs/spec/Observability.md,
 # "Alert rules"). Prometheus 2.x/3.x rule file format.
 #
-# Status: not installed anywhere. Installing this file into the f3s Prometheus
-# is outside SN13 and outside the project's lab-only scope until the owner
-# approves it (W5). No rule restarts, fences or kills anything; alerts notify.
+# Status: not installed anywhere, checked offline only (W5, task p15).
+# Installing this file into the f3s Prometheus is a deployment step outside the
+# project's lab-only scope. No rule restarts, fences or kills anything.
+# A rule whose series no daemon path emits yet can never fire: see
+# docs/spec/Observability-daemon-wiring.md, "What the daemon emits".
 #
 # Thresholds are lab/canary defaults, not measured SLOs. They are parameters:
 # replace them from the approved acceptance profiles once calibrated
@@ -177,6 +179,24 @@ groups:
         annotations:
           summary: "HomelabFS metrics of node {{ $labels.node }} are failing or stale"
           description: "A volume's metrics call failed or was rejected, or the textfile is older than three 30 s intervals."
+      - alert: HomelabFSSnapshotStale
+        expr: homelabfs_snapshot_age_seconds > 60
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "HomelabFS on node {{ $labels.node }} answers for volume {{ $labels.volume }} from a stale snapshot"
+          description: "The daemon cannot read its own state; every other series of this volume is as old as the snapshot."
+      - alert: HomelabFSVolumeBlocked
+        expr: >-
+          homelabfs_admin_state{admin_state="BLOCKED"} == 1
+          unless on (volume, node) homelabfs_operator_needed == 1
+        for: 0m
+        labels:
+          severity: page
+        annotations:
+          summary: "Volume {{ $labels.volume }} on node {{ $labels.node }} is BLOCKED"
+          description: "The volume refuses work for good; `homelabfs status` shows the wait reason. A held closure pages as HomelabFSOperatorNeeded instead."
       - alert: HomelabFSOperatorNeeded
         expr: homelabfs_operator_needed == 1
         for: 0m

@@ -119,6 +119,8 @@ changed). `status` is unchanged.
 Observation only: no field opens a gate, and no operation revokes or grants
 the authority.
 
+The opt-in Read-level `metrics` operation (p15) and its 1 MiB reply bound: [daemon wiring](Observability-daemon-wiring.md).
+
 ## Replication-serve socket (155)
 
 `homelabfs replication-serve` runs an admin socket only with

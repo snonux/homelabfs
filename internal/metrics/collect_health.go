@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"slices"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/recovery"
@@ -53,6 +54,9 @@ func collectReadiness(b *builder, st *recovery.Status, phaseAge *time.Duration) 
 	for _, a := range adminStates {
 		b.add(famAdminState, opMax, boolValue(r.Admin == a), Label{"admin_state", a})
 	}
+	if !st.Valid() { // an unknown status claims no phase, hold or operator state
+		return
+	}
 	for p := recovery.Starting; p <= recovery.Serving; p++ {
 		b.add(famRestartPhase, opMax, boolValue(st.Phase == p), Label{"phase", p.String()})
 	}
@@ -63,4 +67,21 @@ func collectReadiness(b *builder, st *recovery.Status, phaseAge *time.Duration) 
 		b.add(famPhaseSeconds, opMax, phaseAge.Seconds())
 	}
 	b.add(famOperatorNeeded, opMax, boolValue(st.Hold == recovery.NeedsOperator || st.Hold == recovery.Quarantined))
+}
+
+// collectAdminState reports the volume's own admin state when the daemon has
+// no closure status (the single-node service, whose states are the same
+// vocabulary). It claims no readiness condition, phase or hold.
+func collectAdminState(b *builder, in VolumeInput) {
+	if in.Recovery != nil || in.Admin == nil {
+		return
+	}
+	for _, v := range in.Admin.Volumes {
+		if v.VolumeID != in.Volume.String() || !slices.Contains(adminStates, v.State) {
+			continue
+		}
+		for _, a := range adminStates {
+			b.add(famAdminState, opMax, boolValue(v.State == a), Label{"admin_state", a})
+		}
+	}
 }

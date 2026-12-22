@@ -21,6 +21,7 @@ func Exposition(in VolumeInput, drops *Drops, cfg Config) ([]byte, error) {
 	b := &builder{volume: in.Volume.String(), origins: in.Origins}
 	collectHealth(b, in)
 	collectReadiness(b, in.Recovery, in.PhaseAge)
+	collectAdminState(b, in)
 	collectFrontier(b, in.Volume, in.Frontier)
 	collectRetention(b, in.Retention)
 	if err := collectPlacement(b, in.Volume, in.Placement); err != nil {
