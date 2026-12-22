@@ -65,7 +65,7 @@ round; the operator reads them (below).
   session that survives proves nothing: the summary may still wait in a buffer.
 - **A that does not answer:** one with the key off drops the summary and keeps
   the session; older software closes the session. After two summaries without
-  an answer within a minute the reporter stops, then tries one an hour, until
+  an answer (A has at least 30 s from the end of the send) the reporter stops, then tries one an hour, until
   A answers. So an older A costs two sessions, then one an hour, per reporter
   and install. Set the key on A's node first.
 - **A slow A:** a summary waits in the session's send queue as long as the
@@ -105,8 +105,8 @@ The admin operation `placement` ([Administration](Administration.md#replication-
 `Node.AdminPlacement`; nil hook: an unrecognized operation) is a Read-level
 observation on the terms of `readiness` and replies with `placement`: `enabled`, `role` (`none`,
 `reporter`, `collector`), `closure`, `sent_window`, `accepted` (A
-acknowledged a summary of this install), `refusals` (those it did not, before
-the first it did), `refused` (stopped; one try an hour),
+acknowledged a summary of this install), `refusals` (those left unanswered,
+before the first it did), `refused` (stopped; one try an hour),
 `rejected`, `last_error`, `open` (rounds before their deadline, with the hosts
 heard so far) and `rounds` (the newest three closed ones: `round`, `last`,
 `complete`, per host `requests` and `causes`, and `decision`: `action` (`hold`

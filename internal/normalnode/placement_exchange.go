@@ -4,10 +4,11 @@ package normalnode
 // docs/spec/Preferred-owner-W6-wiring.md). On a node with the placement
 // counters and a SessionCarrier, one loop sends this node's summary to the
 // installed sequencer A once a minute, on their READY session, and A
-// acknowledges each; on A the loop opens
-// a collection round per minute, adds A's own summary in process and closes
-// the round 90 s later. Rounds are kept for the operator only, each with what
-// the policy makes of it (placement_policy.go): nothing acts on one. A summary that is lost, refused or late makes its
+// acknowledges each; on A the loop opens a collection round per minute, adds
+// A's own summary in process and closes the round 90 s later. Rounds are kept
+// for the operator only, each with what the policy makes of it
+// (placement_policy.go): nothing acts on one. A summary that is lost, refused
+// or late makes its
 // round INCOMPLETE and nothing else.
 
 import (
@@ -36,7 +37,9 @@ const (
 	// off drops it. Only A's acknowledgement tells that it takes summaries,
 	// for as long as the install lasts: A's launch is part of it. After
 	// placementRefusals summaries without one the reporter stops, and then
-	// tries a single one every placementRetry.
+	// tries a single one every placementRetry. A has placementAnswer from the
+	// end of the send; the next summary waits for that.
+	placementAnswer   = 30 * time.Second
 	placementRefusals = 2
 	placementRetry    = time.Hour
 )
@@ -87,9 +90,10 @@ type placementReporter struct {
 	sentWindow uint64      // newest window written to a session
 	sent       record.Hash // newest summary built
 	pending    bool        // sent is out and not acknowledged
-	accepted   bool        // A acknowledged a summary
-	refusals   int         // summaries without an acknowledgement, before accepted
-	refused    bool        // placementRefusals reached: one try every placementRetry
+	sentAt     time.Duration
+	accepted   bool // A acknowledged a summary
+	refusals   int  // summaries without an acknowledgement, before accepted
+	refused    bool // placementRefusals reached: one try every placementRetry
 	retryAt    time.Duration
 }
 
@@ -177,7 +181,8 @@ func (x *placementExchange) tick(ctx context.Context) {
 	case err != nil:
 		x.lastErr, x.reporter.pending = err, false // not sent: says nothing about A
 	default:
-		x.reporter.sentWindow = window
+		_, mono := x.now()
+		x.reporter.sentWindow, x.reporter.sentAt = window, mono
 	}
 }
 
@@ -356,11 +361,12 @@ func (x *placementExchange) reportLocked(bucket uint64, behind bool) []byte {
 		return nil
 	}
 	_, mono := x.now()
-	if s.pending { // a whole minute without an answer
-		s.pending = false
-		if !s.accepted {
-			s.refusals++
+	if s.pending && !s.accepted {
+		if mono-s.sentAt < placementAnswer {
+			return nil
 		}
+		s.pending = false
+		s.refusals++
 		if s.refusals >= placementRefusals {
 			s.refused, s.retryAt = true, mono+placementRetry
 		}

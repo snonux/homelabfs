@@ -20,8 +20,7 @@ type Placement struct {
 	Closure    string `json:"closure"`
 	SentWindow uint64 `json:"sent_window"` // newest window sent to the collector; 0 is none
 	// Accepted: the collector acknowledged a summary of this install. Refusals
-	// counts those it did not acknowledge within a minute, before the first it
-	// did. Refused: the node therefore stopped and tries one an hour.
+	// counts those left unanswered, before the first it did. Refused: the node therefore stopped and tries one an hour.
 	Accepted  bool   `json:"accepted"`
 	Refusals  int    `json:"refusals"`
 	Refused   bool   `json:"refused"`

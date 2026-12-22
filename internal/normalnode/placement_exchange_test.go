@@ -798,3 +798,40 @@ func TestPlacementExchangeInstallDuringASend(t *testing.T) {
 		t.Fatalf("%d sent, view %+v", sent, v)
 	}
 }
+
+// slowLink takes a summary only at second 59 of its minute.
+type slowLink struct {
+	Link
+	sent func()
+}
+
+func (l slowLink) Send(context.Context, transport.Class, []byte) error {
+	l.sent()
+	return nil
+}
+
+// A's time to answer starts when the send ended, not when the minute began: a
+// summary that waited in the queue until second 59 is not judged a second later.
+func TestPlacementExchangeAnswerTimeStartsAfterTheSend(t *testing.T) {
+	e := newExchangeWorld(t, 22, roleC)
+	x, c, sent := e.x[roleC], e.n.carriers[roleC], 0
+	bucket := uint64(101)
+	c.mu.Lock()
+	l := c.links[e.nodes[roleA].launch.Node]
+	l.link = slowLink{l.link, func() { sent++; e.clock.set(bucket, 59) }}
+	c.mu.Unlock()
+	base := x.view().Refusals
+	e.clock.set(bucket, 0)
+	e.tick()
+	first := sent
+	for _, step := range []struct {
+		second, refusals, sent int
+	}{{0, base, first}, {28, base, first}, {29, base + 1, first + 1}} {
+		bucket = 102
+		e.clock.set(bucket, int64(step.second))
+		x.tick(t.Context())
+		if v := x.view(); v.Refusals != step.refusals || sent != step.sent || first == 0 {
+			t.Fatalf("second %d: %d sent (first %d), view %+v", step.second, sent, first, v)
+		}
+	}
+}
