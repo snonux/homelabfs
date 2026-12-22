@@ -620,3 +620,27 @@ func TestReplacedStoreAnswersNothing(t *testing.T) {
 		}
 	}
 }
+
+// The path can change between opening the directory and locking it. Opening
+// then fails before it touches the directory.
+func TestStoreReplacedWhileOpening(t *testing.T) {
+	dir := layout(t)
+	root, err := openDir(unix.AT_FDCWD, dir, ".", os.Getuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	if err := os.Rename(dir, dir+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(layout(t), dir); err != nil {
+		t.Fatal(err)
+	}
+	s := &Store{path: dir, root: root, uid: os.Getuid(), rename: unix.Renameat, sync: func(f *os.File) error {
+		t.Errorf("synced %s", f.Name())
+		return nil
+	}}
+	if err := s.start(); !errors.Is(err, ErrReplaced) {
+		t.Errorf("start: %v", err)
+	}
+}
