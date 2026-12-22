@@ -350,10 +350,12 @@ closed, smallest scope); the owner may override.*
   failed one included, closes admission before anything else changes. It opens
   once the barrier service of that install holds the pins of every set.
 - **Transition.** The authority is checked at every step, at every hold-ack
-  and right before `CUT` and the first ask for a permit; a promise that closes
-  it on A, or a transition attached over the closure that has not reached
-  `SERVING`, ends the barrier with `ABORTED(transition)`. An install closes the
-  service, which writes nothing more, and the next A ends the set (bb5).
+  and right before `CUT` and the choice of the end. A promise that closes it on
+  A, or a transition attached over the closure that has not reached `SERVING`,
+  makes A choose `ABORTED(transition)` if it has chosen no end yet. That end
+  too needs [B's record](04-how-a-set-ends.md#how-a-set-ends), which B refuses once it promised the
+  authority away; then only the pause ends. An install closes the service,
+  which writes nothing more, and the next A ends the set (bb5).
 - **Order.** Recovery installs all pins, then ends every open set, then
   reopens; if one fails, the service does not open. An abort tries its pins
   before the reopen, and a pin failure does not prolong the pause. The driver
@@ -375,41 +377,65 @@ closed, smallest scope); the owner may override.*
 
 - **Stream.** A writes kinds 24 to 26 at the next positions of its origin
   stream. After a write that may or may not be durable it appends nothing and
-  asks for no permit in that lifetime.
+  decides nothing in that lifetime.
 - **Book.** `control_dir/snapshot-records.log` (`internal/snapshot/book`) is
   each node's durable copy: exact frames it wrote, was sent as B or fetched
-  from B, and the permits. At start the node adds what its own earlier
-  streams hold. A damaged book or stream, or a non-empty
-  `snapshot-barrier.log` of 9b5, refuses the start. A torn last frame does not.
+  from B, and the [decisions](04-how-a-set-ends.md#how-a-set-ends). At start the node adds what its
+  own earlier streams hold. A damaged book or stream, or a non-empty
+  `snapshot-barrier.log` of 9b5, refuses the start. A torn last entry does not:
+  it was never confirmed, so it is dropped.
+- **Damage or torn.** A torn append leaves one entry, short or with a wrong
+  checksum, and nothing after it. So the start is refused when more bytes
+  follow than the entry's length names or than any entry has, when a whole
+  entry follows, or when only the length is wrong and the rest has the right
+  checksum. A last entry with damage in its body or checksum looks like a torn
+  one and is dropped; the stream or the exchange brings it back.
 - **Exchange.** Control kinds 12 and 13
   ([Normal format](../Normal-format/02-control-async-release-transition.md))
-  on the READY session: A fetches, stores and asks for a permit; B answers. The
-  Authorizer denies both without the key. **B needs the key too**: without it
-  B closes the session on the first ask.
+  on the READY session: A fetches, stores and asks for a decision; B answers.
+  The Authorizer denies both without the key. **B needs the key too**: without
+  it B closes the session on the first ask
+  ([order of turning it on](../Configuration.md), `all_origin_snapshot_holder`).
 - **Install.** The new A first exchanges all records with B, so both hold the
   union. Then it installs pins, ends open sets and admits. **Until B answers,
   admission stays closed**, after every install.
 - **Before an effect.** A lets B store every record before it closes the gate,
-  captures, enters `HELD` and asks for the permit. Hold-acks and terminal
-  records reach B with the next exchange. If B stays away before `HELD`, the
-  phase deadline aborts; after the last hold-ack, `hold_ms` does, unless A has
-  asked for the permit.
+  captures, enters `HELD` and asks for a decision. Terminal records reach B
+  with the next exchange; B has the decision by then. If B stays away before
+  `HELD`, the phase deadline makes A choose an abort; after the last hold-ack,
+  `hold_ms` does, unless A has chosen `RELEASED`.
 - **Missing records.** During the exchange after an install each store names
   how many records A holds. A pair that together holds fewer than either was
   told of opens no service, and `Pins` fails. If A dies in the middle of that
   exchange, B therefore waits for A or another node with all records. Later
   stores count only what B gets, because the rest had no effect yet.
+- **Lost records: the operator's way out.** If a node dies for good in the
+  middle of that exchange, no later pair without it opens a service, and with
+  the key on nothing is admitted.
+  1. Bring that node or its disk back, if only for one exchange. This is the
+     only way that keeps the sets.
+  2. Otherwise turn the key off on every node and restart them. Normal writes
+     run again. No snapshot pins are held any more, so treat every earlier set
+     as discarded, whatever was reported for it.
+  There is no supported way to turn the key on again for that closure without
+  the lost records. Moving the books away is not one: a surviving record can
+  follow a lost one, and that refuses the service too.
 - **Several sequencers.** The records of a set are linked by `Previous`, not
   by position. Two sequencers may both end a set in the same way. A set with
-  two `CUT` records, or with `RELEASED` and `ABORTED`, opens no service. A
-  `REQUESTED` record that only a dead A had gives way to a later request of
-  the same set.
-- **Limits.** A set that B permitted while A lost its session stays open until
-  B answers or the next install. A new B that never got a record cannot tell
-  that records exist, so a pair without a node of the old pair starts
+  two `CUT` records, or with `RELEASED` and `ABORTED`, opens no service. If a
+  set was requested twice, because the first `REQUESTED` record was known only
+  to a sequencer that went away, the chain that B took part in counts: one with
+  a `CUT`, else one with a terminal record, else the one that the decision
+  follows.
+- **Limits.** A set whose end was decided while A lost its session stays open
+  until B answers or the next install. A new B that never got a record cannot
+  tell that records exist, so a pair without a node of the old pair starts
   empty; the [takeover rules](../Takeover.md) keep one. Losing both nodes
-  loses the records. The book is never trimmed, and a start reads all own
-  earlier streams.
+  loses the records.
+- **Growth.** The book is never trimmed. Every install fetches every item of B,
+  one round trip each, before it admits anything, and every start reads all own
+  earlier streams. Both grow with the number of sets ever taken. A closure with
+  many sets needs trimming and a batched fetch first; neither exists.
 
 ### SN10 implementation decisions
 

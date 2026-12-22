@@ -427,8 +427,11 @@ func (s *Store) ensureDir(ctx context.Context, l Lineage) error {
 
 // writeEntry makes one entry durable: a temporary sibling is written and
 // synced, renamed into place and the directory synced. A crash leaves either
-// no entry or the complete one (a leftover temporary is ignored on load).
+// no entry or the complete one (a leftover temporary is ignored on load). The
+// end of ctx does not stop it: an error here fails the store for good (fail),
+// and a caller that gave up is no reason for that.
 func (s *Store) writeEntry(ctx context.Context, l Lineage, name string, b []byte) error {
+	ctx = context.WithoutCancel(ctx)
 	if err := s.ensureDir(ctx, l); err != nil {
 		return err
 	}
@@ -468,17 +471,4 @@ func (s *Store) fail(err error) error {
 
 func samePromise(f Floor, body []byte) bool {
 	return f.Promise != nil && bytes.Equal(f.PromiseBytes, body)
-}
-
-// WhileOpen runs fn only while nothing closes auth, and orders it against
-// every promise: a promise that would close auth is decided either before
-// fn, which then does not run, or after fn returned. fn runs under the store
-// lock, so it must be short and must not call the store.
-func (s *Store) WhileOpen(auth record.NormalAuthority, fn func() error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.Closed(auth); err != nil {
-		return err
-	}
-	return fn()
 }

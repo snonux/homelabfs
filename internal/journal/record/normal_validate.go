@@ -59,6 +59,8 @@ func validateNormal(value any) error {
 		return validateLossRecovery(v)
 	case SnapshotBarrier:
 		return validateSnapshotBarrier(v)
+	case SnapshotDecision:
+		valid = v.End.Phase.Terminal()
 	case SnapshotHoldAck:
 		return validateSnapshotHoldAck(v)
 	case SnapshotChild:

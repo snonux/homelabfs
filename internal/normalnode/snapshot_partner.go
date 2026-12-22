@@ -17,10 +17,10 @@ import (
 // Authorizer passes an ask only from the installed A to the installed B on a
 // READY session, and nothing once a promise closed the authority.
 
-// SnapshotAnswerer is B's record store (book.Book.Answer). while runs a
-// function only while the asker's authority is installed here and no promise
-// closed it, and no promise can close it until the function returned.
-type SnapshotAnswerer func(ctx context.Context, ask record.SnapshotAsk, while func(func() error) error) (record.SnapshotAnswer, error)
+// SnapshotAnswerer is B's record store (book.Book.Answer). authority returns
+// the asker's authority while it is installed here and no promise closed it.
+// It waits for no disk and no session.
+type SnapshotAnswerer func(ctx context.Context, ask record.SnapshotAsk, authority func() (record.NormalAuthority, error)) (record.SnapshotAnswer, error)
 
 type snapshotPartner struct {
 	carrier  *SessionCarrier
@@ -68,25 +68,29 @@ func (r *Replication) snapshotControl(ctx context.Context, s *SessionCarrier, l 
 	a := record.SnapshotAnswer{Nonce: ask.Nonce, State: record.SnapshotBusy}
 	if answer != nil {
 		var err error
-		if a, err = answer(ctx, ask, func(fn func() error) error { return r.whileOpen(c.Header.Authority, fn) }); err != nil {
+		if a, err = answer(ctx, ask, func() (record.NormalAuthority, error) { return r.openAuthority(c.Header.Authority) }); err != nil {
 			s.note(fmt.Errorf("normalnode: snapshot ask %d: %w", ask.Op, err))
 		}
 	}
 	return s.controlTo(ctx, l.launch, a)
 }
 
-// whileOpen runs fn while the authority hash is installed and not promised
-// away. An install may still happen while fn runs; whoever acts for it reads
-// the store first, which waits for fn.
-func (r *Replication) whileOpen(hash record.Hash, fn func() error) error {
+// openAuthority returns the authority with this hash while it is installed and
+// not promised away. It holds nothing: a promise or an install may follow at
+// once, and never waits for what the caller does next. The caller orders that
+// against the later sequencer's reads, which come after its install
+// (book.decideLocked).
+func (r *Replication) openAuthority(hash record.Hash) (record.NormalAuthority, error) {
 	authority, now, _, ok := r.installedAt()
 	if !ok || now != hash || r.auth.Permitted(r.local) == 0 {
-		return ErrSnapshotAuthority
+		return record.NormalAuthority{}, ErrSnapshotAuthority
 	}
-	if r.snapshot.partner.promises == nil {
-		return fn()
+	if p := r.snapshot.partner.promises; p != nil {
+		if err := p.Closed(authority); err != nil {
+			return record.NormalAuthority{}, err
+		}
 	}
-	return r.snapshot.partner.promises.WhileOpen(authority, fn)
+	return authority, nil
 }
 
 // note records an error that keeps its session.

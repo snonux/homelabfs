@@ -274,8 +274,8 @@ func (s *snapshotCluster) bookPhases(m int, set record.UUID) (phases []string) {
 
 // bb5, over three daemons: A never learns that B promised its authority to a
 // new pair. Every hold-ack arrives, A's own authority still says it is A, and
-// yet the set does not end: B refuses the permit, or cannot be asked. No
-// RELEASED record exists anywhere.
+// yet the set does not end: B refuses the decision, or cannot be asked. No
+// terminal record exists anywhere.
 func TestSnapshotUnawareSequencerNeverReleases(t *testing.T) {
 	s := newSnapshotCluster(t, withFixedCapture)
 	set := uuidN(0x51)
@@ -414,15 +414,27 @@ func TestSnapshotServiceOpensAdmission(t *testing.T) {
 	s.await("admission after the next install", open)
 }
 
-// The daemon wires the checks of the node into its service: a running barrier
-// ends when A loses its roles, and none starts without B.
+// The daemon wires the checks of the node into its service: when A loses its
+// roles, the pause of a running barrier ends. A cannot ask B any more, so it
+// reports no end; the next install ends the set.
 func TestSnapshotServiceUsesTheNodesChecks(t *testing.T) {
 	s := newSnapshotCluster(t, withFixedCapture)
 	set := uuidN(0x51)
 	s.hold(set, s.auth)
-	s.serves[0].node.Replication().Authorizer().Uninstall()
+	a := s.serves[0].node.Replication()
+	a.Authorizer().Uninstall()
+	s.await("the end of the pause", func() bool { return !slices.Contains(a.SnapshotHolds(), "snapshot-barrier") })
+	if r, err := s.status(0, set); err != nil || r.Status.Outcome != nil {
+		t.Fatalf("an end without B: %+v %v", r.Status, err)
+	}
+	if p := slices.Concat(s.bookPhases(0, set), s.bookPhases(1, set)); slices.Contains(p, "ABORTED") {
+		t.Fatalf("a terminal record without B: %v", p)
+	}
+	if err := errors.Join(s.serves[1].node.Replication().Install(s.auth), a.Install(s.auth)); err != nil {
+		t.Fatal(err)
+	}
 	if st := s.awaitPhase(set, "ABORTED"); *st.AbortReason != "transition" {
-		t.Fatalf("after A lost its roles: %+v", st)
+		t.Fatalf("after the next install: %+v", st)
 	}
 }
 

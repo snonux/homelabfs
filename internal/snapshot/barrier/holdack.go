@@ -82,11 +82,11 @@ func (m *Machine) HoldAck(ctx context.Context, raw []byte) (admin.SnapshotBarrie
 	node, _ := fsapi.ParseUUID(doc.Node)
 	k := ackKey{node, doc.Dataset}
 	digest := sha256.Sum256(raw)
-	if m.active != nil && m.active.st == st && m.active.asked {
+	if m.active != nil && m.active.st == st && m.active.end != nil {
 		if st.acks[k].digest == digest {
 			return m.Status(set)
 		}
-		return admin.SnapshotBarrierStatus{}, errAsked(set)
+		return admin.SnapshotBarrierStatus{}, errEnding(m.active)
 	}
 	if err := m.heldOrRefuse(ctx, set, st); err != nil {
 		return admin.SnapshotBarrierStatus{}, err
@@ -144,13 +144,17 @@ func (m *Machine) heldOrRefuse(ctx context.Context, set record.UUID, st *setStat
 	case m.active == nil || m.active.set != set || st.step < stepHeld:
 		return refuse(RefuseNotHeld, "set %s is not in B4", set)
 	case m.current() != nil:
-		if err := m.abort(ctx, st, snapshot.ReasonTransition); err != nil && !errors.Is(err, errPins) {
+		if err := m.abort(ctx, st, snapshot.ReasonTransition); errors.Is(err, errPartner) {
+			return errEnding(m.active)
+		} else if err != nil && !errors.Is(err, errPins) {
 			return err
 		}
 		return refuse(RefuseAborted, "the authority changed")
 	case m.expired(m.active.start, st.requested.HoldMS):
 		if err := m.abort(ctx, st, snapshot.ReasonHoldTimeout); errors.Is(err, errPins) {
 			return refuse(RefuseAborted, "hold deadline passed; %v", err)
+		} else if errors.Is(err, errPartner) {
+			return errEnding(m.active)
 		} else if err != nil {
 			return err
 		}
@@ -160,7 +164,7 @@ func (m *Machine) heldOrRefuse(ctx context.Context, set record.UUID, st *setStat
 }
 
 func (m *Machine) refuseAck(ctx context.Context, st *setState, format string, args ...any) (admin.SnapshotBarrierStatus, error) {
-	if err := m.abort(ctx, st, snapshot.ReasonAckRefused); errors.Is(err, errPins) {
+	if err := m.abort(ctx, st, snapshot.ReasonAckRefused); errors.Is(err, errPins) || errors.Is(err, errPartner) {
 		return admin.SnapshotBarrierStatus{}, refuse(RefuseAckRefused, format+"; %v", append(args, err)...)
 	} else if err != nil {
 		return admin.SnapshotBarrierStatus{}, err

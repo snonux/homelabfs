@@ -127,22 +127,35 @@ type BackupRelease struct {
 }
 
 // SnapshotAsk operations. A keeps the records of kinds 24 to 26 in its own
-// stream; B holds a copy of each and, before A writes RELEASED, a permit.
+// stream; B holds a copy of each and, before A writes the end of a set, the
+// decision for that end.
 const (
 	// SnapshotFetch asks for the item at Index of what B holds.
 	SnapshotFetch uint8 = iota + 1
 	// SnapshotStore has B hold Body durably; Index is how many items B must hold to serve.
 	SnapshotStore
-	// SnapshotPermit asks B to permit the RELEASED payload Body: B records
-	// it durably only while it has not promised the authority away.
-	SnapshotPermit
+	// SnapshotDecide asks B to record Body, a SnapshotDecision of the asking
+	// authority. B does so durably, and only while that authority is
+	// installed there and B has not promised it away.
+	SnapshotDecide
 )
 
 // Items of a SnapshotAsk or SnapshotAnswer body.
 const (
-	SnapshotItemRecord uint8 = iota + 1 // an exact HFSNREC frame of kind 24 to 26
-	SnapshotItemPermit                  // a permitted RELEASED payload
+	SnapshotItemRecord   uint8 = iota + 1 // an exact HFSNREC frame of kind 24 to 26
+	SnapshotItemDecision                  // an encoded SnapshotDecision
 )
+
+// SnapshotDecision is how the sequencer of Authority ends a set: End is the
+// exact terminal payload. Epoch is the authority's epoch of the volume. Of
+// several decisions for one set the one with the highest epoch counts. A
+// decision is not an end by itself: A writes and reports End only once A and B
+// both hold the decision.
+type SnapshotDecision struct {
+	Epoch     uint64 `wire:"min=1"`
+	Authority Hash
+	End       SnapshotBarrier
+}
 
 // SnapshotAnswer states. Only SnapshotOK says that what was asked holds.
 const (
@@ -192,4 +205,16 @@ func DecodeSnapshotPayload(kind uint16, b []byte) (any, error) {
 		return nil, err
 	}
 	return v.Elem().Interface(), nil
+}
+
+// EncodeSnapshotDecision returns the canonical bytes of d.
+func EncodeSnapshotDecision(d SnapshotDecision) ([]byte, error) { return marshal(d) }
+
+// DecodeSnapshotDecision decodes exact decision bytes.
+func DecodeSnapshotDecision(b []byte) (SnapshotDecision, error) {
+	var d SnapshotDecision
+	if err := unmarshal(b, &d, false); err != nil {
+		return SnapshotDecision{}, err
+	}
+	return d, nil
 }

@@ -24,17 +24,34 @@ type Records struct {
 	book    *Book
 	link    Link
 	entries []barrier.Entry
+	auth    record.NormalAuthority
+	epoch   uint64
+	hash    record.Hash
 	sent    map[[32]byte]bool // B holds it
 	broken  error             // a write that may or may not be durable
 }
 
 var _ barrier.Records = (*Records)(nil)
 
-// Join exchanges the records with B and returns A's records for one install.
+// Join exchanges the records with B and returns A's records for one install of
+// authority, whose sequencer this node is.
 // Afterwards A and B hold the same items: everything either had. Until B
 // answers there are no records, so no service and no admission.
-func (b *Book) Join(ctx context.Context, link Link) (*Records, error) {
-	r := &Records{book: b, link: link, sent: map[[32]byte]bool{}}
+func (b *Book) Join(ctx context.Context, link Link, authority record.NormalAuthority) (*Records, error) {
+	r := &Records{book: b, link: link, auth: authority, sent: map[[32]byte]bool{}}
+	var err error
+	if r.epoch, err = b.epochOf(authority); err != nil {
+		return nil, err
+	}
+	if r.hash, err = record.NormalAuthorityHash(authority); err != nil {
+		return nil, err
+	}
+	b.mu.Lock()
+	err = b.readLocked(r.epoch)
+	b.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
 	for n := uint64(0); ; n++ {
 		a, err := link.Ask(ctx, record.SnapshotAsk{Op: record.SnapshotFetch, Index: n})
 		if err != nil {
@@ -55,7 +72,6 @@ func (b *Book) Join(ctx context.Context, link Link) (*Records, error) {
 		}
 		r.sent[i.key()] = true
 	}
-	var err error
 	if r.entries, err = b.Entries(ctx); err != nil {
 		return nil, err
 	}
@@ -81,7 +97,7 @@ func (r *Records) Append(ctx context.Context, creator record.Launch, kind uint16
 	frame, err := r.book.place(ctx, func() ([]byte, error) { return r.link.Place(ctx, setOf(payload), payload) })
 	if err != nil {
 		// The record may be in the stream all the same. Nothing may follow
-		// it, a permit least of all: it could contradict it.
+		// it, a decision least of all: it could contradict it.
 		r.broken = fmt.Errorf("snapshot book: a record may or may not be in A's stream: %w", err)
 		return record.NormalRef{}, r.broken
 	}
@@ -139,28 +155,38 @@ func (r *Records) send(ctx context.Context, joining bool) error {
 	return nil
 }
 
-// Permit implements barrier.Records. A keeps the permit too, before it writes
-// RELEASED: if B is lost and A is the next sequencer's partner, that one must
-// not end the set otherwise.
-func (r *Records) Permit(ctx context.Context, released []byte) error {
+// Decide implements barrier.Records. B comes first: in one epoch it records
+// one end of a set. A holds the decision too before it writes the end, so that
+// each node of the pair, with any partner, brings it to the next sequencer.
+func (r *Records) Decide(ctx context.Context, end []byte) error {
 	if r.broken != nil {
 		return r.broken
 	}
-	a, err := r.link.Ask(ctx, record.SnapshotAsk{Op: record.SnapshotPermit, Body: released})
+	v, err := record.DecodeSnapshotPayload(record.NormalSnapshotBarrierKind, end)
+	if err != nil {
+		return err
+	}
+	b, _ := v.(record.SnapshotBarrier) // the kind fixes the type
+	body, err := record.EncodeSnapshotDecision(record.SnapshotDecision{Epoch: r.epoch, Authority: r.hash, End: b})
+	if err != nil {
+		return err
+	}
+	a, err := r.link.Ask(ctx, record.SnapshotAsk{Op: record.SnapshotDecide, Body: body})
 	if err != nil {
 		return err
 	}
 	if a.State != record.SnapshotOK {
-		return errors.New("snapshot book: B did not permit the release")
+		return errors.New("snapshot book: B did not record the decision")
 	}
-	i := item{record.SnapshotItemPermit, bytes.Clone(released)}
-	r.sent[i.key()] = true
-	return r.book.put(context.WithoutCancel(ctx), i, 0)
-}
-
-// Permitted implements barrier.Records.
-func (r *Records) Permitted(set record.UUID) []byte {
+	r.sent[item{record.SnapshotItemDecision, body}.key()] = true
 	r.book.mu.Lock()
 	defer r.book.mu.Unlock()
-	return r.book.permits[set]
+	return r.book.decideLocked(context.WithoutCancel(ctx), body, func() (record.NormalAuthority, error) { return r.auth, nil })
+}
+
+// Decided implements barrier.Records.
+func (r *Records) Decided(set record.UUID) []byte {
+	r.book.mu.Lock()
+	defer r.book.mu.Unlock()
+	return r.book.last[set].end
 }

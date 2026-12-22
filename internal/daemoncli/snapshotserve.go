@@ -148,7 +148,7 @@ func (s *snapshotServe) reconcile(ctx context.Context) error {
 	if !ok || in.Authority.Sequencer != s.self() {
 		return nil
 	}
-	records, err := s.book.Join(ctx, s.repl.SnapshotLink(in))
+	records, err := s.book.Join(ctx, s.repl.SnapshotLink(in), in.Authority)
 	if err != nil {
 		return err
 	}

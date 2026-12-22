@@ -68,13 +68,14 @@ const (
 	PointCut       Point = "cut"       // kind 24 CUT durable, pins not installed
 	PointPinned    Point = "pinned"    // SNAPSHOT pins installed
 	PointAck       Point = "ack"       // first kind 25 durable
+	PointDecided   Point = "decided"   // A and B hold the decision, no terminal record
 	PointReleased  Point = "released"  // kind 24 RELEASED durable, gate not reopened
 	PointAborted   Point = "aborted"   // kind 24 ABORTED durable, gate not reopened
 	PointRecovered Point = "recovered" // restart abort durable, gate not reopened
 )
 
 // AllPoints are the barrier step boundaries (PointRecovered is Open's own).
-var AllPoints = []Point{PointRequested, PointGated, PointCaptured, PointCut, PointPinned, PointAck, PointReleased, PointAborted}
+var AllPoints = []Point{PointRequested, PointGated, PointCaptured, PointCut, PointPinned, PointAck, PointDecided, PointReleased, PointAborted}
 
 // ErrCrash is returned when Config.Crash simulated a crash at a point. The
 // effect named by the point is done (durable when it is a record); the
@@ -139,7 +140,7 @@ type active struct {
 	entries map[ackKey]admin.SnapshotAllowlistEntry
 	start   time.Duration
 	gated   bool
-	asked   bool // B was asked to permit RELEASED: from here on only B's answer ends the set
+	end     *snapshot.Barrier // the chosen terminal record: from here on A asks B for no other
 }
 
 // Machine is the barrier machine of one closure on its sequencer. It is not
@@ -156,9 +157,10 @@ type Machine struct {
 
 // Open replays the records of every earlier sequencer, reinstalls every set's
 // pins, ends every set that has no terminal record and then reopens admission
-// when there is any set. A set B permitted ends RELEASED, because its
-// sequencer may have reported it so; every other one ends ABORTED(restart), or
-// ABORTED(transition) with Config.Replaced. It never gates or captures. When the pins or a record
+// when there is any set. A set that an earlier sequencer decided ends that
+// way, because it may have been reported so; every other one ends
+// ABORTED(restart), or ABORTED(transition) with Config.Replaced. Either way B
+// records the decision first. It never gates or captures. When the pins or a record
 // fail, Open fails with the gate as it found it: the caller keeps admission
 // and retention stopped and retries. A failed reopen stays pending
 // (ReopenPending).
@@ -215,28 +217,52 @@ func (m *Machine) recover(ctx context.Context) error {
 	return nil
 }
 
-// end writes the terminal record of a set an earlier machine left open.
+// end decides and writes the terminal record of a set an earlier machine left
+// open. What the latest known decision says stays. It is decided again in this
+// epoch: a node outside this pair may hold another decision, of an epoch in
+// between that never took effect, and that one must lose from now on.
 func (m *Machine) end(ctx context.Context, st *setState) error {
-	if body := m.log.Permitted(st.requested.Set); body != nil {
-		b, err := snapshot.DecodeBarrier(body)
-		if err == nil && b.Phase != snapshot.PhaseReleased {
-			err = errors.New("not a RELEASED record")
+	b := m.terminal(st, snapshot.PhaseAborted)
+	b.Reason = snapshot.ReasonRestart
+	if m.cfg.Replaced {
+		b.Reason = snapshot.ReasonTransition
+	}
+	if body := m.log.Decided(st.requested.Set); body != nil {
+		var err error
+		if b, err = snapshot.DecodeBarrier(body); err != nil {
+			return fmt.Errorf("barrier: the decision for set %s: %w", st.requested.Set, err)
 		}
-		if err == nil {
-			err = m.checkBarrier(st, b)
-		}
-		if err != nil {
-			return fmt.Errorf("barrier: what B permitted for set %s: %w", st.requested.Set, err)
-		}
-		_, err = m.append(ctx, b)
+	}
+	if err := m.checkBarrier(st, b); err != nil {
+		return fmt.Errorf("barrier: the decision for set %s: %w", st.requested.Set, err)
+	}
+	if err := m.decide(ctx, b); err != nil {
 		return err
 	}
-	reason := snapshot.ReasonRestart
-	if m.cfg.Replaced {
-		reason = snapshot.ReasonTransition
-	}
-	_, err := m.write(ctx, st, snapshot.PhaseAborted, func(b *snapshot.Barrier) { b.Reason = reason })
+	_, err := m.append(ctx, b)
 	return err
+}
+
+// decide has B and A record that the set of b ends with b.
+func (m *Machine) decide(ctx context.Context, b snapshot.Barrier) error {
+	body, err := snapshot.EncodeBarrier(b)
+	if err != nil {
+		return err
+	}
+	if err := m.log.Decide(ctx, body); err != nil {
+		return fmt.Errorf("%w: %w", errPartner, err)
+	}
+	if m.crash(PointDecided) {
+		return ErrCrash
+	}
+	return nil
+}
+
+// terminal is the set's terminal record of phase, without what the phase adds.
+func (m *Machine) terminal(st *setState, phase snapshot.Phase) snapshot.Barrier {
+	b := st.requested
+	b.Phase, b.Previous = phase, ptrTo(st.last)
+	return b
 }
 
 func (m *Machine) installAllPins() error {
@@ -264,17 +290,6 @@ func (m *Machine) pinnedSets() int {
 		}
 	}
 	return n
-}
-
-// write appends the set's next kind 24 record and applies it.
-func (m *Machine) write(ctx context.Context, st *setState, phase snapshot.Phase, fill func(*snapshot.Barrier)) (record.NormalRef, error) {
-	b := st.requested
-	b.Phase = phase
-	b.Previous = ptrTo(st.last)
-	if fill != nil {
-		fill(&b)
-	}
-	return m.append(ctx, b)
 }
 
 func (m *Machine) append(ctx context.Context, b snapshot.Barrier) (record.NormalRef, error) {

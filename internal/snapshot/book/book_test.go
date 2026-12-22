@@ -1,9 +1,13 @@
 package book
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"os"
+	"slices"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -37,6 +41,8 @@ type node struct {
 	next    uint64
 	// closed is what this node's promise floor and install say, as B.
 	closed error
+	// epoch is of the last authority that names this node.
+	epoch uint64
 }
 
 func newNode(t *testing.T, n byte) *node {
@@ -126,6 +132,24 @@ type link struct {
 	lose func(record.SnapshotAsk) bool
 	// noPlace fails A's next writes, durable or not.
 	noPlace, placed bool
+	auth            record.NormalAuthority
+}
+
+// authorityOf names a and b as the pair of the next epoch.
+func authorityOf(a, b *node) record.NormalAuthority {
+	a.epoch = max(a.epoch, b.epoch) + 1
+	b.epoch = a.epoch
+	all := []record.UUID{a.launch().Node, b.launch().Node, id(0x3f)}
+	slices.SortFunc(all, func(x, y record.UUID) int { return bytes.Compare(x[:], y[:]) })
+	return record.NormalAuthority{Cluster: cluster, Registry: id(0xc3), RegistryRevision: 1, RecoveryGeneration: id(0xc4), Closure: closure, ManifestVersion: 1, Admitted: all,
+		Volumes:   []record.NormalVolume{{Volume: volume, Generation: id(0x22), Configuration: id(0x33), Epoch: a.epoch, Replicas: all}},
+		Sequencer: a.launch(), OwnerPartner: b.launch(), FenceLineage: []record.Hash{{0xfe}}}
+}
+
+// join is Join under a new authority for the pair.
+func (l *link) join(ctx context.Context) (*Records, error) {
+	l.auth = authorityOf(l.a, l.b)
+	return l.a.book.Join(ctx, l, l.auth)
 }
 
 func (l *link) Ask(ctx context.Context, ask record.SnapshotAsk) (record.SnapshotAnswer, error) {
@@ -140,12 +164,7 @@ func (l *link) Ask(ctx context.Context, ask record.SnapshotAsk) (record.Snapshot
 	if _, err := record.DecodeControl(b); err != nil {
 		return record.SnapshotAnswer{}, err
 	}
-	answer, _ := l.b.book.Answer(ctx, ask, func(fn func() error) error {
-		if l.b.closed != nil {
-			return l.b.closed
-		}
-		return fn()
-	})
+	answer, _ := l.b.book.Answer(ctx, ask, func() (record.NormalAuthority, error) { return l.auth, l.b.closed })
 	if l.lose != nil && l.lose(ask) {
 		return record.SnapshotAnswer{}, errLost
 	}
@@ -165,7 +184,7 @@ func (l *link) Place(ctx context.Context, set record.UUID, payload any) ([]byte,
 func join(t *testing.T, a, b *node) (*Records, *link) {
 	t.Helper()
 	l := &link{a: a, b: b}
-	r, err := a.book.Join(t.Context(), l)
+	r, err := l.join(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,6 +216,15 @@ func try(t *testing.T, r *Records, payload any) (record.NormalRef, error) {
 		kind = record.NormalSnapshotHoldAckKind
 	}
 	return r.Append(t.Context(), r.book.self, kind, body)
+}
+
+func decodeEnd(t *testing.T, body []byte) record.SnapshotBarrier {
+	t.Helper()
+	v, err := record.DecodeSnapshotPayload(record.NormalSnapshotBarrierKind, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v.(record.SnapshotBarrier)
 }
 
 // held writes a set up to its last hold-ack and returns the RELEASED payload.
@@ -233,59 +261,59 @@ func wantEntries(t *testing.T, r *Records, want int) {
 	}
 }
 
-// A closed authority at B gets no permit and leaves no trace; what B recorded
+// A closed authority at B gets no decision and leaves no trace; what B recorded
 // before is confirmed again after it closed.
-func TestPermitNeedsAnOpenAuthority(t *testing.T) {
+func TestDecisionNeedsAnOpenAuthority(t *testing.T) {
 	a, b := newNode(t, 1), newNode(t, 2)
 	r, l := join(t, a, b)
 	body := held(t, r)
-	if err := r.Permit(t.Context(), body); err == nil {
-		t.Fatal("B permitted a set it has no records of")
+	if err := r.Decide(t.Context(), body); err == nil {
+		t.Fatal("B decided a set it has no records of")
 	}
 	settle(t, r)
 	b.closed = errClosed
-	if err := r.Permit(t.Context(), body); err == nil || b.book.permits[set] != nil || r.Permitted(set) != nil {
+	if err := r.Decide(t.Context(), body); err == nil || b.book.last[set].end != nil || r.Decided(set) != nil {
 		t.Fatalf("a closed authority: %v", err)
 	}
 	b.closed = nil
 	l.lose = func(record.SnapshotAsk) bool { return true }
-	if err := r.Permit(t.Context(), body); !errors.Is(err, errLost) || r.Permitted(set) != nil {
+	if err := r.Decide(t.Context(), body); !errors.Is(err, errLost) || r.Decided(set) != nil {
 		t.Fatalf("lost answer: %v", err)
 	}
 	b.closed, l.lose = errClosed, nil
-	if err := r.Permit(t.Context(), body); err != nil || r.Permitted(set) == nil {
+	if err := r.Decide(t.Context(), body); err != nil || r.Decided(set) == nil {
 		t.Fatalf("asked again after B closed: %v", err)
 	}
 	b.crash()
-	if b.book.permits[set] == nil {
-		t.Fatal("the permit was not durable")
+	if b.book.last[set].end == nil {
+		t.Fatal("the decision was not durable")
 	}
 }
 
-// B gives no permit for a set that ended, nor for one with an unknown ack.
-func TestPermitChecksTheSet(t *testing.T) {
+// B decides no set that ended, nor one with an unknown ack.
+func TestDecisionChecksTheSet(t *testing.T) {
 	a, b := newNode(t, 1), newNode(t, 2)
 	r, _ := join(t, a, b)
 	body := held(t, r)
 	settle(t, r)
-	v, _ := decodePermit(body)
+	v := decodeEnd(t, body)
 	v.Acks = []record.NormalRef{v.Acks[0]}
 	v.Acks[0].SHA256[0] ^= 1
 	other, _ := record.EncodeSnapshotPayload(v)
-	if err := r.Permit(t.Context(), other); err == nil {
-		t.Fatal("permitted with an unknown hold-ack")
+	if err := r.Decide(t.Context(), other); err == nil {
+		t.Fatal("decided with an unknown hold-ack")
 	}
 	end := requested()
 	end.Phase, end.Previous, end.Reason = record.SnapshotAborted, v.Previous, 4
 	write(t, r, end)
 	settle(t, r)
-	if err := r.Permit(t.Context(), body); err == nil {
-		t.Fatal("permitted an aborted set")
+	if err := r.Decide(t.Context(), body); err == nil {
+		t.Fatal("decided an aborted set")
 	}
 }
 
 // Whichever node of the pair survives and becomes A, with any partner, it
-// knows every record and the permit.
+// knows every record and the decision.
 func TestSuccessorsKnowEverything(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -314,13 +342,13 @@ func TestSuccessorsKnowEverything(t *testing.T) {
 			r, _ := join(t, a, b)
 			body := held(t, r)
 			settle(t, r)
-			if err := r.Permit(t.Context(), body); err != nil {
+			if err := r.Decide(t.Context(), body); err != nil {
 				t.Fatal(err)
 			}
 			next := c.join(t, a, b, other)
 			wantEntries(t, next, 3)
-			if next.Permitted(set) == nil {
-				t.Fatal("the permit is lost")
+			if next.Decided(set) == nil {
+				t.Fatal("the decision is lost")
 			}
 		})
 	}
@@ -357,7 +385,7 @@ func TestRecordInTheStreamOnly(t *testing.T) {
 	first := r.Entries()[0].Ref
 	end.Phase, end.Previous, end.Reason = record.SnapshotAborted, &first, 4
 	write(t, r, end)
-	if _, err := c.book.Join(t.Context(), &link{a: c, b: a}); err == nil {
+	if _, err := (&link{a: c, b: a}).join(t.Context()); err == nil {
 		t.Fatal("A answered without a record it wrote")
 	}
 	if err := r.Settle(t.Context()); err == nil {
@@ -369,14 +397,14 @@ func TestRecordInTheStreamOnly(t *testing.T) {
 }
 
 // After a write that may or may not be durable A appends nothing and asks for
-// no permit, which could contradict that record.
+// no decision, which could contradict that record.
 func TestUncertainWriteEndsTheRecords(t *testing.T) {
 	for _, placed := range []bool{false, true} {
 		a, b := newNode(t, 1), newNode(t, 2)
 		r, l := join(t, a, b)
 		body := held(t, r)
 		settle(t, r)
-		v, _ := decodePermit(body)
+		v := decodeEnd(t, body)
 		end := requested()
 		end.Phase, end.Previous, end.Reason = record.SnapshotAborted, v.Previous, 4
 		l.noPlace, l.placed = true, placed
@@ -387,8 +415,8 @@ func TestUncertainWriteEndsTheRecords(t *testing.T) {
 		if _, err := try(t, r, end); err == nil {
 			t.Fatal("appended after an uncertain write")
 		}
-		if err := r.Permit(t.Context(), body); err == nil || b.book.permits[set] != nil {
-			t.Fatalf("permit after an uncertain write: %v", err)
+		if err := r.Decide(t.Context(), body); err == nil || b.book.last[set].end != nil {
+			t.Fatalf("decision after an uncertain write: %v", err)
 		}
 		a.crash()
 		next, _ := join(t, a, b)
@@ -405,11 +433,11 @@ func TestUncertainWriteEndsTheRecords(t *testing.T) {
 func TestJoinAndSettleNeedB(t *testing.T) {
 	a, b := newNode(t, 1), newNode(t, 2)
 	l := &link{a: a, b: b, down: true}
-	if _, err := a.book.Join(t.Context(), l); !errors.Is(err, errLost) {
+	if _, err := l.join(t.Context()); !errors.Is(err, errLost) {
 		t.Fatalf("join without B: %v", err)
 	}
 	l.down = false
-	r, err := a.book.Join(t.Context(), l)
+	r, err := l.join(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,7 +470,7 @@ func TestPartialCopyFailsClosed(t *testing.T) {
 		}
 		return l.down
 	}
-	if _, err := b.book.Join(t.Context(), l); !errors.Is(err, errLost) || stored != 1 {
+	if _, err := l.join(t.Context()); !errors.Is(err, errLost) || stored != 1 {
 		t.Fatalf("interrupted exchange: %v after %d", err, stored)
 	}
 	c.crash()
@@ -450,7 +478,7 @@ func TestPartialCopyFailsClosed(t *testing.T) {
 		t.Fatalf("C lists a part: %v", err)
 	}
 	for _, pair := range [][2]*node{{c, newNode(t, 4)}, {newNode(t, 5), c}} {
-		if _, err := pair[0].book.Join(t.Context(), &link{a: pair[0], b: pair[1]}); !errors.Is(err, ErrMissing) {
+		if _, err := (&link{a: pair[0], b: pair[1]}).join(t.Context()); !errors.Is(err, ErrMissing) {
 			t.Fatalf("a pair with a part of the records: %v", err)
 		}
 	}
@@ -539,5 +567,264 @@ func TestScanFailsClosed(t *testing.T) {
 	damage("s00000000000000000001.hfsn", 100)
 	if err := a.start(); err == nil {
 		t.Fatal("started over a damaged stream")
+	}
+}
+
+// Nothing is settled that B did not store: B's answer counts, not that it
+// came. Every effect of a barrier relies on it.
+func TestSettleNeedsBsConfirmation(t *testing.T) {
+	a, b := newNode(t, 1), newNode(t, 2)
+	r, _ := join(t, a, b)
+	write(t, r, requested())
+	log := b.book.log
+	broken, err := barrier.OpenLog(t.Context(), b.sim, "elsewhere.log", record.OriginStream{Origin: id(9)}) // refuses B as creator
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.book.log = broken
+	for range 2 {
+		if err := r.Settle(t.Context()); err == nil {
+			t.Fatal("settled although B stored nothing")
+		}
+	}
+	b.book.log = log
+	settle(t, r)
+	b.crash()
+	if e, err := b.book.Entries(t.Context()); err != nil || len(e) != 1 {
+		t.Fatalf("B holds %d records %v", len(e), err)
+	}
+}
+
+// aborted is the ABORTED payload of the set whose RELEASED payload is body.
+func aborted(t *testing.T, body []byte) []byte {
+	t.Helper()
+	v := decodeEnd(t, body)
+	v.Phase, v.Acks, v.Reason = record.SnapshotAborted, nil, 4
+	b, err := record.EncodeSnapshotPayload(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func decision(t *testing.T, epoch uint64, end []byte) item {
+	t.Helper()
+	b, err := record.EncodeSnapshotDecision(record.SnapshotDecision{Epoch: epoch, End: decodeEnd(t, end)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return item{record.SnapshotItemDecision, b}
+}
+
+// ofRecords is the decision that r asks B to record for end.
+func ofRecords(t *testing.T, r *Records, end []byte) []byte {
+	t.Helper()
+	body, err := record.EncodeSnapshotDecision(record.SnapshotDecision{Epoch: r.epoch, Authority: r.hash, End: decodeEnd(t, end)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+// The decision of the highest epoch counts, in whatever order the book learns
+// of them and after a restart. One epoch has one decision.
+func TestLaterDecisionCounts(t *testing.T) {
+	for _, order := range [][]uint64{{1, 2, 3}, {3, 2, 1}, {2, 3, 1}} {
+		a, b := newNode(t, 1), newNode(t, 2)
+		r, _ := join(t, a, b)
+		body := held(t, r)
+		ends := map[uint64][]byte{1: body, 2: aborted(t, body), 3: body}
+		for _, epoch := range order {
+			for range 2 {
+				if err := a.book.put(t.Context(), decision(t, epoch, ends[epoch]), 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		for range 2 {
+			if l := a.book.last[set]; l.epoch != 3 || !bytes.Equal(l.end, body) || len(a.book.items) != 6 {
+				t.Fatalf("order %v: epoch %d counts, %d items", order, l.epoch, len(a.book.items))
+			}
+			if err := a.book.put(t.Context(), decision(t, 2, body), 0); err == nil {
+				t.Fatal("two decisions in one epoch")
+			}
+			a.crash()
+		}
+	}
+	a := newNode(t, 1)
+	b, _ := join(t, a, newNode(t, 2))
+	other := decodeEnd(t, held(t, b))
+	other.Previous.Stream.Volume = id(9)
+	other.Acks[0].Stream.Volume = id(9)
+	raw, err := record.EncodeSnapshotPayload(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.book.put(t.Context(), decision(t, 1, raw), 0); err == nil {
+		t.Fatal("a decision of another volume")
+	}
+}
+
+// B records what the installed sequencer decides and nothing else: no other
+// authority or epoch, no second end, and nothing after a later sequencer read
+// the book.
+func TestDecideRefusals(t *testing.T) {
+	a, b, c := newNode(t, 1), newNode(t, 2), newNode(t, 3)
+	r, l := join(t, a, b)
+	body := held(t, r)
+	settle(t, r)
+	hash, epoch := r.hash, r.epoch
+	r.hash = record.Hash{9}
+	if err := r.Decide(t.Context(), body); err == nil {
+		t.Fatal("decided for another authority")
+	}
+	r.hash, r.epoch = hash, epoch+1
+	if err := r.Decide(t.Context(), body); err == nil {
+		t.Fatal("decided for another epoch")
+	}
+	r.epoch = epoch
+	l.lose = func(record.SnapshotAsk) bool { return true }
+	if err := r.Decide(t.Context(), body); !errors.Is(err, errLost) || a.book.last[set].end != nil {
+		t.Fatalf("A decided before it heard B: %v", err)
+	}
+	l.lose = nil
+	if err := r.Decide(t.Context(), aborted(t, body)); err == nil || a.book.last[set].end != nil {
+		t.Fatalf("a second end: %v", err)
+	}
+	if err := r.Decide(t.Context(), body); err != nil {
+		t.Fatal(err)
+	}
+
+	// A of a later epoch read B's decision and has to keep it.
+	r, _ = join(t, a, b)
+	if err := r.Decide(t.Context(), aborted(t, body)); err == nil {
+		t.Fatal("a later sequencer changed the end it had read")
+	}
+	if answer, err := b.book.Answer(t.Context(), record.SnapshotAsk{Op: record.SnapshotDecide, Body: ofRecords(t, r, aborted(t, body))}, func() (record.NormalAuthority, error) { return r.auth, nil }); err == nil || answer.State != record.SnapshotBusy {
+		t.Fatalf("B took a second end: %d %v", answer.State, err)
+	}
+	if err := r.Decide(t.Context(), body); err != nil {
+		t.Fatal(err)
+	}
+
+	// C takes over with A while B's answer to A is on its way: A read its
+	// own book for C before, so it does not record the decision any more.
+	a, b = newNode(t, 1), newNode(t, 2)
+	r, l = join(t, a, b)
+	body = held(t, r)
+	settle(t, r)
+	l.lose = func(ask record.SnapshotAsk) bool {
+		join(t, c, a)
+		return false
+	}
+	if err := r.Decide(t.Context(), body); err == nil || a.book.last[set].end != nil {
+		t.Fatalf("decided behind the back of a later sequencer: %v", err)
+	}
+	if _, err := a.book.Join(t.Context(), l, l.auth); err == nil {
+		t.Fatal("an earlier sequencer joined again")
+	}
+}
+
+// slowFS holds up the next write of a file after it was entered.
+type slowFS struct {
+	vfs.FS
+	entered, leave chan struct{}
+}
+
+type slowFile struct {
+	vfs.File
+	fs *slowFS
+}
+
+func (s *slowFS) Open(ctx context.Context, name string, flags int, mode os.FileMode) (vfs.File, error) {
+	f, err := s.FS.Open(ctx, name, flags, mode)
+	return slowFile{f, s}, err
+}
+
+func (f slowFile) WriteAt(ctx context.Context, b []byte, off int64) (int, error) {
+	if f.fs.entered != nil {
+		close(f.fs.entered)
+		f.fs.entered = nil
+		<-f.fs.leave
+	}
+	return f.File.WriteAt(ctx, b, off)
+}
+
+// The race that the promise store's lock used to close: B checked the
+// authority and writes the decision slowly, and meanwhile B promises, a later
+// authority is installed and its sequencer reads B's book. That read waits for
+// the write and finds the decision.
+func TestLaterSequencerWaitsForASlowDecision(t *testing.T) {
+	a, b, c := newNode(t, 1), newNode(t, 2), newNode(t, 3)
+	r, _ := join(t, a, b)
+	body := held(t, r)
+	settle(t, r)
+	slow := &slowFS{FS: b.sim}
+	slowBook, err := Open(t.Context(), slow, "records.log", b.launch(), cluster, volume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.book = slowBook
+	entered := make(chan struct{})
+	slow.entered, slow.leave = entered, make(chan struct{})
+	decided := make(chan error, 1)
+	go func() { decided <- r.Decide(t.Context(), body) }()
+	<-entered
+	b.closed = errClosed // the promise, which did not wait
+	next := &link{a: b, b: c, auth: authorityOf(b, c)}
+	joined := make(chan *Records, 1)
+	go func() {
+		n, err := b.book.Join(t.Context(), next, next.auth)
+		if err != nil {
+			t.Error(err)
+		}
+		joined <- n
+	}()
+	select {
+	case <-joined:
+		t.Fatal("the later sequencer did not wait for the write")
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(slow.leave)
+	if n := <-joined; n == nil || !bytes.Equal(n.Decided(set), body) {
+		t.Fatal("the later sequencer missed the decision")
+	}
+	if err := <-decided; err != nil { // both hold it: A may end the set that way
+		t.Fatal(err)
+	}
+}
+
+// The same race before the write: a later sequencer reads B's book just after
+// B checked the authority. Check and write are one step for it.
+func TestCheckAndWriteAreOneStep(t *testing.T) {
+	a, b := newNode(t, 1), newNode(t, 2)
+	r, _ := join(t, a, b)
+	body := held(t, r)
+	settle(t, r)
+	read := make(chan []byte, 1)
+	answer, err := b.book.Answer(t.Context(), record.SnapshotAsk{Op: record.SnapshotDecide, Body: ofRecords(t, r, body)}, func() (record.NormalAuthority, error) {
+		go func() { read <- (&Records{book: b.book}).Decided(set) }()
+		time.Sleep(20 * time.Millisecond) // it waits for the lock now
+		return r.auth, nil
+	})
+	if got := <-read; err != nil || answer.State != record.SnapshotOK || !bytes.Equal(got, body) {
+		t.Fatalf("answer %d %v, and a read after the check found %d bytes of the decision", answer.State, err, len(got))
+	}
+}
+
+// The scan leaves the journal of this lifetime alone, whose records reach the
+// book when they are placed.
+func TestScanSkipsTheCurrentJournal(t *testing.T) {
+	a := newNode(t, 1)
+	if _, err := a.place(t.Context(), set, requested()); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		skip record.UUID
+		want int
+	}{{a.stream.Journal, 0}, {id(0x7e), 1}} {
+		if err := a.book.Scan(t.Context(), a.sim, c.skip); err != nil || len(a.book.items) != c.want {
+			t.Fatalf("skipping %s: %d items %v, want %d", c.skip, len(a.book.items), err, c.want)
+		}
 	}
 }

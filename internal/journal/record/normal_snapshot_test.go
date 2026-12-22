@@ -158,8 +158,8 @@ func TestSnapshotControlKinds(t *testing.T) {
 	good := map[string]any{
 		"fetch":  SnapshotAsk{Nonce: nonce, Op: SnapshotFetch, Index: 7},
 		"store":  SnapshotAsk{Nonce: nonce, Op: SnapshotStore, Index: 1, Item: SnapshotItemRecord, Body: []byte("f")},
-		"permit": SnapshotAsk{Nonce: nonce, Op: SnapshotPermit, Body: make([]byte, 983040)},
-		"item":   SnapshotAnswer{Nonce: nonce, State: SnapshotOK, Count: 2, Item: SnapshotItemPermit, Body: []byte("p")},
+		"decide": SnapshotAsk{Nonce: nonce, Op: SnapshotDecide, Body: make([]byte, 983040)},
+		"item":   SnapshotAnswer{Nonce: nonce, State: SnapshotOK, Count: 2, Item: SnapshotItemDecision, Body: []byte("p")},
 		"end":    SnapshotAnswer{Nonce: nonce, State: SnapshotEnd, Count: 2},
 	}
 	for name, p := range good {
@@ -186,13 +186,42 @@ func TestSnapshotControlKinds(t *testing.T) {
 		"fetch with a body":    SnapshotAsk{Nonce: nonce, Op: SnapshotFetch, Body: []byte("x")},
 		"store without a body": SnapshotAsk{Nonce: nonce, Op: SnapshotStore, Item: SnapshotItemRecord},
 		"store without a kind": SnapshotAsk{Nonce: nonce, Op: SnapshotStore, Body: []byte("x")},
-		"permit too large":     SnapshotAsk{Nonce: nonce, Op: SnapshotPermit, Body: make([]byte, 983041)},
+		"decision too large":   SnapshotAsk{Nonce: nonce, Op: SnapshotDecide, Body: make([]byte, 983041)},
 		"unknown operation":    SnapshotAsk{Nonce: nonce, Op: 4, Body: []byte("x")},
 		"busy with an item":    SnapshotAnswer{Nonce: nonce, State: SnapshotBusy, Item: SnapshotItemRecord, Body: []byte("x")},
 		"unknown state":        SnapshotAnswer{Nonce: nonce, State: 4},
 		"no nonce":             SnapshotAnswer{State: SnapshotOK},
 	} {
 		if _, err := EncodeControl(NormalControl{f.ao, p}); err == nil {
+			t.Errorf("%s: encoded", name)
+		}
+	}
+}
+
+// A decision names an epoch and a terminal payload, and has one encoding.
+func TestSnapshotDecisionCodec(t *testing.T) {
+	previous := NormalRef{Stream: OriginStream{Cluster: fixtureUUID(1), Volume: fixtureUUID(2), Generation: fixtureUUID(3), Configuration: fixtureUUID(4), Epoch: 1, Origin: fixtureUUID(5), Journal: fixtureUUID(6)},
+		Sequence: 1, Creator: Launch{fixtureUUID(5), fixtureUUID(7)}, Kind: NormalSnapshotBarrierKind}
+	good := SnapshotDecision{Epoch: 7, Authority: Hash{1}, End: SnapshotBarrier{Closure: fixtureUUID(8), Set: fixtureUUID(9), Phase: SnapshotAborted, Previous: &previous, GateMS: 1, CutMS: 1, HoldMS: 1, Reason: 4}}
+	b, err := EncodeSnapshotDecision(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeSnapshotDecision(b)
+	if err != nil || got.Epoch != 7 || got.End.Set != good.End.Set {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if _, err := DecodeSnapshotDecision(append(b, 0)); err == nil {
+		t.Error("trailing bytes accepted")
+	}
+	for name, change := range map[string]func(*SnapshotDecision){
+		"no epoch":     func(d *SnapshotDecision) { d.Epoch = 0 },
+		"not terminal": func(d *SnapshotDecision) { d.End.Phase, d.End.Previous, d.End.Reason = SnapshotRequested, nil, 0 },
+		"no reason":    func(d *SnapshotDecision) { d.End.Reason = 0 },
+	} {
+		d := good
+		change(&d)
+		if _, err := EncodeSnapshotDecision(d); err == nil {
 			t.Errorf("%s: encoded", name)
 		}
 	}

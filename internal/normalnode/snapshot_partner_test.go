@@ -22,12 +22,12 @@ type partnerWorld struct {
 	promises *promise.Store
 	link     SnapshotLink
 	asked    atomic.Int64
-	// ran counts the permits B's store recorded.
+	// ran counts the decisions B's store recorded.
 	ran atomic.Int64
 }
 
-// newPartnerWorld connects A-B and A-C. B's store answers OK, and a permit
-// only when while lets it.
+// newPartnerWorld connects A-B and A-C. B's store answers OK, and a decision
+// only under an open authority.
 func newPartnerWorld(t *testing.T) *partnerWorld {
 	t.Helper()
 	w, n := newCarrierWorld(t, 31, true)
@@ -61,16 +61,18 @@ func newPartnerWorld(t *testing.T) *partnerWorld {
 	return p
 }
 
-func (p *partnerWorld) answer(_ context.Context, ask record.SnapshotAsk, while func(func() error) error) (record.SnapshotAnswer, error) {
+func (p *partnerWorld) answer(_ context.Context, ask record.SnapshotAsk, authority func() (record.NormalAuthority, error)) (record.SnapshotAnswer, error) {
 	p.asked.Add(1)
 	a := record.SnapshotAnswer{Nonce: ask.Nonce, State: record.SnapshotOK}
-	if ask.Op != record.SnapshotPermit {
+	if ask.Op != record.SnapshotDecide {
 		a.State = record.SnapshotEnd
 		return a, nil
 	}
-	err := while(func() error { p.ran.Add(1); return nil })
+	_, err := authority()
 	if err != nil {
 		a.State = record.SnapshotBusy
+	} else {
+		p.ran.Add(1)
 	}
 	return a, err
 }
@@ -79,36 +81,36 @@ func (p *partnerWorld) ask(op uint8) (record.SnapshotAnswer, error) {
 	ctx, cancel := context.WithTimeout(p.t.Context(), 200*time.Millisecond)
 	defer cancel()
 	a := record.SnapshotAsk{Op: op}
-	if op == record.SnapshotPermit {
-		a.Body = []byte("released")
+	if op == record.SnapshotDecide {
+		a.Body = []byte("end")
 	}
 	return p.link.Ask(ctx, a)
 }
 
-func (p *partnerWorld) wantPermit(want uint8) {
+func (p *partnerWorld) wantDecision(want uint8) {
 	p.t.Helper()
 	n := p.ran.Load()
-	a, err := p.ask(record.SnapshotPermit)
+	a, err := p.ask(record.SnapshotDecide)
 	if err != nil || a.State != want || (p.ran.Load() > n) != (want == record.SnapshotOK) {
-		p.t.Fatalf("permit: %+v %v, recorded %d after %d; want state %d", a, err, p.ran.Load(), n, want)
+		p.t.Fatalf("decision: %+v %v, recorded %d after %d; want state %d", a, err, p.ran.Load(), n, want)
 	}
 }
 
 // B answers BUSY without a store, then from its store; the session lives on.
 func TestSnapshotAskReachesB(t *testing.T) {
 	p := newPartnerWorld(t)
-	p.wantPermit(record.SnapshotBusy)
+	p.wantDecision(record.SnapshotBusy)
 	b := p.nodes[roleB].r
 	b.AnswerSnapshots(p.answer)
-	p.wantPermit(record.SnapshotOK)
-	if err := b.whileOpen(record.Hash{1}, func() error { t.Error("ran under another authority"); return nil }); !errors.Is(err, ErrSnapshotAuthority) {
+	p.wantDecision(record.SnapshotOK)
+	if _, err := b.openAuthority(record.Hash{1}); !errors.Is(err, ErrSnapshotAuthority) {
 		t.Fatalf("another authority: %v", err)
 	}
 	if a, err := p.ask(record.SnapshotFetch); err != nil || a.State != record.SnapshotEnd {
 		t.Fatalf("fetch: %+v %v", a, err)
 	}
 	b.AnswerSnapshots(nil)
-	p.wantPermit(record.SnapshotBusy)
+	p.wantDecision(record.SnapshotBusy)
 	p.wantReady(roleA, true)
 	if n := len(p.nodes[roleA].r.snapshot.partner.waiting); n != 0 {
 		t.Fatalf("%d asks still wait", n)
@@ -116,12 +118,34 @@ func TestSnapshotAskReachesB(t *testing.T) {
 }
 
 // The promise that closes the authority at B, of which A hears nothing,
-// ends the permits: A still holds itself for the sequencer and B records
+// ends the decisions: A still holds itself for the sequencer and B records
 // none. The answer is BUSY or none, by whether B's roles are gone as well.
-func TestSnapshotPermitEndsWithThePromise(t *testing.T) {
+func TestSnapshotDecisionEndsWithThePromise(t *testing.T) {
 	p := newPartnerWorld(t)
 	b := p.nodes[roleB].r
 	b.AnswerSnapshots(p.answer)
+	p.promise(t.Context())
+	if err := p.nodes[roleA].r.SnapshotCurrent(p.link.in.Generation); err != nil {
+		t.Fatalf("A knows of the promise: %v", err)
+	}
+	p.wantDecision(record.SnapshotBusy)
+	b.Authorizer().Uninstall()
+	if a, err := p.ask(record.SnapshotDecide); err == nil || p.ran.Load() != 0 {
+		t.Fatalf("B without roles: %+v %v", a, err)
+	}
+	hash, err := record.NormalAuthorityHash(p.authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.openAuthority(hash); !errors.Is(err, ErrSnapshotAuthority) {
+		t.Fatalf("B without roles: %v", err)
+	}
+}
+
+// promise has B promise the authority to a successor.
+func (p *partnerWorld) promise(ctx context.Context) {
+	t := p.t
+	t.Helper()
 	hash, err := record.NormalAuthorityHash(p.authority)
 	if err != nil {
 		t.Fatal(err)
@@ -129,19 +153,36 @@ func TestSnapshotPermitEndsWithThePromise(t *testing.T) {
 	v := p.authority.Volumes[0]
 	exclusion := record.NormalRef{Stream: record.OriginStream{Cluster: p.authority.Cluster, Volume: v.Volume, Generation: v.Generation, Configuration: v.Configuration, Epoch: v.Epoch,
 		Origin: p.authority.Sequencer.Node, Journal: sim.UUID(1, "journal")}, Sequence: 1, Creator: p.authority.Sequencer, Kind: record.NormalCloseKind, SHA256: record.Hash{1}}
-	r, err := p.promises.Promise(t.Context(), p.authority, record.TransitionPromise{Transition: sim.UUID(1, "transition"), PredecessorAuthority: hash, RegistryRevision: p.authority.RegistryRevision,
+	r, err := p.promises.Promise(ctx, p.authority, record.TransitionPromise{Transition: sim.UUID(1, "transition"), PredecessorAuthority: hash, RegistryRevision: p.authority.RegistryRevision,
 		Epoch: v.Epoch + 1, Term: 2, Exclusions: []record.NormalRef{exclusion}}, &noGrant{})
 	if err != nil || r.Outcome != promise.Accepted {
 		t.Fatalf("promise: %v %v", r.Outcome, err)
 	}
-	if err := p.nodes[roleA].r.SnapshotCurrent(p.link.in.Generation); err != nil {
-		t.Fatalf("A knows of the promise: %v", err)
+}
+
+// A decision that B's disk holds up delays no promise, and the promise fails
+// nothing: B records under the check it made before (B2 of the bb5 review).
+func TestSlowDecisionDelaysNoPromise(t *testing.T) {
+	p := newPartnerWorld(t)
+	b := p.nodes[roleB].r
+	entered, leave, left := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	b.AnswerSnapshots(func(ctx context.Context, ask record.SnapshotAsk, authority func() (record.NormalAuthority, error)) (record.SnapshotAnswer, error) {
+		defer close(left)
+		_, err := authority()
+		close(entered)
+		<-leave // the disk
+		return record.SnapshotAnswer{Nonce: ask.Nonce, State: record.SnapshotOK}, err
+	})
+	go func() { _, _ = p.ask(record.SnapshotDecide) }()
+	<-entered
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	p.promise(ctx) // hangs, then fails, when the decision holds the store
+	if err := p.promises.Closed(p.authority); !errors.Is(err, promise.ErrClosed) {
+		t.Fatalf("after the promise: %v", err)
 	}
-	p.wantPermit(record.SnapshotBusy)
-	b.Authorizer().Uninstall()
-	if a, err := p.ask(record.SnapshotPermit); err == nil || p.ran.Load() != 0 {
-		t.Fatalf("B without roles: %+v %v", a, err)
-	}
+	close(leave)
+	<-left
 }
 
 // An ask of an earlier install, one from C or for C, an answer to nobody
@@ -178,6 +219,28 @@ func TestSnapshotAskNeedsTheInstalledPair(t *testing.T) {
 	}
 	if _, err := p.link.Place(t.Context(), sim.UUID(1, "set"), record.SnapshotBarrier{}); !errors.Is(err, ErrSnapshotAuthority) {
 		t.Fatalf("a record of the earlier install: %v", err)
+	}
+}
+
+// The carrier's own check, behind the Authorizer: an ask or an answer whose
+// header is not the session's reaches neither the store nor a waiting asker.
+func TestSnapshotControlChecksItsSession(t *testing.T) {
+	p := newPartnerWorld(t)
+	b := p.nodes[roleB].r
+	b.AnswerSnapshots(p.answer)
+	nonce := sim.UUID(1, "waiting")
+	wait := make(chan record.SnapshotAnswer, 1)
+	b.snapshot.partner.waiting[nonce] = wait
+	ours := record.ControlHeader{Authority: record.Hash{1}, Closure: p.authority.Closure, Sender: p.authority.OwnerPartner, Receiver: p.authority.Sequencer, Session: sim.UUID(1, "session")}
+	theirs := reversed(ours)
+	theirs.Session = sim.UUID(1, "another session")
+	for _, payload := range []any{record.SnapshotAsk{Nonce: nonce, Op: record.SnapshotFetch}, record.SnapshotAnswer{Nonce: nonce, State: record.SnapshotOK}} {
+		if err := b.snapshotControl(t.Context(), p.net.carriers[roleB], carrierLink{header: ours, launch: p.authority.Sequencer}, record.NormalControl{Header: theirs, Payload: payload}); err == nil {
+			t.Errorf("%T of another session was accepted", payload)
+		}
+	}
+	if p.asked.Load() != 0 || len(wait) != 0 {
+		t.Fatalf("%d asks and %d answers of another session arrived", p.asked.Load(), len(wait))
 	}
 }
 

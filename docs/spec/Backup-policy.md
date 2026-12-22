@@ -4,7 +4,7 @@
 > manifests, keys, retention, restore authority and the SN08 barrier, hold and
 > release protocol with its SN09/SN10 implementation decisions. **When:**
 > before touching internal/snapshot, a backup or restore step or the snapshot
-> barrier; load only the part you need. **Parts:** 3, in the table below;
+> barrier; load only the part you need. **Parts:** 4, in the table below;
 > every old section link lands in the section map at the end. This summary is
 > not normative; the text below decides.
 
@@ -31,6 +31,7 @@ column.
 | [1. Recovery unit, manifests, keys, retention and restore authority](Backup-policy/01-policy.md) | Status and ownership boundary; Recovery unit and consistent cut; Manifest completeness and trust; Test keys and independent recovery bundle; Retention, holds and bounded admission; Restore authority and isolated destinations | 9-322 |
 | [2. Restore plan and the SN08 barrier protocol](Backup-policy/02-restore-plan-and-barrier.md) | Non-executable isolated restore plan and oracle; Barrier, hold and release protocol (SN08 addendum) | 323-734 |
 | [3. Stale clients, restore routes, SN09 and SN10](Backup-policy/03-stale-clients-restore-sn09-sn10.md) | Stale clients after an older coordination restore; Restore routes; Rollback through RESTORE_BASELINE; SN09 implementation decisions; SN10 implementation decisions | 735-1088 |
+| [04-how-a-set-ends.md](Backup-policy/04-how-a-set-ends.md) | How a set ends (bb5) | new, not from the old file |
 
 ## Section map
 
@@ -59,5 +60,6 @@ Every heading of the old single file under its old anchor, so links to
   - <a id="sn09-implementation-decisions"></a>[SN09 implementation decisions](Backup-policy/03-stale-clients-restore-sn09-sn10.md#sn09-implementation-decisions)
   - <a id="daemon-wiring-decisions-9b5"></a>[Daemon wiring decisions (9b5)](Backup-policy/03-stale-clients-restore-sn09-sn10.md#daemon-wiring-decisions-9b5)
   - <a id="records-in-as-stream-and-on-b-bb5"></a>[Records in A's stream and on B (bb5)](Backup-policy/03-stale-clients-restore-sn09-sn10.md#records-in-as-stream-and-on-b-bb5)
+  - <a id="how-a-set-ends"></a>[How a set ends (bb5)](Backup-policy/04-how-a-set-ends.md#how-a-set-ends)
   - <a id="sn10-implementation-decisions"></a>[SN10 implementation decisions](Backup-policy/03-stale-clients-restore-sn09-sn10.md#sn10-implementation-decisions)
 - <a id="pins-of-a-set"></a>[explicit anchor `pins-of-a-set`](Backup-policy/02-restore-plan-and-barrier.md#pins-of-a-set)

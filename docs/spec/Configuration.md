@@ -137,10 +137,19 @@ are further keys allowed only with `all_origin:true` and read only by
 - `all_origin_snapshot_holder` (1-255 printable ASCII bytes, needs
   `all_origin_admin`): the hold tool's name; it turns the snapshot barrier on
   ([daemon wiring](Backup-policy.md#daemon-wiring-decisions-9b5)). Without a
-  checkpoint producer the daemon refuses every barrier request. Set it on
-  every node: with it, A admits work only once B, which needs it too, has
-  exchanged the snapshot records
-  ([bb5](Backup-policy.md#records-in-as-stream-and-on-b-bb5)).
+  checkpoint producer the daemon refuses every barrier request. **Set it on
+  every node**: with it, A admits work only once B has exchanged the snapshot
+  records ([bb5](Backup-policy.md#records-in-as-stream-and-on-b-bb5)). A B
+  without the key, or of a version without bb5, closes the session on A's first
+  ask, and A admits nothing.
+  - *Turning it on.* First bring every node to a version with bb5. Then set the
+    key and restart all nodes together, or one by one with the sequencer A
+    last. If A moves to a node with the key while its B has none, nothing is
+    admitted until B has it.
+  - *Turning it off.* The sequencer A first. No snapshot pins are held then.
+  - *No way back.* Once a node has written a record of kind 24 to 26 into its
+    stream, a version without these kinds cannot read that stream. That node
+    cannot go back to one, with or without the key.
 
 The NFS front-end keys (task `855`, NFS5) are off by default, read only by
 `nfs-serve` and refused together with `all_origin`; `serve` and `mount`

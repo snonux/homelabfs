@@ -31,6 +31,20 @@ type kept struct {
 	b   snapshot.Barrier
 }
 
+// rank orders the chains of one set by what B knows of them: B held the
+// REQUESTED record of a chain with a CUT, a terminal record or the decision.
+func (c *chain) rank(decided *record.NormalRef) int {
+	switch {
+	case len(c.cuts) > 0:
+		return 3
+	case len(c.ends) > 0:
+		return 2
+	case decided != nil && *decided == c.root.ref:
+		return 1
+	}
+	return 0
+}
+
 // replay applies records gathered from the streams of several sequencers, in
 // any order. The chain rules bind the records of one set to each other, not
 // to their positions.
@@ -63,7 +77,7 @@ func (m *Machine) replay(entries []Entry) error {
 			return fmt.Errorf("record %d: %w", e.Ref.Sequence, err)
 		}
 	}
-	chains, err := chainsOf(order, barriers)
+	chains, err := chainsOf(order, barriers, m.decidedAfter)
 	if err != nil {
 		return err
 	}
@@ -84,11 +98,24 @@ func (m *Machine) replay(entries []Entry) error {
 	return nil
 }
 
+// decidedAfter is the record that the decision for set follows, if one is
+// known.
+func (m *Machine) decidedAfter(set record.UUID) *record.NormalRef {
+	if m.log == nil {
+		return nil
+	}
+	b, err := snapshot.DecodeBarrier(m.log.Decided(set))
+	if err != nil { // none; end refuses a damaged one
+		return nil
+	}
+	return b.Previous
+}
+
 // chainsOf links every kind 24 record to its REQUESTED record and returns one
 // chain per set. A sequencer that died before B had its REQUESTED record
 // leaves a chain without a CUT and without any effect; the set may have been
 // requested again from its successor, so such a chain gives way to the other.
-func chainsOf(order []record.NormalRef, barriers map[record.NormalRef]snapshot.Barrier) (map[record.UUID]*chain, error) {
+func chainsOf(order []record.NormalRef, barriers map[record.NormalRef]snapshot.Barrier, decided func(record.UUID) *record.NormalRef) (map[record.UUID]*chain, error) {
 	byRoot := map[record.NormalRef]*chain{}
 	var roots []*chain
 	for _, ref := range order {
@@ -124,7 +151,7 @@ func chainsOf(order []record.NormalRef, barriers map[record.NormalRef]snapshot.B
 			out[set] = c
 		case old.root.ref.Creator == c.root.ref.Creator || len(old.cuts) > 0 && len(c.cuts) > 0:
 			return nil, fmt.Errorf("second REQUESTED for set %s", set)
-		case len(c.cuts) > 0 || len(old.cuts) == 0 && len(old.ends) > 0:
+		case c.rank(decided(set)) > old.rank(decided(set)):
 			out[set] = c
 		}
 	}

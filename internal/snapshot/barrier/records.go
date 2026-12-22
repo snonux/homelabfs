@@ -20,14 +20,17 @@ type Records interface {
 	// Settle returns nil once B durably holds every known record. The Machine
 	// calls it before every effect of a barrier.
 	Settle(ctx context.Context) error
-	// Permit returns nil once B durably holds the RELEASED payload body as
-	// permitted. B records it only while it has not promised the authority
-	// away, and an install at B comes after it or prevents it. So the next
-	// sequencer finds either the permit or no RELEASED record at all. An
-	// error leaves open whether B holds it. Asking again is harmless.
-	Permit(ctx context.Context, released []byte) error
-	// Permitted returns the RELEASED payload B permitted for set, or nil.
-	Permitted(set record.UUID) []byte
+	// Decide returns nil once B and then A durably hold the terminal payload
+	// end as the decision of this authority for its set. B records it only
+	// while it has not promised the authority away, and one per set. A set
+	// that was decided before is decided only the same way again. An error
+	// leaves open whether B holds it. Asking again with the same end is
+	// harmless.
+	Decide(ctx context.Context, end []byte) error
+	// Decided returns the terminal payload the latest sequencer decided for
+	// set, as far as A and B know, or nil. It is no end until this sequencer
+	// decided it too.
+	Decided(set record.UUID) []byte
 }
 
 var _ Records = (*Log)(nil)
@@ -36,11 +39,11 @@ var _ Records = (*Log)(nil)
 // Machine over one.
 func (l *Log) Settle(context.Context) error { return nil }
 
-// Permit returns nil: nothing can supersede the only holder of the records.
-func (l *Log) Permit(context.Context, []byte) error { return nil }
+// Decide returns nil: nothing can supersede the only holder of the records.
+func (l *Log) Decide(context.Context, []byte) error { return nil }
 
-// Permitted returns nil: Permit records nothing.
-func (l *Log) Permitted(record.UUID) []byte { return nil }
+// Decided returns nil: Decide records nothing.
+func (l *Log) Decided(record.UUID) []byte { return nil }
 
 // errPartner marks a step that waits for B: the records are durable on A.
 var errPartner = errors.New("barrier: B has not confirmed")

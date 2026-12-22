@@ -29,7 +29,7 @@ const (
 	// longest gate_ms, since reopening may have to reach as far as closing.
 	driverReopenTimeout = 2 * snapshot.MaxGateMS * time.Millisecond
 	// partnerTimeout bounds one exchange with B in the driver, and
-	// adminPartnerTimeout each of the two inside a hold-ack call.
+	// adminPartnerTimeout each of the two inside a hold-ack or abort call.
 	partnerTimeout      = 2 * time.Second
 	adminPartnerTimeout = 300 * time.Millisecond
 )
@@ -386,23 +386,26 @@ func (s *Service) Pins(read func() []retention.Pin) ([]retention.Pin, error) {
 	return read(), nil
 }
 
-func (r serviceRecords) ask() (context.Context, func()) {
-	if r.s.driving {
+func (r serviceRecords) ask(ctx context.Context) (context.Context, func()) {
+	switch {
+	case r.s.m == nil: // Open, under the context of NewService
+		return context.WithTimeout(ctx, partnerTimeout)
+	case r.s.driving:
 		return r.s.interruptible(partnerTimeout)
 	}
 	return context.WithTimeout(r.s.run, adminPartnerTimeout)
 }
 
-func (r serviceRecords) Settle(context.Context) error {
-	ctx, end := r.ask()
+func (r serviceRecords) Settle(ctx context.Context) error {
+	ctx, end := r.ask(ctx)
 	defer end()
 	return r.Records.Settle(ctx)
 }
 
-func (r serviceRecords) Permit(_ context.Context, released []byte) error {
-	ctx, end := r.ask()
+func (r serviceRecords) Decide(ctx context.Context, body []byte) error {
+	ctx, end := r.ask(ctx)
 	defer end()
-	return r.Records.Permit(ctx, released)
+	return r.Records.Decide(ctx, body)
 }
 
 type serviceGate struct {

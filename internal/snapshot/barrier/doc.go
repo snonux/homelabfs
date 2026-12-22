@@ -8,14 +8,15 @@
 //	B3 PINNED     install the SNAPSHOT pins at the CUT floors  from B2
 //	B4 HELD       collect one kind 25 hold-ack per allowlist
 //	              entry under hold_ms                          RAM (acks durable)
-//	B5 RELEASED   B permits it, write kind 24 RELEASED,
+//	B5 RELEASED   B and A record the decision, write kind 24 RELEASED,
 //	              reopen admission                             durable
 //
 // A deadline expiry, an operator or transition abort and a refused hold-ack
-// write kind 24 ABORTED and reopen the gate; they never drop pins. A timeout
+// end the set ABORTED, decided with B in the same way, and reopen the gate;
+// they never drop pins. A timeout
 // never releases. A restart never resumes a gate: Open reinstalls
 // every set's pins by the pin rule (snapshot.Pins), ends every set without a
-// terminal record (RELEASED if B permitted it, else ABORTED), then reopens
+// terminal record (as it was decided, else ABORTED), then reopens
 // admission (the gate may have outlived the machine), and captures nothing. So a crash at any step
 // boundary resumes without a second capture or an early release, and an
 // interrupted set stays pinned until a kind 26 release.
