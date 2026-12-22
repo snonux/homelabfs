@@ -1,8 +1,7 @@
 # CSI records and claims
 
-Part of [CSI](CSI.md); moved out of it unchanged on 2026-12-22. Not in use: the
-[host API](CSI-host-api.md) uses the request types of `internal/csirecord`
-and its tests call the records, but no daemon does.
+Part of [CSI](CSI.md); moved out of it unchanged on 2026-12-22. Off by
+default: only a daemon with [`nfs_csi`](Configuration.md#nfs-csi) opens them.
 
 Implemented by task `qa5` in `internal/csirecord`, with defaults.
 

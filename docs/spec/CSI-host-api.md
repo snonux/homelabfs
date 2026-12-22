@@ -1,14 +1,14 @@
 # CSI host publication API
 
-Part of [CSI](CSI.md), whose section "Host API security" it is. **Not in use:**
-`internal/csihostapi` is a library that nothing starts.
+Part of [CSI](CSI.md), whose section "Host API security" it is. **Off by
+default:** only a daemon with [`nfs_csi`](Configuration.md#nfs-csi) starts it.
 
 The host API follows [Security](../Security.md#administration-and-etcd):
 authenticated service credentials, narrowly scoped to volume publication,
 preferably mutual TLS.
 
 Built by task `ra5` as `internal/csihostapi`: a server over a `Backend`
-interface, which the daemon does not have yet. The package comment lists its
+interface, which is `internal/csihost` in the daemon (`sa5`). The package comment lists its
 checks in order and the wire format.
 
 - **Identities.** One client certificate per worker node service, whose
@@ -75,5 +75,7 @@ checks in order and the wire format.
 - **Events.** The server's own refusals (connection, certificate, bounds, form,
   view, operation) are logged through `internal/secevent` without file
   contents or credentials ([reasons and tests](../Security.md#sec-coverage-map-em22)).
+  The daemon gives the API a sink of its own and logs at most one line of them in
+  10 s, and at most 10 internal errors a minute.
   A refusal by the backend, such as `claim-held` or not ready, is a normal answer
   that kubelet retries, not a security event: it would crowd out the others.
