@@ -15,9 +15,10 @@ import (
 
 const (
 	// killBase names a directory on the file system to test, for example an
-	// own one below /var/db on f3's ZFS. The store then opens through Open,
-	// which needs root and safe parents. Unset, the test uses a temporary
-	// directory and skips only the check of the parents.
+	// own one below /var/db on f3's ZFS. The parents are then checked as Open
+	// does, which needs root. Open itself also wants a copy on another file
+	// system, and this test is about one store. Unset, the test uses a
+	// temporary directory and skips the check of the parents.
 	killBase   = "HFS_FILESTORE_KILL_BASE"
 	killWriter = "HFS_FILESTORE_KILL_WRITER" // the child's store
 	killRounds = 30
@@ -25,7 +26,9 @@ const (
 
 func openForKill(dir string) (*Store, error) {
 	if os.Getenv(killBase) != "" {
-		return Open(dir)
+		if err := checkParents(dir, 0); err != nil {
+			return nil, err
+		}
 	}
 	return open(dir, os.Getuid())
 }
