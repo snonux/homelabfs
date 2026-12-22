@@ -53,6 +53,62 @@ R5 = 'nfs7-20261218-r5'
 START = 'r5 end (r6-undo dry run, 2026-12-19)'
 HOSTS = {'f3': 'f3', 'root@rocky.lan': 'Rocky', 'root@172.31.253.11': 'guest'}
 
+# --- The chain harness's bookkeeping (p65: closed by content; nfs7_fakescan) --
+#
+# test_nfs7_chain keeps three files in $T/harness/: start (the state the
+# answers above were recorded in), state (the hosts' state now) and step (the
+# step being run). Every value there is a label of HARNESS, a fixed set:
+# START, the states an apply makes, the chain's step labels, the step names
+# and the run names. Only harness_write and harness_read touch the directory.
+# Both refuse another name or a value outside HARNESS. A fake that reads a
+# value that came in any other way stops loudly. nfs7_fakescan reports every
+# other harness path and every harness_write whose value is not HARNESS[...]
+# or START. So harness/ never holds a host answer.
+HARNESS_FILES = ('start', 'state', 'step')
+CHAIN_RUNS = ('nfs7-20261219-r6', 'nfs7-20261219-r7')    # undo-w3's run, then the window's
+STEP_NAMES = ('undo-w3', 'W0', 'W1', 'W1a', 'W1b', 'W2', 'W3', 'W4', 'W5', 'W5b', 'W5c', 'W6', 'W7', 'W8', 'W9',
+              'rollback')
+# The states an apply makes: the step, and what changed first (a tool's
+# action or a vms.sh approved action). testdata/nfs7-unrecorded.txt names the
+# same states (test_nfs7_chain checks it).
+STATE_CHANGES = (
+    ('undo-w3', 'vms.sh stop-rocky'), ('W1', 'nfs7-rocky.sh prep-packages'), ('W1a', 'nfs7-net.sh switch-apply'),
+    ('W1b', 'vms.sh stop-rocky'), ('W2', 'vms.sh stop-rocky'), ('W3', 'nfs7-net.sh nic-apply'),
+    ('W4', 'nfs7-serve.sh volume-init'), ('W5', 'vms.sh start-guest0'), ('W5b', 'vms.sh start-rocky'),
+    ('W5c', 'nfs7-rocky.sh prep-net'), ('W6', 'nfs7-client.sh ns-up'), ('W7', 'nfs7-client.sh ns-up'),
+    ('W8', 'nfs7-client.sh ns-up'), ('W9', 'nfs7-serve.sh stop'), ('rollback', 'nfs7-serve.sh stop'))
+STEP_LABELS = tuple(['plan ' + r for r in CHAIN_RUNS] + ['W0']
+                    + [n + m for n in STEP_NAMES if n != 'W0' for m in (' dry run', ' apply')])
+STATE_LABELS = tuple('in %s apply, from %s on' % c for c in STATE_CHANGES)
+HARNESS = {v: v for v in (START,) + STATE_LABELS + STEP_LABELS + STEP_NAMES + CHAIN_RUNS}
+
+
+def _harness_file(t, name):
+    if name not in HARNESS_FILES:
+        raise SystemExit('nfs7 harness: %r is not one of %s' % (name, ', '.join(HARNESS_FILES)))
+    return Path(t) / 'harness' / name
+
+
+def harness_write(t, name, value):
+    """Write VALUE, a label of HARNESS, to $T/harness/NAME."""
+    p = _harness_file(t, name)
+    if not isinstance(value, str) or HARNESS.get(value) != value:
+        raise SystemExit('nfs7 harness: %r is not a label of nfs7_recorded.HARNESS' % (value,))
+    p.parent.mkdir(exist_ok=True)
+    p.write_text(value)
+
+
+def harness_read(t, name):
+    """$T/harness/NAME's label, or None if there is none. Anything else
+    there stops the caller loudly (a fake exits with the message)."""
+    p = _harness_file(t, name)
+    if not p.exists():
+        return None
+    value = p.read_text()
+    if HARNESS.get(value) != value:
+        raise SystemExit('nfs7 harness: %s holds %r, not a label of nfs7_recorded.HARNESS' % (p, value[:80]))
+    return value
+
 
 def sha(data):
     return hashlib.sha256(data if isinstance(data, bytes) else data.encode()).hexdigest()
@@ -142,7 +198,7 @@ def _components(n):
 def answers():
     """Every recorded answer: dicts host, cmd, kind, sha, out, rc, source.
     All were recorded in START; the state label is harness bookkeeping
-    ($T/harness/start), never part of an answer (nfs7_fakescan)."""
+    (harness_write's start), never part of an answer (nfs7_fakescan)."""
     rocky = rocky_sha((HERE / 'nfs7-rocky.sh').read_text())
     out = []
 

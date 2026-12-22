@@ -1,11 +1,12 @@
-"""The chain harness's run-time guard (B7 on main; nfs7_recorded.HARNESS).
+"""The chain harness's run-time guard (task p65; nfs7_recorded.HARNESS).
 
 Not a window test, so nfs7_fakescan does not read it: it plants a host
-answer in $T/harness/ on purpose, past harness_write, which the scan would
-rightly report in a window test. It shows that harness_write refuses a value
-outside HARNESS or another name, and that harness_read, the fake ssh and
-vms.sh's state helper stop loudly on such a value, so no path the scan cannot
-see carries an answer into a host command.
+answer in the harness directory on purpose, past harness_write, which the
+scan would rightly report in a window test. It shows that harness_write
+refuses a value outside HARNESS or another name, and that harness_read, the
+fake ssh and vms.sh's state helper stop loudly on such a value, so no path
+the scan cannot see carries an answer into a host command. In the chain,
+vms.sh's stop also takes only fx.snapshot_after_stop's stopped snapshot.
 """
 import subprocess
 import unittest
@@ -31,7 +32,7 @@ class Guard(unittest.TestCase):
 
     def chain_mode(self):
         rec.harness_write(self.h.t, 'start', rec.START)
-        rec.harness_write(self.h.t, 'step', rec.HARNESS['W1 apply'])
+        rec.harness_write(self.h.t, 'step', rec.HARNESS['W2 apply'])   # W2 stops Rocky (STATE_CHANGES)
         (self.h.t / 'recorded.json').write_text('[]')
 
     def test_write_refuses_a_value_or_name_outside_the_set(self):
@@ -62,6 +63,38 @@ class Guard(unittest.TestCase):
                            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
         self.assertNotEqual(p.returncode, 0)
         self.assertIn(LOUD, p.stderr)
+
+    def vms_stop(self):
+        return subprocess.run([str(self.h.lab / 'vms.sh'), '--approved-action', 'stop-rocky'], env=self.h.env,
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+
+    def test_vms_stop_takes_only_the_assumed_helpers_snapshot(self):
+        """p65: in the chain, the stopped snapshot a stop copies into place is
+        fx.snapshot_after_stop(snap-running), the one ASSUMED helper; any
+        other content (here Hosts' phase-B snapshot) stops vms.sh loudly."""
+        self.chain_mode()
+        rec.harness_write(self.h.t, 'state', rec.START)
+        running = (self.h.t / 'snap-running').read_text()
+        self.assertNotEqual((self.h.t / 'snap-stopped').read_text(), fx.snapshot_after_stop(running))
+        p = self.vms_stop()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn('snap-stopped is not fx.snapshot_after_stop(snap-running)', p.stderr)
+        (self.h.t / 'snap-stopped').write_text(fx.snapshot_after_stop(running))
+        rec.harness_write(self.h.t, 'state', rec.START)
+        p = self.vms_stop()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual((self.h.t / 'snap').read_text(), fx.snapshot_after_stop(running))
+
+    def test_a_state_outside_the_set_stops_loudly(self):
+        """A state no STATE_CHANGES names (W1 stopping Rocky) is a KeyError,
+        never a new free-text label."""
+        self.chain_mode()
+        rec.harness_write(self.h.t, 'step', rec.HARNESS['W1 apply'])
+        rec.harness_write(self.h.t, 'state', rec.START)
+        p = self.vms_stop()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("KeyError: 'in W1 apply, from vms.sh stop-rocky on'", p.stderr)
+        self.assertEqual(rec.harness_read(self.h.t, 'state'), rec.START)
 
     def test_labels_pass(self):
         self.chain_mode()

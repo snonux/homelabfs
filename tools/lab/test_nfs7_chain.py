@@ -36,13 +36,13 @@ import test_nfs7_tools as T
 import test_nfs7_window as W
 
 REPO = W.HERE.parent.parent
-UNDO, WIN, R5 = 'nfs7-20261219-r6', 'nfs7-20261219-r7', fx.R5
+UNDO, WIN, R5 = rec.CHAIN_RUNS + (fx.R5,)
 LIST = W.HERE / 'testdata/nfs7-unrecorded.txt'
 GIT_KEYS = {k: v for k, v in K.GIT_ENV.items() if k.startswith('GIT_CONFIG_')}
 SSH_HOST = {'f3': 'f3', 'Rocky': 'root@rocky.lan', 'guest': 'root@172.31.253.11'}
 SNAP = (rec.UNDO_EV / 'pin-snapshot.txt').read_text()
 SNAP_STOPPED = fx.snapshot_after_stop(SNAP)   # ASSUMED (nfs7_fixtures), never served as RECORDED
-WINDOW_STEPS = ['W1', 'W1a', 'W1b', 'W2', 'W3', 'W4', 'W5', 'W5b', 'W5c', 'W6', 'W7', 'W8']
+WINDOW_STEPS = list(rec.STEP_NAMES[rec.STEP_NAMES.index('W1'):rec.STEP_NAMES.index('W9')])
 
 
 def read_only(e):
@@ -66,15 +66,14 @@ def walk():
     (h.t / 'rpre').write_text(fx.render(fx.rocky_r5_end()))
     h.world('running')
     e_undo, e_win = h.t / 'e-undo', h.t / 'e-win'
-    # The harness's bookkeeping, apart from the answers (nfs7_fakescan.HARNESS_FILES).
-    (h.t / 'harness').mkdir()
-    (h.t / 'harness' / 'start').write_text(rec.START)
-    (h.t / 'harness' / 'state').write_text(rec.START)
+    # The bookkeeping, apart from the answers: labels of rec.HARNESS only (p65, nfs7_fakescan).
+    rec.harness_write(h.t, 'start', rec.START)
+    rec.harness_write(h.t, 'state', rec.START)
     steps, calls = [], []
 
     def main(name, e, run, *args):
         # The hosts' state moves at each change (FAKE_SSH, FAKE_VMS); each call carries the state it met.
-        (h.t / 'harness' / 'step').write_text(name)
+        rec.harness_write(h.t, 'step', rec.HARNESS[name])
         h.log()
         p = h.bash('main "$@"', *(list(args) + ['--run', run, '--evidence', str(e)]))
         for entry in h.log():
@@ -248,10 +247,22 @@ class Chain(unittest.TestCase):
 
     def test_recorded_answers_carry_no_state_label(self):
         """recorded.json holds the answers and where they came from, never the
-        state label: that is harness/start (nfs7_fakescan.HARNESS_FILES). The
-        scan does not follow list.append into recorded.json, so this checks it."""
+        state label: that is the start label (rec.harness_write). The scan
+        does not follow list.append into recorded.json, so this checks it."""
         for a in rec.answers():
             self.assertEqual(set(a), {'host', 'cmd', 'kind', 'sha', 'out', 'rc', 'source'})
+
+    def test_harness_labels_are_the_chains(self):
+        """p65: rec.HARNESS is closed and exact. The scan's file names are
+        nfs7_recorded's, the state labels are the states the walk met and the
+        list's states, and the step labels are the chain's steps."""
+        import nfs7_fakescan
+        self.assertEqual(nfs7_fakescan.HARNESS_FILES, rec.HARNESS_FILES)
+        met = {s for _, s, _, _ in self.calls if s is not None} - {rec.START}
+        listed = {k[1] for k in self.listed} - {rec.START}
+        self.assertEqual(set(rec.STATE_LABELS), met)
+        self.assertEqual(set(rec.STATE_LABELS), listed)
+        self.assertEqual({n for n, _, _ in self.steps}, set(rec.STEP_LABELS))
 
     def test_assumed_snapshots_are_listed(self):
         """fx.snapshot_after_stop is ASSUMED: after r5's end (every state an

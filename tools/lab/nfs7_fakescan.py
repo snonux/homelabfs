@@ -39,6 +39,27 @@ modules; a name from a non-stdlib module the scan cannot read that reaches
 a sink is reported. A call of a function of the same (or an imported)
 module is followed into its return values.
 
+The chain harness's bookkeeping (B7, test_nfs7_chain) is closed by
+content, not by flow. $T/harness/ holds only HARNESS_FILES (start, state,
+step), and every value there is a label of nfs7_recorded.HARNESS: the
+recorded state (START), the states an apply makes, the step names and the
+run names. Only nfs7_recorded.harness_write and harness_read touch the
+directory; they refuse another name or a value outside HARNESS, and the
+fakes read through harness_read, so a value that came in by any other way
+stops the fake loudly at run time. The scan reports:
+- any harness path (a str constant in harness/, or a shell fake's text
+  naming one) in a test or a fake, Python or shell: no direct read, write,
+  cat, cp or redirect;
+- a harness_write whose name is not a str constant of HARNESS_FILES, or
+  whose value is not nfs7_recorded.HARNESS[...] or nfs7_recorded.START
+  (literals and computed strings are reported);
+- a harness_read whose name is not a str constant of HARNESS_FILES;
+- a use of nfs7_recorded._harness_file.
+test_harness_guard.py (not a window test, so not scanned) plants an
+answer in harness/ on purpose and shows the run-time refusal.
+So harness/ cannot hold a host answer, whatever a fake does with what it
+reads.
+
 Not host answers, so not scanned (each by command name): HomelabFS's own
 programs, whose protocol no recording holds (W6-W8 never ran): the
 homelabfs binary stubs (OWN_PROGRAMS), the driver functions that call
@@ -82,6 +103,19 @@ SHELL_VAR = re.compile(r'\$(\w+|\{[^}]*\}|[*@#?$!0-9])')
 FAKE_PATH = re.compile(r'"?\$\{?(?:FAKE|T|HFS_TEST_T)\}?/([^"\s;)|&]+)"?')
 NOT_A_READ = re.compile(r'(>>?|<<?|\btest\s+-\w|\[\s+-\w|\b(?:rm|touch|mkdir|mv)(?:\s+-\w+)*)\s*$')
 FAKE_DICT = re.compile(r'(?i)(fakes?|^common)$')
+# The chain harness's bookkeeping (see the module docstring): its directory,
+# its only names (= nfs7_recorded.HARNESS_FILES, test_nfs7_fixtures checks)
+# and the only functions that touch it.
+HARNESS_DIR = 'harness'
+HARNESS_FILES = ('start', 'state', 'step')
+HARNESS_MODULE = 'nfs7_recorded'
+HARNESS_SHELL = re.compile(r'(?:^|[/"\'\s=])harness(?:/|["\'\s;)]|$)')
+
+
+def is_harness(value):
+    """True if the path text VALUE lies in the harness directory."""
+    return isinstance(value, str) and (value == HARNESS_DIR or value.startswith(HARNESS_DIR + '/')
+                                       or '/%s/' % HARNESS_DIR in value or value.endswith('/' + HARNESS_DIR))
 
 
 def answer_text(value):
@@ -183,7 +217,9 @@ def shell_reads(text):
     for m in FAKE_PATH.finditer(text):
         if NOT_A_READ.search(text[max(0, m.start() - 24):m.start()]):
             continue
-        out.add(SHELL_VAR.sub('*', m.group(1)).rstrip('/'))
+        name = SHELL_VAR.sub('*', m.group(1)).rstrip('/')
+        if not is_harness(name):
+            out.add(name)
     return out
 
 
@@ -353,6 +389,8 @@ class Scanner:
                 if 'r' not in mode:
                     continue
                 parts = [c.value for c in ast.walk(n.args[0]) if isinstance(c, ast.Constant) and isinstance(c.value, str)]
+                if parts and is_harness(parts[-1].strip('/')):
+                    continue
                 if parts:
                     out.add(parts[-1].strip('/') + ('*' if not isinstance(n.args[0], ast.Constant)
                                                    and not isinstance(getattr(n.args[0], 'right', None), ast.Constant) else ''))
@@ -643,6 +681,8 @@ class Scanner:
         f = e.func
         if not data:
             return []  # a call in a path or key: its value names a file, not an answer
+        if self._harness_func(m, f) == 'harness_read':
+            return []  # a label of nfs7_recorded.HARNESS, checked at run time (harness_problems checks the call)
         out, select, first = [], False, 0
         if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id in m.modules \
                 and not self.bindings(m, f.value, seen):
@@ -832,9 +872,74 @@ class Scanner:
             n = p
         return False
 
+    def _harness_module(self, m, e):
+        """True if E names nfs7_recorded (an import alias) or one of its
+        attributes imported by name."""
+        return isinstance(e, ast.Name) and m.modules.get(e.id) == HARNESS_MODULE
+
+    def _harness_func(self, m, f):
+        """'harness_write', 'harness_read' or None for a call's function F."""
+        if isinstance(f, ast.Attribute) and f.attr in ('harness_write', 'harness_read') \
+                and self._harness_module(m, f.value):
+            return f.attr
+        if isinstance(f, ast.Name) and m.imported.get(f.id, (None, None)) in (
+                (HARNESS_MODULE, 'harness_write'), (HARNESS_MODULE, 'harness_read')):
+            return m.imported[f.id][1]
+        if isinstance(f, (ast.Attribute, ast.Name)) and (getattr(f, 'attr', None) or getattr(f, 'id', None)) \
+                in ('harness_write', 'harness_read'):
+            return 'unresolved'
+        return None
+
+    def _harness_label(self, m, e):
+        """True if E is nfs7_recorded.HARNESS[...] or nfs7_recorded.START."""
+        if isinstance(e, ast.Subscript):
+            v = e.value
+            return (isinstance(v, ast.Attribute) and v.attr == 'HARNESS' and self._harness_module(m, v.value)) or \
+                (isinstance(v, ast.Name) and m.imported.get(v.id) == (HARNESS_MODULE, 'HARNESS'))
+        if isinstance(e, ast.Attribute):
+            return e.attr == 'START' and self._harness_module(m, e.value)
+        return isinstance(e, ast.Name) and m.imported.get(e.id) == (HARNESS_MODULE, 'START')
+
+    def harness_problems(self, m, skip_ids=frozenset()):
+        """(line, why) for module M (a test or a Python fake): every harness
+        path, and every harness_write or harness_read outside the rule."""
+        bad = []
+        for n in ast.walk(m.tree):
+            if isinstance(n, ast.Constant) and is_harness(n.value) and id(n) not in skip_ids:
+                bad.append((m.line(n), 'names a harness path (only nfs7_recorded.harness_read/harness_write may)'))
+            if isinstance(n, ast.Attribute) and n.attr == '_harness_file':
+                bad.append((m.line(n), 'uses nfs7_recorded._harness_file (only harness_read/harness_write may)'))
+            if not isinstance(n, ast.Call):
+                continue
+            fn = self._harness_func(m, n.func)
+            if fn is None:
+                continue
+            if fn == 'unresolved':
+                bad.append((m.line(n), 'calls %s not from %s' % (ast.unparse(n.func), HARNESS_MODULE)))
+                continue
+            name = n.args[1] if len(n.args) > 1 else None
+            if not (isinstance(name, ast.Constant) and name.value in HARNESS_FILES) or n.keywords:
+                bad.append((m.line(n), '%s of a name not in HARNESS_FILES' % fn))
+            if fn == 'harness_write' and (len(n.args) != 3 or not self._harness_label(m, n.args[2])):
+                bad.append((m.line(n), 'harness_write of a value not %s.HARNESS[...] or .START' % HARNESS_MODULE))
+        return bad
+
     def problems(self):
         """Every hand-written host answer in the scanned files."""
         bad = []
+        # The harness rule (module docstring): tests, shell fakes, Python fakes.
+        for m in self.mods.values():
+            skip = {id(c) for c in ast.walk(m.tree) if isinstance(c, ast.Constant) and (
+                id(c) in self._fake_ids or self._owner(m, c)[0] in self.skip)}
+            for line, why in self.harness_problems(m, skip):
+                bad.append('%s:%d: %s' % (m.name, line, why))
+        for m, node, text, own, body in self.fakes:
+            for line in text.splitlines():
+                if HARNESS_SHELL.search(line):
+                    bad.append('%s:%d: shell fake names a harness path (%s)' % (m.name, m.line(node), line.strip()[:80]))
+        for m, node, sub, own in self.pyfakes:
+            for line, why in self.harness_problems(sub):
+                bad.append('%s:%d: Python fake %s' % (sub.name, line, why))
         for m in self.mods.values():
             for target, content in self.writes(m):
                 if self.is_store(m, target):
