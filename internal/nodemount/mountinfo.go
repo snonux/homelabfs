@@ -90,7 +90,8 @@ func at(entries []mountEntry, target string) []mountEntry {
 }
 
 // isDirectoryBelow reports whether e shows the local directory path that a mount
-// at path covers, or covered: the same filesystem and the same place in it.
+// at path covers, or covered: the same filesystem and the same place in it. If
+// the directory was removed, the kernel adds "//deleted", which no path contains.
 func isDirectoryBelow(entries []mountEntry, path string, e mountEntry) bool {
 	var holder *mountEntry // of path's parent; of a stack the last, which is on top
 	for i, x := range entries {
@@ -103,7 +104,7 @@ func isDirectoryBelow(entries []mountEntry, path string, e mountEntry) bool {
 	}
 	rel, err := filepath.Rel(holder.Target, path)
 	return err == nil && e.Device == holder.Device && e.Source == holder.Source && e.FSType == holder.FSType &&
-		e.Root == filepath.Join(holder.Root, rel)
+		strings.TrimSuffix(e.Root, "//deleted") == filepath.Join(holder.Root, rel)
 }
 
 func within(path, dir string) bool {

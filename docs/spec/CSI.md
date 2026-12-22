@@ -243,8 +243,9 @@ The front end can enforce this since task `oa5` (`internal/nfsfront`:
   subtree, on every call, or up to four while the subtree changes. As long as
   entries anywhere in the subtree keep changing, such a call may answer JUKEBOX
   every time and never STALE, so a hard mount repeats it without end. This fails
-  closed; an answer for a handle inside the view rests only on the directories
-  of its own path. FSSTAT reports the whole volume.
+  closed. An answer for a handle inside the view rests only on the directories
+  of its own path once that path is known; until then, for example after a
+  restart, it needs the same search. FSSTAT reports the whole volume.
 - **Moves during a call.** No RENAME, REMOVE or RMDIR through a view of the same
   `ViewSet` runs between the check of a call and its reply. A change that does
   not come through that `ViewSet` (a FUSE mount or another server on the same
@@ -351,14 +352,20 @@ after a server restart a normal umount can answer `EBUSY` for a few seconds
    stays on record.
 6. **A umount that does not return** is not killed and not doubled. The call
    returns `DEADLINE_EXCEEDED` after 15 s, and later calls join the running
-   attempt.
+   attempt. An unmount that waits for a running `mount` is on record before it
+   waits: that generation then only ends, and staging or publishing it again
+   answers `UNAVAILABLE`.
 7. **Record every wait**: volume, view, `s`, number of attempts, seconds from
    the first attempt to the end of the umount (the target is free) or to
    giving up, and how the server stopped (clean, killed or unknown), in the
    node's durable record, the log and a metric. A wait of 0 is recorded too.
    The 15 s of rule 3 and gate G8 mean this end of the umount. When the
    [superblock was gone](#proof-that-a-view-is-gone) is recorded apart from it:
-   the unmount succeeds only then, but a late page is not an overrun.
+   the unmount succeeds only then, but a late page is not an overrun. Two cases
+   are inconclusive for G8, neither pass nor failure: an overrun marked
+   unproven (nobody tried for part of the time, or nobody saw the end), and an
+   unconfirmed attempt (the driver died before it could say that its umount
+   started). An overrun or a defect is reported when the umount ends.
 
 Gate G8 is stricter than this rule and unchanged by it: after a **clean** stop
 the first attempt must work. The driver still retries then, because it cannot

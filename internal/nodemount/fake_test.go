@@ -64,6 +64,9 @@ type step struct {
 	hold chan struct{} // run until closed
 	took time.Duration
 	keep bool // exits 0 without effect
+	// The driver dies (a panic with errDied) before or after the child exists.
+	dieBefore, dieAfter bool
+	fail                error // the child cannot be started
 }
 
 func newKernel(t *testing.T) *fakeKernel {
@@ -139,15 +142,24 @@ func (k *fakeKernel) start(key string, argv []string) (*child, error) {
 	if k.running[key] != nil {
 		return nil, errRunning
 	}
-	k.argv = append(k.argv, argv)
+	umount := filepath.Base(argv[0]) == "umount"
 	queue := &k.mounting
-	if filepath.Base(argv[0]) == "umount" {
+	if umount {
 		queue = &k.umounts
-		k.at = append(k.at, time.Since(k.base))
 	}
 	var s step
 	if len(*queue) > 0 {
 		s, *queue = (*queue)[0], (*queue)[1:]
+	}
+	if s.dieBefore {
+		panic(errDied)
+	}
+	if s.fail != nil {
+		return nil, s.fail
+	}
+	k.argv = append(k.argv, argv)
+	if umount {
+		k.at = append(k.at, time.Since(k.base))
 	}
 	c := &child{done: make(chan struct{}), known: true, code: s.code, output: s.out}
 	k.running[key] = c
@@ -169,6 +181,9 @@ func (k *fakeKernel) start(key string, argv []string) (*child, error) {
 		}
 		finish()
 	}()
+	if s.dieAfter {
+		panic(errDied)
+	}
 	return c, nil
 }
 
@@ -300,6 +315,25 @@ func (r *rig) unmount(s uint64) (Record, error) {
 	return r.m.Unmount(r.t.Context(), stagePath, stageID(s))
 }
 
+var errDied = errors.New("the driver died")
+
+// dies makes an unmount during which the driver dies, then starts a new driver
+// after down.
+func (r *rig) dies(s uint64, down time.Duration) {
+	r.t.Helper()
+	func() {
+		defer func() {
+			if e := recover(); e != errDied {
+				r.t.Fatalf("the driver did not die: %v", e)
+			}
+		}()
+		_, err := r.unmount(s)
+		r.t.Errorf("unmount returned %v", err)
+	}()
+	time.Sleep(down)
+	r.restart()
+}
+
 func (r *rig) last() Wait {
 	r.t.Helper()
 	rec, _ := r.m.Lookup(stagePath)
@@ -319,7 +353,10 @@ func wantReason(t *testing.T, err error, code Code, reason string) {
 
 func bubble(t *testing.T, f func(*testing.T, *rig)) {
 	t.Helper()
-	synctest.Test(t, func(t *testing.T) { f(t, newRig(t)) })
+	synctest.Test(t, func(t *testing.T) {
+		defer time.Sleep(time.Hour) // of fake time: timed children end, also after a failure
+		f(t, newRig(t))
+	})
 }
 
 func busySteps(n int) []step {

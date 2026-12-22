@@ -153,10 +153,10 @@ func admit(r, want Record) error {
 		return nil
 	case r.ID != want.ID:
 		return fail(CodeUnavailable, "older-mount", "%s still belongs to %+v: unmount it first", r.Target, r.ID)
+	case r.Retiring || r.Phase == PhaseUnmounting && r.Mismatch == "":
+		return fail(CodeUnavailable, "unmounting", "%+v is being unmounted", r.ID)
 	case r.Phase != PhaseFailed && !r.same(want): // nothing is mounted after a failure
 		return fail(CodeRefused, "target-conflict", "%+v was recorded with other parameters", r.ID)
-	case r.Phase == PhaseUnmounting && (r.Retiring || r.Mismatch == ""):
-		return fail(CodeUnavailable, "unmounting", "%+v is being unmounted", r.ID)
 	}
 	return nil
 }
