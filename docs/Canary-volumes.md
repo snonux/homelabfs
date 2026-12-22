@@ -105,7 +105,7 @@ volumes: # seven entries, one for each label above
 publication: # S only; N has no Kubernetes objects or 9p shares/NFS exports
   pvc: hfs-K-VIEW
   pv: hfs-K-VIEW
-  volume_handle: [V(label), VIEW]  # UUID + view ID; string encoding still open
+  volume_handle: [V(label), VIEW]  # "UUID/VIEW", see spec/CSI-driver.md
   claim_view: [V(label), RELATIVE_SUBTREE, ro-or-rw]
   nfs_export: ADDRESS:PORT  # one per (volume, view), from the host; replaces the 9p share_tag
   guest_mount: /var/tmp/hfs-run-K/volumes/V(label)/VIEW  # one per (volume, view)

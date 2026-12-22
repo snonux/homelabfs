@@ -347,3 +347,10 @@ func wireError(err error) (e *Error, known bool) {
 	}
 	return &Error{CodeInternal, "internal"}, false
 }
+
+// AsError gives a Backend's error as the caller of the API would see it, for a
+// stand-in of the host that is called in the same process.
+func AsError(err error) *Error {
+	e, _ := wireError(err)
+	return e
+}

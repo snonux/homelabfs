@@ -53,7 +53,7 @@ func (m *Manager) Unmount(ctx context.Context, target string, id Identity) (Reco
 	if _, err = m.update(e, func(r *Record) error {
 		if !r.bind() {
 			for t, o := range m.entries {
-				if o.rec.holds() && o.rec.Staged == r.Target {
+				if o.rec.Holds() && o.rec.Staged == r.Target {
 					return fail(CodeRefused, "live-publications", "%s still binds %s", t, r.Target)
 				}
 			}

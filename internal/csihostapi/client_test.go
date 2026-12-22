@@ -1,0 +1,228 @@
+package csihostapi
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/binary"
+	"errors"
+	"io"
+	"net"
+	"net/netip"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/csirecord"
+)
+
+func (h *host) clientConfig(addr string) ClientConfig {
+	return ClientConfig{Cluster: testCluster, Worker: "r0", Host: netip.MustParseAddrPort(addr), Certificate: h.node(), ServerCA: h.serverCA.cert}
+}
+
+func (h *host) newClient(addr string) *Client {
+	h.t.Helper()
+	c, err := NewClient(h.clientConfig(addr))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	c.anyPort = true
+	return c
+}
+
+func wantError(t *testing.T, err error, code Code, reason string) {
+	t.Helper()
+	var e *Error
+	if !errors.As(err, &e) || *e != (Error{code, reason}) {
+		t.Fatalf("got %v, want %s %s", err, code, reason)
+	}
+}
+
+func TestClientLifecycle(t *testing.T) {
+	h := running(t, nil)
+	c, ctx := h.newClient(h.addr), t.Context()
+	st, err := c.Status(ctx, volA, "music-writer")
+	if err != nil || !st.Ready || st.Stage != nil || st.Authority != h.backend.auth {
+		t.Fatalf("%+v, %v", st, err)
+	}
+	s, err := c.Stage(ctx, h.stageA())
+	if err != nil || s != (StageResult{1, testExport, testFileID}) {
+		t.Fatalf("%+v, %v", s, err)
+	}
+	p := h.publishA(1)
+	g, err := c.Publish(ctx, p)
+	if err != nil || g != 1 {
+		t.Fatalf("%d, %v", g, err)
+	}
+	if st, err = c.Status(ctx, volA, "music-writer"); err != nil || st.Stage == nil || len(st.Stage.Publications) != 1 {
+		t.Fatalf("%+v, %v", st, err)
+	}
+	u := UnstageRequest{refA(1), h.backend.auth}
+	wantError(t, c.Unstage(ctx, u), CodeRefused, "live-publications")
+	if err := errors.Join(c.Unpublish(ctx, UnpublishRequest{p, g}), c.Unstage(ctx, u)); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.Status(ctx, volForeign, "music-writer")
+	wantError(t, err, CodeDenied, "view-not-allowed")
+	wantError(t, AsError(csirecord.ErrClaimHeld), CodeUnavailable, "claim-held")
+}
+
+// A real server admits the client's own source port. Binding one needs root.
+func TestClientReservedSourcePort(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	h := start(t, nil)
+	h.server.anyPort = false
+	h.run()
+	c := h.newClient(h.addr)
+	c.anyPort = false
+	for range 3 {
+		if _, err := c.Status(t.Context(), volA, "music-writer"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// The client never has more handshakes open than the server allows.
+func TestClientConcurrency(t *testing.T) {
+	h := running(t, nil)
+	c := h.newClient(h.addr)
+	var all sync.WaitGroup
+	for range 40 {
+		all.Go(func() {
+			if _, err := c.Status(t.Context(), volA, "music-writer"); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	all.Wait()
+	if e := h.events.take(); len(e) != 0 {
+		t.Fatalf("events %v", e)
+	}
+}
+
+func TestClientConfig(t *testing.T) {
+	h := start(t, nil)
+	for name, change := range map[string]func(*ClientConfig){
+		"cluster":            func(c *ClientConfig) { c.Cluster = csirecord.ID{} },
+		"other worker":       func(c *ClientConfig) { c.Worker = "r1" },
+		"public host":        func(c *ClientConfig) { c.Host = netip.MustParseAddrPort("8.8.8.8:1") },
+		"no port":            func(c *ClientConfig) { c.Host = netip.AddrPortFrom(loopback, 0) },
+		"no certificate":     func(c *ClientConfig) { c.Certificate = tls.Certificate{} },
+		"no server CA":       func(c *ClientConfig) { c.ServerCA = nil },
+		"leaf as server CA":  func(c *ClientConfig) { c.ServerCA = &x509.Certificate{} },
+		"server certificate": func(c *ClientConfig) { c.Certificate = h.serverCA.issue("", forServer) },
+	} {
+		c := h.clientConfig("127.0.0.1:1")
+		change(&c)
+		if _, err := NewClient(c); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	other := newCA(t)
+	h.run()
+	k := h.clientConfig(h.addr)
+	k.ServerCA = other.cert
+	c, err := NewClient(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.anyPort = true
+	_, err = c.Status(t.Context(), volA, "music-writer")
+	wantError(t, err, CodeUnavailable, "host-unreachable")
+	h.wantNoCall()
+}
+
+// scripted is a host that answers every request with one fixed frame, or, for
+// an empty one, never. ended gets the read error that ends each connection.
+func (h *host) scripted(reply []byte) (addr string, requests *atomic.Int64, ended chan error) {
+	h.t.Helper()
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.t.Cleanup(func() { _ = l.Close() })
+	requests, ended = &atomic.Int64{}, make(chan error, 8)
+	config := &tls.Config{Certificates: []tls.Certificate{h.serverCA.issue("", forServer)}, ClientAuth: tls.RequireAnyClientCert}
+	go func() {
+		for {
+			raw, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() { _ = raw.Close() }()
+				conn := tls.Server(raw, config)
+				var head [4]byte
+				if _, err := io.ReadFull(conn, head[:]); err != nil {
+					ended <- err
+					return
+				}
+				if _, err := io.CopyN(io.Discard, conn, int64(binary.BigEndian.Uint32(head[:]))); err != nil {
+					ended <- err
+					return
+				}
+				requests.Add(1)
+				if len(reply) > 0 {
+					_, _ = conn.Write(reply)
+				}
+				_, err := conn.Read(head[:])
+				ended <- err
+			}()
+		}
+	}()
+	return l.Addr().String(), requests, ended
+}
+
+// A call that gives up resets its connection before it returns, so the caller
+// can repeat the request.
+func TestClientResetsAbandonedCall(t *testing.T) {
+	h := start(t, nil)
+	addr, requests, ended := h.scripted(nil)
+	c := h.newClient(addr)
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	_, err := c.Stage(ctx, h.stageA())
+	wantError(t, err, CodeDeadline, "host-deadline")
+	select {
+	case err := <-ended:
+		if requests.Load() != 1 || err == nil || errors.Is(err, io.EOF) || !strings.Contains(err.Error(), "reset") {
+			t.Fatalf("%d requests, ended with %v", requests.Load(), err)
+		}
+	case <-time.After(testDeadline):
+		t.Fatal("the connection is still open")
+	}
+}
+
+func TestClientRefusesMalformedResponses(t *testing.T) {
+	h := start(t, nil)
+	frame := func(body string) []byte {
+		return append(binary.BigEndian.AppendUint32(nil, uint32(len(body))), body...)
+	}
+	good := `{"Version":1,"Result":{"Stage":1,"Export":"127.0.0.1:20490","RootFileID":77},"Error":null}`
+	for body, reason := range map[string]string{
+		good:                                     "",
+		good + " ":                               "malformed-response",
+		strings.Replace(good, `n":1`, `n":2`, 1): "malformed-response",
+		strings.Replace(good, `Stage":1`, `Stage":0`, 1):              "malformed-response",
+		strings.Replace(good, "127.0.0.1", "127.0.0.2", 1):            "malformed-response",
+		strings.Replace(good, `ID":77`, `ID":0`, 1):                   "malformed-response",
+		`{"Version":1,"Result":null,"Error":null}`:                    "malformed-response",
+		`{"Version":1,"Result":null,"Error":{"Code":"","Reason":""}}`: "malformed-response",
+	} {
+		addr, _, _ := h.scripted(frame(body))
+		_, err := h.newClient(addr).Stage(t.Context(), h.stageA())
+		if reason != "" {
+			wantError(t, err, CodeInternal, reason)
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+	addr, _, _ := h.scripted([]byte{0xff, 0xff, 0xff, 0xff})
+	_, err := h.newClient(addr).Stage(t.Context(), h.stageA())
+	wantError(t, err, CodeUnavailable, "host-unreachable")
+}

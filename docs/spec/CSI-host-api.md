@@ -1,7 +1,8 @@
 # CSI host publication API
 
 Part of [CSI](CSI.md), whose section "Host API security" it is. **Not in use:**
-`internal/csihostapi` is a library that nothing starts.
+`internal/csihostapi` is a library that nothing starts. It holds the server and,
+since `va5`, the node service's client.
 
 The host API follows [Security](../Security.md#administration-and-etcd):
 authenticated service credentials, narrowly scoped to volume publication,
@@ -44,6 +45,13 @@ checks in order and the wire format.
   its next contact, because the late `Stage` can come after the first look. It
   unstages again only a stage that has its **own** boot ID and that it did not
   ask for. It never ends a stage or publication of another boot.
+- **The client** (`csihostapi.Client`) opens one connection per request, from a
+  free source port in 512-664, and resets it before it returns, so no request can
+  overtake its repeat on an open connection. The kernel's NFS client uses 665-1023.
+  At most 3 requests run at once, each for at most 45 s. No answer is
+  `host-unreachable` or `host-deadline`: the caller cannot know whether the
+  request took effect and repeats it. The client offers `Status`, `Stage`,
+  `Unstage`, `Publish` and `Unpublish`; the other operations have no caller yet.
 - **Boot ID.** `Stage`, `Unstage`, `Publish` and `Unpublish` carry the caller's own
   boot ID, never one read from `Status`. A current stage of another boot is
   refused before any record or claim changes: `other-stage` for `Stage`

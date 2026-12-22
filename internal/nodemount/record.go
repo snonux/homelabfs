@@ -144,8 +144,8 @@ func (r Record) Abnormal() string {
 
 func (r Record) bind() bool { return r.Staged != "" }
 
-// holds reports whether the record stands for a mount that may exist.
-func (r Record) holds() bool { return r.Phase != "" && r.Phase != PhaseFailed && !r.Phase.retired() }
+// Holds reports whether the record stands for a mount that may exist.
+func (r Record) Holds() bool { return r.Phase != "" && r.Phase != PhaseFailed && !r.Phase.retired() }
 
 // openWait returns the wait of the current mount that has not ended yet, or nil.
 func (r *Record) openWait() *Wait {

@@ -10,8 +10,9 @@
 > more. This summary is not normative; the text below decides.
 
 Status: task `ur3`, reworked 2026-12-22 for the [local NFS guest path](../NFS-guest-path.md)
-from the 9p draft of 2026-12-13 (`SN26`). **Not in use.** Three libraries exist
-and nothing starts them: the node's mount library (`internal/nodemount`, task `ua5`),
+from the 9p draft of 2026-12-13 (`SN26`). **Not in use.** Four libraries exist
+and nothing starts them: the [driver's CSI services](CSI-driver.md)
+(`internal/csidriver`, task `va5`), the node's mount library (`internal/nodemount`, task `ua5`),
 the host's [records and claims](#record-bytes-and-claim-steps) (task `qa5`) and
 the [host API server](#host-api-security) (`internal/csihostapi`, task `ra5`). The choices in
 [Decisions](#decisions) are the defaults in force under Paul's standing rule;
@@ -91,7 +92,8 @@ one guest, have no shared lock.
 | `MULTI_NODE_READER_ONLY` (ROX) | RO views published on several workers, each from its own colocated host | Default (D1), refused until the daemon serves RO views ([exports](#one-export-per-view)) |
 | `MULTI_NODE_MULTI_WRITER` (RWX) | Writers on several workers at once, each through its own colocated host as origin O | Refused (D1) |
 
-Any other mode is refused with `INVALID_ARGUMENT`.
+ROX and RWX are refused with `FAILED_PRECONDITION`, any other mode with
+`INVALID_ARGUMENT` ([all codes](CSI-driver.md#error-codes)).
 
 **RWX and all-origin.** Several hosts may write one volume at once; that is the
 HomelabFS core's contract and nothing here takes it back. RWX is refused
@@ -215,8 +217,10 @@ drained first by the operator's procedure, never answered by a forced umount.
 
 **Volume health.** `NodeGetVolumeStats` asks the host first and calls `statfs`
 only while ServingReady holds, with at most one outstanding `statfs` per
-volume, because a hard mount can block it. Otherwise it reports an abnormal
-`VolumeCondition` with the host's reason.
+volume, because a hard mount can block it. Otherwise it fails with the host's
+reason. `NodeGetVolumeHealth` reports that reason, a blocked `statfs` and a umount
+that gave up as the volume's health. (CSI v1.13 removed `VolumeCondition`, which
+this section named before, for that call; Kubernetes support for it is alpha.)
 
 ## Staging: the NFS mount
 
@@ -286,7 +290,10 @@ mounts and superblocks. The library refuses to start anywhere else.
    matches the current stage record in every point of step 5 is reused
    (idempotent). Any other mount of the view goes through the umount rule
    first; if it stays, `UNAVAILABLE`. The node's own record of a mount of the
-   same volume and view counts too, whatever port the host names now.
+   same volume and view counts too, whatever port the host names now. The
+   port is not known before step 3. So any mount or superblock of the host's
+   address that no record of another view explains blocks staging, also one
+   that somebody mounted by hand.
 3. `Stage` at the host: it durably allocates `s`, takes the claim for that `s`,
    records the stage as complete, grants the front end, and returns address,
    port and the expected root `fileid`. A claim held elsewhere: `UNAVAILABLE`, see
@@ -316,7 +323,8 @@ Pods must not reach any export or the host API. For both, the host admits one
 client address and only reserved source ports (below 1024), which an
 unprivileged process on the guest cannot bind; the guest's filter rules (NFS7) drop pod
 traffic to the host-only network. The node service checks before staging that
-those rules are present and refuses with `guest-filter-missing` if not. It
+those rules are present and refuses with `guest-filter-missing` if not
+([hook](CSI-driver.md#the-guest-filter-check); the real check is open). It
 never installs them. A pod with `hostNetwork` or privileged rights is outside
 this protection, so the canary namespace admits none but the driver.
 
@@ -426,7 +434,8 @@ Kubernetes starts no container until every volume of the pod is published, so:
 - Nothing implies a cross-volume transaction or a shared failover epoch.
 - Nested mountpoints are reserved directories inside the parent view, created
   by the fixture, mode 0555, owned by root, and listed in the parent PV's
-  attributes. A missing one refuses the parent's publication.
+  attributes. A missing one refuses the parent's publication. Not built: the
+  driver refuses every PV attribute.
 
 P2 is blocked today on two counts: it needs RO and subtree views, which the
 daemon does not serve yet (D8), and
@@ -570,6 +579,8 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 - The front end does not report its root `fileid`, which `Stage` must return.
 - Retired node records are never deleted; a retention rule is needed before
   long use.
+- For the driver: the command, its packaging and `CSIDriver` object, the real
+  guest filter check, and an endpoint for its metrics.
 - A revoked view keeps its service references (lookups and cached handles)
   until its next grant or the daemon's exit, because nothing reaches the
   service while it is revoked. `Unstage` needs a way to drop them, or they

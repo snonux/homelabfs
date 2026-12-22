@@ -1,0 +1,294 @@
+// Package fakehost is a colocated host for tests of the CSI node service: the
+// real stage records and claims (internal/csirecord) in memory, without a
+// network, a daemon or an NFS server. Only tests import it.
+package fakehost
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/csihostapi"
+	"git.buetow.org/homelabfs/internal/csirecord"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// Port and FileID describe every view's export.
+const (
+	Port   = 20490
+	FileID = 14868532337183084562
+)
+
+// ID returns a fixed UUID for a test.
+func ID(b byte) csirecord.ID { return csirecord.ID{0: 1, 15: b} }
+
+// Fault is what happens to one request.
+type Fault int
+
+// Faults.
+const (
+	Lost  Fault = iota + 1 // the request never arrives
+	Reply                  // the request is carried out and its reply is lost
+	Late                   // like Lost, but Deliver carries it out later
+)
+
+// Host is one worker's host.
+type Host struct {
+	t      testing.TB
+	fs     vfs.FS
+	claims *csirecord.MemoryClaims
+	server netip.Addr
+
+	mu     sync.Mutex
+	store  *csirecord.Store
+	auth   csirecord.Authority
+	reason csihostapi.Reason
+	answer csihostapi.Answer
+	faults map[csihostapi.Operation]Fault
+	late   []func()
+	log    []string
+	boots  []csirecord.ID
+	revoke error
+}
+
+// Claims makes the claim store that the hosts of a test share.
+func Claims(t testing.TB, volumes ...csirecord.ID) *csirecord.MemoryClaims {
+	t.Helper()
+	claims := csirecord.NewMemoryClaims(ID(1))
+	for _, v := range volumes {
+		if err := csirecord.ProvisionClaim(context.Background(), claims, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return claims
+}
+
+// New makes the host of a worker, ready and serving. store tells the hosts of
+// one test apart.
+func New(t testing.TB, claims *csirecord.MemoryClaims, worker string, store byte, server netip.Addr) *Host {
+	t.Helper()
+	fs, err := vfs.NewSimulator(vfs.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := csirecord.Create(context.Background(), fs, ID(1), ID(store), worker); err != nil {
+		t.Fatal(err)
+	}
+	h := &Host{t: t, fs: fs, claims: claims, server: server, faults: map[csihostapi.Operation]Fault{},
+		auth: csirecord.Authority{Incarnation: ID(store + 100), Epoch: 1, Closure: strings.Repeat("ab", 32)}}
+	h.open()
+	return h
+}
+
+func (h *Host) open() {
+	h.t.Helper()
+	var err error
+	if h.store, err = csirecord.Open(context.Background(), h.fs, h.claims, h.auth.Incarnation); err != nil {
+		h.t.Fatal(err)
+	}
+	for _, s := range h.store.Stages() {
+		if err := h.store.Readopt(context.Background(), s.Volume, h.auth); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+}
+
+// Restart is a restart of the daemon: a new export authority, the same records.
+func (h *Host) Restart() {
+	h.t.Helper()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.auth.Incarnation[1]++
+	h.open()
+}
+
+// EndBoot is the host seeing that the guest's VM process ended.
+func (h *Host) EndBoot(volume csirecord.ID) {
+	h.t.Helper()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s, _ := h.store.Current(volume)
+	r := csirecord.StageRef{Volume: volume, View: s.View, Boot: s.Boot, Stage: s.Generation}
+	if err := h.store.EndBoot(context.Background(), r, h.auth, func(context.Context) error { return nil }); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// SetReady makes every view ready (""), or not for reason.
+func (h *Host) SetReady(reason csihostapi.Reason) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.reason = reason
+}
+
+// SetAnswer fixes what exports answer; "" follows the stage records.
+func (h *Host) SetAnswer(a csihostapi.Answer) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.answer = a
+}
+
+// Fail gives the next request of o a fault.
+func (h *Host) Fail(o csihostapi.Operation, f Fault) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.faults[o] = f
+}
+
+// Interrupt makes the next Unstage fail after its end was recorded, before the
+// front end is revoked.
+func (h *Host) Interrupt() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.revoke = errors.New("revocation failed")
+}
+
+// Deliver carries out the requests that are late.
+func (h *Host) Deliver() {
+	h.mu.Lock()
+	late := h.late
+	h.late = nil
+	h.mu.Unlock()
+	for _, do := range late {
+		do()
+	}
+}
+
+// Calls returns and clears the operations that changed or could change something.
+func (h *Host) Calls() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := h.log
+	h.log = nil
+	return out
+}
+
+// Boots returns every boot ID that a request carried, once.
+func (h *Host) Boots() []csirecord.ID {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.boots)
+}
+
+// Current returns the volume's stage record, nil if there is none.
+func (h *Host) Current(volume csirecord.ID) *csirecord.Stage {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if s, ok := h.store.Current(volume); ok {
+		return &s
+	}
+	return nil
+}
+
+// Claim returns the volume's claim.
+func (h *Host) Claim(volume csirecord.ID) csirecord.Claim {
+	h.t.Helper()
+	r, err := csirecord.ReadClaim(context.Background(), h.claims, volume)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return r.Claim
+}
+
+var errGone = &csihostapi.Error{Code: csihostapi.CodeUnavailable, Reason: "host-unreachable"}
+
+// call runs do under o's fault. A nil boot is an operation without one.
+func (h *Host) call(o csihostapi.Operation, boot *csirecord.ID, do func() error) error {
+	h.mu.Lock()
+	f := h.faults[o]
+	delete(h.faults, o)
+	if boot != nil {
+		h.log = append(h.log, string(o))
+		if !slices.Contains(h.boots, *boot) {
+			h.boots = append(h.boots, *boot)
+		}
+	}
+	if f == Late {
+		h.late = append(h.late, func() { _ = do() })
+	}
+	h.mu.Unlock()
+	if f == Lost || f == Late {
+		return errGone
+	}
+	err := do()
+	if f == Reply {
+		return errGone
+	}
+	if err != nil {
+		return csihostapi.AsError(err)
+	}
+	return nil
+}
+
+func (h *Host) state() (*csirecord.Store, csirecord.Authority) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.store, h.auth
+}
+
+// Status implements csidriver.Host.
+func (h *Host) Status(_ context.Context, volume csirecord.ID, view string) (r csihostapi.StatusResult, err error) {
+	err = h.call(csihostapi.OpStatus, nil, func() error {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		r = csihostapi.StatusResult{Ready: h.reason == "", Reason: h.reason, Answer: csihostapi.AnswerRefusing, Stop: csihostapi.StopUnknown, Authority: h.auth}
+		if s, ok := h.store.Current(volume); ok && s.View == view {
+			r.Stage, r.Answer = &s, csihostapi.AnswerServing
+		}
+		if h.answer != "" {
+			r.Answer = h.answer
+		}
+		return nil
+	})
+	if err != nil {
+		r = csihostapi.StatusResult{}
+	}
+	return r, err
+}
+
+// Stage implements csidriver.Host.
+func (h *Host) Stage(ctx context.Context, q csirecord.StageRequest) (r csihostapi.StageResult, err error) {
+	err = h.call(csihostapi.OpStage, &q.Boot, func() error {
+		store, auth := h.state()
+		s, err := store.Stage(context.WithoutCancel(ctx), q, auth)
+		r = csihostapi.StageResult{Stage: s, Export: netip.AddrPortFrom(h.server, Port), RootFileID: FileID}
+		return err
+	})
+	return r, err
+}
+
+// Unstage implements csidriver.Host.
+func (h *Host) Unstage(ctx context.Context, q csihostapi.UnstageRequest) error {
+	return h.call(csihostapi.OpUnstage, &q.Boot, func() error {
+		store, _ := h.state()
+		return store.Unstage(context.WithoutCancel(ctx), q.StageRef, q.Authority, func(context.Context) error {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			err := h.revoke
+			h.revoke = nil
+			return err
+		})
+	})
+}
+
+// Publish implements csidriver.Host.
+func (h *Host) Publish(ctx context.Context, q csirecord.PublishRequest) (g uint64, err error) {
+	err = h.call(csihostapi.OpPublish, &q.Boot, func() (err error) {
+		store, _ := h.state()
+		g, err = store.Publish(context.WithoutCancel(ctx), q)
+		return err
+	})
+	return g, err
+}
+
+// Unpublish implements csidriver.Host.
+func (h *Host) Unpublish(ctx context.Context, q csihostapi.UnpublishRequest) error {
+	return h.call(csihostapi.OpUnpublish, &q.Boot, func() error {
+		store, _ := h.state()
+		return store.Unpublish(context.WithoutCancel(ctx), q.PublishRequest, q.Publication)
+	})
+}
