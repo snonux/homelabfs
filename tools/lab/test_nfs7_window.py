@@ -187,6 +187,16 @@ class Watchdog(unittest.TestCase):
         self.assertEqual(self.serve_calls(p), ['fail', 'hung'], p.stdout)
         self.assertIn('fail refused: hung path', (self.b.t / 'e/watchdog.log').read_text())
 
+    def test_jukebox_drill_cap_leaves_room_for_the_watchdog(self):
+        """An operation that completes just after the hold restarts the
+        no-progress time: with a cap equal to HFS_NFS_WATCHDOG the cap came
+        first and the drill failed (the rehearsal of fill r7)."""
+        p = self.b.run('STEP=W6 APPLY=0; life() { :; }; mnt() { :; }\n'
+                       'workload() { echo "cap=$3 wd=$4 room=$((WATCHDOG + 2 * POLL))"; }\nw6_jukebox_drill\n')
+        v = dict(kv.split('=') for kv in [l for l in p.stdout.splitlines() if l.startswith('cap=')][0].split())
+        self.assertGreater(int(v['cap']), int(v['room']), p.stdout)
+        self.assertGreater(int(v['cap']), int(v['wd']))
+
     def test_jukebox_drill(self):
         """W6.3: the planned hold after 2 completed operations, then the
         watchdog (not the drill) fails the lifetime."""
@@ -479,13 +489,11 @@ if kind in ('nfs7-serve.sh', 'nfs7-client.sh', 'nfs7-rocky.sh') and not args:
 if kind == 'nfs7-serve.sh':
     act = args[0]
     if act == 'status':
-        n = int(get('status-n', '0')) + 1
-        put('status-n', str(n))
         mode = get('mode', 'run')
         out('LIFETIME life-1 MODE %s\nALIVE yes PID 7\nRSS 300000\nSWAP 0\n' % mode)
         if mode == 'run':
             out('NFSSTATUS {"calls": 9, "jukebox_replies": 1, "dropped_replies": 0, "refused_connections": %d, '
-                '"serving": true, "client": "172.31.254.2"}\n' % n)
+                '"serving": true, "client": "172.31.254.2"}\n' % int(get('refused', '0')))
     elif apply and act == 'start':
         put('mode', 'refuse-all' if '--refuse-all' in args else 'run')
     elif apply and act in ('fail', 'hung'):

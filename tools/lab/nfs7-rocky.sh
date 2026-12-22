@@ -292,19 +292,31 @@ low_chains() {
 		}'
 }
 
+# nft_file IFNAME: the table. One statement per line, and no chain named fwd,
+# a reserved word: nft 1.0.9 refused the first form (fill r7's review). W0
+# and the rehearsal parse and load this same text.
+# They cut this function out of the script up to its first line "}", so the
+# table is indented.
 nft_file() {
 	cat <<EOF
-table inet $TABLE {
-  chain fwd { type filter hook forward priority -300; policy accept;
-    ip daddr 172.31.254.0/24 counter drop; oifname "$1" counter drop }
-  chain in { type filter hook input priority -300; policy accept;
-    iifname "$1" ct state established,related accept
-    iifname "$1" counter drop }
-  chain out { type filter hook output priority -300; policy accept;
-    oifname "$1" ip daddr $F3 tcp sport 1-1023 tcp dport $PORT accept
-    oifname "$1" ip daddr $F3 icmp type echo-request accept
-    oifname "$1" counter drop }
-}
+  table inet $TABLE {
+    chain forw {
+      type filter hook forward priority -300; policy accept;
+      ip daddr 172.31.254.0/24 counter drop
+      oifname "$1" counter drop
+    }
+    chain in {
+      type filter hook input priority -300; policy accept;
+      iifname "$1" ct state established,related accept
+      iifname "$1" counter drop
+    }
+    chain out {
+      type filter hook output priority -300; policy accept;
+      oifname "$1" ip daddr $F3 tcp sport 1-1023 tcp dport $PORT accept
+      oifname "$1" ip daddr $F3 icmp type echo-request accept
+      oifname "$1" counter drop
+    }
+  }
 EOF
 }
 
@@ -333,11 +345,16 @@ prep_net_table() {
 		journaled prep-net-nft || fail "table inet $TABLE exists and this run did not make it"
 		say "table inet $TABLE already loaded by this run"
 	else
+		# Parsed first, in a dry run too; -c changes nothing.
+		nft_file "$ifname" | nft -c -f - || fail "nft does not accept the table"
 		[ "$APPLY" = 0 ] || nft_file "$ifname" >"$file"
 		say "+ nft -f $file <<"
 		nft_file "$ifname"
 		journal "intent prep-net-nft"
-		[ "$APPLY" = 0 ] || nft -f "$file"
+		if [ "$APPLY" = 1 ] && ! nft -f "$file"; then
+			journal "result prep-net-nft rc=1"
+			fail "nft -f $file failed (atomic: no table was loaded)"
+		fi
 	fi
 	journal "result prep-net-nft rc=0"
 }

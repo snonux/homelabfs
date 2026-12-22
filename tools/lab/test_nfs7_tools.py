@@ -378,7 +378,8 @@ esac''',
 esac''',
     'nft': LOG + '''case "$*" in
 "list table inet hfsnfs7") test -f "$FAKE/table" ;;
-"-f "*) touch "$FAKE/table" ;;
+"-c -f -") cat >/dev/null; test ! -f "$FAKE/nft-refuses" ;;
+"-f "*) test -f "$FAKE/nft-fails" && exit 1; touch "$FAKE/table" ;;
 "delete table inet hfsnfs7") rm -f "$FAKE/table" ;;
 "-a list chains") cat "$FAKE/chains" 2>/dev/null || true ;;
 "list chain inet hfsnfs7 out") sed "s/@DROPS@/$(cat "$FAKE/drops")/" "$FAKE/nft-out" ;;
@@ -532,6 +533,23 @@ class Rocky(unittest.TestCase):
         nft = (self.keep / 'hfsnfs7.nft').read_text()
         self.assertIn('priority -300', nft)
         self.assertIn('oifname "%s" ip daddr 172.31.254.1 tcp sport 1-1023 tcp dport 32049 accept' % NIC_IF, nft)
+
+    def test_prep_net_parses_the_table_first(self):
+        """A table nft refuses stops the dry run too, before the journal."""
+        (self.r.fake / 'nft-refuses').touch()
+        for extra in ([], ['--apply']):
+            p = self.rk('prep-net', *extra)
+            self.assertEqual(p.returncode, 1, p.stdout)
+            self.assertIn('nft does not accept the table', p.stderr)
+        self.assertFalse((self.r.fake / 'table').exists())
+        self.assertNotIn('prep-net-nft', (self.keep / 'rocky.journal').read_text())
+
+    def test_prep_net_records_a_failed_load(self):
+        """An intent without a result would stop the next W0 (KEEP_PY)."""
+        (self.r.fake / 'nft-fails').touch()
+        p = self.rk('prep-net', '--apply')
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn('result prep-net-nft rc=1', (self.keep / 'rocky.journal').read_text())
 
     def test_prep_net_refuses_lower_priority_chains(self):
         (self.r.fake / 'chains').write_text(fx.FAULT_ANSWERS['nft chains (raw - 10)'])
@@ -1100,6 +1118,7 @@ class Serve(unittest.TestCase):
 # --- nfs7-client.sh ----------------------------------------------------------------------
 
 CLIENT_FAKES = {
+    'nft': LOG + 'test -f "$FAKE/table" || exit 1; sed "s/@DROPS@/$(cat "$FAKE/drops")/" "$FAKE/nft-out"',
     'nsenter': LOG + 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"',
     'timeout': 'shift; exec "$@"',
     'mount': LOG + 'for a; do last=$a; done; sed "s#@MNT@#$last#" "$FAKE/mountinfo-pin" >> "$FAKE/holder-mountinfo"',
@@ -1112,6 +1131,8 @@ class Client(unittest.TestCase):
     def setUp(self):
         self.r = Rig(self, 'nfs7-client.sh', CLIENT_FAKES, base='/var/tmp')
         (self.r.fake / 'mountinfo-pin').write_text(fx.NOT_RECORDED['mountinfo pin'])
+        (self.r.fake / 'nft-out').write_text(fx.NOT_RECORDED['nft out chain (C)'])
+        (self.r.fake / 'table').touch()  # W5c loaded it
         self.rundir = self.r.root / ('var/tmp/hfs-nfs7-%s' % RUN)
         (self.rundir / 'bin').mkdir(parents=True)
         self.rundir.chmod(0o700)
@@ -1190,6 +1211,29 @@ class Client(unittest.TestCase):
         self.assertIn('must be refused', p.stderr)
         self.assertIn('noresvport', '\n'.join(p.calls))
 
+    def refused_probe(self, counted):
+        """The probe with a mount that fails; COUNTED: W5c's out chain counts it."""
+        count = 'cp "$FAKE/drops-probed" "$FAKE/drops"; ' if counted else ''
+        (self.r.bin / 'mount').write_text('#!/bin/sh\n' + LOG + count + 'exit 32\n')
+        return self.cl('refusal-probe', '--apply')
+
+    def test_refusal_probe_needs_a_counted_drop(self):
+        """r7 review B2: W5c's table drops the probe on Rocky, so the proof
+        is Rocky's own counter; a mount that fails otherwise proves nothing."""
+        p = self.refused_probe(counted=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn('PASS refusal-probe (mount refused, out drops 0 -> 1)', p.stdout)
+        p = self.refused_probe(counted=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('did not rise (1 -> 1)', p.stderr)
+
+    def test_refusal_probe_needs_the_table(self):
+        (self.r.fake / 'table').unlink()
+        p = self.refused_probe(counted=True)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("W5c's table is not loaded", p.stderr)
+        self.assertFalse([c for c in p.calls if c.startswith('mount ')])
+
     def test_workload_runs_in_the_namespace(self):
         p = self.cl('workload', '--mnt', 'a', '--other', 'b', '--apply', '--', 'put', '--size', '4096')
         self.assertEqual(p.returncode, 0, p.stderr)
@@ -1240,7 +1284,7 @@ READ_ONLY_CALLS = [
     r'dnf history (info|list).*', r'needs-restarting -r', r'systemctl (is-active|is-enabled|show|status) .*',
     r'ss -Hlntu .*',
     r'ip (-o link show|-o -4 addr show dev \S+|-br .*|route get \S+|route show default)', r'nmcli -t( -f [A-Z,]+)? connection show',
-    r'nft (list table inet hfsnfs7|-a list chains|list chain inet hfsnfs7 out)',
+    r'nft (list table inet hfsnfs7|-a list chains|list chain inet hfsnfs7 out|-c -f -)',
 ]
 
 

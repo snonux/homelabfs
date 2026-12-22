@@ -140,6 +140,7 @@
 - [docs/lab/results/20261218-nfs7-r4/README.md](lab/results/20261218-nfs7-r4/README.md) (S): NFS7 window W0 fill r4 (nfs7-20261218-r4): STOP on r3's keep directory (B5); all other checks pass.
 - [docs/lab/results/20261218-nfs7-r5/README.md](lab/results/20261218-nfs7-r5/README.md) (M): NFS7 window r5 (nfs7-20261218-r5): W0 PASS; W1-W5b applied, STOP after W5b (NM default profile on the new NIC).
 - [docs/lab/results/20261219-nfs7-r6-undo/README.md](lab/results/20261219-nfs7-r6-undo/README.md) (M): NFS7 undo-w3 dry run (r6 from r5): round 1 STOP at nfs7-net.sh status (B7); round 2 after B7 PASS, matches D4; round 3 applied, PASS: network1 and switch gone, Rocky up on 741.35.1.
+- [docs/lab/results/20261222-nfs7-r7/README.md](lab/results/20261222-nfs7-r7/README.md) (S): NFS7 fill r7 (nfs7-20261222-r7): W0 rounds, the nc, nftables and W6.1 faults found before any apply.
 - [docs/lab/NFS7-window-plan.md](lab/NFS7-window-plan.md) (L): NFS7 (task a55) lab window plan: network, tools, send-queue test, hard mounts, NFS6 profile (not run).
 - [docs/lab/Emergency-E01-E04-runbook.md](lab/Emergency-E01-E04-runbook.md) (S): EW1a/EW1b (tasks l15, e65) emergency lab profiles E01-E04: preconditions and steps (not run).
 - [docs/lab/NFS7-lan-pin.md](lab/NFS7-lan-pin.md) (S): NFS7 W0 blockers B1-B3 fixed: Rocky's LAN name pin and W1b proof before the second NIC, host key alias, per-job replication check.

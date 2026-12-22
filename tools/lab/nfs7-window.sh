@@ -556,7 +556,7 @@ done'
 # script, journals, mount points; the data are on f3's volumes): 4 volume
 # sizes, 256 MiB.
 ROCKY_TOOLS='awk cat chmod cut date df dnf findmnt grep id install ip lsinitrd mkdir mktemp mount needs-restarting nft nmcli nsenter ping python3 readlink realpath rm rpm sed setsid sha256sum sleep socat sort ss stat systemctl systemd-inhibit tail tee timeout tr udevadm umount uname unshare wc who'
-F3_TOOLS='awk cat chmod cp cut daemon date df diff grep head ifconfig mkdir pfctl ps realpath rm sed sha256 sleep sockstat sort swapinfo sysctl sysrc tail touch tr uuidgen vm zfs zrepl'
+F3_TOOLS='awk cat chmod cp cut daemon date df diff grep head ifconfig mkdir pfctl ps realpath rm sed sha256 sleep sockstat sort swapinfo sysctl sysrc tail touch tr uniq uuidgen vm zfs zrepl'
 PY_MODULES='argparse errno fcntl hashlib json mmap os sqlite3 sys time'
 ROCKY_MIN_FREE=268435456
 F3_MIN_FREE=2147483648
@@ -574,7 +574,7 @@ echo '== ifconfig'; ifconfig -a
 echo '== routes'; netstat -rn -f inet
 echo '== listen'; sockstat -4l
 echo '== sockstat'; s=$(sockstat -4l -p 32049 2>&1) || s="x sockstat failed: $s"; printf '%s\n' "$s" | awk 'NR > 1 || /^x /'
-echo '== pf'; pfctl -s info 2>&1; pfctl -s Anchors 2>&1
+echo '== pf'; pfctl -s info 2>&1; pfctl -s Anchors 2>&1; pfctl -s rules 2>&1
 echo '== rocky.conf'; sysrc -f "$c" -a
 echo '== rocky.conf sha256'; sha256 -q "$c"
 echo '== vm-bhyve.log'; tail -n 200 /zroot/bhyve/rocky/vm-bhyve.log
@@ -650,9 +650,12 @@ echo '== hosts 172.31.254'; grep -c '172\.31\.254\.' /etc/hosts || true
 echo '== port 111'; ss -Hlntu '( sport = :111 )'
 EOS
 		printf "TOOLS='%s'\nPYMODS='%s'\n" "$ROCKY_TOOLS" "${PY_MODULES// /, }"
+		# W5c's table text, for the parse check below (nft -c loads nothing).
+		sed -n '/^\(TABLE\|F3\|PORT\)=/p;/^nft_file() {/,/^}/p' "$LAB/nfs7-rocky.sh"
 		cat <<'EOS'
 echo '== tools'; for c in $TOOLS; do if command -v "$c" >/dev/null 2>&1; then echo "ok $c"; else echo "MISSING $c"; fi; done
 echo '== python modules'; if python3 -c "import $PYMODS" 2>/dev/null; then echo ok; else echo FAILED; fi
+echo '== nft table'; if nft_file enp0s5f1 | nft -c -f - 2>&1; then echo ok; else echo FAILED; fi
 echo '== var tmp'; realpath /var/tmp 2>&1; df -B1 -T /var/tmp 2>&1
 EOS
 		printf '%s\n' "$KEEP_LS"
@@ -1002,7 +1005,7 @@ for l in open(path).read().splitlines():
         secs[cur] = []
     elif cur is not None:
         secs[cur].append(l)
-want = ["tools", "var tmp"] + (["python modules"] if mods else [])
+want = ["tools", "var tmp"] + (["python modules", "nft table"] if mods else [])
 missing = [s for s in want if s not in secs]
 if missing:
     print("no section(s) %s in the read (fail closed)" % ", ".join(missing))
@@ -1024,6 +1027,8 @@ for t in tools.split():
         bad.append("%s %s (command -v): %s needs it" % (t, "is missing" if seen.get(t) == "MISSING" else "was not read", why.get(t, "a later step")))
 if mods and secs["python modules"] != ["ok"]:
     bad.append("python3 cannot import %s (nfs7-client.py, W6-W8)" % mods)
+if mods and secs["nft table"] != ["ok"]:
+    bad.append("nft does not accept W5c\x27s table: %s" % " ".join(secs["nft table"]))
 vt = [l for l in secs["var tmp"] if l.strip()]
 if not vt or vt[0] != "/var/tmp":
     bad.append("/var/tmp resolves to %s, not /var/tmp (the run directories must lie under it)" % (vt[0] if vt else "nothing"))
@@ -1403,7 +1408,8 @@ w6_refusal() {
 	client refusal-probe "${AF[@]}" || return 1
 	[ "$APPLY" = 1 ] || return 0
 	after=$(nfs_field w6 refused_connections)
-	[ "${after:-0}" -gt "${before:-0}" ] || { say "W6.1: the refusal was not counted ($before -> $after)"; return 1; }
+	# The probe itself checks Rocky's drop counter; f3 must not see the port.
+	[ -n "$before" ] && [ "$after" = "$before" ] || { say "W6.1: f3 counted a refused connection ($before -> $after): W5c's table let it out"; return 1; }
 }
 
 w6_fail_drill() {
@@ -1419,10 +1425,12 @@ w6_fail_drill() {
 w6_jukebox_drill() {
 	life w6 || return 1
 	mnt a || return 1
-	workload 3-writer w6 120 "$WATCHDOG" a '' 3 hold -- writer --max-seconds $((WATCHDOG + 60))
+	# The no-progress time starts again if an operation completes just after
+	# the hold, so the cap must lie above WATCHDOG + 2 * POLL.
+	workload 3-writer w6 $((WATCHDOG + 2 * GRACE)) "$WATCHDOG" a '' 3 hold -- writer --max-seconds $((WATCHDOG + 60))
 	[ "$APPLY" = 1 ] || return 0
 	[ "$WD_ACTED" = fail ] || { say "W6.3: the watchdog did not fail the held lifetime ($WD_ACTED)"; return 1; }
-	[ $((W_FAILED_AT - PLANNED_AT)) -le $((WATCHDOG + GRACE)) ] || { say "W6.3: fail came $((W_FAILED_AT - PLANNED_AT)) s after the hold"; return 1; }
+	[ $((W_FAILED_AT - PLANNED_AT)) -le $((WATCHDOG + GRACE + POLL)) ] || { say "W6.3: fail came $((W_FAILED_AT - PLANNED_AT)) s after the hold"; return 1; }
 	grep -q '"jukebox_replies": *[1-9]' "$E/$STEP/status.log" || { say "W6.3: no JUKEBOX reply seen"; return 1; }
 	expect_eio 3-writer $((WATCHDOG + GRACE + POLL)) || return 1
 	umnt a && stop_clean w6

@@ -229,15 +229,28 @@ c_umount() {
 	printf 'unmounted %s (first try)\n' "$m"
 }
 
+# r_table IFNAME: W5c's own nftables table (nft_file of nfs7-rocky.sh), so
+# that every rehearsed mount and the refusal pass the filter Rocky will have.
+r_table() (
+	# shellcheck disable=SC2034,SC2178 # read by nft_file; F3 is an array only outside
+	TABLE=hfsnfs7 F3=$SERVER
+	eval "$(sed -n '/^nft_file() {/,/^}/p' "$LAB/nfs7-rocky.sh")"
+	nft_file "$1"
+)
+r_out_drops() { in_ns nft list chain inet hfsnfs7 out | awk '/counter/ && /drop/ {for (i = 1; i <= NF; i++) if ($i == "packets") print $(i+1)}' | tail -n 1; }
+
 c_probe() {
-	local m=$RDIR/mnt-a
+	local m=$RDIR/mnt-a before after
+	before=$(r_out_drops)
 	r_mounted "$m" && { printf 'REFUSED %s is mounted\n' "$m" >&2; return 2; }
 	if in_ns timeout 40 mount -t nfs -o "$PROBE" "$SERVER:/" "$m" 2>>"$RDIR/probe.err"; then
 		c_umount a
 		printf 'error: the noresvport mount succeeded; it must be refused\n'
 		return 1
 	fi
-	printf 'refusal-probe: the mount was refused\n'
+	after=$(r_out_drops)
+	[ "${after:-0}" -gt "${before:-0}" ] || { printf 'error: the out drop counter did not rise (%s -> %s)\n' "$before" "$after"; return 1; }
+	printf 'refusal-probe: the mount was refused, out drops %s -> %s\n' "$before" "$after"
 }
 
 # c_workload MNT OTHER NAME ARGS...: the real nfs7-client.py.
@@ -521,7 +534,7 @@ r_host_checks() {
 	[ "$(uname -s)" = Linux ] || r_die preflight "Linux only"
 	[ "$(id -u)" = 0 ] || r_die preflight "run as root (sudo): the rehearsal mounts, and nfs7-client.py runs as root as on Rocky"
 	command -v mount.nfs >/dev/null || [ -x /sbin/mount.nfs ] || [ -x /usr/sbin/mount.nfs ] || r_die preflight "mount.nfs missing (nfs-utils)"
-	for t in timeout ip nsenter unshare ss python3; do command -v "$t" >/dev/null || r_die preflight "$t missing"; done
+	for t in timeout ip nft nsenter unshare ss python3; do command -v "$t" >/dev/null || r_die preflight "$t missing"; done
 	python3 -c 'import sqlite3' 2>/dev/null || r_die preflight "python3 has no sqlite3 module (W8-d)"
 	t=$(nfs_guard_run_base 2>&1) || r_die preflight "$t"
 	grep -qE "inet ${NET//./\\.}\.[0-9]+/" <<<"$(ip -o addr show)" && r_die preflight "$NET.0/24 is already in use on this host"
@@ -541,6 +554,7 @@ r_network() {
 	ip -n "$NS" addr add "$CLIENT/30" dev "hfs7rc$$" || r_die network "client address"
 	ip -n "$NS" link set "hfs7rc$$" up || r_die network "client link"
 	ip -n "$NS" link set lo up || r_die network "client loopback"
+	r_table "hfs7rc$$" | in_ns nft -f - || r_die network "W5c's nftables table"
 	r_pass "network ($HOSTIF $SERVER/30, namespace $NS $CLIENT/30)"
 }
 

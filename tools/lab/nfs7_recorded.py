@@ -100,27 +100,34 @@ def _then(tool):
     return text.decode()
 
 
-# Functions of nfs7-rocky.sh that only `prep-net --apply` runs, never the
-# recorded pin-check, lan-check and boot-check (fill r7 changed its probe).
-NOT_RUN = ('prep_net_verify',)
+# Functions of nfs7-rocky.sh that only `prep-net` runs, never the recorded
+# pin-check, lan-check and boot-check (fill r7 changed its table and probe),
+# and the one newer version whose difference was reviewed to be only that.
+NOT_RUN = ('nft_file', 'prep_net_table', 'prep_net_verify')
+CARRIED = '2b423fa7bca56f90b2186237c2b2d2bf74ac4c27b4a13fe3b9e81ec86c7f7cf1'
 
 
 def without(script, funcs):
-    """SCRIPT without the bodies of FUNCS; each is defined once and called
-    only by prep_net, else AssertionError (then nothing is carried over)."""
+    """SCRIPT without FUNCS and the comments right above them; each is defined
+    once and named, outside FUNCS and comments, only in prep_net, else
+    AssertionError (then nothing is carried over). A function ends at a line
+    "}" with a blank line after it: the first table held a line "}" too."""
     for f in funcs:
-        script, n = re.subn(r'(?ms)^%s\(\) \{\n.*?^\}\n' % re.escape(f), '', script)
-        caller = re.search(r'(?ms)^prep_net\(\) \{\n.*?^\}\n', script)
-        if n != 1 or not caller or len(re.findall(r'\b%s\b' % re.escape(f), script)) != 1 or f not in caller.group(0):
-            raise AssertionError('%s is not a function that only prep_net calls' % f)
+        script, n = re.subn(r'(?ms)(?:^#[^\n]*\n)*^%s\(\) \{\n.*?^\}\n(?=\n|\Z)' % re.escape(f), '', script)
+        if n != 1:
+            raise AssertionError('%s is defined %d times' % (f, n))
+    others = re.sub(r'(?m)^\s*#.*\n', '', re.sub(r'(?ms)^prep_net\(\) \{\n.*?^\}\n', '', script))
+    for f in funcs:
+        if re.search(r'\b%s\b' % re.escape(f), others):
+            raise AssertionError('%s is used outside prep_net' % f)
     return script
 
 
 def rocky_sha(now):
     """The nfs7-rocky.sh SHA-256 the recorded answers hold for: that of NOW
-    if it equals the recorded version outside NOT_RUN, else the recorded one
-    (NOW then has no answer, and the chain test fails)."""
-    if without(now, NOT_RUN) == without(_then('nfs7-rocky.sh'), NOT_RUN):
+    if it is CARRIED and equals the recorded version outside NOT_RUN, else
+    the recorded one (NOW then has no answer, and the chain test fails)."""
+    if sha(now) == CARRIED and without(now, NOT_RUN) == without(_then('nfs7-rocky.sh'), NOT_RUN):
         return sha(now)
     return tool_shas()['nfs7-rocky.sh']
 

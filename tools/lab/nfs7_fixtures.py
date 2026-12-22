@@ -74,6 +74,7 @@ EDITS = {
     'A15': ('A', 'port 111', 'new Rocky section (B6): empty (r2 recorded nothing on port 111)'),
     'A16': ('A', 'tools', "new f3 and Rocky section (B6 round 2): 'ok' for each of the driver's ROCKY_TOOLS / F3_TOOLS"),
     'A17': ('A', 'python modules', "new Rocky section (B6 round 2): 'ok', the import of PY_MODULES"),
+    'A19': ('A', 'nft table', "new Rocky section (r7 review B1): 'ok', nft -c on W5c's table"),
     'A18': ('A', 'var tmp', "new f3 and Rocky section (B6 round 2): realpath /var/tmp, then df; Rocky's df row from "
             "20261216-zq3-r39 rocky-disk (recorded), f3's built from r35's zfs list in the recorded df -k form"),
 }
@@ -745,7 +746,7 @@ def _f3_df():
 def _tool_reads(host):
     tools = [['tools', ['ok ' + c for c in tool_list('ROCKY_TOOLS' if host == 'rocky' else 'F3_TOOLS')]]]
     if host == 'rocky':
-        return tools + [['python modules', ['ok']], ['var tmp', ['/var/tmp'] + _rocky_df()]]
+        return tools + [['python modules', ['ok']], ['nft table', ['ok']], ['var tmp', ['/var/tmp'] + _rocky_df()]]
     return tools + [['var tmp', ['/var/tmp'] + _f3_df()]]
 
 
@@ -1004,6 +1005,8 @@ def tool_faults(host):
            for c in tools}
     if host == 'rocky':
         out['python modules'] = (_line('python modules', 'ok', 'FAILED'), 'W0: Rocky: python3 cannot import argparse, errno')
+        out['nft table'] = (_line('nft table', 'ok', 'FAILED'), "W0: Rocky: nft does not accept W5c's table: FAILED")
+        out['no nft table section'] = (_drop('nft table'), 'W0: Rocky: no section(s) nft table')
         out['no python modules section'] = (_drop('python modules'), 'W0: Rocky: no section(s) python modules')
     df = _rocky_df() if host == 'rocky' else _f3_df()
     row = df[1].split()

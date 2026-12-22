@@ -164,7 +164,7 @@ the watchdog keeps the server listening and makes it answer errors.
      `NFS3ERR_IO`, the blocked step fails with EIO, dirty pages are
      dropped with an error, and `nfs7-client.sh` unmounts normally.
    - **Wall-clock cap per step**, whatever the progress: W6 each sub-step
-     120 s (a drill's counted from its planned action); W7 300 s; W8-a, b,
+     120 s, W6.3 140 s (a drill's counted from its planned action); W7 300 s; W8-a, b,
      c, e 600 s each; W8-d 900 s; W8-f 3,000 s (20 × 120 s plus margin). At
      the cap the watchdog runs `fail` the same way; the step has failed.
    - If no completed operation and no rise of non-JUKEBOX replies follows
@@ -411,21 +411,21 @@ Rocky, and in this window no guest runs with Rocky at all.
 
   ```text
   table inet hfsnfs7 {
-    chain fwd { type filter hook forward priority -300; policy accept;
-      ip daddr 172.31.254.0/24 counter drop; oifname "<new>" counter drop }
+    chain forw { type filter hook forward priority -300; policy accept;
+      ip daddr 172.31.254.0/24 counter drop; oifname "<new>" counter drop; }
     chain in { type filter hook input priority -300; policy accept;
       iifname "<new>" ct state established,related accept
-      iifname "<new>" counter drop }
+      iifname "<new>" counter drop; }
     chain out { type filter hook output priority -300; policy accept;
       oifname "<new>" ip daddr 172.31.254.1 tcp sport 1-1023 tcp dport 32049 accept
       oifname "<new>" ip daddr 172.31.254.1 icmp type echo-request accept
-      oifname "<new>" counter drop }
+      oifname "<new>" counter drop; }
   }
   ```
 
   A drop in any base chain is final, so a k3s/flannel ACCEPT in the
   iptables-nft FORWARD chain (priority 0) cannot let pod traffic past
-  `fwd`: a root container with a reserved source port behind MASQUERADE is
+  `forw`: a root container with a reserved source port behind MASQUERADE is
   dropped before it leaves. Processes in Rocky's own network namespace
   (host-network pods included) are trusted like the guest kernel
   (AUTH_SYS); `out` still lets only reserved source ports to port 32049
@@ -454,8 +454,8 @@ fail-for-good). `HARD` =
 `vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2`.
 
 1. **Refusal** (`soft,retry=0,timeo=30,retrans=2`, never succeeds): a mount
-   with `noresvport` fails within 30 s and `nfs-status` counts one more
-   `refused`.
+   with `noresvport` fails within 40 s, W5c's `out` drop counter rises and
+   `nfs-status` counts no `refused`. f3's own refusal: off the lab (NFS5).
 2. **Fail drill**, before any other hard-mount use: mount `HARD` on
    `mnt-a`; `dd if=/dev/urandom of=mnt-a/drill bs=64k count=16
    conv=fsync` passes; a writer loop (`dd ... oflag=sync`, 1 s apart);
@@ -465,7 +465,7 @@ fail-for-good). `HARD` =
    `nfs7-serve.sh hold` (865's drill hold). Expected: `nfs-status` shows
    JUKEBOX replies rising and the writer completes nothing; the watchdog
    counts no progress and runs `fail` after 120 s (`WATCHDOG` line, at
-   most 130 s after the hold); the writer gets EIO; `umount` at the first
+   most 135 s after the hold); the writer gets EIO; `umount` at the first
    try; stop.
 4. **Refuse-all drill:** `nfs7-serve.sh start --refuse-all`; a `HARD`
    mount fails, or every read gets EIO and the umount works at the first
