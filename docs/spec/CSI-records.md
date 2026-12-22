@@ -1,7 +1,7 @@
 # CSI records and claims
 
 Part of [CSI](CSI.md); moved out of it unchanged on 2026-12-22. Not in use: the
-[host API](CSI.md#host-api-security) uses the request types of `internal/csirecord`
+[host API](CSI-host-api.md) uses the request types of `internal/csirecord`
 and its tests call the records, but no daemon does.
 
 Implemented by task `qa5` in `internal/csirecord`, with defaults.
@@ -41,6 +41,8 @@ refused; creating one is a separate setup step.
   of the host's file, as long as the claim store itself is not rolled back. An `s`
   that was only allocated can be in two hosts' records, so (volume, `s`) without
   the worker is not a unique key. Retired generations need no record.
+- **Authority at `Stage`.** The caller gives the installed export authority next to
+  the one in the request; any difference is refused before the claim is read.
 - **Abandoning** rewrites an unchanged claim, because a claim write with a lost
   reply can still commit later. The rewrite makes it lose.
 - **Restart.** A stage accepts calls only after readoption under the new export

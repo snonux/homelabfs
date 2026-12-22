@@ -79,9 +79,12 @@ func take(slots chan struct{}) bool {
 	}
 }
 
+// admits is the rule of the exports too: the guest's address and a source port
+// that only a privileged process there can bind. It is a filter, not an
+// identity; the certificate is that.
 func (s *Server) admits(a net.Addr) bool {
 	from, err := netip.ParseAddrPort(a.String())
-	return err == nil && from.Addr().Unmap() == s.c.Client
+	return err == nil && from.Addr().Unmap() == s.c.Client && (from.Port() < 1024 || s.anyPort)
 }
 
 func (s *Server) connection(ctx context.Context, raw net.Conn, handshakes, connections chan struct{}) {
@@ -166,8 +169,12 @@ func (s *Server) reply(conn *tls.Conn, result any, refusal *Error) bool {
 	if conn.SetWriteDeadline(time.Now().Add(s.limits.reply)) != nil {
 		return false
 	}
-	_, err = conn.Write(frame)
-	return err == nil
+	if _, err = conn.Write(frame); err != nil {
+		// A TLS close would wait again for a caller that does not read.
+		_ = conn.NetConn().Close()
+		return false
+	}
+	return true
 }
 
 func encodeResponse(result any, refusal *Error) ([]byte, error) {

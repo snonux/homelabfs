@@ -28,10 +28,12 @@ type View struct {
 // required.
 type Config struct {
 	Cluster csirecord.ID
-	// Worker is the colocated worker, the only one that is served.
+	// Worker is the colocated worker, the only one that is served. It must be
+	// the worker of the Backend's record store; nothing checks that.
 	Worker string
 	// Listen is the host's own address on the host-only network, with the
-	// API's own port (D2). Client is the guest's address there.
+	// API's own port (D2). Client is the guest's address there; its source
+	// port must be below 1024.
 	Listen netip.AddrPort
 	Client netip.Addr
 	// Certificate is the server's, for the Listen address. ClientCA issues
@@ -88,11 +90,13 @@ type Server struct {
 	tls      *tls.Config
 	limits   limits
 	now      func() time.Time
+	anyPort  bool // tests only: admit source ports that are not reserved
 }
 
-// Identity is the only name that a worker's node service certificate may
-// carry: one URI, bound to the cluster and to this role, so that no other
-// certificate of the same CA is one by accident.
+// Identity is the name of a worker's node service certificate: its one URI,
+// bound to the cluster and to this role, so that no other certificate of the
+// same CA is one by accident. The certificate has no other URI and no DNS, IP
+// or email name. The common name and other name types are not looked at.
 func Identity(cluster csirecord.ID, worker string) string {
 	return "homelabfs-csi://" + cluster.String() + "/node/" + worker
 }

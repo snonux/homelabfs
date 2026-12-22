@@ -59,6 +59,123 @@ func TestStagePublishUnstage(t *testing.T) {
 	}
 }
 
+// TestStageNeedsTheInstalledAuthority: an authority that differs from the
+// installed one in any field stages nothing and takes no claim.
+func TestStageNeedsTheInstalledAuthority(t *testing.T) {
+	h := running(t, nil)
+	c := h.connect()
+	for name, change := range map[string]func(*csirecord.Authority){
+		"incarnation":  func(a *csirecord.Authority) { a.Incarnation = tid(99) },
+		"later epoch":  func(a *csirecord.Authority) { a.Epoch = 1<<64 - 1 },
+		"next epoch":   func(a *csirecord.Authority) { a.Epoch++ },
+		"closure":      func(a *csirecord.Authority) { a.Closure = strings.Repeat("cd", 32) },
+		"closure byte": func(a *csirecord.Authority) { a.Closure = "ac" + a.Closure[2:] },
+	} {
+		r := h.stageA()
+		change(&r.Authority)
+		if e := c.call(OpStage, r, nil); e == nil || *e != (Error{CodeUnavailable, "stale-authority"}) {
+			t.Errorf("%s: got %v", name, e)
+		}
+		if n := len(h.backend.store.Stages()); n != 0 {
+			t.Errorf("%s: %d stages", name, n)
+		}
+		claim, err := csirecord.ReadClaim(t.Context(), h.backend.claims, volA)
+		if err != nil || claim.Claim.Worker != "" || claim.Claim.Highest != 0 {
+			t.Errorf("%s: claim %+v, %v", name, claim.Claim, err)
+		}
+	}
+	c.want(c.call(OpStage, h.stageA(), nil), "", "")
+}
+
+// TestAnotherWorkersClaim: r0 sees exactly who holds or blocks the volume, and
+// nothing it sends changes that.
+func TestAnotherWorkersClaim(t *testing.T) {
+	h := running(t, nil)
+	c := h.connect()
+	ctx, a := t.Context(), authorityOf(5)
+	r1 := newStore(t, h.backend.claims, "r1", 4)
+	hold := func() uint64 {
+		t.Helper()
+		r := h.stageA()
+		r.Authority = a
+		s, err := r1.Stage(ctx, r, a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	check := func(want ClaimResult) {
+		t.Helper()
+		before, err := csirecord.ReadClaim(ctx, h.backend.claims, volA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.want(c.call(OpStage, h.stageA(), nil), CodeUnavailable, "claim-held")
+		for _, o := range operations {
+			if o != OpStage {
+				_ = c.call(o, h.requests(volA, "music-writer")[o], nil)
+			}
+		}
+		var got ClaimResult
+		c.want(c.call(OpClaimStatus, viewA(), &got), "", "")
+		if got != want {
+			t.Fatalf("claim %+v, want %+v", got, want)
+		}
+		if after, err := csirecord.ReadClaim(ctx, h.backend.claims, volA); err != nil || !reflect.DeepEqual(before, after) {
+			t.Fatalf("claim changed from %+v to %+v, %v", before, after, err)
+		}
+	}
+	s := hold()
+	check(ClaimResult{Worker: "r1", Stage: s})
+	revoke := func(context.Context) error { return nil }
+	// r1's guest rebooted: nothing is staged there, but nothing was proved.
+	if err := r1.EndBoot(ctx, refA(s), a, revoke); err != nil {
+		t.Fatal(err)
+	}
+	check(ClaimResult{Worker: "r1", Unproven: 1})
+	s = hold()
+	check(ClaimResult{Worker: "r1", Stage: s, Unproven: 1})
+}
+
+// TestUnpublishNamesItsGeneration: the caller's generation counts, and a stale
+// repeat never retires a newer publication.
+func TestUnpublishNamesItsGeneration(t *testing.T) {
+	h := running(t, nil)
+	c := h.connect()
+	c.want(c.call(OpStage, h.stageA(), nil), "", "")
+	publish := func(p csirecord.PublishRequest, want uint64) {
+		t.Helper()
+		var r PublishResult
+		c.want(c.call(OpPublish, p, &r), "", "")
+		if r.Publication != want {
+			t.Fatalf("publication %d, want %d", r.Publication, want)
+		}
+	}
+	live := func(want ...uint64) {
+		t.Helper()
+		cur, _ := h.backend.store.Current(volA)
+		var got []uint64
+		for _, p := range cur.Publications {
+			got = append(got, p.Generation)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("live publications %v, want %v", got, want)
+		}
+	}
+	first, second := h.publishA(1), h.publishA(1)
+	second.Pod, second.Target = "pod-2", "/pods/2/mount"
+	publish(first, 1)
+	publish(second, 2)
+	c.want(c.call(OpUnpublish, UnpublishRequest{second, 1}, nil), CodeRefused, "generation-mismatch")
+	c.want(c.call(OpUnpublish, UnpublishRequest{second, 3}, nil), CodeRefused, "unknown-generation")
+	live(1, 2)
+	c.want(c.call(OpUnpublish, UnpublishRequest{second, 2}, nil), "", "")
+	live(1)
+	publish(second, 3)
+	c.want(c.call(OpUnpublish, UnpublishRequest{second, 2}, nil), "", "") // stale
+	live(1, 3)
+}
+
 // TestSECHostAPIOperationSet is SEC06: only the eight operations exist.
 func TestSECHostAPIOperationSet(t *testing.T) {
 	want := []Operation{"Status", "Stage", "Unstage", "Publish", "Unpublish", "ClaimStatus", "RequestExclusion", "ExclusionStatus"}
@@ -200,14 +317,41 @@ func TestBackendResultsAreChecked(t *testing.T) {
 	h := running(t, nil)
 	c := h.connect()
 	c.want(c.call(OpStage, h.stageA(), nil), "", "")
-	h.backend.status = func(s *StatusResult) { s.Ready, s.Reason, s.Stage.View = false, "a secret", "other" }
-	var st StatusResult
-	c.want(c.call(OpStatus, viewA(), &st), "", "")
-	if st.Stage != nil || st.Reason != "not-ready" {
-		t.Fatalf("status %+v", st)
+	for _, change := range []func(*csirecord.Stage){
+		func(s *csirecord.Stage) { s.View = "other" },
+		func(s *csirecord.Stage) { s.Volume = volB },
+	} {
+		h.backend.status = func(s *StatusResult) { change(s.Stage) }
+		var st StatusResult
+		c.want(c.call(OpStatus, viewA(), &st), "", "")
+		if st.Stage != nil {
+			t.Fatalf("status %+v", st)
+		}
 	}
-	h.backend.status = func(s *StatusResult) { s.Authority.Epoch = 0 }
-	c.want(c.call(OpStatus, viewA(), nil), CodeInternal, "internal")
+	for name, change := range map[string]func(*StatusResult){
+		"authority":          func(s *StatusResult) { s.Authority.Epoch = 0 },
+		"answer":             func(s *StatusResult) { s.Answer = "open /secret: x" },
+		"answer label":       func(s *StatusResult) { s.Answer = "secret" },
+		"stop":               func(s *StatusResult) { s.Stop = "open /secret: x" },
+		"no stop":            func(s *StatusResult) { s.Stop = "" },
+		"reason while ready": func(s *StatusResult) { s.Reason = "recovering" },
+		"reason":             func(s *StatusResult) { s.Ready, s.Reason = false, "open /secret: x" },
+		"reason label":       func(s *StatusResult) { s.Ready, s.Reason = false, "secret" },
+		"no reason":          func(s *StatusResult) { s.Ready = false },
+	} {
+		h.backend.status = change
+		if e := c.call(OpStatus, viewA(), nil); e == nil || *e != (Error{CodeInternal, "internal"}) {
+			t.Errorf("%s: got %v", name, e)
+		}
+	}
+	for _, reason := range []Reason{"recovering", "stage-unverified", "volume-blocked", "view-enforcement-missing", "not-ready"} {
+		h.backend.status = func(s *StatusResult) { s.Ready, s.Reason, s.Answer, s.Stop = false, reason, "", "unknown" }
+		var st StatusResult
+		c.want(c.call(OpStatus, viewA(), &st), "", "")
+		if st.Reason != reason {
+			t.Fatalf("status %+v", st)
+		}
+	}
 	for _, change := range []func(*StageResult){
 		func(s *StageResult) { s.Stage = 0 },
 		func(s *StageResult) { s.RootFileID = 0 },
@@ -221,6 +365,8 @@ func TestBackendResultsAreChecked(t *testing.T) {
 	}
 	h.backend.claim = func(c *csirecord.Claim) { c.Volume = volB }
 	c.want(c.call(OpClaimStatus, viewA(), nil), CodeInternal, "internal")
-	h.backend.status = func(s *StatusResult) { s.Answer = strings.Repeat("x", MaxResponse) }
+	h.backend.status = func(s *StatusResult) {
+		s.Stage.Publications = []csirecord.Publication{{Target: strings.Repeat("x", MaxResponse)}}
+	}
 	c.want(c.call(OpStatus, viewA(), nil), CodeInternal, "internal")
 }

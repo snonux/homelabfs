@@ -220,6 +220,6 @@ any daemon) has the same kind of hook, `Config.SecurityEvents`, and eight reason
 `-view-refused` and `-operation-refused`. `Kind` is the operation's number,
 `Volume` the one asked for, and the peer is zero: one host serves one worker,
 and a name is a string, which an event cannot hold. A refusal by the records, such as a
-claim held elsewhere, is not an event ([CSI](spec/CSI.md#host-api-security)).
+claim held elsewhere, is not an event ([CSI](spec/CSI-host-api.md)).
 
 These complement the [recovery integration tests](Integration-tests.md). Validate security assumptions on the actual f3s topology before treating WireGuard source addresses as trusted node identities.

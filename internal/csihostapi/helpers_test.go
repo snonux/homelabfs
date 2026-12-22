@@ -103,7 +103,7 @@ func forServer(c *x509.Certificate) {
 type recordBackend struct {
 	claims csirecord.ClaimStore
 	store  *csirecord.Store
-	auth   csirecord.Authority
+	auth   csirecord.Authority // the installed one
 	calls  atomic.Int64
 	// before, if set, runs first in every call and can fail it.
 	before func(context.Context) error
@@ -115,24 +115,35 @@ type recordBackend struct {
 
 func newRecordBackend(t *testing.T) *recordBackend {
 	t.Helper()
-	fs, err := vfs.NewSimulator(vfs.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
 	claims := csirecord.NewMemoryClaims(testCluster)
 	for _, v := range []csirecord.ID{volA, volB} {
 		if err := csirecord.ProvisionClaim(t.Context(), claims, v); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := csirecord.Create(t.Context(), fs, testCluster, tid(2), "r0"); err != nil {
-		t.Fatal(err)
-	}
-	store, err := csirecord.Open(t.Context(), fs, claims, tid(3))
+	return &recordBackend{claims: claims, store: newStore(t, claims, "r0", 2), auth: authorityOf(3)}
+}
+
+func authorityOf(incarnation byte) csirecord.Authority {
+	return csirecord.Authority{Incarnation: tid(incarnation), Epoch: 1, Closure: strings.Repeat("ab", 32)}
+}
+
+// newStore opens the records of a worker's host. Its store ID is n and its
+// incarnation n+1.
+func newStore(t *testing.T, claims csirecord.ClaimStore, worker string, n byte) *csirecord.Store {
+	t.Helper()
+	fs, err := vfs.NewSimulator(vfs.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &recordBackend{claims: claims, store: store, auth: csirecord.Authority{Incarnation: tid(3), Epoch: 1, Closure: strings.Repeat("ab", 32)}}
+	if err := csirecord.Create(t.Context(), fs, testCluster, tid(n), worker); err != nil {
+		t.Fatal(err)
+	}
+	store, err := csirecord.Open(t.Context(), fs, claims, tid(n+1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
 }
 
 func (b *recordBackend) enter(ctx context.Context) error {
@@ -161,7 +172,7 @@ func (b *recordBackend) Stage(ctx context.Context, r csirecord.StageRequest) (St
 	if err := b.enter(ctx); err != nil {
 		return StageResult{}, err
 	}
-	s, err := b.store.Stage(ctx, r)
+	s, err := b.store.Stage(ctx, r, b.auth)
 	st := StageResult{Stage: s, Export: testExport, RootFileID: testFileID}
 	if b.staged != nil {
 		b.staged(&st)
@@ -248,6 +259,7 @@ func start(t *testing.T, change func(*host, *Config)) *host {
 		t.Fatal(err)
 	}
 	s.now = func() time.Time { return time.Now().Add(time.Duration(h.skew.Load())) }
+	s.anyPort = true
 	h.server = s
 	return h
 }

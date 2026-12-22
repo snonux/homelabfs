@@ -235,7 +235,7 @@ func (w *crashWorld) script() []uint64 {
 	}
 	stage := func(boot ID) {
 		var s uint64
-		w.run(func(x *Store) (err error) { s, err = x.Stage(ctx, stageReq(volA, boot, w.auth())); return err })
+		w.run(func(x *Store) (err error) { s, err = x.stage(ctx, stageReq(volA, boot, w.auth())); return err })
 		w.stage, w.pubs, out = s, map[uint64]bool{}, append(out, s)
 	}
 	publish := func(pod string) uint64 {

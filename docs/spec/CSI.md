@@ -307,8 +307,9 @@ guarantee.
 
 ### Keeping pods off the port
 
-Pods must not reach any export or the host API. The host admits one client
-address and reserved source ports; the guest's filter rules (NFS7) drop pod
+Pods must not reach any export or the host API. For both, the host admits one
+client address and only reserved source ports (below 1024), which an
+unprivileged process on the guest cannot bind; the guest's filter rules (NFS7) drop pod
 traffic to the host-only network. The node service checks before staging that
 those rules are present and refuses with `guest-filter-missing` if not. It
 never installs them. A pod with `hostNetwork` or privileged rights is outside
@@ -470,59 +471,11 @@ claim, and in which order: [CSI records and claims](CSI-records.md) (task `qa5`,
 
 ## Host API security
 
-The host API follows [Security](../Security.md#administration-and-etcd):
-authenticated service credentials, narrowly scoped to volume publication,
-preferably mutual TLS.
-
-Built by task `ra5` as `internal/csihostapi`: a server over a `Backend`
-interface, which the daemon does not have yet. The package comment lists its
-checks in order and the wire format.
-
-- **Identities.** One client certificate per worker node service, whose
-  identity names the worker: exactly one URI name,
-  `homelabfs-csi://<cluster-uuid>/node/<worker>`, no other name, and client
-  authentication as its only usage. A dedicated CA issues it. A request never
-  names its caller. The controller service has none. Workload pods
-  never receive one.
-- **Authorization at the host.** A node service may call only its colocated
-  host (r0→f0, r1→f1, r2→f2), only for views in the canary allowlist, and only
-  `Status`, `Stage`/`Unstage`, `Publish`/`Unpublish`, `ClaimStatus`,
-  `RequestExclusion` and `ExclusionStatus`. It is refused admin, emergency,
-  membership, snapshot, recovery and replication operations (SEC06). A view
-  outside the allowlist gets one answer, whether or not it exists.
-  `RequestExclusion` is always refused (`exclusion-unavailable`, D5a), and
-  `ExclusionStatus` always answers `none`; neither reaches the backend.
-- **What the answers say.** Refusals carry a code and a fixed reason, never
-  error text. `ClaimStatus` names the holding worker, its `s` and the number of
-  unproven stages, not the holder's view, boot ID or record store. `Status`
-  also returns the view's own stage record, for a node that lost its own.
-- **Authority in requests.** `Stage`, `Unstage`, `Publish` and `Unpublish` carry
-  the export authority that the caller read with `Status`. A call from before a
-  restart is refused as `stale-authority`; the caller asks again.
-- **Revocation.** There is no list of revoked certificates. The host revokes one
-  by restarting the API with a new client CA, which touches no mount.
-- **The API does not protect the export.** NFS calls carry no certificate.
-  Reaching the NFS port is what grants data access, hence
-  [the port rules](#keeping-pods-off-the-port).
-- **Kubernetes side.** Node and controller services each run under their own
-  service account, with RBAC limited to what the CSI sidecars need (read PVs,
-  PVCs, nodes and CSINode; write events). No workload namespace gets access to
-  the driver's secrets; the certificate is mounted only into the DaemonSet.
-- **Separation.** These credentials are distinct from replication transport,
-  etcd and fence broker keys; none grants the rights of another.
-- **Bounds.** One admitted client address; 8 connections and, apart from them, 4
-  unfinished handshakes of at most 5 s; 32 KiB and 30 s per request; 2 min idle.
-  Oversize requests are refused before decoding, and anything but the one
-  canonical spelling of a request before any action (SEC07). Certificate expiry
-  is checked for every request, also on an open connection. It
-  fails closed for new requests and never ends a published mount.
-- **Deadline and stop.** Neither interrupts a durable step that has begun. The
-  reply can be lost; the caller repeats the identical request.
-- **Events.** The server's own refusals (connection, certificate, bounds, form,
-  view, operation) are logged through `internal/secevent` without file
-  contents or credentials ([reasons and tests](../Security.md#sec-coverage-map-em22)).
-  A refusal by the backend, such as `claim-held` or not ready, is a normal answer
-  that kubelet retries, not a security event: it would crowd out the others.
+The one server through which a node service asks its colocated host to stage and
+publish: mutual TLS, one worker per host, a view allowlist, exactly eight
+operations, fixed bounds and security events. What it checks and answers, and
+what the node service must do: [CSI host publication API](CSI-host-api.md) (task
+`ra5`, `internal/csihostapi`).
 
 ## Restart handling (K01–K05)
 
@@ -573,9 +526,14 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
   ServingReady and starts the server (`sa5`). Provisioning a volume's claim stays an admin
   step: the API has no operation for it. Also open: where certificates live and
   how they are renewed, and the API's port.
-- A process on the guest without a certificate can keep the 4 handshake places
-  busy and so delay new connections, not open ones. The guest's filter rules
-  are the protection.
+- A privileged process on the guest without a certificate can keep the 4
+  handshake places busy and so delay new connections, not open ones. A pod's port
+  can become a reserved one through source NAT, so the guest's filter rules stay the protection.
+- For `sa5`: give the host API its own `secevent.Sink`. Refusals before
+  authentication could otherwise use up the budget of a shared one and hide
+  transport events. `Config.Log` needs a rate limit too: with a failed record store every request writes a line.
+- For `sa5`: a panic in a backend call ends the whole storage daemon. Decide
+  whether that is wanted.
 - A way to remove an unproven stage from a claim after a fence, and to resolve a
   claim that contradicts the host's records.
 - A nearly full record file: readoption, and so `Unpublish`, could fail; reserve space in `Publish`.

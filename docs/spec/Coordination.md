@@ -378,7 +378,7 @@ hyphenated lowercase UUID strings. Fields in order:
   for every key here, with all publications stopped.
 - **No serving authority.** A claim excludes other workers' RW stages. It says
   nothing about ownership, takeover or the right to serve.
-- **Through the host API** (`ra5`, [CSI](CSI.md#host-api-security)). A worker's node
+- **Through the host API** (`ra5`, [CSI](CSI-host-api.md)). A worker's node
   service never reaches etcd. For a view in its allowlist it can read `Worker`,
   `Stage` and the number of `Unproven` entries of
   `/homelabfs/v1/clusters/<cluster-uuid>/claims/<volume-uuid>`, and change the key

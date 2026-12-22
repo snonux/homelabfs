@@ -110,14 +110,11 @@ func (s *Server) status(ctx context.Context, r ViewRequest) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if st.Ready && st.Authority.Check() != nil {
-		return nil, errors.New("backend reports ready without an authority")
+	if err := st.check(); err != nil {
+		return nil, err
 	}
 	if st.Stage != nil && (st.Stage.Volume != r.Volume || st.Stage.View != r.View) {
 		st.Stage = nil // another view's; the caller did not ask for that one
-	}
-	if !st.Ready && !label.MatchString(st.Reason) {
-		st.Reason = "not-ready"
 	}
 	return st, nil
 }

@@ -19,7 +19,7 @@ const Version = 1
 // Operation names one call. There are no others.
 type Operation string
 
-// The operations of docs/spec/CSI.md "Host API security".
+// The operations of docs/spec/CSI-host-api.md.
 const (
 	OpStatus           Operation = "Status"
 	OpStage            Operation = "Stage"
@@ -96,18 +96,79 @@ func (r ExclusionRequest) Check() error {
 	return nil
 }
 
+// Reason says why a view is not ServingReady.
+type Reason string
+
+// Reasons.
+const (
+	ReasonRecovering  Reason = "recovering"               // the daemon is not serving yet
+	ReasonUnverified  Reason = "stage-unverified"         // the stage or its claim is not verified yet
+	ReasonBlocked     Reason = "volume-blocked"           // the volume is blocked for good
+	ReasonEnforcement Reason = "view-enforcement-missing" // RO or subtree view (D8)
+	ReasonNotReady    Reason = "not-ready"                // anything else
+)
+
+// Answer is what an export answers to volume calls.
+type Answer string
+
+// Answers.
+const (
+	AnswerNone     Answer = ""         // none, or not known
+	AnswerServing  Answer = "serving"  // served
+	AnswerRefusing Answer = "refusing" // NFS3ERR_IO
+	AnswerWaiting  Answer = "waiting"  // NFS3ERR_JUKEBOX
+)
+
+// Stop says how the server last stopped.
+type Stop string
+
+// Stops.
+const (
+	StopClean   Stop = "clean"
+	StopKilled  Stop = "killed"
+	StopUnknown Stop = "unknown"
+)
+
+// check keeps a Backend's own text from the caller and refuses a report that
+// contradicts itself.
+func (r StatusResult) check() error {
+	switch r.Reason {
+	case "":
+		if !r.Ready {
+			return errors.New("backend gives no reason for not ready")
+		}
+		if err := r.Authority.Check(); err != nil {
+			return fmt.Errorf("backend reports ready without an authority: %v", err) // not the caller's ErrInvalid
+		}
+	case ReasonRecovering, ReasonUnverified, ReasonBlocked, ReasonEnforcement, ReasonNotReady:
+		if r.Ready {
+			return fmt.Errorf("backend reports ready with reason %q", r.Reason)
+		}
+	default:
+		return fmt.Errorf("backend gives unknown reason %q", r.Reason)
+	}
+	switch r.Answer {
+	case AnswerNone, AnswerServing, AnswerRefusing, AnswerWaiting:
+	default:
+		return fmt.Errorf("backend gives unknown answer %q", r.Answer)
+	}
+	switch r.Stop {
+	case StopClean, StopKilled, StopUnknown:
+		return nil
+	}
+	return fmt.Errorf("backend gives unknown stop %q", r.Stop)
+}
+
 // StatusResult is the host's report on one view.
 type StatusResult struct {
-	// Ready is ServingReady for the view under Authority. Reason, a stable
-	// label, says why not.
+	// Ready is ServingReady for the view under Authority. Reason says why not,
+	// and is empty if Ready.
 	Ready  bool
-	Reason string
-	// Answer is what the export answers to volume calls: "serving",
-	// "refusing" (NFS3ERR_IO) or "waiting" (NFS3ERR_JUKEBOX). Any other value
-	// means no answer. Stop is how the server last stopped: "clean", "killed"
-	// or "unknown". Both are the values of internal/nodemount.
-	Answer string
-	Stop   string
+	Reason Reason
+	// Answer is what the export answers to volume calls. Stop is how the
+	// server last stopped. Both have the values of internal/nodemount.
+	Answer Answer
+	Stop   Stop
 	// Authority goes into the caller's next request.
 	Authority csirecord.Authority
 	// Stage is the view's current stage record with its publications, or null.
@@ -151,11 +212,14 @@ type Code string
 
 // Codes.
 const (
-	CodeDenied      Code = "denied"      // this caller may never do this
-	CodeInvalid     Code = "invalid"     // the request can never work
-	CodeRefused     Code = "refused"     // conflicts with the records or a decision
-	CodeUnavailable Code = "unavailable" // try again later
-	CodeDeadline    Code = "deadline"    // the outcome is unknown; repeat the identical request
+	CodeDenied  Code = "denied"  // this caller may never do this
+	CodeInvalid Code = "invalid" // the request can never work
+	CodeRefused Code = "refused" // conflicts with the records or a decision
+	// CodeUnavailable: try again later, with the identical request. As with
+	// CodeDeadline the outcome can be unknown: a claim write whose reply was
+	// lost is one of these.
+	CodeUnavailable Code = "unavailable"
+	CodeDeadline    Code = "deadline" // the outcome is unknown; repeat the identical request
 	CodeInternal    Code = "internal"
 )
 
@@ -172,9 +236,25 @@ func (e *Error) Error() string { return "csihostapi: " + string(e.Code) + ": " +
 // Config.Worker. Its calls get only requests that passed every check of the
 // package comment, and run concurrently.
 //
-// The Backend owns what the server cannot know: ServingReady before Stage and
-// Publish, the authority comparison, the claim, and revoking an export before
-// its claim is released. internal/csirecord decides the last three.
+// The Backend owns what the server cannot know:
+//
+//   - ServingReady before Stage and Publish.
+//   - The export authority. The one in a request is the guest's word. For a
+//     stage, the Backend passes the view's installed authority to
+//     csirecord.Store.Stage, which refuses any difference before it takes the
+//     claim. For Unstage, Publish and Unpublish csirecord compares with the
+//     authority the stage was last readopted under, so the Backend readopts a
+//     stage before Status reports a new authority.
+//   - The claim, and revoking an export before its claim is released:
+//     csirecord decides both.
+//   - A guest reboot. The Boot of a request proves nothing. An old stage ends
+//     only through csirecord.Store.EndBoot, after the host itself saw the old
+//     VM process end. Until then Stage answers other-stage.
+//
+// If the server rejects a StageResult, for example one without a root file ID,
+// the caller gets internal although the stage exists and holds the claim.
+// Status shows it, and the identical request succeeds once the Backend returns
+// a complete result.
 //
 // ctx ends at the request's deadline, never because the caller went away or
 // the server stops. After it ends the Backend must return soon, but must first

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/asn1"
 	"encoding/binary"
 	"encoding/json"
 	"io"
@@ -43,6 +44,9 @@ func TestSECHostAPICertificates(t *testing.T) {
 		"only a CN":         {[]tls.Certificate{h.ca.issue(own, func(c *x509.Certificate) { c.URIs, c.Subject.CommonName = nil, "r0" })}, secevent.HostAPIWorkerRefused},
 		"two identities":    {[]tls.Certificate{h.ca.issue(own, func(c *x509.Certificate) { c.URIs = append(c.URIs, uri(Identity(testCluster, "r1"))) })}, secevent.HostAPIWorkerRefused},
 		"a DNS name":        {[]tls.Certificate{h.ca.issue(own, func(c *x509.Certificate) { c.DNSNames = []string{"r0"} })}, secevent.HostAPIWorkerRefused},
+		"an IP name":        {[]tls.Certificate{h.ca.issue(own, func(c *x509.Certificate) { c.IPAddresses = []net.IP{net.IPv4(127, 0, 0, 1)} })}, secevent.HostAPIWorkerRefused},
+		"an email name":     {[]tls.Certificate{h.ca.issue(own, func(c *x509.Certificate) { c.EmailAddresses = []string{"r0@example.com"} })}, secevent.HostAPIWorkerRefused},
+		"unknown usage":     {[]tls.Certificate{h.ca.issue(own, func(c *x509.Certificate) { c.UnknownExtKeyUsage = []asn1.ObjectIdentifier{{1, 2, 3}} })}, secevent.HostAPIWorkerRefused},
 		"no usage":          {[]tls.Certificate{h.ca.issue(own, func(c *x509.Certificate) { c.ExtKeyUsage = nil })}, secevent.HostAPIWorkerRefused},
 		"any usage":         {[]tls.Certificate{h.ca.issue(own, func(c *x509.Certificate) { c.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageAny} })}, secevent.HostAPIWorkerRefused},
 		"client and server": {[]tls.Certificate{h.ca.issue(own, func(c *x509.Certificate) { c.ExtKeyUsage = append(c.ExtKeyUsage, x509.ExtKeyUsageServerAuth) })}, secevent.HostAPIWorkerRefused},
@@ -106,6 +110,73 @@ func TestSECHostAPICertificateExpiresOnOpenConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	renewed.want(renewed.call(OpUnstage, UnstageRequest{refA(1), h.backend.auth}, nil), "", "")
+}
+
+// TestSECHostAPIChainOnOpenConnection: the CA's own expiry counts as well, and
+// so does a clock that shows a time before the certificate.
+func TestSECHostAPIChainOnOpenConnection(t *testing.T) {
+	for name, skew := range map[string]time.Duration{"CA expired": 2000 * time.Hour, "not yet valid": -2 * time.Hour} {
+		h := running(t, nil)
+		c, err := h.dial(h.ca.issue(Identity(testCluster, "r0"), func(c *x509.Certificate) {
+			c.NotAfter = time.Now().Add(3000 * time.Hour) // after the CA's
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.want(c.call(OpStatus, viewA(), nil), "", "")
+		h.skew.Store(int64(skew))
+		if e := c.call(OpStatus, viewA(), nil); e == nil || *e != (Error{CodeDenied, "certificate-expired"}) {
+			t.Fatalf("%s: got %v", name, e)
+		}
+		h.wantEvent(secevent.HostAPICredentialExpired)
+	}
+}
+
+// TestSECHostAPIReplyDeadline is SEC07: a caller that never reads loses its
+// connection, so eight of them cannot hold every place.
+func TestSECHostAPIReplyDeadline(t *testing.T) {
+	h := start(t, nil)
+	h.server.limits.reply = 50 * time.Millisecond
+	near, far := net.Pipe() // no buffer: an unread reply blocks at once
+	defer func() { _ = near.Close() }()
+	handshakes, connections := make(chan struct{}, 1), make(chan struct{}, 1)
+	handshakes <- struct{}{}
+	done := make(chan struct{})
+	go func() { defer close(done); h.server.connection(t.Context(), far, handshakes, connections) }()
+	roots := x509.NewCertPool()
+	roots.AddCert(h.serverCA.cert)
+	c := &client{t, tls.Client(near, &tls.Config{RootCAs: roots, Certificates: []tls.Certificate{h.node()}, ServerName: "127.0.0.1"})}
+	if err := c.send(frame(t, OpStatus, viewA())); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second): // less than the 5 s that a TLS close may take
+		t.Fatal("a caller that does not read keeps its connection")
+	}
+	if len(connections) != 0 {
+		t.Fatal("the place is still taken")
+	}
+}
+
+// TestSECHostAPIReservedSourcePort: an unprivileged process on the guest gets
+// no handshake.
+func TestSECHostAPIReservedSourcePort(t *testing.T) {
+	h := start(t, nil)
+	h.server.anyPort = false
+	for port, want := range map[int]bool{1: true, 1023: true, 1024: false, 40000: false} {
+		if got := h.server.admits(&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}); got != want {
+			t.Errorf("port %d: admitted %v", port, got)
+		}
+	}
+	h.run()
+	if c, err := h.dial(h.node()); err == nil {
+		if _, err = c.try(OpStatus, viewA()); err == nil {
+			t.Fatal("an unreserved source port was served")
+		}
+	}
+	h.wantEvent(secevent.HostAPIConnectionRefused)
+	h.wantNoCall()
 }
 
 func TestSECHostAPIClientAddress(t *testing.T) {
@@ -401,9 +472,12 @@ func TestConfigRefused(t *testing.T) {
 		"no certificate":      func(c *Config) { c.Certificate = tls.Certificate{} },
 		"no private key":      func(c *Config) { c.Certificate.PrivateKey = nil },
 		"wrong certificate":   func(c *Config) { c.Certificate = h.node() },
-		"no CA":               func(c *Config) { c.ClientCA = nil },
-		"leaf as CA":          func(c *Config) { c.ClientCA, _ = x509.ParseCertificate(h.node().Certificate[0]) },
-		"no views":            func(c *Config) { c.Views = nil },
+		"client usage": func(c *Config) {
+			c.Certificate = h.serverCA.issue("", func(c *x509.Certificate) { forServer(c); c.ExtKeyUsage[0] = x509.ExtKeyUsageClientAuth })
+		},
+		"no CA":      func(c *Config) { c.ClientCA = nil },
+		"leaf as CA": func(c *Config) { c.ClientCA, _ = x509.ParseCertificate(h.node().Certificate[0]) },
+		"no views":   func(c *Config) { c.Views = nil },
 		"view twice": func(c *Config) {
 			c.Views = []View{canaryViews[0], {Volume: volA, Name: "music-writer", ReadOnly: true}}
 		},

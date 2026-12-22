@@ -231,13 +231,18 @@ func (s *Store) verify(ctx context.Context, cur Stage) error {
 // of the view. An identical request returns the same generation. After an
 // unknown outcome the same request resumes.
 //
+// installed is the view's export authority as the daemon has it now, never a
+// value from the request: r.Authority is what the guest was told, and anything
+// but an exact match is ErrStaleAuthority before the claim is read. A recorded
+// authority that was never installed could be neither readopted nor ended.
+//
 // Order: the generation is durable here before the claim can name it, so a
 // claim never names a stage its holder does not know.
-func (s *Store) Stage(ctx context.Context, r StageRequest) (uint64, error) {
+func (s *Store) Stage(ctx context.Context, r StageRequest, installed Authority) (uint64, error) {
 	if err := r.Check(); err != nil {
 		return 0, err
 	}
-	if r.Authority.Incarnation != s.incarnation {
+	if r.Authority.Incarnation != s.incarnation || r.Authority != installed {
 		return 0, ErrStaleAuthority
 	}
 	cur, done, err := s.begin(r.Volume)
