@@ -383,13 +383,18 @@ closed, smallest scope); the owner may override.*
   from B, and the [decisions](04-how-a-set-ends.md#how-a-set-ends). At start the node adds what its
   own earlier streams hold. A damaged book or stream, or a non-empty
   `snapshot-barrier.log` of 9b5, refuses the start. A torn last entry does not:
-  it was never confirmed, so it is dropped.
+  its write never ended, so it was never confirmed, and it is dropped.
 - **Damage or torn.** A torn append leaves one entry, short or with a wrong
   checksum, and nothing after it. So the start is refused when more bytes
   follow than the entry's length names or than any entry has, when a whole
   entry follows, or when only the length is wrong and the rest has the right
   checksum. A last entry with damage in its body or checksum looks like a torn
-  one and is dropped; the stream or the exchange brings it back.
+  one and is dropped, although it may have been confirmed. The stream or the
+  exchange brings it back. Two faults together lose it unnoticed: such damage
+  to a decision on B, and the loss of A before the next exchange. The next pair
+  may then end the set otherwise. A higher count would not help: written before
+  the decision, a crash between the two would leave B missing a record that
+  nobody has, and no service would open again.
 - **Exchange.** Control kinds 12 and 13
   ([Normal format](../Normal-format/02-control-async-release-transition.md))
   on the READY session: A fetches, stores and asks for a decision; B answers.
@@ -422,11 +427,10 @@ closed, smallest scope); the owner may override.*
   follow a lost one, and that refuses the service too.
 - **Several sequencers.** The records of a set are linked by `Previous`, not
   by position. Two sequencers may both end a set in the same way. A set with
-  two `CUT` records, or with `RELEASED` and `ABORTED`, opens no service. If a
-  set was requested twice, because the first `REQUESTED` record was known only
-  to a sequencer that went away, the chain that B took part in counts: one with
-  a `CUT`, else one with a terminal record, else the one that the decision
-  follows.
+  `RELEASED` and `ABORTED`, or one request with two `CUT` records, opens no
+  service. A set that was requested twice, because the first `REQUESTED` record
+  was not known, does: its end or its decision
+  [says which request counts](04-how-a-set-ends.md#how-a-set-ends).
 - **Limits.** A set whose end was decided while A lost its session stays open
   until B answers or the next install. A new B that never got a record cannot
   tell that records exist, so a pair without a node of the old pair starts

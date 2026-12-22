@@ -177,13 +177,14 @@ func (s *sequencer) Place(ctx context.Context, set record.UUID, payload any) ([]
 	if s.w.place != nil {
 		write, report = s.w.place()
 	}
-	var frame []byte
-	var err error
-	if write {
-		frame, err = s.w.nodes[s.a].place(ctx, set, payload)
+	n := s.w.nodes[s.a]
+	if !write {
+		frame, err := n.frame(set, payload)
+		return frame, errors.Join(err, errors.New("failed write"))
 	}
+	frame, err := n.place(ctx, set, payload)
 	if !report {
-		return nil, errors.New("uncertain sync")
+		return frame, errors.Join(err, errors.New("uncertain sync"))
 	}
 	return frame, err
 }
@@ -323,8 +324,12 @@ func (w *endsWorld) settled() {
 				continue
 			}
 			for _, set := range w.sets {
-				if st, err := s.m.Status(set); err == nil && st.Outcome == nil {
+				st, err := s.m.Status(set)
+				if err == nil && st.Outcome == nil {
 					w.fatal("healed pair %v left set %s open", p, set)
+				}
+				if err != nil && w.ends[set] != "" {
+					w.fatal("healed pair %v does not know set %s, which was reported %s: %v", p, set, w.ends[set], err)
 				}
 			}
 		}

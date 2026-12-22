@@ -15,7 +15,8 @@ type Link interface {
 	// Ask sends ask, whose Nonce it sets, to B and returns the answer.
 	Ask(ctx context.Context, ask record.SnapshotAsk) (record.SnapshotAnswer, error)
 	// Place writes payload durably at the next position of A's stream and
-	// returns the frame. It must not wait for a session.
+	// returns the frame. It must not wait for a session. With an error it
+	// returns the frame too if it may have been written.
 	Place(ctx context.Context, set record.UUID, payload any) ([]byte, error)
 }
 

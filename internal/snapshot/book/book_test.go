@@ -104,7 +104,7 @@ func (v *node) place(ctx context.Context, set record.UUID, payload any) ([]byte,
 		}
 		v.source = s
 	}
-	frame, err := record.EncodeNormal(record.NormalRecord{Stream: v.stream, Sequence: v.next, Operation: set, Creator: v.launch(), Payload: payload})
+	frame, err := v.frame(set, payload)
 	if err != nil {
 		return nil, err
 	}
@@ -113,6 +113,11 @@ func (v *node) place(ctx context.Context, set record.UUID, payload any) ([]byte,
 	}
 	v.next++
 	return frame, nil
+}
+
+// frame encodes payload for the next position.
+func (v *node) frame(set record.UUID, payload any) ([]byte, error) {
+	return record.EncodeNormal(record.NormalRecord{Stream: v.stream, Sequence: v.next, Operation: set, Creator: v.launch(), Payload: payload})
 }
 
 func parent(d string) string {

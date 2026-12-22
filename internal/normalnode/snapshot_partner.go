@@ -13,7 +13,8 @@ import (
 
 // The snapshot barrier's record exchange between A and B (task bb5;
 // docs/spec/Backup-policy/03-stale-clients-restore-sn09-sn10.md). A asks over
-// the session to its owner partner and B answers on the carrier's worker. The
+// the session to its owner partner and B answers beside the carrier's worker, so
+// that a slow disk under B's store holds up nothing else on the session. The
 // Authorizer passes an ask only from the installed A to the installed B on a
 // READY session, and nothing once a promise closed the authority.
 
@@ -25,6 +26,7 @@ type SnapshotAnswerer func(ctx context.Context, ask record.SnapshotAsk, authorit
 type snapshotPartner struct {
 	carrier  *SessionCarrier
 	promises *promise.Store
+	serving  chan struct{} // capacity 1: held while the store works on an ask
 
 	mu      sync.Mutex
 	answer  SnapshotAnswerer
@@ -46,7 +48,8 @@ func (r *Replication) AnswerSnapshots(answer SnapshotAnswerer) {
 }
 
 // snapshotControl serves an ask or hands an answer to its asker. An answer
-// nobody waits for is late and ignored.
+// nobody waits for is late and ignored. It never waits for the store: the store
+// works on one ask at a time, and until then every other one is answered BUSY.
 func (r *Replication) snapshotControl(ctx context.Context, s *SessionCarrier, l carrierLink, c record.NormalControl) error {
 	if r.snapshot == nil || c.Header != reversed(l.header) {
 		return errors.New("normalnode: snapshot record exchange outside its session")
@@ -65,14 +68,27 @@ func (r *Replication) snapshotControl(ctx context.Context, s *SessionCarrier, l 
 	p.mu.Lock()
 	answer := p.answer
 	p.mu.Unlock()
-	a := record.SnapshotAnswer{Nonce: ask.Nonce, State: record.SnapshotBusy}
-	if answer != nil {
-		var err error
-		if a, err = answer(ctx, ask, func() (record.NormalAuthority, error) { return r.openAuthority(c.Header.Authority) }); err != nil {
+	busy := record.SnapshotAnswer{Nonce: ask.Nonce, State: record.SnapshotBusy}
+	if answer == nil {
+		return s.controlTo(ctx, l.launch, busy)
+	}
+	select {
+	case p.serving <- struct{}{}:
+	default:
+		return s.controlTo(ctx, l.launch, busy)
+	}
+	go func() {
+		// The end of the carrier must not cut the store's write short.
+		a, err := answer(context.WithoutCancel(ctx), ask, func() (record.NormalAuthority, error) { return r.openAuthority(c.Header.Authority) })
+		<-p.serving // before the reply: the next ask may follow it at once
+		if err != nil {
 			s.note(fmt.Errorf("normalnode: snapshot ask %d: %w", ask.Op, err))
 		}
-	}
-	return s.controlTo(ctx, l.launch, a)
+		if err := s.controlTo(ctx, l.launch, a); err != nil {
+			s.note(fmt.Errorf("normalnode: answer to snapshot ask %d: %w", ask.Op, err))
+		}
+	}()
+	return nil
 }
 
 // openAuthority returns the authority with this hash while it is installed and
@@ -112,7 +128,8 @@ func (r *Replication) SnapshotLink(in SnapshotInstall) SnapshotLink {
 	return SnapshotLink{r: r, in: in}
 }
 
-// Place writes payload durably at the next position of A's origin stream.
+// Place writes payload durably at the next position of A's origin stream. A
+// frame with an error may be there or not.
 func (k SnapshotLink) Place(ctx context.Context, set record.UUID, payload any) ([]byte, error) {
 	cl, err := k.r.snapshotClosure(k.in.Generation, k.in.Authority.Closure)
 	if err != nil {
@@ -124,10 +141,7 @@ func (k SnapshotLink) Place(ctx context.Context, set record.UUID, payload any) (
 		frame, err = record.EncodeNormal(record.NormalRecord{Stream: cl.serial.Stream(), Sequence: position, Operation: set, Creator: k.r.local, Payload: payload})
 		return frame, err
 	})
-	if err != nil {
-		return nil, err
-	}
-	return frame, nil
+	return frame, err
 }
 
 // Ask sends ask to B and waits for the answer. An error leaves open what B

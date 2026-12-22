@@ -31,15 +31,16 @@ type kept struct {
 	b   snapshot.Barrier
 }
 
-// rank orders the chains of one set by what B knows of them: B held the
-// REQUESTED record of a chain with a CUT, a terminal record or the decision.
+// rank says which chain of a set counts. A terminal record or, without one,
+// the latest decision always settles it: that end may have been reported.
+// Before either, nothing was, and the chain that got furthest counts.
 func (c *chain) rank(decided *record.NormalRef) int {
 	switch {
-	case len(c.cuts) > 0:
-		return 3
 	case len(c.ends) > 0:
+		return 3
+	case decided != nil && (*decided == c.root.ref || slices.ContainsFunc(c.cuts, func(k kept) bool { return k.ref == *decided })):
 		return 2
-	case decided != nil && *decided == c.root.ref:
+	case len(c.cuts) > 0:
 		return 1
 	}
 	return 0
@@ -52,6 +53,7 @@ func (m *Machine) replay(entries []Entry) error {
 	barriers := map[record.NormalRef]snapshot.Barrier{}
 	var order []record.NormalRef
 	acks, releases := []func() error{}, [3][]func() error{}
+	var lost map[record.NormalRef]bool // CUT records of chains that do not count
 	for _, e := range entries {
 		var err error
 		switch e.Kind {
@@ -63,7 +65,12 @@ func (m *Machine) replay(entries []Entry) error {
 		case snapshot.HoldAckKind:
 			var a snapshot.HoldAck
 			if a, err = snapshot.DecodeHoldAck(e.Body); err == nil {
-				acks = append(acks, func() error { return m.applyAck(e.Ref, a, [32]byte{}) })
+				acks = append(acks, func() error {
+					if lost[a.Barrier] {
+						return nil // of a chain that does not count
+					}
+					return m.applyAck(e.Ref, a, [32]byte{})
+				})
 			}
 		case snapshot.ReleaseKind:
 			var r snapshot.BackupRelease
@@ -77,10 +84,11 @@ func (m *Machine) replay(entries []Entry) error {
 			return fmt.Errorf("record %d: %w", e.Ref.Sequence, err)
 		}
 	}
-	chains, err := chainsOf(order, barriers, m.decidedAfter)
+	chains, others, err := chainsOf(order, barriers, m.decidedAfter)
 	if err != nil {
 		return err
 	}
+	lost = others
 	var starts, ends []func() error // a RELEASED record is checked against the hold-acks
 	for _, c := range chains {
 		for _, k := range append([]kept{c.root}, c.cuts...) {
@@ -111,11 +119,12 @@ func (m *Machine) decidedAfter(set record.UUID) *record.NormalRef {
 	return b.Previous
 }
 
-// chainsOf links every kind 24 record to its REQUESTED record and returns one
-// chain per set. A sequencer that died before B had its REQUESTED record
-// leaves a chain without a CUT and without any effect; the set may have been
-// requested again from its successor, so such a chain gives way to the other.
-func chainsOf(order []record.NormalRef, barriers map[record.NormalRef]snapshot.Barrier, decided func(record.UUID) *record.NormalRef) (map[record.UUID]*chain, error) {
+// chainsOf links every kind 24 record to its REQUESTED record and returns the
+// chain of each set that counts, and the CUT records of the others. A set has
+// several chains when a REQUESTED record was not known where the set was
+// requested again: its sequencer was away before B had it. That is no
+// contradiction, but two chains that ended differently are.
+func chainsOf(order []record.NormalRef, barriers map[record.NormalRef]snapshot.Barrier, decided func(record.UUID) *record.NormalRef) (map[record.UUID]*chain, map[record.NormalRef]bool, error) {
 	byRoot := map[record.NormalRef]*chain{}
 	var roots []*chain
 	for _, ref := range order {
@@ -130,7 +139,7 @@ func chainsOf(order []record.NormalRef, barriers map[record.NormalRef]snapshot.B
 		for steps := 0; at.Previous != nil; steps++ {
 			next, ok := barriers[*at.Previous]
 			if !ok || next.Set != b.Set || steps > len(order) {
-				return nil, fmt.Errorf("record %d of set %s: Previous names no record of the set", ref.Sequence, b.Set)
+				return nil, nil, fmt.Errorf("record %d of set %s: Previous names no record of the set", ref.Sequence, b.Set)
 			}
 			root, at = *at.Previous, next
 		}
@@ -142,20 +151,27 @@ func chainsOf(order []record.NormalRef, barriers map[record.NormalRef]snapshot.B
 			c.ends = append(c.ends, kept{ref, b})
 		}
 	}
-	out := map[record.UUID]*chain{}
+	out, lost := map[record.UUID]*chain{}, map[record.NormalRef]bool{}
 	for _, c := range roots {
 		set := c.root.b.Set
-		old := out[set]
-		switch {
-		case old == nil:
+		loser := out[set]
+		if loser == nil {
 			out[set] = c
-		case old.root.ref.Creator == c.root.ref.Creator || len(old.cuts) > 0 && len(c.cuts) > 0:
-			return nil, fmt.Errorf("second REQUESTED for set %s", set)
-		case c.rank(decided(set)) > old.rank(decided(set)):
-			out[set] = c
+			continue
+		}
+		if len(loser.ends) > 0 && len(c.ends) > 0 && loser.ends[0].b.Phase != c.ends[0].b.Phase {
+			return nil, nil, fmt.Errorf("set %s ended both RELEASED and ABORTED", set)
+		}
+		if c.rank(decided(set)) > loser.rank(decided(set)) {
+			out[set] = c // loser is the earlier one
+		} else {
+			loser = c
+		}
+		for _, k := range loser.cuts {
+			lost[k.ref] = true
 		}
 	}
-	return out, nil
+	return out, lost, nil
 }
 
 // applyBarrier enforces the per-set chain: one REQUESTED, every later record

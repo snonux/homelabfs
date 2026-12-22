@@ -181,8 +181,49 @@ func TestSlowDecisionDelaysNoPromise(t *testing.T) {
 	if err := p.promises.Closed(p.authority); !errors.Is(err, promise.ErrClosed) {
 		t.Fatalf("after the promise: %v", err)
 	}
+	// The session works on meanwhile: a further ask is answered, with BUSY.
+	if a, err := p.ask(record.SnapshotFetch); err == nil && a.State != record.SnapshotBusy {
+		t.Fatalf("a second ask: %+v", a)
+	}
 	close(leave)
 	<-left
+}
+
+// A store that hangs holds up nothing else that B's carrier carries (N1 of the
+// second bb5 review), and serves again once it returns.
+func TestHungStoreLeavesTheCarrier(t *testing.T) {
+	p := newPartnerWorld(t)
+	b := p.nodes[roleB].r
+	entered, leave := make(chan struct{}), make(chan struct{})
+	b.AnswerSnapshots(func(ctx context.Context, ask record.SnapshotAsk, authority func() (record.NormalAuthority, error)) (record.SnapshotAnswer, error) {
+		if ask.Op == record.SnapshotDecide {
+			close(entered)
+			<-leave // the disk
+		}
+		return p.answer(ctx, record.SnapshotAsk{Nonce: ask.Nonce, Op: record.SnapshotFetch}, authority)
+	})
+	hung := make(chan error, 1)
+	go func() {
+		_, err := p.link.Ask(p.t.Context(), record.SnapshotAsk{Op: record.SnapshotDecide, Body: []byte("end")})
+		hung <- err
+	}()
+	<-entered
+	p.net.settle() // hangs while the store holds the worker
+	for range 3 {
+		if a, err := p.ask(record.SnapshotFetch); err != nil || a.State != record.SnapshotBusy {
+			t.Fatalf("while the store hangs: %+v %v", a, err)
+		}
+	}
+	p.wantReady(roleA, true)
+	close(leave)
+	if err := <-hung; err != nil {
+		t.Fatal(err)
+	}
+	for range 50 { // no reply of the store overtakes its own slot
+		if a, err := p.ask(record.SnapshotFetch); err != nil || a.State != record.SnapshotEnd {
+			t.Fatalf("after it: %+v %v", a, err)
+		}
+	}
 }
 
 // An ask of an earlier install, one from C or for C, an answer to nobody
@@ -208,6 +249,9 @@ func TestSnapshotAskNeedsTheInstalledPair(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.net.settle()
+	a := p.nodes[roleA].r.snapshot
+	a.partner.serving <- struct{}{} // after any store call the worker started
+	<-a.partner.serving
 	if p.asked.Load() != 0 {
 		t.Fatal("a forged ask reached a store")
 	}

@@ -92,8 +92,9 @@ the promise, and under the same book lock:
 - It cannot come between them.
 
 A decision that is written after the promise but before that read is therefore
-harmless. A promise still waits for another promise's own write. A caller whose
-time ran out while waiting gets an error and changes nothing; once a write to
+harmless. A promise still waits for another promise's own write, and that wait
+has no limit: a caller whose time ran out gets its error only when the other
+write ends, and has then changed nothing. Once a write to
 the promise store has begun, it runs to its end whatever the caller does. Only
 a real write error stops the store.
 
@@ -105,6 +106,40 @@ at once, because A asks for no `RELEASED` any more; with a pending `RELEASED`
 at `hold_ms`, because every hold is in hand and nothing later changes the set.
 If B refuses for good, the next install ends the set.
 
+**While B's disk hangs.** B's store works on one ask at a time, beside the
+worker that carries the session. Every other ask is answered `BUSY` meanwhile,
+and data, votes, `READY` and every acknowledgement a peer waits for go on.
+
 **When A's own write is uncertain.** If the write of a record into A's stream
 fails, it may be there all the same. A then writes and decides nothing more,
-and admission stays closed until the next install, which reads the stream.
+and admission stays closed until the next install. The node's book keeps the
+frame as **in doubt**. The failed write also ended the stream's writer, so the
+answer no longer changes. Before the book is read again, as A or as B, it looks
+the frame up in the stream: a frame that is there becomes a record like any
+other, and one that is not is dropped. This holds for every kind of record.
+While the stream cannot be read, the book lists nothing and answers `BUSY`. After
+a restart the node reads all its earlier streams instead, before it serves.
+An install of the identical authority does not reopen a stream that a failed
+write ended; that takes a new epoch.
+
+**When a set was requested twice.** A `REQUESTED` record that reached nobody is
+unknown where the set is requested again, so a set can have several chains, each
+of them with a `CUT`. One of them counts, in this order:
+
+1. the chain with a terminal record;
+2. the chain that the known decision with the highest epoch follows;
+3. a chain with a `CUT`;
+4. any.
+
+The first two cannot name different chains once an end was reported: the
+decision is complete before the terminal record is written, and every later one
+repeats its exact end, `Previous` included. Before a decision nothing was
+reported, so either chain may count, and the set ends `ABORTED`. The hold-acks
+of the other chains are ignored. Only chains that ended differently, or a
+decision that follows a record nobody holds, refuse the service.
+
+**Epochs across recovery generations.** Decisions are ordered by epoch alone,
+so an epoch must never fall. Within a generation the coordinator and the promise
+store ensure that. A recovery after a loss starts a new generation, and its
+kind 19 is refused unless every volume's epoch exceeds that of each predecessor
+authority (`record.VerifyNormalLoss`).

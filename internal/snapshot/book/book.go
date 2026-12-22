@@ -18,6 +18,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io/fs"
 	"sync"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -74,7 +75,9 @@ type Book struct {
 	last    map[record.UUID]ending // of each set, the decision of the highest epoch
 	epoch   uint64                 // the highest epoch whose sequencer read this book in this lifetime
 	want    uint64
-	unsaved []item // in this node's stream, not in the file yet
+	unsaved []item          // in this node's stream, not in the file yet
+	doubt   [][]byte        // frames whose write failed: in this node's stream or not
+	streams segment.Backend // of this node's streams, from Scan
 }
 
 // Open opens (creating it if absent) the book of volume in the file name.
@@ -121,8 +124,12 @@ func (b *Book) Close() error {
 // Scan adds every record this node wrote as a sequencer in an earlier
 // lifetime. The book normally has them; the stream decides, because a crash
 // can fall between the stream and the book. It skips the journal this
-// lifetime writes.
+// lifetime writes: place keeps those records, and what a failed write left
+// there is settled before anyone reads the book (settleLocked).
 func (b *Book) Scan(ctx context.Context, backend segment.Backend, skip record.UUID) error {
+	b.mu.Lock()
+	b.streams = backend
+	b.mu.Unlock()
 	streams, err := segment.OriginStreams(ctx, backend, b.cluster, b.volume, b.self.Node)
 	if err != nil {
 		return err
@@ -249,12 +256,15 @@ func (b *Book) countLocked() uint64 { return max(b.want, uint64(len(b.items))) }
 // the frame. Both happen under the lock: this node may at the same time be
 // asked as the next sequencer's partner, and must not answer between them. If
 // the file does not take the frame now, nothing is answered or listed until
-// it does.
+// it does. write returns the frame with its error too, unless it wrote nothing.
 func (b *Book) place(ctx context.Context, write func() ([]byte, error)) ([]byte, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	frame, err := write()
 	if err != nil {
+		if len(frame) > 0 {
+			b.doubt = append(b.doubt, bytes.Clone(frame))
+		}
 		return nil, err
 	}
 	b.unsaved = append(b.unsaved, item{record.SnapshotItemRecord, bytes.Clone(frame)})
@@ -262,7 +272,42 @@ func (b *Book) place(ctx context.Context, write func() ([]byte, error)) ([]byte,
 	return frame, nil
 }
 
+// settleLocked finds out whether the frames of failed writes are in this
+// node's stream. A failed write ends the stream's writer, so the answer is
+// final. What is there was never confirmed, but a later start would find it:
+// from here on it is a record like any other.
+func (b *Book) settleLocked(ctx context.Context) error {
+	for len(b.doubt) > 0 {
+		frame := b.doubt[0]
+		ref, err := record.NormalReference(frame)
+		if err != nil {
+			return err
+		}
+		if b.streams == nil {
+			return errors.New("snapshot book: a write failed before the streams were scanned")
+		}
+		found := false
+		err = segment.ScanOriginSource(ctx, b.streams, ref.Stream, segment.OriginLimits{}, func(at record.NormalRef, _ []byte) error {
+			found = found || at == ref
+			return nil
+		})
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("snapshot book: look for a record after its write failed: %w", err)
+		}
+		if found {
+			b.unsaved = append(b.unsaved, item{record.SnapshotItemRecord, frame})
+		}
+		b.doubt = b.doubt[1:]
+	}
+	return nil
+}
+
+// saveLocked brings everything that this node's stream holds into the book.
+// Every reader calls it first: every install reads the book, as A or as B.
 func (b *Book) saveLocked(ctx context.Context) error {
+	if err := b.settleLocked(ctx); err != nil {
+		return err
+	}
 	for len(b.unsaved) > 0 {
 		if err := b.putLocked(context.WithoutCancel(ctx), b.unsaved[0], 0); err != nil {
 			return fmt.Errorf("snapshot book: save a record of this node's stream: %w", err)

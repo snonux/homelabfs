@@ -56,7 +56,7 @@ func (r *Replication) attachSnapshotGate(carrier *SessionCarrier, promises *prom
 	defer r.mu.Unlock()
 	r.auth.AdmitSnapshotRecords()
 	r.snapshot = &snapshotGate{holds: map[string]struct{}{holdInstall: {}}, changed: make(chan struct{}, 1), draining: make(chan struct{}, 1),
-		partner: snapshotPartner{carrier: carrier, promises: promises, waiting: map[record.UUID]chan record.SnapshotAnswer{}}}
+		partner: snapshotPartner{carrier: carrier, promises: promises, serving: make(chan struct{}, 1), waiting: map[record.UUID]chan record.SnapshotAnswer{}}}
 }
 
 // installed closes admission for a new install; it runs under the

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -449,7 +450,7 @@ func TestReplayOverSeveralSequencers(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		build func(*fork)
-		phase string // "" refuses
+		phase string // "" refuses, | separates what the order may choose
 	}{
 		{"both ended it ABORTED", func(f *fork) {
 			r := f.add(nodeA, nil, asRequest)
@@ -485,9 +486,22 @@ func TestReplayOverSeveralSequencers(t *testing.T) {
 			r := f.add(nodeA, nil, asRequest)
 			f.add(nodeA, &r, asCut)
 			r = f.add(nodeB, nil, asRequest)
-			f.add(nodeB, &r, asCut)
+			f.ack(nodeB, f.add(nodeB, &r, asCut))
+		}, "PINNED|HELD"},
+		{"one sequencer requests twice", func(f *fork) { f.add(nodeA, nil, asRequest); f.add(nodeA, nil, asRequest) }, "REQUESTED"},
+		{"an end outranks the CUT of another request", func(f *fork) {
+			r := f.add(nodeA, nil, asRequest)
+			f.ack(nodeA, f.add(nodeA, &r, asCut))
+			r = f.add(nodeB, nil, asRequest)
+			f.add(nodeB, &r, aborted)
+		}, "ABORTED"},
+		{"two requests that ended differently", func(f *fork) {
+			r := f.add(nodeA, nil, asRequest)
+			k := f.add(nodeA, &r, asCut)
+			f.add(nodeA, &k, releasedWith(f.ack(nodeA, k)))
+			r = f.add(nodeB, nil, asRequest)
+			f.add(nodeB, &r, aborted)
 		}, ""},
-		{"one sequencer requests twice", func(f *fork) { f.add(nodeA, nil, asRequest); f.add(nodeA, nil, asRequest) }, ""},
 		{"a CUT after the end", func(f *fork) {
 			r := f.add(nodeA, nil, asRequest)
 			e := f.add(nodeA, &r, aborted)
@@ -532,7 +546,7 @@ func TestReplayOverSeveralSequencers(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if st, err := m.Status(set); err != nil || st.Phase != c.phase {
+					if st, err := m.Status(set); err != nil || !slices.Contains(strings.Split(c.phase, "|"), st.Phase) {
 						t.Fatalf("%+v %v", st, err)
 					}
 				}
