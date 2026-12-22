@@ -160,7 +160,9 @@ capture:
 4. Reads the other origins' durable copies, writes the baseline, and lets
    `closure.Capture` map and verify all of it.
 5. Publishes. The last question before the pointer moves is whether the install
-   is still current (`SnapshotCurrent`).
+   is still current (`SnapshotCurrent`): no later install, and no promise that
+   closed the authority. The same question comes before step 2, so a closed
+   authority writes nothing.
 
 The caller supplies what A cannot know: the **inventory**, at least one stream of
 every admitted node with A's durable copy of it, and the latest **promise**. A

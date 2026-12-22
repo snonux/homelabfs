@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -707,5 +708,57 @@ func TestCheckpointBounds(t *testing.T) {
 	}
 	if _, _, err := readCopy(t.Context(), copied, size-1); err == nil {
 		t.Fatal("read past the bound")
+	}
+}
+
+// promiseFloor closes every authority once a promise is accepted.
+type promiseFloor struct{ accepted atomic.Bool }
+
+func (f *promiseFloor) Closed(record.NormalAuthority) error {
+	if f.accepted.Load() {
+		return errors.New("closed")
+	}
+	return nil
+}
+
+// A promise that closes the authority, with no install, stops a capture: one
+// accepted before it writes nothing, one accepted during it publishes nothing
+// unless the pointer is already being renamed.
+func TestCheckpointStopsOnAPromise(t *testing.T) {
+	for k := -1; ; k++ {
+		c := newCheckpointWorld(t)
+		c.create("one", "two")
+		floor := &promiseFloor{}
+		if err := c.a.Authorizer().SetPromiseFloor(floor); err != nil {
+			t.Fatal(err)
+		}
+		floor.accepted.Store(k < 0)
+		seen, moving := 0, false
+		step := func(op string) error {
+			moving = moving || strings.HasPrefix(op, "rename") && strings.HasSuffix(op, "/CURRENT")
+			if seen == k {
+				floor.accepted.Store(true)
+			}
+			seen++
+			return nil
+		}
+		c.disk.step.Store(&step)
+		err := c.p.pass(t.Context())
+		c.disk.step.Store(nil)
+		if k >= 0 && moving {
+			if err != nil || k < 8 {
+				t.Fatalf("step %d: %v", k, err)
+			}
+			return
+		}
+		if !errors.Is(err, ErrSnapshotAuthority) || k < 0 && seen != 0 {
+			t.Fatalf("step %d of %d: %v", k, seen, err)
+		}
+		if _, ok := c.current("promised"); ok {
+			t.Fatalf("step %d: published", k)
+		}
+		if c.a.snapshot.held(holdCheckpoint) {
+			t.Fatalf("step %d: still holds the gate", k)
+		}
 	}
 }

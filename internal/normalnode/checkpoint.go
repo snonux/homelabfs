@@ -314,6 +314,9 @@ type checkpointEvidence struct {
 // It runs before K is read, so an archive never passes the view's end; what is
 // sealed meanwhile is the next checkpoint's.
 func (p *checkpointer) prepare(ctx context.Context, a record.NormalAuthority, generation uint64) (*checkpointEvidence, error) {
+	if err := p.r.SnapshotCurrent(generation); err != nil {
+		return nil, err // a promise closes an authority that stays installed
+	}
 	cl, err := p.r.snapshotClosure(generation, a.Closure)
 	if err != nil {
 		return nil, err
