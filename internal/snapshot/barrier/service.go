@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -43,15 +44,17 @@ const (
 // cannot leave a half-written record behind. Config.Now must be safe for
 // concurrent use.
 //
-// No daemon command builds a Service yet: a closure gate for Config.Gate
-// does not exist, and neither does the abort on a change of authority, which
-// must come before any daemon key (doc.go).
+// A Service belongs to one installed authority. Its owner sets Config.Current
+// and, when the authority changes, calls Supersede, closes the service and
+// opens the next one over the same log (daemoncli/snapshotserve.go).
 type Service struct {
 	m      *Machine
 	now    func() time.Duration
 	report func(error)
 
 	lock chan struct{} // guards m, failed and driving
+	// superseded refuses new barriers: Supersede ended the service's authority.
+	superseded bool
 	// driving marks a machine call of the driver.
 	driving bool
 	// failed are the pins whose last install failed; retried by the driver.
@@ -129,6 +132,9 @@ func (s *Service) BarrierRequest(ctx context.Context, request, allowlist []byte)
 		return admin.SnapshotBarrierStatus{}, err
 	}
 	defer s.release()
+	if s.superseded {
+		return admin.SnapshotBarrierStatus{}, refuse(RefuseAuthorityChanged, "the service's authority was replaced")
+	}
 	if len(s.failed) > 0 { // retried by the driver only between barriers
 		return admin.SnapshotBarrierStatus{}, refuse(RefuseBusy, "the pins of an earlier set are not installed yet")
 	}
@@ -174,6 +180,34 @@ func (s *Service) BarrierRelease(ctx context.Context, set string, abort bool) (a
 		return s.m.Status(id)
 	}
 	return st, err
+}
+
+// Supersede ends the service's authority: no barrier starts any more, and the
+// running one ends with ABORTED(transition), cutting a gate close or a
+// capture short. It returns nil once that record is durable (or no barrier
+// was running) and an error otherwise; the caller then retries it, and only
+// after nil closes this service and opens the next one over the same log.
+// ctx bounds the wait for the machine, not the record. Until Supersede
+// returns, Config.Current alone keeps a barrier from completing.
+func (s *Service) Supersede(ctx context.Context) error {
+	s.preempt(1)
+	defer s.preempt(-1)
+	select {
+	case s.lock <- struct{}{}:
+	case <-ctx.Done():
+		return fmt.Errorf("barrier: a step still runs: %w", ctx.Err())
+	}
+	defer s.release()
+	s.superseded = true
+	if s.m.active == nil {
+		return nil
+	}
+	err := s.m.abort(context.WithoutCancel(ctx), s.m.active.st, snapshot.ReasonTransition)
+	if errors.Is(err, errPins) {
+		s.report(err) // the abort is durable; the next service needs the pins
+		return nil
+	}
+	return err
 }
 
 // preempt counts a waiting abort and ends the running step; while one
@@ -283,6 +317,13 @@ func (s *Service) advance() bool {
 		return s.run.Err() == nil // an admin call holds the machine: retry
 	}
 	defer func() { <-s.lock }()
+	if s.m.active == nil { // before a pending reopen: pins, then admission
+		for set, pins := range s.failed {
+			if err := (servicePins{s}).SetPins(set, pins); err != nil {
+				s.report(err)
+			}
+		}
+	}
 	if s.m.active != nil || s.m.ReopenPending() {
 		s.driving = true
 		_, err := s.m.Advance(context.WithoutCancel(s.run))
@@ -292,13 +333,6 @@ func (s *Service) advance() bool {
 			s.report(err)
 		}
 		s.publish()
-	}
-	if s.m.active == nil {
-		for set, pins := range s.failed {
-			if err := (servicePins{s}).SetPins(set, pins); err != nil {
-				s.report(err)
-			}
-		}
 	}
 	return s.m.active != nil || s.m.ReopenPending() || len(s.failed) > 0
 }

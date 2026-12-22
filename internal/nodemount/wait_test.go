@@ -153,7 +153,7 @@ func TestOverrunWithoutADriverIsNotProven(t *testing.T) {
 				t.Fatal(err)
 			}
 			w := r.last()
-			if !w.Overrun || !w.OverrunUnproven || w.UpperBound || w.Attempts != 2 || w.Unattended < 19*time.Second || w.Unattended > 20*time.Second {
+			if !w.Overrun || !w.OverrunUnproven || w.UpperBound || w.Attempts != 2 || w.Unattended != 20500*time.Millisecond {
 				t.Fatalf("wait %+v", w)
 			}
 		})

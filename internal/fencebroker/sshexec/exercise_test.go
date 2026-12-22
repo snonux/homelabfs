@@ -2,8 +2,10 @@ package sshexec
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"git.buetow.org/homelabfs/internal/fencebroker/filestore"
 	"os"
 	"path/filepath"
 	"strings"
@@ -99,6 +101,33 @@ func TestExerciseDryRunThenApply(t *testing.T) {
 	}
 	if err := r.exercise(SystemClock{}, "-apply", "-evidence", r.file("ev")); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("evidence reused: %v", err)
+	}
+}
+
+// The dry run rechecks the live guest: one that restarted, or is gone, since
+// its enrolment must not be reported as matching.
+func TestDryRunRefusesAChangedProcess(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(*cliRig)
+		want   string
+	}{
+		"other start": {func(r *cliRig) { r.put("lstart", "Tue Dec 22 10:11:13 2026\n") }, "changed since enrolment"},
+		"other pid": {func(r *cliRig) {
+			r.tamper = func(_, reply string) string { return strings.Replace(reply, "\nstate=4242\n", "\nstate=4343\n", 1) }
+		}, "changed since enrolment"},
+		"stopped": {func(r *cliRig) { r.put("vms/hfs-test0", stoppedRow) }, `"start" reported 0 times`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newCLI(t)
+			r.preflight()
+			c.change(r)
+			err := r.exercise(SystemClock{})
+			if !errors.Is(err, ErrPreflight) || !strings.Contains(err.Error(), c.want) || r.out.Len() != 0 {
+				t.Fatalf("err %v, output %q", err, r.out.String())
+			}
+			r.wantNoStop()
+		})
 	}
 }
 
@@ -233,5 +262,31 @@ func TestExerciseIgnoresALatePositiveReply(t *testing.T) {
 	}
 	if err := r.exercise(c, "-apply", "-evidence", r.file("ev")); !errors.Is(err, ErrUnknownOutcome) || !late {
 		t.Fatalf("err %v, late reply seen: %v", err, late)
+	}
+}
+
+// The check reports every finding, fails when one does and changes nothing.
+func TestStoreCheckCommand(t *testing.T) {
+	var out bytes.Buffer
+	c := cli{out: &out, host: filestore.Host{
+		Mount:      func(string) (filestore.Mount, error) { return filestore.Mount{}, errors.New("no dataset") },
+		Properties: func(context.Context, string, []string) (map[string]string, error) { return nil, errors.New("no zfs") },
+	}}
+	dir := t.TempDir()
+	if err := c.run(t.Context(), []string{"store-check", "-store", dir, "-copy", dir + "/copy"}); !errors.Is(err, filestore.ErrInstall) {
+		t.Errorf("empty directory: %v", err)
+	}
+	for _, line := range []string{"FAIL  store: directory guard: ", "FAIL  copy: root directory: ", "FAIL  store: own dataset (): no dataset", "FAIL  records: readable: "} {
+		if !strings.Contains(out.String(), line) {
+			t.Errorf("no %q in:\n%s", line, &out)
+		}
+	}
+	if names, err := os.ReadDir(dir); err != nil || len(names) != 0 {
+		t.Errorf("created %v, %v", names, err)
+	}
+	for _, args := range [][]string{{"store-check"}, {"store-check", "-store", dir}, {"store-check", "-store", dir, "-copy", dir, "-install"}} {
+		if err := c.run(t.Context(), args); err == nil || errors.Is(err, filestore.ErrInstall) {
+			t.Errorf("%q: %v", args, err)
+		}
 	}
 }

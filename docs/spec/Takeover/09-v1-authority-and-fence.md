@@ -4,7 +4,8 @@
 > lines 3572-4001 of the old single file, moved unchanged except rebased links
 > (task v55). **When:** for the fixed-owner v1 appendix: authority scope,
 > explicit serving authority and the native-vm-stop-v1 fence policy (SN18,
-> SN19, and the SSH executor and enrolment of s15). **Sections:** Appendix: scoped fixed-owner v1 design and evidence;
+> SN19, the SSH executor and enrolment of s15, and the remaining slices
+> of 8b5; its store is in [Fence broker store](../Fence-store.md)). **Sections:** Appendix: scoped fixed-owner v1 design and evidence;
 > Authority and transition scope; Explicit serving authority; no clock lease
 > assumption; Approved isolated fence policy: native-vm-stop-v1. This summary
 > is not normative; the text below decides.
@@ -25,8 +26,8 @@ Exception: the controller rules that
 Status: design contract for `eq3`, 2026-10-28. Paul approved the narrow graceful
 native VM-only `native-vm-stop-v1` fence policy below. Policy approval does not
 authorize installation, a VM lifecycle window or a disruptive test run.
-The controller is unimplemented. The fence broker's machine, codecs and SSH
-executor exist as code that nothing runs; no attestation was ever made on a
+The controller is unimplemented. The fence broker's machine, codecs, SSH
+executor and file store exist as code that nothing runs; no attestation was ever made on a
 host. The bounded
 `gq3` model below complements `fq3` normal commitment; wider unmodeled protocol
 obligations and `lv3` implementation/validation remain gates. This
@@ -353,7 +354,7 @@ Decided 2026-12-13 under the owner's delegation; the owner may override.
 `internal/fencebroker` implements this machine over an `Executor` interface
 (graceful stop, supervisor observation) and a `Store` interface. The SSH
 executor and enrolment preflight are [s15](#ssh-executor-and-enrolment-s15);
-the file store is open. It grants no lab action.
+the file store is [8b5](#file-store-8b5). It grants no lab action.
 
 **Admission.** Before any durable action the broker refuses: any profile other
 than native direct-FUSE (shared canary, Rocky/9p probe and guest-plus-host are
@@ -388,7 +389,9 @@ as a new action with its own 120 s window and three attempts; the policy's "at
 most three transport attempts inside the same overall action window" therefore
 bounds one request, not the target. The owner may instead require UNKNOWN to
 block the launch until manual review. Ed25519 is deterministic, so re-signing at OBSERVED after a
-restart produces the same bytes; at most one attestation exists per operation.
+restart produces the same bytes. An operation has at most one attestation, unless
+the store was put back behind it ([limit](../Fence-store.md#external-tombstone-copy)):
+nobody may use the ordinal for order or against replay.
 An ordinal allocated at OBSERVED whose state write was lost to a crash is
 skipped on resume, so ordinals are strictly increasing but may have gaps.
 Executor calls must return by their deadline: the broker discards late replies
@@ -430,8 +433,8 @@ attestations bound to the earlier revision stop verifying; the run records its
 close before any rejoin. A missing or corrupt tombstone for a VM with a guarded
 operation is a manual incident: admission and the guard step refuse with an
 incident audit record instead of writing a fresh tombstone. The policy's
-external evidence copy of the tombstone is open; this machine keeps only the
-host-local store copy.
+external evidence copy of the tombstone is specified in
+[Fence broker store](../Fence-store.md#external-tombstone-copy).
 
 ### SSH executor and enrolment (s15)
 
@@ -452,7 +455,9 @@ line. Everything else is no answer, which is never evidence about the VM.
 **Launch identity.** Name, VM UUID, config digest, host boot (`kern.boot_id`,
 never a clock), bhyve pid and process start, the run's launch UUID and the
 enrolled launch guard. The helper checks all of them against the live host,
-under `lockf`, before each `vm stop`. Each counted attempt runs at most one
+under `lockf`, before each `vm stop`. `/zroot`, `/zroot/bhyve`, the datastore
+and the guest's directory must be real directories owned by root, like the
+configuration file: their owner could replace what is below. Each counted attempt runs at most one
 `vm stop`; vm-bhyve 1.7.5 sends SIGTERM twice within it, one second apart.
 
 Limits of that check, until a launch guard exists:
@@ -495,9 +500,45 @@ that yet; the path uses only f3's own SSH, but this stays open.
 `Executor` refuses such an enrolment. An enrolment that claims a guard is
 refused by the host on every call, unless the guard is the host's own. So by the restart-inhibition row above
 the policy stays unavailable. The exercise may run without the guard; its
-result always says `fence_proof: false`. The guard, the file store with the
-external tombstone copy, the collateral inventory, the partition demonstration
-and the broker process remain open.
+result always says `fence_proof: false`. What remains open is listed in
+[Remaining slices](#remaining-slices-of-8b5).
+
+### File store (8b5)
+
+The file store, the checks between its records, the external tombstone copy, the
+reader for other processes and the installation check are in
+[Fence broker store](../Fence-store.md). No command opens the store for writing
+and the daemon does not import it.
+
+### Remaining slices of 8b5
+
+In this order. Nothing here can yield a fence proof before slice 5, because
+`sshexec.New` refuses without a launch guard. Installation check, incident
+procedure, external copy and reader (lb5) exist as code and documents only.
+
+1. **Store on FreeBSD:** `flock`, directory `fsync` and the kill tests on ZFS,
+   and `store-check` against real datasets. No VM is started or stopped.
+2. **Installation on f3** by the [runbook](../../lab/Fence-store.md), if f3 has a
+   second pool. `/var/db` may belong to a boot environment (f3 not checked).
+3. **Way back after a damaged store.** Until then the enrolled guests stay
+   unavailable for this policy.
+4. **Local helper call.** The broker runs beside its store on f3, where an `ssh`
+   child's command line would name the guest and be counted as the guest.
+5. **Launch guard** on every launch path.
+   - Order: take the helper's `lock` and an exclusion that keeps the broker from
+     writing; then `filestore.Read`; then `PermitLaunch`; then launch; release
+     only when the new bhyve is visible to the helper. A read made before the
+     exclusion is worthless.
+   - Only nil from `fencebroker.PermitLaunch` is a permission. The broker decides
+     with the same function. Nil from `ReadGuard` or `CheckRecords`, or reading
+     only `guard/<vm>`, is none.
+   - Any error refuses, `ErrBusy` included.
+   - A VM outside the allowlist is refused, so a mistyped UUID never looks like a
+     VM that was never fenced. `PermitLaunch` does this.
+6. **Collateral** inventory, then the controller **Authorizer**.
+7. **Takeover side:** how it gets the result of `filestore.Read` from f3.
+8. **Broker process,** off by default, then the lab evidence: the exercise and
+   management access under a guest partition.
 
 ### Profiles and reserved decisions
 

@@ -12,19 +12,18 @@
 //
 // A deadline expiry, an operator or transition abort and a refused hold-ack
 // write kind 24 ABORTED and reopen the gate; they never drop pins. A timeout
-// never releases. A restart never resumes a gate: Open writes ABORTED with
-// reason restart for every set without a terminal record, reopens admission
-// (the gate may have outlived the machine), captures nothing, and reinstalls
-// every set's pins by the pin rule (snapshot.Pins). So a crash at any step
+// never releases. A restart never resumes a gate: Open reinstalls
+// every set's pins by the pin rule (snapshot.Pins), writes ABORTED with reason
+// restart for every set without a terminal record, then reopens admission (the
+// gate may have outlived the machine), and captures nothing. So a crash at any step
 // boundary resumes without a second capture or an early release, and an
 // interrupted set stays pinned until a kind 26 release.
 //
-// Service runs the machine for the admin socket (W10): off by default and
-// built by no daemon command. The serving path and the lab do not use it.
-// Gate stands in for the I6-equivalent closure gate, which no merged code
-// implements. No daemon key may enable a Service before it aborts with reason
-// transition when the authority changes: Conflict is read only at B0, so a
-// held barrier could otherwise end as RELEASED after a promotion. Log stands
-// in for A's stream; the predecessor-stream scan of a successor A is not
-// implemented (one Log per closure).
+// Service runs the machine for the admin socket (W10), for one installed
+// authority. A change of authority ends the running barrier with reason
+// transition (Config.Current, Service.Supersede). replication-serve builds one
+// with all_origin_snapshot_holder, off by default (9b5): Gate is
+// normalnode.SnapshotGate there. Log stands in for A's stream; the
+// predecessor-stream scan of a successor A is not implemented (one Log per
+// closure and node).
 package barrier

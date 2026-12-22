@@ -70,7 +70,7 @@ const (
 	PointAck       Point = "ack"       // first kind 25 durable
 	PointReleased  Point = "released"  // kind 24 RELEASED durable, gate not reopened
 	PointAborted   Point = "aborted"   // kind 24 ABORTED durable, gate not reopened
-	PointRecovered Point = "recovered" // restart abort durable, pins not reinstalled
+	PointRecovered Point = "recovered" // restart abort durable, gate not reopened
 )
 
 // AllPoints are the barrier step boundaries (PointRecovered is Open's own).
@@ -85,7 +85,11 @@ var ErrCrash = errors.New("barrier: simulated crash")
 // this A (it must be Authority.Sequencer), Holder the hold tool identity the
 // approved plan names. Now is A's monotonic clock. Conflict, when set,
 // reports a transition, loss, emergency, membership change or trim lease
-// holding the closure. Crash is the simulator hook.
+// holding the closure; it is read at B0 only. Current, when set, reports why
+// Authority no longer holds. It is read at every step, at every hold-ack and
+// right before CUT and RELEASED are written; an error ends the barrier with
+// ABORTED(transition), so no set completes after the authority changed.
+// Crash is the simulator hook.
 type Config struct {
 	Authority record.NormalAuthority
 	Creator   record.Launch
@@ -95,6 +99,7 @@ type Config struct {
 	Pins      Pinner
 	Now       func() time.Duration
 	Conflict  func() error
+	Current   func() error
 	Crash     func(Point) bool
 }
 
@@ -143,10 +148,12 @@ type Machine struct {
 	stepped  func() // set by Service: called after every step of Advance
 }
 
-// Open replays the log, ends every set that has no terminal record with
-// ABORTED(restart), reopens admission when the log holds any set, and
-// reinstalls every set's pins. It never gates or captures. A failed reopen
-// stays pending (ReopenPending).
+// Open replays the log, reinstalls every set's pins, ends every set that has
+// no terminal record with ABORTED(restart) and then reopens admission when the
+// log holds any set. It never gates or captures. When the pins or a record
+// fail, Open fails with the gate as it found it: the caller keeps admission
+// and retention stopped and retries. A failed reopen stays pending
+// (ReopenPending).
 func Open(ctx context.Context, log *Log, cfg Config) (*Machine, error) {
 	h, err := record.NormalAuthorityHash(cfg.Authority)
 	if err != nil {
@@ -178,6 +185,11 @@ func (m *Machine) sortedSets() []record.UUID {
 }
 
 func (m *Machine) recover(ctx context.Context) error {
+	// Pins come first: they follow from the CUT record alone, and nothing may
+	// be trimmed or admitted before they are held.
+	if err := m.installAllPins(); err != nil {
+		return err
+	}
 	for _, set := range m.sortedSets() {
 		st := m.sets[set]
 		if st.terminal != nil {
@@ -194,9 +206,13 @@ func (m *Machine) recover(ctx context.Context) error {
 	// just now or by one whose reopen was still pending.
 	m.reopen = len(m.sets) > 0
 	_ = m.reopenGate(ctx) // a failure stays pending and is retried
+	return nil
+}
+
+func (m *Machine) installAllPins() error {
 	for _, set := range m.sortedSets() {
 		if err := m.installPins(set); err != nil {
-			return err
+			return fmt.Errorf("barrier: pins of set %s: %w", set, err)
 		}
 	}
 	return nil

@@ -1,0 +1,148 @@
+# CSI deployment manifests
+
+> **What:** the manifests in `deploy/csi/`, never applied, and what they still need.
+> **When:** before you change them or build the command that they start.
+> **Sections:** decisions, the node service, what the command must provide, the
+> canary PVs, checks.
+
+Part of [CSI](CSI.md) (task `wa5`). The manifests are in `deploy/csi/`.
+**Never applied, and they cannot work yet:** the command `homelabfs-csi`, its
+image and the host API's backend do not exist. This document says what the task
+that builds the command must provide. `deploy/csi` has a test that ties this
+document and the manifests together. Nothing here grants an installation; use
+waits for the NFS guest gate (`b55`).
+
+| File | Holds |
+|---|---|
+| `driver/namespace.yaml` | The driver's own namespace, `homelabfs-csi` |
+| `driver/csidriver.yaml` | The `CSIDriver` object ([why these values](CSI.md#roles)) |
+| `driver/rbac.yaml` | Two service accounts without any right |
+| `driver/config.yaml` | Workers with their host's API address; the views |
+| `driver/controller.yaml`, `driver/node.yaml` | Deployment and DaemonSet |
+| `canary/namespace.yaml`, `canary/volumes.yaml` | Example: one run's namespace and two static PVs with their claims |
+| `example.env` | The variables with documentary values that cannot work |
+
+`${NAME}` is a variable; `envsubst` fills it from the environment. There is no
+StorageClass, no provisioner and no Secret.
+
+## Decisions
+
+Defaults taken under Paul's standing rule, each the narrowest that works:
+
+- **Two namespaces.** Pod Security is set per namespace, and the node pod needs
+  host paths. So the driver has its own (`privileged`), and each canary run has
+  one with `restricted`. A run's pods cannot use the driver's service accounts.
+- **No API rights.** With static PVs and `attachRequired: false` there is no
+  provisioner, attacher or resizer. The registrar speaks only to kubelet. So
+  there is no Role or binding, and no pod mounts a token. A sidecar that needs a right
+  must bring exactly that right.
+- **No Secret.** Each worker has its own certificate, and all pods of a DaemonSet
+  mount the same Secret: every worker would hold every worker's key. So key and
+  certificate are files on the guest that only root can read, placed there by the
+  administrator. How they are renewed is open.
+- **Opt-in nodes.** Pods run only on nodes that an administrator labelled
+  `homelabfs.buetow.org/canary=true`. `OnDelete` lets them decide when a node
+  gets a new version.
+- **The controller has no caller.** Kubernetes calls it only through sidecars that
+  are absent here. It is deployed because the [roles](CSI.md#roles) name it; the
+  node service makes the same checks again. Leaving it out loses nothing today.
+
+## The node service
+
+The mount library works only in the guest's root mount and network namespaces and
+its initial PID namespace, and its mount children must survive the driver. A
+container has a mount namespace of its own, and the runtime kills every process
+in the pod's cgroup when the pod stops. So the pod does not contain the driver:
+
+1. `node-launch` copies its own binary to the guest, under a name with its
+   SHA-256, and looks up its worker by the node's name. An unknown node is an error.
+2. It stops every unit `homelabfs-csi-node-*.service` that an earlier launcher
+   left, and waits until each is gone: two drivers cannot share the state directory.
+3. Over the system bus it asks the guest's systemd (`StartTransientUnit`) for a
+   new unit `homelabfs-csi-node-<random>.service` that runs `homelabfs-csi node`.
+   systemd gives it the guest's own namespaces and **a cgroup outside the pod's**.
+4. `KillMode=process` and `SendSIGKILL=no`: stopping the unit signals the driver
+   only. Its mount and umount children stay in the unit's cgroup and go on, and
+   the next driver joins them through their lock files. `OOMPolicy=continue` keeps
+   a killed child from ending the driver.
+5. It waits. On `SIGTERM` it stops the unit and waits for the driver's end. When the
+   unit ends by itself it exits with an error, and kubelet starts it again.
+
+If the launcher is killed, the driver goes on until the next launcher or an
+administrator stops the unit. That loses no mount.
+
+**This is a design from the documentation of systemd, not a result.** Nobody has
+run it on Rocky. Open, for the task that builds the command: that a child survives
+the stop of the pod and of the unit (test with a blocked `mount`); that
+systemd accepts root without capabilities on the bus; the SELinux types (`spc_t`
+for the pod, and the label that the copied binary gets), together with gate G7;
+where the driver's log goes besides the guest's journal.
+
+**The pod is not a sandbox.** It has no privileged flag, no host namespace and no
+capability, but whoever can start units on the guest is root there. The
+flags only keep accidents small. Protection is that nobody but the administrator can
+create pods in the driver's namespace.
+
+## What the command must provide
+
+The test reads this block. A change here without the manifests, or the other way
+round, fails.
+
+```json contract
+{
+  "command": "/homelabfs-csi",
+  "controller": ["controller", "--endpoint=unix:///run/homelabfs-csi/csi.sock", "--views=/config/views.json"],
+  "node-launch": ["node-launch", "--node=$(NODE_NAME)", "--nodes=/config/nodes.json", "--install-dir=/guest-libexec"],
+  "registrar": ["--csi-address=/plugin/csi.sock", "--kubelet-registration-path=/var/lib/kubelet/plugins/csi.homelabfs.buetow.org/csi.sock"],
+  "node": ["node", "--endpoint=unix:///var/lib/kubelet/plugins/csi.homelabfs.buetow.org/csi.sock", "--cluster=CLUSTER", "--worker=WORKER", "--host-api=HOST_API", "--credentials=/etc/homelabfs-csi", "--state=/var/lib/homelabfs-csi"],
+  "unit": {"Name": "homelabfs-csi-node-RANDOM.service", "KillMode": "process", "SendSIGKILL": "no", "Restart": "no", "OOMPolicy": "continue", "TimeoutStopSec": "60"},
+  "host_paths": {
+    "/run/dbus": "node-launch: the guest's system bus",
+    "/usr/local/libexec/homelabfs-csi": "node-launch: installed binaries",
+    "/var/lib/kubelet/plugins/csi.homelabfs.buetow.org": "registrar: the driver's socket",
+    "/var/lib/kubelet/plugins_registry": "registrar: kubelet's registration directory"
+  },
+  "images": {
+    "DRIVER_IMAGE": "homelabfs-csi: this command alone, statically linked, for linux/amd64",
+    "REGISTRAR_IMAGE": "csi-node-driver-registrar of kubernetes-csi; the version is chosen when it is first used"
+  }
+}
+```
+
+- **Images** are named by digest, never by tag.
+- **`node`** gets its flags from `node-launch`, not from a manifest. `CLUSTER`,
+  `WORKER` and `HOST_API` come from `nodes.json`. The address of `--host-api` is also the
+  only NFS server that it mounts from. The API's port is open. The client accepts
+  private addresses only, so the example's `192.0.2.10` is refused.
+- **`/etc/homelabfs-csi`** on the guest has `node.crt`, `node.key` and
+  `host-ca.crt`: owned by root, mode 0700 for the directory and 0600 for the key.
+  `node` refuses anything wider. No pod mounts it.
+- **`/var/lib/homelabfs-csi`** on the guest, mode 0700, has `mounts` (the mount
+  library's records) and `intents` ([state directory](CSI-driver.md#state-directory)).
+- **`nodes.json`** is `{"cluster", "nodes": [{"node", "worker", "host_api"}]}`, and
+  **`views.json`** is `{"views": [{"volume", "view", "read_only", "subtree"}]}`. Unknown
+  fields and doubled entries are errors.
+- The guest filter check ([open](CSI-driver.md#the-guest-filter-check)) has to exist
+  before `node` may stage anything.
+
+## The canary PVs
+
+One PV and one claim per view, bound to each other by name in both directions.
+`Retain`, an empty `storageClassName` (so no default class applies), no mount
+options, no attributes, no `fsType`, RWO only. The test passes each PV to the
+driver's own validation. Names follow the
+[canary mapping](../Canary-volumes.md#identity-derivation-and-durable-manifest).
+
+## Checks
+
+`go test ./deploy/csi` needs no network, no cluster and no other tool. It fills in the variables
+and checks every object against the schemas of Kubernetes v1.36.5, the version of
+the canary cluster. Unknown fields are errors. It also checks references between
+objects, the exact rights, Secrets, StorageClasses, names and addresses.
+
+The schemas (`testdata/k8s-schema.json`) are cut from Kubernetes' own OpenAPI file by
+`testdata/extract_schema.py`, which names the source and its hash. They are under the
+Apache License 2.0. A schema does not say everything that an API server checks. So on 2026-12-22 the
+rendered objects also went once, by hand, through the validation code of Kubernetes
+v1.36.5: no errors. The Deployment meets Pod Security `restricted`; the node pod is
+refused by `baseline`, for its host paths and SELinux type only.

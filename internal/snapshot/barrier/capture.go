@@ -13,8 +13,12 @@ import (
 // ClosureCapturer is the production Capturer: View supplies the committed
 // durable view of the closure at the gate, and checkpoint/closure.Capture
 // builds and verifies the checkpoint (Verify and VerifyFrames) from it.
+// Publish stores the encoded manifest under its digest; it returns only once
+// the manifest is durable, because CUT then names it. Without Publish the
+// caller keeps the manifest itself.
 type ClosureCapturer struct {
-	View func(ctx context.Context, closure record.UUID) (closure.View, closure.Meta, error)
+	View    func(ctx context.Context, closure record.UUID) (closure.View, closure.Meta, error)
+	Publish func(ctx context.Context, digest record.Hash, manifest []byte) error
 }
 
 // Capture captures the closure's checkpoint and derives the CUT values.
@@ -30,7 +34,18 @@ func (c ClosureCapturer) Capture(ctx context.Context, id record.UUID) (Capture, 
 	if err != nil {
 		return Capture{}, err
 	}
-	return FromCheckpoint(m)
+	out, err := FromCheckpoint(m)
+	if err != nil || c.Publish == nil {
+		return out, err
+	}
+	raw, err := record.EncodeClosureCheckpoint(m)
+	if err == nil {
+		err = c.Publish(ctx, out.Checkpoint, raw)
+	}
+	if err != nil {
+		return Capture{}, fmt.Errorf("barrier: publish the checkpoint: %w", err)
+	}
+	return out, nil
 }
 
 // FromCheckpoint derives the CUT values of a verified closure checkpoint:

@@ -129,6 +129,26 @@ native reads, whose backoff applies in every build. Measured 2026-12-06,
   asserted in every build, and plain `go test` (or `HFS_RACE_FULL=1` under
   `-race`) still asserts the measured budget.
 
+Task kb5 did the same for `internal/fencebroker`.
+`TestNoSingleFileChangePermitsMore` removes, swaps and rolls back every single
+broker record at every recorded state (125 states, 36,627 changes, 22 questions
+each). The whole table runs in plain `go test`, which fails if a state or change
+goes missing, so **a change to this package needs the plain run as well as
+`-race`**. A race run compares only the six states after an answer, in memory
+and over files, and logs how many it skipped: the broker answers one call at a
+time, so the table proves record rules, not freedom from data races.
+
+```sh
+go test -count=1 -run '^TestNoSingleFileChangePermitsMore$' -v ./internal/fencebroker
+HFS_RACE_FULL=1 go test -race -count=1 -timeout 55m ./internal/fencebroker   # whole table
+```
+
+Measured 2026-12-22 on 4 CPUs, whole package: `-race` 14 s, and 44 s beside 12
+busy processes (before: 90 s alone, 325-334 s beside other work); plain 13 s;
+`HFS_RACE_FULL=1` 59 s. With the store copy tests of lb5 the `-race` run takes
+30 s, and 62 s beside 12 busy processes. Questions that only read share one broker and no store
+is copied, which is most of the gain and drops nothing.
+
 ## One full `-race` run per change (task 445)
 
 Measured `-race` times of the two slowest packages:
@@ -536,7 +556,9 @@ click from the part. The parts table gives the old line ranges for line
 citations. The parts folder gets one indented line under the doc in
 `docs/Index.md` (`SPLITS` in `doc_index.py`), with the number of parts and
 their size classes; the doc's Parts table says what each part holds. The split's config is in
-`split_doc.py`; remove the doc from `oversized-docs.txt` in the same change.
+`split_doc.py` (a doc that is mostly prose before its first `##` sets `keep`
+and names its parts' `topics`; the parts of a history doc stay under its
+history entry, without a line of their own); remove the doc from `oversized-docs.txt` in the same change.
 
 `check_doc_size.py` and `doc_index.py` consider only Markdown files git
 tracks (`git ls-files`), so untracked local agent worktrees under
@@ -558,6 +580,9 @@ move of the old README status entries into `docs/status-log/`;
 `split_doc.py verify` re-proves every split (byte-identical text, old anchors,
 links of every doc that cites it) and `summary_blocks.py verify` that the v55
 summary blocks were pure insertions. These three need old commits, so they
-are run by hand, not in CI.
+are run by hand, not in CI. They prove a move, not today's text: once moved
+text is edited they fail on main, so run them in a `git worktree` at the
+commit of the move: `d6e71f7d` for the status log, `edac42d2` for the summary
+blocks, `61b6de26` for the splits of 2026-12-17.
 
 CI may build artifacts, lint the runner, and prepare test plans. Any job that runs either integration stage or live smoke stage is started by hand for one reviewed plan. There are no scheduled unattended runs of these suites.
