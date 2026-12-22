@@ -5,7 +5,7 @@
 > change what an own stream accepts, or what a trim leaves behind.
 > **Sections:** Room (classes, what a slot owes, proof, limits, what callers
 > get), Resync install at the bounds, Receiver on a trimmed own stream, What is
-> removed, Superseded resync stages, Default path, Not done. Not normative; the text below decides.
+> removed, Anchor compaction, Superseded resync stages, Default path, Not done. Not normative; the text below decides.
 
 Part of [W3 daemon retention](Checkpoints-W3-daemon-retention.md), first slice,
 2026-12-22: what keeps a trimmed stream inside its bounds, and what is removed
@@ -166,8 +166,9 @@ checkpoint.
 
 `InstallResync` returns `ErrLimit` before it writes when the copy already holds
 the maximum number of anchors, or when its short seal would be one seal more
-than the opener accepts. The copy stays usable and opens as before. Until
-anchors can be compacted, such a copy cannot be resynced in place.
+than the opener accepts. The copy stays usable and opens as before. A copy at
+the anchor bound cannot be resynced in place until a release of it was trimmed
+and its anchors compacted (Anchor compaction); copies are not trimmed yet.
 
 ## Receiver on a trimmed own stream
 
@@ -187,6 +188,7 @@ per lifetime, after each pass that called `Trim`, and after a failed cleanup.
 | Files | Removed when | Kept |
 |---|---|---|
 | `reclaim-<lease>` intents | nothing is left below the authoritative RELEASE anchor, and the intent's release frame is older than that anchor's | the intents of the current anchor's release; torn, renamed or foreign files; intents of another stream or origin journal |
+| anchors `a<index>.anchor` below the authoritative one | it is a RELEASE anchor and nothing else is left below it (Anchor compaction) | all, while a lower instance or a remnant is left |
 | `origin-spool-v3/tmp-<lease>-release` and `-anchor` | always: every earlier trim is settled, because the source was opened or reopened after it | every other name, so also the files of a resync install, which may be running (see below) |
 
 - An intent is evidence and never permission, and nothing reads one to decide.
@@ -202,6 +204,31 @@ per lifetime, after each pass that called `Trim`, and after a failed cleanup.
 - One trimmer per backend: a second loop on the same spool could lose a file
   in use. `RetentionOptions` states it. Copy trims, when added, must run on the
   same goroutine.
+
+## Anchor compaction
+
+A trim leaves one anchor per release, and the opener accepts at most 4096.
+`OriginSource.CompactAnchors`, called by the cleanup above, unlinks those below
+the authoritative one, so the bound no longer counts releases.
+
+- **Why they can go.** A lower anchor explains which files may be missing below
+  the next one. When no instance and no remnant is left there, the authoritative
+  anchor alone explains the whole gap. Nothing else reads a lower anchor of a
+  RELEASE-anchored stream: the sender, the receiver and the trim start at the
+  authoritative one.
+- **Crash.** The opener accepts every subset of them
+  (`TestCompactAnchorsEverySubsetOpens`), so the order does not matter and one
+  directory sync at the end is enough.
+- **Failed sync.** The names are gone but a crash can bring them back. They
+  count against the bound until a later sync worked; otherwise the next anchor
+  could be number 4097 after a crash, and the stream would not open.
+- **RESYNC on top.** Nothing goes. A copy whose install is not published yet
+  reports the position before it from the lower anchors, and only the receiver
+  knows whether it is published. So 4096 resyncs of a copy without one trim of
+  it still end in `ErrLimit`.
+- The source stays usable after a failure; the loop reports it in
+  `Cleanup.Err` and tries again in the next pass. Only a trim that needs an
+  anchor beyond the bound waits for it (`ErrAnchors`).
 
 ## Superseded resync stages
 
@@ -252,7 +279,7 @@ which is 1 without an anchor. The changed error handling at the hard bound
 ## Not done
 
 1. A caller for `RetireResync`: it comes with the wiring of resync itself.
-2. Anchor compaction: a stream still stops being trimmed after 4096 anchors.
+2. Compaction of the anchors of a copy with a RESYNC anchor on top.
 3. A replica floor in the v1 local trim: one more `storage.FloorHolder`. It
    needs a mapping from v1 journal frames to replicated v3 frames, which does
    not exist yet.

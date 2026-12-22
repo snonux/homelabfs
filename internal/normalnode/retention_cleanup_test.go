@@ -9,6 +9,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/retention"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -197,4 +198,36 @@ func TestRetentionOneUndischargedRelease(t *testing.T) {
 	f.leases.set(func(l *gcLeases) { l.onVerify, l.edit = nil, nil })
 	f.replicas[id(4)].offline.Store(false)
 	waitGC(t, n, func(o RetentionObservation) bool { return o.Trims == 1 })
+}
+
+// The loop goes on past the anchor bound, and a failed compaction is reported,
+// holds up no other trim and is retried (task ib5).
+func TestRetentionCompactsAnchors(t *testing.T) {
+	limit := gcLimits
+	limit.Anchors = 2
+	f := newGCFixtureLimits(t, 8, 7, limit)
+	f.disk.failAnchorUnlink.Store(true)
+	n := f.start(t)
+	next := func(trims int) {
+		t.Helper()
+		waitGC(t, n, func(o RetentionObservation) bool { return o.Trims == trims })
+		f.write(3)
+		f.leases.set(func(l *gcLeases) { l.cover = nextSeq(f.src) - 2 })
+	}
+	next(1)
+	next(2)
+	waitGC(t, n, func(o RetentionObservation) bool {
+		return o.Trims == 2 && errors.Is(o.Err, retention.ErrAnchors) && errors.Is(o.Cleanup.Err, errInjected)
+	})
+	f.disk.failAnchorUnlink.Store(false)
+	for i := 3; i <= 5; i++ {
+		next(i)
+	}
+	waitGC(t, n, func(o RetentionObservation) bool { return o.Trims == 6 && o.Cleanup.Anchors == 5 && o.Cleanup.Err == nil })
+	if err := n.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if s := openGCSourceLimits(t, f.disk, limit); len(s.Anchors()) != 1 {
+		t.Fatalf("%d anchors", len(s.Anchors()))
+	}
 }

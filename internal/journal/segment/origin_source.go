@@ -38,6 +38,7 @@ type OriginSource struct {
 	instances  int
 	maxAnchors int
 	anchors    []OriginAnchor
+	ghosts     int // anchors unlinked but not durably; see CompactAnchors
 	lower      []originSeal
 	partial    bool // see Remnant
 	reserve    bool // see ReserveRelease

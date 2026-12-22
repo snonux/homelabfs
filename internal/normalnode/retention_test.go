@@ -38,9 +38,10 @@ type gcDisk struct {
 	allow      atomic.Int64
 	unlinks    atomic.Int64
 	// failSpoolUnlink fails every unlink in the spool.
-	failSpoolUnlink atomic.Bool
-	inTrim          atomic.Bool                           // set while Exclusive runs
-	step            atomic.Pointer[func(op string) error] // runs before each mutating step of a trim
+	failAnchorUnlink atomic.Bool
+	failSpoolUnlink  atomic.Bool
+	inTrim           atomic.Bool                           // set while Exclusive runs
+	step             atomic.Pointer[func(op string) error] // runs before each mutating step of a trim
 }
 
 func (d *gcDisk) mutate(op string) error {
@@ -105,6 +106,9 @@ func (d *gcDisk) Unlink(ctx context.Context, name string) error {
 		return err
 	}
 	if d.failUnlink.Load() && d.allow.Add(-1) < 0 {
+		return errInjected
+	}
+	if strings.HasSuffix(name, ".anchor") && d.failAnchorUnlink.Load() {
 		return errInjected
 	}
 	if strings.HasPrefix(name, segment.OriginSpool+"/") {

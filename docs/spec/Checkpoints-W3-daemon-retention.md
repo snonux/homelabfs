@@ -203,7 +203,7 @@ the remnant's seal counted before a roll, and `Sender.derive` split in two
 6. Retiring superseded stages and the spool files of resync installs. Old
    reclaim intents and a trim's own spool files are done:
    [W3 cleanup](Checkpoints-W3-cleanup.md).
-7. Anchor compaction: after 4096 releases a stream is never trimmed again.
+7. Anchor compaction: done in task ib5 ([rules](Checkpoints-W3-cleanup.md#anchor-compaction)).
    `InstallResync` now checks its bounds before it writes (W3 cleanup).
 8. Room for receiver checkpoints when several own streams are full at once.
    Room for the release frame is done (W3 cleanup).
