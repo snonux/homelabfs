@@ -82,3 +82,64 @@ DRY RUN: nothing is changed (add --apply)
 DRY RUN: nothing is changed (add --apply)
 no live holder
 RESULT PASS W6
+== W6 2026-12-22T22:28:47Z apply
++ setsid unshare --mount --propagation private -- systemd-inhibit --what=shutdown --mode=block --who=hfs-nfs7 --why="NFS7 hard mount pinned" sleep infinity &
+PASS ns-up (holder 4298)
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"d3f01a22-fe56-11f1-af77-e8ff1ed7f3d7","generation":"f9d43162-c908-4e8b-b056-3421662be654","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w6 --apply
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 40 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,retry=0,timeo=30,retrans=2,noresvport 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+mount.nfs: Connection timed out
+PASS refusal-probe (mount refused, out drops 2 -> 6)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2)
+planned drill action: fail
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (first try)
++ kill -TERM 50117
+exit status 0
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/deadman.stop
++ lifetime 2 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"d3f01a22-fe56-11f1-af77-e8ff1ed7f3d7","generation":"62f54550-ba2b-4df3-9997-dd1b05335dec","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2)
+planned drill action: hold
+WATCHDOG W6 w6: no progress for 124 s (completed operations or non-JUKEBOX replies): fail
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (first try)
++ kill -TERM 50989
+exit status 0
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/deadman.stop
++ lifetime 3 (refuse-all): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/config.json --disposable-validation --refuse-all
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"d3f01a22-fe56-11f1-af77-e8ff1ed7f3d7","generation":"","logical_bytes":67108864,"fail_for_good":true,"drill_hold":false,"refuse_all":true}
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+mount.nfs: mount system call failed
+FAIL mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+W6.4: the HARD mount failed against refuse-all (expected)
++ kill -TERM 53470
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/deadman.stop
++ lifetime 4 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"d3f01a22-fe56-11f1-af77-e8ff1ed7f3d7","generation":"5d9ac4f8-62d5-4d82-8f9f-0050ac6c38cc","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (first try)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2)
++ kill -TERM 53767
+exit status 0
+G8 window: refuse-all in 30 s unless release
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (first try)
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/deadman.stop
++ kill -TERM -- -4298
+PASS ns-down
+RESULT PASS W6

@@ -28,3 +28,13 @@
 2026-12-22T22:28:10Z result W5b rc=0
 2026-12-22T22:28:15Z intent W5c
 2026-12-22T22:28:21Z result W5c rc=0
+2026-12-22T22:28:47Z intent W6
+2026-12-22T22:28:59Z intent W6-2-drill
+2026-12-22T22:29:05Z result W6-2-drill rc=0 acted=none
+2026-12-22T22:29:06Z intent W6-2-writer
+2026-12-22T22:29:17Z result W6-2-writer rc=0 acted=none
+2026-12-22T22:29:32Z intent W6-3-writer
+2026-12-22T22:31:54Z result W6-3-writer rc=0 acted=fail
+2026-12-22T22:32:13Z intent W6-5-basic
+2026-12-22T22:32:18Z result W6-5-basic rc=0 acted=none
+2026-12-22T22:32:45Z result W6 rc=0

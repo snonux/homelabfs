@@ -1,0 +1,35 @@
+== W7 2026-12-22T22:32:57Z dry run
++ stage nfs7-client.py into rocky:/var/tmp/hfs-nfs7-nfs7-20261223-r8/bin
+DRY RUN: nothing is changed (add --apply)
++ check: /var/tmp/hfs-nfs7-nfs7-20261223-r8 under /var/tmp or /run, mode 0700; /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py has SHA-256 408ab2590bd1c06d260c9fa14db78cdb5322195b95093e3affc766f223f14bdb (staged with --apply; checked then)
++ setsid unshare --mount --propagation private -- systemd-inhibit --what=shutdown --mode=block --who=hfs-nfs7 --why="NFS7 hard mount pinned" sleep infinity &
+DRY RUN: nothing is changed (add --apply)
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/deadman.stop
++ lifetime 5 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/config.json --disposable-validation
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w6 --apply
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py put --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a --file w7.bin --size 1048576
+sed: can't read docs/lab/results/20261223-nfs7-r8/W7/put.out: No such file or directory
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
++ then: restart
+W7: new lifetime after 0 s
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py verify --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a --file w7.bin --sha256 0
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
+no live holder
+DRY RUN: nothing is changed (add --apply)
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6/PASSED
+RESULT PASS W7
