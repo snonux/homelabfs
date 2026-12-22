@@ -10,7 +10,9 @@
 > more. This summary is not normative; the text below decides.
 
 Status: task `ur3`, reworked 2026-12-22 for the [local NFS guest path](../NFS-guest-path.md)
-from the 9p draft of 2026-12-13 (`SN26`). **Unimplemented.** The choices in
+from the 9p draft of 2026-12-13 (`SN26`). **Not in use.** Only the node's
+mount library exists (`internal/nodemount`, task `ua5`: mounts, identity check,
+umount rule, node records); nothing calls it. The choices in
 [Decisions](#decisions) are the defaults in force under Paul's standing rule;
 he may override each. Nothing here grants an installation, a listener, a
 credential, a VM window, a fence enrollment or a lab run. Scope is disposable
@@ -119,8 +121,23 @@ What each side can prove:
 | Fact | Who proves it | How |
 |---|---|---|
 | No successful reply leaves under the old authority | Host | The view's front-end `Revoke` returns nil, which is `Quiesced()` ([NFS4](../NFS4-result.md)). `ErrNotClosed`, a timeout or a dead socket is not a close |
-| The guest holds no mount of the view | Node service, trusted like the guest kernel | A normal umount returned success, **and** no mount namespace in the guest lists the source any more (every `/proc/<pid>/mountinfo`) |
+| The guest holds no mount of the view | Node service, trusted like the guest kernel | A normal umount returned success, **and** no mount namespace in the guest lists the view's source and port any more (`mountinfo` of every task), **and** `/proc/fs/nfsfs/volumes` has no row for them ([why](#proof-that-a-view-is-gone)) |
 | The guest's page cache is empty | Nobody | Outside the guarantee while the mount exists |
+
+<a id="proof-that-a-view-is-gone"></a>**Proof that a view is gone.** Two corrections
+from the implementation (`ua5`, 2026-12-22):
+
+- The source alone (`<address>:/`) is the same for every view of one host. The
+  port, which `mountinfo` shows as `port=P`, tells them apart. An entry of
+  that source without a port counts as a match.
+- **A umount can return success while the guest still has data to write.** On
+  Linux 6.8 a page dirtied through a mapping after the last close kept the
+  NFS superblock alive: no namespace listed the mount, and the WRITE reached
+  the server only later. Revoking the export at that point loses the page. So
+  the superblock must be gone too. While it is not, the unmount is
+  unfinished: `UNAVAILABLE`, reason `superblock-alive`. A new stage of the
+  view waits for it as well, because it would share that superblock. Not yet
+  seen on Rocky's 5.14 kernel; the check is the same there.
 
 The front-end close is enough for a **HomelabFS authority transition**
 ([Takeover P6](Takeover/08-rc01-close-and-notes.md#per-domain-close-handshake-p6)):
@@ -233,13 +250,17 @@ API. The guest uses the stock kernel and stock `nfs-utils`; rpcbind and
 rpc.statd are not needed.
 
 The mount is made in the guest's root mount namespace, so it does not depend
-on the driver pod's lifetime. A driver restart changes no mount.
+on the driver pod's lifetime. A driver restart changes no mount. The process
+that mounts must be in the guest's root mount and network namespaces and its
+initial PID namespace: otherwise `/proc` shows only some of the guest's
+mounts and superblocks. The library refuses to start anywhere else.
 
 ### Steps of `NodeStageVolume`
 
 1. Ask the host for ServingReady and the view's `Status`. Not ready:
    `UNAVAILABLE`, nothing done.
-2. Prove that no older mount of this view exists in the guest. One that
+2. Prove that no older mount of this view exists in the guest, by
+   [source, port and superblock](#proof-that-a-view-is-gone). One that
    matches the current stage record in every point of step 5 is reused
    (idempotent). Any other mount of the view goes through the umount rule
    first; if it stays, `UNAVAILABLE`.
@@ -250,7 +271,10 @@ on the driver pod's lifetime. A driver restart changes no mount.
 4. Sync the node's own record of `s`, then run `mount` as one tracked child. A
    mount attempt can block if serving stops meanwhile. After its deadline the
    call returns `DEADLINE_EXCEEDED`; the child is not killed, and a repeated
-   call joins it instead of starting a second one.
+   call joins it instead of starting a second one, also after a driver restart
+   (the child holds a file lock that the next driver finds). A mount that
+   failed, or was refused in step 5 and is gone, may be tried again under
+   the same `s`, with corrected parameters from the host.
 5. **Verify identity**: filesystem type `nfs`, source, port and options as
    requested, a device number different from the parent's, and a root inode
    number equal to the host's `fileid`. A mismatch is unmounted by the umount
@@ -316,7 +340,8 @@ always know how the server stopped, but it reports such a wait as a defect
 allowance in G8 also has two open conditions (`hard` on Rocky 5.14, no data
 loss); if they fail, this section changes with G8.
 
-`NodeUnstageVolume` order: normal umount (done already if nothing is mounted), the mount-namespace check, then
+`NodeUnstageVolume` order: normal umount (done already if nothing is mounted), the
+[mount-namespace and superblock check](#proof-that-a-view-is-gone), then
 `Unstage(s)` at the host, which revokes the front end, waits for nil, retires
 `s` and only then releases the claim. The export stops answering last, never
 before the umount.
@@ -349,8 +374,9 @@ host allocates `g` when it durably records `P` under the current `s`.
   [step rule](Takeover/10-v1-controller-and-validation.md#durable-controller-state-and-resumable-steps)
   says. A lost reply is resolved by repeating the identical request.
 
-The byte schema of the records is later work; this section fixes the
-semantics.
+The byte schema of the host's records is later work; this section fixes the
+semantics. The node's own records are JSON files, one per target and
+generation (`internal/nodemount`, format 1).
 
 ## Multi-volume pods (K05, gv3 P2)
 
@@ -390,7 +416,7 @@ node service asks its host, which finds the claim held by X. One of two routes
 must complete:
 
 1. **Cooperative release.** X's node service unmounted normally and found no
-   mount in any namespace; X's host revoked the view's front end (nil), retired
+   mount in any namespace and no superblock of it; X's host revoked the view's front end (nil), retired
    `s` and released the claim. This is ordinary `NodeUnstageVolume`. X's
    guest kernel is trusted for its part, as AUTH_SYS already trusts it. Host-side
    revocation alone is not a release. HomelabFS's own mounted-domain close
@@ -488,6 +514,16 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
   a `ViewSet` (D8; one listener and authority per view, with
   `ViewSet.Holds` as the reclamation policy's reference check), a final
   refusal per view rather than per volume, and claim-gated admission.
+- **A late page can take about 30 s.** After a umount returned, Linux may leave
+  a page dirtied through a mapping to its periodic writeback (measured: 28.8 s
+  on 7.3.4). `NodeUnstageVolume` then answers `superblock-alive` and succeeds on
+  a later call. Flushing before the umount would shorten this, but can block.
+- **Pod stop kills children.** The library never kills a mount or umount
+  child, but a container runtime kills every process of a stopped pod. The
+  driver's packaging must start it, or its children, outside the pod's cgroup.
+- The front end does not report its root `fileid`, which `Stage` must return.
+- Retired node records are never deleted; a retention rule is needed before
+  long use.
 - A revoked view keeps its service references (lookups and cached handles)
   until its next grant or the daemon's exit, because nothing reaches the
   service while it is revoked. `Unstage` needs a way to drop them, or they
