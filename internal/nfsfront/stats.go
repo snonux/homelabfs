@@ -17,7 +17,8 @@ type Stats struct {
 	Refused uint64 `json:"refused"`
 	Limited uint64 `json:"limited"`
 	// Calls counts RPC records read; Jukebox the volume calls answered
-	// NFS3ERR_JUKEBOX because the authority was not serving; Dropped the
+	// NFS3ERR_JUKEBOX because the authority was not serving or the view's
+	// claim was not verified; Dropped the
 	// replies dropped because the authority was revoked while the call ran.
 	Calls   uint64 `json:"calls"`
 	Jukebox uint64 `json:"jukebox"`

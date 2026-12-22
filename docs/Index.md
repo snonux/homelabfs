@@ -108,6 +108,7 @@
 - [docs/spec/Emergency-daemon-wiring.md](spec/Emergency-daemon-wiring.md) (M): EW1b (e65) keys, binding file, status fields, boot gate and witness in replication-serve; defaults taken.
 - [docs/spec/Observability.md](spec/Observability.md) (M): Metrics, readiness and alerts.
 - [docs/spec/CSI.md](spec/CSI.md) (M): CSI publication for canary volumes (draft).
+- [docs/spec/CSI-records.md](spec/CSI-records.md) (S): CSI stage records on the host and the RWO claim: bytes and order of steps.
 - [docs/spec/Kernel-policy.md](spec/Kernel-policy.md) (M): Canary kernel and artifact policy.
 - [docs/spec/Acceptance-profiles.md](spec/Acceptance-profiles.md) (M): Synthetic canary acceptance profiles.
 - [docs/spec/Disposable-behavior.md](spec/Disposable-behavior.md) (M): Disposable native behavior command.
@@ -143,6 +144,7 @@
 - [docs/lab/results/20261222-nfs7-r7/README.md](lab/results/20261222-nfs7-r7/README.md) (S): NFS7 fill r7 (nfs7-20261222-r7): W0 rounds, the nc, nftables and W6.1 faults found before any apply.
 - [docs/lab/NFS7-window-plan.md](lab/NFS7-window-plan.md) (L): NFS7 (task a55) lab window plan: network, tools, send-queue test, hard mounts, NFS6 profile (not run).
 - [docs/lab/Emergency-E01-E04-runbook.md](lab/Emergency-E01-E04-runbook.md) (S): EW1a/EW1b (tasks l15, e65) emergency lab profiles E01-E04: preconditions and steps (not run).
+- [docs/lab/Fence-exercise.md](lab/Fence-exercise.md) (S): Isolated fence exercise (s15): install the f3 helper, enrol hfs-test0..2, dry run, bounded ACPI stop, negative cases (not run).
 - [docs/lab/NFS7-lan-pin.md](lab/NFS7-lan-pin.md) (S): NFS7 W0 blockers B1-B3 fixed: Rocky's LAN name pin and W1b proof before the second NIC, host key alias, per-job replication check.
 - [docs/lab/NFS7-r2-fixes.md](lab/NFS7-r2-fixes.md) (S): NFS7 fixes after W0 fill r2: empty who (B4), rpcbind disabled in W1 (R1), VNC rescue path (R2), W9 record beside the fill README.
 - [docs/lab/NFS7-r3-fixes.md](lab/NFS7-r3-fixes.md) (S): NFS7 fixes after window r3: dry runs print checks on what only an apply makes (W4-W8), W3 takes the second rocky.conf copy, W5b enp0s5f0 rename check; W0 accepts finished runs in the keep directory (B5, fill r4).

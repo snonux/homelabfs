@@ -436,7 +436,7 @@ func TestSuperblockThatOutlivesTheUmountBlocksSuccess(t *testing.T) {
 		if _, err := r.unmount(2); err != nil { // waits for it
 			t.Fatal(err)
 		}
-		if w := r.last(); r.umountCount() != n+1 || w.Attempts != 1 || seconds(w.Done) != "20" {
+		if w := r.last(); r.umountCount() != n+1 || w.Attempts != 1 || w.Done > time.Second || seconds(w.Gone) != "20" {
 			t.Fatalf("%d umounts, wait %+v", r.umountCount()-n, w)
 		}
 	})

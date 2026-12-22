@@ -74,13 +74,19 @@ type Wait struct {
 
 	First     time.Duration `json:"first_boottime_ns"`
 	FirstWall time.Time     `json:"first_wall"`
-	// GaveUp and Done are measured from First; 0 while it has not happened.
+	// GaveUp, Done and Gone are measured from First; 0 while it has not
+	// happened. Done is the end of the umount: the target is free. Only it
+	// counts for the 15 s window and gate G8.
 	GaveUp time.Duration `json:"gave_up_ns,omitempty"`
 	Done   time.Duration `json:"done_ns,omitempty"`
+	// Gone is when a staged mount was proven gone from every namespace and
+	// its superblock too. A late page can put it about 30 s after Done, which
+	// is no fault. It stays 0 for a publication and for a wait of 0.
+	Gone time.Duration `json:"gone_ns,omitempty"`
 
 	Outcome Outcome `json:"outcome"`
 	// UpperBound: no driver saw the umount end, so Done is when the mount was
-	// found gone.
+	// found gone. An Overrun that rests on it is not proven.
 	UpperBound bool `json:"upper_bound,omitempty"`
 	// Overrun: a retry window ended before the umount did (gate G8 fails).
 	Overrun bool `json:"overrun,omitempty"`
@@ -122,6 +128,9 @@ type Record struct {
 	Child          string    `json:"child,omitempty"` // "mount" or "umount" while one may run
 	// Mismatch is why the identity check refused the mount.
 	Mismatch string `json:"mismatch,omitempty"`
+	// Retiring: Unmount was called for this generation. Until it succeeds
+	// nothing else may take the record out of PhaseUnmounting.
+	Retiring bool   `json:"retiring,omitempty"`
 	Waits    []Wait `json:"waits,omitempty"`
 }
 
@@ -137,6 +146,15 @@ func (r Record) bind() bool { return r.Staged != "" }
 
 // holds reports whether the record stands for a mount that may exist.
 func (r Record) holds() bool { return r.Phase != "" && r.Phase != PhaseFailed && !r.Phase.retired() }
+
+// openWait returns the wait of the current mount that has not ended yet, or nil.
+func (r *Record) openWait() *Wait {
+	n := len(r.Waits)
+	if n == 0 || r.Waits[n-1].Mount != r.Mounts || r.Waits[n-1].Outcome == OutcomeUnmounted {
+		return nil
+	}
+	return &r.Waits[n-1]
+}
 
 func (r Record) clone() Record {
 	r.Waits = slices.Clone(r.Waits)
@@ -180,6 +198,9 @@ func (r Record) check() error {
 	return fmt.Errorf("unknown phase %q", r.Phase)
 }
 
+// fsync is a variable so that a test can see and fail each sync of save.
+var fsync = (*os.File).Sync
+
 // save replaces the record atomically and durably.
 func save(dir string, r Record) error {
 	raw, err := json.MarshalIndent(r, "", "  ")
@@ -195,7 +216,7 @@ func save(dir string, r Record) error {
 		return err
 	}
 	_, werr := f.Write(append(raw, '\n'))
-	if err := errors.Join(werr, f.Sync(), f.Close()); err != nil {
+	if err := errors.Join(werr, fsync(f), f.Close()); err != nil {
 		return err
 	}
 	if err := os.Rename(name+".tmp", name); err != nil {
@@ -205,7 +226,7 @@ func save(dir string, r Record) error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(d.Sync(), d.Close())
+	return errors.Join(fsync(d), d.Close())
 }
 
 // load reads every record. One that cannot be read fails the whole load: it may

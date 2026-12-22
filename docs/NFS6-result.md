@@ -117,7 +117,8 @@ How to read it:
   old client's page did replace the newer data. P3's "False" is one attempt
   in one order, not a guarantee.
 - After the `kill -9` both mounts unmounted at the first try, in all profiles
-  (the run's `umount.err`, which collects every failed attempt, is empty).
+  (the run's `umount.err` is empty; it collects the error text of failed
+  attempts, so one ended by the script's 20 s `timeout` could leave no trace).
 
 "held" is a read through a file opened before the change, "negative" a name
 that did not exist, "unlink" a name that was removed. "not seen" means still

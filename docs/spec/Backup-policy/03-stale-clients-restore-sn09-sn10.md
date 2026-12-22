@@ -7,7 +7,7 @@
 > routes, rollback through RESTORE_BASELINE and the SN09/SN10 decisions.
 > **Sections:** Stale clients after an older coordination restore; Restore
 > routes; Rollback through RESTORE_BASELINE; SN09 implementation decisions;
-> SN10 implementation decisions. This summary is not normative; the text below
+> W10 implementation decisions; SN10 implementation decisions. This summary is not normative; the text below
 > decides.
 
 <!-- moved text below, unchanged except rebased links (task v55) -->
@@ -282,7 +282,55 @@ the owner may override*.
   takes a `Gate` interface); the scan of earlier sequencer streams by a
   successor A (one log per closure); the `backup-release` operation and its
   REPLACE checks (only the kind 26 codec and the pin rule exist); the admin
-  server dispatch; the S01 and S02 sims (SN10, SN11).
+  server dispatch (since W10, below); the S01 and S02 sims (SN10, SN11).
+
+### W10 implementation decisions
+
+Status: admin operations and Linux temp-dir runs, task `t15`, 2026-12-22, off
+by default; no lab run. *Decided under Paul's standing rule (fail closed,
+smallest scope); the owner may override.*
+
+- **Code.** `internal/admin/snapshot_serve.go` serves the four `snapshot-*`
+  operations behind `admin.Config.Snapshot`
+  ([Administration](../Administration.md#snapshot-barrier-operations-sn08-reserved));
+  `barrier.Service` (`internal/snapshot/barrier/service.go`) drives the machine.
+- **Driver.** One goroutine advances the barrier, so a deadline aborts without
+  a client. It cannot do so while the log cannot be written: `ABORTED` must be
+  durable before the reopen, so a full disk holds the pause past every
+  deadline (fail closed). Record writes ignore the admin caller's
+  cancellation. A failed reopen or pin install is retried after the barrier
+  ended.
+- **Calls that must return.** The gate close and the capture get a context
+  that ends with their phase's deadline, an operator abort or a stop; they
+  must honor it. `Pinner.SetPins` gets none: a pinner that blocks holds the
+  machine, and neither an abort nor a stop can end it.
+- **Reopen bounds.** `Gate.Open` gets at most 500 ms inside an admin call and
+  at the service's start, and 60 s in the driver, which retries until it
+  succeeds. A gate must be able to reopen within 60 s and accept another
+  `Open` after one that was cut short.
+- **Missing pins.** While the pins of an ended set are not installed, a new
+  request is refused with `barrier-busy`, so no barrier runs over a gap in
+  the retention table.
+- **Failed record.** After a failed write or sync the log first truncates to
+  its last good entry and syncs, then appends. While that fails nothing is
+  written. Before, a shorter record over a longer one could make the log
+  refuse to open.
+- **Gate that did not drain.** An abort after a failed `Gate.Close` reopens the
+  gate, because the close may already have stopped admission. Before W10 a
+  gate-timeout left it closed.
+- **Stop.** Closing the service writes nothing and opens no gate; the next
+  open ends the set with `ABORTED(restart)`, as after a crash, and then
+  reopens admission, because the gate may have outlived the service. It does
+  so whenever the log holds a set, since an earlier reopen may have been
+  pending. So `Open` must never end a closing that another owner holds.
+- **Hard precondition of any daemon key: change of authority.** `Conflict` is
+  read only at `B0`, and the service has no `transition` abort, so a barrier in
+  `HELD` could end as `CAPTURED` after a promotion. No daemon key may set the
+  hook before an authority change aborts the running barrier with
+  `transition` and replaces the service, with a test.
+- **Not implemented here.** The closure gate and capture view of a real
+  daemon, hence any daemon key; `backup-release` and `rollback-preview`;
+  kinds 24–26 in A's stream; an `hfsctl snapshot` command; the lab part.
 
 ### SN10 implementation decisions
 

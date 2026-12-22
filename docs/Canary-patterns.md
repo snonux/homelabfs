@@ -78,15 +78,19 @@ Verify directory search permission, fresh `stat` metadata, allowed reads, denied
 reads and denied writes separately from node ownership.
 
 “Supported” below means a required behavior to implement and demonstrate, not a
-current capability. All workload reads, including read-only aliases, use the
-active owner. Passive replicas never supply allegedly current workload reads.
-Co-located clients must observe the same committed namespace and permission
-state, with the [durability and freshness contract](spec/Durability.md).
-For guest clients, use the profile's verified sync boundary before asserting
-visibility; an ordinary buffered guest write is not evidence that the daemon
-has committed it. Publication remains blocked until every required volume and
-access path is ready. Record exact rejected operation/status and absence of
-side effects; a timeout alone is not evidence of correct rejection.
+current capability. All workload reads, including read-only aliases, are served
+by the client's colocated host, and only while the volume is ServingReady there.
+A common owner is a locality preference, not a publication precondition
+([CSI decision D3](spec/CSI.md#decisions)). A replica that is not ServingReady never
+supplies allegedly current workload reads. RO and subtree views, and RO beside
+RW, are refused for now (D7, D8 there). All clients must observe the same
+committed namespace and permission state, with the
+[durability and freshness contract](spec/Durability.md). For guest clients, use the profile's verified
+sync boundary before asserting visibility; an ordinary buffered guest write is
+not evidence that the daemon has committed it. Publication remains blocked until
+every required volume and access path is ready. Record exact rejected
+operation/status and absence of side effects; a timeout alone is not evidence of
+correct rejection.
 
 ## P1: Shared music reader and artwork writer
 
@@ -96,9 +100,9 @@ to a shared library, with separate writer state.
 **Fixture:** `R/music/Album A/{track.bin,cover.bin}` and
 `R/music-writer/state.bin`. Give the two library files small distinct revision
 payloads. Publish the same music identity to a read-only library reader and one
-writable artwork client on the same owner; publish private writable state to
-the writer. Serialize fixture writers explicitly rather than treating a job
-concurrency setting as storage fencing.
+writable artwork client; publish private writable state to the writer. Serialize
+fixture writers explicitly rather than treating a job concurrency setting as
+storage fencing.
 
 **Supported behavior and oracle:** Warm the reader's lookup/data caches, then
 have the writer replace cover content with temp-file/write/sync/rename and
@@ -108,17 +112,18 @@ replacement must expose a complete old or complete new file, never a partial
 namespace update. Do not require atomicity of concurrent in-place data writes:
 assert their contents only after synchronization. A read-only reader's attempted
 create, overwrite, rename and unlink must fail without changing shared data.
-Reader and writer remain in one serving-owner domain during publication.
+Each client's volumes must be ServingReady at its own colocated host.
 
-**Explicit rejection:** Concurrent serving of this volume on different owners,
-or satisfying the reader with a passive replica, is outside the baseline and
-must fail publication. Storage ownership does not replace ordinary same-owner
-application locks. This fixture does not certify beets, Navidrome or SQLite.
+**Explicit rejection:** Publishing either client while a volume it needs is not
+ServingReady at its colocated host, or satisfying the reader with a replica that
+is not ServingReady, must fail. Writers on several workers (RWX) are refused.
+Storage ownership does not replace ordinary application locks. This fixture does
+not certify beets, Navidrome or SQLite.
 
 ## P2: Player-like multi-volume reader
 
 **Sources:** S3 with S1 and S4. One reader links otherwise separate music and
-Syncthing sharing relationships; volume placement constraints are transitive.
+Syncthing sharing relationships; it needs all of its volumes at once.
 
 **Fixture:** One client has private writable `R/player/{data,media,thumbnails}`,
 read-only P1 music under its media view, read-only
@@ -128,21 +133,21 @@ state/cache markers, not database copies. This reuses P1/P3 data; it does not
 make new copies for the additional read-only claims.
 
 **Supported behavior and oracle:** Publish the complete dependency set on one
-worker whose colocated host owns every required canonical volume. Read known
-hashes from both shared sources while writing a thumbnail and state marker only
-to private writable views. After P1/P3 committed updates, reopen through this
-client and verify fresh bytes. Deny writes to every read-only source, including
-attempts to put thumbnails beside it. A deliberately absent required subdirectory
-must prevent successful publication; do not create an empty replacement tree.
+worker once every required volume is ServingReady at its colocated host. Read
+known hashes from both shared sources while writing a thumbnail and state marker
+only to private writable views. After P1/P3 committed updates, reopen through
+this client and verify fresh bytes. Deny writes to every read-only source,
+including attempts to put thumbnails beside it. A deliberately absent required
+subdirectory must prevent successful publication; do not create an empty
+replacement tree.
 
-**Explicit rejection:** If music can only serve on owner A and sync can only
-serve on owner B, reject or keep the whole publication pending, with an explicit
-placement conflict. Do not start the reader with a partial or stale mount set.
-The dependency includes P1's writer and P3's updater as well as the Player-like
-client, so considering each PVC independently is insufficient. `9q3` chooses
-whether common placement uses separate co-located volumes or a shared group;
-this document assigns neither. Cross-volume rename must fail with `EXDEV`, and
-there is no cross-volume transaction or atomic snapshot promise.
+**Explicit rejection:** If any required volume is not ServingReady at the
+client's colocated host, keep the whole publication pending, with the exact
+readiness reason. Do not start the reader with a partial or stale mount set.
+Different preferred owners alone are no reason to refuse, and volumes that only
+P1's writer or P3's updater need add no condition. Cross-volume rename must fail
+with `EXDEV`, and there is no cross-volume transaction or atomic snapshot
+promise.
 
 ## P3: Syncthing-like updates with a subtree reader
 
@@ -152,9 +157,9 @@ implementation or its deployed settings.
 
 **Fixture:** `R/sync/config/state.bin` and
 `R/sync/data/Camera/Irregular Ninja/{photo-1.bin,photo-2.bin}`. One updater has
-writable config/data; P2 sees only the selected data subtree read-only on the
-same owner. Include a file initially denied to UID 65534, then change its mode
-to permit access, and reverse the change for a fresh open.
+writable config/data; P2 sees only the selected data subtree read-only. Include
+a file initially denied to UID 65534, then change its mode to permit access, and
+reverse the change for a fresh open.
 
 **Supported behavior and oracle:** Prime a negative lookup, create a file, then
 replace an existing file through a synchronized temporary file and same-volume
@@ -166,19 +171,19 @@ caller credentials after each change; already-open descriptors are not promised
 retroactive revocation. Keep the updater's config mutation distinct from file
 data changes; this fixture supplies no atomic transaction between them.
 
-**Explicit rejection or limitation:** Cross-owner current subtree access is
-rejected under the baseline. Filesystem notifications are not established by a
-scan-based pass: record them as **not tested** unless a separate approved profile
-checks the required notification API through the full access path. Do not claim
-Syncthing synchronization, conflict resolution or database recovery from these
-file-operation probes.
+**Explicit rejection or limitation:** Subtree access is rejected while the data
+volume is not ServingReady at the reader's colocated host. Filesystem
+notifications are not established by a scan-based pass: record them as **not
+tested** unless a separate approved profile checks the required notification API
+through the full access path. Do not claim Syncthing synchronization, conflict
+resolution or database recovery from these file-operation probes.
 
 ## P4: Aliased writable and read-only video claims
 
 **Source:** S5. Two claim names are two views of one data identity.
 
 **Fixture:** One canonical `R/video` directory containing `clip.bin`, published
-through distinct `video-rw` and `video-ro` claim identities to the same owner.
+through distinct `video-rw` and `video-ro` claim identities.
 Use separate mount paths in one client, matching the selected Immich shape.
 No actual video decoder, Immich server, database or production clip is required.
 
@@ -191,7 +196,7 @@ replica history. Verify every RO mutation fails without affecting RW. Log the
 canonical identity behind each view; do not infer alias correctness solely from
 matching contents or assume identical device/inode numbers across transports.
 
-**Explicit rejection:** Assigning separate owners or replication identities to
+**Explicit rejection:** Assigning separate canonical identities or histories to
 the two aliases must fail before publication. If alias publication is not
 implemented, reject the complete alias fixture explicitly rather than silently
 copying data into two volumes. Rename within the canonical volume is covered;
@@ -202,13 +207,13 @@ required to work. This fixture does not establish cross-mount advisory locking.
 
 **Sources:** S6 with S4. A parent view reaches a child source and a sibling
 output through one layout; separate names or nested paths do not establish
-independent ownership boundaries.
+independent volume boundaries.
 
 **Fixture:** A synthetic `R/tree` contains
 `syncthing/data/Camera/Irregular Ninja/photo.bin`,
 `shuriken.sh/incoming/pictures -> ../../syncthing/data/Camera/Irregular Ninja`,
 and `shuriken.sh/site/dist/index.bin`. Expose the parent view to a generator-like
-client and the child data view to an updater on the same owner. The fixture is
+client and the child data view to an updater. The fixture is
 entirely synthetic; it never mounts the real parent tree. Use a synthetic
 identity authorized for the planned traversal and a second denied identity.
 
@@ -223,8 +228,8 @@ view must not bypass child authorization or create a second mutation path around
 HomelabFS; symbolic links confer no extra rights.
 
 **Explicit rejection:** `9q3` must either support these overlapping views as one
-coherently authorized ownership domain or reject the parent/child publication.
-Reject independently owned overlapping roots, cross-owner symlink access and
+coherently authorized namespace or reject the parent/child publication.
+Reject independent overlapping roots, symlink access between them and
 any overlap that cannot enforce the selected credentials and visibility rules.
 Do not claim a general federated parent namespace. A narrower fixture containing
 only independent source/output mounts does not pass this relative-layout case;
@@ -241,11 +246,11 @@ resource high-water marks and cleanup or retained-resource inventory.
 
 | Pattern | Positive fixture | Required rejection or explicit limitation |
 |---|---|---|
-| P1 (S1/S2) | Same-owner reader sees synchronized shared music changes | Cross-owner reader/writer or passive-reader publication rejected |
-| P2 (S3/S1/S4) | Complete same-owner multi-volume mount set; private writes | Split-owner and missing-subdirectory publication rejected; cross-volume rename `EXDEV` |
-| P3 (S4/S3) | Fresh subtree contents, names, timestamps and permissions after updates | Cross-owner current access rejected; notifications and application recovery unproven |
-| P4 (S5) | RW/RO aliases use one canonical data/history identity | Separate alias owners/identities rejected, or alias support explicitly rejected in full |
-| P5 (S6/S4) | Coherent parent/child view, relative traversal and local output rename | Unsupported overlaps rejected explicitly; no cross-owner parent federation |
+| P1 (S1/S2) | Reader sees synchronized shared music changes | Publication rejected where a required volume is not ServingReady at the client's colocated host; RWX refused |
+| P2 (S3/S1/S4) | Complete multi-volume mount set, every member ServingReady at the colocated host; private writes | Incomplete-readiness and missing-subdirectory publication rejected; cross-volume rename `EXDEV` |
+| P3 (S4/S3) | Fresh subtree contents, names, timestamps and permissions after updates | Access without ServingReady at the colocated host rejected; notifications and application recovery unproven |
+| P4 (S5) | RW/RO aliases use one canonical data/history identity | Separate alias identities/histories rejected, or alias support explicitly rejected in full |
+| P5 (S6/S4) | Coherent parent/child view, relative traversal and local output rename | Unsupported overlaps rejected explicitly; no parent federation of independent roots |
 
 `9q3` must turn each conditional alias/overlap case into a specified supported
 mapping or explicit rejection, including error/publication behavior. `gv3` then

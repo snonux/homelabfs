@@ -100,14 +100,33 @@ func TestSubtreeRaceSearch(t *testing.T) {
 // check and the LOOKUP of "..".
 func TestSubtreeRaceDotDot(t *testing.T) {
 	v, rw, c, s, b := raceView(t)
-	b.hook = once(func(c fsapi.Command) bool { return c.Operation == fsapi.Lookup && c.Name == ".." }, func() {
+	// The front end's own counters see only references it kept, so count the
+	// FORGETs: each refused lookup must give back the parent it acquired.
+	forgets := map[fsapi.ObjectID]uint64{}
+	counting := func(hook func(fsapi.Command)) func(fsapi.Command) {
+		return func(c fsapi.Command) {
+			if c.Operation == fsapi.Forget {
+				forgets[c.Object] += c.Count
+			}
+			hook(c)
+		}
+	}
+	forgot := func(what string, parent []byte) {
+		t.Helper()
+		if id := objectOf(t, parent); len(forgets) != 1 || forgets[id] != 1 {
+			t.Errorf("%s: FORGETs %v, want one of %v", what, forgets, id)
+		}
+		clear(forgets)
+	}
+	b.hook = counting(once(func(c fsapi.Command) bool { return c.Operation == fsapi.Lookup && c.Name == ".." }, func() {
 		mustMove(t, rw, v.sub, "deep", v.out, "deep")
-	})
+	}))
 	st, d := c.nfs(procLookup, diropArgs(v.deep, "..").b)
 	if st != nfs3ErrStale {
 		t.Fatal("LOOKUP '..' of a directory moved out:", st)
 	}
 	bare(t, procLookup, d)
+	forgot("moved out", v.out)
 	if s.HeldReferences() != 0 || s.LeakedReferences() != 0 {
 		t.Fatal("the refused lookup left a reference", s.HeldReferences(), s.LeakedReferences())
 	}
@@ -116,14 +135,15 @@ func TestSubtreeRaceDotDot(t *testing.T) {
 	b.hook = nil
 	mustMove(t, rw, v.out, "deep", v.sub, "deep")
 	looked := false
-	b.hook = once(func(c fsapi.Command) bool {
+	b.hook = counting(once(func(c fsapi.Command) bool {
 		after := looked
 		looked = looked || c.Operation == fsapi.Lookup && c.Name == ".."
 		return after
-	}, func() { mustMove(t, rw, v.sub, "deep", v.in, "deep") })
+	}, func() { mustMove(t, rw, v.sub, "deep", v.in, "deep") }))
 	if st, _ := c.lookup(v.deep, ".."); st != nfs3ErrJukebox {
 		t.Fatal("LOOKUP '..' of a directory moved within the view:", st)
 	}
+	forgot("moved within", v.sub)
 	if st, fh := c.lookup(v.deep, ".."); st != nfs3OK || !bytes.Equal(fh, v.in) {
 		t.Fatal("LOOKUP '..' asked again:", st)
 	}
@@ -157,8 +177,10 @@ func TestSubtreeRaceBound(t *testing.T) {
 	}
 }
 
-// TestViewSetHoldsMovesBack: within a ViewSet no RENAME or REMOVE of another
-// view lands between a call's check and its last service command.
+// TestViewSetHoldsMovesBack: within a ViewSet no RENAME, REMOVE or RMDIR of
+// another view lands between the start of a call's check and its last service
+// command. Each change starts once at the first command of the check, which
+// the lock must therefore already cover, and once at the call's own command.
 func TestViewSetHoldsMovesBack(t *testing.T) {
 	r := newRig(t, nil)
 	b := &before{inner: r.vol.Service}
@@ -170,28 +192,51 @@ func TestViewSetHoldsMovesBack(t *testing.T) {
 	})
 	v := vs.tree
 	rw, c := vs.rigs[0].dial(), vs.rigs[2].dial()
-	if st, _ := rw.link(v.f, v.out, "alias"); st != nfs3OK {
-		t.Fatal(st)
+	ok := must(t)
+	f2 := ok(rw.create(v.in, "f2", createGuarded, 0o644))
+	g2 := ok(rw.create(v.sub, "g2", createGuarded, 0o644))
+	e1, e2 := ok(rw.mkdir(v.in, "e1", 0o755)), ok(rw.mkdir(v.in, "e2", 0o755))
+	for name, fh := range map[string][]byte{"alias": v.f, "alias2": f2} {
+		if st, _ := rw.link(fh, v.out, name); st != nfs3OK {
+			t.Fatal(st)
+		}
 	}
+	read := func(fh []byte) uint32 { st, _, _ := c.read(fh, 0, 10); return st }
+	list := func(fh []byte) uint32 { return c.readdir(false, fh, 0, [8]byte{}, 4096).status }
+	const check, call = "check", "call"
 	for name, x := range map[string]struct {
 		fh   []byte
+		at   string
+		use  func([]byte) uint32
 		move func() uint32
 	}{
-		"RENAME": {v.g, func() uint32 { return rw.rename(v.sub, "g", v.out, "g") }},
-		"REMOVE": {v.f, func() uint32 { return rw.dirop(procRemove, v.in, "f") }},
+		"RENAME during the check": {v.g, check, read, func() uint32 { return rw.rename(v.sub, "g", v.out, "g") }},
+		"RENAME before the call":  {g2, call, read, func() uint32 { return rw.rename(v.sub, "g2", v.out, "g2") }},
+		"REMOVE during the check": {v.f, check, read, func() uint32 { return rw.dirop(procRemove, v.in, "f") }},
+		"REMOVE before the call":  {f2, call, read, func() uint32 { return rw.dirop(procRemove, v.in, "f2") }},
+		"RMDIR during the check":  {e1, check, list, func() uint32 { return rw.dirop(procRmdir, v.in, "e1") }},
+		"RMDIR before the call":   {e2, call, list, func() uint32 { return rw.dirop(procRmdir, v.in, "e2") }},
 	} {
 		moved := make(chan uint32, 1)
-		b.hook = once(func(c fsapi.Command) bool { return c.Operation == fsapi.Open }, func() {
+		id := objectOf(t, x.fh)
+		b.hook = once(func(c fsapi.Command) bool {
+			if x.at == check {
+				return true
+			}
+			// The check never opens anything, and reads only directories
+			// above the object.
+			return c.Operation == fsapi.Open || c.Operation == fsapi.Readdir && c.Object == id
+		}, func() {
 			go func() { moved <- x.move() }()
 			select {
 			case st := <-moved:
-				t.Error(name, "landed between the check and the call", st)
+				t.Error(name, "landed during the call", st)
 				moved <- st
 			case <-time.After(300 * time.Millisecond):
 			}
 		})
-		if st, _, _ := c.read(x.fh, 0, 10); st != nfs3OK {
-			t.Error(name, "READ", st)
+		if st := x.use(x.fh); st != nfs3OK {
+			t.Error(name, "the call answers", st)
 		}
 		select {
 		case st := <-moved:

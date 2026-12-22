@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
 )
 
 // Task 565 (from 065): a volume blocked for good answered every WRITE with
@@ -142,6 +143,24 @@ func TestNotServingFinalRefusalAnswersIO(t *testing.T) {
 	}
 	c.call(progNFS, procNull, nil, acceptSuccess)
 	c.mnt("/")
+}
+
+// TestNotServingWrappedServiceAnswersIO (task 1b5): the not-serving answer
+// takes the final refusal from Config.FinalRefusal, like every other place,
+// so a wrapper around the service cannot turn it into endless JUKEBOX.
+func TestNotServingWrappedServiceAnswersIO(t *testing.T) {
+	r := newAuthRig(t, NewAuthority(), func(fs fsapi.Filesystem) fsapi.Filesystem {
+		return &hiding{Filesystem: fs, svc: fs.(*fsservice.Service)}
+	})
+	c := r.dial()
+	root := c.mnt("/")
+	if st, _ := c.nfs(procGetattr, fhArgs(root).b); st != nfs3ErrJukebox {
+		t.Fatal("not serving and not blocked: GETATTR answered", st)
+	}
+	r.vol.Service.BlockAdmission("task-1b5-test")
+	if st, _ := c.nfs(procGetattr, fhArgs(root).b); st != nfs3ErrIO {
+		t.Fatalf("GETATTR through a wrapper, blocked and not serving: %d, want NFS3ERR_IO", st)
+	}
 }
 
 // TestNotServingTransientStillJukebox (negative): while not serving, a

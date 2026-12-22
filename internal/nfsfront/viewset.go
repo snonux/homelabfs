@@ -17,13 +17,19 @@ import (
 // serving. Nothing outside tests uses it yet; the daemon still runs its one
 // Server.
 //
+// The lock is the one exception to that independence. A call that waits for
+// it is already admitted, so a call of one view that is stuck in the service
+// can make Revoke of another view return ErrNotClosed. That is safe (the
+// domain stays not closed) and Revoke may be called again.
+//
 // An unlink through one view does not tell the others. Another view that
 // holds a reference to the object answers STALE for it at once, but keeps
 // its space until that view's IdleRelease.
 type ViewSet struct{ servers []*Server }
 
 // NewViewSet builds one Server per configuration, in order. Every view
-// needs its own Authority, and all must name the same volume and root. The
+// needs its own Authority and a Claim source, so none serves without a stage
+// record (docs/spec/CSI.md), and all must name the same volume and root. The
 // service's limits hold for all views together, so References and
 // OpenHandles left at zero get an equal share of their defaults. It starts
 // nothing; the caller runs Serve on each Server with that view's listener.
@@ -42,6 +48,9 @@ func NewViewSet(configs ...Config) (*ViewSet, error) {
 			return nil, fmt.Errorf("nfsfront: %w: view %d needs its own authority", fsapi.Invalid, i)
 		}
 		seen[c.Authority] = true
+		if c.Claim == nil {
+			return nil, fmt.Errorf("nfsfront: %w: view %d has no claim source", fsapi.Invalid, i)
+		}
 		if c.Volume != configs[0].Volume || c.Root != configs[0].Root {
 			return nil, fmt.Errorf("nfsfront: %w: view %d is of another volume", fsapi.Invalid, i)
 		}

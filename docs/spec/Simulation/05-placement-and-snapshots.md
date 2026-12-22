@@ -323,6 +323,17 @@ controller to be stopped. S02 restores while the nodes keep running, which
 goes beyond what that model covers; the sim oracle, not the model, carries
 that case.
 
+**Linux temp-dir runs (W10, task `t15`).**
+`simtest/trace_snapshot_admin_test.go` runs S01 steps 1 to 7 and S02 with the
+barrier behind the real admin socket, on the real clock, and with the barrier
+log and every control root in real directories; each reopen reads the log from
+its file. S02 there takes S1 from that barrier: the validated set supplies the
+artifact, checkpoint, cut, suffix, `excluded_slots` and restored view of the
+first rollback, approved as `restore-baseline`; later rollbacks keep the
+harness cut under G1. Step 7 covers `B1`, `B2` and `B4`; `B3` stays with the
+barrier package's tests. The world, the gate and the snapshot tool remain
+glue: no ZFS, daemon or lab evidence.
+
 Mapping: the snapshot tool, inventory, seal key and coordination revision
 hook are harness glue; the barrier machine (SN09), validator (SN10), RC15
 rejoin, RC17 loss machine and coordination fake are the code under test.

@@ -333,6 +333,26 @@ func TestGateTimeout(t *testing.T) {
 	}
 }
 
+// A gate that stopped admission but never drained returns an error from
+// Close; the gate-timeout abort must still reopen it (W10).
+func TestGateTimeoutReopensAPartlyClosedGate(t *testing.T) {
+	w := newWorld(t, 1)
+	w.gate.failClose, w.gate.closed = errors.New("still draining"), true
+	set := id(0x51)
+	w.start(set)
+	if _, err := w.m.Advance(w.ctx); err == nil {
+		t.Fatal("an undrained gate advanced")
+	}
+	w.now += 15001 * time.Millisecond
+	s, err := w.m.Advance(w.ctx)
+	if err != nil || s.Phase != "ABORTED" {
+		t.Fatalf("%+v %v", s, err)
+	}
+	if w.gate.closed || w.gate.opens != 1 {
+		t.Fatalf("admission stays closed after gate-timeout: closed %v opens %d", w.gate.closed, w.gate.opens)
+	}
+}
+
 func TestCutTimeouts(t *testing.T) {
 	t.Run("cut", func(t *testing.T) {
 		w := newWorld(t, 1)
