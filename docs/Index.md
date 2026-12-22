@@ -90,7 +90,7 @@
 - [docs/spec/Versioning.md](spec/Versioning.md) (M): Versioning and rolling-upgrade compatibility.
 - [docs/spec/Power-lifecycle.md](spec/Power-lifecycle.md) (M): Isolated cluster shutdown, maintenance and cold start.
 - [docs/spec/Backup-policy.md](spec/Backup-policy.md) (S): Disposable canary backup and restore policy.
-  - [docs/spec/Backup-policy/](spec/Backup-policy/) (5 parts, M): pick one part from the doc's Parts table; never load the folder whole.
+  - [docs/spec/Backup-policy/](spec/Backup-policy/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 
 ## Specs: local core and operations
 
