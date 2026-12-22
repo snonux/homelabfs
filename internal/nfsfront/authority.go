@@ -199,17 +199,17 @@ func jukebox(c *call) []byte {
 	return e.b
 }
 
-// failedForGood reports that the service refuses for good (task 565's
-// FinalRefusal). Checked only for a call that was not admitted: the final
-// refusal wins over the not-serving JUKEBOX (task 865), because a volume
-// that cannot serve again would otherwise keep a hard mount retrying
-// without end. It reads no volume state and nothing reaches the service.
+// failedForGood reports that the service refuses for good, as told by
+// Config.FinalRefusal (tasks 565, 1b5). Checked only for a call that was
+// not admitted: the final refusal wins over the not-serving JUKEBOX (task
+// 865), because a volume that cannot serve again would otherwise keep a hard
+// mount retrying without end. It reads no volume state and nothing reaches
+// the service.
 func (s *Server) failedForGood() bool {
-	fr, ok := s.c.Service.(FinalRefuser)
-	if !ok {
+	if s.c.FinalRefusal == nil {
 		return false
 	}
-	_, final := fr.FinalRefusal()
+	_, final := s.c.FinalRefusal.FinalRefusal()
 	return final
 }
 
