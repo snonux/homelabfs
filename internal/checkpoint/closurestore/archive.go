@@ -54,30 +54,21 @@ type Instances interface {
 }
 
 // Archive makes every sealed instance src still holds durable as an artifact
-// and returns their references in stream order. An instance the current
-// checkpoint already names is not read again: a sealed instance never
-// changes. The caller excludes a trim of src.
+// and returns their references in stream order. An instance that the current
+// checkpoint names, or that this lifetime archived, is not read again: a
+// sealed instance never changes. The caller excludes a trim of src.
 func (s *Store) Archive(ctx context.Context, stream record.OriginStream, src Instances) ([]record.ArchiveRef, error) {
-	cur, _, err := s.Current()
-	if err != nil {
-		return nil, err
-	}
-	known := map[uint64]record.ArchiveRef{}
-	for _, a := range cur.Manifest.Archive {
-		if a.Stream == stream {
-			known[a.FirstIndex] = a
-		}
-	}
 	var out []record.ArchiveRef
 	for _, in := range append(src.LowerInstances(), src.Instances()...) {
 		if !in.Sealed {
 			continue
 		}
-		ref, ok := known[uint64(in.Index)]
-		if !ok {
-			if ref, err = s.archiveOne(ctx, stream, src, in); err != nil {
-				return nil, err
-			}
+		ref, ok, err := s.known(archiveKey{stream, uint64(in.Index)})
+		if err == nil && !ok {
+			ref, err = s.archiveOne(ctx, stream, src, in)
+		}
+		if err != nil {
+			return nil, err
 		}
 		if ref.LastIndex != uint64(in.Index) || ref.First != in.First || ref.Last != in.Last {
 			return nil, fmt.Errorf("%w: instance %d is archived with other bounds", ErrCorrupt, in.Index)
@@ -85,6 +76,19 @@ func (s *Store) Archive(ctx context.Context, stream record.OriginStream, src Ins
 		out = append(out, ref)
 	}
 	return out, nil
+}
+
+// archiveKey names one instance of one stream.
+type archiveKey struct {
+	stream record.OriginStream
+	index  uint64
+}
+
+func (s *Store) known(k archiveKey) (record.ArchiveRef, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, ok := s.archived[k]
+	return a, ok, s.err
 }
 
 func (s *Store) archiveOne(ctx context.Context, stream record.OriginStream, src Instances, in segment.OriginInstance) (record.ArchiveRef, error) {
@@ -98,7 +102,31 @@ func (s *Store) archiveOne(ctx context.Context, stream record.OriginStream, src 
 		return record.ArchiveRef{}, err
 	}
 	artifact, err := s.Put(ctx, data)
-	return record.ArchiveRef{Stream: stream, FirstIndex: uint64(got.Index), LastIndex: uint64(got.Index), First: got.First, Last: got.Last, Artifact: artifact}, err
+	if err != nil {
+		return record.ArchiveRef{}, err
+	}
+	ref := record.ArchiveRef{Stream: stream, FirstIndex: uint64(got.Index), LastIndex: uint64(got.Index), First: got.First, Last: got.Last, Artifact: artifact}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.archived[archiveKey{stream, ref.FirstIndex}] = ref
+	return ref, nil
+}
+
+// Archived reports whether the published chain names archives for all of
+// stream's frames from its anchor through through. It reads manifests only:
+// VerifyArchive proves the bytes.
+func (s *Store) Archived(ctx context.Context, stream record.OriginStream, through uint64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil || s.current == nil {
+		return false, s.err
+	}
+	cut, ok := sourceCut(s.current.Manifest, stream)
+	if !ok {
+		return false, nil
+	}
+	refs, _, err := s.chain(ctx, stream, cut.Anchor, through)
+	return err == nil && contiguous(refs, cut.Anchor, through), err
 }
 
 // VerifyArchive proves that the published checkpoint chain holds stream's

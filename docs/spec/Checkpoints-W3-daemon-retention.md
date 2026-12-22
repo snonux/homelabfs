@@ -247,18 +247,12 @@ the remnant's seal counted before a roll, and `Sender.derive` split in two
 
 ## Not done
 
-1. Checkpoint producer in the daemon. The authority lease is done; missing are:
-   - the archive: write a stream's sealed instances as artifacts, publish them
-     durably, and implement `VerifyArchive` on them;
-   - the baseline artifact of A's committed view with its catalog, payload and
-     ledger digests; no format for that artifact is defined yet;
-   - capture and publication at A: hold the capture gate, run
-     `closure.Capture` over A's stream and its copies, publish the object and
-     its root pointer, and take the authority lease meanwhile;
-   - the way of a published checkpoint to the other creators, which trim their
-     own streams against it (needs the transport of item 3);
-   - the survey: every category needs a real source. Until each has one, the
-     lease holder must leave it out of `Surveyed`, and nothing is trimmed.
+1. Checkpoint producer. The archive with `VerifyArchive`, the baseline artifact
+   and capture and publication at A exist, off by default:
+   [Checkpoints-W3-producer](Checkpoints-W3-producer.md). Missing are the survey
+   with a real `RetentionLeaser`, and the way of a checkpoint to the other
+   creators (item 3's transport); see "Not done" there, also for the limits on
+   the snapshot barrier's pins.
 2. `replication-serve` wiring: rolling origin journals, the delivery loop, the
    append exclusion, earlier-lifetime streams and copy trims, an off-by-default
    key and an admin observation.

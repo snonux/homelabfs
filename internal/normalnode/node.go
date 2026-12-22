@@ -81,6 +81,7 @@ type Node struct {
 	carrier     *SessionCarrier        // ReplicationConfig.Carrier, or nil
 	delivery    *asyncDelivery         // ReplicationConfig.Delivery, or nil
 	retention   *retentionGC           // ReplicationConfig.Retention (W3), or nil
+	checkpoints *checkpointer          // ReplicationConfig.Checkpoints (fb5), or nil
 	readiness   *ReadinessGate         // ReplicationConfig.Readiness, or nil
 	formation   *formationStore        // with Readiness only (W1), or nil
 	promises    *promise.Store         // ReplicationConfig.Promises (W1), or nil
@@ -189,8 +190,8 @@ func (n *Node) normalAuthorizer(t *transport.Config) error {
 // stays unready and InstallAuthority retries (fail closed).
 func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, clusterID fsapi.UUID, controlDir string) error {
 	if !c.Enabled {
-		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Retention != nil || c.Readiness != nil || c.Promises != nil || c.SnapshotGate {
-			return fmt.Errorf("replication role state, carrier, delivery, retention, readiness, promises or snapshot gate without the all-origin wiring enabled")
+		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Retention != nil || c.Readiness != nil || c.Promises != nil || c.SnapshotGate || c.Checkpoints != nil {
+			return fmt.Errorf("replication role state, carrier, delivery, retention, readiness, promises, snapshot gate or checkpoints without the all-origin wiring enabled")
 		}
 		return nil
 	}
@@ -227,6 +228,9 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 		return err
 	}
 	if err := n.startRetention(c); err != nil {
+		return err
+	}
+	if err := n.startCheckpoints(c); err != nil {
 		return err
 	}
 	if n.emergencyActive {

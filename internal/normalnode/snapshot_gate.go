@@ -36,6 +36,8 @@ const (
 	// service of that install has its pins (AdmitSnapshots).
 	holdInstall = "install"
 	holdBarrier = "snapshot-barrier"
+	// holdCheckpoint is the checkpoint producer's (checkpoint.go).
+	holdCheckpoint = "checkpoint"
 )
 
 // drainPoll spaces the drain steps: the origins' evidence moves the Machine
@@ -163,15 +165,17 @@ func (r *Replication) AdmitSnapshots(generation uint64) {
 	}
 }
 
-// SnapshotGate is the closure gate of one install (barrier.Gate).
+// SnapshotGate is the closure gate of one install (barrier.Gate) for one hold
+// owner; the zero owner is none.
 type SnapshotGate struct {
 	r          *Replication
 	generation uint64
+	owner      string
 }
 
-// SnapshotGate returns the gate for the install generation.
+// SnapshotGate returns the barrier's gate for the install generation.
 func (r *Replication) SnapshotGate(generation uint64) SnapshotGate {
-	return SnapshotGate{r: r, generation: generation}
+	return SnapshotGate{r: r, generation: generation, owner: holdBarrier}
 }
 
 // Close stops admission at once and returns nil when A's Machine has no
@@ -183,7 +187,7 @@ func (s SnapshotGate) Close(ctx context.Context, id record.UUID) error {
 	if g == nil {
 		return errors.New("normalnode: no snapshot gate")
 	}
-	g.hold(holdBarrier)
+	g.hold(s.owner)
 	cl, err := s.r.snapshotClosure(s.generation, id)
 	if err != nil {
 		return err
@@ -201,10 +205,10 @@ func (s SnapshotGate) Close(ctx context.Context, id record.UUID) error {
 	}
 }
 
-// Open ends the barrier's hold and no other.
+// Open ends the owner's hold and no other.
 func (s SnapshotGate) Open(context.Context, record.UUID) error {
 	if s.r.snapshot != nil {
-		s.r.snapshot.end(holdBarrier)
+		s.r.snapshot.end(s.owner)
 	}
 	return nil
 }

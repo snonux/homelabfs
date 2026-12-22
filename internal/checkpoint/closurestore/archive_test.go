@@ -78,6 +78,14 @@ func TestVerifyArchiveWalksTheChain(t *testing.T) {
 	if err := f.s.VerifyArchive(t.Context(), testStream, 12); err != nil {
 		t.Fatal(err)
 	}
+	for through, want := range map[uint64]bool{3: true, 12: true, 13: false} {
+		if ok, err := f.s.Archived(t.Context(), testStream, through); err != nil || ok != want {
+			t.Fatalf("archived through %d: %v, %v", through, ok, err)
+		}
+	}
+	if c, err := f.s.Checkpoint(t.Context(), first.Digest); err != nil || c.Digest != first.Digest {
+		t.Fatalf("the predecessor: %v", err)
+	}
 	// Without the predecessor's part there is a gap, never a proof.
 	if err := f.w.Unlink(t.Context(), f.s.dir+"/"+manifestName(first.Digest)); err != nil {
 		t.Fatal(err)
@@ -165,6 +173,7 @@ func TestVerifyArchiveHoldsReferencesToTheirBytes(t *testing.T) {
 	if err := f.s.VerifyArchive(t.Context(), testStream, 6); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("a reference past its artifact: %v", err)
 	}
+	f.open()
 	if _, err := f.s.Archive(t.Context(), testStream, f.src); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("a wrong reference reused: %v", err)
 	}

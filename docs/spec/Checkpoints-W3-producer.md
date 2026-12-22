@@ -6,12 +6,12 @@
 > [Checkpoints](Checkpoints.md) (E1, E5, E6) and the evidence source of the
 > [retention GC](Checkpoints-W3-daemon-retention.md). When: before changing
 > `internal/checkpoint/closurestore`, `internal/checkpoint/baseline`,
-> `logicalview.Store.CheckpointState` or a format below.
+> `internal/normalnode/checkpoint.go` or a format below.
 > Sections: the store, publication, archive artifact, `VerifyArchive`, baseline
-> artifact, decisions, default path, tests, not done.
+> artifact, capture at A, decisions, default path, tests, not done.
 
-2026-12-22. Only unit tests with synthetic data have run it: no lab run, and
-nothing in the daemon opens a store yet.
+2026-12-22. Only tests with synthetic data have run it: no lab run, and no
+daemon command starts it.
 
 ## The store
 
@@ -85,7 +85,8 @@ sequence.
 `Store.Archive` writes every sealed instance the source still holds, those below
 the anchor included, and returns one `ArchiveRef` per instance (`FirstIndex` =
 `LastIndex`). An instance the current checkpoint already names is not read
-again. The open instance is never archived, so an archive ends at the last seal.
+again, nor is one this lifetime already archived. The open instance is never
+archived, so an archive ends at the last seal.
 The caller excludes a trim meanwhile (the authority lease).
 
 ## VerifyArchive
@@ -141,7 +142,46 @@ Not reused, and why: the v1 local baseline (`checkpoint-v1`) binds one stream
 and `apply.Baseline`, not a closure's K; the plain recovery JSON embeds images
 in base64 and would give no separate catalog and payload digest.
 
-## Decisions
+## Capture at A
+
+`ReplicationConfig.Checkpoints` (`normalnode/checkpoint.go`) starts the producer.
+It needs `Roles` and `SnapshotGate`. Only the installed sequencer A captures. One
+capture:
+
+1. Takes the authority lease. A retention pass and another capture are waited
+   for; an install or another change of the authority is not: it cancels the
+   capture and waits until it has let go.
+2. Archives the sealed instances of every listed stream, admission open.
+3. Closes the closure gate of the snapshot barrier (`snapshot_gate.go`; there is
+   no second gate) under its own hold, drains, and reads K, A's own stream and
+   the view's state at K. Then it opens the gate; no write of a checkpoint
+   happens with it closed. `Drain` (2 s) bounds the wait: work that does not
+   drain ends the pass, admission opens and the loop retries.
+4. Reads the other origins' durable copies, writes the baseline, and lets
+   `closure.Capture` map and verify all of it.
+5. Publishes. The last question before the pointer moves is whether the install
+   is still current (`SnapshotCurrent`).
+
+The caller supplies what A cannot know: the **inventory**, at least one stream of
+every admitted node with A's durable copy of it, and the latest **promise**. A
+missing node, copy or frame, or a stream that the current checkpoint covers and
+the inventory no longer lists, refuses the capture.
+
+- **When.** The loop (one minute) publishes the first checkpoint, then one when a
+  sealed instance is not archived yet or 2048 slots are new (a manifest lists at
+  most 4096). Otherwise it writes nothing.
+- **For the barrier.** `Node.CheckpointCapturer` is a `barrier.Capturer` that
+  captures the same way at the barrier's closed gate. It always publishes. **It
+  must not be wired into the daemon's `serveOptions.capture` before bb5 is
+  merged** (review of 9b5).
+- **After a trim** the manifest keeps the chain's `Anchor`, provided the chain
+  archives everything up to the first frame still present; else it refuses.
+- **Another authority.** A checkpoint of another authority is not succeeded:
+  nothing shows that A's view, which starts at its committed baseline, continues
+  it. After a transition the producer reports that and publishes nothing.
+- After `ErrUncertain` the next capture opens the store again.
+- A's own stream, and the other copies together, are bounded by 256 MiB each in
+  memory.
 
 Safest defaults, taken without a question (AGENTS.md):
 
@@ -159,9 +199,11 @@ Safest defaults, taken without a question (AGENTS.md):
 
 ## Default path
 
-Nothing opens a store. New code in shared packages is
+`Checkpoints` is nil: no store, goroutine or hold exists. No configuration key and
+no `daemoncli` code sets it. New code in shared packages is
 `OriginSource.SealedInstance`, `segment.VerifySealedInstance` and
-`logicalview.Store.CheckpointState`, which nothing else calls.
+`logicalview.Store.CheckpointState`, which nothing else calls. The gate's owner is
+a parameter now; the barrier's is unchanged.
 
 ## Tests
 
@@ -179,8 +221,30 @@ Nothing opens a store. New code in shared packages is
 - `internal/logicalview/checkpoint_test.go`: a view restored from the artifact
   alone, same bytes for the same state, refusals.
 
+- `internal/normalnode/checkpoint_test.go`: three nodes in memory. A failed step
+  at every step of a publication, live and with a crash; an install at every
+  step; the inventory, the bounded drain, the barrier, a real `retention.Trim`
+  between two checkpoints, and a released gap. Each published checkpoint is
+  verified from the disk: manifest, baseline and archives.
+
 ## Not done
 
-1. Removing superseded checkpoints and temporary files.
-2. The cost of `VerifyArchive` on a long chain: a retention pass that waits for
+1. **The survey and the `RetentionLeaser`.** Each category needs a real source; one
+   without stays out of `Surveyed`, and nothing is trimmed. For the snapshot
+   barrier's pins the review of 9b5 sets two limits:
+   - *N5*: `Pins` succeeds between the durable `CUT` and `SetPins` and then misses
+     the new set. The authority lease alone does not close this: the capturer
+     returns it before the barrier writes `CUT`. The barrier must hold the lease
+     from the capture through `SetPins`, or the survey must take the pin table
+     together with the log.
+   - *N4*: `Pins` can say "known" after a failed pin install. bb5 fixes it; do not
+     rely on `Pins` before that.
+2. Wiring in `replication-serve`: a key (off by default), rolling journals (a
+   journal of one instance never seals, so it has no archive), the inventory and
+   the promise. Not before bb5.
+3. The way of a checkpoint to the other creators, which trim against it.
+4. The first checkpoint after a transition. `closure.Capture` also starts at the
+   predecessor's K + 1 there, where the verifier wants 1: it refuses today.
+5. Removing superseded checkpoints and temporary files.
+6. The cost of `VerifyArchive` on a long chain: a retention pass that waits for
    a discharge repeats it.

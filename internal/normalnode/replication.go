@@ -62,6 +62,9 @@ import (
 // SnapshotGate, false by default, gives A's closure the admission gate of the
 // snapshot barrier (task 9b5, snapshot_gate.go). It needs Roles. Admission
 // then stays closed after every install until AdmitSnapshots.
+//
+// Checkpoints, nil by default, starts the checkpoint producer (task fb5,
+// checkpoint.go) on A; it needs Roles and SnapshotGate.
 type ReplicationConfig struct {
 	Enabled       bool
 	AuthorityFile string
@@ -74,6 +77,7 @@ type ReplicationConfig struct {
 	Readiness     *ReadinessOptions
 	Promises      *PromiseOptions
 	SnapshotGate  bool
+	Checkpoints   *CheckpointOptions
 }
 
 // Dependencies reports this node's coverage for a session with peer: the

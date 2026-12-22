@@ -15,8 +15,8 @@ import (
 // SnapshotEvidence supplies what A cannot derive itself. Streams returns the
 // verified durable prefix of every other stream in the closure's obligation
 // inventory; Meta the checkpoint's artifacts for the joined view; Publish
-// makes the encoded manifest durable under its digest. No production source
-// exists yet (the checkpoint producer is task fb5).
+// makes the encoded manifest durable under its digest. The checkpoint producer
+// (checkpoint.go) is one.
 type SnapshotEvidence interface {
 	Streams(ctx context.Context, cut SnapshotCut) ([]ckpt.Stream, error)
 	Meta(ctx context.Context, view ckpt.View) (ckpt.Meta, error)
@@ -25,8 +25,13 @@ type SnapshotEvidence interface {
 
 // SnapshotCapturer captures the closure of one install at its closed gate.
 func (r *Replication) SnapshotCapturer(generation uint64, e SnapshotEvidence) barrier.Capturer {
+	return r.capturer(r.SnapshotGate(generation), e)
+}
+
+// capturer is SnapshotCapturer for the owner of gate.
+func (r *Replication) capturer(gate SnapshotGate, e SnapshotEvidence) barrier.Capturer {
 	return barrier.ClosureCapturer{Publish: e.Publish, View: func(ctx context.Context, id record.UUID) (ckpt.View, ckpt.Meta, error) {
-		cut, err := r.SnapshotCut(ctx, generation, id)
+		cut, err := gate.cut(ctx, id)
 		if err != nil {
 			return ckpt.View{}, ckpt.Meta{}, err
 		}
@@ -62,6 +67,12 @@ type SnapshotCut struct {
 // SnapshotCut reads the cut for the install generation. The barrier's hold
 // must be in place and A's Machine drained; otherwise it fails.
 func (r *Replication) SnapshotCut(ctx context.Context, generation uint64, id record.UUID) (SnapshotCut, error) {
+	return r.SnapshotGate(generation).cut(ctx, id)
+}
+
+// cut is SnapshotCut under the hold of the gate's owner.
+func (s SnapshotGate) cut(ctx context.Context, id record.UUID) (SnapshotCut, error) {
+	r, generation := s.r, s.generation
 	cl, err := r.snapshotClosure(generation, id)
 	if err != nil {
 		return SnapshotCut{}, err
@@ -73,7 +84,7 @@ func (r *Replication) SnapshotCut(ctx context.Context, generation uint64, id rec
 	out := SnapshotCut{Authority: in.Authority, Own: ckpt.Stream{Stream: cl.serial.Stream()}}
 	var next uint64
 	err = cl.serial.Sequence(ctx, func(context.Context) error {
-		if !r.snapshot.held(holdBarrier) || !cl.machine.Quiescent() {
+		if !r.snapshot.held(s.owner) || !cl.machine.Quiescent() {
 			return errors.New("normalnode: snapshot cut outside a closed, drained gate")
 		}
 		if out.Cut, ok = cl.published.Newest(); !ok {

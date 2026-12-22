@@ -45,6 +45,7 @@ type Store struct {
 	cluster, closure record.UUID
 	current          *Checkpoint
 	durable          map[record.ArtifactRef]bool // known durable in this lifetime
+	archived         map[archiveKey]record.ArchiveRef
 	err              error
 }
 
@@ -69,7 +70,7 @@ func Open(ctx context.Context, b Backend, cluster, closure record.UUID) (*Store,
 	if err := b.SyncDir(ctx, dir); err != nil {
 		return nil, err
 	}
-	s := &Store{b: b, dir: dir, cluster: cluster, closure: closure, durable: map[record.ArtifactRef]bool{}}
+	s := &Store{b: b, dir: dir, cluster: cluster, closure: closure, durable: map[record.ArtifactRef]bool{}, archived: map[archiveKey]record.ArchiveRef{}}
 	raw, err := s.read(ctx, pointerName, pointerSize, pointerSize)
 	if errors.Is(err, fs.ErrNotExist) {
 		return s, nil
@@ -96,6 +97,9 @@ func Open(ctx context.Context, b Backend, cluster, closure record.UUID) (*Store,
 			return nil, err
 		}
 		s.durable[ref] = true
+	}
+	for _, a := range c.Manifest.Archive {
+		s.archived[archiveKey{a.Stream, a.FirstIndex}] = a
 	}
 	s.current = &c
 	return s, nil
@@ -137,6 +141,17 @@ func (s *Store) Current() (c Checkpoint, ok bool, err error) {
 		return Checkpoint{}, false, s.err
 	}
 	return *s.current, true, nil
+}
+
+// Checkpoint reads the manifest d of the published chain, such as the current
+// one's predecessor.
+func (s *Store) Checkpoint(ctx context.Context, d record.Hash) (Checkpoint, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return Checkpoint{}, s.err
+	}
+	return s.load(ctx, d)
 }
 
 // Reference returns the reference of data: named by its digest.
