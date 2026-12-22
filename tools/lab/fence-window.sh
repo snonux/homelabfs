@@ -17,7 +17,8 @@
 # rocky_start, rocky_wait), the VM commands from vms.sh. Nothing here forces
 # a VM off, starts a guest beside Rocky or Rocky beside a guest, or opens a
 # connection to f2 (the received sink).
-# `window` always ends in `finish`. Exit: 0 passed, 1 STOP, 2 refused.
+# One driver at a time ($HOME/.hfs-fence.lock). Output goes to driver.log in
+# the evidence. `window` always ends in `finish`. Exit: 0 passed, 1 STOP, 2 refused.
 # shellcheck disable=SC2034 # E, STEP, AF and M0_LIVE are nfs7-window.sh's.
 # shellcheck source=tools/lab/nfs7-window.sh
 source "$(dirname "${BASH_SOURCE[0]}")/nfs7-window.sh"
@@ -74,15 +75,16 @@ again() {
 # a dead driver leaves none; a remote call of a killed driver holds it until
 # that call ends.
 take_lock() {
-	exec 9<>"$LOCK"
-	flock -n 9 || die "another driver holds $LOCK: $(cat "$LOCK"). Look at it first (ps -p PID; tail -f its driver.log). If that pid is gone, its last call still ends: wait 5 minutes, then repeat"
+	exec 9<>"$LOCK" || die "cannot open $LOCK"
+	flock -n 9 || die "another driver holds $LOCK: $(cat "$LOCK"). Look at it first (ps -p PID; tail -f its driver.log). If that pid is gone, its last call still ends: wait 6 minutes, then repeat"
 	echo "pid $$, $FRUN $ACTION since $(stamp), log $E/driver.log" >"$LOCK"
 }
 # start_log: the driver writes only to its log. A tail shows it on the
 # terminal; if the terminal, a pipe or the tail dies, the driver goes on.
+# Ctrl-Z is ignored: it would leave Rocky down without a word.
 start_log() {
 	local at
-	trap '' PIPE
+	trap '' PIPE TSTP
 	echo "== $(stamp) $ACTION apply=$APPLY pid $$" >>"$E/driver.log" || die "cannot write $E/driver.log"
 	at=$(($(wc -c <"$E/driver.log") + 1))
 	(
@@ -371,7 +373,7 @@ start_guest() {
 	fi
 	gone rocky 30 || { say 'STOP: Rocky is not proven down'; return 1; }
 	cp "$E/rocky-down.txt" "$D/"
-	gone guests 30 || { say 'STOP: a guest is not down'; return 1; }
+	guests_gone 30 || { say 'STOP: a guest is not down'; return 1; }
 	journal 'intent guest-started'
 	"$LAB/vms.sh" --approved-action start-guest0 >"$D/start.txt" 2>&1 || { tail -n 3 "$D/start.txt"; return 1; }
 	t0=$(now)
@@ -383,6 +385,8 @@ start_guest() {
 	[[ ${GPID-} =~ ^[0-9]+$ && -n ${GSTART-} ]] || { say 'STOP: no pid and start of hfs-test0'; return 1; }
 	say "hfs-test0 runs: pid $GPID, start $GSTART"
 }
+# guests_gone: only now is no SIGCONT owed any more.
+guests_gone() { gone guests "$1" && rm -f "$E/suspended"; }
 guests_read() {
 	local g
 	f3_snapshot >"$E/guests.txt" 2>&1 || return 1
@@ -397,7 +401,7 @@ stop_guest() {
 		say '+ if this run'"'"'s hfs-test0 runs: vms.sh --approved-action stop-lab, then shutdown -p now inside it'
 		return 0
 	fi
-	if gone guests 0 >/dev/null; then return 0; fi
+	if guests_gone 0 >/dev/null; then return 0; fi
 	again "$RETRY" guests_read || { say 'STOP: f3 gives no answer about the guests'; return 1; }
 	own=$(vm_state_of "$E/guests.txt" hfs-test0)
 	for g in hfs-test1 hfs-test2; do [ "$(vm_state_of "$E/guests.txt" "$g")" = Stopped ] || others="$others $g"; done
@@ -414,12 +418,12 @@ stop_guest() {
 		# stop-lab stops all three guests: only if the other two are down.
 		if [ -z "$others" ]; then
 			"$LAB/vms.sh" --approved-action stop-lab || say 'vms.sh stop-lab: failed, or not stopped in its bounded wait'
-			if gone guests 10; then return 0; fi
+			if guests_gone 10; then return 0; fi
 			resume_guest
 		fi
 		say 'second graceful way: shutdown -p now inside hfs-test0'
 		guest_ssh 'shutdown -p now' || true
-		if gone guests "$GUEST_WAIT"; then return 0; fi
+		if guests_gone "$GUEST_WAIT"; then return 0; fi
 		[ -z "$others" ] || return 1
 	done
 	return 1
@@ -430,7 +434,8 @@ suspend_guest() {
 	host suspend "$GPID" "$GSTART" apply
 }
 # resume_guest: repeated while the call fails; a refusal (2: the pid is no
-# longer this guest's) is final.
+# longer this guest's) is final. The debt stays noted until the guest is
+# proven down: a cut suspend call may still act later.
 resume_guest() {
 	local pid start t0 rc
 	[ -f "$E/suspended" ] || return 0
@@ -446,7 +451,6 @@ resume_guest() {
 		fi
 		sleep "$TICK"
 	done
-	act rm -f "$E/suspended"
 }
 
 # --- the cases -------------------------------------------------------------------------------
@@ -669,14 +673,16 @@ rocky_state() {
 
 # late_stop STATE: Rocky was asked to stop and was not seen down. It may still
 # go down: wait while it is stopping or silent, and take "running" for an
-# answer only SETTLE s after the request. Nothing is sent to it again.
+# answer only SETTLE s after the request and when no cut stop call is left on
+# f3. Nothing is sent to it again.
 late_stop() {
 	local t0 st state=$1 asked
 	t0=$(now)
 	asked=$(date -d "$(awk '/ intent rocky-stopped/ {t = $1} END {print t}' "$E/journal")" +%s) || asked=$t0
 	while [ "$state" != stopped ] && [ $(($(now) - t0)) -lt "$LATE" ]; do
 		st=$("${ROCKY[@]}" 'systemctl is-system-running' </dev/null 2>/dev/null)
-		[[ $st =~ ^(running|degraded)$ ]] && [ $(($(now) - asked)) -ge "$SETTLE" ] && break
+		[[ $st =~ ^(running|degraded)$ ]] && [ $(($(now) - asked)) -ge "$SETTLE" ] &&
+			[[ $(host rocky-down 2>&1) == *'OK no lifecycle call runs'* ]] && break
 		sleep "$TICK"
 		state=$(rocky_now)
 	done
@@ -751,14 +757,16 @@ fence_finish() {
 		return 0
 	fi
 	if stop_guest; then
-		rm -f "$E/suspended"
 		finish_rocky || rc=1
 	else
-		say 'STOP: a guest is not proven down. Rocky stays as it is, probably down; nothing is forced. Tell Paul, then repeat finish'
+		say 'STOP: a guest is not proven down. Rocky stays as it is; nothing is forced. Tell Paul, then repeat finish'
 		rc=1
 	fi
 	[ "$keyed" = 1 ] || again $((RETRY / 5)) key_off || { key_stays; rc=1; }
-	[ "$rc" = 0 ] || return 1
+	if [ "$rc" != 0 ]; then
+		say "Rocky on f3 now: $(rocky_now)"
+		return 1
+	fi
 	again $((RETRY / 5)) repl_read || {
 		cat "$E/finish/replication.txt"
 		say 'STOP: Rocky is healthy, but replication is not done or has an error; read finish/f3-after.txt, repeat finish later'

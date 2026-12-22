@@ -45,8 +45,8 @@ over 255, and `ps` shows bhyve as `bhyve: NAME (bhyve)`.
    The key can then do nothing else. Remove the line after the exercise.
 
 The exercise needs no broker store. That one has its own
-[installation](Fence-store.md); install it before the helper, because its
-dataset is mounted over this directory.
+[installation](Fence-store.md), whose dataset is mounted over this directory.
+Run the exercise and uninstall its helper first, then install the store.
 
 ## Configuration
 

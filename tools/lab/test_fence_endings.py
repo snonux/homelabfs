@@ -19,7 +19,7 @@ HEALTHY = 'PASS Rocky is healthy'
 class Endings(fw.Lab):
     def bg(self, action, *args, stdout=subprocess.PIPE):
         """The driver in its own process group, as a terminal gives it."""
-        p = subprocess.Popen(['bash', str(fw.WINDOW), action, '--run', fw.RUN, '--evidence', str(self.t / 'e'), *args], env=self.env,
+        p = subprocess.Popen([str(fw.WINDOW), action, '--run', fw.RUN, '--evidence', str(self.t / 'e'), *args], env=self.env,
                              text=True, stdout=stdout, stderr=subprocess.STDOUT, start_new_session=True)
 
         def stop():
@@ -103,10 +103,9 @@ class OneDriver(Endings):  # B1
         fw.write(self.t / 'extra-ps', '88 /bin/sh -s -- start-guest0')
         self.assertIn('lifecycle call', self.ok(self.drive('finish', '--apply'), 1))
         self.assertNotIn('start rocky', self.calls())
-        for name in ('rocky-down', 'guests-down'):
-            for line in ("88 tcsh -c doas -n /bin/sh -s -- 'start-rocky'", '88 /bin/sh -s -- stop-lab'):
-                fw.write(self.t / 'extra-ps', line)
-                self.assertIn('BAD', self.ok(self.host(name), 1))
+        for name, line in (('rocky-down', "88 tcsh -c doas -n /bin/sh -s -- 'start-rocky'"), ('guests-down', '88 /bin/sh -s -- stop-lab')):
+            fw.write(self.t / 'extra-ps', line)
+            self.assertIn('BAD lifecycle call', self.ok(self.host(name), 1))
         (self.t / 'extra-ps').unlink()
         self.assertIn(HEALTHY, self.ok(self.drive('finish', '--apply')))
 
@@ -171,12 +170,13 @@ class Bounded(Endings):  # B3
 
 
 class OneFailure(Endings):  # B4
-    def one(self, call, mode='fail', guest=False):
+    def one(self, call, mode='fail', guest=False, count=1):
         self.owed(guest)
         if guest:
             self.suspend()
-        self.fault(call, mode)
+        self.fault(call, mode, count)
         self.fast_sleep()
+        self.env['HFS_FENCE_RETRY'] = '30'
         out = self.ok(self.drive('finish', '--apply'))
         self.assertIn(HEALTHY, out)
         self.assertEqual(self.calls().count('start rocky'), 1)
@@ -185,8 +185,10 @@ class OneFailure(Endings):  # B4
         self.assertFalse((self.t / 'e/suspended').exists())
 
     def test_resume(self): self.one('resume', guest=True)
+    def test_resume_fails_longer(self): self.one('resume', guest=True, count=5)
     def test_stop_guest(self): self.one('stop-lab', guest=True)
     def test_snapshot(self): self.one('snapshot')
+    def test_snapshot_fails_longer(self): self.one('snapshot', count=4)
     def test_start_rocky(self): self.one('start-rocky')
     def test_start_rocky_reply_lost(self): self.one('start-rocky', 'lose')
     def test_key_off(self): self.one('key-off')
@@ -232,6 +234,14 @@ class Signals(Endings):  # B5, N6
             os.killpg(p.pid, s)
         self.assertIn('RESULT PASS finish', p.communicate(timeout=60)[0])
 
+    def test_ctrl_z_and_a_lost_terminal_are_ignored(self):
+        self.to_window()
+        p = self.bg('window', '--apply')
+        self.until((self.t / 'e/clean-stop').exists, p)
+        ignored = next(int(l.split()[1], 16) for l in Path('/proc/%d/status' % p.pid).read_text().splitlines() if l.startswith('SigIgn'))
+        for s in (signal.SIGTSTP, signal.SIGHUP, signal.SIGPIPE):
+            self.assertTrue(ignored >> (s - 1) & 1, s)
+
     def test_an_unexpected_exit_still_reaches_finish(self):
         """`exit` inside a reused function must not end the window early."""
         self.to_window()
@@ -254,6 +264,42 @@ class Signals(Endings):  # B5, N6
                            env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
         self.assertIn(HEALTHY, self.ok(r, 1))
         self.assertEqual(self.pid('hfs-test0'), '')
+
+
+class OwnPass(Endings):
+    def test_every_stop_names_the_state_of_rocky(self):
+        self.owed()
+        fw.write(self.t / 'swap', '4')
+        self.assertIn('Rocky on f3 now: stopped', self.ok(self.drive('finish', '--apply'), 1))
+        (self.t / 'swap').unlink()
+        self.vm('start', 'rocky')
+        self.assertIn(HEALTHY, self.ok(self.drive('finish', '--apply')))
+
+    def test_a_guest_suspended_again_is_continued_again(self):
+        """A cut suspend call may still act after the first SIGCONT."""
+        self.owed(guest=True)
+        pid = self.suspend()
+        self.fault('stop-lab', 'fail')
+        self.fast_sleep()
+        p = self.bg('finish', '--apply')
+        self.until(lambda: "'stop-lab'" in self.read('ssh'), p)
+        os.kill(int(pid), signal.SIGSTOP)
+        self.assertIn(HEALTHY, p.communicate(timeout=90)[0])
+
+    def test_running_is_no_answer_while_the_stop_call_runs(self):
+        self.owed(down=False)
+        self.journal('intent rocky-stopped', ago=200)
+        fw.write(self.t / 'extra-ps', "88 tcsh -c doas -n /bin/sh -s -- 'stop-rocky'")
+        self.env['HFS_FENCE_LATE'] = '60'
+        p = self.bg('finish', '--apply')
+        self.until(lambda: 'is-system-running' in self.read('ssh'), p)
+        time.sleep(3)
+        self.assertNotIn(HEALTHY, self.log())
+        self.assertIsNone(p.poll())
+        self.vm('stop', 'rocky')
+        (self.t / 'extra-ps').unlink()
+        self.assertIn(HEALTHY, p.communicate(timeout=60)[0])
+        self.assertEqual(self.calls(), ['stop rocky', 'start rocky'])
 
 
 class NotOurs(Endings):  # N3, N4

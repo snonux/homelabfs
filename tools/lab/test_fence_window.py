@@ -295,7 +295,7 @@ class Lab(unittest.TestCase):
                               env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
 
     def drive(self, action, *args):
-        return subprocess.run(['bash', str(WINDOW), action, '--run', RUN, '--evidence', str(self.t / 'e'), *args],
+        return subprocess.run([str(WINDOW), action, '--run', RUN, '--evidence', str(self.t / 'e'), *args],
                               env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
 
     def ok(self, r, rc=0):
@@ -526,7 +526,7 @@ class Window(Lab):
     def test_interrupt_during_a_case_brings_rocky_back(self):
         self.to_window()
         write(self.t / 'budget', '20')
-        p = subprocess.Popen(['bash', str(WINDOW), 'window', '--run', RUN, '--evidence', str(self.t / 'e'), '--apply'], env=self.env,
+        p = subprocess.Popen([str(WINDOW), 'window', '--run', RUN, '--evidence', str(self.t / 'e'), '--apply'], env=self.env,
                              text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         while not (self.t / 'e/suspended').exists():
             self.assertIsNone(p.poll())

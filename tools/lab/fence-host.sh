@@ -90,22 +90,22 @@ down() { # down NAME: no vm-bhyve state, vmm context or process shows it
 	procs=$(named "$1")
 	if [ -n "$procs" ]; then bad "processes name $1: $procs"; else ok "no process names $1"; fi
 }
-# in_flight: a vms.sh call cut on the workstation may still go on here, and
+# in_flight WHOM: a vms.sh call cut on the workstation may still go on here, and
 # then start or stop a VM after this check.
 in_flight() {
 	table=$(ps -ax -ww -o pid= -o args=) || refuse 'ps failed'
-	calls=$(printf '%s\n' "$table" | grep -E -- "-- '?(start|stop)-(rocky|lab|guest0)'?( |\$)" || true)
+	calls=$(printf '%s\n' "$table" | grep -E -- "-- '?(start|stop)-($1)'?( |\$)" || true)
 	if [ -n "$calls" ]; then bad "lifecycle call still runs: $calls"; else ok 'no lifecycle call runs'; fi
 }
 rocky_down() {
-	in_flight
+	in_flight rocky
 	down rocky
 	ctx=$(contexts)
 	zq3=$(printf '%s\n' "$ctx" | grep '^hfs-zq3-' || true)$(named hfs-zq3- prefix)
 	if [ -n "$zq3" ]; then bad "direct launch: $zq3"; else ok 'no hfs-zq3 launch'; fi
 }
 guests_down() {
-	in_flight
+	in_flight 'lab|guest0'
 	for g in hfs-test0 hfs-test1 hfs-test2; do down "$g"; done
 }
 
