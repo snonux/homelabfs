@@ -33,7 +33,7 @@ and no reviewed file was changed.
 | `bash -n` of `guestgate.sh`, `guestgate-rocky.sh`; `sh -n` of `guestgate-f3.sh` | clean |
 | `python3 -B tools/docs/doc_index.py check` | FAIL: `REPORT-tb5.md` is not in the index; do not merge the report files, or list them |
 | `git merge-tree` of the branch with `origin/main` | conflicts in `docs/Index.md` and `tools/docs/doc_index.py` only |
-| 2 Go and 8 Python probes of mine (not committed) | results below |
+| 2 Go and 8 Python probes of mine: `internal/nodemount/zz_tb5_probe_test.go`, `tools/lab/zz_tb5_probe.py` (on this review branch only, do not merge) | results below |
 
 ## BLOCKING
 
