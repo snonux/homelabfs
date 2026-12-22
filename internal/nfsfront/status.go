@@ -9,6 +9,7 @@ import (
 // nfsstat3 values (RFC 1813 section 2.6) used by this slice.
 const (
 	nfs3OK             = 0
+	nfs3ErrPerm        = 1 // only SETATTR refused by the owner rule (Result.NotOwner)
 	nfs3ErrNoEnt       = 2
 	nfs3ErrIO          = 5
 	nfs3ErrAcces       = 13
