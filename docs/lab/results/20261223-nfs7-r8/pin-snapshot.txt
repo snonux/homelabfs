@@ -16,11 +16,10 @@ Device          1K-blocks     Used    Avail Capacity
 == sysctl
 hw.physmem: 16879837184
 hw.pagesize: 4096
-vm.stats.vm.v_free_count: 3056318
-vm.stats.vm.v_inactive_count: 26838
-kstat.zfs.misc.arcstats.size: 989297480
+vm.stats.vm.v_free_count: 3059100
+vm.stats.vm.v_inactive_count: 26714
+kstat.zfs.misc.arcstats.size: 988399104
 kstat.zfs.misc.arcstats.c_min: 527494912
 net.inet.ip.forwarding: 0
 == daemons
-72449 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-f/config.json --disposable-validation
 == sockstat

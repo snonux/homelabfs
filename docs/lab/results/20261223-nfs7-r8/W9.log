@@ -1,0 +1,157 @@
+== W9 2026-12-22T22:47:51Z dry run
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
+no live holder
+DRY RUN: nothing is changed (add --apply)
+RESULT NOT PINNED
++ nft delete table inet hfsnfs7
++ nmcli connection delete hfsnfs
+/etc/NetworkManager/conf.d/90-hfs-nfs7-private.conf stays with the NIC (plan section 9); lan-unpin removes it once network1 is gone
+PASS rollback
+DRY RUN: nothing is changed (add --apply)
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6
+DRY RUN: nothing is changed (add --apply)
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-a
+DRY RUN: nothing is changed (add --apply)
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-b
+DRY RUN: nothing is changed (add --apply)
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-c
+DRY RUN: nothing is changed (add --apply)
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-d
+DRY RUN: nothing is changed (add --apply)
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-e
+DRY RUN: nothing is changed (add --apply)
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-f
+DRY RUN: nothing is changed (add --apply)
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-a
+DRY RUN: nothing is changed (add --apply)
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-b
+DRY RUN: nothing is changed (add --apply)
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-c
+DRY RUN: nothing is changed (add --apply)
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-d
+DRY RUN: nothing is changed (add --apply)
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-e
+DRY RUN: nothing is changed (add --apply)
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-f
+DRY RUN: nothing is changed (add --apply)
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-a
+DRY RUN: nothing is changed (add --apply)
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-b
+DRY RUN: nothing is changed (add --apply)
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-c
+DRY RUN: nothing is changed (add --apply)
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-d
+DRY RUN: nothing is changed (add --apply)
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-e
+DRY RUN: nothing is changed (add --apply)
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-f
+DRY RUN: nothing is changed (add --apply)
++ ifconfig hfsnfs7j -vnet hfsnfs7
++ jail -R hfsnfs7
++ ifconfig vm-hfsnfs deletem hfsnfs7h
++ ifconfig hfsnfs7h destroy
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/var/tmp/hfs-nfs7-nfs7-20261223-r8
++ rmdir /var/tmp/hfs-nfs7-nfs7-20261223-r8/var/tmp
++ rmdir /var/tmp/hfs-nfs7-nfs7-20261223-r8/var
+if_epair stays loaded until f3's next reboot (no interface uses it now)
+PASS rollback
++ wait for the next zrepl snapshot, then compare GUIDs
+W9: record in docs/lab/results/20261223-nfs7-r8/W9-README.md
+RESULT PASS W9
+== W9 2026-12-22T22:48:15Z apply
+no live lifetime
+no live lifetime
+no live lifetime
+no live lifetime
+no live lifetime
+no live lifetime
+no live lifetime
+no live lifetime
+no live lifetime
+no live lifetime
+no live lifetime
+no live lifetime
+no live lifetime
+no live lifetime
+no live lifetime
+no live lifetime
+no live lifetime
+no live lifetime
+no live lifetime
+no live holder
+RESULT NOT PINNED
++ nft delete table inet hfsnfs7
++ nmcli connection delete hfsnfs
+Connection 'hfsnfs' (4eb954d8-fac8-4d8d-99e9-eff7930ee560) successfully deleted.
+/etc/NetworkManager/conf.d/90-hfs-nfs7-private.conf stays with the NIC (plan section 9); lan-unpin removes it once network1 is gone
+PASS rollback
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-a
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-b
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-c
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-d
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-e
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-f
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-a
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-b
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-c
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-d
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-e
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-f
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-a
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-b
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-c
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-d
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-e
++ rm -rf /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-f
+removed: jail hfsnfs7t, hfsnfs7th, hfsnfs7tj
++ ifconfig hfsnfs7j -vnet hfsnfs7
++ jail -R hfsnfs7
++ ifconfig vm-hfsnfs deletem hfsnfs7h
++ ifconfig hfsnfs7h destroy
+removed: jail hfsnfs7, hfsnfs7h, hfsnfs7j
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/var/tmp/hfs-nfs7-nfs7-20261223-r8
++ rmdir /var/tmp/hfs-nfs7-nfs7-20261223-r8/var/tmp
++ rmdir /var/tmp/hfs-nfs7-nfs7-20261223-r8/var
+if_epair stays loaded until f3's next reboot (no interface uses it now)
+PASS rollback
+W9: record in docs/lab/results/20261223-nfs7-r8/W9-README.2.md
+RESULT PASS W9

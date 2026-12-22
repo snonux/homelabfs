@@ -150,9 +150,8 @@ filed with `q55` and not implemented.
   and consumers are not used, changed, mounted or restarted;
 - the port, address and export path must not collide with any of them, and the
   tools check that before starting;
-- Rocky is never force-killed. Giving it a private network card probably needs one
-  clean restart on its stock kernel; NFS7 checks that and plans it. Nothing on f3
-  or Rocky changes before NFS1 has ended in "go".
+- Rocky is never force-killed. It has had its private network card since NFS7's
+  window ([passed 2026-12-23](lab/results/20261223-nfs7-r8/README.md)).
 
 ## NFS5 daemon configuration
 
@@ -211,7 +210,7 @@ NFS task because removing frozen 9p code reduces the later test burden.
 | `h55` NFS12 | Bounded handle cache in the front end ([result](NFS12-result.md)) | `755` |
 | `955` NFS6 | Mount options and guarantees, two clients ([result](NFS6-result.md): `actimeo=1,lookupcache=positive`) | `555`, `655`, `755`, `f55` |
 | `n65` | NFS7 serve-lifetime locking and stale-heartbeat fix | existing branch; fresh review, then merge |
-| `a55` NFS7 | Lab network, tools, rollback | W6 onward: `n65` |
+| `a55` NFS7 | Lab network, tools, rollback ([passed](lab/results/20261223-nfs7-r8/README.md)) | W6 onward: `n65` |
 | `b55` NFS8 | The guest gate on f3 and Rocky | `855`, `955`, `a55`, `e55`, `f55`, `g55`, `h55`, `i55`, `l55`, `m55`, `n65` |
 | `c55` NFS9 | Align the remaining documents | |
 | `d55` NFS10 | Remove the 9p code and custom kernel patches | `b55` |
