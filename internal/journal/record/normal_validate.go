@@ -57,6 +57,14 @@ func validateNormal(value any) error {
 		return validateTransitionManifest(v)
 	case NormalLossRecovery:
 		return validateLossRecovery(v)
+	case SnapshotBarrier:
+		return validateSnapshotBarrier(v)
+	case SnapshotHoldAck:
+		return validateSnapshotHoldAck(v)
+	case SnapshotChild:
+		valid = datasetName(v.Dataset)
+	case BackupRelease:
+		return validateBackupRelease(v)
 	case PlacementTransition:
 		return validatePlacementTransition(v)
 	case PlacementReadiness:

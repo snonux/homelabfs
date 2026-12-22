@@ -1,0 +1,151 @@
+package record
+
+import (
+	"bytes"
+	"encoding/binary"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func snapStream(origin byte) OriginStream {
+	return OriginStream{Cluster: fixtureUUID(0xc1), Volume: fixtureUUID(0xf1), Generation: fixtureUUID(0x22), Configuration: fixtureUUID(0x33), Epoch: 1, Origin: fixtureUUID(origin), Journal: fixtureUUID(origin + 1)}
+}
+
+func snapRef(seq uint64, kind uint16) NormalRef {
+	return NormalRef{Stream: snapStream(0x0a), Sequence: seq, Creator: Launch{fixtureUUID(0x0a), fixtureUUID(0x4a)}, Kind: kind, SHA256: Hash{byte(seq), byte(kind)}}
+}
+
+func snapRecord(seq uint64, payload any) NormalRecord {
+	return NormalRecord{Stream: snapStream(0x0a), Sequence: seq, Operation: fixtureUUID(0x5e), Creator: Launch{fixtureUUID(0x0a), fixtureUUID(0x4a)}, Payload: payload}
+}
+
+func snapBarrier(phase SnapshotPhase) SnapshotBarrier {
+	b := SnapshotBarrier{Closure: fixtureUUID(0xc2), Set: fixtureUUID(0x5e), Phase: phase, Request: Hash{1}, Allowlist: Hash{2}, Plan: Hash{3}, Authority: Hash{4}, GateMS: 1, CutMS: 1, HoldMS: 1}
+	previous, checkpoint := snapRef(5, NormalSnapshotBarrierKind), Hash{5}
+	if phase != SnapshotRequested {
+		b.Previous = &previous
+	}
+	switch phase {
+	case SnapshotCutTaken:
+		cert := snapRef(3, NormalSelectionKind)
+		b.Checkpoint = &checkpoint
+		b.Cuts = []NormalCut{{Volume: fixtureUUID(0xf1), Selected: SelectedRef{Slot: OrderedSlot{Authority: Hash{4}, Sequencer: cert.Creator, Serial: 1}, Certificate: cert}}}
+		b.Floors = []SnapshotFloor{{Stream: snapStream(0x0a), Floor: 1}, {Stream: snapStream(0x0c), Floor: 2}}
+	case SnapshotReleased:
+		b.Acks = []NormalRef{snapRef(6, NormalSnapshotHoldAckKind), snapRef(7, NormalSnapshotHoldAckKind)}
+	case SnapshotAborted:
+		b.Reason = 1
+	}
+	return b
+}
+
+func snapAck() SnapshotHoldAck {
+	return SnapshotHoldAck{Closure: fixtureUUID(0xc2), Set: fixtureUUID(0x5e), Node: fixtureUUID(0x0b), Barrier: snapRef(5, NormalSnapshotBarrierKind), Dataset: "p/d", DatasetGUID: 1,
+		Snapshot: "p/d@t", SnapshotGUID: 2, CreateTXG: 3, HoldTag: "t", Holder: "h", Children: []SnapshotChild{{Dataset: "p/d/aa", DatasetGUID: 4, SnapshotGUID: 5}, {Dataset: "p/d/b", DatasetGUID: 6, SnapshotGUID: 7}}, Entry: Hash{9}}
+}
+
+func snapDiscard() BackupRelease {
+	approval := Hash{7}
+	return BackupRelease{Closure: fixtureUUID(0xc2), Set: fixtureUUID(0x5e), Mode: ReleaseDiscard, Barrier: snapRef(8, NormalSnapshotBarrierKind), Released: []SnapshotFloor{{Stream: snapStream(0x0a), Floor: 1}}, Approval: &approval}
+}
+
+// Kinds 24 to 26 are HFSNREC 3.4 kinds: the envelope, the refs and the
+// decoder know exactly them of the or3 range, and an older minor is refused.
+func TestSnapshotKindsRoundtrip(t *testing.T) {
+	for kind := uint16(20); kind <= 27; kind++ {
+		if KnownNormalKind(kind) != (kind >= 24 && kind <= 26) {
+			t.Fatalf("kind %d known: %v", kind, KnownNormalKind(kind))
+		}
+	}
+	for _, p := range []any{snapBarrier(SnapshotRequested), snapBarrier(SnapshotCutTaken), snapBarrier(SnapshotReleased), snapBarrier(SnapshotAborted), snapAck(), snapDiscard()} {
+		b, err := EncodeNormal(snapRecord(9, p))
+		if err != nil {
+			t.Fatalf("%T: %v", p, err)
+		}
+		if minor, kind := binary.BigEndian.Uint16(b[10:]), binary.BigEndian.Uint16(b[12:]); minor != 4 || kind < 24 || kind > 26 {
+			t.Fatalf("%T: envelope 3.%d kind %d", p, minor, kind)
+		}
+		r, err := DecodeNormal(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if again, err := EncodeNormal(r); err != nil || !bytes.Equal(again, b) {
+			t.Fatalf("%T: re-encoded differently: %v", p, err)
+		}
+		ref, err := NormalReference(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if raw, err := EncodeNormalRef(ref); err != nil {
+			t.Fatal(err)
+		} else if back, err := DecodeNormalRef(raw); err != nil || back != ref {
+			t.Fatalf("ref: %v", err)
+		}
+		for _, minor := range []uint16{0, 1, 2, 3} {
+			_, err := DecodeNormal(withMinor(b, minor))
+			requireError(t, err, Unsupported)
+		}
+	}
+}
+
+// The payload bytes are those of the codec that preceded the registration:
+// its golden vectors, in internal/snapshot/testdata, decode and re-encode
+// unchanged.
+func TestSnapshotPayloadsKeepTheirBytes(t *testing.T) {
+	for name, kind := range map[string]uint16{"barrier_requested": 24, "barrier_cut": 24, "barrier_released": 24, "barrier_aborted": 24, "hold_ack": 25,
+		"release_replace": 26, "release_discard": 26, "release_retire": 26} {
+		text, err := os.ReadFile(filepath.Join("..", "..", "snapshot", "testdata", name+".hex"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := hex.DecodeString(strings.TrimSpace(string(text)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := DecodeSnapshotPayload(kind, want)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got, err := EncodeSnapshotPayload(v); err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("%s: re-encoded differently: %v", name, err)
+		}
+	}
+	if _, err := DecodeSnapshotPayload(NormalSeal, nil); err == nil {
+		t.Fatal("another kind decoded as a snapshot payload")
+	}
+	if _, err := EncodeSnapshotPayload(OriginSeal{}); err == nil {
+		t.Fatal("another payload encoded as a snapshot payload")
+	}
+}
+
+func TestSnapshotRecordsRefused(t *testing.T) {
+	later := snapRef(9, NormalSnapshotBarrierKind)
+	for name, r := range map[string]NormalRecord{
+		"previous at its own position": snapRecord(9, func() any { b := snapBarrier(SnapshotAborted); b.Previous = &later; return b }()),
+		"ack after its RELEASED":       snapRecord(7, snapBarrier(SnapshotReleased)),
+		"ack before its CUT":           snapRecord(5, snapAck()),
+		"release before its barrier":   snapRecord(8, snapDiscard()),
+		"another operation":            func() NormalRecord { r := snapRecord(9, snapAck()); r.Operation = fixtureUUID(1); return r }(),
+		"dataset with @":               snapRecord(9, func() any { a := snapAck(); a.Dataset, a.Snapshot = "p@d", "p@d@t"; return a }()),
+		"children unsorted":            snapRecord(9, func() any { a := snapAck(); a.Children[0], a.Children[1] = a.Children[1], a.Children[0]; return a }()),
+		"floor zero":                   snapRecord(9, func() any { b := snapBarrier(SnapshotCutTaken); b.Floors[0].Floor = 0; return b }()),
+		"deadline above its cap":       snapRecord(9, func() any { b := snapBarrier(SnapshotRequested); b.HoldMS = 120_001; return b }()),
+	} {
+		if _, err := EncodeNormal(r); err == nil {
+			t.Errorf("%s: encoded", name)
+		}
+	}
+	other := snapRecord(1, func() any { // a successor names a record of an earlier stream
+		b := snapBarrier(SnapshotAborted)
+		p := snapRef(900, NormalSnapshotBarrierKind)
+		p.Stream.Journal = fixtureUUID(0x77)
+		b.Previous = &p
+		return b
+	}())
+	if _, err := EncodeNormal(other); err != nil {
+		t.Fatalf("previous in an earlier stream: %v", err)
+	}
+}

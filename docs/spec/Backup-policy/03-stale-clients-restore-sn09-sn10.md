@@ -216,13 +216,11 @@ the owner may override*.
   external inventory. `internal/snapshot/barrier` is the B0–B5 machine.
   `internal/admin/snapshot_codec.go` holds the operation names and levels and
   the request, allowlist, hold-ack and status documents.
-- **Union registration deferred.** The payload bodies use the HFSNREC field
-  encoding and embed `NormalCut` bytes exactly as `internal/journal/record`
-  does, but kinds 24–26 are not yet in the union: `record.DecodeNormal` and
-  `NormalRef` (`enum=1:33`) still refuse them, and no minor is taken. Until
-  the wiring task registers them, `barrier.Log`, an append-only synced file
-  with CRC-32C framing, stands in for A's stream; a record's `NormalRef` names
-  its log position, its creator and the SHA-256 of its frame.
+- **Union registration.** Done by task `bb5`: kinds 24–26 are HFSNREC 3.4
+  kinds in `internal/journal/record` (`normal_snapshot_types.go`), with the
+  payload bytes of the SN09 golden vectors unchanged. A record's `Operation`
+  is its set, and what it names in its own stream lies before it.
+  `internal/snapshot` keeps the names and the pin rule.
 - **Field presence of kind 24.** `Checkpoint`, `Cuts` and `Floors` are
   present exactly on `CUT`, `Acks` exactly on `RELEASED`, and a non-zero
   `Reason` exactly on `ABORTED`. Each deadline is 1 to its cap. The request
