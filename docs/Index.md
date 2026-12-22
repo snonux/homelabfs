@@ -107,7 +107,7 @@
 - [docs/spec/Administration.md](spec/Administration.md) (M): Local administrative socket and status.
 - [docs/spec/Emergency-daemon-wiring.md](spec/Emergency-daemon-wiring.md) (M): EW1b (e65) keys, binding file, status fields, boot gate and witness in replication-serve; defaults taken.
 - [docs/spec/Observability.md](spec/Observability.md) (M): Metrics, readiness and alerts.
-- [docs/spec/CSI.md](spec/CSI.md) (M): CSI publication for canary volumes (draft).
+- [docs/spec/CSI.md](spec/CSI.md) (L): CSI publication for canary volumes (draft).
 - [docs/spec/CSI-records.md](spec/CSI-records.md) (S): CSI stage records on the host and the RWO claim: bytes and order of steps.
 - [docs/spec/Kernel-policy.md](spec/Kernel-policy.md) (M): Canary kernel and artifact policy.
 - [docs/spec/Acceptance-profiles.md](spec/Acceptance-profiles.md) (M): Synthetic canary acceptance profiles.

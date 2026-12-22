@@ -1,9 +1,10 @@
 # CSI records and claims
 
-Part of [CSI](CSI.md); moved out of it unchanged on 2026-12-22. Not in use: nothing
-calls `internal/csirecord` yet.
+Part of [CSI](CSI.md); moved out of it unchanged on 2026-12-22. Not in use: the
+[host API](CSI.md#host-api-security) uses the request types of `internal/csirecord`
+and its tests call the records, but no daemon does.
 
-Implemented by task `qa5` in `internal/csirecord`, with defaults and no caller.
+Implemented by task `qa5` in `internal/csirecord`, with defaults.
 
 **Host record file.** One file `records` in its own directory, at most 1 MiB, holds
 all records of one worker: a line `homelabfs.csi-records/1 ` plus the lowercase hex

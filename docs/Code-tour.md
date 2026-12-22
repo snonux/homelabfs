@@ -52,7 +52,9 @@ lives in `internal/guestbridge`, `internal/viewcontrol`, `internal/controlledrun
 side is the five-patch Linux 6.1.190 series under
 [tools/integration/linux9p](../tools/integration/linux9p).
 `internal/nodemount` (Linux only, [CSI](spec/CSI.md)) mounts, checks and unmounts
-the guest's NFS mounts; nothing imports it yet. `internal/failpoint` provides named
+the guest's NFS mounts; `internal/csirecord` keeps the host's stage records and
+claims, and `internal/csihostapi` is the host's mTLS publication API over a
+backend interface. No daemon imports any of the three yet. `internal/failpoint` provides named
 fault injection, `internal/vfs` supplies rooted local I/O and a deterministic
 crash simulator, and `internal/labrunner` provides the external plan-bound test
 controller. The [local daemon CLI](spec/Configuration.md) implements node/volume

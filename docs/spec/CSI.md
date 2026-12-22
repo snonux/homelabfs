@@ -10,9 +10,10 @@
 > more. This summary is not normative; the text below decides.
 
 Status: task `ur3`, reworked 2026-12-22 for the [local NFS guest path](../NFS-guest-path.md)
-from the 9p draft of 2026-12-13 (`SN26`). **Not in use.** Two parts exist and
-nothing calls them: the node's mount library (`internal/nodemount`, task `ua5`)
-and the host's [records and claims](#record-bytes-and-claim-steps) (task `qa5`). The choices in
+from the 9p draft of 2026-12-13 (`SN26`). **Not in use.** Three libraries exist
+and nothing starts them: the node's mount library (`internal/nodemount`, task `ua5`),
+the host's [records and claims](#record-bytes-and-claim-steps) (task `qa5`) and
+the [host API server](#host-api-security) (`internal/csihostapi`, task `ra5`). The choices in
 [Decisions](#decisions) are the defaults in force under Paul's standing rule;
 he may override each. Nothing here grants an installation, a listener, a
 credential, a VM window, a fence enrollment or a lab run. Scope is disposable
@@ -473,14 +474,33 @@ The host API follows [Security](../Security.md#administration-and-etcd):
 authenticated service credentials, narrowly scoped to volume publication,
 preferably mutual TLS.
 
+Built by task `ra5` as `internal/csihostapi`: a server over a `Backend`
+interface, which the daemon does not have yet. The package comment lists its
+checks in order and the wire format.
+
 - **Identities.** One client certificate per worker node service, whose
-  identity names the worker. The controller service has none. Workload pods
+  identity names the worker: exactly one URI name,
+  `homelabfs-csi://<cluster-uuid>/node/<worker>`, no other name, and client
+  authentication as its only usage. A dedicated CA issues it. A request never
+  names its caller. The controller service has none. Workload pods
   never receive one.
 - **Authorization at the host.** A node service may call only its colocated
   host (r0→f0, r1→f1, r2→f2), only for views in the canary allowlist, and only
   `Status`, `Stage`/`Unstage`, `Publish`/`Unpublish`, `ClaimStatus`,
   `RequestExclusion` and `ExclusionStatus`. It is refused admin, emergency,
-  membership, snapshot, recovery and replication operations (SEC06).
+  membership, snapshot, recovery and replication operations (SEC06). A view
+  outside the allowlist gets one answer, whether or not it exists.
+  `RequestExclusion` is always refused (`exclusion-unavailable`, D5a), and
+  `ExclusionStatus` always answers `none`; neither reaches the backend.
+- **What the answers say.** Refusals carry a code and a fixed reason, never
+  error text. `ClaimStatus` names the holding worker, its `s` and the number of
+  unproven stages, not the holder's view, boot ID or record store. `Status`
+  also returns the view's own stage record, for a node that lost its own.
+- **Authority in requests.** `Stage`, `Unstage`, `Publish` and `Unpublish` carry
+  the export authority that the caller read with `Status`. A call from before a
+  restart is refused as `stale-authority`; the caller asks again.
+- **Revocation.** There is no list of revoked certificates. The host revokes one
+  by restarting the API with a new client CA, which touches no mount.
 - **The API does not protect the export.** NFS calls carry no certificate.
   Reaching the NFS port is what grants data access, hence
   [the port rules](#keeping-pods-off-the-port).
@@ -490,12 +510,19 @@ preferably mutual TLS.
   the driver's secrets; the certificate is mounted only into the DaemonSet.
 - **Separation.** These credentials are distinct from replication transport,
   etcd and fence broker keys; none grants the rights of another.
-- **Bounds.** Fixed connection cap, per-request deadline and request size cap;
-  oversize or malformed requests are refused before decoding (SEC07). Expiry
+- **Bounds.** One admitted client address; 8 connections and, apart from them, 4
+  unfinished handshakes of at most 5 s; 32 KiB and 30 s per request; 2 min idle.
+  Oversize requests are refused before decoding, and anything but the one
+  canonical spelling of a request before any action (SEC07). Certificate expiry
+  is checked for every request, also on an open connection. It
   fails closed for new requests and never ends a published mount.
-- **Events.** Refusals are logged through `internal/secevent` without file
-  contents or credentials, and the SEC coverage map in
-  [Security](../Security.md) gains host-API rows when the API exists.
+- **Deadline and stop.** Neither interrupts a durable step that has begun. The
+  reply can be lost; the caller repeats the identical request.
+- **Events.** The server's own refusals (connection, certificate, bounds, form,
+  view, operation) are logged through `internal/secevent` without file
+  contents or credentials ([reasons and tests](../Security.md#sec-coverage-map-em22)).
+  A refusal by the backend, such as `claim-held` or not ready, is a normal answer
+  that kubelet retries, not a security event: it would crowd out the others.
 
 ## Restart handling (K01–K05)
 
@@ -542,7 +569,13 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 - A guest that keeps using a handle from outside its subtree makes every such
   call search the subtree. A limit or a short negative cache is worth deciding
   before the daemon serves views.
-- The host API, first caller of the records. It must provision each volume's claim.
+- A backend of the host API in the daemon, which calls the records, checks
+  ServingReady and starts the server (`sa5`). Provisioning a volume's claim stays an admin
+  step: the API has no operation for it. Also open: where certificates live and
+  how they are renewed, and the API's port.
+- A process on the guest without a certificate can keep the 4 handshake places
+  busy and so delay new connections, not open ones. The guest's filter rules
+  are the protection.
 - A way to remove an unproven stage from a claim after a fence, and to resolve a
   claim that contradicts the host's records.
 - A nearly full record file: readoption, and so `Unpublish`, could fail; reserve space in `Publish`.

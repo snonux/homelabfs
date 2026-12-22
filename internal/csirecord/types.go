@@ -123,7 +123,8 @@ type Authority struct {
 	Closure     string
 }
 
-func (a Authority) check() error {
+// Check returns ErrInvalid unless every field is set and canonical.
+func (a Authority) Check() error {
 	raw, err := hex.DecodeString(a.Closure)
 	if err != nil || len(raw) != 32 || strings.ToLower(a.Closure) != a.Closure || strings.Trim(a.Closure, "0") == "" || !a.Incarnation.Valid() || a.Epoch == 0 {
 		return fmt.Errorf("%w: export authority", ErrInvalid)
@@ -235,25 +236,30 @@ func validTarget(s string) bool {
 	return len(s) > 1 && len(s) <= maxTarget && s[0] == '/' && path.Clean(s) == s && utf8.ValidString(s) && !strings.ContainsFunc(s, unicode.IsControl)
 }
 
-func (r StageRequest) check() error {
+// Check returns ErrInvalid or ErrModeRefused unless Stage would accept the
+// request's form. It reads no record and no claim.
+func (r StageRequest) Check() error {
 	if err := r.Mode.check(); err != nil {
 		return err
 	}
 	if !r.Volume.Valid() || !r.Boot.Valid() || !validName(r.View) {
 		return fmt.Errorf("%w: stage identity", ErrInvalid)
 	}
-	return r.Authority.check()
+	return r.Authority.Check()
 }
 
-func (r StageRef) check() error {
+// Check returns ErrInvalid unless the reference is well formed.
+func (r StageRef) Check() error {
 	if !r.Volume.Valid() || !validName(r.View) || r.Stage == 0 {
 		return fmt.Errorf("%w: stage reference", ErrInvalid)
 	}
 	return nil
 }
 
-func (r PublishRequest) check() error {
-	if err := r.StageRef.check(); err != nil {
+// Check returns ErrInvalid or ErrModeRefused unless Publish would accept the
+// request's form.
+func (r PublishRequest) Check() error {
+	if err := r.StageRef.Check(); err != nil {
 		return err
 	}
 	if err := r.Mode.check(); err != nil {
@@ -262,7 +268,7 @@ func (r PublishRequest) check() error {
 	if !validPod(r.Pod) || !validTarget(r.Target) {
 		return fmt.Errorf("%w: publication identity", ErrInvalid)
 	}
-	return r.Authority.check()
+	return r.Authority.Check()
 }
 
 func (r PublishRequest) matches(p Publication) bool {

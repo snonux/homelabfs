@@ -184,7 +184,7 @@ func (s *Store) adopted(cur Stage, a Authority) error {
 // be served. coord.ErrUnavailable means keep waiting (JUKEBOX); ErrClaimHeld
 // and ErrClaimMismatch mean this host must not serve the view.
 func (s *Store) Readopt(ctx context.Context, volume ID, a Authority) error {
-	if err := a.check(); err != nil {
+	if err := a.Check(); err != nil {
 		return err
 	}
 	cur, done, err := s.begin(volume)
@@ -234,7 +234,7 @@ func (s *Store) verify(ctx context.Context, cur Stage) error {
 // Order: the generation is durable here before the claim can name it, so a
 // claim never names a stage its holder does not know.
 func (s *Store) Stage(ctx context.Context, r StageRequest) (uint64, error) {
-	if err := r.check(); err != nil {
+	if err := r.Check(); err != nil {
 		return 0, err
 	}
 	if r.Authority.Incarnation != s.incarnation {
@@ -338,7 +338,7 @@ func (s *Store) EndBoot(ctx context.Context, r StageRef, a Authority, revoke fun
 }
 
 func (s *Store) end(ctx context.Context, r StageRef, a Authority, end End, revoke func(context.Context) error) error {
-	if err := errors.Join(r.check(), a.check()); err != nil {
+	if err := errors.Join(r.Check(), a.Check()); err != nil {
 		return err
 	}
 	if revoke == nil {
@@ -449,7 +449,7 @@ func (s *Store) release(ctx context.Context, cur Stage) error {
 // publication generation; only then may the bind mount appear. An identical
 // request returns the same generation.
 func (s *Store) Publish(ctx context.Context, r PublishRequest) (uint64, error) {
-	if err := r.check(); err != nil {
+	if err := r.Check(); err != nil {
 		return 0, err
 	}
 	cur, done, err := s.begin(r.Volume)
@@ -494,7 +494,7 @@ func (s *Store) Publish(ctx context.Context, r PublishRequest) (uint64, error) {
 // removed. A retired or older generation is a successful no-op, so a stale
 // call never revokes a newer mount.
 func (s *Store) Unpublish(ctx context.Context, r PublishRequest, generation uint64) error {
-	if err := r.check(); err != nil {
+	if err := r.Check(); err != nil {
 		return err
 	}
 	cur, done, err := s.begin(r.Volume)
