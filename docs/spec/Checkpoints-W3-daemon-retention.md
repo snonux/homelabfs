@@ -91,9 +91,11 @@ replace them. The loop pins them there itself, as RECOVERY
 - every retained `ReplicaPolicy` frame, from the first: a chain is verified
   from its first frame, and a checkpoint cannot name a policy yet (RC22).
 
-A checkpoint is written only when its copy advances, so a quiet foreign stream,
-or one whose origin left S, holds the journal from its last checkpoint on. That
-retains too much, never too little; see "Not done" 9 and 10.
+A quiet foreign stream, or one whose origin left S, would hold the journal from
+its last checkpoint on, until appends stop. So the receiver writes such a
+checkpoint again near the tail
+([rules](Checkpoints-W3-cleanup.md#room-for-receiver-checkpoints)). Policy
+frames still hold it; see "Not done" 10.
 
 ## Files a trim writes
 
@@ -276,9 +278,9 @@ the remnant's seal counted before a roll, and `Sender.derive` split in two
    the stage part before resync itself is wired.
 7. Anchor compaction: done ([rules](Checkpoints-W3-cleanup.md#anchor-compaction)).
    `InstallResync` checks its bounds before it writes (W3 cleanup).
-8. Room for receiver checkpoints when several own streams are full at once.
-   Room for the release frame is done (W3 cleanup).
+8. Done: room for the release frame, and for receiver checkpoints when several
+   own streams are full at once (W3 cleanup).
 9. Done: a `Receiver` on a trimmed own stream (W3 cleanup).
-10. Letting own-stream evidence go: a receiver that writes a quiet stream's
-    checkpoint again near the tail, and a checkpoint that names the latest
-    `ReplicaPolicy` frames. Until then "Own-stream evidence" keeps them.
+10. A checkpoint that names the latest `ReplicaPolicy` frames. Until then
+    "Own-stream evidence" keeps them all. Quiet streams' checkpoints are done
+    (W3 cleanup).

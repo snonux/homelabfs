@@ -10,8 +10,9 @@ import (
 
 // The room that keeps a trimmed stream able to finish and to be trimmed
 // (task ib5; docs/spec/Checkpoints-W3-cleanup.md, "Room"). With ReserveRelease
-// the source holds back two rooms: one frame for everything an open slot still
-// owes (origin_source_slots.go), and the frames of a trim's releases.
+// the source holds back three rooms: one frame for everything an open slot
+// still owes (origin_source_slots.go), the frames of a trim's releases, and
+// receiver checkpoints (origin_source_ckroom.go).
 
 const (
 	// releaseRoomFrames release frames always fit behind new work: a trim
@@ -34,10 +35,12 @@ var ErrNoRoom = fmt.Errorf("origin source: no room for the frame, nothing writte
 //
 //   - a frame that an open slot owes is always taken: its room was counted
 //     when the slot opened;
-//   - another frame that finishes something leaves what open slots are owed
-//     and one release frame;
+//   - another frame that finishes something leaves what open slots are owed,
+//     the checkpoint room and one release frame;
 //   - every other frame leaves that and releaseRoomFrames release frames, or
-//     as many as one instance holds. A grant counts all its later frames.
+//     as many as one instance holds. A grant counts all its later frames;
+//   - a receiver checkpoint refused so may still use the room of its foreign
+//     stream (checkpointRoom).
 //
 // It reads the retained stream to count the slots that are already open. In a
 // stream that has no room for them it still turns on, and Reserve reports
@@ -56,7 +59,7 @@ func (s *OriginSource) ReserveRelease(ctx context.Context) error {
 	if s.instances < 2 || s.limit.Segments < 2 || s.limit.Bytes < 2*ReleaseRoomBytes || s.instances == 2 && s.withheld() == uint64(s.limit.Segments) {
 		return ErrLimit
 	}
-	slots := map[record.NormalRef]openSlot{}
+	slots, foreign := map[record.NormalRef]openSlot{}, map[record.OriginStream]foreignStream{}
 	for n := s.first; n < s.next; n++ {
 		data, err := s.readFrame(ctx, n)
 		if err != nil {
@@ -67,8 +70,11 @@ func (s *OriginSource) ReserveRelease(ctx context.Context) error {
 			return err
 		}
 		f.note(slots)
+		if about, ok := s.covers(f); ok {
+			foreign[about] = foreignStream{last: n}
+		}
 	}
-	s.slots, s.reserve = slots, true
+	s.slots, s.foreign, s.reserve = slots, foreign, true
 	return nil
 }
 
@@ -83,7 +89,7 @@ func (s *OriginSource) ExpectGrants(n int) error {
 	if s.reserve && n > s.expected {
 		before := s.expected
 		s.expected = n
-		if !s.owed().and(s.releaseRoom()).fits(s, s.sealFiles(), s.next-s.openFirst, s.openBytes) {
+		if !s.owed().and(s.releaseRoom()).and(s.checkpointRoom(slotFrame{})).fits(s, s.sealFiles(), s.next-s.openFirst, s.openBytes) {
 			s.expected = before
 			if s.err != nil {
 				return s.err
@@ -122,11 +128,15 @@ func (s *OriginSource) Admits(data []byte) error {
 // lifetime without retention to finish. TooSmall means that the limits do not
 // always leave room for a grant of SlotFrameOverhead bytes, however much is
 // trimmed; a larger grant, or an announced one, can need more. Withheld is the
-// number of frames that new work can never use.
+// number of frames that new work can never use, never 0 while the reserve is
+// on. Checkpoints is the number of receiver checkpoints held back on top, and
+// NoCheckpoints says that the limits are too small to hold back any.
 type ReserveState struct {
 	Open, Owed            int
 	Full, Short, TooSmall bool
 	Withheld              uint64
+	Checkpoints           int
+	NoCheckpoints         bool
 }
 
 // Reserve returns the state of the reserve; zero while it is off.
@@ -136,14 +146,16 @@ func (s *OriginSource) Reserve() ReserveState {
 	if !s.reserve {
 		return ReserveState{}
 	}
-	owed, room := s.owed(), s.releaseRoom()
+	owed, checkpoints := s.owed(), s.checkpointRoom(slotFrame{})
+	room := s.releaseRoom().and(checkpoints)
 	seals, count, used := s.sealFiles(), s.next-s.openFirst, s.openBytes
 	// After every trim the open instance is left, at most full, with nothing
 	// owed. A grant needs its own frame and four larger ones behind it.
 	grant := demand{5, 9 * SlotFrameOverhead, 2 * SlotFrameOverhead}.and(room)
 	return ReserveState{Open: len(s.slots) + s.expected, Owed: owed.frames, Full: !s.takes(ReleaseRoomBytes, owed.and(room)),
 		Short:    !owed.and(releaseFrames(1)).fits(s, seals, count, used),
-		TooSmall: 1+grant.fresh(s.limit) > uint64(s.instances), Withheld: s.withheld()}
+		TooSmall: 1+grant.fresh(s.limit) > uint64(s.instances), Withheld: s.withheld(),
+		Checkpoints: checkpoints.frames, NoCheckpoints: !s.holdsCheckpoints(len(s.foreign))}
 }
 
 // withheld is how many frames of the last instance new work never gets.
@@ -175,12 +187,14 @@ func (s *OriginSource) admit(data []byte, spooled bool) (slotFrame, error) {
 			return f, nil
 		}
 	case f.finishes:
-		keep = keep.and(f.opened()).and(releaseFrames(1))
+		keep = keep.and(f.opened()).and(s.checkpointRoom(f)).and(releaseFrames(1))
 	default:
-		keep = keep.and(f.opened()).and(s.releaseRoom())
+		keep = keep.and(f.opened()).and(s.checkpointRoom(f)).and(s.releaseRoom())
 	}
 	if !s.takes(int64(len(data)), keep) {
-		return f, ErrNoRoom
+		if f.heldBack = s.takesCheckpoint(f); !f.heldBack {
+			return f, ErrNoRoom
+		}
 	}
 	return f, nil
 }

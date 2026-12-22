@@ -39,10 +39,12 @@ type openSlot struct {
 type slotFrame struct {
 	ref      record.NormalRef
 	size     int64
-	grant    record.NormalRef // the slot it belongs to, if any
-	step     slotStep         // the owed step it is
-	opens    slotStep         // the later steps, when it begins a slot here
-	finishes bool             // it finishes something, counted or not
+	grant    record.NormalRef    // the slot it belongs to, if any
+	step     slotStep            // the owed step it is
+	opens    slotStep            // the later steps, when it begins a slot here
+	finishes bool                // it finishes something, counted or not
+	about    record.OriginStream // the stream a checkpoint covers
+	heldBack bool                // a checkpoint that takes held-back room
 }
 
 // finishesUncounted names the kinds that finish a transaction or a recovery.
@@ -64,6 +66,12 @@ func classify(stream record.OriginStream, data []byte) (slotFrame, error) {
 		return f, err
 	}
 	switch ref.Kind {
+	case record.NormalFrontierKind:
+		r, err := record.DecodeNormal(data)
+		if err == nil {
+			f.about = r.Payload.(record.NormalFrontier).Stream
+		}
+		return f, err
 	case record.NormalGrantKind, record.NormalFragmentKind, record.NormalChoiceKind, record.NormalAcceptanceKind, record.NormalSelectionKind, record.NormalResultKind:
 	default:
 		f.finishes = finishesUncounted(ref.Kind)
@@ -154,6 +162,7 @@ func (s *OriginSource) wrote(f slotFrame, ref record.NormalRef) {
 	}
 	if s.reserve {
 		f.note(s.slots)
+		s.noteCheckpoint(f)
 	}
 }
 

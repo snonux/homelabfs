@@ -95,6 +95,7 @@ type Status struct {
 // checkpointInfo is the latest valid checkpoint for one stream in r's stream.
 type checkpointInfo struct {
 	data    []byte
+	seq     uint64 // in r's own stream
 	through uint64
 	last    record.NormalRef
 	launch  record.Launch
@@ -112,6 +113,8 @@ type copyState struct {
 	zeroDone   bool
 	blocked    bool
 	lostLaunch bool
+	// released is the newest SourceRelease frame seen in the copy.
+	released uint64
 	// gated: the copy's RESYNC anchor belongs to an unpublished install.
 	gated     bool
 	ck        *checkpointInfo
@@ -131,6 +134,9 @@ type Receiver struct {
 	copies    replicaBackend
 	vol       record.NormalVolume
 	streams   map[record.OriginStream]*copyState
+	// departed: streams whose origin left S but whose latest checkpoint is
+	// still in r's own stream (keep.go).
+	departed  map[record.OriginStream]*copyState
 	ownCursor *segment.OriginCursor
 	ownNext   uint64
 	ownIndex  int
@@ -148,7 +154,7 @@ func Open(ctx context.Context, cfg Config) (*Receiver, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Receiver{cfg: cfg, copies: replicaBackend{cfg.Backend}, vol: vol, streams: map[record.OriginStream]*copyState{}, ownNext: 1, ownIndex: -1}
+	r := &Receiver{cfg: cfg, copies: replicaBackend{cfg.Backend}, vol: vol, streams: map[record.OriginStream]*copyState{}, departed: map[record.OriginStream]*copyState{}, ownNext: 1, ownIndex: -1}
 	r.maxFrames, r.maxBytes = checkpointBudget(cfg.OwnLimits)
 	if r.ownCursor, err = cfg.Own.Cursor(ctx, nil); err != nil {
 		return nil, err
@@ -408,7 +414,7 @@ func (r *Receiver) scanCopy(ctx context.Context, c *copyState, after *record.Nor
 		if err != nil {
 			return false, err
 		}
-		c.through, c.last = ref.Sequence, ref
+		c.advance(ref)
 		advanced = advanced || ref.Kind != record.NormalFrontierKind
 	}
 }

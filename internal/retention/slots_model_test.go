@@ -697,3 +697,39 @@ func TestSlotRoomCountsLargerFrames(t *testing.T) {
 		}
 	}
 }
+
+// Frames that finish something without a counted slot leave the checkpoint
+// room too: the recipient's acceptances stop before it.
+func TestAcceptancesLeaveCheckpointRoom(t *testing.T) {
+	m := newSlotModel(t, rand.New(rand.NewPCG(1, 1)), roleRecipient, segment.OriginLimits{Instance: segment.Limits{Segments: 30}, Instances: 3})
+	m.switchOn()
+	about := trimStream
+	about.Origin = uid(0x61)
+	checkpoint := func() bool {
+		return m.put(m.frames.encode(trimStream, nextSequence(m.src), trimSelf, record.NormalFrontier{Stream: about}), false)
+	}
+	if !checkpoint() {
+		t.Fatal("first checkpoint")
+	}
+	for m.ordinary() {
+	}
+	var open []*openSlot
+	for {
+		o := m.frames.grant(roleRecipient, uint64(500+len(open)), 10)
+		if !m.put(m.frames.next(o, nextSequence(m.src)), false) {
+			break
+		}
+		o.owed = o.owed[1:]
+		open = append(open, o)
+	}
+	for i := range 4 {
+		if !checkpoint() {
+			t.Fatalf("checkpoint %d refused behind %d slots: %+v", i, len(open), m.src.Reserve())
+		}
+	}
+	for _, o := range open {
+		for ; len(o.owed) > 0; o.owed = o.owed[1:] {
+			m.put(m.frames.next(o, nextSequence(m.src)), true)
+		}
+	}
+}
