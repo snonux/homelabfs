@@ -64,7 +64,8 @@ func (i *installation) replace(path string, b []byte, mode os.FileMode) {
 }
 
 // failed returns the names of the failed findings. The directories above a
-// test's temporary directory are never safe, which every run must report.
+// test's temporary directory are safe only for some values of TMPDIR; the
+// report must say the same as the broker's own check.
 func (i *installation) failed() (out []string) {
 	i.t.Helper()
 	above := 0
@@ -89,8 +90,14 @@ func (i *installation) failed() (out []string) {
 		}
 		out = append(out, f.What)
 	}
-	if above != 2 {
-		i.t.Errorf("%d of 2 unsafe parents reported", above)
+	want := 0
+	for _, d := range []string{i.dir, i.copyDir} {
+		if checkParents(d, os.Getuid()) != nil {
+			want++
+		}
+	}
+	if above != want {
+		i.t.Errorf("%d of %d unsafe parents reported", above, want)
 	}
 	return out
 }

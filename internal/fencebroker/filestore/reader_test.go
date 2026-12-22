@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -236,6 +237,9 @@ func TestReadTakesNoLock(t *testing.T) {
 	}
 }
 
+// noFollow is what opening a symlink with O_NOFOLLOW returns.
+var noFollow = map[bool]error{true: unix.EMLINK, false: unix.ELOOP}[runtime.GOOS == "freebsd"]
+
 // The reader refuses what the broker refuses.
 func TestReadRefusesAnUnsafeOrMissingPlace(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -257,7 +261,7 @@ func TestReadRefusesAnUnsafeOrMissingPlace(t *testing.T) {
 			if err := os.Symlink(dir+"/away", dir+"/"+guard); err != nil {
 				t.Fatal(err)
 			}
-		}, unix.ELOOP},
+		}, noFollow},
 		"foreign record": {func(t *testing.T, _, copyDir string) { write(t, copyDir+"/guard/x", "x") }, ErrName},
 	} {
 		t.Run(name, func(t *testing.T) {
