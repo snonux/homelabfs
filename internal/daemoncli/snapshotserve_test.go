@@ -175,9 +175,8 @@ func TestSnapshotHolderKey(t *testing.T) {
 }
 
 // Without the key the admin socket denies the barrier operations and no log,
-// gate or service exists; the goroutines are those of the admin socket alone.
-// TestW1KeysAbsentChangeNothing proves the same for the configuration without
-// any key.
+// gate or service exists. TestW1KeysAbsentChangeNothing also counts files and
+// goroutines, for the configuration without any key.
 func TestSnapshotKeyAbsent(t *testing.T) {
 	s := newServeCluster(t)
 	serve := startSolo(t, s, 0, defaultServeOptions, func(c *Config) { c.AllOriginAdmin = true })
