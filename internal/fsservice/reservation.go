@@ -47,7 +47,12 @@ func (s *Service) scanReservations(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	count := 0
+	// A power cut in reserve can keep the new file and lose the unsynced
+	// unlink before it: one more than reserve admits (task vb5).
+	count, most := 0, s.config.Limits.Reservations
+	if s.releasesReservations() {
+		most++
+	}
 	for {
 		page, err := dir.ReadDir(ctx, 64)
 		if err != nil && err != io.EOF {
@@ -55,7 +60,7 @@ func (s *Service) scanReservations(ctx context.Context) error {
 		}
 		for _, e := range page {
 			count++
-			if count > s.config.Limits.Reservations {
+			if count > most {
 				return fsapi.NoSpace
 			}
 			if !strings.HasPrefix(e.Name, "allocation-") || !strings.HasSuffix(e.Name, ".hfr") || e.Info.Mode != 0o600 || e.Info.UID != s.config.Storage.OwnerUID || e.Info.Links != 1 || e.Info.Identity.Device != root.Identity.Device || e.Info.Size < 0 || e.Info.Size > reservationSize {
@@ -113,7 +118,7 @@ func (s *Service) newUUID() (fsapi.UUID, error) {
 }
 func (s *Service) reserve(ctx context.Context, op fsapi.UUID) (fsapi.ObjectID, error) {
 	// The files on disk count, not the creates of the volume's life (task
-	// vb5): a start reads at most Limits.Reservations of them.
+	// vb5): a start reads at most one more than this.
 	if len(s.reserved) >= s.config.Limits.Reservations {
 		return fsapi.ObjectID{}, fsapi.NoSpace
 	}

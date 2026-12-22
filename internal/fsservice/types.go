@@ -213,6 +213,7 @@ type Service struct {
 	// (reservation_release.go, task vb5): at most Limits.Reservations. A
 	// trim does not forget their operations (opids.go, task q65).
 	reserved map[fsapi.UUID]reservation
+	kept     atomic.Int64 // Status.KeptReservations
 	// torn holds the reservation files scanReservations found unfinished
 	// (task f65); New removes them after discover unless the journal
 	// references their allocation.

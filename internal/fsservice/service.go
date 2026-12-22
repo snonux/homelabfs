@@ -131,7 +131,8 @@ func New(ctx context.Context, c Config) (*Service, error) {
 		return nil, err
 	}
 	// The journal is read and synced and the catalog open: no reservation
-	// file of an earlier run is needed any more (task vb5).
+	// file of an earlier run is needed any more (task vb5). A file that
+	// cannot be removed does not refuse the start.
 	if err = s.releaseReservations(ctx); err != nil {
 		_ = s.writer.Close()
 		return nil, err

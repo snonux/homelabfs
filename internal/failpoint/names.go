@@ -96,11 +96,11 @@ const (
 	StorageIndexKeep Name = "storage.index-keep"
 	// ReservationBeforeRemove precedes the unlink of a reservation file: an
 	// unfinished one at start (task f65), one nothing needs any more after
-	// its create or at start (task vb5). An error here refuses a start and
-	// keeps the file of a create.
+	// its create or at start (task vb5). An error here refuses a start for
+	// an unfinished file and keeps any other one until the next start.
 	ReservationBeforeRemove Name = "storage.reservation-before-remove"
 	// ReservationAfterRemove follows that unlink, before the directory
-	// sync; an error here refuses the start.
+	// sync; an error here has the same effect.
 	ReservationAfterRemove Name = "storage.reservation-after-remove"
 	// ReservationDirSynced follows the directory sync that makes a new
 	// reservation file and every removal before it durable (task vb5): in

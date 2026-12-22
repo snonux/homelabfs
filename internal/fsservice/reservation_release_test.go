@@ -257,43 +257,171 @@ func leftovers(t *testing.T, backend string, n int) *fixture {
 	return f
 }
 
-// TestReservationStartRemovalCrashPoints stops a start at each step of its
-// removal, at the first and the last file, crashes and starts again.
-func TestReservationStartRemovalCrashPoints(t *testing.T) {
+// failingRoot fails the reservation root's unlinks and directory syncs once
+// allowed of them ("unlink" and "sync" counted apart) have passed.
+type failingRoot struct {
+	storage.Filesystem
+	unlinks, syncs int
+}
+
+func (f *failingRoot) Unlink(ctx context.Context, name string) error {
+	if f.unlinks == 0 {
+		return fsapi.IO
+	}
+	f.unlinks--
+	return f.Filesystem.Unlink(ctx, name)
+}
+
+func (f *failingRoot) SyncDir(ctx context.Context, name string) error {
+	if f.syncs == 0 {
+		return fsapi.IO
+	}
+	f.syncs--
+	return f.Filesystem.SyncDir(ctx, name)
+}
+
+// TestReservationStartRemovalFailures: a start whose unlinks or directory
+// sync fail from some step on (EIO, a full pool) serves, logs once and
+// counts every file that is not proven removed, whose identity and
+// operation stay taken. A crash there drops the unsynced unlinks, which
+// makes each case a crash point too; the next good start removes the rest.
+func TestReservationStartRemovalFailures(t *testing.T) {
 	const files = 4 // three created, one never journaled
 	cases := []struct {
-		point         failpoint.Name
-		nth           uint64
-		before, after int
+		name           string
+		unlinks, syncs int
+		before, after  int // files before and after the crash
+		kept           int
 	}{
-		{failpoint.ReservationBeforeRemove, 1, files, files},
-		{failpoint.ReservationAfterRemove, 1, files - 1, files},
-		{failpoint.ReservationBeforeRemove, files, 1, files},
-		{failpoint.ReservationAfterRemove, files, 0, files},
-		{failpoint.ReservationDirSynced, 1, 0, 0},
+		{"first unlink", 0, 0, files, files, files},
+		{"after the first unlink", 1, 0, files - 1, files, files},
+		{"one unlink synced", 1, 1, files - 1, files - 1, files - 1},
+		{"last unlink", files - 1, 0, 1, files, files},
+		{"directory sync", files, 0, 0, files, files},
+		{"after the directory sync", files, 1, 0, 0, 0},
 	}
 	for _, c := range cases {
-		t.Run(fmt.Sprintf("%s#%d", c.point, c.nth), func(t *testing.T) {
+		t.Run(c.name, func(t *testing.T) {
 			f := leftovers(t, "sim", files-1)
 			wantFiles(t, f, "planted", files)
-			failAt(t, f, c.point, c.nth)
-			if _, err := New(t.Context(), f.c); err == nil {
-				t.Fatal("the start passed its stopped removal")
+			sound := f.c.Reservations
+			f.c.Reservations = &failingRoot{sound, c.unlinks, c.syncs}
+			logged := 0
+			f.c.Logf = func(format string, _ ...any) {
+				if strings.Contains(format, "until the next start") {
+					logged++
+				}
 			}
-			wantFiles(t, f, "stopped", c.before)
-			crashAll(f)
-			wantFiles(t, f, "after the crash", c.after)
-			f.c.Storage.Failpoints = nil
-			f.workspace()
+			taken := map[fsapi.UUID]fsapi.ObjectID{}
+			for op, r := range scanned(t, f) {
+				taken[op] = r.id
+			}
 			f.start()
-			wantFiles(t, f, "after the start", 0)
+			if st := f.service.Status(); st.State != Serving || st.KeptReservations != c.kept || len(f.service.reserved) != c.kept {
+				t.Fatalf("state %v, %d kept, %d counted; want serving and %d", st.State, st.KeptReservations, len(f.service.reserved), c.kept)
+			}
+			if want := min(c.kept, 1); logged != want {
+				t.Fatalf("%d log lines, want %d", logged, want)
+			}
+			for op, r := range f.service.reserved {
+				if taken[op] != r.id || !f.service.ids[op] || !f.service.allocations[r.id] {
+					t.Fatalf("the identity %v of a file not proven removed was freed", r.id)
+				}
+			}
 			for i := range files - 1 {
 				f.ok(fsapi.Command{Operation: fsapi.Lookup, Parent: f.c.Storage.Root, Name: fmt.Sprintf("n%d", i)})
+			}
+			wantFiles(t, f, "served", c.before)
+			f.stop()
+			crashAll(f)
+			wantFiles(t, f, "after the crash", c.after)
+			f.c.Reservations = sound
+			f.workspace()
+			f.start()
+			wantFiles(t, f, "after a good start", 0)
+			if st := f.service.Status(); st.KeptReservations != 0 || len(f.service.reserved) != 0 {
+				t.Fatalf("%d kept, %d counted after a good start", st.KeptReservations, len(f.service.reserved))
 			}
 			f.stop()
 			crashAll(f)
 			wantFiles(t, f, "after the second crash", 0)
+			f.workspace()
+			f.start()
+			f.create(f.c.Storage.Root, "after")
 		})
+	}
+}
+
+// scanned reads the reservation files as a start does.
+func scanned(t *testing.T, f *fixture) map[fsapi.UUID]reservation {
+	t.Helper()
+	c := f.c
+	if err := configure(&c); err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{config: c, ids: map[fsapi.UUID]bool{}, allocations: map[fsapi.ObjectID]bool{}, reserved: map[fsapi.UUID]reservation{}}
+	if err := s.scanReservations(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return s.reserved
+}
+
+// TestKeptIdentityIsNotDrawnAgain: the never-journaled identity of a file
+// whose removal was not synced is refused when the random source repeats it.
+func TestKeptIdentityIsNotDrawnAgain(t *testing.T) {
+	f := leftovers(t, "sim", 1)
+	sound := f.c.Reservations
+	f.c.Reservations = &failingRoot{sound, 2, 0}
+	f.c.Logf = func(string, ...any) {}
+	f.start()
+	wantFiles(t, f, "unlinked, not synced", 0)
+	s := f.service
+	s.config.Reservations = sound // the disk works again
+	old, fresh := uid(4242), uid(31001)
+	random := s.config.Random
+	s.config.Random = bytes.NewReader(slices.Concat(old[:], fresh[:]))
+	id, err := s.reserve(t.Context(), uid(31002))
+	s.config.Random = random
+	if err != nil || id.Allocation != fresh {
+		t.Fatalf("reserve = %v, %v; want the fresh identity %v", id, err, fresh)
+	}
+}
+
+// TestStartWithOneFileOverTheLimit: with the limit all but full of kept
+// files, a power cut in reserve can keep the new name and lose the unsynced
+// unlink before it. That one file over the limit must not refuse a start;
+// more than that is still refused, and so is one with a Protocol, which
+// never unlinks.
+func TestStartWithOneFileOverTheLimit(t *testing.T) {
+	const files = 4
+	f := leftovers(t, "sim", files-1)
+	f.c.Limits.Reservations = files - 2
+	if _, err := New(t.Context(), f.c); !errors.Is(err, fsapi.NoSpace) {
+		t.Fatalf("two files over the limit: %v", err)
+	}
+	wantFiles(t, f, "refused", files)
+	normal := f.c
+	normal.Limits.Reservations = files - 1
+	normal.Validation, normal.Protocol, normal.Permissions = nil, &contractProtocol{}, allowPolicy()
+	if _, err := New(t.Context(), normal); !errors.Is(err, fsapi.NoSpace) {
+		t.Fatalf("one file over the limit with a Protocol: %v", err)
+	}
+	f.c.Limits.Reservations = files - 1
+	f.workspace()
+	f.start()
+	wantFiles(t, f, "after the start", 0)
+}
+
+// TestCanceledStartRemovalRefuses: a start whose context ended is not a
+// failed removal to serve on with.
+func TestCanceledStartRemovalRefuses(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	f := leftovers(t, "sim", 1)
+	f.start()
+	f.service.reserved[uid(4243)] = reservation{id: fsapi.ObjectID{Home: f.c.Storage.Volume, Allocation: uid(4242)}}
+	if err := f.service.releaseReservations(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("releaseReservations = %v, want canceled", err)
 	}
 }
 
@@ -452,11 +580,18 @@ func TestFailedUnlinkKeepsCounting(t *testing.T) {
 		t.Fatalf("create %v, %d log lines, state %v", r.Code, logged, f.service.State())
 	}
 	wantFiles(t, f, "unlinks failed", 2)
+	if n := f.service.Status().KeptReservations; n != 2 {
+		t.Fatalf("%d kept, want 2", n)
+	}
+	// A start that cannot remove them serves; they still count.
 	f.stop()
 	f.workspace()
-	if _, err := New(t.Context(), f.c); err == nil {
-		t.Fatal("a start that cannot remove a file served")
+	f.start()
+	wantFiles(t, f, "unlinks failed at the start", 2)
+	if r := createAny(f, fsapi.Create, "c"); r.Code != fsapi.NoSpace || f.service.State() != Serving {
+		t.Fatalf("create %v, state %v", r.Code, f.service.State())
 	}
+	f.stop()
 	failing.fail = false
 	f.workspace()
 	f.start()

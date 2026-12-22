@@ -51,43 +51,79 @@ func (s *Service) released(ctx context.Context, op fsapi.UUID, journaled bool) {
 		// bounds this set, names every identity.
 		delete(s.allocations, r.id)
 	}
-	if err := s.unlinkReservation(ctx, op); err != nil {
-		logf := s.config.Logf
-		if logf == nil {
-			logf = log.Printf
-		}
-		logf("fsservice: reservation %s kept until the next start: %v", reservationName(r.id), err)
+	if err := s.unlinkReservation(ctx, r.id); err != nil {
+		s.kept.Add(1)
+		s.logReservation("fsservice: reservation %s kept until the next start: %v", reservationName(r.id), err)
+		return
 	}
+	s.forgetReservation(op)
 }
 
 // releaseReservations removes every reservation file a start found, in one
 // pass with one directory sync (at most Limits.Reservations files). New
 // calls it when the journal it read is synced (segment.NewWriter) and the
 // catalog is open, before the first command: no create is in flight, so
-// each identity is in the journal, in the catalog, or was never used. An
-// error refuses the start; the next one finds the files that are left.
+// each identity is in the journal, in the catalog, or was never used.
+//
+// A failed unlink or directory sync does not refuse the start: the file
+// harms nothing. It is logged and counted, and its identity and operation
+// stay taken until a start removes it. Until the directory is synced no
+// removal is proven, so a failed sync keeps every one of them; a later sync
+// does not prove an earlier failed one. Only an ended context is an error.
 func (s *Service) releaseReservations(ctx context.Context) error {
 	if len(s.reserved) == 0 || !s.releasesReservations() {
 		return nil
 	}
-	for op := range s.reserved {
-		if err := s.unlinkReservation(ctx, op); err != nil {
-			return err
+	var unlinked []fsapi.UUID
+	var failed error
+	for op, r := range s.reserved {
+		if err := s.unlinkReservation(ctx, r.id); err != nil {
+			failed = err
+			continue
+		}
+		unlinked = append(unlinked, op)
+	}
+	if len(unlinked) != 0 {
+		if err := s.syncReservations(ctx); err != nil {
+			failed, unlinked = err, nil
 		}
 	}
-	return s.syncReservations(ctx)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for _, op := range unlinked {
+		s.forgetReservation(op)
+	}
+	if failed != nil {
+		s.kept.Store(int64(len(s.reserved)))
+		s.logReservation("fsservice: start: %d reservation files kept until the next start, the last error: %v", len(s.reserved), failed)
+	}
+	return nil
 }
 
-// unlinkReservation removes one file and what only it kept in memory, so
-// the sets stay what the next start builds.
-func (s *Service) unlinkReservation(ctx context.Context, op fsapi.UUID) error {
-	r := s.reserved[op]
+func (s *Service) logReservation(format string, args ...any) {
+	logf := s.config.Logf
+	if logf == nil {
+		logf = log.Printf
+	}
+	logf(format, args...)
+}
+
+// unlinkReservation removes the file of id.
+func (s *Service) unlinkReservation(ctx context.Context, id fsapi.ObjectID) error {
 	if err := s.point(ctx, failpoint.ReservationBeforeRemove); err != nil {
 		return err
 	}
-	if err := s.config.Reservations.Unlink(ctx, reservationName(r.id)); err != nil {
+	if err := s.config.Reservations.Unlink(ctx, reservationName(id)); err != nil {
 		return err
 	}
+	return s.point(ctx, failpoint.ReservationAfterRemove)
+}
+
+// forgetReservation drops what only a removed file kept in memory, so the
+// sets stay what the next start builds.
+func (s *Service) forgetReservation(op fsapi.UUID) {
+	r := s.reserved[op]
 	delete(s.reserved, op)
 	if !r.journaled {
 		// No retained frame carries the operation or the identity: the
@@ -95,7 +131,6 @@ func (s *Service) unlinkReservation(ctx context.Context, op fsapi.UUID) error {
 		delete(s.ids, op)
 		delete(s.allocations, r.id)
 	}
-	return s.point(ctx, failpoint.ReservationAfterRemove)
 }
 
 // syncReservations makes the reservation directory's names durable: a new

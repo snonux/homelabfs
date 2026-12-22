@@ -224,9 +224,19 @@ no catalog record (`Store.Allocated`, live or retired) names it.
 - *At a start.* After the writer synced the journal that `discover` read,
   and with the catalog open, before the first command, every complete file
   is removed in one pass: at most `Limits.Reservations` unlinks and one
-  directory sync. Files of a volume written before vb5 go the same way. An
-  error refuses the start; the next start finds the rest.
-- *The limit* counts files on disk, not creates of the volume's life.
+  directory sync. Files of a volume written before vb5 go the same way. A
+  failed unlink or directory sync (`EIO`, a full pool) does **not** refuse
+  the start: a leftover file harms nothing. It is logged and counted
+  (`Status.KeptReservations`), counts against the limit, and its identity
+  and operation stay taken until a later start removes it. Without the
+  directory sync no unlink of that start is proven, so a failed sync keeps
+  them all, and a later sync by `reserve` does not prove the failed one. If
+  that fills the limit, creates get `NO_SPACE` until a start succeeds in
+  removing them; everything else serves. (An unfinished file, f65 above,
+  still refuses the start when its removal fails.)
+- *The limit* counts files on disk (and files a failed sync leaves in doubt),
+  not creates of the volume's life. A start accepts one file more: a cut in
+  `reserve` can keep the new file and lose the unsynced unlink before it.
 
 **Every crash point.** "Back" means that the crash undid an unsynced unlink.
 
@@ -240,6 +250,7 @@ no catalog record (`Store.Allocated`, live or retired) names it.
 | applied, before the unlink | whole | names it | as above |
 | after the unlink, not synced | gone or back | names it | a file that is back is complete, so it is an ordinary leftover |
 | in a start's removal, before its directory sync | any subset | synced before | the next start does the same with what is left |
+| while serving after a start whose unlink or directory sync failed | any subset | synced before | as above; until then every such identity stays taken |
 | after that directory sync | gone | names it | nothing left to do |
 
 **The cases the task asked about.**
@@ -282,10 +293,10 @@ still equals the one a restart builds.
 Points: `storage.reservation-before-remove`, `-after-remove` (each unlink)
 and `-dir-synced` (after the directory sync, in `reserve` and at a start).
 Tests: `internal/fsservice/reservation_release_test.go` (each point live and
-at the first and last file of a start, with a simulator crash that drops
-unsynced names; the journal crash points; unlink only after the journal
-sync; work per create and start; refused creates; failed unlink; trimmed
-identities; a Protocol keeps the files), `reservation_lifetime_test.go`
+on a disk that fails from each step of a start on, with a simulator crash
+that drops unsynced names; the journal crash points; unlink only after the journal
+sync; work per create and start; refused creates; failed unlink; kept and
+trimmed identities; a Protocol keeps the files), `reservation_lifetime_test.go`
 (creates past the limit, Trim on and off, over restarts) and the harness's
 SIGKILL cases, which also require that no reopen leaves a file.
 
