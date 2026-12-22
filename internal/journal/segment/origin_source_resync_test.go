@@ -4,15 +4,13 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"sync/atomic"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
-
-// resyncSpool is the private tmp directory outside the stream tree.
-const resyncSpool = "spool"
 
 // tmpCounter keeps spool tmp names unique across retries, as UUIDs do.
 var tmpCounter atomic.Uint64
@@ -21,17 +19,7 @@ func (f *anchorFixture) install(through uint64, fail func(string) error) ResyncI
 	policy := record.NormalRef{Stream: f.stream, Sequence: 3, Creator: originFixture().Creator, Kind: record.NormalReplicaPolicyKind, SHA256: sha256.Sum256([]byte("policy"))}
 	policy.Stream.Origin, policy.Stream.Journal, policy.Creator.Node = id(0x41), id(0x42), id(0x41)
 	return ResyncInstall{Through: through, LastHash: sha256.Sum256([]byte("frame at through")), Policy: policy, Checkpoint: anchorCheckpoint,
-		Spool: resyncSpool, TempName: func() string { return fmt.Sprintf("t%d", tmpCounter.Add(1)) }, Failpoint: fail}
-}
-
-func (f *anchorFixture) spool(t *testing.T) {
-	t.Helper()
-	if err := f.sim.Mkdir(f.ctx, resyncSpool, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.sim.SyncDir(f.ctx, "."); err != nil {
-		t.Fatal(err)
-	}
+		TempName: func() string { return fmt.Sprintf("t%d", tmpCounter.Add(1)) }, Failpoint: fail}
 }
 
 // TestInstallResyncSealsAndAnchors: E5 install step 2 seals the open short
@@ -40,7 +28,6 @@ func (f *anchorFixture) spool(t *testing.T) {
 // with the same basis writes nothing; a copy already at Through gets nothing.
 func TestInstallResyncSealsAndAnchors(t *testing.T) {
 	f := newAnchorFixture(t)
-	f.spool(t)
 	s := f.mustOpen(t)
 	f.append(t, s, 1, 4)
 	done, err := s.InstallResync(f.ctx, f.install(9, nil))
@@ -70,7 +57,6 @@ func TestInstallResyncSealsAndAnchors(t *testing.T) {
 // RESYNC anchor at index 0.
 func TestInstallResyncEmptyCopy(t *testing.T) {
 	f := newAnchorFixture(t)
-	f.spool(t)
 	s := f.mustOpen(t)
 	if done, err := s.InstallResync(f.ctx, f.install(5, nil)); err != nil || !done {
 		t.Fatalf("install: %v %v", done, err)
@@ -85,7 +71,6 @@ func TestInstallResyncEmptyCopy(t *testing.T) {
 // sequence, leaving an empty segment between the two.
 func TestInstallResyncSuperseded(t *testing.T) {
 	f := newAnchorFixture(t)
-	f.spool(t)
 	s := f.mustOpen(t)
 	f.append(t, s, 1, 4)
 	if _, err := s.InstallResync(f.ctx, f.install(9, nil)); err != nil {
@@ -103,7 +88,6 @@ func TestInstallResyncSuperseded(t *testing.T) {
 	// Negative: an empty gap of two indexes below a RESYNC anchor while the
 	// earlier run is present is still an out-of-order reclaim.
 	g := newAnchorFixture(t)
-	g.spool(t)
 	s = g.mustOpen(t)
 	g.append(t, s, 1, 4)
 	if _, err := s.InstallResync(g.ctx, g.install(9, nil)); err != nil {
@@ -128,7 +112,6 @@ func TestInstallResyncCrashEveryStep(t *testing.T) {
 			f := newAnchorFixture(t)
 			f.sim, _ = vfs.NewSimulator(vfs.Config{Seed: uint64(stop), DataLoss: mode, NamespaceLoss: map[bool]vfs.LossMode{true: vfs.Keep, false: vfs.Lose}[mode == vfs.Keep]})
 			mkdirOrigin(t, f.sim, f.stream)
-			f.spool(t)
 			s := f.mustOpen(t)
 			f.append(t, s, 1, 4)
 			hits := 0
@@ -153,6 +136,33 @@ func TestInstallResyncCrashEveryStep(t *testing.T) {
 			if a := s.Anchors(); len(a) != 1 || a[0].Index != 2 || a[0].First != 10 {
 				t.Fatalf("mode %d stop %d: anchors %+v", mode, stop, a)
 			}
+		}
+	}
+}
+
+// The seal and the anchor of an install that ended at any step, without a
+// machine crash, survive a crash once a new lifetime exposed them (review 105
+// round 2, B5).
+func TestInstallResyncExposedFilesSurviveCrash(t *testing.T) {
+	for stop := 1; ; stop++ {
+		f := newAnchorFixture(t)
+		s := f.mustOpen(t)
+		f.append(t, s, 1, 4)
+		hits, at := 0, ""
+		if _, err := s.InstallResync(f.ctx, f.install(9, func(point string) error {
+			if hits++; hits == stop {
+				at = point
+				return errFailpoint
+			}
+			return nil
+		})); err == nil {
+			break
+		}
+		exposed := f.mustOpen(t)
+		f.sim.Crash()
+		after := f.mustOpen(t)
+		if !slices.Equal(after.Instances(), exposed.Instances()) || !slices.Equal(after.Anchors(), exposed.Anchors()) {
+			t.Errorf("%s: exposed %v anchors %d, after the crash %v anchors %d", at, exposed.Instances(), len(exposed.Anchors()), after.Instances(), len(after.Anchors()))
 		}
 	}
 }

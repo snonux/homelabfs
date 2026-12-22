@@ -61,7 +61,7 @@ func InspectOriginSource(ctx context.Context, backend Backend, stream record.Ori
 	if err != nil {
 		return out, err
 	}
-	s := &OriginSource{backend: backend, stream: stream, next: 1, first: 1, limit: limit.Instance, instances: limit.Instances}
+	s := &OriginSource{backend: backend, stream: stream, next: 1, first: 1, limit: limit.Instance, instances: limit.Instances, maxAnchors: limit.Anchors}
 	layout, err := s.discover(ctx)
 	if err != nil {
 		return out, err

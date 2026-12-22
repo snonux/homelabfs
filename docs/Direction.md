@@ -69,9 +69,12 @@ changes it. It does not lift any hard rule in `AGENTS.md`. The direction of
 
 When choosing work, resume genuinely active started tasks first, then launch
 non-conflicting ready work in waves in the lane order above. The NFS P0 tasks
-carry `+p0`; select them with `ask ready +p0 sort:priority-,urgency-`. At most
-two core wiring tasks run at once (observer decision, 2026-12-17); tasks sharing
-files or a lab resource still serialize or use isolated worktrees. A paused or
+carry `+p0`; select them with `ask ready +p0 sort:priority-,urgency-`. Core
+wiring tasks may be developed in parallel on their own branches, but merge one
+at a time, each re-tested on the then current `main` (2026-12-22; replaces the
+observer's limit of two at once, 2026-12-17). Off by default, an unchanged
+default path and independent durability/fencing review still apply to each.
+Tasks sharing files or a lab resource still serialize or use isolated worktrees. A paused or
 merely parent task is not an active worker.
 
 # Earlier direction (2026-12-14), history

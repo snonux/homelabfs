@@ -16,7 +16,7 @@ package delivery
 // the released prefix is neither a hole nor a conflict, and reports an
 // obligation whose next frame lies below the base as Released instead of
 // sending it (another holder or staging serves it). A trim of a held source
-// while a sender runs needs the source reopened and a new Sender.
+// while a sender runs goes through Maintain, which rescans it.
 
 import (
 	"context"
@@ -398,10 +398,12 @@ func decodeCheckpoint(b []byte, holder record.Launch, st record.OriginStream) (r
 	return f, ok && f.Stream == st
 }
 
-// derive builds the R14 input from the held journals, the reported
+func (s *Sender) derive() Derivation { return Derive(s.input()) }
+
+// input builds the R14 input from the held journals, the reported
 // checkpoint frames and this pass's receiver observations.
-func (s *Sender) derive() Derivation {
-	in := Input{Volume: s.cfg.Volume, Replicas: s.cfg.Replicas}
+func (s *Sender) input() Input {
+	in := Input{Volume: s.cfg.Volume, Replicas: slices.Clone(s.cfg.Replicas)}
 	known := map[record.NormalRef]bool{}
 	for _, h := range s.held {
 		for i, ref := range h.refs {
@@ -429,7 +431,7 @@ func (s *Sender) derive() Derivation {
 			in.Reports = append(in.Reports, Report{Replica: sess.launch, Stream: st, Received: p.Received, HoleAt: p.HoleAt})
 		}
 	}
-	return Derive(in)
+	return in
 }
 
 // deliver sends ob's owed frames to its replica's live session, at most Batch

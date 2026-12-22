@@ -193,7 +193,7 @@ type releaseFrame struct {
 
 // release reuses the newest durable SourceRelease for (stream, n,
 // checkpoint) whose instance fields match, or appends a new one to Own.
-func (t *trim) release(ctx context.Context, n uint64, sg StreamGrant) (releaseFrame, error) {
+func (t *trim) release(ctx context.Context, n uint64, sg StreamGrant, res *TrimResult) (releaseFrame, error) {
 	want, haveLast, err := t.expected(ctx, n)
 	if err != nil {
 		return releaseFrame{}, err
@@ -205,7 +205,7 @@ func (t *trim) release(ctx context.Context, n uint64, sg StreamGrant) (releaseFr
 	if !haveLast {
 		return releaseFrame{}, fmt.Errorf("%w: frame %d is gone and no release under this checkpoint names it", ErrGrant, n)
 	}
-	return t.appendRelease(ctx, n, sg, want)
+	return t.appendRelease(ctx, n, sg, want, res)
 }
 
 // expected derives the instance index, seal hash and ref at n: from a
@@ -277,7 +277,7 @@ func (t *trim) findRelease(ctx context.Context, n uint64, want releaseFrame) (re
 	}
 }
 
-func (t *trim) appendRelease(ctx context.Context, n uint64, sg StreamGrant, want releaseFrame) (releaseFrame, error) {
+func (t *trim) appendRelease(ctx context.Context, n uint64, sg StreamGrant, want releaseFrame, res *TrimResult) (releaseFrame, error) {
 	seq := nextSequence(t.cfg.Own)
 	rec := record.NormalRecord{Stream: t.cfg.OwnStream, Sequence: seq, Operation: operationID(t.grant.Lease, t.cfg.OwnStream, seq), Creator: t.cfg.Self,
 		Payload: record.SourceRelease{Authority: t.grant.Authority, Stream: t.cfg.TargetStream, Through: n, Last: want.last, Index: want.index,
@@ -286,8 +286,15 @@ func (t *trim) appendRelease(ctx context.Context, n uint64, sg StreamGrant, want
 	if err != nil {
 		return releaseFrame{}, err
 	}
-	ref, err := t.cfg.Own.Append(ctx, b)
+	if err := ctx.Err(); err != nil {
+		return releaseFrame{}, err
+	}
+	temp := "tmp-" + t.grant.Lease.String() + "-release"
+	ref, err := t.cfg.Own.AppendSpooled(context.WithoutCancel(ctx), b, temp)
 	if err != nil {
+		t.dropSpooled(ctx, temp, err)
+		// Neither writes anything; every other failure poisons Own.
+		res.Changed = !errors.Is(err, segment.ErrNotPublished) && !errors.Is(err, segment.ErrLimit)
 		return releaseFrame{}, err
 	}
 	want.ref = ref
@@ -303,6 +310,30 @@ func nextSequence(s *segment.OriginSource) uint64 {
 		return as[len(as)-1].First
 	}
 	return 1
+}
+
+// publishAnchor makes the anchor durable by rename, uncut by cancellation.
+func (t *trim) publishAnchor(ctx context.Context, a segment.OriginAnchor, res *TrimResult) error {
+	b, err := segment.EncodeOriginAnchor(a)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	temp := "tmp-" + t.grant.Lease.String() + "-anchor"
+	err = segment.PublishOriginFile(context.WithoutCancel(ctx), t.cfg.Backend, t.cfg.TargetStream, segment.OriginAnchorName(a.Index), b, temp, nil)
+	t.dropSpooled(ctx, temp, err)
+	res.Changed = !errors.Is(err, segment.ErrNotPublished)
+	return err
+}
+
+// dropSpooled removes the spool file of a failed publication, best effort, so
+// that retries on a full disk do not pile up. A file it did not create stays.
+func (t *trim) dropSpooled(ctx context.Context, temp string, err error) {
+	if errors.Is(err, segment.ErrNotPublished) && !errors.Is(err, os.ErrExist) {
+		_ = t.cfg.Backend.Unlink(context.WithoutCancel(ctx), segment.OriginSpool+"/"+temp)
+	}
 }
 
 func (t *trim) writeIntent(ctx context.Context, in ReclaimIntent) error {

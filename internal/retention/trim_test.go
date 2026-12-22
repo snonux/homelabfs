@@ -196,9 +196,11 @@ func (f *trimFixture) exists(name string) bool {
 	return err == nil
 }
 
-func (f *trimFixture) intents() []string {
+func (f *trimFixture) intents() []string { f.t.Helper(); return f.list(trimIntentDir) }
+
+func (f *trimFixture) list(dir string) []string {
 	f.t.Helper()
-	d, err := f.sim.OpenDir(f.ctx, trimIntentDir)
+	d, err := f.sim.OpenDir(f.ctx, dir)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -407,14 +409,20 @@ func TestTrimSecondReleaseWritesHigherAnchor(t *testing.T) {
 	}
 }
 
+const trimSpool = segment.OriginSpool
+
 // faultFS fails every mutating step once left reaches zero: exclusive
-// creates, file syncs, unlinks and directory syncs. left < 0 never fails.
-// Every step it lets through is recorded in ops as "create <path>",
-// "sync <path>", "unlink <path>" or "syncdir <dir>".
+// creates, writes (half the bytes land), file syncs, renames, unlinks and
+// directory syncs. left < 0 never fails. Every step it lets through is
+// recorded in ops as "create <path>", "write <path>", "sync <path>",
+// "rename <path>" (the new name), "unlink <path>" or "syncdir <dir>". With
+// once set only one step fails; before, when set, runs before each step.
 type faultFS struct {
 	segment.Backend
-	left *int
-	ops  *[]string
+	left   *int
+	ops    *[]string
+	once   bool
+	before func()
 }
 
 type faultFile struct {
@@ -430,7 +438,13 @@ func newFaultFS(b segment.Backend, left int) faultFS {
 }
 
 func (b faultFS) step(op string) error {
+	if b.before != nil {
+		b.before()
+	}
 	if *b.left == 0 {
+		if b.once {
+			*b.left = -1
+		}
 		return errInjected
 	}
 	if *b.left > 0 {
@@ -454,6 +468,21 @@ func (b faultFS) Open(ctx context.Context, name string, flag int, perm fs.FileMo
 }
 
 func (f faultFile) Stat(ctx context.Context) (vfs.Info, error) { return f.File.(vfs.Statter).Stat(ctx) }
+
+func (f faultFile) WriteAt(ctx context.Context, p []byte, off int64) (int, error) {
+	if err := f.b.step("write " + f.name); err != nil {
+		n, _ := f.File.WriteAt(ctx, p[:len(p)/2], off)
+		return n, err
+	}
+	return f.File.WriteAt(ctx, p, off)
+}
+
+func (b faultFS) Rename(ctx context.Context, from, to string) error {
+	if err := b.step("rename " + to); err != nil {
+		return err
+	}
+	return b.Backend.Rename(ctx, from, to)
+}
 
 func (f faultFile) Sync(ctx context.Context) error {
 	if err := f.b.step("sync " + f.name); err != nil {
@@ -489,11 +518,11 @@ func TestTrimExactOperationOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := segment.OriginDirectory(trimStream)
-	intent := trimIntentDir + "/reclaim-" + uid(0x91).String()
+	intent, tmp := trimIntentDir+"/reclaim-"+uid(0x91).String(), trimSpool+"/tmp-"+uid(0x91).String()
 	want := []string{
-		"create " + d + "/" + segmentFrameName(9), "sync " + d + "/" + segmentFrameName(9), "syncdir " + d,
-		"create " + intent, "sync " + intent, "syncdir " + trimIntentDir,
-		"create " + d + "/" + segment.OriginAnchorName(2), "sync " + d + "/" + segment.OriginAnchorName(2), "syncdir " + d,
+		"syncdir .", "create " + tmp + "-release", "write " + tmp + "-release", "sync " + tmp + "-release", "rename " + d + "/" + segmentFrameName(9), "syncdir " + d, "syncdir " + trimSpool,
+		"create " + intent, "write " + intent, "sync " + intent, "syncdir " + trimIntentDir,
+		"syncdir .", "create " + tmp + "-anchor", "write " + tmp + "-anchor", "sync " + tmp + "-anchor", "rename " + d + "/" + segment.OriginAnchorName(2), "syncdir " + d, "syncdir " + trimSpool,
 	}
 	for i := uint64(0); i < 2; i++ {
 		for n := 3*i + 1; n <= 3*i+3; n++ {
@@ -522,7 +551,7 @@ func checkUnlinkOrder(t *testing.T, ops []string) {
 		switch {
 		case strings.HasPrefix(op, "create "+trimIntentDir+"/reclaim-"):
 			intentAt = i
-		case strings.HasPrefix(op, "create "+dir+"/a"):
+		case strings.HasPrefix(op, "rename "+dir+"/a"):
 			anchorAt = i
 		case strings.HasPrefix(op, sealPrefix):
 			idx := orderNumber(t, op, sealPrefix)
@@ -601,7 +630,7 @@ func TestTrimCrashAtEveryBoundary(t *testing.T) {
 			f.sim.Crash()
 			f.wantTrimmed()
 		}
-		if boundaries < 14 {
+		if boundaries < 28 {
 			t.Fatalf("mode %v: only %d crash boundaries exercised", mode, boundaries)
 		}
 	}
