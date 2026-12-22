@@ -1,0 +1,124 @@
+package fsservice
+
+import (
+	"errors"
+	"fmt"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/failpoint"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// Reviewer probe for vb5; not committed: power cuts with the workspace kept
+// (Reuse, Trim), at journal and storage points, with creates, removes and
+// kept files. Every acknowledged state must come back.
+func TestZZKeptWorkspaceCuts(t *testing.T) {
+	journal := []string{"after-append", "before-sync", "after-sync", "after-create", "after-rename", "after-directory-sync"}
+	hooks := []failpoint.Name{failpoint.ReservationBeforeRemove, failpoint.ReservationAfterRemove, failpoint.ReservationDirSynced, failpoint.ApplyBeforeApply, failpoint.ApplyAfterApply}
+	trimmed, cuts, refused := 0, 0, 0
+	run := func(trim bool, loss vfs.LossMode, jp string, hook failpoint.Name, nth int) {
+		t.Run(fmt.Sprintf("trim=%v/loss=%v/%s%s#%d", trim, loss, jp, hook, nth), func(t *testing.T) {
+			f := setupMode(t, "sim", vfs.Config{DataLoss: loss})
+			f.backend = "os"
+			f.workspace()
+			f.c.Storage.Reuse, f.c.Storage.Trim = true, trim
+			f.c.Storage.IntervalBytes = 1 << 10
+			f.c.Segment.MaximumBytes = 4 << 10
+			f.c.Reclamation = &LocalReclamation{profile: *f.c.Validation}
+			f.c.Logf = func(string, ...any) {}
+			left := -1
+			f.c.Segment.Failpoint = func(point string) error {
+				if left > 0 && point == jp {
+					if left--; left == 0 {
+						return errors.New("boundary")
+					}
+				}
+				return nil
+			}
+			f.start()
+			live := map[string]fsapi.ObjectID{}
+			for round := range 4 {
+				left = nth
+				if hook != "" {
+					f.stop()
+					failAt(t, f, hook, uint64(nth))
+					f.counter++
+					f.c.Workspace.ID = uid(f.counter)
+					f.start()
+				}
+				maybe := ""
+				for i := range 25 {
+					name := fmt.Sprintf("r%d-%d", round, i)
+					r := createAny(f, fsapi.Create, name)
+					if r.Code != fsapi.OK {
+						cuts++
+						break
+					}
+					live[name] = r.Attr.Object
+					if i%3 == 0 {
+						continue
+					}
+					if u := f.request(fsapi.Command{Operation: fsapi.Unlink, Parent: f.c.Storage.Root, Name: name}); u.Code != fsapi.OK {
+						maybe = name
+						cuts++
+						break
+					}
+					delete(live, name)
+					if f.request(fsapi.Command{Operation: fsapi.Release, Handle: r.Handle}).Code != fsapi.OK || f.request(fsapi.Command{Operation: fsapi.Forget, Object: r.Attr.Object, Count: 1}).Code != fsapi.OK {
+						cuts++
+						break
+					}
+				}
+				left = -1
+				_ = f.service.Close()
+				f.service = nil
+				f.c.Source.(*vfs.Simulator).Crash()
+				f.c.Reservations.(*vfs.Simulator).Crash()
+				f.c.Storage.Failpoints = nil
+				f.counter++
+				f.c.Workspace.ID = uid(f.counter)
+				s, err := New(t.Context(), f.c)
+				if err != nil {
+					refused++
+					t.Fatalf("round %d: the start refused: %v", round, err)
+				}
+				f.service = s
+				if storage.MarkSequence(s.Trim().Anchor) > 0 {
+					trimmed++
+				}
+				wantFiles(t, f, "after start", 0)
+				seen := map[fsapi.ObjectID]bool{}
+				for name, id := range live {
+					if name == maybe {
+						continue
+					}
+					f.lookup(name, id)
+					if seen[id] {
+						t.Fatal("one object twice")
+					}
+					seen[id] = true
+					used, err := s.applied.Store.Allocated(t.Context(), id)
+					if err != nil || !used {
+						t.Fatal("the catalog lost an identity", err)
+					}
+				}
+				delete(live, maybe)
+			}
+		})
+	}
+	for _, trim := range []bool{false, true} {
+		for _, loss := range []vfs.LossMode{vfs.Lose, vfs.Keep} {
+			for _, nth := range []int{1, 4, 11} {
+				for _, p := range journal {
+					run(trim, loss, p, "", nth)
+				}
+				for _, h := range hooks {
+					run(trim, loss, "", h, nth)
+				}
+			}
+		}
+	}
+	t.Logf("cuts %d, starts on a trimmed journal %d, refused starts %d", cuts, trimmed, refused)
+}

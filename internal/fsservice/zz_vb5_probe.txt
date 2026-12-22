@@ -1,0 +1,168 @@
+package fsservice
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// Reviewer probes for vb5; not committed.
+
+// An old volume with exactly 4096 files at the default limit starts, is
+// cleaned, and takes creates again; the start time is reported.
+func TestZZOldVolumeFull(t *testing.T) {
+	for _, extra := range []int{0, 4096} {
+		f := setup(t, "os")
+		roomyConfig(&f.c, false)
+		f.start()
+		id := f.create(f.c.Storage.Root, "kept").Attr.Object
+		f.stop()
+		for i := range extra {
+			o := fsapi.ObjectID{Home: f.c.Storage.Volume, Allocation: uid(uint64(100000 + i))}
+			file, err := f.c.Reservations.Open(t.Context(), reservationName(o), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = file.WriteAt(t.Context(), reservationBytes(o, uid(uint64(200000+i))), 0); err != nil {
+				t.Fatal(err)
+			}
+			_ = file.Close()
+		}
+		_ = f.c.Reservations.SyncDir(t.Context(), ".")
+		f.workspace()
+		at := time.Now()
+		f.start()
+		t.Logf("%d files: start took %v", extra, time.Since(at))
+		wantFiles(t, f, "after start", 0)
+		f.lookup("kept", id)
+		f.create(f.c.Storage.Root, "more")
+	}
+}
+
+// A crash at every journal boundary of the k-th create, with lost, kept and
+// torn data: every acknowledged create is there with its identity, the
+// refused one is all or nothing, no identity appears twice.
+func TestZZEveryBoundary(t *testing.T) {
+	points := []string{"before-append", "after-append", "before-sync", "after-sync", "before-create", "after-create", "before-rename", "after-rename", "before-directory-sync", "after-directory-sync"}
+	for _, reuse := range []bool{false, true} {
+		for _, loss := range []vfs.LossMode{vfs.Lose, vfs.Keep} {
+			for _, p := range points {
+				for _, nth := range []int{1, 2, 3} {
+					t.Run(fmt.Sprintf("reuse=%v/loss=%v/%s#%d", reuse, loss, p, nth), func(t *testing.T) {
+						f := setupMode(t, "sim", vfs.Config{DataLoss: loss})
+						f.c.Storage.Reuse = reuse
+						left := -1
+						f.c.Segment.Failpoint = func(point string) error {
+							if left > 0 && point == p {
+								if left--; left == 0 {
+									return errors.New("boundary")
+								}
+							}
+							return nil
+						}
+						f.start()
+						acked := map[string]fsapi.ObjectID{}
+						for round := range 3 {
+							left = nth
+							for i := range 12 {
+								name := fmt.Sprintf("r%d-%d", round, i)
+								r := createAny(f, fsapi.Create, name)
+								if r.Code != fsapi.OK {
+									break
+								}
+								acked[name] = r.Attr.Object
+							}
+							left = -1
+							f.stop()
+							crashAll(f)
+							f.workspace()
+							f.start()
+							wantFiles(t, f, "after start", 0)
+							seen := map[fsapi.ObjectID]string{}
+							for name, id := range acked {
+								f.lookup(name, id)
+								if other, dup := seen[id]; dup {
+									t.Fatalf("%s and %s are one object", name, other)
+								}
+								seen[id] = name
+							}
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// Redraw: an identity freed by a refused create, one still in the journal
+// and one retired, with Trim off.
+func TestZZRedrawTrimOff(t *testing.T) {
+	f := setup(t, "sim")
+	roomyConfig(&f.c, false)
+	f.start()
+	live := f.create(f.c.Storage.Root, "live").Attr.Object
+	if code := createAndRemove(f, 1); code != fsapi.OK {
+		t.Fatal(code)
+	}
+	f.stop()
+	crashAll(f)
+	f.workspace()
+	f.start()
+	fresh := uid(31001)
+	s := f.service
+	s.config.Random = bytes.NewReader(slices.Concat(live.Allocation[:], fresh[:]))
+	id, err := s.reserve(t.Context(), uid(31002))
+	if err != nil || id.Allocation != fresh {
+		t.Fatal(id, err)
+	}
+}
+
+// Many times past the limit, with restarts, Trim on, limit 50.
+func TestZZManyLifetimes(t *testing.T) {
+	for _, trim := range []bool{false, true} {
+		t.Run(fmt.Sprint(trim), func(t *testing.T) {
+			t.Parallel()
+			f := setup(t, "os")
+			roomyConfig(&f.c, trim)
+			f.c.Limits.Reservations = 50
+			f.start()
+			for i := range 1000 {
+				if i%130 == 129 {
+					f.restart()
+				}
+				if code := createAndRemove(f, i); code != fsapi.OK {
+					t.Fatal(i, code)
+				}
+			}
+			t.Logf("trim %v: allocations %d ids %d reserved %d anchor %d", trim, len(f.service.allocations), len(f.service.ids), len(f.service.reserved), storage.MarkSequence(f.service.Trim().Anchor))
+		})
+	}
+}
+
+// What the release costs per create on this disk.
+func TestZZCost(t *testing.T) {
+	f := setup(t, "os")
+	roomyConfig(&f.c, false)
+	f.start()
+	var total time.Duration
+	const n = 500
+	at := time.Now()
+	for i := range n {
+		op := uid(uint64(200000 + i))
+		if _, err := f.service.reserve(t.Context(), op); err != nil {
+			t.Fatal(err)
+		}
+		b := time.Now()
+		f.service.released(t.Context(), op, false)
+		total += time.Since(b)
+	}
+	t.Logf("reserve+release %v, release %v each", time.Since(at)/n, total/n)
+}
