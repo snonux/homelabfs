@@ -157,7 +157,8 @@ func TestTransactionRetryResendsTheNewestMessage(t *testing.T) {
 	if total < 40 {
 		t.Fatalf("only %d messages", total)
 	}
-	for lost := 2; lost <= total; lost++ {
+	for i := range 2 * (total - 1) {
+		lost, newest := 2+i/2, i%2 == 1 // the first answer, or the last one before the loss
 		f, w := openLoose(t)
 		w.register()
 		before := f.before()
@@ -165,7 +166,7 @@ func TestTransactionRetryResendsTheNewestMessage(t *testing.T) {
 		n := 0
 		c := f.Execute(f.move())
 		w.drain(func(m origintxn.Message) bool {
-			if late == nil && m.Kind == origintxn.MsgPrepared {
+			if (late == nil || newest) && m.Kind == origintxn.MsgPrepared {
 				late = &m
 			}
 			if m.To == f.config.Authority.OwnerPartner {

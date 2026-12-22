@@ -192,9 +192,9 @@ func (c staleChain) Cut() *record.SelectedRef { return &c.cut }
 func TestTransactionPlannerRefusesWrongSteps(t *testing.T) {
 	type step struct {
 		*txFixture
-		p    *transactionPlanner
-		id   record.TxnID
-		redo map[fsapi.UUID]record.Redo
+		p     *transactionPlanner
+		id    record.TxnID
+		redo  map[fsapi.UUID]record.Redo
 		homes []fsapi.UUID
 	}
 	install := func(s step) {

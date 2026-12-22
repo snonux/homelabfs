@@ -169,7 +169,7 @@ func (r *TransactionReservation) bound(operations []storage.Operation) error {
 func (r *TransactionReservation) Gate() <-chan struct{} {
 	r.store.mu.Lock()
 	defer r.store.mu.Unlock()
-	if r.store.transaction == r && !r.ended {
+	if !r.ended {
 		r.gated = true
 		r.store.signalDrained()
 	}
@@ -209,13 +209,11 @@ func (r *TransactionReservation) Publish(ctx context.Context, p TransactionPubli
 
 // Discard drops the effect and reopens the gate. Only a rejected or a
 // protected ABORT outcome allows it. The reservation stays until Release. After
-// Publish it does nothing.
+// Publish it changes nothing in the view.
 func (r *TransactionReservation) Discard() {
 	r.store.mu.Lock()
 	defer r.store.mu.Unlock()
-	if !r.ended {
-		r.ended, r.gated, r.next, r.operations = true, false, nil, nil
-	}
+	r.ended, r.gated, r.next, r.operations = true, false, nil, nil
 }
 
 // Release ends a published or discarded reservation. The caller has protected
@@ -238,7 +236,7 @@ func (r *TransactionReservation) current(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if r.store.transaction != r || r.ended { // an open one keeps the store open
+	if r.ended { // until then it is the store's one, which it keeps open
 		return fsapi.Stale
 	}
 	return nil

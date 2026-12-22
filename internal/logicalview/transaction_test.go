@@ -169,6 +169,11 @@ func TestTransactionOrderExcludesTheOrdinaryPath(t *testing.T) {
 			if _, err := f.view.Stage(t.Context(), g); err != nil {
 				t.Fatal(err)
 			}
+			// No view ever writes a chain with a candidate.
+			raw := bytes.TrimSuffix(recoveryBytes(t, f.view), []byte("}\n"))
+			config, _, _ := viewConfig(t)
+			_, err := logicalview.Restore(t.Context(), config, bytes.NewReader(append(raw, `,"TransactionOrder":true}`+"\n"...)), []byte("proof"))
+			requireError(t, err, fsapi.Stale)
 		} else {
 			e := f.selectStage(t, g)
 			if state == "published" {
