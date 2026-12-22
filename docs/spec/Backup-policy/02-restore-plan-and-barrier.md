@@ -195,9 +195,12 @@ set.
 
 ### Admin barrier operations
 
-The future `hfsctl snapshot` client sends these operations to the local admin
-socket of the closure's current sequencer A. Another node refuses with
-`not-sequencer`. The four `snapshot-*` operations are served only with an
+The `hfsctl snapshot` client (ab5: `homelabfs snapshot`, which also takes
+`--config` and, for `barrier`, `--expected-authority-sha256`) sends these
+operations to the local admin socket of the closure's current sequencer A.
+`hfsctl backup release` does not exist yet: the client library requires the
+server's UID, and the policy never gives that one Recovery. Another node
+refuses with `not-sequencer`. The four `snapshot-*` operations are served only with an
 opt-in server hook, which only `replication-serve` sets, and only with
 `all_origin_snapshot_holder` (9b5). `backup-release` (ab5) has its own hook,
 set with the same key, and needs the Recovery level of
@@ -429,7 +432,7 @@ standing rule (fail closed, smallest scope); the owner may override.*
   RETIRE), `inventory` with `sequence` and `sha256` (REPLACE) and `outcome`
   (DISCARD: `CAPTURED` or `INCOMPLETE`, which must be the set's); a field of
   another mode is `null`. The manifest, the seal and the whole inventory chain
-  travel with a REPLACE.
+  travel with a REPLACE; a frame above 512 KiB gets 10 s instead of 2 s.
 - **Approval.** One call: the server compares `confirm` with the text above and
   only then writes the token, from the peer it observed and a fresh nonce. The
   record holds the token's SHA-256; the reply returns the token, and the

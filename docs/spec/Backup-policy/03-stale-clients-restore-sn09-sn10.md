@@ -323,8 +323,8 @@ smallest scope); the owner may override.*
   pending. So `Open` must never end a closing that another owner holds.
 - **Change of authority.** The precondition t15 set for any daemon key is met
   by [task 9b5](#daemon-wiring-decisions-9b5).
-- **Not implemented here.** `backup-release` (since ab5); `rollback-preview`;
-  an `hfsctl snapshot` command; the lab part.
+- **Not implemented here.** `backup-release` and an `hfsctl snapshot` command
+  (since ab5); `rollback-preview`; the lab part.
 
 ### Daemon wiring decisions (9b5)
 

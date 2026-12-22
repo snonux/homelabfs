@@ -180,6 +180,16 @@ removing the temporary name leaves a `.authority-install-*` file next to
 `all_origin_authority` and the authority file with two links, which startup
 refuses (fail closed); both names stay for inspection, and the operator
 removes the temporary name after checking it.
+
+`homelabfs snapshot COMMAND --config FILE --set UUID` (ab5) sends one
+[barrier operation](Backup-policy.md#admin-barrier-operations) to the
+`replication-serve` socket of that node, which must be the sequencer, and
+prints the barrier's state as JSON. `barrier` also takes `--closure`,
+`--allowlist FILE`, `--plan-sha256`, `--expected-authority-sha256` and
+optional `--gate-ms`, `--cut-ms`, `--hold-ms`; `hold-ack` takes `--ack FILE`;
+`release` takes `--abort`; `status` nothing more. No command waits. There is
+no client for `backup-release`.
+
 Static normal-node membership and the durable node-lifetime API use a separate
 [static cluster configuration](Static-cluster.md); they are not wired into this
 disposable CLI profile.

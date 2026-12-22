@@ -125,6 +125,11 @@ func (s *snapshotCluster) hold(set record.UUID, auth record.NormalAuthority) {
 
 func (s *snapshotCluster) ack(set record.UUID, e admin.SnapshotAllowlistEntry) (admin.SnapshotReply, error) {
 	s.t.Helper()
+	return s.call(0, admin.SnapshotRequest{Operation: admin.OpSnapshotHoldAck, Ack: s.ackBytes(set, e)})
+}
+
+func (s *snapshotCluster) ackBytes(set record.UUID, e admin.SnapshotAllowlistEntry) []byte {
+	s.t.Helper()
 	tag := s.allow.HoldPrefix + set.String()
 	d := sha256.Sum256([]byte(e.Dataset))
 	raw, err := admin.EncodeSnapshotHoldAck(admin.SnapshotHoldAckDoc{Schema: admin.SnapshotHoldAckSchema, Set: set.String(), Node: e.Node, Dataset: e.Dataset, DatasetGUID: e.DatasetGUID,
@@ -132,7 +137,7 @@ func (s *snapshotCluster) ack(set record.UUID, e admin.SnapshotAllowlistEntry) (
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	return s.call(0, admin.SnapshotRequest{Operation: admin.OpSnapshotHoldAck, Ack: raw})
+	return raw
 }
 
 func (s *snapshotCluster) wantPins(m, want int) {
