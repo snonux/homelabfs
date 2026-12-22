@@ -1,9 +1,9 @@
 # REVIEW m65, round 4: the changed growth rule (B2) and the lockstep harness
 
-DRAFT: the long runs and the mutants are still running; results are added
+DRAFT: the long runs are still running; results are added
 below as they finish.
 
-- Reviewed: `origin/claude/m65-s6b-harness-gaps-lcgy7t` at 8d873a8e:
+- Reviewed: `origin/claude/m65-s6b-harness-gaps-lcgy7t` at 8d873a8e, then 5b210cd8:
   - 520a9d01 (product: round 3's B2, by a changed rule);
   - 8d873a8e (harness, task db5: lockstep, the per-op arm).
 - Round 3 is REVIEW-m65-3.md on `m65-review-3`.
@@ -16,9 +16,68 @@ below as they finish.
   - TestCrashSeedsReuse rerun with the first children free;
   - eleven mutants of the new branches.
 
+The branch moved to 5b210cd8 during the round. It adds one test row and no
+product code; see the mutant Mg below.
+
 ## BLOCKING
 
-None so far (draft).
+**B3. Missing tests for the changed rule: three of its branches can be
+broken and every test of the branch stays green. One such break hides
+damage.** I believe the product code is right (sections 1 and 2); what is
+missing is the tests that pin it.
+
+The rule's claim is that after each growth, `cut_i = c` holds for the file
+and for the sums, and T4 refuses a mismatch at or above `cut_i` in the same
+pass. Two mutants break that claim, and a third breaks the Write branch:
+
+- **Me: the reset before a Write past the end does not note its cut.** Line
+  `s.noteCut(op.Object, oldSize)` in `applyPayload` is new in 520a9d01.
+  Without it, a byte damaged after the redone Write, in a block this pass
+  has already summed, is **accepted by T and then summed over**. Its offset
+  is below L0 and Lpass, but above `S_i`. So the redo hides damage.
+- **Mf: a redone Truncate notes `size` instead of `min(size, S_i)`.** The
+  line is older, but 520a9d01 makes the Truncate up a cut at `S_i`, and the
+  rule now rests on that cut. The same damage is accepted after a Truncate
+  up.
+- **Mj: the reset leaves `bound` at the old file length.** The redo then
+  refuses consistent volumes: "payload shorter than its size". In my model
+  this happens even with no power cut, as soon as the killed run applied a
+  Write past the end, e.g. seed ops `[W1653+46 T7489 ...]` with the killed
+  run having applied only the first. It fails closed, but it is B2's kind
+  of liveness loss, and no worker row has a killed run's Write past the end
+  applied whole.
+
+What survives each of them:
+
+| mutant | `go test ./internal/storage` | storagecrash matched cases (14) | my model (1,500 seeds) | my T4 test |
+|---|---|---|---|---|
+| Me | ok | ok | 0 fail | **fails** (the damage is accepted) |
+| Mf | ok | ok | 0 fail | **fails** |
+| Mj | ok | ok | 74 fail (refusals) | ok |
+
+The whole storagecrash package under Me and Mj: running, added below.
+
+My T4 test (scratch `zz_t4_test.go` in `internal/storage`, on
+`tornFixture`):
+- the killed run applied a growth from 100, then W4200+10 and W4400+10.
+  The growth is either W5000+10 or a Truncate to 9000. So L0 = Lpass >
+  4300;
+- the redo applies the growth and W4200, so block 1 has this pass's sum;
+- a byte at 4300 is damaged;
+- the redo of W4400 must be refused "at this pass's cut (100)".
+
+It passes at 8d873a8e. It fails under Me (the Write row) and under Mf (the
+Truncate row).
+
+*To resolve.*
+- Add T4 rows after a growth: a Truncate up, and a Write past the end, with
+  damage in a block this pass summed. For example, extend
+  `TestRedoRefusesMismatchAboveThisPassCut`.
+- Add a row where the killed run applied a Write past the end in full, with
+  the file past the end of that write, which kills Mj.
+- Plan part 2, row T4, should name both growth branches.
+
+No product change is needed if these rows pass as they do on my copy.
 
 ## 1. The rule: cut_i = min(size, S_i)
 
@@ -148,6 +207,26 @@ keeps, and none where it accepts a sum over damage.
   - Starting the scan at `sumKey(id, first)` makes it proportional to the
     sums that go. Non-blocking (N2).
 
+## Mutants of the new branches
+
+For each mutant I ran: the whole `internal/storage` package (the worker's
+tests), my model with 1,500 seeds, and the 14 storagecrash table cases that
+match `truncate-cut` or the tails `grow`, `extend`, `gap` and `truncate`.
+
+| | mutant | storage | model | cases | result |
+|---|---|---|---|---|---|
+| Ma | floored cut at `size`, not `min(size, S_i)` | 2 tests fail | 174 | grow fails | killed |
+| Mb | drops by length, not by index | 1 fails | 7 | ok | killed |
+| Mc | no reset before a Write past the end | 2 fail | 61 | gap fails | killed |
+| Md | reset at `off >= S_i` | ok | 0 | ok | equivalent (section 1) |
+| Me | reset without `noteCut` | ok | 0 | ok | **survives: B3** |
+| Mf | Truncate notes `size` | ok | 0 | ok | **survives: B3** |
+| Mg | dropped groups' digests kept | ok | 0 | ok | survives at 8d873a8e; **killed by 5b210cd8's new row** (checked) |
+| Mh | no extension after the cut | 4 fail | 467 | 8 fail | killed |
+| Mi | `groupsFrom` off by one | 1 fails | 15 | ok | killed |
+| Mj | `bound` not moved to the offset | ok | 74 | ok | **survives the worker's tests: B3** |
+| Mk | the cut block not verified | 2 fail | 0 | ok | killed (the model loses no bytes outside the store, so it cannot see this one) |
+
 ## 4. The harness (8d873a8e)
 
 *Does lockstep still reach what a free committer reaches?* No, by design,
@@ -238,6 +317,12 @@ still gone from the suite: N1.
     runs of that family are clean.
 - **N2. `groupsFrom` scans the whole prefix.** Start at
   `sumKey(id, first)`. See section 3.
+- **N4 (predates m65, for the record).** A block whose sum is zero (all
+  zeros, or a hole) is never verified: the merge and the cut skip it.
+  Bytes damaged there outside the store, after a cut and an extension or in
+  any sparse range, are summed over by the next partial write into that
+  block. My first T4 test hit this on the Truncate-up row (block 1 had no
+  sum yet). It is the store's design for holes, not this round's rule.
 - **N3. Lint.** The installed golangci-lint was built with go1.25, and the
   module targets go1.26, so it does not run. I built a current golangci-lint
   with go1.26 in the scratchpad. It reports one staticcheck QF1001 at
@@ -253,9 +338,11 @@ still gone from the suite: N1.
   fsservice: ok.
 - storagecrash on tmpfs, `-timeout 60m`, three times plain and once with
   `-race`: running.
-- Mutants: running.
+- Mutants: see the table. The whole storagecrash package under Me and Mj:
+  running.
 
 ## Verdict
 
-Draft: no blocking finding so far. The verdict follows the long runs and
-the mutants.
+**BLOCKED** on B3 (missing tests). The changed rule itself holds against
+my random model (20,000 seeds) and the free-committer generators; B2 is
+resolved. Final numbers of the long runs follow.
