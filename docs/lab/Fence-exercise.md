@@ -21,6 +21,9 @@ over 255, and `ps` shows bhyve as `bhyve: NAME (bhyve)`.
   hold it. If it does, `observe` after `arm` fails and nothing is stopped.
 - bhyve exits with status 1 after an ACPI power-off (0 is a reboot).
 - A bhyve started from a descriptor shows as `N: NAME (N)`.
+- `/zroot`, `/zroot/bhyve`, `/zroot/bhyve/homelabfs-lab` and each guest
+  directory are real directories (`stat -f '%HT %u'` shows `Directory 0`), not
+  symlinks, and root-owned.
 - `daemon`, `procstat`, `sha256`, `timeout` and `vm` are in the helper's `PATH`.
 
 ## Install the helper (once, as root on f3)
@@ -38,6 +41,13 @@ over 255, and `ps` shows bhyve as `bhyve: NAME (bhyve)`.
    ```
 
    The key can then do nothing else. Remove the line after the exercise.
+
+The exercise needs no broker store. Before a broker first runs, its store also
+needs, below `/var/db/homelabfs-fence` and root-owned, the directories `ops`,
+`guard`, `attest` and `audit` with mode 0700, and the preflight's
+`allowlist.bin` with mode 0400. Make them once: a missing one later is an
+incident, never made again. The attestation key and the dataset have no
+procedure yet ([remaining slices](../spec/Takeover/09-v1-authority-and-fence.md#remaining-slices-of-8b5)).
 
 ## Configuration
 
