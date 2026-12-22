@@ -256,12 +256,12 @@ def _worst(kind):
 
 
 ROWS = [
-    ('fsync of 4 KiB, ms', 'fsync', lambda r: _pair(r['fsync_ms'])),
+    ('write + fsync of 4 KiB, ms', 'fsync', lambda r: _pair([w + f for w, f in zip(r['ms']['write'], r['ms']['fsync'])])),
     ('fsynced data after kill -9', 'fsync-verify', lambda r: 'intact'),
     ('msync of 4 MiB, ms', 'mmap', lambda r: _pair(r['msync_ms'])),
     ('locks conflict in one mount', 'locks', lambda r: json.dumps(r['conflicts'])),
     ('locks conflict between clients', 'locks-two', lambda r: json.dumps(r['conflicts'])),
-    ('SQLite transaction, ms', 'sqlite', lambda r: _pair(r['tx_ms'])),
+    ('SQLite transaction, ms', 'sqlite', lambda r: _pair(r['ms']['tx'])),
     ('SQLite after restart', 'sqlite-check', lambda r: '%s, %d rows' % (r['integrity'], r['rows'])),
     ('rename seen by the other, max s', 'rename', lambda r: '%.2f' % max(r['delay_s'].values())),
 ] + [('stale: %s, max s' % k, 'views', _worst(k)) for k in KINDS] + [
@@ -285,8 +285,9 @@ def report(directory, out=sys.stdout):
             elif not r['ok']:
                 cells.append('FAIL')
             else:
-                if step == 'sqlite':
-                    r['tx_ms'] = [float(ms) for ms in re.findall(r'^PROGRESS sqlite \d+ tx ok ([\d.]+)$', text, re.M)]
+                r['ms'] = {}
+                for op, ms in re.findall(r'^PROGRESS \S+ \d+ (\S+) ok ([\d.]+)$', text, re.M):
+                    r['ms'].setdefault(op, []).append(float(ms))
                 cells.append(cell(r))
         out.write('| %s | %s |\n' % (title, ' | '.join(cells)))
 

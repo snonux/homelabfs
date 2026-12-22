@@ -127,12 +127,17 @@ class Report(unittest.TestCase):
         Path(d, 'p1', 'views.out').write_text(
             'RESULT {"ok": true, "delay_s": {"stat": [2.5, 58.1], "mmap": [null]}}\n')
         Path(d, 'p2').mkdir()
+        # noac makes write() itself wait: the cost is write plus fsync.
+        Path(d, 'p2', 'fsync.out').write_text(
+            'PROGRESS put 1 create ok 9.0\nPROGRESS put 2 write ok 20.0\nPROGRESS put 3 fsync ok 0.5\n'
+            'PROGRESS put 4 write ok 30.0\nPROGRESS put 5 fsync ok 0.5\nRESULT {"ok": true, "fsync_ms": [0.5, 0.5]}\n')
         Path(d, 'p2', 'mmap.out').write_text('RESULT {"ok": false, "error": "EIO"}\n')
         out = io.StringIO()
         client.report(d, out)
         rows = {l.split('|')[1].strip(): [c.strip() for c in l.split('|')[2:-1]] for l in out.getvalue().splitlines()
                 if l.startswith('|')}
         self.assertEqual(rows['msync of 4 MiB, ms'], ['2.0 / 9.0', 'FAIL', 'not measured'])
+        self.assertEqual(rows['write + fsync of 4 KiB, ms'], ['not measured', '25.5 / 30.5', 'not measured'])
         self.assertEqual(rows['stale: stat, max s'], ['58.10', 'not measured', 'not measured'])
         self.assertEqual(rows['stale: mmap, max s'], ['not seen', 'not measured', 'not measured'])
 

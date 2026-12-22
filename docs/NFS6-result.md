@@ -18,6 +18,13 @@ so this document has no measured value. The script is complete and
 tested offline; section 5 has the command for a real Linux machine. Until it
 has run, the profile below is a provisional choice, and `955` stays open.
 
+**Trial of the script, not a result.** To find faults in the script, it was
+run once per profile in a software-emulated QEMU VM (no KVM) with Ubuntu's
+stock 6.8.0-163 kernel and the real daemon. All 21 steps passed, with
+`HFS_NFS6_TIMEO=600`: at the default soft timeout of 3 s the emulated machine
+was too slow and the 4 MiB `fsync` ended in `EIO`. Its values are not used
+here, because emulation distorts times and the task asks for a real machine.
+
 ## 2. Chosen profile
 
 Provisional, P2, for a guest:
@@ -47,7 +54,7 @@ The candidates are those of the NFS7 window's W8, and a test keeps them equal:
 | P3 | `noac` | 0 | every write synchronous, every look a call |
 
 **Decision rule, fixed before measuring.** Keep P2 if every step passes with it
-and its median `fsync` and SQLite times are at most 1.25 times P1's. Otherwise
+and its median `write` + `fsync` and SQLite times are at most 1.25 times P1's. Otherwise
 take P1 and state its 60 s. P3 is not a candidate for guests; it is measured
 as the lower limit of staleness.
 
@@ -73,7 +80,7 @@ as the lower limit of staleness.
   [Cache domain rule](NFS-guest-path.md#cache-domain-rule)). One writing guest
   at a time; the old one is unmounted or fenced before the next one writes.
 - **A mapped page that is only read.** Reading memory calls nothing, so no
-  option bounds its age. Reopen or `stat` the file to notice a change.
+  option bounds its age. Reopen and read the file to get the new data.
 - **Data that was written but not synced**, after a guest crash.
 - **An error during an outage.** With `hard`, I/O waits as long as the outage
   lasts, or until the volume answers a final error.
@@ -85,7 +92,7 @@ replace it here together with the kernel, the commit and `uname -n`.
 
 | Measurement (median / max) | P1 | P2 | P3 |
 |---|---|---|---|
-| fsync of 4 KiB, ms | not measured | not measured | not measured |
+| write + fsync of 4 KiB, ms | not measured | not measured | not measured |
 | fsynced data after kill -9 | not measured | not measured | not measured |
 | msync of 4 MiB, ms | not measured | not measured | not measured |
 | locks conflict in one mount | not measured | not measured | not measured |
@@ -147,7 +154,8 @@ timeout. Each kind of look has its own file or directory.
   1 MiB by default. One round is then about 64 WRITE calls, not 4, so W8-b
   makes about 580 mutations instead of the 105 it counts, above its limit of
   400. That limit is only a margin since `m55` fixed NFS11-F1. Read from the
-  code; `a55` decides whether to correct the count.
+  code; the trial's mounts also showed `wsize=65536`. `a55` decides whether
+  to correct the count.
 
 ## 7. Limits
 
