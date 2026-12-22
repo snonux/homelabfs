@@ -123,6 +123,34 @@ Open, see [NFS-guest-path.md](NFS-guest-path.md): the concrete addresses, port
 and filter rules (NFS7), and how the export is scoped per volume so the daemon's
 journals and backing paths are never reachable through it.
 
+#### Pods and the CSI services
+
+Tasks `ra5`, `sa5`, `sb5`; off by default, never on the lab. A pod must reach neither an
+export nor the [host API](spec/CSI-host-api.md). Three things keep it away:
+
+- **The host** admits one client address and reserved source ports only. The host API
+  also needs the worker's certificate; NFS has nothing more (AUTH_SYS).
+- **The guest's filter rules**, the table `inet homelabfs_csi`
+  ([text](spec/CSI-deployment.md#the-guests-filter-rules)). Nothing that is forwarded
+  reaches the host-only network, directly or through a Service. The guest itself reaches
+  only the host, from its own address there and a reserved port, looked at again after a
+  Service's address was translated. Only answers come in.
+- **The node service** stages and publishes only while exactly these rules are loaded, no
+  chain of another table comes before them, and no user but root can bind a reserved port
+  (`net.ipv4.ip_unprivileged_port_start` is 1024 or more). It installs nothing.
+
+What remains:
+
+- Root in the guest's own network namespace, so also a root pod with `hostNetwork`, can bind
+  a reserved port and reach the host. It is trusted like the guest's kernel. For the host
+  API it still needs the certificate; for NFS it needs nothing. The canary namespaces admit
+  no such pod.
+- The rules are looked at before each stage and publish, not in between. If they, or the
+  port number, are changed later, mounts and running pods go on.
+- kube-proxy in IPVS mode is not supported: by reading the rules hold, but nobody tried it.
+- Packets were tested in private network namespaces only (`TestGuestFilterPackets`), not on
+  Rocky or with a real kube-proxy.
+
 Delegated default (agent, task c55, 2026-12-17, under Paul's standing rule to
 take the safest default; not plan text): the requirements that applied to the
 9p share apply to the NFS export too. Unix permissions are enforced with the
@@ -213,8 +241,8 @@ daemon installs a sink yet (EW4). Decided 2026-12-13 under the owner's
 delegation; the owner may override: events omit the denial's error text, since
 error strings are not bounded by type and may grow to name contents later.
 
-The CSI host publication API (`internal/csihostapi`, task `ra5`; not started by
-any daemon) has the same kind of hook, `Config.SecurityEvents`, and eight reasons:
+The CSI host publication API (`internal/csihostapi`, task `ra5`; a daemon starts it
+only with [`nfs_csi`](spec/Configuration.md#nfs-csi), off by default) has the same kind of hook, `Config.SecurityEvents`, and eight reasons:
 `hostapi-connection-refused`, `-handshake-failed`, `-worker-refused`,
 `-credential-expired`, `-request-malformed` (oversize too), `-request-expired`,
 `-view-refused` and `-operation-refused`. `Kind` is the operation's number,

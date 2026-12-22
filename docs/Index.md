@@ -181,7 +181,6 @@
 - [internal/journal/emergency/testdata/control/README.md](../internal/journal/emergency/testdata/control/README.md) (S): Control-object fixtures (EM04).
 - [internal/journal/emergency/testdata/checkpoint/README.md](../internal/journal/emergency/testdata/checkpoint/README.md) (S): Checkpoint, exit and migration fixtures (EM06).
 - [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) (M): Third-party dependency licenses.
-- [REPORT-sb5.md](../REPORT-sb5.md) (S): Final report of task sb5; dropped at the merge.
 
 ## History: do not load unless needed
 

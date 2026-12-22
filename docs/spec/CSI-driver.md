@@ -153,13 +153,14 @@ without it. The command `homelabfs-csi` (`internal/csicommand/filter.go`) finds 
 one interface on the host's network and reads the guest's rules with
 `/usr/sbin/nft -j`. The table `inet homelabfs_csi` must be exactly the
 [specified one](CSI-deployment.md#the-guests-filter-rules), apart from handles and
-counter values, and no other table may have an earlier forward, input or output
-chain. A missing table, an extra, missing or moved rule, a dormant table, an unknown
-form of listing, two such interfaces, IPv6, or a failing `nft` refuses the call.
+counter values, and no other table may have an earlier forward, input, output or
+postrouting chain. `net.ipv4.ip_unprivileged_port_start` must be 1024 or more. A missing
+table, an extra, missing or moved rule, a dormant table, an unknown form of listing, two
+such interfaces, IPv6, or a failing `nft` refuses the call.
 
-It installs nothing, and it looks only when a volume is staged: rules removed later
-do not end a mount. **Whether these rules are enough for CSI workers is for the
-security review**, and no Rocky guest's `nft` has been read by it.
+It installs nothing, and rules removed later do not end a mount
+([what remains](../Security.md#pods-and-the-csi-services)). No Rocky guest's `nft` has
+been read by it.
 
 ## Metrics
 

@@ -10,8 +10,11 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"os/exec"
 	"reflect"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -38,11 +41,31 @@ type filterCheck struct {
 	host  netip.Addr
 	links func() ([]link, error)
 	nft   func(ctx context.Context, args ...string) ([]byte, error)
+	ports func() ([]byte, error) // ip_unprivileged_port_start
 }
 
 // guestFilter is the check for the network of this host.
 func guestFilter(host netip.Addr) func(context.Context) error {
-	return filterCheck{host: host, links: hostLinks, nft: runNFT}.check
+	return filterCheck{host: host, links: hostLinks, nft: runNFT, ports: portStart}.check
+}
+
+// portStart reads the first port that every user can bind, in the network namespace
+// of the calling thread. That is the guest's: the mount library starts nowhere else.
+func portStart() ([]byte, error) {
+	return os.ReadFile("/proc/sys/net/ipv4/ip_unprivileged_port_start")
+}
+
+// reservedPorts refuses if a user other than root can bind a port that the rules
+// and the host take for root's.
+func (f filterCheck) reservedPorts() error {
+	raw, err := f.ports()
+	if err != nil {
+		return err
+	}
+	if first, err := strconv.Atoi(strings.TrimSpace(string(raw))); err != nil || first < 1024 {
+		return fmt.Errorf("net.ipv4.ip_unprivileged_port_start is %q, not 1024 or more", raw)
+	}
+	return nil
 }
 
 // check passes only for exactly the specified table. Whatever it cannot read or
@@ -50,6 +73,9 @@ func guestFilter(host netip.Addr) func(context.Context) error {
 func (f filterCheck) check(ctx context.Context) error {
 	if !f.host.Is4() {
 		return errors.New("the rules are specified for an IPv4 host only")
+	}
+	if err := f.reservedPorts(); err != nil {
+		return err
 	}
 	at, err := f.hostLink()
 	if err != nil {
@@ -154,7 +180,7 @@ func wantedTable(at link, host netip.Addr) []object {
 	counter, drop, accept := object{"counter": object{}}, object{"drop": nil}, object{"accept": nil}
 	return []object{
 		{"table": object{"family": "inet", "name": filterTable}},
-		chain("forw", "forward"), chain("in", "input"), chain("out", "output"),
+		chain("forw", "forward"), chain("in", "input"), chain("out", "output"), chain("post", "postrouting"),
 		rule("forw", match("==", field("ip", "daddr"),
 			object{"prefix": object{"addr": network.Addr().String(), "len": float64(network.Bits())}}), counter, drop),
 		rule("forw", meta("oifname"), counter, drop),
@@ -164,6 +190,9 @@ func wantedTable(at link, host netip.Addr) []object {
 		rule("out", meta("oifname"), match("==", field("ip", "daddr"), host.String()),
 			match("==", field("tcp", "sport"), object{"range": []any{1.0, 1023.0}}), accept),
 		rule("out", meta("oifname"), counter, drop),
+		rule("post", meta("oifname"), match("==", field("ip", "saddr"), at.prefix.Addr().String()), match("==", field("ip", "daddr"), host.String()),
+			match("==", field("tcp", "sport"), object{"range": []any{1.0, 1023.0}}), accept),
+		rule("post", meta("oifname"), counter, drop),
 	}
 }
 
@@ -173,7 +202,7 @@ func noEarlierChain(list []object) error {
 	for _, o := range list {
 		c, _ := o["chain"].(object)
 		switch c["hook"] {
-		case "forward", "input", "output":
+		case "forward", "input", "output", "postrouting":
 			if p, ok := c["prio"].(float64); !ok || p < filterPriority {
 				return fmt.Errorf("a chain of another table comes before those of %s", filterTable)
 			}

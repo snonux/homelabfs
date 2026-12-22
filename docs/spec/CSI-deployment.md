@@ -153,11 +153,11 @@ round, fails.
 
 ## The guest's filter rules
 
-**A default of `sb5`, not yet accepted:** the security review decides whether these
-rules are enough. They follow the reviewed ones of NFS7. The administrator would load
-them; `node` only [compares](CSI-driver.md#the-guest-filter-check). `INTERFACE` is the
-guest's one interface on the host-only network, `NETWORK` its IPv4 prefix, `HOST` the
-address of `--host-api`.
+They follow the reviewed ones of NFS7; the chain `post` is from the security review of
+`sb5`. The administrator would load them; `node` only
+[compares](CSI-driver.md#the-guest-filter-check). `INTERFACE` is the guest's one interface
+on the host-only network, `GUEST` its address there, `NETWORK` its IPv4 prefix, `HOST`
+the address of `--host-api`.
 
 ```text guest-filter
 table inet homelabfs_csi {
@@ -176,18 +176,35 @@ table inet homelabfs_csi {
 		oifname "INTERFACE" ip daddr HOST tcp sport 1-1023 accept
 		oifname "INTERFACE" counter drop
 	}
+	chain post {
+		type filter hook postrouting priority -300; policy accept;
+		oifname "INTERFACE" ip saddr GUEST ip daddr HOST tcp sport 1-1023 accept
+		oifname "INTERFACE" counter drop
+	}
 }
 ```
 
 - `forw` drops what a pod sends there, also through a Service, whose address is
-  translated before this hook. `out` leaves the guest itself only connections from
-  reserved ports to the host, which an unprivileged process cannot bind.
-  Both the kernel's NFS client and the host API's client use such ports.
+  translated before this hook.
+- `out` stops what the guest itself sends there directly. It sees a Service's address
+  before the translation, so alone it leaves a gap: any process in the guest's own
+  network namespace, kubelet with a pod's probe included, reaches the host through a
+  Service whose endpoint is the host.
+- `post` sees the translated address and closes that gap. What passes is a connection
+  from the guest's own address on that network and a reserved port, which an
+  unprivileged process cannot bind. The kernel's NFS client and the host API's client
+  use such ports.
+- `node` also refuses if `net.ipv4.ip_unprivileged_port_start` is below 1024 in the
+  guest's network namespace: then every user can bind a reserved port.
 - NFS7 also names the one NFS port and lets `ping` out. Here an export's port comes
   from the host's answer, so no port is named; `ping` is dropped.
-- Not covered: a process in the guest's own network namespace that connects to a
-  Service whose endpoint is the host. Its address is translated after `out`. Such pods
-  are [outside this protection](CSI.md#keeping-pods-off-the-port) anyway.
+- **kube-proxy has to run in its iptables or nftables mode.** In IPVS mode a pod's packet
+  goes on through the `output` hook and not `forward`. By reading, `ip saddr GUEST` stops
+  it too, because the pod's address is masqueraded only after `post`. Nobody tried it.
+- What remains is in [Security](../Security.md#pods-and-the-csi-services).
+
+`TestGuestFilterPackets` sends real packets past these rules, in three private network
+namespaces, directly and through a Service, from the guest and from a pod. It needs root.
 
 ## The canary PVs
 
