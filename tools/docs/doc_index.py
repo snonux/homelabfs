@@ -98,6 +98,7 @@ LIVE = [
         ("docs/spec/Coordination.md", "etcd and memory backends for ownership allocation and admission."),
         ("docs/spec/Static-cluster.md", "Static cluster membership and durable node lifetimes."),
         ("docs/spec/Preferred-owner.md", "Periodic preferred ownership and cooperative handoff."),
+        ("docs/spec/Preferred-owner-W6-wiring.md", "W6 placement request counters at frontend admission (off by default) and the remaining handoff slices."),
         ("docs/spec/Transactions.md", "Cross-volume transactions."),
         ("docs/spec/Volumes.md", "Volumes and replication-group boundaries."),
         ("docs/spec/Public-claims.md", "Ordinary public bindings and the durable claim ledger."),
