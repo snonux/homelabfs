@@ -145,17 +145,16 @@ func (b *Broker) Submit(ctx context.Context, raw []byte) (Result, error) {
 		if _, err := b.bind(req); err != nil {
 			return Result{}, err
 		}
+		if _, err := b.checkStore(req.Target.VM); err != nil {
+			return Result{}, b.refused(err, d, req.Target.VM)
+		}
 		return b.resume(ctx, raw, d, req)
 	case !errors.Is(err, ErrNotFound):
 		return Result{}, err
 	}
 	req, err := b.admit(ctx, raw, d)
 	if err != nil {
-		ev := EventRefused
-		if errors.Is(err, ErrIncident) {
-			ev = EventIncident
-		}
-		return Result{}, errors.Join(err, b.audit(ev, d, req.Target.VM, 0, err.Error()))
+		return Result{}, b.refused(err, d, req.Target.VM)
 	}
 	if err := b.cfg.Store.Put(requestPath(d), raw); err != nil {
 		return Result{}, err
@@ -167,6 +166,25 @@ func (b *Broker) Submit(ctx context.Context, raw []byte) (Result, error) {
 		return Result{}, err
 	}
 	return b.resume(ctx, raw, d, req)
+}
+
+// refused audits a refusal; contradictory records are an incident.
+func (b *Broker) refused(err error, d record.Hash, vm record.UUID) error {
+	ev := EventRefused
+	if errors.Is(err, ErrIncident) || errors.Is(err, ErrCorrupt) {
+		ev = EventIncident
+	}
+	return errors.Join(err, b.audit(ev, d, vm, 0, err.Error()))
+}
+
+// checkStore cross-checks the records before a stop request relies on them,
+// the last ordinal included.
+func (b *Broker) checkStore(vm record.UUID) (vmRecords, error) {
+	v, err := checkVM(b.cfg.Store, vm)
+	if err == nil {
+		_, err = readOrdinal(b.cfg.Store, v.ops)
+	}
+	return v, err
 }
 
 // admit runs every check that precedes the first durable action.
@@ -186,10 +204,11 @@ func (b *Broker) admit(ctx context.Context, raw []byte, d record.Hash) (codec.Re
 	if err := b.cfg.Authorizer.Authorize(ctx, req); err != nil {
 		return req, fmt.Errorf("%w: authorization: %v", ErrBinding, err)
 	}
-	if err := b.checkConflicts(req, d); err != nil {
+	v, err := b.checkStore(req.Target.VM)
+	if err != nil {
 		return req, err
 	}
-	return req, b.guardPresent(req.Target.VM)
+	return req, checkConflicts(v.ops, req, d)
 }
 
 // bind checks the request against the policy, the allowlist and one
@@ -272,48 +291,9 @@ type stored struct {
 	open   bool
 }
 
-// operations lists every durable operation. A request without a state
-// record is open (crash between the two writes).
-func (b *Broker) operations() ([]stored, error) {
-	names, err := b.cfg.Store.List("ops/")
-	if err != nil {
-		return nil, err
-	}
-	var out []stored
-	for _, name := range names {
-		d, ok := requestDigestOf(name)
-		if !isRequestPath(name) || !ok {
-			continue
-		}
-		raw, err := b.cfg.Store.Get(name)
-		if err != nil {
-			return nil, err
-		}
-		req, err := decodeRequest(raw)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %s: %v", ErrCorrupt, name, err)
-		}
-		op := stored{digest: d, req: req, open: true}
-		if sb, err := b.cfg.Store.Get(statePath(d)); err == nil {
-			if op.state, err = decodeState(sb); err != nil {
-				return nil, err
-			}
-			op.open = !op.state.Step.terminal()
-		} else if !errors.Is(err, ErrNotFound) {
-			return nil, err
-		}
-		out = append(out, op)
-	}
-	return out, nil
-}
-
 // checkConflicts refuses a reused nonce, any request for a VM with an open
 // operation and a new request for a launch that a completed stop revoked.
-func (b *Broker) checkConflicts(req codec.Request, d record.Hash) error {
-	ops, err := b.operations()
-	if err != nil {
-		return err
-	}
+func checkConflicts(ops []stored, req codec.Request, d record.Hash) error {
 	for _, op := range ops {
 		switch {
 		case op.digest == d:
@@ -330,7 +310,7 @@ func (b *Broker) checkConflicts(req codec.Request, d record.Hash) error {
 }
 
 func (b *Broker) audit(ev AuditEvent, d record.Hash, vm record.UUID, attempts uint8, detail string) error {
-	names, err := b.cfg.Store.List("audit/")
+	names, err := auditNames(b.cfg.Store)
 	if err != nil {
 		return err
 	}
@@ -346,22 +326,4 @@ func (b *Broker) audit(ev AuditEvent, d record.Hash, vm record.UUID, attempts ui
 }
 
 // Audit returns every audit record in sequence order.
-func (b *Broker) Audit() ([]AuditRecord, error) {
-	names, err := b.cfg.Store.List("audit/")
-	if err != nil {
-		return nil, err
-	}
-	out := make([]AuditRecord, 0, len(names))
-	for _, n := range names {
-		raw, err := b.cfg.Store.Get(n)
-		if err != nil {
-			return nil, err
-		}
-		a, err := decodeAudit(raw)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	return out, nil
-}
+func (b *Broker) Audit() ([]AuditRecord, error) { return readAudits(b.cfg.Store) }
