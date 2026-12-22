@@ -13,6 +13,7 @@
 - [AGENTS.md](../AGENTS.md) (S): Agent handoff: scope, hard safety rules, standing approval and the documentation rule.
 - [docs/Direction.md](Direction.md) (M): Current project direction and priorities (Paul's decisions).
 - [docs/Progress-report.md](Progress-report.md) (M): Observer's progress report: milestones, estimate and what is next.
+- [REPORT-bb5.md](../REPORT-bb5.md) (S): Report of the fixes for the review of task bb5 (how a snapshot set ends).
 - [docs/Motivation-and-goals.md](Motivation-and-goals.md) (S): Why HomelabFS exists and why other filesystems do not fit.
 
 ## Use: guest access and canaries
