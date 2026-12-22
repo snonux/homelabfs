@@ -8,8 +8,8 @@
 > `delivery.Sender.Maintain`, `segment.PublishOriginFile`,
 > `segment.OriginSource.Reopen` or `Replication.Install`, or before wiring the
 > loop into the daemon.
-> Sections: one pass, the authority lease, own-stream evidence, files a trim
-> writes, what retains, decisions, failures, default path, tests, not done.
+> Sections: one pass, the authority lease, a promise and a pass, own-stream
+> evidence, files a trim writes, what retains, decisions, failures, default path, tests, not done.
 
 2026-12-22. First slice of W3 (recovery split), changed after durability review
 rounds 1 and 2 (`REVIEW-105.md`, B1-B4; `REVIEW-105-2.md`, B5, M1-M5). It has only run in unit tests with fake
@@ -71,6 +71,7 @@ its last unlink, the reopen and the release of the `RetentionLease`.
   requests, for the pass and for Replication's lock, and looks at its context
   again after each. `Answer` and V1 wait for a running I3, and so for its pass,
   only until their own deadline.
+- **A promise ends the authority too, and never waits.** See the next section.
 - **Deadlock rule.** A lease holder, `Exclusive` and the archive check run
   inside the pass. They must not install an authority and must honor their
   context.
@@ -78,6 +79,55 @@ its last unlink, the reopen and the release of the `RetentionLease`.
   origin do not change the authority or R(v). `SetDeliveryReplicas` waits for
   the pass through `Maintain`. A transition is in progress elsewhere before I3
   and until V1; that is the RECOVERY category's survey, which nobody supplies.
+
+## A promise and a pass
+
+A node also ends its authority when it accepts a promise: the promise floor
+(RC07) then closes it, although it stays installed. Persisting the promise is
+the fence, so it must not wait for a pass, for a disk of the pass or for a
+leaser. It therefore does not take the lease as an `Install` does. Instead:
+
+- `promise.Store` runs a hook (`OnChange`) after each durable change of a floor
+  and before it answers. The hook cancels the running pass and waits for
+  nothing. A change that leaves the installed authority open (a promise of
+  another closure, a completed startup floor) costs that pass a retry.
+- Every pass asks the floor after it took the lease and before it takes any
+  evidence, and again in the check before the anchor and the first unlink. A
+  closed authority is refused (`authz.Authorizer.Closed`).
+
+So a promise that is answered, hence durable, finds at most one pass, already
+canceled. **What that pass may still do:**
+
+1. finish the one file operation it is in: one unlink, one write or one sync;
+2. finish the publication it is in: the release frame with the seal of the
+   instance that this frame rolls, or the anchor. Cutting it would poison the
+   source;
+3. remove its own spool file if that publication failed;
+4. reopen the source, which reads and syncs but removes nothing, and release
+   the `RetentionLease`.
+
+It starts no further unlink and no further publication, and no later pass
+starts. A call it already waits in (`Acquire`, `VerifyArchive`, `Exclusive`)
+may take its time; nothing is written after it.
+
+**Why that is safe:**
+
+- An unlink in progress removes a frame below a durable RELEASE anchor. The
+  stream already starts above it for every reader. All conditions for the
+  release held while the authority was open: every replica of R(v) had durably
+  discharged it, the archive was verified and every floor allowed it. A promise
+  makes none of them untrue; it only ends the right to begin.
+- An anchor in progress has passed the same conditions, and removes no file.
+- A release frame in progress removes nothing and permits nothing by itself: a
+  later trim needs its own lease, authority, floors and discharge.
+- What is left half trimmed opens, as after a crash. It is finished only under
+  an authority that is open and lists the stream's history.
+
+One consequence is for the close handshake, which no daemon runs yet: that
+release frame can become durable after the promise. The frontier in a `CLOSED`
+answer must cover it, so whoever wires `fence.Participant` must admit a pass as
+one of its operations (`Admit`). Then the answer waits for the pass; the promise
+still does not.
 
 ## Own-stream evidence
 
@@ -236,6 +286,10 @@ the remnant's seal counted before a roll, and `Sender.derive` split in two
 - `internal/normalnode/retention_authority_test.go`: an `Install` at every step
   of a trim and its reopen, live and with a crash; a successor between two
   unlinks; I3, `Install` and `AttachReads` against the lease.
+- `internal/normalnode/authority_wait_test.go`: canceled and late callers.
+- `internal/normalnode/retention_promise_test.go`: a promise accepted inside
+  every step of a trim and its reopen, live and with a crash, and while the
+  evidence is gathered; the check before the first unlink on its own.
 - `internal/normalnode/retention_own_test.go`: the own-stream evidence, also
   against a real `Receiver`.
 - `internal/retention/trim_fault_test.go`: the same for `Trim` alone, for three

@@ -206,7 +206,7 @@ func (f *gcFixture) appendOne() error {
 func (f *gcFixture) config(t *testing.T) ReplicationConfig {
 	opts := f.options(t)
 	opts.Held = []delivery.Held{{Stream: deliveryStream(id(2)), Source: f.src}}
-	return ReplicationConfig{Enabled: true, Delivery: opts, Retention: &RetentionOptions{Stream: deliveryStream(id(2)), Journal: id(50), Backend: f.disk, Intents: f.disk,
+	return ReplicationConfig{Enabled: true, Delivery: opts, Promises: &PromiseOptions{Generation: id(11), Grants: &noGrant{}}, Retention: &RetentionOptions{Stream: deliveryStream(id(2)), Journal: id(50), Backend: f.disk, Intents: f.disk,
 		IntentDir: gcIntents, Leases: f.leases, Interval: 2 * time.Millisecond,
 		Exclusive: func(ctx context.Context, trim func() error) error {
 			f.append.Lock()
@@ -699,7 +699,7 @@ func TestRetentionOffByDefaultAndRefusals(t *testing.T) {
 	f := newGCFixture(t, 1, 1)
 	cfg, _ := setup(t)
 	rc := f.config(t)
-	rc.Retention = nil
+	rc.Retention, rc.Promises = nil, nil
 	rc.AuthorityFile = writeAuthority(t, cfg, id(1), 0o600)
 	cfg.Replication = rc
 	n, err := Start(context.Background(), cfg)
