@@ -140,14 +140,24 @@ func (v vmRecords) open(vm record.UUID) (stored, bool) {
 
 // granted reports whether l is the recorded recovery launch. A grant whose
 // audit record never landed was not confirmed to anyone and allows nothing.
+// Only the VM's newest grant record counts: an older one confirmed a grant
+// that this one replaced.
 func (v vmRecords) granted(vm record.UUID, l codec.NodeLaunch) bool {
 	g := v.guard.Recovery
-	return g != nil && g.Launch == l && slices.ContainsFunc(v.audits, func(a AuditRecord) bool {
-		return a.Event == EventRecoveryLaunch && a.VM == vm && a.Request == g.Authorization.SHA256 && a.Detail == grantDetail(l)
-	})
+	if g == nil || g.Launch != l {
+		return false
+	}
+	for _, a := range slices.Backward(v.audits) {
+		if a.Event == EventRecoveryLaunch && a.VM == vm {
+			return a.Request == g.Authorization.SHA256 && a.Detail == grantDetail(l)
+		}
+	}
+	return false
 }
 
-func grantDetail(l codec.NodeLaunch) string { return fmt.Sprintf("launch %v", l.Launch) }
+func grantDetail(l codec.NodeLaunch) string {
+	return fmt.Sprintf("launch %v incarnation %v", l.Launch, l.Incarnation)
+}
 
 // readTombstone returns the VM's tombstone, its exact bytes and whether it
 // exists. A corrupt one, or one of another VM, is also an incident.

@@ -1,0 +1,147 @@
+# Fence broker store: file store, external copy, readers, installation
+
+> **What:** how the `native-vm-stop-v1` broker keeps its records on the fence
+> host, how a lost or old store is noticed, how other processes read it and what
+> an installation must look like (8b5, lb5). **When:** before changing
+> `internal/fencebroker/filestore`, `copy.go` or `check.go`, or installing the
+> store. **Sections:** File store; Record checks; External tombstone copy;
+> Reading beside the broker; Installation check. Record bytes, paths and the
+> policy are in [Takeover part 9](Takeover/09-v1-authority-and-fence.md). This
+> summary is not normative; the text below decides.
+
+Status 2026-12-22: code only. No command opens the store for writing, the daemon
+does not import it, and nothing has run on FreeBSD or the lab. Decided under the
+owner's delegation; the owner may override. The
+[runbook](../lab/Fence-store.md) has the installation and incident steps.
+
+## File store
+
+`internal/fencebroker/filestore` implements the `Store` over the
+[pinned paths](Takeover/09-v1-authority-and-fence.md#pinned-fence-artefact-formats-sn18).
+
+- **Installation.** The store root and the directories `ops`, `guard`, `attest`
+  and `audit` are made at installation, root-owned. The root must have mode
+  0700; the four need only be without group or other write. The broker never
+  creates them: a missing one refuses, because it may have held guards.
+- **Safe files.** Every directory above the store and in it, and every record,
+  must be owned by root, without group or other write, and no symlink; a record
+  is a regular file with one link. Anything else is an error, which differs from
+  "not found". Only names of the pinned layout are reachable, never `key/` or
+  the helper's files. A foreign name in the four directories is an error.
+- **Writes.** One temporary file `.put.tmp` in the root is written, synced and
+  renamed, then every directory from the record up to the root is synced.
+  Requests, attestations and audit records are written once: equal bytes
+  succeed, different bytes are refused. The allowlist is never written.
+- **Uncertain writes.** When the rename or a later sync fails, the record may be
+  visible without being durable. The store then refuses every call until it is
+  opened again. Opening syncs all its directories before anything is read,
+  because a killed broker can leave the same state.
+- **One broker.** The inhibition lock is inside one process, so an open store
+  holds an exclusive `flock` on its root directory. This is not the helper's
+  `lock` file, which each helper call takes while the broker waits for it. The
+  lock follows the directory, so each operation first compares it with the
+  path. After a difference the store answers nothing more.
+
+## Record checks
+
+Records are checked against each other before a request, `CheckLaunch`, a
+recovery authorization or a guard read (`ReadGuard`, `Current`) relies on them.
+A record that names another request, VM or number than its path is corrupt.
+These are manual incidents, with no stop, no result and no launch:
+
+- a tombstone or an audit record names an operation whose request or state is
+  missing, a state has no request, or the audit numbers have a gap;
+- a state is behind its audit records or its stored attestation;
+- the tombstone is missing or at a lower revision than an operation holds, or
+  has fewer recovery grants than the audit;
+- the stored ordinal is below that of an operation (checked for requests).
+
+While an operation is open no launch of its VM starts, and a recovery grant
+counts only with its audit record, which must be the newest grant record of that
+VM and name the launch and the incarnation. Two losses stay unnoticed: the newest audit
+record, whose number is then used again, and the newest write of a broker
+killed before its next one, on which nothing had relied yet. Losing every
+record of an operation, or restoring the whole store, shows only against the
+[external copy](#external-tombstone-copy).
+
+## External tombstone copy
+
+A store put back as a whole, for example with an older boot environment, agrees
+with itself. The copy is what notices: a second directory with the same
+`allowlist.bin` and the same `guard/<vm>` records, and nothing else. Every rule
+of the file store applies to it, its own `flock` included.
+
+**Place.** The copy is on f3, on another ZFS pool than the store, and outside the
+boot environments. `Open` refuses a copy on the file system of the store; the
+installation check demands the other pool. Without a second pool there is no
+copy, and the policy stays unavailable. A copy on another host would also
+survive the loss of f3, but it needs a credential and a network path at every
+stop, and losing f3 already blocks promotion. It is deferred.
+
+**Order.** A tombstone is made durable in the store, then in the copy, and only
+then is anything written or done that relies on it: the GUARDED state, a stop,
+or the audit record of a recovery grant. Before writing, the broker proves that
+both are readable and equal.
+
+**Every read needs both, and they must be equal byte for byte.**
+
+| Found | Result |
+|---|---|
+| neither has a tombstone | the VM was never fenced |
+| copy missing, older, newer or different | manual incident: no stop, no result, no launch, no grant |
+| copy unreadable, unmounted or replaced | error: the same refusals for every VM, but no incident; the operation resumes when the copy is back |
+| copy without the store's allowlist (an empty mount point) | the broker does not start |
+
+**No automatic repair (decision).** A kill between the two writes also leaves a
+difference, one revision wide, on which nothing relied. The broker could finish
+that write by itself. It does not: an old copy must never look normal, so this
+too is an incident. `InspectCopy` recognises exactly this trace as
+"interrupted", and the runbook says how to finish it by hand. The price is a
+manual step after a kill in that short window.
+
+**Limit.** The copy holds tombstones only. A store put back to a moment after
+the VM's newest tombstone is not noticed. That allows no launch and no guard that
+was not allowed before, because every revocation and grant is a new tombstone.
+But an operation can then run again with fresh stop attempts, and an action
+ordinal can be given out twice. Losing store and copy together is not noticed
+either.
+
+`filestore.Open` takes both directories; only tests can open a store without a
+copy.
+
+## Reading beside the broker
+
+`filestore.Read` is for every process that is not the broker, such as the launch
+guard and the takeover side.
+
+- It takes no lock: even a shared one would keep a starting broker out.
+- It writes nothing and does not repair what a killed broker left.
+- It returns one moment of store and copy, never parts of two. It reads
+  everything until two reads in a row are equal. The broker never puts a record
+  back to an earlier content, so nothing changed between them.
+- It tries 20 times, 10 ms apart. Then a store that kept changing is an error,
+  and a store and copy that still differ are an incident.
+- All checks on owners, modes, paths, allowlist and copy are those of `Open`.
+
+**Limit.** The answer is as old as the read, and its newest record may not be
+durable yet. A process that acts on it must keep the broker from writing
+meanwhile; the launch guard slice has to define how.
+
+## Installation check
+
+`hfs-fence store-check -store DIR -copy DIR`, run as root on f3, reports each
+point as `ok` or `FAIL` and exits non-zero after any failure. It only reads,
+takes no lock, installs and repairs nothing, and can run beside a broker. It
+demands:
+
+- root-owned directories above both places; exact modes: 0700 for directories,
+  0400 for `allowlist.bin` and `key/attest.ed25519`; one link each;
+- for store and copy each an own ZFS dataset mounted exactly there, outside the
+  container of the running root dataset (`pool/ROOT`), with `sync=standard`,
+  `canmount=on` and `readonly=off`; and two different pools;
+- a readable store and copy with the same valid allowlist; for each enrolled VM
+  records that agree and an equal copy; no tombstone of another VM.
+
+It never opens the attestation key. The broker compares the key with the
+allowlist when it starts. The check cannot see whether the store's dataset, and
+so the key, is replicated to another host; the runbook has that step.
