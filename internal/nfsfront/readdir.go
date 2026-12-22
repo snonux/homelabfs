@@ -119,6 +119,9 @@ func (s *Server) readdir(ctx context.Context, c *call, e *encoder, plus bool) bo
 		}
 		used += size
 		n++
+		if s.c.View.confined() {
+			s.edges.set(ent.Object, edge{dir: dir, revision: res.DirectoryRevision})
+		}
 		s.entry(ctx, c.cred, body, ent, s.cookies.add(cookieEntry{dir: dir, name: ent.Name, revision: res.DirectoryRevision, gen: res.Generation}), plus)
 	}
 	if n == 0 && len(res.Entries) > 0 {
