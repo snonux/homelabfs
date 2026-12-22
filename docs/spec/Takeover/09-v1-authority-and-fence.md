@@ -4,7 +4,8 @@
 > lines 3572-4001 of the old single file, moved unchanged except rebased links
 > (task v55). **When:** for the fixed-owner v1 appendix: authority scope,
 > explicit serving authority and the native-vm-stop-v1 fence policy (SN18,
-> SN19, and the SSH executor and enrolment of s15). **Sections:** Appendix: scoped fixed-owner v1 design and evidence;
+> SN19, the SSH executor and enrolment of s15, and the file store, record checks and
+> remaining slices of 8b5). **Sections:** Appendix: scoped fixed-owner v1 design and evidence;
 > Authority and transition scope; Explicit serving authority; no clock lease
 > assumption; Approved isolated fence policy: native-vm-stop-v1. This summary
 > is not normative; the text below decides.
@@ -25,8 +26,8 @@ Exception: the controller rules that
 Status: design contract for `eq3`, 2026-10-28. Paul approved the narrow graceful
 native VM-only `native-vm-stop-v1` fence policy below. Policy approval does not
 authorize installation, a VM lifecycle window or a disruptive test run.
-The controller is unimplemented. The fence broker's machine, codecs and SSH
-executor exist as code that nothing runs; no attestation was ever made on a
+The controller is unimplemented. The fence broker's machine, codecs, SSH
+executor and file store exist as code that nothing runs; no attestation was ever made on a
 host. The bounded
 `gq3` model below complements `fq3` normal commitment; wider unmodeled protocol
 obligations and `lv3` implementation/validation remain gates. This
@@ -353,7 +354,7 @@ Decided 2026-12-13 under the owner's delegation; the owner may override.
 `internal/fencebroker` implements this machine over an `Executor` interface
 (graceful stop, supervisor observation) and a `Store` interface. The SSH
 executor and enrolment preflight are [s15](#ssh-executor-and-enrolment-s15);
-the file store is open. It grants no lab action.
+the file store is [8b5](#file-store-8b5). It grants no lab action.
 
 **Admission.** Before any durable action the broker refuses: any profile other
 than native direct-FUSE (shared canary, Rocky/9p probe and guest-plus-host are
@@ -452,7 +453,9 @@ line. Everything else is no answer, which is never evidence about the VM.
 **Launch identity.** Name, VM UUID, config digest, host boot (`kern.boot_id`,
 never a clock), bhyve pid and process start, the run's launch UUID and the
 enrolled launch guard. The helper checks all of them against the live host,
-under `lockf`, before each `vm stop`. Each counted attempt runs at most one
+under `lockf`, before each `vm stop`. `/zroot`, `/zroot/bhyve`, the datastore
+and the guest's directory must be real directories owned by root, like the
+configuration file: their owner could replace what is below. Each counted attempt runs at most one
 `vm stop`; vm-bhyve 1.7.5 sends SIGTERM twice within it, one second apart.
 
 Limits of that check, until a launch guard exists:
@@ -495,9 +498,79 @@ that yet; the path uses only f3's own SSH, but this stays open.
 `Executor` refuses such an enrolment. An enrolment that claims a guard is
 refused by the host on every call, unless the guard is the host's own. So by the restart-inhibition row above
 the policy stays unavailable. The exercise may run without the guard; its
-result always says `fence_proof: false`. The guard, the file store with the
-external tombstone copy, the collateral inventory, the partition demonstration
-and the broker process remain open.
+result always says `fence_proof: false`. What remains open is listed in
+[Remaining slices](#remaining-slices-of-8b5).
+
+### File store (8b5)
+
+Decided 2026-12-22 under the owner's delegation; the owner may override.
+`internal/fencebroker/filestore` implements the `Store` over the
+[pinned paths](#pinned-fence-artefact-formats-sn18). No command opens one, the
+daemon does not import it, and it has not run on FreeBSD.
+
+- **Installation.** The store root and the directories `ops`, `guard`, `attest`
+  and `audit` are made at installation, root-owned. The root must have mode
+  0700; the four need only be without group or other write. The broker never
+  creates them: a missing one refuses, because it may have held guards.
+- **Safe files.** Every directory above the store and in it, and every record,
+  must be owned by root, without group or other write, and no symlink; a record
+  is a regular file with one link. Anything else is an error, which differs from
+  "not found". Only names of the pinned layout are reachable, never `key/` or
+  the helper's files. A foreign name in the four directories is an error.
+- **Writes.** One temporary file `.put.tmp` in the root is written, synced and
+  renamed, then every directory from the record up to the root is synced.
+  Requests, attestations and audit records are written once: equal bytes
+  succeed, different bytes are refused. The allowlist is never written.
+- **Uncertain writes.** When the rename or a later sync fails, the record may be
+  visible without being durable. The store then refuses every call until it is
+  opened again. Opening syncs all its directories before anything is read,
+  because a killed broker can leave the same state.
+- **One broker.** The inhibition lock is inside one process, so an open store
+  holds an exclusive `flock` on its root directory. This is not the helper's
+  `lock` file, which each helper call takes while the broker waits for it. The
+  lock follows the directory, so each operation first compares it with the
+  path. After a difference the store answers nothing more.
+
+**Records are checked against each other** before a request, `CheckLaunch`, a
+recovery authorization or a guard read (`ReadGuard`, `Current`) relies on them.
+A record that names another request, VM or number than its path is corrupt.
+These are manual incidents, with no stop, no result and no launch:
+
+- a tombstone or an audit record names an operation whose request or state is
+  missing, a state has no request, or the audit numbers have a gap;
+- a state is behind its audit records or its stored attestation;
+- the tombstone is missing or at a lower revision than an operation holds, or
+  has fewer recovery grants than the audit;
+- the stored ordinal is below that of an operation (checked for requests).
+
+While an operation is open no launch of its VM starts, and a recovery grant
+counts only with its audit record. Two losses stay unnoticed: the newest audit
+record, whose number is then used again, and the newest write of a broker
+killed before its next one, on which nothing had relied yet. Losing every
+record of an operation, or restoring the whole store, needs the external copy.
+
+### Remaining slices of 8b5
+
+In this order. Nothing here can yield a fence proof before slice 6, because
+`sshexec.New` refuses without a launch guard.
+
+1. **Store on FreeBSD:** `flock`, directory `fsync` and the kill test on ZFS. No
+   VM is started or stopped.
+2. **Installation:** directories, allowlist, attestation key and an own dataset
+   outside the boot environments with `sync=standard`, checked when installed.
+   `/var/db` may belong to a boot environment (f3 not checked), and activating
+   an older one would bring back old tombstones or none.
+3. **Procedure** after an incident, an audit gap or a lost record.
+4. **External tombstone copy,** before any guard is enabled.
+5. **Local helper call.** The broker runs beside its store on f3, where an `ssh`
+   child's command line would name the guest and be counted as the guest.
+6. **Launch guard** on every launch path. It holds the helper's `lock` until the
+   new bhyve is visible to the helper, and applies the checks above: reading
+   only `guard/<vm>` would allow a launch whose tombstone is lost.
+7. **Collateral** inventory, then the controller **Authorizer**.
+8. **Takeover side:** how it reads attestations and guards from f3.
+9. **Broker process,** off by default, then the lab evidence: the exercise and
+   management access under a guest partition.
 
 ### Profiles and reserved decisions
 

@@ -14,7 +14,7 @@
 ## 0. Status and scope
 
 Task e65. Status 2026-12-19: C1-C5 built, off by default, never run on the lab. C6-C9 not written:
-they wait for the broker's file store (W9), C9 also for Q1. See [wiring](../spec/Emergency-daemon-wiring.md).
+they wait for the broker process (W9), C9 also for Q1. See [wiring](../spec/Emergency-daemon-wiring.md).
 
 Source: the EW1 row of `REPORT.md` on branch
 `origin/plan-report/20261213-emergency-membership-split` (section 2.2, "Post-zq3 stubs"): *wire
@@ -65,7 +65,7 @@ the code so that each commit is useful and safe without the lab.
 | `internal/emergency/retain` | `NewLedger` `admit.go:94`, `Admit` `:118`, `Complete` `:183`, `VerifyArchive` `archive.go:79`, `Gate.Trim` `trim.go:35`, `AfterDiskLoss` `diskloss.go:25` | the `Ledger` is in memory and rebuilt from the Budget |
 | `internal/journal/emergency` | `LaunchEvidenceVerifier` `control_launch.go:104`, `DefaultLaunchEvidenceVerifier` `:116` (refuses every version), `CheckLaunchEvidence` `:123` | - |
 | `internal/admin/emergencyadmin` | `EmergencyApprovalGuard` `emergency_codec.go:506` (in memory, `Admit` `:534`), `EmergencyEvent` `:622`, `EncodeEmergencyEvent` `:638`, plan/approval documents `:117`, `:228` | the guard's nonces, transitions and last ordinal |
-| `internal/fencebroker` | broker machine `broker.go:36`, `CheckLaunch` `guard.go:51`; strict codec and its verifier (`NewVerifier` `codec/verifier.go:65`, `Verify` `:82`, `Check` `:105`, forms 1 and 2 `codec/envelope.go:29`) | only `MemStore` `store.go:61`; "the real SSH executor, file store and enrolment preflight are W9" (`doc.go`) |
+| `internal/fencebroker` | broker machine `broker.go:36`, `CheckLaunch` `guard.go:51`; strict codec and its verifier (`NewVerifier` `codec/verifier.go:65`, `Verify` `:82`, `Check` `:105`, forms 1 and 2 `codec/envelope.go:29`) | `MemStore` and the file store `filestore` (8b5), SSH executor and preflight `sshexec` (s15); nothing opens or runs them |
 
 ### 1.3 The seams EW1b must cut into
 
@@ -448,7 +448,7 @@ again once C1-C8 are merged. Nothing below has run.
 |---|---|---|---|---|
 | EW1b commits | C1-C6 | C1-C8 | C1-C6, C9 | not written |
 | N1: a registry three guests reach, outside every guest's rollback | yes | yes | yes | none; the spec wants it host-side with the launcher (Q2) |
-| N2: broker file store, guard and `native-vm-stop-v1` executor (positive exclusion) | yes | yes | yes | broker task W9, not written (Q3) |
+| N2: broker file store, guard and `native-vm-stop-v1` executor (positive exclusion) | yes | yes | yes | W9: file store (8b5) and executor (s15) written, not run; guard not written (Q3) |
 | N3: pinned verifier | yes | yes | yes | C4 |
 | N4: a client the recovery UID can use | yes | yes | yes | EW4; today only the daemon UID reaches the socket (Q4) |
 | N5: all-origin normal history on the guests to select from | yes | yes | yes | the distributed core has never run on the lab |

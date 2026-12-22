@@ -45,12 +45,9 @@ func (m *Manager) Unmount(ctx context.Context, target string, id Identity) (Reco
 	case id.older(r.ID) || r.Phase.retired():
 		return r, nil
 	}
-	if r.Child == "mount" { // never umount beside a running mount
-		if _, r, err = m.join(ctx, e); err != nil {
-			return r, err
-		}
-	}
-	if _, err = m.update(e, func(r *Record) error {
+	// The intent is durable before anything is waited for: from here on the
+	// generation only ends, whatever becomes of this call.
+	if r, err = m.update(e, func(r *Record) error {
 		if !r.bind() {
 			for t, o := range m.entries {
 				if o.rec.holds() && o.rec.Staged == r.Target {
@@ -58,10 +55,21 @@ func (m *Manager) Unmount(ctx context.Context, target string, id Identity) (Reco
 				}
 			}
 		}
-		r.Phase, r.Retiring = PhaseUnmounting, true
+		r.Retiring = true
+		if r.Child != "mount" {
+			r.Phase = PhaseUnmounting
+		}
 		return nil
 	}); err != nil {
-		return m.get(e), err
+		return r, err
+	}
+	if r.Child == "mount" { // never umount beside a running mount
+		if _, r, err = m.join(ctx, e); err != nil {
+			return r, err
+		}
+		if r, err = m.update(e, func(r *Record) error { r.Phase = PhaseUnmounting; return nil }); err != nil {
+			return r, err
+		}
 	}
 	return m.detach(ctx, e, PhaseUnmounted)
 }
@@ -127,7 +135,9 @@ func (m *Manager) joinUmount(ctx context.Context, e *entry) (*child, Record, err
 	r, uerr := m.update(e, func(r *Record) error {
 		w := &r.Waits[len(r.Waits)-1]
 		w.Outcome, w.GaveUp = OutcomeBlocked, m.sys.boottime()-w.First
-		w.Overrun = w.Window
+		if w.Window {
+			w.overrun(w.GaveUp-w.Unattended >= window)
+		}
 		return nil
 	})
 	if uerr != nil {
@@ -171,6 +181,10 @@ func (m *Manager) attempt(ctx context.Context, e *entry, here mountEntry) error 
 		if r.Observed == nil {
 			r.Observed = observe(here)
 		}
+		now := m.sys.boottime()
+		if n := len(r.Waits); n > 0 {
+			r.Waits[n-1].unconfirm() // the mount is still there: nobody can say whether it ran
+		}
 		current := -1
 		for i, w := range r.Waits {
 			if w.Mount == r.Mounts && w.Authority == state.Authority {
@@ -186,8 +200,12 @@ func (m *Manager) attempt(ctx context.Context, e *entry, here mountEntry) error 
 			w := m.newWait(*r, state)
 			w.Window = w.Window && current < 0 // an authority that came back had its window
 			r.Waits = append(r.Waits, w)
+		} else if w := &r.Waits[current]; now-w.Last > 2*retryEvery {
+			w.Unattended += now - w.Last - retryEvery
 		}
-		r.Waits[len(r.Waits)-1].Attempts++
+		w := &r.Waits[len(r.Waits)-1]
+		w.Attempts++
+		w.Starting, w.Last = true, now
 		return nil
 	})
 	if superseded && len(r.Waits) > 1 {
@@ -247,23 +265,38 @@ func (m *Manager) finish(ctx context.Context, e *entry, c *child, final Phase, b
 
 // umountEnded records when the umount ended, before anything waits for the
 // superblock: a later call or driver could not tell the two apart any more.
+// A fault that this shows is reported at once: the superblock can outlive the
+// driver and even end with the guest. The complete wait is reported at its end.
 func (m *Manager) umountEnded(e *entry, c *child) (Record, error) {
 	r := m.get(e)
-	if w := r.openWait(); w == nil || w.Done > 0 {
+	w := r.openWait()
+	if w == nil || w.Done > 0 {
 		return r, nil
 	}
-	return m.update(e, func(r *Record) error {
+	before := *w
+	r, err := m.update(e, func(r *Record) error {
 		w := r.openWait()
+		w.Starting = false // the free target is the proof that it ran
 		end := m.sys.boottime()
-		if c != nil && c.finished > w.First {
+		if c != nil && c.finished >= w.First {
 			end = c.finished
+		} else {
+			w.UpperBound = true
 		}
-		w.UpperBound = c == nil || !c.known
 		w.Done = max(end-w.First, 1)
-		w.Overrun = w.Overrun || w.Window && w.Done > window
+		if w.Window && w.Done > window {
+			w.overrun(!w.UpperBound && w.Done-w.Unattended > window)
+		}
 		w.Defect = defect(*w)
 		return nil
 	})
+	if err != nil || r.bind() {
+		return r, err // for a publication this is the end of the wait
+	}
+	if w := r.openWait(); w.Overrun != before.Overrun || w.OverrunUnproven != before.OverrunUnproven || w.Defect != before.Defect {
+		m.report(r, slog.LevelError)
+	}
+	return r, nil
 }
 
 // defect applies gate G8: after a clean stop the first attempt must work.
@@ -284,6 +317,9 @@ func (m *Manager) giveUp(e *entry, why Outcome, c *child) (Record, error) {
 		if first = w.GaveUp == 0; first {
 			w.GaveUp = max(m.sys.boottime()-w.First, 1)
 			w.Overrun = w.Window && why == OutcomeBusy
+		}
+		if w.Overrun && why == OutcomeBusy {
+			w.overrun(true) // an attempt at or after the end of the window found it busy
 		}
 		w.Outcome = why
 		w.Defect = defect(*w)
@@ -306,7 +342,8 @@ func (m *Manager) reportWait(r Record, w Wait, level slog.Level) {
 	m.c.Log.Log(context.Background(), level, "nfs umount wait", "volume", r.ID.Volume, "view", r.ID.View,
 		"stage", r.ID.Stage, "publication", r.ID.Publication, "target", r.Target, "attempts", w.Attempts,
 		"outcome", string(w.Outcome), "done_seconds", w.Done.Seconds(), "gone_seconds", w.Gone.Seconds(), "gave_up_seconds", w.GaveUp.Seconds(),
-		"window", w.Window, "server_stop", string(w.Stop), "overrun", w.Overrun, "defect", w.Defect)
+		"window", w.Window, "server_stop", string(w.Stop), "overrun", w.Overrun, "overrun_unproven", w.OverrunUnproven,
+		"unattended_seconds", w.Unattended.Seconds(), "upper_bound", w.UpperBound, "unconfirmed_attempts", w.Unconfirmed, "defect", w.Defect)
 	if m.c.Observe != nil {
 		m.c.Observe(r, w)
 	}

@@ -674,7 +674,7 @@ func (r *Receiver) installCopies(ctx context.Context, p *stagePlan) error {
 		}
 		stream := sc.Stream
 		_, err = c.src.InstallResync(ctx, segment.ResyncInstall{Through: sc.Through, LastHash: sc.Last.SHA256, Policy: p.basis, Checkpoint: p.d,
-			Spool: p.dir, TempName: newTempName, Failpoint: func(point string) error {
+			TempName: newTempName, Failpoint: func(point string) error {
 				return p.fail.at(fmt.Sprintf("copy:%s/%s:%s", stream.Origin, stream.Journal, point))
 			}})
 		c.reset()

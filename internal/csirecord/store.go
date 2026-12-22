@@ -184,7 +184,7 @@ func (s *Store) adopted(cur Stage, a Authority) error {
 // be served. coord.ErrUnavailable means keep waiting (JUKEBOX); ErrClaimHeld
 // and ErrClaimMismatch mean this host must not serve the view.
 func (s *Store) Readopt(ctx context.Context, volume ID, a Authority) error {
-	if err := a.check(); err != nil {
+	if err := a.Check(); err != nil {
 		return err
 	}
 	cur, done, err := s.begin(volume)
@@ -231,13 +231,18 @@ func (s *Store) verify(ctx context.Context, cur Stage) error {
 // of the view. An identical request returns the same generation. After an
 // unknown outcome the same request resumes.
 //
+// installed is the view's export authority as the daemon has it now, never a
+// value from the request: r.Authority is what the guest was told, and anything
+// but an exact match is ErrStaleAuthority before the claim is read. A recorded
+// authority that was never installed could be neither readopted nor ended.
+//
 // Order: the generation is durable here before the claim can name it, so a
 // claim never names a stage its holder does not know.
-func (s *Store) Stage(ctx context.Context, r StageRequest) (uint64, error) {
-	if err := r.check(); err != nil {
+func (s *Store) Stage(ctx context.Context, r StageRequest, installed Authority) (uint64, error) {
+	if err := r.Check(); err != nil {
 		return 0, err
 	}
-	if r.Authority.Incarnation != s.incarnation {
+	if r.Authority.Incarnation != s.incarnation || r.Authority != installed {
 		return 0, ErrStaleAuthority
 	}
 	cur, done, err := s.begin(r.Volume)
@@ -324,7 +329,13 @@ func (s *Store) nextStage(highest uint64) (uint64, error) {
 // releases the claim. revoke must revoke the view's front end and return nil
 // only once no more successful reply can leave (Quiesced); it may run again
 // after an interruption. The generation is retired before the claim is
-// released. A retired or older generation is a successful no-op.
+// released. A retired or older generation is a successful no-op, from any guest
+// boot. The current stage of another boot than r.Boot is ErrOtherBoot, and
+// nothing changes: a reboot is no umount, so only EndBoot ends that stage.
+//
+// If the guest reboots after its Unstage was recorded but not finished, EndBoot
+// gives ErrEnding. The daemon then finishes the Unstage itself, with the boot
+// from the record.
 func (s *Store) Unstage(ctx context.Context, r StageRef, a Authority, revoke func(context.Context) error) error {
 	return s.end(ctx, r, a, Unmounted, revoke)
 }
@@ -338,7 +349,7 @@ func (s *Store) EndBoot(ctx context.Context, r StageRef, a Authority, revoke fun
 }
 
 func (s *Store) end(ctx context.Context, r StageRef, a Authority, end End, revoke func(context.Context) error) error {
-	if err := errors.Join(r.check(), a.check()); err != nil {
+	if err := errors.Join(r.Check(), a.Check()); err != nil {
 		return err
 	}
 	if revoke == nil {
@@ -390,7 +401,8 @@ func (s *Store) end(ctx context.Context, r StageRef, a Authority, end End, revok
 }
 
 // compare returns nil if r names the current stage, ErrNotStaged if that
-// generation is retired or older, and a refusal otherwise.
+// generation is retired or older, whatever boot r names, and a refusal
+// otherwise.
 func (s *Store) compare(cur *Stage, r StageRef) error {
 	if cur == nil {
 		s.mu.Lock()
@@ -407,6 +419,8 @@ func (s *Store) compare(cur *Stage, r StageRef) error {
 		return ErrUnknownGeneration
 	case r.View != cur.View:
 		return ErrMismatch
+	case r.Boot != cur.Boot:
+		return ErrOtherBoot
 	}
 	return nil
 }
@@ -447,9 +461,10 @@ func (s *Store) release(ctx context.Context, cur Stage) error {
 
 // Publish records a pod target under the named stage and returns its
 // publication generation; only then may the bind mount appear. An identical
-// request returns the same generation.
+// request returns the same generation. A stage of another guest boot than
+// r.Boot is ErrOtherBoot: its mount is gone.
 func (s *Store) Publish(ctx context.Context, r PublishRequest) (uint64, error) {
-	if err := r.check(); err != nil {
+	if err := r.Check(); err != nil {
 		return 0, err
 	}
 	cur, done, err := s.begin(r.Volume)
@@ -491,10 +506,11 @@ func (s *Store) Publish(ctx context.Context, r PublishRequest) (uint64, error) {
 }
 
 // Unpublish retires a publication whose bind mount the node service has
-// removed. A retired or older generation is a successful no-op, so a stale
-// call never revokes a newer mount.
+// removed. A retired or older generation is a successful no-op, from any guest
+// boot, so a stale call never revokes a newer mount. A live publication of
+// another boot is ErrOtherBoot; it ends with its stage in EndBoot.
 func (s *Store) Unpublish(ctx context.Context, r PublishRequest, generation uint64) error {
-	if err := r.check(); err != nil {
+	if err := r.Check(); err != nil {
 		return err
 	}
 	cur, done, err := s.begin(r.Volume)
@@ -522,6 +538,9 @@ func (s *Store) Unpublish(ctx context.Context, r PublishRequest, generation uint
 	}
 	if live == nil {
 		return nil
+	}
+	if r.Boot != cur.Boot {
+		return ErrOtherBoot
 	}
 	if err := s.adopted(*cur, r.Authority); err != nil {
 		return err
