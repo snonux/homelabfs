@@ -10,11 +10,13 @@
 > more. This summary is not normative; the text below decides.
 
 Status: task `ur3`, reworked 2026-12-22 for the [local NFS guest path](../NFS-guest-path.md)
-from the 9p draft of 2026-12-13 (`SN26`). **Not in use.** Four libraries exist
-and nothing starts them: the [driver's CSI services](CSI-driver.md)
-(`internal/csidriver`, task `va5`), the node's mount library (`internal/nodemount`, task `ua5`),
-the host's [records and claims](#record-bytes-and-claim-steps) (task `qa5`) and
-the [host API server](#host-api-security) (`internal/csihostapi`, task `ra5`). The choices in
+from the 9p draft of 2026-12-13 (`SN26`). **Not in use.** The
+host side runs in the daemon since task `sa5`, off by default
+([`nfs_csi`](Configuration.md#nfs-csi)): the [records and claims](#record-bytes-and-claim-steps)
+(`qa5`), the [host API](#host-api-security) (`ra5`) and the backend between them and the
+export (`internal/csihost`). Nothing starts the guest side: the
+[driver's CSI services](CSI-driver.md) (`internal/csidriver`, `va5`) and the node's
+mount library (`internal/nodemount`, `ua5`). The choices in
 [Decisions](#decisions) are the defaults in force under Paul's standing rule;
 he may override each. Nothing here grants an installation, a listener, a
 credential, a VM window, a fence enrollment or a lab run. Scope is disposable
@@ -189,8 +191,12 @@ What a view's export answers to volume calls:
 | Stage record retired, claim held by another worker, or no stage record at all | `NFS3ERR_IO` | Clear failure; a leftover mount can be unmounted |
 | Volume blocked for good | `NFS3ERR_IO` (`FinalRefusal`); a write admitted on a volume blocked by space gets `NFS3ERR_NOSPC` | The same; wins over JUKEBOX |
 
-The front end can answer so since task `pa5` (`internal/nfsfront/claim.go`);
-the daemon does not use it yet. Each view has its own claim source, a local
+The front end can answer so since task `pa5` (`internal/nfsfront/claim.go`), and
+the daemon does under `nfs_csi`. A claim that is missing, unreadable or free is no
+other worker's, so it answers JUKEBOX until an operator acts: IO would drop the
+guest's unwritten pages. If a running host learns that its claim is gone (`Stage`,
+`ClaimStatus`, a repeated `Publish`), it withdraws the export at once. A stage that is not complete or is ending has no
+mount to serve and answers IO. Each view has its own claim source, a local
 in-memory answer: current, refused, or unknown, which is also the default. A
 refused view answers IO even while its authority is revoked, and leaves the
 volume's other views serving. To take a view's right away, the host first
@@ -260,8 +266,10 @@ The front end can enforce this since task `oa5` (`internal/nfsfront`:
   path. The host resolves the canary mapping's path once, at `Stage`; a renamed
   directory stays exported, a deleted one answers STALE.
 
-The daemon does not use it yet: `nfs-serve` has one export, `/`, always the RW
-volume root. Until it serves views, the host **refuses every view that is RO
+The daemon serves one view per volume, the RW volume root, as a `ViewSet` of one.
+The allowlist is fixed at start and the view's listener is always open, answering
+IO without a stage, so `Stage` and `Unstage` change only the view's authority and
+claim source. Until the daemon serves the others, the host **refuses every view that is RO
 or a subtree** with reason `view-enforcement-missing` (D8). Of the canary mapping only
 `music-writer`, `music-state`, `sync-config`, `sync-data` and `video-rw` can
 be published then; P2, the P1 reader and the P4 alias cannot.
@@ -395,7 +403,8 @@ A publication's identity is
 host allocates `g` when it durably records `P` under the current `s`.
 
 - **Publish.** An identical request for a recorded `P` under the current `s`
-  returns the same `g` and mount, with no new effect. A different `P` with the
+  returns the same `g` and mount; the host only
+  [moves the authority](CSI-host-api.md). A different `P` with the
   same target path is refused. The record is synced before the bind mount
   appears.
 - **Daemon restart or authority transition.** `s` and `g` stay valid, because
@@ -416,7 +425,8 @@ host allocates `g` when it durably records `P` under the current `s`.
 - **Unstage with live publications** of the same `s` is refused.
 - **Interrupted calls.** Every step persists its intent first, as the
   [step rule](Takeover/10-v1-controller-and-validation.md#durable-controller-state-and-resumable-steps)
-  says. A lost reply is resolved by repeating the identical request.
+  says. A lost reply is resolved by repeating the request under the
+  authority that `Status` reports.
 
 The host's bytes and step order: [Record bytes](#record-bytes-and-claim-steps). The
 node's own records are JSON files, one per target and generation
@@ -539,12 +549,9 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 
 ## Open
 
-- Front-end work that this needs and that does not exist: the daemon serving
-  a `ViewSet` (D8; one listener and authority per view, with
-  `ViewSet.Holds` as the reclamation policy's reference check), and a claim
-  source per view that reads the host's stage records and the claim store.
-- A `ViewSet` is fixed when it is built, but `Stage` and `Unstage` open and
-  close views. The daemon needs to add and remove one while the others serve.
+- RO and subtree views in the daemon (D8): several views per volume in one
+  `ViewSet`, the subtree's path resolved at `Stage`, and a claim and record
+  format that holds them.
 - A guest that keeps using a handle from outside its subtree makes every such
   call search the subtree. The search holds the `ViewSet`'s shared lock, so it
   delays every RENAME, REMOVE and RMDIR of the volume, through any view: with 300
@@ -552,27 +559,26 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
   when quiet, and it grows with the subtree. While the subtree keeps changing the
   guest also repeats the call without end (JUKEBOX, see Subtree above). A limit
   or a short negative cache is worth deciding before the daemon serves views.
-- A backend of the host API in the daemon, which calls the records, checks
-  ServingReady and starts the server (`sa5`). Provisioning a volume's claim stays an admin
-  step: the API has no operation for it. Also open: where certificates live and
-  how they are renewed, and the API's port.
+- Provisioning a volume's claim is an admin step without a command: neither the API
+  nor `nfs-csi-init` does it. Certificates are files that a daemon restart rereads;
+  who issues and renews them is open.
+- One daemon serves one volume, so each volume has its own API port and records.
+  D7 between two volumes does not arise; one API for a host with several does.
+- After a kill the daemon refuses to start until an operator removes the stale
+  [admin socket](Administration.md#socket-and-authentication). Meanwhile hard mounts
+  wait. A supervisor needs a rule for it.
 - A privileged process on the guest without a certificate can keep the 4
   handshake places busy and so delay new connections, not open ones. A pod's port
   can become a reserved one through source NAT, so the guest's filter rules stay the protection.
-- For `sa5`: give the host API its own `secevent.Sink`. Refusals before
-  authentication could otherwise use up the budget of a shared one and hide
-  transport events. `Config.Log` needs a rate limit too: with a failed record store every request writes a line.
-- For `sa5`: an authority transition while `Stage` runs can leave the stage under
-  the replaced authority, where every call is refused and the claim blocks other
-  workers. The backend must exclude that or compare again and readopt, as the
-  `Backend` contract says, with a test.
-- For `sa5`: after a guest reboot only the daemon can end the old stage: it must see
-  the old VM process end and call `EndBoot`, or finish an `Unstage` that was
-  already recorded. Until then the worker cannot stage the volume again.
-- For `sa5`: a `Stage` of the old boot may still run when the host sees the VM
-  end; `EndBoot` must then be applied to the record it leaves. Needs a test.
-- For `sa5`: a panic in a backend call ends the whole storage daemon. Decide
-  whether that is wanted.
+- **No observer of the guest's VM process.** The backend ends an old boot's stage
+  when its `Launches` interface saw that process end, also for a `Stage` that was
+  still running then, and finishes an `Unstage` that was already recorded
+  (tested). The daemon has no such observer yet, and which boot ran in which
+  process is not kept over a daemon restart. Until both exist, a guest reboot
+  blocks the volume, for its own worker too, until an operator acts.
+- Decided in `sa5`: a panic in a backend call stops publication until the daemon
+  restarts, not the daemon: ending it would stop the data path of running pods.
+  A failed record store does the same; in both cases the export keeps its state.
 - A way to remove an unproven stage from a claim after a fence, and to resolve a
   claim that contradicts the host's records.
 - A nearly full record file: readoption, and so `Unpublish`, could fail; reserve space in `Publish`.
@@ -582,15 +588,10 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
   a later call. Flushing before the umount would shorten this, but can block.
 - **Pod stop kills children.** A container runtime kills every process of a stopped
   pod, mount children too. So the driver runs [outside the pod's cgroup](CSI-deployment.md#the-node-service): designed, not tried on Rocky.
-- The front end does not report its root `fileid`, which `Stage` must return.
 - Retired node records are never deleted; a retention rule is needed before
   long use.
 - For the driver: the [command and image](CSI-deployment.md#what-the-command-must-provide)
   that the manifests name, the real guest filter check, and an endpoint for its metrics.
-- A revoked view keeps its service references (lookups and cached handles)
-  until its next grant or the daemon's exit, because nothing reaches the
-  service while it is revoked. `Unstage` needs a way to drop them, or they
-  count against the volume's limits and keep unlinked files' space.
 - Who keeps a refuse-all server up when the daemon is gone.
 - NFS6 (`955`) measured about 1 s of staleness on one host, not between two
   guests; D7 can be reconsidered once that is measured and D8 is built. NFS8 (`b55`): G7

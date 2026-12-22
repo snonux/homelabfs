@@ -16,8 +16,11 @@ func (s *Store) validateStage(ctx context.Context, g Stage) error {
 		return err
 	}
 	l := s.config.Limits
-	if s.closed || s.pending != nil || s.transaction != nil || s.selected != s.visible {
+	if s.closed || s.pending != nil || s.selected != s.visible {
 		return fsapi.Busy
+	}
+	if s.chained {
+		return fsapi.Unsupported // the next slot belongs to the transaction chain
 	}
 	if len(s.claims) >= l.Claims || len(s.versions) >= l.Versions || len(s.identities) >= l.Identities && s.identities[g.Claim] == 0 {
 		return fsapi.NoSpace

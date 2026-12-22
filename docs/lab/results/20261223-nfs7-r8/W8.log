@@ -1,0 +1,929 @@
+== W8 2026-12-22T22:33:58Z dry run
++ stage nfs7-client.py into rocky:/var/tmp/hfs-nfs7-nfs7-20261223-r8/bin
+DRY RUN: nothing is changed (add --apply)
++ check: /var/tmp/hfs-nfs7-nfs7-20261223-r8 under /var/tmp or /run, mode 0700; /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py has SHA-256 408ab2590bd1c06d260c9fa14db78cdb5322195b95093e3affc766f223f14bdb (staged with --apply; checked then)
++ setsid unshare --mount --propagation private -- systemd-inhibit --what=shutdown --mode=block --who=hfs-nfs7 --why="NFS7 hard mount pinned" sleep infinity &
+DRY RUN: nothing is changed (add --apply)
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-a
++ node-init, config (0600, 172.31.254.1:32049 for 172.31.254.2, 67108864 bytes), volume-init --disposable-validation
+DRY RUN: nothing is changed (add --apply)
++ check: /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-a/config.json exists (volume-init --apply makes it); /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs matches bin.sha256 (made with --apply; checked then)
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-a/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-a/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-a/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-a/config.json --disposable-validation
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-a/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-a/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p1-a --apply
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py put --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a --file fsync.bin --count 64
+sed: can't read docs/lab/results/20261223-nfs7-r8/W8/p1/a/put.out: No such file or directory
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
++ then: restart
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,nosharecache 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py verify --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b --file fsync.bin --direct --sha256 0
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-a/PASSED
+DRY RUN: nothing is changed (add --apply)
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-b
++ node-init, config (0600, 172.31.254.1:32049 for 172.31.254.2, 67108864 bytes), volume-init --disposable-validation
+DRY RUN: nothing is changed (add --apply)
++ check: /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-b/config.json exists (volume-init --apply makes it); /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs matches bin.sha256 (made with --apply; checked then)
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-b/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-b/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-b/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-b/config.json --disposable-validation
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-b/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-b/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p1-b --apply
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,nosharecache 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py mmap --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a --other /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-b/PASSED
+DRY RUN: nothing is changed (add --apply)
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-c
++ node-init, config (0600, 172.31.254.1:32049 for 172.31.254.2, 67108864 bytes), volume-init --disposable-validation
+DRY RUN: nothing is changed (add --apply)
++ check: /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-c/config.json exists (volume-init --apply makes it); /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs matches bin.sha256 (made with --apply; checked then)
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-c/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-c/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-c/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-c/config.json --disposable-validation
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-c/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-c/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p1-c --apply
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py locks --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-c/PASSED
+DRY RUN: nothing is changed (add --apply)
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-d
++ node-init, config (0600, 172.31.254.1:32049 for 172.31.254.2, 67108864 bytes), volume-init --disposable-validation
+DRY RUN: nothing is changed (add --apply)
++ check: /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-d/config.json exists (volume-init --apply makes it); /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs matches bin.sha256 (made with --apply; checked then)
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-d/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-d/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-d/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-d/config.json --disposable-validation
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-d/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-d/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p1-d --apply
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py sqlite --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
++ then: restart
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py sqlite --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a --check
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-d/PASSED
+DRY RUN: nothing is changed (add --apply)
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-e
++ node-init, config (0600, 172.31.254.1:32049 for 172.31.254.2, 67108864 bytes), volume-init --disposable-validation
+DRY RUN: nothing is changed (add --apply)
++ check: /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-e/config.json exists (volume-init --apply makes it); /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs matches bin.sha256 (made with --apply; checked then)
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-e/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-e/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-e/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-e/config.json --disposable-validation
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-e/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-e/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p1-e --apply
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,nosharecache 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py rename --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a --other /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-e/PASSED
+DRY RUN: nothing is changed (add --apply)
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-f
++ node-init, config (0600, 172.31.254.1:32049 for 172.31.254.2, 67108864 bytes), volume-init --disposable-validation
+DRY RUN: nothing is changed (add --apply)
++ check: /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-f/config.json exists (volume-init --apply makes it); /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs matches bin.sha256 (made with --apply; checked then)
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-f/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-f/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-f/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-f/config.json --disposable-validation
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-f/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-f/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p1-f --apply
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,nosharecache 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py staleness --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a --other /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b --count 20
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-f/PASSED
+DRY RUN: nothing is changed (add --apply)
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-a
++ node-init, config (0600, 172.31.254.1:32049 for 172.31.254.2, 67108864 bytes), volume-init --disposable-validation
+DRY RUN: nothing is changed (add --apply)
++ check: /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-a/config.json exists (volume-init --apply makes it); /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs matches bin.sha256 (made with --apply; checked then)
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-a/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-a/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-a/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-a/config.json --disposable-validation
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-a/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-a/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p2-a --apply
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py put --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a --file fsync.bin --count 64
+sed: can't read docs/lab/results/20261223-nfs7-r8/W8/p2/a/put.out: No such file or directory
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
++ then: restart
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive,nosharecache 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py verify --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b --file fsync.bin --direct --sha256 0
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-a/PASSED
+DRY RUN: nothing is changed (add --apply)
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-b
++ node-init, config (0600, 172.31.254.1:32049 for 172.31.254.2, 67108864 bytes), volume-init --disposable-validation
+DRY RUN: nothing is changed (add --apply)
++ check: /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-b/config.json exists (volume-init --apply makes it); /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs matches bin.sha256 (made with --apply; checked then)
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-b/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-b/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-b/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-b/config.json --disposable-validation
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-b/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-b/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p2-b --apply
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive,nosharecache 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py mmap --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a --other /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-b/PASSED
+DRY RUN: nothing is changed (add --apply)
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-c
++ node-init, config (0600, 172.31.254.1:32049 for 172.31.254.2, 67108864 bytes), volume-init --disposable-validation
+DRY RUN: nothing is changed (add --apply)
++ check: /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-c/config.json exists (volume-init --apply makes it); /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs matches bin.sha256 (made with --apply; checked then)
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-c/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-c/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-c/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-c/config.json --disposable-validation
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-c/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-c/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p2-c --apply
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py locks --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-c/PASSED
+DRY RUN: nothing is changed (add --apply)
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-d
++ node-init, config (0600, 172.31.254.1:32049 for 172.31.254.2, 67108864 bytes), volume-init --disposable-validation
+DRY RUN: nothing is changed (add --apply)
++ check: /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-d/config.json exists (volume-init --apply makes it); /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs matches bin.sha256 (made with --apply; checked then)
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-d/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-d/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-d/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-d/config.json --disposable-validation
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-d/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-d/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p2-d --apply
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py sqlite --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
++ then: restart
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py sqlite --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a --check
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-d/PASSED
+DRY RUN: nothing is changed (add --apply)
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-e
++ node-init, config (0600, 172.31.254.1:32049 for 172.31.254.2, 67108864 bytes), volume-init --disposable-validation
+DRY RUN: nothing is changed (add --apply)
++ check: /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-e/config.json exists (volume-init --apply makes it); /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs matches bin.sha256 (made with --apply; checked then)
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-e/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-e/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-e/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-e/config.json --disposable-validation
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-e/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-e/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p2-e --apply
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive,nosharecache 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py rename --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a --other /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-e/PASSED
+DRY RUN: nothing is changed (add --apply)
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-f
++ node-init, config (0600, 172.31.254.1:32049 for 172.31.254.2, 67108864 bytes), volume-init --disposable-validation
+DRY RUN: nothing is changed (add --apply)
++ check: /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-f/config.json exists (volume-init --apply makes it); /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs matches bin.sha256 (made with --apply; checked then)
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-f/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-f/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-f/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-f/config.json --disposable-validation
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-f/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-f/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p2-f --apply
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive,nosharecache 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py staleness --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a --other /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b --count 20
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-f/PASSED
+DRY RUN: nothing is changed (add --apply)
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-a
++ node-init, config (0600, 172.31.254.1:32049 for 172.31.254.2, 67108864 bytes), volume-init --disposable-validation
+DRY RUN: nothing is changed (add --apply)
++ check: /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-a/config.json exists (volume-init --apply makes it); /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs matches bin.sha256 (made with --apply; checked then)
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-a/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-a/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-a/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-a/config.json --disposable-validation
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-a/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-a/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p3-a --apply
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py put --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a --file fsync.bin --count 64
+sed: can't read docs/lab/results/20261223-nfs7-r8/W8/p3/a/put.out: No such file or directory
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
++ then: restart
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac,nosharecache 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py verify --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b --file fsync.bin --direct --sha256 0
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-a/PASSED
+DRY RUN: nothing is changed (add --apply)
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-b
++ node-init, config (0600, 172.31.254.1:32049 for 172.31.254.2, 67108864 bytes), volume-init --disposable-validation
+DRY RUN: nothing is changed (add --apply)
++ check: /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-b/config.json exists (volume-init --apply makes it); /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs matches bin.sha256 (made with --apply; checked then)
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-b/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-b/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-b/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-b/config.json --disposable-validation
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-b/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-b/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p3-b --apply
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac,nosharecache 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py mmap --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a --other /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-b/PASSED
+DRY RUN: nothing is changed (add --apply)
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-c
++ node-init, config (0600, 172.31.254.1:32049 for 172.31.254.2, 67108864 bytes), volume-init --disposable-validation
+DRY RUN: nothing is changed (add --apply)
++ check: /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-c/config.json exists (volume-init --apply makes it); /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs matches bin.sha256 (made with --apply; checked then)
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-c/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-c/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-c/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-c/config.json --disposable-validation
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-c/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-c/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p3-c --apply
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py locks --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-c/PASSED
+DRY RUN: nothing is changed (add --apply)
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-d
++ node-init, config (0600, 172.31.254.1:32049 for 172.31.254.2, 67108864 bytes), volume-init --disposable-validation
+DRY RUN: nothing is changed (add --apply)
++ check: /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-d/config.json exists (volume-init --apply makes it); /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs matches bin.sha256 (made with --apply; checked then)
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-d/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-d/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-d/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-d/config.json --disposable-validation
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-d/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-d/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p3-d --apply
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py sqlite --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
++ then: restart
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py sqlite --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a --check
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-d/PASSED
+DRY RUN: nothing is changed (add --apply)
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-e
++ node-init, config (0600, 172.31.254.1:32049 for 172.31.254.2, 67108864 bytes), volume-init --disposable-validation
+DRY RUN: nothing is changed (add --apply)
++ check: /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-e/config.json exists (volume-init --apply makes it); /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs matches bin.sha256 (made with --apply; checked then)
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-e/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-e/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-e/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-e/config.json --disposable-validation
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-e/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-e/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p3-e --apply
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac,nosharecache 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py rename --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a --other /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-e/PASSED
+DRY RUN: nothing is changed (add --apply)
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-f
++ node-init, config (0600, 172.31.254.1:32049 for 172.31.254.2, 67108864 bytes), volume-init --disposable-validation
+DRY RUN: nothing is changed (add --apply)
++ check: /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-f/config.json exists (volume-init --apply makes it); /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs matches bin.sha256 (made with --apply; checked then)
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-f/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-f/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-f/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-f/config.json --disposable-validation
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-f/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-f/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p3-f --apply
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac,nosharecache 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py staleness --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a --other /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b --count 20 --must-see
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+DRY RUN: nothing is changed (add --apply)
++ check: the holder runs (ns-up --apply starts it; made with --apply, checked then)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+DRY RUN: nothing is changed (add --apply)
+no live lifetime
+DRY RUN: nothing is changed (add --apply)
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-f/PASSED
+DRY RUN: nothing is changed (add --apply)
+no live holder
+RESULT PASS W8
+== W8 2026-12-22T22:36:25Z apply
++ setsid unshare --mount --propagation private -- systemd-inhibit --what=shutdown --mode=block --who=hfs-nfs7 --why="NFS7 hard mount pinned" sleep infinity &
+PASS ns-up (holder 22369)
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-a
+PASS volume-init /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-a
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-a/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-a/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-a/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-a/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"1fea5543-fe58-11f1-af77-e8ff1ed7f3d7","generation":"cf622e27-d96d-48d9-b046-dc9eb67b38c8","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-a/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-a/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p1-a --apply
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2)
++ kill -TERM 60471
+exit status 0
++ lifetime 2 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-a/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"1fea5543-fe58-11f1-af77-e8ff1ed7f3d7","generation":"0bca0791-aa48-4d3c-af5f-a47321528671","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,nosharecache 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,nosharecache)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (first try)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b (first try)
++ kill -TERM 60689
+exit status 0
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-a/PASSED
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-b
+PASS volume-init /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-b
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-b/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-b/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-b/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-b/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"38886aec-fe58-11f1-af77-e8ff1ed7f3d7","generation":"bd3fcf32-a939-49c6-b9a3-63d20dc4e9d0","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-b/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-b/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p1-b --apply
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,nosharecache 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,nosharecache)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (first try)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b (first try)
++ kill -TERM 61267
+exit status 0
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-b/PASSED
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-c
+PASS volume-init /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-c
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-c/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-c/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-c/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-c/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"4c110364-fe58-11f1-af77-e8ff1ed7f3d7","generation":"0b32083c-c5ab-4061-8ba1-8300ccbfb5c9","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-c/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-c/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p1-c --apply
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (first try)
+/var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b is not mounted
++ kill -TERM 61785
+exit status 0
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-c/PASSED
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-d
+PASS volume-init /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-d
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-d/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-d/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-d/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-d/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"58f73b06-fe58-11f1-af77-e8ff1ed7f3d7","generation":"39f0161c-3d98-44cf-b8f2-5fff7e01d844","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-d/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-d/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p1-d --apply
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2)
++ kill -TERM 62351
+exit status 0
++ lifetime 2 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-d/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"58f73b06-fe58-11f1-af77-e8ff1ed7f3d7","generation":"6a5278a5-590f-4c3c-b779-80ce70d8b624","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (first try)
+/var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b is not mounted
++ kill -TERM 62573
+exit status 0
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-d/PASSED
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-e
+PASS volume-init /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-e
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-e/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-e/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-e/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-e/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"6ae36608-fe58-11f1-af77-e8ff1ed7f3d7","generation":"13237fcf-a508-4c03-91a1-a94b9e45699e","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-e/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-e/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p1-e --apply
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,nosharecache 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,nosharecache)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (first try)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b (first try)
++ kill -TERM 63063
+exit status 0
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-e/PASSED
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-f
+PASS volume-init /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-f
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-f/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-f/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-f/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-f/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"b2b00089-fe58-11f1-af77-e8ff1ed7f3d7","generation":"16dd547e-1f7c-4bf2-9b1e-89ad387e996f","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-f/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-f/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p1-f --apply
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,nosharecache 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,nosharecache)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (first try)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b (first try)
++ kill -TERM 64832
+exit status 0
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p1-f/PASSED
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-a
+PASS volume-init /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-a
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-a/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-a/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-a/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-a/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"c6a0df4b-fe58-11f1-af77-e8ff1ed7f3d7","generation":"dc43b596-36f8-4ead-9311-425ea2f9d328","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-a/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-a/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p2-a --apply
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive)
++ kill -TERM 65422
+exit status 0
++ lifetime 2 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-a/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"c6a0df4b-fe58-11f1-af77-e8ff1ed7f3d7","generation":"b48fbed2-699b-491e-be36-3b469f82e69a","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive,nosharecache 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive,nosharecache)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (first try)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b (first try)
++ kill -TERM 65644
+exit status 0
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-a/PASSED
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-b
+PASS volume-init /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-b
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-b/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-b/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-b/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-b/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"df4430fc-fe58-11f1-af77-e8ff1ed7f3d7","generation":"6a97922d-8192-4d08-b0d8-0b1107f0756b","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-b/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-b/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p2-b --apply
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive,nosharecache 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive,nosharecache)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (first try)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b (first try)
++ kill -TERM 66154
+exit status 0
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-b/PASSED
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-c
+PASS volume-init /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-c
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-c/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-c/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-c/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-c/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"f33baf94-fe58-11f1-af77-e8ff1ed7f3d7","generation":"55e9bab2-cae0-4671-9740-44647d312433","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-c/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-c/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p2-c --apply
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (first try)
+/var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b is not mounted
++ kill -TERM 66740
+exit status 0
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-c/PASSED
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-d
+PASS volume-init /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-d
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-d/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-d/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-d/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-d/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"00b0dee0-fe59-11f1-af77-e8ff1ed7f3d7","generation":"f465680a-d958-493c-b00c-a12f90a5f3e7","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-d/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-d/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p2-d --apply
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive)
++ kill -TERM 67238
+exit status 0
++ lifetime 2 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-d/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"00b0dee0-fe59-11f1-af77-e8ff1ed7f3d7","generation":"5129dffb-918a-45c4-809f-13b34ffab410","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (first try)
+/var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b is not mounted
++ kill -TERM 67460
+exit status 0
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-d/PASSED
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-e
+PASS volume-init /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-e
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-e/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-e/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-e/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-e/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"12646efe-fe59-11f1-af77-e8ff1ed7f3d7","generation":"2c4cf40f-3bfc-4d64-b434-4c10c76e8ea2","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-e/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-e/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p2-e --apply
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive,nosharecache 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive,nosharecache)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (first try)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b (first try)
++ kill -TERM 68026
+exit status 0
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-e/PASSED
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-f
+PASS volume-init /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-f
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-f/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-f/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-f/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-f/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"26a2c2ee-fe59-11f1-af77-e8ff1ed7f3d7","generation":"2c6ca051-8808-4bbd-bfa5-d032ef3072e0","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-f/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-f/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p2-f --apply
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive,nosharecache 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive,nosharecache)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (first try)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b (first try)
++ kill -TERM 68548
+exit status 0
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p2-f/PASSED
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-a
+PASS volume-init /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-a
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-a/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-a/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-a/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-a/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"3a07e4af-fe59-11f1-af77-e8ff1ed7f3d7","generation":"598610a1-6e40-46da-9f5e-72ffe001d1ba","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-a/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-a/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p3-a --apply
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac)
++ kill -TERM 69146
+exit status 0
++ lifetime 2 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-a/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"3a07e4af-fe59-11f1-af77-e8ff1ed7f3d7","generation":"53076a6c-8b7a-4095-b6d4-1f12db477198","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac,nosharecache 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac,nosharecache)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (first try)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b (first try)
++ kill -TERM 69368
+exit status 0
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-a/PASSED
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-b
+PASS volume-init /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-b
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-b/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-b/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-b/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-b/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"521f1f22-fe59-11f1-af77-e8ff1ed7f3d7","generation":"e1b558bc-775d-44d7-a4e0-ae95ad302578","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-b/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-b/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p3-b --apply
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac,nosharecache 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac,nosharecache)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (first try)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b (first try)
++ kill -TERM 69968
+exit status 0
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-b/PASSED
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-c
+PASS volume-init /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-c
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-c/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-c/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-c/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-c/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"65679b2c-fe59-11f1-af77-e8ff1ed7f3d7","generation":"471ef356-e821-4fd4-9cbf-395ddfb6d95a","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-c/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-c/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p3-c --apply
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (first try)
+/var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b is not mounted
++ kill -TERM 70486
+exit status 0
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-c/PASSED
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-d
+PASS volume-init /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-d
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-d/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-d/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-d/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-d/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"72319226-fe59-11f1-af77-e8ff1ed7f3d7","generation":"bd99a551-7289-4e04-8840-0dab3e68b191","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-d/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-d/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p3-d --apply
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac)
++ kill -TERM 70975
+exit status 0
++ lifetime 2 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-d/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"72319226-fe59-11f1-af77-e8ff1ed7f3d7","generation":"02ac383c-40f9-49a9-aaca-8b5ca8bc4b5e","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (first try)
+/var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b is not mounted
++ kill -TERM 71265
+exit status 0
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-d/PASSED
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-e
+PASS volume-init /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-e
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-e/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-e/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-e/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-e/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"84dc2722-fe59-11f1-af77-e8ff1ed7f3d7","generation":"a8188a62-eaed-42a3-8861-155dd92b1219","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-e/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-e/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p3-e --apply
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac,nosharecache 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac,nosharecache)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (first try)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b (first try)
++ kill -TERM 71931
+exit status 0
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-e/PASSED
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-f
+PASS volume-init /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-f
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-f/released /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-f/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-f/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-f/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"98d7761a-fe59-11f1-af77-e8ff1ed7f3d7","generation":"bbbf0419-eb72-47ca-b56d-d4a22fc20a37","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-f/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-f/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-serve.sh deadman --run nfs7-20261223-r8 --name w8-p3-f --apply
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac,nosharecache 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac,nosharecache)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a (first try)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b (first try)
++ kill -TERM 72449
+exit status 0
++ touch /var/tmp/hfs-nfs7-nfs7-20261223-r8/w8-p3-f/PASSED
++ kill -TERM -- -22369
+PASS ns-down
+RESULT PASS W8

@@ -47,8 +47,8 @@ type fakePlanner struct {
 }
 
 // Adopt implements Adopter.
-func (p *fakePlanner) Adopt(_ record.TxnID, _ record.OriginalRequest, plan Plan) error {
-	p.shut = true
+func (p *fakePlanner) Adopt(_ record.TxnID, _ Plan, commit bool) error {
+	p.shut = p.shut || commit
 	return nil
 }
 

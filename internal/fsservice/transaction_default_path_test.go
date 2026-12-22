@@ -42,6 +42,7 @@ func TestNoProductionPathBuildsATransactionService(t *testing.T) {
 		for word, owner := range map[string]string{
 			"NewTransactionService(":    "internal/fsservice/transaction_service.go",
 			"ResumeTransactionService(": "internal/fsservice/transaction_recovery.go",
+			".ClaimTransactionOrder(":   "internal/fsservice/transaction_service.go",
 			".ReserveTransaction(":      "internal/fsservice/transaction_planner.go",
 			"origintxn.NewSequencer":    "internal/fsservice/transaction_service.go",
 			"origintxn.NewSuccessor":    "internal/fsservice/transaction_recovery.go",
@@ -59,17 +60,21 @@ func TestNoProductionPathBuildsATransactionService(t *testing.T) {
 
 // Construction alone starts no goroutine and writes nothing.
 func TestNewTransactionServiceStartsNothing(t *testing.T) {
-	h, err := newTxHarness(t, txconformance.DefaultFixture(), nil, nil)
-	if err != nil {
-		t.Fatal(err)
+	built := false
+	_, _ = newTxHarness(t, txconformance.DefaultFixture(), nil, func(c *TransactionConfig) {
+		before := runtime.NumGoroutine()
+		s, err := NewTransactionService(*c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		log := c.Log.(*txLog)
+		if after := runtime.NumGoroutine(); after > before || log.syncs != 0 || len(log.volatile) != 0 {
+			t.Fatalf("goroutines %d -> %d, %d syncs", before, after, log.syncs)
+		}
+		s.Close()
+		built = true
+	})
+	if !built {
+		t.Fatal("no config")
 	}
-	before := runtime.NumGoroutine()
-	s, err := NewTransactionService(h.config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if after := runtime.NumGoroutine(); after > before || h.log.syncs != 0 || len(h.log.volatile) != 0 {
-		t.Fatalf("goroutines %d -> %d, %d syncs", before, after, h.log.syncs)
-	}
-	s.Close()
 }

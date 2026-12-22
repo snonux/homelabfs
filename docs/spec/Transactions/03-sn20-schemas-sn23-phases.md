@@ -367,6 +367,12 @@ holds that. Kind 3 grants still reject foreign-home mutations. Each choice is
    visible in one step at the cut of the protected `TxnComplete`, before
    `TxnResult` is issued. The view verifier checks those exact bytes in the
    `TransactionPublished` phase. Verifiers that do not know the phase refuse it.
+   Readers then continue, but the view's reservation stays until the protected
+   `TxnResult`, for ABORT and REJECTED too: no export and no next transaction
+   before that. The chain takes the view's order for good
+   (`ClaimTransactionOrder`): sessions, claims and results use slots the view
+   never sees, so it refuses every ordinary stage, before the first publication
+   and after any, until one sequencer serves both.
 4. **Barrier.** After a protected COMMIT and all installs the view admits no
    new observation, waits for the open ones, then asks each cache domain in
    turn. ABORT changes nothing visible and shuts no gate. A failed domain
@@ -374,7 +380,9 @@ holds that. Kind 3 grants still reject foreign-home mutations. Each choice is
    asks again.
 5. **Failure.** The first journal, engine or publication failure closes the
    service for good: no further message leaves and every caller gets
-   INDETERMINATE. A lost message only stalls; a same-ID retry sends it again.
+   INDETERMINATE. The carrier may lose, repeat and reorder messages. A loss only
+   stalls: a same-ID retry, a cancel or a repeated registration sends the newest
+   message again, and a late duplicate never takes its place.
 6. **Outcome positions.** Positions and the decision record carry the closure's
    slot serial as their sequence: the one order all members share.
 7. **Closure gate.** The service requires a `TransactionGate`, the admission
@@ -390,7 +398,14 @@ holds that. Kind 3 grants still reject foreign-home mutations. Each choice is
    protected, and for every number of a CLOSED session, the answer is
    `RETIRED_ID`. A floor frees the requests' index entries, not their frames,
    and names the results of its own chain only: the `Baseline` binds older ones.
-9. **Not done yet.** Ordinary operations on the same chain, shared
+9. **Empty history.** The constructor of a new chain asks the log itself
+   (`TransactionLog.Empty`) and refuses one with any frame or one it cannot read;
+   `ResumeTransactionService` serves the others. The caller still asserts what
+   the service cannot see (`FreshHistory`): no other log of this authority and
+   no other writer.
+10. **Not done yet.** Before anything is wired, `TransactionGate` must be the
+   closure gate of the snapshot barrier (`normalnode/snapshot_gate.go`); only a
+   test gate implements it today. Ordinary operations on the same chain, shared
    locks and handles at a foreign home, and reclaim: a replaced object without
    other names stays in the image as an orphan. The view keeps every published
    version until it is retired, so `Limits.Versions` bounds the transactions.
@@ -441,7 +456,9 @@ override.*
 8. **Reads.** The successor's view starts at the first baseline with every
    finished commit replayed. A COMMIT without a result may already have been
    read, so the view admits no reader from the constructor's return until the
-   effect is published again. The visibility generation never goes back.
+   effect is published again. The visibility generation never goes back. An
+   adopted transaction, an ABORT too, holds the view's reservation until its
+   result is protected again, and the successor's view refuses ordinary stages.
 9. **Receipts.** The result, positions and decision of a finished request name
    the authority that protected them, so its answer is the same after every
    restart.

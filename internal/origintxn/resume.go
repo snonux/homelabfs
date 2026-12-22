@@ -10,11 +10,13 @@ import (
 )
 
 // Adopter is the Planner of a successor. NewSuccessor calls Adopt instead of
-// Plan for an adopted COMMIT, before it returns: a reader may already have seen
-// the effect, so from then until Publish the view must admit no reader.
+// Plan for a transaction whose outcome is fixed, before it returns. It holds the
+// closure until the result is protected again. A reader may already have seen
+// the effect of a COMMIT, so until Publish the view must admit no reader; an
+// ABORT ends in Discard and has no effect to prepare.
 type Adopter interface {
 	Planner
-	Adopt(id record.TxnID, original record.OriginalRequest, plan Plan) error
+	Adopt(id record.TxnID, plan Plan, commit bool) error
 }
 
 // adopted is the outcome a predecessor chain fixed for a transaction.
@@ -68,13 +70,11 @@ func NewSuccessor(cfg Config, r *Recovered) (*Sequencer, error) {
 		t.term = old.Term + 1
 		if old.Action != selection.TxnContinue {
 			t.adopt(old)
-		}
-		if old.Commit {
 			planner, ok := cfg.Planner.(Adopter)
 			if !ok {
-				return nil, fmt.Errorf("%w: the planner cannot adopt a COMMIT", ErrUnsupported)
+				return nil, fmt.Errorf("%w: the planner cannot adopt an outcome", ErrUnsupported)
 			}
-			if err := planner.Adopt(old.ID, old.Original, t.plan); err != nil {
+			if err := planner.Adopt(old.ID, t.plan, old.Commit); err != nil {
 				return nil, fmt.Errorf("adopt request %d: %w", old.ID.Request.Number, err)
 			}
 		}

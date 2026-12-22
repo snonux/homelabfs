@@ -43,12 +43,13 @@ Each native VM executes its **own** FUSE process and kernel module, using its **
 The guest path is moving to `Rocky (stock kernel) → NFSv3 over a private
 host-only network → HomelabFS daemon on f3 → ZFS`. Task `a55` (NFS7) prepares
 the lab network, tools and rollback, and task `b55` (NFS8) runs the guest gate
-G1-G10. NFS1 ended in "go" off the lab on 2026-12-17; nothing on f3 or Rocky has
-changed for the NFS path yet. The Rocky
-phase still needs the three lab guests stopped first. Giving Rocky a private
-network card probably needs one clean restart on its stock kernel; NFS7 checks
-and plans it. The listener, addresses, port and export path, and how they are
-kept clear of f0's production NFS, are open, see [NFS-guest-path.md](NFS-guest-path.md).
+G1-G10. NFS7's window passed on 2026-12-23
+([result](lab/results/20261223-nfs7-r8/README.md)): Rocky keeps a second card on
+f3's host-only switch `hfsnfs`; the server runs in a jail that each window makes
+and removes. The gate has not run. The Rocky
+phase still needs the three lab guests stopped first. For the listener,
+addresses and port, and how they are
+kept clear of f0's production NFS, see [NFS-guest-path.md](NFS-guest-path.md).
 
 *Historical (9p):* a separate phase runs `Rocky → virtio-9p → f3 host FUSE → host ZFS`, using the earlier transport PoC. It requires stopping the three lab guests before starting Rocky. This is a regression check for eventual workload access, not part of the native three-VM integration test suite.
 

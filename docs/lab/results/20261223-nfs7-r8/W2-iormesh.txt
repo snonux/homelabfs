@@ -1,0 +1,18 @@
+== time
+Tue 22 Dec 22:26:51 UTC 2026
+== directories (recorded only)
+no-iormesh-directory
+== processes by command line
+no-iormesh-process
+== processes by cwd and exe
+no-process-in-an-iormesh-directory (153 processes read)
+== network namespaces
+named=0 run-netns-entries=0
+other-netns pid=782 net:[4026532206]
+other-netns pid=842 net:[4026532279]
+== eBPF programs
+      4 cgroup_device sd_devices
+      5 cgroup_skb sd_fw_egress
+      5 cgroup_skb sd_fw_ingress
+14 programs, all systemd's
+iormesh-check: clean

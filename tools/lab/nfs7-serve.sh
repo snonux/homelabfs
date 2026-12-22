@@ -8,6 +8,17 @@
 # A copy staged by the driver as /var/tmp/hfs-nfs7-RUN/bin/nfs7-serve.sh runs
 # the dead-man under daemon(8); the staged homelabfs is next to it.
 #
+# homelabfs itself always runs in the VNET jail hfsnfs7 (nfs7-jail.sh, fill
+# r8: f3's pf drops everything for an address of f3), whose root is
+# /var/tmp/hfs-nfs7-RUN. A link in that root makes the same path name the same
+# file inside, so the daemon's command line is what it was; the directories in
+# the config are named from the jail's root (/N/control), because homelabfs
+# takes no link in them. jexec(8) keeps the PID, and f3 sees and signals a
+# jail's processes: every PID check here is as before. The port is read in the
+# jail (netstat -j): f3's own sockstat does not show it. Without the jail no
+# lifetime starts; a running dead-man says so once and keeps looking, so the
+# next `nfs7-jail.sh apply` lets it start refuse-all.
+#
 # Actions (a dry run unless --apply: every changing command is printed with
 # its inputs, only read-only checks run):
 #   volume-init --bin-sha S   W4: /var/tmp/hfs-nfs7-RUN/N (0700), node-init,
@@ -67,12 +78,14 @@ LISTEN=172.31.254.1:32049
 CLIENT=172.31.254.2
 LOGICAL=67108864
 PORT=32049
+JAIL=hfsnfs7
 DEADMAN_S=120
 G8_S=30
 GRACE_S=10
 READY_S=15
 STOP_S=15
 POLL_S=5
+END_S=20
 # A tick holds the volume lock through the fail path at most: SIGUSR1, the
 # grace, SIGQUIT, the grace and a refuse-all start.
 LOCK_S=$((2 * GRACE_S + READY_S + 10))
@@ -137,6 +150,10 @@ parse() {
 	VOL=$RUNDIR/$NAME
 	CONFIG=$VOL/config.json
 	JOURNAL=$RUNDIR/serve.journal
+	# The same files as the jail names them.
+	JRUN=/var/tmp/hfs-nfs7-$RUN
+	JBIN=$JRUN/bin/homelabfs
+	JCONFIG=$JRUN/$NAME/config.json
 }
 
 # --- lifetimes ---------------------------------------------------------------
@@ -152,10 +169,20 @@ alive() {
 	pid=$(cat "$1/server.pid" 2>/dev/null) || return 1
 	case $pid in '' | *[!0-9]*) return 1 ;; esac
 	kill -0 "$pid" 2>/dev/null || return 1
-	ps -p "$pid" -o command= 2>/dev/null | grep -qF -- "nfs-serve --config $CONFIG"
+	ps -p "$pid" -o command= 2>/dev/null | grep -qF -- "nfs-serve --config $JCONFIG"
 }
 live() { [ -n "$(current)" ] && alive "$(life)"; }
-port_in_use() { [ -n "$(sockstat -4l -p "$PORT" | awk 'NR>1')" ]; }
+# jail_up: the server's jail exists and its root is this run's directory.
+jail_up() { [ "$(jls -j "$JAIL" path 2>/dev/null)" = "$RUNDIR" ]; }
+# port_free: nothing listens on the port in the jail. netstat reads its own
+# protocol table (sockstat -j wants /etc/protocols in the jail's root). A
+# netstat that fails is "not free".
+port_free() {
+	jail_up || return 0
+	ns=$(netstat -j "$JAIL" -an -p tcp 2>/dev/null) || return 1
+	! printf '%s\n' "$ns" | awk -v p=".$PORT" '$NF == "LISTEN" && substr($4, length($4) - length(p) + 1) == p {f = 1} END {exit !f}'
+}
+nfs_status() { jexec "$JAIL" "$JBIN" nfs-status --config "$JCONFIG"; }
 pinned() { [ "$PIN" != clear ] || [ -e "$MARKER" ]; }
 
 bin_ok() {
@@ -174,22 +201,23 @@ launch() {
 	n=$(current)
 	n=$((${n:-0} + 1))
 	L=$VOL/life-$n
-	say "+ lifetime $n ($1): daemon(8) $BIN nfs-serve --config $CONFIG --disposable-validation$([ "$1" = run ] || echo ' --refuse-all')"
+	say "+ lifetime $n ($1): in jail $JAIL, daemon(8) $JBIN nfs-serve --config $JCONFIG --disposable-validation$([ "$1" = run ] || echo ' --refuse-all')"
 	[ "$APPLY" = 1 ] || return 0
+	jail_up || fail "jail $JAIL with root $RUNDIR is absent: no server can start (nfs7-jail.sh apply)"
 	mkdir -m 0700 "$L"
 	printf '%s\n' "$1" >"$L/mode"
 	printf '%s\n' "$n" >"$VOL/current"
 	journal "intent start life-$n $1"
 	if [ "$1" = run ]; then
-		# The single quotes are deliberate: $1-$3 are the inner shell's
-		# positional arguments (the lifetime dir, binary and config).
+		# The single quotes are deliberate: $1-$4 are the inner shell's
+		# positional arguments (the lifetime dir, binary, config and jail).
 		# shellcheck disable=SC2016
 		daemon -f /bin/sh -c 'cd "$1" || exit 1
-"$2" nfs-serve --config "$3" --disposable-validation >server.out 2>>server.err &
-echo $! >server.pid; wait $!; echo $? >server.exit' nfs7-life "$L" "$BIN" "$CONFIG"
+jexec "$4" "$2" nfs-serve --config "$3" --disposable-validation >server.out 2>>server.err &
+echo $! >server.pid; wait $!; echo $? >server.exit' nfs7-life "$L" "$JBIN" "$JCONFIG" "$JAIL"
 	else
 		daemon -r -f -P "$L/supervisor.pid" -p "$L/server.pid" -o "$L/server.log" \
-			"$BIN" nfs-serve --config "$CONFIG" --disposable-validation --refuse-all
+			jexec "$JAIL" "$JBIN" nfs-serve --config "$JCONFIG" --disposable-validation --refuse-all
 	fi
 	wait_ready "$L" "$1"
 }
@@ -266,7 +294,11 @@ deadman_runs() { [ -f "$VOL/deadman.pid" ] && kill -0 "$(cat "$VOL/deadman.pid")
 
 start_deadman() {
 	if deadman_runs; then return 0; fi
-	[ -f "$SELF" ] || refuse "$SELF missing: the dead-man runs the staged copy (stage it first)"
+	if [ "$APPLY" = 0 ] && [ ! -e "$BIN" ]; then
+		dry_check "the staged nfs7-serve.sh is there for the dead-man"
+	else
+		[ -f "$SELF" ] || refuse "$SELF missing: the dead-man runs the staged copy (stage it first)"
+	fi
 	cmd rm -f "$VOL/deadman.stop"
 	cmd daemon -f -p "$VOL/deadman.pid" /bin/sh "$SELF" deadman --run "$RUN" --name "$NAME" --apply
 }
@@ -283,7 +315,12 @@ start() {
 	if live; then
 		refuse "lifetime $(current) still runs; stop it first"
 	fi
-	port_in_use && fail "port $PORT is already in use"
+	if [ "$APPLY" = 0 ] && ! jail_up; then
+		dry_check "jail $JAIL with root $RUNDIR exists (nfs7-jail.sh apply)"
+	else
+		jail_up || fail "jail $JAIL with root $RUNDIR is absent (nfs7-jail.sh apply first)"
+	fi
+	port_free || fail "port $PORT is already in use in jail $JAIL, or netstat failed"
 	# A fresh heartbeat before anything else (task n65): a dead-man that
 	# runs, or the new one's first tick, must not read a missing heartbeat
 	# as 0 or an earlier lifetime's as stale, and then fail the new
@@ -374,7 +411,7 @@ stop() {
 	rc=0
 	stop_one || rc=$?
 	[ "$APPLY" = 1 ] || { [ -z "$AFTER" ] || say "+ then: $AFTER"; return 0; }
-	port_in_use && { say "FAIL port $PORT still in use"; rc=1; }
+	port_free || { say "FAIL port $PORT still in use in jail $JAIL, or netstat failed"; rc=1; }
 	journal "result stop rc=$rc"
 	case $AFTER in
 	then-refuse-all) launch refuse-all ;;
@@ -395,10 +432,24 @@ stop() {
 
 # --- dead-man -----------------------------------------------------------------
 
+# jail_seen: a jail that is gone took the daemon with it, and nothing can
+# start without it: said once, looked for again on every tick.
+jail_seen() {
+	if jail_up; then
+		rm -f "$VOL/jail-gone"
+		return 0
+	fi
+	[ ! -e "$VOL/jail-gone" ] || return 1
+	: >"$VOL/jail-gone"
+	watchdog "dead-man: jail $JAIL is gone: no server and no refuse-all can start; a mount stays unanswered until nfs7-jail.sh apply"
+	return 1
+}
+
 # deadman_tick: one look. Heartbeat older than DEADMAN_S: fail a live run
 # lifetime once, or start refuse-all when no daemon is left. A G8 window
 # that ends without `release`: refuse-all.
 deadman_tick() {
+	jail_seen || return 0
 	t=$(now)
 	beat=$(cat "$VOL/heartbeat" 2>/dev/null || echo 0)
 	L=$(life)
@@ -428,7 +479,7 @@ deadman_fail() {
 	if (signal_daemon USR1 fail_for_good); then
 		sleep "$GRACE_S"
 		alive "$L" || return 0
-		"$BIN" nfs-status --config "$CONFIG" >/dev/null 2>&1 && return 0
+		nfs_status >/dev/null 2>&1 && return 0
 		watchdog "dead-man: no nfs-status answer $GRACE_S s after SIGUSR1: hung"
 	fi
 	(hung) || true
@@ -468,16 +519,21 @@ volume_init() {
 		dry_check "$BIN is executable with SHA-256 $BIN_SHA"
 	fi
 	[ ! -e "$VOL" ] || fail "$VOL exists (W4 STOP)"
+	if [ "$APPLY" = 0 ] && ! jail_up; then
+		dry_check "jail $JAIL with root $RUNDIR exists (nfs7-jail.sh apply)"
+	else
+		jail_up || fail "jail $JAIL with root $RUNDIR is absent (nfs7-jail.sh apply first)"
+	fi
 	journal "intent volume-init"
 	cmd mkdir -m 0700 "$VOL"
 	[ "$APPLY" = 1 ] || { say "+ node-init, config (0600, $LISTEN for $CLIENT, $LOGICAL bytes), volume-init --disposable-validation"; return 0; }
 	printf '%s\n' "$BIN_SHA" >"$RUNDIR/bin.sha256"
-	node=$("$BIN" node-init --control "$VOL/control" | sed -n 's/.*"node_id": *"\([^"]*\)".*/\1/p')
+	node=$(jexec "$JAIL" "$JBIN" node-init --control "/$NAME/control" | sed -n 's/.*"node_id": *"\([^"]*\)".*/\1/p')
 	[ -n "$node" ] || fail "node-init gave no node_id"
 	volume=$(uuidgen | tr 'A-F' 'a-f')
-	(umask 077 && printf '{"format_version":1,"node_id":"%s","volume_id":"%s","control_dir":"%s/control","volume_dir":"%s/volume","mountpoint":"%s/fuse-unused",\n "nfs_listen":"%s","nfs_client":"%s","nfs_logical_bytes":%s}\n' \
-		"$node" "$volume" "$VOL" "$VOL" "$VOL" "$LISTEN" "$CLIENT" "$LOGICAL" >"$CONFIG")
-	"$BIN" volume-init --config "$CONFIG" --disposable-validation >"$VOL/init.log" 2>&1 || { journal "result volume-init rc=1"; fail "volume-init (see $VOL/init.log)"; }
+	(umask 077 && printf '{"format_version":1,"node_id":"%s","volume_id":"%s","control_dir":"/%s/control","volume_dir":"/%s/volume","mountpoint":"/%s/fuse-unused",\n "nfs_listen":"%s","nfs_client":"%s","nfs_logical_bytes":%s}\n' \
+		"$node" "$volume" "$NAME" "$NAME" "$NAME" "$LISTEN" "$CLIENT" "$LOGICAL" >"$CONFIG")
+	jexec "$JAIL" "$JBIN" volume-init --config "$JCONFIG" --disposable-validation >"$VOL/init.log" 2>&1 || { journal "result volume-init rc=1"; fail "volume-init (see $VOL/init.log)"; }
 	journal "result volume-init rc=0"
 	say "PASS volume-init $VOL"
 }
@@ -492,6 +548,7 @@ swap_used() {
 status() {
 	L=$(life)
 	say "VOLUME $VOL"
+	say "JAIL $(jail_up && echo up || echo absent)"
 	say "LIFETIME ${L##*/} MODE $(mode_of "$L")"
 	if live; then
 		say "ALIVE yes PID $(cat "$L/server.pid")"
@@ -504,7 +561,7 @@ status() {
 	say "SWAP $(swap_used)"
 	say "READY $(ready_line "$L")"
 	if alive "$L" && [ "$(mode_of "$L")" = run ]; then
-		say "NFSSTATUS $("$BIN" nfs-status --config "$CONFIG" 2>/dev/null | tr -d '\n' || true)"
+		say "NFSSTATUS $(nfs_status 2>/dev/null | tr -d '\n' || true)"
 	fi
 	say "HEARTBEAT age $(($(now) - $(cat "$VOL/heartbeat" 2>/dev/null || echo 0))) s"
 	return 0
@@ -515,6 +572,14 @@ cleanup() {
 	[ -d "$VOL" ] || { say "no $VOL"; return 0; }
 	[ -f "$VOL/PASSED" ] && [ ! -f "$VOL/FAILED" ] || refuse "$VOL is not a passed volume; kept for inspection"
 	! alive "$(life)" || refuse "a lifetime of $VOL still runs"
+	# The dead-man ends at its next tick; removed under it, the volume would
+	# leave it looping for good.
+	i=0
+	while [ "$APPLY" = 1 ] && deadman_runs; do
+		[ "$i" -lt $((END_S * 10)) ] || refuse "the dead-man of $VOL still runs after $END_S s"
+		sleep 0.1
+		i=$((i + 1))
+	done
 	journal "intent cleanup"
 	cmd rm -rf "$VOL"
 	journal "result cleanup rc=0"

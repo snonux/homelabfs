@@ -1,0 +1,33 @@
+PASS preflight (mount namespace mnt:[4026533454], run directory /var/tmp/hfs-nfs7r.OPtUXc, port 32049)
+PASS network (hfs7rh781339 172.31.254.1/30, namespace hfs7r-781339 172.31.254.2/30)
+PASS build
+PASS volume-init w6 (nfs_logical_bytes 67108864)
+refusal-probe: the mount was refused, out drops 2 -> 13
+PASS W6.1-refusal
+PASS W6.2-fail-drill
+PASS fail-for-good-eio-5s
+WATCHDOG W6 w6: no progress for 121 s (completed operations or non-JUKEBOX replies): fail
+PASS W6.3-jukebox-drill
+PASS W6.4-refuse-all
+PASS W6.5-basic
+PASS W7-restart
+PASS W8-p1-a
+PASS W8-p1-b
+PASS W8-p1-c
+PASS W8-p1-d
+PASS W8-p1-e
+PASS W8-p1-f
+PASS W8-p2-a
+PASS W8-p2-b
+PASS W8-p2-c
+PASS W8-p2-d
+PASS W8-p2-e
+PASS W8-p2-f
+PASS W8-p3-a
+PASS W8-p3-b
+PASS W8-p3-c
+PASS W8-p3-d
+PASS W8-p3-e
+PASS W8-p3-f
+PASS W8-summary
+RESULT ALL STEPS PASS

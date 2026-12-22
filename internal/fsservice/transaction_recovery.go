@@ -156,6 +156,9 @@ func ResumeTransactionService(c TransactionConfig, h *TransactionHistory) (*Tran
 		if err := h.serves(cfg.Planner.(*transactionPlanner)); err != nil {
 			return nil, err
 		}
+		if err := claimOrder(c.View); err != nil {
+			return nil, err
+		}
 		seq, err := origintxn.NewSuccessor(cfg, h.recovered)
 		if err != nil {
 			return nil, recoveryError(err)

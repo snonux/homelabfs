@@ -27,13 +27,19 @@ type txLog struct {
 	volatile, durable [][]byte
 	syncs, fail       int
 	appendsAfterFail  int
+	appends           int
+	failAppend        int // the numbered Append fails, later ones succeed
+	unreadable        error
 }
 
 func (l *txLog) Append(frame []byte) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.fail > 0 && l.syncs >= l.fail {
+	if l.fail > 0 && l.syncs >= l.fail || l.failAppend > 0 && l.appends >= l.failAppend {
 		l.appendsAfterFail++
+	}
+	if l.appends++; l.appends == l.failAppend {
+		return errors.New("injected append failure")
 	}
 	l.volatile = append(l.volatile, bytes.Clone(frame))
 	return nil
@@ -47,6 +53,12 @@ func (l *txLog) Sync() error {
 	}
 	l.durable, l.volatile = append(l.durable, l.volatile...), nil
 	return nil
+}
+
+func (l *txLog) Empty() (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.volatile)+len(l.durable) == 0, l.unreadable
 }
 
 // txBarrier is one cache domain.
