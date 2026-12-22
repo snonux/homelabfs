@@ -113,7 +113,7 @@ command in the sheet.
   it drops the signal. The result after SIGCONT is the same.
 - N9. Most guards have no test. The report's 11 seeded defects are other ones, and
   that claim is not disputed. Of 22 guards I removed one at a time, only the
-  process check in `rocky-down`/`guests-down` was missed by a test. Some of the
+  process check in `rocky-down`/`guests-down` was caught by a test. Some of the
   rest have a second check behind them (`vms.sh` tests the VM states again; the
   start time also identifies the PID), so a survivor is a missing test, not a
   hole. No test fails without:
