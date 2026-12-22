@@ -58,4 +58,8 @@ func TestRetentionChoiceResolvesGrantInsideReserve(t *testing.T) {
 		t.Fatalf("reserve %+v", o.Reserve)
 	}
 	f.write(1) // new work goes on
+	// The observation shows the reserve as it is now, not as the start had it.
+	if o, _ := n.RetentionObservation(); o.Reserve.Full || o.Reserve != f.src.Reserve() {
+		t.Fatalf("reserve %+v after the trim", o.Reserve)
+	}
 }

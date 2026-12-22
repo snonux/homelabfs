@@ -595,3 +595,105 @@ func TestExpectGrantsCountsLargestFrames(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// What a trim's release may never take is the room of an open slot: release
+// frames stop before it, and the slot still finishes.
+func TestReleaseFramesLeaveOwedRoom(t *testing.T) {
+	m := newSlotModel(t, rand.New(rand.NewPCG(1, 1)), roleSequencer, segment.OriginLimits{Instance: segment.Limits{Segments: 20}, Instances: 2})
+	m.switchOn()
+	m.begin()
+	for m.ordinary() {
+	}
+	releases := 0
+	for ; ; releases++ {
+		n := nextSequence(m.src)
+		_, err := m.src.AppendSpooled(m.ctx, trimFrame(t, n), fmt.Sprintf("tmp-%020d", n))
+		if errors.Is(err, segment.ErrNoRoom) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if releases != 16 || nextSequence(m.src) != 37 {
+		t.Fatalf("%d release frames, next %d", releases, nextSequence(m.src))
+	}
+	for m.open != nil {
+		m.advance() // fails the test when one is refused
+	}
+}
+
+// Only the first frame of each owed step is counted. A second one of the same
+// step is refused like any frame without room.
+func TestRepeatedSlotFrameIsNotCounted(t *testing.T) {
+	m := newSlotModel(t, rand.New(rand.NewPCG(1, 1)), roleSequencer, segment.OriginLimits{Instance: segment.Limits{Segments: 20}, Instances: 2})
+	m.switchOn()
+	m.begin()
+	m.advance() // PREPARED
+	for m.ordinary() {
+	}
+	again := *m.open
+	again.owed = append([]string{"prepared"}, again.owed...)
+	for i := 0; m.put(m.frames.next(&again, nextSequence(m.src)), false); i++ {
+		if i == 16 {
+			t.Fatal("repeated frames took the room of what is owed")
+		}
+	}
+	for m.open != nil {
+		m.advance()
+	}
+}
+
+// larger names more dependencies in an acceptance.
+func larger(t *testing.T, b []byte) []byte {
+	t.Helper()
+	r, err := record.DecodeNormal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := r.Payload.(record.MemoryAcceptance)
+	d := p.Dependencies[0]
+	for range 14 {
+		d.Sequence++
+		p.Dependencies = append(p.Dependencies, d)
+	}
+	r.Payload = p
+	if b, err = record.EncodeNormal(r); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// Later frames can be larger than the first one of their slot. In a stream
+// that its byte limit fills, their room and a release frame's are still there.
+func TestSlotRoomCountsLargerFrames(t *testing.T) {
+	for size := int64(17 << 10); size < 25<<10; size += 97 {
+		m := newSlotModel(t, rand.New(rand.NewPCG(1, 1)), roleRecipient, segment.OriginLimits{Instance: segment.Limits{Bytes: size}, Instances: 2})
+		m.switchOn()
+		var open []*openSlot
+		for {
+			o := m.frames.grant(roleRecipient, uint64(500+len(open)), 10)
+			first := m.frames.next(o, nextSequence(m.src))
+			if !m.put(first, false) {
+				break
+			}
+			if st := m.src.Reserve(); st.Short {
+				t.Fatalf("%d bytes: slot %d was taken without the room for its later frames: %+v", size, len(open), st)
+			}
+			o.owed = o.owed[1:]
+			if later := larger(t, m.frames.next(o, nextSequence(m.src))); len(later) <= len(first)+2048 || len(later) > len(first)+segment.SlotFrameOverhead {
+				t.Fatalf("later frame of %d bytes, first of %d", len(later), len(first))
+			}
+			open = append(open, o)
+		}
+		for len(open) > 0 && len(open[0].owed) > 0 {
+			for _, o := range open {
+				m.put(larger(t, m.frames.next(o, nextSequence(m.src))), true)
+				o.owed = o.owed[1:]
+			}
+		}
+		if m.src.Reserve().Short {
+			t.Fatalf("%d bytes: no room for a release: %+v", size, m.src.Reserve())
+		}
+	}
+}

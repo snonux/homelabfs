@@ -81,7 +81,9 @@ as the set needs from a fresh instance on, are left.
    frames for one, so a release frame fits. If small new work is refused at that
    point, at least one instance is sealed, and the trim frees it. The start is
    refused with `ErrLimit` for the limits where that would not hold: one
-   instance, or two when the release room is the whole second one.
+   instance; two when the release room is the whole second one; and instances
+   that do not hold two release frames (one frame, or less than 2 KiB), where
+   each release seals the one before it and so never gets rid of the last.
 
 `TestDemandFitsIsSoundAndKept` checks 1 against the packing itself.
 `TestReserveModelAlwaysFinishesAndTrims` walks 200 random streams with real
@@ -125,7 +127,10 @@ holder's checkpoint covers the finished slots.
 
 `segment.ErrNoRoom` (it is also `ErrLimit`) is returned only before a write.
 The source is not poisoned and the position stays free. All other errors of an
-append stay uncertain.
+append stay uncertain. `Admits` and `ExpectGrants` tell the two apart: on a
+source or allocator that an earlier append left torn they return that error,
+full or not, because no trim helps there. So `Machine` stops with it instead of
+waiting.
 
 - `StreamAllocator` returns it and stays open for both roles.
 - `Machine` asks before it stages a grant. Without room it reports `Waiting`
@@ -136,7 +141,13 @@ append stay uncertain.
 - `Origin` returns `ErrFull`. At `Submit` the operation was not registered or
   sent. Later the operation keeps the state of its durable frames (`Status`
   shows it): not committed, not lost, not finished, nobody gated. The
-  redelivered message, or `Cancel`, tries again. A barrier stays submitted.
+  redelivered message, or `Cancel`, tries again.
+- `SubmitBarrier` asks for room too, for a body with one source per volume and
+  admitted origin, and returns `ErrFull` before A hears of the barrier: A holds
+  the whole closure until O's frame is durable. The room is asked for, not
+  kept. If other new work takes it first, or A's body is much larger,
+  `HandleBarrier` returns `ErrFull`, the barrier stays submitted and the
+  closure waits for a trim, which can run, since no slot is open then.
 - `Origin` asks for room before a fragment is sent to M ahead of its sync. If
   the stream still refuses after the send, that is uncertain and gates, since M
   may hold a frame that the stream does not.
@@ -286,3 +297,16 @@ which is 1 without an anchor. The changed error handling at the hard bound
 4. Room for receiver checkpoints when several nodes are full at once, and for
    the recipient role (Limits).
 5. The next position of `Origin` and `StreamAllocator` after a trim (Limits).
+6. **Nothing sends a refused message again** (review round 2, N3).
+   `Machine.Resend` has no caller outside the tests, and nothing tells the
+   `Machine` when a trim made room. Until then an operation refused after its
+   grant stays open, and `Origin.Wait` ends only with its context. Due when
+   roles and retention are wired together.
+7. **Denials do not reach the origin** (review round 2, N5). Each denied request
+   keeps its announced room until the `Origin` is replaced. On an empty stream
+   with 64 MiB instances 4 of them fill 2 instances, 9 fill 4 and 37 fill 16;
+   then every `Submit` is `ErrFull`. A denial is an everyday answer, so this is
+   **required before roles run with retention**. It is not a small change: it
+   needs a final state for a denied operation, the reply routed from the carrier
+   (`Observe` drops it today) and bound to its session, and a rule for `BUSY`,
+   after which A may still grant a repeated request.

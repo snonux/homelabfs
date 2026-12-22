@@ -223,7 +223,9 @@ func TestRetentionCompactsAnchors(t *testing.T) {
 	for i := 3; i <= 5; i++ {
 		next(i)
 	}
-	waitGC(t, n, func(o RetentionObservation) bool { return o.Trims == 6 && o.Cleanup.Anchors == 5 && o.Cleanup.Err == nil })
+	waitGC(t, n, func(o RetentionObservation) bool {
+		return o.Trims == 6 && o.Cleanup.Anchors == 5 && o.Cleanup.Err == nil
+	})
 	if err := n.Close(); err != nil {
 		t.Fatal(err)
 	}
