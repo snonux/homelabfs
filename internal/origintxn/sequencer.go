@@ -65,6 +65,11 @@ type Sequencer struct {
 	generation uint64
 	out        []Message
 	err        error
+	// A successor's own: the chain it follows, the old frames its receipts
+	// are read from, and the adopted transactions it has not finished.
+	predecessors []record.Hash
+	past         map[record.NormalRef][]byte
+	resuming     []*txn
 }
 
 // NewSequencer returns A for one installed closure authority.
@@ -384,7 +389,7 @@ func (s *Sequencer) PublishAffinity(o record.Launch, operations []record.UUID) e
 					cuts = append(cuts, record.NormalCut{Volume: m, Selected: *h.Predecessor})
 				}
 			}
-			return record.TxnAffinity{Header: h, Closure: s.cfg.Authority.Closure, ManifestVersion: 1, Members: members, Cuts: cuts}, nil
+			return record.TxnAffinity{Header: h, Closure: s.cfg.Authority.Closure, ManifestVersion: 1, Members: members, Cuts: cuts, Predecessors: s.predecessors}, nil
 		}
 		s.enqueue(&single{ordinary: Ordinary{Origin: o, Volume: volume, Operation: operations[i], Build: build}, reissue: true,
 			after: func(p protected) { s.affinity[volume] = p.ref }})

@@ -4,7 +4,8 @@
 > lines 626-961 of the old single file, moved unchanged except rebased links
 > (task v55). **When:** for the byte schemas and phase rules (SN20) and the
 > phase machine (SN23). **Sections:** Byte schemas and phase rules (SN20
-> addendum); Phase machine (SN23 addendum). This summary is not normative; the
+> addendum); Phase machine (SN23 addendum); Filesystem service (W7 addendum);
+> Restart, resume and takeover (W7 addendum). This summary is not normative; the
 > text below decides.
 
 <!-- moved text below, unchanged except rebased links (task v55) -->
@@ -307,10 +308,10 @@ owner may override.*
    protected OPEN session reserves nothing.
 8. **Not issued.** Kinds 41, CLOSED 40, 46 and 47, closure joins (a request
    outside the installed closure or its affinity is REJECTED with
-   `PLACEMENT_CONFLICT`), anchor retirement, and terms above 1. Affinity is
-   one fixed manifest version 1 over all members of the installed authority.
-9. **Recovery boundary.** `origintxn.Survey` reads what one origin's durable
-   journal proves. A durable decision whose selection is unknown is reported
+   `PLACEMENT_CONFLICT`) and anchor retirement. Terms above 1 are issued only
+   by a successor for adopted transactions. Affinity is one fixed manifest version 1 over all members of the installed authority.
+9. **Recovery boundary** (resume itself: the last section below).
+   `origintxn.Survey` reads what one origin's durable journal proves. A durable decision whose selection is unknown is reported
    unresolved, never ABORT; adopting it is SN24
    ([Takeover](../Takeover.md#sn24-implementation-decisions)): closure takeover
    selects one verdict per transaction from the recovered cut, and a
@@ -348,7 +349,7 @@ in-memory log with an explicit sync.
 
 ## Filesystem service (W7 addendum)
 
-Status: slice 1 of task W7 (`r15`), 2026-12-22: `fsservice.TransactionService`
+Status: task W7 (`r15`), 2026-12-22: `fsservice.TransactionService`
 implements `fsapi.TransactionService` over `origintxn` and one reservation of
 the owner RAM view (`logicalview.ReserveTransaction`). **No daemon path builds
 it and no configuration key exists**; `TestNoProductionPathBuildsATransactionService`
@@ -376,9 +377,67 @@ holds that. Kind 3 grants still reject foreign-home mutations. Each choice is
    INDETERMINATE. A lost message only stalls; a same-ID retry sends it again.
 6. **Outcome positions.** Positions and the decision record carry the closure's
    slot serial as their sequence: the one order all members share.
-7. **Not done yet.** Restart and takeover adoption (the constructor demands an
-   explicit assertion of an empty history), session retirement (REJECTED with
+7. **Closure gate.** The service requires a `TransactionGate`, the admission
+   gate of the snapshot barrier. While it is closed, a new session or request is
+   REJECTED with `AUTHORITY_UNAVAILABLE` before anything is claimed, so its
+   identity stays unused. Known requests and a resumption go on. `Quiescent`
+   reports that all of them have ended; a failed service never is.
+8. **Not done yet.** Session retirement (REJECTED with
    `UNSUPPORTED_OPERATION`), ordinary operations on the same chain, shared
    locks and handles at a foreign home, and reclaim: a replaced object without
    other names stays in the image as an orphan. The view keeps every published
    version until it is retired, so `Limits.Versions` bounds the transactions.
+
+## Restart, resume and takeover (W7 addendum)
+
+Status: task W7 (`r15`), 2026-12-22: `origintxn.Recover` and `NewSuccessor`,
+`fsservice.RecoverTransactions` and `ResumeTransactionService`. A restart of A
+and a takeover by another node are the same procedure. Nothing is wired. Each
+choice is *decided 2026-12-22 under the owner's delegation; the owner may
+override.*
+
+1. **No second journal, no new record.** The evidence is the origin streams:
+   fragment (it encloses the exact grant), choice and result. A's selections and
+   M's acceptances are RAM and are not needed: a selected slot has a durable
+   choice, so with the journal of every admitted origin the chosen slots are
+   complete exactly when they have no gap.
+2. **A new chain, not a continued one.** A slot names one authority, and a graph
+   accepts a phase only behind fully protected parents. The successor therefore
+   issues each unfinished record again in its own chain at serial 1, with the
+   claimed identity, operation, bound plan, prepared redo and decided outcome
+   unchanged, in a term above every term seen. It is the origin of these records
+   itself, so resumption waits for no third node.
+3. **All authorities are read.** A successor that dies while it protects records
+   again leaves a chain that shows "bound, no decision" where an older chain
+   holds a durable COMMIT. `Recover` folds the verdicts of
+   [SN24](../Takeover/10-v1-controller-and-validation.md) over every authority,
+   oldest first. The control root supplies their list: a journal cannot show
+   that a journal is missing.
+4. **History binding.** The `Baseline` of a successor's chain is the hash of the
+   previous baseline, the previous authority and each of its resolved slots with
+   the outcome. The next recovery computes it again. Evidence that was lost,
+   rolled back or added since is a contradiction and quarantines the closure.
+5. **Successor authority.** The same closure and members, a later registry
+   revision, no lower manifest version, and a higher epoch on every member.
+6. **A lost journal.** What the node's memory holder retained
+   (`Memory.Seal`) replaces it, for one authority. The caller vouches that the
+   node is excluded and that the holder kept everything since the authority was
+   installed. These frames may exist in RAM only, so `RecoverTransactions` hands
+   them to a required `Retain` hook before anything is served. A disk that
+   returns with a choice its holder never accepted does not match the baseline:
+   it must rejoin, never supply evidence.
+7. **Waiting and quarantine.** Missing evidence decides nothing
+   (`UNAVAILABLE`). Conflicting evidence is `STALE` and quarantines. A chain with
+   kinds 41, 46, 47, a CLOSED session or an ordinary kind 3 grant is refused
+   (`UNSUPPORTED`).
+8. **Reads.** The successor's view starts at the first baseline with every
+   finished commit replayed. A COMMIT without a result may already have been
+   read, so the view admits no reader from the constructor's return until the
+   effect is published again. The visibility generation never goes back.
+9. **Receipts.** The result, positions and decision of a finished request name
+   the authority that protected them, so its answer is the same after every
+   restart.
+10. **Limits.** Recovery replays the whole history from the first baseline; a
+    checkpoint of it needs session floors. The caller wires three facts that
+    this code only states: the journals are complete and synced, their writers
+    are sealed or fenced, and the list of authorities is complete.

@@ -1,0 +1,103 @@
+package origintxn
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/selection"
+)
+
+// Adopter is the Planner of a successor. NewSuccessor calls Adopt instead of
+// Plan for an adopted COMMIT, before it returns: a reader may already have seen
+// the effect, so from then until Publish the view must admit no reader.
+type Adopter interface {
+	Planner
+	Adopt(id record.TxnID, original record.OriginalRequest, plan Plan) error
+}
+
+// adopted is the outcome a predecessor chain fixed for a transaction.
+type adopted struct{ commit bool }
+
+// NewSuccessor returns A of the authority r was recovered for. It answers the
+// finished transactions from their old results, and protects again, ahead of
+// every new request, the open sessions, the affinity and the one open
+// transaction.
+//
+// The old chain cannot be continued. Its selections and acceptances were RAM,
+// a graph accepts a phase only behind fully protected parents, and a slot names
+// one authority. The successor therefore issues each record again in its own
+// chain, with the claimed identity, the operation, the bound plan, the prepared
+// redo and the decided outcome unchanged, in a term above every term seen. It
+// is their origin itself, so resumption waits for no third node; replies keep
+// naming the original one. The chain's Baseline binds the history it rests on.
+func NewSuccessor(cfg Config, r *Recovered) (*Sequencer, error) {
+	if r == nil {
+		return nil, errors.New("origintxn: a successor needs its recovered history")
+	}
+	cfg.Baseline = r.baseline
+	s, err := NewSequencer(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if s.hash != r.successor {
+		return nil, fmt.Errorf("%w: the history was recovered for another authority", ErrRole)
+	}
+	s.generation, s.past = r.generation, r.frames
+	if n := len(r.predecessors); n > 0 {
+		s.predecessors = slices.Clone(r.predecessors[n-1:])
+	}
+	self := cfg.Authority.Sequencer
+	for _, old := range r.transactions {
+		t := newTxn(Request{Origin: self, Operation: old.Operation, Original: old.Original, Credentials: old.Creds}, old.ID)
+		t.origin = old.Origin
+		s.txns[old.ID.Request] = t
+		if old.Outcome != nil {
+			t.outcome, t.result = *old.Outcome, &protected{ref: old.Result}
+			continue
+		}
+		t.term = old.Term + 1
+		if old.Action != selection.TxnContinue {
+			t.adopt(old)
+		}
+		if old.Commit {
+			planner, ok := cfg.Planner.(Adopter)
+			if !ok {
+				return nil, fmt.Errorf("%w: the planner cannot adopt a COMMIT", ErrUnsupported)
+			}
+			if err := planner.Adopt(old.ID, old.Original, t.plan); err != nil {
+				return nil, fmt.Errorf("adopt request %d: %w", old.ID.Request.Number, err)
+			}
+		}
+		s.resuming = append(s.resuming, t)
+	}
+	for _, x := range r.sessions {
+		if err := s.OpenSession(self, x.operation, x.id, x.creds); err != nil {
+			return nil, err
+		}
+	}
+	if len(r.affinity) > 0 {
+		if err := s.PublishAffinity(self, r.affinity); err != nil {
+			return nil, err
+		}
+	}
+	for _, t := range s.resuming {
+		s.enqueue(t)
+	}
+	return s, s.err
+}
+
+func (t *txn) adopt(old *RecoveredTransaction) {
+	t.adopted = &adopted{commit: old.Commit}
+	t.planned, t.plan, t.participants = true, old.Plan, slices.Clone(old.Plan.Participants)
+	if !old.Commit {
+		t.code = old.Code
+	}
+}
+
+// Resuming reports whether an adopted transaction is still open. Until it is
+// false the successor must not serve reads of the closure.
+func (s *Sequencer) Resuming() bool {
+	return slices.ContainsFunc(s.resuming, func(t *txn) bool { return t.result == nil })
+}

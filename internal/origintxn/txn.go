@@ -10,15 +10,18 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
-// term is the coordinator term of every transaction: terms rise only
-// through a fenced closure recovery, which this layer does not perform.
-const term uint64 = 1
+// firstTerm is the coordinator term of a new transaction. Only a fenced
+// closure recovery raises it (NewSuccessor).
+const firstTerm uint64 = 1
 
 // txn is one transaction's protected records, in A's RAM.
 type txn struct {
 	req          Request
 	id           record.TxnID
-	session      record.NormalRef
+	origin       record.Launch // the original durable origin, across recoveries
+	term         uint64
+	code         uint16   // of an ABORT
+	adopted      *adopted // set when a predecessor chain fixed the outcome
 	claim        *protected
 	planned      bool
 	plan         Plan
@@ -67,20 +70,23 @@ func (s *Sequencer) Execute(r Request) {
 		s.reply(r.Origin, t.lookup(id))
 		return
 	}
-	session, ok := s.sessions[id.Request.Session]
-	if !ok {
+	if !s.SessionOpen(id.Request.Session) {
 		s.reply(r.Origin, Reply{ID: id, State: Unknown})
 		return
 	}
-	t := &txn{req: r, id: id, session: session, begins: map[record.UUID]*protected{}, prepares: map[record.UUID]*protected{},
-		installs: map[record.UUID]*protected{}, acks: map[record.UUID]record.Hash{}}
+	t := newTxn(r, id)
 	s.txns[id.Request] = t
 	s.enqueue(t)
 }
 
+func newTxn(r Request, id record.TxnID) *txn {
+	return &txn{req: r, id: id, origin: r.Origin, term: firstTerm, code: uint16(fsapi.AbortRequested), begins: map[record.UUID]*protected{}, prepares: map[record.UUID]*protected{},
+		installs: map[record.UUID]*protected{}, acks: map[record.UUID]record.Hash{}}
+}
+
 // lookup answers a retry from the transaction's protected state.
 func (t *txn) lookup(id record.TxnID) Reply {
-	reply := Reply{ID: t.id, State: Pending, Origin: t.req.Origin}
+	reply := Reply{ID: t.id, State: Pending, Origin: t.origin}
 	if id.Digest != t.id.Digest {
 		reply.State = Conflict
 		return reply
@@ -102,7 +108,7 @@ func (s *Sequencer) reply(to record.Launch, r Reply) {
 // fixed; afterwards the request waits for its outcome.
 func (s *Sequencer) Cancel(id record.RequestID) bool {
 	t, ok := s.txns[id]
-	if !ok || t.decided || t.reject != 0 || t.result != nil {
+	if !ok || t.decided || t.adopted != nil || t.reject != 0 || t.result != nil {
 		return false
 	}
 	t.cancel = true
@@ -144,7 +150,7 @@ func (t *txn) step(s *Sequencer) (stepState, error) {
 	switch {
 	case t.claim == nil:
 		return t.phase(s, anchor, func(h record.TxnSlot) any {
-			return record.TxnClaim{Header: h, ID: t.id, Session: t.session, Original: t.req.Original, Credentials: t.req.Credentials}
+			return record.TxnClaim{Header: h, ID: t.id, Session: s.sessions[t.id.Request.Session], Original: t.req.Original, Credentials: t.req.Credentials}
 		}, func(p *protected) { t.claim = p })
 	case !t.planned:
 		t.resolve(s)
@@ -219,7 +225,7 @@ func (t *txn) bound(s *Sequencer, p *protected) {
 func (t *txn) begin(s *Sequencer, volume record.UUID) (stepState, error) {
 	coordinator := s.members()[0]
 	return t.phase(s, volume, func(h record.TxnSlot) any {
-		b := record.TxnBegin{Header: h, ID: t.id, Bind: t.bind.ref, Role: record.TxnRoleCoordinator, Coordinator: coordinator, Term: term,
+		b := record.TxnBegin{Header: h, ID: t.id, Bind: t.bind.ref, Role: record.TxnRoleCoordinator, Coordinator: coordinator, Term: t.term,
 			Participants: t.participants, Affinity: s.affinity[t.id.Request.Session.Anchor], Authorizations: t.plan.Authorizations}
 		if volume != coordinator {
 			b.Role, b.Begin = record.TxnRoleParticipant, &t.coord.ref
@@ -245,6 +251,9 @@ func (t *txn) prepare(s *Sequencer) (stepState, error) {
 			return t.begin(s, v)
 		}
 	}
+	if t.adopted != nil && !t.adopted.commit {
+		t.decided = true // no participant prepares for an ABORT
+	}
 	for _, v := range t.participants {
 		if t.decided || t.cancel || t.prepares[v] != nil || t.skip != nil && *t.skip == v {
 			continue
@@ -255,7 +264,7 @@ func (t *txn) prepare(s *Sequencer) (stepState, error) {
 			return stepWait, err
 		}
 		return t.phase(s, v, func(h record.TxnSlot) any {
-			return record.TxnPrepared{Header: h, ID: t.id, Begin: t.begins[v].ref, Coordinator: s.members()[0], Term: term, Redo: redo, RedoSHA256: digest}
+			return record.TxnPrepared{Header: h, ID: t.id, Begin: t.begins[v].ref, Coordinator: s.members()[0], Term: t.term, Redo: redo, RedoSHA256: digest}
 		}, func(p *protected) { t.prepares[v] = p })
 	}
 	if !t.decided {
@@ -265,7 +274,7 @@ func (t *txn) prepare(s *Sequencer) (stepState, error) {
 }
 
 func (t *txn) decide(s *Sequencer) (stepState, error) {
-	d := record.TxnDecision{ID: t.id, Begin: t.coord.ref, Term: term, Outcome: record.TxnAbort, Code: uint16(fsapi.AbortRequested)}
+	d := record.TxnDecision{ID: t.id, Begin: t.coord.ref, Term: t.term, Outcome: record.TxnAbort, Code: t.code}
 	if t.commit {
 		d.Outcome, d.Code = record.TxnCommit, 0
 		for _, v := range t.participants {
