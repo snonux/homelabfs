@@ -134,7 +134,7 @@ func writeSynced(ctx context.Context, b Backend, name string, data []byte) (retE
 func (s *OriginSource) AppendSpooled(ctx context.Context, data []byte, temp string) (record.NormalRef, error) {
 	return s.append(ctx, data, func(ctx context.Context, name string, data []byte) error {
 		return PublishOriginFile(ctx, s.backend, s.stream, name, data, temp, nil)
-	})
+	}, false)
 }
 
 // AnchorsFull reports that one more anchor would make the stream unopenable

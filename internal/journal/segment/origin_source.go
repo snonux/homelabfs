@@ -40,6 +40,7 @@ type OriginSource struct {
 	anchors    []OriginAnchor
 	lower      []originSeal
 	partial    bool // see Remnant
+	reserve    bool // see ReserveRelease
 	sealed     []originSeal
 	openFirst  uint64
 	openBytes  int64
@@ -192,7 +193,7 @@ func (s *OriginSource) resetOpen(first uint64) {
 // Cancellation or any uncertain I/O poisons this instance until full reopen.
 // The caller must not mutate data while Append is executing.
 func (s *OriginSource) Append(ctx context.Context, data []byte) (record.NormalRef, error) {
-	return s.append(ctx, data, s.write)
+	return s.append(ctx, data, s.write, true)
 }
 
 // originWriter makes one new complete file of the stream directory durable.
@@ -206,7 +207,7 @@ func (s *OriginSource) poison(err error) error {
 	return err
 }
 
-func (s *OriginSource) append(ctx context.Context, data []byte, write originWriter) (record.NormalRef, error) {
+func (s *OriginSource) append(ctx context.Context, data []byte, write originWriter, ordinary bool) (record.NormalRef, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.err != nil {
@@ -229,6 +230,9 @@ func (s *OriginSource) append(ctx context.Context, data []byte, write originWrit
 		}
 		return ref, nil
 	}
+	if ordinary && s.reserve && !s.leavesRoom(int64(len(data))) {
+		return record.NormalRef{}, ErrLimit
+	}
 	if err := s.rollIfFull(ctx, int64(len(data)), write); err != nil {
 		return record.NormalRef{}, err
 	}
@@ -242,21 +246,14 @@ func (s *OriginSource) append(ctx context.Context, data []byte, write originWrit
 }
 
 // rollIfFull seals a nonempty open instance that cannot take size more bytes.
-// Every seal file counts against the instance bound, as it does on open: also
-// the one of a partly unlinked instance (Remnant).
 func (s *OriginSource) rollIfFull(ctx context.Context, size int64, write originWriter) error {
 	if s.next == math.MaxUint64 {
 		return ErrLimit
 	}
-	count := s.next - s.openFirst
-	if count < uint64(s.limit.Segments) && size <= s.limit.Bytes-s.openBytes {
+	if s.fitsOpen(size) {
 		return nil
 	}
-	seals := len(s.lower) + len(s.sealed)
-	if s.partial {
-		seals++
-	}
-	if count == 0 || seals+1 >= s.instances || size > s.limit.Bytes {
+	if s.next == s.openFirst || s.sealFiles()+1 >= s.instances || size > s.limit.Bytes {
 		return ErrLimit
 	}
 	if err := s.sealOpen(ctx, write); err != nil {

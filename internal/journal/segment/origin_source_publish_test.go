@@ -131,3 +131,37 @@ func TestOpenOriginSourceNeedsSpoolSync(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A name that an earlier attempt renamed without finishing its syncs is made
+// durable by the retry that finds it, on its own: without a reopen (review 105
+// round 3, P1). Each of the two syncs is needed and its failure is reported.
+func TestPublishOriginFileRetrySyncsExisting(t *testing.T) {
+	half := func(t *testing.T) *anchorFixture {
+		f := newAnchorFixture(t)
+		stop := func(step string) error {
+			if strings.HasPrefix(step, "link:") {
+				return errFailpoint
+			}
+			return nil
+		}
+		if err := PublishOriginFile(f.ctx, f.sim, f.stream, originName(1), []byte("frame"), "t1", stop); !errors.Is(err, errFailpoint) {
+			t.Fatal(err)
+		}
+		return f
+	}
+	f := half(t)
+	if err := f.publish(f.sim, originName(1), "frame", "t2"); err != nil {
+		t.Fatal(err)
+	}
+	f.sim.Crash()
+	if got := string(f.read(t, originName(1))); got != "frame" {
+		t.Fatalf("published file holds %q after a crash", got)
+	}
+	for _, dir := range []string{OriginDirectory(f.stream), OriginSpool} {
+		f := half(t)
+		d := &publishDisk{Backend: f.sim, failDir: dir}
+		if err := f.publish(d, originName(1), "frame", "t2"); !errors.Is(err, errFailpoint) || errors.Is(err, ErrNotPublished) {
+			t.Errorf("failed sync of %s: %v", dir, err)
+		}
+	}
+}

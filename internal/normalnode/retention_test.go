@@ -28,7 +28,8 @@ import (
 
 const gcIntents = "gc-intents"
 
-var gcWait = 5 * time.Second
+// gcWait only bounds a wait that fails; no result depends on it.
+var gcWait = 2 * time.Minute
 
 // gcDisk fails unlinks while failUnlink is set, after allow more of them.
 type gcDisk struct {
@@ -36,8 +37,10 @@ type gcDisk struct {
 	failUnlink atomic.Bool
 	allow      atomic.Int64
 	unlinks    atomic.Int64
-	inTrim     atomic.Bool                           // set while Exclusive runs
-	step       atomic.Pointer[func(op string) error] // runs before each mutating step of a trim
+	// failSpoolUnlink fails every unlink in the spool.
+	failSpoolUnlink atomic.Bool
+	inTrim          atomic.Bool                           // set while Exclusive runs
+	step            atomic.Pointer[func(op string) error] // runs before each mutating step of a trim
 }
 
 func (d *gcDisk) mutate(op string) error {
@@ -104,7 +107,11 @@ func (d *gcDisk) Unlink(ctx context.Context, name string) error {
 	if d.failUnlink.Load() && d.allow.Add(-1) < 0 {
 		return errInjected
 	}
-	if !strings.HasPrefix(name, segment.OriginSpool+"/") {
+	if strings.HasPrefix(name, segment.OriginSpool+"/") {
+		if d.failSpoolUnlink.Load() {
+			return errInjected
+		}
+	} else if !strings.HasPrefix(name, gcIntents+"/") {
 		d.unlinks.Add(1)
 	}
 	return d.faultDisk.Unlink(ctx, name)
