@@ -98,6 +98,28 @@ type s02 struct {
 	floorE, floorT uint64
 	reissued       coord.Allocation
 	stale          *Call
+	// disks, when set, are the nodes' control roots as real directories, and
+	// set is the validated S1 set captured through the admin socket; nil
+	// keeps the simulated disks and the constants
+	// (trace_snapshot_admin_test.go).
+	disks func(label string) promise.Root
+	set   *s01Rollback
+}
+
+// disk is a control root for label.
+func (s *s02) disk(label string) promise.Root {
+	if s.disks != nil {
+		return s.disks(label)
+	}
+	return s.fw.disk(label)
+}
+
+// root is n's control root of the pre-rollback lineage.
+func (s *s02) root(n Node) promise.Root {
+	if s.disks != nil {
+		return s.disks("root/" + n.String())
+	}
+	return s.fw.roots[n]
 }
 
 func newS02(t *testing.T, w *World) *s02 {
@@ -115,6 +137,11 @@ func (s *s02) hashOf(a record.NormalAuthority) record.Hash { return s.fw.hashOf(
 // prefix: K1 and K2, then R0, then a message A sends under the pre-rollback
 // authority that the bus holds.
 func (s *s02) prefix() {
+	s.writeK1K2()
+	s.saveAndHold()
+}
+
+func (s *s02) writeK1K2() {
 	w := s.fw.World
 	k1 := w.Submit(NodeC, "k1", write("f", 0, "K1"))
 	k2 := w.Submit(NodeD, "k2", write("f", 2, "K2"))
@@ -125,6 +152,10 @@ func (s *s02) prefix() {
 	w.History.Read("prefix")
 	linearizable(s.t, w)
 	s.writeTrees(w.Authority, "K1\nK2\n")
+}
+
+func (s *s02) saveAndHold() {
+	w := s.fw.World
 	s.r0 = s.fw.Coord.SaveRevision()
 	w.Bus.Fault(hold(to("published", NodeC)))
 	s.stale = w.Submit(NodeC, "stale", write("f", 0, "SS"))
@@ -176,10 +207,27 @@ func (s *s02) attestation(l record.Launch) record.Hash {
 }
 
 // baseline is S1's closure checkpoint digest; artifact names S1's set.
-func baseline() record.Hash { return sha256.Sum256([]byte("s02/S1 checkpoint")) }
-func artifact() string {
-	h := sha256.Sum256([]byte("s02/S1 set"))
+func (s *s02) baseline() record.Hash {
+	if s.set != nil {
+		return s.set.res.Checkpoint
+	}
+	return sha256.Sum256([]byte("s02/S1 checkpoint"))
+}
+
+func (s *s02) artifact() string {
+	h := record.Hash(sha256.Sum256([]byte("s02/S1 set")))
+	if s.set != nil {
+		h = s.set.res.SetDigest
+	}
 	return hex.EncodeToString(h[:])
+}
+
+// excluded is the count of grant slots after S1's cut.
+func (s *s02) excluded() uint64 {
+	if s.set != nil {
+		return s.set.excludedSlots()
+	}
+	return 2
 }
 
 // evidence is the stopped closure's report: not BLOCKED, every launch
@@ -187,7 +235,7 @@ func artifact() string {
 // is there to show that a report that is not BLOCKED never offers it.
 func (s *s02) evidence(pred record.NormalAuthority) []byte {
 	in := evidence.Input{Cluster: pred.Cluster, Closure: pred.Closure, Observer: s.fw.Launch(NodeB), ObservedAt: s02At,
-		Reasons: []evidence.WaitReason{evidence.UncertainResult}, Authorities: []record.NormalAuthority{pred}, Baselines: []evidence.Baseline{{Artifact: artifact(), Checkpoint: baseline(), ExcludedSlots: 2, Validated: true}},
+		Reasons: []evidence.WaitReason{evidence.UncertainResult}, Authorities: []record.NormalAuthority{pred}, Baselines: []evidence.Baseline{{Artifact: s.artifact(), Checkpoint: s.baseline(), ExcludedSlots: s.excluded(), Validated: true}},
 		AcceptLoss: &evidence.AcceptLoss{Cuts: []evidence.Cut{{Volume: pred.Volumes[0].Volume, Serial: 2}}, ExcludedSlots: 2}}
 	for n := range nodeCount {
 		l := s.fw.Launch(n)
@@ -219,10 +267,17 @@ func (s *s02) plan(label string, pred record.NormalAuthority, observedMax uint64
 	p := loss.Plan{Evidence: admin.RecoveryEvidenceDigest(s.report), Cluster: pred.Cluster, Closure: pred.Closure, Transition: s.fw.uuid(label),
 		RegistryRevision: rev.Registry, PolicyRevision: rev.Policy, EmergencyRevision: em.Revision, Predecessors: []record.Hash{h},
 		Cuts:      []record.NormalCut{{Volume: stream.Volume, Selected: record.SelectedRef{Slot: record.OrderedSlot{Authority: h, Sequencer: pred.Sequencer, Serial: 2}, Certificate: cert}}},
-		Baselines: []record.Hash{baseline()}, Suffixes: []record.LossSuffix{{Stream: stream, After: 4}},
+		Baselines: []record.Hash{s.baseline()}, Suffixes: []record.LossSuffix{{Stream: stream, After: 4}},
 		A: pred.Sequencer, B: pred.OwnerPartner, ObservedMaxSerial: observedMax}
 	for _, n := range []Node{NodeA, NodeB, NodeC} {
 		p.Preserve = append(p.Preserve, loss.Preserve{Holder: s.fw.Launch(n), Stream: stream, Through: 4, Last: &cert})
+	}
+	if s.set != nil && s.hashOf(pred) == s.fw.hash {
+		p.Cuts, p.Suffixes = s.set.res.Cuts, s.set.suffixes()
+		for i := range p.Preserve {
+			g := s.set.s.lastFrame(NodeA)
+			p.Preserve[i].Stream, p.Preserve[i].Through, p.Preserve[i].Last = g.Stream, g.Sequence, &g
+		}
 	}
 	for n := range nodeCount {
 		l := s.fw.Launch(n)
@@ -243,7 +298,12 @@ func (s *s02) run(plan []byte, lin s02Lineage, stores [nodeCount]*promise.Store)
 		s.t.Fatal(err)
 	}
 	d := admin.LossDigest(plan)
-	approval, err := loss.Approve(plan, admin.LossConfirmText(p.Closure.String(), hex.EncodeToString(d[:])), admin.Peer{UID: 1000, GID: 1000}, sha256.Sum256(plan), 2)
+	action := admin.OpAcceptLoss
+	if s.set != nil {
+		action = admin.ActionRestoreBaseline
+	}
+	approval, err := loss.ApproveAction(action, plan, admin.LossActionConfirmText(action, p.Closure.String(), hex.EncodeToString(d[:])), admin.Peer{UID: 1000, GID: 1000},
+		sha256.Sum256(plan), s.excluded())
 	if err != nil {
 		s.t.Fatalf("approve: %v", err)
 	}
@@ -317,7 +377,7 @@ func (s *s02) restartAll(ab, others promise.StartupState) {
 		if n == NodeA || n == NodeB {
 			want = ab
 		}
-		if st := s.fw.openStore(n, s.fw.roots[n], s.fw.reader); st != want && st != promise.StartupReady {
+		if st := s.fw.openStore(n, s.root(n), s.fw.reader); st != want && st != promise.StartupReady {
 			s.t.Fatalf("restart %s: startup %v, want %v", n, st, want)
 		}
 	}
@@ -326,7 +386,7 @@ func (s *s02) restartAll(ab, others promise.StartupState) {
 // openG1 opens every node's G1-lineage store; coord holds no G1 grant.
 func (s *s02) openG1() {
 	for n := range nodeCount {
-		st, err := promise.Open(s.ctx(), s.fw.disk("g1/"+n.String()), promise.Config{Cluster: s.fw.Authority.Cluster, Generation: s.g1Gen})
+		st, err := promise.Open(s.ctx(), s.disk("g1/"+n.String()), promise.Config{Cluster: s.fw.Authority.Cluster, Generation: s.g1Gen})
 		if err != nil {
 			s.t.Fatal(err)
 		}
@@ -502,7 +562,7 @@ func (s *s02) replayHeld() {
 // N0 its stale cached view of the pre-rollback authority; N0's durable
 // retirement of that authority's volume refuses it.
 func (s *s02) staleRestart() {
-	if st := s.fw.openStore(NodeA, s.fw.roots[NodeA], s.fw.reader); st != promise.StartupReady {
+	if st := s.fw.openStore(NodeA, s.root(NodeA), s.fw.reader); st != promise.StartupReady {
 		s.t.Fatalf("N0 restart: %v", st)
 	}
 	if err := s.arm(NodeA, s.fw.Authority); !errors.Is(err, promise.ErrRetired) {
@@ -662,12 +722,19 @@ type s02Materializer struct{ s *s02 }
 
 func (m s02Materializer) Materialize(_ context.Context, p loss.Plan, r loss.Reservation) ([2]record.Hash, error) {
 	var out [2]record.Hash
+	view := []byte("K1\nK2\n")
 	for i, l := range []record.Launch{p.A, p.B} {
+		if m.s.set != nil {
+			var err error
+			if view, err = m.s.set.restoredView(m.s.nodeOf(l)); err != nil {
+				return out, err
+			}
+		}
 		dir := filepath.Join(m.s.pool(m.s.nodeOf(l)), "private-"+r.Generation.String())
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return out, err
 		}
-		if err := os.WriteFile(filepath.Join(dir, "view"), []byte("K1\nK2\n"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "view"), view, 0o600); err != nil {
 			return out, err
 		}
 		b, err := os.ReadFile(filepath.Join(dir, "view"))
@@ -715,10 +782,14 @@ func (i s02Installer) Install(ctx context.Context, in loss.Install) error {
 func s02Restored(t *testing.T, w *World) *s02 {
 	s := newS02(t, w)
 	s.prefix()
+	s.restored()
+	return s
+}
+
+func (s *s02) restored() {
 	s.rollback()
 	s.clients()
 	s.restore()
-	return s
 }
 
 // S02 over the eight seeds, below the floor: the restored registry at R0
@@ -728,19 +799,22 @@ func s02Restored(t *testing.T, w *World) *s02 {
 // TestS02ReissueAtOrAboveFloorRefused.
 func TestS02OlderCoordinationRestore(t *testing.T) {
 	t.Parallel()
-	each(t, func(t *testing.T, w *World) {
-		s := s02Restored(t, w)
-		s.restartAll(promise.StartupReady, promise.StartupReady)
-		if v := s.violations(); len(v) != 0 {
-			t.Fatalf("below the floor, after the restore: %q", v)
-		}
-		s.replayHeld()
-		s.staleRestart()
-		s.clients()
-		s.heldRollback()
-		s.previewRefused()
-		s.recover()
-	})
+	each(t, func(t *testing.T, w *World) { s02Restored(t, w).belowTheFloor() })
+}
+
+// belowTheFloor is steps 4 and 6 at R0's own state.
+func (s *s02) belowTheFloor() {
+	s.t.Helper()
+	s.restartAll(promise.StartupReady, promise.StartupReady)
+	if v := s.violations(); len(v) != 0 {
+		s.t.Fatalf("below the floor, after the restore: %q", v)
+	}
+	s.replayHeld()
+	s.staleRestart()
+	s.clients()
+	s.heldRollback()
+	s.previewRefused()
+	s.recover()
 }
 
 // S02 over the eight seeds, at and above the floor (the former known gap,
@@ -753,37 +827,40 @@ func TestS02OlderCoordinationRestore(t *testing.T) {
 // durable in its control root and the oracle still holds.
 func TestS02ReissueAtOrAboveFloorRefused(t *testing.T) {
 	t.Parallel()
-	each(t, func(t *testing.T, w *World) {
-		s := s02Restored(t, w)
-		if v := s.violations(); len(v) != 0 {
-			t.Fatalf("below the floor: %q", v)
+	each(t, func(t *testing.T, w *World) { s02Restored(t, w).atAndAboveTheFloor() })
+}
+
+// atAndAboveTheFloor is step 4 against the first and second reissue.
+func (s *s02) atAndAboveTheFloor() {
+	s.t.Helper()
+	if v := s.violations(); len(v) != 0 {
+		s.t.Fatalf("below the floor: %q", v)
+	}
+	for _, step := range []struct {
+		name  string
+		epoch uint64
+	}{{"at the floor", s.floorE}, {"above the floor", s.floorE + 1}} {
+		s.reissue()
+		if e := s.reissued.Grant.History.Epoch; e != step.epoch {
+			s.t.Fatalf("%s: reissued epoch %d, want %d", step.name, e, step.epoch)
 		}
-		for _, step := range []struct {
-			name  string
-			epoch uint64
-		}{{"at the floor", s.floorE}, {"above the floor", s.floorE + 1}} {
-			s.reissue()
-			if e := s.reissued.Grant.History.Epoch; e != step.epoch {
-				t.Fatalf("%s: reissued epoch %d, want %d", step.name, e, step.epoch)
-			}
-			if v := s.violations(); len(v) != 0 {
-				t.Fatalf("%s: %q", step.name, v)
-			}
-			for n := range nodeCount {
-				if err := s.authorizer(n).Install(s.reissuedAuthority()); !errors.Is(err, promise.ErrRetired) {
-					t.Fatalf("%s: %s refuses the reissued authority with %v, want the retirement", step.name, n, err)
-				}
-			}
+		if v := s.violations(); len(v) != 0 {
+			s.t.Fatalf("%s: %q", step.name, v)
 		}
 		for n := range nodeCount {
-			if st := s.fw.openStore(n, s.fw.roots[n], s.fw.reader); st != promise.StartupReady && st != promise.StartupRecoveryOnly {
-				t.Fatalf("restart %s against the reissued grant: %v", n, st)
+			if err := s.authorizer(n).Install(s.reissuedAuthority()); !errors.Is(err, promise.ErrRetired) {
+				s.t.Fatalf("%s: %s refuses the reissued authority with %v, want the retirement", step.name, n, err)
 			}
 		}
-		if v := s.violations(); len(v) != 0 {
-			t.Fatalf("after a restart against the reissued grant: %q", v)
+	}
+	for n := range nodeCount {
+		if st := s.fw.openStore(n, s.root(n), s.fw.reader); st != promise.StartupReady && st != promise.StartupRecoveryOnly {
+			s.t.Fatalf("restart %s against the reissued grant: %v", n, st)
 		}
-	})
+	}
+	if v := s.violations(); len(v) != 0 {
+		s.t.Fatalf("after a restart against the reissued grant: %q", v)
+	}
 }
 
 // The negative for the retirement: N0 loses its retirement entry but keeps

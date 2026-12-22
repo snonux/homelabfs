@@ -197,8 +197,10 @@ set.
 
 The future `hfsctl snapshot` client sends these operations to the local admin
 socket of the closure's current sequencer A. Another node refuses with
-`not-sequencer`. They are **reserved, not admitted**: admin1.0 denies and
-audits them like any unknown operation
+`not-sequencer`. The four `snapshot-*` operations are served only with an
+opt-in server hook that no daemon command sets (W10); without it, and always
+for `backup-release`, admin1.0 denies and audits them like any unknown
+operation
 ([Administration](../Administration.md#snapshot-barrier-operations-sn08-reserved)).
 
 | Command | Admin operation | Level | Effect |
@@ -245,7 +247,9 @@ last phase reached, then reopens admission: a deadline expiry (`gate-timeout`,
 `cut-timeout`, `hold-timeout`); `snapshot-barrier-release --abort`
 (`operator`); a promotion, transition, loss, membership change or emergency
 action on the closure (`transition`); a refused or contradictory component
-(`ack-refused`); or a restart (`restart`). An abort reopens the **gate**. It
+(`ack-refused`); or a restart (`restart`). While the record cannot be
+written, for example on a full disk, admission stays closed past every
+deadline: the reopen needs a durable `ABORTED`. An abort reopens the **gate**. It
 never releases the **pins**. The set is then `INCOMPLETE`: it stays pinned and
 charged until a `DISCARD` release, and every later hold-ack for it is refused
 with `barrier-aborted`.
@@ -282,7 +286,9 @@ never drops the `BACKUP` pins of an advertised set, and never brings back
 `outcome` (`null`, `CAPTURED` or `INCOMPLETE`), `abort_reason`,
 `checkpoint_sha256`, `waiting` (allowlist entries without an ack),
 `deadline_remaining_ms` (`null` outside a bounded phase) and `pinned` (bool).
-These are observations: status opens no gate and releases no pin.
+These are observations: status opens no gate and releases no pin. An ended
+set does not mean that admission is open again: its terminal record is
+published first, and A then opens the gate, with retries.
 
 ### External hold-acknowledgement record (kind 25)
 

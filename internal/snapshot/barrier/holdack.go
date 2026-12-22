@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"strconv"
 
 	"git.buetow.org/homelabfs/internal/admin"
@@ -130,7 +131,9 @@ func (m *Machine) heldOrRefuse(ctx context.Context, set record.UUID, st *setStat
 	case m.active == nil || m.active.set != set || st.step < stepHeld:
 		return refuse(RefuseNotHeld, "set %s is not in B4", set)
 	case m.expired(m.active.start, st.requested.HoldMS):
-		if err := m.abort(ctx, st, snapshot.ReasonHoldTimeout); err != nil {
+		if err := m.abort(ctx, st, snapshot.ReasonHoldTimeout); errors.Is(err, errPins) {
+			return refuse(RefuseAborted, "hold deadline passed; %v", err)
+		} else if err != nil {
 			return err
 		}
 		return refuse(RefuseAborted, "hold deadline passed")
@@ -139,7 +142,9 @@ func (m *Machine) heldOrRefuse(ctx context.Context, set record.UUID, st *setStat
 }
 
 func (m *Machine) refuseAck(ctx context.Context, st *setState, format string, args ...any) (admin.SnapshotBarrierStatus, error) {
-	if err := m.abort(ctx, st, snapshot.ReasonAckRefused); err != nil {
+	if err := m.abort(ctx, st, snapshot.ReasonAckRefused); errors.Is(err, errPins) {
+		return admin.SnapshotBarrierStatus{}, refuse(RefuseAckRefused, format+"; %v", append(args, err)...)
+	} else if err != nil {
 		return admin.SnapshotBarrierStatus{}, err
 	}
 	return admin.SnapshotBarrierStatus{}, refuse(RefuseAckRefused, format, args...)
