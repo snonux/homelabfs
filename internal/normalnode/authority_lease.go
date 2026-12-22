@@ -56,7 +56,8 @@ func (l *authorityLease) take(ctx context.Context) (held context.Context, releas
 }
 
 // change waits for the running pass to end and keeps others out until done. It
-// fails only when ctx ends first; then nothing may be changed.
+// fails when ctx has ended by then, with or without a wait; then nothing may
+// be changed.
 func (l *authorityLease) change(ctx context.Context) (done func(), err error) {
 	l.mu.Lock()
 	l.changes++
@@ -67,15 +68,16 @@ func (l *authorityLease) change(ctx context.Context) (done func(), err error) {
 		l.changes--
 		l.mu.Unlock()
 	})
-	if h == nil {
-		return done, nil
+	if h != nil {
+		h.cancel(errAuthorityChange)
+		select {
+		case <-h.ended:
+		case <-ctx.Done():
+		}
 	}
-	h.cancel(errAuthorityChange)
-	select {
-	case <-h.ended:
-		return done, nil
-	case <-ctx.Done():
+	if err := ctx.Err(); err != nil { // also when the pass ended first
 		done()
-		return nil, ctx.Err()
+		return nil, err
 	}
+	return done, nil
 }

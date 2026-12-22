@@ -33,7 +33,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sync"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery"
@@ -62,9 +61,27 @@ type TransitionParticipant struct {
 	local record.Launch
 	cfg   TransitionParticipantConfig
 
-	mu       sync.Mutex
+	// busy holds one token while a request runs and guards the maps. I3 holds
+	// it while it waits for a retention pass, so everyone waits for it under
+	// their own context (lock).
+	busy     chan struct{}
 	answers  map[transition.Key]keptAnswer
 	installs map[record.UUID]installedAttempt // by attempt, from its I3
+}
+
+// lock takes busy, unless ctx has ended by then.
+func (p *TransitionParticipant) lock(ctx context.Context) (unlock func(), err error) {
+	select {
+	case p.busy <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	unlock = func() { <-p.busy }
+	if err := ctx.Err(); err != nil { // both were ready
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
 }
 
 var _ transition.InstallNodes = (*TransitionParticipant)(nil)
@@ -98,7 +115,7 @@ func NewTransitionParticipant(r *Replication, cfg TransitionParticipantConfig) (
 	case closed:
 		return nil, fmt.Errorf("normalnode: replication closed")
 	}
-	return &TransitionParticipant{repl: r, local: r.local, cfg: cfg,
+	return &TransitionParticipant{repl: r, local: r.local, cfg: cfg, busy: make(chan struct{}, 1),
 		answers: map[transition.Key]keptAnswer{}, installs: map[record.UUID]installedAttempt{}}, nil
 }
 
@@ -121,7 +138,9 @@ func (n *Node) TransitionParticipant(cfg TransitionParticipantConfig) (*Transiti
 }
 
 // Send answers one I3 or V1 request, idempotently by key: a resend of the
-// same request returns the kept answer without a second effect.
+// same request returns the kept answer without a second effect. A request
+// whose ctx ends while it waits, for another request or for a retention pass,
+// has no effect.
 func (p *TransitionParticipant) Send(ctx context.Context, k transition.Key, to record.Launch, r transition.InstallRequest) (transition.Answer, error) {
 	if err := ctx.Err(); err != nil {
 		return transition.Answer{}, err
@@ -133,8 +152,11 @@ func (p *TransitionParticipant) Send(ctx context.Context, k transition.Key, to r
 	if err != nil {
 		return transition.Answer{}, err
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	unlock, err := p.lock(ctx)
+	if err != nil {
+		return transition.Answer{}, err
+	}
+	defer unlock()
 	if kept, ok := p.answers[k]; ok {
 		if kept.request != digest {
 			return transition.Answer{}, fmt.Errorf("%w: another request under an answered key", ErrTransitionRequest)
@@ -165,8 +187,11 @@ func (p *TransitionParticipant) Answer(ctx context.Context, k transition.Key, to
 	if to != p.local {
 		return transition.Answer{}, false, nil
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	unlock, err := p.lock(ctx)
+	if err != nil {
+		return transition.Answer{}, false, err
+	}
+	defer unlock()
 	kept, ok := p.answers[k]
 	return kept.answer, ok, nil
 }
@@ -192,7 +217,7 @@ func (p *TransitionParticipant) installLocked(ctx context.Context, k transition.
 		return transition.Answer{}, err
 	}
 	defer done()
-	authz := &replicationAuthz{r: p.repl}
+	authz := &replicationAuthz{ctx: ctx, r: p.repl}
 	roles := transition.Roles{Local: p.local, Authz: authz, Sequencer: p.cfg.Sequencer, Verifier: p.cfg.Verifier}
 	digest, err := transition.InstallLocal(roles, inst)
 	if err != nil {
@@ -250,15 +275,17 @@ func replacedSequencer(a record.NormalAuthority, preds []record.NormalAuthority)
 // replicationAuthz is transition.LocalAuthorizer over Replication: Install
 // is Replication's, not the bare Authorizer's, inside the change of the
 // authority lease that installLocked holds. It keeps the install
-// generation InstallLocal's one Install ran as.
+// generation InstallLocal's one Install ran as. ctx is I3's: InstallLocal
+// takes none, and the install checks it once more after its last wait.
 type replicationAuthz struct {
+	ctx        context.Context
 	r          *Replication
 	generation uint64
 }
 
 func (a *replicationAuthz) Install(auth record.NormalAuthority) error {
 	var err error
-	a.generation, err = a.r.installChanging(auth)
+	a.generation, err = a.r.installChanging(a.ctx, auth)
 	return err
 }
 

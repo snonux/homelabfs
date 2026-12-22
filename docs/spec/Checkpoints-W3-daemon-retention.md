@@ -67,6 +67,10 @@ its last unlink, the reopen and the release of the `RetentionLease`.
   byte. There is no timeout: `Install` waits rather than change the authority
   under a trim, and the old one stays installed meanwhile. I3 ends the wait
   with its caller's context and has then changed nothing.
+- **A canceled I3 never installs.** I3 waits for the participant's other
+  requests, for the pass and for Replication's lock, and looks at its context
+  again after each. `Answer` and V1 wait for a running I3, and so for its pass,
+  only until their own deadline.
 - **Deadlock rule.** A lease holder, `Exclusive` and the archive check run
   inside the pass. They must not install an authority and must honor their
   context.
