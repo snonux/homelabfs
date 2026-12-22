@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -70,10 +71,13 @@ type Service struct {
 	wake chan struct{}
 	done chan struct{}
 
-	mu     sync.Mutex // guards the fields below
-	views  map[record.UUID]view
-	cancel context.CancelFunc // ends the running Close or Capture
-	aborts int                // aborts waiting for the machine
+	mu sync.Mutex // guards the fields below
+	// unpinned are the sets whose pins are not known to be installed: their
+	// CUT record is being written, or the last install failed.
+	unpinned map[record.UUID]struct{}
+	views    map[record.UUID]view
+	cancel   context.CancelFunc // ends the running Close or Capture
+	aborts   int                // aborts waiting for the machine
 }
 
 // view is a set's published state.
@@ -96,7 +100,7 @@ func NewService(ctx context.Context, log Records, cfg Config, report func(error)
 		report = func(error) {}
 	}
 	s := &Service{now: cfg.Now, report: report, lock: make(chan struct{}, 1), failed: map[record.UUID][]retention.Pin{}, pins: cfg.Pins,
-		wake: make(chan struct{}, 1), done: make(chan struct{}), views: map[record.UUID]view{}}
+		wake: make(chan struct{}, 1), done: make(chan struct{}), views: map[record.UUID]view{}, unpinned: map[record.UUID]struct{}{}}
 	s.run, s.stop = context.WithCancel(context.Background())
 	log, cfg.Gate, cfg.Capture, cfg.Pins = serviceRecords{log, s}, serviceGate{s, cfg.Gate}, serviceCapture{s, cfg.Capture}, servicePins{s}
 	m, err := Open(ctx, log, cfg)
@@ -348,6 +352,40 @@ type serviceRecords struct {
 	s *Service
 }
 
+// Append marks a set as not pinned before its CUT record can be durable. The
+// mark goes with the install of the pins. A CUT whose write failed keeps it:
+// the record may be durable all the same.
+func (r serviceRecords) Append(ctx context.Context, creator record.Launch, kind uint16, body []byte) (record.NormalRef, error) {
+	if kind == snapshot.BarrierKind {
+		if b, err := snapshot.DecodeBarrier(body); err == nil && b.Phase == snapshot.PhaseCut {
+			r.s.markPins(b.Set, false)
+		}
+	}
+	return r.Records.Append(ctx, creator, kind, body)
+}
+
+func (s *Service) markPins(set record.UUID, installed bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if installed {
+		delete(s.unpinned, set)
+	} else {
+		s.unpinned[set] = struct{}{}
+	}
+}
+
+// Pins returns what read finds in the table of installed pins, or an error
+// while a set's pins are missing there. No CUT record becomes durable during
+// the call.
+func (s *Service) Pins(read func() []retention.Pin) ([]retention.Pin, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for set := range s.unpinned {
+		return nil, fmt.Errorf("barrier: the pins of set %s are not installed", set)
+	}
+	return read(), nil
+}
+
 func (r serviceRecords) ask() (context.Context, func()) {
 	if r.s.driving {
 		return r.s.interruptible(partnerTimeout)
@@ -406,6 +444,7 @@ type servicePins struct{ s *Service }
 
 func (p servicePins) SetPins(set record.UUID, pins []retention.Pin) error {
 	err := p.s.pins.SetPins(set, pins)
+	p.s.markPins(set, err == nil)
 	if err != nil {
 		p.s.failed[set] = pins
 	} else {

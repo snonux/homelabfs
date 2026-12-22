@@ -10,11 +10,13 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/snapshot"
 	"git.buetow.org/homelabfs/internal/snapshot/barrier"
 )
@@ -382,6 +384,95 @@ func TestSnapshotServiceNeedsB(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.await("the service", func() bool { v, _ := a.snapshot.current(); return v != nil })
+}
+
+// N2 of the 9b5 review. The install closes admission until the service of
+// that install is built, and then it opens: a daemon with the key would
+// otherwise answer BUSY to every write for ever. The barrier's hold follows.
+func TestSnapshotServiceOpensAdmission(t *testing.T) {
+	var building atomic.Pointer[[]string]
+	s := newSnapshotCluster(t, func(r *normalnode.Replication, generation uint64) barrier.Capturer {
+		h := r.SnapshotHolds()
+		building.Store(&h)
+		return withFixedCapture(r, generation)
+	})
+	a := s.serves[0].node.Replication()
+	open := func() bool { return len(a.SnapshotHolds()) == 0 }
+	s.await("admission", open)
+	if h := building.Load(); h == nil || !slices.Equal(*h, []string{"install"}) {
+		t.Fatalf("holds while the service was built: %v", h)
+	}
+	set := uuidN(0x51)
+	s.hold(set, s.auth)
+	if h := a.SnapshotHolds(); !slices.Equal(h, []string{"snapshot-barrier"}) {
+		t.Fatalf("holds under HELD: %v", h)
+	}
+	if err := errors.Join(s.serves[1].node.Replication().Install(s.auth), a.Install(s.auth)); err != nil {
+		t.Fatal(err)
+	}
+	s.awaitPhase(set, "ABORTED")
+	s.await("admission after the next install", open)
+}
+
+// The daemon wires the checks of the node into its service: a running barrier
+// ends when A loses its roles, and none starts without B.
+func TestSnapshotServiceUsesTheNodesChecks(t *testing.T) {
+	s := newSnapshotCluster(t, withFixedCapture)
+	set := uuidN(0x51)
+	s.hold(set, s.auth)
+	s.serves[0].node.Replication().Authorizer().Uninstall()
+	if st := s.awaitPhase(set, "ABORTED"); *st.AbortReason != "transition" {
+		t.Fatalf("after A lost its roles: %+v", st)
+	}
+}
+
+// The daemon's stop closes the service: a held set stays as it is.
+func TestSnapshotStopClosesTheService(t *testing.T) {
+	s := newSnapshotCluster(t, withFixedCapture)
+	set := uuidN(0x51)
+	s.hold(set, s.auth)
+	service, _ := s.serves[0].snapshot.current()
+	s.stop()
+	if _, err := service.BarrierRelease(t.Context(), set.String(), true); err == nil || !strings.Contains(err.Error(), barrier.RefuseStepRunning) {
+		t.Fatalf("the service outlived its daemon: %v", err)
+	}
+}
+
+func TestSnapshotServiceNeedsBForABarrier(t *testing.T) {
+	s := newSnapshotCluster(t, withFixedCapture)
+	s.stopOne(1)
+	s.await("A misses B", func() bool { return s.serves[0].node.Replication().OwnerOriginReady() != nil })
+	if r, err := s.request(0, uuidN(0x51), s.auth); err == nil || r.Refusal != barrier.RefuseConflict {
+		t.Fatalf("request without B: %+v %v", r, err)
+	}
+}
+
+// movingTransition is an attempt that has not reached SERVING.
+type movingTransition struct{}
+
+func (movingTransition) Status() transition.Status { return transition.Status{State: "RECOVERING"} }
+
+// N1: the service's Current also reads the attached transitions.
+func TestSnapshotServiceSeesATransition(t *testing.T) {
+	s := newServeCluster(t)
+	serve := startSolo(t, s, 0, defaultServeOptions, func(c *Config) {
+		c.AllOriginAdmin, c.AllOriginReadiness, c.AllOriginSnapshotHolder = true, true, testHolder
+	})
+	soloAuthority(t, s, 0)
+	if ok, err := serve.node.InstallAuthority(); !ok || err != nil {
+		t.Fatalf("install: %v %v", ok, err)
+	}
+	in, _ := serve.node.Replication().SnapshotInstalled()
+	c := serve.snapshot.config(in, &barrier.MemPins{})
+	if err := c.Current(); err != nil {
+		t.Fatal(err)
+	}
+	if err := serve.node.AttachTransition(in.Authority.Closure, movingTransition{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Current(); err == nil {
+		t.Fatal("a transition does not end a barrier")
+	}
 }
 
 // A damaged book and a log of the earlier version refuse the start: nothing

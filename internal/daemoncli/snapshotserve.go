@@ -173,7 +173,7 @@ func (s *snapshotServe) config(in normalnode.SnapshotInstall, table *barrier.Mem
 	start := time.Now()
 	c := barrier.Config{Authority: in.Authority, Creator: s.self(), Holder: s.holder, Gate: s.repl.SnapshotGate(in.Generation), Pins: table, Replaced: s.served,
 		Now: func() time.Duration { return time.Since(start) }, Conflict: s.node.SnapshotConflict,
-		Current: func() error { return s.repl.SnapshotCurrent(in.Generation) }}
+		Current: func() error { return s.node.SnapshotCurrent(in) }}
 	if s.capture == nil {
 		c.Capture, c.Conflict = noCapture{}, func() error { return errNoCapture }
 	} else {
@@ -206,14 +206,14 @@ func (s *snapshotServe) set(service *barrier.Service, generation uint64, table *
 
 // Pins returns every pin the sets this node knows of hold, for the retention
 // lease holder (fb5). It fails while they are not known: on A until its
-// service is open, elsewhere while a part of the records is missing. Retention
+// service is open and while an install failed, elsewhere while a part of the records is missing. Retention
 // must then report the SNAPSHOT category as not surveyed and release nothing.
 func (s *snapshotServe) Pins() ([]retention.Pin, error) {
 	s.mu.Lock()
-	table := s.table
+	service, table := s.service, s.table
 	s.mu.Unlock()
-	if table != nil {
-		return table.Pins(), nil
+	if service != nil {
+		return service.Pins(table.Pins)
 	}
 	if s.isSequencer() {
 		return nil, errors.New("snapshot barrier: the pins of the pair's sets are not installed yet")

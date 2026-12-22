@@ -3,6 +3,7 @@ package normalnode
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,8 @@ import (
 	ckpt "git.buetow.org/homelabfs/internal/checkpoint/closure"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/transition"
+	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/snapshot/barrier"
 )
 
@@ -190,6 +193,155 @@ func TestSnapshotGateCloseHonorsItsContext(t *testing.T) {
 	g.settle()
 }
 
+// queue submits C's create of name to A's Machine and grants nothing.
+func (g *gateWorld) queue(name string) *closure {
+	g.w.t.Helper()
+	cl, err := g.a.roles.closureFor(g.a.hash)
+	if err != nil {
+		g.w.t.Fatal(err)
+	}
+	q, p := g.claim(roleC, name)
+	err = cl.serial.Sequence(g.w.t.Context(), func(context.Context) error {
+		return cl.machine.Submit(sequencer.Request{Wire: q, Launch: g.w.nodes[roleC].launch, Command: p.Command, Cred: p.Cred, Allocation: p.Allocation})
+	})
+	if err != nil {
+		g.w.t.Fatal(err)
+	}
+	return cl
+}
+
+// abandon starts Close while the stream lock is held and lets its context
+// end: the drain step is left behind, waiting for the lock it returns.
+func (g *gateWorld) abandon(cl *closure) (unlock func()) {
+	g.w.t.Helper()
+	cl.serial.mu.Lock()
+	ctx, cancel := context.WithTimeout(g.w.t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if err := g.gate.Close(ctx, g.id); !errors.Is(err, context.DeadlineExceeded) {
+		g.w.t.Errorf("close over a busy stream: %v", err)
+	}
+	return cl.serial.mu.Unlock
+}
+
+// Queued work is not drained: a drain step grants it, also after its caller
+// left, whose ended context does not poison the Machine.
+func TestSnapshotGateGrantsQueuedWork(t *testing.T) {
+	g := newGateWorld(t)
+	g.a.AdmitSnapshots(g.in.Generation)
+	cl := g.queue("queued")
+	g.abandon(cl)()
+	g.a.StopSnapshots()
+	g.settle()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := g.gate.Close(ctx, g.id); err != nil {
+		t.Fatal(err)
+	}
+	if cut, ok := cl.published.Newest(); !ok || cut.Slot.Serial != 1 {
+		t.Fatalf("drained without the queued request: %+v", cut)
+	}
+}
+
+// StopSnapshots returns only after the abandoned drain step ended.
+func TestStopSnapshotsWaitsForTheStep(t *testing.T) {
+	g := newGateWorld(t)
+	cl, err := g.a.roles.closureFor(g.a.hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock := g.abandon(cl)
+	stopped := make(chan struct{})
+	go func() { g.a.StopSnapshots(); close(stopped) }()
+	select {
+	case <-stopped:
+		t.Error("stopped while a step still runs")
+	case <-time.After(20 * time.Millisecond):
+	}
+	unlock()
+	<-stopped
+}
+
+// A poisoned Machine never drains, so Close fails at once.
+func TestSnapshotGateReportsAPoisonedMachine(t *testing.T) {
+	g := newGateWorld(t)
+	set := g.in.Authority.Registry
+	b := record.SnapshotBarrier{Closure: g.id, Set: set, Phase: record.SnapshotRequested, Request: record.Hash{1}, GateMS: 1, CutMS: 1, HoldMS: 1}
+	if _, err := g.a.SnapshotLink(g.in).Place(canceled(), set, b); err == nil {
+		t.Fatal("placed with an ended context")
+	}
+	g.queue("behind an uncertain write")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := g.gate.Close(ctx, g.id); !errors.Is(err, sequencer.ErrPoisoned) {
+		t.Fatalf("close: %v", err)
+	}
+}
+
+// The repeat of an accepted request is not answered BUSY by a closed gate.
+func TestSnapshotGateKnowsAcceptedWork(t *testing.T) {
+	g := newGateWorld(t)
+	g.a.AdmitSnapshots(g.in.Generation)
+	g.wantRefused("accepted", false)
+	g.a.snapshot.hold(holdBarrier)
+	q, p := g.claim(roleC, "accepted")
+	e, _ := g.a.Request(t.Context(), record.NormalControl{Header: g.header(roleC, roleA), Payload: q}, p)
+	if len(g.replies) != 0 || e.Code == fsapi.Busy {
+		t.Fatalf("the repeat: %+v, replies %v", e, g.replies)
+	}
+	g.settle()
+}
+
+// The holds exist before the first install, and an earlier install of the
+// identical authority closes and reads nothing.
+func TestSnapshotGateBindsOneInstall(t *testing.T) {
+	w, _ := newRoleWorld(t, 1)
+	r := w.nodes[roleA].r
+	r.attachSnapshotGate(nil, nil)
+	if h := r.SnapshotHolds(); !slices.Equal(h, []string{holdInstall}) {
+		t.Fatalf("before an install: %v", h)
+	}
+	g := newGateWorld(t)
+	if err := g.a.Install(g.in.Authority); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.gate.Close(t.Context(), g.id); !errors.Is(err, ErrSnapshotAuthority) {
+		t.Fatalf("the earlier install: %v", err)
+	}
+}
+
+// N1 of the 9b5 review: what ends a running barrier, and what refuses a new
+// one. A promise is seen as the loss of this node's roles; a transition over
+// this closure counts from its attach until SERVING.
+func TestSnapshotCurrentAndConflict(t *testing.T) {
+	g := newGateWorld(t)
+	n := &Node{repl: g.a, readiness: &ReadinessGate{}}
+	check := func(state string, current, conflict bool) {
+		t.Helper()
+		if err := n.SnapshotCurrent(g.in); (err == nil) != current {
+			t.Fatalf("%s: current %v", state, err)
+		}
+		if err := n.SnapshotConflict(); (err != nil) != conflict {
+			t.Fatalf("%s: conflict %v", state, err)
+		}
+	}
+	attach := func(closure record.UUID, state string) {
+		if err := n.AttachTransition(closure, fixedTransition{transition.Status{State: state}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("installed", true, false)
+	attach(g.id, "SERVING")
+	attach(g.in.Authority.Registry, "RECOVERING")
+	check("a finished and a foreign transition", true, false)
+	attach(g.id, "RECOVERING")
+	check("a running transition", false, true)
+	n.transitions = nil
+	g.a.CloseSession(g.sessions[[2]int{roleA, roleB}])
+	check("no session with B", true, true)
+	g.a.Authorizer().Uninstall()
+	check("roles lost to a promise", false, true)
+}
+
 // A gate of an earlier install, another closure or a failed install closes
 // nothing it could report as drained.
 func TestSnapshotGateRefusesAnotherInstall(t *testing.T) {
@@ -232,6 +384,16 @@ func TestSnapshotCutCaptures(t *testing.T) {
 		g.wantRefused(name, false)
 		g.settle()
 	}
+	outside := func(state string) {
+		if _, err := g.a.SnapshotCut(t.Context(), g.in.Generation, g.id); err == nil || !strings.Contains(err.Error(), "closed, drained gate") {
+			t.Fatalf("cut read %s: %v", state, err)
+		}
+	}
+	outside("without the hold")
+	g.wantRefused("three", false)
+	g.a.snapshot.hold(holdBarrier)
+	outside("before the drain")
+	g.settle()
 	if err := g.gate.Close(t.Context(), g.id); err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +401,7 @@ func TestSnapshotCutCaptures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cut.Cut.Slot.Serial != 2 || cut.Own.Anchor != 1 || len(cut.Covered) != 1 {
+	if cut.Cut.Slot.Serial != 3 || cut.Own.Anchor != 1 || len(cut.Covered) != 1 {
 		t.Fatalf("cut %+v, anchor %d, covered %+v", cut.Cut.Slot, cut.Own.Anchor, cut.Covered)
 	}
 	other := g.originStream(roleC)

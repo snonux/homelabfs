@@ -351,7 +351,8 @@ closed, smallest scope); the owner may override.*
   once the barrier service of that install holds the pins of every set.
 - **Transition.** The authority is checked at every step, at every hold-ack
   and right before `CUT` and the first ask for a permit; a promise that closes
-  it on A ends the barrier with `ABORTED(transition)`. An install closes the
+  it on A, or a transition attached over the closure that has not reached
+  `SERVING`, ends the barrier with `ABORTED(transition)`. An install closes the
   service, which writes nothing more, and the next A ends the set (bb5).
 - **Order.** Recovery installs all pins, then ends every open set, then
   reopens; if one fails, the service does not open. An abort tries its pins
@@ -359,8 +360,11 @@ closed, smallest scope); the owner may override.*
   retries failed pins before a pending reopen.
 - **Records.** In A's stream and on B, by
   [task bb5](#records-in-as-stream-and-on-b-bb5).
-- **Limits.** Retention must read `snapshotServe.Pins`, which fails until the
-  pins are known; the daemon runs no retention yet (fb5). Transactions (r15)
+- **Limits.** Retention must read `snapshotServe.Pins`. It fails until the
+  pins are known, from the moment a `CUT` may be durable until its pins are
+  installed, and after a failed install. A result holds only for the moment of
+  the call, so a release must not outlive a later `CUT`; the daemon runs no
+  retention yet (fb5). Transactions (r15)
   must check the same gate before they are wired.
 
 ### Records in A's stream and on B (bb5)

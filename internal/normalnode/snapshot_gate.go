@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -154,6 +155,18 @@ func (r *Replication) SnapshotCurrent(generation uint64) error {
 	return nil
 }
 
+// SnapshotHolds returns who holds admission closed, sorted; none without the
+// gate or while admission is open.
+func (r *Replication) SnapshotHolds() []string {
+	g := r.snapshot
+	if g == nil {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Sorted(maps.Keys(g.holds))
+}
+
 // AdmitSnapshots ends the install hold of generation, once its barrier
 // service holds every pin. It does nothing after a later install.
 func (r *Replication) AdmitSnapshots(generation uint64) {
@@ -282,6 +295,22 @@ func (n *Node) SnapshotConflict() error {
 		return err
 	}
 	id, _, _ := n.repl.InstalledAuthority()
+	return n.snapshotTransition(id)
+}
+
+// SnapshotCurrent is what ends a running barrier (barrier.Config.Current): the
+// install is no longer current (Replication.SnapshotCurrent), or a transition
+// was attached over its closure and has not reached SERVING.
+func (n *Node) SnapshotCurrent(in SnapshotInstall) error {
+	if err := n.repl.SnapshotCurrent(in.Generation); err != nil {
+		return err
+	}
+	return n.snapshotTransition(in.Authority.Closure)
+}
+
+// snapshotTransition reports an attached transition over closure id that has
+// not reached SERVING.
+func (n *Node) snapshotTransition(id record.UUID) error {
 	n.mu.Lock()
 	attached := slices.Clone(n.transitions)
 	n.mu.Unlock()

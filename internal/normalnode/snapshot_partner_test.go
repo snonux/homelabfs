@@ -101,6 +101,9 @@ func TestSnapshotAskReachesB(t *testing.T) {
 	b := p.nodes[roleB].r
 	b.AnswerSnapshots(p.answer)
 	p.wantPermit(record.SnapshotOK)
+	if err := b.whileOpen(record.Hash{1}, func() error { t.Error("ran under another authority"); return nil }); !errors.Is(err, ErrSnapshotAuthority) {
+		t.Fatalf("another authority: %v", err)
+	}
 	if a, err := p.ask(record.SnapshotFetch); err != nil || a.State != record.SnapshotEnd {
 		t.Fatalf("fetch: %+v %v", a, err)
 	}

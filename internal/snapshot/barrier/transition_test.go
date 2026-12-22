@@ -2,7 +2,10 @@ package barrier
 
 import (
 	"errors"
+	"slices"
 	"testing"
+
+	"git.buetow.org/homelabfs/internal/retention"
 )
 
 // Tests of the transition abort (task 9b5): a set never completes after its
@@ -79,6 +82,59 @@ func TestAuthorityChangeAfterTheLastAck(t *testing.T) {
 	}
 	if got := phases(w.records(set)); got != "REQUESTED,CUT,ABORTED(transition)" || w.gate.closed {
 		t.Fatalf("records %s, gate closed %v", got, w.gate.closed)
+	}
+}
+
+// Under HELD the change ends the set at the next step without any ack, and at
+// an ack that is not the last: neither waits for the check before RELEASED.
+func TestAuthorityChangeUnderHeld(t *testing.T) {
+	for _, byAck := range []bool{false, true} {
+		w := newWorld(t, 1)
+		set := id(0x51)
+		w.held(set)
+		w.m.cfg.Current = func() error { return errChanged }
+		if byAck {
+			if _, err := w.m.HoldAck(w.ctx, ack(t, set, allowlist().Entries[0])); refusal(err) != RefuseAborted {
+				t.Fatalf("the first ack: %v", err)
+			}
+		} else if st, err := w.m.Advance(w.ctx); err != nil || st.Phase != "ABORTED" {
+			t.Fatalf("the next step: %+v %v", st, err)
+		}
+		if got := phases(w.records(set)); got != "REQUESTED,CUT,ABORTED(transition)" || w.gate.closed || len(w.log().Entries()) != 3 {
+			t.Fatalf("by ack %v: records %s, %d entries, gate closed %v", byAck, got, len(w.log().Entries()), w.gate.closed)
+		}
+	}
+}
+
+// Service.Pins fails from the moment a CUT may be durable until its pins are
+// installed, and again after a failed install until the retry.
+func TestServicePinsAreKnownOnlyWhenInstalled(t *testing.T) {
+	w := newServiceWorld(t)
+	during, installs := []error{}, 0
+	var s *Service
+	table := func() (int, error) {
+		pins, err := s.Pins(func() []retention.Pin { w.pins.mu.Lock(); defer w.pins.mu.Unlock(); return w.pins.pins.Pins() })
+		return snapshotPins(pins), err
+	}
+	w.open(nil)
+	s = w.s
+	if n, err := table(); n != 0 || err != nil {
+		t.Fatalf("no set: %d %v", n, err)
+	}
+	w.pins.during = func() { // under the machine's lock
+		_, err := table()
+		during, installs = append(during, err), installs+1
+	}
+	w.pins.fail = 2
+	set := id(0x51)
+	w.start(set, long)
+	w.await(set, "HELD")
+	if n, err := table(); n != 2 || err != nil {
+		t.Fatalf("held: %d %v", n, err)
+	}
+	s.Close()
+	if installs < 3 || slices.Contains(during, nil) {
+		t.Fatalf("%d installs; pins were known during one: %v", installs, during)
 	}
 }
 

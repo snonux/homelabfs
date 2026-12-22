@@ -73,9 +73,14 @@ type livePins struct {
 	mu   sync.Mutex
 	pins MemPins
 	fail int
+	// during runs at the start of every install.
+	during func()
 }
 
 func (p *livePins) SetPins(set record.UUID, pins []retention.Pin) error {
+	if p.during != nil {
+		p.during()
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.fail > 0 {
