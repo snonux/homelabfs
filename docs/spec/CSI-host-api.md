@@ -54,13 +54,17 @@ checks in order and the wire format.
   and the node's record: the generation has no record, so it is ended. A first
   record whose write failed is removed before anything else is asked, because it
   could otherwise come back as live after a driver restart.
-- **Late `Stage`: write the intent first, look at every contact.** Before the
-  first `Stage` of a view under this boot and authority, the node service durably
-  notes that it asks for it. It reads `Status` after each `Unstage`, and again at
+- **Late `Stage`: write the intent first, look at every contact.** Before a
+  `Stage` of a view is sent, the node service has durably noted that it asks for
+  it under this boot and authority. It reads `Status` after each `Unstage`, and again at
   its next contact for any volume, also if the first look found nothing and also
   after a driver restart. It ends a stage of its own boot that no record
   explains. If a `Stage` got no answer, it looks at every contact until `Status`
-  reports another authority: from then on the host refuses the old request.
+  reports another **incarnation**: the daemon that had the request is then gone,
+  and `Status` shows what it had recorded. Another epoch of the same incarnation
+  is not enough. The host refuses a request that comes in under the old epoch,
+  but a `Stage` that has already passed that check goes on, and the backend
+  readopts its stage under the new authority.
   **Limit:** a node that gets no CSI call at all does not look. Until its next
   one, the late `Stage` holds the claim and other workers get `claim-held`; no
   data is at risk. Any CSI node call that names a volume ends it, and so does the

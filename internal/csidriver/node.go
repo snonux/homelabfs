@@ -95,8 +95,10 @@ type Node struct {
 	// again, unless it is late.
 	look map[view]bool
 	// late has the authority of a Stage request that got no answer. It can still
-	// arrive, however much later, until the host has another authority: from then
-	// on the host refuses it.
+	// take effect, however much later, as long as the daemon that it was sent to
+	// lives, that is until Status reports another incarnation. Another epoch is
+	// not enough: a Stage that has passed the check of its authority goes on, and
+	// the host then readopts it.
 	late map[view]csirecord.Authority
 	// asked has the targets for which a publication was asked and not ended.
 	asked map[string]view
@@ -121,7 +123,10 @@ func NewNode(c NodeConfig) (*Node, error) {
 		intents: intents, look: map[view]bool{}, late: map[view]csirecord.Authority{}, asked: map[string]view{}}
 	for v, i := range intents {
 		if i.Boot == c.Boot { // the stage of an earlier boot is not ours to end
-			n.look[v], n.late[v] = true, i.Authority
+			n.look[v] = true
+			if !i.Answered {
+				n.late[v] = i.Authority
+			}
 		}
 	}
 	return n, nil
@@ -252,7 +257,12 @@ func (n *Node) askStage(ctx context.Context, q csirecord.StageRequest) (csihosta
 	n.mu.Unlock()
 	s, err := n.c.Host.Stage(ctx, q)
 	if !earlier && csihostapi.Answered(err) {
+		i.Answered = true // the next Stage finds a difference and writes the note again
+		if err := saveIntent(n.c.StateDir, i); err != nil { // the next driver looks longer
+			n.c.Log.Warn("CSI: an answered stage could not be noted", "view", v.handle(), "error", err)
+		}
 		n.mu.Lock()
+		n.intents[v] = i
 		delete(n.late, v)
 		n.mu.Unlock()
 	}
@@ -267,7 +277,7 @@ func (n *Node) status(ctx context.Context, v view) (csihostapi.StatusResult, err
 	if csihostapi.Answered(err) {
 		n.silent = false
 	}
-	if a, ok := n.late[v]; ok && err == nil && st.Authority.Check() == nil && st.Authority != a {
+	if a, ok := n.late[v]; ok && err == nil && st.Authority.Check() == nil && st.Authority.Incarnation != a.Incarnation {
 		delete(n.late, v)
 	}
 	return st, err
@@ -629,16 +639,21 @@ func (n *Node) lookAgain(ctx context.Context, held csirecord.ID) {
 			continue // the call that has the volume looks itself
 		}
 		err := n.end(ctx, v)
-		if v.Volume != held {
-			n.give(v.Volume)
-		}
 		n.mu.Lock()
-		if _, late := n.late[v]; err == nil && !late && len(n.staged(v)) == 0 {
+		_, late := n.late[v]
+		var e *csihostapi.Error
+		host := errors.As(err, &e) // otherwise the guest refused
+		// A view that the host refuses and that this boot never asked for needs no look.
+		foreign := host && e.Reason == csihostapi.ReasonViewNotAllowed && n.intents[v].Boot != n.c.Boot
+		if (err == nil || foreign) && !late && len(n.staged(v)) == 0 {
 			delete(n.look, v)
 		}
-		n.silent = n.silent || !csihostapi.Answered(err)
+		n.silent = n.silent || host && !csihostapi.Answered(err)
 		silent = n.silent
 		n.mu.Unlock()
+		if v.Volume != held { // only now: another call can mark the view again
+			n.give(v.Volume)
+		}
 		if err != nil {
 			n.c.Log.Warn("CSI: a view could not be looked at again", "view", v.handle(), "error", err)
 		}

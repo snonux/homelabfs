@@ -3,6 +3,7 @@
 package csidriver
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -172,6 +173,17 @@ func TestNodeLateStageIsFound(t *testing.T) {
 		"many contacts":         func(r *rig) { r.ok(r.stage(viewB), r.unstage(viewB), r.stage(viewB), r.unstage(viewB)) },
 		"driver restart":        func(r *rig) { r.restart() },
 		"restart, then contact": func(r *rig) { r.restart(); r.ok(r.stage(viewB), r.unstage(viewB)) },
+		"contacts, authority change": func(r *rig) {
+			r.ok(r.stage(viewB), r.unstage(viewB))
+			r.host.Transition()
+			r.ok(r.stage(viewB), r.unstage(viewB))
+		},
+		"authority change, driver restart": func(r *rig) {
+			r.host.Transition()
+			r.ok(r.stage(viewA), r.unstage(viewA))
+			r.restart()
+			r.ok(r.stage(viewB), r.unstage(viewB))
+		},
 		"answered stage since": func(r *rig) {
 			r.ok(r.stage(viewA), r.unstage(viewA), r.stage(viewB), r.unstage(viewB))
 		},
@@ -180,7 +192,7 @@ func TestNodeLateStageIsFound(t *testing.T) {
 		for _, unstage := range []bool{true, false} {
 			t.Run(name, func(t *testing.T) {
 				r, x := pair(t)
-				r.host.Fail(csihostapi.OpStage, fakehost.Late)
+				r.host.Fail(csihostapi.OpStage, fakehost.Running)
 				r.want(r.stage(viewA), codes.Unavailable, "host-unreachable")
 				if unstage {
 					r.ok(r.unstage(viewA))
@@ -459,5 +471,169 @@ func TestNodeRefusesPathsAndAttributesEarly(t *testing.T) {
 	r.want(err, codes.InvalidArgument, "volume-attribute-refused")
 	if calls := r.host.Calls(); len(calls) != 0 {
 		t.Fatalf("calls %v", calls)
+	}
+}
+
+// A late Stage is given up when the daemon that had it is gone, not earlier.
+func TestNodeGivesUpLateStage(t *testing.T) {
+	r := newRig(t)
+	r.host.Fail(csihostapi.OpStage, fakehost.Running)
+	r.want(r.stage(viewA), codes.Unavailable, "host-unreachable")
+	r.host.Transition()
+	r.ok(r.unstage(viewA), r.stage(viewB))
+	if !r.node.look[viewA] {
+		t.Fatal("given up at an authority change of the same daemon")
+	}
+	r.host.Restart()
+	r.ok(r.stage(viewB), r.stage(viewB))
+	if len(r.node.late) != 0 || r.node.look[viewA] {
+		t.Fatalf("still looked for: %v %v", r.node.late, r.node.look)
+	}
+	r.host.Deliver()
+	if r.host.Current(volA) != nil {
+		t.Fatal("the dead daemon staged")
+	}
+}
+
+// N4: a Stage that was answered leaves nothing late, also for the next driver.
+// Its stage is still looked for once: no record may exist.
+func TestNodeAnsweredStageIsNotLate(t *testing.T) {
+	r := newRig(t)
+	r.guest.RefuseErr = refuse(nodemount.CodeRefused, "target-directory")
+	r.want(r.stage(viewA), codes.Unavailable, "target-directory")
+	r.restart()
+	r.ok(r.stage(viewB), r.unstage(viewB))
+	r.clean(viewA)
+	r.ok(r.stage(viewB))
+	if r.node.look[viewA] {
+		t.Fatal("still looked for")
+	}
+	// If that cannot be written, the view counts as late, and the next Stage is
+	// noted again.
+	old, n := fsync, 0
+	fsync = func(*os.File) error { // the note before the request is 1 and 2
+		if n++; n == 4 {
+			return errors.New("broken disk")
+		}
+		return nil
+	}
+	err := r.stage(viewA)
+	fsync = old
+	r.ok(err, r.unstage(viewA))
+	r.host.Fail(csihostapi.OpStage, fakehost.Running)
+	r.want(r.stage(viewA), codes.Unavailable, "host-unreachable")
+	r.ok(r.unstage(viewA))
+	r.restart()
+	r.ok(r.stage(viewB))
+	r.host.Deliver()
+	r.ok(r.unstage(viewB))
+	r.clean(viewA)
+}
+
+// N3: a view that the guest cannot clear does not stop the looks at others.
+func TestNodeRefusedClearIsNoSilence(t *testing.T) {
+	r := newRig(t)
+	r.guest.RefuseErr = refuse(nodemount.CodeRefused, "target-directory")
+	r.want(r.stage(viewA), codes.Unavailable, "target-directory")
+	r.guest.Leaked = true
+	r.node.lookAgain(t.Context(), csirecord.ID{})
+	if r.node.silent {
+		t.Fatal("a refused Clear counts as an outage of the host")
+	}
+	r.guest.Leaked = false
+	r.ok(r.unstage(viewB))
+	r.clean(viewA)
+}
+
+// hostWith changes what one host answers.
+type hostWith struct {
+	Host
+	status    func(view) error
+	unstaging func()
+}
+
+func (h hostWith) Status(ctx context.Context, volume csirecord.ID, name string) (csihostapi.StatusResult, error) {
+	if h.status != nil {
+		if err := h.status(view{volume, name}); err != nil {
+			return csihostapi.StatusResult{}, err
+		}
+	}
+	return h.Host.Status(ctx, volume, name)
+}
+
+func (h hostWith) Unstage(ctx context.Context, q csihostapi.UnstageRequest) error {
+	err := h.Host.Unstage(ctx, q)
+	if h.unstaging != nil {
+		h.unstaging()
+	}
+	return err
+}
+
+// N5: a view that the host refuses is looked for only if a Stage was asked.
+func TestNodeLookAtRefusedView(t *testing.T) {
+	r := newRig(t)
+	refused, asked := false, 0
+	r.node.c.Host = hostWith{Host: r.host, status: func(v view) error {
+		if v == viewA && refused {
+			asked++
+			return &csihostapi.Error{Code: csihostapi.CodeDenied, Reason: csihostapi.ReasonViewNotAllowed}
+		}
+		return nil
+	}}
+	refused = true
+	if err := r.unstage(viewA); err == nil {
+		t.Fatal("unstaged")
+	}
+	r.ok(r.unstage(viewB))
+	asked = 0
+	r.ok(r.unstage(viewB))
+	if asked != 0 {
+		t.Fatal("a view that was never staged is looked for")
+	}
+	refused = false
+	r.guest.RefuseErr = refuse(nodemount.CodeRefused, "target-directory")
+	r.want(r.stage(viewA), codes.Unavailable, "target-directory")
+	refused = true
+	r.ok(r.unstage(viewB), r.unstage(viewB))
+	refused = false
+	r.ok(r.unstage(viewB))
+	r.clean(viewA)
+}
+
+// After it ended an unrecorded stage, the driver asks for the authority again.
+func TestNodeAuthorityAfterEnd(t *testing.T) {
+	r := newRig(t)
+	r.ok(r.stage(viewA))
+	r.guest.UmountErr = refuse(nodemount.CodeInternal, "umount-busy")
+	r.want(r.unstage(viewA), codes.Internal, "umount-busy")
+	r.node.c.Host = hostWith{Host: r.host, unstaging: r.host.Transition}
+	r.ok(r.stage(viewA))
+}
+
+// A mount record alone keeps kubelet interested.
+func TestNodeRecordKeepsKubeletInterested(t *testing.T) {
+	r := newRig(t)
+	r.ok(r.stage(viewA))
+	r.intents = t.TempDir()
+	r.restart()
+	r.filter = errors.New("no table")
+	r.want(r.stage(viewA), codes.Unavailable, "guest-filter-missing")
+}
+
+// Both the intent and its name are synced before anything is asked.
+func TestNodeIntentIsSynced(t *testing.T) {
+	r := newRig(t)
+	old := fsync
+	defer func() { fsync = old }()
+	var synced []string
+	fsync = func(f *os.File) error {
+		if len(r.host.Calls()) == 0 {
+			synced = append(synced, f.Name())
+		}
+		return nil
+	}
+	r.ok(r.stage(viewA))
+	if len(synced) < 2 || filepath.Dir(synced[0]) != r.intents || synced[1] != r.intents {
+		t.Fatalf("synced %v", synced)
 	}
 }

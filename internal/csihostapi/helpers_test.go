@@ -221,6 +221,7 @@ func (b *recordBackend) Stage(ctx context.Context, r csirecord.StageRequest) (St
 		return StageResult{}, err
 	}
 	a := b.installed()
+	defer b.held(StageChecked)()
 	if b.during != nil {
 		b.during()
 	}

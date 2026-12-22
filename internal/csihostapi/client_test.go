@@ -105,6 +105,7 @@ func TestClientSourcePortRange(t *testing.T) {
 		if p := conn.LocalAddr().(*net.TCPAddr).Port; p < 512 || p > 664 {
 			t.Errorf("source port %d", p)
 		}
+		_ = conn.(*net.TCPConn).SetLinger(0) // a normal close would keep the port for a minute
 		_ = conn.Close()
 	}
 }

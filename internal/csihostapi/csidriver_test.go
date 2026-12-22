@@ -150,4 +150,19 @@ func TestCSINodeServiceLateRequest(t *testing.T) {
 		ok(t, r, unpublish) // any next contact
 		free(t, r)
 	})
+	// B2a: the Stage has passed the authority check when the authority changes, so
+	// it still succeeds, and the host readopts it under the new authority.
+	t.Run("Stage across an authority change", func(t *testing.T) {
+		r := start(t)
+		finish := giveUp(t, r, csihostapi.StageChecked, stage)
+		r.host.Transition(t)
+		ok(t, r, unstage)
+		ok(t, r, unpublish, unpublish) // contacts that find nothing
+		finish()
+		if r.host.Claim(t).Worker != "r0" {
+			t.Fatal("the late Stage did not take the claim")
+		}
+		ok(t, r, unpublish) // any next contact
+		free(t, r)
+	})
 }

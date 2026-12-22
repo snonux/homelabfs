@@ -2,6 +2,7 @@ package csihostapi
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/csirecord"
@@ -19,6 +20,20 @@ var (
 	PausedVolume = volA
 	PausedBoot   = boot1
 )
+
+// StageChecked is a place for Pause: inside Stage, after the installed authority
+// was read and before the records are asked.
+const StageChecked Operation = "Stage, authority read"
+
+// Transition installs the next export authority in the same daemon.
+func (p PausedHost) Transition(t *testing.T) {
+	t.Helper()
+	// Nothing is recorded yet, or it is busy: Stage and Status readopt it then.
+	err := p.h.backend.transition(context.Background(), volA)
+	if err != nil && !errors.Is(err, csirecord.ErrNotStaged) && !errors.Is(err, csirecord.ErrBusy) {
+		t.Fatal(err)
+	}
+}
 
 // NewPausedHost starts a server.
 func NewPausedHost(t *testing.T) PausedHost {

@@ -229,6 +229,9 @@ func Answered(err error) bool {
 	return errors.As(err, &e) && e.Reason != reasonUnreachable && e.Reason != reasonDeadline
 }
 
+// ReasonViewNotAllowed is the refusal of a view outside the allowlist.
+const ReasonViewNotAllowed = "view-not-allowed"
+
 const (
 	reasonUnreachable = "host-unreachable"
 	reasonDeadline    = "host-deadline"

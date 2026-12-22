@@ -120,7 +120,9 @@ repeat it:
   at each stage, unstage, publish, unpublish, stats or health call for any volume
   ([rule and limit](CSI-host-api.md)). A look that fails is made again at the next
   contact. While the host does not answer at all, only the first call waits for a
-  look (at most 5 s); the looks go on once the host has answered something.
+  look (at most 5 s); the looks go on once the host has answered something. A
+  view that the guest cannot clear does not stop the looks at others. One that
+  the host refuses (`view-not-allowed`) is dropped if this boot never asked for it.
 - **A `statfs` that still runs** would make a umount busy. The umount waits for it
   up to 5 s, then answers `DEADLINE_EXCEEDED` (`statfs-running`). No new one
   starts while a call works on the volume.
@@ -132,8 +134,10 @@ repeat it:
 
 `NodeConfig.StateDir` holds one small JSON file per view that this node ever
 asked for, `<volume UUID>.<view>.json`, with the boot ID and authority of the last
-request. It is written durably before that request is sent; if that fails,
-nothing is asked (`intent-write`). Files are never deleted: the allowlist bounds
+request, and whether it was answered. It is written durably before that request is
+sent; if that fails, nothing is asked (`intent-write`). It is written again after
+the answer: then a restarted driver looks for the view once, not until the daemon
+has restarted too. If that second write fails, it only looks longer. Files are never deleted: the allowlist bounds
 their number, and one of an earlier boot is ignored. The directory must belong to
 the driver's user and be writable by nobody else. It must survive driver restarts
 and must not be the mount library's. `NewNode` fails on a file it cannot read,
@@ -169,8 +173,9 @@ their caller has gone on.
 `TestNodeRandomWalks` runs over the stand-in guest, `TestCSINodeRandomWalks` in
 `internal/nodemount` over the real library. Two workers share the claims. The
 walk models what kubelet believes, by the source above, and mixes calls with
-lost, unanswered and late requests of all four kinds, guest faults, restarts of
-driver and daemon, and guest reboots. It checks after every step: no mount without
+lost, unanswered and late requests of all four kinds, a `Stage` that runs across
+an authority change, guest faults, restarts of driver and daemon, and guest
+reboots. It checks after every step: no mount without
 a record and the claim; no success without a mount; no stage that kubelet has
 forgotten. At the end, once faults stop, no mount and no claim may be left. Seeds
 are fixed, and each test stops after about 20 s. `HFS_CSI_WALKS=20000` searches

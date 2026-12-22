@@ -35,6 +35,9 @@ const (
 	Lost  Fault = iota + 1 // the request never arrives
 	Reply                  // the request is carried out and its reply is lost
 	Late                   // like Lost, but Deliver carries it out later
+	// Running is Late for a request that the daemon has begun: a Stage has passed
+	// the check of its authority, so only the end of the daemon stops it.
+	Running
 )
 
 // Host is one worker's host.
@@ -108,6 +111,27 @@ func (h *Host) Restart() {
 	defer h.mu.Unlock()
 	h.auth.Incarnation[1]++
 	h.open()
+}
+
+// Transition changes the export authority within the same daemon.
+func (h *Host) Transition() {
+	h.t.Helper()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.auth.Epoch++
+	for _, s := range h.store.Stages() {
+		if err := readopt(h.store, s.Volume, h.auth); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+}
+
+// readopt gives a stage, if there is one, the authority.
+func readopt(s *csirecord.Store, volume csirecord.ID, a csirecord.Authority) error {
+	if cur, ok := s.Current(volume); !ok || cur.Authority == a {
+		return nil
+	}
+	return s.Readopt(context.Background(), volume, a)
 }
 
 // EndBoot is the host seeing that the guest's VM process ended.
@@ -246,7 +270,7 @@ func (h *Host) Claim(volume csirecord.ID) csirecord.Claim {
 var errGone = &csihostapi.Error{Code: csihostapi.CodeUnavailable, Reason: "host-unreachable"}
 
 // call runs do under o's fault. A nil boot is an operation without one.
-func (h *Host) call(o csihostapi.Operation, boot *csirecord.ID, do func() error) error {
+func (h *Host) call(o csihostapi.Operation, boot *csirecord.ID, do func(Fault) error) error {
 	h.mu.Lock()
 	var f Fault
 	if q := h.faults[o]; len(q) > 0 {
@@ -258,14 +282,14 @@ func (h *Host) call(o csihostapi.Operation, boot *csirecord.ID, do func() error)
 			h.boots = append(h.boots, *boot)
 		}
 	}
-	if f == Late {
-		h.late = append(h.late, func() { _ = do() })
+	if f == Late || f == Running {
+		h.late = append(h.late, func() { _ = do(f) })
 	}
 	h.mu.Unlock()
-	if f == Lost || f == Late {
+	if f == Lost || f == Late || f == Running {
 		return errGone
 	}
-	err := do()
+	err := do(f)
 	if f == Reply {
 		return errGone
 	}
@@ -283,7 +307,7 @@ func (h *Host) state() (*csirecord.Store, csirecord.Authority) {
 
 // Status implements csidriver.Host.
 func (h *Host) Status(_ context.Context, volume csirecord.ID, view string) (r csihostapi.StatusResult, err error) {
-	err = h.call(csihostapi.OpStatus, nil, func() error {
+	err = h.call(csihostapi.OpStatus, nil, func(Fault) error {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		r = csihostapi.StatusResult{Ready: h.reason == "", Reason: h.reason, Answer: csihostapi.AnswerRefusing, Stop: csihostapi.StopUnknown, Authority: h.auth}
@@ -303,9 +327,19 @@ func (h *Host) Status(_ context.Context, volume csirecord.ID, view string) (r cs
 
 // Stage implements csidriver.Host.
 func (h *Host) Stage(ctx context.Context, q csirecord.StageRequest) (r csihostapi.StageResult, err error) {
-	err = h.call(csihostapi.OpStage, &q.Boot, func() error {
+	begun, checked := h.state()
+	err = h.call(csihostapi.OpStage, &q.Boot, func(f Fault) error {
 		store, auth := h.state()
+		if f == Running {
+			if store != begun {
+				return errGone
+			}
+			auth = checked
+		}
 		s, err := store.Stage(context.WithoutCancel(ctx), q, auth)
+		if _, now := h.state(); now != auth { // as the Backend contract asks
+			err = errors.Join(csirecord.ErrStaleAuthority, err, readopt(store, q.Volume, now))
+		}
 		r = csihostapi.StageResult{Stage: s, Export: netip.AddrPortFrom(h.server, Port+uint16(q.Volume[15])-10), RootFileID: FileID}
 		if err == nil && h.Garble {
 			h.Garble = false
@@ -321,7 +355,7 @@ func (h *Host) Stage(ctx context.Context, q csirecord.StageRequest) (r csihostap
 
 // Unstage implements csidriver.Host.
 func (h *Host) Unstage(ctx context.Context, q csihostapi.UnstageRequest) error {
-	return h.call(csihostapi.OpUnstage, &q.Boot, func() error {
+	return h.call(csihostapi.OpUnstage, &q.Boot, func(Fault) error {
 		store, _ := h.state()
 		return store.Unstage(context.WithoutCancel(ctx), q.StageRef, q.Authority, func(context.Context) error {
 			h.mu.Lock()
@@ -337,7 +371,7 @@ func (h *Host) Unstage(ctx context.Context, q csihostapi.UnstageRequest) error {
 
 // Publish implements csidriver.Host.
 func (h *Host) Publish(ctx context.Context, q csirecord.PublishRequest) (g uint64, err error) {
-	err = h.call(csihostapi.OpPublish, &q.Boot, func() (err error) {
+	err = h.call(csihostapi.OpPublish, &q.Boot, func(Fault) (err error) {
 		store, _ := h.state()
 		g, err = store.Publish(context.WithoutCancel(ctx), q)
 		return err
@@ -347,7 +381,7 @@ func (h *Host) Publish(ctx context.Context, q csirecord.PublishRequest) (g uint6
 
 // Unpublish implements csidriver.Host.
 func (h *Host) Unpublish(ctx context.Context, q csihostapi.UnpublishRequest) error {
-	return h.call(csihostapi.OpUnpublish, &q.Boot, func() error {
+	return h.call(csihostapi.OpUnpublish, &q.Boot, func(Fault) error {
 		store, _ := h.state()
 		return store.Unpublish(context.WithoutCancel(ctx), q.PublishRequest, q.Publication)
 	})

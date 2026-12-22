@@ -175,7 +175,7 @@ func (w *walk) chance(percent int) bool { return w.r.IntN(100) < percent }
 func (w *walk) step(x *worker) {
 	ops := []csihostapi.Operation{csihostapi.OpStatus, csihostapi.OpStage, csihostapi.OpUnstage, csihostapi.OpPublish, csihostapi.OpUnpublish}
 	if w.chance(w.faults) {
-		o, f := ops[w.r.IntN(len(ops))], []fakehost.Fault{fakehost.Lost, fakehost.Reply, fakehost.Late}[w.r.IntN(3)]
+		o, f := ops[w.r.IntN(len(ops))], []fakehost.Fault{fakehost.Lost, fakehost.Reply, fakehost.Late, fakehost.Running}[w.r.IntN(4)]
 		w.note(x, "fault %s %d", o, f)
 		x.host.Fail(o, f)
 	}
@@ -199,31 +199,35 @@ func (w *walk) step(x *worker) {
 		w.note(x, "daemon restart")
 		x.host.Restart()
 		w.done["daemon restart"]++
-	case n < 23:
+	case n < 24:
+		w.note(x, "authority change")
+		x.host.Transition()
+		w.done["authority change"]++
+	case n < 26:
 		w.note(x, "guest reboot")
 		x.guest.Reboot()
 		x.boot++
 		w.forget(x)
 		w.start(x)
 		w.done["reboot"]++
-	case n < 26:
+	case n < 29:
 		w.note(x, "the host sees the old VM gone")
 		x.host.EndOtherBoots(fakehost.ID(x.boot))
-	case n < 30 && w.chance(w.faults*2):
+	case n < 33 && w.chance(w.faults*2):
 		reasons := []csihostapi.Reason{"", "", csihostapi.ReasonRecovering, csihostapi.ReasonEnforcement}
 		reason := reasons[w.r.IntN(len(reasons))]
 		w.note(x, "ready %q", reason)
 		x.host.SetReady(reason)
-	case n < 33:
+	case n < 36:
 		x.filterErr = nil
 		if w.chance(40) {
 			x.filterErr = fmt.Errorf("no table")
 		}
 		w.note(x, "filter %v", x.filterErr)
-	case n < 35:
+	case n < 38:
 		w.note(x, "the next revocation fails")
 		x.host.Interrupt()
-	case n < 37:
+	case n < 40:
 		answers := []csihostapi.Answer{"", "", csihostapi.AnswerWaiting}
 		a := answers[w.r.IntN(len(answers))]
 		w.note(x, "answer %q", a)

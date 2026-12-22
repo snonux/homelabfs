@@ -28,6 +28,9 @@ type intent struct {
 	Boot   csirecord.ID
 	// Authority is the one that the last request carried.
 	Authority csirecord.Authority
+	// Answered: that request and every earlier one to the same daemon got an
+	// answer, so none can arrive late.
+	Answered bool
 }
 
 const (
