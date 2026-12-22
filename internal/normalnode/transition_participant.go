@@ -144,7 +144,7 @@ func (p *TransitionParticipant) Send(ctx context.Context, k transition.Key, to r
 	var a transition.Answer
 	switch {
 	case r.Installation != nil && r.Manifest == nil && r.Frontend == nil && r.Serve == nil:
-		a, err = p.installLocked(k, *r.Installation)
+		a, err = p.installLocked(ctx, k, *r.Installation)
 	case r.Serve != nil && r.Manifest == nil && r.Frontend == nil && r.Installation == nil:
 		a, err = p.serveLocked(k, *r.Serve)
 	default:
@@ -172,8 +172,10 @@ func (p *TransitionParticipant) Answer(ctx context.Context, k transition.Key, to
 }
 
 // installLocked is I3: the successor through Replication.Install, then
-// INSTALLING under its hash.
-func (p *TransitionParticipant) installLocked(k transition.Key, inst transition.Installation) (transition.Answer, error) {
+// INSTALLING under its hash, all in one change of the authority lease: a
+// retention pass ends before the install, and none starts before the roles are
+// seeded and the report is made.
+func (p *TransitionParticipant) installLocked(ctx context.Context, k transition.Key, inst transition.Installation) (transition.Answer, error) {
 	a := inst.Authority
 	hash, err := record.NormalAuthorityHash(a)
 	if err != nil {
@@ -185,6 +187,11 @@ func (p *TransitionParticipant) installLocked(k transition.Key, inst transition.
 	if p.local == a.Sequencer && replacedSequencer(a, inst.Predecessors) && (p.cfg.Sequencer == nil || p.cfg.Verifier == nil) {
 		return transition.Answer{}, fmt.Errorf("%w: replaced A without sequencer or verifier", transition.ErrInstallLocal)
 	}
+	done, err := p.repl.lease.change(ctx)
+	if err != nil {
+		return transition.Answer{}, err
+	}
+	defer done()
 	authz := &replicationAuthz{r: p.repl}
 	roles := transition.Roles{Local: p.local, Authz: authz, Sequencer: p.cfg.Sequencer, Verifier: p.cfg.Verifier}
 	digest, err := transition.InstallLocal(roles, inst)
@@ -241,7 +248,8 @@ func replacedSequencer(a record.NormalAuthority, preds []record.NormalAuthority)
 }
 
 // replicationAuthz is transition.LocalAuthorizer over Replication: Install
-// is Replication.Install, not the bare Authorizer's. It keeps the install
+// is Replication's, not the bare Authorizer's, inside the change of the
+// authority lease that installLocked holds. It keeps the install
 // generation InstallLocal's one Install ran as.
 type replicationAuthz struct {
 	r          *Replication
@@ -250,7 +258,7 @@ type replicationAuthz struct {
 
 func (a *replicationAuthz) Install(auth record.NormalAuthority) error {
 	var err error
-	a.generation, err = a.r.install(auth)
+	a.generation, err = a.r.installChanging(auth)
 	return err
 }
 

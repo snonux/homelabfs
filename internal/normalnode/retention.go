@@ -5,8 +5,9 @@ package normalnode
 // ReplicationConfig.Retention set, Start runs a loop that trims this node's
 // own origin stream with retention.Trim. Each pass:
 //
-//  1. takes a fresh all-category lease (E4) and the evidence gathered under
-//     it, and verifies the closure checkpoint against the installed authority;
+//  1. holds the installed authority (authorityLease), takes a fresh
+//     all-category lease (E4) and the evidence gathered under it, and verifies
+//     the closure checkpoint against that authority;
 //  2. stops the delivery passes and derives the replica floors from the same
 //     durable checkpoints they use;
 //  3. calculates the eleven floors (retention.Calculate, GrantFor) and the
@@ -63,7 +64,8 @@ type RetentionOptions struct {
 }
 
 // RetentionLeaser takes a fresh E4 lease of a volume. It must refuse rather
-// than wait for long: the pass is retried.
+// than wait for long: the pass is retried. The pass already holds the installed
+// authority, so Acquire must not install one; ctx ends when somebody wants to.
 type RetentionLeaser interface {
 	Acquire(ctx context.Context, volume record.UUID) (RetentionLease, error)
 }
@@ -221,8 +223,20 @@ func (g *retentionGC) record(p gcPass) (stopped bool) {
 	return p.stop != nil
 }
 
-// pass runs one GC pass under one lease.
+// pass runs one GC pass under one lease. It holds the installed authority
+// until it has ended, the reopen and the lease's release included; a change of
+// the authority cancels it between two steps.
 func (g *retentionGC) pass(ctx context.Context) (p gcPass) {
+	ctx, release, err := g.repl.lease.take(ctx)
+	if err != nil {
+		return gcPass{err: err}
+	}
+	defer func() {
+		if p.err != nil && errors.Is(context.Cause(ctx), errAuthorityChange) {
+			p.err = fmt.Errorf("%w: %w", errAuthorityChange, p.err)
+		}
+		release()
+	}()
 	authority, hash, generation, ok := g.repl.installedAt()
 	if !ok {
 		return gcPass{err: errRetentionNoAuthority}
@@ -278,6 +292,11 @@ func (t *gcTrim) run(ctx context.Context, in delivery.Input, src *segment.Origin
 	if input.Pins, err = t.pins(); err != nil {
 		return false, err
 	}
+	own, err := ownEvidencePins(ctx, t.g.self.Node, t.g.o.Stream, in.Frames, src)
+	if err != nil {
+		return false, err
+	}
+	input.Pins = append(input.Pins, own...)
 	rep := retention.Calculate(input)
 	grant, through := retention.GrantFor(rep, t.ev.Surveyed, t.g.o.Stream, cut.Through)
 	if through == 0 {

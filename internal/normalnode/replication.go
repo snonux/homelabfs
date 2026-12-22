@@ -2,6 +2,7 @@ package normalnode
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -115,6 +116,8 @@ type Replication struct {
 	// later install, the same authority included (ABA).
 	generation uint64
 	closed     bool
+
+	lease authorityLease // excludes a retention pass; taken before mu
 }
 
 // NewReplication returns the wiring for one local launch with no installed
@@ -136,15 +139,22 @@ func (r *Replication) Authorizer() *authz.Authorizer { return r.auth }
 // forgets the closure statuses (forgetStatusLocked). A failed
 // install (an authority the Authorizer refuses, or A's read source failing)
 // leaves no authority installed anywhere: neither here nor in the
-// Authorizer, whose expectations are cleared too.
+// Authorizer, whose expectations are cleared too. A retention pass in progress
+// is stopped first, and Install waits for it to end (authorityLease).
 func (r *Replication) Install(authority record.NormalAuthority) error {
-	_, err := r.install(authority)
+	done, err := r.lease.change(context.Background())
+	if err != nil {
+		return err
+	}
+	defer done()
+	_, err = r.installChanging(authority)
 	return err
 }
 
-// install is Install returning the generation it ran as: every call that
-// reaches the lock, failed or not, starts a new generation.
-func (r *Replication) install(authority record.NormalAuthority) (uint64, error) {
+// installChanging is Install inside a change of the authority lease, which the
+// caller holds. It returns the generation it ran as: every call that reaches
+// the lock, failed or not, starts a new generation.
+func (r *Replication) installChanging(authority record.NormalAuthority) (uint64, error) {
 	hash, err := record.NormalAuthorityHash(authority)
 	if err != nil {
 		return 0, err
