@@ -10,7 +10,7 @@ import (
 )
 
 func adminInput(state string, age time.Duration) VolumeInput {
-	return VolumeInput{Volume: volume, SnapshotAge: &age, Admin: &admin.Status{Volumes: []admin.VolumeStatus{{VolumeID: volume.String(), State: state}}}}
+	return VolumeInput{Volume: volume, SnapshotAge: &age, OperationAge: new(time.Duration), Admin: &admin.Status{Volumes: []admin.VolumeStatus{{VolumeID: volume.String(), State: state}}}}
 }
 
 // Without a recovery status the volume's own admin state is reported, and a
@@ -50,9 +50,24 @@ func TestProbe(t *testing.T) {
 	closure := adminInput("SERVING", 0)
 	closure.Recovery = &recovery.Status{Phase: recovery.Installing}
 	served := adminInput("BLOCKED", 0)
-	served.Recovery = &recovery.Status{Phase: recovery.Serving}
+	served.Recovery, served.ServingAdmitted = &recovery.Status{Phase: recovery.Serving}, true
+	served.OperationAge = nil // replication-serve has no volume worker
+	notAdmitted := served
+	notAdmitted.ServingAdmitted = false
 	noAge := adminInput("SERVING", 0)
 	noAge.SnapshotAge = nil
+	working := func(age time.Duration) VolumeInput {
+		in := adminInput("SERVING", 0)
+		in.OperationAge = &age
+		return in
+	}
+	noWorker := adminInput("SERVING", 0)
+	noWorker.OperationAge = nil
+	fronted := func(serving bool) VolumeInput {
+		in := adminInput("SERVING", 0)
+		in.FrontendServing = &serving
+		return in
+	}
 	for name, c := range map[string]struct {
 		in     VolumeInput
 		ready  bool
@@ -65,6 +80,12 @@ func TestProbe(t *testing.T) {
 		"blocked":                      {adminInput("BLOCKED", 0), false, "BLOCKED"},
 		"stale snapshot":               {adminInput("SERVING", SnapshotMaxAge+time.Second), false, "stale"},
 		"unknown snapshot age":         {noAge, false, "stale"},
+		"busy worker":                  {working(SnapshotMaxAge), true, ""},
+		"hung worker":                  {working(SnapshotMaxAge + time.Second), false, "one operation for 16 s"},
+		"unknown operation age":        {noWorker, false, "unknown operation age"},
+		"closure not admitted":         {notAdmitted, false, "not admitted"},
+		"front end serving":            {fronted(true), true, ""},
+		"front end held":               {fronted(false), false, "front end"},
 		"no source":                    {VolumeInput{Volume: volume, SnapshotAge: new(time.Duration)}, false, "unknown"},
 	} {
 		h, err := Probe(mustExpose(t, c.in, &Drops{}, Config{}), volume)

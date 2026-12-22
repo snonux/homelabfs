@@ -67,7 +67,7 @@ func startAdmin(ctx context.Context, c Config, l *localService, nfs func(context
 		volume := volumeStatus(c.VolumeID, generation, l.service.Status())
 		return admin.Status{NodeID: c.NodeID, TestHooksEnabled: c.EnableTestHooks, EnabledFaults: l.faults.enabled(), Volumes: []admin.VolumeStatus{volume}}, nil
 	}, NFS: nfs}
-	m := serveMetrics(c, &config, nil)
+	m := serveMetrics(c, &config, nil, l)
 	s, err := admin.Listen(ctx, config)
 	if err != nil {
 		m.close()

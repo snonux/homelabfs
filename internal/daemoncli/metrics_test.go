@@ -119,11 +119,13 @@ func TestMetricsEndToEnd(t *testing.T) {
 			t.Fatalf("%s emitted without a source:\n%s", absent, text)
 		}
 	}
-	for _, probe := range []string{"live", "ready"} {
-		if out, err := runCLI(t, "health", "--config", file, "--probe", probe); err != nil || !strings.Contains(out, `"`+probe+`":true`) {
-			t.Fatalf("%s: %v %s", probe, err, out)
-		}
+	if out, err := runCLI(t, "health", "--config", file, "--probe", "live"); err != nil || !strings.Contains(out, `"live":true`) {
+		t.Fatalf("live: %v %s", err, out)
 	}
+	awaitCLI(t, "ready once a sample saw the open listener", func() bool {
+		out, err := runCLI(t, "health", "--config", file, "--probe", "ready")
+		return err == nil && strings.Contains(out, `"ready":true`)
+	})
 
 	sigs <- syscall.SIGUSR1
 	awaitCLI(t, "a blocked volume is not ready", func() bool {
@@ -227,7 +229,7 @@ func TestMetricsKeyAbsentChangesNothing(t *testing.T) {
 		t.Fatalf("default configuration names metrics: %v %s", err, raw)
 	}
 	config := admin.Config{}
-	if s := serveMetrics(c, &config, nil); s != nil || config.Metrics != nil {
+	if s := serveMetrics(c, &config, nil, nil); s != nil || config.Metrics != nil {
 		t.Fatal("sampler or hook built without the key")
 	}
 	gOff, fOff, listOff, answer := adminLifetime(t, file)
@@ -273,7 +275,9 @@ func TestMetricsReplicationServe(t *testing.T) {
 				t.Fatalf("%s: gated %v, readiness emitted %v:\n%s", when, gated, got, text)
 			}
 			if gated {
-				wantSample(t, text, `homelabfs_readiness{condition="serving_ready",node="`+c.NodeID+`",volume="`+c.VolumeID+`"} `+value)
+				for _, condition := range []string{"serving_ready", "serving_admitted"} {
+					wantSample(t, text, `homelabfs_readiness{condition="`+condition+`",node="`+c.NodeID+`",volume="`+c.VolumeID+`"} `+value)
+				}
 			}
 			for _, claim := range []string{"homelabfs_restart_phase{", "homelabfs_restart_hold{", "homelabfs_operator_needed{"} {
 				if strings.Contains(text, claim) != ready {
@@ -382,8 +386,9 @@ func TestMetricsInterruptedBridge(t *testing.T) {
 	}
 }
 
-// A state reader that is stuck (a lock held over slow storage) never delays
-// a scrape: concurrent scrapes are answered from the last snapshot, whose
+// A stuck state reader (injected here: replication-serve's could wait for its
+// lock, the single-node service's cannot, see TestMetricsHungWorker) never
+// delays a scrape:concurrent scrapes are answered from the last snapshot, whose
 // age grows until the ready probe refuses it. A failed collection keeps the
 // last snapshot too, and before the first one a scrape fails.
 func TestMetricsSamplerStuckReader(t *testing.T) {
@@ -399,7 +404,7 @@ func TestMetricsSamplerStuckReader(t *testing.T) {
 		if fail {
 			return metrics.VolumeInput{}, context.DeadlineExceeded
 		}
-		return metrics.VolumeInput{Volume: volume, Recovery: &recovery.Status{Phase: recovery.Serving}}, nil
+		return metrics.VolumeInput{Volume: volume, ServingAdmitted: true, Recovery: &recovery.Status{Phase: recovery.Serving}}, nil
 	}}
 	m.sample(t.Context())
 	if raw, err := m.reply(t.Context()); err == nil {

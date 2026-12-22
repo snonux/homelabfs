@@ -7,7 +7,8 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery"
 )
 
-// collectHealth emits up, build_info and the snapshot age. up is 1 whenever
+// collectHealth emits up, build_info, the snapshot and operation ages and
+// the front end's admission. up is 1 whenever
 // an exposition is produced: liveness is a successful scrape.
 func collectHealth(b *builder, in VolumeInput) {
 	b.add(famUp, opMax, 1)
@@ -16,6 +17,12 @@ func collectHealth(b *builder, in VolumeInput) {
 		Label{"normal_publication", normalPublication(in)})
 	if in.SnapshotAge != nil {
 		b.add(famSnapshotAge, opMax, in.SnapshotAge.Seconds())
+	}
+	if in.OperationAge != nil {
+		b.add(famOperationAge, opMax, in.OperationAge.Seconds())
+	}
+	if in.FrontendServing != nil {
+		b.add(famFrontendServing, opMax, boolValue(*in.FrontendServing))
 	}
 }
 
@@ -39,8 +46,8 @@ var (
 )
 
 // collectReadiness projects one recovery.Status through Readiness(); it
-// never re-derives the R17 table.
-func collectReadiness(b *builder, st *recovery.Status, phaseAge *time.Duration) {
+// never re-derives the R17 table. serving_admitted is the node's own fact.
+func collectReadiness(b *builder, st *recovery.Status, admitted bool, phaseAge *time.Duration) {
 	if st == nil {
 		return
 	}
@@ -48,7 +55,7 @@ func collectReadiness(b *builder, st *recovery.Status, phaseAge *time.Duration) 
 	for _, c := range []struct {
 		name string
 		v    bool
-	}{{"alive", r.Alive}, {"recovery_ready", r.RecoveryReady}, {"serving_ready", r.ServingReady}} {
+	}{{"alive", r.Alive}, {"recovery_ready", r.RecoveryReady}, {"serving_ready", r.ServingReady}, {"serving_admitted", admitted}} {
 		b.add(famReadiness, opMax, boolValue(c.v), Label{"condition", c.name})
 	}
 	for _, a := range adminStates {

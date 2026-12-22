@@ -216,7 +216,7 @@ func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, insta
 	if cmd, ok := config.Emergency.(*emergencyCommand); ok {
 		cmd.boot = boot
 	}
-	m := serveMetrics(c, &config, node)
+	m := serveMetrics(c, &config, node, nil)
 	s, err := admin.Listen(ctx, config)
 	if err != nil {
 		m.close()

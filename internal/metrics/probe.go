@@ -7,8 +7,10 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
-// SnapshotMaxAge is the oldest snapshot a readiness probe accepts: three
-// sampling periods of the daemon. An older one is no evidence of the present.
+// SnapshotMaxAge is the oldest snapshot, and the oldest operation in
+// progress, that a readiness probe accepts: three sampling periods of the
+// daemon. An older snapshot is no evidence of the present, and a worker that
+// long in one operation is not serving.
 const SnapshotMaxAge = 15 * time.Second
 
 // Health is one volume's answer to a local health probe (Observability.md,
@@ -22,9 +24,11 @@ type Health struct {
 }
 
 // Probe derives volume's health from its metrics exposition. Ready is
-// serving_ready of the volume's closure; a daemon that reports no closure
-// readiness is ready when the volume's own admin state is SERVING. A missing
-// source and a snapshot that is stale or of unknown age are not ready.
+// serving_ready and serving_admitted of the volume's closure; a daemon that
+// reports no closure readiness is ready when the volume's own admin state is
+// SERVING and its worker's operation age is known. A missing source, a
+// snapshot that is stale or of unknown age, a worker too long in one
+// operation and an NFS front end that admits no calls are not ready.
 func Probe(exposition []byte, volume record.UUID) (Health, error) {
 	fams, err := Parse(exposition)
 	if err != nil {
@@ -43,15 +47,27 @@ func Probe(exposition []byte, volume record.UUID) (Health, error) {
 		}
 	}
 	ready, known := value(famReadiness, Label{"condition", "serving_ready"})
+	admitted, _ := value(famReadiness, Label{"condition", "serving_admitted"})
 	if !known && state == "SERVING" {
-		ready = 1
+		ready, admitted = 1, 1
 	}
 	age, aged := value(famSnapshotAge)
-	switch {
-	case !aged || age > SnapshotMaxAge.Seconds():
+	operation, worker := value(famOperationAge)
+	frontend, fronted := value(famFrontendServing)
+	limit := SnapshotMaxAge.Seconds()
+	switch { // the negated comparisons also refuse NaN
+	case !aged || !(age <= limit):
 		return Health{Live: true, Reason: "stale snapshot"}, nil
 	case ready != 1:
 		return Health{Live: true, Reason: "admin state " + state}, nil
+	case !worker && !known:
+		return Health{Live: true, Reason: "unknown operation age"}, nil
+	case worker && !(operation <= limit):
+		return Health{Live: true, Reason: fmt.Sprintf("worker in one operation for %.0f s", operation)}, nil
+	case admitted != 1:
+		return Health{Live: true, Reason: "serving not admitted"}, nil
+	case fronted && frontend != 1:
+		return Health{Live: true, Reason: "NFS front end not serving"}, nil
 	}
 	return Health{Live: true, Ready: true}, nil
 }

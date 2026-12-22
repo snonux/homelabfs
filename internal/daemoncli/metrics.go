@@ -4,10 +4,14 @@ package daemoncli
 // by default. With it the daemon's admin socket answers the read-only
 // "metrics" operation from a snapshot that one sampler goroutine publishes,
 // so a scrape takes no journal, closure or view lock and waits for no
-// filesystem work: if the state cannot be read, the snapshot only grows
-// older, which homelabfs_snapshot_age_seconds shows. Without the key there
-// is no sampler and "metrics" stays an unrecognized operation, denied and
-// audited. There is no network listener in either case.
+// filesystem work. Two ages say whether that snapshot means anything. If
+// the sampler itself is stuck, homelabfs_snapshot_age_seconds grows. The
+// single-node service's state never blocks the sampler: a worker hung on
+// storage leaves a fresh snapshot that still says SERVING, and only
+// homelabfs_operation_age_seconds, read at the scrape from one atomic,
+// grows. Without the key there is no sampler and "metrics" stays an
+// unrecognized operation, denied and audited. There is no network listener
+// in either case.
 
 import (
 	"context"
@@ -53,7 +57,9 @@ type metricsSample struct {
 type metricsSampler struct {
 	collect func(context.Context) (metrics.VolumeInput, error)
 	now     func() time.Time
-	latest  atomic.Pointer[metricsSample]
+	// operation is the volume worker's OperationAge, or nil without one.
+	operation func() time.Duration
+	latest    atomic.Pointer[metricsSample]
 
 	mu    sync.Mutex // guards drops: concurrent scrapes, never the sampler
 	drops metrics.Drops
@@ -64,9 +70,10 @@ type metricsSampler struct {
 
 // serveMetrics starts the sampler and sets config.Metrics when the key is
 // set; otherwise it returns nil and changes nothing. config.Status must be
-// set; node is nil for the single-node daemon. The caller closes the sampler
-// after the admin server and before the observed service.
-func serveMetrics(c Config, config *admin.Config, node *normalnode.Node) *metricsSampler {
+// set; exactly one of node (replication-serve) and local (the single-node
+// daemon) is set. The caller closes the sampler after the admin server and
+// before the observed service.
+func serveMetrics(c Config, config *admin.Config, node *normalnode.Node, local *localService) *metricsSampler {
 	if !c.Metrics {
 		return nil
 	}
@@ -81,10 +88,17 @@ func serveMetrics(c Config, config *admin.Config, node *normalnode.Node) *metric
 		in.Admin = &st
 		if node != nil {
 			o := node.MetricsObservation(volume)
-			in.Origins, in.Recovery = o.Origins, o.Recovery
+			in.Origins, in.Recovery, in.ServingAdmitted = o.Origins, o.Recovery, o.ServingAdmitted
+		}
+		if local != nil && local.frontend != nil {
+			serving := local.frontend()
+			in.FrontendServing = &serving
 		}
 		return in, nil
 	}}
+	if local != nil {
+		m.operation = local.service.OperationAge
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
 	m.sample(ctx)
@@ -127,6 +141,10 @@ func (m *metricsSampler) reply(ctx context.Context) ([]byte, error) {
 	}
 	in, age := s.input, m.now().Sub(s.at)
 	in.SnapshotAge = &age
+	if m.operation != nil {
+		operation := m.operation()
+		in.OperationAge = &operation
+	}
 	m.mu.Lock()
 	text, err := metrics.Exposition(in, &m.drops, metrics.Config{})
 	m.mu.Unlock()
@@ -136,7 +154,8 @@ func (m *metricsSampler) reply(ctx context.Context) ([]byte, error) {
 	return metrics.EncodeAdminReply(text)
 }
 
-// close stops the sampler and waits for a collection in progress. A nil
+// close stops the sampler and waits, without a bound, for a collection in
+// progress: giving up would let it read a service that is being closed. A nil
 // sampler (no key) closes as a no-op.
 func (m *metricsSampler) close() {
 	if m != nil {
