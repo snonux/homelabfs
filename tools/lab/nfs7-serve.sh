@@ -56,8 +56,10 @@
 #                             no nfs-status answer within the grace: hung),
 #                             and refuse-all when no daemon is left. Each
 #                             tick, and each start, stop, fail, hold, hung
-#                             and release with --apply, holds the volume
-#                             lock $VOL/lock (task n65; see "the volume lock")
+#                             and release with --apply, and cleanup's
+#                             removal, holds the volume lock $VOL/lock (task
+#                             n65; see "the volume lock"). A lock held over
+#                             LOCK_S keeps it from looking: one WATCHDOG line
 #   status                    lifetime, PID, ready line, NFSSTATUS (JSON),
 #                             RSS (KiB) of a live daemon and SWAP (KiB in
 #                             use on f3), "-" when unreadable (phase C)
@@ -245,16 +247,35 @@ wait_ready() {
 
 # One lock per volume, the directory $VOL/lock (mkdir is atomic; f3's tool
 # list has no lockf). With --apply, start, stop (with its --restart or
-# --then-refuse-all), fail, hold, hung and release hold it for the whole
-# action, and the dead-man for each tick: its look, its fail or refuse-all
-# and its decision to end. So no tick acts on a heartbeat, lifetime or G8
-# window it read before an action changed them. The holder's PID is in
+# --then-refuse-all), fail, hold, hung, release and cleanup's removal hold it
+# for the whole action, and the dead-man for each tick: its look, its fail or
+# refuse-all and its decision to end. So no tick acts on a heartbeat, lifetime
+# or G8 window it read before an action changed them. The holder's PID is in
 # $VOL/lock/pid. Stale rule: a lock whose recorded PID no longer runs
-# (kill -0; every holder runs as root) is removed, after its PID is read
-# again; a lock with no PID yet, or whose PID runs, is never removed: an
-# action waits LOCK_S and then fails closed (inspect $VOL/lock by hand), a
-# tick skips its look. A reused PID only keeps a stale lock held: closed.
+# (kill -0; every holder runs as root) is removed, by one contender at a time
+# (lock_break, task 4b5); a lock with no PID yet, or whose PID runs, is never
+# removed: an action waits LOCK_S and then fails closed (inspect $VOL/lock by
+# hand), a tick skips its look. So a lock with no PID for good, or with a
+# reused one, stops the actions (closed) but also the dead-man (not closed:
+# nothing fails the mount any more). Its line in watchdog.log says so
+# (lock_skipped).
 LOCKED=0
+BREAKING=0
+# lock_break PID: remove the lock of the dead PID. Two contenders that both saw
+# PID dead must not both remove: the second would remove the first one's new
+# lock. So a removal holds $VOL/lock.break and reads the PID again in it. A
+# removal killed half way leaves lock.break: then nobody removes (closed).
+lock_break() {
+	mkdir "$VOL/lock.break" 2>/dev/null || return 1
+	BREAKING=1
+	broken=1
+	if [ "$(cat "$VOL/lock/pid" 2>/dev/null)" = "$1" ] && ! kill -0 "$1" 2>/dev/null; then
+		rm -rf "$VOL/lock" && broken=0
+	fi
+	rmdir "$VOL/lock.break"
+	BREAKING=0
+	return "$broken"
+}
 lock_try() {
 	if mkdir "$VOL/lock" 2>/dev/null; then
 		echo $$ >"$VOL/lock/pid"
@@ -264,14 +285,15 @@ lock_try() {
 	held=$(cat "$VOL/lock/pid" 2>/dev/null) || return 1
 	case $held in '' | *[!0-9]*) return 1 ;; esac
 	! kill -0 "$held" 2>/dev/null || return 1
-	[ "$(cat "$VOL/lock/pid" 2>/dev/null)" = "$held" ] || return 1
+	lock_break "$held" || return 1
 	say "stale lock of PID $held removed"
-	rm -rf "$VOL/lock"
 	mkdir "$VOL/lock" 2>/dev/null || return 1
 	echo $$ >"$VOL/lock/pid"
 	LOCKED=1
 }
 unlock() {
+	[ "$BREAKING" = 0 ] || rmdir "$VOL/lock.break" 2>/dev/null || true
+	BREAKING=0
 	[ "$LOCKED" = 1 ] || return 0
 	LOCKED=0
 	[ "$(cat "$VOL/lock/pid" 2>/dev/null)" != $$ ] || rm -rf "$VOL/lock"
@@ -284,10 +306,24 @@ lock() {
 	i=0
 	until lock_try; do
 		[ "$i" -gt 0 ] || say "waiting for the lock $VOL/lock (PID $(cat "$VOL/lock/pid" 2>/dev/null || echo none))"
-		[ "$i" -lt $((LOCK_S * 10)) ] || fail "$VOL/lock held over $LOCK_S s (PID $(cat "$VOL/lock/pid" 2>/dev/null || echo none)); not removed: inspect it"
+		[ "$i" -lt $((LOCK_S * 10)) ] || fail "$VOL/lock held over $LOCK_S s (PID $(cat "$VOL/lock/pid" 2>/dev/null || echo none)); not removed: inspect it$([ ! -e "$VOL/lock.break" ] || echo " and $VOL/lock.break, left by a removal that died")"
 		sleep 0.1
 		i=$((i + 1))
 	done
+}
+# lock_skipped: a tick found the lock held. One WATCHDOG line per holder once
+# it has kept the dead-man from looking for LOCK_S.
+SKIP_PID='' SKIP_T=0
+lock_skipped() {
+	t=$(now)
+	held=$(cat "$VOL/lock/pid" 2>/dev/null) || held=''
+	held=${held:-none}
+	if [ "$held" != "$SKIP_PID" ]; then
+		SKIP_PID=$held SKIP_T=$t
+	elif [ "$SKIP_T" != 0 ] && [ $((t - SKIP_T)) -ge "$LOCK_S" ]; then
+		SKIP_T=0
+		watchdog "dead-man: lock held over $LOCK_S s (PID $held): no heartbeat check and no refuse-all until $VOL/lock is free; inspect it"
+	fi
 }
 
 deadman_runs() { [ -f "$VOL/deadman.pid" ] && kill -0 "$(cat "$VOL/deadman.pid")" 2>/dev/null; }
@@ -485,22 +521,27 @@ deadman_fail() {
 	(hung) || true
 }
 
-# deadman: each tick under the volume lock (a held lock skips the tick). It
-# decides to end under the lock too and then drops deadman.pid, so a start
-# that holds the lock either sees it run on (and removes deadman.stop) or
-# starts a new one.
+# deadman: each tick under the volume lock (a held lock skips the tick). With
+# its volume gone it ends: it could never take the lock or see deadman.stop
+# again (task 4b5). It decides to end under the lock too and then drops
+# deadman.pid, so a start that holds the lock either sees it run on (and
+# removes deadman.stop) or starts a new one.
 deadman() {
 	[ "$APPLY" = 1 ] || refuse "deadman runs only under daemon(8) with --apply"
 	trap unlock EXIT
 	trap 'exit 1' INT TERM HUP
 	while :; do
+		[ -d "$VOL" ] || { watchdog "dead-man: no volume $VOL any more: it ends"; return 0; }
 		if lock_try; then
+			SKIP_PID=''
 			if [ -f "$VOL/deadman.stop" ]; then
 				rm -f "$VOL/deadman.pid"
 				return 0
 			fi
 			deadman_tick
 			unlock
+		else
+			lock_skipped
 		fi
 		sleep "$POLL_S"
 	done
@@ -567,19 +608,27 @@ status() {
 	return 0
 }
 
+# cleanup_ok: the volume may go: passed, and no lifetime runs.
+cleanup_ok() {
+	[ -f "$VOL/PASSED" ] && [ ! -f "$VOL/FAILED" ] || refuse "$VOL is not a passed volume; kept for inspection"
+	! alive "$(life)" || refuse "a lifetime of $VOL still runs"
+}
+
 cleanup() {
 	[ "$PIN" = clear ] && [ ! -e "$MARKER" ] || { say "REFUSED cleanup: pin holds or not checked (section 5a)" >&2; exit 3; }
 	[ -d "$VOL" ] || { say "no $VOL"; return 0; }
-	[ -f "$VOL/PASSED" ] && [ ! -f "$VOL/FAILED" ] || refuse "$VOL is not a passed volume; kept for inspection"
-	! alive "$(life)" || refuse "a lifetime of $VOL still runs"
-	# The dead-man ends at its next tick; removed under it, the volume would
-	# leave it looping for good.
+	cleanup_ok
+	# The dead-man ends at its next tick, for which it needs the lock: wait
+	# first, then take the lock and look again (task 4b5).
 	i=0
 	while [ "$APPLY" = 1 ] && deadman_runs; do
 		[ "$i" -lt $((END_S * 10)) ] || refuse "the dead-man of $VOL still runs after $END_S s"
 		sleep 0.1
 		i=$((i + 1))
 	done
+	lock
+	cleanup_ok
+	[ "$APPLY" = 0 ] || ! deadman_runs || refuse "a new dead-man of $VOL runs"
 	journal "intent cleanup"
 	cmd rm -rf "$VOL"
 	journal "result cleanup rc=0"

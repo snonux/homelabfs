@@ -87,6 +87,8 @@ type Wait struct {
 	Last       time.Duration `json:"last_boottime_ns,omitempty"`
 	LastWorked bool          `json:"last_worked,omitempty"` // Last is the end of a umount that exited 0
 	Unattended time.Duration `json:"unattended_ns,omitempty"`
+	// Busy: a umount of this wait was seen to answer EBUSY.
+	Busy bool `json:"busy,omitempty"`
 	// GaveUp, Done and Gone are measured from First; 0 while it has not
 	// happened. Done is the end of the umount: the target is free. Only it
 	// counts for the 15 s window and gate G8.

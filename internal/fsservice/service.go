@@ -319,7 +319,7 @@ func (s *Service) evaluate(ctx context.Context, cmd command) fsapi.Result {
 	defer func() { s.activePermit = previous }()
 	result, err := s.execute(ctx, cmd.request.Credentials(), cmd.value)
 	if err != nil {
-		return fsapi.Result{Code: errno(err)}
+		return fsapi.Result{Code: errno(err), NotOwner: errors.Is(err, errNotOwner)}
 	}
 	result.Generation = s.config.Workspace.ID
 	if err = s.check(ctx); err != nil {
