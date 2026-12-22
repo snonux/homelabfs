@@ -45,12 +45,6 @@ type nodeParts struct {
 
 func openMounts(c nodemount.Config) (mounts, error) { return nodemount.Open(c) }
 
-// guestFilter is the check that no pod can reach the host-only network. Until it is
-// written, nothing is ever staged.
-func guestFilter(context.Context) error {
-	return errors.New("the check of the guest's filter rules is not built")
-}
-
 // serveNode is the node service. The mount library's lock on its directory comes
 // first: a second driver stops there, before it touches the socket.
 func serveNode(ctx context.Context, c nodeConfig, p nodeParts, log *slog.Logger) (err error) {

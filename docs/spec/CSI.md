@@ -333,7 +333,7 @@ client address and only reserved source ports (below 1024), which an
 unprivileged process on the guest cannot bind; the guest's filter rules (NFS7) drop pod
 traffic to the host-only network. The node service checks before staging that
 those rules are present and refuses with `guest-filter-missing` if not
-([hook](CSI-driver.md#the-guest-filter-check); the real check is open). It
+([check](CSI-driver.md#the-guest-filter-check); its rules await review). It
 never installs them. A pod with `hostNetwork` or privileged rights is outside
 this protection, so the canary namespaces admit none. The driver has its own.
 
@@ -590,8 +590,8 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
   pod, mount children too. So the driver runs [outside the pod's cgroup](CSI-deployment.md#the-node-service): designed, not tried on Rocky.
 - Retired node records are never deleted; a retention rule is needed before
   long use.
-- For the driver: the [command and image](CSI-deployment.md#what-the-command-must-provide)
-  that the manifests name, the real guest filter check, and an endpoint for its metrics.
+- For the driver: the [image](CSI-deployment.md#what-the-command-must-provide) that the
+  manifests name, and the review of the [guest's filter rules](CSI-deployment.md#the-guests-filter-rules).
 - Who keeps a refuse-all server up when the daemon is gone.
 - NFS6 (`955`) measured about 1 s of staleness on one host, not between two
   guests; D7 can be reconsidered once that is measured and D8 is built. NFS8 (`b55`): G7

@@ -149,8 +149,17 @@ since that may be the only trace of a claim.
 `guest-filter-missing` ([rule](CSI.md#keeping-pods-off-the-port)) comes from the
 hook `NodeConfig.GuestFilter`, called at the start of every `NodeStageVolume`,
 before the host is asked. It is required: `NewNode` refuses a configuration
-without it. **The real check is not written.** It has to compare the guest's
-rules with the reviewed NFS7 ones, and those are not settled for CSI workers.
+without it. The command `homelabfs-csi` (`internal/csicommand/filter.go`) finds the
+one interface on the host's network and reads the guest's rules with
+`/usr/sbin/nft -j`. The table `inet homelabfs_csi` must be exactly the
+[specified one](CSI-deployment.md#the-guests-filter-rules), apart from handles and
+counter values, and no other table may have an earlier forward, input or output
+chain. A missing table, an extra, missing or moved rule, a dormant table, an unknown
+form of listing, two such interfaces, IPv6, or a failing `nft` refuses the call.
+
+It installs nothing, and it looks only when a volume is staged: rules removed later
+do not end a mount. **Whether these rules are enough for CSI workers is for the
+security review**, and no Rocky guest's `nft` has been read by it.
 
 ## Metrics
 

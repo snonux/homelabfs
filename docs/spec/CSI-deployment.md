@@ -3,7 +3,7 @@
 > **What:** the manifests in `deploy/csi/`, never applied, and the command that they start.
 > **When:** before you change either.
 > **Sections:** state of the command, decisions, the node service, what the command
-> must provide, the canary PVs, checks.
+> must provide, the guest's filter rules, the canary PVs, checks.
 
 Part of [CSI](CSI.md) (task `wa5`). The manifests are in `deploy/csi/`.
 **Never applied, and they cannot work yet**: see [the command](#state-of-the-command).
@@ -27,9 +27,9 @@ StorageClass, no provisioner and no Secret.
 
 `cmd/homelabfs-csi` over `internal/csicommand` (task `sb5`; Linux only) has the three
 modes `controller`, `node-launch` and `node`, with every check named below.
-**It stages nothing yet:** the check of the guest's filter rules is not built, so
-each `NodeStageVolume` answers `guest-filter-missing` before the host is asked.
-There is no image either. It has run against stand-ins only, never against a
+**It stages nothing by default:** nothing in this repository installs the guest's
+[filter rules](#the-guests-filter-rules), and without exactly those each
+`NodeStageVolume` answers `guest-filter-missing` before the host is asked. There is no image either. It has run against stand-ins only, never against a
 kubelet, Rocky or a real host.
 
 ## Decisions
@@ -150,8 +150,44 @@ round, fails.
   `--metrics-dir=DIR`, which no manifest has, `node-launch` lets the driver write its
   [metrics](CSI-driver.md#metrics) there. An error never repeats an argument that it
   does not know.
-- The guest filter check ([open](CSI-driver.md#the-guest-filter-check)) has to exist
-  before `node` may stage anything.
+
+## The guest's filter rules
+
+**A default of `sb5`, not yet accepted:** the security review decides whether these
+rules are enough. They follow the reviewed ones of NFS7. The administrator would load
+them; `node` only [compares](CSI-driver.md#the-guest-filter-check). `INTERFACE` is the
+guest's one interface on the host-only network, `NETWORK` its IPv4 prefix, `HOST` the
+address of `--host-api`.
+
+```text guest-filter
+table inet homelabfs_csi {
+	chain forw {
+		type filter hook forward priority -300; policy accept;
+		ip daddr NETWORK counter drop
+		oifname "INTERFACE" counter drop
+	}
+	chain in {
+		type filter hook input priority -300; policy accept;
+		iifname "INTERFACE" ct state established,related accept
+		iifname "INTERFACE" counter drop
+	}
+	chain out {
+		type filter hook output priority -300; policy accept;
+		oifname "INTERFACE" ip daddr HOST tcp sport 1-1023 accept
+		oifname "INTERFACE" counter drop
+	}
+}
+```
+
+- `forw` drops what a pod sends there, also through a Service, whose address is
+  translated before this hook. `out` leaves the guest itself only connections from
+  reserved ports to the host, which an unprivileged process cannot bind.
+  Both the kernel's NFS client and the host API's client use such ports.
+- NFS7 also names the one NFS port and lets `ping` out. Here an export's port comes
+  from the host's answer, so no port is named; `ping` is dropped.
+- Not covered: a process in the guest's own network namespace that connects to a
+  Service whose endpoint is the host. Its address is translated after `out`. Such pods
+  are [outside this protection](CSI.md#keeping-pods-off-the-port) anyway.
 
 ## The canary PVs
 

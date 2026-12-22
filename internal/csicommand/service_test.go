@@ -68,7 +68,7 @@ func newNodeRig(t *testing.T) *nodeRig {
 	state := t.TempDir()
 	must(t, os.Chmod(state, 0o700))
 	addr := netip.MustParseAddrPort("10.9.0.1:7443")
-	r := &nodeRig{guest: &guest{Guest: fakehost.NewGuest()}, filter: guestFilter, every: time.Hour,
+	r := &nodeRig{guest: &guest{Guest: fakehost.NewGuest()}, filter: guestFilter(addr.Addr()), every: time.Hour,
 		host: fakehost.New(t, fakehost.Claims(t, fakehost.ID(10)), "worker-a", 2, addr.Addr())}
 	r.config = nodeConfig{socket: filepath.Join(t.TempDir(), "s"), cluster: parseID(t, cluster), worker: "worker-a", host: addr, state: state}
 	return r

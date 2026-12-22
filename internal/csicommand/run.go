@@ -110,5 +110,5 @@ func runNode(ctx context.Context, args []string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	return serveNode(ctx, c, nodeParts{host: host, boot: boot, filter: guestFilter, open: openMounts, every: metricsEvery}, log)
+	return serveNode(ctx, c, nodeParts{host: host, boot: boot, filter: guestFilter(c.host.Addr()), open: openMounts, every: metricsEvery}, log)
 }
