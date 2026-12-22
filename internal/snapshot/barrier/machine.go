@@ -126,7 +126,8 @@ type Machine struct {
 	authHash record.Hash
 	sets     map[record.UUID]*setState
 	active   *active
-	reopen   bool // Gate.Open failed after a terminal record; retried
+	reopen   bool   // Gate.Open failed after a terminal record; retried
+	stepped  func() // set by Service: called after every step of Advance
 }
 
 // Open replays the log, ends every set that has no terminal record with

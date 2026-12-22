@@ -197,8 +197,10 @@ set.
 
 The future `hfsctl snapshot` client sends these operations to the local admin
 socket of the closure's current sequencer A. Another node refuses with
-`not-sequencer`. They are **reserved, not admitted**: admin1.0 denies and
-audits them like any unknown operation
+`not-sequencer`. The four `snapshot-*` operations are served only with an
+opt-in server hook that no daemon command sets (W10); without it, and always
+for `backup-release`, admin1.0 denies and audits them like any unknown
+operation
 ([Administration](../Administration.md#snapshot-barrier-operations-sn08-reserved)).
 
 | Command | Admin operation | Level | Effect |

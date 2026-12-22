@@ -246,7 +246,7 @@ func (fw *FenceWorld) lineages() []promise.Lineage {
 
 // openStore opens a node's promise store on root and completes its startup
 // floors; it returns the weakest startup state.
-func (fw *FenceWorld) openStore(n Node, root *vfs.Simulator, grants promise.GrantReader) promise.StartupState {
+func (fw *FenceWorld) openStore(n Node, root promise.Root, grants promise.GrantReader) promise.StartupState {
 	s, err := promise.Open(fw.Ctx, root, promise.Config{Cluster: fw.Authority.Cluster, Generation: fw.Authority.RecoveryGeneration})
 	if err != nil {
 		fw.fatal("store %s: %v", n, err)

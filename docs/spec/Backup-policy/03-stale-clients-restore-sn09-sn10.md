@@ -7,7 +7,7 @@
 > routes, rollback through RESTORE_BASELINE and the SN09/SN10 decisions.
 > **Sections:** Stale clients after an older coordination restore; Restore
 > routes; Rollback through RESTORE_BASELINE; SN09 implementation decisions;
-> SN10 implementation decisions. This summary is not normative; the text below
+> W10 implementation decisions; SN10 implementation decisions. This summary is not normative; the text below
 > decides.
 
 <!-- moved text below, unchanged except rebased links (task v55) -->
@@ -282,7 +282,32 @@ the owner may override*.
   takes a `Gate` interface); the scan of earlier sequencer streams by a
   successor A (one log per closure); the `backup-release` operation and its
   REPLACE checks (only the kind 26 codec and the pin rule exist); the admin
-  server dispatch; the S01 and S02 sims (SN10, SN11).
+  server dispatch (since W10, below); the S01 and S02 sims (SN10, SN11).
+
+### W10 implementation decisions
+
+Status: admin operations and Linux temp-dir runs, task `t15`, 2026-12-22, off
+by default; no lab run. *Decided under Paul's standing rule (fail closed,
+smallest scope); the owner may override.*
+
+- **Code.** `internal/admin/snapshot_serve.go` serves the four `snapshot-*`
+  operations behind `admin.Config.Snapshot`
+  ([Administration](../Administration.md#snapshot-barrier-operations-sn08-reserved));
+  `barrier.Service` (`internal/snapshot/barrier/service.go`) drives the machine.
+- **Driver.** One goroutine advances the barrier, so a deadline aborts without
+  a client. The gate close and the capture get a context that ends with their
+  phase's deadline, an operator abort or a stop; they must honor it. Record
+  writes ignore the admin caller's cancellation. A failed reopen or pin
+  install is retried after the barrier ended.
+- **Gate that did not drain.** An abort after a failed `Gate.Close` reopens the
+  gate, because the close may already have stopped admission. Before W10 a
+  gate-timeout left it closed.
+- **Stop.** Closing the service writes nothing and opens no gate; the next
+  open ends the set with `ABORTED(restart)`, as after a crash.
+- **Not implemented here.** The closure gate and capture view of a real
+  daemon, hence any daemon key; the `transition` abort and the change of
+  authority under a running service; `backup-release` and `rollback-preview`;
+  kinds 24–26 in A's stream; an `hfsctl snapshot` command; the lab part.
 
 ### SN10 implementation decisions
 

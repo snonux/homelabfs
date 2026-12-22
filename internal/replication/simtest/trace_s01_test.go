@@ -84,12 +84,28 @@ type s01Entry struct {
 	storage snapshot.StorageEntry
 }
 
-type s01Gate struct{ closed, reopened bool }
+// s01Gate stops admission; when stuck it never finishes draining.
+type s01Gate struct{ closed, reopened, stuck bool }
 
-func (g *s01Gate) Close(context.Context, record.UUID) error { g.closed = true; return nil }
+func (g *s01Gate) Close(ctx context.Context, _ record.UUID) error {
+	g.closed = true
+	if g.stuck {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return nil
+}
 func (g *s01Gate) Open(context.Context, record.UUID) error {
 	g.closed, g.reopened = false, true
 	return nil
+}
+
+// s01Barrier drives the barrier of the set: the machine itself, or the
+// admin socket (trace_snapshot_admin_test.go).
+type s01Barrier interface {
+	Request(ctx context.Context, request, allowlist []byte) (admin.SnapshotBarrierStatus, error)
+	Advance(ctx context.Context) (admin.SnapshotBarrierStatus, error)
+	HoldAck(ctx context.Context, ack []byte) (admin.SnapshotBarrierStatus, error)
 }
 
 type s01World struct {
@@ -106,7 +122,9 @@ type s01World struct {
 	gate       *s01Gate
 	pins       *barrier.MemPins
 	log        *barrier.Log
-	m          *barrier.Machine
+	m          s01Barrier
+	opener     func(barrier.Config) s01Barrier // nil opens the machine itself
+	captureErr error                           // a capture that never succeeds
 	ckpt       record.ClosureCheckpoint
 	ckptRaw    []byte
 	cutRef     record.NormalRef
@@ -136,32 +154,54 @@ func TestTraceS01RestoreRoutes(t *testing.T) {
 
 func newS01(t *testing.T, seed uint64) *s01World {
 	t.Helper()
-	keySeed := sha256.Sum256(fmt.Appendf(nil, "s01 seal key %d", seed))
-	s := &s01World{t: t, w: New(t, seed), ctx: t.Context(), root: t.TempDir(), key: ed25519.NewKeyFromSeed(keySeed[:]),
-		set: sim.UUID(seed, "s01/set"), run: sim.UUID(seed, "s01/run"), gate: &s01Gate{}, pins: &barrier.MemPins{}}
+	s := prepareS01(t, New(t, seed))
 	s.write("K1")
 	s.write("K2")
+	s.setup()
+	return s
+}
+
+// prepareS01 is the S01 state around a world, before K1 and K2.
+func prepareS01(t *testing.T, w *World) *s01World {
+	seed := w.Seed
+	keySeed := sha256.Sum256(fmt.Appendf(nil, "s01 seal key %d", seed))
+	return &s01World{t: t, w: w, ctx: t.Context(), root: t.TempDir(), key: ed25519.NewKeyFromSeed(keySeed[:]),
+		set: sim.UUID(seed, "s01/set"), run: sim.UUID(seed, "s01/run"), gate: &s01Gate{}, pins: &barrier.MemPins{}}
+}
+
+// setup writes the live trees and the allowlist and opens the barrier.
+func (s *s01World) setup() {
+	s.t.Helper()
 	s.sync()
 	s.buildAllowlist()
+	s.openLog()
+	s.open()
+}
+
+func (s *s01World) openLog() {
+	s.t.Helper()
 	fsys, err := vfs.NewOS(s.ctx, s.mkdir("N0", "barrier"))
 	if err != nil {
-		t.Fatal(err)
+		s.t.Fatal(err)
 	}
 	if s.log, err = barrier.OpenLog(s.ctx, fsys, "snapshot.log", s.w.Stream(NodeA)); err != nil {
-		t.Fatal(err)
+		s.t.Fatal(err)
 	}
-	s.open()
-	return s
 }
 
 func (s *s01World) open() {
 	s.t.Helper()
 	cfg := barrier.Config{Authority: s.w.Authority, Creator: s.w.Launch(NodeA), Holder: s01Holder, Gate: s.gate,
 		Capture: s01Capture{s}, Pins: s.pins, Now: func() time.Duration { return 0 }}
-	var err error
-	if s.m, err = barrier.Open(s.ctx, s.log, cfg); err != nil {
+	if s.opener != nil {
+		s.m = s.opener(cfg)
+		return
+	}
+	m, err := barrier.Open(s.ctx, s.log, cfg)
+	if err != nil {
 		s.t.Fatal(err)
 	}
+	s.m = m
 }
 
 func (s *s01World) mkdir(parts ...string) string {
@@ -293,6 +333,9 @@ type s01Capture struct{ s *s01World }
 
 func (c s01Capture) Capture(_ context.Context, id record.UUID) (barrier.Capture, error) {
 	s := c.s
+	if s.captureErr != nil {
+		return barrier.Capture{}, s.captureErr
+	}
 	sel := s.w.A.Store.Frontiers().Selected
 	if sel == nil || id != s.w.Authority.Closure {
 		return barrier.Capture{}, errors.New("s01: nothing selected")
@@ -324,13 +367,7 @@ func (s *s01World) inputs() closure.Inputs {
 // copying each listed tree while the barrier holds.
 func (s *s01World) barrier() {
 	s.t.Helper()
-	d := sha256.Sum256(s.allowBytes)
-	req, err := admin.EncodeSnapshotBarrierRequest(admin.SnapshotBarrierRequest{Schema: admin.SnapshotBarrierRequestSchema,
-		Closure: s.w.Authority.Closure.String(), Set: s.set.String(), AllowlistSHA256: hex.EncodeToString(d[:]), PlanSHA256: s.allow.PlanSHA256,
-		ExpectedAuthoritySHA256: hex.EncodeToString(s.w.hash[:]), Kind: "clean", Deadlines: admin.SnapshotDeadlines{GateMS: 15000, CutMS: 15000, HoldMS: 60000}})
-	if err != nil {
-		s.t.Fatal(err)
-	}
+	req := s.request(admin.SnapshotDeadlines{GateMS: 15000, CutMS: 15000, HoldMS: 60000})
 	if _, err := s.m.Request(s.ctx, req, s.allowBytes); err != nil {
 		s.t.Fatal(err)
 	}
@@ -345,6 +382,25 @@ func (s *s01World) barrier() {
 		s.t.Fatalf("not released and reopened: %+v", st)
 	}
 	s.readLog()
+	s.wantSnapshotPins()
+}
+
+// request is the canonical barrier request of the set.
+func (s *s01World) request(deadlines admin.SnapshotDeadlines) []byte {
+	s.t.Helper()
+	d := sha256.Sum256(s.allowBytes)
+	req, err := admin.EncodeSnapshotBarrierRequest(admin.SnapshotBarrierRequest{Schema: admin.SnapshotBarrierRequestSchema,
+		Closure: s.w.Authority.Closure.String(), Set: s.set.String(), AllowlistSHA256: hex.EncodeToString(d[:]), PlanSHA256: s.allow.PlanSHA256,
+		ExpectedAuthoritySHA256: hex.EncodeToString(s.w.hash[:]), Kind: "clean", Deadlines: deadlines})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return req
+}
+
+// wantSnapshotPins: exactly one SNAPSHOT pin per CUT floor.
+func (s *s01World) wantSnapshotPins() {
+	s.t.Helper()
 	for _, p := range s.pins.Pins() {
 		if p.Category != retention.CategorySnapshot || !slices.Contains(s.cut.Floors, snapshot.Floor{Stream: p.Stream, Floor: p.From}) {
 			s.t.Fatalf("pin %+v is not a SNAPSHOT pin at a CUT floor", p)
@@ -360,6 +416,17 @@ func (s *s01World) barrier() {
 // the hold-ack.
 func (s *s01World) snapshotTool(i int, e *s01Entry) admin.SnapshotBarrierStatus {
 	s.t.Helper()
+	s.takeSnapshot(i, e)
+	st, err := s.m.HoldAck(s.ctx, s.holdAck(e))
+	if err != nil {
+		s.t.Fatalf("hold-ack %s: %v", e.allow.Dataset, err)
+	}
+	return st
+}
+
+// takeSnapshot copies e's live tree and publishes its storage entry.
+func (s *s01World) takeSnapshot(i int, e *s01Entry) {
+	s.t.Helper()
 	src := filepath.Join(s.live(e.machine), e.dir)
 	size := s01Copy(s.t, src, s.snapDir(e))
 	e.guid = 7_000_000 + s.w.Seed*100 + uint64(i)
@@ -368,21 +435,22 @@ func (s *s01World) snapshotTool(i int, e *s01Entry) admin.SnapshotBarrierStatus 
 		DatasetGUID: e.allow.DatasetGUID, Snapshot: e.allow.Dataset + "@" + tag, SnapshotGUID: strconv.FormatUint(e.guid, 10), CreateTXG: strconv.Itoa(100 + i),
 		HoldTag: tag, Children: []snapshot.StorageChild{}, EncryptionRoot: e.allow.EncryptionRoot, KeyID: e.allow.KeyID,
 		ReferencedBytes: strconv.FormatInt(size, 10), WrittenBytes: strconv.FormatInt(size, 10)}
+}
+
+// holdAck is the tool's attestation of e's published storage entry.
+func (s *s01World) holdAck(e *s01Entry) []byte {
+	s.t.Helper()
 	digest, err := snapshot.StorageEntryDigest(e.storage)
 	if err != nil {
 		s.t.Fatal(err)
 	}
 	doc, err := admin.EncodeSnapshotHoldAck(admin.SnapshotHoldAckDoc{Schema: admin.SnapshotHoldAckSchema, Set: s.set.String(), Node: e.allow.Node,
 		Dataset: e.allow.Dataset, DatasetGUID: e.allow.DatasetGUID, Snapshot: e.storage.Snapshot, SnapshotGUID: e.storage.SnapshotGUID,
-		CreateTXG: e.storage.CreateTXG, HoldTag: tag, Holder: s01Holder, Children: []admin.SnapshotAckChild{}, EntrySHA256: hex.EncodeToString(digest[:])})
+		CreateTXG: e.storage.CreateTXG, HoldTag: e.storage.HoldTag, Holder: s01Holder, Children: []admin.SnapshotAckChild{}, EntrySHA256: hex.EncodeToString(digest[:])})
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	st, err := s.m.HoldAck(s.ctx, doc)
-	if err != nil {
-		s.t.Fatalf("hold-ack %s: %v", e.allow.Dataset, err)
-	}
-	return st
+	return doc
 }
 
 func (s *s01World) snapDir(e *s01Entry) string {

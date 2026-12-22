@@ -18,8 +18,9 @@
 // at any step boundary resumes without a second capture or an early release,
 // and an interrupted set stays pinned until a kind 26 release.
 //
-// The machine is not wired into the admin server, the serving path or the
-// lab. Gate stands in for the I6-equivalent closure gate, which no merged
-// code implements; Log stands in for A's stream; the predecessor-stream scan
-// of a successor A is not implemented (one Log per closure).
+// Service runs the machine for the admin socket (W10): off by default and
+// built by no daemon command. The serving path and the lab do not use it.
+// Gate stands in for the I6-equivalent closure gate, which no merged code
+// implements; Log stands in for A's stream; the predecessor-stream scan of a
+// successor A is not implemented (one Log per closure).
 package barrier

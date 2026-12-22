@@ -35,6 +35,9 @@ const (
 	RefuseUnknownSet       = "unknown-set"
 	RefuseNoBarrier        = "no-barrier"
 	RefuseMalformed        = "malformed-document"
+	// RefuseStepRunning is the Service's: a step held the machine for the
+	// whole call, or the service is closed; nothing changed.
+	RefuseStepRunning = "step-running"
 )
 
 // MaxPauseMS caps the whole barrier pause (gate + cut + hold).
@@ -48,6 +51,9 @@ type Refusal struct {
 }
 
 func (r *Refusal) Error() string { return "snapshot barrier: " + r.Reason + ": " + r.Detail }
+
+// SnapshotRefusal names the reason to the admin server.
+func (r *Refusal) SnapshotRefusal() string { return r.Reason }
 
 func refuse(reason, format string, args ...any) error {
 	return &Refusal{Reason: reason, Detail: fmt.Sprintf(format, args...)}
@@ -148,6 +154,9 @@ func (m *Machine) Advance(ctx context.Context) (admin.SnapshotBarrierStatus, err
 	}
 	for {
 		done, err := m.step(ctx, a)
+		if m.stepped != nil {
+			m.stepped()
+		}
 		if err != nil || done {
 			if err != nil {
 				return admin.SnapshotBarrierStatus{}, err
@@ -165,10 +174,13 @@ func (m *Machine) step(ctx context.Context, a *active) (bool, error) {
 		if m.expired(a.start, req.GateMS) {
 			return true, m.abort(ctx, a.st, snapshot.ReasonGateTimeout)
 		}
+		// A Close that fails may already have stopped admission: from here on
+		// an abort reopens the gate.
+		a.gated = true
 		if err := m.cfg.Gate.Close(ctx, req.Closure); err != nil {
 			return true, err
 		}
-		a.gated, a.st.step, a.start = true, stepGated, m.cfg.Now()
+		a.st.step, a.start = stepGated, m.cfg.Now()
 		if m.crash(PointGated) {
 			return true, ErrCrash
 		}

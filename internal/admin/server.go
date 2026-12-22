@@ -102,7 +102,11 @@ func (s *Server) handle(c *net.UnixConn) {
 		return
 	}
 	if s.config.Loss != nil || s.config.Emergency != nil {
-		s.handleLossFrame(c, peer)
+		s.handleLossFrame(c, peer, maxLossFrame)
+		return
+	}
+	if s.config.Snapshot != nil {
+		s.handleLossFrame(c, peer, maxSnapshotFrame)
 		return
 	}
 	raw, err := readFrame(c)
@@ -121,12 +125,12 @@ func (s *Server) handle(c *net.UnixConn) {
 	_ = writeFrame(c, response)
 }
 
-// handleLossFrame is handle for a server with Config.Loss (W2) or
-// Config.Emergency (EW1): frames up to maxLossFrame; loss and emergency
-// operations go to their hook, every other request
+// handleLossFrame is handle for a server with Config.Loss (W2),
+// Config.Emergency (EW1) or Config.Snapshot (W10): frames up to limit;
+// loss, emergency and snapshot operations go to their hook, every other request
 // takes the admin1.0 path unchanged, its 16 KiB frame bound included.
-func (s *Server) handleLossFrame(c *net.UnixConn, peer Peer) {
-	raw, err := readFrameLimit(c, maxLossFrame)
+func (s *Server) handleLossFrame(c *net.UnixConn, peer Peer, limit int) {
+	raw, err := readFrameLimit(c, limit)
 	if err != nil {
 		_ = writeFrame(c, Response{Version: protocolVersion, Error: "invalid request frame"})
 		return
@@ -141,6 +145,10 @@ func (s *Server) handleLossFrame(c *net.UnixConn, peer Peer) {
 		_ = writeFrameLimit(c, response, maxLossFrame)
 		return
 	}
+	if response, ok := s.serveSnapshot(ctx, peer, raw); ok {
+		_ = writeFrameLimit(c, response, maxSnapshotFrame)
+		return
+	}
 	if len(raw) > maxFrame {
 		_ = writeFrame(c, Response{Version: protocolVersion, Error: "invalid request frame"})
 		return
@@ -152,10 +160,15 @@ func (s *Server) handleLossFrame(c *net.UnixConn, peer Peer) {
 	}
 	_ = writeFrame(c, s.dispatch(ctx, peer, request))
 }
+
+// authorized admits only the daemon's UID, further restricted by Authorize.
+func (s *Server) authorized(peer Peer, level Level) bool {
+	return peer.UID == uint32(os.Geteuid()) && (s.config.Authorize == nil || s.config.Authorize(peer, level))
+}
 func (s *Server) dispatch(ctx context.Context, peer Peer, r Request) Response {
 	response := Response{Version: protocolVersion}
 	level := s.level(r.Operation)
-	authorized := peer.UID == uint32(os.Geteuid()) && (s.config.Authorize == nil || s.config.Authorize(peer, level))
+	authorized := s.authorized(peer, level)
 	if level == Read {
 		return s.read(ctx, r, authorized)
 	}
