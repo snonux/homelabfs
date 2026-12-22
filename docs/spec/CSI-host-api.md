@@ -91,9 +91,10 @@ checks in order and the wire format.
   Reaching the NFS port is what grants data access, hence
   [the port rules](CSI.md#keeping-pods-off-the-port).
 - **Kubernetes side.** Node and controller services each run under their own
-  service account, with RBAC limited to what the CSI sidecars need (read PVs,
-  PVCs, nodes and CSINode; write events). No workload namespace gets access to
-  the driver's secrets; the certificate is mounted only into the DaemonSet.
+  service account in the driver's own namespace. Neither has any right, because
+  no sidecar needs one ([manifests](CSI-deployment.md#decisions)). The
+  certificate is a file on the guest that only root can read, not a Secret, and
+  no pod mounts it.
 - **Separation.** These credentials are distinct from replication transport,
   etcd and fence broker keys; none grants the rights of another.
 - **Bounds.** One admitted client address with source ports below 1024; 8 connections and, apart from them, 4

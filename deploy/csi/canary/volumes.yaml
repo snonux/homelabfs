@@ -1,0 +1,68 @@
+# Two of the views that can be published today (RW, whole volume: D8).
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: hfs-${RUN_ID}-music-writer
+  labels:
+    homelabfs-run: ${RUN_ID}
+spec:
+  capacity: {storage: 12Mi} # nominal: Kubernetes needs a number, the volume's quota decides
+  volumeMode: Filesystem
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: # no other claim can take it
+    namespace: hfs-${RUN_ID}
+    name: hfs-${RUN_ID}-music-writer
+  csi:
+    driver: csi.homelabfs.buetow.org
+    volumeHandle: ${MUSIC_UUID}/music-writer
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hfs-${RUN_ID}-music-writer
+  namespace: hfs-${RUN_ID}
+  labels:
+    homelabfs-run: ${RUN_ID}
+spec:
+  volumeMode: Filesystem
+  accessModes: [ReadWriteOnce]
+  storageClassName: "" # never a default class
+  volumeName: hfs-${RUN_ID}-music-writer
+  resources:
+    requests: {storage: 12Mi}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: hfs-${RUN_ID}-sync-data
+  labels:
+    homelabfs-run: ${RUN_ID}
+spec:
+  capacity: {storage: 12Mi} # nominal: Kubernetes needs a number, the volume's quota decides
+  volumeMode: Filesystem
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: # no other claim can take it
+    namespace: hfs-${RUN_ID}
+    name: hfs-${RUN_ID}-sync-data
+  csi:
+    driver: csi.homelabfs.buetow.org
+    volumeHandle: ${SYNC_DATA_UUID}/sync-data
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hfs-${RUN_ID}-sync-data
+  namespace: hfs-${RUN_ID}
+  labels:
+    homelabfs-run: ${RUN_ID}
+spec:
+  volumeMode: Filesystem
+  accessModes: [ReadWriteOnce]
+  storageClassName: "" # never a default class
+  volumeName: hfs-${RUN_ID}-sync-data
+  resources:
+    requests: {storage: 12Mi}
