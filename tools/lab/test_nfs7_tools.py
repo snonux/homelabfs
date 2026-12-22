@@ -4,7 +4,7 @@ docs/lab/NFS7-window-plan.md sections 4, 5 and 5a. Nothing here contacts a
 host: each tool is fed on stdin, as the driver feeds it over ssh, with its
 `ROOT=` line pointed at a temporary tree, and every system command it calls
 (vm, sysrc, sha256, ifconfig, sysctl, pfctl, nmcli, nft, dnf, rpm, ip, ping,
-nc, daemon, sockstat, nsenter, unshare, mount, umount, homelabfs) is a fake
+socat, daemon, sockstat, nsenter, unshare, mount, umount, homelabfs) is a fake
 on PATH that logs its call. Covered: every dry run (prints, changes
 nothing), every refusal the plan names, journal resume after an apply that
 was cut short, the mount pin, and the f3 side of the hard-mount watchdog
@@ -384,7 +384,7 @@ esac''',
 "list chain inet hfsnfs7 out") sed "s/@DROPS@/$(cat "$FAKE/drops")/" "$FAKE/nft-out" ;;
 esac''',
     'ping': LOG + 'exit 0',
-    'nc': LOG + 'cp "$FAKE/drops-probed" "$FAKE/drops"; exit 1',
+    'socat': LOG + 'cp "$FAKE/drops-probed" "$FAKE/drops"; exit 1',
     'timeout': 'shift; exec "$@"',
     'findmnt': 'exit 0',
 }

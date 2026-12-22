@@ -434,7 +434,7 @@ Rocky, and in this window no guest runs with Rocky at all.
   base chain with a priority below -300 (else STOP); `ping -c 3
   172.31.254.1` answers; `ip route get 172.31.254.1` uses the new
   interface; default route unchanged; a probe from an unreserved port
-  (`nc -p 40000 -w 3 172.31.254.1 32049`) fails and the `out` drop
+  (`socat`, source port 40000, 3 s) fails and the `out` drop
   counter rises (the table is reached). No network-namespace probe of the
   forward path: a named namespace on Rocky would trip the iormesh check;
   priority -300 is the proof, and W0's `ip_forward` and k3s state are

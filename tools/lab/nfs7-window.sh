@@ -555,7 +555,7 @@ done'
 # logs, rounded up to 2 GiB; Rocky holds only the run directory (client
 # script, journals, mount points; the data are on f3's volumes): 4 volume
 # sizes, 256 MiB.
-ROCKY_TOOLS='awk cat chmod cut date df dnf findmnt grep id install ip lsinitrd mkdir mktemp mount nc needs-restarting nft nmcli nsenter ping python3 readlink realpath rm rpm sed setsid sha256sum sleep sort ss stat systemctl systemd-inhibit tail tee timeout tr udevadm umount uname unshare wc who'
+ROCKY_TOOLS='awk cat chmod cut date df dnf findmnt grep id install ip lsinitrd mkdir mktemp mount needs-restarting nft nmcli nsenter ping python3 readlink realpath rm rpm sed setsid sha256sum sleep socat sort ss stat systemctl systemd-inhibit tail tee timeout tr udevadm umount uname unshare wc who'
 F3_TOOLS='awk cat chmod cp cut daemon date df diff grep head ifconfig mkdir pfctl ps realpath rm sed sha256 sleep sockstat sort swapinfo sysctl sysrc tail touch tr uuidgen vm zfs zrepl'
 PY_MODULES='argparse errno fcntl hashlib json mmap os sqlite3 sys time'
 ROCKY_MIN_FREE=268435456
@@ -1007,7 +1007,7 @@ missing = [s for s in want if s not in secs]
 if missing:
     print("no section(s) %s in the read (fail closed)" % ", ".join(missing))
     sys.exit(1)
-why = {"nc": "W5c drop-counter probe (prep-net)", "ping": "W5c reach check (prep-net)",
+why = {"socat": "W5c drop-counter probe (prep-net)", "ping": "W5c reach check (prep-net)",
        "python3": "W6-W8 workloads (nfs7-client.py)", "unshare": "the namespace holder (nfs7-client.sh ns-up)",
        "nsenter": "every client call in the namespace", "setsid": "the namespace holder",
        "systemd-inhibit": "the namespace holder", "timeout": "bounded client and probe calls",

@@ -348,7 +348,9 @@ prep_net_verify() {
 	grep -q "dev $ifname " <<<"$(ip route get "$F3")" || fail "route to $F3 does not use $ifname"
 	grep -q "dev $ifname" <<<"$(ip route show default)" && fail "default route uses $ifname"
 	before=$(out_drops)
-	if timeout 10 nc -p 40000 -w 3 "$F3" "$PORT" </dev/null; then
+	# socat, because Rocky has no nc (fill r7's W0). Exit 0 means connected.
+	# Any other exit, a broken probe included, must also raise the counter.
+	if timeout 10 socat -u OPEN:/dev/null "TCP4:$F3:$PORT,sourceport=40000,connect-timeout=3"; then
 		fail "a connection from unreserved port 40000 reached $F3:$PORT"
 	fi
 	after=$(out_drops)

@@ -394,7 +394,7 @@ class W0Tools(unittest.TestCase):
     def test_the_reviewers_items_are_read(self):
         """Round 2's list, and the sweep of the step scripts."""
         rocky, f3, mods = fx.tool_list('ROCKY_TOOLS'), fx.tool_list('F3_TOOLS'), fx.tool_list('PY_MODULES')
-        for c in ('nc', 'python3', 'unshare', 'nsenter', 'setsid', 'systemd-inhibit', 'timeout', 'ping', 'realpath', 'df',
+        for c in ('socat', 'python3', 'unshare', 'nsenter', 'setsid', 'systemd-inhibit', 'timeout', 'ping', 'realpath', 'df',
                   'dnf', 'needs-restarting', 'lsinitrd', 'udevadm', 'nft', 'nmcli', 'sha256sum', 'mount', 'umount', 'ss'):
             self.assertIn(c, rocky)
         for c in ('daemon', 'uuidgen', 'sha256', 'sockstat', 'swapinfo', 'pfctl', 'sysrc', 'vm', 'zfs', 'zrepl', 'df', 'realpath'):
