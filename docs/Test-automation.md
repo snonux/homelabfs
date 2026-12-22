@@ -129,6 +129,25 @@ native reads, whose backoff applies in every build. Measured 2026-12-06,
   asserted in every build, and plain `go test` (or `HFS_RACE_FULL=1` under
   `-race`) still asserts the measured budget.
 
+Task kb5 did the same for `internal/fencebroker`.
+`TestNoSingleFileChangePermitsMore` removes, swaps and rolls back every single
+broker record at every recorded state (125 states, 36,627 changes, 22 questions
+each). The whole table runs in plain `go test`, which fails if a state or change
+goes missing, so **a change to this package needs the plain run as well as
+`-race`**. A race run compares only the six states after an answer, in memory
+and over files, and logs how many it skipped: the broker answers one call at a
+time, so the table proves record rules, not freedom from data races.
+
+```sh
+go test -count=1 -run '^TestNoSingleFileChangePermitsMore$' -v ./internal/fencebroker
+HFS_RACE_FULL=1 go test -race -count=1 -timeout 55m ./internal/fencebroker   # whole table
+```
+
+Measured 2026-12-22 on 4 CPUs, whole package: `-race` 14 s, and 44 s beside 12
+busy processes (before: 90 s alone, 325-334 s beside other work); plain 13 s;
+`HFS_RACE_FULL=1` 59 s. Questions that only read share one broker and no store
+is copied, which is most of the gain and drops nothing.
+
 ## One full `-race` run per change (task 445)
 
 Measured `-race` times of the two slowest packages:
