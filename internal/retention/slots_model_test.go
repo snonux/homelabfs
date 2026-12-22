@@ -315,7 +315,7 @@ func (m *slotModel) drain() {
 
 func (m *slotModel) switchOn() {
 	m.t.Helper()
-	if err := m.src.ReserveRelease(m.ctx); err != nil {
+	if err := m.src.ReserveRelease(m.ctx, []record.UUID{}); err != nil {
 		m.t.Fatal(err)
 	}
 	m.reserve = true

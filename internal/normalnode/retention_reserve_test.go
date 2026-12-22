@@ -3,10 +3,13 @@ package normalnode
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
+	"path/filepath"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/replication/sequencer"
 )
 
 // The reviewer's first probe (review ib5, B1): the checkpoint lists a grant as
@@ -14,7 +17,7 @@ import (
 // before that. Retention is switched on inside the reserve; the choice must
 // still be taken, and then the stream is trimmed.
 func TestRetentionChoiceResolvesGrantInsideReserve(t *testing.T) {
-	limit := segment.OriginLimits{Instance: segment.Limits{Segments: 20, Bytes: 64 << 10}, Instances: 2}
+	limit := segment.OriginLimits{Instance: segment.Limits{Segments: 26, Bytes: 64 << 10}, Instances: 2}
 	f := newGCFixtureLimits(t, 30, 29, limit)
 	var chosen bool // guarded by the lease holder's lock
 	var grant record.NormalRef
@@ -62,4 +65,65 @@ func TestRetentionChoiceResolvesGrantInsideReserve(t *testing.T) {
 	if o, _ := n.RetentionObservation(); o.Reserve.Full || o.Reserve != f.src.Reserve() {
 		t.Fatalf("reserve %+v after the trim", o.Reserve)
 	}
+}
+
+// The peers follow the installed authority: none installed, a failed install
+// included, means unknown and no new work; every install names them anew
+// (review round 3, B1).
+func TestRetentionPeersFollowAuthority(t *testing.T) {
+	f := newGCFixture(t, 8, 7)
+	cfg, _ := setup(t)
+	cfg.Replication = f.config(t)
+	cfg.Replication.AuthorityFile = filepath.Join(t.TempDir(), "not-installed")
+	n, err := Start(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = n.Close() })
+	reserve := func() segment.ReserveState {
+		o, _ := n.RetentionObservation()
+		return o.Reserve
+	}
+	if st := reserve(); !st.PeersUnknown || !st.Full {
+		t.Fatalf("no authority: %+v", st)
+	}
+	f.append.Lock()
+	err = f.appendOne()
+	f.append.Unlock()
+	if !errors.Is(err, segment.ErrNoRoom) {
+		t.Fatalf("new work without an authority: %v", err)
+	}
+	a := testAuthorityValue()
+	if err := n.repl.Install(a); err != nil {
+		t.Fatal(err)
+	}
+	if st := reserve(); st.PeersUnknown || st.Full || st.Peers != 2 || st.Checkpoints != 8 {
+		t.Fatalf("installed: %+v", st)
+	}
+	f.write(1)
+	a.Admitted = append(a.Admitted, id(5))
+	if err := n.repl.Install(a); err != nil {
+		t.Fatal(err)
+	}
+	if st := reserve(); st.Peers != 3 || st.Checkpoints != 12 {
+		t.Fatalf("a node joined S: %+v", st)
+	}
+	a.Sequencer = n.repl.local // this node serves reads now
+	if err := n.repl.Install(a); err != nil {
+		t.Fatal(err)
+	}
+	broken := ReadSourceFunc(func(record.NormalAuthority) (sequencer.ReadConfig, error) {
+		return sequencer.ReadConfig{}, errInjected
+	})
+	unknown := func(what string, err error) {
+		t.Helper()
+		if st := reserve(); !errors.Is(err, errInjected) || !st.PeersUnknown || !st.Full {
+			t.Fatalf("%s: %v, %+v", what, err, st)
+		}
+	}
+	unknown("attached reads fail", n.repl.AttachReads(broken))
+	if err := n.repl.Install(testAuthorityValue()); err != nil || reserve().PeersUnknown {
+		t.Fatalf("installed again: %v, %+v", err, reserve())
+	}
+	unknown("install fails", n.repl.Install(a))
 }

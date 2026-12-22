@@ -37,6 +37,12 @@ type fullModel struct {
 	clock  time.Time
 	nodes  []*fullNode
 	lease  int
+	cut    [2]*fullNode // these two do not reach each other
+}
+
+// reserveFor turns the reserve on for self's stream among nodes 2 to 4.
+func reserveFor(src *segment.OriginSource, self record.UUID) error {
+	return src.ReserveRelease(context.Background(), peersOf(deliveryAuthority(), self))
 }
 
 func newFullModel(t *testing.T, limits segment.OriginLimits) *fullModel {
@@ -62,7 +68,7 @@ func (m *fullModel) open(n *fullNode) {
 	if n.src, err = segment.OpenRollingOriginSource(ctx, n.disk, deliveryStream(n.id), m.limits); err != nil {
 		m.t.Fatal(err)
 	}
-	if err := n.src.ReserveRelease(ctx); err != nil {
+	if err := reserveFor(n.src, n.id); err != nil {
 		m.t.Fatal(err)
 	}
 	n.rcv, err = receiver.Open(ctx, receiver.Config{Backend: n.disk, Self: n.self, Authority: deliveryAuthority(), Volume: id(13),
@@ -103,7 +109,7 @@ func (m *fullModel) write(n *fullNode) bool {
 func (m *fullModel) deliver(from, to *fullNode, most int) {
 	m.t.Helper()
 	ctx := context.Background()
-	if from.away || to.away {
+	if from.away || to.away || m.cut == [2]*fullNode{from, to} || m.cut == [2]*fullNode{to, from} {
 		return
 	}
 	need, err := to.rcv.Need(ctx, deliveryStream(from.id))
@@ -318,7 +324,9 @@ func TestFullStreamModel(t *testing.T) {
 			t.Parallel()
 			r := rand.New(rand.NewPCG(seed, 5))
 			m := newFullModel(t, fullLimits)
-			m.round()
+			if seed%2 == 0 { // the others know no checkpoint of each other yet
+				m.round()
+			}
 			restarts := 0
 			for step := range 500 {
 				n, to := m.nodes[r.IntN(3)], m.nodes[r.IntN(3)]

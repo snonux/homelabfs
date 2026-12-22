@@ -89,7 +89,7 @@ func (l *lab) openKept(b segment.Backend, trims bool, left ...record.UUID) error
 		return err
 	}
 	if trims {
-		if err := own.ReserveRelease(ctx); err != nil {
+		if err := own.ReserveRelease(ctx, []record.UUID{}); err != nil {
 			l.t.Fatal(err)
 		}
 	}

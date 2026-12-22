@@ -130,13 +130,13 @@ func (f *gcFixture) fillUp() {
 // without retention keeps no reserve (task ib5).
 func TestRetentionTrimsFullStream(t *testing.T) {
 	limit := gcLimits
-	limit.Instances = 4
+	limit.Instances = 7 // 21 frames: 8 for checkpoints of two peers, 3 for releases
 	f := newGCFixtureLimits(t, 8, 7, limit)
 	f.setOffline(true) // no trim before the stream is full
 	n := f.start(t)
 	f.fillUp()
-	if next := nextSeq(f.src); next != 10 {
-		t.Fatalf("creator stopped at %d, want 10", next)
+	if next := nextSeq(f.src); next != 11 {
+		t.Fatalf("creator stopped at %d, want 11", next)
 	}
 	f.setOffline(false)
 	waitGC(t, n, func(o RetentionObservation) bool { return o.Trims == 1 })
@@ -157,8 +157,8 @@ func TestRetentionTrimsFullStream(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = n.Close() })
 	f.fillUp()
-	if next := nextSeq(f.src); next != 13 {
-		t.Fatalf("without retention the creator stopped at %d, want 13", next)
+	if next := nextSeq(f.src); next != 22 {
+		t.Fatalf("without retention the creator stopped at %d, want 22", next)
 	}
 }
 

@@ -39,27 +39,29 @@ var ErrNoRoom = fmt.Errorf("origin source: no room for the frame, nothing writte
 //     the checkpoint room and one release frame;
 //   - every other frame leaves that and releaseRoomFrames release frames, or
 //     as many as one instance holds. A grant counts all its later frames;
-//   - a receiver checkpoint refused so may still use the room of its foreign
-//     stream (checkpointRoom).
+//   - a receiver checkpoint refused so may still use the room of its origin
+//     (checkpointRoom). It is held for each of peers from the start on, before
+//     that has a checkpoint here; see ExpectPeers.
 //
 // It reads the retained stream to count the slots that are already open. In a
 // stream that has no room for them it still turns on, and Reserve reports
 // Short. It lasts for the lifetime of s, a Reopen included, and is off by
 // default. A source is refused with ErrLimit when it could stay full for good:
-// one of a single instance, which never seals; one of two when the release
-// frames need the whole second one, so that new work stops before the first is
+// one whose instances are too few or too small for the release frames and the
+// checkpoints of peers, so that new work stops before the first instance is
 // sealed; and one whose instances do not hold two release frames, where each
 // release seals the one before and so needs yet another.
-func (s *OriginSource) ReserveRelease(ctx context.Context) error {
+func (s *OriginSource) ReserveRelease(ctx context.Context, peers []record.UUID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.err != nil {
 		return s.err
 	}
-	if s.instances < 2 || s.limit.Segments < 2 || s.limit.Bytes < 2*ReleaseRoomBytes || s.instances == 2 && s.withheld() == uint64(s.limit.Segments) {
+	listed := peerSet(s.stream.Origin, peers)
+	if s.limit.Segments < 2 || s.limit.Bytes < 2*ReleaseRoomBytes || !s.holdsCheckpoints(len(listed)) {
 		return ErrLimit
 	}
-	slots, foreign := map[record.NormalRef]openSlot{}, map[record.OriginStream]foreignStream{}
+	slots, covered := map[record.NormalRef]openSlot{}, map[record.UUID]coveredOrigin{}
 	for n := s.first; n < s.next; n++ {
 		data, err := s.readFrame(ctx, n)
 		if err != nil {
@@ -70,11 +72,11 @@ func (s *OriginSource) ReserveRelease(ctx context.Context) error {
 			return err
 		}
 		f.note(slots)
-		if about, ok := s.covers(f); ok {
-			foreign[about] = foreignStream{last: n}
+		if o, ok := s.covers(f); ok {
+			covered[o] = coveredOrigin{last: n}
 		}
 	}
-	s.slots, s.foreign, s.reserve = slots, foreign, true
+	s.slots, s.covered, s.peers, s.reserve = slots, covered, listed, true
 	return nil
 }
 
@@ -129,14 +131,26 @@ func (s *OriginSource) Admits(data []byte) error {
 // always leave room for a grant of SlotFrameOverhead bytes, however much is
 // trimmed; a larger grant, or an announced one, can need more. Withheld is the
 // number of frames that new work can never use, never 0 while the reserve is
-// on. Checkpoints is the number of receiver checkpoints held back on top, and
-// NoCheckpoints says that the limits are too small to hold back any.
+// on. Checkpoints is the number of receiver checkpoints held back on top, for
+// Peers origins that the caller named and Unlisted other ones that have a
+// checkpoint here: an origin that left, or a set of peers that is out of date.
+//
+// Three states refuse all new work (Full) and do not end by a trim alone.
+// PeersUnknown: nobody named the peers yet. NoCheckpoints: the limits are too
+// small for the checkpoints of that many origins, so the stream might never be
+// trimmed again; it needs a higher bound. Spent: not even one more checkpoint
+// fits before the last release frame, which takes many restarts of a full node
+// without a trim between them. It ends when the other nodes discharge this
+// stream's release; when they are Spent too, only a higher bound helps.
 type ReserveState struct {
 	Open, Owed            int
 	Full, Short, TooSmall bool
 	Withheld              uint64
 	Checkpoints           int
+	Peers, Unlisted       int
+	PeersUnknown          bool
 	NoCheckpoints         bool
+	Spent                 bool
 }
 
 // Reserve returns the state of the reserve; zero while it is off.
@@ -152,10 +166,11 @@ func (s *OriginSource) Reserve() ReserveState {
 	// After every trim the open instance is left, at most full, with nothing
 	// owed. A grant needs its own frame and four larger ones behind it.
 	grant := demand{5, 9 * SlotFrameOverhead, 2 * SlotFrameOverhead}.and(room)
-	return ReserveState{Open: len(s.slots) + s.expected, Owed: owed.frames, Full: !s.takes(ReleaseRoomBytes, owed.and(room)),
+	return ReserveState{Open: len(s.slots) + s.expected, Owed: owed.frames, Full: s.closed(slotFrame{}) || !s.takes(ReleaseRoomBytes, owed.and(room)),
 		Short:    !owed.and(releaseFrames(1)).fits(s, seals, count, used),
 		TooSmall: 1+grant.fresh(s.limit) > uint64(s.instances), Withheld: s.withheld(),
-		Checkpoints: checkpoints.frames, NoCheckpoints: !s.holdsCheckpoints(len(s.foreign))}
+		Checkpoints: checkpoints.frames, Peers: len(s.peers), Unlisted: s.unlisted(), PeersUnknown: s.peers == nil,
+		NoCheckpoints: !s.holdsCheckpoints(s.checkpointOrigins(slotFrame{})), Spent: !s.leavesRelease(CheckpointRoomBytes)}
 }
 
 // withheld is how many frames of the last instance new work never gets.
@@ -179,7 +194,7 @@ func (s *OriginSource) admit(data []byte, spooled bool) (slotFrame, error) {
 	if s.counted(f) {
 		return f, nil
 	}
-	keep := s.owed()
+	keep, closed := s.owed(), false
 	switch {
 	case spooled:
 		// A release frees an instance, so a stream that is Short takes it.
@@ -189,9 +204,9 @@ func (s *OriginSource) admit(data []byte, spooled bool) (slotFrame, error) {
 	case f.finishes:
 		keep = keep.and(f.opened()).and(s.checkpointRoom(f)).and(releaseFrames(1))
 	default:
-		keep = keep.and(f.opened()).and(s.checkpointRoom(f)).and(s.releaseRoom())
+		keep, closed = keep.and(f.opened()).and(s.checkpointRoom(f)).and(s.releaseRoom()), s.closed(f)
 	}
-	if !s.takes(int64(len(data)), keep) {
+	if closed || !s.takes(int64(len(data)), keep) {
 		if f.heldBack = s.takesCheckpoint(f); !f.heldBack {
 			return f, ErrNoRoom
 		}

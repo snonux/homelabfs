@@ -50,7 +50,7 @@ func roomFixture(t *testing.T, instances int) (*anchorFixture, *OriginSource) {
 	f := newAnchorFixture(t)
 	f.limit = OriginLimits{Instance: Limits{Segments: 24, Bytes: 1 << 20}, Instances: instances}
 	s := f.mustOpen(t)
-	if err := s.ReserveRelease(f.ctx); err != nil {
+	if err := s.ReserveRelease(f.ctx, []record.UUID{}); err != nil {
 		t.Fatal(err)
 	}
 	return f, s
@@ -140,8 +140,8 @@ func TestCheckpointRoomRenewedByTrim(t *testing.T) {
 	if err := s.Reopen(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.foreign) != 1 || s.Reserve().Checkpoints != checkpointRoomFrames {
-		t.Fatalf("%+v, %d foreign streams", s.Reserve(), len(s.foreign))
+	if len(s.covered) != 1 || s.Reserve().Checkpoints != checkpointRoomFrames {
+		t.Fatalf("%+v, %d foreign streams", s.Reserve(), len(s.covered))
 	}
 	f.fill(t, s)
 	if err := f.checkpoint(t, s, a); err != nil {
@@ -157,7 +157,7 @@ func TestCheckpointRoomAfterRestart(t *testing.T) {
 	}
 	stop := f.fill(t, s)
 	s = f.mustOpen(t)
-	if err := s.ReserveRelease(f.ctx); err != nil {
+	if err := s.ReserveRelease(f.ctx, []record.UUID{}); err != nil {
 		t.Fatal(err)
 	}
 	if n := f.fill(t, s); n != stop {
@@ -168,30 +168,100 @@ func TestCheckpointRoomAfterRestart(t *testing.T) {
 	}
 }
 
-// Where the room would keep new work from ever sealing an instance, none is
-// held back: the stream says so, and can still be trimmed.
+// More origins than the limits allow: the first checkpoint of one that nobody
+// named is refused, and a set of peers that large stops new work, visibly. The
+// origins that have room keep it.
 func TestCheckpointRoomNeedsLargeEnoughLimits(t *testing.T) {
 	f, s := roomFixture(t, 2)
 	if err := f.checkpoint(t, s, id(41)); err != nil {
 		t.Fatal(err)
 	}
-	if st := s.Reserve(); st.NoCheckpoints || st.Checkpoints != checkpointRoomFrames {
+	if err := f.checkpoint(t, s, id(42)); err == nil {
+		t.Fatal("took a second origin that the limits have no room for")
+	}
+	if st := s.Reserve(); st.NoCheckpoints || st.Full || st.Checkpoints != checkpointRoomFrames || st.Unlisted != 1 {
 		t.Fatalf("%+v", st)
 	}
-	for _, o := range []byte{42, 43} {
+	s.ExpectPeers([]record.UUID{id(41), id(42)})
+	if st := s.Reserve(); !st.NoCheckpoints || !st.Full || st.Peers != 2 || st.Unlisted != 0 {
+		t.Fatalf("%+v", st)
+	}
+	if n := s.next; f.fill(t, s) != n {
+		t.Fatal("new work taken")
+	}
+	for _, o := range []byte{41, 42} {
 		if err := f.checkpoint(t, s, id(o)); err != nil {
-			t.Fatal(err)
+			t.Fatalf("checkpoint of %d: %v", o, err)
 		}
 	}
-	if st := s.Reserve(); !st.NoCheckpoints || st.Checkpoints != 0 {
+	if err := f.mustOpen(t).ReserveRelease(f.ctx, []record.UUID{id(41), id(42)}); !errors.Is(err, ErrLimit) {
+		t.Fatalf("start with too many peers: %v", err)
+	}
+	s.ExpectPeers([]record.UUID{id(41)})
+	if st := s.Reserve(); !st.NoCheckpoints || st.Unlisted != 1 {
+		t.Fatalf("a peer that left still has its checkpoint here: %+v", st)
+	}
+}
+
+// Room for a peer is there before its first checkpoint, which may use it; an
+// origin that nobody named gets none. While the peers are unknown, and after
+// they grew beyond the room that is left, new work waits.
+func TestCheckpointRoomOfPeers(t *testing.T) {
+	f, s := roomFixture(t, 3)
+	self, a, b := s.stream.Origin, id(41), id(42)
+	s.ExpectPeers([]record.UUID{self, a, a})
+	if st := s.Reserve(); st.Peers != 1 || st.Checkpoints != checkpointRoomFrames || st.PeersUnknown {
 		t.Fatalf("%+v", st)
 	}
-	f.fill(t, s)
-	if len(s.sealed) != 1 {
-		t.Fatal("full without a sealed instance")
+	if stop, want := f.fill(t, s), uint64(3*24-releaseRoomFrames-checkpointRoomFrames+1); stop != want {
+		t.Fatalf("new work stops at %d, want %d", stop, want)
 	}
-	if err := f.checkpoint(t, s, id(41)); err == nil {
-		t.Fatal("checkpoint taken without its room")
+	for i := range checkpointRoomFrames {
+		if err := f.checkpoint(t, s, a); err != nil {
+			t.Fatalf("checkpoint %d: %v", i, err)
+		}
+	}
+	for _, o := range []record.UUID{a, b} {
+		if err := f.checkpoint(t, s, o); err == nil {
+			t.Fatal("took more than its room, or that of an unnamed origin")
+		}
+	}
+	f.trimFirst(t, s)
+	if err := s.Reopen(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.fill(t, s)
+	s.ExpectPeers([]record.UUID{a, b})
+	if st := s.Reserve(); !st.Full || st.NoCheckpoints || st.Checkpoints != 2*checkpointRoomFrames {
+		t.Fatalf("a second peer: %+v", st)
+	}
+	if err := f.checkpoint(t, s, b); err != nil {
+		t.Fatalf("first checkpoint of a new peer: %v", err)
+	}
+}
+
+// While the peers are unknown there is no new work, and an origin that nobody
+// named gets no room; one that has a checkpoint here keeps its own.
+func TestCheckpointRoomUnknownPeers(t *testing.T) {
+	f, s := roomFixture(t, 3)
+	a, b, c := id(41), id(42), id(43)
+	s.ExpectPeers([]record.UUID{a})
+	if err := f.checkpoint(t, s, a); err != nil {
+		t.Fatal(err)
+	}
+	s.ExpectPeers(nil)
+	if st := s.Reserve(); !st.PeersUnknown || !st.Full {
+		t.Fatalf("%+v", st)
+	}
+	if n := s.next; f.fill(t, s) != n || f.checkpoint(t, s, c) == nil {
+		t.Fatal("took work while the peers are unknown")
+	}
+	if err := f.checkpoint(t, s, a); err != nil {
+		t.Fatalf("checkpoint of an origin known from the stream: %v", err)
+	}
+	s.ExpectPeers([]record.UUID{a, b})
+	if n := s.next; f.fill(t, s) == n {
+		t.Fatal("no new work after the peers were named")
 	}
 }
 
@@ -216,8 +286,8 @@ func TestCheckpointRoomComesAfterOwed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := f.checkpoint(t, s, id(41)); err == nil || len(s.foreign) != 0 {
-		t.Fatalf("%v, %d", err, len(s.foreign))
+	if err := f.checkpoint(t, s, id(41)); err == nil || len(s.covered) != 0 {
+		t.Fatalf("%v, %d", err, len(s.covered))
 	}
 }
 
@@ -232,7 +302,7 @@ func TestCheckpointRoomIsNeverOvercommitted(t *testing.T) {
 		f := newAnchorFixture(t)
 		f.limit = OriginLimits{Instance: Limits{Segments: 24}, Instances: 8} // 64 MiB: an announced grant fits
 		s := f.mustOpen(t)
-		if err := s.ReserveRelease(f.ctx); err != nil {
+		if err := s.ReserveRelease(f.ctx, []record.UUID{}); err != nil {
 			t.Fatal(err)
 		}
 		for s.next < used {
@@ -278,7 +348,7 @@ func TestCheckpointRoomLeavesReleaseAfterRestarts(t *testing.T) {
 			t.Fatalf("%d in one lifetime", took)
 		}
 		s = f.mustOpen(t)
-		if err := s.ReserveRelease(f.ctx); err != nil {
+		if err := s.ReserveRelease(f.ctx, []record.UUID{}); err != nil {
 			t.Fatal(err)
 		}
 	}

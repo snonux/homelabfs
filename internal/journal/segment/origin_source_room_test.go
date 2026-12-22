@@ -103,7 +103,7 @@ func TestTornSourceIsNotFull(t *testing.T) {
 		f.limit.Instances = 2
 		s := f.mustOpen(t)
 		f.append(t, s, 1, last)
-		if err := s.ReserveRelease(f.ctx); err == nil {
+		if err := s.ReserveRelease(f.ctx, []record.UUID{}); err == nil {
 			t.Fatal("two instances of three frames cannot keep room")
 		}
 		torn := errors.New("torn")

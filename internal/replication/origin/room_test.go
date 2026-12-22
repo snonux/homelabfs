@@ -115,7 +115,7 @@ func TestReserveLetsOpenOperationFinish(t *testing.T) {
 	if _, err := w.o.Submit(ctx, w.request(0xad)); err != nil {
 		t.Fatal(err)
 	}
-	if err := src.ReserveRelease(ctx); err != nil {
+	if err := src.ReserveRelease(ctx, []record.UUID{}); err != nil {
 		t.Fatal(err)
 	}
 	before := src.Reserve()
@@ -144,7 +144,7 @@ func TestReserveLetsOpenOperationFinish(t *testing.T) {
 // that was admitted finishes, however many wait at once.
 func TestSubmitReservesTheWholeOperation(t *testing.T) {
 	w, src := roomWorld(t, 1)
-	if err := src.ReserveRelease(ctx); err != nil {
+	if err := src.ReserveRelease(ctx, []record.UUID{}); err != nil {
 		t.Fatal(err)
 	}
 	var ops []byte
@@ -323,7 +323,7 @@ func TestSubmitBarrierNeedsRoom(t *testing.T) {
 // origin, for a real stream too.
 func TestSubmitBarrierAsksRealSource(t *testing.T) {
 	w, src := roomWorld(t, 5)
-	if err := src.ReserveRelease(ctx); err != nil {
+	if err := src.ReserveRelease(ctx, []record.UUID{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := w.o.SubmitBarrier(ctx, uid(0xb1), FileSync); err != nil {

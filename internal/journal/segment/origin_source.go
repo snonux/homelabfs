@@ -43,8 +43,9 @@ type OriginSource struct {
 	partial    bool // see Remnant
 	reserve    bool // see ReserveRelease
 	slots      map[record.NormalRef]openSlot
-	expected   int                                   // see ExpectGrants
-	foreign    map[record.OriginStream]foreignStream // see checkpointRoom
+	expected   int                           // see ExpectGrants
+	covered    map[record.UUID]coveredOrigin // see checkpointRoom
+	peers      map[record.UUID]bool          // nil: unknown; see ExpectPeers
 	sealed     []originSeal
 	openFirst  uint64
 	openBytes  int64
