@@ -340,7 +340,7 @@ value layout.
 ## Publication claims (qa5)
 
 Status: implemented by task `qa5` in `internal/csirecord`
-(`claim.go`, `etcd.go`), 2026-12-22, for etcd and memory, without a caller.
+(`claim.go`, `etcd.go`), 2026-12-22, for etcd and memory. No daemon calls it yet.
 Decided under Paul's standing rule. [CSI](CSI.md#rwo-exclusivity-and-the-old-guest)
 says when a claim may move; this section fixes the key and its bytes.
 
@@ -378,6 +378,12 @@ hyphenated lowercase UUID strings. Fields in order:
   for every key here, with all publications stopped.
 - **No serving authority.** A claim excludes other workers' RW stages. It says
   nothing about ownership, takeover or the right to serve.
+- **Through the host API** (`ra5`, [CSI](CSI-host-api.md)). A worker's node
+  service never reaches etcd. For a view in its allowlist it can read `Worker`,
+  `Stage` and the number of `Unproven` entries of
+  `/homelabfs/v1/clusters/<cluster-uuid>/claims/<volume-uuid>`, and change the key
+  only by staging or unstaging at its own host. No operation provisions,
+  moves or clears a claim.
 
 ## Reads, notifications and simulation
 

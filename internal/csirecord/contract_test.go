@@ -33,7 +33,7 @@ func testCompareAndSet(t *testing.T, c ClaimStore) {
 	_, err := ReadClaim(ctx, c, volA)
 	want(t, err, ErrNoClaim, "absent claim")
 	x, _ := newHost(t, c, "r0", 2)
-	_, err = x.Stage(ctx, stageReq(volA, boot1, auth(102, 1)))
+	_, err = x.stage(ctx, stageReq(volA, boot1, auth(102, 1)))
 	want(t, err, ErrNoClaim, "a missing key is not a free claim")
 	if len(x.Stages()) != 0 {
 		t.Fatal("refused stage left a record")
@@ -59,7 +59,7 @@ func testMoveOnlyAfterRelease(t *testing.T, c ClaimStore) {
 	ax, ay := auth(102, 1), auth(103, 1)
 	s := mustStage(t, x, stageReq(volA, boot1, ax))
 	for range 5 { // Repetition and X's silence never move it.
-		_, err := y.Stage(ctx, stageReq(volA, boot2, ay))
+		_, err := y.stage(ctx, stageReq(volA, boot2, ay))
 		want(t, err, ErrClaimHeld, "second worker")
 	}
 	if len(y.Stages()) != 0 {
@@ -68,7 +68,7 @@ func testMoveOnlyAfterRelease(t *testing.T, c ClaimStore) {
 	// The front end is not revoked: the claim stays.
 	open := errors.New("front end still open")
 	want(t, x.Unstage(ctx, ref(volA, s), ax, func(context.Context) error { return open }), open, "failed revocation")
-	_, err := y.Stage(ctx, stageReq(volA, boot2, ay))
+	_, err := y.stage(ctx, stageReq(volA, boot2, ay))
 	want(t, err, ErrClaimHeld, "after failed revocation")
 	want(t, x.Unstage(ctx, ref(volA, s), ax, revoked), nil, "unstage")
 	next := mustStage(t, y, stageReq(volA, boot2, ay))
@@ -89,15 +89,15 @@ func testRebootKeepsBlocking(t *testing.T, c ClaimStore) {
 	ax, ay := auth(102, 1), auth(103, 1)
 	old := mustStage(t, x, stageReq(volA, boot1, ax))
 	mustPublish(t, x, pubReq(volA, old, "p1", ax))
-	_, err := x.Stage(ctx, stageReq(volA, boot2, ax))
+	_, err := x.stage(ctx, stageReq(volA, boot2, ax))
 	want(t, err, ErrStaged, "a new boot ID alone ends nothing")
 	want(t, x.EndBoot(ctx, ref(volA, old), ax, revoked), nil, "end boot")
-	_, err = y.Stage(ctx, stageReq(volA, boot2, ay))
+	_, err = y.stage(ctx, stageReq(volA, boot2, ay))
 	want(t, err, ErrClaimHeld, "other worker after reboot")
 	next := mustStage(t, x, stageReq(volA, boot2, ax))
-	want(t, x.Unstage(ctx, ref(volA, next), ax, revoked), nil, "unstage new")
+	want(t, x.Unstage(ctx, refBoot(volA, boot2, next), ax, revoked), nil, "unstage new")
 	want(t, x.EndBoot(ctx, ref(volA, old), ax, revoked), nil, "stale end boot")
-	_, err = y.Stage(ctx, stageReq(volA, boot2, ay))
+	_, err = y.stage(ctx, stageReq(volA, boot2, ay))
 	want(t, err, ErrClaimHeld, "the unproven stage still blocks")
 	got := mustClaim(t, c, volA)
 	if got.Worker != "r0" || got.Stage != 0 || len(got.Unproven) != 1 || got.Unproven[0] != (Unproven{old, "music-writer", boot1}) {
@@ -113,7 +113,7 @@ func testRacingWorkers(t *testing.T, c ClaimStore) {
 	errs := make([]error, len(hosts))
 	var wg sync.WaitGroup
 	for i, h := range hosts {
-		wg.Go(func() { _, errs[i] = h.Stage(t.Context(), stageReq(volA, boot1, auth(byte(102+i), 1))) })
+		wg.Go(func() { _, errs[i] = h.stage(t.Context(), stageReq(volA, boot1, auth(byte(102+i), 1))) })
 	}
 	wg.Wait()
 	winners := 0

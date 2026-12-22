@@ -124,7 +124,7 @@ func TestResumedIntentGetsNewGeneration(t *testing.T) {
 	claims := &lateClaims{MemoryClaims: memoryClaims(t, volA), hold: true}
 	x, _ := newHost(t, claims, "r0", 2)
 	y, _ := newHost(t, claims, "r1", 3)
-	_, err := x.Stage(ctx, stageReq(volA, boot1, auth(102, 1)))
+	_, err := x.stage(ctx, stageReq(volA, boot1, auth(102, 1)))
 	want(t, err, coord.ErrUnavailable, "lost claim write")
 	s := mustStage(t, y, stageReq(volA, boot1, auth(103, 1)))
 	if cur, _ := x.Current(volA); cur.Generation != s {
@@ -160,7 +160,7 @@ func TestEndIsDurableBeforeRevocation(t *testing.T) {
 			claims := &lateClaims{MemoryClaims: memoryClaims(t, volA), hold: end == Abandoned}
 			x, fs := newHost(t, claims, "r0", 2)
 			a := auth(102, 1)
-			if _, err := x.Stage(ctx, stageReq(volA, boot1, a)); (err != nil) != (end == Abandoned) {
+			if _, err := x.stage(ctx, stageReq(volA, boot1, a)); (err != nil) != (end == Abandoned) {
 				t.Fatal(err)
 			}
 			cur, _ := x.Current(volA)

@@ -25,7 +25,7 @@ func TestStageIsIdempotent(t *testing.T) {
 	}
 	other := stageReq(volA, boot1, a)
 	other.View = "music-state"
-	_, err := x.Stage(t.Context(), other)
+	_, err := x.stage(t.Context(), other)
 	want(t, err, ErrStaged, "second view of one volume (D7)")
 	if b := mustStage(t, x, stageReq(volB, boot1, a)); b == s {
 		t.Fatal("generation reused across volumes")
@@ -101,7 +101,7 @@ func TestUnknownClaimOutcomeResumes(t *testing.T) {
 	x, _ := newHost(t, claims, "r0", 2)
 	a := auth(102, 1)
 	claims.LoseNextReply()
-	_, err := x.Stage(ctx, stageReq(volA, boot1, a))
+	_, err := x.stage(ctx, stageReq(volA, boot1, a))
 	want(t, err, coord.ErrUnavailable, "lost reply")
 	cur, _ := x.Current(volA)
 	if cur.State != Claiming {
@@ -142,7 +142,7 @@ func TestAbandonFencesLateClaim(t *testing.T) {
 	claims := &lateClaims{MemoryClaims: memoryClaims(t, volA), hold: true}
 	x, _ := newHost(t, claims, "r0", 2)
 	a := auth(102, 1)
-	_, err := x.Stage(ctx, stageReq(volA, boot1, a))
+	_, err := x.stage(ctx, stageReq(volA, boot1, a))
 	want(t, err, coord.ErrUnavailable, "held swap")
 	cur, _ := x.Current(volA)
 	want(t, x.Unstage(ctx, ref(volA, cur.Generation), a, revoked), nil, "abandon")
@@ -166,7 +166,7 @@ func TestRestartNeedsReadoption(t *testing.T) {
 	b := auth(150, 1)
 	_, err := x.Publish(ctx, pubReq(volA, s, "p2", b))
 	want(t, err, ErrStaleAuthority, "publish before readoption")
-	_, err = x.Stage(ctx, stageReq(volA, boot1, b))
+	_, err = x.stage(ctx, stageReq(volA, boot1, b))
 	want(t, err, ErrStaleAuthority, "stage before readoption")
 	want(t, x.Readopt(ctx, volA, a), ErrStaleAuthority, "readopt under the old incarnation")
 	claims.SetAvailable(false)
@@ -204,11 +204,11 @@ func TestContradictingClaimFailsClosed(t *testing.T) {
 
 	// The host's records are rolled back below its own claim.
 	x = reopen(t, fsWith(t, old), claims, 150)
-	_, err := x.Stage(ctx, stageReq(volA, boot1, auth(150, 1)))
+	_, err := x.stage(ctx, stageReq(volA, boot1, auth(150, 1)))
 	want(t, err, ErrClaimMismatch, "rolled-back records")
 	// A replaced record store of the same worker is not the holder.
 	z, _ := newHost(t, claims, "r0", 9)
-	_, err = z.Stage(ctx, stageReq(volA, boot1, auth(109, 1)))
+	_, err = z.stage(ctx, stageReq(volA, boot1, auth(109, 1)))
 	want(t, err, ErrClaimMismatch, "new store, same worker")
 
 	x = reopen(t, fs, claims, 151)
@@ -242,7 +242,7 @@ func TestStageRequestsRefused(t *testing.T) {
 	} {
 		r := stageReq(volA, boot1, a)
 		c.change(&r)
-		_, err := x.Stage(ctx, r)
+		_, err := x.stage(ctx, r)
 		want(t, err, c.err, name)
 	}
 	if len(x.Stages()) != 0 {
@@ -281,9 +281,9 @@ func TestUnprovenBound(t *testing.T) {
 		boot := boot1
 		boot[8] = byte(i)
 		s := mustStage(t, x, stageReq(volA, boot, a))
-		want(t, x.EndBoot(ctx, ref(volA, s), a, revoked), nil, "end boot")
+		want(t, x.EndBoot(ctx, refBoot(volA, boot, s), a, revoked), nil, "end boot")
 	}
-	_, err := x.Stage(ctx, stageReq(volA, boot2, a))
+	_, err := x.stage(ctx, stageReq(volA, boot2, a))
 	want(t, err, ErrExhausted, "one more boot")
 }
 
