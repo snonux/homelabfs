@@ -17,7 +17,7 @@ daemon binary.
 |---|---|---|---|
 | `github.com/magefile/mage` | v1.15.0 | Root build tooling (`magefile.go`), not linked into the daemon or controllers | Apache-2.0 |
 | `golang.org/x/sys` | v0.49.0 | Root local-I/O support | BSD-3-Clause |
-| `github.com/container-storage-interface/spec` | v1.14.0 | Generated CSI gRPC types for `internal/csidriver`; no command links it yet. Uses the gRPC and protobuf modules that were there already | Apache-2.0 |
+| `github.com/container-storage-interface/spec` | v1.14.0 | Generated CSI gRPC types for `internal/csidriver`; only the command `homelabfs-csi` links it. Uses the gRPC and protobuf modules that were there already | Apache-2.0 |
 | `sigs.k8s.io/yaml` | v1.4.0 | Test of the CSI manifests (`deploy/csi`); it was an indirect module of etcd already | MIT and BSD-3-Clause, parts Apache-2.0 |
 | Kubernetes OpenAPI definitions | v1.36.5 | Excerpt in `deploy/csi/testdata/k8s-schema.json`, for the same test; never shipped ([license](deploy/csi/testdata/LICENSE-kubernetes)) | Apache-2.0 |
 | `github.com/kubernetes-csi/csi-test/v5` | v5.6.0 | csi-sanity test tool only, own module | Apache-2.0 |

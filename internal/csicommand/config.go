@@ -1,0 +1,256 @@
+//go:build linux
+
+package csicommand
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"golang.org/x/sys/unix"
+
+	"git.buetow.org/homelabfs/internal/csihostapi"
+	"git.buetow.org/homelabfs/internal/csirecord"
+)
+
+const maxConfig = 64 << 10
+
+var (
+	// workerName is the host API's rule. It also keeps systemd from finding a
+	// variable in the driver's command line.
+	workerName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	nodeName   = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$`)
+)
+
+type nodesFile struct {
+	Cluster csirecord.ID `json:"cluster"`
+	Nodes   []nodeEntry  `json:"nodes"`
+}
+
+type nodeEntry struct {
+	Node    string `json:"node"`
+	Worker  string `json:"worker"`
+	HostAPI string `json:"host_api"`
+}
+
+// loadNodes checks every entry, not only this node's: two guests under one
+// worker's name, or at one host, would be a mistake that neither of them sees.
+func loadNodes(name string) (f nodesFile, err error) {
+	if err := readJSON(name, &f); err != nil {
+		return f, err
+	}
+	bad := func(format string, args ...any) (nodesFile, error) {
+		return nodesFile{}, fmt.Errorf(name+": "+format, args...)
+	}
+	if !f.Cluster.Valid() {
+		return bad("no valid cluster")
+	}
+	if len(f.Nodes) == 0 {
+		return bad("no nodes")
+	}
+	nodes, workers, hosts := map[string]bool{}, map[string]bool{}, map[netip.Addr]bool{}
+	for _, n := range f.Nodes {
+		if !nodeName.MatchString(n.Node) {
+			return bad("node name %q", n.Node)
+		}
+		if !workerName.MatchString(n.Worker) {
+			return bad("worker %q", n.Worker)
+		}
+		host, err := parseHost(n.HostAPI)
+		if err != nil {
+			return bad("node %s: %w", n.Node, err)
+		}
+		if nodes[n.Node] || workers[n.Worker] || hosts[host.Addr()] {
+			return bad("the node, worker or host of %s is there twice", n.Node)
+		}
+		nodes[n.Node], workers[n.Worker], hosts[host.Addr()] = true, true, true
+	}
+	return f, nil
+}
+
+func (f nodesFile) find(node string) (nodeEntry, error) {
+	i := slices.IndexFunc(f.Nodes, func(n nodeEntry) bool { return n.Node == node })
+	if i < 0 {
+		return nodeEntry{}, fmt.Errorf("node %q is not in the file of nodes", node)
+	}
+	return f.Nodes[i], nil
+}
+
+// loadViews reads the views; csidriver.NewController checks them.
+func loadViews(name string) (out []csihostapi.View, err error) {
+	var f struct {
+		Views []struct {
+			Volume   csirecord.ID `json:"volume"`
+			View     string       `json:"view"`
+			ReadOnly bool         `json:"read_only"`
+			Subtree  bool         `json:"subtree"`
+		} `json:"views"`
+	}
+	if err := readJSON(name, &f); err != nil {
+		return nil, err
+	}
+	for _, v := range f.Views {
+		out = append(out, csihostapi.View{Volume: v.Volume, Name: v.View, ReadOnly: v.ReadOnly, Subtree: v.Subtree})
+	}
+	return out, nil
+}
+
+// readJSON accepts only the documented fields, all of them, in their order and
+// once: encoding/json alone would take a repeated field, or one in another case,
+// over the first. A ConfigMap's file is a symbolic link, so links are followed.
+func readJSON(name string, v any) error {
+	f, err := os.OpenFile(name, os.O_RDONLY|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		return errors.Join(fmt.Errorf("%s is no regular file", name), err)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxConfig+1))
+	if err != nil {
+		return err
+	}
+	if len(raw) > maxConfig {
+		return fmt.Errorf("%s has more than %d bytes", name, maxConfig)
+	}
+	var got bytes.Buffer
+	if err := json.Compact(&got, raw); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if err := d.Decode(v); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	want, err := json.Marshal(v)
+	if err == nil && !bytes.Equal(got.Bytes(), want) {
+		err = errors.New("it must have exactly the documented fields, each once and in their order")
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	return nil
+}
+
+// parseHost is the rule of csihostapi for a host's address.
+func parseHost(text string) (netip.AddrPort, error) {
+	p, err := netip.ParseAddrPort(text)
+	a := p.Addr()
+	if err != nil || p.String() != text || !a.IsPrivate() || a.Zone() != "" || a.Is4In6() || p.Port() < 1024 || p.Port() == 2049 {
+		return netip.AddrPort{}, fmt.Errorf("the host API %q is no private address with an unreserved port", text)
+	}
+	return p, nil
+}
+
+// parseArgs takes exactly the named arguments, each once, as --name=value. Its
+// errors do not repeat an argument that it does not know: it could be a secret.
+func parseArgs(args []string, names ...string) (map[string]string, error) {
+	out := map[string]string{}
+	for i, arg := range args {
+		name, value, ok := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
+		if !ok || !strings.HasPrefix(arg, "--") || !slices.Contains(names, name) {
+			return nil, fmt.Errorf("argument %d is unknown; the arguments are --%s=VALUE", i+1, strings.Join(names, "=VALUE --"))
+		}
+		if _, twice := out[name]; twice || value == "" {
+			return nil, fmt.Errorf("--%s is empty or there twice", name)
+		}
+		out[name] = value
+	}
+	for _, name := range names {
+		if out[name] == "" {
+			return nil, fmt.Errorf("--%s is missing", name)
+		}
+	}
+	return out, nil
+}
+
+func checkPath(flag, path string) error {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" || strings.ContainsFunc(path, func(c rune) bool { return c < ' ' || c == 0x7f }) {
+		return fmt.Errorf("--%s must be a clean, absolute path below the root: %q", flag, path)
+	}
+	return nil
+}
+
+func parseEndpoint(text string) (string, error) {
+	path, ok := strings.CutPrefix(text, "unix://")
+	if !ok {
+		return "", errors.New("--endpoint must be unix://PATH")
+	}
+	if len(path) > len(unix.RawSockaddrUnix{}.Path)-1 {
+		return "", errors.New("--endpoint is too long for a socket")
+	}
+	return path, checkPath("endpoint", path)
+}
+
+type controllerConfig struct{ socket, views string }
+
+func parseController(args []string) (c controllerConfig, err error) {
+	a, err := parseArgs(args, "endpoint", "views")
+	if err != nil {
+		return c, err
+	}
+	c.views = a["views"]
+	c.socket, err = parseEndpoint(a["endpoint"])
+	return c, errors.Join(err, checkPath("views", c.views))
+}
+
+type launchConfig struct{ node, nodes, install string }
+
+func parseLaunch(args []string) (c launchConfig, err error) {
+	a, err := parseArgs(args, "node", "nodes", "install-dir")
+	if err != nil {
+		return c, err
+	}
+	c = launchConfig{a["node"], a["nodes"], a["install-dir"]}
+	return c, errors.Join(checkPath("nodes", c.nodes), checkPath("install-dir", c.install))
+}
+
+type nodeConfig struct {
+	socket      string
+	cluster     csirecord.ID
+	worker      string
+	host        netip.AddrPort
+	credentials string
+	state       string
+}
+
+func parseNode(args []string) (c nodeConfig, err error) {
+	a, err := parseArgs(args, "endpoint", "cluster", "worker", "host-api", "credentials", "state")
+	if err != nil {
+		return c, err
+	}
+	c = nodeConfig{worker: a["worker"], credentials: a["credentials"], state: a["state"]}
+	if c.socket, err = parseEndpoint(a["endpoint"]); err != nil {
+		return c, err
+	}
+	if err := c.cluster.UnmarshalText([]byte(a["cluster"])); err != nil || !c.cluster.Valid() {
+		return c, errors.New("--cluster is no UUID in lower case")
+	}
+	if !workerName.MatchString(c.worker) {
+		return c, errors.New("--worker is no worker's name")
+	}
+	if c.host, err = parseHost(a["host-api"]); err != nil {
+		return c, err
+	}
+	if err := errors.Join(checkPath("credentials", c.credentials), checkPath("state", c.state)); err != nil {
+		return c, err
+	}
+	trees := []string{c.credentials, c.state, filepath.Dir(c.socket)}
+	for i, x := range trees {
+		for _, y := range trees[i+1:] {
+			if strings.HasPrefix(x+"/", y+"/") || strings.HasPrefix(y+"/", x+"/") {
+				return c, fmt.Errorf("the directories %s and %s overlap", x, y)
+			}
+		}
+	}
+	return c, nil
+}

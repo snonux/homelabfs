@@ -6,8 +6,8 @@
 > left), interrupted calls, state directory, guest filter, metrics, tests.
 
 Part of [CSI](CSI.md), whose rules it implements. **Not in use:**
-`internal/csidriver` (Linux only, task `va5`) is a library that no command
-links; `TestNoCommandLinksTheDriver` checks that. It has never spoken to a
+`internal/csidriver` (Linux only, task `va5`) is a library that only the command
+[`homelabfs-csi`](CSI-deployment.md#state-of-the-command) links; `TestNoCommandLinksTheDriver` checks that. It has never spoken to a
 kubelet or a real NFS server, only to stand-ins; `TestDriverWalks` runs it over the
 daemon's real backend, in one process.
 

@@ -1,16 +1,14 @@
 # CSI deployment manifests
 
-> **What:** the manifests in `deploy/csi/`, never applied, and what they still need.
-> **When:** before you change them or build the command that they start.
-> **Sections:** decisions, the node service, what the command must provide, the
-> canary PVs, checks.
+> **What:** the manifests in `deploy/csi/`, never applied, and the command that they start.
+> **When:** before you change either.
+> **Sections:** state of the command, decisions, the node service, what the command
+> must provide, the canary PVs, checks.
 
 Part of [CSI](CSI.md) (task `wa5`). The manifests are in `deploy/csi/`.
-**Never applied, and they cannot work yet:** the command `homelabfs-csi`, its
-image and the host API's backend do not exist. This document says what the task
-that builds the command must provide. `deploy/csi` has a test that ties this
-document and the manifests together. Nothing here grants an installation; use
-waits for the NFS guest gate (`b55`).
+**Never applied, and they cannot work yet**: see [the command](#state-of-the-command).
+Tests tie this document, the manifests and the command together. Nothing here
+grants an installation; use waits for the NFS guest gate (`b55`).
 
 | File | Holds |
 |---|---|
@@ -24,6 +22,13 @@ waits for the NFS guest gate (`b55`).
 
 `${NAME}` is a variable; `envsubst` fills it from the environment. There is no
 StorageClass, no provisioner and no Secret.
+
+## State of the command
+
+`cmd/homelabfs-csi` over `internal/csicommand` (task `sb5`; Linux only). Built: the
+arguments, `nodes.json` and `views.json`, and every check of the credentials and the
+state directory. **Every mode then refuses:** the services are not wired yet, and
+there is no image.
 
 ## Decisions
 
@@ -116,12 +121,19 @@ round, fails.
   private addresses only, so the example's `192.0.2.10` is refused.
 - **`/etc/homelabfs-csi`** on the guest has `node.crt`, `node.key` and
   `host-ca.crt`: owned by root, mode 0700 for the directory and 0600 for the key.
-  `node` refuses anything wider. No pod mounts it.
+  `node` refuses anything wider, links, a file with a second name, a path that
+  another user can change, and a certificate that is not valid now or is another
+  worker's. No pod mounts it. The files are read once, at the start.
 - **`/var/lib/homelabfs-csi`** on the guest, mode 0700, has `mounts` (the mount
   library's records) and `intents` ([state directory](CSI-driver.md#state-directory)).
+  The administrator makes it. `node` makes the two directories inside, but not one
+  that is missing while the other has files: its records may have named a mount or a claim.
 - **`nodes.json`** is `{"cluster", "nodes": [{"node", "worker", "host_api"}]}`, and
-  **`views.json`** is `{"views": [{"volume", "view", "read_only", "subtree"}]}`. Unknown
-  fields and doubled entries are errors.
+  **`views.json`** is `{"views": [{"volume", "view", "read_only", "subtree"}]}`: exactly
+  these fields, in this order. A node, worker, host address or view that is there twice is
+  an error, in every line and not only in this node's.
+- **Arguments** are `--name=value`, all required, each once. An error never repeats
+  an argument that it does not know.
 - The guest filter check ([open](CSI-driver.md#the-guest-filter-check)) has to exist
   before `node` may stage anything.
 
