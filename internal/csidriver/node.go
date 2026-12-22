@@ -94,7 +94,8 @@ type Node struct {
 	// here, or beside one. A look that finds no record and no stage takes it out
 	// again, unless it is late.
 	look map[view]bool
-	// late has the authority of a Stage request that got no answer. It can still
+	// late has the authority of a Stage request that got no answer, or that of a
+	// host whose record store failed (csihostapi.OutcomeKnown). It can still
 	// take effect, however much later, as long as the daemon that it was sent to
 	// lives, that is until Status reports another incarnation. Another epoch is
 	// not enough: a Stage that has passed the check of its authority goes on, and
@@ -256,8 +257,8 @@ func (n *Node) askStage(ctx context.Context, q csirecord.StageRequest) (csihosta
 	n.late[v] = q.Authority
 	n.mu.Unlock()
 	s, err := n.c.Host.Stage(ctx, q)
-	if !earlier && csihostapi.Answered(err) {
-		i.Answered = true // the next Stage finds a difference and writes the note again
+	if !earlier && csihostapi.OutcomeKnown(err) {
+		i.Answered = true                                   // the next Stage finds a difference and writes the note again
 		if err := saveIntent(n.c.StateDir, i); err != nil { // the next driver looks longer
 			n.c.Log.Warn("CSI: an answered stage could not be noted", "view", v.handle(), "error", err)
 		}
