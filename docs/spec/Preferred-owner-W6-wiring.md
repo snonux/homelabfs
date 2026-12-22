@@ -5,7 +5,8 @@
 > [Preferred owner](Preferred-owner.md). **When:** before changing
 > `internal/normalnode/placement.go`, wrapping a frontend of the replicated
 > path, or taking the next W6 slice. **Sections:** what runs, what counts,
-> when a window is incomplete, decisions, default path, tests, not done.
+> when a window is incomplete, decisions, cost of the lock, default path,
+> tests, not done.
 
 2026-12-22, slice 1: the counters. Unit tests only; no lab run.
 
@@ -56,7 +57,12 @@ INCOMPLETE summary or none, so the policy cannot act on it:
 - a late binding, an exhausted credit or a saturated cell, as in the SN14
   addendum;
 - while the wall clock is behind a bucket it already named: requests go to
-  that newest bucket, flagged `CLOCK`, and no summary is built.
+  that newest bucket, flagged `CLOCK`, and no summary is built;
+- after the wall clock stepped, forward or back, by more than 5 s against the
+  monotonic clock: the minute it left, those it skipped and the one it landed
+  in are flagged `CLOCK`. The step is seen at the next request or summary.
+  Smaller steps and drift are taken up once per minute and never leave a
+  minute empty.
 
 ## Decisions
 
@@ -70,6 +76,16 @@ Safest defaults, taken without a question (AGENTS.md):
 - **No counter checkpoint.** A graceful restart also starts incomplete;
   CONTINUED is not produced.
 - **No timer** until there is somebody to send to.
+
+## Cost of the counters' lock
+
+Requests wait while a summary is built. At the limit of 262,144 identities
+(`BenchmarkAtTheIdentityLimit`, one 2.3 GHz Xeon core, 2026-12-22) the lock was
+held for 65-94 ms per summary, which sorted and hashed every identity, and for
+12 ms by the first request of the minute that expired them. Now each identity
+is hashed when it is charged, because serials arrive in order, and a minute's
+identities expire as one map: about 9 us and 3 us. A charge costs about as
+much as before (0.12-0.4 us).
 
 ## Default path
 
@@ -107,13 +123,7 @@ In this order; each is a slice of its own:
 
 Open points of slice 1:
 
-- **Cost.** A summary sorts and hashes every identity of its window while
-  requests wait for the counters' lock, and the first request of a minute
-  drops old identities. Not measured near the 262,144 limit; measure or
-  shorten the lock before slice 1 of the list starts its timer.
-- **A wall clock that steps forward** leaves empty buckets that look like no
-  demand. The collector sees it only while the clock is still wrong. A clock
-  that jumped far ahead and was set back gives no summary until it catches up
-  or the node restarts.
+- **A clock that jumped far ahead and was set back** gives no summary until it
+  catches up or the node restarts.
 - `fuseadapter.Config.Service` takes a `*fsservice.Service`, not the interface,
   so the FUSE adapter cannot be wrapped as it is; `nfsfront` can.

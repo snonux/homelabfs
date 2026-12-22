@@ -16,23 +16,35 @@ import (
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
-// placementClock is a settable wall clock. No test here reads real time.
+// placementClock is a settable wall and monotonic clock. No test here reads
+// real time.
 type placementClock struct {
-	mu  sync.Mutex
-	now time.Time
+	mu   sync.Mutex
+	now  time.Time
+	mono time.Duration
 }
 
-func (c *placementClock) Now() time.Time {
+func (c *placementClock) Now() (time.Time, time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.now
+	return c.now, c.mono
 }
 
-// set moves the clock to sec seconds into one-minute bucket b.
+// set moves the clock to sec seconds into one-minute bucket b: forward by
+// letting that time pass, back by a step of the wall clock.
 func (c *placementClock) set(b uint64, sec int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.now = time.Unix(int64(b)*60+sec, 0)
+	to := time.Unix(int64(b)*60+sec, 0)
+	c.mono += max(0, to.Sub(c.now))
+	c.now = to
+}
+
+// step steps the wall clock by d; no time passes.
+func (c *placementClock) step(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
 }
 
 // placementBackend is the wrapped filesystem: it records what it was handed
@@ -503,9 +515,112 @@ func TestPlacementClockSteppingBack(t *testing.T) {
 	if _, _, err := n.PlacementSummary(id(60)); err == nil {
 		t.Fatal("a summary of a window the clock has not finished")
 	}
-	clock.set(111, 0)
+	for at, want := range map[uint64]uint8{112: count.Incomplete, 113: count.Complete} {
+		m, clock, _, _ := placementReady(t)
+		clock.set(107, 30)
+		m.placement.observe()
+		clock.set(106, 30) // bucket 107 lasts longer than a minute, request or not
+		m.placement.observe()
+		clock.set(at, 0)
+		if _, s := placementSummary(t, m); s.Continuity != want {
+			t.Fatalf("at %d: continuity %d, want %d", at, s.Continuity, want)
+		}
+	}
+}
+
+// A wall clock that steps forward leaves minutes nobody lived through. They,
+// the minute the step left and the one it landed in are flagged CLOCK, so no
+// window with one of them reads as low demand; the first window after them is
+// complete again. A step is seen at the next request or summary, also when it
+// stays inside one minute. Time that really passed without a request is no
+// demand and stays complete.
+func TestPlacementClockSteppingForward(t *testing.T) {
+	for name, c := range map[string]struct {
+		at         int64 // seconds into bucket 105 when the clock steps
+		step       time.Duration
+		seen       bool // observed right after the step, not only at the summary
+		first, end uint64
+	}{
+		"over three minutes":      {30, 3 * time.Minute, true, 105, 108},
+		"seen only later":         {30, 3 * time.Minute, false, 105, 109},
+		"inside a minute":         {10, 20 * time.Second, true, 105, 105},
+		"just over the tolerance": {30, 5*time.Second + time.Nanosecond, true, 105, 105},
+		"further than any bucket": {30, 24 * time.Hour, true, 105 + 1440 - 6, 105 + 1440},
+	} {
+		n, clock, _, fs := placementReady(t)
+		clock.set(105, c.at)
+		placementDispatch(t, fs, t.Context(), placementGet(fsapi.Read))
+		clock.step(c.step)
+		if c.seen {
+			placementDispatch(t, fs, t.Context(), placementGet(fsapi.Read))
+		}
+		landed := 105 + uint64((time.Duration(c.at)*time.Second+c.step)/time.Minute)
+		for b := landed + 1; b <= landed+6; b++ {
+			clock.set(b, 0)
+			_, s := placementSummary(t, n)
+			clean := s.First >= n.placement.counter.Started()
+			for _, x := range s.Buckets {
+				bad := x.ID >= c.first && x.ID <= c.end
+				clean = clean && !bad
+				if bad != (x.Flags&count.FlagClock != 0) {
+					t.Fatalf("%s: window %d, bucket %d flags %d", name, s.Last, x.ID, x.Flags)
+				}
+			}
+			if clean != (s.Continuity == count.Complete) {
+				t.Fatalf("%s: window %d continuity %d, clean %v", name, s.Last, s.Continuity, clean)
+			}
+		}
+		if clean := landed+6 >= c.end+6; clean {
+			clock.set(landed+7, 0)
+			if _, s := placementSummary(t, n); s.Continuity != count.Complete {
+				t.Fatalf("%s: not complete again: %+v", name, s)
+			}
+		}
+	}
+	n, clock, _, _ := placementReady(t)
+	clock.set(140, 0) // forty quiet minutes, really passed and not observed
+	if _, s := placementSummary(t, n); s.Continuity != count.Complete || s.Requests() != 0 {
+		t.Fatalf("quiet minutes: %+v", s)
+	}
+}
+
+// Drift below the tolerance never flags, however long it goes on: a minute
+// that lasted 58 seconds is no empty minute. Small steps that add up within
+// one minute are a step.
+func TestPlacementClockDrift(t *testing.T) {
+	n, clock, _, _ := placementReady(t)
+	for b := uint64(101); b <= 110; b++ {
+		clock.set(b, -2)
+		n.placement.observe()
+		clock.step(2 * time.Second)
+		n.placement.observe()
+	}
 	if _, s := placementSummary(t, n); s.Continuity != count.Complete {
-		t.Fatalf("not complete again: %+v", s)
+		t.Fatalf("drift: %+v", s)
+	}
+	clock.set(110, 10)
+	for range 3 {
+		clock.step(2 * time.Second)
+		n.placement.observe()
+	}
+	clock.set(111, 0)
+	if _, s := placementSummary(t, n); placementBucket(t, s, 110).Flags != count.FlagClock || s.Continuity != count.Incomplete {
+		t.Fatalf("steps that add up: %+v", s)
+	}
+}
+
+// The default clock's two readings are of one instant and move together.
+func TestPlacementDefaultClock(t *testing.T) {
+	n, _ := placementNode(t, count.Config{})
+	n.placement = nil
+	if err := n.startPlacement(&PlacementOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	w1, m1 := n.placement.clock()
+	time.Sleep(time.Millisecond)
+	w2, m2 := n.placement.clock()
+	if m1 < 0 || m2 <= m1 || w1.IsZero() || w2.Sub(w1) != m2-m1 { // Sub uses the monotonic readings
+		t.Fatalf("%v %v, %v %v", w1, m1, w2, m2)
 	}
 }
 
