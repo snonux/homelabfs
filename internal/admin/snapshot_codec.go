@@ -11,9 +11,10 @@ import (
 // Snapshot barrier command surface (SN08 reserved names, SN09 codecs;
 // docs/spec/Backup-policy.md "Admin barrier operations"): operation names
 // and levels, the barrier request, the dataset allowlist, the external
-// hold-ack and the status documents. Representation only: admin1.0 does not
-// dispatch any of these operations (Administration.md, "Snapshot barrier
-// operations (SN08, reserved)"); the server is unchanged.
+// hold-ack and the status documents. Representation only: snapshot_serve.go
+// serves the four barrier operations when Config.Snapshot is set (W10);
+// otherwise, and for the other two always, the server denies them
+// (Administration.md, "Snapshot barrier operations (SN08, reserved)").
 
 // Reserved snapshot operations.
 const (

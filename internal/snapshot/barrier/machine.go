@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"sync"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
@@ -17,7 +18,16 @@ import (
 // Gate closes and reopens mutation and transaction admission for every
 // origin of a closure (the I6-equivalent gate). Close returns nil only once
 // admitted work is drained and caches cannot bypass the gate; an error is
-// retried until gate_ms expires. Open must be idempotent.
+// retried until gate_ms expires.
+//
+// Open must be idempotent. It also runs at the start over a log that holds
+// any set, because the gate may have outlived the last machine: it ends only
+// this barrier's closing of admission, never one that another owner holds.
+// Both methods must return when ctx ends. Service bounds an Open to 500 ms
+// inside an admin call and inside NewService, and to 60 s in its driver,
+// which retries a failed or cut-short Open until it succeeds; so an Open must
+// be able to finish within 60 s, and to be called again after it was cut
+// short.
 type Gate interface {
 	Close(ctx context.Context, closure record.UUID) error
 	Open(ctx context.Context, closure record.UUID) error
@@ -33,13 +43,16 @@ type Capture struct {
 	Floors     []snapshot.Floor
 }
 
-// Capturer captures a durable closure checkpoint at the gate.
+// Capturer captures a durable closure checkpoint at the gate. Capture must
+// return when ctx ends.
 type Capturer interface {
 	Capture(ctx context.Context, closure record.UUID) (Capture, error)
 }
 
 // Pinner holds the retention pins of each set. SetPins replaces the set's
-// pins (nil clears them) and must be idempotent.
+// pins (nil clears them) and must be idempotent. It gets no context, and it
+// holds the machine while it runs: neither a deadline, an abort nor
+// Service.Close can end it, so it must return promptly by itself.
 type Pinner interface {
 	SetPins(set record.UUID, pins []retention.Pin) error
 }
@@ -126,12 +139,14 @@ type Machine struct {
 	authHash record.Hash
 	sets     map[record.UUID]*setState
 	active   *active
-	reopen   bool // Gate.Open failed after a terminal record; retried
+	reopen   bool   // Gate.Open is still due after a terminal record; retried
+	stepped  func() // set by Service: called after every step of Advance
 }
 
 // Open replays the log, ends every set that has no terminal record with
-// ABORTED(restart) and reinstalls every set's pins. It never gates or
-// captures.
+// ABORTED(restart), reopens admission when the log holds any set, and
+// reinstalls every set's pins. It never gates or captures. A failed reopen
+// stays pending (ReopenPending).
 func Open(ctx context.Context, log *Log, cfg Config) (*Machine, error) {
 	h, err := record.NormalAuthorityHash(cfg.Authority)
 	if err != nil {
@@ -175,6 +190,10 @@ func (m *Machine) recover(ctx context.Context) error {
 			return ErrCrash
 		}
 	}
+	// The gate may have outlived the last machine, closed by a set ended
+	// just now or by one whose reopen was still pending.
+	m.reopen = len(m.sets) > 0
+	_ = m.reopenGate(ctx) // a failure stays pending and is retried
 	for _, set := range m.sortedSets() {
 		if err := m.installPins(set); err != nil {
 			return err
@@ -226,13 +245,17 @@ func (m *Machine) append(ctx context.Context, b snapshot.Barrier) (record.Normal
 
 func ptrTo[T any](v T) *T { return &v }
 
-// MemPins is an in-memory Pinner: the RAM pin table a restart loses.
+// MemPins is an in-memory Pinner: the RAM pin table a restart loses. It is
+// safe for concurrent use: the driver installs pins while others read them.
 type MemPins struct {
+	mu   sync.Mutex
 	sets map[record.UUID][]retention.Pin
 }
 
 // SetPins replaces the set's pins.
 func (p *MemPins) SetPins(set record.UUID, pins []retention.Pin) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.sets == nil {
 		p.sets = map[record.UUID][]retention.Pin{}
 	}
@@ -246,6 +269,8 @@ func (p *MemPins) SetPins(set record.UUID, pins []retention.Pin) error {
 
 // Pins returns every held pin, ordered by holder then position.
 func (p *MemPins) Pins() []retention.Pin {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	var out []retention.Pin
 	for _, ps := range p.sets {
 		out = append(out, ps...)

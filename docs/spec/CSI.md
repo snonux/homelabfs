@@ -421,9 +421,9 @@ P2 is blocked today on two counts: it needs RO and subtree views, which the
 daemon does not serve yet (D8), and
 its `player-music` and `player-sync` read UUIDs that P1 and P3 write (D7).
 
-The same-owner requirement for dependent sets ([Volumes](Volumes.md#proposed-initial-sharing-policy-and-the-five-patterns))
-was written for the fixed-owner model. Under all-origin it is a locality
-choice, not a publication precondition (D3).
+Dependent sets need no common owner ([Volumes](Volumes.md#proposed-initial-sharing-policy-and-the-five-patterns)).
+Under all-origin, colocating their preferred owners is a locality choice, not a
+publication precondition (D3).
 
 ## RWO exclusivity and the old guest
 
@@ -551,7 +551,7 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 |---|---|---|---|
 | D1 | Access modes | RWO and ROX | RWX: [no recall between guests](#access-modes); the plan excludes it. RWO only: ROX costs little more once D8 is built |
 | D2 | Host API transport | mTLS on the host-only network, bound to the host's address there, on its own port; no LAN or WireGuard listener | SSH forced command: latency per call, keys in the guest. vsock: bhyve support and identity binding unproven |
-| D3 | Same-owner coupling for dependent sets | Dropped: every member ServingReady at the colocated host is enough. Colocating A stays a placement preference | Keeping it brings back the ownership move and a placement deadlock. Volumes and Canary-volumes follow it since `za5` |
+| D3 | Same-owner coupling for dependent sets | Dropped: every member ServingReady at the colocated host is enough. Colocating A stays a placement preference | Keeping it brings back the ownership move and a placement deadlock. Volumes and Canary-volumes follow it since `za5`, Canary-patterns since `0b5` |
 | D4 | Is CSI required for the canary? | No for the Stage 2 baseline (bounded I/O through the real Rocky NFS mount); yes for any K01–K05 profile | Always: the baseline would wait for CSI, the host API and credentials |
 | D5 | Moving RWO off a worker that does not cooperate | (a) Not possible on shared hosts; stays blocked | (b) Design a guest-plus-host fence: the only way to complete K02, but needs a mechanism, inventory, approval and evidence, and may stop Rocky. (c) Accept host-side revocation as the fence: it proves that X's guest gets no later successful write, but its processes and cached reads go on, and the plan requires a clean unmount or a fence |
 | D6 | Who submits a fence for a CSI move | Only the HomelabFS recovery controller; CSI asks through the host API | A broker principal for the CSI controller: gives a Deployment fencing authority, and it cannot bind the request's fields |
