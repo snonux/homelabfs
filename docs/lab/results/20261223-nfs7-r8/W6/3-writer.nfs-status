@@ -1,0 +1,9 @@
+VOLUME /var/tmp/hfs-nfs7-nfs7-20261223-r8/w6
+JAIL up
+LIFETIME life-2 MODE run
+ALIVE yes PID 50989
+RSS 32464
+SWAP 0
+READY {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"d3f01a22-fe56-11f1-af77-e8ff1ed7f3d7","generation":"62f54550-ba2b-4df3-9997-dd1b05335dec","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+NFSSTATUS {"enabled":true,"listen":"172.31.254.1:32049","client":"172.31.254.2","max_connections":4,"logical_bytes":67108864,"epoch":1,"serving":false,"domain_closed":true,"open_connections":1,"accepted_connections":3,"refused_connections":0,"limited_connections":0,"calls":43,"jukebox_replies":26,"dropped_replies":0,"leaked_references":0}
+HEARTBEAT age 1 s

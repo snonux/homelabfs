@@ -55,9 +55,9 @@ class RealHosts(W.Hosts):
                 p.write_text(body if body.startswith('#!') else '#!/bin/sh\n' + body + '\n')
                 p.chmod(0o755)
         fake = self.t / 'f3-fake'
-        (fake / 'sockstat-header').write_text(fx.RECORDED_FORMS['sockstat header'])
-        for name, key in (('swapinfo', 'swapinfo'), ('sockstat-daemon', 'sockstat daemon')):
-            (fake / name).write_text(fx.NOT_RECORDED[key])
+        (fake / 'swapinfo').write_text(fx.NOT_RECORDED['swapinfo'])
+        (fake / 'bridge-hfsnfs').write_text(fx.NOT_RECORDED['ifconfig vm-hfsnfs'])
+        (fake / 'pf').write_text(''.join(l + '\n' for l in fx.section(fx.f3_a(), 'pf')))
         (self.t / 'real').touch()
         cleanup(self.reap)
         self.rundir = self.roots['f3'] / ('var/tmp/hfs-nfs7-%s' % RUN)
@@ -120,14 +120,19 @@ class StepDryRuns(unittest.TestCase):
         p = h.main('plan', '--bin', str(h.t / 'hbin'), '--nfsfront-test', str(h.t / 'nft'), '--expect-slot', '5:1')
         if p.returncode:
             raise AssertionError(p.stderr)
-        cls.dry, cls.roots_before = {}, {}
-        for step in ['W0', 'W1', 'W1b', 'W2', 'W3', 'W4', 'W5', 'W5b', 'W5c']:
-            if step in ('W4', 'W5', 'W5b', 'W5c'):
+        cls.dry, cls.roots_before, cls.applied = {}, {}, {}
+        for step in ['W0', 'W1', 'W1a', 'W1b', 'W2', 'W3', 'W4', 'W5', 'W5b', 'W5c']:
+            if step in ('W1a', 'W4', 'W5', 'W5b', 'W5c'):
                 cls.dry_run(step)
             p = h.main('preflight') if step == 'W0' else h.main('run', '--step', step, '--apply')
             if p.returncode:
                 raise AssertionError('%s apply\n%s\n%s' % (step, p.stdout[-3000:], p.stderr[-2000:]))
+            cls.applied[step] = p.stdout
+            if step == 'W1a':
+                cls.after_w1a = cls.f3_state()
             if step == 'W4':
+                cls.after_w4 = [(h.rundir / 'bin/homelabfs').is_file(), (h.rundir / 'w6/config.json').is_file(),
+                                (h.rundir / 'bin.sha256').read_text().strip()]
                 cls.dry_run('rollback after W4', 'rollback')
         cls.dry_run('rollback after W5c', 'rollback')
         cls.dry_run('W6')
@@ -153,6 +158,19 @@ class StepDryRuns(unittest.TestCase):
         h.passed('W8')
         cls.dry_run('rollback after W8', 'rollback')
         cls.dry_run('W9', 'cleanup')
+        h.settle()
+        p = h.main('cleanup', '--apply')
+        if p.returncode:
+            raise AssertionError('W9 apply\n%s\n%s' % (p.stdout[-3000:], p.stderr[-2000:]))
+        cls.after_w9 = cls.f3_state()
+        cls.jail_journal = (h.roots['f3'] / ('var/tmp/hfs-nfs7-keep/%s/jail.journal' % RUN)).read_text()
+
+    @classmethod
+    def f3_state(cls):
+        """Jails, their interfaces and the run directory's entries on f3."""
+        s = json.loads((cls.h.t / 'f3-fake/jailmodel.json').read_text())
+        entries = sorted(p.name for p in cls.h.rundir.iterdir()) if cls.h.rundir.exists() else []
+        return sorted(s['jails']), sorted(s['ifs']), entries
 
     @classmethod
     def dry_run(cls, name, action='run', key=None):
@@ -164,31 +182,51 @@ class StepDryRuns(unittest.TestCase):
         p = h.main(*args)
         cls.dry[key or name] = (p, [e['cmd'] for e in h.log() if not W.read_only(e)], h.tree() != before)
 
-    def check(self, name, result='RESULT PASS'):
+    def check(self, name, result='RESULT PASS', rc=0):
         p, changes, changed = self.dry[name]
         out = p.stdout + p.stderr
-        self.assertEqual(p.returncode, 0, out[-3000:])
+        self.assertEqual(p.returncode, rc, out[-3000:])
         if result:
             self.assertIn('%s %s' % (result, name), out)
         self.assertEqual(changes, [], name)
         self.assertFalse(changed, '%s: the dry run changed a fake host' % name)
         return out
 
-    def test_w4_dry_run_without_a_staged_binary(self):
-        """r3: after W3's apply f3 holds no run directory (W3/state.txt), so
-        nothing is staged; the dry run prints the staging and the checks."""
-        staged = [k for k in self.roots_before['W4'] if '/hfs-nfs7-%s/' % RUN in k]
-        self.assertEqual(staged, [], 'the fake f3 has a staged file before W4')
-        out = self.check('W4')
+    def test_w1a_dry_run_without_a_staged_binary(self):
+        """r3's fault (there at W4): f3 holds no run directory, so nothing is
+        staged and no jail runs; the dry run prints both and the checks."""
+        staged = [k for k in self.roots_before['W1a'] if '/hfs-nfs7-%s/' % RUN in k]
+        self.assertEqual(staged, [], 'the fake f3 has a staged file before W1a')
+        out = self.check('W1a')
         self.assertIn('+ stage homelabfs', out)
-        self.assertIn('bin/homelabfs is executable with SHA-256', out)
+        self.assertIn('+ nfs7-serve.sh volume-init, start --name selftest', out)
+        self.assertIn('+ jail -c name=hfsnfs7 path=%s' % self.h.rundir, out)
         self.assertNotIn('stage it first', out)
+
+    def test_w1a_apply_proves_the_path_and_leaves_the_server_jail(self):
+        """W1a's real tools on the modelled f3 (nfs7_jailmodel.py): the
+        self-test passed, its server and volume are gone, the tester too."""
+        out = self.applied['W1a']
+        self.assertIn('PASS self-test', out)
+        self.assertIn('ok: the daemon counted that refusal (0 -> 1)', out)
+        self.assertIn('ok: pf counted no IPv4 packet on vm-hfsnfs hfsnfs7h hfsnfs7th', out)
+        self.assertEqual(self.after_w1a, (['hfsnfs7'], ['hfsnfs7h', 'hfsnfs7j'], ['bin', 'bin.sha256', 'serve.journal', 'var']))
+
+    def test_w4_dry_run_after_w1a(self):
+        """W4 stages nothing: it uses W1a's binary, checked by its SHA-256."""
+        out = self.check('W4')
+        self.assertNotIn('+ stage homelabfs', out)
+
+    def test_the_end_state_has_no_jail(self):
+        """W9 removes the jail and its epair and keeps the switch; every
+        dry run before it left the jail as it was (check: roots unchanged)."""
+        self.assertEqual(self.after_w9[:2], ([], []))
+        self.assertNotIn('var', self.after_w9[2])
+        self.assertIn('result jail-rollback rc=0', self.jail_journal)
 
     def test_w4_apply_stages_and_checks(self):
         """With --apply the staged binary and its SHA-256 are checked as before."""
-        self.assertTrue((self.h.rundir / 'bin/homelabfs').is_file())
-        self.assertTrue((self.h.rundir / 'w6/config.json').is_file())
-        self.assertEqual((self.h.rundir / 'bin.sha256').read_text().strip(), W.sha(self.h.t / 'hbin'))
+        self.assertEqual(self.after_w4, [True, True, W.sha(self.h.t / 'hbin')])
 
     def test_w5_dry_run_after_w4(self):
         self.check('W5')
@@ -233,9 +271,10 @@ class StepDryRuns(unittest.TestCase):
         self.check('W9')
 
     def test_rollback_dry_runs(self):
-        for name in ('rollback after W4', 'rollback after W5c', 'rollback after W8'):
+        # 1: Rocky runs with the NIC; NIC and switch stay (review 2, P2)
+        for name, rc in (('rollback after W4', 0), ('rollback after W5c', 1), ('rollback after W8', 1)):
             with self.subTest(name):
-                self.check(name, result=None)
+                self.check(name, result=None, rc=rc)
 
 
 if __name__ == '__main__':

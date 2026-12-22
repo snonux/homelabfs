@@ -54,7 +54,8 @@ EDITS = {
     'B7': ('B guest', 'vmm', 'hfs-test0 added'),
     'B8': ('B guest', 'sysctl', "v_free_count - hfs-test0's 2G (vm list MEMORY) in pages"),
     'C1': ('C', 'vm list', 'rocky Running (53521) -> Running (ROCKY_PID_C)'),
-    'C2': ('C', 'switch list', 'an hfsnfs row (W3 switch-apply), in hfslab\'s format, 172.31.254.1/24'),
+    'C2': ('C', 'switch list', "an hfsnfs row (W1a switch-apply), in hfslab's format, no address: '-', as the "
+           "recorded row prints an unset PORTS (fill r8)"),
     'C3': ('C', 'rocky.conf', 'network1_mac, network1_switch, network1_type (W3 nic-apply), sorted as sysrc -a sorts'),
     'C4': ('C', 'vm-bhyve.log', "a copy of the last recorded 'bhyve devices:' line with network1 "
            "inserted after network0 at network0's slot, function 1 (vm-bhyve 1.7.5, B1)"),
@@ -74,6 +75,9 @@ EDITS = {
     'A15': ('A', 'port 111', 'new Rocky section (B6): empty (r2 recorded nothing on port 111)'),
     'A16': ('A', 'tools', "new f3 and Rocky section (B6 round 2): 'ok' for each of the driver's ROCKY_TOOLS / F3_TOOLS"),
     'A17': ('A', 'python modules', "new Rocky section (B6 round 2): 'ok', the import of PY_MODULES"),
+    'A19': ('A', 'nft table', "new Rocky section (r7 review B1): 'ok', nft -c on W5c's table"),
+    'A20': ('A', 'jail facts', "new f3 section (fill r8, B3): NOT_RECORDED 'jail facts (f3)': the facts the task record "
+            "of a55 states as read on f3, in f3_preflight's form, with f3.txt's own interface names"),
     'A18': ('A', 'var tmp', "new f3 and Rocky section (B6 round 2): realpath /var/tmp, then df; Rocky's df row from "
             "20261216-zq3-r39 rocky-disk (recorded), f3's built from r35's zfs list in the recorded df -k form"),
 }
@@ -214,7 +218,7 @@ def f3_c():
     sw = section(secs, 'switch list')
     lab = next(r for r in sw if r.startswith('hfslab '))
     sw.append('hfsnfs' + lab[6:].replace('vm-hfslab', 'vm-hfsnfs')
-              .replace('172.31.253.1/24', '172.31.254.1/24'))                       # C2
+              .replace('172.31.253.1/24', '-'.ljust(len('172.31.253.1/24'))))       # C2
     conf = section(secs, 'rocky.conf')
     conf += ['network1_mac: %s' % NIC_MAC, 'network1_switch: hfsnfs', 'network1_type: virtio-net']
     conf.sort()                                                                      # C3
@@ -570,13 +574,11 @@ def _not_recorded():
     start = next(i for i, l in enumerate(hfslab_if) if l.startswith('vm-hfslab:'))
     end = next(i for i in range(start + 1, len(hfslab_if)) if not hfslab_if[i].startswith('\t'))
     bridge = [l.replace('vm-hfslab', 'vm-hfsnfs').replace('172.31.253.', F3_IP.rsplit('.', 1)[0] + '.')
-              for l in hfslab_if[start:end]]
+              for l in hfslab_if[start:end] if not l.startswith('\tinet ')]
     member = next(l for l in hfslab_if if l.strip().startswith('member: tap0 '))
     route = next(l for l in section(f3_a(), 'routes') if l.startswith('172.31.253.0/24'))
-    listen = section(f3_a(), 'listen')
     RECORDED_FORMS.update({  # another command's answer whose text is a recorded excerpt
         'ifconfig member': member.strip() + '\n',
-        'sockstat header': listen[0] + '\n',
     })
     NOT_RECORDED.update({
         # Other forms of recorded values: the LAN connection's UUID alone; the
@@ -620,10 +622,10 @@ def _not_recorded():
         # Rocky mounts (no NFS mount was recorded; / is Rocky 9's default LVM root, not recorded).
         'mountinfo /': '22 1 253:0 / / rw,relatime shared:1 - xfs /dev/mapper/rl-root rw\n',
         'mountinfo pin': '36 35 0:52 / @MNT@ rw,relatime shared:1 - nfs %s:/ rw,vers=3\n' % F3_IP,
-        # f3 after W3: the bridge from the recorded vm-hfslab block, plan's address.
+        # f3 after W1a: the bridge from the recorded vm-hfslab block, no address (fill r8).
         'ifconfig vm-hfsnfs': ''.join(l + '\n' for l in bridge),
         'route hfsnfs': route.replace('172.31.253.', F3_IP.rsplit('.', 1)[0] + '.').replace('vm-hfslab', 'vm-hfsnfs') + '\n',
-        # f3 sockstat with the run daemon on the plan's port (format of the recorded listen lines).
+        # f3 sockstat with a daemon on the plan's port on f3 itself (W0's fault; format of the recorded listen lines).
         'sockstat daemon': 'root    homelabfs  @PID@  3 tcp4  %s:%d      *:*\n' % (F3_IP, PLAN['port']),
         # f3 swapinfo: the recorded swap section, its Used column a placeholder.
         'swapinfo': ''.join(l + '\n' for l in section(f3_a(), 'swap')[:1]) + re.sub(
@@ -745,13 +747,28 @@ def _f3_df():
 def _tool_reads(host):
     tools = [['tools', ['ok ' + c for c in tool_list('ROCKY_TOOLS' if host == 'rocky' else 'F3_TOOLS')]]]
     if host == 'rocky':
-        return tools + [['python modules', ['ok']], ['var tmp', ['/var/tmp'] + _rocky_df()]]
+        return tools + [['python modules', ['ok']], ['nft table', ['ok']], ['var tmp', ['/var/tmp'] + _rocky_df()]]
     return tools + [['var tmp', ['/var/tmp'] + _f3_df()]]
 
 
+def _jail_facts():
+    """W0's jail facts (fill r8, B3). The sysctl values, the module and the
+    empty jail list were read on f3 on 2026-12-22 (task a55's record; no
+    recording file); interface names from f3.txt. ASSUMED: that
+    `freebsd-version -k` prints what `uname -r` does when the running kernel is
+    the installed one (bin/freebsd-version/freebsd-version.sh.in,
+    kernel_version(), releng/15.1); the value is f3.txt's uname."""
+    names = [l.split(':')[0] for l in section(parse(recorded('f3.txt')), 'ifconfig') if l[:1].strip()]
+    release = section(parse(recorded('f3.txt')), 'uname')[0].split()[2]
+    return ['kern.features.vimage: 1', 'net.link.bridge.pfil_member: 0', 'net.link.bridge.pfil_bridge: 0',
+            'net.link.bridge.ipfw: 0', 'if_epair: present', 'jails:', 'interfaces: ' + ' '.join(names),
+            'pf ether rules:', 'ifconfig_DEFAULT:', 'installed kernel: ' + release, 'running kernel: ' + release]
+
+
 def _f3_tools(secs):
-    for name, body in parse(NOT_RECORDED['tools reads (f3)']):
-        _put(secs, name, body)
+    for name in ('tools reads (f3)', 'jail facts (f3)'):
+        for sect, body in parse(NOT_RECORDED[name]):
+            _put(secs, sect, body)
 
 
 def rocky_a_base():
@@ -779,7 +796,7 @@ EDITS_R5 = {  # against r5's W0 reads (W0-preflight/f3.txt, rocky.txt)
     'E11': ('rocky end, r6', 'keep', "W0's keep (r3, real) plus r5: rocky.journal (final/rocky.txt), its line NOT_RECORDED"),
     'E12': ('rocky end', 'links, units, nm config, ...', "NOT_RECORDED 'B6 reads (r5 end)'; nft tables from final/rocky.txt"),
     'E13': ('rocky r6', 'links, units, nm config, ...', "NOT_RECORDED 'B6 reads (r5 W0)': Rocky after undo-w3 as at r5's W0"),
-    'E14': ('f3 end, r6', 'tools, var tmp', "NOT_RECORDED 'tools reads (f3)', as A16 and A18"),
+    'E14': ('f3 end, r6', 'tools, var tmp, jail facts', "NOT_RECORDED 'tools reads (f3)', 'jail facts (f3)', as A16, A18, A20"),
 }
 
 
@@ -952,6 +969,7 @@ def _not_recorded_b6():
         'rocky.journal r5': '2026-12-18T19:48:32Z result prep-packages rc=0 installed-before\n',
         # Condition (e): f3's tools and /var/tmp (realpath and df not recorded).
         'tools reads (f3)': render(_tool_reads('f3')),
+        'jail facts (f3)': render([['jail facts', _jail_facts()]]),
     })
 
 
@@ -994,6 +1012,57 @@ def _line(name, old, new):
     return lambda secs: _put(secs, name, [new if l == old else l for l in section(secs, name)])
 
 
+# ASSUMED: what the kernel puts into a new network stack, `ifconfig -l`'s
+# order aside (sys/net/if_loop.c, sys/netpfil/pf/if_pflog.c, if_pfsync.c,
+# sys/net/if_enc.c, releng/15.1). f3's own list has pflog0 (f3.txt), so with
+# pflog0 is what f3 should give; without it is a host that has no pflog.
+STACK_IFS_WITHOUT_PFLOG = 'lo0\n'
+STACK_IFS_WRONG = ('lo0 pflog0 enc0', 'lo0 pflog0 pfsync0', 'lo0 pflog0 pflog1', 'lo0 re0', 'pflog0')
+
+
+def jail_wrong_facts(good):
+    """ASSUMED: nfs7_jailmodel.py's state after `nfs7-jail.sh apply` (GOOD),
+    each time with one fact made wrong: {verify's line: state}."""
+    def edit(name, **kw):
+        return dict(good, ifs=dict(good['ifs'], **{name: dict(good['ifs'][name], **kw)}))
+    other = dict(good['ifs']['hfsnfs7j'], inet=None)
+    return {
+        'BAD: hfsnfs7h is a member': dict(good, members=[]),
+        'BAD: hfsnfs7h is up': edit('hfsnfs7h', up=False),
+        'BAD: hfsnfs7h has no IPv4 address': edit('hfsnfs7h', inet=F3_IP),
+        'BAD: f3 has no address in 172.31.254.0/24': edit('hfsnfs7h', inet=F3_IP),
+        'BAD: hfsnfs7j has MAC': edit('hfsnfs7j', mac=NIC_MAC),
+        'BAD: hfsnfs7j has 172.31.254.1/24': edit('hfsnfs7j', inet=ROCKY_IP),
+        'BAD: hfsnfs7j is up': edit('hfsnfs7j', up=False),
+        'BAD: hfsnfs7j has transmit checksum offload off': edit('hfsnfs7j', txcsum=True),
+        'BAD: jail hfsnfs7 has path': dict(good, jails={'hfsnfs7': dict(good['jails']['hfsnfs7'], path='/')}),
+        'BAD: jail hfsnfs7 has its own network stack': dict(good, ifs=dict(good['ifs'], other=other)),
+    }
+
+
+# W0's jail facts, each made false or unread (fill r8, B3), and what W0 says.
+JAIL_FAULTS = {
+    'no vimage': (_line('jail facts', 'kern.features.vimage: 1', 'kern.features.vimage: 0'), 'kern.features.vimage is not 1'),
+    'pfil_member': (_line('jail facts', 'net.link.bridge.pfil_member: 0', 'net.link.bridge.pfil_member: 1'), 'pfil_member is not 0'),
+    'pfil_bridge': (_line('jail facts', 'net.link.bridge.pfil_bridge: 0', 'net.link.bridge.pfil_bridge: 1'), 'pfil_bridge is not 0'),
+    'ipfw': (_line('jail facts', 'net.link.bridge.ipfw: 0', 'net.link.bridge.ipfw: 1'), 'bridge.ipfw is not 0'),
+    'no if_epair': (_line('jail facts', 'if_epair: present', 'if_epair: absent'), 'if_epair is not present'),
+    'a jail hfsnfs7': (_line('jail facts', 'jails:', 'jails: hfsnfs7'), 'of an earlier run, or an epair of someone else: hfsnfs7'),
+    'jls failed': (_line('jail facts', 'jails:', 'jails: FAILED jls'), 'a read failed: jails: FAILED jls'),
+    'an old epair end': (_sub('jail facts', 'interfaces: re0', 'interfaces: hfsnfs7h re0'), 'an epair of someone else: hfsnfs7h'),
+    'a foreign epair': (_sub('jail facts', 'interfaces: re0', 'interfaces: epair0a re0'), 'an epair of someone else: epair0a'),
+    'pf ether rules': (_line('jail facts', 'pf ether rules:', 'pf ether rules: ether block in all'), 'pf has Ethernet rules'),
+    'pf ether unread': (_line('jail facts', 'pf ether rules:', 'pf ether rules: FAILED'), 'a read failed: pf ether rules'),
+    'ifconfig_DEFAULT': (_line('jail facts', 'ifconfig_DEFAULT:', 'ifconfig_DEFAULT: DHCP'), "ifconfig_DEFAULT (DHCP)"),
+    'another kernel installed': (_sub('jail facts', 'installed kernel: ', 'installed kernel: 0'), 'is not the running kernel'),
+    'installed kernel unread': (_sub('jail facts', 'installed kernel: ', 'installed kernel: FAILED '), 'a read failed: installed kernel'),
+    'installed kernel empty': (lambda secs: _put(secs, 'jail facts', [l.split(': ')[0] + ':' if 'kernel: ' in l else l
+                                                                      for l in section(secs, 'jail facts')]), 'is not the running kernel'),
+    'no jail facts section': (_drop('jail facts'), "'jails' was not read (fail closed)"),
+    'pf not read': (lambda secs: _put(secs, 'pf', []), "pf's state and rules were not read"),
+}
+
+
 def tool_faults(host):
     """Condition (e)'s faults on HOST's read ('rocky' or 'f3'): each tool
     missing, the Python import failing, /var/tmp elsewhere, too little
@@ -1004,6 +1073,8 @@ def tool_faults(host):
            for c in tools}
     if host == 'rocky':
         out['python modules'] = (_line('python modules', 'ok', 'FAILED'), 'W0: Rocky: python3 cannot import argparse, errno')
+        out['nft table'] = (_line('nft table', 'ok', 'FAILED'), "W0: Rocky: nft does not accept W5c's table: FAILED")
+        out['no nft table section'] = (_drop('nft table'), 'W0: Rocky: no section(s) nft table')
         out['no python modules section'] = (_drop('python modules'), 'W0: Rocky: no section(s) python modules')
     df = _rocky_df() if host == 'rocky' else _f3_df()
     row = df[1].split()

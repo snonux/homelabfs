@@ -1,0 +1,6 @@
+console check tried 2026-12-22T22:26:10Z (read-only: vm-bhyve.log, ls /dev/nmdm-rocky.1B, sockstat :5900)
+== console
+2026-12-22T19:46:03+02:00:  [bhyve console: -l com1,/dev/nmdm-rocky.1A]
+crw--w----  1 root tty 0x87 Dec 22 19:46 /dev/nmdm-rocky.1B
+vnc 127.0.0.1:5900
+console: crw--w----  1 root tty 0x87 Dec 22 19:46 /dev/nmdm-rocky.1B vnc 127.0.0.1:5900 
