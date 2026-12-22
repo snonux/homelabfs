@@ -721,20 +721,18 @@ func (s *Store) truncatePayload(ctx context.Context, f interface {
 }
 
 // groupsFrom lists the groups of the object from first on that have a sum
-// record in the index.
+// record in the index. The scan starts there, so it costs what it returns.
 func (s *Store) groupsFrom(id fsapi.ObjectID, first uint64) ([]uint64, error) {
 	if s.idx == nil {
 		return nil, fsapi.Unavailable
 	}
 	var out []uint64
 	err := s.idx.View(func(r index.Reader) error {
-		return r.Scan(index.Sum, id.Allocation[:], nil, maxInt, func(k, _ []byte) error {
+		return r.Scan(index.Sum, id.Allocation[:], sumKey(id, first), maxInt, func(k, _ []byte) error {
 			if len(k) != len(id.Allocation)+8 {
 				return fmt.Errorf("%w: sum key of %d bytes", index.ErrCorrupt, len(k))
 			}
-			if g := binary.BigEndian.Uint64(k[len(id.Allocation):]); g >= first {
-				out = append(out, g)
-			}
+			out = append(out, binary.BigEndian.Uint64(k[len(id.Allocation):]))
 			return nil
 		})
 	})
