@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"reflect"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/fencebroker"
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
@@ -22,7 +23,8 @@ type Executor struct {
 var _ fencebroker.Executor = (*Executor)(nil)
 
 // New refuses an invalid enrolment, one without a proven launch guard, and
-// one made against another host key than the SSH path pins.
+// one made against another host key than the SSH path pins. The enrolled guard
+// is only a claim here: the host compares it with its own on every call.
 func New(ssh SSH, clock fencebroker.Clock, e Enrolment) (*Executor, error) {
 	if err := ssh.validate(); err != nil {
 		return nil, err
@@ -44,7 +46,7 @@ func newExecutor(c *Client, clock fencebroker.Clock, e Enrolment) (*Executor, er
 	if err := e.Validate(); err != nil {
 		return nil, err
 	}
-	if e.LaunchGuard == noGuard {
+	if slices.ContainsFunc(e.Guests, func(g Guest) bool { return g.LaunchGuard == noGuard }) {
 		return nil, ErrUnguarded
 	}
 	return &Executor{client: c, clock: clock, enrolment: e}, nil

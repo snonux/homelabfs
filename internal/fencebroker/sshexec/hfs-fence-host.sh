@@ -5,11 +5,11 @@
 #
 # Four fixed verbs, for hfs-test0, hfs-test1 and hfs-test2 only:
 #   inspect TOKEN NAME                    read-only enrolment facts
-#   arm     TOKEN NAME VM CONF BOOT PID START LAUNCH
+#   arm     TOKEN NAME VM CONF BOOT PID START LAUNCH GUARD
 #                                         supervise the exact live launch
-#   stop    TOKEN <same seven> REQUEST ATTEMPT
-#                                         graceful ACPI stop of that launch
-#   observe TOKEN <same seven>            what the supervisor and host show
+#   stop    TOKEN <same eight> REQUEST ATTEMPT
+#                                         one graceful "vm stop" of that launch
+#   observe TOKEN <same eight>            what the supervisor and host show
 # There is no start, reset, poweroff or destroy, and no other target. Anything
 # unexpected exits non-zero without the closing "end TOKEN" line, which the
 # client treats as no answer. It reports facts; it never declares a fence.
@@ -24,6 +24,9 @@ LAB=/zroot/bhyve/homelabfs-lab
 VMM=/dev/vmm
 SELF=$ROOT/bin/hfs-fence-host
 DATASET=zroot/bhyve/homelabfs-lab
+# The guard on every launch path of the guests: its digest, or none. No
+# vm-bhyve launch path calls the broker's guard yet.
+GUARD=none
 
 refuse() {
 	echo "refused: $*" >&2
@@ -69,29 +72,49 @@ vm_row() {
 		END { if (c != 1) exit 1; print row }' || refuse "no single vm list row for $1"
 }
 
-# processes NAME: pids of bhyve, loader or vm-bhyve processes of that VM. A
-# bhyve started from a descriptor is titled "N: NAME", so a bare two-word
-# title that ends in the name counts too.
+# processes NAME [prefix]: pids of every process with that exact word (or a
+# word with that prefix) in its command line or title. FreeBSD shows bhyve as
+# "bhyve: NAME (bhyve)", or "N: NAME (N)" when started from a descriptor. No
+# form is singled out: an unrelated process that names the VM only delays an
+# answer. The helper's own command lines are the one exception.
 processes() {
 	table=$(ps -ax -ww -o pid= -o args=) || refuse 'ps failed'
-	printf '%s\n' "$table" | awk -v n="$1" '
+	printf '%s\n' "$table" | awk -v n="$1" -v prefix="${2-}" -v self="$SELF" '
 		{
-			line = $0; gsub(/:/, " ", line); k = split(line, w, /[ \t]+/)
-			first = (w[1] == "") ? 2 : 1; name = 0; tool = (k - first == 2)
-			for (i = first + 1; i <= k; i++) {
-				if (w[i] == n) name = 1
-				t = w[i]; sub(/.*\//, "", t)
-				if (t == "bhyve" || t == "bhyveload" || t == "grub-bhyve" || t == "vm" || t == "vm-run") tool = 1
+			line = $0; sub(/^[ \t]+/, "", line)
+			k = split(line, w, /[ \t:]+/); found = 0; own = 0
+			for (i = 2; i <= k; i++) {
+				if (w[i] == n || (prefix != "" && index(w[i], n) == 1)) found = 1
+				if (w[i] == self) own = 1
 			}
-			if (name && tool) print w[first]
+			if (found && !own) print w[1]
 		}'
+}
+
+# contexts: the kernel's vmm contexts; /dev/vmm exists only while one does.
+contexts() {
+	[ -e "$VMM" ] || return 0
+	ls "$VMM" || refuse "cannot list $VMM"
 }
 
 # has_context NAME: a kernel vmm context of that VM exists.
 has_context() {
-	[ -e "$VMM" ] || return 1
-	contexts=$(ls "$VMM") || refuse "cannot list $VMM"
-	printf '%s\n' "$contexts" | grep -Fqx -- "$1"
+	names=$(contexts) || exit 4
+	printf '%s\n' "$names" | grep -Fqx -- "$1"
+}
+
+# rocky_state: Stopped only if nothing on the host shows Rocky or a direct
+# hfs-zq3-* launch, which boots Rocky's disk while vm list says Stopped.
+rocky_state() {
+	row=$(vm_row rocky)
+	pids=$(processes rocky)
+	zq3=$(processes hfs-zq3- prefix)
+	names=$(contexts)
+	if [ -n "$pids$zq3" ] || has_context rocky || printf '%s\n' "$names" | grep -q '^hfs-zq3-'; then
+		echo running
+		return
+	fi
+	echo "${row##* }"
 }
 
 start_of() { ps -ww -p "$1" -o lstart= | awk 'NF { $1 = $1; gsub(/ /, "_"); print }'; }
@@ -109,6 +132,8 @@ config_facts() {
 
 # live: refuse unless the enrolled launch is exactly what runs now.
 live() {
+	rocky=$(rocky_state)
+	[ "$rocky" = Stopped ] || refuse 'Rocky is not stopped'
 	config_facts
 	[ "$conf_sha" = "$conf_want" ] || refuse 'config changed'
 	[ "$conf_uuid" = "$vmid" ] || refuse 'VM UUID differs'
@@ -139,7 +164,7 @@ own_launch() {
 # an exit record can only be about the enrolled process.
 watch() {
 	dir=$ROOT/launch/$1
-	read -r name vmid conf_want boot pid start launch <"$dir/identity"
+	read -r name vmid conf_want boot pid start launch guard <"$dir/identity"
 	pwait -v "$pid" >"$dir/pwait.out" 2>"$dir/pwait.err" &
 	waiter=$!
 	n=0
@@ -172,8 +197,8 @@ inspect() {
 		began=$(start_of "$3")
 		echo "start=$began"
 	fi
-	row=$(vm_row rocky)
-	echo "rocky=${row##* }"
+	rocky=$(rocky_state)
+	echo "rocky=$rocky"
 	echo "vm=$conf_uuid"
 	echo "config=$conf_sha"
 	memory=$(sysrc -f "$conf" -n memory)
@@ -185,8 +210,7 @@ inspect() {
 		inode=$(stat -f '%i' "$f")
 		echo "disk=${f##*/}:$inode"
 	done
-	# No launch path of vm-bhyve calls the broker's guard yet.
-	echo 'launch_guard=none'
+	echo "launch_guard=$GUARD"
 }
 
 arm() {
@@ -239,7 +263,8 @@ observe() {
 	pids=$(processes "$name")
 	if [ -n "$pids" ]; then no_domain=no no_replacement=no; fi
 	if has_context "$name"; then no_domain=no; fi
-	case $(vm_row "$name") in *" Stopped") ;; *) no_replacement=no ;; esac
+	row=$(vm_row "$name")
+	case $row in *" Stopped") ;; *) no_replacement=no ;; esac
 	echo "exited=$exited"
 	echo "continuous=$continuous"
 	echo "status=$status"
@@ -259,7 +284,9 @@ case ${1-} in
 *)
 	# The one SSH argument is the client's whole command line.
 	[ $# = 1 ] || refuse 'one command line expected'
-	match "$1" '[A-Za-z0-9_: -]{1,512}' && [ "$(printf '%s' "$1" | wc -l | tr -d ' ')" = 0 ] || refuse 'command characters'
+	# Not one ERE: FreeBSD's regex allows at most 255 repetitions.
+	case $1 in '' | *[!A-Za-z0-9_:\ -]*) refuse 'command characters' ;; esac
+	[ "${#1}" -le 512 ] || refuse 'command length'
 	set -f
 	set -- $1
 	set +f
@@ -272,20 +299,22 @@ esac
 verb=$1 token=${2-} name=${3-}
 match "$token" '[0-9a-f]{32}' || refuse 'token'
 case $name in hfs-test0 | hfs-test1 | hfs-test2) ;; *) refuse 'target is not a lab guest' ;; esac
-case $verb:$# in inspect:3 | arm:9 | observe:9 | stop:11) ;; *) refuse 'argument count' ;; esac
+case $verb:$# in inspect:3 | arm:10 | observe:10 | stop:12) ;; *) refuse 'argument count' ;; esac
 if [ "$verb" != inspect ]; then
-	vmid=$4 conf_want=$5 boot=$6 pid=$7 start=$8 launch=$9
+	vmid=$4 conf_want=$5 boot=$6 pid=$7 start=$8 launch=$9 guard=${10}
 	match "$vmid" '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' || refuse 'VM UUID'
 	match "$conf_want" '[0-9a-f]{64}' || refuse 'config digest'
 	match "$boot" '[0-9a-f]{32}' || refuse 'boot id'
 	match "$pid" '[1-9][0-9]{1,9}' || refuse 'pid'
 	match "$start" '[A-Za-z0-9_:]{10,40}' || refuse 'start'
 	match "$launch" '[0-9a-f]{32}' || refuse 'launch'
+	match "$guard" 'none|[0-9a-f]{64}' || refuse 'guard'
+	[ "$guard" = "$GUARD" ] || refuse 'launch guard differs from the enrolled one'
 	dir=$ROOT/launch/$launch
-	identity="$name $vmid $conf_want $boot $pid $start $launch"
+	identity="$name $vmid $conf_want $boot $pid $start $launch $guard"
 fi
 if [ "$verb" = stop ]; then
-	shift 9
+	shift 10
 	request=$1 attempt=$2
 	match "$request" '[0-9a-f]{64}' || refuse 'request'
 	match "$attempt" '[123]' || refuse 'attempt'

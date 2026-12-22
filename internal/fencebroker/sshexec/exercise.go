@@ -69,14 +69,14 @@ type exercise struct {
 
 // Exercise rechecks the enrolled guest, arms its supervisor, proves that the
 // running launch is not reported as stopped, sends at most three graceful
-// stops and observes for at most 120 s. An error before the first stop means
+// "vm stop" calls and observes for at most 120 s. An error before the first stop means
 // nothing was signalled. It never escalates and never restarts the guest.
 func Exercise(ctx context.Context, c *Client, clock fencebroker.Clock, e Enrolment, target, run string, log func(Event) error) (ExerciseResult, error) {
 	x, err := newExercise(c, clock, e, target, run, log)
 	if err != nil {
 		return ExerciseResult{}, err
 	}
-	if err := x.prepare(ctx, e); err != nil {
+	if err := x.prepare(ctx); err != nil {
 		return x.result, errors.Join(err, x.note(Event{Step: "refused", Error: err.Error()}))
 	}
 	return x.stop(ctx)
@@ -91,7 +91,7 @@ func newExercise(c *Client, clock fencebroker.Clock, e Enrolment, target, run st
 		return nil, fmt.Errorf("%w: %q is not enrolled", ErrTarget, target)
 	}
 	return &exercise{client: c, clock: clock, log: log, guest: e.Guests[i], result: ExerciseResult{Run: run, Target: target,
-		Launch: e.Guests[i].Launch, Outcome: OutcomeUnknown, LaunchGuard: e.LaunchGuard}}, nil
+		Launch: e.Guests[i].Launch, Outcome: OutcomeUnknown, LaunchGuard: e.Guests[i].LaunchGuard}}, nil
 }
 
 func (x *exercise) note(ev Event) error {
@@ -99,8 +99,8 @@ func (x *exercise) note(ev Event) error {
 	return x.log(ev)
 }
 
-func (x *exercise) prepare(ctx context.Context, e Enrolment) error {
-	if err := x.client.recheck(ctx, e, x.guest); err != nil {
+func (x *exercise) prepare(ctx context.Context) error {
+	if err := x.client.recheck(ctx, x.guest); err != nil {
 		return err
 	}
 	if err := x.note(Event{Step: "arm"}); err != nil {

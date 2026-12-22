@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -19,25 +20,49 @@ import (
 var stubs = map[string]string{
 	"vm": `case $1 in
 list) echo 'NAME DATASTORE LOADER CPU MEMORY VNC AUTO STATE'
-	for f in "$FAKE"/vms/*; do echo "${f##*/} $(cat "$f")"; done ;;
+	for f in "$FAKE"/vms/*; do echo "${f##*/} $(cat "$f")"; done
+	[ ! -e "$FAKE/vm-fails" ] ;;
 stop) echo "vm $*" >>"$FAKE/calls"
 	[ ! -e "$FAKE/stop-fails" ] || exit 1
 	[ ! -e "$FAKE/hang" ] || exit 0
-	rm -f "$FAKE/vmm/$2"; echo 'hfslab bhyveload 2 2G - No Stopped' >"$FAKE/vms/$2"
+	[ -e "$FAKE/keep-context" ] || rm -f "$FAKE/vmm/$2"
+	echo 'hfslab bhyveload 2 2G - No Stopped' >"$FAKE/vms/$2"
 	cat "$FAKE/exit-status" >"$FAKE/exit.new"; mv "$FAKE/exit.new" "$FAKE/exit" ;;
 *) echo "vm $*" >>"$FAKE/calls" ;;
 esac`,
 	"ps": `case "$*" in
 '-ax -ww -o pid= -o args=') echo '    1 /sbin/init'
-	[ -e "$FAKE/exit" ] || echo ' 4242 bhyve: hfs-test0'
-	cat "$FAKE/processes" ;;
+	# The helper's own processes name the guest too; bhyve's helpers do not.
+	echo "   70 doas -n /bin/sh ${0%/bin/ps}/root/bin/hfs-fence-host stop aa hfs-test0 rocky"
+	echo ' 6449 bhyve: system.pwd (bhyve)'
+	[ -e "$FAKE/exit" ] || echo ' 4242 bhyve: hfs-test0 (bhyve)'
+	cat "$FAKE/processes"
+	[ ! -e "$FAKE/ps-fails" ] ;;
 '-ww -p 4242 -o lstart=') [ -e "$FAKE/exit" ] || cat "$FAKE/lstart" ;;
-*wchan=) echo 'kqread ' ;;
-*args=) kill -0 "$3" 2>/dev/null && echo 'pwait -v 4242' ;;
+*wchan=) [ ! -e "$FAKE/reuse-pid" ] || echo 'Tue Dec 22 10:11:13 2026' >"$FAKE/lstart"
+	echo 'kqread ' ;;
+*args=) case $(tr '\0' ' ' <"/proc/$3/cmdline") in
+	*'/pwait -v 4242 ') echo 'pwait -v 4242' ;;
+	?*) echo 'sleep 60' ;;
+	*) exit 1 ;;
+	esac ;;
 *) exit 1 ;;
 esac`,
 	"pwait": `while [ -d "$FAKE" ] && [ ! -e "$FAKE/exit" ]; do sleep 0.02; done
-echo "$2: exited with status $(cat "$FAKE/exit")."`,
+case $(cat "$FAKE/exit") in
+killed) echo "$2: killed by signal 9." ;;
+*) echo "$2: exited with status $(cat "$FAKE/exit")." ;;
+esac`,
+	// FreeBSD's regex refuses a repetition count over 255 (DUPMAX), seen on
+	// f3 as "grep: invalid repetition count(s)" with status 2.
+	"grep": `for a; do case $a in *'{'*)
+	printf '%s\n' "$a" | awk '{ while (match($0, /[{][0-9,]+[}]/)) {
+		k = split(substr($0, RSTART + 1, RLENGTH - 2), n, ",")
+		for (i = 1; i <= k; i++) if (n[i] + 0 > 255) exit 1
+		$0 = substr($0, RSTART + RLENGTH) } }' || { echo 'grep: invalid repetition count(s)' >&2; exit 2; } ;;
+esac; done
+exec /usr/bin/grep "$@"`,
+	"ls":       `[ ! -e "$FAKE/ls-fails" ] || exit 1; exec /bin/ls "$@"`,
 	"daemon":   `shift; "$@" </dev/null >/dev/null 2>&1 &`,
 	"lockf":    `[ "$1 $2 $3" = '-kn -t 2' ] || exit 64; [ -e "$4" ] || exit 69; shift 3; exec flock -o -w 2 "$@"`,
 	"stat":     `case $2 in %u) cat "$FAKE/uid" ;; %u:%Op) echo 0:40700 ;; %i) echo 77 ;; *) exit 1 ;; esac`,
@@ -66,6 +91,8 @@ type host struct {
 	dir    string
 	script string
 	client *Client
+	// tamper, if set, sees and may change every reply on its way back.
+	tamper func(command, reply string) string
 }
 
 func newHost(t *testing.T) *host {
@@ -82,22 +109,7 @@ func newHost(t *testing.T) *host {
 			t.Fatal(err)
 		}
 	}
-	src := string(hostHelper)
-	for from, to := range map[string]string{
-		"PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin\n": "PATH=" + h.dir + "/bin:/usr/bin:/bin\n",
-		"ROOT=/var/db/homelabfs-fence\n":                                      "ROOT=" + h.dir + "/root\n",
-		"LAB=/zroot/bhyve/homelabfs-lab\n":                                    "LAB=" + h.dir + "/lab\n",
-		"VMM=/dev/vmm\n":                                                      "VMM=" + h.dir + "/vmm\n",
-		"for d in / /var /var/db ":                                            "for d in / ",
-	} {
-		if strings.Count(src, from) != 1 {
-			t.Fatalf("helper line %q not found once", from)
-		}
-		src = strings.Replace(src, from, to, 1)
-	}
-	h.script = filepath.Join(h.dir, "root/bin/hfs-fence-host")
-	h.put("root/bin/hfs-fence-host", src)
-	sum := sha256.Sum256([]byte(src))
+	h.install("none")
 	for name, text := range map[string]string{
 		"root/lock": "", "calls": "", "processes": "", "uid": "0\n", "boot": "0123456789abcdef", "binary": "/usr/sbin/bhyve",
 		"lstart": "Tue Dec 22  10:11:12 2026\n", "exit-status": "1", "vmm/hfs-test0": "",
@@ -107,10 +119,32 @@ func newHost(t *testing.T) *host {
 	} {
 		h.put(name, text)
 	}
-	h.client = &Client{run: h, helper: hex.EncodeToString(sum[:])}
 	// End a supervisor still waiting before the directory goes away.
 	t.Cleanup(func() { h.put("exit", "9"); time.Sleep(60 * time.Millisecond) })
 	return h
+}
+
+// install writes the helper with the test's locations and launch guard.
+func (h *host) install(guard string) {
+	h.t.Helper()
+	src := string(hostHelper)
+	for from, to := range map[string]string{
+		"PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin\n": "PATH=" + h.dir + "/bin:/usr/bin:/bin\n",
+		"ROOT=/var/db/homelabfs-fence\n":                                      "ROOT=" + h.dir + "/root\n",
+		"LAB=/zroot/bhyve/homelabfs-lab\n":                                    "LAB=" + h.dir + "/lab\n",
+		"VMM=/dev/vmm\n":                                                      "VMM=" + h.dir + "/vmm\n",
+		"GUARD=none\n":                                                        "GUARD=" + guard + "\n",
+		"for d in / /var /var/db ":                                            "for d in / ",
+	} {
+		if strings.Count(src, from) != 1 {
+			h.t.Fatalf("helper line %q not found once", from)
+		}
+		src = strings.Replace(src, from, to, 1)
+	}
+	h.script = filepath.Join(h.dir, "root/bin/hfs-fence-host")
+	h.put("root/bin/hfs-fence-host", src)
+	sum := sha256.Sum256([]byte(src))
+	h.client = &Client{run: h, helper: hex.EncodeToString(sum[:])}
 }
 
 func (h *host) put(name, text string) {
@@ -145,6 +179,9 @@ func (h *host) Run(ctx context.Context, command string) ([]byte, error) {
 	out, err := cmd.Output()
 	if err != nil {
 		return out, fmt.Errorf("%w: %s", err, diag.String())
+	}
+	if h.tamper != nil {
+		out = []byte(h.tamper(command, string(out)))
 	}
 	return out, nil
 }
@@ -230,7 +267,7 @@ func TestHelperRefusesForeignTargetsAndCommands(t *testing.T) {
 	rest := " " + strings.Join(g.identity(), " ") + " " + strings.Repeat("b", 64) + " 1"
 	h.put("vms/hfs-test3", runningRow)
 	for _, line := range []string{
-		"", "stop", "poweroff " + tok + " hfs-test0", "--locked stop " + tok + " hfs-test0" + rest, "--watch " + tok,
+		"", "stop", "inspect " + tok + " hfs-test0" + strings.Repeat(" ", 500), "poweroff " + tok + " hfs-test0", "--locked stop " + tok + " hfs-test0" + rest, "--watch " + tok,
 		"stop " + tok + " rocky" + rest, "stop " + tok + " f3" + rest, "stop " + tok + " freebsd" + rest,
 		"stop " + tok + " iom1" + rest, "stop " + tok + " hfs-test3" + rest, "stop " + tok + " hfs-test" + rest,
 		"stop " + tok + " HFS-TEST0" + rest, "stop " + tok + " hfs-test0" + rest + " extra",
@@ -240,6 +277,12 @@ func TestHelperRefusesForeignTargetsAndCommands(t *testing.T) {
 	} {
 		if out, err := h.Run(t.Context(), line); err == nil {
 			t.Errorf("%q accepted: %s", line, out)
+		}
+	}
+	// Characters are refused before the line is split or anything else runs.
+	for _, c := range []string{";", "$(reboot)", "*", "\n", "\t", "\r", "/", "\"", "=", "é"} {
+		if _, err := h.Run(t.Context(), "inspect "+tok+" hfs-test0"+c); err == nil || !strings.Contains(err.Error(), "command characters") {
+			t.Errorf("%q: %v", c, err)
 		}
 	}
 	// The name itself is refused, not only what differs behind it.
@@ -354,8 +397,8 @@ func TestObserveIsNotPositiveWhenAmbiguous(t *testing.T) {
 			stopped(h, g)
 			h.put("vms/hfs-test0", "hfslab bhyveload 2 2G - No Running (5000)")
 		},
-		"replacement process": func(h *host, g Guest) { stopped(h, g); h.put("processes", " 5000 bhyve: hfs-test0\n") },
-		"descriptor process":  func(h *host, g Guest) { stopped(h, g); h.put("processes", " 5000 4: hfs-test0\n") },
+		"replacement process": func(h *host, g Guest) { stopped(h, g); h.put("processes", " 5000 bhyve: hfs-test0 (bhyve)\n") },
+		"descriptor process":  func(h *host, g Guest) { stopped(h, g); h.put("processes", " 5000 4: hfs-test0 (4)\n") },
 		"vm-bhyve still loops": func(h *host, g Guest) {
 			stopped(h, g)
 			h.put("processes", " 5000 /bin/sh /usr/local/sbin/vm _run hfs-test0\n")
@@ -432,11 +475,173 @@ func TestPreflightIsReadOnlyAndRoundTrips(t *testing.T) {
 	if err != nil || fmt.Sprint(back) != fmt.Sprint(e) {
 		t.Fatalf("round trip: %v", err)
 	}
-	if e.LaunchGuard != noGuard || e.Guests[0].Start != "Tue_Dec_22_10:11:12_2026" || e.Guests[0].Datasets[0] != 8001 || len(e.Guests[0].Disks) != 2 {
+	if e.Guests[0].LaunchGuard != noGuard || e.Guests[0].Start != "Tue_Dec_22_10:11:12_2026" || e.Guests[0].Datasets[0] != 8001 || len(e.Guests[0].Disks) != 2 {
 		t.Fatalf("enrolment %+v", e)
 	}
 	if entries, _ := os.ReadDir(filepath.Join(h.dir, "root/launch")); len(entries) != 0 {
 		t.Fatal("preflight armed a launch")
 	}
 	h.wantNoStop()
+}
+
+// otherVM lists every way a running Rocky or zq3 launch can show itself.
+var otherVM = map[string]func(*host){
+	"rocky in vm list":    func(h *host) { h.put("vms/rocky", "default uefi 4 12G - No Running (6387)") },
+	"rocky locked":        func(h *host) { h.put("vms/rocky", "default uefi 4 12G - No Locked (f2)") },
+	"rocky process":       func(h *host) { h.put("processes", " 6449 bhyve: system.pwd (bhyve)\n 6387 bhyve: rocky (bhyve)\n") },
+	"rocky by descriptor": func(h *host) { h.put("processes", " 6387 4: rocky (4)\n") },
+	"rocky context":       func(h *host) { h.put("vmm/rocky", "") },
+	"zq3 process":         func(h *host) { h.put("processes", " 5100 4: hfs-zq3-r2 (4)\n") },
+	"zq3 bhyve process":   func(h *host) { h.put("processes", " 5100 bhyve: hfs-zq3-r2 (bhyve)\n") },
+	"zq3 context":         func(h *host) { h.put("vmm/hfs-zq3-r2", "") },
+}
+
+// The guests never run beside Rocky: neither enrolment, arming nor a stop
+// goes ahead while anything shows it, whatever vm list says.
+func TestRockyInAnyFormRefusesEveryStep(t *testing.T) {
+	for name, change := range otherVM {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHost(t)
+			unarmed := h.enrol().Guests[0]
+			change(h)
+			if _, err := Preflight(t.Context(), h.client, testConfig(), hostKey); err == nil {
+				t.Error("enrolled")
+			}
+			if err := h.client.arm(t.Context(), rpc, unarmed); err == nil {
+				t.Error("armed")
+			}
+			h = newHost(t)
+			g := h.armed()
+			change(h)
+			if err := h.client.stop(t.Context(), rpc, g, request, 1); err == nil {
+				t.Error("stop accepted")
+			}
+			h.wantNoStop()
+		})
+	}
+}
+
+// Another process of that name hides neither the domain nor a replacement.
+func TestReplacementByDescriptorIsBothDomainAndReplacement(t *testing.T) {
+	t.Parallel()
+	h := newHost(t)
+	g := h.armed()
+	if err := h.client.stop(t.Context(), rpc, g, request, 1); err != nil {
+		t.Fatal(err)
+	}
+	if o, err := h.settled(g); err != nil || !o.positive() {
+		t.Fatalf("control: %+v %v", o, err)
+	}
+	h.put("processes", " 5000 4: hfs-test0 (4)\n")
+	if o, err := h.client.observe(t.Context(), rpc, g); err != nil || o.NoDomain || o.NoReplacement {
+		t.Fatalf("%+v %v", o, err)
+	}
+}
+
+// The pid is reused between the first identity check and the moment pwait
+// waits: the waiter then watches another process.
+func TestArmRechecksIdentityOnceWaiting(t *testing.T) {
+	t.Parallel()
+	h := newHost(t)
+	g := h.enrol().Guests[0]
+	h.put("reuse-pid", "")
+	if err := h.client.arm(t.Context(), rpc, g); err == nil {
+		t.Fatal("reused pid armed")
+	}
+}
+
+// The recorded waiter pid now belongs to an unrelated live process.
+func TestUnrelatedProcessIsNotSupervision(t *testing.T) {
+	t.Parallel()
+	h := newHost(t)
+	g := h.armed()
+	h.killSupervisor(g)
+	h.put("root/launch/"+strings.ReplaceAll(g.Launch, "-", "")+"/armed", fmt.Sprintln(os.Getpid()))
+	if err := h.client.stop(t.Context(), rpc, g, request, 1); err == nil {
+		t.Fatal("stop accepted")
+	}
+	if o, err := h.client.observe(t.Context(), rpc, g); err != nil || o.Continuous {
+		t.Fatalf("%+v %v", o, err)
+	}
+	h.wantNoStop()
+}
+
+// A bhyve killed by a signal leaves no exit status, so no exit record.
+func TestKilledBhyveIsNotAPowerOff(t *testing.T) {
+	t.Parallel()
+	h := newHost(t)
+	h.put("exit-status", "killed")
+	g := h.armed()
+	if err := h.client.stop(t.Context(), rpc, g, request, 1); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond) // far longer than a normal exit record takes
+	if _, err := os.Stat(filepath.Join(h.dir, "root/launch", strings.ReplaceAll(g.Launch, "-", ""), "exit")); !os.IsNotExist(err) {
+		t.Fatalf("exit record: %v", err)
+	}
+	if o, err := h.client.observe(t.Context(), rpc, g); err != nil || o.Exited || o.Continuous {
+		t.Fatalf("%+v %v", o, err)
+	}
+}
+
+// After a proven stop, a tool that fails is no answer, even when what it
+// printed before failing looks clean.
+func TestFailedToolIsNotAnEmptyHost(t *testing.T) {
+	for _, tool := range []string{"ps", "vm", "ls"} {
+		t.Run(tool, func(t *testing.T) {
+			t.Parallel()
+			h := newHost(t)
+			g := h.armed()
+			if err := h.client.stop(t.Context(), rpc, g, request, 1); err != nil {
+				t.Fatal(err)
+			}
+			if o, err := h.settled(g); err != nil || !o.positive() {
+				t.Fatalf("control: %+v %v", o, err)
+			}
+			h.put(tool+"-fails", "")
+			if o, err := h.client.observe(t.Context(), rpc, g); err == nil {
+				t.Fatalf("answered %+v", o)
+			}
+		})
+	}
+}
+
+func TestHelperRefusesSymlinks(t *testing.T) {
+	for path, want := range map[string]string{
+		"root/launch": "not a real directory", "root/lock": "not a regular file",
+		"lab/hfs-test0": "not a real directory", "lab/hfs-test0/hfs-test0.conf": "not a regular file", "lab/hfs-test0/disk1.img": "not a regular file",
+	} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			h := newHost(t)
+			full := filepath.Join(h.dir, path)
+			if err := os.Rename(full, full+".real"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(full+".real", full); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.client.inspect(t.Context(), "hfs-test0"); err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("err %v", err)
+			}
+		})
+	}
+}
+
+// While another process holds the inhibition lock, no verb runs.
+func TestHelperWaitsForTheLockAndGivesUp(t *testing.T) {
+	t.Parallel()
+	h := newHost(t)
+	f, err := os.Open(filepath.Join(h.dir, "root/lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.client.inspect(t.Context(), "hfs-test0"); err == nil {
+		t.Fatal("inspect ran without the lock")
+	}
 }

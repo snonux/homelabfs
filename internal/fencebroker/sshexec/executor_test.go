@@ -31,6 +31,8 @@ func (s *scripted) Run(ctx context.Context, command string) ([]byte, error) {
 
 const testHelper = "helper"
 
+var testGuard = strings.Repeat("9", 64)
+
 var testBoot = strings.Repeat("0a", 16)
 
 func positiveReply(verb, token string) string {
@@ -41,12 +43,13 @@ func positiveReply(verb, token string) string {
 func testGuest() Guest {
 	return Guest{Name: "hfs-test0", VM: vmUUID, Node: nodeUUID, Cluster: clusterUUID, ConfigPath: configPath("hfs-test0"),
 		ConfigSHA256: strings.Repeat("c0", 32), Datasets: []uint64{8001}, Disks: []string{strings.Repeat("d0", 32)},
-		Boot: testBoot, PID: "4242", Start: "Tue_Dec_22_10:11:12_2026", Incarnation: incarnation, Launch: launchUUID}
+		Boot: testBoot, PID: "4242", Start: "Tue_Dec_22_10:11:12_2026", Incarnation: incarnation, Launch: launchUUID,
+		LaunchGuard: testGuard}
 }
 
 func testEnrolment() Enrolment {
 	return Enrolment{Schema: EnrolmentSchema, HostKeySHA256: hostKey, HelperSHA256: HelperSHA256(),
-		LaunchGuard: strings.Repeat("9", 64), Guests: []Guest{testGuest()}}
+		Guests: []Guest{testGuest()}}
 }
 
 type clock struct{ now time.Time }
@@ -176,7 +179,7 @@ func TestExecutorRefusesOtherTargetsWithoutACall(t *testing.T) {
 
 func TestExecutorNeedsAProvenLaunchGuard(t *testing.T) {
 	e := testEnrolment()
-	e.LaunchGuard = noGuard
+	e.Guests[0].LaunchGuard = noGuard
 	if _, err := newExecutor(&Client{}, &clock{}, e); !errors.Is(err, ErrUnguarded) {
 		t.Fatalf("err %v", err)
 	}
@@ -186,7 +189,7 @@ func TestEnrolmentValidation(t *testing.T) {
 	for name, change := range map[string]func(*Enrolment){
 		"schema":        func(e *Enrolment) { e.Schema = "x" },
 		"helper":        func(e *Enrolment) { e.HelperSHA256 = hostKey },
-		"guard":         func(e *Enrolment) { e.LaunchGuard = "yes" },
+		"guard":         func(e *Enrolment) { e.Guests[0].LaunchGuard = "yes" },
 		"host key":      func(e *Enrolment) { e.HostKeySHA256 = "" },
 		"no guests":     func(e *Enrolment) { e.Guests = nil },
 		"rocky":         func(e *Enrolment) { e.Guests[0].Name = "rocky" },
@@ -232,14 +235,18 @@ func TestSSHRunner(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if !slices.Equal(args[len(args)-3:], []string{"--", "10.20.0.133", "inspect x hfs-test0"}) {
-		t.Fatalf("args %q", args)
+	// The complete list: a dropped or changed option is a reviewed change.
+	want := []string{"-F", "none", "-T", "-i", "/k/id"}
+	for _, o := range []string{"BatchMode=yes", "StrictHostKeyChecking=yes", "UserKnownHostsFile=/k/hosts",
+		"GlobalKnownHostsFile=none", "HostKeyAlias=f3", "HostKeyAlgorithms=ssh-ed25519", "UpdateHostKeys=no",
+		"IdentitiesOnly=yes", "IdentityAgent=none", "PreferredAuthentications=publickey", "ControlMaster=no",
+		"ControlPath=none", "ClearAllForwardings=yes", "ForwardAgent=no", "ConnectionAttempts=1", "ConnectTimeout=5",
+		"ServerAliveInterval=2", "ServerAliveCountMax=2"} {
+		want = append(want, "-o", o)
 	}
-	for _, want := range []string{"BatchMode=yes", "StrictHostKeyChecking=yes", "UserKnownHostsFile=/k/hosts", "GlobalKnownHostsFile=none",
-		"HostKeyAlias=f3", "IdentitiesOnly=yes", "ControlPath=none", "ClearAllForwardings=yes"} {
-		if !slices.Contains(args, want) {
-			t.Errorf("missing %s", want)
-		}
+	want = append(want, "-l", "fence", "--", "10.20.0.133", "inspect x hfs-test0")
+	if !slices.Equal(args, want) {
+		t.Fatalf("args %q\nwant %q", args, want)
 	}
 	for name, body := range map[string]string{
 		"connection lost after output": "echo complete; exit 255",
@@ -278,6 +285,55 @@ func TestHostKeyPin(t *testing.T) {
 	}
 }
 
+func TestNewComparesTheHostKey(t *testing.T) {
+	known, err := filepath.Abs("../../../docs/lab/f3-host-known_hosts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := SSH{Address: "f3", User: "fence", IdentityFile: "/k/id", KnownHosts: known}
+	e := testEnrolment()
+	if _, err := New(s, &clock{}, e); !errors.Is(err, ErrConfig) {
+		t.Fatalf("enrolled under another host key: %v", err)
+	}
+	if e.HostKeySHA256, err = s.HostKeySHA256(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(s, &clock{}, e); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An enrolment file that merely claims a guard gets nowhere on a host that
+// has none or another one: not armed, not stopped, not observed.
+func TestClaimedLaunchGuardMustBeTheHostsOwn(t *testing.T) {
+	for name, live := range map[string]string{"none": "none", "another": strings.Repeat("8", 64)} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHost(t)
+			h.install(live)
+			e := h.enrol()
+			e.Guests[0].LaunchGuard = testGuard
+			c := &clock{now: time.Now()}
+			x, err := newExecutor(h.client, c, e)
+			if err != nil {
+				t.Fatal(err)
+			}
+			target, launch, err := e.Guests[0].codec()
+			if err != nil {
+				t.Fatal(err)
+			}
+			call := fencebroker.Call{Target: target, Launch: launch, Request: request, Attempt: 1, Deadline: c.now.Add(rpc)}
+			_, observed := x.Observe(t.Context(), call)
+			for step, err := range map[string]error{"arm": x.Arm(t.Context()), "stop": x.Stop(t.Context(), call), "observe": observed} {
+				if err == nil || !strings.Contains(err.Error(), "launch guard differs") {
+					t.Errorf("%s: %v", step, err)
+				}
+			}
+			h.wantNoStop()
+		})
+	}
+}
+
 type allow struct{}
 
 func (allow) Authorize(context.Context, codec.Request) error { return nil }
@@ -289,8 +345,8 @@ func (allow) Roles(context.Context, codec.EnrolledTarget) ([]fencebroker.Role, e
 // executor, client and host helper on the simulated host.
 func brokerRun(t *testing.T, h *host, c fencebroker.Clock) fencebroker.Result {
 	t.Helper()
+	h.install(testGuard) // the guard itself is later work
 	e := h.enrol()
-	e.LaunchGuard = strings.Repeat("9", 64) // the guard itself is later work
 	x, err := newExecutor(h.client, c, e)
 	if err != nil {
 		t.Fatal(err)

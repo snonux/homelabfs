@@ -147,7 +147,7 @@ func (c *Client) arm(ctx context.Context, budget time.Duration, g Guest) error {
 	return r.confirmed("armed")
 }
 
-// stop sends one graceful ACPI stop to the exact supervised launch.
+// stop runs one graceful "vm stop" for the exact supervised launch.
 func (c *Client) stop(ctx context.Context, budget time.Duration, g Guest, request [32]byte, attempt int) error {
 	if request == [32]byte{} || attempt < 1 || attempt > fencebroker.Attempts {
 		return fmt.Errorf("%w: request or attempt %d", ErrTarget, attempt)

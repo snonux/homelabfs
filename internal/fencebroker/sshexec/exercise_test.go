@@ -131,12 +131,20 @@ func TestExerciseRefusesBeforeTheFirstStop(t *testing.T) {
 	for name, c := range map[string]struct {
 		change func(*cliRig)
 		args   []string
+		want   string
 	}{
 		"target rocky":    {args: []string{"-target", "rocky"}},
 		"target host":     {args: []string{"-target", "f3"}},
 		"not enrolled":    {args: []string{"-target", "hfs-test1"}},
 		"changed process": {change: func(r *cliRig) { r.put("lstart", "Tue Dec 22 10:11:13 2026\n") }},
-		"rocky started":   {change: func(r *cliRig) { r.put("vms/rocky", "default uefi 4 12G - No Running (70196)") }},
+		// The negative control: a broken observer is noticed on the running guest.
+		"observer lost continuity":   {change: lie("continuous=yes", "continuous=no"), want: "running guest observed"},
+		"observer sees no domain":    {change: lie("no_domain=no", "no_domain=yes"), want: "running guest observed"},
+		"observer sees no VM":        {change: lie("no_replacement=no", "no_replacement=yes"), want: "running guest observed"},
+		"observer sees an exit":      {change: lie("exited=no\ncontinuous=yes\nstatus=-\nstopped=0", "exited=yes\ncontinuous=yes\nstatus=1\nstopped=1"), want: "running guest observed"},
+		"zq3 launch without vm list": {change: func(r *cliRig) { r.put("processes", " 5100 4: hfs-zq3-r2 (4)\n"); r.put("vmm/hfs-zq3-r2", "") }},
+		"autostart enabled":          {change: func(r *cliRig) { r.put("vms/hfs-test0", "hfslab bhyveload 2 2G - Yes [1] Running (4242)") }, want: "autostart"},
+		"rocky started":              {change: func(r *cliRig) { r.put("vms/rocky", "default uefi 4 12G - No Running (70196)") }},
 		"host key changed": {change: func(r *cliRig) {
 			raw, err := os.ReadFile(r.file("config"))
 			if err != nil {
@@ -165,8 +173,8 @@ func TestExerciseRefusesBeforeTheFirstStop(t *testing.T) {
 			if c.change != nil {
 				c.change(r)
 			}
-			err := r.exercise(SystemClock{}, append([]string{"-apply", "-evidence", r.file("ev")}, c.args...)...)
-			if err == nil || errors.Is(err, ErrUnknownOutcome) {
+			err := r.exercise(&fastClock{}, append([]string{"-apply", "-evidence", r.file("ev")}, c.args...)...)
+			if err == nil || errors.Is(err, ErrUnknownOutcome) || c.want != "" && !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("err %v", err)
 			}
 			r.wantNoStop()
@@ -176,5 +184,54 @@ func TestExerciseRefusesBeforeTheFirstStop(t *testing.T) {
 	r.preflight()
 	if err := r.exercise(SystemClock{}, "-apply"); err == nil {
 		t.Fatal("-apply without -evidence accepted")
+	}
+}
+
+// lie changes one fact in every observe reply.
+func lie(from, to string) func(*cliRig) {
+	return func(r *cliRig) {
+		r.tamper = func(command, reply string) string {
+			if strings.HasPrefix(command, "observe ") {
+				return strings.Replace(reply, "\n"+from+"\n", "\n"+to+"\n", 1)
+			}
+			return reply
+		}
+	}
+}
+
+// The guest's process exited but its vmm context stays: not STOPPED.
+func TestExerciseIsUnknownWhileADomainRemains(t *testing.T) {
+	t.Parallel()
+	r := newCLI(t)
+	r.preflight()
+	r.put("keep-context", "")
+	if err := r.exercise(&fastClock{}, "-apply", "-evidence", r.file("ev")); !errors.Is(err, ErrUnknownOutcome) {
+		t.Fatalf("err %v", err)
+	}
+	journal, err := os.ReadFile(r.file("ev/journal.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(journal, []byte(`"exited":true`)) || r.result().Outcome != OutcomeUnknown {
+		t.Fatalf("result %+v\n%s", r.result(), journal)
+	}
+}
+
+// A complete positive reply that arrives after the 120 s does not count.
+func TestExerciseIgnoresALatePositiveReply(t *testing.T) {
+	t.Parallel()
+	r := newCLI(t)
+	r.preflight()
+	c := &fastClock{}
+	late := false
+	r.tamper = func(command, reply string) string {
+		if strings.HasPrefix(command, "observe ") && strings.Contains(reply, "\nexited=yes\n") {
+			c.skew += fencebroker.TotalBudget
+			late = true
+		}
+		return reply
+	}
+	if err := r.exercise(c, "-apply", "-evidence", r.file("ev")); !errors.Is(err, ErrUnknownOutcome) || !late {
+		t.Fatalf("err %v, late reply seen: %v", err, late)
 	}
 }

@@ -9,8 +9,10 @@ read [Lab operations](../Lab-operations.md) first.
 
 ## Check these facts on f3 first
 
-They were taken from FreeBSD and vm-bhyve knowledge, not seen on f3. A wrong
-one makes the tools refuse; do not work around it, report it.
+They come from the FreeBSD and vm-bhyve sources, not from f3. A wrong one
+should make the tools refuse; do not work around it, report it. Two facts were
+already seen on f3 (2026-12-22, read-only): `grep` refuses repetition counts
+over 255, and `ps` shows bhyve as `bhyve: NAME (bhyve)`.
 
 - `sysctl -b kern.boot_id` prints 16 bytes.
 - `pwait -v PID` prints `PID: exited with status N.`, and a waiting pwait shows
@@ -18,6 +20,7 @@ one makes the tools refuse; do not work around it, report it.
 - `lockf -kn` closes its lock in the child, so the detached supervisor does not
   hold it. If it does, `observe` after `arm` fails and nothing is stopped.
 - bhyve exits with status 1 after an ACPI power-off (0 is a reboot).
+- A bhyve started from a descriptor shows as `N: NAME (N)`.
 - `daemon`, `procstat`, `sha256`, `timeout` and `vm` are in the helper's `PATH`.
 
 ## Install the helper (once, as root on f3)
@@ -55,7 +58,7 @@ them.
 
 ## Run
 
-Rocky must be stopped cleanly and the guests started with
+Rocky must be stopped cleanly, no `hfs-zq3-*` launch may exist, and the guests started with
 `tools/lab/vms.sh` (never by these tools). No other lab run may use the guests.
 
 ```sh
@@ -68,7 +71,7 @@ go build -o hfs-fence ./cmd/hfs-fence
 
 Preflight and the exercise without `-apply` are read-only. With `-apply` the
 exercise arms the supervisor, checks that the running guest is not reported as
-stopped, sends at most three ACPI stops and observes for at most 120 s. Exit 0
+stopped, runs `vm stop` at most three times and observes for at most 120 s. Exit 0
 with `"outcome": "STOPPED"` is a pass. A fresh boot needs new launch UUIDs and
 a new enrolment.
 
@@ -78,10 +81,25 @@ a new enrolment.
 |---|---|---|
 | Clean stop | as above, each guest once | `STOPPED`, one attempt |
 | Changed launch | restart the guest after the preflight | refused before any stop |
+| Direct zq3 launch | not on f3: covered by the fake tests only | refused before any stop |
 | Rocky as target | `-target rocky`; also `"name": "rocky"` in the config | refused |
-| Lost supervisor | after `arm`, kill the run's `pwait` on f3 | `UNKNOWN`, guest still running, or `UNKNOWN` although it stopped |
+| Lost supervisor | steps below | `UNKNOWN`, although the guest stopped |
 | Lost connection | block the runner's SSH to f3 during the observation | `UNKNOWN`, or `STOPPED` only after a complete later reply |
 | Hung guest | suspend the guest's bhyve with `SIGSTOP`, then `SIGCONT` after the run | `UNKNOWN` after 120 s; the guest may power off after `SIGCONT` |
+
+**Lost supervisor.** The exercise goes from `arm` to `stop` without a pause, so
+hold the guest back first. PID is `pid` in `enrolment.json`.
+
+1. After the preflight and the dry run, as root on f3: `kill -STOP PID`.
+2. Start the exercise with `-apply`. It polls for up to 120 s, because the
+   suspended guest cannot act on the ACPI request.
+3. When `journal.jsonl` shows the first `observe`, on f3:
+   `pkill -9 -fx 'pwait -v PID'`.
+4. Then `kill -CONT PID`. The guest powers off, but nobody supervised the exit.
+5. The result must be `UNKNOWN`. A `STOPPED` here is a defect: stop and report.
+
+The hung-guest case is the same without step 3, and with step 4 only after the
+result.
 
 ## Failure
 

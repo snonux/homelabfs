@@ -118,7 +118,7 @@ func (c cli) preflight(ctx context.Context, args []string) error {
 	if err := writeNew(out, raw); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(c.out, "enrolled %d guest(s); launch guard: %s\n", len(e.Guests), e.LaunchGuard)
+	_, err = fmt.Fprintf(c.out, "enrolled %d guest(s); launch guard: %s\n", len(e.Guests), e.Guests[0].LaunchGuard)
 	return err
 }
 
@@ -166,7 +166,7 @@ func (c cli) dryRun(ctx context.Context, client *Client, e Enrolment, target, ru
 	if err != nil {
 		return err
 	}
-	if err := client.recheck(ctx, e, x.guest); err != nil {
+	if err := client.recheck(ctx, x.guest); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintf(c.out, "dry run %s: %s (pid %s) matches its enrolment; -apply would arm its supervisor and send at most %d graceful ACPI stops within %s. Nothing was changed.\n",

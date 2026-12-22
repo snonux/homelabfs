@@ -67,22 +67,22 @@ type Guest struct {
 	Start        string   `json:"start"`
 	Incarnation  string   `json:"incarnation"`
 	Launch       string   `json:"launch"`
+	// LaunchGuard is the digest of the guard on every launch path of the
+	// guest, or "none". The host refuses a call whose value is not its own.
+	LaunchGuard string `json:"launch_guard"`
 }
 
 // identity is the argument list that pins the launch on the host.
 func (g Guest) identity() []string {
-	return []string{g.VM, g.ConfigSHA256, g.Boot, g.PID, g.Start, strings.ReplaceAll(g.Launch, "-", "")}
+	return []string{g.VM, g.ConfigSHA256, g.Boot, g.PID, g.Start, strings.ReplaceAll(g.Launch, "-", ""), g.LaunchGuard}
 }
 
 // Enrolment is the result of a preflight that passed.
 type Enrolment struct {
-	Schema        string `json:"schema"`
-	HostKeySHA256 string `json:"host_key_sha256"`
-	HelperSHA256  string `json:"helper_sha256"`
-	// LaunchGuard is the digest of the proven guard on every launch path of
-	// the guests, or "none".
-	LaunchGuard string  `json:"launch_guard"`
-	Guests      []Guest `json:"guests"`
+	Schema        string  `json:"schema"`
+	HostKeySHA256 string  `json:"host_key_sha256"`
+	HelperSHA256  string  `json:"helper_sha256"`
+	Guests        []Guest `json:"guests"`
 }
 
 var (
@@ -128,7 +128,10 @@ func (g Guest) validate() error {
 	if boot == (record.UUID{}) {
 		return fmt.Errorf("%w: zero boot id", ErrConfig)
 	}
-	return nil
+	if g.LaunchGuard != noGuard {
+		_, err = parseHash(g.LaunchGuard)
+	}
+	return err
 }
 
 // Validate refuses anything that is not a complete enrolment of distinct
@@ -136,11 +139,6 @@ func (g Guest) validate() error {
 func (e Enrolment) Validate() error {
 	if e.Schema != EnrolmentSchema || e.HelperSHA256 != HelperSHA256() {
 		return fmt.Errorf("%w: enrolment schema or helper digest", ErrConfig)
-	}
-	if e.LaunchGuard != noGuard {
-		if _, err := parseHash(e.LaunchGuard); err != nil {
-			return err
-		}
 	}
 	seen := map[string]bool{}
 	for _, g := range e.Guests {
@@ -236,16 +234,13 @@ func Preflight(ctx context.Context, c *Client, cfg Config, hostKey string) (Enro
 		return Enrolment{}, err
 	}
 	e := Enrolment{Schema: EnrolmentSchema, HostKeySHA256: hostKey, HelperSHA256: HelperSHA256()}
-	for i, b := range cfg.Guests {
-		g, guard, err := c.inspect(ctx, b.Name)
+	for _, b := range cfg.Guests {
+		g, err := c.inspect(ctx, b.Name)
 		if err != nil {
 			return Enrolment{}, err
 		}
-		if i > 0 && guard != e.LaunchGuard {
-			return Enrolment{}, fmt.Errorf("%w: launch guard differs between guests", ErrPreflight)
-		}
 		g.Node, g.Cluster, g.Incarnation, g.Launch = b.Node, cfg.Cluster, b.Incarnation, b.Launch
-		e.LaunchGuard, e.Guests = guard, append(e.Guests, g)
+		e.Guests = append(e.Guests, g)
 	}
 	if err := e.Validate(); err != nil {
 		return Enrolment{}, err
@@ -255,13 +250,13 @@ func Preflight(ctx context.Context, c *Client, cfg Config, hostKey string) (Enro
 
 // inspect reads one guest's host identities and live launch, and refuses
 // every state that may not be enrolled.
-func (c *Client) inspect(ctx context.Context, name string) (Guest, string, error) {
+func (c *Client) inspect(ctx context.Context, name string) (Guest, error) {
 	r, err := c.call(ctx, fencebroker.RPCBudget, "inspect", name)
 	if err != nil {
-		return Guest{}, "", err
+		return Guest{}, err
 	}
-	fail := func(err error) (Guest, string, error) {
-		return Guest{}, "", fmt.Errorf("%w: %s: %w", ErrPreflight, name, err)
+	fail := func(err error) (Guest, error) {
+		return Guest{}, fmt.Errorf("%w: %s: %w", ErrPreflight, name, err)
 	}
 	for _, w := range [][2]string{{"datastore", codec.Datastore}, {"autostart", "no"}, {"rocky", "Stopped"}, {"memory", guestMemory}} {
 		if got, err := r.one(w[0]); err != nil || got != w[1] {
@@ -269,11 +264,10 @@ func (c *Client) inspect(ctx context.Context, name string) (Guest, string, error
 		}
 	}
 	g := Guest{Name: name, ConfigPath: configPath(name)}
-	var guard string
 	for _, f := range []struct {
 		key  string
 		into *string
-	}{{"boot", &g.Boot}, {"state", &g.PID}, {"start", &g.Start}, {"vm", &g.VM}, {"config", &g.ConfigSHA256}, {"launch_guard", &guard}} {
+	}{{"boot", &g.Boot}, {"state", &g.PID}, {"start", &g.Start}, {"vm", &g.VM}, {"config", &g.ConfigSHA256}, {"launch_guard", &g.LaunchGuard}} {
 		if *f.into, err = r.one(f.key); err != nil {
 			return fail(err)
 		}
@@ -301,7 +295,7 @@ func (c *Client) inspect(ctx context.Context, name string) (Guest, string, error
 	}
 	slices.SortFunc(g.Datasets, cmp.Compare[uint64])
 	slices.Sort(g.Disks)
-	return g, guard, nil
+	return g, nil
 }
 
 // diskIdentity names a disk image by where it is, not by its changing
@@ -312,13 +306,13 @@ func diskIdentity(dataset uint64, file, inode string) string {
 }
 
 // recheck inspects one enrolled guest again and refuses any difference.
-func (c *Client) recheck(ctx context.Context, e Enrolment, g Guest) error {
-	now, guard, err := c.inspect(ctx, g.Name)
+func (c *Client) recheck(ctx context.Context, g Guest) error {
+	now, err := c.inspect(ctx, g.Name)
 	if err != nil {
 		return err
 	}
 	now.Node, now.Cluster, now.Incarnation, now.Launch = g.Node, g.Cluster, g.Incarnation, g.Launch
-	if guard != e.LaunchGuard || !reflect.DeepEqual(now, g) {
+	if !reflect.DeepEqual(now, g) {
 		return fmt.Errorf("%w: %s changed since enrolment", ErrPreflight, g.Name)
 	}
 	return nil
