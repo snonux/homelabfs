@@ -166,7 +166,16 @@ What a view's export answers to volume calls:
 | Stage record current, for RW the claim held, ServingReady | Served | Normal |
 | Recovering, or the stage record or claim not verified yet after a restart | `NFS3ERR_JUKEBOX` | I/O waits, then continues |
 | Stage record retired, claim held by another worker, or no stage record at all | `NFS3ERR_IO` | Clear failure; a leftover mount can be unmounted |
-| Volume blocked for good | `NFS3ERR_IO` (`FinalRefusal`) | The same; wins over JUKEBOX |
+| Volume blocked for good | `NFS3ERR_IO` (`FinalRefusal`); a write admitted on a volume blocked by space gets `NFS3ERR_NOSPC` | The same; wins over JUKEBOX |
+
+The front end can answer so since task `pa5` (`internal/nfsfront/claim.go`);
+the daemon does not use it yet. Each view has its own claim source, a local
+in-memory answer: current, refused, or unknown, which is also the default. A
+refused view answers IO even while its authority is revoked, and leaves the
+volume's other views serving. To take a view's right away, the host first
+changes the source, then revokes the authority, and gives up the claim only
+after `Revoke` returned nil. The source alone does not stop a call already
+admitted.
 
 So the **export itself enforces the claim**: under all-origin, X's host is a
 valid origin even after the volume moved to Y, and nothing else would stop X's
@@ -486,8 +495,8 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 
 - Front-end work that this needs and that does not exist: the daemon serving
   a `ViewSet` (D8; one listener and authority per view, with
-  `ViewSet.Holds` as the reclamation policy's reference check), a final
-  refusal per view rather than per volume, and claim-gated admission.
+  `ViewSet.Holds` as the reclamation policy's reference check), and a claim
+  source per view that reads the host's stage records and the claim store.
 - A revoked view keeps its service references (lookups and cached handles)
   until its next grant or the daemon's exit, because nothing reaches the
   service while it is revoked. `Unstage` needs a way to drop them, or they

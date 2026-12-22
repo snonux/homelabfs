@@ -19,6 +19,7 @@ import (
 //     client waits and retries and no stale answer is given. If the service
 //     reports a final refusal (failed for good), it answers NFS3ERR_IO
 //     instead (task 865): that state cannot end, so waiting would hang.
+//     A view's claim source (claim.go) can refuse calls while serving too.
 //   - The domain is the registry of bound connections: a connection is bound
 //     by the first volume call admitted on it, while serving, and stays bound
 //     until its owner goroutine has closed its socket (conn.go). Only a bound
@@ -192,13 +193,6 @@ func gated(c *call) bool {
 	return c.proc != procNull && c.proc <= procCommit && c.flavor == authSys
 }
 
-// jukebox is the reply to a gated call while not serving.
-func jukebox(c *call) []byte {
-	e := accepted(c.xid, acceptSuccess)
-	fail(e, c.proc, nfs3ErrJukebox)
-	return e.b
-}
-
 // failedForGood reports that the service refuses for good, as told by
 // Config.FinalRefusal (tasks 565, 1b5). Checked only for a call that was
 // not admitted: the final refusal wins over the not-serving JUKEBOX (task
@@ -211,14 +205,6 @@ func (s *Server) failedForGood() bool {
 	}
 	_, final := s.c.FinalRefusal.FinalRefusal()
 	return final
-}
-
-// failedReply is the reply to a gated call while not serving and failed
-// for good: NFS3ERR_IO in the procedure's error shape, without attributes.
-func failedReply(c *call) []byte {
-	e := accepted(c.xid, acceptSuccess)
-	fail(e, c.proc, nfs3ErrIO)
-	return e.b
 }
 
 // checked answers one NFSv3 call that passed admission: a mutation through a
