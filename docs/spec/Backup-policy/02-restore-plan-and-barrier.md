@@ -198,7 +198,8 @@ set.
 The future `hfsctl snapshot` client sends these operations to the local admin
 socket of the closure's current sequencer A. Another node refuses with
 `not-sequencer`. The four `snapshot-*` operations are served only with an
-opt-in server hook that no daemon command sets (W10); without it, and always
+opt-in server hook, which only `replication-serve` sets, and only with
+`all_origin_snapshot_holder` (9b5); without it, and always
 for `backup-release`, admin1.0 denies and audits them like any unknown
 operation
 ([Administration](../Administration.md#snapshot-barrier-operations-sn08-reserved)).
@@ -236,7 +237,7 @@ RAM, because a restart never resumes a gate.
 | Step | Phase | Action | Durable |
 | --- | --- | --- | --- |
 | `B0` | `REQUESTED` | Validate. Write kind 24 phase `REQUESTED` on A's stream, synchronous with B, before any effect. | yes |
-| `B1` | `GATED` | Stop new mutation and transaction admission for every origin of the closure, as the `I6` quiesce does (no merged code implements `I6` yet, so SN09 depends on it or on an equivalent closure gate). Drain admitted work to published or rejected. Make sure client and guest caches cannot bypass the gate. Bound: `gate_ms`. | no |
+| `B1` | `GATED` | Stop new mutation and transaction admission for every origin of the closure, as the `I6` quiesce does (no merged code implements `I6`; the gate of `normalnode/snapshot_gate.go` closes the closure instead, 9b5). Drain admitted work to published or rejected. Make sure client and guest caches cannot bypass the gate. Bound: `gate_ms`. | no |
 | `B2` | `CUT` | Capture a durable closure checkpoint (`checkpoint/closure.Capture`). Record the checkpoint digest, the per-member cut vector (generation, configuration, epoch, position) and the `SNAPSHOT` floor of every stream in kind 24 phase `CUT`. Bound: `cut_ms`. | yes |
 | `B3` | `PINNED` | Install the `SNAPSHOT` category pins (E4 tag 7) at those floors. The `CUT` record is their source; a later A derives them by the [pin rule](#pins-of-a-set). | from `B2` |
 | `B4` | `HELD` | The gate holds. Status lists the allowlist entries still waiting. External tooling snapshots and holds each entry and sends hold-acks. Bound: `hold_ms` from entering `B4`. | no |
@@ -258,12 +259,13 @@ with `barrier-aborted`.
 moment the phase starts. A restart cannot measure elapsed time, so a barrier
 never survives a restart as a gate. Before it grants anything, the next A of
 the closure (the same node restarted, or a successor) looks for a kind 24 set
-with no terminal record. It writes `ABORTED` with reason `restart`, with `Previous` naming the
+with no terminal record. It first applies the [pin rule](#pins-of-a-set) to
+every set, then writes `ABORTED` for this one with reason `restart`, with `Previous` naming the
 set's last record, which may sit in an earlier sequencer's stream. The scan
 covers every earlier sequencer stream of the closure's lineage back to the
 oldest set that still holds pins, as the `ReplicaPolicy` re-assertion of
 [Checkpoints E3](../Checkpoints.md#e3-replica-policy-record-persisted-across-promotions)
-does. Then it applies the [pin rule](#pins-of-a-set) to every set. A set that
+does. The pins do not depend on the abort, so that order is safe. A set that
 ended in `REQUESTED` has no pins, so the abort is all there is to do.
 
 <a id="pins-of-a-set"></a>

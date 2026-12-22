@@ -53,13 +53,14 @@ type Log struct {
 	entries []Entry
 }
 
-// OpenLog opens (creating and syncing it if absent) and replays the log.
+// OpenLog opens (creating it if absent) and replays the log. It syncs the
+// file and its directory once after every replay: an entry whose sync failed,
+// or whose writer died before it, may be read back complete from the page
+// cache, and nothing may act on it before it is durable.
 func OpenLog(ctx context.Context, fsys vfs.FS, name string, stream record.OriginStream) (*Log, error) {
 	f, err := fsys.Open(ctx, name, os.O_RDWR, 0)
 	if errors.Is(err, os.ErrNotExist) {
-		if f, err = fsys.Open(ctx, name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
-			err = errors.Join(f.Sync(ctx), fsys.SyncDir(ctx, path.Dir(name)))
-		}
+		f, err = fsys.Open(ctx, name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("barrier log: open: %w", err)
@@ -108,9 +109,12 @@ func (l *Log) replay(ctx context.Context) error {
 		off += n
 	}
 	if off < len(data) {
-		if err := errors.Join(l.f.Truncate(ctx, int64(off)), l.f.Sync(ctx)); err != nil {
+		if err := l.f.Truncate(ctx, int64(off)); err != nil {
 			return fmt.Errorf("barrier log: drop torn tail: %w", err)
 		}
+	}
+	if err := errors.Join(l.f.Sync(ctx), l.fs.SyncDir(ctx, path.Dir(l.name))); err != nil {
+		return fmt.Errorf("barrier log: sync the replayed log: %w", err)
 	}
 	l.size = int64(off)
 	return nil

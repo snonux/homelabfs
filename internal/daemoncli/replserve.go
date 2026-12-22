@@ -21,6 +21,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/snapshot/barrier"
 	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/transport"
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -48,6 +49,10 @@ type serveOptions struct {
 	// configuration sets it: the daemon has none until the broker store
 	// exists (C4), so outside tests every gated boot refuses at the guard.
 	guard hostreg.GuardReader
+	// capture builds the snapshot barrier's capturer of one install. No
+	// configuration sets it: the daemon has no checkpoint producer (fb5), so
+	// outside tests every barrier request is refused before any effect.
+	capture func(r *normalnode.Replication, generation uint64) barrier.Capturer
 }
 
 var defaultServeOptions = serveOptions{timeout: 30 * time.Second, tick: time.Second, maxBackoff: 30 * time.Second, etcdTimeout: 5 * time.Second}
@@ -68,6 +73,7 @@ type replicationServe struct {
 	roles    *normalnode.RoleConfig // the role state handed to Start
 	grants   *coord.Client          // all_origin_etcd grant client, or nil
 	admin    *adminService          // all_origin_admin socket, or nil
+	snapshot *snapshotServe         // all_origin_snapshot_holder, or nil; the node closes it
 	// emergency is the read-only registry of all_origin_emergency_control
 	// and boot the decision of all_origin_emergency_boot_gate (nil without
 	// their keys). The registry is opened before the node starts.
@@ -141,7 +147,11 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	if err != nil {
 		return nil, s.closeJournal(err)
 	}
-	if s.admin, err = startServeAdmin(ctx, c, s.node, s.emergency, s.boot); err != nil {
+	s.snapshot, err = startSnapshotServe(ctx, c, s.node, opts, s.report)
+	if err != nil {
+		return nil, s.closeJournal(errors.Join(err, s.node.Close()))
+	}
+	if s.admin, err = startServeAdmin(ctx, c, s.node, s.emergency, s.boot, s.snapshot); err != nil {
 		return nil, s.closeJournal(errors.Join(err, s.node.Close()))
 	}
 	s.serveRestart(ctx) // --restart only (task 355)

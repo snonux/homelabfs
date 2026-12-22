@@ -84,6 +84,7 @@ type Node struct {
 	readiness   *ReadinessGate         // ReplicationConfig.Readiness, or nil
 	formation   *formationStore        // with Readiness only (W1), or nil
 	promises    *promise.Store         // ReplicationConfig.Promises (W1), or nil
+	placement   *placementCounters     // ReplicationConfig.Placement (W6), or nil
 	grants      promise.GrantReader    // the promise startup grant read, or nil
 	transitions []attachedTransition   // AttachTransition (W1), guarded by mu
 	participant *TransitionParticipant // Node.TransitionParticipant (task 255), or nil
@@ -189,8 +190,8 @@ func (n *Node) normalAuthorizer(t *transport.Config) error {
 // stays unready and InstallAuthority retries (fail closed).
 func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, clusterID fsapi.UUID, controlDir string) error {
 	if !c.Enabled {
-		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Retention != nil || c.Readiness != nil || c.Promises != nil {
-			return fmt.Errorf("replication role state, carrier, delivery, retention, readiness or promises without the all-origin wiring enabled")
+		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Retention != nil || c.Readiness != nil || c.Promises != nil || c.Placement != nil || c.SnapshotGate {
+			return fmt.Errorf("replication role state, carrier, delivery, retention, readiness, promises, placement or snapshot gate without the all-origin wiring enabled")
 		}
 		return nil
 	}
@@ -201,6 +202,9 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 	}
 	n.repl = r
 	n.services = append(n.services, r)
+	if err := n.startPlacement(c.Placement); err != nil {
+		return err
+	}
 	if err := n.startReadiness(c.Readiness); err != nil {
 		return err
 	}
@@ -216,6 +220,12 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 	}
 	if err := attachConfigured(r, c); err != nil {
 		return err
+	}
+	if c.SnapshotGate {
+		if c.Roles == nil {
+			return fmt.Errorf("the snapshot gate needs role state")
+		}
+		r.attachSnapshotGate()
 	}
 	if err := n.startDelivery(c.Delivery); err != nil {
 		return err

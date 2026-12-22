@@ -71,7 +71,7 @@ exec /usr/bin/grep "$@"`,
 	"sysctl":   `cat "$FAKE/boot"`,
 	"procstat": `printf 'PID COMM OSREL PATH\n%s bhyve 1500000 %s\n' "$2" "$(cat "$FAKE/binary")"`,
 	"zfs":      `echo 9001; echo 8001`,
-	"sync":     `:`,
+	"sync":     `[ ! -e "$FAKE/slow-sync" ] || sleep 0.3`,
 }
 
 const (
@@ -119,9 +119,52 @@ func newHost(t *testing.T) *host {
 	} {
 		h.put(name, text)
 	}
-	// End a supervisor still waiting before the directory goes away.
-	t.Cleanup(func() { h.put("exit", "9"); time.Sleep(60 * time.Millisecond) })
+	// End a supervisor still waiting before the directory goes away. Two looks:
+	// a process that is just starting its program shows no environment.
+	t.Cleanup(func() {
+		h.put("exit", "9")
+		deadline := time.Now().Add(20 * time.Second)
+		for quiet := 0; quiet < 2; time.Sleep(10 * time.Millisecond) {
+			if quiet++; h.processes() != 0 {
+				quiet = 0
+			}
+			if time.Now().After(deadline) {
+				t.Error("the supervisor did not end")
+				return
+			}
+		}
+	})
 	return h
+}
+
+// processes counts the host's processes that still run, by their environment.
+// The supervisor is detached, so nothing else leads to it.
+func (h *host) processes() int {
+	n := 0
+	environs, _ := filepath.Glob("/proc/[0-9]*/environ")
+	for _, name := range environs {
+		if b, err := os.ReadFile(name); err == nil && strings.Contains("\x00"+string(b), "\x00FAKE="+h.dir+"\x00") {
+			n++
+		}
+	}
+	return n
+}
+
+// A supervisor that is slow to end is gone before its directory is removed.
+func TestCleanupWaitsForTheSupervisor(t *testing.T) {
+	t.Parallel()
+	var h *host
+	t.Run("host", func(t *testing.T) {
+		h = newHost(t)
+		h.armed()
+		if h.processes() == 0 {
+			t.Fatal("the supervisor is not found")
+		}
+		h.put("slow-sync", "")
+	})
+	if n := h.processes(); n != 0 {
+		t.Fatalf("%d processes left", n)
+	}
 }
 
 // install writes the helper with the test's locations and launch guard.
