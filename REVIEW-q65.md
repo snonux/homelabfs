@@ -6,8 +6,7 @@ Review round 1 for q65
   nothing of it is judged here. `REPORT-q65.md` was read as claims only.
 - Machine: cloud container, 4 cores, Linux. No lab host.
 
-STATUS: the race run, the importing packages and the crash suite's trim group
-were still running at this push. The verdict line is provisional until then.
+STATUS: final. Every run listed below has finished.
 
 ## Answers
 
@@ -37,9 +36,9 @@ frames also carry. The new count is computed from the frames, not from `DropTo`.
 | `check_doc_size.py --base 8d873a8e`, `check_links.py` on the 3 docs | ok |
 | `doc_index.py check` | fails only on `REPORT-q65.md` and this file, both dropped at merge |
 | CRAP check | not available here (script not installed) |
-| `-race` fsservice, apply | running |
-| plain: storage, journal, checkpoint, nfsfront, nfsbudget, fuseadapter, daemoncli | running |
-| storagecrash, trim and restart group (tmpfs) | running |
+| `-race` fsservice, apply | ok |
+| plain: storage, journal, checkpoint, nfsfront, nfsbudget, fuseadapter, daemoncli | ok |
+| storagecrash, trim and restart group, plain, on tmpfs (not the whole package) | ok |
 
 **Mutants.** Five, each caught by q65's tests: no reservation guard; every
 issued ID recorded (the old leak, red with "14336 of 14336 operation IDs
@@ -111,6 +110,7 @@ opens. It needs its own task before any long canary run.
 ## Not checked
 
 FreeBSD/ZFS and real power loss; replicas (the rule is argued for one node
-only); the frozen 9p packages; the full 64,000-write run without raised limits.
+only); the frozen 9p packages; the rest of storagecrash; the full 64,000-write
+run without raised limits.
 
-Verdict: PASS (provisional, see STATUS)
+Verdict: PASS
