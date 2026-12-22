@@ -77,6 +77,7 @@
 - [docs/spec/Static-cluster.md](spec/Static-cluster.md) (M): Static cluster membership and durable node lifetimes.
 - [docs/spec/Preferred-owner.md](spec/Preferred-owner.md) (S): Periodic preferred ownership and cooperative handoff.
   - [docs/spec/Preferred-owner/](spec/Preferred-owner/) (2 parts, M): pick one part from the doc's Parts table; never load the folder whole.
+- [docs/spec/Preferred-owner-W6-wiring.md](spec/Preferred-owner-W6-wiring.md) (S): W6 placement request counters at frontend admission (off by default) and the remaining handoff slices.
 - [docs/spec/Transactions.md](spec/Transactions.md) (S): Cross-volume transactions.
   - [docs/spec/Transactions/](spec/Transactions/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Volumes.md](spec/Volumes.md) (M): Volumes and replication-group boundaries.
@@ -105,12 +106,13 @@
 - [docs/spec/Admission.md](spec/Admission.md) (M): Bounded admission and owned resources.
 - [docs/spec/FUSE-adapter.md](spec/FUSE-adapter.md) (M): Restricted local FUSE adapter.
 - [docs/spec/Configuration.md](spec/Configuration.md) (M): Local daemon configuration and lifecycle CLI.
-- [docs/spec/Administration.md](spec/Administration.md) (M): Local administrative socket and status.
+- [docs/spec/Administration.md](spec/Administration.md) (L): Local administrative socket and status.
 - [docs/spec/Emergency-daemon-wiring.md](spec/Emergency-daemon-wiring.md) (M): EW1b (e65) keys, binding file, status fields, boot gate and witness in replication-serve; defaults taken.
 - [docs/spec/Observability.md](spec/Observability.md) (M): Metrics, readiness and alerts.
 - [docs/spec/CSI.md](spec/CSI.md) (M): CSI publication for canary volumes (draft).
 - [docs/spec/CSI-records.md](spec/CSI-records.md) (S): CSI stage records on the host and the RWO claim: bytes and order of steps.
 - [docs/spec/CSI-host-api.md](spec/CSI-host-api.md) (S): CSI host publication API: certificates, authorization, bounds, events and node client rules.
+- [docs/spec/CSI-driver.md](spec/CSI-driver.md) (M): CSI driver services: capabilities, PV form, error codes, interrupted calls, csi-sanity and its skips.
 - [docs/spec/Kernel-policy.md](spec/Kernel-policy.md) (M): Canary kernel and artifact policy.
 - [docs/spec/Acceptance-profiles.md](spec/Acceptance-profiles.md) (M): Synthetic canary acceptance profiles.
 - [docs/spec/Disposable-behavior.md](spec/Disposable-behavior.md) (M): Disposable native behavior command.

@@ -39,6 +39,10 @@ func (r *Replication) Request(ctx context.Context, c record.NormalControl, p Pla
 	}
 	var e sequencer.Event
 	err = cl.serial.Sequence(ctx, func(ctx context.Context) error {
+		if busy, refused, err := r.snapshot.refuse(ctx, cl, c.Header.Sender, q.Operation); refused {
+			e = busy
+			return err
+		}
 		if err := cl.machine.Submit(sequencer.Request{Wire: q, Launch: c.Header.Sender, Command: p.Command, Cred: p.Cred, Allocation: p.Allocation}); err != nil {
 			return err
 		}
