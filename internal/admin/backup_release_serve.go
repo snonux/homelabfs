@@ -22,6 +22,11 @@ import (
 // chain in base64. Every other operation keeps its own bound.
 const maxBackupReleaseFrame = 8 << 20
 
+// backupReleaseTimeout replaces ioTimeout for a request above the server's
+// other bounds, once it has arrived: decoding megabytes takes a slow host
+// longer, and an answer cut off leaves the caller without the result.
+const backupReleaseTimeout = 10 * time.Second
+
 // BackupReleaser runs one admitted release. An error with a SnapshotRefusal
 // method names its reason.
 type BackupReleaser interface {
@@ -211,9 +216,8 @@ func CallBackupRelease(ctx context.Context, path string, r BackupReleaseCall) (B
 		return BackupReleaseReply{}, err
 	}
 	defer func() { _ = c.Close() }()
-	if err := exchangeDeadline(ctx, c); err != nil {
-		return BackupReleaseReply{}, err
-	}
+	ctx, cancel := context.WithTimeout(ctx, ioTimeout+backupReleaseTimeout)
+	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	defer stop()
 	if _, err := c.Write(append(frame, '\n')); err != nil {

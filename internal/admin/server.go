@@ -144,7 +144,14 @@ func (s *Server) handleLossFrame(c *net.UnixConn, peer Peer, limit int) {
 		_ = writeFrame(c, Response{Version: protocolVersion, Error: "invalid request frame"})
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), ioTimeout)
+	timeout := ioTimeout
+	if len(raw) > limit { // only a backup-release is served; the frame has arrived
+		timeout = backupReleaseTimeout
+		if err := c.SetDeadline(time.Now().Add(timeout)); err != nil {
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	if response, ok := s.serveBackupRelease(ctx, peer, raw); ok {
 		_ = writeFrameLimit(c, response, maxSnapshotFrame)
