@@ -1,0 +1,156 @@
+package book
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/snapshot/barrier"
+)
+
+// Link is A's side of one install: its origin stream and its session with B.
+type Link interface {
+	// Ask sends ask, whose Nonce it sets, to B and returns the answer.
+	Ask(ctx context.Context, ask record.SnapshotAsk) (record.SnapshotAnswer, error)
+	// Place writes payload durably at the next position of A's stream and
+	// returns the frame. It must not wait for a session.
+	Place(ctx context.Context, set record.UUID, payload any) ([]byte, error)
+}
+
+// Records is what one barrier service of A works on (barrier.Records).
+type Records struct {
+	book    *Book
+	link    Link
+	entries []barrier.Entry
+	sent    map[[32]byte]bool // B holds it
+	broken  error             // a write that may or may not be durable
+}
+
+var _ barrier.Records = (*Records)(nil)
+
+// Join exchanges the records with B and returns A's records for one install.
+// Afterwards A and B hold the same items: everything either had. Until B
+// answers there are no records, so no service and no admission.
+func (b *Book) Join(ctx context.Context, link Link) (*Records, error) {
+	r := &Records{book: b, link: link, sent: map[[32]byte]bool{}}
+	for n := uint64(0); ; n++ {
+		a, err := link.Ask(ctx, record.SnapshotAsk{Op: record.SnapshotFetch, Index: n})
+		if err != nil {
+			return nil, err
+		}
+		if a.State == record.SnapshotEnd {
+			if err := b.put(ctx, item{kind: itemCount}, a.Count); err != nil {
+				return nil, err
+			}
+			break
+		}
+		if a.State != record.SnapshotOK || a.Item == 0 {
+			return nil, fmt.Errorf("snapshot book: B returned no item %d", n)
+		}
+		i := item{a.Item, bytes.Clone(a.Body)}
+		if err := b.put(ctx, i, 0); err != nil {
+			return nil, fmt.Errorf("snapshot book: item %d of B: %w", n, err)
+		}
+		r.sent[i.key()] = true
+	}
+	var err error
+	if r.entries, err = b.Entries(ctx); err != nil {
+		return nil, err
+	}
+	return r, r.Settle(ctx)
+}
+
+// Entries implements barrier.Records.
+func (r *Records) Entries() []barrier.Entry { return r.entries }
+
+// Append implements barrier.Records: the record exists once A's stream has it.
+// B's copy follows with the next Settle.
+func (r *Records) Append(ctx context.Context, creator record.Launch, kind uint16, body []byte) (record.NormalRef, error) {
+	if r.broken != nil {
+		return record.NormalRef{}, r.broken
+	}
+	payload, err := record.DecodeSnapshotPayload(kind, body)
+	if err != nil {
+		return record.NormalRef{}, err
+	}
+	if creator != r.book.self {
+		return record.NormalRef{}, errors.New("snapshot book: creator is not this launch")
+	}
+	frame, err := r.book.place(ctx, func() ([]byte, error) { return r.link.Place(ctx, setOf(payload), payload) })
+	if err != nil {
+		// The record may be in the stream all the same. Nothing may follow
+		// it, a permit least of all: it could contradict it.
+		r.broken = fmt.Errorf("snapshot book: a record may or may not be in A's stream: %w", err)
+		return record.NormalRef{}, r.broken
+	}
+	ref, err := record.NormalReference(frame)
+	if err != nil {
+		return record.NormalRef{}, err
+	}
+	r.entries = append(r.entries, barrier.Entry{Ref: ref, Kind: kind, Body: bytes.Clone(body)})
+	return ref, nil
+}
+
+func setOf(payload any) record.UUID {
+	switch p := payload.(type) {
+	case record.SnapshotBarrier:
+		return p.Set
+	case record.SnapshotHoldAck:
+		return p.Set
+	case record.BackupRelease:
+		return p.Set
+	}
+	return record.UUID{}
+}
+
+// Settle implements barrier.Records: it sends B, in order, what B does not
+// hold yet.
+func (r *Records) Settle(ctx context.Context) error {
+	items, count, err := r.book.list(ctx)
+	if err != nil {
+		return err
+	}
+	for _, i := range items {
+		k := i.key()
+		if r.sent[k] {
+			continue
+		}
+		a, err := r.link.Ask(ctx, record.SnapshotAsk{Op: record.SnapshotStore, Index: count, Item: i.kind, Body: i.body})
+		if err != nil {
+			return err
+		}
+		if a.State != record.SnapshotOK {
+			return errors.New("snapshot book: B did not store a record")
+		}
+		r.sent[k] = true
+	}
+	return nil
+}
+
+// Permit implements barrier.Records. A keeps the permit too, before it writes
+// RELEASED: if B is lost and A is the next sequencer's partner, that one must
+// not end the set otherwise.
+func (r *Records) Permit(ctx context.Context, released []byte) error {
+	if r.broken != nil {
+		return r.broken
+	}
+	a, err := r.link.Ask(ctx, record.SnapshotAsk{Op: record.SnapshotPermit, Body: released})
+	if err != nil {
+		return err
+	}
+	if a.State != record.SnapshotOK {
+		return errors.New("snapshot book: B did not permit the release")
+	}
+	i := item{record.SnapshotItemPermit, bytes.Clone(released)}
+	r.sent[i.key()] = true
+	return r.book.put(context.WithoutCancel(ctx), i, 0)
+}
+
+// Permitted implements barrier.Records.
+func (r *Records) Permitted(set record.UUID) []byte {
+	r.book.mu.Lock()
+	defer r.book.mu.Unlock()
+	return r.book.permits[set]
+}

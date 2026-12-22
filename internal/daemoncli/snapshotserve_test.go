@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -187,7 +188,7 @@ func TestSnapshotKeyAbsent(t *testing.T) {
 	if _, ok := serve.node.Replication().SnapshotInstalled(); ok || serve.snapshot != nil || serve.node.Replication().SnapshotChanged() != nil {
 		t.Fatal("barrier state without its key")
 	}
-	if _, err := os.Lstat(filepath.Join(s.configs[0].ControlDir, snapshotLogName)); !os.IsNotExist(err) {
+	if _, err := os.Lstat(filepath.Join(s.configs[0].ControlDir, snapshotBookName)); !os.IsNotExist(err) {
 		t.Fatalf("barrier log without its key: %v", err)
 	}
 	if r, err := admin.CallSnapshot(t.Context(), filepath.Join(s.configs[0].ControlDir, serveAdminSocket), admin.SnapshotRequest{Operation: admin.OpSnapshotBarrierStatus, Set: uuidN(0x51).String()}); err == nil || r.Refusal != "" {
@@ -205,7 +206,7 @@ func TestSnapshotRefusedWithoutAProducer(t *testing.T) {
 	if r, err := s.request(1, uuidN(0x51), s.auth); err == nil || r.Refusal != barrier.RefuseNotSequencer {
 		t.Fatalf("B: %+v %v", r, err)
 	}
-	if st, err := os.Stat(filepath.Join(s.configs[0].ControlDir, snapshotLogName)); err != nil || st.Size() != 0 {
+	if st, err := os.Stat(filepath.Join(s.configs[0].ControlDir, snapshotBookName)); err != nil || st.Size() != 0 {
 		t.Fatalf("a refused request reached the log: %v %v", st, err)
 	}
 	s.wantPins(0, 0)
@@ -232,14 +233,14 @@ func TestSnapshotBarrierOverTheSocket(t *testing.T) {
 // set, holds its pins and runs the next barrier.
 func TestSnapshotInstallEndsTheBarrier(t *testing.T) {
 	s := newSnapshotCluster(t, withFixedCapture)
-	a := s.serves[0].node.Replication()
+	a, b := s.serves[0].node.Replication(), s.serves[1].node.Replication()
 	next := s.auth
 	next.ManifestVersion++
 	for i, auth := range []record.NormalAuthority{s.auth, next} {
 		set := uuidN(byte(0x51 + i))
 		s.hold(set, s.auth)
 		old, _ := s.serves[0].snapshot.current()
-		if err := a.Install(auth); err != nil {
+		if err := errors.Join(b.Install(auth), a.Install(auth)); err != nil {
 			t.Fatal(err)
 		}
 		if st := s.awaitPhase(set, "ABORTED"); *st.AbortReason != "transition" || !st.Pinned {
@@ -250,76 +251,155 @@ func TestSnapshotInstallEndsTheBarrier(t *testing.T) {
 			t.Fatalf("install %d, new service: %+v", i, st)
 		}
 		s.wantPins(0, i+1)
-		s.await("B's session again", func() bool { return a.OwnerOriginReady() == nil || i == 1 })
+		s.await("B's session again", func() bool { return a.OwnerOriginReady() == nil })
 	}
 }
 
-// While the transition abort cannot be made durable the old service stays,
-// nothing is admitted for the new install, and no other outcome is reported.
-func TestSnapshotReplacementNeedsTheAbort(t *testing.T) {
+// bookPhases are the phases of set that daemon m knows.
+func (s *snapshotCluster) bookPhases(m int, set record.UUID) (phases []string) {
+	s.t.Helper()
+	entries, err := s.serves[m].snapshot.book.Entries(s.t.Context())
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	for _, e := range entries {
+		if b, err := snapshot.DecodeBarrier(e.Body); e.Kind == snapshot.BarrierKind && err == nil && b.Set == set {
+			phases = append(phases, b.Phase.String())
+		}
+	}
+	return phases
+}
+
+// bb5, over three daemons: A never learns that B promised its authority to a
+// new pair. Every hold-ack arrives, A's own authority still says it is A, and
+// yet the set does not end: B refuses the permit, or cannot be asked. No
+// RELEASED record exists anywhere.
+func TestSnapshotUnawareSequencerNeverReleases(t *testing.T) {
 	s := newSnapshotCluster(t, withFixedCapture)
 	set := uuidN(0x51)
 	s.hold(set, s.auth)
-	snap := s.serves[0].snapshot
-	old, generation := snap.current()
-	if err := snap.log.Close(); err != nil {
-		t.Fatal(err)
+	s.serves[1].node.Replication().Authorizer().Uninstall() // B left the authority; A was not told
+	n := len(s.allow.Entries)
+	for i, e := range s.allow.Entries {
+		if r, err := s.ack(set, e); err != nil || r.Status.Phase != "HELD" {
+			t.Fatalf("ack %d of %d: %+v %v", i, n, r, err)
+		}
 	}
-	if err := s.serves[0].node.Replication().Install(s.auth); err != nil {
-		t.Fatal(err)
+	for range 5 {
+		if r, err := s.status(0, set); err != nil || r.Status.Outcome != nil || r.Status.Phase != "HELD" {
+			t.Fatalf("status: %+v %v", r.Status, err)
+		}
 	}
-	s.await("a failed abort is reported", func() bool { return strings.Contains(s.logs[0].String(), "snapshot barrier") })
-	if v, g := snap.current(); v != old || g != generation {
-		t.Fatal("the service was replaced without a durable abort")
+	for m := range 2 {
+		if p := s.bookPhases(m, set); slices.Contains(p, "RELEASED") {
+			t.Fatalf("daemon %d: %v", m, p)
+		}
 	}
-	if r, err := s.status(0, set); err != nil || r.Status.Outcome != nil {
-		t.Fatalf("status: %+v %v", r.Status, err)
-	}
-	s.cancels[0]() // its log is closed already, so the close reports an error
-	if err := <-s.done[0]; err == nil {
-		t.Fatal("a second close of the log succeeded")
-	}
-	s.done[0] = nil
 }
 
-// A daemon that stopped under a held barrier is not A in its next lifetime:
-// it holds the pins of its log and refuses the operations. Once an authority
-// names it A again, the interrupted set ends with ABORTED(restart).
-func TestSnapshotRestartHoldsThePins(t *testing.T) {
+// restarted starts the three daemons again and installs an authority that
+// names the new launches, A and B being daemons a and b.
+func (s *snapshotCluster) restarted(a, b int, capture func(*normalnode.Replication, uint64) barrier.Capturer) {
+	s.t.Helper()
+	s.stop()
+	opts := defaultServeOptions
+	opts.tick, opts.capture = opts.tick/20, capture
+	for _, c := range s.configs { // the lab's controller would replace it by a transition
+		if err := os.Remove(c.AllOriginAuthority); err != nil {
+			s.t.Fatal(err)
+		}
+	}
+	s.start(opts)
+	s.auth = s.install(a, b)
+	s.await("the next service", func() bool { v, _ := s.serves[a].snapshot.current(); return v != nil })
+}
+
+// A stop under a held barrier: the next sequencer, the same node or B, ends
+// the set with ABORTED(restart) from the records in A's stream and on B, and
+// both hold its pins. A node without an authority holds those it knows.
+func TestSnapshotNextSequencerEndsTheSet(t *testing.T) {
+	for _, next := range [][2]int{{0, 1}, {1, 2}, {2, 0}} {
+		t.Run(fmt.Sprint(next), func(t *testing.T) {
+			s := newSnapshotCluster(t, withFixedCapture)
+			set := uuidN(0x51)
+			s.hold(set, s.auth)
+			s.restarted(next[0], next[1], withFixedCapture)
+			r, err := s.status(next[0], set)
+			if err != nil || r.Status.Phase != "ABORTED" || *r.Status.AbortReason != "restart" || !r.Status.Pinned {
+				t.Fatalf("after the restart: %+v %v", r.Status, err)
+			}
+			s.wantPins(next[0], 1)
+			s.wantPins(next[1], 1)
+			if r, err := s.status(next[1], set); err == nil || r.Refusal != barrier.RefuseNotSequencer {
+				t.Fatalf("B answers for A: %+v %v", r, err)
+			}
+		})
+	}
+}
+
+// The records are in A's stream: without its book A still knows them, and
+// the start scans them again.
+func TestSnapshotRecordsSurviveInTheStream(t *testing.T) {
 	s := newSnapshotCluster(t, withFixedCapture)
 	set := uuidN(0x51)
 	s.hold(set, s.auth)
 	s.stop()
-	opts := defaultServeOptions
-	opts.capture = withFixedCapture
-	serve := startSolo(t, s.serveCluster, 0, opts, func(*Config) {})
-	s.await("the pins of the log", func() bool { p, err := serve.snapshot.Pins(); return err == nil && len(p) == 1 })
+	for _, m := range []int{0, 1} { // B's copy too
+		if err := os.Remove(filepath.Join(s.configs[m].ControlDir, snapshotBookName)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	serve := startSolo(t, s.serveCluster, 0, defaultServeOptions, func(*Config) {})
+	if p, err := serve.snapshot.Pins(); err != nil || len(p) != 1 {
+		t.Fatalf("%d pins from the stream: %v", len(p), err)
+	}
 	if r, err := s.status(0, set); err == nil || r.Refusal != barrier.RefuseNotSequencer {
 		t.Fatalf("status: %+v %v", r, err)
 	}
-	id := serve.node.Identity()
-	auth := s.auth
-	auth.Sequencer = record.Launch{Node: id.Node, Incarnation: id.Incarnation}
-	if err := serve.node.Replication().Install(auth); err != nil {
-		t.Fatal(err)
-	}
-	if st := s.awaitPhase(set, "ABORTED"); *st.AbortReason != "restart" || !st.Pinned {
-		t.Fatalf("after the restart: %+v", st)
-	}
-	s.wantPins(0, 1)
 }
 
-// A damaged log refuses the start: nothing may run without its pins.
-func TestSnapshotDamagedLogRefusesTheStart(t *testing.T) {
-	s := newServeCluster(t)
-	c := s.configs[0]
-	c.AllOriginAdmin, c.AllOriginSnapshotHolder = true, testHolder
-	writeAllOrigin(t, configName(c), c)
-	raw := append([]byte{0, 0, 0, 40, 1, 2, 3, 4}, make([]byte, 80)...)
-	if err := os.WriteFile(filepath.Join(c.ControlDir, snapshotLogName), raw, 0o600); err != nil {
+// A named without B runs no service, admits nothing and reports no pins; it
+// opens once B is READY.
+func TestSnapshotServiceNeedsB(t *testing.T) {
+	s := newSnapshotCluster(t, withFixedCapture)
+	a := s.serves[0]
+	next := s.auth
+	next.OwnerPartner.Incarnation = uuidN(0x66) // a launch that never answers
+	if err := a.node.Replication().Install(next); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := startReplicationServe(t.Context(), c, nil, defaultServeOptions); err == nil || !strings.Contains(err.Error(), "damaged entry") {
-		t.Fatalf("start over a damaged log: %v", err)
+	s.await("a report", func() bool { return strings.Contains(s.logs[0].String(), "snapshot barrier") })
+	if v, _ := a.snapshot.current(); v != nil {
+		t.Fatal("a service without B")
+	}
+	if _, err := a.snapshot.Pins(); err == nil {
+		t.Fatal("A reported pins it cannot know")
+	}
+	if r, err := s.request(0, uuidN(0x51), next); err == nil || r.Refusal != barrier.RefuseStepRunning {
+		t.Fatalf("request: %+v %v", r, err)
+	}
+	if err := a.node.Replication().Install(s.auth); err != nil {
+		t.Fatal(err)
+	}
+	s.await("the service", func() bool { v, _ := a.snapshot.current(); return v != nil })
+}
+
+// A damaged book and a log of the earlier version refuse the start: nothing
+// may run without its pins.
+func TestSnapshotDamagedRecordsRefuseTheStart(t *testing.T) {
+	for name, want := range map[string]string{snapshotBookName: "damaged entry", snapshotOldLogName: "does not read them"} {
+		t.Run(name, func(t *testing.T) {
+			s := newServeCluster(t)
+			c := s.configs[0]
+			c.AllOriginAdmin, c.AllOriginSnapshotHolder = true, testHolder
+			writeAllOrigin(t, configName(c), c)
+			raw := append([]byte{0, 0, 0, 40, 1, 2, 3, 4}, make([]byte, 80)...)
+			if err := os.WriteFile(filepath.Join(c.ControlDir, name), raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := startReplicationServe(t.Context(), c, nil, defaultServeOptions); err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("start: %v", err)
+			}
+		})
 	}
 }

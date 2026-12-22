@@ -1,0 +1,164 @@
+package normalnode
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
+)
+
+// The snapshot barrier's record exchange between A and B (task bb5;
+// docs/spec/Backup-policy/03-stale-clients-restore-sn09-sn10.md). A asks over
+// the session to its owner partner and B answers on the carrier's worker. The
+// Authorizer passes an ask only from the installed A to the installed B on a
+// READY session, and nothing once a promise closed the authority.
+
+// SnapshotAnswerer is B's record store (book.Book.Answer). while runs a
+// function only while the asker's authority is installed here and no promise
+// closed it, and no promise can close it until the function returned.
+type SnapshotAnswerer func(ctx context.Context, ask record.SnapshotAsk, while func(func() error) error) (record.SnapshotAnswer, error)
+
+type snapshotPartner struct {
+	carrier  *SessionCarrier
+	promises *promise.Store
+
+	mu      sync.Mutex
+	answer  SnapshotAnswerer
+	waiting map[record.UUID]chan record.SnapshotAnswer // by nonce
+}
+
+// snapshotAskTimeout bounds one ask whose caller sets no shorter limit.
+const snapshotAskTimeout = 5 * time.Second
+
+// AnswerSnapshots makes answer the store this node answers A's asks from.
+// Before it, and after nil, every answer is BUSY.
+func (r *Replication) AnswerSnapshots(answer SnapshotAnswerer) {
+	if r.snapshot == nil {
+		return
+	}
+	r.snapshot.partner.mu.Lock()
+	defer r.snapshot.partner.mu.Unlock()
+	r.snapshot.partner.answer = answer
+}
+
+// snapshotControl serves an ask or hands an answer to its asker. An answer
+// nobody waits for is late and ignored.
+func (r *Replication) snapshotControl(ctx context.Context, s *SessionCarrier, l carrierLink, c record.NormalControl) error {
+	if r.snapshot == nil || c.Header != reversed(l.header) {
+		return errors.New("normalnode: snapshot record exchange outside its session")
+	}
+	p := &r.snapshot.partner
+	if a, ok := c.Payload.(record.SnapshotAnswer); ok {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if out := p.waiting[a.Nonce]; out != nil {
+			delete(p.waiting, a.Nonce)
+			out <- a // capacity 1
+		}
+		return nil
+	}
+	ask := c.Payload.(record.SnapshotAsk)
+	p.mu.Lock()
+	answer := p.answer
+	p.mu.Unlock()
+	a := record.SnapshotAnswer{Nonce: ask.Nonce, State: record.SnapshotBusy}
+	if answer != nil {
+		var err error
+		if a, err = answer(ctx, ask, func(fn func() error) error { return r.whileOpen(c.Header.Authority, fn) }); err != nil {
+			s.note(fmt.Errorf("normalnode: snapshot ask %d: %w", ask.Op, err))
+		}
+	}
+	return s.controlTo(ctx, l.launch, a)
+}
+
+// whileOpen runs fn while the authority hash is installed and not promised
+// away. An install may still happen while fn runs; whoever acts for it reads
+// the store first, which waits for fn.
+func (r *Replication) whileOpen(hash record.Hash, fn func() error) error {
+	authority, now, _, ok := r.installedAt()
+	if !ok || now != hash || r.auth.Permitted(r.local) == 0 {
+		return ErrSnapshotAuthority
+	}
+	if r.snapshot.partner.promises == nil {
+		return fn()
+	}
+	return r.snapshot.partner.promises.WhileOpen(authority, fn)
+}
+
+// note records an error that keeps its session.
+func (s *SessionCarrier) note(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lastErr = err
+}
+
+// SnapshotLink is A's side of one install: its stream and its session with B
+// (book.Link).
+type SnapshotLink struct {
+	r  *Replication
+	in SnapshotInstall
+}
+
+// SnapshotLink returns the link of the install in.
+func (r *Replication) SnapshotLink(in SnapshotInstall) SnapshotLink {
+	return SnapshotLink{r: r, in: in}
+}
+
+// Place writes payload durably at the next position of A's origin stream.
+func (k SnapshotLink) Place(ctx context.Context, set record.UUID, payload any) ([]byte, error) {
+	cl, err := k.r.snapshotClosure(k.in.Generation, k.in.Authority.Closure)
+	if err != nil {
+		return nil, err
+	}
+	var frame []byte
+	_, err = cl.serial.Place(ctx, func(position uint64) ([]byte, error) {
+		var err error
+		frame, err = record.EncodeNormal(record.NormalRecord{Stream: cl.serial.Stream(), Sequence: position, Operation: set, Creator: k.r.local, Payload: payload})
+		return frame, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return frame, nil
+}
+
+// Ask sends ask to B and waits for the answer. An error leaves open what B
+// did.
+func (k SnapshotLink) Ask(ctx context.Context, ask record.SnapshotAsk) (record.SnapshotAnswer, error) {
+	p := &k.r.snapshot.partner
+	if p.carrier == nil {
+		return record.SnapshotAnswer{}, fmt.Errorf("%w: no session carrier", ErrNotReady)
+	}
+	if err := k.r.SnapshotCurrent(k.in.Generation); err != nil {
+		return record.SnapshotAnswer{}, err
+	}
+	nonce, err := newCorrelation()
+	if err != nil {
+		return record.SnapshotAnswer{}, err
+	}
+	ask.Nonce = nonce
+	out := make(chan record.SnapshotAnswer, 1)
+	p.mu.Lock()
+	p.waiting[nonce] = out
+	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		delete(p.waiting, nonce)
+	}()
+	ctx, cancel := context.WithTimeout(ctx, snapshotAskTimeout)
+	defer cancel()
+	if err := p.carrier.controlTo(ctx, k.in.Authority.OwnerPartner, ask); err != nil {
+		return record.SnapshotAnswer{}, err
+	}
+	select {
+	case a := <-out:
+		return a, nil
+	case <-ctx.Done():
+		return record.SnapshotAnswer{}, fmt.Errorf("normalnode: B did not answer a snapshot ask: %w", ctx.Err())
+	}
+}

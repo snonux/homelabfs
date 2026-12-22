@@ -28,7 +28,7 @@ func newGateWorld(t *testing.T) *gateWorld {
 	t.Helper()
 	w, b := newRoleWorld(t, 1)
 	g := &gateWorld{roleBus: b, a: w.nodes[roleA].r}
-	g.a.attachSnapshotGate()
+	g.a.attachSnapshotGate(nil, nil)
 	w.install()
 	b.connectAll()
 	in, ok := g.a.SnapshotInstalled()

@@ -79,12 +79,18 @@ func (m *Machine) HoldAck(ctx context.Context, raw []byte) (admin.SnapshotBarrie
 	_ = m.reopenGate(ctx) // no barrier is held while a reopen is pending
 	set, _ := fsapi.ParseUUID(doc.Set)
 	st := m.sets[set]
-	if err := m.heldOrRefuse(ctx, set, st); err != nil {
-		return admin.SnapshotBarrierStatus{}, err
-	}
 	node, _ := fsapi.ParseUUID(doc.Node)
 	k := ackKey{node, doc.Dataset}
 	digest := sha256.Sum256(raw)
+	if m.active != nil && m.active.st == st && m.active.asked {
+		if st.acks[k].digest == digest {
+			return m.Status(set)
+		}
+		return admin.SnapshotBarrierStatus{}, errAsked(set)
+	}
+	if err := m.heldOrRefuse(ctx, set, st); err != nil {
+		return admin.SnapshotBarrierStatus{}, err
+	}
 	if prev, ok := st.acks[k]; ok {
 		if prev.digest == digest {
 			return m.Status(set)
@@ -112,6 +118,9 @@ func (m *Machine) HoldAck(ctx context.Context, raw []byte) (admin.SnapshotBarrie
 	}
 	if len(st.acks) == len(a.entries) {
 		err := m.release(ctx, a)
+		if errors.Is(err, errPartner) {
+			return m.Status(set) // the ack is durable; Advance asks B again
+		}
 		if err != nil && !errors.Is(err, errPins) {
 			return admin.SnapshotBarrierStatus{}, err
 		}

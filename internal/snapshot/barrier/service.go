@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"fmt"
 	"sync"
 	"time"
 
@@ -28,6 +27,10 @@ const (
 	// driverReopenTimeout bounds a Gate.Open of the driver: twice the
 	// longest gate_ms, since reopening may have to reach as far as closing.
 	driverReopenTimeout = 2 * snapshot.MaxGateMS * time.Millisecond
+	// partnerTimeout bounds one exchange with B in the driver, and
+	// adminPartnerTimeout each of the two inside a hold-ack call.
+	partnerTimeout      = 2 * time.Second
+	adminPartnerTimeout = 300 * time.Millisecond
 )
 
 // Service runs one Machine for the admin socket (W10): it implements
@@ -44,19 +47,20 @@ const (
 // cannot leave a half-written record behind. Config.Now must be safe for
 // concurrent use.
 //
-// A Service belongs to one installed authority. Its owner sets Config.Current
-// and, when the authority changes, calls Supersede, closes the service and
-// opens the next one over the same log (daemoncli/snapshotserve.go).
+// A Service belongs to one install of an authority. After another install its
+// owner closes it. It writes nothing more: A's stream then belongs to the new
+// install, whose service, on whichever node is A, ends the open set
+// (daemoncli/snapshotserve.go).
 type Service struct {
 	m      *Machine
 	now    func() time.Duration
 	report func(error)
 
 	lock chan struct{} // guards m, failed and driving
-	// superseded refuses new barriers: Supersede ended the service's authority.
-	superseded bool
 	// driving marks a machine call of the driver.
 	driving bool
+	// waiting is the last reported failure to reach B.
+	waiting string
 	// failed are the pins whose last install failed; retried by the driver.
 	failed map[record.UUID][]retention.Pin
 	pins   Pinner
@@ -79,12 +83,12 @@ type view struct {
 	at      time.Duration
 }
 
-// NewService opens the machine over log (ending an interrupted barrier with
-// ABORTED(restart) and reopening a gate that outlived the last service) and
+// NewService opens the machine over log (ending an interrupted barrier as Open
+// does and reopening a gate that outlived the last service) and
 // starts the driver, which retries a reopen that failed here. report, when set, receives the
 // errors of driver steps, which are retried until their deadline aborts.
-// The caller closes the log after Close.
-func NewService(ctx context.Context, log *Log, cfg Config, report func(error)) (*Service, error) {
+// The caller releases log after Close.
+func NewService(ctx context.Context, log Records, cfg Config, report func(error)) (*Service, error) {
 	if cfg.Gate == nil || cfg.Capture == nil || cfg.Pins == nil {
 		return nil, errors.New("barrier: incomplete service config")
 	}
@@ -94,7 +98,7 @@ func NewService(ctx context.Context, log *Log, cfg Config, report func(error)) (
 	s := &Service{now: cfg.Now, report: report, lock: make(chan struct{}, 1), failed: map[record.UUID][]retention.Pin{}, pins: cfg.Pins,
 		wake: make(chan struct{}, 1), done: make(chan struct{}), views: map[record.UUID]view{}}
 	s.run, s.stop = context.WithCancel(context.Background())
-	cfg.Gate, cfg.Capture, cfg.Pins = serviceGate{s, cfg.Gate}, serviceCapture{s, cfg.Capture}, servicePins{s}
+	log, cfg.Gate, cfg.Capture, cfg.Pins = serviceRecords{log, s}, serviceGate{s, cfg.Gate}, serviceCapture{s, cfg.Capture}, servicePins{s}
 	m, err := Open(ctx, log, cfg)
 	if err != nil {
 		s.stop()
@@ -132,9 +136,6 @@ func (s *Service) BarrierRequest(ctx context.Context, request, allowlist []byte)
 		return admin.SnapshotBarrierStatus{}, err
 	}
 	defer s.release()
-	if s.superseded {
-		return admin.SnapshotBarrierStatus{}, refuse(RefuseAuthorityChanged, "the service's authority was replaced")
-	}
 	if len(s.failed) > 0 { // retried by the driver only between barriers
 		return admin.SnapshotBarrierStatus{}, refuse(RefuseBusy, "the pins of an earlier set are not installed yet")
 	}
@@ -180,34 +181,6 @@ func (s *Service) BarrierRelease(ctx context.Context, set string, abort bool) (a
 		return s.m.Status(id)
 	}
 	return st, err
-}
-
-// Supersede ends the service's authority: no barrier starts any more, and the
-// running one ends with ABORTED(transition), cutting a gate close or a
-// capture short. It returns nil once that record is durable (or no barrier
-// was running) and an error otherwise; the caller then retries it, and only
-// after nil closes this service and opens the next one over the same log.
-// ctx bounds the wait for the machine, not the record. Until Supersede
-// returns, Config.Current alone keeps a barrier from completing.
-func (s *Service) Supersede(ctx context.Context) error {
-	s.preempt(1)
-	defer s.preempt(-1)
-	select {
-	case s.lock <- struct{}{}:
-	case <-ctx.Done():
-		return fmt.Errorf("barrier: a step still runs: %w", ctx.Err())
-	}
-	defer s.release()
-	s.superseded = true
-	if s.m.active == nil {
-		return nil
-	}
-	err := s.m.abort(context.WithoutCancel(ctx), s.m.active.st, snapshot.ReasonTransition)
-	if errors.Is(err, errPins) {
-		s.report(err) // the abort is durable; the next service needs the pins
-		return nil
-	}
-	return err
 }
 
 // preempt counts a waiting abort and ends the running step; while one
@@ -329,7 +302,14 @@ func (s *Service) advance() bool {
 		_, err := s.m.Advance(context.WithoutCancel(s.run))
 		s.driving = false
 		var r *Refusal
-		if err != nil && !errors.As(err, &r) { // no-barrier: only a reopen was pending
+		switch {
+		case err == nil:
+			s.waiting = ""
+		case errors.As(err, &r): // no-barrier: only a reopen was pending
+		case !errors.Is(err, errPartner):
+			s.report(err)
+		case err.Error() != s.waiting: // B may stay away for long: once per cause
+			s.waiting = err.Error()
 			s.report(err)
 		}
 		s.publish()
@@ -341,8 +321,13 @@ func (s *Service) advance() bool {
 // phase's deadline, a waiting abort and Close. The machine still decides
 // expiry on its own clock. The caller holds the lock.
 func (s *Service) step() (context.Context, func()) {
-	left := time.Duration(*s.m.remaining(s.m.active)+2) * time.Millisecond
-	ctx, cancel := context.WithTimeout(s.run, left)
+	return s.interruptible(time.Duration(*s.m.remaining(s.m.active)+2) * time.Millisecond)
+}
+
+// interruptible is a context that ends after limit, with a waiting abort and
+// with Close. The caller holds the lock.
+func (s *Service) interruptible(limit time.Duration) (context.Context, func()) {
+	ctx, cancel := context.WithTimeout(s.run, limit)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.aborts > 0 {
@@ -355,6 +340,31 @@ func (s *Service) step() (context.Context, func()) {
 		s.mu.Unlock()
 		cancel()
 	}
+}
+
+// serviceRecords bounds the round trips to B. The driver retries them.
+type serviceRecords struct {
+	Records
+	s *Service
+}
+
+func (r serviceRecords) ask() (context.Context, func()) {
+	if r.s.driving {
+		return r.s.interruptible(partnerTimeout)
+	}
+	return context.WithTimeout(r.s.run, adminPartnerTimeout)
+}
+
+func (r serviceRecords) Settle(context.Context) error {
+	ctx, end := r.ask()
+	defer end()
+	return r.Records.Settle(ctx)
+}
+
+func (r serviceRecords) Permit(_ context.Context, released []byte) error {
+	ctx, end := r.ask()
+	defer end()
+	return r.Records.Permit(ctx, released)
 }
 
 type serviceGate struct {

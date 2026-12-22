@@ -240,7 +240,7 @@ RAM, because a restart never resumes a gate.
 | `B2` | `CUT` | Capture a durable closure checkpoint (`checkpoint/closure.Capture`). Record the checkpoint digest, the per-member cut vector (generation, configuration, epoch, position) and the `SNAPSHOT` floor of every stream in kind 24 phase `CUT`. Bound: `cut_ms`. | yes |
 | `B3` | `PINNED` | Install the `SNAPSHOT` category pins (E4 tag 7) at those floors. The `CUT` record is their source; a later A derives them by the [pin rule](#pins-of-a-set). | from `B2` |
 | `B4` | `HELD` | The gate holds. Status lists the allowlist entries still waiting. External tooling snapshots and holds each entry and sends hold-acks. Bound: `hold_ms` from entering `B4`. | no |
-| `B5` | `RELEASED` | When every entry has a verified hold-ack, write kind 24 phase `RELEASED` with outcome `CAPTURED` and the hold-ack refs, then reopen admission. Release is automatic, so the pause never waits for a client. | yes |
+| `B5` | `RELEASED` | When every entry has a verified hold-ack, ask B to [permit](#release-permit) kind 24 phase `RELEASED` with outcome `CAPTURED` and the hold-ack refs, write it, then reopen admission. Release is automatic, so the pause never waits for a client. | yes |
 
 **Abort.** Any of these writes kind 24 phase `ABORTED` with a reason and the
 last phase reached, then reopens admission: a deadline expiry (`gate-timeout`,
@@ -254,12 +254,27 @@ never releases the **pins**. The set is then `INCOMPLETE`: it stays pinned and
 charged until a `DISCARD` release, and every later hold-ack for it is refused
 with `barrier-aborted`.
 
+<a id="release-permit"></a>
+**Release permit (bb5).** A alone cannot know whether a promotion replaced it.
+Before it writes `RELEASED`, A sends B the exact payload. B makes it durable
+as permitted only while the asking authority is installed on B, no promise
+has closed it, and B holds the set's `CUT` and hold-acks and no terminal
+record. The check and the write are ordered against every promise. A writes
+`RELEASED` only after B's answer. From the first ask on, only B's answer ends
+the set: a deadline, an operator abort and a transition on A write nothing,
+because B may hold the permit. Without an answer A asks again. At `hold_ms`
+admission reopens although the set is still open: every hold is in hand, so
+nothing later can change the set.
+
 **Deadlines and restart.** Deadlines run on A's monotonic clock from the
 moment the phase starts. A restart cannot measure elapsed time, so a barrier
 never survives a restart as a gate. Before it grants anything, the next A of
 the closure (the same node restarted, or a successor) looks for a kind 24 set
-with no terminal record. It writes `ABORTED` with reason `restart`, with `Previous` naming the
-set's last record, which may sit in an earlier sequencer's stream. The scan
+with no terminal record. If B permitted its `RELEASED` record, the next A
+writes exactly that record. Otherwise it writes `ABORTED` with reason
+`restart`, or `transition` if its own process already ran the closure's
+barriers under an earlier install, with `Previous` naming the set's last
+record, which may sit in an earlier sequencer's stream. The scan
 covers every earlier sequencer stream of the closure's lineage back to the
 oldest set that still holds pins, as the `ReplicaPolicy` re-assertion of
 [Checkpoints E3](../Checkpoints.md#e3-replica-policy-record-persisted-across-promotions)

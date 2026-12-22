@@ -34,9 +34,9 @@ type Entry struct {
 	Body []byte
 }
 
-// Log is the append-only store of the kind 24-26 records of one closure. It
-// stands in for the sequencer A's stream until the wiring task registers the
-// snapshot kinds in the HFSNREC union: refs name log positions in Stream.
+// Log is an append-only file of framed entries. The daemon's record book
+// (internal/snapshot/book) is one. As a Records it stands in for A's stream in
+// tests and the simulator: refs name log positions in Stream.
 // Append returns only after the entry and its file are synced. Open drops a
 // torn tail (an incomplete or checksum-failing last entry) and refuses any
 // earlier damage. After a failed write or sync, the next Append first removes

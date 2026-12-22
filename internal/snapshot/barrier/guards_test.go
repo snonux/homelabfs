@@ -320,7 +320,7 @@ func TestLateAckKeepsItsReasonWithoutPins(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.now += 60001 * time.Millisecond
-	w.m.log.f = &faultFile{File: w.m.log.f, failSync: 1}
+	w.log().f = &faultFile{File: w.log().f, failSync: 1}
 	if _, err := w.m.HoldAck(w.ctx, ack(t, set, allowlist().Entries[0])); !errors.Is(err, errFault) {
 		t.Fatalf("late ack without a record: %v", err)
 	}

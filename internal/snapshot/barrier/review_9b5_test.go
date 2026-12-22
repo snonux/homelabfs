@@ -74,7 +74,7 @@ func TestRecoverHoldsPinsWithoutTheAbort(t *testing.T) {
 	w.held(id(0x51))
 	want := snapshotPins(w.pins.Pins())
 	w.pins = &testPins{}
-	w.m.log.f = &faultFile{File: w.m.log.f, failSync: 1}
+	w.log().f = &faultFile{File: w.log().f, failSync: 1}
 	if _, err := Open(w.ctx, w.m.log, w.config()); !errors.Is(err, errFault) || !w.gate.closed {
 		t.Fatalf("open: %v, gate closed %v", err, w.gate.closed)
 	}

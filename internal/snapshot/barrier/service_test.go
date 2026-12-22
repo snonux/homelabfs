@@ -102,6 +102,10 @@ type serviceWorld struct {
 	s       *Service
 	// wrapGate, when set, is the service's gate instead of gate.
 	wrapGate Gate
+	// replaced is Config.Replaced of the next service.
+	replaced bool
+	// records replaces the service's view of its log.
+	records func(*Log) Records
 }
 
 func newServiceWorld(t *testing.T) *serviceWorld {
@@ -126,8 +130,12 @@ func (w *serviceWorld) open(wrap func(vfs.FS) vfs.FS) {
 	if w.wrapGate != nil {
 		gate = w.wrapGate
 	}
-	w.s, err = NewService(w.t.Context(), w.log, Config{Authority: authority(), Creator: launch(nodeA), Holder: holder, Gate: gate, Capture: w.capture,
-		Pins: w.pins, Now: func() time.Duration { return time.Since(start) }}, nil)
+	var records Records = w.log
+	if w.records != nil {
+		records = w.records(w.log)
+	}
+	w.s, err = NewService(w.t.Context(), records, Config{Authority: authority(), Creator: launch(nodeA), Holder: holder, Gate: gate, Capture: w.capture,
+		Pins: w.pins, Replaced: w.replaced, Now: func() time.Duration { return time.Since(start) }}, nil)
 	if err != nil {
 		w.t.Fatal(err)
 	}

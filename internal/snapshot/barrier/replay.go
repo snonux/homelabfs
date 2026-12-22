@@ -19,65 +19,177 @@ const (
 	stepReleased         // B5
 )
 
-func (m *Machine) replay(e Entry) error {
-	switch e.Kind {
-	case snapshot.BarrierKind:
-		b, err := snapshot.DecodeBarrier(e.Body)
-		if err != nil {
-			return err
+// chain is what one REQUESTED record started: the kind 24 records that link
+// back to it.
+type chain struct {
+	root       kept
+	cuts, ends []kept
+}
+
+type kept struct {
+	ref record.NormalRef
+	b   snapshot.Barrier
+}
+
+// replay applies records gathered from the streams of several sequencers, in
+// any order. The chain rules bind the records of one set to each other, not
+// to their positions.
+func (m *Machine) replay(entries []Entry) error {
+	barriers := map[record.NormalRef]snapshot.Barrier{}
+	var order []record.NormalRef
+	acks, releases := []func() error{}, [3][]func() error{}
+	for _, e := range entries {
+		var err error
+		switch e.Kind {
+		case snapshot.BarrierKind:
+			var b snapshot.Barrier
+			if b, err = snapshot.DecodeBarrier(e.Body); err == nil {
+				barriers[e.Ref], order = b, append(order, e.Ref)
+			}
+		case snapshot.HoldAckKind:
+			var a snapshot.HoldAck
+			if a, err = snapshot.DecodeHoldAck(e.Body); err == nil {
+				acks = append(acks, func() error { return m.applyAck(e.Ref, a, [32]byte{}) })
+			}
+		case snapshot.ReleaseKind:
+			var r snapshot.BackupRelease
+			if r, err = snapshot.DecodeRelease(e.Body); err == nil { // REPLACE first, RETIRE last
+				releases[r.Mode-1] = append(releases[r.Mode-1], func() error { return m.applyRelease(e.Ref, r) })
+			}
+		default:
+			err = fmt.Errorf("unknown kind %d", e.Kind)
 		}
-		return m.applyBarrier(e.Ref, b)
-	case snapshot.HoldAckKind:
-		a, err := snapshot.DecodeHoldAck(e.Body)
 		if err != nil {
-			return err
+			return fmt.Errorf("record %d: %w", e.Ref.Sequence, err)
 		}
-		return m.applyAck(e.Ref, a, [32]byte{})
-	case snapshot.ReleaseKind:
-		r, err := snapshot.DecodeRelease(e.Body)
-		if err != nil {
-			return err
-		}
-		return m.applyRelease(e.Ref, r)
-	default:
-		return fmt.Errorf("unknown kind %d", e.Kind)
 	}
+	chains, err := chainsOf(order, barriers)
+	if err != nil {
+		return err
+	}
+	var starts, ends []func() error // a RELEASED record is checked against the hold-acks
+	for _, c := range chains {
+		for _, k := range append([]kept{c.root}, c.cuts...) {
+			starts = append(starts, func() error { return m.applyBarrier(k.ref, k.b) })
+		}
+		for _, k := range c.ends {
+			ends = append(ends, func() error { return m.applyBarrier(k.ref, k.b) })
+		}
+	}
+	for _, apply := range slices.Concat(starts, acks, ends, releases[0], releases[1], releases[2]) {
+		if err := apply(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// chainsOf links every kind 24 record to its REQUESTED record and returns one
+// chain per set. A sequencer that died before B had its REQUESTED record
+// leaves a chain without a CUT and without any effect; the set may have been
+// requested again from its successor, so such a chain gives way to the other.
+func chainsOf(order []record.NormalRef, barriers map[record.NormalRef]snapshot.Barrier) (map[record.UUID]*chain, error) {
+	byRoot := map[record.NormalRef]*chain{}
+	var roots []*chain
+	for _, ref := range order {
+		if b := barriers[ref]; b.Phase == snapshot.PhaseRequested {
+			byRoot[ref] = &chain{root: kept{ref, b}}
+			roots = append(roots, byRoot[ref])
+		}
+	}
+	for _, ref := range order {
+		b := barriers[ref]
+		root, at := ref, b
+		for steps := 0; at.Previous != nil; steps++ {
+			next, ok := barriers[*at.Previous]
+			if !ok || next.Set != b.Set || steps > len(order) {
+				return nil, fmt.Errorf("record %d of set %s: Previous names no record of the set", ref.Sequence, b.Set)
+			}
+			root, at = *at.Previous, next
+		}
+		c := byRoot[root]
+		switch b.Phase {
+		case snapshot.PhaseCut:
+			c.cuts = append(c.cuts, kept{ref, b})
+		case snapshot.PhaseReleased, snapshot.PhaseAborted:
+			c.ends = append(c.ends, kept{ref, b})
+		}
+	}
+	out := map[record.UUID]*chain{}
+	for _, c := range roots {
+		set := c.root.b.Set
+		old := out[set]
+		switch {
+		case old == nil:
+			out[set] = c
+		case old.root.ref.Creator == c.root.ref.Creator || len(old.cuts) > 0 && len(c.cuts) > 0:
+			return nil, fmt.Errorf("second REQUESTED for set %s", set)
+		case len(c.cuts) > 0 || len(old.cuts) == 0 && len(old.ends) > 0:
+			out[set] = c
+		}
+	}
+	return out, nil
 }
 
 // applyBarrier enforces the per-set chain: one REQUESTED, every later record
-// links to the previous one and repeats its REQUESTED values, CUT once and
-// only directly after REQUESTED, RELEASED only after CUT with exactly the
-// recorded hold-acks, and nothing after a terminal record.
+// repeats its values, CUT once and directly after REQUESTED, RELEASED only
+// after CUT with exactly the recorded hold-acks. Two sequencers may each have
+// ended the set, as long as both ended it the same way.
 func (m *Machine) applyBarrier(ref record.NormalRef, b snapshot.Barrier) error {
+	st := m.sets[b.Set]
+	if err := m.checkBarrier(st, b); err != nil {
+		return err
+	}
+	switch b.Phase {
+	case snapshot.PhaseRequested:
+		m.sets[b.Set] = &setState{requested: b, first: ref, last: ref, acks: map[ackKey]ackState{}}
+		return nil
+	case snapshot.PhaseCut:
+		st.cut, st.cutRef, st.step = &b, ptrTo(ref), stepPinned
+	default:
+		st.ends = append(st.ends, ref)
+		if st.terminal != nil {
+			return nil
+		}
+		st.terminal = &b
+		if b.Phase == snapshot.PhaseReleased {
+			st.step = stepReleased
+		}
+	}
+	st.last = ref
+	return nil
+}
+
+func (m *Machine) checkBarrier(st *setState, b snapshot.Barrier) error {
 	if b.Closure != m.cfg.Authority.Closure {
 		return errors.New("kind 24 of another closure")
 	}
-	st := m.sets[b.Set]
 	if b.Phase == snapshot.PhaseRequested {
 		if st != nil {
 			return errors.New("second REQUESTED for a set")
 		}
-		m.sets[b.Set] = &setState{requested: b, last: ref, acks: map[ackKey]ackState{}}
 		return nil
 	}
-	if st == nil || st.terminal != nil || *b.Previous != st.last || !sameRequest(st.requested, b) {
-		return errors.New("kind 24 chain: unknown set, after terminal, wrong Previous or changed request values")
+	if st == nil || !sameRequest(st.requested, b) {
+		return errors.New("kind 24 chain: unknown set or changed request values")
 	}
 	switch b.Phase {
 	case snapshot.PhaseCut:
-		if st.cut != nil { // acks need a CUT, so st.last is the REQUESTED record
-			return errors.New("second CUT for a set")
+		if st.cut != nil || st.terminal != nil || *b.Previous != st.first {
+			return errors.New("CUT that does not directly follow its REQUESTED")
 		}
-		st.cut, st.cutRef, st.step = &b, ptrTo(ref), stepPinned
 	case snapshot.PhaseReleased:
-		if st.cut == nil || !sameAcks(st, b.Acks) {
-			return errors.New("RELEASED without CUT or with other acks")
+		if st.cut == nil || *b.Previous != *st.cutRef || !sameAcks(st, b.Acks) {
+			return errors.New("RELEASED that does not follow its CUT, or with other acks")
 		}
-		st.terminal, st.step = &b, stepReleased
-	case snapshot.PhaseAborted:
-		st.terminal = &b
+	default:
+		if *b.Previous != st.first && (st.cutRef == nil || *b.Previous != *st.cutRef) {
+			return errors.New("ABORTED that follows no REQUESTED or CUT")
+		}
 	}
-	st.last = ref
+	if st.terminal != nil && st.terminal.Phase != b.Phase {
+		return errors.New("a set ended both RELEASED and ABORTED")
+	}
 	return nil
 }
 
@@ -114,9 +226,7 @@ func (m *Machine) applyAck(ref record.NormalRef, a snapshot.HoldAck, digest [32]
 
 func (m *Machine) applyRelease(ref record.NormalRef, r snapshot.BackupRelease) error {
 	st := m.sets[r.Set]
-	// Kind 26 never moves st.last, so after the terminal kind 24 st.last
-	// names it.
-	if st == nil || st.terminal == nil || r.Barrier != st.last {
+	if st == nil || !slices.Contains(st.ends, r.Barrier) {
 		return errors.New("kind 26 without a terminal kind 24 of its set")
 	}
 	if st.release != nil && st.release.Mode != snapshot.ModeReplace {
@@ -127,6 +237,9 @@ func (m *Machine) applyRelease(ref record.NormalRef, r snapshot.BackupRelease) e
 	}
 	if r.Mode == snapshot.ModeReplace && st.terminal.Phase != snapshot.PhaseReleased {
 		return errors.New("REPLACE of a set that did not end RELEASED")
+	}
+	if r.Mode == snapshot.ModeDiscard && st.replace != nil {
+		return errors.New("DISCARD after REPLACE")
 	}
 	if r.Mode == snapshot.ModeRetire && (st.replace == nil || *r.Previous != *st.replace) {
 		return errors.New("RETIRE without the set's REPLACE")

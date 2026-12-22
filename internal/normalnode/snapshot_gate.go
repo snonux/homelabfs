@@ -10,6 +10,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 )
 
@@ -28,6 +29,7 @@ type snapshotGate struct {
 	generation uint64        // of the last install
 	changed    chan struct{} // capacity 1: an install happened
 	draining   chan struct{} // capacity 1: held by the one running drain step
+	partner    snapshotPartner
 }
 
 // Hold owners.
@@ -46,11 +48,14 @@ const drainPoll = 5 * time.Millisecond
 // is no longer the installed, permitted authority.
 var ErrSnapshotAuthority = errors.New("normalnode: the authority of this barrier no longer holds")
 
-// attachSnapshotGate turns the gate on, before the first install.
-func (r *Replication) attachSnapshotGate() {
+// attachSnapshotGate turns the gate and the record exchange of A and B on,
+// before the first install. carrier and promises may be nil.
+func (r *Replication) attachSnapshotGate(carrier *SessionCarrier, promises *promise.Store) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.snapshot = &snapshotGate{holds: map[string]struct{}{holdInstall: {}}, changed: make(chan struct{}, 1), draining: make(chan struct{}, 1)}
+	r.auth.AdmitSnapshotRecords()
+	r.snapshot = &snapshotGate{holds: map[string]struct{}{holdInstall: {}}, changed: make(chan struct{}, 1), draining: make(chan struct{}, 1),
+		partner: snapshotPartner{carrier: carrier, promises: promises, waiting: map[record.UUID]chan record.SnapshotAnswer{}}}
 }
 
 // installed closes admission for a new install; it runs under the

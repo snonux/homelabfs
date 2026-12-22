@@ -172,8 +172,19 @@ func (m *Machine) Advance(ctx context.Context) (admin.SnapshotBarrierStatus, err
 // step runs one step; done means the barrier ended or is held.
 func (m *Machine) step(ctx context.Context, a *active) (bool, error) {
 	req := a.st.requested
+	if a.asked {
+		return true, m.release(ctx, a)
+	}
 	if m.current() != nil {
 		return true, m.abort(ctx, a.st, snapshot.ReasonTransition)
+	}
+	if a.st.step != stepHeld { // no effect before B holds what led to it; release settles by itself
+		if err := m.log.Settle(ctx); err != nil {
+			if limit, reason := phaseLimit(a.st); m.expired(a.start, limit) {
+				return true, m.abort(ctx, a.st, reason)
+			}
+			return true, fmt.Errorf("%w: %w", errPartner, err)
+		}
 	}
 	switch a.st.step {
 	case stepRequested:
@@ -215,6 +226,15 @@ func (m *Machine) step(ctx context.Context, a *active) (bool, error) {
 		return true, errors.New("barrier: unexpected step")
 	}
 	return false, nil
+}
+
+// phaseLimit is the deadline of a phase before HELD and the reason it aborts
+// with.
+func phaseLimit(st *setState) (uint32, snapshot.Reason) {
+	if st.step == stepRequested {
+		return st.requested.GateMS, snapshot.ReasonGateTimeout
+	}
+	return st.requested.CutMS, snapshot.ReasonCutTimeout
 }
 
 // cut runs B2: capture under the gate, check it, write CUT.
@@ -261,29 +281,66 @@ func (m *Machine) current() error {
 	return m.cfg.Current()
 }
 
-// release runs B5: RELEASED with every hold-ack, then reopen admission. The
-// authority is checked with every hold in hand and admission still closed:
-// that check is the point at which the set is complete. An authority that
-// changed before it ends the barrier with ABORTED(transition).
+// release runs B5: B permits the RELEASED record, A writes it and reopens
+// admission. A alone cannot know that no other sequencer took over, so B
+// decides: it permits only while it has not promised the authority away.
+// After the first ask A ends the set in no other way. Without an answer it
+// asks again, and if none ever comes the next sequencer ends the set. The
+// pause ends at hold_ms all the same, because every hold is in hand and
+// nothing after the cut can change the set.
 func (m *Machine) release(ctx context.Context, a *active) error {
-	if m.current() != nil {
+	if !a.asked && m.current() != nil {
 		return m.abort(ctx, a.st, snapshot.ReasonTransition)
 	}
-	var refs []record.NormalRef
+	b := a.st.requested
+	b.Phase, b.Previous = snapshot.PhaseReleased, a.st.cutRef
 	for _, s := range a.st.acks {
-		refs = append(refs, s.ref)
+		b.Acks = append(b.Acks, s.ref)
 	}
-	snapshot.SortRefs(refs)
-	if _, err := m.write(ctx, a.st, snapshot.PhaseReleased, func(b *snapshot.Barrier) { b.Acks = refs }); err != nil {
+	snapshot.SortRefs(b.Acks)
+	body, err := snapshot.EncodeBarrier(b)
+	if err != nil {
+		return err
+	}
+	err = m.log.Settle(ctx) // B permits only what it holds the records of
+	if err != nil && !a.asked && m.expired(a.start, a.st.requested.HoldMS) {
+		return m.abort(ctx, a.st, snapshot.ReasonHoldTimeout)
+	}
+	if err == nil {
+		a.asked = true
+		err = m.log.Permit(ctx, body)
+	}
+	if err != nil {
+		m.endPause(ctx, a)
+		return fmt.Errorf("%w: %w", errPartner, err)
+	}
+	if _, err := m.append(ctx, b); err != nil {
+		m.endPause(ctx, a)
 		return err
 	}
 	if m.crash(PointReleased) {
 		return ErrCrash
 	}
+	gated := a.gated
 	m.active = nil
-	m.reopen = true
-	_ = m.reopenGate(ctx) // a failure stays pending and is retried
+	if gated {
+		m.reopen = true
+		_ = m.reopenGate(ctx) // a failure stays pending and is retried
+	}
 	return nil
+}
+
+// endPause reopens admission for a set that waits for B past hold_ms.
+func (m *Machine) endPause(ctx context.Context, a *active) {
+	if a.asked && a.gated && m.expired(a.start, a.st.requested.HoldMS) {
+		a.gated, m.reopen = false, true
+		_ = m.reopenGate(ctx)
+	}
+}
+
+// errAsked refuses to end a set whose outcome is B's.
+func errAsked(set record.UUID) error {
+	return refuse(RefuseStepRunning, "set %s: B was asked to permit its release and has not answered; retry", set)
 }
 
 // errPins marks an abort that is durable although its pins could not be
@@ -294,6 +351,9 @@ var errPins = errors.New("barrier: the set is aborted, but its pins are not inst
 // gate. Pins that cannot be installed do not keep the pause: the abort is
 // durable, and the error (errPins) has the caller retry them.
 func (m *Machine) abort(ctx context.Context, st *setState, reason snapshot.Reason) error {
+	if m.active != nil && m.active.st == st && m.active.asked {
+		return errAsked(st.requested.Set)
+	}
 	if _, err := m.write(ctx, st, snapshot.PhaseAborted, func(b *snapshot.Barrier) { b.Reason = reason }); err != nil {
 		return err
 	}

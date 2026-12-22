@@ -229,7 +229,7 @@ The class is fixed by control kind, and any other class fails:
 | Class | Control kinds |
 |---|---|
 | Control | `SessionManifest`, `SessionReady`, `Durable`, `Published`, `FormationVote` (kind 11, z45) |
-| Live | `Request`, `RequestReply`, `Cancel`, `CancelReply`, `ReadRequest`, `ReadReply` |
+| Live | `Request`, `RequestReply`, `Cancel`, `CancelReply`, `ReadRequest`, `ReadReply`, `SnapshotAsk` and `SnapshotAnswer` (kinds 12 and 13, bb5) |
 
 Ordering:
 
@@ -250,6 +250,9 @@ The future Authorizer checks each control kind against the roles that
   goes only to the installed sequencer and COMMITTED only from it, on the
   sending launch's negotiated session under the installed authority
   ([Replication protocol](Replication-protocol.md#authenticated-formation-w1-z45));
+- `SnapshotAsk` (bb5) goes only from the installed sequencer to its owner
+  partner and `SnapshotAnswer` only back, and only on a lifetime with the
+  snapshot barrier's key;
 - until both READYs arrive on the current session, only `SessionManifest`,
   `SessionReady`, `FormationVote` and historical-forwarding DATA are
   allowed. Every other

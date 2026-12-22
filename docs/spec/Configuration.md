@@ -134,7 +134,10 @@ are further keys allowed only with `all_origin:true` and read only by
 - `all_origin_snapshot_holder` (1-255 printable ASCII bytes, needs
   `all_origin_admin`): the hold tool's name; it turns the snapshot barrier on
   ([daemon wiring](Backup-policy.md#daemon-wiring-decisions-9b5)). Without a
-  checkpoint producer the daemon refuses every barrier request.
+  checkpoint producer the daemon refuses every barrier request. Set it on
+  every node: with it, A admits work only once B, which needs it too, has
+  exchanged the snapshot records
+  ([bb5](Backup-policy.md#records-in-as-stream-and-on-b-bb5)).
 
 The NFS front-end keys (task `855`, NFS5) are off by default, read only by
 `nfs-serve` and refused together with `all_origin`; `serve` and `mount`

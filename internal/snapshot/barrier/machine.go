@@ -89,7 +89,9 @@ var ErrCrash = errors.New("barrier: simulated crash")
 // Authority no longer holds. It is read at every step, at every hold-ack and
 // right before CUT and RELEASED are written; an error ends the barrier with
 // ABORTED(transition), so no set completes after the authority changed.
-// Crash is the simulator hook.
+// Replaced says that this process already ran a barrier service: a set it left
+// open ended with that install (transition), not with a restart. Crash is the
+// simulator hook.
 type Config struct {
 	Authority record.NormalAuthority
 	Creator   record.Launch
@@ -100,6 +102,7 @@ type Config struct {
 	Now       func() time.Duration
 	Conflict  func() error
 	Current   func() error
+	Replaced  bool
 	Crash     func(Point) bool
 }
 
@@ -116,7 +119,9 @@ type ackState struct {
 // setState is everything the log says about one set, plus its last step.
 type setState struct {
 	requested snapshot.Barrier
-	last      record.NormalRef
+	first     record.NormalRef   // its REQUESTED
+	last      record.NormalRef   // what the next kind 24 names as Previous
+	ends      []record.NormalRef // every terminal record: one per sequencer that ended it
 	terminal  *snapshot.Barrier
 	cut       *snapshot.Barrier
 	cutRef    *record.NormalRef
@@ -134,13 +139,14 @@ type active struct {
 	entries map[ackKey]admin.SnapshotAllowlistEntry
 	start   time.Duration
 	gated   bool
+	asked   bool // B was asked to permit RELEASED: from here on only B's answer ends the set
 }
 
 // Machine is the barrier machine of one closure on its sequencer. It is not
 // safe for concurrent use.
 type Machine struct {
 	cfg      Config
-	log      *Log
+	log      Records
 	authHash record.Hash
 	sets     map[record.UUID]*setState
 	active   *active
@@ -148,26 +154,26 @@ type Machine struct {
 	stepped  func() // set by Service: called after every step of Advance
 }
 
-// Open replays the log, reinstalls every set's pins, ends every set that has
-// no terminal record with ABORTED(restart) and then reopens admission when the
-// log holds any set. It never gates or captures. When the pins or a record
+// Open replays the records of every earlier sequencer, reinstalls every set's
+// pins, ends every set that has no terminal record and then reopens admission
+// when there is any set. A set B permitted ends RELEASED, because its
+// sequencer may have reported it so; every other one ends ABORTED(restart), or
+// ABORTED(transition) with Config.Replaced. It never gates or captures. When the pins or a record
 // fail, Open fails with the gate as it found it: the caller keeps admission
 // and retention stopped and retries. A failed reopen stays pending
 // (ReopenPending).
-func Open(ctx context.Context, log *Log, cfg Config) (*Machine, error) {
+func Open(ctx context.Context, log Records, cfg Config) (*Machine, error) {
 	h, err := record.NormalAuthorityHash(cfg.Authority)
 	if err != nil {
 		return nil, err
 	}
-	if cfg.Creator != cfg.Authority.Sequencer || cfg.Creator.Node != log.stream.Origin || cfg.Gate == nil ||
+	if cfg.Creator != cfg.Authority.Sequencer || cfg.Gate == nil ||
 		cfg.Capture == nil || cfg.Pins == nil || cfg.Now == nil || cfg.Holder == "" {
-		return nil, errors.New("barrier: incomplete config, or this node is not the sequencer of its log")
+		return nil, errors.New("barrier: incomplete config, or this node is not the sequencer")
 	}
 	m := &Machine{cfg: cfg, log: log, authHash: h, sets: map[record.UUID]*setState{}}
-	for _, e := range log.Entries() {
-		if err := m.replay(e); err != nil {
-			return nil, fmt.Errorf("barrier: replay entry %d: %w", e.Ref.Sequence, err)
-		}
+	if err := m.replay(log.Entries()); err != nil {
+		return nil, fmt.Errorf("barrier: replay: %w", err)
 	}
 	if err := m.recover(ctx); err != nil {
 		return nil, err
@@ -195,7 +201,7 @@ func (m *Machine) recover(ctx context.Context) error {
 		if st.terminal != nil {
 			continue
 		}
-		if _, err := m.write(ctx, st, snapshot.PhaseAborted, func(b *snapshot.Barrier) { b.Reason = snapshot.ReasonRestart }); err != nil {
+		if err := m.end(ctx, st); err != nil {
 			return err
 		}
 		if m.crash(PointRecovered) {
@@ -207,6 +213,30 @@ func (m *Machine) recover(ctx context.Context) error {
 	m.reopen = len(m.sets) > 0
 	_ = m.reopenGate(ctx) // a failure stays pending and is retried
 	return nil
+}
+
+// end writes the terminal record of a set an earlier machine left open.
+func (m *Machine) end(ctx context.Context, st *setState) error {
+	if body := m.log.Permitted(st.requested.Set); body != nil {
+		b, err := snapshot.DecodeBarrier(body)
+		if err == nil && b.Phase != snapshot.PhaseReleased {
+			err = errors.New("not a RELEASED record")
+		}
+		if err == nil {
+			err = m.checkBarrier(st, b)
+		}
+		if err != nil {
+			return fmt.Errorf("barrier: what B permitted for set %s: %w", st.requested.Set, err)
+		}
+		_, err = m.append(ctx, b)
+		return err
+	}
+	reason := snapshot.ReasonRestart
+	if m.cfg.Replaced {
+		reason = snapshot.ReasonTransition
+	}
+	_, err := m.write(ctx, st, snapshot.PhaseAborted, func(b *snapshot.Barrier) { b.Reason = reason })
+	return err
 }
 
 func (m *Machine) installAllPins() error {
