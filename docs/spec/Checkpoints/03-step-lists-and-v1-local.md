@@ -112,8 +112,8 @@ stream.** A future service integration must hold the read/apply/ownership gates,
 seal and refresh its selected source horizon, call `Result.Capture`, publish the
 checkpoint, and use `checkpoint.Recover`, `segment.OpenCheckpointSuffix` and
 `apply.Resume` on every later recovery. Its allocation/collision checks must
-include archived frames and permanent external reservations, including
-unselected creation attempts, and its structural UUID allocator must exclude
+include archived frames and external reservations (permanent where a partner
+may hold a lost frame; task vb5), including unselected creation attempts, and its structural UUID allocator must exclude
 archived segment identities. No service permission or retention grant is inferred.
 
 ## Consistent immutable cut

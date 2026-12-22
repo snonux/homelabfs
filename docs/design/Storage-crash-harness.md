@@ -129,7 +129,7 @@ point leaves the same state as a kill at the point before it.
 | Payload (`.../payload`) | create O_EXCL, or on reset reopen and truncate to 0; fsync; dir sync; later a `pwrite` or truncate per command | not read at open; the replay rebuilds it | rebuilt | `storage.object-payload` (replay #1, live #1 #9), `payload-written`, `sum-updated` |
 | Payload removal (reclaim) | unlink `payload`, dir sync | not read | rebuilt | `storage.payload-unlinked` (live #1 #3, reap #1) |
 | Apply progress (`<progress>/image-<ws>-<n>.json`, `APPLIED.tmp-<ws>-<n>`, `APPLIED`) | `apply.publish`: image create, write, fsync; dir sync; temp create, write, fsync; rename to `APPLIED`; dir sync. Only `SuspendRestart` publishes | `checkProgress` in `apply.Replay` reads `APPLIED` and, if present, the image it names; the restart's `Reopen` reads `APPLIED` and its image | leftover image and temp files are ignored. A damaged `APPLIED` is refused; no crash makes one, because it appears only by renaming a synced temp | `progress.image-empty`, `image-written`, `applied-tmp-empty`, `applied-tmp-written` (planted into each reopen's progress root); `apply.image_durable` ... `applied_durable` delegated; negative control `TestProgressPlantReachesOpen` |
-| Reservations (`reservations/allocation-<alloc>.hfr`) | `reserve`: create O_EXCL, write 104 bytes, fsync, dir sync | `scanReservations` at every `New` | since f65 an empty or short file that no journal record cites is removed at start (F3); any other damaged file is refused (`INVALID`) | task f65's: `TestTornReservationSeed`, `TestTornReservationReopens`; the `storage.reservation-*` points delegated (listed only by g65) |
+| Reservations (`reservations/allocation-<alloc>.hfr`) | `reserve`: create O_EXCL, write 104 bytes, fsync, dir sync | `scanReservations` at every `New` | since f65 an empty or short file that no journal record cites is removed at start (F3); any other damaged file is refused (`INVALID`). Since vb5 a complete file is removed after its create or at the next start | task f65's: `TestTornReservationSeed`, `TestTornReservationReopens`; task vb5's `storage.reservation-*` cases (live #1 #9, live with Trim #9, leftover #1), and no reopen may leave a file |
 | Journal segments (`source/.../`) | the segment writer and recovery (rotation, SEAL rename, b65 removal) | journal recovery | see F1, F2 | the `segment.*` rows (a65, b65) |
 | Store publication (`<data>/checkpoints/<id>/`, `staging/`, `CURRENT`, `CURRENT.tmp-<id>`) | `StageCheckpoint`, `PublishCheckpoint`, `PublishCurrent`: temp, fsync, rename | `ReadCurrent` | - | none: at S4 nothing outside `internal/storage` calls them, and `fsservice.New` never accepts `CURRENT` |
 | Checkpoint package (pointer `.tmp-<id>`, then rename; source segment unlink) | `checkpoint.publishPointer`, trim | checkpoint load | - | none: not on the service path. Its own hooks (`BeforePublish`, `AfterPublish`, `AfterUnlink`) are tested in `internal/checkpoint` |
@@ -317,8 +317,9 @@ column) varies between runs.
 | storage.hard-limit-wait | 2 | 1 | 1 | 0 |  |
 | storage.index-reset | 1 | 1 | 0 | 0 |  |
 | storage.index-keep | - | - | - | - | delegated: `TestStaleIndexMutantDies` |
-| storage.reservation-before-remove | - | - | - | - | delegated: `fsservice.TestTornReservationRemovalStages` (task f65) |
-| storage.reservation-after-remove | - | - | - | - | delegated: `fsservice.TestTornReservationRemovalStages` (task f65) |
+| storage.reservation-before-remove (vb5; torn file: `fsservice.TestTornReservationRemovalStages`) | 4 | 0 | 4 | 0 |  |
+| storage.reservation-after-remove (vb5; torn file: as above) | 4 | 0 | 4 | 0 |  |
+| storage.reservation-dir-synced (vb5) | 4 | 0 | 1 | 3 |  |
 | storage.format-marker (g65) | 2 | 2 | 0 | 0 |  |
 | storage.format-dirs (g65) | 2 | 2 | 0 | 0 |  |
 | storage.index-created (g65) | 1 | 1 | 0 | 0 |  |
@@ -414,7 +415,7 @@ cases (see [Durability](../spec/Durability.md#interrupted-segment-rotation-task-
   self-contained in its package.
 - The seeded soak picks one point per seed, not a random hit of any point.
   It leaves the start-only points (format, index, hard limit) to the table.
-- g65: the reservation file's cases are f65's (in-process, see F3). The
+- A torn reservation file's cases are f65's (in-process, see F3). The
   daemon's own files (no case kills `initVolume` before `volume.json`), and the publication, checkpoint, retention and origin-source
   files, have no case in this harness: no `fsservice.New` path writes them
   at S4, and their packages test their own steps. When a service path
