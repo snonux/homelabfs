@@ -140,6 +140,110 @@ FreeBSD and ZFS, a real power cut, index damage from a cut (the simulator has
 no index, so my kept-index probe held it on real files), the CRAP score (script
 not available here), the race detector outside `fsservice`.
 
+## Verdict of round 1
+
+PASS
+
+# Round 2
+
+Review round 2 for vb5
+
+- Reviewed: `origin/vb5-q65-merge` at `b774c6ba`: merges `268e3f12` (q65) and
+  `398d587c` (vb5), fix `20da3f8e`, docs `ef664eb3` and `b774c6ba`.
+- Only the points asked for. Same container, no lab host.
+
+## Answers
+
+**Was the merge resolved as N1 says, with nothing lost? Yes.**
+- The merged parents are the reviewed tips, `d1d9bf51` and `e62d0284`.
+- I replayed both merges and compared them with what was committed. q65: no
+  conflict, only `REPORT-q65.md` is dropped. vb5: exactly N1's changes, plus
+  one line in q65's `restartSet` test helper and the spec paragraph on q65,
+  which is true of the merged code.
+- No test of either task was removed or weakened by the merges.
+- The two tasks work together. After 1,000 creates with Trim on, the ID set
+  holds 14 entries; vb5 alone held 127.
+
+**Can `20da3f8e` free or reuse an identity whose file stays? No.**
+- An identity is dropped only after its unlink and the directory sync both
+  succeeded in the same start. A kept one stays in `allocations`, `ids` and
+  `reserved`, and a trim spares its operation.
+- With Trim on, a create whose unlink failed does leave `allocations`, as
+  before this fix. The catalog names it and `reserve` asks the catalog.
+- One limit of the promise is N7 below; it does not lose or double anything.
+
+**Can it count one twice? No.** A start sets the count to the number of kept
+files, and each later create adds at most one, for its own file. In my probe
+the count equalled the set after every command.
+
+**Can it hide a disk that is really broken? Not from the data path.** The
+journal is still synced before the first unlink and refuses the start when that
+fails. If the reservation directory cannot be synced, the first create blocks
+the service, as before. But the operator sees too little of it: N6.
+
+**Can the limit be passed? No.** `reserve` refuses at the limit, kept files
+included. A start accepts one file more, and one is enough: `reserve` syncs the
+directory each time, so at most one unlink is unproven when the next file
+appears. A start that finds limit + 1 files and can remove none serves, and
+refuses creates. With a Protocol the old limit stays.
+
+**Are the two doc changes true? Yes**, with one number to correct (N8).
+- `ef664eb3`: the table and the causes match `REVIEW-q65.md` and the code
+  (trigger sizes, 60 s). I did not measure the table again.
+- `b774c6ba`: matches the code before vb5.
+
+## Checks run on `b774c6ba`
+
+| Check | Result |
+|---|---|
+| `go build ./...`; `go vet` on fsservice, failpoint, apply, storage | ok |
+| `go test -race ./internal/fsservice` | ok |
+| apply, storage, failpoint, daemoncli, nfsfront, nfsbudget, sim, fuseadapter | ok |
+| `storagecrash`, whole package | ok, 453 s |
+| `check_links.py --live`, `check_doc_size.py --base 3c0fc83c`, `doc_index.py check` | ok |
+| Mutant: a failed directory sync frees the identities | killed by 2 tests |
+| New probe: unlinks and directory syncs of the reservation directory fail at random, 64 seeds, 576 starts (382 with kept files), about two in three after a power cut, limit 6, 2,515 creates, 504 repeated identities drawn on purpose; Trim off | no start refused, no identity given twice, no acknowledged file lost, never more files than counted |
+| Round 1 probes (boundaries, kept index, 4,096 old files, many lifetimes) | same results as in round 1 |
+
+The kept-index probe again ended one case of 132 at the m65 "U1" refusal, and
+its reproducer again refused 4 of 8 volumes. That fault is still open and still
+needs its own task before Trim goes on.
+
+My random probe never produced limit + 1 files, because the simulator does not
+keep an unsynced name while it drops an unsynced unlink. That case rests on the
+argument above and on the branch's `TestStartWithOneFileOverTheLimit`.
+
+## BLOCKING
+
+none
+
+## NON-BLOCKING
+
+- **N6, `KeptReservations` does not reach the operator.** It is in
+  `fsservice.Status`, but `volumeStatus` (`internal/daemoncli/admin.go:83`)
+  does not copy it, so the admin status does not show it. The log line is the
+  only sign, until creates get `NO_SPACE`. Add the field to the admin status,
+  or let the spec say that only the log shows it.
+- **N7, a restart without a power cut forgets a failed directory sync.** The
+  spec says the identities stay taken "until a later start removes it". After
+  a failed sync the names are already gone from the running system, so a
+  second start sees no files, counts 0 and does not sync. The unlinks are
+  still unproven. A later power cut may bring the files back, and the next
+  start then removes them; journaled identities are in the journal or
+  catalog, the others were never used. The start could be refused only if a
+  full set of 4,096 came back together with two newer files, on a disk that
+  loses a failed sync for good. Not new: before `20da3f8e` the second start
+  saw the same empty directory. One sentence in the spec is enough.
+- **N8, `docs/spec/Durability/02-journal-verification-and-limits.md`,
+  Downgrade.** With Trim off the older binary refuses from 4,095 creations on,
+  not 4,096, because it counts the root too, as the paragraph itself says. My
+  N4 had the same slip. The statement is true, but the threshold is one lower.
+
+## Not checked
+
+FreeBSD and ZFS, a real power cut, an old binary run on a new volume, the race
+detector outside `fsservice`, `golangci-lint` on the merged branch.
+
 ## Verdict
 
 PASS
