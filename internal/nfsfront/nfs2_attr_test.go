@@ -139,8 +139,6 @@ func strangerIsRefused(t *testing.T, stranger *client, shared, fh []byte) {
 	}
 }
 
-const nfs3ErrPerm = 1
-
 func first[T any](v uint32, _ T) uint32          { return v }
 func first3[T, U any](v uint32, _ T, _ U) uint32 { return v }
 
