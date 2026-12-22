@@ -29,7 +29,7 @@ type intent struct {
 	// Authority is the one that the last request carried.
 	Authority csirecord.Authority
 	// Answered: that request and every earlier one to the same daemon got an
-	// answer, so none can arrive late.
+	// answer that settles it, so none can take effect late.
 	Answered bool
 }
 

@@ -4,20 +4,36 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
-// CheckLaunch is the launcher guard every launch path of an enrolled VM
-// calls under the inhibition lock. A VM with a tombstone may start only its
-// explicitly authorized recovery launch; revoked launches never start again.
-// With an open operation no launch starts, and with contradictory records
-// none does until the incident is resolved by hand.
-func (b *Broker) CheckLaunch(vm record.UUID, l codec.NodeLaunch) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	v, err := checkVM(b.cfg.Store, vm)
+// PermitLaunch decides whether launch l of vm may start. Nil from it, and from
+// nothing else, is the permission; every error refuses. It refuses a VM
+// outside the store's allowlist and a launch of another node. A VM with a
+// tombstone may start only its explicitly authorized recovery launch; revoked
+// launches never start again. With an open operation no launch starts, and
+// with contradictory records none does until the incident is resolved by hand.
+//
+// The answer holds only while the broker cannot write. A process other than
+// the broker must first take the exclusion, then get s from filestore.Read and
+// ask, then launch, and release the exclusion only when the new bhyve is
+// visible.
+func PermitLaunch(s Reader, vm record.UUID, l codec.NodeLaunch) error {
+	raw, err := s.Get(AllowlistPath)
+	if err != nil {
+		return fmt.Errorf("%w: allowlist: %v", ErrConfig, err)
+	}
+	allow, err := codec.DecodeAllowlist(raw)
+	if err != nil {
+		return fmt.Errorf("%w: allowlist: %v", ErrConfig, err)
+	}
+	if !validLaunch(l) || !slices.ContainsFunc(allow.Targets, func(t codec.EnrolledTarget) bool { return t.VM == vm && t.Node == l.Node }) {
+		return fmt.Errorf("%w: launch %v on VM %v", ErrTarget, l, vm)
+	}
+	v, err := checkVM(s, vm)
 	if err != nil {
 		return err
 	}
@@ -28,6 +44,14 @@ func (b *Broker) CheckLaunch(vm record.UUID, l codec.NodeLaunch) error {
 		return nil
 	}
 	return fmt.Errorf("%w: VM %v launch %v", ErrInhibited, vm, l.Launch)
+}
+
+// CheckLaunch is PermitLaunch for a caller inside the broker process. The
+// broker writes nothing while it is asked.
+func (b *Broker) CheckLaunch(vm record.UUID, l codec.NodeLaunch) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return PermitLaunch(b.cfg.Store, vm, l)
 }
 
 // AuthorizeRecoveryLaunch records one separately authorized fresh launch of
@@ -68,7 +92,7 @@ func (b *Broker) AuthorizeRecoveryLaunch(_ context.Context, vm record.UUID, l co
 	if err := b.cfg.Store.Put(guardPath(vm), raw); err != nil {
 		return err
 	}
-	return b.audit(EventRecoveryLaunch, auth.SHA256, vm, 0, grantDetail(l))
+	return b.audit(EventRecoveryLaunch, auth.SHA256, vm, 0, t.grantDetail())
 }
 
 // Current implements codec.GuardState: the attested guard must be the

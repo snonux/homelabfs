@@ -140,14 +140,28 @@ func (v vmRecords) open(vm record.UUID) (stored, bool) {
 
 // granted reports whether l is the recorded recovery launch. A grant whose
 // audit record never landed was not confirmed to anyone and allows nothing.
+// Only the VM's newest grant record counts, and only for the grant with its
+// number: the same launch may have been granted before under the same names.
 func (v vmRecords) granted(vm record.UUID, l codec.NodeLaunch) bool {
 	g := v.guard.Recovery
-	return g != nil && g.Launch == l && slices.ContainsFunc(v.audits, func(a AuditRecord) bool {
-		return a.Event == EventRecoveryLaunch && a.VM == vm && a.Request == g.Authorization.SHA256 && a.Detail == grantDetail(l)
-	})
+	if g == nil || g.Launch != l {
+		return false
+	}
+	for _, a := range slices.Backward(v.audits) {
+		if a.Event == EventRecoveryLaunch && a.VM == vm {
+			return a.Request == g.Authorization.SHA256 && a.Detail == v.guard.grantDetail()
+		}
+	}
+	return false
 }
 
-func grantDetail(l codec.NodeLaunch) string { return fmt.Sprintf("launch %v", l.Launch) }
+// grantDetail is the audit detail of the standing recovery grant. Every
+// revision is one revocation or one grant, so the difference is the number of
+// the grant, which later revocations do not change.
+func (t tombstone) grantDetail() string {
+	return fmt.Sprintf("grant %d launch %v incarnation %v",
+		t.Revision-uint64(len(t.Revoked)), t.Recovery.Launch.Launch, t.Recovery.Launch.Incarnation)
+}
 
 // readTombstone returns the VM's tombstone, its exact bytes and whether it
 // exists. A corrupt one, or one of another VM, is also an incident.
