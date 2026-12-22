@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"slices"
+	"testing"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/csirecord"
@@ -74,8 +75,18 @@ type limits struct {
 
 var defaultLimits = limits{handshake: 5 * time.Second, idle: 2 * time.Minute, request: 30 * time.Second, reply: 5 * time.Second}
 
-// testLoopback admits loopback addresses; only this package's tests set it.
-var testLoopback bool
+// testLoopback admits loopback addresses and testAnyPort unreserved source
+// ports; only tests set them.
+var testLoopback, testAnyPort bool
+
+// AdmitLoopbackForTest lets another package's tests run a Server on loopback
+// with an unprivileged client. It panics outside a test binary.
+func AdmitLoopbackForTest(on bool) {
+	if !testing.Testing() {
+		panic("csihostapi: AdmitLoopbackForTest outside a test")
+	}
+	testLoopback, testAnyPort = on, on
+}
 
 type viewKey struct {
 	volume csirecord.ID
@@ -115,7 +126,7 @@ func New(c Config) (*Server, error) {
 	if !hostOnly(c.Client) || c.Client.Is4() != c.Listen.Addr().Is4() || c.Client == c.Listen.Addr() && !testLoopback {
 		return bad("client address %s is not another private address of the listen address's family", c.Client)
 	}
-	s := &Server{c: c, identity: Identity(c.Cluster, c.Worker), views: map[viewKey]View{}, limits: defaultLimits, now: time.Now}
+	s := &Server{c: c, identity: Identity(c.Cluster, c.Worker), views: map[viewKey]View{}, limits: defaultLimits, now: time.Now, anyPort: testAnyPort}
 	for _, v := range c.Views {
 		k := viewKey{v.Volume, v.Name}
 		if _, twice := s.views[k]; twice || !v.Volume.Valid() || !label.MatchString(v.Name) {

@@ -129,6 +129,26 @@ native reads, whose backoff applies in every build. Measured 2026-12-06,
   asserted in every build, and plain `go test` (or `HFS_RACE_FULL=1` under
   `-race`) still asserts the measured budget.
 
+Task kb5 did the same for `internal/fencebroker`.
+`TestNoSingleFileChangePermitsMore` removes, swaps and rolls back every single
+broker record at every recorded state (125 states, 36,627 changes, 22 questions
+each). The whole table runs in plain `go test`, which fails if a state or change
+goes missing, so **a change to this package needs the plain run as well as
+`-race`**. A race run compares only the six states after an answer, in memory
+and over files, and logs how many it skipped: the broker answers one call at a
+time, so the table proves record rules, not freedom from data races.
+
+```sh
+go test -count=1 -run '^TestNoSingleFileChangePermitsMore$' -v ./internal/fencebroker
+HFS_RACE_FULL=1 go test -race -count=1 -timeout 55m ./internal/fencebroker   # whole table
+```
+
+Measured 2026-12-22 on 4 CPUs, whole package: `-race` 14 s, and 44 s beside 12
+busy processes (before: 90 s alone, 325-334 s beside other work); plain 13 s;
+`HFS_RACE_FULL=1` 59 s. With the store copy tests of lb5 the `-race` run takes
+30 s, and 62 s beside 12 busy processes. Questions that only read share one broker and no store
+is copied, which is most of the gain and drops nothing.
+
 ## One full `-race` run per change (task 445)
 
 Measured `-race` times of the two slowest packages:
@@ -397,7 +417,11 @@ their state, and checks each step's dry run (W4-W9, rollback) on what the
 previous apply left ([NFS7-r3-fixes](lab/NFS7-r3-fixes.md)); `test_nfs7_keep.py`
 runs W0's keep check on fill r4's real reads (B5); `test_nfs7_r5.py` runs
 W0, `undo-w3` and the step walk from window r5's end state (B6,
-[NFS7-r5-fixes](lab/NFS7-r5-fixes.md)). Answers the recording
+[NFS7-r5-fixes](lab/NFS7-r5-fixes.md)). `test_nfs7_jail.py` runs `nfs7-jail.sh`
+(fill r8) with the real `nfs7-serve.sh` on `nfs7_jailmodel.py`, a model of f3's
+jails, epairs, bridge and pf that nobody recorded: each assumption is listed
+with its source and the lab check that fails if it is wrong
+([NFS7-r8-jail](lab/NFS7-r8-jail.md#what-is-assumed)). Answers the recording
 lacks (`ip -o` forms, `GENERAL.CON-UUID`, `udevadm` after the pin, ...) are
 in `fx.NOT_RECORDED`, built from recorded values only; the fakes' own
 starting values (dnf ids, drop counters) are `fx.ASSUMED`; faults come from

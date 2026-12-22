@@ -1,0 +1,34 @@
+PASS preflight (mount namespace mnt:[4026533454], run directory /var/tmp/hfs-nfs7r.RetQJq, port 32049)
+PASS network (hfs7rh556526 172.31.254.1/30, namespace hfs7r-556526 172.31.254.2/30)
+PASS build
+PASS volume-init w6 (nfs_logical_bytes 67108864)
+refusal-probe: the mount was refused, out drops 1 -> 13
+PASS W6.1-refusal
+PASS W6.2-fail-drill
+PASS fail-for-good-eio-5s
+WATCHDOG W6 w6: wall-clock cap 120 s reached: fail
+W6.3: the watchdog did not fail the held lifetime (cap)
+FAIL W6.3-jukebox-drill: exit 1
+FAIL W6.4-refuse-all: not run: W6.3-jukebox-drill failed
+FAIL W6.5-basic: not run: W6.3-jukebox-drill failed
+PASS W7-restart
+PASS W8-p1-a
+PASS W8-p1-b
+PASS W8-p1-c
+PASS W8-p1-d
+PASS W8-p1-e
+PASS W8-p1-f
+PASS W8-p2-a
+PASS W8-p2-b
+PASS W8-p2-c
+PASS W8-p2-d
+PASS W8-p2-e
+PASS W8-p2-f
+PASS W8-p3-a
+PASS W8-p3-b
+PASS W8-p3-c
+PASS W8-p3-d
+PASS W8-p3-e
+FAIL W8-p3-f: exit 1
+PASS W8-summary
+RESULT FAIL (see FAIL lines above)

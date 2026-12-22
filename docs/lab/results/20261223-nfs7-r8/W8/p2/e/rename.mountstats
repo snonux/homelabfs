@@ -1,0 +1,66 @@
+device 172.31.254.1:/ mounted on /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a with fstype nfs statvers=1.1
+	opts:	rw,vers=3,rsize=65536,wsize=65536,namlen=255,acregmin=1,acregmax=1,acdirmin=1,acdirmax=1,hard,nolock,proto=tcp,port=32049,timeo=600,retrans=2,sec=sys,mountaddr=172.31.254.1,mountvers=3,mountport=32049,mountproto=tcp,lookupcache=pos,local_lock=all
+	age:	6
+	caps:	caps=0x7,wtmult=4096,dtsize=65536,bsize=0,namlen=255
+	sec:	flavor=1,pseudoflavor=1
+	events:	2 12 0 9 2 6 39 2 0 0 0 2 0 0 2 2 0 2 0 0 2 0 0 0 0 0 0 
+	bytes:	0 10 0 0 0 10 0 2 
+	RPC iostats version: 1.1  p/v: 100003/3 (nfs)
+	xprt:	tcp 811 0 2 0 4 63 63 0 63 0 2 0 0
+	per-op statistics
+	        NULL: 1 1 0 44 24 4 0 5 0
+	     GETATTR: 2 2 0 232 224 0 0 0 0
+	     SETATTR: 0 0 0 0 0 0 0 0 0
+	      LOOKUP: 4 4 0 496 720 0 1 1 2
+	      ACCESS: 10 10 0 1200 1200 0 2 3 0
+	    READLINK: 0 0 0 0 0 0 0 0 0
+	        READ: 0 0 0 0 0 0 0 0 0
+	       WRITE: 2 2 0 284 272 0 10 10 0
+	      CREATE: 2 2 0 312 504 0 20 20 0
+	       MKDIR: 2 2 0 304 504 0 14 14 0
+	     SYMLINK: 0 0 0 0 0 0 0 0 0
+	       MKNOD: 0 0 0 0 0 0 0 0 0
+	      REMOVE: 0 0 0 0 0 0 0 0 0
+	       RMDIR: 0 0 0 0 0 0 0 0 0
+	      RENAME: 3 3 0 516 636 0 23 23 0
+	        LINK: 0 0 0 0 0 0 0 0 0
+	     READDIR: 0 0 0 0 0 0 0 0 0
+	 READDIRPLUS: 0 0 0 0 0 0 0 0 0
+	      FSSTAT: 0 0 0 0 0 0 0 0 0
+	      FSINFO: 2 2 0 232 328 0 1 1 0
+	    PATHCONF: 1 1 0 116 140 0 0 0 0
+	      COMMIT: 0 0 0 0 0 0 0 0 0
+
+device 172.31.254.1:/ mounted on /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-b with fstype nfs statvers=1.1
+	opts:	rw,vers=3,rsize=65536,wsize=65536,namlen=255,acregmin=1,acregmax=1,acdirmin=1,acdirmax=1,hard,nolock,nosharecache,proto=tcp,port=32049,timeo=600,retrans=2,sec=sys,mountaddr=172.31.254.1,mountvers=3,mountport=32049,mountproto=tcp,lookupcache=pos,local_lock=all
+	age:	6
+	caps:	caps=0x7,wtmult=4096,dtsize=65536,bsize=0,namlen=255
+	sec:	flavor=1,pseudoflavor=1
+	events:	5 90 2 6 3 8 103 0 0 3 0 0 0 0 3 0 0 3 0 0 0 0 0 0 0 0 0 
+	bytes:	21 0 0 0 21 0 3 0 
+	RPC iostats version: 1.1  p/v: 100003/3 (nfs)
+	xprt:	tcp 811 0 2 0 4 63 63 0 63 0 2 0 0
+	per-op statistics
+	        NULL: 1 1 0 44 24 4 0 5 0
+	     GETATTR: 5 5 0 580 560 0 1 2 0
+	     SETATTR: 0 0 0 0 0 0 0 0 0
+	      LOOKUP: 11 11 0 1364 2044 0 3 4 5
+	      ACCESS: 10 10 0 1200 1200 0 2 3 0
+	    READLINK: 0 0 0 0 0 0 0 0 0
+	        READ: 3 3 0 384 408 0 2 2 0
+	       WRITE: 0 0 0 0 0 0 0 0 0
+	      CREATE: 0 0 0 0 0 0 0 0 0
+	       MKDIR: 0 0 0 0 0 0 0 0 0
+	     SYMLINK: 0 0 0 0 0 0 0 0 0
+	       MKNOD: 0 0 0 0 0 0 0 0 0
+	      REMOVE: 0 0 0 0 0 0 0 0 0
+	       RMDIR: 0 0 0 0 0 0 0 0 0
+	      RENAME: 0 0 0 0 0 0 0 0 0
+	        LINK: 0 0 0 0 0 0 0 0 0
+	     READDIR: 0 0 0 0 0 0 0 0 0
+	 READDIRPLUS: 0 0 0 0 0 0 0 0 0
+	      FSSTAT: 0 0 0 0 0 0 0 0 0
+	      FSINFO: 2 2 0 232 328 0 1 1 0
+	    PATHCONF: 1 1 0 116 140 0 0 0 0
+	      COMMIT: 0 0 0 0 0 0 0 0 0
+

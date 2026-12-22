@@ -365,7 +365,8 @@ class Gate(unittest.TestCase):
         self.assertIn('rc=0', p.stdout, p.stdout)
 
     def test_w1b_follows_w1_and_w2_follows_w1b(self):
-        self.assertIn('W1b needs W1 passed', self.gate({'W0': 'passed'}, 'W1b').stdout)
+        self.assertIn('W1a needs W1 passed', self.gate({'W0': 'passed'}, 'W1a').stdout)
+        self.assertIn('W1b needs W1a passed', self.gate({'W0': 'passed', 'W1': 'passed'}, 'W1b').stdout)
         self.assertIn('W2 needs W1b passed', self.gate({'W0': 'passed', 'W1': 'passed'}, 'W2').stdout)
 
 
@@ -382,7 +383,7 @@ class W1bDryRun(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         h.world('running')
         self.assertEqual(fx.section(fx.parse((h.t / 'snap').read_text()), 'vmm'), ['rocky'])
-        (h.e / 'state.json').write_text(json.dumps({'W0': {'outcome': 'passed'}, 'W1': {'outcome': 'passed'}}))
+        (h.e / 'state.json').write_text(json.dumps({s: {'outcome': 'passed'} for s in ('W0', 'W1', 'W1a')}))
         (h.e / 'W0-preflight').mkdir(exist_ok=True)
         (h.e / 'W0-preflight/f3.txt').write_text(fx.f3_pre('A'))  # W0's record: M0 13.27 GiB
         (h.e / 'W0-preflight/facts.json').write_text(json.dumps({'conf_sha': fx.section(fx.f3_a(), 'rocky.conf sha256')[0], 'kernel': fx.kernel()}))
@@ -444,7 +445,7 @@ class B4Who(unittest.TestCase):
         p = self.w1b()
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn('+ vms.sh --approved-action stop-rocky', p.stdout)
-        (self.h.e / 'state.json').write_text(json.dumps({s: {'outcome': 'passed'} for s in ('W0', 'W1', 'W1b')}))
+        (self.h.e / 'state.json').write_text(json.dumps({s: {'outcome': 'passed'} for s in ('W0', 'W1', 'W1a', 'W1b')}))
         p = self.h.main('run', '--step', 'W2')
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn('RESULT PASS W2', p.stdout)

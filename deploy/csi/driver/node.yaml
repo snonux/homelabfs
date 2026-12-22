@@ -1,0 +1,89 @@
+# The node service itself does not run in this pod: `node-launch` starts it as a
+# systemd unit of the guest (docs/spec/CSI-deployment.md, "The node service").
+# The pod is unprivileged by its flags, but the guest's system bus makes it equal
+# to root on the guest.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: homelabfs-csi-node
+  namespace: homelabfs-csi
+spec:
+  selector:
+    matchLabels:
+      app: homelabfs-csi-node
+  updateStrategy:
+    type: OnDelete
+  template:
+    metadata:
+      labels:
+        app: homelabfs-csi-node
+    spec:
+      serviceAccountName: homelabfs-csi-node
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        homelabfs.buetow.org/canary: "true"
+      terminationGracePeriodSeconds: 90
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        seLinuxOptions:
+          type: spc_t # a confined container may not use the bus or kubelet's directories
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: node-launch
+          image: ${DRIVER_IMAGE}
+          command: [/homelabfs-csi]
+          args:
+            - node-launch
+            - --node=$(NODE_NAME)
+            - --nodes=/config/nodes.json
+            - --install-dir=/guest-libexec
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: libexec, mountPath: /guest-libexec}
+            - {name: system-bus, mountPath: /run/dbus, readOnly: true}
+        - name: registrar
+          image: ${REGISTRAR_IMAGE}
+          args:
+            - --csi-address=/plugin/csi.sock
+            - --kubelet-registration-path=/var/lib/kubelet/plugins/csi.homelabfs.buetow.org/csi.sock
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - {name: plugin, mountPath: /plugin}
+            - {name: registration, mountPath: /registration}
+      volumes:
+        - name: config
+          configMap:
+            name: homelabfs-csi
+            items:
+              - {key: nodes.json, path: nodes.json}
+        - name: libexec
+          hostPath: {path: /usr/local/libexec/homelabfs-csi, type: DirectoryOrCreate}
+        - name: system-bus
+          hostPath: {path: /run/dbus, type: Directory}
+        - name: plugin
+          hostPath: {path: /var/lib/kubelet/plugins/csi.homelabfs.buetow.org, type: DirectoryOrCreate}
+        - name: registration
+          hostPath: {path: /var/lib/kubelet/plugins_registry, type: Directory}

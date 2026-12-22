@@ -110,7 +110,8 @@ type Config struct {
 	// Observe, if set, gets every wait when it ends or gives up, after it is
 	// durable: the hook for the driver's metric. A wait that gave up, or
 	// showed a fault while its superblock lived, is given again when it ends:
-	// count by Mount, Authority and First.
+	// count by Mount, Authority and First. Open gives the faults that a driver
+	// recorded and died before it could report, so it may not use the Manager.
 	Observe func(Record, Wait)
 }
 
@@ -138,6 +139,11 @@ type Manager struct {
 type entry struct {
 	turn chan struct{} // holds one token: the right to work on the target
 	rec  Record        // guarded by Manager.mu; Phase "" before the first record
+
+	// orphan is the file of a new generation whose first record could not be
+	// written for certain; guarded by Manager.mu. It must go before the caller may
+	// treat that generation as unrecorded: the next driver would find a live one.
+	orphan string
 
 	// Owned by the holder of the turn.
 	child *child    // the child that rec.Child names
@@ -228,12 +234,22 @@ func (m *Manager) reload() error {
 		return fmt.Errorf("boot ID: %q, %w", bootID, err)
 	}
 	for _, r := range records {
+		changed := false
 		if r.BootID != bootID && !r.Phase.retired() {
 			r.Phase, r.Child = PhaseRebooted, ""
 			if n := len(r.Waits); n > 0 && r.Waits[n-1].Outcome != OutcomeUnmounted {
 				r.Waits[n-1].unconfirm()
 				r.Waits[n-1].Outcome = OutcomeRebooted
 			}
+			changed = true
+		}
+		for i, w := range r.Waits { // the last driver died before it could say so
+			if w.Unreported {
+				m.reportWait(r, w, slog.LevelError)
+				r.Waits[i].Unreported, changed = false, true
+			}
+		}
+		if changed {
 			if err := save(m.c.StateDir, r); err != nil {
 				return err
 			}
@@ -331,11 +347,35 @@ func (m *Manager) update(e *entry, change func(*Record) error) (Record, error) {
 	if err := change(&r); err != nil {
 		return e.rec.clone(), err
 	}
+	if err := e.settle(); err != nil {
+		return e.rec.clone(), err
+	}
 	if err := save(m.c.StateDir, r); err != nil {
+		if e.rec.Phase == "" || e.rec.key() != r.key() {
+			e.orphan = filepath.Join(m.c.StateDir, r.key()+recordSuffix)
+			_ = e.settle()
+		}
 		return e.rec.clone(), &Error{Code: CodeInternal, Reason: "record-write", Err: err}
 	}
 	e.rec = r
 	return r.clone(), nil
+}
+
+// remove is a variable so that a test can fail it.
+var remove = os.Remove
+
+// settle removes the orphan, if there is one. The caller holds m.mu. The next
+// driver of this boot sees the removal whether or not it is durable, and after a
+// reboot the record would be retired.
+func (e *entry) settle() error {
+	if e.orphan == "" {
+		return nil
+	}
+	if err := remove(e.orphan); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return &Error{Code: CodeInternal, Reason: "record-write", Err: err}
+	}
+	e.orphan = ""
+	return nil
 }
 
 // start records that a child may run and then starts it. An attempt that change
@@ -399,6 +439,7 @@ func (m *Manager) join(ctx context.Context, e *entry) (*child, Record, error) {
 	r, err := m.update(e, func(r *Record) error {
 		if n := len(r.Waits); c != nil && r.Child == "umount" && n > 0 {
 			r.Waits[n-1].Starting, r.Waits[n-1].Last = false, c.finished
+			r.Waits[n-1].LastWorked = c.known && c.code == 0
 		}
 		r.Child = ""
 		return nil

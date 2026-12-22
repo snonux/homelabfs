@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -402,7 +403,12 @@ func TestDeliveryCatchesUpOfflineReplicaAndAdminLagReturnsToZero(t *testing.T) {
 	})
 	f.held.append(4) // the origin keeps appending while r is away
 	late.offline.Store(false)
-	o := waitObservation(t, n, func(o DeliveryObservation) bool { return o.Converged })
+	// Converged speaks of the tail its pass read: a pass that began before the
+	// second append may truly report it at 5. So wait for a pass that saw all 9;
+	// one that never comes fails the wait.
+	o := waitObservation(t, n, func(o DeliveryObservation) bool {
+		return o.Converged && !slices.ContainsFunc(o.Lag, func(l delivery.Lag) bool { return l.Through < 9 })
+	})
 	for _, l := range o.Lag {
 		if l.State != delivery.StateCurrent || l.Through != 9 || l.FramesBehind != 0 {
 			t.Fatalf("lag entry not zero: %+v", l)

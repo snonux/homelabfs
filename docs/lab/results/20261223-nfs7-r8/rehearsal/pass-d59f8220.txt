@@ -1,0 +1,196 @@
+PASS preflight (mount namespace mnt:[4026535776], run directory /var/tmp/hfs-nfs7r.CLkwL6, port 32049)
+PASS network (hfs7rh1703767 172.31.254.1/30, namespace hfs7r-1703767 172.31.254.2/30)
+PASS build
+PASS volume-init w6 (nfs_logical_bytes 67108864)
+== W6.1-refusal 2026-12-22T21:34:16Z
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"a6763d5a-b42e-4e38-a2d2-9f598fc571c2","generation":"380bb5c9-3b91-4284-a0b2-551be29f5987","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+refusal-probe: the mount was refused, out drops 0 -> 13
+PASS W6.1-refusal
+== W6.2-fail-drill 2026-12-22T21:34:25Z
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2)
+planned drill action: fail
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (first try)
+exit status 0
+PASS W6.2-fail-drill
+== fail-for-good-eio-5s 2026-12-22T21:34:41Z
+PASS fail-for-good-eio-5s
+== W6.3-jukebox-drill 2026-12-22T21:34:41Z
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"a6763d5a-b42e-4e38-a2d2-9f598fc571c2","generation":"aec8a900-9b64-4063-a97b-adf565d805f8","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2)
+planned drill action: hold
+WATCHDOG W6 w6: no progress for 121 s (completed operations or non-JUKEBOX replies): fail
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (first try)
+exit status 0
+PASS W6.3-jukebox-drill
+== W6.4-refuse-all 2026-12-22T21:36:52Z
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"a6763d5a-b42e-4e38-a2d2-9f598fc571c2","generation":"","logical_bytes":67108864,"fail_for_good":true,"drill_hold":false,"refuse_all":true}
+mount.nfs: mount system call failed for /var/tmp/hfs-nfs7r.CLkwL6/mnt-a
+error: mount /var/tmp/hfs-nfs7r.CLkwL6/mnt-a failed
+W6.4: the HARD mount failed against refuse-all (expected)
+PASS W6.4-refuse-all
+== W6.5-basic 2026-12-22T21:36:53Z
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"a6763d5a-b42e-4e38-a2d2-9f598fc571c2","generation":"e3451c87-5e4a-45c2-be4b-72c4bfa0af1c","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (first try)
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2)
+exit status 0
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (first try)
+PASS W6.5-basic
+== W7-restart 2026-12-22T21:36:58Z
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"a6763d5a-b42e-4e38-a2d2-9f598fc571c2","generation":"47b895ce-5b8e-4003-b084-31bb1a626f27","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2)
+exit status 0
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"a6763d5a-b42e-4e38-a2d2-9f598fc571c2","generation":"8b1c6bb8-9180-411c-98f2-e53f965f85bb","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+W7: new lifetime after 1 s
+W7: the old mount waited 0.014 s
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (first try)
+exit status 0
+PASS W7-restart
+== W8-p1-a 2026-12-22T21:37:09Z
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"0434b9a8-d8a9-4c7e-8e13-ab20c3edd70e","generation":"54720a4b-1ca4-4aff-a379-40539ea7970e","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2)
+exit status 0
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"0434b9a8-d8a9-4c7e-8e13-ab20c3edd70e","generation":"0ed23b99-f613-499c-aeae-26c31a0c456d","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-b (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2,nosharecache)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (first try)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-b (first try)
+exit status 0
+PASS W8-p1-a
+== W8-p1-b 2026-12-22T21:37:20Z
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"d733c6a0-6330-412a-b85b-3c8a3cb74f22","generation":"b57c106b-defa-45fb-a69f-cd0a082c984d","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2)
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-b (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2,nosharecache)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (first try)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-b (first try)
+exit status 0
+PASS W8-p1-b
+== W8-p1-c 2026-12-22T21:37:25Z
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"f024c5c8-f453-482e-bbea-5d847cfc8377","generation":"89e0d3ea-0beb-4553-ac11-de059283b4cf","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (first try)
+exit status 0
+PASS W8-p1-c
+== W8-p1-d 2026-12-22T21:37:31Z
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"896187db-961a-4254-957a-e274d3b1650a","generation":"ac4fdfef-b329-4f4a-b3ea-2678fc71b586","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2)
+exit status 0
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"896187db-961a-4254-957a-e274d3b1650a","generation":"48094340-cf0d-408a-afb7-acc416e542e0","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (first try)
+exit status 0
+PASS W8-p1-d
+== W8-p1-e 2026-12-22T21:37:42Z
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"02e4589d-d420-485c-95c1-0a3a37022e3c","generation":"b4ba4b4d-8e03-48fd-918b-fc747582f5b3","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2)
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-b (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2,nosharecache)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (first try)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-b (first try)
+exit status 0
+PASS W8-p1-e
+== W8-p1-f 2026-12-22T21:39:14Z
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"fa352495-b871-490e-8e46-abbd3fdb520f","generation":"f474da70-bf3d-49a7-94ed-df5938fff11a","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2)
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-b (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2,nosharecache)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (first try)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-b (first try)
+exit status 0
+PASS W8-p1-f
+== W8-p2-a 2026-12-22T21:39:19Z
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"9b6898fe-3420-4656-8e69-70288fb08640","generation":"dce52eed-54ab-422f-be49-58d934468027","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2,actimeo=1,lookupcache=positive)
+exit status 0
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"9b6898fe-3420-4656-8e69-70288fb08640","generation":"d8b48d1c-f517-4c37-ba6a-36e8735cfc50","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-b (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2,actimeo=1,lookupcache=positive,nosharecache)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (first try)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-b (first try)
+exit status 0
+PASS W8-p2-a
+== W8-p2-b 2026-12-22T21:39:30Z
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"deb71333-cca9-4503-90cf-79f51bb9708b","generation":"ed61d200-5687-42e4-a58d-55c46637ee61","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2,actimeo=1,lookupcache=positive)
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-b (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2,actimeo=1,lookupcache=positive,nosharecache)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (first try)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-b (first try)
+exit status 0
+PASS W8-p2-b
+== W8-p2-c 2026-12-22T21:39:36Z
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"16c9b41c-c746-4369-b04f-998936868065","generation":"b9ed866f-847e-4996-a13d-41449753908d","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2,actimeo=1,lookupcache=positive)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (first try)
+exit status 0
+PASS W8-p2-c
+== W8-p2-d 2026-12-22T21:39:41Z
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"b815adda-df00-49ad-91c7-7605953fccc7","generation":"b3af6e00-20a5-49b8-a2e6-88a74683206a","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2,actimeo=1,lookupcache=positive)
+exit status 0
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"b815adda-df00-49ad-91c7-7605953fccc7","generation":"ed17f72a-1228-4616-99f5-271bfd8857d3","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (first try)
+exit status 0
+PASS W8-p2-d
+== W8-p2-e 2026-12-22T21:39:52Z
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"3afc9d62-bb68-480f-92f1-4c14ccdb59ba","generation":"cd18783d-e7eb-4cfa-b8fc-ca59e812a9da","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2,actimeo=1,lookupcache=positive)
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-b (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2,actimeo=1,lookupcache=positive,nosharecache)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (first try)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-b (first try)
+exit status 0
+PASS W8-p2-e
+== W8-p2-f 2026-12-22T21:39:57Z
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"c94b14bb-26a7-4b05-81a3-142f415fe869","generation":"d3651548-a834-4a18-b100-de8b98bd4495","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2,actimeo=1,lookupcache=positive)
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-b (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2,actimeo=1,lookupcache=positive,nosharecache)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (first try)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-b (first try)
+exit status 0
+PASS W8-p2-f
+== W8-p3-a 2026-12-22T21:40:03Z
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"5143dace-3cd7-4b10-b62f-cffc14e29552","generation":"e89abed0-ba29-4053-b312-9d2bb2ebcb2c","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2,noac)
+exit status 0
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"5143dace-3cd7-4b10-b62f-cffc14e29552","generation":"538c6774-8a10-4eda-b697-4f1c342bd303","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-b (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2,noac,nosharecache)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (first try)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-b (first try)
+exit status 0
+PASS W8-p3-a
+== W8-p3-b 2026-12-22T21:40:14Z
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"61ca0a34-77e5-4ade-85c7-210823db55da","generation":"1742d6ef-5afd-43d4-ae03-70d2675cc133","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2,noac)
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-b (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2,noac,nosharecache)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (first try)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-b (first try)
+exit status 0
+PASS W8-p3-b
+== W8-p3-c 2026-12-22T21:40:25Z
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"fb38d24d-5551-486c-a7b1-0ec2b79df9ef","generation":"e429825a-07bd-4d76-b90a-68229b6b6258","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2,noac)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (first try)
+exit status 0
+PASS W8-p3-c
+== W8-p3-d 2026-12-22T21:40:34Z
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"5f5842df-1fcf-4183-bf1e-54c3e05b473a","generation":"4464a21b-c236-4ce6-abd5-33beb8338450","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2,noac)
+exit status 0
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"5f5842df-1fcf-4183-bf1e-54c3e05b473a","generation":"6a436deb-f261-45b5-badc-a81a6b2f9f75","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (first try)
+exit status 0
+PASS W8-p3-d
+== W8-p3-e 2026-12-22T21:40:59Z
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"5ede8f59-812c-4da9-9e9f-b4e419831cd4","generation":"07f61f30-fbd4-4577-bce7-ed80fcc82722","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2,noac)
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-b (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2,noac,nosharecache)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (first try)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-b (first try)
+exit status 0
+PASS W8-p3-e
+== W8-p3-f 2026-12-22T21:41:10Z
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"cb1eb6be-e8a1-4d4c-8b53-7136a777e1e5","generation":"67ae973b-e9d6-4660-9285-26cbd73cdcbf","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2,noac)
+mounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-b (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,timeo=30,retrans=2,noac,nosharecache)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-a (first try)
+unmounted /var/tmp/hfs-nfs7r.CLkwL6/mnt-b (first try)
+exit status 0
+PASS W8-p3-f
+== W8-summary 2026-12-22T21:41:17Z
+PASS W8-summary
+RESULT ALL STEPS PASS
+run directory (logs, evidence, summary.json): /var/tmp/hfs-nfs7r.CLkwL6

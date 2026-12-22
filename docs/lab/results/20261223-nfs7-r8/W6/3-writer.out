@@ -1,0 +1,10 @@
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py writer --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a --max-seconds 180
+PROGRESS writer 1 create ok 3.9
+PROGRESS writer 2 write ok 3.5
+PROGRESS writer 3 write ok 13.1
+PROGRESS writer 4 write ok 11.5
+PROGRESS writer 5 write ok 12.5
+PROGRESS writer 6 write ok 10.9
+PROGRESS writer 7 write ok 14.0
+ERROR writer 8 write EIO 133177.1
+RESULT {"error": "EIO", "mutations": 7, "ok": true, "operations": 7, "seconds": 139.3, "workload": "writer"}

@@ -1,0 +1,516 @@
+== uname
+FreeBSD f3.lan.buetow.org 15.1-RELEASE-p2 FreeBSD 15.1-RELEASE-p2 releng/15.1-n283596-aadd58dddcbc GENERIC amd64
+== vm list
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC             AUTO     STATE
+freebsd    default    bhyveload  4    1G      -               No       Stopped
+iom1       default    uefi       2    2G      -               No       Stopped
+iom2       default    uefi       2    2G      -               No       Stopped
+iom3       default    uefi       2    2G      -               No       Stopped
+rocky      default    uefi       4    12G     127.0.0.1:5900  Yes [1]  Running (6387)
+hfs-test0  hfslab     bhyveload  2    2G      -               No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -               No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -               No       Stopped
+== switch list
+NAME    TYPE      IFACE      ADDRESS          PRIVATE  MTU  VLAN  PORTS
+public  manual    vm-public  n/a              no       n/a  n/a   n/a
+hfslab  standard  vm-hfslab  172.31.253.1/24  no       -    -     -
+== vmm
+rocky
+== swap
+Device          1K-blocks     Used    Avail Capacity
+/dev/ada0p3       2097152        0  2097152     0%
+== sysctl
+hw.physmem: 16879837184
+hw.pagesize: 4096
+vm.stats.vm.v_free_count: 3220734
+vm.stats.vm.v_inactive_count: 114912
+kstat.zfs.misc.arcstats.size: 637436400
+kstat.zfs.misc.arcstats.c_min: 527494912
+net.inet.ip.forwarding: 0
+== ifconfig
+re0: flags=1008943<UP,BROADCAST,RUNNING,PROMISC,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+	options=82099<RXCSUM,VLAN_MTU,VLAN_HWTAGGING,VLAN_HWCSUM,WOL_MAGIC,LINKSTATE>
+	ether e8:ff:1e:d7:f3:d7
+	media: Ethernet autoselect (1000baseT <full-duplex>)
+	status: active
+	nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+lo0: flags=1008049<UP,LOOPBACK,RUNNING,MULTICAST,LOWER_UP> metric 0 mtu 16384
+	options=680003<RXCSUM,TXCSUM,LINKSTATE,RXCSUM_IPV6,TXCSUM_IPV6>
+	inet 127.0.0.1 netmask 0xff000000
+	inet6 ::1 prefixlen 128
+	inet6 fe80::1%lo0 prefixlen 64 scopeid 0x2
+	groups: lo
+	nd6 options=21<PERFORMNUD,AUTO_LINKLOCAL>
+vm-public: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+	options=10<VLAN_HWTAGGING>
+	ether 58:9c:fc:10:60:db
+	inet 10.20.0.133 netmask 0xffffff00 broadcast 10.20.0.255
+	inet6 fe80::5a9c:fcff:fe10:60db%vm-public prefixlen 64 scopeid 0x3
+	inet6 fd02:ca0b:f1cb:20::133 prefixlen 64
+	id 00:00:00:00:00:00 priority 32768 hellotime 2 fwddelay 15
+	maxage 20 holdcnt 6 proto rstp maxaddr 2000 timeout 1200
+	root id 00:00:00:00:00:00 priority 32768 ifcost 0 port 0
+	bridge flags=0<>
+	member: tap0 flags=143<LEARNING,DISCOVER,AUTOEDGE,AUTOPTP>
+	        port 7 priority 128 path cost 2000000 vlan protocol 802.1q
+	member: re0 flags=143<LEARNING,DISCOVER,AUTOEDGE,AUTOPTP>
+	        port 1 priority 128 path cost 55 vlan protocol 802.1q
+	groups: bridge vm-switch viid-4c918@
+	nd6 options=21<PERFORMNUD,AUTO_LINKLOCAL>
+pflog0: flags=1000141<UP,RUNNING,PROMISC,LOWER_UP> metric 0 mtu 33152
+	options=0
+	groups: pflog
+vm-hfslab: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+	options=10<VLAN_HWTAGGING>
+	ether c6:43:89:d3:54:b9
+	inet 172.31.253.1 netmask 0xffffff00 broadcast 172.31.253.255
+	id 00:00:00:00:00:00 priority 32768 hellotime 2 fwddelay 15
+	maxage 20 holdcnt 6 proto rstp maxaddr 2000 timeout 1200
+	root id 00:00:00:00:00:00 priority 32768 ifcost 0 port 0
+	bridge flags=0<>
+	groups: bridge vm-switch viid-abfbe@
+	nd6 options=9<PERFORMNUD,IFDISABLED>
+wg0: flags=10080c1<UP,RUNNING,NOARP,MULTICAST,LOWER_UP> metric 0 mtu 1420
+	options=80000<LINKSTATE>
+	inet 192.168.2.133 netmask 0xffffffff
+	inet6 fd42:beef:cafe:2::133 prefixlen 64
+	groups: wg
+	nd6 options=101<PERFORMNUD,NO_DAD>
+tap0: flags=1008943<UP,BROADCAST,RUNNING,PROMISC,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+	description: vmnet/rocky/0/public
+	options=80000<LINKSTATE>
+	ether 58:9c:fc:10:52:b6
+	groups: tap vm-port
+	media: Ethernet 1000baseT <full-duplex>
+	status: active
+	nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+	Opened by PID 6387
+== routes
+Routing tables
+
+Internet:
+Destination        Gateway            Flags         Netif Expire
+default            10.20.0.1          UGS       vm-public
+10.20.0.0/24       link#3             U         vm-public
+10.20.0.133        link#2             UHS             lo0
+127.0.0.1          link#2             UH              lo0
+172.31.253.0/24    link#5             U         vm-hfslab
+172.31.253.1       link#2             UHS             lo0
+192.168.2.110      link#6             UHS             wg0
+192.168.2.111      link#6             UHS             wg0
+192.168.2.120      link#6             UHS             wg0
+192.168.2.121      link#6             UHS             wg0
+192.168.2.122      link#6             UHS             wg0
+192.168.2.123      link#6             UHS             wg0
+192.168.2.130      link#6             UHS             wg0
+192.168.2.131      link#6             UHS             wg0
+192.168.2.132      link#6             UHS             wg0
+192.168.2.133      link#2             UH              lo0
+192.168.2.200      link#6             UHS             wg0
+192.168.2.201      link#6             UHS             wg0
+192.168.2.203      link#6             UHS             wg0
+192.168.2.204      link#6             UHS             wg0
+192.168.2.208      link#6             UHS             wg0
+== listen
+USER    COMMAND     PID FD PROTO LOCAL ADDRESS         FOREIGN ADDRESS      
+dserver dserver    6489  4 tcp4  10.20.0.133:2222      *:*                  
+root    sshd       6390  7 tcp4  *:22                  *:*                  
+root    bhyve      6387  8 tcp4  127.0.0.1:5900        *:*                  
+nobody  node_expor 6109  3 tcp4  192.168.2.133:9100    *:*                  
+ntpd    ntpd       5956 21 udp4  *:123                 *:*                  
+ntpd    ntpd       5956 24 udp4  127.0.0.1:123         *:*                  
+ntpd    ntpd       5956 25 udp4  10.20.0.133:123       *:*                  
+ntpd    ntpd       5956 28 udp4  172.31.253.1:123      *:*                  
+ntpd    ntpd       5956 29 udp4  192.168.2.133:123     *:*                  
+root    apcupsd    5886  5 tcp4  127.0.0.1:3551        *:*                  
+root    syslogd    5835  7 udp4  *:514                 *:*                  
+??      ??           ?? ?? udp4  *:56709               *:*                  
+== sockstat
+== pf
+Status: Enabled for 0 days 01:04:11           Debug: Urgent
+
+State Table                          Total             Rate
+  current entries                       11               
+  searches                          508187          132.0/s
+  inserts                              502            0.1/s
+  removals                             491            0.1/s
+Counters
+  match                               8200            2.1/s
+  bad-offset                             0            0.0/s
+  fragment                               0            0.0/s
+  short                                  0            0.0/s
+  normalize                              0            0.0/s
+  memory                                 0            0.0/s
+  bad-timestamp                          0            0.0/s
+  congestion                             0            0.0/s
+  ip-option                              3            0.0/s
+  proto-cksum                            0            0.0/s
+  state-mismatch                         0            0.0/s
+  state-insert                           0            0.0/s
+  state-limit                            0            0.0/s
+  src-limit                              0            0.0/s
+  synproxy                               0            0.0/s
+  map-failed                             0            0.0/s
+  translate                              0            0.0/s
+== rocky.conf
+bhyve_options: -s 0:7:0,virtio-9p,homelabfs_poc=/var/tmp/homelabfs-9p-poc/share
+cpu: 4
+disk0_name: disk0.img
+disk0_type: nvme
+graphics: yes
+graphics_listen: 127.0.0.1
+graphics_vga: io
+graphics_wait: no
+guest: linux
+loader: uefi
+memory: 12G
+network0_mac: 58:9c:fc:4c:38:84
+network0_switch: public
+network0_type: virtio-net
+uefi_vars: yes
+uuid: e10b6225-44d0-11f1-882a-e8ff1ed7f3d7
+== rocky.conf sha256
+c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581
+== vm-bhyve.log
+2026-12-16T16:11:36+02:00: stopped
+2026-12-16T16:42:11+02:00: initialising
+2026-12-16T16:42:11+02:00:  [loader: uefi]
+2026-12-16T16:42:11+02:00:  [cpu: 4]
+2026-12-16T16:42:11+02:00:  [memory: 12G]
+2026-12-16T16:42:11+02:00:  [hostbridge: standard]
+2026-12-16T16:42:11+02:00:  [com ports: com1]
+2026-12-16T16:42:11+02:00:  [uuid: e10b6225-44d0-11f1-882a-e8ff1ed7f3d7]
+2026-12-16T16:42:11+02:00:  [debug mode: no]
+2026-12-16T16:42:11+02:00:  [primary disk: disk0.img]
+2026-12-16T16:42:11+02:00:  [primary disk dev: file]
+2026-12-16T16:42:11+02:00: initialising network device tap0
+2026-12-16T16:42:11+02:00: adding tap0 -> vm-public (public addm)
+2026-12-16T16:42:11+02:00: bring up tap0 -> vm-public (public addm)
+2026-12-16T16:42:11+02:00: dynamically allocated port 5900 for vnc connections
+2026-12-16T16:42:11+02:00: booting
+2026-12-16T16:42:11+02:00:  [bhyve options: -c 4 -m 12G -AHPw -l bootrom,/usr/local/share/uefi-firmware/BHYVE_UEFI.fd,/zroot/bhyve/rocky/uefi-vars.fd -s 0:7:0,virtio-9p,homelabfs_poc=/var/tmp/homelabfs-9p-poc/share -U e10b6225-44d0-11f1-882a-e8ff1ed7f3d7 -u]
+2026-12-16T16:42:11+02:00:  [bhyve devices: -s 0,hostbridge -s 31,lpc -s 0:4:0,nvme,/zroot/bhyve/rocky/disk0.img -s 0:5:0,virtio-net,tap0,mac=58:9c:fc:4c:38:84 -s 0:6:0,fbuf,tcp=127.0.0.1:5900,vga=io]
+2026-12-16T16:42:11+02:00:  [bhyve console: -l com1,/dev/nmdm-rocky.1A]
+2026-12-16T16:42:11+02:00: starting bhyve (run 1)
+2026-12-16T21:30:27+02:00: bhyve exited with status 1
+2026-12-16T21:30:27+02:00: destroying network device tap0
+2026-12-16T21:30:27+02:00: stopped
+2026-12-16T22:03:06+02:00: initialising
+2026-12-16T22:03:06+02:00:  [loader: uefi]
+2026-12-16T22:03:06+02:00:  [cpu: 4]
+2026-12-16T22:03:06+02:00:  [memory: 12G]
+2026-12-16T22:03:06+02:00:  [hostbridge: standard]
+2026-12-16T22:03:06+02:00:  [com ports: com1]
+2026-12-16T22:03:06+02:00:  [uuid: e10b6225-44d0-11f1-882a-e8ff1ed7f3d7]
+2026-12-16T22:03:06+02:00:  [debug mode: no]
+2026-12-16T22:03:06+02:00:  [primary disk: disk0.img]
+2026-12-16T22:03:06+02:00:  [primary disk dev: file]
+2026-12-16T22:03:06+02:00: initialising network device tap0
+2026-12-16T22:03:06+02:00: adding tap0 -> vm-public (public addm)
+2026-12-16T22:03:06+02:00: bring up tap0 -> vm-public (public addm)
+2026-12-16T22:03:06+02:00: dynamically allocated port 5900 for vnc connections
+2026-12-16T22:03:06+02:00: booting
+2026-12-16T22:03:06+02:00:  [bhyve options: -c 4 -m 12G -AHPw -l bootrom,/usr/local/share/uefi-firmware/BHYVE_UEFI.fd,/zroot/bhyve/rocky/uefi-vars.fd -s 0:7:0,virtio-9p,homelabfs_poc=/var/tmp/homelabfs-9p-poc/share -U e10b6225-44d0-11f1-882a-e8ff1ed7f3d7 -u]
+2026-12-16T22:03:06+02:00:  [bhyve devices: -s 0,hostbridge -s 31,lpc -s 0:4:0,nvme,/zroot/bhyve/rocky/disk0.img -s 0:5:0,virtio-net,tap0,mac=58:9c:fc:4c:38:84 -s 0:6:0,fbuf,tcp=127.0.0.1:5900,vga=io]
+2026-12-16T22:03:06+02:00:  [bhyve console: -l com1,/dev/nmdm-rocky.1A]
+2026-12-16T22:03:06+02:00: starting bhyve (run 1)
+2026-12-17T12:00:57+02:00: bhyve exited with status 1
+2026-12-17T12:00:57+02:00: destroying network device tap0
+2026-12-17T12:00:57+02:00: stopped
+2026-12-17T12:27:09+02:00: initialising
+2026-12-17T12:27:09+02:00:  [loader: uefi]
+2026-12-17T12:27:09+02:00:  [cpu: 4]
+2026-12-17T12:27:09+02:00:  [memory: 12G]
+2026-12-17T12:27:09+02:00:  [hostbridge: standard]
+2026-12-17T12:27:09+02:00:  [com ports: com1]
+2026-12-17T12:27:09+02:00:  [uuid: e10b6225-44d0-11f1-882a-e8ff1ed7f3d7]
+2026-12-17T12:27:09+02:00:  [debug mode: no]
+2026-12-17T12:27:09+02:00:  [primary disk: disk0.img]
+2026-12-17T12:27:09+02:00:  [primary disk dev: file]
+2026-12-17T12:27:09+02:00: initialising network device tap0
+2026-12-17T12:27:09+02:00: adding tap0 -> vm-public (public addm)
+2026-12-17T12:27:09+02:00: bring up tap0 -> vm-public (public addm)
+2026-12-17T12:27:09+02:00: dynamically allocated port 5900 for vnc connections
+2026-12-17T12:27:09+02:00: booting
+2026-12-17T12:27:09+02:00:  [bhyve options: -c 4 -m 12G -AHPw -l bootrom,/usr/local/share/uefi-firmware/BHYVE_UEFI.fd,/zroot/bhyve/rocky/uefi-vars.fd -s 0:7:0,virtio-9p,homelabfs_poc=/var/tmp/homelabfs-9p-poc/share -U e10b6225-44d0-11f1-882a-e8ff1ed7f3d7 -u]
+2026-12-17T12:27:09+02:00:  [bhyve devices: -s 0,hostbridge -s 31,lpc -s 0:4:0,nvme,/zroot/bhyve/rocky/disk0.img -s 0:5:0,virtio-net,tap0,mac=58:9c:fc:4c:38:84 -s 0:6:0,fbuf,tcp=127.0.0.1:5900,vga=io]
+2026-12-17T12:27:09+02:00:  [bhyve console: -l com1,/dev/nmdm-rocky.1A]
+2026-12-17T12:27:09+02:00: starting bhyve (run 1)
+2026-12-18T17:48:53+02:00: bhyve exited with status 1
+2026-12-18T17:48:53+02:00: destroying network device tap0
+2026-12-18T17:48:53+02:00: stopped
+2026-12-18T17:48:58+02:00: initialising
+2026-12-18T17:48:58+02:00:  [loader: uefi]
+2026-12-18T17:48:58+02:00:  [cpu: 4]
+2026-12-18T17:48:58+02:00:  [memory: 12G]
+2026-12-18T17:48:58+02:00:  [hostbridge: standard]
+2026-12-18T17:48:58+02:00:  [com ports: com1]
+2026-12-18T17:48:58+02:00:  [uuid: e10b6225-44d0-11f1-882a-e8ff1ed7f3d7]
+2026-12-18T17:48:58+02:00:  [debug mode: no]
+2026-12-18T17:48:58+02:00:  [primary disk: disk0.img]
+2026-12-18T17:48:58+02:00:  [primary disk dev: file]
+2026-12-18T17:48:58+02:00: initialising network device tap0
+2026-12-18T17:48:58+02:00: adding tap0 -> vm-public (public addm)
+2026-12-18T17:48:58+02:00: bring up tap0 -> vm-public (public addm)
+2026-12-18T17:48:58+02:00: dynamically allocated port 5900 for vnc connections
+2026-12-18T17:48:58+02:00: booting
+2026-12-18T17:48:58+02:00:  [bhyve options: -c 4 -m 12G -AHPw -l bootrom,/usr/local/share/uefi-firmware/BHYVE_UEFI.fd,/zroot/bhyve/rocky/uefi-vars.fd -s 0:7:0,virtio-9p,homelabfs_poc=/var/tmp/homelabfs-9p-poc/share -U e10b6225-44d0-11f1-882a-e8ff1ed7f3d7 -u]
+2026-12-18T17:48:58+02:00:  [bhyve devices: -s 0,hostbridge -s 31,lpc -s 0:4:0,nvme,/zroot/bhyve/rocky/disk0.img -s 0:5:0,virtio-net,tap0,mac=58:9c:fc:4c:38:84 -s 0:6:0,fbuf,tcp=127.0.0.1:5900,vga=io]
+2026-12-18T17:48:58+02:00:  [bhyve console: -l com1,/dev/nmdm-rocky.1A]
+2026-12-18T17:48:58+02:00: starting bhyve (run 1)
+2026-12-18T17:51:44+02:00: bhyve exited with status 1
+2026-12-18T17:51:44+02:00: destroying network device tap0
+2026-12-18T17:51:44+02:00: stopped
+2026-12-18T17:52:53+02:00: initialising
+2026-12-18T17:52:53+02:00:  [loader: uefi]
+2026-12-18T17:52:53+02:00:  [cpu: 4]
+2026-12-18T17:52:53+02:00:  [memory: 12G]
+2026-12-18T17:52:53+02:00:  [hostbridge: standard]
+2026-12-18T17:52:53+02:00:  [com ports: com1]
+2026-12-18T17:52:53+02:00:  [uuid: e10b6225-44d0-11f1-882a-e8ff1ed7f3d7]
+2026-12-18T17:52:53+02:00:  [debug mode: no]
+2026-12-18T17:52:53+02:00:  [primary disk: disk0.img]
+2026-12-18T17:52:53+02:00:  [primary disk dev: file]
+2026-12-18T17:52:53+02:00: initialising network device tap0
+2026-12-18T17:52:53+02:00: adding tap0 -> vm-public (public addm)
+2026-12-18T17:52:53+02:00: bring up tap0 -> vm-public (public addm)
+2026-12-18T17:52:53+02:00: dynamically allocated port 5900 for vnc connections
+2026-12-18T17:52:53+02:00: booting
+2026-12-18T17:52:53+02:00:  [bhyve options: -c 4 -m 12G -AHPw -l bootrom,/usr/local/share/uefi-firmware/BHYVE_UEFI.fd,/zroot/bhyve/rocky/uefi-vars.fd -s 0:7:0,virtio-9p,homelabfs_poc=/var/tmp/homelabfs-9p-poc/share -U e10b6225-44d0-11f1-882a-e8ff1ed7f3d7 -u]
+2026-12-18T17:52:53+02:00:  [bhyve devices: -s 0,hostbridge -s 31,lpc -s 0:4:0,nvme,/zroot/bhyve/rocky/disk0.img -s 0:5:0,virtio-net,tap0,mac=58:9c:fc:4c:38:84 -s 0:6:0,fbuf,tcp=127.0.0.1:5900,vga=io]
+2026-12-18T17:52:53+02:00:  [bhyve console: -l com1,/dev/nmdm-rocky.1A]
+2026-12-18T17:52:53+02:00: starting bhyve (run 1)
+2026-12-18T21:48:54+02:00: bhyve exited with status 1
+2026-12-18T21:48:54+02:00: destroying network device tap0
+2026-12-18T21:48:54+02:00: stopped
+2026-12-18T21:48:57+02:00: initialising
+2026-12-18T21:48:57+02:00:  [loader: uefi]
+2026-12-18T21:48:57+02:00:  [cpu: 4]
+2026-12-18T21:48:57+02:00:  [memory: 12G]
+2026-12-18T21:48:57+02:00:  [hostbridge: standard]
+2026-12-18T21:48:57+02:00:  [com ports: com1]
+2026-12-18T21:48:57+02:00:  [uuid: e10b6225-44d0-11f1-882a-e8ff1ed7f3d7]
+2026-12-18T21:48:57+02:00:  [debug mode: no]
+2026-12-18T21:48:57+02:00:  [primary disk: disk0.img]
+2026-12-18T21:48:57+02:00:  [primary disk dev: file]
+2026-12-18T21:48:57+02:00: initialising network device tap0
+2026-12-18T21:48:57+02:00: adding tap0 -> vm-public (public addm)
+2026-12-18T21:48:57+02:00: bring up tap0 -> vm-public (public addm)
+2026-12-18T21:48:57+02:00: dynamically allocated port 5900 for vnc connections
+2026-12-18T21:48:57+02:00: booting
+2026-12-18T21:48:57+02:00:  [bhyve options: -c 4 -m 12G -AHPw -l bootrom,/usr/local/share/uefi-firmware/BHYVE_UEFI.fd,/zroot/bhyve/rocky/uefi-vars.fd -s 0:7:0,virtio-9p,homelabfs_poc=/var/tmp/homelabfs-9p-poc/share -U e10b6225-44d0-11f1-882a-e8ff1ed7f3d7 -u]
+2026-12-18T21:48:57+02:00:  [bhyve devices: -s 0,hostbridge -s 31,lpc -s 0:4:0,nvme,/zroot/bhyve/rocky/disk0.img -s 0:5:0,virtio-net,tap0,mac=58:9c:fc:4c:38:84 -s 0:6:0,fbuf,tcp=127.0.0.1:5900,vga=io]
+2026-12-18T21:48:57+02:00:  [bhyve console: -l com1,/dev/nmdm-rocky.1A]
+2026-12-18T21:48:57+02:00: starting bhyve (run 1)
+2026-12-18T21:49:38+02:00: bhyve exited with status 1
+2026-12-18T21:49:38+02:00: destroying network device tap0
+2026-12-18T21:49:38+02:00: stopped
+2026-12-18T21:51:01+02:00: initialising
+2026-12-18T21:51:01+02:00:  [loader: uefi]
+2026-12-18T21:51:01+02:00:  [cpu: 4]
+2026-12-18T21:51:01+02:00:  [memory: 12G]
+2026-12-18T21:51:01+02:00:  [hostbridge: standard]
+2026-12-18T21:51:01+02:00:  [com ports: com1]
+2026-12-18T21:51:01+02:00:  [uuid: e10b6225-44d0-11f1-882a-e8ff1ed7f3d7]
+2026-12-18T21:51:01+02:00:  [debug mode: no]
+2026-12-18T21:51:01+02:00:  [primary disk: disk0.img]
+2026-12-18T21:51:01+02:00:  [primary disk dev: file]
+2026-12-18T21:51:01+02:00: initialising network device tap0
+2026-12-18T21:51:01+02:00: adding tap0 -> vm-public (public addm)
+2026-12-18T21:51:01+02:00: bring up tap0 -> vm-public (public addm)
+2026-12-18T21:51:01+02:00: initialising network device tap1
+2026-12-18T21:51:01+02:00: adding tap1 -> vm-hfsnfs (hfsnfs addm)
+2026-12-18T21:51:01+02:00: bring up tap1 -> vm-hfsnfs (hfsnfs addm)
+2026-12-18T21:51:01+02:00: dynamically allocated port 5900 for vnc connections
+2026-12-18T21:51:01+02:00: booting
+2026-12-18T21:51:01+02:00:  [bhyve options: -c 4 -m 12G -AHPw -l bootrom,/usr/local/share/uefi-firmware/BHYVE_UEFI.fd,/zroot/bhyve/rocky/uefi-vars.fd -s 0:7:0,virtio-9p,homelabfs_poc=/var/tmp/homelabfs-9p-poc/share -U e10b6225-44d0-11f1-882a-e8ff1ed7f3d7 -u]
+2026-12-18T21:51:01+02:00:  [bhyve devices: -s 0,hostbridge -s 31,lpc -s 0:4:0,nvme,/zroot/bhyve/rocky/disk0.img -s 0:5:0,virtio-net,tap0,mac=58:9c:fc:4c:38:84 -s 0:5:1,virtio-net,tap1,mac=58:9c:fc:0a:55:02 -s 0:6:0,fbuf,tcp=127.0.0.1:5900,vga=io]
+2026-12-18T21:51:01+02:00:  [bhyve console: -l com1,/dev/nmdm-rocky.1A]
+2026-12-18T21:51:01+02:00: starting bhyve (run 1)
+2026-12-19T10:47:58+02:00: bhyve exited with status 1
+2026-12-19T10:47:58+02:00: destroying network device tap0
+2026-12-19T10:47:58+02:00: destroying network device tap1
+2026-12-19T10:47:58+02:00: stopped
+2026-12-19T10:48:04+02:00: initialising
+2026-12-19T10:48:04+02:00:  [loader: uefi]
+2026-12-19T10:48:04+02:00:  [cpu: 4]
+2026-12-19T10:48:04+02:00:  [memory: 12G]
+2026-12-19T10:48:04+02:00:  [hostbridge: standard]
+2026-12-19T10:48:04+02:00:  [com ports: com1]
+2026-12-19T10:48:04+02:00:  [uuid: e10b6225-44d0-11f1-882a-e8ff1ed7f3d7]
+2026-12-19T10:48:04+02:00:  [debug mode: no]
+2026-12-19T10:48:04+02:00:  [primary disk: disk0.img]
+2026-12-19T10:48:04+02:00:  [primary disk dev: file]
+2026-12-19T10:48:04+02:00: initialising network device tap0
+2026-12-19T10:48:04+02:00: adding tap0 -> vm-public (public addm)
+2026-12-19T10:48:04+02:00: bring up tap0 -> vm-public (public addm)
+2026-12-19T10:48:04+02:00: dynamically allocated port 5900 for vnc connections
+2026-12-19T10:48:04+02:00: booting
+2026-12-19T10:48:04+02:00:  [bhyve options: -c 4 -m 12G -AHPw -l bootrom,/usr/local/share/uefi-firmware/BHYVE_UEFI.fd,/zroot/bhyve/rocky/uefi-vars.fd -s 0:7:0,virtio-9p,homelabfs_poc=/var/tmp/homelabfs-9p-poc/share -U e10b6225-44d0-11f1-882a-e8ff1ed7f3d7 -u]
+2026-12-19T10:48:04+02:00:  [bhyve devices: -s 0,hostbridge -s 31,lpc -s 0:4:0,nvme,/zroot/bhyve/rocky/disk0.img -s 0:5:0,virtio-net,tap0,mac=58:9c:fc:4c:38:84 -s 0:6:0,fbuf,tcp=127.0.0.1:5900,vga=io]
+2026-12-19T10:48:04+02:00:  [bhyve console: -l com1,/dev/nmdm-rocky.1A]
+2026-12-19T10:48:04+02:00: starting bhyve (run 1)
+2026-12-22T05:06:13+02:00: bhyve exited with status 1
+2026-12-22T05:06:13+02:00: destroying network device tap0
+2026-12-22T05:06:13+02:00: stopped
+2026-12-22T19:46:03+02:00: initialising
+2026-12-22T19:46:03+02:00:  [loader: uefi]
+2026-12-22T19:46:03+02:00:  [cpu: 4]
+2026-12-22T19:46:03+02:00:  [memory: 12G]
+2026-12-22T19:46:03+02:00:  [hostbridge: standard]
+2026-12-22T19:46:03+02:00:  [com ports: com1]
+2026-12-22T19:46:03+02:00:  [uuid: e10b6225-44d0-11f1-882a-e8ff1ed7f3d7]
+2026-12-22T19:46:03+02:00:  [debug mode: no]
+2026-12-22T19:46:03+02:00:  [primary disk: disk0.img]
+2026-12-22T19:46:03+02:00:  [primary disk dev: file]
+2026-12-22T19:46:03+02:00: initialising network device tap0
+2026-12-22T19:46:03+02:00: adding tap0 -> vm-public (public addm)
+2026-12-22T19:46:03+02:00: bring up tap0 -> vm-public (public addm)
+2026-12-22T19:46:03+02:00: dynamically allocated port 5900 for vnc connections
+2026-12-22T19:46:03+02:00: booting
+2026-12-22T19:46:03+02:00:  [bhyve options: -c 4 -m 12G -AHPw -l bootrom,/usr/local/share/uefi-firmware/BHYVE_UEFI.fd,/zroot/bhyve/rocky/uefi-vars.fd -s 0:7:0,virtio-9p,homelabfs_poc=/var/tmp/homelabfs-9p-poc/share -U e10b6225-44d0-11f1-882a-e8ff1ed7f3d7 -u]
+2026-12-22T19:46:03+02:00:  [bhyve devices: -s 0,hostbridge -s 31,lpc -s 0:4:0,nvme,/zroot/bhyve/rocky/disk0.img -s 0:5:0,virtio-net,tap0,mac=58:9c:fc:4c:38:84 -s 0:6:0,fbuf,tcp=127.0.0.1:5900,vga=io]
+2026-12-22T19:46:03+02:00:  [bhyve console: -l com1,/dev/nmdm-rocky.1A]
+2026-12-22T19:46:03+02:00: starting bhyve (run 1)
+== zrepl
+Job: f3_to_f2_freebsd
+Type: push
+
+Replication:
+   Attempt #1
+   Status: done
+   Last Run: 2026-12-22 20:46:07 +0200 EET (lasted 3s)
+     zroot/bhyve/freebsd                 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab           DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab/hfs-test0 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab/hfs-test1 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab/hfs-test2 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/rocky                   DONE (step 1/1, 959.1 KiB/1.8 MiB) 
+   
+Pruning Sender:
+   Status: Done
+   zroot/bhyve/freebsd                 Completed  (destroy 1 of 33 snapshots)
+   zroot/bhyve/homelabfs-lab           Completed  (destroy 2 of 33 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test0 Completed  (destroy 1 of 33 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test1 Completed  (destroy 1 of 33 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test2 Completed  (destroy 1 of 33 snapshots)
+   zroot/bhyve/rocky                   Completed  (destroy 1 of 33 snapshots)
+   
+Pruning Receiver:
+   Status: Done
+   zroot                               skipped: filesystem has no correspondence on sender
+   zroot/bhyve                         skipped: filesystem has no correspondence on sender
+   zroot/bhyve/freebsd                 Completed  (destroy 1 of 27 snapshots)
+   zroot/bhyve/homelabfs-lab           Completed  (destroy 2 of 27 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test0 Completed  (destroy 1 of 27 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test1 Completed  (destroy 1 of 27 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test2 Completed  (destroy 1 of 27 snapshots)
+   zroot/bhyve/rocky                   Completed  (destroy 1 of 27 snapshots)
+   
+Snapshotting:
+   Type: periodic
+   Status: Waiting
+   Sleep until: 2026-12-22 20:56:03.508041547 +0200 EET
+   zroot/bhyve/freebsd                 SnapDone 0s snap name: "zrepl_20261222_184603_000"
+   zroot/bhyve/homelabfs-lab           SnapDone 0s snap name: "zrepl_20261222_184603_000"
+   zroot/bhyve/homelabfs-lab/hfs-test0 SnapDone 0s snap name: "zrepl_20261222_184603_000"
+   zroot/bhyve/homelabfs-lab/hfs-test1 SnapDone 0s snap name: "zrepl_20261222_184603_000"
+   zroot/bhyve/homelabfs-lab/hfs-test2 SnapDone 0s snap name: "zrepl_20261222_184603_000"
+   zroot/bhyve/rocky                   SnapDone 0s snap name: "zrepl_20261222_184603_000"
+   
+
+--------------------------------------------------------------------------------
+Job: local_zfs_snapshots
+Type: snap
+
+Pruning snapshots:
+   ...
+   
+Snapshotting:
+   Type: cron
+   State: waiting
+   Sleep until: 2026-12-23 12:00:00 +0200 EET (15h9m46s remaining)
+   
+
+--------------------------------------------------------------------------------
+== var-tmp dataset
+zroot/var/tmp
+== daemons
+== console
+2026-12-22T19:46:03+02:00:  [bhyve console: -l com1,/dev/nmdm-rocky.1A]
+crw--w----  1 root tty 0x87 Dec 22 19:46 /dev/nmdm-rocky.1B
+vnc 127.0.0.1:5900
+== tools
+ok awk
+ok cat
+ok chmod
+ok cp
+ok cut
+ok daemon
+ok date
+ok df
+ok diff
+ok grep
+ok head
+ok ifconfig
+ok mkdir
+ok pfctl
+ok ps
+ok realpath
+ok rm
+ok sed
+ok sha256
+ok sleep
+ok sockstat
+ok sort
+ok swapinfo
+ok sysctl
+ok sysrc
+ok tail
+ok touch
+ok tr
+ok uuidgen
+ok vm
+ok zfs
+ok zrepl
+== var tmp
+/var/tmp
+Filesystem    1024-blocks    Used     Avail Capacity  Mounted on
+zroot/var/tmp   349816036 8500404 341315632     2%    /var/tmp
+== run dirs
+/var/tmp/hfs-nfs7-nfs7-20261218-r5
+== keep
+D nfs7-20261218-r3
+F nfs7-20261218-r3/net.journal
+J nfs7-20261218-r3/net.journal 2026-12-18T15:52:05Z intent switch-apply
+J nfs7-20261218-r3/net.journal 2026-12-18T15:52:06Z result switch-apply rc=0
+J nfs7-20261218-r3/net.journal 2026-12-18T15:52:06Z intent nic-copy
+J nfs7-20261218-r3/net.journal 2026-12-18T15:52:06Z result nic-copy rc=0 sha256=c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581
+J nfs7-20261218-r3/net.journal 2026-12-18T15:52:06Z intent nic-apply
+J nfs7-20261218-r3/net.journal 2026-12-18T15:52:06Z result nic-apply rc=0
+J nfs7-20261218-r3/net.journal 2026-12-18T15:52:50Z intent rollback-conf
+J nfs7-20261218-r3/net.journal 2026-12-18T15:52:50Z result rollback-conf rc=0
+J nfs7-20261218-r3/net.journal 2026-12-18T15:52:50Z intent rollback-switch
+J nfs7-20261218-r3/net.journal 2026-12-18T15:52:51Z result rollback-switch rc=0
+F nfs7-20261218-r3/rocky.conf.before
+F nfs7-20261218-r3/rocky.conf.before.sha256
+D nfs7-20261218-r5
+F nfs7-20261218-r5/net.journal
+J nfs7-20261218-r5/net.journal 2026-12-18T19:49:50Z intent switch-apply
+J nfs7-20261218-r5/net.journal 2026-12-18T19:49:50Z result switch-apply rc=0
+J nfs7-20261218-r5/net.journal 2026-12-18T19:49:51Z intent nic-copy
+J nfs7-20261218-r5/net.journal 2026-12-18T19:49:51Z result nic-copy rc=0 sha256=c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581
+J nfs7-20261218-r5/net.journal 2026-12-18T19:49:51Z intent nic-apply
+J nfs7-20261218-r5/net.journal 2026-12-18T19:49:51Z result nic-apply rc=0
+J nfs7-20261218-r5/net.journal 2026-12-19T08:48:02Z intent rollback-conf
+J nfs7-20261218-r5/net.journal 2026-12-19T08:48:02Z result rollback-conf rc=0
+J nfs7-20261218-r5/net.journal 2026-12-19T08:48:02Z intent rollback-switch
+J nfs7-20261218-r5/net.journal 2026-12-19T08:48:02Z result rollback-switch rc=0
+F nfs7-20261218-r5/rocky.conf.before
+F nfs7-20261218-r5/rocky.conf.before.sha256
+== run dir entries
+D hfs-nfs7-nfs7-20261218-r5
+D hfs-nfs7-nfs7-20261218-r5/bin
+F hfs-nfs7-nfs7-20261218-r5/bin.sha256
+F hfs-nfs7-nfs7-20261218-r5/serve.journal
+D hfs-nfs7-nfs7-20261218-r5/w6

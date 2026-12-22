@@ -10,9 +10,11 @@
 Kept by the observer session; driven by worker/reviewer completion events, checked
 every 30 minutes during an active lab window and less often otherwise; committed
 when it changes.
-Last update: 2026-12-20 09:42Z (planning/task cleanup, no new run). Sources:
-README, `docs/Direction.md`, the zq3 run records, task notes and git. Run results
-are as recorded there, not re-verified by the observer.
+Last update: 2026-12-22 23:10Z (lab window NFS7 r8 passed). Sources:
+README, `docs/Direction.md`, the run records, task notes and git. Run results
+are as recorded there, not re-verified by the observer. For r8 the observer also
+read the step results in the operator's logs. Parts not named in the newest Check
+log row still describe 2026-12-20.
 
 ## Verdict
 
@@ -26,6 +28,9 @@ This gives up finished 9p work to avoid more of it.**
 - New: a first slice of the NFS front end passed with a real Linux client on the
   laptop (`455`, merged): mount, write, sync, restart, read back. Most file
   operations, fencing and the lab test are still missing.
+- First run on the real hosts (12-22, `a55` r8): Rocky mounted HomelabFS from f3
+  over NFS with hard mounts and the stock kernel, and all steps passed. This
+  prepares the guest gate; it is not the gate, which has not run.
 - HomelabFS is not yet a distributed filesystem in practice: nothing is
   replicated on the lab.
 
@@ -33,13 +38,14 @@ This gives up finished 9p work to avoid more of it.**
 
 | Milestone | State |
 |---|---|
-| NFS guest gate (G1-G10) | **None run yet**; the first slice (`455`, merged) works off the lab |
+| NFS lab preparation (`a55`, NFS7) | **Passed** (r8, 2026-12-22): W0-W9; server failure, hang and restart under a hard mount; three mount profiles |
+| NFS guest gate (G1-G10) | **None run yet**; `b55` waits for `vb5` (create limit) and `tb5` (gate tools) |
 | zq3 high-water mark (closed) | **T1-T4, T6-T10, and T11 in a weaker form** (r40, 2026-12-16) |
 | Previous mark | T1-T4, T6, T8-T10 (r36, 2026-12-15) |
 | zq3 never reached | T5; stronger proof for T11 |
 | Distributed parts in the default daemon | None |
 | Distributed parts behind the off-by-default switch | Sessions, READY, session carrier, role constructors; three nodes writing together work in simulation (R20), asynchronous delivery (R21), readiness and restart (R22); never on the lab |
-| Open tasks | 31 pending in `ask list`, 14 ready after the 12-20 cleanup; further pending dependencies remain (counts are not a progress measure) |
+| Open tasks | 72 open on 12-22; reviews add follow-ups about as fast as tasks close (counts are not a progress measure) |
 
 ## Overall estimate
 
@@ -87,6 +93,13 @@ observer's judgement (2026-12-18), not a measurement.
 
 ## Current blockers
 
+- **A volume takes only about 4,095 creates in its whole life** (found 12-22 by
+  `q65`, confirmed by its reviewer): with the default settings every new file,
+  directory or symlink uses up an entry that deleting does not free. Existing data
+  stays readable. The fix (`vb5`) is in work on top of `m65`; `b55` waits for it.
+- **Limits of the r8 evidence:** the read-back in W7 came from the client's cache
+  (W8 proves it with direct reads after a restart), and the "two clients" were two
+  mounts on one host.
 - **The storage core does not scale yet. This is now the main obstacle** (agent's
   measurement `i55`, merged). One 4 KiB save with sync takes:
 
@@ -192,9 +205,10 @@ observer's judgement (2026-12-18), not a measurement.
 
 ## What would show real progress next
 
-1. Merge `n65`, finish `955` and `a55`, then pass the NFS gate (`b55`); remove
-   the frozen 9p path promptly afterwards (`d55`). S5/S6 do not gate `b55`.
-2. Run the native recovery chain `105` + `s15` -> `205`, leading to replication
+1. Merge `m65`, then `vb5`; finish the gate tools (`tb5`) and pass the NFS gate
+   (`b55`); remove the frozen 9p path promptly afterwards (`d55`).
+2. Finish the native recovery chain `fb5` -> `gb5` -> `hb5` plus `ib5` -> `205`
+   (the first slices, `105` and `s15`, are merged), leading to replication
    and recovery between the three lab guests. The W1/y45 implementation parent
    is complete, but that is not native evidence.
 3. Finish `m65` -> `q65`, then the FreeBSD/ZFS power-cut proof `o55` before
@@ -345,3 +359,4 @@ working mount.
 | 12-19 05:35 | merged: h65 (rule that catches hand-written answers in the lab tests) and l65 (the load-sensitive crash test is steady now); S6b code at step 6; a flaky lab tool test found, fix n65 in work | lab tool fix B7: review sent it back once (cleanup and rollback must refuse to run in an undo folder) | none |
 | 12-19 08:05 | S6b code complete on its branch, safety review next; the flaky lab test (n65) turned out to be a real timing fault in the serving script that W6 to W8 would have hit | **loop cut**: lab tool fix B7 passed review at 05:53Z, then waited 3.5 h on an argument between its tests and the rule against hand-written test answers (h65) | B7 merges with the rule unchanged and a visible exceptions list; rule hardening is follow-up p65 after the window; W6 onwards waits for n65, the steps before it do not |
 | 12-19 08:35 | lab tool fix B7 merged; **preview of the undo passed on the real hosts** and matches the plan, its review is running; S6b written, all planned crash cases pass, reopen work flat from 4,000 to 64,000 writes (agent's figures), safety review running | new finding q65: with trim on, the set of operation IDs is never trimmed and a long run fails with no space after about 13,000 writes; trim is off outside tests, must be fixed before it is turned on | none |
+| 12-22 23:10 | window `a55` r8 closed 22:59Z, all steps passed; about 14 cloud agents on wiring, CSI, snapshot and recovery tasks | six peeked, none stuck | suggested limiting merges instead of parallel work, pushing before the long tests, and preparing `b55` early (`tb5`) |

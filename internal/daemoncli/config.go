@@ -88,6 +88,13 @@ type Config struct {
 	// emergencyapply.go); needs AllOriginEmergencyBootGate. Absent, every
 	// such request is denied as before.
 	AllOriginEmergencyApply bool `json:"all_origin_emergency_apply,omitempty"`
+	// AllOriginPlacement counts original frontend requests for the
+	// preferred-owner policy (task q15, W6). Absent, nothing is counted.
+	AllOriginPlacement bool `json:"all_origin_placement,omitempty"`
+	// AllOriginSnapshotHolder names the hold tool whose hold-acks the snapshot
+	// barrier accepts and turns the barrier on (9b5, snapshotserve.go); needs
+	// AllOriginAdmin. Absent, no gate, log or barrier service exists.
+	AllOriginSnapshotHolder string `json:"all_origin_snapshot_holder,omitempty"`
 	// PassPeriodMS is the period of the store's background checksum pass
 	// in milliseconds (g55, storage step S4a A6). The pass is always on;
 	// zero takes the default of 24 h. At least 10 ms.
@@ -100,6 +107,10 @@ type Config struct {
 	NFSClient         string `json:"nfs_client,omitempty"`
 	NFSLogicalBytes   int64  `json:"nfs_logical_bytes,omitempty"`
 	NFSMaxConnections int    `json:"nfs_max_connections,omitempty"`
+	// NFSCSI names the CSI publication file (task sa5, nfscsi.go), off by
+	// default; it needs the NFS keys. Set, nfs-serve serves the volume only
+	// while the host's stage records and claim allow it.
+	NFSCSI string `json:"nfs_csi,omitempty"`
 }
 
 type nodeIdentity struct {
@@ -284,8 +295,10 @@ func jsonFields(dest any) ([]string, error) {
 		return []string{"format_version", "data_root", "journal_root", "control_root", "node_id", "volume_id"}, nil
 	case *Config:
 		return []string{"format_version", "node_id", "volume_id", "control_dir", "volume_dir", "mountpoint", "enable_test_hooks", "all_origin", "all_origin_authority", "all_origin_cluster", "all_origin_port",
-			"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss", "all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control", "all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "pass_period_ms",
-			"nfs_listen", "nfs_client", "nfs_logical_bytes", "nfs_max_connections"}, nil
+			"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss", "all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control", "all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "pass_period_ms",
+			"nfs_listen", "nfs_client", "nfs_logical_bytes", "nfs_max_connections", "nfs_csi"}, nil
+	case *csiFile:
+		return csiFileFields, nil
 	case *nodeIdentity:
 		return []string{"format_version", "node_id"}, nil
 	case *volumeIdentity:
