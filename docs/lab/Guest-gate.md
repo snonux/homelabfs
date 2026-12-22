@@ -1,0 +1,160 @@
+# NFS guest gate G1-G10: rules, limits and evidence
+
+> **What:** the exact pass, fail and inconclusive rules of the guest gate
+> (task b55, prepared by tb5), the workload, count and limits of each gate and
+> the evidence file that proves it. Nothing was run. **When:** before reviewing,
+> running or judging a gate run; how to run it is in the run sheet.
+> **Sections:** verdicts, attempts and repeats, rules per gate, evidence of
+> every attempt, limits, placeholders, decisions, not covered.
+
+The gates are defined in [NFS guest path](../NFS-guest-path.md#guest-gate-replaces-zq3).
+`tools/lab/guestgate_eval.py` applies the rules below to saved evidence. It is
+separate from the runner, reads only the evidence directory and can be run
+again at any time:
+
+    python3 tools/lab/guestgate_eval.py evaluate EVIDENCE [--gate G8] [--json]
+
+## Verdicts
+
+| Verdict | Meaning |
+|---|---|
+| FAIL | The evidence shows that a rule was broken. One failed attempt fails the gate. A later pass does not change it. |
+| INCONCLUSIVE | Nothing was shown to be broken, but a value needed for a pass is missing, unread, damaged, impossible, or was not measured. |
+| PASS | Every needed value was read, is possible, and is good. |
+
+- Damage never hides a violation: an attempt that shows both is a FAIL.
+- Impossible values (negative, not a number, a wrong type, two values for one key,
+  counts that contradict each other) are treated as unread.
+- An inconclusive attempt stays in the evidence, is listed in the report, and is
+  repeated at most the stated number of times for its case. When these repeats
+  are used up the gate is INCONCLUSIVE, also if later attempts pass.
+- Attempts are numbered from 01 without a hole. A missing number is
+  INCONCLUSIVE: nobody can drop an attempt quietly.
+- A gate passes when every one of its cases passes. G1 to G10 are recorded
+  separately. After a FAIL the gate is not repeated in the same run; a fix or a
+  new look needs a new run name.
+
+## Attempts, repeats and rules per gate
+
+"Runs" is the number of passing attempts that a case needs, "Rep." the number of
+inconclusive attempts that may be repeated. `W` is an existing workload of
+`nfs7-client.py`, `N` a new one of `guestgate-client.py`. Every attempt has its own
+new volume; `clean` and `killed` of G8 keep one volume for all their attempts.
+
+| Case | Runs | Rep. | What is done | FAIL if | Evidence |
+|---|---|---|---|---|---|
+| G1 mount | 3 | 2 | mount, `W basic` (256 KiB, fsync, O_DIRECT read, statfs), umount | data differs, statfs is not 64 MiB, a umount fails, the kernel package is not Rocky's, a loaded module is not from it, or kernel taint shows a forced, foreign or unsigned module | `basic.out`, `facts-after.json`, `umount.txt` |
+| G2 ids | 2 | 2 | `N ids`: 15 checks as root and as two other users with supplementary groups | any check has the wrong owner or the wrong permission answer | `ids.out` |
+| G3 kill | 5 | 2 | `N acks`: 60 records of 4 KiB, in turn O_SYNC and write plus fsync; `kill -9` of the daemon while it writes; restart; `N acks-check` with O_DIRECT from a new mount | an acknowledged record is lost or changed, or the open files do not go on | `acks.out`, `kill.txt`, `check.out` |
+| G4 names | 2 | 2 | `N names`: 1,500 files, rename 750, link 100, unlink 300; the listing is compared after each step, and from a new mount | a name is missing (a short listing is a failure, not a retry), too many or twice; a link or a renamed file has other content | `names.out`, `fresh.out` |
+| G4 objects | 1 | 2 | `N fill`: empty files until ENOSPC, clean restart with the same settings, `N fill-check` | the volume does not open again, an acknowledged file is missing, or a remove fails | `fill.out`, `restart.txt`, `check.out` |
+| G4 payload | 1 | 2 | the same with 1 MiB files, each fsynced | the same, or data differs | the same |
+| G4 journal | 1 | 2 | the same, 1 MiB overwritten up to 320 times against a journal of 256 MiB | the same | the same |
+| G5 mmap | 3 | 2 | `W mmap`: 4 MiB, one byte per page, `msync(MS_SYNC)`, 8 rounds, read back through a second mount | a round is longer than `MSYNC_LIMIT_MS`, data differs, or the guest logs "server not responding" | `mmap.out`, `kernel.log` |
+| G6 locks | 3 | 2 | `W locks`: flock and fcntl between two processes | the second process gets a held lock | `locks.out` |
+| G7 pods | 2 | 2 | two podman pods, one container each, on one mount: 20 rounds, each writes its file and waits for the other's | a round fails, or the audit log has an SELinux denial | `pods.out`, `avc.txt` |
+| G8 open | 3 | 2 | `N acks` with open files over a clean restart | a write fails, the daemon does not stop cleanly, or acknowledged data is lost | `acks.out`, `restart.txt`, `check.out` |
+| G8 clean | 20 | 4 | write, clean restart, umount by `internal/nodemount` | the first umount does not work, or data is lost | `record.json`, `restart.txt`, `check.out` |
+| G8 killed | 20 | 4 | write, `kill -9`, restart, umount by `internal/nodemount` | the umount ends after more than 15 s or gives up, or data is lost | `record.json`, `kill.txt`, `check.out` |
+| G9 between | 2 | 2 | `W sqlite` (WAL, FULL, 50 transactions, 500 rows), clean restart, integrity check on the old and on a new mount | integrity is not `ok`, not 500 rows, or "server not responding" | `sqlite.out`, `check.out`, `fresh.out`, `kernel.log` |
+| G9 during | 2 | 2 | the same, the restart comes after 15 operations | the same, or a transaction fails | the same |
+| G9 killed | 2 | 2 | the same with `kill -9` after 15 operations | the same | the same, `kill.txt` |
+| G10 revoked | 2 | 2 | `N acks` until its error; authority ended with SIGUSR1; five probes of the dead mount, three times each | a probe works, a probe's file is in the volume, or the directory below the mount point changed | `acks.out`, `below.txt`, `check.out` |
+| G10 stopped | 2 | 2 | the same, the daemon is stopped and nothing answers until refuse-all takes the port | the same | the same |
+
+What is INCONCLUSIVE in each gate, besides the general rule:
+
+- G1: the package owner, the taint or the module list was not read.
+- G3, G8 killed, G9 killed: `kill.txt` does not show exactly one daemon of this
+  run that ended by SIGKILL (status 137), or not one complete ready line after it.
+- G4 budgets: the budget was not exhausted (no ENOSPC). Then nothing was tested.
+- G7: a pod was not confined as `container_t` with its own categories, or the audit
+  log was not read.
+- G8 umounts, see the next section.
+- G10: the writer or a probe ended with another error than EIO (ESTALE is
+  allowed for a probe), or the directory below was not read twice.
+
+### G8: the umount wait
+
+Only nodemount's durable record counts (`record.json`, format 1), not its log.
+It must hold exactly one wait, after the stop that the case is about, with a
+changed authority (`window: true`).
+
+- `clean`: more than one attempt, a give-up or the defect
+  `umount-retry-after-clean-stop` is a FAIL.
+- `killed`: `done_ns` of more than 15 s, a proven `overrun`, or an outcome `busy`,
+  `blocked` or `failed` is a FAIL. Retries inside 15 s pass.
+- `overrun_unproven: true` or `unconfirmed_attempts` above 0: INCONCLUSIVE, and the
+  attempt is repeated.
+- `gone_ns` (the superblock) is recorded and never counts for the 15 s. A late page
+  took 28.8 s on 7.3.4. Without it the attempt is INCONCLUSIVE, because the server
+  may be stopped only after `/proc/fs/nfsfs/volumes` no longer lists the export.
+
+The report gives attempts, `done` and `gone` of every wait, so that the same
+behaviour on 5.14 with a hard mount can be compared with
+[NFS3 result 4.4](../NFS3-result.md#44-gate-g8-rule-observer-decisions-2026-12-17).
+
+## Evidence of every attempt
+
+An attempt is `EVIDENCE/Gn/CASE-NN/`. Besides the files above:
+
+| File | Needed for a pass |
+|---|---|
+| `attempt.json` | this run, gate and attempt; it ended with driver status 0; the planned action (and no other) was done; the watchdog did not act. A watchdog that had to act is a FAIL, a broken memory limit or an unread one is INCONCLUSIVE |
+| `facts-before.json`, `facts-after.json` | the same boot of Rocky, kernel `KERNEL`, SELinux enforcing |
+| `kernel.log` | read to its end; "not responding" lines are counted for every gate and fail G5 and G9 |
+| `umount.txt` | every normal umount worked at the first try |
+| `nfsfs.txt` | the kernel dropped the export before the server was stopped |
+| `SHA256SUMS` | written last; every file is listed and unchanged |
+
+A workload log must have PROGRESS lines numbered 1 to n and one RESULT line with
+the same n at its end. A cut or mixed log is damage.
+
+## Limits
+
+| What | Limit | Then |
+|---|---|---|
+| No completed operation and no answer other than JUKEBOX | 120 s; G9 300 s | the window's watchdog ends the volume (SIGUSR1); FAIL |
+| One workload | G1, G2, G6 and checks 120 s; G3, G7, G8, G10 300 s; G5 600 s; G9 900 s; G4 60 s + 2 x its operations x `OP_SLOWEST_MS`, at most 3,600 s | the same |
+| Daemon memory, swap of f3 | 512 MiB, 0 | the same, INCONCLUSIVE |
+| Files in one directory | 1,500 in `names`; `objects` fills the volume's 4,096 objects. Both are well below 16,384 READDIR cookies, and nothing else lists the volume at that time | - |
+| `msync` of 4 MiB | `MSYNC_LIMIT_MS`, never above 60 s | FAIL |
+| umount after a kill | 15 s | FAIL |
+
+## Placeholders
+
+Values that only the r8 window, or a look at Rocky after it, can give. They are in
+one list, [guest-gate-placeholders.json](guest-gate-placeholders.json), with the
+source of each. The runner refuses to plan and to run while one is `null`, missing
+or outside its rule, and the plan keeps a copy, so that old evidence is always
+judged with the values of its own run.
+
+`R8_RUN`, `R8_W9`, `KERNEL`, `PROFILE`, `HOMELABFS_SHA256`, `MSYNC_LIMIT_MS`,
+`OP_SLOWEST_MS`, `G7_IMAGE`.
+
+## Decisions
+
+Taken as the safest default under the standing approval; the review may change them.
+
+1. G7 uses podman. K3s is not active on Rocky (W0 of r8), and a k3s pod would
+   need the CSI driver, which is not deployed. Two pods, one container each.
+2. G7 mounts with `context=system_u:object_r:container_file_t:s0`. This changes only
+   the run's own mount. The boolean `virt_use_nfs` would change all of Rocky and is
+   not touched. It is also what `seLinuxMount` of the CSI driver would do.
+3. G8 `clean` and `killed` mount in Rocky's root mount namespace, because
+   `internal/nodemount` refuses every other place and its records are the
+   evidence. Watchdog, pin check (it reads every namespace) and the shutdown
+   inhibitor apply as for the other mounts.
+4. G5's stated time is three times what the window measured, at most the window's
+   own 60 s.
+5. An error that a killed or stopped daemon causes is not repeated by the client:
+   G3 and G8 need the open files to go on.
+
+## Not covered
+
+- The index budget has no limit that a client can reach before the objects or the
+  journal. It is covered off the lab by the storage tests only.
+- "Authority lost" is SIGUSR1 of the single daemon. A takeover by another host
+  needs the distributed core.
+- G8's comparison with kernel 7.3.4 stays a reading of two reports.
+- NFSv4, several clients and a guest crash are not part of the gate.

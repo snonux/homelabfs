@@ -1,0 +1,135 @@
+"""Good evidence of a whole guest gate run, made up for the tests of
+guestgate_eval.py and guestgate.sh (task tb5). Nothing here was measured.
+
+Every test starts from evidence that passes and changes one thing in it.
+test_guestgate_client.py holds the workload logs made here against the ones
+that the real nfs7-client.py and guestgate-client.py write.
+"""
+import hashlib
+import json
+from pathlib import Path
+
+import guestgate_eval as ev
+
+RUN = 'nfs7-20270101-r90'
+KERNEL = '5.14.0-741.35.1.el9_9.x86_64'
+VALUES = {'R8_RUN': 'nfs7-20261223-r8', 'R8_W9': 'passed', 'KERNEL': KERNEL, 'PROFILE': 'p2', 'HOMELABFS_SHA256': 'ab' * 32,
+          'MSYNC_LIMIT_MS': 3000, 'OP_SLOWEST_MS': 40, 'G7_IMAGE': 'cd' * 32}
+FACTS = {'kernel': KERNEL, 'boot_id': '11111111-2222-3333-4444-555555555555', 'selinux': 'Enforcing', 'tainted': 0,
+         'modules_loaded': 90, 'foreign_modules': [], 'kernel_vendor': 'Rocky Enterprise Software Foundation'}
+READY = 'ready: {"profile":"x","listen":"172.31.254.1:32049","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}\n'
+
+
+def sha(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def log(wl, ops, extra=(), ok=True, **fields):
+    """A workload's log: PROGRESS lines, other lines, RESULT."""
+    lines = ['PROGRESS %s %d op ok 1.5' % (wl, i) for i in range(1, ops + 1)] + list(extra)
+    result = dict(fields, workload=wl, ok=ok, operations=ops, mutations=ops)
+    return '\n'.join(lines + ['RESULT ' + json.dumps(result, sort_keys=True)]) + '\n'
+
+
+def acks(n, planned=None, **fields):
+    lines = ['ACK %s %d %s' % (('sync', 'fsync')[i % 2], i, sha('rec%d' % i)) for i in range(n)]
+    return log('acks', n + 2, lines, acked=n, **dict({'planned': planned or n, 'errors': [], 'slowest_ms': 900.0}, **fields))
+
+
+def have(n):
+    lines = ['HAVE %s %d %s' % (('sync', 'fsync')[i % 2], i, sha('rec%d' % i)) for i in range(n)]
+    return log('acks-check', 3, lines, records=n, probe_files=[])
+
+
+def listing(step, n):
+    return {'step': step, 'expected': n, 'listed': n, 'unique': n, 'missing': 0, 'extra': 0}
+
+
+def record(stop, **wait):
+    w = {'mount': 1, 'authority': 'g8/life-2', 'window': True, 'server_stop': stop, 'attempts': 1, 'first_boottime_ns': 5 * 10**12,
+         'first_wall': '2027-01-01T10:00:00Z', 'last_boottime_ns': 5 * 10**12 + 10**8, 'last_worked': True, 'done_ns': 10**8, 'gone_ns': 2 * 10**8,
+         'outcome': 'unmounted'}
+    w.update(wait)
+    return {'format': 1, 'id': {'volume': 'g8', 'view': 'gate', 'stage': 1}, 'target': '/var/tmp/hfs-nfs7-%s/nm/mnt' % RUN, 'source': '172.31.254.1:/',
+            'port': 32049, 'read_only': False, 'file_id': 7, 'boot_id': FACTS['boot_id'], 'phase': 'unmounted', 'mounts': 1, 'waits': [w]}
+
+
+KILLED = 'KILLED pid=4711 life=1 status=137\n' + READY
+RESTARTED = 'exit status 0\n' + READY
+
+
+def pods():
+    lines = ['PROGRESS pods-%s %d round ok 3.1' % (p, i) for i in range(1, 21) for p in 'ab']
+    lines += ['POD %s DONE rounds=20 label=system_u:system_r:container_t:s0:c%d,c%d' % (p, n, n + 9) for p, n in (('a', 10), ('b', 30))]
+    return '\n'.join(lines) + '\n'
+
+
+def files_of(gate, case):
+    """{name: text} of the evidence that only this case has."""
+    if gate == 'G1':
+        return {'basic.out': log('basic', 7, sha256=sha('d'), read_sha256=sha('d'), statfs_total=67108864)}
+    if gate == 'G2':
+        return {'ids.out': log('ids', 30, checks={k: True for k in ev.IDS})}
+    if gate == 'G3':
+        return {'acks.out': acks(60), 'check.out': have(60), 'kill.txt': KILLED}
+    if gate == 'G4' and case == 'names':
+        steps = [listing('create', 1500), listing('rename', 1500), listing('link', 1600), listing('unlink', 1300)]
+        return {'names.out': log('names', 3000, listings=steps, links_ok=True, data_ok=True), 'fresh.out': log('names-check', 1, listings=[listing('fresh', 1300)])}
+    if gate == 'G4':
+        made = {'objects': 4090, 'payload': 62, 'journal': 240}[case]
+        return {'fill.out': log('fill', made, kind=case, made=made, error='ENOSPC'), 'restart.txt': RESTARTED,
+                'check.out': log('fill-check', 3, kind=case, found=made, data_ok=True, remove_ok=True)}
+    if gate == 'G5':
+        return {'mmap.out': log('mmap', 82, msync_ms=[180.0] * 8)}
+    if gate == 'G6':
+        return {'locks.out': log('locks', 4, conflicts={'flock': True, 'fcntl': True})}
+    if gate == 'G7':
+        return {'pods.out': pods(), 'avc.txt': 'AVC count=0 rc=0\n'}
+    if gate == 'G8':
+        out = {'acks.out': acks(20), 'check.out': have(20)}
+        out.update({'kill.txt': KILLED} if case == 'killed' else {'restart.txt': RESTARTED})
+        if case != 'open':
+            out['record.json'] = json.dumps(record(case))
+        return out
+    if gate == 'G9':
+        good = log('sqlite', 2, integrity='ok', rows=500)
+        return {'sqlite.out': log('sqlite', 53, transactions=50, rows=500), 'check.out': good, 'fresh.out': good,
+                **({'kill.txt': KILLED} if case == 'killed' else {'restart.txt': RESTARTED})}
+    below = 'names=BELOW-MARKER sha=' + sha('below')
+    return {'acks.out': acks(12, 400, errors=['EIO'], probes={p: ['EIO'] * 3 for p in ev.PROBES}), 'check.out': have(12),
+            'below.txt': 'BELOW before %s\nBELOW after %s\n' % (below, below)}
+
+
+def seal(d):
+    """SHA256SUMS, as guestgate.sh writes it when an attempt ends."""
+    names = sorted(p.name for p in Path(d).iterdir() if p.name != 'SHA256SUMS')
+    (Path(d) / 'SHA256SUMS').write_text(''.join('%s  %s\n' % (hashlib.sha256((Path(d) / n).read_bytes()).hexdigest(), n) for n in names))
+
+
+def attempt(root, gate, case, n, run=RUN):
+    d = Path(root) / gate / ('%s-%02d' % (case, n))
+    d.mkdir(parents=True)
+    action = ev.PLANNED.get((gate, case))
+    frame = {'format': 1, 'run': run, 'gate': gate, 'attempt': d.name, 'started': '2027-01-01T10:00:00Z', 'ended': '2027-01-01T10:01:00Z',
+             'rc': 0, 'why': '', 'acted': {'all': 'none'}, 'planned': {'action': action, 'at': 1798797600} if action else {}}
+    files = {'attempt.json': json.dumps(frame), 'facts-before.json': json.dumps(FACTS), 'facts-after.json': json.dumps(FACTS),
+             'kernel.log': 'KERNLOG BEGIN\nKERNLOG END rc=0\n', 'umount.txt': 'PASS umount /var/tmp/x/mnt-a (first try)\n',
+             'nfsfs.txt': 'NFSFS GONE after 1 s\n', **files_of(gate, case)}
+    for name, text in files.items():
+        (d / name).write_text(text)
+    seal(d)
+    return d
+
+
+def plan(root, run=RUN, **values):
+    Path(root).mkdir(parents=True, exist_ok=True)
+    entries = [{'name': k, 'value': v, 'from': 'test'} for k, v in dict(VALUES, **values).items()]
+    (Path(root) / 'plan.json').write_text(json.dumps({'run': run, 'placeholders': entries}))
+
+
+def whole_run(root):
+    plan(root)
+    for gate, cases in ev.TABLE.items():
+        for case, runs, _ in cases:
+            for n in range(1, runs + 1):
+                attempt(root, gate, case, n)
