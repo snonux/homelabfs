@@ -27,6 +27,12 @@ func (m *Manager) Unmount(ctx context.Context, target string, id Identity) (Reco
 		return Record{}, err
 	}
 	defer e.release()
+	m.mu.Lock()
+	err = e.settle()
+	m.mu.Unlock()
+	if err != nil {
+		return m.get(e), err
+	}
 	r := m.get(e)
 	switch {
 	case r.Phase == "":
@@ -50,7 +56,7 @@ func (m *Manager) Unmount(ctx context.Context, target string, id Identity) (Reco
 	if r, err = m.update(e, func(r *Record) error {
 		if !r.bind() {
 			for t, o := range m.entries {
-				if o.rec.holds() && o.rec.Staged == r.Target {
+				if o.rec.Holds() && o.rec.Staged == r.Target {
 					return fail(CodeRefused, "live-publications", "%s still binds %s", t, r.Target)
 				}
 			}

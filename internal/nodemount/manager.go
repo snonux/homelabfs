@@ -140,6 +140,11 @@ type entry struct {
 	turn chan struct{} // holds one token: the right to work on the target
 	rec  Record        // guarded by Manager.mu; Phase "" before the first record
 
+	// orphan is the file of a new generation whose first record could not be
+	// written for certain; guarded by Manager.mu. It must go before the caller may
+	// treat that generation as unrecorded: the next driver would find a live one.
+	orphan string
+
 	// Owned by the holder of the turn.
 	child *child    // the child that rec.Child names
 	stat  *statCall // an identity check that may be blocked
@@ -342,11 +347,35 @@ func (m *Manager) update(e *entry, change func(*Record) error) (Record, error) {
 	if err := change(&r); err != nil {
 		return e.rec.clone(), err
 	}
+	if err := e.settle(); err != nil {
+		return e.rec.clone(), err
+	}
 	if err := save(m.c.StateDir, r); err != nil {
+		if e.rec.Phase == "" || e.rec.key() != r.key() {
+			e.orphan = filepath.Join(m.c.StateDir, r.key()+recordSuffix)
+			_ = e.settle()
+		}
 		return e.rec.clone(), &Error{Code: CodeInternal, Reason: "record-write", Err: err}
 	}
 	e.rec = r
 	return r.clone(), nil
+}
+
+// remove is a variable so that a test can fail it.
+var remove = os.Remove
+
+// settle removes the orphan, if there is one. The caller holds m.mu. The next
+// driver of this boot sees the removal whether or not it is durable, and after a
+// reboot the record would be retired.
+func (e *entry) settle() error {
+	if e.orphan == "" {
+		return nil
+	}
+	if err := remove(e.orphan); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return &Error{Code: CodeInternal, Reason: "record-write", Err: err}
+	}
+	e.orphan = ""
+	return nil
 }
 
 // start records that a child may run and then starts it. An attempt that change

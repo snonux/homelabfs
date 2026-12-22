@@ -128,6 +128,7 @@ LIVE = [
         ("docs/spec/CSI.md", "CSI publication for canary volumes (draft)."),
         ("docs/spec/CSI-records.md", "CSI stage records on the host and the RWO claim: bytes and order of steps."),
         ("docs/spec/CSI-host-api.md", "CSI host publication API: certificates, authorization, bounds, events and node client rules."),
+        ("docs/spec/CSI-driver.md", "CSI driver services: capabilities, PV form, error codes, interrupted calls, csi-sanity and its skips."),
         ("docs/spec/Kernel-policy.md", "Canary kernel and artifact policy."),
         ("docs/spec/Acceptance-profiles.md", "Synthetic canary acceptance profiles."),
         ("docs/spec/Disposable-behavior.md", "Disposable native behavior command."),
