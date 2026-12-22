@@ -148,6 +148,10 @@ func TestAnswered(t *testing.T) {
 	if !Answered(nil) || Answered(errors.New("x")) {
 		t.Error("no answer of the host")
 	}
+	failed, _ := wireError(csirecord.ErrFailed)
+	if !Answered(failed) || OutcomeKnown(failed) || !OutcomeKnown(nil) || !OutcomeKnown(&Error{CodeUnavailable, "claim-held"}) || OutcomeKnown(&Error{CodeUnavailable, reasonUnreachable}) {
+		t.Error("outcome")
+	}
 }
 
 // The client never has more handshakes open than the server allows.

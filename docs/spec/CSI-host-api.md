@@ -59,7 +59,8 @@ checks in order and the wire format.
   it under this boot and authority. It reads `Status` after each `Unstage`, and again at
   its next contact for any volume, also if the first look found nothing and also
   after a driver restart. It ends a stage of its own boot that no record
-  explains. If a `Stage` got no answer, it looks at every contact until `Status`
+  explains. If a `Stage` got no answer, or `records-failed`, which does not say
+  whether the stage was recorded, it looks at every contact until `Status`
   reports another **incarnation**: the daemon that had the request is then gone,
   and `Status` shows what it had recorded. Another epoch of the same incarnation
   is not enough. The host refuses a request that comes in under the old epoch,
