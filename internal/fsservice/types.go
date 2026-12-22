@@ -207,7 +207,8 @@ type Service struct {
 	writer            *segment.Writer
 	applied           apply.Result
 	selection         apply.Selection
-	ids               map[fsapi.UUID]bool
+	ids               map[fsapi.UUID]bool // operation IDs in use (opids.go)
+	reserved          map[fsapi.UUID]bool // with Trim: those of reservation files
 	allocations       map[fsapi.ObjectID]bool
 	// torn holds the reservation files scanReservations found unfinished
 	// (task f65); New removes them after discover unless the journal

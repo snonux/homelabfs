@@ -6,7 +6,8 @@
 > store across a restart (S5), journal trim (S6) with the S6b redo of a torn
 > block, and the performance consequence. **Sections:** Reuse of the store
 > across a restart (storage step S5, task k55, 2026-12-18); Journal trim
-> (storage step S6, task k55 part 2, 2026-12-18), with Redo of a torn block
+> (storage step S6, task k55 part 2, 2026-12-18), with Operation IDs under
+> Trim (task q65) and Redo of a torn block
 > (storage step S6b: J0, durable L0, the merge rule, acceptance records and
 > the residual, upgrade and U1, downgrade, bounded reopen, when Trim may go
 > on); Performance consequence and validation. This summary is not
@@ -111,6 +112,44 @@ key). With it off nothing below applies. With it on
   and the controlled suspend, and `Store.Export` once receipts were trimmed
   (image 1.0 needs every receipt).
 - **Defaults.** 8 MiB segments and a 512 MiB journal window when unset.
+  The frame limit does not follow them: with `Apply.MaxFrames` at its
+  default of 4,096, small writes reach that limit before the first 8 MiB
+  segment closes, so nothing is ever trimmed and growing commands get
+  `NO_SPACE` (seen at one-byte write 1,789; open, found by q65). The NFS
+  volume budget sets 131,072 frames.
+
+### Operation IDs under Trim (task q65, 2026-12-22)
+
+- **What the service's set protects.** `newUUID` never issues an ID that a
+  retained frame or a reservation file carries. The set does not stop a
+  second apply. That is the receipt's work while the operation is retained,
+  and the per-kind precondition's after its receipt was trimmed (design
+  Storage-core.md 6.1).
+- **How long a caller may repeat an ID: not at all.** No caller can. An
+  `fsapi.Command` carries no operation ID, so a client's retry is a new
+  operation with a new ID. The one entry that takes an ID from its caller
+  (`PlanControlled`) refuses while Trim is on (K9). A repeated ID can so
+  only come from a bug or from two equal random UUIDs.
+- **Why forgetting at the floor is safe.** A frame at or below the floor is
+  never replayed, and a restart already forgets its ID. If the ID came back
+  all the same, 6.1 refuses the repeat without a change. This holds for one
+  node only; replicas (`105`/`8r3`) must argue it again.
+- **The rule.** With Trim on the set is exactly what a restart builds: the
+  operations of all retained frames and of all reservation files. An ID
+  enters when its frame is appended or its reservation is made. It leaves
+  when the last frame that carries it is at or below the floor, unless a
+  reservation file carries it (a start refuses two files with one
+  operation). A floor between a MUTATION and its COMMIT keeps their ID.
+  Pins, segments and commands refused before their first append have IDs no
+  frame header carries; they do not enter the set. A pin ID stays guarded by
+  the pin's own record, a segment ID by the writer's list of segments.
+- **Bound.** At most `Apply.MaxFrames` plus `Limits.Reservations` IDs,
+  below `newUUID`'s budget, however long the run.
+- **Between a commit and its trim** the live set still holds the IDs that a
+  restart at the new floor would drop. It never lacks one a restart keeps.
+- Tests: `TestTrimmedRunPastIDBudget`, `TestLiveIDSetEqualsRestart`,
+  `TestIDSetAfterKill`, `TestDropToKeepsSplitOperation`. With Trim off
+  every issued ID is kept, as before.
 
 ### Redo of a torn block (storage step S6b, task m65, 2026-12-19)
 

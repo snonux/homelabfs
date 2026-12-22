@@ -107,6 +107,7 @@ func New(ctx context.Context, c Config) (*Service, error) {
 		if e != nil {
 			return record.Header{}
 		}
+		s.journaledID(id)
 		return s.header(id)
 	}
 	options.NewSegment = func() fsapi.UUID { id, _ := s.newUUID(); return id }
@@ -570,6 +571,7 @@ func (s *Service) append(ctx context.Context, id fsapi.UUID, p any) (segment.Ent
 	if err != nil {
 		return segment.Entry{}, err
 	}
+	s.journaledID(id)
 	s.observedSource = receipt.Reference.Position
 	r.Header.Sequence = receipt.Reference.Position.Sequence
 	raw, err := record.Encode(r)
