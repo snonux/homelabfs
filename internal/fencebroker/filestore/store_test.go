@@ -482,3 +482,141 @@ func TestConcurrentUse(t *testing.T) {
 		}
 	}
 }
+
+// N1: a write-once record that cannot be read is refused, not replaced.
+func TestUnreadableEvidenceIsNotReplaced(t *testing.T) {
+	for _, name := range []string{request, attest, audit} {
+		dir := layout(t)
+		s := mustOpen(t, dir)
+		mustPut(t, s, name, "one")
+		path := filepath.Join(dir, name)
+		if err := os.Link(path, filepath.Join(dir, "second")); err != nil {
+			t.Fatal(err)
+		}
+		for _, text := range []string{"one", "two"} {
+			if err := s.Put(name, []byte(text)); !errors.Is(err, ErrUnsafe) {
+				t.Errorf("%s = %q: %v", name, text, err)
+			}
+		}
+		if b, err := os.ReadFile(path); err != nil || string(b) != "one" {
+			t.Errorf("%s now %q %v", name, b, err)
+		}
+	}
+}
+
+// N1: every directory above the store counts, not only the nearest.
+func TestOpenChecksEveryParent(t *testing.T) {
+	if got, want := parents("/var/db/store"), []string{"/var/db", "/var", "/"}; !slices.Equal(got, want) {
+		t.Fatalf("parents %q, want %q", got, want)
+	}
+	outer := t.TempDir()
+	dir := filepath.Join(outer, "a/b/store")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(outer, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkParents(dir, os.Getuid()); !errors.Is(err, ErrUnsafe) || !strings.Contains(err.Error(), "parent "+outer+" ") {
+		t.Errorf("checkParents: %v", err)
+	}
+}
+
+// N1: the helper's supervisor outlives the broker, so no child may inherit a
+// directory and with it the lock.
+func TestDirectoriesCloseOnExec(t *testing.T) {
+	seen := 0
+	s, err := openWith(layout(t), os.Getuid(), func(f *os.File) error {
+		seen++
+		if flags, err := unix.FcntlInt(f.Fd(), unix.F_GETFD, 0); err != nil || flags&unix.FD_CLOEXEC == 0 {
+			t.Errorf("%s: flags %x %v", f.Name(), flags, err)
+		}
+		return f.Sync()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustPut(t, s, request, "one")
+	if err := s.Close(); err != nil || seen < 9 {
+		t.Fatalf("%d files seen, %v", seen, err)
+	}
+}
+
+// N2: only tests may skip the owner and parent checks of Open.
+func TestOnlyTestsOpenUnprivileged(t *testing.T) {
+	const root = "../../.."
+	if _, err := os.Stat(root + "/go.mod"); err != nil {
+		t.Fatal(err)
+	}
+	files := 0
+	for _, top := range []string{"cmd", "internal", "tools"} {
+		if err := filepath.WalkDir(filepath.Join(root, top), func(p string, _ os.DirEntry, err error) error {
+			if err != nil || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+				return err
+			}
+			files++
+			b, err := os.ReadFile(p)
+			uses := bytes.Count(b, []byte("OpenUnprivileged"))
+			if strings.HasSuffix(p, "internal/fencebroker/filestore/store.go") {
+				uses -= 2 // its comment and its declaration
+			}
+			if uses != 0 {
+				t.Errorf("%s uses OpenUnprivileged", p)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if files < 100 {
+		t.Fatalf("only %d files checked", files)
+	}
+}
+
+// N4: a state alone means that its request was lost.
+func TestListRefusesAStateWithoutItsRequest(t *testing.T) {
+	s := mustOpen(t, layout(t))
+	mustPut(t, s, state, "one")
+	if got, err := s.List("ops/"); !errors.Is(err, fencebroker.ErrIncident) {
+		t.Errorf("listed %q %v", got, err)
+	}
+}
+
+// N8: the lock follows the directory. A broker whose directory is no longer
+// the one at its path stops, for good.
+func TestReplacedStoreAnswersNothing(t *testing.T) {
+	for name, call := range map[string]func(*Store) error{
+		"Get":  func(s *Store) error { _, err := s.Get(guard); return err },
+		"Put":  func(s *Store) error { return s.Put(guard, []byte("two")) },
+		"List": func(s *Store) error { _, err := s.List("guard/"); return err },
+	} {
+		for _, again := range []bool{true, false} {
+			dir := layout(t)
+			s := mustOpen(t, dir)
+			mustPut(t, s, guard, "one")
+			if err := os.Rename(dir, dir+".old"); err != nil {
+				t.Fatal(err)
+			}
+			if again {
+				if err := os.Rename(layout(t), dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := call(s); !errors.Is(err, ErrReplaced) || errors.Is(err, fencebroker.ErrNotFound) {
+				t.Errorf("%s, replaced %v: %v", name, again, err)
+			}
+			if b, err := os.ReadFile(filepath.Join(dir+".old", guard)); err != nil || string(b) != "one" {
+				t.Errorf("%s: guard %q %v", name, b, err)
+			}
+			if again {
+				continue
+			}
+			if err := os.Rename(dir+".old", dir); err != nil {
+				t.Fatal(err)
+			}
+			if err := call(s); !errors.Is(err, ErrReplaced) {
+				t.Errorf("%s after the directory came back: %v", name, err)
+			}
+		}
+	}
+}

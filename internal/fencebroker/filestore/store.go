@@ -41,6 +41,8 @@ var (
 	ErrLocked = errors.New("filestore: store is in use")
 	// ErrBroken: an earlier write failed part way; open the store again.
 	ErrBroken = errors.New("filestore: durability of an earlier write is unknown")
+	// ErrReplaced: the path no longer names the locked store directory.
+	ErrReplaced = errors.New("filestore: store directory was replaced")
 	// ErrClosed: the store was closed.
 	ErrClosed = errors.New("filestore: closed")
 )
@@ -74,9 +76,11 @@ func checkName(name string) error {
 // an exclusive lock on its root directory until Close.
 type Store struct {
 	mu     sync.Mutex
+	path   string
 	root   *os.File
+	id     unix.Stat_t // the locked root directory
 	uid    int
-	failed error // sticky: ErrClosed or ErrBroken
+	failed error // sticky: ErrClosed, ErrBroken or ErrReplaced
 	sync   func(*os.File) error
 	rename func(from int, old string, to int, name string) error
 }
@@ -90,14 +94,28 @@ func Open(dir string) (*Store, error) {
 	if err := checkPath(dir); err != nil {
 		return nil, err
 	}
-	for p := filepath.Dir(dir); ; p = filepath.Dir(p) {
-		if err := checkParent(p, 0); err != nil {
-			return nil, err
-		}
-		if p == "/" {
-			return open(dir, 0)
+	if err := checkParents(dir, 0); err != nil {
+		return nil, err
+	}
+	return open(dir, 0)
+}
+
+// parents are the directories above dir, the nearest first.
+func parents(dir string) (out []string) {
+	for dir != "/" {
+		dir = filepath.Dir(dir)
+		out = append(out, dir)
+	}
+	return out
+}
+
+func checkParents(dir string, uid int) error {
+	for _, p := range parents(dir) {
+		if err := checkParent(p, uid); err != nil {
+			return err
 		}
 	}
+	return nil
 }
 
 // OpenUnprivileged is for tests and simulations only: the store belongs to the
@@ -138,7 +156,7 @@ func openWith(dir string, uid int, syncFile func(*os.File) error) (*Store, error
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{root: root, uid: uid, sync: syncFile, rename: unix.Renameat}
+	s := &Store{path: dir, root: root, uid: uid, sync: syncFile, rename: unix.Renameat}
 	if err := s.start(); err != nil {
 		return nil, errors.Join(err, root.Close())
 	}
@@ -155,8 +173,14 @@ func (s *Store) start() error {
 	if fi.Mode().Perm() != 0o700 {
 		return fmt.Errorf("%w: store has mode %v", ErrUnsafe, fi.Mode())
 	}
+	if err := unix.Fstat(int(s.root.Fd()), &s.id); err != nil {
+		return err
+	}
 	if err := unix.Flock(int(s.root.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		return fmt.Errorf("%w: %w", ErrLocked, err)
+	}
+	if err := s.usable(); err != nil {
+		return err
 	}
 	for _, d := range layoutDirs {
 		if err := s.within(d, func(chain []*os.File) error {
@@ -171,6 +195,21 @@ func (s *Store) start() error {
 		}
 	}
 	return s.sync(s.root)
+}
+
+// usable returns the sticky failure, or proves that the path still names the
+// locked directory: another broker could have locked one put in its place.
+func (s *Store) usable() error {
+	if s.failed != nil {
+		return s.failed
+	}
+	var now unix.Stat_t
+	if err := unix.Lstat(s.path, &now); err != nil {
+		s.failed = fmt.Errorf("%w: %s: %w", ErrReplaced, s.path, err)
+	} else if now.Dev != s.id.Dev || now.Ino != s.id.Ino {
+		s.failed = fmt.Errorf("%w: %s", ErrReplaced, s.path)
+	}
+	return s.failed
 }
 
 func (s *Store) syncOperations(ops *os.File) error {
@@ -247,8 +286,8 @@ func (s *Store) Get(name string) ([]byte, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.failed != nil {
-		return nil, s.failed
+	if err := s.usable(); err != nil {
+		return nil, err
 	}
 	return s.get(name)
 }
@@ -309,8 +348,8 @@ func (s *Store) Put(name string, data []byte) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.failed != nil {
-		return s.failed
+	if err := s.usable(); err != nil {
+		return err
 	}
 	exists := false
 	if immutable.MatchString(name) {
@@ -390,12 +429,12 @@ func (s *Store) publish(chain []*os.File, base string, exists bool) error {
 }
 
 // List implements fencebroker.Store. An entry that is not part of the layout
-// is an error.
+// is an error, and a state without its request is an incident.
 func (s *Store) List(prefix string) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.failed != nil {
-		return nil, s.failed
+	if err := s.usable(); err != nil {
+		return nil, err
 	}
 	var all []string
 	for _, d := range layoutDirs {
@@ -438,6 +477,9 @@ func (s *Store) names(dir string) (out []string, err error) {
 			sub, err := s.names(name)
 			if err != nil {
 				return nil, err
+			}
+			if slices.Contains(sub, name+"/state") && !slices.Contains(sub, name+"/request.bin") {
+				return nil, fmt.Errorf("%w: %s has a state but no request", fencebroker.ErrIncident, name)
 			}
 			out = append(out, sub...)
 			continue

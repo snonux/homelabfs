@@ -156,7 +156,7 @@ type fakeExecutor struct {
 	mu    sync.Mutex
 	t     testing.TB
 	clock *fakeClock
-	store Getter
+	store Reader
 	vms   map[record.UUID]*vmState
 
 	stopCalls, observeCalls int
@@ -171,7 +171,7 @@ type fakeExecutor struct {
 	inventoryErr            error
 }
 
-func newExecutor(t testing.TB, clock *fakeClock, store Getter) *fakeExecutor {
+func newExecutor(t testing.TB, clock *fakeClock, store Reader) *fakeExecutor {
 	return &fakeExecutor{t: t, clock: clock, store: store, vms: map[record.UUID]*vmState{}, hostBoot: hostBoot, inventory: collateral()}
 }
 
