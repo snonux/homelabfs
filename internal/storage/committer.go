@@ -66,6 +66,16 @@ type commitJob struct {
 	// redo marks the one commit of a recovery (R8): C3 raises no floor
 	// for it and T2 does not run after it (I7).
 	redo bool
+	// guard writes the S6b guard keys with the record (Reuse on, S6b);
+	// closeEnd is the journal end of a clean stop (CloseClean), else 0.
+	guard    bool
+	closeEnd uint64
+	// dropRedo deletes the redo bucket with the redo commit's record
+	// (S6b, Lemma 5).
+	dropRedo bool
+	// lastRedo is the Meta value redo-unverified that the redo commit
+	// puts with its record (S6b commit 7, rule 4).
+	lastRedo []byte
 	// blocked are the holders that kept the floor at C3 (status).
 	blocked []Blocked
 	done    chan struct{}
@@ -124,7 +134,22 @@ func (l *layered) commitIndexAfter(job *commitJob, hook func(string), before fun
 			}
 		}
 		hook("commit-pages")
-		return w.Put(index.Meta, index.StateKey, raw)
+		if e := w.Put(index.Meta, index.StateKey, raw); e != nil {
+			return e
+		}
+		if job.dropRedo {
+			if e := w.Put(index.Meta, index.RedoUnverifiedKey, job.lastRedo); e != nil {
+				return e
+			}
+			if e := w.DeleteBucket(index.Redo); e != nil {
+				return e
+			}
+		}
+		if !job.guard {
+			return nil
+		}
+		// S6b: the guard goes with the record, in the same transaction.
+		return guardRecord(w, job.record, job.closeEnd)
 	})
 	if err != nil {
 		return err
@@ -242,6 +267,18 @@ func (s *Store) startCommit(clean bool) (*commitJob, error) {
 		job.record.Through, job.record.Applied, job.record.NextFloor = index.Mark{}, index.FrameRef{}, index.Mark{}
 	}
 	job.redo, s.redoCommit = s.redoCommit, false
+	job.dropRedo = job.redo && s.rd.bucket
+	if job.dropRedo {
+		v, err := s.lastRedoValue(job.record.Epoch)
+		if err != nil {
+			return nil, indexErr(err)
+		}
+		job.lastRedo = v
+	}
+	job.guard = s.config.Reuse && !s.s6a(context.Background())
+	if clean {
+		job.closeEnd = s.closeEnd
+	}
 	job.hook = s.hook()
 	job.hook("cut")
 	go s.runCommit(job)

@@ -55,9 +55,15 @@ const (
 
 // Layout is one index format version: its marker and its buckets. A reader
 // of one layout refuses a file of another (ErrVersion), unread.
+//
+// Optional (storage step S6b, m65) are buckets this layout knows but
+// neither creates nor requires: open accepts them when present, a Put
+// creates one, and DeleteBucket removes one. A reader of a layout without
+// them (S6a's V2) refuses a file holding one (ErrVersion), fail closed.
 type Layout struct {
 	Major, Minor uint16
 	Buckets      []string
+	Optional     []string
 }
 
 // V1 is HFSIDX 1.0, the S3 index (meta, sum).
@@ -65,7 +71,27 @@ var V1 = &Layout{Major: Major, Minor: Minor, Buckets: Buckets}
 
 // V2 is HFSIDX 2.0 (storage step S4b, decision P6): the V1 buckets plus the
 // catalog, ledger and derived buckets of design 4.1 and the orphan set.
-var V2 = &Layout{Major: 2, Minor: 0, Buckets: []string{Meta, Sum, Objects, Entries, Tombs, Pins, PinsByObject, Retired, Receipts, OperationIDs, Orphans}}
+//
+// Since S6b it has two optional buckets (no version change, plan Q5):
+// Redo, the durable L0 of a redo, and S6bOpen, the guard an S6b start
+// puts on a floored volume until its clean stop (plan section 2).
+var V2 = &Layout{Major: 2, Minor: 0, Buckets: []string{Meta, Sum, Objects, Entries, Tombs, Pins, PinsByObject, Retired, Receipts, OperationIDs, Orphans}, Optional: []string{Redo, S6bOpen}}
+
+// Optional buckets of V2 and the Meta keys of S6b (storage step S6b,
+// docs/design/Storage-core-S6b-plan.md section 2). The Meta keys are read
+// by key only and lie outside every digest, as StateKey does.
+const (
+	Redo    = "redo"
+	S6bOpen = "s6b-open"
+)
+
+var (
+	// S6bEpochKey in Meta: the epoch of the kept record when the guard was
+	// put; deleted with S6bOpen by a clean stop with an empty suffix.
+	S6bEpochKey = []byte("s6b-epoch")
+	// RedoUnverifiedKey in Meta: the last redo's count of accepted blocks.
+	RedoUnverifiedKey = []byte("redo-unverified")
+)
 
 func layoutOr(l *Layout) *Layout {
 	if l == nil {
@@ -95,6 +121,9 @@ type Writer interface {
 	Reader
 	Put(bucket string, key, value []byte) error
 	Delete(bucket string, key []byte) error
+	// DeleteBucket removes an optional bucket and every record in it; a
+	// missing one is no error. Any other bucket is refused (ErrBucket).
+	DeleteBucket(bucket string) error
 }
 
 // Index is one open index. View and Update may be called from several
@@ -143,7 +172,20 @@ func (l *Layout) knownBucket(name string) error {
 			return nil
 		}
 	}
+	if l.optional(name) {
+		return nil
+	}
 	return fmt.Errorf("%w: %q", ErrBucket, name)
+}
+
+// optional reports whether name is one of the layout's optional buckets.
+func (l *Layout) optional(name string) bool {
+	for _, b := range l.Optional {
+		if b == name {
+			return true
+		}
+	}
+	return false
 }
 
 // formatValue is the marker value: magic, major, minor.
