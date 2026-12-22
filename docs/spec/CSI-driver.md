@@ -8,7 +8,8 @@
 Part of [CSI](CSI.md), whose rules it implements. **Not in use:**
 `internal/csidriver` (Linux only, task `va5`) is a library that no command
 links; `TestNoCommandLinksTheDriver` checks that. It has never spoken to a
-kubelet, a real host API backend or a real NFS server, only to stand-ins.
+kubelet or a real NFS server, only to stand-ins; `TestDriverWalks` runs it over the
+daemon's real backend, in one process.
 
 It holds the CSI Identity, Controller and Node services. The Node asks its host
 through `csihostapi.Client` ([host API](CSI-host-api.md)) and mounts through
@@ -177,7 +178,9 @@ lost, unanswered and late requests of all four kinds, a `Stage` that runs across
 an authority change, guest faults, restarts of driver and daemon, and guest
 reboots. It checks after every step: no mount without
 a record and the claim; no success without a mount; no stage that kubelet has
-forgotten. At the end, once faults stop, no mount and no claim may be left. Seeds
+forgotten. At the end, once faults stop, no mount and no claim may be left. `TestDriverWalks` in
+`internal/csihost` runs the same walks over the daemon's real backend, one view per volume, and
+assumes the observer of VM processes that the daemon still lacks. Seeds
 are fixed, and each test stops after about 20 s. `HFS_CSI_WALKS=20000` searches
 longer, without that limit.
 
