@@ -1,4 +1,4 @@
-# NFS7 fill r7 (run `nfs7-20261222-r7`, 2026-12-22): W0 PASS, not yet run
+# NFS7 fill r7 (run `nfs7-20261222-r7`, 2026-12-22): W0 PASS, blocked in review, never run
 
 [Window plan](../../NFS7-window-plan.md) · [window r5](../20261218-nfs7-r5/README.md) ·
 [r6 undo](../20261219-nfs7-r6-undo/README.md) · [plan.json](plan.json) ·
@@ -8,6 +8,13 @@ Task a55. Base: main `6678aa75` (n65 merged: volume lock and dead-man fixes in
 `nfs7-serve.sh`) plus the tool changes made for this fill, below. Everything so
 far was read-only: no VM was started or stopped and nothing was written on f3,
 Rocky or f2.
+
+**Blocked, not to be run:** the second review found that f3's own firewall (pf)
+drops everything Rocky sends to 172.31.254.1: every pass rule names another
+interface, and only `lo0` is skipped (read again on f3 at review). W5c's first
+ping would have failed after both Rocky outages. f3's pf configuration is
+production and stays as it is; the next fill, r8, runs the server in a jail with
+its own network stack on the private bridge, which pf does not filter.
 
 ## Round 1 stopped, and the change
 
