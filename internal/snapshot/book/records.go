@@ -59,7 +59,7 @@ func (b *Book) Join(ctx context.Context, link Link) (*Records, error) {
 	if r.entries, err = b.Entries(ctx); err != nil {
 		return nil, err
 	}
-	return r, r.Settle(ctx)
+	return r, r.send(ctx, true)
 }
 
 // Entries implements barrier.Records.
@@ -107,7 +107,14 @@ func setOf(payload any) record.UUID {
 
 // Settle implements barrier.Records: it sends B, in order, what B does not
 // hold yet.
-func (r *Records) Settle(ctx context.Context) error {
+func (r *Records) Settle(ctx context.Context) error { return r.send(ctx, false) }
+
+// send tells B with every record how many exist. Within Join that is all of
+// them, because a new B with only a part of them must not serve without A.
+// Later B has everything that had an effect, and the records of a batch have
+// none before the whole batch is sent. So B counts only what it gets and can
+// serve if A dies within the batch.
+func (r *Records) send(ctx context.Context, joining bool) error {
 	items, count, err := r.book.list(ctx)
 	if err != nil {
 		return err
@@ -116,6 +123,9 @@ func (r *Records) Settle(ctx context.Context) error {
 		k := i.key()
 		if r.sent[k] {
 			continue
+		}
+		if !joining {
+			count = uint64(len(r.sent)) + 1
 		}
 		a, err := r.link.Ask(ctx, record.SnapshotAsk{Op: record.SnapshotStore, Index: count, Item: i.kind, Body: i.body})
 		if err != nil {

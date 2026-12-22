@@ -131,7 +131,7 @@ type BackupRelease struct {
 const (
 	// SnapshotFetch asks for the item at Index of what B holds.
 	SnapshotFetch uint8 = iota + 1
-	// SnapshotStore has B hold Body durably; Index is how many items A holds.
+	// SnapshotStore has B hold Body durably; Index is how many items B must hold to serve.
 	SnapshotStore
 	// SnapshotPermit asks B to permit the RELEASED payload Body: B records
 	// it durably only while it has not promised the authority away.

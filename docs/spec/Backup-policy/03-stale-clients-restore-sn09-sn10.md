@@ -390,9 +390,11 @@ closed, smallest scope); the owner may override.*
   records reach B with the next exchange. If B stays away before `HELD`, the
   phase deadline aborts; after the last hold-ack, `hold_ms` does, unless A has
   asked for the permit.
-- **Missing records.** Each store names how many records A holds. A pair that
-  together holds fewer than either was told of opens no service, and `Pins`
-  fails.
+- **Missing records.** During the exchange after an install each store names
+  how many records A holds. A pair that together holds fewer than either was
+  told of opens no service, and `Pins` fails. If A dies in the middle of that
+  exchange, B therefore waits for A or another node with all records. Later
+  stores count only what B gets, because the rest had no effect yet.
 - **Several sequencers.** The records of a set are linked by `Previous`, not
   by position. Two sequencers may both end a set in the same way. A set with
   two `CUT` records, or with `RELEASED` and `ABORTED`, opens no service. A

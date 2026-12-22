@@ -458,6 +458,21 @@ func TestPartialCopyFailsClosed(t *testing.T) {
 	wantEntries(t, next, 3)
 }
 
+// A dies for good in the middle of sending a batch. What B did not get had no
+// effect yet, so B goes on with C.
+func TestBGoesOnAfterAPartialBatch(t *testing.T) {
+	a, b, c := newNode(t, 1), newNode(t, 2), newNode(t, 3)
+	r, l := join(t, a, b)
+	held(t, r)
+	l.lose = func(record.SnapshotAsk) bool { l.down = true; return true }
+	if err := r.Settle(t.Context()); !errors.Is(err, errLost) {
+		t.Fatalf("interrupted batch: %v", err)
+	}
+	b.crash()
+	next, _ := join(t, b, c)
+	wantEntries(t, next, 1)
+}
+
 // The book refuses other volumes' records, other kinds and a second record at
 // a known position.
 func TestBookRefusesForeignItems(t *testing.T) {
