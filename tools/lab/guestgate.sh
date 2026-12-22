@@ -1,0 +1,668 @@
+#!/bin/bash
+# guestgate.sh (task tb5, for b55): the driver of the NFS guest gate G1-G10 on
+# the workstation. Rules: docs/lab/Guest-gate.md. How to run it, the undo of
+# every step and what a fault leaves behind: docs/lab/Guest-gate-run.md.
+#
+#   guestgate.sh plan    --run RUN --bin HOMELABFS --mount-bin GUESTGATE_MOUNT [--evidence DIR]
+#   guestgate.sh check   --run RUN                      read-only
+#   guestgate.sh prepare --run RUN [--apply]            server jail, private network, tools
+#   guestgate.sh run     --run RUN --gate Gn|all [--apply]
+#   guestgate.sh stop    --run RUN                      end after the running attempt
+#   guestgate.sh status  --run RUN                      read-only
+#   guestgate.sh cleanup --run RUN [--apply]            the undo, from every state
+#
+# Without --apply nothing is changed. The verdicts are guestgate_eval.py's.
+#
+# It sources nfs7-window.sh and uses its remote calls, plan check, memory
+# reading, hard-mount watchdog (watch, workload), pin marker and lifetime steps;
+# nfs7-serve.sh, nfs7-jail.sh, nfs7-rocky.sh and nfs7-client.sh run unchanged on
+# the hosts. What is different here, because of the five faults of REVIEW-7b5:
+#
+# - Rocky is never stopped or started. There is no such step: the functions that
+#   could do it are replaced by a refusal, and vms.sh is not even in the plan.
+# - One exclusive lock per workstation for every changing action, cleanup
+#   included. A second one refuses at once.
+# - Every remote call has a time limit and notices a dead connection in 30 s.
+# - Reads are tried three times; a changing call is never repeated blindly.
+# - With --apply the driver runs in its own session and writes its own log. The
+#   terminal only shows that log: Ctrl-C, a closed terminal or a broken pipe end
+#   the view, never the run. To end the run: guestgate.sh stop.
+#
+# Exit status: 0 done or PASS, 1 failed or FAIL, 2 refused, 3 PINNED, 4 stopped
+# before the end or INCONCLUSIVE.
+set -uo pipefail
+
+SELF=$(realpath "${BASH_SOURCE[0]}")
+# shellcheck source=nfs7-window.sh
+. "$(dirname "$SELF")/nfs7-window.sh" # its main runs only as a command
+
+EVAL=$LAB/guestgate_eval.py
+LIST=${GUESTGATE_PLACEHOLDERS:-$REPO/docs/lab/guest-gate-placeholders.json}
+LOCK=${GUESTGATE_LOCK:-/var/tmp/hfs-guest-lab.lock}
+CALL_S=${GUESTGATE_CALL_S:-150}  # one remote call; a workload has its own cap
+LOOK_S=${GUESTGATE_LOOK_S:-40}   # one call of the watchdog: status, heartbeat, fail
+RETRY_S=${GUESTGATE_RETRY_S:-5}  # between the three tries of a read
+MIN_AVAILABLE=$GIB               # with Rocky running, as W0 of the window
+TOOLS=(nfs7-net.sh nfs7-jail.sh nfs7-rocky.sh nfs7-serve.sh nfs7-client.sh nfs7-client.py nfs7-window.sh
+	guestgate.sh guestgate_eval.py guestgate-client.py guestgate-f3.sh guestgate-rocky.sh)
+GATE='' MOUNT_BIN='' STOP_ASKED=0
+G='' CASE='' NN='' D='' VOL='' WHY='' T0=0 NM_STAGED=0 PLANNED=''
+ACTS=()
+
+# --- no way to Rocky's power switch --------------------------------------------------
+
+for f in rocky_stop rocky_start rocky_start_projected rollback_all stop_window run_step w1b w2 w3 act; do
+	eval "$f() { die \"the guest gate never stops or starts a VM ($f)\"; }"
+done
+
+# --- remote calls: bounded, reads repeated --------------------------------------------
+
+KEEPALIVE=(-o ServerAliveInterval=10 -o ServerAliveCountMax=3)
+F3_PLAIN=("${F3[@]:1}") ROCKY_PLAIN=("${ROCKY[@]:1}")
+# remotes SECONDS: every later call to f3 and Rocky ends after SECONDS. timeout
+# puts ssh into its own process group, away from the terminal's signals.
+remotes() {
+	F3=(timeout -k 5 "$1" ssh "${KEEPALIVE[@]}" "${F3_PLAIN[@]}")
+	ROCKY=(timeout -k 5 "$1" ssh "${KEEPALIVE[@]}" "${ROCKY_PLAIN[@]}")
+}
+remotes "$CALL_S"
+
+# again CMD...: a read-only call, at most three times; only a complete answer
+# is printed.
+again() {
+	local i out
+	for i in 1 2 3; do
+		if out=$("$@"); then
+			printf '%s\n' "$out"
+			return 0
+		fi
+		[ "$i" = 3 ] || sleep "$RETRY_S"
+	done
+	return 1
+}
+eval "once_$(declare -f f3_snapshot)"
+f3_snapshot() { again once_f3_snapshot; }
+
+# joined BASE ADDITION: BASE without its last line, main "$@", then ADDITION:
+# the additions use the reviewed tool's own functions, not copies of them.
+joined() {
+	[ "$(tail -n 1 "$LAB/$1")" = 'main "$@"' ] || die "$1 does not end with main \"\$@\""
+	sed '$d' "$LAB/$1"
+	cat "$LAB/$2"
+}
+gate_f3() {
+	local args
+	args=$(safe_args "$1" --run "$RUN" "${@:2}") || exit 2
+	"${F3[@]}" "doas -n /bin/sh -s -- $args" < <(joined nfs7-serve.sh guestgate-f3.sh)
+}
+gate_rocky() {
+	local args
+	args=$(safe_args "$1" --run "$RUN" "${@:2}") || exit 2
+	"${ROCKY[@]}" "bash -s -- $args" < <(joined nfs7-client.sh guestgate-rocky.sh)
+}
+
+# serve: nfs7-serve.sh, and three planned actions for the window's watch():
+# kill9 (SIGKILL, then a new lifetime), restart9 (clean, new lifetime in the same
+# step) and gstop (stopped; refuse-all follows, by the watchdog or the dead-man).
+serve() {
+	local action=$1
+	shift
+	case $action in
+	kill9) gate_f3 kill9 "$@" && gate_f3 start "$@" ;;
+	restart9) gate_f3 stop --pin held --restart "$@" ;;
+	gstop) gate_f3 stop --pin held --g8 "$@" ;;
+	start | stop) gate_f3 "$action" "$@" ;;
+	status | heartbeat | fail)
+		local F3=("${F3[@]}")
+		F3[3]=$LOOK_S
+		f3_tool nfs7-serve.sh "$action" --run "$RUN" "$@"
+		;;
+	*) f3_tool nfs7-serve.sh "$action" --run "$RUN" "$@" ;;
+	esac
+}
+
+# client: nfs7-client.sh; a workload goes to the script that has it, to
+# nodemount's mount (--mnt n) or to the two pods, with its own time limit.
+client() {
+	[ "$1" = workload ] || { rocky_tool nfs7-client.sh "$1" --run "$RUN" "${@:2}"; return; }
+	shift
+	local args=() mnt='' ROCKY=("${ROCKY[@]}")
+	ROCKY[3]=${WL_LIMIT:-$CALL_S}
+	while [ "$1" != -- ]; do
+		if [ "$1" = --mnt ]; then mnt=$2; shift; else args+=("$1"); fi
+		shift
+	done
+	case $mnt:$2 in
+	n:*) gate_rocky workload-root "${args[@]}" "$@" ;;
+	*:pods) gate_rocky pods --mnt "$mnt" "${args[@]}" -- "$3" ;;
+	*) gate_rocky workload --mnt "$mnt" "${args[@]}" "$@" ;;
+	esac
+}
+
+# pin_state: clear only if f3 says that there is no marker, Rocky runs and its
+# pin-check read every namespace. No answer is held.
+pin_state() {
+	local marker
+	marker=$(again "${F3[@]}" 'if test -e /var/tmp/hfs-nfs7-PINNED; then echo yes; else echo no; fi' </dev/null 2>/dev/null) || marker=unread
+	if [ "$marker" = no ] && again rocky_tool nfs7-rocky.sh pin-check --run "$RUN" "${AF[@]}" >>"$E/pin-check.log" 2>&1; then
+		echo clear
+	else
+		echo held
+	fi
+}
+
+# --- arguments, plan, lock, session ------------------------------------------------------
+
+usage() {
+	sed -n '6,12p' "$SELF" >&2
+	exit 2
+}
+
+parse() {
+	ACTION=${1-}
+	[ $# -gt 0 ] && shift
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--apply) APPLY=1 AF=(--apply) ;;
+		--run | --gate | --evidence | --bin | --mount-bin)
+			[ $# -ge 2 ] || usage
+			case $1 in --run) RUN=$2 ;; --gate) GATE=$2 ;; --evidence) E=$2 ;; --bin) BIN=$2 ;; --mount-bin) MOUNT_BIN=$2 ;; esac
+			shift
+			;;
+		*) usage ;;
+		esac
+		shift
+	done
+	[[ $RUN =~ ^nfs7-([0-9]{8})-(r[0-9]{1,3})$ ]] || usage
+	E=${E:-$REPO/docs/lab/results/${BASH_REMATCH[1]}-guest-gate-${BASH_REMATCH[2]}}
+	[[ $GATE =~ ^(G[1-9]|G10|all)?$ ]] || usage
+}
+
+placeholders_ok() { python3 -B "$EVAL" placeholders "$1" || die "a placeholder is unset or wrong (above); no gate runs before that"; }
+
+# value NAME: a placeholder's value from the plan.
+value() { python3 -c 'import json,sys; print({e["name"]: e["value"] for e in json.load(open(sys.argv[1]))["placeholders"]}[sys.argv[2]])' "$E/plan.json" "$1"; }
+
+plan() {
+	local t
+	placeholders_ok "$LIST"
+	[ -f "$BIN" ] && [ -f "$MOUNT_BIN" ] || die "plan needs --bin (FreeBSD homelabfs) and --mount-bin (linux guestgate-mount)"
+	[ ! -e "$E/plan.json" ] || die "$E/plan.json exists: a run has one plan"
+	mkdir -p "$E"
+	{
+		for t in "${TOOLS[@]}"; do printf '%s %s\n' "$t" "$(sha_of "$LAB/$t")"; done
+		printf 'homelabfs %s\nguestgate-mount %s\n' "$(sha_of "$BIN")" "$(sha_of "$MOUNT_BIN")"
+	} | python3 -c '
+import json, sys
+arts = dict(l.split() for l in sys.stdin)
+json.dump({"run": sys.argv[1], "artifacts": arts, "placeholders": json.load(open(sys.argv[2]))["placeholders"]}, open(sys.argv[3], "w"), indent=1, sort_keys=True)' "$RUN" "$LIST" "$E/plan.json" ||
+		die "plan.json could not be written"
+	sha_of "$E/plan.json" >"$E/plan.sha256"
+	cp "$BIN" "$E/homelabfs.bin" && cp "$MOUNT_BIN" "$E/guestgate-mount.bin" || die "the binaries could not be copied"
+	gate_plan_ok
+	say "plan $E/plan.json sha256 $(cat "$E/plan.sha256")"
+}
+
+# gate_plan_ok: the window's plan_ok (plan, every tool and binary as reviewed),
+# the mount tool, the values, and the binary that passed the window.
+gate_plan_ok() {
+	plan_ok
+	placeholders_ok "$E/plan.json"
+	[ "$(sha_of "$E/guestgate-mount.bin")" = "$(plan_get artifacts guestgate-mount)" ] || die "guestgate-mount differs from the plan"
+	[ "$(plan_get run)" = "$RUN" ] || die "$E holds another run"
+	[ "$(value R8_RUN)" != "$RUN" ] || die "the gate takes its own run name, not the window's"
+	[ "$(value HOMELABFS_SHA256)" = "$(plan_get artifacts homelabfs)" ] || die "homelabfs is not the binary that passed the window (HOMELABFS_SHA256)"
+}
+
+take_lock() {
+	exec 9>>"$LOCK" || die "cannot open the lock $LOCK"
+	flock -n 9 || die "another driver holds $LOCK: $(tail -n 1 "$LOCK" 2>/dev/null)"
+	printf '%s pid %s %s %s\n' "$(stamp)" "$$" "$RUN" "$ACTION" >&9
+}
+
+# detach ARGS...: run this action again in its own session with its own log,
+# and show that log until it ends. Nothing that happens to the terminal reaches it.
+detach() {
+	local log=$E/guestgate.log pid view from rc
+	mkdir -p "$E" && touch "$log" || die "no log in $E"
+	from=$(($(wc -l <"$log") + 1))
+	GUESTGATE_INNER=1 setsid bash "$SELF" "$@" </dev/null >>"$log" 2>&1 &
+	pid=$!
+	tail -n "+$from" -s 0.2 -f --pid="$pid" "$log" &
+	view=$!
+	# shellcheck disable=SC2064 # the values of now
+	trap "kill $view 2>/dev/null; echo 'only this view ended; the run goes on (driver $pid, log $log). End it with: guestgate.sh stop --run $RUN' 2>/dev/null; exit 130" INT TERM HUP PIPE
+	wait "$pid"
+	rc=$?
+	wait "$view" 2>/dev/null
+	return "$rc"
+}
+
+stop_asked() { [ "$STOP_ASKED" = 1 ] || [ -e "$E/STOP" ]; }
+
+# --- admission: read again directly before every attempt -------------------------------------
+
+# rocky_runs SNAP: Rocky is the only VM that is not stopped.
+only_rocky_runs() {
+	local vm
+	case $(snap_section "$1" 'vm list' | awk '$1 == "rocky"') in *Running*) ;; *) say "admission: Rocky does not run"; return 1 ;; esac
+	for vm in freebsd hfs-test0 hfs-test1 hfs-test2; do
+		[ "$(vm_state_of "$1" "$vm")" = Stopped ] || { say "admission: $vm is not stopped"; return 1; }
+	done
+	vm=$(foreign_running "$1" | tr '\n' ' ')
+	[ -z "$vm" ] || { say "admission: VM ${vm% } runs; it is not this run's to stop"; return 1; }
+	[ "$(snap_section "$1" vmm)" = rocky ] || { say "admission: vmm contexts other than Rocky's"; return 1; }
+}
+
+admit() {
+	local snap=$E/admission.txt avail
+	f3_snapshot >"$snap" || { say "admission: f3 was not read"; return 1; }
+	only_rocky_runs "$snap" || return 1
+	[ -n "$(snap_section "$snap" swap)" ] && [ "$(swap_used "$snap")" = 0 ] || { say "admission: swap is in use or was not read"; return 1; }
+	[ -z "$(snap_section "$snap" daemons)" ] || { say "admission: an nfs-serve or hfs-zq3 process runs"; return 1; }
+	avail=$(mem_available "$snap") || { say "admission: memory was not read"; return 1; }
+	[ "$avail" -ge "$MIN_AVAILABLE" ] || { say "admission: $avail bytes available, 1 GiB needed"; return 1; }
+	[ "$(pin_state)" = clear ] || { say "admission: a mount from the server is left, or could not be ruled out"; return 1; }
+	say "admission: Rocky alone runs, swap 0, $avail bytes available, no mount left"
+}
+
+check() {
+	local rc=0 k
+	admit || rc=1
+	# shellcheck disable=SC2016 # awk's own field
+	again "${F3[@]}" 'ifconfig vm-hfsnfs >/dev/null && ! jls -j hfsnfs7 jid >/dev/null 2>&1 && df -k /var/tmp | awk "NR == 2 {exit \$4 < 8388608}"' </dev/null ||
+		{ [ "$(state_of prepare)" = passed ] || { say "check: f3 has no switch vm-hfsnfs, still has a jail hfsnfs7, or less than 8 GiB in /var/tmp"; rc=1; }; }
+	again gate_rocky facts >"$E/check-facts.json" || { say "check: Rocky's facts were not read"; return 1; }
+	k=$(python3 -c 'import json,sys; f=json.load(open(sys.argv[1])); print(f["kernel"], f["selinux"])' "$E/check-facts.json" 2>/dev/null)
+	[ "$k" = "$(value KERNEL) Enforcing" ] || { say "check: Rocky has '$k', planned '$(value KERNEL) Enforcing'"; rc=1; }
+	[ "$rc" = 0 ] && say "PASS check" || say "STOP check: nothing was changed"
+	return "$rc"
+}
+
+# --- prepare and its undo ------------------------------------------------------------------------
+
+step() {
+	local name=$1 rc=0
+	shift
+	journal "intent $name"
+	"$@" || rc=$?
+	journal "result $name rc=$rc"
+	[ "$rc" = 0 ] || say "STOP $name (rc $rc)"
+	return "$rc"
+}
+
+stage_gate() {
+	local dir=/var/tmp/hfs-nfs7-$RUN/bin
+	if [ "$APPLY" = 0 ]; then
+		say "+ stage guestgate-client.py and guestgate-mount into rocky:$dir"
+	else
+		"${ROCKY[@]}" "umask 077; cat >$dir/guestgate-client.py" <"$LAB/guestgate-client.py" || return 1
+		"${ROCKY[@]}" "umask 077; cat >$dir/guestgate-mount && chmod 0700 $dir/guestgate-mount" <"$E/guestgate-mount.bin" || return 1
+	fi
+	gate_rocky staged "${AF[@]}" -- "$(plan_get artifacts guestgate-client.py)" "$(plan_get artifacts guestgate-mount)"
+}
+
+# prepare: from the window's end state (W9: switch and private NIC stay, no
+# jail, no connection). The jail comes first: it touches Rocky in no way.
+prepare() {
+	STEP=prepare
+	[ "$(state_of prepare)" = none ] || die "prepare ran already ($(state_of prepare)); cleanup first, then a new run name"
+	check || return 1
+	state_set prepare started
+	step stage-f3 stage_f3 &&
+		step jail f3_tool nfs7-jail.sh apply --run "$RUN" "${AF[@]}" &&
+		step net rocky_tool nfs7-rocky.sh prep-net --run "$RUN" "${AF[@]}" &&
+		step stage-rocky stage_rocky &&
+		step stage-gate stage_gate || {
+		state_set prepare failed
+		say "RESULT STOP prepare: Rocky runs as before; undo with: guestgate.sh cleanup --run $RUN --apply"
+		return 1
+	}
+	state_set prepare passed
+	say "RESULT PASS prepare"
+}
+
+# cleanup: the undo, from every state and any number of times. The pin decides
+# first; then every step is tried, whatever the one before gave.
+cleanup() {
+	local v rc=0
+	STEP=cleanup
+	[ "$(pin_state)" = clear ] || { pinned; return 3; }
+	f3_tool nfs7-serve.sh pin --run "$RUN" --clear "${AF[@]}" || rc=1
+	for v in $(volumes); do step "stop-$v" serve stop --name "$v" --pin clear "${AF[@]}" || rc=1; done
+	if journaled stage-rocky; then step ns-down client ns-down "${AF[@]}" || rc=1; fi
+	if journaled net; then step net-rollback rocky_tool nfs7-rocky.sh rollback --run "$RUN" "${AF[@]}" || rc=1; fi
+	for v in $(volumes); do serve cleanup --name "$v" --pin clear "${AF[@]}" || say "volume $v is kept"; done
+	if journaled jail; then step jail-rollback f3_tool nfs7-jail.sh rollback --run "$RUN" --pin-clear "${AF[@]}" || rc=1; fi
+	[ "$rc" = 0 ] && say "RESULT PASS cleanup: Rocky runs, no jail, no connection; switch, private NIC and nfs-utils stay as after the window" ||
+		say "RESULT STOP cleanup: something is left (above); Rocky runs; cleanup can run again"
+	return "$rc"
+}
+
+pinned() {
+	mark_pinned
+	say "RESULT PINNED $RUN: Rocky runs and must not be stopped; server and network stay. Look at: guestgate.sh status --run $RUN"
+}
+
+# --- the parts of an attempt ------------------------------------------------------------------------
+
+# cap FILE CMD...: the command's output is evidence FILE of the attempt.
+cap() {
+	local f=$D/$1
+	shift
+	[ "$APPLY" = 1 ] || { "$@"; return; }
+	"$@" >>"$f" 2>&1
+}
+why() { WHY=${WHY:-$1}; say "$G $CASE-$NN: $1"; return "${2:-1}"; }
+beat() { serve heartbeat --name "$VOL" "${AF[@]}" >/dev/null 2>&1 || true; }
+
+wl_done() { [ "$APPLY" = 0 ] || [ -n "$(result_of "$1")" ] || grep -q '^POD ' "$D/$1.out"; }
+
+# wl NAME CAP WD MNT OTHER [N ACTION] -- ARGS: one watched workload. Its verdict
+# is the evaluator's; this is 0 if it ran to its end as planned, 3 if it pins.
+wl() {
+	local name=$1 action='' rc=0
+	if [ "$APPLY" = 0 ]; then # nothing is written: a directory would count as an attempt
+		local mnt=$4 other=$5
+		shift 5
+		while [ "$1" != -- ]; do shift; done
+		client workload --mnt "$mnt" ${other:+--other "$other"} "$@"
+		return
+	fi
+	[ "$6" = -- ] || action=$7
+	WL_LIMIT=$(($2 + $3 + 120))
+	WD_ACTED=none PLANNED_AT=0 W_PINNED=0
+	workload "$name" "$VOL" "${@:2}" || rc=$?
+	WL_LIMIT=''
+	ACTS+=("$name=$WD_ACTED")
+	[ -z "$action" ] || PLANNED="$action $PLANNED_AT"
+	[ "$W_PINNED" = 0 ] || why "$name does not end; its mount is kept" 3 || return
+	[ -z "$action" ] || [ "$PLANNED_AT" != 0 ] || why "$name ended before the planned $action" || return
+	case $WD_ACTED in none | nodaemon) ;; *) why "the watchdog acted during $name: $WD_ACTED"; return ;; esac
+	wl_done "$name" || why "$name gave no result (rc $rc)"
+}
+
+up() { cap server.txt life "$VOL" || why "the daemon did not start"; }
+on() { beat; cap mount.txt mnt "$1" p2 || why "mount $1 failed"; }
+off() { beat; cap umount.txt umnt "$1" || why "umount $1 failed" 3; }
+# dropped: the kernel holds nothing of the export any more; before any stop.
+dropped() { beat; cap nfsfs.txt gate_rocky superblock "${AF[@]}" -- 60 || why "the kernel still holds the export after 60 s" 3; }
+again_on() { off "$1" && dropped && on "$1"; } # a new mount: no page cache
+
+# made VOL: the volume exists; journaled first, so cleanup finds it.
+made() {
+	! grep -q " result vol $VOL made\$" "$E/journal" 2>/dev/null || return 0
+	journal "intent vol $VOL"
+	cap server.txt serve volume-init --name "$VOL" --bin-sha "$(plan_get artifacts homelabfs)" "${AF[@]}" || why "volume-init failed" || return
+	journal "result vol $VOL made"
+}
+
+# planned_log FILE: what the planned action printed, as evidence FILE.
+planned_log() { [ "$APPLY" = 0 ] || cp "$D/drill-actions.log" "$D/$1"; }
+
+# settle: whatever happened, nothing is mounted and no daemon runs, or pinned
+# (3). What is found here decides, not a call before that gave no answer: umount
+# reads the mounts first, so each is tried a second time.
+settle() {
+	local m rc=0
+	if [ "$NM_STAGED" = 1 ]; then nm_off || nm_off || rc=3; fi
+	for m in b a; do off "$m" || off "$m" || rc=3; done
+	[ "$rc" = 0 ] && { dropped || dropped; } || return 3
+	cap server.txt stop_clean "$VOL" || { [ $? != 3 ] || return 3; why "the daemon did not stop cleanly"; }
+}
+
+# A planned action comes at a poll of the watchdog, so its workload lasts 30 s: with
+# polls of 5 s and calls of 2 s it is in time also if it is one poll late.
+
+# --- the cases --------------------------------------------------------------------------------------------
+
+# slow_cap N: 60 s and twice N operations of the slowest time in the window.
+slow_cap() { python3 -c 'import sys; print(int(min(3600, 60 + 2 * int(sys.argv[1]) * float(sys.argv[2]) / 1000)))' "$1" "$(value OP_SLOWEST_MS)"; }
+
+one() { up && on a && wl "$@" && off a; } # one workload on one mount
+
+g1_mount() { one basic 120 "$WATCHDOG" a '' -- basic --total 67108864; }
+g2_ids() { one ids 120 "$WATCHDOG" a '' -- ids; }
+g3_kill() {
+	up && on a && wl acks 300 "$WATCHDOG" a '' 12 kill9 -- acks --count 150 --interval 0.2 && planned_log kill.txt &&
+		again_on a && wl check 120 "$WATCHDOG" a '' -- acks-check && off a
+}
+g4_names() {
+	up && on a && wl names "$(slow_cap 4000)" "$WATCHDOG" a '' -- names &&
+		again_on a && wl fresh 120 "$WATCHDOG" a '' -- names-check && off a
+}
+g4_fill() {
+	local made=0
+	up && on a && wl fill "$(slow_cap "$2")" "$WATCHDOG" a '' -- fill --kind "$1" && off a && dropped || return
+	cap restart.txt stop_clean "$VOL" && cap restart.txt life "$VOL" || why "the exhausted volume did not restart" || return
+	[ "$APPLY" = 0 ] || made=$(result_field fill made)
+	on a && wl check "$(slow_cap 1200)" "$WATCHDOG" a '' -- fill-check --kind "$1" --made "$made" && off a
+}
+g4_objects() { g4_fill objects 4200; }
+g4_payload() { g4_fill payload 1400; }
+g4_journal() { g4_fill journal 5500; }
+g5_mmap() { up && on a && on b && wl mmap 600 "$WATCHDOG" a b -- mmap && off b && off a; }
+g6_locks() { one locks 120 "$WATCHDOG" a '' -- locks; }
+g7_pods() {
+	up || return
+	cap mount.txt gate_rocky mount-context --mnt a "${AF[@]}" || why "the mount with an SELinux context failed" || return
+	wl pods 300 "$WATCHDOG" a '' -- pods "$(value G7_IMAGE)" && off a || return
+	cap avc.txt again gate_rocky avc "${AF[@]}" -- "$T0" || why "the audit log was not read"
+}
+g8_open() {
+	up && on a && wl acks 300 "$WATCHDOG" a '' 12 restart9 -- acks --count 150 --interval 0.2 && planned_log restart.txt &&
+		again_on a && wl check 120 "$WATCHDOG" a '' -- acks-check && off a
+}
+
+# nm_call OP ARGS...: guestgate-mount with this attempt's stage. The authority is the
+# daemon's lifetime, which nfs7-serve.sh numbers and never uses twice.
+nm_call() {
+	local life
+	life=$(serve status --name "$VOL" | awk '$1 == "LIFETIME" {print $2}')
+	[[ $life =~ ^life-[0-9]+$ ]] || [ "$APPLY" = 0 ] || return 1
+	gate_rocky nm "${AF[@]}" -- "$1" --volume "$VOL" --stage "$((10#$NN))" --authority "$VOL/${life:-life-0}" "${@:2}"
+}
+nm_off() {
+	local rc=0
+	beat
+	cap nm.txt nm_call umount --stop "$NM_STOP" --wait 60s || rc=$?
+	[ "$APPLY" = 0 ] || again gate_rocky nm-record -- "$((10#$NN))" >"$D/record.json" 2>>"$D/nm.txt" || why "nodemount's record was not read"
+	[ "$rc" != 0 ] || NM_STAGED=0
+	return "$rc"
+}
+
+# g8_umount KIND: write, end the daemon (KIND), new lifetime, umount by nodemount.
+g8_umount() {
+	local id=''
+	NM_STOP=unknown
+	up && on a && wl root-id 120 "$WATCHDOG" a '' -- root-id && off a && dropped || return
+	[ "$APPLY" = 0 ] || id=$(result_field root-id inode)
+	[ "$APPLY" = 0 ] || [[ $id =~ ^[1-9][0-9]*$ ]] || why "the volume's root inode was not read" || return
+	NM_STAGED=1
+	cap nm.txt nm_call stage --stop unknown --file-id "${id:-1}" || why "nodemount did not mount" || return
+	wl acks 300 "$WATCHDOG" n '' -- acks --count 20 --tag "-$NN" || return
+	NM_STOP=$1
+	case $1 in
+	clean) cap restart.txt serve restart9 --name "$VOL" "${AF[@]}" ;;
+	killed) cap kill.txt serve kill9 --name "$VOL" "${AF[@]}" ;;
+	esac || why "the restart failed" || return
+	nm_off || why "nodemount did not unmount: the mount is kept" 3 || return
+	dropped && on a && wl check 120 "$WATCHDOG" a '' -- acks-check --tag "-$NN" && off a
+}
+g8_clean() { g8_umount clean; }
+g8_killed() { g8_umount killed; }
+
+g9_checks() { # on the old mount, then on a new one
+	wl check 900 300 a '' -- sqlite-check && again_on a && wl fresh 900 300 a '' -- sqlite-check && off a
+}
+g9_between() {
+	up && on a && wl sqlite 900 300 a '' -- sqlite-paced --interval 0.05 || return
+	cap restart.txt serve restart9 --name "$VOL" "${AF[@]}" || why "the restart failed" || return
+	g9_checks
+}
+g9_during() { up && on a && wl sqlite 900 300 a '' 15 restart9 -- sqlite-paced --interval 0.6 && planned_log restart.txt && g9_checks; }
+g9_killed() { up && on a && wl sqlite 900 300 a '' 15 kill9 -- sqlite-paced --interval 0.6 && planned_log kill.txt && g9_checks; }
+
+g10_dead() {
+	cap below.txt gate_rocky below --mnt a "${AF[@]}" -- before || why "the directory below was not marked" || return
+	up && on a && wl acks 300 "$WATCHDOG" a '' 12 "$1" -- acks --count 400 --interval 0.2 --until-error && off a || return
+	cap below.txt gate_rocky below --mnt a "${AF[@]}" -- after || why "the directory below was not read" || return
+	dropped && cap server.txt stop_clean "$VOL" || why "the dead daemon did not stop" || return
+	up && on a && wl check 120 "$WATCHDOG" a '' -- acks-check && off a
+}
+g10_revoked() { g10_dead fail; }
+g10_stopped() { g10_dead gstop; }
+
+# --- one attempt, one gate ------------------------------------------------------------------------------------
+
+# frame RC: attempt.json. Written at the start without an end, so an attempt that
+# is cut short stays visible and is inconclusive.
+frame() {
+	python3 - "$D/attempt.json" "$RUN" "$G" "$CASE-$NN" "$(stamp)" "${1-}" "$WHY" "$PLANNED" "${ACTS[@]}" <<'PY'
+import json, os, sys
+path, run, gate, name, now, rc, why, planned = sys.argv[1:9]
+j = json.load(open(path)) if os.path.exists(path) else {'format': 1, 'run': run, 'gate': gate, 'attempt': name, 'started': now}
+if rc:
+    action, _, at = planned.partition(' ')
+    j.update(ended=now, rc=int(rc), why=why, acted=dict(a.split('=', 1) for a in sys.argv[9:]), planned={'action': action, 'at': int(at)} if action else {})
+with open(path + '.new', 'w') as f:
+    json.dump(j, f, sort_keys=True)
+    f.flush()
+    os.fsync(f.fileno())
+os.replace(path + '.new', path)
+PY
+}
+
+seal() { (cd "$D" && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort | xargs sha256sum -- >"$D/SHA256SUMS"); }
+
+volume_of() {
+	case $G-$CASE in G8-clean | G8-killed) echo "${G,,}-$CASE" ;; *) echo "${G,,}-$CASE-$NN" ;; esac
+}
+
+# attempt CASE NN: 0 it ended (whatever its verdict), 3 pinned, 4 not started.
+attempt() {
+	local rc=0 quiet=0
+	CASE=$1 NN=$2 WHY='' PLANNED='' NM_STAGED=0 ACTS=()
+	STEP=$G/$CASE-$NN D=$E/$G/$CASE-$NN
+	VOL=$(volume_of)
+	say "== $G $CASE-$NN $(stamp) volume $VOL"
+	if [ "$APPLY" = 0 ]; then
+		made && "${G,,}_$CASE" && settle
+		return
+	fi
+	admit || { say "$G $CASE-$NN was not started"; return 4; }
+	T0=$(again "${ROCKY[@]}" 'date +%s' </dev/null) && [[ $T0 =~ ^[0-9]+$ ]] || { say "Rocky's clock was not read; $G $CASE-$NN was not started"; return 4; }
+	mkdir -p "$E/$G" && mkdir "$D" && frame || { say "no evidence directory $D"; return 4; }
+	journal "intent attempt $STEP"
+	again gate_rocky facts >"$D/facts-before.json" || true
+	made && "${G,,}_$CASE" || rc=$?
+	settle || quiet=$?
+	[ "$rc" != 3 ] || rc=1
+	[ "$quiet" = 0 ] || rc=$quiet
+	again gate_rocky facts >"$D/facts-after.json" || true
+	again gate_rocky kernlog -- "$T0" >"$D/kernel.log" || true
+	frame "$rc"
+	seal
+	journal "result attempt $STEP rc=$rc"
+	verdict
+	[ "$rc" != 3 ] || { pinned; return 3; }
+}
+
+# verdict: the evaluator's word; a passed attempt's own volume is removed.
+verdict() {
+	local out v=failed rc=0
+	out=$(python3 -B "$EVAL" attempt "$E" "$G" "$CASE-$NN") || rc=$?
+	say "VERDICT $G $CASE-$NN $([ "$rc" = 0 ] && echo PASS || { [ "$rc" = 1 ] && echo FAIL || echo INCONCLUSIVE; }): $out"
+	[ "$rc" != 0 ] || v=passed
+	case $VOL-$v in
+	g8-clean-passed | g8-killed-passed) return 0 ;; # the next attempt uses it
+	esac
+	if [ "$v" = passed ]; then drop_volume "$VOL"; else serve mark --name "$VOL" --failed "${AF[@]}" >/dev/null || true; fi
+}
+# drop_volume VOL: a passed volume goes; one that is marked failed is refused there.
+drop_volume() {
+	serve mark --name "$1" --passed "${AF[@]}" >/dev/null || true
+	serve cleanup --name "$1" --pin clear "${AF[@]}" >/dev/null || say "volume $1 is kept"
+}
+
+gate() {
+	local next rc c
+	G=$1
+	if [ "$APPLY" = 0 ]; then
+		for c in $(python3 -B "$EVAL" table | awk -v g="$G" '$1 == g {print $2}'); do attempt "$c" 01 || return; done
+		return 0
+	fi
+	while :; do
+		! stop_asked || { say "RESULT STOPPED before the next attempt of $G; nothing is mounted, Rocky runs"; return 4; }
+		next=$(python3 -B "$EVAL" next "$E" "$G") || { say "the evaluator gave no next step: $next"; return 4; }
+		case $next in
+		'DONE PASS')
+			[ "$G" != G8 ] || for c in g8-clean g8-killed; do drop_volume "$c"; done
+			say "RESULT $G PASS"
+			return 0
+			;;
+		'DONE FAIL') say "RESULT $G FAIL"; return 1 ;;
+		'DONE '*) say "RESULT $G INCONCLUSIVE"; return 4 ;;
+		RUN\ *) read -r _ c rc <<<"$next"; attempt "$c" "$rc" || return ;;
+		*) say "unknown next step: $next"; return 4 ;;
+		esac
+	done
+}
+
+run_gates() {
+	local g rc=0 r list=(G1 G2 G3 G4 G5 G6 G7 G8 G9 G10)
+	[ -n "$GATE" ] || usage
+	[ "$GATE" = all ] || list=("$GATE")
+	[ "$APPLY" = 0 ] || [ "$(state_of prepare)" = passed ] || die "prepare has not passed ($(state_of prepare))"
+	rm -f "$E/STOP"
+	for g in "${list[@]}"; do
+		r=0
+		gate "$g" || r=$?
+		case $r in
+		0) ;;
+		# One gate's failure does not hide the others; every attempt starts from
+		# a new volume and a new admission. Pinned, stopped or refused ends it.
+		1) rc=1 ;;
+		4) [ "$rc" != 0 ] || rc=4; ! stop_asked && gate_was_judged "$g" || return "$rc" ;;
+		*) return "$r" ;;
+		esac
+	done
+	return "$rc"
+}
+# gate_was_judged G: G ended INCONCLUSIVE by its rules, not by an admission.
+gate_was_judged() { [ "$(python3 -B "$EVAL" next "$E" "$1")" = 'DONE INCONCLUSIVE' ]; }
+
+status() {
+	say "lock $LOCK: $(flock -n "$LOCK" true 2>/dev/null && echo free || echo "held, $(tail -n 1 "$LOCK" 2>/dev/null)")"
+	[ ! -e "$E/STOP" ] || say "a stop was asked for"
+	tail -n 5 "$E/journal" 2>/dev/null
+	say "mounts from the server on Rocky: $(pin_state)"
+	python3 -B "$EVAL" evaluate "$E"
+	return 0
+}
+
+locked() {
+	take_lock
+	trap 'STOP_ASKED=1' TERM
+	"$@"
+}
+
+gate_main() {
+	parse "$@"
+	case $ACTION in
+	plan) plan; return ;;
+	check | status | prepare | run | cleanup | stop) gate_plan_ok ;;
+	*) usage ;;
+	esac
+	case $ACTION in
+	stop) : >"$E/STOP" && say "the run ends after the attempt that is running"; return ;;
+	check | status) "$ACTION"; return ;;
+	esac
+	if [ "$APPLY" = 1 ] && [ -z "${GUESTGATE_INNER:-}" ]; then detach "$@"; return; fi
+	case $ACTION in
+	prepare | cleanup) locked "$ACTION" ;;
+	run) locked run_gates ;;
+	esac
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then gate_main "$@"; fi

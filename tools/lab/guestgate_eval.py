@@ -304,7 +304,42 @@ def check_acks(a, writer, reader, both=True):
     a.rule(not lost, '%d of %d acknowledged records are lost or changed, first %s' % (len(lost), len(acks), lost[:1]))
     a.facts['acknowledged'], a.facts['read_back'] = len(acks), len(have)
     a.facts['slowest_ms'] = w.get('slowest_ms')
+    from_server(a, reader, len(have) * RECORD)
     return w, acks
+
+
+def counters(a, name):
+    """(READ calls, listing calls, bytes read from the server) of the one mount
+    in NAME.mountstats, which the driver saved right after workload NAME."""
+    name += '.mountstats'
+    text = a.text(name)
+    mounts = text.count('device %s:/ ' % SERVER)
+    if mounts != 1:
+        raise Gap('%s shows %d mounts of the server, not one' % (name, mounts))
+    calls = {k: int(v) for k, v in re.findall(r'^\s+([A-Z]+): (\d+) \d+ ', text, re.M)}
+    moved = re.findall(r'^\s+bytes:\s+((?:\d+ ){8})', text, re.M)
+    if len(moved) != 1 or not {'READ', 'READDIR', 'READDIRPLUS', 'COMMIT'} <= set(calls):  # COMMIT is the last line
+        raise Gap('%s was not read to its end' % name)
+    return calls['READ'], calls['READDIR'] + calls['READDIRPLUS'], int(moved[0].split()[4])
+
+
+def from_server(a, name, size=1, since=None, listing=False):
+    """Finding of window r8 (W7): the read after a restart was answered by the
+    client's page cache, with READ 0. What workload NAME saw counts only if the
+    kernel asked the server: at least one READ and `size` bytes, or a listing
+    call. `since` is an earlier workload on the same mount, whose counts are
+    taken off; a new mount starts at zero."""
+    reads, lists, got = counters(a, name)
+    if since:
+        r, l, g = counters(a, since)
+        reads, lists, got = reads - r, lists - l, got - g
+        if min(reads, lists, got) < 0:
+            raise Gap('%s.mountstats has fewer than before (%s): another mount' % (name, since))
+    a.facts['%s_reads' % name] = lists if listing else reads
+    if listing:
+        a.need(lists > 0, '%s: no READDIR call; the names came from the page cache' % name)
+    else:
+        a.need(reads > 0 and got >= size, '%s: %d READ calls, %d of %d bytes from the server; the rest came from the page cache' % (name, reads, got, size))
 
 
 def check_killed(a, name='kill.txt'):
@@ -408,6 +443,7 @@ def g4(a):
         a.rule(flag(r, 'links_ok', 'names'), 'a hard link has another inode, count or content')
         a.rule(flag(r, 'data_ok', 'names'), 'a renamed file has other content')
         _, fresh = check_listing(a, 'fresh', 'names-check')
+        a.part(lambda: from_server(a, 'fresh', listing=True))
         a.need(fresh[0]['expected'] == steps[-1]['expected'], 'the fresh mount was compared with another set')
         return
     r = a.result('fill', 'fill')
@@ -421,6 +457,7 @@ def g4(a):
     restarted(a)
     if a.fails:
         return
+    a.part(lambda: from_server(a, 'check', {'payload': made << 20, 'journal': 1 << 20}.get(a.case, 0), listing=a.case == 'objects'))
     c = workload(a, 'check', 'fill-check')
     found = number(c, 'found', 0, 10**5, 'check', whole=True)
     a.rule(found == made, '%d of %d acknowledged %s are there after the restart' % (found, made, a.case))
@@ -531,14 +568,17 @@ def g9(a):
     a.need(w.get('rows') == 500, 'sqlite did not write 500 rows')
     a.part(check_killed if a.case == 'killed' else restarted, a)
     for name in ('check', 'fresh'):  # the old mount after the restart, then a new one
-        c = a.result(name, 'sqlite')
+        a.part(lambda n=name: from_server(a, n, since='sqlite' if n == 'check' else None))
+        c = a.result(name, 'sqlite-check')
         if 'integrity' not in c and c.get('error'):
             a.rule(False, '%s: %s' % (name, c['error']))
             continue
-        if not isinstance(c.get('integrity'), str) or 'rows' not in c:
-            raise Gap('%s: no integrity check' % name)
-        a.rule(c['integrity'] == 'ok', '%s: integrity_check says %s' % (name, c['integrity']))
-        a.rule(c['rows'] == 500, '%s: %s of 500 rows' % (name, c['rows']))
+        # In place, and the server's own bytes, read with O_DIRECT.
+        for way in ('', 'direct_'):
+            if not isinstance(c.get(way + 'integrity'), str) or way + 'rows' not in c:
+                raise Gap('%s: no integrity check (%sintegrity)' % (name, way))
+            a.rule(c[way + 'integrity'] == 'ok', '%s: %sintegrity_check says %s' % (name, way, c[way + 'integrity']))
+            a.rule(c[way + 'rows'] == 500, '%s: %srows %s of 500 rows' % (name, way, c[way + 'rows']))
 
 
 PROBES = ('write-open-file', 'create', 'list', 'open-below', 'write-new')

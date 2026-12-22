@@ -8,6 +8,6 @@
   {"name": "HOMELABFS_SHA256", "value": null, "from": "artifacts.homelabfs in that window's plan.json: the gate runs the same binary"},
   {"name": "MSYNC_LIMIT_MS", "value": null, "from": "G5's stated time: 3 x the largest msync_ms of W8/p2/b/mmap.out, at most 60000"},
   {"name": "OP_SLOWEST_MS", "value": null, "from": "the largest time of a PROGRESS line in W8/p2/a/put.out and W8/p2/e/rename.out; sets the time caps of G4"},
-  {"name": "G7_IMAGE", "value": null, "from": "full ID of a container image with sh, dd, sync, sha256sum and od that is in Rocky's podman store (podman images --no-trunc); nothing is pulled"}
+  {"name": "G7_IMAGE", "value": null, "from": "full ID of a container image with sh, cat, date, dd, mv, sleep and tr that is in Rocky's podman store (podman images --no-trunc); nothing is pulled"}
  ]
 }

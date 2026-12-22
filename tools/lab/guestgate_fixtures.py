@@ -54,6 +54,18 @@ def record(stop, **wait):
             'port': 32049, 'read_only': False, 'file_id': 7, 'boot_id': FACTS['boot_id'], 'phase': 'unmounted', 'mounts': 1, 'waits': [w]}
 
 
+OPS = ('NULL GETATTR SETATTR LOOKUP ACCESS READLINK READ WRITE CREATE MKDIR SYMLINK MKNOD REMOVE RMDIR RENAME LINK READDIR READDIRPLUS '
+       'FSSTAT FSINFO PATHCONF COMMIT').split()
+
+
+def mountstats(read=0, server=0, **ops):
+    """/proc/PID/mountstats of one mount, in the layout of window r8 (W7)."""
+    ops = dict({'NULL': 1, 'GETATTR': 2, 'READ': read}, **ops)
+    return ('device 172.31.254.1:/ mounted on /var/tmp/hfs-nfs7-%s/mnt-a with fstype nfs statvers=1.1\n\topts:\trw,vers=3,hard\n\tage:\t6\n'
+            '\tevents:\t0 0 0 1 1 \n\tbytes:\t0 0 %d 0 %d 0 0 0 \n\tRPC iostats version: 1.1  p/v: 100003/3 (nfs)\n\tper-op statistics\n' % (RUN, server, server)
+            + ''.join('%12s: %d %d 0 0 0 0 0 0 0\n' % (n, ops.get(n, 0), ops.get(n, 0)) for n in OPS))
+
+
 KILLED = 'KILLED pid=4711 life=1 status=137\n' + READY
 RESTARTED = 'exit status 0\n' + READY
 
@@ -71,13 +83,15 @@ def files_of(gate, case):
     if gate == 'G2':
         return {'ids.out': log('ids', 30, checks={k: True for k in ev.IDS})}
     if gate == 'G3':
-        return {'acks.out': acks(60), 'check.out': have(60), 'kill.txt': KILLED}
+        return {'acks.out': acks(60), 'check.out': have(60), 'check.mountstats': mountstats(4, 60 * 4096), 'kill.txt': KILLED}
     if gate == 'G4' and case == 'names':
         steps = [listing('create', 1500), listing('rename', 1500), listing('link', 1600), listing('unlink', 1300)]
-        return {'names.out': log('names', 3000, listings=steps, links_ok=True, data_ok=True), 'fresh.out': log('names-check', 1, listings=[listing('fresh', 1300)])}
+        return {'names.out': log('names', 3000, listings=steps, links_ok=True, data_ok=True), 'fresh.out': log('names-check', 1, listings=[listing('fresh', 1300)]),
+                'fresh.mountstats': mountstats(READDIRPLUS=5)}
     if gate == 'G4':
         made = {'objects': 4090, 'payload': 62, 'journal': 240}[case]
-        return {'fill.out': log('fill', made, kind=case, made=made, error='ENOSPC'), 'restart.txt': RESTARTED,
+        stats = {'objects': mountstats(READDIRPLUS=9), 'payload': mountstats(992, 62 << 20), 'journal': mountstats(16, 1 << 20)}[case]
+        return {'check.mountstats': stats, 'fill.out': log('fill', made, kind=case, made=made, error='ENOSPC'), 'restart.txt': RESTARTED,
                 'check.out': log('fill-check', 3, kind=case, found=made, data_ok=True, remove_ok=True)}
     if gate == 'G5':
         return {'mmap.out': log('mmap', 82, msync_ms=[180.0] * 8)}
@@ -86,17 +100,18 @@ def files_of(gate, case):
     if gate == 'G7':
         return {'pods.out': pods(), 'avc.txt': 'AVC count=0 rc=0\n'}
     if gate == 'G8':
-        out = {'acks.out': acks(20), 'check.out': have(20)}
+        out = {'acks.out': acks(20), 'check.out': have(20), 'check.mountstats': mountstats(2, 20 * 4096)}
         out.update({'kill.txt': KILLED} if case == 'killed' else {'restart.txt': RESTARTED})
         if case != 'open':
             out['record.json'] = json.dumps(record(case))
         return out
     if gate == 'G9':
-        good = log('sqlite', 2, integrity='ok', rows=500)
-        return {'sqlite.out': log('sqlite', 53, transactions=50, rows=500), 'check.out': good, 'fresh.out': good,
+        good = log('sqlite-check', 5, integrity='ok', rows=500, direct_integrity='ok', direct_rows=500)
+        return {'sqlite.mountstats': mountstats(3, 9000), 'check.mountstats': mountstats(4, 50000), 'fresh.mountstats': mountstats(1, 41000),
+                'sqlite.out': log('sqlite', 53, transactions=50, rows=500), 'check.out': good, 'fresh.out': good,
                 **({'kill.txt': KILLED} if case == 'killed' else {'restart.txt': RESTARTED})}
     below = 'names=BELOW-MARKER sha=' + sha('below')
-    return {'acks.out': acks(12, 400, errors=['EIO'], probes={p: ['EIO'] * 3 for p in ev.PROBES}), 'check.out': have(12),
+    return {'acks.out': acks(12, 400, errors=['EIO'], probes={p: ['EIO'] * 3 for p in ev.PROBES}), 'check.out': have(12), 'check.mountstats': mountstats(2, 12 * 4096),
             'below.txt': 'BELOW before %s\nBELOW after %s\n' % (below, below)}
 
 

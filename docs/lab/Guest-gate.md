@@ -45,9 +45,9 @@ new volume; `clean` and `killed` of G8 keep one volume for all their attempts.
 |---|---|---|---|---|---|
 | G1 mount | 3 | 2 | mount, `W basic` (256 KiB, fsync, O_DIRECT read, statfs), umount | data differs, statfs is not 64 MiB, a umount fails, the kernel package is not Rocky's, a loaded module is not from it, or kernel taint shows a forced, foreign or unsigned module | `basic.out`, `facts-after.json`, `umount.txt` |
 | G2 ids | 2 | 2 | `N ids`: 15 checks as root and as two other users with supplementary groups | any check has the wrong owner or the wrong permission answer | `ids.out` |
-| G3 kill | 5 | 2 | `N acks`: 60 records of 4 KiB, in turn O_SYNC and write plus fsync; `kill -9` of the daemon while it writes; restart; `N acks-check` with O_DIRECT from a new mount | an acknowledged record is lost or changed, or the open files do not go on | `acks.out`, `kill.txt`, `check.out` |
+| G3 kill | 5 | 2 | `N acks`: 150 records of 4 KiB, in turn O_SYNC and write plus fsync; `kill -9` of the daemon while it writes; restart; `N acks-check` with O_DIRECT from a new mount | an acknowledged record is lost or changed, or the open files do not go on | `acks.out`, `kill.txt`, `check.out` |
 | G4 names | 2 | 2 | `N names`: 1,500 files, rename 750, link 100, unlink 300; the listing is compared after each step, and from a new mount | a name is missing (a short listing is a failure, not a retry), too many or twice; a link or a renamed file has other content | `names.out`, `fresh.out` |
-| G4 objects | 1 | 2 | `N fill`: empty files until ENOSPC, clean restart with the same settings, `N fill-check` | the volume does not open again, an acknowledged file is missing, or a remove fails | `fill.out`, `restart.txt`, `check.out` |
+| G4 objects | 1 | 2 | `N fill`: empty files until ENOSPC, clean restart with the same settings, `N fill-check` | the volume does not open again within 100 s, an acknowledged file is missing, or a remove fails | `fill.out`, `restart.txt`, `check.out` |
 | G4 payload | 1 | 2 | the same with 1 MiB files, each fsynced | the same, or data differs | the same |
 | G4 journal | 1 | 2 | the same, 1 MiB overwritten up to 320 times against a journal of 256 MiB | the same | the same |
 | G5 mmap | 3 | 2 | `W mmap`: 4 MiB, one byte per page, `msync(MS_SYNC)`, 8 rounds, read back through a second mount | a round is longer than `MSYNC_LIMIT_MS`, data differs, or the guest logs "server not responding" | `mmap.out`, `kernel.log` |
@@ -56,7 +56,7 @@ new volume; `clean` and `killed` of G8 keep one volume for all their attempts.
 | G8 open | 3 | 2 | `N acks` with open files over a clean restart | a write fails, the daemon does not stop cleanly, or acknowledged data is lost | `acks.out`, `restart.txt`, `check.out` |
 | G8 clean | 20 | 4 | write, clean restart, umount by `internal/nodemount` | the first umount does not work, or data is lost | `record.json`, `restart.txt`, `check.out` |
 | G8 killed | 20 | 4 | write, `kill -9`, restart, umount by `internal/nodemount` | the umount ends after more than 15 s or gives up, or data is lost | `record.json`, `kill.txt`, `check.out` |
-| G9 between | 2 | 2 | `W sqlite` (WAL, FULL, 50 transactions, 500 rows), clean restart, integrity check on the old and on a new mount | integrity is not `ok`, not 500 rows, or "server not responding" | `sqlite.out`, `check.out`, `fresh.out`, `kernel.log` |
+| G9 between | 2 | 2 | `W sqlite`, paced by `N` (WAL, FULL, 50 transactions, 500 rows), clean restart, `N sqlite-check` on the old and on a new mount: integrity of the server's bytes (O_DIRECT) and in place | integrity is not `ok`, not 500 rows, or "server not responding" | `sqlite.out`, `check.out`, `fresh.out`, `kernel.log` |
 | G9 during | 2 | 2 | the same, the restart comes after 15 operations | the same, or a transaction fails | the same |
 | G9 killed | 2 | 2 | the same with `kill -9` after 15 operations | the same | the same, `kill.txt` |
 | G10 revoked | 2 | 2 | `N acks` until its error; authority ended with SIGUSR1; five probes of the dead mount, three times each | a probe works, a probe's file is in the volume, or the directory below the mount point changed | `acks.out`, `below.txt`, `check.out` |
@@ -73,6 +73,17 @@ What is INCONCLUSIVE in each gate, besides the general rule:
 - G8 umounts, see the next section.
 - G10: the writer or a probe ended with another error than EIO (ESTALE is
   allowed for a probe), or the directory below was not read twice.
+
+### Read-back after a restart
+
+In W7 of window r8 the read after the restart came from Rocky's page cache:
+`mountstats` had READ 0. That shows a reconnect and stable handles, not data. So
+in G3, G4, G8, G9 and G10 every read-back uses O_DIRECT (a listing: a new mount),
+and `NAME.mountstats`, saved right after it, must show that the kernel asked the
+server: READ above 0 and at least the checked bytes, for a listing READDIR or
+READDIRPLUS above 0. G9's check on the old mount counts only what was read after
+`sqlite.mountstats`. Otherwise the attempt is INCONCLUSIVE. Data that is lost or
+changed stays a FAIL.
 
 ### G8: the umount wait
 
@@ -104,6 +115,7 @@ An attempt is `EVIDENCE/Gn/CASE-NN/`. Besides the files above:
 | `facts-before.json`, `facts-after.json` | the same boot of Rocky, kernel `KERNEL`, SELinux enforcing |
 | `kernel.log` | read to its end; "not responding" lines are counted for every gate and fail G5 and G9 |
 | `umount.txt` | every normal umount worked at the first try |
+| `check.mountstats`, `fresh.mountstats` | the read-back after a restart came from the server (above) |
 | `nfsfs.txt` | the kernel dropped the export before the server was stopped |
 | `SHA256SUMS` | written last; every file is listed and unchanged |
 

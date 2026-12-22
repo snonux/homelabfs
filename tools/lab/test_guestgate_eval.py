@@ -360,6 +360,44 @@ class G9G10(Case):
         self.assertVerdict(self.json_edit('G10', 'revoked', 'attempt.json', acted={'acks': 'nodaemon'}), ev.FAIL, 'watchdog')
 
 
+class ReadBack(Case):
+    """Finding of window r8 (W7): the read after the restart came from the
+    client's page cache, READ 0. A read-back counts only if READ calls went out."""
+    AFTER_RESTART = [(g, c, n) for g, c in ALL_CASES for n in {'G9': ('check', 'fresh'), 'G4': ('fresh',) if c == 'names' else ('check',)}.get(g, ('check',))
+                     if g in ('G3', 'G4', 'G8', 'G9', 'G10')]
+
+    def test_an_answer_from_the_page_cache_is_no_pass(self):
+        self.assertEqual(len(self.AFTER_RESTART), 1 + 4 + 3 + 6 + 2)
+        for gate, case, name in self.AFTER_RESTART:
+            with self.subTest(gate=gate, case=case, file=name):
+                self.assertVerdict(self.edit(gate, case, name + '.mountstats', fx.mountstats(ACCESS=1)), ev.INCONCLUSIVE, 'page cache|fewer than before')
+
+    def test_fewer_bytes_than_were_checked(self):
+        for gate, case in (('G3', 'kill'), ('G4', 'payload'), ('G4', 'journal'), ('G8', 'open'), ('G10', 'revoked')):
+            with self.subTest(gate=gate, case=case):
+                self.assertVerdict(self.edit(gate, case, 'check.mountstats', fx.mountstats(1, 4096)), ev.INCONCLUSIVE, 'page cache')
+
+    def test_g9_reads_of_the_old_mount_before_the_restart_do_not_count(self):
+        self.assertVerdict(self.edit('G9', 'between', 'check.mountstats', fx.mountstats(3, 9000)), ev.INCONCLUSIVE, 'page cache')
+        self.assertVerdict(self.edit('G9', 'between', 'check.mountstats', fx.mountstats(2, 9000)), ev.INCONCLUSIVE, 'fewer than before')
+
+    def test_g9_the_servers_bytes_are_judged(self):
+        self.assertVerdict(self.result_edit('G9', 'killed', 'check.out', direct_rows=499), ev.FAIL, '499 of 500')
+        self.assertVerdict(self.result_edit('G9', 'killed', 'check.out', direct_integrity='row 3 missing'), ev.FAIL, 'row 3')
+        self.assertVerdict(self.result_edit('G9', 'killed', 'check.out', direct_rows=KeyError), ev.INCONCLUSIVE, 'no integrity')
+
+    def test_two_mounts_or_none(self):
+        good = fx.mountstats(4, 60 * 4096)
+        self.assertVerdict(self.edit('G3', 'kill', 'check.mountstats', good + good), ev.INCONCLUSIVE, '2 mounts')
+
+    def test_lost_data_fails_also_without_the_counters(self):
+        d = fx.attempt(self.root, 'G3', 'kill', 1)
+        (d / 'check.mountstats').unlink()
+        (d / 'check.out').write_text(fx.have(59))
+        fx.seal(d)
+        self.assertVerdict(self.judge(d), ev.FAIL, 'lost')
+
+
 class Counting(Case):
     def gate(self, gate):
         return ev.judge_gate(self.root, gate, fx.RUN, fx.VALUES)
