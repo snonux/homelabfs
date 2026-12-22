@@ -190,8 +190,8 @@ func (n *Node) normalAuthorizer(t *transport.Config) error {
 // stays unready and InstallAuthority retries (fail closed).
 func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, clusterID fsapi.UUID, controlDir string) error {
 	if !c.Enabled {
-		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Retention != nil || c.Readiness != nil || c.Promises != nil || c.SnapshotGate || c.Placement != nil {
-			return fmt.Errorf("replication role state, carrier, delivery, retention, readiness, promises, snapshot gate or placement without the all-origin wiring enabled")
+		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Retention != nil || c.Readiness != nil || c.Promises != nil || c.Placement != nil || c.SnapshotGate {
+			return fmt.Errorf("replication role state, carrier, delivery, retention, readiness, promises, placement or snapshot gate without the all-origin wiring enabled")
 		}
 		return nil
 	}

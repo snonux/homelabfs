@@ -90,7 +90,7 @@
 - [docs/spec/Versioning.md](spec/Versioning.md) (M): Versioning and rolling-upgrade compatibility.
 - [docs/spec/Power-lifecycle.md](spec/Power-lifecycle.md) (M): Isolated cluster shutdown, maintenance and cold start.
 - [docs/spec/Backup-policy.md](spec/Backup-policy.md) (S): Disposable canary backup and restore policy.
-  - [docs/spec/Backup-policy/](spec/Backup-policy/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
+  - [docs/spec/Backup-policy/](spec/Backup-policy/) (5 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 
 ## Specs: local core and operations
 
@@ -112,6 +112,7 @@
 - [docs/spec/CSI.md](spec/CSI.md) (M): CSI publication for canary volumes (draft).
 - [docs/spec/CSI-records.md](spec/CSI-records.md) (S): CSI stage records on the host and the RWO claim: bytes and order of steps.
 - [docs/spec/CSI-host-api.md](spec/CSI-host-api.md) (S): CSI host publication API: certificates, authorization, bounds, events and node client rules.
+- [docs/spec/CSI-driver.md](spec/CSI-driver.md) (M): CSI driver services: capabilities, PV form, error codes, interrupted calls, csi-sanity and its skips.
 - [docs/spec/Kernel-policy.md](spec/Kernel-policy.md) (M): Canary kernel and artifact policy.
 - [docs/spec/Acceptance-profiles.md](spec/Acceptance-profiles.md) (M): Synthetic canary acceptance profiles.
 - [docs/spec/Disposable-behavior.md](spec/Disposable-behavior.md) (M): Disposable native behavior command.
