@@ -51,6 +51,23 @@ func roomWorld(t *testing.T, filled uint64) (*world, *segment.OriginSource) {
 	return w, src
 }
 
+// fill appends one frame of new work, or reports that there is no room.
+func (w *world) fill(src *segment.OriginSource) bool {
+	w.t.Helper()
+	ins := src.Instances()
+	n := ins[len(ins)-1].Last + 1
+	b, err := record.EncodeNormal(record.NormalRecord{Stream: w.origin, Sequence: n, Operation: w.origin.Journal, Creator: w.launch,
+		Payload: record.OriginSeal{Segment: w.origin.Journal, First: n - 1, Last: n - 1, Bytes: 1, SHA256: record.Hash{1}}})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	_, err = src.Append(ctx, b)
+	if err != nil && !errors.Is(err, segment.ErrNoRoom) {
+		w.t.Fatal(err)
+	}
+	return err == nil
+}
+
 // roomSource mirrors the real source's frames for the world's helpers.
 type roomSource struct {
 	*segment.OriginSource
@@ -261,6 +278,61 @@ func TestRefusedFrameIsRetried(t *testing.T) {
 	src.refuse = nil
 	if err := w.o.HandleBarrier(ctx, uid(0xb1), w.body(1, 3)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A barrier that the stream could not take is refused before A hears of it: A
+// holds the whole closure until the barrier is done (review ib5 round 2, N2).
+func TestSubmitBarrierNeedsRoom(t *testing.T) {
+	w := newWorld(t)
+	src := &refusing{memorySource: w.source}
+	w.o = w.newOrigin(src, 1)
+	w.complete(0xad, 1)
+	var asked int
+	src.refuse = func(r record.NormalRecord) bool {
+		if b, ok := r.Payload.(record.NormalBarrier); ok {
+			asked = len(b.Sources)
+		}
+		return true
+	}
+	sent := w.peer.count()
+	if _, err := w.o.SubmitBarrier(ctx, uid(0xb1), FileSync); !errors.Is(err, ErrFull) || errors.Is(err, ErrRefused) {
+		t.Fatalf("barrier in a full stream: %v", err)
+	}
+	if _, ok := w.o.BarrierStatus(uid(0xb1)); ok || w.peer.count() != sent || len(w.peer.barriers) != 0 {
+		t.Fatal("the refused barrier was registered or sent")
+	}
+	if want := len(w.authority.Admitted) * len(w.authority.Volumes); asked != want {
+		t.Fatalf("asked for %d sources, want one per origin and volume: %d", asked, want)
+	}
+	src.refuse = nil
+	if _, err := w.o.SubmitBarrier(ctx, uid(0xb1), FileSync); err != nil {
+		t.Fatal(err)
+	}
+	src.refuse = func(record.NormalRecord) bool { return true }
+	if st, err := w.o.SubmitBarrier(ctx, uid(0xb1), FileSync); err != nil || st.State != BarrierSubmitted {
+		t.Fatalf("a retry of a sent barrier: %+v %v", st, err)
+	}
+	src.refuse = nil
+	if err := w.o.HandleBarrier(ctx, uid(0xb1), w.body(1, 3)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The probe for a barrier's room is as large as a body with one source per
+// origin, for a real stream too.
+func TestSubmitBarrierAsksRealSource(t *testing.T) {
+	w, src := roomWorld(t, 5)
+	if err := src.ReserveRelease(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.o.SubmitBarrier(ctx, uid(0xb1), FileSync); err != nil {
+		t.Fatalf("with room: %v", err)
+	}
+	for w.fill(src) {
+	}
+	if _, err := w.o.SubmitBarrier(ctx, uid(0xb2), FileSync); !errors.Is(err, ErrFull) {
+		t.Fatalf("without room: %v", err)
 	}
 }
 
