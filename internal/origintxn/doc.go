@@ -35,7 +35,8 @@
 //   - session floors, CLOSED sessions (kinds 41 and CLOSED 40), the index
 //     kinds 46 and 47, closure joins and anchor retirement are not issued.
 //
-// Nothing here is wired into fsservice, normalnode or the daemon, and the
+// fsservice.TransactionService embeds A and O (W7 slice 1). Nothing here is
+// wired into normalnode or the daemon, and the
 // fail-closed boundary of the normal3 grant path stays in place. Survey reads
 // what O's durable log alone proves; adopting a durable decision whose
 // selection is unknown is closure takeover (SN24) and is not done here.

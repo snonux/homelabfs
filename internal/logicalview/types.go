@@ -29,6 +29,11 @@ const (
 	BackingDurable
 	Retirement
 	Recovery
+	// TransactionPublished checks the protected COMPLETE of an all-origin
+	// transaction: Stage holds its claim, operations and predecessor, and
+	// Evidence the cut, the COMPLETE grant (Proof), its selection (Result)
+	// and the domain acknowledgements.
+	TransactionPublished
 )
 
 // Domain identifies an admitted frontend cache/observation lifetime. Every
@@ -177,6 +182,7 @@ type Store struct {
 	versions          []*version
 	selected, visible *version
 	pending           *pending
+	transaction       *TransactionReservation
 	claims            map[fsapi.UUID]Claim
 	used              map[fsapi.ObjectID]bool
 	identities        map[fsapi.UUID]uint8

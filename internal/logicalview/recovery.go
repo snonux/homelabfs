@@ -79,6 +79,9 @@ func (s *Store) WriteRecovery(ctx context.Context, w io.Writer) error {
 	if s.closed || w == nil {
 		return fsapi.Invalid
 	}
+	if s.transaction != nil {
+		return fsapi.Busy // Its effect may be decided and is not in the state yet.
+	}
 	state := s.recoveryState()
 	writer := &boundedWriter{writer: w, left: s.recoveryLimit()}
 	return json.NewEncoder(writer).Encode(state)
