@@ -72,6 +72,9 @@ type Config struct {
 	// means DefaultOpenHandles, a negative value caches none (one handle per
 	// call). Keep it below the service's Limits.Handles.
 	OpenHandles int
+	// View limits what this server exports (view.go, task oa5). The zero
+	// value is the whole volume, read-write.
+	View View
 }
 
 // Connection deadlines used when Config leaves them zero.
@@ -91,6 +94,7 @@ type Server struct {
 	leaked   atomic.Uint64 // references settle could not drop (namespace.go)
 	counters counters      // read-only observation (stats.go)
 	refs     *refTable     // kept service references (refs.go)
+	edges    edgeTable     // where objects were seen, for a subtree view (confine.go)
 	idleOnce sync.Once
 
 	mu       sync.Mutex
@@ -144,6 +148,9 @@ func New(c Config) (*Server, error) {
 		return nil, fmt.Errorf("nfsfront: %w: connection limit", fsapi.Invalid)
 	}
 	if err := c.defaults(); err != nil {
+		return nil, err
+	}
+	if err := c.View.normalize(c.Volume, c.Root); err != nil {
 		return nil, err
 	}
 	c.Clients = append([]netip.Addr(nil), c.Clients...)
