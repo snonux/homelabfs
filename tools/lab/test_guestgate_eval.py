@@ -141,6 +141,32 @@ class Frame(Case):
             shutil.rmtree(self.root / 'G1', True)
             self.assertVerdict(self.json_edit('G1', 'mount', 'attempt.json', acted={'basic': what}), ev.INCONCLUSIVE, 'watchdog during')
 
+    def test_a_stop_for_memory_is_inconclusive_with_all_that_it_causes(self):
+        """The table "Limits": the watchdog ended the volume, so the EIO that
+        the workload then got shows nothing about the product."""
+        gone = {k: k == 'owner-read' for k in ev.IDS}
+        for gate, case, name, fields in (
+                ('G1', 'mount', 'basic', {'error': 'EIO'}), ('G2', 'ids', 'ids', {'checks': gone, 'owners': {k: {'error': 'EIO'} for k in ev.OWNERS}}),
+                ('G3', 'kill', 'acks', {'errors': ['EIO'], 'planned': 90}), ('G4', 'journal', 'fill', {'error': 'EIO'}),
+                ('G6', 'locks', 'locks', {'error': 'EIO', 'conflicts': None}), ('G9', 'between', 'check', {'error': 'EIO', 'integrity': KeyError})):
+            for acted, want in (('phase-c', ev.INCONCLUSIVE), ('fail', ev.FAIL)):
+                with self.subTest(gate=gate, acted=acted):
+                    shutil.rmtree(self.root / gate, True)
+                    self.result_edit(gate, case, name + '.out', ok=False, **fields)
+                    d = self.root / gate / (case + '-01')
+                    j = json.loads((d / 'attempt.json').read_text())
+                    j.update(acted={name: acted}, rc=1)
+                    (d / 'attempt.json').write_text(json.dumps(j))
+                    fx.seal(d)
+                    self.assertVerdict(self.judge(d), want, 'watchdog')
+
+    def test_a_stop_for_memory_hides_no_violation_of_another_workload(self):
+        self.result_edit('G4', 'journal', 'check.out', data_ok=False)
+        d = self.root / 'G4/journal-01'
+        (d / 'attempt.json').write_text((d / 'attempt.json').read_text().replace('{"all": "none"}', '{"fill": "phase-c"}'))
+        fx.seal(d)
+        self.assertVerdict(self.judge(d), ev.FAIL, 'data differs')
+
     def test_the_planned_action_must_have_happened_and_no_other(self):
         self.assertVerdict(self.json_edit('G3', 'kill', 'attempt.json', planned={}), ev.INCONCLUSIVE, 'planned action None')
         self.assertVerdict(self.json_edit('G1', 'mount', 'attempt.json', planned={'action': 'fail', 'at': 5}), ev.INCONCLUSIVE, "planned action 'fail'")
@@ -275,7 +301,30 @@ class G1toG7(Case):
     def test_g4_budgets(self):
         self.assertVerdict(self.result_edit('G4', 'objects', 'fill.out', error=None), ev.INCONCLUSIVE, 'was not exhausted')
         self.assertVerdict(self.edit('G4', 'payload', 'restart.txt', 'exit status 0\nFAIL lifetime not ready within 15 s\n'), ev.FAIL, 'did not start again')
-        self.assertVerdict(self.result_edit('G4', 'journal', 'check.out', found=239), ev.FAIL, '239 of 240')
+        self.assertVerdict(self.result_edit('G4', 'journal', 'check.out', found=51), ev.FAIL, '51 of 52')
+
+    def test_g4_the_journal_and_no_other_budget_was_exhausted(self):
+        def journal(name, change):
+            shutil.rmtree(self.root / 'G4', True)
+            return self.edit('G4', 'journal', name, change)
+
+        def made(n):
+            d = fx.attempt(self.root, 'G4', 'journal', 1)
+            for name in ('fill.out', 'check.out'):
+                (d / name).write_text((d / name).read_text().replace('"made": 52', '"made": %d' % n).replace('"found": 52', '"found": %d' % n))
+            fx.seal(d)
+            return self.judge(d)
+        for n in (12, 47, 57, 200):  # another limit came first, or another journal
+            shutil.rmtree(self.root / 'G4', True)
+            self.assertVerdict(made(n), ev.INCONCLUSIVE, 'not the journal')
+        self.assertVerdict(journal('restart.txt', fx.RESTARTED), ev.INCONCLUSIVE, 'other settings')
+        # 4 KiB calls use up the operations at the same time as the bytes.
+        self.assertVerdict(journal('fill.mountstats', fx.mountstats(WRITE=13400, CREATE=1, sent=53 << 20)), ev.INCONCLUSIVE, 'operations')
+        self.assertVerdict(journal('fill.mountstats', fx.mountstats(WRITE=848, CREATE=1, sent=20 << 20)), ev.INCONCLUSIVE, 'were sent')
+        self.assertVerdict(journal('fill.mountstats', None), ev.INCONCLUSIVE, 'fill.mountstats is missing')
+
+    def test_g4_the_small_volume_is_only_for_the_journal(self):
+        self.assertVerdict(self.edit('G4', 'payload', 'restart.txt', fx.SMALL), ev.INCONCLUSIVE, 'other settings')
 
     def test_g4_other_settings_after_the_restart(self):
         self.assertVerdict(self.edit('G4', 'objects', 'restart.txt', lambda t: t.replace('67108864', '134217728')), ev.INCONCLUSIVE, 'other settings')

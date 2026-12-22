@@ -49,7 +49,7 @@ new volume; `clean` and `killed` of G8 keep one volume for all their attempts.
 | G4 names | 2 | 2 | `N names`: 1,500 files, rename 750, link 100, unlink 300; the listing is compared after each step, and from a new mount | a name is missing (a short listing is a failure, not a retry), too many or twice; a link or a renamed file has other content | `names.out`, `fresh.out` |
 | G4 objects | 1 | 2 | `N fill`: empty files until ENOSPC, clean restart with the same settings, `N fill-check` | the volume does not open again within 100 s, an acknowledged file is missing, or a remove fails | `fill.out`, `restart.txt`, `check.out` |
 | G4 payload | 1 | 2 | the same with 1 MiB files, each fsynced | the same, or data differs | the same |
-| G4 journal | 1 | 2 | the same, 1 MiB overwritten up to 320 times against a journal of 256 MiB | the same | the same |
+| G4 journal | 1 | 2 | the same, 1 MiB overwritten up to 80 times on a volume of 16 MiB, which has a journal of 64 MiB (below) | the same | the same |
 | G5 mmap | 3 | 2 | `W mmap`: 4 MiB, one byte per page, `msync(MS_SYNC)`, 8 rounds, read back through a second mount | a round is longer than `MSYNC_LIMIT_MS`, data differs, or the guest logs "server not responding" | `mmap.out`, `kernel.log` |
 | G6 locks | 3 | 2 | `W locks`: flock and fcntl between two processes | the second process gets a held lock | `locks.out` |
 | G7 pods | 2 | 2 | two podman pods, one container each, on one mount: 20 rounds, each writes its file and waits for the other's | a round fails, or the audit log has an SELinux denial | `pods.out`, `avc.txt` |
@@ -68,11 +68,28 @@ What is INCONCLUSIVE in each gate, besides the general rule:
 - G3, G8 killed, G9 killed: `kill.txt` does not show exactly one daemon of this
   run that ended by SIGKILL (status 137), or not one complete ready line after it.
 - G4 budgets: the budget was not exhausted (no ENOSPC). Then nothing was tested.
+- G4 journal: ENOSPC did not come after 48 to 56 MiB, fewer bytes were sent, more than
+  7,168 changing calls were used (the volume's operations end at 14,336), or the volume
+  does not have 16 MiB. Then another limit may have been the one exhausted.
 - G7: a pod was not confined as `container_t` with its own categories, or the audit
   log was not read.
 - G8 umounts, see the next section.
 - G10: the writer or a probe ended with another error than EIO (ESTALE is
   allowed for a probe), or the directory below was not read twice.
+
+### G4 journal: a smaller journal
+
+The daemon keeps every journal frame in memory, because nothing trims the journal
+yet. The rehearsal measured about 4.4 bytes of RSS for each journal byte: 130 MiB
+took 579 MiB, above the limit of 512 MiB, which stays. The journal is always four
+times `nfs_logical_bytes`, so this one case gets a volume of 16 MiB (`init-small`
+in `guestgate-f3.sh`; `nfs7-serve.sh`'s own `volume-init` with another `LOGICAL`).
+Its 64 MiB of journal refuse at 7/8. Off the lab that was after 52 MiB, with 246 MiB
+of RSS.
+
+It does not show that the 256 MiB journal of the 64 MiB volume can be filled, or
+that such a volume opens again. With today's daemon it cannot be filled within the
+memory limit.
 
 ### Read-back after a restart
 
@@ -111,7 +128,7 @@ An attempt is `EVIDENCE/Gn/CASE-NN/`. Besides the files above:
 
 | File | Needed for a pass |
 |---|---|
-| `attempt.json` | this run, gate and attempt; it ended with driver status 0; the planned action (and no other) was done; the watchdog did not act. A watchdog that had to act is a FAIL, a broken memory limit or an unread one is INCONCLUSIVE |
+| `attempt.json` | this run, gate and attempt; it ended with driver status 0; the planned action (and no other) was done; the watchdog did not act. A watchdog that had to act is a FAIL. A stop for memory (limit broken or unread) is INCONCLUSIVE, with the errors that it causes in that workload, also if the daemon hangs after it |
 | `facts-before.json`, `facts-after.json` | the same boot of Rocky, kernel `KERNEL`, SELinux enforcing |
 | `kernel.log` | read to its end; "not responding" lines are counted for every gate and fail G5 and G9 |
 | `umount.txt` | every normal umount worked at the first try |

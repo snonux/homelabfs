@@ -90,11 +90,11 @@ if host == 'f3':
         out('')
     if action == 'status':
         up = get('up') == '1'
-        out('LIFETIME life-%d MODE %s\nALIVE %s PID 7\nRSS 300000\nSWAP 0\nNFSSTATUS {"calls": %d, "jukebox_replies": 0, "dropped_replies": 0}' % (
-            life, get('mode', 'run'), 'yes' if up else 'no', int(time.time() * 10)))
+        out('LIFETIME life-%d MODE %s\nALIVE %s PID 7\nRSS 300000\nSWAP 0\nNFSSTATUS {"calls": %d, "jukebox_replies": 0, "dropped_replies": 0}'.replace('300000', get('rss', '300000')) % (
+            life, get('mode', 'run'), 'yes' if up else 'no', int(time.time() * 10) if not get('silent') else 5))
     if action == 'start':
         put('life', life + 1); put('up', '1'); put('mode', 'run')
-        out(fx.READY)
+        out(fx.READY.replace('67108864', '16777216') if vol.startswith('g4-journal') else fx.READY)
     if action == 'stop':
         was = get('up'); put('up', '0')
         if '--restart' in words:
@@ -469,6 +469,20 @@ D=$E/$STEP; mkdir -p "$D"; wl ids 4 3 a '' -- ids; echo "rc=$? why=$WHY acts=${A
         self.assertIn('rc=3 why=ids does not end; its mount is kept', p.stdout, p.stderr)
         self.assertEqual([c.split()[1] for c in self.calls() if re.match('f3 (fail|hung|stop)', c)][:1], ['fail'])
 
+    def test_a_stop_for_memory_stays_one_when_the_daemon_then_hangs(self):
+        self.tell('faults', 'workload 1 hang')
+        self.tell('up', '1')
+        self.tell('rss', '592896')
+        self.tell('silent', '1')
+        body = """. "$1"; RUN=%s E="$T/e" G=G4 CASE=journal NN=01 STEP=G4/journal-01 APPLY=1 AF=(--apply) VOL=g4-journal-01
+D=$E/$STEP; mkdir -p "$D"; wl fill 4 3 a '' -- fill --kind journal; echo "why=$WHY acts=${ACTS[*]}" """ % RUN
+        p = subprocess.run(['bash', '-c', body, 'test', str(SCRIPT)], text=True, capture_output=True, timeout=90, stdin=subprocess.DEVNULL,
+                           env=dict(self.env, HFS_NFS_WATCHDOG='3', HFS_NFS_WATCHDOG_GRACE='1'))
+        self.addCleanup(subprocess.run, ['pkill', '-f', str(self.t / 'bin')])
+        self.assertIn('acts=fill=phase-c', p.stdout, p.stderr)
+        self.assertIn('f3 hung', '\n'.join(self.calls()))  # it did hang, and the log says so
+        self.assertIn('hung', (self.e / 'watchdog.log').read_text())
+
     def test_4_one_failed_read_is_read_again_and_three_end_it(self):
         self.prepared()
         self.tell('faults', 'SNAPSHOT 2 fail\npin-check 1 fail\nfacts 2 fail')
@@ -616,6 +630,15 @@ class Kill(nfs7.Serve):
         p = self.gate('start', '--name', 'w6', '--apply')
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn('ready: {', p.stdout)
+
+    def test_the_small_volume_of_g4_journal(self):
+        """nfs7-serve.sh's own volume-init with another LOGICAL."""
+        self.init()
+        self.assertEqual(json.loads((self.vol / 'config.json').read_text())['nfs_logical_bytes'], ev.LOGICAL)
+        p = self.gate('init-small', '--name', 'w7', '--bin-sha', nfs7.sha(self.binary), '--apply')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(json.loads((self.rundir / 'w7/config.json').read_text())['nfs_logical_bytes'], ev.JOURNAL_LOGICAL)
+        self.assertEqual(self.gate('volume-init', '--name', 'w8').returncode, 2)
 
     def test_refusals(self):
         self.init()

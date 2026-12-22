@@ -31,6 +31,7 @@ set -uo pipefail
 . "$LAB/nfs7-rehearse.sh" # last: its local serve, client and pin_state replace the remote ones
 
 GATE_RSH=$LAB/guestgate-rocky.sh
+SMALL=$(sed -n 's/^JOURNAL_LOGICAL=\([0-9]*\)$/\1/p' "$LAB/guestgate-f3.sh")
 # Findings that only Rocky can satisfy.
 OFFLAB='SELinux is |not the planned 5.14.0-1.el9|the kernel is of |modules not from the kernel|kernel taint |the owner of kernel|selinux was not read'
 
@@ -74,6 +75,7 @@ serve() {
 	local action=$1 name=$3
 	shift
 	case $action in
+	init-small) local LOGICAL=${SMALL:?}; plain_serve volume-init "$@" ;;
 	kill9) r_kill9 "$RDIR/vols/$name" && plain_serve start "$@" ;;
 	restart9) plain_serve stop --pin held --restart "$@" ;;
 	gstop) plain_serve stop --pin held --g8 "$@" ;;
@@ -143,8 +145,8 @@ verdict() {
 	R_VERDICT=$(python3 -c '
 import json, re, sys
 j = json.loads(sys.argv[1])
-found = j["violations"] + j["gaps"]
-print("\n".join(("EXPECTED " if re.search(sys.argv[2], f) else "FOUND ") + f for f in found))' "$out" "$OFFLAB") || R_VERDICT="FOUND no verdict: $out"
+found = [("violation", f) for f in j["violations"]] + [("inconclusive", f) for f in j["gaps"]]
+print("\n".join("EXPECTED " + f if re.search(sys.argv[2], f) else "FOUND %s: %s" % (k, f) for k, f in found))' "$out" "$OFFLAB") || R_VERDICT="FOUND no verdict: $out"
 	[ -z "$R_VERDICT" ] || say "$R_VERDICT"
 	if grep -q '^FOUND' <<<"$R_VERDICT"; then serve mark --name "$VOL" --failed; else drop_volume "$VOL"; fi
 }

@@ -165,7 +165,8 @@ class NamesAndFill(Local):
                 self.assertEqual(rc, 0, fill[-300:])
                 rc, check = self.run_gate('fill-check', '--kind', kind, '--made', str(limit))
                 self.assertEqual(rc, 0, check[-300:])
-                self.assertPass(self.judged('G4', kind, fill=fill, check=check))
+                with mock.patch.object(ev, 'JOURNAL_ROUNDS', (12, 12)):  # the test's own limit
+                    self.assertPass(self.judged('G4', kind, fill=fill, check=check))
 
     def test_a_budget_that_never_ends_tested_nothing(self):
         with mock.patch.dict(gc.FILL_MAX, journal=3):

@@ -77,7 +77,11 @@ class Rehearse(nfs7r.Shims):
         """One set of counters for all: the old mount shows no new READ."""
         p = self.steps(('G9', 'between'))
         self.assertIn('failed=1', p.stdout, p.stdout + p.stderr)
-        self.assertIn('FOUND check: 0 READ calls', p.stdout)
+        self.assertIn('FOUND inconclusive: check: 0 READ calls', p.stdout)
+
+    def test_the_journal_case_has_its_own_small_volume(self):
+        p = self.bash('for v in g4-journal-01 g4-payload-01; do VOL=$v G=G4 CASE=${v#g4-} CASE=${CASE%-01} NN=01 D=$E; made; grep -o \'"nfs_logical_bytes":[0-9]*\' "$RDIR/vols/$v/config.json"; done')
+        self.assertEqual([l for l in p.stdout.splitlines() if 'logical' in l], ['"nfs_logical_bytes":%d' % n for n in (ev.JOURNAL_LOGICAL, ev.LOGICAL)], p.stdout + p.stderr)
 
     def test_the_pods_exchange(self):
         p = self.steps(('G7', 'pods'))

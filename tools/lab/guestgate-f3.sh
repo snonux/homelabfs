@@ -9,9 +9,15 @@
 #
 #   kill9 --run RUN --name VOLUME [--apply]
 #   start, stop ...    nfs7-serve.sh's own, but a new lifetime has 100 s to get
-#                      ready, not 15: an exhausted volume (G4) replays up to
-#                      256 MiB of journal. Below the dead-man's 120 s on purpose:
+#                      ready, not 15: an exhausted volume (G4) replays its
+#                      whole journal. Below the dead-man's 120 s on purpose:
 #                      the heartbeat is written before the launch.
+#
+#   init-small ...     nfs7-serve.sh's own volume-init with JOURNAL_LOGICAL in place
+#                      of its LOGICAL: G4 journal only. The daemon keeps the whole
+#                      journal, 4 x the logical bytes, in memory, about 4.4 bytes
+#                      for each byte. 256 MiB cannot be filled below the watchdog's
+#                      512 MiB; 64 MiB take about 250 MiB.
 #
 # kill9 kills only the daemon that nfs7-serve.sh recorded for this volume, and only
 # after alive() checked its PID and command line; the window's tools never use
@@ -24,6 +30,8 @@
 #
 # Output: "KILLED pid=P life=N status=S"; 137 is death by SIGKILL.
 # Exit status: 0 done, 1 failed, 2 refused.
+
+JOURNAL_LOGICAL=16777216
 
 # others: a process that serves this volume's config, by the process list.
 # shellcheck disable=SC2009 # pgrep has no fixed-string match
@@ -66,6 +74,11 @@ gate_main() {
 	READY_S=100
 	[ "$APPLY" = 1 ] || say "DRY RUN: nothing is changed (add --apply)"
 	case $ACTION in
+	init-small)
+		# shellcheck disable=SC2034 # nfs7-serve.sh's volume_init reads it
+		LOGICAL=$JOURNAL_LOGICAL
+		volume_init
+		;;
 	kill9)
 		lock
 		kill9

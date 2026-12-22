@@ -58,16 +58,17 @@ OPS = ('NULL GETATTR SETATTR LOOKUP ACCESS READLINK READ WRITE CREATE MKDIR SYML
        'FSSTAT FSINFO PATHCONF COMMIT').split()
 
 
-def mountstats(read=0, server=0, **ops):
+def mountstats(read=0, server=0, sent=0, **ops):
     """/proc/PID/mountstats of one mount, in the layout of window r8 (W7)."""
     ops = dict({'NULL': 1, 'GETATTR': 2, 'READ': read}, **ops)
     return ('device 172.31.254.1:/ mounted on /var/tmp/hfs-nfs7-%s/mnt-a with fstype nfs statvers=1.1\n\topts:\trw,vers=3,hard\n\tage:\t6\n'
-            '\tevents:\t0 0 0 1 1 \n\tbytes:\t0 0 %d 0 %d 0 0 0 \n\tRPC iostats version: 1.1  p/v: 100003/3 (nfs)\n\tper-op statistics\n' % (RUN, server, server)
+            '\tevents:\t0 0 0 1 1 \n\tbytes:\t0 0 %d 0 %d %d 0 0 \n\tRPC iostats version: 1.1  p/v: 100003/3 (nfs)\n\tper-op statistics\n' % (RUN, server, server, sent)
             + ''.join('%12s: %d %d 0 0 0 0 0 0 0\n' % (n, ops.get(n, 0), ops.get(n, 0)) for n in OPS))
 
 
 KILLED = 'KILLED pid=4711 life=1 status=137\n' + READY
 RESTARTED = 'exit status 0\n' + READY
+SMALL = RESTARTED.replace('67108864', '16777216')  # the volume of G4 journal
 
 
 def pods():
@@ -95,9 +96,10 @@ def files_of(gate, case):
         return {'names.out': log('names', 3000, listings=steps, links_ok=True, data_ok=True), 'fresh.out': log('names-check', 1, listings=[listing('fresh', 1300)]),
                 'fresh.mountstats': mountstats(READDIRPLUS=5)}
     if gate == 'G4':
-        made = {'objects': 4090, 'payload': 62, 'journal': 240}[case]
+        made = {'objects': 4090, 'payload': 62, 'journal': 52}[case]
         stats = {'objects': mountstats(READDIRPLUS=9), 'payload': mountstats(992, 62 << 20), 'journal': mountstats(16, 1 << 20)}[case]
-        return {'check.mountstats': stats, 'fill.out': log('fill', made, kind=case, made=made, error='ENOSPC'), 'restart.txt': RESTARTED,
+        journal = {'fill.mountstats': mountstats(WRITE=848, CREATE=1, SETATTR=1, COMMIT=53, sent=53 << 20), 'restart.txt': SMALL} if case == 'journal' else {}
+        return {'check.mountstats': stats, 'fill.out': log('fill', made, kind=case, made=made, error='ENOSPC'), 'restart.txt': RESTARTED, **journal,
                 'check.out': log('fill-check', 3, kind=case, found=made, data_ok=True, remove_ok=True)}
     if gate == 'G5':
         return {'mmap.out': log('mmap', 82, msync_ms=[180.0] * 8)}

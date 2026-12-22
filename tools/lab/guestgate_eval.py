@@ -37,6 +37,7 @@ EXIT = {PASS: 0, FAIL: 1, INCONCLUSIVE: 3}
 SERVER = '172.31.254.1'
 SERVER_HEX = 'ac1ffe01'  # as /proc/fs/nfsfs/volumes prints it
 LOGICAL = 67108864
+JOURNAL_LOGICAL = 16777216  # G4 journal only: guestgate-f3.sh's JOURNAL_LOGICAL
 UMOUNT_WINDOW_NS = 15 * 10**9
 KILLED_STATUS = 137  # 128 + SIGKILL, from nfs7-serve.sh's wrapper
 RECORD = 4096
@@ -45,6 +46,14 @@ POD_ROUNDS = 20
 NAMES_FILES = 1500
 OBJECTS_MIN = 3000  # of the volume's 4,096 objects
 PAYLOAD_MIN = 56    # MiB of the 64 MiB budget
+
+# G4 journal: 64 MiB of journal (4 x its logical bytes) refuse a write at 7/8, 56
+# MiB. 64 KiB writes leave a part of each 1 MiB segment empty: 52 whole rounds
+# were measured off the lab. Outside this range another limit was met first.
+JOURNAL_ROUNDS = (48, 56)
+# The volume's other history limit, 16,384 operations, refuses at 7/8, 14,336. At
+# most half of that may have been used.
+JOURNAL_CALLS_MAX = 7168
 
 # gate -> [(case, passing attempts needed, inconclusive attempts repeated)]
 TABLE = {
@@ -114,6 +123,7 @@ class Attempt:
         self.gate, self.name, self.case = gate, name, name.rsplit('-', 1)[0]
         self.limits, self.run = limits, run
         self.fails, self.gaps, self.facts = [], [], {}
+        self.memory = set()  # workloads that the watchdog ended for the daemon's memory
 
     # -- reading ---------------------------------------------------------------
     def text(self, name):
@@ -154,6 +164,11 @@ class Attempt:
     def rule(self, ok, message):
         if not ok:
             self.fails.append(message)
+
+    def ran(self, name, ok, message):
+        """A rule on the end of workload NAME. After a stop for memory its
+        errors come from the watchdog and show nothing about the product."""
+        (self.need if name in self.memory else self.rule)(ok, message)
 
     def need(self, ok, message):
         if not ok:
@@ -203,6 +218,7 @@ def check_frame(a):
     acted = j.get('acted')
     if not isinstance(acted, dict):
         raise Gap('attempt.json: no record of the watchdog')
+    a.memory = {name for name, what in acted.items() if what == 'phase-c'}
     allowed = {'none'} | ({'nodaemon'} if (a.gate, a.case) == ('G10', 'stopped') else set())
     for name, what in acted.items():
         a.rule(what not in ('fail', 'cap', 'hung', 'nodaemon') or what in allowed, 'the watchdog had to act during %s: %s' % (name, what))
@@ -239,7 +255,7 @@ def check_kernel_log(a):
     hits = [l for l in lines if SERVER in l and 'not responding' in l]
     a.facts['server_not_responding'] = len(hits)
     if a.gate in ('G5', 'G9'):
-        a.rule(not hits, 'the guest kernel logged "server not responding": %s' % (hits[:1] or ''))
+        (a.need if a.memory else a.rule)(not hits, 'the guest kernel logged "server not responding": %s' % (hits[:1] or ''))
 
 
 def check_umounts(a):
@@ -261,7 +277,7 @@ def check_superblock(a):
 def workload(a, name, kind):
     """A workload that had to succeed; returns its RESULT."""
     r = a.result(name, kind)
-    a.rule(r['ok'], '%s failed: %s' % (name, r.get('error', 'see its RESULT')))
+    a.ran(name, r['ok'], '%s failed: %s' % (name, r.get('error', 'see its RESULT')))
     return r
 
 
@@ -288,7 +304,7 @@ def check_acks(a, writer, reader, both=True):
     if both and {k for k, _ in acks} != {'sync', 'fsync'}:
         raise Gap('%s: not both O_SYNC and fsync were used' % writer)
     r = a.result(reader, 'acks-check')
-    a.rule(r['ok'], '%s failed: %s' % (reader, r.get('error')))
+    a.ran(reader, r['ok'], '%s failed: %s' % (reader, r.get('error')))
     have = {}
     for line in a.text(reader + '.out').splitlines():
         m = re.fullmatch(r'HAVE (sync|fsync) (\d+) ([0-9a-f]{64})', line)
@@ -308,9 +324,9 @@ def check_acks(a, writer, reader, both=True):
     return w, acks
 
 
-def counters(a, name):
-    """(READ calls, listing calls, bytes read from the server) of the one mount
-    in NAME.mountstats, which the driver saved right after workload NAME."""
+def op_calls(a, name):
+    """({operation: calls}, bytes read from the server, bytes sent to it) of the
+    one mount in NAME.mountstats, which the driver saved right after workload NAME."""
     name += '.mountstats'
     text = a.text(name)
     mounts = text.count('device %s:/ ' % SERVER)
@@ -318,9 +334,15 @@ def counters(a, name):
         raise Gap('%s shows %d mounts of the server, not one' % (name, mounts))
     calls = {k: int(v) for k, v in re.findall(r'^\s+([A-Z]+): (\d+) \d+ ', text, re.M)}
     moved = re.findall(r'^\s+bytes:\s+((?:\d+ ){8})', text, re.M)
-    if len(moved) != 1 or not {'READ', 'READDIR', 'READDIRPLUS', 'COMMIT'} <= set(calls):  # COMMIT is the last line
+    if len(moved) != 1 or not {'READ', 'WRITE', 'READDIR', 'READDIRPLUS', 'COMMIT'} <= set(calls):  # COMMIT is the last line
         raise Gap('%s was not read to its end' % name)
-    return calls['READ'], calls['READDIR'] + calls['READDIRPLUS'], int(moved[0].split()[4])
+    return calls, int(moved[0].split()[4]), int(moved[0].split()[5])
+
+
+def counters(a, name):
+    """(READ calls, listing calls, bytes read from the server) of NAME."""
+    calls, got, _ = op_calls(a, name)
+    return calls['READ'], calls['READDIR'] + calls['READDIRPLUS'], got
 
 
 def from_server(a, name, size=1, since=None, listing=False):
@@ -362,7 +384,8 @@ def check_ready(a, name):
         raise Gap('%s shows %d ready lifetimes, not one' % (name, len(lines)))
     r = parse_json(lines[0], name + ' ready line')
     a.need(r.get('refuse_all') is False and r.get('fail_for_good') is True, '%s: the new lifetime does not serve the volume' % name)
-    a.need(r.get('logical_bytes') == LOGICAL, '%s: the new lifetime has other settings (%s bytes)' % (name, r.get('logical_bytes')))
+    want = JOURNAL_LOGICAL if (a.gate, a.case) == ('G4', 'journal') else LOGICAL
+    a.need(r.get('logical_bytes') == want, '%s: the new lifetime has other settings (%s bytes)' % (name, r.get('logical_bytes')))
 
 
 # --- the gates ---------------------------------------------------------------------
@@ -408,11 +431,11 @@ def g2(a):
         raise Gap('ids: not all %d owners were recorded' % len(OWNERS))
     answers = answers if isinstance(answers, dict) else {}
     bad = ['%s=%s' % (k, answers.get(k)) for k, v in sorted(checks.items()) if not v]
-    a.rule(not bad, 'permission rule broken: %s' % ' '.join(bad))
+    a.ran('ids', not bad, 'permission rule broken: %s' % ' '.join(bad))
     for name, want in OWNERS.items():
         have = owners[name]
         if 'error' in have:
-            a.rule(False, '%s: not created, %s' % (name, have['error']))
+            a.ran('ids', False, '%s: not created, %s' % (name, have['error']))
             continue
         uid, gid = (number(have, k, 0, 2**32 - 1, name, whole=True) for k in ('uid', 'gid'))
         if not isinstance(have.get('mode'), str) or not re.fullmatch('[0-7]{4}', have['mode']):
@@ -431,7 +454,7 @@ def complete_writer(a):
     nothing failed."""
     w = a.result('acks', 'acks')
     planned = number(w, 'planned', 1, 10**6, 'acks', whole=True)
-    a.rule(w['ok'] and w.get('errors') == [] and w['acked'] == planned, 'the open files did not go on after the restart: %s of %d, errors %s' % (w.get('acked'), planned, w.get('errors')))
+    a.ran('acks', w['ok'] and w.get('errors') == [] and w['acked'] == planned, 'the open files did not go on after the restart: %s of %d, errors %s' % (w.get('acked'), planned, w.get('errors')))
 
 
 def check_listing(a, name, kind):
@@ -449,6 +472,18 @@ def check_listing(a, name, kind):
         a.rule(extra == 0, '%s: %d names too many' % (what, extra))
         a.rule(listed == unique, '%s: names listed twice' % what)
     return r, steps
+
+
+def journal_exhausted(a, made):
+    """ENOSPC does not say which budget it was. The one file of 1 MiB is far below
+    the logical bytes and the objects of the volume; so it was the journal if
+    its bytes were sent, and few operations were used."""
+    a.need(JOURNAL_ROUNDS[0] <= made <= JOURNAL_ROUNDS[1], 'ENOSPC after %d MiB, not the journal\'s %d to %d: another limit or another journal' % ((made,) + JOURNAL_ROUNDS))
+    calls, _, sent = op_calls(a, 'fill')
+    a.need(sent >= made << 20, 'only %d bytes of %d MiB were sent to the server' % (sent, made))
+    used = sum(calls.get(k, 0) for k in ('SETATTR', 'WRITE', 'CREATE', 'REMOVE', 'RENAME'))
+    a.facts['fill_calls'] = used
+    a.need(used <= JOURNAL_CALLS_MAX, '%d changing calls: the volume\'s operations may have run out, not the journal\'s bytes' % used)
 
 
 def g4(a):
@@ -470,6 +505,8 @@ def g4(a):
     a.need(r.get('error') == 'ENOSPC', 'the %s budget was not exhausted (%s): nothing was tested' % (a.case, r.get('error')))
     made = number(r, 'made', low, high, 'fill', whole=True)
     a.facts['made'] = made
+    if a.case == 'journal':
+        a.part(journal_exhausted, a, made)
     # The rule of finding NFS11-F1: an exhausted volume opens again, with the same settings.
     restarted(a)
     if a.fails:
@@ -497,10 +534,10 @@ def g6(a):
     c = r.get('conflicts')
     if not isinstance(c, dict) or set(c) != {'flock', 'fcntl'} or not all(isinstance(v, bool) for v in c.values()):
         if not r['ok'] and r.get('error'):
-            a.rule(False, 'locks failed: %s' % r['error'])
+            a.ran('locks', False, 'locks failed: %s' % r['error'])
             return
         raise Gap('locks: not both kinds were tried')
-    a.rule(r['ok'] and all(c.values()), 'a second process got a lock that was held: %s' % c)
+    a.ran('locks', r['ok'] and all(c.values()), 'a second process got a lock that was held: %s' % c)
 
 
 def g7(a):
@@ -511,7 +548,7 @@ def g7(a):
         rounds = re.findall(r'^PROGRESS pods-%s (\d+) round ok [0-9.]+$' % pod, text, re.M)
         done = re.findall(r'^POD %s DONE rounds=(\d+) label=(\S+)$' % pod, text, re.M)
         failed = [l for l in lines if l.startswith('POD %s FAIL' % pod)]
-        a.rule(not failed, 'pod %s: %s' % (pod, failed[:1]))
+        a.ran('pods', not failed, 'pod %s: %s' % (pod, failed[:1]))
         if failed:
             continue
         if len(done) != 1 or int(done[0][0]) != POD_ROUNDS or rounds != [str(i) for i in range(1, POD_ROUNDS + 1)]:
@@ -588,7 +625,7 @@ def g9(a):
         a.part(lambda n=name: from_server(a, n, since='sqlite' if n == 'check' else None))
         c = a.result(name, 'sqlite-check')
         if 'integrity' not in c and c.get('error'):
-            a.rule(False, '%s: %s' % (name, c['error']))
+            a.ran(name, False, '%s: %s' % (name, c['error']))
             continue
         # In place, and the server's own bytes, read with O_DIRECT.
         for way in ('', 'direct_'):

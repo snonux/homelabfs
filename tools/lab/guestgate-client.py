@@ -32,7 +32,7 @@ PROBE_OFFSET = 4 << 20  # above every record
 MIB = 1 << 20
 CHUNK = 64 * 1024
 NAMES_FILES, NAMES_RENAMED, NAMES_LINKED, NAMES_UNLINKED, NAMES_DATA = 1500, 750, 100, 300, 50
-FILL_MAX = {'objects': 4200, 'payload': 80, 'journal': 320}
+FILL_MAX = {'objects': 4200, 'payload': 80, 'journal': 80}
 KINDS = ('sync', 'fsync')
 
 

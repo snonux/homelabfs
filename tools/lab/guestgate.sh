@@ -111,7 +111,7 @@ serve() {
 	kill9) gate_f3 kill9 "$@" && gate_f3 start "$@" ;;
 	restart9) gate_f3 stop --pin held --restart "$@" ;;
 	gstop) gate_f3 stop --pin held --g8 "$@" ;;
-	start | stop) gate_f3 "$action" "$@" ;;
+	start | stop | init-small) gate_f3 "$action" "$@" ;;
 	status | heartbeat | fail)
 		local F3=("${F3[@]}")
 		F3[3]=$LOOK_S
@@ -361,7 +361,7 @@ wl_done() { [ "$APPLY" = 0 ] || [ -n "$(result_of "$1")" ] || grep -q '^POD ' "$
 # wl NAME CAP WD MNT OTHER [N ACTION] -- ARGS: one watched workload. Its verdict
 # is the evaluator's; this is 0 if it ran to its end as planned, 3 if it pins.
 wl() {
-	local name=$1 action='' rc=0
+	local name=$1 action='' rc=0 acted
 	if [ "$APPLY" = 0 ]; then # nothing is written: a directory would count as an attempt
 		local mnt=$4 other=$5
 		shift 5
@@ -371,14 +371,17 @@ wl() {
 	fi
 	[ "$6" = -- ] || action=$7
 	WL_LIMIT=$(($2 + $3 + 120))
-	WD_ACTED=none PLANNED_AT=0 W_PINNED=0
+	WD_ACTED=none PLANNED_AT=0 W_PINNED=0 W_PHASEC=0
 	workload "$name" "$VOL" "${@:2}" || rc=$?
 	WL_LIMIT=''
-	ACTS+=("$name=$WD_ACTED")
+	# A stop for memory stays one, also if the daemon then hung or went away.
+	acted=$WD_ACTED
+	[ "$W_PHASEC" = 0 ] || acted=phase-c
+	ACTS+=("$name=$acted")
 	[ -z "$action" ] || PLANNED="$action $PLANNED_AT"
 	[ "$W_PINNED" = 0 ] || why "$name does not end; its mount is kept" 3 || return
 	[ -z "$action" ] || [ "$PLANNED_AT" != 0 ] || why "$name ended before the planned $action" || return
-	case $WD_ACTED in none | nodaemon) ;; *) why "the watchdog acted during $name: $WD_ACTED"; return ;; esac
+	case $acted in none | nodaemon) ;; *) why "the watchdog acted during $name: $acted (last: $WD_ACTED)"; return ;; esac
 	wl_done "$name" || why "$name gave no result (rc $rc)"
 }
 
@@ -389,11 +392,13 @@ off() { beat; cap umount.txt umnt "$1" || why "umount $1 failed" 3; }
 dropped() { beat; cap nfsfs.txt gate_rocky superblock "${AF[@]}" -- 60 || why "the kernel still holds the export after 60 s" 3; }
 again_on() { off "$1" && dropped && on "$1"; } # a new mount: no page cache
 
-# made VOL: the volume exists; journaled first, so cleanup finds it.
+# made: the volume exists; journaled first, so cleanup finds it.
 made() {
+	local init=volume-init
+	[ "$G-$CASE" != G4-journal ] || init='init-small'
 	! grep -q " result vol $VOL made\$" "$E/journal" 2>/dev/null || return 0
 	journal "intent vol $VOL"
-	cap server.txt serve volume-init --name "$VOL" --bin-sha "$(plan_get artifacts homelabfs)" "${AF[@]}" || why "volume-init failed" || return
+	cap server.txt serve "$init" --name "$VOL" --bin-sha "$(plan_get artifacts homelabfs)" "${AF[@]}" || why "volume-init failed" || return
 	journal "result vol $VOL made"
 }
 
@@ -440,7 +445,7 @@ g4_fill() {
 }
 g4_objects() { g4_fill objects 4200; }
 g4_payload() { g4_fill payload 1400; }
-g4_journal() { g4_fill journal 5500; }
+g4_journal() { g4_fill journal 1400; }
 g5_mmap() { up && on a && on b && wl mmap 600 "$WATCHDOG" a b -- mmap && off b && off a; }
 g6_locks() { one locks 120 "$WATCHDOG" a '' -- locks; }
 g7_pods() {
