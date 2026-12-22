@@ -44,7 +44,6 @@ LIVE = [
         ("AGENTS.md", "Agent handoff: scope, hard safety rules, standing approval and the documentation rule."),
         ("docs/Direction.md", "Current project direction and priorities (Paul's decisions)."),
         ("docs/Progress-report.md", "Observer's progress report: milestones, estimate and what is next."),
-        ("REPORT-bb5.md", "Report of the fixes for the review of task bb5 (how a snapshot set ends)."),
         ("docs/Motivation-and-goals.md", "Why HomelabFS exists and why other filesystems do not fit."),
     ]),
     ("Use: guest access and canaries", [
