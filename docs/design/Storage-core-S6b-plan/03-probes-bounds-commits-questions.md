@@ -273,7 +273,7 @@ in the commit that took it.
   T3's was killed at the write's `sum-updated`, before the Truncate. K4 is
   now two `redo2/serve` cases: the second child runs the rest of the script
   after P+1. P+1 keeps P's floor and next_floor, so P+2 trims only if P's
-  next_floor is above its floor; the entry (`tailInterval`, 92nd apply)
+  next_floor is above its floor; the entry (`tailInterval`, 95th apply)
   leaves such a P and `floorDue` checks it. T3 is `redo-write#last` on the
   truncate tail. No product change was needed.
 - **Telling the bucket's keys apart (code review round 2).** An L0 entry's
@@ -282,4 +282,24 @@ in the commit that took it.
   counted such entries in Meta `redo-unverified`: a false report, not
   damage. The key's length decides (16 or 25 bytes), as `loadRedo` always
   did (`TestLastRedoCountsAcceptancesOnly`). `redo` is the only bucket S6b
-  scans whose keys are of mixed kinds; the format is unchanged.
+  scans whose keys are of mixed kinds; the format is unchanged. A
+  volume whose redo commit was made before 97e4f2a1 may show a total that is
+  too high in `redo-unverified` until its next redo commit; nothing reads
+  the value but the report.
+- **Growth in the redo (task db5; code review round 3, B2).** The rule of
+  part 1, "Growth and cut in the redo", replaces the branch by max(file
+  length, S_i) of commit 7a in a floored redo. It is a change of the merge
+  rule's preconditions and needs its own durability review before m65
+  merges. The review's scratch condition (cut also when size equals the
+  file's length) fixes the reported sequence only: it leaves the one-kill
+  case, the power-cut cases and the Write past the end.
+- **Mutant M-a (task db5).** `TestRedoUsesTheDurableL0` used a byte damaged
+  in the gap of a redone Write, which the redo now repairs. It now builds
+  section 5's CutExtendedKilledRedo, where bytes are really lost
+  (`TestRedoGapWriteRepairsItsGap` keeps the old state).
+  M-c (the gap merged from the file) now dies by
+  `TestRedoMergeDropsBytesAboveTheSize`: a write past the end resets its gap
+  before the merge, so rule 3 decides only bytes above the size elsewhere.
+- **Entries in lockstep (task db5).** A redo entry's suffix, floor and L0
+  kinds no longer depend on the committer's speed, and no entry is retried
+  ([crash harness](../Storage-crash-harness.md), Lockstep).

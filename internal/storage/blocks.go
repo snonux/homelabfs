@@ -381,6 +381,11 @@ func (s *Store) writeGroups(id fsapi.ObjectID, size int64, changed map[uint64]*g
 			d[g] = rec.digest()
 		}
 	}
+	for _, g := range drop {
+		if g < n {
+			d[g] = [32]byte{} // a floored redo's Truncate up drops below its size
+		}
+	}
 	s.digests[id] = d
 	return nil
 }
@@ -508,6 +513,16 @@ func (s *Store) applyPayload(ctx context.Context, op Operation) error {
 		s.noteCut(op.Object, min(op.Size, oldSize))
 		return nil
 	}
+	if s.redo && s.rd.need && op.Offset > oldSize {
+		// A write past the end grows the file as a Truncate up to its
+		// offset does: a floored redo resets the grown range the same way,
+		// so no stale sum of a later op stays in the gap (task db5).
+		if err = s.truncatePayload(ctx, f, op.Object, bound, oldSize, op.Offset); err != nil {
+			return err
+		}
+		s.noteCut(op.Object, oldSize)
+		bound = op.Offset
+	}
 	end := op.Offset + int64(len(op.Data))
 	size := max(oldSize, end, bound)
 	first, last := uint64(op.Offset/BlockSize), uint64((end-1)/BlockSize)
@@ -603,6 +618,14 @@ func (s *Store) applyPayload(ctx context.Context, op Operation) error {
 // f.Truncate and its sums (E3) leaves the file at size and the old sums,
 // which only the cut branch verifies and merges (found by
 // truncate-cut#1/live/reuse/trim; the extend branch kept the stale sum).
+//
+// A floored redo (S6b) always cuts, to min(size, si), and then extends
+// (task db5): the bytes a Truncate up adds are zeros by the journal, but the
+// killed run or an earlier pass may have left file bytes or sums of later
+// ops there. Every sum above the cut goes, found in the index and not by a
+// length, so cut_i = min(size, si) holds for the sums as well (noteCut) and
+// no later op of this pass meets one of them. A redone Write past the end
+// comes here first, with its offset as size.
 func (s *Store) truncatePayload(ctx context.Context, f interface {
 	ReadAt(context.Context, []byte, int64) (int, error)
 	Truncate(context.Context, int64) error
@@ -610,7 +633,10 @@ func (s *Store) truncatePayload(ctx context.Context, f interface {
 }, id fsapi.ObjectID, oldSize, si, size int64) error {
 	fileLen := oldSize // the cut block is read up to here, zero padded
 	oldSize = max(oldSize, si)
-	if size >= oldSize {
+	floored, to := s.redo && s.rd.need, size
+	if floored {
+		size = min(size, si) // the cut; to is the size after it
+	} else if size >= oldSize {
 		if err := f.Truncate(ctx, size); err != nil {
 			return err
 		}
@@ -657,8 +683,15 @@ func (s *Store) truncatePayload(ctx context.Context, f interface {
 		rec[b%GroupBlocks] = blockSum{}
 	}
 	var drop []uint64
-	for g := cut + 1; g < groups(oldSize); g++ {
-		drop = append(drop, g)
+	if floored {
+		if drop, err = s.groupsFrom(id, cut+1); err != nil {
+			s.rd.pending = nil
+			return err
+		}
+	} else {
+		for g := cut + 1; g < groups(oldSize); g++ {
+			drop = append(drop, g)
+		}
 	}
 	if len(s.rd.pending) > 0 {
 		if err = s.redoPoint(ctx, failpoint.RecoverTornMerged); err != nil {
@@ -677,8 +710,38 @@ func (s *Store) truncatePayload(ctx context.Context, f interface {
 			return err
 		}
 	}
+	if to > size {
+		if err = f.Truncate(ctx, to); err != nil {
+			s.rd.pending = nil
+			return err
+		}
+	}
 	_ = s.point(ctx, failpoint.StorageTruncateCut)
-	return s.writeGroups(id, size, map[uint64]*groupRecord{cut: rec}, drop)
+	return s.writeGroups(id, to, map[uint64]*groupRecord{cut: rec}, drop)
+}
+
+// groupsFrom lists the groups of the object from first on that have a sum
+// record in the index.
+func (s *Store) groupsFrom(id fsapi.ObjectID, first uint64) ([]uint64, error) {
+	if s.idx == nil {
+		return nil, fsapi.Unavailable
+	}
+	var out []uint64
+	err := s.idx.View(func(r index.Reader) error {
+		return r.Scan(index.Sum, id.Allocation[:], nil, maxInt, func(k, _ []byte) error {
+			if len(k) != len(id.Allocation)+8 {
+				return fmt.Errorf("%w: sum key of %d bytes", index.ErrCorrupt, len(k))
+			}
+			if g := binary.BigEndian.Uint64(k[len(id.Allocation):]); g >= first {
+				out = append(out, g)
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		return nil, indexErr(err)
+	}
+	return out, nil
 }
 
 // dropSums removes every record of a reclaimed payload.

@@ -21,7 +21,7 @@ in `failpoint.StorageNames()`.
 |---|---|---|---|---|
 | E1 | `storage.payload-written` | new bytes of op j, old sums | pass 1: mismatch; kept bytes below L0 = Lpass → accepted (T) and recorded | Lemma 3 (i) |
 | E2 | `storage.sum-updated` | consistent | verified merge | nothing unverified |
-| E3 | `storage.truncate-cut` *new*, between `f.Truncate` and `writeGroups`, down and up | down: file shorter, the old sum covers the whole block; up: file longer | down: kept bytes `[start, size)` lie below L0 → T; up: no mismatch (zero padding hashes the same) | Lemma 3 (i) |
+| E3 | `storage.truncate-cut` *new*, between `f.Truncate` and `writeGroups`, down and up | down: file shorter, the old sum covers the whole block; up: file longer | down: kept bytes `[start, size)` lie below L0 → T; up: no mismatch in the live run, whose file and sums are not ahead (zero padding hashes the same); in the redo see T2 | Lemma 3 (i) |
 | E4 | `storage.payload-unlinked` (Reclaim) | sums dropped first, then the file unlinked | earlier ops: holes, nothing read; a missing file → tightened 1a → recreated | Lemma 4 |
 | E5 | `storage.commit-floor-chosen`, `commit-pages`, `commit-meta`, `commit-reread`, `layer-dropped`, `cut`, `apply-overlay-built`, `apply-merged`, `apply.before_apply`, `apply.after_apply` | a commit or apply step cut short; the worker may sit at E1 or E3 of another op at the same moment (the `held` arm makes that certain) | pass 1 as for E1-E3: a torn tail is accepted by T and recorded; otherwise every merge verifies | as E1-E3; the commit points are all or nothing (bbolt) |
 | E6 | `apply.before_apply` on a Create frame | the frame is durable, the Create not applied, no payload | pass 1: L0(x) = `absent`, and the plan creates x | rule 1; the redo's Create makes the file |
@@ -91,8 +91,8 @@ in `failpoint.StorageNames()`.
 
 | # | Point | On disk | Next start | Why safe |
 |---|---|---|---|---|
-| T1 | `storage.truncate-cut` in pass 1, down to s (op k) | file at s < L0, old sums | ops i < k: bytes at or above s → D; op k: kept bytes below s ≤ L0, Lpass → T | Lemmas 3 and 4 |
-| T2 | `storage.truncate-cut` in pass 1, up | file longer | no mismatch | zero padding |
+| T1 | `storage.truncate-cut` in pass 1, down to s (op k; s < S_k) | file at s < L0, old sums, also above s | ops i < k: bytes at or above s → D; op k cuts again to s: kept bytes below s ≤ L0, Lpass → T, and every sum above s goes | Lemmas 3 and 4 |
+| T2 | `storage.truncate-cut` in pass 1, up in the catalog to s (S_k ≤ s), or the reset before a Write at s > S_k | the file is at s: longer than before, or **shorter** when the killed run also applied later ops. The sums are those ops', for content that is gone | op k cuts to S_k again and extends: the block at S_k may mismatch, its kept bytes are below S_k → T; every sum above S_k goes, so no later op of the suffix meets one | part 1, "Growth and cut in the redo". The first version of this row said "no mismatch, zero padding": wrong when the file or the sums are ahead (round 3, B2) |
 | T3 | `storage.sum-updated` after the truncate's `writeGroups` | sums above s dropped | ops i < k: holes; op k cuts again | Lemma 4 |
 | T4 | a mismatch at `o ≥ cut_i` in the same pass | - | refused (T3) unless D | this pass dropped those sums; no kill explains it |
 
@@ -194,8 +194,8 @@ New arms:
 | R2, R4 | `redo-write#last/redo3`, `l0-reused#1/redo3` | opens; the header written once; pass = 3 |
 | R3 | `redo-write#1/redo2/extend` | opens; L0 < Lpass seen |
 | R5 | `payload-written#gap/redo2/gap` | opens; the gap reads zeros |
-| T1 | `truncate-cut#1/redo2` (write, truncate down, write) | opens; clause D seen |
-| T2 | `truncate-cut#up/redo2` | opens |
+| T1 | `truncate-cut#1/redo2/truncate` (write, truncate down) | opens; clause D seen; the kill is in the redo of that Truncate (per-op arm) |
+| T2 | `truncate-cut#up/redo2/extend`, `truncate-cut#ahead/redo2/extend` (the file and sums ahead of the Truncate up), `truncate-cut#gap/redo2/gap` (the reset before a Write past the end); one kill: `payload-written#last/live/grow`; in-process `TestRedoTruncateUpOverTheKilledRunsState` (also the power-cut states and planted stale sums) | opens. Each `redo2` child is armed for the frame of the op it names, and the payload's length after the kill proves that op |
 | T3 | `redo-write#last/redo2/truncate` (entry `truncate-cut#cut`: killed at the redo commit's cut, after the redone Truncate's sums) | opens; clause D record present; the cut block's sum matches and the sums above s are gone |
 | T4 | in-process `TestRedoRefusesMismatchAboveThisPassCut` (an `afterWrite` hook plants it mid-pass) | refused |
 | C1, C2 | `payload-unlinked#1/redo2` (reap) | opens |

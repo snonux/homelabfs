@@ -105,10 +105,10 @@ func discardFrom(o *PlanObject, at int64) int64 {
 	return from
 }
 
-// noteCut records that this pass cut id to size (cut_i): a Truncate (down
-// to min(size, the size before it): a Truncate up cuts nothing below the
-// old size, and counting it lower only accepts less), a Create or a
-// Reclaim (0).
+// noteCut records that this pass cut id to size (cut_i), its file and its
+// sums: a Truncate to min(size, the size before it), a Write past the end
+// to the size before it (both by truncatePayload), a Create or a Reclaim
+// to 0.
 func (s *Store) noteCut(id fsapi.ObjectID, size int64) {
 	if !s.redo || !s.rd.need {
 		return

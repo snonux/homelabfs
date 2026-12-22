@@ -322,44 +322,106 @@ func TestRedoMergeLemma3Plants(t *testing.T) {
 	}
 }
 
-// TestRedoUsesTheDurableL0 is Lemma 2 (R3, mutant M-a): pass 1 redoes a
-// write into block 1 (x grows from 100 to 4106) and is killed, so pass 2
-// starts with Lpass 4106 over the bucket's L0 of 100. A byte of block 0
-// damaged between the passes at 150 is kept by pass 2's later write into
-// block 0: below Lpass but not below the durable L0, so the merge refuses
-// with the bound 100 (the first kept byte at or above it). Taking L0 again
-// at pass 2 would raise the bound to 4106 and accept. (A Truncate up would
-// not do: it notes this pass's cut at the old size.)
+// TestRedoUsesTheDurableL0 is Lemma 2 (R3, mutant M-a; plan section 5,
+// CutExtendedKilledRedo): x has 2 blocks at P and its payload is cut to 4106
+// bytes outside the store. Pass 1 redoes a write at the old end, which grows
+// the file over the loss and keeps no byte, and is killed. Pass 2 then has
+// Lpass 8202 over the bucket's L0 of 4106, and its write into block 1 keeps
+// lost bytes: below Lpass, not below the durable L0, so it is refused.
+// Taking L0 again at pass 2 would accept them.
 func TestRedoUsesTheDurableL0(t *testing.T) {
+	const at = 46
 	x := commitObject
+	f, s, grow := tornFixture(t, func(f *fixture) Operation {
+		f.apply(f.write(x, 0, bytes.Repeat([]byte("A"), 2*BlockSize)))
+		commitAt(t, f, 40, 45, 7)
+		return f.write(x, 2*BlockSize, bytes.Repeat([]byte("E"), 10))
+	}, func(p string) {
+		if err := os.Truncate(p, BlockSize+10); err != nil {
+			t.Fatal(err)
+		}
+	})
+	s2 := secondPass(t, f, s, grow, at, 7, func(string) {})
+	err := s2.ApplyAt(t.Context(), f.write(x, 2*BlockSize-10, bytes.Repeat([]byte("C"), 5)), journalMark(f, at+1, 7))
+	if !errors.Is(err, ErrIntegrity) || !strings.Contains(err.Error(), "not below L0, Lpass and this pass's cut (4106)") {
+		t.Fatalf("got %v, want a refusal at the durable L0", err)
+	}
+}
+
+// TestRedoGapWriteRepairsItsGap (task db5): a byte damaged between two
+// passes in the gap below a redone write past the end is not kept: the redo
+// resets the gap to the journal's zeros. (Before, a later write into its
+// block met it and was refused.)
+func TestRedoGapWriteRepairsItsGap(t *testing.T) {
 	const at = 36
-	f, s, grow := tornFixture(t, func(f *fixture) Operation { return f.write(x, 4096, bytes.Repeat([]byte("E"), 10)) }, func(string) {})
+	x := commitObject
+	f, s, grow := tornFixture(t, func(f *fixture) Operation { return f.write(x, BlockSize, bytes.Repeat([]byte("E"), 10)) }, func(string) {})
+	s2 := secondPass(t, f, s, grow, at, 5, func(p string) { writeAt(t, p, 150, []byte{0xff}) })
+	if err := s2.ApplyAt(t.Context(), f.write(x, 0, bytes.Repeat([]byte("C"), 5)), journalMark(f, at+1, 5)); err != nil {
+		t.Fatal(err)
+	}
+	want := make([]byte, BlockSize+10)
+	copy(want, bytes.Repeat([]byte("A"), 100))
+	copy(want, "CCCCC")
+	copy(want[BlockSize:], "EEEEEEEEEE")
+	got := make([]byte, len(want)+1)
+	n, err := s2.Read(t.Context(), x, got, 0)
+	if err != nil && !errors.Is(err, io.EOF) || !bytes.Equal(got[:n], want) {
+		t.Fatalf("read %d bytes, want %d of the journal's state: %v", n, len(want), err)
+	}
+}
+
+// secondPass redoes op in s as pass 1, kills it there, plants, and redoes op
+// again in pass 2. The suffix has three frames from at on and no Truncate.
+// f builds later ops on the returned store.
+func secondPass(t *testing.T, f *fixture, s *Store, op Operation, at, slots uint64, plant func(path string)) *Store {
+	t.Helper()
+	x := commitObject
 	o := PlanObject{Create: -1, Reclaim: -1}
 	plan := RedoPlan{Frames: 3, End: RedoEnd{Sequence: at + 2}, Objects: map[fsapi.ObjectID]*PlanObject{x: &o}}
-	if err := s.BeginRedo(t.Context(), plan); err != nil {
-		t.Fatalf("pass 1: %v", err)
+	pass := func(n int, s *Store) {
+		if err := s.BeginRedo(t.Context(), plan); err != nil {
+			t.Fatalf("pass %d: %v", n, err)
+		}
+		if err := s.ApplyAt(t.Context(), op, journalMark(f, at, slots)); err != nil {
+			t.Fatalf("pass %d write: %v", n, err)
+		}
 	}
-	if err := s.ApplyAt(t.Context(), grow, journalMark(f, at, 5)); err != nil {
-		t.Fatalf("pass 1 write: %v", err)
-	}
+	pass(1, s)
 	if err := s.Abandon(); err != nil { // the kill after pass 1's write
 		t.Fatal(err)
 	}
-	writeAt(t, filepath.Join(f.dataDir, objectPath(x), "payload"), 150, []byte{0xff})
+	plant(filepath.Join(f.dataDir, objectPath(x), "payload"))
 	s2, _, err := Reopen(t.Context(), f.data, f.journal, f.config, f.position())
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
 	t.Cleanup(func() { _ = s2.Close() })
-	if err = s2.BeginRedo(t.Context(), plan); err != nil {
-		t.Fatalf("pass 2: %v", err)
-	}
-	if err = s2.ApplyAt(t.Context(), grow, journalMark(f, at, 5)); err != nil {
-		t.Fatalf("pass 2 write: %v", err)
-	}
+	pass(2, s2)
 	f.store = s2
-	err = s2.ApplyAt(t.Context(), f.write(x, 0, bytes.Repeat([]byte("C"), 5)), journalMark(f, at+1, 5))
-	if !errors.Is(err, ErrIntegrity) || !strings.Contains(err.Error(), "not below L0, Lpass and this pass's cut (100)") {
-		t.Fatalf("got %v, want a refusal at the durable L0", err)
+	return s2
+}
+
+// TestRedoMergeDropsBytesAboveTheSize is rule 3 for a write that leaves no
+// gap (mutant M-c; a write past the end resets its gap before the merge,
+// task db5): the torn block also holds a later op's bytes at 200, above x's
+// 100. The merge takes them as zeros, not from the file.
+func TestRedoMergeDropsBytesAboveTheSize(t *testing.T) {
+	const at = 36
+	x := commitObject
+	f, s, w := tornFixture(t, func(f *fixture) Operation { return f.write(x, 50, bytes.Repeat([]byte("B"), 10)) }, func(p string) {
+		writeAt(t, p, 200, bytes.Repeat([]byte("Z"), 10))
+	})
+	o := PlanObject{Create: -1, Reclaim: -1}
+	plan := RedoPlan{Frames: 1, End: RedoEnd{Sequence: at}, Objects: map[fsapi.ObjectID]*PlanObject{x: &o}}
+	if err := s.BeginRedo(t.Context(), plan); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ApplyAt(t.Context(), w, journalMark(f, at, 5)); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(f.dataDir, objectPath(x), "payload"))
+	if err != nil || len(raw) != 210 || !bytes.Equal(raw[100:], make([]byte, 110)) {
+		t.Fatalf("payload of %d bytes keeps bytes above the size: %q, %v", len(raw), raw[min(100, len(raw)):], err)
 	}
 }

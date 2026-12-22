@@ -208,7 +208,8 @@ const (
 	// an empty payload in a floored redo (S6b commit 6, F2).
 	RecoverPayloadRecreated Name = "recover.payload-recreated"
 	// StorageTruncateCut sits between a payload Truncate's f.Truncate and
-	// its sums' writeGroups, down and up (S6b commit 7, E3, T1, T2).
+	// its sums' writeGroups, down and up (S6b commit 7, E3, T1, T2), and in
+	// the reset before a floored redo's Write past the end (T2, task db5).
 	StorageTruncateCut Name = "storage.truncate-cut"
 	// RecoverTornMerged follows a floored redo's acceptance of a block
 	// that failed its sums, before the pwrite (S6b commit 7, A1).
