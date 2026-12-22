@@ -378,7 +378,15 @@ stop() {
 	journal "result stop rc=$rc"
 	case $AFTER in
 	then-refuse-all) launch refuse-all ;;
-	restart) now >"$VOL/heartbeat" && (launch run) || { watchdog "restart failed: refuse-all at once"; launch refuse-all; return 1; } ;;
+	restart)
+		# A fresh heartbeat first (task n65), as in start; if it cannot be
+		# written, or the launch fails, refuse-all at once.
+		if ! { now >"$VOL/heartbeat" && (launch run); }; then
+			watchdog "restart failed: refuse-all at once"
+			launch refuse-all
+			return 1
+		fi
+		;;
 	g8) now >"$VOL/g8-deadline.start" && say "G8 window: refuse-all in $G8_S s unless release" ;;
 	'') printf 'stopped\n' >"$VOL/deadman.stop" ;;
 	esac
