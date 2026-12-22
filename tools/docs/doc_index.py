@@ -76,7 +76,7 @@ LIVE = [
         ("docs/Emergency-mode.md", "Single-node emergency mode, fencing, rejoin and exit."),
         ("docs/Security.md", "Transport security, admission, authorization and the SEC test map."),
         ("docs/Snapshots-and-restore.md", "External ZFS snapshots and coordinated restore."),
-        ("docs/design/Storage-core.md", "Storage core design (decided, not implemented): index, block checksums, checkpoints, journal trim."),
+        ("docs/design/Storage-core.md", "Storage core design (decided; S2-S4 implemented, S5 and S6 partly built and off): index, block checksums, checkpoints, journal trim."),
         ("docs/design/Storage-core-S4-plan.md", "Plan for storage step S4 (m55, l55 part 2): change list, commit split S4a/S4b, crash tests."),
         ("docs/design/Storage-core-S5-plan.md", "Plan for k55 (storage steps S5 reuse and S6 journal trim): one floor mechanism, crash points, switches, rollback."),
         ("docs/design/Storage-core-S6b-plan.md", "Plan for m65 (storage step S6b): torn-block exception with a durable per-epoch L0, kill points, crash cases, probes on paper."),

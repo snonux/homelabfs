@@ -121,8 +121,9 @@ start_of() { ps -ww -p "$1" -o lstart= | awk 'NF { $1 = $1; gsub(/ /, "_"); prin
 
 config_facts() {
 	conf=$LAB/$name/$name.conf
-	for d in "$LAB" "$LAB/$name"; do
+	for d in /zroot /zroot/bhyve "$LAB" "$LAB/$name"; do
 		[ -d "$d" ] && [ ! -L "$d" ] || refuse "$d is not a real directory"
+		[ "$(stat -f '%u' "$d")" = 0 ] || refuse "$d is not root-owned"
 	done
 	[ -f "$conf" ] && [ ! -L "$conf" ] || refuse "$conf is not a regular file"
 	[ "$(stat -f '%u' "$conf")" = 0 ] || refuse "$conf is not root-owned"

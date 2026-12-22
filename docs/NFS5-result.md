@@ -11,7 +11,9 @@
 Status: 2026-12-17, cloud container (`uname -n`: `vm`). Code and Go tests
 only. No lab, no host, no kernel NFS client (the container has neither
 `mount.nfs` nor iproute2). The kernel-client check is a script for a local
-Linux machine (`tools/lab/nfs5-daemon.sh`) and has not run yet.
+Linux machine (`tools/lab/nfs5-daemon.sh`). It passed every step on the
+workstation (Linux 7.3.4, soft mount, network namespace) on 2026-12-17, and
+again with the guard of task 665 before the merge.
 
 ## What was built
 
