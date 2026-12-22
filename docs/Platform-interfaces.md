@@ -98,7 +98,7 @@ This reference does not assert current guest state.
 ### f3s deployment consequence
 
 The f3s deployment runs the HomelabFS daemon on FreeBSD. It is to serve NFSv3 itself to
-the Rocky guest on the same host ([plan](NFS-guest-path.md); implemented as the off-by-default `nfs-serve`, not yet run on the lab). The guest uses
+the Rocky guest on the same host ([plan](NFS-guest-path.md); implemented as the off-by-default `nfs-serve`; its first [lab window](lab/results/20261223-nfs7-r8/README.md) passed, the guest gate has not run). The guest uses
 its stock kernel NFS client and runs no HomelabFS daemon. Validate credentials, sync,
 restarts and fencing in the [guest gate](NFS-guest-path.md#guest-gate-replaces-zq3).
 

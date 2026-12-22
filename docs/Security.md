@@ -209,12 +209,13 @@ so it cannot hold frame bodies, file contents, error text or credentials. The
 `transport.Config.SecurityEvents` and `authz.Authorizer.SetEventHook` are
 optional hooks, nil by default, called outside the producer's lock; they see
 each stream denial and refused negotiation and never change a decision. No
-daemon installs a sink yet (EW4). Decided 2026-12-13 under the owner's
+daemon installs a sink for these two yet (EW4). Decided 2026-12-13 under the owner's
 delegation; the owner may override: events omit the denial's error text, since
 error strings are not bounded by type and may grow to name contents later.
 
-The CSI host publication API (`internal/csihostapi`, task `ra5`; not started by
-any daemon) has the same kind of hook, `Config.SecurityEvents`, and eight reasons:
+The CSI host publication API (`internal/csihostapi`, task `ra5`; started only
+by a daemon with [`nfs_csi`](spec/Configuration.md#nfs-csi), off by default, which also
+installs a sink) has the same kind of hook, `Config.SecurityEvents`, and eight reasons:
 `hostapi-connection-refused`, `-handshake-failed`, `-worker-refused`,
 `-credential-expired`, `-request-malformed` (oversize too), `-request-expired`,
 `-view-refused` and `-operation-refused`. `Kind` is the operation's number,
