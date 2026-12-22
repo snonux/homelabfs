@@ -44,6 +44,9 @@ import (
 // Delivery, nil by default, starts the async delivery daemon (R21: the R16
 // sender and its catch-up loop) for one volume; it needs Enabled.
 //
+// Retention, nil by default, starts the retention GC of one stream the
+// delivery loop holds (task 105, W3); it needs Delivery.
+//
 // Readiness, nil by default, turns on readiness gating (R22): the node then
 // serves the installed closure only while its reported status is
 // ServingReady, and A's Ready no longer waits for B. It needs Enabled. It
@@ -62,6 +65,7 @@ type ReplicationConfig struct {
 	Roles         *RoleConfig
 	Carrier       *CarrierOptions
 	Delivery      *DeliveryOptions
+	Retention     *RetentionOptions
 	Readiness     *ReadinessOptions
 	Promises      *PromiseOptions
 }

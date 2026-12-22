@@ -38,6 +38,7 @@ type OriginSource struct {
 	instances int
 	anchors   []OriginAnchor
 	lower     []originSeal
+	partial   bool // see Remnant
 	sealed    []originSeal
 	openFirst uint64
 	openBytes int64
@@ -107,6 +108,7 @@ func (s *OriginSource) adopt(ctx context.Context, p originPlan, last uint64, res
 		return err
 	}
 	s.base, s.first, s.anchors, s.lower = p.base, p.first, p.anchors, p.lower
+	s.partial = len(p.remnants) > 0
 	if err := s.verify(ctx, last, p.top, resync); err != nil {
 		return err
 	}

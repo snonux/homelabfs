@@ -16,6 +16,10 @@ separately scoped below. It cannot grant all-origin deletion or normal serving.
 
 <!-- end of kept text -->
 
+Implemented since, off by default: the daemon's retention GC loop for its own
+origin stream, [W3 daemon retention GC](Checkpoints-W3-daemon-retention.md)
+(task 105). Distributed publication, bootstrap and resync remain unimplemented.
+
 ## Parts
 
 Split on 2026-12-17 (task v55) from this file at commit `ef4ac25b`. The parts

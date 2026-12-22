@@ -5,7 +5,8 @@
 // wiring (R11, first slice)") is off by default: only a Config whose
 // Replication.Enabled is set builds the authorizer, loads the installed
 // authority and gates serving behind session READY. The async delivery
-// daemon (R21) runs only when Replication.Delivery is also set, and
+// daemon (R21) runs only when Replication.Delivery is also set, the
+// retention GC (W3) only when Replication.Retention is set too, and
 // readiness gating (R22) only when Replication.Readiness is set. W1's
 // first-start formation and transition observation need Readiness too, and
 // the promise floor needs Replication.Promises; nil, the default, builds
@@ -79,6 +80,7 @@ type Node struct {
 	repl        *Replication
 	carrier     *SessionCarrier        // ReplicationConfig.Carrier, or nil
 	delivery    *asyncDelivery         // ReplicationConfig.Delivery, or nil
+	retention   *retentionGC           // ReplicationConfig.Retention (W3), or nil
 	readiness   *ReadinessGate         // ReplicationConfig.Readiness, or nil
 	formation   *formationStore        // with Readiness only (W1), or nil
 	promises    *promise.Store         // ReplicationConfig.Promises (W1), or nil
@@ -187,8 +189,8 @@ func (n *Node) normalAuthorizer(t *transport.Config) error {
 // stays unready and InstallAuthority retries (fail closed).
 func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, clusterID fsapi.UUID, controlDir string) error {
 	if !c.Enabled {
-		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Readiness != nil || c.Promises != nil {
-			return fmt.Errorf("replication role state, carrier, delivery, readiness or promises without the all-origin wiring enabled")
+		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Retention != nil || c.Readiness != nil || c.Promises != nil {
+			return fmt.Errorf("replication role state, carrier, delivery, retention, readiness or promises without the all-origin wiring enabled")
 		}
 		return nil
 	}
@@ -216,6 +218,9 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 		return err
 	}
 	if err := n.startDelivery(c.Delivery); err != nil {
+		return err
+	}
+	if err := n.startRetention(c.Retention, c.Delivery); err != nil {
 		return err
 	}
 	if n.emergencyActive {
