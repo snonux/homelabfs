@@ -41,6 +41,8 @@ type OriginSource struct {
 	lower      []originSeal
 	partial    bool // see Remnant
 	reserve    bool // see ReserveRelease
+	slots      map[record.NormalRef]openSlot
+	expected   int // see ExpectGrants
 	sealed     []originSeal
 	openFirst  uint64
 	openBytes  int64
@@ -190,10 +192,11 @@ func (s *OriginSource) resetOpen(first uint64) {
 // Append syncs exact creator bytes before returning local durable coverage.
 // Identical duplicate positions are idempotent; conflicting bytes fail closed.
 // A full open instance is sealed first and the frame rolls into a new instance.
-// Cancellation or any uncertain I/O poisons this instance until full reopen.
+// ErrNoRoom refuses a frame before anything is written. Cancellation or any
+// uncertain I/O poisons this instance until full reopen.
 // The caller must not mutate data while Append is executing.
 func (s *OriginSource) Append(ctx context.Context, data []byte) (record.NormalRef, error) {
-	return s.append(ctx, data, s.write, true)
+	return s.append(ctx, data, s.write, false)
 }
 
 // originWriter makes one new complete file of the stream directory durable.
@@ -207,7 +210,7 @@ func (s *OriginSource) poison(err error) error {
 	return err
 }
 
-func (s *OriginSource) append(ctx context.Context, data []byte, write originWriter, ordinary bool) (record.NormalRef, error) {
+func (s *OriginSource) append(ctx context.Context, data []byte, write originWriter, spooled bool) (record.NormalRef, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.err != nil {
@@ -230,8 +233,9 @@ func (s *OriginSource) append(ctx context.Context, data []byte, write originWrit
 		}
 		return ref, nil
 	}
-	if ordinary && s.reserve && !s.leavesRoom(int64(len(data))) {
-		return record.NormalRef{}, ErrLimit
+	f, err := s.admit(data, spooled)
+	if err != nil {
+		return record.NormalRef{}, err
 	}
 	if err := s.rollIfFull(ctx, int64(len(data)), write); err != nil {
 		return record.NormalRef{}, err
@@ -242,19 +246,20 @@ func (s *OriginSource) append(ctx context.Context, data []byte, write originWrit
 	s.next++
 	s.openBytes += int64(len(data))
 	s.openHash.Write(data)
+	s.wrote(f, ref)
 	return ref, nil
 }
 
 // rollIfFull seals a nonempty open instance that cannot take size more bytes.
 func (s *OriginSource) rollIfFull(ctx context.Context, size int64, write originWriter) error {
 	if s.next == math.MaxUint64 {
-		return ErrLimit
+		return ErrNoRoom
 	}
 	if s.fitsOpen(size) {
 		return nil
 	}
-	if s.next == s.openFirst || s.sealFiles()+1 >= s.instances || size > s.limit.Bytes {
-		return ErrLimit
+	if !s.canRoll(size) {
+		return ErrNoRoom
 	}
 	if err := s.sealOpen(ctx, write); err != nil {
 		return s.poison(err)

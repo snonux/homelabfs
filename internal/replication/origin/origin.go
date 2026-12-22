@@ -13,7 +13,8 @@
 //
 // It is a pre-integration state machine: no Endpoint, fsservice or daemon
 // drives it yet. Durable bytes go through the Source interface and peer
-// messages through Peer; both are supplied by the caller. A sync error or
+// messages through Peer; both are supplied by the caller. A frame the stream
+// has no room for is refused unwritten (ErrFull) and changes nothing. A sync error or
 // timeout is uncertain: the operation and the whole origin are gated and
 // nothing is retried or reversed. No timer, cancelled wait or lost message
 // ever chooses for the origin.
@@ -40,6 +41,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 )
 
 var (
@@ -50,6 +52,11 @@ var (
 	// ErrBlocked reports that the origin gates new work after an uncertain
 	// sync or a revocation; only recovery can reopen it.
 	ErrBlocked = errors.New("origin: gated")
+	// ErrFull reports that the stream has no room for the frame, or for the
+	// whole operation at Submit. Nothing was written or sent and nothing is
+	// gated: the operation keeps the state its durable frames gave it, neither
+	// committed nor lost, and the same call may be tried again.
+	ErrFull = errors.New("origin: stream full, nothing written")
 	// ErrIDConflict reports a changed claim under an existing operation ID.
 	ErrIDConflict = errors.New("origin: operation ID conflict")
 	// ErrUnknown reports an operation this origin never admitted.
@@ -59,10 +66,17 @@ var (
 )
 
 // Source is the origin's durable journal. Append returns only after the frame
-// and its whole contiguous prefix are synced; any error is uncertain.
+// and its whole contiguous prefix are synced. segment.ErrNoRoom refuses the
+// frame before anything is written; any other error is uncertain.
 // *segment.OriginSource satisfies it.
 type Source interface {
 	Append(ctx context.Context, frame []byte) (record.NormalRef, error)
+}
+
+// GrantRoom is a Source that keeps room for the frames of n submitted
+// operations whose grants may still arrive, or refuses with segment.ErrNoRoom.
+type GrantRoom interface {
+	ExpectGrants(n int) error
 }
 
 // Peer sends on the authenticated current session. Data carries exact
@@ -139,6 +153,7 @@ type Origin struct {
 	hash     record.Hash
 	m        record.Launch
 	next     uint64
+	expected int // submitted operations without a durable fragment
 	ops      map[record.UUID]*operation
 	grants   map[record.NormalRef]*operation
 	barriers map[record.UUID]*barrierOp
@@ -171,7 +186,11 @@ func New(cfg Config) (*Origin, error) {
 	if cfg.Shared != nil {
 		next = cfg.Shared.Next()
 	}
-	return &Origin{cfg: cfg, hash: h, m: m, next: next, ops: map[record.UUID]*operation{}, grants: map[record.NormalRef]*operation{}}, nil
+	o := &Origin{cfg: cfg, hash: h, m: m, next: next, ops: map[record.UUID]*operation{}, grants: map[record.NormalRef]*operation{}}
+	if err := o.expect(0); err != nil { // an earlier origin's requests are gone
+		return nil, err
+	}
+	return o, nil
 }
 
 // recipient checks the stream configuration and returns M: A for a remote
@@ -211,7 +230,10 @@ func admitted(a record.NormalAuthority, node record.UUID) bool {
 
 // Submit admits one immutable claim and sends REQUEST to A. A retry with the
 // identical claim returns the existing status (the original result once
-// replied) without a second submission; a changed claim is ErrIDConflict.
+// replied) without a second submission; a changed claim is ErrIDConflict. A
+// claim whose frames would not all fit the stream is ErrFull and not admitted.
+// A request that A denies keeps its room until this Origin is replaced, since
+// A's denials do not reach the origin yet.
 func (o *Origin) Submit(ctx context.Context, req record.Request) (Status, error) {
 	canon, err := o.canonical(req)
 	if err != nil {
@@ -233,6 +255,11 @@ func (o *Origin) Submit(ctx context.Context, req record.Request) (Status, error)
 		return Status{}, o.blocked
 	}
 	if !ok {
+		// Once A grants the request, this stream must take its fragment,
+		// choice and result, so their room is needed before it is sent.
+		if err := o.expect(o.expected + 1); err != nil {
+			return Status{}, err
+		}
 		op = &operation{id: req.Operation, request: canon, state: Submitted, done: make(chan struct{})}
 		o.ops[req.Operation] = op
 	}
@@ -243,6 +270,20 @@ func (o *Origin) Submit(ctx context.Context, req record.Request) (Status, error)
 	}
 	op.sent = true
 	return op.status(), nil
+}
+
+// expect announces n operations whose grants may still arrive. On the shared
+// stream (O = A) the grant itself is in the stream and counts for them.
+func (o *Origin) expect(n int) error {
+	if g, ok := o.cfg.Source.(GrantRoom); ok {
+		if err := g.ExpectGrants(n); errors.Is(err, segment.ErrNoRoom) {
+			return fmt.Errorf("%w: %w", ErrFull, err)
+		} else if err != nil {
+			return err
+		}
+	}
+	o.expected = n
+	return nil
 }
 
 // Cancel requests DECLINE, which is possible only before COMMIT. Before any

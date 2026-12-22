@@ -45,7 +45,7 @@ func TestReserveReleaseLeavesRoom(t *testing.T) {
 			f := newAnchorFixture(t)
 			f.limit = test.limit
 			s := f.mustOpen(t)
-			if err := s.ReserveRelease(); err != nil {
+			if err := s.ReserveRelease(f.ctx); err != nil {
 				t.Fatal(err)
 			}
 			if err := s.Reopen(f.ctx); err != nil {
@@ -79,7 +79,7 @@ func TestReserveReleaseCountsBytes(t *testing.T) {
 	size := int64(len(originFrame(t, 2)))
 	f.limit = OriginLimits{Instance: Limits{Segments: 4096, Bytes: releaseRoomFrames*ReleaseRoomBytes + 2*size}, Instances: 2}
 	s := f.mustOpen(t)
-	if err := s.ReserveRelease(); err != nil {
+	if err := s.ReserveRelease(f.ctx); err != nil {
 		t.Fatal(err)
 	}
 	f.fill(t, s)
@@ -88,18 +88,24 @@ func TestReserveReleaseCountsBytes(t *testing.T) {
 	}
 }
 
-// Off by default: every slot takes an ordinary frame. A source of a single
-// instance can never be trimmed, so it reserves nothing.
+// Off by default: every slot takes an ordinary frame. Limits under which
+// nothing could ever be sealed and released are refused.
 func TestReserveReleaseOffByDefault(t *testing.T) {
 	f := newAnchorFixture(t)
 	f.limit.Instances = 3
 	if n := f.fill(t, f.mustOpen(t)); n != 10 {
 		t.Fatalf("stopped at %d, want 10", n)
 	}
-	f = newAnchorFixture(t)
-	f.limit.Instances = 1
-	if err := f.mustOpen(t).ReserveRelease(); !errors.Is(err, ErrLimit) {
-		t.Fatalf("single instance: %v", err)
+	for _, limit := range []OriginLimits{
+		{Instance: Limits{Segments: 100}, Instances: 1},
+		{Instance: Limits{Segments: releaseRoomFrames}, Instances: 2},
+		{Instance: Limits{Bytes: releaseRoomFrames * ReleaseRoomBytes}, Instances: 2},
+	} {
+		f = newAnchorFixture(t)
+		f.limit = limit
+		if err := f.mustOpen(t).ReserveRelease(f.ctx); !errors.Is(err, ErrLimit) {
+			t.Fatalf("%+v: %v", limit, err)
+		}
 	}
 }
 

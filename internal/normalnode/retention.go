@@ -48,10 +48,11 @@ const defaultRetentionInterval = time.Minute
 // also be theirs. Intents/IntentDir is an existing private directory outside
 // every stream directory for the reclaim intents; those of earlier releases
 // are retired when Intents can list it (segment.Backend). No other trim may
-// use Backend. While retention runs, the source refuses ordinary appends that
-// would leave no room for release frames (segment.ReserveRelease), so it must
-// allow at least two instances. Exclusive runs its
-// argument while every other append to the source is excluded: a trim appends
+// use Backend. From the start on the source refuses new work that would leave
+// no room for open grants and release frames (segment.ReserveRelease); with too
+// few or small instances the start is refused. The source stays like that when
+// the start fails later or the node closes: open it anew to use it without
+// retention. Exclusive runs its argument while every other append to the source is excluded: a trim appends
 // a release frame at the next free sequence. WindowFrames keeps that many frames more
 // than any category needs. Interval spaces the passes (zero: one minute).
 type RetentionOptions struct {
@@ -109,7 +110,9 @@ type RetentionEvidence struct {
 // could be released, and Err is nil when the pass trimmed or had nothing to
 // do. Stopped is the failure that ended the loop, if any: the shared source
 // could not be reopened after a trim, and it now refuses appends. Cleanup is
-// about files that earlier trims left and does not affect Err.
+// about files that earlier trims left and does not affect Err. Reserve is the
+// present room of the stream: Short and TooSmall say that its limits do not
+// fit retention, Withheld how many frames new work can never use.
 type RetentionObservation struct {
 	Passes       uint64
 	Trims        int
@@ -120,6 +123,7 @@ type RetentionObservation struct {
 	Err          error
 	Stopped      error
 	Cleanup      RetentionCleanup
+	Reserve      segment.ReserveState
 }
 
 type retentionGC struct {
@@ -127,6 +131,7 @@ type retentionGC struct {
 	self      record.Launch
 	repl      *Replication
 	sender    *delivery.Sender
+	src       *segment.OriginSource
 	cancel    context.CancelFunc
 	done      chan struct{}
 	closeOnce sync.Once
@@ -153,10 +158,11 @@ func (n *Node) startRetention(c ReplicationConfig) error {
 	case o.Backend == nil || o.Intents == nil || o.IntentDir == "" || o.Leases == nil || o.Exclusive == nil || o.Interval < 0:
 		return fmt.Errorf("invalid retention configuration")
 	}
-	if err := d.Held[held].Source.ReserveRelease(); err != nil {
-		return fmt.Errorf("retention needs a stream of at least two instances: %w", err)
+	if err := d.Held[held].Source.ReserveRelease(context.Background()); err != nil {
+		return fmt.Errorf("retention needs a stream with more or larger instances: %w", err)
 	}
-	g := &retentionGC{o: *o, self: record.Launch{Node: id.Node, Incarnation: id.Incarnation}, repl: n.repl, sender: n.delivery.sender, done: make(chan struct{})}
+	g := &retentionGC{o: *o, src: d.Held[held].Source, self: record.Launch{Node: id.Node, Incarnation: id.Incarnation}, repl: n.repl, sender: n.delivery.sender, done: make(chan struct{})}
+	g.obs.Reserve = g.src.Reserve()
 	if g.o.Interval == 0 {
 		g.o.Interval = defaultRetentionInterval
 	}
@@ -205,6 +211,7 @@ func (n *Node) RetentionObservation() (RetentionObservation, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	o := g.obs
+	o.Reserve = g.src.Reserve()
 	o.Blocked, o.Undischarged = slices.Clone(o.Blocked), slices.Clone(o.Undischarged)
 	return o, true
 }

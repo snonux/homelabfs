@@ -162,7 +162,7 @@ func (o *Origin) HandleBarrier(ctx context.Context, id record.UUID, body record.
 	}
 	frame, ref, encErr, err := o.place(ctx, id, body, nil)
 	if encErr != nil {
-		return refused("%v", encErr)
+		return unwritten(encErr)
 	}
 	if err != nil {
 		b.finish(BarrierUncertain)

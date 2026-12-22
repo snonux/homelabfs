@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"io/fs"
 	"slices"
 	"testing"
 
@@ -274,7 +275,7 @@ func TestTrimFullStreamWithReserve(t *testing.T) {
 		f.limit.Instances = 4
 		f.src = f.open(f.sim)
 		if reserve {
-			if err := f.src.ReserveRelease(); err != nil {
+			if err := f.src.ReserveRelease(f.ctx); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -313,5 +314,130 @@ func TestReleaseFrameFitsReservedSize(t *testing.T) {
 	b := readSim(t, f.sim, segment.OriginDirectory(trimStream)+"/"+segmentFrameName(res.Release.Sequence))
 	if len(b) > segment.ReleaseRoomBytes {
 		t.Fatalf("release frame of %d bytes, %d reserved", len(b), segment.ReleaseRoomBytes)
+	}
+}
+
+// A lease that was used before has an intent that is another trim's evidence:
+// the trim is refused and that file stays as it is (review ib5, N1).
+func TestTrimKeepsIntentOfReusedLease(t *testing.T) {
+	f := newTrimFixture(t, vfs.Lose)
+	f.mustTrim(6)
+	name := trimIntentDir + "/" + intentName(0x91)
+	before := readSim(t, f.sim, name)
+	f.appendThrough(13)
+	f.leases.floors, f.leases.cover, f.leases.next = floors(nil), 13, 0
+	if res, err := f.trim(); !errors.Is(err, ErrGrant) || res.Anchor != nil {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if got := f.intents(); !slices.Equal(got, []string{intentName(0x91)}) || !slices.Equal(readSim(t, f.sim, name), before) {
+		t.Fatalf("intents %v", got)
+	}
+}
+
+// A trim that is cancelled while it writes its intent removes it all the same.
+func TestTrimDropsCancelledIntent(t *testing.T) {
+	f := newTrimFixture(t, vfs.Lose)
+	ctx, cancel := context.WithCancel(f.ctx)
+	faulty := newFaultFS(f.sim, -1)
+	faulty.before = func() {
+		if n := len(*faulty.ops); n > 0 && (*faulty.ops)[n-1] == "create "+trimIntentDir+"/"+intentName(0x91) {
+			cancel()
+		}
+	}
+	if res, err := Trim(ctx, f.config(faulty)); !errors.Is(err, context.Canceled) || res.Anchor != nil {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if got := f.intents(); len(got) != 0 {
+		t.Fatalf("left %v", got)
+	}
+}
+
+// Only a RELEASE anchor finishes a release: under a RESYNC anchor intents
+// stay, whatever they name.
+func TestRetireIntentsNeedsReleaseBasis(t *testing.T) {
+	f := newTrimFixture(t, vfs.Lose)
+	f.mustTrim(6)
+	in, err := DecodeReclaimIntent(readSim(t, f.sim, trimIntentDir+"/"+intentName(0x91)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mkdirAll(t, f.sim, segment.OriginDirectory(copyStream))
+	cp, err := segment.OpenRollingOriginSource(f.ctx, f.sim, copyStream, f.limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := in.Release
+	policy.Sequence, policy.Kind = in.Release.Sequence+1, record.NormalReplicaPolicyKind
+	if done, err := cp.InstallResync(f.ctx, segment.ResyncInstall{Policy: policy, Checkpoint: trimCP, Through: 20, LastHash: record.Hash{1},
+		TempName: func() string { return "tmp-resync" }}); !done || err != nil {
+		t.Fatalf("install: %v %v", done, err)
+	}
+	if cp, err = segment.OpenRollingOriginSource(f.ctx, f.sim, copyStream, f.limit); err != nil {
+		t.Fatal(err)
+	}
+	in.Lease, in.Last.Stream, in.Last.Creator.Node, in.Anchor = uid(0x71), copyStream, copyStream.Origin, nil
+	if err := writeExclusive(f.ctx, f.sim, trimIntentDir, intentName(0x71), encodeIntent(t, in)); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := RetireIntents(f.ctx, f.sim, trimIntentDir, copyStream, cp); n != 0 || err != nil {
+		t.Fatalf("retired %d: %v", n, err)
+	}
+}
+
+// brokenFS fails to open one file and lets only some unlinks through.
+type brokenFS struct {
+	segment.Backend
+	unreadable string
+	unlinks    int
+}
+
+func (b *brokenFS) Open(ctx context.Context, name string, flag int, perm fs.FileMode) (vfs.File, error) {
+	if name == b.unreadable {
+		return nil, errInjected
+	}
+	return b.Backend.Open(ctx, name, flag, perm)
+}
+
+func (b *brokenFS) Unlink(ctx context.Context, name string) error {
+	if b.unlinks == 0 {
+		return fs.ErrNotExist
+	}
+	b.unlinks--
+	return b.Backend.Unlink(ctx, name)
+}
+
+// An intent that cannot be read is reported and does not hold up the others.
+func TestRetireIntentsPassesUnreadable(t *testing.T) {
+	for _, lease := range []byte{0x91, 0x92} {
+		f := newTrimFixture(t, vfs.Lose)
+		for through := uint64(6); through <= 18; through += 6 {
+			f.appendThrough(through + 1)
+			f.leases.floors, f.leases.cover = floors(nil), through+1
+			f.mustTrim(through)
+		}
+		broken := &brokenFS{Backend: f.sim, unreadable: trimIntentDir + "/" + intentName(lease), unlinks: -1}
+		if n, err := RetireIntents(f.ctx, broken, trimIntentDir, trimStream, f.src); n != 1 || !errors.Is(err, errInjected) {
+			t.Fatalf("retired %d: %v", n, err)
+		}
+		got := f.intents()
+		slices.Sort(got)
+		if !slices.Equal(got, []string{intentName(lease), intentName(0x93)}) {
+			t.Fatalf("left %v", got)
+		}
+	}
+}
+
+// Only an absent spool means that nothing was published: a file that is gone
+// after others were removed is another trimmer's work and is reported.
+func TestRetireSpooledReportsMissingFile(t *testing.T) {
+	f := newTrimFixture(t, vfs.Lose)
+	mkdirAll(t, f.sim, trimSpool)
+	for _, suffix := range []string{releaseSuffix, anchorSuffix} {
+		if err := writeExclusive(f.ctx, f.sim, trimSpool, spoolPrefix+uid(0x70).String()+suffix, []byte("x")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := RetireSpooled(f.ctx, &brokenFS{Backend: f.sim, unlinks: 1}); n != 1 || !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("retired %d: %v", n, err)
 	}
 }
