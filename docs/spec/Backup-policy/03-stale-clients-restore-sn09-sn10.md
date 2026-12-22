@@ -7,7 +7,7 @@
 > routes, rollback through RESTORE_BASELINE and the SN09/SN10 decisions.
 > **Sections:** Stale clients after an older coordination restore; Restore
 > routes; Rollback through RESTORE_BASELINE; SN09 implementation decisions;
-> W10 implementation decisions; SN10 implementation decisions. This summary is not normative; the text below
+> W10 implementation decisions; Daemon wiring decisions (9b5); SN10 implementation decisions. This summary is not normative; the text below
 > decides.
 
 <!-- moved text below, unchanged except rebased links (task v55) -->
@@ -323,14 +323,55 @@ smallest scope); the owner may override.*
   reopens admission, because the gate may have outlived the service. It does
   so whenever the log holds a set, since an earlier reopen may have been
   pending. So `Open` must never end a closing that another owner holds.
-- **Hard precondition of any daemon key: change of authority.** `Conflict` is
-  read only at `B0`, and the service has no `transition` abort, so a barrier in
-  `HELD` could end as `CAPTURED` after a promotion. No daemon key may set the
-  hook before an authority change aborts the running barrier with
-  `transition` and replaces the service, with a test.
-- **Not implemented here.** The closure gate and capture view of a real
-  daemon, hence any daemon key; `backup-release` and `rollback-preview`;
-  kinds 24–26 in A's stream; an `hfsctl snapshot` command; the lab part.
+- **Change of authority.** The precondition t15 set for any daemon key is met
+  by [task 9b5](#daemon-wiring-decisions-9b5).
+- **Not implemented here.** `backup-release` and `rollback-preview`; kinds
+  24–26 in A's stream; an `hfsctl snapshot` command; the lab part.
+
+### Daemon wiring decisions (9b5)
+
+Status: implemented and tested in process, task `9b5`, 2026-12-22, off by
+default; not run on the lab. *Decided under the owner's standing rule (fail
+closed, smallest scope); the owner may override.*
+
+- **Key.** `all_origin_snapshot_holder` (needs `all_origin_admin`) names the
+  hold tool and turns the barrier on for `replication-serve`. Absent, there is
+  no gate, log, goroutine or served operation.
+- **No capture yet.** The daemon has no checkpoint producer and no durable
+  copies of the other origins' streams. A therefore refuses every request with
+  `barrier-conflict` before any effect. The parts behind that refusal are
+  complete and tested with an injected producer
+  (`normalnode.SnapshotEvidence`).
+- **Gate.** Admission is checked at the one place that submits to the Machine,
+  inside the stream lock. A held request is answered `BUSY` and keeps its
+  session, so the origins can finish what was admitted before. Holds have
+  owners: `Open` ends only the barrier's. `Close` returns nil once the Machine
+  has nothing queued or outstanding; a `PUBLISHED` that could not be sent
+  keeps it from draining, and `gate_ms` then aborts.
+- **Install hold.** Every install of an authority, the identical one and a
+  failed one included, closes admission before anything else changes. It opens
+  once the barrier service of that install holds the pins of every set.
+- **Transition.** The authority is checked at every step, at every hold-ack
+  and right before `CUT` and `RELEASED`; a new install or a promise that
+  closes the authority ends the barrier with `ABORTED(transition)`. The set
+  is complete at the check that follows the last hold-ack, while admission is
+  still closed; an install after that check does not undo it. The service is
+  replaced only once the abort is durable; until then it is retried with
+  admission closed.
+- **Order.** Recovery installs all pins, then writes `ABORTED(restart)`, then
+  reopens; if one fails, the service does not open. An abort tries its pins
+  before the reopen, and a pin failure does not prolong the pause. The driver
+  retries failed pins before a pending reopen.
+- **Log.** `control_dir/snapshot-barrier.log`, one per node and synced with
+  its directory after every replay. A damaged log refuses the start. Its refs
+  use a fixed stream name, because journal and epoch change between
+  lifetimes. A node that is not A installs the pins of its log and writes
+  nothing.
+- **Limits.** The log is local to A and not synchronous with B: an A that has
+  not learned of a promotion can still end a set `RELEASED`. Bb5 moves the
+  records into A's stream. Retention must read `snapshotServe.Pins`, which
+  fails until the pins are known; the daemon runs no retention yet (fb5).
+  Transactions (r15) must check the same gate before they are wired.
 
 ### SN10 implementation decisions
 

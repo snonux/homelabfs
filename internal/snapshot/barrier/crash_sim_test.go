@@ -133,8 +133,9 @@ func assertQuiescent(t *testing.T, w *world, set record.UUID, records []snapshot
 }
 
 // TestCrashDuringRecovery crashes the restarted A right after it wrote the
-// restart abort and before it installed the pins: the next restart installs
-// them and writes no second abort.
+// restart abort and before it reopened the gate: the pins were held before
+// the abort, and the next restart installs them again and writes no second
+// abort.
 func TestCrashDuringRecovery(t *testing.T) {
 	for _, seed := range simSeeds {
 		w := newWorld(t, seed)
@@ -153,8 +154,8 @@ func TestCrashDuringRecovery(t *testing.T) {
 		if _, err := Open(w.ctx, l, w.config()); !errors.Is(err, ErrCrash) {
 			t.Fatalf("recovery crash: %v", err)
 		}
-		if len(w.pins.Pins()) != 0 {
-			t.Fatal("pins installed before the injected crash")
+		if snapshotPins(w.pins.Pins()) != 2 {
+			t.Fatal("no pins at the injected crash")
 		}
 		w.restart()
 		if got := phases(w.records(set)); got != "REQUESTED,CUT,ABORTED(restart)" || snapshotPins(w.pins.Pins()) != 2 {

@@ -74,7 +74,9 @@ on PATH or in `HOMELABFS_PROMTOOL`). It is installed in no Prometheus.
    configures delivery and retention in `replication-serve`. The retention loop
    must publish its last `retention.Input` and `Report`; `RetentionObservation`
    has neither.
-2. Placement and original request families, after `q15` wires the counters.
+2. Placement and original request families, after the summary exchange and
+   collector of [W6](Preferred-owner-W6-wiring.md#not-done): its counters exist,
+   but give no closed round and no cumulative per-kind total yet.
 3. Frontier families, `homelabfs_authority_changes_total` and the phase entry
    time, once the daemon publishes `NormalFrontier` records and phase entry.
 4. Deployment, outside this project's scope: the periodic bridge run and the

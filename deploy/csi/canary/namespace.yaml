@@ -1,0 +1,9 @@
+# One canary run's workloads. No pod here may use the host's network or paths.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: hfs-${RUN_ID}
+  labels:
+    homelabfs-run: ${RUN_ID}
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: v1.36
