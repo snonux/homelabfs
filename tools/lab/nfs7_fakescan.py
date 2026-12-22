@@ -53,7 +53,7 @@ import shlex
 import sys
 
 # HomelabFS's own tools: a fake-ssh branch that tests for one answers for it.
-OWN_TOOLS = ('nfs7-serve.sh', 'nfs7-client.sh', 'nfs7-client.py', 'nfs7-rocky.sh', 'nfs7-net.sh', 'homelabfs.bin',
+OWN_TOOLS = ('nfs7-serve.sh', 'nfs7-client.sh', 'nfs7-client.py', 'nfs7-rocky.sh', 'nfs7-net.sh', 'nfs7-jail.sh', 'homelabfs.bin',
              '-test.list', '-test.run')
 # Shell functions of the driver (and the rehearsal's c_workload) that wrap
 # nfs7-serve.sh and nfs7-client.sh.

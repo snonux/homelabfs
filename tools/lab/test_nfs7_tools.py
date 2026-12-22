@@ -25,10 +25,11 @@ import time
 import unittest
 
 import nfs7_fixtures as fx
+import nfs7_jailmodel as model
 
 HERE = Path(__file__).resolve().parent
-TOOLS = ['nfs7-net.sh', 'nfs7-rocky.sh', 'nfs7-serve.sh', 'nfs7-client.sh', 'nfs7-window.sh']
-POSIX = {'nfs7-net.sh', 'nfs7-serve.sh'}
+TOOLS = ['nfs7-net.sh', 'nfs7-jail.sh', 'nfs7-rocky.sh', 'nfs7-serve.sh', 'nfs7-client.sh', 'nfs7-window.sh']
+POSIX = {'nfs7-net.sh', 'nfs7-jail.sh', 'nfs7-serve.sh'}
 RUN = 'nfs7-20261218-r1'
 
 LOG = 'echo "$(basename "$0") $*" >> "$FAKE/calls"\n'
@@ -41,7 +42,7 @@ COMMON = {
 VM = LOG + '''case "$1 $2" in
 "list "*) cat "$FAKE/vm-list" ;;
 "switch list") cat "$FAKE/switches" ;;
-"switch create") cat "$FAKE/switch-row-$5" >> "$FAKE/switches"; cp "$FAKE/bridge-$5" "$FAKE/if-vm-$5" ;;
+"switch create") cat "$FAKE/switch-row-$3" >> "$FAKE/switches"; cp "$FAKE/bridge-$3" "$FAKE/if-vm-$3" ;;
 "switch destroy") sed -i "/^$3 /d" "$FAKE/switches"; rm -f "$FAKE/if-vm-$3" ;;
 esac'''
 IFCONFIG = LOG + 'test -f "$FAKE/if-$1" && cat "$FAKE/if-$1"'
@@ -68,6 +69,7 @@ for kv in rest:
     lines = [l for l in lines if not l.startswith(k + '=')] + ['%s="%s"' % (k, v)]
 open(f, 'w').write('\\n'.join(lines) + '\\n')
 '''
+F3_JAIL_FAKES = model.fakes(LOG)  # f3's jail side: ASSUMED (nfs7_jailmodel.py)
 CONF = fx.rocky_conf_file()     # rocky.conf as W0 recorded it (sysrc -a), in file form
 VMLOG = fx.vm_bhyve_log()        # Rocky's vm-bhyve.log lines W0 recorded
 
@@ -233,7 +235,7 @@ class Net(unittest.TestCase):
 
     def test_apply_journals_and_changes_exactly_three_keys(self):
         self.apply_all()
-        self.assertIn('vm switch create -a 172.31.254.1/24 hfsnfs', self.switch_calls)
+        self.assertIn('vm switch create hfsnfs', self.switch_calls)
         self.assertIn(fx.section(fx.f3_c(), 'switch list')[-1], (self.r.fake / 'switches').read_text())
         added = set(self.conf.read_text().splitlines()) - set(CONF.splitlines())
         want = {l for l in fx.rocky_conf_file_c().splitlines()} - set(CONF.splitlines())
@@ -610,12 +612,13 @@ a = sys.argv[1:]
 def log(m):
     open(fake + '/homelabfs.log', 'a').write(m + '\\n')
 if a[0] == 'node-init':
-    os.makedirs(a[2], exist_ok=True); print(json.dumps({"node_id": "n1"})); sys.exit(0)
+    os.makedirs(os.environ.get('JAILROOT', '') + a[2], exist_ok=True); print(json.dumps({"node_id": "n1"})); sys.exit(0)
 if a[0] == 'volume-init':
     sys.exit(0)
 if a[0] == 'nfs-status':
     if os.path.exists(fake + '/status-mute'): sys.exit(1)
-    print(open(fake + '/status.json').read() if os.path.exists(fake + '/status.json') else '{"calls":1,"jukebox_replies":0,"dropped_replies":0}'); sys.exit(0)
+    print(open(fake + '/status.json').read() if os.path.exists(fake + '/status.json') else '{"calls":1,"jukebox_replies":0,"dropped_replies":0,"refused_connections":%d}'
+          % (int(open(fake + '/refused').read()) if os.path.exists(fake + '/refused') else 0)); sys.exit(0)
 refuse = '--refuse-all' in a
 open(fake + '/port', 'w').write(str(os.getpid()))
 def bye(code):
@@ -652,8 +655,6 @@ if os.path.exists(os.environ['FAKE'] + '/daemon-slow'):  # a loaded host: the ch
 '''
 SWAPINFO = ('test -f "$FAKE/swapinfo-fails" && exit 1; '
             'sed "s/@USED@/$(cat "$FAKE/swap-used")/" "$FAKE/swapinfo"')
-SOCKSTAT = ('cat "$FAKE/sockstat-header"; test -f "$FAKE/port" && '
-            'sed "s/@PID@/$(cat "$FAKE/port")/" "$FAKE/sockstat-daemon"; exit 0')
 
 
 # cat(1), which holds a dead-man tick at its decision point (task n65): with
@@ -670,14 +671,13 @@ case ${f-} in */heartbeat)
 	fi ;;
 esac
 exec /bin/cat "$@"'''
-SERVE_FAKES = {'daemon': DAEMON, 'cat': CAT, 'sockstat': SOCKSTAT, 'swapinfo': SWAPINFO,
+SERVE_FAKES = {**F3_JAIL_FAKES, 'daemon': DAEMON, 'cat': CAT, 'swapinfo': SWAPINFO,
                'uuidgen': 'python3 -c "import uuid; print(str(uuid.uuid4()).upper())"'}  # any new UUID
 
 
 def serve_host(rig):
-    (rig.fake / 'sockstat-header').write_text(fx.RECORDED_FORMS['sockstat header'])
-    for name, key in (('swapinfo', 'swapinfo'), ('sockstat-daemon', 'sockstat daemon')):
-        (rig.fake / name).write_text(fx.NOT_RECORDED[key])
+    (rig.fake / 'swapinfo').write_text(fx.NOT_RECORDED['swapinfo'])
+    (rig.fake / 'bridge-hfsnfs').write_text(fx.NOT_RECORDED['ifconfig vm-hfsnfs'])
 
 
 class Serve(unittest.TestCase):
@@ -696,6 +696,7 @@ class Serve(unittest.TestCase):
         self.binary.chmod(0o700)
         (self.rundir / 'bin/nfs7-serve.sh').write_text(self.r.text)
         self.vol = self.rundir / 'w6'
+        model.ready_jail(self.r.fake, self.rundir)
         self.addCleanup(self.reap)
 
     def reap(self):
@@ -865,6 +866,59 @@ class Serve(unittest.TestCase):
         self.assertIn('exit status 0', p.stdout)
         self.assertFalse((self.r.fake / 'port').exists())
         self.assertTrue((self.vol / 'deadman.stop').exists())
+
+    def test_a_gone_jail_is_refused_and_told_once(self):
+        """Fill r8: without the jail nothing starts, the port check does not
+        pass for a failed read, and the dead-man says it once and keeps
+        looking; with the jail back it starts refuse-all."""
+        self.init()
+        self.start()
+        state = (self.r.fake / 'jailmodel.json').read_text()
+        (self.r.fake / 'fault-netstat-j').touch()
+        self.assertIn('or netstat failed', self.sv('stop', '--apply', '--pin', 'clear').stdout)
+        self.assertIn('or netstat failed', self.sv('start', '--apply').stderr)
+        (self.r.fake / 'fault-netstat-j').unlink()
+        self.start()
+        (self.r.fake / 'jailmodel.json').unlink()  # the jail and its processes are gone
+        os.kill(int((self.r.fake / 'port').read_text()), 15)
+        time.sleep(1.5)
+        log = (self.rundir / 'watchdog.log').read_text()
+        self.assertEqual(log.count('jail hfsnfs7 is gone'), 1, log)
+        self.assertNotIn('refuse-all', self.log())
+        self.assertEqual(self.sv('hung', '--apply').returncode, 1)
+        (self.r.fake / 'jailmodel.json').write_text(state)
+        (self.vol / 'heartbeat').write_text('0\n')
+        deadline = time.time() + 15
+        while 'refuse-all' not in self.log() and time.time() < deadline:
+            time.sleep(0.2)
+        self.assertIn('refuse-all', self.log(), (self.rundir / 'watchdog.log').read_text())
+
+    def test_the_config_names_the_jails_paths(self):
+        """homelabfs takes no link in the config's directories, so they are
+        named from the jail's root; --config itself is the run's path."""
+        self.init()
+        c = json.loads((self.vol / 'config.json').read_text())
+        self.assertEqual((c['control_dir'], c['volume_dir'], c['mountpoint']), ('/w6/control', '/w6/volume', '/w6/fuse-unused'))
+        self.assertTrue((self.vol / 'control').is_dir(), 'node-init ran with the jail root')
+        self.start()
+        pid = (self.vol / 'life-1/server.pid').read_text().strip()
+        line = subprocess.run(['/bin/ps', '-ww', '-p', pid, '-o', 'command='], text=True, capture_output=True).stdout
+        self.assertIn('nfs-serve --config /var/tmp/hfs-nfs7-%s/w6/config.json' % RUN, line)
+
+    def test_cleanup_waits_for_the_dead_man(self):
+        """W1a removes its volume seconds after the stop: a dead-man still in
+        its poll would find its directory gone and loop on."""
+        self.init()
+        self.start()
+        self.sv('stop', '--apply', '--pin', 'clear')
+        self.sv('mark', '--apply', '--passed')
+        pid = int((self.vol / 'deadman.pid').read_text()) if (self.vol / 'deadman.pid').exists() else None
+        self.assertEqual(self.sv('cleanup', '--apply', '--pin', 'clear').returncode, 0)
+        self.assertFalse(self.vol.exists())
+        deadline = time.time() + 5  # it drops its PID file, then exits
+        while pid and alive(pid) and Path('/proc/%d/stat' % pid).read_text().rsplit(')', 1)[1].split()[0] != 'Z':
+            self.assertLess(time.time(), deadline, 'the dead-man lives on without its volume')
+            time.sleep(0.05)
 
     def test_stop_pinned_then_refuse_all_keeps_the_port_answered(self):
         self.init()
@@ -1282,7 +1336,7 @@ READ_ONLY_CALLS = [
     r'vm list', r'vm switch list', r'ifconfig \S+', r'sysrc -f \S+ (-n \S+|-a)', r'sha256 -q \S+',
     r'sysctl( -n)? [a-z_.]+', r'pfctl( -a \S+)? -s \S+', r'rpm -q .*', r'dnf .*--assumeno.*',
     r'dnf history (info|list).*', r'needs-restarting -r', r'systemctl (is-active|is-enabled|show|status) .*',
-    r'ss -Hlntu .*',
+    r'ss -Hlntu .*', r'jls( -j \S+)? (path|jid|name)', r'netstat -j \S+ -an -p tcp', r'jexec \S+ \S+/bin/homelabfs nfs-status --config \S+',
     r'ip (-o link show|-o -4 addr show dev \S+|-br .*|route get \S+|route show default)', r'nmcli -t( -f [A-Z,]+)? connection show',
     r'nft (list table inet hfsnfs7|-a list chains|list chain inet hfsnfs7 out|-c -f -)',
 ]

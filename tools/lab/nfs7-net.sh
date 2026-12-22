@@ -12,13 +12,15 @@
 #                included (--expect-slot SLOT:FUNCTION from the filled plan;
 #                vm-bhyve 1.7.5 puts network1 in network0's slot as the next
 #                function, 5:1 on Rocky, W0 B1)
-#   switch-apply vm switch create -a 172.31.254.1/24 hfsnfs (no uplink)
+#   switch-apply vm switch create hfsnfs (no uplink, and no address: f3's pf
+#                drops everything for an address of f3, so 172.31.254.1 lives
+#                in the jail of nfs7-jail.sh; fill r8, B3). Rocky may run
 #   nic-apply    byte copy of rocky.conf into the keep directory, then the
 #                three network1_* keys; Rocky must be stopped (--conf-sha:
 #                W0's SHA-256 of rocky.conf)
 #   rollback     W3's rollback: restore rocky.conf from the byte copy (Rocky
-#                stopped) and compare SHA-256, flush the pf anchor if this
-#                run loaded it, destroy the switch only if it has no member.
+#                stopped) and compare SHA-256, destroy the switch only if
+#                it has no member (nfs7-jail.sh rollback first).
 #                Refused while the mount pin of section 5a holds: the f3
 #                marker /var/tmp/hfs-nfs7-PINNED exists, or the driver did
 #                not pass --pin-clear after nfs7-rocky.sh pin-check.
@@ -39,7 +41,7 @@
 # undo checks the real state first.
 #
 # Exit status: 0 done, 1 failed (STOP), 2 refused or usage, 3 pinned.
-# Never: vm poweroff, bhyvectl --destroy, a pf main-ruleset edit, a global
+# Never: vm poweroff, bhyvectl --destroy, any pf rule or reload, a global
 # sysctl, a key other than network1_type, network1_switch, network1_mac.
 set -eu
 
@@ -52,13 +54,13 @@ PINNED=$ROOT/var/tmp/hfs-nfs7-PINNED
 VMM=$ROOT/dev/vmm
 SWITCH=hfsnfs
 BRIDGE=vm-hfsnfs
-ADDR=172.31.254.1/24
+JAIL_END=hfsnfs7h # nfs7-jail.sh's member of the bridge
 MAC=58:9c:fc:0a:55:02
 
-APPLY=0 RUN='' EXPECT_SLOT='' CONF_SHA='' PIN_CLEAR=0 PF_ANCHOR=''
+APPLY=0 RUN='' EXPECT_SLOT='' CONF_SHA='' PIN_CLEAR=0
 
 usage() {
-	echo "Usage: nfs7-net.sh {dry-run|switch-apply|nic-apply|rollback|undo-check|status} --run nfs7-YYYYMMDD-rN [--apply] [--expect-slot SLOT:FUNCTION] [--conf-sha SHA] [--pin-clear] [--pf-anchor NAME]" >&2
+	echo "Usage: nfs7-net.sh {dry-run|switch-apply|nic-apply|rollback|undo-check|status} --run nfs7-YYYYMMDD-rN [--apply] [--expect-slot SLOT:FUNCTION] [--conf-sha SHA] [--pin-clear]" >&2
 	exit 2
 }
 say() { printf '%s\n' "$*"; }
@@ -90,13 +92,12 @@ parse() {
 		case $1 in
 		--apply) APPLY=1 ;;
 		--pin-clear) PIN_CLEAR=1 ;;
-		--run | --expect-slot | --conf-sha | --pf-anchor)
+		--run | --expect-slot | --conf-sha)
 			[ $# -ge 2 ] || usage
 			case $1 in
 			--run) RUN=$2 ;;
 			--expect-slot) EXPECT_SLOT=$2 ;;
 			--conf-sha) CONF_SHA=$2 ;;
-			--pf-anchor) PF_ANCHOR=$2 ;;
 			esac
 			shift
 			;;
@@ -107,7 +108,6 @@ parse() {
 	printf '%s\n' "$RUN" | grep -Eq '^nfs7-[0-9]{8}-r[0-9]{1,3}$' || usage
 	case $EXPECT_SLOT in '' | [0-9]:[0-7] | [12][0-9]:[0-7] | 3[01]:[0-7]) ;; *) usage ;; esac
 	case $CONF_SHA in '') ;; *[!0-9a-f]*) usage ;; *) [ ${#CONF_SHA} = 64 ] || usage ;; esac
-	case $PF_ANCHOR in '' | hfs-nfs7) ;; *) refuse "pf anchor $PF_ANCHOR is not one this plan may use (hfs-nfs7 only)" ;; esac
 	KEEP=$KEEP_BASE/$RUN
 	JOURNAL=$KEEP/net.journal
 	COPY=$KEEP/rocky.conf.before
@@ -193,11 +193,13 @@ switch_apply() {
 		switch_exists && fail "switch $SWITCH exists and this run did not make it"
 		bridge_exists && fail "bridge $BRIDGE exists and this run did not make it"
 		journal "intent switch-apply"
-		cmd vm switch create -a "$ADDR" "$SWITCH"
+		cmd vm switch create "$SWITCH"
 	fi
 	[ "$APPLY" = 1 ] || return 0
-	ifconfig "$BRIDGE" | grep -q "inet ${ADDR%/*} " || fail "$BRIDGE has no inet ${ADDR%/*}"
-	[ -z "$(bridge_members)" ] || fail "$BRIDGE has members: $(bridge_members)"
+	bridge_exists || fail "$BRIDGE is absent after vm switch create"
+	! ifconfig "$BRIDGE" | grep -q '^[[:space:]]inet ' || fail "$BRIDGE has an IPv4 address; f3's pf would answer for it"
+	others=$(bridge_members | grep -vx "$JAIL_END" || true)
+	[ -z "$others" ] || fail "$BRIDGE has members: $others"
 	forwarding_zero || fail "forwarding changed"
 	journal "result switch-apply rc=0"
 	say "PASS switch-apply"
@@ -289,30 +291,12 @@ rollback_conf() {
 }
 
 rollback_switch() {
-	if [ -n "$PF_ANCHOR" ] && journaled pf-load; then
-		journal "intent pf-flush"
-		cmd pfctl -a "$PF_ANCHOR" -F rules
-		journal "result pf-flush rc=0"
-	fi
 	switch_exists || { say "switch $SWITCH absent"; return 0; }
 	journaled switch-apply || refuse "switch $SWITCH was not made by this run; left as it is"
 	[ -z "$(bridge_members)" ] || refuse "switch $SWITCH still has members: $(bridge_members)"
 	journal "intent rollback-switch"
 	cmd vm switch destroy "$SWITCH"
 	journal "result rollback-switch rc=0"
-}
-
-pf_apply() {
-	[ -n "$PF_ANCHOR" ] || { say "pf: no anchor given; no pf change (plan section 9)"; return 0; }
-	pfctl -s info | grep -q 'Status: Enabled' || { say "pf disabled; no pf change"; return 0; }
-	pfctl -s Anchors | awk -v a="$PF_ANCHOR" '$1==a {f=1} END {exit !f}' ||
-		{ say "pf: anchor $PF_ANCHOR not hooked in the loaded ruleset; no pf change"; return 0; }
-	journal "intent pf-load"
-	say "+ pfctl -a $PF_ANCHOR -f - (3 rules: pass reserved ports to :32049, block in on $BRIDGE, block to 172.31.254.0/24 elsewhere)"
-	[ "$APPLY" = 1 ] || return 0
-	printf '%s\n' "pass in quick on $BRIDGE proto tcp from 172.31.254.2 port < 1024 to 172.31.254.1 port 32049" \
-		"block in quick on $BRIDGE" "block in quick on ! $BRIDGE to 172.31.254.0/24" | pfctl -a "$PF_ANCHOR" -f -
-	journal "result pf-load rc=0"
 }
 
 # slot_check_w3: the state after W3 and W5b (B7): Rocky's last start had
@@ -358,6 +342,7 @@ undo_check() {
 	switch_exists || fail "undo-check: switch $SWITCH is absent: not W3's state"
 	bridge_exists || fail "undo-check: bridge $BRIDGE is absent: not W3's state"
 	say "members of $BRIDGE: $(bridge_members | tr '\n' ' ')"
+	! bridge_members | grep -q '^hfsnfs7' || fail "undo-check: a jail's epair is still a member of $BRIDGE (nfs7-jail.sh rollback first)"
 	say "PASS undo-check: f3 is as $RUN's W3 left it; the rollback restores the byte copy (SHA-256 $copysum) once Rocky is stopped and destroys switch $SWITCH once it has no member"
 }
 
@@ -383,7 +368,7 @@ main() {
 	fi
 	case $ACTION in
 	dry-run) check_dry ;;
-	switch-apply) switch_apply && pf_apply ;;
+	switch-apply) switch_apply ;;
 	nic-apply) nic_apply ;;
 	rollback) pin_gate && rollback_conf && rollback_switch && say "PASS rollback (keep directory $KEEP kept)" ;;
 	undo-check) undo_check ;;

@@ -2,8 +2,8 @@
 
 In order, each step's dry run and then its apply:
 - undo-w3 --from r5, in its own run (nfs7-20261219-r6);
-- the window in the next run (nfs7-20261219-r7): W0, W1, W1b, W2, W3, W4,
-  W5, W5b, W5c, W6, W7, W8, W9 (cleanup);
+- the window in the next run (nfs7-20261219-r7): W0, W1, W1a, W1b, W2, W3,
+  W4, W5, W5b, W5c, W6, W7, W8, W9 (cleanup);
 - the rollback.
 
 The start is r5's end as recorded: f3 and Rocky's reads are r5's end
@@ -42,7 +42,7 @@ GIT_KEYS = {k: v for k, v in K.GIT_ENV.items() if k.startswith('GIT_CONFIG_')}
 SSH_HOST = {'f3': 'f3', 'Rocky': 'root@rocky.lan', 'guest': 'root@172.31.253.11'}
 SNAP = (rec.UNDO_EV / 'pin-snapshot.txt').read_text()
 SNAP_STOPPED = fx.snapshot_after_stop(SNAP)   # ASSUMED (nfs7_fixtures), never served as RECORDED
-WINDOW_STEPS = ['W1', 'W1b', 'W2', 'W3', 'W4', 'W5', 'W5b', 'W5c', 'W6', 'W7', 'W8']
+WINDOW_STEPS = ['W1', 'W1a', 'W1b', 'W2', 'W3', 'W4', 'W5', 'W5b', 'W5c', 'W6', 'W7', 'W8']
 
 
 def read_only(e):
@@ -135,6 +135,8 @@ def list_row(step, state, e):
     return host, '%s\t%s\t%s\t%s\t%s' % (state, step, kind(state, e), stdin, e['cmd'])
 
 
+# Tools the base revision of the list does not know, and how many entries each may bring.
+NEW_TOOLS = {'nfs7-jail.sh': 10}
 WORKSTATION = 'workstation (vms.sh; its own ssh to f3 is not seen: vms.sh is replaced)'
 
 
@@ -221,8 +223,9 @@ class Chain(unittest.TestCase):
         dry = [s for s in self.steps if s[0] == 'undo-w3 dry run'][0]
         self.assertIn('RESULT PASS undo-w3', dry[2])
 
-    def test_a_recording_holds_only_outside_prep_net_verify(self):
-        """A change of nfs7-rocky.sh outside NOT_RUN, or an unreviewed one, loses its recordings."""
+    def test_a_recording_holds_only_outside_the_functions_r5_did_not_run(self):
+        """NOT_RUN names nft_file, prep_net_table and prep_net_verify. A change
+        of nfs7-rocky.sh outside them, or an unreviewed one, loses its recordings."""
         now, then = (rec.HERE / 'nfs7-rocky.sh').read_text(), rec.tool_shas()['nfs7-rocky.sh']
         self.assertEqual(rec.rocky_sha(now), rec.sha(now))
         probe = now.replace('sourceport=40000', 'sourceport=40001')
@@ -313,12 +316,24 @@ class Chain(unittest.TestCase):
         self.assertEqual(modes, ['run', 'run', 'refuse-all', 'run', 'run', 'run'])
 
     def test_the_list_only_shrinks(self):
-        """Checked like tools/docs/oversized-docs.txt: never more entries than the base revision."""
+        """Checked like tools/docs/oversized-docs.txt: never more entries than
+        the base revision. One exception, by name (task a55, fill r8): a tool
+        in NEW_TOOLS, which the base revision does not have, may bring its own
+        entries, at most as many as stated here. Every other entry, of a tool
+        the base has or of none, is counted as before. Once the base has the
+        tool's entries, the exception has no effect."""
         rev, base = base_list()
         if base is None:
             self.assertTrue(LIST.exists())  # the list is new at this revision
             return
-        self.assertLessEqual(len(self.listed), len(base), 'the list grew against %s' % rev)
+        def split(entries):
+            new = {t: [k for k in entries if k[2].split('@')[0] == t] for t in NEW_TOOLS
+                   if not [k for k in base if k[2].split('@')[0] == t]}
+            return len(entries) - sum(map(len, new.values())), new
+        old, new = split(self.listed)
+        self.assertLessEqual(old, len(base), 'the list grew against %s' % rev)
+        for tool, keys in new.items():
+            self.assertLessEqual(len(keys), NEW_TOOLS[tool], '%s sends more unrecorded commands than allowed' % tool)
 
 
 if __name__ == '__main__':
