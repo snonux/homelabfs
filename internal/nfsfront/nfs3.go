@@ -129,6 +129,9 @@ func (s *Server) do(ctx context.Context, cred fsapi.Cred, cmd fsapi.Command) (fs
 	if err := s.local(cmd); err != nil {
 		return fsapi.Result{}, err
 	}
+	if s.c.View.ReadOnly && !observes(cmd) {
+		return fsapi.Result{}, fsapi.ReadOnlyFS
+	}
 	r := fsapi.NewRequest(cred)
 	if err := s.c.Service.Dispatch(ctx, r, cmd); err != nil {
 		return fsapi.Result{}, s.final(cmd, err)
@@ -244,6 +247,9 @@ func (s *Server) lookup(ctx context.Context, c *call, e *encoder) bool {
 		fail(e, c.proc, nfs3ErrBadHandle)
 		return true
 	}
+	if s.c.View.confined() && dir == s.c.View.Subtree && string(name) == ".." {
+		name = []byte(".") // the view's root is its own parent
+	}
 	res, err := s.do(ctx, c.cred, fsapi.Command{Operation: fsapi.Lookup, Parent: dir, Name: string(name)})
 	if err == nil && res.Attr == nil {
 		err = fsapi.IO
@@ -256,6 +262,13 @@ func (s *Server) lookup(ctx context.Context, c *call, e *encoder) bool {
 	// The lookup reference is kept by the drop rule (refs.go, task 265):
 	// NFS clients hold no server state, so the front end ends it itself.
 	child := res.Attr.Object
+	if s.c.View.confined() && string(name) == ".." {
+		if err := s.dotdot(ctx, dir, child); err != nil {
+			s.releaseAll(ctx, []release{{id: child, cred: c.cred}})
+			fail(e, c.proc, objectStatus(err))
+			return true
+		}
+	}
 	if err := s.keepRef(ctx, c.cred, child, dir, string(name)); err != nil {
 		e.uint32(statusOf(err))
 		s.postAttr(ctx, e, c.cred, dir)
@@ -287,7 +300,11 @@ func (s *Server) access(ctx context.Context, c *call, e *encoder) bool {
 	e.uint32(nfs3OK)
 	e.bool(true)
 	s.fattr(e, a)
-	e.uint32(want & accessBits(c.cred, a))
+	bits := accessBits(c.cred, a)
+	if s.c.View.ReadOnly {
+		bits &^= access3Modify | access3Extend | access3Delete
+	}
+	e.uint32(want & bits)
 	return true
 }
 

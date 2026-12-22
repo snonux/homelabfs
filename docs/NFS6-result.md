@@ -57,16 +57,17 @@ kept.
 
 ## 3. Guaranteed and not guaranteed
 
-"Basis" says why we expect it. The run in section 4 agrees with every row, within
-the limits of section 7.
+"Basis" says why we expect it. "Checked by step" says what the run in section 4
+tested; it agrees, within the limits of section 7. The rest of a row rests on its
+basis alone.
 
 | Statement, for P2 | Basis | Checked by step |
 |---|---|---|
-| Data for which `fsync`, `O_SYNC` or `msync(MS_SYNC)` returned survives a daemon crash | WRITE is answered after the commit ([NFS3](NFS3-result.md), Go crash tests) | `fsync` (`kill -9`), `mmap` |
+| Data for which `fsync`, `O_SYNC` or `msync(MS_SYNC)` returned survives a daemon crash | WRITE is answered after the commit ([NFS3](NFS3-result.md), Go crash tests) | `fsync` (`kill -9`) for `fsync` only. `mmap` read `msync`ed pages back from the running daemon; no step used `O_SYNC` |
 | A file opened after another client's `fsync` and `close` shows the new data | Linux close-to-open rule: `open` asks the server | `views`, reopen |
 | flock and POSIX locks exclude processes in **one mount** | `nolock` keeps them in the guest kernel | `locks` |
 | SQLite in WAL mode works for processes of **one guest** | locks and shared memory are local | `sqlite` |
-| A rename is atomic on the server; another client may resolve the old name for a time | one journal commit | `rename` |
+| A rename is atomic on the server; another client may resolve the old name for a time | one journal commit | `rename`: only when the other client sees the new name, not atomicity |
 | `stat`, a read through a file already open, a directory listing and a removed name are old for about 1 s at most (measured: 1.04 s) | `actimeo=1` | `views` |
 
 **Not guaranteed, with any profile:**
@@ -115,7 +116,8 @@ How to read it:
 - "late dirty page: True" is the danger named in section 3: with P1 and P2 the
   old client's page did replace the newer data. P3's "False" is one attempt
   in one order, not a guarantee.
-- After the `kill -9` both mounts unmounted at the first try, in all profiles.
+- After the `kill -9` both mounts unmounted at the first try, in all profiles
+  (the run's `umount.err`, which collects every failed attempt, is empty).
 
 "held" is a read through a file opened before the change, "negative" a name
 that did not exist, "unlink" a name that was removed. "not seen" means still

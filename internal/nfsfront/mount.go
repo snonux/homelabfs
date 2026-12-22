@@ -45,7 +45,7 @@ const (
 	mnt3NoEnt = 2
 )
 
-// exportPath is the single export: the volume root.
+// exportPath is the single export of one server: the root of its view.
 const exportPath = "/"
 
 func (s *Server) mount(c *call) []byte {
@@ -66,7 +66,7 @@ func (s *Server) mount(c *call) []byte {
 			return e.b
 		}
 		e.uint32(mnt3OK)
-		e.opaque(encodeHandle(s.c.Root))
+		e.opaque(encodeHandle(s.exportRoot()))
 		e.uint32(1)
 		e.uint32(authSys)
 		return e.b

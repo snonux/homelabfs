@@ -193,7 +193,8 @@ not inferred from the fixture client's intended behavior.
 | P5 generator/updater request | Rejected request ID `hfs-K-p5-parent`; requested parent `/tree` with source `syncthing/data/Camera/Irregular Ninja`, `shuriken.sh/incoming/pictures -> ../../syncthing/data/Camera/Irregular Ninja`, and output `shuriken.sh/site/dist` | **Unsupported/rejected as specified**: no canonical tree/output UUID, backing root, share, mount, PV or PVC is allocated or published |
 
 For S, the [CSI decisions](spec/CSI.md#decisions) limit what can be published
-today. RO and subtree views are refused until the front end enforces them (D8).
+today. RO and subtree views are refused until the daemon serves them (D8): the
+front end can enforce them, but `nfs-serve` has only the RW volume root.
 An RO mount is also refused while any other mount holds the same UUID RW, in the
 same guest too (D7). So only `music-writer`, `music-state`, `sync-config`,
 `sync-data` and `video-rw` can be published; the P1 reader, P2 and the P4 RO

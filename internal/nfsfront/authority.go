@@ -19,8 +19,10 @@ import (
 //     client waits and retries and no stale answer is given. If the service
 //     reports a final refusal (failed for good), it answers NFS3ERR_IO
 //     instead (task 865): that state cannot end, so waiting would hang.
+//     A view's claim source (claim.go) can refuse calls while serving too.
 //   - The domain is the registry of bound connections: a connection is bound
-//     by the first volume call admitted on it, while serving, and stays bound
+//     by the first volume call that arrives on it while serving, also one
+//     that the view's claim then refuses, and stays bound
 //     until its owner goroutine has closed its socket (conn.go). Only a bound
 //     connection can carry a reply under this authority. A connection that
 //     never had a volume call admitted answers only NULL, MOUNT and JUKEBOX.
@@ -192,40 +194,30 @@ func gated(c *call) bool {
 	return c.proc != procNull && c.proc <= procCommit && c.flavor == authSys
 }
 
-// jukebox is the reply to a gated call while not serving.
-func jukebox(c *call) []byte {
-	e := accepted(c.xid, acceptSuccess)
-	fail(e, c.proc, nfs3ErrJukebox)
-	return e.b
-}
-
-// failedForGood reports that the service refuses for good (task 565's
-// FinalRefusal). Checked only for a call that was not admitted: the final
-// refusal wins over the not-serving JUKEBOX (task 865), because a volume
-// that cannot serve again would otherwise keep a hard mount retrying
-// without end. It reads no volume state and nothing reaches the service.
+// failedForGood reports that the service refuses for good, as told by
+// Config.FinalRefusal (tasks 565, 1b5). Checked only for a call that was
+// not admitted: the final refusal wins over the not-serving JUKEBOX (task
+// 865), because a volume that cannot serve again would otherwise keep a hard
+// mount retrying without end. It reads no volume state and nothing reaches
+// the service.
 func (s *Server) failedForGood() bool {
-	fr, ok := s.c.Service.(FinalRefuser)
-	if !ok {
+	if s.c.FinalRefusal == nil {
 		return false
 	}
-	_, final := fr.FinalRefusal()
+	_, final := s.c.FinalRefusal.FinalRefusal()
 	return final
 }
 
-// failedReply is the reply to a gated call while not serving and failed
-// for good: NFS3ERR_IO in the procedure's error shape, without attributes.
-func failedReply(c *call) []byte {
-	e := accepted(c.xid, acceptSuccess)
-	fail(e, c.proc, nfs3ErrIO)
-	return e.b
-}
-
-// checked answers one NFSv3 call that passed admission: handles of deleted
-// or foreign objects answer STALE before the call reaches the service.
+// checked answers one NFSv3 call that passed admission: a mutation through a
+// read-only view answers ROFS (view.go), and handles of deleted or foreign
+// objects, or of objects outside a subtree view (confine.go), answer STALE,
+// before the call reaches the service.
 func (s *Server) checked(ctx context.Context, c *call) []byte {
 	if !gated(c) {
 		return s.nfs(ctx, c)
+	}
+	if s.c.View.ReadOnly && mutates(c.proc) {
+		return refused(c, nfs3ErrROFS)
 	}
 	// The call is in flight on the objects its handles name until its
 	// reply is ready (task 265, refs.go).
@@ -237,10 +229,19 @@ func (s *Server) checked(ctx context.Context, c *call) []byte {
 		s.releaseAll(ctx, s.refs.end(ids))
 		s.releaseAll(ctx, s.refs.expire())
 	}()
+	defer s.hold(c.proc)()
+	if err := s.confine(ctx, ids); err != nil {
+		return refused(c, objectStatus(err))
+	}
 	if s.staleHandles(ctx, c) {
-		e := accepted(c.xid, acceptSuccess)
-		fail(e, c.proc, nfs3ErrStale)
-		return e.b
+		return refused(c, nfs3ErrStale)
 	}
 	return s.nfs(ctx, c)
+}
+
+// refused is the reply to a call refused before it ran, without attributes.
+func refused(c *call, status uint32) []byte {
+	e := accepted(c.xid, acceptSuccess)
+	fail(e, c.proc, status)
+	return e.b
 }
