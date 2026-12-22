@@ -67,7 +67,7 @@ type nfsSettings struct {
 
 // hasNFSKey reports whether any NFS key is set.
 func hasNFSKey(c Config) bool {
-	return c.NFSListen != "" || c.NFSClient != "" || c.NFSLogicalBytes != 0 || c.NFSMaxConnections != 0
+	return c.NFSListen != "" || c.NFSClient != "" || c.NFSLogicalBytes != 0 || c.NFSMaxConnections != 0 || c.NFSCSI != ""
 }
 
 // nfsSettingsOf validates the NFS keys: nil without any of them, an error
@@ -105,6 +105,9 @@ func nfsSettingsOf(c Config) (*nfsSettings, error) {
 	budget, err := nfsbudget.New(c.NFSLogicalBytes)
 	if err != nil {
 		return nil, fmt.Errorf("nfs_logical_bytes: %w", err)
+	}
+	if err := checkCSIKey(c); err != nil {
+		return nil, err
 	}
 	limit := c.NFSMaxConnections
 	if limit == 0 {

@@ -5,7 +5,9 @@
 > before the redo, durable acceptance records, the upgrade check U1 and the
 > guard bucket s6b-open, every kill point with its outcome, the crash harness
 > cases, the probes on paper, bounded reopen time, the commit order and the
-> open questions with their defaults. **When:** before coding S6b, when
+> open questions with their defaults; since commit 9 also the implementation's
+> decisions (section 9; implemented on `claude/m65-s6b-impl`, Trim still off
+> by default). **When:** before coding S6b, when
 > reviewing it, and before Trim is turned on anywhere outside tests; load only
 > the part you need. **Parts:** 3, in the table below; every old section link
 > lands in the section map at the end. This summary is not normative; the text
@@ -82,7 +84,7 @@ the last column.
 |---|---|---|
 | [1. Scope, the merge rule and where L0 lives](Storage-core-S6b-plan/01-scope-rule-l0.md) | 0. Base and scope; 1. The rule; 2. Where L0 lives | 58-358 |
 | [2. Kill points and crash harness cases](Storage-core-S6b-plan/02-kill-points-harness.md) | 3. Kill points; 4. Crash harness cases | 359-612 |
-| [3. Probes, bounded reopen time, commits, open questions](Storage-core-S6b-plan/03-probes-bounds-commits-questions.md) | 5. The probes on paper; 6. Bounded reopen time, and when Trim may go on; 7. Commits, in order; 8. Open questions and the defaults taken | 613-810 |
+| [3. Probes, bounded reopen time, commits, open questions](Storage-core-S6b-plan/03-probes-bounds-commits-questions.md) | 5. The probes on paper; 6. Bounded reopen time, and when Trim may go on; 7. Commits, in order; 8. Open questions and the defaults taken; 9. Implementation decisions (added) | 613-810 |
 
 ## Section map
 
@@ -98,3 +100,4 @@ Every heading of the old single file under its old anchor, so links to
 - <a id="6-bounded-reopen-time-and-when-trim-may-go-on"></a>[6. Bounded reopen time, and when Trim may go on](Storage-core-S6b-plan/03-probes-bounds-commits-questions.md#6-bounded-reopen-time-and-when-trim-may-go-on)
 - <a id="7-commits-in-order"></a>[7. Commits, in order](Storage-core-S6b-plan/03-probes-bounds-commits-questions.md#7-commits-in-order)
 - <a id="8-open-questions-and-the-defaults-taken"></a>[8. Open questions and the defaults taken](Storage-core-S6b-plan/03-probes-bounds-commits-questions.md#8-open-questions-and-the-defaults-taken)
+- <a id="9-implementation-decisions"></a>[9. Implementation decisions](Storage-core-S6b-plan/03-probes-bounds-commits-questions.md#9-implementation-decisions)

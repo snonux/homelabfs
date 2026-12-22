@@ -44,7 +44,13 @@ type Setup struct {
 	Server netip.Addr
 	Dir    string // an empty directory
 	Guests [2]Guest
+	// Daemon, if set, makes a worker's real backend, which serves one view of each
+	// volume: OneView.
+	Daemon func(claims *csirecord.MemoryClaims, worker int) fakehost.Daemon
 }
+
+// OneView has every volume's only view under a real backend.
+var OneView = map[csirecord.ID]string{fakehost.ID(10): "music-writer", fakehost.ID(11): "sync-data", fakehost.ID(12): "idle"}
 
 type worker struct {
 	name      string
@@ -73,6 +79,7 @@ const (
 type walk struct {
 	t       testing.TB
 	r       *rand.Rand
+	views   []string
 	workers []*worker
 	pods    int
 	faults  int // percent of the steps
@@ -119,7 +126,10 @@ func Many(t *testing.T, walks int, limit time.Duration, one func(t *testing.T, s
 // often each kind of step was taken or succeeded.
 func Run(t testing.TB, seed uint64, steps int, s Setup) map[string]int {
 	t.Helper()
-	w := &walk{t: t, r: rand.New(rand.NewPCG(seed, 1)), done: map[string]int{}}
+	w := &walk{t: t, r: rand.New(rand.NewPCG(seed, 1)), views: views, done: map[string]int{}}
+	if s.Daemon != nil {
+		w.views = []string{views[0], views[2]}
+	}
 	w.faults = 3 + w.r.IntN(33)
 	claims := fakehost.Claims(t, volumes[0], volumes[1], fakehost.ID(12))
 	for i, name := range []string{"r0", "r1"} {
@@ -127,6 +137,9 @@ func Run(t testing.TB, seed uint64, steps int, s Setup) map[string]int {
 			dir: fmt.Sprintf("%s/%s", s.Dir, name), state: fmt.Sprintf("%s/%s-intents", s.Dir, name)}
 		if err := os.MkdirAll(x.state, 0o700); err != nil {
 			t.Fatal(err)
+		}
+		if s.Daemon != nil {
+			x.host.Use(s.Daemon(claims, i))
 		}
 		w.workers = append(w.workers, x)
 		w.forget(x)
@@ -233,7 +246,7 @@ func (w *walk) step(x *worker) {
 		w.note(x, "answer %q", a)
 		x.host.SetAnswer(a)
 	default:
-		w.call(x, views[w.r.IntN(len(views))])
+		w.call(x, w.views[w.r.IntN(len(w.views))])
 	}
 }
 
@@ -391,7 +404,7 @@ func (w *walk) finish() {
 		deliver()
 	}
 	for _, x := range w.workers {
-		for _, v := range views {
+		for _, v := range w.views {
 			for try := 0; x.pod[v] != none || x.device[v] != none; try++ {
 				if try == 20 {
 					w.bad("%s: %s cannot be ended", x.name, v)

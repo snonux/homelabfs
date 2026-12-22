@@ -107,6 +107,51 @@ redo reads block `b` to merge it and `b` fails its sums:
 5. Anything else is refused (`ErrIntegrity`, then `ErrReuseRefused`). With
    a floor set, the start fails closed and every file is kept.
 
+**Growth and cut in the redo (with a floor set; change of 2026-12-22, task
+db5, code review round 3 B2; needs a durability review).** The branch of a
+redone op goes by where its sums and file bytes can be, not by one length.
+The redo of a Truncate of `x` to `size` always cuts first, to
+`c = min(size, S_i)`, and then extends to `size`. The redo of a Write at
+`off > S_i` first does the same with `c = S_i` and extends to `off`. The cut
+verifies the block holding `c` (kept bytes `[start, c)`; the merge rule above
+decides a mismatch), rehashes it, and drops **every** sum record of `x` above
+it, found in the index and not from a length. One `Update` writes both. Then
+`cut_i = c` holds for the file and for the sums.
+
+- *Why.* The first version extended when the file was no longer than `size`,
+  kept every sum, and still set `cut_i` to `min(size, S_i)`. But the file or
+  the sums can be ahead of the redo where the catalog **grows** too. A later
+  partial write of the suffix then met a mismatch that the merge rule
+  refused, in every pass: no byte was lost, and the volume never opened
+  again. The ways there: a pass killed between the cut and its sums, with the
+  later write applied by the killed run (two SIGKILLs); a write torn after
+  the Truncate up (one SIGKILL); the grown range lost and later sums durable
+  (power cut; a Truncate up or a Write past the end).
+- *Why it is safe.* By the journal, the offsets `[c, new size)` that the op
+  does not write are zeros right after it, so nothing the cut removes is a
+  committed byte: it belongs to later applied ops, which this pass redoes
+  (Lemma 4). T1 to T3 and clause D are unchanged, so no kept byte is accepted
+  that they refused. A later pass is no worse off: its Lpass can now be `c`,
+  but an op before this one keeps only bytes below its own `S`, which is at
+  most `c`, or bytes that a Truncate between them discards (clause D).
+- *What it gives.* After any op, each byte in `[S_P, S_i)`, with `S_P` the
+  size at P, was put by this pass together with its block's sum. A mismatch
+  the kill explains therefore has kept bytes below `S_P` only, or discarded
+  later. P's C1 synced the file to at least `S_P`, so L0 is at least `S_P`,
+  and T1 to T3 or D accept it.
+- *Now refused.* Growing verifies the block at the old size, so bytes below
+  `S_i` lost outside the store are refused there (T1). The first version kept
+  the stale sum and could open with an unreadable block.
+- *Now repaired.* A byte damaged in the gap of a redone Write between two
+  passes is overwritten with the journal's zeros; before, a later write into
+  its block was refused.
+- *The other ops.* **Create** drops every sum by an index scan and cuts to 0.
+  **Reclaim** drops the sums up to the catalog's size: every earlier op of
+  the suffix is redone before it and each cut drops all sums above it, so
+  none is above that size. A **Write** at or below `S_i` leaves no gap, and
+  its kept bytes are covered by the point above. With no floor (S6a) the rule
+  is unchanged: a refusal there falls back to the rebuild from genesis.
+
 **Tightened rule 1a (with a floor set).** A payload that is missing at a
 Write or Truncate that this pass's own Create does not precede is
 recreated empty only when the object has no sum record **and** the plan

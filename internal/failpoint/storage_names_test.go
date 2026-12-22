@@ -28,6 +28,11 @@ func TestStorageNames(t *testing.T) {
 		"recover.suffix-measured", "recover.redo-write", "recover.redo-committed", "recover.serving", "recover.trust-index",
 		"storage.commit-floor-chosen",
 		"storage.trim-before-unlink", "storage.trim-unlinked", "storage.trim-dir-synced",
+		// Task m65 (S6b): the guard of a floored volume.
+		"storage.guard-put", "storage.close-committed", "storage.guard-skip",
+		"recover.journal-synced",
+		"recover.l0-scanned", "recover.l0-pages", "recover.l0-committed", "recover.l0-reread", "recover.l0-reused",
+		"recover.payload-recreated", "storage.truncate-cut", "recover.torn-merged", "recover.unverified-reported",
 	}
 	names := failpoint.StorageNames()
 	if fmt.Sprint(names) != fmt.Sprint(want) {
