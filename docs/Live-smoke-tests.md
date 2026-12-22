@@ -33,7 +33,7 @@ This complements the native integration suite: it catches wrong packages, unsupp
 
 Provision dedicated run-owned smoke volumes using the real HomelabFS management path. Do not place temporary files in an application's existing volume. Give each participating host a local-primary test volume so normal test I/O follows the intended locality model. Use unique run IDs, quotas, numeric test users/groups, and bounded byte/operation/time limits declared in the approved plan.
 
-Before writing, scripts verify mount identity end to end, expected volume ID, active owner/epoch, replica readiness, installed versions, kernel capabilities, and space/headroom. A directory existing or `mountpoint` returning true is not sufficient. Fail before writes if the guest path could reach a raw backing tree, empty fallback directory, incorrect volume, or unready owner.
+Before writing, scripts verify mount identity end to end, expected volume ID and epoch, ServingReady at the guest's colocated host ([CSI decision D3](spec/CSI.md#decisions)), replica readiness, installed versions, kernel capabilities, and space/headroom. A directory existing or `mountpoint` returning true is not sufficient. Fail before writes if the guest path could reach a raw backing tree, empty fallback directory, incorrect volume, or a host that is not ServingReady.
 
 The runner stores its oracle and report outside the smoke volumes. No default reboot, forced unmount, daemon kill, network partition, physical-host shutdown, emergency-mode change, or production-volume ownership transfer is part of live smoke testing.
 
