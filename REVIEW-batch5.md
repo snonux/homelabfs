@@ -37,7 +37,7 @@ worktrees inside the clone.
 | `go vet` of the touched packages | clean |
 | `go test -race -count=1`: `deploy/csi`, `nodemount`, `csidriver`, `csihostapi`, `fencebroker/...`, `normalnode` | ok |
 | The same for `controlledruntime` | **not finished**: Go's default limit of 10 min ended it on a busy machine. No test had failed |
-| `controlledruntime` without `-race`, limit 20 min | still running at this commit |
+| `controlledruntime` without `-race`, limit 20 min | ok |
 | New wb5 test and new pb5 test, 300 runs each with `-race` | 0 failures |
 | README size, doc size, links `--live` | ok |
 | `doc_index.py check` | fails on this branch for this file alone |
@@ -159,7 +159,7 @@ hard rules of AGENTS.md were not touched by its commits.
 ## Not run
 
 - `TestRealNFSMount`: it skips here. The requester's pass is not checked.
-- `crap-check.sh` and `golangci-lint`; the full `go test ./...`; anything on FreeBSD.
+- `crap-check.sh` (not available in this container) and `golangci-lint`; the full `go test ./...`; anything on FreeBSD.
 - The hand check of the manifests with Kubernetes' own validation code, and anything about
   systemd or SELinux on Rocky: the spec itself calls that part a design, not a result.
 - The 3000 runs of wb5: I ran 300 and the forced case above.
