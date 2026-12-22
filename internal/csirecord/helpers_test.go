@@ -67,7 +67,14 @@ func stageReq(volume, boot ID, a Authority) StageRequest {
 }
 
 func ref(volume ID, stage uint64) StageRef {
-	return StageRef{Volume: volume, View: "music-writer", Stage: stage}
+	return StageRef{Volume: volume, View: "music-writer", Boot: boot1, Stage: stage}
+}
+
+// refBoot is ref for a caller in another guest boot than boot1.
+func refBoot(volume, boot ID, stage uint64) StageRef {
+	r := ref(volume, stage)
+	r.Boot = boot
+	return r
 }
 
 func pubReq(volume ID, stage uint64, pod string, a Authority) PublishRequest {

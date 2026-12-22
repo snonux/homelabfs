@@ -38,9 +38,20 @@ checks in order and the wire format.
   below 1024. Before it repeats a request it closes the connection that
   carried the first one: a `Stage` that is still under way there could otherwise
   run after a later `Unstage` and take the free claim again. That is safe but
-  blocks other workers. Closing stops only a request that had not fully arrived,
-  so it also reads `Status` after an `Unstage` and unstages again if a stage it
-  did not ask for is there.
+  blocks other workers. Closing stops only a request that was not fully sent:
+  TCP still delivers what the guest's kernel holds. A reset instead of a normal
+  close narrows this. So it also reads `Status` after an `Unstage`, and again at
+  its next contact, because the late `Stage` can come after the first look. It
+  unstages again only a stage that has its **own** boot ID and that it did not
+  ask for. It never ends a stage or publication of another boot.
+- **Boot ID.** `Stage`, `Unstage`, `Publish` and `Unpublish` carry the caller's own
+  boot ID, never one read from `Status`. A current stage of another boot is
+  refused before any record or claim changes: `other-stage` for `Stage`,
+  `other-boot` for the rest. It ends when the host itself saw the old VM process
+  end, and stays recorded as unproven (K01). A repeat for a generation that has
+  ended is a successful no-op, from any boot. This guards an
+  honest node service only: the boot ID is the guest's word, so a guest that
+  sends the old one can end the stage, as it can lie about any umount.
 - **Revocation.** There is no list of revoked certificates. The host revokes one
   by restarting the API with a new client CA, which touches no mount.
 - **The API does not protect the export.** NFS calls carry no certificate.

@@ -508,7 +508,7 @@ func TestWireBytes(t *testing.T) {
 	a := csirecord.Authority{Incarnation: tid(3), Epoch: 1, Closure: strings.Repeat("ab", 32)}
 	r := UnpublishRequest{csirecord.PublishRequest{StageRef: refA(5), Pod: "p", Target: "/t", Mode: csirecord.SingleNodeWriter, Authority: a}, 6}
 	want := `{"Version":1,"Operation":"Unpublish","Request":{"Volume":"` + volA.String() +
-		`","View":"music-writer","Stage":5,"Pod":"p","Target":"/t","Mode":"SINGLE_NODE_WRITER","Authority":{"Incarnation":"` + tid(3).String() + `","Epoch":1,"Closure":"` + strings.Repeat("ab", 32) + `"},"Publication":6}}`
+		`","View":"music-writer","Boot":"01000000-0000-0000-0000-000000000014","Stage":5,"Pod":"p","Target":"/t","Mode":"SINGLE_NODE_WRITER","Authority":{"Incarnation":"` + tid(3).String() + `","Epoch":1,"Closure":"` + strings.Repeat("ab", 32) + `"},"Publication":6}}`
 	if got := frame(t, OpUnpublish, r); string(got) != want {
 		t.Fatalf("request %s\nwant    %s", got, want)
 	}

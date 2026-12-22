@@ -95,7 +95,7 @@ func testRebootKeepsBlocking(t *testing.T, c ClaimStore) {
 	_, err = y.stage(ctx, stageReq(volA, boot2, ay))
 	want(t, err, ErrClaimHeld, "other worker after reboot")
 	next := mustStage(t, x, stageReq(volA, boot2, ax))
-	want(t, x.Unstage(ctx, ref(volA, next), ax, revoked), nil, "unstage new")
+	want(t, x.Unstage(ctx, refBoot(volA, boot2, next), ax, revoked), nil, "unstage new")
 	want(t, x.EndBoot(ctx, ref(volA, old), ax, revoked), nil, "stale end boot")
 	_, err = y.stage(ctx, stageReq(volA, boot2, ay))
 	want(t, err, ErrClaimHeld, "the unproven stage still blocks")

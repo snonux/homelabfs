@@ -40,7 +40,7 @@ var (
 	volA, volB   = tid(10), tid(11)
 	volRO        = tid(12)
 	volForeign   = tid(13)
-	boot1        = tid(20)
+	boot1, boot2 = tid(20), tid(21)
 	loopback     = netip.MustParseAddr("127.0.0.1")
 	testExport   = netip.AddrPortFrom(loopback, 20490)
 	testFileID   = uint64(77)
@@ -101,10 +101,16 @@ func forServer(c *x509.Certificate) {
 // recordBackend is the smallest Backend over the real records: it shows that
 // the interface fits them. calls counts what reached it.
 type recordBackend struct {
-	claims csirecord.ClaimStore
+	claims *csirecord.MemoryClaims
 	store  *csirecord.Store
-	auth   csirecord.Authority // the installed one
+	mu     sync.Mutex
+	auth   csirecord.Authority // the installed one; only the test changes it
 	calls  atomic.Int64
+	// during, if set, runs inside Stage, after the installed authority was
+	// read and before the records are asked.
+	during func()
+	// recorded, if set, runs inside Stage after the records answered.
+	recorded func()
 	// before, if set, runs first in every call and can fail it.
 	before func(context.Context) error
 	// status and staged, if set, alter a result.
@@ -146,6 +152,32 @@ func newStore(t *testing.T, claims csirecord.ClaimStore, worker string, n byte) 
 	return store
 }
 
+func (b *recordBackend) installed() csirecord.Authority {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.auth
+}
+
+// transition installs the next export authority and readopts the stage, if
+// there is one, as a daemon does.
+func (b *recordBackend) transition(ctx context.Context, volume csirecord.ID) error {
+	b.mu.Lock()
+	b.auth.Epoch++
+	a := b.auth
+	b.mu.Unlock()
+	return b.store.Readopt(ctx, volume, a)
+}
+
+// settle readopts a stage that was recorded under a replaced authority. A
+// transition that ran during Stage found no stage, or a busy one.
+func (b *recordBackend) settle(ctx context.Context, volume csirecord.ID) error {
+	a := b.installed()
+	if cur, ok := b.store.Current(volume); !ok || cur.Authority == a {
+		return nil
+	}
+	return b.store.Readopt(ctx, volume, a)
+}
+
 func (b *recordBackend) enter(ctx context.Context) error {
 	b.calls.Add(1)
 	if b.before != nil {
@@ -158,7 +190,10 @@ func (b *recordBackend) Status(ctx context.Context, volume csirecord.ID, _ strin
 	if err := b.enter(ctx); err != nil {
 		return StatusResult{}, err
 	}
-	st := StatusResult{Ready: true, Answer: "refusing", Stop: "clean", Authority: b.auth}
+	st := StatusResult{Ready: true, Answer: "refusing", Stop: "clean", Authority: b.installed()}
+	if b.settle(ctx, volume) != nil {
+		st.Ready, st.Reason = false, ReasonUnverified
+	}
 	if cur, ok := b.store.Current(volume); ok {
 		st.Stage, st.Answer = &cur, "serving"
 	}
@@ -172,7 +207,17 @@ func (b *recordBackend) Stage(ctx context.Context, r csirecord.StageRequest) (St
 	if err := b.enter(ctx); err != nil {
 		return StageResult{}, err
 	}
-	s, err := b.store.Stage(ctx, r, b.auth)
+	a := b.installed()
+	if b.during != nil {
+		b.during()
+	}
+	s, err := b.store.Stage(ctx, r, a)
+	if b.recorded != nil {
+		b.recorded()
+	}
+	if b.installed() != a {
+		return StageResult{}, errors.Join(csirecord.ErrStaleAuthority, b.settle(ctx, r.Volume))
+	}
 	st := StageResult{Stage: s, Export: testExport, RootFileID: testFileID}
 	if b.staged != nil {
 		b.staged(&st)
@@ -421,7 +466,13 @@ func (h *host) stageA() csirecord.StageRequest {
 }
 
 func refA(stage uint64) csirecord.StageRef {
-	return csirecord.StageRef{Volume: volA, View: "music-writer", Stage: stage}
+	return csirecord.StageRef{Volume: volA, View: "music-writer", Boot: boot1, Stage: stage}
+}
+
+// inBoot is the same reference from another guest boot.
+func inBoot(boot csirecord.ID, r csirecord.StageRef) csirecord.StageRef {
+	r.Boot = boot
+	return r
 }
 
 func (h *host) publishA(stage uint64) csirecord.PublishRequest {

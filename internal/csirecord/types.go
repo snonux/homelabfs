@@ -34,6 +34,9 @@ var (
 	ErrStaged = errors.New("csirecord: volume has another stage")
 	// ErrEnding means the stage is being ended and must be finished first.
 	ErrEnding = errors.New("csirecord: stage is ending")
+	// ErrOtherBoot means a stage of another guest boot than the caller's. It
+	// ends only through EndBoot, by the host's own observation.
+	ErrOtherBoot = errors.New("csirecord: stage belongs to another guest boot")
 	// ErrNotStaged means the named stage is not current and complete.
 	ErrNotStaged = errors.New("csirecord: stage is not current")
 	// ErrUnknownGeneration means a generation this host never allocated.
@@ -189,10 +192,15 @@ type StageRequest struct {
 	Authority Authority
 }
 
-// StageRef names an allocated stage generation.
+// StageRef names an allocated stage generation and the guest boot it belongs
+// to: for Unstage, Publish and Unpublish the boot of the caller, for EndBoot the
+// boot whose end the host saw. A current stage of another boot is ErrOtherBoot.
+// From a guest the boot is only its word: this keeps an honest node service
+// from taking a reboot for an umount, and stops no lying one.
 type StageRef struct {
 	Volume ID
 	View   string
+	Boot   ID
 	Stage  uint64
 }
 
@@ -250,7 +258,7 @@ func (r StageRequest) Check() error {
 
 // Check returns ErrInvalid unless the reference is well formed.
 func (r StageRef) Check() error {
-	if !r.Volume.Valid() || !validName(r.View) || r.Stage == 0 {
+	if !r.Volume.Valid() || !validName(r.View) || !r.Boot.Valid() || r.Stage == 0 {
 		return fmt.Errorf("%w: stage reference", ErrInvalid)
 	}
 	return nil

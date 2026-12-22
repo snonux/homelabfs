@@ -390,7 +390,9 @@ host allocates `g` when it durably records `P` under the current `s`.
   refused.
 - **Guest reboot.** The boot ID differs, so `s` and every `g` under it are
   stale. New calls allocate new ones; the old `s` keeps its obligations (K01).
-- **Unpublish** names `(P, g)`, **unstage** names `(volume, view, s)`. Both
+  The new boot cannot end the old `s` or its `g`: a reboot is not an umount.
+- **Unpublish** names `(P, g)`, **unstage** names `(volume, view, s)`, both with
+  the caller's boot ID, which must be that of `s` while `s` is current. Both
   are successful no-ops if that generation is retired or older than the
   current one: a stale call never revokes a newer valid mount. Kubernetes
   passes no generation, so the node service reads it from its own durable
@@ -544,6 +546,13 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 - For `sa5`: give the host API its own `secevent.Sink`. Refusals before
   authentication could otherwise use up the budget of a shared one and hide
   transport events. `Config.Log` needs a rate limit too: with a failed record store every request writes a line.
+- For `sa5`: an authority transition while `Stage` runs can leave the stage under
+  the replaced authority, where every call is refused and the claim blocks other
+  workers. The backend must exclude that or compare again and readopt, as the
+  `Backend` contract says, with a test.
+- For `sa5`: after a guest reboot only the daemon can end the old stage: it must see
+  the old VM process end and call `EndBoot`, or finish an `Unstage` that was
+  already recorded. Until then the worker cannot stage the volume again.
 - For `sa5`: a panic in a backend call ends the whole storage daemon. Decide
   whether that is wanted.
 - A way to remove an unproven stage from a claim after a fence, and to resolve a

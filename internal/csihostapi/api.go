@@ -63,7 +63,9 @@ func (ViewRequest) Check() error { return nil }
 // UnstageRequest is the request of Unstage. Stage takes a
 // csirecord.StageRequest and Publish a csirecord.PublishRequest. Authority is
 // always the one that Status last reported to the caller, so that a call sent
-// before a daemon restart is not carried out after it.
+// before a daemon restart is not carried out after it. Boot is always the
+// caller's own boot ID, never one read from Status: a stage or publication of
+// another boot is refused as other-boot, unless it has ended already.
 type UnstageRequest struct {
 	csirecord.StageRef
 	Authority csirecord.Authority
@@ -166,7 +168,8 @@ type StatusResult struct {
 	Ready  bool
 	Reason Reason
 	// Answer is what the export answers to volume calls. Stop is how the
-	// server last stopped. Both have the values of internal/nodemount.
+	// server last stopped, StopUnknown if it never ran before. Both have the
+	// values of internal/nodemount.
 	Answer Answer
 	Stop   Stop
 	// Authority goes into the caller's next request.
@@ -244,12 +247,24 @@ func (e *Error) Error() string { return "csihostapi: " + string(e.Code) + ": " +
 //     csirecord.Store.Stage, which refuses any difference before it takes the
 //     claim. For Unstage, Publish and Unpublish csirecord compares with the
 //     authority the stage was last readopted under, so the Backend readopts a
-//     stage before Status reports a new authority.
+//     stage before Status reports a new authority. A transition while
+//     csirecord.Store.Stage runs finds no stage to readopt, or ErrBusy, and
+//     the stage is then recorded under the replaced authority: every later call
+//     is stale-authority, and the claim blocks other workers. So either no
+//     Stage runs across a transition, or the Backend compares the installed
+//     authority again after Stage, whatever Stage returned, and readopts. Until
+//     that has worked, Status is not Ready (ReasonUnverified) and tries again.
 //   - The claim, and revoking an export before its claim is released:
 //     csirecord decides both.
-//   - A guest reboot. The Boot of a request proves nothing. An old stage ends
-//     only through csirecord.Store.EndBoot, after the host itself saw the old
-//     VM process end. Until then Stage answers other-stage.
+//   - A guest reboot. From a new boot, Stage answers other-stage and Unstage,
+//     Publish and Unpublish answer other-boot while the old boot's stage is
+//     there: csirecord compares the boot IDs. That stage ends through
+//     csirecord.Store.EndBoot, which the Backend calls after the host itself
+//     saw the old VM process end, and stays recorded as unproven. Only an
+//     Unstage that the old boot had begun is finished as such, by the Backend.
+//     The boot ID is the guest's word. This keeps an honest node service from
+//     taking a reboot for an umount; a guest that sends the old boot ID can
+//     still end the stage, as it can lie about any umount.
 //
 // If the server rejects a StageResult, for example one without a root file ID,
 // the caller gets internal although the stage exists and holds the claim.
@@ -302,6 +317,7 @@ var backendErrors = []struct {
 	{csirecord.ErrClaimHeld, CodeUnavailable, "claim-held"},
 	{csirecord.ErrStaged, CodeUnavailable, "other-stage"},
 	{csirecord.ErrEnding, CodeUnavailable, "stage-ending"},
+	{csirecord.ErrOtherBoot, CodeUnavailable, "other-boot"},
 	{csirecord.ErrBusy, CodeUnavailable, "busy"},
 	{csirecord.ErrStaleAuthority, CodeUnavailable, "stale-authority"},
 	{coord.ErrUnavailable, CodeUnavailable, "claim-store-unavailable"},

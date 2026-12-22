@@ -43,6 +43,10 @@ refused; creating one is a separate setup step.
   the worker is not a unique key. Retired generations need no record.
 - **Authority at `Stage`.** The caller gives the installed export authority next to
   the one in the request; any difference is refused before the claim is read.
+- **Boot ID.** `Unstage`, `Publish`, `Unpublish` and the host's own reboot call name
+  the stage's boot ID; the first three get it from the caller. If the current
+  stage has another one, the call is refused and nothing changes. A retired
+  generation stays a no-op, whatever the boot ID.
 - **Abandoning** rewrites an unchanged claim, because a claim write with a lost
   reply can still commit later. The rewrite makes it lose.
 - **Restart.** A stage accepts calls only after readoption under the new export
@@ -51,7 +55,9 @@ refused; creating one is a separate setup step.
 - **Guest reboot.** `rebooted` needs the host's own observation that the old VM
   process ended. The old `s` moves to the claim's `Unproven` list, which keeps every
   other worker out; at 128 entries this worker too. Nothing removes an entry yet:
-  that is route 2, which has no approved mechanism (D5).
+  that is route 2, which has no approved mechanism (D5). If the old boot's unmount
+  was already recorded (`closing` or `releasing`, `unmounted`), the reboot call is
+  refused; the host finishes the unmount with the boot ID from the record.
 - **Lost or replaced record file.** The claim also names `Store`, so a new file does
   not hold the old claim; an operator must resolve it. A new file knows no old
   generation: a stale `Unstage` or `Unpublish` can be refused as unknown or

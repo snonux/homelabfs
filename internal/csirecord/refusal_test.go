@@ -170,7 +170,7 @@ func TestNewRecordStoreHoldsNoOldClaim(t *testing.T) {
 // TestStageNeedsTheInstalledAuthority: a request with any other authority
 // leaves no record and no claim, also when it resumes an unfinished stage.
 func TestStageNeedsTheInstalledAuthority(t *testing.T) {
-	claims := memoryClaims(t, volA)
+	claims := &lateClaims{MemoryClaims: memoryClaims(t, volA), hold: true}
 	x, _ := newHost(t, claims, "r0", 2)
 	installed := auth(102, 5)
 	epoch, closure := installed, installed
@@ -191,6 +191,12 @@ func TestStageNeedsTheInstalledAuthority(t *testing.T) {
 	refused("new stage")
 	_, err := x.Stage(t.Context(), stageReq(volA, boot1, installed), Authority{})
 	want(t, err, ErrStaleAuthority, "nothing installed")
+	_, err = x.Stage(t.Context(), stageReq(volA, boot1, installed), installed)
+	want(t, err, coord.ErrUnavailable, "lost claim write")
+	if cur, _ := x.Current(volA); cur.State != Claiming {
+		t.Fatalf("stage: %+v", cur)
+	}
+	refused("unfinished stage")
 	s, err := x.Stage(t.Context(), stageReq(volA, boot1, installed), installed)
 	want(t, err, nil, "installed authority")
 	refused("current stage")

@@ -115,6 +115,7 @@ type crashWorld struct {
 	kills []int
 	// What completed calls have promised.
 	stage uint64
+	guest ID // the boot that staged it
 	pubs  map[uint64]bool
 }
 
@@ -207,6 +208,14 @@ func (w *crashWorld) checkPromises() {
 	if !ok || cur.Generation != w.stage {
 		w.t.Fatalf("%s: completed stage %d is lost: %+v", w.name, w.stage, cur)
 	}
+	// In every state a crash can leave, another boot ends nothing.
+	err := w.store.Unstage(w.t.Context(), refBoot(volA, tid(29), w.stage), w.auth(), func(context.Context) error {
+		w.t.Fatalf("%s: another boot revoked stage %d", w.name, w.stage)
+		return nil
+	})
+	if again, _ := w.store.Current(volA); !errors.Is(err, ErrOtherBoot) || !reflect.DeepEqual(cur, again) {
+		w.t.Fatalf("%s: unstage from another boot: %v, %+v", w.name, err, again)
+	}
 	have := map[uint64]bool{}
 	for _, p := range cur.Publications {
 		have[p.Generation] = true
@@ -216,6 +225,12 @@ func (w *crashWorld) checkPromises() {
 			w.t.Fatalf("%s: completed publication %d is lost: %+v", w.name, g, cur)
 		}
 	}
+}
+
+func (w *crashWorld) pubReq(pod string) PublishRequest {
+	r := pubReq(volA, w.stage, pod, w.auth())
+	r.StageRef = refBoot(volA, w.guest, w.stage)
+	return r
 }
 
 // script is the whole life of a volume on one worker. It returns every
@@ -236,22 +251,22 @@ func (w *crashWorld) script() []uint64 {
 	stage := func(boot ID) {
 		var s uint64
 		w.run(func(x *Store) (err error) { s, err = x.stage(ctx, stageReq(volA, boot, w.auth())); return err })
-		w.stage, w.pubs, out = s, map[uint64]bool{}, append(out, s)
+		w.stage, w.guest, w.pubs, out = s, boot, map[uint64]bool{}, append(out, s)
 	}
 	publish := func(pod string) uint64 {
 		var g uint64
-		w.run(func(x *Store) (err error) { g, err = x.Publish(ctx, pubReq(volA, w.stage, pod, w.auth())); return err })
+		w.run(func(x *Store) (err error) { g, err = x.Publish(ctx, w.pubReq(pod)); return err })
 		w.pubs[g], out = true, append(out, g)
 		return g
 	}
 	unpublish := func(pod string, g uint64) {
 		delete(w.pubs, g) // Promised no longer once the call has begun.
-		w.run(func(x *Store) error { return x.Unpublish(ctx, pubReq(volA, w.stage, pod, w.auth()), g) })
+		w.run(func(x *Store) error { return x.Unpublish(ctx, w.pubReq(pod), g) })
 	}
 	end := func(call func(*Store, StageRef, func(context.Context) error) error) {
 		s := w.stage
 		w.run(func(x *Store) error {
-			return call(x, ref(volA, s), func(context.Context) error {
+			return call(x, refBoot(volA, w.guest, s), func(context.Context) error {
 				return w.k.do("revoke", func() error { w.revoked[s] = true; return nil })
 			})
 		})

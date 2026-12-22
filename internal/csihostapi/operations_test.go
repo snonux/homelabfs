@@ -87,6 +87,119 @@ func TestStageNeedsTheInstalledAuthority(t *testing.T) {
 	c.want(c.call(OpStage, h.stageA(), nil), "", "")
 }
 
+// TestRebootIsNotAnUnmount is K01: after a guest reboot the node service cannot
+// end the old boot's stage or its publications. Only the host does, and then
+// the stage keeps blocking other workers.
+func TestRebootIsNotAnUnmount(t *testing.T) {
+	h := running(t, nil)
+	c := h.connect()
+	ctx, a := t.Context(), authorityOf(5)
+	r1 := newStore(t, h.backend.claims, "r1", 4)
+	blocked := func(when string) {
+		t.Helper()
+		r := h.stageA()
+		r.Authority = a
+		if s, err := r1.Stage(ctx, r, a); !errors.Is(err, csirecord.ErrClaimHeld) {
+			t.Fatalf("%s: r1 staged %d, %v", when, s, err)
+		}
+	}
+	// 1. The old boot stages and publishes.
+	c.want(c.call(OpStage, h.stageA(), nil), "", "")
+	c.want(c.call(OpPublish, h.publishA(1), nil), "", "")
+	// 2. The new boot cannot stage.
+	next := h.stageA()
+	next.Boot = boot2
+	c.want(c.call(OpStage, next, nil), CodeUnavailable, "other-stage")
+	// 3. It reads the generation and the authority, and tries to clean up.
+	var st StatusResult
+	c.want(c.call(OpStatus, viewA(), &st), "", "")
+	old := inBoot(boot2, refA(st.Stage.Generation))
+	claim, err := csirecord.ReadClaim(ctx, h.backend.claims, volA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := h.publishA(1)
+	p.StageRef = old
+	unpublish, unstage := UnpublishRequest{p, 1}, UnstageRequest{old, st.Authority}
+	for _, r := range []struct {
+		o Operation
+		r any
+	}{{OpUnpublish, unpublish}, {OpPublish, p}, {OpUnstage, unstage}} {
+		if e := c.call(r.o, r.r, nil); e == nil || *e != (Error{CodeUnavailable, "other-boot"}) {
+			t.Errorf("%s from the new boot: got %v", r.o, e)
+		}
+	}
+	if cur, _ := h.backend.store.Current(volA); !reflect.DeepEqual(cur, *st.Stage) {
+		t.Errorf("record changed from %+v to %+v", *st.Stage, cur)
+	}
+	if again, err := csirecord.ReadClaim(ctx, h.backend.claims, volA); err != nil || !reflect.DeepEqual(claim, again) {
+		t.Errorf("claim changed from %+v to %+v, %v", claim, again, err)
+	}
+	// 4. The other worker stays out.
+	blocked("before the host saw the end")
+	if err := h.backend.store.EndBoot(ctx, refA(1), h.backend.auth, func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	blocked("after the host saw the end")
+	// Now the generations are over, and the same requests are no-ops.
+	c.want(c.call(OpUnpublish, unpublish, nil), "", "")
+	c.want(c.call(OpUnstage, unstage, nil), "", "")
+	var staged StageResult
+	c.want(c.call(OpStage, next, &staged), "", "")
+	c.want(c.call(OpUnstage, unstage, nil), "", "")
+	c.want(c.call(OpUnstage, UnstageRequest{inBoot(boot2, refA(staged.Stage)), st.Authority}, nil), "", "")
+	blocked("after the new stage ended")
+	var got ClaimResult
+	c.want(c.call(OpClaimStatus, viewA(), &got), "", "")
+	if got != (ClaimResult{Worker: "r0", Unproven: 1}) {
+		t.Fatalf("claim %+v", got)
+	}
+}
+
+// TestTransitionDuringStage: a stage recorded under an authority that was
+// replaced meanwhile does not get stuck, even if the claim store is down when
+// it should be readopted.
+func TestTransitionDuringStage(t *testing.T) {
+	for name, down := range map[string]bool{"claim store up": false, "claim store down": true} {
+		t.Run(name, func(t *testing.T) {
+			h := start(t, nil)
+			b := h.backend
+			var transition error
+			b.during = func() { transition = b.transition(context.Background(), volA) }
+			if down {
+				b.recorded = func() { b.claims.SetAvailable(false) }
+			}
+			h.run()
+			c := h.connect()
+			c.want(c.call(OpStage, h.stageA(), nil), CodeUnavailable, "stale-authority")
+			b.during, b.recorded = nil, nil
+			if !errors.Is(transition, csirecord.ErrNotStaged) {
+				t.Fatalf("the transition should find no stage: %v", transition)
+			}
+			var st StatusResult
+			if down {
+				c.want(c.call(OpStatus, viewA(), &st), "", "")
+				if st.Ready || st.Reason != ReasonUnverified {
+					t.Fatalf("status %+v", st)
+				}
+				b.claims.SetAvailable(true)
+			}
+			c.want(c.call(OpStatus, viewA(), &st), "", "")
+			if !st.Ready || st.Authority.Epoch != 2 || st.Stage == nil || st.Stage.Authority != st.Authority {
+				t.Fatalf("status %+v", st)
+			}
+			r := h.stageA()
+			r.Authority = st.Authority
+			var staged StageResult
+			c.want(c.call(OpStage, r, &staged), "", "")
+			if staged.Stage != 1 {
+				t.Fatalf("stage %d", staged.Stage)
+			}
+			c.want(c.call(OpUnstage, UnstageRequest{refA(1), st.Authority}, nil), "", "")
+		})
+	}
+}
+
 // TestAnotherWorkersClaim: r0 sees exactly who holds or blocks the volume, and
 // nothing it sends changes that.
 func TestAnotherWorkersClaim(t *testing.T) {

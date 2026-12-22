@@ -281,7 +281,7 @@ func TestUnprovenBound(t *testing.T) {
 		boot := boot1
 		boot[8] = byte(i)
 		s := mustStage(t, x, stageReq(volA, boot, a))
-		want(t, x.EndBoot(ctx, ref(volA, s), a, revoked), nil, "end boot")
+		want(t, x.EndBoot(ctx, refBoot(volA, boot, s), a, revoked), nil, "end boot")
 	}
 	_, err := x.stage(ctx, stageReq(volA, boot2, a))
 	want(t, err, ErrExhausted, "one more boot")
