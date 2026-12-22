@@ -162,8 +162,15 @@ func TestTransactionResumesAfterACrashAtEveryMessage(t *testing.T) {
 		if err := f.Restart(); err != nil {
 			t.Fatalf("message %d: %v", n, err)
 		}
-		if g := f.view.Generation(); g != f.base.Generation {
-			t.Fatal("another view")
+		status := wait(t, f.GetStatus(f.identity(1)))
+		if decided && status.State != fsapi.Committed || told != nil && told.State == fsapi.Committed && !reflect.DeepEqual(*told, status) {
+			t.Fatalf("message %d: decided %v, told %+v, status %+v", n, decided, told, status)
+		}
+		if status.Claimed { // its bytes are fixed, also after a restart
+			other := f.request(1, fsapi.Link, one("d/f"), two("z"), txconformance.User, nil)
+			if out := wait(t, f.Execute(other)); out.State != fsapi.Rejected || out.Code != fsapi.IDConflict {
+				t.Fatalf("message %d: other bytes: %+v", n, out)
+			}
 		}
 		out := wait(t, f.Execute(f.move()))
 		again := wait(t, f.Execute(f.move()))
@@ -427,7 +434,11 @@ func randomCrashes(t *testing.T, seed uint64) (crashes, committed int) {
 	nodes := []fsapi.UUID{uid(6), uid(8), uid(9)}
 	answers := map[uint64]fsapi.TransactionOutcome{}
 	requests := map[uint64]fsapi.ExecuteRequest{}
+	floor := uint64(0)
 	learn := func(number uint64, out fsapi.TransactionOutcome) {
+		if (out.State == fsapi.RetiredID) != (number <= floor) {
+			t.Fatalf("seed %d: floor %d, request %d: %+v", seed, floor, number, out)
+		}
 		if out.State != fsapi.Committed && out.State != fsapi.Aborted && (out.State != fsapi.Rejected || !out.Claimed) {
 			return
 		}
@@ -500,6 +511,10 @@ func randomCrashes(t *testing.T, seed uint64) (crashes, committed int) {
 		restart()
 		for n := uint64(1); n <= number; n++ {
 			learn(n, wait(t, f.Execute(requests[n])))
+		}
+		if number > 2 && rng.IntN(3) == 0 { // every request is terminal here
+			floor = number - 2
+			f.wantSession("retired", wait(t, f.retire(floor, false)), fsapi.SessionReady, floor, 0)
 		}
 	}
 	got, err := f.Snapshot()
@@ -575,6 +590,15 @@ func TestTransactionResumeRefusesAnUnboundStart(t *testing.T) {
 	}
 	if _, err := ResumeTransactionService(good, nil); err == nil {
 		t.Error("no history: built")
+	}
+	for name, images := range map[string][]storage.Snapshot{
+		"another epoch": rebased(f.base.Baseline, next), "one image": f.base.Baseline[:1], "one image twice": {f.base.Baseline[0], f.base.Baseline[0]}, "no image": nil,
+	} {
+		other := in
+		other.Images = images
+		if _, err := RecoverTransactions(t.Context(), other); err == nil {
+			t.Errorf("%s: recovered", name)
+		}
 	}
 	in.Evidence.Equivalents = []origintxn.Equivalent{{Authority: good.View.AuthorityHash(), Missing: uid(9)}}
 	if _, err := RecoverTransactions(t.Context(), in); !errors.Is(err, fsapi.Unavailable) {

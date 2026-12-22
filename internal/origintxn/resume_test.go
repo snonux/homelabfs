@@ -76,7 +76,7 @@ func (w *world) finish(t testing.TB) {
 		t.Fatalf("graph: %v", err)
 	}
 	for n := range w.requests {
-		if w.told[record.RequestID{Session: w.session, Number: n}].Outcome == nil {
+		if n > w.seq.Session(w.session).Floor && w.told[record.RequestID{Session: w.session, Number: n}].Outcome == nil {
 			t.Fatalf("request %d got no answer", n)
 		}
 	}
@@ -342,7 +342,7 @@ func TestResumeRandomSchedules(t *testing.T) {
 }
 
 func randomSchedules(t *testing.T, first, seeds int) {
-	recoveries := 0
+	recoveries, retired := 0, 0
 	for seed := first; seed < seeds; seed += 4 {
 		rng := rand.New(rand.NewPCG(uint64(seed), 15))
 		w := newWorld(newRig(t, BugNone))
@@ -351,6 +351,7 @@ func randomSchedules(t *testing.T, first, seeds int) {
 		number := uint64(0)
 		for step := 0; step < 1500 && (faults > 0 || step < 300); step++ {
 			w.drain()
+			w.floor = w.seq.Session(w.session).Floor
 			switch k := rng.IntN(100); {
 			case k < 4 && number < 6 && w.seq.SessionOpen(w.session) && w.seq.AffinityOpen():
 				number++
@@ -359,7 +360,21 @@ func randomSchedules(t *testing.T, first, seeds int) {
 				w.submit(w.nodes()[rng.IntN(4)], 1+rng.Uint64N(number))
 			case k < 7 && number > 0:
 				w.seq.Cancel(record.RequestID{Session: w.session, Number: 1 + rng.Uint64N(number)})
-			case k < 9 && faults > 0:
+			case k < 12 && number > 0:
+				through := w.seq.Session(w.session).Floor // up to the first open request
+				for through < number {
+					p, ok := w.seq.Progress(record.RequestID{Session: w.session, Number: through + 1})
+					if ok && p.Reply.Outcome == nil {
+						break
+					}
+					through++
+				}
+				if err := w.retire(w.nodes()[rng.IntN(4)], through); err == nil {
+					retired++
+				} else if !errors.Is(err, ErrUnresolved) && !errors.Is(err, ErrSessionState) {
+					t.Fatalf("seed %d step %d: %v", seed, step, err)
+				}
+			case k < 14 && faults > 0:
 				faults--
 				for i, l := range w.nodes() {
 					if i == 0 || rng.IntN(3) == 0 {
@@ -372,6 +387,9 @@ func randomSchedules(t *testing.T, first, seeds int) {
 					t.Fatalf("seed %d step %d: %v", seed, step, err)
 				}
 				recoveries++
+				if s := w.seq.Session(w.session); s.Floor < w.floor {
+					t.Fatalf("seed %d step %d: floor %d became %+v", seed, step, w.floor, s)
+				}
 			case len(w.queue) > 0:
 				i := rng.IntN(len(w.queue))
 				m := w.queue[i]
@@ -388,7 +406,7 @@ func randomSchedules(t *testing.T, first, seeds int) {
 			w.finish(t)
 		}
 	}
-	if recoveries < seeds/4 {
-		t.Fatalf("only %d recoveries", recoveries)
+	if recoveries < seeds/4 || retired < seeds/32 {
+		t.Fatalf("only %d recoveries, %d floors", recoveries, retired)
 	}
 }

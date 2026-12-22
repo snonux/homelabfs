@@ -216,6 +216,9 @@ func (s *TransactionService) adopt(h *TransactionHistory) error {
 		if record.Hash(original.Digest()) != t.ID.Digest {
 			return fmt.Errorf("%w: a recovered request has another digest", fsapi.Stale)
 		}
+		if s.unusable(t.ID.Request) {
+			continue
+		}
 		r := &transactionRequest{original: original}
 		s.requests[t.ID.Request], s.open[t.ID.Request] = r, r
 	}
@@ -255,10 +258,10 @@ func (s *TransactionService) settleResumption() {
 	close(s.resumed)
 }
 
-// protected reports that every admitted session and the affinity are.
+// protected reports that every record of the sessions and the affinity is.
 func (s *TransactionService) protected() bool {
 	for id := range s.sessions {
-		if !s.seq.SessionOpen(id) {
+		if !s.seq.Session(id).Settled {
 			return false
 		}
 	}

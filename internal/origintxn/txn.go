@@ -66,11 +66,16 @@ func (s *Sequencer) Execute(r Request) {
 		s.reply(r.Origin, Reply{ID: record.TxnID{Request: r.Original.ID}, State: Unknown})
 		return
 	}
+	retired, pending := s.unusable(id.Request)
+	if retired {
+		s.reply(r.Origin, Reply{ID: id, State: Retired})
+		return
+	}
 	if t, ok := s.txns[id.Request]; ok {
 		s.reply(r.Origin, t.lookup(id))
 		return
 	}
-	if !s.SessionOpen(id.Request.Session) {
+	if pending || !s.SessionOpen(id.Request.Session) {
 		s.reply(r.Origin, Reply{ID: id, State: Unknown})
 		return
 	}

@@ -31,11 +31,8 @@ func (s *Sequencer) Frame(ref record.NormalRef) ([]byte, bool) {
 	return bytes.Clone(raw), ok
 }
 
-// SessionOpen reports a protected OPEN session.
-func (s *Sequencer) SessionOpen(session fsapi.SessionID) bool {
-	_, ok := s.sessions[session]
-	return ok
-}
+// SessionOpen reports a protected OPEN session that is not closing or CLOSED.
+func (s *Sequencer) SessionOpen(session fsapi.SessionID) bool { return s.Session(session).Open }
 
 // AffinityOpen reports a protected affinity on every member.
 func (s *Sequencer) AffinityOpen() bool { return len(s.affinity) == len(s.members()) }

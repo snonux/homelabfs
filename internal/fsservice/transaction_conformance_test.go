@@ -20,7 +20,6 @@ func TestTransactionServiceConformance(t *testing.T) {
 		"hardlink/open-unlink":           {txconformance.Skip, "no ordinary alias operations"},
 		"cache/alias-write-coherence":    {txconformance.Skip, "no ordinary alias operations"},
 		"cache/mmap-across-restart":      {txconformance.Skip, "no ordinary alias operations"},
-		"duplicates/unknown-and-retired": {txconformance.Fail, "retirement: state 5 floor 0"},
 	}
 	var harnesses []*txHarness
 	factory := func(fx txconformance.Fixture) (txconformance.Target, error) {

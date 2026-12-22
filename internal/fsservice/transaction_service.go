@@ -78,8 +78,9 @@ type TransactionConfig struct {
 	Random        io.Reader
 	StorageLimits storage.Limits
 	LogicalBytes  int64
-	// Requests and Sessions bound what one lifetime admits. Nothing is
-	// retired in this slice, so every request keeps its frames in RAM.
+	// Requests bounds the requests that no retirement floor covers yet,
+	// Sessions the sessions, CLOSED ones included. The chain's frames stay
+	// in RAM for the service's lifetime.
 	Requests, Sessions int
 }
 
@@ -112,6 +113,7 @@ type TransactionService struct {
 	// authorities holds every one whose receipts this service answers from.
 	authorities map[record.Hash]record.NormalAuthority
 	resumed     chan struct{} // closed when no resumption is open
+	retirements []retirementWaiter
 }
 
 type transactionRequest struct {
@@ -293,6 +295,10 @@ func (s *TransactionService) abandon() {
 		finish(fsapi.SessionOutcome{Session: id, State: fsapi.SessionIndeterminate, Uncertainty: fsapi.MissingAuthority}, waiters)
 		s.sessions[id] = nil
 	}
+	for _, w := range s.retirements {
+		finish(fsapi.SessionOutcome{Session: w.session, State: fsapi.SessionIndeterminate, Uncertainty: fsapi.MissingAuthority}, []*fsapi.Completion[fsapi.SessionOutcome]{w.completion})
+	}
+	s.retirements = nil
 }
 
 func uncertain(id fsapi.TransactionID, why fsapi.Uncertainty) fsapi.TransactionOutcome {
@@ -345,8 +351,13 @@ func (s *TransactionService) RegisterSession(r fsapi.SessionRequest) *fsapi.Comp
 	if s.down() {
 		return completed(fsapi.SessionOutcome{Session: id, State: fsapi.SessionIndeterminate, Uncertainty: fsapi.MissingAuthority})
 	}
-	if s.seq.SessionOpen(id) {
-		return completed(fsapi.SessionOutcome{Session: id, State: fsapi.SessionReady})
+	switch status := s.seq.Session(id); {
+	case status.Closed:
+		return completed(fsapi.SessionOutcome{Session: id, State: fsapi.SessionClosed, RetiredThrough: status.Floor})
+	case status.Closing:
+		return completed(sessionPending(id, status))
+	case status.Open:
+		return completed(fsapi.SessionOutcome{Session: id, State: fsapi.SessionReady, RetiredThrough: status.Floor})
 	}
 	if _, known := s.sessions[id]; !known {
 		credentials, ok := transactionCredentials(r.Credentials())
@@ -396,12 +407,6 @@ func (s *TransactionService) publishAffinity() error {
 	}
 	s.affinity = true
 	return s.seq.PublishAffinity(s.self, ids)
-}
-
-// RetireSession is refused: the engine issues no floors and no tombstones yet,
-// so no request identity can ever be proven retired.
-func (s *TransactionService) RetireSession(r fsapi.RetirementRequest) *fsapi.Completion[fsapi.SessionOutcome] {
-	return completed(fsapi.SessionOutcome{Session: r.Session(), State: fsapi.SessionRejected, Code: fsapi.UnsupportedOperation})
 }
 
 // Execute claims a new identity, or joins or answers the known one before any
@@ -467,13 +472,21 @@ func (s *TransactionService) submit(id fsapi.TransactionID, original fsapi.Origi
 	return fsapi.NoFailure
 }
 
-// unanswerable covers a closed service and a session this history lacks.
+// unanswerable covers a closed service, a retired number and a session this
+// history lacks or is retiring.
 func (s *TransactionService) unanswerable(id fsapi.TransactionID) (fsapi.TransactionOutcome, bool) {
 	if s.down() {
 		return uncertain(id, fsapi.MissingAuthority), true
 	}
-	if !s.seq.SessionOpen(id.Session) {
+	if s.unusable(id) {
+		return fsapi.TransactionOutcome{ID: id, State: fsapi.RetiredID}, true
+	}
+	status := s.seq.Session(id.Session)
+	if !s.opened(id.Session) {
 		return uncertain(id, fsapi.MissingHistory), true
+	}
+	if _, known := s.requests[id]; !known && (status.Closing || id.Number <= status.Target) {
+		return uncertain(id, fsapi.DecisionUnresolved), true // behind a floor or close under way
 	}
 	return fsapi.TransactionOutcome{}, false
 }
@@ -688,7 +701,7 @@ func (s *TransactionService) acknowledge(id fsapi.TransactionID, evidence func(f
 func (s *TransactionService) settle() {
 	for id, waiters := range s.sessions {
 		if len(waiters) > 0 && s.seq.SessionOpen(id) {
-			finish(fsapi.SessionOutcome{Session: id, State: fsapi.SessionReady}, waiters)
+			finish(fsapi.SessionOutcome{Session: id, State: fsapi.SessionReady, RetiredThrough: s.seq.Session(id).Floor}, waiters)
 			s.sessions[id] = nil
 		}
 	}
@@ -718,6 +731,7 @@ func (s *TransactionService) settle() {
 		r.waiters = nil
 		delete(s.open, id)
 	}
+	s.settleRetirements()
 	s.settleResumption()
 }
 

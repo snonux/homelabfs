@@ -60,6 +60,7 @@ type Sequencer struct {
 	queue      []work
 	sessions   map[fsapi.SessionID]record.NormalRef
 	affinity   map[record.UUID]record.NormalRef
+	retired    map[fsapi.SessionID]*retirement
 	txns       map[record.RequestID]*txn
 	barriers   []*barrier
 	generation uint64
@@ -85,7 +86,7 @@ func NewSequencer(cfg Config) (*Sequencer, error) {
 	cfg.Domains = slices.Clone(cfg.Domains)
 	slices.SortFunc(cfg.Domains, func(a, b Domain) int { return bytes.Compare(a.ID[:], b.ID[:]) })
 	return &Sequencer{cfg: cfg, hash: hash, frames: map[record.NormalRef][]byte{}, finished: map[record.NormalRef]bool{},
-		sessions: map[fsapi.SessionID]record.NormalRef{}, affinity: map[record.UUID]record.NormalRef{}, txns: map[record.RequestID]*txn{}}, nil
+		sessions: map[fsapi.SessionID]record.NormalRef{}, affinity: map[record.UUID]record.NormalRef{}, retired: map[fsapi.SessionID]*retirement{}, txns: map[record.RequestID]*txn{}}, nil
 }
 
 // Err is the first internal failure. A fails closed on it: the reservation

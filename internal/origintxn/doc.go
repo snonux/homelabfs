@@ -32,8 +32,8 @@
 //   - A builds every phase grant from the Planner's single resolution, so O
 //     sends no phase content: no HFSNCTL kind is allocated, and the original
 //     request, a cancel and a retry travel as the caller's messages;
-//   - session floors, CLOSED sessions (kinds 41 and CLOSED 40), the index
-//     kinds 46 and 47, closure joins and anchor retirement are not issued.
+//   - the index kinds 46 and 47, closure joins and anchor retirement are not
+//     issued.
 //
 // Recover folds the origins' durable journals over all earlier authorities
 // into one history, and NewSuccessor continues it under a new authority: after

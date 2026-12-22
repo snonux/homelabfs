@@ -306,7 +306,7 @@ owner may override.*
    path resolution: the result, `PENDING`, or `ID_CONFLICT` for other bytes.
    The original origin and the single effect stay fixed. A request without a
    protected OPEN session reserves nothing.
-8. **Not issued.** Kinds 41, CLOSED 40, 46 and 47, closure joins (a request
+8. **Not issued.** Kinds 46 and 47, closure joins (a request
    outside the installed closure or its affinity is REJECTED with
    `PLACEMENT_CONFLICT`) and anchor retirement. Terms above 1 are issued only
    by a successor for adopted transactions. Affinity is one fixed manifest version 1 over all members of the installed authority.
@@ -382,8 +382,15 @@ holds that. Kind 3 grants still reject foreign-home mutations. Each choice is
    REJECTED with `AUTHORITY_UNAVAILABLE` before anything is claimed, so its
    identity stays unused. Known requests and a resumption go on. `Quiescent`
    reports that all of them have ended; a failed service never is.
-8. **Not done yet.** Session retirement (REJECTED with
-   `UNSUPPORTED_OPERATION`), ordinary operations on the same chain, shared
+8. **Session retirement.** One call advances the floor by at most 1024 numbers
+   (one `TxnFloor`) and, with Close, protects the CLOSED record behind it. It
+   changes nothing and answers PENDING while a covered request is open, a close
+   would leave a request above the floor, or another retirement runs. While a
+   floor is under way a new number below it is INDETERMINATE; once it is
+   protected, and for every number of a CLOSED session, the answer is
+   `RETIRED_ID`. A floor frees the requests' index entries, not their frames,
+   and names the results of its own chain only: the `Baseline` binds older ones.
+9. **Not done yet.** Ordinary operations on the same chain, shared
    locks and handles at a foreign home, and reclaim: a replaced object without
    other names stays in the image as an orphan. The view keeps every published
    version until it is retired, so `Limits.Versions` bounds the transactions.
@@ -428,8 +435,9 @@ override.*
    it must rejoin, never supply evidence.
 7. **Waiting and quarantine.** Missing evidence decides nothing
    (`UNAVAILABLE`). Conflicting evidence is `STALE` and quarantines. A chain with
-   kinds 41, 46, 47, a CLOSED session or an ordinary kind 3 grant is refused
-   (`UNSUPPORTED`).
+   kind 46, kind 47 or an ordinary kind 3 grant is refused (`UNSUPPORTED`).
+   Floors and tombstones hold from the successor's first moment, and it issues
+   each of them again.
 8. **Reads.** The successor's view starts at the first baseline with every
    finished commit replayed. A COMMIT without a result may already have been
    read, so the view admits no reader from the constructor's return until the
@@ -438,6 +446,6 @@ override.*
    the authority that protected them, so its answer is the same after every
    restart.
 10. **Limits.** Recovery replays the whole history from the first baseline; a
-    checkpoint of it needs session floors. The caller wires three facts that
+    checkpoint of it is not implemented. The caller wires three facts that
     this code only states: the journals are complete and synced, their writers
     are sealed or fenced, and the list of authorities is complete.

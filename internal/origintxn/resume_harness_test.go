@@ -27,6 +27,8 @@ type world struct {
 	equiv   []Equivalent
 	absent  map[record.UUID]bool // gone since before the current authority
 	salt    byte
+	floor   uint64 // proven for the session, and whether it is CLOSED
+	closed  bool
 	// lineage is what the control root knows: every authority installed so far.
 	lineage []record.NormalAuthority
 	// then is the clients' script. It waits for an open session.
@@ -277,6 +279,12 @@ func (w *world) check() {
 	for number := range w.requests {
 		rid := record.RequestID{Session: w.session, Number: number}
 		p, ok := w.seq.Progress(rid)
+		if number <= w.seq.Session(w.session).Floor {
+			if o := w.told[rid]; o.State == Committed && visible[rid] != 1 || visible[rid] > 1 {
+				w.t.Fatalf("retired request %d is visible %d times", number, visible[rid])
+			}
+			continue
+		}
 		if !ok {
 			if visible[rid] != 0 || w.told[rid].Outcome != nil {
 				w.t.Fatalf("request %d was forgotten", number)

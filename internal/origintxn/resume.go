@@ -22,7 +22,7 @@ type adopted struct{ commit bool }
 
 // NewSuccessor returns A of the authority r was recovered for. It answers the
 // finished transactions from their old results, and protects again, ahead of
-// every new request, the open sessions, the affinity and the one open
+// every new request, the sessions with their floors, the affinity and the open
 // transaction.
 //
 // The old chain cannot be continued. Its selections and acceptances were RAM,
@@ -49,7 +49,15 @@ func NewSuccessor(cfg Config, r *Recovered) (*Sequencer, error) {
 		s.predecessors = slices.Clone(r.predecessors[n-1:])
 	}
 	self := cfg.Authority.Sequencer
+	for _, x := range r.sessions {
+		if len(x.floors) > 0 || x.closed != nil {
+			s.retired[x.id] = &retirement{floor: x.floor(), target: x.floor(), closing: x.closed != nil, closed: x.closed != nil}
+		}
+	}
 	for _, old := range r.transactions {
+		if retired, _ := s.unusable(old.ID.Request); retired {
+			continue
+		}
 		t := newTxn(Request{Origin: self, Operation: old.Operation, Original: old.Original, Credentials: old.Creds}, old.ID)
 		t.origin = old.Origin
 		s.txns[old.ID.Request] = t
@@ -75,6 +83,12 @@ func NewSuccessor(cfg Config, r *Recovered) (*Sequencer, error) {
 	for _, x := range r.sessions {
 		if err := s.OpenSession(self, x.operation, x.id, x.creds); err != nil {
 			return nil, err
+		}
+		for _, f := range x.floors {
+			s.queueFloor(self, f.operation, x.id, f.floor)
+		}
+		if x.closed != nil {
+			s.queueClose(self, *x.closed, x.id)
 		}
 	}
 	if len(r.affinity) > 0 {

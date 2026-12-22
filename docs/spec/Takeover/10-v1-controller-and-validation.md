@@ -199,7 +199,7 @@ The successor's decision in a new term and the resumed phases are
 [W7's resume](../Transactions/03-sn20-schemas-sn23-phases.md#restart-resume-and-takeover-w7-addendum),
 which no controller calls yet. Not implemented: `RECOVERY_SELECT` as a durable
 record of the verdict (the simulator binds the verdict into the `L2` COMPLETE
-evidence instead), session floors and closed sessions, and anchor retirement.
+evidence instead) and anchor retirement.
 The simulator scenario is
 [Transaction closure takeover](../Simulation.md#transaction-closure-takeover-sn24).
 

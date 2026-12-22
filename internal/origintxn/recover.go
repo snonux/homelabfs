@@ -87,6 +87,21 @@ type recoveredSession struct {
 	id        fsapi.SessionID
 	operation record.UUID
 	creds     record.Credentials
+	floors    []recoveredFloor
+	closed    *record.UUID // the tombstone's operation
+}
+
+// recoveredFloor is one TxnFloor. The successor issues each of them again.
+type recoveredFloor struct {
+	operation       record.UUID
+	previous, floor uint64
+}
+
+func (s recoveredSession) floor() uint64 {
+	if n := len(s.floors); n > 0 {
+		return s.floors[n-1].floor
+	}
+	return 0
 }
 
 // Recovered is the closure's transaction history over all its authorities. It
@@ -128,6 +143,12 @@ func (r *Recovered) Operations() []record.UUID {
 	out := slices.Clone(r.affinity)
 	for _, s := range r.sessions {
 		out = append(out, s.operation)
+		for _, f := range s.floors {
+			out = append(out, f.operation)
+		}
+		if s.closed != nil {
+			out = append(out, *s.closed)
+		}
 	}
 	for _, t := range r.transactions {
 		if t.Outcome == nil {
@@ -137,7 +158,7 @@ func (r *Recovered) Operations() []record.UUID {
 	return out
 }
 
-// Sessions lists the open sessions.
+// Sessions lists every session, CLOSED ones included.
 func (r *Recovered) Sessions() []fsapi.SessionID {
 	var out []fsapi.SessionID
 	for _, s := range r.sessions {
@@ -384,13 +405,9 @@ func (c *lineage) resolve(baseline record.Hash) error {
 		if h.Baseline != baseline {
 			return fmt.Errorf("%w: serial %d rests on another history than the one recovered before it", ErrContradiction, h.Slot.Serial)
 		}
-		switch p := g.rec.Payload.(type) {
-		case record.TxnFloor, record.TxnHome, record.TxnLifetime:
+		switch g.rec.Payload.(type) {
+		case record.TxnHome, record.TxnLifetime:
 			return fmt.Errorf("%w: kind %d", ErrUnsupported, ref.Kind)
-		case record.TxnSession:
-			if p.State != record.TxnSessionOpen {
-				return fmt.Errorf("%w: CLOSED session", ErrUnsupported)
-			}
 		case record.NormalGrant:
 			return fmt.Errorf("%w: ordinary operation", ErrUnsupported)
 		}
@@ -454,7 +471,20 @@ func (r *Recovered) fold(c *lineage) error {
 			r.generation = max(r.generation, p.Generation)
 		case record.TxnSession:
 			if slot.Outcome == selection.OutcomeCommit {
-				r.addSession(p, g.rec.Operation)
+				if err := r.addSession(p, g.rec.Operation); err != nil {
+					return err
+				}
+			}
+		case record.TxnFloor:
+			if slot.Outcome != selection.OutcomeCommit {
+				continue
+			}
+			open, ok := c.grants[p.Session].rec.Payload.(record.TxnSession)
+			if !ok {
+				return fmt.Errorf("%w: a floor without its session", ErrWaiting)
+			}
+			if err := r.addFloor(sessionID(open), p, g.rec.Operation); err != nil {
+				return err
 			}
 		case record.TxnAffinity:
 			if slot.Outcome == selection.OutcomeCommit {
@@ -478,11 +508,46 @@ func (r *Recovered) fold(c *lineage) error {
 	return nil
 }
 
-func (r *Recovered) addSession(p record.TxnSession, operation record.UUID) {
-	id := fsapi.SessionID{Principal: p.Principal, Anchor: p.Anchor, Nonce: p.Nonce}
-	if !slices.ContainsFunc(r.sessions, func(s recoveredSession) bool { return s.id == id }) {
-		r.sessions = append(r.sessions, recoveredSession{id: id, operation: operation, creds: p.Credentials})
+func sessionID(p record.TxnSession) fsapi.SessionID {
+	return fsapi.SessionID{Principal: p.Principal, Anchor: p.Anchor, Nonce: p.Nonce}
+}
+
+// addSession folds an OPEN record or a tombstone. The successor repeats both
+// with the same operation.
+func (r *Recovered) addSession(p record.TxnSession, operation record.UUID) error {
+	id := sessionID(p)
+	i := slices.IndexFunc(r.sessions, func(s recoveredSession) bool { return s.id == id })
+	if p.State == record.TxnSessionOpen {
+		if i < 0 {
+			r.sessions = append(r.sessions, recoveredSession{id: id, operation: operation, creds: p.Credentials})
+		} else if r.sessions[i].operation != operation {
+			return fmt.Errorf("%w: a session was opened twice", ErrContradiction)
+		}
+		return nil
 	}
+	if i < 0 || r.sessions[i].floor() != p.Floor || r.sessions[i].closed != nil && *r.sessions[i].closed != operation {
+		return fmt.Errorf("%w: a CLOSED session that its floors do not lead to", ErrContradiction)
+	}
+	r.sessions[i].closed = &operation
+	return nil
+}
+
+// addFloor folds one floor: the next one of its session, or the repeat of one
+// that an earlier authority protected.
+func (r *Recovered) addFloor(id fsapi.SessionID, p record.TxnFloor, operation record.UUID) error {
+	i := slices.IndexFunc(r.sessions, func(s recoveredSession) bool { return s.id == id })
+	if i < 0 {
+		return fmt.Errorf("%w: a floor without its session", ErrContradiction)
+	}
+	s, f := &r.sessions[i], recoveredFloor{operation: operation, previous: p.PreviousFloor, floor: p.NewFloor}
+	switch {
+	case slices.Contains(s.floors, f):
+	case s.closed == nil && f.previous == s.floor() && f.floor > f.previous:
+		s.floors = append(s.floors, f)
+	default:
+		return fmt.Errorf("%w: floor %d does not follow floor %d", ErrContradiction, f.floor, s.floor())
+	}
+	return nil
 }
 
 // transaction folds one authority's verdict into the request's history. What
@@ -620,6 +685,13 @@ func (r *Recovered) close() error {
 		}
 		if t.Outcome == nil && t.Term >= math.MaxUint64-1 {
 			return fmt.Errorf("%w: coordinator terms are exhausted", ErrUnsupported)
+		}
+		i := slices.IndexFunc(r.sessions, func(s recoveredSession) bool { return s.id == t.ID.Request.Session })
+		if i < 0 {
+			return fmt.Errorf("%w: a claim without its session", ErrWaiting)
+		}
+		if t.Outcome == nil && (r.sessions[i].closed != nil || t.ID.Request.Number <= r.sessions[i].floor()) {
+			return fmt.Errorf("%w: an open request that is retired", ErrContradiction)
 		}
 		if t.Outcome == nil && t.Action != selection.TxnContinue && len(r.affinity) == 0 {
 			return fmt.Errorf("%w: a bound transaction without the closure's affinity", ErrWaiting)
