@@ -2,8 +2,10 @@ package sshexec
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"git.buetow.org/homelabfs/internal/fencebroker/filestore"
 	"os"
 	"path/filepath"
 	"strings"
@@ -260,5 +262,31 @@ func TestExerciseIgnoresALatePositiveReply(t *testing.T) {
 	}
 	if err := r.exercise(c, "-apply", "-evidence", r.file("ev")); !errors.Is(err, ErrUnknownOutcome) || !late {
 		t.Fatalf("err %v, late reply seen: %v", err, late)
+	}
+}
+
+// The check reports every finding, fails when one does and changes nothing.
+func TestStoreCheckCommand(t *testing.T) {
+	var out bytes.Buffer
+	c := cli{out: &out, host: filestore.Host{
+		Mount:      func(string) (filestore.Mount, error) { return filestore.Mount{}, errors.New("no dataset") },
+		Properties: func(context.Context, string, []string) (map[string]string, error) { return nil, errors.New("no zfs") },
+	}}
+	dir := t.TempDir()
+	if err := c.run(t.Context(), []string{"store-check", "-store", dir, "-copy", dir + "/copy"}); !errors.Is(err, filestore.ErrInstall) {
+		t.Errorf("empty directory: %v", err)
+	}
+	for _, line := range []string{"FAIL  store: directory guard: ", "FAIL  copy: root directory: ", "FAIL  store: own dataset (): no dataset", "FAIL  records: readable: "} {
+		if !strings.Contains(out.String(), line) {
+			t.Errorf("no %q in:\n%s", line, &out)
+		}
+	}
+	if names, err := os.ReadDir(dir); err != nil || len(names) != 0 {
+		t.Errorf("created %v, %v", names, err)
+	}
+	for _, args := range [][]string{{"store-check"}, {"store-check", "-store", dir}, {"store-check", "-store", dir, "-copy", dir, "-install"}} {
+		if err := c.run(t.Context(), args); err == nil || errors.Is(err, filestore.ErrInstall) {
+			t.Errorf("%q: %v", args, err)
+		}
 	}
 }

@@ -57,5 +57,6 @@ Every heading of the old single file under its old anchor, so links to
   - <a id="restore-routes"></a>[Restore routes](Backup-policy/03-stale-clients-restore-sn09-sn10.md#restore-routes)
   - <a id="rollback-through-restore_baseline"></a>[Rollback through RESTORE_BASELINE](Backup-policy/03-stale-clients-restore-sn09-sn10.md#rollback-through-restore_baseline)
   - <a id="sn09-implementation-decisions"></a>[SN09 implementation decisions](Backup-policy/03-stale-clients-restore-sn09-sn10.md#sn09-implementation-decisions)
+  - <a id="daemon-wiring-decisions-9b5"></a>[Daemon wiring decisions (9b5)](Backup-policy/03-stale-clients-restore-sn09-sn10.md#daemon-wiring-decisions-9b5)
   - <a id="sn10-implementation-decisions"></a>[SN10 implementation decisions](Backup-policy/03-stale-clients-restore-sn09-sn10.md#sn10-implementation-decisions)
 - <a id="pins-of-a-set"></a>[explicit anchor `pins-of-a-set`](Backup-policy/02-restore-plan-and-barrier.md#pins-of-a-set)

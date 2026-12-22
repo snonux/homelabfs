@@ -98,14 +98,14 @@ This reference does not assert current guest state.
 ### f3s deployment consequence
 
 The f3s deployment runs the HomelabFS daemon on FreeBSD. It is to serve NFSv3 itself to
-the Rocky guest on the same host ([plan](NFS-guest-path.md), not implemented). The guest uses
+the Rocky guest on the same host ([plan](NFS-guest-path.md); implemented as the off-by-default `nfs-serve`, not yet run on the lab). The guest uses
 its stock kernel NFS client and runs no HomelabFS daemon. Validate credentials, sync,
 restarts and fencing in the [guest gate](NFS-guest-path.md#guest-gate-replaces-zq3).
 
 ```mermaid
 flowchart LR
     POD[Rocky Kubernetes pod] --> G[Linux kernel NFSv3 client, stock kernel]
-    G -->|host-only network| N[NFS front end, planned]
+    G -->|host-only network| N[NFS front end, off by default]
     subgraph HOST[HomelabFS daemon on the same FreeBSD host]
         N --> S[Filesystem service]
     end

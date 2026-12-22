@@ -56,13 +56,15 @@ func fixtureAllowlist() codec.Allowlist {
 	return codec.Allowlist{HostKeySHA256: hashOf(0xa1), Datastore: codec.Datastore, Root: codec.DatastoreRoot, AttestationKey: key, Targets: targets}
 }
 
+var encodedAllowlist = sync.OnceValues(func() ([]byte, error) { return codec.EncodeAllowlist(fixtureAllowlist()) })
+
 func allowlistBytes(t testing.TB) []byte {
 	t.Helper()
-	b, err := codec.EncodeAllowlist(fixtureAllowlist())
+	b, err := encodedAllowlist()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return b
+	return slices.Clone(b)
 }
 
 // oldLaunch is the launch of the VM with index i that a request fences.

@@ -314,6 +314,33 @@ class SplitTests(unittest.TestCase):
                      "docs/Other.md:5: no anchor #rules-1", "code.go:1: cites #two-b"):
             self.assertIn(want, found)
 
+    def test_keep_cuts_prose_before_the_first_heading(self):
+        # viewcontrol README: almost all of its text precedes its only ##.
+        cfg = dict(sd.SPLITS["docs/Long.md"], keep=2, split_on="2026-12-22",
+                   topics={"01-one.md": "Intro prose; One"},
+                   parts=[("01-one.md", "Intro and one", 3, 14, "first."),
+                          ("02-two.md", "Two and rules", 15, DOC.count("\n"), "second.")])
+        with mock.patch.dict(sd.SPLITS, {"docs/Long.md": cfg}):
+            with mock.patch("builtins.print"):
+                sd.split("docs/Long.md")
+            self.assertEqual(sd.verify("docs/Long.md")[0], [])
+            index = (self.root / "docs/Long.md").read_text()
+            one = (self.root / "docs/Long/01-one.md").read_text()
+            self.assertIn("Intro links [part two](02-two.md#two-b)", one)
+            self.assertNotIn("Intro links", index)
+            self.assertIn("| Intro prose; One | 3-14 |", index)
+            self.assertIn("**Sections:** Intro prose; One.", " ".join(one.split("\n> ")))
+            self.assertIn("Split on 2026-12-22 (task v55)", index)
+            # Lost prose before the first heading is caught too.
+            p = self.root / "docs/Long/01-one.md"
+            p.write_text(one.replace("Intro links", "Intro link"))
+            self.assertIn("differs from source lines 3-14", "\n".join(sd.verify("docs/Long.md")[0]))
+        # keep may not reach past the first ## heading (line 5).
+        bad = dict(cfg, keep=6, parts=[("01-one.md", "x", 7, DOC.count("\n"), "y.")])
+        with mock.patch.dict(sd.SPLITS, {"docs/Long.md": bad}):
+            with self.assertRaisesRegex(ValueError, "keep"):
+                sd.plan("docs/Long.md")
+
     def test_cite_token_qualifies_generic_names(self):
         self.assertEqual(sd.cite_token("spec/tla/README.md"), "tla/README.md")
         self.assertEqual(sd.cite_token("docs/spec/Emergency.md"), "Emergency.md")

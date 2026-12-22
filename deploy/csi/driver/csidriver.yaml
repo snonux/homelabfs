@@ -1,0 +1,12 @@
+apiVersion: storage.k8s.io/v1
+kind: CSIDriver
+metadata:
+  name: csi.homelabfs.buetow.org
+spec:
+  attachRequired: false
+  podInfoOnMount: true
+  fsGroupPolicy: None
+  seLinuxMount: false # until gate G7
+  requiresRepublish: false
+  storageCapacity: false
+  volumeLifecycleModes: [Persistent]
