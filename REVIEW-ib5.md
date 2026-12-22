@@ -153,7 +153,7 @@ leave a copy that no longer opened; and a cursor below an anchored base reports
 
 | Check | Result |
 |---|---|
-| `-race -count=1`, 4 changed packages and all importers, 55 packages | **still running**; 4 reported so far, all pass: `journal/segment`, `normalnode`, `replication/receiver`, `retention` (the changed ones) |
+| `-race -count=1`, 4 changed packages and all importers, 55 packages | **incomplete**: stopped on request, since the fix for B1 changes the code and the next round runs it again. 4 reported, all pass: `journal/segment`, `normalnode`, `replication/receiver`, `retention` (the changed ones). The other 51 have no result |
 | build, linux and freebsd | pass |
 | `go vet ./...`, `gofmt` | clean |
 | `golangci-lint`, whole repository | 10 issues, none in a changed package |
