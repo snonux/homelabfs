@@ -126,6 +126,17 @@ at most 128 MiB; [result](NFS11-result.md)). The gate is also bounded by finding
 after about 500 small mutations a serving lifetime stops and cannot reopen (`m55`, `f55`). Every step is rehearsed
 off the lab first with the same settings.
 
+Known limit for G4 and every gate that creates many files (`2c5`): with Trim
+off (the default) the journal's history only grows, and a remove makes no room
+in it. The history holds 16,384 operations for every NFS budget, and an empty
+file created with `O_EXCL` uses 5 of them. The default volume therefore answers
+`NO_SPACE` after about 2,860 empty files, not at its 4,096 objects. On a volume
+filled that way **at least 256 removes still work**, also after a clean restart
+and whatever was read before; then every remove answers `NO_SPACE` for good.
+A gate step that must remove everything it made therefore needs far fewer files
+than fill the volume (create and remove together stay below 7/8 of 16,384
+operations), or Trim on.
+
 Known limit for G4 and every gate that lists a large directory (`q55`): READDIR
 cookies live in one FIFO table of 16,384 per server, and each listing issues new
 ones. If more are issued, by any listings, between two READDIR calls of one

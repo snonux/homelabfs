@@ -2,6 +2,7 @@ package fsservice
 
 import (
 	"context"
+	"maps"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -50,6 +51,9 @@ func (s *Service) mutate(ctx context.Context, cred fsapi.Cred, c fsapi.Command, 
 			return op, fsapi.ObjectID{}, nil
 		}
 		id, err := s.reserve(ctx, op)
+		if err != nil {
+			s.unused(op) // still serving: refused before its file was made
+		}
 		return op, id, err
 	}}
 	prepared, err := prepareMutation(ctx, cred, c, p, config)
@@ -61,9 +65,17 @@ func (s *Service) mutate(ctx context.Context, cred fsapi.Cred, c fsapi.Command, 
 		result.Position = s.selection.Through.Position
 		return result, nil
 	}
-	if err = s.protectTier(ctx, mutationTier(c, p), prepared.Operation, *prepared.Mutation); err != nil {
+	later, orphans, err := s.laterFrames(prepared.Operation, p)
+	if err != nil {
 		return result, err
 	}
+	if err = s.protectTier(ctx, mutationTier(c, p), prepared.Operation, later, *prepared.Mutation); err != nil {
+		if len(p.created) == 0 { // a creation's reservation file cites it
+			s.unused(prepared.Operation)
+		}
+		return result, err
+	}
+	maps.Copy(s.orphans, orphans)
 
 	if c.Operation == fsapi.Create || c.Operation == fsapi.Mkdir || c.Operation == fsapi.SymlinkOp {
 		var flags *fsapi.OpenFlags

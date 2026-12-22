@@ -130,8 +130,10 @@ func (s *Service) executePlanned(ctx context.Context, cred fsapi.Cred, original,
 		if err != nil {
 			return result, err
 		}
-		if err = s.acquire(ctx, id, true, nil); err != nil {
-			return result, err
+		if !c.Unreferenced {
+			if err = s.acquire(ctx, id, true, nil); err != nil {
+				return result, err
+			}
 		}
 		result.Attr = &o.Attr
 	case fsapi.Open:
@@ -325,8 +327,8 @@ func (s *Service) newLifetime(ctx context.Context, id fsapi.ObjectID) (*lifetime
 		if err != nil {
 			return nil, err
 		}
-		payload := record.HandlePin{Pin: pin, Object: id, ServingGeneration: s.config.Workspace.ID, Incarnation: s.config.Authority.OwnerIncarnation, Reasons: 5}
-		if err = s.protect(ctx, op, payload); err != nil {
+		if err = s.protect(ctx, op, s.pinOf(pin, id)); err != nil {
+			s.unused(op, pin)
 			return nil, err
 		}
 		life.pin = pin
@@ -349,14 +351,19 @@ func (s *Service) pinRoom() error {
 	if limit == 0 {
 		limit = 4096
 	}
+	if s.heldPins() >= limit {
+		return fsapi.NoSpace // active pins of this serving generation at Limits.Pins
+	}
+	return nil
+}
+
+// heldPins is the number of active pins of this serving generation.
+func (s *Service) heldPins() int {
 	held := len(s.lifetimes)
 	if s.lifetimes[s.config.Storage.Root] != nil {
 		held--
 	}
-	if held >= limit {
-		return fsapi.NoSpace // active pins of this serving generation at Limits.Pins
-	}
-	return nil
+	return held
 }
 
 // pinlessLifetime reports the objects whose references journal no
@@ -401,7 +408,7 @@ func (s *Service) drop(ctx context.Context, id fsapi.ObjectID, lookup bool, coun
 		if err != nil {
 			return err
 		}
-		if err = s.protect(ctx, op, record.HandleRelease{Pin: life.pin, Object: id, ServingGeneration: s.config.Workspace.ID, Incarnation: s.config.Authority.OwnerIncarnation, Reason: 1}); err != nil {
+		if err = s.protect(ctx, op, s.releaseOf(life.pin, id)); err != nil {
 			return err
 		}
 		delete(s.lifetimes, id)

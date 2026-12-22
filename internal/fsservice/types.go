@@ -217,7 +217,11 @@ type Service struct {
 	// a reclaim cites in PinsReleased (S4a A4): filled by discover from
 	// the journal it reads anyway and by journalProtected for every
 	// release it appends; an entry leaves with the object's reclaim.
-	releases    map[fsapi.ObjectID][]record.FrameRef
+	releases map[fsapi.ObjectID][]record.FrameRef
+	// orphans holds the objects this serving generation left without a
+	// name and has not reclaimed yet, with the size of their reclaim
+	// frame: owed to the journal reserves (journal_budget.go, task 2c5).
+	orphans     map[fsapi.ObjectID]int64
 	lifetimes   map[fsapi.ObjectID]*lifetime
 	handles     map[fsapi.OpenHandle]handle
 	nextHandle  fsapi.OpenHandle
