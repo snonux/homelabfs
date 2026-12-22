@@ -389,15 +389,21 @@ func (h *txHarness) reopenWith(a, b fsapi.UUID, at func(int) bool) {
 	}
 }
 
-// script is a sequence of renames and links over a few names; most of them
-// depend on the ones before.
+// script picks the next rename or link over a few names. Four of five sources
+// exist, so that most requests commit and later ones depend on them.
 func (f *txFixture) script(rng *rand.Rand, number uint64) fsapi.ExecuteRequest {
 	names := []txconformance.VolumePath{one("d/f"), one("d/x"), one("m"), two("t/existing"), two("t/y"), two("z")}
+	now := f.before()
+	existing := slices.DeleteFunc(slices.Clone(names), func(n txconformance.VolumePath) bool { _, ok := now.Entries[n]; return !ok })
+	from := names[rng.IntN(len(names))]
+	if len(existing) > 0 && rng.IntN(5) != 0 {
+		from = existing[rng.IntN(len(existing))]
+	}
 	op := fsapi.Rename
 	if rng.IntN(3) == 0 {
 		op = fsapi.Link
 	}
-	return f.request(number, op, names[rng.IntN(len(names))], names[rng.IntN(len(names))], txconformance.User, func(s *fsapi.TransactionSpec) {
+	return f.request(number, op, from, names[rng.IntN(len(names))], txconformance.User, func(s *fsapi.TransactionSpec) {
 		if op == fsapi.Rename && rng.IntN(2) == 0 {
 			s.Replacement = fsapi.Replace
 		}
@@ -416,14 +422,15 @@ func TestTransactionRandomCrashSchedules(t *testing.T) {
 	for shard := range 4 {
 		t.Run(fmt.Sprint(shard), func(t *testing.T) {
 			t.Parallel()
-			crashes, committed := 0, 0
+			runs, crashes, committed := 0, 0, 0
 			for seed := shard; seed < schedules; seed += 4 {
 				c, n := randomCrashes(t, uint64(seed))
-				crashes, committed = crashes+c, committed+n
+				runs, crashes, committed = runs+1, crashes+c, committed+n
 			}
-			if crashes == 0 || committed == 0 {
-				t.Fatalf("%d crashes, %d commits", crashes, committed)
+			if crashes < 2*runs || committed < runs {
+				t.Fatalf("%d crashes, %d commits in %d runs", crashes, committed, runs)
 			}
+			t.Logf("%d crashes, %d commits in %d runs", crashes, committed, runs)
 		})
 	}
 }
