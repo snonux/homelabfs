@@ -56,6 +56,7 @@ LIVE = [
         ("docs/NFS4-result.md", "Result of NFS4, handles, not-serving answers and revocation fencing (task 755)."),
         ("docs/NFS5-result.md", "Result of NFS5, the off-by-default daemon keys and nfs-serve command (task 855)."),
         ("docs/NFS6-result.md", "NFS6, the Linux mount profile, its guarantees and limits, and the script that measures it (task 955; not measured)."),
+        ("REPORT-955.md", "Worker report of task 955 (NFS6); dropped at merge."),
         ("docs/Kubernetes-and-migration.md", "Canary volume publication on k3s, pod placement and scope limits."),
         ("docs/Filesystem-semantics.md", "File operations, permissions and f3s workload compatibility."),
         ("docs/Canary-patterns.md", "Five representative synthetic canary workload patterns."),
