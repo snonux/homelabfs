@@ -289,10 +289,10 @@ func (t *trim) appendRelease(ctx context.Context, n uint64, sg StreamGrant, want
 	if err := ctx.Err(); err != nil {
 		return releaseFrame{}, err
 	}
-	spool := segment.Spool{Dir: t.cfg.Spool, Temp: "tmp-" + t.grant.Lease.String() + "-release"}
-	ref, err := t.cfg.Own.AppendSpooled(context.WithoutCancel(ctx), b, spool)
+	temp := "tmp-" + t.grant.Lease.String() + "-release"
+	ref, err := t.cfg.Own.AppendSpooled(context.WithoutCancel(ctx), b, temp)
 	if err != nil {
-		t.dropSpooled(ctx, spool, err)
+		t.dropSpooled(ctx, temp, err)
 		// Neither writes anything; every other failure poisons Own.
 		res.Changed = !errors.Is(err, segment.ErrNotPublished) && !errors.Is(err, segment.ErrLimit)
 		return releaseFrame{}, err
@@ -321,18 +321,18 @@ func (t *trim) publishAnchor(ctx context.Context, a segment.OriginAnchor, res *T
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	spool := segment.Spool{Dir: t.cfg.Spool, Temp: "tmp-" + t.grant.Lease.String() + "-anchor"}
-	err = segment.PublishOriginFile(context.WithoutCancel(ctx), t.cfg.Backend, t.cfg.TargetStream, segment.OriginAnchorName(a.Index), b, spool, nil)
-	t.dropSpooled(ctx, spool, err)
+	temp := "tmp-" + t.grant.Lease.String() + "-anchor"
+	err = segment.PublishOriginFile(context.WithoutCancel(ctx), t.cfg.Backend, t.cfg.TargetStream, segment.OriginAnchorName(a.Index), b, temp, nil)
+	t.dropSpooled(ctx, temp, err)
 	res.Changed = !errors.Is(err, segment.ErrNotPublished)
 	return err
 }
 
 // dropSpooled removes the spool file of a failed publication, best effort, so
 // that retries on a full disk do not pile up. A file it did not create stays.
-func (t *trim) dropSpooled(ctx context.Context, s segment.Spool, err error) {
+func (t *trim) dropSpooled(ctx context.Context, temp string, err error) {
 	if errors.Is(err, segment.ErrNotPublished) && !errors.Is(err, os.ErrExist) {
-		_ = t.cfg.Backend.Unlink(context.WithoutCancel(ctx), s.Dir+"/"+s.Temp)
+		_ = t.cfg.Backend.Unlink(context.WithoutCancel(ctx), segment.OriginSpool+"/"+temp)
 	}
 }
 

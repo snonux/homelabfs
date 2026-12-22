@@ -19,9 +19,8 @@ var errResyncInstalled = errors.New("origin source changed by a resync install; 
 // the frame at Through, Policy the BASELINE_REQUIRED ReplicaPolicy ref that is
 // the anchor's basis and Checkpoint the closure checkpoint digest D.
 //
-// Spool is a private directory outside every stream tree. The seal and the
-// anchor are written there as tmp-<TempName()>, synced, and renamed into the
-// stream directory without replacing, so a crash never leaves a torn seal or
+// The seal and the anchor are written to OriginSpool as tmp-<TempName()>,
+// synced, and renamed into the stream directory without replacing, so a crash never leaves a torn seal or
 // anchor in the stream (decided 2026-12-12 under the owner's delegation; the
 // owner may override). Failpoint, when set, is called after each durable step
 // and may abort the install there (crash tests only).
@@ -30,7 +29,6 @@ type ResyncInstall struct {
 	LastHash   [sha256.Size]byte
 	Policy     record.NormalRef
 	Checkpoint [sha256.Size]byte
-	Spool      string
 	TempName   func() string
 	Failpoint  func(string) error
 }
@@ -48,7 +46,7 @@ func (s *OriginSource) InstallResync(ctx context.Context, in ResyncInstall) (boo
 	if s.err != nil {
 		return false, s.err
 	}
-	if in.Through == 0 || in.Spool == "" || in.TempName == nil {
+	if in.Through == 0 || in.TempName == nil {
 		return false, fmt.Errorf("origin source resync install: incomplete request")
 	}
 	if n := len(s.anchors); n > 0 {
@@ -117,5 +115,5 @@ func failpoint(in ResyncInstall, point string) error {
 
 // publish writes one file of the install through its spool.
 func (s *OriginSource) publish(ctx context.Context, in ResyncInstall, name string, data []byte) error {
-	return PublishOriginFile(ctx, s.backend, s.stream, name, data, Spool{Dir: in.Spool, Temp: "tmp-" + in.TempName()}, in.Failpoint)
+	return PublishOriginFile(ctx, s.backend, s.stream, name, data, "tmp-"+in.TempName(), in.Failpoint)
 }

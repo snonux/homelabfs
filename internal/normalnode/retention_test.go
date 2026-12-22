@@ -26,10 +26,7 @@ import (
 // covers and archives the stream through cover. No daemon producer of such a
 // lease exists yet.
 
-const (
-	gcIntents = "gc-intents"
-	gcSpool   = "gc-spool"
-)
+const gcIntents = "gc-intents"
 
 var gcWait = 5 * time.Second
 
@@ -39,20 +36,20 @@ type gcDisk struct {
 	failUnlink atomic.Bool
 	allow      atomic.Int64
 	unlinks    atomic.Int64
-	inTrim     atomic.Bool                  // set while Exclusive runs
-	step       atomic.Pointer[func() error] // runs before each mutating step of a trim
+	inTrim     atomic.Bool                           // set while Exclusive runs
+	step       atomic.Pointer[func(op string) error] // runs before each mutating step of a trim
 }
 
-func (d *gcDisk) mutate() error {
+func (d *gcDisk) mutate(op string) error {
 	if f := d.step.Load(); f != nil && d.inTrim.Load() {
-		return (*f)()
+		return (*f)(op)
 	}
 	return nil
 }
 
 func (d *gcDisk) Open(ctx context.Context, name string, flag int, mode fs.FileMode) (vfs.File, error) {
 	if flag&os.O_CREATE != 0 {
-		if err := d.mutate(); err != nil {
+		if err := d.mutate("create " + name); err != nil {
 			return nil, err
 		}
 	}
@@ -64,14 +61,14 @@ func (d *gcDisk) Open(ctx context.Context, name string, flag int, mode fs.FileMo
 }
 
 func (d *gcDisk) Rename(ctx context.Context, from, to string) error {
-	if err := d.mutate(); err != nil {
+	if err := d.mutate("rename " + to); err != nil {
 		return err
 	}
 	return d.faultDisk.Rename(ctx, from, to)
 }
 
 func (d *gcDisk) SyncDir(ctx context.Context, name string) error {
-	if err := d.mutate(); err != nil {
+	if err := d.mutate("syncdir " + name); err != nil {
 		return err
 	}
 	return d.faultDisk.SyncDir(ctx, name)
@@ -86,7 +83,7 @@ type gcFile struct {
 func (f gcFile) Stat(ctx context.Context) (vfs.Info, error) { return f.File.(vfs.Statter).Stat(ctx) }
 
 func (f gcFile) WriteAt(ctx context.Context, p []byte, off int64) (int, error) {
-	if err := f.d.mutate(); err != nil {
+	if err := f.d.mutate("write"); err != nil {
 		n, _ := f.File.WriteAt(ctx, p[:len(p)/2], off)
 		return n, err
 	}
@@ -94,20 +91,20 @@ func (f gcFile) WriteAt(ctx context.Context, p []byte, off int64) (int, error) {
 }
 
 func (f gcFile) Sync(ctx context.Context) error {
-	if err := f.d.mutate(); err != nil {
+	if err := f.d.mutate("sync"); err != nil {
 		return err
 	}
 	return f.File.Sync(ctx)
 }
 
 func (d *gcDisk) Unlink(ctx context.Context, name string) error {
-	if err := d.mutate(); err != nil {
+	if err := d.mutate("unlink " + name); err != nil {
 		return err
 	}
 	if d.failUnlink.Load() && d.allow.Add(-1) < 0 {
 		return errInjected
 	}
-	if !strings.HasPrefix(name, gcSpool+"/") {
+	if !strings.HasPrefix(name, segment.OriginSpool+"/") {
 		d.unlinks.Add(1)
 	}
 	return d.faultDisk.Unlink(ctx, name)
@@ -149,7 +146,7 @@ func newGCFixtureLimits(t *testing.T, frames int, cover uint64, limit segment.Or
 	t.Helper()
 	d := newDeliveryFixture(t)
 	f := &gcFixture{deliveryFixture: d, t: t, disk: &gcDisk{faultDisk: d.disk}, frames: map[uint64][]byte{}}
-	for _, dir := range []string{gcIntents, gcSpool} {
+	for _, dir := range []string{gcIntents} {
 		if err := d.disk.Mkdir(context.Background(), dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -208,7 +205,7 @@ func (f *gcFixture) appendOne() error {
 func (f *gcFixture) config(t *testing.T) ReplicationConfig {
 	opts := f.options(t)
 	opts.Held = []delivery.Held{{Stream: deliveryStream(id(2)), Source: f.src}}
-	return ReplicationConfig{Enabled: true, Delivery: opts, Retention: &RetentionOptions{Stream: deliveryStream(id(2)), Journal: id(50), Backend: f.disk, Spool: gcSpool, Intents: f.disk,
+	return ReplicationConfig{Enabled: true, Delivery: opts, Retention: &RetentionOptions{Stream: deliveryStream(id(2)), Journal: id(50), Backend: f.disk, Intents: f.disk,
 		IntentDir: gcIntents, Leases: f.leases, Interval: 2 * time.Millisecond,
 		Exclusive: func(ctx context.Context, trim func() error) error {
 			f.append.Lock()
@@ -724,7 +721,6 @@ func TestRetentionOffByDefaultAndRefusals(t *testing.T) {
 		"no exclusion": func(c *ReplicationConfig) { c.Retention.Exclusive = nil },
 		"no leases":    func(c *ReplicationConfig) { c.Retention.Leases = nil },
 		"no backend":   func(c *ReplicationConfig) { c.Retention.Backend = nil },
-		"no spool":     func(c *ReplicationConfig) { c.Retention.Spool = "" },
 		"no journal":   func(c *ReplicationConfig) { c.Retention.Journal = record.UUID{} },
 		"no intents":   func(c *ReplicationConfig) { c.Retention.IntentDir = "" },
 		"negative":     func(c *ReplicationConfig) { c.Retention.Interval = -1 },

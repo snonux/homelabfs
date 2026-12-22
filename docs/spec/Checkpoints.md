@@ -18,8 +18,10 @@ separately scoped below. It cannot grant all-origin deletion or normal serving.
 
 Implemented since, off by default: the daemon's retention GC loop for its own
 origin stream, [W3 daemon retention GC](Checkpoints-W3-daemon-retention.md)
-(task 105); a trim now publishes its files by rename, which replaces the RC20
-decision "Anchor writes". Distributed publication, bootstrap and resync remain unimplemented.
+(task 105). A trim now publishes its files by rename, which replaces the RC20
+decision "Anchor writes"; the RC21 install-time seal and anchor use the same
+spool, not the stage directory, and every open syncs it. Distributed
+publication, bootstrap and resync remain unimplemented.
 
 ## Parts
 

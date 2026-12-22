@@ -84,7 +84,7 @@ func OpenRollingOriginSource(ctx context.Context, backend Backend, stream record
 	if err := s.adopt(ctx, p, layout.highFrame, true); err != nil {
 		return nil, err
 	}
-	if err := backend.SyncDir(ctx, OriginDirectory(stream)); err != nil {
+	if err := syncOriginDirectories(ctx, backend, stream); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -198,7 +198,7 @@ func (s *OriginSource) Append(ctx context.Context, data []byte) (record.NormalRe
 // originWriter makes one new complete file of the stream directory durable.
 type originWriter func(ctx context.Context, name string, data []byte) error
 
-// poison records an uncertain write; one that changed nothing is not.
+// poison records an uncertain write; one that did not create its name is not.
 func (s *OriginSource) poison(err error) error {
 	if !errors.Is(err, ErrNotPublished) {
 		s.err = err

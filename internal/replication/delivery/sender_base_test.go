@@ -80,7 +80,7 @@ func (c *memCluster) trim(s *delivery.Sender, ls *leases) (retention.TrimResult,
 	c.t.Helper()
 	res, err := retention.Trim(context.Background(), retention.TrimConfig{
 		Self: c.origin.launch, Own: c.origin.src, OwnStream: c.origin.stream, Target: c.origin.src, TargetStream: c.origin.stream,
-		Backend: c.disk, Intents: c.disk, IntentDir: intentDir, Spool: intentDir, Leases: ls,
+		Backend: c.disk, Intents: c.disk, IntentDir: intentDir, Leases: ls,
 		Discharge: retention.DischargeFunc(func(_ context.Context, rel record.NormalRef) ([]record.Launch, error) {
 			return retention.Undischarged(s.Lag(), c.launches(), rel), nil
 		}),

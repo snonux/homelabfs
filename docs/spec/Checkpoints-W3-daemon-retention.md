@@ -11,7 +11,7 @@
 > failures, default path, tests, not done.
 
 2026-12-22. First slice of W3 (recovery split), changed after durability review
-round 1 (`REVIEW-105.md`, B1-B4). It has only run in unit tests with fake
+rounds 1 and 2 (`REVIEW-105.md`, B1-B4; `REVIEW-105-2.md`, B5, M1-M5). It has only run in unit tests with fake
 evidence: no lab run, and no daemon command starts it.
 
 ## One pass
@@ -48,26 +48,42 @@ and the first unlink: a reinstalled authority refuses the pass.
 
 A trim never writes a file in place in the stream directory. The release
 frame, the seal of an instance that this frame rolls, and the anchor are each
-written to `<Spool>/tmp-<lease uuid>-release` or `-anchor`, synced, renamed into
-the stream directory under their usual name without replacing, and made durable
-by syncing the stream directory and then the spool
-(`segment.PublishOriginFile`, the RC21 install's order). `Spool` is an existing
-private directory on the stream's backend, outside every stream directory. This
-replaces the RC20 decision "Anchor writes" (written in place).
+written to `origin-spool-v3/tmp-<lease uuid>-release` or `-anchor`, synced and
+renamed into the stream directory under their usual name without replacing.
+Then the stream directory and the spool are both synced
+(`segment.PublishOriginFile`). This replaces the RC20 decision "Anchor writes"
+(written in place).
 
+- **One fixed spool.** `segment.OriginSpool` (`origin-spool-v3/`) lies beside
+  `origin-v3/` and `replica-v3/`, is created by the first publication and is
+  not configurable, so it cannot lie inside a stream. Its own name is synced
+  before each publication.
+- **Every open syncs both.** A rename across directories is durable only once
+  both parents are synced; until then a crash may undo it, also after a process
+  restart that shows the file. So `OpenRollingOriginSource`, and with it every
+  reopen, syncs the stream directory and the spool before it exposes a frame,
+  seal or anchor. It fails if either sync fails; a missing spool means that
+  nothing was ever renamed. This holds in every lifetime, with `Retention` nil
+  too, and before delivery starts, since delivery gets an opened source. No
+  ordering property of ZFS is relied on.
+- **RC21 amended.** The install-time seal and anchor of a resync
+  (`InstallResync`) use this spool instead of the stage directory, which an
+  opener cannot know. They had the same gap. A replica copy opens by the same
+  code and shares the node's spool; temp names are fresh UUIDs.
 - **Names and opener acceptance do not change** in the stream directory. The
   opener still refuses `tmp-*` there, and an empty, short or damaged anchor,
   seal or frame is still `ErrCorrupt`: nothing repairs or ignores one.
-- Before the rename a failure (full disk, short write, failed sync) leaves the
-  stream directory unchanged (`segment.ErrNotPublished`): the source stays
-  usable, the spool file is removed when possible and the pass is retried.
-- From the rename on, the name holds its complete bytes. A failure there
-  poisons the source for the release frame, or is settled by the reopen for
-  the anchor. Before unlinking under an anchor it did not write, a trim syncs
-  the spool again.
+- Before the rename a failure (full disk, short write, failed sync) leaves that
+  name absent (`segment.ErrNotPublished`): the source stays usable, the spool
+  file is removed when possible and the pass is retried. If only the release
+  frame failed, the instance it rolled may already be sealed.
+- From the rename on, the name holds its complete bytes. A failure there, also
+  a rename whose outcome is unknown, poisons the source for the release frame,
+  or is settled by the reopen for the anchor. An existing file that differs is
+  `ErrCorrupt` and never replaced.
 - A crash leaves at most one spool file per publication; nothing reads it.
-- The rename must be one atomic step that later synced changes of the stream
-  directory cannot overtake. ZFS orders them so; the simulator models it.
+- `InspectOriginSource` stays read-only and syncs nothing. What it reports is
+  not yet durable evidence, for in-place appends as before.
 - The creator's own appends still write in place, so a crash there can leave a
   torn tail, which R17 releases. That is unchanged.
 
@@ -131,7 +147,10 @@ Safest defaults, taken without a question (AGENTS.md):
 - `Reopen` verifies every retained byte and requires an unchanged tail. If it
   fails (one failed sync is enough), or the release frame's write is
   uncertain, the source refuses all further appends and the loop stops
-  (`RetentionObservation.Stopped`). The files still open: a restart goes on.
+  (`RetentionObservation.Stopped`). The files still open: a restart goes on
+  once it has synced the stream directory and the spool. Until then a frame
+  seen in the directory may still vanish in a crash, so nothing delivers it
+  earlier; if that sync fails, the source does not open.
 - `Close` waits for a reopen in progress. A canceled one would poison a sound
   source.
 - Delivery waits during a trim; a pass may hit its deadline once and is
@@ -144,7 +163,8 @@ With `Retention` nil nothing is built, `Node.RetentionObservation` reports
 false and no goroutine starts. `Retention` without `Enabled`, or without a
 delivery loop holding the stream, refuses the start. `internal/daemoncli` is
 unchanged. Default-visible code: a boolean and the anchor bound set when an
-`OriginSource` is opened, `Append` calling the same write through a parameter,
+`OriginSource` is opened, one attempt to sync `origin-spool-v3/` per open (it
+does not exist unless something was published), `Append` calling the same write through a parameter,
 the remnant's seal counted before a roll, and `Sender.derive` split in two
 (`input`, then `Derive`).
 
@@ -156,7 +176,12 @@ the remnant's seal counted before a roll, and `Sender.derive` split in two
   at every step of a trim and its reopen, live and with a crash; the anchor and
   instance bounds; each guard on its own.
 - `internal/retention/trim_fault_test.go`: the same for `Trim` alone, for three
-  data-loss modes. `TestTrimCrashAtEveryBoundary` crashes at every step.
+  data-loss modes; `TestTrimExposedFilesSurviveCrash` (a restart at every step,
+  then a crash) and `TestTrimRenameWithUnknownOutcome`. `TestTrimCrashAtEveryBoundary` crashes at every step.
+- `TestRetentionDeliveredReleaseSurvivesCrash` (normalnode): B5 end to end, the
+  second lifetime without retention.
+  `TestInstallResyncExposedFilesSurviveCrash` and
+  `origin_source_publish_test.go` (segment): resync, spool and refusals.
 - `internal/retention/grant_test.go`: `TestGrantFor*`.
 - `internal/journal/segment/origin_source_reopen_test.go`:
   `TestOriginSourceReopen`.

@@ -7,36 +7,63 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 // ErrNotPublished reports a publication that failed before its rename: the
-// stream directory is unchanged and the name may be published again.
-var ErrNotPublished = errors.New("origin source file not published; stream directory unchanged")
+// name does not exist in the stream directory and may be published again.
+var ErrNotPublished = errors.New("origin source file not published under its name")
 
-// Spool says where a file of a stream directory is prepared: Dir is an
-// existing private directory on the stream's backend, outside every stream
-// directory, and Temp a file name in it that no other attempt uses.
-type Spool struct{ Dir, Temp string }
+// OriginSpool is the one directory, beside origin-v3/ and replica-v3/, from
+// which files are renamed into stream directories. It is fixed, not
+// configured: every open must sync it (syncOriginDirectories), so every
+// opener must know it, and no spool file can lie inside a stream.
+const OriginSpool = "origin-spool-v3"
 
-// PublishOriginFile writes data to a synced spool file, renames it into
-// stream's directory under name (refusing to replace an existing name) and
-// syncs both directories, so neither a failed write nor a crash leaves a torn
-// file in the stream. An identical existing file is accepted. The refusal is
-// Stat then Rename, which holds only because the caller is the single writer
-// of the stream. Before the rename every error wraps ErrNotPublished and the
-// spool file may be left behind; after it the name holds the complete bytes,
-// but may not be durable. fail, when set, runs after each step.
-func PublishOriginFile(ctx context.Context, b Backend, stream record.OriginStream, name string, data []byte, spool Spool, fail func(string) error) error {
+// syncOriginDirectories makes every name in stream's directory durable before
+// an opener exposes it. A rename out of the spool that an earlier lifetime did
+// not finish syncing is durable only once both of its parents are; a node
+// that never published a file has no spool.
+func syncOriginDirectories(ctx context.Context, b Backend, stream record.OriginStream) error {
+	if err := b.SyncDir(ctx, OriginDirectory(stream)); err != nil {
+		return err
+	}
+	if err := b.SyncDir(ctx, OriginSpool); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// PublishOriginFile writes data to the synced file temp in OriginSpool,
+// renames it into stream's directory under name (refusing to replace an
+// existing name) and syncs both directories, so neither a failed write nor a
+// crash leaves a torn file in the stream. No other attempt may use temp. An
+// identical existing file is accepted. The refusal is Stat then Rename, which
+// holds only because the caller is the single writer of the stream.
+//
+// An error before the rename wraps ErrNotPublished, and the spool file may be
+// left behind; an existing file that differs or cannot be read does not. From
+// the rename on, the name may hold the complete bytes without being durable:
+// a crash can still undo it. The caller must then stop using the source, or
+// Reopen it: every open syncs both directories before it exposes a name, also
+// in a later lifetime. fail, when set, runs after each step.
+func PublishOriginFile(ctx context.Context, b Backend, stream record.OriginStream, name string, data []byte, temp string, fail func(string) error) error {
 	if fail == nil {
 		fail = func(string) error { return nil }
 	}
-	dir := OriginDirectory(stream)
-	target, tmp := dir+"/"+name, spool.Dir+"/"+spool.Temp
+	if temp == "" || strings.Contains(temp, "/") || path.Clean("/"+temp) != "/"+temp {
+		return errors.Join(ErrNotPublished, fmt.Errorf("origin source publish: spool name %q", temp))
+	}
+	target, tmp := OriginDirectory(stream)+"/"+name, OriginSpool+"/"+temp
 	if _, err := b.Stat(ctx, target); err == nil {
-		return matchExisting(ctx, b, dir, target, data)
+		return matchExisting(ctx, b, stream, target, data)
 	} else if !errors.Is(err, fs.ErrNotExist) {
+		return errors.Join(ErrNotPublished, err)
+	}
+	if err := makeSpool(ctx, b); err != nil {
 		return errors.Join(ErrNotPublished, err)
 	}
 	if err := writeSynced(ctx, b, tmp, data); err != nil {
@@ -51,15 +78,20 @@ func PublishOriginFile(ctx context.Context, b Backend, stream record.OriginStrea
 	if err := fail("link:" + name); err != nil {
 		return err
 	}
-	// A rename across directories is durable only once both parents are
-	// synced; until then a crash may undo it.
-	if err := b.SyncDir(ctx, dir); err != nil {
-		return err
-	}
-	return b.SyncDir(ctx, spool.Dir)
+	return syncOriginDirectories(ctx, b, stream)
 }
 
-func matchExisting(ctx context.Context, b Backend, dir, name string, data []byte) (retErr error) {
+// makeSpool creates the spool. Its own name is made durable every time, since
+// an earlier attempt may have failed to: a rename out of a directory that a
+// crash removes could be undone with it.
+func makeSpool(ctx context.Context, b Backend) error {
+	if err := b.Mkdir(ctx, OriginSpool, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	return b.SyncDir(ctx, ".")
+}
+
+func matchExisting(ctx context.Context, b Backend, stream record.OriginStream, name string, data []byte) (retErr error) {
 	f, err := b.Open(ctx, name, os.O_RDONLY, 0)
 	if err != nil {
 		return err
@@ -73,7 +105,7 @@ func matchExisting(ctx context.Context, b Backend, dir, name string, data []byte
 	if string(got[:n]) != string(data) {
 		return fmt.Errorf("origin source publish: %s differs: %w", name, ErrCorrupt)
 	}
-	return b.SyncDir(ctx, dir)
+	return syncOriginDirectories(ctx, b, stream)
 }
 
 // writeSynced creates name exclusively, writes data and syncs the file.
@@ -95,12 +127,13 @@ func writeSynced(ctx context.Context, b Backend, name string, data []byte) (retE
 
 // AppendSpooled is Append for a writer that must not leave a torn tail (the
 // trim's release frame): the frame, and the seal of an instance it rolls, are
-// published through spool. A failure before a rename (ErrNotPublished) leaves
-// the source usable and the frame unwritten; any later one poisons it like
+// published through the spool file temp. A failure before a rename
+// (ErrNotPublished) leaves the source usable and the frame unwritten, though
+// the rolled instance may already be sealed; any later one poisons it like
 // Append, over a directory that still opens.
-func (s *OriginSource) AppendSpooled(ctx context.Context, data []byte, spool Spool) (record.NormalRef, error) {
+func (s *OriginSource) AppendSpooled(ctx context.Context, data []byte, temp string) (record.NormalRef, error) {
 	return s.append(ctx, data, func(ctx context.Context, name string, data []byte) error {
-		return PublishOriginFile(ctx, s.backend, s.stream, name, data, spool, nil)
+		return PublishOriginFile(ctx, s.backend, s.stream, name, data, temp, nil)
 	})
 }
 

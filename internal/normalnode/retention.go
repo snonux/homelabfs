@@ -46,16 +46,14 @@ const defaultRetentionInterval = time.Minute
 // Backend. Journal is this node's current origin journal ID, and Stream must
 // be of it (an earlier journal's stream is refused); with Roles set it must
 // also be theirs. Intents/IntentDir is an existing private directory outside
-// every stream directory for the reclaim intents, and Spool one on Backend
-// from which the trim renames its files into the stream. Exclusive runs its argument while
-// every other append to the source is excluded: a trim appends a release
-// frame at the next free sequence. WindowFrames keeps that many frames more
+// every stream directory for the reclaim intents. Exclusive runs its
+// argument while every other append to the source is excluded: a trim appends
+// a release frame at the next free sequence. WindowFrames keeps that many frames more
 // than any category needs. Interval spaces the passes (zero: one minute).
 type RetentionOptions struct {
 	Stream       record.OriginStream
 	Journal      record.UUID
 	Backend      segment.Backend
-	Spool        string
 	Intents      vfs.FS
 	IntentDir    string
 	Leases       RetentionLeaser
@@ -140,7 +138,7 @@ func (n *Node) startRetention(c ReplicationConfig) error {
 		return fmt.Errorf("retention needs the delivery loop to hold this node's own stream")
 	case o.Stream.Journal != o.Journal || c.Roles != nil && c.Roles.Journal != o.Journal:
 		return fmt.Errorf("retention trims only the stream of this node's current origin journal")
-	case o.Backend == nil || o.Spool == "" || o.Intents == nil || o.IntentDir == "" || o.Leases == nil || o.Exclusive == nil || o.Interval < 0:
+	case o.Backend == nil || o.Intents == nil || o.IntentDir == "" || o.Leases == nil || o.Exclusive == nil || o.Interval < 0:
 		return fmt.Errorf("invalid retention configuration")
 	}
 	g := &retentionGC{o: *o, self: record.Launch{Node: id.Node, Incarnation: id.Incarnation}, repl: n.repl, sender: n.delivery.sender, done: make(chan struct{})}
@@ -425,7 +423,7 @@ func blockers(rep retention.Report, grant retention.StreamGrant, stream record.O
 func (t *gcTrim) config(src *segment.OriginSource, grant retention.StreamGrant, through uint64, replicas []record.Launch, lag []delivery.Lag) retention.TrimConfig {
 	o := t.g.o
 	return retention.TrimConfig{Self: t.g.self, Own: src, OwnStream: o.Stream, Target: src, TargetStream: o.Stream, Backend: o.Backend,
-		Intents: o.Intents, IntentDir: o.IntentDir, Spool: o.Spool, Through: through,
+		Intents: o.Intents, IntentDir: o.IntentDir, Through: through,
 		Leases: passLease{retention.Grant{Lease: t.ev.Lease, Authority: t.hash, Checkpoint: t.ev.Checkpoint, Streams: []retention.StreamGrant{grant}}},
 		Discharge: retention.DischargeFunc(func(_ context.Context, release record.NormalRef) ([]record.Launch, error) {
 			// The last check before anything is unlinked. lag predates this

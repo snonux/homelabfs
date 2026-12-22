@@ -108,7 +108,7 @@ func newTrimFixtureNS(t *testing.T, mode, namespace vfs.LossMode) *trimFixture {
 	}
 	f := &trimFixture{t: t, ctx: context.Background(), sim: sim, limit: segment.OriginLimits{Instance: segment.Limits{Segments: 3, Bytes: 64 << 10}, Instances: 16},
 		leases: &fakeLeases{floors: floors(map[uint16]uint64{2: 7}), cover: 8}}
-	for _, dir := range []string{segment.OriginDirectory(trimStream), trimIntentDir, trimSpool} {
+	for _, dir := range []string{segment.OriginDirectory(trimStream), trimIntentDir} {
 		mkdirAll(t, sim, dir)
 	}
 	f.src = f.open(sim)
@@ -160,7 +160,7 @@ func (f *trimFixture) open(b segment.Backend) *segment.OriginSource {
 func (f *trimFixture) config(b segment.Backend) TrimConfig {
 	return TrimConfig{
 		Self: trimSelf, Own: f.src, OwnStream: trimStream, Target: f.src, TargetStream: trimStream,
-		Backend: b, Intents: b, IntentDir: trimIntentDir, Spool: trimSpool, Leases: f.leases,
+		Backend: b, Intents: b, IntentDir: trimIntentDir, Leases: f.leases,
 		Discharge: DischargeFunc(func(context.Context, record.NormalRef) ([]record.Launch, error) { return f.blockers, nil }),
 	}
 }
@@ -409,7 +409,7 @@ func TestTrimSecondReleaseWritesHigherAnchor(t *testing.T) {
 	}
 }
 
-const trimSpool = "spool"
+const trimSpool = segment.OriginSpool
 
 // faultFS fails every mutating step once left reaches zero: exclusive
 // creates, writes (half the bytes land), file syncs, renames, unlinks and
@@ -520,9 +520,9 @@ func TestTrimExactOperationOrder(t *testing.T) {
 	d := segment.OriginDirectory(trimStream)
 	intent, tmp := trimIntentDir+"/reclaim-"+uid(0x91).String(), trimSpool+"/tmp-"+uid(0x91).String()
 	want := []string{
-		"create " + tmp + "-release", "write " + tmp + "-release", "sync " + tmp + "-release", "rename " + d + "/" + segmentFrameName(9), "syncdir " + d, "syncdir " + trimSpool,
+		"syncdir .", "create " + tmp + "-release", "write " + tmp + "-release", "sync " + tmp + "-release", "rename " + d + "/" + segmentFrameName(9), "syncdir " + d, "syncdir " + trimSpool,
 		"create " + intent, "write " + intent, "sync " + intent, "syncdir " + trimIntentDir,
-		"create " + tmp + "-anchor", "write " + tmp + "-anchor", "sync " + tmp + "-anchor", "rename " + d + "/" + segment.OriginAnchorName(2), "syncdir " + d, "syncdir " + trimSpool,
+		"syncdir .", "create " + tmp + "-anchor", "write " + tmp + "-anchor", "sync " + tmp + "-anchor", "rename " + d + "/" + segment.OriginAnchorName(2), "syncdir " + d, "syncdir " + trimSpool,
 	}
 	for i := uint64(0); i < 2; i++ {
 		for n := 3*i + 1; n <= 3*i+3; n++ {

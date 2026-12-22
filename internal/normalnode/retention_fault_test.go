@@ -83,7 +83,7 @@ func TestRetentionFailedStepNeverBricks(t *testing.T) {
 	eachStep(t, func(t *testing.T, k int64, crash bool) bool {
 		f := newGCFixture(t, 9, 7) // the open instance is full: the release frame rolls
 		var seen atomic.Int64
-		step := func() error {
+		step := func(string) error {
 			if seen.Add(1) == k+1 {
 				return errInjected
 			}
@@ -123,7 +123,7 @@ func TestRetentionCloseAtAnyStep(t *testing.T) {
 		var seen atomic.Int64
 		var node atomic.Pointer[Node]
 		started, closed := make(chan struct{}), make(chan error, 1)
-		step := func() error {
+		step := func(string) error {
 			if seen.Add(1) == k+1 {
 				<-started
 				f.setOffline(true)
@@ -340,5 +340,72 @@ func TestRetentionRecordsFinishedTrim(t *testing.T) {
 	g.record(gcPass{blocked: why})
 	if len(g.obs.Blocked) != 1 || g.obs.Trims != 1 {
 		t.Fatalf("%+v", g.obs)
+	}
+}
+
+// A process that ends between the release frame's rename and its last
+// barrier, and a restart without a machine crash: replicas get the frame, so
+// a later crash must not take it from its creator, which would write another
+// frame at the same sequence (review 105 round 2, B5). The new lifetime has
+// no retention GC.
+func TestRetentionDeliveredReleaseSurvivesCrash(t *testing.T) {
+	for _, failed := range []int{1, 2} { // the stream's sync, the spool's sync
+		f := newGCFixture(t, 8, 7)
+		syncs := -1
+		step := func(op string) error {
+			switch {
+			case strings.HasPrefix(op, "rename ") && strings.HasSuffix(op, ".hfsn"):
+				syncs = 0
+			case strings.HasPrefix(op, "syncdir ") && syncs >= 0:
+				if syncs++; syncs == failed {
+					return errInjected
+				}
+			}
+			return nil
+		}
+		f.disk.step.Store(&step)
+		n := f.start(t)
+		waitGC(t, n, func(o RetentionObservation) bool { return errors.Is(o.Stopped, errInjected) })
+		if err := n.Close(); err != nil {
+			t.Fatal(err)
+		}
+		f.disk.step.Store(nil)
+
+		start := func() *Node {
+			cfg, _ := setup(t)
+			cfg.Replication = f.config(t)
+			cfg.Replication.Retention = nil
+			cfg.Replication.AuthorityFile = writeAuthority(t, cfg, id(1), 0o600)
+			n, err := Start(context.Background(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = n.Close() })
+			return n
+		}
+		delivered := func(o DeliveryObservation) bool {
+			for _, l := range o.Lag {
+				if l.State == delivery.StateConflict {
+					t.Fatalf("sync %d: replicas hold another frame: %+v", failed, l)
+				}
+			}
+			return o.Converged && len(o.Lag) == 2 && o.Lag[0].Through == nextSeq(f.src)-1
+		}
+		f.src = openGCSource(t, f.disk)
+		if nextSeq(f.src) != 10 {
+			t.Fatalf("release frame not exposed: next %d", nextSeq(f.src))
+		}
+		n = start()
+		waitObservation(t, n, delivered)
+		if err := n.Close(); err != nil {
+			t.Fatal(err)
+		}
+		f.disk.Crash()
+		f.src = openGCSource(t, f.disk)
+		if nextSeq(f.src) != 10 {
+			t.Errorf("sync %d: the creator lost the delivered release frame: next %d", failed, nextSeq(f.src))
+		}
+		f.write(1)
+		waitObservation(t, start(), delivered)
 	}
 }

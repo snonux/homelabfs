@@ -33,9 +33,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"path"
 	"slices"
-	"strings"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -126,10 +124,10 @@ func Undischarged(lag []delivery.Lag, incremental []record.Launch, release recor
 // TrimConfig binds one trim. Own is H's open own origin stream (it receives
 // the release frame); Target is the stream or copy to trim, opened on Backend
 // after the last trim of its directory (it may be Own). Intents and IntentDir
-// hold the reclaim intents, outside every stream directory. Spool is an
-// existing private directory on Backend, and on Own's backend, outside every
-// stream directory; the release frame and the anchor are renamed from it.
-// Through, when nonzero, caps the released prefix.
+// hold the reclaim intents, outside every stream directory. The
+// release frame and the anchor are renamed from segment.OriginSpool on Own's
+// backend, which must be Backend's file system. Through, when nonzero, caps
+// the released prefix.
 type TrimConfig struct {
 	Self         record.Launch
 	Own          *segment.OriginSource
@@ -139,7 +137,6 @@ type TrimConfig struct {
 	Backend      segment.Backend
 	Intents      vfs.FS
 	IntentDir    string
-	Spool        string
 	Leases       Leaser
 	Discharge    Discharger
 	Through      uint64
@@ -205,14 +202,9 @@ func Trim(ctx context.Context, cfg TrimConfig) (res TrimResult, err error) {
 func (c TrimConfig) validate() error {
 	valid := c.Self.Node.Valid() && c.Self.Incarnation.Valid() && c.OwnStream.Origin == c.Self.Node &&
 		c.TargetStream.Volume == c.OwnStream.Volume && c.Own != nil && c.Target != nil && c.Backend != nil &&
-		c.Intents != nil && c.IntentDir != "" && c.Spool != "" && c.Leases != nil && c.Discharge != nil
+		c.Intents != nil && c.IntentDir != "" && c.Leases != nil && c.Discharge != nil
 	if !valid {
 		return errors.New("retention: invalid trim configuration")
-	}
-	for _, s := range []record.OriginStream{c.OwnStream, c.TargetStream} {
-		if strings.HasPrefix(path.Clean(c.Spool)+"/", segment.OriginDirectory(s)+"/") {
-			return errors.New("retention: the spool lies inside a stream directory")
-		}
 	}
 	return nil
 }
@@ -327,10 +319,6 @@ func (t *trim) reclaim(ctx context.Context, n uint64, rel releaseFrame, res *Tri
 			return err
 		}
 		res.Anchor = anchor
-	} else if err := t.cfg.Backend.SyncDir(ctx, t.cfg.Spool); err != nil {
-		// An earlier attempt may have failed between the anchor's rename and
-		// this barrier.
-		return err
 	}
 	res.Changed = true
 	for _, s := range steps {

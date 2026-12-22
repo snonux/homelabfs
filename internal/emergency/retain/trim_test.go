@@ -51,7 +51,7 @@ func trimConfig(l retention.Leaser) retention.TrimConfig {
 	self := record.Launch{Node: record.UUID(nodeS), Incarnation: record.UUID(fill(0x46))}
 	return retention.TrimConfig{Self: self, Own: &segment.OriginSource{}, OwnStream: stream(volA),
 		Target: &segment.OriginSource{}, TargetStream: stream(volA), Backend: struct{ segment.Backend }{},
-		Intents: struct{ vfs.FS }{}, IntentDir: "intents", Spool: "spool", Leases: l, Discharge: retention.DischargeFunc(nil)}
+		Intents: struct{ vfs.FS }{}, IntentDir: "intents", Leases: l, Discharge: retention.DischargeFunc(nil)}
 }
 
 func verifier(t *testing.T, f *archiveFixture, p Profile) func(context.Context) (Verified, error) {
