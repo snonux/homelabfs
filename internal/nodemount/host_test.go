@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -17,7 +18,7 @@ import (
 )
 
 // As shown by Linux 6.8 for a mount and a bind of the NFS front end.
-const recorded = `29 27 0:26 / /var/tmp/m rw,relatime shared:5 - nfs 127.0.0.1:/ rw,vers=3,rsize=65536,wsize=65536,namlen=255,hard,nolock,proto=tcp,port=20490,timeo=600,retrans=2,sec=sys,mountaddr=127.0.0.1,mountvers=3,mountport=20490,mountproto=tcp,local_lock=all,addr=127.0.0.1
+const recorded = `29 27 0:26 / /var/tmp/m rw,relatime shared:5 - nfs 127.0.0.1:/ rw,vers=3,rsize=65536,wsize=65536,namlen=255,acregmin=1,acregmax=1,acdirmin=1,acdirmax=1,hard,nolock,proto=tcp,port=20490,timeo=600,retrans=2,sec=sys,mountaddr=127.0.0.1,mountvers=3,mountport=20490,mountproto=tcp,lookupcache=pos,local_lock=all,addr=127.0.0.1
 31 27 0:26 / /var/tmp/a\040b ro,relatime - nfs 127.0.0.1:/ rw,vers=3,hard,port=20490
 `
 
@@ -30,6 +31,21 @@ func TestParseMountinfo(t *testing.T) {
 	m := Manager{opts: fixedOptions}
 	if err := m.checkOptions(r, got[0]); err != nil {
 		t.Fatal(err)
+	}
+	// Each cache option of the profile is checked in the form the kernel shows
+	// (recorded in the NFS6 run, docs/NFS6-result.md).
+	for _, o := range []string{"acregmin=1", "acregmax=1", "acdirmin=1", "acdirmax=1", "lookupcache=pos"} {
+		name, _, _ := strings.Cut(o, "=")
+		for _, other := range []string{"", name + "=60"} {
+			bad := got[0]
+			bad.SBOptions = slices.DeleteFunc(slices.Clone(bad.SBOptions), func(s string) bool { return s == o })
+			if other != "" {
+				bad.SBOptions = append(bad.SBOptions, other)
+			}
+			if m.checkOptions(r, bad) == nil {
+				t.Errorf("accepted with %q instead of %s", other, o)
+			}
+		}
 	}
 	if got[1].Target != "/var/tmp/a b" || got[1].ID != 31 || got[1].Options[0] != "ro" {
 		t.Fatalf("%+v", got[1])

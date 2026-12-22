@@ -12,11 +12,25 @@ import (
 )
 
 // fixedOptions are the mount options of docs/spec/CSI.md "Mount options"
-// without the ports. The cache options that NFS6 (955) fixes are added here.
-var fixedOptions = []string{"vers=3", "proto=tcp", "mountproto=tcp", "nolock", "hard", "timeo=600", "retrans=2"}
+// without the ports. The last two are the profile NFS6 measured
+// (docs/NFS6-result.md): another client's change shows after about 1 s.
+var fixedOptions = []string{"vers=3", "proto=tcp", "mountproto=tcp", "nolock", "hard", "timeo=600", "retrans=2",
+	"actimeo=1", "lookupcache=positive"}
 
-// unwanted are options that change what the mount promises and that are never
-// asked for. The kernel shows each of them only if it is set.
+// shown is how the kernel lists a requested option in mountinfo.
+func shown(o string) []string {
+	if v, ok := strings.CutPrefix(o, "actimeo="); ok {
+		return []string{"acregmin=" + v, "acregmax=" + v, "acdirmin=" + v, "acdirmax=" + v}
+	}
+	if o == "lookupcache=positive" {
+		return []string{"lookupcache=pos"}
+	}
+	return []string{o}
+}
+
+// unwanted are options that change what the mount promises. The kernel shows
+// each of them only if it is set. checkOptions refuses every one that is not
+// exactly what was asked for, so a second, different value is refused too.
 var unwanted = []string{"soft", "softerr", "softreval", "noac", "nocto", "lookupcache", "acregmin", "acregmax",
 	"acdirmin", "acdirmax", "noresvport", "fsc", "nosharecache"}
 
@@ -369,13 +383,18 @@ func (m *Manager) checkOptions(r Record, here mountEntry) error {
 	if !r.bind() && !slices.Contains(here.SBOptions, mode) {
 		return differs("superblock without %s: %v", mode, here.SBOptions)
 	}
+	var expected []string
 	for _, o := range rest {
+		expected = append(expected, shown(o)...)
+	}
+	for _, o := range expected {
 		if !slices.Contains(here.SBOptions, o) {
 			return differs("mounted without %s: %v", o, here.SBOptions)
 		}
 	}
-	for _, o := range unwanted {
-		if _, set := option(here.SBOptions, o); set && !slices.Contains(rest, o) {
+	for _, o := range here.SBOptions {
+		name, _, _ := strings.Cut(o, "=")
+		if slices.Contains(unwanted, name) && !slices.Contains(expected, o) {
 			return differs("mounted with %s: %v", o, here.SBOptions)
 		}
 	}

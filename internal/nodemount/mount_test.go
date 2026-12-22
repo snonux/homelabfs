@@ -22,7 +22,7 @@ func TestStageMountsOnceAndVerifies(t *testing.T) {
 		r.restart()
 		r.stage(1)
 		want := [][]string{{"/usr/bin/mount", "-t", "nfs", "-o",
-			"rw,port=20490,mountport=20490,vers=3,proto=tcp,mountproto=tcp,nolock,hard,timeo=600,retrans=2", "10.9.0.1:/", stagePath}}
+			"rw,port=20490,mountport=20490,vers=3,proto=tcp,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive", "10.9.0.1:/", stagePath}}
 		if !reflect.DeepEqual(r.argv, want) {
 			t.Fatalf("commands %q", r.argv)
 		}

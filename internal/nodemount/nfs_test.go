@@ -189,7 +189,7 @@ func (r *nfsRun) open() {
 		r.t.Fatal(err)
 	}
 	if os.Getenv("HFS_NODEMOUNT_HARD") != "1" {
-		m.opts = []string{"vers=3", "proto=tcp", "mountproto=tcp", "nolock", "soft", "timeo=30", "retrans=2"}
+		m.opts = []string{"vers=3", "proto=tcp", "mountproto=tcp", "nolock", "soft", "timeo=30", "retrans=2", "actimeo=1", "lookupcache=positive"}
 	}
 	r.m = m
 }
@@ -382,10 +382,19 @@ func (r *nfsRun) silentServer(inode uint64) {
 		r.open()
 	}
 	signal(syscall.SIGCONT)
+	// The kernel may leave the page to its periodic writeback (30 s old, looked
+	// for every 5 s, by default), which is longer than one call waits. Until
+	// then every call must say so; kubelet repeats it the same way.
+	resumed := time.Now()
 	rec, err := r.unmount(time.Minute, 3)
+	for err != nil && time.Since(resumed) < 50*time.Second {
+		wantReason(t, err, CodeUnavailable, "superblock-alive")
+		rec, err = r.unmount(time.Minute, 3)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("the late page was written within %.1f s", time.Since(resumed).Seconds())
 	if w := rec.Waits[len(rec.Waits)-1]; w.Attempts != 1 || !w.UpperBound {
 		t.Fatalf("wait %+v", w)
 	}

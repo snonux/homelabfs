@@ -184,7 +184,9 @@ func (k *fakeKernel) effect(argv []string) {
 	if argv[1] == "-t" {
 		opts := strings.Split(argv[4], ",")
 		e.Options = []string{opts[0], "relatime"}
-		e.SBOptions = append(slices.Clone(opts), "local_lock=all", "addr=10.9.0.1")
+		// The kernel shows two of the options in another form.
+		seen := strings.NewReplacer("actimeo=1", "acregmin=1,acregmax=1,acdirmin=1,acdirmax=1", "lookupcache=positive", "lookupcache=pos").Replace(argv[4])
+		e.SBOptions = append(strings.Split(seen, ","), "local_lock=all", "addr=10.9.0.1")
 	} else {
 		from := at(k.table, argv[3])[0]
 		e.Source, e.SBOptions, e.Options = from.Source, from.SBOptions, from.Options
