@@ -30,7 +30,7 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	handleHigh := c.restartHandle
 	c.restartIDs = nil
 	c.restartHandle = 0
-	s := &Service{config: c, accepted: make(map[*fsapi.Request]bool), queue: make(chan command, c.Limits.Queue), done: make(chan struct{}), ids: ids, nextHandle: handleHigh, allocations: make(map[fsapi.ObjectID]bool), releases: make(map[fsapi.ObjectID][]record.FrameRef), lifetimes: make(map[fsapi.ObjectID]*lifetime), handles: make(map[fsapi.OpenHandle]handle), pending: make(map[fsapi.UUID]command), waits: make(map[fsapi.UUID]fsapi.LockOwner), owners: make(map[fsapi.LockOwner]bool), sessions: make(map[fsapi.UUID]bool)}
+	s := &Service{config: c, accepted: make(map[*fsapi.Request]bool), queue: make(chan command, c.Limits.Queue), done: make(chan struct{}), ids: ids, nextHandle: handleHigh, allocations: make(map[fsapi.ObjectID]bool), reserved: make(map[fsapi.UUID]reservation), releases: make(map[fsapi.ObjectID][]record.FrameRef), lifetimes: make(map[fsapi.ObjectID]*lifetime), handles: make(map[fsapi.OpenHandle]handle), pending: make(map[fsapi.UUID]command), waits: make(map[fsapi.UUID]fsapi.LockOwner), owners: make(map[fsapi.LockOwner]bool), sessions: make(map[fsapi.UUID]bool)}
 	s.setState(Recovering, "replaying-local-history")
 	if err := s.checkRoots(ctx); err != nil {
 		return nil, err
@@ -126,6 +126,12 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	err = s.rebuildTail(ctx)
 	s.tail.mu.Unlock()
 	if err != nil {
+		_ = s.writer.Close()
+		return nil, err
+	}
+	// The journal is read and synced and the catalog open: no reservation
+	// file of an earlier run is needed any more (task vb5).
+	if err = s.releaseReservations(ctx); err != nil {
 		_ = s.writer.Close()
 		return nil, err
 	}
@@ -382,6 +388,10 @@ func (s *Service) discover(ctx context.Context) error {
 			return fsapi.NoSpace
 		}
 		s.ids[e.Record.Header.Operation] = true
+		if r, ok := s.reserved[e.Record.Header.Operation]; ok {
+			r.journaled = true
+			s.reserved[e.Record.Header.Operation] = r
+		}
 		selected.Through = e.Reference
 		switch p := e.Record.Payload.(type) {
 		case record.VolumeInit:

@@ -86,6 +86,7 @@ func (s *Service) scanReservations(ctx context.Context) error {
 			}
 			s.allocations[id] = true
 			s.ids[op] = true
+			s.reserved[op] = reservation{id: id}
 		}
 		if err == io.EOF {
 			break
@@ -112,7 +113,9 @@ func (s *Service) newUUID() (fsapi.UUID, error) {
 	return fsapi.UUID{}, fmt.Errorf("%w: UUID collision budget", fsapi.NoSpace)
 }
 func (s *Service) reserve(ctx context.Context, op fsapi.UUID) (fsapi.ObjectID, error) {
-	if len(s.allocations) >= s.config.Limits.Reservations {
+	// The files on disk count, not the creates of the volume's life (task
+	// vb5): a start reads at most Limits.Reservations of them.
+	if len(s.reserved) >= s.config.Limits.Reservations {
 		return fsapi.ObjectID{}, fsapi.NoSpace
 	}
 	for range 128 {
@@ -126,9 +129,18 @@ func (s *Service) reserve(ctx context.Context, op fsapi.UUID) (fsapi.ObjectID, e
 		if s.allocations[id] {
 			continue
 		}
+		// An applied identity may have neither a file nor a retained frame.
+		used, err := s.applied.Store.Allocated(ctx, id)
+		if err != nil {
+			return fsapi.ObjectID{}, s.block(err)
+		}
+		if used {
+			continue
+		}
 		// Reserve in memory before the first fallible write; any uncertain failure
 		// blocks the service and preserves the root for subsequent admission checks.
 		s.allocations[id] = true
+		s.reserved[op] = reservation{id: id}
 		raw := append([]byte(reservationMagic), id.Home[:]...)
 		raw = append(raw, id.Allocation[:]...)
 		raw = append(raw, op[:]...)
@@ -152,7 +164,7 @@ func (s *Service) reserve(ctx context.Context, op fsapi.UUID) (fsapi.ObjectID, e
 			err = closeErr
 		}
 		if err == nil {
-			err = s.config.Reservations.SyncDir(ctx, ".")
+			err = s.syncReservations(ctx)
 		}
 		if err != nil {
 			return fsapi.ObjectID{}, s.block(err)

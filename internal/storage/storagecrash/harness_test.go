@@ -23,6 +23,10 @@ const (
 	// leaving an empty next segment; a second child starts the volume again
 	// and is killed at the hook inside that start's recovery (task b65).
 	armRestart = "restart"
+	// armLeftover (task vb5): a first child is killed right before it
+	// removes its CutNth reservation file; a second child starts the volume
+	// again and is killed at the hook inside that start's removal.
+	armLeftover = "leftover"
 	// armRecover (task k55, S5): a first child with Reuse on is killed at
 	// apply.before_apply (CutNth): that durable frame is not yet applied,
 	// so the journal always has a suffix after the last committed record
@@ -402,7 +406,12 @@ func (c crashCase) durable() bool {
 	if c.Arm == armHeld || c.Arm == armHeldTruncate {
 		return true // killed while the held op's frame is durable
 	}
+	if c.Arm == armLeftover {
+		return true // the first kill followed the create's apply
+	}
 	switch c.Hook {
+	case failpoint.ReservationBeforeRemove, failpoint.ReservationAfterRemove:
+		return true // the script refuses no create, so each removal follows its apply
 	case failpoint.ApplyBeforeApply, failpoint.ApplyAfterApply, failpoint.StorageOverlayBuilt,
 		failpoint.StoragePayloadWritten, failpoint.StorageSumUpdated, failpoint.StorageApplyMerged,
 		failpoint.StorageObjectDir, failpoint.StorageObjectIdentity, failpoint.StorageObjectPayload,
@@ -537,6 +546,9 @@ func crash(t *testing.T, v volume, c crashCase) (reports, error) {
 	if c.Arm == armRestart {
 		first = crashCase{Hook: "segment.after-create", Nth: c.CutNth, Arm: armLive, Seed: c.Seed, Ops: c.Ops}
 	}
+	if c.Arm == armLeftover {
+		first = crashCase{Hook: failpoint.ReservationBeforeRemove, Nth: c.CutNth, Arm: armLive, Seed: c.Seed, Ops: c.Ops}
+	}
 	if c.Arm == armRecover {
 		first = crashCase{Hook: failpoint.ApplyBeforeApply, Nth: c.CutNth, Arm: armLive, Seed: c.Seed, Ops: c.Ops, Reuse: true, Trim: c.Trim, Lockstep: true}
 		if c.Label == "create" {
@@ -548,7 +560,7 @@ func crash(t *testing.T, v volume, c crashCase) (reports, error) {
 	}
 	children := []crashCase{first}
 	switch c.Arm {
-	case armRestart, armRecover, armRedo2:
+	case armRestart, armLeftover, armRecover, armRedo2:
 		children = append(children, c)
 	case armRedo3:
 		middle := crashCase{Hook: failpoint.RecoverRedoWrite, Label: "last", Arm: armRedo2, Seed: c.Seed, Ops: c.Ops, Reuse: true, Trim: true, Workload: c.Workload}
@@ -673,6 +685,10 @@ func runCase(t *testing.T, c crashCase, mutant bool) result {
 	if err != nil {
 		return result{outFailed, err}
 	}
+	if err = noReservations(v); err != nil {
+		n.close()
+		return result{outFailed, err}
+	}
 	got, outcome, err := judge(c, n, ops, rep.inFlight, before)
 	if err == nil && outcome == outApplied && ops[rep.inFlight].Kind == "create" {
 		creates++
@@ -694,6 +710,16 @@ func runCase(t *testing.T, c crashCase, mutant bool) result {
 		return result{outFailed, err}
 	}
 	return result{outcome: outcome}
+}
+
+// noReservations requires that no reservation file outlived a start or the
+// creates after it (task vb5).
+func noReservations(v volume) error {
+	files, err := os.ReadDir(filepath.Join(v.Base, "reservations"))
+	if err == nil && len(files) != 0 {
+		err = fmt.Errorf("%d reservation files left, the first %s", len(files), files[0].Name())
+	}
+	return err
 }
 
 // judge reads the reopened volume back and compares it with the model:
@@ -785,6 +811,9 @@ func afterReopen(t *testing.T, v volume, n *node, got map[string][]byte, creates
 	again, err := m.snapshot()
 	if err != nil {
 		return fmt.Errorf("second read back: %w", err)
+	}
+	if err = noReservations(v); err != nil {
+		return fmt.Errorf("second reopen: %w", err)
 	}
 	if d := diff(again, want); d != "" {
 		return fmt.Errorf("second reopen: %s", d)

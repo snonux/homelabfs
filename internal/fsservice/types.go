@@ -209,6 +209,9 @@ type Service struct {
 	selection         apply.Selection
 	ids               map[fsapi.UUID]bool
 	allocations       map[fsapi.ObjectID]bool
+	// reserved holds the complete reservation files on disk by operation
+	// (reservation_release.go, task vb5): at most Limits.Reservations.
+	reserved map[fsapi.UUID]reservation
 	// torn holds the reservation files scanReservations found unfinished
 	// (task f65); New removes them after discover unless the journal
 	// references their allocation.

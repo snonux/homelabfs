@@ -85,7 +85,7 @@ func TestCreatesPastReservationLimit(t *testing.T) {
 					f.restart()
 					t.Fatalf("create %d of the volume's life: %v (Limits.Reservations %d, every earlier file removed); after a restart: %v", i+1, code, limit, createAndRemove(f, i))
 				}
-				if st := f.service.Trim(); trim && st.Removed == 0 {
+				if st := f.service.Trim(); trim && storage.MarkSequence(st.Anchor) == 0 {
 					t.Fatalf("fixture: nothing was trimmed: %+v", st)
 				}
 			})
