@@ -17,6 +17,11 @@ import (
 // serving. Nothing outside tests uses it yet; the daemon still runs its one
 // Server.
 //
+// The lock is the one exception to that independence. A call that waits for
+// it is already admitted, so a call of one view that is stuck in the service
+// can make Revoke of another view return ErrNotClosed. That is safe (the
+// domain stays not closed) and Revoke may be called again.
+//
 // An unlink through one view does not tell the others. Another view that
 // holds a reference to the object answers STALE for it at once, but keeps
 // its space until that view's IdleRelease.

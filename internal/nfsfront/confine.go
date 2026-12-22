@@ -28,8 +28,14 @@ import (
 // It uses GETATTR and READDIR only, never LOOKUP: these take no service
 // reference, so a check journals no pin. A call with a handle from outside
 // the view costs one search of the subtree, bounded by the volume's object
-// limit. The checks run as uid 0, because the caller may lack permission on
-// an ancestor; the call itself runs with the caller's credentials.
+// limit. In a ViewSet the search runs under the shared lock (hold), so every
+// RENAME, REMOVE and RMDIR of the volume waits for it. "Not found" rests on
+// every directory of the subtree, so while others keep changing entries
+// anywhere in it, such a call may answer JUKEBOX each time it is repeated,
+// without end, and never STALE. That is deliberate: STALE without a proof
+// could hit an object that is inside. The checks run as uid 0, because the
+// caller may lack permission on an ancestor; the call itself runs with the
+// caller's credentials.
 //
 // What holds, and what does not. The check proves that the object was in the
 // view at one moment of the call, not that it still is when the call's own
