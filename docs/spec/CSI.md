@@ -6,11 +6,13 @@
 > Roles; Access modes; Guest cache domains and generations; ServingReady and
 > what the export answers; Staging: the NFS mount; Unmounting: bounded retry,
 > never forced; Generation-scoped idempotent publish and unpublish (K03);
-> Multi-volume pods (K05, gv3 P2); RWO exclusivity and the old guest; and 4
+> Multi-volume pods (K05, gv3 P2); RWO exclusivity and the old guest; and 5
 > more. This summary is not normative; the text below decides.
 
 Status: task `ur3`, reworked 2026-12-22 for the [local NFS guest path](../NFS-guest-path.md)
-from the 9p draft of 2026-12-13 (`SN26`). **Unimplemented.** The choices in
+from the 9p draft of 2026-12-13 (`SN26`). **Unimplemented**, except the durable
+records and the claim store ([Record bytes](#record-bytes-and-claim-steps),
+task `qa5`), which nothing calls yet. The choices in
 [Decisions](#decisions) are the defaults in force under Paul's standing rule;
 he may override each. Nothing here grants an installation, a listener, a
 credential, a VM window, a fence enrollment or a lab run. Scope is disposable
@@ -228,9 +230,9 @@ on the driver pod's lifetime. A driver restart changes no mount.
    matches the current stage record in every point of step 5 is reused
    (idempotent). Any other mount of the view goes through the umount rule
    first; if it stays, `UNAVAILABLE`.
-3. `Stage` at the host: for RW it takes the claim, then durably allocates `s`,
-   grants the front end, and returns address, port and the expected root
-   `fileid`. A claim held elsewhere: `UNAVAILABLE`, see
+3. `Stage` at the host: it durably allocates `s`, takes the claim for that `s`,
+   records the stage as complete, grants the front end, and returns address,
+   port and the expected root `fileid`. A claim held elsewhere: `UNAVAILABLE`, see
    [RWO exclusivity](#rwo-exclusivity-and-the-old-guest).
 4. Sync the node's own record of `s`, then run `mount` as one tracked child. A
    mount attempt can block if serving stops meanwhile. After its deadline the
@@ -334,8 +336,8 @@ host allocates `g` when it durably records `P` under the current `s`.
   [step rule](Takeover/10-v1-controller-and-validation.md#durable-controller-state-and-resumable-steps)
   says. A lost reply is resolved by repeating the identical request.
 
-The byte schema of the records is later work; this section fixes the
-semantics.
+The bytes and the order of the steps are in
+[Record bytes and claim steps](#record-bytes-and-claim-steps).
 
 ## Multi-volume pods (K05, gv3 P2)
 
@@ -368,8 +370,8 @@ choice, not a publication precondition (D3).
 ## RWO exclusivity and the old guest
 
 A volume held RW has one **claim**: (volume UUID, worker, `s`), durable at the
-holder's host and in a shared claim store with atomic compare-and-set (its key
-in [Coordination](Coordination.md) is open). To move it from worker X to Y, Y's
+holder's host and in a shared claim store with atomic compare-and-set
+([key and bytes](Coordination.md#publication-claims-qa5)). To move it from worker X to Y, Y's
 node service asks its host, which finds the claim held by X. One of two routes
 must complete:
 
@@ -401,6 +403,65 @@ guest-plus-host [profiles](Takeover/09-v1-authority-and-fence.md#profiles-and-re
 So on the shared f3s hosts only route 1 exists, K02 cannot complete, and a
 partitioned RWO publication stays blocked. That is the intended outcome, not a
 failure to fix in CSI.
+
+## Record bytes and claim steps
+
+Implemented by task `qa5` in `internal/csirecord`, without a caller. Decisions
+here are defaults under Paul's standing rule.
+
+**Host record file.** One file `records` in a directory of its own holds all
+records of one worker. It is one line, `homelabfs.csi-records/1 ` plus the
+lowercase hex SHA-256 of the rest, and then one canonical JSON object without a
+final newline. At most 1 MiB. A reader accepts only the exact bytes the writer
+makes: unknown, missing, duplicate, reordered or differently spelled fields,
+`null` lists and trailing bytes are refused. UUIDs are lowercase and hyphenated,
+counters are JSON integers up to 2^64-1.
+
+| Object | Fields in order |
+|---|---|
+| File | `Format` (1), `Cluster`, `Store` (random ID of this file, made once), `Worker`, `LastStage`, `LastPublication`, `Stages` (ascending by volume, at most one per volume: D7) |
+| Stage | `Volume`, `View`, `Boot`, `Generation` (`s`), `State`, `End`, `Authority`, `Publications` (ascending by generation) |
+| `Authority` | `Incarnation`, `Epoch`, `Closure` (hex SHA-256 naming the closure authority vector) |
+| Publication | `Generation` (`g`), `Pod`, `Target` (clean absolute path, unique in the file), `Mode` |
+
+Format 1 holds RWO stages only; ROX and RWX are refused (D1, D8). Every change
+replaces the file: temporary file, file sync, rename, directory sync. After a
+failed write the outcome is unknown, so the store refuses every call until it is
+opened again. Opening writes the file back before it is trusted, because a
+killed process can leave a visible change that is not durable. A missing file is
+refused; creating one is a separate setup step.
+
+**Steps of a stage.** Each state is durable before the next action.
+
+| State | Meaning | Next action |
+|---|---|---|
+| `claiming` | `s` allocated, claim outcome unknown; never returned to a caller, so nothing is mounted | Compare-and-set the claim to `s` |
+| `staged` | The claim names `s` | Serve, publish |
+| `closing` | `End` decided: `unmounted`, `rebooted`, or `abandoned` (from `claiming`); no publications left | Revoke the front end, wait for nil |
+| `releasing` | `s` retired | Release the claim, then remove the record |
+
+- **Generations.** `s` is one above both `LastStage` and the claim's `Highest`,
+  so it is never reused for a volume, not even by another worker or after a
+  rollback of the host's file. Retired generations need no record: a generation
+  not above the counter and not current is retired.
+- **Abandoning.** A claim write with a lost reply can still commit later.
+  Abandoning therefore rewrites an unchanged claim, which makes the late write
+  lose.
+- **Restart.** Every stage must be readopted under the new export authority
+  before any call on it is accepted. Readoption reads the claim. An unreachable
+  store means JUKEBOX. A claim that names another worker or contradicts the
+  records means `NFS3ERR_IO`, and the records stay for inspection.
+- **Guest reboot.** `rebooted` needs the host's own observation that the old VM
+  process ended. The old `s` moves to the claim's `Unproven` list, which keeps
+  every other worker out. Nothing removes an entry yet: that is route 2, which
+  has no approved mechanism (D5). At 128 entries the worker cannot stage the
+  volume again either.
+- **Lost or replaced record file.** The claim also names `Store`. The same
+  worker with a new file does not hold the old claim; an operator must resolve it.
+
+**Limit for D8.** The claim records RW stages only. Before RO views are allowed,
+RO stages must become visible to other hosts too, or D7 cannot be enforced
+between guests. That needs a new claim format.
 
 ## Host API security
 
@@ -471,7 +532,11 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 - Front-end work that this needs and that does not exist: several listeners
   per daemon, an authority per view, RO and subtree enforcement (D8), a final
   refusal per view rather than per volume, and claim-gated admission.
-- The host API, its record bytes, and the claim key in Coordination.
+- The host API. It is the first caller of the
+  [records](#record-bytes-and-claim-steps) and must provision each volume's claim.
+- Removing an unproven stage from a claim after a fence, and the operator's way
+  out of a claim that contradicts the host's records.
+- RO stages in the claim store, needed before D8 is lifted.
 - Who keeps a refuse-all server up when the daemon is gone.
 - NFS6 (`955`): cache options and the staleness bound. NFS8 (`b55`): G7
   (SELinux), G8 and G10 on Rocky's kernel.
