@@ -17,7 +17,8 @@ first apply is its own and starts empty.
 Rules for an answer here:
 - the source file and the lines taken are named;
 - a remote tool's answer holds only for the tool SHA-256 the recording ran
-  (artifacts.txt); a heredoc's only for the heredoc text of the driver at
+  (artifacts.txt), or for a version that is the same byte for byte outside
+  the functions of NOT_RUN, which no recorded action runs; a heredoc's only for the heredoc text of the driver at
   the recorded commit;
 - the exit status is the recorded one; where a log shows only that the
   driver went on, the driver's own rule for going on is named.
@@ -87,15 +88,41 @@ def heredoc(script, func):
     return m.group(2)
 
 
-def _window_then():
+def _then(tool):
+    """TOOL as the recording ran it."""
     # safe.directory: the non-root run (setpriv nobody) reads a checkout it
     # does not own; this one git read trusts it (test_nfs7_keep.GIT_ENV).
     text = subprocess.run(['git', '-c', 'safe.directory=' + str(REPO), '-C', str(REPO), 'show',
-                           '%s:tools/lab/nfs7-window.sh' % recorded_commit()],
+                           '%s:tools/lab/%s' % (recorded_commit(), tool)],
                           capture_output=True, check=True).stdout
-    if sha(text) != tool_shas()['nfs7-window.sh']:
-        raise AssertionError('the recorded commit does not hold the recorded nfs7-window.sh')
+    if sha(text) != tool_shas()[tool]:
+        raise AssertionError('the recorded commit does not hold the recorded %s' % tool)
     return text.decode()
+
+
+# Functions of nfs7-rocky.sh that only `prep-net --apply` runs, never the
+# recorded pin-check, lan-check and boot-check (fill r7 changed its probe).
+NOT_RUN = ('prep_net_verify',)
+
+
+def without(script, funcs):
+    """SCRIPT without the bodies of FUNCS; each is defined once and called
+    only by prep_net, else AssertionError (then nothing is carried over)."""
+    for f in funcs:
+        script, n = re.subn(r'(?ms)^%s\(\) \{\n.*?^\}\n' % re.escape(f), '', script)
+        caller = re.search(r'(?ms)^prep_net\(\) \{\n.*?^\}\n', script)
+        if n != 1 or not caller or len(re.findall(r'\b%s\b' % re.escape(f), script)) != 1 or f not in caller.group(0):
+            raise AssertionError('%s is not a function that only prep_net calls' % f)
+    return script
+
+
+def rocky_sha(now):
+    """The nfs7-rocky.sh SHA-256 the recorded answers hold for: that of NOW
+    if it equals the recorded version outside NOT_RUN, else the recorded one
+    (NOW then has no answer, and the chain test fails)."""
+    if without(now, NOT_RUN) == without(_then('nfs7-rocky.sh'), NOT_RUN):
+        return sha(now)
+    return tool_shas()['nfs7-rocky.sh']
 
 
 def _components(n):
@@ -109,17 +136,17 @@ def answers():
     """Every recorded answer: dicts host, cmd, kind, sha, out, rc, source.
     All were recorded in START; the state label is harness bookkeeping
     ($T/harness/start), never part of an answer (nfs7_fakescan)."""
-    tools = tool_shas()
+    rocky = rocky_sha((HERE / 'nfs7-rocky.sh').read_text())
     out = []
 
     def add(host, cmd, kind, data_sha, text, rc, source):
         out.append({'host': host, 'cmd': norm(cmd), 'kind': kind, 'sha': data_sha,
                     'out': text, 'rc': rc, 'source': source})
 
-    snap = heredoc(_window_then(), 'f3_snapshot')
+    snap = heredoc(_then('nfs7-window.sh'), 'f3_snapshot')
     add('f3', 'doas -n /bin/sh -s', 'heredoc', sha(snap), _ev('pin-snapshot.txt'), 0,
         "pin-snapshot.txt: pin_state's f3_snapshot (heredoc of %s)" % recorded_commit())
-    add('Rocky', 'bash -s -- pin-check --run %s' % R5, 'nfs7-rocky.sh', tools['nfs7-rocky.sh'],
+    add('Rocky', 'bash -s -- pin-check --run %s' % R5, 'nfs7-rocky.sh', rocky,
         _ev('pin-check.log'), 0,
         'pin-check.log; rc 0: pin_state says clear only on rc 0, and undo-w3.log goes on past the pin')
     repl = _ev('replication.txt').splitlines()
@@ -132,7 +159,7 @@ def answers():
     # lan-check printed one line (the one before its rc); boot-check printed
     # every line between the two rc lines. The initramfs lines are lsinitrd's.
     for action, first, last in (('lan-check', lan_rc - 1, lan_rc), ('boot-check', lan_rc + 1, boot_rc)):
-        add('Rocky', 'bash -s -- %s --run %s' % (action, R5), 'nfs7-rocky.sh', tools['nfs7-rocky.sh'],
+        add('Rocky', 'bash -s -- %s --run %s' % (action, R5), 'nfs7-rocky.sh', rocky,
             ''.join(l + '\n' for l in c4[first:last]), int(c4[last].split('=')[1]),
             'undo-w3-components.txt section 4 (%s)' % action)
     return out

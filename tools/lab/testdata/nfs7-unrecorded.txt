@@ -12,7 +12,7 @@ r5 end (r6-undo dry run, 2026-12-19)	undo-w3 apply	apply	nfs7-rocky.sh@b59738f3c
 r5 end (r6-undo dry run, 2026-12-19)	undo-w3 dry run	read	-	true
 r5 end (r6-undo dry run, 2026-12-19)	undo-w3 dry run	read	-	who
 r5 end (r6-undo dry run, 2026-12-19)	undo-w3 dry run	read	rocky-iormesh-check.sh@bdf7f0c132a4	bash -s
-in undo-w3 apply, from vms.sh stop-rocky on	W0	read-after-apply	heredoc:echo '== uname'; uname -r@c5dcdcb0a940	bash -s
+in undo-w3 apply, from vms.sh stop-rocky on	W0	read-after-apply	heredoc:echo '== uname'; uname -r@0ec255fdc652	bash -s
 in undo-w3 apply, from vms.sh stop-rocky on	W0	read-after-apply	rocky-iormesh-check.sh@bdf7f0c132a4	bash -s
 in undo-w3 apply, from vms.sh stop-rocky on	W1 apply	apply	nfs7-rocky.sh@b59738f3cd62	bash -s -- prep-packages --run nfs7-20261219-r7 --apply 
 in undo-w3 apply, from vms.sh stop-rocky on	W1 dry run	read-after-apply	nfs7-rocky.sh@b59738f3cd62	bash -s -- lan-pin --run nfs7-20261219-r7 

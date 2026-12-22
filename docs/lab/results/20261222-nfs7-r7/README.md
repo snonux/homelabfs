@@ -17,8 +17,12 @@ which W5c's drop-counter probe used. No package was installed. The probe in
 source port 40000, same 3 s connect timeout, exit 0 only when connected (tried
 on the workstation against an open and a closed port). A probe that fails for
 another reason cannot pass the step, because the `out` drop counter must rise.
-`ROCKY_TOOLS` in `nfs7-window.sh` asks for `socat` instead of `nc`; in
-`nfs7-unrecorded.txt` only the hash of `nfs7-rocky.sh` changed.
+`ROCKY_TOOLS` in `nfs7-window.sh` asks for `socat` instead of `nc`. In
+`nfs7-unrecorded.txt` only two hashes changed: `nfs7-rocky.sh` and the W0
+heredoc that carries the tool list. The three recorded answers of
+`nfs7-rocky.sh` (pin-check, lan-check, boot-check) still count, because
+`nfs7_recorded.py` proves that the script is unchanged outside
+`prep_net_verify`, which none of them runs.
 
 ## Round 2: W0 PASS (18:50Z)
 

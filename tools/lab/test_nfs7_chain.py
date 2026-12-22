@@ -221,6 +221,20 @@ class Chain(unittest.TestCase):
         dry = [s for s in self.steps if s[0] == 'undo-w3 dry run'][0]
         self.assertIn('RESULT PASS undo-w3', dry[2])
 
+    def test_a_recording_holds_only_outside_prep_net_verify(self):
+        """Any change of nfs7-rocky.sh but in prep_net_verify loses its recordings."""
+        now, then = (rec.HERE / 'nfs7-rocky.sh').read_text(), rec.tool_shas()['nfs7-rocky.sh']
+        self.assertEqual(rec.rocky_sha(now), rec.sha(now))
+        probe = now.replace('sourceport=40000', 'sourceport=40001')
+        self.assertNotEqual(probe, now)
+        self.assertEqual(rec.rocky_sha(probe), rec.sha(probe))
+        for old, new in (('say "RESULT NOT PINNED"', 'say "NOT PINNED"'), ('\nprep_net() {', '\n\nprep_net() {')):
+            other = now.replace(old, new)
+            self.assertNotEqual(other, now)
+            self.assertEqual(rec.rocky_sha(other), then)
+        with self.assertRaises(AssertionError):
+            rec.rocky_sha(now.replace('\npin_check() {', '\npin_check() {\n\tprep_net_verify', 1))
+
     def test_every_command_is_recorded_or_listed(self):
         """A command with neither a recording nor a list entry fails, by name."""
         self.assertTrue(LIST.exists(), 'run with HFS_NFS7_WRITE_UNRECORDED=1 to write %s' % LIST)
