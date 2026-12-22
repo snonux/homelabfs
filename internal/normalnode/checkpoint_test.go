@@ -894,23 +894,23 @@ func TestCheckpointCloseEndsABarrierCapture(t *testing.T) {
 // runs out late ends no later hold.
 func TestCheckpointAdmissionBound(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		ended := 0
-		end := func() { ended++ }
+		var ended atomic.Int32
+		end := func() { ended.Add(1) }
 		open := openAfter(time.Second, end)
 		time.Sleep(time.Second - 1)
-		if synctest.Wait(); ended != 0 {
+		if synctest.Wait(); ended.Load() != 0 {
 			t.Fatal("opened early")
 		}
 		time.Sleep(time.Nanosecond)
-		if synctest.Wait(); ended != 1 {
+		if synctest.Wait(); ended.Load() != 1 {
 			t.Fatal("not opened by the bound")
 		}
-		if open(); ended != 1 {
+		if open(); ended.Load() != 1 {
 			t.Fatal("opened twice")
 		}
 		openAfter(time.Second, end)()
 		time.Sleep(2 * time.Second)
-		if synctest.Wait(); ended != 2 {
+		if synctest.Wait(); ended.Load() != 2 {
 			t.Fatal("opened again after the capture")
 		}
 	})
