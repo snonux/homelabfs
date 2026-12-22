@@ -21,7 +21,7 @@ clone, and one overlay.
 |---|---|
 | `go test -race`: csihost, csihostapi, csirecord, csidriver, daemoncli, nfsfront, nodemount, coord, secevent, `cmd/...` | ok |
 | `go test -race`, other importers: emergency, labrunner, normalnode, placement, recovery, replication/authz, runtimeprep, fencebroker | ok |
-| `go test -race`: controlledruntime, replication/simtest | RUNNING |
+| `go test -race`: controlledruntime, replication/simtest | ok |
 | `go build ./...`, linux and freebsd | clean |
 | `go vet` of the changed packages and `cmd/...`, linux and freebsd | clean |
 | `golangci-lint run` on the five changed packages | 0 issues |
@@ -148,5 +148,4 @@ slice 2, the command that provisions a claim.
 
 ## Verdict
 
-BLOCKED (B2, text only). The code of the fix passes, subject to the two runs
-marked RUNNING.
+BLOCKED (B2, text only). The code of the fix passes.
