@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -217,7 +218,7 @@ func TestOpenChecksTheParents(t *testing.T) {
 	if err := checkParent(filepath.Dir(installed), os.Getuid()); !errors.Is(err, ErrUnsafe) {
 		t.Errorf("world-writable parent: %v", err)
 	}
-	s, err := Open(installed)
+	s, err := Open(installed, layout(t))
 	if err == nil {
 		_ = s.Close()
 	}
@@ -437,7 +438,7 @@ func TestOpenSyncsWhatAKilledBrokerLeft(t *testing.T) {
 	_ = s.Close()
 	write(t, filepath.Join(dir, tempName), "half a rec")
 	var log []string
-	s, err := openWith(dir, os.Getuid(), func(f *os.File) error { log = append(log, f.Name()); return f.Sync() })
+	s, err := openWith(dir, os.Getuid(), layoutDirs, func(f *os.File) error { log = append(log, f.Name()); return f.Sync() })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -451,7 +452,7 @@ func TestOpenSyncsWhatAKilledBrokerLeft(t *testing.T) {
 		t.Errorf("temporary file: %v", err)
 	}
 	_ = s.Close()
-	if _, err := openWith(dir, os.Getuid(), func(*os.File) error { return errDisk }); !errors.Is(err, errDisk) {
+	if _, err := openWith(dir, os.Getuid(), layoutDirs, func(*os.File) error { return errDisk }); !errors.Is(err, errDisk) {
 		t.Fatalf("unsynced store opened: %v", err)
 	}
 }
@@ -526,7 +527,7 @@ func TestOpenChecksEveryParent(t *testing.T) {
 // directory and with it the lock.
 func TestDirectoriesCloseOnExec(t *testing.T) {
 	seen := 0
-	s, err := openWith(layout(t), os.Getuid(), func(f *os.File) error {
+	s, err := openWith(layout(t), os.Getuid(), layoutDirs, func(f *os.File) error {
 		seen++
 		if flags, err := unix.FcntlInt(f.Fd(), unix.F_GETFD, 0); err != nil || flags&unix.FD_CLOEXEC == 0 {
 			t.Errorf("%s: flags %x %v", f.Name(), flags, err)
@@ -542,13 +543,13 @@ func TestDirectoriesCloseOnExec(t *testing.T) {
 	}
 }
 
-// N2: only tests may skip the owner and parent checks of Open.
+// N2: only tests may skip the owner and parent checks or the copy.
 func TestOnlyTestsOpenUnprivileged(t *testing.T) {
 	const root = "../../.."
 	if _, err := os.Stat(root + "/go.mod"); err != nil {
 		t.Fatal(err)
 	}
-	files := 0
+	files, declared := 0, 0
 	for _, top := range []string{"cmd", "internal", "tools"} {
 		if err := filepath.WalkDir(filepath.Join(root, top), func(p string, _ os.DirEntry, err error) error {
 			if err != nil || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
@@ -556,22 +557,27 @@ func TestOnlyTestsOpenUnprivileged(t *testing.T) {
 			}
 			files++
 			b, err := os.ReadFile(p)
-			uses := bytes.Count(b, []byte("OpenUnprivileged"))
-			if strings.HasSuffix(p, "internal/fencebroker/filestore/store.go") {
-				uses -= 2 // its comment and its declaration
-			}
-			if uses != 0 {
-				t.Errorf("%s uses OpenUnprivileged", p)
+			own := strings.HasSuffix(filepath.Dir(p), "internal/fencebroker/filestore")
+			for line := range strings.Lines(string(b)) {
+				switch {
+				case !strings.Contains(line, "Unprivileged") || !own && !unprivileged.MatchString(line):
+				case own && strings.HasPrefix(line, "func "):
+					declared++
+				case !own || !strings.HasPrefix(line, "//"):
+					t.Errorf("%s: %s", p, line)
+				}
 			}
 			return err
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if files < 100 {
-		t.Fatalf("only %d files checked", files)
+	if files < 100 || declared != 3 {
+		t.Fatalf("%d files checked, %d declarations", files, declared)
 	}
 }
+
+var unprivileged = regexp.MustCompile(`(Open|OpenCopied|Read)Unprivileged\b`)
 
 // N4: a state alone means that its request was lost.
 func TestListRefusesAStateWithoutItsRequest(t *testing.T) {

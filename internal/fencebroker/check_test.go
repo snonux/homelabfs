@@ -274,3 +274,47 @@ func TestUnconfirmedGrantBorrowsNoConfirmation(t *testing.T) {
 		})
 	}
 }
+
+// The confirmation of an earlier grant says nothing about a later one that
+// was killed before its own audit record, even under the same names.
+func TestEarlierConfirmationIsNotReused(t *testing.T) {
+	launch := func(inc, l byte) codec.NodeLaunch {
+		return codec.NodeLaunch{Node: uid(0x20), Incarnation: uid(inc), Launch: uid(l)}
+	}
+	auth := record.Artifact{Kind: 6, ID: uid(0x77), Length: 512, SHA256: hashOf(1)}
+	a, b := launch(0xb0, 0xc0), launch(0xb1, 0xc1)
+	for name, c := range map[string]struct {
+		grants []codec.NodeLaunch
+		killed []bool
+	}{
+		"other incarnation":  {[]codec.NodeLaunch{a, launch(0xb1, 0xc0)}, []bool{false, true}},
+		"after another one":  {[]codec.NodeLaunch{a, b, a}, []bool{false, false, true}},
+		"after a killed one": {[]codec.NodeLaunch{a, b, a}, []bool{false, true, true}},
+		"the same once more": {[]codec.NodeLaunch{a, a}, []bool{false, true}},
+	} {
+		grants := c.grants
+		r := newRig(t)
+		mustComplete(t, r, encode(t, request(t, 0, 0x5a)))
+		last := len(grants) - 1
+		for i, l := range grants {
+			if c.killed[i] {
+				r.store.CrashAfter(1)
+			}
+			if err := r.b.AuthorizeRecoveryLaunch(t.Context(), uid(0x10), l, auth); (err != nil) != c.killed[i] {
+				t.Fatal(err)
+			}
+			if c.killed[i] {
+				r.restart()
+			}
+		}
+		if err := r.b.CheckLaunch(uid(0x10), grants[last]); !errors.Is(err, ErrInhibited) {
+			t.Errorf("%s, unconfirmed: %v", name, err)
+		}
+		if err := r.b.AuthorizeRecoveryLaunch(t.Context(), uid(0x10), grants[last], auth); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.b.CheckLaunch(uid(0x10), grants[last]); err != nil {
+			t.Errorf("%s, authorized again: %v", name, err)
+		}
+	}
+}
