@@ -276,6 +276,7 @@ type gcLeases struct {
 	archiveErr  error
 	onAcquire   func(ctx context.Context)
 	onVerify    func()
+	onRelease   func(ctx context.Context) error // set before the node starts
 	taken, held int
 }
 
@@ -336,7 +337,12 @@ func (l *gcLease) VerifyArchive(context.Context, record.OriginStream, uint64) er
 	return l.l.archiveErr
 }
 
-func (l *gcLease) Release() error {
+func (l *gcLease) Release(ctx context.Context) error {
+	if l.l.onRelease != nil {
+		if err := l.l.onRelease(ctx); err != nil {
+			return err // still held
+		}
+	}
 	l.l.mu.Lock()
 	defer l.l.mu.Unlock()
 	l.l.held--
@@ -726,6 +732,8 @@ func TestRetentionOffByDefaultAndRefusals(t *testing.T) {
 		"no journal":   func(c *ReplicationConfig) { c.Retention.Journal = record.UUID{} },
 		"no intents":   func(c *ReplicationConfig) { c.Retention.IntentDir = "" },
 		"negative":     func(c *ReplicationConfig) { c.Retention.Interval = -1 },
+		"no promises":  func(c *ReplicationConfig) { c.Promises = nil },
+		"no release":   func(c *ReplicationConfig) { c.Retention.ReleaseTimeout = -1 },
 	} {
 		cfg, _ := setup(t)
 		cfg.Replication = f.config(t)

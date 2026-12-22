@@ -18,8 +18,8 @@ the own-stream evidence were added by task fb5 (first slice of W3 slice 2).
 
 ## One pass
 
-`ReplicationConfig.Retention` (nil by default) needs `Enabled` and
-`Delivery`, and the delivery loop must hold the same stream. The loop shares
+`ReplicationConfig.Retention` (nil by default) needs `Enabled`, `Delivery` and
+`Promises`, and the delivery loop must hold the same stream. The loop shares
 that `OriginSource`; nobody may open a second one. Every `Interval` (default
 one minute) it:
 
@@ -62,11 +62,25 @@ its last unlink, the reopen and the release of the `RetentionLease`.
   change waits or runs. The canceled pass reports that the authority is
   changing. A later pass finishes the trim if the installed history still
   allows it; otherwise the partly trimmed journal stays as it is, and it opens.
-- **How long a change waits.** For the delivery pass the GC may be waiting for
-  (`PassTimeout`), one write or sync, and the reopen, which reads every retained
-  byte. There is no timeout: `Install` waits rather than change the authority
-  under a trim, and the old one stays installed meanwhile. I3 ends the wait
-  with its caller's context and has then changed nothing.
+- **How long a change waits.** For up to **two** delivery passes (`PassTimeout`
+  each): the canceled GC pass may be waiting for the sender's lock, and the
+  delivery loop can take that lock once more before the GC gets it. Then for the
+  file operation or publication in progress, the reopen, which reads every
+  retained byte, and `RetentionLease.Release`, at most `ReleaseTimeout`
+  (default 10 s) if it honors its context.
+- **What has no bound:** a write, sync or read that hangs in the disk, in the
+  reopen too, and a call that ignores its context (`Acquire`, `VerifyArchive`,
+  `Release`, `Exclusive`). `Install` has no timeout: it waits rather than change
+  the authority under a trim. `RetentionObservation.ChangesWaiting` counts the
+  changes that wait; one that stays shows the hang.
+- **Fencing does not wait.** A promise closes the old authority at once. That
+  is why `Retention` without `Promises` refuses the start: without the floor
+  only an `Install` ends the old authority, and it would stay permitted for the
+  whole wait. A hung pass still delays I3 at this node, and I3 goes to every
+  admitted node, so it can hold up a promotion. That costs availability, not
+  safety.
+- **A canceled wait changes nothing.** I3 ends the wait with its caller's
+  context.
 - **A canceled I3 never installs.** I3 waits for the participant's other
   requests, for the pass and for Replication's lock, and looks at its context
   again after each. `Answer` and V1 wait for a running I3, and so for its pass,
@@ -267,11 +281,12 @@ Safest defaults, taken without a question (AGENTS.md):
 ## Default path
 
 With `Retention` nil nothing is built, `Node.RetentionObservation` reports
-false and no goroutine starts. `Retention` without `Enabled`, or without a
-delivery loop holding the stream, refuses the start. `internal/daemoncli` is
+false and no goroutine starts. `Retention` without `Enabled`, without
+`Promises`, or without a delivery loop holding the stream, refuses the start. `internal/daemoncli` is
 unchanged. Default-visible code: a boolean and the anchor bound set when an
 `OriginSource` is opened, an uncontended mutex and counter in `Install`,
-`AttachReads` and I3, one attempt to sync `origin-spool-v3/` per open (it
+`AttachReads` and I3, with `Promises` set a hook per floor change that finds no
+pass, one attempt to sync `origin-spool-v3/` per open (it
 does not exist unless something was published), `Append` calling the same write through a parameter,
 the remnant's seal counted before a roll, and `Sender.derive` split in two
 (`input`, then `Derive`).
@@ -286,7 +301,8 @@ the remnant's seal counted before a roll, and `Sender.derive` split in two
 - `internal/normalnode/retention_authority_test.go`: an `Install` at every step
   of a trim and its reopen, live and with a crash; a successor between two
   unlinks; I3, `Install` and `AttachReads` against the lease.
-- `internal/normalnode/authority_wait_test.go`: canceled and late callers.
+- `internal/normalnode/authority_wait_test.go`: canceled and late callers, the
+  waiting change in the observation, and a `Release` that hangs.
 - `internal/normalnode/retention_promise_test.go`: a promise accepted inside
   every step of a trim and its reopen, live and with a crash, and while the
   evidence is gathered; the check before the first unlink on its own.

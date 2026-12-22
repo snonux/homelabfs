@@ -46,7 +46,7 @@ import (
 // sender and its catch-up loop) for one volume; it needs Enabled.
 //
 // Retention, nil by default, starts the retention GC of one stream the
-// delivery loop holds (task 105, W3); it needs Delivery.
+// delivery loop holds (task 105, W3); it needs Delivery and Promises.
 //
 // Readiness, nil by default, turns on readiness gating (R22): the node then
 // serves the installed closure only while its reported status is
