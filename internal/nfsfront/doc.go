@@ -12,4 +12,8 @@
 // the write and a FileDurability sync. File handles hold the stable ObjectID,
 // so they survive restarts. The ONC RPC and XDR code is our own; the reasons
 // are in docs/NFS1-result.md.
+//
+// A Server can export a read-only or subtree view of the volume, and a
+// ViewSet runs one Server per view (task oa5, view.go). Both are unused by
+// the daemon; the zero View is the whole volume, read-write.
 package nfsfront

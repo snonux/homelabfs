@@ -10,9 +10,9 @@
 > more. This summary is not normative; the text below decides.
 
 Status: task `ur3`, reworked 2026-12-22 for the [local NFS guest path](../NFS-guest-path.md)
-from the 9p draft of 2026-12-13 (`SN26`). **Unimplemented**, except the durable
-records and the claim store ([Record bytes](#record-bytes-and-claim-steps),
-task `qa5`), which nothing calls yet. The choices in
+from the 9p draft of 2026-12-13 (`SN26`). **Not in use.** Two parts exist and
+nothing calls them: the node's mount library (`internal/nodemount`, task `ua5`)
+and the host's [records and claims](#record-bytes-and-claim-steps) (task `qa5`). The choices in
 [Decisions](#decisions) are the defaults in force under Paul's standing rule;
 he may override each. Nothing here grants an installation, a listener, a
 credential, a VM window, a fence enrollment or a lab run. Scope is disposable
@@ -87,7 +87,7 @@ one guest, have no shared lock.
 | CSI mode | Meaning here | Status |
 |---|---|---|
 | `SINGLE_NODE_WRITER` / `SINGLE_NODE_MULTI_WRITER` (RWO) | Writers on one worker at a time; pods there share one staged mount and its locks | Default (D1) |
-| `MULTI_NODE_READER_ONLY` (ROX) | RO views published on several workers, each from its own colocated host | Default (D1), refused until the host enforces RO per view ([exports](#one-export-per-view)) |
+| `MULTI_NODE_READER_ONLY` (ROX) | RO views published on several workers, each from its own colocated host | Default (D1), refused until the daemon serves RO views ([exports](#one-export-per-view)) |
 | `MULTI_NODE_MULTI_WRITER` (RWX) | Writers on several workers at once, each through its own colocated host as origin O | Refused (D1) |
 
 Any other mode is refused with `INVALID_ARGUMENT`.
@@ -121,8 +121,23 @@ What each side can prove:
 | Fact | Who proves it | How |
 |---|---|---|
 | No successful reply leaves under the old authority | Host | The view's front-end `Revoke` returns nil, which is `Quiesced()` ([NFS4](../NFS4-result.md)). `ErrNotClosed`, a timeout or a dead socket is not a close |
-| The guest holds no mount of the view | Node service, trusted like the guest kernel | A normal umount returned success, **and** no mount namespace in the guest lists the source any more (every `/proc/<pid>/mountinfo`) |
+| The guest holds no mount of the view | Node service, trusted like the guest kernel | A normal umount returned success, **and** no mount namespace in the guest lists the view's source and port any more (`mountinfo` of every task), **and** `/proc/fs/nfsfs/volumes` has no row for them ([why](#proof-that-a-view-is-gone)) |
 | The guest's page cache is empty | Nobody | Outside the guarantee while the mount exists |
+
+<a id="proof-that-a-view-is-gone"></a>**Proof that a view is gone.** Two corrections
+from the implementation (`ua5`, 2026-12-22):
+
+- The source alone (`<address>:/`) is the same for every view of one host. The
+  port, which `mountinfo` shows as `port=P`, tells them apart. An entry of
+  that source without a port counts as a match.
+- **A umount can return success while the guest still has data to write.** On
+  Linux 6.8 a page dirtied through a mapping after the last close kept the
+  NFS superblock alive: no namespace listed the mount, and the WRITE reached
+  the server only later. Revoking the export at that point loses the page. So
+  the superblock must be gone too. While it is not, the unmount is
+  unfinished: `UNAVAILABLE`, reason `superblock-alive`. A new stage of the
+  view waits for it as well, because it would share that superblock. Not yet
+  seen on Rocky's 5.14 kernel; the check is the same there.
 
 The front-end close is enough for a **HomelabFS authority transition**
 ([Takeover P6](Takeover/08-rc01-close-and-notes.md#per-domain-close-handshake-p6)):
@@ -203,30 +218,49 @@ view confines lookups (`..` included) and handles to its subtree. The guest's
 `ro` mount flag is set too, but is never the enforcement: the canary mapping
 requires RO ["at publication and for every mutation"](../Canary-volumes.md#views-and-complete-placement-constraints).
 
-Today's front end has one export, `/`, always the RW volume root. Until view
-enforcement exists, the host **refuses every view that is RO or a subtree**
-with reason `view-enforcement-missing` (D8). Of the canary mapping only
+The front end can enforce this since task `oa5` (`internal/nfsfront`:
+`Config.View`, `ViewSet`), exactly as follows:
+
+- **RO.** SETATTR, WRITE, CREATE, MKDIR, SYMLINK, MKNOD, REMOVE, RMDIR, RENAME,
+  LINK and also COMMIT answer `NFS3ERR_ROFS`, whatever their arguments; ACCESS
+  offers no write. A view that is not serving answers JUKEBOX or IO first.
+- **Subtree.** The subtree's directory is the export's `/` and its own `..`. A
+  handle of an object that is not below it at the time of the call answers
+  `NFS3ERR_STALE`, for uid 0 too. The check follows moves made through other
+  views and needs no state from before a restart. A handle from outside costs
+  one search of the subtree. FSSTAT reports the whole volume.
+- **Subtree identity.** The view is bound to the directory's object, not its
+  path. The host resolves the canary mapping's path once, at `Stage`; a renamed
+  directory stays exported, a deleted one answers STALE.
+
+The daemon does not use it yet: `nfs-serve` has one export, `/`, always the RW
+volume root. Until it serves views, the host **refuses every view that is RO
+or a subtree** with reason `view-enforcement-missing` (D8). Of the canary mapping only
 `music-writer`, `music-state`, `sync-config`, `sync-data` and `video-rw` can
 be published then; P2, the P1 reader and the P4 alias cannot.
 
 ### Mount options
 
 `vers=3,proto=tcp,port=P,mountport=P,mountproto=tcp,nolock,hard,timeo=600,retrans=2`,
-source `<host-only address of f<n>>:/`, plus the cache options that NFS6
-(`955`) fixes. These are cluster configuration, not PV or StorageClass
+source `<host-only address of f<n>>:/`, plus NFS6's cache options
+`actimeo=1,lookupcache=positive` ([result](../NFS6-result.md)). These are cluster configuration, not PV or StorageClass
 `mountOptions`: a PV that names mount options is refused, so no PV can ask for
 `soft`, `noresvport` or another server. `P` and the address come from the host
 API. The guest uses the stock kernel and stock `nfs-utils`; rpcbind and
 rpc.statd are not needed.
 
 The mount is made in the guest's root mount namespace, so it does not depend
-on the driver pod's lifetime. A driver restart changes no mount.
+on the driver pod's lifetime. A driver restart changes no mount. The process
+that mounts must be in the guest's root mount and network namespaces and its
+initial PID namespace: otherwise `/proc` shows only some of the guest's
+mounts and superblocks. The library refuses to start anywhere else.
 
 ### Steps of `NodeStageVolume`
 
 1. Ask the host for ServingReady and the view's `Status`. Not ready:
    `UNAVAILABLE`, nothing done.
-2. Prove that no older mount of this view exists in the guest. One that
+2. Prove that no older mount of this view exists in the guest, by
+   [source, port and superblock](#proof-that-a-view-is-gone). One that
    matches the current stage record in every point of step 5 is reused
    (idempotent). Any other mount of the view goes through the umount rule
    first; if it stays, `UNAVAILABLE`.
@@ -237,7 +271,10 @@ on the driver pod's lifetime. A driver restart changes no mount.
 4. Sync the node's own record of `s`, then run `mount` as one tracked child. A
    mount attempt can block if serving stops meanwhile. After its deadline the
    call returns `DEADLINE_EXCEEDED`; the child is not killed, and a repeated
-   call joins it instead of starting a second one.
+   call joins it instead of starting a second one, also after a driver restart
+   (the child holds a file lock that the next driver finds). A mount that
+   failed, or was refused in step 5 and is gone, may be tried again under
+   the same `s`, with corrected parameters from the host.
 5. **Verify identity**: filesystem type `nfs`, source, port and options as
    requested, a device number different from the parent's, and a root inode
    number equal to the host's `fileid`. A mismatch is unmounted by the umount
@@ -303,7 +340,8 @@ always know how the server stopped, but it reports such a wait as a defect
 allowance in G8 also has two open conditions (`hard` on Rocky 5.14, no data
 loss); if they fail, this section changes with G8.
 
-`NodeUnstageVolume` order: normal umount (done already if nothing is mounted), the mount-namespace check, then
+`NodeUnstageVolume` order: normal umount (done already if nothing is mounted), the
+[mount-namespace and superblock check](#proof-that-a-view-is-gone), then
 `Unstage(s)` at the host, which revokes the front end, waits for nil, retires
 `s` and only then releases the claim. The export stops answering last, never
 before the umount.
@@ -338,6 +376,8 @@ host allocates `g` when it durably records `P` under the current `s`.
 
 The bytes and the order of the steps are in
 [Record bytes and claim steps](#record-bytes-and-claim-steps).
+The node's own records are JSON files, one per target and generation
+(`internal/nodemount`, format 1).
 
 ## Multi-volume pods (K05, gv3 P2)
 
@@ -360,7 +400,8 @@ Kubernetes starts no container until every volume of the pod is published, so:
   by the fixture, mode 0555, owned by root, and listed in the parent PV's
   attributes. A missing one refuses the parent's publication.
 
-P2 is blocked today on two counts: it needs RO and subtree views (D8), and
+P2 is blocked today on two counts: it needs RO and subtree views, which the
+daemon does not serve yet (D8), and
 its `player-music` and `player-sync` read UUIDs that P1 and P3 write (D7).
 
 The same-owner requirement for dependent sets ([Volumes](Volumes.md#proposed-initial-sharing-policy-and-the-five-patterns))
@@ -376,7 +417,7 @@ node service asks its host, which finds the claim held by X. One of two routes
 must complete:
 
 1. **Cooperative release.** X's node service unmounted normally and found no
-   mount in any namespace; X's host revoked the view's front end (nil), retired
+   mount in any namespace and no superblock of it; X's host revoked the view's front end (nil), retired
    `s` and released the claim. This is ordinary `NodeUnstageVolume`. X's
    guest kernel is trusted for its part, as AUTH_SYS already trusts it. Host-side
    revocation alone is not a release. HomelabFS's own mounted-domain close
@@ -525,19 +566,35 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 | D5 | Moving RWO off a worker that does not cooperate | (a) Not possible on shared hosts; stays blocked | (b) Design a guest-plus-host fence: the only way to complete K02, but needs a mechanism, inventory, approval and evidence, and may stop Rocky. (c) Accept host-side revocation as the fence: it proves that X's guest gets no later successful write, but its processes and cached reads go on, and the plan requires a clean unmount or a fence |
 | D6 | Who submits a fence for a CSI move | Only the HomelabFS recovery controller; CSI asks through the host API | A broker principal for the CSI controller: gives a Deployment fencing authority, and it cannot bind the request's fields |
 | D7 | RO mounts while another mount holds the UUID RW | Refused | Allow with a stated staleness bound: matches the plan; reconsider when `955` has measured it and D8 is built |
-| D8 | RO and subtree views | Refused until the front end enforces them, one listener per view | Guest `ro` flag and guest bind of a subtree: enforced only by the guest. One export for all views: NFS calls name no view, so the host could not tell an RO view's mutation from an RW view's |
+| D8 | RO and subtree views | Refused until the daemon serves them with the front end's enforcement (built in `oa5`), one listener per view | Guest `ro` flag and guest bind of a subtree: enforced only by the guest. One export for all views: NFS calls name no view, so the host could not tell an RO view's mutation from an RW view's |
 
 ## Open
 
-- Front-end work that this needs and that does not exist: several listeners
-  per daemon, an authority per view, RO and subtree enforcement (D8), a final
+- Front-end work that this needs and that does not exist: the daemon serving
+  a `ViewSet` (D8; one listener and authority per view, with
+  `ViewSet.Holds` as the reclamation policy's reference check), a final
   refusal per view rather than per volume, and claim-gated admission.
 - The host API. It is the first caller of the
   [records](#record-bytes-and-claim-steps) and must provision each volume's claim.
 - Removing an unproven stage from a claim after a fence, and the operator's way
   out of a claim that contradicts the host's records.
 - RO stages in the claim store, needed before D8 is lifted.
+- **A late page can take about 30 s.** After a umount returned, Linux may leave
+  a page dirtied through a mapping to its periodic writeback (measured: 28.8 s
+  on 7.3.4). `NodeUnstageVolume` then answers `superblock-alive` and succeeds on
+  a later call. Flushing before the umount would shorten this, but can block.
+- **Pod stop kills children.** The library never kills a mount or umount
+  child, but a container runtime kills every process of a stopped pod. The
+  driver's packaging must start it, or its children, outside the pod's cgroup.
+- The front end does not report its root `fileid`, which `Stage` must return.
+- Retired node records are never deleted; a retention rule is needed before
+  long use.
+- A revoked view keeps its service references (lookups and cached handles)
+  until its next grant or the daemon's exit, because nothing reaches the
+  service while it is revoked. `Unstage` needs a way to drop them, or they
+  count against the volume's limits and keep unlinked files' space.
 - Who keeps a refuse-all server up when the daemon is gone.
-- NFS6 (`955`): cache options and the staleness bound. NFS8 (`b55`): G7
+- NFS6 (`955`) measured about 1 s of staleness on one host; D7 can be
+  reconsidered once D8 is built. NFS8 (`b55`): G7
   (SELinux), G8 and G10 on Rocky's kernel.
 - A positive proof that an old Rocky launch ended, for K01 and D5.
