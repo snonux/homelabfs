@@ -17,13 +17,16 @@
 > mount from the HomelabFS daemon on the guest's own FreeBSD host, with the
 > stock Rocky kernel ([plan](NFS-guest-path.md)). 9p, the custom kernel and
 > zq3 are frozen; zq3 is superseded, not passed (best run r40). Text marked
-> *Historical (9p)* describes the frozen path and stays as record. Nothing on the
-> NFS path is implemented or tested yet.
+> *Historical (9p)* describes the frozen path and stays as record. The NFS front
+> end is tested off the lab only; the CSI driver, its host API and RO or subtree
+> exports do not exist yet. Publication follows the [CSI spec](spec/CSI.md)
+> (task `za5`).
 
 For S, the guest reaches the volume over a local NFS mount from its own host's
-HomelabFS daemon instead of a 9p share. The `share_tag` field below is
-*historical (9p)*. The NFS export path and mount fields that replace it are
-open, see [NFS-guest-path.md](NFS-guest-path.md) (NFS5, NFS7). The export must
+HomelabFS daemon instead of a 9p share. Each (volume, view) has its own export,
+one address and port with source path `/`, and its own guest mount
+([CSI](spec/CSI.md#one-export-per-view)). The host reports address and port; the
+mount options are cluster configuration, never PV fields. An export must
 not collide with f0's production NFS exports, ports or addresses.
 
 ## Status and boundary
@@ -102,18 +105,18 @@ volumes: # seven entries, one for each label above
 publication: # S only; N has no Kubernetes objects or 9p shares/NFS exports
   pvc: hfs-K-VIEW
   pv: hfs-K-VIEW
-  volume_handle: V(label)
+  volume_handle: [V(label), VIEW]  # UUID + view ID; string encoding still open
   claim_view: [V(label), RELATIVE_SUBTREE, ro-or-rw]
-  share_tag: hfs-FIRST12(K)-FIRST8(V(label))  # historical (9p); NFS field open
-  guest_mount: /var/tmp/hfs-run-K/volumes/V(label)
+  nfs_export: ADDRESS:PORT  # one per (volume, view), from the host; replaces the 9p share_tag
+  guest_mount: /var/tmp/hfs-run-K/volumes/V(label)/VIEW  # one per (volume, view)
 ```
 
 `VIEW` is a unique view ID from the mapping, not another volume UUID. The
 proposed Kubernetes namespace is `hfs-K`; cluster-scoped PV names include the
-same full `K`. Names, labels, share tags and object UIDs are recorded explicitly,
-including a `homelabfs-run=K` label where supported. Check resulting name/tag
-syntax and transport length limits before approval; a truncated share tag must
-still be collision-free and map to the full UUID in the manifest. No production
+same full `K`. Names, labels, export endpoints and object UIDs are recorded explicitly,
+including a `homelabfs-run=K` label where supported. Check resulting name
+syntax and length limits before approval; each export endpoint must be
+collision-free and map to the full UUID and view in the manifest. No production
 StorageClass or existing claim is substituted. Native N leaves all S-only fields
 unallocated; S must resolve actual host/guest export paths before admission.
 
@@ -182,12 +185,19 @@ not inferred from the fixture client's intended behavior.
 
 | Pattern / client | View IDs → `(label, subtree, access)` → client path | Placement and verdict |
 |---|---|---|
-| P1 reader | `music-reader` → `(music, ., RO)` → `/music` | Same active owner as P1 writer; current reads never use a passive replica |
+| P1 reader | `music-reader` → `(music, ., RO)` → `/music` | ServingReady at the client's colocated host; no common owner with the P1 writer needed. Refused for now (D7, D8 below) |
 | P1 artwork writer | `music-writer` → `(music, ., RW)` → `/music`; `music-state` → `(music-state, ., RW)` → `/state` | Serialize writers; music and state must both be ready before publication |
-| P2 Player-like reader/writer | `player-data` → `(player-private, data, RW)` → `/data`; `player-media` → `(player-private, media, RW)` → `/media`; `player-thumbnails` → `(player-private, thumbnails, RW)` → `/thumbnails`; `player-music` → `(music, ., RO)` → `/media/music`; `player-sync` → `(sync-data, Camera/Irregular Ninja, RO)` → `/media/sync`; `player-libraries` → `(player-libraries, ., RO)` → `/media/libraries` | Publish the entire set together, including the nested RO mounts over reserved empty mountpoints; no access to an empty underlying mountpoint while gated |
-| P3 updater | `sync-config` → `(sync-config, ., RW)` → `/config`; `sync-data` → `(sync-data, ., RW)` → `/data` | Same owner as P2; the P2 subtree is a view of this UUID, never another data root |
-| P4 alias client | `video-rw` → `(video, ., RW)` → `/external-videos-rw`; `video-ro` → `(video, ., RO)` → `/external-videos-ro` | Both claims use the same UUID, history, owner and epoch; one data charge, no copies |
+| P2 Player-like reader/writer | `player-data` → `(player-private, data, RW)` → `/data`; `player-media` → `(player-private, media, RW)` → `/media`; `player-thumbnails` → `(player-private, thumbnails, RW)` → `/thumbnails`; `player-music` → `(music, ., RO)` → `/media/music`; `player-sync` → `(sync-data, Camera/Irregular Ninja, RO)` → `/media/sync`; `player-libraries` → `(player-libraries, ., RO)` → `/media/libraries` | Publish the entire set together, including the nested RO mounts over reserved empty mountpoints; no access to an empty underlying mountpoint while gated. Refused for now (D7, D8 below) |
+| P3 updater | `sync-config` → `(sync-config, ., RW)` → `/config`; `sync-data` → `(sync-data, ., RW)` → `/data` | Both ServingReady at the client's colocated host; no common owner with P2 needed. The P2 subtree is a view of this UUID, never another data root |
+| P4 alias client | `video-rw` → `(video, ., RW)` → `/external-videos-rw`; `video-ro` → `(video, ., RO)` → `/external-videos-ro` | Both claims use the same UUID, history and epoch; one data charge, no copies. `video-ro` is refused for now (D7, D8 below) |
 | P5 generator/updater request | Rejected request ID `hfs-K-p5-parent`; requested parent `/tree` with source `syncthing/data/Camera/Irregular Ninja`, `shuriken.sh/incoming/pictures -> ../../syncthing/data/Camera/Irregular Ninja`, and output `shuriken.sh/site/dist` | **Unsupported/rejected as specified**: no canonical tree/output UUID, backing root, share, mount, PV or PVC is allocated or published |
+
+For S, the [CSI decisions](spec/CSI.md#decisions) limit what can be published
+today. RO and subtree views are refused until the front end enforces them (D8).
+An RO mount is also refused while any other mount holds the same UUID RW, in the
+same guest too (D7). So only `music-writer`, `music-state`, `sync-config`,
+`sync-data` and `video-rw` can be published; the P1 reader, P2 and the P4 RO
+alias stay blocked.
 
 P2's nested client mounts are a complete mount set over explicitly reserved
 paths. They do not expose an administrative parent or permit an application to
@@ -196,27 +206,28 @@ adapter/transport cannot enforce nested RO views and complete gating. In
 particular, separate independent source/output mounts cannot pass P5's relative
 parent-layout oracle, even if a client can manually access both.
 
-The transitive placement closure **A** contains six UUIDs: `music`,
+The initial placement group **A** contains six UUIDs: `music`,
 `music-state`, `player-private`, `player-libraries`, `sync-config`, `sync-data`,
 and all P1/P2/P3 clients. Its initial native owner target is `hfs-test0`, with
-`hfs-test1` synchronous and `hfs-test2` asynchronous. All six must have recovered
-authoritative prefixes, valid individual ownership/epoch, fresh local state and
-a ready synchronous partner before any dependent client is published. The
-pin is an initial fixture choice, not a permanent topology requirement or one
-merged replication group. A later approved owner transfer gates all affected
-clients and coordinates the complete closure; moving one volume and leaving
-incompatible active clients is forbidden.
+`hfs-test1` synchronous and `hfs-test2` asynchronous. A client is published only
+when every volume that it needs is ServingReady at its own colocated host; volumes
+that only other clients need do not hold it back. The common owner is an initial
+fixture choice for locality, not a publication precondition
+([D3](spec/CSI.md#decisions)), a permanent topology requirement or one
+merged replication group. A later owner transfer gates I/O on the volume that
+moves; it needs no move of the other volumes or of any client, because these
+fixtures use no cross-volume transactions.
 
-Closure **B** is the video UUID and both P4 aliases. Its initial native owner is
+Group **B** is the video UUID and both P4 aliases. Its initial native owner is
 `hfs-test1`, synchronous `hfs-test2`, asynchronous `hfs-test0`. It can be placed
-independently of A. Every UUID has a replica on all three targets; neither
-nonowner supplies current workload reads. Target names must be resolved to
+independently of A. Every UUID has a replica on all three targets; a target
+supplies workload reads only while the volume is ServingReady there. Target names must be resolved to
 actual admitted node identities before execution; this document invents none.
 
 N uses direct FUSE inside the three prepared guests, with clients on each
-closure's owner. No Kubernetes, Rocky, 9p or NFS is part of N. The prospective S
+group's initial owner as a fixture choice. No Kubernetes, Rocky, 9p or NFS is part of N. The prospective S
 placement is A on f0/r0 (sync f1, async f2), B on f1/r1 (sync f2, async f0),
-subject to a later exact export/share/guest path manifest and admission. **S
+subject to a later exact export/guest path manifest and admission. **S
 remains not admitted** under the conservative RAM budget. *Historical (9p):* its recorded
 guest kernels lack required 9p support; the NFS path needs no added module, and
 whether those kernels pass the NFS guest gate is untested. R is a separate, presently not-admitted
@@ -251,9 +262,9 @@ ownership/mode mutation and its expected result belongs in the external ledger.
 
 | Case | Required result before/after operation |
 |---|---|
-| P1/P3/P2 split owners, stale replica, missing share/subdirectory or incomplete view set | Keep the whole affected publication unavailable, with the exact placement/readiness reason; no partial client or fallback data |
-| P4 separate UUIDs or owners for RW/RO aliases | Reject configuration/publication without allocating another history; unsupported enforcement blocks the full alias fixture |
-| P5 parent aggregation, independent overlapping roots or cross-owner symlink traversal | Explicit unsupported-publication result before allocation; no usable parent/child mount set |
+| P1/P3/P2 required volume not ServingReady at the client's colocated host, stale replica, missing export/subdirectory or incomplete view set | Keep the whole affected publication unavailable, with the exact readiness reason; split preferred owners alone are no reason to refuse; no partial client or fallback data |
+| P4 separate UUIDs or histories for RW/RO aliases | Reject configuration/publication without allocating another history; unsupported enforcement blocks the full alias fixture |
+| P5 parent aggregation, independent overlapping roots or symlink traversal that needs the aggregated parent | Explicit unsupported-publication result before allocation; no usable parent/child mount set |
 | Malformed/escaping subtree, duplicate/ancestor root, registry collision or unknown ownership | Reject admission/publication without effects; do not adopt the existing resource |
 | RO create/write/rename/unlink and denied Unix traversal/read/write | Record exact permission/RO error and unchanged namespace/content; a timeout is not proof of correct rejection |
 | Ordinary cross-volume rename/replacement/hard link | `EXDEV`, with both namespaces unchanged; no copy-and-delete fallback |
@@ -359,7 +370,7 @@ copy or an exhaustive file scan. If the registry/ownership inventory is missing,
 incomplete, stale or cannot represent a proposed alias, fail closed.
 
 1. Resolve actual target identities and approved empty lab roots. Compare every
-   run/volume UUID, group/history identity, name, view, share tag, namespace,
+   run/volume UUID, group/history identity, name, view, export endpoint, namespace,
    PV/PVC name/UID and volume handle with production, retained and other-run
    entries. Reject collision with any existing or retired identity. For an
    idempotent same-run retry, require the same approved plan/hash and exact

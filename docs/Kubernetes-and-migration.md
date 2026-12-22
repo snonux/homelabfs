@@ -18,7 +18,7 @@ Desired recovery flow:
 4. Only then does publication complete, generation-scoped and idempotent, and the replacement pod gain access to the same volume identity and contents at its normal mount path.
 5. A returning former owner rejoins RECOVERING and catches up without reclaiming the workload or preferred ownership.
 
-Recommended integration target: a CSI driver coordinating volume publication with the HomelabFS daemons. The [CSI spec](spec/CSI.md) (draft, owner decisions pending) defines the controller and node roles, access modes, the colocated-host publication API, generation-scoped publish/unpublish, multi-volume pods and K01–K05 restart handling. The node component runs in the Linux worker, while data stays on its colocated FreeBSD host; the guest filesystem transport is virtio-9p. Existing hostPath-backed PVs alone provide neither readiness gating nor fencing.
+Recommended integration target: a CSI driver coordinating volume publication with the HomelabFS daemons. The [CSI spec](spec/CSI.md) (draft, unimplemented; its decisions D1–D8 are defaults in force) defines the controller and node roles, access modes, the colocated-host publication API, generation-scoped publish/unpublish, multi-volume pods and K01–K05 restart handling. The node component runs in the Linux worker, while data stays on its colocated FreeBSD host; the guest filesystem transport is the [local NFS mount](NFS-guest-path.md), one export and one staged mount per (volume, view). Existing hostPath-backed PVs alone provide neither readiness gating nor fencing.
 
 Failover means automatic workload restart with the same persistent data, not migration of a running process, its memory, or its open file descriptors. Kubernetes detection/rescheduling, storage recovery, and application startup all contribute to interruption.
 
@@ -32,7 +32,7 @@ Partner roles (memory recipient M and replica partner B) are relative to A and t
 
 The f3s workloads run in Rocky Linux bhyve guests r0/r1/r2 on FreeBSD f0/f1/f2. Existing persistent paths are predominantly hostPath PVs below `/data/nfs/k3svolumes`, backed by NFS. A FreeBSD FUSE mount alone is not visible inside the guests.
 
-Selected transport since 2026-12-17: the colocated Rocky guest mounts HomelabFS over a host-only NFS connection, served by the HomelabFS daemon on its own FreeBSD host ([plan](NFS-guest-path.md)). It replaces virtio-9p. Kubernetes publishes workload directories from that mount only after the colocated host reports ServingReady; publication never requests ownership. The existing CARP-backed remote NFS path is not the intended HomelabFS data path. Exporting raw ZFS backing directories would bypass coordination and is forbidden. Pass the NFS guest gate before deploying workloads.
+Selected transport since 2026-12-17: the colocated Rocky guest mounts HomelabFS over a host-only NFS connection, served by the HomelabFS daemon on its own FreeBSD host ([plan](NFS-guest-path.md)). It replaces virtio-9p. Kubernetes publishes each view from its own staged mount only after the colocated host reports ServingReady; publication never requests ownership. The existing CARP-backed remote NFS path is not the intended HomelabFS data path. Exporting raw ZFS backing directories would bypass coordination and is forbidden. Pass the NFS guest gate before deploying workloads.
 
 Compatibility testing must cover the full path from a Linux pod through the guest transport to HomelabFS and ZFS, including credentials, locks, caching, sync, and workload rescheduling. Existing ReadWriteOnce hostPath declarations are not a replacement for storage-level fencing. Keep k3s and HomelabFS coordination storage independently bootstrappable.
 
@@ -47,8 +47,10 @@ Use selected f3s workload patterns to design synthetic fixtures, not to map or
 move production data. Examples include a shared music reader/writer group,
 Player-like multi-volume readers, aliases to one video directory, and nested
 parent/child namespaces. Define supported placement or explicit rejection for
-each fixture. Test same-owner co-location and multi-volume publication without
-exposing passive replicas as current read-only copies. Remote earth access is
+each fixture. Test multi-volume publication with every member ServingReady at
+the pod's colocated host; a common owner is not required
+([CSI decision D3](spec/CSI.md#decisions)). Never expose a replica that is not
+ServingReady as a current read-only copy. Remote earth access is
 context for future design, not a required replacement service in this project.
 
 Create fresh canary PVs/PVCs, test pods, namespaces or labels, volume UUIDs,
