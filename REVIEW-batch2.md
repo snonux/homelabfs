@@ -17,7 +17,7 @@ temporary; the steps below are enough to write them again.
 | `go test -race -count=1` of `nodemount`, `nfsfront`, `csirecord`, `daemoncli` | all pass (4 s, 227 s, 41 s, 29 s) |
 | `GOOS=freebsd go build ./...`, `gofmt -l internal` | clean |
 | `golangci-lint` of the three packages | 7 `errcheck` reports, all in `nfsfront/budget_exhaustion_test.go` and `deadline_test.go`, which these tasks did not touch |
-| `tools/docs`: README size, doc size (also `--base e078dd98^1`), index, links `--live`, its own tests | all pass |
+| `tools/docs`: README size, doc size (also `--base e078dd98^1`), index, links `--live`, its own tests | all pass on `b85afb6c`. On this branch `doc_index.py check` fails for this report alone: it is not indexed, because it is dropped at merge |
 | `test_nfs7_tools` (all classes), `test_nfs7_chain`, `test_nfs7_stepdry` | all pass |
 | `TestRealNFSMount` | **not run**: this machine has no NFS client. The kernel's option forms are checked only against the recorded mountinfo line |
 
