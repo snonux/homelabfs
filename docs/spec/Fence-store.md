@@ -57,8 +57,12 @@ These are manual incidents, with no stop, no result and no launch:
 - the stored ordinal is below that of an operation (checked for requests).
 
 While an operation is open no launch of its VM starts, and a recovery grant
-counts only with its audit record, which must be the newest grant record of that
-VM and name the launch and the incarnation. Two losses stay unnoticed: the newest audit
+counts only with its own audit record. That is the newest grant record of the VM,
+and its detail reads `grant N launch UUID incarnation UUID` with the values of
+the tombstone. N is the grant's number, the revision less the number of revoked
+launches; a later revocation does not change it. The number and the incarnation
+are new with lb5. No store was ever installed, so none holds an older detail and
+nothing converts one. Two losses stay unnoticed: the newest audit
 record, whose number is then used again, and the newest write of a broker
 killed before its next one, on which nothing had relied yet. Losing every
 record of an operation, or restoring the whole store, shows only against the
@@ -95,15 +99,20 @@ both are readable and equal.
 **No automatic repair (decision).** A kill between the two writes also leaves a
 difference, one revision wide, on which nothing relied. The broker could finish
 that write by itself. It does not: an old copy must never look normal, so this
-too is an incident. `InspectCopy` recognises exactly this trace as
-"interrupted", and the runbook says how to finish it by hand. The price is a
+too is an incident. `InspectCopy` calls it "interrupted" when the copy is exactly
+one revision behind, is a predecessor of the store's tombstone, and no record
+relies on the newest revision. An operation relies on it when it holds that
+revision; a confirmed grant does only if the newest revision is that grant and
+not a revocation after it. Then the runbook says how to finish it by hand. The price is a
 manual step after a kill in that short window.
 
 **Limit.** The copy holds tombstones only. A store put back to a moment after
 the VM's newest tombstone is not noticed. That allows no launch and no guard that
 was not allowed before, because every revocation and grant is a new tombstone.
-But an operation can then run again with fresh stop attempts, and an action
-ordinal can be given out twice. Losing store and copy together is not noticed
+But an operation can then run again with fresh stop attempts and get a second,
+different attestation, and an action ordinal can be given out twice. Both
+attestations are true and bind the same guard. **Nobody may use the ordinal for
+order or against replay.** Losing store and copy together is not noticed
 either.
 
 `filestore.Open` takes both directories; only tests can open a store without a
@@ -120,12 +129,20 @@ guard and the takeover side.
   everything until two reads in a row are equal. The broker never puts a record
   back to an earlier content, so nothing changed between them.
 - It tries 20 times, 10 ms apart. Then a store that kept changing is an error,
-  and a store and copy that still differ are an incident.
+  and a store and copy that still differ are an incident. That is about 190 ms:
+  a copy whose sync takes longer looks the same. So this incident counts only
+  if it is still there with the broker stopped. Until then it refuses.
 - All checks on owners, modes, paths, allowlist and copy are those of `Open`.
 
 **Limit.** The answer is as old as the read, and its newest record may not be
-durable yet. A process that acts on it must keep the broker from writing
-meanwhile; the launch guard slice has to define how.
+durable yet. A process that acts on it must keep the broker from writing from
+before the read until it has acted; the launch guard slice has to define how.
+
+**Permission.** Only nil from `PermitLaunch` permits a launch; the broker's
+`CheckLaunch` is the same function. It demands a VM of the allowlist and a launch
+of that VM's node, records that agree, no open operation, and either no
+tombstone or the newest confirmed grant for exactly that launch. A readable
+guard (`ReadGuard`) or agreeing records (`CheckRecords`) permit nothing.
 
 ## Installation check
 

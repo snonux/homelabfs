@@ -23,7 +23,8 @@ func TombstonePath(vm record.UUID) string { return guardPath(vm) }
 // revision; with ErrCorrupt when a record does not decode or belongs
 // elsewhere; and with ErrInhibited when the tombstone does not revoke launch.
 // A store put back as a whole contradicts only its external copy, so s should
-// be a filestore.Read result.
+// be a filestore.Read result. A guard that can be read permits no launch: that
+// is PermitLaunch.
 func ReadGuard(s Reader, vm record.UUID, launch codec.NodeLaunch) (codec.GuardBinding, error) {
 	v, err := checkVM(s, vm)
 	if err != nil {

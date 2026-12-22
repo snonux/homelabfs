@@ -145,8 +145,8 @@ func (c *copiedStore) Put(name string, data []byte) error {
 
 // ErrInterrupted: the store holds a tombstone one revision newer than the
 // copy, and no record relies on it. A kill between the two writes leaves
-// this. It always comes with ErrIncident; docs/lab/Fence-store.md says how to finish
-// the write by hand.
+// this. It always comes with ErrIncident; docs/lab/Fence-store.md says how to
+// finish the write by hand.
 const ErrInterrupted = constError("tombstone write interrupted before its copy")
 
 // constError needs no package initialisation, which the default daemon would
@@ -156,7 +156,8 @@ type constError string
 func (e constError) Error() string { return string(e) }
 
 // CheckRecords cross-checks everything the store says about vm, as a stop
-// request does before it relies on the records.
+// request does before it relies on the records. Nil permits nothing: a launch
+// needs PermitLaunch.
 func CheckRecords(s Reader, vm record.UUID) error {
 	v, err := checkVM(s, vm)
 	if err == nil {
@@ -183,7 +184,7 @@ func InspectCopy(store, copy Reader, vm record.UUID) error {
 		return fmt.Errorf("%w: VM %v: the store is older (revision %d) than the copy (%d)", ErrIncident, vm, v.guard.Revision, c.Revision)
 	case c.Revision == v.guard.Revision:
 		return fmt.Errorf("%w: VM %v: store and copy differ at revision %d", ErrIncident, vm, c.Revision)
-	case c.Revision+1 == v.guard.Revision && c.precedes(v.guard) && !v.reliedOn(vm):
+	case c.Revision+1 == v.guard.Revision && c.precedes(v.guard) && !v.reliedOn(vm, c):
 		return fmt.Errorf("%w: %w: VM %v: store at revision %d, copy at %d", ErrIncident, ErrInterrupted, vm, v.guard.Revision, c.Revision)
 	}
 	return fmt.Errorf("%w: VM %v: the copy is older (revision %d) than the store (%d)", ErrIncident, vm, c.Revision, v.guard.Revision)
@@ -194,10 +195,13 @@ func (t tombstone) precedes(next tombstone) bool {
 	return len(t.Revoked) <= len(next.Revoked) && slices.Equal(t.Revoked, next.Revoked[:len(t.Revoked)])
 }
 
-// reliedOn reports whether a record was written after the current tombstone
-// and its copy were durable.
-func (v vmRecords) reliedOn(vm record.UUID) bool {
-	return v.guard.Recovery != nil && v.granted(vm, v.guard.Recovery.Launch) ||
+// reliedOn reports whether a record was written after the newest revision of
+// the tombstone and its copy were durable, where older is the revision before.
+// A confirmed grant says so only if that revision is the grant: after a
+// revocation, an earlier grant can still stand.
+func (v vmRecords) reliedOn(vm record.UUID, older tombstone) bool {
+	isGrant := len(older.Revoked) == len(v.guard.Revoked)
+	return isGrant && v.guard.Recovery != nil && v.granted(vm, v.guard.Recovery.Launch) ||
 		slices.ContainsFunc(v.ops, func(op stored) bool {
 			return op.req.Target.VM == vm && op.state.GuardRevision >= v.guard.Revision
 		})

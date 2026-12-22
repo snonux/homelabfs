@@ -19,15 +19,19 @@ attestation key.
    ```
 
    If the exercise helper is already installed there, the new mount hides its
-   `bin`, `launch` and `lock`: install the helper again afterwards.
+   `bin`, `launch` and `lock`. `launch` holds exercise evidence: before the first
+   command, copy it to the run's evidence folder and compare the copy. Do not
+   delete the hidden original. Install the helper again afterwards.
 3. Check that **no replication or snapshot job of f3 sends the store's dataset**
    to another host: it holds the attestation key. `store-check` cannot see this.
    Change no job for it; choose another parent dataset instead.
 4. Create the directories, root-owned with mode 0700: both roots; `ops`,
    `guard`, `attest`, `audit` and `key` in the store; `guard` in the copy.
-5. Create the key on f3 and print only its public half:
+5. Create the key on f3 and print only its public half. The first line must
+   print `no key yet`; otherwise **stop**, because the next would replace a key:
 
    ```sh
+   test ! -e /var/db/homelabfs-fence/key/attest.ed25519 && echo no key yet
    umask 077
    openssl genpkey -algorithm ed25519 -out /var/db/homelabfs-fence/key/attest.ed25519
    chmod 0400 /var/db/homelabfs-fence/key/attest.ed25519
@@ -56,12 +60,15 @@ Any `ErrIncident` or `ErrCorrupt` of the broker, or a `records:` line with
 can refuse the launches of all three guests, also of one never fenced. That is
 intended.
 
-1. Start no guest and send no stop. Leave the guests as they are.
+1. Start no guest and send no stop. Leave the guests as they are: one that runs
+   keeps running, one that is stopped stays stopped.
 2. Stop the broker. Do not restart it to see whether the problem goes away.
 3. Preserve both places: `zfs snapshot` of the two datasets, with the incident
    in the name. Never `zfs rollback`, and never edit, remove, rename or
    renumber a record to make a check pass.
-4. Run `store-check` and keep its output. Read `zpool status` and the logs.
+4. Run `store-check` and keep its output. Read `zpool status` and the logs. A
+   difference reported while the broker ran can be a slow disk; only this run,
+   with the broker stopped, counts.
 5. Decide by this table:
 
 | `store-check` says | Meaning | Allowed |
@@ -90,7 +97,9 @@ the same request again, or authorize the same recovery launch again.
 **Damaged store or copy.** There is no repair. A new store beside the old
 guests would not know which launches were revoked. So:
 
-- keep both datasets and their snapshots, and the guests stopped;
+- keep both datasets and their snapshots;
+- start none of the three guests again. One that still runs may keep running; if
+  it must go down, shut it down from inside. That is no fence proof;
 - the three enrolled guests stay unavailable for this policy;
 - a way back is an own slice. The safe direction is new guests with new VM
   UUIDs, a new key, allowlist, store and copy, so that no old launch or

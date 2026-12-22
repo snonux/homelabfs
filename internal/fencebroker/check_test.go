@@ -282,22 +282,31 @@ func TestEarlierConfirmationIsNotReused(t *testing.T) {
 		return codec.NodeLaunch{Node: uid(0x20), Incarnation: uid(inc), Launch: uid(l)}
 	}
 	auth := record.Artifact{Kind: 6, ID: uid(0x77), Length: 512, SHA256: hashOf(1)}
-	for name, grants := range map[string][]codec.NodeLaunch{
-		"other incarnation": {launch(0xb0, 0xc0), launch(0xb1, 0xc0)},
-		"after another one": {launch(0xb0, 0xc0), launch(0xb1, 0xc1), launch(0xb0, 0xc0)},
+	a, b := launch(0xb0, 0xc0), launch(0xb1, 0xc1)
+	for name, c := range map[string]struct {
+		grants []codec.NodeLaunch
+		killed []bool
+	}{
+		"other incarnation":  {[]codec.NodeLaunch{a, launch(0xb1, 0xc0)}, []bool{false, true}},
+		"after another one":  {[]codec.NodeLaunch{a, b, a}, []bool{false, false, true}},
+		"after a killed one": {[]codec.NodeLaunch{a, b, a}, []bool{false, true, true}},
+		"the same once more": {[]codec.NodeLaunch{a, a}, []bool{false, true}},
 	} {
+		grants := c.grants
 		r := newRig(t)
 		mustComplete(t, r, encode(t, request(t, 0, 0x5a)))
 		last := len(grants) - 1
 		for i, l := range grants {
-			if i == last {
+			if c.killed[i] {
 				r.store.CrashAfter(1)
 			}
-			if err := r.b.AuthorizeRecoveryLaunch(t.Context(), uid(0x10), l, auth); (err != nil) != (i == last) {
+			if err := r.b.AuthorizeRecoveryLaunch(t.Context(), uid(0x10), l, auth); (err != nil) != c.killed[i] {
 				t.Fatal(err)
 			}
+			if c.killed[i] {
+				r.restart()
+			}
 		}
-		r.restart()
 		if err := r.b.CheckLaunch(uid(0x10), grants[last]); !errors.Is(err, ErrInhibited) {
 			t.Errorf("%s, unconfirmed: %v", name, err)
 		}

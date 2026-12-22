@@ -389,7 +389,9 @@ as a new action with its own 120 s window and three attempts; the policy's "at
 most three transport attempts inside the same overall action window" therefore
 bounds one request, not the target. The owner may instead require UNKNOWN to
 block the launch until manual review. Ed25519 is deterministic, so re-signing at OBSERVED after a
-restart produces the same bytes; at most one attestation exists per operation.
+restart produces the same bytes. An operation has at most one attestation, unless
+the store was put back behind it ([limit](../Fence-store.md#external-tombstone-copy)):
+nobody may use the ordinal for order or against replay.
 An ordinal allocated at OBSERVED whose state write was lost to a crash is
 skipped on resume, so ordinals are strictly increasing but may have gaps.
 Executor calls must return by their deadline: the broker discards late replies
@@ -522,11 +524,17 @@ procedure, external copy and reader (lb5) exist as code and documents only.
    unavailable for this policy.
 4. **Local helper call.** The broker runs beside its store on f3, where an `ssh`
    child's command line would name the guest and be counted as the guest.
-5. **Launch guard** on every launch path. It holds the helper's `lock` until the
-   new bhyve is visible to the helper, reads with `filestore.Read` and applies
-   all record checks: reading only `guard/<vm>` would allow a launch whose
-   tombstone is lost. It must also keep the broker from writing between its read
-   and the launch.
+5. **Launch guard** on every launch path.
+   - Order: take the helper's `lock` and an exclusion that keeps the broker from
+     writing; then `filestore.Read`; then `PermitLaunch`; then launch; release
+     only when the new bhyve is visible to the helper. A read made before the
+     exclusion is worthless.
+   - Only nil from `fencebroker.PermitLaunch` is a permission. The broker decides
+     with the same function. Nil from `ReadGuard` or `CheckRecords`, or reading
+     only `guard/<vm>`, is none.
+   - Any error refuses, `ErrBusy` included.
+   - A VM outside the allowlist is refused, so a mistyped UUID never looks like a
+     VM that was never fenced. `PermitLaunch` does this.
 6. **Collateral** inventory, then the controller **Authorizer**.
 7. **Takeover side:** how it gets the result of `filestore.Read` from f3.
 8. **Broker process,** off by default, then the lab evidence: the exercise and
