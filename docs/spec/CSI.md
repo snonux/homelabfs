@@ -352,9 +352,9 @@ after a server restart a normal umount can answer `EBUSY` for a few seconds
    stays on record.
 6. **A umount that does not return** is not killed and not doubled. The call
    returns `DEADLINE_EXCEEDED` after 15 s, and later calls join the running
-   attempt. An unmount that waits for a running `mount` is on record before it
-   waits: that generation then only ends, and staging or publishing it again
-   answers `UNAVAILABLE`.
+   attempt. An unmount that waits for a running `mount` is on record first: that
+   generation then only ends, and staging or publishing it again is `UNAVAILABLE`.
+   One that times out behind another call (`call-running`) leaves no record.
 7. **Record every wait**: volume, view, `s`, number of attempts, seconds from
    the first attempt to the end of the umount (the target is free) or to
    giving up, and how the server stopped (clean, killed or unknown), in the
@@ -362,10 +362,10 @@ after a server restart a normal umount can answer `EBUSY` for a few seconds
    The 15 s of rule 3 and gate G8 mean this end of the umount. When the
    [superblock was gone](#proof-that-a-view-is-gone) is recorded apart from it:
    the unmount succeeds only then, but a late page is not an overrun. Two cases
-   are inconclusive for G8, neither pass nor failure: an overrun marked
-   unproven (nobody tried for part of the time, or nobody saw the end), and an
-   unconfirmed attempt (the driver died before it could say that its umount
-   started). An overrun or a defect is reported when the umount ends.
+   are inconclusive for G8, neither pass nor failure: an overrun marked unproven
+   (a pause, an unseen end, or no busy answer from 15 s on), and an unconfirmed
+   attempt (the driver died before it could say that its umount started). An
+   overrun or a defect is reported when the umount ends, or by the next driver.
 
 Gate G8 is stricter than this rule and unchanged by it: after a **clean** stop
 the first attempt must work. The driver still retries then, because it cannot
