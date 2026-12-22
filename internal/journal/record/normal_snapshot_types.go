@@ -126,6 +126,50 @@ type BackupRelease struct {
 	Previous            *NormalRef
 }
 
+// SnapshotAsk operations. A keeps the records of kinds 24 to 26 in its own
+// stream; B holds a copy of each and, before A writes RELEASED, a permit.
+const (
+	// SnapshotFetch asks for the item at Index of what B holds.
+	SnapshotFetch uint8 = iota + 1
+	// SnapshotStore has B hold Body durably; Index is how many items A holds.
+	SnapshotStore
+	// SnapshotPermit asks B to permit the RELEASED payload Body: B records
+	// it durably only while it has not promised the authority away.
+	SnapshotPermit
+)
+
+// Items of a SnapshotAsk or SnapshotAnswer body.
+const (
+	SnapshotItemRecord uint8 = iota + 1 // an exact HFSNREC frame of kind 24 to 26
+	SnapshotItemPermit                  // a permitted RELEASED payload
+)
+
+// SnapshotAnswer states. Only SnapshotOK says that what was asked holds.
+const (
+	SnapshotOK   uint8 = iota + 1
+	SnapshotEnd        // SnapshotFetch: no item at Index
+	SnapshotBusy       // not done; it proves nothing and A may ask again
+)
+
+// SnapshotAsk is control kind 12, from the sequencer A to its owner partner B.
+type SnapshotAsk struct {
+	Nonce UUID
+	Op    uint8 `wire:"enum=1:3"`
+	Index uint64
+	Item  uint8  `wire:"max=2"`
+	Body  []byte `wire:"max=983040"`
+}
+
+// SnapshotAnswer is control kind 13, B's answer to the ask with Nonce. Count
+// is how many items B holds or was told to hold, the larger of the two.
+type SnapshotAnswer struct {
+	Nonce UUID
+	State uint8 `wire:"enum=1:3"`
+	Count uint64
+	Item  uint8  `wire:"max=2"`
+	Body  []byte `wire:"max=983040"`
+}
+
 func snapshotKind(kind uint16) bool {
 	return kind >= NormalSnapshotBarrierKind && kind <= NormalBackupReleaseKind
 }

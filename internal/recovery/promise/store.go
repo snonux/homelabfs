@@ -469,3 +469,16 @@ func (s *Store) fail(err error) error {
 func samePromise(f Floor, body []byte) bool {
 	return f.Promise != nil && bytes.Equal(f.PromiseBytes, body)
 }
+
+// WhileOpen runs fn only while nothing closes auth, and orders it against
+// every promise: a promise that would close auth is decided either before
+// fn, which then does not run, or after fn returned. fn runs under the store
+// lock, so it must be short and must not call the store.
+func (s *Store) WhileOpen(auth record.NormalAuthority, fn func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.Closed(auth); err != nil {
+		return err
+	}
+	return fn()
+}

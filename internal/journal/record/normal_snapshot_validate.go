@@ -75,3 +75,11 @@ func snapshotContext(r NormalRecord) error {
 	}
 	return nil
 }
+
+func validSnapshotAsk(v SnapshotAsk) bool {
+	return (len(v.Body) > 0) == (v.Op != SnapshotFetch) && (v.Item != 0) == (v.Op == SnapshotStore)
+}
+
+func validSnapshotAnswer(v SnapshotAnswer) bool {
+	return (len(v.Body) > 0) == (v.Item != 0) && (v.Item == 0 || v.State == SnapshotOK)
+}

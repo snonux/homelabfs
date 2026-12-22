@@ -409,7 +409,9 @@ const (
 	ControlPublishedKind
 	ControlReadRequestKind
 	ControlReadReplyKind
-	ControlFormationVoteKind // W1 authenticated first-start formation (z45)
+	ControlFormationVoteKind  // W1 authenticated first-start formation (z45)
+	ControlSnapshotAskKind    // A asks B about the snapshot barrier's records (bb5)
+	ControlSnapshotAnswerKind // B's answer
 )
 
 // FormationVote phases.

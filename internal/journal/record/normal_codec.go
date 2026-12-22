@@ -457,6 +457,10 @@ func controlPayload(kind uint16) any {
 		return ReadRequest{}
 	case ControlReadReplyKind:
 		return ReadReply{}
+	case ControlSnapshotAskKind:
+		return SnapshotAsk{}
+	case ControlSnapshotAnswerKind:
+		return SnapshotAnswer{}
 	case ControlFormationVoteKind:
 		return FormationVote{}
 	}
@@ -464,7 +468,7 @@ func controlPayload(kind uint16) any {
 }
 
 func controlKind(payload any) uint16 {
-	for kind := ControlManifestKind; kind <= ControlFormationVoteKind; kind++ {
+	for kind := ControlManifestKind; kind <= ControlSnapshotAnswerKind; kind++ {
 		if reflect.TypeOf(payload) == reflect.TypeOf(controlPayload(kind)) {
 			return kind
 		}

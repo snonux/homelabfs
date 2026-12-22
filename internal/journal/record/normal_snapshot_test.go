@@ -149,3 +149,51 @@ func TestSnapshotRecordsRefused(t *testing.T) {
 		t.Fatalf("previous in an earlier stream: %v", err)
 	}
 }
+
+// Control kinds 12 and 13 carry what their operation and state need and
+// nothing else.
+func TestSnapshotControlKinds(t *testing.T) {
+	f := newControlFixture(t)
+	nonce := fixtureUUID(0xe1)
+	good := map[string]any{
+		"fetch":  SnapshotAsk{Nonce: nonce, Op: SnapshotFetch, Index: 7},
+		"store":  SnapshotAsk{Nonce: nonce, Op: SnapshotStore, Index: 1, Item: SnapshotItemRecord, Body: []byte("f")},
+		"permit": SnapshotAsk{Nonce: nonce, Op: SnapshotPermit, Body: make([]byte, 983040)},
+		"item":   SnapshotAnswer{Nonce: nonce, State: SnapshotOK, Count: 2, Item: SnapshotItemPermit, Body: []byte("p")},
+		"end":    SnapshotAnswer{Nonce: nonce, State: SnapshotEnd, Count: 2},
+	}
+	for name, p := range good {
+		b, err := EncodeControl(NormalControl{f.ao, p})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		want := uint16(12)
+		if _, answer := p.(SnapshotAnswer); answer {
+			want = 13
+		}
+		if got := binary.BigEndian.Uint16(b[12:]); got != want {
+			t.Fatalf("%s: control kind %d", name, got)
+		}
+		c, err := DecodeControl(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if again, err := EncodeControl(c); err != nil || !bytes.Equal(again, b) {
+			t.Fatalf("%s: re-encoded differently: %v", name, err)
+		}
+	}
+	for name, p := range map[string]any{
+		"fetch with a body":    SnapshotAsk{Nonce: nonce, Op: SnapshotFetch, Body: []byte("x")},
+		"store without a body": SnapshotAsk{Nonce: nonce, Op: SnapshotStore, Item: SnapshotItemRecord},
+		"store without a kind": SnapshotAsk{Nonce: nonce, Op: SnapshotStore, Body: []byte("x")},
+		"permit too large":     SnapshotAsk{Nonce: nonce, Op: SnapshotPermit, Body: make([]byte, 983041)},
+		"unknown operation":    SnapshotAsk{Nonce: nonce, Op: 4, Body: []byte("x")},
+		"busy with an item":    SnapshotAnswer{Nonce: nonce, State: SnapshotBusy, Item: SnapshotItemRecord, Body: []byte("x")},
+		"unknown state":        SnapshotAnswer{Nonce: nonce, State: 4},
+		"no nonce":             SnapshotAnswer{State: SnapshotOK},
+	} {
+		if _, err := EncodeControl(NormalControl{f.ao, p}); err == nil {
+			t.Errorf("%s: encoded", name)
+		}
+	}
+}
