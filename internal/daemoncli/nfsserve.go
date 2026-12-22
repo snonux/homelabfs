@@ -118,6 +118,9 @@ func runNFSServe(ctx context.Context, c Config, output io.Writer, logger *slog.L
 	if n == nil {
 		return errNFSKeysAbsent
 	}
+	if c.NFSCSI != "" {
+		return runNFSCSIServe(ctx, c, n, output, logger) // task sa5
+	}
 	// Caught for the whole lifetime, close included: a signal must never end
 	// the process while a hard mount may depend on its answers.
 	sigs, stopSignals := nfsServeSignals()

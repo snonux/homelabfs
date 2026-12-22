@@ -42,10 +42,24 @@ var _ backend = (*etcdBackend)(nil)
 // NewEtcd opens an etcd v3 client with mandatory verified mutual TLS. There is
 // no plaintext endpoint, system-CA fallback, password or skip-verification mode.
 func NewEtcd(ctx context.Context, config EtcdConfig) (*Client, error) {
+	if !config.Cluster.Valid() || config.Capability < Daemon || config.Capability > Operator || config.RequestTimeout <= 0 {
+		return nil, fmt.Errorf("invalid etcd configuration")
+	}
+	client, err := DialEtcd(ctx, config)
+	if err != nil {
+		return nil, err
+	}
+	return &Client{store: &etcdBackend{client: client, timeout: config.RequestTimeout}, cluster: config.Cluster, capability: config.Capability, prefix: keyPrefix(config.Cluster), close: client.Close}, nil
+}
+
+// DialEtcd opens the bare client for a key range that is not coord's, such as
+// the CSI claims (csirecord.NewEtcdClaims), under NewEtcd's transport rules. It
+// does not wait for a connection. The caller closes it.
+func DialEtcd(ctx context.Context, config EtcdConfig) (*clientv3.Client, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if !config.Cluster.Valid() || config.Capability < Daemon || config.Capability > Operator || len(config.Endpoints) == 0 || len(config.Endpoints) > 16 || config.DialTimeout <= 0 || config.RequestTimeout <= 0 {
+	if len(config.Endpoints) == 0 || len(config.Endpoints) > 16 || config.DialTimeout <= 0 {
 		return nil, fmt.Errorf("invalid etcd configuration")
 	}
 	for _, endpoint := range config.Endpoints {
@@ -62,7 +76,7 @@ func NewEtcd(ctx context.Context, config EtcdConfig) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create etcd client: %w", err)
 	}
-	return &Client{store: &etcdBackend{client: client, timeout: config.RequestTimeout}, cluster: config.Cluster, capability: config.Capability, prefix: keyPrefix(config.Cluster), close: client.Close}, nil
+	return client, nil
 }
 
 // Permissions returns minimal cluster-specific RBAC ranges for one principal.
