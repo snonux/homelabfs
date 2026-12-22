@@ -446,13 +446,13 @@ frames in the open pass each time, wrote L0 once and reused it k times.
 **Bounded:** the frames redone and read, the L0 entries and the J0 syncs
 follow the suffix, not N. **Still grows:** the wall time of both passes
 (10x for 16x N), with the receipts of the catalog, as after S6.
-**Finding (an S6 gap, not of the redo):** with Trim on, the service's set
-of operation IDs (`newUUID`) keeps IDs that the window does not drop
-(not yet located; pin and segment IDs are the candidates), so a long
-trimmed run reaches `NO_SPACE` at its ID
-budget (about 13,000 one-byte writes with the default limits). The test
-raises `Limits.Handles` and the operation limit to reach 64,000; a
-restart rebuilds the set from the retained window.
+**Finding (an S6 gap, not of the redo), fixed by q65:** with Trim on, the
+service's set of operation IDs (`newUUID`) kept the pin and segment IDs
+that no window drops, so a long trimmed run reached `NO_SPACE` at its ID
+budget (about 13,000 one-byte writes with the default limits). The set now
+follows the retained journal
+([Operation IDs under Trim](spec/Durability/03-reuse-trim-performance.md#operation-ids-under-trim-task-q65-2026-12-22)).
+The test still raises `Limits.Handles` and the operation limit.
 
 ## Work scheduling and connections
 

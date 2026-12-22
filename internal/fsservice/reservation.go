@@ -85,7 +85,7 @@ func (s *Service) scanReservations(ctx context.Context) error {
 				return fsapi.Stale
 			}
 			s.allocations[id] = true
-			s.ids[op] = true
+			s.reservedID(op)
 		}
 		if err == io.EOF {
 			break
@@ -105,7 +105,7 @@ func (s *Service) newUUID() (fsapi.UUID, error) {
 		id[6] = (id[6] & 15) | 64
 		id[8] = (id[8] & 63) | 128
 		if !s.ids[id] {
-			s.ids[id] = true
+			s.issuedID(id)
 			return id, nil
 		}
 	}
@@ -129,6 +129,7 @@ func (s *Service) reserve(ctx context.Context, op fsapi.UUID) (fsapi.ObjectID, e
 		// Reserve in memory before the first fallible write; any uncertain failure
 		// blocks the service and preserves the root for subsequent admission checks.
 		s.allocations[id] = true
+		s.reservedID(op)
 		raw := append([]byte(reservationMagic), id.Home[:]...)
 		raw = append(raw, id.Allocation[:]...)
 		raw = append(raw, op[:]...)
