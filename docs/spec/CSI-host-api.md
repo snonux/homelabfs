@@ -46,9 +46,10 @@ checks in order and the wire format.
   ask for. It never ends a stage or publication of another boot.
 - **Boot ID.** `Stage`, `Unstage`, `Publish` and `Unpublish` carry the caller's own
   boot ID, never one read from `Status`. A current stage of another boot is
-  refused before any record or claim changes: `other-stage` for `Stage`,
-  `other-boot` for the rest. It ends when the host itself saw the old VM process
-  end, and stays recorded as unproven (K01). A repeat for a generation that has
+  refused before any record or claim changes: `other-stage` for `Stage`
+  (`stage-ending` while it is being ended), `other-boot` for the rest. It ends
+  when the host itself saw the old VM process end, and stays recorded as
+  unproven (K01), unless its `Stage` never completed: nothing was mounted then. A repeat for a generation that has
   ended is a successful no-op, from any boot. This guards an
   honest node service only: the boot ID is the guest's word, so a guest that
   sends the old one can end the stage, as it can lie about any umount.

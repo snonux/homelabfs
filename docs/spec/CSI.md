@@ -553,6 +553,8 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 - For `sa5`: after a guest reboot only the daemon can end the old stage: it must see
   the old VM process end and call `EndBoot`, or finish an `Unstage` that was
   already recorded. Until then the worker cannot stage the volume again.
+- For `sa5`: a `Stage` of the old boot may still run when the host sees the VM
+  end; `EndBoot` must then be applied to the record it leaves. Needs a test.
 - For `sa5`: a panic in a backend call ends the whole storage daemon. Decide
   whether that is wanted.
 - A way to remove an unproven stage from a claim after a fence, and to resolve a

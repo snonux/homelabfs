@@ -249,8 +249,8 @@ func (e *Error) Error() string { return "csihostapi: " + string(e.Code) + ": " +
 //     authority the stage was last readopted under, so the Backend readopts a
 //     stage before Status reports a new authority. A transition while
 //     csirecord.Store.Stage runs finds no stage to readopt, or ErrBusy, and
-//     the stage is then recorded under the replaced authority: every later call
-//     is stale-authority, and the claim blocks other workers. So either no
+//     the stage is then recorded under the replaced authority: every call with
+//     the authority that Status reports is stale-authority, and the claim blocks other workers. So either no
 //     Stage runs across a transition, or the Backend compares the installed
 //     authority again after Stage, whatever Stage returned, and readopts. Until
 //     that has worked, Status is not Ready (ReasonUnverified) and tries again.
@@ -261,7 +261,13 @@ func (e *Error) Error() string { return "csihostapi: " + string(e.Code) + ": " +
 //     there: csirecord compares the boot IDs. That stage ends through
 //     csirecord.Store.EndBoot, which the Backend calls after the host itself
 //     saw the old VM process end, and stays recorded as unproven. Only an
-//     Unstage that the old boot had begun is finished as such, by the Backend.
+//     Unstage that the old boot had begun is finished as such, by the Backend,
+//     and only after EndBoot answered ErrEnding: calling Unstage with the
+//     recorded boot first would record a reboot as an umount. A Stage of the
+//     old boot can still be running when the host sees the VM end, and is then
+//     recorded afterwards. So after Stage returns the Backend checks that the
+//     VM of that boot still runs, or applies the end it saw to any later record
+//     of that boot.
 //     The boot ID is the guest's word. This keeps an honest node service from
 //     taking a reboot for an umount; a guest that sends the old boot ID can
 //     still end the stage, as it can lie about any umount.
