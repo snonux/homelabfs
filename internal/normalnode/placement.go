@@ -7,8 +7,8 @@ package normalnode
 // Node.PlacementSummary builds this node's PlacementSummary of the last
 // five whole minutes. Counting is advisory: it never refuses or changes a
 // request, and whatever it cannot count exactly makes a window INCOMPLETE
-// or leaves no summary, never a low count. Nothing sends, collects or
-// decides on a summary yet.
+// or leaves no summary, never a low count. placement_exchange.go sends and
+// collects the summaries.
 
 import (
 	"bytes"
@@ -58,15 +58,20 @@ type placementBinding struct {
 	hash       record.Hash
 	closure    record.UUID
 	members    []record.UUID // sorted
+	hosts      []record.UUID // S
 	sequencer  record.Launch
 }
 
 // startPlacement builds the counters. It opens nothing and starts nothing.
-func (n *Node) startPlacement(o *PlacementOptions) error {
-	if o == nil {
-		return nil
+func (n *Node) startPlacement(o *PlacementOptions) (err error) {
+	if o != nil {
+		n.placement, err = newPlacementCounters(n.repl, o)
 	}
-	p := &placementCounters{repl: n.repl, clock: o.Clock, credits: o.credits}
+	return err
+}
+
+func newPlacementCounters(r *Replication, o *PlacementOptions) (*placementCounters, error) {
+	p := &placementCounters{repl: r, clock: o.Clock, credits: o.credits}
 	if p.clock == nil {
 		start := time.Now()
 		p.clock = func() (time.Time, time.Duration) {
@@ -75,10 +80,9 @@ func (n *Node) startPlacement(o *PlacementOptions) error {
 		}
 	}
 	if _, err := rand.Read(p.domain[:]); err != nil {
-		return err
+		return nil, err
 	}
-	n.placement = p
-	return nil
+	return p, nil
 }
 
 // placementBinding returns the binding of the installed authority, or false
@@ -94,7 +98,7 @@ func (r *Replication) placementBinding(have placementBinding) (placementBinding,
 	if have.generation == r.generation {
 		return have, true
 	}
-	b := placementBinding{generation: r.generation, hash: r.hash, closure: a.Closure, sequencer: a.Sequencer}
+	b := placementBinding{generation: r.generation, hash: r.hash, closure: a.Closure, sequencer: a.Sequencer, hosts: slices.Clone(a.Admitted)}
 	for _, v := range a.Volumes {
 		b.members = append(b.members, v.Volume)
 	}
@@ -158,11 +162,12 @@ func (p *placementCounters) steppedFrom(bucket uint64, offset time.Duration) (fi
 	return first
 }
 
-// observe follows the installed authority without a request.
-func (p *placementCounters) observe() {
+// observe follows the clock and the installed authority without a request.
+func (p *placementCounters) observe() (bucket uint64, behind bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.bindLocked()
+	_, bucket, behind = p.bindLocked()
+	return bucket, behind
 }
 
 // placementOriginal is the measurement identity of one original request. It
@@ -270,10 +275,13 @@ func (f *placementFrontend) demand(c fsapi.Command) bool {
 // taken in process). Each window has at most one: a repeat is refused, as is
 // a call without an admitting authority or while the wall clock is behind.
 func (n *Node) PlacementSummary(session fsapi.UUID) ([]byte, count.Summary, error) {
-	p := n.placement
-	if p == nil {
+	if n.placement == nil {
 		return nil, count.Summary{}, fmt.Errorf("normalnode: placement counters off")
 	}
+	return n.placement.summary(session)
+}
+
+func (p *placementCounters) summary(session fsapi.UUID) ([]byte, count.Summary, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now, bucket, behind := p.bindLocked()

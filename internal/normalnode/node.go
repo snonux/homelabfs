@@ -85,6 +85,7 @@ type Node struct {
 	formation   *formationStore        // with Readiness only (W1), or nil
 	promises    *promise.Store         // ReplicationConfig.Promises (W1), or nil
 	placement   *placementCounters     // ReplicationConfig.Placement (W6), or nil
+	exchange    *placementExchange     // with Placement and Carrier (W6), or nil
 	grants      promise.GrantReader    // the promise startup grant read, or nil
 	transitions []attachedTransition   // AttachTransition (W1), guarded by mu
 	participant *TransitionParticipant // Node.TransitionParticipant (task 255), or nil
@@ -227,6 +228,7 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 	if err := n.startRetention(c); err != nil {
 		return err
 	}
+	n.startPlacementExchange()
 	if n.emergencyActive {
 		return nil // no normal authority in an active emergency: unready
 	}

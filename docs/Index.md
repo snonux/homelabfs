@@ -77,7 +77,7 @@
 - [docs/spec/Static-cluster.md](spec/Static-cluster.md) (M): Static cluster membership and durable node lifetimes.
 - [docs/spec/Preferred-owner.md](spec/Preferred-owner.md) (S): Periodic preferred ownership and cooperative handoff.
   - [docs/spec/Preferred-owner/](spec/Preferred-owner/) (2 parts, M): pick one part from the doc's Parts table; never load the folder whole.
-- [docs/spec/Preferred-owner-W6-wiring.md](spec/Preferred-owner-W6-wiring.md) (S): W6 placement request counters at frontend admission (off by default) and the remaining handoff slices.
+- [docs/spec/Preferred-owner-W6-wiring.md](spec/Preferred-owner-W6-wiring.md) (M): W6 placement request counters at frontend admission (off by default) and the remaining handoff slices.
 - [docs/spec/Transactions.md](spec/Transactions.md) (S): Cross-volume transactions.
   - [docs/spec/Transactions/](spec/Transactions/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Volumes.md](spec/Volumes.md) (M): Volumes and replication-group boundaries.

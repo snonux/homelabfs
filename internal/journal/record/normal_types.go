@@ -410,7 +410,14 @@ const (
 	ControlReadRequestKind
 	ControlReadReplyKind
 	ControlFormationVoteKind // W1 authenticated first-start formation (z45)
+
+	ControlPlacementSummaryKind uint16 = 20 // W6 placement counters (q15)
 )
+
+// PlacementSummary is the body of a kind 20 control frame after its header.
+// It is opaque here: package placement/count owns its layout and checks it,
+// and refuses what it does not accept without harm to the session.
+type PlacementSummary []byte
 
 // FormationVote phases.
 const (

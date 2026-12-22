@@ -1,0 +1,73 @@
+package admin
+
+import (
+	"context"
+	"encoding/json"
+)
+
+// placementOperation is the opt-in placement observation (W6, task q15).
+// Without a Config.Placement hook, the default, it is an unrecognized
+// operation: denied and audited like every other unknown name.
+const placementOperation = "placement"
+
+// Placement is what a node reports of its placement summaries and, as role
+// "collector", of its collection rounds. It is an observation: nothing acts
+// on it. Windows are named by their last one-minute bucket (Unix time / 60).
+type Placement struct {
+	Enabled    bool   `json:"enabled"`
+	Role       string `json:"role"` // none, reporter or collector
+	Closure    string `json:"closure"`
+	SentWindow uint64 `json:"sent_window"` // newest window sent to the collector; 0 is none
+	// Refusals counts the sessions the collector closed right after a summary,
+	// before any outlived one; Refused says that the node therefore stopped
+	// sending to that launch.
+	Refusals  int    `json:"refusals"`
+	Refused   bool   `json:"refused"`
+	Rejected  uint64 `json:"rejected"` // received summaries that did not count
+	LastError string `json:"last_error"`
+	// Open are the rounds before their deadline, Rounds the newest closed ones.
+	Open   []PlacementOpenRound `json:"open"`
+	Rounds []PlacementRound     `json:"rounds"`
+}
+
+// PlacementOpenRound names the hosts heard so far.
+type PlacementOpenRound struct {
+	Last     uint64   `json:"last"`
+	Received []string `json:"received"`
+}
+
+// PlacementRound is one closed round. Only a complete one says anything about
+// demand.
+type PlacementRound struct {
+	Round    uint64          `json:"round"`
+	Last     uint64          `json:"last"`
+	Complete bool            `json:"complete"`
+	Hosts    []PlacementHost `json:"hosts"`
+}
+
+// PlacementHost is one host's five-minute count; null when it did not report.
+type PlacementHost struct {
+	Node     string   `json:"node"`
+	Requests *uint64  `json:"requests"`
+	Causes   []string `json:"causes"` // why the round is incomplete
+}
+
+// placementResponse answers an authorized placement read on the terms of
+// readinessResponse: no control fields, no partial observation, one frame.
+func (s *Server) placementResponse(ctx context.Context, r Request) Response {
+	response := Response{Version: protocolVersion}
+	if r.Fault != "" || r.Enabled || r.ExpectedNode != "" || r.ExpectedVolume != "" || r.ExpectedGeneration != "" {
+		response.Error = "placement has no control fields"
+		return response
+	}
+	p, err := s.config.Placement(ctx)
+	if err != nil {
+		response.Error = "placement unavailable"
+		return response
+	}
+	response.Placement = &p
+	if raw, err := json.Marshal(response); err != nil || len(raw)+1 > maxFrame {
+		return Response{Version: protocolVersion, Error: "placement exceeds admin bound"}
+	}
+	return response
+}

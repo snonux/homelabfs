@@ -229,7 +229,7 @@ The class is fixed by control kind, and any other class fails:
 | Class | Control kinds |
 |---|---|
 | Control | `SessionManifest`, `SessionReady`, `Durable`, `Published`, `FormationVote` (kind 11, z45) |
-| Live | `Request`, `RequestReply`, `Cancel`, `CancelReply`, `ReadRequest`, `ReadReply` |
+| Live | `Request`, `RequestReply`, `Cancel`, `CancelReply`, `ReadRequest`, `ReadReply`, `PlacementSummary` (kind 20, W6) |
 
 Ordering:
 
@@ -250,6 +250,11 @@ The future Authorizer checks each control kind against the roles that
   goes only to the installed sequencer and COMMITTED only from it, on the
   sending launch's negotiated session under the installed authority
   ([Replication protocol](Replication-protocol.md#authenticated-formation-w1-z45));
+- `PlacementSummary` (W6, q15) goes from ORIGIN to the installed SEQUENCER,
+  and only on a lifetime that exchanges summaries (`all_origin_placement`);
+  every other lifetime denies it, which closes the session. The codec carries
+  its body opaquely; the collector checks it
+  ([W6 wiring](Preferred-owner-W6-wiring.md));
 - until both READYs arrive on the current session, only `SessionManifest`,
   `SessionReady`, `FormationVote` and historical-forwarding DATA are
   allowed. Every other

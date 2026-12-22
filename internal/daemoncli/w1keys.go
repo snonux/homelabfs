@@ -204,6 +204,9 @@ func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, insta
 	if c.AllOriginTransition {
 		config.Transition = node.AdminTransitions
 	}
+	if c.AllOriginPlacement {
+		config.Placement = node.AdminPlacement
+	}
 	if err := applyAdminPolicy(c, &config, a, installed); err != nil {
 		return nil, err
 	}

@@ -36,7 +36,9 @@ func (c *placementClock) set(b uint64, sec int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	to := time.Unix(int64(b)*60+sec, 0)
-	c.mono += max(0, to.Sub(c.now))
+	if !c.now.IsZero() {
+		c.mono += max(0, to.Sub(c.now))
+	}
 	c.now = to
 }
 
@@ -319,6 +321,9 @@ func TestPlacementSummaryIsAcceptedByTheCollector(t *testing.T) {
 	local := n.Replication().local
 	c, err := count.NewCollector(placementA, hash, id(12), []record.UUID{placementVolume, placementVolume2}, []record.Launch{placementA, local})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetHost(local, id(60)); err != nil {
 		t.Fatal(err)
 	}
 	for last := uint64(104); last < 107; last++ {

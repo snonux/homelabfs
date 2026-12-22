@@ -132,7 +132,9 @@ framing and audit are those below. Its target identities are `node_id`,
 incarnation as the generation. `status` names the node and no volume (the
 serve path serves no filesystem; `enabled_faults` empty, test hooks off).
 `readiness` is admitted only with `all_origin_readiness` and `transition`
-only with `all_origin_transition`; `replication-lag` is not admitted (the
+only with `all_origin_transition`, `placement` (Read
+level, [reply](Preferred-owner-W6-wiring.md#operator-view)) only with
+`all_origin_placement`; `replication-lag` is not admitted (the
 serve path runs no delivery loop). An existing path at the socket name is
 preserved and refuses the start (the node is closed again). No control is
 admitted: `test-fault`,

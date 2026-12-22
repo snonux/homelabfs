@@ -1,14 +1,15 @@
 # W6 placement wiring (task q15)
 
-> **What:** how the placement counters are wired into `internal/normalnode`,
-> off by default, and what of W6 is not wired; part of
-> [Preferred owner](Preferred-owner.md). **When:** before changing
-> `internal/normalnode/placement.go`, wrapping a frontend of the replicated
-> path, or taking the next W6 slice. **Sections:** what runs, what counts,
-> when a window is incomplete, decisions, cost of the lock, default path,
+> **What:** how the placement counters and the exchange of their summaries are
+> wired into `internal/normalnode`, off by default, and what of W6 is not
+> wired; part of [Preferred owner](Preferred-owner.md). **When:** before
+> changing `internal/normalnode/placement*.go`, wrapping a frontend of the replicated
+> path, or taking the next W6 slice. **Sections:** what runs, exchange,
+> operator view, what counts, when a window is incomplete, decisions, cost of the lock, default path,
 > tests, not done.
 
-2026-12-22, slice 1: the counters. Unit tests only; no lab run.
+2026-12-22: the counters and the summary exchange. Unit tests and in-process
+daemons only; no lab run.
 
 ## What runs
 
@@ -20,15 +21,58 @@
   filesystem's own error, and counts what the filesystem admitted.
 - `Node.PlacementSummary(session)` builds this node's canonical
   `PlacementSummary` (control kind 20) for the last five whole minutes, once
-  per window, addressed to the installed sequencer. Nothing calls it on a
-  timer and nothing sends it yet.
+  per window, addressed to the installed sequencer.
+- With a `SessionCarrier` (as in the daemon) one goroutine, the exchange, looks
+  at the clock once a second (below). Without one there is no goroutine.
 
-It keeps no file, listener or goroutine. The counting rules are those of
+It keeps no file and no listener. The counting rules are those of
 `internal/placement/count`.
 
 `replication-serve` serves no filesystem, so with the key set the daemon has
 counters but no request reaches them. The mounted frontend of the replicated
 path has to go through `PlacementFrontend` when it is wired.
+
+## Exchange
+
+`internal/normalnode/placement_exchange.go`. Nothing decides or acts on a
+round; the operator reads them (below).
+
+- **Reporter** (every host of S but A): once per window, as soon as the minute
+  ended, it sends its summary on its READY session with A, in class Live. It
+  uses a session only one tick after it saw it READY, since READY travels on
+  another connection. A failed send is not repeated: that round is incomplete.
+- **Collector** (A): a round per window, opened when the minute ended, by A's
+  timer or by the first summary that arrives; A's own summary is added in
+  process; it closes 90 s later on the monotonic clock. A minute that the loop
+  or the clock skipped gets no round.
+- **What never counts:** a summary of another authority, closure, launch or
+  session than the current one, a repeated or reordered one (serial), a late
+  one, one for a minute not yet over. The Authorizer refuses the first four and
+  the session closes; the collector checks all of them again and only counts a
+  rejection. A summary taken on the then current session stays when that
+  session ends, because an idle session expires every 30 s; a new launch of the
+  host drops it. A session change drops one that is still held for a round not
+  yet open.
+- **Install:** every install, the same authority included, drops the collector,
+  its rounds and the reporter's state. The first round after it is incomplete.
+- **A that refuses summaries** (key off, or older software) closes the session
+  at once. After two such sessions, and none that lasted 5 s after a summary,
+  the reporter stops for that install. So set the key on A's node first.
+- **Shutdown:** the exchange is the first service to stop; a send in progress
+  is canceled (it is also bounded by 5 s) and holds no lock.
+
+## Operator view
+
+The admin operation `placement` ([Administration](Administration.md#replication-serve-socket-155),
+`Node.AdminPlacement`; nil hook: an unrecognized operation) is a Read-level
+observation on the terms of `readiness` and replies with `placement`: `enabled`, `role` (`none`,
+`reporter`, `collector`), `closure`, `sent_window`, `refusals`, `refused`,
+`rejected`, `last_error`, `open` (rounds before their deadline, with the hosts
+heard so far) and `rounds` (the newest three closed ones: `round`, `last`,
+`complete`, and per host `requests` and `causes`). `requests` is `null`, never
+0, for a host that did not report. Causes: `missing`, `incomplete`,
+`chain-gap`, `clock`, `duplicate`. A window is named by its last minute (Unix
+time / 60).
 
 ## What counts
 
@@ -75,7 +119,10 @@ Safest defaults, taken without a question (AGENTS.md):
   bucket is that of the moment after it, under the counters' lock.
 - **No counter checkpoint.** A graceful restart also starts incomplete;
   CONTINUED is not produced.
-- **No timer** until there is somebody to send to.
+- **Kind 20 is opaque in `record`.** `placement/count` keeps its only codec; a
+  body it refuses is a rejected summary, not a broken session.
+- **No resend and no acknowledgement.** A lost summary costs one round and, by
+  its chain gap, the next.
 
 ## Cost of the counters' lock
 
@@ -90,38 +137,37 @@ much as before (0.12-0.4 us).
 ## Default path
 
 With `Placement` nil, `PlacementFrontend` returns the given filesystem itself
-and nothing is built. Default-visible code is one nil check at start.
+and nothing is built. Default-visible code is two nil checks at start. Control
+kind 20 now decodes, but the Authorizer denies it, so its session closes as
+before.
 
 ## Tests
 
 `internal/normalnode/placement_test.go` (`TestPlacement*`, a fake clock and the
-real collector), `internal/daemoncli/placement_test.go` (the key), and
+real collector), `placement_exchange_test.go` there (three nodes over the
+carrier, one fake clock), `internal/daemoncli/placement_test.go` (the key, and
+three daemons over sockets), `internal/replication/authz/placement_test.go`, and
 `TestFlagMakesTheBucketsWindowsIncomplete` in `internal/placement/count`.
 
 ## Not done
 
 In this order; each is a slice of its own:
 
-1. **Summary exchange and collector.** Carry control kind 20 on the session
-   (record codec, transport class, authorizer, `SessionCarrier`), without
-   closing the session of a peer that does not know it; a minute loop with a
-   bounded shutdown; A's collector per install, with current launches; rounds
-   visible to the operator. No decision is taken.
-2. **Policy.** Feed complete rounds to `placement/policy`; eligibility from
+1. **Policy.** Feed complete rounds to `placement/policy`; eligibility from
    real readiness and capacity; tenure and cooldown that survive a restart, or
    a full wait after one. Reports a proposal only.
-3. **Transfer path.** Codecs and carrier for the transfer messages (control
+2. **Transfer path.** Codecs and carrier for the transfer messages (control
    21 and 22) and the frames of record kinds 20 and 21, the image from real
    role state, and `ImportTransfer` at the target.
-4. **Handoff controller.** `placement/handoff` with real phase actions: the
+3. **Handoff controller.** `placement/handoff` with real phase actions: the
    etcd reservation, the gate on frontend admission, the cooperative close,
    install and reopen; resume after a crash at each of its 20 failpoints; the
    fall-through to crash recovery. It needs the replacement of an installed
    authority (R17/R19), which the node still refuses, and view barriers for
    mounted domains (G-08).
-5. **Counter checkpoint** (`HFSNPCC`) for CONTINUED after a graceful stop.
+4. **Counter checkpoint** (`HFSNPCC`) for CONTINUED after a graceful stop.
 
-Open points of slice 1:
+Open points:
 
 - **A clock that jumped far ahead and was set back** gives no summary until it
   catches up or the node restarts.

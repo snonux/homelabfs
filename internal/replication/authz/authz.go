@@ -76,6 +76,8 @@ type Authorizer struct {
 	events secevent.Hook
 	// formation admits FormationVote frames (W1, z45); false by default.
 	formation bool
+	// placement admits PlacementSummary frames (W6, q15); false by default.
+	placement bool
 }
 
 var _ interface {
@@ -99,6 +101,15 @@ func (a *Authorizer) AdmitFormationVotes() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.formation = true
+}
+
+// AdmitPlacementSummaries lets PlacementSummary frames pass Check (W6, q15).
+// Only a lifetime that exchanges them calls it; without it every summary is
+// denied, in both directions. It cannot be undone.
+func (a *Authorizer) AdmitPlacementSummaries() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.placement = true
 }
 
 // Install replaces the installed authority after canonical validation. Every
