@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -90,6 +91,13 @@ func TestRedoTruncateUpOverTheKilledRunsState(t *testing.T) {
 			ops: []growOp{{9000, 10, 'B'}, {5000, 10, 'C'}, {6000, 10, 'D'}}},
 		{name: "pass 1 of a gap write killed after its reset", applied: 3, plant: cut(9000),
 			ops: []growOp{{9000, 10, 'B'}, {5000, 10, 'C'}, {6000, 10, 'D'}}},
+		// The killed run applied the write whole and nothing is lost, so the
+		// file reaches past the offset the redo cuts it to: the write's block
+		// must be read with that offset as its length (review round 4, B3).
+		{name: "one kill, a gap write in the block of the old size applied whole", applied: 1, plant: func(string) {},
+			ops: []growOp{{1653, 46, 'B'}, {off: 7489}}},
+		{name: "one kill, a gap write and a Truncate up applied whole", applied: 2, plant: func(string) {},
+			ops: []growOp{{1653, 46, 'B'}, {off: 7489}}},
 		{name: "power cut, a gap write in the block of the old size", applied: 3, plant: cut(100),
 			ops: []growOp{{300, 10, 'B'}, {150, 10, 'C'}, {200, 10, 'D'}}},
 		{name: "stale sums in a gap and no later write", applied: 0, plant: cut(100),
@@ -161,5 +169,68 @@ func TestRedoTruncateUpOverTheKilledRunsState(t *testing.T) {
 				t.Fatal("the cached payload digest is not the content's")
 			}
 		})
+	}
+}
+
+// TestRedoRefusesMismatchAboveAGrowthsCut is T4 after a growth (review round
+// 4, B3): a redone Truncate up, and a redone Write past the end, count as
+// this pass's cut at the size before them (100). The next op sums block 1 in
+// this pass, then a byte of it is damaged. The byte is below L0 and Lpass,
+// because the killed run applied the whole suffix, but above the cut: no
+// kill explains it, so the next partial write into the block must refuse it
+// and not sum over it.
+func TestRedoRefusesMismatchAboveAGrowthsCut(t *testing.T) {
+	x := commitObject
+	const at = 36
+	for name, grow := range map[string]growOp{
+		"Truncate up":          {off: 9000},
+		"Write past the end":   {5000, 10, 'B'},
+		"Write in a new block": {4096, 10, 'B'},
+	} {
+		for _, damaged := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/damaged=%v", name, damaged), func(t *testing.T) {
+				ops := []growOp{grow, {4200, 10, 'C'}, {4400, 10, 'D'}}
+				var built []Operation
+				f, s, _ := tornFixture(t, func(f *fixture) Operation {
+					for i, g := range ops {
+						o := g.build(f, x)
+						if err := f.store.ApplyAt(t.Context(), o, journalMark(f, at+uint64(i), 5)); err != nil {
+							t.Fatal(err)
+						}
+						built = append(built, o)
+					}
+					return Operation{}
+				}, func(string) {})
+				o := PlanObject{Create: -1, Reclaim: -1}
+				if grow.n == 0 {
+					o.Truncates = []PlanTruncate{{Op: at, Size: uint64(grow.off)}}
+				}
+				plan := RedoPlan{Frames: len(ops), End: RedoEnd{Sequence: at + uint64(len(ops)) - 1}, Objects: map[fsapi.ObjectID]*PlanObject{x: &o}}
+				if err := s.BeginRedo(t.Context(), plan); err != nil {
+					t.Fatal(err)
+				}
+				for i := range 2 {
+					if err := s.ApplyAt(t.Context(), built[i], journalMark(f, at+uint64(i), 5)); err != nil {
+						t.Fatalf("redo op %d: %v", i, err)
+					}
+				}
+				if damaged {
+					writeAt(t, filepath.Join(f.dataDir, objectPath(x), "payload"), 4300, []byte{0xff})
+				}
+				err := s.ApplyAt(t.Context(), built[2], journalMark(f, at+2, 5))
+				if !damaged {
+					if err != nil {
+						t.Fatalf("the undamaged redo: %v", err)
+					}
+					return
+				}
+				if !errors.Is(err, ErrIntegrity) || !strings.Contains(err.Error(), "this pass's cut (100)") {
+					t.Fatalf("got %v, want a refusal at this pass's cut", err)
+				}
+				if n := redoRecords(t, s); n != 0 {
+					t.Fatalf("a refused merge left %d acceptance records", n)
+				}
+			})
+		}
 	}
 }

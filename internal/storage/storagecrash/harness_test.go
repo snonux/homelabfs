@@ -66,8 +66,9 @@ const (
 	entryFrames   = 3
 )
 
-// errEntry marks an entry that does not fit its case (checkEntry). Only
-// TestCrashSeedsReuse, whose entries are drawn from a seed, passes it over.
+// errEntry marks an entry that does not fit its case (checkEntry). Only the
+// seeded families pass it over: TestCrashSeedsReuse, whose entries are drawn
+// from a seed, and TestCrashSeedsFreeCommitter.
 var errEntry = errors.New("the entry does not fit the case")
 
 // checkEntry requires of an entry what its case needs: a floored record, a
@@ -82,7 +83,7 @@ func (c crashCase) checkEntry(t *testing.T, v volume) error {
 		return err
 	}
 	frames, want := suffixFrames(t, v), entryFrames
-	if c.Workload == "reap" {
+	if c.Workload == "reap" || c.Free {
 		want = 1
 	}
 	switch tl := tails[c.Workload]; {
@@ -154,6 +155,9 @@ func entryCase(c crashCase) crashCase {
 		e.Nth = c.EntryNth
 	}
 	e.Label = c.EntryLabel
+	if c.Free {
+		e.Lockstep, e.Hold, e.Interval = false, 0, c.Interval
+	}
 	return e
 }
 
@@ -161,6 +165,9 @@ func entryCase(c crashCase) crashCase {
 func (c crashCase) script() []op {
 	if c.Workload == "onebyte" {
 		return oneByteScript(c.Ops)
+	}
+	if c.Workload == "wide" {
+		return wideScript(c.Seed, c.Ops)
 	}
 	t := tails[c.Workload]
 	return append(append(append([]op(nil), t.setup...), script(c.Seed, c.Ops)...), t.ops...)
@@ -322,6 +329,9 @@ type crashCase struct {
 	// EntryHook, EntryNth or EntryLabel; 0 there holds nothing, and the
 	// suffix is what the last commit before the kill left.
 	EntryHold int
+	// Free runs a redo2 or redo3 entry with a free committer, at Interval:
+	// what its suffix holds is up to the run (free_test.go).
+	Free bool
 	// RedoOp, when set, arms a redo2 case's kill inside the redo of that op
 	// of the suffix only (redo_op_test.go); crash sets AtFrame, its frame.
 	RedoOp  *op
@@ -648,6 +658,9 @@ func runCase(t *testing.T, c crashCase, mutant bool) result {
 	v.Reuse, v.Trim = c.Reuse, c.Trim
 	if tails[c.Workload].need != nil || c.Serve {
 		v.Interval = tailInterval
+	}
+	if c.Free {
+		v.Interval = c.Interval // one for all starts: it scales the redo bound (R5)
 	}
 	rep, err := crash(t, v, c)
 	if err != nil {

@@ -94,7 +94,7 @@ in `failpoint.StorageNames()`.
 | T1 | `storage.truncate-cut` in pass 1, down to s (op k; s < S_k) | file at s < L0, old sums, also above s | ops i < k: bytes at or above s → D; op k cuts again to s: kept bytes below s ≤ L0, Lpass → T, and every sum above s goes | Lemmas 3 and 4 |
 | T2 | `storage.truncate-cut` in pass 1, up in the catalog to s (S_k ≤ s), or the reset before a Write at s > S_k | the file is at s: longer than before, or **shorter** when the killed run also applied later ops. The sums are those ops', for content that is gone | op k cuts to S_k again and extends: the block at S_k may mismatch, its kept bytes are below S_k → T; every sum above S_k goes, so no later op of the suffix meets one | part 1, "Growth and cut in the redo". The first version of this row said "no mismatch, zero padding": wrong when the file or the sums are ahead (round 3, B2) |
 | T3 | `storage.sum-updated` after the truncate's `writeGroups` | sums above s dropped | ops i < k: holes; op k cuts again | Lemma 4 |
-| T4 | a mismatch at `o ≥ cut_i` in the same pass | - | refused (T3) unless D | this pass dropped those sums; no kill explains it |
+| T4 | a mismatch at `o ≥ cut_i` in the same pass, where the cut is a Truncate down (`cut_i` = s), or either growth: a Truncate up, or the reset before a Write at s > S_k (both `cut_i` = S_k) | - | refused (T3) unless D, also below L0 and Lpass | this pass dropped those sums, and every sum above the cut is its own; no kill explains it |
 
 **Reclaim and recreation.**
 
@@ -197,7 +197,7 @@ New arms:
 | T1 | `truncate-cut#1/redo2/truncate` (write, truncate down) | opens; clause D seen; the kill is in the redo of that Truncate (per-op arm) |
 | T2 | `truncate-cut#up/redo2/extend`, `truncate-cut#ahead/redo2/extend` (the file and sums ahead of the Truncate up), `truncate-cut#gap/redo2/gap` (the reset before a Write past the end); one kill: `payload-written#last/live/grow`; in-process `TestRedoTruncateUpOverTheKilledRunsState` (also the power-cut states and planted stale sums) | opens. Each `redo2` child is armed for the frame of the op it names, and the payload's length after the kill proves that op |
 | T3 | `redo-write#last/redo2/truncate` (entry `truncate-cut#cut`: killed at the redo commit's cut, after the redone Truncate's sums) | opens; clause D record present; the cut block's sum matches and the sums above s are gone |
-| T4 | in-process `TestRedoRefusesMismatchAboveThisPassCut` (an `afterWrite` hook plants it mid-pass) | refused |
+| T4 | in-process: `TestRedoRefusesMismatchAboveThisPassCut` (Truncate down; an `afterWrite` hook plants it mid-pass) and `TestRedoRefusesMismatchAboveAGrowthsCut` (Truncate up, and a Write past the end; the byte is damaged in a block this pass summed) | refused at this pass's cut |
 | C1, C2 | `payload-unlinked#1/redo2` (reap) | opens |
 | C3 | `plant/removed-with-sums`, `plant/removed-not-reclaimed` (an all-zero object) | refused |
 | K0 | `commit-floor-chosen#redo/redo2` | opens; bucket present |
@@ -259,7 +259,11 @@ Both M-p and M-q make `plant/downgrade-after-crash` open, so both must die.
 M-r: no guard put at start, so `before_apply#1/restart-after-clean/trim`
 opens under the S6a layout. M-s: `s6b-epoch` kept at a clean stop, so
 `plant/s6a-suffix-after-clean-stop` opens. Both must die.
-M2a-c (status, log and expvar) must die as well. `TestCrashSeedsReuse`
+M2a-c (status, log and expvar) must die as well. So must three breaks of a
+redone growth (round 4): Me, the reset before a Write past the end notes no
+cut; Mf, a Truncate up notes its new size as the cut (T4); Mj, that Write
+still reads its block with the length from before the reset (T2, in-process).
+`TestCrashSeedsReuse`
 draws the new points too: every third seed runs with Trim on and a `redo2`
 second kill.
 

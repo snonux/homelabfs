@@ -248,6 +248,16 @@ which replaces `TestTrimKillMidRewriteFailsClosed`).
   on fast storage the record reached too far. The other live cases, the
   history bound and the hard-limit cases keep a free committer: that
   concurrency is what they test.
+- **What lockstep gives up.** In a lockstep child no apply overlaps a
+  commit, so the case never sees a record, floor or suffix that such an
+  overlap leaves, and each case is one state instead of a new one per run.
+  `TestCrashSeedsFreeCommitter` (`free_test.go`, m65 review round 4, N1)
+  keeps that: seeded `redo2` and `redo3` cases with a free committer, a
+  random interval, entry and redo point, and a script whose writes and
+  truncates mostly grow the file. A seed may miss its point, but at least
+  one in four must reach it (default 60 seeds; `HFS_CRASH_SEEDS`). With the
+  growth fix of db5 reverted it was refused in 1 of 600 seeds, so it is a
+  soak and the named cases stay the proof.
 - **Per-op arm (task db5).** A `redo2` case with a `RedoOp` kills in the
   redo of that op only. The parent decodes the suffix, finds the one frame of
   the op, and the child enables the kill at that frame's `apply.before_apply`.
