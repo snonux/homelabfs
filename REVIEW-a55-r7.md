@@ -120,8 +120,8 @@ Both fixes change tool hashes, so `plan.json` and W0 must be made again.
   the card is private. Requiring socat's "timed out" message would close it.
 - **N7. `nfs7_recorded.py`, `without`.** One contrived gap, see item 3b.
 - **N8. Stale or missing names.** `docs/lab/NFS7-r5-fixes.md` still lists
-  `nc` in `ROCKY_TOOLS`. `nfs7-net.sh` uses `uniq`, which `F3_TOOLS` does not
-  list; it is in FreeBSD's base system and ran in r3 and r5.
+  `nc` in `ROCKY_TOOLS`. `nfs7-net.sh undo-check` uses `uniq`, which `F3_TOOLS`
+  does not list; no window step runs it, and it worked in the r6 undo.
 - **N9. Rehearsal.** The recorded pass is of 2026-12-18. `internal/nfsfront`
   and `nfs7-serve.sh` changed since. Run it again on the next fill's commit.
 
