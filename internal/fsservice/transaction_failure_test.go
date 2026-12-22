@@ -26,7 +26,11 @@ type txFixture struct {
 // openTx builds a harness with a ready session.
 func openTx(t testing.TB, view func(*logicalview.Config), service func(*TransactionConfig)) *txFixture {
 	t.Helper()
-	fx := txconformance.DefaultFixture()
+	return openTxOn(t, txconformance.DefaultFixture(), view, service)
+}
+
+func openTxOn(t testing.TB, fx txconformance.Fixture, view func(*logicalview.Config), service func(*TransactionConfig)) *txFixture {
+	t.Helper()
 	h, err := newTxHarness(t, fx, view, service)
 	if err != nil {
 		t.Fatal(err)
@@ -538,6 +542,9 @@ func TestNewTransactionServiceRefusesAWrongBinding(t *testing.T) {
 		"a nil barrier":              func(c *TransactionConfig) { c.Caches[0].Barrier = nil },
 		"one domain twice":           func(c *TransactionConfig) { c.Caches[1] = c.Caches[0] },
 		"another domain session":     func(c *TransactionConfig) { c.Caches[0].Domain.Session = uid(999) },
+		"a used log":                 func(c *TransactionConfig) { c.Log.(*txLog).durable = [][]byte{{1}} },
+		"an unsynced frame":          func(c *TransactionConfig) { c.Log.(*txLog).volatile = [][]byte{{1}} },
+		"an unreadable log":          func(c *TransactionConfig) { c.Log.(*txLog).unreadable = errors.New("disk") },
 	}
 	for name, edit := range cases {
 		if _, err := newTxHarness(t, txconformance.DefaultFixture(), nil, edit); err == nil {
@@ -547,8 +554,25 @@ func TestNewTransactionServiceRefusesAWrongBinding(t *testing.T) {
 	// A view that a transaction already advanced has history the new chain lacks.
 	f := openTx(t, nil, nil)
 	wait(t, f.Execute(f.move()))
-	if _, err := NewTransactionService(f.config); !errors.Is(err, fsapi.Unsupported) {
+	c := f.config
+	c.Log = &txLog{}
+	if _, err := NewTransactionService(c); !errors.Is(err, fsapi.Unsupported) {
 		t.Fatalf("second service over an advanced view: %v", err)
+	}
+	// The same log under a fresh view would commit request 1 a second time.
+	view, _, _, err := txView(f.fx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c = f.config
+	c.View = view
+	if _, err := NewTransactionService(c); !errors.Is(err, fsapi.Unsupported) {
+		t.Fatalf("second service over a used log: %v", err)
+	}
+	// The refusal claimed nothing.
+	c.Log = &txLog{}
+	if _, err := NewTransactionService(c); err != nil {
+		t.Fatal(err)
 	}
 }
 

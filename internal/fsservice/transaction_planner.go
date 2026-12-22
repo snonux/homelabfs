@@ -50,7 +50,8 @@ type transactionChain interface {
 	Frame(record.NormalRef) ([]byte, bool)
 }
 
-// activeTransaction is the one request that holds the closure reservation.
+// activeTransaction is the one request that holds the closure reservation, from
+// its Plan until its result is protected.
 type activeTransaction struct {
 	id          record.TxnID
 	reservation *logicalview.TransactionReservation
@@ -83,13 +84,12 @@ func (p *transactionPlanner) Plan(id record.TxnID, original record.OriginalReque
 	if err != nil {
 		return origintxn.Plan{}, admissionCode(err)
 	}
-	a := &activeTransaction{id: id, reservation: reservation, installed: map[fsapi.UUID]bool{}}
-	plan, code := p.resolve(a, claim, original, credentials)
+	p.active = &activeTransaction{id: id, reservation: reservation, installed: map[fsapi.UUID]bool{}}
+	plan, code := p.resolve(p.active, claim, original, credentials)
 	if code != fsapi.NoFailure {
 		reservation.Discard()
 		return origintxn.Plan{}, code
 	}
-	p.active = a
 	return plan, fsapi.NoFailure
 }
 
@@ -127,17 +127,32 @@ func (p *transactionPlanner) Publish(id record.TxnID, generation uint64) {
 	}
 	if err != nil {
 		p.fail(fmt.Errorf("publish transaction: %w", err))
-		return
 	}
-	p.active = nil
 }
 
-// Discard drops a rejected or aborted request. It ignores any other one.
+// Discard drops the effect of an aborted request. It ignores any other one.
 func (p *transactionPlanner) Discard(id record.TxnID) {
 	if a := p.active; p.err == nil && a != nil && a.id == id {
 		a.reservation.Discard()
-		p.active = nil
 	}
+}
+
+// Release ends the reservation of a request whose result is protected. One that
+// the engine rejected after Plan still has its effect to drop; a committed one
+// must be published already.
+func (p *transactionPlanner) Release(id record.TxnID, committed bool) {
+	a := p.active
+	if p.err != nil || a == nil || a.id != id {
+		return
+	}
+	if !committed {
+		a.reservation.Discard()
+	}
+	if err := a.reservation.Release(); err != nil {
+		p.fail(fmt.Errorf("release transaction: %w", err))
+		return
+	}
+	p.active = nil
 }
 
 func (p *transactionPlanner) fail(err error) {
@@ -209,12 +224,14 @@ func newClosureCatalog(images []storage.Image) closureCatalog {
 	return c
 }
 
-// Stat implements apply.Catalog over the unchanged images.
+// Stat implements apply.Catalog over the unchanged images. The redo planner
+// edits the reference list it gets in place, so each caller owns a copy.
 func (c closureCatalog) Stat(_ context.Context, id fsapi.ObjectID) (storage.Object, error) {
 	o, ok := c.objects[id]
 	if !ok {
 		return storage.Object{}, fsapi.NotFound
 	}
+	o.References = slices.Clone(o.References)
 	return o, nil
 }
 

@@ -11,10 +11,11 @@ import (
 // TransactionReservation is the single all-origin transaction of a view. A
 // transaction occupies many slots of the closure's order and becomes visible
 // at one of them (its protected COMPLETE), so it does not fit the one-slot
-// Stage/Select/Publish path. While a reservation exists, no ordinary
-// candidate, second transaction or recovery export is admitted.
+// Stage/Select/Publish path. While a reservation exists, no second
+// transaction or recovery export is admitted.
 //
-// The order is ReserveTransaction, Prepare, Gate, then Publish or Discard.
+// The order is ReserveTransaction, Prepare, Gate, then Publish or Discard, and
+// Release once the result of the request is protected.
 // Everything that can fail for lack of capacity fails in the first two, before
 // the caller admits the request. The caller owns the protocol: this type proves
 // neither the decision nor its protection; the Verifier does, in the
@@ -25,6 +26,7 @@ type TransactionReservation struct {
 	operations []storage.Operation
 	next       *version
 	gated      bool
+	ended      bool // published or discarded: only Release is left
 	drained    chan struct{}
 }
 
@@ -38,8 +40,27 @@ type TransactionPublication struct {
 	Acks                []Domain
 }
 
-// ReserveTransaction excludes every other writer of the view for claim. Reads
-// continue until Gate. It refuses a claim identity the view already knows.
+// ClaimTransactionOrder gives the closure's order to one transaction chain, for
+// good. The chain uses slots that this view never sees (sessions, claims,
+// results), so the slot behind the visible cut is no longer free and Stage
+// refuses every ordinary candidate from now on. A view that has another chain
+// or ordinary slots already is refused: the new chain would not contain them.
+func (s *Store) ClaimTransactionOrder() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.closed:
+		return fsapi.Unavailable
+	case s.chained || s.pending != nil || s.selected.cut != nil:
+		return fsapi.Unsupported
+	}
+	s.chained = true
+	return nil
+}
+
+// ReserveTransaction excludes every other transaction of the view for claim. It
+// needs the order (ClaimTransactionOrder). Reads continue until Gate. It refuses
+// a claim identity the view already knows.
 func (s *Store) ReserveTransaction(ctx context.Context, claim fsapi.UUID) (*TransactionReservation, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -49,9 +70,9 @@ func (s *Store) ReserveTransaction(ctx context.Context, claim fsapi.UUID) (*Tran
 	switch {
 	case s.closed:
 		return nil, fsapi.Unavailable
-	case !claim.Valid():
+	case !claim.Valid() || !s.chained: // the order excludes ordinary candidates
 		return nil, fsapi.Invalid
-	case s.transaction != nil || s.pending != nil || s.selected != s.visible:
+	case s.transaction != nil:
 		return nil, fsapi.Busy
 	case s.identities[claim] != 0:
 		return nil, fsapi.Stale
@@ -148,14 +169,15 @@ func (r *TransactionReservation) bound(operations []storage.Operation) error {
 func (r *TransactionReservation) Gate() <-chan struct{} {
 	r.store.mu.Lock()
 	defer r.store.mu.Unlock()
-	if r.store.transaction == r {
+	if r.store.transaction == r && !r.ended {
 		r.gated = true
 		r.store.signalDrained()
 	}
 	return r.drained
 }
 
-// Publish makes the prepared effect visible at COMPLETE's cut, in one step.
+// Publish makes the prepared effect visible at COMPLETE's cut, in one step, and
+// reopens the gate. The reservation stays until Release.
 // Any refusal leaves the previous cut in place and, once gated, unreadable.
 func (r *TransactionReservation) Publish(ctx context.Context, p TransactionPublication) error {
 	s := r.store
@@ -181,26 +203,42 @@ func (r *TransactionReservation) Publish(ctx context.Context, p TransactionPubli
 	s.versions = append(s.versions, r.next)
 	s.selected, s.visible = r.next, r.next
 	s.frontiers.Selected, s.frontiers.Visible = cloneCut(&p.Cut), cloneCut(&p.Cut)
-	s.transaction = nil
+	r.ended, r.gated = true, false
 	return nil
 }
 
-// Discard ends the reservation without an effect and reopens the gate. Only a
-// rejected or a protected ABORT outcome allows it. A spent reservation is
-// ignored.
+// Discard drops the effect and reopens the gate. Only a rejected or a
+// protected ABORT outcome allows it. The reservation stays until Release. After
+// Publish it does nothing.
 func (r *TransactionReservation) Discard() {
 	r.store.mu.Lock()
 	defer r.store.mu.Unlock()
-	if r.store.transaction == r {
-		r.store.transaction = nil
+	if !r.ended {
+		r.ended, r.gated, r.next, r.operations = true, false, nil, nil
 	}
+}
+
+// Release ends a published or discarded reservation. The caller has protected
+// the request's result: until then the chain is not at rest, and neither an
+// export nor the next transaction may start.
+func (r *TransactionReservation) Release() error {
+	r.store.mu.Lock()
+	defer r.store.mu.Unlock()
+	if r.store.transaction != r {
+		return fsapi.Stale
+	}
+	if !r.ended {
+		return fsapi.Busy
+	}
+	r.store.transaction = nil
+	return nil
 }
 
 func (r *TransactionReservation) current(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if r.store.closed || r.store.transaction != r {
+	if r.store.transaction != r || r.ended { // an open one keeps the store open
 		return fsapi.Stale
 	}
 	return nil

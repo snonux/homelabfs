@@ -30,6 +30,9 @@ func txnPublication(f *viewFixture, serial uint64) logicalview.TransactionPublic
 func prepared(t *testing.T, f *viewFixture, id byte) *logicalview.TransactionReservation {
 	t.Helper()
 	ops := txnOperations(t, f, id)
+	if err := f.view.ClaimTransactionOrder(); err != nil && !errors.Is(err, fsapi.Unsupported) { // claimed before
+		t.Fatal(err)
+	}
 	r, err := f.view.ReserveTransaction(t.Context(), uid(id))
 	if err != nil {
 		t.Fatal(err)
@@ -84,12 +87,99 @@ func TestTransactionPublishesOnceBehindTheReaderGate(t *testing.T) {
 	if fr := f.view.Frontiers(); fr.Visible == nil || *fr.Visible != cut || fr.Selected == nil || *fr.Selected != cut {
 		t.Fatalf("frontiers %+v", fr)
 	}
+	// Published, its result not protected: readable, but nothing else starts.
 	requireError(t, r.Publish(t.Context(), txnPublication(f, 13)), fsapi.Stale)
-	r.Discard() // a spent reservation must not touch the view
+	r.Discard()
+	r.Gate()
+	if got := readFile(t, f.view, f.file); got != "transaction" {
+		t.Fatalf("a spent reservation changed the view: %q", got)
+	}
+	_, err = f.view.ReserveTransaction(t.Context(), uid(71))
+	requireError(t, err, fsapi.Busy)
+	requireError(t, f.view.WriteRecovery(t.Context(), &bytes.Buffer{}), fsapi.Busy)
+	requireError(t, f.view.Close(), fsapi.Busy)
+	if err := r.Release(); err != nil {
+		t.Fatal(err)
+	}
 	_, err = f.view.ReserveTransaction(t.Context(), uid(70))
 	requireError(t, err, fsapi.Stale)
-	if _, err = f.view.ReserveTransaction(t.Context(), uid(71)); err != nil {
+	next := prepared(t, f, 71)
+	// The spent reservation cannot touch its successor.
+	r.Discard()
+	r.Gate()
+	requireError(t, r.Release(), fsapi.Stale)
+	requireError(t, r.Publish(t.Context(), txnPublication(f, 13)), fsapi.Stale)
+	requireError(t, next.Release(), fsapi.Busy)
+	next.Gate()
+	requireError(t, next.Publish(t.Context(), txnPublication(f, 12)), fsapi.Stale)
+	if err := next.Publish(t.Context(), txnPublication(f, 13)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// One chain owns the order, for good: the ordinary path is refused in every
+// state, and a view with ordinary history is not taken over.
+func TestTransactionOrderExcludesTheOrdinaryPath(t *testing.T) {
+	f := newViewFixture(t)
+	g := f.stage(t, 60, []byte("ordinary"))
+	_, err := f.view.ReserveTransaction(t.Context(), uid(70))
+	requireError(t, err, fsapi.Invalid)
+	if err := f.view.ClaimTransactionOrder(); err != nil {
+		t.Fatal(err)
+	}
+	requireError(t, f.view.ClaimTransactionOrder(), fsapi.Unsupported)
+	refused := func(when string) {
+		t.Helper()
+		if _, err := f.view.Stage(t.Context(), g); !errors.Is(err, fsapi.Unsupported) {
+			t.Fatalf("%s: %v", when, err)
+		}
+	}
+	refused("before the first transaction")
+	r := prepared(t, f, 70)
+	refused("prepared")
+	r.Gate()
+	r.Discard()
+	refused("discarded")
+	requireError(t, f.view.WriteRecovery(t.Context(), &bytes.Buffer{}), fsapi.Busy)
+	if got := readFile(t, f.view, f.file); got != "base" {
+		t.Fatalf("a discarded transaction reads %q", got)
+	}
+	if err := r.Release(); err != nil {
+		t.Fatal(err)
+	}
+	refused("released")
+	// Also in the restored view.
+	config, _, _ := viewConfig(t)
+	restored, err := logicalview.Restore(t.Context(), config, bytes.NewReader(recoveryBytes(t, f.view)), []byte("proof"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := restored.Stage(t.Context(), g); !errors.Is(err, fsapi.Unsupported) {
+		t.Fatalf("restored: %v", err)
+	}
+	if err := f.view.Close(); err != nil {
+		t.Fatal(err)
+	}
+	requireError(t, f.view.ClaimTransactionOrder(), fsapi.Unavailable)
+
+	for _, state := range []string{"candidate", "selected", "published"} {
+		f := newViewFixture(t)
+		g := f.stage(t, 60, []byte("ordinary"))
+		if state == "candidate" {
+			if _, err := f.view.Stage(t.Context(), g); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			e := f.selectStage(t, g)
+			if state == "published" {
+				if err := f.view.Publish(t.Context(), e); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if err := f.view.ClaimTransactionOrder(); !errors.Is(err, fsapi.Unsupported) {
+			t.Fatalf("%s: %v", state, err)
+		}
 	}
 }
 
@@ -151,11 +241,8 @@ func TestTransactionPublicationRequiresExactEvidence(t *testing.T) {
 
 func TestTransactionExcludesOtherWritersAndRecoveryExport(t *testing.T) {
 	f := newViewFixture(t)
-	g := f.stage(t, 60, []byte("ordinary"))
 	r := prepared(t, f, 70)
-	_, err := f.view.Stage(t.Context(), g)
-	requireError(t, err, fsapi.Busy)
-	_, err = f.view.ReserveTransaction(t.Context(), uid(71))
+	_, err := f.view.ReserveTransaction(t.Context(), uid(71))
 	requireError(t, err, fsapi.Busy)
 	// An export now would lose a possibly decided effect.
 	requireError(t, f.view.WriteRecovery(t.Context(), &bytes.Buffer{}), fsapi.Busy)
@@ -165,20 +252,15 @@ func TestTransactionExcludesOtherWritersAndRecoveryExport(t *testing.T) {
 	if got := readFile(t, f.view, f.file); got != "base" {
 		t.Fatalf("discarded transaction left %q", got)
 	}
-	e := f.selectStage(t, g)
-	// A selected ordinary cut that is not published yet blocks a transaction.
-	_, err = f.view.ReserveTransaction(t.Context(), uid(72))
-	requireError(t, err, fsapi.Busy)
-	if err := f.view.Publish(t.Context(), e); err != nil {
+	requireError(t, r.Publish(t.Context(), txnPublication(f, 2)), fsapi.Stale)
+	if err := r.Release(); err != nil {
 		t.Fatal(err)
 	}
 	// An aborted identity stays consumed.
 	_, err = f.view.ReserveTransaction(t.Context(), uid(70))
 	requireError(t, err, fsapi.Stale)
-	// The next transaction must follow the visible ordinary cut.
 	r = prepared(t, f, 73)
 	r.Gate()
-	requireError(t, r.Publish(t.Context(), txnPublication(f, 1)), fsapi.Stale)
 	if err := r.Publish(t.Context(), txnPublication(f, 2)); err != nil {
 		t.Fatal(err)
 	}
@@ -193,6 +275,9 @@ func TestTransactionCapacityIsRefusedBeforeAdmission(t *testing.T) {
 	}
 	f := &viewFixture{config: config, view: view, root: root, file: file}
 	ops := txnOperations(t, f, 70)
+	if err := view.ClaimTransactionOrder(); err != nil {
+		t.Fatal(err)
+	}
 	r, err := view.ReserveTransaction(t.Context(), uid(70))
 	if err != nil {
 		t.Fatal(err)
@@ -218,8 +303,61 @@ func TestTransactionCapacityIsRefusedBeforeAdmission(t *testing.T) {
 	if err := r.Publish(t.Context(), txnPublication(f, 5)); err != nil {
 		t.Fatal(err)
 	}
+	if err := r.Release(); err != nil {
+		t.Fatal(err)
+	}
 	_, err = view.ReserveTransaction(t.Context(), uid(72))
 	requireError(t, err, fsapi.NoSpace)
+}
+
+// Every aborted identity stays, so their number is bounded; and the evidence of
+// a publication must fit before anything is decided.
+func TestTransactionIdentityHomeAndEvidenceBounds(t *testing.T) {
+	config, root, file := viewConfig(t)
+	config.Limits.Identities = 4
+	view, err := logicalview.New(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &viewFixture{config: config, view: view, root: root, file: file}
+	for id := byte(70); id < 74; id++ {
+		r := prepared(t, f, id)
+		r.Discard()
+		if err := r.Release(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = view.ReserveTransaction(t.Context(), uid(74))
+	requireError(t, err, fsapi.NoSpace)
+
+	f = newViewFixture(t)
+	ops := txnOperations(t, f, 70)
+	if err := f.view.ClaimTransactionOrder(); err != nil {
+		t.Fatal(err)
+	}
+	r, err := f.view.ReserveTransaction(t.Context(), uid(70))
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireError(t, r.Prepare(t.Context(), append(slices.Clone(ops), ops[0])), fsapi.Stale)
+	if err := r.Prepare(t.Context(), ops); err != nil {
+		t.Fatal(err)
+	}
+
+	config, root, file = viewConfig(t)
+	config.Limits.MaxClaimBytes = 4096 // enough for the operations alone
+	if view, err = logicalview.New(t.Context(), config); err != nil {
+		t.Fatal(err)
+	}
+	f = &viewFixture{config: config, view: view, root: root, file: file}
+	ops = txnOperations(t, f, 70)
+	if err := view.ClaimTransactionOrder(); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = view.ReserveTransaction(t.Context(), uid(70)); err != nil {
+		t.Fatal(err)
+	}
+	requireError(t, r.Prepare(t.Context(), ops), fsapi.NoSpace)
 }
 
 // After a published transaction the complete state still exports and
@@ -229,6 +367,9 @@ func TestTransactionCutSurvivesRecoveryExport(t *testing.T) {
 	r := prepared(t, f, 70)
 	r.Gate()
 	if err := r.Publish(t.Context(), txnPublication(f, 12)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Release(); err != nil {
 		t.Fatal(err)
 	}
 	raw := recoveryBytes(t, f.view)

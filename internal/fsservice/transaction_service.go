@@ -50,23 +50,34 @@ type TransactionCache struct {
 
 // TransactionCarrier takes a message for another launch, here always the
 // memory holder B. Send must not block and must not call the service back
-// before it returns. Loss is allowed: a same-ID retry sends again.
+// before it returns. Loss, repeats and any order are allowed: a same-ID retry
+// or a Cancel sends the newest message again.
 type TransactionCarrier interface {
 	Send(origintxn.Message) error
+}
+
+// TransactionLog is A's origin journal, which can prove that it is empty.
+type TransactionLog interface {
+	origintxn.Log
+	// Empty reports whether the log holds no frame at all, a frame of another
+	// authority or an unsynced one included. An error means unknown.
+	Empty() (bool, error)
 }
 
 // TransactionConfig builds the service of the sequencer node A for requests it
 // receives itself: A is sequencer and origin, B the distinct memory holder.
 //
-// FreshHistory is the caller's assertion that no transaction ever ran under
-// Authority and that Log and the Journals streams are empty and used by nobody
-// else. The engine cannot resume a chain, so without it nothing is built.
+// The engine cannot resume a chain, so nothing is built over an old one. The
+// constructor asks Log itself whether it is empty. FreshHistory is the caller's
+// assertion for what the service cannot see: that no transaction ever ran under
+// Authority with another log, and that nobody else uses Log and the Journals
+// streams.
 type TransactionConfig struct {
 	View         *logicalview.Store
 	Authority    record.NormalAuthority
 	Baseline     record.Hash
 	Journals     origintxn.Journals
-	Log          origintxn.Log
+	Log          TransactionLog
 	Carrier      TransactionCarrier
 	Views        []TransactionView
 	Caches       []TransactionCache
@@ -162,9 +173,6 @@ func NewTransactionService(c TransactionConfig) (*TransactionService, error) {
 	if hash != c.View.AuthorityHash() {
 		return nil, fmt.Errorf("%w: the view serves another authority", fsapi.Stale)
 	}
-	if c.View.Frontiers().Selected != nil {
-		return nil, fmt.Errorf("%w: the view already has selected cuts this chain does not contain", fsapi.Unsupported)
-	}
 	if c.Clock == nil {
 		c.Clock = fsapi.WallClock{}
 	}
@@ -189,6 +197,11 @@ func NewTransactionService(c TransactionConfig) (*TransactionService, error) {
 		return nil, err
 	}
 	c.Views, c.Caches = slices.Clone(c.Views), slices.Clone(c.Caches)
+	if empty, err := c.Log.Empty(); err != nil {
+		return nil, fmt.Errorf("read the transaction log: %w", err)
+	} else if !empty {
+		return nil, fmt.Errorf("%w: the transaction log holds a history", fsapi.Unsupported)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	planner := &transactionPlanner{ctx: ctx, view: c.View, views: views, clock: c.Clock, limits: c.StorageLimits, logicalBytes: c.LogicalBytes}
 	streams := origintxn.NewStreams(c.Authority.Sequencer, c.Journals)
@@ -196,6 +209,10 @@ func NewTransactionService(c TransactionConfig) (*TransactionService, error) {
 	if err != nil {
 		cancel()
 		return nil, err
+	}
+	if err := c.View.ClaimTransactionOrder(); err != nil { // the last check: the claim is for good
+		cancel()
+		return nil, fmt.Errorf("the view has another order already: %w", err)
 	}
 	planner.chain = seq
 	log := &latchedLog{log: c.Log}
@@ -476,6 +493,7 @@ func (s *TransactionService) status(id fsapi.TransactionID) fsapi.TransactionOut
 
 // Cancel asks for ABORT and waits for the actual outcome. After the decision
 // was issued it only waits; a commit stalled at its barrier answers PENDING.
+// Like a retry it drives an exchange that a lost message has stalled.
 func (s *TransactionService) Cancel(r fsapi.IdentityRequest) *fsapi.Completion[fsapi.TransactionOutcome] {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -487,6 +505,7 @@ func (s *TransactionService) Cancel(r fsapi.IdentityRequest) *fsapi.Completion[f
 	s.seq.Cancel(id)
 	c := fsapi.NewCompletion[fsapi.TransactionOutcome]()
 	request.waiters = append(request.waiters, c)
+	s.resend()
 	s.pump()
 	return c
 }
@@ -554,15 +573,25 @@ func (s *TransactionService) route(m origintxn.Message) error {
 	case m.Kind == origintxn.MsgDomain:
 		return s.startBarrier(m.ID)
 	case m.To != s.self:
-		s.last = &m
+		if s.newer(m) {
+			s.last = &m
+		}
 		_ = s.config.Carrier.Send(m) // a lost message: a retry resends it
 		return nil
 	}
 	return s.origin.Handle(m)
 }
 
-// resend repeats the last message to B. Every role answers a repeat with its
-// original bytes, so this is safe at any time.
+// newer reports whether m is the furthest step of the exchange with B, which
+// has one slot outstanding. A grant leaves once, in the order of the slots. The
+// origin's answers can repeat: a late duplicate from B asks for an old one.
+func (s *TransactionService) newer(m origintxn.Message) bool {
+	return s.last == nil || m.Kind == origintxn.MsgGrant || m.Grant == s.last.Grant && m.Kind > s.last.Kind
+}
+
+// resend repeats the newest message to B. B has answered everything before it,
+// and every role answers a repeat with its original bytes, so this is safe at
+// any time and enough to end a stall.
 func (s *TransactionService) resend() {
 	if s.last != nil {
 		_ = s.config.Carrier.Send(*s.last)
@@ -683,7 +712,9 @@ func (s *TransactionService) settle() {
 			s.fail(err)
 			return
 		}
-		s.planner.Discard(p.Reply.ID) // a request the engine rejected after Plan
+		if s.planner.Release(p.Reply.ID, out.State == fsapi.Committed); s.latched() {
+			return
+		}
 		r.terminal = &out
 		finish(out, r.waiters)
 		r.waiters = nil

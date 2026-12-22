@@ -366,6 +366,12 @@ holds that. Kind 3 grants still reject foreign-home mutations. Each choice is
    visible in one step at the cut of the protected `TxnComplete`, before
    `TxnResult` is issued. The view verifier checks those exact bytes in the
    `TransactionPublished` phase. Verifiers that do not know the phase refuse it.
+   Readers then continue, but the view's reservation stays until the protected
+   `TxnResult`, for ABORT and REJECTED too: no export and no next transaction
+   before that. The chain takes the view's order for good
+   (`ClaimTransactionOrder`): sessions, claims and results use slots the view
+   never sees, so it refuses every ordinary stage, before the first publication
+   and after any, until one sequencer serves both.
 4. **Barrier.** After a protected COMMIT and all installs the view admits no
    new observation, waits for the open ones, then asks each cache domain in
    turn. ABORT changes nothing visible and shuts no gate. A failed domain
@@ -373,11 +379,19 @@ holds that. Kind 3 grants still reject foreign-home mutations. Each choice is
    asks again.
 5. **Failure.** The first journal, engine or publication failure closes the
    service for good: no further message leaves and every caller gets
-   INDETERMINATE. A lost message only stalls; a same-ID retry sends it again.
+   INDETERMINATE. The carrier may lose, repeat and reorder messages. A loss only
+   stalls: a same-ID retry, a cancel or a repeated registration sends the newest
+   message again, and a late duplicate never takes its place.
 6. **Outcome positions.** Positions and the decision record carry the closure's
    slot serial as their sequence: the one order all members share.
-7. **Not done yet.** Restart and takeover adoption (the constructor demands an
-   explicit assertion of an empty history), session retirement (REJECTED with
+7. **Empty history.** The constructor asks the log itself (`TransactionLog.Empty`)
+   and refuses one with any frame or one it cannot read. The caller still asserts
+   what the service cannot see (`FreshHistory`): no other log of this authority
+   and no other writer.
+8. **Not done yet.** Before anything is wired, a new session or request must pass
+   the closure gate of the snapshot barrier (`normalnode/snapshot_gate.go`),
+   which must not refuse already accepted work. Restart and takeover adoption,
+   session retirement (REJECTED with
    `UNSUPPORTED_OPERATION`), ordinary operations on the same chain, shared
    locks and handles at a foreign home, and reclaim: a replaced object without
    other names stays in the image as an orphan. The view keeps every published
