@@ -45,3 +45,89 @@
 2026-12-22T22:33:32Z result W7-read rc=0 acted=none
 2026-12-22T22:33:48Z result vol w6 passed
 2026-12-22T22:33:48Z result W7 rc=0
+2026-12-22T22:36:25Z intent W8
+2026-12-22T22:36:26Z intent vol w8-p1-a
+2026-12-22T22:36:28Z intent W8-p1/a/put
+2026-12-22T22:36:34Z result W8-p1/a/put rc=0 acted=none
+2026-12-22T22:36:36Z intent W8-p1/a/read
+2026-12-22T22:36:42Z result W8-p1/a/read rc=0 acted=none
+2026-12-22T22:37:07Z result vol w8-p1-a passed
+2026-12-22T22:37:07Z intent vol w8-p1-b
+2026-12-22T22:37:10Z intent W8-p1/b/mmap
+2026-12-22T22:37:15Z result W8-p1/b/mmap rc=0 acted=none
+2026-12-22T22:37:40Z result vol w8-p1-b passed
+2026-12-22T22:37:40Z intent vol w8-p1-c
+2026-12-22T22:37:42Z intent W8-p1/c/locks
+2026-12-22T22:37:48Z result W8-p1/c/locks rc=0 acted=none
+2026-12-22T22:38:02Z result vol w8-p1-c passed
+2026-12-22T22:38:02Z intent vol w8-p1-d
+2026-12-22T22:38:03Z intent W8-p1/d/sqlite
+2026-12-22T22:38:09Z result W8-p1/d/sqlite rc=0 acted=none
+2026-12-22T22:38:11Z intent W8-p1/d/check
+2026-12-22T22:38:16Z result W8-p1/d/check rc=0 acted=none
+2026-12-22T22:38:32Z result vol w8-p1-d passed
+2026-12-22T22:38:32Z intent vol w8-p1-e
+2026-12-22T22:38:34Z intent W8-p1/e/rename
+2026-12-22T22:40:07Z result W8-p1/e/rename rc=0 acted=none
+2026-12-22T22:40:32Z result vol w8-p1-e passed
+2026-12-22T22:40:32Z intent vol w8-p1-f
+2026-12-22T22:40:34Z intent W8-p1/f/stale
+2026-12-22T22:40:40Z result W8-p1/f/stale rc=0 acted=none
+2026-12-22T22:41:06Z result vol w8-p1-f passed
+2026-12-22T22:41:06Z intent vol w8-p2-a
+2026-12-22T22:41:08Z intent W8-p2/a/put
+2026-12-22T22:41:14Z result W8-p2/a/put rc=0 acted=none
+2026-12-22T22:41:16Z intent W8-p2/a/read
+2026-12-22T22:41:22Z result W8-p2/a/read rc=0 acted=none
+2026-12-22T22:41:47Z result vol w8-p2-a passed
+2026-12-22T22:41:47Z intent vol w8-p2-b
+2026-12-22T22:41:49Z intent W8-p2/b/mmap
+2026-12-22T22:41:55Z result W8-p2/b/mmap rc=0 acted=none
+2026-12-22T22:42:21Z result vol w8-p2-b passed
+2026-12-22T22:42:21Z intent vol w8-p2-c
+2026-12-22T22:42:22Z intent W8-p2/c/locks
+2026-12-22T22:42:28Z result W8-p2/c/locks rc=0 acted=none
+2026-12-22T22:42:43Z result vol w8-p2-c passed
+2026-12-22T22:42:43Z intent vol w8-p2-d
+2026-12-22T22:42:45Z intent W8-p2/d/sqlite
+2026-12-22T22:42:51Z result W8-p2/d/sqlite rc=0 acted=none
+2026-12-22T22:42:53Z intent W8-p2/d/check
+2026-12-22T22:42:58Z result W8-p2/d/check rc=0 acted=none
+2026-12-22T22:43:13Z result vol w8-p2-d passed
+2026-12-22T22:43:13Z intent vol w8-p2-e
+2026-12-22T22:43:15Z intent W8-p2/e/rename
+2026-12-22T22:43:21Z result W8-p2/e/rename rc=0 acted=none
+2026-12-22T22:43:47Z result vol w8-p2-e passed
+2026-12-22T22:43:47Z intent vol w8-p2-f
+2026-12-22T22:43:49Z intent W8-p2/f/stale
+2026-12-22T22:43:55Z result W8-p2/f/stale rc=0 acted=none
+2026-12-22T22:44:19Z result vol w8-p2-f passed
+2026-12-22T22:44:19Z intent vol w8-p3-a
+2026-12-22T22:44:21Z intent W8-p3/a/put
+2026-12-22T22:44:27Z result W8-p3/a/put rc=0 acted=none
+2026-12-22T22:44:29Z intent W8-p3/a/read
+2026-12-22T22:44:35Z result W8-p3/a/read rc=0 acted=none
+2026-12-22T22:45:00Z result vol w8-p3-a passed
+2026-12-22T22:45:00Z intent vol w8-p3-b
+2026-12-22T22:45:02Z intent W8-p3/b/mmap
+2026-12-22T22:45:07Z result W8-p3/b/mmap rc=0 acted=none
+2026-12-22T22:45:32Z result vol w8-p3-b passed
+2026-12-22T22:45:32Z intent vol w8-p3-c
+2026-12-22T22:45:34Z intent W8-p3/c/locks
+2026-12-22T22:45:39Z result W8-p3/c/locks rc=0 acted=none
+2026-12-22T22:45:54Z result vol w8-p3-c passed
+2026-12-22T22:45:54Z intent vol w8-p3-d
+2026-12-22T22:45:55Z intent W8-p3/d/sqlite
+2026-12-22T22:46:01Z result W8-p3/d/sqlite rc=0 acted=none
+2026-12-22T22:46:03Z intent W8-p3/d/check
+2026-12-22T22:46:08Z result W8-p3/d/check rc=0 acted=none
+2026-12-22T22:46:25Z result vol w8-p3-d passed
+2026-12-22T22:46:25Z intent vol w8-p3-e
+2026-12-22T22:46:28Z intent W8-p3/e/rename
+2026-12-22T22:46:33Z result W8-p3/e/rename rc=0 acted=none
+2026-12-22T22:46:59Z result vol w8-p3-e passed
+2026-12-22T22:46:59Z intent vol w8-p3-f
+2026-12-22T22:47:00Z intent W8-p3/f/stale
+2026-12-22T22:47:07Z result W8-p3/f/stale rc=0 acted=none
+2026-12-22T22:47:32Z result vol w8-p3-f passed
+2026-12-22T22:47:33Z result W8 rc=0
