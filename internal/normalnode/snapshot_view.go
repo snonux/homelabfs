@@ -1,0 +1,113 @@
+package normalnode
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	ckpt "git.buetow.org/homelabfs/internal/checkpoint/closure"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+)
+
+// maxSnapshotOwnBytes bounds what a capture reads of A's own stream into
+// memory; a longer stream fails the capture.
+const maxSnapshotOwnBytes = 256 << 20
+
+// SnapshotCut is what A itself knows of its closure at the closed gate: its
+// authority, its newest published cut, its own durable stream and, for every
+// origin stream behind that cut, how far its origin asserted it durable. A
+// holds the other origins' frames in RAM only, and a capture never reads
+// RAM-only frames: their durable copies come from the caller.
+type SnapshotCut struct {
+	Authority record.NormalAuthority
+	Cut       record.SelectedRef
+	Own       ckpt.Stream
+	Covered   []record.SourceCoverage
+}
+
+// SnapshotCut reads the cut for the install generation. The barrier's hold
+// must be in place and A's Machine drained; otherwise it fails.
+func (r *Replication) SnapshotCut(ctx context.Context, generation uint64, id record.UUID) (SnapshotCut, error) {
+	cl, err := r.snapshotClosure(generation, id)
+	if err != nil {
+		return SnapshotCut{}, err
+	}
+	in, ok := r.SnapshotInstalled()
+	if !ok || in.Generation != generation {
+		return SnapshotCut{}, ErrSnapshotAuthority
+	}
+	out := SnapshotCut{Authority: in.Authority, Own: ckpt.Stream{Stream: cl.serial.Stream()}}
+	var next uint64
+	err = cl.serial.Sequence(ctx, func(context.Context) error {
+		if !r.snapshot.held(holdBarrier) || !cl.machine.Quiescent() {
+			return errors.New("normalnode: snapshot cut outside a closed, drained gate")
+		}
+		if out.Cut, ok = cl.published.Newest(); !ok {
+			return errors.New("normalnode: nothing is published, so there is no cut to capture")
+		}
+		out.Covered, next = cl.machine.Coverage(), cl.serial.Next()
+		return nil
+	})
+	if err != nil {
+		return SnapshotCut{}, err
+	}
+	out.Own.Anchor, out.Own.Frames, err = readOwn(ctx, cl.source.source, next)
+	return out, err
+}
+
+// readOwn reads the durable frames of A's stream below next. Every appended
+// frame is synced before its sequence is taken, so all of them are durable.
+func readOwn(ctx context.Context, source any, next uint64) (uint64, [][]byte, error) {
+	s, ok := source.(interface {
+		Cursor(context.Context, *record.NormalRef) (*segment.OriginCursor, error)
+	})
+	if !ok {
+		return 0, nil, errors.New("normalnode: A's journal cannot be read back")
+	}
+	cursor, err := s.Cursor(ctx, nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	var anchor uint64
+	var frames [][]byte
+	for size := 0; ; {
+		if err := ctx.Err(); err != nil {
+			return 0, nil, err
+		}
+		raw, ref, err := cursor.Next(ctx)
+		if err != nil {
+			return 0, nil, fmt.Errorf("normalnode: A's stream below %d: %w", next, err)
+		}
+		if anchor == 0 {
+			anchor = ref.Sequence
+		}
+		if size += len(raw); size > maxSnapshotOwnBytes {
+			return 0, nil, fmt.Errorf("normalnode: A's stream exceeds %d bytes", maxSnapshotOwnBytes)
+		}
+		frames = append(frames, raw)
+		if ref.Sequence == next-1 {
+			return anchor, frames, nil
+		}
+	}
+}
+
+// View joins the cut with the other origins' durable streams. It refuses a
+// stream that ends before what its origin asserted durable, a missing one and
+// a second copy of A's own.
+func (c SnapshotCut) View(others []ckpt.Stream) (ckpt.View, error) {
+	v := ckpt.View{Authority: c.Authority, Cut: c.Cut, Streams: append([]ckpt.Stream{c.Own}, others...)}
+	through := map[record.OriginStream]uint64{}
+	for _, s := range v.Streams {
+		if _, dup := through[s.Stream]; dup || s.Anchor == 0 {
+			return ckpt.View{}, fmt.Errorf("normalnode: stream of origin %s twice, or without an anchor", s.Stream.Origin)
+		}
+		through[s.Stream] = s.Anchor - 1 + uint64(len(s.Frames))
+	}
+	if i := slices.IndexFunc(c.Covered, func(s record.SourceCoverage) bool { return through[s.Stream] < s.Through }); i >= 0 {
+		s := c.Covered[i]
+		return ckpt.View{}, fmt.Errorf("normalnode: the durable copy of origin %s ends at %d, before %d", s.Stream.Origin, through[s.Stream], s.Through)
+	}
+	return v, nil
+}
