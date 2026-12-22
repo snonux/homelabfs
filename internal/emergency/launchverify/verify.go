@@ -19,7 +19,7 @@ import (
 var ErrRefused = errors.New("launchverify: launch evidence refused")
 
 // Reader is the read-only view of the host broker's store.
-type Reader = fencebroker.Getter
+type Reader = fencebroker.Reader
 
 // Pins are the enrollment pins of the binding file. All are required.
 type Pins struct {
