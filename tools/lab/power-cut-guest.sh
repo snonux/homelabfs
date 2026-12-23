@@ -15,8 +15,14 @@
 #   refill RUN K         raise that quota, start the volume again
 #   j0 RUN N             the sync of a whole journal of N segments
 #   bench RUN SIZE KIND REP   one measurement at one record size
-# It never touches hfsdata0/data, journal or control, destroys no dataset and
-# removes no volume.
+#   look RUN OLD         read-only: all that the dataset of the older run OLD
+#                        holds; refused if a clone elsewhere depends on it
+#   clean RUN OLD        the same look, then destroy hfsdata0/pc-OLD, and
+#                        remove its mount point if that is an empty folder
+#   free RUN             read-only: the free bytes of the pool, and what each
+#                        run's dataset uses
+# It never touches hfsdata0/data, journal or control. The one thing it destroys
+# is the dataset of the older run that `clean` names.
 # Exit: 0 done, 2 refused, else a command failed.
 set -eu
 umask 077
@@ -139,6 +145,63 @@ refill() {
 	"$TOOL" fill-verify -dir "$ROOT/full/a$1/v" -seed "$1" -attempt "$ROOT/full-$1.json"
 }
 
+# older OLD: the dataset and the root folder of another run.
+older() {
+	[ "$1" != "$run" ] || refuse 'this run itself is never cleaned'
+	OLD=$POOL/pc-$1
+	OLDROOT=$P/pc-$1
+}
+# named: every dataset, snapshot and bookmark of the pool that is OLD or below it. It
+# reads the whole pool, so that "not there" is an answer and no failed question.
+named() {
+	all=$(zfs list -H -r -t all -o name "$POOL") || refuse "the datasets of $POOL cannot be listed"
+	printf '%s\n' "$all" | awk -v s="$OLD" '$0 == s || (index($0, s) == 1 && substr($0, length(s) + 1, 1) ~ /[\/@#]/)' | sort
+}
+# look: sets there, which is empty if OLD is gone already.
+look() {
+	older "$1"
+	there=$(named)
+	if [ -z "$there" ]; then
+		echo "OK $OLD is gone already"
+		return 0
+	fi
+	zfs list -r -t all "$OLD"
+	inside=$(zfs list -H -r -t all -o name "$OLD") || refuse "$OLD cannot be listed"
+	[ "$(printf '%s\n' "$inside" | sort)" = "$there" ] || refuse "the list of $OLD names something that is not below it, or not all"
+	# A clone is always in the same pool, and its origin is a snapshot.
+	origins=$(zfs list -H -r -t filesystem,volume -o name,origin "$POOL") || refuse 'the origins cannot be listed'
+	clones=$(printf '%s\n' "$origins" | awk -F '\t' -v s="$OLD" '
+		function under(n) {return n == s || (index(n, s) == 1 && substr(n, length(s) + 1, 1) ~ /[\/@]/)}
+		NF != 2 {print "unread: " $0; next}
+		under($2) && !under($1) {print $1}')
+	[ -z "$clones" ] || refuse "outside $OLD these depend on it: $clones"
+	echo "OK $OLD: $(printf '%s\n' "$there" | wc -l) names, all below it, no clone elsewhere"
+}
+clean() {
+	look "$1"
+	if [ -n "$there" ]; then
+		zfs destroy -r "$OLD" || refuse "it could not be destroyed; still there: $(named)"
+		left=$(named)
+		[ -z "$left" ] || refuse "still there: $left"
+		# ZFS frees the blocks later, in the background, and setup wants the room now.
+		timeout 600 zpool wait -t free "$POOL" || echo 'NOTE ZFS still frees blocks'
+	fi
+	# setup's zfs create made the mount point on the guest's own disk, where destroy
+	# may leave it. rmdir takes only an empty folder.
+	if [ -L "$OLDROOT" ] || [ -e "$OLDROOT" ]; then
+		ls -ldA "$OLDROOT"
+		if [ ! -L "$OLDROOT" ] && rmdir "$OLDROOT"; then echo "OK the empty folder $OLDROOT is removed"; else echo "NOTE $OLDROOT is no empty folder: it stays"; fi
+	fi
+	zfs list -r "$POOL"
+	echo "OK $OLD is gone"
+}
+free() {
+	zpool sync "$POOL"
+	bytes=$(zfs get -Hp -o value available "$POOL")
+	echo "available $bytes"
+	zfs list -Hp -d 1 -t filesystem -o name,used "$POOL" | awk -v s="$POOL/pc-" 'index($1, s) == 1 {print "used", $1, $2}'
+}
+
 j0() { "$TOOL" j0 -dir "$ROOT/j0-$1" -segments "$1"; }
 
 # written: KiB written to all disks since the boot. The guest does nothing else
@@ -169,7 +232,8 @@ main() {
 	TOOL=$ROOT/bin/hfs-powercut
 	shift 2
 	case "$action $*" in
-	'setup ') ;;
+	'setup ' | 'free ') ;;
+	'look '* | 'clean '*) match "$*" 'power-cut-[0-9]{8}-r[0-9]{1,2}' || refuse 'older run' ;;
 	'tool '*) match "$*" '[0-9a-f]{64}' || refuse 'sha256' ;;
 	'round '* | 'verify '* | 'left '*) match "$*" '[0-9]{2}' || refuse 'round' ;;
 	'fill '*) match "$*" '[1-9] (128K|16K)' || refuse 'fill arguments' ;;

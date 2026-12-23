@@ -3,9 +3,11 @@
 # of the storage core. docs/lab/Power-cut.md binds; read it first.
 #
 #   power-cut-window.sh plan   --run RUN --bin LINUX --guest-bin FREEBSD
-#   power-cut-window.sh facts  --run RUN                  (read-only)
-#   power-cut-window.sh window --run RUN [--trim] [--undo] [--first N] [--last N] [--only-cuts | --short] [--apply]
-#                             (--only-cuts: cuts and left; --short: flush as well)
+#   power-cut-window.sh facts  --run RUN [the window's options but --apply]    (read-only)
+#   power-cut-window.sh window --run RUN [--trim] [--undo] [--first N] [--last N] [--only-cuts | --short]
+#                             [--clean OLDRUN]... [--apply]
+#                             (--only-cuts: cuts and left; --short: flush as well; --clean: remove the
+#                             dataset of that older, finished run from the guest first; plan and facts take it too)
 #   power-cut-window.sh finish --run RUN [--apply]        (repeatable)
 #   power-cut-window.sh finish --run RUN --close-by-hand REASON [--apply] (a debt that finish cannot end; Rocky runs)
 #   power-cut-window.sh owed                              (which run may have left Rocky down; read-only)
@@ -34,12 +36,15 @@ TRACE=${HFS_POWERCUT_TRACE:-60}     # one trace of "flush"; its appends begin wi
 GONE=${HFS_POWERCUT_GONE:-60}      # from the call of the cut until the guest is gone
 ASK=${HFS_POWERCUT_ASK:-300}       # how long a question without an answer is repeated
 APPENDS=200
+# What a run writes on f3, in quarters of a GiB (room_wanted).
+ROUND=1 TRIMMED=3 UNDONE=1 MEASURED=22
+CLEAN=()   # the older runs whose datasets are removed before setup
 LEFTOUT='' # what a slow disk left no time for
 LASTCUT='' LOST=0 # the last round whose cut was logged; 1 once a loss was judged
 GBIN='' OPT=() FIRST=1 LAST=12 ONLYCUTS=0 SHORT=0 WITHOUT='' RECORDER='' ROOT='' TOOL='' GPID='' GSTART=''
 
 fence_usage() {
-	sed -n '5,12p' "${BASH_SOURCE[0]}" >&2
+	sed -n '5,14p' "${BASH_SOURCE[0]}" >&2
 	owing >&2
 	exit 2
 }
@@ -52,11 +57,11 @@ fence_parse() {
 		--trim | --undo) OPT+=("$1") ;;
 		--only-cuts) ONLYCUTS=1 ;;
 		--short) SHORT=1 ;;
-		--run | --bin | --guest-bin | --evidence | --private | --first | --last | --close-by-hand)
+		--run | --bin | --guest-bin | --evidence | --private | --first | --last | --clean | --close-by-hand)
 			[ $# -ge 2 ] || fence_usage
 			case $1 in
 			--run) FRUN=$2 ;; --bin) BIN=$2 ;; --guest-bin) GBIN=$2 ;; --evidence) E=$2 ;;
-			--private) PRIV=$2 ;; --first) FIRST=$2 ;; --last) LAST=$2 ;;
+			--private) PRIV=$2 ;; --first) FIRST=$2 ;; --last) LAST=$2 ;; --clean) CLEAN+=("$2") ;;
 			--close-by-hand) CLOSING=1 REASON=$2 ;;
 			esac
 			shift
@@ -67,6 +72,7 @@ fence_parse() {
 	done
 	case $ACTION in plan | facts | window | finish) ;; owed) return 0 ;; *) fence_usage ;; esac
 	[ "$CLOSING" = 0 ] || [ "$ACTION" = finish ] || fence_usage
+	[ "${#CLEAN[@]}" = 0 ] || [ "$ACTION" != finish ] || fence_usage
 	[[ $FRUN =~ ^power-cut-([0-9]{8})-r([0-9]{1,2})$ ]] || fence_usage
 	E=${E:-$REPO/docs/lab/results/${BASH_REMATCH[1]}-power-cut-r${BASH_REMATCH[2]}}
 	PRIV=${PRIV:-$HOME/hfs-$FRUN}
@@ -104,8 +110,46 @@ eval "base_$(declare -f check_step)"
 check_step() {
 	[ "$ACTION" != facts ] || [ -z "$(owing)" ] || die 'another run owes its finish: that comes first'
 	base_check_step
+	check_clean
 	[ "$ACTION" != window ] || "$TOOL" plan -run "$FRUN" -root "$ROOT" -number "$FIRST" "${OPT[@]}" >/dev/null ||
 		die 'the reviewed hfs-powercut cannot plan this window'
+	[ "$ACTION" != window ] || facts_cover
+}
+# facts_cover: facts asked f3 for the room of these cases, or of more. A dry run
+# without facts has nothing to compare.
+facts_cover() {
+	local want had
+	want=$(room_wanted)
+	had=$(cat "$E/facts/room-wanted" 2>/dev/null)
+	[ -n "$had" ] || [ "$APPLY" = 1 ] || return 0
+	[[ $had =~ ^[0-9]+$ ]] && [ "$want" -le "$had" ] ||
+		die "this window wants $want GiB on f3, facts asked for ${had:-an unknown number}: run facts again with the options of this window"
+}
+
+# age_of RUN: its date and number as one number, to compare; nothing for another name.
+age_of() { if [[ $1 =~ ^power-cut-([0-9]{8})-r([0-9]{1,2})$ ]]; then printf '%s%02d\n' "${BASH_REMATCH[1]}" "$((10#${BASH_REMATCH[2]}))"; fi; }
+# folder_of RUN: its evidence, beside this run's.
+folder_of() { echo "$(dirname "$E")/${1:10:8}-power-cut-${1##*-}"; }
+# check_clean: each run of --clean is an older one, and its evidence says that its
+# finish passed. All of them are checked before anything is done.
+check_clean() {
+	local old age dir seen=' '
+	for old in "${CLEAN[@]}"; do
+		age=$(age_of "$old")
+		[ -n "$age" ] || die "--clean wants the exact name of a run, power-cut-YYYYMMDD-rN, not '$old'"
+		[ "$old" != "$FRUN" ] || die "--clean $old: that is this run"
+		[ "$age" -lt "$(age_of "$FRUN")" ] || die "--clean $old: not older than this run"
+		[[ $seen != *" $old "* ]] || die "--clean $old: named twice"
+		seen="$seen$old "
+		dir=$(folder_of "$old")
+		[ -d "$dir" ] || die "--clean $old: its evidence $dir is not there"
+		[ "$(cat "$dir/run" 2>/dev/null)" = "$old" ] || die "--clean $old: $dir is not the evidence of that run"
+		[ "$(debt_of "$dir")" = 'done' ] || die "--clean $old: $dir/state does not say 'finish passed'"
+	done
+}
+clean_plan() {
+	local old
+	for old in "${CLEAN[@]}"; do say "+ once hfs-test0 runs, before setup: list hfsdata0/pc-$old into clean/, check it, destroy it with its snapshots"; done
 }
 eval "base_$(declare -f fence_close)"
 fence_close() {
@@ -119,6 +163,7 @@ fence_plan() {
 	[ -f "$BIN" ] && [ -f "$GBIN" ] || die 'plan needs --bin and --guest-bin (hfs-powercut for this workstation and for FreeBSD)'
 	[[ $(head -c 8 "$GBIN" | od -An -tu1) =~ ^\ *127\ +69\ +76\ +70\ +2\ +1\ +1\ +9$ ]] || die '--guest-bin is no FreeBSD binary'
 	[ ! -e "$E/plan.sha256sums" ] || die "$E is used: a run number and its folder are never reused"
+	check_clean
 	mkdir -p "$E"
 	(umask 077 && mkdir "$PRIV") || die "cannot make $PRIV"
 	cp "$BIN" "$TOOL" && cp "$GBIN" "$TOOL.freebsd" || die "cannot copy to $PRIV"
@@ -128,20 +173,42 @@ fence_plan() {
 	for c in "$TOOL" "$TOOL.freebsd"; do echo "$(sha_of "$c")  ${c/#"$HOME/"/"$TILDE"}" >>"$E/plan.sha256sums"; done
 	note_plan
 	say "plan $E/plan.sha256sums sha256 $(sha_of "$E/plan.sha256sums")"
+	clean_plan
 }
 
 # --- facts ------------------------------------------------------------------------
 
 pc_host() { f3_tool power-cut-host.sh "$@"; }
+# room_wanted: GiB that must be free on f3 for the guest's disk: twice what the cases
+# write there, and the 5 GiB that every case wants free before it begins.
+# Measured in r4 (driver.log, bytes free before each case), rounded up:
+#   ROUND     a plain round: 5.9 GB for 24, so 0.23 GiB each
+#   MEASURED  j0 and bench: 4.2 GiB; and full, which ends after the last reading:
+#             5 volumes of about 200 MB
+# Not measured, so assumed:
+#   TRIMMED   what --trim adds: a trim round counts as four plain ones
+#   UNDONE    what --undo adds: one volume that fills a journal of 48 MiB, as in full,
+#             where that writes about 200 MB, so one more plain round
+# flush writes next to nothing. The 15 GiB before j0 are below 2 * MEASURED + 5.
+room_wanted() {
+	local each=$ROUND quarters
+	[[ " ${OPT[*]} " != *' --trim '* ]] || each=$((each + TRIMMED))
+	[[ " ${OPT[*]} " != *' --undo '* ]] || each=$((each + UNDONE))
+	quarters=$(((LAST - FIRST + 1) * each))
+	[ "$ONLYCUTS$SHORT" != 00 ] || quarters=$((quarters + MEASURED))
+	echo $(((2 * quarters + 3) / 4 + 5))
+}
 host_facts() {
-	pc_host facts >"$E/facts/power-cut.txt" 2>&1 || { grep -E '^(BAD|REFUSED)' "$E/facts/power-cut.txt"; return 1; }
+	room_wanted >"$E/facts/room-wanted" || return 1
+	pc_host facts "$(cat "$E/facts/room-wanted")" >"$E/facts/power-cut.txt" 2>&1 || { grep -E '^(BAD|REFUSED)' "$E/facts/power-cut.txt"; return 1; }
 	grep -E '^(disk1|config|OK disk1)' "$E/facts/power-cut.txt"
 }
 eval "base_$(declare -f fence_facts)"
 fence_facts() {
 	base_fence_facts || return 1
 	FAILS=0
-	need 'what the test needs on f3 (facts/power-cut.txt)' host_facts
+	need "what the test needs on f3, $(room_wanted) GiB for these cases among it (facts/power-cut.txt)" host_facts
+	guest_room
 	# Nothing is installed on f3. The shared window asks for that step, so
 	# the facts stand for it.
 	if [ "$FAILS" = 0 ]; then
@@ -150,6 +217,20 @@ fence_facts() {
 		mark facts failed
 		return 1
 	fi
+}
+
+# guest_room: whether setup will find its room in the guest's pool. The guest is off, so
+# the newest evidence with a number answers, and a NOTE is all that this can be.
+guest_room() {
+	local quota at from='' have
+	quota=$(sed -n 's/^QUOTA=\([0-9]*\) .*/\1/p' "$LAB/power-cut-guest.sh")
+	at=$(dirname "$E")
+	from=$(find "$at" -mindepth 2 -maxdepth 2 -path '*-power-cut-r*/guest-free.txt' | sort -V | tail -n 1)
+	[ -n "$from" ] || { say "NOTE no evidence says what is free in the guest's pool; setup wants $quota GiB and refuses after Rocky's stop. Each run keeps its dataset: --clean OLDRUN"; return 0; }
+	# The last record of the file counts: "WHEN available N", then "WHEN used DATASET N".
+	have=$(awk -v clean=" ${CLEAN[*]/#/hfsdata0/pc-} " '$2 == "available" {n = $3} $2 == "used" && index(clean, " " $3 " ") {n += $4} END {printf "%.0f\n", n}' "$from")
+	[ "$have" -lt $((quota * 1073741824)) ] || return 0
+	say "NOTE setup wants $quota GiB in the guest's pool and would find about $((have / 1048576)) MiB${CLEAN[*]:+ after --clean ${CLEAN[*]}} (${from#"$at"/}): name more with --clean"
 }
 
 # No key is ever put on f3 by this driver.
@@ -166,9 +247,44 @@ in_guest() {
 	FENCE_CALL=$((max + 30)) ssh "${GUEST[@]:1}" "timeout -k 10 $max /bin/sh -s -- $args" <"$LAB/power-cut-guest.sh"
 }
 put() { "${GUEST[@]}" "cat >$ROOT/$2 && sync" <"$1"; }
+# clean_old: the datasets of --clean go, before setup asks for its room. Every one is
+# looked at, and its list is on the disk here, before the first is destroyed.
+clean_old() {
+	local old
+	[ "${#CLEAN[@]}" != 0 ] || return 0
+	mkdir -p "$E/clean" || return 1
+	for old in "${CLEAN[@]}"; do
+		in_guest 120 look "$old" >"$E/clean/$old.before" 2>&1 && sync "$E/clean/$old.before" "$E/clean" || {
+			tail -n 3 "$E/clean/$old.before"
+			say "STOP: $old cannot be cleaned (clean/$old.before); nothing was destroyed"
+			return 1
+		}
+	done
+	for old in "${CLEAN[@]}"; do
+		journal "intent clean $old" || return 1
+		in_guest "$STEP_MAX" clean "$old" >"$E/clean/$old.after" 2>&1 || {
+			tail -n 3 "$E/clean/$old.after"
+			say "STOP: $old is not cleaned, or gave no answer (clean/$old.after)"
+			return 1
+		}
+		grep -E '^(OK|NOTE)' "$E/clean/$old.after"
+	done
+	note_free after-clean
+}
+# note_free WHEN: what is free in the guest's pool, for the facts of a next run. It
+# ends nothing.
+note_free() {
+	local out
+	if out=$(in_guest 40 free 2>/dev/null) && [[ $out =~ ^available\ [0-9]+ ]]; then
+		sed "s/^/$1 /" <<<"$out" >>"$E/guest-free.txt"
+	else
+		say "NOTE the guest did not say what is free in its pool ($1)"
+	fi
+}
 up() { # the guest runs, with the run's dataset and tool
 	if [ -z "$GPID" ] || ! [ "$(host guest 2>/dev/null)" = "$GPID $GSTART" ]; then start_guest || return 1; fi
 	[ ! -f "$E/guest-ready" ] || return 0
+	clean_old || return 1
 	# The guest's own disk has UFS: a clean point before the first cut.
 	in_guest 300 setup >"$E/guest-setup.txt" 2>&1 || { tail -n 3 "$E/guest-setup.txt"; return 1; }
 	FENCE_CALL=600 put "$TOOL.freebsd" bin/hfs-powercut.new || return 1
@@ -295,8 +411,13 @@ end_recorder() {
 	wait "$RECORDER"
 	RECORDER=''
 }
-# end_runner is what fence-window.sh calls before every finish.
-end_runner() { end_recorder; }
+# end_runner is what fence-window.sh calls before every finish: the last moment in
+# which the guest can be asked. A repeated finish does not ask again.
+end_runner() {
+	end_recorder
+	[ "$APPLY" = 1 ] && journaled guest-started || return 0
+	grep -q '^end ' "$E/guest-free.txt" 2>/dev/null || note_free end
+}
 
 # case_cut NN: one round. The writer runs in the guest under the recorder here;
 # the guest loses its power when the recorder asks for it.
@@ -439,6 +560,7 @@ run_case() {
 eval "base_$(declare -f fence_window)"
 fence_window() {
 	local rc=0
+	[ "$APPLY" = 1 ] || clean_plan
 	base_fence_window || rc=1
 	# "Passed" is that every case ran and Rocky is back. What the evidence
 	# says is the judge's.

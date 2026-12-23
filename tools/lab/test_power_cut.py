@@ -91,12 +91,22 @@ esac
 '''
 
 ZFS = r'''#!/bin/sh
-# $T/zfs: "NAME MOUNTPOINT" lines.
+# $T/zfs: "NAME MOUNTPOINT" lines, $T/snaps: names of snapshots, $T/origins: "NAME ORIGIN".
 echo "zfs $*" >> "$T/zfs-calls"
 for last; do :; done
+touch "$T/zfs" "$T/snaps" "$T/origins"
+below() { awk -v s="$1" '$1 == s || index($1, s "/") == 1 || index($1, s "@") == 1 {print $1}'; }
 case $1 in
 list)
 	case "$*" in
+	*name,origin*) { echo "hfsdata0 /"; cat "$T/zfs"; } | while read -r n m; do printf '%s\t%s\n' "$n" "$(awk -v n="$n" '$1 == n {print $2; f = 1} END {if (!f) print "-"}' "$T/origins")"; done ;;
+	'list -r hfsdata0') echo hfsdata0; cat "$T/zfs" ;;
+	*'-d 1 '*) awk '$1 !~ /\/.*\// {print $1 "\t" 3000000000}' "$T/zfs" ;;
+	*'-t all '*)
+		[ ! -e "$T/no-list" ] || exit 1
+		[ "$last" = hfsdata0 ] || grep -q "^$last " "$T/zfs" || exit 1
+		cat "$T/zfs" "$T/snaps" | below "$last"
+		[ "$last" = hfsdata0 ] || cat "$T/strange" 2>/dev/null || : ;;
 	*name,mounted*) awk -v s="$last" 'index($1, s) == 1 {print $1 "\t" (seen[$1]++ ? "" : "yes")}' "$T/zfs" | sed "s#^\($(cat "$T/unmounted" 2>/dev/null || echo none)\)	yes#\1	no#" ;;
 	*) grep -q "^$last " "$T/zfs" 2>/dev/null && echo "$last" ;;
 	esac ;;
@@ -104,6 +114,14 @@ create)
 	m=$(printf '%s\n' "$@" | sed -n 's/^mountpoint=//p')
 	[ -n "$m" ] || m=$(awk -v p="${last%/*}" '$1 == p {print $2}' "$T/zfs")/${last##*/}
 	mkdir -p "$m"; echo "$last $m" >> "$T/zfs" ;;
+destroy)
+	[ ! -e "$T/slow-destroy" ] || { touch "$T/destroying"; sleep 3; }
+	[ ! -e "$T/no-destroy" ] || { echo 'cannot destroy: dataset is busy' >&2; exit 1; }
+	m=$(awk -v s="$last" '$1 == s {print $2}' "$T/zfs")
+	cat "$T/zfs" "$T/snaps" | below "$last" > "$T/gone"
+	for f in zfs snaps; do grep -vwFf "$T/gone" "$T/$f" > "$T/kept"; cp "$T/kept" "$T/$f"; done
+	rm -r "$m"; mkdir "$m" # ZFS leaves the mount point on the disk below
+	[ ! -e "$T/free-then" ] || cp "$T/free-then" "$T/guest-free" ;;
 get) case "$*" in *available*) cat "$T/guest-free" 2>/dev/null || echo 16000000000 ;; esac ;;
 esac
 '''
@@ -225,6 +243,9 @@ class Scripts(Lab):
         self.ok(self.host('space', '15'))
         self.assertIn('BAD', self.ok(self.host('space', '21'), 1))
         self.assertIn('REFUSED', self.ok(self.host('space', '0'), 2))
+        self.ok(self.host('facts', '20'))
+        self.assertIn('want 21 GiB', self.ok(self.host('facts', '21'), 1))
+        self.assertIn('REFUSED', self.ok(self.host('facts', '0'), 2))
 
     def test_facts_want_a_disk_that_takes_flushes(self):
         self.assertIn('OK disk1_type virtio-blk', self.ok(self.host('facts')))
@@ -321,13 +342,273 @@ class Scripts(Lab):
         self.assertRegex(self.read('zfs-calls'), r'(?s)set quota=256M \S+/undo/r01\n.*snapshot \S+/undo/r01@r01')
 
     def test_no_script_destroys(self):
+        """Except for the one line of `clean`: one dataset by its full name, no -R, no -f."""
         for script in (WINDOW, HOST, GUEST):
             code = '\n'.join(l for l in script.read_text().splitlines() if not l.lstrip().startswith('#'))
+            the_one = '\t\tzfs destroy -r "$OLD" || refuse'
+            self.assertEqual(code.count(the_one), 1 if script == GUEST else 0)
+            code = code.replace(the_one, '')
             self.assertNotRegex(code, r'(zfs|vm) destroy|bhyvectl|zpool (create|destroy|export|labelclear)|rm -r[f ](?!"\$dir")')
             for line in code.splitlines():
                 if 'poweroff' in line:
                     self.assertIn('$GUEST', line)
         self.assertNotRegex(GUEST.read_text().replace('hfsdata0/data, journal', ''), r'\$POOL/(data|journal|control)')
+
+
+OLD = 'power-cut-20270101-r1'
+OLDER = 'power-cut-20261231-r12'
+STATE = '1 plan passed\n2 window started\n3 window passed\n4 finish passed\n'
+
+
+class Clean(Lab):
+    """--clean, the free space of the guest's pool, and the room on f3."""
+
+    def old_run(self, run=OLD, state=STATE):
+        """An older run: its evidence beside this run's, its datasets in the guest."""
+        d = self.t / ('%s-power-cut-%s' % (run[10:18], run.split('-')[-1]))
+        write(d / 'run', run + '\n')
+        write(d / 'state', state)
+        ds, root = 'hfsdata0/pc-' + run, self.t / 'groot' / ('pc-' + run)
+        write(root / 'vol/a', 'x')
+        with open(self.t / 'zfs', 'a') as f:
+            f.write('%s %s\n%s/vol %s/vol\n' % (ds, root, ds, root))
+        with open(self.t / 'snaps', 'a') as f:
+            f.write('%s/vol@r01\n' % ds)
+        return d
+
+    def datasets(self):
+        return [l.split()[0] for l in self.read('zfs').splitlines()]
+
+    def window(self, *args):
+        return self.drive('window', '--short', '--last', '1', *args)
+
+    def destroys(self):
+        return [l for l in self.read('zfs-calls').splitlines() if 'destroy' in l]
+
+    def test_old_runs_go_before_setup(self):
+        self.old_run()
+        self.old_run(OLDER)
+        other = 'hfsdata0/pc-power-cut-20270101-r10'  # begins with the same name
+        with open(self.t / 'zfs', 'a') as f:
+            f.write(other + ' /none\nhfsdata0/data /none\n')
+        write(self.t / 'guest-free', '1000')
+        write(self.t / 'free-then', '16000000000')
+        self.to_window()
+        out = self.ok(self.window('--clean', OLD, '--clean', OLDER, '--apply'))
+        self.assertIn('OK hfsdata0/pc-%s is gone' % OLD, out)
+        self.assertEqual(self.destroys(), ['zfs destroy -r hfsdata0/pc-' + r for r in (OLD, OLDER)])
+        left = self.datasets()
+        self.assertEqual(left[:2], [other, 'hfsdata0/data'])
+        self.assertFalse([n for n in left if OLD in n and n != other or OLDER in n])
+        self.assertEqual([p.name for p in (self.t / 'groot').iterdir()], ['pc-' + RUN])
+        before = (self.t / 'e/clean' / (OLD + '.before')).read_text()
+        self.assertIn('hfsdata0/pc-%s/vol@r01' % OLD, before)
+        self.assertNotIn(OLD + '/vol', (self.t / 'e/clean' / (OLD + '.after')).read_text().split('OK the empty folder')[1])
+        calls = self.read('zfs-calls')
+        self.assertLess(calls.index('destroy'), calls.index('zfs create'))
+        # Free space after the cleaning and at the end.
+        free = (self.t / 'e/guest-free.txt').read_text()
+        self.assertEqual(re.findall(r'(?m)^(\S+) available (\d+)$', free), [('after-clean', '16000000000'), ('end', '16000000000')])
+        self.assertIn('end used hfsdata0/pc-%s 3000000000' % RUN, free)
+
+    def test_what_is_gone_already_does_not_stop(self):
+        self.old_run()
+        write(self.t / 'zfs', '')
+        write(self.t / 'snaps', '')
+        shutil.rmtree(self.t / ('groot/pc-' + OLD))
+        self.to_window()
+        out = self.ok(self.window('--clean', OLD, '--apply'))
+        self.assertIn('OK hfsdata0/pc-%s is gone already' % OLD, out)
+        self.assertEqual(self.destroys(), [])
+
+    def test_a_folder_with_something_in_it_stays(self):
+        self.old_run()
+        write(self.t / 'zfs', '')
+        write(self.t / 'snaps', '')
+        self.to_window()
+        self.assertIn('is no empty folder: it stays', self.ok(self.window('--clean', OLD, '--apply')))
+        self.assertTrue((self.t / ('groot/pc-%s/vol/a' % OLD)).exists())
+
+    def test_the_dry_run_and_the_plan_name_what_goes(self):
+        self.old_run()
+        self.assertIn('hfsdata0/pc-' + OLD, self.ok(self.drive('plan', '--clean', OLD, '--bin', str(self.t / 'real-tool'), '--guest-bin', str(self.t / 'freebsd'))))
+        self.ok(self.drive('facts', '--clean', OLD))
+        self.assertRegex(self.ok(self.window('--clean', OLD), 3), r'\+ once hfs-test0 runs, before setup: .*hfsdata0/pc-%s\b' % OLD)
+        self.assertEqual((self.calls(), self.destroys()), ([], []))
+
+    def refused(self, text, *args, actions=(('facts',), ('window',), ('window', '--apply'))):
+        for action in actions:
+            out = self.ok(self.drive(*action, *args), 2)
+            self.assertIn('REFUSED', out)
+            self.assertIn(text, out)
+        self.assertEqual((self.calls(), self.read('zfs-calls')), ([], ''))
+        self.assertFalse((self.t / 'e/journal').exists())
+
+    def test_clean_refuses_every_other_name(self):
+        self.to_window()
+        for name in ('', 'power-cut-*', 'power-cut-20270101', 'hfsdata0/pc-' + OLD, OLD + '/vol', OLD + '@r01', 'fence-20270101-r1', 'data', OLD + ' ' + OLDER, OLD + '\nx'):
+            self.refused('wants the exact name', '--clean', name, actions=(('window', '--apply'),))
+
+    def test_clean_refuses_this_run_and_newer_ones(self):
+        self.to_window()
+        self.refused('that is this run', '--clean', RUN)
+        self.old_run('power-cut-20270102-r2')
+        self.refused('not older', '--clean', 'power-cut-20270102-r2')
+        self.refused('not older', '--clean', RUN.replace('r1', 'r01'))
+
+    def test_clean_refuses_a_run_named_twice(self):
+        self.old_run()
+        self.to_window()
+        self.refused('named twice', '--clean', OLD, '--clean', OLD)
+
+    def test_clean_refuses_without_the_evidence(self):
+        self.to_window()
+        self.refused('is not there', '--clean', OLD)
+        write(self.old_run() / 'run', OLDER + '\n')
+        self.refused('not the evidence of that run', '--clean', OLD)
+
+    def test_clean_refuses_without_finish_passed(self):
+        self.to_window()
+        for state in ('1 plan passed\n', '1 finish passed\n2 window started\n', STATE.replace('finish passed', 'finish failed'), '', None):
+            d = self.old_run(state=state or '')
+            if state is None:
+                (d / 'state').unlink()
+            # A window without its finish is refused as a debt before that.
+            self.refused('' if state != '1 plan passed\n' else "does not say 'finish passed'", '--clean', OLD)
+        write(d / 'state', STATE.replace('finish passed', 'finish closed by hand: x'))
+        self.refused("does not say 'finish passed'", '--clean', OLD)
+
+    def test_the_plan_refuses_too(self):
+        out = self.ok(self.drive('plan', '--clean', OLD, '--bin', str(self.t / 'real-tool'), '--guest-bin', str(self.t / 'freebsd')), 2)
+        self.assertIn('is not there', out)
+        self.assertFalse((self.t / 'e').exists())
+        self.ok(self.drive('finish', '--clean', OLD), 2)
+
+    def stopped(self, text):
+        """Any doubt in the guest: a STOP, nothing destroyed, Rocky back."""
+        self.old_run()
+        self.old_run(OLDER)
+        self.to_window()
+        out = self.ok(self.window('--clean', OLDER, '--clean', OLD, '--apply'), 1)
+        self.assertIn(text, out)
+        self.assertIn('STOP: ' + OLD, out)
+        self.assertIn('hfsdata0/pc-' + OLD, self.datasets())
+        self.assertNotIn('zfs create', self.read('zfs-calls'))
+        self.assertIn('PASS Rocky is healthy', out)
+        self.assertIn('owes a finish', self.ok(self.drive('owed')))
+
+    def test_a_foreign_clone_is_a_stop(self):
+        write(self.t / 'zfs', 'hfsdata0/data /none\n')
+        write(self.t / 'origins', 'hfsdata0/data hfsdata0/pc-%s/vol@r01\n' % OLD)
+        self.stopped('these depend on it: hfsdata0/data')
+        # Not even the first one, which had no clone.
+        self.assertEqual(self.destroys(), [])
+
+    def test_a_name_outside_is_a_stop(self):
+        self.old_run()
+        self.vm('start', 'hfs-test0')
+        write(self.t / 'strange', 'hfsdata0/data\n')
+        self.assertIn('not below it', self.ok(self.guest('clean', RUN, OLD), 2))
+        (self.t / 'strange').unlink()
+        write(self.t / 'no-list', '')
+        self.assertIn('cannot be listed', self.ok(self.guest('clean', RUN, OLD), 2))
+        for args in ((RUN,), ('hfsdata0/data',), (OLD, '-f'), (OLD + '/vol',), ()):
+            self.assertIn('REFUSED', self.ok(self.guest('clean', RUN, *args), 2))
+        self.assertEqual(self.destroys(), [])
+
+    def test_a_destroy_that_fails_is_a_stop(self):
+        write(self.t / 'no-destroy', '')
+        self.old_run()
+        self.to_window()
+        out = self.ok(self.window('--clean', OLD, '--apply'), 1)
+        self.assertIn('it could not be destroyed; still there: hfsdata0/pc-' + OLD, out)
+        self.assertIn('is not cleaned', out)
+        self.assertNotIn('zfs create', self.read('zfs-calls'))
+        self.assertIn('PASS Rocky is healthy', out)
+
+    def in_the_cleaning(self, sig):
+        self.old_run()
+        write(self.t / 'slow-destroy', '')
+        self.to_window()
+        # Files, no pipes: what a killed driver leaves would hold them open.
+        with open(self.t / 'out', 'w') as f:
+            p = subprocess.Popen([str(WINDOW), 'window', '--run', RUN, '--evidence', str(self.t / 'e'), '--short', '--clean', OLD, '--apply'],
+                                 env=self.env, stdout=f, stderr=f)
+            while not (self.t / 'destroying').exists():
+                self.assertIsNone(p.poll())
+                time.sleep(0.05)
+            p.send_signal(sig)
+            p.wait(timeout=120)
+        self.assertNotIn('zfs create', self.read('zfs-calls'))
+        return p.returncode
+
+    def test_an_interrupt_in_the_cleaning_brings_rocky_back(self):
+        self.assertEqual(self.in_the_cleaning(signal.SIGTERM), 1)
+        self.assertIn('PASS Rocky is healthy', (self.t / 'e/driver.log').read_text())
+        self.assertEqual((self.pid('hfs-test0'), bool(self.pid('rocky'))), ('', True))
+
+    def test_a_kill_in_the_cleaning_is_ended_by_finish(self):
+        self.assertEqual(self.in_the_cleaning(signal.SIGKILL), -signal.SIGKILL)
+        self.assertEqual(self.pid('rocky'), '')
+        self.assertIn('OWES FINISH ' + RUN, self.ok(self.drive('owed'), 1))
+        for _ in range(50):  # the last call of the killed driver holds the lock
+            r = self.drive('finish', '--apply')
+            if 'another driver holds' not in r.stdout:
+                break
+            time.sleep(0.2)
+        self.assertIn('PASS Rocky is healthy', self.ok(r))
+        self.assertEqual((self.pid('hfs-test0'), bool(self.pid('rocky'))), ('', True))
+
+    def test_facts_note_a_guest_without_room(self):
+        self.ok(self.plan())
+        self.assertIn('NOTE no evidence says', self.ok(self.drive('facts')))
+        # r12 is newer than r2: by number, not by letters.
+        write(self.old_run('power-cut-20261231-r2') / 'guest-free.txt', 'end available 99000000000\n')
+        write(self.old_run(OLDER) / 'guest-free.txt', 'after-clean available 1\nafter-clean used hfsdata0/pc-%s 9000000000\n' % OLDER +
+              'end available 4000000000\nend used hfsdata0/pc-%s 5000000000\nend used hfsdata0/pc-power-cut-20261231-r2 4000000000\n' % OLDER)
+        self.old_run(OLD)
+        note = 'NOTE setup wants 11 GiB'
+        out = self.ok(self.drive('facts'))
+        self.assertIn(note, out)
+        self.assertIn('about 3814 MiB (20261231-power-cut-r12/guest-free.txt)', out)
+        self.assertIn('about 8583 MiB after --clean ' + OLDER, self.ok(self.drive('facts', '--clean', OLDER)))
+        self.assertNotIn('NOTE', self.ok(self.drive('facts', '--clean', OLDER, '--clean', 'power-cut-20261231-r2')))
+
+    def test_a_guest_that_says_nothing_of_its_room_ends_nothing(self):
+        self.to_window()
+        write(self.t / 'too-slow', 'free\n')
+        self.assertIn('NOTE the guest did not say', self.ok(self.window('--apply')))
+        self.assertFalse((self.t / 'e/guest-free.txt').exists())
+
+    def wanted(self, *args):
+        code = 'w=$1; shift; source "$w" && fence_parse facts --run %s "$@" && room_wanted' % RUN
+        return int(self.ok(subprocess.run(['bash', '-c', code, 'bash', str(WINDOW), *args], env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)))
+
+    def test_the_room_on_f3_comes_from_the_cases(self):
+        for args, gib in (((), 22), (('--last', '24'), 28), (('--short', '--last', '24'), 17), (('--only-cuts', '--last', '2'), 6),
+                          (('--first', '13', '--last', '24', '--short'), 11), (('--undo', '--short'), 17),
+                          (('--trim', '--short', '--last', '15'), 35), (('--trim', '--short', '--last', '24'), 53), (('--trim', '--undo', '--short'), 35)):
+            self.assertEqual(self.wanted(*args), gib, args)
+        # r4, the full run with 24 rounds: twice what its log shows, and 5 GiB.
+        log = (REPO / 'docs/lab/results/20261223-power-cut-r4/driver.log').read_text()
+        free = [int(n) for n in re.findall(r'(?m)^OK (\d+) bytes free$', log)]
+        self.assertGreaterEqual(28, 2 * (free[0] - free[-1]) / 2**30 + 5)
+        # The check before each case holds as well: 15 GiB before j0.
+        self.assertGreaterEqual(28 - 2 * 24 / 4, 15)
+
+    def test_facts_ask_f3_for_that_room(self):
+        self.ok(self.plan())
+        write(self.t / 'f3-free', str(30 << 30))
+        self.ok(self.drive('facts', '--last', '24'))
+        self.assertIn('want 53 GiB', self.ok(self.drive('facts', '--trim', '--short', '--last', '24'), 1))
+
+    def test_a_window_with_more_cases_than_facts_saw_is_refused(self):
+        self.to_window()
+        for args in (('--last', '24'), ('--last', '24', '--apply'), ('--trim', '--apply')):
+            self.assertIn('run facts again', self.ok(self.drive('window', *args), 2))
+        (self.t / 'e/facts/room-wanted').unlink()
+        self.assertIn('an unknown number', self.ok(self.drive('window', '--apply'), 2))
+        self.assertEqual(self.calls(), [])
 
 
 class Window(Lab):
