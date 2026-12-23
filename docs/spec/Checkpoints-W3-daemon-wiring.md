@@ -15,7 +15,7 @@
 [retention GC](Checkpoints-W3-daemon-retention.md), its
 [cleanup](Checkpoints-W3-cleanup.md) and the
 [producer](Checkpoints-W3-producer.md). Unit and loopback tests only: no lab
-run. Plan: [gb5 plan](../design/Retention-wiring-gb5-plan.md).
+run.
 
 ## What the key does
 
@@ -239,7 +239,7 @@ fields that are absent.
 ## Tests
 
 - `normalnode/shared_journals_test.go`, `earlier_streams_test.go`,
-  `catchup_transport_test.go`: slices 1 to 3 of the plan.
+  `catchup_transport_test.go`: one writer, earlier streams, the transport.
 - `normalnode/catchup_test.go`: three nodes; one failed step at every point of a
   checkpoint, with a crash.
 - `normalnode/retention_streams_test.go`: `TestTrimEachKind`;
@@ -247,6 +247,8 @@ fields that are absent.
   kind, live and with a crash, then the next lifetime; the service's own loop;
   the refusals.
 - `retention/trim_other_test.go`, `receiver/trim_test.go`: the parts alone.
+- `normalnode/retention_streams_room_test.go`: the peers follow every install;
+  anchors go under the own lock.
 - `daemoncli/retentionserve_test.go`: three daemons over loopback converge,
   restart and catch up; the key alone keeps every file.
 - `normalnode/catchup_review_test.go`, `receiver/earlier_test.go`,

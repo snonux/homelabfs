@@ -95,9 +95,13 @@ type Config struct {
 	// barrier accepts and turns the barrier on (9b5, snapshotserve.go); needs
 	// AllOriginAdmin. Absent, no gate, log or barrier service exists.
 	AllOriginSnapshotHolder string `json:"all_origin_snapshot_holder,omitempty"`
+	// AllOriginSnapshotSigner is the Ed25519 public key, 64 lowercase hex
+	// digits, that recovery-set seals must verify against (ab5). Without it
+	// backup-release refuses every REPLACE.
+	AllOriginSnapshotSigner string `json:"all_origin_snapshot_signer,omitempty"`
 	// AllOriginRetention turns on rolling own journals, the receiver and the
 	// delivery between all nodes (gb5, retentionserve.go); needs
-	// AllOriginPromises and AllOriginAdmin, and the same value on every node.
+	// AllOriginPromises and AllOriginAdmin. A node without it gets no copies.
 	// It deletes nothing: no daemon has a retention lease holder yet. Absent,
 	// none of it exists.
 	AllOriginRetention bool `json:"all_origin_retention,omitempty"`
@@ -317,7 +321,7 @@ func jsonFields(dest any) ([]string, error) {
 		return []string{"format_version", "data_root", "journal_root", "control_root", "node_id", "volume_id"}, nil
 	case *Config:
 		return []string{"format_version", "node_id", "volume_id", "control_dir", "volume_dir", "mountpoint", "enable_test_hooks", "all_origin", "all_origin_authority", "all_origin_cluster", "all_origin_port",
-			"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss", "all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control", "all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_retention", "pass_period_ms",
+			"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss", "all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control", "all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "all_origin_retention", "pass_period_ms",
 			"nfs_listen", "nfs_client", "nfs_logical_bytes", "nfs_max_connections", "nfs_csi", "nfs_ready_timeout_ms",
 			"metrics"}, nil
 	case *csiFile:

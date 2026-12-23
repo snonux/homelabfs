@@ -160,18 +160,25 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	if err != nil {
 		return nil, s.closeJournal(err)
 	}
-	s.snapshot, err = startSnapshotServe(ctx, c, s.node, s.journal, s.roles.Journal, opts, func(op string, err error) { s.report(op, fsapi.UUID{}, err) })
-	if err != nil {
-		return nil, s.closeJournal(errors.Join(err, s.node.Close()))
-	}
-	if s.catchUp, err = s.startCatchUp(c); err != nil {
-		return nil, s.closeJournal(errors.Join(err, s.node.Close()))
-	}
-	if s.admin, err = startServeAdmin(ctx, c, s.node, s.emergency, s.boot, s.snapshot, s.catchUp); err != nil {
+	if err := s.startServices(ctx, c); err != nil {
 		return nil, s.closeJournal(errors.Join(err, s.node.Close()))
 	}
 	s.serveRestart(ctx) // --restart only (task 355)
 	return s, nil
+}
+
+// startServices starts what runs beside the node, each only with its key. On an
+// error the caller closes the node, and with it the services that started.
+func (s *replicationServe) startServices(ctx context.Context, c Config) (err error) {
+	s.snapshot, err = startSnapshotServe(ctx, c, s.node, s.journal, s.roles.Journal, s.opts, func(op string, err error) { s.report(op, fsapi.UUID{}, err) })
+	if err != nil {
+		return err
+	}
+	if s.catchUp, err = s.startCatchUp(c); err != nil {
+		return err
+	}
+	s.admin, err = startServeAdmin(ctx, c, s.node, s.emergency, s.boot, s.snapshot, s.catchUp)
+	return err
 }
 
 // localAddress loads the static registry and returns this admitted node's

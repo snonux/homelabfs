@@ -192,7 +192,7 @@ Frozen or superseded, one line per folder. Open a file only when a task names it
 - [docs/Status-log.md](Status-log.md) (6 files): README status entries up to 2026-12-17, moved unchanged.
 - [docs/lab/results/](lab/results/) (188 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), and NFS7 r1 to r4; later runs are live.
 - [docs/lab/](lab/) (28 files): Frozen 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17).
-- [docs/design/](design/) (7 files): Frozen retained-9p design notes (et4, hh4, s64, vj4, vv4, xf4), and the finished slice plan of gb5.
+- [docs/design/](design/) (6 files): Frozen retained-9p design notes (et4, hh4, s64, vj4, vv4, xf4).
 - [docs/spec/](spec/) (7 files): Frozen retained-9p bridge specs (`Retained-9p-*.md`).
 - [docs/reviews/](reviews/) (2 files): Reviews and task reconciliation of 2026-10-30.
 - [tools/integration/](../tools/integration/) (6 files): Frozen 9p guest kernel series, lib9p backend and artifact tooling.

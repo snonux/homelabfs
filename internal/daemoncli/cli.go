@@ -21,7 +21,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("usage: homelabfs -version | node-init --control DIR | authority-install --config FILE --authority FILE --cluster UUID | replication-serve --config FILE [--restart] | emergency --config FILE --status|--request FILE | volume-init|inspect|status|mount|serve|nfs-serve|nfs-supervise|nfs-status|nfs-csi-init --config FILE | metrics --config FILE --textfile DIR | health --config FILE [--probe live|ready] | behavior --disposable-validation [options] (see docs/spec/Configuration.md)")
+		return fmt.Errorf("usage: homelabfs -version | node-init --control DIR | authority-install --config FILE --authority FILE --cluster UUID | replication-serve --config FILE [--restart] | emergency --config FILE --status|--request FILE | snapshot barrier|status|hold-ack|release|rollback-preview --config FILE [options] | volume-init|inspect|status|mount|serve|nfs-serve|nfs-supervise|nfs-status|nfs-csi-init --config FILE | metrics --config FILE --textfile DIR | health --config FILE [--probe live|ready] | behavior --disposable-validation [options] (see docs/spec/Configuration.md)")
 	}
 	if args[0] == "behavior" {
 		return runBehaviorCommand(ctx, args[1:], stdout, stderr)
@@ -34,6 +34,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	if args[0] == "emergency" {
 		return runEmergency(ctx, args[1:], stdout, stderr)
+	}
+	if args[0] == "snapshot" {
+		return runSnapshotCommand(ctx, args[1:], stdout, stderr)
 	}
 	if args[0] == "replication-serve" {
 		return runReplicationServe(ctx, args[1:], stderr)
@@ -49,6 +52,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	if args[0] == "nfs-csi-claim" {
 		return runNFSCSIClaim(ctx, args[1:], stdout, stderr)
+	}
+	if args[0] == "nfs-csi-end-refused" {
+		return runNFSCSIEndRefused(ctx, args[1:], stdout, stderr)
 	}
 	return runVolumeCommand(ctx, args, stdout, stderr)
 }

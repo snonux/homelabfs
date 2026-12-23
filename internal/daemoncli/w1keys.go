@@ -51,7 +51,7 @@ func hasW1Key(c Config) bool {
 		c.AllOriginEtcdCA != "" || c.AllOriginEtcdCert != "" || c.AllOriginEtcdKey != "" || c.AllOriginAdmin || c.AllOriginTransition || c.AllOriginAcceptLoss ||
 		c.AllOriginAdminPolicy != "" || c.AllOriginEmergency || c.AllOriginEmergencyControl != "" ||
 		c.AllOriginEmergencyBootGate || c.AllOriginEmergencyLaunchID != "" || c.AllOriginEmergencyApply ||
-		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginRetention
+		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotSigner != "" || c.AllOriginRetention
 }
 
 // checkW1Keys validates the W1 keys. It runs after checkAllOrigin's own
@@ -78,6 +78,8 @@ func checkW1Keys(c Config, statusOnly bool) error {
 		return fmt.Errorf("all_origin_emergency_apply requires all_origin_emergency_boot_gate")
 	case c.AllOriginSnapshotHolder != "" && (!c.AllOriginAdmin || !validHolder(c.AllOriginSnapshotHolder)):
 		return fmt.Errorf("all_origin_snapshot_holder requires all_origin_admin and 1 to 255 printable ASCII bytes")
+	case c.AllOriginSnapshotSigner != "" && (c.AllOriginSnapshotHolder == "" || snapshotSigner(c.AllOriginSnapshotSigner) == nil):
+		return fmt.Errorf("all_origin_snapshot_signer requires all_origin_snapshot_holder and an Ed25519 public key in 64 lowercase hex digits")
 	case c.AllOriginRetention && (!c.AllOriginPromises || !c.AllOriginAdmin):
 		return fmt.Errorf("all_origin_retention requires all_origin_promises and all_origin_admin")
 	case c.AllOriginPromiseGeneration != "" && !c.AllOriginPromises:
@@ -203,21 +205,7 @@ func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, insta
 			}
 			return admin.Status{NodeID: c.NodeID, Volumes: []admin.VolumeStatus{}, EnabledFaults: []string{}}, nil
 		}}
-	if c.AllOriginReadiness {
-		config.Readiness = node.AdminReadiness
-	}
-	if c.AllOriginTransition {
-		config.Transition = node.AdminTransitions
-	}
-	if c.AllOriginPlacement {
-		config.Placement = node.AdminPlacement
-	}
-	if snapshot != nil {
-		config.Snapshot = snapshot
-	}
-	if catchUp != nil {
-		config.ReplicationLag = catchUp.AdminReplicationLag
-	}
+	addServeHooks(&config, c, node, snapshot, catchUp)
 	if err := applyAdminPolicy(c, &config, a, installed); err != nil {
 		return nil, err
 	}
@@ -231,4 +219,24 @@ func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, insta
 		return nil, err
 	}
 	return &adminService{server: s, audit: a, metrics: m}, nil
+}
+
+// addServeHooks admits the operations whose keys are set.
+func addServeHooks(config *admin.Config, c Config, node *normalnode.Node, snapshot *snapshotServe, catchUp *normalnode.CatchUp) {
+	if c.AllOriginReadiness {
+		config.Readiness = node.AdminReadiness
+	}
+	if c.AllOriginTransition {
+		config.Transition = node.AdminTransitions
+	}
+	if c.AllOriginPlacement {
+		config.Placement = node.AdminPlacement
+	}
+	if snapshot != nil {
+		config.Snapshot = snapshot
+		config.BackupRelease = &admin.BackupReleaseHook{Service: snapshot} // its policy admits nobody until applyAdminPolicy
+	}
+	if catchUp != nil {
+		config.ReplicationLag = catchUp.AdminReplicationLag
+	}
 }
