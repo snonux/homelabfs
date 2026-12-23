@@ -157,7 +157,8 @@ func genesisDoubt(name, stream string) (whole bool, doubt string) {
 		_, volume := r.Payload.(record.VolumeInit)
 		h := r.Header
 		of := segment.Stream{Volume: h.Volume, Generation: h.Generation, Configuration: h.Configuration, Epoch: h.Epoch, Kind: 1}
-		if of.Directory() != stream || !(n == 0 && open || n == 1 && volume) {
+		expected := n == 0 && open || n == 1 && volume
+		if of.Directory() != stream || !expected {
 			return false, fmt.Sprintf("%s holds more than a genesis", name)
 		}
 		raw, whole = raw[size:], volume
