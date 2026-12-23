@@ -87,85 +87,87 @@ func verdictOf(t *testing.T, vs []Verdict, name string) Verdict {
 
 // TestJudgeCuts holds the rules of docs/lab/Power-cut.md section 4: one change
 // to good evidence, and the verdict of that case and of the whole.
+var judgeCases = []struct {
+	name   string
+	rounds int
+	change func([]RoundEvidence)
+	about  string
+	want   string
+	why    string
+}{
+	{"good", 12, nil, "all", Pass, ""},
+	{"too few rounds", 5, nil, "all", Inconclusive, "round"},
+	{"nothing", 0, nil, "all", Inconclusive, "round"},
+	{"an acknowledged write is gone", 12, func(e []RoundEvidence) {
+		r := result(e, 3, "plain")
+		r.Outcome, r.At = OutcomeLost, 480
+	}, CaseWrite, Fail, "plain"},
+	{"the verifier says ok but its numbers do not", 12, func(e []RoundEvidence) { result(e, 3, "plain").At = 499 }, CaseWrite, Fail, "499"},
+	{"more than the script could have run", 12, func(e []RoundEvidence) { result(e, 3, "plain").At = 501 + Window }, CaseWrite, Fail, "plain"},
+	{"the verifier read another log", 12, func(e []RoundEvidence) { r := result(e, 3, "plain"); r.Logged, r.At = 400, 401 }, CaseWrite, Fail, "400"},
+	{"a state that never was", 12, func(e []RoundEvidence) { result(e, 0, "commit").Outcome = OutcomeWrong }, CaseCheckpoint, Fail, "commit"},
+	{"a volume that does not open", 12, func(e []RoundEvidence) { result(e, 1, "start").Outcome = OutcomeRefused }, CaseStart, Fail, "start"},
+	{"an unknown outcome", 12, func(e []RoundEvidence) { result(e, 1, "start").Outcome = "" }, CaseStart, Fail, "start"},
+	{"a loss counts in a round that counts for nothing else", 12, func(e []RoundEvidence) {
+		e[2].Acks.CutAsked = false
+		result(e, 2, "rotate").Outcome = OutcomeLost
+	}, CaseRotation, Fail, "rotate"},
+	{"a synced frame is gone", 12, func(e []RoundEvidence) { result(e, 4, "tear66k").Streams[1].Whole = 99 }, CaseTear, Fail, "tear66k.1"},
+	{"streams that were full before the cut", 12, func(e []RoundEvidence) {
+		for i := range e {
+			for k := range 4 {
+				result(e, i, "tear1m").Streams[k].Whole = maxStreamBytes >> 20
+			}
+		}
+	}, CaseTear, Inconclusive, "tear1m"},
+	{"bytes nobody wrote", 12, func(e []RoundEvidence) { result(e, 4, "tear4k").Streams[0].Rest = 4096 }, CaseTear, Pass, "tear4k.0"},
+	{"the control lost nothing in most rounds", 12, func(e []RoundEvidence) {
+		for i := range 6 {
+			result(e, i, "control").Streams[0].Whole = 100
+		}
+	}, "all", Inconclusive, "blunt"},
+	{"the guest did not restart", 12, func(e []RoundEvidence) {
+		for i := range 6 {
+			e[i].Cut.BootAfter = e[i].Cut.BootBefore
+		}
+	}, "all", Inconclusive, "boot"},
+	{"the writer ended before the cut", 12, func(e []RoundEvidence) {
+		for i := range 6 {
+			e[i].Acks.Ended = "writer ended"
+		}
+	}, "all", Inconclusive, "writer ended"},
+	{"the stream ended just before the cut", 12, func(e []RoundEvidence) {
+		for i := range 6 {
+			e[i].Acks.EndedMS = 999
+		}
+	}, "all", Inconclusive, "writer ended"},
+	{"the stream ended because of the cut", 12, func(e []RoundEvidence) { e[0].Acks.EndedMS = 1001 }, "all", Pass, "12 of 12"},
+	{"zeros at the journal's end are no torn tail", 12, func(e []RoundEvidence) {
+		r := result(e, 0, "plain")
+		r.Outcome, r.Zeros = OutcomeRefused, &Tail{File: "s", At: 1, Size: 2}
+	}, CaseWrite, Fail, "zeros"},
+	{"the verifier did not finish", 12, func(e []RoundEvidence) { e[7].Results = nil }, "all", Inconclusive, "round 8"},
+	{"a job without a result", 12, func(e []RoundEvidence) { e[7].Results = e[7].Results[1:] }, "all", Inconclusive, "plain"},
+	{"nobody opened the last left volume", 12, func(e []RoundEvidence) { drop(e, 11, "left") }, "all", Inconclusive, "round 12: left"},
+	{"the last left volume lost a write", 12, func(e []RoundEvidence) { r := result(e, 11, "left"); r.Outcome, r.At = OutcomeLost, 480 }, CaseStart, Fail, "round 12 left"},
+	{"the opener of a left volume was told too few", 12, func(e []RoundEvidence) { e[4].Acks.Count["left"] = 600 }, CaseStart, Fail, "600 acknowledged"},
+	{"a point never held", 12, func(e []RoundEvidence) {
+		for i := 1; i < 12; i += 3 {
+			delete(e[i].Acks.Held, "rotate")
+		}
+	}, CaseRotation, Inconclusive, "segment.before-create"},
+	{"the kept store was never reused", 12, func(e []RoundEvidence) {
+		for i := range e {
+			for k := range e[i].Results {
+				e[i].Results[k].Reused, e[i].Results[k].Fallback = false, "no index.db"
+			}
+		}
+	}, CaseWrite, Inconclusive, "reused"},
+	{"one fallback", 12, func(e []RoundEvidence) { r := result(e, 0, "reuse"); r.Reused, r.Fallback = false, "redo" }, CaseWrite, Pass, "redo"},
+}
+
 func TestJudgeCuts(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		rounds int
-		change func([]RoundEvidence)
-		about  string
-		want   string
-		why    string
-	}{
-		{"good", 12, nil, "all", Pass, ""},
-		{"too few rounds", 5, nil, "all", Inconclusive, "round"},
-		{"nothing", 0, nil, "all", Inconclusive, "round"},
-		{"an acknowledged write is gone", 12, func(e []RoundEvidence) {
-			r := result(e, 3, "plain")
-			r.Outcome, r.At = OutcomeLost, 480
-		}, CaseWrite, Fail, "plain"},
-		{"the verifier says ok but its numbers do not", 12, func(e []RoundEvidence) { result(e, 3, "plain").At = 499 }, CaseWrite, Fail, "499"},
-		{"more than the script could have run", 12, func(e []RoundEvidence) { result(e, 3, "plain").At = 501 + Window }, CaseWrite, Fail, "plain"},
-		{"the verifier read another log", 12, func(e []RoundEvidence) { r := result(e, 3, "plain"); r.Logged, r.At = 400, 401 }, CaseWrite, Fail, "400"},
-		{"a state that never was", 12, func(e []RoundEvidence) { result(e, 0, "commit").Outcome = OutcomeWrong }, CaseCheckpoint, Fail, "commit"},
-		{"a volume that does not open", 12, func(e []RoundEvidence) { result(e, 1, "start").Outcome = OutcomeRefused }, CaseStart, Fail, "start"},
-		{"an unknown outcome", 12, func(e []RoundEvidence) { result(e, 1, "start").Outcome = "" }, CaseStart, Fail, "start"},
-		{"a loss counts in a round that counts for nothing else", 12, func(e []RoundEvidence) {
-			e[2].Acks.CutAsked = false
-			result(e, 2, "rotate").Outcome = OutcomeLost
-		}, CaseRotation, Fail, "rotate"},
-		{"a synced frame is gone", 12, func(e []RoundEvidence) { result(e, 4, "tear66k").Streams[1].Whole = 99 }, CaseTear, Fail, "tear66k.1"},
-		{"streams that were full before the cut", 12, func(e []RoundEvidence) {
-			for i := range e {
-				for k := range 4 {
-					result(e, i, "tear1m").Streams[k].Whole = maxStreamBytes >> 20
-				}
-			}
-		}, CaseTear, Inconclusive, "tear1m"},
-		{"bytes nobody wrote", 12, func(e []RoundEvidence) { result(e, 4, "tear4k").Streams[0].Rest = 4096 }, CaseTear, Pass, "tear4k.0"},
-		{"the control lost nothing in most rounds", 12, func(e []RoundEvidence) {
-			for i := range 6 {
-				result(e, i, "control").Streams[0].Whole = 100
-			}
-		}, "all", Inconclusive, "blunt"},
-		{"the guest did not restart", 12, func(e []RoundEvidence) {
-			for i := range 6 {
-				e[i].Cut.BootAfter = e[i].Cut.BootBefore
-			}
-		}, "all", Inconclusive, "boot"},
-		{"the writer ended before the cut", 12, func(e []RoundEvidence) {
-			for i := range 6 {
-				e[i].Acks.Ended = "writer ended"
-			}
-		}, "all", Inconclusive, "writer ended"},
-		{"the stream ended just before the cut", 12, func(e []RoundEvidence) {
-			for i := range 6 {
-				e[i].Acks.EndedMS = 999
-			}
-		}, "all", Inconclusive, "writer ended"},
-		{"the stream ended because of the cut", 12, func(e []RoundEvidence) { e[0].Acks.EndedMS = 1001 }, "all", Pass, "12 of 12"},
-		{"zeros at the journal's end are no torn tail", 12, func(e []RoundEvidence) {
-			r := result(e, 0, "plain")
-			r.Outcome, r.Zeros = OutcomeRefused, &Tail{File: "s", At: 1, Size: 2}
-		}, CaseWrite, Fail, "zeros"},
-		{"the verifier did not finish", 12, func(e []RoundEvidence) { e[7].Results = nil }, "all", Inconclusive, "round 8"},
-		{"a job without a result", 12, func(e []RoundEvidence) { e[7].Results = e[7].Results[1:] }, "all", Inconclusive, "plain"},
-		{"nobody opened the last left volume", 12, func(e []RoundEvidence) { drop(e, 11, "left") }, "all", Inconclusive, "round 12: left"},
-		{"the last left volume lost a write", 12, func(e []RoundEvidence) { r := result(e, 11, "left"); r.Outcome, r.At = OutcomeLost, 480 }, CaseStart, Fail, "round 12 left"},
-		{"the opener of a left volume was told too few", 12, func(e []RoundEvidence) { e[4].Acks.Count["left"] = 600 }, CaseStart, Fail, "600 acknowledged"},
-		{"a point never held", 12, func(e []RoundEvidence) {
-			for i := 1; i < 12; i += 3 {
-				delete(e[i].Acks.Held, "rotate")
-			}
-		}, CaseRotation, Inconclusive, "segment.before-create"},
-		{"the kept store was never reused", 12, func(e []RoundEvidence) {
-			for i := range e {
-				for k := range e[i].Results {
-					e[i].Results[k].Reused, e[i].Results[k].Fallback = false, "no index.db"
-				}
-			}
-		}, CaseWrite, Inconclusive, "reused"},
-		{"one fallback", 12, func(e []RoundEvidence) { r := result(e, 0, "reuse"); r.Reused, r.Fallback = false, "redo" }, CaseWrite, Pass, "redo"},
-	} {
+	for _, tc := range judgeCases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := madeUp(tc.rounds, Options{})
 			if tc.change != nil {

@@ -72,22 +72,31 @@ func SyncTimes(ctx context.Context, dir string, segments int, total int64, repea
 		{"all-dirty", fillAll, sync},
 		{"read", func() error { return nil }, func() error { return readAll(names) }},
 	} {
-		times := make([]int64, repeats)
-		for i := range times {
-			if err := c.prepare(); err != nil {
-				return out, err
-			}
-			at := time.Now()
-			if err := c.run(); err != nil {
-				return out, err
-			}
-			times[i] = max(1, time.Since(at).Microseconds())
+		times, err := repeat(repeats, c.prepare, c.run)
+		if err != nil {
+			return out, err
 		}
-		slices.Sort(times)
 		out = append(out, SyncTime{Case: c.name, Segments: segments, Bytes: total, Repeats: repeats,
 			MinUS: times[0], MedianUS: times[repeats/2], MaxUS: times[repeats-1]})
 	}
 	return out, nil
+}
+
+// repeat measures run n times, each after prepare, in microseconds, sorted.
+func repeat(n int, prepare, run func() error) ([]int64, error) {
+	times := make([]int64, n)
+	for i := range times {
+		if err := prepare(); err != nil {
+			return nil, err
+		}
+		at := time.Now()
+		if err := run(); err != nil {
+			return nil, err
+		}
+		times[i] = max(1, time.Since(at).Microseconds())
+	}
+	slices.Sort(times)
+	return times, nil
 }
 
 func benchID(n byte) fsapi.UUID { return fsapi.UUID{6: 0x40, 8: 0x80, 15: n} }

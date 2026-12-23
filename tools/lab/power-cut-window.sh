@@ -48,6 +48,15 @@ noted() {
 	done <"$OWES"
 	return 1
 }
+# forget: this run owes nothing any more, so its note goes. Kept, it would name
+# a debt as soon as a branch switch takes the folder away.
+forget() {
+	local run d
+	[ -f "$OWES" ] || return 0
+	while read -r run d; do
+		if [ -n "$d" ] && [ "$d" != "$E" ] && ! [ "$d" -ef "$E" ]; then echo "$run $d"; fi
+	done <"$OWES" >"$OWES.new" && sync "$OWES.new" && mv "$OWES.new" "$OWES" || say "NOTE $OWES still names this run"
+}
 eval "base_$(declare -f run_of)"
 run_of() {
 	local run=''
@@ -148,7 +157,14 @@ check_step() {
 }
 eval "base_$(declare -f fence_close)"
 fence_close() {
-	base_fence_close && say '(This driver put no key and no helper on f3.)'
+	base_fence_close || return 1
+	[ "$APPLY" = 0 ] || forget
+	say '(This driver put no key and no helper on f3.)'
+}
+eval "base_$(declare -f fence_finish)"
+fence_finish() {
+	base_fence_finish || return 1
+	[ "$APPLY" = 0 ] || forget
 }
 
 fence_plan() {

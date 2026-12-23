@@ -61,8 +61,28 @@ func rehearse(t *testing.T, r Round, mounts func(), cut func(*os.Process)) Round
 		t.Fatal(err)
 	}
 	record := &Cut{PID: cmd.Process.Pid, Start: "rehearsal", BootBefore: "before", BootAfter: "after"}
-	stop := make(chan struct{})
-	driver := make(chan struct{})
+	done := cutOnRequest(t, dir, cmd.Process, record, cut)
+	times := DefaultTimes()
+	times.Drain = 200 * time.Millisecond
+	a, err := Record(t.Context(), r, dir, out, in, times)
+	done()
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	if err != nil {
+		t.Fatal(err)
+	}
+	results, err := Verify(t.Context(), r, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("round %d: held %v, acknowledged %v, ended by %q %v", r.Number, a.Held, a.Count, a.Ended, a.Errors)
+	return RoundEvidence{Round: r, Acks: a, Results: results, Cut: record}
+}
+
+// cutOnRequest plays the driver: it cuts when the recorder asks for it. The
+// function it returns ends it.
+func cutOnRequest(t *testing.T, dir string, p *os.Process, record *Cut, cut func(*os.Process)) func() {
+	stop, driver := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(driver)
 		for {
@@ -76,28 +96,16 @@ func rehearse(t *testing.T, r Round, mounts func(), cut func(*os.Process)) Round
 			}
 		}
 		record.AskedMS = time.Now().UnixMilli()
-		cut(cmd.Process)
+		cut(p)
 		record.GoneMS = time.Now().UnixMilli()
 		if err := os.WriteFile(filepath.Join(dir, CutDone), nil, 0o600); err != nil {
 			t.Error(err)
 		}
 	}()
-	times := DefaultTimes()
-	times.Drain = 200 * time.Millisecond
-	a, err := Record(t.Context(), r, dir, out, in, times)
-	close(stop)
-	<-driver
-	_ = cmd.Process.Kill()
-	_ = cmd.Wait()
-	if err != nil {
-		t.Fatal(err)
+	return func() {
+		close(stop)
+		<-driver
 	}
-	results, err := Verify(t.Context(), r, a)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("round %d: held %v, acknowledged %v, ended by %q %v", r.Number, a.Held, a.Count, a.Ended, a.Errors)
-	return RoundEvidence{Round: r, Acks: a, Results: results, Cut: record}
 }
 
 // trimRound is a round with the trim cases that this build can hold: without

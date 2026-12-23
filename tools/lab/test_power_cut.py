@@ -397,8 +397,14 @@ class Window(Lab):
         self.told()
         (self.t / 'e').rmdir()
         (self.t / 'away').rename(self.t / 'e')
+        write(self.t / '.hfs-power-cut-owes', '%s %s\npower-cut-20270102-r7 /gone\n' % (RUN, self.t / 'e'))
         self.ok(self.drive('finish', '--apply'))
-        self.assertNotIn('OWES', self.ok(self.drive('owed')))
+        # A finished run owes nothing, also when its folder goes later. The
+        # note of the other run stays.
+        (self.t / 'e').rename(self.t / 'away')
+        out = self.ok(self.drive('owed'), 1)
+        self.assertNotIn(RUN, out)
+        self.assertIn('OWES FINISH power-cut-20270102-r7', out)
 
     def test_a_torn_state_still_owes_and_can_be_finished(self):
         self.began()
@@ -412,6 +418,7 @@ class Window(Lab):
         out = self.ok(self.drive('finish', '--close-by-hand', 'Rocky was started at its console', '--apply'))
         self.assertIn('closed by hand', out)
         self.assertIn('CLOSED BY HAND ' + RUN, self.ok(self.drive('owed')))
+        self.assertEqual(self.read('.hfs-power-cut-owes'), '')
 
     def test_every_refusal_names_what_owes_a_finish(self):
         """A mistyped run number must not hide the run that left Rocky down."""

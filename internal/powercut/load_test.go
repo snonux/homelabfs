@@ -82,12 +82,15 @@ func TestJudgeAll(t *testing.T) {
 	if got := all(writeEvidence(t, e)); got != Pass {
 		t.Errorf("a last round that never began: %s", got)
 	}
+}
+
+func TestJudgeAllBroken(t *testing.T) {
 	dir := writeEvidence(t, madeUp(12, Options{}))
 	if err := os.WriteFile(filepath.Join(dir, "flush", "flush.json"), []byte(`{"asked": 200}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := all(dir); got != Inconclusive {
-		t.Errorf("no flush counts: %s", got)
+	if vs, err := JudgeAll([]string{dir}, Options{}); err != nil || vs[len(vs)-1].Verdict != Inconclusive {
+		t.Errorf("no flush counts: %v %v", vs, err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "cut-03", "acks.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
