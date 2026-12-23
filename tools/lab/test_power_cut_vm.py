@@ -20,22 +20,35 @@ from test_power_cut import RUN, write
 
 SCRIPT = pc.HERE / 'power-cut-vm.sh'
 RUN_SH = '#!/bin/sh\n[ ! -e "$T/no-boot" ] || exit 1\n"$T/vm/qemu-fake" &\necho $! > "$T/vm/vm.pid"\nwait\n'
+LATE_REAPER = """#!/usr/bin/env python3
+import os, subprocess, time
+vm = os.environ['T'] + '/vm/'
+p = subprocess.Popen([vm + 'qemu-fake'])
+open(vm + 'vm.pid', 'w').write(str(p.pid))
+while open('/proc/%d/stat' % p.pid).read().split()[2] != 'Z':
+    time.sleep(0.01)
+time.sleep(1)
+p.wait()
+"""
 # The writer ends with the VM, and the unsynced control loses its end.
 VSSH = r"""#!/bin/bash
 export T=%s
-p=$(cat "$T/vm/vm.pid") && kill -0 "$p" 2>/dev/null || exit 255
+p=$(cat "$T/vm/vm.pid")
+# Killed and not reaped yet is dead: no guest answers, and what ran in it has ended.
+alive() { grep -q '^State:.[^Z]' "/proc/$p/status" 2>/dev/null; }
+alive || exit 255
 export PATH="$T/guest:/usr/bin:/bin"
 c=${1//\/pc-power-cut/$T/groot/pc-power-cut}
 case $c in
 *'hfs-powercut write '*)
 	"$T/tool" write -round "${c##* }" <&0 & w=$!
-	(while kill -0 "$p" 2>/dev/null; do sleep 0.02; done; kill -KILL $w; for f in "$T"/groot/pc-*/frames/r*-control/stream-0; do truncate -s 40960 "$f"; done) >/dev/null 2>&1 &
+	(while alive; do sleep 0.02; done; kill -KILL $w; for f in "$T"/groot/pc-*/frames/r*-control/stream-0; do truncate -s 40960 "$f"; done) >/dev/null 2>&1 &
 	wait $w ;;
 *segment.test*TestZFSFull*)
 	echo "$c" >> "$T/segment"
 	echo '=== RUN   TestZFSFull'
 	case $c in
-	*_STOP=*) at=${c#*_STOP=}; echo "POWER OFF NOW (${at%% *}); then HFS_ZFS_FULL_ACKED=41"; while kill -0 "$p" 2>/dev/null; do sleep 0.02; done; exit 255 ;;
+	*_STOP=*) at=${c#*_STOP=}; echo "POWER OFF NOW (${at%% *}); then HFS_ZFS_FULL_ACKED=41"; while alive; do sleep 0.02; done; exit 255 ;;
 	*zfsfull-failed-*) exit 1 ;;
 	esac ;;
 '/bin/sh -s -- '*)
@@ -120,6 +133,13 @@ class VM(unittest.TestCase):
             self.assertNotEqual(m[2], m[3])
             self.assertEqual(m[4], '1' if m[1] == 'failed' else '0')
         self.assertEqual((self.t / 'segment').read_text().count('HFS_ZFS_FULL_ACKED=41 '), 4)
+
+    def test_a_killed_vm_that_nobody_has_reaped_yet_does_not_run(self):
+        # run.sh leaves the dead VM in the process table for a second, as init may.
+        write(self.t / 'vm/run.sh', LATE_REAPER)
+        self.env['HFS_POWERCUT_VM_WAIT'] = '15'
+        self.drive('--last', '1', 'zfsfull')
+        self.assertEqual(len((self.t / 'e/zfsfull/rounds.txt').read_text().splitlines()), 2)
 
     def test_refuses(self):
         for args in ((), ('cut',), ('--last', '0', 'cuts'), ('--last',)):

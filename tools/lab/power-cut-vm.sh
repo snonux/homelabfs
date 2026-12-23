@@ -29,7 +29,9 @@ until_ok() {
 }
 
 pid_of() { cat "$VM/vm.pid" 2>/dev/null; }
-is_qemu() { [[ $(pid_of) =~ ^[0-9]+$ ]] && [[ $(ps -o comm= -p "$(pid_of)") == qemu* ]]; }
+# is_qemu: a killed qemu stands in the process table as "Z ... qemu" until its parent has
+# reaped it. That one does not run: taken for alive, start_vm would never start the next.
+is_qemu() { [[ $(pid_of) =~ ^[0-9]+$ ]] && [[ $(ps -o stat=,comm= -p "$(pid_of)") =~ ^[^Z[:space:]]+[[:space:]]+qemu ]]; }
 boot_of() { echo "$(pid_of) $(ps -o lstart= -p "$(pid_of)" | tr -s ' ' _)"; } # like the lab's: pid and start time
 answers() { is_qemu && timeout 10 "$VM/vssh" true </dev/null >/dev/null 2>&1; }
 start_vm() {
