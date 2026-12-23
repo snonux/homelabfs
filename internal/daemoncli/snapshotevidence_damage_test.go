@@ -174,7 +174,6 @@ func TestSnapshotEvidenceTornRecord(t *testing.T) {
 					if point != "RELEASED" {
 						s.aborted(0, "restart")
 						s.unusable(0)
-						s.refused("want CUT and RELEASED")
 						return
 					}
 					if r.Status.Phase != "RELEASED" || *r.Status.Outcome != "CAPTURED" || !r.Status.Pinned {

@@ -14,28 +14,23 @@ const maxEarlyLive = 64
 
 // receive dispatches m. A live message that overtook its sender's READY, which
 // travels on the control socket, waits for it and is then checked and handled
-// in arrival order. Only the worker calls it.
+// in arrival order. Only the worker calls it. What waits ends with its session
+// (forget).
 func (s *SessionCarrier) receive(ctx context.Context, m inbound) error {
 	if m.frame.Class == transport.Live && s.repl.awaitsPeerReady(m.session) {
-		s.dropEarly()
-		if len(s.early[m.session]) >= maxEarlyLive {
-			return fmt.Errorf("normalnode: more than %d live messages before READY: %w", maxEarlyLive, fsapi.Busy)
+		if s.hold(m) {
+			return nil
 		}
-		if s.early == nil {
-			s.early = map[fsapi.UUID][]inbound{}
-		}
-		s.early[m.session] = append(s.early[m.session], m)
-		return nil
+		_ = s.repl.auth.Check(m.on.peer, m.frame, transport.Incoming) // refuses it, not READY: the security event
+		return fmt.Errorf("normalnode: more than %d live messages before READY: %w", maxEarlyLive, fsapi.Busy)
 	}
 	if err := s.dispatch(ctx, m); err != nil {
 		return err
 	}
-	if len(s.early[m.session]) == 0 || !s.repl.SessionReady(m.session) {
+	if !s.repl.SessionReady(m.session) {
 		return nil
 	}
-	waited := s.early[m.session]
-	delete(s.early, m.session)
-	for _, m := range waited {
+	for _, m := range s.release(m.session) {
 		if err := s.dispatch(ctx, m); err != nil {
 			return err
 		}
@@ -43,13 +38,31 @@ func (s *SessionCarrier) receive(ctx context.Context, m inbound) error {
 	return nil
 }
 
-// dropEarly forgets the messages of sessions that ended.
-func (s *SessionCarrier) dropEarly() {
-	for id := range s.early {
-		if _, ok := s.current(id); !ok {
-			delete(s.early, id)
-		}
+// hold keeps m until its session is READY and returns false if too many wait. A
+// message whose registration ended meanwhile is discarded.
+func (s *SessionCarrier) hold(m inbound) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.links[m.on.peer.Node] != m.on {
+		return true
 	}
+	if len(s.early[m.session]) >= maxEarlyLive {
+		return false
+	}
+	if s.early == nil {
+		s.early = map[fsapi.UUID][]inbound{}
+	}
+	s.early[m.session] = append(s.early[m.session], m)
+	return true
+}
+
+// release returns and forgets what waited on session id.
+func (s *SessionCarrier) release(id fsapi.UUID) []inbound {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	waited := s.early[id]
+	delete(s.early, id)
+	return waited
 }
 
 // awaitsPeerReady reports whether this side of a bound session sent its READY

@@ -38,8 +38,9 @@ func (s *evidenceSet) request() {
 }
 
 // unusable fails unless the set, as sequencer a and the records of daemon a
-// have it, is refused. Every dataset is snapshotted first, as a tool would that
-// ignores the barrier.
+// have it, is refused because it was never released. Every dataset is
+// snapshotted first, as a tool would that ignores the barrier. No checkpoint of
+// this set may be on its way to A's disk: the refusal would be the copy's.
 func (s *evidenceSet) unusable(a int) {
 	t := s.e.t
 	t.Helper()
@@ -54,8 +55,12 @@ func (s *evidenceSet) unusable(a int) {
 			s.take(x)
 		}
 	}
-	if _, out, err := s.restored(a); err == nil {
-		t.Fatalf("an incomplete set restores: %+v", out)
+	want := "want CUT and RELEASED"
+	if s.records(a).cutRef == (record.NormalRef{}) {
+		want = "restore: refused (seal)" // without a CUT there is nothing to seal
+	}
+	if _, out, err := s.restored(a); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("an incomplete set: %+v, %v, want %q", out, err, want)
 	}
 }
 
@@ -160,6 +165,9 @@ func TestSnapshotEvidenceStops(t *testing.T) {
 					}
 				}
 				if victim == 1 && point != released {
+					// A captures without B, and then moves its pointer and
+					// writes CUT while unusable would copy its disk.
+					e.await("A's CUT", func() bool { return s.records(0).cutRef != record.NormalRef{} })
 					time.Sleep(50 * time.Millisecond) // a few turns of the driver
 					s.unusable(0)
 				}

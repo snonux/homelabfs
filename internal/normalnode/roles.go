@@ -213,11 +213,15 @@ func (s *roleState) carrier() Carrier {
 	return s.cfg.Carrier
 }
 
-// sessionClosed revokes the origin bound to a closed session.
+// sessionClosed revokes the origin bound to a closed session and drops the
+// DURABLE assertions that wait on it.
 func (s *roleState) sessionClosed(id fsapi.UUID) {
 	s.mu.Lock()
-	o := s.origin
+	o, c := s.origin, s.closure
 	s.mu.Unlock()
+	if c != nil {
+		c.early.drop(id)
+	}
 	if o != nil && o.session == id {
 		o.origin.Revoke(fmt.Errorf("session with the memory recipient closed"))
 	}

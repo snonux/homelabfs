@@ -107,8 +107,11 @@ type carrierLink struct {
 	link   Link
 }
 
+// inbound is one message. on is the registration it arrived on: a later session
+// may have the same ID, which the peer can choose, and does not get it.
 type inbound struct {
 	session fsapi.UUID
+	on      *carrierLink
 	frame   transport.Frame
 }
 
@@ -170,12 +173,13 @@ func (s *SessionCarrier) register(peer cluster.Identity, header record.ControlHe
 	return nil
 }
 
-// forget drops a closed session's link (the OnSessionClose hook) and closes
-// it when the link can be closed (a SocketLink's sockets). It takes only the
-// carrier's lock, and closes outside it.
+// forget drops a closed session's link and the messages that wait for its READY
+// (the OnSessionClose hook) and closes the link when it can be closed (a
+// SocketLink's sockets). It takes only the carrier's lock, and closes outside it.
 func (s *SessionCarrier) forget(id record.UUID) {
 	var gone []Link
 	s.mu.Lock()
+	delete(s.early, id)
 	for node, l := range s.links {
 		if l.header.Session == id {
 			delete(s.links, node)
@@ -216,7 +220,7 @@ func (s *SessionCarrier) Close() error {
 		return nil
 	}
 	s.closed = true
-	s.inbox = nil
+	s.inbox, s.early = nil, nil
 	s.mu.Unlock()
 	s.stopReaders()
 	s.readers.Wait()

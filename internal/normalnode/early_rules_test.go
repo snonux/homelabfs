@@ -227,6 +227,9 @@ func TestEarlyDurableIsBoundedOnTheSession(t *testing.T) {
 	if len(n.sent) != sent {
 		t.Fatalf("A answered %d messages", len(n.sent)-sent)
 	}
+	if cl, err := a.roles.closureFor(a.hash); err != nil || len(cl.early.node) != 0 {
+		t.Fatalf("they wait after their session: %v", err)
+	}
 }
 
 // A DURABLE for a frame of another creator, stream or kind never waits.
@@ -301,12 +304,19 @@ func TestEarlyDurableOnce(t *testing.T) {
 // What waited ends with its session: it is not kept, and a session with the same
 // ID, which the peer may choose, does not find it.
 func TestEarlyLiveEndsWithItsSession(t *testing.T) {
-	t.Skip("open: finding N3 of REVIEW-9b5-2.md; SessionCarrier.early outlives its session")
 	w, n, p, ac := heldWorld(t, 49)
 	n.requestFromC(t, "old")
 	n.settle()
+	a := n.carriers[roleA]
+	if len(a.early[ac]) != 1 {
+		t.Fatalf("%d messages wait", len(a.early[ac]))
+	}
+	old := a.early[ac][0]
 	for _, i := range []int{roleA, roleC} {
 		w.nodes[i].r.CloseSession(ac)
+	}
+	if len(a.early) != 0 {
+		t.Fatal("kept after its session")
 	}
 	n.holdReady = false
 	conns := map[transport.Class]fsapi.UUID{transport.Control: sim.UUID(49, "again/c"), transport.Live: sim.UUID(49, "again/l")}
@@ -326,7 +336,20 @@ func TestEarlyLiveEndsWithItsSession(t *testing.T) {
 		}
 	}
 	n.settle()
-	if got := p.list(); len(got) != 0 || len(n.carriers[roleA].early) != 0 {
-		t.Fatalf("the second session handled %v of the first; %d sessions wait", got, len(n.carriers[roleA].early))
+	if got := p.list(); len(got) != 0 || len(a.early) != 0 {
+		t.Fatalf("the second session handled %v of the first; %d sessions wait", got, len(a.early))
+	}
+	// One that the worker had already taken from the inbox when its session
+	// ended: neither held nor handled on the second.
+	if !w.nodes[roleA].r.SessionReady(ac) {
+		t.Fatal("the second session is not READY")
+	}
+	if held, err := a.hold(old), a.dispatch(t.Context(), old); !held || err != nil || len(p.list()) != 0 || len(a.early) != 0 {
+		t.Fatalf("%v %v, handled %v, %d sessions wait", held, err, p.list(), len(a.early))
+	}
+	n.requestFromC(t, "new")
+	n.settle()
+	if len(p.list()) != 1 {
+		t.Fatalf("the second session does not work: %v", a.LastError())
 	}
 }
