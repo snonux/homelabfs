@@ -209,6 +209,132 @@ func TestEndOfAnEarlierUmountIsNotReused(t *testing.T) {
 	})
 }
 
+// The umount exited 0, but the driver saw that the mount was still there. If
+// somebody else frees the target later, the end of that umount is not the end.
+func TestEndOfAUmountWithoutEffectIsNotTheEnd(t *testing.T) {
+	killedServer(t, func(t *testing.T, r *rig) {
+		r.umounts = []step{{keep: true}}
+		_, err := r.unmount(1)
+		wantReason(t, err, CodeInternal, "umount-failed")
+		time.Sleep(40 * time.Second)
+		r.set(func() { r.table = nil })
+		if w := r.wantUnmounted(); !w.UpperBound || seconds(w.Done) != "40" || !w.Overrun || !w.OverrunUnproven {
+			t.Fatalf("wait %+v", w)
+		}
+	})
+}
+
+// busyThenLate makes a first umount that is busy, in a call that ends before the
+// retry.
+func (r *rig) busyThenLate(t *testing.T, stop StopKind) {
+	t.Helper()
+	r.stage(1)
+	r.serve(AnswerServing, "inc2/1", stop)
+	r.umounts = busySteps(1)
+	wantReason(t, r.try(), CodeDeadline, "umount-retrying")
+	if w := r.last(); !w.Busy || w.Attempts != 1 || w.Defect != "" || len(r.waits) != 0 {
+		t.Fatalf("wait %+v, observed %+v", w, r.waits)
+	}
+}
+
+// After a clean stop the first umount must work. How the wait ends then does not
+// matter: a busy one is a defect, reported once.
+func TestBusyAfterACleanStopIsADefectHoweverTheWaitEnds(t *testing.T) {
+	for _, stop := range []StopKind{StopClean, StopKilled} {
+		for name, end := range map[string]func(*testing.T, *rig) Outcome{
+			"superseded": func(_ *testing.T, r *rig) Outcome {
+				r.serve(AnswerServing, "inc3/1", StopKilled)
+				r.wantUnmounted()
+				return OutcomeSuperseded
+			},
+			"superseded, driver died": func(_ *testing.T, r *rig) Outcome {
+				r.serve(AnswerServing, "inc3/1", StopKilled)
+				r.umounts = []step{{dieBefore: true}}
+				r.dies(1, 0)
+				return OutcomeSuperseded
+			},
+			"reboot": func(_ *testing.T, r *rig) Outcome {
+				r.boot, r.table = "boot-2", nil
+				r.restart()
+				return OutcomeRebooted
+			},
+			"reboot during the retry": func(_ *testing.T, r *rig) Outcome {
+				r.umounts = []step{{dieBefore: true}}
+				r.boot = "boot-1"
+				func() {
+					defer func() { _ = recover() }()
+					_, _ = r.unmount(1)
+				}()
+				r.boot, r.table = "boot-2", nil
+				r.restart()
+				return OutcomeRebooted
+			},
+			"freed by somebody else": func(_ *testing.T, r *rig) Outcome {
+				r.set(func() { r.table = nil })
+				r.wantUnmounted()
+				return OutcomeUnmounted
+			},
+		} {
+			t.Run(string(stop)+", "+name, func(t *testing.T) {
+				bubble(t, func(t *testing.T, r *rig) {
+					r.busyThenLate(t, stop)
+					want := end(t, r)
+					r.restart() // must not report again
+					rec, _ := r.m.Lookup(stagePath)
+					w := rec.Waits[0]
+					if w.Outcome != want || (w.Defect != "") != (stop == StopClean) || w.Unreported {
+						t.Fatalf("wait %+v", w)
+					}
+					defects := 0
+					for _, w := range r.waits {
+						if w.Defect != "" && w.Outcome == want { // a staged mount's fault is also given before its end
+							defects++
+						}
+					}
+					if defects != map[StopKind]int{StopClean: 1}[stop] {
+						t.Fatalf("observed %+v", r.waits)
+					}
+				})
+			})
+		}
+	}
+}
+
+// A first umount that nobody knows to have run is no defect, however the wait
+// ends. One that ran has failed if the next driver still finds the mount.
+func TestSupersededWaitWithoutABusyAnswer(t *testing.T) {
+	for name, c := range map[string]struct {
+		first  step
+		defect bool
+	}{
+		"never started":  {step{dieBefore: true}, false},
+		"end not seen":   {step{code: 16, out: busyText, took: 2 * time.Second}, true},
+		"no such child":  {step{fail: errors.New("no memory")}, false},
+		"start not seen": {step{code: 16, out: busyText, dieAfter: true}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bubble(t, func(t *testing.T, r *rig) {
+				r.stage(1)
+				r.serve(AnswerServing, "inc2/1", StopClean)
+				r.umounts = []step{c.first}
+				if c.first.dieBefore || c.first.dieAfter {
+					r.dies(1, time.Second)
+				} else if err := r.try(); err == nil {
+					t.Fatal("no error")
+				}
+				time.Sleep(5 * time.Second)
+				r.restart()
+				r.serve(AnswerServing, "inc3/1", StopKilled)
+				r.wantUnmounted()
+				rec, _ := r.m.Lookup(stagePath)
+				if w := rec.Waits[0]; w.Outcome != OutcomeSuperseded || (w.Defect != "") != c.defect {
+					t.Fatalf("wait %+v", w)
+				}
+			})
+		})
+	}
+}
+
 // Every pause counts, from the end of one attempt to the start of the next, or
 // from the start if nobody saw the end.
 func TestPausesAddUp(t *testing.T) {

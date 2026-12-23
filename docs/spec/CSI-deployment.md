@@ -6,7 +6,8 @@
 > must provide, the guest's filter rules, the canary PVs, checks.
 
 Part of [CSI](CSI.md) (task `wa5`). The manifests are in `deploy/csi/`.
-**Never applied, and they cannot work yet**: see [the command](#state-of-the-command).
+**Never applied, and they cannot work yet**: see [the command](#state-of-the-command);
+the host side is [off by default](Configuration.md#nfs-csi).
 Tests tie this document, the manifests and the command together. Nothing here
 grants an installation; use waits for the NFS guest gate (`b55`).
 
