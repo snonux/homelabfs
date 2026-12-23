@@ -239,3 +239,83 @@ NON-BLOCKING:
 W1 and W2 are open; everything else is closed.
 
 **BLOCKED**
+
+# Round 6: W1, W2 and the turned rule (`0e2b910`, `f2f122e`, head `68595444`)
+
+Only these two commits. Over the fakes; no lab host was contacted. Scripts:
+`repro_7b5_9.py` to `repro_7b5_12.py`.
+
+**W1 is closed.** The evidence committed, then another branch: `owed` ends with 1 and
+names the run, the folder and where to look, with and without other runs beside it.
+**W2 is closed.** A close 5 s after the stop request is refused with the seconds left;
+after the late stop `owed` names the run and `finish --apply` brings Rocky back.
+X1, X2, X5, Y1, Y2 and Y3 are closed too.
+
+## BLOCKING
+
+None.
+
+## Can a healthy state block for good?
+
+| State | New window | Does it say what to do |
+|---|---|---|
+| no lock file, first run | runs; the first step writes the file | yes (`NO RUN` / `NO RECORD`) |
+| old finished run, cancelled run | runs | - |
+| finished run whose folder went to a branch | runs (`owes nothing` in the lock) | - |
+| damaged or foreign lock file | refused | yes: search, then "Never found" (`mv`) |
+| run with `facts` only, folder on a branch | refused, "Rocky may be down" | yes: bring it back; one step of the new run then clears it |
+| folder whose `plan` died, or planned by an older driver (no `state`) | refused | **no**, see Z2 |
+
+None is for good, and all of them come before Rocky's stop.
+
+**`finish`** brought Rocky back with a damaged lock, without a lock, beside a run
+without a `state`, and passed with a stop request 2 hours in the future. One new
+dependence is left: Z1.
+
+**The 240 s** count from the last request in the journal. If the clock went back, the
+close waits longer (7200 s in my try) and says so; `finish` passes meanwhile. If it
+jumps forward, the close may come early; it still needs a running, answering Rocky and
+no call on f3. **Threefold (720 s)**: only without a journal, from the time of the
+`state` file. Enough; a checkout only makes it later.
+
+**`fence-owed.sh` sourced:** sets no trap and no shell option, starts nothing, and its
+names do not collide with `nfs7-window.sh`. It is in `FENCE_TOOLS`.
+
+## NON-BLOCKING
+
+- **Z1, do this before the window.** `fence-window.sh` `start_log`: `note_lock || die
+  "cannot write $LOCK"` also holds for `finish`. If the lock file cannot be written or
+  synced (home disk full or failing), every `finish --apply` is refused and Rocky stays
+  down. Before this commit it went on. Steps: Rocky down, driver dead, `sync` of the
+  lock fails; `finish --apply` ends with 2 and only `REFUSED cannot write
+  .../.hfs-fence.lock` (`repro_7b5_12.py`). It does not block: it is not silent, `owed`
+  still names the run, a window's own `finish` does not pass here, and freeing the disk
+  clears it. But it breaks "finish never depends on this". The line that I tried, with
+  which Rocky came back:
+  `note_lock || [ "$ACTION" = finish ] || die "cannot write $LOCK"`.
+  If only the note at the end fails, a good `finish` ends as `RESULT STOP finish` right
+  after `PASS Rocky is healthy`, without a reason: say one.
+- **Z2.** A folder with `run` but no `state` (`plan` died, or an older driver planned
+  it) bars every window. The printed `finish` and a close are both refused with
+  "differs from the reviewed fill ... ROCKY MAY BE DOWN", though no window ever began.
+  Way out for the sheet: no `journal`, no `driver.log` with `window apply=1`, and the
+  lock does not name it: move the folder out of `docs/lab/results`. **Look for such a
+  folder on the workstation before the window.**
+- **Z3, for o55's merge** (read at `c3a1e007`, not run). Its `FENCE_TOOLS` lacks
+  `fence-owed.sh`, so a change of that file is not seen; its `plan` does not call
+  `note_plan`, so a power-cut run that is only planned bars a fence window (Z2); its own
+  `run_of`, `known_runs`, `debt_of`, `finish_command` and `~/.hfs-power-cut-owes` can go.
+
+## Checks
+
+At `68595444`: `test_fence_owed` 21, `_two_runs` 34, `_dry_run` 18, `_window` 21,
+`_restart` 23, `_endings` 39, all OK. `bash -n` of both scripts and the csh lint of the
+sheet: clean. The Z1 line was tried and taken back; no file of the author is changed.
+
+## Verdict, round 6
+
+**I would let the window on f3 run.** Nothing here can hurt Rocky or another VM, or
+leave Rocky down without a word. The one line of Z1 as printed above needs no new
+round from me, only `test_fence_*` once more, a new build and a new `plan`.
+
+**PASS**

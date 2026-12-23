@@ -33,7 +33,7 @@ class Close(r8.Two):
 
     def test_the_binary_is_gone(self):
         """Another workstation, or $HOME/hfs-RUN was cleaned: neither finish nor close."""
-        plan = self.read('e/plan.sha256sums').splitlines()[-1].split()[1]
+        plan = self.read('e/plan.sha256sums').splitlines()[-1].split()[1].replace('~', str(self.t), 1)
         shutil.move(plan, self.t / 'root/hfs-fence')
         self.close('close without hfs-fence')
 
