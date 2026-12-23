@@ -4,7 +4,7 @@
 // drives it.
 //
 //	workstation: plan, record, logged, flush-count, judge
-//	guest:       init, volumes, write, verify, appends, fill-init, fill,
+//	guest:       init, volumes, write, verify, verify-left, appends, fill-init, fill,
 //	             fill-verify, bench-init, bench, j0
 //
 // Exit status of judge: 0 PASS, 1 FAIL, 4 INCONCLUSIVE. Every other error is 2.
@@ -13,6 +13,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -30,7 +31,7 @@ type options struct {
 	number, logged, n, segments, repeats, syncedDone, controlDone              int
 	fd, bytes                                                                  int64
 	seed                                                                       uint64
-	trim, nosync, drop                                                         bool
+	trim, undo, nosync, drop                                                   bool
 	args                                                                       []string
 }
 
@@ -38,7 +39,7 @@ type command func(context.Context, options) error
 
 var commands = map[string]command{
 	"plan": plan, "record": record, "logged": logged, "flush-count": flushCount, "judge": judge,
-	"init": initRound, "volumes": volumes, "write": write, "verify": verify, "appends": appends,
+	"init": initRound, "volumes": volumes, "write": write, "verify": verify, "verify-left": verifyLeft, "appends": appends,
 	"fill-init": fillInit, "fill": fill, "fill-verify": fillVerify, "bench-init": benchInit, "bench": bench, "j0": j0,
 }
 
@@ -80,7 +81,8 @@ func parse(name string, args []string) (options, error) {
 	f.Int64Var(&o.fd, "fd", -1, "bhyve's descriptor of the image file")
 	f.Int64Var(&o.bytes, "bytes", 1<<30, "journal bytes")
 	f.Uint64Var(&o.seed, "seed", 1, "seed")
-	f.BoolVar(&o.trim, "trim", false, "with the trim case (opt-in)")
+	f.BoolVar(&o.trim, "trim", false, "with the trim cases (opt-in)")
+	f.BoolVar(&o.undo, "undo", false, "with the undo case (opt-in)")
 	f.BoolVar(&o.nosync, "nosync", false, "without fsync")
 	f.BoolVar(&o.drop, "drop-clean-frames", false, "remove frame files that hold nothing but whole frames")
 	err := f.Parse(args)
@@ -103,9 +105,11 @@ func readRound(o options) (powercut.Round, error) {
 	return r, r.Validate()
 }
 
+func (o options) cases() powercut.Options { return powercut.Options{Trim: o.trim, Undo: o.undo} }
+
 func plan(_ context.Context, o options) error {
-	r := powercut.PlanRound(o.run, o.root, o.number, o.logged, o.trim)
-	if err := r.Validate(); err != nil {
+	r := powercut.PlanRound(o.run, o.root, o.number, o.logged, o.cases())
+	if err := errors.Join(r.Validate(), r.Supported()); err != nil {
 		return err
 	}
 	return show(r)
@@ -147,12 +151,8 @@ func record(ctx context.Context, o options) error {
 // logged prints what the round acknowledged for the volume that it leaves to
 // the next round.
 func logged(_ context.Context, o options) error {
-	r, err := readRound(o)
+	r, a, err := readBoth(o)
 	if err != nil {
-		return err
-	}
-	var a powercut.Acks
-	if err := powercut.ReadJSON(o.acks, &a); err != nil {
 		return err
 	}
 	for _, j := range r.Jobs {
@@ -185,7 +185,7 @@ func flushCount(_ context.Context, o options) error {
 }
 
 func judge(_ context.Context, o options) error {
-	vs, err := powercut.JudgeAll(o.args, o.trim)
+	vs, err := powercut.JudgeAll(o.args, o.cases())
 	if err != nil {
 		return err
 	}
@@ -239,13 +239,29 @@ func write(ctx context.Context, o options) error {
 	return powercut.Write(ctx, r, os.Stdin, os.Stdout)
 }
 
-func verify(ctx context.Context, o options) error {
-	r, err := readRound(o)
+// readBoth reads the plan of a round and what was logged in it.
+func readBoth(o options) (r powercut.Round, a powercut.Acks, err error) {
+	if r, err = readRound(o); err == nil {
+		err = powercut.ReadJSON(o.acks, &a)
+	}
+	return r, a, err
+}
+
+func verifyLeft(ctx context.Context, o options) error {
+	r, a, err := readBoth(o)
 	if err != nil {
 		return err
 	}
-	var a powercut.Acks
-	if err := powercut.ReadJSON(o.acks, &a); err != nil {
+	res, err := powercut.VerifyLeft(ctx, r, &a)
+	if err != nil {
+		return err
+	}
+	return show(res)
+}
+
+func verify(ctx context.Context, o options) error {
+	r, a, err := readBoth(o)
+	if err != nil {
 		return err
 	}
 	res, err := powercut.Verify(ctx, r, &a)

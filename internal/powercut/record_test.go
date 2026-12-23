@@ -3,11 +3,13 @@ package powercut
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -156,7 +158,7 @@ func TestRecordNamesOtherEnds(t *testing.T) {
 // standing at its point, and puts it into good evidence.
 func refusedRound(t *testing.T, line string) []RoundEvidence {
 	t.Helper()
-	e := madeUp(12, false)
+	e := madeUp(12, Options{})
 	p := startPeer(t, e[1].Round)
 	go func() {
 		for p.in.Scan() { // the confirmations
@@ -195,13 +197,79 @@ func TestARefusedStartFails(t *testing.T) {
 		{"N start", Pass, Pass, ""},
 		{"T start torn tail in s at 738 of 985", Pass, Pass, ""},
 	} {
-		vs := JudgeCuts(refusedRound(t, tc.line), false)
+		vs := JudgeCuts(refusedRound(t, tc.line), Options{})
 		v, all := verdictOf(t, vs, CaseStart), verdictOf(t, vs, "all")
 		if v.Verdict != tc.start || all.Verdict != tc.all || !strings.Contains(strings.Join(v.Why, "\n"), tc.why) {
 			t.Errorf("%q: %+v, %+v", tc.line, v, all)
 		}
 		if tails := strings.Join(verdictOf(t, vs, "torn tails").Why, "\n"); strings.HasPrefix(tc.line, "T") != strings.Contains(tails, "738 of 985") {
 			t.Errorf("%q: %s", tc.line, tails)
+		}
+	}
+}
+
+// syncedLog keeps what the last sync covered.
+type syncedLog struct {
+	mu            sync.Mutex
+	raw, onDisk   strings.Builder
+	syncs, failAt int
+}
+
+func (l *syncedLog) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.raw.Write(b)
+}
+
+func (l *syncedLog) Sync() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.syncs++; l.syncs == l.failAt {
+		return errors.New("no sync")
+	}
+	l.onDisk.Reset()
+	l.onDisk.WriteString(l.raw.String())
+	return nil
+}
+
+func (l *syncedLog) has(line string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Contains(l.onDisk.String(), line+"\n")
+}
+
+// TestRecordSyncsBeforeItConfirms: a line counts, and is answered, only when it
+// is on this machine's disk. A log that cannot be synced ends the round.
+func TestRecordSyncsBeforeItConfirms(t *testing.T) {
+	for _, failAt := range []int{0, 2} {
+		log := &syncedLog{failAt: failAt}
+		in, toRecorder := io.Pipe()
+		fromRecorder, out := io.Pipe()
+		done := make(chan *Acks, 1)
+		go func() {
+			done <- recordTo(t.Context(), twoJobs(), t.TempDir(), log, in, out, RecordTimes{Ready: 5 * time.Second})
+			_ = out.Close()
+		}()
+		heard := bufio.NewScanner(fromRecorder)
+		for n := 1; n <= 3; n++ {
+			if _, err := fmt.Fprintf(toRecorder, "A plain %d\n", n); err != nil {
+				t.Fatal(err)
+			}
+			if !heard.Scan() {
+				if n != failAt {
+					t.Fatalf("no answer to %d", n)
+				}
+				break
+			}
+			if n == failAt || !log.has(fmt.Sprintf("A plain %d", n)) {
+				t.Fatalf("%q before the line was synced", heard.Text())
+			}
+		}
+		if failAt == 0 {
+			_ = toRecorder.Close()
+		}
+		if a := <-done; failAt > 0 && (a.Count["plain"] != failAt-1 || len(a.Errors) != 1) {
+			t.Fatalf("%+v", a)
 		}
 	}
 }

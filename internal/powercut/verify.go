@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -19,7 +20,8 @@ const after = 20
 
 // Verify opens what the cut left of a round and compares it with the script.
 // It is the first opener after the cut, except for a job marked Left, which it
-// does not touch. The writers must be gone.
+// does not touch: the next round's start job opens that one, and after the last
+// round VerifyLeft. The writers must be gone.
 func Verify(ctx context.Context, r Round, a *Acks) ([]Result, error) {
 	if err := r.Validate(); err != nil {
 		return nil, err
@@ -44,6 +46,19 @@ func Verify(ctx context.Context, r Round, a *Acks) ([]Result, error) {
 		out = append(out, verifyVolume(ctx, j, n))
 	}
 	return out, nil
+}
+
+// VerifyLeft opens the volume that the last round of a run left behind. It was
+// cut like the others, and no later round starts it.
+func VerifyLeft(ctx context.Context, r Round, a *Acks) (Result, error) {
+	if err := r.Validate(); err != nil {
+		return Result{}, err
+	}
+	i := slices.IndexFunc(r.Jobs, func(j Job) bool { return j.Left })
+	if i < 0 {
+		return Result{}, fmt.Errorf("powercut: round %d leaves no volume", r.Number)
+	}
+	return verifyVolume(ctx, r.Jobs[i], a.Count[r.Jobs[i].Name]), nil
 }
 
 func verifyFrames(j Job, a *Acks) (Result, error) {

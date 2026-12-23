@@ -4,14 +4,16 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"git.buetow.org/homelabfs/internal/failpoint"
 )
 
 // madeUp is evidence of n good rounds, as a run that passes leaves it.
-func madeUp(n int, trim bool) []RoundEvidence {
+func madeUp(n int, o Options) []RoundEvidence {
 	var out []RoundEvidence
 	logged := 0
 	for i := 1; i <= n; i++ {
-		e := RoundEvidence{Round: PlanRound("o55-20270101-r1", "/x", i, logged, trim),
+		e := RoundEvidence{Round: PlanRound("o55-20270101-r1", "/x", i, logged, o),
 			Acks: &Acks{Count: map[string]int{}, Held: map[string]int64{}, CutAsked: true, Ended: EndedByCut},
 			Cut:  &Cut{PID: 100 + i, Start: "s", AskedMS: 1000, GoneMS: 2500, BootBefore: "a", BootAfter: "b"}}
 		for _, j := range e.Round.Jobs {
@@ -165,11 +167,11 @@ func TestJudgeCuts(t *testing.T) {
 		{"one fallback", 12, func(e []RoundEvidence) { r := result(e, 0, "reuse"); r.Reused, r.Fallback = false, "redo" }, CaseWrite, Pass, "redo"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := madeUp(tc.rounds, false)
+			e := madeUp(tc.rounds, Options{})
 			if tc.change != nil {
 				tc.change(e)
 			}
-			vs := JudgeCuts(e, false)
+			vs := JudgeCuts(e, Options{})
 			v := verdictOf(t, vs, tc.about)
 			if v.Verdict != tc.want || !strings.Contains(strings.Join(v.Why, "\n"), tc.why) {
 				t.Errorf("%s: %+v, want %s because of %q", tc.about, v, tc.want, tc.why)
@@ -184,12 +186,12 @@ func TestJudgeCuts(t *testing.T) {
 // TestJudgeTorn: a torn tail is no loss, but it is named, with its share, so
 // that task 9c5 can decide.
 func TestJudgeTorn(t *testing.T) {
-	e := madeUp(12, false)
+	e := madeUp(12, Options{})
 	r := result(e, 2, "plain")
 	r.Outcome, r.Tail = OutcomeTorn, &Tail{File: "s", At: 738, Size: 985}
 	s := &result(e, 5, "tear1m").Streams[2]
 	s.Rest, s.Prefix = 131072, true
-	vs := JudgeCuts(e, false)
+	vs := JudgeCuts(e, Options{})
 	if v := verdictOf(t, vs, "all"); v.Verdict != Pass {
 		t.Fatalf("%+v", v)
 	}
@@ -202,29 +204,75 @@ func TestJudgeTorn(t *testing.T) {
 	}
 	// Without the copy that proves the acknowledged writes it is a loss.
 	r.At = 480
-	if v := verdictOf(t, JudgeCuts(e, false), CaseWrite); v.Verdict != Fail {
+	if v := verdictOf(t, JudgeCuts(e, Options{}), CaseWrite); v.Verdict != Fail {
 		t.Fatalf("a torn volume with a loss: %+v", v)
 	}
 }
 
-// TestJudgeTrimIsOptIn: without the option the case is not asked for and says
-// so; with it, it needs its own counts.
-func TestJudgeTrimIsOptIn(t *testing.T) {
-	for _, v := range JudgeCuts(madeUp(12, false), false) {
-		if v.Name == CaseTrim {
-			t.Fatalf("a trim verdict without trim: %+v", v)
+// TestJudgeOptIn: without the option a case is not asked for and says so; with
+// it, or with one job of its group in the evidence, it needs its own counts.
+func TestJudgeOptIn(t *testing.T) {
+	groups := map[string]Options{CaseTrim: {Trim: true}, CasePace: {Trim: true}, CasePointer: {Trim: true}, CaseUndo: {Undo: true}}
+	for _, v := range JudgeCuts(madeUp(12, Options{}), Options{}) {
+		if _, ok := groups[v.Name]; ok {
+			t.Fatalf("a verdict without its option: %+v", v)
 		}
 	}
-	if v := verdictOf(t, JudgeCuts(madeUp(12, true), true), CaseTrim); v.Verdict != Pass {
-		t.Fatalf("%+v", v)
+	for name, o := range groups {
+		good := madeUp(12, o)
+		if v := verdictOf(t, JudgeCuts(good, Options{}), name); v.Verdict != Pass {
+			t.Errorf("%+v", v)
+		}
+		if v := verdictOf(t, JudgeCuts(madeUp(12, Options{}), o), name); v.Verdict != Inconclusive {
+			t.Errorf("asked for and not run: %+v", v)
+		}
+		result(good, 4, name).Outcome = OutcomeRefused
+		if v := verdictOf(t, JudgeCuts(good, Options{}), "all"); v.Verdict != Fail {
+			t.Errorf("%s: %+v", name, v)
+		}
 	}
-	if v := verdictOf(t, JudgeCuts(madeUp(12, false), true), CaseTrim); v.Verdict != Inconclusive {
-		t.Fatalf("asked for and not run: %+v", v)
+	// An older plan with the trim job alone does not pass for the group.
+	e := madeUp(12, Options{Trim: true})
+	for i := range e {
+		e[i].Round.Jobs = slices.DeleteFunc(e[i].Round.Jobs, func(j Job) bool { return j.Case == CasePace })
 	}
-	e := madeUp(12, true)
-	result(e, 4, "trim").Outcome = OutcomeRefused
-	if v := verdictOf(t, JudgeCuts(e, true), "all"); v.Verdict != Fail {
-		t.Fatalf("%+v", v)
+	if v := verdictOf(t, JudgeCuts(e, Options{}), "all"); v.Verdict != Inconclusive {
+		t.Errorf("no pace job: %+v", v)
+	}
+}
+
+// TestJudgeUndo: without task gc5 the writer undoes nothing. The job then never
+// stands at its point, and that is no PASS. Half a frame that the cut left
+// before the undo is a torn tail.
+func TestJudgeUndo(t *testing.T) {
+	e := madeUp(12, Options{Undo: true})
+	for i := range e {
+		delete(e[i].Acks.Held, "undo")
+		e[i].Acks.Missed = map[string]Miss{"undo": {Error: "command 700: no space"}}
+	}
+	if v := verdictOf(t, JudgeCuts(e, Options{}), CaseUndo); v.Verdict != Inconclusive || !strings.Contains(strings.Join(v.Why, "\n"), "no space") {
+		t.Errorf("%+v", v)
+	}
+	e = madeUp(12, Options{Undo: true})
+	r := result(e, 0, "undo")
+	r.Outcome, r.Tail = OutcomeTorn, &Tail{File: "s", At: 1, Size: 2}
+	if v := verdictOf(t, JudgeCuts(e, Options{}), "all"); v.Verdict != Pass {
+		t.Errorf("%+v", v)
+	}
+}
+
+// TestPlanSupported: a plan with a point that the build does not know is
+// refused before any window; the plan without opt-in cases never is.
+func TestPlanSupported(t *testing.T) {
+	_, ctl := failpoint.NewForTesting()
+	_, err := ctl.Enable(reusePointer, failpoint.Rule{Action: failpoint.Block})
+	for n := 1; n <= 12; n++ {
+		if err := PlanRound("r", "/x", n, 100, Options{Undo: true}).Supported(); err != nil {
+			t.Error(err)
+		}
+		if got := PlanRound("r", "/x", n, 100, Options{Trim: true}).Supported(); (got == nil) != (err == nil) {
+			t.Errorf("round %d: %v, the build says %v", n, got, err)
+		}
 	}
 }
 
@@ -234,24 +282,24 @@ func TestJudgeTrimIsOptIn(t *testing.T) {
 func TestEveryCutVolumeIsJudged(t *testing.T) {
 	check := func(e []RoundEvidence, name string) {
 		t.Helper()
-		v := verdictOf(t, JudgeCuts(e, true), "all")
+		v := verdictOf(t, JudgeCuts(e, Options{Trim: true}), "all")
 		if v.Verdict != Inconclusive || !strings.Contains(strings.Join(v.Why, "\n"), name) {
 			t.Errorf("without %s: %+v", name, v)
 		}
 	}
-	for i, r := range madeUp(12, true) {
+	for i, r := range madeUp(12, Options{Trim: true, Undo: true}) {
 		for _, job := range r.Round.Jobs {
 			if job.Left && i < 11 {
 				continue // the next round's start is its result
 			}
-			e := madeUp(12, true)
+			e := madeUp(12, Options{Trim: true, Undo: true})
 			drop(e, i, job.Name)
 			check(e, job.Name)
 			for k := range job.Streams {
 				if job.NoSync {
 					break
 				}
-				e = madeUp(12, true)
+				e = madeUp(12, Options{Trim: true, Undo: true})
 				s := &result(e, i, job.Name).Streams
 				*s = slices.Delete(*s, k, k+1)
 				check(e, job.Keys()[k])
@@ -259,6 +307,6 @@ func TestEveryCutVolumeIsJudged(t *testing.T) {
 		}
 	}
 	// A round that is missing as a whole takes the opener of a left volume along.
-	e := madeUp(12, true)
+	e := madeUp(12, Options{Trim: true, Undo: true})
 	check(slices.Delete(e, 6, 7), "round 6: left")
 }

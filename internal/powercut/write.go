@@ -2,6 +2,7 @@ package powercut
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +14,8 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/failpoint"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/nfsfront/nfsdev"
 )
 
@@ -136,6 +139,8 @@ func (w *writer) job(ctx context.Context, j Job) error {
 		return w.frames(j)
 	case j.Resume:
 		return w.start(ctx, j)
+	case j.Restart:
+		return w.restart(ctx, j)
 	}
 	return w.volume(ctx, j)
 }
@@ -159,7 +164,7 @@ func (w *writer) hold(j Job) (o nfsdev.GateOptions, arm func() error) {
 	}
 	reg, ctl := failpoint.NewForTesting()
 	o.Failpoints = reg
-	return o, func() error {
+	enable := func() error {
 		a, err := ctl.Enable(failpoint.Name(j.Point), failpoint.Rule{Action: failpoint.Block, Nth: 1})
 		if err != nil {
 			return err
@@ -169,6 +174,34 @@ func (w *writer) hold(j Job) (o nfsdev.GateOptions, arm func() error) {
 			w.say("P %s %s", j.Name, j.Point)
 		}()
 		return nil
+	}
+	if j.Case != CasePace {
+		return o, enable
+	}
+	// The store also cuts and trims by its interval. A pace step waits for
+	// all of that, closes the segment and then asks for its own cut, so the
+	// first cut and trim after a closed segment are the step's.
+	var on atomic.Bool
+	o.SegmentStage = func(stage string) error {
+		if stage == "before-rename" && on.CompareAndSwap(true, false) {
+			return enable()
+		}
+		return nil
+	}
+	return o, func() error { on.Store(true); return nil }
+}
+
+// miss reports a job that ended before its point: N, or T if a start was
+// refused for half a frame.
+func (w *writer) miss(j Job, err error) {
+	var torn *segment.TornTail
+	switch {
+	case err == nil:
+		w.say("N %s", j.Name)
+	case errors.As(err, &torn):
+		w.say("T %s %s", j.Name, strings.ReplaceAll(err.Error(), "\n", "; "))
+	default:
+		w.say("N %s %s", j.Name, strings.ReplaceAll(err.Error(), "\n", "; "))
 	}
 }
 
@@ -192,9 +225,17 @@ func (w *writer) volume(ctx context.Context, j Job) error {
 			return nil
 		}
 		if err := c.run(s.Next()); err != nil {
+			if j.Fill {
+				// The dataset is full and nothing stopped the undo.
+				w.miss(j, err)
+				return nil
+			}
 			return fmt.Errorf("command %d: %w", n, err)
 		}
 		w.say("A %s %d", j.Name, n)
+		if n >= j.MinAcks && j.Fill {
+			<-w.armed // the room is for the time of the cut
+		}
 		if n >= j.MinAcks {
 			select {
 			case <-w.armed:
@@ -207,7 +248,7 @@ func (w *writer) volume(ctx context.Context, j Job) error {
 	return fmt.Errorf("no cut within %d commands", maxOps)
 }
 
-// start opens the volume that the round before left behind and stops at the
+// start opens the volume that the round before (or restart) left and stops at the
 // point. A start that ends before it, in either way, is reported and left to
 // Verify, which decides about the volume.
 func (w *writer) start(ctx context.Context, j Job) error {
@@ -217,12 +258,36 @@ func (w *writer) start(ctx context.Context, j Job) error {
 		return err
 	}
 	_, err := openVolume(ctx, j, o)
-	if err != nil {
-		w.say("N %s %s", j.Name, strings.ReplaceAll(err.Error(), "\n", "; "))
-		return nil
-	}
-	w.say("N %s", j.Name)
+	w.miss(j, err)
 	return nil
+}
+
+// restart writes with Trim off, stops cleanly and starts the volume with the
+// job's switches. Every unlinked file stays as an orphan, as if a front end
+// still held it: the start then has to reclaim them, and the commit of that
+// could trim before the REUSE pointer is written (task dc5).
+func (w *writer) restart(ctx context.Context, j Job) error {
+	first := j
+	first.Trim, first.Reuse = false, j.KeptIndex
+	c, err := openVolume(ctx, first, nfsdev.GateOptions{})
+	if err != nil {
+		return err
+	}
+	c.v.Reclamation.SetReferences(func(fsapi.ObjectID) bool { return true })
+	s := j.script()
+	for n := 1; n <= j.MinAcks; n++ {
+		if !w.admit(j.Name, n) {
+			return nil
+		}
+		if err := c.run(s.Next()); err != nil {
+			return fmt.Errorf("command %d: %w", n, err)
+		}
+		w.say("A %s %d", j.Name, n)
+	}
+	if err := c.v.Close(); err != nil {
+		return fmt.Errorf("stop before the restart: %w", err)
+	}
+	return w.start(ctx, j)
 }
 
 // frames appends frames to the job's files, one WriteAt and one fsync each,
