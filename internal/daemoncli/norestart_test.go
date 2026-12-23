@@ -27,7 +27,7 @@ func TestTeller(t *testing.T) {
 		t.Fatal(err)
 	}
 	off := &writes{}
-	var none *teller = newTeller(Config{NFSCSI: "/x"})
+	none := newTeller(Config{NFSCSI: "/x"})
 	none.no("nobody listens")
 	if err := none.ready(off, r); err != nil || !slices.Equal(off.all, plain.all) || strings.Contains(off.all[0], "restart") {
 		t.Errorf("key off: %q %v, want %q", off.all, err, plain.all)

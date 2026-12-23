@@ -3,8 +3,8 @@
 // "Records in A's stream"). The sequencer A writes each record into its own
 // origin stream. A Book is the node's durable copy of every such record it
 // wrote, was sent as the owner partner B, or fetched from B, plus the
-// decisions: how a sequencer ends a set, on B and then on A before A writes
-// the terminal record (04-how-a-set-ends.md in the same folder).
+// decisions: how a sequencer ends or releases a set, on B and then on A before
+// A writes the record (04-how-a-set-ends.md in the same folder).
 //
 // A Book grants nothing and never leaves out what it lost: it knows how many
 // items it was told to hold, and a node whose books together hold fewer does
@@ -26,14 +26,45 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// itemCount is an entry without an item: it only raises the expected count.
-const itemCount = 0
+// Entries of this file that are no items: B is never sent one.
+const (
+	itemCount = 0                                      // empty: it only raises the expected count
+	itemPair  = record.SnapshotItemReleaseDecision + 1 // a pair
+)
+
+// pair is who used an epoch: A and B of one authority. It is durable on both
+// before either can decide anything in that epoch. Two pairs of three nodes
+// share a node, so that one refuses a second pair of the same epoch. Together
+// they could decide a set differently, and no later pair could tell which counts.
+type pair struct {
+	epoch uint64
+	a, b  record.Launch
+}
+
+func (p pair) item() item {
+	body := binary.BigEndian.AppendUint64(nil, p.epoch)
+	for _, u := range []record.UUID{p.a.Node, p.a.Incarnation, p.b.Node, p.b.Incarnation} {
+		body = append(body, u[:]...)
+	}
+	return item{itemPair, body}
+}
+
+func decodePair(body []byte) (p pair, err error) {
+	if len(body) != 8+4*len(record.UUID{}) {
+		return p, errors.New("damaged pair entry")
+	}
+	p.epoch, body = binary.BigEndian.Uint64(body), body[8:]
+	for _, u := range []*record.UUID{&p.a.Node, &p.a.Incarnation, &p.b.Node, &p.b.Incarnation} {
+		body = body[copy(u[:], body):]
+	}
+	return p, nil
+}
 
 // ErrMissing reports that the pair holds fewer records than one of them was
 // told exist. No service opens: a missing set could lose its pins.
 var ErrMissing = errors.New("snapshot book: records of earlier sets are missing on A and B")
 
-// item is one record frame or decision (record.SnapshotItemRecord/Decision).
+// item is one record frame or decision (record.SnapshotItem...).
 type item struct {
 	kind uint8
 	body []byte
@@ -46,15 +77,66 @@ type position struct {
 	sequence uint64
 }
 
-// ending is one decision for a set: its epoch and the terminal payload.
-type ending struct {
-	epoch uint64
-	end   []byte
+// place is one of the three payloads of a set that a decision comes before.
+type place struct {
+	set  record.UUID
+	what uint8
 }
 
-type setEpoch struct {
-	set   record.UUID
+const (
+	placeEnd     uint8 = iota // the terminal kind 24
+	placeRelease              // kind 26 REPLACE or DISCARD
+	placeRetire               // kind 26 RETIRE
+)
+
+func placeOf(r record.BackupRelease) place {
+	if r.Mode == record.ReleaseRetire {
+		return place{r.Set, placeRetire}
+	}
+	return place{r.Set, placeRelease}
+}
+
+// decision is a decoded decision item.
+type decision struct {
+	at        place
+	epoch     uint64
+	authority record.Hash
+	payload   []byte             // the exact kind 24 or 26 payload
+	refs      []record.NormalRef // the records it needs; the first names the volume
+	release   *record.BackupRelease
+}
+
+func decodeDecision(i item) (decision, error) {
+	if i.kind == record.SnapshotItemReleaseDecision {
+		v, err := record.DecodeSnapshotReleaseDecision(i.body)
+		if err != nil {
+			return decision{}, err
+		}
+		payload, err := record.EncodeSnapshotPayload(v.Release)
+		refs := []record.NormalRef{v.Release.Barrier}
+		if v.Release.Previous != nil {
+			refs = append(refs, *v.Release.Previous)
+		}
+		return decision{placeOf(v.Release), v.Epoch, v.Authority, payload, refs, &v.Release}, err
+	}
+	v, err := record.DecodeSnapshotDecision(i.body)
+	if err != nil {
+		return decision{}, err
+	}
+	payload, err := record.EncodeSnapshotPayload(v.End)
+	refs := append([]record.NormalRef{*v.End.Previous}, v.End.Acks...)
+	return decision{place{v.End.Set, placeEnd}, v.Epoch, v.Authority, payload, refs, nil}, err
+}
+
+type placeEpoch struct {
+	place
 	epoch uint64
+}
+
+// latest is the decision of the highest epoch for one place.
+type latest struct {
+	epoch   uint64
+	payload []byte
 }
 
 // Book is safe for concurrent use. Its lock orders the decisions this node
@@ -68,11 +150,13 @@ type Book struct {
 	log     *barrier.Log
 	items   []item
 	at      map[position]record.NormalRef
-	ended   map[record.UUID]bool
-	known   map[[32]byte]bool      // the decisions in items
-	decided map[setEpoch][]byte    // every decision
-	last    map[record.UUID]ending // of each set, the decision of the highest epoch
-	epoch   uint64                 // the highest epoch whose sequencer read this book in this lifetime
+	final   map[record.NormalRef]any // the payload of every terminal kind 24 and every kind 26
+	filled  map[place]bool           // the places that have a record
+	known   map[[32]byte]bool        // the decisions in items
+	decided map[placeEpoch][]byte    // every decision
+	last    map[place]latest
+	epoch   uint64 // the highest epoch whose sequencer read this book in this lifetime
+	pair    pair   // the last pair this node was part of, in any lifetime
 	want    uint64
 	unsaved []item          // in this node's stream, not in the file yet
 	doubt   [][]byte        // frames whose write failed: in this node's stream or not
@@ -87,8 +171,8 @@ func Open(ctx context.Context, fsys vfs.FS, name string, self record.Launch, clu
 	if err != nil {
 		return nil, err
 	}
-	b := &Book{self: self, cluster: cluster, volume: volume, log: log, at: map[position]record.NormalRef{}, ended: map[record.UUID]bool{},
-		known: map[[32]byte]bool{}, decided: map[setEpoch][]byte{}, last: map[record.UUID]ending{}}
+	b := &Book{self: self, cluster: cluster, volume: volume, log: log, at: map[position]record.NormalRef{}, final: map[record.NormalRef]any{},
+		filled: map[place]bool{}, known: map[[32]byte]bool{}, decided: map[placeEpoch][]byte{}, last: map[place]latest{}}
 	for _, e := range log.Entries() {
 		if err := b.replay(e); err != nil {
 			return nil, errors.Join(fmt.Errorf("snapshot book: entry %d: %w", e.Ref.Sequence, err), log.Close())
@@ -98,7 +182,7 @@ func Open(ctx context.Context, fsys vfs.FS, name string, self record.Launch, clu
 }
 
 func (b *Book) replay(e barrier.Entry) error {
-	if len(e.Body) < 8 || e.Kind > uint16(record.SnapshotItemDecision) {
+	if len(e.Body) < 8 || e.Kind > uint16(itemPair) {
 		return errors.New("unknown entry")
 	}
 	i := item{uint8(e.Kind), e.Body[8:]}
@@ -188,7 +272,19 @@ func (b *Book) check(i item) (apply func(), err error) {
 			return nil, errors.New("count entry with a body")
 		}
 		return nil, nil
-	case record.SnapshotItemDecision:
+	case itemPair:
+		p, err := decodePair(i.body)
+		switch {
+		case err != nil:
+			return nil, err
+		case p == b.pair:
+			return nil, nil
+		case p.epoch <= b.pair.epoch:
+			return nil, fmt.Errorf("epoch %d is not new: this node served epoch %d with sequencer %s and partner %s; every new pair, a restarted daemon included, needs an authority with a higher epoch",
+				p.epoch, b.pair.epoch, b.pair.a.Node, b.pair.b.Node)
+		}
+		return func() { b.pair = p }, nil
+	case record.SnapshotItemDecision, record.SnapshotItemReleaseDecision:
 		return b.checkDecision(i)
 	}
 	r, err := record.DecodeNormal(i.body)
@@ -211,39 +307,40 @@ func (b *Book) check(i item) (apply func(), err error) {
 	}
 	return func() {
 		b.items, b.at[at] = append(b.items, i), ref
-		if p, ok := r.Payload.(record.SnapshotBarrier); ok && p.Phase.Terminal() {
-			b.ended[p.Set] = true
+		switch p := r.Payload.(type) {
+		case record.SnapshotBarrier:
+			if p.Phase.Terminal() {
+				b.final[ref], b.filled[place{p.Set, placeEnd}] = p, true
+			}
+		case record.BackupRelease:
+			b.final[ref], b.filled[placeOf(p)] = p, true
 		}
 	}, nil
 }
 
 // checkDecision is check for a decision. Two sequencers may decide differently
 // in different epochs. In one epoch there is one sequencer, and B records only
-// one end for it.
+// one payload of a place for it.
 func (b *Book) checkDecision(i item) (func(), error) {
-	d, err := record.DecodeSnapshotDecision(i.body)
+	d, err := decodeDecision(i)
 	if err != nil {
 		return nil, err
 	}
-	if p := d.End.Previous.Stream; p.Cluster != b.cluster || p.Volume != b.volume {
+	if s := d.refs[0].Stream; s.Cluster != b.cluster || s.Volume != b.volume {
 		return nil, errors.New("not a decision of this volume")
 	}
 	k := i.key()
 	if b.known[k] {
 		return nil, nil
 	}
-	end, err := record.EncodeSnapshotPayload(d.End)
-	if err != nil {
-		return nil, err
-	}
-	at := setEpoch{d.End.Set, d.Epoch}
-	if old, ok := b.decided[at]; ok && !bytes.Equal(old, end) {
+	at := placeEpoch{d.at, d.epoch}
+	if old, ok := b.decided[at]; ok && !bytes.Equal(old, d.payload) {
 		return nil, fmt.Errorf("another decision for set %s in epoch %d", at.set, at.epoch)
 	}
 	return func() {
-		b.items, b.known[k], b.decided[at] = append(b.items, i), true, end
-		if d.Epoch >= b.last[at.set].epoch {
-			b.last[at.set] = ending{d.Epoch, end}
+		b.items, b.known[k], b.decided[at] = append(b.items, i), true, d.payload
+		if d.epoch >= b.last[d.at].epoch {
+			b.last[d.at] = latest{d.epoch, d.payload}
 		}
 	}, nil
 }
@@ -391,7 +488,7 @@ func (b *Book) Answer(ctx context.Context, ask record.SnapshotAsk, authority fun
 	switch {
 	case err != nil:
 	case ask.Op == record.SnapshotFetch:
-		if err = b.fetched(authority); err != nil {
+		if err = b.fetched(ctx, authority); err != nil {
 			break
 		}
 		if ask.Index < uint64(len(b.items)) {
@@ -403,7 +500,9 @@ func (b *Book) Answer(ctx context.Context, ask record.SnapshotAsk, authority fun
 	case ask.Op == record.SnapshotStore:
 		err = b.putLocked(ctx, item{ask.Item, ask.Body}, ask.Index)
 	case ask.Op == record.SnapshotDecide:
-		err = b.decideLocked(ctx, ask.Body, authority)
+		err = b.decideLocked(ctx, item{record.SnapshotItemDecision, ask.Body}, authority)
+	case ask.Op == record.SnapshotDecideRelease:
+		err = b.decideLocked(ctx, item{record.SnapshotItemReleaseDecision, ask.Body}, authority)
 	default:
 		err = errors.New("unknown operation")
 	}
@@ -414,7 +513,8 @@ func (b *Book) Answer(ctx context.Context, ask record.SnapshotAsk, authority fun
 	return a, err
 }
 
-func (b *Book) fetched(authority func() (record.NormalAuthority, error)) error {
+// fetched admits a FETCH of the installed sequencer and marks the epoch as its.
+func (b *Book) fetched(ctx context.Context, authority func() (record.NormalAuthority, error)) error {
 	asker, err := authority()
 	if err != nil {
 		return err
@@ -423,10 +523,13 @@ func (b *Book) fetched(authority func() (record.NormalAuthority, error)) error {
 	if err != nil {
 		return err
 	}
-	return b.readLocked(epoch)
+	if err := b.readLocked(epoch); err != nil {
+		return err
+	}
+	return b.putLocked(ctx, pair{epoch, asker.Sequencer, asker.OwnerPartner}.item(), 0)
 }
 
-// decideLocked records the decision body, on B when A asks and then on A. A
+// decideLocked records the decision i, on B when A asks and then on A. A
 // repeat of a recorded one succeeds whatever happened since: the first answer
 // may have been lost.
 //
@@ -434,12 +537,12 @@ func (b *Book) fetched(authority func() (record.NormalAuthority, error)) error {
 // later sequencer, which comes after its install here. So that read either
 // finds this decision or comes first, and then authority or the epoch refuses
 // it. A promise need not wait: it closes nothing that such a read has seen.
-func (b *Book) decideLocked(ctx context.Context, body []byte, authority func() (record.NormalAuthority, error)) error {
-	i := item{record.SnapshotItemDecision, bytes.Clone(body)}
+func (b *Book) decideLocked(ctx context.Context, i item, authority func() (record.NormalAuthority, error)) error {
+	i.body = bytes.Clone(i.body)
 	if b.known[i.key()] {
 		return nil
 	}
-	d, err := record.DecodeSnapshotDecision(body)
+	d, err := decodeDecision(i)
 	if err != nil {
 		return err
 	}
@@ -451,28 +554,44 @@ func (b *Book) decideLocked(ctx context.Context, body []byte, authority func() (
 	if err != nil {
 		return err
 	}
-	set := d.End.Set
+	set := d.at.set
 	switch epoch, err := b.epochOf(asker); {
 	case err != nil:
 		return err
-	case d.Authority != hash || d.Epoch != epoch:
+	case d.authority != hash || d.epoch != epoch:
 		return errors.New("a decision of another authority")
 	case epoch < b.epoch:
 		return fmt.Errorf("the sequencer of epoch %d already read this book", b.epoch)
-	case b.ended[set]:
-		return fmt.Errorf("set %s has ended", set)
+	case b.filled[d.at]:
+		return fmt.Errorf("set %s has the decided record already", set)
 	}
-	for _, ref := range append([]record.NormalRef{*d.End.Previous}, d.End.Acks...) {
+	for _, ref := range d.refs {
 		if b.at[position{ref.Stream, ref.Sequence}] != ref {
 			return fmt.Errorf("set %s: record %d is not held here", set, ref.Sequence)
 		}
 	}
-	end, err := record.EncodeSnapshotPayload(d.End)
-	if err != nil {
-		return err
+	if d.release != nil && !b.releasable(*d.release) {
+		return fmt.Errorf("set %s: its records do not admit the release", set)
 	}
-	if last, ok := b.last[set]; ok && !bytes.Equal(last.end, end) { // A read it and has to keep it
+	if last, ok := b.last[d.at]; ok && !bytes.Equal(last.payload, d.payload) { // A read it and has to keep it
 		return fmt.Errorf("set %s was decided otherwise in epoch %d", set, last.epoch)
 	}
 	return b.putLocked(ctx, i, 0)
+}
+
+// releasable reports whether the records that r names admit it: the set's end,
+// a RELEASED one for REPLACE, and for RETIRE the set's REPLACE.
+func (b *Book) releasable(r record.BackupRelease) bool {
+	end, ok := b.final[r.Barrier].(record.SnapshotBarrier)
+	if !ok || end.Set != r.Set || end.Closure != r.Closure {
+		return false
+	}
+	switch r.Mode {
+	case record.ReleaseReplace:
+		return end.Phase == record.SnapshotReleased
+	case record.ReleaseRetire:
+		p, ok := b.final[*r.Previous].(record.BackupRelease)
+		return ok && p.Set == r.Set && p.Mode == record.ReleaseReplace
+	}
+	return true
 }

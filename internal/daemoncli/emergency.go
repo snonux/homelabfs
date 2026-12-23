@@ -102,6 +102,9 @@ func applyAdminPolicy(c Config, config *admin.Config, audit *admin.AuditLog, ins
 		}
 		policy = &p
 		config.Authorize = p.Authorize()
+		if config.BackupRelease != nil {
+			config.BackupRelease.Policy = p
+		}
 	}
 	if c.AllOriginAcceptLoss {
 		config.Loss = lossCommand(c, audit, policy, installed).Serve

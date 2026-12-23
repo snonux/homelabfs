@@ -138,12 +138,16 @@ const (
 	// authority. B does so durably, and only while that authority is
 	// installed there and B has not promised it away.
 	SnapshotDecide
+	// SnapshotDecideRelease is SnapshotDecide for a kind 26 record; Body is a
+	// SnapshotReleaseDecision.
+	SnapshotDecideRelease
 )
 
 // Items of a SnapshotAsk or SnapshotAnswer body.
 const (
-	SnapshotItemRecord   uint8 = iota + 1 // an exact HFSNREC frame of kind 24 to 26
-	SnapshotItemDecision                  // an encoded SnapshotDecision
+	SnapshotItemRecord          uint8 = iota + 1 // an exact HFSNREC frame of kind 24 to 26
+	SnapshotItemDecision                         // an encoded SnapshotDecision
+	SnapshotItemReleaseDecision                  // an encoded SnapshotReleaseDecision
 )
 
 // SnapshotDecision is how the sequencer of Authority ends a set: End is the
@@ -157,6 +161,16 @@ type SnapshotDecision struct {
 	End       SnapshotBarrier
 }
 
+// SnapshotReleaseDecision is how the sequencer of Authority releases a set:
+// Release is the exact kind 26 payload. A set has two places for a release, the
+// first (REPLACE or DISCARD) and RETIRE. Each is decided by itself, with the
+// rules of SnapshotDecision.
+type SnapshotReleaseDecision struct {
+	Epoch     uint64 `wire:"min=1"`
+	Authority Hash
+	Release   BackupRelease
+}
+
 // SnapshotAnswer states. Only SnapshotOK says that what was asked holds.
 const (
 	SnapshotOK   uint8 = iota + 1
@@ -167,9 +181,9 @@ const (
 // SnapshotAsk is control kind 12, from the sequencer A to its owner partner B.
 type SnapshotAsk struct {
 	Nonce UUID
-	Op    uint8 `wire:"enum=1:3"`
+	Op    uint8 `wire:"enum=1:4"`
 	Index uint64
-	Item  uint8  `wire:"max=2"`
+	Item  uint8  `wire:"max=3"`
 	Body  []byte `wire:"max=983040"`
 }
 
@@ -179,7 +193,7 @@ type SnapshotAnswer struct {
 	Nonce UUID
 	State uint8 `wire:"enum=1:3"`
 	Count uint64
-	Item  uint8  `wire:"max=2"`
+	Item  uint8  `wire:"max=3"`
 	Body  []byte `wire:"max=983040"`
 }
 
@@ -215,6 +229,18 @@ func DecodeSnapshotDecision(b []byte) (SnapshotDecision, error) {
 	var d SnapshotDecision
 	if err := unmarshal(b, &d, false); err != nil {
 		return SnapshotDecision{}, err
+	}
+	return d, nil
+}
+
+// EncodeSnapshotReleaseDecision returns the canonical bytes of d.
+func EncodeSnapshotReleaseDecision(d SnapshotReleaseDecision) ([]byte, error) { return marshal(d) }
+
+// DecodeSnapshotReleaseDecision decodes exact decision bytes.
+func DecodeSnapshotReleaseDecision(b []byte) (SnapshotReleaseDecision, error) {
+	var d SnapshotReleaseDecision
+	if err := unmarshal(b, &d, false); err != nil {
+		return SnapshotReleaseDecision{}, err
 	}
 	return d, nil
 }
