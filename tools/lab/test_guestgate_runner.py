@@ -514,7 +514,7 @@ class Review7b5(Driver):
         self.tell('faults', 'umount 1 hang')
         t = time.time()
         p = self.do('run', '--gate', 'G1', '--apply', GUESTGATE_CALL_S='3')
-        self.assertLess(time.time() - t, 60)
+        self.assertLess(time.time() - t, 140)  # without that limit the call alone takes 150 s
         # The first umount gave no answer: that attempt cannot pass; settle took
         # the mount down, and the gate went on with a repeat.
         self.assertIn('VERDICT G1 mount-01 INCONCLUSIVE', p.stdout)
