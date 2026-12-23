@@ -6,8 +6,8 @@
 > **When:** before changing the client path of `internal/normalnode`, a REQUEST
 > planner, or a refusal of `all_origin`. **Sections:** A write; A read; What a
 > client sees; A holder that stops, goes away or is slow; What is lost when; Who does
-> each step; The glue; Without takeover; Remaining slices; Still open; Refusals;
-> Defaults taken. This summary is not normative; the text below, and above it the quoted
+> each step; The glue; Without takeover; Restart and retirement; Remaining slices (with
+> what is still open); Refusals; Defaults taken. This summary is not normative; the text below, and above it the quoted
 > specs, decide.
 
 2026-12-23. **Slices 1 and 2a are built**, off by default, and have run on loopback
@@ -229,6 +229,118 @@ certificate and no PUBLISHED, so O cannot reply; a call in flight ends with `IO`
 a new one with `Unavailable`. There is no local mode. The operator installs a new
 authority, until slice 6 over an empty volume.
 
+## Restart and retirement (slice 6, design only)
+
+**Decision.** The spec forbids a small way for a restart of A, of B, or of all three.
+Serving their data again *is* the full transition (`er3`, `fr3`, `gr3`: task `ad5`). So
+slice 6 builds no restart of its own; nothing below is code yet. [Scope](../spec/Takeover/01-recovery-unit-and-restart.md#restart-scope-for-7r3-g-12):
+
+> A (sequencer): `WAITING(sequencer-transition)` ... Resume only through the full crash
+> transition above (`er3`). [...] Whole cluster, or A and the origin together: `gr3`, or
+> `er3`, through the full transition.
+
+"There is no separate restart algorithm" and "A node never asserts `ServingReady` from
+its own disk" ([cold boot](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md)). Serving
+from the first two nodes with matching tails is listed there as rejected. "No endpoint is
+readmitted with only a shorter durable tail and fresh UUID"
+([recovery](../spec/Replication-protocol/03-claims-recovery-async-obligations.md)). A
+clean stop changes none of this: a node's own claim to have stopped is no exclusion.
+
+**On disk today** (O is not A), in the order of the writes. All lie in
+`control_dir/normal-journal`, each frame synced on its own (`segment.OriginSource.Append`).
+B writes nothing before the reply; O = A is not built.
+
+| # | Frame | Disk | Written by |
+|---|---|---|---|
+| 1 | grant, with the redo and bytes | A | `sequencer` `issue`, `install` |
+| 2 | fragment; it is sent while it syncs, so 3 may come first | O | `origin.stage` |
+| 3 | PREPARED_ACCEPT | A | `normalnode/inbound.go` `accept` |
+| 4 | COMMIT or DECLINE | O | `origin.choose` |
+| 5, 6 | COMMIT_ACCEPT, then SELECTED | A | `accept`, then `sequencer` `Choose` |
+| 7 | result | O | `origin.write` |
+| 8 | RESULT_ACCEPT; then publication and reply, both only in memory | A | `accept`, then `Protect` |
+| 9 | copies of all streams (`replica-v3`), some time later | A, B, C | `normalnode/catchup.go` |
+
+**What a restart reads of it.** Nothing for service. Each start draws a new journal ID
+(`serveRoles`), A's view starts from `EmptyBaseline`, and `SharedJournals.Earlier` opens
+older streams of the same epoch only to deliver them. `--restart` only reports `WAITING`.
+
+**What exists and is to be used, not built again**
+
+| Part | State |
+|---|---|
+| `checkpoint/closurestore`, `checkpoint/baseline` (`Restore`), producer `normalnode/checkpoint.go` (W3) | built; no key starts it; it refuses to continue another authority's checkpoint |
+| `CatchUp` and `receiver` | in the daemon; A's durable copy of the others' streams |
+| `recovery` (`7r3`), `recovery/transition`, `fence`, `selection`, `fullrestart` | libraries, proven in simulation; the daemon has none of it but the `WAITING` report |
+| `StoreBaseline`, the storage core | holds no history of the distributed core |
+| the authority file | names the authority only, and is never replaced |
+
+**What a node may serve before it knows that it is current: nothing.**
+
+| Restarted | Acknowledged data | The restarted node |
+|---|---|---|
+| C, neither A nor B | served all the time by A, whose view did not change | `Unavailable`; `WAITING(exclusion)` until `7r3` |
+| B | served by A to C; writes of C go on | `Unavailable`; `WAITING(partner-transition)` |
+| A | on the disks, served by nobody | `Unavailable` everywhere; `WAITING(sequencer-transition)` |
+| All three | the same | the same; `BLOCKED` with `exclusion-unproven` or `missing-report` if a proof is missing |
+
+These are the names of the spec. Today only A and B report theirs, and only with
+`--restart`; C is just not READY.
+
+**Each crash point.** "What the spec makes of it" is done by the transition or `7r3`, never
+by the start itself. Today every row ends in the refusal above, and nothing is decided.
+
+| Last frame on disk | Acknowledged? | What the spec makes of it |
+|---|---|---|
+| before 1 | no | nothing was granted |
+| 1, or 3 without 2 | no | no choice exists, but only O's sealed report shows that; under `7r3` `WAITING(origin-grant-not-durable)` |
+| a torn last frame | no | released only under A's seal and if no acceptance covers it (G-04), else `QUARANTINED` |
+| 2 or 3 | no | no effect: O's successor DECLINEs (`7r3`), or the sealed survey shows that no choice exists |
+| 4 (DECLINE) | no | completed as no effect |
+| 4 (COMMIT), 5 or 6 | no, in doubt | adopted, never aborted; the result is written from the same bytes |
+| 7 or 8 | 7 no, 8 perhaps | kept; the publication is finished once, with the same result |
+| 8, with O's disk and A's memory lost before 9 | perhaps | the accepted loss; the closure stays gated and says so |
+
+**Retirement: three things that must not be mixed.**
+
+1. *A's memory role* (three acceptances per claim). `memory.Recipient.Release` exists. Its
+   proof is a durable copy of O's stream through the result on a node other than O: A's own
+   copy, confirmed by its receiver. Missing: a `CoverageVerifier`; it is nil today.
+2. *A's view* (64 versions, 64 claims: the limit of 63). `logicalview.Store.Retire` exists.
+   It needs `MarkBacking` durable at a cut K, then a proof for the claims. Both are A's
+   published closure checkpoint at K, checked by `closure.Verify`. "Owner A's committed RAM
+   overlay is capture input, never a durable checkpoint"; a reply or an empty delivery queue
+   "supplies no durable replacement coverage" ([checkpoints](../spec/Checkpoints/01-closure-checkpoint-and-release.md)).
+3. *Frames in the journals.* Nothing is deleted in slice 6. They need the leases of W3.
+
+Two findings from reading the code: `Retire` keeps every claim ID in `identities`, on
+purpose, and that map holds 128. Alone it therefore only moves the limit to below 128; the
+IDs need a durable ledger with a bounded cache. And `CheckpointState` writes only the claims
+still in the view, so the checkpoint *after* a retirement would lose the retired ones. It
+must carry them over from the one before. "Compacting the payload state is not permission
+to erase permanent identity/decision evidence."
+
+**A node that was away** needs nothing special in slice 6: the frames are still there and
+`CatchUp` sends them from its anchor. Once frames go, an absent replica holds them back
+("Capacity pressure throttles/stops admission rather than drops needed origins"). Only an
+operator's `BASELINE_REQUIRED` with a resync frees them. That is `hb5`; without it: refuse.
+
+**Sub-slices.** Each is off by default and can be merged alone.
+
+| # | Content | Needs |
+|---|---|---|
+| 6a | *Never an empty volume over earlier data.* With the key, a node refuses to install an authority when its journals or copies hold frames of this volume from another authority, or, on A, from an earlier lifetime. It looks at every generation, configuration and epoch, unlike `EarlierStreams`. Status: `WAITING(sequencer-transition)` or `(partner-transition)` | nothing |
+| 6b | The checkpoint producer in the daemon beside the client path, publishing only | items 7, 10, 12, 14, 15, 16 of [W3](../spec/Checkpoints-W3-producer.md) "Not done"; inventory and promise |
+| 6c | Retirement 1 and 2, the ID ledger and the carried claims. The 63 falls | 6b |
+| 6d | C comes back: `7r3` in the daemon, under the same A and B | the predecessor's launch, revocation and seal at A |
+| 6e | A's view from the recovered cut instead of `EmptyBaseline`; trust phase Recovery. Restart of A, B or all three | `ad5`; 6b |
+
+6a serves nothing. It closes a hole of today: a new authority shows an empty volume while
+the acknowledged data still lies in the journals, and new writes then build on that. It also
+ends the present way out, a new authority over the same directories, on purpose. The goal
+of slice 6, data after a restart of A or of all nodes, is reached only with 6e. The seeded
+simulation with stop, kill and restart at each step belongs to 6d and 6e.
+
 ## Remaining slices
 
 In this order: the cures first, and slice 6 before 5. Slices 1 (O is not A; CREATE,
@@ -239,13 +351,14 @@ WRITE and reads by object ID) and 2a (the holder, with 1d5) are built.
 | 2b | The other mutations, READDIR with kind and revision | every operation |
 | 3 | O is A: loopback and the memory role on B | the same tests on A; B away |
 | 4 | BARRIER on the carrier: `Sync` | fsync covers other origins' writes; a gated origin fails it |
-| 6 | A committed store instead of the empty baseline; retirement; restart (with ad5) | acknowledged data is served after a restart |
+| 6 | 6a to 6e above: a committed store instead of the empty baseline; retirement; restart (6e with `ad5`) | acknowledged data is served after a restart |
 | 5 | Handles and references for the NFS front end; its domain closes before the authority goes | `nfs-serve` on loopback with a kernel client |
 | 7 | FUSE with the positive view barrier (G-08) | two mounts, no stale read |
 
 **Still open**, in this order:
 
 1. *A restart begins empty* (slice 6, before slice 5): no daemon shows the data again.
+   In this order: 6a, 6b, 6c, `ad5` with 6e; 6d can go beside them.
 2. *Request IDs*: a client's own ID reaches A, so that an NFS retry of a CREATE is known.
 3. *A write that waits for ever*: the holder's own call has no limit while its session
    with A lives but A does not answer; it needs a limit or an operator's way out.
@@ -261,7 +374,7 @@ WRITE and reads by object ID) and 2a (the holder, with 1d5) are built.
    `slotHolderWait` as well: it was never granted.
 9. Slices 2b, 3, 4, 5 and 7.
 
-Limits until slice 6: nothing is retired, so an authority takes at most 63
+Limits until slice 6c: nothing is retired, so an authority takes at most 63
 mutations, 64 KiB of volume and 16 KiB per write; then `NoSpace`. A that has
 published stops with `Busy` in its exit, as today: its view still holds claims.
 
