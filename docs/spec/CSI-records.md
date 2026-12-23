@@ -420,18 +420,20 @@ For a host whose daemon has `guest_vm`:
 
 ### Before `guestVMReleased` may become true
 
-The conditions of the review of `cc5`. Each needs its evidence in the lab results.
+The conditions of the review of `cc5`. Each needs its evidence in the lab results. One
+window on f3 can measure 2 to 6 and 9; its [run sheet](../lab/Guest-vm-window.md) is
+prepared and has not run. "Open" stays until the output is in the repository.
 
 | # | Condition | State |
 |---|---|---|
 | 1 | Refusals are logged; a proof is bounded and nobody waits for it; the text on wrong proofs is right | **Met**: by tests, and `TestRealClient` passed on f3 with the merged code |
-| 2 | A wrong, running VM is refused on f3, in both directions, right after a frame of each guest, and the right name is proved in the same setting. With the lab's FreeBSD guests while Rocky is off: `HOMELABFS_GUEST_WRONG=1`, the name of one and the address of another | Open |
-| 3 | The same with a duplicate address on purpose, to see what a wrong proof looks like | Open |
-| 4 | The end of a real VM is observed: a shutdown and a reboot in the guest, and the VM manager's stop. `Ended` is false until the process is gone, then true, and the new run has another launch. A guest that restarts without the end of its process stays blocked | Open |
-| 5 | After the end, "Opened by PID" names nobody or the new run; no helper keeps the old PID | Open |
-| 6 | The whole way in a real daemon outside a jail, as its own user: `Stage`, guest reboot, IO or JUKEBOX for the old boot, `Stage` of the new boot, a claim with one unproven stage. Then a kill of the daemon in the middle of that end | Open |
+| 2 | A wrong, running VM is refused on f3, in both directions, right after a frame of each guest, and the right name is proved in the same setting. With the lab's FreeBSD guests while Rocky is off: `HOMELABFS_GUEST_WRONG=1`, the name of one and the address of another | Open: step `two-guests`, hfs-test0 and 1 |
+| 3 | The same with a duplicate address on purpose, to see what a wrong proof looks like | Open: step `duplicate`, hfs-test0 and 1 |
+| 4 | The end of a real VM is observed: a shutdown and a reboot in the guest, and the VM manager's stop. `Ended` is false until the process is gone, then true, and the new run has another launch. A guest that restarts without the end of its process stays blocked | Open: steps `end-*`, hfs-test0. The last sentence is shown by Go tests only, and the window does not show it |
+| 5 | After the end, "Opened by PID" names nobody or the new run; no helper keeps the old PID | Open: the same steps |
+| 6 | The whole way in a real daemon outside a jail, as its own user: `Stage`, guest reboot, IO or JUKEBOX for the old boot, `Stage` of the new boot, a claim with one unproven stage. Then a kill of the daemon in the middle of that end | Open: `install`, `guest-end` and the part after it, with Rocky as the guest. Rehearsed off the lab with a made-up VM (`TestGuestVMLabRehearsal`) |
 | 7 | It is decided where that daemon runs. The jail of the NFS7 window cannot use the key | **Met** for the lab: [on f3 itself, on `vm-public`](#where-the-daemon-with-guest_vm-runs-qc5) |
-| 8 | A disposable canary volume only, and the operator's list above checked by hand | Open |
+| 8 | A disposable canary volume only, and the operator's list above checked by hand | Open: the volume is new in each run; the list is a step by hand |
 | 9 | `TestRealTable` with `HOMELABFS_VMPROC_LAB=1`, as the daemon's user and as root, and the hosts' UUIDs compared | Open: the package's tests passed on f3 as an ordinary user; no record of the variable, of root or of the UUIDs |
 | 10 | An alarm for a guest that stays refused, and a runbook line: after each upgrade of FreeBSD, `TestRealClient` before the daemon starts with the key | **Met**: the rule `HomelabFSCSIGuestRefused` with its test, and the [runbook](#runbook). Installing the rule is the operator's |
 | 11 | The operator knows the [limit of 128](#the-guests-vm-process-xb5) unproven stages, one for each guest reboot, and that no tool removes one | Partly: documented, and logged from 96 on; not confirmed |

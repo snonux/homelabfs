@@ -141,9 +141,10 @@ elif me == 'time':
 elif me == 'lockf': os.execvp('flock', ['flock', '-o', '-w', a[2], a[3]] + a[4:])
 elif me == 'daemon': subprocess.Popen(a[1:], start_new_session=True)
 elif me == 'zrepl': print('idle')
+elif me == 'id': print(0)  # doas: root on f3, whoever runs the tests
 ''' % (sys.executable, str(HERE))
 F3_NAMES = ('snapshot vm ps procstat pwait pgrep pkill stat sysctl sysrc swapinfo sha256 zfs getent time lockf daemon '
-            'zrepl chown').split()
+            'zrepl chown id').split()
 
 # ssh: which host, then what the remote side would do. Its own process name
 # must stay "ssh" (the lost-connection case kills by name), hence /bin/sh.
@@ -153,11 +154,13 @@ f3() { env -i T="$T" PATH="$T/f3:/usr/bin:/bin:/usr/sbin:/sbin" "$@"; }
 # $T/fault-CALL holds "MODE COUNT": the next COUNT such calls fail (nothing
 # reaches f3), lose (done, but the reply is lost) or hang (never return).
 k=none
+# ${*##...} is one string only in dash; bash as sh cuts each argument by itself.
+all=$*
 case "$*" in
 *"-- resume "*) k=resume ;;
 *"-- drop-waiter "*) k=drop-waiter ;;
 *"-- key-off "*) k=key-off ;;
-*"-- 'st"*) k=${*##*-- \'}; k=${k%\'} ;;
+*"-- 'st"*) k=${all##*-- \'}; k=${k%\'} ;;
 *' f3 doas -n /bin/sh -s') k=snapshot ;;
 esac
 m=
@@ -182,13 +185,13 @@ case "$*" in
 	esac ;;
 *172.31.253.11*) case "$*" in *shutdown*) kill "$(cat "$T/pid-hfs-test0")" ;; esac ;;
 *' f3 doas -n /bin/sh -s -- '*)
-	args=${*##* -s -- }
+	args=${all##* -s -- }
 	cat > "$T/stdin.$$"
 	if grep -q '^P=$' "$T/stdin.$$"; then sed -i -e "s#^P=\$#P=$T/root#" -e 's#^PATH=/sbin.*#:#' "$T/stdin.$$"
 	else sed -i -e "s#/dev/vmm#$T/root/dev/vmm#g" -e "s#/zroot/#$T/root/zroot/#g" "$T/stdin.$$"; fi
 	eval "f3 sh -s -- $args" < "$T/stdin.$$" ;;
 *' f3 doas -n /bin/sh -s') cat >/dev/null; f3 snapshot ;;
-*' f3 doas -n tee '*) cat > "$T/root${*##* tee }" ;;
+*' f3 doas -n tee '*) cat > "$T/root${all##* tee }" ;;
 *' f3 doas -n zrepl '*) echo idle ;;
 *' f3 test -e /var/tmp/hfs-nfs7-PINNED') exit "$(cat "$T/pinned" 2>/dev/null || echo 1)" ;;
 observe) sleep 0.3 ;;
