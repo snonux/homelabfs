@@ -195,8 +195,9 @@ func (s *Store) adopted(cur Stage, a Authority) error {
 // Readopt puts the volume's stage under a newer export authority: after every
 // daemon restart and every authority transition. For a stage that holds a
 // claim it first checks the claim store, so nil means that a Staged stage may
-// be served. For a Releasing one only a claim counts that this host's release cannot have left. coord.ErrUnavailable means keep waiting (JUKEBOX); ErrClaimHeld
-// and ErrClaimMismatch mean this host must not serve the view.
+// be served. coord.ErrUnavailable means keep waiting (JUKEBOX); ErrClaimHeld
+// and ErrClaimMismatch mean this host must not serve the view. A Releasing stage
+// is refused only for a claim that this host's release cannot have left.
 func (s *Store) Readopt(ctx context.Context, volume ID, a Authority) error {
 	if err := a.Check(); err != nil {
 		return err
