@@ -100,6 +100,9 @@ have none. Each step writes `docs/lab/results/YYYYMMDD-guest-vm-rN/driver.log`.
 
 ### 3.2 Build, plan, facts
 
+First the full suite and all tests of the lab drivers have passed on exactly this
+commit (`AGENTS.md`, Tests).
+
 ```bash
 cd "$(git rev-parse --show-toplevel)"
 git status --short
