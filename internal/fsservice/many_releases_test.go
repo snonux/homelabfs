@@ -318,6 +318,22 @@ func TestWornChild(t *testing.T) {
 	f.stop()
 }
 
+// removeWornAtLimit removes the worn file under the lowest byte limit, by
+// steps of 64, at which the removal passes, and leaves that limit.
+func removeWornAtLimit(f *fixture) {
+	f.t.Helper()
+	s, most := f.service, f.service.config.Apply.MaxBytes
+	for limit := s.writer.Usage().Bytes; limit <= most; limit += 64 {
+		s.config.Apply.MaxBytes = limit
+		if code := removeWornFile(f); code == fsapi.OK {
+			return
+		} else if code != fsapi.NoSpace {
+			f.t.Fatalf("the removal with a limit of %d bytes: %v", limit, code)
+		}
+	}
+	f.t.Fatal("fixture: the removal never passed")
+}
+
 // TestShortReclaimNearLimit: the removal of a worn file needs no room for
 // its reclaim, and the reclaim takes none from what the service owes. The
 // byte limit is the lowest at which the removal passes while the releases
@@ -335,15 +351,7 @@ func TestShortReclaimNearLimit(t *testing.T) {
 		held = append(held, a.Attr.Object)
 	}
 	s, most := f.service, f.c.Apply.MaxBytes
-	limit := s.writer.Usage().Bytes
-	for ; ; limit += 64 {
-		s.config.Apply.MaxBytes = limit
-		if code := removeWornFile(f); code == fsapi.OK {
-			break
-		} else if code != fsapi.NoSpace || limit > most {
-			t.Fatalf("the removal with a limit of %d bytes: %v", limit, code)
-		}
-	}
+	removeWornAtLimit(f)
 	if n := orphanCount(f); n != 1 || len(s.orphans) != 0 || s.State() != Serving {
 		t.Fatalf("%d orphans, %d owed, state %v: the reclaim used room that is owed", n, len(s.orphans), s.State())
 	}
@@ -356,4 +364,56 @@ func TestShortReclaimNearLimit(t *testing.T) {
 	f.stop()
 	resume(f)
 	settled(f, id)
+}
+
+// TestShortReclaimLeavesRoomForRemoves: with Trim off, where the shortened
+// list would take the room that only removes may use, the reclaim cites the
+// newest release alone. The object is gone, and the room is left.
+func TestShortReclaimLeavesRoomForRemoves(t *testing.T) {
+	t.Run("the long list fits", func(t *testing.T) {
+		shortReclaimLeavesRoom(t, 8, func(int64) int64 { return 20 << 10 })
+	})
+	t.Run("only removes are admitted", func(t *testing.T) {
+		shortReclaimLeavesRoom(t, 2, func(used int64) int64 { return used / 8 })
+	})
+}
+
+// shortReclaimLeavesRoom removes the worn file with room bytes of journal
+// left, and then files more.
+func shortReclaimLeavesRoom(t *testing.T, files int, room func(used int64) int64) {
+	f := setup(t, "sim")
+	smallWorn(t, f, false)
+	f.start()
+	id := wearSmall(f)
+	for i := range files {
+		orphanFree(f, fmt.Sprintf("later%d", i))
+	}
+	s := f.service
+	before := s.writer.Usage().Bytes
+	s.config.Apply.MaxBytes = before + room(before)
+	if code := removeWornFile(f); code != fsapi.OK {
+		t.Fatal(code)
+	}
+	got, found, err := lastReclaim(t.Context(), s, id)
+	all, scanErr := scannedReleases(t.Context(), s, id)
+	if err != nil || scanErr != nil || !found || len(got) != 1 || got[0] != all[len(all)-1] {
+		t.Fatalf("the reclaim (found: %v) cites %d of %d releases, %v, %v: want the newest one", found, len(got), len(all), err, scanErr)
+	}
+	if grown := s.writer.Usage().Bytes - before; grown > 4<<10 {
+		t.Fatalf("the removal took %d bytes", grown)
+	}
+	for i := range files {
+		f.ok(fsapi.Command{Operation: fsapi.Unlink, Parent: f.c.Storage.Root, Name: fmt.Sprintf("later%d", i)})
+	}
+	f.stop()
+	resume(f)
+	settled(f, id)
+}
+
+// orphanFree makes a file and drops every reference to it.
+func orphanFree(f *fixture, name string) {
+	f.t.Helper()
+	r := f.create(f.c.Storage.Root, name)
+	f.ok(fsapi.Command{Operation: fsapi.Release, Handle: r.Handle})
+	f.ok(fsapi.Command{Operation: fsapi.Forget, Object: r.Attr.Object, Count: 1})
 }

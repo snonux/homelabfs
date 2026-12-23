@@ -196,18 +196,27 @@ func (s *Service) journalReclaim(ctx context.Context, reclaim record.Reclaim) er
 // frame cites, with the newest of them (task ac5). Leaving the older ones
 // out loses no proof: every release is a protected frame of its own, and the
 // store refuses the reclaim while a pin is active. Nobody charged the room
-// for this frame (laterFrames), so it is admitted as a removing command's,
-// beside all that is owed. Without that room done is false: the object stays
-// an orphan, and the command or start that offered it goes on.
+// for this frame (laterFrames), so it is admitted beside all that is owed:
+// the long list as a growing command, because it can take the room of
+// hundreds of removes; else the newest release alone, as a removing command.
+// Without that room done is false: the object stays an orphan, and the
+// command or start that offered it goes on.
 func (s *Service) shortReclaim(ctx context.Context, op fsapi.UUID, reclaim record.Reclaim) (done bool, err error) {
-	delete(s.orphans, reclaim.Object) // it is not owed
-	reclaim, fits, err := s.newestCited(op, reclaim)
-	if err != nil {
-		return false, err
-	}
-	if fits {
-		err = s.protectTier(ctx, removingTier, op, nil, reclaim)
-		if err == nil {
+	// It is not owed. laterFrames never charged a reclaim that does not fit,
+	// so this is extra caution, which no test holds.
+	delete(s.orphans, reclaim.Object)
+	for _, try := range []struct {
+		tier journalTier
+		most int
+	}{{growingTier, record.MaxArray}, {removingTier, 1}} {
+		short, fits, err := s.newestCited(op, reclaim, try.most)
+		if err != nil {
+			return false, err
+		}
+		if !fits {
+			break
+		}
+		if err = s.protectTier(ctx, try.tier, op, nil, short); err == nil {
 			return true, nil
 		}
 		if !errors.Is(err, fsapi.NoSpace) || s.State() == Blocked {
@@ -218,11 +227,11 @@ func (s *Service) shortReclaim(ctx context.Context, op fsapi.UUID, reclaim recor
 	return false, nil
 }
 
-// newestCited is r with only the newest of its citations, as many as an
-// array and a segment hold. fits is false when a segment cannot hold the
+// newestCited is r with only the newest of its citations: at most most, and
+// no more than a segment holds. fits is false when a segment cannot hold the
 // frame even without citations.
-func (s *Service) newestCited(op fsapi.UUID, r record.Reclaim) (_ record.Reclaim, fits bool, err error) {
-	cited := r.PinsReleased[max(0, len(r.PinsReleased)-record.MaxArray):]
+func (s *Service) newestCited(op fsapi.UUID, r record.Reclaim, most int) (_ record.Reclaim, fits bool, err error) {
+	cited := r.PinsReleased[max(0, len(r.PinsReleased)-most):]
 	r.PinsReleased = cited
 	size, fits, err := s.reclaimSize(op, r)
 	if err != nil || fits {
@@ -240,6 +249,7 @@ func (s *Service) newestCited(op fsapi.UUID, r record.Reclaim) (_ record.Reclaim
 	_, fits, err = s.reclaimSize(op, r)
 	return r, fits, err
 }
+
 func validEvidence(r record.FrameRef) bool {
 	return r.Position.Valid() && r.StreamKind == 1 && r.Reporter == nil && r.ReporterIncarnation == nil && r.SHA256 != ([32]byte{})
 }

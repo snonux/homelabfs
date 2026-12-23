@@ -468,17 +468,26 @@ reader may take it for that:
 
 **The rule.** If all retained releases fit, the frame cites all of them,
 byte for byte as before. Else it cites the newest that fit: at most 4096, and
-no more than a segment holds. The list is therefore always a gapless tail: no
+no more than a segment holds. When the history is nearly full it cites the
+newest one alone (below). The list is therefore always a gapless tail: no
 selected release of the object lies between the oldest cited one and the
 RECLAIM without being cited. An auditor can check that, and finds the older
-ones by scanning back. The format is unchanged and older binaries replay the
-frame.
+ones by scanning back. A trim that ends between the making of the list and the
+frame may have dropped the oldest cited ones; no reader follows them. The
+format is unchanged and older binaries replay the frame.
 
 - **Never owed.** A shortened RECLAIM can be 400 KB. The unlink, rmdir or
   rename that orphans the object does not depend on its room (task 2c5), so
   it is not charged with it. The reclaim follows only if it fits beside all
   that the service owes; else the object stays an orphan, as before, and the
   next start or explicit sweep tries again.
+- **Room for removes.** With Trim off the last eighth of the history is for
+  freeing commands, and a list of 4096 can take the room of hundreds of
+  removes. So the long list is admitted only as a growing command. Where that
+  is refused the frame cites the newest release alone, a few hundred bytes,
+  and is admitted as a remove. This also holds for the start sweep
+  (`TestShortReclaimLeavesRoomForRemoves`). A list that fits whole is charged
+  to the unlink and may use the last share, as before ac5.
 - **Old volumes.** A journal that already holds such an orphan needs nothing:
   the start sweep reclaims it, if a reclamation policy is set and the history
   has room.
