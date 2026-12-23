@@ -165,7 +165,7 @@ class NamesAndFill(Local):
             return self.run_gate('fill', '--kind', kind)
 
     def test_exhausted_budgets(self):
-        for kind, limit in (('objects', 3100), ('payload', 57), ('journal', 12)):
+        for kind, limit in (('objects', 2867), ('payload', 64), ('journal', 52)):
             with self.subTest(kind=kind):
                 shutil.rmtree(self.vol)
                 self.vol.mkdir()
@@ -173,8 +173,31 @@ class NamesAndFill(Local):
                 self.assertEqual(rc, 0, fill[-300:])
                 rc, check = self.run_gate('fill-check', '--kind', kind, '--made', str(limit))
                 self.assertEqual(rc, 0, check[-300:])
-                with mock.patch.object(ev, 'JOURNAL_ROUNDS', (12, 12)):  # the test's own limit
-                    self.assertPass(self.judged('G4', kind, fill=fill, check=check))
+                self.assertPass(self.judged('G4', kind, fill=fill, check=check))
+
+    def test_a_full_volume_that_refuses_the_remove(self):
+        def refuse(*a):
+            raise OSError(errno.ENOSPC, 'full')
+        for kind in ('payload', 'journal'):
+            with self.subTest(kind=kind):
+                shutil.rmtree(self.vol)
+                self.vol.mkdir()
+                with mock.patch.object(gc.os, 'unlink', refuse):
+                    rc, fill = self.full(kind, 3)
+                self.assertEqual(rc, 1, fill)
+                self.assertIn('"remove_ok": false', fill)
+
+    def test_a_removed_file_that_is_back(self):
+        for kind, name in (('payload', 'fill-00001'), ('journal', 'fill-gone')):
+            with self.subTest(kind=kind):
+                shutil.rmtree(self.vol)
+                self.vol.mkdir()
+                self.full(kind, 3)
+                self.assertFalse((self.vol / name).exists())
+                (self.vol / name).write_text('')
+                rc, check = self.run_gate('fill-check', '--kind', kind, '--made', '3')
+                self.assertEqual(rc, 1, check)
+                self.assertIn('"gone_ok": false', check)
 
     def test_a_budget_that_never_ends_tested_nothing(self):
         with mock.patch.dict(gc.FILL_MAX, journal=3):
@@ -183,11 +206,11 @@ class NamesAndFill(Local):
         self.assertEqual(self.judged('G4', 'journal', fill=fill, check=check).verdict(), ev.INCONCLUSIVE)
 
     def test_lost_and_changed_files(self):
-        _, fill = self.full('payload', 57)
+        _, fill = self.full('payload', 64)
         os.unlink(self.vol / 'fill-00005')
         with open(self.vol / 'fill-00006', 'r+b') as f:
             f.write(b'other')
-        rc, check = self.run_gate('fill-check', '--kind', 'payload', '--made', '57')
+        rc, check = self.run_gate('fill-check', '--kind', 'payload', '--made', '64')
         self.assertEqual(rc, 1)
         a = self.judged('G4', 'payload', fill=fill, check=check)
         self.assertEqual(a.verdict(), ev.FAIL)

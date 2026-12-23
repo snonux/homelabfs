@@ -185,6 +185,9 @@ class Frame(Case):
         """Review 2: G4's remove and G9's integrity text then only hold its EIO."""
         for case in ('objects', 'payload', 'journal'):
             self.assertVerdict(self.memory_stop('G4', case, 'check', remove_ok=False), ev.INCONCLUSIVE, 'does not allow a remove')
+        for case in ('objects', 'payload', 'journal'):
+            shutil.rmtree(self.root / 'G4', True)
+            self.assertVerdict(self.memory_stop('G4', case, 'fill', remove_ok=False), ev.INCONCLUSIVE, 'refused a remove')
         for name in ('check', 'fresh'):
             for text in ('disk I/O error', 'unable to open database file'):
                 a = self.memory_stop('G9', 'between', name, integrity=text, rows=-1)
@@ -192,7 +195,7 @@ class Frame(Case):
 
     def test_a_stop_for_memory_excuses_no_changed_data(self):
         self.assertVerdict(self.memory_stop('G4', 'payload', 'check', data_ok=False), ev.FAIL, 'data differs')
-        self.assertVerdict(self.memory_stop('G4', 'payload', 'check', found=61), ev.FAIL, '61 of 62')
+        self.assertVerdict(self.memory_stop('G4', 'payload', 'check', found=61), ev.FAIL, '61 of 63')
         self.assertVerdict(self.memory_stop('G9', 'between', 'check', integrity='database disk image is malformed', rows=-1), ev.FAIL, 'malformed')
         self.assertVerdict(self.memory_stop('G9', 'between', 'check', rows=490), ev.FAIL, '490 of 500')
         # The same answers without a stop for memory.
@@ -275,6 +278,26 @@ class CleanStop(Case):
                 self.assertVerdict(case(gate, name, 'lost', late), ev.FAIL, 'did not end at a clean stop')
                 self.assertVerdict(case(gate, name, 'phase-c', 'exit status 2\n'), ev.FAIL, 'exit status 2')
                 self.assertVerdict(case(gate, name, 'phase-c', late, check_out=fx.have(19)), ev.FAIL, 'lost or changed')
+
+    def test_a_slow_restart_after_a_stop_for_memory_hides_no_loss(self):
+        """Review 3, follow-up: G4 judges check.out also after a gap in restart.txt."""
+        late = 'FAIL lifetime 1 did not exit within 15 s after SIGTERM (not killed)\n'
+        for case in ('objects', 'payload', 'journal'):
+            for change, verdict, text in (({}, ev.INCONCLUSIVE, 'did not end at a clean stop'),
+                                          ({'found': 1}, ev.FAIL, 'are there after the restart'),
+                                          ({'data_ok': False}, ev.FAIL, 'data differs after the restart')):
+                with self.subTest(case=case, change=change):
+                    shutil.rmtree(self.root / 'G4', True)
+                    d = fx.attempt(self.root, 'G4', case, 1)
+                    j = json.loads((d / 'attempt.json').read_text())
+                    j.update(rc=1, acted={'check': 'phase-c'})
+                    (d / 'attempt.json').write_text(json.dumps(j))
+                    (d / 'restart.txt').write_text(late)
+                    made = json.loads((d / 'check.out').read_text().split('RESULT ')[1])
+                    lines = (d / 'check.out').read_text().split('RESULT ')[0]
+                    (d / 'check.out').write_text(lines + 'RESULT ' + json.dumps({**made, **change}) + '\n')
+                    fx.seal(d)
+                    self.assertVerdict(self.judge(d), verdict, text)
 
     def test_two_bad_stops_and_good_repeats_are_no_pass(self):
         """The reviewer's evidence, as the driver records it."""
@@ -404,20 +427,66 @@ class G1toG7(Case):
         self.assertVerdict(self.edit('G4', 'payload', 'restart.txt', 'exit status 0\nFAIL lifetime not ready within 15 s\n'), ev.FAIL, 'did not start again')
         self.assertVerdict(self.result_edit('G4', 'journal', 'check.out', found=51), ev.FAIL, '51 of 52')
 
+    def refused_after(self, case, made, stats=None, **files):
+        """A volume that refused after `made`, with all that this one kept."""
+        shutil.rmtree(self.root / 'G4', True)
+        d = fx.attempt(self.root, 'G4', case, 1)
+        kept = made if case == 'journal' else made - 1
+        texts = {'fill.out': fx.log('fill', made + 1, kind=case, made=made, error='ENOSPC', remove_ok=True), 'fill.mountstats': stats or fx.filled(case, made),
+                 'check.mountstats': fx.mountstats(99, 99 << 20, READDIRPLUS=9),
+                 'check.out': fx.log('fill-check', 3, kind=case, found=kept, data_ok=True, gone_ok=True, remove_ok=True),
+                 **{k.replace('_', '.'): v for k, v in files.items()}}
+        for name, text in texts.items():
+            (d / name).write_text(text)
+        fx.seal(d)
+        return self.judge(d)
+
+    def test_g4_the_rehearsal_of_2c5(self):
+        """Measured on Linux with the daemon of 1ec3769c: 2,868 CREATE, one of
+        them refused, and 2,867 SETATTR; 2,867 files: 5 of 14,336 operations each."""
+        self.assertEqual(self.refused_after('objects', 2867, fx.mountstats(CREATE=2868, SETATTR=2867)).verdict(), ev.PASS)
+        for case, made in (('payload', 64), ('journal', 52)):
+            self.assertEqual(self.refused_after(case, made).verdict(), ev.PASS)
+
+    def test_g4_a_volume_that_stops_too_early_or_too_late(self):
+        for case, bad in (('objects', (1, 1500, 2600, 2838, 2896, 3400, 4095)), ('payload', (12, 62, 65, 79)), ('journal', (12, 50, 54, 79))):
+            for made in bad:
+                with self.subTest(case=case, made=made):
+                    self.assertVerdict(self.refused_after(case, made), ev.FAIL, 'too early or too late')
+        for case, good in (('objects', (2839, 2895)), ('payload', (63, 64)), ('journal', (51, 53))):
+            for made in good:
+                with self.subTest(case=case, made=made):
+                    self.assertEqual(self.refused_after(case, made).verdict(), ev.PASS)
+
+    def test_g4_the_refused_call_may_be_the_setattr(self):
+        self.assertVerdict(self.refused_after('objects', 1500, fx.mountstats(CREATE=1501, SETATTR=1501)), ev.FAIL, 'too early or too late')
+
+    def test_g4_a_volume_that_never_refuses(self):
+        for case, made in (('objects', 4200), ('payload', 80), ('journal', 80)):
+            stats = fx.mountstats(CREATE=made, SETATTR=made) if case == 'objects' else None
+            a = self.refused_after(case, made, stats, fill_out=fx.log('fill', made, kind=case, made=made, error=None))
+            self.assertVerdict(a, ev.FAIL, 'too early or too late')
+
+    def test_g4_the_window_is_only_for_the_calls_and_the_volume_it_is_made_of(self):
+        for stats in (fx.mountstats(CREATE=1501, SETATTR=9000), fx.mountstats(CREATE=9000, SETATTR=1500)):
+            self.assertVerdict(self.refused_after('objects', 1500, stats), ev.INCONCLUSIVE, 'operations')
+        self.assertVerdict(self.refused_after('payload', 30, fx.mountstats(WRITE=9000, CREATE=31, sent=31 << 20)), ev.INCONCLUSIVE, 'operations')
+        self.assertVerdict(self.refused_after('payload', 30, restart_txt=fx.SMALL), ev.INCONCLUSIVE, 'other settings')
+
+    def test_g4_the_full_volume_lets_a_file_go(self):
+        for case in ('objects', 'payload', 'journal'):
+            with self.subTest(case=case):
+                shutil.rmtree(self.root / 'G4', True)
+                self.assertVerdict(self.result_edit('G4', case, 'fill.out', ok=False, remove_ok=False), ev.FAIL, 'refused a remove before the restart')
+                shutil.rmtree(self.root / 'G4', True)
+                self.assertVerdict(self.result_edit('G4', case, 'fill.out', remove_ok=KeyError), ev.INCONCLUSIVE, 'fill: remove_ok')
+                shutil.rmtree(self.root / 'G4', True)
+                self.assertVerdict(self.result_edit('G4', case, 'check.out', ok=False, gone_ok=False), ev.FAIL, 'is back after the restart')
+
     def test_g4_the_journal_and_no_other_budget_was_exhausted(self):
         def journal(name, change):
             shutil.rmtree(self.root / 'G4', True)
             return self.edit('G4', 'journal', name, change)
-
-        def made(n):
-            d = fx.attempt(self.root, 'G4', 'journal', 1)
-            for name in ('fill.out', 'check.out'):
-                (d / name).write_text((d / name).read_text().replace('"made": 52', '"made": %d' % n).replace('"found": 52', '"found": %d' % n))
-            fx.seal(d)
-            return self.judge(d)
-        for n in (12, 47, 57, 200):  # another limit came first, or another journal
-            shutil.rmtree(self.root / 'G4', True)
-            self.assertVerdict(made(n), ev.INCONCLUSIVE, 'not the journal')
         self.assertVerdict(journal('restart.txt', fx.RESTARTED), ev.INCONCLUSIVE, 'other settings')
         # 4 KiB calls use up the operations at the same time as the bytes.
         self.assertVerdict(journal('fill.mountstats', fx.mountstats(WRITE=13400, CREATE=1, sent=53 << 20)), ev.INCONCLUSIVE, 'operations')
