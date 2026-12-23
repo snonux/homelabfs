@@ -3,8 +3,7 @@
 Durability review, report only. Commit a52ee290 on
 `origin/0c5-guard-on-blocked-close`, base main 47494423 (m65 merged).
 
-**Verdict: PASS** (no blocking finding; see the runs section for the state of
-the long runs at the time of writing).
+**Verdict: PASS.** No blocking finding; every run below is green.
 
 ## Summary
 
@@ -237,8 +236,17 @@ docs checks pass: README size, doc size, index, links with `--live`.
 | `go vet ./...` | ok |
 | golangci-lint (go1.26 build), fsservice, journal, storage | 2 pre-existing findings (N5) |
 | docs: readme, size, index, links `--live` | ok |
-| `-race` storage, apply, index, journal, failpoint, fsservice | RUNNING |
-| storagecrash plain, `-timeout 60m` | PENDING |
-| storagecrash `-race` | PENDING |
+| `-race` storage, apply, index, journal, failpoint, fsservice | ok (842 s) |
+| storagecrash plain, `-timeout 60m` | ok (235 s); `TestStopSeedsBlocked`: 60 of 60 seeds blocked on a floored record, the failed command applied in 6 |
+| storagecrash `-race` | ok (760 s), no race reported; the same 60 of 60, applied in 6 |
 
-Mutants ran in parallel with the race units, at extra load.
+Mutants ran in parallel with the race units, at extra load; nothing hung.
+The commit's gap ("the full storagecrash suite and the -race runs were still
+to run") is closed by these runs.
+
+## Verdict
+
+No BLOCKING finding. N1-N3 are test gaps of defence-in-depth terms; N4,
+N5 and section (4) predate 0c5 and belong in new tasks.
+
+**PASS**
