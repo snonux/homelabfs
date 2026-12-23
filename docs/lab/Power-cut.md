@@ -276,7 +276,15 @@ All data is synthetic. The two binaries are in `$HOME/hfs-RUN`, not here.
 
 ## 8. Rehearsal without the lab
 
-@@TABLE@@
+"With ub5 and gc5" is a throwaway merge of both branches with this one.
+
+| What | How | Result |
+|---|---|---|
+| Kill (`go test ./internal/powercut`) | the writer in its own process, SIGKILL as the cut, 4 rounds | nothing acknowledged is missing, here and with ub5 and gc5; pace and pointer held in every round there |
+| Kill in the undo (`HFS_POWERCUT_LOOP=1`, `TestKillInUndo`) | a small tmpfs runs full, 6 rounds, 2 at each point | with ub5 and gc5: held 6 of 6, nothing missing. Without gc5: the point is never reached, half a frame stays, INCONCLUSIVE |
+| Power (`HFS_POWERCUT_LOOP=1`, `TestLoopCut`) | ext4 on a loop device on tmpfs, device cut off by a forced shutdown, 12 rounds in 2 chains, `--trim` jobs included | here: every case PASS but pace and pointer, which this build cannot hold. With ub5 and gc5: one run PASS in every case, and one before it INCONCLUSIVE for `start` alone: one of its points got no round that counts |
+| Full journal (`TestFillTmpfs`) | tmpfs runs full | without gc5 half a frame stays, which is the FAIL of `full`; with gc5 it opens with all 348 commands |
+| Driver (`test_power_cut.py`) | the real scripts and binary, fake f3, guest and Rocky | whole run, last volume, early end, lost answer, busy replication, gone folder, closed debt |
 
 The loop test is ext4, not ZFS, and does not cut inside a write: it had no torn
 stream, so it says nothing about 9c5.
