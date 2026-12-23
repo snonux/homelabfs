@@ -57,7 +57,9 @@ the guest's NFS mounts; `internal/csirecord` keeps the host's stage records and
 claims, and `internal/csihostapi` is the host's mTLS publication API over a
 backend interface, with its client. `internal/csidriver`
 ([CSI driver](spec/CSI-driver.md)) holds the CSI services over that client and
-`internal/nodemount`. No command imports any of the four yet. `internal/failpoint` provides named
+`internal/nodemount`. The daemon links `csirecord` and `csihostapi`, off by default
+([`nfs_csi`](spec/Configuration.md#nfs-csi)); no command links `csidriver` or
+`nodemount` yet. `internal/failpoint` provides named
 fault injection, `internal/vfs` supplies rooted local I/O and a deterministic
 crash simulator, and `internal/labrunner` provides the external plan-bound test
 controller. The [local daemon CLI](spec/Configuration.md) implements node/volume

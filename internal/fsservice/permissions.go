@@ -221,6 +221,17 @@ func (u unixCheck) creation(parent fsapi.ObjectID, mode uint16) error {
 	}
 	return nil
 }
+
+// errNotOwner is fsapi.Permission from the owner rule of Setattr, which POSIX
+// calls EPERM; evaluate marks the Result with it. Missing access (times set
+// to now, a size) stays plain fsapi.Permission, EACCES.
+var errNotOwner error = notOwner{}
+
+type notOwner struct{}
+
+func (notOwner) Error() string { return fsapi.Permission.Error() }
+func (notOwner) Unwrap() error { return fsapi.Permission }
+
 func (u unixCheck) setattr() error {
 	a, err := u.object(u.input.Object)
 	if err != nil {
@@ -234,17 +245,17 @@ func (u unixCheck) setattr() error {
 			return fsapi.Unsupported
 		}
 		if !root && (!owner || *change.Mode&0o2000 != 0 && !u.group(a.GID) || *change.Mode&0o1000 != 0 && a.Kind != fsapi.Directory) {
-			return fsapi.Permission
+			return errNotOwner
 		}
 	}
 	if change.UID != nil || change.GID != nil {
 		if !root && (!owner || change.UID != nil && *change.UID != a.UID || change.GID != nil && *change.GID != a.GID && !u.group(*change.GID)) {
-			return fsapi.Permission
+			return errNotOwner
 		}
 	}
 	if !root && !owner {
 		if change.Atime != nil || change.Mtime != nil {
-			return fsapi.Permission
+			return errNotOwner
 		}
 		if change.AtimeNow || change.MtimeNow {
 			return u.access(a.Object, 2)

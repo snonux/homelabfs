@@ -198,7 +198,14 @@ func TestUnixMetadataPrivileges(t *testing.T) {
 			if (test.a.UID != nil || test.a.GID != nil) && r.Code == fsapi.OK && r.Attr.Mode&0o6000 != 0 {
 				t.Fatal("chown retained set-ID")
 			}
+			// Only the owner rule is marked; times now asks for write access.
+			if want := test.want == fsapi.Permission && test.name != "foreign-time-now-denied"; r.NotOwner != want {
+				t.Fatalf("NotOwner %v want %v", r.NotOwner, want)
+			}
 		})
+	}
+	if r := as(f, other, fsapi.Command{Operation: fsapi.Truncate, Object: id, TruncateTimes: fsapi.TruncateTimes{Mtime: &timestamp}}); r.Code != fsapi.Permission || r.NotOwner {
+		t.Fatal("size without write access is missing access", r)
 	}
 	chmod(f, id, 0o666)
 	if r := as(f, other, fsapi.Command{Operation: fsapi.Setattr, Object: id, Attributes: fsapi.Attributes{AtimeNow: true, MtimeNow: true}}); r.Code != fsapi.OK {

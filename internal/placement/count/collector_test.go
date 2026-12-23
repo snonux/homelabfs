@@ -21,6 +21,11 @@ func newLab(t *testing.T) *lab {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, h := range []record.Launch{launchB, launchC} {
+		if err := col.SetHost(h, sessionX); err != nil {
+			t.Fatal(err)
+		}
+	}
 	l := &lab{t: t, col: col, counters: map[record.UUID]*Counter{}, launches: map[record.UUID]record.Launch{}}
 	for _, h := range []record.Launch{launchA, launchB, launchC} {
 		l.counters[h.Node] = newCounter(t, h, 100, Config{})
@@ -148,7 +153,7 @@ func TestCollectorRejectsOldIncarnationAndForeignAuthority(t *testing.T) {
 		t.Fatalf("malformed: %v", err)
 	}
 	// Installing B's new launch makes the old one stale.
-	if err := l.col.SetLaunch(launchB2); err != nil {
+	if err := l.col.SetHost(launchB2, sessionX); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := l.offer(l.frame(launchB, 104), 104); !errors.Is(err, ErrRejected) {
@@ -236,7 +241,7 @@ func TestCollectorReporterRestart(t *testing.T) {
 		t.Fatal("base round incomplete")
 	}
 	// B restarts in bucket 105 without a checkpoint: its counters reset.
-	if err := l.col.SetLaunch(launchB2); err != nil {
+	if err := l.col.SetHost(launchB2, sessionX); err != nil {
 		t.Fatal(err)
 	}
 	c, err := NewCounter(launchB2, []record.UUID{domainB}, at(105, 30), Config{})
@@ -263,7 +268,7 @@ func TestCollectorContinuedChainsAcrossLaunch(t *testing.T) {
 	l.mustAccept(l.frame(launchA, 104), 104)
 	l.mustAccept(l.frame(launchC, 104), 104)
 	l.close(104)
-	if err := l.col.SetLaunch(launchB2); err != nil {
+	if err := l.col.SetHost(launchB2, sessionX); err != nil {
 		t.Fatal(err)
 	}
 	c := newCounter(t, launchB2, 100, Config{})
