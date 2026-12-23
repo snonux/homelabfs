@@ -109,6 +109,7 @@ func TestSessionReturn(t *testing.T) {
 					e.cut(m, 0)
 					e.next(m, 0, session)
 					t.Logf("daemon %d: the next session after %v", m, time.Since(lost).Round(time.Millisecond))
+					e.await("three daemons READY", e.allReady) // A too, which C's writes need
 				}
 			}
 		})
