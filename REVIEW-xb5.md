@@ -1,9 +1,10 @@
 # REVIEW xb5, round 1: exclusivity
 
 Reviewed: branch `xb5-vm-observer`, code commit `6a0abac0`. Independent; the reviewer
-wrote none of it. Report only: no code was changed. Tests written for this review are in
-the appendix, not committed as files. Worked on Linux; nothing ran on FreeBSD or on a
-lab host.
+wrote none of it. Report only: no product code was changed. The tests written for this
+review are `reviewxb5_test.go` in `internal/csihost` and `internal/vmproc`, on this branch
+only. Three of them **fail on purpose**, because they show B1 (two) and N2 (one): do not
+merge them as they are. Worked on Linux; nothing ran on FreeBSD or on a lab host.
 
 **Result.** The process identity itself is sound: I found no way in which a living bhyve
 process is taken for an ended one on one host. The stage can still be freed under a
