@@ -148,29 +148,32 @@ func (f otherOwnerFS) Stat(ctx context.Context, p string) (vfs.Info, error) {
 	return info, err
 }
 
+// notPrivate is what can be at the name instead of a private file.
+var notPrivate = []struct {
+	name  string
+	plant func(p string) error
+	owner bool
+	want  error // the root itself refuses to look at a link or a FIFO
+}{
+	// The links are relative: they stay inside the root, which would refuse one
+	// that leaves it for another reason.
+	{name: "symlink", want: unix.ELOOP, plant: func(p string) error {
+		return errors.Join(os.Rename(p, p+"-target"), os.Symlink("identity.json-target", p))
+	}},
+	{name: "symlink for the directory", want: unix.ELOOP, plant: func(p string) error {
+		dir := filepath.Dir(p)
+		return errors.Join(os.Rename(dir, dir+"-target"), os.Symlink(filepath.Base(dir)+"-target", dir))
+	}},
+	{name: "FIFO", want: unix.EINVAL, plant: func(p string) error { return errors.Join(os.Rename(p, p+"-target"), unix.Mkfifo(p, 0o600)) }},
+	{name: "owner", want: fsapi.Invalid, plant: func(string) error { return nil }, owner: true},
+}
+
 // TestRedoRefusesAnIdentityThatIsNotPrivate: the unfinished bytes are behind a
 // symlink or belong to another user, or the name is a FIFO. The redo refuses
 // it before it opens anything, and writes nothing through it.
 func TestRedoRefusesAnIdentityThatIsNotPrivate(t *testing.T) {
 	const begun = 20 // bytes of the identity that are there: a private file would be finished
-	for _, c := range []struct {
-		name  string
-		plant func(p string) error
-		owner bool
-		want  error // the root itself refuses to look at a link or a FIFO
-	}{
-		// The links are relative: they stay inside the root, which would
-		// refuse one that leaves it for another reason.
-		{name: "symlink", want: unix.ELOOP, plant: func(p string) error {
-			return errors.Join(os.Rename(p, p+"-target"), os.Symlink("identity.json-target", p))
-		}},
-		{name: "symlink for the directory", want: unix.ELOOP, plant: func(p string) error {
-			dir := filepath.Dir(p)
-			return errors.Join(os.Rename(dir, dir+"-target"), os.Symlink(filepath.Base(dir)+"-target", dir))
-		}},
-		{name: "FIFO", want: unix.EINVAL, plant: func(p string) error { return errors.Join(os.Rename(p, p+"-target"), unix.Mkfifo(p, 0o600)) }},
-		{name: "owner", want: fsapi.Invalid, plant: func(string) error { return nil }, owner: true},
-	} {
+	for _, c := range notPrivate {
 		t.Run(c.name, func(t *testing.T) {
 			f, create, p, raw := createdThenCut(t, false, fsapi.Regular, func(_ *fixture, p string, _ []byte) {
 				if err := errors.Join(os.Truncate(p, begun), c.plant(p)); err != nil {
