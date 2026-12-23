@@ -235,7 +235,6 @@ type Store struct {
 	config        Config
 	position      fsapi.Position
 	ready         bool
-	checkpoint    fsapi.UUID
 	// idx is the HFSIDX 2.0 index: the block checksums (bucket sum, written
 	// by the worker) and the committed catalog (written by the committer);
 	// a derived cache at S4, rebuilt at every start. digests caches one

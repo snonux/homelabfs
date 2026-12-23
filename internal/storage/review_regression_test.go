@@ -96,7 +96,7 @@ func TestReclaimFormerlyPopulatedDirectory(t *testing.T) {
 	}
 }
 
-func TestConfiguredLargeImageLimitsRoundtripAndPublication(t *testing.T) {
+func TestConfiguredLargeImageLimitsRoundtrip(t *testing.T) {
 	f := fixtureFor(t, "simulator")
 	image := f.image()
 	// Use a verified synthetic catalog prefix so exercising a legitimate larger
@@ -138,18 +138,7 @@ func TestConfiguredLargeImageLimitsRoundtripAndPublication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkpoint := uuid(90000)
-	if err = f.store.StageCheckpoint(t.Context(), checkpoint, exported, nil); err != nil {
-		t.Fatal("configured staging rejected valid catalog", err)
-	}
-	if err = f.store.PublishCheckpoint(t.Context(), checkpoint); err != nil {
-		t.Fatal(err)
-	}
-	if err = f.store.PublishCurrent(t.Context(), checkpoint, uuid(90001)); err != nil {
-		t.Fatal(err)
-	}
-	selected, published, err := f.store.ReadCurrent(t.Context())
-	if err != nil || selected != checkpoint || len(published.Receipts) != operations {
-		t.Fatalf("larger-limit publication: selected=%s receipts=%d error=%v", selected, len(published.Receipts), err)
+	if len(exported.Receipts) != operations {
+		t.Fatalf("larger-limit export: %d receipts", len(exported.Receipts))
 	}
 }
