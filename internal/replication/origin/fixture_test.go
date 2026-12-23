@@ -216,11 +216,15 @@ type recordingPeer struct {
 	mu       sync.Mutex
 	sent     []sent
 	barriers []barrierCall
+	fail     error // of every send, which is then not recorded
 }
 
 func (p *recordingPeer) Data(_ context.Context, to record.Launch, frame []byte) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.fail != nil {
+		return p.fail
+	}
 	p.sent = append(p.sent, sent{to: to, frame: append([]byte(nil), frame...)})
 	return nil
 }
@@ -228,6 +232,9 @@ func (p *recordingPeer) Data(_ context.Context, to record.Launch, frame []byte) 
 func (p *recordingPeer) Control(_ context.Context, to record.Launch, c record.NormalControl) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.fail != nil {
+		return p.fail
+	}
 	p.sent = append(p.sent, sent{to: to, control: &c})
 	return nil
 }

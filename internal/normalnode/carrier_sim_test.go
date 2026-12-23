@@ -43,6 +43,8 @@ type memNet struct {
 	sending func(context.Context, transport.Frame)
 	// refuse, when set, sees every envelope first; its error is the Send's.
 	refuse func(transport.Frame) error
+	// hang, when set, tells which envelope's Send waits until its context ends.
+	hang func(transport.Frame) bool
 }
 
 type sentWire struct {
@@ -79,6 +81,10 @@ func (l *memLink) Send(ctx context.Context, class transport.Class, wire []byte) 
 		if err := l.net.refuse(f); err != nil {
 			return err
 		}
+	}
+	if l.net.hang != nil && l.net.hang(f) {
+		<-ctx.Done()
+		return ctx.Err()
 	}
 	if l.net.sending != nil {
 		defer l.net.sending(ctx, f)
