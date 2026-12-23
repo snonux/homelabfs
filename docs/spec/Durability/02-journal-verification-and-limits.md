@@ -336,16 +336,47 @@ what it makes weaker:
   Released pins, and pins of earlier generations (no close evidence; only a
   fenced reclaim ends them), stay recorded and are not limited (plan
   decisions P3, P15).
-- **Journal reserves.** Growing client commands stop at 7/8 of the journal
-  frame, byte and operation limits (segments: less max(2, n/8)); freeing
-  client commands at 15/16 (segments: less 1); frames the service writes
-  itself (pins, releases, reclaims) at the limit less one segment start
-  (plan decision P16). A full volume therefore still reopens with the same
-  settings. Deletes continue until the freeing share is used. Reads
-  continue until the service share is used: every serving generation
-  journals a pin and a release for each file it reads, and nothing trims
-  the journal before S6, so after enough reopens a lookup or open gets
-  `NO_SPACE`.
+- **Journal reserves** (plan decision P16, changed by task 2c5). Each tier of
+  commands stops at its own share of the journal frame, byte, segment and
+  operation limits:
+
+  | Tier | Commands | Stops at | Segments |
+  |---|---|---|---|
+  | growing | adds a name, object or byte; every write | 7/8 | n - max(3, n/8) |
+  | freeing | setattr, truncate to the same size | 15/16 | n - 2 |
+  | pin | first lookup or open of an object | 31/32 | n - 1 |
+  | removing | unlink, rmdir, truncate to smaller | the limit | n |
+  | service | releases, reclaims | the limit | n |
+
+  Every tier stays at least one rotation (a SEAL and an OPEN) below the
+  frame and byte limits. Every tier but the last also counts what the
+  service still **owes**: the release of each active pin, and the reclaim of
+  each object this serving generation left without a name. So a clean stop's
+  releases never use the removing share, and a full volume still reopens
+  with the same settings.
+
+  A reservation file is no journal history, so no tier counts it: a create
+  gives it back when it ends, refused or not ([above](#removal-of-reservation-files-task-vb5-2026-12-22)),
+  and a refusal gives its operation ID back too. A full volume can so refuse
+  any number of creates. Only files that could not be removed count, against
+  `Limits.Reservations`; then creates stop and every remove still passes.
+- **Full history with Trim off.** The history limits never shrink, so a
+  remove makes no room in them. Removes work until the last share is used,
+  also after a restart, and then get `NO_SPACE` for good. How many that is
+  for the NFS volume: [guest path](../../NFS-guest-path.md). Reads stop
+  earlier, at the pin tier: every serving generation journals a pin and a
+  release for each file it reads. The NFS front end then answers a LOOKUP
+  without a journaled reference, so a client can still look up what it
+  removes.
+- **An object with too many released pins stays an orphan.** A reclaim cites
+  every released pin of its object in one frame, which holds at most 4096
+  citations and must fit a segment. Beyond that the unlink, rmdir or rename
+  still succeeds and owes nothing; the object keeps its space and counts as
+  an orphan in the service status. With Trim on a later start reclaims it,
+  once a trim has dropped enough of the citations; with Trim off it stays.
+- **Not counted as owed:** active pins of an earlier serving generation (after
+  a crash). Only a fenced reclaim ends them, and the local policy never
+  fences.
 - **Weaker point: no per-commit look at identity files.** Before S4a each
   commit's `Store.Export` synced and so touched every object's identity and
   payload file under the data root. Nothing reads those files before a

@@ -237,6 +237,23 @@ func (s *Server) getattr(ctx context.Context, c *call, e *encoder) bool {
 	return true
 }
 
+// lookupName looks name up in dir and takes the service's lookup reference.
+// When the volume has no room for that reference's pin (task 2c5), the name
+// is looked up without one and referenced is false: a client looks a name up
+// before it removes it, so a full volume must still answer. The handle then
+// behaves as one kept across a restart: it needs no reference, and answers
+// STALE once the object has no name.
+func (s *Server) lookupName(ctx context.Context, cred fsapi.Cred, dir fsapi.ObjectID, name string) (res fsapi.Result, referenced bool, err error) {
+	cmd := fsapi.Command{Operation: fsapi.Lookup, Parent: dir, Name: name}
+	res, err = s.do(ctx, cred, cmd)
+	if !errors.Is(err, fsapi.NoSpace) {
+		return res, err == nil, err
+	}
+	cmd.Unreferenced = true
+	res, err = s.do(ctx, cred, cmd)
+	return res, false, err
+}
+
 func (s *Server) lookup(ctx context.Context, c *call, e *encoder) bool {
 	dir, bad := s.fileHandle(c.args)
 	name := c.args.opaque(nameDecodeLimit)
@@ -250,7 +267,7 @@ func (s *Server) lookup(ctx context.Context, c *call, e *encoder) bool {
 	if s.c.View.confined() && dir == s.c.View.Subtree && string(name) == ".." {
 		name = []byte(".") // the view's root is its own parent
 	}
-	res, err := s.do(ctx, c.cred, fsapi.Command{Operation: fsapi.Lookup, Parent: dir, Name: string(name)})
+	res, referenced, err := s.lookupName(ctx, c.cred, dir, string(name))
 	if err == nil && res.Attr == nil {
 		err = fsapi.IO
 	}
@@ -264,12 +281,16 @@ func (s *Server) lookup(ctx context.Context, c *call, e *encoder) bool {
 	child := res.Attr.Object
 	if s.c.View.confined() && string(name) == ".." {
 		if err := s.dotdot(ctx, dir, child); err != nil {
-			s.releaseAll(ctx, []release{{id: child, cred: c.cred}})
+			if referenced {
+				s.releaseAll(ctx, []release{{id: child, cred: c.cred}})
+			}
 			fail(e, c.proc, objectStatus(err))
 			return true
 		}
 	}
-	if err := s.keepRef(ctx, c.cred, child, dir, string(name)); err != nil {
+	if !referenced {
+		s.sawEntry(child, dir, string(name))
+	} else if err := s.keepRef(ctx, c.cred, child, dir, string(name)); err != nil {
 		e.uint32(statusOf(err))
 		s.postAttr(ctx, e, c.cred, dir)
 		return true
