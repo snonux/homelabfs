@@ -125,11 +125,11 @@ func TestLaunchWithoutVM(t *testing.T) {
 // TestHelperNamesAreRefused: guest_vm must not name a helper. Its end is no VM's.
 func TestHelperNamesAreRefused(t *testing.T) {
 	for _, vm := range []string{"system.pwd", "system.grp", "system.net", "zygote", "casper"} {
-		if _, err := New(vm); err == nil || errors.Is(err, ErrUnsupported) {
+		if _, err := New(vm, testClient); err == nil || errors.Is(err, ErrUnsupported) {
 			t.Errorf("%s: %v", vm, err)
 		}
 	}
-	if _, err := New("system1"); err != nil && !errors.Is(err, ErrUnsupported) {
+	if _, err := New("system1", testClient); err != nil && !errors.Is(err, ErrUnsupported) {
 		t.Error(err)
 	}
 }

@@ -60,6 +60,13 @@ func (l *authorityLease) take(ctx context.Context) (held context.Context, releas
 	}), nil
 }
 
+// taken reports whether a pass or a capture holds the lease.
+func (l *authorityLease) taken() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.holder != nil
+}
+
 // waiting counts the changes that wait for the running pass.
 func (l *authorityLease) waiting() int {
 	l.mu.Lock()

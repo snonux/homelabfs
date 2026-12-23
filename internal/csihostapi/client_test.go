@@ -72,6 +72,57 @@ func TestClientLifecycle(t *testing.T) {
 	wantError(t, AsError(csirecord.ErrClaimHeld), CodeUnavailable, "claim-held")
 }
 
+// heard is a listener that notes when the guest opens a connection, which it can only do
+// with frames of its own.
+type heard struct {
+	net.Listener
+	guest *atomic.Bool
+}
+
+func (l heard) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err == nil {
+		l.guest.Store(true)
+	}
+	return conn, err
+}
+
+// TestEachStageIsHeard: the host proves the guest by a frame of the last seconds (task
+// cc5). Each Stage, also one that repeats a refused one after a long silence, reaches the
+// backend only after new frames of the guest: no connection is kept from call to call.
+func TestEachStageIsHeard(t *testing.T) {
+	h := start(t, nil)
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var guest, proved atomic.Bool
+	h.backend.before = func(context.Context) error {
+		if !guest.Load() {
+			t.Error("the backend was asked without a new frame of the guest")
+		}
+		if !proved.Load() {
+			return &Error{CodeUnavailable, "guest-not-client"}
+		}
+		return nil
+	}
+	h.runOn(heard{l, &guest})
+	c := h.newClient(h.addr)
+	for try := range 4 {
+		guest.Store(false) // a long silence
+		proved.Store(try >= 2)
+		_, err := c.Stage(t.Context(), h.stageA())
+		if try < 2 {
+			wantError(t, err, CodeUnavailable, "guest-not-client")
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if n := h.backend.calls.Load(); n != int64(try+1) {
+			t.Fatalf("%d calls after %d tries", n, try+1)
+		}
+	}
+}
+
 // A real server admits the client's own source port. Binding one needs root.
 func TestClientReservedSourcePort(t *testing.T) {
 	if os.Geteuid() != 0 {

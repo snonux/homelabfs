@@ -84,6 +84,27 @@ func TestDoubtAfterIO(t *testing.T) {
 	}
 }
 
+// TestClaimIO (task 7c5): the host says so from outside a step, until the stage has ended.
+func TestClaimIO(t *testing.T) {
+	h := newHost(t)
+	h.mustSettle()
+	h.mustStage(boot1)
+	if s, io := h.ClaimIO(); io {
+		t.Fatal("a stage that serves:", s)
+	}
+	h, _, s := refusedOnce(t)
+	if got, io := h.ClaimIO(); !io || got != s {
+		t.Fatalf("%d %v, want %d", got, io, s)
+	}
+	cur, _ := h.current()
+	if err := h.Unstage(t.Context(), ref(boot1, s), cur.Authority); err != nil {
+		t.Fatal(err)
+	}
+	if got, io := h.ClaimIO(); io {
+		t.Fatal("after the end:", got)
+	}
+}
+
 // TestUnstageAfterIO: the host takes the end of such a stage under the authority in its
 // record, although Status names none. A later stage is not marked.
 func TestUnstageAfterIO(t *testing.T) {
