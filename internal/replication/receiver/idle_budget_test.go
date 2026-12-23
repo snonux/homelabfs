@@ -16,12 +16,16 @@ import (
 // The failure to survive: no trim makes room for as long as a node is away, the
 // others write on, and the replica loses power again and again. It must go on
 // confirming, claim nothing after a crash that it does not hold, and still keep
-// three quarters of its stream for its own writes.
+// 27/32 of its stream for its own writes.
 func TestQuietReplicaKeepsConfirming(t *testing.T) {
-	const frames, instances = 16, 8 // 2 checkpoints per instance, 16 per stream
+	const frames, instances = 16, 32 // 2 checkpoints per instance; the loan is 1/32 of 512 = 16
 	l := newLab(t, segment.OriginLimits{Instance: segment.Limits{Segments: frames, Bytes: 64 << 10}, Instances: instances})
 	f := newForeign(t, origins[0])
 	confirm := func() Status {
+		if len(f.frames)%5 == 4 { // the loan is counted from the stream, not from memory
+			l.sim.Crash()
+			l.open()
+		}
 		l.ingest(f.next())
 		l.flush()
 		return l.rcv.Status(f.stream)
@@ -30,12 +34,8 @@ func TestQuietReplicaKeepsConfirming(t *testing.T) {
 		if st := confirm(); st.CheckpointThrough != n || st.Blocked {
 			t.Fatalf("frame %d is durable but not confirmed, with %d of %d places free: %+v", n, frames*instances-len(l.ownFrames()), frames*instances, st)
 		}
-		if n%5 == 0 { // the budget is counted from the stream, not from memory
-			l.sim.Crash()
-			l.open()
-		}
 	}
-	for range frames * instances { // nobody trims: the limit must hold
+	for range 4 * frames { // nobody trims: the limit must hold
 		confirm()
 	}
 	if st := l.rcv.Status(f.stream); !st.Blocked || st.State != StateOK {
@@ -47,8 +47,8 @@ func TestQuietReplicaKeepsConfirming(t *testing.T) {
 			checkpoints++
 		}
 	}
-	if limit := frames * instances / 4; checkpoints > limit {
-		t.Fatalf("%d checkpoints in a stream of %d places, want at most %d", checkpoints, frames*instances, limit)
+	if limit := 2*len(l.own.Instances()) + frames*instances/32; checkpoints > limit {
+		t.Fatalf("%d checkpoints in %d instances, want at most %d", checkpoints, len(l.own.Instances()), limit)
 	}
 	fillOwn(t, l, frames*instances) // every other place takes an own write
 }

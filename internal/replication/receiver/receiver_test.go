@@ -54,7 +54,7 @@ func newForeign(t *testing.T, origin record.UUID) *foreign {
 }
 
 func (f *foreign) record(n uint64) record.NormalRecord {
-	r := record.NormalRecord{Stream: f.stream, Sequence: n, Operation: id(byte(80 + n)), Creator: launchOf(f.stream.Origin)}
+	r := record.NormalRecord{Stream: f.stream, Sequence: n, Operation: id(byte(80 + n%170)), Creator: launchOf(f.stream.Origin)}
 	if n == 1 {
 		r.Payload = record.OriginOpen{Segment: id(70), MaximumBytes: 1024}
 		return r
