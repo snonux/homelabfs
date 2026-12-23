@@ -254,7 +254,7 @@ HISTORY = [
     ("docs/design/", [f"docs/design/{n}" for n in FROZEN_DESIGNS],
      "Frozen retained-9p design notes (et4, hh4, s64, vj4, vv4, xf4)."),
     ("docs/spec/", ["docs/spec/Retained-9p-*.md"], "Frozen retained-9p bridge specs (`Retained-9p-*.md`)."),
-    ("docs/reviews/", ["docs/reviews/"], "Reviews and task reconciliation of 2026-10-30."),
+    ("docs/reviews/", ["docs/reviews/", "REVIEW-hc5.md"], "Reviews and task reconciliation of 2026-10-30; the hc5 review is REVIEW-hc5.md in the root."),
     ("tools/integration/", ["tools/integration/"], "Frozen 9p guest kernel series, lib9p backend and artifact tooling."),
     ("tools/lab/retained9p/", ["tools/lab/retained9p/", "tools/lab/directlaunch/"],
      "Frozen zq3 lab tooling (also `tools/lab/directlaunch/`)."),

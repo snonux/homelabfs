@@ -1,0 +1,104 @@
+package normalnode
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+)
+
+var errZZDead = errors.New("the node is dead")
+
+// B begins a new journal and dies at step k of its disk: every later step fails
+// too, then the power goes. The next lifetime must know all journals, lose
+// nothing that it confirmed, and still trim.
+func TestZZStartCrash(t *testing.T) {
+	var reached, unknown atomic.Int64
+	t.Run("steps", func(t *testing.T) {
+		for k := range int64(40) {
+			t.Run(fmt.Sprint(k), func(t *testing.T) {
+				t.Parallel()
+				w := newTrimWorld(t, uint64(5000+k))
+				if err := w.svc[roleB].Close(); err != nil {
+					t.Fatal(err)
+				}
+				w.disks[roleB].Crash()
+				var seen atomic.Int64
+				ops := ""
+				step := func(op string) error {
+					if n := seen.Add(1); n > k {
+						if n == k+1 {
+							ops = op
+						}
+						return errZZDead
+					}
+					return nil
+				}
+				n := w.w.nodes[roleB]
+				n.r.roles.cfg.Journal = id(211)
+				n.r.roles.cfg.Journals = NewSharedJournals(w.disks[roleB], trimLimits)
+				w.w.install()
+				w.disks[roleB].step.Store(&step)
+				w.startService(roleB)
+				for _, s := range w.svc {
+					s.step(t.Context())
+				}
+				if seen.Load() <= k {
+					w.openAll()
+				}
+				for range 200 {
+					if seen.Load() > k {
+						break
+					}
+					w.tick()
+				}
+				if seen.Load() > k {
+					reached.Add(1)
+				}
+				// Everything that another node heard from this lifetime must survive.
+				heard := map[record.OriginStream]uint64{}
+				for _, m := range []int{roleA, roleC} {
+					for s := range w.streams {
+						if p := w.svc[m].transport.table.checkpoint(n.launch, s); p != nil {
+							heard[s] = max(heard[s], durableOf(t, p))
+						}
+					}
+				}
+				w.disks[roleB].step.Store(nil)
+				w.relaunchAs(id(212), true)
+				r := w.svc[roleB].current()
+				if r == nil || r.unknown != nil {
+					unknown.Add(1)
+					t.Logf("step %d (%s): unknown: %v", k, ops, r.unknown)
+					return
+				}
+				for s, through := range heard {
+					if s.Origin == n.launch.Node {
+						continue
+					}
+					if got := r.receiver.Status(s); got.Through < through {
+						t.Fatalf("step %d (%s): told %d, holds %+v", k, ops, through, got)
+					}
+				}
+				w.mu.Lock()
+				for _, rep := range w.reports[roleB] {
+					if strings.Contains(rep, "but this node confirmed") {
+						t.Errorf("step %d (%s): %s", k, ops, rep)
+					}
+				}
+				w.mu.Unlock()
+				w.until("the checkpoints of the next lifetime", func() bool {
+					_, err := w.svc[roleB].current().receiver.CopyEvidence(w.own(roleC).Stream())
+					return err == nil
+				})
+				w.finish(w.earlier)
+				time.Sleep(0)
+			})
+		}
+	})
+	t.Logf("%d steps reached, %d with an unknown journal", reached.Load(), unknown.Load())
+}

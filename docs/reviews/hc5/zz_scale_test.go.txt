@@ -1,0 +1,212 @@
+package normalnode
+
+// Probes of the review of hc5: many earlier journals.
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"runtime"
+	"strconv"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/replication/delivery"
+	"git.buetow.org/homelabfs/internal/transport"
+)
+
+func zzJournal(i int) record.UUID {
+	return record.UUID{0: 1, 6: 0x40, 8: 0x80, 14: byte(i >> 8), 15: byte(i)}
+}
+
+func zzCount(t *testing.T) int {
+	n, err := strconv.Atoi(os.Getenv("ZZ_N"))
+	if err != nil {
+		t.Skip("ZZ_N")
+	}
+	return n
+}
+
+var zzLost [roles]bool
+
+func zzWait()time.Duration {
+	d, err := time.ParseDuration(os.Getenv("ZZ_WAIT"))
+	if err != nil {
+		return time.Minute
+	}
+	return d
+}
+
+func zzHeap() uint64 {
+	runtime.GC()
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return m.HeapAlloc
+}
+
+// B gets n earlier journals of 4 frames each and starts again.
+func TestZZScale(t *testing.T) {
+	n := zzCount(t)
+	trimLimits.Instances = 1024
+	w := newTrimWorld(t, 390)
+	for i := range n {
+		s := w.earlier
+		s.Journal = zzJournal(i + 1)
+		if err := makeOriginDirectory(t.Context(), w.disks[roleB], s); err != nil {
+			t.Fatal(err)
+		}
+		src, err := segment.OpenRollingOriginSource(t.Context(), w.disks[roleB], s, trimLimits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for k := range uint64(1) {
+			if _, err := src.Append(t.Context(), ownFrame(t, s, k+1)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w.streams[s] = roleB
+	}
+	before := int64(zzHeap())
+	js := NewSharedJournals(w.disks[roleB], trimLimits)
+	start := time.Now()
+	open, bad := js.Earlier(t.Context(), w.w.authority, w.w.nodes[roleB].launch.Node, id(211))
+	t.Logf("n=%d: opened %d, bad %v, in %v, heap +%d KiB", n, len(open), bad, time.Since(start), (int64(zzHeap())-before)/1024)
+	runtime.KeepAlive(open)
+	start = time.Now()
+	w.relaunch(true)
+	t.Logf("relaunch %v, unknown %v", time.Since(start), w.svc[roleB].current().unknown)
+
+	// Rounds of all nodes until every node has everything.
+	start = time.Now()
+	limit, steps := start.Add(zzWait()), 0
+	var longest [roles]time.Duration
+	var pass time.Duration
+	for {
+		steps++
+		for m, svc := range w.svc {
+			s := time.Now()
+			svc.step(t.Context())
+			longest[m] = max(longest[m], time.Since(s))
+			c := w.carriers[m]
+			c.mu.Lock()
+			links, inbox, last := len(c.links), len(c.inbox), c.lastErr
+			c.mu.Unlock()
+			if links < 2 && !zzLost[m] {
+				zzLost[m] = true
+				t.Logf("node %d lost a session after %v, step %d took %v: %d links, inbox %d, %v", m, time.Since(start), steps, time.Since(s), links, inbox, last)
+				for _, r := range w.reports[m] {
+					t.Log("   ", r[:min(len(r), 300)])
+				}
+			}
+		}
+		time.Sleep(time.Millisecond)
+		if o, ok := w.svc[roleB].DeliveryObservation(); ok && o.Converged {
+			break
+		}
+		if time.Now().After(limit) {
+			break
+		}
+	}
+	o, _ := w.svc[roleB].DeliveryObservation()
+	states := map[string]int{}
+	for _, l := range o.Lag {
+		states[fmt.Sprintf("%v state %v", l.Replica.Node[15], l.State)]++
+	}
+	t.Logf("lag %v; passes %d (cut %d), disconnected %d, throttled %d, released %d, stopped %v", states, o.Passes, o.CutPasses, len(o.Disconnected), o.Throttled, o.Released, o.Stopped)
+	for _, l := range o.Lag {
+		if l.State != delivery.StateCurrent {
+			t.Logf("  %+v", l)
+			break
+		}
+	}
+	t.Logf("converged %v after %v, %d steps, longest step per node %v", o.Converged, time.Since(start), steps, longest)
+	for m := range w.svc {
+		t.Logf("node %d: copies %d, reserve %+v, last carrier error %v, reports %d", m, len(w.svc[m].current().receiver.Copies()), w.own(m).Reserve(), w.carriers[m].lastErr, len(w.reports[m]))
+		for i, r := range w.reports[m] {
+			if i > len(w.reports[m])-4 {
+				t.Log("   ", r[:min(len(r), 200)])
+			}
+		}
+	}
+	start = time.Now()
+	for range 10 {
+		w.own(roleA).Reserve()
+	}
+	t.Logf("one Reserve at A: %v", time.Since(start)/10)
+	start = time.Now()
+	if err := w.svc[roleA].current().flush(t.Context()); err != nil {
+		t.Log(err)
+	}
+	t.Logf("one idle Flush at A, under the lock of its own stream: %v", time.Since(start))
+	start = time.Now()
+	p := w.pass(w.earlier)
+	pass = time.Since(start)
+	t.Logf("one trim pass on one stream at B: %v (%v); a round has %d targets", pass, p.err, len(w.svc[roleB].current().targets()))
+}
+
+// zzCheckpoints are n checkpoints of node m about streams of node of.
+func (c *catchUpWorld) zzPush(m, to, n int) error {
+	svc := c.svc[m]
+	own := c.own(m)
+	for i := range n {
+		s := originStream(c.w.authority, c.w.nodes[roleA].launch.Node, zzJournal(i+1))
+		r := record.NormalRecord{Stream: own.Stream(), Sequence: uint64(i + 1), Operation: id(9), Creator: c.w.nodes[m].launch, Observed: record.Time{Seconds: 1}, Payload: record.NormalFrontier{Stream: s}}
+		b, err := record.EncodeNormal(r)
+		if err != nil {
+			return err
+		}
+		sent := false
+		for _, l := range svc.transport.carrier.readyLinks() {
+			if l.launch != c.w.nodes[to].launch {
+				continue
+			}
+			sent = true
+			if err := svc.transport.carrier.send(context.Background(), l, transport.Progress, transport.Control, b); err != nil {
+				return fmt.Errorf("send %d: %w", i, err)
+			}
+		}
+		if !sent {
+			return fmt.Errorf("no READY session at %d", i)
+		}
+	}
+	return nil
+}
+
+// C reports ZZ_N streams of A to B in one go, as push does on a new session.
+// ZZ_BUSY is how long B's worker is held by one other message meanwhile.
+func TestZZPushBurst(t *testing.T) {
+	n := zzCount(t)
+	c := newCatchUpWorld(t, 77)
+	c.openAll()
+	c.until("a READY session", func() bool { return len(c.svc[roleC].transport.carrier.readyLinks()) == 2 })
+	for range 200 {
+		c.tick()
+	}
+	if busy, err := time.ParseDuration(os.Getenv("ZZ_BUSY")); err == nil {
+		take, first := c.carriers[roleB].progress, true
+		c.carriers[roleB].progress = func(l record.Launch, session record.UUID, b []byte) error {
+			if first {
+				first = false
+				time.Sleep(busy)
+			}
+			return take(l, session, b)
+		}
+	}
+	err := c.zzPush(roleC, roleB, n)
+	time.Sleep(time.Second)
+	alive := 0
+	for _, l := range c.svc[roleC].transport.carrier.readyLinks() {
+		if l.launch == c.w.nodes[roleB].launch {
+			alive++
+		}
+	}
+	c.carriers[roleB].mu.Lock()
+	last := c.carriers[roleB].lastErr
+	c.carriers[roleB].mu.Unlock()
+	t.Logf("n=%d: push error %v; C-B session alive: %v; B knows %d streams; B's carrier error: %v", n, err, alive == 1, c.svc[roleB].transport.table.most(), last)
+}
+
+var _ fsapi.UUID

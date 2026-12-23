@@ -1,0 +1,35 @@
+"""Runs mutants: python3 mutants.py <checkout> <table.py>. Restores every file."""
+import pathlib
+import runpy
+import subprocess
+import sys
+
+root = pathlib.Path(sys.argv[1])
+table = runpy.run_path(sys.argv[2])["MUTANTS"]
+only = set(sys.argv[3:])
+for name, file, old, new, tests in table:
+    if only and name not in only:
+        continue
+    path = root / file
+    text = path.read_text()
+    if text.count(old) != 1:
+        print(f"{name}: BAD TABLE, {text.count(old)} matches", flush=True)
+        continue
+    path.write_text(text.replace(old, new))
+    try:
+        out = []
+        verdict = "SURVIVED"
+        for pkg, run in tests:
+            p = subprocess.run(["go", "test", "-count=1", "-failfast", "-timeout", "400s", "-run", run, pkg], cwd=root, capture_output=True, text=True)
+            text_out = p.stdout + p.stderr
+            if "[build failed]" in text_out or "[setup failed]" in text_out:
+                verdict = "BUILD FAILED"
+                out = text_out.splitlines()[:6]
+                break
+            if p.returncode != 0:
+                verdict = "killed"
+                out = [l.strip() for l in text_out.splitlines() if l.lstrip().startswith("--- FAIL")][:3] or text_out.splitlines()[:3]
+                break
+        print(f"{name}: {verdict} {out}", flush=True)
+    finally:
+        path.write_text(text)

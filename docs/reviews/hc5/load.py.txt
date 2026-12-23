@@ -1,0 +1,25 @@
+"""python3 load.py <burners> <parallel copies> <cwd> <binary> <args...>: runs copies of a test beside CPU burners."""
+import multiprocessing
+import subprocess
+import sys
+import time
+
+
+def burn():
+    while True:
+        pass
+
+
+if __name__ == "__main__":
+    burners, copies, cwd = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+    ps = [multiprocessing.Process(target=burn, daemon=True) for _ in range(burners)]
+    for p in ps:
+        p.start()
+    start = time.time()
+    runs = [subprocess.Popen(sys.argv[4:], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for _ in range(copies)]
+    for i, r in enumerate(runs):
+        out, _ = r.communicate()
+        keep = [l for l in out.splitlines() if "--- FAIL" in l or "timed out" in l or "never" in l or "panic" in l or "DATA RACE" in l or ("lag" in l and "class 3" not in l)]
+        print(f"copy {i}: exit {r.returncode}, {time.time() - start:.0f}s", *[k[:260] for k in keep[:12]], sep="\n   ", flush=True)
+    for p in ps:
+        p.terminate()

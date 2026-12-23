@@ -1,0 +1,40 @@
+SEG = ("./internal/journal/segment", "Set|Stream|Checkpoint|Reserve|Room|Journal|Waiting|Full")
+RET = ("./internal/retention", ".")
+NOD = ("./internal/normalnode", "ManyJournals|RandomJournals|NewJournal|FullStream|JournalsLeft|EarlierEvidence|Superseded|TrimsGoOn|SnapshotRecords|EarlierStreams|Earlier|TrimRefusals")
+BOOK = ("./internal/snapshot/book", "Room|Refused")
+BAR = ("./internal/snapshot/barrier", "Room|Request")
+F = "internal/retention/trim_files.go"
+S = "internal/journal/segment/origin_source_sets.go"
+C = "internal/journal/segment/origin_source_ckroom.go"
+R = "internal/journal/segment/origin_source_reserve.go"
+MUTANTS = [
+    ("trim-other-checkpoint", F, "r.checkpoint != t.grant.Checkpoint || ", "", [RET]),
+    ("trim-not-shorter", F, "r.through >= n || ", "", [RET]),
+    ("trim-no-anchor-check", F, " || !t.needsAnchor(r.through)", "", [RET]),
+    ("trim-no-match", F, "return err == nil && r.matches(want), err", "_ = want\n\treturn err == nil, err", [RET]),
+    ("trim-undischarged-reused", F, "if len(res.Undischarged) > 0 {", "if len(res.Undischarged) > 0 && n == 0 {", [RET]),
+    ("trim-keeps-n", "internal/retention/trim.go", "\tn = rel.through\n", "", [RET]),
+    ("trim-never-reuses-shorter", F, "if ok, err := t.usable(ctx, newest, n); err != nil || ok {", "if ok, err := t.usable(ctx, newest, n); err != nil || ok && n == 0 {", [RET, NOD]),
+    ("own-superseded-always", "internal/normalnode/retention_own.go", "!ok || now.durable < c.durable", "!ok || now.durable < 0", [NOD]),
+    ("own-superseded-never", "internal/normalnode/retention_own.go", "!ok || now.durable < c.durable", "!ok || now.durable >= 0", [NOD]),
+    ("earlier-bad-hidden", "internal/normalnode/earlier_streams.go", "bad = append(bad, fmt.Errorf(\"earlier journal %s: %w\", stream.Journal, err))", "_ = err", [("./internal/normalnode", "Earlier|Torn|Unknown|TrimRefusals|CatchUp")]),
+    ("room-waiting-uncounted", C, "\t\tif f.spare {\n\t\t\tn++\n\t\t}\n\t}\n\treturn n\n}\n\n// checkpointRoom is", "\t\tif f.spare {\n\t\t\tn += 0\n\t\t}\n\t}\n\treturn n\n}\n\n// checkpointRoom is", [SEG, NOD]),
+    ("room-no-spread", C, "need, spread = need.and(latest), 1", "need, spread = need.and(latest), 0", [SEG, NOD]),
+    ("room-latest-uncounted", C, "need, spread = need.and(latest), 1", "spread = 1", [SEG, NOD]),
+    ("room-first-frame", R, "case f.ref.Sequence == 1:", "case f.ref.Sequence == 0:", [SEG, NOD]),
+    ("room-too-many-share", C, " || s.foreign[c].used < checkpointRoomFrames && !s.holds(f, 0)", "", [SEG, NOD]),
+    ("room-left-off-by-one", C, "return !s.holds(slotFrame{}, n+1)", "return !s.holds(slotFrame{}, n)", [SEG]),
+    ("set-one-release", S, "acks: setAcks, end: true, releases: 2}\n\tcase setCut:", "acks: setAcks, end: true, releases: 1}\n\tcase setCut:", [SEG]),
+    ("set-released-forgets", S, "return openSet{releases: 2}", "return openSet{}", [SEG]),
+    ("set-aborted-forgets", S, "return openSet{releases: 1}", "return openSet{}", [SEG]),
+    ("set-no-cut-keeps", S, "\t\tif o.cut {\n\t\t\treturn openSet{}\n\t\t}\n", "", [SEG, NOD]),
+    ("set-size-unchecked", S, "return owed && f.size <= size", "return owed && size > 0", [SEG]),
+    ("set-small-instance", R, "f.setStep.begins().demand().largest > s.limit.Bytes", "false", [SEG]),
+    ("set-not-owed", "internal/journal/segment/origin_source_slots.go", "d = d.and(o.demand())", "_ = o", [SEG]),
+    ("set-forgotten-by-reserve", R, "\t\tf.noteSet(sets)\n", "", [SEG]),
+    ("set-cut-opens-nothing", S, "return openSet{acks: setAcks, end: true, releases: 2}", "return openSet{}", [SEG]),
+    ("set-finish-unknown", S, "return p >= setReleased", "return p > setDropped", [SEG]),
+    ("book-refusal-ends", "internal/snapshot/book/records.go", "b.Phase == record.SnapshotRequested && errors.Is(err, segment.ErrNoRoom)", "b.Phase == 0 && errors.Is(err, segment.ErrNoRoom)", [BOOK]),
+    ("book-every-refusal-open", "internal/snapshot/book/records.go", "b.Phase == record.SnapshotRequested && errors.Is", "b.Phase != 0 && errors.Is", [BOOK]),
+    ("barrier-no-name", "internal/snapshot/barrier/steps.go", "errors.Is(err, ErrNoSetRoom)", "errors.Is(err, ErrNoSetRoom) && b.Phase == 0", [BAR]),
+]

@@ -1,0 +1,27 @@
+package segment
+
+import (
+	"fmt"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+)
+
+// The cost of one Reserve with n foreign streams and the default limits.
+func BenchmarkZZReserve(b *testing.B) {
+	for _, n := range []int{64, 200, 1000, 4000} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			s := &OriginSource{stream: originFixture().Stream, limit: Limits{Segments: 4096, Bytes: 64 << 20}, instances: 1024,
+				reserve: true, first: 1, next: 1, openFirst: 1, spareUsed: map[record.UUID]int{},
+				foreign: map[record.OriginStream]foreignStream{}, peers: map[record.UUID]bool{id(41): true, id(42): true}, slots: map[record.NormalRef]openSlot{}}
+			for i := range n {
+				c := s.stream
+				c.Origin, c.Journal = id(41), record.UUID{0: 1, 14: byte(i >> 8), 15: byte(i)}
+				s.foreign[c] = foreignStream{}
+			}
+			for b.Loop() {
+				s.Reserve()
+			}
+		})
+	}
+}

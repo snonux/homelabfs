@@ -1,0 +1,73 @@
+package daemoncli
+
+// Probe of the second review of gb5: what three daemons without the key leave
+// on disk, log and answer. It runs unchanged on main and on the branch.
+
+import (
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/admin"
+)
+
+var reviewIDs = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|"time":"[^"]*",|127\.0\.0\.[0-9]+:[0-9]+|[0-9a-f]{64}`)
+
+func TestReviewDefaultPicture(t *testing.T) {
+	s := newServeCluster(t)
+	for m := range s.configs {
+		c := &s.configs[m]
+		c.AllOriginAdmin = true
+		writeAllOrigin(t, filepath.Join(filepath.Dir(c.ControlDir), "config.json"), *c)
+	}
+	s.start(serveOptions{timeout: 20 * time.Second, tick: 20 * time.Millisecond, maxBackoff: 200 * time.Millisecond})
+	s.install(0, 1)
+	s.await("three daemons READY", s.allReady)
+	var out []string
+	for m, serve := range s.serves {
+		_, err := serve.node.Replication().Origin()
+		out = append(out, fmt.Sprintf("%d origin %v", m, err))
+		out = append(out, fmt.Sprintf("%d peers %d", m, len(serve.node.Replication().DialPeers())))
+		for _, op := range []string{"status", "replication-lag", "readiness"} {
+			r, err := admin.Call(t.Context(), filepath.Join(s.configs[m].ControlDir, serveAdminSocket), admin.Request{Version: 1, Operation: op})
+			raw, _ := json.Marshal(r)
+			out = append(out, fmt.Sprintf("%d %s %s %v", m, op, raw, err))
+		}
+	}
+	time.Sleep(300 * time.Millisecond)
+	s.stop()
+	for m, c := range s.configs {
+		_ = filepath.WalkDir(c.ControlDir, func(name string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			i, err := d.Info()
+			size := i.Size()
+			if d.IsDir() {
+				size = 0
+			}
+			out = append(out, fmt.Sprintf("%d %s %v %d", m, strings.TrimPrefix(name, c.ControlDir), i.Mode(), size))
+			return err
+		})
+		lines := strings.Split(s.logs[m].String(), "\n")
+		for _, l := range lines {
+			if !strings.Contains(l, "dial: ") && !strings.Contains(l, "accepted session") { // races of the start
+				out = append(out, fmt.Sprintf("%d log %s", m, l))
+			}
+		}
+	}
+	for i := range out {
+		out[i] = reviewIDs.ReplaceAllString(out[i], "*")
+	}
+	slices.Sort(out)
+	if err := os.WriteFile(os.Getenv("REVIEW_PICTURE"), []byte(strings.Join(out, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}

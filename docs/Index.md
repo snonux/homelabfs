@@ -193,7 +193,7 @@ Frozen or superseded, one line per folder. Open a file only when a task names it
 - [docs/lab/](lab/) (30 files): Frozen 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2 and r3.
 - [docs/design/](design/) (6 files): Frozen retained-9p design notes (et4, hh4, s64, vj4, vv4, xf4).
 - [docs/spec/](spec/) (7 files): Frozen retained-9p bridge specs (`Retained-9p-*.md`).
-- [docs/reviews/](reviews/) (2 files): Reviews and task reconciliation of 2026-10-30.
+- [docs/reviews/](reviews/) (3 files): Reviews and task reconciliation of 2026-10-30; the hc5 review is REVIEW-hc5.md in the root.
 - [tools/integration/](../tools/integration/) (6 files): Frozen 9p guest kernel series, lib9p backend and artifact tooling.
 - [tools/lab/retained9p/](../tools/lab/retained9p/) (2 files): Frozen zq3 lab tooling (also `tools/lab/directlaunch/`).
 - [internal/guestbridge/](../internal/guestbridge/) (14 files): Frozen 9p bridge and zq3 runtime package notes (also `viewcontrol`, `controlledruntime`, `runtimeprep`, `controlledvalidation`).
