@@ -1,0 +1,134 @@
+Switches of the review of gb5 (REVIEW-gb5.md, "Each rule undone"). This is a
+patch against gb5 at 305a36e, for test use only: never commit it applied.
+From the repository root:
+
+  git apply docs/reviews/gb5/zz_high_switches.go.txt
+  cp docs/reviews/gb5/zz_review_gb5_lock_test.go.txt internal/normalnode/zz_review_gb5_lock_test.go
+  env GB5_MUTANT=flush-unlocked go test -count=1 -run TestReviewAppendBesideCheckpoints ./internal/normalnode
+  git apply -R docs/reviews/gb5/zz_high_switches.go.txt
+
+GB5_MUTANT undoes one rule. Without it the code behaves as before.
+
+  flush-unlocked   checkpoints are written outside the own lock (the probe fails)
+  copy-unlocked    a copy's trim runs outside the own lock
+  end-no-trimming  a round ends beside its trims
+  no-reserve       trims start without the reserve
+  no-floor         retention starts without the promise floor
+  not-permitted    the service acts without permission of the authority
+  unsettled        spool files are retired after a copy did not reopen
+
+No test of the branch that the review ran notices any of the seven.
+
+diff --git a/internal/normalnode/catchup.go b/internal/normalnode/catchup.go
+index a0162f6..e5a81aa 100644
+--- a/internal/normalnode/catchup.go
++++ b/internal/normalnode/catchup.go
+@@ -28,6 +28,8 @@ import (
+ 	"git.buetow.org/homelabfs/internal/transport"
+ )
+ 
++import mut "git.buetow.org/homelabfs/internal/zzmutant"
++
+ // defaultCatchUpPass bounds a delivery pass, and with it how long a peer that
+ // takes nothing holds up the others.
+ const defaultCatchUpPass = 10 * time.Second
+@@ -93,7 +95,7 @@ func (n *Node) StartCatchUp(o CatchUpOptions) (*CatchUp, error) {
+ 	if n.repl == nil || n.carrier == nil {
+ 		return nil, fmt.Errorf("normalnode: catch-up needs role state and a session carrier")
+ 	}
+-	if o.Retention != nil && n.promises == nil {
++	if o.Retention != nil && n.promises == nil && !mut.On("no-floor") {
+ 		return nil, fmt.Errorf("normalnode: retention needs the promise floor") // see startRetention
+ 	}
+ 	c, err := newCatchUp(n.repl, n.carrier, o)
+@@ -179,7 +181,7 @@ func (c *CatchUp) step(ctx context.Context) {
+ 	}
+ 	// Outside S, or once a promise closed the authority, this node appends
+ 	// nothing.
+-	if !ok || c.repl.auth.Permitted(c.self) == 0 {
++	if !ok || c.repl.auth.Permitted(c.self) == 0 && !mut.On("not-permitted") {
+ 		return
+ 	}
+ 	if c.current() == nil {
+@@ -254,8 +256,10 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
+ 
+ // end stops the round; afterwards nobody uses its receiver.
+ func (c *CatchUp) end() error {
+-	c.trimming.Lock()
+-	defer c.trimming.Unlock()
++	if !mut.On("end-no-trimming") {
++		c.trimming.Lock()
++		defer c.trimming.Unlock()
++	}
+ 	c.mu.Lock()
+ 	r := c.round
+ 	c.round = nil
+@@ -304,6 +308,9 @@ func (r *catchUpRound) held() []delivery.Held {
+ // flush writes the due checkpoints while no role appends. It is not cut by
+ // ctx: an append that ends in the middle closes the stream until a restart.
+ func (r *catchUpRound) flush(ctx context.Context) error {
++	if mut.On("flush-unlocked") {
++		return r.receiver.Flush(context.WithoutCancel(ctx))
++	}
+ 	return r.own.Exclusive(ctx, func() error {
+ 		if err := r.own.Err(); err != nil {
+ 			return err
+diff --git a/internal/normalnode/retention_streams.go b/internal/normalnode/retention_streams.go
+index 642dc92..1fe4d1f 100644
+--- a/internal/normalnode/retention_streams.go
++++ b/internal/normalnode/retention_streams.go
+@@ -23,6 +23,8 @@ import (
+ 	"git.buetow.org/homelabfs/internal/retention"
+ )
+ 
++import mut "git.buetow.org/homelabfs/internal/zzmutant"
++
+ // reclaimDirectory holds the reclaim intents, beside the stream trees.
+ const reclaimDirectory = "origin-reclaim-v3"
+ 
+@@ -42,7 +44,8 @@ func (c *CatchUp) startTrims(ctx context.Context, r *catchUpRound) error {
+ 	if err := makeReclaimDirectory(ctx, c.journals.backend); err != nil {
+ 		return err
+ 	}
+-	if err := r.own.Exclusive(ctx, func() error { return r.own.ReserveRelease(ctx) }); err != nil {
++	if mut.On("no-reserve") {
++	} else if err := r.own.Exclusive(ctx, func() error { return r.own.ReserveRelease(ctx) }); err != nil {
+ 		return fmt.Errorf("retention needs a stream with more or larger instances: %w", err)
+ 	}
+ 	r.trims = &retentionGC{o: RetentionOptions{Stream: r.own.Stream(), Journal: c.roles.Journal, Backend: c.journals.backend, Intents: c.journals.backend, IntentDir: reclaimDirectory,
+@@ -186,14 +189,18 @@ func (t *gcTrim) runCopy(ctx context.Context, in delivery.Input, p *gcPass) erro
+ 	if err != nil || d.through == 0 {
+ 		return err
+ 	}
+-	return t.g.o.Exclusive(ctx, func() error {
++	exclusive := t.g.o.Exclusive
++	if mut.On("copy-unlocked") {
++		exclusive = func(_ context.Context, fn func() error) error { return fn() }
++	}
++	return exclusive(ctx, func() error {
+ 		t.g.clean = nil
+ 		err := rcv.TrimCopy(ctx, t.stream(), func(src *segment.OriginSource, copies segment.Backend) (bool, error) {
+ 			var err error
+ 			p.trim, err = retention.Trim(ctx, t.config(src, copies, d, in.Replicas))
+ 			return p.trim.Changed, err
+ 		})
+-		if _, failed := rcv.CopyEvidence(t.stream()); p.trim.Changed && failed != nil {
++		if _, failed := rcv.CopyEvidence(t.stream()); p.trim.Changed && failed != nil && !mut.On("unsettled") {
+ 			t.g.unsettled = true
+ 		}
+ 		p.stop = t.g.ownFailed(nil)
+diff --git a/internal/zzmutant/mutant.go b/internal/zzmutant/mutant.go
+new file mode 100644
+index 0000000..9288397
+--- /dev/null
++++ b/internal/zzmutant/mutant.go
+@@ -0,0 +1,9 @@
++// Package zzmutant switches one mutation on for the review of gb5. Temporary.
++package zzmutant
++
++import "os"
++
++var name = os.Getenv("GB5_MUTANT")
++
++// On reports whether mutant n runs.
++func On(n string) bool { return n == name }

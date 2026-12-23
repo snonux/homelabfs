@@ -1,0 +1,56 @@
+package normalnode
+
+// Probe of the review of gb5 (REVIEW-gb5.md): checkpoints are written under the
+// own lock. Copy it to internal/normalnode without ".txt" to run it.
+
+import (
+	"context"
+	"sync"
+	"testing"
+	"time"
+)
+
+// B's role appends to its own stream while the service writes checkpoints
+// into it. A role chooses the next sequence and appends under the own lock.
+func TestReviewAppendBesideCheckpoints(t *testing.T) {
+	c := newCatchUpWorld(t, 930)
+	c.openAll()
+	c.write(roleC, 1)
+	c.until("C's first frame", func() bool { return c.through(roleC, roleB) >= 1 })
+	j, launch := c.own(roleB), c.w.nodes[roleB].launch
+	stop := make(chan struct{})
+	var role sync.WaitGroup
+	var failed error
+	appended := 0
+	role.Go(func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if failed = j.Exclusive(context.Background(), func() error {
+				frame := ownFrameOf(t, j.Stream(), j.Next(), launch)
+				time.Sleep(200 * time.Microsecond)
+				_, err := j.Append(context.Background(), frame)
+				return err
+			}); failed != nil {
+				return
+			}
+			appended++
+		}
+	})
+	for n := uint64(2); n <= 40; n++ {
+		c.write(roleC, 1)
+		c.tick()
+	}
+	close(stop)
+	role.Wait()
+	if failed != nil || j.Err() != nil {
+		t.Fatalf("the role's append: %v; stream: %v", failed, j.Err())
+	}
+	if c.reported(roleB, "receiver checkpoints") {
+		t.Fatalf("checkpoints failed: %q", c.reports[roleB])
+	}
+	t.Logf("%d own frames, %d frames in B's stream", appended, j.Next()-1)
+}
