@@ -623,6 +623,9 @@ func TestRetentionReplicaSetAndAuthority(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitGC(t, n, func(o RetentionObservation) bool { return o.Trims == 1 })
+	if err := n.Close(); err != nil { // the cleanup above will see the next node
+		t.Fatal(err)
+	}
 
 	f = newGCFixture(t, 8, 7)
 	cfg, _ = setup(t)
