@@ -24,6 +24,7 @@ import (
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/transport"
 )
@@ -102,7 +103,9 @@ type Node struct {
 
 	installMu     sync.Mutex // serializes InstallAuthority
 	authorityFile string
-	closed        bool // guarded by mu
+	journal       segment.Backend // ClientOptions.Journal, or nil: no check for earlier data
+	earlier       earlierFinding  // guarded by installMu once the node has started
+	closed        bool            // guarded by mu
 	closeOnce     sync.Once
 	closeErr      error // written inside closeOnce
 }
@@ -221,6 +224,9 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 		return fmt.Errorf("replication enabled without an authority file")
 	}
 	n.authorityFile = c.AuthorityFile
+	if err := n.takeJournal(c.Client); err != nil {
+		return err
+	}
 	if c, err = n.prepareClient(c); err != nil {
 		return err
 	}
@@ -250,7 +256,14 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 	if n.emergencyActive {
 		return nil // no normal authority in an active emergency: unready
 	}
-	authority, ok, err := LoadAuthorityFile(c.AuthorityFile)
+	return n.installAtStart(ctx, clusterID)
+}
+
+// installAtStart installs the authority file, if there is one and nothing holds
+// it back. A node that is held back starts unready, and InstallAuthority tries
+// again.
+func (n *Node) installAtStart(ctx context.Context, clusterID fsapi.UUID) error {
+	authority, ok, err := LoadAuthorityFile(n.authorityFile)
 	switch {
 	case err != nil:
 		return err
@@ -258,10 +271,12 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 		return nil // not installed: unready, serves nothing
 	case authority.Cluster != clusterID:
 		return fmt.Errorf("installed authority names another cluster")
+	case n.refuseEarlierData(ctx, authority) != nil:
+		return nil // unready, serves nothing; InstallAuthority reports why
 	case n.promiseStartup(ctx, authority) != nil:
 		return nil // promise floor not ready: unready, serves nothing
 	}
-	return r.Install(authority)
+	return n.repl.Install(authority)
 }
 
 // startCarrier builds the SessionCarrier when c.Carrier asks for one and

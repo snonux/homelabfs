@@ -412,6 +412,7 @@ const (
 	ControlFormationVoteKind  // W1 authenticated first-start formation (z45)
 	ControlSnapshotAskKind    // A asks B about the snapshot barrier's records (bb5)
 	ControlSnapshotAnswerKind // B's answer
+	ControlEarlierCheckedKind // a node tells A that it looked for earlier data (9d5, 6a)
 
 	ControlPlacementSummaryKind uint16 = 20 // W6 placement counters (q15)
 	ControlPlacementAckKind     uint16 = 23 // W6; 21 and 22 are the transfer messages
@@ -431,6 +432,14 @@ type PlacementSummary []byte
 // nothing about the round.
 type PlacementAck struct {
 	Summary Hash // SHA-256 of the summary's complete control frame
+}
+
+// EarlierDataChecked is control kind 14, from a node to the sequencer A: before
+// the sender installed the header's authority, it read its own journal root and
+// found no data of the authority's volumes from another authority. A node that
+// did not look sends nothing. Rule is the version of what it looked for.
+type EarlierDataChecked struct {
+	Rule uint8 `wire:"min=1,max=1"`
 }
 
 // FormationVote phases.

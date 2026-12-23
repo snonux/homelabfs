@@ -39,6 +39,7 @@ type session struct {
 	sentReady     bool
 	peerReady     bool
 	ready         bool
+	checked       bool // the peer said that it looked for earlier data (peerChecked)
 	// vote is the peer's latest FORMATION_VOTE on this session (W1, z45),
 	// or nil; it ends with the session.
 	vote *record.FormationVote
@@ -216,6 +217,7 @@ func (r *Replication) markLocked(id fsapi.UUID, s *session) error {
 		return err
 	}
 	s.ready = true
+	r.confirmLocked(s)
 	return nil
 }
 
