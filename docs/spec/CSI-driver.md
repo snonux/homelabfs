@@ -2,18 +2,18 @@
 
 > **What:** the CSI services in `internal/csidriver`: capabilities, PV form, codes, recovery.
 > **When:** you change them, or look up a code or what follows an interrupted call.
-> **Sections:** advertised, static PV, error codes (none final while something is
+> **Sections:** advertised, static PV, paths, error codes (none final while something is
 > left), interrupted calls, state directory, guest filter, metrics, tests.
 
 Part of [CSI](CSI.md), whose rules it implements. **Not in use:**
-`internal/csidriver` (Linux only, task `va5`) is a library that no command
-links; `TestNoCommandLinksTheDriver` checks that. It has never spoken to a
+`internal/csidriver` (Linux only, task `va5`) is a library that only the command
+[`homelabfs-csi`](CSI-deployment.md#state-of-the-command) links; `TestNoCommandLinksTheDriver` checks that. It has never spoken to a
 kubelet or a real NFS server, only to stand-ins; `TestDriverWalks` runs it over the
 daemon's real backend, in one process.
 
 It holds the CSI Identity, Controller and Node services. The Node asks its host
 through `csihostapi.Client` ([host API](CSI-host-api.md)) and mounts through
-`internal/nodemount`. A caller must still supply the process, its socket, the
+`internal/nodemount`. The command supplies the process, its socket, the
 certificates and the configuration.
 
 ## What it advertises
@@ -41,12 +41,38 @@ weaker than it says. With it, RWOP is refused.
   `serviceAccount.name`, `ephemeral`), inline ephemeral volumes. Service account
   tokens are not requested, so they are refused too.
 - **Paths** with control characters or over 4,000 bytes are refused before the
-  host is asked.
+  host is asked, and so is every path [outside kubelet's places](#paths).
 - Secrets and publish context in a request are ignored: nothing uses them.
 - Publishing needs `podInfoOnMount: true`; without the pod UID it is refused
   (`pod-info-missing`).
 - A read-only pod mount of a staged RW view is a read-only bind. It is no RO
   view and gives no protection beyond that pod.
+
+## Paths
+
+The caller of the socket is not trusted with the guest's paths: the registrar's
+container has the socket too. `NodeConfig.KubeletDir` is kubelet's root directory. Stage,
+unstage, publish and unpublish take only
+
+- staging paths below `plugins/kubernetes.io/csi/`, where kubelet stages every CSI volume. The
+  rest of `plugins/` is refused: the registrar can write the driver's own directory there;
+- targets of kubelet's own form `pods/<pod UID>/volumes/kubernetes.io~csi/<name>/mount`, with
+  one component for each. For a publish the UID must be the request's `pod.uid`; an
+  unpublish carries none.
+
+The path is checked first and mounted later, by name, so this form is what keeps a pod from
+changing it in between: only kubelet writes on that way
+([what rests on that](../Security.md#pods-and-the-csi-services)). A pod's `emptyDir` also
+lies below `pods/`, and the pod can swap directories there for links.
+
+The way from there to the path's parent must have no symbolic link and cross no other
+mount, or the call answers `INVALID_ARGUMENT` (`staging-path`, `target-path`). The path
+itself is not looked at, because a dead mount there could block.
+
+- **Unpublish removes a directory only if a mount record of this view names it as a target.**
+  Any other one stays, and the call succeeds: kubelet removes its own.
+- `NewNode` fails while a mount that may exist is in no such place: no call could name it
+  to end it. Change the directory only when nothing is mounted.
 
 ## Error codes
 
@@ -56,10 +82,10 @@ before an unknown volume.
 | Case | gRPC code |
 |---|---|
 | RWX; ROX and any RO or subtree view (D8); guest filter rules missing; not staged; a path of another view | `FAILED_PRECONDITION` |
-| RWOP and any other mode; a refused PV field; a missing field | `INVALID_ARGUMENT` |
+| RWOP and any other mode; a refused PV field; a missing field; a path that is [not kubelet's](#paths) | `INVALID_ARGUMENT` |
 | Not ready, claim held elsewhere, an older mount or live superblock, host unreachable | `UNAVAILABLE` |
 | Another call works on the same volume | `ABORTED` |
-| The target is recorded with another pod or mode | `ALREADY_EXISTS` |
+| The target is recorded with another mode | `ALREADY_EXISTS` |
 | Unknown volume or view | `NOT_FOUND` |
 | Host, mount, umount or `statfs` did not end in time | `DEADLINE_EXCEEDED` |
 | `umount-busy`, `intent-write` and unknown errors | `INTERNAL` |
@@ -147,10 +173,22 @@ since that may be the only trace of a claim.
 ## The guest filter check
 
 `guest-filter-missing` ([rule](CSI.md#keeping-pods-off-the-port)) comes from the
-hook `NodeConfig.GuestFilter`, called at the start of every `NodeStageVolume`,
-before the host is asked. It is required: `NewNode` refuses a configuration
-without it. **The real check is not written.** It has to compare the guest's
-rules with the reviewed NFS7 ones, and those are not settled for CSI workers.
+hook `NodeConfig.GuestFilter`, called at the start of every `NodeStageVolume` and
+`NodePublishVolume`, before that call asks the host for anything new. Unpublish and unstage
+do not ask it: they end only what the records name, and an unmount must stay possible
+without the rules. It is required: `NewNode` refuses a configuration
+without it. The command `homelabfs-csi` (`internal/csicommand/filter.go`) finds the
+one interface on the host's network and reads the guest's rules with
+`/usr/sbin/nft -j`. The table `inet homelabfs_csi` must be exactly the
+[specified one](CSI-deployment.md#the-guests-filter-rules), apart from handles and
+counter values, and no other table may have an earlier forward, input, output or
+postrouting chain. `net.ipv4.ip_unprivileged_port_start` must be 1024 or more. A missing
+table, an extra, missing or moved rule, a dormant table, an unknown form of listing, two
+such interfaces, IPv6, or a failing `nft` refuses the call.
+
+It installs nothing, and rules removed later do not end a mount
+([what remains](../Security.md#pods-and-the-csi-services)). No Rocky guest's `nft` has
+been read by it.
 
 ## Metrics
 
@@ -158,7 +196,20 @@ rules with the reviewed NFS7 ones, and those are not settled for CSI workers.
 counters `homelabfs_csi_umount_waits_total`, `…_attempts_total`,
 `…_wait_seconds_total`, `…_overruns_total` and `…_defects_total`, by volume,
 view and outcome. An effort that gave up and ended later counts once for each
-outcome. Nothing serves them yet.
+outcome. They start from zero with each driver. The command adds the gauge
+`homelabfs_csi_credentials_expiry_timestamp_seconds`, the Unix time at which the node's
+certificate or its host's CA ends, whichever is first. The alert
+`HomelabFSCSICredentialsExpire` ([rule file](../ops/alerts/homelabfs.rules.yml), installed
+nowhere) warns 14 days before and pages 2 days before. It cannot fire for a guest whose
+file was never written.
+
+**Off by default in the command**; the [node manifest](CSI-deployment.md#what-the-command-must-provide)
+turns it on. With `--metrics-dir=DIR` the node service writes them to
+`DIR/homelabfs-csi-<worker>.prom`, every 30 s and once when it stops, for the
+textfile collector of node_exporter: there is
+[no listener](Observability.md#exposition-and-listener-gap-10-decision). DIR is on the
+guest, belongs to root and can be written by nobody else, or the driver does not
+start. A write that fails later is logged and stops nothing.
 
 ## Tests
 
@@ -194,8 +245,11 @@ HFS_CSI_SANITY=1 go test -race -run '^TestCSISanity$' -v ./internal/csidriver
 
 csi-sanity gets every volume from `CreateVolume`. The test therefore puts a small
 stand-in before the Controller that returns one static view. The driver has no
-such call and the stand-in does not advertise it. Result of 2026-12-22: 29
-passed, 0 failed, 73 skipped, 1 pending:
+such call and the stand-in does not advertise it. csi-sanity names every target
+`<directory>/target` and has no option for that, so the test gives it kubelet's directory,
+turns `target` into `mount` before the driver sees the request, and lets csi-sanity look at
+the real path (`--csi.checkpathcmd`). The driver itself makes no exception for it. Result of
+2026-12-23: 29 passed, 0 failed, 73 skipped, 1 pending:
 
 | Skipped | Tests | Reason |
 |---|---|---|

@@ -274,10 +274,14 @@ func (b *Backend) doubt(ctx context.Context, err error) {
 	b.next(false)
 }
 
-// withheld is claimState for the current stage, and remembers a stage that gets IO.
+// withheld is claimState for the current stage, and remembers a stage that gets IO. A
+// stage that is not complete or is ending has no mount to wait for: always IO.
 func (b *Backend) withheld(err error) (state nfsfront.ClaimState, denied bool) {
 	state, denied = claimState(err)
-	if cur, ok := b.current(); ok && cur.State == csirecord.Staged && state == nfsfront.ClaimRefused {
+	switch cur, ok := b.current(); {
+	case ok && cur.State != csirecord.Staged:
+		state = nfsfront.ClaimRefused
+	case ok && state == nfsfront.ClaimRefused:
 		b.lost = cur.Generation
 	}
 	return state, denied

@@ -66,7 +66,8 @@ refused; creating one is a separate setup step.
   - The operator may restore the old value only if no other worker has staged
     since: otherwise the old guest could write its old pages over newer data. A
     free claim whose `Highest` is not 0 may show that one has. If in doubt, do not
-    restore it; SIGUSR1 fails the volume for good, and the guest gets IO.
+    restore it; SIGUSR1 fails the volume, and the guest gets IO. That lasts only until
+    the daemon restarts, so do not restore the claim after it either.
 - **Guest reboot.** `rebooted` needs the host's own observation that the old VM
   process ended. The old `s` moves to the claim's `Unproven` list, which keeps every
   other worker out; at 128 entries this worker too. Nothing removes an entry yet:
@@ -87,11 +88,12 @@ refused; creating one is a separate setup step.
 <a id="lost-claim-answers"></a>
 ## What a complete stage answers when its claim is in doubt (yb5)
 
-For a `staged` record with generation `s`, after the host looked at the claim:
+For a `staged` record with generation `s`, after the host looked at the claim (a record in
+another state always gets `NFS3ERR_IO`):
 
 | The claim | Answer | Why |
 |---|---|---|
-| Names `s` with this host's `Store`, `View` and `Boot` | Served | It holds |
+| Names `s` with this host's `Store`, `View` and `Boot` | Served, unless `s` got IO in this daemon's life (below) | It holds |
 | Cannot be read (store unreachable) | A serving export goes on; one that has not checked yet: JUKEBOX | A claim never moves away from a running host |
 | Missing, corrupt, or free with `Highest` below `s` | JUKEBOX | Lost, provisioned again, or an older copy of the store. Nobody else is known to have staged; waiting keeps the guest's unwritten pages while an operator looks |
 | This record store's own, with `Highest` below `s` | JUKEBOX | An older copy of the store; as above |

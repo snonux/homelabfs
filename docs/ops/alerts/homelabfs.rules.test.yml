@@ -382,3 +382,43 @@ tests:
             exp_annotations:
               summary: "Volume v1 on node n1 is BLOCKED"
               description: "The volume refuses work for good; `homelabfs status` shows the wait reason. A held closure pages as HomelabFSOperatorNeeded instead."
+
+  # sb5: the evaluation starts at Unix 0, so a value is what is left then. At 20m
+  # a has over 14 days, b under 14, c under 2, and d ended at 5m.
+  - interval: 1m
+    input_series:
+      - series: 'homelabfs_csi_credentials_expiry_timestamp_seconds{instance="a"}'
+        values: '1210860x20'
+      - series: 'homelabfs_csi_credentials_expiry_timestamp_seconds{instance="b"}'
+        values: '1209540x20'
+      - series: 'homelabfs_csi_credentials_expiry_timestamp_seconds{instance="c"}'
+        values: '172740x20'
+      - series: 'homelabfs_csi_credentials_expiry_timestamp_seconds{instance="d"}'
+        values: '300x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: HomelabFSCSICredentialsExpire
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: HomelabFSCSICredentialsExpire
+        exp_alerts:
+          - exp_labels: {severity: warn, instance: b}
+            exp_annotations:
+              summary: "The CSI credentials on b end in less than 14 days"
+              description: "Replace the files of --credentials, then restart the node service's pod: they are read once, at the start."
+          - exp_labels: {severity: warn, instance: c}
+            exp_annotations:
+              summary: "The CSI credentials on c end in less than 14 days"
+              description: "Replace the files of --credentials, then restart the node service's pod: they are read once, at the start."
+          - exp_labels: {severity: warn, instance: d}
+            exp_annotations:
+              summary: "The CSI credentials on d end in less than 14 days"
+              description: "Replace the files of --credentials, then restart the node service's pod: they are read once, at the start."
+          - exp_labels: {severity: page, instance: c}
+            exp_annotations:
+              summary: "The CSI credentials on c end in less than 2 days or have expired"
+              description: "Once they have expired no volume can be mounted or unmounted there. Replace the files of --credentials, then restart the node service's pod."
+          - exp_labels: {severity: page, instance: d}
+            exp_annotations:
+              summary: "The CSI credentials on d end in less than 2 days or have expired"
+              description: "Once they have expired no volume can be mounted or unmounted there. Replace the files of --credentials, then restart the node service's pod."
