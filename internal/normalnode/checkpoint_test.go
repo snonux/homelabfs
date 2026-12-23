@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"slices"
@@ -36,6 +37,11 @@ func (h readHook) Open(ctx context.Context, name string, flag int, mode fs.FileM
 	}
 	return h.Backend.Open(ctx, name, flag, mode)
 }
+
+// unlocked lets a test look into a store that a producer has open.
+type unlocked struct{ *vfs.Simulator }
+
+func (unlocked) LockDir(context.Context, string) (io.Closer, error) { return io.NopCloser(nil), nil }
 
 // rollingJournals are SegmentJournals whose instances seal every three frames.
 type rollingJournals struct{ SegmentJournals }
@@ -92,6 +98,11 @@ func newCheckpointWorld(t *testing.T) *checkpointWorld {
 // producer starts over with a new producer, as a restart does.
 func (c *checkpointWorld) producer() {
 	c.w.t.Helper()
+	if c.p != nil && c.p.store != nil {
+		if err := c.p.store.Close(); err != nil {
+			c.w.t.Fatal(err)
+		}
+	}
 	p, err := newCheckpointer(c.a, CheckpointOptions{Backend: c.disk, Drain: 50 * time.Millisecond,
 		Promise: func(context.Context, record.NormalAuthority) (*record.NormalRef, error) { return nil, nil },
 		Streams: func(context.Context, record.NormalAuthority) ([]CheckpointStream, error) {
@@ -130,7 +141,7 @@ func (c *checkpointWorld) pass() {
 func (c *checkpointWorld) current(why string) (m record.ClosureCheckpoint, ok bool) {
 	t := c.w.t
 	t.Helper()
-	s, err := closurestore.Open(t.Context(), c.disk.Simulator, c.in.Authority.Cluster, c.id)
+	s, err := closurestore.Open(t.Context(), unlocked{c.disk.Simulator}, c.in.Authority.Cluster, c.id)
 	if err != nil {
 		t.Fatalf("%s: %v", why, err)
 	}
@@ -378,8 +389,12 @@ func TestCheckpointDrainIsBounded(t *testing.T) {
 	c := newCheckpointWorld(t)
 	c.create("one", "two")
 	c.wantRefused("outstanding", false)
+	start := time.Now()
 	if err := c.p.pass(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("captured over an outstanding grant: %v", err)
+	}
+	if d := time.Since(start); d > 15*time.Second { // Drain is 50 ms
+		t.Fatalf("the pass drained for %v", d)
 	}
 	if _, ok := c.current("not drained"); ok {
 		t.Fatal("published")
@@ -464,6 +479,9 @@ func TestCheckpointRefusesAnotherLineage(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := s.Publish(t.Context(), m, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
 	c.disk.Simulator = other
@@ -584,7 +602,7 @@ func (c *checkpointWorld) trim(archived bool) (record.OriginStream, uint64) {
 	src := n.r.roles.origin.source.source.(*segment.OriginSource)
 	stream := originStream(c.in.Authority, n.launch.Node, n.r.roles.cfg.Journal)
 	through, end := src.Instances()[0].Last, nextSeq(src)-1
-	s, err := closurestore.Open(ctx, c.disk.Simulator, c.in.Authority.Cluster, c.id)
+	s, err := closurestore.Open(ctx, unlocked{c.disk.Simulator}, c.in.Authority.Cluster, c.id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -643,7 +661,7 @@ func TestCheckpointAfterATrim(t *testing.T) {
 		if m.Sources[i].Anchor != 1 || slices.ContainsFunc(m.Archive, func(a record.ArchiveRef) bool { return a.Stream == stream && a.First <= through }) {
 			t.Fatalf("source %+v, archive %+v", m.Sources[i], m.Archive)
 		}
-		s, err := closurestore.Open(t.Context(), c.disk.Simulator, c.in.Authority.Cluster, c.id)
+		s, err := closurestore.Open(t.Context(), unlocked{c.disk.Simulator}, c.in.Authority.Cluster, c.id)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -914,4 +932,119 @@ func TestCheckpointAdmissionBound(t *testing.T) {
 			t.Fatal("opened again after the capture")
 		}
 	})
+}
+
+// The bound holds where the capture uses it: with the stream lock taken right
+// after the drain, admission opens although the capture hangs, and what comes
+// after the lock publishes nothing.
+func TestCheckpointHangAfterTheDrainOpensAdmission(t *testing.T) {
+	c := newCheckpointWorld(t)
+	c.create("one", "two")
+	cl, err := c.a.roles.closureFor(c.a.hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked := make(chan struct{})
+	c.p.drained = func() { cl.serial.mu.Lock(); close(locked) }
+	passed := make(chan error, 1)
+	go func() { passed <- c.p.pass(t.Context()) }()
+	<-locked
+	for deadline := time.Now().Add(gcWait); c.a.snapshot.held(holdCheckpoint); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Error("admission stays closed while the capture hangs")
+			break
+		}
+	}
+	cl.serial.mu.Unlock()
+	if err := <-passed; err == nil || !strings.Contains(err.Error(), "outside a closed") {
+		t.Fatalf("captured at an open gate: %v", err)
+	}
+	if _, ok := c.current("hung"); ok {
+		t.Fatal("published")
+	}
+	c.p.drained = nil
+	c.pass()
+}
+
+// The gate may open between the cut and the copy of the view. A request can
+// have reserved something in the view by then, so the copy is not used.
+func TestCheckpointViewNeedsTheClosedGate(t *testing.T) {
+	c := newCheckpointWorld(t)
+	c.create("one", "two")
+	cl, err := c.a.roles.closureFor(c.a.hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, _ := cl.published.Newest()
+	for _, owner := range []string{holdCheckpoint, holdBarrier} {
+		e, err := c.p.prepare(t.Context(), c.in.Authority, c.in.Generation, owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		other := map[string]string{holdCheckpoint: holdBarrier, holdBarrier: holdCheckpoint}[owner]
+		c.a.snapshot.hold(other) // not this capture's
+		if _, err := e.Streams(t.Context(), SnapshotCut{Cut: k}); err == nil || !strings.Contains(err.Error(), "opened") {
+			t.Errorf("%s: the view was taken at an open gate: %v", owner, err)
+		}
+		c.a.snapshot.end(other)
+		c.a.snapshot.hold(owner)
+		if _, err := e.Streams(t.Context(), SnapshotCut{Cut: k}); err != nil {
+			t.Errorf("%s: %v", owner, err)
+		}
+		c.a.snapshot.end(owner)
+	}
+}
+
+// The observation shows an install that waits for a capture on a hung disk.
+func TestCheckpointObservationShowsWaitingChanges(t *testing.T) {
+	c := newCheckpointWorld(t)
+	c.create("one", "two")
+	n := &Node{repl: c.a, checkpoints: c.p}
+	entered, hung := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	step := func(string) error { once.Do(func() { close(entered); <-hung }); return nil }
+	c.disk.step.Store(&step)
+	passed := make(chan error, 1)
+	go func() { passed <- c.p.pass(t.Context()) }()
+	<-entered
+	if o, _ := n.CheckpointObservation(); o.ChangesWaiting != 0 {
+		t.Errorf("%d changes wait before any began", o.ChangesWaiting)
+	}
+	installed := make(chan error, 1)
+	go func() { installed <- c.a.Install(c.in.Authority) }()
+	waitChange(t, c.a)
+	if o, _ := n.CheckpointObservation(); o.ChangesWaiting != 1 {
+		t.Errorf("%d changes wait, want 1", o.ChangesWaiting)
+	}
+	close(hung)
+	if err := <-passed; !errors.Is(err, errAuthorityChange) {
+		t.Error(err)
+	}
+	if err := <-installed; err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := n.CheckpointObservation(); o.ChangesWaiting != 0 {
+		t.Errorf("%d changes still wait", o.ChangesWaiting)
+	}
+}
+
+// The producer has its store to itself until Close.
+func TestCheckpointCloseGivesTheStoreBack(t *testing.T) {
+	c := newCheckpointWorld(t)
+	c.create("one", "two")
+	c.pass()
+	if _, err := closurestore.Open(t.Context(), c.disk, c.in.Authority.Cluster, c.id); !errors.Is(err, vfs.ErrLocked) {
+		t.Fatalf("a second store: %v", err)
+	}
+	close(c.p.done) // no loop runs here
+	if err := c.p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := closurestore.Open(t.Context(), c.disk, c.in.Authority.Cluster, c.id)
+	if err != nil {
+		t.Fatalf("after Close: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
 }

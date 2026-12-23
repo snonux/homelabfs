@@ -204,11 +204,22 @@ func (f *fixture) openSource() {
 
 func (f *fixture) open() {
 	f.t.Helper()
-	s, err := Open(f.t.Context(), f.w, id(1), id(9))
+	s, err := f.reopen()
 	if err != nil {
 		f.t.Fatal(err)
 	}
 	f.s = s
+}
+
+// reopen closes the fixture's store and opens its directory again.
+func (f *fixture) reopen() (*Store, error) {
+	f.t.Helper()
+	if f.s != nil {
+		if err := f.s.Close(); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	return Open(f.t.Context(), f.w, id(1), id(9))
 }
 
 func (f *fixture) last() uint64 {
@@ -398,7 +409,7 @@ func TestOpenFailureAtEveryStep(t *testing.T) {
 			}
 			return nil
 		}
-		s, err := Open(t.Context(), f.w, id(1), id(9))
+		s, err := f.reopen()
 		f.w.step = nil
 		if seen <= k {
 			if err != nil || k < 7 {
@@ -508,7 +519,8 @@ func (f *fixture) overwrite(name string, data []byte) {
 // A pointer that is valid in itself but of another closure, or that gives
 // another manifest length, is refused.
 func TestPointerIdentity(t *testing.T) {
-	for name, edit := range map[string]func(*pointer){"cluster": func(p *pointer) { p.cluster = id(7) }, "closure": func(p *pointer) { p.closure = id(7) }, "length": func(p *pointer) { p.length++ }} {
+	for name, edit := range map[string]func(*pointer){"cluster": func(p *pointer) { p.cluster = id(7) }, "closure": func(p *pointer) { p.closure = id(7) }, "length": func(p *pointer) { p.length++ },
+		"length of nothing": func(p *pointer) { p.digest = record.Hash{} }} {
 		f := newFixture(t, vfs.Config{}, 7)
 		if err := f.checkpoint(t.Context()); err != nil {
 			t.Fatal(err)
@@ -523,7 +535,7 @@ func TestPointerIdentity(t *testing.T) {
 		}
 		edit(&p)
 		f.overwrite(pointerName, p.encode())
-		if _, err := Open(t.Context(), f.w, id(1), id(9)); !errors.Is(err, ErrCorrupt) {
+		if _, err := f.reopen(); !errors.Is(err, ErrCorrupt) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -541,8 +553,105 @@ func TestLostPointerIsNotANewStore(t *testing.T) {
 	if err := f.w.Unlink(t.Context(), f.s.dir+"/"+pointerName); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Open(t.Context(), f.w, id(1), id(9)); !errors.Is(err, ErrCorrupt) {
+	if _, err := f.reopen(); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("a lost pointer: %v", err)
+	}
+}
+
+// The pointer of an empty store is durable when Open returns: nothing may be
+// stored before it is.
+func TestCreateIsDurable(t *testing.T) {
+	w := newWitness(t, vfs.Config{})
+	s, err := Open(t.Context(), w, id(1), id(9))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Crash()
+	if _, err := w.Stat(t.Context(), s.dir+"/"+pointerName); err != nil {
+		t.Fatalf("after a crash: %v", err)
+	}
+}
+
+// A directory has one open store, also beside another process or root. A
+// closed store stores nothing, and a failed open or a crash keeps no lock.
+func TestOneStorePerDirectory(t *testing.T) {
+	dir := t.TempDir()
+	var roots [2]*vfs.OS
+	for i := range roots {
+		root, err := vfs.NewOS(t.Context(), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = root.Close() })
+		roots[i] = root
+	}
+	first, err := Open(t.Context(), roots[0], id(1), id(9))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, root := range roots {
+		if _, err := Open(t.Context(), root, id(1), id(9)); !errors.Is(err, vfs.ErrLocked) {
+			t.Fatalf("root %d: a second store: %v", i, err)
+		}
+	}
+	if s, err := Open(t.Context(), roots[1], id(1), id(10)); err != nil {
+		t.Fatalf("another closure: %v", err)
+	} else if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Put(t.Context(), []byte("open")); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(first.Close(), first.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Put(t.Context(), []byte("closed")); err == nil {
+		t.Error("a closed store stores")
+	}
+	second, err := Open(t.Context(), roots[1], id(1), id(9))
+	if err != nil {
+		t.Fatalf("after Close: %v", err)
+	}
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	f := newFixture(t, vfs.Config{}, 7)
+	f.w.Crash()
+	if f.s, err = Open(t.Context(), f.w, id(1), id(9)); err != nil {
+		t.Fatalf("after a crash: %v", err)
+	}
+	f.overwrite(pointerName, []byte("damaged"))
+	for range 2 {
+		if _, err := f.reopen(); !errors.Is(err, ErrCorrupt) {
+			t.Fatalf("a failed open: %v", err)
+		}
+	}
+}
+
+// A directory of the store that group or others can write is not private.
+func TestWritableDirectoryIsRefused(t *testing.T) {
+	path := []string{Root, id(1).String(), id(9).String()}
+	for at := range path {
+		for mode, ok := range map[fs.FileMode]bool{0o777: false, 0o720: false, 0o702: false, 0o755: true, 0o700: true} {
+			w := newWitness(t, vfs.Config{})
+			for i := range path[:at+1] {
+				m := fs.FileMode(0o700)
+				if i == at {
+					m = mode
+				}
+				if err := w.Mkdir(t.Context(), strings.Join(path[:i+1], "/"), m); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err := Open(t.Context(), w, id(1), id(9))
+			if ok != (err == nil) || !ok && !errors.Is(err, ErrCorrupt) {
+				t.Errorf("%s with mode %o: %v", path[at], mode, err)
+			}
+			if _, err := w.Stat(t.Context(), strings.Join(path, "/")+"/"+pointerName); ok != (err == nil) {
+				t.Errorf("%s with mode %o: the pointer: %v", path[at], mode, err)
+			}
+		}
 	}
 }
 
@@ -621,7 +730,7 @@ func TestForeignFilesFailClosed(t *testing.T) {
 		}
 		c, _, _ := f.s.Current()
 		edit(f, c)
-		if _, err := Open(t.Context(), f.w, id(1), id(9)); !errors.Is(err, ErrCorrupt) {
+		if _, err := f.reopen(); !errors.Is(err, ErrCorrupt) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -677,7 +786,7 @@ func TestDamageFailsClosed(t *testing.T) {
 			}
 			cur, _, _ := f.s.Current()
 			f.overwrite(file, c.edit(raw))
-			s, err := Open(t.Context(), f.w, id(1), id(9))
+			s, err := f.reopen()
 			if c.open {
 				if !errors.Is(err, ErrCorrupt) {
 					t.Fatalf("opened: %v", err)
@@ -708,7 +817,7 @@ func TestDamageFailsClosed(t *testing.T) {
 			if err := f.w.Unlink(t.Context(), f.s.dir+"/"+[]string{p, m, b, a}[i]); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := Open(t.Context(), f.w, id(1), id(9)); !errors.Is(err, ErrCorrupt) {
+			if _, err := f.reopen(); !errors.Is(err, ErrCorrupt) {
 				t.Fatalf("file %d: %v", i, err)
 			}
 		}

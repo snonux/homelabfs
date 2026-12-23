@@ -16,8 +16,14 @@ daemon command starts it.
 ## The store
 
 `closurestore.Open` owns `closure-v3/<cluster>/<closure>/` on the node's private
-storage root, beside `origin-v3/` and `replica-v3/`. One process has it open
-once. It holds:
+storage root, beside `origin-v3/` and `replica-v3/`. **One store per directory:**
+`Open` takes an exclusive lock on the directory (`vfs.Locker`; `flock` on a real
+disk) and keeps it until `Close`. A second open, in this process or another one,
+fails with `vfs.ErrLocked` and touches no file of the store. The lock ends with
+the process, so a crash leaves none behind. It is advisory: it stops another
+store, not another program. So a directory on the path (`closure-v3`, the
+cluster's, the closure's) that group or others can write is refused with
+`ErrCorrupt`; its mode is not repaired. The directory holds:
 
 | Name | Content |
 | --- | --- |
@@ -167,6 +173,8 @@ capture:
 3. Closes the closure gate of the snapshot barrier (`snapshot_gate.go`; there is
    no second gate) under its own hold, drains, and takes K, the end of A's own
    stream and the view's state at K. Then it opens the gate.
+   The gate is asked again after the view's state is copied: if it opened
+   meanwhile, the copy may hold a later request's reservation and is refused.
 4. Reads A's own stream up to that end and the other origins' durable copies,
    writes the baseline, and lets `closure.Capture` map and verify all of it.
 5. Publishes. The last question before the pointer moves is whether the install
@@ -174,13 +182,22 @@ capture:
    closed the authority. The same question comes before step 2, so a closed
    authority writes nothing.
 
-**How long admission is closed.** The loop reads and writes no checkpoint or
-journal file with the gate closed. It takes three values from memory; not even
-the tail of A's stream is read then, because frames below the noted end never
-change and the lease excludes a trim. In all, one pass keeps admission closed for
+**How long admission is closed.** The capture itself reads and writes no
+checkpoint or journal file with the gate closed. It takes three values from
+memory; not even the tail of A's stream is read then, because frames below the
+noted end never change and the lease excludes a trim. This is about what the
+capture adds: during the drain A still finishes accepted work, and appends and
+syncs its frames as ever. In all, one pass keeps admission closed for
 at most `Drain` (2 s), counted from the hold: work that does not drain ends the
 pass, and a timer opens the gate if anything else hangs. A capture that finds
 the gate open, or the view past K, refuses; the loop retries.
+
+**A slow read of A's own journal.** The capture reads A's stream while A appends
+to it. `OriginSource` used to hold its mutex over each file read, so a read that
+hung stopped every write. Now it holds the mutex only to look up the verified
+bounds: a frame inside them never changes. A read that meets a trim returns the
+exact bytes or an error, as before between the unlink and the reopen. What can
+still hang is under "Not done", 9.
 
 **This holds for the loop only.** The barrier holds its own gate around its whole
 capture. The wait for the lease, archive, reads, baseline and publication then
@@ -203,7 +220,8 @@ the inventory no longer lists, refuses the capture.
 - **Another authority.** A checkpoint of another authority is not succeeded:
   nothing shows that A's view, which starts at its committed baseline, continues
   it. After a transition the producer reports that and publishes nothing.
-- After `ErrUncertain` the next capture opens the store again.
+- After `ErrUncertain` the next capture closes the store and opens it again.
+  Between captures the producer keeps it open, and so locked, until its `Close`.
 - **Close** cancels the loop's and the barrier's capture, waits for both, and
   refuses later ones. A disk that hangs keeps it waiting, as it keeps an install
   waiting: `CheckpointObservation.ChangesWaiting` shows those, and the
@@ -229,9 +247,11 @@ Safest defaults, taken without a question (AGENTS.md):
 
 `Checkpoints` is nil: no store, goroutine or hold exists. No configuration key and
 no `daemoncli` code sets it. New code in shared packages is
-`OriginSource.SealedInstance`, `segment.VerifySealedInstance` and
-`logicalview.Store.CheckpointState`, which nothing else calls. The gate's owner is
-a parameter now; the barrier's is unchanged.
+`OriginSource.SealedInstance`, `segment.VerifySealedInstance`,
+`logicalview.Store.CheckpointState` and `vfs.Locker`, which nothing else calls. The
+gate's owner is a parameter now; the barrier's is unchanged. One change is not
+behind the switch: `OriginSource` reads (`Read`, `Cursor`, `Next`) no longer hold
+its mutex over the file. They return the same bytes and errors.
 
 ## Tests
 
@@ -240,10 +260,12 @@ a parameter now; the barrier's is unchanged.
   publication, live and with a crash, three data-loss and two name-loss modes),
   `TestOpenFailureAtEveryStep`, `TestPublishCanceledAtEveryStep`, refusals and
   damage. Its backend tracks durability itself and fails when the pointer moves
-  before every earlier name is durable.
+  before every earlier name is durable. `TestOneStorePerDirectory` runs on a real
+  disk with two roots.
 - `archive_test.go`: coverage, reuse, the chain after a trim, the cut, the
   format, and that `receiver.NewStageHolder` (E5) accepts the artifacts.
-- `internal/journal/segment/origin_source_instance_test.go`.
+- `internal/journal/segment/origin_source_instance_test.go`;
+  `origin_source_hang_test.go`: an append goes on while a read hangs.
 - `internal/checkpoint/baseline/baseline_test.go`: round trip, every single
   changed byte, every manifest field, consistent but wrong sections.
 - `internal/logicalview/checkpoint_test.go`: a view restored from the artifact
@@ -277,23 +299,37 @@ a parameter now; the barrier's is unchanged.
 5. Removing superseded checkpoints and temporary files.
 6. The cost of `VerifyArchive` on a long chain: a retention pass that waits for
    a discharge repeats it.
-7. **BUSY during a capture (decide before wiring; review N2).** While the gate is
-   closed a request is answered with a final `BUSY`. No origin resubmits it, and
-   the NFS front end maps it to an I/O error. So each capturing pass can fail
-   guest writes. The options:
-   - *a. Wait at admission (recommended).* A new submission waits for the
-     producer's own hold, which `Drain` bounds, and is answered `BUSY` only when
-     that bound or its own context ends, or when a barrier or an install holds the
-     gate. It changes one place, the refusal in `Replication.Request`. The wait
-     must be outside the stream lock, or the drain could not finish.
-   - *b. Resubmit at the origin.* The origin takes `BUSY` as "not admitted" and
-     sends the request again under a new operation. This also covers the barrier,
-     but it needs a consumer of `RequestReply` and a proof that the first
-     operation can never be admitted.
-   - *c. Accept BUSY.* Only for a lab run without guest writes.
+7. **Where a guest's write waits during a capture (required before wiring; review
+   N2, decided 2026-12-23).** While the gate is closed a request is answered with
+   a final `BUSY`. No origin resubmits it, and the NFS front end maps it to an I/O
+   error, so each capturing pass can fail guest writes. The decision:
+   - **Nothing waits in `Replication.Request` or on `SessionCarrier`'s worker.**
+     An earlier draft of this item recommended a wait in `Request`. That is unsafe,
+     as the reviewer's experiment shows (drain bound 500 ms, one granted request,
+     then a second request, then the evidence of the first). As the code is, the
+     drain is done after 36 ms and the second request gets `BUSY`. With a wait in
+     `Request` the drain fails at its bound, after 501 ms: `SessionCarrier.run` is
+     one worker for all sessions, and the waiting request holds back the DATA and
+     DURABLE messages that the drain needs. The pass publishes nothing, and under
+     load no pass ever might.
+   - **A guest's write waits, if at all, at the frontend's side**, before the
+     request enters the carrier: outside the stream lock and the one worker. The
+     wait is bounded by `Drain`; then the write gets `BUSY`.
+   - **Until that place is built, `BUSY` at once stays**, and the producer stays
+     unwired.
 
-   The default until then: the producer stays unwired.
+   What that place must keep (the reviewer's conditions): a bounded queue, `BUSY`
+   when it is full, and the order per origin; one deadline per request, counted
+   from its arrival and not extended by a later pass; after the wait the whole
+   admission again from its start inside `Sequence` (session, authority, holds,
+   `InUse`), where a hold of the barrier or an install means `BUSY`; and an ended
+   session, `Close` and an install release the requests that wait.
 8. Limits left from the review of slices 1 to 3: more than 4096 new slots between
    two checkpoints fit no manifest (N5), a copy rebuilt with other instance
    bounds does not match its archive (N6), a damaged archive artifact is not
    written again (N7), and failed attempts leave files behind (N12, with 5).
+9. **A hung open of a journal file still stops writes** (review 2, point 2). Reads
+   hold no lock of `OriginSource` any more, but `vfs.OS` holds its one namespace
+   mutex over each `open`, `rename` and directory sync. A disk that hangs in one of
+   those holds back the next append's `open`. Changing that touches every user of
+   `vfs.OS` and is no small change.

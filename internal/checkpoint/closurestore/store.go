@@ -15,10 +15,15 @@ import (
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// Backend is the private storage root the store shares with the journals.
-type Backend = segment.Backend
+// Backend is the private storage root the store shares with the journals. Its
+// lock keeps a second store out of a directory, in another process too.
+type Backend interface {
+	segment.Backend
+	vfs.Locker
+}
 
 var (
 	// ErrCorrupt marks a present file that does not verify, or one that a
@@ -29,6 +34,8 @@ var (
 	ErrUncertain = errors.New("closure store: uncertain publication")
 	// ErrRefused marks a manifest that may not become current.
 	ErrRefused = errors.New("closure store: publication refused")
+
+	errClosed = errors.New("closure store: closed")
 )
 
 // Root holds every closure's directory, beside origin-v3 and replica-v3.
@@ -42,16 +49,31 @@ const (
 	tempPrefix  = "tmp-"
 )
 
-// Store is the only user of its directory while it is open.
+// Store is the only user of its directory from Open to Close: it holds the
+// directory's lock.
 type Store struct {
 	mu               sync.Mutex
 	b                Backend
+	lock             io.Closer // nil once closed
 	dir              string
 	cluster, closure record.UUID
 	current          *Checkpoint
 	durable          map[record.ArtifactRef]bool // known durable in this lifetime
 	archived         map[archiveKey]record.ArchiveRef
 	err              error
+}
+
+// Close gives the directory back to a later Open; every other call fails from
+// then on. It writes nothing, also after ErrUncertain.
+func (s *Store) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lock == nil {
+		return nil
+	}
+	lock := s.lock
+	s.lock, s.err = nil, errClosed
+	return lock.Close()
 }
 
 // Checkpoint is one published manifest with its digest D and exact object.
@@ -63,8 +85,9 @@ type Checkpoint struct {
 
 // Open opens or creates the store of one closure. It syncs the directory
 // before it reads a name: one it finds may come from a rename that an earlier
-// lifetime never made durable. The bytes behind a name always were.
-func Open(ctx context.Context, b Backend, cluster, closure record.UUID) (*Store, error) {
+// lifetime never made durable. The bytes behind a name always were. While
+// another store of the directory is open it fails with vfs.ErrLocked.
+func Open(ctx context.Context, b Backend, cluster, closure record.UUID) (_ *Store, retErr error) {
 	if b == nil || cluster == (record.UUID{}) || closure == (record.UUID{}) {
 		return nil, errors.New("closure store: incomplete identity")
 	}
@@ -72,10 +95,19 @@ func Open(ctx context.Context, b Backend, cluster, closure record.UUID) (*Store,
 	if err != nil {
 		return nil, err
 	}
+	lock, err := b.LockDir(ctx, dir)
+	if err != nil {
+		return nil, fmt.Errorf("closure store: %w", err)
+	}
+	defer func() {
+		if retErr != nil {
+			retErr = errors.Join(retErr, lock.Close())
+		}
+	}()
 	if err := b.SyncDir(ctx, dir); err != nil {
 		return nil, err
 	}
-	s := &Store{b: b, dir: dir, cluster: cluster, closure: closure, durable: map[record.ArtifactRef]bool{}, archived: map[archiveKey]record.ArchiveRef{}}
+	s := &Store{b: b, lock: lock, dir: dir, cluster: cluster, closure: closure, durable: map[record.ArtifactRef]bool{}, archived: map[archiveKey]record.ArchiveRef{}}
 	raw, err := s.read(ctx, pointerName, pointerSize, pointerSize)
 	if errors.Is(err, fs.ErrNotExist) {
 		if err := s.create(ctx); err != nil {

@@ -104,6 +104,7 @@ type checkpointer struct {
 	cancel    context.CancelFunc
 	done      chan struct{} // the loop returned
 	closeOnce sync.Once
+	drained   func() // tests only: the gate is closed and drained
 
 	// The authority lease guards these: every capture holds it.
 	store *closurestore.Store
@@ -171,7 +172,7 @@ func (p *checkpointer) run(ctx context.Context) {
 // Close cancels the captures in flight, the barrier's included, refuses new
 // ones and waits. A publication stops before its next rename, never between a
 // rename and its sync.
-func (p *checkpointer) Close() error {
+func (p *checkpointer) Close() (err error) {
 	p.closeOnce.Do(func() {
 		p.mu.Lock()
 		p.closed = true
@@ -180,8 +181,9 @@ func (p *checkpointer) Close() error {
 		<-p.done
 		p.captures.Wait()
 		p.r.StopSnapshots()
+		err = p.closeStore()
 	})
-	return nil
+	return err
 }
 
 // CheckpointObservation returns the producer's state; false when it is off
@@ -224,7 +226,7 @@ func (c checkpointCapturer) Capture(ctx context.Context, id record.UUID) (out ba
 		if !ok || generation != c.generation || a.Closure != id {
 			return ErrSnapshotAuthority
 		}
-		e, err := c.p.prepare(ctx, a, generation)
+		e, err := c.p.prepare(ctx, a, generation, holdBarrier)
 		if err != nil {
 			return err
 		}
@@ -287,7 +289,7 @@ func (p *checkpointer) pass(ctx context.Context) error {
 		if !ok {
 			return errCheckpointIdle
 		}
-		e, err := p.prepare(ctx, a, generation)
+		e, err := p.prepare(ctx, a, generation, holdCheckpoint)
 		if err != nil {
 			return err
 		}
@@ -316,6 +318,9 @@ func (p *checkpointer) capture(ctx context.Context, e *checkpointEvidence) error
 	if err := gate.drain(drain, e.a.Closure); err != nil {
 		return err
 	}
+	if p.drained != nil {
+		p.drained()
+	}
 	_, err := p.r.capturer(gate, e).Capture(ctx, e.a.Closure)
 	return err
 }
@@ -337,13 +342,26 @@ func (p *checkpointer) open(ctx context.Context, a record.NormalAuthority) (*clo
 			return p.store, nil
 		}
 	}
+	if err := p.closeStore(); err != nil {
+		return nil, err
+	}
 	s, err := closurestore.Open(ctx, p.o.Backend, a.Cluster, a.Closure)
 	if err != nil {
-		p.store = nil
 		return nil, err
 	}
 	p.store, p.of = s, of
 	return s, nil
+}
+
+// closeStore gives the store's directory back. The caller holds the authority
+// lease, or is Close after the last capture.
+func (p *checkpointer) closeStore() error {
+	if p.store == nil {
+		return nil
+	}
+	s := p.store
+	p.store = nil
+	return s.Close()
 }
 
 // checkpointEvidence is one capture's SnapshotEvidence.
@@ -351,6 +369,7 @@ type checkpointEvidence struct {
 	p          *checkpointer
 	a          record.NormalAuthority
 	generation uint64
+	hold       string // whose hold closes the gate
 	store      *closurestore.Store
 	current    *closurestore.Checkpoint
 	own        CheckpointStream
@@ -363,7 +382,7 @@ type checkpointEvidence struct {
 // prepare opens the store, checks the inventory and archives what is sealed.
 // It runs before K is read, so an archive never passes the view's end; what is
 // sealed meanwhile is the next checkpoint's.
-func (p *checkpointer) prepare(ctx context.Context, a record.NormalAuthority, generation uint64) (*checkpointEvidence, error) {
+func (p *checkpointer) prepare(ctx context.Context, a record.NormalAuthority, generation uint64, hold string) (*checkpointEvidence, error) {
 	if err := p.r.SnapshotCurrent(generation); err != nil {
 		return nil, err // a promise closes an authority that stays installed
 	}
@@ -371,7 +390,7 @@ func (p *checkpointer) prepare(ctx context.Context, a record.NormalAuthority, ge
 	if err != nil {
 		return nil, err
 	}
-	e := &checkpointEvidence{p: p, a: a, generation: generation, captured: func() {}}
+	e := &checkpointEvidence{p: p, a: a, generation: generation, hold: hold, captured: func() {}}
 	if e.store, err = p.open(ctx, a); err != nil {
 		return nil, err
 	}
@@ -448,8 +467,9 @@ func (e *checkpointEvidence) useful(k record.SelectedRef) bool {
 		slices.ContainsFunc(e.archive, func(a record.ArchiveRef) bool { return !slices.Contains(m.Archive, a) })
 }
 
-// Streams takes the view's state at the closed gate, then reads the others'
-// durable copies, which only grow.
+// Streams takes the view's state and asks afterwards whether the gate was still
+// closed: at an open one a request may have changed the view meanwhile. Then it
+// opens the gate and reads the others' durable copies, which only grow.
 func (e *checkpointEvidence) Streams(ctx context.Context, cut SnapshotCut) ([]ckpt.Stream, error) {
 	cl, err := e.p.r.snapshotClosure(e.generation, e.a.Closure)
 	if err != nil {
@@ -457,6 +477,9 @@ func (e *checkpointEvidence) Streams(ctx context.Context, cut SnapshotCut) ([]ck
 	}
 	if e.state, err = cl.view.CheckpointState(ctx, cut.Cut); err != nil {
 		return nil, fmt.Errorf("normalnode: A's view at the cut: %w", err)
+	}
+	if !e.p.r.snapshot.held(e.hold) {
+		return nil, errors.New("normalnode: the gate opened before A's view was taken")
 	}
 	e.captured()
 	left := maxSnapshotOwnBytes

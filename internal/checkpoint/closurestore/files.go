@@ -123,7 +123,8 @@ func (s *Store) read(ctx context.Context, name string, lo, hi int64) (_ []byte, 
 func private(i vfs.Info) bool { return i.Mode == 0o600 && i.Links == 1 }
 
 // makeDirectory creates dir's components as private directories and makes
-// each name durable, also one that an earlier lifetime created.
+// each name durable, also one that an earlier lifetime created. One that group
+// or others can write is refused: they could replace any file in it.
 func makeDirectory(ctx context.Context, b Backend, components ...string) (string, error) {
 	parent := "."
 	for _, c := range components {
@@ -133,6 +134,13 @@ func makeDirectory(ctx context.Context, b Backend, components ...string) (string
 		}
 		if err := b.Mkdir(ctx, dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 			return "", err
+		}
+		i, err := b.Stat(ctx, dir)
+		if err != nil {
+			return "", err
+		}
+		if i.Mode.Perm()&0o022 != 0 {
+			return "", fmt.Errorf("%w: directory %s has mode %o", ErrCorrupt, dir, i.Mode.Perm())
 		}
 		if err := b.SyncDir(ctx, parent); err != nil {
 			return "", err

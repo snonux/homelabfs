@@ -57,6 +57,7 @@ type Simulator struct {
 	generation uint64
 	namespace  []namespaceChange
 	lastChange map[int]int
+	locks      map[int]*memLock
 }
 
 type memNode struct {
@@ -269,6 +270,7 @@ func (s *Simulator) Crash() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.generation++
+	clear(s.locks)
 	// Slice order makes PRNG consumption independent of Go map iteration.
 	for _, node := range s.nodes {
 		if node == nil {
