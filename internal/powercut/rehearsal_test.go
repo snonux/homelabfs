@@ -1,6 +1,7 @@
 package powercut
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -29,6 +31,30 @@ func TestMain(m *testing.M) {
 	}
 	fmt.Fprintln(os.Stderr, err)
 	os.Exit(1)
+}
+
+// forks keeps the start of a program apart from a verification in this process.
+// A child has every open file until its exec, also the lock of a volume that is
+// closed meanwhile, and the next start of that volume would find it in use. In the
+// lab a process that opens volumes starts no program.
+var forks sync.RWMutex
+
+func start(cmd *exec.Cmd) error {
+	forks.Lock()
+	defer forks.Unlock()
+	return cmd.Start()
+}
+
+// output runs a program and returns what it wrote.
+func output(name string, args ...string) (string, error) {
+	var b bytes.Buffer
+	cmd := exec.Command(name, args...)
+	cmd.Stdout, cmd.Stderr = &b, &b
+	err := start(cmd)
+	if err == nil {
+		err = cmd.Wait()
+	}
+	return b.String(), err
 }
 
 // rehearse makes the volumes of one round, runs it and calls cut where the
@@ -57,10 +83,10 @@ func rehearse(t *testing.T, r Round, mounts func(), cut func(*os.Process)) Round
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cmd.Start(); err != nil {
+	if err := start(cmd); err != nil {
 		t.Fatal(err)
 	}
-	record := &Cut{PID: cmd.Process.Pid, Start: "rehearsal", BootBefore: "before", BootAfter: "after"}
+	record :=&Cut{PID: cmd.Process.Pid, Start: "rehearsal", BootBefore: "before", BootAfter: "after"}
 	done := cutOnRequest(t, dir, cmd.Process, record, cut)
 	times := DefaultTimes()
 	times.Drain = 200 * time.Millisecond
@@ -71,7 +97,9 @@ func rehearse(t *testing.T, r Round, mounts func(), cut func(*os.Process)) Round
 	if err != nil {
 		t.Fatal(err)
 	}
+	forks.RLock()
 	results, err := Verify(t.Context(), r, a)
+	forks.RUnlock()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +149,9 @@ func trimRound(root string, n, logged int) Round {
 // openLast opens the left volume of a chain's last round, as the driver does.
 func openLast(t *testing.T, e *RoundEvidence) {
 	t.Helper()
+	forks.RLock()
 	r, err := VerifyLeft(t.Context(), e.Round, e.Acks)
+	forks.RUnlock()
 	if err != nil {
 		t.Error(err)
 	}
@@ -229,12 +259,12 @@ func TestKillInUndo(t *testing.T) {
 			t.Fatal(err)
 		}
 		mount := func(dir, options string) {
-			if out, err := exec.Command("mount", "-t", "tmpfs", "-o", options, "tmpfs", dir).CombinedOutput(); err != nil {
+			if out, err := output("mount", "-t", "tmpfs", "-o", options, "tmpfs", dir); err != nil {
 				t.Errorf("mount: %v: %s", err, out)
 			}
 		}
 		mount(filepath.Dir(vol), "size=24m")
-		t.Cleanup(func() { _ = exec.Command("umount", filepath.Join(vol, "workspaces"), filepath.Dir(vol)).Run() })
+		t.Cleanup(func() { _, _ = output("umount", filepath.Join(vol, "workspaces"), filepath.Dir(vol)) })
 		// Only the journal runs full.
 		room := func() { mount(filepath.Join(vol, "workspaces"), "size=256m,mode=700") }
 		e := rehearse(t, r, room, func(p *os.Process) {
@@ -265,7 +295,8 @@ func TestKillInUndo(t *testing.T) {
 // then refused although nothing is lost. That is a fault of ours, not of ext4,
 // and work for task 9c5; ZFS is not expected to leave such ends. This rehearsal,
 // and nothing else, excuses it if everything acknowledged is in front of the
-// zeros.
+// zeros. A FINDING is not excused: a cut can empty an object's identity.json, which
+// the redo refuses, and then this test fails (Power-cut.md section 9).
 func TestLoopCut(t *testing.T) {
 	if os.Getenv("HFS_POWERCUT_LOOP") != "1" {
 		t.Skip("set HFS_POWERCUT_LOOP=1 (root, loop devices, 6 GiB in /dev/shm)")
@@ -332,11 +363,11 @@ func newLoop(t *testing.T) *loop {
 
 func (l *loop) run(name string, args ...string) string {
 	l.t.Helper()
-	out, err := exec.Command(name, args...).CombinedOutput()
+	out, err := output(name, args...)
 	if err != nil {
 		l.t.Fatalf("%s %v: %v: %s", name, args, err, out)
 	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimSpace(out)
 }
 
 // mount attaches the file. A long commit interval keeps ext4 from writing out

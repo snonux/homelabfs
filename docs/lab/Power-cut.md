@@ -329,7 +329,7 @@ throwaway merge, made before review round 2; it is to be repeated (section 9).
 |---|---|---|
 | Kill (`go test ./internal/powercut`) | the writer in its own process, SIGKILL as the cut, 4 rounds | nothing acknowledged is missing, here and with ub5; pace and pointer held in every round there. A start that rebuilds for the harmless reason does not stop at its point (section 4); any other reason fails the test, and one start at least has to be held |
 | Kill in the undo (`HFS_POWERCUT_LOOP=1`, `TestKillInUndo`) | a small tmpfs runs full, 6 rounds, 2 at each point | here: held 6 of 6, nothing missing; half a frame in the 2 rounds killed before the undo. Before gc5 the point was never reached: INCONCLUSIVE |
-| Power (`HFS_POWERCUT_LOOP=1`, `TestLoopCut`) | ext4 on a loop device on tmpfs, device cut off by a forced shutdown, 12 rounds in 2 chains, `--trim` jobs included | here: every case PASS but pace and pointer, which this build cannot hold; `start` 8 samples, 1 of 10 starts rebuilt, 1 volume with zeros (below). With ub5: 4 runs, trim, pace and pointer PASS in each; 1 run PASS in all, 2 INCONCLUSIVE for `start` (a point without a round that counts), 1 for `tear` (before the streams waited for the held jobs) |
+| Power (`HFS_POWERCUT_LOOP=1`, `TestLoopCut`) | ext4 on a loop device on tmpfs, device cut off by a forced shutdown, 12 rounds in 2 chains, `--trim` jobs included | here pace and pointer cannot be held. The other cases, 3 runs: 1 run PASS in all (`start` 9 samples, 1 of 10 starts rebuilt); 1 INCONCLUSIVE for `start` (5 samples of 6, 4 of 10 starts rebuilt); 1 FAIL, in which a volume was "in use" because the rehearsal itself started a program at that moment (it no longer does), and with the FINDING of section 9. 1 to 4 volumes with zeros in each (below). With ub5, before the rule on reasons: 4 runs, trim, pace and pointer PASS in each; 1 run PASS in all, 2 INCONCLUSIVE for `start` (a point without a round that counts), 1 for `tear` (before the streams waited for the held jobs) |
 | Full journal (`TestFillTmpfs`) | tmpfs runs full | here it opens with all 348 commands. Before gc5 half a frame stayed, which is the FAIL of `full` |
 | Driver (`test_power_cut.py`) | the real scripts and binary, fake f3, guest and Rocky | whole run, short run, last volume, early end, a start refused without a cut or under one that hits nothing, lost calls, busy replication, gone folder, closed debt. Passes as root with dash and as a normal user with bash as `/bin/sh` (Fedora) |
 
@@ -368,6 +368,15 @@ it: the repair is part of task 9c5.**
 
 **Open:**
 
+- **A torn identity file, found by the rule on reasons (section 4).** A cut between the
+  creation of an object's `identity.json` and its fsync can leave the file empty. The
+  redo then refuses the kept store (`redo source sequence N: INVALID: private file
+  …/identity.json`). Without Trim the start rebuilds and loses nothing. **With Trim
+  there is nothing to rebuild from, and the volume does not open** (tried with an
+  emptied file). The [design](../design/Storage-core.md) lets the redo remove and
+  rewrite the file; `Store.immutable` refuses it. The repair changes the start and is a
+  task of its own, best done before a `--trim` run: until then a plain run may end
+  INCONCLUSIVE with this FINDING, and a `--trim` run with a FAIL.
 - If `fence-window.sh` or `fence-owed.sh` changes, run `test_power_cut.py` again: this
   driver wraps some of their functions.
 - A start that rebuilds could get a point of its own, so that a cut hits it too
