@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # fence-owed.sh (task 7b5): which run may have left Rocky down. Sourced by
 # fence-window.sh, and so by every driver that sources that (o55's
-# power-cut-window.sh); it is the one place for this. A driver that brings its
+# power-cut-window.sh, qc5's guest-vm-window.sh); it is the one place for this. A driver that brings its
 # own kind of run adds it to RUN_NAME and names its script tools/lab/KIND-window.sh.
 #
 # Rule: "nothing owed" is printed only when everything that could say otherwise
@@ -17,7 +17,7 @@
 LOCK=$HOME/.hfs-fence.lock # one driver per workstation user, whatever the run or checkout
 # shellcheck disable=SC2088 # written into the evidence as it is
 TILDE='~/'
-RUN_NAME='(fence|power-cut)-([0-9]{8})-r([0-9]{1,2})'
+RUN_NAME='(fence|power-cut|guest-vm)-([0-9]{8})-r([0-9]{1,2})'
 LOCK_LINE="^(pid [0-9]+, ($RUN_NAME) ([a-z-]+)( \(dry run\))? since [^ ]+|owes a finish: (\?|$RUN_NAME))(, owes nothing)?, log (/.+)/driver\.log\$"
 SINCE=''
 
@@ -72,7 +72,7 @@ run_of() {
 	[ ! -f "$1/run" ] || IFS= read -r run <"$1/run"
 	if [[ $run =~ ^$RUN_NAME$ ]]; then
 		echo "$run"
-	elif [[ $name =~ ^([0-9]{8})-(fence|power-cut)-(r[0-9]{1,2})$ ]]; then
+	elif [[ $name =~ ^([0-9]{8})-(fence|power-cut|guest-vm)-(r[0-9]{1,2})$ ]]; then
 		echo "${BASH_REMATCH[2]}-${BASH_REMATCH[1]}-${BASH_REMATCH[3]}"
 	fi
 }
@@ -131,7 +131,7 @@ owing() {
 	done
 	lock_read | awk -F '\t' '$2 != "nothing" && !seen[$1, $3, $2 == "unread"]++' | while IFS=$'\t' read -r run why d; do
 		if [ "$why" = unread ]; then
-			say "OWES FINISH ? ($LOCK is empty or damaged, so a run elsewhere may be missed). Look for its folder, *-fence-r* or *-power-cut-r*, on another branch, in git stash list and in another checkout"
+			say "OWES FINISH ? ($LOCK is empty or damaged, so a run elsewhere may be missed). Look for its folder, *-fence-r*, *-power-cut-r* or *-guest-vm-r*, on another branch, in git stash list and in another checkout"
 		elif [ ! -d "$d" ]; then
 			say "OWES FINISH $run (its folder $d is not there, so nothing says whether Rocky is down). Look for it on another branch (git log --all --oneline -- $d), in git stash list, or in another checkout that was moved; bring it back, then run owed again"
 		elif [ -z "$(run_of "$d")" ]; then
