@@ -12,6 +12,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/netip"
+	"os"
 	"syscall"
 	"time"
 
@@ -75,7 +76,7 @@ func NewClient(c ClientConfig) (*Client, error) {
 	}
 	roots := x509.NewCertPool()
 	roots.AddCert(c.ServerCA)
-	return &Client{c: c, calls: make(chan struct{}, maxCalls), tls: &tls.Config{
+	return &Client{c: c, calls: make(chan struct{}, maxCalls), anyPort: testAnyPort && os.Geteuid() != 0, tls: &tls.Config{
 		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{c.Certificate}, RootCAs: roots, ServerName: c.Host.Addr().String(),
 	}}, nil
 }

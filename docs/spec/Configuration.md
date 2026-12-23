@@ -164,7 +164,8 @@ are further keys allowed only with `all_origin:true` and read only by
   - *B answers nothing useful.* A logs only that B did not store or returned no
     item. The cause is in B's log, as `snapshot records, as the owner partner
     (fetch|store|decide)`: once, then hourly while it lasts, and at most four
-    such lines an hour for each operation. `suppressed_before` counts the failures
+    such lines an hour for each operation. Beyond that an outage gets its first
+    line once it has lasted 5 minutes. `suppressed_before` counts the failures
     not logged since the last line. `replication-serve fault ended` follows
     when the operation works again.
   - *Turning it off.* The sequencer A first. No snapshot pins are held then.

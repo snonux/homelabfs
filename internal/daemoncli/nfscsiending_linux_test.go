@@ -24,7 +24,8 @@ import (
 )
 
 // kubelet drives the real node service, which asks the real daemon over the host API. Only
-// the guest's mounts are a stand-in.
+// the guest's mounts are a stand-in and, unless the test runs as root, the client's source
+// port is not a reserved one.
 type kubelet struct {
 	t             *testing.T
 	node          *csidriver.Node
@@ -33,9 +34,6 @@ type kubelet struct {
 
 func newKubelet(r *csiRig) *kubelet {
 	r.t.Helper()
-	if os.Geteuid() != 0 {
-		r.t.Skip("needs root: the host API's real client connects from a reserved source port")
-	}
 	raw, err := os.ReadFile(r.pki.ca)
 	if err != nil {
 		r.t.Fatal(err)
