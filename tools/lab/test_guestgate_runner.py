@@ -988,6 +988,17 @@ class Pinned(Driver):
         self.assertEqual(len(undone), 2)
 
 
+PS_OF_THIS_TEST = r"""#!/bin/sh
+# ps -ax: only the processes with this test's FAKE in their environment
+[ "$1" = -ax ] || exec /bin/ps "$@"
+/bin/ps -ax -o pid= | while read -r pid; do
+	tr '\0' '\n' 2>/dev/null <"/proc/$pid/environ" | grep -qxF "FAKE=$FAKE" || continue
+	/bin/ps -ww -p "$pid" -o command=
+done
+exit 0
+"""
+
+
 class Kill(nfs7.Serve):
     """guestgate-f3.sh behind the real nfs7-serve.sh, a real process."""
 
@@ -996,6 +1007,12 @@ class Kill(nfs7.Serve):
         lines = self.r.text.splitlines(True)
         assert lines[-1] == 'main "$@"\n'
         self.plain, self.joined = self.r.text, ''.join(lines[:-1]) + (HERE / 'guestgate-f3.sh').read_text()
+        # The path in a server's command line is the one in the jail, the same in
+        # every test. `ps -ax` shows only this test's processes, or two tests that
+        # run at once take each other's server for a second one of their volume.
+        ps = self.r.bin / 'ps'
+        ps.write_text(PS_OF_THIS_TEST)
+        ps.chmod(0o700)
 
     def gate(self, *args, **kw):
         self.r.text = self.joined
@@ -1040,6 +1057,30 @@ class Kill(nfs7.Serve):
         while time.time() < end and not (out.exists() and out.read_text()):
             time.sleep(0.02)
         (self.r.fake / 'port').unlink(missing_ok=True)
+
+    def stranger(self, fake):
+        """A process that looks like a second server of this volume."""
+        config = '/' + str((self.rundir / 'w6/config.json').relative_to(self.r.root))
+        p = subprocess.Popen(['/bin/sh', '-c', 'read x; exit 0', 'nfs-serve', '--config', config],
+                             stdin=subprocess.PIPE, env={'FAKE': str(fake)})
+        self.addCleanup(p.wait)
+        self.addCleanup(p.stdin.close)
+        self.addCleanup(p.kill)
+
+    def test_a_second_server_of_the_volume(self):
+        """After the kill another server of this volume runs: its socket stays. One
+        of another test that runs at the same time is not seen."""
+        self.init()
+        self.gate('start', '--name', 'w6', '--apply')
+        self.stranger(self.r.tmp / 'another-test')
+        p = self.gate('kill9', '--name', 'w6', '--apply')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        (self.r.fake / 'port').unlink(missing_ok=True)
+        self.gate('start', '--name', 'w6', '--apply')
+        self.stranger(self.r.fake)
+        p = self.gate('kill9', '--name', 'w6', '--apply')
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn('another nfs-serve of', p.stdout + p.stderr)
 
     def test_a_lifetime_that_ended_by_itself(self):
         """Review of the fill, F1: every stop names it, also the one after a lost
