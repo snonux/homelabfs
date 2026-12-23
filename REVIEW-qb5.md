@@ -1,10 +1,11 @@
-# Durability review of qb5 (a quiet own stream)
+# PASS with conditions for the merge: durability review of qb5 (a quiet own stream)
 
 > **What:** independent review of `qb5-quiet-stream` (f156e393) against hc5 (30108572); report only. **When:** before merging qb5, and before a record book is passed as `CatchUpRetention.Records`. **Sections:** Verdict, Default path, Questions 6 to 9, Findings, Mutants, Race runs, Before a lease holder, Reproduce.
 
 ## Verdict
 
-**PASS for the merge, after hc5. BLOCKED for wiring the record book (Q1).**
+**PASS with conditions: merge after hc5, and leave `Records` nil until Q1 is
+solved.** Wiring the record book is blocked.
 
 - With the keys off, nothing changes that I could observe.
 - The move of a departed origin's checkpoint is sound.
@@ -154,8 +155,12 @@ delivery's lock meanwhile, so all delivery waits as well, for example during a l
 
 ## Race runs
 
-Still running when this was pushed: `-race`, one package after another, on hc5 and
-on qb5, each merged with main bc809382 (both merge without a conflict).
+`-race` on qb5 merged with main bc809382 (no conflict), one package after another:
+
+- ok: `replication/receiver`, `snapshot/barrier`, `snapshot/book`.
+- **Not run:** `normalnode` (stopped before it had a result) and `daemoncli`. The
+  test rule of today leaves long suites to the common run. qb5 changes `normalnode`,
+  so that run must cover it. My mutants ran a part of its tests, without `-race`.
 
 ## Before a lease holder exists
 

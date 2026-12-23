@@ -1,4 +1,4 @@
-# Durability review of hc5 (many earlier journals)
+# PASS for the merge: durability review of hc5 (many earlier journals)
 
 > **What:** independent review of `hc5-many-journals` (30108572) against main e840dd35; report only. **When:** before merging hc5, and before any lease holder exists. **Sections:** Verdict, Default path, Questions 1 to 5, Findings, Mutants, The three tests that time out, Race runs, Before a lease holder, Reproduce.
 
@@ -201,10 +201,9 @@ load of the others (6 busy processes, not 12).
 - `normalnode`: no race. One failure, `TestAnchorsCompactedUnderOwnLock`, cause 1
   or 2 above; my probes ran beside it. Without `-race` it passed 5 of 5.
 
-Main has moved to bc809382 since. hc5 merges with it without a conflict. The new
-main changes the local journal writer, not the origin journals. The race run of
-that merge was still going when this verdict was written; the result follows in
-`REVIEW-qb5.md`.
+Main has moved to bc809382 since. hc5 merges with it without a conflict. On that
+merge all of these packages passed with `-race`, `normalnode` and the three tests
+above included, and also all of `replication/...`. I did not test a later main.
 
 ## Before a lease holder exists
 
