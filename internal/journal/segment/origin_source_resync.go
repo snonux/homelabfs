@@ -61,8 +61,8 @@ func (s *OriginSource) InstallResync(ctx context.Context, in ResyncInstall) (boo
 		return false, nil
 	}
 	short := s.next > s.openFirst
-	if len(s.anchors) >= s.maxAnchors || short && s.sealFiles()+1 >= s.instances {
-		return false, fmt.Errorf("origin source resync install: %d anchors, %d seals: %w", len(s.anchors), s.sealFiles(), ErrLimit)
+	if s.anchorsFull() || short && s.sealFiles()+1 >= s.instances {
+		return false, fmt.Errorf("origin source resync install: %d anchors, %d seals: %w", len(s.anchors)+s.ghosts, s.sealFiles(), ErrLimit)
 	}
 	s.err = errResyncInstalled
 	if short {

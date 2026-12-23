@@ -91,6 +91,9 @@ func (s *Store) Begin(ctx context.Context) (*Observation, error) {
 	if err := s.verify(ctx, ReadObservation, Stage{}, Evidence{}); err != nil {
 		return nil, err
 	}
+	if s.gated() {
+		return nil, fsapi.Busy
+	}
 	if s.readers >= s.config.Limits.Readers {
 		return nil, fsapi.NoSpace
 	}
@@ -365,7 +368,7 @@ func (s *Store) Close() error {
 	if s.closed {
 		return nil
 	}
-	if s.pending != nil || len(s.claims) > 0 || len(s.handles) > 0 || s.readers > 0 {
+	if s.pending != nil || s.transaction != nil || len(s.claims) > 0 || len(s.handles) > 0 || s.readers > 0 {
 		return fsapi.Busy
 	}
 	for _, v := range s.versions {

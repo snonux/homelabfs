@@ -50,8 +50,8 @@ func TestAttemptWhoseDriverDiedAfterItsStart(t *testing.T) {
 		attempts, unconfirmed int
 		defect                bool
 	}{
-		"found running, busy": {step{code: 16, out: busyText, took: 2 * time.Second}, 2, 0, true},
-		"ended unseen, busy":  {step{code: 16, out: busyText}, 1, 1, false},
+		"found running, busy": {step{code: 32, out: busyText, took: 2 * time.Second}, 2, 0, true},
+		"ended unseen, busy":  {step{code: 32, out: busyText}, 1, 1, false},
 		"ended unseen, freed": {step{}, 1, 0, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -78,7 +78,7 @@ func TestConfirmedAttemptThatFailedUnseenIsADefect(t *testing.T) {
 	bubble(t, func(t *testing.T, r *rig) {
 		r.stage(1)
 		r.serve(AnswerServing, "inc2/1", StopClean)
-		r.umounts = []step{{code: 16, out: busyText, took: 2 * time.Second}}
+		r.umounts = []step{{code: 32, out: busyText, took: 2 * time.Second}}
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		_, err := r.m.Unmount(ctx, stagePath, stageID(1))
@@ -174,7 +174,7 @@ func TestProvenOverruns(t *testing.T) {
 		run     func(*testing.T, *rig)
 	}{
 		"slow last attempt": {append(busySteps(15), step{took: 3 * time.Second}), func(*testing.T, *rig) {}},
-		"slow attempts": {[]step{{code: 16, out: busyText, took: 8 * time.Second}, {code: 16, out: busyText, took: 5 * time.Second}, {took: 4 * time.Second}},
+		"slow attempts": {[]step{{code: 32, out: busyText, took: 8 * time.Second}, {code: 32, out: busyText, took: 5 * time.Second}, {took: 4 * time.Second}},
 			func(*testing.T, *rig) {}},
 		"one child, adopted": {[]step{{took: 18 * time.Second}}, func(t *testing.T, r *rig) {
 			short(t, r)

@@ -1,0 +1,803 @@
+package fsservice
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"sync"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/storage"
+)
+
+// TransactionChange names what a committed transaction makes stale in a cache:
+// every changed object and every changed name.
+type TransactionChange struct {
+	ID      fsapi.TransactionID
+	Objects []fsapi.ObjectID
+	Names   []TransactionName
+}
+
+// TransactionName is one changed directory entry.
+type TransactionName struct {
+	Parent fsapi.ObjectID
+	Name   string
+}
+
+// TransactionBarrier is one cache domain's half of the view barrier. Hold
+// returns evidence only once no reply built from the old cut can still reach
+// the domain and none of change is cached there. The view admits no new
+// observation from before the call until publication, so a domain that serves
+// only from observations cannot refill with old data. An error keeps the
+// committed transaction invisible and PENDING; a same-ID Execute calls Hold
+// again. Hold must honour ctx and must not call the TransactionService.
+type TransactionBarrier interface {
+	Hold(context.Context, TransactionChange) (record.Hash, error)
+}
+
+// TransactionCache binds one domain of the view's inventory to its barrier.
+type TransactionCache struct {
+	Domain  logicalview.Domain
+	Barrier TransactionBarrier
+}
+
+// TransactionCarrier takes a message for another launch, here always the
+// memory holder B. Send must not block and must not call the service back
+// before it returns. Loss, repeats and any order are allowed: a same-ID retry
+// or a Cancel sends the newest message again.
+type TransactionCarrier interface {
+	Send(origintxn.Message) error
+}
+
+// TransactionLog is A's origin journal, which can prove that it is empty.
+type TransactionLog interface {
+	origintxn.Log
+	// Empty reports whether the log holds no frame at all, a frame of another
+	// authority or an unsynced one included. An error means unknown.
+	Empty() (bool, error)
+}
+
+// TransactionConfig builds the service of the sequencer node A for requests it
+// receives itself: A is sequencer and origin, B the distinct memory holder.
+//
+// The engine cannot resume a chain, so nothing is built over an old one. The
+// constructor asks Log itself whether it is empty. FreshHistory is the caller's
+// assertion for what the service cannot see: that no transaction ever ran under
+// Authority with another log, and that nobody else uses Log and the Journals
+// streams.
+type TransactionConfig struct {
+	View         *logicalview.Store
+	Authority    record.NormalAuthority
+	Baseline     record.Hash
+	Journals     origintxn.Journals
+	Log          TransactionLog
+	Carrier      TransactionCarrier
+	Views        []TransactionView
+	Caches       []TransactionCache
+	FreshHistory bool
+
+	Clock         fsapi.Clock
+	Random        io.Reader
+	StorageLimits storage.Limits
+	LogicalBytes  int64
+	// Requests and Sessions bound what one lifetime admits. Nothing is
+	// retired in this slice, so every request keeps its frames in RAM.
+	Requests, Sessions int
+}
+
+// TransactionService implements fsapi.TransactionService over the all-origin
+// phase engine and the owner RAM view. No daemon path constructs it.
+//
+// It fails closed for good on the first journal, engine or publication
+// failure: no further message leaves, every waiter gets INDETERMINATE, and a
+// view whose gate is shut stays shut.
+type TransactionService struct {
+	mu       sync.Mutex
+	config   TransactionConfig
+	ctx      context.Context
+	cancel   context.CancelFunc
+	wg       sync.WaitGroup
+	self     record.Launch
+	seq      *origintxn.Sequencer
+	origin   *origintxn.Origin
+	planner  *transactionPlanner
+	log      *latchedLog
+	sessions map[fsapi.SessionID][]*fsapi.Completion[fsapi.SessionOutcome]
+	affinity bool
+	requests map[fsapi.TransactionID]*transactionRequest
+	open     map[fsapi.TransactionID]*transactionRequest
+	barrier  *transactionBarrierRun
+	last     *origintxn.Message
+	failed   error
+	closed   bool
+}
+
+type transactionRequest struct {
+	original  fsapi.OriginalRequest
+	terminal  *fsapi.TransactionOutcome
+	waiters   []*fsapi.Completion[fsapi.TransactionOutcome]
+	conflicts []*fsapi.Completion[fsapi.TransactionOutcome]
+}
+
+// transactionBarrierRun is the view barrier of the reservation's holder.
+type transactionBarrierRun struct {
+	id      fsapi.TransactionID
+	change  TransactionChange
+	drained <-chan struct{}
+	stalled bool
+}
+
+var _ fsapi.TransactionService = (*TransactionService)(nil)
+
+// latchedLog keeps the journal's first error: after a failed append or sync
+// the durable suffix is unknown, so nothing may be written behind it.
+type latchedLog struct {
+	log origintxn.Log
+	err error
+}
+
+func (l *latchedLog) Append(frame []byte) error {
+	if l.err == nil {
+		l.err = l.log.Append(frame)
+	}
+	return l.err
+}
+
+func (l *latchedLog) Sync() error {
+	if l.err == nil {
+		l.err = l.log.Sync()
+	}
+	return l.err
+}
+
+// NewTransactionService checks the binding of view, authority, views and
+// domains, and starts nothing: no goroutine, file or listener.
+func NewTransactionService(c TransactionConfig) (*TransactionService, error) {
+	if !c.FreshHistory {
+		return nil, fmt.Errorf("%w: a transaction chain cannot be resumed; its history must be asserted empty", fsapi.Unsupported)
+	}
+	if c.View == nil || c.Journals == nil || c.Log == nil || c.Carrier == nil || len(c.Views) == 0 || c.Requests < 0 || c.Sessions < 0 || c.LogicalBytes < 0 {
+		return nil, fsapi.Invalid
+	}
+	hash, err := record.NormalAuthorityHash(c.Authority)
+	if err != nil {
+		return nil, err
+	}
+	if hash != c.View.AuthorityHash() {
+		return nil, fmt.Errorf("%w: the view serves another authority", fsapi.Stale)
+	}
+	if c.Clock == nil {
+		c.Clock = fsapi.WallClock{}
+	}
+	if c.Random == nil {
+		c.Random = rand.Reader
+	}
+	if c.LogicalBytes == 0 {
+		c.LogicalBytes = 64 << 20
+	}
+	if c.Requests == 0 {
+		c.Requests = 256
+	}
+	if c.Sessions == 0 {
+		c.Sessions = 16
+	}
+	views, err := transactionViews(c)
+	if err != nil {
+		return nil, err
+	}
+	domains, err := transactionDomains(c)
+	if err != nil {
+		return nil, err
+	}
+	c.Views, c.Caches = slices.Clone(c.Views), slices.Clone(c.Caches)
+	if empty, err := c.Log.Empty(); err != nil {
+		return nil, fmt.Errorf("read the transaction log: %w", err)
+	} else if !empty {
+		return nil, fmt.Errorf("%w: the transaction log holds a history", fsapi.Unsupported)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	planner := &transactionPlanner{ctx: ctx, view: c.View, views: views, clock: c.Clock, limits: c.StorageLimits, logicalBytes: c.LogicalBytes}
+	streams := origintxn.NewStreams(c.Authority.Sequencer, c.Journals)
+	seq, err := origintxn.NewSequencer(origintxn.Config{Authority: c.Authority, Streams: streams, Journals: c.Journals, Baseline: c.Baseline, Planner: planner, Domains: domains})
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	if err := c.View.ClaimTransactionOrder(); err != nil { // the last check: the claim is for good
+		cancel()
+		return nil, fmt.Errorf("the view has another order already: %w", err)
+	}
+	planner.chain = seq
+	log := &latchedLog{log: c.Log}
+	return &TransactionService{config: c, ctx: ctx, cancel: cancel, self: c.Authority.Sequencer, seq: seq, origin: origintxn.NewOrigin(streams, log), planner: planner, log: log,
+		sessions: map[fsapi.SessionID][]*fsapi.Completion[fsapi.SessionOutcome]{}, requests: map[fsapi.TransactionID]*transactionRequest{}, open: map[fsapi.TransactionID]*transactionRequest{}}, nil
+}
+
+func transactionViews(c TransactionConfig) (map[fsapi.UUID]TransactionView, error) {
+	views := map[fsapi.UUID]TransactionView{}
+	for _, v := range c.Views {
+		member := slices.ContainsFunc(c.Authority.Volumes, func(m record.NormalVolume) bool { return m.Volume == v.Volume })
+		if _, twice := views[v.ID]; twice || !v.ID.Valid() || !member {
+			return nil, fmt.Errorf("%w: transaction view", fsapi.Invalid)
+		}
+		views[v.ID] = v
+	}
+	return views, nil
+}
+
+// transactionDomains requires one barrier for each domain of the view's
+// inventory and adds the view's own readers as the reader domain.
+func transactionDomains(c TransactionConfig) ([]origintxn.Domain, error) {
+	inventory := c.View.Domains()
+	if len(c.Caches) != len(inventory) {
+		return nil, fmt.Errorf("%w: every cache domain of the view needs its barrier", fsapi.Invalid)
+	}
+	domains := []origintxn.Domain{{ID: c.View.Generation(), Kind: record.TxnDomainReader}}
+	seen := map[fsapi.UUID]bool{c.View.Generation(): true}
+	for _, cache := range c.Caches {
+		if cache.Barrier == nil || seen[cache.Domain.ID] || !slices.Contains(inventory, cache.Domain) {
+			return nil, fmt.Errorf("%w: cache domain", fsapi.Invalid)
+		}
+		seen[cache.Domain.ID] = true
+		domains = append(domains, origintxn.Domain{ID: cache.Domain.ID, Kind: record.TxnDomainCache})
+	}
+	return domains, nil
+}
+
+// Err is the failure that closed the service, if any.
+func (s *TransactionService) Err() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.failed
+}
+
+// Generation is the published visibility generation.
+func (s *TransactionService) Generation() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.seq.Generation()
+}
+
+// Close stops the barrier goroutine and answers every waiter INDETERMINATE. It
+// resolves nothing: a transaction in progress keeps its view reservation.
+func (s *TransactionService) Close() {
+	s.mu.Lock()
+	s.closed = true
+	s.abandon()
+	s.mu.Unlock()
+	s.wg.Wait()
+}
+
+func (s *TransactionService) down() bool { return s.closed || s.failed != nil }
+
+func (s *TransactionService) fail(err error) {
+	if s.failed == nil {
+		s.failed = err
+		s.abandon()
+	}
+}
+
+func (s *TransactionService) abandon() {
+	s.cancel()
+	for id, r := range s.open {
+		finish(uncertain(id, fsapi.MissingAuthority), append(r.waiters, r.conflicts...))
+		r.waiters, r.conflicts = nil, nil
+	}
+	for id, waiters := range s.sessions {
+		finish(fsapi.SessionOutcome{Session: id, State: fsapi.SessionIndeterminate, Uncertainty: fsapi.MissingAuthority}, waiters)
+		s.sessions[id] = nil
+	}
+}
+
+func uncertain(id fsapi.TransactionID, why fsapi.Uncertainty) fsapi.TransactionOutcome {
+	return fsapi.TransactionOutcome{ID: id, State: fsapi.Indeterminate, Uncertainty: why}
+}
+
+// finish completes every waiter once. Only this file builds the outcomes, so
+// an invalid one is a bug; the waiter then learns nothing false.
+func finish[T fsapi.Reply[T]](out T, waiters []*fsapi.Completion[T]) {
+	for _, c := range waiters {
+		if err := c.Complete(out); err != nil {
+			panic(fmt.Sprintf("fsservice: invalid transaction reply: %v", err))
+		}
+	}
+}
+
+func completed[T fsapi.Reply[T]](out T) *fsapi.Completion[T] {
+	c := fsapi.NewCompletion[T]()
+	finish(out, []*fsapi.Completion[T]{c})
+	return c
+}
+
+func transactionCredentials(c fsapi.Cred) (record.Credentials, bool) {
+	groups := slices.Clone(c.Groups)
+	slices.Sort(groups)
+	groups = slices.Compact(groups)
+	return record.Credentials{UID: c.UID, GID: c.GID, Groups: groups}, len(groups) <= 1024
+}
+
+// operation draws a fresh operation ID and claims it for this origin.
+func (s *TransactionService) operation() (fsapi.UUID, error) {
+	var id fsapi.UUID
+	if _, err := io.ReadFull(s.config.Random, id[:]); err != nil {
+		return id, err
+	}
+	id[6], id[8] = id[6]&15|64, id[8]&63|128
+	s.origin.Own(id)
+	return id, nil
+}
+
+// RegisterSession protects the anchored session's OPEN record, and with the
+// first one the closure's affinity manifest.
+func (s *TransactionService) RegisterSession(r fsapi.SessionRequest) *fsapi.Completion[fsapi.SessionOutcome] {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := r.Session()
+	refuse := func(code fsapi.TransactionCode) *fsapi.Completion[fsapi.SessionOutcome] {
+		return completed(fsapi.SessionOutcome{Session: id, State: fsapi.SessionRejected, Code: code})
+	}
+	if s.down() {
+		return completed(fsapi.SessionOutcome{Session: id, State: fsapi.SessionIndeterminate, Uncertainty: fsapi.MissingAuthority})
+	}
+	if s.seq.SessionOpen(id) {
+		return completed(fsapi.SessionOutcome{Session: id, State: fsapi.SessionReady})
+	}
+	if _, known := s.sessions[id]; !known {
+		credentials, ok := transactionCredentials(r.Credentials())
+		switch {
+		case !ok:
+			return refuse(fsapi.InvalidInput)
+		case !slices.Contains(s.seq.Members(), id.Anchor):
+			return refuse(fsapi.PlacementConflict)
+		case len(s.sessions) >= s.config.Sessions:
+			return refuse(fsapi.ResourceLimit)
+		}
+		if err := s.openSession(id, credentials); err != nil {
+			return refuse(fsapi.TransactionIO)
+		}
+	} else {
+		s.resend()
+	}
+	c := fsapi.NewCompletion[fsapi.SessionOutcome]()
+	s.sessions[id] = append(s.sessions[id], c)
+	s.pump()
+	return c
+}
+
+func (s *TransactionService) openSession(id fsapi.SessionID, credentials record.Credentials) error {
+	ids := make([]fsapi.UUID, 1+len(s.seq.Members()))
+	for i := range ids {
+		var err error
+		if ids[i], err = s.operation(); err != nil {
+			return err
+		}
+	}
+	if err := s.seq.OpenSession(s.self, ids[0], id, credentials); err != nil {
+		return err
+	}
+	if s.affinity {
+		return nil
+	}
+	s.affinity = true
+	return s.seq.PublishAffinity(s.self, ids[1:])
+}
+
+// RetireSession is refused: the engine issues no floors and no tombstones yet,
+// so no request identity can ever be proven retired.
+func (s *TransactionService) RetireSession(r fsapi.RetirementRequest) *fsapi.Completion[fsapi.SessionOutcome] {
+	return completed(fsapi.SessionOutcome{Session: r.Session(), State: fsapi.SessionRejected, Code: fsapi.UnsupportedOperation})
+}
+
+// Execute claims a new identity, or joins or answers the known one before any
+// path is resolved. A same-bytes retry also drives a stalled exchange again.
+func (s *TransactionService) Execute(r fsapi.ExecuteRequest) *fsapi.Completion[fsapi.TransactionOutcome] {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	original := r.Original()
+	id := original.Spec().ID
+	if out, ok := s.unanswerable(id); ok {
+		return completed(out)
+	}
+	c := fsapi.NewCompletion[fsapi.TransactionOutcome]()
+	if known, ok := s.requests[id]; ok {
+		switch {
+		case !known.original.Equal(original):
+			known.conflicts = append(known.conflicts, c)
+			s.settle()
+		case known.terminal != nil:
+			finish(*known.terminal, []*fsapi.Completion[fsapi.TransactionOutcome]{c})
+		default:
+			known.waiters = append(known.waiters, c)
+			s.resend()
+			s.runBarrier()
+			s.pump()
+		}
+		return c
+	}
+	if code := s.submit(id, original, r.Credentials(), c); code != fsapi.NoFailure {
+		return completed(fsapi.TransactionOutcome{ID: id, State: fsapi.Rejected, Code: code})
+	}
+	s.pump()
+	return c
+}
+
+// submit hands a new identity to the sequencer. A refusal claims nothing.
+func (s *TransactionService) submit(id fsapi.TransactionID, original fsapi.OriginalRequest, cred fsapi.Cred, c *fsapi.Completion[fsapi.TransactionOutcome]) fsapi.TransactionCode {
+	if len(s.requests) >= s.config.Requests {
+		return fsapi.ResourceLimit
+	}
+	credentials, ok := transactionCredentials(cred)
+	if !ok {
+		return fsapi.InvalidInput
+	}
+	wire, err := record.DecodeOriginal(original.CanonicalBytes())
+	if err != nil {
+		return fsapi.InvalidInput
+	}
+	canonical, err := record.EncodeOriginal(wire)
+	if err != nil || sha256.Sum256(canonical) != original.Digest() {
+		return fsapi.TransactionIO
+	}
+	operation, err := s.operation()
+	if err != nil {
+		return fsapi.TransactionIO
+	}
+	request := &transactionRequest{original: original, waiters: []*fsapi.Completion[fsapi.TransactionOutcome]{c}}
+	s.requests[id], s.open[id] = request, request
+	s.seq.Execute(origintxn.Request{Origin: s.self, Operation: operation, Original: wire, Credentials: credentials})
+	return fsapi.NoFailure
+}
+
+// unanswerable covers a closed service and a session this history lacks.
+func (s *TransactionService) unanswerable(id fsapi.TransactionID) (fsapi.TransactionOutcome, bool) {
+	if s.down() {
+		return uncertain(id, fsapi.MissingAuthority), true
+	}
+	if !s.seq.SessionOpen(id.Session) {
+		return uncertain(id, fsapi.MissingHistory), true
+	}
+	return fsapi.TransactionOutcome{}, false
+}
+
+// GetStatus reports what is protected. It drives nothing.
+func (s *TransactionService) GetStatus(r fsapi.IdentityRequest) *fsapi.Completion[fsapi.TransactionOutcome] {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return completed(s.status(r.ID()))
+}
+
+func (s *TransactionService) status(id fsapi.TransactionID) fsapi.TransactionOutcome {
+	if out, ok := s.unanswerable(id); ok {
+		return out
+	}
+	r, ok := s.requests[id]
+	if !ok {
+		return fsapi.TransactionOutcome{ID: id, State: fsapi.Rejected, Code: fsapi.UnknownID}
+	}
+	if r.terminal != nil {
+		return *r.terminal
+	}
+	p, ok := s.seq.Progress(id)
+	if !ok || !p.Claimed {
+		return uncertain(id, fsapi.DecisionUnresolved) // the claim itself is not protected yet
+	}
+	return fsapi.TransactionOutcome{ID: id, Claimed: true, RequestDigest: r.original.Digest(), State: fsapi.Pending, Stage: p.Stage}
+}
+
+// Cancel asks for ABORT and waits for the actual outcome. After the decision
+// was issued it only waits; a commit stalled at its barrier answers PENDING.
+// Like a retry it drives an exchange that a lost message has stalled.
+func (s *TransactionService) Cancel(r fsapi.IdentityRequest) *fsapi.Completion[fsapi.TransactionOutcome] {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := r.ID()
+	request := s.requests[id]
+	if s.down() || request == nil || request.terminal != nil || s.barrier != nil && s.barrier.id == id && s.barrier.stalled {
+		return completed(s.status(id))
+	}
+	s.seq.Cancel(id)
+	c := fsapi.NewCompletion[fsapi.TransactionOutcome]()
+	request.waiters = append(request.waiters, c)
+	s.resend()
+	s.pump()
+	return c
+}
+
+// Deliver takes a message from the memory holder. The caller has authenticated
+// From. An error refuses that message; it closes the service only if a local
+// step failed.
+func (s *TransactionService) Deliver(m origintxn.Message) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.down() {
+		return fsapi.Unavailable
+	}
+	if m.To != s.self || m.From != s.config.Authority.OwnerPartner {
+		return origintxn.ErrRole
+	}
+	var err error
+	switch m.Kind {
+	case origintxn.MsgPrepared:
+		err = s.origin.Handle(m)
+	case origintxn.MsgChoiceAccept, origintxn.MsgResultAccept:
+		err = s.seq.Handle(m)
+	default:
+		return origintxn.ErrRole
+	}
+	s.pump()
+	return err
+}
+
+// latched adopts the first failure of the journal, the engine or the planner.
+func (s *TransactionService) latched() bool {
+	if err := errors.Join(s.log.err, s.seq.Err(), s.planner.err); err != nil {
+		s.fail(err)
+	}
+	return s.down()
+}
+
+// pump routes messages until the exchange waits for B, a barrier or nothing,
+// then answers what became terminal. The failure check comes before every
+// drain: after a failed publication the engine has already queued the grant
+// of the COMMITTED result, and that grant must not leave.
+func (s *TransactionService) pump() {
+	for !s.latched() {
+		messages := append(s.seq.Outbox(), s.origin.Outbox()...)
+		if len(messages) == 0 {
+			s.settle()
+			return
+		}
+		for _, m := range messages {
+			if s.latched() {
+				return
+			}
+			if err := s.route(m); err != nil {
+				s.fail(err)
+				return
+			}
+		}
+	}
+}
+
+func (s *TransactionService) route(m origintxn.Message) error {
+	switch {
+	case m.Kind == origintxn.MsgReply:
+		return nil // settle reads the sequencer's index instead
+	case m.Kind == origintxn.MsgDomain:
+		return s.startBarrier(m.ID)
+	case m.To != s.self:
+		if s.newer(m) {
+			s.last = &m
+		}
+		_ = s.config.Carrier.Send(m) // a lost message: a retry resends it
+		return nil
+	}
+	return s.origin.Handle(m)
+}
+
+// newer reports whether m is the furthest step of the exchange with B, which
+// has one slot outstanding. A grant leaves once, in the order of the slots. The
+// origin's answers can repeat: a late duplicate from B asks for an old one.
+func (s *TransactionService) newer(m origintxn.Message) bool {
+	return s.last == nil || m.Kind == origintxn.MsgGrant || m.Grant == s.last.Grant && m.Kind > s.last.Kind
+}
+
+// resend repeats the newest message to B. B has answered everything before it,
+// and every role answers a repeat with its original bytes, so this is safe at
+// any time and enough to end a stall.
+func (s *TransactionService) resend() {
+	if s.last != nil {
+		_ = s.config.Carrier.Send(*s.last)
+	}
+}
+
+// startBarrier runs once per transaction, at the first domain request. An
+// ABORT changes nothing visible, so it needs no gate.
+func (s *TransactionService) startBarrier(id record.TxnID) error {
+	if s.barrier != nil && s.barrier.id == id.Request {
+		return nil
+	}
+	p, ok := s.seq.Progress(id.Request)
+	a := s.planner.active
+	if !ok || a == nil || a.id != id {
+		return fmt.Errorf("%w: view barrier without a prepared transaction", fsapi.Stale)
+	}
+	s.barrier = &transactionBarrierRun{id: id.Request, change: a.change}
+	if !p.Commit {
+		none := sha256.Sum256(append([]byte("homelabfs aborted transaction\x00"), id.Digest[:]...))
+		return s.acknowledge(id.Request, func(fsapi.UUID) record.Hash { return none })
+	}
+	s.barrier.drained = a.reservation.Gate()
+	s.barrier.stalled = true
+	s.runBarrier()
+	return nil
+}
+
+// runBarrier starts the barrier's goroutine unless one is running.
+func (s *TransactionService) runBarrier() {
+	b := s.barrier
+	if b == nil || !b.stalled || s.down() {
+		return
+	}
+	b.stalled = false
+	s.wg.Go(func() { s.hold(b) })
+}
+
+// hold waits for the view's readers, then for every cache domain in turn. Only
+// complete evidence acknowledges anything.
+func (s *TransactionService) hold(b *transactionBarrierRun) {
+	select {
+	case <-b.drained:
+	case <-s.ctx.Done():
+		return
+	}
+	generation := s.config.View.Generation()
+	evidence := map[fsapi.UUID]record.Hash{generation: sha256.Sum256(append([]byte("homelabfs readers drained\x00"), generation[:]...))}
+	var err error
+	for _, cache := range s.config.Caches {
+		var h record.Hash
+		if h, err = cache.Barrier.Hold(s.ctx, b.change.clone()); err == nil && h == (record.Hash{}) {
+			err = fsapi.Unavailable
+		}
+		if err != nil {
+			break
+		}
+		evidence[cache.Domain.ID] = h
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.down() {
+		return
+	}
+	if err != nil {
+		b.stalled = true
+		r := s.requests[b.id]
+		finish(s.status(b.id), r.waiters)
+		r.waiters = nil
+		return
+	}
+	s.planner.active.acks = s.config.View.Domains()
+	if err := s.acknowledge(b.id, func(d fsapi.UUID) record.Hash { return evidence[d] }); err != nil {
+		s.fail(err)
+		return
+	}
+	s.pump()
+}
+
+func (s *TransactionService) acknowledge(id fsapi.TransactionID, evidence func(fsapi.UUID) record.Hash) error {
+	domains := []fsapi.UUID{s.config.View.Generation()}
+	for _, cache := range s.config.Caches {
+		domains = append(domains, cache.Domain.ID)
+	}
+	for _, d := range domains {
+		if err := s.seq.AckDomain(id, d, evidence(d)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// settle answers sessions and requests whose state is now protected.
+func (s *TransactionService) settle() {
+	for id, waiters := range s.sessions {
+		if len(waiters) > 0 && s.seq.SessionOpen(id) {
+			finish(fsapi.SessionOutcome{Session: id, State: fsapi.SessionReady}, waiters)
+			s.sessions[id] = nil
+		}
+	}
+	for id, r := range s.requests {
+		if len(r.conflicts) == 0 {
+			continue
+		}
+		// The answer states the protected claim's digest, so it waits for it.
+		if p, ok := s.seq.Progress(id); ok && p.Claimed {
+			finish(fsapi.TransactionOutcome{ID: id, Claimed: true, RequestDigest: r.original.Digest(), State: fsapi.Rejected, Code: fsapi.IDConflict}, r.conflicts)
+			r.conflicts = nil
+		}
+	}
+	for id, r := range s.open {
+		p, ok := s.seq.Progress(id)
+		if !ok || p.Reply.Outcome == nil {
+			continue
+		}
+		out, err := s.outcome(p.Reply)
+		if err != nil {
+			s.fail(err)
+			return
+		}
+		if s.planner.Release(p.Reply.ID, out.State == fsapi.Committed); s.latched() {
+			return
+		}
+		r.terminal = &out
+		finish(out, r.waiters)
+		r.waiters = nil
+		delete(s.open, id)
+	}
+}
+
+// outcome translates a protected TxnResult. Every position and the decision
+// record use the closure's serial as their sequence: it is the one order all
+// members share, and the coordinator's cut covers its decision in it.
+func (s *TransactionService) outcome(r origintxn.Reply) (fsapi.TransactionOutcome, error) {
+	o := *r.Outcome
+	out := fsapi.TransactionOutcome{ID: r.ID.Request, Claimed: true, RequestDigest: fsapi.Digest(r.ID.Digest)}
+	if o.Outcome == record.TxnRejected {
+		out.State, out.Code = fsapi.Rejected, fsapi.TransactionCode(o.Code)
+		return out, nil
+	}
+	decision, err := s.decision(r)
+	if err != nil {
+		return out, err
+	}
+	if o.Outcome == record.TxnAborted {
+		out.State, out.Code, out.AbortDecision = fsapi.Aborted, fsapi.TransactionCode(o.Code), decision
+		return out, nil
+	}
+	result := &fsapi.CommittedResult{Object: *o.Source, Replaced: o.Replacement, Decision: *decision,
+		Visibility: fsapi.Visibility{Closure: s.config.Authority.Closure, Manifest: s.config.Authority.ManifestVersion, Generation: o.Generation}}
+	for _, cut := range o.Committed {
+		position, ok := s.position(cut.Volume, cut.Selected.Slot.Serial)
+		if !ok {
+			return out, fmt.Errorf("%w: committed cut outside the closure", fsapi.Stale)
+		}
+		result.Positions = append(result.Positions, position)
+	}
+	out.State, out.Result = fsapi.Committed, result
+	return out, out.Validate()
+}
+
+func (s *TransactionService) decision(r origintxn.Reply) (*fsapi.DecisionRef, error) {
+	_, result, err := chainFrame[record.TxnResult](s.seq, r.Result)
+	if err != nil {
+		return nil, err
+	}
+	if result.Complete == nil {
+		return nil, fsapi.Stale
+	}
+	_, complete, err := chainFrame[record.TxnComplete](s.seq, *result.Complete)
+	if err != nil {
+		return nil, err
+	}
+	_, d, err := chainFrame[record.TxnDecision](s.seq, complete.Decision)
+	if err != nil {
+		return nil, err
+	}
+	at, ok := s.position(complete.Decision.Stream.Volume, d.Header.Slot.Serial)
+	if !ok {
+		return nil, fsapi.Stale
+	}
+	return &fsapi.DecisionRef{ID: fsapi.DecisionID{Coordinator: at.Volume, Generation: at.Generation, Configuration: at.Configuration, Epoch: at.Epoch, Term: d.Term, Request: r.ID.Request},
+		Record: at, Digest: fsapi.Digest(complete.Decision.SHA256)}, nil
+}
+
+func (s *TransactionService) position(volume fsapi.UUID, serial uint64) (fsapi.Position, bool) {
+	for _, v := range s.config.Authority.Volumes {
+		if v.Volume == volume {
+			return fsapi.Position{Volume: volume, Generation: v.Generation, Configuration: v.Configuration, Epoch: v.Epoch, Sequence: serial}, true
+		}
+	}
+	return fsapi.Position{}, false
+}
+
+func transactionChange(id record.TxnID, redo record.Redo) TransactionChange {
+	c := TransactionChange{ID: id.Request}
+	for _, o := range redo.Objects {
+		c.Objects = append(c.Objects, o.Object)
+	}
+	for _, e := range redo.Entries {
+		c.Names = append(c.Names, TransactionName{Parent: e.Parent, Name: e.Name})
+	}
+	return c
+}
+
+func (c TransactionChange) clone() TransactionChange {
+	c.Objects, c.Names = slices.Clone(c.Objects), slices.Clone(c.Names)
+	return c
+}

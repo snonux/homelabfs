@@ -45,7 +45,7 @@ func TestReserveReleaseLeavesRoom(t *testing.T) {
 			f := newAnchorFixture(t)
 			f.limit = test.limit
 			s := f.mustOpen(t)
-			if err := s.ReserveRelease(f.ctx); err != nil {
+			if err := s.ReserveRelease(f.ctx, []record.UUID{}); err != nil {
 				t.Fatal(err)
 			}
 			if err := s.Reopen(f.ctx); err != nil {
@@ -76,10 +76,9 @@ func TestReserveReleaseLeavesRoom(t *testing.T) {
 // for the release frames takes no ordinary frame.
 func TestReserveReleaseCountsBytes(t *testing.T) {
 	f := newAnchorFixture(t)
-	size := int64(len(originFrame(t, 2)))
-	f.limit = OriginLimits{Instance: Limits{Segments: 4096, Bytes: releaseRoomFrames*ReleaseRoomBytes + 2*size}, Instances: 2}
+	f.limit = OriginLimits{Instance: Limits{Segments: 4096, Bytes: (releaseRoomFrames + 2) * ReleaseRoomBytes}, Instances: 2}
 	s := f.mustOpen(t)
-	if err := s.ReserveRelease(f.ctx); err != nil {
+	if err := s.ReserveRelease(f.ctx, []record.UUID{}); err != nil {
 		t.Fatal(err)
 	}
 	f.fill(t, s)
@@ -98,12 +97,15 @@ func TestReserveReleaseOffByDefault(t *testing.T) {
 	}
 	for _, limit := range []OriginLimits{
 		{Instance: Limits{Segments: 100}, Instances: 1},
+		{Instance: Limits{Segments: 1}, Instances: 100}, // N4: each release seals the one before
+		{Instance: Limits{Bytes: 2*ReleaseRoomBytes - 1}, Instances: 100},
 		{Instance: Limits{Segments: releaseRoomFrames}, Instances: 2},
 		{Instance: Limits{Bytes: releaseRoomFrames * ReleaseRoomBytes}, Instances: 2},
+		{Instance: Limits{Bytes: (releaseRoomFrames+1)*ReleaseRoomBytes - 1}, Instances: 2},
 	} {
 		f = newAnchorFixture(t)
 		f.limit = limit
-		if err := f.mustOpen(t).ReserveRelease(f.ctx); !errors.Is(err, ErrLimit) {
+		if err := f.mustOpen(t).ReserveRelease(f.ctx, []record.UUID{}); !errors.Is(err, ErrLimit) {
 			t.Fatalf("%+v: %v", limit, err)
 		}
 	}
