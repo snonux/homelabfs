@@ -178,6 +178,11 @@ func Open(ctx context.Context, cfg Config) (*Receiver, error) {
 	for _, s := range found {
 		_, _ = r.load(ctx, s)
 	}
+	copies := make([]record.OriginStream, 0, len(r.streams))
+	for s := range r.streams {
+		copies = append(copies, s)
+	}
+	cfg.Own.ExpectCopies(copies)
 	return r, nil
 }
 

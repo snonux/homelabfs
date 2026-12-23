@@ -9,12 +9,13 @@ import "git.buetow.org/homelabfs/internal/journal/record"
 // this stream's own pins move on by one. So a stream without room for new work
 // must still take some of them, else full streams block each other for good.
 //
-// The room is counted per origin, not per stream: an origin writes to one
-// stream at a time. It is held for every peer, an origin that the caller names,
-// before that has any checkpoint here, and for every other origin with one.
+// The room is counted per foreign stream, since each one has its own pin, also
+// those of an origin's earlier journals. A peer, an origin that the caller
+// names, has room for its first stream before that has a checkpoint here, and
+// spare room for the streams it begins while this one is full.
 
 const (
-	// checkpointRoomFrames checkpoints per origin fit behind new work between
+	// checkpointRoomFrames checkpoints per stream fit behind new work between
 	// two trims: one moves the pin, one discharges the origin's release, and
 	// two are for a release that a new closure checkpoint replaces and for the
 	// re-assertion of a restarted receiver.
@@ -23,11 +24,14 @@ const (
 	CheckpointRoomBytes = 2048
 )
 
-// coveredOrigin is an origin with a checkpoint in this stream: the sequence of
-// the newest, and how many took held-back room since the last trim.
-type coveredOrigin struct {
-	last uint64
-	used int
+// foreignStream is a stream with a checkpoint here, or with a copy that the
+// receiver will checkpoint: the sequence of the newest one, and how many took
+// held-back room since the last trim. spare: it has no room of its own before
+// the next trim and takes that of its peer.
+type foreignStream struct {
+	last  uint64
+	used  int
+	spare bool
 }
 
 func checkpointFrames(n int) demand {
@@ -39,14 +43,38 @@ func checkpointFrames(n int) demand {
 // committed policy, at ReserveRelease and after every change of it. Nil means
 // that they are not known. The new set holds at once, also one there is no room
 // for: until a trim or a higher bound made it, new work is refused. New work is
-// also refused while the peers are unknown, and while there are more than the
-// limits allow; Reserve tells these apart. Without ReserveRelease it does
-// nothing.
+// also refused while the peers are unknown, and while the limits do not allow
+// the room; Reserve tells these apart. Without ReserveRelease it does nothing.
 func (s *OriginSource) ExpectPeers(peers []record.UUID) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.reserve {
 		s.peers = peerSet(s.stream.Origin, peers)
+	}
+}
+
+// ExpectCopies names the foreign streams that the receiver has a copy of, when
+// it opens. Each will get a checkpoint here and has room for it from now on. It
+// may be called before ReserveRelease, which remembers it.
+func (s *OriginSource) ExpectCopies(streams []record.OriginStream) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.copies = map[record.OriginStream]bool{}
+	for _, c := range streams {
+		if c.Origin != s.stream.Origin {
+			s.copies[c] = true
+		}
+	}
+	if s.reserve {
+		s.addCopies()
+	}
+}
+
+func (s *OriginSource) addCopies() {
+	for c := range s.copies {
+		if _, known := s.foreign[c]; !known {
+			s.foreign[c] = foreignStream{}
+		}
 	}
 }
 
@@ -63,67 +91,123 @@ func peerSet(self record.UUID, peers []record.UUID) map[record.UUID]bool {
 	return set
 }
 
-// covers returns the origin whose stream f is a checkpoint of, if any.
-func (s *OriginSource) covers(f slotFrame) (record.UUID, bool) {
-	return f.about.Origin, f.about != (record.OriginStream{}) && f.about.Origin != s.stream.Origin
+// covers returns the foreign stream f is a checkpoint of, if any.
+func (s *OriginSource) covers(f slotFrame) (record.OriginStream, bool) {
+	return f.about, f.about != (record.OriginStream{}) && f.about.Origin != s.stream.Origin
 }
 
-// expects reports whether room is held for checkpoints of o's streams.
-func (s *OriginSource) expects(o record.UUID) bool {
-	_, covered := s.covered[o]
-	return covered || s.peers[o]
+// owns reports whether room is held for c alone.
+func (s *OriginSource) owns(c record.OriginStream) bool {
+	f, known := s.foreign[c]
+	return known && !f.spare
 }
 
-// unlisted counts the origins with a checkpoint here that are no peers.
-func (s *OriginSource) unlisted() int {
+// streamsOf counts the streams of o with room of their own.
+func (s *OriginSource) streamsOf(o record.UUID) int {
 	n := 0
-	for o := range s.covered {
-		if !s.peers[o] {
+	for c, f := range s.foreign {
+		if c.Origin == o && !f.spare {
 			n++
 		}
 	}
 	return n
 }
 
-// checkpointOrigins counts the origins that room is held for, with the one that
-// f begins.
-func (s *OriginSource) checkpointOrigins(f slotFrame) int {
-	n := len(s.peers) + s.unlisted()
-	if o, ok := s.covers(f); ok && !s.expects(o) {
+// isFirst reports whether c takes the room held for the first stream of a peer.
+func (s *OriginSource) isFirst(c record.OriginStream) bool {
+	return s.peers[c.Origin] && s.streamsOf(c.Origin) == 0
+}
+
+// checkpointRooms counts the rooms: one per stream, at least one for a peer,
+// and a spare one per peer. f counts as new work, so its stream needs its own.
+func (s *OriginSource) checkpointRooms(f slotFrame) int {
+	n := len(s.peers)
+	for p := range s.peers {
+		n += max(1, s.streamsOf(p))
+	}
+	n += s.unlisted()
+	if c, ok := s.covers(f); ok && !s.owns(c) && !s.isFirst(c) {
 		n++
 	}
 	return n
 }
 
-// checkpointRoom is what every frame but a trim's and a slot's leaves for
-// checkpoints, f's own origin included.
-func (s *OriginSource) checkpointRoom(f slotFrame) demand {
-	used := 0
-	for _, o := range s.covered {
-		used += o.used
+// unlisted counts the streams with room whose origin is no peer.
+func (s *OriginSource) unlisted() int {
+	n := 0
+	for c, f := range s.foreign {
+		if !s.peers[c.Origin] && !f.spare {
+			n++
+		}
 	}
-	return checkpointFrames(s.checkpointOrigins(f)*checkpointRoomFrames - used)
+	return n
 }
 
-// holdsCheckpoints reports whether the limits allow the room of n origins: from
-// an empty stream on, new work must be able to seal an instance before it
-// stops, or nothing could ever be trimmed. The frame that seals it is the first
-// of the next instance, so it counts too.
+// earlier counts the streams beyond one per peer: those of earlier journals.
+func (s *OriginSource) earlier() int {
+	n := 0
+	for p := range s.peers {
+		n += max(0, s.streamsOf(p)-1)
+	}
+	return n
+}
+
+// checkpointRoom is what every frame but a trim's and a slot's leaves for
+// checkpoints, f's own stream included.
+func (s *OriginSource) checkpointRoom(f slotFrame) demand {
+	used := 0
+	for _, c := range s.foreign {
+		used += c.used
+	}
+	for p := range s.peers {
+		used += s.spareUsed[p]
+	}
+	return checkpointFrames(s.checkpointRooms(f)*checkpointRoomFrames - used)
+}
+
+// usedUp counts the rooms of which nothing is left before the next trim.
+func (s *OriginSource) usedUp() int {
+	n := 0
+	for _, c := range s.foreign {
+		if c.used >= checkpointRoomFrames {
+			n++
+		}
+	}
+	for p := range s.peers {
+		if s.spareUsed[p] >= checkpointRoomFrames {
+			n++
+		}
+	}
+	return n
+}
+
+// holdsCheckpoints reports whether the limits allow n rooms: from an empty
+// stream on, new work must be able to seal an instance before it stops, or
+// nothing could ever be trimmed. The frame that seals it is the first of the
+// next instance, so it counts too.
 func (s *OriginSource) holdsCheckpoints(n int) bool {
 	return checkpointFrames(n*checkpointRoomFrames).and(s.releaseRoom()).and(releaseFrames(1)).fresh(s.limit) < uint64(s.instances)
 }
 
-// closed reports whether new work is refused however much room there is.
+// closed reports whether new work is refused however much room there is. The
+// first frame of a stream is always taken: whoever opens it needs it to write
+// anything else.
 func (s *OriginSource) closed(f slotFrame) bool {
-	return s.peers == nil || !s.holdsCheckpoints(s.checkpointOrigins(f))
+	return f.ref.Sequence != 1 && (s.peers == nil || !s.holdsCheckpoints(s.checkpointRooms(f)))
 }
 
-// takesCheckpoint reports whether f may use the room of its origin, the first
-// checkpoint of a peer included. What open slots are owed and one release frame
+// takesCheckpoint reports whether f may use held-back room: that of its stream,
+// or the spare one of its peer. What open slots are owed and one release frame
 // go first.
 func (s *OriginSource) takesCheckpoint(f slotFrame) bool {
-	o, ok := s.covers(f)
-	return ok && f.size <= CheckpointRoomBytes && s.expects(o) && s.covered[o].used < checkpointRoomFrames && s.leavesRelease(f.size)
+	c, ok := s.covers(f)
+	if !ok || f.size > CheckpointRoomBytes || !s.leavesRelease(f.size) {
+		return false
+	}
+	if s.owns(c) || s.isFirst(c) {
+		return s.foreign[c].used < checkpointRoomFrames
+	}
+	return s.peers[c.Origin] && s.spareUsed[c.Origin] < checkpointRoomFrames
 }
 
 func (s *OriginSource) leavesRelease(size int64) bool {
@@ -132,25 +216,34 @@ func (s *OriginSource) leavesRelease(size int64) bool {
 
 // noteCheckpoint accounts for one written frame.
 func (s *OriginSource) noteCheckpoint(f slotFrame) {
-	if o, ok := s.covers(f); ok {
-		c := s.covered[o]
-		c.last = f.ref.Sequence
-		if f.heldBack {
-			c.used++
-		}
-		s.covered[o] = c
+	c, ok := s.covers(f)
+	if !ok {
+		return
 	}
+	n := s.foreign[c]
+	n.last = f.ref.Sequence
+	switch {
+	case !f.heldBack:
+		n.spare = false // new work left room for its own
+	case s.owns(c) || s.isFirst(c):
+		n.used++
+	default:
+		n.spare = true
+		s.spareUsed[c.Origin]++
+	}
+	s.foreign[c] = n
 }
 
 // renewCheckpointRoom starts the count again after a trim: what it freed is
-// held back anew. An origin without a retained checkpoint is forgotten; for a
-// peer the room stays.
+// held back anew, for every stream its own. One without a retained checkpoint
+// or a copy is forgotten.
 func (s *OriginSource) renewCheckpointRoom() {
-	for o, c := range s.covered {
-		if c.last < s.first {
-			delete(s.covered, o)
+	clear(s.spareUsed)
+	for c, f := range s.foreign {
+		if f.last < s.first && !s.copies[c] {
+			delete(s.foreign, c)
 			continue
 		}
-		s.covered[o] = coveredOrigin{last: c.last}
+		s.foreign[c] = foreignStream{last: f.last}
 	}
 }

@@ -7,14 +7,19 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
-// checkpointFrame is a receiver checkpoint of origin's stream at n, as large
-// as one gets: with its source and all three cuts.
-func checkpointFrame(t *testing.T, n uint64, origin record.UUID) []byte {
+// journalOf is the stream of one of origin's journals.
+func journalOf(origin record.UUID, journal byte) record.OriginStream {
+	s := originFixture().Stream
+	s.Origin, s.Journal = origin, id(journal)
+	return s
+}
+
+// checkpointFrame is a receiver checkpoint of about at n, as large as one gets:
+// with its source and all three cuts.
+func checkpointFrame(t *testing.T, n uint64, about record.OriginStream) []byte {
 	t.Helper()
 	r := originFixture()
-	self := r.Creator
-	about := r.Stream
-	about.Origin = origin
+	self, origin := r.Creator, about.Origin
 	last := record.NormalRef{Stream: about, Sequence: 7, Creator: record.Launch{Node: origin, Incarnation: id(8)}, Kind: record.NormalOpen}
 	cut := record.SelectedRef{Slot: record.OrderedSlot{Authority: record.Hash{1}, Sequencer: self, Serial: 3}, Certificate: record.NormalRef{Stream: r.Stream, Sequence: 9, Creator: self, Kind: record.NormalSelectionKind}}
 	r.Sequence = n
@@ -29,8 +34,13 @@ func checkpointFrame(t *testing.T, n uint64, origin record.UUID) []byte {
 
 func (f *anchorFixture) checkpoint(t *testing.T, s *OriginSource, origin record.UUID) error {
 	t.Helper()
+	return f.checkpointOf(t, s, journalOf(origin, 6))
+}
+
+func (f *anchorFixture) checkpointOf(t *testing.T, s *OriginSource, about record.OriginStream) error {
+	t.Helper()
 	next := s.next
-	b := checkpointFrame(t, next, origin)
+	b := checkpointFrame(t, next, about)
 	if len(b) > CheckpointRoomBytes {
 		t.Fatalf("a checkpoint of %d bytes does not fit its room", len(b))
 	}
@@ -140,8 +150,8 @@ func TestCheckpointRoomRenewedByTrim(t *testing.T) {
 	if err := s.Reopen(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.covered) != 1 || s.Reserve().Checkpoints != checkpointRoomFrames {
-		t.Fatalf("%+v, %d foreign streams", s.Reserve(), len(s.covered))
+	if len(s.foreign) != 1 || s.Reserve().Checkpoints != checkpointRoomFrames {
+		t.Fatalf("%+v, %d foreign streams", s.Reserve(), len(s.foreign))
 	}
 	f.fill(t, s)
 	if err := f.checkpoint(t, s, a); err != nil {
@@ -203,17 +213,17 @@ func TestCheckpointRoomNeedsLargeEnoughLimits(t *testing.T) {
 	}
 }
 
-// Room for a peer is there before its first checkpoint, which may use it; an
-// origin that nobody named gets none. While the peers are unknown, and after
+// Room for a peer is there before its first checkpoint, which may use it, and as
+// much again for a stream that it begins later; an origin that nobody named gets none. While the peers are unknown, and after
 // they grew beyond the room that is left, new work waits.
 func TestCheckpointRoomOfPeers(t *testing.T) {
 	f, s := roomFixture(t, 3)
 	self, a, b := s.stream.Origin, id(41), id(42)
 	s.ExpectPeers([]record.UUID{self, a, a})
-	if st := s.Reserve(); st.Peers != 1 || st.Checkpoints != checkpointRoomFrames || st.PeersUnknown {
+	if st := s.Reserve(); st.Peers != 1 || st.Checkpoints != 2*checkpointRoomFrames || st.PeersUnknown {
 		t.Fatalf("%+v", st)
 	}
-	if stop, want := f.fill(t, s), uint64(3*24-releaseRoomFrames-checkpointRoomFrames+1); stop != want {
+	if stop, want := f.fill(t, s), uint64(3*24-releaseRoomFrames-2*checkpointRoomFrames+1); stop != want {
 		t.Fatalf("new work stops at %d, want %d", stop, want)
 	}
 	for i := range checkpointRoomFrames {
@@ -232,11 +242,172 @@ func TestCheckpointRoomOfPeers(t *testing.T) {
 	}
 	f.fill(t, s)
 	s.ExpectPeers([]record.UUID{a, b})
-	if st := s.Reserve(); !st.Full || st.NoCheckpoints || st.Checkpoints != 2*checkpointRoomFrames {
+	if st := s.Reserve(); !st.Full || st.NoCheckpoints || st.Checkpoints != 4*checkpointRoomFrames {
 		t.Fatalf("a second peer: %+v", st)
 	}
 	if err := f.checkpoint(t, s, b); err != nil {
 		t.Fatalf("first checkpoint of a new peer: %v", err)
+	}
+}
+
+// Each stream of a peer has its own room, also those of its earlier journals.
+// One that begins in a full stream shares the peer's spare room with others like
+// it, and has its own after the next trim (review round 4, B2).
+func TestCheckpointRoomPerJournal(t *testing.T) {
+	f, s := roomFixture(t, 4)
+	a := id(41)
+	s.ExpectPeers([]record.UUID{a})
+	for j := range byte(3) {
+		if err := f.checkpointOf(t, s, journalOf(a, 6+j)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if st := s.Reserve(); st.Checkpoints != 4*checkpointRoomFrames || st.Earlier != 2 || st.Unlisted != 0 || st.Full {
+		t.Fatalf("%+v", st)
+	}
+	f.fill(t, s)
+	take := func(journal byte, want int) {
+		t.Helper()
+		got := 0
+		for ; f.checkpointOf(t, s, journalOf(a, journal)) == nil; got++ {
+			if n := f.fill(t, s); n != s.next {
+				t.Fatal("new work took checkpoint room")
+			}
+		}
+		if got != want {
+			t.Fatalf("journal %d: %d checkpoints, want %d", journal, got, want)
+		}
+	}
+	take(6, checkpointRoomFrames)
+	if st := s.Reserve(); st.UsedUp != 1 {
+		t.Fatalf("%+v", st)
+	}
+	if err := f.checkpointOf(t, s, journalOf(a, 20)); err != nil {
+		t.Fatal(err)
+	}
+	take(21, checkpointRoomFrames-1)
+	take(20, 0)
+	take(7, checkpointRoomFrames)
+	take(8, checkpointRoomFrames)
+	if st := s.Reserve(); st.Checkpoints != 0 || st.UsedUp != 4 || st.Earlier != 2 || !st.Full {
+		t.Fatalf("%+v", st)
+	}
+	f.trimFirst(t, s)
+	if err := s.Reopen(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st := s.Reserve(); st.Checkpoints != 6*checkpointRoomFrames || st.UsedUp != 0 || st.Earlier != 4 {
+		t.Fatalf("after the trim: %+v", st)
+	}
+}
+
+// The copies the receiver found have room before their first checkpoint here,
+// named before or after the reserve is turned on, and keep it over a trim.
+func TestCheckpointRoomOfCopies(t *testing.T) {
+	for _, before := range []bool{true, false} {
+		f := newAnchorFixture(t)
+		f.limit = OriginLimits{Instance: Limits{Segments: 24, Bytes: 1 << 20}, Instances: 4}
+		s := f.mustOpen(t)
+		a := id(41)
+		copies := []record.OriginStream{journalOf(a, 6), journalOf(a, 7), journalOf(a, 8), s.stream}
+		if before {
+			s.ExpectCopies(copies)
+			if s.foreign != nil {
+				t.Fatal("room without the reserve")
+			}
+		}
+		if err := s.ReserveRelease(f.ctx, []record.UUID{a}); err != nil {
+			t.Fatal(err)
+		}
+		if !before {
+			s.ExpectCopies(copies)
+		}
+		want := func(when string) {
+			t.Helper()
+			if st := s.Reserve(); st.Checkpoints != 4*checkpointRoomFrames || st.Earlier != 2 {
+				t.Fatalf("%s: %+v", when, st)
+			}
+		}
+		want("start")
+		f.fill(t, s)
+		for j := range byte(2) { // the third stays without one
+			for range checkpointRoomFrames {
+				if err := f.checkpointOf(t, s, journalOf(a, 6+j)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		f.trimFirst(t, s)
+		if err := s.Reopen(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+		want("after a trim")
+	}
+}
+
+// More journals than the limits have room for stop new work, and Reserve says
+// that it is them and not the number of peers. A higher bound ends it.
+func TestCheckpointRoomTooManyJournals(t *testing.T) {
+	f, s := roomFixture(t, 3)
+	a := id(41)
+	s.ExpectPeers([]record.UUID{a})
+	var copies []record.OriginStream
+	for j := range byte(7) {
+		copies = append(copies, journalOf(a, 6+j))
+	}
+	s.ExpectCopies(copies[:6])
+	if st := s.Reserve(); st.NoCheckpoints || st.TooManyJournals || st.Full || st.Earlier != 5 {
+		t.Fatalf("%+v", st)
+	}
+	s.ExpectCopies(copies)
+	if st := s.Reserve(); !st.NoCheckpoints || !st.TooManyJournals || !st.Full || st.Earlier != 6 {
+		t.Fatalf("%+v", st)
+	}
+	if n := f.fill(t, s); n != 2 {
+		t.Fatalf("new work up to %d", n)
+	}
+	if err := f.checkpointOf(t, s, copies[6]); err != nil {
+		t.Fatalf("a checkpoint waits too: %v", err)
+	}
+	s.ExpectPeers([]record.UUID{a, id(42), id(43), id(44), id(45), id(46)})
+	if st := s.Reserve(); !st.NoCheckpoints || st.TooManyJournals {
+		t.Fatalf("too many peers as well: %+v", st)
+	}
+	f.limit.Instances++
+	s = f.mustOpen(t)
+	if err := s.ReserveRelease(f.ctx, []record.UUID{a}); err != nil {
+		t.Fatal(err)
+	}
+	s.ExpectCopies(copies)
+	if st := s.Reserve(); st.NoCheckpoints || st.Full {
+		t.Fatalf("one more instance: %+v", st)
+	}
+}
+
+// What a participant writes before it installs an authority does not wait for
+// the peers that this install names (review round 4, N7).
+func TestRoomBeforeInstall(t *testing.T) {
+	for _, kind := range []uint16{record.NormalPromiseKind, record.NormalPlacementReadinessKind, record.NormalPlacementTransitionKind, record.NormalTransitionManifestKind} {
+		if !finishesUncounted(kind) {
+			t.Errorf("kind %d is new work", kind)
+		}
+	}
+	f, s := roomFixture(t, 3)
+	f.fill(t, s)
+	s.ExpectPeers(nil)
+	r := originFixture()
+	r.Sequence = s.next
+	r.Payload = record.TransitionPromise{Transition: id(9), PredecessorAuthority: record.Hash{1}, RegistryRevision: 1, Epoch: 2, Term: 1,
+		Exclusions: []record.NormalRef{{Stream: r.Stream, Sequence: 1, Creator: r.Creator, Kind: record.NormalRecoveryKind}}}
+	b, err := record.EncodeNormal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Append(f.ctx, b); err != nil {
+		t.Fatalf("promise without known peers: %v", err)
+	}
+	if n := s.next; f.fill(t, s) != n || s.Reserve().Short {
+		t.Fatal("new work taken, or the last release frame gone")
 	}
 }
 
@@ -286,8 +457,8 @@ func TestCheckpointRoomComesAfterOwed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := f.checkpoint(t, s, id(41)); err == nil || len(s.covered) != 0 {
-		t.Fatalf("%v, %d", err, len(s.covered))
+	if err := f.checkpoint(t, s, id(41)); err == nil || len(s.foreign) != 0 {
+		t.Fatalf("%v, %d", err, len(s.foreign))
 	}
 }
 
@@ -367,7 +538,7 @@ func TestCheckpointRoomBoundsSize(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.fill(t, s)
-	r, err := record.DecodeNormal(checkpointFrame(t, s.next, id(41)))
+	r, err := record.DecodeNormal(checkpointFrame(t, s.next, journalOf(id(41), 6)))
 	if err != nil {
 		t.Fatal(err)
 	}

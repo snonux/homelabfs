@@ -17,8 +17,8 @@ import (
 // before that. Retention is switched on inside the reserve; the choice must
 // still be taken, and then the stream is trimmed.
 func TestRetentionChoiceResolvesGrantInsideReserve(t *testing.T) {
-	limit := segment.OriginLimits{Instance: segment.Limits{Segments: 26, Bytes: 64 << 10}, Instances: 2}
-	f := newGCFixtureLimits(t, 30, 29, limit)
+	limit := segment.OriginLimits{Instance: segment.Limits{Segments: 34, Bytes: 64 << 10}, Instances: 2}
+	f := newGCFixtureLimits(t, 38, 37, limit)
 	var chosen bool // guarded by the lease holder's lock
 	var grant record.NormalRef
 	f.leases.edit = func(m *record.ClosureCheckpoint, _ *RetentionEvidence) {
@@ -42,15 +42,15 @@ func TestRetentionChoiceResolvesGrantInsideReserve(t *testing.T) {
 	f.leases.set(func(*gcLeases) { target = grant })
 	s := deliveryStream(id(2))
 	self := record.Launch{Node: id(2), Incarnation: id(99)}
-	b, err := record.EncodeNormal(record.NormalRecord{Stream: s, Sequence: 31, Operation: id(98), Creator: self, Payload: record.OriginChoice{
+	b, err := record.EncodeNormal(record.NormalRecord{Stream: s, Sequence: 39, Operation: id(98), Creator: self, Payload: record.OriginChoice{
 		Grant: target, Slot: record.OrderedSlot{Authority: h, Sequencer: testAuthorityValue().Sequencer, Serial: 2}, Choice: 2,
-		Fragment: []record.NormalRef{{Stream: s, Sequence: 30, Creator: self, Kind: record.NormalFragmentKind, SHA256: sha256.Sum256([]byte("fragment"))}}}})
+		Fragment: []record.NormalRef{{Stream: s, Sequence: 38, Creator: self, Kind: record.NormalFragmentKind, SHA256: sha256.Sum256([]byte("fragment"))}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.append.Lock()
 	_, err = f.src.Append(context.Background(), b)
-	f.frames[31] = b
+	f.frames[39] = b
 	f.append.Unlock()
 	if err != nil {
 		t.Fatalf("the choice that resolves the grant: %v", err)
@@ -97,7 +97,7 @@ func TestRetentionPeersFollowAuthority(t *testing.T) {
 	if err := n.repl.Install(a); err != nil {
 		t.Fatal(err)
 	}
-	if st := reserve(); st.PeersUnknown || st.Full || st.Peers != 2 || st.Checkpoints != 8 {
+	if st := reserve(); st.PeersUnknown || st.Full || st.Peers != 2 || st.Checkpoints != 16 {
 		t.Fatalf("installed: %+v", st)
 	}
 	f.write(1)
@@ -105,7 +105,7 @@ func TestRetentionPeersFollowAuthority(t *testing.T) {
 	if err := n.repl.Install(a); err != nil {
 		t.Fatal(err)
 	}
-	if st := reserve(); st.Peers != 3 || st.Checkpoints != 12 {
+	if st := reserve(); st.Peers != 3 || st.Checkpoints != 24 {
 		t.Fatalf("a node joined S: %+v", st)
 	}
 	a.Sequencer = n.repl.local // this node serves reads now

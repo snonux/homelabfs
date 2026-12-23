@@ -39,9 +39,10 @@ var ErrNoRoom = fmt.Errorf("origin source: no room for the frame, nothing writte
 //     the checkpoint room and one release frame;
 //   - every other frame leaves that and releaseRoomFrames release frames, or
 //     as many as one instance holds. A grant counts all its later frames;
-//   - a receiver checkpoint refused so may still use the room of its origin
-//     (checkpointRoom). It is held for each of peers from the start on, before
-//     that has a checkpoint here; see ExpectPeers.
+//   - a receiver checkpoint refused so may still use the room of its stream, or
+//     the spare one of its peer (checkpointRoom). Both are held for each of
+//     peers from the start on, before that has a checkpoint here; see
+//     ExpectPeers and ExpectCopies.
 //
 // It reads the retained stream to count the slots that are already open. In a
 // stream that has no room for them it still turns on, and Reserve reports
@@ -58,10 +59,10 @@ func (s *OriginSource) ReserveRelease(ctx context.Context, peers []record.UUID) 
 		return s.err
 	}
 	listed := peerSet(s.stream.Origin, peers)
-	if s.limit.Segments < 2 || s.limit.Bytes < 2*ReleaseRoomBytes || !s.holdsCheckpoints(len(listed)) {
+	if s.limit.Segments < 2 || s.limit.Bytes < 2*ReleaseRoomBytes || !s.holdsCheckpoints(2*len(listed)) {
 		return ErrLimit
 	}
-	slots, covered := map[record.NormalRef]openSlot{}, map[record.UUID]coveredOrigin{}
+	slots, foreign := map[record.NormalRef]openSlot{}, map[record.OriginStream]foreignStream{}
 	for n := s.first; n < s.next; n++ {
 		data, err := s.readFrame(ctx, n)
 		if err != nil {
@@ -72,11 +73,13 @@ func (s *OriginSource) ReserveRelease(ctx context.Context, peers []record.UUID) 
 			return err
 		}
 		f.note(slots)
-		if o, ok := s.covers(f); ok {
-			covered[o] = coveredOrigin{last: n}
+		if c, ok := s.covers(f); ok {
+			foreign[c] = foreignStream{last: n}
 		}
 	}
-	s.slots, s.covered, s.peers, s.reserve = slots, covered, listed, true
+	s.slots, s.foreign, s.peers, s.reserve = slots, foreign, listed, true
+	s.spareUsed = map[record.UUID]int{}
+	s.addCopies()
 	return nil
 }
 
@@ -131,15 +134,19 @@ func (s *OriginSource) Admits(data []byte) error {
 // always leave room for a grant of SlotFrameOverhead bytes, however much is
 // trimmed; a larger grant, or an announced one, can need more. Withheld is the
 // number of frames that new work can never use, never 0 while the reserve is
-// on. Checkpoints is the number of receiver checkpoints held back on top, for
-// Peers origins that the caller named and Unlisted other ones that have a
-// checkpoint here: an origin that left, or a set of peers that is out of date.
+// on. Checkpoints is the number of receiver checkpoints held back on top: for
+// Peers origins that the caller named, for Earlier streams they have beyond one
+// each, those of earlier journals, and for Unlisted streams of other origins:
+// one that left, or a set of peers that is out of date. UsedUp is the number of
+// rooms with nothing left: further checkpoints of those streams wait for a trim
+// of this one.
 //
-// Three states refuse all new work (Full) and do not end by a trim alone.
+// These states refuse all new work (Full) and do not end by a trim alone.
 // PeersUnknown: nobody named the peers yet. NoCheckpoints: the limits are too
-// small for the checkpoints of that many origins, so the stream might never be
-// trimmed again; it needs a higher bound. Spent: not even one more checkpoint
-// fits before the last release frame, which takes many restarts of a full node
+// small for the checkpoints of that many streams, so the stream might never be
+// trimmed again; it needs a higher bound. TooManyJournals: so it is, and with
+// one stream per peer they would do. Spent: not even one more checkpoint fits
+// before the last release frame, which takes many restarts of a full node
 // without a trim between them. It ends when the other nodes discharge this
 // stream's release; when they are Spent too, only a higher bound helps.
 type ReserveState struct {
@@ -148,8 +155,10 @@ type ReserveState struct {
 	Withheld              uint64
 	Checkpoints           int
 	Peers, Unlisted       int
+	Earlier, UsedUp       int
 	PeersUnknown          bool
 	NoCheckpoints         bool
+	TooManyJournals       bool
 	Spent                 bool
 }
 
@@ -166,11 +175,13 @@ func (s *OriginSource) Reserve() ReserveState {
 	// After every trim the open instance is left, at most full, with nothing
 	// owed. A grant needs its own frame and four larger ones behind it.
 	grant := demand{5, 9 * SlotFrameOverhead, 2 * SlotFrameOverhead}.and(room)
+	rooms, earlier := s.checkpointRooms(slotFrame{}), s.earlier()
 	return ReserveState{Open: len(s.slots) + s.expected, Owed: owed.frames, Full: s.closed(slotFrame{}) || !s.takes(ReleaseRoomBytes, owed.and(room)),
 		Short:    !owed.and(releaseFrames(1)).fits(s, seals, count, used),
 		TooSmall: 1+grant.fresh(s.limit) > uint64(s.instances), Withheld: s.withheld(),
 		Checkpoints: checkpoints.frames, Peers: len(s.peers), Unlisted: s.unlisted(), PeersUnknown: s.peers == nil,
-		NoCheckpoints: !s.holdsCheckpoints(s.checkpointOrigins(slotFrame{})), Spent: !s.leavesRelease(CheckpointRoomBytes)}
+		Earlier: earlier, UsedUp: s.usedUp(),
+		NoCheckpoints: !s.holdsCheckpoints(rooms), TooManyJournals: !s.holdsCheckpoints(rooms) && s.holdsCheckpoints(rooms-earlier), Spent: !s.leavesRelease(CheckpointRoomBytes)}
 }
 
 // withheld is how many frames of the last instance new work never gets.

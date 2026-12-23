@@ -51,10 +51,12 @@ const defaultRetentionInterval = time.Minute
 // are retired when Intents can list it (segment.Backend). No other trim may
 // use Backend. From the start on the source refuses new work that would leave
 // no room for open grants, release frames and receiver checkpoints
-// (segment.ReserveRelease); with too few or small instances the start is
-// refused. It holds room for checkpoints of every other node in S of the
-// installed authority, follows every install, and takes no new work while none
-// is installed. The source stays like that when
+// (segment.ReserveRelease). The start is refused only when the instances are too
+// few or too small for a stream without peers. It holds room for checkpoints of
+// every other node in S of the installed authority and of each of their streams,
+// follows every install, and takes no new work while none is installed, or
+// while the limits do not allow that room (Reserve.NoCheckpoints); the node
+// starts all the same. The source stays like that when
 // the start fails later or the node closes: open it anew to use it without
 // retention. Exclusive runs its argument while every other append to the source is excluded: a trim appends
 // a release frame at the next free sequence. WindowFrames keeps that many frames more

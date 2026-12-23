@@ -21,14 +21,17 @@ import (
 // Receiver on it for the other nodes' streams, and a real trim held to the
 // pins of ownEvidencePins and to the other receivers' checkpoints.
 type fullNode struct {
-	id    record.UUID
-	self  record.Launch
-	disk  *vfs.Simulator
-	src   *segment.OriginSource
-	rcv   *receiver.Receiver
-	away  bool
-	trims int
-	holds byte // the lease holder's checkpoint, which changes after a trim only
+	id   record.UUID
+	self record.Launch
+	// stream is its current own stream, earlier those of its former journals.
+	stream  record.OriginStream
+	earlier []*segment.OriginSource
+	disk    *vfs.Simulator
+	src     *segment.OriginSource
+	rcv     *receiver.Receiver
+	away    bool
+	trims   int
+	holds   byte // the lease holder's checkpoint, which changes after a trim only
 }
 
 type fullModel struct {
@@ -48,7 +51,7 @@ func reserveFor(src *segment.OriginSource, self record.UUID) error {
 func newFullModel(t *testing.T, limits segment.OriginLimits) *fullModel {
 	m := &fullModel{t: t, limits: limits, clock: time.Unix(1000, 0)}
 	for _, n := range []byte{2, 3, 4} {
-		node := &fullNode{id: id(n), self: record.Launch{Node: id(n), Incarnation: id(99)}, disk: newDisk(t, id(n))}
+		node := &fullNode{id: id(n), stream: deliveryStream(id(n)), self: record.Launch{Node: id(n), Incarnation: id(99)}, disk: newDisk(t, id(n))}
 		if err := node.disk.Mkdir(context.Background(), gcIntents, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -65,14 +68,14 @@ func (m *fullModel) open(n *fullNode) {
 	m.t.Helper()
 	ctx := context.Background()
 	var err error
-	if n.src, err = segment.OpenRollingOriginSource(ctx, n.disk, deliveryStream(n.id), m.limits); err != nil {
+	if n.src, err = segment.OpenRollingOriginSource(ctx, n.disk, n.stream, m.limits); err != nil {
 		m.t.Fatal(err)
 	}
 	if err := reserveFor(n.src, n.id); err != nil {
 		m.t.Fatal(err)
 	}
 	n.rcv, err = receiver.Open(ctx, receiver.Config{Backend: n.disk, Self: n.self, Authority: deliveryAuthority(), Volume: id(13),
-		Own: n.src, OwnStream: deliveryStream(n.id), OwnLimits: m.limits, Interval: time.Second,
+		Own: n.src, OwnStream: n.stream, OwnLimits: m.limits, Interval: time.Second,
 		Now: func() time.Time { m.clock = m.clock.Add(time.Hour); return m.clock }})
 	if err != nil {
 		m.t.Fatal(err)
@@ -86,11 +89,26 @@ func (m *fullModel) restart(n *fullNode) {
 	m.open(n)
 }
 
+// newJournal is a restart as the daemon does it: the node begins another own
+// stream and keeps the earlier ones, which are delivered on.
+func (m *fullModel) newJournal(n *fullNode) {
+	n.disk.Crash()
+	old, err := segment.OpenRollingOriginSource(context.Background(), n.disk, n.stream, m.limits)
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	n.earlier = append(n.earlier, old)
+	n.self.Incarnation[1]++
+	n.stream.Journal[1]++
+	mkOriginDir(m.t, n.disk, n.stream)
+	m.open(n)
+}
+
 // write appends one frame of new work and reports whether there was room.
 func (m *fullModel) write(n *fullNode) bool {
 	m.t.Helper()
 	seq := nextSeq(n.src)
-	r := record.NormalRecord{Stream: deliveryStream(n.id), Sequence: seq, Operation: id(80), Creator: n.self, Payload: record.OriginOpen{Segment: id(70), MaximumBytes: 1024}}
+	r := record.NormalRecord{Stream: n.stream, Sequence: seq, Operation: id(80), Creator: n.self, Payload: record.OriginOpen{Segment: id(70), MaximumBytes: 1024}}
 	if seq > 1 {
 		r.Payload = record.OriginSeal{Segment: id(70), First: seq - 1, Last: seq - 1, Bytes: 1, SHA256: record.Hash{1}}
 	}
@@ -108,15 +126,26 @@ func (m *fullModel) write(n *fullNode) bool {
 // deliver brings to's copy of from's stream up to date.
 func (m *fullModel) deliver(from, to *fullNode, most int) {
 	m.t.Helper()
-	ctx := context.Background()
 	if from.away || to.away || m.cut == [2]*fullNode{from, to} || m.cut == [2]*fullNode{to, from} {
 		return
 	}
-	need, err := to.rcv.Need(ctx, deliveryStream(from.id))
+	for _, src := range from.earlier {
+		m.deliverStream(from, src, to, most)
+	}
+	m.deliverStream(from, from.src, to, most)
+}
+
+func (m *fullModel) deliverStream(from *fullNode, src *segment.OriginSource, to *fullNode, most int) {
+	m.t.Helper()
+	ctx := context.Background()
+	frames, data := ownFramesFrom(m.t, src)
+	if len(frames) == 0 {
+		return
+	}
+	need, err := to.rcv.Need(ctx, frames[0].Ref.Stream)
 	if err != nil {
 		m.t.Fatal(err)
 	}
-	frames, data := ownFramesFrom(m.t, from.src)
 	for _, f := range frames {
 		if f.Ref.Sequence <= need.Through || most == 0 {
 			continue
@@ -168,7 +197,7 @@ func (l fullLease) Release() error                                              
 func (m *fullModel) trim(n *fullNode) {
 	m.t.Helper()
 	ctx := context.Background()
-	stream := deliveryStream(n.id)
+	stream := n.stream
 	frames, _ := ownFramesFrom(m.t, n.src)
 	pins, err := ownEvidencePins(ctx, n.id, stream, frames, n.src)
 	if err != nil {

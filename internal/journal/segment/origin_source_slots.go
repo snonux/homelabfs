@@ -47,12 +47,14 @@ type slotFrame struct {
 	heldBack bool                // a checkpoint that takes held-back room
 }
 
-// finishesUncounted names the kinds that finish a transaction or a recovery.
-// Their room is not counted: no node writes them to an own stream yet, and a
-// writer must add its steps here first.
+// finishesUncounted names the kinds that finish a transaction or a recovery, and
+// those a participant writes before it installs an authority: they must not wait
+// for the peers that only this install names. Their room is not counted: no node
+// writes them to an own stream yet, and a writer must add its steps here first.
 func finishesUncounted(kind uint16) bool {
 	switch kind {
-	case record.TxnResultKind, record.TxnInstallKind, record.TxnViewBarrierKind, record.TxnCompleteKind, record.NormalRecoveryKind:
+	case record.TxnResultKind, record.TxnInstallKind, record.TxnViewBarrierKind, record.TxnCompleteKind, record.NormalRecoveryKind,
+		record.NormalPromiseKind, record.NormalPlacementReadinessKind, record.NormalPlacementTransitionKind, record.NormalTransitionManifestKind:
 		return true
 	}
 	return false

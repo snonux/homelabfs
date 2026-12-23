@@ -32,10 +32,10 @@ own; it takes nothing but a trim's frames.
 | Frame | Accepted when |
 |---|---|
 | owed by an open slot | always: its room was counted when the slot opened |
-| finishes something, but not counted (an acceptance or fragment that begins a slot here; transaction result, install, view barrier, complete; recovery) | everything owed, what it opens itself, the checkpoint room and 1 release frame still fit |
+| finishes something, but not counted (an acceptance or fragment that begins a slot here; transaction result, install, view barrier, complete; recovery; what comes before the install of an authority) | everything owed, what it opens itself, the checkpoint room and 1 release frame still fit |
 | release frame | everything owed still fits; in a stream that is Short, always |
 | new work: every other kind, a grant included | everything owed, what it opens itself, the checkpoint room and 16 release frames still fit |
-| receiver checkpoint | as new work; else, if its origin has room left, when everything owed and 1 release frame still fit |
+| receiver checkpoint | as new work; else, if its stream, or the spare room of its peer, has room left, when everything owed and 1 release frame still fit |
 
 A release frame counts 1024 bytes. If an instance holds fewer than 16, it is as
 many as one instance holds.
@@ -83,8 +83,8 @@ as the set needs from a fresh instance on, are left.
 4. *Then a trim works.* New work left room for 16 release frames and finishing
    frames for one, so a release frame fits. If small new work is refused at that
    point, at least one instance is sealed, and the trim frees it. The start is
-   refused with `ErrLimit` for the limits where that would not hold: when the
-   held-back room and the one frame that seals the first instance need as many
+   refused with `ErrLimit` for the limits where that would not hold (for the peers
+   it is given; see Limits of the checkpoint room): when the held-back room and the one frame that seals the first instance need as many
    instances as there are; and instances that do not hold two release frames
    (one frame, or less than 2 KiB), where each release seals the one before it
    and so never gets rid of the last.
@@ -159,8 +159,9 @@ This also holds without retention, at the hard bound of the stream.
 
 `RetentionObservation.Reserve`, from the start on and after each pass, holds
 the open slots and owed frames, `Full` (new work is refused now), `Short`,
-`TooSmall`, the checkpoint room with its `Peers`, `Unlisted`, `PeersUnknown`,
-`NoCheckpoints` and `Spent` (Room for receiver checkpoints), and `Withheld`: how
+`TooSmall`, the checkpoint room with its `Peers`, `Unlisted`, `Earlier`, `UsedUp`,
+`PeersUnknown`, `NoCheckpoints`, `TooManyJournals` and `Spent` (Room for receiver
+checkpoints), and `Withheld`: how
 many frames of the last instance new work can never use for releases alone. That is 16, or the whole instance if it holds no more than 16 frames
 or 16 KiB. With few small instances this is a large part of the stream.
 
@@ -185,30 +186,61 @@ wrong. A **quiet** foreign stream pinned the journal at its last checkpoint, so
 the stream was never trimmed again. And when several streams were **full** at
 once, none took the checkpoint that another one's trim waited for.
 
-**The room.** Per origin, 4 checkpoints of at most 2048 bytes are held back
-between two trims: one moves the pin, one discharges the origin's release, two
-are for a release that a new closure checkpoint replaces and for the
+**The room.** Per foreign **stream**, 4 checkpoints of at most 2048 bytes are
+held back between two trims: one moves the pin, one discharges the origin's
+release, two are for a release that a new closure checkpoint replaces and for the
 re-assertion after a restart. The class comes from the frame. A trim that freed
-an instance starts the count again.
+an instance starts the count again. A stream counts when it has a checkpoint
+here, or when the receiver found a copy of it as it opened (`ExpectCopies`).
 
-**The peers.** The room is held from the start for every *peer*: each other
-node in S of the installed authority, replica or not, also before it has a
-checkpoint here. Its first checkpoint uses that room. Otherwise two streams that
-fill before they hold a checkpoint of each other would stop for good (review
-round 3, B1). The caller names the peers (`ReserveRelease`, `ExpectPeers`). The
-retention loop takes them from the installed authority, at the start and after
-every change of it.
+**The peers.** A *peer* is each other node in S of the installed authority,
+replica or not. For each one two rooms are held from the start: one for its first
+stream, also before that has a checkpoint here, and a spare one for the streams
+it begins later. Without the first, two streams that fill before they hold a
+checkpoint of each other would stop for good (review round 3, B1). The caller
+names the peers (`ReserveRelease`, `ExpectPeers`). The retention loop takes them
+from the installed authority, at the start and after every change of it.
 
 - Unknown peers fail closed: no new work is taken (`Reserve.PeersUnknown`). So
-  a node with retention and no installed authority writes no new work.
+  a node with retention and no installed authority writes no new work. What a
+  participant writes **before** it installs one (promise, placement readiness,
+  placement or transition manifest) is let through, else that install would never
+  come (review round 4, N7). These frames count as finishing, and their number is
+  not counted: whoever writes them to an own stream first must add that.
 - A larger set holds at once. If its room is not there, new work waits for a
   trim (`Full`). If the limits can never hold it, new work stops until the bound
   is raised (`NoCheckpoints`, below).
-- An origin that is no peer but has a checkpoint here, such as one that left S,
-  keeps its room while that checkpoint is retained (`Reserve.Unlisted`). The
-  first checkpoint of an origin that nobody named is new work: refused in a full
-  stream, and always when the limits have no room for one origin more.
-- An origin that begins a new journal shares the 4 between its streams.
+- A stream whose origin is no peer but which has a checkpoint here, such as one
+  that left S, keeps its room while that checkpoint is retained
+  (`Reserve.Unlisted`). The first checkpoint of an origin that nobody named is
+  new work: refused in a full stream, and always when the limits have no room
+  for one stream more.
+
+**Earlier journals of a peer.** The daemon begins a new own journal in every
+lifetime and keeps the earlier ones. The receiver has a copy of each, and each
+latest checkpoint is pinned. So each restart of a peer adds one stream and 4
+places here. With one room per origin, 4 earlier journals stopped a full stream
+for good (review round 4, B2).
+
+- *A new one while this stream is full* takes the spare room of its peer, and has
+  its own after the next trim, or after a restart, when its copy is found.
+- *When one stops to count.* **Not within an epoch:** nothing retires a copy, and
+  its checkpoint is the only proof of what the copy once held. It ends with the
+  volume's history. A successor authority has a higher epoch. The epoch is part
+  of every stream's name, so each node then begins a new own stream. Its receiver
+  takes, finds and checkpoints only streams of the new epoch, so nothing of the
+  earlier ones is pinned or counted there. The old own stream keeps its pins as
+  long as it is retained. The loop trims only the stream it was started with and
+  refuses one of another epoch, so it goes on with the new one after a restart.
+- *What the operator sees.* `Reserve.Earlier` is the number of streams beyond one
+  per peer; it grows with every restart of a peer. When the limits have no room
+  for them, `NoCheckpoints` and `TooManyJournals` are set and new work stops
+  (`Full`); checkpoints and releases go on. `TooManyJournals` means that one
+  stream per peer would fit.
+- *Way out:* a higher instance bound (`OriginLimits.Instances`) and a restart, or
+  a new epoch and a restart. A trim alone does not help.
+- *How far away it is:* each stream costs 4 frames and 8 KiB. Two instances of the
+  default size (4096 frames) have room for 1019 streams, the spare ones included.
 
 **Writing again.** On a stream with the reserve, `Receiver.Flush` writes a
 checkpoint again, with the same claim, when it lies 2 instances behind the open
@@ -236,32 +268,53 @@ created and no frame is taken. That fails closed; a human or a resync must
 settle it.
 
 **Why no set of full streams blocks itself.** Say that Q's epoch begins with its
-last trim, or with its stream if it was never trimmed. P waits for Q when Q
-cannot checkpoint P's release. Since P is a peer of Q, Q held room for P from the
-beginning of that epoch, also for P's first checkpoint. So Q used all of it, and
-P released at least 3 times in Q's epoch. A stream has one release outstanding,
-or two when the lease holder changed its checkpoint, so P was trimmed inside Q's
-epoch: P's epoch began later than Q's. Around a circle of waiting streams each
-epoch would begin later than the one before it, which cannot be. This assumes
+last trim, or with its stream if it was never trimmed ("epoch" only in this
+paragraph). Q's own pins move, since every stream with a checkpoint here has room
+of its own for that. P waits for Q when Q cannot checkpoint P's release. If Q
+knew P's current stream at the beginning of its epoch, or none of P's, it held a
+room for it. So Q used all of it, and P released at least 3 times in Q's epoch.
+Otherwise P began that stream in Q's epoch, and it uses P's spare room: one
+checkpoint for each stream like it, and one for the release. With at most 3 of
+them, that fits. A stream has one release outstanding, or two when the lease holder changed its
+checkpoint, so P was trimmed inside Q's epoch: P's epoch began later than Q's.
+Around a circle of waiting streams each epoch would begin later than the one
+before it, which cannot be. This assumes
 
 1. that every node names the same peers, and all of them;
 2. a lease holder that keeps its checkpoint for two passes;
-3. an instance that holds 4 checkpoints per origin;
+3. an instance that holds 4 checkpoints per stream;
 4. between two trims of a full node, at most one restart or one change of the
-   holder's checkpoint, not both.
+   holder's checkpoint, not both;
+5. between two trims of a full node, at most 3 new journals of one peer.
 
-Without the 4th it is **false**, see the next paragraph.
+Without the 4th or the 5th it is **false**, see the next two paragraphs.
 `TestFullStreamsBeforeFirstCheckpoint` fills one, two and three streams before
 the first round, and cuts two nodes off from each other, with 2 to 16 instances.
-`TestFullStreamModel` walks three nodes with real receivers, pins and trims at
-random, with absences and restarts (24 seeds).
+`TestFullStreamsWithEarlierJournals` does it with 0 to 8 earlier journals of one
+peer, and of all, with 5 and 16 instances; `TestPeerRestartsWhileFull` lets one or
+two nodes begin up to 3 new journals while all are full. `TestFullStreamModel`
+and `TestFullStreamModelWithNewJournals` walk three nodes with real receivers,
+pins and trims at random, with absences and restarts (24 and 12 seeds).
+
+**Unseen journals of full nodes: a limit that remains.** Two nodes that do not
+reach each other, restart 4 times or more, each time with a new journal, and are
+full, use up each other's spare room with first checkpoints. None is left for the
+one that discharges, and both stay full.
+
+- *How it shows:* `Full` with `Reserve.UsedUp` above 0 on both, and it does not
+  end. For a short time that is normal: `UsedUp` counts the rooms that wait for a
+  trim.
+- *Way out:* restart **one** of them, with the same limits. It then finds all
+  copies, and each has its own room (`TestUnseenJournalsOfFullNodes`).
 
 **Restarts of full nodes: a limit that remains.** After a restart, only a
 checkpoint of the new launch discharges a release (D6). So each restart writes
-one checkpoint per origin into a full stream, and no trim gives that room back
-while a third node is away. In the model two full nodes survive 9 restarts each;
-after 10 both stay **full for good**, also when everybody is back. More
-instances do not raise that number.
+one checkpoint per stream into a full stream, and no trim gives that room back
+while a third node is away. In the model (two peers, one stream each) two full
+nodes survive 26 restarts each; after 28 both stay **full for good**, also when
+everybody is back. More instances do not raise that number. It is not exact: a
+trim before or between shifts it, and earlier journals lower it, since each of
+their streams is asserted again too.
 
 - *How it shows:* `Reserve.Spent` with `Full` on both nodes, and `Status`
   reports the checkpoints as Blocked. `Spent` on one node alone ends by itself:
@@ -269,9 +322,9 @@ instances do not raise that number.
 - *Way out:* a higher instance bound (`OriginLimits.Instances`) and a restart, on
   each of them. `TestRestartsOfFullNodes` does it with two more.
 - *Prevention:* do not restart full nodes again and again while a node is away.
-- Two remedies were tried or ruled out. Counting the used room over a restart,
-  read back from the stream, makes it worse: 4 restarts instead of 10, because
-  the count only withholds what the re-assertions need. Writing none when an
+- Two remedies were tried or ruled out. Counting the used room over a restart
+  makes it worse: with one room per peer it was 4 restarts instead of 10 to 12,
+  because the count only withholds what the re-assertions need. Writing none when an
   equal checkpoint stands would leave the release undischarged after a single
   restart. A real cure needs a discharge that is no frame in a full stream.
 
@@ -280,11 +333,14 @@ instances do not raise that number.
 - **Too small.** The room plus the frame that seals the first instance must need
   fewer instances than there are; else new work stops before anything is sealed
   and the stream is never trimmed. `ReserveRelease` refuses such limits for the
-  peers it is given. Peers that come later, and checkpoints that the stream
-  already holds, set `Reserve.NoCheckpoints`: it means "might never be trimmed
-  again", and no new work is taken. Remedy: a higher instance bound. With two
-  peers 25 frames are needed: 25 x 2 is enough, 24 x 2 and 8 x 3 are not; the
-  default (4096 frames) is far away from this.
+  peers it is given. **A node gives it none**, since the authority is installed
+  later: its start is refused only for limits that are too small without any
+  peer. For its real peers, for more that come later and for the streams it
+  already covers it starts, sets `Reserve.NoCheckpoints` and takes no new work: it
+  means "might never be trimmed again". Remedy: a higher instance bound. With two
+  peers of one stream each 33 frames are needed: 33 x 2 and 17 x 3 are enough,
+  32 x 2, 16 x 3 and 8 x 4 are not; the default (4096 frames) is far away from
+  this.
 - A copy that is LOST under its own launch, or unreadable, cannot be asserted
   again before the next launch, and pins until then.
 - `ReplicaPolicy` frames stay pinned from the first one on. No node writes them
@@ -406,7 +462,8 @@ which is 1 without an anchor. The changed error handling at the hard bound
 ("What the caller gets") applies there too.
 An install of an authority looks at one empty list of hooks more.
 A `Receiver` on a stream without the reserve writes the same checkpoints as
-before; it only notes, in memory, the latest one of an origin that left S.
+before; it only notes, in memory, the latest one of an origin that left S, and
+the names of the copies it found.
 
 ## Not done
 
