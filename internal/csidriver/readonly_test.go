@@ -3,6 +3,7 @@
 package csidriver
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
@@ -98,8 +99,9 @@ func TestNodeViewChangesDuringACall(t *testing.T) {
 	r.want(r.stageAs(viewA, rwo()), codes.Unavailable, "host-unreachable")
 	r.host.Calls()
 	r.host.Ended = other
+	r.host.Fail(csihostapi.OpUnstage, fakehost.Lost) // of the look before the call; the call's own arrives
 	r.want(r.stageAs(viewA, rwo()), codes.Unavailable, "access-mode-refused")
-	if calls := r.host.Calls(); len(calls) != 1 || calls[0] != string(csihostapi.OpUnstage) || r.guest.Made != 0 {
+	if calls := r.host.Calls(); slices.Contains(calls, string(csihostapi.OpStage)) || len(calls) != 2 || r.guest.Made != 0 {
 		t.Fatalf("stage: calls %v, %d mounts", calls, r.guest.Made)
 	}
 
