@@ -141,7 +141,7 @@ One round runs these jobs at once, each with its own files:
 | `trim` | trim | with `--trim`: stops at one of five points of the trim |
 | `pace` | pace | with `--trim`: stops in a pace step (ub5): in the closing of the segment (before its rename, after the next one's creation), at the step's cut, or in the trim after it, by round. The segments are 8 MiB, so nothing but a step closes one |
 | `pointer` | pointer | with `--trim`: writes 450 commands without Trim, stops cleanly, starts with Trim, and stops when the workspace is ready but `workspaces/REUSE` does not name it yet (dc5). Every second round has a kept index. Unlinked files stay as orphans, so that this start has something to commit |
-| `undo` | undo | with `--undo`: its journal dataset (48 MiB quota) runs full inside a write; stops before the undo of that write, after its truncate or after its sync, by round (gc5). After the restart the quota is raised before the volume is opened |
+| `undo` | undo | with `--undo`: its journal dataset (96 MiB quota, 16K records) runs full with the script of `full`; stops before the undo of a write that failed **inside a frame**, after its truncate or after its sync, by round (gc5). After a failure between two frames it makes room and goes on, as `full` does. After the restart the quota is raised before the volume is opened |
 | `tear4k`, `tear66k`, `tear1m` | tear | four streams each: append a frame, fsync, acknowledge |
 | `control` | control | the same without fsync: a real cut must hurt it |
 
@@ -161,6 +161,12 @@ One round runs these jobs at once, each with its own files:
    takes 20 further commands, stops, and starts again.
 6. The evidence so far is judged. A loss ends the window.
 
+Each job has a seed made of the run, the round and the job, so that no run repeats the
+scripts of another.
+
+**No point lies between bbolt's data pages and its meta page**, for bbolt offers no way to
+stop there; a cut hits that state only by chance.
+
 **The last round's `left` volume** has no next round. The case `left` opens and
 compares it after the last cut, without a further cut. If the window ends early
 and the guest still runs, that is done as well, except after a loss.
@@ -179,13 +185,30 @@ leaves the volume without a name for its new workspace.
   `ktrace` on hfs-test0's bhyve. Counted are `fsync` and `fdatasync` on the
   descriptor of `disk1.img`. If there is none, `flush.json` and the verdict name the calls
   that the trace saw instead. The trace is always switched off again.
-- **`full`** (gc5, N4): five volumes, each with a journal dataset of 48 MiB
-  quota, three with record size 128K and two with 16K. Payload and index have
+- **`full`** (gc5, N4): five volumes, each with a journal dataset of 96 MiB
+  quota, one with record size 128K and four with 16K. Payload and index have
   another dataset, so that the journal is what runs full. The volume is filled
   until a write fails, stopped, the quota is raised to 256 MiB, and it is
   started and compared as in 3.1. **It needs a build with gc5** (on main):
   without it a half frame refuses the start and the case is a FAIL, which names
   gc5.
+  - **Which write can fail inside a frame** (measured on ZFS, FreeBSD 15.1, 128K records):
+    only one whose offset and length are multiples of the record size, with more than one
+    record; any other is there whole or not at all. So the script writes frames of exactly
+    64 KiB, four records of 16K, and before each a short pad that brings it to a record
+    border (`pad.go`). Measured on FreeBSD with 16K records: a frame of 32 KiB was
+    left half (1 of 1), 49,153 and 66,000 bytes never (0 of 8), 64 KiB not yet (0 of 4).
+    **With 128K records it cannot happen:** the service takes 64 KiB at once, so no frame
+    of a client's write is longer than 66 KB.
+  - **Tries:** a quota does it rarely even then. Filler files (66 MiB, another size in each
+    attempt) take most of the room, and 8 spare ones of 2 MiB lie beside them. After a
+    failure that was not inside a frame one spare goes, and the same volume goes on: at most
+    9 tries in an attempt.
+  - **What is recorded:** the size of the file and the end of its last whole frame as the
+    undo begins (`before-undo`; the cut may be repeated in the background and take the half
+    frame away later), the text of the write's and of the undo's error, the stages the undo
+    reached, and the end of the journal after the stop and after the restart. The tool waits
+    up to 20 s for the cut before it stops the volume.
 - **`j0`:** the sync of a whole journal of 1 GiB in 64 and in 1024 segments:
   all clean, the last 4 KiB dirty (after a kill), everything dirty (the bound
   that the disk sets), and one read of the same files to compare with.
@@ -234,11 +257,32 @@ job of a later round of the same run, or the case `left`
 - **A round that ended before its cut** is no sample and is named with its error.
   If a start was under way then, nobody knows how it went: INCONCLUSIVE.
 - **A start that rebuilds has to say why**, under the recorder and after the cut.
-  One reason is harmless: `redo source sequence N: … payload block checksum
-  mismatch: block B`, a block that was written again after the last checkpoint. (A
-  start with no frame to redo passes `redo write` without a rebuild; that is
+  One reason can be harmless: `redo source sequence N: … payload block checksum
+  mismatch: block B`, a block that was written again after the last checkpoint. Damage
+  gives the same words, so **the block itself decides**. The tool compares it with all that
+  the script ever put there (`block.go`), and the verdict names the commands:
+  - harmless, if the rebuilt state is right: a version since the checkpoint, a mix of two
+    such at a sector border, or the block as it stood **at the checkpoint**, for its sum is
+    synced with each command and the block is not. The last one needs a later command in the
+    journal that rewrites the block. The verdict of each case counts the three kinds;
+  - FAIL: bytes the script never put there, a version from before the checkpointed one, and
+    the checkpointed one if nothing rewrote it or a later version had been synced;
+  - INCONCLUSIVE: a mix with the checkpointed version, or not decidable.
+
+  These volumes sync a block that is written again in one place only: each index commit
+  syncs the files of its interval before the index names it (C1, `beforeCommit` in
+  `internal/storage/committer.go`). The writer says in which command such a commit had cut
+  (`synced.go`): surely at `flushed` or `pages`, otherwise with its next command, so a cut
+  in between leaves that sync unknown.
+
+  (A start with no frame to redo passes `redo write` without a rebuild; that is
   harmless too.) Every other reason, or none, is a `FINDING`: nothing is lost, but
   the case and the whole are INCONCLUSIVE, and the last verdict names it.
+- **What is missing is never good.** The tool writes every field, also an empty one. A file
+  that lacks a field or cannot be read is an error of `judge`; a file, a count or a
+  measurement that is missing is INCONCLUSIVE and named (`TestNothingMissingPasses` takes
+  away each field and file in turn). Only r2, r3 and r4 may lack the newer fields: their
+  rebuilds stay "assumed". `j0` and `bench` have no verdict, so `judge` does not read them.
 - **A round that is not in the evidence:** if a round starts a volume whose own round
   is missing or has an empty folder, or a round has no `acks.json`: INCONCLUSIVE.
 - **Runs of different builds** are INCONCLUSIVE together: `judge` compares the sum
@@ -257,17 +301,23 @@ job of a later round of the same run, or the case `left`
   control; FAIL below 20 syncs; INCONCLUSIVE between, or with a noisy control, or if
   the guest did not end its appends within the trace.
 - `full`: PASS with at least 4 attempts that ran full and opened with every
-  acknowledged command, one of them with a write that failed inside a frame;
-  FAIL if one does not open or lost something.
+  acknowledged command; FAIL if one does not open or lost something.
+- `full inside a frame`: PASS with one write that failed inside a frame, which only two
+  measured numbers prove: the file was longer than the end of its last whole frame. FAIL if
+  the journal ends in half a frame after the stop or after the restart, whatever stage the
+  undo reached or error it returned. A number nobody measured, or no such write:
+  INCONCLUSIVE.
+- `undo`: a round is a sample only if its write failed inside a frame, proved the same way;
+  otherwise the verdict says where it failed. FAIL if half a frame is there after the
+  restart, or refuses it after the undo had been synced.
 
 **Not tested, whatever the verdict says:**
 
 - **A power cut during a rebuild.** A start that rebuilds passes none of the four
   points, so no round cuts it in its start. The verdict on `start` says how many
   that were: `N of M starts rebuilt and were not cut in their start`.
-- **Damage to a block that was written again after the last checkpoint.** It gives the
-  same reason as the harmless rebuild, and the start cannot tell them apart. The
-  state after the rebuild is compared all the same.
+- **Damage to a block that the redo does not read**, for no start names it. If the redo
+  writes over it, nothing is lost.
 - **A cut in the start of a volume that was trimmed before.** The `left` volume of
   a round has no Trim, also with `--trim`; the `trim` volume is opened after its
   cut, but not cut again.
@@ -467,6 +517,14 @@ throwaway merge, made before review round 2; it is to be repeated (section 9).
 | `TestKillInUndo` | PASS, held 6 of 6; half a frame in the 2 rounds killed before the undo |
 | `TestLoopCut` | PASS in all, 12 rounds, on 4 CPUs. On all 32 it was INCONCLUSIVE for `tear` only: the 1 MiB streams were full before the cut. Nothing acknowledged was missing in either |
 | `TestFillTmpfs` | PASS, opens with all 348 commands |
+
+**For the build after r4** (2026-12-23, Linux, 4 CPUs, no ZFS): `TestKillKeepsEveryAcknowledgement`
+PASS; `TestFillTmpfs` PASS, the write failed 32 KiB into a frame at a record border;
+`TestKillInUndo` PASS, held 6 of 6, each inside a frame. `TestLoopCut` was not repeated. New,
+without root: 146 of 160 long frames lay on a record border
+(`TestLongFramesLieOnRecordBorders`), and each flipped bit that gave the words of the harmless
+rebuild was told apart (`TestAFlippedBlockIsNoLostWrite`). **Whether a write fails inside a
+frame on ZFS with 16K records and a quota, only the lab can show.**
 
 The loop test is ext4, not ZFS, and does not cut inside a write: it had no torn
 stream, so it says nothing about 9c5.

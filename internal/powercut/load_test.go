@@ -42,9 +42,12 @@ func writeEvidence(t *testing.T, rounds []RoundEvidence) string {
 		}
 	}
 	planned(t, dir, strings.Repeat("a", 64))
+	if err := os.WriteFile(filepath.Join(dir, "run"), []byte("o55-20270101-r1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	write("flush", "flush.json", FlushEvidence{Asked: 200, Synced: 230, Control: 3, SyncedDone: 200, ControlDone: 200})
 	for i := range 4 {
-		write("full", fmt.Sprintf("attempt-%d.json", i), fullAttempt(i == 0))
+		write("full", fmt.Sprintf("attempt-%d.json", i+1), fullAttempt(i == 0))
 	}
 	return dir
 }
@@ -91,8 +94,8 @@ func TestJudgeAllBroken(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "flush", "flush.json"), []byte(`{"asked": 200}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if vs, err := JudgeAll([]string{dir}, Options{}); err != nil || vs[len(vs)-1].Verdict != Inconclusive {
-		t.Errorf("no flush counts: %v %v", vs, err)
+	if vs, err := JudgeAll([]string{dir}, Options{}); err == nil {
+		t.Errorf("no flush counts: %v", vs)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "cut-03", "acks.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)

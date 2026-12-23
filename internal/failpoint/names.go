@@ -86,7 +86,9 @@ const (
 	StorageApplyMerged Name = "storage.apply-merged"
 	// StorageCut follows cut K (committer, under the store mutex).
 	StorageCut Name = "storage.cut"
-	// StorageCommitPages follows C4's page writes, before the meta record.
+	// StorageCommitPages lies inside C4's index transaction, before its meta
+	// record is put. bbolt writes nothing until the transaction ends, so on
+	// the disk this is the same state as at StorageCommitFlushed.
 	StorageCommitPages Name = "storage.commit-pages"
 	// StorageCommitMeta follows the bbolt commit of C4.
 	StorageCommitMeta Name = "storage.commit-meta"

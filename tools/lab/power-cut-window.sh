@@ -338,7 +338,7 @@ case_full() {
 			return 0
 		fi
 		size=128K
-		[ "$k" -le 3 ] || size=16K
+		[ "$k" -eq 1 ] || size=16K # only there can a write fail inside a frame
 		in_guest "$FILL_MAX" fill "$k" "$size" >"$D/fill-$k.json" || return 1
 		in_guest "$FILL_MAX" refill "$k" >"$D/attempt-$k.json" || return 1
 	done

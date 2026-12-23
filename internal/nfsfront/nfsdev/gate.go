@@ -7,6 +7,7 @@ import (
 	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/nfsbudget"
+	"git.buetow.org/homelabfs/internal/storage"
 )
 
 // GateOptions are the storage switches and probes of one open of the o55
@@ -23,11 +24,18 @@ type GateOptions struct {
 	// SegmentStage is called at each stage of the journal writer and of its
 	// recovery ("before-rename", "after-create", ...); nil calls nothing.
 	SegmentStage func(stage string) error
+	// Source wraps the root that holds the journal, so that the gate sees the
+	// errors of its files, which no answer to a client names; nil changes nothing.
+	Source func(storage.Filesystem) storage.Filesystem
 }
 
 // OpenGate opens a disposable volume for the power-cut gate (task o55). Only
 // internal/powercut calls it; every other open is unchanged.
 func OpenGate(ctx context.Context, dir string, b nfsbudget.Budget, o GateOptions) (*Volume, error) {
+	var probes []func(storage.Filesystem) storage.Filesystem
+	if o.Source != nil {
+		probes = append(probes, o.Source)
+	}
 	return open(ctx, dir, func(c *fsservice.Config) error {
 		c.Limits = fsservice.Limits{}
 		err := b.Apply(c)
@@ -48,5 +56,5 @@ func OpenGate(ctx context.Context, dir string, b nfsbudget.Budget, o GateOptions
 			c.Segment.Failpoint, c.Segment.Recovery.Failpoint = o.SegmentStage, o.SegmentStage
 		}
 		return err
-	})
+	}, probes...)
 }

@@ -33,7 +33,7 @@ export PATH
 P=
 POOL=hfsdata0
 QUOTA=11 # GiB for the whole run
-FULL=48  # MiB for one journal that has to run full
+FULL=96  # MiB for one journal that has to run full
 
 refuse() {
 	echo "REFUSED $*" >&2
@@ -90,7 +90,7 @@ tool() {
 round() {
 	dirs=$("$TOOL" volumes -round "$ROOT/r$1.json")
 	for dir in $dirs; do
-		case $dir in "$ROOT/undo/"*) zfs create -o quota="${FULL}M" "$SET/undo/r$1" ;; esac # its journal has to run full
+		case $dir in "$ROOT/undo/"*) zfs create -o quota="${FULL}M" -o recordsize=16K "$SET/undo/r$1" ;; esac # its journal has to run full
 	done
 	"$TOOL" init -round "$ROOT/r$1.json"
 	for dir in $dirs; do
@@ -137,12 +137,12 @@ fill() {
 	zfs create -o quota="${FULL}M" -o recordsize="$2" "$SET/full/a$1"
 	"$TOOL" fill-init -dir "$dir"
 	over "$dir" "$SET/fullws/a$1" 16K
-	"$TOOL" fill -dir "$dir" -seed "$1" >"$ROOT/full-$1.json"
+	"$TOOL" fill -dir "$dir" -run "$run" -seed "$1" >"$ROOT/full-$1.json"
 	cat "$ROOT/full-$1.json"
 }
 refill() {
 	zfs set quota=256M "$SET/full/a$1"
-	"$TOOL" fill-verify -dir "$ROOT/full/a$1/v" -seed "$1" -attempt "$ROOT/full-$1.json"
+	"$TOOL" fill-verify -dir "$ROOT/full/a$1/v" -run "$run" -seed "$1" -attempt "$ROOT/full-$1.json"
 }
 
 # older OLD: the dataset and the root folder of another run.

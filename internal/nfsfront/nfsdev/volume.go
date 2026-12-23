@@ -224,8 +224,9 @@ func OpenWithLimits(ctx context.Context, dir string, limits fsservice.Limits) (*
 	return open(ctx, dir, func(c *fsservice.Config) error { c.Limits = limits; return nil })
 }
 
-// open opens the volume after configure has adjusted its service config.
-func open(ctx context.Context, dir string, configure func(*fsservice.Config) error) (_ *Volume, retErr error) {
+// open opens the volume after configure has adjusted its service config. The probes
+// wrap the root of the journal; only the power-cut gate has one.
+func open(ctx context.Context, dir string, configure func(*fsservice.Config) error, probes ...func(storage.Filesystem) storage.Filesystem) (_ *Volume, retErr error) {
 	m, err := readManifest(dir)
 	if err != nil {
 		return nil, err
@@ -265,6 +266,9 @@ func open(ctx context.Context, dir string, configure func(*fsservice.Config) err
 		return nil, err
 	}
 	c.Source, c.Reservations = v.roots[0], v.roots[1]
+	for _, p := range probes {
+		c.Source = p(c.Source)
+	}
 	c.Workspace = fsservice.Workspace{ID: workspace, Data: v.roots[2], Journal: v.roots[3], Progress: v.roots[4]}
 	if c.Storage.Reuse {
 		v.keepWorkspace(dir, &c, &base)
