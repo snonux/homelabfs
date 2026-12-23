@@ -53,18 +53,25 @@ type BuildInfo struct {
 // VolumeInput is one immutable published snapshot of one volume. A nil source
 // emits none of its families: absent, never zero. Origins is the closure's
 // installed admitted set S in registry order; it ranks origins for the
-// origin cap. Admin supplies normal_publication for build_info.
+// origin cap. Admin supplies normal_publication for build_info. OperationAge
+// is how long the volume's worker has been in its present operation, 0 when
+// idle; FrontendServing whether the daemon's NFS front end admits calls; nil
+// for a daemon that has none. ServingAdmitted belongs to Recovery: whether
+// the node admits serving now.
 type VolumeInput struct {
-	Volume      record.UUID
-	Origins     []record.UUID
-	Build       BuildInfo
-	Admin       *admin.Status
-	SnapshotAge *time.Duration
-	Recovery    *recovery.Status
-	PhaseAge    *time.Duration // absent until the snapshot carries the phase entry time
-	Frontier    *FrontierSource
-	Retention   *RetentionSource
-	Placement   *PlacementSource
+	Volume          record.UUID
+	Origins         []record.UUID
+	Build           BuildInfo
+	Admin           *admin.Status
+	SnapshotAge     *time.Duration
+	OperationAge    *time.Duration
+	FrontendServing *bool
+	Recovery        *recovery.Status
+	ServingAdmitted bool
+	PhaseAge        *time.Duration // absent until the snapshot carries the phase entry time
+	Frontier        *FrontierSource
+	Retention       *RetentionSource
+	Placement       *PlacementSource
 }
 
 // FrontierSource is the node's NormalFrontier records of the volume, the

@@ -22,6 +22,13 @@ func (r *Receiver) scanOwn(ctx context.Context) error {
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
+		if errors.Is(err, segment.ErrReleased) {
+			if err := r.rebaseOwn(ctx); err != nil {
+				return err
+			}
+			instances = r.cfg.Own.Instances()
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -36,6 +43,19 @@ func (r *Receiver) scanOwn(ctx context.Context) error {
 		r.ckBytes += int64(len(data))
 		r.noteCheckpoint(data)
 	}
+}
+
+// rebaseOwn moves the scan to the base of an own stream that was trimmed past
+// it. The frames between are gone unread. That overstates nothing: every
+// checkpoint this receiver wrote was scanned right after its append, and one
+// that was not is still pending.
+func (r *Receiver) rebaseOwn(ctx context.Context) error {
+	c, err := r.cfg.Own.Cursor(ctx, nil)
+	if err != nil {
+		return err
+	}
+	r.ownCursor = c
+	return nil
 }
 
 func instanceOf(instances []segment.OriginInstance, sequence uint64) int {

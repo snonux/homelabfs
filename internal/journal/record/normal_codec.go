@@ -396,9 +396,14 @@ func EncodeControl(c NormalControl) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	payload, err := marshal(c.Payload)
-	if err != nil {
-		return nil, err
+	payload, opaque := c.Payload.(PlacementSummary)
+	if opaque && (len(payload) == 0 || len(payload) > MaxPlacementSummary) {
+		return nil, failure("placement summary size")
+	}
+	if !opaque {
+		if payload, err = marshal(c.Payload); err != nil {
+			return nil, err
+		}
 	}
 	if err := controlContext(c); err != nil {
 		return nil, err
@@ -423,6 +428,13 @@ func DecodeControl(data []byte) (NormalControl, error) {
 	}
 	if err := unmarshal(body[:controlHeaderBytes], &c.Header, false); err != nil {
 		return NormalControl{}, err
+	}
+	if _, opaque := p.(PlacementSummary); opaque {
+		if n := len(body) - controlHeaderBytes; n == 0 || n > MaxPlacementSummary {
+			return NormalControl{}, failure("placement summary size")
+		}
+		c.Payload = PlacementSummary(bytes.Clone(body[controlHeaderBytes:]))
+		return c, nil
 	}
 	v := reflect.New(reflect.TypeOf(p))
 	if err := unmarshal(body[controlHeaderBytes:], v.Interface(), false); err != nil {
@@ -463,6 +475,10 @@ func controlPayload(kind uint16) any {
 		return SnapshotAnswer{}
 	case ControlFormationVoteKind:
 		return FormationVote{}
+	case ControlPlacementSummaryKind:
+		return PlacementSummary(nil)
+	case ControlPlacementAckKind:
+		return PlacementAck{}
 	}
 	return nil
 }
@@ -472,6 +488,12 @@ func controlKind(payload any) uint16 {
 		if reflect.TypeOf(payload) == reflect.TypeOf(controlPayload(kind)) {
 			return kind
 		}
+	}
+	switch payload.(type) {
+	case PlacementSummary:
+		return ControlPlacementSummaryKind
+	case PlacementAck:
+		return ControlPlacementAckKind
 	}
 	return 0
 }

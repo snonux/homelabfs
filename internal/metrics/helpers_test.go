@@ -58,7 +58,7 @@ func cut(serial uint64, auth record.Hash, seq record.Launch) *record.SelectedRef
 
 // fullInput exercises every collector once.
 func fullInput() VolumeInput {
-	snap, phase := 3*time.Second, 90*time.Second
+	snap, phase, operation, frontend := 3*time.Second, 90*time.Second, 2*time.Second, true
 	confirm := 2
 	pref := nodeA
 	return VolumeInput{
@@ -66,11 +66,11 @@ func fullInput() VolumeInput {
 		Origins:     []record.UUID{nodeA, nodeB, nodeC},
 		Build:       BuildInfo{Version: "v0.0.0-test", GoVersion: "go1.26.0"},
 		Admin:       &admin.Status{Volumes: []admin.VolumeStatus{{VolumeID: volume.String(), NormalPublication: false}}},
-		SnapshotAge: &snap,
-		Recovery:    &recovery.Status{Closure: uid(0x07), Phase: recovery.Serving, Hold: recovery.Running, RecoveryReady: true},
-		PhaseAge:    &phase,
-		Frontier:    fullFrontier(),
-		Retention:   fullRetention(),
+		SnapshotAge: &snap, OperationAge: &operation, FrontendServing: &frontend, ServingAdmitted: true,
+		Recovery:  &recovery.Status{Closure: uid(0x07), Phase: recovery.Serving, Hold: recovery.Running, RecoveryReady: true},
+		PhaseAge:  &phase,
+		Frontier:  fullFrontier(),
+		Retention: fullRetention(),
 		Placement: &PlacementSource{
 			Requests: []RequestTotal{
 				{Origin: nodeA, Kind: KindRead, Total: 40}, {Origin: nodeA, Kind: KindMutation, Total: 7},

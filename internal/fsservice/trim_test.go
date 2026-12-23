@@ -66,8 +66,7 @@ func TestTrimDropsOperationIDs(t *testing.T) {
 	f.start()
 	h := f.create(f.c.Storage.Root, "window").Handle
 	f.writeCommit(h, 0)
-	// The operation IDs of the frames journaled so far (pin and segment
-	// IDs are issued too, and stay; only frames leave with the window).
+	// The operation IDs of the frames journaled so far.
 	first := map[fsapi.UUID]uint64{}
 	r, err := segment.OpenReader(t.Context(), f.c.Source, f.c.Stream, segment.RecoveryOptions{}, record.Position{Volume: uid(1), Generation: uid(2), Configuration: uid(3), Epoch: 1, Sequence: 1})
 	if err != nil {
@@ -102,9 +101,14 @@ func TestTrimDropsOperationIDs(t *testing.T) {
 		if seq > st.Window {
 			t.Fatalf("fixture: frame %d above the window %d", seq, st.Window)
 		}
+		// The create's ID goes too: its reservation file, which would hold
+		// it (task q65), went with the create (task vb5).
 		if f.service.ids[id] {
 			kept = append(kept, id)
 		}
+	}
+	if len(f.service.reserved) != 0 {
+		t.Fatalf("%d reservation IDs, want none", len(f.service.reserved))
 	}
 	if len(kept) != 0 {
 		t.Fatalf("%d of %d early operation IDs kept after the window passed them (window %d)", len(kept), len(first), f.service.Trim().Window)

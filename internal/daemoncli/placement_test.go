@@ -1,13 +1,15 @@
 package daemoncli
 
 import (
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
-	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/normalnode"
 )
 
@@ -19,8 +21,9 @@ func TestPlacementKeyNeedsAllOrigin(t *testing.T) {
 }
 
 // Without the key a started replication-serve has no counters; with it, it
-// has them, and the start opens no further file, listener or goroutine. The
-// default path without any key is TestW1KeysAbsentChangeNothing.
+// has them and the exchange loop, one goroutine that ends with the daemon,
+// and the start opens no further file or listener. The default path without any
+// key is TestW1KeysAbsentChangeNothing.
 func TestPlacementKeyTurnsTheCountersOn(t *testing.T) {
 	var files [2][]string
 	var fds [2]int
@@ -28,7 +31,11 @@ func TestPlacementKeyTurnsTheCountersOn(t *testing.T) {
 		s := newServeCluster(t)
 		before, fd := runtime.NumGoroutine(), len(stableFDs(t))
 		serve := startSolo(t, s, 0, defaultServeOptions, func(c *Config) { c.AllOriginPlacement = on })
-		started := settledGoroutines(before + 2)
+		want := before + 2
+		if on {
+			want++ // the exchange loop
+		}
+		started := settledGoroutines(want)
 		fds[i] = len(stableFDs(t)) - fd
 		if got := serveReplication(s.configs[0], nil, nil).Placement; (got != nil) != on || on && !reflect.DeepEqual(*got, normalnode.PlacementOptions{}) {
 			t.Fatalf("key %v: wiring %+v", on, got)
@@ -37,11 +44,10 @@ func TestPlacementKeyTurnsTheCountersOn(t *testing.T) {
 		if installed, err := serve.node.InstallAuthority(); !installed || err != nil {
 			t.Fatalf("install: %v %v", installed, err)
 		}
-		frame, sum, err := serve.node.PlacementSummary(fsapi.UUID{})
-		if (err == nil) != on || (len(frame) > 0) != on || on && sum.Requests() != 0 {
-			t.Fatalf("key %v: summary of %d bytes, %v", on, len(frame), err)
+		if v, err := serve.node.AdminPlacement(t.Context()); (err == nil) != on || v.Enabled != on {
+			t.Fatalf("key %v: view %+v, %v", on, v, err)
 		}
-		if serve.admin != nil || serve.grants != nil || started != before+2 {
+		if serve.admin != nil || serve.grants != nil || started != want {
 			t.Fatalf("key %v: goroutines %d -> %d, admin %v, grants %v", on, before, started, serve.admin, serve.grants)
 		}
 		id := serve.node.Identity().Incarnation.String()
@@ -57,5 +63,70 @@ func TestPlacementKeyTurnsTheCountersOn(t *testing.T) {
 	}
 	if !slices.Equal(files[0], files[1]) || fds[0] != fds[1] {
 		t.Fatalf("control directory %v, with the key %v; open files %v", files[0], files[1], fds)
+	}
+}
+
+// Three replication-serve daemons with the key exchange summaries over their
+// real sockets: A hears every host in one round, B and C report, and the
+// sessions stay READY. The operator reads it on the admin socket; without
+// all_origin_placement that name stays denied (TestServeAdminSocket).
+func TestPlacementExchangeBetweenDaemons(t *testing.T) {
+	s := newServeCluster(t)
+	for m := range s.configs {
+		c := &s.configs[m]
+		c.AllOriginPlacement, c.AllOriginAdmin = true, true
+		writeAllOrigin(t, configName(*c), *c)
+	}
+	s.start(serveOptions{timeout: 30 * time.Second, tick: 20 * time.Millisecond, maxBackoff: 200 * time.Millisecond, etcdTimeout: time.Second})
+	auth := s.install(0, 1)
+	view := func(m int) *admin.Placement {
+		r, err := admin.Call(t.Context(), filepath.Join(s.configs[m].ControlDir, serveAdminSocket), admin.Request{Version: 1, Operation: "placement"})
+		if err != nil || r.Placement == nil {
+			t.Fatalf("daemon %d: %+v %v", m, r, err)
+		}
+		return r.Placement
+	}
+	s.await("one round to hear every host", func() bool {
+		for _, o := range view(0).Open {
+			if len(o.Received) == 3 {
+				return true
+			}
+		}
+		return false
+	})
+	s.await("A's acknowledgements", func() bool { return view(1).Accepted && view(2).Accepted })
+	for m, role := range []string{"collector", "reporter", "reporter"} {
+		v := view(m)
+		if v.Role != role || v.Closure != auth.Closure.String() || (v.SentWindow != 0) != (m > 0) || v.Refused || v.Rejected != 0 {
+			t.Fatalf("daemon %d: %+v", m, v)
+		}
+	}
+	if !s.allReady() {
+		t.Fatal("a session was lost")
+	}
+}
+
+// With the key on C only, A drops C's summary and every session stays. That C
+// stops after the second one without an answer is
+// TestPlacementSummaryWithoutTheKeyIsDropped in normalnode.
+func TestPlacementKeyOnOneDaemonOnly(t *testing.T) {
+	s := newServeCluster(t)
+	for m := range s.configs {
+		s.configs[m].AllOriginPlacement = m == 2
+		writeAllOrigin(t, configName(s.configs[m]), s.configs[m])
+	}
+	s.start(serveOptions{timeout: 30 * time.Second, tick: 20 * time.Millisecond, maxBackoff: 200 * time.Millisecond, etcdTimeout: time.Second})
+	s.install(0, 1)
+	view := func() admin.Placement {
+		v, err := s.serves[2].node.AdminPlacement(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	s.await("C's first summary", func() bool { return view().SentWindow != 0 })
+	time.Sleep(200 * time.Millisecond) // a refusal would close the session at once
+	if err := s.serves[0].node.Carrier().LastError(); err != nil || view().Accepted || !s.allReady() {
+		t.Fatalf("A: %v, C's view %+v, all READY %v", err, view(), s.allReady())
 	}
 }

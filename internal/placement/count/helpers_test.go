@@ -29,6 +29,7 @@ func at(bucket uint64, sec int64) record.Time {
 
 var (
 	closureX  = uid(0x11)
+	sessionX  = uid(0x71)
 	volA      = uid(0x21)
 	volB      = uid(0x22)
 	members   = []record.UUID{volA, volB}
@@ -68,7 +69,7 @@ func newCounter(t testing.TB, l record.Launch, opened uint64, cfg Config) *Count
 
 // header is the control header from reporter `from` to collector A.
 func header(from record.Launch) record.ControlHeader {
-	h := record.ControlHeader{Authority: authority, Closure: closureX, Sender: from, Receiver: launchA, Session: uid(0x71)}
+	h := record.ControlHeader{Authority: authority, Closure: closureX, Sender: from, Receiver: launchA, Session: sessionX}
 	if from == launchA {
 		h.Session = launchA.Incarnation
 	}

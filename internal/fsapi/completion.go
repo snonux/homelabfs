@@ -43,6 +43,11 @@ type Result struct {
 	Position          Position
 	Generation        UUID
 	Conflict          *LockConflict
+	// NotOwner says that Code Permission comes from the permission policy's
+	// owner rule (chmod, chown or explicit times by a caller who may not), not
+	// from missing access, a view or an authority: POSIX EPERM, not EACCES. It
+	// serves adapters in this process and is in no encoded form (task 1c5).
+	NotOwner bool `json:"-"`
 }
 
 // Request owns caller credentials and completion state for one adapter request.
@@ -139,6 +144,9 @@ func (r Result) validate() error {
 	}
 	if r.Code != OK && (len(r.Data) != 0 || r.Count != 0 || r.Attr != nil || r.Handle != 0 || len(r.Entries) != 0 || r.DirectoryRevision != 0 || r.Capacity != nil || r.Position != (Position{}) || r.Generation.Valid() || r.Conflict != nil) {
 		return fmt.Errorf("%w: error with success payload", Invalid)
+	}
+	if r.NotOwner && r.Code != Permission {
+		return fmt.Errorf("%w: owner refusal without Permission", Invalid)
 	}
 	if (r.Handle != 0 || r.DirectoryRevision != 0) && !r.Generation.Valid() {
 		return fmt.Errorf("%w: result serving generation", Invalid)

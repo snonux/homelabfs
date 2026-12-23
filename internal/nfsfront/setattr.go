@@ -102,6 +102,9 @@ func (s *Server) applySetattr(ctx context.Context, cred fsapi.Cred, id fsapi.Obj
 		}
 	}
 	res, err := s.do(ctx, cred, cmd)
+	if res.NotOwner {
+		return nil, nfs3ErrPerm // EPERM as on a local filesystem (task 1c5)
+	}
 	if err == nil {
 		err = s.commitObject(ctx, cred, id, res.Attr)
 	}

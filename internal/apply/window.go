@@ -24,8 +24,9 @@ func (r *Result) Selection() Selection { return cloneSelection(r.selection) }
 // a trim has made the start of the retained journal. anchor must be a SEAL
 // of the window with exactly the chain digest, prefix digest and slots
 // this history computed for it; anything else poisons the result (Stale).
-// It returns the operation IDs of the forgotten frames. A floor at or
-// below the current anchor is a no-op.
+// It returns the operation IDs that only forgotten frames carry: a floor
+// between a MUTATION and its COMMIT, which share one ID, keeps that ID. A
+// floor at or below the current anchor is a no-op.
 func (r *Result) DropTo(anchor index.Mark) (dropped []fsapi.UUID, err error) {
 	h := &r.history
 	seq := storage.MarkSequence(anchor)
@@ -73,9 +74,15 @@ func (r *Result) DropTo(anchor index.Mark) (dropped []fsapi.UUID, err error) {
 			return nil, fmt.Errorf("%w: selection differs from the applied window", fsapi.Stale)
 		}
 	}
+	retained := make(map[fsapi.UUID]bool, len(h.entries)-k)
+	for _, e := range h.entries[k:] {
+		retained[e.Record.Header.Operation] = true
+	}
 	for _, e := range h.entries[:k] {
 		h.bytes -= int64(len(e.Bytes))
-		dropped = append(dropped, e.Record.Header.Operation)
+		if id := e.Record.Header.Operation; !retained[id] {
+			dropped = append(dropped, id)
+		}
 	}
 	for _, i := range h.selected[:j] {
 		if r.seen != nil {

@@ -30,7 +30,7 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	handleHigh := c.restartHandle
 	c.restartIDs = nil
 	c.restartHandle = 0
-	s := &Service{config: c, accepted: make(map[*fsapi.Request]bool), queue: make(chan command, c.Limits.Queue), done: make(chan struct{}), ids: ids, nextHandle: handleHigh, allocations: make(map[fsapi.ObjectID]bool), releases: make(map[fsapi.ObjectID][]record.FrameRef), lifetimes: make(map[fsapi.ObjectID]*lifetime), handles: make(map[fsapi.OpenHandle]handle), pending: make(map[fsapi.UUID]command), waits: make(map[fsapi.UUID]fsapi.LockOwner), owners: make(map[fsapi.LockOwner]bool), sessions: make(map[fsapi.UUID]bool)}
+	s := &Service{config: c, accepted: make(map[*fsapi.Request]bool), queue: make(chan command, c.Limits.Queue), done: make(chan struct{}), ids: ids, nextHandle: handleHigh, allocations: make(map[fsapi.ObjectID]bool), reserved: make(map[fsapi.UUID]reservation), releases: make(map[fsapi.ObjectID][]record.FrameRef), lifetimes: make(map[fsapi.ObjectID]*lifetime), handles: make(map[fsapi.OpenHandle]handle), pending: make(map[fsapi.UUID]command), waits: make(map[fsapi.UUID]fsapi.LockOwner), owners: make(map[fsapi.LockOwner]bool), sessions: make(map[fsapi.UUID]bool)}
 	s.setState(Recovering, "replaying-local-history")
 	if err := s.checkRoots(ctx); err != nil {
 		return nil, err
@@ -107,6 +107,7 @@ func New(ctx context.Context, c Config) (*Service, error) {
 		if e != nil {
 			return record.Header{}
 		}
+		s.journaledID(id)
 		return s.header(id)
 	}
 	options.NewSegment = func() fsapi.UUID { id, _ := s.newUUID(); return id }
@@ -126,6 +127,13 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	err = s.rebuildTail(ctx)
 	s.tail.mu.Unlock()
 	if err != nil {
+		_ = s.writer.Close()
+		return nil, err
+	}
+	// The journal is read and synced and the catalog open: no reservation
+	// file of an earlier run is needed any more (task vb5). A file that
+	// cannot be removed does not refuse the start.
+	if err = s.releaseReservations(ctx); err != nil {
 		_ = s.writer.Close()
 		return nil, err
 	}
@@ -248,7 +256,7 @@ func (s *Service) Close() error {
 func (s *Service) run() {
 	defer close(s.done)
 	ctx := context.Background()
-	for cmd := range s.queue {
+	for cmd := range s.commands() {
 		if cmd.controlled != nil {
 			s.tail.busy.Add(1)
 			cmd.controlled(ctx)
@@ -311,7 +319,7 @@ func (s *Service) evaluate(ctx context.Context, cmd command) fsapi.Result {
 	defer func() { s.activePermit = previous }()
 	result, err := s.execute(ctx, cmd.request.Credentials(), cmd.value)
 	if err != nil {
-		return fsapi.Result{Code: errno(err)}
+		return fsapi.Result{Code: errno(err), NotOwner: errors.Is(err, errNotOwner)}
 	}
 	result.Generation = s.config.Workspace.ID
 	if err = s.check(ctx); err != nil {
@@ -382,6 +390,10 @@ func (s *Service) discover(ctx context.Context) error {
 			return fsapi.NoSpace
 		}
 		s.ids[e.Record.Header.Operation] = true
+		if r, ok := s.reserved[e.Record.Header.Operation]; ok {
+			r.journaled = true
+			s.reserved[e.Record.Header.Operation] = r
+		}
 		selected.Through = e.Reference
 		switch p := e.Record.Payload.(type) {
 		case record.VolumeInit:
@@ -570,6 +582,7 @@ func (s *Service) append(ctx context.Context, id fsapi.UUID, p any) (segment.Ent
 	if err != nil {
 		return segment.Entry{}, err
 	}
+	s.journaledID(id)
 	s.observedSource = receipt.Reference.Position
 	r.Header.Sequence = receipt.Reference.Position.Sequence
 	raw, err := record.Encode(r)

@@ -63,7 +63,7 @@ set the redo merges a torn block under the S6b rule, records it, and the
 volume reopens (`TestTrimKillMidRewriteReopens`); reopen work is measured
 bounded (`TestRestartBoundedByHistory`). Trim may go on outside tests only
 after o55 (S7) passes (Durability.md "Journal trim"). Not built: catalog image 3.0 (Export refuses below a receipt floor), a
-frame-count window limit, trimming of reservation files and allocations,
+frame-count window limit, trimming of allocations (reservation files: vb5),
 a daemon key.
 
 Task k55, plan only, 2026-12-18, cloud container (`uname -n`: `vm`), on

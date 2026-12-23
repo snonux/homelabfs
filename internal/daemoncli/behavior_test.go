@@ -98,6 +98,14 @@ func TestBehaviorThreeRootStorageAndReplay(t *testing.T) {
 			}
 			continue
 		}
+		// The reservation root (index 1) is empty between two creates since
+		// task vb5: a file lives only until its create is applied.
+		if i == 1 {
+			if st, err := os.Stat(local.paths[i]); err != nil || !st.IsDir() || nonemptyFiles(t, local.paths[i]) != 0 {
+				t.Fatalf("reservation root %d missing or not empty at %s: %v", i, local.paths[i], err)
+			}
+			continue
+		}
 		if nonemptyFiles(t, local.paths[i]) == 0 {
 			t.Fatalf("root %d not actually used at %s", i, local.paths[i])
 		}

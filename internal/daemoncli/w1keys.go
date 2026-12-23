@@ -207,6 +207,9 @@ func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, insta
 	if c.AllOriginTransition {
 		config.Transition = node.AdminTransitions
 	}
+	if c.AllOriginPlacement {
+		config.Placement = node.AdminPlacement
+	}
 	if snapshot != nil {
 		config.Snapshot = snapshot
 	}
@@ -216,9 +219,11 @@ func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, insta
 	if cmd, ok := config.Emergency.(*emergencyCommand); ok {
 		cmd.boot = boot
 	}
+	m := serveMetrics(c, &config, node, nil)
 	s, err := admin.Listen(ctx, config)
 	if err != nil {
+		m.close()
 		return nil, err
 	}
-	return &adminService{server: s, audit: a}, nil
+	return &adminService{server: s, audit: a, metrics: m}, nil
 }

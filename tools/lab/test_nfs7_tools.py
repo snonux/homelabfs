@@ -695,20 +695,28 @@ SWAPINFO = ('test -f "$FAKE/swapinfo-fails" && exit 1; '
 
 
 # cat(1), which holds a dead-man tick at its decision point (task n65): with
-# FAKE/hold-tick, the first read of a heartbeat after FAKE/held is cleared
-# takes the value, marks FAKE/held and waits for FAKE/go before it answers.
+# FAKE/hold-tick-NAME (heartbeat, g8-deadline.start), the first read of the
+# volume's NAME after FAKE/held is cleared takes the value, marks FAKE/held and
+# waits for FAKE/go before it answers.
 CAT = '''for a; do f=$a; done
-case ${f-} in */heartbeat)
-	if [ -e "$FAKE/hold-tick" ] && mkdir "$FAKE/held" 2>/dev/null; then
-		v=$(/bin/cat "$@") || exit 1
-		while [ ! -e "$FAKE/go" ]; do /bin/sleep 0.02; done
-		: >"$FAKE/passed"
-		printf '%s\\n' "$v"
-		exit 0
+if [ -e "$FAKE/hold-tick-${f##*/}" ] && mkdir "$FAKE/held" 2>/dev/null; then
+	v=$(/bin/cat "$@") || exit 1
+	while [ ! -e "$FAKE/go" ]; do /bin/sleep 0.02; done
+	: >"$FAKE/passed"
+	printf '%s\\n' "$v"
+	exit 0
+fi
+exec /bin/cat "$@"'''
+# rm(1), which holds the first removal of a volume lock (task 4b5): with
+# FAKE/hold-rm it marks FAKE/rm-held and waits for FAKE/rm-go, then removes.
+RM = '''for a; do f=$a; done
+case ${f-} in */lock)
+	if [ -e "$FAKE/hold-rm" ] && mkdir "$FAKE/rm-held" 2>/dev/null; then
+		while [ ! -e "$FAKE/rm-go" ]; do /bin/sleep 0.02; done
 	fi ;;
 esac
-exec /bin/cat "$@"'''
-SERVE_FAKES = {**F3_JAIL_FAKES, 'daemon': DAEMON, 'cat': CAT, 'swapinfo': SWAPINFO,
+exec /bin/rm "$@"'''
+SERVE_FAKES = {**F3_JAIL_FAKES, 'daemon': DAEMON, 'cat': CAT, 'rm': RM, 'swapinfo': SWAPINFO,
                'uuidgen': 'python3 -c "import uuid; print(str(uuid.uuid4()).upper())"'}  # any new UUID
 
 
@@ -756,12 +764,20 @@ class Serve(unittest.TestCase):
         except (FileNotFoundError, ValueError):
             return False
 
-    def hold_tick(self):
-        """Hold the dead-man's next tick once it has read the heartbeat
-        (it holds the volume lock then); False if the dead-man ended."""
+    def arm_tick(self, name='heartbeat'):
+        """The next read of the volume's file NAME is held (CAT)."""
         for f in ('held', 'go', 'passed'):
             shutil.rmtree(self.r.fake / f, True) if f == 'held' else (self.r.fake / f).unlink(missing_ok=True)
-        (self.r.fake / 'hold-tick').touch()
+        (self.r.fake / ('hold-tick-' + name)).touch()
+
+    def disarm_tick(self):
+        for f in self.r.fake.glob('hold-tick-*'):
+            f.unlink(missing_ok=True)
+
+    def hold_tick(self, name='heartbeat'):
+        """Hold the dead-man's next tick once it has read NAME (it holds the
+        volume lock then); False if the dead-man ended."""
+        self.arm_tick(name)
         deadline = time.time() + 20
         while not (self.r.fake / 'held').exists():
             if not self.deadman_runs() or time.time() > deadline:
@@ -774,7 +790,7 @@ class Serve(unittest.TestCase):
         deadline = time.time() + 10
         while not (self.r.fake / 'passed').exists() and time.time() < deadline:
             time.sleep(0.02)
-        (self.r.fake / 'hold-tick').unlink(missing_ok=True)
+        self.disarm_tick()
 
     def during_held_tick(self, *args, need_tick=True):
         """ARGS (an --apply action) while a dead-man tick is held after its
@@ -1132,6 +1148,191 @@ class Serve(unittest.TestCase):
         self.assertIn('not removed: inspect it', p.stderr)
         self.assertEqual((self.vol / 'lock/pid').read_text().strip(), str(os.getpid()))
         self.assertNotIn('TERM', self.log())
+
+    def retool(self, *edits):
+        """Change constants of the tool, in the staged copy too."""
+        for old, new in edits:
+            self.assertIn(old, self.r.text)
+            self.r.text = self.r.text.replace(old, new)
+        (self.rundir / 'bin/nfs7-serve.sh').write_text(self.r.text)
+
+    def wait_for(self, cond, seconds, why):
+        deadline = time.time() + seconds
+        while not cond():
+            self.assertLess(time.time(), deadline, why)
+            time.sleep(0.02)
+
+    def wd_log(self):
+        p = self.rundir / 'watchdog.log'
+        return p.read_text() if p.exists() else ''
+
+    def stale_lock(self):
+        """The lock of an action that died without its EXIT trap, put there
+        while no tick holds the lock. Returns its PID, which is gone."""
+        gone = subprocess.Popen(['true'])
+        gone.wait()
+        lock = self.vol / 'lock'
+        self.wait_for(lambda: self.try_mkdir(lock), 20, 'the dead-man always held the lock')
+        (lock / 'pid').write_text('%d\n' % gone.pid)
+        return gone.pid
+
+    def try_mkdir(self, d):
+        try:
+            d.mkdir()
+        except FileExistsError:
+            return False
+        return True
+
+    def test_two_contenders_on_one_stale_lock_never_both_hold_it(self):
+        """Task 4b5 (n65 review, non-blocking 1): stop and a dead-man tick find
+        the same dead PID. stop is held right before it removes the lock. If
+        the tick can remove it too, it takes its own lock, which stop then
+        removes: both act at once. The tick must not get the lock meanwhile."""
+        self.init()
+        self.start()
+        self.wait_for(self.deadman_runs, 10, 'no dead-man')
+        pid = self.freeze_deadman()  # stop meets the stale lock first
+        gone = self.stale_lock()
+        (self.r.fake / 'hold-rm').touch()
+        self.arm_tick()
+        out = self.r.tmp / 'stop.out'
+        p = self.r.spawn(out, 'stop', '--run', RUN, '--name', 'w6', '--apply', '--pin', 'clear')
+        self.wait_for((self.r.fake / 'rm-held').exists, 20, 'stop did not remove the stale lock')
+        os.kill(pid, signal.SIGCONT)
+        deadline = time.time() + 2  # ten polls of the dead-man
+        while not (self.r.fake / 'held').exists() and time.time() < deadline:
+            time.sleep(0.02)
+        ticked = (self.r.fake / 'held').exists()
+        if not ticked:
+            self.disarm_tick()
+        (self.r.fake / 'rm-go').touch()
+        if ticked:  # the tick is inside its look now: stop must not act
+            self.wait_for(lambda: p.poll() is not None or 'waiting for the lock' in out.read_text(), 30, out.read_text())
+            both = p.poll() is not None
+            self.let_go()
+            self.assertFalse(both, 'stop ran while a tick held the lock: two holders')
+        self.assertEqual(p.wait(timeout=60), 0, out.read_text())
+        self.assertFalse(ticked, 'the tick removed the lock that stop was removing')
+        self.assertEqual(out.read_text().count('stale lock of PID %d removed' % gone), 1, out.read_text())
+        self.wait_for(lambda: not self.deadman_runs(), 20, 'the dead-man did not end')
+        self.assertFalse((self.vol / 'lock.break').exists(), 'the removal left its own lock')
+
+    def test_a_lock_taken_since_the_look_is_not_removed(self):
+        """Task 4b5: the PID is read again inside the removal, so a contender
+        that lost the race does not remove the winner's lock."""
+        self.init()
+        gone = self.stale_lock()
+        (self.vol / 'lock/pid').write_text('%d\n' % os.getpid())
+        self.r.text = self.r.text.replace('\nmain "$@"\n', '''
+parse "$@"
+lock_break "$LIVE" || echo live-kept
+lock_break "$GONE" || echo other-kept
+cat "$VOL/lock/pid"
+echo "$GONE" >"$VOL/lock/pid"
+lock_break "$GONE" && [ ! -e "$VOL/lock" ] && echo removed
+''')
+        p = self.sv('stop', '--apply', env={'GONE': str(gone), 'LIVE': str(os.getpid())})
+        self.assertEqual(p.stdout, 'live-kept\nother-kept\n%d\nremoved\n' % os.getpid(), p.stderr)
+        self.assertFalse((self.vol / 'lock.break').exists())
+
+    def test_a_dead_removal_fails_closed(self):
+        """Task 4b5: a removal killed half way leaves lock.break. Nobody
+        removes the stale lock then; the action fails and says why."""
+        self.retool(('\nLOCK_S=$((2 * GRACE_S + READY_S + 10))\n', '\nLOCK_S=1\n'))
+        self.init()
+        self.stale_lock()
+        (self.vol / 'lock.break').mkdir()
+        p = self.sv('start', '--apply')
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn('not removed: inspect it', p.stderr)
+        self.assertIn('lock.break', p.stderr)
+        self.assertTrue((self.vol / 'lock').exists() and (self.vol / 'lock.break').exists())
+        self.assertNotIn('serve', self.log())
+
+    def test_a_stuck_lock_is_reported_once_by_the_dead_man(self):
+        """Task 4b5 (non-blocking 2): a lock with no PID, or with a reused
+        one, makes every tick skip its look. The dead-man says so once per
+        holder after LOCK_S, never for a short hold, and acts again as soon as
+        the lock is free."""
+        self.retool(('\nLOCK_S=$((2 * GRACE_S + READY_S + 10))\n', '\nLOCK_S=2\n'))
+        self.init()
+        self.start()
+        self.wait_for(self.deadman_runs, 10, 'no dead-man')
+        self.wait_for(lambda: self.try_mkdir(self.vol / 'lock'), 20, 'the dead-man always held the lock')  # killed before its PID
+        (self.vol / 'heartbeat').write_text('0\n')
+        time.sleep(0.8)
+        self.assertNotIn('dead-man', self.wd_log(), 'a short hold is no stuck lock')
+        self.wait_for(lambda: 'lock held' in self.wd_log(), 10, 'no WATCHDOG line for a lock with no PID')
+        self.assertIn('(PID none)', self.wd_log())
+        time.sleep(2.5)
+        self.assertEqual(self.wd_log().count('lock held'), 1, self.wd_log())
+        self.assertNotIn('USR1', self.log(), 'the tick acted without the lock')
+        (self.vol / 'lock/pid').write_text('%d\n' % os.getpid())  # another holder: said again
+        self.wait_for(lambda: '(PID %d)' % os.getpid() in self.wd_log(), 10, 'no WATCHDOG line for a reused PID')
+        self.assertEqual(self.wd_log().count('lock held'), 2, self.wd_log())
+        shutil.rmtree(self.vol / 'lock')
+        self.wait_for(lambda: 'USR1' in self.log(), 10, 'the dead-man did not act once the lock was free')
+
+    def test_every_action_waits_for_the_lock_and_fails_closed(self):
+        """Task 4b5 (non-blocking 3 and 5): fail, hold, hung, release and
+        cleanup take the volume lock too. Held by a live PID, each fails
+        after LOCK_S with nothing signalled, started, released or removed."""
+        self.retool(('\nLOCK_S=$((2 * GRACE_S + READY_S + 10))\n', '\nLOCK_S=1\n'))
+        self.init()
+        self.start()
+        (self.vol / 'deadman.stop').write_text('test\n')  # no tick takes the lock below
+        self.wait_for(lambda: not self.deadman_runs() and not (self.vol / 'lock').exists(), 10, 'the dead-man did not end')
+        os.kill(int((self.vol / 'life-1/server.pid').read_text()), signal.SIGTERM)  # cleanup's own rule: no lifetime
+        self.wait_for((self.vol / 'life-1/server.exit').exists, 10, 'the daemon did not end')
+        self.assertEqual(self.sv('mark', '--apply', '--passed').returncode, 0)
+        before = self.log()
+        (self.vol / 'lock').mkdir()
+        (self.vol / 'lock/pid').write_text('%d\n' % os.getpid())
+        for args in (('fail',), ('hold',), ('hung',), ('release',), ('cleanup', '--pin', 'clear')):
+            with self.subTest(args[0]):
+                p = self.sv(*args, '--apply')
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn('not removed: inspect it', p.stderr)
+        self.assertEqual(self.log(), before)
+        self.assertFalse((self.vol / 'released').exists())
+        self.assertEqual([d.name for d in self.vol.glob('life-*')], ['life-1'])
+
+    def test_release_against_a_tick_at_the_end_of_the_g8_window(self):
+        """Task 4b5 (non-blocking 3): the tick has seen that no release came
+        and is about to start refuse-all when release arrives. release waits
+        for it: whatever the tick starts is there when release returns, and
+        nothing starts after that."""
+        self.init()
+        self.start()
+        self.assertEqual(self.sv('stop', '--apply', '--pin', 'held', '--g8').returncode, 0)
+        self.assertTrue(self.hold_tick('g8-deadline.start'), 'no tick in the G8 window')
+        time.sleep(2.1)  # the window (2 s here) is over; the held tick took its time before
+        self.let_go()
+        self.assertTrue(self.hold_tick('g8-deadline.start'), 'no tick at the end of the window')
+        out = self.r.tmp / 'release.out'
+        p = self.r.spawn(out, 'release', '--run', RUN, '--name', 'w6', '--apply')
+        self.wait_for(lambda: p.poll() is not None or 'waiting for the lock' in out.read_text(), 30, 'release hangs')
+        early = p.poll() is not None
+        self.let_go()
+        self.assertEqual(p.wait(timeout=60), 0, out.read_text())
+        lives = sorted(d.name for d in self.vol.glob('life-*'))
+        self.wait_for(lambda: not self.deadman_runs(), 20, 'the dead-man did not end')
+        self.assertFalse(early, 'release did not wait for the tick')
+        self.assertEqual(sorted(d.name for d in self.vol.glob('life-*')), lives, 'a lifetime started after the release')
+
+    def test_a_dead_man_without_its_volume_ends(self):
+        """Task 4b5 (non-blocking 5): with its volume gone no tick can take
+        the lock or see deadman.stop, so the dead-man looped for good."""
+        self.init()
+        self.start()
+        self.wait_for(self.deadman_runs, 10, 'no dead-man')
+        pid = self.freeze_deadman()
+        self.assertEqual(self.sv('stop', '--apply', '--pin', 'clear').returncode, 0)
+        self.vol.rename(self.r.tmp / 'gone')
+        os.kill(pid, signal.SIGCONT)
+        self.wait_for(lambda: not alive(pid) or Path('/proc/%d/stat' % pid).read_text().rsplit(')', 1)[1].split()[0] == 'Z',
+                      5, 'the dead-man lives on without its volume')
+        self.assertIn('dead-man: no volume', self.wd_log())
 
     def test_start_right_after_a_clean_stop_keeps_a_dead_man(self):
         """W6's stop_clean then life: whether the told-to-end dead-man has

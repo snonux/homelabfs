@@ -15,6 +15,8 @@ type view struct {
 	session          binding
 	formation        bool // FormationVote admitted (AdmitFormationVotes)
 	snapshots        bool // SnapshotAsk and SnapshotAnswer admitted (AdmitSnapshotRecords)
+	placement        bool // placement exchange admitted (AdmitPlacementSummaries)
+	incoming         bool
 	sender, receiver record.Launch
 	// senderRoles and receiverRoles are the declared roles (zero before READY).
 	senderRoles, receiverRoles Role
@@ -82,7 +84,7 @@ func (a *Authorizer) snapshot(peer cluster.Identity, f transport.Frame, d transp
 	if b == nil || b.peer != p {
 		return view{}, fmt.Errorf("session not negotiated for this incarnation")
 	}
-	v := view{auth: a.auth, session: *b, sender: src, receiver: dst, formation: a.formation, snapshots: a.snapshots}
+	v := view{auth: a.auth, session: *b, sender: src, receiver: dst, formation: a.formation, snapshots: a.snapshots, placement: a.placement, incoming: d == transport.Incoming}
 	if b.ready {
 		v.senderRoles, v.receiverRoles = b.peerRoles, b.localRoles
 		if d == transport.Outgoing {
@@ -133,6 +135,16 @@ func (v view) control(f transport.Frame) error {
 		return v.snapshotPair(v.sender, v.receiver)
 	case record.SnapshotAnswer:
 		return v.snapshotPair(v.receiver, v.sender)
+	case record.PlacementSummary:
+		if !v.placement && !v.incoming {
+			return fmt.Errorf("placement summaries not admitted on this lifetime")
+		}
+		return v.need(Origin, Sequencer)
+	case record.PlacementAck:
+		if !v.placement {
+			return fmt.Errorf("placement acknowledgements not admitted on this lifetime")
+		}
+		return v.need(Sequencer, Origin)
 	}
 	return fmt.Errorf("unknown control body")
 }

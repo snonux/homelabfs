@@ -79,6 +79,9 @@ type Authorizer struct {
 	// snapshots admits the snapshot barrier's asks and answers between A and
 	// B (task bb5); false by default.
 	snapshots bool
+	// placement admits outgoing PlacementSummary and all PlacementAck frames
+	// (W6, q15); false by default.
+	placement bool
 }
 
 var _ interface {
@@ -111,6 +114,16 @@ func (a *Authorizer) AdmitSnapshotRecords() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.snapshots = true
+}
+
+// AdmitPlacementSummaries lets a lifetime send PlacementSummary frames and
+// send and take PlacementAck frames (W6, q15). Only one that exchanges them
+// calls it. An incoming summary that keeps the rules passes without it, so
+// that its receiver can drop it and keep the session. It cannot be undone.
+func (a *Authorizer) AdmitPlacementSummaries() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.placement = true
 }
 
 // Install replaces the installed authority after canonical validation. Every
