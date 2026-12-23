@@ -65,16 +65,24 @@ round; the operator reads them (below).
   session that survives proves nothing: the summary may still wait in a buffer.
 - **A that does not answer:** one with the key off drops the summary and keeps
   the session; older software closes the session. After two summaries without
-  an answer (A has at least 30 s from the end of the send) the reporter stops, then tries one an hour, until
-  A answers. So an older A costs two sessions, then one an hour, per reporter
-  and install. Set the key on A's node first.
+  an answer (A has at least 30 s from the end of the send) the reporter stops,
+  then tries one an hour, until A answers. So an older A costs two sessions,
+  then one an hour, per reporter and install.
+- **Rollout:** first bring every node to a version that knows these messages.
+  With this key alone, set it on A's node first, so that no reporter stops.
+  With `all_origin_snapshot_holder` in the same round, restart A **last**: that
+  key needs it, and here it costs nothing. Until then A only drops the
+  summaries, and its restart brings a new install, which resets every reporter.
 - **A slow A:** a summary waits in the session's send queue as long as the
   transport lets any message wait (30 s write timeout in the daemon). It has no
   deadline of its own, because ending a queued send closes the session with
   everything queued on it. It takes one place in that queue; the reporter's
   next summary waits for it, nothing else does.
-- **Shutdown:** the exchange is the first service to stop. Only then is a send
-  in progress canceled, which ends its session. No send holds a lock.
+- **Shutdown:** `Node.Close` closes the endpoint first, and with it every
+  session, which ends a send in progress. Then the services stop, the last
+  attached first: the snapshot service, if there is one, then the exchange. Its
+  `Close` cancels what is still being sent and waits for it. No send holds a
+  lock.
 
 ## Policy
 

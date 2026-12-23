@@ -108,7 +108,8 @@ func newPlacementExchange(p *placementCounters, carrier *SessionCarrier) *placem
 }
 
 // startPlacementExchange starts the exchange of a node that has counters and
-// a carrier. It is the last service, so it stops first.
+// a carrier. On Node.Close the endpoint and any service attached later (the
+// snapshot service) stop before it, and the carrier after it.
 func (n *Node) startPlacementExchange() {
 	if n.placement == nil || n.carrier == nil {
 		return

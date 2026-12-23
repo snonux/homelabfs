@@ -89,7 +89,7 @@ func TestLargestSummaryFitsTheControlBound(t *testing.T) {
 // The kinds between the known ones stay unknown.
 func TestNeighbourControlKindsStayUnknown(t *testing.T) {
 	frame, _ := summarize(t, newCounter(t, launchB, 100, Config{}), launchB, 104)
-	for _, kind := range []uint16{12, 19, 21, 22} {
+	for _, kind := range []uint16{14, 19, 21, 22, 24} {
 		b := bytes.Clone(frame)
 		binary.BigEndian.PutUint16(b[12:], kind)
 		binary.BigEndian.PutUint32(b[len(b)-4:], crc32.Checksum(b[:len(b)-4], castagnoli))
