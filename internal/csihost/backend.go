@@ -36,8 +36,8 @@ const (
 	Blocked // for good
 )
 
-// Config binds a Backend to one view. Everything but Launches and Log is
-// required.
+// Config binds a Backend to one view. Everything but Launches with Boots, and Log,
+// is required.
 type Config struct {
 	Volume csirecord.ID
 	View   string
@@ -65,6 +65,8 @@ type Config struct {
 	// Launches observes the guest's VM process. Without it no reboot is ever
 	// seen, and a stage of an earlier guest boot blocks until an operator acts.
 	Launches Launches
+	// Boots keeps which boot ran in which launch. Launches needs it.
+	Boots *Boots
 	// Retry is the time between two looks at what is not settled yet.
 	Retry time.Duration
 	Log   *slog.Logger
@@ -82,14 +84,13 @@ type Config struct {
 type Backend struct {
 	c    Config
 	turn chan struct{}
-	// boots maps a guest boot to the VM process it was seen in. Only a step
-	// uses it.
-	boots map[csirecord.ID]string
 	// lost is the complete stage whose claim was seen to be another's. It is never
 	// readopted, whatever the claim says later. What outlives the daemon is the mark in
 	// its record (csirecord.Store.Refuse); lost holds also while that cannot be written.
 	// Only a step sets it.
 	lost atomic.Uint64
+	// notClosed is why the last revocation failed, or nothing. Only a step uses it.
+	notClosed string
 
 	mu sync.Mutex
 	// installed is the authority that the export has now or, while it does not
@@ -105,7 +106,7 @@ var _ csihostapi.Backend = (*Backend)(nil)
 
 // New checks c. It reads no claim and grants nothing; Run does.
 func New(c Config) (*Backend, error) {
-	if c.Records == nil || c.Claims == nil || c.Gate == nil || c.Authority == nil || c.Drop == nil || c.Health == nil || c.RootFileID == 0 || c.Retry <= 0 {
+	if c.Records == nil || c.Claims == nil || c.Gate == nil || c.Authority == nil || c.Drop == nil || c.Health == nil || c.RootFileID == 0 || c.Retry <= 0 || c.Launches != nil && c.Boots == nil {
 		return nil, errors.New("csihost: incomplete configuration")
 	}
 	if c.Records.Worker() != c.Worker {
@@ -120,7 +121,7 @@ func New(c Config) (*Backend, error) {
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
 	}
-	b := &Backend{c: c, turn: make(chan struct{}, 1), boots: map[csirecord.ID]string{},
+	b := &Backend{c: c, turn: make(chan struct{}, 1),
 		installed: csirecord.Authority{Incarnation: c.Records.Incarnation(), Epoch: 1, Closure: c.Closure}}
 	if err := b.installed.Check(); err != nil {
 		return nil, err
@@ -207,7 +208,7 @@ func (b *Backend) reason() csihostapi.Reason {
 		return csihostapi.ReasonBlocked
 	case h != Serving:
 		return csihostapi.ReasonRecovering
-	case failed || broken:
+	case failed || broken || b.c.Authority.ListenerLost():
 		return csihostapi.ReasonNotReady
 	case !adopted:
 		return csihostapi.ReasonUnverified
@@ -227,10 +228,28 @@ func (b *Backend) ready() error {
 	}
 }
 
-// revoke is the revocation of csirecord's Unstage and EndBoot.
-func (b *Backend) revoke(ctx context.Context) error {
+// revoke is the revocation of a guest's own Unstage.
+func (b *Backend) revoke(ctx context.Context) error { return b.revokeWith(ctx, b.c.Authority.Revoke) }
+
+// revokeAll is the revocation after the guest's process ended, or when an operator ends
+// a refused stage. The guest proved no umount, so what it sent before can still wait on a connection that carried no call
+// yet, or in the accept queue, and must not be served under the next boot's stage.
+func (b *Backend) revokeAll(ctx context.Context) error {
+	return b.revokeWith(ctx, b.c.Authority.RevokeAll)
+}
+
+func (b *Backend) revokeWith(ctx context.Context, revoke func(context.Context) error) error {
 	b.c.Gate.set(nfsfront.ClaimRefused)
-	if err := b.c.Authority.Revoke(ctx); err != nil {
+	err := revoke(ctx)
+	text := ""
+	if err != nil {
+		text = err.Error()
+	}
+	if text != b.notClosed && text != "" { // it is tried again every Config.Retry
+		b.c.Log.Warn("the export is not closed", "volume", b.c.Volume.String(), "listener_lost", b.c.Authority.ListenerLost(), "error", text)
+	}
+	b.notClosed = text
+	if err != nil {
 		return &csihostapi.Error{Code: csihostapi.CodeUnavailable, Reason: "export-not-closed"}
 	}
 	if err := b.c.Drop(context.WithoutCancel(ctx)); err != nil {

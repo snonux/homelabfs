@@ -88,6 +88,9 @@ reserved for `lz3` and fail as unknown kinds until defined. `NormalRef.Kind`
 (`enum=1:33`) already covers them. SN14's three placement control bodies take
 `HFSNCTL` kinds 20–22, the same numbers in the separate control space (X01
 reserved none there); `HFSNCTL` 23 is `PlacementAck` (task q15, 2026-12-22).
+`HFSNCTL` 12 and 13 are the snapshot barrier's `SnapshotAsk` and
+`SnapshotAnswer` (task bb5); they carry record kinds 24–26 in their bodies and
+take no further control kind.
 
 **Record stream.** A' and B' write kinds 20 and 21 in their own origin stream
 of the closure's first member volume (lowest volume UUID), under the successor

@@ -37,6 +37,14 @@ func (a *Authorizer) SetPromiseFloor(f PromiseFloor) error {
 	return nil
 }
 
+// Closed returns why the promise floor refuses auth, or nil: also nil without
+// a floor. It does not wait for a write of the floor.
+func (a *Authorizer) Closed(auth record.NormalAuthority) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.closedLocked(auth)
+}
+
 // closedLocked reports whether auth is closed by the floor. Callers hold a.mu.
 func (a *Authorizer) closedLocked(auth record.NormalAuthority) error {
 	if a.floor == nil {

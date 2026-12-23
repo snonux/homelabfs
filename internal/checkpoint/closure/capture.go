@@ -39,9 +39,13 @@ type Meta struct {
 	Predecessor               *record.ClosureCheckpoint
 	Baseline                  record.ArtifactRef
 	Catalog, Payload, Ledgers record.Hash
-	Archive                   []record.ArchiveRef
+	Archive                   []record.ArchiveRef // in any order
 	Pins                      []record.RetentionPin
 	Evidence                  []byte
+	// Anchors names, per stream, the first sequence the checkpoint chain
+	// archived when that is below the view's first frame: the frames between
+	// were released. A stream it does not name starts at the view's Anchor.
+	Anchors map[record.OriginStream]uint64
 }
 
 // Frames indexes every frame of the view by its exact ref.
@@ -124,7 +128,7 @@ func Capture(v View, meta Meta) (record.ClosureCheckpoint, error) {
 	}
 	m := record.ClosureCheckpoint{Checkpoint: meta.Checkpoint, Cluster: v.Authority.Cluster, Closure: v.Authority.Closure, Authority: h,
 		Promise: meta.Promise, Cut: v.Cut, Baseline: meta.Baseline, Catalog: meta.Catalog, Payload: meta.Payload, Ledgers: meta.Ledgers,
-		Archive: meta.Archive, Pins: meta.Pins, Evidence: meta.Evidence}
+		Pins: meta.Pins, Evidence: meta.Evidence}
 	if meta.Predecessor != nil {
 		d, err := record.ClosureCheckpointDigest(*meta.Predecessor)
 		if err != nil {
@@ -138,7 +142,13 @@ func Capture(v View, meta Meta) (record.ClosureCheckpoint, error) {
 	if m.Volumes, err = volumeCuts(v.Authority, ix, m.Slots, meta.Predecessor); err != nil {
 		return record.ClosureCheckpoint{}, err
 	}
-	m.Sources = sourceCuts(v.Streams)
+	if m.Sources, err = sourceCuts(v.Streams, meta.Anchors); err != nil {
+		return record.ClosureCheckpoint{}, err
+	}
+	m.Archive = slices.Clone(meta.Archive)
+	slices.SortFunc(m.Archive, func(a, b record.ArchiveRef) int {
+		return cmp.Or(bytes.Compare(streamKey(a.Stream), streamKey(b.Stream)), cmp.Compare(a.FirstIndex, b.FirstIndex))
+	})
 	ix.unresolved(&m)
 	return m, verifyCaptured(m, v, ix, meta.Predecessor)
 }
@@ -237,7 +247,7 @@ func volumeCuts(a record.NormalAuthority, ix *index, slots []record.SlotMapping,
 }
 
 // sourceCuts lists every view stream at its durable end, sorted by stream.
-func sourceCuts(streams []Stream) []record.SourceCut {
+func sourceCuts(streams []Stream, anchors map[record.OriginStream]uint64) ([]record.SourceCut, error) {
 	out := make([]record.SourceCut, 0, len(streams))
 	for _, s := range streams {
 		c := record.SourceCut{Stream: s.Stream, Anchor: s.Anchor, Through: s.Anchor - 1 + uint64(len(s.Frames))}
@@ -245,10 +255,16 @@ func sourceCuts(streams []Stream) []record.SourceCut {
 			ref, _ := record.NormalReference(s.Frames[n-1]) // checked by View.Frames
 			c.Last = &ref
 		}
+		if first, ok := anchors[s.Stream]; ok {
+			if first == 0 || first > s.Anchor {
+				return nil, fmt.Errorf("closure capture: origin %s has archive anchor %d and first frame %d", s.Stream.Origin, first, s.Anchor)
+			}
+			c.Anchor = first
+		}
 		out = append(out, c)
 	}
 	slices.SortFunc(out, func(a, b record.SourceCut) int { return bytes.Compare(streamKey(a.Stream), streamKey(b.Stream)) })
-	return out
+	return out, nil
 }
 
 // streamKey is the canonical OriginStream byte order (Normal-format.md).

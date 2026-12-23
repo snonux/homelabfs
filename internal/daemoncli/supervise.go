@@ -524,6 +524,9 @@ func (s *supervisor) check(ctx context.Context) (Config, error) {
 	if mainExport(c) != mainExport(s.c) || csiExport(h.file) != csiExport(s.rec.file) {
 		return c, errOtherExport
 	}
+	if _, err := h.file.observer(); err != nil {
+		return c, err
+	}
 	if err := s.rec.unmoved(h.file.Dir); err != nil {
 		return c, err
 	}
