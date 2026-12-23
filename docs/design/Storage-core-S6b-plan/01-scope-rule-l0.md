@@ -236,7 +236,10 @@ otherwise.
     the journal. The final commit's `Update` writes the record and, only
     when its `Through` is exactly `end`, puts neither key and deletes both.
     When `Through` is not `end`, it is an ordinary floored commit and puts
-    both.
+    both. Task 0c5: `end` is 0, which never matches, when the service was
+    blocked or the writer cannot vouch that the file ends at the last
+    selected frame (a failed write, sync or rotation, or an unselected last
+    frame). Before, `end` was the last selected frame even then (U9).
   - **Never deleted** by `Close` or `Abandon`, by a failed or refused
     start, by the redo commit P+1, or by any commit with a suffix left.
   - **Effect:**
