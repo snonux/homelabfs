@@ -32,7 +32,7 @@ func (h *heldRecords) Durable(_ context.Context, refs []record.NormalRef) int {
 // the book does not have. A count that makes no sense holds everything or
 // nothing more than there is.
 func TestSnapshotRecordsInTheBookLetGo(t *testing.T) {
-	for held, through := range map[int]uint64{-1: 6, 0: 0, 1: 3, 2: 6, 9: 6} {
+	for held, want := range map[int]uint64{-1: 0, 0: 2, 1: 5, 2: 0, 9: 0} { // 0: no pin
 		t.Run(fmt.Sprint(held), func(t *testing.T) {
 			t.Parallel()
 			f := newGCFixture(t, 1, 1)
@@ -52,12 +52,8 @@ func TestSnapshotRecordsInTheBookLetGo(t *testing.T) {
 			if len(book.asked) != 2 || book.asked[0].Sequence != 2 || book.asked[1].Sequence != 5 {
 				t.Fatalf("asked for %+v", book.asked)
 			}
-			first := uint64(9)
-			if len(pins) > 0 {
-				first = pins[0].From
-			}
-			if got := (first - 1) / 3 * 3; got != min(through, 6) || len(pins) > 1 {
-				t.Fatalf("pins %+v, want through %d", pins, through)
+			if want == 0 && len(pins) != 0 || want != 0 && (len(pins) != 1 || pins[0].From != want) {
+				t.Fatalf("pins %+v, want one from %d", pins, want)
 			}
 		})
 	}
