@@ -344,8 +344,8 @@ records from finding NFS1-F1 ([NFS3 result, section 4](../NFS3-result.md#4-nfs1-
 after a server restart a normal umount can answer `EBUSY` for a few seconds
 (seen: up to 3.4 s).
 
-1. **Only a normal umount.** Never `umount -f` or `-l`, `MNT_FORCE` or
-   `MNT_DETACH`, and no library helper that falls back to them. Never kill a
+1. **Only a normal umount**: `umount -i TARGET` ([why `-i`](CSI-driver.md#why-umount--i)).
+   Never `-f` or `-l`, `MNT_FORCE` or `MNT_DETACH`, and no library helper that falls back to them. Never kill a
    process to free a mount, and never end a mount namespace with a mount
    inside it.
 2. **Only against an answering export.** Before the first attempt the host
@@ -356,8 +356,7 @@ after a server restart a normal umount can answer `EBUSY` for a few seconds
    authority has changed since the mount was made or since the last window
    (the server restarted), retry the same normal umount once a second for at
    most **15 s from that first attempt**. There is one window per mount and server restart. It is
-   recorded durably, so neither a kubelet retry nor a driver restart opens it again. Measured in `xa5`:
-   behind the guest's filter rules one attempt on a staged mount takes 10.5 s ([open](#open)).
+   recorded durably, so neither a kubelet retry nor a driver restart opens it again.
 4. **No restart, no window.** `EBUSY` without a server restart means that
    something uses the mount: one attempt per CSI call.
 5. **After the window**, the call returns `INTERNAL` with reason
@@ -566,8 +565,6 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
   who issues and renews them is open.
 - One daemon serves one volume, so each volume has its own API port and records. D7 between two
   volumes does not arise. Open: one API for a host with several, or a driver that knows several APIs (K05).
-- **A slow umount.** `umount.nfs` first asks the server's portmapper (TCP 111, unreserved source port). The filter rules drop
-  that, so it waits 10 s before the umount itself, and a retry window holds two attempts. `umount -i` skips the helper (0.14 s). Not changed yet.
 - The [supervisor's open points](CSI-supervisor.md#open): no host API while it refuses,
   and a daemon that hangs is not detected.
 - A privileged process on the guest without a certificate can keep the 4
