@@ -12,17 +12,14 @@ import (
 )
 
 // TestWhichCommandsLinkTheHostSide: each command that links a package of the host's
-// side of CSI publication is named here, with what it links (sa5 review 2, M2). The
-// first four share internal/daemoncli. That only the key nfs_csi uses the packages there is not
+// side of CSI publication is named here, with what it links (sa5 review 2, M2). homelabfs
+// links them through internal/daemoncli. That only the key nfs_csi uses the packages there is not
 // shown here, but by TestCSIKeyAbsentChangesNothing in that package. A further command
 // needs a line here, and a reason in its review.
 func TestWhichCommandsLinkTheHostSide(t *testing.T) {
 	all := []string{"csihost", "csihostapi", "csirecord"}
 	common := map[string][]string{
-		"homelabfs":               all,
-		"hfs-controlled-runtime":  all,
-		"hfs-retained9p-operator": all,
-		"hfs-runtime-prep":        all,
+		"homelabfs": all,
 	}
 	// The FreeBSD daemon is built with cgo, so files behind that build tag count too.
 	for _, build := range [][2]string{{"linux", "0"}, {"linux", "1"}, {"freebsd", "0"}, {"freebsd", "1"}} {
