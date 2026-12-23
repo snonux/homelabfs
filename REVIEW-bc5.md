@@ -291,3 +291,116 @@ merge (below). `Guest-gate-run.md:37` there still says that bc5's review is open
 
 BLOCKED: R2-B1, R2-B2 and R2-B3. Three small changes in `nfs7-window.sh`, a test
 that signals the process group, and a test that runs W9 twice.
+
+# Round 3: `f81c1c01`
+
+Scope: the hunks since `70e6aca7`. Report only; no lab host was used. Line numbers
+are those of `f81c1c01`.
+
+**Would what is left harm a real window? No, with one driver at a time.** The points
+below are wrong or missing words after an interruption. In every case I ran, the
+hosts ended as they should or the step stopped by itself. Two terminals at once
+could harm a window (R3-N2), but that gap is older than bc5 and bc5 does not widen it.
+
+## BLOCKING
+
+None.
+
+## The three points of round 2
+
+- **R2-B1, Ctrl-C to the group: fixed.** INT, TERM and HUP, to the driver or to the
+  whole group, for W1 and `rollback`: 12 of 12 end with their line, with 130, 143 or
+  129, and the line is in `W1.log` too.
+- **R2-B2, an interrupted rollback: fixed.** With the real `nfs7-serve.sh` and
+  `nfs7-jail.sh` on the fakes (`nfs7-net.sh` and `vms.sh` were faked), cut off at
+  `rocky.conf-switch` and at `rocky-start`: the line names the parts behind it, the
+  one cut off and the ones not started, says "Rocky may be stopped", and gives the
+  next command. That command works: the second `rollback` started Rocky again and
+  ended `RESULT PASS rollback`, both times.
+- **R2-B3, a second W9: fixed.** W9 then W9, and `rollback` then W9, with a daemon
+  that exits 1: the volume stays, and the rollback's line names it.
+
+N1 to N5 of round 2 are fixed too.
+
+## NON-BLOCKING
+
+- **R3-N1. A W9 after the volumes are gone can never pass, and says a removed volume
+  is kept.** The author's sweep missed this one, and so did my round 2: it came with
+  `70e6aca7`. `nfs7-window.sh:1818-1823`, `nfs7-serve.sh:486`. `stop` cannot write
+  `deadman.stop` into a removed volume, so it fails. Seen after a W9 cut off in its
+  `jail` part, and after a W9 that passed: the next W9 prints "stop of volume w6
+  failed (above); it is marked failed and kept", "do not run W9 before you inspect
+  it" and `RESULT STOP W9 rc 1`. Yet w6 was removed correctly, and the jail is gone
+  as well. No harm to a host, but the line of the cut-off W9 tells the person to run
+  exactly this command, and the window then has no `RESULT PASS W9`.
+  Fix, tried in both cases (`RESULT PASS W9`, rc 0), in `stop` of `nfs7-serve.sh`
+  before `L=$(life)`, as `guestgate-f3.sh` already does it:
+  `[ "$APPLY" = 0 ] || [ -e "$VOL" ] || [ -n "$AFTER" ] || { say "no $VOL: nothing to stop"; return 0; }`
+  I would take it before the next window.
+- **R3-N2. Nothing stops a second driver in a second terminal.** Seen: `rollback
+  --apply` ends `RESULT PASS rollback` while W1 still runs in the first terminal,
+  which then ends `RESULT PASS W1`. The bad case, by reading: the second terminal
+  stops the server just before W6 mounts. Its `stop` also ends the dead-man, so a hard
+  mount on Rocky gets no answer until someone starts the server again. This is older
+  than bc5 and `Guest-gate-run.md:270` (on `b55-gate-prep`) lists it. Until there is a lock, the run sheet
+  should say: one terminal; after `kill PID`, wait for the `RESULT` line. A lock must
+  not be inherited by the background workload, or a Ctrl-C would block the rollback.
+- **R3-N3. The `undo-w3` line points to the wrong place.** `nfs7-window.sh:1519` says
+  "finish by hand: plan section 7", which is "Evidence layout". After a cut in
+  `rocky-start` Rocky is stopped, and `undo-check` refuses the repeat because the
+  journal holds a rollback, so the person needs this pointer. Right: W3's rollback
+  in the plan (`:351-356`) and `NFS7-r5-fixes.md:115-119`. `:1912` has the same number.
+- **R3-N4.** "parts done or not needed" can include a part that failed: `rollback_all`
+  goes on after a failed jail rollback, and W9 after a failed stop. "behind it (see
+  their lines above)" would always be true.
+- **R3-N5.** A step that is repeated and cut off keeps its old `passed` in
+  `state.json`, so the next step's gate is open. By reading: after a W7 repeated and
+  cut off, W8's `start` refuses because the port is in use, so it fails closed.
+- **R3-N6.** If Ctrl-C hits W9 while a stop runs, the driver ends before it can mark
+  the volume. A daemon that then exits with an error is not seen by the next W9. Only
+  a passed volume that is live again is affected, as in R2-B3.
+- **R3-N7.** The commit message says the lock limit is "unchanged (40 s)" for the nfs7
+  tools. It is 60 s (15 + 5 + 2 x 15 + 10), and that is unchanged. The code is right.
+
+## The sweep: what I tried
+
+| Case | Result |
+| --- | --- |
+| W9 cut off in `stops`, then W9 | rc 0, `RESULT PASS W9`, volume and jail gone |
+| W9 cut off in `jail`, then W9; W9 twice | hosts clean, rc 1 with a false text (R3-N1) |
+| `rollback`, then W9 | rc 0, passed volume removed, jail gone |
+| `rollback` cut off (two places, one run each), then `rollback`, then W9 | Rocky runs again, W9 rc 0 |
+| After a rollback with the NIC in place: W6, W8 | fail closed, no server started; W7 refused |
+| After a rollback from W4: W3; W2 then W3 | W3 stops at `jail_verify`; Rocky is started again |
+| After a rollback: W5c | passes; it only prepares Rocky's connection, and `rollback` or W9 removes it |
+| W0 after an applied step | refused, W0's record stays |
+
+`journal` writes only with `--apply`, so dry runs do not close the way to a new W0.
+
+## Behaviour on a host
+
+Only `nfs7-serve.sh` changed among the tools that run on f3 or Rocky; the hashes of
+the other four are the same. Its change is the one named: `lock/limit`, read by
+waiters and the dead-man; 60 s for the window as before, 230 s for the guest gate.
+The driver's one new call to a host is `mark --failed` after a failed stop, also
+named. I found no change that the commit does not name.
+
+## Merge with `b55-gate-prep` `ac5f098c`
+
+No conflict (`docs/Index.md` merges by itself), and none of the new names is used in
+the gate's scripts. All tests below pass on the merge.
+
+## Checks run
+
+- On `f81c1c01`: the four parts of `test_nfs7_*` (`[bcfjk]*`, `[rs]*`, `tools`,
+  `window`): 410 tests, all OK, 3 skipped, 1 expected failure.
+- On the merge: `test_guestgate_runner.py` in three parts, 62 OK, 1 skipped;
+  `test_guestgate_[ce]*`: 124 OK; `test_*_rehearse.py`: 46 OK, 2 skipped.
+- Docs: `check_doc_size`, `check_links --live` and `doc_index check` OK.
+- Not run: `shellcheck` (not installed), `crap-check.sh` (not in the repository), f3's
+  own `sh` and `tcsh`. I did not repeat the author's red-first runs; the three points
+  were red in my own probes on `70e6aca7` in round 2.
+
+## Verdict of round 3
+
+PASS. R3-N1 is one line and worth taking before the next window.
