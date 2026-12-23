@@ -99,9 +99,9 @@ ARC_OIDS = ('kstat.zfs.misc.arcstats.size', 'kstat.zfs.misc.arcstats.c_min')
 def parse_memory_sysctls(raw):
     """Strict name=value parse of one `sysctl -i -e` call (see free_pages).
 
-    The rule of 4u4 (native_guard.py, removed; tag last-9p): every page OID
-    appears exactly once, the two ARC OIDs appear both or neither (ZFS not
-    loaded), and every value is a plain ASCII decimal integer.
+    The rule of 4u4's native_guard.py: every page OID appears exactly once,
+    the two ARC OIDs appear both or neither (ZFS not loaded), and every value
+    is a plain ASCII decimal integer.
     """
     values = {}
     for line in raw.splitlines():
