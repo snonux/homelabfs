@@ -3,6 +3,7 @@ package daemoncli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/storage"
 )
 
 // Task rc5: every message that docs/Trim-runbook.md quotes is the real one, and
@@ -240,16 +242,17 @@ func TestRunbookOtherMessages(t *testing.T) {
 	on.Trim, both.Trim, both.AllOrigin = true, true, true
 	inTrimRunbook(t, checkTrimKey(t.Context(), both, 0).Error())
 	journal := filepath.Join(c.ControlDir, "normal-journal")
-	if err := os.Mkdir(journal, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(journal, "data"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	inTrimRunbook(t, strings.ReplaceAll(checkTrimKey(t.Context(), on, 3).Error(), filepath.Dir(c.ControlDir), "DIR"))
-	if err := os.Remove(journal); err != nil {
+	if err := errors.Join(os.Remove(filepath.Join(journal, "data")), os.Remove(journal)); err != nil {
 		t.Fatal(err)
 	}
 	closeTrimVolume(t, openTrimVolume(t, on))
 	both.Trim = false
 	inTrimRunbook(t, strings.ReplaceAll(checkTrimKey(t.Context(), both, 3).Error(), filepath.Dir(c.ControlDir), "DIR"))
+	inTrimRunbook(t, fmt.Errorf(apply.RedoRefused, 1, fmt.Errorf("%w: block %d", storage.ErrIntegrity, 1)).Error())
 	inTrimRunbook(t, errTrimControlled.Error())
 	inTrimRunbook(t, trimOffAgain)
 	inTrimRunbook(t, apply.OverBoundAdvice)

@@ -131,6 +131,11 @@ func recoverInto(ctx context.Context, s *storage.Store, rec index.Checkpoint, so
 	if err = redoSuffix(ctx, s, h, through, seen, &result, config, point); err != nil {
 		return Result{}, err
 	}
+	if h.base != 0 && storage.MarkSequence(rec.Floor) == 0 {
+		// The commit of the first trim was lost, and this journal is proven to go on
+		// from next_floor: the checks above, and the redo of all of it.
+		s.AnchorFloor(h.anchor)
+	}
 	if err = s.RecoverDone(ctx); err != nil {
 		return Result{}, err
 	}
@@ -163,6 +168,9 @@ func keptIdentities(h history, through int) (map[fsapi.UUID][32]byte, error) {
 	return seen, nil
 }
 
+// RedoRefused is an effect that the redo cannot repeat; docs/Trim-runbook.md quotes it.
+const RedoRefused = "redo source sequence %d: %w"
+
 // redoSuffix is R7: every selected effect after the mark is redone through
 // the normal apply path, in order, each with its own journal mark.
 func redoSuffix(ctx context.Context, s *storage.Store, h history, through int, seen map[fsapi.UUID][32]byte, result *Result, config Config, point func(failpoint.Name)) error {
@@ -190,7 +198,7 @@ func redoSuffix(ctx context.Context, s *storage.Store, h history, through int, s
 				}
 			}
 			if err != nil {
-				return fmt.Errorf("redo source sequence %d: %w", entry.Reference.Position.Sequence, err)
+				return fmt.Errorf(RedoRefused, entry.Reference.Position.Sequence, err)
 			}
 		}
 		if duplicate || op == nil {

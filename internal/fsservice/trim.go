@@ -206,8 +206,9 @@ func (s *Service) closeTrim() {
 // Genesis otherwise. Any other start of the journal fails closed: the kept
 // index is stale.
 //
-// After a lost first trim the redo has no floor and so no guard (S6b): a torn
-// block refuses the start, as it does on a volume that was never trimmed.
+// After a lost first trim the redo of this start has no floor and so no guard
+// (S6b): a torn block refuses it. Its commit takes the floor, so later redos have
+// one (storage.AnchorFloor).
 //
 // Every start also runs J0 here (syncSuffix), before the first frame is
 // read: with Reuse off, with no store or record, and over a kept record with

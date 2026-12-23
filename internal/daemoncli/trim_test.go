@@ -298,7 +298,7 @@ func TestTrimKilledAtEachStep(t *testing.T) {
 	for _, at := range []failpoint.Name{failpoint.NFSDevReusePointer, failpoint.StorageCut, failpoint.StorageCommitFlushed, failpoint.StorageCommitFloorChosen,
 		failpoint.StorageCommitPages, failpoint.StorageCommitMeta, failpoint.StorageCommitReread,
 		failpoint.StorageTrimBeforeUnlink, failpoint.StorageTrimUnlinked, failpoint.StorageTrimDirSynced} {
-		hits := []uint64{1, 2, 4} // the floor rises with the third checkpoint
+		hits := []uint64{1, 2, 4, 5} // the first trim comes with the third checkpoint, in the small history with the fourth
 		if at == failpoint.NFSDevReusePointer {
 			hits = hits[:1]
 		}
@@ -436,7 +436,7 @@ func TestTrimRefusesReplication(t *testing.T) {
 	}
 	for _, name := range []string{"normal-journal", "incarnations"} {
 		dir := filepath.Join(c.ControlDir, name)
-		if err := os.Mkdir(dir, 0o700); err != nil {
+		if err := os.MkdirAll(filepath.Join(dir, "data"), 0o700); err != nil { // an empty one is none (N8)
 			t.Fatal(err)
 		}
 		on := c
@@ -452,7 +452,7 @@ func TestTrimRefusesReplication(t *testing.T) {
 		if err := check(); err != nil {
 			t.Errorf("without the key %s is refused: %v", name, err)
 		}
-		if err := os.Remove(dir); err != nil {
+		if err := errors.Join(os.Remove(filepath.Join(dir, "data")), os.Remove(dir)); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -137,7 +137,7 @@ func TestRC5Review2MixedParts(t *testing.T) {
 			}
 			b := grow(t, "b", copyVolume(t, fork.v), seed+100, 60, clone(fork.want))
 			// A volume that the new rule lets in, run on with the key off: many records
-			// without a floor over a trimmed journal.
+			// that carry the floor its first start took (N7; the review saw floor 0).
 			off := copyVolume(t, fork.v)
 			for _, name := range journalFiles(t, off) {
 				if last := lastOf(name); last != 0 && last <= fork.next {
@@ -149,7 +149,7 @@ func TestRC5Review2MixedParts(t *testing.T) {
 			off.Trim = false
 			c := grow(t, "c", off, seed+200, 60, clone(fork.want))
 			for _, m := range c {
-				if m.floor != 0 || m.next != fork.next {
+				if m.floor != fork.next || m.next != fork.next {
 					t.Fatalf("key off: record %d has floor %d, next_floor %d", m.epoch, m.floor, m.next)
 				}
 			}

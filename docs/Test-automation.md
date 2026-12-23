@@ -77,15 +77,17 @@ is copied, which is most of the gain and drops nothing.
 
 The rc5 tests of `internal/daemoncli` fill volumes, and every write waits for the
 disk. By default four of them run a smaller sample; `HFS_RC5_LONG=1` runs them at
-the daemon's own sizes. Every case is in both. **A change to trimming or to the pace
-of checkpoints, and the full suite before a lab window with `--trim`, need the long run.**
+the daemon's own sizes. Every case is in both, but only the long run of
+`TestRC5ReviewFilledByRemovesOverNFS` shows that a volume of the daemon's size gets
+free. **A change to trimming or to the pace of checkpoints, and the full suite before
+a lab window with `--trim`, need the long run.**
 
 | Test | Sample | `HFS_RC5_LONG=1` |
 |---|---|---|
 | `TestRC5ReviewKeyChangedKills` | 4 volumes, 16 kills each, redo bound 640 KiB | 45 kills each, 2.5 MiB |
 | `TestRC5ReviewRunbookCountOverNFS` | An eighth of nfs-serve's history, at most 12 changes | 16,384 operations, at most 100 changes |
 | `TestRC5ReviewFilledByRemovesOverNFS` | The same eighth. A volume that stays full says so | It gets free within 100 changes |
-| `TestTrimKilledAtEachStep` | A quarter of serve's history, all 28 kills | 4,096 frames |
+| `TestTrimKilledAtEachStep` | A quarter of serve's history, all 37 kills | 4,096 frames |
 
 ```sh
 HFS_RC5_LONG=1 go test -count=1 -timeout 55m -run '^(TestRC5Review.*|TestTrimKilledAtEachStep)$' ./internal/daemoncli

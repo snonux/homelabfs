@@ -85,6 +85,7 @@ type replicationServe struct {
 	registry *cluster.Registry
 	port     uint16
 	journal  *vfs.OS
+	inUse    *os.File // holds the journal's directory against a start with trim
 	log      *slog.Logger
 	opts     serveOptions
 	roles    *normalnode.RoleConfig // the role state handed to Start
@@ -145,7 +146,7 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 		s.grants, err = openGrants(ctx, c, s.registry.Cluster(), opts.etcdTimeout)
 	}
 	if err == nil {
-		s.journal, err = openJournalRoot(ctx, filepath.Join(c.ControlDir, "normal-journal"))
+		s.inUse, s.journal, err = openServedJournal(ctx, filepath.Join(c.ControlDir, "normal-journal"))
 	}
 	if err == nil { // again, now that a start with trim can see this node's journal
 		err = checkTrimData(ctx, c)
@@ -246,6 +247,9 @@ func (s *replicationServe) closeJournal(err error) error {
 	}
 	if s.journal != nil {
 		err = errors.Join(err, s.journal.Close())
+	}
+	if s.inUse != nil {
+		err = errors.Join(err, s.inUse.Close())
 	}
 	return errors.Join(err, s.emergency.Close())
 }

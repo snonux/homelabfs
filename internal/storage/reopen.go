@@ -215,6 +215,19 @@ func (s *Store) dropAllSums(id fsapi.ObjectID) error {
 	return indexErr(err)
 }
 
+// AnchorFloor makes anchor the floor of the redo's commit (review of rc5, N7). The
+// caller has read and proven the journal from anchor on, and the kept record has no
+// floor although the first trim ran: its commit was lost. Without a floor every
+// later start would redo unguarded, with no genesis to rebuild from, so one torn
+// block (S6b) would end the volume. The floor is true: anchor is the record's
+// next_floor and below its mark. It allows no trim before the commit after this one
+// (I7), and it is the one floor that a store takes with Trim off.
+func (s *Store) AnchorFloor(anchor index.Mark) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.anchorFloor = anchor
+}
+
 // RecoverDone ends a reuse: the redo of the suffix is applied, and the
 // one commit at the journal's end (R8) makes it durable with the record
 // naming the journal end. C8 and C9 do not exist at S5 part 1, so there is

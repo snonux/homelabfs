@@ -202,7 +202,9 @@ Invariants. Each is established by one ordering rule.
   exclusively.
 - **I7, recovery deletes nothing.** From open until the commit **following**
   the first commit at the journal's end, no pre-image log, no `del` payload
-  file and no segment is deleted, and no existing log is appended to.
+  file and no segment is deleted, and no existing log is appended to. The floor
+  stays too, with one exception that deletes nothing: after a lost commit of the
+  first trim the redo commit takes the floor that the journal proves (rc5, N7).
 
 ### 5.2 Command: order of every write and fsync
 

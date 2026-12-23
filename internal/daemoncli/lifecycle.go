@@ -85,6 +85,11 @@ func openLocalWith(ctx context.Context, c Config, config func(volumeIdentity) (f
 	if local.start, err = chooseStart(ctx, c, sourcePath(c), fc); err != nil {
 		return nil, err
 	}
+	if local.start.trim {
+		if err = dropUnusedJournal(c); err != nil {
+			return nil, err
+		}
+	}
 	generation, err := freshID()
 	if err != nil {
 		return nil, err

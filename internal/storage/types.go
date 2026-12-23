@@ -264,6 +264,8 @@ type Store struct {
 	// redoCommit marks the next cut as the recovery's one commit (R8):
 	// C3 raises no floor for it and T2 skips it (S6, I7).
 	redoCommit bool
+	// anchorFloor is the floor that this commit takes (AnchorFloor), else zero.
+	anchorFloor index.Mark
 	// cutWanted makes the next applied operation cut (RequestCut, ub5).
 	cutWanted bool
 	// closeEnd is the journal end a clean stop names (CloseClean, S6b):

@@ -72,8 +72,8 @@ func checkTrimData(ctx context.Context, c Config) error {
 		// replication-serve makes both, and nothing else does. They belong to the
 		// node: one of its volumes was replicated, and which one they do not say.
 		for _, name := range []string{"normal-journal", "incarnations"} {
-			if path := filepath.Join(c.ControlDir, name); present(path) {
-				return fmt.Errorf("trim is set, and %s holds the data of a replication (all_origin is off now): a partner that catches up needs the journal that a trim drops. Leave trim out, or use a node that never replicated; do not remove the data", path)
+			if path := filepath.Join(c.ControlDir, name); present(path) && !(name == "normal-journal" && emptyDir(path)) {
+				return replicationData(path)
 			}
 		}
 	case c.AllOrigin:
@@ -83,6 +83,10 @@ func checkTrimData(ctx context.Context, c Config) error {
 		return checkWholeJournal(ctx, c)
 	}
 	return nil
+}
+
+func replicationData(path string) error {
+	return fmt.Errorf("trim is set, and %s holds the data of a replication (all_origin is off now): a partner that catches up needs the journal that a trim drops. Leave trim out, or use a node that never replicated; do not remove the data", path)
 }
 
 // checkWholeJournal refuses replication for a volume whose journal does not go
@@ -198,7 +202,12 @@ func (l *localService) keepWorkspace(c Config, s keptStart, id string, fc *fsser
 		if err := reuseptr.Write(workspacesDir(c), id, syncDir); err != nil {
 			return err
 		}
-		return checkTrimData(ctx, c) // a replication may have started meanwhile
+		// A replication may have started meanwhile. This start removed an unused
+		// normal-journal, so one that is there now is new, and counts also if empty.
+		if path := filepath.Join(c.ControlDir, "normal-journal"); c.Trim && present(path) {
+			return replicationData(path)
+		}
+		return checkTrimData(ctx, c)
 	}
 }
 

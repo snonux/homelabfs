@@ -166,8 +166,17 @@ volume that was trimmed before (the pace, below). With it on
 - **What a trimmed start trusts.** The journal starts after the kept
   record's floor, or after its `next_floor` when the commit that raised
   the floor was lost (R2), also when that was the very first trim and the
-  record has no floor yet (`TestRC5ReviewLostCommitOfFirstTrim`; the redo
-  is then unguarded, so a torn block refuses the start). Leftovers of a
+  record has no floor yet (`TestRC5ReviewLostCommitOfFirstTrim`). That start
+  takes the floor: its redo commit, before it serves, writes the anchor as the
+  record's floor, also if there was nothing to redo
+  (`TestFirstTrimLostTakesFloor`). It does so only when the acceptance is proven:
+  the journal goes on from `next_floor` without a gap, its OPEN names that SEAL,
+  and the record's mark is a frame of it. This is the one floor that recovery
+  raises (an exception to I7) and that a start with Trim off writes; it
+  drops nothing. Later redos then have their guard
+  (`TestRC5Review2AfterFirstTrimLostThenKill`). The redo of that one start has
+  none: a torn block from before it, or from a kill during it, refuses this
+  start and every later one. Leftovers of a
   cut-short trim at or below that anchor are skipped, except when the commit
   of a later trim is lost and that trim was cut short as well: this is
   refused, although nothing is missing (`TestLostCommitInterruptedTrim`).
@@ -439,8 +448,11 @@ are cited by number). With no floor, everything above is unchanged.
      from before the first trim, and knows that going back to it discards every write
      acknowledged since.
   5. A lost commit of the first trim, or one before a start with the key off, leaves a
-     volume that starts. **Closed** (N1 and B1 of the rc5 review). Open, refused and
-     nothing lost: a later trim that was cut short, with its commit lost as well.
+     volume that starts, and that survives the next ordinary kill. **Closed** (N1, B1
+     and N7 of the rc5 review). Open, refused, with every file kept: a later trim that
+     was cut short, with its commit lost as well; and a torn block at the start that
+     follows the lost first commit, or a kill during its redo (above). Both need
+     storage that lost a commit it had confirmed.
 
 ## The undo on a full ZFS dataset
 
