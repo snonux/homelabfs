@@ -98,7 +98,7 @@ func newBoundedCheckpointWorld(t *testing.T, instances int) *checkpointWorld {
 		c.Journals = j
 	})
 	g := &gateWorld{roleBus: b, a: w.nodes[roleA].r}
-	g.a.attachSnapshotGate()
+	g.a.attachSnapshotGate(nil, nil)
 	w.install()
 	b.connectAll()
 	in, ok := g.a.SnapshotInstalled()
@@ -727,7 +727,7 @@ func TestCheckpointOnlyAtA(t *testing.T) {
 	c := newCheckpointWorld(t)
 	c.create("one", "two")
 	r := c.w.nodes[roleB].r
-	r.attachSnapshotGate()
+	r.attachSnapshotGate(nil, nil)
 	p, err := newCheckpointer(r, c.p.o)
 	if err != nil {
 		t.Fatal(err)

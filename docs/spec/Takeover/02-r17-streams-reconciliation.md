@@ -347,7 +347,8 @@ delegation; the owner may override**.
 - **Graph rules.** `record.VerifyNormalLoss(open, frame, successor,
   predecessors)` takes the stream's first `OriginOpen` frame as well, so
   "directly after the first open" is checked on bytes (same stream, same
-  creator, sequence 1 then 2). `record.VerifyLossLineage` refuses any ref
+  creator, sequence 1 then 2). Each volume's new epoch must exceed the one of
+  every predecessor (bb5). `record.VerifyLossLineage` refuses any ref
   inside an excluded suffix.
 - **Registry.** `internal/coord` has neither `loss_hold` nor the namespace
   serial counter. `L2` runs against the `loss.Registry` interface, implemented

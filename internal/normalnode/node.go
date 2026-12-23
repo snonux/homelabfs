@@ -227,7 +227,7 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 		if c.Roles == nil {
 			return fmt.Errorf("the snapshot gate needs role state")
 		}
-		r.attachSnapshotGate()
+		r.attachSnapshotGate(n.carrier, n.promises)
 	}
 	if err := n.startDelivery(c.Delivery); err != nil {
 		return err
