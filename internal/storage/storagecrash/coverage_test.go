@@ -62,7 +62,7 @@ func tableCases() []crashCase {
 		}
 	}
 	cs = append(append(cs, fileCases(ops)...), reuseCases()...)
-	return slices.Concat(cs, reuseFileCases(), trimCases(), s6bGuardCases(), s6bJ0Cases(), s6bL0Cases(), s6bRecreateCases(), s6bMergeCases(), s6bGapCases())
+	return slices.Concat(cs, reuseFileCases(), trimCases(), s6bGuardCases(), s6bJ0Cases(), s6bL0Cases(), s6bRecreateCases(), s6bMergeCases(), s6bGapCases(), undoCases())
 }
 
 // fileCases are task g65's cases: every step of the files the store creates
@@ -255,7 +255,7 @@ func coverageTable(cases []crashCase, results map[string]result) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n| Point | Cases | %s | %s | %s | Other |\n|---|---|---|---|---|---|\n", outNone, outApplied, outAbsent)
-	names := append(append(failpoint.StorageNames(), segmentPoints...), removePoints...)
+	names := slices.Concat(failpoint.StorageNames(), segmentPoints, removePoints, undoPoints)
 	for _, p := range progressSteps {
 		names = append(names, failpoint.Name("progress."+p))
 	}

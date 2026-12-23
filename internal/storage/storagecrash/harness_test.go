@@ -356,6 +356,10 @@ type crashCase struct {
 	// one of the values below (checkReuse, task ic5). A refused reuse
 	// serves the same bytes after a full replay, so no other check sees it.
 	Reopen string
+	// CutFrame, when set, cuts the CutAt-th journal frame of that kind
+	// (cutKinds) after the arming in half, with ENOSPC (undo_append_test.go).
+	CutFrame string
+	CutAt    uint64
 }
 
 // The values of crashCase.Reopen.
@@ -404,6 +408,9 @@ func (c crashCase) name() string {
 	}
 	if c.Serve {
 		s += "/serve"
+	}
+	if c.CutFrame != "" {
+		s += fmt.Sprintf("/short-%s%d", c.CutFrame, c.CutAt)
 	}
 	if c.Middle != "" {
 		s += "/after-" + strings.TrimPrefix(strings.TrimPrefix(string(c.Middle), "storage."), "recover.")
