@@ -35,7 +35,9 @@ func (f *shortFile) WriteAt(ctx context.Context, data []byte, offset int64) (int
 	return f.File.WriteAt(ctx, data, offset)
 }
 
-func TestShortWritePoisonsAndPreservesTail(t *testing.T) {
+// TestShortWritePoisonsAndIsUndone: until task gc5 the half frame stayed as a
+// torn tail; TestFailedUndo keeps that state for an undo that fails.
+func TestShortWritePoisonsAndIsUndone(t *testing.T) {
 	ctx := context.Background()
 	s := testStream(1)
 	sim := simulator(t, vfs.Config{DataLoss: vfs.Keep}, s)
@@ -52,10 +54,8 @@ func TestShortWritePoisonsAndPreservesTail(t *testing.T) {
 		t.Fatal(err)
 	}
 	sim.Crash()
-	_, err := Recover(ctx, sim, s, RecoveryOptions{})
-	var tail *TornTail
-	if !errors.As(err, &tail) {
-		t.Fatalf("short-write evidence not preserved: %v", err)
+	if r, err := Recover(ctx, sim, s, RecoveryOptions{}); err != nil || r.Next != 2 {
+		t.Fatalf("after the undone write: next %d, %v", r.Next, err)
 	}
 }
 

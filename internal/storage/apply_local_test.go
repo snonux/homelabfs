@@ -683,14 +683,16 @@ type opWork struct {
 	smallBytes, largeBytes uint64
 	smallReads, largeReads int64
 	smallTime, largeTime   time.Duration
-	rounds                 int // of time samples, 1 to workRounds
+	rounds                 int // of time samples, workMinRounds to workRounds
 }
 
-// workSamples is how many Applies one round measures per catalog size, and
-// workRounds how many rounds the time may take to come within its bound.
+// workSamples is how many Applies one round measures per catalog size,
+// workMinRounds how many rounds always run, and workRounds how many the
+// time may take to come within its bound.
 const (
-	workSamples = 15
-	workRounds  = 10
+	workSamples   = 15
+	workMinRounds = 3
+	workRounds    = 10
 )
 
 // applyWork builds catalogs of small and large other files and measures one
@@ -706,7 +708,9 @@ const (
 // measured again, both sizes in turn with a growing pause between rounds
 // (5 s in all), and each minimum is kept over all rounds (task 3c5): load
 // leaves some sample alone sooner or later, but no sample of an Apply that
-// walks the catalog is faster than the walk.
+// walks the catalog is faster than the walk. A time within its bound counts
+// only after workMinRounds: the small catalog's minimum sets the bound, and
+// load on its first round alone would raise it over a real walk (task ic5).
 func applyWork(t *testing.T, kind Kind, small, large int) opWork {
 	t.Helper()
 	return applyWorkWith(t, kind, small, large, nil)
@@ -720,7 +724,7 @@ func applyWorkWith(t *testing.T, kind Kind, small, large int, extra func(*workRu
 	w.smallBytes, w.smallReads, w.smallTime = s.round()
 	l := newWorkRun(t, kind, large, extra)
 	w.largeBytes, w.largeReads, w.largeTime = l.round()
-	for pause := 10 * time.Millisecond; w.timeOver() != "" && w.rounds < workRounds; pause *= 2 {
+	for pause := 10 * time.Millisecond; w.rounds < workMinRounds || w.timeOver() != "" && w.rounds < workRounds; pause *= 2 {
 		time.Sleep(pause)
 		_, _, st := s.round()
 		_, _, lt := l.round()
