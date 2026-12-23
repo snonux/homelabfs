@@ -33,6 +33,7 @@ func (s *Service) startPass() {
 	if o.Interval <= 0 {
 		o.Interval = defaultPassPeriod
 	}
+	o.Blocking = func(blocked string) { s.blocking(passReason(blocked)) } // before the store itself blocks
 	ctx, cancel := context.WithCancel(context.Background())
 	s.pass = backgroundPass{cancel: cancel, done: make(chan struct{})}
 	store := s.applied.Store
@@ -52,12 +53,15 @@ func (s *Service) startPass() {
 // passFailed stops serving after a confirmed mismatch, as a failed journal
 // prefix check does: only a new service serves again.
 func (s *Service) passFailed(blocked string) {
-	reason := "payload-check-failed"
-	if strings.HasPrefix(blocked, "index record") {
-		reason = "index-check-failed"
-	}
 	s.blockCause.CompareAndSwap(0, uint32(fsapi.IO))
-	s.stopReason.CompareAndSwap(nil, &reason)
+	s.stopFor(passReason(blocked))
+}
+
+func passReason(blocked string) string {
+	if strings.HasPrefix(blocked, "index record") {
+		return "index-check-failed"
+	}
+	return "payload-check-failed"
 }
 
 // stopPass cancels the pass and waits for it, before the store closes.

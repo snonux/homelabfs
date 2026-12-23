@@ -101,7 +101,8 @@ type SharedStream interface {
 
 // Config binds one origin lifetime to the installed authority and its stream.
 // Shared configures the owner-origin case and replaces Source and Next; it is
-// nil (off) by default.
+// nil (off) by default. RemoteShared lets a remote origin (O != A) use Shared
+// too, for its own stream when others on its node append to it; its M stays A.
 type Config struct {
 	Authority record.NormalAuthority
 	Stream    record.OriginStream
@@ -112,6 +113,8 @@ type Config struct {
 	Shared    SharedStream
 	Peer      Peer
 	Now       func() record.Time
+
+	RemoteShared bool
 }
 
 // State is one operation's origin-side phase.
@@ -207,12 +210,16 @@ func recipient(cfg Config) (record.Launch, error) {
 		return record.Launch{}, fmt.Errorf("%w: incomplete origin config", ErrRefused)
 	case cfg.Shared == nil:
 		return a.Sequencer, nil
-	case !owner:
+	case owner && cfg.RemoteShared:
+		return record.Launch{}, fmt.Errorf("%w: A is no remote origin", ErrRefused)
+	case !owner && !cfg.RemoteShared:
 		return record.Launch{}, fmt.Errorf("%w: the shared stream is only for the owner-origin case", ErrRefused)
 	case cfg.Source != nil || cfg.Next != 0:
 		return record.Launch{}, fmt.Errorf("%w: the shared stream replaces Source and Next", ErrRefused)
 	case cfg.Shared.Stream() != cfg.Stream:
 		return record.Launch{}, fmt.Errorf("%w: shared stream is not the origin stream", ErrRefused)
+	case !owner:
+		return a.Sequencer, nil
 	case !a.OwnerPartner.Node.Valid() || !a.OwnerPartner.Incarnation.Valid() || a.OwnerPartner.Node == a.Sequencer.Node:
 		return record.Launch{}, fmt.Errorf("%w: owner-origin needs a distinct owner partner B", ErrRefused)
 	}
@@ -272,10 +279,14 @@ func (o *Origin) Submit(ctx context.Context, req record.Request) (Status, error)
 	return op.status(), nil
 }
 
-// expect announces n operations whose grants may still arrive. On the shared
+// expect announces n operations whose grants may still arrive. On A's shared
 // stream (O = A) the grant itself is in the stream and counts for them.
 func (o *Origin) expect(n int) error {
-	if g, ok := o.cfg.Source.(GrantRoom); ok {
+	var stream any = o.cfg.Source
+	if o.cfg.RemoteShared {
+		stream = o.cfg.Shared
+	}
+	if g, ok := stream.(GrantRoom); ok {
 		if err := g.ExpectGrants(n); errors.Is(err, segment.ErrNoRoom) {
 			return fmt.Errorf("%w: %w", ErrFull, err)
 		} else if err != nil {

@@ -70,6 +70,11 @@ type Config struct {
 	// Retry is the time between two looks at what is not settled yet.
 	Retry time.Duration
 	Log   *slog.Logger
+	// Refusing, if set, is told why just before the Backend refuses for a reason that the
+	// next daemon may not know (task mc5): the claim is another's, which is told before the
+	// mark is written; the record store failed; a call panicked. It can be called more than
+	// once, must return soon, and must not call the Backend.
+	Refusing func(reason string)
 }
 
 // Backend implements csihostapi.Backend for one view.
@@ -145,12 +150,23 @@ func (b *Backend) contain(err *error) {
 	if p == nil {
 		return
 	}
+	b.refusing("a panic in the CSI part")
 	b.mu.Lock()
 	b.broken = true
 	b.mu.Unlock()
 	b.c.Log.Error("CSI publication panicked and is stopped until a restart", "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
 	*err = errBroken
 }
+
+// refusing tells Config.Refusing.
+func (b *Backend) refusing(reason string) {
+	if f := b.c.Refusing; f != nil {
+		f(reason)
+	}
+}
+
+// claimLost is the reason for Config.Refusing.
+const claimLost = "the claim is another's"
 
 // step runs f alone.
 func (b *Backend) step(f func() error) (err error) {
@@ -172,6 +188,7 @@ func (b *Backend) step(f func() error) (err error) {
 // noteFailed remembers that the record store failed, if err says so.
 func (b *Backend) noteFailed(err error) {
 	if errors.Is(err, csirecord.ErrFailed) {
+		b.refusing("the CSI record store failed")
 		b.mu.Lock()
 		b.failed = true
 		b.mu.Unlock()
@@ -289,6 +306,9 @@ func (b *Backend) doubt(ctx context.Context, err error) {
 		return
 	}
 	b.c.Log.Error("the claim no longer names this host's stage; the export is withdrawn", "volume", b.c.Volume.String(), "stage", cur.Generation, "error", err)
+	if state == nfsfront.ClaimRefused {
+		b.refusing(claimLost) // withhold comes only after the revocation
+	}
 	if cur.State == csirecord.Staged {
 		b.c.Gate.set(nfsfront.ClaimUnknown) // no IO while the revocation waits: there is no mark yet
 	}
@@ -310,6 +330,7 @@ func (b *Backend) withhold(ctx context.Context, cur csirecord.Stage, state nfsfr
 		state, unmarked = nfsfront.ClaimRefused, nfsfront.ClaimRefused
 	}
 	if mark {
+		b.refusing(claimLost)
 		b.lost.Store(cur.Generation)
 		b.c.Gate.set(unmarked)
 		if err := b.c.Records.Refuse(ctx, cur.Volume, cur.Generation); err != nil {

@@ -131,6 +131,7 @@ type Replication struct {
 	// later install, the same authority included (ABA).
 	generation uint64
 	snapshot   *snapshotGate // the snapshot barrier's gate (SnapshotGate), or nil
+	mesh       bool          // sessions with every admitted node (joinMesh)
 	closed     bool
 
 	lease authorityLease // excludes a retention pass; taken before mu

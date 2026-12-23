@@ -24,16 +24,8 @@ type SegmentJournals struct {
 
 // Open implements Journals.
 func (j SegmentJournals) Open(ctx context.Context, stream record.OriginStream) (origin.Source, uint64, error) {
-	dir := "."
-	for _, part := range strings.Split(segment.OriginDirectory(stream), "/") {
-		next := path.Join(dir, part)
-		if err := j.Backend.Mkdir(ctx, next, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-			return nil, 0, err
-		}
-		if err := j.Backend.SyncDir(ctx, dir); err != nil {
-			return nil, 0, err
-		}
-		dir = next
+	if err := makeOriginDirectory(ctx, j.Backend, stream); err != nil {
+		return nil, 0, err
 	}
 	src, err := segment.OpenOriginSource(ctx, j.Backend, stream, j.Limits)
 	if err != nil {
@@ -52,4 +44,21 @@ func (j SegmentJournals) Open(ctx context.Context, stream record.OriginStream) (
 		}
 		next++
 	}
+}
+
+// makeOriginDirectory creates stream's directory and its parents, each synced
+// into its own parent.
+func makeOriginDirectory(ctx context.Context, backend segment.Backend, stream record.OriginStream) error {
+	dir := "."
+	for _, part := range strings.Split(segment.OriginDirectory(stream), "/") {
+		next := path.Join(dir, part)
+		if err := backend.Mkdir(ctx, next, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		if err := backend.SyncDir(ctx, dir); err != nil {
+			return err
+		}
+		dir = next
+	}
+	return nil
 }

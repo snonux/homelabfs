@@ -22,6 +22,11 @@ const DefaultInterval = time.Second
 // receiver outside R(v), origin or forwarder outside S, or bad bytes.
 var ErrRejected = errors.New("receiver: frame rejected")
 
+// ErrReleased marks a frame below the base of a trimmed copy. The copy held it
+// and let it go, so it can no longer be compared, and nothing changed. A sender
+// that does not know this replica's checkpoint yet sends such frames.
+var ErrReleased = errors.New("receiver: frame below the base of a trimmed copy")
+
 // Action is the receiver's verdict for one arriving frame (D5).
 type Action uint8
 
@@ -64,6 +69,9 @@ type Config struct {
 	OwnStream  record.OriginStream
 	OwnLimits  segment.OriginLimits
 	CopyLimits segment.OriginLimits
+	// Earlier are the own streams of r's earlier launches, when each launch
+	// writes another one. Open only reads their checkpoints (earlier.go).
+	Earlier []*segment.OriginSource
 	// Cuts reports r's selected, backing-installed and backing-durable cuts
 	// for a checkpoint of s; nil means all unknown.
 	Cuts     func(record.OriginStream) (selected, installed, checkpoint *record.SelectedRef)
@@ -95,7 +103,7 @@ type Status struct {
 // checkpointInfo is the latest valid checkpoint for one stream in r's stream.
 type checkpointInfo struct {
 	data    []byte
-	seq     uint64 // in r's own stream
+	seq     uint64 // in r's own stream; 0: it is in an earlier lifetime's
 	through uint64
 	last    record.NormalRef
 	launch  record.Launch
@@ -160,6 +168,9 @@ func Open(ctx context.Context, cfg Config) (*Receiver, error) {
 		return nil, err
 	}
 	if err := r.scanOwn(ctx); err != nil {
+		return nil, err
+	}
+	if err := r.scanEarlier(ctx); err != nil {
 		return nil, err
 	}
 	// A corrupt root pointer fails closed: it is written atomically.

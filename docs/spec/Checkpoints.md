@@ -23,7 +23,9 @@ and its [bounds and cleanup](Checkpoints-W3-cleanup.md)
 decision "Anchor writes"; the RC21 install-time seal and anchor use the same
 spool, not the stage directory, and every open syncs it. The local publication of closure
 checkpoints with their artifacts is [W3 checkpoint
-producer](Checkpoints-W3-producer.md) (task fb5). Distributed
+producer](Checkpoints-W3-producer.md) (task fb5). Delivery and copies in
+`replication-serve` are [W3 daemon wiring](Checkpoints-W3-daemon-wiring.md)
+(task gb5). Distributed
 publication, bootstrap and resync remain unimplemented.
 
 ## Parts

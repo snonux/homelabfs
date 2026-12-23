@@ -112,6 +112,7 @@ type supervisor struct {
 
 	// One look at a time: at the configuration and the volume, and at the records.
 	volume, records slot
+	verdict         slot          // for claimNames and poolWaits only
 	ready           time.Duration // for the next start
 
 	start     bool   // run the daemon next; otherwise refuse
@@ -120,6 +121,9 @@ type supervisor struct {
 	stopping  bool   // a stop was accepted; decide again once the daemon is gone
 	elsewhere bool   // the last daemon that got ready used other records than rec
 	claimIO   uint64 // the stage last seen to get IO because of its claim, or 0
+	judges    bool   // nfs_restart_after_kill, as of the last start
+	tells     bool   // the last daemon that got ready says what speaks against a restart
+	last      *ended // the daemon that ended last, until the verdict on it; only if judges
 }
 
 // csiDir is the nfs_csi file and its directory, with this supervisor's own lock.
@@ -404,6 +408,7 @@ func (s *supervisor) takeRecords(ctx context.Context) (stopped bool) {
 		if last.IsZero() || time.Since(last) >= superviseReminder {
 			pid := s.otherPID(ctx)
 			if last.IsZero() {
+				s.conclude("another daemon has the CSI records")
 				s.tell("waiting", "another daemon uses "+s.rec.file.Dir, pid)
 			}
 			last = time.Now()
@@ -594,6 +599,7 @@ func (s *supervisor) prepare(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	s.judges = c.NFSRestartAfterKill
 	s.ready = superviseReadyTimeout
 	if c.NFSReadyTimeoutMS != 0 {
 		s.ready = time.Duration(c.NFSReadyTimeoutMS) * time.Millisecond
@@ -670,24 +676,36 @@ func removeStaleSocket(c Config) (err error) {
 	return syncDir(c.ControlDir)
 }
 
-// firstLine hands the first line written to it to ready. It never blocks its writer.
+// firstLine hands the first line written to it to ready, and keeps the start of what comes
+// after it. It never blocks its writer.
 type firstLine struct {
 	ready chan []byte
 	raw   []byte
 	done  bool
+	after []byte        // at most afterBytes; not to be read before ended
+	ended chan struct{} // closed by the writer's owner once nothing more comes
 }
 
-func newFirstLine() *firstLine { return &firstLine{ready: make(chan []byte, 1)} }
+const afterBytes = 4 << 10
+
+func newFirstLine() *firstLine {
+	return &firstLine{ready: make(chan []byte, 1), ended: make(chan struct{})}
+}
 
 func (f *firstLine) Write(p []byte) (int, error) {
+	n := len(p)
 	if !f.done {
 		f.raw = append(f.raw, p...)
-		if i := bytes.IndexByte(f.raw, '\n'); i >= 0 || len(f.raw) > 64<<10 {
-			f.done = true
-			f.ready <- f.raw[:max(i, 0)]
+		i := bytes.IndexByte(f.raw, '\n')
+		if i < 0 && len(f.raw) <= 64<<10 {
+			return n, nil
 		}
+		f.done = true
+		f.ready <- f.raw[:max(i, 0)]
+		p = f.raw[i+1:]
 	}
-	return len(p), nil
+	f.after = append(f.after, p[:min(len(p), afterBytes-len(f.after))]...)
+	return n, nil
 }
 
 // checkReady accepts only a daemon under nfs_csi on exactly this export, with the
@@ -708,5 +726,6 @@ func (s *supervisor) checkReady(line []byte) error {
 	if s.elsewhere = r.CSIDir != s.rec.id; s.elsewhere {
 		return fmt.Errorf("the daemon uses another records directory than %s", s.rec.file.Dir)
 	}
+	s.tells = r.TellsNoRestart
 	return nil
 }

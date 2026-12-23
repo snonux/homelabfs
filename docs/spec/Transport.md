@@ -237,7 +237,9 @@ Ordering:
   REQUEST/CANCEL exchange, so each direction stays ordered.
 - `Durable` may overtake the DATA frames it covers. M binds it only once it
   holds those frames.
-- Bulk carries only historical forwarding and catch-up.
+- Bulk carries only historical forwarding and catch-up: with
+  `all_origin_retention`, a creator's own frames
+  ([W3 daemon wiring](Checkpoints-W3-daemon-wiring.md#transport)).
 
 The future Authorizer checks each control kind against the roles that
 `SessionManifest` granted, and denies anything else:
