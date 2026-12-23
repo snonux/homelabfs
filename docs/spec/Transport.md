@@ -240,7 +240,9 @@ Ordering:
 - A live message may overtake its sender's READY. A receiver that has sent its own
   READY keeps it, at most 64 per session, and checks and handles it after the
   peer's READY. One more closes the session.
-- Bulk carries only historical forwarding and catch-up.
+- Bulk carries only historical forwarding and catch-up: with
+  `all_origin_retention`, a creator's own frames
+  ([W3 daemon wiring](Checkpoints-W3-daemon-wiring.md#transport)).
 
 The future Authorizer checks each control kind against the roles that
 `SessionManifest` granted, and denies anything else:

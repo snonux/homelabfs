@@ -52,8 +52,8 @@ var (
 	ErrGrant = errors.New("retention: grant does not admit a trim")
 	// ErrStale: the Target view disagrees with its directory; reopen it.
 	ErrStale = errors.New("retention: trim target view is stale")
-	// ErrAnchors: the release needs one more anchor than the opener accepts
-	// (anchors are never removed); nothing was written.
+	// ErrAnchors: the release needs one more anchor than the opener accepts;
+	// nothing was written. OriginSource.CompactAnchors makes room.
 	ErrAnchors = errors.New("retention: the stream holds the maximum number of anchors")
 )
 
@@ -129,7 +129,10 @@ func Undischarged(lag []delivery.Lag, incremental []record.Launch, release recor
 // hold the reclaim intents, outside every stream directory. The
 // release frame and the anchor are renamed from segment.OriginSpool on Own's
 // backend, which must be Backend's file system. Through, when nonzero, caps
-// the released prefix.
+// the released prefix. OtherRelease, when set, reads a release frame from
+// another own stream of H: a lifetime that writes a new journal finishes with
+// it what an earlier one left half unlinked. Without it, that waits until a
+// later instance can go.
 type TrimConfig struct {
 	Self         record.Launch
 	Own          *segment.OriginSource
@@ -142,6 +145,7 @@ type TrimConfig struct {
 	Leases       Leaser
 	Discharge    Discharger
 	Through      uint64
+	OtherRelease func(ctx context.Context, release record.NormalRef) ([]byte, error)
 }
 
 // TrimResult reports one trim. Through is the released prefix (0: nothing

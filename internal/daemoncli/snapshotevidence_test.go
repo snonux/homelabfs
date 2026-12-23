@@ -41,7 +41,6 @@ import (
 	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
 	"git.buetow.org/homelabfs/internal/checkpoint/closure"
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
-	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -75,7 +74,7 @@ func (j evidenceJournals) Open(ctx context.Context, stream record.OriginStream) 
 		return nil, 0, err
 	}
 	if j.bounded > 0 {
-		if err := src.ReserveRelease(ctx); err != nil {
+		if err := src.ReserveRelease(ctx, []record.UUID{}); err != nil {
 			return nil, 0, err
 		}
 	}
@@ -101,12 +100,6 @@ func countFrames(ctx context.Context, src *segment.OriginSource) (n uint64, err 
 		err = nil
 	}
 	return n, err
-}
-
-type noGrants struct{}
-
-func (noGrants) GetGrant(context.Context, fsapi.UUID) (coord.Allocation, error) {
-	return coord.Allocation{}, coord.ErrNotFound
 }
 
 // everyPhase is the trust delegate that no daemon has.

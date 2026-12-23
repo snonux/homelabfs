@@ -67,8 +67,8 @@ func (m pendingSessions) close() {
 // connection of the same session and opens it on the carrier (OpenSocket)
 // in a goroutine of its own, so a peer whose Open stalls holds no other
 // accept. A newer connection of a peer replaces that peer's pending
-// half-session; bulk connections are not carried and are closed. It returns
-// once every open it started has returned.
+// half-session; bulk connections go to the catch-up (all_origin_retention) or
+// are closed. It returns once every open it started has returned.
 func (s *replicationServe) acceptLoop(ctx context.Context) {
 	pending := pendingSessions{}
 	var opens sync.WaitGroup
@@ -78,6 +78,10 @@ func (s *replicationServe) acceptLoop(ctx context.Context) {
 		c, err := s.node.Transport().Accept(ctx)
 		if err != nil {
 			return // canceled or the endpoint closed
+		}
+		if s.catchUp != nil && c.Info().Class == transport.Bulk {
+			s.catchUp.Serve(c)
+			continue
 		}
 		if p, ok := pending.add(c); ok {
 			opens.Go(func() { s.open(ctx, p) })
@@ -171,11 +175,10 @@ func (s *replicationServe) step(ctx context.Context) {
 // dial opens a control and a live connection to peer's first registry
 // address and opens the session on the carrier.
 func (s *replicationServe) dial(ctx context.Context, peer fsapi.UUID) error {
-	n, ok := s.registry.Node(peer)
-	if !ok || len(n.Addresses) == 0 {
-		return fmt.Errorf("peer %s has no registry address", peer)
+	addr, err := s.peerAddress(peer)
+	if err != nil {
+		return err
 	}
-	addr := netip.AddrPortFrom(n.Addresses[0], s.port)
 	ctx, cancel := context.WithTimeout(ctx, s.opts.timeout)
 	defer cancel()
 	e := s.node.Transport()
@@ -194,6 +197,15 @@ func (s *replicationServe) dial(ctx context.Context, peer fsapi.UUID) error {
 		return err
 	}
 	return s.node.Carrier().OpenSocket(ctx, s.node.Cluster(), link)
+}
+
+// peerAddress is peer's first registry address at the configured port.
+func (s *replicationServe) peerAddress(peer fsapi.UUID) (netip.AddrPort, error) {
+	n, ok := s.registry.Node(peer)
+	if !ok || len(n.Addresses) == 0 {
+		return netip.AddrPort{}, fmt.Errorf("peer %s has no registry address", peer)
+	}
+	return netip.AddrPortFrom(n.Addresses[0], s.port), nil
 }
 
 // report takes the result of every try of op with peer (the zero peer is none),

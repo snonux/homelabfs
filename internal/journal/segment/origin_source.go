@@ -38,11 +38,16 @@ type OriginSource struct {
 	instances  int
 	maxAnchors int
 	anchors    []OriginAnchor
+	ghosts     int // anchors unlinked but not durably; see CompactAnchors
 	lower      []originSeal
 	partial    bool // see Remnant
 	reserve    bool // see ReserveRelease
 	slots      map[record.NormalRef]openSlot
-	expected   int // see ExpectGrants
+	expected   int                                   // see ExpectGrants
+	foreign    map[record.OriginStream]foreignStream // see checkpointRoom
+	copies     map[record.OriginStream]bool          // see ExpectCopies
+	spareUsed  map[record.UUID]int                   // per peer, since the last trim
+	peers      map[record.UUID]bool                  // nil: unknown; see ExpectPeers
 	sealed     []originSeal
 	openFirst  uint64
 	openBytes  int64
@@ -280,6 +285,21 @@ func (s *OriginSource) bounds() (first, next uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.first, s.next
+}
+
+// Next returns the sequence the next new frame must have. It is a position to
+// append at only while the caller excludes every other append.
+func (s *OriginSource) Next() uint64 {
+	_, next := s.bounds()
+	return next
+}
+
+// Err returns the failure after which this source refuses every append, or
+// nil. Only a new open of the directory gets past it.
+func (s *OriginSource) Err() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.err
 }
 
 // readRef must not be called with s.mu held.

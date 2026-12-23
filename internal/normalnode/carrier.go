@@ -53,10 +53,14 @@ type SessionCarrier struct {
 	// placement takes PlacementSummary and PlacementAck frames (W6); nil drops
 	// a summary. Set before the first session.
 	placement func(c record.NormalControl, frame []byte)
-	early     map[fsapi.UUID][]inbound // by session; the worker's own (receive)
+	// progress takes PROGRESS frames (task gb5); without it one closes its
+	// session. It runs on the worker and must not wait. Set before the first
+	// session.
+	progress func(from record.Launch, session record.UUID, frame []byte) error
 
 	mu      sync.Mutex
 	links   map[fsapi.UUID]*carrierLink // by peer node
+	early   map[fsapi.UUID][]inbound    // by session, before the peer's READY (receive)
 	inbox   []inbound
 	closing []fsapi.UUID // sessions to close on the worker
 	lastErr error
