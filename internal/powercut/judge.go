@@ -88,6 +88,10 @@ type judge struct {
 	volumes, tails int
 	tailNotes      []string
 	left           map[string]*left
+	// boots names the round that cut a boot, by its identity.
+	boots map[string]string
+	// unexplained counts the rebuilds that nothing shows to be harmless.
+	unexplained int
 }
 
 // left is a volume that its own round does not open: how many acknowledgements
@@ -134,7 +138,7 @@ func findLeft(rounds []RoundEvidence) map[string]*left {
 // tails and the verdict on all. A loss fails in every round, also in one that
 // counts for nothing else. Rounds of several windows may be judged together.
 func JudgeCuts(rounds []RoundEvidence, o Options) []Verdict {
-	j := &judge{cases: map[string]*tally{}, frames: map[string]int{}, torn: map[string]int{}, left: findLeft(rounds)}
+	j := &judge{cases: map[string]*tally{}, frames: map[string]int{}, torn: map[string]int{}, left: findLeft(rounds), boots: map[string]string{}}
 	cut := 0
 	for _, e := range rounds {
 		j.absent(e)
@@ -152,6 +156,9 @@ func JudgeCuts(rounds []RoundEvidence, o Options) []Verdict {
 		all.Verdict = Inconclusive
 	}
 	all.Why = append(all.Why, fmt.Sprintf("%d of %d rounds count, %d needed", j.valid, cut, needRounds))
+	if j.unexplained > 0 {
+		all.Why = append(all.Why, fmt.Sprintf("%d rebuilds are not explained", j.unexplained))
+	}
 	for _, n := range needs(o, rounds) {
 		v := j.verdict(n)
 		out = append(out, v)
@@ -205,6 +212,8 @@ func (j *judge) refusals(e RoundEvidence) {
 			j.finding(e, job, m.Why, m.Block)
 		case m.Block != nil:
 			j.of(job.Case).blocks[m.Block.Found]++
+		case rewritten.MatchString(m.Why):
+			j.unexplained++ // assumed, in an old run
 		}
 	}
 }
@@ -215,6 +224,7 @@ func (j *judge) refusals(e RoundEvidence) {
 // been built again: never a PASS. A block with bytes that no lost write explains is
 // a fault: FAIL.
 func (j *judge) finding(e RoundEvidence, job Job, why string, b *BlockReport) {
+	j.unexplained++
 	if why == "" {
 		why = "it went through and did not say why"
 	}
@@ -258,7 +268,12 @@ func (j *judge) withoutCut(e RoundEvidence) {
 // that of the later round that starts it. One without is a hole.
 func (j *judge) round(e RoundEvidence) {
 	fit := true
-	if why := unfit(e); why != "" {
+	why := unfit(e)
+	if copied := j.sameCut(e); copied != "" {
+		j.holes = append(j.holes, fmt.Sprintf("round %d %s", e.Round.Number, copied))
+		why = copied
+	}
+	if why != "" {
 		fit = false
 		j.unfit = append(j.unfit, fmt.Sprintf("round %d does not count: %s", e.Round.Number, why))
 	} else {
@@ -290,6 +305,19 @@ func (j *judge) round(e RoundEvidence) {
 			j.addVolume(e, job, e.Results[i], fit)
 		}
 	}
+}
+
+// sameCut names the round whose cut this one has too ("" if none). A boot ends once, so
+// that is copied evidence, which counts once.
+func (j *judge) sameCut(e RoundEvidence) string {
+	if e.Cut == nil || e.Cut.BootBefore == "" {
+		return ""
+	}
+	if other, ok := j.boots[e.Cut.BootBefore]; ok {
+		return "has the cut of " + other + ": copied evidence"
+	}
+	j.boots[e.Cut.BootBefore] = fmt.Sprintf("round %d of %s", e.Round.Number, e.Round.Run)
+	return ""
 }
 
 // unfit says why a round tests nothing ("" if it does).
@@ -406,6 +434,7 @@ func (j *judge) started(e RoundEvidence, job Job, r Result) {
 	switch why := r.Fallback; {
 	case e.harmless(job, why, r.Block, j.synced(e, job)):
 		if e.old && r.Block == nil {
+			j.unexplained++
 			why += " (assumed: nobody looked at the block)"
 		} else if r.Block != nil {
 			why += ": " + r.Block.String()

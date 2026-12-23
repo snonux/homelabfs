@@ -52,9 +52,11 @@ type BlockReport struct {
 	// the checkpoint holds.
 	Command    int `json:"command"`
 	Checkpoint int `json:"checkpoint"`
-	// Rewritten is the first command after the checkpoint that changed the block
-	// (0: none).
+	// Rewritten is the first command that changed the block after the version found, of
+	// a mix after the older one (0: none).
 	Rewritten int `json:"rewritten"`
+	// Redone: a start before this one may have run its redo over the block.
+	Redone bool `json:"redone"`
 	// Found is what stood there, Parts the commands that gave it (two for a mix,
 	// which changes at byte Border).
 	Found  string `json:"found"`
@@ -67,29 +69,42 @@ type BlockReport struct {
 
 // harmless reports that a cut leaves such a block without a fault: it holds only what
 // commands after the checkpoint gave it, or it stands at the checkpoint and the journal
-// holds a later command that rewrites it, whose write was not synced. synced is the
-// command in which the last cut fell whose files were synced (0: none is known). A
-// missing number proves nothing. That the rebuilt state is right is judged apart.
+// holds a later command that rewrites it. In both cases that later write was not synced.
+// synced is the command in which the last cut fell whose files were synced (0: none is
+// known); whether that command itself was, nobody knows. A missing number proves
+// nothing. That the rebuilt state is right is judged apart.
 func (b *BlockReport) harmless(synced int) bool {
 	if b == nil || b.Error != "" || b.Checkpoint < 1 {
 		return false
 	}
-	if b.Found == BlockCheckpointed {
-		return len(b.Parts) == 1 && b.Rewritten > b.Checkpoint && b.Rewritten > synced
+	want := map[string]int{BlockCheckpointed: 1, BlockSince: 1, BlockMix: 2}[b.Found]
+	if want == 0 || len(b.Parts) != want {
+		return false
 	}
-	want := map[string]int{BlockSince: 1, BlockMix: 2}[b.Found]
-	return want > 0 && len(b.Parts) == want && !slices.ContainsFunc(b.Parts, func(n int) bool { return n <= b.Checkpoint })
+	if b.Found == BlockCheckpointed {
+		return b.Rewritten > b.Checkpoint && b.Rewritten > synced
+	}
+	return !slices.ContainsFunc(b.Parts, func(n int) bool { return n <= b.Checkpoint }) &&
+		(b.Redone || b.Rewritten == 0 || b.Rewritten > synced)
 }
 
-// fault reports that the block holds what no lost write can leave there. At the
-// checkpoint that is so if no later command rewrote it, or if one did and was synced. A
-// version since the checkpoint is not held against the syncs: the redo of an earlier
-// start may have written it again.
+// fault reports that the block holds what no lost write can leave there: also a version
+// that a later command had replaced and a sync had covered, and the checkpointed one if
+// no later command rewrote it. After an earlier start (Redone) only the checkpointed one
+// is held against the syncs, for the redo writes the versions since it again.
 func (b *BlockReport) fault(synced int) bool {
 	if b == nil || b.Error != "" {
 		return false
 	}
-	return b.Found == BlockOlder || b.Found == BlockForeign || b.Found == BlockCheckpointed && b.Rewritten < max(synced, 1)
+	switch b.Found {
+	case BlockOlder, BlockForeign:
+		return true
+	case BlockCheckpointed:
+		return b.Rewritten < max(synced, 1)
+	case BlockSince, BlockMix:
+		return !b.Redone && b.Rewritten > 0 && b.Rewritten < synced
+	}
+	return false
 }
 
 func (b *BlockReport) String() string {
@@ -103,15 +118,23 @@ func (b *BlockReport) String() string {
 	case b.Found == BlockForeign:
 		return at + " holds bytes that the script never put there"
 	case b.Found == BlockMix && len(b.Parts) == 2:
-		return fmt.Sprintf("%s holds what command %d gave it up to byte %d, then what command %d did (checkpoint after %d)", at, b.Parts[0], b.Border, b.Parts[1], b.Checkpoint)
+		return fmt.Sprintf("%s holds what command %d gave it up to byte %d, then what command %d did (checkpoint after %d)%s", at, b.Parts[0], b.Border, b.Parts[1], b.Checkpoint, b.next())
 	case b.Found == BlockCheckpointed && b.Rewritten > 0:
 		return fmt.Sprintf("%s stands at the checkpoint (after %d); command %d was the first to rewrite it", at, b.Checkpoint, b.Rewritten)
 	case b.Found == BlockCheckpointed:
 		return fmt.Sprintf("%s stands at the checkpoint (after %d), and no later command rewrote it", at, b.Checkpoint)
 	case len(b.Parts) == 1:
-		return fmt.Sprintf("%s holds what command %d gave it (%s; checkpoint after %d)", at, b.Parts[0], b.Found, b.Checkpoint)
+		return fmt.Sprintf("%s holds what command %d gave it (%s; checkpoint after %d)%s", at, b.Parts[0], b.Found, b.Checkpoint, b.next())
 	}
 	return at + ": an incomplete report"
+}
+
+// next names the command that replaced the version found.
+func (b *BlockReport) next() string {
+	if b.Rewritten == 0 {
+		return ""
+	}
+	return fmt.Sprintf("; command %d was the next to rewrite it", b.Rewritten)
 }
 
 // keptWorkspace is the workspace that the next start of a volume takes ("" if none).
@@ -128,13 +151,13 @@ func keptWorkspace(dir string) string {
 // returns nil if why is another reason. The start is over by then, but the block is as
 // the cut left it: the rebuild writes into a new workspace, and the redo before it
 // checks a block before it writes there and gives it its new sum, so a block that it
-// refuses is one it has not touched.
-func examine(j Job, kept, why string) *BlockReport {
+// refuses is one it has not touched. redone: that is not the first start after the cut.
+func examine(j Job, kept, why string, redone bool) *BlockReport {
 	m := rewritten.FindStringSubmatch(why)
 	if m == nil {
 		return nil
 	}
-	b := &BlockReport{}
+	b := &BlockReport{Redone: redone}
 	seq, err := strconv.ParseUint(m[1], 10, 64)
 	if err == nil {
 		b.Sequence = seq
@@ -328,21 +351,26 @@ func (b *BlockReport) compare(got []byte, versions []version) {
 	for i, v := range versions {
 		if v.command <= b.Checkpoint {
 			base = i
-		} else if b.Rewritten == 0 {
-			b.Rewritten = v.command
+		}
+	}
+	// found is the oldest version that stands in the block.
+	found := func(kind string, i int, parts ...int) {
+		b.Found, b.Parts = kind, parts
+		if i+1 < len(versions) {
+			b.Rewritten = versions[i+1].command
 		}
 	}
 	for i := len(versions) - 1; i >= 0; i-- {
 		if !bytes.Equal(got, versions[i].data) {
 			continue
 		}
-		b.Parts, b.Found = []int{versions[i].command}, BlockSince
-		if versions[i].command <= b.Checkpoint {
-			b.Found = BlockCheckpointed
-			if i < base {
-				b.Found = BlockOlder
-			}
+		kind := BlockSince
+		if i < base {
+			kind = BlockOlder
+		} else if versions[i].command <= b.Checkpoint {
+			kind = BlockCheckpointed
 		}
+		found(kind, i, versions[i].command)
 		return
 	}
 	b.Found = BlockForeign
@@ -352,7 +380,8 @@ func (b *BlockReport) compare(got []byte, versions []version) {
 		for x := low; x < len(versions); x++ {
 			for _, p := range [][2]version{{versions[low], versions[x]}, {versions[x], versions[low]}} {
 				if at := mixedAt(got, p[0].data, p[1].data); at > 0 {
-					b.Found, b.Parts, b.Border = BlockMix, []int{p[0].command, p[1].command}, at
+					found(BlockMix, low, p[0].command, p[1].command)
+					b.Border = at
 					return
 				}
 			}

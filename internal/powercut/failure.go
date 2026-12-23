@@ -182,13 +182,17 @@ func (w *watch) stage(name string) {
 	}
 }
 
-// failed keeps the first error of the write and the first one of its undo.
+// failed keeps the first error of the write and the first one of its undo. A truncate
+// outside an undo is the one of a start, which cuts nothing and which a full disk refuses.
 func (w *watch) failed(op string, err error) {
 	if err == nil {
 		return
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if op == "truncate" && !w.undoing {
+		return
+	}
 	to := &w.seen.WriteError
 	if w.undoing {
 		to = &w.seen.UndoError

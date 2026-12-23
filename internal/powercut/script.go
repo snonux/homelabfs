@@ -57,6 +57,7 @@ type Script struct {
 	model map[string][]byte
 	next  int
 	fills bool // the script that fills a dataset (pad.go)
+	pads  bool // with pads
 }
 
 // NewScript starts the script of a seed.

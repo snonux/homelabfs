@@ -59,8 +59,10 @@ type Job struct {
 	Resume bool `json:"resume"`
 	Logged int  `json:"logged"`
 	// Fill: the job runs the script that fills a dataset (full.go). Filler is
-	// how many bytes lie beside its journal from the start (filler.go).
+	// how many bytes lie beside its journal from the start (filler.go). Pads: its
+	// long frames lie on record borders (pad.go).
 	Fill   bool  `json:"fill"`
+	Pads   bool  `json:"pads"`
 	Filler int64 `json:"filler"`
 	// Restart: the job first runs MinAcks commands without Trim (and with
 	// Reuse only if KeptIndex), stops cleanly, and then starts the volume with
@@ -107,7 +109,7 @@ func (j Job) Keys() []string {
 
 func (j Job) script() *Script {
 	if j.Fill {
-		return NewFill(j.Seed)
+		return NewFill(j.Seed, j.Pads)
 	}
 	return NewScript(j.Seed)
 }
@@ -191,7 +193,7 @@ func PlanRound(run, root string, n, logged int, o Options) Round {
 	if o.Undo {
 		p := volume("undo", CaseUndo, n%2 == 0, writeAcks, pick(undoPoints))
 		p.Filler = fillerFor(n)
-		p.Fill, p.Dir, p.SegmentBytes, p.IntervalBytes = true, filepath.Join(root, "undo", fmt.Sprintf("r%02d", n), "undo"), 0, 0
+		p.Fill, p.Pads, p.Dir, p.SegmentBytes, p.IntervalBytes = true, true, filepath.Join(root, "undo", fmt.Sprintf("r%02d", n), "undo"), 0, 0
 	}
 	frames := func(name, c string, bytes, streams int, noSync bool) {
 		r.Jobs = append(r.Jobs, Job{Name: name, Case: c, Kind: KindFrames, Dir: filepath.Join(root, "frames", fmt.Sprintf("r%02d-%s", n, name)), Seed: seedOf(run, n, len(r.Jobs)),

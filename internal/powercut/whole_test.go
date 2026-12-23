@@ -138,8 +138,8 @@ func TestNothingMissingPasses(t *testing.T) {
 }
 
 // TestOldRuns reads r3 and r4 as they are on main: their cut rounds pass and their full
-// volumes opened, but nobody measured where a write failed. No other run may lack
-// their fields.
+// volumes opened, but nobody measured how their journals ended, nor looked at the blocks
+// behind their 20 rebuilds. No other run may lack their fields.
 func TestOldRuns(t *testing.T) {
 	results := filepath.Join("..", "..", "docs", "lab", "results")
 	dirs := []string{filepath.Join(results, "20261223-power-cut-r3"), filepath.Join(results, "20261223-power-cut-r4")}
@@ -150,14 +150,17 @@ func TestOldRuns(t *testing.T) {
 	for _, v := range vs {
 		want := Pass
 		switch v.Name {
-		case CaseInside, "all":
+		case CaseFull, "all":
 			want = Inconclusive
-		case "torn tails":
+		case "torn tails", CaseInside:
 			want = Counted
 		}
 		if v.Verdict != want {
 			t.Errorf("%s is %s, want %s: %v", v.Name, v.Verdict, want, v.Why)
 		}
+	}
+	if !strings.Contains(said(vs), "20 rebuilds are not explained") {
+		t.Errorf("the rebuilds of r3 and r4 are not counted:\n%s", said(vs))
 	}
 	to := filepath.Join(t.TempDir(), "r3")
 	if err := os.CopyFS(to, os.DirFS(dirs[0])); err != nil {
@@ -166,8 +169,8 @@ func TestOldRuns(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(to, "run"), []byte("power-cut-20270101-r9\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if vs, err := JudgeAll([]string{to}, Options{}); err == nil {
-		t.Errorf("a new run without its fields was judged:\n%s", said(vs))
+	if vs, err := JudgeAll([]string{to}, Options{}); err != nil || !strings.Contains(said(vs), "nothing of it is judged") || !strings.Contains(said(vs), "INCONCLUSIVE all: ") {
+		t.Errorf("a new run without its fields was judged: %v\n%s", err, said(vs))
 	}
 }
 

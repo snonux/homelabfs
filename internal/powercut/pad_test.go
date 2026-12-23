@@ -3,6 +3,7 @@ package powercut
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -14,7 +15,7 @@ import (
 // one, also after a new start and over the borders of the segments. If a frame of the
 // journal changes its size, this fails and pad.go has to follow.
 func TestLongFramesLieOnRecordBorders(t *testing.T) {
-	j := Job{Name: "v", Case: CaseFull, Kind: KindVolume, Dir: filepath.Join(t.TempDir(), "v"), Seed: 7, Fill: true}
+	j := Job{Name: "v", Case: CaseFull, Kind: KindVolume, Dir: filepath.Join(t.TempDir(), "v"), Seed: 7, Fill: true, Pads: true}
 	if err := nfsdev.Init(t.Context(), j.Dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -70,6 +71,35 @@ func TestLongFramesLieOnRecordBorders(t *testing.T) {
 	}
 }
 
+// TestOnlyTheLastAttemptsHavePads (review T10): attempts 1 to 3 of full write what a
+// client writes, 64 KiB at a time, and nothing beside it.
+func TestOnlyTheLastAttemptsHavePads(t *testing.T) {
+	for k := 1; k <= 5; k++ {
+		j := FullJob("/x/v", "r", k)
+		s := j.script()
+		pads, sizes := 0, map[int]int{}
+		for range 60 {
+			o := s.Next()
+			if o.Pad {
+				pads++
+			}
+			if o.Kind == "write" && o.Name == "full" {
+				sizes[len(o.Data)]++
+			}
+		}
+		size, padded := 64<<10, k >= 4
+		if padded {
+			size = longWrite
+		}
+		if (pads > 20) != padded || len(sizes) != 1 || sizes[size] < 25 {
+			t.Errorf("attempt %d: %d pads, long writes %v", k, pads, sizes)
+		}
+	}
+	if undo := PlanRound("r", "/x", 1, 0, Options{Undo: true}); !slices.ContainsFunc(undo.Jobs, func(j Job) bool { return j.Case == CaseUndo && j.Pads }) {
+		t.Error("the undo job has no pads")
+	}
+}
+
 // wholeFramesEnd is the end of the frame at at.
 func wholeFramesEnd(raw []byte, at int64) int64 {
 	b := raw[at+20:]
@@ -85,7 +115,7 @@ func TestAPadOfAnyLengthGivesOneState(t *testing.T) {
 			t.Fatalf("a journal of %d bytes: a pad of %d", size, n)
 		}
 	}
-	s := NewFill(7)
+	s := NewFill(7, true)
 	for range 40 {
 		before := map[string][]byte{"pad": append([]byte(nil), s.Model()["pad"]...)}
 		if o := s.Next(); o.Pad {

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -22,8 +23,10 @@ type fullDisk struct {
 	storage.Filesystem
 	max     *int64
 	borders *int
-	// undo is what a truncate returns after it has cut, as ZFS at its quota does.
+	// undo is what a truncate returns after it has cut, as ZFS at its quota does. Only a
+	// full disk does that: full is set by a write that failed.
 	undo error
+	full *atomic.Bool
 	// late: a truncate cuts nothing and fails; the cut comes a while later.
 	late time.Duration
 }
@@ -45,6 +48,7 @@ func (f fullFile) WriteAt(ctx context.Context, p []byte, off int64) (int, error)
 	if off+int64(len(p)) <= *f.d.max {
 		return f.File.WriteAt(ctx, p, off)
 	}
+	f.d.full.Store(true)
 	if *f.d.borders > 0 {
 		*f.d.borders--
 		return 0, syscall.EDQUOT
@@ -54,6 +58,9 @@ func (f fullFile) WriteAt(ctx context.Context, p []byte, off int64) (int, error)
 }
 
 func (f fullFile) Truncate(ctx context.Context, size int64) error {
+	if !f.d.full.Load() {
+		return f.File.Truncate(ctx, size)
+	}
 	if f.d.late > 0 {
 		time.AfterFunc(f.d.late, func() { _ = f.File.Truncate(context.Background(), size) })
 		return f.d.undo
@@ -65,15 +72,17 @@ func (f fullFile) Truncate(ctx context.Context, size int64) error {
 }
 
 // smallDisk is a fullDisk of max bytes, and what gives it more room, tries times.
-func smallDisk(max int64, borders, tries int, undo error) (under func(storage.Filesystem) storage.Filesystem, more func() (bool, error)) {
+func smallDisk(max int64, borders, tries int, undo error, late time.Duration) (under func(storage.Filesystem) storage.Filesystem, more func() (bool, error)) {
+	var full atomic.Bool
 	under = func(s storage.Filesystem) storage.Filesystem {
-		return fullDisk{Filesystem: s, max: &max, borders: &borders, undo: undo}
+		return fullDisk{Filesystem: s, max: &max, borders: &borders, undo: undo, full: &full, late: late}
 	}
 	return under, func() (bool, error) {
 		if tries--; tries < 0 {
 			return false, nil
 		}
 		max += 100 << 10
+		full.Store(false)
 		return true, nil
 	}
 }
@@ -91,11 +100,11 @@ func TestFillGoesOnAfterABorder(t *testing.T) {
 		{"never", 9, 3, 3, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			j := Job{Name: "v", Case: CaseFull, Kind: KindVolume, Dir: filepath.Join(t.TempDir(), "v"), Seed: 5, Fill: true}
+			j := Job{Name: "v", Case: CaseFull, Kind: KindVolume, Dir: filepath.Join(t.TempDir(), "v"), Seed: 5, Fill: true, Pads: true}
 			if err := nfsdev.Init(t.Context(), j.Dir, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			under, more := smallDisk(200<<10, tc.borders, tc.tries, syscall.EDQUOT)
+			under, more := smallDisk(200<<10, tc.borders, tc.tries, syscall.EDQUOT, 0)
 			a, err := fillUntilInside(t.Context(), j, more, under)
 			if err != nil {
 				t.Fatal(err)
@@ -104,18 +113,23 @@ func TestFillGoesOnAfterABorder(t *testing.T) {
 			if !known || inside != tc.inside || len(a.Earlier) != tc.earlier || a.After == nil || !a.After.Whole() {
 				t.Errorf("%+v, after %+v", a, a.After)
 			}
-			// The file was cut although the undo never came to its next stage.
-			if !slices.Equal(a.Stages, []string{"before-undo"}) || a.UndoError != "truncate: "+syscall.EDQUOT.Error() || !strings.HasPrefix(a.WriteError, "write: ") {
+			// The file was cut or never grew, and nothing says that it is durable.
+			stages, undone := []string{"before-undo", "undo-truncated"}, "truncate: "+syscall.EDQUOT.Error()
+			if !tc.inside {
+				stages, undone = append(stages, "undo-synced"), "" // nothing to cut
+			}
+			if !slices.Equal(a.Stages, stages) || a.UndoError != undone || !strings.HasPrefix(a.WriteError, "write: ") {
 				t.Errorf("the undo: %+v", a.WriteFailure)
 			}
 			r := VerifyFull(t.Context(), j, a)
 			a.Full, a.Result = true, &r
-			want := Pass
-			if !tc.inside {
-				want = Inconclusive
+			count := "0 of 4 attempts with"
+			if tc.inside {
+				count = "4 of 4 attempts with"
 			}
-			if v := together(JudgeFull([]FullAttempt{a, a, a, a})); v.Verdict != want || !strings.Contains(strings.Join(v.Why, "\n"), "truncate: ") {
-				t.Errorf("%+v, want %s", v, want)
+			v := together(JudgeFull([]FullAttempt{a, a, a, a}))
+			if text := strings.Join(v.Why, "\n"); v.Verdict != Pass || !strings.Contains(text, count) || tc.inside != strings.Contains(text, "its undo returned: truncate: ") {
+				t.Errorf("%+v, want %s", v, count)
 			}
 		})
 	}
@@ -124,20 +138,30 @@ func TestFillGoesOnAfterABorder(t *testing.T) {
 // TestFillWaitsForALateCut: the writer may repeat its cut in the background. The size at
 // the failure is the one before any cut, and the end is the one after it.
 func TestFillWaitsForALateCut(t *testing.T) {
-	j := Job{Name: "v", Case: CaseFull, Kind: KindVolume, Dir: filepath.Join(t.TempDir(), "v"), Seed: 5, Fill: true}
+	j := Job{Name: "v", Case: CaseFull, Kind: KindVolume, Dir: filepath.Join(t.TempDir(), "v"), Seed: 5, Fill: true, Pads: true}
 	if err := nfsdev.Init(t.Context(), j.Dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	size, none := int64(200<<10), 0
-	under := func(s storage.Filesystem) storage.Filesystem {
-		return fullDisk{Filesystem: s, max: &size, borders: &none, undo: syscall.EDQUOT, late: 300 * time.Millisecond}
-	}
-	a, err := fillUntilInside(t.Context(), j, func() (bool, error) { return false, nil }, under)
+	under, more := smallDisk(200<<10, 0, 0, syscall.EDQUOT, 300*time.Millisecond)
+	a, err := fillUntilInside(t.Context(), j, more, under)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if inside, _ := a.place(); !inside || !a.After.Whole() {
 		t.Errorf("%s, after %+v", a.WriteFailure, a.After)
+	}
+}
+
+// TestATruncateOfAStartIsNoWrite: a start truncates the journal to its own size, which a
+// full disk refuses. That is neither the write that failed nor its undo.
+func TestATruncateOfAStartIsNoWrite(t *testing.T) {
+	w := &watch{dir: t.TempDir()}
+	w.failed("truncate", syscall.EDQUOT)
+	w.failed("write", syscall.ENOSPC)
+	w.stage("before-undo")
+	w.failed("truncate", syscall.EDQUOT)
+	if f := w.failure(); f.WriteError != "write: "+syscall.ENOSPC.Error() || f.UndoError != "truncate: "+syscall.EDQUOT.Error() {
+		t.Errorf("%+v", f)
 	}
 }
 
@@ -178,15 +202,17 @@ func TestUndoStopsOnlyInsideAFrame(t *testing.T) {
 		name, point, end, text string
 		borders, failures      int
 		undo                   error
+		late                   time.Duration
 	}{
-		{"before", undoPoints[0], "P", undoPoints[0], 1, 2, nil},
-		{"truncated", undoPoints[1], "P", undoPoints[1], 0, 1, nil},
-		{"synced", undoPoints[2], "P", undoPoints[2], 1, 2, nil},
-		{"only borders", undoPoints[0], "N", "between two frames", 9, 3, nil},
-		{"an undo that fails", undoPoints[1], "N", "truncate: " + syscall.EDQUOT.Error(), 0, 1, syscall.EDQUOT},
+		{"before", undoPoints[0], "P", undoPoints[0], 1, 2, nil, 0},
+		{"truncated", undoPoints[1], "P", undoPoints[1], 0, 1, nil, 0},
+		{"synced", undoPoints[2], "P", undoPoints[2], 1, 2, nil, 0},
+		{"only borders", undoPoints[0], "N", "between two frames", 9, 3, nil, 0},
+		{"a cut that returns an error", undoPoints[1], "P", undoPoints[1], 0, 1, syscall.EDQUOT, 0},
+		{"no cut", undoPoints[1], "N", "truncate: " + syscall.EDQUOT.Error(), 0, 1, syscall.EDQUOT, time.Hour},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			j := Job{Name: "undo", Case: CaseUndo, Kind: KindVolume, Dir: filepath.Join(t.TempDir(), "v"), Seed: 5, Fill: true, MinAcks: 1, Point: tc.point}
+			j := Job{Name: "undo", Case: CaseUndo, Kind: KindVolume, Dir: filepath.Join(t.TempDir(), "v"), Seed: 5, Fill: true, Pads: true, MinAcks: 1, Point: tc.point}
 			if err := nfsdev.Init(t.Context(), j.Dir, 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -194,7 +220,7 @@ func TestUndoStopsOnlyInsideAFrame(t *testing.T) {
 			w := &writer{out: &said, confirmed: map[string]int{"undo": maxFill}, armed: make(chan struct{})}
 			w.cond = sync.NewCond(&w.mu)
 			close(w.armed)
-			w.under, w.more = smallDisk(200<<10, tc.borders, 2, tc.undo)
+			w.under, w.more = smallDisk(200<<10, tc.borders, 2, tc.undo, tc.late)
 			// A job that stands at its point stands for ever, as in the lab.
 			go func() { _ = w.job(context.Background(), j) }()
 			all := said.wait(t, "P", "N")

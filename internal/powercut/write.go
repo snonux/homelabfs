@@ -318,7 +318,7 @@ func (w *writer) start(ctx context.Context, j Job) error {
 		return nil
 	}
 	why := passed(j, c.v.Service.Reuse())
-	if b := examine(j, kept, why); b != nil {
+	if b := examine(j, kept, why, false); b != nil {
 		raw, err := json.Marshal(b)
 		if err != nil {
 			return err

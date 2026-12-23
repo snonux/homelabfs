@@ -18,11 +18,16 @@ import (
 // raised, and the next start must open it. Nothing is cut here.
 
 // The two verdicts. CaseFull: every volume that ran full opens again with all that was
-// acknowledged. CaseInside: one of the writes failed inside a frame, and nothing of it
-// stayed in the file.
+// acknowledged, and nothing of the failed write stayed in the file. CaseInside counts how
+// many of the writes failed inside a frame.
 const (
 	CaseFull   = "full"
 	CaseInside = "full inside a frame"
+	// fullName joins the run and the number of an attempt to its name.
+	fullName = "-full-"
+	// The attempts from this one on have pads (pad.go). Before it a client's frames
+	// lie where they fall, as at every real full disk.
+	firstPadded = 4
 )
 
 // undoTime is how long a half frame may stay in the file of a writer that is still
@@ -52,12 +57,15 @@ type FullAttempt struct {
 	// each a spare filler went and the same volume was started again.
 	Earlier []WriteFailure `json:"earlier"`
 	Result  *Result        `json:"result"`
+	// old: of one of oldRuns. copyOf: the same as that attempt before it (0: none).
+	old    bool
+	copyOf int
 }
 
 // FullJob is the volume of attempt k of a run. It runs the default path (Reuse off)
 // with the default segment size.
 func FullJob(dir, run string, k int) Job {
-	return Job{Name: filepath.Base(dir), Case: CaseFull, Kind: KindVolume, Dir: dir, Seed: seedOf(run, 0, k), Fill: true, Filler: fillerFor(k)}
+	return Job{Name: fmt.Sprintf("%s%s%d", run, fullName, k), Case: CaseFull, Kind: KindVolume, Dir: dir, Seed: seedOf(run, 0, k), Fill: true, Pads: k >= firstPadded, Filler: fillerFor(k)}
 }
 
 // Fill creates the volume and writes until a command fails, then stops it.
@@ -158,70 +166,75 @@ func VerifyFull(ctx context.Context, j Job, a FullAttempt) Result {
 // at names the attempt in a verdict.
 func (a FullAttempt) at(i int) string { return fmt.Sprintf("attempt %d (%s)", i+1, a.Name) }
 
-// JudgeFull judges the attempts twice. For CaseFull four have to have run full, and
-// each has to open with every acknowledged command. For CaseInside see judgeInside.
+// JudgeFull judges the attempts, and counts where their writes failed. Four have to have
+// run full, and each has to open with every acknowledged command and without half a frame
+// in its journal, before and after there was more room.
 func JudgeFull(attempts []FullAttempt) []Verdict {
 	v := Verdict{Name: CaseFull, Verdict: Pass}
-	good, failed := 0, false
+	good := 0
 	for i, a := range attempts {
-		switch r := a.Result; {
-		case r == nil:
-			v.Why, v.Verdict = append(v.Why, a.at(i)+" was not verified"), Inconclusive
-		case r.Outcome == OutcomeTorn:
-			failed = true
-			v.Why = append(v.Why, a.at(i)+": half a frame refuses the start; a build without task gc5 does that")
-		case r.Outcome != OutcomeOK || r.At < a.Acked || r.At > a.Acked+Window:
-			failed = true
-			v.Why = append(v.Why, fmt.Sprintf("%s: outcome %q, state after %d commands, %d acknowledged: %s", a.at(i), r.Outcome, r.At, a.Acked, r.Error))
-		case a.Failed == "" || !a.Full:
-			v.Why, v.Verdict = append(v.Why, a.at(i)+" did not run full"), Inconclusive
-		case a.Acked < 1:
-			v.Why, v.Verdict = append(v.Why, a.at(i)+" has no acknowledged command"), Inconclusive
-		default:
+		why, verdict := a.judge()
+		if verdict == Pass {
 			good++
-			v.Why = append(v.Why, fmt.Sprintf("%s: opened with all %d acknowledged commands", a.at(i), a.Acked))
+			why = fmt.Sprintf(": opened with all %d acknowledged commands", a.Acked)
+		}
+		v.Why = append(v.Why, a.at(i)+why)
+		if worse(verdict, v.Verdict) {
+			v.Verdict = verdict
 		}
 	}
 	v.Why = append(v.Why, fmt.Sprintf("%d of 4 attempts", good))
-	if good < 4 {
+	if good < 4 && v.Verdict == Pass {
 		v.Verdict = Inconclusive
 	}
-	if failed {
-		v.Verdict = Fail
-	}
-	return []Verdict{v, judgeInside(attempts)}
+	return []Verdict{v, countInside(attempts)}
 }
 
-// judgeInside needs one write that failed inside a frame, and proof of it. The file
-// decides about the undo, not the stages that it reached. A number that nobody measured
-// proves nothing.
-func judgeInside(attempts []FullAttempt) Verdict {
-	v := Verdict{Name: CaseInside, Verdict: Pass}
-	inside, failed := 0, false
+// judge is the verdict on one volume. What is not a PASS says why, after the name of the
+// attempt.
+func (a FullAttempt) judge() (why, verdict string) {
+	r := a.Result
+	half, missing := a.halfFrame()
+	switch {
+	case r != nil && r.Outcome == OutcomeTorn:
+		return ": half a frame refuses the start; a build without task gc5 does that", Fail
+	case r != nil && (r.Outcome != OutcomeOK || r.At < a.Acked || r.At > a.Acked+Window):
+		return fmt.Sprintf(": outcome %q, state after %d commands, %d acknowledged: %s", r.Outcome, r.At, a.Acked, r.Error), Fail
+	case half != "":
+		return ": " + half, Fail
+	case r == nil:
+		return " was not verified", Inconclusive
+	case a.Failed == "" || !a.Full:
+		return " did not run full", Inconclusive
+	case a.Acked < 1:
+		return " has no acknowledged command", Inconclusive
+	case missing:
+		return " does not say how the journal ended", Inconclusive
+	case a.copyOf > 0:
+		return fmt.Sprintf(" is attempt %d again: copied evidence counts once", a.copyOf), Inconclusive
+	}
+	return "", Pass
+}
+
+// countInside counts the writes that failed inside a frame. It decides nothing: on ZFS
+// such a write is rare and needs frames that no client sends (pad.go). The undo itself is
+// shown by TestZFSFull of the journal (docs/lab/Power-cut.md, 3.2).
+func countInside(attempts []FullAttempt) Verdict {
+	v := Verdict{Name: CaseInside, Verdict: Counted}
+	inside, all := 0, 0
 	places := map[int64]bool{}
 	for i, a := range attempts {
-		in, known := a.place()
-		half, missing := a.halfFrame()
+		if a.copyOf > 0 {
+			continue
+		}
+		all++
 		v.Why = append(v.Why, fmt.Sprintf("%s: %s (try %d)", a.at(i), a.WriteFailure, len(a.Earlier)+1))
-		switch {
-		case half != "":
-			failed = true
-			v.Why = append(v.Why, a.at(i)+": "+half)
-		case !known || missing:
-			v.Verdict = Inconclusive
-			v.Why = append(v.Why, a.at(i)+" does not say where the write failed or how the journal ended")
-		case in && a.Failed != "" && a.Full && a.Acked > 0:
+		if in, _ := a.place(); in && a.Failed != "" && a.Full && a.Acked > 0 {
 			inside++
 			places[*a.SizeAtFailure] = true
 		}
 	}
-	v.Why = append(v.Why, fmt.Sprintf("%d of %d attempts with a write that failed inside a frame (1 needed), at %d different sizes", inside, len(attempts), len(places)))
-	if inside < 1 {
-		v.Verdict = Inconclusive
-	}
-	if failed {
-		v.Verdict = Fail
-	}
+	v.Why = append(v.Why, fmt.Sprintf("%d of %d attempts with a write that failed inside a frame, at %d different sizes", inside, all, len(places)))
 	return v
 }
 

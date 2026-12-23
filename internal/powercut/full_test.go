@@ -27,7 +27,7 @@ func TestFullHasTwoVerdicts(t *testing.T) {
 	for _, tc := range []struct {
 		a            []FullAttempt
 		full, inside string
-	}{{between, Pass, Inconclusive}, {lost, Fail, Pass}, {nil, Inconclusive, Inconclusive}} {
+	}{{between, Pass, Counted}, {lost, Fail, Counted}, {nil, Inconclusive, Counted}} {
 		vs := JudgeFull(tc.a)
 		if vs[0].Name != CaseFull || vs[0].Verdict != tc.full || vs[1].Name != CaseInside || vs[1].Verdict != tc.inside {
 			t.Errorf("%+v, want %s and %s", vs, tc.full, tc.inside)
@@ -48,8 +48,8 @@ func fullAttempt(inside bool) FullAttempt {
 	return a
 }
 
-// TestJudgeFull: a volume whose dataset ran full must open once there is room,
-// and at least one write must have failed inside a frame.
+// TestJudgeFull: a volume whose dataset ran full must open once there is room, and no
+// half frame may stay. Where the write failed is only counted.
 func TestJudgeFull(t *testing.T) {
 	four := func(change func([]FullAttempt)) []FullAttempt {
 		a := []FullAttempt{fullAttempt(false), fullAttempt(true), fullAttempt(true), fullAttempt(false)}
@@ -62,7 +62,7 @@ func TestJudgeFull(t *testing.T) {
 		want string
 	}{
 		{"good", four(func([]FullAttempt) {}), Pass},
-		{"none inside a frame", four(func(a []FullAttempt) { a[1], a[2] = a[0], a[0] }), Inconclusive},
+		{"none inside a frame", four(func(a []FullAttempt) { a[1], a[2] = a[0], a[0] }), Pass},
 		{"too few", []FullAttempt{fullAttempt(true)}, Inconclusive},
 		{"half a frame refuses the start", four(func(a []FullAttempt) { a[1].Result.Outcome, a[1].Result.Tail = OutcomeTorn, &Tail{} }), Fail},
 		{"an acknowledged write is gone", four(func(a []FullAttempt) { a[0].Result.At = 299 }), Fail},
@@ -70,10 +70,12 @@ func TestJudgeFull(t *testing.T) {
 		{"no write failed", four(func(a []FullAttempt) { a[0].Failed = "" }), Inconclusive},
 		{"not verified", four(func(a []FullAttempt) { a[0].Result = nil }), Inconclusive},
 		{"nothing", nil, Inconclusive},
-		{"nobody measured the size", four(func(a []FullAttempt) { a[1].SizeAtFailure = nil }), Inconclusive},
-		{"nobody measured the frame, as in r3 and r4", four(func(a []FullAttempt) { a[1].FrameAt = nil }), Inconclusive},
+		{"nobody measured the size", four(func(a []FullAttempt) { a[1].SizeAtFailure = nil }), Pass},
+		{"nobody measured the frame, as in r3 and r4", four(func(a []FullAttempt) { a[1].FrameAt = nil }), Pass},
 		{"nobody measured the end after the failure", four(func(a []FullAttempt) { a[1].After = nil }), Inconclusive},
 		{"nobody measured the end after the restart", four(func(a []FullAttempt) { a[1].Result.Journal = nil }), Inconclusive},
+		{"the same attempt again", four(func(a []FullAttempt) { a[1].copyOf = 1 }), Inconclusive},
+		{"a loss in a copy", four(func(a []FullAttempt) { a[1].copyOf, a[1].Result.At = 1, 299 }), Fail},
 		{"no command", four(func(a []FullAttempt) { a[1].Acked, a[1].Result.At = 0, 0 }), Inconclusive},
 		{"the undo left a part of the frame", four(func(a []FullAttempt) { a[1].After = &End{"s", 5096, 1000} }), Fail},
 		{"a part of the frame after the restart", four(func(a []FullAttempt) { a[1].Result.Journal = &End{"s", 5096, 1000} }), Fail},
@@ -100,7 +102,7 @@ func TestFillTmpfs(t *testing.T) {
 	}
 	mount("-t", "tmpfs", "-o", "size=24m", "tmpfs", dir)
 	t.Cleanup(func() { _ = exec.Command("umount", dir).Run() })
-	j := FullJob(filepath.Join(dir, "v"), "rehearsal", 3)
+	j := FullJob(filepath.Join(dir, "v"), "rehearsal", firstPadded)
 	j.Filler = 1<<20 + 3*placeStep
 	a, err := Fill(t.Context(), j)
 	if err != nil {

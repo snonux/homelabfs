@@ -79,6 +79,9 @@ func lacking(value any, t reflect.Type) string {
 
 func lackingField(m map[string]any, t reflect.Type) string {
 	for f := range t.Fields() {
+		if !f.IsExported() {
+			continue // the judge's own
+		}
 		if f.Anonymous {
 			if lack := lackingField(m, f.Type); lack != "" {
 				return lack

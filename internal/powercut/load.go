@@ -6,127 +6,194 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 )
 
-// Load reads the cut rounds of one window's evidence: DIR/cut-NN with
-// round.json, acks.json, cut.json, verify.json and, for the last round, left.json
-// (the result of the volume that no later round opens). A file that is missing is a
-// step that did not finish, which the judge has to know; a file that cannot
-// be read is an error. A round whose folder is empty never got a plan, because
-// the guest did not start: unplanned names it.
-func Load(dir string, old bool) (rounds []RoundEvidence, unplanned []string, err error) {
-	dirs, err := filepath.Glob(filepath.Join(dir, "cut-[0-9][0-9]"))
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, d := range dirs {
-		files, err := os.ReadDir(d)
-		if err != nil {
-			return nil, nil, err
-		}
-		if len(files) == 0 {
-			unplanned = append(unplanned, filepath.Base(d))
-			continue
-		}
-		e, err := loadRound(d, old)
-		if err != nil {
-			return nil, nil, err
-		}
-		rounds = append(rounds, e)
-	}
-	return rounds, unplanned, nil
-}
-
-func loadRound(d string, old bool) (e RoundEvidence, err error) {
-	loadFile := func(dir, name string, v any) (bool, error) { return loadFile(dir, name, v, old) }
-	e = RoundEvidence{Acks: &Acks{}, Cut: &Cut{}, old: old}
-	if ok, err := loadFile(d, "round.json", &e.Round); err != nil || !ok {
-		return e, errors.Join(err, fmt.Errorf("powercut: %s has no readable plan", d))
-	}
-	if err := e.Round.Validate(); err != nil {
-		return e, err
-	}
-	if ok, err := loadFile(d, "acks.json", e.Acks); err != nil {
-		return e, err
-	} else if !ok {
-		e.Acks = nil
-	}
-	if ok, err := loadFile(d, "cut.json", e.Cut); err != nil {
-		return e, err
-	} else if !ok {
-		e.Cut = nil
-	}
-	if _, err := loadFile(d, "verify.json", &e.Results); err != nil {
-		return e, err
-	}
-	var left Result
-	if ok, err := loadFile(d, "left.json", &left); err != nil {
-		return e, err
-	} else if ok {
-		e.Results = append(e.Results, left)
-	}
-	return e, nil
-}
-
-// loadFile reads one file of evidence, if it is there. Every field has to be in it,
-// except in the runs from before that was so.
-func loadFile(dir, name string, v any, old bool) (bool, error) {
-	err := ReadJSON(filepath.Join(dir, name), v)
-	if err == nil && !old {
-		err = whole(filepath.Join(dir, name), v)
-	}
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	return err == nil, err
-}
-
 // run is what one folder holds, whatever became of its window.
 type run struct {
-	name, build string // build: the sum of the binary that ran in the guest, or ""
-	rounds      []RoundEvidence
-	unplanned   []string
-	missing     []string // files that must be there and are not
-	flush       *FlushEvidence
-	attempts    []FullAttempt
+	dir, name, build string // build: the sum of the binary that ran in the guest, or ""
+	// old: one of oldRuns. vm: a run of power-cut-vm.sh, which is no lab run.
+	old, vm bool
+	// sums are those of every other file that `plan` listed, by its base name.
+	sums      map[string]string
+	rounds    []RoundEvidence
+	unplanned []string
+	// missing are files that must be there and are not, or cannot be read; losses
+	// what a file says all the same that cannot be read whole.
+	missing, losses []string
+	// ended says that the window did not end well ("" if it did, or nobody knows).
+	ended    string
+	flush    *FlushEvidence
+	attempts []FullAttempt
+}
+
+func (r *run) lacks(format string, args ...any) {
+	r.missing = append(r.missing, fmt.Sprintf(format, args...))
+}
+
+// lossText is a result in the text of a file that is no whole result file.
+var lossText = regexp.MustCompile(`"outcome":\s*"(` + OutcomeLost + `|` + OutcomeWrong + `|` + OutcomeRefused + `)"`)
+
+// file reads one file of evidence into v, if it is there. A driver that dies while it
+// writes leaves a part of a file: that is a hole with its name, and everything else is
+// judged. Every field has to be in it, except in the runs from before that was so. v
+// counts for nothing if file returns false.
+func (r *run) file(name string, v any) bool {
+	path := filepath.Join(r.dir, name)
+	err := ReadJSON(path, v)
+	if err == nil && !r.old {
+		err = whole(path, v)
+	}
+	if err == nil || errors.Is(err, fs.ErrNotExist) {
+		return err == nil
+	}
+	r.lacks("%s cannot be read: %v", name, err)
+	r.lossIn(name)
+	return false
+}
+
+// lossIn keeps the loss that an unreadable result file names.
+func (r *run) lossIn(name string) {
+	raw, _ := os.ReadFile(filepath.Join(r.dir, name))
+	if m := lossText.FindSubmatch(raw); m != nil {
+		r.losses = append(r.losses, fmt.Sprintf("%s cannot be judged, but it has a volume that is %q", name, m[1]))
+	}
+}
+
+// text reads a file of the driver that is no JSON.
+func (r *run) text(name string) string {
+	raw, err := os.ReadFile(filepath.Join(r.dir, name))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		r.lacks("%s cannot be read: %v", name, err)
+	}
+	return string(raw)
 }
 
 func loadRun(dir string) (r run, err error) {
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return r, fmt.Errorf("powercut: no evidence in %s", dir)
 	}
-	if r.name, r.build, err = identity(dir); err != nil {
+	r = run{dir: dir, sums: map[string]string{}}
+	r.name = strings.TrimSpace(r.text("run"))
+	r.old = slices.Contains(oldRuns, r.name)
+	r.readSums()
+	r.ended = windowEnd(r.text("state"))
+	dirs, err := filepath.Glob(filepath.Join(dir, "cut-[0-9][0-9]"))
+	if err != nil {
 		return r, err
 	}
-	old := slices.Contains(oldRuns, r.name)
-	if r.rounds, r.unplanned, err = Load(dir, old); err != nil {
-		return r, err
-	}
-	for _, e := range r.rounds {
-		if e.Round.Run != r.name {
-			r.missing = append(r.missing, fmt.Sprintf("round %d is of run %q", e.Round.Number, e.Round.Run))
-		}
+	for _, d := range dirs {
+		r.loadRound(filepath.Base(d))
 	}
 	var f FlushEvidence
-	if ok, err := loadFile(filepath.Join(dir, "flush"), "flush.json", &f, old); err != nil {
-		return r, err
-	} else if ok {
+	if r.file("flush/flush.json", &f) {
 		r.flush = &f
 	} else if _, err := os.Stat(filepath.Join(dir, "flush")); err == nil {
-		r.missing = append(r.missing, "flush began and has no flush.json")
+		r.lacks("flush began and has no flush.json")
 	}
-	return r, r.loadFull(filepath.Join(dir, "full"), old)
+	r.loadFull()
+	return r, nil
+}
+
+// readSums reads the driver's list of what it runs. The list of power-cut-vm.sh names
+// that script itself, so no run of it can pass for one of the lab.
+func (r *run) readSums() {
+	for line := range strings.Lines(r.text("plan.sha256sums")) {
+		f := strings.Fields(line)
+		if len(f) != 2 || len(f[0]) != 64 {
+			continue
+		}
+		switch name := filepath.Base(f[1]); name {
+		case "hfs-powercut.freebsd":
+			r.build = f[0]
+		default:
+			r.sums[name] = f[0]
+			r.vm = r.vm || name == "power-cut-vm.sh"
+		}
+	}
+}
+
+// windowEnd reads the driver's state. A window that runs yet, whose evidence the driver
+// has judged after each case, has no end and no finish.
+func windowEnd(state string) string {
+	window, finish := "", false
+	for line := range strings.Lines(state) {
+		switch f := strings.Fields(line); {
+		case len(f) < 3:
+		case f[1] == "window":
+			window, finish = f[2], false
+		case f[1] == "finish":
+			finish = true
+		}
+	}
+	switch {
+	case window == "failed":
+		return "its state says 'window failed': a step ended the window early"
+	case window == "started" && finish:
+		return "its state says that the window began, and not how it ended"
+	}
+	return ""
+}
+
+// loadRound reads DIR/cut-NN: round.json, acks.json, cut.json, verify.json and, for the
+// last round, left.json (the result of the volume that no later round opens). A round
+// whose folder is empty never got a plan, because the guest did not start.
+func (r *run) loadRound(d string) {
+	files, err := os.ReadDir(filepath.Join(r.dir, d))
+	if err != nil {
+		r.lacks("%s cannot be read: %v", d, err)
+		return
+	}
+	if len(files) == 0 {
+		r.unplanned = append(r.unplanned, d)
+		return
+	}
+	e := RoundEvidence{old: r.old}
+	planned := r.file(d+"/round.json", &e.Round)
+	if planned {
+		err = e.Round.Validate()
+	}
+	if !planned || err != nil {
+		r.lacks("%s has no readable plan, so nothing of it is judged", d)
+		r.lossIn(d + "/verify.json")
+		r.lossIn(d + "/left.json")
+		return
+	}
+	if d != fmt.Sprintf("cut-%02d", e.Round.Number) {
+		r.lacks("%s holds round %d: copied or renamed", d, e.Round.Number)
+	}
+	if e.Round.Run != r.name {
+		r.lacks("round %d is of run %q", e.Round.Number, e.Round.Run)
+	}
+	var a Acks
+	var c Cut
+	var results []Result
+	var left Result
+	if r.file(d+"/acks.json", &a) {
+		e.Acks = &a
+	}
+	if r.file(d+"/cut.json", &c) {
+		e.Cut = &c
+	}
+	if r.file(d+"/verify.json", &results) {
+		e.Results = results
+	}
+	if r.file(d+"/left.json", &left) {
+		e.Results = append(e.Results, left)
+	}
+	r.rounds = append(r.rounds, e)
 }
 
 // loadFull reads the attempts 1, 2, ... of a run. A number that is left out, or a fill
-// without its attempt, is a file that is missing.
-func (r *run) loadFull(dir string, old bool) error {
-	files, err := os.ReadDir(dir)
+// without its attempt, is a file that is missing. The name of an attempt says of which
+// run it is and which one (FullJob).
+func (r *run) loadFull() {
+	files, err := os.ReadDir(filepath.Join(r.dir, "full"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+		r.lacks("full cannot be read: %v", err)
 	}
 	last := 0
 	for _, f := range files {
@@ -139,37 +206,16 @@ func (r *run) loadFull(dir string, old bool) error {
 	for k := 1; k <= last; k++ {
 		var a FullAttempt
 		name := fmt.Sprintf("attempt-%d.json", k)
-		if ok, err := loadFile(dir, name, &a, old); err != nil {
-			return err
-		} else if !ok {
-			r.missing = append(r.missing, "full has no "+name)
+		if !r.file("full/"+name, &a) {
+			r.lacks("full has no %s", name)
 			continue
 		}
+		if strings.Contains(a.Name, fullName) && a.Name != r.name+fullName+strconv.Itoa(k) {
+			r.lacks("full/%s holds %s: copied or renamed", name, a.Name)
+		}
+		a.old = r.old
 		r.attempts = append(r.attempts, a)
 	}
-	return nil
-}
-
-// identity reads the run's name and the sum of its guest binary, as the driver's
-// `plan` left them.
-func identity(dir string) (name, build string, err error) {
-	raw, err := os.ReadFile(filepath.Join(dir, "run"))
-	switch {
-	case err == nil:
-		name = strings.TrimSpace(string(raw))
-	case !errors.Is(err, fs.ErrNotExist):
-		return "", "", err
-	}
-	raw, err = os.ReadFile(filepath.Join(dir, "plan.sha256sums"))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return "", "", err
-	}
-	for line := range strings.Lines(string(raw)) {
-		if f := strings.Fields(line); len(f) == 2 && len(f[0]) == 64 && strings.HasSuffix(f[1], "/hfs-powercut.freebsd") {
-			build = f[0]
-		}
-	}
-	return name, build, nil
 }
 
 // JudgeAll judges the evidence of one or more windows. The flush and full
@@ -196,17 +242,19 @@ func JudgeAll(dirs []string, o Options) ([]Verdict, error) {
 			flush = v
 		}
 	}
-	if err := onlyOnce(rounds); err != nil {
+	if err := belongTogether(runs, rounds); err != nil {
 		return nil, err
 	}
-	read := judgeRuns(runs)
+	markCopies(attempts)
+	read, named := judgeRuns(runs)
 	cuts := JudgeCuts(rounds, o)
 	all := cuts[len(cuts)-1]
 	out := append([]Verdict{read}, cuts[:len(cuts)-1]...)
 	rest := append([]Verdict{flush}, JudgeFull(attempts)...)
 	out = append(out, rest...)
+	all.Why = append(all.Why, named...)
 	for _, v := range append([]Verdict{read}, rest...) {
-		if v.Verdict != Pass {
+		if v.Verdict != Pass && v.Verdict != Counted {
 			all.Why = append(all.Why, v.Name+" is "+v.Verdict)
 		}
 		if worse(v.Verdict, all.Verdict) {
@@ -216,8 +264,9 @@ func JudgeAll(dirs []string, o Options) ([]Verdict, error) {
 	return append(out, all), nil
 }
 
-// onlyOnce refuses a round that is there twice: it would count twice.
-func onlyOnce(rounds []RoundEvidence) error {
+// belongTogether refuses a round that is there twice, for it would count twice, and a
+// run of the VM beside one of the lab: another host, another disk, no flush measured.
+func belongTogether(runs []run, rounds []RoundEvidence) error {
 	seen := map[string]bool{}
 	for _, e := range rounds {
 		k := fmt.Sprintf("round %d of %s", e.Round.Number, e.Round.Run)
@@ -226,14 +275,42 @@ func onlyOnce(rounds []RoundEvidence) error {
 		}
 		seen[k] = true
 	}
+	for _, r := range runs {
+		if r.vm != runs[0].vm {
+			return fmt.Errorf("powercut: a run of the VM and a run of the lab are never counted together: %s and %s", runs[0].dir, r.dir)
+		}
+	}
 	return nil
+}
+
+// markCopies names each attempt that is there before under the same name and filler.
+func markCopies(attempts []FullAttempt) {
+	first := map[string]int{}
+	for i := range attempts {
+		a := &attempts[i]
+		if a.old {
+			continue // they do not say which attempt they are
+		}
+		k := fmt.Sprintf("%s %d", a.Name, a.Filler)
+		if n, ok := first[k]; ok {
+			a.copyOf = n + 1
+		} else {
+			first[k] = i
+		}
+	}
 }
 
 // judgeRuns names every run that was read, with its rounds and its build. Rounds
 // of different builds are no evidence for one of them, so two builds, or a run
 // that does not say its build, are INCONCLUSIVE.
-func judgeRuns(runs []run) Verdict {
-	v := Verdict{Name: "runs", Verdict: Pass}
+//
+// named are the lines without which nobody may read a PASS. A window that failed is one
+// of them and no more: whatever it cut has to be opened and judged all the same, and
+// what is missing is a hole. If it barred the PASS, one lost connection in a measurement
+// would cost all runs of a build, and the folder that is better left out would be the
+// one that judge cannot know of.
+func judgeRuns(runs []run) (v Verdict, named []string) {
+	v = Verdict{Name: "runs", Verdict: Pass}
 	builds := map[string]bool{}
 	for _, r := range runs {
 		build := "no sum of the FreeBSD binary in plan.sha256sums"
@@ -251,6 +328,12 @@ func judgeRuns(runs []run) Verdict {
 			v.Verdict = Inconclusive
 			v.Why = append(v.Why, r.name+": "+m)
 		}
+		if r.vm {
+			named = append(named, r.name+": a VM on a workstation, NOT the lab: it says nothing about f3")
+		}
+		if r.ended != "" {
+			named = append(named, r.name+": "+r.ended)
+		}
 		v.Why = append(v.Why, fmt.Sprintf("%s: %s, %s", r.name, numbers(r.rounds), build))
 		for _, d := range r.unplanned {
 			v.Why = append(v.Why, fmt.Sprintf("%s: %s is empty: the round never began", r.name, d))
@@ -260,8 +343,45 @@ func judgeRuns(runs []run) Verdict {
 		v.Verdict = Inconclusive
 		v.Why = append(v.Why, "these runs are of different builds: judge the runs of one build together")
 	}
+	named = append(named, otherTools(runs)...)
+	v.Why = append(v.Why, named...)
 	v.Why = append(v.Why, "nothing else was read: every run that began has to be given, also one that ended early")
-	return v
+	for _, r := range runs {
+		for _, l := range r.losses {
+			v.Verdict = Fail
+			v.Why = append(v.Why, r.name+": "+l)
+		}
+	}
+	return v, named
+}
+
+// otherTools names the files that are not the same in all runs: the recorder, which
+// plans and records on the workstation, and the scripts, which set quota and record size.
+// The binary that wrote and verified in the guest is the same, so this lowers nothing.
+func otherTools(runs []run) (named []string) {
+	differ := map[string]bool{}
+	for _, r := range runs {
+		for _, other := range runs {
+			for name, sum := range r.sums {
+				if other.sums[name] != sum {
+					differ[name] = true
+				}
+			}
+		}
+	}
+	if differ["hfs-powercut"] {
+		named = append(named, "these runs had different recorders (hfs-powercut of the workstation)")
+		delete(differ, "hfs-powercut")
+	}
+	if len(differ) > 0 {
+		var names []string
+		for n := range differ {
+			names = append(names, n)
+		}
+		slices.Sort(names)
+		named = append(named, "these runs had different scripts: "+strings.Join(names, ", "))
+	}
+	return named
 }
 
 // numbers is the list of rounds as text.
@@ -270,7 +390,7 @@ func numbers(rounds []RoundEvidence) string {
 		return "no round"
 	}
 	first, last := rounds[0].Round.Number, rounds[len(rounds)-1].Round.Number
-	if len(rounds) > 1 && last-first == len(rounds)-1 { // Load gives them in order
+	if len(rounds) > 1 && last-first == len(rounds)-1 { // loadRun gives them in order
 		return fmt.Sprintf("rounds %d to %d", first, last)
 	}
 	var n []string
@@ -280,8 +400,8 @@ func numbers(rounds []RoundEvidence) string {
 	return "round " + strings.Join(n, ", ")
 }
 
-// worse orders PASS, INCONCLUSIVE, FAIL.
+// worse orders PASS, INCONCLUSIVE, FAIL. COUNTED lowers nothing, like PASS.
 func worse(a, b string) bool {
-	rank := map[string]int{Pass: 0, Inconclusive: 1, Fail: 2}
+	rank := map[string]int{Pass: 0, Counted: 0, Inconclusive: 1, Fail: 2}
 	return rank[a] > rank[b]
 }

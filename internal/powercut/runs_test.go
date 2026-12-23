@@ -176,8 +176,8 @@ func TestJudgeAllARoundWithoutPlan(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "cut-13", "acks.log"), []byte("1 A plain 1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := JudgeAll([]string{dir}, Options{}); err == nil {
-		t.Error("a round without its plan was judged")
+	if vs, err := JudgeAll([]string{dir}, Options{}); err != nil || vs[len(vs)-1].Verdict != Inconclusive || !strings.Contains(said(vs), "cut-13 has no readable plan") {
+		t.Errorf("a round without its plan: %v\n%s", err, said(vs))
 	}
 }
 

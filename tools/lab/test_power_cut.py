@@ -74,8 +74,11 @@ sed -i "s#^${3%%=*}=.*#${3%%=*}=\"${3#*=}\"#" "$2"
 TOOL = r'''#!/bin/sh
 case $1 in
 fill-init | bench-init) mkdir -p "$3/workspaces" ;;
-fill) cat "$T/attempt" ;;
-fill-verify) sed "s#\"result\": null#\"result\": $(tr '\n' ' ' <"$T/result")#" "$T/attempt" ;;
+fill | fill-verify)
+	# -dir DIR -run RUN -seed K: every attempt has its own name and filler.
+	r=null
+	[ "$1" = fill ] || r=$(tr '\n' ' ' <"$T/result")
+	sed -e "s#\"name\": \"v\"#\"name\": \"$5-full-$7\"#" -e "s#\"filler\": 1,#\"filler\": $7,#" -e "s#\"result\": null#\"result\": $r#" "$T/attempt" ;;
 j0 | bench) echo '{}' ;;
 *) exec "$T/real-tool" "$@" ;;
 esac
@@ -353,7 +356,7 @@ class Scripts(Lab):
 
     def test_no_script_destroys(self):
         """Except for the one line of `clean`: one dataset by its full name, no -R, no -f."""
-        for script in (WINDOW, HOST, GUEST):
+        for script in (WINDOW, HOST, GUEST, HERE / 'power-cut-vm.sh'):
             code = '\n'.join(l for l in script.read_text().splitlines() if not l.lstrip().startswith('#'))
             the_one = '\t\terr=$(zfs destroy -r "$OLD" 2>&1) || undestroyed\n'
             self.assertEqual(code.count(the_one), 1 if script == GUEST else 0)
@@ -420,6 +423,26 @@ class Clean(Lab):
         free = (self.t / 'e/guest-free.txt').read_text()
         self.assertEqual(re.findall(r'(?m)^(\S+) available (\d+)$', free), [('after-clean', '16000000000'), ('end', '16000000000')])
         self.assertIn('end used hfsdata0/pc-%s 3000000000' % RUN, free)
+
+    def test_clean_says_what_the_evidence_holds(self):
+        """Review T7: state, verdict, unexplained rebuilds and unread rounds, and no refusal."""
+        shutil.copytree(REPO / 'docs/lab/results/20261223-power-cut-r4', self.t / '20261223-power-cut-r4')
+        d = self.old_run(state=STATE.replace('window passed', 'window failed'))
+        write(d / 'verdict.txt', 'FAIL write\n  lost\nFAIL all\n')
+        write(d / 'cut-04/round.json', '{}')
+        args = ('--clean', 'power-cut-20261223-r4', '--clean', OLD)
+        wants = ('--clean power-cut-20261223-r4: window passed; its verdict.txt: PASS all', 'judged now, alone: INCONCLUSIVE all; 18 rebuilds are not explained',
+                 '--clean %s: window failed; its verdict.txt: FAIL all' % OLD, 'never verified, so nobody has read these volumes: cut-04')
+        plan = self.ok(self.drive('plan', *args, '--bin', str(self.t / 'real-tool'), '--guest-bin', str(self.t / 'freebsd')))
+        self.ok(self.drive('facts', *args))
+        dry = self.ok(self.window(*args), 3)
+        for out in (plan, dry):
+            for want in wants:
+                self.assertIn(want, out)
+        self.assertEqual((self.calls(), self.destroys()), ([], []))
+        out = self.drive('window', '--short', '--last', '1', *args, '--apply').stdout
+        for want in wants:
+            self.assertLess(out.index(want), out.index('== Rocky stops cleanly'))
 
     def test_what_is_gone_already_does_not_stop(self):
         self.old_run()

@@ -147,8 +147,30 @@ check_clean() {
 		[ "$(debt_of "$dir")" = 'done' ] || die "--clean $old: $dir/state does not say 'finish passed'"
 	done
 }
+# clean_look: what the evidence says of each run that --clean will destroy. It refuses
+# nothing: the operator decides, before Rocky stops.
+clean_look() {
+	local old dir d out all state unread
+	for old in "${CLEAN[@]}"; do
+		dir=$(folder_of "$old")
+		state=$(awk '$2 == "window" {s = $3} END {print s ? "window " s : "no window in its state"}' "$dir/state")
+		all=$(grep -E '^[A-Z]+ all\b' "$dir/verdict.txt" 2>/dev/null | tail -n 1)
+		say "--clean $old: $state; its verdict.txt: ${all:-has no verdict on the whole}"
+		out=$("$TOOL" judge "$dir" 2>&1)
+		all=$(grep -E '^[A-Z]+ all$' <<<"$out") || all="no verdict ($(tail -n 1 <<<"$out"))"
+		unread=$(sed -n 's/^ *\([0-9]*\) rebuilds are not explained$/\1/p' <<<"$out")
+		[ "${all#no verdict}" = "$all" ] || unread='an unknown number of'
+		say "  judged now, alone: $all; ${unread:-0} rebuilds are not explained"
+		unread=''
+		for d in "$dir"/cut-[0-9][0-9]; do
+			[ ! -e "$d/round.json" ] || [ -s "$d/verify.json" ] || unread="$unread ${d##*/}"
+		done
+		[ -z "$unread" ] || say "  never verified, so nobody has read these volumes:$unread"
+	done
+}
 clean_plan() {
 	local old
+	clean_look
 	for old in "${CLEAN[@]}"; do say "+ once hfs-test0 runs, before setup: list hfsdata0/pc-$old into clean/, check it, destroy it with its snapshots"; done
 }
 eval "base_$(declare -f fence_close)"
@@ -339,8 +361,8 @@ case_full() {
 			left_out "full from attempt $k on" "$LIMIT s since Rocky stopped"
 			return 0
 		fi
-		size=128K
-		[ "$k" -eq 1 ] || size=16K # only there can a write fail inside a frame
+		size=128K # the default, for the frames a client sends
+		[ "$k" -lt 4 ] || size=16K # with pads (firstPadded in full.go): only there can a write fail inside a frame
 		in_guest "$FILL_MAX" fill "$k" "$size" >"$D/fill-$k.json" || return 1
 		in_guest "$FILL_MAX" refill "$k" >"$D/attempt-$k.json" || return 1
 	done
@@ -562,7 +584,7 @@ run_case() {
 eval "base_$(declare -f fence_window)"
 fence_window() {
 	local rc=0
-	[ "$APPLY" = 1 ] || clean_plan
+	if [ "$APPLY" = 1 ]; then clean_look; else clean_plan; fi
 	base_fence_window || rc=1
 	# "Passed" is that every case ran and Rocky is back. What the evidence
 	# says is the judge's.

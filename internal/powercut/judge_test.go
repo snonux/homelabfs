@@ -1,6 +1,7 @@
 package powercut
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -15,7 +16,7 @@ func madeUp(n int, o Options) []RoundEvidence {
 	for i := 1; i <= n; i++ {
 		e := RoundEvidence{Round: PlanRound("o55-20270101-r1", "/x", i, logged, o),
 			Acks: &Acks{Count: map[string]int{}, Held: map[string]int64{}, CutAsked: true, Ended: EndedByCut},
-			Cut:  &Cut{PID: 100 + i, Start: "s", AskedMS: 1000, GoneMS: 2500, BootBefore: "a", BootAfter: "b"}}
+			Cut:  &Cut{PID: 100 + i, Start: "s", AskedMS: 1000, GoneMS: 2500, BootBefore: fmt.Sprint("boot ", i), BootAfter: fmt.Sprint("boot ", i+1)}}
 		for _, j := range e.Round.Jobs {
 			if j.Point != "" {
 				e.Acks.Held[j.Name] = 40
