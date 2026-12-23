@@ -35,14 +35,21 @@ plan_lines() {
 	local l
 	while IFS= read -r l; do printf '%s\n' "${l/"  $TILDE"/"  $HOME/"}"; done <"$1/plan.sha256sums"
 }
-# lock_read: "RUN <tab> KIND <tab> DIR" for each line of the lock file. KIND:
-# nothing (that run ended and owed nothing, or it is an NFS7 window or a guest
-# gate), window (its window had begun), step, or unread for a line, or an empty
-# file, that names no folder.
+# lock_read: "RUN <tab> KIND <tab> DIR" for each line of the lock file, and of
+# a copy beside it that was not copied in (lock_copy), each line once.
 lock_read() {
+	[ -e "$LOCK" ] || [ -L "$LOCK" ] || [ -e "$LOCK.new" ] || return 0
+	{
+		lock_lines "$LOCK"
+		[ ! -e "$LOCK.new" ] || lock_lines "$LOCK.new"
+	} | awk '!seen[$0]++'
+}
+# lock_lines FILE: KIND is nothing (that run ended and owed nothing, or it is
+# an NFS7 window or a guest gate), window (its window had begun), step, or
+# unread for a line, or an empty file, that names no folder.
+lock_lines() {
 	local l kind n=0
-	[ -e "$LOCK" ] || [ -L "$LOCK" ] || return 0
-	{ tr '\0' '?' <"$LOCK"; } 2>/dev/null | {
+	{ tr '\0' '?' <"$1"; } 2>/dev/null | {
 		while IFS= read -r l || [ -n "$l" ]; do
 			n=1
 			[ "$l" != 'no run yet' ] || continue
@@ -213,5 +220,18 @@ note_lock() {
 	SINCE=${SINCE:-$(stamp)}
 	[ "$APPLY" = 1 ] || [ "$ACTION" = facts ] || dry=' (dry run)'
 	if [ "${1-}" = end ] && [[ $(debt_of "$E") =~ ^(done|closed)$ ]]; then ended=', owes nothing'; fi
-	printf '%s\n' "pid $$, $FRUN $ACTION$dry since $SINCE$ended, log ${LOCK_LOG:-$E/driver.log}" ${keep:+"$keep"} >"$LOCK" && sync "$LOCK"
+	printf '%s\n' "pid $$, $FRUN $ACTION$dry since $SINCE$ended, log ${LOCK_LOG:-$E/driver.log}" ${keep:+"$keep"} >"$LOCK.new" &&
+		sync "$LOCK.new" || { rm -f "$LOCK.new"; return 1; }
+	lock_copy
+}
+# lock_copy: a full disk must not empty the lock (zc5). The new text is
+# written beside it first (note_lock), then copied into it, never renamed over
+# it: flock holds the inode, so the holder would keep the old file and the next
+# driver would lock the new one, and both would run. The copy writes over the
+# old text instead of cutting it first, and only then cuts it to the new
+# length. Until all that has worked the copy beside stays, and lock_read reads both.
+lock_copy() {
+	local n
+	n=$(wc -c <"$LOCK.new") && cat "$LOCK.new" 1<>"$LOCK" && truncate -s "$n" "$LOCK" && sync "$LOCK" || return 1
+	rm -f "$LOCK.new"
 }

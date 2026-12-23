@@ -2,9 +2,13 @@
 (task 7b5, review round 5: W1, W2, X1 to X5, Y1 to Y3). The reviewer's steps are
 those of repro_7b5_9.py and repro_7b5_10.py on the review branch.
 """
+from pathlib import Path
 import fcntl
+import os
 import shutil
+import signal
 import subprocess
+import tempfile
 import threading
 import time
 import unittest
@@ -128,6 +132,65 @@ class LockThatCannotBeWritten(Owed):  # review round 6, Z1
         self.assertIn('STOP: the step has ended, but ~/%s cannot be written' % LOCK, out)
         self.assertIn('start rocky', self.calls())
         self.assertIn('finish passed', self.read('e/state'))
+
+    def test_an_interrupted_window_names_it(self):  # zc5, batch review 7 N7
+        self.to_window()
+        full = self.t / 'full'  # from now on; bash keeps the path of the first sync it ran
+        fw.write(self.t / 'bin/sync', '#!/bin/sh\ncase "$*" in *%s*) [ ! -e %s ] || exit 1 ;; esac\nexec /usr/bin/sync "$@"\n' % (LOCK, full))
+        p = self.bg('window', '--apply')
+        self.until((self.t / 'e/clean-stop').exists, p)
+        full.touch()
+        os.kill(p.pid, signal.SIGTERM)
+        out = p.communicate(timeout=180)[0]
+        self.assertIn(fe.HEALTHY, out)
+        self.assertIn('STOP: the step has ended, but ~/%s cannot be written' % LOCK, out)
+        self.assertTrue(out.rstrip().endswith('RESULT STOP window'), out[-500:])
+
+    def test_evidence_that_cannot_be_written_is_named(self):  # zc5, N6
+        """Rocky stays down (the sheet says so), but the line names the disk, not f3."""
+        self.owed()
+        (self.t / 'e/finish').mkdir(exist_ok=True)
+        (self.t / 'e/finish/f3.txt').unlink(missing_ok=True)
+        (self.t / 'e/finish/f3.txt').symlink_to('/dev/full')
+        out = self.ok(self.drive('finish', '--apply'), 1)
+        self.assertIn('STOP: ~/e/finish/f3.txt cannot be written (a full disk?)', out)
+        self.assertNotIn('f3 gives no answer', out)
+        self.assertNotIn('start rocky', self.calls())
+
+
+class FullDisk(unittest.TestCase):  # zc5, batch review 7 N9
+    """A write of the lock that fails keeps what the file named."""
+    NAMES = ['owes a finish: fence-20261224-r%d, log %%s/gone%d/driver.log' % (n, n) for n in range(1, 40)]
+
+    def setUp(self):
+        self.t = Path(tempfile.mkdtemp(prefix='full-disk-'))
+        self.addCleanup(shutil.rmtree, self.t, True)
+        self.names = [n % self.t for n in self.NAMES]
+        (self.t / LOCK).write_text('\n'.join(self.names) + '\n')
+
+    def bash(self, body):
+        prelude = 'source "$1"; REPO=$2 E= SELF= FRUN=fence-20261225-r1 ACTION=facts APPLY=0; stamp() { echo now; }; say() { echo "$*"; }\n'
+        return subprocess.run(['bash', '-c', prelude + body, '-', str(fw.HERE / 'fence-owed.sh'), str(self.t)], text=True,
+                              capture_output=True, env=dict(os.environ, HOME=str(self.t)), timeout=60)
+
+    def test_a_write_that_fails_keeps_every_name(self):
+        # The file may grow by 1 KiB at most: the new text does not fit.
+        p = self.bash('(trap "" XFSZ; ulimit -f 1; note_lock); echo rc=$?')
+        self.assertIn('rc=1', p.stdout, p.stderr)
+        self.assertEqual((self.t / LOCK).read_text().splitlines(), self.names)
+        self.assertFalse((self.t / (LOCK + '.new')).exists())
+
+    def test_a_copy_that_was_cut_is_read_too(self):
+        """The new text was written beside it, its copy into the lock was cut."""
+        (self.t / (LOCK + '.new')).write_text('owes a finish: fence-20261225-r7, log %s/away/driver.log\n' % self.t)
+        p = self.bash('lock_read')
+        self.assertIn('fence-20261225-r7\twindow\t%s/away\n' % self.t, p.stdout, p.stderr)
+        self.assertIn('fence-20261224-r39\twindow\t', p.stdout)
+        self.assertEqual(len(p.stdout.splitlines()), 40)  # each once
+        p = self.bash('note_lock; echo rc=$?')
+        self.assertIn('rc=0', p.stdout, p.stderr)
+        self.assertIn('owes a finish: fence-20261225-r7, log %s/away/driver.log' % self.t, (self.t / LOCK).read_text())
+        self.assertFalse((self.t / (LOCK + '.new')).exists())
 
 
 class OtherDrivers(Owed):  # vc5
@@ -269,7 +332,7 @@ class Language(Owed):  # X5
 def load_tests(loader, _tests, _pattern):
     """Close reuses CloseByHand's helpers, not its tests."""
     suite = unittest.TestSuite()
-    for c in (Found, LockThatCannotBeWritten, OtherDrivers, StateAndJournal, PowerCut, Close, Sheet, Language):
+    for c in (Found, LockThatCannotBeWritten, FullDisk, OtherDrivers, StateAndJournal, PowerCut, Close, Sheet, Language):
         names = [n for n in vars(c) if n.startswith('test')]
         suite.addTests(c(n) for n in names)
     return suite
