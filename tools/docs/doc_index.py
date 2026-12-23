@@ -48,12 +48,8 @@ LIVE = [
     ]),
     ("Use: guest access and canaries", [
         ("docs/NFS-guest-path.md", "Plan for the local NFS guest mount, its gate G1-G10 and its tasks."),
-        ("docs/NFS1-result.md", "Result of NFS1, the first NFSv3 slice in the daemon (task 455)."),
-        ("docs/NFS2-result.md", "Result of NFS2, namespace and attribute operations (task 555)."),
         ("docs/NFS11-result.md", "Result of NFS11, the volume budget for NFS-served volumes (task e55); findings NFS11-F1 to F3."),
         ("docs/NFS12-result.md", "Result of NFS12, the bounded open-handle cache of the NFS front end (task h55)."),
-        ("docs/NFS3-result.md", "Result of NFS3: commit before reply, duplicate cache, crash tests, NFS1-F1 and G8 (task 655)."),
-        ("docs/NFS4-result.md", "Result of NFS4, handles, not-serving answers and revocation fencing (task 755)."),
         ("docs/NFS5-result.md", "Result of NFS5, the off-by-default daemon keys and nfs-serve command (task 855)."),
         ("docs/NFS6-result.md", "NFS6, the Linux mount profile, its guarantees and limits, and the script that measures it (task 955)."),
         ("docs/Kubernetes-and-migration.md", "Canary volume publication on k3s, pod placement and scope limits."),
@@ -171,6 +167,8 @@ LIVE = [
         ("docs/lab/Fence-exercise.md", "Isolated fence exercise (s15): install the f3 helper, enrol hfs-test0..2, dry run, bounded ACPI stop, negative cases (not run)."),
         ("docs/lab/Guest-vm-window.md", "Run sheet of the guest_vm window (qc5): the open conditions for guestVMReleased, one per step, with the guests, STOP rules and by-hand checks (not run)."),
         ("docs/lab/Fence-exercise-sheet.md", "Run-sheet of the fence exercise (7b5): fence-window.sh steps, STOP rules, rollback, f3-only facts, fakes, store test on ZFS (not run)."),
+        ("docs/lab/Power-cut-room.md", "Power-cut runs: room on f3 and in the guest, and removing the datasets of older runs (`--clean`)."),
+        ("docs/lab/Power-cut-verdict.md", "Power-cut test: the rules for PASS, FAIL and INCONCLUSIVE, by which `judge` reads the evidence."),
         ("docs/lab/Power-cut.md", "Power-cut test of the storage core on ZFS (o55): cases, PASS rules, driver, full journal, J0, record size (not run)."),
         ("docs/lab/NFS7-lan-pin.md", "NFS7 W0 blockers B1-B3 fixed: Rocky's LAN name pin and W1b proof before the second NIC, host key alias, per-job replication check."),
         ("docs/lab/NFS7-r8-jail.md", "NFS7 fill r8 (B3): the server in a VNET jail on f3 so that pf never sees its traffic; setup, isolation, self-test W1a before Rocky stops, W0 facts, assumed FreeBSD behaviour."),
@@ -252,6 +250,10 @@ HISTORY = [
      "README status entries up to 2026-12-17, moved unchanged."),
     # NFS7 r1 to r5 and r7 ended before or early in their window, and r6 only undid
     # r5's network; r8 (live) passed.
+    # The first four NFS slices are finished; what still holds is in NFS-guest-path.md
+    # and the specs. One line for all four keeps the index under INDEX_MAX_LINES.
+    ("docs/", [f"docs/NFS{n}-result.md" for n in range(1, 5)],
+     "Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing (tasks 455 to 755)."),
     ("docs/lab/results/", ["dated:docs/lab/results/", "docs/lab/results/20261219-nfs7-r6-undo/", "docs/lab/results/20261222-nfs7-r7/"] + [f"docs/lab/results/20261218-nfs7{r}/" for r in ("", "-r2", "-r3", "-r4", "-r5")],
      f"Lab run records and fill reviews dated up to {FROZEN_ON} (9p and zq3 era), and NFS7 r1 to r7; later runs are live."),
     # The NFS7 window plan links the first two; r8 passed with all three.

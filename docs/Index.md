@@ -13,12 +13,8 @@
 ## Use: guest access and canaries
 
 - [docs/NFS-guest-path.md](NFS-guest-path.md) (M): Plan for the local NFS guest mount, its gate G1-G10 and its tasks.
-- [docs/NFS1-result.md](NFS1-result.md) (M): Result of NFS1, the first NFSv3 slice in the daemon (task 455).
-- [docs/NFS2-result.md](NFS2-result.md) (M): Result of NFS2, namespace and attribute operations (task 555).
 - [docs/NFS11-result.md](NFS11-result.md) (M): Result of NFS11, the volume budget for NFS-served volumes (task e55); findings NFS11-F1 to F3.
 - [docs/NFS12-result.md](NFS12-result.md) (S): Result of NFS12, the bounded open-handle cache of the NFS front end (task h55).
-- [docs/NFS3-result.md](NFS3-result.md) (M): Result of NFS3: commit before reply, duplicate cache, crash tests, NFS1-F1 and G8 (task 655).
-- [docs/NFS4-result.md](NFS4-result.md) (M): Result of NFS4, handles, not-serving answers and revocation fencing (task 755).
 - [docs/NFS5-result.md](NFS5-result.md) (M): Result of NFS5, the off-by-default daemon keys and nfs-serve command (task 855).
 - [docs/NFS6-result.md](NFS6-result.md) (M): NFS6, the Linux mount profile, its guarantees and limits, and the script that measures it (task 955).
 - [docs/Kubernetes-and-migration.md](Kubernetes-and-migration.md) (S): Canary volume publication on k3s, pod placement and scope limits.
@@ -156,6 +152,8 @@
 - [docs/lab/Fence-exercise.md](lab/Fence-exercise.md) (S): Isolated fence exercise (s15): install the f3 helper, enrol hfs-test0..2, dry run, bounded ACPI stop, negative cases (not run).
 - [docs/lab/Guest-vm-window.md](lab/Guest-vm-window.md) (M): Run sheet of the guest_vm window (qc5): the open conditions for guestVMReleased, one per step, with the guests, STOP rules and by-hand checks (not run).
 - [docs/lab/Fence-exercise-sheet.md](lab/Fence-exercise-sheet.md) (M): Run-sheet of the fence exercise (7b5): fence-window.sh steps, STOP rules, rollback, f3-only facts, fakes, store test on ZFS (not run).
+- [docs/lab/Power-cut-room.md](lab/Power-cut-room.md) (S): Power-cut runs: room on f3 and in the guest, and removing the datasets of older runs (`--clean`).
+- [docs/lab/Power-cut-verdict.md](lab/Power-cut-verdict.md) (S): Power-cut test: the rules for PASS, FAIL and INCONCLUSIVE, by which `judge` reads the evidence.
 - [docs/lab/Power-cut.md](lab/Power-cut.md) (M): Power-cut test of the storage core on ZFS (o55): cases, PASS rules, driver, full journal, J0, record size (not run).
 - [docs/lab/NFS7-lan-pin.md](lab/NFS7-lan-pin.md) (S): NFS7 W0 blockers B1-B3 fixed: Rocky's LAN name pin and W1b proof before the second NIC, host key alias, per-job replication check.
 - [docs/lab/NFS7-r8-jail.md](lab/NFS7-r8-jail.md) (M): NFS7 fill r8 (B3): the server in a VNET jail on f3 so that pf never sees its traffic; setup, isolation, self-test W1a before Rocky stops, W0 facts, assumed FreeBSD behaviour.
@@ -193,6 +191,7 @@
 Frozen or superseded, one line per folder. Open a file only when a task names it.
 
 - [docs/Status-log.md](Status-log.md) (6 files): README status entries up to 2026-12-17, moved unchanged.
+- [docs/](./) (4 files): Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing (tasks 455 to 755).
 - [docs/lab/results/](lab/results/) (191 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), and NFS7 r1 to r7; later runs are live.
 - [docs/lab/](lab/) (31 files): 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2, r3 and r5.
 - [docs/spec/](spec/) (13 files): Specs of the removed retained-9p bridge (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4).

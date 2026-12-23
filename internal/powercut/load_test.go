@@ -42,9 +42,17 @@ func writeEvidence(t *testing.T, rounds []RoundEvidence) string {
 		}
 	}
 	planned(t, dir, strings.Repeat("a", 64))
+	if err := os.WriteFile(filepath.Join(dir, "run"), []byte("o55-20270101-r1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if len(rounds) > 0 && rounds[0].Round.Number > 1 {
+		return dir // the second half of a run
+	}
 	write("flush", "flush.json", FlushEvidence{Asked: 200, Synced: 230, Control: 3, SyncedDone: 200, ControlDone: 200})
 	for i := range 4 {
-		write("full", fmt.Sprintf("attempt-%d.json", i), fullAttempt(i == 0))
+		a := fullAttempt(i == 0)
+		a.Name = fmt.Sprintf("o55-20270101-r1-full-%d", i+1)
+		write("full", fmt.Sprintf("attempt-%d.json", i+1), a)
 	}
 	return dir
 }
@@ -91,14 +99,16 @@ func TestJudgeAllBroken(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "flush", "flush.json"), []byte(`{"asked": 200}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if vs, err := JudgeAll([]string{dir}, Options{}); err != nil || vs[len(vs)-1].Verdict != Inconclusive {
-		t.Errorf("no flush counts: %v %v", vs, err)
+	vs, err := JudgeAll([]string{dir}, Options{})
+	if err != nil || vs[len(vs)-1].Verdict != Inconclusive || !strings.Contains(said(vs), "flush/flush.json cannot be read") {
+		t.Errorf("no flush counts: %v\n%s", err, said(vs))
 	}
 	if err := os.WriteFile(filepath.Join(dir, "cut-03", "acks.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := JudgeAll([]string{dir}, Options{}); err == nil {
-		t.Error("broken evidence was judged")
+	vs, err = JudgeAll([]string{dir}, Options{})
+	if err != nil || vs[len(vs)-1].Verdict != Inconclusive || !strings.Contains(said(vs), "cut-03/acks.json cannot be read") {
+		t.Errorf("broken evidence: %v\n%s", err, said(vs))
 	}
 	if _, err := JudgeAll([]string{filepath.Join(dir, "none")}, Options{}); err == nil {
 		t.Error("no evidence was judged")

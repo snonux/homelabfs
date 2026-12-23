@@ -1,0 +1,165 @@
+#!/bin/bash
+# power-cut-vm.sh (task o55): the power cuts of docs/lab/Power-cut.md in a FreeBSD VM
+# under qemu on a workstation. NOT the lab: it says nothing about f3, bhyve or its disk,
+# and `judge` refuses its evidence beside a lab run's. It needs no root and makes no VM.
+#
+#   power-cut-vm.sh --vm DIR --bin DIR --run RUN --evidence DIR [--trim] [--undo] [--last N] CASE...
+#
+# CASE  cuts     rounds 1 to N (12) and the last left volume
+#       full     the five attempts
+#       zfsfull  TestZFSFull of the journal, N power-offs at "undone" and N at "failed"
+# --vm  has run.sh (starts the VM; may stay in the foreground), vssh (runs its one argument
+#       in the guest as root, with stdin) and vm.pid (the pid of qemu, written by run.sh).
+#       The guest has a pool hfsdata0 with 11 GiB free. Nothing in it is ever removed.
+# --bin has hfs-powercut (Linux), hfs-powercut.freebsd and, for zfsfull, segment.test (FreeBSD).
+# RUN   is power-cut-YYYYMMDD-rN, never used before in this VM. --evidence must be new.
+# Exit: 0 every case ran (the verdict is in verdict.txt), 1 STOP, 2 refused.
+set -u
+LAB=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+VM='' BIN='' RUN='' E='' LAST=12 OPT=() CASES=() RECORDER=''
+WAIT=${HFS_POWERCUT_VM_WAIT:-900} # the longest wait for a boot, a round or a full dataset
+
+refuse() { echo "REFUSED $*" >&2; exit 2; }
+stop() { echo "STOP: $*" >&2; exit 1; }
+mark() { echo "$(date +%s) $*" >>"$E/state"; }
+# until_ok CMD: repeat it until it works, at most WAIT seconds.
+until_ok() {
+	local end=$(($(date +%s) + WAIT))
+	until "$@"; do [ "$(date +%s)" -lt "$end" ] || return 1; sleep 0.05; done
+}
+
+pid_of() { cat "$VM/vm.pid" 2>/dev/null; }
+is_qemu() { [[ $(pid_of) =~ ^[0-9]+$ ]] && [[ $(ps -o comm= -p "$(pid_of)") == qemu* ]]; }
+boot_of() { echo "$(pid_of) $(ps -o lstart= -p "$(pid_of)" | tr -s ' ' _)"; } # like the lab's: pid and start time
+answers() { is_qemu && timeout 10 "$VM/vssh" true </dev/null >/dev/null 2>&1; }
+start_vm() {
+	if ! is_qemu; then (cd "$VM" && exec nohup ./run.sh) </dev/null >>"$E/vm.log" 2>&1 & fi
+	until_ok answers || stop 'the VM does not answer; its disk stays as it is'
+}
+# cut_vm: qemu dies, and with it the guest's memory. What qemu wrote is in the page cache
+# of the workstation and survives, as in the lab what bhyve wrote.
+cut_vm() {
+	local pid
+	is_qemu || stop 'vm.pid is no running qemu'
+	pid=$(pid_of)
+	kill -KILL "$pid" && until_ok dead "$pid" || stop 'the VM was not cut'
+}
+dead() { [[ $(ps -o stat= -p "$1") == '' || $(ps -o stat= -p "$1") == Z* ]]; }
+
+guest() { timeout 1800 "$VM/vssh" "/bin/sh -s -- $1 $RUN ${*:2}" <"$LAB/power-cut-guest.sh"; }
+put() { "$VM/vssh" "cat >$ROOT/$2 && sync" <"$1"; }
+ms() { date +%s%3N; }
+
+asked() { [ -f "$D/cut.request" ] || ! kill -0 "$RECORDER" 2>/dev/null; }
+cut_round() { # NN
+	local n=$1 before=0 last boot at gone
+	D=$E/cut-$n
+	last=$(printf '%s/cut-%02d' "$E" $((10#$n - 1)))
+	mkdir "$D"
+	if [ -f "$last/acks.json" ]; then before=$("$TOOL" logged -round "$last/round.json" -acks "$last/acks.json") || stop "round $n: logged"; fi
+	"$TOOL" plan -run "$RUN" -root "$ROOT" -number $((10#$n)) -logged "$before" "${OPT[@]}" >"$D/round.json" || stop "round $n: plan"
+	put "$D/round.json" "r$n.json" && guest round "$n" || stop "round $n: its volumes"
+	boot=$(boot_of)
+	"$TOOL" record -round "$D/round.json" -out "$D" -- "$VM/vssh" "$ROOT/bin/hfs-powercut write -round $ROOT/r$n.json" >"$D/record.txt" 2>"$D/writer.err" &
+	RECORDER=$!
+	until_ok asked && [ -f "$D/cut.request" ] || stop "round $n never came to its cut: $(tail -n 1 "$D/record.txt")"
+	at=$(ms)
+	cut_vm
+	gone=$(ms)
+	touch "$D/cut.done"
+	wait "$RECORDER"
+	RECORDER=''
+	start_vm
+	printf '{"pid": %d, "start": "%s", "asked_ms": %d, "gone_ms": %d, "boot_before": "%s", "boot_after": "%s"}\n' \
+		"${boot%% *}" "${boot#* }" "$at" "$gone" "$boot" "$(boot_of)" >"$D/cut.json"
+	put "$D/acks.json" "acks-$n.json" && guest verify "$n" >"$D/verify.new" || stop "round $n: verify"
+	mv "$D/verify.new" "$D/verify.json"
+}
+cuts() {
+	local n
+	for n in $(seq -f %02g "$LAST"); do cut_round "$n"; judged; done
+	guest left "$n" >"$E/left.new" && mv "$E/left.new" "$E/cut-$n/left.json" || stop 'the last left volume'
+}
+
+full() {
+	local k size
+	mkdir "$E/full"
+	for k in 1 2 3 4 5; do
+		size=128K
+		[ "$k" -lt 4 ] || size=16K # as in power-cut-window.sh
+		guest fill "$k" "$size" >"$E/full/fill-$k.json" && guest refill "$k" >"$E/full/attempt-$k.json" || stop "full, attempt $k"
+	done
+}
+
+# zfsfull: each line of rounds.txt has both boots and the acknowledged count, without which
+# the second run proves nothing. At "failed" a refused start is the known gap (task 9c5).
+zfsfull() {
+	local k at name dir log acked boot rc
+	mkdir "$E/zfsfull"
+	put "$BIN/segment.test" bin/segment.test && "$VM/vssh" "chmod 0500 $ROOT/bin/segment.test" || stop 'segment.test'
+	for k in $(seq "$LAST"); do
+		for at in undone failed; do
+			name=$at-$k dir=$ROOT/zfsfull-$at-$k log=$E/zfsfull/$at-$k
+			"$VM/vssh" "zfs create -o quota=48M hfsdata0/pc-$RUN/zfsfull-$name && sync && zpool sync hfsdata0" </dev/null || stop "$name: its dataset"
+			boot=$(boot_of)
+			segment_test "HFS_ZFS_FULL_STOP=$at" >"$log.before" 2>&1 &
+			RECORDER=$!
+			until_ok off_now "$log.before" && acked=$(sed -n 's/^POWER OFF NOW .*HFS_ZFS_FULL_ACKED=\([0-9][0-9]*\)$/\1/p' "$log.before") && [ -n "$acked" ] ||
+				stop "$name never asked for its power-off ($log.before)"
+			cut_vm
+			wait "$RECORDER"
+			RECORDER='' rc=0
+			start_vm
+			segment_test "HFS_ZFS_FULL_ACKED=$acked" >"$log.after" 2>&1 || rc=$?
+			grep -q '^=== RUN  *TestZFSFull$' "$log.after" || stop "$name: the second run gave no answer"
+			echo "$name acknowledged $acked boot_before $boot boot_after $(boot_of) exit $rc" | tee -a "$E/zfsfull/rounds.txt"
+			[ "$at$rc" = failed1 ] || [ "$rc" = 0 ] || stop "$name: FAIL ($log.after)"
+		done
+	done
+}
+segment_test() { timeout 3600 "$VM/vssh" "cd $dir && env HFS_ZFS_FULL=$dir $1 $ROOT/bin/segment.test -test.run '^TestZFSFull\$' -test.v" </dev/null; }
+off_now() { grep -q '^POWER OFF NOW' "$1" || ! kill -0 "$RECORDER" 2>/dev/null; }
+
+# judged: a loss ends the run, so that nothing runs over it.
+judged() {
+	local rc=0
+	(cd "$E" && "$TOOL" judge "${OPT[@]}" .) >"$E/verdict.txt" 2>&1 || rc=$?
+	case $rc in 0 | 4) ;; *) stop "FAIL, or no verdict: $E/verdict.txt" ;; esac
+}
+ended() {
+	local rc=$?
+	[ -z "$RECORDER" ] || kill "$RECORDER" 2>/dev/null
+	if [ "$rc" = 0 ]; then mark window passed; else mark window failed; fi
+}
+
+while [ $# -gt 0 ]; do
+	case $1 in
+	--vm | --bin | --run | --evidence | --last)
+		[ $# -ge 2 ] || refuse "$1 wants a value"
+		case $1 in --vm) VM=$2 ;; --bin) BIN=$2 ;; --run) RUN=$2 ;; --evidence) E=$2 ;; --last) LAST=$2 ;; esac
+		shift ;;
+	--trim | --undo) OPT+=("$1") ;;
+	cuts | full | zfsfull) CASES+=("$1") ;;
+	*) refuse "$1: see the head of this file" ;;
+	esac
+	shift
+done
+[[ $RUN =~ ^power-cut-[0-9]{8}-r[0-9]{1,2}$ && $LAST =~ ^[1-9][0-9]?$ && $VM == /* && $BIN == /* && $E == /* && ${#CASES[@]} -gt 0 ]] ||
+	refuse 'wants --vm, --bin and --evidence as absolute paths, --run and a case: see the head of this file'
+[ -x "$VM/run.sh" ] && [ -x "$VM/vssh" ] || refuse "$VM has no run.sh or vssh"
+TOOL=$BIN/hfs-powercut ROOT=/pc-$RUN FILES=(hfs-powercut hfs-powercut.freebsd)
+[[ " ${CASES[*]} " != *' zfsfull '* ]] || FILES+=(segment.test)
+for f in "${FILES[@]}"; do [ -f "$BIN/$f" ] || refuse "$BIN has no $f"; done
+mkdir "$E" || refuse "$E must be new"
+echo "$RUN" >"$E/run"
+# The name of this script in the list is what tells `judge` that this is no lab run.
+(cd "$LAB/../.." && sha256sum tools/lab/power-cut-vm.sh tools/lab/power-cut-guest.sh && cd "$BIN" && sha256sum "${FILES[@]}") >"$E/plan.sha256sums"
+mark window started
+trap ended EXIT
+trap 'exit 1' INT TERM HUP
+start_vm
+guest setup >"$E/guest-setup.txt" 2>&1 || stop "setup: $(tail -n 1 "$E/guest-setup.txt")"
+put "$BIN/hfs-powercut.freebsd" bin/hfs-powercut.new && guest tool "$(sha256sum <"$BIN/hfs-powercut.freebsd" | cut -d ' ' -f 1)" || stop 'the tool in the guest'
+for c in "${CASES[@]}"; do echo "== $c"; "$c"; judged; done
+echo "Every case ran. A VM, NOT the lab:"
+tail -n 12 "$E/verdict.txt"

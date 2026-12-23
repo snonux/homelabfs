@@ -1,6 +1,7 @@
 package powercut
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -15,10 +16,16 @@ func madeUp(n int, o Options) []RoundEvidence {
 	for i := 1; i <= n; i++ {
 		e := RoundEvidence{Round: PlanRound("o55-20270101-r1", "/x", i, logged, o),
 			Acks: &Acks{Count: map[string]int{}, Held: map[string]int64{}, CutAsked: true, Ended: EndedByCut},
-			Cut:  &Cut{PID: 100 + i, Start: "s", AskedMS: 1000, GoneMS: 2500, BootBefore: "a", BootAfter: "b"}}
+			Cut:  &Cut{PID: 100 + i, Start: "s", AskedMS: 1000, GoneMS: 2500, BootBefore: fmt.Sprint("boot ", i), BootAfter: fmt.Sprint("boot ", i+1)}}
 		for _, j := range e.Round.Jobs {
 			if j.Point != "" {
 				e.Acks.Held[j.Name] = 40
+			}
+			if syncedPoint(j.Point) {
+				e.Acks.Synced = map[string]int{j.Name: 495}
+			}
+			if j.Fill {
+				e.Acks.Writes = map[string][]WriteFailure{j.Name: {failedAt(5096, 1000)}}
 			}
 			for _, k := range j.Keys() {
 				if !j.Resume {
@@ -55,6 +62,9 @@ func goodCount(j Job) int {
 
 func goodResult(j Job) Result {
 	r := Result{Job: j.Name, Outcome: OutcomeOK, Logged: 500, At: 501, Reused: j.Reuse}
+	if j.Fill {
+		r.Journal = &End{"s", 1000, 1000}
+	}
 	for _, k := range j.Keys() {
 		if j.Kind != KindFrames {
 			break
@@ -159,11 +169,49 @@ var judgeCases = []struct {
 	{"the kept store was never reused", 12, func(e []RoundEvidence) {
 		for i := range e {
 			for k := range e[i].Results {
-				e[i].Results[k].Reused, e[i].Results[k].Fallback = false, rewrote
+				e[i].Results[k].Reused, e[i].Results[k].Fallback, e[i].Results[k].Block = false, rewrote, lostWrite()
 			}
 		}
 	}, CaseWrite, Inconclusive, "reused"},
-	{"one fallback", 12, func(e []RoundEvidence) { r := result(e, 0, "reuse"); r.Reused, r.Fallback = false, rewrote }, CaseWrite, Pass, "redo"},
+	{"one fallback", 12, func(e []RoundEvidence) {
+		r := result(e, 0, "reuse")
+		r.Reused, r.Fallback, r.Block = false, rewrote, lostWrite()
+	}, CaseWrite, Pass, "command 151"},
+	{"a store that was silently not reused", 12, func(e []RoundEvidence) { result(e, 0, "reuse").Reused = false }, CaseWrite, Inconclusive, "did not say why"},
+	{"no word whether a job stood at its point", 12, func(e []RoundEvidence) { delete(e[0].Acks.Held, "rotate") }, "all", Inconclusive, "whether rotate stood"},
+	{"a job that was still on its way", 12, func(e []RoundEvidence) {
+		delete(e[0].Acks.Held, "rotate")
+		e[0].Acks.Waiting = []string{"rotate"}
+	}, "all", Pass, ""},
+	{"no word how far a commit had synced", 12, func(e []RoundEvidence) { e[0].Acks.Synced = nil }, "all", Inconclusive, "had synced its files"},
+	{"a key without its count", 12, func(e []RoundEvidence) { delete(e[0].Acks.Count, "tear4k.2") }, "all", Inconclusive, "tear4k.2"},
+	{"no record of a cut", 12, func(e []RoundEvidence) { e[0].Cut = nil }, "all", Inconclusive, "cut.json"},
+	{"a cut without its time", 12, func(e []RoundEvidence) {
+		for i := range 6 {
+			e[i].Cut.AskedMS, e[i].Acks.EndedMS = 0, 999
+		}
+	}, "all", Inconclusive, "or when"},
+	{"a cut of no process", 12, func(e []RoundEvidence) {
+		for i := range 6 {
+			e[i].Cut.PID = 0
+		}
+	}, "all", Inconclusive, "which process"},
+	{"a control without its file", 12, func(e []RoundEvidence) {
+		for i := range 6 {
+			result(e, i, "control").Streams[0] = Stream{Key: "control.0", Missing: true}
+		}
+	}, "all", Inconclusive, "blunt"},
+	{"a control without a stream", 12, func(e []RoundEvidence) { result(e, 0, "control").Streams = nil }, "all", Inconclusive, "control.0"},
+	{"a plan without least counts", 12, func(e []RoundEvidence) {
+		for i := range e {
+			for k := range e[i].Round.Jobs {
+				if e[i].Round.Jobs[k].Name == "plain" {
+					e[i].Round.Jobs[k].MinAcks = 0
+				}
+			}
+			e[i].Acks.Count["plain"], result(e, i, "plain").At = 0, 0
+		}
+	}, CaseWrite, Inconclusive, "12 samples"},
 }
 
 func TestJudgeCuts(t *testing.T) {
@@ -260,6 +308,32 @@ func TestJudgeUndo(t *testing.T) {
 	r.Outcome, r.Tail = OutcomeTorn, &Tail{File: "s", At: 1, Size: 2}
 	if v := verdictOf(t, JudgeCuts(e, Options{}), "all"); v.Verdict != Pass {
 		t.Errorf("%+v", v)
+	}
+	for _, tc := range []struct {
+		name, point, all, why string
+		change                func(e *RoundEvidence, r *Result)
+	}{
+		{"between two frames", undoPoints[0], Pass, "between two frames, at 1000", func(e *RoundEvidence, _ *Result) {
+			e.Acks.Writes["undo"][0] = failedAt(1000, 1000)
+		}},
+		{"not measured", undoPoints[0], Inconclusive, "nobody measured where", func(e *RoundEvidence, _ *Result) {
+			e.Acks.Writes["undo"][0].FrameAt = nil
+		}},
+		{"no failure at all", undoPoints[0], Inconclusive, "nobody measured where", func(e *RoundEvidence, _ *Result) { e.Acks.Writes = nil }},
+		{"no end after the restart", undoPoints[0], Inconclusive, "after the restart", func(_ *RoundEvidence, r *Result) { r.Journal = nil }},
+		{"half a frame after the restart", undoPoints[1], Fail, "600 of 700", func(_ *RoundEvidence, r *Result) { r.Journal = &End{"s", 700, 600} }},
+		{"half a frame after a finished undo", undoPoints[2], Fail, "had been synced", func(_ *RoundEvidence, r *Result) {
+			r.Outcome, r.Tail = OutcomeTorn, &Tail{File: "s", At: 1, Size: 2}
+		}},
+	} {
+		e := madeUp(12, Options{Undo: true})
+		i := slices.Index(undoPoints, tc.point)
+		tc.change(&e[i], result(e, i, "undo"))
+		vs := JudgeCuts(e, Options{})
+		if v := verdictOf(t, vs, CaseUndo); verdictOf(t, vs, "all").Verdict != tc.all || !strings.Contains(strings.Join(v.Why, "\n"), tc.why) ||
+			tc.all != Fail && !strings.Contains(strings.Join(v.Why, "\n"), "11 samples") {
+			t.Errorf("%s:\n%s", tc.name, said(vs))
+		}
 	}
 }
 
