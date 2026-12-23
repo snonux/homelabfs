@@ -206,6 +206,7 @@ LIVE = [
 
 # Docs split into an index plus parts (task v55): doc -> parts folder.
 SPLITS = {
+    "docs/design/Storage-core.md": "docs/design/Storage-core/",
     "docs/design/Storage-core-S6b-plan.md": "docs/design/Storage-core-S6b-plan/",
     "docs/spec/Durability.md": "docs/spec/Durability/",
     "docs/spec/Emergency-format.md": "docs/spec/Emergency-format/",
