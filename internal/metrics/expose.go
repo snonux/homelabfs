@@ -22,6 +22,7 @@ func Exposition(in VolumeInput, drops *Drops, cfg Config) ([]byte, error) {
 	collectHealth(b, in)
 	collectReadiness(b, in.Recovery, in.ServingAdmitted, in.PhaseAge)
 	collectAdminState(b, in)
+	collectHistory(b, in)
 	collectFrontier(b, in.Volume, in.Frontier)
 	collectRetention(b, in.Retention)
 	if err := collectPlacement(b, in.Volume, in.Placement); err != nil {

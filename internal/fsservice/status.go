@@ -25,6 +25,9 @@ type Status struct {
 	// was not synced since the start; they count against
 	// Limits.Reservations until a start removes them (task vb5).
 	KeptReservations int
+	// History is how much of each history limit is used (history_use.go,
+	// task ec5), or nil without Config.ReportHistory.
+	History *HistoryUse
 }
 
 // Status returns immediately without using the worker queue, storage, or mount.
@@ -41,6 +44,7 @@ func (s *Service) Status() Status {
 	status.Pass = s.PassStatus()
 	status.Catalog = s.catalogStatus()
 	status.KeptReservations = int(s.kept.Load())
+	status.History = s.historyUse()
 	return status
 }
 
