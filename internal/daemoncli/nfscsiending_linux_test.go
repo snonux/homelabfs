@@ -33,6 +33,9 @@ type kubelet struct {
 
 func newKubelet(r *csiRig) *kubelet {
 	r.t.Helper()
+	if os.Geteuid() != 0 {
+		r.t.Skip("needs root: the host API's real client connects from a reserved source port")
+	}
 	raw, err := os.ReadFile(r.pki.ca)
 	if err != nil {
 		r.t.Fatal(err)

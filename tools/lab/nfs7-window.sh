@@ -2000,8 +2000,9 @@ run_step() {
 	mkdir -p "$E/$step"
 	# The terminal signals the whole group (review round 2, B1): tee ignores
 	# it and ends with its last writer, so the driver's last line still gets
-	# to the screen and the log.
-	exec > >(trap '' INT TERM HUP; exec tee -a "$E/$step.log") 2>&1
+	# to the screen and the log. tee ignores SIGINT itself (-i): bash 5.3 gives
+	# it back its default in a process substitution, whatever trap '' said.
+	exec > >(trap '' INT TERM HUP; exec tee -i -a "$E/$step.log") 2>&1
 	exec 9>&1
 	say "== $step $(stamp) $([ "$APPLY" = 1 ] && echo apply || echo 'dry run')"
 	journal "intent $step"
