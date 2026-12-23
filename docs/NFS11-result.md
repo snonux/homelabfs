@@ -184,6 +184,11 @@ over-budget) and has not run again.
   | create, remove | on | 4,095 | over 6,000 (test stopped) | not reached |
   | create, write, remove | on | 2,813 | 2,813; goes on after a restart | probably the receipts, before the first trim |
 
+  With `2c5` on top (measured 2026-12-23) two rows are lower, because growing
+  commands now leave room for the release of each of the 1,024 references the
+  front end holds: create and write 3,584, create and remove 2,867. The other
+  rows are the same.
+
   "The operation receipts" are `StorageOperations` (16,384), of which growing
   commands may use 7/8 (14,336). With Trim off, as `nfs-serve` runs, they are
   never freed, also not by a restart. So **the guest gate is not stopped by
