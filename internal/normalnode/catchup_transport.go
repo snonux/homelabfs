@@ -1,0 +1,276 @@
+package normalnode
+
+// Transport of async delivery between daemons (task gb5;
+// docs/spec/Checkpoints-W3-daemon-wiring.md, "Transport"). A creator sends the
+// exact frames of its own streams on a bulk connection it dials on the live
+// session. A replica answers with PROGRESS on the control connection: the
+// checkpoint frame in its own stream, once that is durable. Bulk frames never
+// pass the carrier's worker, so a slow disk here delays no role message; a
+// PROGRESS does pass it and only updates a table.
+//
+// Nothing acknowledges a single frame. A gap ends the bulk connection, and the
+// creator starts again behind the last checkpoint.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/replication/delivery"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
+	"git.buetow.org/homelabfs/internal/transport"
+)
+
+// BulkDialer opens a bulk connection to peer on their current session.
+type BulkDialer func(ctx context.Context, peer fsapi.UUID) (*transport.Conn, error)
+
+const (
+	// progressSteady is how many pushes in a row must have seen a session
+	// READY before one sends on it: the peer handles this node's READY on its
+	// carrier's worker, and until then its endpoint refuses a PROGRESS and
+	// closes the session (as placementSteady).
+	progressSteady = 4
+	// pushTimeout bounds one PROGRESS send. A send that is cut closes its
+	// session.
+	pushTimeout = 10 * time.Second
+)
+
+// ingestFunc hands one exact frame of its creator from to the receiver.
+type ingestFunc func(ctx context.Context, from record.UUID, frame []byte) (receiver.Reply, error)
+
+type catchUpTransport struct {
+	carrier *SessionCarrier
+	dialer  BulkDialer
+	ingest  ingestFunc
+	report  func(what string, err error)
+	table   *progressTable
+	pushed  map[record.UUID]*pushedSession // of push's goroutine
+
+	ctx    context.Context // of every reader; ends in close
+	cancel context.CancelFunc
+	mu     sync.Mutex
+	closed bool
+	served map[record.UUID]*transport.Conn // accepted, by peer node
+	reads  sync.WaitGroup
+}
+
+// newCatchUpTransport takes the carrier's PROGRESS from here on. It must run
+// before the carrier's first session.
+func newCatchUpTransport(carrier *SessionCarrier, dialer BulkDialer, ingest ingestFunc, report func(string, error)) *catchUpTransport {
+	t := &catchUpTransport{carrier: carrier, dialer: dialer, ingest: ingest, report: report, table: newProgressTable(),
+		pushed: map[record.UUID]*pushedSession{}, served: map[record.UUID]*transport.Conn{}}
+	t.ctx, t.cancel = context.WithCancel(context.Background())
+	carrier.progress = t.table.take
+	return t
+}
+
+// close ends every accepted bulk connection and waits for its reader. The
+// peers a sender dialled are closed by the sender.
+func (t *catchUpTransport) close() {
+	t.mu.Lock()
+	t.closed = true
+	t.mu.Unlock()
+	t.cancel()
+	t.reads.Wait()
+}
+
+// dial implements delivery.Dialer: a bulk connection to exactly that replica
+// lifetime, on the READY session with it.
+func (t *catchUpTransport) dial(ctx context.Context, replica record.Launch) (delivery.Peer, error) {
+	l, err := t.carrier.link(replica)
+	if err != nil {
+		return nil, err
+	}
+	if !t.carrier.repl.SessionReady(l.header.Session) {
+		return nil, fmt.Errorf("%w: session with %v", ErrNotReady, replica.Node)
+	}
+	conn, err := t.dialer(ctx, replica.Node)
+	if err != nil {
+		return nil, err
+	}
+	i := conn.Info()
+	if i.Class != transport.Bulk || i.Session != l.header.Session || i.Peer != replica.Node || i.Incarnation != replica.Incarnation {
+		return nil, errors.Join(fmt.Errorf("%w: bulk connection of another session", ErrNotReady), conn.Close())
+	}
+	p := &bulkPeer{conn: conn, replica: replica, session: l.header.Session, closure: l.header.Closure, table: t.table, ended: make(chan struct{})}
+	watch, cancel := context.WithCancel(context.Background())
+	p.cancel = cancel
+	go p.watch(watch)
+	return p, nil
+}
+
+// bulkPeer is a delivery.Peer over one bulk connection.
+type bulkPeer struct {
+	conn             *transport.Conn
+	replica          record.Launch
+	session, closure record.UUID
+	table            *progressTable
+	cancel           context.CancelFunc
+	ended            chan struct{}
+}
+
+// watch notices the end of the connection, which the replica closes to make
+// the creator start again. Nothing may arrive on it.
+func (p *bulkPeer) watch(ctx context.Context) {
+	defer close(p.ended)
+	_, _ = p.conn.Receive(ctx)
+	_ = p.conn.Close()
+}
+
+// Deliver writes one frame. The PROGRESS it returns is the latest one here and
+// says nothing about this frame yet.
+func (p *bulkPeer) Deliver(ctx context.Context, frame []byte) (delivery.Progress, error) {
+	ref, err := record.NormalReference(frame)
+	if err != nil {
+		return delivery.Progress{}, err
+	}
+	correlation, err := newCorrelation()
+	if err != nil {
+		return delivery.Progress{}, err
+	}
+	if err := p.conn.Send(ctx, transport.Data, p.closure, correlation, frame); err != nil {
+		return delivery.Progress{}, err
+	}
+	return p.table.on(p.session, p.replica, ref.Stream), nil
+}
+
+// Need returns the replica's latest PROGRESS of this session, or fails once
+// the connection has ended, so the sender opens a new one.
+func (p *bulkPeer) Need(ctx context.Context, s record.OriginStream) (delivery.Progress, error) {
+	select {
+	case <-p.ended:
+		return delivery.Progress{}, fmt.Errorf("%w: the replica closed the bulk connection", ErrNotReady)
+	default:
+	}
+	return p.table.on(p.session, p.replica, s), ctx.Err()
+}
+
+func (p *bulkPeer) Close() error {
+	p.cancel()
+	<-p.ended
+	return nil
+}
+
+// serve reads one accepted bulk connection on its own goroutine until it ends.
+// A newer one of the same peer replaces it.
+func (t *catchUpTransport) serve(conn *transport.Conn) {
+	from := conn.Info().Peer
+	t.mu.Lock()
+	if t.closed || conn.Info().Class != transport.Bulk {
+		t.mu.Unlock()
+		_ = conn.Close()
+		return
+	}
+	old := t.served[from]
+	t.served[from] = conn
+	t.reads.Add(1)
+	t.mu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
+	go func() {
+		defer t.reads.Done()
+		err := t.read(conn, from)
+		_ = conn.Close()
+		t.mu.Lock()
+		if t.served[from] == conn {
+			delete(t.served, from)
+		}
+		t.mu.Unlock()
+		if err != nil {
+			t.report("bulk frames of "+from.String(), err)
+		}
+	}()
+}
+
+// read ingests what conn carries. It returns nil when the connection ended by
+// itself. The endpoint has checked every frame's session and launches.
+//
+// A copy that takes nothing more (conflict, storage cap, failed disk) must not
+// hold up the creator's other streams on the same connection: its frames are
+// dropped, no checkpoint covers them, and so they stay owed. The same holds
+// for a stream with a gap once a new start behind the checkpoint did not close
+// it (the copy lost what the checkpoint covers).
+func (t *catchUpTransport) read(conn *transport.Conn, from record.UUID) error {
+	dropped := map[record.OriginStream]bool{}
+	taken := map[record.OriginStream]bool{}
+	for {
+		f, err := conn.Receive(t.ctx)
+		if err != nil {
+			return nil
+		}
+		ref, err := record.NormalReference(f.Body)
+		if err != nil {
+			return err
+		}
+		if f.Kind != transport.Data || ref.Stream.Origin != from {
+			return fmt.Errorf("normalnode: only the creator's own frames are taken on a bulk connection")
+		}
+		if dropped[ref.Stream] {
+			continue
+		}
+		reply, err := t.ingest(t.ctx, from, f.Body)
+		switch {
+		case errors.Is(err, receiver.ErrRejected) || errors.Is(err, ErrNotReady):
+			return err
+		case err != nil:
+			t.report("copy of journal "+ref.Stream.Journal.String(), err)
+			dropped[ref.Stream] = true
+		case reply.Action == receiver.Hole && taken[ref.Stream]:
+			return fmt.Errorf("normalnode: gap in journal %s: frame %d after %d", ref.Stream.Journal, ref.Sequence, reply.Through)
+		case reply.Action == receiver.Appended || reply.Action == receiver.Duplicate:
+			taken[ref.Stream] = true
+		default:
+			t.report("copy of journal "+ref.Stream.Journal.String(), fmt.Errorf("normalnode: frame %d not taken after %d (action %d)", ref.Sequence, reply.Through, reply.Action))
+			dropped[ref.Stream] = true
+		}
+	}
+}
+
+// pushedSession is what push already sent on one session: the sequence of the
+// checkpoint frame per foreign stream.
+type pushedSession struct {
+	steady int
+	sent   map[record.OriginStream]uint64
+}
+
+// push sends every checkpoint on every READY session that does not have it
+// yet: a creator needs those of its streams to stop owing, and the trim of a
+// copy needs every replica's. Only one goroutine may call it.
+func (t *catchUpTransport) push(ctx context.Context, checkpoints []receiver.Checkpoint) {
+	links := t.carrier.readyLinks()
+	current := map[record.UUID]*pushedSession{}
+	for _, l := range links {
+		s := t.pushed[l.header.Session]
+		if s == nil {
+			s = &pushedSession{sent: map[record.OriginStream]uint64{}}
+		}
+		current[l.header.Session] = s
+		if s.steady++; s.steady < progressSteady {
+			continue
+		}
+		if err := t.pushOne(ctx, l, s, checkpoints); err != nil {
+			t.report("PROGRESS to "+l.launch.Node.String(), err)
+		}
+	}
+	t.pushed = current
+}
+
+func (t *catchUpTransport) pushOne(ctx context.Context, l carrierLink, s *pushedSession, checkpoints []receiver.Checkpoint) error {
+	ctx, cancel := context.WithTimeout(ctx, pushTimeout)
+	defer cancel()
+	for _, c := range checkpoints {
+		if s.sent[c.Stream] >= c.Ref.Sequence {
+			continue
+		}
+		if err := t.carrier.send(ctx, l, transport.Progress, transport.Control, c.Frame); err != nil {
+			return err
+		}
+		s.sent[c.Stream] = c.Ref.Sequence
+	}
+	return nil
+}
