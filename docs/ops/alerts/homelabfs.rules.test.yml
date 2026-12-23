@@ -412,6 +412,27 @@ tests:
               summary: "Volume v1 on node n1 is BLOCKED"
               description: "The volume refuses work for good; `homelabfs status` shows the wait reason. A held closure pages as HomelabFSOperatorNeeded instead."
 
+  # qc5: v1 stays refused, v2 is proved after 5 minutes, v3 was never refused.
+  - interval: 1m
+    input_series:
+      - series: 'homelabfs_csi_guest_refused{volume="v1",node="n1"}'
+        values: '1x20'
+      - series: 'homelabfs_csi_guest_refused{volume="v2",node="n1"}'
+        values: '1x5 0x15'
+      - series: 'homelabfs_csi_guest_refused{volume="v3",node="n1"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: HomelabFSCSIGuestRefused
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: HomelabFSCSIGuestRefused
+        exp_alerts:
+          - exp_labels: {severity: warn, volume: v1, node: n1}
+            exp_annotations:
+              summary: "The host n1 refuses to stage volume v1 for its guest"
+              description: "The VM that guest_vm names was not proved to be the NFS client, so new pods hang in ContainerCreating; what is mounted goes on. The daemon's log has the reason. After an upgrade of FreeBSD run TestRealClient (CSI-records.md, Runbook). It also stays on after a refusal that nobody repeated."
+
   # ec5: growing stops at 1000. operations is over 80%, frames over 95% and
   # bytes exactly at 80%. v2 is far from its limits and has no orphans.
   - interval: 1m

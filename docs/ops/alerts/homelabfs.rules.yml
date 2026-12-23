@@ -288,6 +288,15 @@ groups:
         annotations:
           summary: "Volume {{ $labels.volume }} dropped metric series ({{ $labels.reason }})"
           description: "The origin cap, series budget or reply bound removed series; dropped families are absent, not zero."
+      # Only a daemon with guest_vm has the series. It stays 1 if nobody asks again.
+      - alert: HomelabFSCSIGuestRefused
+        expr: homelabfs_csi_guest_refused == 1
+        for: 10m
+        labels:
+          severity: warn
+        annotations:
+          summary: "The host {{ $labels.node }} refuses to stage volume {{ $labels.volume }} for its guest"
+          description: "The VM that guest_vm names was not proved to be the NFS client, so new pods hang in ContainerCreating; what is mounted goes on. The daemon's log has the reason. After an upgrade of FreeBSD run TestRealClient (CSI-records.md, Runbook). It also stays on after a refusal that nobody repeated."
       # The history limits (ec5). A volume refuses what grows it at the growth
       # limit; what to do is in docs/spec/Observability-daemon-wiring.md. Without a
       # trim the use does not fall again, so waiting filters nothing: 0m.

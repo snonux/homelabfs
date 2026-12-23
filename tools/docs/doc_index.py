@@ -161,13 +161,13 @@ LIVE = [
         ("docs/Integration-tests.md", "Native integration scenarios, assertions and gates."),
         ("docs/Lab-operations.md", "Lab operations, scripts, results and current state; read before lab work."),
         ("docs/Lab-replication.md", "Lab replication from f3 to f2; read before recovery."),
-        ("docs/lab/results/20261219-nfs7-r6-undo/README.md", "NFS7 undo-w3 dry run (r6 from r5): round 1 STOP at nfs7-net.sh status (B7); round 2 after B7 PASS, matches D4; round 3 applied, PASS: network1 and switch gone, Rocky up on 741.35.1."),
         ("docs/lab/results/20261223-nfs7-r8/README.md", "NFS7 window r8 (nfs7-20261223-r8): W0 to W9 PASS, hard NFS mounts from Rocky; results, limits and end state."),
         ("docs/lab/results/20261223-fence-r2/README.md", "Fence exercise r2 (7b5) with hfs-test0 on f3: all five cases passed; not a fence proof."),
         ("docs/lab/NFS7-window-plan.md", "NFS7 (task a55) lab window plan: network, tools, send-queue test, hard mounts, NFS6 profile (not run)."),
         ("docs/lab/Emergency-E01-E04-runbook.md", "EW1a/EW1b (tasks l15, e65) emergency lab profiles E01-E04: preconditions and steps (not run)."),
         ("docs/lab/Fence-store.md", "Fence broker store (lb5): install store, copy and key on f3, check them, and act on an incident (not run)."),
         ("docs/lab/Fence-exercise.md", "Isolated fence exercise (s15): install the f3 helper, enrol hfs-test0..2, dry run, bounded ACPI stop, negative cases (not run)."),
+        ("docs/lab/Guest-vm-window.md", "Run sheet of the guest_vm window (qc5): the open conditions for guestVMReleased, one per step, with the guests, STOP rules and by-hand checks (not run)."),
         ("docs/lab/Fence-exercise-sheet.md", "Run-sheet of the fence exercise (7b5): fence-window.sh steps, STOP rules, rollback, f3-only facts, fakes, store test on ZFS (not run)."),
         ("docs/lab/Power-cut.md", "Power-cut test of the storage core on ZFS (o55): cases, PASS rules, driver, full journal, J0, record size (not run)."),
         ("docs/lab/NFS7-lan-pin.md", "NFS7 W0 blockers B1-B3 fixed: Rocky's LAN name pin and W1b proof before the second NIC, host key alias, per-job replication check."),
@@ -247,9 +247,10 @@ FROZEN_DESIGNS = [
 HISTORY = [
     ("docs/Status-log.md", ["docs/Status-log.md", "docs/status-log/"],
      "README status entries up to 2026-12-17, moved unchanged."),
-    # NFS7 r1 to r5 and r7 ended before or early in their window; r8 (live) passed.
-    ("docs/lab/results/", ["dated:docs/lab/results/", "docs/lab/results/20261222-nfs7-r7/"] + [f"docs/lab/results/20261218-nfs7{r}/" for r in ("", "-r2", "-r3", "-r4", "-r5")],
-     f"Lab run records and fill reviews dated up to {FROZEN_ON} (9p and zq3 era), and NFS7 r1 to r5 and r7; later runs are live."),
+    # NFS7 r1 to r5 and r7 ended before or early in their window, and r6 only undid
+    # r5's network; r8 (live) passed.
+    ("docs/lab/results/", ["dated:docs/lab/results/", "docs/lab/results/20261219-nfs7-r6-undo/", "docs/lab/results/20261222-nfs7-r7/"] + [f"docs/lab/results/20261218-nfs7{r}/" for r in ("", "-r2", "-r3", "-r4", "-r5")],
+     f"Lab run records and fill reviews dated up to {FROZEN_ON} (9p and zq3 era), and NFS7 r1 to r7; later runs are live."),
     # The NFS7 window plan links both fix notes.
     ("docs/lab/", [f"docs/lab/{n}" for n in FROZEN_LAB_DOCS] + ["docs/lab/NFS7-r2-fixes.md", "docs/lab/NFS7-r3-fixes.md"],
      "Frozen 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2 and r3."),

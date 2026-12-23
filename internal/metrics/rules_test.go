@@ -36,7 +36,7 @@ var requiredAlerts = []string{
 	"HomelabFSRamOnlyFrames", "HomelabFSApplyBehind", "HomelabFSFrontierUnknown",
 	"HomelabFSPlacementIncomplete", "HomelabFSMetricsDropped", "HomelabFSJournalsLeftLow",
 	"HomelabFSSnapshotStale", "HomelabFSVolumeBlocked", "HomelabFSCSICredentialsExpire",
-	"HomelabFSHistoryFilling", "HomelabFSOrphansUnreclaimable",
+	"HomelabFSCSIGuestRefused", "HomelabFSHistoryFilling", "HomelabFSOrphansUnreclaimable",
 	"HomelabFSExportRefused", "HomelabFSExportUnanswered", "HomelabFSExportHung", "HomelabFSExportWaiting", "HomelabFSSupervisorSilent",
 }
 

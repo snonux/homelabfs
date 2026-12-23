@@ -217,7 +217,7 @@ family is absent, not zero.
 | `homelabfs_snapshot_age_seconds` | gauge | `volume` | Age of the published snapshot the exposition was built from. |
 | `homelabfs_operation_age_seconds` | gauge | `volume` | Time the volume's worker has been in its present operation, 0 when idle (`fsservice.Service.OperationAge`, read at the scrape); absent without a volume worker (p15). |
 | `homelabfs_frontend_serving` | gauge 0/1 | `volume` | `nfs-serve` only: 1 while the listener is open and the authority admits volume calls; 0 before, during a hold, with a closed domain and while closing (p15). With `nfs_csi` also 0 without a current claim, so while unstaged. |
-| `homelabfs_csi_guest_refused` | gauge 0/1 | `volume` | Only with `guest_vm`: 1 from a CSI `Stage` that was refused because its guest was [not proved](CSI-records.md#the-named-vm-is-the-nfs-client-cc5), until one is proved. It stays 1 if nobody asks again. No rule uses it yet (cc5). |
+| `homelabfs_csi_guest_refused` | gauge 0/1 | `volume` | Only with `guest_vm`: 1 from a CSI `Stage` that was refused because its guest was [not proved](CSI-records.md#the-named-vm-is-the-nfs-client-cc5), until one is proved. It stays 1 if nobody asks again. |
 | `homelabfs_metrics_dropped_series_total` | counter | `volume`, `reason` (`origin_cap`, `series_budget`, `reply_bound`) | Series not emitted from that volume's reply because of a bound. |
 
 ## Liveness and readiness
@@ -414,6 +414,7 @@ Readiness, frontier and placement rules (not in `Journal-storage.md:113`):
 | `HomelabFSHistoryFilling` | `homelabfs_history_use / homelabfs_history_growth_limit` above 0.8 (warn) or 0.95 (page) | 0m |
 | `HomelabFSOrphansUnreclaimable` | `homelabfs_unreclaimable_orphans > 0` | 1h (warn) |
 | `HomelabFSCSICredentialsExpire` | `homelabfs_csi_credentials_expiry_timestamp_seconds - time()` below 14 days (warn) or 2 days (page); from the [CSI node service](CSI-driver.md#metrics), not the daemon | 15m |
+| `HomelabFSCSIGuestRefused` | `homelabfs_csi_guest_refused == 1`; what to do: [runbook](CSI-records.md#runbook) | 10m (warn) |
 
 No rule restarts, fences or kills anything; alerts notify. Installing the rule
 file into the f3s Prometheus is outside SN13 and outside this project's
