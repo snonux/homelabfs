@@ -1,11 +1,15 @@
 package fsservice
 
 import (
+	"context"
 	"fmt"
+	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/index"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/storage"
 )
@@ -70,6 +74,20 @@ func orphanCount(f *fixture) int {
 	return totals.Orphans
 }
 
+// floorHold keeps the journal floor where it is while held. The store also
+// commits, and so trims, once a layer is a minute old: on a slow host that
+// would drop the citations while a case is still making them.
+type floorHold struct{ held atomic.Bool }
+
+func (h *floorHold) Name() string { return "test" }
+
+func (h *floorHold) Keep(context.Context, index.Mark) (storage.Need, error) {
+	return storage.Need{Unknown: h.held.Load(), None: !h.held.Load()}, nil
+}
+
+// A case with 4100 pins takes minutes with -race. There only one of them
+// runs, beside the small segments, unless HFS_RACE_FULL=1; plain go test
+// runs all.
 func TestRemoveObjectWithMoreReleasesThanAReclaimCites(t *testing.T) {
 	var cases []wornCase
 	for _, restarted := range []bool{false, true} {
@@ -78,14 +96,20 @@ func TestRemoveObjectWithMoreReleasesThanAReclaimCites(t *testing.T) {
 		}
 		cases = append(cases, wornCase{op: fsapi.Unlink, restarted: restarted, small: true})
 	}
+	if raceDetector && os.Getenv("HFS_RACE_FULL") == "" {
+		cases = []wornCase{{op: fsapi.Unlink}, {op: fsapi.Unlink, small: true}, {op: fsapi.Unlink, small: true, restarted: true}}
+	}
 	for _, c := range cases {
 		t.Run(c.name(), func(t *testing.T) {
 			t.Parallel()
 			f := &fixture{t: t, backend: "sim", counter: 20000}
+			var hold floorHold
+			hold.held.Store(true)
 			if c.trim { // only a persistent index can start on a trimmed journal
 				f.backend, f.base = "os", t.TempDir()
 			}
 			setupIn(t, f)
+			f.c.Storage.Holders = []storage.FloorHolder{&hold}
 			f.c.Segment.MaximumBytes = 1 << 20
 			f.c.Segment.Recovery.Limits.Bytes = 256 << 20
 			f.c.Apply.MaxFrames, f.c.Apply.MaxBytes = 131072, 256<<20
@@ -117,6 +141,7 @@ func TestRemoveObjectWithMoreReleasesThanAReclaimCites(t *testing.T) {
 				remove = fsapi.Command{Operation: c.op, Parent: root, Name: "new", Destination: root, NewName: "worn"}
 			}
 			if c.restarted {
+				hold.held.Store(false)
 				again(f)
 			}
 			if code := f.request(remove).Code; code != fsapi.OK {
@@ -143,6 +168,7 @@ func TestRemoveObjectWithMoreReleasesThanAReclaimCites(t *testing.T) {
 				t.Fatalf("%d orphans after another file came and went, want %d", n, want)
 			}
 			service := f.service
+			hold.held.Store(false)
 			again(f)
 			if got := service.Status().Catalog.Totals; got.Orphans != want {
 				t.Fatalf("the status after the clean stop shows %d orphans, want %d", got.Orphans, want)
