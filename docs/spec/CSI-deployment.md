@@ -6,8 +6,8 @@
 > canary PVs, checks.
 
 Part of [CSI](CSI.md) (task `wa5`). The manifests are in `deploy/csi/`.
-**Never applied, and they cannot work yet:** the command `homelabfs-csi`, its
-image and the host API's backend do not exist. This document says what the task
+**Never applied, and they cannot work yet:** the command `homelabfs-csi` and its
+image do not exist; the host side is [off by default](Configuration.md#nfs-csi). This document says what the task
 that builds the command must provide. `deploy/csi` has a test that ties this
 document and the manifests together. Nothing here grants an installation; use
 waits for the NFS guest gate (`b55`).

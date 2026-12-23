@@ -98,6 +98,7 @@ type Response struct {
 	// Emergency is the reply of a served emergency operation (EW1).
 	Emergency json.RawMessage `json:"emergency,omitempty"`
 	Snapshot  *SnapshotReply  `json:"snapshot,omitempty"`
+	metrics   []byte          // a served metrics read (metrics.go), sent as it is
 }
 
 // Event records the peer and exact target before and after control requests.
@@ -149,4 +150,8 @@ type Config struct {
 	// Snapshot, nil by default, serves the snapshot barrier operations (W10,
 	// snapshot_serve.go); nil keeps the admin1.0 denial and frame bound.
 	Snapshot SnapshotService
+	// Metrics, nil by default, admits the Read-level "metrics" operation
+	// (p15, metrics.go) and returns its complete reply object; nil keeps the
+	// admin1.0 denial.
+	Metrics func(context.Context) ([]byte, error)
 }

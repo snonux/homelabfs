@@ -41,6 +41,7 @@ pod → Rocky kernel NFSv3 client → host-only network → HomelabFS daemon on 
 | Admission | One listen address, one client address, reserved source ports, filter rules | AUTH_SYS lets any admitted client claim any uid, so pods must not reach the port |
 | Not serving | Answer `NFS3ERR_JUKEBOX`; the client waits and retries | Fits gated I/O during recovery; no stale answer |
 | Blocked for good | Answer `NFS3ERR_IO`, or `NFS3ERR_NOSPC` when space ran out for the data of a WRITE or a SETATTR size (COMMIT and directory commits answer IO, task 765); this holds while not serving too, where it wins over JUKEBOX (task 865); the reporter is the explicit `nfsfront.Config.FinalRefusal`, without which the front end does not start | A state that cannot end by itself must not be retried without end (task 565: JUKEBOX hung the client in state D) |
+| Permission refused | `NFS3ERR_PERM` for a SETATTR of mode, uid, gid or client times that only the owner or root may do; `NFS3ERR_ACCES` for everything else: missing access, a size or times set to now without write access, sticky directories (task 1c5) | The guest shows the status as it is: `EPERM` for a refused chmod or chown and `EACCES` for missing access, as on a local filesystem. A sticky directory gives `EACCES` where a local one gives `EPERM` |
 | Guest mount | `hard`, fixed ports, stock `nfs-utils` | No custom kernel; no silent I/O errors on a short outage |
 
 ## Why not FreeBSD's own NFS server over the FUSE mount

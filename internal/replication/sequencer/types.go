@@ -71,7 +71,8 @@ type View interface {
 // installation plus the FIFO append queue to A's OriginSource (Decision 2,
 // G-13). Install must accept exactly position Next and fail closed otherwise;
 // its sync is not a precondition for sending. A failed Install poisons the
-// machine: no further grant is issued.
+// machine: no further grant is issued. Only segment.ErrNoRoom, a refusal
+// before any write, does not.
 type Ledger interface {
 	Next() uint64
 	Install(ctx context.Context, ref record.NormalRef, frame []byte) error
@@ -152,7 +153,7 @@ type EventKind uint8
 
 const (
 	Idle             EventKind = iota + 1 // Idle: no queued request is runnable.
-	Waiting                               // Waiting: an outstanding slot or barrier holds the closure.
+	Waiting                               // Waiting: an outstanding slot or barrier, or a full stream, holds the closure.
 	Granted                               // Granted: a grant was installed and sent.
 	Denied                                // Denied: the request was refused before any grant.
 	BarrierIssued                         // BarrierIssued: a barrier captured the cut and was sent to O.

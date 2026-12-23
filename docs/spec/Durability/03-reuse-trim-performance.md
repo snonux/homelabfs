@@ -1,0 +1,212 @@
+# Durability and read freshness, part 3 of 3: Reuse, journal trim and performance
+
+> **What:** part 3 of 3 of [Durability and read freshness](../Durability.md),
+> lines 466-594 of the old single file, moved with rebased links (task v55);
+> task m65 (commit 9b) then added the S6b text. **When:** for reuse of the
+> store across a restart (S5), journal trim (S6) with the S6b redo of a torn
+> block, and the performance consequence. **Sections:** Reuse of the store
+> across a restart (storage step S5, task k55, 2026-12-18); Journal trim
+> (storage step S6, task k55 part 2, 2026-12-18), with Redo of a torn block
+> (storage step S6b: J0, durable L0, the merge rule, acceptance records and
+> the residual, upgrade and U1, downgrade, bounded reopen, when Trim may go
+> on); Performance consequence and validation. This summary is not
+> normative; the text below decides.
+
+<!-- moved text below (task v55); the S6b subsection was added by task m65 -->
+## Reuse of the store across a restart (storage step S5, task k55, 2026-12-18)
+
+Switch `storage.Config.Reuse`, **off by default** and not switched on
+outside tests before `o55` (S7, power cut on FreeBSD/ZFS;
+[S5 plan](../../design/Storage-core-S5-plan.md) 8). With it off every start
+rebuilds from genesis as in S4b; nothing below applies. It changes no
+acknowledgement boundary and deletes no journal data (trim is S6).
+
+With it on:
+
+- **Writing.** The index syncs every commit. Before a commit the committer
+  fsyncs every payload file written or truncated in the interval (C1, I2);
+  a failed fsync writes no record and blocks the store. Each record names
+  its journal mark: the last selected frame its catalog holds, the chain
+  digest at it (D5) and the slot count (C2 checks it never goes back).
+- **What a restart trusts, and how it checks it** (plan 6.2):
+
+  | Trusted | Checked before serving |
+  |---|---|
+  | `index.db` and its checkpoint record | R1: format markers; `index.db` present and private; opened as an existing HFSIDX 2.0 file with no write; record CRC, version, a journal mark. D11 at every reuse: every catalog record recounted, derived records checked, totals and set digests equal to the record's. The service's own index verification at open runs as well. |
+  | the record's journal mark | R3: a selected frame of this journal, same reference, same chain digest, slot count equal to the record's receipts. |
+  | the journal | R2: complete verification from genesis (the floor is always none at S5). |
+  | payload blocks | Not at open. Verified on every read, including every block redo reads, with Trim on or off. |
+
+- **Redo.** The selected effects after the mark are redone through the
+  normal apply path in one layer, without a cut, and committed once at the
+  journal's end (R7, R8). The suffix is bounded: at most 40,960 frames and
+  ten intervals of bytes (R5). Without pre-image logs (not built in part 1),
+  redo can meet a block that a lost interval changed in part. That block
+  fails its checksum, and the reuse is refused. Redo never merges
+  unverified bytes, with Trim on or off.
+- **Fall back.** Any refusal (a missing, stale, foreign or corrupt
+  checkpoint, a mark not in this journal, a suffix over the bound, a redo
+  failure) is `storage.ErrReuseRefused`. The store is closed without a commit.
+  For R1-R5 refusals `index.db` stays byte for byte as it was. The service
+  then rebuilds from genesis in a fresh workspace (`FreshWorkspace`). The
+  refused workspace is preserved, never deleted, and no longer named by
+  nfsdev's `workspaces/REUSE` pointer. Without a fresh workspace the start
+  fails closed. A refusal never yields a shorter history: the result is the
+  full replay or nothing. `Service.Reuse()` reports the outcome and reason.
+- **Generation.** A reused workspace serves with a new generation (the
+  caller's `Workspace.ID`), so handles from an earlier start stay stale.
+
+## Journal trim (storage step S6, task k55 part 2, 2026-12-18)
+
+Switch `storage.Config.Trim`, **off by default**; it requires `Reuse` (K2)
+and is turned on only in tests and through `nfsdev.OpenTrimming` (no daemon
+key). With it off nothing below applies. With it on
+([S5 plan](../../design/Storage-core-S5-plan.md) 4 and 6.1):
+
+- **Floor.** Each record names a `floor` and a `next_floor`, both SEALs.
+  `next_floor` of record K+1 is the last SEAL at or below record K's mark;
+  record K+1's floor is record K's `next_floor` if every holder allows it,
+  so the floor trails the committed records by one (D4). The redo commit
+  raises nothing.
+- **When a segment is unlinked (T2).** Only after a commit whose record was
+  reread (C5) and whose layer was dropped, never for the redo commit, and
+  only closed segments ending at or below that record's floor, oldest
+  first, each followed by a directory sync, and only if the segment after
+  the floor starts with an OPEN naming the floor (`segment.TrimClosed`;
+  the only other unlink is recovery's abandoned rotation file). A failed
+  trim leaves the files for the next one.
+- **What a trimmed start trusts.** The journal starts after the kept
+  record's floor, or after its `next_floor` when the commit that raised
+  the floor was lost (R2). Leftovers of a cut-short trim at or below that
+  anchor are skipped. A journal that starts anywhere else is a stale index:
+  the start fails closed, with no rebuild (genesis is gone), and journal
+  and workspace stay as they are. The history, selection, operation IDs
+  and receipts (D3) are kept only for the retained window; a reference
+  below the floor is refused. An operation journaled again with the same
+  ID after its first apply left the window is no longer caught by a
+  receipt; the store refuses it by the kind's precondition (design
+  Storage-core.md 6.1), tested for create, unlink, rename, write,
+  truncate, setattr, link and reclaim (`TestDuplicateAfterTheWindowIsRefused`).
+- **Redo over a payload ahead of the record.** The killed run can have
+  applied operations the record does not cover. With Reuse on, the redo
+  verifies each block it reads against the sums with the file's own length,
+  and a Reclaim whose payload is already gone succeeds. A Write or Truncate
+  whose payload is missing recreates it empty only when the object has no
+  sum record (the trace of a Reclaim the killed run applied: it drops every
+  sum before it unlinks); a missing payload whose object still has sums is
+  a loss and is refused, with Trim on or off
+  (`TestRedoRefusesARemovedPayloadWithSums`). Any block that does not
+  match its sums is refused, with Trim on or off: a torn block (a kill
+  between the payload write and the sum update) and a loss alike
+  (`TestRedoRefusesATornBlock`, `TestRedoRefusesALostPayload`,
+  `TestRedoRefusesALossAnEarlierRedoHides`). With a floor set, S6b's
+  merge rule (below) accepts a mismatch whose kept bytes are all inside
+  the lengths, and refuses every other one.
+- **Consequence.** With Reuse alone a refusal rebuilds from genesis.
+  With Trim on there is no genesis, so a refused redo leaves a volume that
+  does not open (S6a: `TestTrimKillMidRewriteFailsClosed`). S6b (below)
+  makes a kill between a payload write and its sum update reopen
+  (`TestTrimKillMidRewriteReopens`) and bounds the reopen's work.
+- **Refused while Trim is on (K9).** The controlled cut, its journal info
+  and the controlled suspend, and `Store.Export` once receipts were trimmed
+  (image 1.0 needs every receipt).
+- **Defaults.** 8 MiB segments and a 512 MiB journal window when unset.
+
+### Redo of a torn block (storage step S6b, task m65, 2026-12-19)
+
+Applies only with Trim on and a kept record that names a floor (the
+[S6b plan](../../design/Storage-core-S6b-plan.md) decides; its sections
+are cited by number). With no floor, everything above is unchanged.
+
+- **Precondition.** The killed run applies a frame only after it is
+  durable (pinned in a test, commit 1). The journal, `index.db` and the
+  payloads are on one ZFS dataset; another layout needs its own power-cut
+  run first (plan 0).
+- **J0.** Before the start reads the suffix, every segment file that may
+  hold a frame after the kept record's mark, and the journal directory,
+  are synced (`segment.SyncAfter`, `recover.journal-synced`). A failed sync
+  fails the start. Every later pass therefore reads the same suffix.
+- **Durable L0.** The first redo pass of epoch P stats every payload the
+  suffix changes (the set X), writes those lengths (L0), a header naming
+  P, its record digest and the suffix end, and a pass counter to the
+  optional index bucket `redo` in one synced transaction, and reads it
+  back, before the first redo write. Later passes of P load and check it
+  and only raise the pass counter. A bucket that is corrupt, stale, for
+  another suffix, incomplete, or names a missing payload the plan neither
+  creates nor reclaims refuses the start (plan 2, reader table). The redo
+  commit P+1 deletes the bucket in the same transaction as its record.
+- **Merge rule (plan 1).** A block that fails its sums is accepted only if
+  every byte the merge keeps from the file is either discarded by a later
+  applied Truncate to at most its offset or a later Reclaim (clause D), or
+  below all of L0, this pass's starting length and this pass's smallest
+  earlier cut of the object (clause T). The gap of an extending write
+  merges as zeros. Anything else is refused ("kept byte N is not below L0,
+  Lpass and this pass's cut"), and with a floor set the start fails closed
+  and keeps every file. A missing payload is recreated empty only when the
+  object has no sums and the suffix reclaims it later (tightened rule 1a).
+- **Acceptance records and the residual.** Every accepted block is written
+  as an acceptance record (object, block, clause, pass, epoch) in the same
+  index transaction as its new sum, with a running count; a count that
+  differs from the records refuses. The total of all passes of the epoch
+  is `ReuseStatus.RedoUnverified` with `RedoRecords`, the start line
+  (`redo_unverified=N ... records=[...]`) and the expvar
+  `homelabfs_redo_unverified`; P+1 stores it in Meta `redo-unverified`,
+  shown as the last redo (`LastRedo`). The residual (plan 1, Lemma 3 iv):
+  damage in place inside every length (bit rot, an outside write, or an
+  outside cut and extension before pass 1) is accepted, recorded and shown,
+  not detected; a nonzero count is not a failure by itself.
+- **Upgrade and U1.** A floored epoch whose redo began under S6a is never
+  continued by S6b. Every floored S6b start puts the guard (bucket
+  `s6b-open` and Meta `s6b-epoch`) before it appends or redoes anything,
+  and only a clean stop with an empty suffix deletes it; an S6a binary
+  refuses an index that holds the guard or the `redo` bucket. A floored
+  start with no guard and a non-empty suffix is refused (U1: "floored
+  epoch P has a suffix that an older binary left; finish it under that
+  binary to a clean stop, or discard the workspace").
+- **Downgrade.** Start S6b to a clean stop, then downgrade. An S6a binary
+  neither shows `redo-unverified` nor keeps it current, and the next S6b
+  redo commit overwrites it; an earlier redo's residual then survives only
+  in its logged `recover.unverified-reported` line.
+- **Bounded reopen.** The reopen's work follows the suffix, not the
+  history: frames redone and read, L0 entries, J0's synced files, one L0
+  sync on pass 1 (`TestRestartBoundedByHistory`,
+  `TestRepeatedRedoBounded`; numbers in
+  [Performance](../../Performance.md)).
+- **When Trim may go on outside tests (plan 6, Q15).** Only after S6b is
+  merged after its durability review, the measurements hold, and o55 (S7:
+  power cuts on FreeBSD/ZFS during writes, truncates, commits, trims and
+  the redo) has passed; then only on disposable lab and canary volumes,
+  through `nfsdev.OpenTrimming` or a daemon key from its own task. Never
+  on production. Until then Trim stays off by default.
+
+## Performance consequence and validation
+
+With A, an unbatched sequential daemon write waits at least
+`max(local journal sync, partner receipt) + commit/visibility work`. B would remove
+the partner wait from ordinary replies but still pay local sync; fsync would wait
+for the partner backlog. B trades lower possible ordinary-write latency for a
+weaker failover guarantee. Group commit and bounded pipelining can amortize sync
+cost under either option without acknowledging past a missing required prefix.
+
+The historical [PoC benchmark](../../PoC-fuse-and-benchmarks.md) measured host
+FUSE/ZFS at 1278.9 random 4 KiB write+fsync IOPS (about 0.782 ms per serial loop),
+and 9p/FUSE/ZFS at 867.8 IOPS (about 1.152 ms). Median run fsync p95 values were
+0.750 and 0.954 ms respectively, excluding the write syscall. Sequential buffered
+writes were 303.3 and 241.7 MiB/s. These are transport-only observations with no
+journal or replication. They cannot quantify A versus B latency without partner
+and journal measurements; illustrative extra per-write waiting of 1 ms on a
+1.152 ms serial loop would reduce throughput to about 465 IOPS. This is arithmetic,
+not a prediction or measured network cost.
+
+Future approved tests must exercise positive and rejected operations, short
+writes, concurrent barriers, denied access, delayed apply, interrupted accepted
+writes, partner loss, daemon restart, journal replay and crash windows. Verify
+read-after-write and rename atomicity, permission freshness, writable mmap sync,
+directory persistence and cached old-generation fencing on each supported native
+adapter and separately on the full 9p path. Include an external oracle of replies
+and recovery, and loss of both volatile copies where applicable. No tests were
+run to establish these promises while drafting this spec.
+
+References: [Replication](../../Replication.md), [filesystem semantics](../../Filesystem-semantics.md),
+[platform contract](../../Platform-interfaces.md), [performance](../../Performance.md),
+[deployment gates](../../Deployment-tests.md), [test approval](../../Test-automation.md).

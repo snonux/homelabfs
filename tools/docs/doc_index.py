@@ -106,6 +106,7 @@ LIVE = [
         ("docs/spec/Logical-views.md", "Bounded committed owner RAM views."),
         ("docs/spec/View-barriers.md", "Stopped domains, reserved drains and view installation."),
         ("docs/spec/Checkpoints.md", "Checkpoints, bootstrap and all-origin reclamation."),
+        ("docs/spec/Checkpoints-W3-cleanup.md", "W3 bounds and cleanup: room for release frames, retired intents and spool files."),
         ("docs/spec/Checkpoints-W3-daemon-retention.md", "W3 daemon retention GC of the own origin stream (off by default)."),
         ("docs/spec/Versioning.md", "Versioning and rolling-upgrade compatibility."),
         ("docs/spec/Power-lifecycle.md", "Isolated cluster shutdown, maintenance and cold start."),
@@ -126,6 +127,7 @@ LIVE = [
         ("docs/spec/Administration.md", "Local administrative socket and status."),
         ("docs/spec/Emergency-daemon-wiring.md", "EW1b (e65) keys, binding file, status fields, boot gate and witness in replication-serve; defaults taken."),
         ("docs/spec/Observability.md", "Metrics, readiness and alerts."),
+        ("docs/spec/Observability-daemon-wiring.md", "W5 (p15) metrics key, sampler, textfile bridge and health probe; what is emitted, remaining slices."),
         ("docs/spec/CSI.md", "CSI publication for canary volumes (draft)."),
         ("docs/spec/CSI-records.md", "CSI stage records on the host and the RWO claim: bytes and order of steps."),
         ("docs/spec/CSI-host-api.md", "CSI host publication API: certificates, authorization, bounds, events and node client rules."),
@@ -197,6 +199,7 @@ LIVE = [
 # Docs split into an index plus parts (task v55): doc -> parts folder.
 SPLITS = {
     "docs/design/Storage-core-S6b-plan.md": "docs/design/Storage-core-S6b-plan/",
+    "docs/spec/Durability.md": "docs/spec/Durability/",
     "docs/spec/Emergency-format.md": "docs/spec/Emergency-format/",
     "docs/spec/Backup-policy.md": "docs/spec/Backup-policy/",
     "docs/spec/Journal-format.md": "docs/spec/Journal-format/",
