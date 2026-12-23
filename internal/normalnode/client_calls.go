@@ -96,7 +96,7 @@ func (c *Client) mutate(call clientCall) fsapi.Result {
 		return failed(err)
 	}
 	if _, err = o.Submit(sending(ctx), request); err == nil {
-		// Ends with Replied, a failed sync, A's denial or the session.
+		// Ends with Replied, Withdrawn, a failed sync, A's denial or the session.
 		_, _ = o.Wait(ctx, request.Operation)
 	}
 	reply := c.replies.take(request.Operation, wait)
@@ -115,8 +115,12 @@ func (c *Client) settle(command fsapi.Command, object fsapi.ObjectID, id fsapi.U
 		c.saw(out.Cut)
 		return outcome(command, object, out)
 	}
+	if status.Withdrawn { // this node stops (drain)
+		return fsapi.Result{Code: fsapi.Unavailable}
+	}
 	if reply != nil && status.Grant == nil {
 		if code, denied := denial(*reply); denied {
+			o.Forget(id)
 			return fsapi.Result{Code: code}
 		}
 	}
@@ -138,7 +142,7 @@ func notAdmitted(err error) fsapi.Result {
 // outcome is the result of a Replied operation on object: what A granted
 // before the choice, which is what O's durable result holds.
 func outcome(command fsapi.Command, object fsapi.ObjectID, out origin.Outcome) fsapi.Result {
-	if out.NoEffect || out.Result.Code != 0 { // this path never cancels
+	if out.NoEffect || out.Result.Code != 0 { // no effect: cancelled by drain
 		return fsapi.Result{Code: errnoOf(out.Result.Code)}
 	}
 	i := slices.IndexFunc(out.After, func(e record.ObjectEdit) bool { return e.Object == object })

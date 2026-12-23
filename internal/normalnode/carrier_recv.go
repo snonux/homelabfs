@@ -175,9 +175,15 @@ func (s *SessionCarrier) control(ctx context.Context, l carrierLink, raw []byte)
 	id := l.header.Session
 	switch c.Payload.(type) {
 	case record.SessionManifest:
-		return s.peerManifest(ctx, l, raw)
+		if err := s.peerManifest(ctx, l, raw); err != nil {
+			return err
+		}
+		return s.repl.resumeOrigin(ctx, id)
 	case record.SessionReady:
-		return s.repl.PeerReady(id, raw)
+		if err := s.repl.PeerReady(id, raw); err != nil {
+			return err
+		}
+		return s.repl.resumeOrigin(ctx, id)
 	case record.Request:
 		return s.request(ctx, c)
 	case record.ReadRequest:

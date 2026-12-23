@@ -90,13 +90,77 @@ operation was rolled back." So three answers must stay apart:
 | Authority changes | `Unavailable` until the new one is READY | `IO`; nothing is carried over |
 | The daemon restarts | `Unavailable` until a new authority names the new incarnation | gone with the process, in doubt |
 
-A session that ends revokes the origin until the next install, and an idle one ends
-after 30 s: writes then stay refused, and one in flight can end in doubt. Setting
+A session also ends after 30 s without traffic. The origin goes on with the next one
+(1d5), and a write that was in flight has ended as in doubt. Setting
 `all_origin_readiness` is no way out: it keeps every node unready (nothing reports SERVING).
 
-**One lost origin stops all writers.** A slot whose origin went away after the grant
-stays open at A, even one that A published but could not report (PUBLISHED). Writes on
-every node then wait, with no time limit, until a new authority. Reads go on.
+## A holder that stops, goes away or is slow (slice 2a)
+
+The **holder** is the origin of the one granted slot. While the slot is open no other
+write can be granted.
+
+**Who may end a grant, and on what proof.** Only the rules that exist
+([grants](../spec/Replication-protocol/01-roles-grants-commit.md),
+[takeover `I7`](../spec/Takeover/06-rc02-steps-and-partner-trigger.md)):
+
+- the holder, by its durable COMMIT or DECLINE, which A answers with the certificate;
+- without the holder, its sealed close report under a promise, or what a new authority
+  installs from it. "Closing or fencing W alone never resolves the slot ... and no
+  timeout frees it." So a fence is no proof here, and this slice adds none.
+
+A never ends a grant by itself: the holder may have a durable COMMIT that A has not
+seen. There is no second authority and no clock in that decision.
+
+**What is bounded is the wait of the others, not the slot.** After `slotHolderWait`
+(5 s, looked at every 0.5 s) with the same slot open, A denies every request that waits
+behind it, and every new one at once, with `Unavailable`. Such a request was never
+granted, so it had no effect and the client may try again (NFS: JUKEBOX). Reads go on.
+The state ends by itself when the slot does. A message that A cannot hand to a node's
+connection within `slotHolderWait` ends that node's session, so a node that does not
+read cannot hold A's stream lock longer.
+
+**A write that A has published** is complete for everyone but its caller. A keeps its
+PUBLISHED, frees the slot also when that cannot be sent, and sends it again on request.
+The view was changed and every proof held before, so the next grant builds on it.
+
+**The holder comes back** on a new session between the same two launches under the same
+authority. A restart is another launch and never comes back this way. The origin first
+passes the rules of 1d5 (authority, launches, A's cut covers all it acknowledged, no
+other gate). What was in doubt no longer keeps it gated; it sends again what A may miss:
+
+| The holder's own durable state | It sends | What becomes of the write |
+|---|---|---|
+| REQUEST, no grant seen | CANCEL, never the REQUEST again | WITHDRAWN or UNKNOWN: no effect. GRANTED: A sends the same grant again, the holder DECLINEs it: no effect |
+| Grant staged | the fragment and DURABLE | goes on; COMMIT |
+| COMMIT or DECLINE | the fragment, the choice and DURABLE | that choice, never the other |
+| Result | the result and DURABLE | A repeats RESULT_ACCEPT and PUBLISHED |
+
+A answers a repeated frame with the acceptance and certificate it already has, byte for
+byte: no second acceptance, slot or publication. The call itself ended with `IO` when
+the session did, so nothing is acknowledged late or twice. The write may still take
+effect afterwards, in its own slot, which lies before every later write: no reordering.
+A REQUEST is not repeated for that reason: it would get a **new** slot, perhaps behind a
+later write of the same client.
+
+| Case | What ends the slot | The others |
+|---|---|---|
+| Stops cleanly | It first takes no new call, sends CANCEL or DECLINE for what has no COMMIT, and lets a COMMIT finish, for at most `clientDrainWait` (5 s) | go on |
+| Session lost and back | the table above | wait, or `Unavailable` after `slotHolderWait` |
+| Slow | the holder, when it answers | the same |
+| Killed, or away for good | nothing in this slice | `Unavailable`; reads go on |
+
+**Blocked on purpose (fail closed).** The killed holder: its journal may hold a COMMIT.
+A reports `WAITING(slot-holder)` with the node and the slot, in the daemon's log, from
+`slotHolderWait` until the slot ends. It is the condition for which a transition has
+`WAITING(origin-close)`, seen without a transition. The way out is a new authority; the
+holder's own restart (`7r3`) needs its predecessor's launch, which no daemon knows yet.
+Also blocked: an origin with an uncertain sync, or whose A lost a cut it acknowledged
+(`origin: gated`), and a holder that installs the authority again while its slot is open,
+because the new origin object does not know the old one's operations.
+
+**1d5 comes first.** Only the holder can end its slot, and without 1d5 its origin never
+speaks again. Its rule "nothing in doubt" stays without the key; with the key the resume
+above replaces it. All of this is only with `all_origin_client_io`.
 
 ## What is lost when
 

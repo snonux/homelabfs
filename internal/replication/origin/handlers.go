@@ -59,6 +59,9 @@ func (o *Origin) HandleGrant(ctx context.Context, frame []byte) error {
 	if err := o.checkGrant(op, r, g); err != nil {
 		return err
 	}
+	if err := o.takeRoom(op); err != nil { // given back when A withdrew the request
+		return err
+	}
 	op.grantFrame, op.grantRef, op.grant = append([]byte(nil), frame...), ref, g
 	o.grants[ref] = op
 	err = o.stage(ctx, op)

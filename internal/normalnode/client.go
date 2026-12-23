@@ -20,6 +20,7 @@ package normalnode
 // This file admits calls and owns their lifetime; client_calls.go runs them.
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -30,12 +31,15 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 )
 
 // ClientOptions configures the client path. ReadTimeout bounds a read's wait
-// for A (zero: 5 s). Every node of a cluster has the client path, or none.
-type ClientOptions struct{ ReadTimeout time.Duration }
+// for A (zero: 5 s), HolderWait the wait of a mutation behind another node's
+// slot (zero: slotHolderWait). Every node of a cluster has the client path, or
+// none.
+type ClientOptions struct{ ReadTimeout, HolderWait time.Duration }
 
 // Bounds of one node's client path. Mutations run one at a time; the rest
 // waits. Beyond a bound a call is refused with Busy.
@@ -43,6 +47,8 @@ const (
 	clientQueue        = 64
 	clientReads        = 64
 	defaultReadTimeout = 5 * time.Second
+	// clientDrainWait bounds a stopping node's wait for its last write (drain).
+	clientDrainWait = 5 * time.Second
 )
 
 // Client is the client path of one lifetime. The node closes it.
@@ -52,10 +58,14 @@ type Client struct {
 	view    fsapi.UUID      // the namespace view that every request names
 	limit   int             // the bytes of one WRITE that A's planner takes
 	timeout time.Duration
+	holder  time.Duration // ClientOptions.HolderWait
 	replies clientReplies
 
 	ctx    context.Context
 	cancel context.CancelFunc
+	halted context.Context // ends with ctx or before (drain): no further mutation starts
+	halt   context.CancelFunc
+	idle   chan struct{} // closed once the last mutation has ended
 	queue  chan clientCall
 	reads  chan struct{} // one entry per running read
 	done   sync.WaitGroup
@@ -82,16 +92,14 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	if c.Client == nil {
 		return c, nil
 	}
-	if c.Roles == nil || c.Carrier == nil || c.Carrier.Planner != nil || c.Carrier.Observe != nil || c.SnapshotGate || c.Client.ReadTimeout < 0 {
+	if c.Roles == nil || c.Carrier == nil || c.Carrier.Planner != nil || c.Carrier.Observe != nil || c.SnapshotGate || c.Client.ReadTimeout < 0 || c.Client.HolderWait < 0 {
 		return c, fmt.Errorf("the client path needs role state and a carrier without planner and observer, and no snapshot gate")
 	}
 	l := c.Roles.Limits
-	k := &Client{repl: n.repl, view: c.Roles.PermissionView, limit: int(min(l.MaxSnapshotBytes, l.MaxClaimBytes/4)), timeout: c.Client.ReadTimeout,
-		replies: clientReplies{waiting: map[fsapi.UUID]*waiter{}}, queue: make(chan clientCall, clientQueue), reads: make(chan struct{}, clientReads)}
-	if k.timeout == 0 {
-		k.timeout = defaultReadTimeout
-	}
+	k := &Client{repl: n.repl, view: c.Roles.PermissionView, limit: int(min(l.MaxSnapshotBytes, l.MaxClaimBytes/4)), timeout: cmp.Or(c.Client.ReadTimeout, defaultReadTimeout), holder: cmp.Or(c.Client.HolderWait, slotHolderWait),
+		replies: clientReplies{waiting: map[fsapi.UUID]*waiter{}}, queue: make(chan clientCall, clientQueue), reads: make(chan struct{}, clientReads), idle: make(chan struct{})}
 	k.ctx, k.cancel = context.WithCancel(context.Background())
+	k.halted, k.halt = context.WithCancel(k.ctx)
 	roles := *c.Roles
 	roles.planner = func(p *fsservice.LogicalPlanner) sequencer.Planner { return clientWrites{p} }
 	c.Roles, c.Carrier = &roles, &CarrierOptions{Planner: k.plan, Observe: k.replies.observe}
@@ -106,12 +114,60 @@ func (n *Node) startClient() {
 		return
 	}
 	k.carrier = n.carrier
+	k.carrier.limit = k.holder
 	n.repl.mu.Lock()
 	n.repl.clients = true // A serves the other origins without B
 	n.repl.mu.Unlock()
 	n.repl.OnSessionClose(k.replies.ended)
 	n.services = append(n.services, k)
 	k.done.Go(k.run)
+	k.done.Go(k.watchHolder)
+}
+
+// watchHolder looks at the age of the open slot, if this node is A. An error is
+// that of one message or one plan, which the next look or A's next step repeats;
+// the carrier has ended the session that lost a message.
+func (c *Client) watchHolder() {
+	t := time.NewTicker(max(c.holder/10, time.Millisecond))
+	defer t.Stop()
+	for {
+		select {
+		case now := <-t.C:
+			_ = c.repl.checkSlotHolder(now, c.holder)
+		case <-c.ctx.Done():
+			return
+		}
+	}
+}
+
+// drain ends this node's writes while it still has its sessions, so that a node
+// that stops leaves no open slot behind. No call is admitted any more, those that
+// wait end as not done, and the one that was sent is cancelled unless it is
+// committed; then it is let finish. After clientDrainWait, or without a session
+// with A, the node stops all the same, as if it were killed.
+func (c *Client) drain() {
+	c.mu.Lock()
+	c.closed = true
+	c.mu.Unlock()
+	c.halt()
+	for end := time.Now().Add(clientDrainWait); time.Now().Before(end); time.Sleep(drainPoll) {
+		o, err := c.repl.Origin()
+		if err != nil {
+			return
+		}
+		// Asked again each time: a call may still be on its way to Submit.
+		left, err := o.Drain(context.WithoutCancel(c.ctx))
+		if errors.Is(err, origin.ErrBlocked) {
+			return
+		}
+		select {
+		case <-c.idle:
+			if left == 0 {
+				return
+			}
+		default:
+		}
+	}
 }
 
 // Close completes every call: a mutation that was sent and has no outcome with
@@ -227,14 +283,19 @@ func (c *Client) admits(command fsapi.Command) (read bool, err error) {
 	return read, nil
 }
 
-// run executes the mutations one by one. After Close it sends no more and
-// refuses those that still wait.
+// run executes the mutations one by one. After drain or Close it sends no more
+// and refuses those that still wait.
 func (c *Client) run() {
-	for c.ctx.Err() == nil {
+	defer close(c.idle)
+	for c.halted.Err() == nil {
 		select {
 		case call := <-c.queue:
+			if c.halted.Err() != nil {
+				finish(call.request, fsapi.Result{Code: fsapi.Unavailable})
+				continue
+			}
 			finish(call.request, c.mutate(call))
-		case <-c.ctx.Done():
+		case <-c.halted.Done():
 		}
 	}
 	for len(c.queue) > 0 { // closed, so nothing is added any more

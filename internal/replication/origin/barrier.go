@@ -244,7 +244,7 @@ func (o *Origin) sendBarrier(ctx context.Context, b *barrierOp) error {
 // other error replaces ErrAway, which Return could lift.
 func (o *Origin) gate(err error) {
 	if o.blocked == nil || errors.Is(o.blocked, ErrAway) {
-		o.blocked = err
+		o.block(err)
 	}
 	for _, b := range o.barriers {
 		if !b.finished {

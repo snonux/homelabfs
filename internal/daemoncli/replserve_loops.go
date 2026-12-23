@@ -170,6 +170,7 @@ func (s *replicationServe) step(ctx context.Context) {
 	if ready { // a gate without a session is no news; one beside it stays
 		s.report("origin", fsapi.UUID{}, r.OriginGate())
 	}
+	s.report("writes", fsapi.UUID{}, r.SlotWait())
 	if ready != s.ready {
 		s.ready = ready
 		s.log.Info("replication READY changed", "ready", ready)
