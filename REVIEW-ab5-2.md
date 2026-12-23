@@ -26,7 +26,7 @@ epoch (N1). That rule and its effect are already on `main` with bb5.
 | `go vet ./...`, also for freebsd/amd64 | clean |
 | `golangci-lint` on the changes in `snapshot`, `admin`, `journal`, `normalnode`, `daemoncli` | 0 issues |
 | `-race`: `snapshot/...`, `journal/...`, `admin`, `normalnode` | pass |
-| `-race`: `daemoncli`, `replication/simtest` | RACE_PENDING |
+| `-race`: `daemoncli`, `replication/simtest` | pass |
 | Doc size, README size, links, index, doc tool tests | OK |
 
 **Not run:** `crap-check.sh` (not installed here), a real disk error under a
