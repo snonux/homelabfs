@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"path/filepath"
 
 	"git.buetow.org/homelabfs/internal"
 	"git.buetow.org/homelabfs/internal/admin"
@@ -77,7 +78,8 @@ type volumeFlags struct {
 	command                          string
 	config                           string
 	validation, selfClient, selfTest bool
-	refuseAll                        bool // nfs-serve only (task 865)
+	refuseAll                        bool   // nfs-serve only (task 865)
+	textfile                         string // nfs-supervise only (task 7c5)
 }
 
 func runVolumeCommand(ctx context.Context, args []string, output, stderr io.Writer) error {
@@ -92,7 +94,7 @@ func runVolumeCommand(ctx context.Context, args []string, output, stderr io.Writ
 		return runNFSStatus(ctx, v.config, output)
 	}
 	if v.command == "nfs-supervise" {
-		return runNFSSupervise(ctx, v.config, output, stderr) // task ta5
+		return runNFSSupervise(ctx, v.config, v.textfile, output, stderr) // task ta5
 	}
 	c, err := loadConfig(ctx, v.config)
 	if err != nil {
@@ -146,6 +148,7 @@ func parseVolumeFlags(args []string, stderr io.Writer) (volumeFlags, error) {
 	f.BoolVar(&v.selfClient, "self-client", false, "admit only this executable's controlled immutable-credential client")
 	f.BoolVar(&v.selfTest, "self-test", false, "perform bounded built-in synthetic I/O then normally unmount")
 	f.BoolVar(&v.refuseAll, "refuse-all", false, "nfs-serve only: open no volume and answer every volume call NFS3ERR_IO (task 865, hard-mount lab safety)")
+	f.StringVar(&v.textfile, "textfile", "", "nfs-supervise only: node_exporter textfile directory for the supervisor's state")
 	if err := f.Parse(args[1:]); err != nil {
 		return v, err
 	}
@@ -160,6 +163,8 @@ func (v volumeFlags) check() error {
 	switch {
 	case v.refuseAll && v.command != "nfs-serve":
 		return fmt.Errorf("--refuse-all is only for nfs-serve")
+	case v.textfile != "" && (v.command != "nfs-supervise" || !filepath.IsAbs(v.textfile) || filepath.Clean(v.textfile) != v.textfile):
+		return fmt.Errorf("--textfile is only for nfs-supervise and names a clean absolute directory")
 	case (v.command == "inspect" || v.command == "status" || v.command == "nfs-status") && (v.validation || v.selfClient || v.selfTest):
 		return fmt.Errorf("%s accepts only --config", v.command)
 	case v.command == "volume-init" && (!v.validation || v.selfClient || v.selfTest):
@@ -167,7 +172,7 @@ func (v volumeFlags) check() error {
 	case v.command == "nfs-serve" && (!v.validation || v.selfClient || v.selfTest):
 		return fmt.Errorf("nfs-serve requires --disposable-validation (also with --refuse-all) and takes no --self-client or --self-test (task 855)")
 	case v.command == "nfs-supervise" && (!v.validation || v.selfClient || v.selfTest):
-		return fmt.Errorf("nfs-supervise requires --disposable-validation and takes no other flag but --config (task ta5)")
+		return fmt.Errorf("nfs-supervise requires --disposable-validation and takes no other flag but --config and --textfile (task ta5)")
 	case (v.command == "mount" || v.command == "serve") && (!v.validation || !v.selfClient):
 		return fmt.Errorf("normal publication is unsupported: real Protocol and native credential/traversal/cache/mmap admission remain unimplemented; validation requires --disposable-validation --self-client")
 	}

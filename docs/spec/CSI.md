@@ -565,8 +565,8 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
   who issues and renews them is open.
 - One daemon serves one volume, so each volume has its own API port and records.
   D7 between two volumes does not arise; one API for a host with several does.
-- The [supervisor's open points](CSI-supervisor.md#open): no host API while it refuses,
-  and a daemon that hangs is not detected.
+- The [supervisor's open points](CSI-supervisor.md#open): a daemon that hangs is only
+  reported.
 - A privileged process on the guest without a certificate can keep the 4
   handshake places busy and so delay new connections, not open ones. A pod's port
   can become a reserved one through source NAT, so the guest's filter rules stay the protection.

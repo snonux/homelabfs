@@ -78,6 +78,10 @@ type checkpointWorld struct {
 	p    *checkpointer
 	read *atomic.Pointer[func(name string)] // of every node's journal
 	edit func([]CheckpointStream) []CheckpointStream
+	own  *gcDisk // A's journal
+	// leases, when set, gives every producer a new lease holder, leaser.
+	leases *CheckpointLeaserOptions
+	leaser *CheckpointLeaser
 }
 
 func newCheckpointWorld(t *testing.T) *checkpointWorld {
@@ -88,13 +92,15 @@ func newCheckpointWorld(t *testing.T) *checkpointWorld {
 // newBoundedCheckpointWorld bounds A's stream to instances (rollingJournals).
 func newBoundedCheckpointWorld(t *testing.T, instances int) *checkpointWorld {
 	t.Helper()
-	read := &atomic.Pointer[func(string)]{}
+	read, own := &atomic.Pointer[func(string)]{}, &gcDisk{}
 	w, b := newRoleWorldWith(t, 1, func(role int, c *RoleConfig) {
 		j := rollingJournals{SegmentJournals: c.Journals.(SegmentJournals)}
-		j.Backend = readHook{j.Backend, read}
 		if role == roleA {
 			j.bounded = instances
+			own.faultDisk = &faultDisk{Simulator: j.Backend.(*vfs.Simulator)}
+			j.Backend = own
 		}
+		j.Backend = readHook{j.Backend, read}
 		c.Journals = j
 	})
 	g := &gateWorld{roleBus: b, a: w.nodes[roleA].r}
@@ -111,7 +117,7 @@ func newBoundedCheckpointWorld(t *testing.T, instances int) *checkpointWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := &checkpointWorld{gateWorld: g, read: read, disk: &gcDisk{faultDisk: &faultDisk{Simulator: sim}}, edit: func(s []CheckpointStream) []CheckpointStream { return s }}
+	c := &checkpointWorld{gateWorld: g, read: read, own: own, disk: &gcDisk{faultDisk: &faultDisk{Simulator: sim}}, edit: func(s []CheckpointStream) []CheckpointStream { return s }}
 	c.disk.inTrim.Store(true) // its steps are always counted here
 	c.producer()
 	return c
@@ -125,7 +131,14 @@ func (c *checkpointWorld) producer() {
 			c.w.t.Fatal(err)
 		}
 	}
-	p, err := newCheckpointer(c.a, CheckpointOptions{Backend: c.disk, Drain: gcWait,
+	c.leaser = nil
+	if c.leases != nil {
+		var err error
+		if c.leaser, err = NewCheckpointLeaser(*c.leases); err != nil {
+			c.w.t.Fatal(err)
+		}
+	}
+	p, err := newCheckpointer(c.a, CheckpointOptions{Backend: c.disk, Drain: gcWait, Leaser: c.leaser,
 		Promise: func(context.Context, record.NormalAuthority) (*record.NormalRef, error) { return nil, nil },
 		Streams: func(context.Context, record.NormalAuthority) ([]CheckpointStream, error) {
 			var out []CheckpointStream
@@ -771,7 +784,8 @@ func TestCheckpointCloseWaitsForTheGate(t *testing.T) {
 
 // New slots alone justify a checkpoint only in number; copies are bounded.
 func TestCheckpointBounds(t *testing.T) {
-	e := &checkpointEvidence{current: &closurestore.Checkpoint{}}
+	// The current checkpoint lists the one stream of the inventory, A's own.
+	e := &checkpointEvidence{current: &closurestore.Checkpoint{Manifest: record.ClosureCheckpoint{Sources: []record.SourceCut{{}}}}}
 	for serial, want := range map[uint64]bool{checkpointSlots - 1: false, checkpointSlots: true} {
 		var k record.SelectedRef
 		k.Slot.Serial = serial

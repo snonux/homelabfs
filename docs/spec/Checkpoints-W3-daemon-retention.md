@@ -333,10 +333,10 @@ the remnant's seal counted before a roll, and `Sender.derive` split in two
 
 1. Checkpoint producer. The archive with `VerifyArchive`, the baseline artifact
    and capture and publication at A exist, off by default:
-   [Checkpoints-W3-producer](Checkpoints-W3-producer.md). Missing are the survey
-   with a real `RetentionLeaser`, and the way of a checkpoint to the other
-   creators (item 3's transport); see "Not done" there, also for the limits on
-   the snapshot barrier's pins.
+   [Checkpoints-W3-producer](Checkpoints-W3-producer.md), and so does a
+   `RetentionLeaser` for A's own stream ("The survey" there). Missing are real
+   sources for some categories, without which it releases nothing, and the way of
+   a checkpoint to the other creators (item 3's transport); see "Not done" there.
 2. `replication-serve` wiring: rolling origin journals, the delivery loop, the
    append exclusion, earlier-lifetime streams and copy trims, an off-by-default
    key and an admin observation.
