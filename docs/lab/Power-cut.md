@@ -8,10 +8,12 @@
 > defaults; 3 cases; 4 PASS, FAIL and INCONCLUSIVE, fixed before any run; 5 the
 > run; 6 if something stops; 7 evidence; 8 rehearsal without the lab; 9 open.
 
-Status: **the plain run passed on 2026-12-23**: 26 of 26 power cuts, no acknowledged write
-lost ([below](#second-and-third-window-r3-and-r4)). The first window that day was a FAIL of
-bhyve's NVMe disk ([r2](#first-window-power-cut-20261223-r2)), cured by another disk type
-(5.1). Still to run with the same build: `--trim` and `--undo`.
+Status: **on 2026-12-23 the cut rounds passed, the plain run as a whole is INCONCLUSIVE**: 26 of
+26 power cuts, no acknowledged write lost ([below](#second-and-third-window-r3-and-r4)), but
+the case `full` never failed inside a frame, although `judge` counted it. The first window
+that day was a FAIL of bhyve's NVMe disk ([r2](#first-window-power-cut-20261223-r2)), cured by
+another disk type (5.1). Next: correct `full`, then the plain run again with that build, then
+`--trim` and `--undo`.
 The Reuse and Trim switches stay off, whatever a run says, until its evidence
 has been reviewed.
 
@@ -506,7 +508,8 @@ do announce their cache.
 
 Build `2cebb90d` for both, its full suite clean; data disk `virtio-blk`. r3 was
 `--short --last 2` (Rocky down for 4 minutes), r4 `--last 24` with every other case.
-**Judged together: PASS** ([r3](results/20261223-power-cut-r3/verdict.txt),
+**`judge` says PASS for both together; the independent review does not follow it for `full`,
+and so not for the whole** ([r3](results/20261223-power-cut-r3/verdict.txt),
 [r4](results/20261223-power-cut-r4/verdict.txt), [both](results/20261223-power-cut-r4/judge-r3-r4.txt)).
 
 | Case | Samples | Needed |
@@ -515,15 +518,22 @@ Build `2cebb90d` for both, its full suite clean; data disk `virtio-blk`. r3 was
 | `write` / `checkpoint` / `rotation` | 52 / 26 / 26 | 16 / 8 / 6 |
 | `start` | 19, every point hit | 6 |
 | `tear` | 312 | 96 |
-| `full` | 5 attempts, each opened with all 741 acknowledged commands | 4 |
+| `full` | **0 inside a frame** (`judge`: 5); each opened with all 741 acknowledged commands | 4 |
 
 - 130 starts after a cut; none was refused, no finding. 2 of 104 streams of 1 MiB frames ended
   in part of a frame (384 and 768 KiB): so ZFS does show a torn write, for a write of more
-  than one record. None of the 208 streams of smaller frames did.
-- **Rebuilds:** 15 of the 130 starts gave up the kept store, all for the harmless reason of
-  section 4. 5 of the 24 `start` jobs were therefore not cut in their
-  start.
-- **`full` is one case, not five:** all attempts ran the same way to the byte.
+  than one record. None of the 208 streams of smaller
+  frames did, which is a small sample and not a property.
+- **Rebuilds:** 15 of the 130 starts after a cut gave up the kept store, and 5 `start` jobs did
+  so before their cut and were not cut. The harmless reason of section 4 fits all 20, but it
+  is **assumed, not shown**: damage to such a block can give the same words. No data is at
+  risk from it without Trim, since the journal holds everything.
+- **`full` missed its aim.** In all 5 attempts, equal to the byte, the disk was full exactly
+  between two frames, so no half frame was left. `judge` took the missing `frame_at` for 0.
+  The writer's own undo returned an error each time, which the evidence does not hold.
+  Whether it can cut a half frame on a full ZFS dataset is therefore **open**.
+- **No cut inside an index commit:** `commit-pages` stops before bbolt writes its pages, so on
+  the disk it is the same state as `commit-flushed`.
 - **Time:** a round takes about 35 s, not 5 to 20 min; the disk is far faster than feared.
   24 rounds took 14 min, `j0`, `bench` and `full` together 10.
 - **`j0`** (1 GiB, median of 5): 80 ms to sync 1,024 clean segments and 6 ms for 64; all
