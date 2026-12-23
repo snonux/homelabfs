@@ -118,7 +118,7 @@ def files_of(gate, case, n=1):
         kept = made if case == 'journal' else made - 1
         stats = {'objects': mountstats(READDIRPLUS=9), 'payload': mountstats(kept * 16, kept << 20), 'journal': mountstats(16, 1 << 20)}[case]
         return {'check.mountstats': stats, 'fill.mountstats': filled(case, made), 'fill.out': log('fill', made + 1, kind=case, made=made, error='ENOSPC', remove_ok=True),
-                'restart.txt': SMALL if case == 'journal' else RESTARTED,
+                'server.txt': READY.replace('67108864', '16777216') if case == 'journal' else READY, 'restart.txt': SMALL if case == 'journal' else RESTARTED,
                 'check.out': log('fill-check', 3, kind=case, found=kept, data_ok=True, gone_ok=True, remove_ok=True)}
     if gate == 'G5':
         return {'mmap.out': log('mmap', 82, msync_ms=[180.0] * 8)}
@@ -130,7 +130,7 @@ def files_of(gate, case, n=1):
         out = {'acks.out': acks(20), 'check.out': have(20), 'check.mountstats': mountstats(2, 20 * 4096)}
         out.update({'kill.txt': KILLED} if case == 'killed' else {'restart.txt': RESTARTED})
         if case != 'open':
-            out['record.json'] = json.dumps(record(case, n))
+            out.update({'record.json': json.dumps(record(case, n)), 'root-id.out': log('root-id', 1, inode=77)})
         return out
     if gate == 'G9':
         good = log('sqlite-check', 5, integrity='ok', rows=500, direct_integrity='ok', direct_rows=500)

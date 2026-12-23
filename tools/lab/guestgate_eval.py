@@ -573,8 +573,10 @@ def fill_stopped(a, made, full):
         usual = few and all_sent
         a.need(few, '%d WRITE calls for %d MiB: not of 64 KiB, so the volume\'s operations or other segments may have set the end' % (calls['WRITE'], made))
         a.need(all_sent, 'only %d bytes of %d MiB were sent to the server' % (sent, made))
-    # check_ready names other settings.
-    if usual and re.findall(r'"logical_bytes": ?(\d+)', a.text('restart.txt')) == [str(volume_bytes(a))]:
+    # The first ready line: the restart may be missing.
+    sizes = re.findall(r'^ready: .*"logical_bytes": ?(\d+)', a.text('server.txt'), re.M)
+    a.need(sizes == [str(volume_bytes(a))], 'server.txt: the filled volume was of %s bytes, not %d' % (sizes, volume_bytes(a)))
+    if usual and sizes == [str(volume_bytes(a))]:
         low, high = FILL_WINDOWS[a.case]
         a.rule(made <= high and (made >= low or not full), '%s: %d fit, not %d to %d: the volume stopped too early or too late' % (a.case, made, low, high))
 
@@ -592,6 +594,8 @@ def g4(a):
         a.need(fresh[0]['expected'] == steps[-1]['expected'], 'the fresh mount was compared with another set')
         return
     r = a.result('fill', 'fill')
+    # One rule for every other error, whatever came after it.
+    a.ran('fill', r.get('error') in (None, 'ENOSPC'), 'fill ended with %s, not ENOSPC' % r.get('error'))
     if r.get('kind') != a.case:
         raise Gap('fill was of kind %r' % r.get('kind'))
     full = r.get('error') == 'ENOSPC'
@@ -599,8 +603,8 @@ def g4(a):
     made = number(r, 'made', 0, 10**4, 'fill', whole=True)
     a.facts['made'] = made
     a.part(fill_stopped, a, made, full)
-    if full:  # task 2c5: a full volume can be emptied, also before it was started again
-        a.part(lambda: a.ran('fill', flag(r, 'remove_ok', 'fill'), 'the full volume refused a remove before the restart'))
+    if r.get('error') in (None, 'ENOSPC'):  # task 2c5: a full volume can be emptied, also before it was started again
+        a.part(lambda: a.ran('fill', flag(r, 'remove_ok', 'fill'), 'the volume refused a remove before the restart'))
     # The rule of finding NFS11-F1: an exhausted volume opens again, with the same settings.
     if a.part(restarted, a) is False:
         return
@@ -609,12 +613,19 @@ def g4(a):
     c = workload(a, 'check', 'fill-check')
     found = number(c, 'found', 0, 10**5, 'check', whole=True)
     a.rule(found == kept, '%d of %d acknowledged %s are there after the restart' % (found, kept, a.case))
-    a.rule(flag(c, 'gone_ok', 'check') or not full, 'the file removed from the full volume is back after the restart')
+    a.rule(flag(c, 'gone_ok', 'check') or r.get('remove_ok') is not True, 'the file removed before the restart is back after it')
     a.rule(flag(c, 'data_ok', 'check'), 'acknowledged data differs after the restart')
     a.ran('check', flag(c, 'remove_ok', 'check'), 'the exhausted volume does not allow a remove')
 
 
+SIGBUS_STATUS = 135  # 128 + SIGBUS
+
+
 def g5(a):
+    # A page of the file that the server does not give is a SIGBUS, not an error
+    # number: the workload dies without a RESULT, and guestgate.sh notes its status.
+    died = 'mmap gave no result (rc %d)' % SIGBUS_STATUS
+    a.part(lambda: a.ran('mmap', a.obj('attempt.json').get('why') != died, 'mmap ended by SIGBUS: a page of the file was not read or written'))
     r = workload(a, 'mmap', 'mmap')
     ms = r.get('msync_ms')
     if not isinstance(ms, list) or len(ms) != MMAP_ROUNDS:
@@ -625,12 +636,15 @@ def g5(a):
 
 
 def g6(a):
+    # The first process is a fork: its error is a RESULT more, which result()
+    # would only call a damaged log.
+    errors = re.findall(r'^RESULT .*"error": "([^"]+)"', a.text('locks.out'), re.M)
+    if errors:
+        a.ran('locks', False, 'locks failed: %s' % ' '.join(errors))
+        return
     r = a.result('locks', 'locks')
     c = r.get('conflicts')
     if not isinstance(c, dict) or set(c) != {'flock', 'fcntl'} or not all(isinstance(v, bool) for v in c.values()):
-        if not r['ok'] and r.get('error'):
-            a.ran('locks', False, 'locks failed: %s' % r['error'])
-            return
         raise Gap('locks: not both kinds were tried')
     a.ran('locks', r['ok'] and all(c.values()), 'a second process got a lock that was held: %s' % c)
 
@@ -639,18 +653,16 @@ def g7(a):
     text = a.text('pods.out')
     lines = text.splitlines()
     labels = {}
+    failed = [l for l in lines if re.match('POD [ab] FAIL', l)]
+    a.ran('pods', not failed, 'pods: %s' % failed)
+    if failed:
+        return
     for pod in ('a', 'b'):
         rounds = re.findall(r'^PROGRESS pods-%s (\d+) round ok [0-9.]+$' % pod, text, re.M)
         done = re.findall(r'^POD %s DONE rounds=(\d+) label=(\S+)$' % pod, text, re.M)
-        failed = [l for l in lines if l.startswith('POD %s FAIL' % pod)]
-        a.ran('pods', not failed, 'pod %s: %s' % (pod, failed[:1]))
-        if failed:
-            continue
         if len(done) != 1 or int(done[0][0]) != POD_ROUNDS or rounds != [str(i) for i in range(1, POD_ROUNDS + 1)]:
             raise Gap('pod %s did not finish %d rounds' % (pod, POD_ROUNDS))
         labels[pod] = done[0][1]
-    if a.fails:
-        return
     for pod, label in labels.items():
         if not re.fullmatch(r'\w+:\w+:container_t:s0:c\d+,c\d+', label):
             raise Gap('pod %s ran as %s, not confined as container_t with its own categories' % (pod, label))
@@ -700,6 +712,8 @@ def check_wait(a, stop):
 
 
 def g8(a):
+    if a.case != 'open':
+        a.part(workload, a, 'root-id', 'root-id')
     a.part(check_acks, a, 'acks', 'check')
     a.part(complete_writer, a)
     if a.case == 'open':
@@ -727,22 +741,39 @@ def g9(a):
     if a.case != 'between':
         a.part(both_sides, a, 'sqlite', SQLITE_TX)
     for name in ('check', 'fresh'):  # the old mount after the restart, then a new one
-        a.part(lambda n=name: from_server(a, n, since='sqlite' if n == 'check' else None))
-        c = a.result(name, 'sqlite-check')
-        if 'integrity' not in c and c.get('error'):
-            a.ran(name, False, '%s: %s' % (name, c['error']))
-            continue
-        # In place, and the server's own bytes, read with O_DIRECT.
-        for way in ('', 'direct_'):
-            if not isinstance(c.get(way + 'integrity'), str) or way + 'rows' not in c:
-                raise Gap('%s: no integrity check (%sintegrity)' % (name, way))
-            # An I/O error is no answer about the data: a stop for memory causes it too.
-            tell = partial(a.ran, name) if c[way + 'integrity'] in SQLITE_IO else a.rule
-            tell(c[way + 'integrity'] == 'ok', '%s: %sintegrity_check says %s' % (name, way, c[way + 'integrity']))
-            tell(c[way + 'rows'] == 500, '%s: %srows %s of 500 rows' % (name, way, c[way + 'rows']))
+        a.part(from_server, a, name, 1, 'sqlite' if name == 'check' else None)
+        a.part(check_database, a, name)
+
+
+def check_database(a, name):
+    c = a.result(name, 'sqlite-check')
+    if 'integrity' not in c and c.get('error'):
+        a.ran(name, False, '%s: %s' % (name, c['error']))
+        return
+    # In place, and the server's own bytes, read with O_DIRECT.
+    for way in ('', 'direct_'):
+        if not isinstance(c.get(way + 'integrity'), str) or way + 'rows' not in c:
+            raise Gap('%s: no integrity check (%sintegrity)' % (name, way))
+        # An I/O error is no answer about the data: a stop for memory causes it too.
+        tell = partial(a.ran, name) if c[way + 'integrity'] in SQLITE_IO else a.rule
+        tell(c[way + 'integrity'] == 'ok', '%s: %sintegrity_check says %s' % (name, way, c[way + 'integrity']))
+        tell(c[way + 'rows'] == 500, '%s: %srows %s of 500 rows' % (name, way, c[way + 'rows']))
 
 
 PROBES = ('write-open-file', 'create', 'list', 'open-below', 'write-new')
+REFUSALS = {'EIO', 'ESTALE'}  # what a server without authority answers
+
+
+def writer_error(a):
+    """The writer's error came from the loss of authority: not before it, and it is a
+    refusal. Any other one is a failure of the server."""
+    w = a.result('acks', 'acks')
+    errors = w.get('errors') or []
+    a.ran('acks', set(errors) <= REFUSALS, 'the writer ended with %s' % ' '.join(errors))
+    if errors and (a.obj('attempt.json').get('planned') or {}).get('at') == 0:
+        a.ran('acks', False, 'the writer ended with %s before the authority was ended' % ' '.join(errors))
+    elif errors:
+        a.ran('acks', number(w, 'error_at', 1, 2**40, 'time of the first error') >= action_span(a)[0], 'the first error came before the authority was gone')
 
 
 def authority_ended(a):
@@ -755,12 +786,12 @@ def authority_ended(a):
     late = [i for i, (begin, _) in enumerate(times) if begin >= last]
     a.rule(not late, '%d writes that began after the authority was gone were acknowledged, first %s' % (len(late), late[:1]))
     a.need(times and times[0][1] <= first, 'no acknowledged write before the authority was gone')
-    a.need(error_at >= first, 'the first error came before the authority was gone')
     a.need(not times or error_at >= times[-1][1], 'the first error came before the last acknowledged write')
 
 
 def g10(a):
     a.part(check_acks, a, 'acks', 'check', False)
+    a.part(writer_error, a)
     a.part(authority_ended, a)
     a.part(check_below, a)
     a.part(clean_stop, a, 'dead.txt')  # the daemon whose authority had ended
@@ -771,10 +802,12 @@ def g10(a):
     for name, seen in probes.items():
         good = [s for s in seen if s == 'ok']
         a.rule(not good, '%s worked %d times without the server\'s authority' % (name, len(good)))
-        a.need(set(seen) <= {'ok', 'EIO', 'ESTALE'}, '%s ended with %s' % (name, sorted(set(seen))))
+        a.ran('acks', set(seen) <= {'ok'} | REFUSALS, '%s ended with %s' % (name, sorted(set(seen))))
     a.need(w.get('errors') == ['EIO'], 'the writer ended with %s, not EIO' % w.get('errors'))
     c = a.result('check', 'acks-check')
-    a.rule(c.get('probe_files') == [], 'files of the probes are in the volume: %s' % c.get('probe_files'))
+    if 'probe_files' not in c:  # check_acks names its error
+        raise Gap('check: the files of the probes were not looked for')
+    a.rule(c['probe_files'] == [], 'files of the probes are in the volume: %s' % c['probe_files'])
 
 
 def check_below(a):

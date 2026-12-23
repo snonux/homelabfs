@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -153,6 +154,24 @@ class NamesAndFill(Local):
         a = self.judged('G4', 'names', names=names, fresh=fresh)
         self.assertRegex(' '.join(a.fails), '1 of 1300 names missing')
 
+    def test_a_volume_that_breaks(self):
+        """Any error but ENOSPC, although all that was made is there."""
+        real = gc.fill_one
+        for kind in ('objects', 'payload', 'journal'):
+            with self.subTest(kind=kind):
+                def one(a, k, n):
+                    if n == 5:
+                        raise OSError(errno.EIO, 'broken')
+                    real(a, k, n)
+                shutil.rmtree(self.vol)
+                self.vol.mkdir()
+                with mock.patch.object(gc, 'fill_one', one):
+                    rc, fill = self.run_gate('fill', '--kind', kind)
+                self.assertEqual(rc, 1, fill)
+                shutil.rmtree(self.root / 'G4', True)
+                a = self.judged('G4', kind, fill=fill, check='')
+                self.assertRegex(' '.join(a.fails), 'fill ended with EIO')
+
     def full(self, kind, limit):
         real, made = gc.fill_one, [0]
 
@@ -216,6 +235,24 @@ class NamesAndFill(Local):
         self.assertEqual(a.verdict(), ev.FAIL)
 
 
+class Locks(Local):
+    def test_the_first_process_cannot_unlock(self):
+        """It is a fork: its error is a second RESULT in the same log. (If it cannot
+        lock, the second one waits for it until the watchdog acts: a FAIL.)"""
+        code = ('import importlib.util, os, sys\n'
+                's = importlib.util.spec_from_file_location("c", sys.argv[1]); c = importlib.util.module_from_spec(s); s.loader.exec_module(c)\n'
+                'c.REQUIRE_MOUNT, me, real = None, os.getpid(), c.fcntl.flock\n'
+                'def flock(fd, how):\n'
+                '    if how == c.fcntl.LOCK_UN and os.getpid() != me: raise OSError(5, "broken")\n'
+                '    return real(fd, how)\n'
+                'c.fcntl.flock = flock\n'
+                'sys.exit(c.main(["locks", "--dir", sys.argv[2]]))\n')
+        p = subprocess.run([sys.executable, '-B', '-c', code, str(HERE / 'nfs7-client.py'), str(self.vol)], text=True, capture_output=True, timeout=60)
+        self.assertEqual(p.stdout.count('RESULT'), 2, p.stdout + p.stderr)
+        a = self.judged('G6', 'locks', locks=p.stdout)
+        self.assertRegex(' '.join(a.fails), 'locks failed: EIO')
+
+
 class Sqlite(Local):
     def test_paced_then_checked(self):
         rc, wrote = self.run_gate('sqlite-paced')
@@ -254,6 +291,11 @@ class Sqlite(Local):
         self.assertRegex(' '.join(a.fails), 'disk I/O error')
 
 
+class Owners(unittest.TestCase):
+    def test_the_two_programs_have_one_rule(self):
+        self.assertEqual({k: (v['uid'], v['gid'], v['mode']) for k, v in gc.OWNERS.items()}, ev.OWNERS)
+
+
 @unittest.skipUnless(os.geteuid() == 0, 'needs root: other users are made with setuid')
 class Ids(Local):
     def setUp(self):
@@ -278,9 +320,6 @@ class Ids(Local):
             rc, ids = self.run_gate('ids')
         self.assertEqual(rc, 0, ids)
         self.assertPass(self.judged('G2', 'ids', ids=ids))
-
-    def test_the_two_programs_have_one_rule(self):
-        self.assertEqual({k: (v['uid'], v['gid'], v['mode']) for k, v in gc.OWNERS.items()}, ev.OWNERS)
 
     def test_the_creators_group_is_wrong_without_setgid(self):
         """The rule of this local Linux directory, which is not the service's."""

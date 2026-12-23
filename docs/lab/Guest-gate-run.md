@@ -33,8 +33,8 @@
 | R | The r8 window's W6, W7 and W8 passed and W9 passed: Rocky's private NIC, the switch `hfsnfs`, `nfs-utils`, the LAN pin and the NetworkManager drop-in stay; jail, connection and nftables table are gone |
 | R | Every placeholder is set as [below](#placeholders), and the change was reviewed |
 | R | `homelabfs` and `guestgate-mount` are built from the reviewed commit (`HOMELABFS_COMMIT`), `homelabfs` has the reviewed hash (`HOMELABFS_SHA256`); all tools have the hash in the reviewed plan |
-| | That commit is on main and contains 2c5 (not merged on 2026-12-23) and this task, tb5, which brings `guestgate-mount`. vb5, 1c5, yb5, xb5 and bb5 are in main |
-| | The tools are those of main with bc5 (`origin/bc5-dry-run`; the fix of its review's blocking point is `70e6aca7`, not reviewed yet). Plan only after it is merged: it changes the hash of five `nfs7-*` tools. Their own dry runs then end `RESULT DRY RUN ACTION: nothing was done` with exit 0; the last line and exit 3 of `guestgate.sh` stay |
+| | That commit is on main. Main has 2c5, vb5, 1c5, yb5, xb5, bb5 and tb5 up to `458516c3` (`d269b1b7`, 2026-12-23); the rest of `b55-gate-prep` (G4's windows, errors of the server) is merged too |
+| | The tools are those of main with bc5 (`origin/bc5-dry-run`, not merged on 2026-12-23). Plan only after it is merged: it changes the hash of five `nfs7-*` tools. Their own dry runs then end `RESULT DRY RUN ACTION: nothing was done` with exit 0; the last line and exit 3 of `guestgate.sh` stay |
 | | pc5 is merged too: `pin-check` of `nfs7-rocky.sh` fails while Rocky has a zombie process (found by the rehearsal of 1ec3769c). It then counts as pinned, and `prepare`, `run` and `cleanup` refuse |
 | R | G1 passed with this binary in this run, before any other gate |
 | C | Rocky runs, on kernel `KERNEL`, SELinux enforcing; the three guests, `freebsd` and every foreign VM are stopped; only Rocky has a vmm context |
@@ -239,11 +239,12 @@ Linux client, with the daemon of `1ec3769c` (2c5 with main): 17 steps PASS;
 
 - `cleanup-pinned`: `pin-check` and zombie processes (pc5).
 - `G4-objects`: 2,867 files were below the evaluator's old minimum of 3,000. The volume
-  itself did what it must. The window is computed now (Guest-gate, "where a full volume
-  stops").
+  itself did what it must. `G4-payload` ended after 64 files and `G4-journal` after 52
+  rounds. The windows are computed now (Guest-gate, "where a full volume stops").
 
-Since then G4 also removes a file in the full volume before the restart. Both are **not**
-rehearsed yet; that is due once pc5 and bc5 are merged. The rehearsal does not cover:
+Since then G4 also removes a file in the full volume before the restart, and an error of
+the server is a FAIL in every workload. Both are **not** rehearsed yet. The rehearsal does
+not cover:
 
 - G8 `clean` and `killed`: `internal/nodemount` mounts hard. Run its own test instead:
   `sudo HFS_NODEMOUNT_NFS=1 go test -run '^TestRealNFSMount$' -v ./internal/nodemount`.
