@@ -184,7 +184,7 @@ func TestRetentionAnchorBound(t *testing.T) {
 // instance bound: the remnant's seal still counts (B3).
 func TestRetentionRemnantCountsAgainstInstanceBound(t *testing.T) {
 	limit := gcLimits
-	limit.Instances = 4
+	limit.Instances = 10 // frame 13 fits before the held-back room only without the remnant
 	f := newGCFixtureLimits(t, 11, 3, limit)
 	f.disk.allow.Store(1)
 	f.disk.failUnlink.Store(true)
@@ -202,8 +202,7 @@ func TestRetentionRemnantCountsAgainstInstanceBound(t *testing.T) {
 	openGCSourceLimits(t, f.disk, limit)
 	f.disk.failUnlink.Store(false)
 	waitGC(t, n, func(o RetentionObservation) bool { return o.Trims == 1 && !f.src.Remnant() })
-	// The one free instance is the release frames' (ReserveRelease) until the
-	// next prefix goes.
+	f.write(1)
 	f.leases.set(func(l *gcLeases) { l.cover = 6 })
 	waitGC(t, n, func(o RetentionObservation) bool { return o.Trims == 2 })
 	f.write(1)

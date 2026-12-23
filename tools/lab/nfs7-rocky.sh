@@ -62,7 +62,12 @@
 #                  holds, 0 when not; with --apply it also writes the
 #                  marker /var/tmp/hfs-nfs7-PINNED (naming the run and the
 #                  mounts) and removes this run's marker once released; any read failure is exit 2 (callers treat it as
-#                  pinned)
+#                  pinned), and names the PID and why. A zombie (State Z
+#                  or X) holds no mount namespace; one whose main thread
+#                  ended while another lives: its live threads' tables
+#                  count (task pc5)
+#
+# A passing dry run ends "RESULT DRY RUN ACTION: nothing was done", exit 0.
 #
 # Journal: /var/tmp/hfs-nfs7-keep/RUN/rocky.journal, "intent STEP" before
 # and "result STEP rc=N" after each apply, so rollback can resume an apply
@@ -136,25 +141,75 @@ parse() {
 	JOURNAL=$KEEP/rocky.journal
 }
 
-# pin_mounts: "ns pid mountpoint source" for every NFS mount from F3 seen in
-# any process's mountinfo, one line per namespace and mount point, and
-# "UNREADABLE pid" for a mountinfo that exists but cannot be read.
-pin_mounts() {
-	local dir pid ns
-	compgen -G "$PROC/[0-9]*/mountinfo" >/dev/null || return 2
-	for dir in "$PROC"/[0-9]*; do
-		pid=${dir##*/}
-		[ -e "$dir/mountinfo" ] || continue # the process is gone
-		if [ ! -f "$dir/mountinfo" ] || [ ! -r "$dir/mountinfo" ]; then
-			echo "UNREADABLE $pid"
-			continue
-		fi
-		ns=$(readlink "$dir/ns/mnt" 2>/dev/null) || ns='?'
-		awk -v ns="$ns" -v pid="$pid" -v src="$F3:" '{
+# proc_state DIR: the State letter in DIR/status (of a process or a thread),
+# empty when it cannot be read.
+proc_state() { awk '$1 == "State:" { print $2; exit }' "$1/status" 2>/dev/null || true; }
+
+# mounts_in DIR LABEL: "ns LABEL mountpoint source" for every NFS mount from
+# F3 in DIR/mountinfo; on a failed read status 1, and REASON says why.
+mounts_in() {
+	local f=$1/mountinfo ns
+	REASON=
+	if [ ! -f "$f" ]; then
+		REASON='not a regular file'
+	elif [ ! -r "$f" ]; then
+		REASON='not readable'
+	else
+		ns=$(readlink "$1/ns/mnt" 2>/dev/null) || ns='?'
+		awk -v ns="$ns" -v pid="$2" -v src="$F3:" '{
 			for (i = 1; i <= NF; i++) if ($i == "-") break
 			if ($(i+1) ~ /^nfs4?$/ && index($(i+2), src) == 1) print ns, pid, $5, $(i+2)
-		}' "$dir/mountinfo" 2>/dev/null || { [ -e "$dir" ] || continue; echo "UNREADABLE $pid"; }
-	done | sort -u -k1,1 -k3,3
+		}' "$f" 2>"$TMP/pin.err" && return 0
+		REASON=$(tail -n 1 "$TMP/pin.err" 2>/dev/null) || REASON=
+		REASON=${REASON##*: }
+		REASON=${REASON:-read failed}
+	fi
+	return 1
+}
+
+# pin_one DIR LABEL process|thread (task pc5): the mounts of one process or
+# thread. A zombie or dead one (State Z or X) holds no mount namespace, and a
+# zombie's mountinfo exists, passes -r and gives EINVAL; but a process whose
+# main thread ended while another thread lives shows Z too, so for a process
+# the tables of its live threads count (label PID/TID). Read the state again
+# after a failed read: it may have become a zombie or ended in between. Any
+# other failure is "UNREADABLE LABEL: reason (state S)": fail closed.
+pin_one() {
+	local dir=$1 label=$2 kind=$3 st
+	st=$(proc_state "$dir")
+	case $st in Z | X) [ "$kind" = thread ] || pin_threads "$dir" "$label"; return 0 ;; esac
+	[ -e "$dir/mountinfo" ] || return 0 # it ended
+	mounts_in "$dir" "$label" && return 0
+	[ -e "$dir/mountinfo" ] || return 0
+	st=$(proc_state "$dir")
+	case $st in Z | X) [ "$kind" = thread ] || pin_threads "$dir" "$label"; return 0 ;; esac
+	[ -e "$dir/mountinfo" ] || return 0
+	echo "UNREADABLE $label: $REASON (state ${st:-unknown})"
+}
+
+# pin_threads DIR PID: the threads of a process whose main thread ended.
+pin_threads() {
+	local t
+	if [ ! -d "$1/task" ]; then
+		[ -e "$1" ] || return 0
+		echo "UNREADABLE $2: its main thread ended and $1/task cannot be read (state Z)"
+		return 0
+	fi
+	for t in "$1"/task/[0-9]*; do
+		[ -e "$t" ] || continue
+		pin_one "$t" "$2/${t##*/}" thread
+	done
+}
+
+# pin_mounts: "ns pid mountpoint source" for every NFS mount from F3 seen in
+# any process's (or live thread's) mountinfo, one line per namespace and
+# mount point, after an "UNREADABLE ..." line for each that cannot be read.
+pin_mounts() {
+	local all dir
+	compgen -G "$PROC/[0-9]*/mountinfo" >/dev/null || return 2
+	all=$(for dir in "$PROC"/[0-9]*; do pin_one "$dir" "${dir##*/}" process; done)
+	grep '^UNREADABLE ' <<<"$all" || true
+	{ grep -v '^UNREADABLE ' <<<"$all" || true; } | sed '/^$/d' | sort -u -k1,1 -k3,3
 }
 
 # pin_check: 0 not pinned, 3 pinned, 2 cannot tell (fail closed). With a
@@ -162,11 +217,14 @@ pin_mounts() {
 pin_check() {
 	local mounts rc=0
 	mounts=$(pin_mounts) || rc=$?
-	# A mountinfo that exists but cannot be read (the process did not just
-	# exit) may hide a mount: fail closed.
-	if grep -q '^UNREADABLE ' <<<"$mounts"; then rc=2; fi
 	if [ "$rc" != 0 ]; then
 		say "PIN-CHECK FAILED: no readable $PROC/PID/mountinfo; treat as pinned"
+		return 2
+	fi
+	# A table that cannot be read, of a process or thread that lives, may
+	# hide a mount: fail closed, and name each with its reason.
+	if grep -q '^UNREADABLE ' <<<"$mounts"; then
+		sed -n 's/^UNREADABLE \(.*\)$/PIN-CHECK FAILED: cannot read the mount table of \1; treat as pinned/p' <<<"$mounts"
 		return 2
 	fi
 	if [ -n "$mounts" ]; then
@@ -692,6 +750,16 @@ main() {
 	boot-check) boot_check ;;
 	*) usage ;;
 	esac
+	dry_run_end $?
+}
+
+# dry_run_end RC (task pc5, as bc5 gave the other tools): a dry run that
+# passed ends with its own line, never the PASS line of an apply; status,
+# pin-check, lan-check and boot-check only read. Returns RC.
+dry_run_end() {
+	case $ACTION in status | pin-check | lan-check | boot-check) return "$1" ;; esac
+	[ "$1" != 0 ] || [ "$APPLY" = 1 ] || say "RESULT DRY RUN $ACTION: nothing was done"
+	return "$1"
 }
 
 main "$@"

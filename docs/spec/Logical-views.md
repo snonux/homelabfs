@@ -49,6 +49,19 @@ invalidation, zero TTL, timeout, disconnected session or model result supplies
 those physical facts. Open handles preserve object home and granted access
 through chmod, rename and unlink; a serving-generation mismatch is stale.
 
+One transaction reservation (`ReserveTransaction`, W7) replaces the one-slot
+Stage/Select/Publish path for an all-origin rename or link. It excludes every
+other transaction and recovery export, projects at most one operation per home,
+shuts the reader gate, and publishes all homes at the protected COMPLETE's cut
+after the external verifier accepts the exact evidence. Publication and discard
+reopen the gate; the reservation itself lasts until `Release`, once `TxnResult`
+is protected. A view serves either the ordinary path or one transaction chain:
+`ClaimTransactionOrder` is needed before the first reservation, is refused after
+any ordinary slot, survives recovery export and makes `Stage` refuse every
+ordinary candidate from then on. The chain also uses slots this view never sees
+(sessions, claims, results), so the slot behind the visible cut is not free. One
+sequencer for both paths is a later slice. See the [W7 addendum](Transactions/03-sn20-schemas-sn23-phases.md#filesystem-service-w7-addendum).
+
 Per-origin received/durable positions, selected cut, visible cut, backing
 installation and backing durability remain distinct. Neither receipt nor source
 progress selects a candidate, and neither backing mark changes visible RAM.

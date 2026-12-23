@@ -162,12 +162,21 @@ are further keys allowed only with `all_origin:true` and read only by
     was written. No barrier works until the next install, the same authority
     included, and that needs room: a trim, or a new epoch.
   - *B answers nothing useful.* A logs only that B did not store or returned no
-    item. The cause is in B's log, as `snapshot records, as the owner partner`,
-    once until the operation works again.
+    item. The cause is in B's log, as `snapshot records, as the owner partner
+    (fetch|store|decide)`: once, then hourly while it lasts, and at most four
+    such lines an hour for each operation. `suppressed_before` counts the failures
+    not logged since the last line. `replication-serve fault ended` follows
+    when the operation works again.
   - *Turning it off.* The sequencer A first. No snapshot pins are held then.
   - *No way back.* Once a node has written a record of kind 24 to 26 into its
     stream, a version without these kinds cannot read that stream. That node
-    cannot go back to one, with or without the key.
+    cannot go back to one, with or without the key. A version before ab5 also
+    refuses, with the key, a `snapshot-records.log` that ab5 wrote to, and ab5
+    writes to it as soon as a pair serves.
+- `all_origin_snapshot_signer` (64 lowercase hex digits, needs
+  `all_origin_snapshot_holder`): the Ed25519 public key of the recovery-set
+  seals. Without it `backup-release` refuses every REPLACE
+  ([ab5](Backup-policy.md#backup-ownership-and-release-record-kind-26)).
 
 The NFS front-end keys (task `855`, NFS5) are off by default, read only by
 `nfs-serve` and refused together with `all_origin`; `serve` and `mount`
@@ -210,8 +219,12 @@ All fields but `guest_vm` are required:
 - `guest_vm` (optional, FreeBSD on amd64 only): bhyve's name of the VM that is `worker`.
   The daemon then [observes its process](CSI-records.md#the-guests-vm-process-xb5), so
   that a guest reboot frees the old stage. It must run outside a jail and see root's
-  processes. **Refused at the start until task `cc5` is done**: the wrong VM's name would
-  free the stage of a guest that runs, and nothing proves the name.
+  processes, and `nfs_client` must be IPv4 on a bridge of this host. Every `Stage` needs the
+  [proof](CSI-records.md#the-named-vm-is-the-nfs-client-cc5) that this VM is `nfs_client`.
+  It cannot see a duplicate or shared address, proxy ARP, NAT or a clone: the operator
+  [makes sure](CSI-records.md#when-the-named-vm-is-proved-wrongly) that there is none.
+  **Refused at the start** until that proof is released: a wrong VM's name would free the
+  stage of a guest that runs.
 
 Missing or foreign records, bad files or a taken export port refuse the start. An
 unreachable etcd does not: a recorded stage answers `NFS3ERR_JUKEBOX` until its claim
@@ -238,7 +251,13 @@ symlink, FIFO or directory) of at most 1 MiB holding exactly one canonical
 configuration names no cluster, and a node start refuses an authority of
 another cluster; task 135), admit `node_id` and name `volume_id`. It writes `all_origin_authority` once:
 an existing file there is refused and left untouched (replacing an installed
-authority is the R17/R19 transition, not implemented). The file is written
+authority is the R17/R19 transition, not implemented). **Every new pair of
+sequencer and owner partner needs a higher volume epoch than any authority
+before it**, also when only a daemon of the pair restarted. The installer sees
+one file and cannot check this. With `all_origin_snapshot_holder` a node of the
+earlier pair refuses the reused epoch: A admits nothing, and that node logs
+`needs an authority with a higher epoch`
+([why](Backup-policy/04-how-a-set-ends.md#how-a-set-ends)). The file is written
 private (0600, synced) under a temporary name, linked into place without
 replacing anything, and read back through the startup loader; it prints the
 installed path and the authority hash as JSON. A crash between linking and
@@ -246,6 +265,18 @@ removing the temporary name leaves a `.authority-install-*` file next to
 `all_origin_authority` and the authority file with two links, which startup
 refuses (fail closed); both names stay for inspection, and the operator
 removes the temporary name after checking it.
+
+`homelabfs snapshot COMMAND --config FILE --set UUID` (ab5) sends one
+[barrier operation](Backup-policy.md#admin-barrier-operations) to the
+`replication-serve` socket of that node, which must be the sequencer, and
+prints the barrier's state as JSON. `barrier` also takes `--closure`,
+`--allowlist FILE`, `--plan-sha256`, `--expected-authority-sha256` and
+optional `--gate-ms`, `--cut-ms`, `--hold-ms`; `hold-ack` takes `--ack FILE`;
+`release` takes `--abort` and then fails unless the set is `ABORTED`; `status`
+nothing more. No command waits. `rollback-preview` takes only `--config` and
+[always fails today](Backup-policy/03-stale-clients-restore-sn09-sn10.md#rollback-preview-today),
+naming what a preview still lacks. There is no client for `backup-release`.
+
 Static normal-node membership and the durable node-lifetime API use a separate
 [static cluster configuration](Static-cluster.md); they are not wired into this
 disposable CLI profile.

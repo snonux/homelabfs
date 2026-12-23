@@ -160,7 +160,15 @@ type statCall struct {
 // Open loads the records and finds the children of an earlier driver process.
 // It changes no mount.
 func Open(c Config) (*Manager, error) {
-	return open(c, hostSystem(), nil)
+	sys := hostSystem()
+	if testOptions != nil { // PrivateNamespaceForTest: the private namespace is the point there
+		sys.placement = func() error { return nil }
+	}
+	m, err := open(c, sys, nil)
+	if err == nil && testOptions != nil {
+		m.opts = testOptions
+	}
+	return m, err
 }
 
 func open(c Config, sys system, run runner) (_ *Manager, err error) {

@@ -341,6 +341,11 @@ func (h *host) run() *host {
 	if err != nil {
 		h.t.Fatal(err)
 	}
+	return h.runOn(l)
+}
+
+func (h *host) runOn(l net.Listener) *host {
+	h.t.Helper()
 	h.addr = l.Addr().String()
 	ctx, cancel := context.WithCancel(context.Background())
 	h.stop = cancel

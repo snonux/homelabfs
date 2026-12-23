@@ -259,7 +259,7 @@ func TestDeadlineDoesNotKillTheChild(t *testing.T) {
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "marker")
 	script := filepath.Join(dir, "umount")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nsleep 1\necho \"$#:$1\" >> "+marker+"\n"), 0o700); err != nil {
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nsleep 1\necho \"$#:$*\" >> "+marker+"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	r := &rig{fakeKernel: k, dir: filepath.Join(dir, "state")}
@@ -274,7 +274,7 @@ func TestDeadlineDoesNotKillTheChild(t *testing.T) {
 	_, err := r.m.Unmount(ctx, stagePath, stageID(1))
 	wantReason(t, err, CodeDeadline, "umount-running")
 	ends(t, r.m.entries[stagePath].child)
-	if raw, err := os.ReadFile(marker); err != nil || string(raw) != "1:"+stagePath+"\n" {
+	if raw, err := os.ReadFile(marker); err != nil || string(raw) != "2:-i "+stagePath+"\n" {
 		t.Fatalf("%q, %v", raw, err)
 	}
 }

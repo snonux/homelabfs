@@ -186,9 +186,9 @@ What a view's export answers to volume calls:
 
 | State of the view at the host | Answer | Effect in the pod |
 |---|---|---|
-| Stage record current, for RW the claim held, ServingReady, and [no IO before](CSI-records.md#lost-claim-answers) in this daemon's life | Served | Normal |
+| Stage record current, for RW the claim held, ServingReady, and [no IO before](CSI-records.md#the-mark-fc5) because of the claim | Served | Normal |
 | Recovering, or the stage record or claim not verified yet after a restart | `NFS3ERR_JUKEBOX` | I/O waits, then continues |
-| Stage record retired, claim held by another worker, or no stage record at all | `NFS3ERR_IO` | Clear failure; a leftover mount can be unmounted, but if the claim was lost to another, [only by hand](CSI-records.md#lost-claim-answers) |
+| Stage record retired, claim held by another worker, or no stage record at all | `NFS3ERR_IO` | Clear failure; a leftover mount can be unmounted, but if the claim was lost to another, [only by hand](CSI-records.md#ending-a-refused-stage-fc5) |
 | Volume blocked for good | `NFS3ERR_IO` (`FinalRefusal`); a write admitted on a volume blocked by space gets `NFS3ERR_NOSPC` | The same; wins over JUKEBOX |
 
 The front end can answer so since task `pa5` (`internal/nfsfront/claim.go`), and
@@ -344,8 +344,8 @@ records from finding NFS1-F1 ([NFS3 result, section 4](../NFS3-result.md#4-nfs1-
 after a server restart a normal umount can answer `EBUSY` for a few seconds
 (seen: up to 3.4 s).
 
-1. **Only a normal umount.** Never `umount -f` or `-l`, `MNT_FORCE` or
-   `MNT_DETACH`, and no library helper that falls back to them. Never kill a
+1. **Only a normal umount**: `umount -i TARGET` ([why `-i`](CSI-driver.md#why-umount--i)).
+   Never `-f` or `-l`, `MNT_FORCE` or `MNT_DETACH`, and no library helper that falls back to them. Never kill a
    process to free a mount, and never end a mount namespace with a mount
    inside it.
 2. **Only against an answering export.** Before the first attempt the host
@@ -355,9 +355,8 @@ after a server restart a normal umount can answer `EBUSY` for a few seconds
 3. **Retry window.** If the first attempt answers `EBUSY` and the export
    authority has changed since the mount was made or since the last window
    (the server restarted), retry the same normal umount once a second for at
-   most **15 s from that first attempt**. There is one window per mount and
-   server restart. It is recorded durably, so neither a kubelet retry nor a
-   driver restart opens it again.
+   most **15 s from that first attempt**. There is one window per mount and server restart. It is
+   recorded durably, so neither a kubelet retry nor a driver restart opens it again.
 4. **No restart, no window.** `EBUSY` without a server restart means that
    something uses the mount: one attempt per CSI call.
 5. **After the window**, the call returns `INTERNAL` with reason
@@ -367,8 +366,8 @@ after a server restart a normal umount can answer `EBUSY` for a few seconds
    stays on record.
 6. **A umount that does not return** is not killed and not doubled. The call
    returns `DEADLINE_EXCEEDED` after 15 s, and later calls join the running
-   attempt. An unmount that waits for a running `mount` is on record first: that
-   generation then only ends, and staging or publishing it again is `UNAVAILABLE`.
+   attempt. An unmount that waits for a running `mount` or for the host (rule 2) is on record first: that generation
+   then only ends (`UNAVAILABLE` if asked for). A repeated stage or publish ends it first and gets a new one.
    One that times out behind another call (`call-running`) leaves no record.
 7. **Record every wait**: volume, view, `s`, number of attempts, seconds from
    the first attempt to the end of the umount (the target is free) or to
@@ -388,7 +387,8 @@ the first attempt must work. The driver still retries then, because it cannot
 always know how the server stopped, but it reports such a wait as a defect
 (`umount-retry-after-clean-stop`), and an acceptance run fails on it. The 15 s
 allowance in G8 also has two open conditions (`hard` on Rocky 5.14, no data
-loss); if they fail, this section changes with G8.
+loss); if they fail, this section changes with G8. G8 is measured with the driver's own `umount -i`:
+the helper of a plain `umount` waits 10 s first behind the filter rules, and that hides an `EBUSY`.
 
 `NodeUnstageVolume` order: normal umount (done already if nothing is mounted), the
 [mount-namespace and superblock check](#proof-that-a-view-is-gone), then
@@ -438,29 +438,30 @@ The [P2 client](../Canary-volumes.md#views-and-complete-placement-constraints)
 needs six views over four UUIDs, with RO views nested over reserved mountpoints
 under `/media`. Each view is its own static PV and its own NFS mount.
 Kubernetes starts no container until every volume of the pod is published, so:
-
-- A pod starts only when every required view is ServingReady **at its own
-  colocated host**. A member that is not ready leaves the pod in
-  `ContainerCreating`; no container sees an empty underlying mountpoint.
+- A pod starts only when every required view is ServingReady **at its own colocated host**. A member that is
+  not ready leaves the pod in `ContainerCreating`; no container sees an empty underlying mountpoint.
 - Publication never requests ownership, so it cannot deadlock on a transfer.
-- **RWO claims can wait on each other.** Two pods that need the same two RWO
-  volumes on two workers may each hold one. A call never waits while holding
-  a lock or a host resource; it returns `UNAVAILABLE`. The claims are not
-  taken away. The pods stay in `ContainerCreating` until one is deleted, and
-  its normal unstage releases the claim.
+- **RWO claims can wait on each other.** Two pods that need the same two RWO volumes on two workers may each hold
+  one. A call never waits while holding a lock or a host resource; it returns `UNAVAILABLE`. The claims are not taken
+  away. The pods stay in `ContainerCreating` until one is deleted, and its normal unstage releases the claim.
 - Nothing implies a cross-volume transaction or a shared failover epoch.
-- Nested mountpoints are reserved directories inside the parent view, created
-  by the fixture, mode 0555, owned by root, and listed in the parent PV's
-  attributes. A missing one refuses the parent's publication. Not built: the
-  driver refuses every PV attribute.
+- Nested mountpoints are reserved directories inside the parent view, created by the fixture, mode 0555, owned by root,
+  and listed in the parent PV's attributes. A missing one refuses the parent's publication. Not built: the driver
+  refuses every PV attribute.
 
-P2 is blocked today on two counts: it needs RO and subtree views, which the
-daemon does not serve yet (D8), and
-its `player-music` and `player-sync` read UUIDs that P1 and P3 write (D7).
+**A driver that knows several host APIs (`lc5`, off by default).** A daemon serves one volume and has its own host API.
+In place of `--host-api`, `homelabfs-csi node` takes a list with one API for each volume ([form](CSI-deployment.md#several-volumes-on-one-worker)):
+- **The volume alone chooses the API.** One not in the list is `NOT_FOUND` (`view-not-allowed`), and no API is asked.
+  A volume or API that is there twice stops the start: nothing is guessed.
+- **Each API is checked by itself**: its own credentials, without a fallback, and exports only at its own address. All
+  are at the host's one address, for which every new mount checks the guest's filter.
+- **Silence belongs to one API.** Its volume's calls fail. A call for another volume can lose up to 5 s to a
+  [later look](CSI-driver.md#interrupted-calls) at slow or silent APIs, all together once a minute (up to 1 s is not counted).
 
-Dependent sets need no common owner ([Volumes](Volumes.md#proposed-initial-sharing-policy-and-the-five-patterns)).
-Under all-origin, colocating their preferred owners is a locality choice, not a
-publication precondition (D3).
+With one `--host-api` nothing changes: a second volume is `NOT_FOUND`, so no pod can have two. P2 also needs RO and subtree
+views, which the daemon does not serve yet (D8), and its `player-music` and `player-sync` read UUIDs that P1 and P3 write (D7).
+Dependent sets need no common owner ([Volumes](Volumes.md#proposed-initial-sharing-policy-and-the-five-patterns)). Under
+all-origin, colocating their preferred owners is a locality choice, not a publication precondition (D3).
 
 ## RWO exclusivity and the old guest
 
@@ -519,17 +520,17 @@ what the node service must do: [CSI host publication API](CSI-host-api.md) (task
 |---|---|---|
 | K01 pod crash | The containers | The bind mount stays; repeated calls are idempotent. No host or cluster action |
 | K01 driver pod crash | The node service | Mounts stay (root namespace). It reloads its records, compares them with `mountinfo`, and joins or finishes interrupted steps. An umount window is not renewed |
-| K01 HomelabFS daemon crash | The server; no mount | The [supervisor](CSI-supervisor.md) answers `NFS3ERR_IO` until an operator brings the daemon back (SIGHUP). The guest drops unwritten pages and reports the error; data answered by `fsync` survives (G3). Then as for a planned restart. If the volume cannot serve again, that answer stays, and pods are restarted after a normal unmount |
+| K01 HomelabFS daemon crash | The server; no mount | The [supervisor](CSI-supervisor.md) answers `NFS3ERR_IO` until an operator brings the daemon back (SIGHUP). The guest drops unwritten pages and reports the error; data answered by `fsync` survives (G3). Then as for a planned restart. Until then stage and publish are `UNAVAILABLE`; unpublish and unstage work by a normal unmount, because the supervisor has a [host API of its own](CSI-supervisor.md#the-host-api-while-it-refuses). Without usable records it has none, and pods stay in `Terminating` ([open](CSI-supervisor.md#open)) |
 | K01 HomelabFS planned daemon restart | The server; no mount | The hard mounts wait and get no `NFS3ERR_IO`. The daemon restarts through RECOVERING, answers JUKEBOX, re-adopts the records, then serves. No remount, no pod restart, no promotion. This rests on G8 |
 | K01 Rocky guest or bhyve crash | All mounts and caches in that guest; unsynced data is lost, as in any crash | After boot the same worker may stage again under a new boot ID and `s`, once ServingReady and once the host itself sees that the old VM process ended. The daemon is unaffected. The old `s` stays recorded as ended without proof, also after the new one is unstaged, and keeps blocking **another** worker wherever it conflicts (D7, RWO): a reboot claim is not [exclusion](Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot), and no approved proof of the old launch's end exists for Rocky (D5) |
 | K02 old pod survives a partition | Nothing | Only [cooperative release or a fence](#rwo-exclusivity-and-the-old-guest); otherwise blocked |
 | K03 repeated, interrupted or stale calls | — | [Generation rules](#generation-scoped-idempotent-publish-and-unpublish-k03) |
-| K04 NFS mount removed, or daemon stopped | Mount gone: an ordinary directory lies underneath. Daemon stopped: the mount stays and I/O waits | [Identity check](#steps-of-nodestagevolume) before each stage and publish and on the target; mismatch refuses. A bind mount keeps the NFS mount alive even if the staging path is unmounted. Matches gate G10 |
+| K04 NFS mount removed, or daemon stopped | Mount gone: an ordinary directory lies underneath. Daemon paused or hanging: the mount stays and I/O waits. Daemon gone: K01, I/O fails | [Identity check](#steps-of-nodestagevolume) before each stage and publish and on the target; mismatch refuses (`mount-gone`, `stacked-mounts`). The way back is a normal unpublish of every pod, unstage and stage. A bind mount keeps the NFS mount alive even if the staging path is unmounted. Matches gate G10 |
 | K05 several volumes, uneven readiness | — | [Multi-volume rules](#multi-volume-pods-k05-gv3-p2) |
 
-K01–K05 run only on isolated infrastructure under a reviewed plan
-([Deployment tests](../Deployment-tests.md#deployment-and-physical-host-acceptance)).
-None runs in the native three-guest matrix.
+K01–K05 run on hosts only on isolated infrastructure under a reviewed plan
+([Deployment tests](../Deployment-tests.md#deployment-and-physical-host-acceptance)), not in the native three-guest matrix.
+Off the lab, `tools/integration/csi-nfs.sh` runs all but the guest's reboot on one machine ([how](../Test-automation.md#local-nfs-runs-task-665)). It does not show: a cut link between worker and host (K02 kills the processes instead), a retry window that a driver restart does not renew, and a wait on a *hard* mount, except with `HFS_CSI_HARD=1` in a VM.
 
 ## Decisions
 
@@ -563,32 +564,32 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 - [Provisioning a claim](CSI-records.md#provisioning-a-claim-yb5) has a command;
   restoring a lost one has none. Certificates are files that a daemon restart rereads;
   who issues and renews them is open.
-- One daemon serves one volume, so each volume has its own API port and records.
-  D7 between two volumes does not arise; one API for a host with several does.
-- The [supervisor's open points](CSI-supervisor.md#open): no host API while it refuses,
-  and a daemon that hangs is not detected.
+- One daemon serves one volume, so each volume has its own API port and records. D7 between two
+  volumes does not arise. A driver can [know several APIs](#multi-volume-pods-k05-gv3-p2) (`lc5`).
+- The [supervisor's open points](CSI-supervisor.md#open): a daemon that hangs is only
+  reported.
 - A privileged process on the guest without a certificate can keep the 4
   handshake places busy and so delay new connections, not open ones. A pod's port
   can become a reserved one through source NAT, so the guest's filter rules stay the protection.
 - **The [observer of the guest's VM process](CSI-records.md#the-guests-vm-process-xb5)**
-  has never run on FreeBSD, and its key `guest_vm` is refused at the start until task `cc5` is done. The backend ends an old boot's stage
+  and the [proof](CSI-records.md#the-named-vm-is-the-nfs-client-cc5) that this VM is the NFS
+  client ran on f3 alone, never in a daemon; the key `guest_vm` is refused at the start. The backend ends an old boot's stage
   when it saw that process end, also for a `Stage` that was still running then, and
   finishes an `Unstage` that was already recorded (tested). Without `guest_vm`, a guest
   reboot blocks the volume, for its own worker too, until an operator acts.
 - Decided in `sa5`: a panic in a backend call stops publication until the daemon
   restarts, not the daemon: ending it would stop the data path of running pods.
   A failed record store does the same; in both cases the export keeps its state.
-- A way to remove an unproven stage from a claim after a fence, and to resolve a
-  claim that contradicts the host's records.
-- A nearly full record file: readoption, and so `Unpublish`, could fail; reserve space in `Publish`.
+- A way to remove an unproven stage from a claim after a fence, and to resolve a claim
+  that contradicts the host's records ([a refused stage](CSI-records.md#ending-a-refused-stage-fc5) has one).
+- A nearly full record file: readoption, and so `Unpublish`, could fail, and [the mark](CSI-records.md#the-mark-fc5) too (then JUKEBOX); reserve space in `Publish`.
 - **A late page can take about 30 s.** After a umount returned, Linux may leave
   a page dirtied through a mapping to its periodic writeback (measured: 28.8 s
   on 7.3.4). `NodeUnstageVolume` then answers `superblock-alive` and succeeds on
   a later call. Flushing before the umount would shorten this, but can block.
 - **Pod stop kills children.** A container runtime kills every process of a stopped
   pod, mount children too. So the driver runs [outside the pod's cgroup](CSI-deployment.md#the-node-service): designed, not tried on Rocky.
-- Retired node records are never deleted; a retention rule is needed before
-  long use.
+- Retired node records are never deleted; a retention rule is needed before long use.
 - For the driver: the [image](CSI-deployment.md#what-the-command-must-provide) that the
   manifests name.
 - NFS6 (`955`) measured about 1 s of staleness on one host, not between two
