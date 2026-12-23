@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	iofs "io/fs"
+	"log/slog"
 	"net/netip"
 	"strings"
 	"testing"
@@ -98,11 +99,13 @@ func (f killFile) Sync(ctx context.Context) error {
 
 // fakeLaunches is the host's view of the guest's VM process.
 type fakeLaunches struct {
-	now    string
-	over   map[string]bool
-	err    error
-	during func() // runs once, after Current answered
-	looked func() // runs at every Ended
+	now  string
+	over map[string]bool
+	// foreign are launches of a VM that is not observed now.
+	foreign map[string]bool
+	err     error
+	during  func() // runs once, after Current answered
+	looked  func() // runs at every Ended
 }
 
 func (f *fakeLaunches) Current(context.Context) (string, error) {
@@ -120,6 +123,8 @@ func (f *fakeLaunches) Ended(_ context.Context, l string) (bool, error) {
 	return f.over[l], f.err
 }
 
+func (f *fakeLaunches) Mine(l string) bool { return !f.foreign[l] }
+
 // reboot ends the current process and starts the next.
 func (f *fakeLaunches) reboot() { f.over[f.now] = true; f.now += "+" }
 
@@ -136,6 +141,7 @@ type host struct {
 	drop      func(context.Context) error
 	killBoots bool  // the kill's steps count the file of guest boots too
 	bootsErr  error // of the last start
+	log       *slog.Logger
 
 	*Backend
 	auth *nfsfront.Authority
@@ -165,7 +171,7 @@ func (h *host) config(records *csirecord.Store) Config {
 	}
 	var boots *Boots
 	boots, h.bootsErr = OpenBoots(h.t.Context(), disk)
-	return Config{Boots: boots, Volume: volA, View: testView, Worker: "r0", Closure: strings.Repeat("ab", 32), Records: records, Claims: h.claims, Gate: h.gate, Authority: h.auth,
+	return Config{Boots: boots, Log: h.log, Volume: volA, View: testView, Worker: "r0", Closure: strings.Repeat("ab", 32), Records: records, Claims: h.claims, Gate: h.gate, Authority: h.auth,
 		Drop: func(ctx context.Context) error {
 			if h.drop != nil {
 				return h.drop(ctx)

@@ -17,6 +17,9 @@ import (
 // name outlives the daemon (Boots). Both methods look now: a remembered answer could
 // end the stage of a guest that runs.
 type Launches interface {
+	// Mine reports that launch is one of the VM that is observed now. Another VM's
+	// says nothing about this guest: a boot that is tied to it counts as unknown.
+	Mine(launch string) bool
 	// Current names the VM process that runs now. No running process is an error.
 	Current(ctx context.Context) (string, error)
 	// Ended reports that the host saw that process end. Any doubt is an error.
@@ -25,8 +28,20 @@ type Launches interface {
 
 var errLaunch = &csihostapi.Error{Code: csihostapi.CodeUnavailable, Reason: "guest-launch-unknown"}
 
+// warnUnproven is the number of unproven stages in the claim from which each further
+// end of a guest is logged as a warning: at csirecord.MaxUnproven this worker cannot
+// stage the volume any more, and nothing removes an entry.
+const warnUnproven = 96
+
 // maxBoots bounds the remembered guest boots; the caller can invent any number.
 const maxBoots = 64
+
+// launchOf is the launch that boot is tied to. After guest_vm was changed, a tie to
+// the VM named before does not count, exactly like a lost file.
+func (b *Backend) launchOf(boot csirecord.ID) (launch string, known bool) {
+	launch, known = b.c.Boots.known[boot]
+	return launch, known && b.c.Launches.Mine(launch)
+}
 
 // enterBoot ties the caller's boot to the VM process that runs now, before
 // anything is recorded for it. A call that waited while the VM restarted is tied
@@ -35,7 +50,7 @@ func (b *Backend) enterBoot(ctx context.Context, boot csirecord.ID) error {
 	if b.c.Launches == nil {
 		return nil
 	}
-	launch, known := b.c.Boots.known[boot]
+	launch, known := b.launchOf(boot)
 	if known {
 		over, err := b.c.Launches.Ended(ctx, launch)
 		if err != nil {
@@ -66,7 +81,7 @@ func (b *Backend) endBoot(ctx context.Context) (over bool, err error) {
 	if !ok || b.c.Launches == nil {
 		return false, nil
 	}
-	launch, known := b.c.Boots.known[stage.Boot]
+	launch, known := b.launchOf(stage.Boot)
 	if !known {
 		return false, nil
 	}
@@ -78,13 +93,24 @@ func (b *Backend) endBoot(ctx context.Context) (over bool, err error) {
 	}
 	installed, _, _, _ := b.view()
 	ref := csirecord.StageRef{Volume: stage.Volume, View: stage.View, Boot: stage.Boot, Stage: stage.Generation}
-	err = b.c.Records.EndBoot(ctx, ref, installed, b.revoke)
+	err = b.c.Records.EndBoot(ctx, ref, installed, b.revokeAll)
 	if errors.Is(err, csirecord.ErrEnding) {
 		// The old boot's umount was proved and recorded: finish that instead.
-		err = b.c.Records.Unstage(ctx, ref, installed, b.revoke)
+		err = b.c.Records.Unstage(ctx, ref, installed, b.revokeAll)
 	}
 	b.ended()
+	if err == nil {
+		b.warnUnproven(ctx)
+	}
 	return true, err
+}
+
+// warnUnproven tells the operator in time that this worker loses the volume.
+func (b *Backend) warnUnproven(ctx context.Context) {
+	r, err := csirecord.ReadClaim(ctx, b.c.Claims, b.c.Volume)
+	if n := len(r.Claim.Unproven); err == nil && n >= warnUnproven {
+		b.c.Log.Warn("the claim collects stages without a proven end; at the limit no worker can stage this volume and no tool helps: move its data to a new volume before", "volume", b.c.Volume.String(), "unproven", n, "limit", csirecord.MaxUnproven)
+	}
 }
 
 // settle brings the export and the records together: after a start, after the

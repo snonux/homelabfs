@@ -55,7 +55,7 @@ func (m *machine) run(pid int, started time.Duration, title string) {
 func (m *machine) end(pid int) { delete(m.procs, pid); delete(m.titles, pid) }
 
 func newMachine() (*machine, *Observer) {
-	m := &machine{host: host{uuid: "11111111-2222-3333-4444-555555555555", boot: [16]byte{1}}, procs: map[int]process{}, titles: map[int]string{}}
+	m := &machine{host: host{uuid: "8a6c2f10-2222-4333-8444-555555555555", boot: [16]byte{1}}, procs: map[int]process{}, titles: map[int]string{}}
 	m.procs[0] = process{comm: "kernel"}
 	m.procs[1] = process{pid: 1, started: time.Second, comm: "init"}
 	m.run(500, 50*time.Second, "bhyve: other\x00")

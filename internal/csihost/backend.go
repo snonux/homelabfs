@@ -212,10 +212,20 @@ func (b *Backend) ready() error {
 	}
 }
 
-// revoke is the revocation of csirecord's Unstage and EndBoot.
-func (b *Backend) revoke(ctx context.Context) error {
+// revoke is the revocation of a guest's own Unstage.
+func (b *Backend) revoke(ctx context.Context) error { return b.revokeWith(ctx, b.c.Authority.Revoke) }
+
+// revokeAll is the revocation after the guest's process ended. The guest proved no
+// umount, so what it sent before can still wait on a connection that carried no call
+// yet, or in the accept queue, and must not be served under the next boot's stage.
+func (b *Backend) revokeAll(ctx context.Context) error {
+	return b.revokeWith(ctx, b.c.Authority.RevokeAll)
+}
+
+func (b *Backend) revokeWith(ctx context.Context, revoke func(context.Context) error) error {
 	b.c.Gate.set(nfsfront.ClaimRefused)
-	if err := b.c.Authority.Revoke(ctx); err != nil {
+	if err := revoke(ctx); err != nil {
+		b.c.Log.Warn("the export is not closed", "volume", b.c.Volume.String(), "error", err)
 		return &csihostapi.Error{Code: csihostapi.CodeUnavailable, Reason: "export-not-closed"}
 	}
 	if err := b.c.Drop(context.WithoutCancel(ctx)); err != nil {

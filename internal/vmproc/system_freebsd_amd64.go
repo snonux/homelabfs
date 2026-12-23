@@ -92,7 +92,9 @@ func boottime() (time.Duration, error) {
 // a hidden process looks exactly like one that ended.
 func visible() error {
 	want := map[string]uint32{"security.jail.jailed": 0}
-	if os.Geteuid() != 0 {
+	if os.Geteuid() == 0 {
+		want["security.bsd.suser_enabled"] = 1 // without it root sees like a user
+	} else {
 		want["security.bsd.see_other_uids"] = 1
 		want["security.bsd.see_other_gids"] = 1
 		want["security.bsd.see_jail_proc"] = 1

@@ -62,12 +62,20 @@ type Observer struct {
 	sys system
 }
 
-var validVM = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+var (
+	validVM = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	// helperName is what bhyve's Casper helpers put in place of a VM's name in their
+	// titles: "bhyve: system.pwd". They run no guest.
+	helperName = regexp.MustCompile(`^(system\..*|zygote|casper)$`)
+)
 
 // New makes an observer of the VM with that name, as bhyve(8) got it.
 func New(vm string) (*Observer, error) {
 	if !validVM.MatchString(vm) {
 		return nil, fmt.Errorf("vmproc: VM name %q", vm)
+	}
+	if helperName.MatchString(vm) {
+		return nil, fmt.Errorf("vmproc: %q is the name of a helper process of bhyve, not of a VM", vm)
 	}
 	sys, err := newSystem()
 	if err != nil {
@@ -79,25 +87,26 @@ func New(vm string) (*Observer, error) {
 // launch is what names a run. init is the start of PID 1: it must not change within
 // one boot of the host, or the start times are not what this package takes them for.
 type launch struct {
+	vm string
 	host
 	init    time.Duration
 	pid     int
 	started time.Duration
 }
 
-const launchFormat = "bhyve/1 %s %s %d %d %d"
+const launchFormat = "bhyve/1 %s %s %s %d %d %d"
 
 func (l launch) String() string {
-	return fmt.Sprintf(launchFormat, l.uuid, hex.EncodeToString(l.boot[:]), l.init, l.pid, l.started)
+	return fmt.Sprintf(launchFormat, l.vm, l.uuid, hex.EncodeToString(l.boot[:]), l.init, l.pid, l.started)
 }
 
 func parseLaunch(s string) (l launch, err error) {
 	var boot string
-	if _, err := fmt.Sscanf(s, launchFormat, &l.uuid, &boot, &l.init, &l.pid, &l.started); err != nil {
+	if _, err := fmt.Sscanf(s, launchFormat, &l.vm, &l.uuid, &boot, &l.init, &l.pid, &l.started); err != nil {
 		return l, fmt.Errorf("%w: launch %q", ErrUnclear, s)
 	}
 	raw, err := hex.DecodeString(boot)
-	if err != nil || copy(l.boot[:], raw) != len(l.boot) || l.String() != s || l.check() != nil || l.pid <= 1 || l.started <= 0 {
+	if err != nil || copy(l.boot[:], raw) != len(l.boot) || l.String() != s || !validVM.MatchString(l.vm) || l.check() != nil || l.pid <= 1 || l.started <= 0 {
 		return l, fmt.Errorf("%w: launch %q", ErrUnclear, s)
 	}
 	return l, nil
@@ -105,8 +114,24 @@ func parseLaunch(s string) (l launch, err error) {
 
 var validUUID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
+// sharedUUIDs are defaults that boards of several makers report. With one of them the
+// records of another host cannot be told from this host's own before its reboot. The
+// list is not complete, so the hosts' UUIDs must be compared before the first use.
+var sharedUUIDs = map[string]bool{
+	"00000000-0000-0000-0000-000000000000": true,
+	"00020003-0004-0005-0006-000700080009": true,
+	"03000200-0400-0500-0006-000700080009": true,
+	"07090201-0103-0301-0807-060504030201": true,
+	"11111111-1111-1111-1111-111111111111": true,
+	"11111111-2222-3333-4444-555555555555": true,
+	"4c4c4544-0000-2010-8020-80c04f202020": true,
+	"58585858-5858-5858-5858-585858585858": true,
+	"fefefefe-fefe-fefe-fefe-fefefefefefe": true,
+	"ffffffff-ffff-ffff-ffff-ffffffffffff": true,
+}
+
 func (h host) check() error {
-	if !validUUID.MatchString(h.uuid) || h.uuid == "00000000-0000-0000-0000-000000000000" || h.boot == ([16]byte{}) {
+	if !validUUID.MatchString(h.uuid) || sharedUUIDs[h.uuid] || h.boot == ([16]byte{}) {
 		return fmt.Errorf("%w: the host's UUID %q or boot ID %x", ErrUnclear, h.uuid, h.boot)
 	}
 	return nil
@@ -144,6 +169,12 @@ func (o *Observer) look(ctx context.Context) (t table, err error) {
 	}
 	t.init = first.started
 	return t, nil
+}
+
+// Mine reports whether name is a launch of this VM.
+func (o *Observer) Mine(name string) bool {
+	l, err := parseLaunch(name)
+	return err == nil && l.vm == o.vm
 }
 
 // Current names the process that runs the VM now.
@@ -186,10 +217,11 @@ func (o *Observer) Current(ctx context.Context) (string, error) {
 	if again.host != t.host || again.init != t.init || again.pids[p.pid] != p || p.pid <= 1 || p.started <= 0 {
 		return "", fmt.Errorf("%w: PID %d changed meanwhile", ErrUnclear, p.pid)
 	}
-	return launch{host: t.host, init: t.init, pid: p.pid, started: p.started}.String(), nil
+	return launch{vm: o.vm, host: t.host, init: t.init, pid: p.pid, started: p.started}.String(), nil
 }
 
-// titleVM is the VM in bhyve's own title, "bhyve: NAME".
+// titleVM is the VM in bhyve's own title, "bhyve: NAME". A Casper helper's title has
+// the same form with a service for the name: it counts as another VM's.
 func titleVM(title string) (string, bool) {
 	for len(title) > 0 && title[len(title)-1] == 0 {
 		title = title[:len(title)-1]
@@ -208,6 +240,9 @@ func (o *Observer) Ended(ctx context.Context, name string) (bool, error) {
 	l, err := parseLaunch(name)
 	if err != nil {
 		return false, err
+	}
+	if l.vm != o.vm {
+		return false, fmt.Errorf("%w: the launch is of the VM %s, not %s", ErrUnclear, l.vm, o.vm)
 	}
 	t, err := o.look(ctx)
 	if err != nil {

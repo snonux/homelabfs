@@ -41,6 +41,8 @@ func (l *vmLaunches) Current(context.Context) (string, error) {
 	return l.now, l.err
 }
 
+func (l *vmLaunches) Mine(string) bool { return true }
+
 func (l *vmLaunches) Ended(_ context.Context, launch string) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
