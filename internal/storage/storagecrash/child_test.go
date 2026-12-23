@@ -221,6 +221,9 @@ func newChild(t *testing.T, spec childSpec) *child {
 		spec.Volume.Interval = ch.c.Interval
 	}
 	ch.n = attach(t, spec.Volume, reg)
+	if ch.c.NoJournalSync {
+		ch.n.c.Source = noSyncFS{ch.n.c.Source}
+	}
 	if ch.c.AtFrame != 0 {
 		hook := ch.n.c.Apply.Hook
 		ch.n.c.Apply.Hook = func(ctx context.Context, b apply.Boundary) error {
