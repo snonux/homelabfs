@@ -212,6 +212,8 @@ All fields but `guest_vm` are required:
   that a guest reboot frees the old stage. It must run outside a jail and see root's
   processes, and `nfs_client` must be IPv4 on a bridge of this host. Every `Stage` needs the
   [proof](CSI-records.md#the-named-vm-is-the-nfs-client-cc5) that this VM is `nfs_client`.
+  It cannot see a duplicate or shared address, proxy ARP, NAT or a clone: the operator
+  [makes sure](CSI-records.md#when-the-named-vm-is-proved-wrongly) that there is none.
   **Refused at the start** until that proof is released: a wrong VM's name would free the
   stage of a guest that runs.
 

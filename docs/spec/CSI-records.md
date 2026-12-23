@@ -4,8 +4,9 @@
 > what a host does when a claim or a guest's boot is in doubt. **When:** Before work on
 > `internal/csirecord`, `internal/csihost` or `internal/vmproc`, or before an operator
 > acts on a claim. **Sections:** records and claims; lost-claim answers; provisioning
-> a claim; the guest's VM process; the proof that this VM is the NFS client, with what
-> is measured on f3 and what is not. This summary is not normative; the text below decides.
+> a claim; the guest's VM process; the proof that this VM is the NFS client: when it is
+> wrong and what the operator must make sure of, what is measured on f3, and the conditions
+> for its release. This summary is not normative; the text below decides.
 
 Part of [CSI](CSI.md); moved out of it unchanged on 2026-12-22. Off by
 default: only a daemon with [`nfs_csi`](Configuration.md#nfs-csi) opens them.
@@ -157,7 +158,8 @@ as before. On another system than FreeBSD on amd64 the key refuses the start.
 in `internal/daemoncli`. With the name of another VM, that VM's end would give the running
 guest IO and lose its unwritten pages. The [proof](#the-named-vm-is-the-nfs-client-cc5) that
 prevents this ran on f3, but alone and never beside a second VM. The constant changes only
-by a decision after its review. What follows holds from then on; only tests run it now.
+by a decision, once its [conditions](#before-guestvmreleased-may-become-true) are met.
+What follows holds from then on; only tests run it now.
 
 **A launch** is one run of that process, named by the VM's name, the host's UUID
 (`kern.hostuuid`), its boot (`kern.boot_id`), the PID, the process's start and the start of
@@ -252,8 +254,18 @@ process, and again at every later `Stage`, it follows the client's address to a 
 
 - **When.** The whole chain is followed twice and must be the same both times. Anything
   missing, old, ambiguous or not understood refuses the `Stage` with `guest-not-client`,
-  which the driver repeats; the log has the reason. A refused `Stage` changes nothing: no
-  boot is tied, no claim taken, no stage ended. An existing stage serves on and keeps its claim.
+  which the driver repeats. A refused `Stage` changes nothing: no boot is tied, no claim
+  taken, no stage ended. An existing stage serves on and keeps its claim.
+- **Who sees a refusal.** The daemon logs its reason as a warning, once for each new
+  reason, and once that a proof is back. Meanwhile `homelabfs_csi_guest_refused` is 1. The
+  same holds for `guest-launch-unknown`. The guest gets only the label. `Status` stays
+  ready, because the driver would otherwise not ask again. So a pod that hangs in
+  `ContainerCreating` beside a ready host needs a look at that log or metric.
+- **Nobody waits for a proof.** It runs outside the daemon's one step, so the end of a
+  guest, a lost claim and an `Unstage` go on; only a second `Stage` gets `busy`. The process
+  is looked at again in the step that ties the boot. A proof ends after 5 s; a command that
+  its kill does not end is given up 0.5 s later. Up to 4 such commands can hang while new
+  proofs are tried; beyond that every `Stage` is refused until one of them ends.
 - **Why 10 s are enough: a `Stage` always follows a fresh frame.** The host asks for the
   proof only inside a `Stage` request, never by itself, and the worker opens a new
   connection for every request. So its frames renewed the entry just before, however
@@ -262,18 +274,48 @@ process, and again at every later `Stage`, it follows the client's address to a 
   the host again, over a new connection, also for a stage that is mounted (tested).
 - **Why an old ARP entry is harmless.** The host's answers in the request's own TCP
   connection go to the MAC of that entry. A station that does not have it could not have
-  finished the TLS handshake.
+  finished the TLS handshake. An entry that *changed* after the handshake is not harmless:
+  the table is read later (next section).
+- **Descriptions.** `ifconfig` prints an interface's description as it is. One with line
+  breaks could show a made-up PID, so its list must have exactly the kernel's own
+  interfaces, each once, and one PID for each.
 - **The table's number is the time that is left**, not an age (measured, below). 1200 is a
   frame of this second. On a release where it is an age, old entries would pass.
-- **A forger** on another tap or on the LAN moves an entry to its own member. That has
-  another PID or none, so he can prevent a `Stage`, but not prove a wrong VM.
+- **A forger that is not the named VM** moves an entry to its own member. That has another
+  PID or none, so it can prevent a `Stage`, but not prove the named VM.
 
-**Not covered.**
+### When the named VM is proved wrongly
 
-- The named VM itself is hostile, or a clone with the same MAC, address and worker key:
-  if it sent the last frame, it is proved. The proof is against a wrong name.
+The proof shows which VM answers for `nfs_client`, not which VM mounts. A wrong name alone
+never proves. But if `guest_vm` names W while R is the client, W is proved if:
+
+| Case | Why |
+|---|---|
+| W has R's address too, with its own MAC (duplicate address) | W's ARP answer came last, also between the handshake and the look |
+| W answers ARP for R's address (proxy ARP) | The same |
+| R is behind W, which does NAT or routes for it | The host only ever sees W |
+| `nfs_client` is a shared address (CARP, VRRP) that moves from W to R after the `Stage` | It was true then; nobody looks until the next `Stage` |
+| W is a clone with R's MAC and address and sent the last frame | The bridge has one entry for both |
+
+No ill will and no key of the worker is needed. W's end then gives R `NFS3ERR_IO`, and R
+loses its unwritten pages. No other worker gets in: the claim keeps this worker, and the old
+stage as unproven. The daemon cannot see any of these cases, so **the operator makes sure,
+before `guest_vm` is set and after every change of the network or a VM:**
+
+- `nfs_client` is a fixed address on an interface of the VM that `guest_vm` names. Look
+  inside the guest, and compare its MAC with the ARP entry and the bridge's entry.
+- Nothing else has this address or this MAC: no second VM, no clone or restored copy that
+  runs, no other station on the LAN.
+- No NAT, router or proxy ARP is between the guest and the host.
+- The address is not shared or moved: no CARP, VRRP or other failover address.
+
+### Not covered
+
 - The proof is of the moment of `Stage`. If the address moves to another VM later, nobody
   notices until the next `Stage`, and the end of the first VM takes the export away.
+- The bridge's timeout is read now. If root lowers it, an old entry looks fresh; the
+  request's own frames renew it anyway.
+- An interface whose name has a space refuses every guest of the host.
 - **A daemon in a jail**, as in the [NFS7 window](../lab/NFS7-r8-jail.md), cannot use
   `guest_vm`: it sees neither the VM's process nor the bridge, and f3 itself has no ARP
   entry for that private segment. It is refused at every `Stage`. The daemon must run on
@@ -301,7 +343,10 @@ On f3 (15.1-RELEASE-p2, 2026-12-23), as an ordinary user in group `wheel`, only 
 **Not measured:**
 
 - A second VM that runs while `guest_vm` names it. This is the mistake that the proof is
-  for, and only the tests' fake has it. It must not be tried beside Rocky (memory).
+  for, and only the tests' fake has it. Not beside Rocky (memory), but the lab's three
+  FreeBSD guests can show it while Rocky is off (condition 2 below).
+- The comparison with the kernel's list of interfaces, and the time limits: they are newer
+  than the run above, so `TestRealClient` must run again.
 - A daemon outside a jail, so the whole way from a real `Stage` to the proof, under the
   daemon's own user.
 - The end of a real VM and a real guest reboot.
@@ -339,3 +384,22 @@ env HOMELABFS_GUEST_WRONG=1 HOMELABFS_GUEST_VM=VM HOMELABFS_GUEST_CLIENT=ROUTER 
 ```
 
 The first must prove the guest. The second passes because the router is refused.
+
+### Before `guestVMReleased` may become true
+
+The conditions of the review of `cc5`. Each needs its evidence in the lab results.
+
+| # | Condition | State |
+|---|---|---|
+| 1 | Refusals are logged; a proof is bounded and nobody waits for it; the text on wrong proofs is right | **Met**, by tests. `TestRealClient` must pass on f3 again with this code |
+| 2 | A wrong, running VM is refused on f3, in both directions, right after a frame of each guest, and the right name is proved in the same setting. With the lab's FreeBSD guests while Rocky is off: `HOMELABFS_GUEST_WRONG=1`, the name of one and the address of another | Open |
+| 3 | The same with a duplicate address on purpose, to see what a wrong proof looks like | Open |
+| 4 | The end of a real VM is observed: a shutdown and a reboot in the guest, and the VM manager's stop. `Ended` is false until the process is gone, then true, and the new run has another launch. A guest that restarts without the end of its process stays blocked | Open |
+| 5 | After the end, "Opened by PID" names nobody or the new run; no helper keeps the old PID | Open |
+| 6 | The whole way in a real daemon outside a jail, as its own user: `Stage`, guest reboot, IO or JUKEBOX for the old boot, `Stage` of the new boot, a claim with one unproven stage. Then a kill of the daemon in the middle of that end | Open |
+| 7 | It is decided where that daemon runs. The jail of the NFS7 window cannot use the key | Open |
+| 8 | A disposable canary volume only, and the operator's list above checked by hand | Open |
+| 9 | `TestRealTable` with `HOMELABFS_VMPROC_LAB=1`, as the daemon's user and as root, and the hosts' UUIDs compared | Open: the package's tests passed on f3 as an ordinary user; no record of the variable, of root or of the UUIDs |
+| 10 | An alarm for a guest that stays refused, and a runbook line: after each upgrade of FreeBSD, `TestRealClient` before the daemon starts with the key | Partly: the metric exists; no alert rule and no runbook line |
+| 11 | The operator knows the [limit of 128](#the-guests-vm-process-xb5) unproven stages, one for each guest reboot, and that no tool removes one | Partly: documented, and logged from 96 on; not confirmed |
+| 12 | A review of the change that sets the constant | Open |

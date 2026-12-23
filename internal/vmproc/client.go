@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -32,6 +33,9 @@ const (
 // longer silence means that this table does not show where that request came from.
 const maxSilence = 10
 
+// proofTime bounds the whole proof. On f3 one took 36 ms.
+const proofTime = 5 * time.Second
+
 // path is how the host reaches the client's address.
 type path struct {
 	mac, on        string // the ARP entry: address and interface
@@ -42,7 +46,12 @@ type path struct {
 // Client proves that the client's address leads to this launch: ARP entry, MAC, bridge
 // member, tap, and the PID that opened the tap. The process is looked at before and after
 // the chain, and the chain is followed twice, so that no part of it is of another moment.
+//
+// It proves which VM answers for the address now, not that this VM is the one that mounts:
+// a VM that has the address too, or stands in front of the client, is proved as well.
 func (o *Observer) Client(ctx context.Context, name string) error {
+	ctx, cancel := context.WithTimeout(ctx, proofTime)
+	defer cancel()
 	l, err := parseLaunch(name)
 	if err != nil {
 		return unproved("%w", err)
@@ -100,6 +109,9 @@ func (o *Observer) follow(ctx context.Context) (p path, err error) {
 	if err != nil {
 		return p, err
 	}
+	if err = o.genuine(ctx, links); err != nil {
+		return p, err
+	}
 	if p.bridge, err = links.bridgeOf(p.on); err != nil {
 		return p, err
 	}
@@ -142,10 +154,16 @@ func neighbour(out, ip string) (mac, on string, err error) {
 	}
 	m := arpLine.FindStringSubmatch(found[0])
 	if m == nil {
-		return "", "", unproved("the ARP entry %q is not a complete, learned one", found[0])
+		return "", "", unproved("the ARP entry %q is not a complete, learned one", steady(found[0]))
 	}
 	return m[2], m[3], nil
 }
+
+var count = regexp.MustCompile(`\s[0-9]+\s`)
+
+// steady is a line of a table without its count of seconds, which changes at every look:
+// the same refusal has the same text, and is logged once.
+func steady(line string) string { return count.ReplaceAllString(strings.TrimSpace(line), " N ") }
 
 // link is one interface. A bridge has a timeout.
 type link struct {
@@ -192,6 +210,37 @@ func parseLinks(out string) (linkSet, error) {
 	return links, nil
 }
 
+// genuine compares the interfaces with the kernel's own list. ifconfig prints a
+// description as it is, and one with line breaks can look like more lines: a PID, and the
+// start of another interface that takes the real PID. Without that start there are two
+// PIDs, and the start of an interface that exists is there twice: parseLinks refuses both.
+func (o *Observer) genuine(ctx context.Context, links linkSet) error {
+	names, err := o.interfaces(ctx)
+	if err != nil {
+		return unproved("the kernel's interfaces: %w", err)
+	}
+	for _, name := range names {
+		if links[name] == nil {
+			return unproved("ifconfig does not list the interface %q", name)
+		}
+	}
+	if len(links) != len(names) {
+		return unproved("ifconfig lists %d interfaces, the kernel has %d: does a description have line breaks?", len(links), len(names))
+	}
+	return nil
+}
+
+// interfaceNames asks the kernel, not ifconfig.
+func interfaceNames(ctx context.Context) ([]string, error) {
+	return patient(ctx, func() (names []string, err error) {
+		all, err := net.Interfaces()
+		for _, i := range all {
+			names = append(names, i.Name)
+		}
+		return names, err
+	})
+}
+
 // bridgeOf is the one bridge that has the ARP entry's interface: the host's address is on
 // the bridge itself, or on a member of it.
 func (s linkSet) bridgeOf(on string) (string, error) {
@@ -216,7 +265,7 @@ func learned(out, mac string, timeout int) (member string, err error) {
 	for line := range strings.Lines(out) {
 		m := addressLine.FindStringSubmatch(line)
 		if m == nil {
-			return "", unproved("the bridge's address table says %q", line)
+			return "", unproved("the bridge's address table says %q", steady(line))
 		}
 		if m[1] == mac {
 			found = m
@@ -229,11 +278,17 @@ func learned(out, mac string, timeout int) (member string, err error) {
 	if found == nil {
 		return "", unproved("the bridge does not know %s", mac)
 	}
-	left, err := strconv.Atoi(found[4])
 	// An untagged frame is of VLAN 0, or 1 before FreeBSD 15. A flag means that somebody
 	// set the entry.
-	if silent := timeout - left; err != nil || silent < 0 || silent > maxSilence || found[2] != "0" && found[2] != "1" || found[5] != "0" {
-		return "", unproved("the bridge's entry %q is old, tagged or not learned; its timeout is %d s", strings.TrimSpace(found[0]), timeout)
+	if found[2] != "0" && found[2] != "1" || found[5] != "0" {
+		return "", unproved("the bridge's entry %q is tagged or not learned", steady(found[0]))
+	}
+	left, err := strconv.Atoi(found[4])
+	if err != nil || left > timeout {
+		return "", unproved("the bridge's entry %q has more time left than the bridge's %d s", steady(found[0]), timeout)
+	}
+	if timeout-left > maxSilence {
+		return "", unproved("the last frame of %s, from %s, is more than %d s old", mac, member, maxSilence)
 	}
 	return member, nil
 }
@@ -257,7 +312,50 @@ type runner func(ctx context.Context, path string, args ...string) (string, erro
 const (
 	commandTime   = 3 * time.Second
 	commandOutput = 1 << 20
+	killTime      = 500 * time.Millisecond // for a command to end after its kill
+	maxHanging    = 4
 )
+
+// hanging has a place for each look at the kernel that patient waits for or gave up. With
+// all of them taken no new one starts, until one ends after all.
+var hanging = make(chan struct{}, maxHanging)
+
+// patient runs f and gives it up soon after ctx ends. A process that hangs in the kernel
+// does not die by its kill, and exec would wait for it without end.
+func patient[T any](ctx context.Context, f func() (T, error)) (T, error) {
+	type answer struct {
+		v   T
+		err error
+	}
+	var none T
+	if err := ctx.Err(); err != nil {
+		return none, err
+	}
+	select {
+	case hanging <- struct{}{}:
+	default:
+		return none, fmt.Errorf("%d earlier looks still hang in the kernel", maxHanging)
+	}
+	done := make(chan answer, 1)
+	go func() {
+		v, err := f()
+		<-hanging
+		done <- answer{v, err}
+	}()
+	select {
+	case a := <-done:
+		return a.v, a.err
+	case <-ctx.Done():
+	}
+	late := time.NewTimer(killTime)
+	defer late.Stop()
+	select {
+	case a := <-done:
+		return a.v, a.err
+	case <-late.C:
+		return none, fmt.Errorf("it hangs in the kernel and was given up: %w", ctx.Err())
+	}
+}
 
 // command is the runner. A command that fails, complains, prints too much or does not end
 // in time has no answer. It gets nothing of the daemon's environment, which could change
@@ -265,14 +363,16 @@ const (
 func command(ctx context.Context, path string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, commandTime)
 	defer cancel()
-	var out, complaint bounded
-	c := exec.CommandContext(ctx, path, args...)
-	c.Env, c.Dir, c.Stdout, c.Stderr, c.WaitDelay = []string{"LC_ALL=C"}, "/", &out, &complaint, time.Second
-	err := c.Run()
-	if err != nil || complaint.text.Len() > 0 {
-		return "", errors.Join(err, fmt.Errorf("stderr %.200q", complaint.text.String()))
-	}
-	return out.text.String(), nil
+	return patient(ctx, func() (string, error) {
+		var out, complaint bounded
+		c := exec.CommandContext(ctx, path, args...)
+		c.Env, c.Dir, c.Stdout, c.Stderr, c.WaitDelay = []string{"LC_ALL=C"}, "/", &out, &complaint, time.Second
+		err := c.Run()
+		if err != nil || complaint.text.Len() > 0 {
+			return "", errors.Join(err, fmt.Errorf("stderr %.200q", complaint.text.String()))
+		}
+		return out.text.String(), nil
+	})
 }
 
 // bounded does not embed the buffer: io.Copy would use its ReadFrom, past the bound.

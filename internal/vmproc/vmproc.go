@@ -6,7 +6,8 @@
 // It also proves that this VM is the export's NFS client (client.go, task cc5): the name
 // is the operator's word, and the end of another VM would free a guest that runs.
 //
-// It only reads: the kernel's process table, and what arp and ifconfig print. It starts
+// It only reads: the kernel's process table, the names of the network interfaces, and what
+// arp and ifconfig print. It starts
 // nothing but those two, and signals and stops nothing of the host's.
 // Whatever it cannot see completely and without contradiction is an error, never
 // "over": the caller frees a guest's publication on that word.
@@ -68,6 +69,8 @@ type Observer struct {
 	client netip.Addr // the only address that the export serves
 	sys    system
 	run    runner
+	// interfaces are the names of all network interfaces that the kernel has.
+	interfaces func(context.Context) ([]string, error)
 }
 
 var (
@@ -93,7 +96,7 @@ func New(vm string, client netip.Addr) (*Observer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Observer{vm: vm, client: client, sys: sys, run: command}, nil
+	return &Observer{vm: vm, client: client, sys: sys, run: command, interfaces: interfaceNames}, nil
 }
 
 // launch is what names a run. init is the start of PID 1: it must not change within
