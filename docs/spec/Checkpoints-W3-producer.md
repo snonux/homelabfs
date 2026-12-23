@@ -175,7 +175,8 @@ capture:
    stream and the view's state at K. Then it opens the gate.
    The drain does not wait for a request that has no room in A's full stream: it
    gets `BUSY`, ungranted (`Machine.DenyWaiting`). Otherwise it would hold up the
-   checkpoint that alone lets a trim make room, and the stream would stay full.
+   checkpoint that alone lets a trim make room, and the stream would stay full. A
+   drain step that outlives its capture refuses nothing once the hold is gone.
    The gate is asked again after the view's state is copied: if it opened
    meanwhile, the copy may hold a later request's reservation and is refused.
 4. Reads A's own stream up to that end and the other origins' durable copies,
@@ -330,6 +331,11 @@ its mutex over the file. They return the same bytes and errors.
      wait is bounded by `Drain`; then the write gets `BUSY`.
    - **Until that place is built, `BUSY` at once stays**, and the producer stays
      unwired.
+   - **A `BUSY` must also give back the room at its origin** (review 3, from
+     reading). A denial does not reach `Origin` yet, so the operation stays counted
+     by `ExpectGrants`, three frames of up to 8 MiB, until its `Origin` is
+     replaced (W3 cleanup, "Limits"). Each capture can add some, until a remote
+     origin's stream refuses new work with nothing in it to finish.
 
    What that place must keep (the reviewer's conditions): a bounded queue, `BUSY`
    when it is full, and the order per origin; one deadline per request, counted
@@ -351,3 +357,19 @@ its mutex over the file. They return the same bytes and errors.
     published. So the loop has no K and captures nothing; only a trim against a
     checkpoint from before the install makes room. Restart recovery must give the
     new install its K, or the leaser must be able to use that checkpoint.
+11. Limits left from review 3:
+    - **A duplicate append still reads under the mutex** of `OriginSource`: it
+      compares the frame on the disk with the one given. A read that hangs there
+      stops writes, as in 9.
+    - **`ErrCorrupt` for a file that a trim unlinked.** On a real disk, `Read`, a
+      resumed `Cursor` and `SealedInstance` can report it when the unlink falls
+      between their open and their stat. It then means "released", not damage.
+      `Next` says `ErrReleased` once the reopen is done.
+    - **A fork can keep the store's lock for a moment.** A child process holds the
+      descriptor between fork and exec, so a store that is closed and opened again
+      right then fails with `ErrLocked`. The loop loses one pass and retries; a
+      capture of the barrier fails once.
+    - **A staged request without room holds up the drain**: `DenyWaiting` leaves it,
+      because the view holds its candidate. It needs another frame to take the room
+      between `Admits` and `Install`. **Condition for wiring the receiver and the
+      trim:** every append to A's stream runs under the stream lock.

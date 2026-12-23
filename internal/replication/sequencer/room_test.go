@@ -161,3 +161,22 @@ func TestMachineDeniesWaitingRequest(t *testing.T) {
 	}
 	f.origin(launchO1).complete(true)
 }
+
+// A request whose candidate is staged is not denied, although its grant was
+// refused for want of room: the view still holds it. It is granted later.
+func TestMachineDeniesNoStagedRequest(t *testing.T) {
+	f := newFixture(t)
+	source := &blindSource{full: true}
+	f.shared = newAllocator(t, f, source)
+	f.rebuildMachine(f.shared)
+	f.submit(launchO1, 1, fsapi.Command{Operation: fsapi.Truncate, Object: file, Size: 3})
+	if _, err := f.machine.Step(t.Context()); !errors.Is(err, segment.ErrNoRoom) {
+		t.Fatal(err)
+	}
+	if denied, err := f.machine.DenyWaiting(t.Context()); denied || err != nil || f.machine.Quiescent() {
+		t.Fatalf("denied a staged request: %v, %v", denied, err)
+	}
+	source.full = false
+	f.step(sequencer.Granted)
+	f.origin(launchO1).complete(true)
+}

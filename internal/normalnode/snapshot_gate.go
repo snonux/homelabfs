@@ -180,9 +180,10 @@ func (r *Replication) SnapshotGate(generation uint64) SnapshotGate {
 
 // Close stops admission at once and returns nil when A's Machine has no
 // accepted work left. A request that waits for room in a full stream is not
-// waited for: it gets BUSY, ungranted (Machine.DenyWaiting). Nothing is submitted after that while the hold stays,
-// so the cut cannot move. It returns when ctx ends, with the hold kept: a
-// retry goes on draining. A poisoned Machine never drains.
+// waited for: it gets BUSY, ungranted (Machine.DenyWaiting), as long as the
+// owner's hold is in place. Nothing is submitted after that while the hold
+// stays, so the cut cannot move. It returns when ctx ends, with the hold kept:
+// a retry goes on draining. A poisoned Machine never drains.
 func (s SnapshotGate) Close(ctx context.Context, id record.UUID) error {
 	g := s.r.snapshot
 	if g == nil {
@@ -200,7 +201,7 @@ func (s SnapshotGate) drain(ctx context.Context, id record.UUID) error {
 		return err
 	}
 	for {
-		drained, err := g.drainStep(ctx, cl)
+		drained, err := g.drainStep(ctx, cl, s.owner)
 		if err != nil || drained {
 			return err
 		}
@@ -225,7 +226,7 @@ func (s SnapshotGate) Open(context.Context, record.UUID) error {
 // in its own goroutine: when ctx ends the caller leaves, and the step, at
 // most one at a time, finishes alone. The Machine gets a context that never
 // ends, because a canceled ledger install poisons it.
-func (g *snapshotGate) drainStep(ctx context.Context, cl *closure) (bool, error) {
+func (g *snapshotGate) drainStep(ctx context.Context, cl *closure, owner string) (bool, error) {
 	select {
 	case g.draining <- struct{}{}:
 	case <-ctx.Done():
@@ -250,6 +251,9 @@ func (g *snapshotGate) drainStep(ctx context.Context, cl *closure) (bool, error)
 				}
 				if err != nil {
 					return nil // transient: the next step repeats it
+				}
+				if !g.held(owner) {
+					return nil // this step outlived its capture: nobody needs room now
 				}
 				// Each turn takes one request off a queue that gets no new one.
 				if more, err = cl.machine.DenyWaiting(ctx); err != nil {
