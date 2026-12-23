@@ -8,7 +8,6 @@ import (
 	"context"
 	"io"
 	"log/slog"
-	"net"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -19,6 +18,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"git.buetow.org/homelabfs/internal/testport"
 )
 
 // TestRealNFSMount runs the library against the kernel's NFS client and
@@ -81,14 +82,7 @@ func newNFSRun(t *testing.T) *nfsRun {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := &nfsRun{t: t, dir: dir, port: l.Addr().(*net.TCPAddr).Port, progress: make(chan string)}
-	if err := l.Close(); err != nil {
-		t.Fatal(err)
-	}
+	r := &nfsRun{t: t, dir: dir, port: testport.Reserve(t), progress: make(chan string)}
 	if out, err := exec.Command(os.Getenv("HFS_NFS1_BIN"), "init", "--dir", r.path("volume")).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
