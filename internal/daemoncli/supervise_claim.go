@@ -1,10 +1,10 @@
 package daemoncli
 
-// The warning before SIGHUP starts a daemon that has forgotten why the last one answered
-// IO (task 7c5, docs/spec/CSI-supervisor.md). A stage that got IO because of its claim is
-// refused only as long as that daemon lives. The next one serves it again if the claim names
-// it by then, also while another worker has a stage of its own: then both write. This only
-// warns, and it knows only what it saw itself. The durable mark is task fc5.
+// The warning before SIGHUP starts a daemon for a stage that got IO because of its claim
+// (task 7c5, docs/spec/CSI-supervisor.md). With the mark in its record (task fc5) the next
+// daemon refuses that stage too. Without it, because it could not be written, the next one
+// serves the stage if the claim names it by then, also while another worker has a stage of
+// its own: then both write. This only warns, and it knows only the record and what it saw.
 
 import (
 	"context"
@@ -16,10 +16,23 @@ import (
 )
 
 const (
-	gotIO        = "the export answers IO because of its claim: another worker may have had the volume. A new daemon forgets this, so before SIGHUP make sure at every other host that none has or had a stage since"
-	sighupIO     = "SIGHUP ALTHOUGH THE STAGE GOT IO because of its claim: the new daemon serves it again if the claim names it by now. If another host has or had a stage since, both write: then send SIGUSR1 to this supervisor at once, which makes the export answer IO again"
-	sighupUnsure = "SIGHUP: it is not known whether the stage got IO because of its claim. If it did, the new daemon may serve it again although another host has or had a stage since: look at every other host"
+	gotIO        = "the export answers IO because of its claim: another worker may have had the volume. The stage is not served again; unmount it in the guest and end it with homelabfs nfs-csi-end-refused. If the log says that the refusal cannot be recorded, a new daemon forgets it: then before SIGHUP make sure at every other host that none has or had a stage since"
+	sighupIO     = "SIGHUP ALTHOUGH THE STAGE GOT IO because of its claim, and its record does not say so: the new daemon serves it again if the claim names it by now. If another host has or had a stage since, both write: then send SIGUSR1 to this supervisor at once, which makes the export answer IO again"
+	sighupMarked = "SIGHUP ALTHOUGH THE STAGE GOT IO because of its claim: the new daemon does not serve it either, because its record says so. Unmount it in the guest and end it with homelabfs nfs-csi-end-refused"
+	sighupUnsure = "SIGHUP: it is not known whether the stage got IO because of its claim. If it did and that could not be recorded, the new daemon may serve it again although another host has or had a stage since: look at every other host"
 )
+
+// marked says whether the records have the mark for the stage that got IO, and takes a
+// mark over that no daemon told this supervisor of. Records that cannot be read say nothing.
+func (s *supervisor) marked(stages []csirecord.Stage) bool {
+	for _, x := range stages {
+		if x.Refused {
+			s.seeClaim(x.Generation)
+			return true
+		}
+	}
+	return false
+}
 
 // seeClaim notes what the daemon that lives now, or the refusing host API, says.
 func (s *supervisor) seeClaim(stage uint64) {
@@ -30,8 +43,10 @@ func (s *supervisor) seeClaim(stage uint64) {
 }
 
 // warnClaim is the warning itself. unknown says why the last answer may be out of date.
-func (s *supervisor) warnClaim(unknown error) {
+func (s *supervisor) warnClaim(stages []csirecord.Stage, unknown error) {
 	switch {
+	case s.marked(stages):
+		s.logger.Error(sighupMarked, "stage", s.claimIO)
 	case s.claimIO != 0:
 		s.logger.Error(sighupIO, "stage", s.claimIO)
 	case unknown != nil:
@@ -45,7 +60,8 @@ func (s *supervisor) warnRestart(ctx context.Context, pid int) {
 	if err == nil {
 		s.seeClaim(n.CSI.ClaimIOStage)
 	}
-	s.warnClaim(err)
+	stages, _ := s.stages(ctx) // unread, the warning is the one for a missing mark
+	s.warnClaim(stages, err)
 }
 
 // warnStart is for a daemon that is gone. What it said last counts as long as its stage is
@@ -64,7 +80,7 @@ func (r *refusal) warnStart(ctx context.Context) {
 		}
 		err = r.lookAtClaim(ctx)
 	}
-	s.warnClaim(err)
+	s.warnClaim(stages, err)
 }
 
 // lookAtClaim takes the host API's knowledge over. An error means that it has none.

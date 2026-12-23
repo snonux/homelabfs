@@ -542,7 +542,7 @@ func (d *csiServe) build(ctx context.Context) (err error) {
 	if h.launches != nil {
 		l.local.guestRefused = d.backend.GuestRefused
 	}
-	l.admin, err = startAdmin(ctx, d.c, l.local, csiObservation(nfsObservation(d.n, l.server, l.auth), l.local.service, d.backend), provisionHook(d.backend))
+	l.admin, err = startAdmin(ctx, d.c, l.local, csiObservation(nfsObservation(d.n, l.server, l.auth), l.local.service, d.backend), provisionHook(d.backend), endRefusedHook(d.backend))
 	return err
 }
 

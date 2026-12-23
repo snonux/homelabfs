@@ -16,6 +16,7 @@ import (
 type otherWorker struct {
 	t       *testing.T
 	records *csirecord.Store
+	claims  csirecord.ClaimStore
 	a       csirecord.Authority
 }
 
@@ -32,7 +33,7 @@ func newOtherWorker(t *testing.T, store csirecord.ClaimStore, h *host) *otherWor
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &otherWorker{t, records, csirecord.Authority{Incarnation: tid(90), Epoch: 1, Closure: h.c.Closure}}
+	return &otherWorker{t, records, store, csirecord.Authority{Incarnation: tid(90), Epoch: 1, Closure: h.c.Closure}}
 }
 
 func (o *otherWorker) stage() uint64 {
@@ -122,8 +123,7 @@ func TestClaimSeenHeld(t *testing.T) {
 	h.claims.ClaimStore = h.memory
 	h.look()
 	h.want("claim back", csihostapi.ReasonUnverified, csihostapi.AnswerRefusing)
-	cur, _ := h.current()
-	if err := h.Unstage(t.Context(), ref(boot1, s), cur.Authority); err != nil {
+	if err := h.EndRefused(t.Context(), s, true); err != nil {
 		t.Fatal(err)
 	}
 	h.mustSettle()
@@ -178,9 +178,11 @@ func TestFirstPublishReadsTheClaim(t *testing.T) {
 		t.Fatal(n, "publications recorded without the claim")
 	}
 	h.claims.ClaimStore = h.memory
-	h.look() // not served again in this lifetime
-	h.start()
+	h.look() // not served again
+
+	h = newHost(t)
 	h.mustSettle()
+	s = h.mustStage(boot1)
 	epoch := h.status().Authority.Epoch
 	if _, err := h.Publish(t.Context(), h.publish(boot1, s)); err != nil || published() != 1 || h.status().Authority.Epoch != epoch {
 		t.Fatal("a first Publish:", err, published(), h.status().Authority.Epoch, epoch)
