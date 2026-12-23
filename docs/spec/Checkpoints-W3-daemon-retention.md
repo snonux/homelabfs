@@ -163,7 +163,7 @@ replace them. The loop pins them there itself, as RECOVERY
 A checkpoint is written only when its copy advances, so a quiet foreign stream,
 or one whose origin left S, holds the journal from its last checkpoint on. That
 never deletes too much, but the journal then fills up to its instance bound and
-**appends stop** (`segment.ErrLimit`) although everything is archived and
+**new work stops** (`segment.ErrNoRoom`) although everything is archived and
 delivered. It does not free itself: the checkpoint that would move the pin
 cannot be appended either. One writing node beside idle ones is enough. Task qb5
 ("Not done" 10) must solve this **before the loop is wired**.
@@ -205,7 +205,8 @@ Then the stream directory and the spool are both synced
   a rename whose outcome is unknown, poisons the source for the release frame,
   or is settled by the reopen for the anchor. An existing file that differs is
   `ErrCorrupt` and never replaced.
-- A crash leaves at most one spool file per publication; nothing reads it.
+- A crash leaves at most one spool file per publication; nothing reads it, and
+  the loop removes a trim's ([W3 cleanup](Checkpoints-W3-cleanup.md)).
 - `InspectOriginSource` stays read-only and syncs nothing. What it reports is
   not yet durable evidence, for in-place appends as before.
 - The creator's own appends still write in place, so a crash there can leave a
@@ -343,16 +344,16 @@ the remnant's seal counted before a roll, and `Sender.derive` split in two
    the `AdvanceResync` driver and the `ReplicaPolicy` chain with its floors.
 4. `fsservice` bootstrap from an installed baseline plus suffix.
 5. A replica floor in the v1 local trim (`internal/fsservice/trim.go`).
-6. Retiring old reclaim intents, superseded stages and spool files.
+6. Retiring superseded stages and the spool files of resync installs. Old
+   reclaim intents and a trim's own spool files are done:
+   [W3 cleanup](Checkpoints-W3-cleanup.md).
 7. Anchor compaction: after 4096 releases a stream is never trimmed again.
-   `InstallResync` does not check that bound, nor the instance bound for its
-   short seal, before it writes.
-8. Room for the release frame. A stream with every instance in use and the last
-   one full cannot take it, so it is never trimmed (`ErrLimit` every pass).
-9. A `Receiver` on the same own stream keeps an `OriginCursor`
-   (`receiver/own.go`) that a trim can leave below the new base; its `Flush`
-   would then fail (from reading, not run).
-10. **Required before wiring (task qb5).** Letting own-stream evidence go: a receiver that writes a quiet stream's
-    checkpoint again near the tail, and a checkpoint that names the latest
-    `ReplicaPolicy` frames. Until then "Own-stream evidence" keeps them, and
-    a quiet stream ends in `ErrLimit`.
+   `InstallResync` now checks its bounds before it writes (W3 cleanup).
+8. Room for receiver checkpoints when several own streams are full at once.
+   Room for the release frame is done (W3 cleanup).
+9. Done: a `Receiver` on a trimmed own stream (W3 cleanup).
+10. **Required before wiring (task qb5).** Letting own-stream evidence go: a
+    receiver that writes a quiet stream's checkpoint again near the tail, and a
+    checkpoint that names the latest `ReplicaPolicy` frames. Until then
+    "Own-stream evidence" keeps them, and a quiet stream ends in
+    `segment.ErrNoRoom`: a receiver checkpoint is new work for the reserve.

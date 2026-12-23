@@ -106,6 +106,7 @@ LIVE = [
         ("docs/spec/Logical-views.md", "Bounded committed owner RAM views."),
         ("docs/spec/View-barriers.md", "Stopped domains, reserved drains and view installation."),
         ("docs/spec/Checkpoints.md", "Checkpoints, bootstrap and all-origin reclamation."),
+        ("docs/spec/Checkpoints-W3-cleanup.md", "W3 bounds and cleanup: room for release frames, retired intents and spool files."),
         ("docs/spec/Checkpoints-W3-daemon-retention.md", "W3 daemon retention GC of the own origin stream (off by default)."),
         ("docs/spec/Checkpoints-W3-producer.md", "W3 checkpoint producer: store, publication, archive and baseline formats (off by default)."),
         ("docs/spec/Versioning.md", "Versioning and rolling-upgrade compatibility."),
@@ -127,6 +128,7 @@ LIVE = [
         ("docs/spec/Administration.md", "Local administrative socket and status."),
         ("docs/spec/Emergency-daemon-wiring.md", "EW1b (e65) keys, binding file, status fields, boot gate and witness in replication-serve; defaults taken."),
         ("docs/spec/Observability.md", "Metrics, readiness and alerts."),
+        ("docs/spec/Observability-daemon-wiring.md", "W5 (p15) metrics key, sampler, textfile bridge and health probe; what is emitted, remaining slices."),
         ("docs/spec/CSI.md", "CSI publication for canary volumes (draft)."),
         ("docs/spec/CSI-records.md", "CSI stage records on the host and the RWO claim: bytes and order of steps."),
         ("docs/spec/CSI-host-api.md", "CSI host publication API: certificates, authorization, bounds, events and node client rules."),
@@ -356,8 +358,7 @@ def render(root=ROOT):
             if parts:
                 out.append(parts_line(path, parts, root))
     out += ["\n", "## History: do not load unless needed\n", "\n",
-            "Frozen or superseded material, one line per folder. Open a file only when\n",
-            "a task names it.\n", "\n"]
+            "Frozen or superseded, one line per folder. Open a file only when a task names it.\n", "\n"]
     for target, patterns, desc in HISTORY:
         n = sum(1 for f in files if any(matches(f, p) for p in patterns))
         out.append(f"- [{target}]({link(target)}) ({n} files): {desc}\n")

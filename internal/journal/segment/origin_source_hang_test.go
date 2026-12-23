@@ -172,3 +172,36 @@ func TestPoisonedSourceGivesNoSealedInstance(t *testing.T) {
 		t.Fatalf("a poisoned source: %v", err)
 	}
 }
+
+// A trim and its Reopen that finish while a cursor's read hangs take the frame
+// away; the cursor then says that it is below the base, as it does without the
+// race, and not that a file is missing.
+func TestCursorReadBesideATrimIsReleased(t *testing.T) {
+	f := newAnchorFixture(t)
+	a := f.released(t)
+	disk := &hangingReads{Simulator: f.sim, entered: make(chan struct{}, 8)}
+	s, err := OpenRollingOriginSource(f.ctx, disk, f.stream, f.limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.Cursor(f.ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hung := make(chan struct{})
+	disk.hung.Store(&hung)
+	got := make(chan error, 1)
+	go func() { _, _, err := c.Next(f.ctx); got <- err }()
+	<-disk.entered
+	f.writeAnchor(t, a)
+	f.unlinkFrames(t, 1, 6)
+	f.unlink(t, originSealName(0), originSealName(1))
+	err = s.Reopen(f.ctx)
+	close(hung)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-got; !errors.Is(err, ErrReleased) {
+		t.Fatalf("read beside a trim: %v", err)
+	}
+}

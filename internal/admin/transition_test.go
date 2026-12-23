@@ -22,10 +22,10 @@ func TestDefaultAdminOperationSetUnchanged(t *testing.T) {
 	// The real status reply from the socket carries none of the opt-in
 	// observations (review round 1, mutant A4).
 	if response, err := call(t, c, Request{Operation: "status"}); err != nil || response.Status == nil ||
-		response.Transitions != nil || response.Readiness != nil || response.ReplicationLag != nil {
+		response.Transitions != nil || response.Readiness != nil || response.ReplicationLag != nil || response.Placement != nil {
 		t.Fatalf("status: %+v %v", response, err)
 	}
-	unrecognized := []string{lagOperation, readinessOperation, transitionOperation, "formation", "unknown"}
+	unrecognized := []string{lagOperation, readinessOperation, transitionOperation, placementOperation, "formation", "unknown"}
 	for _, op := range unrecognized {
 		response, err := call(t, c, Request{Operation: op})
 		if err == nil || !strings.Contains(err.Error(), "control denied or unsupported") || response.Transitions != nil || response.Readiness != nil || response.ReplicationLag != nil {

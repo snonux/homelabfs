@@ -32,6 +32,7 @@ func (s *OriginSource) Reopen(ctx context.Context) error {
 	s.first, s.base = fresh.first, fresh.base
 	s.anchors, s.lower, s.sealed = fresh.anchors, fresh.lower, fresh.sealed
 	s.partial, s.openHash = fresh.partial, fresh.openHash
+	s.forgetReleased()
 	return nil
 }
 

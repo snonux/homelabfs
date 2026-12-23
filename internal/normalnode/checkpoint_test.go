@@ -44,15 +44,28 @@ type unlocked struct{ *vfs.Simulator }
 func (unlocked) LockDir(context.Context, string) (io.Closer, error) { return io.NopCloser(nil), nil }
 
 // rollingJournals are SegmentJournals whose instances seal every three frames.
-type rollingJournals struct{ SegmentJournals }
+// With bounded, a stream has that many instances and keeps retention's reserve.
+type rollingJournals struct {
+	SegmentJournals
+	bounded int
+}
 
 func (j rollingJournals) Open(ctx context.Context, stream record.OriginStream) (origin.Source, uint64, error) {
 	if _, _, err := j.SegmentJournals.Open(ctx, stream); err != nil && !errors.Is(err, segment.ErrLimit) {
 		return nil, 0, err // it made the directories
 	}
-	src, err := segment.OpenRollingOriginSource(ctx, j.Backend, stream, segment.OriginLimits{Instance: segment.Limits{Segments: 3}, Instances: 64})
+	instances := 64
+	if j.bounded > 0 {
+		instances = j.bounded
+	}
+	src, err := segment.OpenRollingOriginSource(ctx, j.Backend, stream, segment.OriginLimits{Instance: segment.Limits{Segments: 3}, Instances: instances})
 	if err != nil {
 		return nil, 0, err
+	}
+	if j.bounded > 0 {
+		if err := src.ReserveRelease(ctx); err != nil {
+			return nil, 0, err
+		}
 	}
 	return src, nextSeq(src), nil
 }
@@ -69,11 +82,20 @@ type checkpointWorld struct {
 
 func newCheckpointWorld(t *testing.T) *checkpointWorld {
 	t.Helper()
+	return newBoundedCheckpointWorld(t, 0)
+}
+
+// newBoundedCheckpointWorld bounds A's stream to instances (rollingJournals).
+func newBoundedCheckpointWorld(t *testing.T, instances int) *checkpointWorld {
+	t.Helper()
 	read := &atomic.Pointer[func(string)]{}
-	w, b := newRoleWorldWith(t, 1, func(_ int, c *RoleConfig) {
-		j := c.Journals.(SegmentJournals)
+	w, b := newRoleWorldWith(t, 1, func(role int, c *RoleConfig) {
+		j := rollingJournals{SegmentJournals: c.Journals.(SegmentJournals)}
 		j.Backend = readHook{j.Backend, read}
-		c.Journals = rollingJournals{j}
+		if role == roleA {
+			j.bounded = instances
+		}
+		c.Journals = j
 	})
 	g := &gateWorld{roleBus: b, a: w.nodes[roleA].r}
 	g.a.attachSnapshotGate()
@@ -450,7 +472,7 @@ func newOriginCopy(t *testing.T, c *checkpointWorld, n int) CheckpointSource {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src, _, err := rollingJournals{SegmentJournals{Backend: sim}}.Open(t.Context(), full.Stream)
+	src, _, err := rollingJournals{SegmentJournals: SegmentJournals{Backend: sim}}.Open(t.Context(), full.Stream)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -596,12 +618,21 @@ func TestCheckpointsAreOffByDefault(t *testing.T) {
 // stream and the released prefix. The world creates nothing at C afterwards:
 // the release frame went behind its origin's back.
 func (c *checkpointWorld) trim(archived bool) (record.OriginStream, uint64) {
+	c.w.t.Helper()
+	return c.trimOf(roleC, archived)
+}
+
+// trimOf is trim for the stream of A or C.
+func (c *checkpointWorld) trimOf(role int, archived bool) (record.OriginStream, uint64) {
 	t := c.w.t
 	t.Helper()
 	ctx := t.Context()
-	n := c.w.nodes[roleC]
+	n := c.w.nodes[role]
 	backend := n.r.roles.cfg.Journals.(rollingJournals).Backend
-	src := n.r.roles.origin.source.source.(*segment.OriginSource)
+	src := c.ownSource()
+	if role != roleA {
+		src = n.r.roles.origin.source.source.(*segment.OriginSource)
+	}
 	stream := originStream(c.in.Authority, n.launch.Node, n.r.roles.cfg.Journal)
 	through, end := src.Instances()[0].Last, nextSeq(src)-1
 	s, err := closurestore.Open(ctx, unlocked{c.disk.Simulator}, c.in.Authority.Cluster, c.id)

@@ -27,6 +27,15 @@ func ownerWorld(t *testing.T) (*world, *sequencer.StreamAllocator) {
 	return w, shared
 }
 
+func newShared(t *testing.T, w *world, source sequencer.Source) *sequencer.StreamAllocator {
+	t.Helper()
+	shared, err := sequencer.NewStreamAllocator(w.aStream, 1, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return shared
+}
+
 func (w *world) ownerConfig(shared SharedStream) Config {
 	return Config{Authority: w.authority, Stream: w.origin, Launch: w.launch, Session: uid(0xc0), Shared: shared, Peer: w.peer,
 		Now: func() record.Time { return record.Time{Seconds: 1} }}

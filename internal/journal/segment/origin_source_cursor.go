@@ -2,12 +2,18 @@ package segment
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"sync"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
+
+// ErrReleased reports a cursor that a trim or a resync install left below the
+// source's base: the frames it wants are not part of the suffix any more.
+// Take a new cursor.
+var ErrReleased = errors.New("origin cursor below the released base")
 
 // OriginCursor streams exact original frames forward across instances for
 // catch-up delivery. It reads only the verified prefix and never advances any
@@ -38,16 +44,24 @@ func (s *OriginSource) Cursor(ctx context.Context, after *record.NormalRef) (*Or
 
 // Next returns the next exact frame and its reference. It returns io.EOF when
 // the cursor has caught up with the verified prefix; later appends make Next
-// continue from the same position.
+// continue from the same position. After a Reopen that moved the base past the
+// cursor it returns ErrReleased.
 func (c *OriginCursor) Next(ctx context.Context) ([]byte, record.NormalRef, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s := c.source
-	if _, next := s.bounds(); c.next >= next {
+	first, next := s.bounds()
+	if c.next < first {
+		return nil, record.NormalRef{}, ErrReleased
+	}
+	if c.next >= next {
 		return nil, record.NormalRef{}, io.EOF
 	}
 	data, err := s.readFile(ctx, originName(c.next), 200, record.MaxFrame)
 	if err != nil {
+		if first, _ := s.bounds(); c.next < first {
+			err = ErrReleased // a trim and its Reopen ran beside the read
+		}
 		return nil, record.NormalRef{}, err
 	}
 	ref, err := record.NormalReference(data)
