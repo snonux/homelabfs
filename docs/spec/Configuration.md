@@ -202,6 +202,9 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
 - `nfs_logical_bytes` (required): the volume budget, checked by
   `nfsbudget.New` (4-128 MiB in whole MiB).
 - `nfs_max_connections` (optional, 1-16, default 4).
+- `nfs_unpinned_reads` (optional, default false; task `3d5`): LOOKUP and READ
+  journal no pin, so reading uses up no history
+  ([limits](Durability/04-reads-of-a-full-history.md#step-b-nfs-reads-without-a-pin)).
 - `nfs_ready_timeout_ms` (optional, 1000-86400000, default 120000): how long
   `nfs-supervise` waits for `nfs-serve` to become ready; nothing else uses it.
 - `nfs_restart_after_kill` (optional, default `false`; needs `nfs_csi`): after a kill of
@@ -374,7 +377,7 @@ volume over NFSv3 to the one `nfs_client` instead of mounting it: no FUSE
 mount, the volume opened with the explicit `nfs_logical_bytes` budget, an
 NFS serving authority granted epoch 1, the per-volume admin socket, and one
 JSON ready line (`profile`, `listen`, `client`, `volume_id`, `generation`,
-`logical_bytes`). It refuses `--self-client` and `--self-test` and a
+`logical_bytes`, and `unpinned_reads` if set). It refuses `--self-client` and `--self-test` and a
 configuration without the NFS keys. SIGINT or SIGTERM closes the server
 (calls in progress answered, connections closed with a FIN, listener
 closed), then revokes the authority; only once Revoke reports the front

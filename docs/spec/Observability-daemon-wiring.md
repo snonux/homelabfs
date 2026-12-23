@@ -1,5 +1,11 @@
 # Observability in the daemon: the metrics key (W5, task p15)
 
+> **What:** which metrics and alerts the daemon wires today, behind one key.
+> **When:** before you turn metrics on, change a family or an alert, or ask why
+> a volume warns. **Sections:** turning it on, what the daemon emits, alert
+> rules, when a volume fills its history, remaining slices. The summary is not
+> normative.
+
 Part of [Observability](Observability.md), which stays normative for families,
 labels, the bridge merge and the alerts. This part says what the daemon wires
 today, off by default. Decisions here are defaults taken under Paul's standing
@@ -74,6 +80,7 @@ operation, which nothing then reads.
 | `homelabfs_admin_state` | `fsservice.Status` | yes | from the closure status |
 | history use, unreclaimable orphans (`ec5`) | `fsservice.Status.History`, also `history` in the admin status | yes | absent (no volume worker) |
 | other readiness families | `recovery.Status` of the installed closure | absent | with `all_origin_readiness` |
+| `homelabfs_journals_left` | `Node.MetricsObservation` | absent | with `all_origin_retention`, while a round runs |
 | frontier, retention and lag, placement | none wired | absent | absent |
 
 With `all_origin_readiness`, a node without an installed authority that names
@@ -83,7 +90,7 @@ unknown status claims none. Without that key readiness is absent, not 0.
 `homelabfs_restart_phase_seconds` stays absent: the status has no entry time.
 
 **Alerts on absent families cannot fire.** Until the remaining slices land, the
-retention, lag, admission, journal dataset, frontier and placement rules are
+retention (except `HomelabFSJournalsLeftLow`), lag, admission, journal dataset, frontier and placement rules are
 silent, which does not mean healthy. No rule notices a node whose textfile was
 never written: the stale-file rule needs a first run.
 
@@ -122,7 +129,8 @@ gives nothing back. What to do depends on the limit:
   ([xc5](Durability/04-reads-of-a-full-history.md)). Plan it before the 80 %
   warning all the same. While there is room, the first read of each file after a
   start uses 2 operations of the history that writes need, so a copy, a backup
-  or a `grep` of many small files can itself fill the volume for its writers.
+  or a `grep` of many small files can itself fill the volume for its writers. With
+  `nfs_unpinned_reads` (off by default) reads use none.
 - `reservations`: files the daemon could not remove. Check that disk, restart.
 
 A fast writer fills a volume between two scrapes, and with few segments the last
@@ -130,9 +138,10 @@ one can take the use from 92 % to 100 %: then the page comes when writes already
 fail. `NO_SPACE` with a low use here has another cause: logical bytes, 4,096
 objects, names, pins or lookups.
 `HomelabFSOrphansUnreclaimable` is no danger to data: those removed files keep
-their space, without a trim for as long as the volume exists, and a binary from
-before `2c5` does not start such a volume. If the space matters, copy to a new
-volume too.
+their space because the history has no room for their reclaim, and a binary from
+before `2c5` does not start such a volume. A start with a larger history limit
+reclaims them (`ac5`), and so does a start after a trim. Where neither is
+possible and the space matters, copy to a new volume too.
 
 ## Remaining slices, in order
 

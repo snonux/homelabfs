@@ -220,16 +220,17 @@ func TestEarlierJournalsOneTorn(t *testing.T) {
 	}
 }
 
-// A foreign name refuses the listing, and more journals than the bound are
-// refused by name of the bound.
+// A foreign name refuses the listing. The number of journals does not: each
+// restart begins one, and one that is left out would stop every trim.
 func TestEarlierJournalsRefusals(t *testing.T) {
 	disk := newSyncDisk(t)
-	for i := range maxEarlierJournals + 1 {
+	const journals = 100
+	for i := range journals {
 		writeJournal(t, disk, earlierJournal(id(byte(100+i))), 1)
 	}
 	js := NewSharedJournals(disk, sharedLimits)
 	got, err := js.Earlier(t.Context(), testAuthorityValue(), id(2), id(50))
-	if len(got) != maxEarlierJournals || !errors.Is(err, errTooManyJournals) {
+	if len(got) != journals || err != nil {
 		t.Fatalf("%d journals, %v", len(got), err)
 	}
 	if err := disk.Mkdir(t.Context(), path.Dir(segment.OriginDirectory(earlierJournal(id(60))))+"/lost+found", 0o700); err != nil {

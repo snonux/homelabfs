@@ -24,6 +24,8 @@ package daemoncli
 //     nfsbudget.New (4-128 MiB in whole MiB); there is no implicit budget.
 //   - nfs_max_connections is 1-16, default 4 (nfsfront's default).
 //   - nfs_ready_timeout_ms is 1 s to 24 h, default 2 min; only nfs-supervise uses it.
+//   - nfs_unpinned_reads is false by default: then every first LOOKUP or READ
+//     of a file journals a pin, as before task 3d5.
 //   - nfs_restart_after_kill needs nfs_csi; nfs-supervise and nfs-serve under it use it.
 //   - the NFS keys and all_origin exclude each other: the replicated path
 //     serves no filesystem yet.
@@ -65,11 +67,12 @@ type nfsSettings struct {
 	maxConnections int
 	// unreservedPorts admits client ports of 1024 and above (tests only).
 	unreservedPorts bool
+	unpinnedReads   bool // task 3d5
 }
 
 // hasNFSKey reports whether any NFS key is set.
 func hasNFSKey(c Config) bool {
-	return c.NFSListen != "" || c.NFSClient != "" || c.NFSLogicalBytes != 0 || c.NFSMaxConnections != 0 || c.NFSCSI != "" || c.NFSReadyTimeoutMS != 0 || c.NFSRestartAfterKill
+	return c.NFSListen != "" || c.NFSClient != "" || c.NFSLogicalBytes != 0 || c.NFSMaxConnections != 0 || c.NFSCSI != "" || c.NFSReadyTimeoutMS != 0 || c.NFSRestartAfterKill || c.NFSUnpinnedReads
 }
 
 // nfsSettingsOf validates the NFS keys: nil without any of them, an error
@@ -121,7 +124,7 @@ func nfsSettingsOf(c Config) (*nfsSettings, error) {
 	if limit < 1 || limit > maxNFSConnections {
 		return nil, fmt.Errorf("nfs_max_connections must be 1-%d: %d", maxNFSConnections, c.NFSMaxConnections)
 	}
-	return &nfsSettings{listen: listen, client: client, budget: budget, maxConnections: limit, unreservedPorts: testNFSLoopback && testNFSUnreservedPorts}, nil
+	return &nfsSettings{listen: listen, client: client, budget: budget, maxConnections: limit, unreservedPorts: testNFSLoopback && testNFSUnreservedPorts, unpinnedReads: c.NFSUnpinnedReads}, nil
 }
 
 // hostOnly refuses an address that is not a plain private (RFC 1918 or

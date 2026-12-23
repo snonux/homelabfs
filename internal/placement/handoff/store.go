@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -255,23 +256,21 @@ func (s *Store) ensureDir(ctx context.Context, dir string) error {
 	return nil
 }
 
-func (s *Store) write(ctx context.Context, dir, name string, data []byte) (retErr error) {
-	f, err := s.backend.Open(ctx, dir+"/"+name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
+// recordTemp is where write spools; a power cut can leave one in an attempt or in
+// its evidence directory. The next write replaces it.
+const recordTemp = "record.tmp"
+
+// write makes data durable as the new file dir/name, which never shows unfinished.
+// An existing one is refused. That is a check before the rename, so one process at
+// a time may write an attempt; within the process the store's lock covers both.
+func (s *Store) write(ctx context.Context, dir, name string, data []byte) error {
+	target := dir + "/" + name
+	if _, err := s.backend.Stat(ctx, target); err == nil {
+		return fmt.Errorf("handoff: %s: %w", target, fs.ErrExist)
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	defer func() { retErr = errors.Join(retErr, f.Close()) }()
-	n, err := f.WriteAt(ctx, data, 0)
-	if err != nil {
-		return err
-	}
-	if n != len(data) {
-		return io.ErrShortWrite
-	}
-	if err := f.Sync(ctx); err != nil {
-		return err
-	}
-	return s.backend.SyncDir(ctx, dir)
+	return vfs.PublishFile(ctx, s.backend, dir+"/"+recordTemp, target, data, nil)
 }
 
 // readLog verifies one attempt directory: names exactly r1..rN (plus the
@@ -284,7 +283,7 @@ func (s *Store) readLog(ctx context.Context, dir string, closure, attempt UUID) 
 		return nil, Hash{}, err
 	}
 	if n == 0 {
-		return nil, Hash{}, fmt.Errorf("%w: empty attempt log", ErrCorrupt)
+		return nil, Hash{}, fmt.Errorf("%w: %s/%s is missing: the attempt never started, nothing was done for it; start a new attempt and keep this directory", ErrCorrupt, dir, recordName(1))
 	}
 	out := make([]Record, 0, n)
 	var prev []byte
@@ -295,7 +294,7 @@ func (s *Store) readLog(ctx context.Context, dir string, closure, attempt UUID) 
 		}
 		r, err := Decode(raw)
 		if err != nil {
-			return nil, Hash{}, err
+			return nil, Hash{}, recordError(dir+"/"+recordName(i), raw, i, n, err)
 		}
 		if r.Cluster != s.cluster || r.Closure != closure || r.Attempt != attempt || r.Ordinal != i ||
 			prev != nil && *r.Previous != sha256.Sum256(prev) {
@@ -304,6 +303,37 @@ func (s *Store) readLog(ctx context.Context, dir string, closure, attempt UUID) 
 		out, prev = append(out, r), raw
 	}
 	return out, sha256.Sum256(prev), nil
+}
+
+// recordError names a record that does not decode (cause) and says what to do.
+// Versions before task 7d5 wrote a record under its own name, so a power cut left
+// the last one empty or a beginning. append had not confirmed it, so nothing was
+// done because of it, and the log without it is what a cut just before it leaves.
+// Nothing here removes it: a record that is not the last, or damaged in another
+// way, may have been confirmed.
+func recordError(name string, raw []byte, ordinal, last uint64, cause error) error {
+	switch {
+	case ordinal != last || !unfinished(raw):
+		return fmt.Errorf("%s is damaged, restore the attempt from a snapshot: %w", name, cause)
+	case ordinal == 1:
+		return fmt.Errorf("%s is unfinished: the attempt never started, nothing was done for it; start a new attempt and keep this directory: %w", name, cause)
+	}
+	return fmt.Errorf("%s is unfinished: a power cut stopped it before it was confirmed; move that file out of the directory and keep it, then the attempt continues before that step: %w", name, cause)
+}
+
+// unfinished tells whether raw is empty or only the beginning of a record. The
+// header names the length twice, in total and of the body: only if both agree on
+// more bytes than raw has is it a beginning. A whole record with one damaged
+// length may have been confirmed (review N2).
+func unfinished(raw []byte) bool {
+	if k := min(len(raw), len(magic)); !bytes.Equal(raw[:k], magic[:k]) {
+		return false
+	}
+	if len(raw) < headerBytes {
+		return true
+	}
+	total, body := int64(binary.BigEndian.Uint32(raw[16:])), int64(binary.BigEndian.Uint32(raw[20:]))
+	return total > int64(len(raw)) && total <= MaxRecordBytes && body == total-headerBytes-4
 }
 
 // scan counts record files and checks names, metadata and contiguity.
@@ -317,7 +347,7 @@ func (s *Store) scan(ctx context.Context, dir string) (n uint64, retErr error) {
 	for {
 		entries, err := d.ReadDir(ctx, 64)
 		for _, e := range entries {
-			if e.Name == evidenceDir && e.Info.Mode.IsDir() {
+			if e.Name == evidenceDir && e.Info.Mode.IsDir() || e.Name == recordTemp && e.Info.Mode.IsRegular() {
 				continue
 			}
 			ord, ok := parseName(e.Name)

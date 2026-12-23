@@ -27,7 +27,7 @@ RUN=rehearsal
 mkdir -p "$RDIR/mnt-a" "$RDIR/mnt-b" "$RDIR/vols" "$HFS_TEST_T/lab"
 : >"$HFS_TEST_T/hosts"
 sed 's/^REQUIRE_MOUNT = True$/REQUIRE_MOUNT = None/' "$LAB/nfs7-client.py" >"$HFS_TEST_T/lab/nfs7-client.py"
-cp "$LAB/guestgate-client.py" "$LAB/nfs7-serve.sh" "$LAB/nfs7-client.sh" "$LAB/nfs7-rocky.sh" "$HFS_TEST_T/lab/"
+cp "$LAB/guestgate-client.py" "$LAB/nfs7-serve.sh" "$LAB/nfs7-client.sh" "$LAB/nfs7-rocky.sh" "$LAB/guestgate-pins.sh" "$HFS_TEST_T/lab/"
 LAB=$HFS_TEST_T/lab
 eval "real_$(declare -f client)"
 client() {
@@ -46,7 +46,7 @@ gate_rocky() {
 eval "real_$(declare -f s_volume_init)"
 s_volume_init() { rm -f "$RDIR"/mnt-a/*; real_s_volume_init; } # a new volume is empty
 R_PROC=$HFS_TEST_T/proc
-mkdir -p "$R_PROC/1"
+mkdir -p "$R_PROC/1/task"
 ln -sf "$MOUNTINFO" "$R_PROC/1/mountinfo"
 port_in_use() { return 1; }
 nfs_guard_server() { :; }

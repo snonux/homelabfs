@@ -7,6 +7,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/storage"
 )
 
@@ -162,29 +163,100 @@ func (s *Service) reapObject(ctx context.Context, request RetirementRequest, act
 		}
 		releases = append(releases, s.selection.Through)
 	}
-	op, e := s.newUUID()
-	if e != nil {
-		return e
+	return s.journalReclaim(ctx, record.Reclaim{Object: request.Object.Attr.Object, ExpectedObjectRevision: request.Object.Attr.Revision, ExpectedLedgerRevision: request.Object.LedgerRevision, Retention: proof.Retention, PinsReleased: releases}, request.Object.Attr.Size)
+}
+
+// journalReclaim protects the reclaim of an authorized object of that logical
+// size.
+func (s *Service) journalReclaim(ctx context.Context, reclaim record.Reclaim, size int64) error {
+	op, err := s.newUUID()
+	if err != nil {
+		return err
 	}
-	reclaim := record.Reclaim{Object: request.Object.Attr.Object, ExpectedObjectRevision: request.Object.Attr.Revision, ExpectedLedgerRevision: request.Object.LedgerRevision, Retention: proof.Retention, PinsReleased: releases}
-	if _, fits, e := s.reclaimSize(op, reclaim); e != nil {
-		return e
-	} else if !fits {
-		// No frame can hold it (review 2c5-1 B1): the orphan stays and keeps
-		// counting, and the command or start that offered it goes on.
-		s.unused(op)
-		s.settle(request.Object.Attr.Object)
-		s.orphanStays(request.Object.Attr.Object, request.Object.Attr.Size, true)
-		return nil
+	_, fits, err := s.reclaimSize(op, reclaim)
+	if err != nil {
+		return err
 	}
-	if e = s.protect(ctx, op, reclaim); e != nil {
-		return e
+	if fits {
+		err = s.protect(ctx, op, reclaim)
+	} else {
+		var done bool
+		if done, err = s.shortReclaim(ctx, op, reclaim); err == nil && !done {
+			s.orphanStays(reclaim.Object, size, true)
+			return nil
+		}
 	}
-	delete(s.releases, request.Object.Attr.Object)
-	s.settle(request.Object.Attr.Object)
-	s.orphanStays(request.Object.Attr.Object, 0, false)
+	if err != nil {
+		return err
+	}
+	delete(s.releases, reclaim.Object)
+	s.settle(reclaim.Object)
+	s.orphanStays(reclaim.Object, 0, false)
 	return nil
 }
+
+// shortReclaim protects a reclaim whose object has more releases than one
+// frame cites, with the newest of them (task ac5). Leaving the older ones
+// out loses no proof: every release is a protected frame of its own, and the
+// store refuses the reclaim while a pin is active. Nobody charged the room
+// for this frame (laterFrames), so it is admitted beside all that is owed:
+// the long list as a growing command, because it can take the room of
+// hundreds of removes; else the newest release alone, as a removing command.
+// Without that room done is false: the object stays an orphan, and the
+// command or start that offered it goes on.
+func (s *Service) shortReclaim(ctx context.Context, op fsapi.UUID, reclaim record.Reclaim) (done bool, err error) {
+	// It is owed no more. laterFrames never charged a reclaim that does not
+	// fit; one that fitted then can have got a late pin since (oweCitation).
+	// No test holds this line.
+	s.settle(reclaim.Object)
+	for _, try := range []struct {
+		tier journalTier
+		most int
+	}{{growingTier, record.MaxArray}, {removingTier, 1}} {
+		short, fits, err := s.newestCited(op, reclaim, try.most)
+		if err != nil {
+			return false, err
+		}
+		if !fits {
+			break
+		}
+		if err = s.protectTier(ctx, try.tier, op, nil, short); err == nil {
+			return true, nil
+		}
+		// A failed append can be NoSpace too, but it blocks. The look at the
+		// state is extra caution, which no test holds: the failed writer would
+		// refuse the second form as well.
+		if !errors.Is(err, fsapi.NoSpace) || s.State() == Blocked {
+			return false, err
+		}
+	}
+	s.unused(op)
+	return false, nil
+}
+
+// newestCited is r with only the newest of its citations: at most most, and
+// no more than a segment holds. fits is false when a segment cannot hold the
+// frame even without citations.
+func (s *Service) newestCited(op fsapi.UUID, r record.Reclaim, most int) (_ record.Reclaim, fits bool, err error) {
+	cited := r.PinsReleased[max(0, len(r.PinsReleased)-most):]
+	r.PinsReleased = cited
+	size, fits, err := s.reclaimSize(op, r)
+	if err != nil || fits {
+		return r, fits, err
+	}
+	r.PinsReleased = nil
+	bare, fits, err := s.reclaimSize(op, r)
+	if err != nil || !fits {
+		return r, false, err
+	}
+	// All citations are references to frames of this stream, of one size.
+	each := (size - bare) / int64(len(cited))
+	room := s.writer.Usage().SegmentBytes - segment.RotationBytes - bare
+	r.PinsReleased = cited[len(cited)-int(room/each):]
+	_, fits, err = s.reclaimSize(op, r)
+	return r, fits, err
+}
+
 func validEvidence(r record.FrameRef) bool {
 	return r.Position.Valid() && r.StreamKind == 1 && r.Reporter == nil && r.ReporterIncarnation == nil && r.SHA256 != ([32]byte{})
 }
@@ -197,8 +269,8 @@ func validEvidence(r record.FrameRef) bool {
 // error), whatever its code, fails New: a block is never overwritten by
 // Serving (review 265-1).
 //
-// The history report (task ec5) starts here: the sweep finds the orphans no
-// reclaim frame can hold.
+// The history report (task ec5) starts here: the sweep finds the orphans for
+// whose shortened reclaim there is no room.
 func (s *Service) startSweep(ctx context.Context) error {
 	if err := s.startHistory(); err != nil {
 		return err

@@ -239,7 +239,7 @@ func (s *Service) laterFrames(op fsapi.UUID, p *plan) ([]any, map[fsapi.ObjectID
 			return nil, nil, err
 		}
 		if !fits {
-			continue // it stays an orphan: nothing is owed for it
+			continue // its reclaim is shortened and not owed (shortReclaim)
 		}
 		later = append(later, reclaim)
 		sizes[id] = n
@@ -251,7 +251,8 @@ func (s *Service) laterFrames(op fsapi.UUID, p *plan) ([]any, map[fsapi.ObjectID
 // release of the pin about to be journaled for it: it had none when it lost
 // its name, or that one was released since. It comes before the pin, so the
 // pin is admitted with it; undo is for a pin that was refused. A reclaim that
-// would no longer fit a segment is not made larger: it is never appended.
+// would no longer fit a segment is not made larger: it is appended with a
+// shorter list, which nothing is charged for (shortReclaim).
 func (s *Service) oweCitation(op fsapi.UUID, id fsapi.ObjectID) (undo func(), err error) {
 	before, owed := s.orphans[id]
 	if !owed {
@@ -276,9 +277,9 @@ func (s *Service) oweCitation(op fsapi.UUID, id fsapi.ObjectID) (undo func(), er
 
 // reclaimSize is the frame size of a reclaim. fits is false when no frame can
 // hold it: it cites more releases than an array takes, or is larger than a
-// segment. Such an object stays an orphan, counted in the catalog's totals,
-// until a trim dropped enough of its releases; losing its last name must not
-// depend on that. Every other encoding error is returned.
+// segment. Such a reclaim is shortened (shortReclaim), and losing the
+// object's last name must not depend on its room. Every other encoding error
+// is returned.
 func (s *Service) reclaimSize(op fsapi.UUID, r record.Reclaim) (size int64, fits bool, err error) {
 	if len(r.PinsReleased) > record.MaxArray {
 		return 0, false, nil

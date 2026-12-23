@@ -142,6 +142,7 @@ class Attempt:
         self.fails, self.gaps, self.facts = [], [], {}
         self.excused = set()  # workloads ended for the daemon's memory, or by a lost answer
         self.memory = False  # one was ended for the daemon's memory
+        self.unanswered = False  # nobody knows whether a start worked
 
     # -- reading ---------------------------------------------------------------
     def text(self, name):
@@ -206,7 +207,7 @@ class Attempt:
         return FAIL if self.fails else INCONCLUSIVE if self.gaps else PASS
 
     def as_dict(self):
-        return {'attempt': self.name, 'verdict': self.verdict(), 'violations': self.fails, 'gaps': self.gaps, 'facts': self.facts}
+        return {'attempt': self.name, 'verdict': self.verdict(), 'stopped_for_memory': self.memory, 'violations': self.fails, 'gaps': self.gaps, 'facts': self.facts}
 
 
 # --- checks that every attempt needs ----------------------------------------------
@@ -270,7 +271,9 @@ def check_facts(a):
 
 def check_kernel_log(a):
     """The guest's kernel log of the attempt; G5 and G9 allow no "not
-    responding" for the server, for every other gate it is a fact."""
+    responding" for the server, for every other gate it is a fact. A handle that
+    became another file, or a listing that turns in a circle, is the server's
+    fault in every gate."""
     lines = a.text('kernel.log').splitlines()
     if len(lines) < 2 or lines[0] != 'KERNLOG BEGIN' or lines[-1] != 'KERNLOG END rc=0':
         raise Gap('kernel.log was not read to its end')
@@ -278,6 +281,70 @@ def check_kernel_log(a):
     a.facts['server_not_responding'] = len(hits)
     if a.gate in ('G5', 'G9'):
         (a.need if a.excused else a.rule)(not hits, 'the guest kernel logged "server not responding": %s' % (hits[:1] or ''))
+    wrong = [l for l in lines if SERVER in l and 'fileid changed' in l or 'NFS: ' in l and 'readdir loop' in l]
+    a.rule(not wrong, 'the guest kernel logged an error of the server: %s' % (wrong[:1] or ''))
+
+
+def fail_lines(a, name):
+    """A FAIL line of the tools in NAME: the server, or the way to it, said no."""
+    text = a.text(name)
+    for line in re.findall(r'^FAIL.*$', text, re.M):
+        (a.need if a.excused else a.rule)(False, '%s: %s' % (name, line))
+    return text
+
+
+def check_starts(a):
+    """server.txt: the volume was made and each start of the attempt was answered by
+    a ready lifetime. A start with no answer (NO ANSWER, from the driver) is a gap."""
+    # Before anything else is read: check_ended asks for it.
+    a.unanswered = any(re.search(r'^NO ANSWER', (a.dir / n).read_text(errors='replace'), re.M) for n in STARTS if (a.dir / n).is_file())
+    ready = re.findall(r'^ready: (.*)$', fail_lines(a, 'server.txt'), re.M)
+    want = 2 if a.gate == 'G10' else 1
+    a.need(len(ready) == want, 'server.txt shows %d ready lifetimes, not %d' % (len(ready), want))
+    for line in ready:
+        parse_json(line, 'server.txt ready line')
+
+
+def check_mounts(a):
+    """mount.txt: every mount through nfs7-client.sh worked."""
+    a.need(re.search(r'^PASS mount \S+ \(.*\)$', fail_lines(a, 'mount.txt'), re.M), 'mount.txt shows no finished mount')
+
+
+# Where nfs7-serve.sh's start, or its stop with a restart, prints its answer.
+STARTS = ('server.txt', 'restart.txt', 'kill.txt')
+
+
+def check_ended(a):
+    """A lifetime that ended although no tool ended it (guestgate-f3.sh, before each stop).
+    With any status, 0 and an unknown one too: the daemon must serve until it is told to
+    stop. It is no finding if the lifetime was never ready, if the answer to a start or to
+    the planned action was lost, or after a stop for memory."""
+    seen = {}
+    for name in ('stop.txt', 'restart.txt', 'dead.txt', 'kill.txt'):
+        if (a.dir / name).is_file():
+            for life, status, ready in re.findall(r'^ENDED BY ITSELF life=(\d+) status=(\S+) ready=(yes|no)$', a.text(name), re.M):
+                seen[life] = (name, status, ready)
+    for life, (name, status, ready) in sorted(seen.items()):
+        excused = ready == 'no' or a.unanswered or a.excused
+        (a.need if excused else a.rule)(False, '%s: the daemon of lifetime %s ended by itself, exit status %s%s' % (
+            name, life, status, '' if ready == 'yes' else '; it was never ready'))
+
+
+def dead_man(a):
+    """f3's dead-man ends the volume when the driver has not reached f3 for 120 s, and
+    the workload then gets EIO. That stays a FAIL, but whoever reads it must know. The
+    volume's log has lines of other attempts too: only those from this one's time."""
+    if not (a.dir / 'daemon.log').is_file():
+        return
+    j = a.obj('attempt.json')
+    for when, what in re.findall(r'^(\d{4}-\S+Z) \S+ (dead-man: no heartbeat .*)$', a.text('daemon.log'), re.M):
+        if str(j.get('started')) <= when <= str(j.get('ended')):
+            a.facts['dead_man'] = '%s %s' % (when, what)
+            a.fails = [f + ' [first look at the %s, on f3 at %s]' % (what, when) if IO_ERROR.search(f) else f for f in a.fails]
+            return
+
+
+IO_ERROR = re.compile('EIO|ESTALE|input/output error|stale|disk I/O error', re.I)
 
 
 def check_umounts(a):
@@ -303,8 +370,8 @@ LATE = re.compile(r'^FAIL .*did not exit within.*$', re.M)
 def clean_stop(a, name):
     """NAME holds what nfs7-serve.sh's stop printed. Any other exit status than 0,
     or none after SIGTERM, is the daemon's fault; no status line, or `unknown`,
-    shows nothing. After a stop for memory a slow end shows nothing either: the
-    daemon may swap."""
+    shows nothing (check_ended judges a daemon that was gone before). After a stop
+    for memory a slow end shows nothing either: the daemon may swap."""
     text = a.text(name)
     codes = re.findall(r'^exit status (\d+)$', text, re.M)
     bad = [c for c in codes if int(c) != 0]
@@ -618,14 +685,22 @@ def g4(a):
     a.ran('check', flag(c, 'remove_ok', 'check'), 'the exhausted volume does not allow a remove')
 
 
+# podman's own error for the volume (its other files are the guest's), in its words.
+SERVER_IO = re.compile(r'^(?!POD ).*/mnt-[ab]\b.*(?:input/output error|stale (?:nfs )?file handle).*$', re.I | re.M)
 SIGBUS_STATUS = 135  # 128 + SIGBUS
 
 
+def mapped(a, *names):
+    """These workloads map a file of the mount. A page of it that the server does not
+    give is a SIGBUS, not an error number: the workload dies without a RESULT, and
+    guestgate.sh notes its status."""
+    why = a.obj('attempt.json').get('why')
+    for name in names:
+        a.ran(name, why != '%s gave no result (rc %d)' % (name, SIGBUS_STATUS), '%s ended by SIGBUS: a page of a mapped file was not read or written' % name)
+
+
 def g5(a):
-    # A page of the file that the server does not give is a SIGBUS, not an error
-    # number: the workload dies without a RESULT, and guestgate.sh notes its status.
-    died = 'mmap gave no result (rc %d)' % SIGBUS_STATUS
-    a.part(lambda: a.ran('mmap', a.obj('attempt.json').get('why') != died, 'mmap ended by SIGBUS: a page of the file was not read or written'))
+    a.part(mapped, a, 'mmap')
     r = workload(a, 'mmap', 'mmap')
     ms = r.get('msync_ms')
     if not isinstance(ms, list) or len(ms) != MMAP_ROUNDS:
@@ -654,9 +729,19 @@ def g7(a):
     lines = text.splitlines()
     labels = {}
     failed = [l for l in lines if re.match('POD [ab] FAIL', l)]
-    a.ran('pods', not failed, 'pods: %s' % failed)
-    if failed:
+    broken = SERVER_IO.findall(text)
+    a.ran('pods', not broken, 'pods: %s' % ' '.join(broken[:1]))
+    for l in failed:
+        # A pod that waited in vain shows nothing if podman never started the other.
+        alone = re.search('nothing from ([ab]) after', l)
+        if alone and not re.search(r'^(POD|PROGRESS pods-)%s%s ' % (' ?', alone[1]), text, re.M):
+            a.need(False, 'pod %s was not started: %s' % (alone[1], l))
+        else:
+            a.ran('pods', False, 'pods: %s' % l)
+    if failed or broken:
         return
+    # Both pods share one client cache: without a WRITE the server saw nothing of them.
+    a.part(lambda: a.need(op_calls(a, 'pods')[0]['WRITE'] > 0, 'pods: no WRITE call: the server was not asked'))
     for pod in ('a', 'b'):
         rounds = re.findall(r'^PROGRESS pods-%s (\d+) round ok [0-9.]+$' % pod, text, re.M)
         done = re.findall(r'^POD %s DONE rounds=(\d+) label=(\S+)$' % pod, text, re.M)
@@ -711,8 +796,25 @@ def check_wait(a, stop):
     a.need(isinstance(w.get('gone_ns'), int) and w['gone_ns'] >= done > 0, 'the end of the superblock is not on record')
 
 
+def check_stage(a):
+    """nm.txt: guestgate-mount's answers. nodemount's mount was made and ended."""
+    good = set()
+    for line in a.text('nm.txt').splitlines():
+        if not line.startswith('{'):
+            continue
+        r = parse_json(line, 'nm.txt')
+        if flag(r, 'ok', 'nm.txt'):
+            good.add(r.get('op'))
+        elif r.get('op') == 'stage':
+            # ENOSPC is of its records, on the guest's own disk.
+            own = a.excused or 'no space left' in str(r.get('error'))
+            (a.need if own else a.rule)(False, 'nodemount could not mount: %s' % r.get('error'))
+    a.need(good == {'stage', 'umount'}, 'nm.txt does not show nodemount\'s mount and its umount')
+
+
 def g8(a):
     if a.case != 'open':
+        a.part(check_stage, a)
         a.part(workload, a, 'root-id', 'root-id')
     a.part(check_acks, a, 'acks', 'check')
     a.part(complete_writer, a)
@@ -735,6 +837,7 @@ SQLITE_IO = ('disk I/O error', 'unable to open database file')
 
 
 def g9(a):
+    a.part(mapped, a, 'sqlite', 'check', 'fresh')  # wal.db-shm
     w = workload(a, 'sqlite', 'sqlite')
     a.need(w.get('rows') == 500, 'sqlite did not write 500 rows')
     a.part(check_killed if a.case == 'killed' else restarted, a)
@@ -750,8 +853,11 @@ def check_database(a, name):
     if 'integrity' not in c and c.get('error'):
         a.ran(name, False, '%s: %s' % (name, c['error']))
         return
-    # In place, and the server's own bytes, read with O_DIRECT.
-    for way in ('', 'direct_'):
+    # In place, and the server's own bytes, read with O_DIRECT and checked in a copy
+    # on the guest's own disk. If that one is full, nothing is said of the server.
+    local = c.get('local') or (c.get('direct_integrity') if c.get('direct_integrity') == 'database or disk is full' else None)
+    a.need(not local, "%s: the guest's own /var/tmp: %s" % (name, local))
+    for way in ('',) if local else ('', 'direct_'):
         if not isinstance(c.get(way + 'integrity'), str) or way + 'rows' not in c:
             raise Gap('%s: no integrity check (%sintegrity)' % (name, way))
         # An I/O error is no answer about the data: a stop for memory causes it too.
@@ -824,7 +930,7 @@ GATES = {'G1': g1, 'G2': g2, 'G3': g3, 'G4': g4, 'G5': g5, 'G6': g6, 'G7': g7, '
 
 def judge(root, gate, name, limits, run):
     a = Attempt(root, gate, name, limits, run)
-    for fn in (check_sums, check_frame, check_facts, check_kernel_log, check_umounts, check_superblock, check_last_stop, GATES[gate]):
+    for fn in (check_sums, check_frame, check_starts, check_ended, check_mounts, check_facts, check_kernel_log, check_umounts, check_superblock, check_last_stop, GATES[gate], dead_man):
         a.part(fn, a)
     return a
 
@@ -877,7 +983,7 @@ def judge_case(root, gate, case, runs, repeats, limits, run):
     differ = one_to_one(root, gate, case, judged)
     count = {v: sum(1 for a in judged if a.verdict() == v) for v in (PASS, FAIL, INCONCLUSIVE)}
     out = {'case': case, 'needed': runs, 'repeats': repeats, 'passed': count[PASS], 'failed': count[FAIL], 'inconclusive': count[INCONCLUSIVE],
-           'attempts': [a.as_dict() for a in judged], 'open': False}
+           'stopped_for_memory': [a.name for a in judged if a.memory], 'attempts': [a.as_dict() for a in judged], 'open': False}
     if count[FAIL]:
         out['verdict'] = FAIL
     elif not whole:
@@ -993,6 +1099,8 @@ def show(g, out):
     for c in g['cases']:
         out.write('  %s %s: %d of %d passed, %d failed, %d inconclusive (at most %d)%s\n' % (
             c['case'], c['verdict'], c['passed'], c['needed'], c['failed'], c['inconclusive'], c['repeats'], '; ' + c['why'] if 'why' in c else ''))
+        if c['stopped_for_memory']:  # no finding by decision, but whoever reads a PASS must see it
+            out.write('    stopped for memory: %s\n' % ' '.join(c['stopped_for_memory']))
         for a in c['attempts']:
             for kind, items in (('FAIL', a['violations']), ('INCONCLUSIVE', a['gaps'])):
                 for text in items:

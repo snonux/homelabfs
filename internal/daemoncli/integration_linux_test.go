@@ -81,7 +81,7 @@ func TestLinuxCLIIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	configPath := filepath.Join(base, "config.json")
-	if err := writeNewJSON(configPath, c); err != nil {
+	if err := writeNewJSON(t.Context(), configPath, c); err != nil {
 		t.Fatal(err)
 	}
 	run("volume-init", "--config", configPath, "--disposable-validation")

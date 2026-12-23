@@ -1,12 +1,14 @@
-# Durability and read freshness, part 4: reads of a full history (task xc5)
+# Durability and read freshness, part 4: reads of a full history (xc5, 3d5)
 
 > **What:** part 4 of [Durability and read freshness](../Durability.md), new in
 > task xc5 (2026-12-23): why a read journals a pin, three ways to read a volume
-> whose journal history is full, the choice, and what is built. **When:**
-> before changing when a lookup or an open journals a `HANDLE_PIN`.
-> **Sections:** The fault; Who needs the pin; Three ways; Decision; What is
-> built (the rule in force); Tests; With ub5 and ac5; Not done. This summary is
-> not normative; the text below decides.
+> whose journal history is full, the choice, and what is built. Task 3d5 added
+> NFS reads without any pin, off by default. **When:** before changing when a
+> lookup or an open journals a `HANDLE_PIN`, or before turning on
+> `nfs_unpinned_reads`. **Sections:** The fault; Who needs the pin; Three ways;
+> Decision; What is built (step A, always on); Step B (the setting, its limits,
+> the measurement); Tests; With ub5 and ac5; Not done. This summary is not
+> normative; the text below decides.
 
 ## The fault
 
@@ -73,11 +75,9 @@ way 1.
 
 - **Step A, built here:** a read-only open goes without a pin **only when there
   is no room for one**. Nothing changes on a volume that is not full.
-- **Step B, proposed, not built:** no read-only open and no lookup of the NFS
-  front end journals a pin. Then reads use no history at all, a copy cannot
-  fill a volume, and a crash leaves no pinned orphans (D45-1). It changes what
-  every volume journals and the rule of
-  [Handles and locks](../Handles-and-locks.md), so it wants its own review.
+- **Step B, built by task 3d5, off by default:** no read-only open and no
+  lookup of the NFS front end journals a pin. Then reads use no history at all
+  and a copy cannot fill a volume.
 
 ## What is built
 
@@ -106,6 +106,47 @@ way 1.
 
 No record, field or meaning of a record changes.
 
+## Step B: NFS reads without a pin
+
+`nfs_unpinned_reads` in the [configuration](../Configuration.md) sets
+`nfsfront.Config.UnpinnedReads`. The front end then marks every LOOKUP that
+takes a reference and every open for reading with `fsapi.Command.Unpinned`, and
+the service gives the reference without a pin, room or not.
+
+- It is a setting of the front end, not of the reclaim policy: only the front
+  end knows that none of its references outlives the serving generation. A
+  later live handover, or a second node that serves these reads, has to turn it
+  off or bring a message of its own.
+- The service refuses the mark (`EINVAL`) for every other operation, for an
+  open that writes or truncates, and under controlled views.
+- An open for writing and a create keep their pin. A writer of a file that is
+  read without one pins it first, and that pin covers all references until the
+  last one ends. A crash can so still leave a pinned orphan (D45-1), but none
+  that was only read.
+- **What is read is then guarded in memory alone, on every volume.** That is the
+  guard within a generation today as well: `reapOne` skips every object that has
+  a lifetime, before it looks at pins. The reclaim policy also asks the front
+  end which objects it holds (`Server.Holds`), as before.
+- `Limits.Pins` no longer bounds readers. `Limits.Lookups`, `Limits.Handles`
+  and the front end's own 1,024 references and 256 open handles do.
+- It can be turned on and off at any start: the journal only holds fewer pins.
+- While it is on, the daemon's ready line has `unpinned_reads` and its log says
+  so at the start. Off, both are as before.
+- With it, LOOKUP on a full volume takes a normal reference and no longer needs
+  the fallback of task 2c5.
+
+Measured over NFS on loopback, 64 MiB budget, Trim off, 2,000 files of 1,022
+bytes (LOOKUP and READ of each), on a cloud container's disk, one run each
+(`HFS_COPY_FILES=2000`, `TestCopyWithoutPins`):
+
+| Setting | First copy | Second copy, after a restart |
+|---|---|---|
+| off (default) | 4,002 frames, 10.5 s | 3,874 frames, 12.5 s; the history reached the pins' share |
+| on | 0 frames, 1.2 s | 0 frames, 1.2 s |
+
+4,000 of the frames are pins and releases, one operation each: 24 % of the
+16,384. The time is mostly their flushes, so the factor depends on the disk.
+
 ## Tests
 
 Red before the change: with Trim off and on, no file could be read after one
@@ -124,9 +165,18 @@ restart of a worn volume.
 - `TestRemoveOnVolumeFullOfEmptyFiles` (`internal/nfsfront`): LOOKUP and READ
   of every file after two starts, then the guaranteed removes.
 
+- `TestRandomReaders`: the random model of the xc5 review, for both steps:
+  files lose their names under readers and writers, room for pins comes and
+  goes, kills with everything open, Trim off, on and turned on later. After
+  every command it checks the bytes, the live objects, the pins against the
+  store, and what is owed. `HFS_READER_VOLUMES=N` runs more volumes.
+- `TestUnpinnedReadsJournalNothing`, `TestWriterPinsWhatIsReadWithoutPin`,
+  `TestUnpinnedLookupOfTheRoot`, `TestUnpinnedIsOnlyForReaders`: step B in the
+  service; `TestCopyWithoutPins`, `TestUnpinnedReadsAskOnlyForReads`: over NFS.
+
 ## With ub5 and ac5
 
-ub5 is on main, ac5 is not; nothing here depends on them.
+Nothing here depends on them.
 
 - **ub5** (the pace of the history): with Trim on a history no longer fills by
   writes, so step A is then for volumes with Trim off, the default, and for
@@ -134,7 +184,7 @@ ub5 is on main, ac5 is not; nothing here depends on them.
   the tests a trim may or may not come in time, so the tests with Trim on hold
   for both: a fill stops at a number of files, and removes may empty the
   volume. That a trim does come in time is what ub5's own tests prove. Reads
-  that journal pins also count towards ub5's steps, so step B would save
+  that journal pins also count towards ub5's steps, so step B saves
   checkpoints.
 - **ac5** (objects with more than 4,096 releases): every pinned read adds a
   release that the reclaim has to cite. Reads without a pin add none, so they
@@ -143,7 +193,7 @@ ub5 is on main, ac5 is not; nothing here depends on them.
 
 ## Not done
 
-- Step B, and with it: reads below the pin share still use up history that
-  writes need.
+- Step B is off by default: reads below the pin share still use up history that
+  writes need. Turning it on by default waits for its review and a lab run.
 - A volume that is blocked, or refuses to start, is not readable by this.
 - Nothing ran on the lab.

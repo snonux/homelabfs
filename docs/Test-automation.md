@@ -4,7 +4,7 @@
 > approved, scripted and checked, from unit tests to lab stages. When: before
 > running or adding a test suite, a lab step or a repository check.
 > Sections: approval boundary, runner contract, failure behavior, offline
-> recall workload model, one `-race` run per change, no lost tests at merge,
+> recall workload model, which tests run when, no lost tests at merge,
 > off-lab rehearsal, local NFS runs, guest harness sweep, storage crash
 > harness runs, documentation checks.
 
@@ -149,44 +149,52 @@ busy processes (before: 90 s alone, 325-334 s beside other work); plain 13 s;
 30 s, and 62 s beside 12 busy processes. Questions that only read share one broker and no store
 is copied, which is most of the gain and drops nothing.
 
-## One full `-race` run per change (task 445)
+## Which tests run when (Paul, 2026-12-23; replaces parts of task 445)
 
-Measured `-race` times of the two slowest packages:
+The tests took too much time and CPU: each change needed a full race run of
+everything that depends on it, and every merge started that again. From now on a
+change gets a quick set, and the full suite runs once per ten merges:
 
-- `internal/viewcontrol`: 673 s, about 11 min (line 85 above).
-- `internal/controlledruntime`: about 24-35 min. 1550 s and "near 26 min"
-  (lines 102 and 109 above); 1874 s in xz3 r24 and 2102 s in r25
-  (`tools/integration/artifacts/evidence/xz3-20261127-r24/README.md`,
-  `.../xz3-20261127-r25/README.md`); 1451 s in an r28 follow-up run that
-  skipped `TestZQ3T1CredentialsReplay`. In r26 and in r28's full suite run
-  (`go test -race -p 2 -timeout 60m ./...`, under host load) it hit the
-  60 min package timeout (`.../xz3-20261127-r26/README.md`,
-  `.../xz3-20261128-r28/README.md`).
+| When | What runs |
+|---|---|
+| After every change, and before its merge | **The change's own tests** (small, isolated, covering what it changes) and the **quick set**, at most 5 minutes together: both builds, vet, lint, docs checks, the fast tests of the changed packages, and a small fixed set over the real daemon: write, restart, read back, a few crash points |
+| Review | The reviewer's own attacks and probes; no repeat of the author's runs |
+| After every 10 merges to `main` | **Full suite**: `go test -race ./...` with the long crash, random and simulation tests |
+| Before a lab window, and at the end of the project | The full suite on exactly the commit whose program goes to the lab, plus the lab drivers' own tests. It must pass |
 
-Until 2026-12-16 the worker and the reviewer each repeated the full race
-run in every round. From now on:
-
-- **Intermediate rounds** (the worker's commits before the last one, and
-  every review round's fixes) run the plain tests of every changed package,
-  plus `-race` only on the tests that round adds or changes. Anchor the
-  names, because `-run TestFoo` also runs `TestFooBar`:
-  `go test -race -run '^TestFoo$' <package>`, and for a subtest
-  `-run '^TestParent$/^Sub$'`. A round that changes only non-test code
-  adds or changes no test, so it runs no `-race` at all. That is by design:
-  the final run covers it.
-- **The final commit**, the one to be merged, gets one complete `-race` run.
-  It covers every changed package and every package that imports one of
-  them, directly or indirectly, including through tests. It runs to
-  completion with no `-run` filter, no `-short` and no early stop on the
-  first failure. Race-sized packages keep their usual `-timeout 55m`. If you
-  pin `GOMAXPROCS` or `-p` (lines 84 and 102 used `GOMAXPROCS=4 -p 1`; the
-  xz3 runs used `-p 2` under host load, and r25-r28 record `GOMAXPROCS`
-  2), record them, so wall times stay comparable.
-- **Record** the full commit id, the exact command, the package list, the
+- **This holds for storage-critical changes too** (disk format, sync, journal, replay,
+  recovery, trimming, ownership, fencing, takeover). Paul accepts that `main` can
+  hold a fault for up to ten merges, because it carries only test data. They keep
+  their independent review. Before HomelabFS holds data anyone wants to keep, this
+  point is decided again.
+- **Counting.** Every merge that changes something other than Markdown counts. A
+  stack counts as the number of changes in it. The orchestrator records the commit,
+  result and wall time of each full run on a task and in its merge note, starts the
+  next run at the tenth merge at the latest, and not on the laptop.
+- **While a full run is going, nobody waits:** agents go on with the next changes, each
+  in its own branch, with quick set and review as usual. Merges to `main` wait for the
+  result, so that the tested ten stay separate from what follows. After a pass the
+  finished branches merge at once; after a failure see below.
+- **When a full run fails,** collect all failures first, then fix them together. Find
+  the merge that caused each one with `git bisect start --first-parent` between the
+  last passing full run and the failing one, running only the failing test. Until it
+  is fixed or reverted, nothing else merges into the packages concerned. A failure is
+  never explained as "timing" without a repeat on a quiet machine.
+- **No test is deleted or weakened** by this rule; it changes only when a test runs.
+- **The quick set is `tools/quickset.py [BASE]`** (default `origin/main`), on a
+  committed worktree. Packages that take minutes by themselves are listed in it as
+  `SLOW`: of those only the tests that the change adds or edits run. Its `NOTE`
+  lines (code without a test, a removed test) are for the reviewer.
+- While writing, anchor the names, because `-run TestFoo` also runs `TestFooBar`:
+  `go test -race -run '^TestFoo$' <package>`, for a subtest `-run '^TestParent$/^Sub$'`.
+- A full run has no `-run` filter (splitting a package into parts
+  that together cover every test is fine), no `-short` and no early stop. Slow
+  packages keep `-timeout 55m`. Record `GOMAXPROCS` and `-p` if you pin them.
+- **Record** for each full run the full commit id, the exact command, the package list, the
   wall time and the result (pass, or the failing tests). Put this in the
   task annotation and in the review hand-off note. If a run did not finish,
   record that too; it does not count as the run.
-- **Run it again** after any later change that is not exempt. Only two
+- **Run the quick set again** after any later change that is not exempt. Only two
   kinds of change are exempt:
   - a Markdown file (`.md`) outside `testdata/` whose path no `.go` file
     refers to, through `//go:embed` or as a string. Check it with
@@ -202,7 +210,7 @@ run in every round. From now on:
     `// Output:` and `// Unordered output:` comments, and the lines after
     them that `go test` compares, count as non-comment lines.
 
-  Every other change re-runs the full race run, in particular a change to:
+  Every other change re-runs the quick set, in particular a change to:
   a non-comment Go line, in code or in tests (a line with code and a
   trailing comment counts as non-comment, and so does a changed string
   literal); a directive; example output; any non-Markdown file under
@@ -216,12 +224,8 @@ run in every round. From now on:
   intermediate round.
 - **"Applies to its final commit"** means the run was made on that commit,
   or on an earlier commit followed only by exempt changes.
-- **The merge gate does not get weaker.** A change merges only with a
-  recorded, passing full `-race` run that applies to its final commit, plus
-  the full plain suite and lint. The reviewer checks the record and does
-  not rerun the full race suite unless the record is missing, does not
-  apply to the commit under review, or is in doubt. A missing or failed
-  record blocks the merge.
+- **Merge gate.** A change merges only with a passing quick set that applies to its
+  final commit, or to the batch it is merged with, and with its review passed.
 
 To list the changed packages' importers (test imports included; the list
 includes the package itself), with `P` set to a changed package:
@@ -236,14 +240,15 @@ go list -test -f '{{.ImportPath}} {{join .Deps " "}}' ./... |
 The `sed` turns test binaries (`<pkg>.test`) and external test packages
 (`<pkg>_test`) back into the package they test, so `go test` accepts every
 name. Checked 2026-12-16 with `P=.../internal/fsservice`: 21 packages, all
-accepted by `go test`. Run it for each changed package, take the union and
-pass the result to one `go test -race -timeout 55m` call. If `go.mod` or
-`go.sum` changed, the recipe cannot tell which packages are affected: the
+accepted by `go test`. For direct importers use `.Imports`, `.TestImports` and
+`.XTestImports` of plain `go list` instead of `.Deps`. Run it for each changed
+package, take the union and pass it to `go test -timeout 55m`, as
+needed. If `go.mod` or `go.sum` changed, the recipe cannot tell which packages are affected: the
 race set is then `./...`.
 
-Defaults chosen without asking (task 445, per AGENTS.md): "importers" means
-transitive importers, test imports included, because that is the larger
-safe set; a changed shared test helper counts as a change to every package
+Defaults chosen without asking (task 445, per AGENTS.md): "importers" without
+"direct" means transitive importers, test imports included, because that is the
+larger safe set; a changed shared test helper counts as a change to every package
 that uses it; a changed `go.mod` or `go.sum` makes the race set `./...`.
 
 ### Frozen 9p packages in storage and NFS work (observer, 2026-12-17)
@@ -254,13 +259,8 @@ that uses it; a changed `go.mod` or `go.sum` makes the race set `./...`.
 (the storage-core steps S2 to S8 and the NFS gates) the rule above changes
 as follows:
 
-- **Fix rounds and reviews** run `-race` on the changed packages and their
-  importers outside the 9p path, and the 9p packages (`controlledruntime`,
-  `viewcontrol`, `guestbridge`, `runtimeprep`, `controlledvalidation`) once
-  **without** `-race`.
-- **Once per storage step** the 9p packages run under `-race`: on the final
-  commit before that step merges, or on main right after it. A failure there
-  blocks the next step, not the merge already done.
+- The 9p packages (`controlledruntime`, `viewcontrol`, `guestbridge`, `runtimeprep`,
+  `controlledvalidation`) run only in the full suite.
 - No test is dropped. Default-path reviews (Direction item 4) keep their
   rules. Runs already in progress when this rule was written may finish.
 - **Order of the runs** (observer, 2026-12-17): first the packages near the
@@ -268,23 +268,10 @@ as follows:
   frozen 9p packages as separate commands, in parallel. `go test` holds back
   the results of every package listed after a slow one, so one slow package
   must never hide the others.
-- **Importers before every merge** (observer, 2026-12-17; main was broken
-  for 3.5 h because `daemoncli` was not run): the pre-merge set is the
-  changed packages plus every package that imports them, tests included
-  (`go list -deps -test` over the tree, filtered to those that reach a
-  changed package). After each storage merge the full plain suite runs on
-  merged main in the cloud (about 12 min); no further storage merge until
-  it is green.
-- **simtest and the 9p packages after the merge** (observer, 2026-12-17,
-  until `replication/simtest` is faster under `-race`): before a merge run
-  `simtest` without `-race`, and `-race` on the packages near the change and
-  on their importers outside the 9p path. `simtest` and the 9p packages under
-  `-race` run on merged main, in the cloud or on rocky.lan in `/var/tmp`
-  (not on the laptop); one run may cover several merges, but must pass
-  before the next storage step that changes the disk format merges. A
-  failure there is fixed or reverted before anything else merges. A change
-  to replication or simulation code itself still runs `simtest` under
-  `-race` before its merge.
+- **`go build ./...` and `go vet ./...` before every merge** cover all importers; their
+  tests run in the full suite. On 2026-12-17 `main` was broken for 3.5 h because
+  `daemoncli` was not run; Paul accepts that risk for up to ten merges.
+- **`replication/simtest`** runs in the full suite.
 
 ## No silently lost tests at merge (observer, 2026-12-17)
 

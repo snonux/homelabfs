@@ -67,6 +67,7 @@ const (
 	famQueueBytes       = "homelabfs_sender_queue_bytes"
 	famQueueLimit       = "homelabfs_sender_queue_limit_bytes"
 	famDataset          = "homelabfs_journal_dataset_bytes"
+	famJournalsLeft     = "homelabfs_journals_left"
 	famRequests         = "homelabfs_original_requests_total"
 	famWindowRequests   = "homelabfs_placement_window_requests"
 	famWindowComplete   = "homelabfs_placement_window_complete"
@@ -108,7 +109,7 @@ var catalog = []spec{
 	{famHistoryGrowthLimit, Gauge, sectionHistory, false, "Use at which the volume refuses commands that grow it."},
 	{famHistoryLimit, Gauge, sectionHistory, false, "History limit a restart of the volume enforces."},
 	{famHistoryFirstLimit, Gauge, sectionHistory, false, "One-hot history limit closest to where growing stops."},
-	{famUnreclaimableOrphans, Gauge, sectionHistory, false, "Removed files whose space no journal frame can give back before a trim."},
+	{famUnreclaimableOrphans, Gauge, sectionHistory, false, "Removed files that keep their space because the history has no room for their reclaim."},
 	{famUnreclaimableOrphanBytes, Gauge, sectionHistory, false, "Logical bytes of the unreclaimable orphans."},
 	{famFrontierSeq, Gauge, sectionFrontier, false, "Received or durable origin sequence of the origin's open stream on this node."},
 	{famFrontierSerial, Gauge, sectionFrontier, false, "Minimum known slot serial of the frontier under the current authority and sequencer."},
@@ -136,6 +137,7 @@ var catalog = []spec{
 	{famQueueBytes, Gauge, sectionRetention, false, "Bytes in the replica's async sender queue."},
 	{famQueueLimit, Gauge, sectionRetention, false, "Hard limit of the replica's async sender queue."},
 	{famDataset, Gauge, sectionRetention, false, "Journal dataset capacity fields from the daemon's own statfs and configuration."},
+	{famJournalsLeft, Gauge, sectionRetention, false, "Journals that still fit within the bound before trims or new work stop."},
 	{famRequests, Counter, sectionPlacement, false, "Original requests counted at this daemon's frontend."},
 	{famWindowRequests, Gauge, sectionPlacement, false, "Requests of the origin in the last closed complete five-minute window."},
 	{famWindowComplete, Gauge, sectionPlacement, false, "1 when the origin's last closed window summary is complete."},

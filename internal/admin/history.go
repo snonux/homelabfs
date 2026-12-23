@@ -11,7 +11,7 @@ type HistoryLimit struct {
 
 // HistoryUse shows how far a volume is from refusing writes. FirstLimit names
 // the limit closest to its GrowthLimit. The unreclaimable orphans are removed
-// files whose space no journal frame can give back before a trim.
+// files for whose reclaim the history has no room.
 type HistoryUse struct {
 	Limits                   []HistoryLimit `json:"limits"`
 	FirstLimit               string         `json:"first_limit"`

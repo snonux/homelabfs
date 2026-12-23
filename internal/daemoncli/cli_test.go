@@ -32,7 +32,7 @@ func fixtureConfig(t *testing.T) (Config, string) {
 		t.Fatal(err)
 	}
 	name := filepath.Join(base, "config.json")
-	if err := writeNewJSON(name, c); err != nil {
+	if err := writeNewJSON(t.Context(), name, c); err != nil {
 		t.Fatal(err)
 	}
 	return c, name

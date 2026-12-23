@@ -605,9 +605,10 @@ func (d *csiServe) listen() (err error) {
 // announce writes the ready line, which the supervisor waits for.
 func (d *csiServe) announce(output io.Writer) error {
 	listen, client, api := d.listener.Addr().String(), d.n.client.String(), d.api.Listen.String()
+	d.n.logUnpinnedReads(d.logger)
 	d.logger.Info("disposable NFS front end ready under CSI publication", "listen", listen, "client", client, "volume", d.c.VolumeID, "view", d.h.file.View, "read_only", d.l.server.ReadOnly(), "csi_listen", api, "last_stop", string(d.h.stop), "guest_vm", d.h.file.GuestVM)
 	return d.tell.ready(output, csiReady{nfsReady: nfsReady{Profile: validationName, Listen: listen, Client: client, VolumeID: d.info.Volume.String(),
-		Generation: d.info.Generation.String(), LogicalBytes: d.n.budget.LogicalBytes, FailForGood: true}, CSIListen: api, CSIDir: d.records, ReadOnly: d.l.server.ReadOnly()})
+		Generation: d.info.Generation.String(), LogicalBytes: d.n.budget.LogicalBytes, FailForGood: true, UnpinnedReads: d.n.unpinnedReads}, CSIListen: api, CSIDir: d.records, ReadOnly: d.l.server.ReadOnly()})
 }
 
 // wait serves until ctx ends or the listener does.

@@ -63,7 +63,7 @@
   - [docs/spec/Takeover/](spec/Takeover/) (10 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Fence-store.md](spec/Fence-store.md) (M): Fence broker store (8b5, lb5): file store, record checks, external tombstone copy, readers, installation check.
 - [docs/spec/Durability.md](spec/Durability.md) (S): Durability and read-freshness contract (safety spec).
-  - [docs/spec/Durability/](spec/Durability/) (4 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
+  - [docs/spec/Durability/](spec/Durability/) (4 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Emergency.md](spec/Emergency.md) (S): Emergency activation, admission and exit protocol.
   - [docs/spec/Emergency/](spec/Emergency/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Emergency-format.md](spec/Emergency-format.md) (S): Emergency-capable on-disk format 2.0 (safety spec).
@@ -84,7 +84,7 @@
 - [docs/spec/View-barriers.md](spec/View-barriers.md) (M): Stopped domains, reserved drains and view installation.
 - [docs/spec/Checkpoints.md](spec/Checkpoints.md) (S): Checkpoints, bootstrap and all-origin reclamation.
   - [docs/spec/Checkpoints/](spec/Checkpoints/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
-- [docs/spec/Checkpoints-W3-cleanup.md](spec/Checkpoints-W3-cleanup.md) (M): W3 bounds and cleanup: room for release frames, retired intents and spool files.
+- [docs/spec/Checkpoints-W3-cleanup.md](spec/Checkpoints-W3-cleanup.md) (L): W3 bounds and cleanup: room for release frames, retired intents and spool files.
 - [docs/spec/Checkpoints-W3-daemon-retention.md](spec/Checkpoints-W3-daemon-retention.md) (M): W3 daemon retention GC of the own origin stream (off by default).
 - [docs/spec/Checkpoints-W3-daemon-wiring.md](spec/Checkpoints-W3-daemon-wiring.md) (M): W3 delivery, copies and trims in replication-serve: all_origin_retention (off by default), what it refuses, limits.
 - [docs/spec/Checkpoints-W3-producer.md](spec/Checkpoints-W3-producer.md) (M): W3 checkpoint producer: store, publication, archive and baseline formats (off by default).
@@ -110,7 +110,7 @@
 - [docs/spec/Administration.md](spec/Administration.md) (L): Local administrative socket and status.
 - [docs/spec/Emergency-daemon-wiring.md](spec/Emergency-daemon-wiring.md) (M): EW1b (e65) keys, binding file, status fields, boot gate and witness in replication-serve; defaults taken.
 - [docs/spec/Observability.md](spec/Observability.md) (M): Metrics, readiness and alerts.
-- [docs/spec/Observability-daemon-wiring.md](spec/Observability-daemon-wiring.md) (S): W5 (p15) metrics key, sampler, textfile bridge and health probe; what is emitted, remaining slices.
+- [docs/spec/Observability-daemon-wiring.md](spec/Observability-daemon-wiring.md) (M): W5 (p15) metrics key, sampler, textfile bridge and health probe; what is emitted, remaining slices.
 - [docs/spec/CSI.md](spec/CSI.md) (M): CSI publication for canary volumes (draft).
 - [docs/spec/CSI-views.md](spec/CSI-views.md) (M): CSI read-only and subtree views: what the front end enforces, what the daemon serves, the subtree design.
 - [docs/spec/CSI-records.md](spec/CSI-records.md) (M): CSI stage records on the host and the RWO claim: bytes and order of steps.
@@ -139,7 +139,7 @@
 ## Build and test
 
 - [docs/Code-tour.md](Code-tour.md) (S): Package tour, build commands and CI.
-- [docs/Test-automation.md](Test-automation.md) (L): Test stages, approvals, scripted runs and the documentation checks.
+- [docs/Test-automation.md](Test-automation.md) (M): Test stages, approvals, scripted runs and the documentation checks.
 - [docs/Linux-fuse-ci.md](Linux-fuse-ci.md) (S): Linux FUSE behavioral CI on disposable runners.
 - [docs/Integration-tests.md](Integration-tests.md) (S): Native integration scenarios, assertions and gates.
 - [docs/Lab-operations.md](Lab-operations.md) (M): Lab operations, scripts, results and current state; read before lab work.

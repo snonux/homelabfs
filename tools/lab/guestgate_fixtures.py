@@ -74,6 +74,8 @@ def mountstats(read=0, server=0, sent=0, **ops):
             + ''.join('%12s: %d %d 0 0 0 0 0 0 0\n' % (n, ops.get(n, 0), ops.get(n, 0)) for n in OPS))
 
 
+MOUNTED = 'PASS mount /var/tmp/hfs-nfs7-%s/mnt-a (vers=3,hard)\n' % RUN
+STAGED = ''.join('{"op":"%s","ok":true,"record":{"format":1}}\n' % op for op in ('stage', 'umount'))
 KILLED = 'KILLED pid=4711 life=1 status=137\n' + READY
 RESTARTED = 'exit status 0\n' + READY
 STOPPED = 'exit status 0\n'  # what a clean stop prints
@@ -125,12 +127,12 @@ def files_of(gate, case, n=1):
     if gate == 'G6':
         return {'locks.out': log('locks', 4, conflicts={'flock': True, 'fcntl': True})}
     if gate == 'G7':
-        return {'pods.out': pods(), 'avc.txt': 'AVC count=0 rc=0 control=2\n'}
+        return {'pods.out': pods(), 'pods.mountstats': mountstats(WRITE=40, sent=640), 'avc.txt': 'AVC count=0 rc=0 control=2\n'}
     if gate == 'G8':
         out = {'acks.out': acks(20), 'check.out': have(20), 'check.mountstats': mountstats(2, 20 * 4096)}
         out.update({'kill.txt': KILLED} if case == 'killed' else {'restart.txt': RESTARTED})
         if case != 'open':
-            out.update({'record.json': json.dumps(record(case, n)), 'root-id.out': log('root-id', 1, inode=77)})
+            out.update({'nm.txt': STAGED, 'record.json': json.dumps(record(case, n)), 'root-id.out': log('root-id', 1, inode=77)})
         return out
     if gate == 'G9':
         good = log('sqlite-check', 5, integrity='ok', rows=500, direct_integrity='ok', direct_rows=500)
@@ -170,6 +172,7 @@ def attempt(root, gate, case, n, run=RUN):
              'rc': 0, 'why': '', 'acted': {'all': 'none'}, 'planned': planned(gate, case)}
     files = {'attempt.json': json.dumps(frame), 'facts-before.json': json.dumps(FACTS), 'facts-after.json': json.dumps(FACTS),
              'kernel.log': 'KERNLOG BEGIN\nKERNLOG END rc=0\n', 'umount.txt': 'PASS umount /var/tmp/x/mnt-a (first try)\n',
+             'server.txt': READY * (2 if gate == 'G10' else 1), 'mount.txt': MOUNTED,
              'nfsfs.txt': 'NFSFS GONE after 1 s\n', 'stop.txt': STOPPED, **files_of(gate, case, n)}
     for name, text in files.items():
         (d / name).write_text(text)

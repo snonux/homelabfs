@@ -14,6 +14,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/vfs"
 	"git.buetow.org/homelabfs/internal/workstats"
 )
 
@@ -83,32 +84,15 @@ func publish(ctx context.Context, f storage.Filesystem, c Config, source record.
 	p := progressRecord{workspace: c.Workspace, index: index, slots: slots, source: source, prefix: prefix, imageBytes: uint64(len(raw)), imageHash: sha256.Sum256(raw)}
 	workstats.Hashed(len(raw))
 	name := imageName(c.Workspace, index)
-	if err = writeFile(ctx, f, name, raw); err != nil {
-		return 0, err
-	}
-	if err = f.SyncDir(ctx, "."); err != nil {
+	if err = vfs.PublishFile(ctx, f, name+".tmp", name, raw, nil); err != nil {
 		return 0, err
 	}
 	if err = hit(ctx, c, ImageDurable); err != nil {
 		return 0, err
 	}
 	tmp := fmt.Sprintf("APPLIED.tmp-%s-%020d", c.Workspace.String(), index)
-	if err = writeFile(ctx, f, tmp, encodeProgress(p)); err != nil {
-		return 0, err
-	}
-	if err = hit(ctx, c, BeforePublish); err != nil {
-		return 0, err
-	}
-	if err = f.Rename(ctx, tmp, "APPLIED"); err != nil {
-		return 0, err
-	}
-	if err = hit(ctx, c, AfterRename); err != nil {
-		return 0, err
-	}
-	if err = f.SyncDir(ctx, "."); err != nil {
-		return 0, err
-	}
-	if err = hit(ctx, c, AppliedDurable); err != nil {
+	boundaries := map[string]Boundary{vfs.PublishSpooled: BeforePublish, vfs.PublishRenamed: AfterRename, vfs.PublishSynced: AppliedDurable}
+	if err = vfs.PublishFile(ctx, f, tmp, "APPLIED", encodeProgress(p), func(step string) error { return hit(ctx, c, boundaries[step]) }); err != nil {
 		return 0, err
 	}
 	return int64(len(raw)) + progressSize, nil
@@ -198,22 +182,4 @@ func readFile(ctx context.Context, f storage.Filesystem, name string, owner uint
 		return nil, io.ErrUnexpectedEOF
 	}
 	return raw, nil
-}
-func writeFile(ctx context.Context, f storage.Filesystem, name string, raw []byte) error {
-	file, err := f.Open(ctx, name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = file.Close() }()
-	n, err := file.WriteAt(ctx, raw, 0)
-	if err != nil {
-		return err
-	}
-	if n != len(raw) {
-		return io.ErrShortWrite
-	}
-	if err = file.Sync(ctx); err != nil {
-		return err
-	}
-	return file.Close()
 }

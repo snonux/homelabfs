@@ -40,11 +40,13 @@ type HistoryUse struct {
 	// the first one reached if the volume goes on filling in the same
 	// proportions.
 	First string
-	// UnreclaimableOrphans counts the objects without a name whose reclaim no
-	// journal frame could hold when it was last tried, and UnreclaimableBytes
-	// their logical sizes. They keep their space until a start or a sweep can
-	// reclaim them, which takes a trim. Orphans that only wait for a
-	// reference or a pin to end are not among them.
+	// UnreclaimableOrphans counts the objects without a name for whose reclaim
+	// the history had no room when it was last tried, and UnreclaimableBytes
+	// their logical sizes. Only objects with more releases than one frame
+	// cites get there: nobody charges the room of their shortened reclaim
+	// (shortReclaim). They keep their space until a start or a sweep finds
+	// room, which takes a trim or a larger limit. Orphans that only wait for
+	// a reference or a pin to end are not among them.
 	UnreclaimableOrphans int
 	UnreclaimableBytes   int64
 }
@@ -117,8 +119,8 @@ func (s *Service) settle(id fsapi.ObjectID) {
 	delete(s.orphans, id)
 }
 
-// orphanStays records whether an orphan of that size stays because no frame
-// holds its reclaim. An orphan has no name and no reference, so its size does
+// orphanStays records whether an orphan of that size stays because there is no
+// room for its reclaim. An orphan has no name and no reference, so its size does
 // not change any more.
 func (s *Service) orphanStays(id fsapi.ObjectID, size int64, stays bool) {
 	h := s.history

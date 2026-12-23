@@ -152,10 +152,7 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	}
 	s.openTrim()
 	s.trimLeftovers(ctx)
-	if err = s.logFullHistory(ctx); err != nil {
-		s.closeTrim()
-		return nil, errors.Join(err, s.writer.Close(), s.applied.Store.Abandon())
-	}
+	s.logHistory(ctx)
 	s.setState(Serving, "")
 	go s.run()
 	s.startPrefixCheck()
@@ -170,6 +167,9 @@ func (s *Service) Dispatch(ctx context.Context, r *fsapi.Request, c fsapi.Comman
 		return fsapi.Invalid
 	}
 	if c.Unreferenced && (c.Operation != fsapi.Lookup || s.config.RequireControlledViews) {
+		return fsapi.Invalid
+	}
+	if c.Unpinned && (!onlyReads(c) || s.config.RequireControlledViews) {
 		return fsapi.Invalid
 	}
 	if err := r.Validate(); err != nil {

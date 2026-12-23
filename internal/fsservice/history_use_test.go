@@ -287,8 +287,9 @@ func warnsBeforeGrowthStops(t *testing.T, c removeCase, name string, trim bool) 
 	}
 }
 
-// An orphan no reclaim frame can hold is counted with its bytes, also by the
-// start's sweep after a restart. A later command does not change it.
+// An orphan with too many releases for one frame, and no room for a shortened
+// reclaim, is counted with its bytes, also by the start's sweep after a
+// restart. A later command does not change it, a start with room does.
 func TestHistoryUseCountsUnreclaimableOrphans(t *testing.T) {
 	f := setup(t, "sim")
 	wornConfig(t, f, false)
@@ -300,21 +301,25 @@ func TestHistoryUseCountsUnreclaimableOrphans(t *testing.T) {
 	f.ok(fsapi.Command{Operation: fsapi.Write, Handle: h, Data: make([]byte, 321)})
 	f.ok(fsapi.Command{Operation: fsapi.Release, Handle: h})
 	wearPins(f, "worn", 100)
-	want := func(when string, orphans int, bytes int64) {
-		t.Helper()
-		if h := f.service.Status().History; h.UnreclaimableOrphans != orphans || h.UnreclaimableBytes != bytes {
-			t.Fatalf("%s: %d unreclaimable orphans with %d bytes, want %d with %d", when, h.UnreclaimableOrphans, h.UnreclaimableBytes, orphans, bytes)
-		}
-	}
-	want("before the unlink", 0, 0)
-	f.ok(fsapi.Command{Operation: fsapi.Unlink, Parent: f.c.Storage.Root, Name: "worn"})
-	want("after the unlink", 1, 321)
+	wantOrphans(f, "before the unlink", 0, 0)
+	most := f.c.Apply.MaxBytes
+	removeWornAtLimit(f)
+	wantOrphans(f, "after the unlink", 1, 321)
 	f.ok(fsapi.Command{Operation: fsapi.Reap})
-	orphanOf(f, "other")
-	want("after a sweep and another file", 1, 321)
+	wantOrphans(f, "after a sweep without room", 1, 321)
 	wantRecount(f, "with an unreclaimable orphan")
+	s := f.service
+	room := s.config.Apply.MaxBytes - s.writer.Usage().Bytes
+	s.config.Apply.MaxBytes = most
+	orphanOf(f, "other")
+	wantOrphans(f, "after another file", 1, 321)
+	f.c.Apply.MaxBytes = s.writer.Usage().Bytes + room
 	again(f)
-	want("after a restart", 1, 321)
+	wantOrphans(f, "after a restart without room", 1, 321)
+	f.c.Apply.MaxBytes = most
+	again(f)
+	wantOrphans(f, "after a restart with room", 0, 0)
+	wantRecount(f, "after the reclaim")
 }
 
 // wantOrphans checks the reported unreclaimable orphans and their bytes.
@@ -325,32 +330,30 @@ func wantOrphans(f *fixture, when string, orphans int, bytes int64) {
 	}
 }
 
-// Once a trim has dropped enough releases a sweep reclaims the orphan, and it
-// is reported no more: the alert on it ends (review ec5-1 N4).
+// Once there is room a sweep reclaims the orphan, and it is reported no more
+// by the same service: the alert on it ends (review ec5-1 N4).
 func TestHistoryUseForgetsAReclaimedOrphan(t *testing.T) {
-	f := setup(t, "sim")
-	wornConfig(t, f, true)
-	f.c.Segment.MaximumBytes = 8 << 10
-	f.c.Storage.IntervalBytes = 1 << 10
-	f.start()
-	trim := &f.service.trim
-	trim.mu.Lock()
-	trim.ready = false // every release stays until the unlink
-	trim.mu.Unlock()
-	h := f.create(f.c.Storage.Root, "busy").Handle
-	makeWorn(f, fsapi.Unlink)
-	wearPins(f, "worn", 100)
-	f.ok(fsapi.Command{Operation: fsapi.Unlink, Parent: f.c.Storage.Root, Name: "worn"})
-	wantOrphans(f, "after the unlink", 1, 0)
-	f.service.openTrim()
-	for i := 1; orphanCount(f) != 0; i++ {
-		if i > 2000 {
-			t.Fatalf("fixture: never reclaimed, trim %+v", f.service.Trim())
-		}
-		f.writeCommit(h, i)
-		f.ok(fsapi.Command{Operation: fsapi.Reap})
+	for _, trim := range []bool{false, true} {
+		t.Run(fmt.Sprintf("trim-%v", trim), func(t *testing.T) {
+			f := setup(t, "os")
+			smallWorn(t, f, trim)
+			f.start()
+			f.service.trim.mu.Lock()
+			f.service.trim.ready = false // every release stays
+			f.service.trim.mu.Unlock()
+			makeWorn(f, fsapi.Unlink)
+			wearPins(f, "worn", smallPins)
+			most := f.service.config.Apply.MaxBytes
+			removeWornAtLimit(f)
+			wantOrphans(f, "after the unlink", 1, 0)
+			f.service.config.Apply.MaxBytes = most
+			f.ok(fsapi.Command{Operation: fsapi.Reap})
+			if n := orphanCount(f); n != 0 {
+				t.Fatalf("%d orphans after a sweep with room", n)
+			}
+			wantOrphans(f, "after the reclaim", 0, 0)
+		})
 	}
-	wantOrphans(f, "after the reclaim", 0, 0)
 }
 
 // Commands that journal nothing can still change the report: a sweep that
@@ -376,7 +379,10 @@ func TestHistoryUseChangesWithoutAFrame(t *testing.T) {
 	wantOrphans(f, "while a reference holds it", 0, 0)
 	tip := f.service.observedSource.Sequence
 	held = false
+	most := f.service.config.Apply.MaxBytes
+	f.service.config.Apply.MaxBytes = f.service.writer.Usage().Bytes // no room for the reclaim
 	f.ok(fsapi.Command{Operation: fsapi.Reap})
+	f.service.config.Apply.MaxBytes = most
 	wantOrphans(f, "after the sweep", 1, 0)
 	files.fail = true
 	assertCode(t, createAny(f, fsapi.Create, "refused"), fsapi.NoSpace)

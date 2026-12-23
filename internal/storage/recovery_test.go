@@ -291,7 +291,7 @@ func TestDurableAllocationRetryAfterSyncFailure(t *testing.T) {
 			dir := "staging/" + op.String()
 			fault := &faultFS{Filesystem: f.data}
 			if kind == "file" {
-				fault.failFile = dir + "/allocation.json"
+				fault.failFile = dir + "/allocation.json.tmp"
 			} else {
 				fault.failDir = dir
 			}
