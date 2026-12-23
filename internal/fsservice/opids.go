@@ -20,7 +20,8 @@ import "git.buetow.org/homelabfs/internal/fsapi"
 // nothing would ever take them out. So the set holds at most
 // Apply.MaxFrames + Limits.Reservations IDs, below newUUID's budget.
 //
-// With Trim off every issued ID stays, as before.
+// With Trim off every issued ID stays, except those of a command refused
+// before its first append (unused, task 2c5).
 
 // issuedID records an ID newUUID hands out.
 func (s *Service) issuedID(id fsapi.UUID) {
@@ -45,7 +46,7 @@ func (s *Service) reservedID(op fsapi.UUID, id fsapi.ObjectID) {
 	s.reserved[op] = reservation{id: id}
 }
 
-// forgetIDs drops the operations no retained frame carries any more.
+// forgetIDs drops operations that no retained frame carries, or no longer.
 func (s *Service) forgetIDs(dropped []fsapi.UUID) {
 	for _, id := range dropped {
 		if _, held := s.reserved[id]; !held {
