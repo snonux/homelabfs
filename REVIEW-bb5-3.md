@@ -33,6 +33,14 @@ before the merge (N1 below): the reason for a `BUSY` book is logged nowhere.
 rest of the test suite on the merge, a real disk error under a daemon, and the
 merges with q15 and ab5.
 
+**The branch moved during the review.** `b2b23941` has the driver look for a
+waiting abort after it holds the machine, not before, and halves the seeds of
+`TestLifetimes`. I read it and found no problem: with an abort waiting, the
+driver gives the machine back at once and tries again after 50 ms. Merged with
+`main` at `2d7ceba0` there is no conflict, vet is clean, `TestService*` pass 10
+times with `-race`, and so do `snapshot/...`, `normalnode` and `daemoncli` once.
+My model did not run on it; it uses the machine without this driver.
+
 ## BLOCKING
 
 None.
@@ -119,7 +127,7 @@ None.
 
 ## Verdict
 
-PASS.
+PASS, for `a56ba296` and for `b2b23941` on top of it.
 
 ## The model
 
