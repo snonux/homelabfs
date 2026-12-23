@@ -519,7 +519,7 @@ what the node service must do: [CSI host publication API](CSI-host-api.md) (task
 |---|---|---|
 | K01 pod crash | The containers | The bind mount stays; repeated calls are idempotent. No host or cluster action |
 | K01 driver pod crash | The node service | Mounts stay (root namespace). It reloads its records, compares them with `mountinfo`, and joins or finishes interrupted steps. An umount window is not renewed |
-| K01 HomelabFS daemon crash | The server; no mount | The [supervisor](CSI-supervisor.md) answers `NFS3ERR_IO` until an operator brings the daemon back (SIGHUP). The guest drops unwritten pages and reports the error; data answered by `fsync` survives (G3). Then as for a planned restart. Until then no host API answers: stage, publish and unpublish are `UNAVAILABLE`, and nothing is unmounted. If the volume cannot serve again, pods stay in `Terminating` ([open](CSI-supervisor.md#open)) |
+| K01 HomelabFS daemon crash | The server; no mount | The [supervisor](CSI-supervisor.md) answers `NFS3ERR_IO` until an operator brings the daemon back (SIGHUP). The guest drops unwritten pages and reports the error; data answered by `fsync` survives (G3). Then as for a planned restart. Until then no host API answers: stage, publish and unpublish are `UNAVAILABLE`, and nothing is unmounted. If the daemon cannot come back, pods stay in `Terminating` ([open](CSI-supervisor.md#open)); one that is back but refuses lets them end by a normal unmount |
 | K01 HomelabFS planned daemon restart | The server; no mount | The hard mounts wait and get no `NFS3ERR_IO`. The daemon restarts through RECOVERING, answers JUKEBOX, re-adopts the records, then serves. No remount, no pod restart, no promotion. This rests on G8 |
 | K01 Rocky guest or bhyve crash | All mounts and caches in that guest; unsynced data is lost, as in any crash | After boot the same worker may stage again under a new boot ID and `s`, once ServingReady and once the host itself sees that the old VM process ended. The daemon is unaffected. The old `s` stays recorded as ended without proof, also after the new one is unstaged, and keeps blocking **another** worker wherever it conflicts (D7, RWO): a reboot claim is not [exclusion](Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot), and no approved proof of the old launch's end exists for Rocky (D5) |
 | K02 old pod survives a partition | Nothing | Only [cooperative release or a fence](#rwo-exclusivity-and-the-old-guest); otherwise blocked |
@@ -529,7 +529,7 @@ what the node service must do: [CSI host publication API](CSI-host-api.md) (task
 
 K01–K05 run on hosts only on isolated infrastructure under a reviewed plan
 ([Deployment tests](../Deployment-tests.md#deployment-and-physical-host-acceptance)), not in the native three-guest matrix.
-Off the lab, `tools/integration/csi-nfs.sh` runs all but the guest's reboot on one machine ([how](../Test-automation.md#local-nfs-runs-task-665)).
+Off the lab, `tools/integration/csi-nfs.sh` runs all but the guest's reboot on one machine ([how](../Test-automation.md#local-nfs-runs-task-665)). It does not show: a cut link between worker and host (K02 kills the processes instead), a retry window that a driver restart does not renew, and a wait on a *hard* mount, except with `HFS_CSI_HARD=1` in a VM.
 
 ## Decisions
 

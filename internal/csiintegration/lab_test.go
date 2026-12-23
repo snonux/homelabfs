@@ -48,8 +48,9 @@ func newLab(t *testing.T, workers ...string) *lab {
 	if name := missing(); name != "" {
 		t.Skip("this machine lacks ", name)
 	}
-	if os.Getenv(envInside) == "" {
-		t.Fatal("not in namespaces of its own")
+	machine := os.Getenv(envInside)
+	if own, err := os.Readlink("/proc/self/ns/net"); err != nil || !strings.HasPrefix(machine, "net:[") || own == machine {
+		t.Fatalf("not in namespaces of its own: network %q, the machine's %q, %v", own, machine, err)
 	}
 	if os.Getenv(envDaemon) == "" {
 		t.Fatal("HFS_CSI_DAEMON must name a built cmd/homelabfs")
