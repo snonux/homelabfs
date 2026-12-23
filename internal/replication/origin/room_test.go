@@ -11,6 +11,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -435,5 +436,40 @@ func TestOwnerOriginRefusalDoesNotGate(t *testing.T) {
 	src.refuse = nil
 	if err := w.o.HandleGrant(ctx, frame); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// grantRoom is a shared stream that has no room for one more grant.
+type grantRoom struct {
+	SharedStream
+	announced []int
+}
+
+func (g *grantRoom) ExpectGrants(n int) error {
+	g.announced = append(g.announced, n)
+	if n > 0 {
+		return segment.ErrNoRoom
+	}
+	return nil
+}
+
+// A remote origin on a stream that others append to announces its grants to
+// that stream: without room no REQUEST leaves. Its M stays A.
+func TestRemoteSharedStreamKeepsGrantRoom(t *testing.T) {
+	w := newWorld(t)
+	alloc, err := sequencer.NewStreamAllocator(w.origin, 1, w.source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	room := &grantRoom{SharedStream: alloc}
+	o, err := New(Config{Authority: w.authority, Stream: w.origin, Launch: w.launch, Session: uid(0xc0), Shared: room, RemoteShared: true, Peer: w.peer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.Submit(ctx, w.request(0xad)); !errors.Is(err, ErrFull) || w.peer.count() != 0 {
+		t.Fatalf("submit without room: %v, %d sent", err, w.peer.count())
+	}
+	if !slices.Equal(room.announced, []int{0, 1}) || o.m != w.authority.Sequencer {
+		t.Fatalf("announced %v, M %v", room.announced, o.m)
 	}
 }

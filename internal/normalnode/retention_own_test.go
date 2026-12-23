@@ -38,6 +38,14 @@ func ownPolicy(replica record.UUID) record.NormalRecord {
 		Serial: 1, Policy: record.PolicyIncremental, Reason: record.PolicyReasonOperator, Approval: record.Hash{2}}}
 }
 
+// ownSnapshotRecord is a record of the snapshot barrier in A's own stream.
+func ownSnapshotRecord() record.NormalRecord {
+	approval := record.Hash{3}
+	barrier := record.NormalRef{Stream: deliveryStream(id(2)), Sequence: 1, Creator: record.Launch{Node: id(2), Incarnation: id(99)}, Kind: record.NormalSnapshotBarrierKind, SHA256: record.Hash{1}}
+	return record.NormalRecord{Creator: record.Launch{Node: id(2), Incarnation: id(99)}, Payload: record.BackupRelease{Closure: id(12), Set: id(60), Mode: record.ReleaseDiscard,
+		Barrier: barrier, Released: []record.SnapshotFloor{{Stream: deliveryStream(id(2)), Floor: 1}}, Approval: &approval}}
+}
+
 // writeOwn appends r at the next sequence of the fixture's stream.
 func (f *gcFixture) writeOwn(r record.NormalRecord) {
 	f.t.Helper()
@@ -45,6 +53,10 @@ func (f *gcFixture) writeOwn(r record.NormalRecord) {
 	defer f.append.Unlock()
 	n := nextSeq(f.src)
 	r.Stream, r.Sequence, r.Operation = deliveryStream(id(2)), n, id(byte(80+n))
+	if p, ok := r.Payload.(record.BackupRelease); ok {
+		p.Set = r.Operation // a snapshot record's operation is its set
+		r.Payload = p
+	}
 	b, err := record.EncodeNormal(r)
 	if err != nil {
 		f.t.Fatal(err)
@@ -79,6 +91,9 @@ func TestRetentionKeepsOwnEvidence(t *testing.T) {
 		"replica policy":                                    {at2: new(ownPolicy(id(4)))},
 		"first of two policies":                             {at2: new(ownPolicy(id(4))), at5: new(ownPolicy(id(3)))},
 		"replica policy in the second instance":             {at5: new(ownPolicy(id(4))), through: 3},
+		"snapshot record":                                   {at2: new(ownSnapshotRecord())},
+		"snapshot record in the second instance":            {at5: new(ownSnapshotRecord()), through: 3},
+		"policy before a snapshot record":                   {at2: new(ownPolicy(id(4))), at5: new(ownSnapshotRecord())},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

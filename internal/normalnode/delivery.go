@@ -90,14 +90,25 @@ func (n *Node) startDelivery(o *DeliveryOptions) error {
 	if o == nil {
 		return nil
 	}
-	if o.Interval < 0 || o.PassTimeout < 0 {
-		return fmt.Errorf("delivery interval and pass timeout must not be negative")
-	}
 	id := n.lifetime.Identity()
-	s, err := delivery.NewSender(delivery.SenderConfig{Self: record.Launch{Node: id.Node, Incarnation: id.Incarnation},
-		Volume: o.Volume, Replicas: o.Replicas, Held: o.Held, Dial: o.Dial, Credits: o.Credits, Batch: o.Batch})
+	d, err := newAsyncDelivery(record.Launch{Node: id.Node, Incarnation: id.Incarnation}, *o)
 	if err != nil {
 		return err
+	}
+	n.delivery = d
+	n.services = append(n.services, d)
+	return nil
+}
+
+// newAsyncDelivery builds and starts a delivery loop, which runs until Close.
+func newAsyncDelivery(self record.Launch, o DeliveryOptions) (*asyncDelivery, error) {
+	if o.Interval < 0 || o.PassTimeout < 0 {
+		return nil, fmt.Errorf("delivery interval and pass timeout must not be negative")
+	}
+	s, err := delivery.NewSender(delivery.SenderConfig{Self: self,
+		Volume: o.Volume, Replicas: o.Replicas, Held: o.Held, Dial: o.Dial, Credits: o.Credits, Batch: o.Batch})
+	if err != nil {
+		return nil, err
 	}
 	d := &asyncDelivery{sender: s, interval: o.Interval, bound: o.PassTimeout, done: make(chan struct{})}
 	if d.interval == 0 {
@@ -108,10 +119,8 @@ func (n *Node) startDelivery(o *DeliveryOptions) error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d.cancel = cancel
-	n.delivery = d
-	n.services = append(n.services, d)
 	go d.run(ctx)
-	return nil
+	return d, nil
 }
 
 // run passes on every tick until ctx ends or a pass fails locally.
@@ -219,6 +228,10 @@ func (n *Node) AdminReplicationLag(context.Context) (admin.ReplicationLag, error
 	if !on {
 		return admin.ReplicationLag{}, errDeliveryOff
 	}
+	return adminLagOf(o), nil
+}
+
+func adminLagOf(o DeliveryObservation) admin.ReplicationLag {
 	lag := admin.ReplicationLag{Enabled: true, Passes: o.Passes, CutPasses: o.CutPasses, LastPassCut: o.LastPassCut, Converged: o.Converged,
 		Disconnected: []string{}, Throttled: o.Throttled, Released: o.Released, Entries: []admin.LagEntry{}}
 	if o.Stopped != nil {
@@ -230,7 +243,7 @@ func (n *Node) AdminReplicationLag(context.Context) (admin.ReplicationLag, error
 	for _, l := range o.Lag {
 		lag.Entries = append(lag.Entries, adminLagEntry(l))
 	}
-	return lag, nil
+	return lag
 }
 
 var lagStates = map[delivery.State]string{

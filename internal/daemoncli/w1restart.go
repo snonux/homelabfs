@@ -28,14 +28,9 @@ package daemoncli
 // opened; a pass runs once per lifetime.
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
-	"path"
-	"slices"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -73,7 +68,7 @@ func daemonRestart(journal segment.Backend, current fsapi.UUID) normalnode.Resta
 		Frontend: unwiredRestart{}, Store: exclusionIntents{}, Observed: func() record.Time { return fsapi.WallClock{}.Now() },
 		Previous: unknownPredecessor,
 		Streams: func(ctx context.Context, a record.NormalAuthority, previous record.Launch) ([]record.OriginStream, error) {
-			return earlierStreams(ctx, journal, a, previous.Node, current)
+			return normalnode.EarlierStreams(ctx, journal, a, previous.Node, current)
 		}}
 }
 
@@ -82,72 +77,6 @@ func daemonRestart(journal segment.Backend, current fsapi.UUID) normalnode.Resta
 // launch is never known (7r3 deferred).
 func unknownPredecessor(ctx context.Context) (record.Launch, bool, error) {
 	return record.Launch{}, false, ctx.Err()
-}
-
-// earlierStreams lists node's origin streams of a's volumes on journal,
-// except the current lifetime's journal, in a stable order. A name that is
-// not a journal UUID refuses (fail closed); a volume without a directory
-// has none.
-func earlierStreams(ctx context.Context, journal segment.Backend, a record.NormalAuthority, node, current fsapi.UUID) ([]record.OriginStream, error) {
-	var out []record.OriginStream
-	for _, v := range a.Volumes {
-		probe := record.OriginStream{Cluster: a.Cluster, Volume: v.Volume, Generation: v.Generation, Configuration: v.Configuration, Epoch: v.Epoch, Origin: node}
-		dir := path.Dir(segment.OriginDirectory(probe)) // the journals of node's stream
-		names, err := readDirNames(ctx, journal, dir)
-		if err != nil {
-			return nil, err
-		}
-		for _, name := range names {
-			id, err := fsapi.ParseUUID(name)
-			if err != nil || !id.Valid() || id.String() != name {
-				return nil, fmt.Errorf("restart driver: %s/%s is not a journal stream", dir, name)
-			}
-			if id == current {
-				continue
-			}
-			s := probe
-			s.Journal = id
-			out = append(out, s)
-		}
-	}
-	slices.SortFunc(out, func(x, y record.OriginStream) int {
-		if c := bytes.Compare(x.Volume[:], y.Volume[:]); c != 0 {
-			return c
-		}
-		return bytes.Compare(x.Journal[:], y.Journal[:])
-	})
-	return out, nil
-}
-
-// readDirNames returns the entry names of dir, none when it does not exist.
-// Every entry must be a directory (no-follow metadata): a symlink or a
-// plain file under a journal name refuses, so a later Scan never follows
-// one (review 355 round 1, non-blocking).
-func readDirNames(ctx context.Context, journal segment.Backend, dir string) (_ []string, retErr error) {
-	d, err := journal.OpenDir(ctx, dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer func() { retErr = errors.Join(retErr, d.Close()) }()
-	var names []string
-	for {
-		entries, err := d.ReadDir(ctx, 64)
-		for _, e := range entries {
-			if !e.Info.Mode.IsDir() {
-				return nil, fmt.Errorf("restart driver: %s/%s is not a journal directory", dir, e.Name)
-			}
-			names = append(names, e.Name)
-		}
-		if errors.Is(err, io.EOF) {
-			return names, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-	}
 }
 
 // unprovenExclusion is the daemon's Excluder: it has no recovery-only
