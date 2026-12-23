@@ -244,3 +244,53 @@ P1 to P3 are closed and the cut is safe for Rocky. R1 and R2 are small, but this
 exists for its verdict.
 
 **BLOCKED**
+
+# Round 3, short: `1d5c9250`, `10fc8399`, `2f4e3df5`
+
+Own tests: `review_o55_test.go` (`-run ReviewAttacks`) and `repro_o55_1.py`. No lab host.
+
+**R1, R2 and S1 are closed.** A start refused in a round without a cut is FAIL. Different or
+unknown builds are INCONCLUSIVE; a run given twice, also as a copy, is an error. A lost
+ssh call is asked again, and `no answer` is no longer called `no room`.
+
+**BLOCKING: none.** No evidence that the driver can leave behind gave a PASS it should not:
+
+| Attack | Verdict |
+|---|---|
+| Lost write; also without a cut request or `acks.json` | FAIL |
+| Refused start, in a cut round or without a cut | FAIL |
+| One cut hit nothing | the round does not count; the other 11 may still PASS, which is right |
+| All cuts hit nothing; recorder killed | INCONCLUSIVE |
+| `cut-05` or `cut-12` emptied | INCONCLUSIVE |
+| `cut-01` emptied | **PASS**, only by deleting files (T3) |
+| `--short`, 12 good rounds | INCONCLUSIVE, `full` is missing |
+
+- **Judging after a failed round** opens and changes no volume: it reads JSON on the workstation.
+  After it `early_left` may open the last left volume, as before; not after a FAIL. See T1.
+- **`--short`** cannot pass for a full run, and its run number cannot be used for a second window.
+  But `RESULT PASS window` and `state` do not say `short`, and with `--only-cuts` `flush` is dropped silently.
+
+## NON-BLOCKING
+
+- **T1. A refused start is not named if the cut then hits nothing.** `power-cut-window.sh`, `case_cut`:
+  `end_recorder` kills the recorder, which handles no signal, so there is no `acks.json`. Steps:
+  `repro_o55_1.py Refused`. `acks.log` has `N start index.db: checksum mismatch`, the verdict is
+  INCONCLUSIVE without a word about it, and `early_left` opens that volume. Section 4 wants a FAIL.
+  Never a PASS, and the snapshot of the round before is kept. Fix: `record` ends on SIGTERM through its
+  context (`signal.NotifyContext`) and writes `acks.json`; `end_recorder` already waits for it.
+- **T2. Yes, a real fault can hide behind "rebuilt" in the kill rehearsal.** `N start` without an error
+  only says that the point was not reached. Steps: in `storage/reopen.go`, `openKept`, before the point
+  `RecoverIndexOpened`, `return rec, refuse("index pass: damaged")` if `MarkSequence(rec.Floor) == 0`.
+  Every kept store without Trim is then refused as damaged, and `TestKillKeepsEveryAcknowledgement` is
+  still ok. (If trimmed stores are refused too, the `trim` job fails it.) No data is lost: the journal
+  decides. In a real run a fault in every start gives INCONCLUSIVE; one in a few starts is only counted as
+  `rebuilt`, without its reason. Fix: `N start` carries `Reuse().Refused`, the verdict prints it, and
+  the rehearsal accepts only the reason of a rewritten block and wants at least one held start.
+- **T3.** `judge` can see that `cut-01` is missing: round 2 starts its volume. Make that a hole.
+
+Before the f3 window: fix T1 and T2 (a few lines each), since the window is there to find such starts.
+
+Checks: `test_power_cut.py` 27 tests, OK; `go test` of `internal/powercut` and `go vet` OK.
+Root rehearsals (loop, tmpfs) not run.
+
+**PASS**
