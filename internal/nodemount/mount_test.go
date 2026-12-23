@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -23,11 +24,18 @@ func TestStageMountsOnceAndVerifies(t *testing.T) {
 		r.restart()
 		r.stage(1)
 		want := [][]string{{"/usr/bin/mount", "-t", "nfs", "-o",
-			"rw,port=20490,mountport=20490,vers=3,proto=tcp,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive", "10.9.0.1:/", stagePath}}
+			"rw,nosuid,nodev,port=20490,mountport=20490,vers=3,proto=tcp,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive", "10.9.0.1:/", stagePath}}
 		if !reflect.DeepEqual(r.argv, want) {
 			t.Fatalf("commands %q", r.argv)
 		}
 	})
+}
+
+// without takes one of a mount's own options away.
+func without(option string) func(*mountEntry) {
+	return func(e *mountEntry) {
+		e.Options = slices.DeleteFunc(slices.Clone(e.Options), func(o string) bool { return o == option })
+	}
 }
 
 // Every deviation is refused and unmounted, and nothing stays behind.
@@ -50,6 +58,8 @@ func TestIdentityMismatchIsRefusedAndUnmounted(t *testing.T) {
 		"attribute time": func(e *mountEntry) { e.SBOptions = append(e.SBOptions, "acregmax=600") },
 		"read-only":      func(e *mountEntry) { e.Options[0] = "ro" },
 		"ro superblock":  func(e *mountEntry) { e.SBOptions[0] = "ro" },
+		"setuid":         without("nosuid"),
+		"devices":        without("nodev"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			bubble(t, func(t *testing.T, r *rig) {
@@ -265,18 +275,41 @@ func TestPublishBindsAndVerifiesTheTarget(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if want := []string{"/usr/bin/mount", "-o", "bind,ro", stagePath, podPath}; len(r.argv) != 2 || !reflect.DeepEqual(r.argv[1], want) {
+		if want := []string{"/usr/bin/mount", "-o", "bind,ro,nosuid,nodev", stagePath, podPath}; len(r.argv) != 2 || !reflect.DeepEqual(r.argv[1], want) {
 			t.Fatalf("commands %q", r.argv)
 		}
 		_, err = r.m.Publish(t.Context(), podReq(1, 2))
 		wantReason(t, err, CodeUnavailable, "older-mount")
-		r.mutate = func(e *mountEntry) { e.Options = []string{"rw"} } // the ro remount was lost
-		q.ID, q.Target = podID(1, 3), "/kubelet/pod3"
-		_, err = r.m.Publish(t.Context(), q)
-		wantReason(t, err, CodeRefused, "identity-mismatch")
-		if len(at(r.table, "/kubelet/pod3")) != 0 {
-			t.Fatal("refused bind is still mounted")
+		// The remount was lost, or it lost an option of the staged mount.
+		for i, lost := range []func(*mountEntry){func(e *mountEntry) { e.Options[0] = "rw" }, without("nosuid"), without("nodev")} {
+			r.mutate = lost
+			q.ID, q.Target = podID(1, 3+uint64(i)), "/kubelet/pod3"
+			_, err = r.m.Publish(t.Context(), q)
+			wantReason(t, err, CodeRefused, "identity-mismatch")
+			if len(at(r.table, "/kubelet/pod3")) != 0 {
+				t.Fatal("refused bind is still mounted")
+			}
+			if _, err := r.m.Unmount(t.Context(), q.Target, q.ID); err != nil {
+				t.Fatal(err)
+			}
 		}
+	})
+}
+
+// A writable bind asks for the options itself and does not rely on the staged
+// mount, and one that lost them later is not confirmed.
+func TestWritablePublicationHasNoDevicesOrSetuid(t *testing.T) {
+	bubble(t, func(t *testing.T, r *rig) {
+		r.stage(1)
+		if _, err := r.m.Publish(t.Context(), podReq(1, 1)); err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"/usr/bin/mount", "-o", "bind,nosuid,nodev", stagePath, podPath}; !reflect.DeepEqual(r.argv[1], want) {
+			t.Fatalf("commands %q", r.argv)
+		}
+		without("nosuid")(&r.table[1]) // somebody remounted it
+		_, err := r.m.Publish(t.Context(), podReq(1, 1))
+		wantReason(t, err, CodeRefused, "identity-mismatch")
 	})
 }
 

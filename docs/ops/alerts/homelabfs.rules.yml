@@ -19,6 +19,9 @@
 # zfs_pool_size_bytes and zfs_dataset_used_by_snapshots_bytes are parameters:
 # map them to the f3s exporter's series before installing, and drop those two
 # rules on hosts without such an exporter.
+# HomelabFSCSICredentialsExpire reads the guest's own textfile of the CSI node
+# service (docs/spec/CSI-driver.md, "Metrics"), without volume and node labels:
+# the scrape's instance label says which guest it is.
 #
 # Severity: page = act now; warn = look during working hours.
 groups:
@@ -265,3 +268,20 @@ groups:
         annotations:
           summary: "Volume {{ $labels.volume }} dropped metric series ({{ $labels.reason }})"
           description: "The origin cap, series budget or reply bound removed series; dropped families are absent, not zero."
+      # The CSI node service. 14 days is also when its own log starts to warn.
+      - alert: HomelabFSCSICredentialsExpire
+        expr: homelabfs_csi_credentials_expiry_timestamp_seconds - time() < 1209600
+        for: 15m
+        labels:
+          severity: warn
+        annotations:
+          summary: "The CSI credentials on {{ $labels.instance }} end in less than 14 days"
+          description: "Replace the files of --credentials, then restart the node service's pod: they are read once, at the start."
+      - alert: HomelabFSCSICredentialsExpire
+        expr: homelabfs_csi_credentials_expiry_timestamp_seconds - time() < 172800
+        for: 15m
+        labels:
+          severity: page
+        annotations:
+          summary: "The CSI credentials on {{ $labels.instance }} end in less than 2 days or have expired"
+          description: "Once they have expired no volume can be mounted or unmounted there. Replace the files of --credentials, then restart the node service's pod."

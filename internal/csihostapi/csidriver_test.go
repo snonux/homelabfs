@@ -22,7 +22,7 @@ import (
 // not end what is mounted then (B1), nor leave a claim (B2).
 func TestCSINodeServiceLateRequest(t *testing.T) {
 	dir := t.TempDir()
-	staging, target := filepath.Join(dir, "stage"), filepath.Join(dir, "pod")
+	staging, target := filepath.Join(dir, "plugins/kubernetes.io/csi/stage"), filepath.Join(dir, "pods/pod-1/volumes/kubernetes.io~csi/pv/mount")
 	handle := csihostapi.PausedVolume.String() + "/music-writer"
 	capability := &csi.VolumeCapability{AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER},
 		AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}}
@@ -35,7 +35,7 @@ func TestCSINodeServiceLateRequest(t *testing.T) {
 		t.Helper()
 		r := &rig{host: csihostapi.NewPausedHost(t), guest: fakehost.NewGuest()}
 		var err error
-		r.node, err = csidriver.NewNode(csidriver.NodeConfig{Worker: "r0", Boot: csihostapi.PausedBoot, Host: r.host, Mounts: r.guest, StateDir: t.TempDir(),
+		r.node, err = csidriver.NewNode(csidriver.NodeConfig{Worker: "r0", Boot: csihostapi.PausedBoot, Host: r.host, Mounts: r.guest, StateDir: t.TempDir(), KubeletDir: dir,
 			GuestFilter: func(context.Context) error { return nil }})
 		if err != nil {
 			t.Fatal(err)
