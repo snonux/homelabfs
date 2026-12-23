@@ -127,15 +127,41 @@ func (e *export) generations() generations {
 		e.w.l.t.Fatalf("not staged: %+v", st)
 	}
 	g := generations{stage: st.Stage.Generation, pods: map[string]uint64{}}
+	targets := []string{e.staging()}
 	for _, p := range st.Stage.Publications {
 		g.pods[p.Pod] = p.Generation
+		targets = append(targets, e.target(p.Pod))
 	}
+	var here []mount
 	for _, m := range mounts(e.w.l.t) {
 		if m.target == e.staging() || strings.HasSuffix(m.target, "/"+e.name+"/mount") && strings.HasPrefix(m.target, e.w.path("kubelet/pods")) {
+			here = append(here, m)
 			g.mounts += fmt.Sprintf("%+v\n", m)
 		}
 	}
+	must(e.w.l.t, oneNFSMountEach(here, targets))
 	return g
+}
+
+// oneNFSMountEach wants one mount at each target, of type nfs, and no other. Without
+// a mount a pod's files go to the local directory below, and two empty lists of
+// mounts are the same.
+func oneNFSMountEach(here []mount, targets []string) error {
+	for _, target := range targets {
+		n := 0
+		for _, m := range here {
+			if m.target == target && m.fstype == "nfs" {
+				n++
+			}
+		}
+		if n != 1 {
+			return fmt.Errorf("%d NFS mounts at %s, want 1; all: %+v", n, target, here)
+		}
+	}
+	if len(here) != len(targets) {
+		return fmt.Errorf("%d mounts for %q: %+v", len(here), targets, here)
+	}
+	return nil
 }
 
 func (e *export) wantSame(want generations) {
