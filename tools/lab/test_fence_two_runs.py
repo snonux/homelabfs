@@ -147,7 +147,7 @@ class Unread(TwoRuns):  # U1: a state that cannot be read counts as owing
     def test_empty(self): self.one(lambda d: (d / 'state').write_text(''))
     def test_garbage(self): self.one(lambda d: (d / 'state').write_bytes(b'1 facts passed\n\0\0\0\0'))
     def test_gone_beside_a_journal(self): self.one(lambda d: (d / 'journal').write_text('x intent rocky-stopped\n'))
-    def test_only_planned_owes_nothing(self): self.one(lambda d: None, owes=False)
+    def test_only_planned_owes_nothing(self): self.one(lambda d: (d / 'state').write_text('1 plan passed\n'), owes=False)
 
     def test_finish_works_without_the_state(self):
         self.owed()

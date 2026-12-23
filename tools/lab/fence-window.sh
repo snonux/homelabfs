@@ -46,7 +46,7 @@ export -f ssh
 
 FENCE_TOOLS=(tools/lab/fence-window.sh tools/lab/fence-host.sh tools/lab/nfs7-window.sh tools/lab/nfs7-rocky.sh
 	tools/lab/vms.sh tools/lab/rocky-iormesh-check.sh internal/fencebroker/sshexec/hfs-fence-host.sh
-	docs/lab/f3-host-known_hosts docs/lab/f3-known_hosts docs/lab/rocky-known_hosts)
+	docs/lab/f3-host-known_hosts docs/lab/f3-known_hosts docs/lab/rocky-known_hosts tools/lab/fence-owed.sh)
 HELPER=$REPO/internal/fencebroker/sshexec/hfs-fence-host.sh
 CASES=(clean-stop changed-launch lost-supervisor hung-guest lost-connection)
 LIMIT=${HFS_FENCE_LIMIT:-2700} # no new case later than this after Rocky's stop
@@ -59,12 +59,12 @@ TICK=${HFS_FENCE_TICK:-2}
 RETRY=${HFS_FENCE_RETRY:-600}   # finish: how long a failing call is repeated
 SETTLE=${HFS_FENCE_SETTLE:-240} # after a stop request, "running" means nothing earlier than this
 RUN_MAX=300                     # one exercise; its own bound is about 150 s
-LOCK=$HOME/.hfs-fence.lock      # one driver per workstation user, whatever the run or checkout
 FRUN='' PRIV='' REVIEWED=0 FENCE_PID='' FAILS=0 NEWBOOT=0 TAIL='' OWED=0 WHY=''
 SELF='' UNASKED=0 # this run's folder; 1 once Rocky's stop was cancelled before the request
 CLOSING=0 REASON='' # finish --close-by-hand
-# shellcheck disable=SC2088 # written into the evidence as it is
-TILDE='~/'
+# The lock, and which runs owe a finish.
+# shellcheck source=tools/lab/fence-owed.sh
+source "$LAB/fence-owed.sh"
 exec 8>&1
 
 # say: to the log; to the terminal if the log cannot be written. A reader that
@@ -77,11 +77,6 @@ say() {
 	s=${s//"$HOME/"/"$TILDE"}
 	case $s in *'(who): '*) s="${s%%'(who): '*}(who), see who on Rocky" ;; esac
 	printf '%s\n' "$s" 2>/dev/null || printf '%s\n' "$s" 2>/dev/null >&8 || true
-}
-# plan_lines DIR: its plan.sha256sums with the home directory for ~.
-plan_lines() {
-	local l
-	while IFS= read -r l; do printf '%s\n' "${l/"  $TILDE"/"  $HOME/"}"; done <"$1/plan.sha256sums"
 }
 # die replaces nfs7-window.sh's: a refusal also names the runs that owe a finish.
 die() {
@@ -100,125 +95,6 @@ again() {
 	done
 }
 
-# --- which runs owe a finish --------------------------------------------------------
-# Read from the state file of every run, never from the lock alone: the lock
-# names only the last driver.
-
-results() { dirname "${E:-$REPO/docs/lab/results/run}"; }
-# lock_dirs: the evidence folders that the lock file names; one may lie in
-# another checkout.
-lock_dirs() { [ ! -f "$LOCK" ] || sed -n 's/^.*, log \(\/.*\)\/driver\.log$/\1/p' "$LOCK"; }
-# known_runs: the folder of every fence run, there and beside this run's.
-known_runs() {
-	local at d
-	{ results; lock_dirs | while IFS= read -r d; do dirname "$d"; done; } | sort -u | while IFS= read -r at; do
-		for d in "$at"/*/; do
-			d=${d%/}
-			[ -z "$(run_of "$d")" ] || printf '%s\n' "$d"
-		done
-	done
-}
-# run_of DIR: its run, from the file `run`, else from the folder's name.
-run_of() {
-	local run='' name=${1##*/}
-	[ ! -f "$1/run" ] || IFS= read -r run <"$1/run"
-	if [[ $run =~ ^fence-[0-9]{8}-r[0-9]{1,2}$ ]]; then
-		echo "$run"
-	elif [[ $name =~ ^([0-9]{8})-fence-(r[0-9]{1,2})$ ]]; then
-		echo "fence-${BASH_REMATCH[1]}-${BASH_REMATCH[2]}"
-	fi
-}
-# debt_of DIR: none (no window), done (finish passed after it), closed (by
-# hand, after it), owes, or unread: a state that is not a file of complete,
-# plain lines. unread counts as owing.
-debt_of() {
-	if [ ! -r "$1" ] || [ ! -x "$1" ]; then
-		echo unread
-	elif [ -f "$1/state" ]; then
-		{ tr '\0' '?' 2>/dev/null <"$1/state" || echo '?'; } 2>/dev/null | awk '
-			/^[0-9]+ finish passed$/ {s = "done"; next}
-			/^[0-9]+ finish closed by hand: ./ {s = "closed"; next}
-			!/^[0-9]+ [a-z-]+ (started|passed|failed)$/ {s = "unread"; next}
-			$2 == "window" || $2 == "finish" {s = "owes"}
-			END {print s ? s : NR ? "none" : "unread"}'
-	elif [ -e "$1/state" ] || [ -L "$1/state" ] || [ -e "$1/journal" ]; then # only a window writes a journal
-		echo unread
-	else
-		echo none
-	fi
-}
-# finish_command DIR RUN: works from any directory.
-finish_command() {
-	local top=${1%/docs/lab/results/*} priv
-	if [ "$1" = "$top/docs/lab/results/${2:6:8}-fence-${2:15}" ]; then
-		printf 'cd %q && tools/lab/fence-window.sh finish --run %s' "$top" "$2"
-	else
-		printf 'cd %q && tools/lab/fence-window.sh finish --run %s --evidence %q' "$REPO" "$2" "$1"
-	fi
-	priv=$(plan_lines "$1" 2>/dev/null | sed -n '$s/^[0-9a-f]*  \(\/.*\)\/hfs-fence$/\1/p')
-	[ -z "$priv" ] || [ "$priv" = "$HOME/hfs-$2" ] || printf ' --private %q' "$priv"
-	echo ' --apply'
-}
-# owing: one line for every run but this one that owes a finish.
-owing() {
-	local d run why
-	known_runs | while IFS= read -r d; do
-		if [ -n "$SELF" ] && [ "$d" -ef "$SELF" ]; then continue; fi
-		case $(debt_of "$d") in
-		owes) why="its window began, no 'finish passed'" ;;
-		unread) why='its state cannot be read' ;;
-		*) continue ;;
-		esac
-		run=$(run_of "$d")
-		say "OWES FINISH $run ($why): $(finish_command "$d" "$run")"
-	done
-}
-# closed_runs: when and why a run's debt was closed by hand.
-closed_runs() {
-	local d t rest
-	known_runs | while IFS= read -r d; do
-		[ "$(debt_of "$d")" = closed ] || continue
-		grep -aE '^[0-9]+ finish closed by hand: ' "$d/state" | tail -n 1 | {
-			read -r t rest
-			say "CLOSED BY HAND $(run_of "$d") $(date -u -d "@$t" +%Y-%m-%dT%H:%M:%SZ): ${rest#finish closed by hand: }"
-		}
-	done
-}
-# fence_owed: first every run's state, then the lock. It takes no lock, writes
-# nothing and needs no unchanged checkout.
-fence_owed() {
-	local runs list log
-	runs=$(known_runs)
-	list=$(owing)
-	[ -z "$list" ] || say "$list"
-	closed_runs
-	if [ -f "$LOCK" ] && ! flock -s -n "$LOCK" true; then
-		log=$(lock_dirs | head -n 1)
-		say "A DRIVER LIVES ($(head -n 1 "$LOCK")). Start nothing. Follow it to its RESULT line${log:+: tail -F $log/driver.log}"
-	fi
-	[ -z "$list" ] || return 1
-	[ -n "$runs" ] || { say "NO RUN in $(results): is this the checkout of the exercise?"; return 1; }
-	say "none of the $(wc -l <<<"$runs") runs in $(sed 's/\/[^/]*$//' <<<"$runs" | sort -u | paste -sd ' ' -) owes a finish"
-}
-
-# take_lock: the kernel drops the lock with the last process that holds it, so
-# a dead driver leaves none; a remote call of a killed driver holds it until
-# that call ends.
-take_lock() {
-	exec 9<>"$LOCK" || die "cannot open $LOCK"
-	flock -n 9 || die "another driver holds $LOCK: $(cat "$LOCK"). Start nothing. Look at it first (ps -p PID; tail -F its driver.log). If that pid is gone, its last call or its finish still goes on: follow the log to its end, then look again"
-}
-# note_lock: only a driver that was not refused writes its name into the lock.
-# A run in another checkout that owes a finish stays named there.
-note_lock() {
-	local keep
-	keep=$(lock_dirs | while IFS= read -r d; do
-		if [ ! -d "$d" ] || [ "$(dirname "$d")" -ef "$(results)" ]; then continue; fi
-		case $(debt_of "$d") in owes | unread) echo "owes a finish, log $d/driver.log" ;; esac
-	done)
-	echo "pid $$, $FRUN $ACTION since $(stamp), log $E/driver.log" >"$LOCK"
-	[ -z "$keep" ] || echo "$keep" >>"$LOCK"
-}
 # start_log: the driver writes only to its log. A tail shows it on the
 # terminal; if the terminal, a pipe or the tail dies, the driver goes on.
 # Signals that would end or stop a shell without a word are ignored, first of
@@ -229,7 +105,7 @@ start_log() {
 	local at
 	trap '' PIPE QUIT TSTP TTIN TTOU USR1 USR2
 	echo "== $(stamp) $ACTION apply=$APPLY pid $$" >>"$E/driver.log" || die "cannot write $E/driver.log"
-	note_lock # after the last refusal
+	note_lock || die "cannot write $LOCK" # after the last refusal
 	at=$(($(wc -c <"$E/driver.log") + 1))
 	(
 		trap '' INT TERM HUP
@@ -251,6 +127,7 @@ on_exit() {
 		say "the window ends early (${WHY:-unexpected exit}): finish follows"
 		mark window failed
 		end_well
+		note_lock end
 		say "RESULT STOP $ACTION"
 	fi
 	sleep 0.5
@@ -340,6 +217,15 @@ cancel() {
 	exit 1
 }
 stop_asked() { [ "$UNASKED" = 0 ] && journaled rocky-stopped; }
+# stop_to_come: Rocky was asked to stop, and nothing shows that it did or that
+# it was started again: it may still go down.
+stop_to_come() { stop_asked && ! grep -Eq ' (result rocky-stopped|intent rocky-started)' "$E/journal"; }
+# asked_at: when it was asked; now, if that cannot be read.
+asked_at() {
+	local t
+	t=$(awk '/ intent rocky-stopped/ {t = $1} END {print t}' "$E/journal")
+	date -d "${t:-now}" +%s 2>/dev/null || now
+}
 # dry_age: what journal would do at this point, for the dry run.
 dry_age() {
 	local age
@@ -363,21 +249,28 @@ fence_plan() {
 	[ -f "$BIN" ] || die 'plan needs --bin (hfs-fence for this workstation)'
 	[ ! -e "$E/plan.sha256sums" ] || die "$E is used: a run number and its folder are never reused"
 	[ "$("$BIN" helper-sha256)" = "$(sha_of "$HELPER")" ] || die 'hfs-fence was built with another helper'
-	mkdir -p "$E"
 	(umask 077 && mkdir "$PRIV") || die "cannot make $PRIV"
+	mkdir -p "$E"
 	cp "$BIN" "$PRIV/hfs-fence"
 	echo "$FRUN" >"$E/run"
 	git -C "$REPO" rev-parse HEAD >"$E/commit" 2>/dev/null || echo unknown >"$E/commit"
 	(cd "$REPO" && sha256sum "${FENCE_TOOLS[@]}") >"$E/plan.sha256sums"
 	echo "$(sha_of "$PRIV/hfs-fence")  ${PRIV/#"$HOME/"/"$TILDE"}/hfs-fence" >>"$E/plan.sha256sums"
+	note_plan
 	say "plan $E/plan.sha256sums sha256 $(sha_of "$E/plan.sha256sums")"
+}
+# plan_now: the lines that count for this step. A close by hand runs only the
+# scripts, so a lost private folder (hfs-fence) does not bar it.
+plan_now() {
+	if [ "$CLOSING" = 1 ]; then plan_lines "$E" | grep -v '^[0-9a-f]*  /'; else plan_lines "$E"; fi
 }
 # fence_plan_ok: names the changed files and, if a finish is owed, the command
 # that brings back these alone: the commit's other files stay, evidence too.
 fence_plan_ok() {
 	local more='' bad f files=() commit
 	[ "$(cat "$E/run" 2>/dev/null)" = "$FRUN" ] || die "$E holds no plan of $FRUN"
-	if bad=$(cd "$REPO" && plan_lines "$E" | sha256sum --quiet -c - 2>&1); then return 0; fi
+	# LC_ALL=C: the word FAILED is read below.
+	if bad=$(cd "$REPO" && plan_now | LC_ALL=C sha256sum --quiet -c - 2>&1); then return 0; fi
 	printf '%s\n' "$bad" >&2
 	case $(debt_of "$E") in
 	owes | unread)
@@ -428,15 +321,31 @@ check_step() {
 }
 
 # close_ok: what a close by hand may never contradict, read now: Rocky runs and
-# answers, no cut call can still stop it, and nothing shows a guest.
+# answers, no stop of it is still to come, and nothing shows a guest.
 close_ok() {
-	[[ $REASON =~ ^[^-[:space:]] ]] && ! [[ $REASON =~ [[:cntrl:]] ]] || die '--close-by-hand needs a reason: one line of text, in quotes'
+	[[ $REASON =~ ^[^-[:space:]] ]] && ! [[ $REASON =~ [[:cntrl:]] ]] && [ "$REASON" != REASON ] ||
+		die '--close-by-hand needs a reason: one line of text, in quotes'
 	mkdir -p "$E/finish"
 	[ "$(rocky_now)" = running ] && [[ $("${ROCKY[@]}" 'systemctl is-system-running' </dev/null 2>/dev/null) =~ ^(running|degraded)$ ]] ||
 		die 'Rocky does not run, or it or f3 gives no answer: the debt stays'
 	[[ $(host rocky-down 2>&1) == *'OK no lifecycle call runs'* ]] ||
 		die 'a call that starts or stops Rocky may still run on f3: the debt stays'
 	gone guests 0 >&2 || die 'a guest is not proven down: the debt stays'
+	stop_settled
+}
+# stop_settled: as in late_stop, "running" is an answer only SETTLE s after the
+# request. Without the journal nobody knows when that was: then three times as
+# long after the state's last line.
+stop_settled() {
+	local left
+	if [ ! -f "$E/journal" ]; then
+		left=$((3 * SETTLE - $(now) + $(stat -c %Y "$E/state" 2>/dev/null || now)))
+	elif stop_to_come; then
+		left=$((SETTLE - $(now) + $(asked_at)))
+	else
+		return 0
+	fi
+	[ "$left" -le 0 ] || die "Rocky was asked to stop, or may have been, and may still stop: the debt stays. The same command again in $left s"
 }
 # fence_close: ends the debt without a finish. It only writes why; who it was,
 # the commit of the evidence says.
@@ -1001,7 +910,7 @@ rocky_state() {
 late_stop() {
 	local t0 st state=$1 asked
 	t0=$(now)
-	asked=$(date -d "$(awk '/ intent rocky-stopped/ {t = $1} END {print t}' "$E/journal")" +%s) || asked=$t0
+	asked=$(asked_at)
 	while [ "$state" != stopped ] && [ $(($(now) - t0)) -lt "$LATE" ]; do
 		st=$("${ROCKY[@]}" 'systemctl is-system-running' </dev/null 2>/dev/null)
 		[[ $st =~ ^(running|degraded)$ ]] && [ $(($(now) - asked)) -ge "$SETTLE" ] &&
@@ -1046,7 +955,7 @@ start_rocky() {
 finish_rocky() {
 	local state
 	state=$(rocky_state)
-	if [ "$state" != stopped ] && stop_asked && ! grep -Eq ' (result rocky-stopped|intent rocky-started)' "$E/journal"; then
+	if [ "$state" != stopped ] && stop_to_come; then
 		say 'Rocky was asked to stop: waiting for that, or for its answer that it runs on'
 		state=$(late_stop "$state")
 	fi
@@ -1118,6 +1027,7 @@ fence_main() {
 	else
 		"fence_$ACTION" || rc=1
 	fi
+	note_lock end || rc=1
 	owing
 	# facts only reads, so it has no dry run.
 	if [ "$APPLY" = 0 ] && [ "$ACTION" != facts ]; then
