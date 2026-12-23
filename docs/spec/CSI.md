@@ -278,11 +278,11 @@ be published then; P2, the P1 reader and the P4 alias cannot.
 
 `vers=3,proto=tcp,port=P,mountport=P,mountproto=tcp,nolock,hard,timeo=600,retrans=2`,
 source `<host-only address of f<n>>:/`, plus NFS6's cache options
-`actimeo=1,lookupcache=positive` ([result](../NFS6-result.md)). These are cluster configuration, not PV or StorageClass
-`mountOptions`: a PV that names mount options is refused, so no PV can ask for
-`soft`, `noresvport` or another server. `P` and the address come from the host
-API. The guest uses the stock kernel and stock `nfs-utils`; rpcbind and
-rpc.statd are not needed.
+`actimeo=1,lookupcache=positive` ([result](../NFS6-result.md)), plus `nosuid,nodev`, which every bind mount
+names too: a pod's setuid file or device node must mean nothing in the guest. These are cluster configuration, not
+PV or StorageClass `mountOptions`: a PV that names mount options is refused, so no PV can ask
+for `soft`, `noresvport` or another server. `P` and the address come from the host API. The
+guest uses the stock kernel and stock `nfs-utils`; rpcbind and rpc.statd are not needed.
 
 The mount is made in the guest's root mount namespace, so it does not depend
 on the driver pod's lifetime. A driver restart changes no mount. The process
@@ -331,7 +331,7 @@ guarantee.
 Pods must not reach any export or the host API. For both, the host admits one
 client address and only reserved source ports (below 1024), which an
 unprivileged process on the guest cannot bind; the guest's filter rules (NFS7) drop pod
-traffic to the host-only network. The node service checks before staging that
+traffic to the host-only network. The node service checks before staging and publishing that
 those rules are present and refuses with `guest-filter-missing` if not
 ([check](CSI-driver.md#the-guest-filter-check)). It
 never installs them. A pod with `hostNetwork` or privileged rights is outside

@@ -4,6 +4,7 @@ package csicommand
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -151,8 +152,13 @@ func parseHost(text string) (netip.AddrPort, error) {
 	return p, nil
 }
 
-// metricsArg is the only argument that can be left out: then there are no metrics.
-const metricsArg = "metrics-dir"
+// These arguments can be left out: then there are no metrics, and kubelet is in its
+// default place.
+const (
+	metricsArg     = "metrics-dir"
+	kubeletArg     = "kubelet-dir"
+	defaultKubelet = "/var/lib/kubelet"
+)
 
 // parseArgs takes exactly the named arguments, each once, as --name=value. Its
 // errors do not repeat an argument that it does not know: it could be a secret.
@@ -169,7 +175,7 @@ func parseArgs(args []string, names ...string) (map[string]string, error) {
 		out[name] = value
 	}
 	for _, name := range names {
-		if out[name] == "" && name != metricsArg {
+		if out[name] == "" && name != metricsArg && name != kubeletArg {
 			return nil, fmt.Errorf("--%s is missing", name)
 		}
 	}
@@ -206,18 +212,23 @@ func parseController(args []string) (c controllerConfig, err error) {
 	return c, errors.Join(err, checkPath("views", c.views))
 }
 
-type launchConfig struct{ node, nodes, install, metrics string }
+type launchConfig struct{ node, nodes, install, metrics, kubelet string }
 
 func parseLaunch(args []string) (c launchConfig, err error) {
-	a, err := parseArgs(args, "node", "nodes", "install-dir", metricsArg)
+	a, err := parseArgs(args, "node", "nodes", "install-dir", metricsArg, kubeletArg)
 	if err != nil {
 		return c, err
 	}
-	c = launchConfig{a["node"], a["nodes"], a["install-dir"], a[metricsArg]}
-	if c.metrics != "" { // a path on the guest, for the driver; "$" is systemd's
-		err = checkPath(metricsArg, c.metrics)
-		if strings.Contains(c.metrics, "$") {
-			err = fmt.Errorf("--%s has a $", metricsArg)
+	c = launchConfig{node: a["node"], nodes: a["nodes"], install: a["install-dir"], metrics: a[metricsArg], kubelet: a[kubeletArg]}
+	for _, name := range []string{metricsArg, kubeletArg} {
+		path := a[name]
+		if path == "" {
+			continue
+		}
+		// A path on the guest, for the driver; "$" is systemd's.
+		err = errors.Join(err, checkPath(name, path))
+		if strings.Contains(path, "$") {
+			err = errors.Join(err, fmt.Errorf("--%s has a $", name))
 		}
 	}
 	return c, errors.Join(err, checkPath("nodes", c.nodes), checkPath("install-dir", c.install))
@@ -230,15 +241,16 @@ type nodeConfig struct {
 	host        netip.AddrPort
 	credentials string
 	state       string
+	kubelet     string // kubelet's root directory
 	metrics     string // empty: none
 }
 
 func parseNode(args []string) (c nodeConfig, err error) {
-	a, err := parseArgs(args, "endpoint", "cluster", "worker", "host-api", "credentials", "state", metricsArg)
+	a, err := parseArgs(args, "endpoint", "cluster", "worker", "host-api", "credentials", "state", metricsArg, kubeletArg)
 	if err != nil {
 		return c, err
 	}
-	c = nodeConfig{worker: a["worker"], credentials: a["credentials"], state: a["state"], metrics: a[metricsArg]}
+	c = nodeConfig{worker: a["worker"], credentials: a["credentials"], state: a["state"], metrics: a[metricsArg], kubelet: cmp.Or(a[kubeletArg], defaultKubelet)}
 	if c.socket, err = parseEndpoint(a["endpoint"]); err != nil {
 		return c, err
 	}
@@ -251,10 +263,10 @@ func parseNode(args []string) (c nodeConfig, err error) {
 	if c.host, err = parseHost(a["host-api"]); err != nil {
 		return c, err
 	}
-	if err := errors.Join(checkPath("credentials", c.credentials), checkPath("state", c.state)); err != nil {
+	if err := errors.Join(checkPath("credentials", c.credentials), checkPath("state", c.state), checkPath(kubeletArg, c.kubelet)); err != nil {
 		return c, err
 	}
-	trees := []string{c.credentials, c.state, filepath.Dir(c.socket)}
+	trees := []string{c.credentials, c.state}
 	if c.metrics != "" {
 		if err := checkPath(metricsArg, c.metrics); err != nil {
 			return c, err
@@ -262,7 +274,7 @@ func parseNode(args []string) (c nodeConfig, err error) {
 		trees = append(trees, c.metrics)
 	}
 	for i, x := range trees {
-		for _, y := range trees[i+1:] {
+		for _, y := range slices.Concat(trees[i+1:], []string{filepath.Dir(c.socket), c.kubelet}) { // the socket is in kubelet's directory
 			if strings.HasPrefix(x+"/", y+"/") || strings.HasPrefix(y+"/", x+"/") {
 				return c, fmt.Errorf("the directories %s and %s overlap", x, y)
 			}

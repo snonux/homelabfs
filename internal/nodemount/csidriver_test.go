@@ -39,7 +39,7 @@ func TestCSINodeServiceOverTheLibrary(t *testing.T) {
 			}
 			m = guest.Open(t, dir, server, csidriver.Export{Host: host}, waits.Observe)
 			var err error
-			node, err = csidriver.NewNode(csidriver.NodeConfig{Worker: "r0", Boot: fakehost.ID(20), Host: host, Mounts: m, StateDir: intents, GuestFilter: func(context.Context) error { return nil }})
+			node, err = csidriver.NewNode(csidriver.NodeConfig{Worker: "r0", Boot: fakehost.ID(20), Host: host, Mounts: m, StateDir: intents, KubeletDir: "/kubelet", GuestFilter: func(context.Context) error { return nil }})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -49,20 +49,20 @@ func TestCSINodeServiceOverTheLibrary(t *testing.T) {
 		capability := &csi.VolumeCapability{AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER},
 			AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}}
 		stage := func() error {
-			_, err := node.NodeStageVolume(t.Context(), &csi.NodeStageVolumeRequest{VolumeId: handle, StagingTargetPath: "/kubelet/stage", VolumeCapability: capability})
+			_, err := node.NodeStageVolume(t.Context(), &csi.NodeStageVolumeRequest{VolumeId: handle, StagingTargetPath: "/kubelet/plugins/kubernetes.io/csi/stage", VolumeCapability: capability})
 			return err
 		}
 		publish := func() error {
-			_, err := node.NodePublishVolume(t.Context(), &csi.NodePublishVolumeRequest{VolumeId: handle, StagingTargetPath: "/kubelet/stage", TargetPath: "/kubelet/pod",
+			_, err := node.NodePublishVolume(t.Context(), &csi.NodePublishVolumeRequest{VolumeId: handle, StagingTargetPath: "/kubelet/plugins/kubernetes.io/csi/stage", TargetPath: "/kubelet/pods/pod",
 				VolumeCapability: capability, VolumeContext: map[string]string{"csi.storage.k8s.io/pod.uid": "pod-1"}})
 			return err
 		}
 		unpublish := func() error {
-			_, err := node.NodeUnpublishVolume(t.Context(), &csi.NodeUnpublishVolumeRequest{VolumeId: handle, TargetPath: "/kubelet/pod"})
+			_, err := node.NodeUnpublishVolume(t.Context(), &csi.NodeUnpublishVolumeRequest{VolumeId: handle, TargetPath: "/kubelet/pods/pod"})
 			return err
 		}
 		unstage := func() error {
-			_, err := node.NodeUnstageVolume(t.Context(), &csi.NodeUnstageVolumeRequest{VolumeId: handle, StagingTargetPath: "/kubelet/stage"})
+			_, err := node.NodeUnstageVolume(t.Context(), &csi.NodeUnstageVolumeRequest{VolumeId: handle, StagingTargetPath: "/kubelet/plugins/kubernetes.io/csi/stage"})
 			return err
 		}
 		ok := func(f func() error) {

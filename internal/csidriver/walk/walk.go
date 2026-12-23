@@ -175,7 +175,7 @@ func (w *walk) start(x *worker) {
 	w.t.Helper()
 	x.mounts = x.guest.Open(csidriver.Export{Host: x.host})
 	var err error
-	x.node, err = csidriver.NewNode(csidriver.NodeConfig{Worker: x.name, Boot: fakehost.ID(x.boot), Host: x.host, Mounts: x.mounts, StateDir: x.state,
+	x.node, err = csidriver.NewNode(csidriver.NodeConfig{Worker: x.name, Boot: fakehost.ID(x.boot), Host: x.host, Mounts: x.mounts, StateDir: x.state, KubeletDir: x.dir,
 		GuestFilter: func(context.Context) error { return x.filterErr }, Log: quiet})
 	if err != nil {
 		w.t.Fatal(err)
@@ -264,8 +264,10 @@ func (w *walk) call(x *worker, v string) {
 	}
 }
 
-func (x *worker) staging(v string) string { return x.dir + "-stage-" + v[len(v)-6:] }
-func (x *worker) target(v string) string  { return x.dir + "-" + x.podName[v] }
+func (x *worker) staging(v string) string {
+	return x.dir + "/plugins/kubernetes.io/csi/" + v[len(v)-6:]
+}
+func (x *worker) target(v string) string { return x.dir + "/pods/" + x.podName[v] }
 
 func capability() *csi.VolumeCapability {
 	return &csi.VolumeCapability{AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER},
@@ -430,7 +432,7 @@ func (w *walk) finish() {
 			w.start(x)
 		}
 		for range 2 { // the first contact may only learn that the host answers again
-			if _, err := x.node.NodeUnstageVolume(context.Background(), &csi.NodeUnstageVolumeRequest{VolumeId: idle, StagingTargetPath: x.dir + "-idle"}); err != nil {
+			if _, err := x.node.NodeUnstageVolume(context.Background(), &csi.NodeUnstageVolumeRequest{VolumeId: idle, StagingTargetPath: x.staging(idle)}); err != nil {
 				w.t.Fatal(err)
 			}
 		}

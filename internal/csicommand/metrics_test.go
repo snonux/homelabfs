@@ -36,7 +36,7 @@ func TestMetricsArgument(t *testing.T) {
 	c, err = parseLaunch(append(launch, "--metrics-dir=/var/m"))
 	must(t, err)
 	entry := nodeEntry{Node: "n", Worker: "worker-a", HostAPI: "10.9.0.1:7443"}
-	argv := nodeArgv("NAME", parseID(t, cluster), entry, c.metrics)
+	argv := nodeArgv("NAME", parseID(t, cluster), entry, c.metrics, "")
 	if argv[len(argv)-1] != "--metrics-dir=/var/m" {
 		t.Fatal(argv)
 	}

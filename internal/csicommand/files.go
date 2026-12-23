@@ -104,6 +104,7 @@ func loadCredentials(path string) (cert tls.Certificate, ca *x509.Certificate, e
 	if err != nil {
 		return cert, nil, fmt.Errorf("credentials: %s: %w", certificateFile, err)
 	}
+	cert.Leaf = leaf
 	now := time.Now()
 	for name, c := range map[string]*x509.Certificate{certificateFile: leaf, hostCAFile: ca} {
 		if now.Before(c.NotBefore) || now.After(c.NotAfter) {

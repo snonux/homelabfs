@@ -139,6 +139,10 @@ export nor the [host API](spec/CSI-host-api.md). Three things keep it away:
   chain of another table comes before them, and no user but root can bind a reserved port
   (`net.ipv4.ip_unprivileged_port_start` is 1024 or more). It installs nothing.
 
+Whoever reaches the driver's socket (kubelet, and the registrar's container) can name only
+paths in [kubelet's own places](spec/CSI-driver.md#paths), and every mount has `nosuid` and
+`nodev`, so a volume brings no setuid program or device into the guest.
+
 What remains:
 
 - Root in the guest's own network namespace, so also a root pod with `hostNetwork`, can bind
@@ -147,6 +151,9 @@ What remains:
   no such pod.
 - The rules are looked at before each stage and publish, not in between. If they, or the
   port number, are changed later, mounts and running pods go on.
+- A container has its own copy of the bind mount. Whether a container runtime keeps `nosuid`
+  and `nodev` there, for example when it makes the copy read-only, was not tested.
+- An unpublish or unstage is not behind the filter check, so that an unmount stays possible.
 - kube-proxy in IPVS mode is not supported: by reading the rules hold, but nobody tried it.
 - Packets were tested in private network namespaces only (`TestGuestFilterPackets`), not on
   Rocky or with a real kube-proxy.

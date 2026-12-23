@@ -109,7 +109,7 @@ func TestNodeRefusals(t *testing.T) {
 		{func(q *csi.NodePublishVolumeRequest) { q.VolumeId, q.TargetPath = "x", "" }, codes.InvalidArgument, "target-path"},
 		{func(q *csi.NodePublishVolumeRequest) { q.TargetPath = "/a/../b" }, codes.InvalidArgument, "target-path"},
 		{func(q *csi.NodePublishVolumeRequest) { q.StagingTargetPath = "" }, codes.FailedPrecondition, "not-staged"},
-		{func(q *csi.NodePublishVolumeRequest) { q.StagingTargetPath = "/elsewhere" }, codes.FailedPrecondition, "not-staged"},
+		{func(q *csi.NodePublishVolumeRequest) { q.StagingTargetPath += "-other" }, codes.FailedPrecondition, "not-staged"},
 		{func(q *csi.NodePublishVolumeRequest) { q.VolumeContext = nil }, codes.InvalidArgument, "pod-info-missing"},
 		{func(q *csi.NodePublishVolumeRequest) { q.VolumeContext["nested"] = "/a" }, codes.InvalidArgument, "volume-attribute-refused"},
 		{func(q *csi.NodePublishVolumeRequest) { q.VolumeContext[ephemeralKey] = "true" }, codes.InvalidArgument, "volume-attribute-refused"},
@@ -321,10 +321,11 @@ func TestNodeOlderMount(t *testing.T) {
 	}
 	r.ok(r.stage(viewA))
 	q := r.stageRequest(viewA)
-	q.StagingTargetPath = r.target("other")
+	other := r.staging(viewA) + "-other"
+	q.StagingTargetPath = other
 	_, err := r.node.NodeStageVolume(t.Context(), q)
 	r.ok(err)
-	if len(r.guest.Mounted) != 1 || !r.guest.Mounted[r.target("other")] || r.host.Current(volA).Generation != 3 {
+	if len(r.guest.Mounted) != 1 || !r.guest.Mounted[other] || r.host.Current(volA).Generation != 3 {
 		t.Fatalf("mounts %v, stage %+v", r.guest.Mounted, r.host.Current(volA))
 	}
 	r.ok(r.unstage(viewA)) // the old path has nothing; the stage is the other path's
@@ -435,11 +436,12 @@ func TestNodeConflicts(t *testing.T) {
 	r.want(r.unpublish(viewB, "pod-1"), codes.FailedPrecondition, "path-conflict")
 	_, err = r.node.NodeUnstageVolume(t.Context(), &csi.NodeUnstageVolumeRequest{VolumeId: viewB.handle(), StagingTargetPath: r.staging(viewA)})
 	r.want(err, codes.FailedPrecondition, "path-conflict")
-	// A mount that no record explains is preserved, and so is a file.
+	// A mount that no record explains is preserved, and so is what lies in a target.
 	r.guest.Mounted[r.target("unknown")] = true
 	r.want(r.unpublish(viewA, "unknown"), codes.FailedPrecondition, "unknown-mount")
-	r.ok(os.WriteFile(r.target("file"), nil, 0o600))
-	r.want(r.unpublish(viewA, "file"), codes.Internal, "target-not-removed")
+	r.ok(r.publish(viewA, "full"), os.WriteFile(r.target("full/file"), nil, 0o600))
+	r.want(r.unpublish(viewA, "full"), codes.Internal, "target-not-removed")
+	r.ok(os.Remove(r.target("full/file")), r.unpublish(viewA, "full"))
 	// The mount is gone below a record (K04).
 	delete(r.guest.Mounted, r.staging(viewA))
 	r.want(r.publish(viewA, "pod-3"), codes.FailedPrecondition, "mount-gone")
@@ -499,6 +501,8 @@ func TestNewNodeNeedsEverything(t *testing.T) {
 	for i, change := range []func(*NodeConfig){
 		func(c *NodeConfig) { c.Worker = "" }, func(c *NodeConfig) { c.Boot = csirecord.ID{} }, func(c *NodeConfig) { c.Host = nil },
 		func(c *NodeConfig) { c.Mounts = nil }, func(c *NodeConfig) { c.GuestFilter = nil }, func(c *NodeConfig) { c.StateDir = "" },
+		func(c *NodeConfig) { c.KubeletDir = "" }, func(c *NodeConfig) { c.KubeletDir = "/" }, func(c *NodeConfig) { c.KubeletDir += "/" },
+		func(c *NodeConfig) { c.KubeletDir = "var/lib/kubelet" },
 	} {
 		c := r.node.c
 		change(&c)

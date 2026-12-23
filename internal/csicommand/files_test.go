@@ -122,6 +122,11 @@ func TestCredentials(t *testing.T) {
 	if err != nil || !ca.Equal(a.cert) || cert.PrivateKey == nil {
 		t.Fatalf("%v", err)
 	}
+	// The one that ends first counts, whichever it is.
+	soon := &x509.Certificate{NotAfter: time.Now().Add(time.Second)}
+	if !firstEnd(cert.Leaf, soon).Equal(soon.NotAfter) || !firstEnd(soon, ca).Equal(soon.NotAfter) {
+		t.Fatal("not the first end")
+	}
 	for name, x := range map[string]struct {
 		spoil func(dir string) error
 		want  string

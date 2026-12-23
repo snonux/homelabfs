@@ -29,8 +29,9 @@ StorageClass, no provisioner and no Secret.
 modes `controller`, `node-launch` and `node`, with every check named below.
 **It stages nothing by default:** nothing in this repository installs the guest's
 [filter rules](#the-guests-filter-rules), and without exactly those each
-`NodeStageVolume` answers `guest-filter-missing` before the host is asked. There is no image either. It has run against stand-ins only, never against a
-kubelet, Rocky or a real host.
+`NodeStageVolume` and `NodePublishVolume` answers `guest-filter-missing`. There is no
+image either. It has run against stand-ins only, never against a kubelet, Rocky or a real
+host.
 
 ## Decisions
 
@@ -78,8 +79,9 @@ in the pod's cgroup when the pod stops. So the pod does not contain the driver:
 5. It waits. On `SIGTERM` it stops the unit and waits for the driver's end. When the
    unit ends by itself it exits with an error, and kubelet starts it again.
 
-If the launcher is killed, the driver goes on until the next launcher or an
-administrator stops the unit. That loses no mount. On its stop the driver waits 40 s
+If the bus answers with an error, the launcher asks for the unit's stop once more and exits
+with an error. If the launcher is killed, or the bus stays dead, the driver goes on until
+the next launcher or an administrator stops the unit. That loses no mount. On its stop the driver waits 40 s
 for running calls, cancels them, and waits 15 s more. If it still does not end, the
 unit counts as `failed` while the process lives, and the lock on `mounts` keeps the
 next driver out until it is gone.
@@ -137,7 +139,10 @@ round, fails.
   `host-ca.crt`: owned by root, mode 0700 for the directory and 0600 for the key.
   `node` refuses anything wider, links, a file with a second name, a path that
   another user can change, and a certificate that is not valid now or is another
-  worker's. No pod mounts it. The files are read once, at the start.
+  worker's. No pod mounts it. The files are read once, at the start: replace them, then
+  restart the pod. **Once they have expired nothing can be unmounted either**, because a
+  umount asks the host first. So the driver logs their end at the start, warns daily from 14
+  days before, logs an error daily afterwards, and has a [metric](CSI-driver.md#metrics).
 - **`/var/lib/homelabfs-csi`** on the guest, mode 0700, has `mounts` (the mount
   library's records) and `intents` ([state directory](CSI-driver.md#state-directory)).
   The administrator makes it. `node` makes the two directories inside, but not one
@@ -146,10 +151,14 @@ round, fails.
   **`views.json`** is `{"views": [{"volume", "view", "read_only", "subtree"}]}`: exactly
   these fields, in this order. A node, worker, host address or view that is there twice is
   an error, in every line and not only in this node's.
-- **Arguments** are `--name=value`, each once, and all required but one: with
-  `--metrics-dir=DIR`, which no manifest has, `node-launch` lets the driver write its
-  [metrics](CSI-driver.md#metrics) there. An error never repeats an argument that it
-  does not know.
+- **Arguments** are `--name=value`, each once, and all required but two, which no manifest
+  has and `node-launch` hands on to `node`. With `--metrics-dir=DIR` the driver writes its
+  [metrics](CSI-driver.md#metrics) there. `--kubelet-dir=DIR` names kubelet's root directory
+  if it is not `/var/lib/kubelet`; the manifests' host paths then have to change too. An error
+  never repeats an argument that it does not know.
+- **Kubelet's root directory** has to exist, belong to root and be reached over no link and no
+  place that another user can change. The driver mounts and removes only
+  [below it](CSI-driver.md#paths).
 
 ## The guest's filter rules
 

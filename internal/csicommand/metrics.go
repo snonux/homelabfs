@@ -10,7 +10,6 @@ import (
 	"os"
 	"time"
 
-	"git.buetow.org/homelabfs/internal/csidriver"
 	"git.buetow.org/homelabfs/internal/metrics"
 )
 
@@ -24,10 +23,10 @@ const (
 // without news, so that the file's age shows whether the driver runs, and once
 // more when ctx ends. A file that cannot be written is logged, once per reason,
 // and never stops the service.
-func writeMetrics(ctx context.Context, dir *os.File, worker string, waits *csidriver.WaitMetrics, every time.Duration, log *slog.Logger) {
+func writeMetrics(ctx context.Context, dir *os.File, worker string, families func() []metrics.Family, every time.Duration, log *slog.Logger) {
 	last := ""
 	write := func() {
-		text, err := metrics.Encode(waits.Families())
+		text, err := metrics.Encode(families())
 		if err == nil {
 			err = place(dir, metricsTemp, 0o644, bytes.NewReader(text), func() string { return "homelabfs-csi-" + worker + ".prom" })
 		}

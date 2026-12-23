@@ -34,6 +34,8 @@ type fakeUnits struct {
 	stuck    bool // a stop has no effect
 	startErr error
 	listErr  error
+	// listErrOnce: the next list fails and the ones after it do not.
+	listErrOnce bool
 }
 
 func newUnits(old ...unit) *fakeUnits {
@@ -59,7 +61,11 @@ func (f *fakeUnits) list(_ context.Context, pattern string) (out []unit, err err
 			out = append(out, f.units[name])
 		}
 	}
-	return out, f.listErr
+	err = f.listErr
+	if f.listErrOnce {
+		f.listErr = nil
+	}
+	return out, err
 }
 
 func (f *fakeUnits) start(_ context.Context, name string, argv []string) error {
@@ -158,7 +164,18 @@ func TestLaunchFails(t *testing.T) {
 		}
 	})
 	b := newUnits()
-	run("the bus fails", b, func() { b.set(func() { b.listErr = errors.New("bus closed") }) }, "bus closed", func(*testing.T) {})
+	run("the bus fails", b, func() { b.set(func() { b.listErr = errors.New("bus closed") }) }, "bus closed", func(t *testing.T) {
+		if want := []string{"start", "stop " + b.ours(t)}; !slices.Equal(b.calls, want) {
+			t.Errorf("calls %v", b.calls)
+		}
+	})
+	o := newUnits()
+	o.listErrOnce = true
+	run("the bus fails once", o, func() { o.set(func() { o.listErr = errors.New("no reply") }) }, "no reply", func(t *testing.T) {
+		if name := o.ours(t); o.units[name].state != "inactive" {
+			t.Error("a unit that nobody waits for goes on")
+		}
+	})
 }
 
 func TestInstall(t *testing.T) {
@@ -241,7 +258,7 @@ func TestUnitContract(t *testing.T) {
 		t.Errorf("unit %v, specified %v", got, c.Unit)
 	}
 	want := strings.NewReplacer("=CLUSTER", "="+cluster, "=WORKER", "=worker-a", "=HOST_API", "=10.9.0.1:7443").Replace(strings.Join(c.Node, "\n"))
-	argv := nodeArgv("NAME", parseID(t, cluster), nodeEntry{Node: "n", Worker: "worker-a", HostAPI: "10.9.0.1:7443"}, "")
+	argv := nodeArgv("NAME", parseID(t, cluster), nodeEntry{Node: "n", Worker: "worker-a", HostAPI: "10.9.0.1:7443"}, "", "")
 	if argv[0] != guestInstallDir+"/NAME" || strings.Join(argv[1:], "\n") != want {
 		t.Errorf("arguments %q", argv)
 	}

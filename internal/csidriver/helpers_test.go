@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -50,6 +51,7 @@ func newRig(t *testing.T) *rig {
 	t.Helper()
 	r := &rig{t: t, guest: fakehost.NewGuest(), boot: boot1, dir: t.TempDir(), intents: t.TempDir()}
 	r.host = fakehost.New(t, fakehost.Claims(t, volA, volB), "r0", 2, hostAddr)
+	r.ok(os.MkdirAll(filepath.Dir(r.staging(viewA)), 0o700), os.Mkdir(filepath.Dir(r.target("x")), 0o700))
 	r.restart()
 	return r
 }
@@ -57,7 +59,7 @@ func newRig(t *testing.T) *rig {
 // restart is a restart of the driver: only the host and the library remember.
 func (r *rig) restart() {
 	r.t.Helper()
-	n, err := NewNode(NodeConfig{Worker: "r0", Boot: r.boot, Host: r.host, Mounts: r.guest, StateDir: r.intents, GuestFilter: func(context.Context) error { return r.filter }})
+	n, err := NewNode(NodeConfig{Worker: "r0", Boot: r.boot, Host: r.host, Mounts: r.guest, StateDir: r.intents, KubeletDir: r.dir, GuestFilter: func(context.Context) error { return r.filter }})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -67,8 +69,10 @@ func (r *rig) restart() {
 	r.node = n
 }
 
-func (r *rig) staging(v view) string  { return filepath.Join(r.dir, "stage-"+v.Name) }
-func (r *rig) target(p string) string { return filepath.Join(r.dir, p) }
+func (r *rig) staging(v view) string {
+	return filepath.Join(r.dir, "plugins/kubernetes.io/csi", "stage-"+v.Name)
+}
+func (r *rig) target(p string) string { return filepath.Join(r.dir, "pods", p) }
 
 func capability(mode csi.VolumeCapability_AccessMode_Mode) *csi.VolumeCapability {
 	return &csi.VolumeCapability{AccessMode: &csi.VolumeCapability_AccessMode{Mode: mode},

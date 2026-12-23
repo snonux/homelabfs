@@ -60,6 +60,7 @@ type nodeRig struct {
 	guest  *guest
 	filter func(context.Context) error
 	every  time.Duration
+	ends   time.Time
 	log    logBuffer
 }
 
@@ -68,9 +69,9 @@ func newNodeRig(t *testing.T) *nodeRig {
 	state := t.TempDir()
 	must(t, os.Chmod(state, 0o700))
 	addr := netip.MustParseAddrPort("10.9.0.1:7443")
-	r := &nodeRig{guest: &guest{Guest: fakehost.NewGuest()}, filter: guestFilter(addr.Addr()), every: time.Hour,
+	r := &nodeRig{guest: &guest{Guest: fakehost.NewGuest()}, filter: guestFilter(addr.Addr()), every: time.Hour, ends: time.Now().Add(1000 * time.Hour),
 		host: fakehost.New(t, fakehost.Claims(t, fakehost.ID(10)), "worker-a", 2, addr.Addr())}
-	r.config = nodeConfig{socket: filepath.Join(t.TempDir(), "s"), cluster: parseID(t, cluster), worker: "worker-a", host: addr, state: state}
+	r.config = nodeConfig{socket: filepath.Join(t.TempDir(), "s"), cluster: parseID(t, cluster), worker: "worker-a", host: addr, state: state, kubelet: t.TempDir()}
 	return r
 }
 
@@ -86,7 +87,7 @@ func (r *nodeRig) run(t *testing.T) (stop func() error) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		done <- serveNode(ctx, r.config, nodeParts{host: r.host, boot: fakehost.ID(20), filter: r.filter, every: r.every,
+		done <- serveNode(ctx, r.config, nodeParts{host: r.host, boot: fakehost.ID(20), filter: r.filter, every: r.every, ends: r.ends,
 			open: func(c nodemount.Config) (mounts, error) {
 				if r.guest.open || c.Server != r.config.host.Addr() || c.StateDir != filepath.Join(r.config.state, "mounts") || c.Export != (csidriver.Export{Host: r.host}) || c.Observe == nil {
 					return nil, errors.New("a wrong configuration of the mount library, or a second driver")
@@ -116,8 +117,12 @@ func dial(t *testing.T, socket string) *grpc.ClientConn {
 var writer = &csi.VolumeCapability{AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_MULTI_WRITER},
 	AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}}
 
-func stageRequest() *csi.NodeStageVolumeRequest {
-	return &csi.NodeStageVolumeRequest{VolumeId: fakehost.ID(10).String() + "/music-writer", StagingTargetPath: "/kubelet/stage", VolumeCapability: writer,
+func (r *nodeRig) staging() string {
+	return filepath.Join(r.config.kubelet, "plugins/kubernetes.io/csi/stage")
+}
+
+func (r *nodeRig) stageRequest() *csi.NodeStageVolumeRequest {
+	return &csi.NodeStageVolumeRequest{VolumeId: fakehost.ID(10).String() + "/music-writer", StagingTargetPath: r.staging(), VolumeCapability: writer,
 		Secrets: map[string]string{"password": "SECRET"}}
 }
 
@@ -126,7 +131,7 @@ func stageRequest() *csi.NodeStageVolumeRequest {
 func TestNodeRefusesByDefault(t *testing.T) {
 	r := newNodeRig(t)
 	node, stop := r.start(t)
-	_, err := node.NodeStageVolume(t.Context(), stageRequest())
+	_, err := node.NodeStageVolume(t.Context(), r.stageRequest())
 	if status.Code(err) != codes.FailedPrecondition || !strings.HasPrefix(status.Convert(err).Message(), "guest-filter-missing:") {
 		t.Fatal(err)
 	}
@@ -150,10 +155,10 @@ func TestNodeService(t *testing.T) {
 	if err != nil || info.GetNodeId() != "worker-a" {
 		t.Fatal(info, err)
 	}
-	_, err = node.NodeStageVolume(t.Context(), stageRequest())
+	_, err = node.NodeStageVolume(t.Context(), r.stageRequest())
 	must(t, err)
-	handle := stageRequest().GetVolumeId()
-	_, err = node.NodePublishVolume(t.Context(), &csi.NodePublishVolumeRequest{VolumeId: handle, StagingTargetPath: "/kubelet/stage", TargetPath: "/kubelet/pod",
+	handle, target := r.stageRequest().GetVolumeId(), filepath.Join(r.config.kubelet, "pods/pod")
+	_, err = node.NodePublishVolume(t.Context(), &csi.NodePublishVolumeRequest{VolumeId: handle, StagingTargetPath: r.staging(), TargetPath: target,
 		VolumeCapability: writer, VolumeContext: map[string]string{"csi.storage.k8s.io/pod.uid": "pod-1"}})
 	must(t, err)
 
@@ -170,9 +175,9 @@ func TestNodeService(t *testing.T) {
 	}
 	stale(t, r.config.socket)
 	node, stop = r.start(t)
-	_, err = node.NodeUnpublishVolume(t.Context(), &csi.NodeUnpublishVolumeRequest{VolumeId: handle, TargetPath: "/kubelet/pod"})
+	_, err = node.NodeUnpublishVolume(t.Context(), &csi.NodeUnpublishVolumeRequest{VolumeId: handle, TargetPath: target})
 	must(t, err)
-	_, err = node.NodeUnstageVolume(t.Context(), &csi.NodeUnstageVolumeRequest{VolumeId: handle, StagingTargetPath: "/kubelet/stage"})
+	_, err = node.NodeUnstageVolume(t.Context(), &csi.NodeUnstageVolumeRequest{VolumeId: handle, StagingTargetPath: r.staging()})
 	must(t, err)
 	if r.host.Current(fakehost.ID(10)) != nil || len(r.guest.Mounted) != 0 {
 		t.Fatal("something is left")

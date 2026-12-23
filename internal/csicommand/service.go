@@ -21,6 +21,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/csidriver"
 	"git.buetow.org/homelabfs/internal/csirecord"
+	"git.buetow.org/homelabfs/internal/metrics"
 	"git.buetow.org/homelabfs/internal/nodemount"
 )
 
@@ -41,6 +42,7 @@ type nodeParts struct {
 	filter func(context.Context) error
 	open   func(nodemount.Config) (mounts, error)
 	every  time.Duration // between two metrics files
+	ends   time.Time     // of the credentials
 }
 
 func openMounts(c nodemount.Config) (mounts, error) { return nodemount.Open(c) }
@@ -48,6 +50,13 @@ func openMounts(c nodemount.Config) (mounts, error) { return nodemount.Open(c) }
 // serveNode is the node service. The mount library's lock on its directory comes
 // first: a second driver stops there, before it touches the socket.
 func serveNode(ctx context.Context, c nodeConfig, p nodeParts, log *slog.Logger) (err error) {
+	kubelet, err := openDir(c.kubelet, false)
+	if err != nil {
+		return fmt.Errorf("kubelet's directory: %w", err)
+	}
+	if err := kubelet.Close(); err != nil {
+		return err
+	}
 	records, intents, err := prepareState(c.state)
 	if err != nil {
 		return err
@@ -63,7 +72,7 @@ func serveNode(ctx context.Context, c nodeConfig, p nodeParts, log *slog.Logger)
 			err = errors.Join(err, m.Close())
 		}
 	}()
-	node, err := csidriver.NewNode(csidriver.NodeConfig{Worker: c.worker, Boot: p.boot, Host: p.host, Mounts: m, StateDir: intents, GuestFilter: p.filter, Log: log})
+	node, err := csidriver.NewNode(csidriver.NodeConfig{Worker: c.worker, Boot: p.boot, Host: p.host, Mounts: m, StateDir: intents, KubeletDir: c.kubelet, GuestFilter: p.filter, Log: log})
 	if err != nil {
 		return err
 	}
@@ -86,11 +95,13 @@ func serveNode(ctx context.Context, c nodeConfig, p nodeParts, log *slog.Logger)
 	if err != nil {
 		return err
 	}
+	work, cancel := context.WithCancel(context.WithoutCancel(ctx)) // until the last call has ended
+	var running sync.WaitGroup
+	defer func() { cancel(); running.Wait() }()
+	running.Go(func() { watchExpiry(work, p.ends, log) })
 	if metricsDir != nil {
-		work, cancel := context.WithCancel(context.WithoutCancel(ctx)) // until the last call has ended
-		var running sync.WaitGroup
-		running.Go(func() { writeMetrics(work, metricsDir, c.worker, &waits, p.every, log) })
-		defer func() { cancel(); running.Wait() }()
+		families := func() []metrics.Family { return append(waits.Families(), expiryMetric(p.ends)) }
+		running.Go(func() { writeMetrics(work, metricsDir, c.worker, families, p.every, log) })
 	}
 	log.Info("CSI node service", "worker", c.worker, "host", c.host.String(), "boot", p.boot.String(), "socket", c.socket)
 	err = serve(ctx, l, log, func(s *grpc.Server) { csi.RegisterNodeServer(s, node) })

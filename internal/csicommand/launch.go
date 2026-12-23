@@ -3,6 +3,7 @@
 package csicommand
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -84,14 +85,18 @@ func place(dir *os.File, temp string, mode os.FileMode, content io.Reader, name 
 	return dir.Sync()
 }
 
-// nodeArgv is the driver's command line on the guest.
-func nodeArgv(binary string, cluster csirecord.ID, n nodeEntry, metrics string) []string {
+// nodeArgv is the driver's command line on the guest. An empty metrics or kubelet
+// is the driver's default.
+func nodeArgv(binary string, cluster csirecord.ID, n nodeEntry, metrics, kubelet string) []string {
 	argv := []string{guestInstallDir + "/" + binary, "node",
-		"--endpoint=unix:///var/lib/kubelet/plugins/" + csidriver.DriverName + "/csi.sock",
+		"--endpoint=unix://" + cmp.Or(kubelet, defaultKubelet) + "/plugins/" + csidriver.DriverName + "/csi.sock",
 		"--cluster=" + cluster.String(), "--worker=" + n.Worker, "--host-api=" + n.HostAPI,
 		"--credentials=/etc/homelabfs-csi", "--state=/var/lib/homelabfs-csi"}
 	if metrics != "" {
-		argv = append(argv, "--metrics-dir="+metrics)
+		argv = append(argv, "--"+metricsArg+"="+metrics)
+	}
+	if kubelet != "" {
+		argv = append(argv, "--"+kubeletArg+"="+kubelet)
 	}
 	return argv
 }
@@ -141,7 +146,9 @@ func launch(ctx context.Context, u units, argv []string, log *slog.Logger) error
 		if ended, err := hasEnded(ctx, u, name); ctx.Err() != nil {
 			continue
 		} else if err != nil {
-			return err
+			// Nobody would watch it. If the bus stays dead it goes on until the next
+			// launcher stops it.
+			return errors.Join(err, stop())
 		} else if ended {
 			return fmt.Errorf("the driver ended by itself; see unit %s in the guest's journal", name)
 		}

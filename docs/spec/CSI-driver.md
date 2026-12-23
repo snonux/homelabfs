@@ -2,7 +2,7 @@
 
 > **What:** the CSI services in `internal/csidriver`: capabilities, PV form, codes, recovery.
 > **When:** you change them, or look up a code or what follows an interrupted call.
-> **Sections:** advertised, static PV, error codes (none final while something is
+> **Sections:** advertised, static PV, paths, error codes (none final while something is
 > left), interrupted calls, state directory, guest filter, metrics, tests.
 
 Part of [CSI](CSI.md), whose rules it implements. **Not in use:**
@@ -41,12 +41,31 @@ weaker than it says. With it, RWOP is refused.
   `serviceAccount.name`, `ephemeral`), inline ephemeral volumes. Service account
   tokens are not requested, so they are refused too.
 - **Paths** with control characters or over 4,000 bytes are refused before the
-  host is asked.
+  host is asked, and so is every path [outside kubelet's places](#paths).
 - Secrets and publish context in a request are ignored: nothing uses them.
 - Publishing needs `podInfoOnMount: true`; without the pod UID it is refused
   (`pod-info-missing`).
 - A read-only pod mount of a staged RW view is a read-only bind. It is no RO
   view and gives no protection beyond that pod.
+
+## Paths
+
+The caller of the socket is not trusted with the guest's paths: the registrar's
+container has the socket too. `NodeConfig.KubeletDir` is kubelet's root directory. Stage,
+unstage, publish and unpublish take only
+
+- staging paths below `plugins/kubernetes.io/csi/`, where kubelet stages every CSI volume. The
+  rest of `plugins/` is refused: the registrar can write the driver's own directory there;
+- targets below `pods/`.
+
+The way from there to the path's parent must have no symbolic link and cross no other
+mount, or the call answers `INVALID_ARGUMENT` (`staging-path`, `target-path`). The path
+itself is not looked at, because a dead mount there could block.
+
+- **Unpublish removes a directory only if a mount record of this view names it as a target.**
+  Any other one stays, and the call succeeds: kubelet removes its own.
+- `NewNode` fails while a mount that may exist lies outside: with another directory
+  kubelet would never end it. Change the directory only when nothing is mounted.
 
 ## Error codes
 
@@ -147,8 +166,10 @@ since that may be the only trace of a claim.
 ## The guest filter check
 
 `guest-filter-missing` ([rule](CSI.md#keeping-pods-off-the-port)) comes from the
-hook `NodeConfig.GuestFilter`, called at the start of every `NodeStageVolume`,
-before the host is asked. It is required: `NewNode` refuses a configuration
+hook `NodeConfig.GuestFilter`, called at the start of every `NodeStageVolume` and
+`NodePublishVolume`, before that call asks the host for anything new. Unpublish and unstage
+do not ask it: they end only what the records name, and an unmount must stay possible
+without the rules. It is required: `NewNode` refuses a configuration
 without it. The command `homelabfs-csi` (`internal/csicommand/filter.go`) finds the
 one interface on the host's network and reads the guest's rules with
 `/usr/sbin/nft -j`. The table `inet homelabfs_csi` must be exactly the
@@ -168,7 +189,9 @@ been read by it.
 counters `homelabfs_csi_umount_waits_total`, `…_attempts_total`,
 `…_wait_seconds_total`, `…_overruns_total` and `…_defects_total`, by volume,
 view and outcome. An effort that gave up and ended later counts once for each
-outcome. They start from zero with each driver.
+outcome. They start from zero with each driver. The command adds the gauge
+`homelabfs_csi_credentials_expiry_timestamp_seconds`, the Unix time at which the node's
+certificate or its host's CA ends, whichever is first.
 
 **Off by default.** With `--metrics-dir=DIR` the node service writes them to
 `DIR/homelabfs-csi-<worker>.prom`, every 30 s and once when it stops, for the

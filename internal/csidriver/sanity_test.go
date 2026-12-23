@@ -74,7 +74,7 @@ func TestCSISanity(t *testing.T) {
 	defer server.Stop()
 
 	report := filepath.Join(r.dir, "report.json")
-	run := exec.Command(bin, "--csi.endpoint=unix:"+socket, "--csi.mountdir="+r.target("mount"), "--csi.stagingdir="+r.target("staging"),
+	run := exec.Command(bin, "--csi.endpoint=unix:"+socket, "--csi.mountdir="+r.target("mount"), "--csi.stagingdir="+r.staging(viewA),
 		"--ginkgo.skip="+sanitySkip, "--ginkgo.json-report="+report, "--ginkgo.no-color")
 	out, failed := run.CombinedOutput()
 	raw, err := os.ReadFile(report)
