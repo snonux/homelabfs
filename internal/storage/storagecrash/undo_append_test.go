@@ -33,8 +33,9 @@ import (
 // (TestKilledBeforeUndoRefuses).
 var undoPoints = []failpoint.Name{"segment.undo-truncated", "segment.undo-synced"}
 
-// cutKinds are the frames a case cuts: a write's two and a rotation's two.
-var cutKinds = map[string]uint16{"mutation": 2, "commit": 3, "open": 67, "seal": 68}
+// cutKinds are the frames a case cuts: a write's two, a handle's and a
+// rotation's two.
+var cutKinds = map[string]uint16{"mutation": 2, "commit": 3, "pin": 5, "open": 67, "seal": 68}
 
 // undoCases cut the CutAt-th frame of a kind in half, with ENOSPC, and kill
 // at the undo.
@@ -94,6 +95,9 @@ func (ch *child) cutFrame() {
 			return 0, false
 		}
 		seen++
+		if ch.c.CutLess != 0 {
+			return n - ch.c.CutLess, seen == ch.c.CutAt
+		}
 		return n / 2, seen == ch.c.CutAt
 	}}
 }

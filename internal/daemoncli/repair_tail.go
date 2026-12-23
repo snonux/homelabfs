@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -18,6 +19,9 @@ import (
 // frame off the end of a stopped volume's journal. Without --confirm it only
 // says what it would do. What an operator does with it is in the runbook,
 // fsservice.TailRunbook; its text quotes the output below.
+
+// repairFailpoints are the test points of the repair, nil outside tests.
+var repairFailpoints *failpoint.Registry
 
 // tailStake is what no check can rule out, so the operator has to.
 const tailStake = `If this storage ever reported a sync it did not keep, this cut can drop the
@@ -48,7 +52,7 @@ func runRepairTail(ctx context.Context, c Config, configFile, confirm string, ou
 		return err
 	}
 	defer func() { retErr = errors.Join(retErr, source.Close()) }()
-	fc.Source = source
+	fc.Source, fc.Storage.Failpoints = source, repairFailpoints
 	if confirm == "" {
 		plan, err := fsservice.PlanTailRepair(ctx, fc, nil)
 		if err != nil {
