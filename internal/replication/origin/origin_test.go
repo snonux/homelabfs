@@ -64,6 +64,7 @@ func (w *world) complete(op byte, serial uint64) Status {
 	if err != nil {
 		w.t.Fatal(err)
 	}
+	w.previous = &selected
 	return st
 }
 

@@ -504,13 +504,12 @@ its mutex over the file. They return the same bytes and errors.
 15. **The cost of the survey** (review of slice 4, N8), not measured: each pass reads
     A's whole stream once more under the authority lease. That holds back a capture of
     the barrier, up to its cut timeout. Measure it before wiring.
-16. **An origin does not come back after its session with its memory recipient
-    closes (required before wiring; 9b5).** It stays gated until the next install
-    (RC/W), and a session without traffic closes at the transport's timeout, 30 s.
-    So 30 quiet seconds stop every write of the cluster, those of A's own origin
-    (its recipient is B) too, and so does a barrier held for longer (the request's
-    default hold deadline is 60 s), although its set completes. The daemons report
-    READY all the same (`TestIdleOriginStaysGated`, `TestOriginGatedAfterALongHold`).
-    No data is lost and nothing false is acknowledged. Also, once A published,
+16. **An origin with an operation in doubt does not come back after its session
+    with its memory recipient closes (required before wiring; 9b5, 1d5).** It stays
+    gated until the next install (RC/W), while its daemon reports READY and logs the
+    gate. A session without traffic closes at the transport's timeout, 30 s, also
+    under a longer HELD. With nothing in doubt the origin goes on with the next
+    session ([part 2](Replication-protocol/02-reads-and-daemon-wiring.md), "An origin
+    after its session"). Also, once A published,
     its close and an install of another authority in the same process end with
     `BUSY`: only a restart goes on.

@@ -49,6 +49,8 @@ func (o *Origin) HandleGrant(ctx context.Context, frame []byte) error {
 	switch {
 	case op == nil:
 		return refused("grant for unknown operation")
+	case op.refused:
+		return refused("grant for a denied operation")
 	case op.grantFrame != nil && bytes.Equal(op.grantFrame, frame):
 		return nil
 	case op.grantFrame != nil || (op.state != Submitted && op.state != Cancelled):

@@ -183,6 +183,7 @@ func (s *SessionCarrier) control(ctx context.Context, l carrierLink, raw []byte)
 	case record.ReadRequest:
 		return s.read(ctx, l, c)
 	case record.RequestReply, record.ReadReply:
+		s.repl.requestRefused(c)
 		if s.observe != nil {
 			s.observe(c)
 		}

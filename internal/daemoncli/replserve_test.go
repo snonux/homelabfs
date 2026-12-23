@@ -98,23 +98,29 @@ func newServeCluster(t *testing.T) *serveCluster {
 
 // start starts every daemon through loadConfig and runs its loops.
 func (s *serveCluster) start(opts serveOptions) {
-	t := s.t
-	for m, c := range s.configs {
-		ctx, cancel := context.WithCancel(t.Context())
-		s.cancels[m] = cancel
-		loaded, err := loadConfig(ctx, filepath.Join(filepath.Dir(c.ControlDir), "config.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		s.logs[m] = &syncBuffer{}
-		serve, err := startReplicationServe(ctx, loaded, slog.New(slog.NewJSONHandler(s.logs[m], nil)), opts)
-		if err != nil {
-			t.Fatal(err)
-		}
-		s.serves[m], s.done[m] = serve, make(chan error, 1)
-		go func() { s.done[m] <- serve.run(ctx) }()
+	for m := range s.configs {
+		s.startOne(m, opts)
 	}
-	t.Cleanup(s.stop)
+	s.t.Cleanup(s.stop)
+}
+
+// startOne starts daemon m through loadConfig and runs its loops.
+func (s *serveCluster) startOne(m int, opts serveOptions) {
+	t := s.t
+	ctx, cancel := context.WithCancel(t.Context())
+	s.cancels[m] = cancel
+	loaded, err := loadConfig(ctx, filepath.Join(filepath.Dir(s.configs[m].ControlDir), "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.logs[m] = &syncBuffer{}
+	serve, err := startReplicationServe(ctx, loaded, slog.New(slog.NewJSONHandler(s.logs[m], nil)), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	s.serves[m], s.done[m] = serve, done
+	go func() { done <- serve.run(ctx) }()
 }
 
 // stop cancels every daemon and waits for its clean close.

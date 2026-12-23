@@ -6,9 +6,9 @@
 > (task v55). **When:** for committed reads, caches and barriers, the
 > all-origin adapter (R10), the daemon wiring and serve path (R11) and 4r3
 > acceptance (R20). **Sections:** All-origin adapter (R10 part 2); Daemon
-> wiring (R11, first slice); Daemon serve path (R11); 4r3 acceptance through
-> the node wiring (R20). This summary is not normative; the text below
-> decides.
+> wiring (R11, first slice); Daemon serve path (R11); An origin after its
+> session (1d5); 4r3 acceptance through the node wiring (R20). This summary is
+> not normative; the text below decides.
 
 <!-- moved text below, unchanged except rebased links (task v55) -->
 ## Committed reads, caches and barriers
@@ -211,9 +211,10 @@ default": fail closed, smallest scope, feature deferred):
   `Carrier` refuses every send (the socket carrier is G-01, task y25); one
   closure volume per authority; `Budget` and `Limits` have no default and
   a config without them is refused (the logical view's default limits do
-  not fit a small admission budget); one origin per install, revoked (gated,
-  durable state kept) when its session closes or an install releases it,
-  its journal source fenced, and rebuilt on the next READY session with M;
+  not fit a small admission budget); one origin per install, gated (durable
+  state kept) when its session closes and going on only as "An origin after
+  its session" below says; an install releases it for good, its journal
+  source fenced, and the next READY session with M builds a new one;
   `StoreBaseline` holds `Exclusive`, the store's writer lock, across
   `Capture` and refuses to capture without one (task y25, x25 review
   exclusion rule): a daemon path that sets `Roles` must pass the lock every
@@ -354,7 +355,8 @@ publishes nothing: nothing is served to a workload. Defaults recorded
 - **Idle sessions reconnect.** There is still no PING on 3.0: an idle
   session expires at the transport timeout, and the next dial tick redials
   it under a new session, which never imports READY; the node is unready
-  in between. A keepalive is not implemented.
+  in between. A keepalive is not implemented. What becomes of the origin:
+  "An origin after its session" below.
 
 Not in this slice: a real committed store and trust delegate (the serve
 path runs on an empty baseline and refuses every phase but `Baseline`), a
@@ -365,6 +367,80 @@ installed authority (R17/R19), G-13 option (b), the G-09 request mapping,
 and the adapter's fidelity gaps (handle reads, READDIR
 `DirectoryRevision` and directory `Attr`), which are carried: the wiring
 does not route a mounted frontend through the adapter yet.
+
+### An origin after its session (1d5)
+
+An origin O is bound to its session with its memory recipient M (A; B for the
+origin on A). The end of that session gates it. Measured with three real daemons
+over loopback (`daemoncli/sessionreturn_test.go`), tick 1 s, timeout 30 s:
+
+| The session ends by | Next session | The origin before 1d5 | The origin now |
+|---|---|---|---|
+| a lost connection | at the next tick | gated until an install | goes on, if nothing is in doubt |
+| 30 s without traffic, also under a longer HELD | after 0.98 s | gated until an install | goes on, if nothing is in doubt |
+| the same, with an operation in doubt | at the next tick | gated until an install | the same |
+| a restart of A | none | gated until a new authority | the same |
+| a restart of B | none for B | B has none; C: see below | the same |
+| a restart of C | none for C | C has none; B goes on | the same |
+
+**What a caller sees.** `Submit` on a gated origin returns `ErrBlocked` at once
+and registers nothing. An operation already out never ends: `Wait` returns only
+when its caller's context does. A barrier not yet attested ends as an error.
+Reads go on, and the node is READY; so the daemon logs `origin: gated` while the
+gate stays beside a READY session.
+
+**What may go on without an install, and on what proof** (`origin.Return`). All of:
+
+1. *Same authority.* The session is READY under the installed hash. Each install,
+   of the identical authority too, releases the origin object.
+2. *Same launches.* O's is the process itself. M's is the one that the authority
+   names; a session with another is refused, and so is one below the promise
+   floor, which `Negotiate` reads again.
+3. *Nothing in doubt at O.* Each operation is `Replied`, or A denied it before
+   any grant. Each barrier is attested or refused.
+4. *Everything acknowledged is still there.* The `Selected` cut in M's manifest
+   is the newest slot O replied for, or a later one of the same sequencer.
+5. *The ended session is the only reason.* A revocation or an uncertain sync is
+   never lifted, whichever came first.
+
+The origin then keeps its claims and its journal position and takes messages of
+the new session only. If 3 fails, it stays gated; if 4 fails, for good.
+
+**What must not:** a new launch of O, A or B; another authority; a released role;
+an uncertain sync; an operation in doubt. The last could be resumed after exact
+ledger reconciliation ([part 3](03-claims-recovery-async-obligations.md)), which does not
+exist: a frame or message lost with the socket is not sent again, and A's one
+outstanding slot may hold the operation.
+
+**A keepalive only hides this.** A pause longer than the timeout and a lost
+connection still end a session, so the return is needed with it too. It would
+save the gap of up to one tick after each idle timeout, in which writes fail with
+`ErrBlocked`. It needs a new 3.0 frame on both connections, as each has its own
+read deadline. Not in this slice.
+
+**Can a node that was cut off and replaced ungate itself?** Not towards the new
+authority: hash, header and launch differ, and every session is refused. O and
+the *old* A, cut off together, can return to each other. That gives them nothing
+that an unbroken session between them would not have: exclusivity never came from
+a session, but from the promise floor, the fence and the old holders' close
+reports, without which no new authority starts. A return reads the floor again,
+so it is stricter than a session that never ended.
+
+**The origin on A** (M = B) follows the same rules. B's manifest names no cut, so
+it returns only while it has replied for nothing; after that, 4 gates it. Its
+operations cannot finish in a daemon today.
+
+**Still open, required before any use:**
+
+- *A without B.* Without `all_origin_readiness` A is not READY while it has no
+  session with B, also in the tick after an idle timeout. It then closes C's
+  session on C's REQUEST, and C stays gated with that operation in doubt. This is
+  easy to hit: after a quiet time both sessions expire almost together, and a write
+  from C as soon as C is READY again can come before B's session is back. With
+  the key A does not depend on B (`dependenciesLocked`); not tested here.
+- *An operation in doubt* blocks its caller without a bound, and its origin until
+  an install. In a daemon only a restart under a new authority is an install.
+- Restarts (RC/W), and the keepalive.
 
 ### 4r3 acceptance through the node wiring (R20)
 

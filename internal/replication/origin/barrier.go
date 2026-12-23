@@ -240,9 +240,10 @@ func (o *Origin) sendBarrier(ctx context.Context, b *barrierOp) error {
 }
 
 // gate records the first gating error and finishes every barrier A has not
-// attested yet with BarrierBlocked, so no fsync waits on a gated origin.
+// attested yet with BarrierBlocked, so no fsync waits on a gated origin. Any
+// other error replaces ErrAway, which Return could lift.
 func (o *Origin) gate(err error) {
-	if o.blocked == nil {
+	if o.blocked == nil || errors.Is(o.blocked, ErrAway) {
 		o.blocked = err
 	}
 	for _, b := range o.barriers {
@@ -330,8 +331,9 @@ func (o *Origin) BarrierStatus(id record.UUID) (BarrierStatus, bool) {
 
 // WaitBarrier blocks until the barrier is done, uncertain, refused or
 // blocked. Uncertain returns ErrUncertain, refused ErrBarrierRefused wrapping
-// A's code, and blocked the origin's first gating error (a later Revoke or
-// uncertain sync never replaces it). Cancelling ctx only detaches the waiter.
+// A's code, and blocked the origin's gating error: the first one, except that
+// any other replaces ErrAway. Return never lifts the gate of an origin with a
+// blocked barrier, so this is never nil. Cancelling ctx only detaches the waiter.
 func (o *Origin) WaitBarrier(ctx context.Context, id record.UUID) (BarrierStatus, error) {
 	o.mu.Lock()
 	b := o.barriers[id]
