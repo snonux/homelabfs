@@ -257,6 +257,9 @@ func newChild(t *testing.T, spec childSpec) *child {
 // and starts it again.
 func (ch *child) workload() {
 	t, c := ch.t, ch.c
+	if c.Arm == armFirst {
+		ch.arm()
+	}
 	if err := ch.n.start(1); err != nil {
 		t.Fatal(err)
 	}
@@ -267,21 +270,10 @@ func (ch *child) workload() {
 		ch.arm()
 	}
 	for i, o := range ops {
-		if c.Prefix != "" {
-			o.Name = c.Prefix + o.Name
-			if o.To != "" {
-				o.To = c.Prefix + o.To
-			}
-		}
+		o = o.prefixed(c.Prefix)
 		at := strconv.Itoa(i)
 		if c.Arm == armRestartAfterClean && i == c.Ops-restartTail {
-			if err := ch.n.stop(); err != nil {
-				t.Fatal(err)
-			}
-			ch.arm()
-			if err := ch.n.start(2); err != nil {
-				t.Fatal(err)
-			}
+			ch.restart()
 		}
 		if c.Arm == armHeld && tear[i] && o.Kind == "write" || c.Arm == armHeldTruncate && tear[i] && o.Kind == "truncate" {
 			ch.holdWorker()
@@ -310,14 +302,28 @@ func (ch *child) workload() {
 		ch.arm() // the kill comes in the clean stop after this
 	}
 	if c.Arm == armReplay {
-		if err := ch.n.stop(); err != nil {
-			t.Fatal(err)
-		}
-		ch.arm()
-		if err := ch.n.start(2); err != nil {
-			t.Fatal(err)
-		}
+		ch.restart()
 	}
+}
+
+// restart stops the volume cleanly, enables the kill and starts it again.
+func (ch *child) restart() {
+	if err := ch.n.stop(); err != nil {
+		ch.t.Fatal(err)
+	}
+	ch.arm()
+	if err := ch.n.start(2); err != nil {
+		ch.t.Fatal(err)
+	}
+}
+
+// prefixed is the op with prefix before its file names.
+func (o op) prefixed(prefix string) op {
+	o.Name = prefix + o.Name
+	if o.To != "" {
+		o.To = prefix + o.To
+	}
+	return o
 }
 
 // serve is a Serve case's second child after its redo committed P+1: it

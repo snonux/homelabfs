@@ -123,6 +123,32 @@ The harness and the daemon (`daemoncli.openLocalWith`, one
 later start reads nothing from an earlier workspace. The only exception
 is the harness's planted `index.db`.
 
+**With Reuse on (S5, S6; inventory repeated by task j65, 2026-12-23, on
+main at `4db45f14`)** a start keeps the latest workspace, so the files
+below are read again, and the "never read again" and "rebuilt" entries of
+the table hold for Reuse off only. The table's last rows are what S5 and S6
+added. Everything here has a case with Reuse on too (`files_test.go`): the
+steps of a start in the volume's first start (`first` arm) and in a rebuild
+after a refused reuse (label `rebuildN`: the first child's `index.db` is
+removed), and the object files, payload removals and progress leftovers in
+the workload, the object files also after trims. What a reuse does with
+each file:
+
+- `format.json`, both roots: checked (`storage.Reopen`). A partly formatted
+  workspace is refused and kept unchanged, and the start rebuilds in a new
+  one (`TestPartialFormatIsRefused`).
+- `index.db`: opened, its record checked and the catalog recounted;
+  missing, stale or corrupt refuses the reuse. The checkpoint record, the
+  S6b guard and L0 are keys in it, not files of their own.
+- Object directory, identity and payload: kept. The redo of the suffix
+  finds what the killed run made and checks a payload block it reads
+  against its sum. A payload that a kill removed may be gone already.
+- Progress root: `apply.Recover` runs `checkProgress` as the replay does; a
+  damaged `APPLIED` refuses the reuse (`TestProgressPlantReachesReuse`).
+
+A refused reuse rebuilds only while the journal still starts at genesis;
+after a trim it fails closed (S6 K3).
+
 Steps: SIGKILL keeps the page cache, so under the harness a write is
 never torn or short. Each point follows a group of steps. A group is split
 only where the reopen could see a difference. A kill before a file's first
@@ -136,15 +162,19 @@ point leaves the same state as a kill at the point before it.
 | Object identity (`.../identity.json`) | `immutable`: create O_EXCL, write, fsync, dir sync | not read at open (fresh root) | rebuilt | `storage.object-identity` (replay #1, live #1 #9) |
 | Payload (`.../payload`) | create O_EXCL, or on reset reopen and truncate to 0; fsync; dir sync; later a `pwrite` or truncate per command | not read at open; the replay rebuilds it | rebuilt | `storage.object-payload` (replay #1, live #1 #9), `payload-written`, `sum-updated` |
 | Payload removal (reclaim) | unlink `payload`, dir sync | not read | rebuilt | `storage.payload-unlinked` (live #1 #3, reap #1) |
-| Apply progress (`<progress>/image-<ws>-<n>.json`, `APPLIED.tmp-<ws>-<n>`, `APPLIED`) | `apply.publish`: image create, write, fsync; dir sync; temp create, write, fsync; rename to `APPLIED`; dir sync. Only `SuspendRestart` publishes | `checkProgress` in `apply.Replay` reads `APPLIED` and, if present, the image it names; the restart's `Reopen` reads `APPLIED` and its image | leftover image and temp files are ignored. A damaged `APPLIED` is refused; no crash makes one, because it appears only by renaming a synced temp | `progress.image-empty`, `image-written`, `applied-tmp-empty`, `applied-tmp-written` (planted into each reopen's progress root); `apply.image_durable` ... `applied_durable` delegated; negative control `TestProgressPlantReachesOpen` |
+| Apply progress (`<progress>/image-<ws>-<n>.json`, `APPLIED.tmp-<ws>-<n>`, `APPLIED`) | `apply.publish`: image create, write, fsync; dir sync; temp create, write, fsync; rename to `APPLIED`; dir sync. Only `SuspendRestart` publishes | `checkProgress`, in `apply.Replay`, `apply.Recover` (Reuse) and the controlled baseline, reads `APPLIED` and, only if it is there, the image it names; the restart's `Reopen` reads both too. Nothing lists the root | leftover image and temp files are ignored. A damaged `APPLIED` is refused; no crash makes one, because it appears only by renaming a synced temp | `progress.image-empty`, `image-written`, `applied-tmp-empty`, `applied-tmp-written` (planted into each reopen's progress root, and still there byte for byte after the open: `checkPlanted`, j65); `apply.image_durable` ... `applied_durable` delegated; negative control `TestProgressPlantReachesOpen` |
 | Reservations (`reservations/allocation-<alloc>.hfr`) | `reserve`: create O_EXCL, write 104 bytes, fsync, dir sync | `scanReservations` at every `New` | since f65 an empty or short file that no journal record cites is removed at start (F3); any other damaged file is refused (`INVALID`) | task f65's: `TestTornReservationSeed`, `TestTornReservationReopens`; the `storage.reservation-*` points delegated (listed only by g65) |
 | Journal segments (`source/.../`) | the segment writer and recovery (rotation, SEAL rename, b65 removal) | journal recovery | see F1, F2 | the `segment.*` rows (a65, b65) |
-| Store publication (`<data>/checkpoints/<id>/`, `staging/`, `CURRENT`, `CURRENT.tmp-<id>`) | `StageCheckpoint`, `PublishCheckpoint`, `PublishCurrent`: temp, fsync, rename | `ReadCurrent` | - | none: at S4 nothing outside `internal/storage` calls them, and `fsservice.New` never accepts `CURRENT` |
+| Store publication (`<data>/checkpoints/<id>/`, `staging/`, `CURRENT`, `CURRENT.tmp-<id>`) | `StageCheckpoint`, `PublishCheckpoint`, `PublishCurrent`: temp, fsync, rename | `ReadCurrent` | - | none: still nothing outside `internal/storage` calls them (j65), S5's record is a key of `index.db`, and `fsservice.New` never accepts `CURRENT` |
 | Checkpoint package (pointer `.tmp-<id>`, then rename; source segment unlink) | `checkpoint.publishPointer`, trim | checkpoint load | - | none: not on the service path. Its own hooks (`BeforePublish`, `AfterPublish`, `AfterUnlink`) are tested in `internal/checkpoint` |
 | Retention (`reclaim-<lease>` intent; frame and seal unlink) | `trim_files.writeExclusive`, `trim.unlinkInstance` | retention | - | none: not on the service path (`internal/retention` tests) |
 | Origin source (resync temp and rename, quarantine and torn renames) | `segment/origin_source_*` | replication origin | - | none: this is replication, not the service (`origin_source_*_test.go`) |
-| Daemon files (`node.json`, `volume.json`, `fixture.json`; `workspaces/<uuid>/...` roots; replication journal root) | `writeNewJSON`: create O_EXCL, write, fsync, dir sync. `createPrivate`: mkdir, syncs | `inspectVolume` and `checkNode` at every serve | `initVolume` writes `volume.json` last, after the durable `VOLUME_INIT`. A kill before that leaves no volume: serve refuses, and so does a new Initialize on the preserved partial directory. Initialize had not returned, so nothing was acknowledged and no volume exists; g65 counts this refusal as correct, not as a finding. A leftover partial `workspaces/<uuid>` is never read, because the next start makes a new one | none in this harness, which serves through `fsservice.New`, not the daemon. The daemon's own child-kill test is `daemoncli/crash_test.go` |
+| Daemon files (`node.json`, `volume.json`, `fixture.json`; `workspaces/<uuid>/...` roots; replication journal root) | `writeNewJSON`: create O_EXCL, write, fsync, dir sync. `createPrivate`: mkdir, syncs | `inspectVolume` and `checkNode` at every serve | `initVolume` writes `volume.json` last, after the durable `VOLUME_INIT`. A kill before that leaves no volume: serve refuses, and so does a new Initialize on the preserved partial directory. Initialize had not returned, so nothing was acknowledged and no volume exists; g65 counts this refusal as correct, not as a finding. A leftover partial `workspaces/<uuid>` is never read, because the next start makes a new one | none in this harness, which serves through `fsservice.New`, not the daemon. `daemoncli.TestInterruptedVolumeInitIsRefused` (j65) plants the partial directory, with no and with an empty `volume.json`. The daemon's own child-kill test is `daemoncli/crash_test.go` |
 | Lifecycle lock | `flock` on `volume.json`; no file is created | - | the kernel releases it at the kill | - |
+| Reuse pointer (S5; `nfsdev` `workspaces/REUSE`, `REUSE.tmp`) | `writeReusePointer`, after every successful start with Reuse on: temp create and truncate, write, fsync, rename, dir sync | `readReusePointer` at the next start with Reuse on | `REUSE.tmp` is never read, and the next start truncates it. No pointer: a new workspace is rebuilt and the orphan kept. A damaged pointer, or one naming no workspace, refuses the start; no kill makes one | `nfsfront.TestReusePointerLeftovers` (planted, j65) |
+| Journal trim (S6; closed `source/.../` segments) | `segment.TrimClosed`: unlink, dir sync, oldest first | journal recovery, from the kept record's floor or next_floor | leftovers at or below the floor are skipped | the `storage.trim-*` rows |
+| Kept payload made again (S6b redo) | `recreateReclaimed`: create O_EXCL, fsync, dir sync | the redo of the suffix | a kill after it leaves an empty payload without sums, which the next redo accepts | `recover.payload-recreated` (delegated) |
+| Clean-stop file (`nfscsi` host API, `stopFile`) | `writeStop`: temp, fsync, rename, dir sync | `nfscsi` at start | anything but the two known lines reads as unknown | none here: not on the service path (`daemoncli` tests) |
 
 ### Emergency control files (task e65, EW1b)
 
@@ -365,6 +395,12 @@ With S6 (task k55 part 2) `payload-written` and `sum-updated` have 4 cases
 each (2 with trim) and the four `recover` points run once more with trim;
 all reopen.
 
+Task j65 (2026-12-23) added 33 cases with Reuse on. With all S5 to S6b
+cases the file rows are then: `format-marker` and `format-dirs` 6 each,
+`index-reset` and `index-created` 3 each, `object-dir` and
+`object-identity` 8 each, `object-payload` 7, `payload-unlinked` 9, each
+`progress.*` step 2; all reopen.
+
 The S5 rows come from the run of task k55 (2026-12-18, `uname -n`: `vm`);
 the table also gained two reuse cases at `storage.commit-pages` and
 `storage.apply-merged`.
@@ -433,10 +469,14 @@ cases (see [Durability](../spec/Durability.md#interrupted-segment-rotation-task-
 - The seeded soak picks one point per seed, not a random hit of any point.
   It leaves the start-only points (format, index, hard limit) to the table.
 - g65: the reservation file's cases are f65's (in-process, see F3). The
-  daemon's own files (no case kills `initVolume` before `volume.json`), and the publication, checkpoint, retention and origin-source
-  files, have no case in this harness: no `fsservice.New` path writes them
-  at S4, and their packages test their own steps. When a service path
-  starts writing one of them, add its points here.
+  daemon's own files, and the publication, checkpoint, retention and
+  origin-source files, have no case in this harness: no `fsservice.New`
+  path writes them (checked again at S6 by j65), and their packages test
+  their own steps. When a service path starts writing one of them, add its
+  points here.
+- j65: no test kills a real `initVolume` or `writeReusePointer`; their cases
+  plant the state a kill leaves, as the progress cases do. The daemon has no
+  crash points of its own.
 - The progress cases plant the state that each publication step leaves
   behind. They do not kill a real publication, since only `SuspendRestart`
   publishes.
