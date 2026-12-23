@@ -24,7 +24,7 @@ const (
 	envHard   = "HFS_CSI_HARD"    // 1: the real, hard mounts; only in a disposable VM
 	envDaemon = "HFS_CSI_DAEMON"  // a built cmd/homelabfs
 	envKeep   = "HFS_CSI_KEEP"    // 1: keep the run directory of a case that passed
-	envInside = "HFS_CSI_INSIDE"  // set for the process in its private namespaces
+	envInside = "HFS_CSI_INSIDE"  // the machine's network namespace; set for the process in its private ones
 	envRole   = "HFS_CSI_ROLE"    // set for the processes that a case starts
 	hung      = 60 * time.Second  // without a finished step the watchdog stops the servers
 	stopGrace = 90 * time.Second  // for a process that was asked to end
@@ -86,16 +86,27 @@ func missing() string {
 	return ""
 }
 
-// isolate runs this test binary again in private mount and PID namespaces. The
+// isolated is a command in namespaces of its own. The network there has no link: the
+// workers' links are elsewhere (netns), and umount.nfs asks the server that it unmounts.
+// A call outside them, such as umount, must not carry that to the machine's network.
+func isolated(argv ...string) *exec.Cmd {
+	return exec.Command("unshare", append([]string{"--mount", "--pid", "--net", "--fork", "--kill-child", "--mount-proc", "--propagation", "private", "sh", "-c", `"$@"; exit $?`, "sh"}, argv...)...)
+}
+
+// isolate runs this test binary again in private mount, PID and network namespaces. The
 // mounts are seen nowhere else, and the end of the first process there ends every
 // other one and with them the last mount, whatever happened before. The shell is
 // that first process, because one has to reap the mount children of killed drivers.
 func isolate() int {
-	args := append([]string{"--mount", "--pid", "--fork", "--kill-child", "--mount-proc", "--propagation", "private", "sh", "-c", `"$@"; exit $?`, "sh", os.Args[0]}, os.Args[1:]...)
-	c := exec.Command("unshare", args...)
-	c.Env = append(os.Environ(), envInside+"=1")
+	machine, err := os.Readlink("/proc/self/ns/net")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	c := isolated(os.Args...)
+	c.Env = append(os.Environ(), envInside+"="+machine)
 	c.Stdin, c.Stdout, c.Stderr = nil, os.Stdout, os.Stderr
-	err := c.Run()
+	err = c.Run()
 	var ended *exec.ExitError
 	switch {
 	case err == nil:
