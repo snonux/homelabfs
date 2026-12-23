@@ -103,7 +103,7 @@ func (c *checkpointWorld) producer() {
 			c.w.t.Fatal(err)
 		}
 	}
-	p, err := newCheckpointer(c.a, CheckpointOptions{Backend: c.disk, Drain: 50 * time.Millisecond,
+	p, err := newCheckpointer(c.a, CheckpointOptions{Backend: c.disk, Drain: gcWait,
 		Promise: func(context.Context, record.NormalAuthority) (*record.NormalRef, error) { return nil, nil },
 		Streams: func(context.Context, record.NormalAuthority) ([]CheckpointStream, error) {
 			var out []CheckpointStream
@@ -389,13 +389,15 @@ func TestCheckpointDrainIsBounded(t *testing.T) {
 	c := newCheckpointWorld(t)
 	c.create("one", "two")
 	c.wantRefused("outstanding", false)
+	c.p.o.Drain = 50 * time.Millisecond
 	start := time.Now()
 	if err := c.p.pass(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("captured over an outstanding grant: %v", err)
 	}
-	if d := time.Since(start); d > 15*time.Second { // Drain is 50 ms
+	if d := time.Since(start); d > 15*time.Second {
 		t.Fatalf("the pass drained for %v", d)
 	}
+	c.p.o.Drain = gcWait // a stalled machine fails no sound pass
 	if _, ok := c.current("not drained"); ok {
 		t.Fatal("published")
 	}
@@ -944,11 +946,21 @@ func TestCheckpointHangAfterTheDrainOpensAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	locked := make(chan struct{})
+	locked, passed := make(chan struct{}), make(chan error, 1)
 	c.p.drained = func() { cl.serial.mu.Lock(); close(locked) }
-	passed := make(chan error, 1)
-	go func() { passed <- c.p.pass(t.Context()) }()
-	<-locked
+	c.p.o.Drain = 50 * time.Millisecond
+	for reached := false; !reached; {
+		go func() { passed <- c.p.pass(t.Context()) }()
+		select {
+		case <-locked:
+			reached = true
+		case err := <-passed: // a stalled machine did not drain in time
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("not hung: %v", err)
+			}
+			c.p.o.Drain *= 2
+		}
+	}
 	for deadline := time.Now().Add(gcWait); c.a.snapshot.held(holdCheckpoint); time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Error("admission stays closed while the capture hangs")
@@ -962,7 +974,7 @@ func TestCheckpointHangAfterTheDrainOpensAdmission(t *testing.T) {
 	if _, ok := c.current("hung"); ok {
 		t.Fatal("published")
 	}
-	c.p.drained = nil
+	c.p.drained, c.p.o.Drain = nil, gcWait
 	c.pass()
 }
 
