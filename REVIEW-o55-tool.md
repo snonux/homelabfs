@@ -433,3 +433,106 @@ run can pass; for this case I had not checked that.
 
 R6. The rest of round 2, section 4 (one build, `vc5-zc5-lock`), stands; its point 3 is done: the 20 rebuilds
 of r3 and r4 are read out.
+
+## Round 4
+
+**May the lab run start with this tool: yes**, with `7e4e20a7`. R6 is fixed, and I found nothing that makes
+a correct run fail or a readable loss in a reused store pass. The result has to be worded more narrowly than
+"no synced write was lost" (section 3); that needs no new build.
+
+Reviewed on 2026-12-23: `0f0ad872` as merged in `7e4e20a7`. No full suite, no lab host, the author's long run
+not repeated, nothing fixed. My test is on `o55-tool-review-tests`
+(`internal/powercut/review_lying_disk_test.go`).
+
+### 1. The frame
+
+**Taken at the right moment.** `apply` writes the payload, enters the file in the layer, sets the mark and
+only then may cut, all under one lock. So the cut's frame has every write at or below it in this interval or
+in an earlier one, and C1 syncs those files before the store names the frame. `gate.go` changes nothing in
+this: it only puts wrappers over the roots.
+
+- **Too much (a false FAIL): no way found.** The writer reads the frame after the count of syncs, so it can
+  be newer than the command beside it, but it is still a finished sync. If command and frame disagree, the
+  frame decides.
+- **Too little: one gap, a small one.** The author is right: a sync that is done but not reported is unknown,
+  and a loss under it counts as harmless. The gap is open from the end of C1 until the index has its new
+  checkpoint or the next command ends, whichever is first. After that the checkpoint itself convicts.
+- **What the run loses by it: a few percent of the volumes that write on.** In round 3, 13 of 288 copies at
+  a random moment (4.5 %) had caught a commit under way, and that time is longer than the gap. In 203
+  untrimmed volumes with a real loss (section 2) no lost block was unknown to the judge for this reason. And
+  12 of the 24 rounds hold the `commit` volume at `flushed` or `pages`, exactly in this gap, and report it
+  first.
+- **`Power-cut-verdict.md` says half of it:** "a cut in between leaves that sync unknown". It does not say
+  that a loss then **passes as harmless**; its next sentence, "any other was not [synced]", even says the
+  opposite. One line under "Not tested" is enough, also after the run, for it changes no rule.
+
+### 2. The disk model
+
+**Fair for ZFS in what matters here, but its mirror is partly as blind as the judge.**
+
+Fair: it keeps by itself what each file held at each sync, and does not ask the judge. `losePrefix` is what a
+transaction group leaves, `loseBlocks` is harsher. Names are kept as after a kill, which is right, for the
+store syncs the directory after each of them. The index is as after a kill; the old index beside newer
+payload is there through `flushed` and `pages`.
+
+Not in it: a file system or virtual disk that ignores a flush (that is the case `flush`, for the journal
+only), a power loss of f3 itself, and a cut inside bbolt's own two syncs.
+
+Blind: the mirror puts back only versions at or below **the judge's own frame**, tries up to six per volume
+and counts the first hit. So "FAIL in all 1,288 volumes whose start met it" is true, but it is not the chance
+to find one loss.
+
+**My mirror:** a disk that says it synced a payload file and did not, for all syncs, one in 5 or one in 20.
+The disk itself knows what it lost, compared with what it had claimed. All rounds with `--trim`.
+
+| What the start did with a volume that had a real loss | FAIL | not seen |
+|---|---|---|
+| Untrimmed: refused | 96 | 0 |
+| Untrimmed: reused | 8 | 13 |
+| Untrimmed: rebuilt | 77 | **9** |
+| `trim` and `pace` (refused, reused or wrong) | 118 | 8 |
+| **All 329** | **299** | **30** |
+
+- **Every run with such a disk was a FAIL**, also with one sync in 20 left out over only 6 rounds. An honest
+  disk, 6 rounds: no loss, no FAIL. (Some seeds ran more than once, with other timing, so the 329 are not
+  all independent.)
+- **Not seen, but reused (21): no reader can meet it.** The verifier reads every byte, and it was right. In
+  the last series I looked at each of the 5 untrimmed ones: the old bytes lay behind the file's end.
+- **Not seen, and rebuilt (9): the real blind spot**, section 3.
+
+### 3. The blind spot of a rebuild
+
+A start that rebuilds names one block. In 9 of 86 such volumes with a real loss (10 %) that was a block which
+the cut was allowed to take, and the lost one stayed unnamed. If only one block was lost it was 3 of 18. No
+data is missing for a client, because the new store comes from the journal; but the broken sync is not
+noticed. About a third of the `reuse` and `left` volumes rebuild.
+
+**So yes, word the result more carefully.** Not "no synced write was lost", but:
+
+> No acknowledged command was lost in N cuts. In the R volumes whose store was reused, everything a client
+> can read was right. B volumes were rebuilt from the journal; in each, the one block that the start named
+> was one that the cut was allowed to take. Other blocks of those B stores were not examined.
+
+`Power-cut-verdict.md` has the reason ("those that rebuilt prove only their one block"), but the verdict
+does not print it, and "PASS" alone will be read as more. Take R and B from `verify.json` and `left.json` of each cut: the notes in the
+verdict name each rebuilt volume.
+
+A fault that comes back is found all the same: the other volumes and rounds catch it. **A single, rare one in
+a rebuilt store can be missed.** For later, not before this run: let the verifier compare **every** block of
+the store that was given up with the script and the frame. The data is still there after the start.
+
+### 4. With `--trim`
+
+- The frame changes little here: a trimmed journal no longer begins at frame 1, so the tool cannot name the
+  versions of a block. A rebuild of such a volume would be INCONCLUSIVE, never PASS. A correct disk did not
+  bring one about: 0 of 90 in round 3, and none in the author's 9 runs, which all passed.
+- The author's mirror leaves the `trim` volumes out. Mine has them: 118 of 126 with a loss FAIL. A trimmed
+  volume cannot be rebuilt, so a loss there is a refused start or a wrong content.
+- Twice a `pace` volume **opened and served wrong content** after a lost sync, without an error. The judge
+  said FAIL. Such a disk breaks what the store relies on, so I count it as no fault of the tool; but it is
+  worth a look at the store by itself: which check let that block through.
+
+### 5. For the run in the morning
+
+Nothing has to change in the tool. AGENTS.md asks for the full suite on exactly `7e4e20a7` before the window;
+I did not run it and cannot say whether it ran.
