@@ -10,24 +10,29 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// syncHook runs hook at every file sync.
+// syncHook runs hook at every file sync, which then fails with fail if that is set.
 type syncHook struct {
 	Root
 	hook func()
+	fail error
 }
 
 type hookedFile struct {
 	vfs.File
 	hook func()
+	fail error
 }
 
 func (h *syncHook) Open(ctx context.Context, name string, flags int, mode fs.FileMode) (vfs.File, error) {
 	f, err := h.Root.Open(ctx, name, flags, mode)
-	return hookedFile{f, h.hook}, err
+	return hookedFile{f, h.hook, h.fail}, err
 }
 
 func (f hookedFile) Sync(ctx context.Context) error {
 	f.hook()
+	if f.fail != nil {
+		return f.fail
+	}
 	return f.File.Sync(ctx)
 }
 
