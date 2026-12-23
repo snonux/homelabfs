@@ -1,0 +1,98 @@
+package powercut
+
+// Outcomes of one job after a cut.
+const (
+	// OutcomeOK: the state is the one after k operations of the script, with
+	// every logged acknowledgement in it.
+	OutcomeOK = "ok"
+	// OutcomeTorn: the start refused half a frame at the journal's end. In a
+	// copy without that tail everything acknowledged is there.
+	OutcomeTorn = "torn"
+	// OutcomeLost: the state is an earlier one; acknowledged writes are gone.
+	OutcomeLost = "lost"
+	// OutcomeWrong: the state is none the script ever had.
+	OutcomeWrong = "wrong"
+	// OutcomeRefused: the volume does not open, for any other reason.
+	OutcomeRefused = "refused"
+)
+
+// Acks is what the recorder logged in one round (acks.json).
+type Acks struct {
+	Count map[string]int `json:"count"`
+	// Held names the jobs that stood at their point when the cut was asked
+	// for; HeldMS is for how long, at that moment.
+	Held map[string]int64 `json:"held_ms"`
+	// CutAsked: the cut was asked for after every job was ready. Without it
+	// the round tests nothing.
+	CutAsked bool `json:"cut_asked"`
+	// Ended is "silence" if the writer's end came after the request, else
+	// what came first.
+	Ended string `json:"ended"`
+	// Errors are the writer's own error lines.
+	Errors []string `json:"errors,omitempty"`
+}
+
+// EndedByCut is the only end of a writer that a round may have.
+const EndedByCut = "silence"
+
+// Cut is the driver's record of one hard stop (cut.json).
+type Cut struct {
+	PID        int    `json:"pid"`
+	Start      string `json:"start"`
+	AskedMS    int64  `json:"asked_ms"`
+	GoneMS     int64  `json:"gone_ms"`
+	BootBefore string `json:"boot_before"`
+	BootAfter  string `json:"boot_after"`
+}
+
+// Tail is half a frame that a start refused.
+type Tail struct {
+	File string `json:"file"`
+	At   int64  `json:"at"`
+	Size int64  `json:"size"`
+}
+
+// Stream is one frame file after a cut.
+type Stream struct {
+	Key    string `json:"key"`
+	Logged int    `json:"logged"`
+	// Whole is the number of complete frames from the start.
+	Whole int `json:"whole"`
+	// Rest is how many bytes follow them; Prefix says that these bytes are
+	// the beginning of the next frame.
+	Rest   int64 `json:"rest"`
+	Prefix bool  `json:"prefix"`
+}
+
+// Torn reports half a frame: a proper beginning of the next frame.
+func (s Stream) Torn() bool { return s.Rest > 0 && s.Prefix }
+
+// Holed reports bytes after the last whole frame that no writer wrote there.
+// On ZFS it is not expected.
+func (s Stream) Holed() bool { return s.Rest > 0 && !s.Prefix }
+
+// Result is what Verify found for one job (verify.json).
+type Result struct {
+	Job     string `json:"job"`
+	Outcome string `json:"outcome"`
+	Error   string `json:"error,omitempty"`
+	// Logged and At: acknowledged operations, and the operation after which
+	// the script has the state that was found (-1: none).
+	Logged int `json:"logged"`
+	At     int `json:"at"`
+	// Reused and Fallback tell how the start took the kept store.
+	Reused     bool     `json:"reused"`
+	Fallback   string   `json:"fallback,omitempty"`
+	Unverified uint64   `json:"unverified,omitempty"`
+	Tail       *Tail    `json:"tail,omitempty"`
+	Streams    []Stream `json:"streams,omitempty"`
+}
+
+// RoundEvidence is everything about one cut. Results is nil if Verify did not
+// finish.
+type RoundEvidence struct {
+	Round   Round
+	Acks    *Acks
+	Cut     *Cut
+	Results []Result
+}
