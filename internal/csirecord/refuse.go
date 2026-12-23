@@ -45,8 +45,10 @@ func (cur Stage) servable() error {
 // volume no longer mounted, its pods included. No authority is asked for: after a restart
 // such a stage has none that is installed. If the claim names the stage again, that claim
 // is given up only with alone, the operator's word that no other host has or had a stage
-// since; otherwise the answer is ErrClaimNamed and nothing changes. Any other claim stays as
-// it is. A call that was interrupted is repeated; the mark stays until the record is gone.
+// since; otherwise the answer is ErrClaimNamed. A claim from before the stage needs alone
+// too, else ErrClaimPredates: it hides who has the volume, and this host could take it. If
+// the first look gives one of the two, nothing changes. Any other claim stays as it is. A
+// call that was interrupted is repeated; the mark stays until the record is gone.
 func (s *Store) EndRefused(ctx context.Context, volume ID, generation uint64, alone bool, revoke func(context.Context) error) error {
 	if !volume.Valid() || generation == 0 || revoke == nil {
 		return fmt.Errorf("%w: end of a refused stage", ErrInvalid)
@@ -85,7 +87,8 @@ func (s *Store) retired(generation uint64) error {
 	return nil
 }
 
-// claimOfRefused reads the claim and says whether it names the stage.
+// claimOfRefused reads the claim and says whether it names the stage. Without alone it
+// refuses a claim that says nothing true about the other hosts.
 func (s *Store) claimOfRefused(ctx context.Context, cur Stage, alone bool) (r ClaimRecord, held bool, err error) {
 	if r, err = s.claims.get(ctx, cur.Volume); err != nil {
 		return r, false, err
@@ -93,12 +96,21 @@ func (s *Store) claimOfRefused(ctx context.Context, cur Stage, alone bool) (r Cl
 	if held, err = r.Claim.names(s.owner, cur); err != nil {
 		return r, false, err
 	}
-	if held && !alone {
-		return r, false, fmt.Errorf("%w: stage %d", ErrClaimNamed, cur.Generation)
+	c := r.Claim
+	switch open := c.Worker == "" || c.Worker == s.owner.Worker && c.Store == s.owner.Store; {
+	case alone:
+	case held:
+		return r, false, fmt.Errorf("%w: %w: stage %d", ErrClaimMismatch, ErrClaimNamed, cur.Generation)
+	case open && c.Highest < cur.Generation:
+		// It never held this stage, although this host got it once: an older copy.
+		return r, false, fmt.Errorf("%w: %w: stage %d", ErrClaimMismatch, ErrClaimPredates, cur.Generation)
 	}
 	return r, held, nil
 }
 
+// releaseRefused gives up the claim if it names the stage. Without alone, as for the guest's
+// own Unstage, that is refused: the claim passed on once, and one that names the stage again
+// is a restored copy beside which another host may still have its stage.
 func (s *Store) releaseRefused(ctx context.Context, cur Stage, alone bool) error {
 	for range claimAttempts {
 		r, held, err := s.claimOfRefused(ctx, cur, alone)

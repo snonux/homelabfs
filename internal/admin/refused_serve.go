@@ -44,8 +44,9 @@ type CSIRefusedAudit struct {
 }
 
 // CSIRefusedConfirmation is what the operator states: the guest has the stage no longer
-// mounted; with alone also that no other host has or had one since. The second is needed
-// only if the claim names the stage again, because ending the stage then frees the claim.
+// mounted; with alone also that no other host has or had one since. The second is needed if
+// the claim names the stage again or is older than it: such a claim does not show who has
+// the volume, and this host can stage again after the end.
 func CSIRefusedConfirmation(volume string, stage uint64, alone bool) string {
 	text := "stage " + strconv.FormatUint(stage, 10) + " of " + volume + " is unmounted in the guest"
 	if alone {

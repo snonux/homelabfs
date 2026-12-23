@@ -43,7 +43,9 @@ func (r *csiRig) confirmed() []string {
 }
 
 // audited counts the audit's lines of the operation by outcome.
-func (r *csiRig) audited() map[string]int {
+func (r *csiRig) audited() map[string]int { return r.auditedAs(admin.OpCSIClaimProvision) }
+
+func (r *csiRig) auditedAs(operation string) map[string]int {
 	r.t.Helper()
 	raw, err := os.ReadFile(filepath.Join(r.c.ControlDir, "admin-"+r.c.VolumeID+".audit.jsonl"))
 	if err != nil {
@@ -55,7 +57,7 @@ func (r *csiRig) audited() map[string]int {
 		if err := json.Unmarshal([]byte(line), &e); err != nil {
 			r.t.Fatal(err)
 		}
-		if e.Operation == admin.OpCSIClaimProvision {
+		if e.Operation == operation {
 			n[e.Outcome]++
 		}
 	}

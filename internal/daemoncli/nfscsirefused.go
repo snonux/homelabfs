@@ -49,7 +49,7 @@ func runNFSCSIEndRefused(ctx context.Context, args []string, output, stderr io.W
 	unmounted, alone := admin.CSIRefusedConfirmation(c.VolumeID, *stage, false), admin.CSIRefusedConfirmation(c.VolumeID, *stage, true)
 	if *confirm != unmounted && *confirm != alone {
 		return fmt.Errorf("nfs-csi-end-refused refuses without --confirm %q: write it only if no mount of the volume is left in this host's guest, in no pod either; this host cannot see that. "+
-			"If the claim names the stage again, ending it frees the claim. Then it needs --confirm %q: look at every other host first, because if one has a stage, two will write", unmounted, alone)
+			"If the claim names the stage again, or is older than the stage, it is a copy that does not show who has the volume now, and this host can stage again afterwards. Then it needs --confirm %q: look at every other host first, because if one has a stage, two will write", unmounted, alone)
 	}
 	if err := checkNode(c); err != nil {
 		return err

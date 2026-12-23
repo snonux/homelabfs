@@ -287,8 +287,8 @@ func (b *Backend) doubt(ctx context.Context, err error) {
 		return
 	}
 	b.c.Log.Error("the claim no longer names this host's stage; the export is withdrawn", "volume", b.c.Volume.String(), "stage", cur.Generation, "error", err)
-	b.c.Gate.set(nfsfront.ClaimUnknown)
-	_ = b.c.Authority.Revoke(ctx) // settle waits for the close before any grant
+	b.c.Gate.set(nfsfront.ClaimUnknown) // no IO while the revocation waits: there is no mark yet
+	_ = b.c.Authority.Revoke(ctx)       // settle waits for the close before any grant
 	b.next(false)
 	if err := b.withhold(ctx, cur, state); err != nil {
 		b.c.Log.Error("the refusal cannot be recorded", "volume", b.c.Volume.String(), "stage", cur.Generation, "error", err)
@@ -306,7 +306,11 @@ func (b *Backend) withhold(ctx context.Context, cur csirecord.Stage, state nfsfr
 		b.c.Gate.set(nfsfront.ClaimUnknown)
 		if err := b.c.Records.Refuse(ctx, cur.Volume, cur.Generation); err != nil {
 			b.noteFailed(err)
-			return fmt.Errorf("the refusal of stage %d cannot be recorded, so the export answers JUKEBOX, not IO; a new daemon serves the stage if the claim names it: check every other host first: %w", cur.Generation, err)
+			answers := "so the export answers JUKEBOX, not IO"
+			if b.c.RefuseAll {
+				answers = "and the refuse-all server answers IO all the same"
+			}
+			return fmt.Errorf("the refusal of stage %d cannot be recorded, %s; a new daemon serves the stage if the claim names it: check every other host first: %w", cur.Generation, answers, err)
 		}
 	}
 	b.c.Gate.set(state)

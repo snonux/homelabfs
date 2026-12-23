@@ -98,8 +98,7 @@ func TestClaimIO(t *testing.T) {
 	if got, io := h.ClaimIO(); !io || got != s {
 		t.Fatalf("%d %v, want %d", got, io, s)
 	}
-	cur, _ := h.current()
-	if err := h.Unstage(t.Context(), ref(boot1, s), cur.Authority); err != nil {
+	if err := h.EndRefused(t.Context(), s, true); err != nil {
 		t.Fatal(err)
 	}
 	if got, io := h.ClaimIO(); io {
@@ -108,9 +107,13 @@ func TestClaimIO(t *testing.T) {
 }
 
 // TestUnstageAfterIO: the host takes the end of such a stage under the authority in its
-// record, although Status names none. A later stage is not marked.
+// record, although Status names none, once the other worker has released the claim. A later
+// stage is not marked. For a claim that names the stage again: TestUnstageFreesNoRestoredClaim.
 func TestUnstageAfterIO(t *testing.T) {
-	h, _, s := refusedOnce(t)
+	h, other, s := refusedOnce(t)
+	theirs, _ := other.records.Current(volA)
+	other.unstage(theirs.Generation)
+	h.claims.ClaimStore = other.claims
 	cur, _ := h.current()
 	if err := h.Unstage(t.Context(), ref(boot1, s), cur.Authority); err != nil {
 		t.Fatal(err)
@@ -131,6 +134,9 @@ func TestBrokenOffEndKeepsIO(t *testing.T) {
 	}
 	if cur, _ = h.current(); cur.State != csirecord.Closing {
 		t.Fatalf("%+v", cur)
+	}
+	if s, io := h.ClaimIO(); io {
+		t.Fatal("ClaimIO names a stage that is ending:", s)
 	}
 	h.claims.ClaimStore = csirecord.NewMemoryClaims(testCluster)
 	_ = h.settleNow()

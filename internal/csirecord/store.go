@@ -359,6 +359,10 @@ func (s *Store) nextStage(highest uint64) (uint64, error) {
 // boot. The current stage of another boot than r.Boot is ErrOtherBoot, and
 // nothing changes: a reboot is no umount, so only EndBoot ends that stage.
 //
+// A stage with the mark Refused ends only if its claim is another's or was released since:
+// a claim that names it again is not freed (ErrClaimNamed). Then the stage stays Releasing
+// until an operator ends it (EndRefused).
+//
 // If the guest reboots after its Unstage was recorded but not finished, EndBoot
 // gives ErrEnding. The daemon then finishes the Unstage itself, with the boot
 // from the record.
@@ -411,7 +415,11 @@ func (s *Store) end(ctx context.Context, r StageRef, a Authority, end End, revok
 			return fmt.Errorf("%w: %s", ErrEnding, cur.End)
 		}
 	}
-	return s.finish(ctx, cur, revoke, s.release)
+	release := s.release
+	if cur.Refused {
+		release = func(ctx context.Context, cur Stage) error { return s.releaseRefused(ctx, cur, false) }
+	}
+	return s.finish(ctx, cur, revoke, release)
 }
 
 // finish takes a Closing or Releasing stage to its end. release gives up its claim.

@@ -16,6 +16,7 @@ import (
 type otherWorker struct {
 	t       *testing.T
 	records *csirecord.Store
+	claims  csirecord.ClaimStore
 	a       csirecord.Authority
 }
 
@@ -32,7 +33,7 @@ func newOtherWorker(t *testing.T, store csirecord.ClaimStore, h *host) *otherWor
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &otherWorker{t, records, csirecord.Authority{Incarnation: tid(90), Epoch: 1, Closure: h.c.Closure}}
+	return &otherWorker{t, records, store, csirecord.Authority{Incarnation: tid(90), Epoch: 1, Closure: h.c.Closure}}
 }
 
 func (o *otherWorker) stage() uint64 {
@@ -122,8 +123,7 @@ func TestClaimSeenHeld(t *testing.T) {
 	h.claims.ClaimStore = h.memory
 	h.look()
 	h.want("claim back", csihostapi.ReasonUnverified, csihostapi.AnswerRefusing)
-	cur, _ := h.current()
-	if err := h.Unstage(t.Context(), ref(boot1, s), cur.Authority); err != nil {
+	if err := h.EndRefused(t.Context(), s, true); err != nil {
 		t.Fatal(err)
 	}
 	h.mustSettle()

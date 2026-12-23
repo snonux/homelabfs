@@ -42,7 +42,8 @@ the same address and port like `nfs-serve --refuse-all`: every volume call gets
 claim has [a mark in its record](CSI-records.md#the-mark-fc5) since task `fc5`, so every later
 daemon refuses it too, until an operator [ends it](CSI-records.md#ending-a-refused-stage-fc5).
 The state is `serving` although the daemon answers IO. One case is left: **the mark could
-not be written.** The daemon then answers JUKEBOX and its log says "the refusal of stage N cannot be recorded".
+not be written.** The daemon then answers JUKEBOX (after a crash the refuse-all server
+answers IO all the same) and the log says "the refusal of stage N cannot be recorded".
 The new daemon serves the stage if the claim names it by then, also while another worker
 still has its own stage: then both write. So before SIGHUP look at the log, and if it names
 this, make sure at every other host that none has or had a stage since. That holds for new

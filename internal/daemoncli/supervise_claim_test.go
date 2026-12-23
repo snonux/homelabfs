@@ -95,14 +95,13 @@ func TestSuperviseClaimIO(t *testing.T) {
 	s.want("refusing", "killed")
 	r.wantNFS("killed", nfs3StatusIO)
 	s.signal(syscall.SIGHUP)
-	pid = s.want("serving", "").PID
+	s.want("serving", "")
 	warned(2)
 	r.stillRefused("killed and started", stage)
 
 	kill(t, s.cmd.Process.Pid)
 	_ = s.ends()
-	kill(t, pid)
-	daemonGone(t, r)
+	daemonGone(t, r)                                 // it kills the daemon that it still reaches, and waits for its lock
 	s = supervise(t, r, "daemon", probeEnv+"=100ms") // it knows only what the record says
 	s.want("serving", "")
 	r.stillRefused("another supervisor", stage)

@@ -36,29 +36,95 @@ func (r *csiRig) endRefused(stage uint64, alone bool) (ended admin.CSIRefusedEnd
 	return ended, nil
 }
 
+// refused is a rig whose stage serves, until one daemon sees the claim of another worker and
+// the next one that of store then.
+func (r *csiRig) refused(then func(own *csirecord.MemoryClaims) *csirecord.MemoryClaims) (stage uint64, stop func() error) {
+	r.t.Helper()
+	r.init()
+	_, stop = startNFSServe(r.t, r.config)
+	stage = r.stage().Stage
+	if _, err := r.endRefused(stage, true); err == nil || !strings.Contains(err.Error(), csirecord.ErrNotRefused.Error()) {
+		r.t.Fatal("a stage that serves:", err)
+	}
+	r.wantNFS("serves", 0)
+	for _, claims := range []*csirecord.MemoryClaims{r.othersClaim(), then(r.claims)} {
+		if err := stop(); err != nil {
+			r.t.Fatal(err)
+		}
+		r.claims = claims
+		_, stop = startNFSServe(r.t, r.config)
+		r.refusing()
+		r.wantNFS("claim lost", nfs3StatusIO)
+	}
+	return stage, stop
+}
+
+// TestCSIEndRefusedUncertain: a reply of the claim store that is lost in the middle of the end
+// is reported and audited as uncertain, and the repeated command finishes.
+func TestCSIEndRefusedUncertain(t *testing.T) {
+	r := newCSIRig(t)
+	stage, stop := r.refused(func(own *csirecord.MemoryClaims) *csirecord.MemoryClaims { return own })
+	r.claims.LoseNextReply()
+	if _, err := r.endRefused(stage, true); err == nil || !strings.Contains(err.Error(), admin.ErrUncertain.Error()) {
+		t.Fatal("a lost reply:", err)
+	}
+	r.wantNFS("not complete", nfs3StatusIO)
+	if _, err := r.endRefused(stage, true); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.auditedAs(admin.OpCSIRefusedEnd); n["uncertain"] != 1 || n["applied"] != 1 {
+		t.Fatal("audit", n)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestCSIEndRefusedOlderClaim: a free claim from before the stage needs both statements.
+func TestCSIEndRefusedOlderClaim(t *testing.T) {
+	r := newCSIRig(t)
+	stage, stop := r.refused(func(*csirecord.MemoryClaims) *csirecord.MemoryClaims {
+		older := csirecord.NewMemoryClaims(csiTestCluster)
+		if err := csirecord.ProvisionClaim(t.Context(), older, r.volume); err != nil {
+			t.Fatal(err)
+		}
+		return older
+	})
+	if _, err := r.endRefused(stage, false); err == nil || !strings.Contains(err.Error(), csirecord.ErrClaimPredates.Error()) {
+		t.Fatal("the short confirmation:", err)
+	}
+	r.wantNFS("not ended", nfs3StatusIO)
+	if _, err := r.endRefused(stage, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestCSIEndRefusedNeedsTheKey: without nfs_csi the command refuses by itself, and the daemon
+// does not know the operation.
+func TestCSIEndRefusedNeedsTheKey(t *testing.T) {
+	withTestLoopback(t)
+	c, file := nfsFixture(t, loopbackNFS(t, "127.0.0.1"))
+	r := &csiRig{t: t, c: c, config: file}
+	_, stop := startNFSServe(t, file)
+	if _, err := r.endRefused(1, true); err == nil || !strings.Contains(err.Error(), "requires nfs_csi") {
+		t.Fatal(err)
+	}
+	if _, err := admin.CallCSIRefusedEnd(t.Context(), socketPath(c), admin.CSIRefusedRequest{Stage: 1}); err == nil || !strings.Contains(err.Error(), "invalid request") {
+		t.Fatal(err)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestCSIEndRefusedCommand: over the real admin socket, the command ends only a stage that
 // got IO because of its claim, and frees a claim only with the longer confirmation.
 func TestCSIEndRefusedCommand(t *testing.T) {
 	r := newCSIRig(t)
-	r.init()
-	_, stop := startNFSServe(t, r.config)
-	stage := r.stage().Stage
-	if _, err := r.endRefused(stage, true); err == nil || !strings.Contains(err.Error(), csirecord.ErrNotRefused.Error()) {
-		t.Fatal("a stage that serves:", err)
-	}
-	r.wantNFS("serves", 0)
-
-	// One daemon sees the claim of another worker, the next one its own again.
-	own := r.claims
-	for _, claims := range []*csirecord.MemoryClaims{r.othersClaim(), own} {
-		if err := stop(); err != nil {
-			t.Fatal(err)
-		}
-		r.claims = claims
-		_, stop = startNFSServe(t, r.config)
-		r.refusing()
-		r.wantNFS("claim lost", nfs3StatusIO)
-	}
+	stage, stop := r.refused(func(own *csirecord.MemoryClaims) *csirecord.MemoryClaims { return own })
 
 	for _, confirm := range []string{"", "yes", admin.CSIRefusedConfirmation(r.c.VolumeID, stage+1, true)} {
 		err := Run(t.Context(), []string{"nfs-csi-end-refused", "--config", r.config, "--stage", strconv.FormatUint(stage, 10), "--confirm", confirm}, io.Discard, io.Discard)

@@ -74,6 +74,10 @@ var (
 	// ErrClaimNamed means that the claim names the refused stage again, so that ending
 	// the stage would free a claim another host may rely on.
 	ErrClaimNamed = errors.New("csirecord: claim names the refused stage")
+	// ErrClaimPredates means that the refused stage was to be ended while the claim is one
+	// from before it: an older copy, which does not show who has the volume now. After the
+	// end this host could stage again beside another one.
+	ErrClaimPredates = errors.New("csirecord: claim is older than the refused stage and does not show who has the volume now")
 )
 
 const (

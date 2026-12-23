@@ -77,7 +77,8 @@ func TestRefuseOnlyACompleteStage(t *testing.T) {
 // TestMarkInTheFile: without a mark the file has no new field. With one, any damage to the
 // file, a mark that is spelled out as false, and no file at all are refused.
 func TestMarkInTheFile(t *testing.T) {
-	_, plain := newHost(t, memoryClaims(t, volA), "r0", 2)
+	x, plain := newHost(t, memoryClaims(t, volA), "r0", 2)
+	mustStage(t, x, stageReq(volA, boot1, auth(102, 1)))
 	if bytes.Contains(recordBytes(t, plain), []byte("Refused")) {
 		t.Fatal("a file without a marked stage names the mark")
 	}
@@ -159,14 +160,29 @@ func TestFailedRefuse(t *testing.T) {
 	}
 }
 
+// refusedEnds are the claims that an operator can end a refused stage under: which statement
+// it needs, and whose the claim is afterwards.
+var refusedEnds = []struct {
+	what    string
+	claim   func(*Claim)
+	alone   bool
+	refusal error // of the short statement
+	worker  string
+	highest uint64
+}{
+	{"names the stage", func(*Claim) {}, true, ErrClaimNamed, "", 1},
+	{"another worker's", func(c *Claim) { c.Worker, c.Store = "r1", tid(3) }, false, nil, "r1", 1},
+	{"free and released since", free, false, nil, "", 1},
+	{"free and older", func(c *Claim) { free(c); c.Highest = 0 }, true, ErrClaimPredates, "", 0},
+}
+
 // endRefusedCrashed runs EndRefused, dies at step at, loses power, and repeats it.
-func endRefusedCrashed(t *testing.T, at int, after, named bool) (steps int) {
+func endRefusedCrashed(t *testing.T, at int, after bool, kind int) (steps int) {
 	t.Helper()
-	what := fmt.Sprintf("step %d after=%v named=%v", at, after, named)
+	e := refusedEnds[kind]
+	what := fmt.Sprintf("step %d after=%v claim %s", at, after, e.what)
 	_, fs, claims, s := marked(t)
-	if !named {
-		setClaim(t, claims, func(c *Claim) { c.Worker, c.Store = "r1", tid(3) })
-	}
+	setClaim(t, claims, e.claim)
 	k := &killer{at: at, after: after}
 	w := &crashWorld{t: t, name: what, k: k, claims: claims, revoked: map[uint64]bool{}}
 	gone := false
@@ -177,8 +193,15 @@ func endRefusedCrashed(t *testing.T, at int, after, named bool) (steps int) {
 	k.at = 0
 	x, err := Open(t.Context(), killFS{fs, k}, killClaims{claims, w}, tid(110))
 	want(t, err, nil, what)
+	k.n, k.at, k.names = 0, 0, nil
+	if e.alone {
+		want(t, x.EndRefused(t.Context(), volA, s, false, revoke), e.refusal, what+", short")
+		if cur, _ := x.Current(volA); cur.State != Staged || gone {
+			t.Fatalf("%s: the refused call began: %+v", what, cur)
+		}
+	}
 	k.n, k.at, k.names = 0, before, nil
-	err = x.EndRefused(t.Context(), volA, s, named, revoke)
+	err = x.EndRefused(t.Context(), volA, s, e.alone, revoke)
 	if !k.dead {
 		want(t, err, nil, what)
 		return k.n
@@ -192,9 +215,9 @@ func endRefusedCrashed(t *testing.T, at int, after, named bool) (steps int) {
 	} else if ok {
 		want(t, x.Readopt(t.Context(), volA, auth(111, 1)), ErrRefused, what)
 	}
-	want(t, x.EndRefused(t.Context(), volA, s, named, revoke), nil, what+", repeated")
+	want(t, x.EndRefused(t.Context(), volA, s, e.alone, revoke), nil, what+", repeated")
 	c := mustClaim(t, claims, volA)
-	if _, ok := x.Current(volA); ok || !gone || named != (c.Worker == "") || c.Highest != s {
+	if _, ok := x.Current(volA); ok || !gone || c.Worker != e.worker || c.Highest != e.highest {
 		t.Fatalf("%s: claim %+v, revoked %v", what, c, gone)
 	}
 	return at
@@ -203,15 +226,63 @@ func endRefusedCrashed(t *testing.T, at int, after, named bool) (steps int) {
 // TestCrashInEndRefused: a death at any step leaves the mark or a complete end, never a
 // stage that could be served, and the repeated call completes.
 func TestCrashInEndRefused(t *testing.T) {
-	for _, named := range []bool{false, true} {
-		steps := endRefusedCrashed(t, 0, false, named)
+	for kind := range refusedEnds {
+		steps := endRefusedCrashed(t, 0, false, kind)
 		if steps < 12 {
 			t.Fatal("only", steps, "steps")
 		}
 		for at := 1; at <= steps; at++ {
 			for _, after := range []bool{false, true} {
-				endRefusedCrashed(t, at, after, named)
+				endRefusedCrashed(t, at, after, kind)
 			}
+		}
+	}
+}
+
+// unstageRefusedCrashed runs the guest's Unstage of a refused stage that the claim names
+// again, dies at step at, and loses power. died is false once the call came to its end.
+func unstageRefusedCrashed(t *testing.T, at int, after bool) (died bool) {
+	t.Helper()
+	what := fmt.Sprintf("step %d after=%v", at, after)
+	claims := memoryClaims(t, volA)
+	_, fs := newHost(t, claims, "r0", 2)
+	k := &killer{}
+	w := &crashWorld{t: t, name: what, k: k, claims: claims, revoked: map[uint64]bool{}}
+	x, err := Open(t.Context(), killFS{fs, k}, killClaims{claims, w}, tid(110))
+	want(t, err, nil, what)
+	s := mustStage(t, x, stageReq(volA, boot1, auth(110, 1)))
+	want(t, x.Refuse(t.Context(), volA, s), nil, what)
+	k.n, k.at, k.after, k.names = 0, at, after, nil
+	revoke := func(context.Context) error {
+		return k.do("revoke", func() error { w.revoked[s] = true; return nil })
+	}
+	err = x.Unstage(t.Context(), ref(volA, s), auth(110, 1), revoke)
+	if died = k.dead; died {
+		want(t, err, errKilled, what)
+	} else {
+		want(t, err, ErrClaimNamed, what)
+	}
+	k.dead, k.at = false, 0
+	fs.Crash()
+	x = reopen(t, fs, claims, 111)
+	if cur, ok := x.Current(volA); !ok || !cur.Refused || mustClaim(t, claims, volA).Stage != s {
+		t.Fatalf("%s: record %+v %v, claim %+v", what, cur, ok, mustClaim(t, claims, volA))
+	}
+	want(t, x.EndRefused(t.Context(), volA, s, false, revoke), ErrClaimNamed, what+", short")
+	want(t, x.EndRefused(t.Context(), volA, s, true, revoke), nil, what+", with both")
+	return died
+}
+
+// TestCrashInUnstageOfRefused: whatever interrupts it, the guest's Unstage never frees a
+// claim that names a refused stage again, and keeps the mark for the operator.
+func TestCrashInUnstageOfRefused(t *testing.T) {
+	for _, after := range []bool{false, true} {
+		at := 1
+		for unstageRefusedCrashed(t, at, after) {
+			at++
+		}
+		if at < 10 {
+			t.Fatal("only", at, "steps")
 		}
 	}
 }
