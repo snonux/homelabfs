@@ -244,7 +244,7 @@ All fields but `read_only` and `guest_vm` are required:
 Missing or foreign records, bad files or a taken export port refuse the start. An
 unreachable etcd does not: a recorded stage answers `NFS3ERR_JUKEBOX` until its claim
 was checked. An API port that is taken is logged and retried. The ready line adds
-`csi_listen` and `csi_dir` (`device` and `inode` of `dir`, whose lock the daemon holds);
+`csi_listen` and `csi_dir` (`device` and `inode` of `dir`, whose lock the daemon holds), and `read_only` if it is set;
 `drill_hold` is false: SIGUSR2 is ignored. `nfs-supervise` runs this daemon and answers
 in its place when it is gone ([supervisor](CSI-supervisor.md)). The volume's claim must
 exist before its first stage: [`nfs-csi-claim`](CSI-records.md#provisioning-a-claim-yb5)

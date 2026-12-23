@@ -439,8 +439,9 @@ func (n *Node) publish(ctx context.Context, v view, p csirecord.PublishRequest, 
 	if err != nil {
 		return err
 	}
-	// Under a read-only stage the bind is read-only too, also for a pod that did not ask.
-	_, err = n.c.Mounts.Publish(ctx, nodemount.PublishRequest{ID: v.identity(s.ID.Stage, g), Staged: staging, Target: p.Target, ReadOnly: readonly || s.ReadOnly})
+	// Under a read-only stage, or for a reader's PV, the bind is read-only too, also for a
+	// pod that did not ask.
+	_, err = n.c.Mounts.Publish(ctx, nodemount.PublishRequest{ID: v.identity(s.ID.Stage, g), Staged: staging, Target: p.Target, ReadOnly: readonly || s.ReadOnly || p.Mode.ReadOnly()})
 	return err
 }
 

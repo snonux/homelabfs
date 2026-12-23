@@ -2,7 +2,7 @@
 
 > **What:** What a read-only or subtree view of a volume promises, what the NFS front end
 > enforces of it, how the daemon serves a read-only view, and the design for subtree
-> views, which nothing serves. **When:** Before work on a view in the front end, the
+> views, which nothing serves and which is not to be built as written. **When:** Before work on a view in the front end, the
 > host API, the driver or the records, or before a volume is switched to its read-only
 > view. **Sections:** What the front end enforces; Read-only views; Subtree views: design
 > only; Open. This summary is not normative; the text below decides.
@@ -61,24 +61,37 @@ forbids a reader beside a writer. Its listener is always open and answers IO wit
   as readers, and a host that has the volume there.
 - **The kind never changes under a stage.** If the key was changed while a stage is
   recorded, the daemon refuses the start, in both directions: a mount that promised
-  read-only would become writable, or a writer would lose its data to `ROFS`. For the
-  supervisor the key is part of the export's identity, so SIGHUP refuses it and the daemon
-  that serves goes on.
+  read-only would become writable, or a writer would lose its data to `ROFS`. The
+  supervisor compares `view` and `read_only` with the recorded stage before every start and
+  on SIGHUP, names the key that is wrong, and lets a daemon that serves go on.
 - **To switch a volume:** unpublish and unstage it everywhere, stop the supervisor (it
   refuses while a stage is recorded), change `view` and `read_only`, and start it. The
-  new view needs its own PV and its own line in [`views.json`](CSI-deployment.md). A
-  change made too early is undone by restoring the file. If the supervisor was itself
-  started with the wrong key it has to be started again too, and the guest gets IO until then.
+  new view needs its own PV and its own line in [`views.json`](CSI-deployment.md). Without
+  a stage SIGHUP does not switch the view: that takes a new supervisor.
+- **A key changed too early.** The guest gets IO if no daemon serves, for example after a crash of
+  the host. Restore the file and send SIGHUP, or start again: the stage is served as before,
+  also if the supervisor was itself started with the wrong key. Or unstage: the
+  host API beside refuse-all has the recorded view, whatever the file says.
+  If the daemon is killed while the key is wrong, there is
+  [no restart by itself](../design/Restart-after-kill.md#wait-or-io) either.
 - **Mixed versions fail closed.** A driver from before this takes the `Status` of a
   read-only view for malformed and mounts nothing. A daemon from before it refuses the
   key, and a record file with a read-only stage. A new driver treats an old daemon's
   view as read-write.
-- **Going back** to an older daemon: unstage first, then remove the key.
+- **Going back** to an older daemon or an older driver: unstage first, then remove the key.
+  An older driver cannot unpublish or unstage a read-only view, because it cannot read its `Status`.
+- **"Changes nothing" means files**, their attributes and times. A reader's LOOKUP takes a
+  reference, which the service journals, and the space of an object that was already
+  unlinked can be freed meanwhile.
 
 Of the [canary mapping](../Canary-volumes.md) this adds the P1 reader and the P4 alias, each
 only while its volume has no writer. P2 needs subtrees, and D7 to be decided anew.
 
 ## Subtree views: design only
+
+**Do not build it as written.** Its security review found the rule and the table sound, but
+not the bound on the cost, and the path under a stage is not decided:
+[D1 to D4](#what-the-review-found) come first.
 
 Nothing below is built. The host refuses every subtree view with
 `view-enforcement-missing`, also a read-only one, and there is no key for one.
@@ -123,19 +136,50 @@ RENAME and LINK can bring an existing object into a subtree, and both pass the `
 It counts them, and a proven "outside" is remembered with that count and holds while the
 count is the same. So a repeated bad handle costs one look. LINK must then take the lock
 that RENAME takes. With both locked out nothing that exists can enter during a search, so
-"not found" is a proof although others create and write, and STALE no longer waits for the
-subtree to be quiet. In addition, one search at a time for each view.
+"not found" is a proof although others create and write. In addition, one
+search at a time for each view. **This does not hold yet: D1 to D3.**
 
 **Several views of one volume in one daemon** stay refused under D7, except readers beside
 readers. They would need a listener, an authority and a stage for each view, records with
 more than one stage for a volume, and the claim format above. The subtree slice does
 not need them: like the read-only one, it has one view.
 
-**Tests before it is served:** each row of the table over the wire, with a guest that ignores
-its mount; a rename out of the view and back between two calls and during one; the
-path replaced by a link or by another directory before `Stage` and under a stage; a kill
-after each of the steps 2 to 4; handles of another stage; the worst RENAME while four
-callers send bad handles.
+### What the review found
+
+- **D1. The guest itself resets the bound.** It may rename inside its view, so a RENAME and a
+  bad handle in turn cost a full search each time. Do not count calls through the
+  confined view: both of their directories were checked, so nothing enters by them. With one view for
+  each daemon nothing can enter under a stage at all, and a proven "outside" holds until its end.
+- **D2. A large directory can keep STALE away.** One of several pages that changes between two
+  pages starts the search again. With CREATE alone running, each of three calls gave JUKEBOX and
+  never STALE. Go on after the last name instead, or lock CREATE out for one directory.
+- **D3. What is remembered needs a limit.** A guest from an earlier stage of the whole volume
+  has as many outside handles as the volume has objects, and each one over the limit costs a
+  search again. A search also holds the lock against every RENAME for its whole length, even if only
+  one runs at a time.
+- **D4. The path under a stage is not decided.** A repeated or resumed `Stage` must return the
+  recorded object and not resolve again. A changed path must be refused as a changed kind is, by the
+  supervisor too. `Status` must say which object is served, not only that the view is confined.
+  The host API beside refuse-all has no front end to ask, so it needs the record.
+
+### Tests before it is served
+
+Each row of the table over the wire, with a guest that ignores its mount; a rename out of the view
+and back between two calls and during one; the path replaced by a link or by another directory
+before `Stage` and under a stage; a kill after each of the steps 2 to 4; handles of another
+stage; the worst RENAME while four callers send bad handles. And from the review:
+
+1. A RENAME inside the view and a bad handle in turn; more outside handles than are remembered.
+2. A directory of several pages under steady CREATE.
+3. Read-only **and** subtree together.
+4. `Stage` repeated and resumed after the path names something else; the path changed, then
+   SIGHUP, a kill and a start.
+5. Refuse-all with a subtree's stage: `Status`, Unpublish, Unstage.
+6. An older daemon and driver with the new record field and `Status`, and the way back.
+7. A file with names on both sides: each name removed, also during a call; LINK during a search.
+8. A repeated call with the same transaction ID after the view's object has changed.
+9. A volume restored from a snapshot in which the recorded object is missing.
+10. READDIRPLUS, FSINFO, PATHCONF and ACCESS with outside handles; an object unlinked but in use.
 
 ## Open
 
@@ -145,7 +189,7 @@ callers send bad handles.
   directories and four such callers the worst RENAME took 235 ms, against 16 ms
   when quiet, and it grows with the subtree. While the subtree keeps changing the
   guest also repeats the call without end (JUKEBOX, see Subtree above). This must be
-  bounded before the daemon serves a subtree; the proposal above is not tried.
+  bounded before the daemon serves a subtree; the proposal above [is not enough](#what-the-review-found).
 - Readers on several workers: the claim format.
 - A read-only view of a volume that somebody writes (D7): the staleness between two
   guests is not measured.

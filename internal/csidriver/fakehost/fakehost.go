@@ -74,6 +74,8 @@ type Host struct {
 
 	// Garble makes the answer of the next successful Stage unreadable.
 	Garble bool
+	// Ended, if set, runs once after the next Unstage or Unpublish was carried out.
+	Ended func()
 }
 
 // Claims makes the claim store that the hosts of a test share.
@@ -446,6 +448,7 @@ func (h *Host) Unstage(ctx context.Context, q csihostapi.UnstageRequest) error {
 			return h.daemon.Unstage(context.WithoutCancel(ctx), q.StageRef, q.Authority)
 		}
 		store, _ := h.state()
+		defer h.ended()
 		return store.Unstage(context.WithoutCancel(ctx), q.StageRef, q.Authority, func(context.Context) error {
 			h.mu.Lock()
 			defer h.mu.Unlock()
@@ -456,6 +459,13 @@ func (h *Host) Unstage(ctx context.Context, q csihostapi.UnstageRequest) error {
 			return nil
 		})
 	})
+}
+
+func (h *Host) ended() {
+	if f := h.Ended; f != nil {
+		h.Ended = nil
+		f()
+	}
 }
 
 // Publish implements csidriver.Host.
@@ -479,6 +489,7 @@ func (h *Host) Unpublish(ctx context.Context, q csihostapi.UnpublishRequest) err
 			return h.daemon.Unpublish(context.WithoutCancel(ctx), q.PublishRequest, q.Publication)
 		}
 		store, _ := h.state()
+		defer h.ended()
 		return store.Unpublish(context.WithoutCancel(ctx), q.PublishRequest, q.Publication)
 	})
 }

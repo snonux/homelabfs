@@ -60,6 +60,9 @@ func (s *supervisor) openAPI(ctx context.Context, listening func() bool) (_ *ref
 	if err != nil {
 		return nil, err
 	}
+	if h.file.View, h.file.ReadOnly, err = s.endable(ctx, h.file.Dir); err != nil {
+		return nil, err
+	}
 	api, sink, err := h.apiConfig(s.n, volume, s.logger)
 	if err != nil {
 		return nil, err
@@ -74,6 +77,17 @@ func (s *supervisor) openAPI(ctx context.Context, listening func() bool) (_ *ref
 	api.Backend = a.backend
 	a.server, err = csihostapi.New(api)
 	return a, err
+}
+
+// endable is the view that this API lets the node end: the recorded stage's, whatever the
+// nfs_csi file says now, because that is what the guest has mounted. A key that was changed
+// too early must not take the way to unstage. Without a stage it is the supervised one.
+func (s *supervisor) endable(ctx context.Context, dir string) (view string, readOnly bool, err error) {
+	stages, err := readStages(ctx, dir)
+	if err != nil || len(stages) == 0 {
+		return s.rec.file.View, s.rec.file.ReadOnly, err
+	}
+	return stages[0].View, stages[0].ReadOnly, nil // csihost.New refuses records with others
 }
 
 func (s *supervisor) refusingBackend(h *csiHost, volume csirecord.ID, listening func() bool) csihost.Config {

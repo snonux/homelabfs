@@ -8,6 +8,7 @@ import (
 	"github.com/container-storage-interface/spec/lib/go/csi"
 	"google.golang.org/grpc/codes"
 
+	"git.buetow.org/homelabfs/internal/csidriver/fakehost"
 	"git.buetow.org/homelabfs/internal/csihostapi"
 	"git.buetow.org/homelabfs/internal/csirecord"
 )
@@ -84,5 +85,32 @@ func TestNodeViewOfTheOtherKind(t *testing.T) {
 			r.ok(r.unpublish(viewA, "pod-1"), r.unstage(viewA))
 			r.clean(viewA)
 		})
+	}
+}
+
+// TestNodeViewChangesDuringACall: ending a leftover takes time, and the daemon may have been
+// restarted with the other kind meanwhile. So the kind is looked at again before anything
+// new is asked for.
+func TestNodeViewChangesDuringACall(t *testing.T) {
+	r := newRig(t)
+	other := func() { r.host.SetReadOnly(true) }
+	r.host.Fail(csihostapi.OpStage, fakehost.Reply)
+	r.want(r.stageAs(viewA, rwo()), codes.Unavailable, "host-unreachable")
+	r.host.Calls()
+	r.host.Ended = other
+	r.want(r.stageAs(viewA, rwo()), codes.Unavailable, "access-mode-refused")
+	if calls := r.host.Calls(); len(calls) != 1 || calls[0] != string(csihostapi.OpUnstage) || r.guest.Made != 0 {
+		t.Fatalf("stage: calls %v, %d mounts", calls, r.guest.Made)
+	}
+
+	r.host.SetReadOnly(false)
+	r.ok(r.stageAs(viewA, rwo()))
+	r.host.Fail(csihostapi.OpPublish, fakehost.Reply)
+	r.want(r.publishAs(viewA, "pod-1", rwo(), false), codes.Unavailable, "host-unreachable")
+	r.host.Calls()
+	r.host.Ended = other
+	r.want(r.publishAs(viewA, "pod-1", rwo(), false), codes.FailedPrecondition, "access-mode-refused")
+	if calls := r.host.Calls(); len(calls) != 1 || calls[0] != string(csihostapi.OpUnpublish) || r.guest.Made != 1 {
+		t.Fatalf("publish: calls %v, %d mounts", calls, r.guest.Made)
 	}
 }

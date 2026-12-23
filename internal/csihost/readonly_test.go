@@ -1,6 +1,7 @@
 package csihost
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -91,4 +92,25 @@ func TestViewKindChangedUnderAStage(t *testing.T) {
 		}
 		h.mustLiveAs(!was)
 	}
+}
+
+// TestPublishKindBeforeReady: the backend itself refuses a mode of the other kind, and does
+// so whatever state it is in. The record store alone would refuse it only once it is asked.
+func TestPublishKindBeforeReady(t *testing.T) {
+	h := newHost(t)
+	h.mustLiveAs(false)
+	st, err := h.Stage(t.Context(), h.request(boot1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.lifeAs(false); err != nil { // not settled, so not ready
+		t.Fatal(err)
+	}
+	p := h.publish(boot1, st.Stage)
+	if _, err := h.Publish(t.Context(), p); err == nil || errors.Is(err, csirecord.ErrModeRefused) {
+		t.Fatal("before it is ready:", err)
+	}
+	p.Mode = csirecord.MultiNodeReaderOnly
+	_, err = h.Publish(t.Context(), p)
+	wantErr(t, "Publish as a reader", err, csirecord.ErrModeRefused)
 }

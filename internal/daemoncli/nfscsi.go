@@ -420,6 +420,8 @@ type csiReady struct {
 	CSIDir    csiDirID `json:"csi_dir"`
 	// TellsNoRestart says that a noRestart line follows if there is a reason for one.
 	TellsNoRestart bool `json:"tells_no_restart,omitempty"`
+	// ReadOnly says that the front end refuses every mutation.
+	ReadOnly bool `json:"read_only,omitempty"`
 }
 
 // csiDirID tells one directory from another behind the same name.
@@ -605,7 +607,7 @@ func (d *csiServe) announce(output io.Writer) error {
 	listen, client, api := d.listener.Addr().String(), d.n.client.String(), d.api.Listen.String()
 	d.logger.Info("disposable NFS front end ready under CSI publication", "listen", listen, "client", client, "volume", d.c.VolumeID, "view", d.h.file.View, "read_only", d.l.server.ReadOnly(), "csi_listen", api, "last_stop", string(d.h.stop), "guest_vm", d.h.file.GuestVM)
 	return d.tell.ready(output, csiReady{nfsReady: nfsReady{Profile: validationName, Listen: listen, Client: client, VolumeID: d.info.Volume.String(),
-		Generation: d.info.Generation.String(), LogicalBytes: d.n.budget.LogicalBytes, FailForGood: true}, CSIListen: api, CSIDir: d.records})
+		Generation: d.info.Generation.String(), LogicalBytes: d.n.budget.LogicalBytes, FailForGood: true}, CSIListen: api, CSIDir: d.records, ReadOnly: d.l.server.ReadOnly()})
 }
 
 // wait serves until ctx ends or the listener does.
