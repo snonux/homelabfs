@@ -317,7 +317,9 @@ publishes nothing: nothing is served to a workload. Defaults recorded
   Pinned per phase, and in process: a read built on a serve-path A under
   C's READY session (not carried from C over the socket) is refused by the
   delegate at `ReadObservation` (review round 1).
-  No `Planner` is set either, so every REQUEST is refused (G-09).
+  No `Planner` is set either, so every REQUEST is refused (G-09). Only the
+  off-by-default key `all_origin_client_io` changes both (task 9d5;
+  [design](../../design/Core-client-io.md)).
 - **Resources: fixed.** Origin journals on disk under
   `control_dir/normal-journal` (a fresh journal ID and permission-view ID
   per lifetime, so each lifetime writes a new stream and earlier ones are

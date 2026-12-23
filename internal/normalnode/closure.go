@@ -45,6 +45,20 @@ var memoryLimits = func() admission.Limits {
 	return admission.Limits{Global: r, PerPeer: r, PerVolume: r}
 }()
 
+// memoryLimits are the limits of A's memory role. On the client path they hold
+// the three acceptances (prepared, choice, result) of every claim that the view
+// takes. Nothing is retired yet, and a memory role that is full refuses after
+// the grant, which leaves the slot open for ever; the view refuses before it.
+func (s *roleState) memoryLimits() admission.Limits {
+	l := memoryLimits
+	if s.cfg.planner != nil {
+		for _, r := range []*admission.Resources{&l.Global, &l.PerPeer, &l.PerVolume} {
+			r.Operations = max(r.Operations, 3*uint64(s.cfg.Limits.Claims))
+		}
+	}
+	return l
+}
+
 // build constructs A's closure state for authority a.
 func (s *roleState) build(ctx context.Context, a record.NormalAuthority) (*closure, error) {
 	if len(a.Volumes) != 1 {
@@ -131,12 +145,16 @@ func (s *roleState) stream(ctx context.Context, a record.NormalAuthority, c *clo
 // The Machine publishes through publishingView (R20).
 func (s *roleState) sequencer(a record.NormalAuthority, c *closure, baseline record.Hash) error {
 	var err error
+	var planner sequencer.Planner = c.planner
+	if s.cfg.planner != nil {
+		planner = s.cfg.planner(c.planner)
+	}
 	c.machine, err = sequencer.New(sequencer.Config{Authority: a, Closure: hex.EncodeToString(a.Closure[:]), Stream: c.serial.Stream(), Baseline: baseline,
-		Planner: c.planner, View: publishingView{View: c.view, log: c.published}, Verifier: c.verifier, Ledger: c.serial.Ledger(), Frames: c.frames, Network: c.published, Budget: c.budget})
+		Planner: planner, View: publishingView{View: c.view, log: c.published}, Verifier: c.verifier, Ledger: c.serial.Ledger(), Frames: c.frames, Network: c.published, Budget: c.budget})
 	if err != nil {
 		return err
 	}
-	c.recipient, err = memory.New(memory.Config{Self: s.local, Authority: a, Baseline: baseline, Limits: memoryLimits, Stream: memoryStream{c.serial, s.local}})
+	c.recipient, err = memory.New(memory.Config{Self: s.local, Authority: a, Baseline: baseline, Limits: s.memoryLimits(), Stream: memoryStream{c.serial, s.local}})
 	return err
 }
 

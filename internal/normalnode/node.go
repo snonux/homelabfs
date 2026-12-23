@@ -87,6 +87,7 @@ type Node struct {
 	promises    *promise.Store         // ReplicationConfig.Promises (W1), or nil
 	placement   *placementCounters     // ReplicationConfig.Placement (W6), or nil
 	exchange    *placementExchange     // with Placement and Carrier (W6), or nil
+	client      *Client                // ReplicationConfig.Client (9d5), or nil
 	grants      promise.GrantReader    // the promise startup grant read, or nil
 	transitions []attachedTransition   // AttachTransition (W1), guarded by mu
 	participant *TransitionParticipant // Node.TransitionParticipant (task 255), or nil
@@ -193,8 +194,8 @@ func (n *Node) normalAuthorizer(t *transport.Config) error {
 // stays unready and InstallAuthority retries (fail closed).
 func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, clusterID fsapi.UUID, controlDir string) error {
 	if !c.Enabled {
-		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Retention != nil || c.Readiness != nil || c.Promises != nil || c.Placement != nil || c.SnapshotGate || c.Checkpoints != nil {
-			return fmt.Errorf("replication role state, carrier, delivery, retention, readiness, promises, placement, snapshot gate or checkpoints without the all-origin wiring enabled")
+		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Retention != nil || c.Readiness != nil || c.Promises != nil || c.Placement != nil || c.SnapshotGate || c.Checkpoints != nil || c.Client != nil {
+			return fmt.Errorf("replication role state, carrier, delivery, retention, readiness, promises, placement, snapshot gate, checkpoints or client path without the all-origin wiring enabled")
 		}
 		return nil
 	}
@@ -218,9 +219,13 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 		return fmt.Errorf("replication enabled without an authority file")
 	}
 	n.authorityFile = c.AuthorityFile
+	if c, err = n.prepareClient(c); err != nil {
+		return err
+	}
 	if c, err = n.startCarrier(c); err != nil {
 		return err
 	}
+	n.startClient()
 	if err := attachConfigured(r, c); err != nil {
 		return err
 	}

@@ -69,6 +69,10 @@ import (
 //
 // Checkpoints, nil by default, starts the checkpoint producer (task fb5,
 // checkpoint.go) on A; it needs Roles and SnapshotGate.
+//
+// Client, nil by default, builds the client path (task 9d5, client.go): this
+// node takes writes and reads for A, and A plans and answers them. It needs
+// Roles and a Carrier without Planner and Observe, which it supplies.
 type ReplicationConfig struct {
 	Enabled       bool
 	AuthorityFile string
@@ -83,6 +87,7 @@ type ReplicationConfig struct {
 	Placement     *PlacementOptions
 	SnapshotGate  bool
 	Checkpoints   *CheckpointOptions
+	Client        *ClientOptions
 }
 
 // Dependencies reports this node's coverage for a session with peer: the

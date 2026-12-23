@@ -150,6 +150,9 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	if err == nil {
 		s.roles, err = serveRoles(s.journal)
 	}
+	if err == nil && c.AllOriginClientIO {
+		clientRoles(s.roles, s.registry.Cluster())
+	}
 	if err == nil && c.AllOriginRetention {
 		s.roles.Journals = normalnode.NewSharedJournals(s.journal, opts.journals)
 	}

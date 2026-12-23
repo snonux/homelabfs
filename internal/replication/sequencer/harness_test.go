@@ -144,6 +144,7 @@ type fixture struct {
 	t         *testing.T
 	authority record.NormalAuthority
 	view      *logicalview.Store
+	stages    sequencer.View // the machine's view when it is not view itself
 	planner   *fsservice.LogicalPlanner
 	frames    *sequencer.FrameStore
 	flaky     *flakyFrames
@@ -218,8 +219,12 @@ func newFixtureWith(t *testing.T, snapshot storage.Snapshot, limits logicalview.
 // A's own stream.
 func (f *fixture) rebuildMachine(ledger sequencer.Ledger) {
 	f.t.Helper()
+	var view sequencer.View = f.view
+	if f.stages != nil {
+		view = f.stages
+	}
 	m, err := sequencer.New(sequencer.Config{Authority: f.authority, Closure: "closure", Stream: f.stream(launchA.Node), Baseline: sha256.Sum256([]byte("baseline")),
-		Planner: f.planner, View: f.view, Verifier: f.verifier, Ledger: ledger, Frames: f.flaky, Network: f.net, Budget: f.budget})
+		Planner: f.planner, View: view, Verifier: f.verifier, Ledger: ledger, Frames: f.flaky, Network: f.net, Budget: f.budget})
 	if err != nil {
 		f.t.Fatal(err)
 	}

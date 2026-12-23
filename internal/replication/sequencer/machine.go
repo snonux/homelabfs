@@ -273,6 +273,12 @@ func (m *Machine) issue(ctx context.Context) (Event, error) {
 	}
 	if !s.staged {
 		digest, err := m.config.View.Stage(ctx, s.stage)
+		if errors.Is(err, fsapi.NoSpace) {
+			// The view has no room for the candidate and kept nothing of it, and
+			// no grant exists. Room does not come back by waiting, so a request
+			// that kept the head of the closure would stop every later one.
+			return m.deny(ctx, err)
+		}
 		if err != nil {
 			return Event{}, fmt.Errorf("%s: stage candidate: %w", errPrefix, err)
 		}

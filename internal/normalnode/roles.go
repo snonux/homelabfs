@@ -9,6 +9,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/replication/origin"
@@ -66,6 +67,10 @@ type RoleConfig struct {
 	PermissionView fsapi.UUID // namespace view of the Unix permission policy
 	Budget         *admission.Budget
 	Limits         logicalview.Limits
+
+	// planner wraps the planner of A's Machine; only the client path sets it
+	// (client.go). Nil leaves the logical planner alone.
+	planner func(*fsservice.LogicalPlanner) sequencer.Planner
 }
 
 // Committed supplies A's committed state as a verified baseline snapshot.

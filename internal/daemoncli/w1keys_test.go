@@ -35,7 +35,7 @@ import (
 var w1KeyNames = []string{"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints",
 	"all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss",
 	"all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control",
-	"all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "all_origin_retention"}
+	"all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "all_origin_retention", "all_origin_client_io"}
 
 // configName is the configuration file newServeCluster writes for c.
 func configName(c Config) string { return filepath.Join(filepath.Dir(c.ControlDir), "config.json") }
@@ -233,6 +233,7 @@ func TestW1KeysNeedAllOrigin(t *testing.T) {
 		"promises":    func(c *Config) { off(c); c.AllOriginPromises, c.AllOriginPromiseGeneration = true, uuidN(11).String() },
 		"generation":  func(c *Config) { off(c); c.AllOriginPromiseGeneration = uuidN(11).String() },
 		"retention":   func(c *Config) { off(c); c.AllOriginRetention = true },
+		"client io":   func(c *Config) { off(c); c.AllOriginClientIO = true },
 		"etcd ca":     func(c *Config) { off(c); c.AllOriginEtcdCA = "/ca" },
 		"etcd":        func(c *Config) { withEtcd(c); off(c) },
 	})
@@ -262,6 +263,8 @@ func TestW1KeysCombinations(t *testing.T) {
 		"accept loss without admin":       func(c *Config) { c.AllOriginAcceptLoss = true },
 		"retention without promises":      func(c *Config) { c.AllOriginAdmin, c.AllOriginRetention = true, true },
 		"retention without admin":         func(c *Config) { withRetention(c); c.AllOriginAdmin = false },
+		"client io without retention":     func(c *Config) { withRetention(c); c.AllOriginRetention, c.AllOriginClientIO = false, true },
+		"client io with a snapshot gate":  func(c *Config) { withRetention(c); c.AllOriginClientIO, c.AllOriginSnapshotHolder = true, "h" },
 		"promises without generation":     func(c *Config) { c.AllOriginPromises = true },
 		"promises with a bad generation":  func(c *Config) { c.AllOriginPromises, c.AllOriginPromiseGeneration = true, "not-a-uuid" },
 		"promises with a zero generation": func(c *Config) { c.AllOriginPromises, c.AllOriginPromiseGeneration = true, fsapi.UUID{}.String() },
