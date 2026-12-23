@@ -23,6 +23,9 @@
 // no DECLINE: a revoked origin makes no new durable choice, so the slot stays
 // unresolved for recovery rather than resolved by an ineligible origin.
 //
+// Away and Return (return.go) gate the origin while it has no session with M
+// and let it go on with the next one, if nothing is in doubt.
+//
 // BARRIER (barrier.go) serves fsync, fdatasync and directory fsync: O submits
 // it to A, durably records the all-origin cut A captured as a NormalBarrier
 // frame (syncing O's whole prefix), sends it with DURABLE to M and completes
@@ -50,7 +53,8 @@ var (
 	// ErrUncertain reports a sync error/timeout whose durable outcome is unknown.
 	ErrUncertain = errors.New("origin: durable outcome uncertain")
 	// ErrBlocked reports that the origin gates new work after an uncertain
-	// sync or a revocation; only recovery can reopen it.
+	// sync or a revocation; only recovery can reopen it, or Return if ErrAway
+	// is the only reason.
 	ErrBlocked = errors.New("origin: gated")
 	// ErrFull reports that the stream has no room for the frame, or for the
 	// whole operation at Submit. Nothing was written or sent and nothing is
@@ -151,6 +155,7 @@ type Origin struct {
 	mu       sync.Mutex
 	cfg      Config
 	hash     record.Hash
+	claims   record.UUID // the first session: claims compare under it after a Return
 	m        record.Launch
 	next     uint64
 	expected int // submitted operations without a durable fragment
@@ -186,7 +191,7 @@ func New(cfg Config) (*Origin, error) {
 	if cfg.Shared != nil {
 		next = cfg.Shared.Next()
 	}
-	o := &Origin{cfg: cfg, hash: h, m: m, next: next, ops: map[record.UUID]*operation{}, grants: map[record.NormalRef]*operation{}}
+	o := &Origin{cfg: cfg, hash: h, claims: cfg.Session, m: m, next: next, ops: map[record.UUID]*operation{}, grants: map[record.NormalRef]*operation{}}
 	if err := o.expect(0); err != nil { // an earlier origin's requests are gone
 		return nil, err
 	}
@@ -232,8 +237,8 @@ func admitted(a record.NormalAuthority, node record.UUID) bool {
 // identical claim returns the existing status (the original result once
 // replied) without a second submission; a changed claim is ErrIDConflict. A
 // claim whose frames would not all fit the stream is ErrFull and not admitted.
-// A request that A denies keeps its room until this Origin is replaced, since
-// A's denials do not reach the origin yet.
+// A request that A denies keeps its room and its state until this Origin is
+// replaced: Refused notes a denial only for Return.
 func (o *Origin) Submit(ctx context.Context, req record.Request) (Status, error) {
 	canon, err := o.canonical(req)
 	if err != nil {
@@ -381,7 +386,9 @@ func (o *Origin) canonical(req record.Request) ([]byte, error) {
 	if req.Origin != o.cfg.Stream {
 		return nil, fmt.Errorf("%w: request for another origin stream", ErrRefused)
 	}
-	b, err := record.EncodeControl(o.control(o.m, req))
+	c := o.control(o.m, req)
+	c.Header.Session = o.claims
+	b, err := record.EncodeControl(c)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrRefused, err)
 	}

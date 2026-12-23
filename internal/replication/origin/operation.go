@@ -21,6 +21,7 @@ type operation struct {
 	request   []byte // canonical REQUEST body: the immutable claim
 	sent      bool
 	cancelled bool
+	refused   bool // A denied it before any grant (Refused)
 	state     State
 	finished  bool
 	done      chan struct{}

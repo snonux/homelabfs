@@ -174,7 +174,7 @@ type evidenceCluster struct {
 	halt    *stop
 }
 
-func newEvidenceCluster(t *testing.T, bounded int) *evidenceCluster {
+func newEvidenceCluster(t *testing.T, bounded int, edits ...func(*serveOptions)) *evidenceCluster {
 	t.Helper()
 	e := &evidenceCluster{snapshotCluster: &snapshotCluster{serveCluster: newServeCluster(t)}, data: make([]byte, 5000), bounded: bounded,
 		plans: map[record.UUID]normalnode.Planning{}, replies: map[record.UUID]record.RequestReply{}, copies: map[record.OriginStream]*segment.OriginSource{}}
@@ -182,7 +182,12 @@ func newEvidenceCluster(t *testing.T, bounded int) *evidenceCluster {
 	if _, err := rand.Read(e.data); err != nil {
 		t.Fatal(err)
 	}
-	e.edit = func(o *serveOptions) { o.assemble = e.assemble }
+	e.edit = func(o *serveOptions) {
+		o.assemble = e.assemble
+		for _, edit := range edits {
+			edit(o)
+		}
+	}
 	e.begin(nil)
 	e.awaitAdmission(0)
 	return e
