@@ -19,6 +19,9 @@ package daemoncli
 //   - it does not answer while another process has the volume's lifecycle lock;
 //   - the kernel gives an address and port to one listener.
 //
+// While it answers itself, it also runs the host API for Status, Unpublish and Unstage
+// (supervise_api.go), under the same lock on dir.
+//
 // It never decides that a daemon which still runs is dead, not even after SIGKILL: it
 // waits until the kernel has reaped it. In doubt it answers NFS3ERR_IO.
 //
@@ -44,7 +47,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -85,9 +87,10 @@ var (
 // superviseState is the line on standard output for every change of state.
 type superviseState struct {
 	// Supervisor is starting or ending (the daemon does, and may not answer),
-	// serving (it answers), refusing (this process answers NFS3ERR_IO), waiting
-	// (another process has the records or the volume) or unanswered (the
-	// refuse-all server cannot listen, or the daemon survives SIGKILL).
+	// serving (it answers), hung (it was ready and no longer answers), refusing
+	// (this process answers NFS3ERR_IO), waiting (another process has the records or
+	// the volume) or unanswered (the refuse-all server cannot listen, or the daemon
+	// survives SIGKILL).
 	Supervisor string `json:"supervisor"`
 	Listen     string `json:"listen"`
 	Client     string `json:"client"`
@@ -105,6 +108,7 @@ type supervisor struct {
 	output io.Writer
 	stderr io.Writer // the daemon's; this process logs through logger
 	logger *slog.Logger
+	report *reporter // nil without --textfile
 
 	// One look at a time: at the configuration and the volume, and at the records.
 	volume, records slot
@@ -115,13 +119,27 @@ type supervisor struct {
 	reason    string // why not
 	stopping  bool   // a stop was accepted; decide again once the daemon is gone
 	elsewhere bool   // the last daemon that got ready used other records than rec
+	claimIO   uint64 // the stage last seen to get IO because of its claim, or 0
 }
 
 // csiDir is the nfs_csi file and its directory, with this supervisor's own lock.
 type csiDir struct {
 	file      csiFile
+	cluster   csirecord.ID
 	lock, dir *os.File // dir stays open: the daemon's lock on it must need no disk
 	id        csiDirID // dir's
+}
+
+// unmoved refuses a directory that has the old name but is not the one with the locks.
+func (d *csiDir) unmoved(name string) error {
+	held, err := d.dir.Stat()
+	if err != nil {
+		return err
+	}
+	if now, err := os.Lstat(name); err != nil || !os.SameFile(held, now) {
+		return errors.Join(fmt.Errorf("%s was replaced", name), err)
+	}
+	return nil
 }
 
 func (d *csiDir) close() {
@@ -136,7 +154,7 @@ var errSupervised = errors.New("another supervisor")
 
 func openCSIDir(c Config) (_ *csiDir, err error) {
 	d := &csiDir{}
-	if d.file, _, err = loadCSI(c); err != nil {
+	if d.file, d.cluster, err = loadCSI(c); err != nil {
 		return nil, fmt.Errorf("%s: %w", c.NFSCSI, err)
 	}
 	if err := privateDir(d.file.Dir); err != nil {
@@ -281,7 +299,7 @@ func superviseSignals() (<-chan os.Signal, func()) {
 // runNFSSupervise runs until a stop is accepted. ctx ends with the first SIGTERM,
 // which may be refused, so only its state before the start counts. Only a main file
 // that does not name the export, or another supervisor, ends it with an error.
-func runNFSSupervise(ctx context.Context, config string, output, stderr io.Writer) error {
+func runNFSSupervise(ctx context.Context, config, textfile string, output, stderr io.Writer) error {
 	out, log := newOutbox(output), newOutbox(stderr)
 	defer out.flush()
 	defer log.flush()
@@ -314,7 +332,9 @@ func runNFSSupervise(ctx context.Context, config string, output, stderr io.Write
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	s.report = newReporter(textfile, c, s.rec, s.logger)
 	s.run(context.WithoutCancel(ctx))
+	s.report.stopped()
 	return nil
 }
 
@@ -356,6 +376,7 @@ func (s *supervisor) run(ctx context.Context) {
 }
 
 func (s *supervisor) tell(state, reason string, pid int) {
+	s.report.set(state)
 	_ = json.NewEncoder(s.output).Encode(superviseState{Supervisor: state, Listen: s.n.listen.String(), Client: s.n.client.String(), VolumeID: s.c.VolumeID, PID: pid, Reason: reason})
 }
 
@@ -506,12 +527,8 @@ func (s *supervisor) check(ctx context.Context) (Config, error) {
 	if _, err := h.file.observer(c); err != nil {
 		return c, err
 	}
-	held, err := s.rec.dir.Stat()
-	if err != nil {
+	if err := s.rec.unmoved(h.file.Dir); err != nil {
 		return c, err
-	}
-	if now, err := os.Lstat(h.file.Dir); err != nil || !os.SameFile(held, now) {
-		return c, errors.Join(fmt.Errorf("%s was replaced", h.file.Dir), err)
 	}
 	if err := h.file.checkFiles(); err != nil {
 		return c, err
@@ -527,27 +544,33 @@ func (s *supervisor) check(ctx context.Context) (Config, error) {
 	if _, err := readStages(ctx, h.file.Dir); err != nil {
 		return c, fmt.Errorf("the CSI records: %w", err)
 	}
+	return c, s.checkKeys(ctx, c, h)
+}
+
+// checkKeys is the part of check that uses the keys and certificates of both sides, the
+// host API's and etcd's.
+func (s *supervisor) checkKeys(ctx context.Context, c Config, h *csiHost) error {
 	n, err := nfsSettingsOf(c)
 	if err != nil {
-		return c, err
+		return err
 	}
 	volume, err := fsapi.ParseUUID(c.VolumeID)
 	if err != nil {
-		return c, err
+		return err
 	}
 	api, _, err := h.apiConfig(n, volume, s.logger)
 	if err != nil {
-		return c, err
+		return err
 	}
 	api.Backend = struct{ csihostapi.Backend }{} // never called: this server never listens
 	if _, err := csihostapi.New(api); err != nil {
-		return c, err
+		return err
 	}
 	_, closeClaims, err := openCSIClaims(ctx, h.file, h.cluster) // reads the files; needs no answer
 	if err != nil {
-		return c, err
+		return err
 	}
-	return c, closeClaims()
+	return closeClaims()
 }
 
 // prepare makes a start of the daemon possible, or says why there is none. The
@@ -686,243 +709,4 @@ func (s *supervisor) checkReady(line []byte) error {
 		return fmt.Errorf("the daemon uses another records directory than %s", s.rec.file.Dir)
 	}
 	return nil
-}
-
-// serve runs the daemon until it was reaped, so that nothing of it is left: no
-// listener, no lock. It sets what comes next: the daemon again only if it was
-// asked to end and did so cleanly.
-func (s *supervisor) serve(ctx context.Context) {
-	s.start = false
-	cmd, first, err := s.launch()
-	if err != nil {
-		s.reason = fmt.Sprintf("the daemon was not started: %v", err)
-		return
-	}
-	s.started = true
-	pid := cmd.Process.Pid
-	s.tell("starting", "", pid)
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	timer := time.NewTimer(s.ready)
-	defer timer.Stop()
-	remind := time.NewTicker(superviseReminder)
-	defer remind.Stop()
-	var ready, ending, restart, survived bool
-	var next []os.Signal // what follows if the daemon does not end in time
-	kill := func(sigs ...os.Signal) {
-		_ = cmd.Process.Signal(sigs[0]) // an error means that it has ended
-		next = sigs[1:]
-		timer.Reset(superviseGrace)
-	}
-	end := func(reason string, sigs ...os.Signal) {
-		ending = true
-		kill(sigs...)
-		s.tell("ending", reason, pid)
-	}
-	why := "" // why the supervisor ends it unasked
-	for {
-		select {
-		case line := <-first.ready:
-			if ending {
-				continue
-			}
-			if err := s.checkReady(line); err != nil {
-				why = err.Error()
-				end(why, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGKILL)
-				continue
-			}
-			ready = true
-			timer.Stop()
-			s.tell("serving", "", pid)
-			s.logger.Info("the daemon serves the export under supervision", "pid", pid)
-		case <-timer.C:
-			switch {
-			case !ending:
-				// SIGQUIT leaves a goroutine dump in the log.
-				why = fmt.Sprintf("the daemon was not ready within %s", s.ready)
-				end(why, syscall.SIGQUIT, syscall.SIGKILL)
-			case len(next) > 0:
-				s.logger.Error("the daemon does not end", "pid", pid, "signal", next[0].String())
-				kill(next...)
-			default:
-				// It is blocked in the kernel and still has its locks and maybe the
-				// port. Whatever answered now would be a second server.
-				survived = true
-				s.tell("unanswered", "the daemon survives SIGKILL", pid)
-				s.logger.Error(survives, "pid", pid)
-			}
-		case <-remind.C:
-			switch {
-			case survived:
-				s.logger.Error(survives, "pid", pid)
-			case ending || !ready:
-				s.logger.Error("nothing may answer the export: the daemon is starting or ending", "pid", pid, "ending", ending, "reason", why)
-			}
-		case sig := <-s.sigs:
-			switch {
-			case isStop(sig):
-				if s.stopping || !s.mayStop(ctx) {
-					continue
-				}
-				s.stopping = true
-				if !ending {
-					end("stop", syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGKILL)
-				}
-			case !ready || ending:
-				s.logger.Warn("signal ignored: the daemon is starting or ending", "signal", sig.String())
-			case sig == syscall.SIGHUP:
-				if _, err := within(&s.volume, "the check of the configuration", func() (Config, error) { return s.check(ctx) }, nil); err != nil {
-					s.logger.Error("not restarted: the daemon goes on serving, but could not be started again", "pid", pid, "error", err)
-					continue
-				}
-				s.logger.Info("restarting the daemon")
-				restart = true
-				end("restart", syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGKILL)
-			case sig == syscall.SIGUSR1: // fail for good (task 865)
-				_ = cmd.Process.Signal(sig)
-			}
-		case err := <-done:
-			if err == nil && (restart || s.stopping) {
-				s.start = true
-				return
-			}
-			s.reason = "the daemon exited: exit status 0"
-			if err != nil {
-				s.reason = fmt.Sprintf("the daemon exited: %v", err)
-			}
-			if why != "" {
-				s.reason = why + "; " + s.reason
-			}
-			return
-		}
-	}
-}
-
-const survives = "NOTHING ANSWERS the export: the daemon survives SIGKILL, so it still has the volume; no second server is started until it has ended"
-
-// launch starts the daemon in a process group of its own, so that a signal to the
-// supervisor's group does not stop it. The daemon also has the reading end of its
-// standard output: should the supervisor die first, the ready line does not kill it.
-func (s *supervisor) launch() (*exec.Cmd, *firstLine, error) {
-	cmd, err := superviseChild(s.config)
-	if err != nil {
-		return nil, nil, err
-	}
-	r, w, err := os.Pipe()
-	if err != nil {
-		return nil, nil, err
-	}
-	cmd.Stdout, cmd.Stderr, cmd.ExtraFiles = w, s.stderr, []*os.File{r}
-	cmd.WaitDelay = superviseGrace
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	err = cmd.Start()
-	_ = w.Close()
-	if err != nil {
-		_ = r.Close()
-		return nil, nil, err
-	}
-	first := newFirstLine()
-	go func() {
-		_, _ = io.Copy(first, r) // until the daemon has ended
-		_ = r.Close()
-	}()
-	return cmd, first, nil
-}
-
-// refuse answers every volume call with NFS3ERR_IO, from this process, until a stop
-// is accepted (true) or an operator asks for the daemon with SIGHUP and it can be
-// started (false). It returns only after its listener is closed. The caller holds
-// the records' lock all the time, or has none; then only prepare can get it.
-//
-// The server starts before the stop file is written: a disk that hangs may delay this
-// loop, but not the answers.
-func (s *supervisor) refuse(ctx context.Context) (stopped bool) {
-	var ready <-chan []byte
-	var done chan error // nil while no server runs
-	cancel := context.CancelFunc(func() {})
-	failed := "" // why this process does not answer
-	try := func() {
-		// If the look itself fails or hangs, a daemon of these records is still
-		// excluded by their lock, and any other server by the port.
-		held, err := within(&s.volume, "the look at the volume's lock", func() (bool, error) { return volumeHeld(s.c), nil }, nil)
-		if err != nil && failed == "" {
-			s.logger.Warn("the volume's lock is unknown", "error", err)
-		}
-		if held {
-			if text := errVolumeHeld.Error(); text != failed {
-				failed = text
-				pid := s.otherPID(ctx)
-				s.tell("waiting", text, pid)
-				s.logger.Error("another process has the volume open; the supervisor answers when it ends (pid 0: unknown)", "pid", pid, "volume_dir", s.c.VolumeDir, "reason", s.reason)
-			}
-			return
-		}
-		var run context.Context
-		run, cancel = context.WithCancel(ctx)
-		first := newFirstLine()
-		ready, done = first.ready, make(chan error, 1)
-		go func(done chan<- error) { done <- runNFSRefuseAll(run, s.c, first, s.logger) }(done)
-	}
-	quit := func() {
-		cancel()
-		if done != nil {
-			<-done
-		}
-	}
-	try()
-	tick := time.NewTicker(superviseRetry)
-	defer tick.Stop()
-	reminded := time.Now()
-	for {
-		select {
-		case <-ready:
-			failed = ""
-			s.tell("refusing", s.reason, 0)
-			s.logger.Error("the export is not served: every volume call answers NFS3ERR_IO until an operator repairs the cause and sends SIGHUP", "reason", s.reason)
-			if err := s.markKilled(); err != nil {
-				s.logger.Error("the stop file was not written", "error", err)
-			}
-		case err := <-done:
-			done = nil
-			cancel()
-			if text := fmt.Sprint(err); text != failed {
-				failed = text
-				s.tell("unanswered", text, 0)
-				s.logger.Error("NOTHING ANSWERS the export: hard mounts wait; trying again", "error", text, "reason", s.reason)
-			}
-		case <-tick.C:
-			if done == nil {
-				try()
-			}
-			if time.Since(reminded) >= superviseReminder {
-				reminded = time.Now()
-				pid := 0
-				if done == nil {
-					pid = s.otherPID(ctx)
-				}
-				s.logger.Error("the export is still not served", "reason", s.reason, "not_answering", failed, "other_pid", pid)
-			}
-		case sig := <-s.sigs:
-			switch {
-			case isStop(sig):
-				if s.mayStop(ctx) {
-					quit()
-					s.logger.Info("export supervisor stopped; no stage is recorded and nothing answers now")
-					return true
-				}
-			case sig == syscall.SIGHUP:
-				err := s.prepare(ctx)
-				if err == nil {
-					err = s.markKilled() // or the daemon might say that the last server stopped cleanly
-				}
-				if err != nil {
-					s.logger.Error("the daemon cannot be started; the supervisor keeps refusing", "error", err)
-					continue
-				}
-				quit()
-				s.logger.Info("starting the daemon on an operator's request", "refused_because", strings.TrimSpace(s.reason))
-				return false
-			}
-		}
-	}
 }

@@ -144,8 +144,8 @@ func (l *lab) wantAnsweredIO(f *os.File) {
 	_ = f.Close() // it may say so again
 }
 
-// The daemon is killed: the export answers IO and the driver UNAVAILABLE until an
-// operator's SIGHUP. What fsync confirmed is still there, in the same mount.
+// The daemon is killed: the export answers IO, and stage and publish are UNAVAILABLE,
+// until an operator's SIGHUP. What fsync confirmed is still there, in the same mount.
 func TestK01DaemonKilled(t *testing.T) {
 	l := newLab(t, "r0")
 	l.volume("a", "r0")
@@ -178,16 +178,15 @@ func TestK01DaemonKilled(t *testing.T) {
 	a.wantSame(before)
 	l.step("served again in the same mount; the confirmed write is there")
 
-	// Nothing answers for the export's state while the supervisor refuses, so
-	// kubelet cannot end the pod's mount either until the daemon is back.
+	// The refusing supervisor has a host API of its own (task 7c5), so kubelet can
+	// end the pod's mount and the stage without a daemon.
 	a.killDaemon()
-	l.wantError(a.unpublish("pod-1"), codes.Unavailable, "")
-	if n := len(l.mountsAt(a.target("pod-1"))) + len(l.mountsAt(a.staging())); n != 2 {
+	a.down("pod-1")
+	if n := len(l.mountsAt(a.target("pod-1"))) + len(l.mountsAt(a.staging())); n != 0 {
 		t.Fatalf("%d of 2 mounts are left", n)
 	}
-	l.step("while it refuses, unpublish is UNAVAILABLE and unmounts nothing")
+	l.step("while it refuses, unpublish and unstage work")
 	a.hangup()
-	a.down("pod-1")
 	l.end()
 }
 
