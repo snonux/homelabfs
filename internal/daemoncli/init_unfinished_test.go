@@ -2,6 +2,8 @@ package daemoncli
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,5 +74,20 @@ func checkUnfinishedInit(t *testing.T, file, state string, opened bool) {
 	}
 	if after := treeOf(t, dir); after != before {
 		t.Fatalf("the refusals changed the directory:\n%s\nwas\n%s", after, before)
+	}
+}
+
+// TestNewJSONKeepsAnExistingFile (7d5): the rename of a publication would replace
+// the file, and with it an identity.
+func TestNewJSONKeepsAnExistingFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "node.json")
+	if err := writeNewJSON(t.Context(), path, "first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeNewJSON(t.Context(), path, "second"); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("the second write: %v", err)
+	}
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != "\"first\"\n" {
+		t.Fatalf("the file holds %q, %v", raw, err)
 	}
 }

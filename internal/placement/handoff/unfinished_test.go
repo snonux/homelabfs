@@ -3,6 +3,7 @@ package handoff
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"strings"
 	"testing"
@@ -108,4 +109,28 @@ func cutRecord(w *world, name, state string) error {
 		size = 60
 	}
 	return errors.Join(f.Truncate(ctx, size), f.Close())
+}
+
+// TestStaleLogDoesNotReplaceARecord (7d5): the rename of a publication would
+// replace a record, so a log that another launch continued must be refused.
+func TestStaleLogDoesNotReplaceARecord(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	old, err := w.store.Create(ctx, testAttempt, testClosure, ctl1, testHeader())
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := w.store.Load(ctx, testAttempt, testClosure, ctl2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := next.commit(ctx, Record{Type: TypeIntent, Phase: Reserve}); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.commit(ctx, Record{Type: TypeIntent, Phase: Reserve}); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("the stale log wrote over a record: %v", err)
+	}
+	if got := w.store.mustLoad(t, testClosure).Records(); len(got) != 2 || got[1].Controller != ctl2 {
+		t.Fatalf("the records after it: %+v", got)
+	}
 }

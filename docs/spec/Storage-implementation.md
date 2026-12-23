@@ -104,7 +104,9 @@ object-directory existence; `Limits.Objects` bounds live objects and pending
 reservations (retired identities are counted, not limited, since S4b). A reservation is an immutable, synced
 `staging/<operation-uuid>/allocation.json` record containing magic
 `HOMELABFS-ALLOCATION`, major `1`, operation UUID and object ID. Its directory and
-parent are synced. Repeated allocation for the same operation returns the same
+parent are synced. It is written as `allocation.json.tmp` and renamed (task
+7d5); a leftover of that name reserves nothing. An unfinished record of an older
+version is refused by name, because the identity it held is unknown. Repeated allocation for the same operation returns the same
 identity. Collisions retry within a bounded attempt budget; retained descriptors
 and reservations prevent deliberate reuse. A reservation cannot be consumed by
 another creation operation.
