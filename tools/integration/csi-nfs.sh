@@ -9,14 +9,21 @@
 # other way is a FAIL, and a skip is never a PASS. Exit status: 0 if none failed and
 # one passed, 1 if one failed, 77 if every case was skipped, 2 for a wrong call.
 #
-# Each case mounts only in mount and PID namespaces of its own (unshare), softly, below
-# /var/tmp, with a watchdog (internal/csiintegration/main_test.go and lab_test.go).
+# Each case mounts only in mount, PID and network namespaces of its own (unshare),
+# softly, below /var/tmp, with a watchdog (internal/csiintegration/main_test.go and
+# lab_test.go). The machine's own mounts are visible there: another NFSv3 mount is not
+# touched, but it counts as left behind and makes cases fail. Unmount it before.
+#
+# "run" replaces DIR/logs and DIR/result.txt only if an earlier run made them.
 #
 #   HFS_CSI_CASES=REGEXP  only these cases      HFS_CSI_JOBS=N  so many at once (2)
 #   HFS_CSI_HARD=1        the real hard mounts: only in a disposable VM
+# sudo drops the environment, so name them after it: sudo HFS_CSI_CASES=… …/csi-nfs.sh run DIR
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
+marker=.made-by-csi-nfs
+title="CSI over NFS"
 
 die() {
 	echo "csi-nfs: $*" >&2
@@ -44,28 +51,51 @@ one() {
 	echo "$verdict" | tee "$dir/logs/$1.verdict"
 }
 
+# own_results refuses a DIR whose logs or result.txt are somebody else's: this is root.
+own_results() {
+	if [ -e "$dir/logs" ] && [ ! -e "$dir/logs/$marker" ]; then
+		die "$dir/logs was not made by this script; use another DIR"
+	fi
+	if [ -s "$dir/result.txt" ] && ! head -n 1 "$dir/result.txt" | grep -q "^$title, "; then
+		die "$dir/result.txt was not made by this script; use another DIR"
+	fi
+}
+
+# verdict CASE: the case's line. One that is missing, empty or cut off, for example by
+# a full disk, is a failure.
+verdict() {
+	grep -E -m 1 "^(PASS $1\$|(FAIL|SKIP) $1: )" "$dir/logs/$1.verdict" 2>/dev/null || echo "FAIL $1: no verdict"
+}
+
 run() {
 	local cases passed failed skipped
+	echo "csi-nfs: with another NFSv3 mount on this machine cases fail; see the head of $0" >&2
 	if [ ! -x "$dir/homelabfs" ] || [ ! -x "$dir/cases.test" ]; then
 		die "no binaries in $dir; first: $0 build $dir"
 	fi
-	cases=$("$dir/cases.test" -test.list "${HFS_CSI_CASES:-.}" | grep '^Test') || die "no such case"
+	cases=$("$dir/cases.test" -test.list "${HFS_CSI_CASES:-^TestK}" | grep '^Test') || die "no such case"
+	own_results
 	rm -rf "$dir/logs" "$dir/result.txt"
 	mkdir "$dir/logs"
+	: >"$dir/logs/$marker"
 	export dir root
 	export -f one
-	# A case that breaks its shell has no verdict; the count below finds it.
+	# A case that breaks its shell has no verdict; verdict and the count below find it.
 	xargs -P "${HFS_CSI_JOBS:-2}" -I{} bash -c 'one {}' <<<"$cases" || true
 	{
-		echo "CSI over NFS, $(date -u +%FT%TZ), Linux $(uname -r), mounts: $([ "${HFS_CSI_HARD:-}" = 1 ] && echo hard || echo soft)"
+		echo "$title, $(date -u +%FT%TZ), Linux $(uname -r), mounts: $([ "${HFS_CSI_HARD:-}" = 1 ] && echo hard || echo soft)"
 		for c in $cases; do
-			cat "$dir/logs/$c.verdict" 2>/dev/null || echo "FAIL $c: no verdict"
+			verdict "$c"
 		done
 	} >"$dir/result.txt"
 	passed=$(grep -c '^PASS ' "$dir/result.txt") || true
 	failed=$(grep -c '^FAIL ' "$dir/result.txt") || true
 	skipped=$(grep -c '^SKIP ' "$dir/result.txt") || true
 	echo "total: $passed passed, $failed failed, $skipped skipped" | tee -a "$dir/result.txt"
+	if [ $((passed + failed + skipped)) != "$(wc -w <<<"$cases")" ]; then
+		echo "csi-nfs: result.txt does not have every case" >&2
+		exit 1
+	fi
 	[ "$failed" = 0 ] || exit 1
 	[ "$passed" != 0 ] || exit 77
 }
