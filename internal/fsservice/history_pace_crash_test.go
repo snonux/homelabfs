@@ -38,7 +38,10 @@ func TestSlowCommitterNeverFillsHistory(t *testing.T) {
 	l.trimmed()
 }
 
-const paceChildEnv = "HFS_UB5_CHILD"
+const (
+	paceChildEnv = "HFS_UB5_CHILD"
+	paceRunNames = 1000 // the numbers one killed run may name files with
+)
 
 type paceChild struct {
 	Paths     []string
@@ -84,12 +87,15 @@ func TestKilledRunsNeverFillHistory(t *testing.T) {
 				runPaceChild(t, spec)
 			}
 			f.start()
-			l := &historyLoad{f: f, name: "after the kills", want: make([]byte, loadBytes)}
+			// Numbers no killed run used: one that died between a create and
+			// its remove left the name.
+			first := kills * paceRunNames
+			l := &historyLoad{f: f, name: "after the kills", i: first, want: make([]byte, loadBytes)}
 			h, code := openFile(f, "kept")
 			if code != fsapi.OK {
 				t.Fatal(code)
 			}
-			for l.h = h; l.i < 400; {
+			for l.h = h; l.i < first+400; {
 				l.write()
 				l.churn()
 			}
@@ -143,7 +149,7 @@ func TestPaceChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.start()
-	l := &historyLoad{f: f, name: "killed run", i: int(spec.Run) * 1000, want: make([]byte, loadBytes)}
+	l := &historyLoad{f: f, name: "killed run", i: int(spec.Run) * paceRunNames, want: make([]byte, loadBytes)}
 	h, code := openFile(f, "kept")
 	switch code {
 	case fsapi.OK:
@@ -154,12 +160,8 @@ func TestPaceChild(t *testing.T) {
 	default:
 		t.Fatalf("open: %v, %+v", code, f.service.writer.Usage())
 	}
-	for range 1000 {
+	for l.i < int(spec.Run+1)*paceRunNames-6 { // one round takes six numbers
 		l.write()
-		// A name the last run left is removed first.
-		if spec.Run > 0 {
-			f.try(fsapi.Command{Operation: fsapi.Unlink, Parent: f.c.Storage.Root, Name: "left"})
-		}
 		l.churn()
 	}
 }
