@@ -102,7 +102,7 @@ type judge struct {
 type left struct {
 	acked, opener int
 	here          bool
-	synced        int // as judge.synced
+	synced        syncedTo
 }
 
 // leftKey names a left volume and its opener's: a run never reuses a directory.
@@ -124,7 +124,7 @@ func findLeft(rounds []RoundEvidence) map[string]*left {
 			}
 			if job.Left && e.Acks != nil {
 				of(leftKey(e, job)).acked = e.Acks.Count[job.Name]
-				of(leftKey(e, job)).synced = e.Acks.Synced[job.Name]
+				of(leftKey(e, job)).synced = e.Acks.syncedTo(job.Name)
 			}
 			// A round without a cut has no result for the volume it started.
 			if job.Resume && !e.uncut() {
@@ -210,7 +210,7 @@ func (j *judge) refusals(e RoundEvidence) {
 		case m.Error != "":
 			t := j.of(job.Case)
 			t.failures = append(t.failures, fmt.Sprintf("round %d %s: the start under the recorder was refused: %s", e.Round.Number, job.Name, m.Error))
-		case !e.harmless(job, m.Why, m.Block, j.synced(e, job)):
+		case !e.harmless(job, m.Why, m.Block, j.synced(e, job).against(m.Block)):
 			j.finding(e, job, m.Why, m.Block)
 		case m.Block != nil:
 			j.of(job.Case).blocks[m.Block.Found]++
@@ -230,11 +230,16 @@ func (j *judge) finding(e RoundEvidence, job Job, why string, b *BlockReport) {
 	if why == "" {
 		why = "it went through and did not say why"
 	}
+	synced := j.synced(e, job)
 	if rewritten.MatchString(why) {
 		why += ": " + b.String()
-		if n := j.synced(e, job); n > 0 {
-			why += fmt.Sprintf("; its files were synced after the cut in command %d", n)
+		if synced.command > 0 {
+			why += fmt.Sprintf("; its files were synced after the cut in command %d", synced.command)
 		}
+		if synced.frame > 0 && b != nil && b.RewrittenAt > 0 {
+			why += fmt.Sprintf(", up to frame %d of the journal (command %d is frame %d)", synced.frame, b.Rewritten, b.RewrittenAt)
+		}
+		why += synced.undecided(b)
 	}
 	open := e.midRedo(job) && b != nil && (b.Found == BlockSince || b.Found == BlockMix)
 	switch {
@@ -245,7 +250,7 @@ func (j *judge) finding(e RoundEvidence, job Job, why string, b *BlockReport) {
 	}
 	text := fmt.Sprintf("FINDING round %d %s: %s", e.Round.Number, job.Name, why)
 	t := j.of(job.Case)
-	if b.fault(j.synced(e, job)) && !open {
+	if b.fault(synced.against(b)) && !open {
 		t.failures = append(t.failures, text)
 		return
 	}
@@ -441,7 +446,7 @@ func (j *judge) started(e RoundEvidence, job Job, r Result) {
 		t.notes = append(t.notes, fmt.Sprintf("%s: %d blocks accepted by the redo merge rule", at, r.Unverified))
 	}
 	switch why := r.Fallback; {
-	case e.harmless(job, why, r.Block, j.synced(e, job)):
+	case e.harmless(job, why, r.Block, j.synced(e, job).against(r.Block)):
 		if e.old && r.Block == nil {
 			j.unexplained++
 			why += " (assumed: nobody looked at the block)"

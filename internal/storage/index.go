@@ -115,6 +115,12 @@ type Committed struct {
 	Floor, NextFloor index.Mark
 }
 
+// PayloadsSynced is the journal frame that the last cut named whose payload
+// files C1 synced: what a command wrote whose COMMIT is at or below it is
+// durable, also before the index names that cut. 0: no commit of this open
+// store came so far. The power-cut test (o55) compares it with a lost block.
+func (s *Store) PayloadsSynced() uint64 { return s.payloadsSynced.Load() }
+
 // Committed returns the last committed checkpoint record without the
 // store mutex (status never waits for storage); ok is false before the
 // first commit of this index.

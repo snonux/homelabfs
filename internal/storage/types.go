@@ -255,6 +255,9 @@ type Store struct {
 	// reread (nil before the first commit of this index): status reads it
 	// without the store mutex.
 	committed atomic.Pointer[index.Checkpoint]
+	// payloadsSynced is the journal frame of the last cut whose payload files
+	// C1 synced (PayloadsSynced). It decides nothing here.
+	payloadsSynced atomic.Uint64
 	// redo is set while a reused store redoes its journal suffix (S5,
 	// R7): no cut, so the suffix is committed once, at its end (R8).
 	redo bool

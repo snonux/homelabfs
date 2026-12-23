@@ -90,7 +90,7 @@ func Record(ctx context.Context, r Round, dir string, in io.Reader, out io.Write
 
 func recordTo(ctx context.Context, r Round, dir string, log logFile, in io.Reader, out io.Writer, times RecordTimes) *Acks {
 	c := &recorder{round: r, dir: dir, times: times, log: log, out: out, jobs: map[string]Job{}, held: map[string]time.Time{},
-		began: time.Now(), acks: &Acks{Count: map[string]int{}, Held: map[string]int64{}, Missed: map[string]Miss{}, Writes: map[string][]WriteFailure{}, Synced: map[string]int{}},
+		began: time.Now(), acks: &Acks{Count: map[string]int{}, Held: map[string]int64{}, Missed: map[string]Miss{}, Writes: map[string][]WriteFailure{}, Synced: map[string]int{}, SyncedThrough: map[string]uint64{}},
 		blocks: map[string]*BlockReport{}}
 	for _, j := range r.Jobs {
 		for _, k := range j.Keys() {
@@ -223,9 +223,7 @@ func (c *recorder) line(text string) error {
 	case i >= 0 && f[0] == "B" && len(f) == 3:
 		c.acks.Missed[f[1]] = Miss{Why: f[2], Block: c.blocks[f[1]]}
 	case i >= 0 && f[0] == "S" && len(f) == 3:
-		n, err := strconv.Atoi(f[2])
-		c.acks.Synced[f[1]] = n
-		return err
+		return c.synced(f[1], f[2])
 	case i >= 0 && f[0] == "K" && len(f) == 3:
 		b := &BlockReport{}
 		c.blocks[f[1]] = b
@@ -245,6 +243,18 @@ func (c *recorder) line(text string) error {
 		return fmt.Errorf("line %q", text)
 	}
 	return nil
+}
+
+// synced keeps how far a job had synced its files: "COMMAND FRAME".
+func (c *recorder) synced(name, numbers string) error {
+	command, frame, _ := strings.Cut(numbers, " ")
+	n, err := strconv.Atoi(command)
+	if err != nil {
+		return err
+	}
+	through, err := strconv.ParseUint(frame, 10, 64)
+	c.acks.Synced[name], c.acks.SyncedThrough[name] = n, through
+	return err
 }
 
 // ack counts one acknowledgement and confirms it. The numbers of a key have
