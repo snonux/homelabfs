@@ -103,9 +103,6 @@ func (s *Store) apply(ctx context.Context, op Operation, mark *index.Mark) error
 	if !s.ready {
 		return fsapi.Unavailable
 	}
-	if s.checkpoint.Valid() {
-		return fsapi.Busy
-	}
 	if err = s.checkSealed(); err != nil {
 		return err
 	}

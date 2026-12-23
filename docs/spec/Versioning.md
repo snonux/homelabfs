@@ -58,9 +58,9 @@ state it cannot read ([Journal-format](Journal-format.md) l.143–148,
 | S14 | Store marker `format.json` (`HOMELABFS-STORE`) | Backing-store "Version 1 private layout" (major 3, minor 0 since `g55`: block checksums in `data/index.db`, `HFSIDX` 1; since S4b (`m55`) `HFSIDX` 2.0 with the catalog buckets and the checkpoint record, a derived cache: a 1.x index is removed unread at start and rebuilt, a 2.x reader refuses 1.x, the store marker stays 3.0); E2 major 2 at Emergency-format l.866–873 | `storage.Open` (`storage/format.go`) | exactly major 3, minor 0, matching role, volume and root; 1.0 refused (no migration) | `fsapi.Invalid` mismatching marker; a v1 reader rejects major 2 before payloads (Emergency-format l.873); `compat/inventory` classifies 3.0 with capability `Store3`; `index.db` (HFSIDX 1 or 2) is a derived cache the inventory does not classify and leaves unchanged (`TestIndexHFSIDX2NotClassified`) |
 | S15 | Object identity `identity.json` (`HOMELABFS-OBJECT`) and allocation (`HOMELABFS-ALLOCATION`) | Backing-store l.177–178; Storage-implementation l.97–98 | `internal/storage` | major 1 | Conflicting descriptors are corruption, preserved (Backing-store l.179–180) |
 | S16 | Catalog (`HOMELABFS-CATALOG`) | Storage-implementation l.148–154; E2 major 2 at Emergency-format l.870–872 | `storage.DecodeImage` | major/minor 1/0 | Unsupported version rejected (Storage-implementation l.152) The payload hash in a catalog written by a store-3.0 node is the block-tree digest (`storage.PayloadDigest`); an old peer refuses such a baseline with `IO: immutable payload hash`, which fails closed. |
-| S17 | Storage local checkpoint `manifest.json` (`HOMELABFS-MANIFEST`) | Storage-implementation l.123–137; code `storage/publication.go:147, 406` | `storage.ReadCurrent` | major/minor 1/0 | Validation error; old checkpoints kept (l.135–136) |
-| S18 | Storage `CURRENT` (`HOMELABFS-CURRENT`) | Storage-implementation l.127–133; code `storage/publication.go:269, 304` | `storage.ReadCurrent` | major 1 | Validation error, pointer not replaced |
-| S19 | Checkpoint-root `manifest-<uuid>.json`, `baseline-<uuid>.hfb`, `CURRENT` | Checkpoints l.860–875; code `checkpoint/checkpoint.go:296, 365` | `internal/checkpoint` | version 1 | Corrupted CURRENT, manifest or baseline blocks reclamation (Checkpoints l.944–945) |
+| S17 | Storage local checkpoint `manifest.json` (`HOMELABFS-MANIFEST`) | Storage-implementation "Immutable publication primitives" | none since p55 (writer and reader removed); `compat/inventory` classifies it for a reader with capability `V1` | major/minor 1/0 | `storage.Open` ignores the file and leaves it unchanged |
+| S18 | Storage `CURRENT` (`HOMELABFS-CURRENT`) | As S17 | As S17 | major 1 | As S17 |
+| S19 | Checkpoint-root `manifest-<uuid>.json`, `baseline-<uuid>.hfb`, `CURRENT` | Checkpoints "Scoped v1 local implementation" | none since p55 (package removed; nothing but its tests ever wrote such a root); `compat/inventory` as for S17 | version 1 | Never opened; the inventory reports the version |
 | S20 | E2 checkpoint `manifest.hfs` (kind 10) and `HFS2PTR` CURRENT / control pointer | Emergency-format l.874–883 | none yet | — (reserved) | Snapshot/archive tools never decode an old JSON manifest by guessing (l.882–883) |
 | S21 | E2 migration record (kind 20) and publication vector | Emergency-format l.884–889 | none yet | — (reserved) | Partial fan-out keeps both units gated (l.888–889) |
 | S22 | Admin protocol 1 (JSON `version`) | Administration l.54–59 | `internal/admin` server | version 1 | Request refused (l.57–59) |
@@ -283,8 +283,8 @@ outcomes](#refusal-outcomes) leave open for the inventory.
    a segment of at most `record.MaxSegment`. A larger marker is `CORRUPT`.
    It is a version gate, not the full reader: JSON CURRENT pointers are
    checked by magic and major only (a minor field and the target's identity,
-   length and hash stay with `storage.ReadCurrent` and `internal/checkpoint`),
-   and a storage manifest by magic, version and volume.
+   length and hash were the full readers' part, removed by p55), and a storage
+   manifest by magic, version and volume.
 2. **Path selects the family; one family per file.** A file below
    `segments/` is a v1 segment (S2), below `segments/v2/` an E2 segment (S8),
    below `origin-v3/` a normal3 frame file or private marker (S6, S7). Every

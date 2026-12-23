@@ -235,7 +235,7 @@ func classifyRootManifest(f *Finding, raw []byte, _ string, r Reader) {
 }
 
 // classifyRootVersion checks the Version field of the checkpoint-root JSON
-// (internal/checkpoint encodes Go field names); only version 1 exists.
+// (its removed writer encoded Go field names); only version 1 exists.
 func classifyRootVersion(f *Finding, raw []byte, r Reader) {
 	var v struct {
 		Version *uint16

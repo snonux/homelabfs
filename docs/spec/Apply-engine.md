@@ -155,9 +155,9 @@ APPLIED provides neither distributed checkpoint acceptance nor GC permission.
 The returned Applied reference conservatively names the last selected backing
 effect; trailing control/structural/candidate frames are scanned but do not
 advance it. The selected `Through` remains the independently authorized source
-horizon. The separate checkpoint controller pairs complete prefix evidence and independent
-payload copies with explicit authority/retention gates before advancing retention.
-It never treats these progress images as a clean payload baseline.
+horizon. The local trim advances only behind the storage core's checkpoint record
+([storage core](../design/Storage-core.md)), which never treats these progress
+images as a clean payload baseline.
 
 ## Local verification
 
@@ -216,6 +216,7 @@ baseline, fresh private data/journal/progress roots and an explicitly authorized
 archive-plus-suffix selection. It restores the clean baseline before applying only
 new selected effects. Permanent source frames retain earlier dependencies and
 operation identity deduplication. A resumed Result.Advance accepts a verified
-checkpoint suffix reader and combines the archived prefix internally. See the
-[checkpoint contract](Checkpoints.md) for publication, bounded storage, lifetime
-and allocation evidence, authority/dependency leases and ordered segment trim.
+checkpoint suffix reader and combines the archived prefix internally. `Resume`
+and the baseline codec have no caller outside tests since task p55 removed the
+v1 checkpoint package
+([what is left of v1](Checkpoints.md#scoped-v1-local-implementation-and-evidence)).
