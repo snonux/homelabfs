@@ -33,7 +33,8 @@ modes `controller`, `node-launch` and `node`, with every check named below.
 `NodeStageVolume` and `NodePublishVolume` answers `guest-filter-missing`. There is no
 image either. Its `node` mode has run over the real daemon and an NFS mount on one machine
 ([`csi-nfs.sh`](../Test-automation.md#local-nfs-runs-task-665), `xa5`), never against a kubelet, Rocky or a real host.
-**One volume per worker:** it takes one host API, and that serves [one volume](CSI.md#multi-volume-pods-k05-gv3-p2).
+**One volume per worker by default:** it takes one host API, and that serves one volume.
+[Several](#several-volumes-on-one-worker) have to be configured (`lc5`).
 
 ## Decisions
 
@@ -167,6 +168,32 @@ round, fails.
 - **Kubelet's root directory** has to exist, belong to root and be reached over no link and no
   place that another user can change. The driver mounts and removes only
   [below it](CSI-driver.md#paths).
+
+### Several volumes on one worker
+
+Off unless `nodes.json` has it; the rules are in [CSI](CSI.md#multi-volume-pods-k05-gv3-p2). A node's
+entry then has `host_apis` in place of `host_api`, one line for each volume:
+
+```json
+{"node": "NODE", "worker": "WORKER", "host_apis": [
+  {"volume": "UUID-1", "host_api": "ADDRESS:PORT-1"},
+  {"volume": "UUID-2", "host_api": "ADDRESS:PORT-2"}
+]}
+```
+
+`node-launch` hands them on as `--host-apis=UUID-1=ADDRESS:PORT-1,UUID-2=ADDRESS:PORT-2` in place of
+`--host-api`. Both commands refuse an entry with neither or both, a volume or an API that is there
+twice, and APIs at two addresses.
+
+- **One address.** A guest has one colocated host. The mount library mounts from one server, and the
+  filter rules below let the guest reach one `HOST`. A second address would need both changed.
+- **Credentials.** Each API has its own directory below `--credentials`, named by the volume's UUID,
+  with the three files and the rules above. A file in `--credentials` itself is not used: one that is
+  missing stops the start. `node.crt` is the same worker's everywhere. All APIs have the same address,
+  so a certificate does not tell one from another; give each daemon its own CA if it should.
+- **The end of the credentials** is logged for each volume. The metric has the first one.
+- **State.** The directory stays the same, also from one API to several. End a volume's stage before
+  you take it out of the list: afterwards the driver keeps its mount and refuses its unstage.
 
 ## The guest's filter rules
 
