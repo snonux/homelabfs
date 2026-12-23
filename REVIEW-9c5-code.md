@@ -1,0 +1,319 @@
+PASS with conditions
+
+# Durability review: the torn tail repair as built (9c5-repair, 6441bab6)
+
+> **What:** an independent review of the code of `volume-repair-tail`: the four
+> commits eb5a4f31, 54c02f21, b971c2e7 and 6441bab6 against main b1367070,
+> read as `b1367070...6441bab6`. **When:** before 9c5 is merged, or when its C5,
+> C6 or the cut change. **Sections:** Verdict; Findings; The eight questions;
+> What I ran.
+
+## Verdict
+
+**PASS with conditions.** Under the fault model of the design (a kill, a power
+cut, a write to a full dataset) I found no way to cut a whole or acknowledged
+frame. I found none to report "done" before the cut and the evidence are
+durable, or to leave a state that the next call or a start cannot go on from.
+
+Two conditions, both small:
+
+- **K1 (C6):** a whole, acknowledged last frame whose two length fields are
+  damaged alike and that is followed by the first bytes of the next frame is
+  cut. It takes a correlated two-field fault, but it is the one case in which
+  this command removes an acknowledged frame without the operator's checklist
+  pointing at it. Either close it in C6 or name it under "Not told apart".
+- **K2 (operator page):** the refusal `C10: the tail was not cut: …` has no row,
+  and neither do the errors without a C-number.
+
+The changes to normal operation (question 7) change no start, stop or trim.
+
+## Findings
+
+### K1: a damaged last frame followed by part of the next is cut (condition)
+
+**Reproduce:**
+`go test ./internal/journal/segment/ -run TestReviewDamagedLastFrameThenPartial`
+on `9c5-code-review-tests` (864e0808). It passes by asserting the plan.
+
+**Setup:**
+
+1. Frames 1 to 4 are whole; frame 4 was synced and acknowledged.
+2. A kill inside frame 5 leaves its first 200 bytes.
+3. Both length fields of frame 4 (bytes 20 to 27) are raised alike by 2048.
+
+**What happens:**
+
+1. `Recover` sees frame 4 claim more bytes than the file has, and reports a torn
+   tail at the end of frame 3.
+2. C5 passes: header bytes 0 to 143 are frame 4's own, and both lengths agree,
+   fit the segment and exceed the tail.
+3. C6 tries the whole tail as one frame, with its lengths set to the tail's
+   length. That fails, because the 200 bytes of frame 5 are behind frame 4.
+4. C6 then looks for whole frames at every later magic. Frame 5 is not whole.
+5. `InspectTail` returns a plan that cuts frames 4 and 5. Frame 4's payload and
+   checksum are intact.
+
+The author's own `TestInspectTailWholeFrameInside` (sequence 3) shows the same
+case with other trailing bytes, and calls frame 4 "not whole here".
+
+**Why it is a condition and not a block:**
+
+- One flipped bit in either length field alone is refused at every bit
+  (`TestReviewSingleLengthFlip`).
+- On ZFS a damaged block reads as EIO, not as other bytes. Only a fault before
+  the checksum was taken (memory) gives two length fields damaged alike.
+- The design's C6 row ("no complete frame … inside the tail") is not false
+  read strictly: frame 4 does not decode. But the comment on `checkNoWholeFrame`
+  says the damaged frame "may … be a whole frame itself", and that holds only
+  when nothing follows it.
+
+**Fix, either:**
+
+- (a) In C6, also try `tail[:at]` as frame n, with both lengths set to `at`,
+  at every magic `at` that it already visits. One more `record.Decode` per
+  magic. To bound a tail full of magics, take the first few, or combine CRCs.
+- (b) One more line under "Not told apart" in As built, and one in the
+  operator's checklist (ECC, `zpool status`).
+
+### K2: refusals without a row on the operator page (condition)
+
+`docs/NFS-guest-path.md`, "Every other answer":
+
+- **`torn tail repair refused: C10: the tail was not cut: … The journal was not
+  changed; keep the volume.`** This is `carryOut` when `CutTail` fails before
+  the file is shorter. Causes:
+  - the dataset stays full for 15 s, the truncate returns EDQUOT, and the size
+    is unchanged;
+  - a truncate fails with EIO;
+  - the tail changed after the second look;
+  - the evidence was replaced.
+
+  The first wants "make room, then step 2"; the others want "keep the volume and
+  ask". The operator finds neither.
+- **`C2: the service configuration is not admitted: …`.** It is close to the
+  existing C2 row; add it to that row's list.
+- **Errors without a C-number**, which are not `TailRefused`: a missing
+  `volume.json` (the `inspect` text), a configuration that does not load, the
+  NFS settings, `vfs.NewOS`. One line, "any other error: nothing was changed;
+  fix what it names, then step 2", would close the table.
+- **A command that hangs** on a suspended pool holds the lock; a start then
+  says C1. Worth half a sentence in step 5: wait for `zpool status`, do not kill
+  the volume's processes at random.
+
+The rows that exist are right. No row tells the operator to delete anything
+inside the volume, and "Making room" forbids it. The dead ends say "keep the
+volume and ask":
+
+- C2, replication or closures;
+- C3;
+- C7, with an index record, or with the REUSE pointer;
+- C8;
+- "the cut is durable, but …".
+
+Those are the intended ones.
+
+### N1: C4 sends transient errors to a restore (non-blocking)
+
+Every `InspectTail` error that is not a refusal becomes C4. The row says
+"damaged … Restore from a snapshot". That also covers:
+
+- an EIO;
+- a permission error on the directory;
+- `ErrLimit`;
+- a short read.
+
+It is safe, because it keeps the volume, but it sends a tired operator to a
+restore for a retryable error. Suggestion: "C4 with `input/output error`:
+check `zpool status`, then step 2".
+
+### N2: the replication refusal rests on the configuration (non-blocking, see question 6)
+
+### N3: nfsdev.RepairTail (non-blocking, see question 8)
+
+## The eight questions
+
+### 1. Can it cut anything whole, acknowledged, or damaged otherwise?
+
+The rule: a tail exists only if `Recover` saw a frame claim more bytes than
+the file has (`record.Torn`), in the last segment, which is open, after at
+least one whole frame. An acknowledged frame was synced, so the file's size
+covers it. A frame that is shorter than its claim was not durable in full.
+
+| Case | Result | Evidence |
+|---|---|---|
+| Bit flip in a checked header byte of the tail | refused C5 at every length at which it is there | `TestInspectTailHeaderBytes` |
+| Bit flip in the free fields (operation, observed time) | taken; any value is right there | same |
+| One length field flipped, any bit | refused | `TestReviewSingleLengthFlip` |
+| Both length fields damaged alike, nothing behind | refused C6 (As built) | `TestInspectTailWholeFrameInside` |
+| Both damaged alike, whole frame n or later behind | refused C6 | same |
+| Both damaged alike, part of the next frame behind | **cut** | K1 |
+| Damage in the frame before | `Recover`: CRC, so C4; if its lengths grew alike, as the two rows above | read |
+| A short read | `readTail` wants every byte | read |
+| A tail longer than one frame | only with damaged lengths, see above | read |
+| A sealed segment, a second open one | `Recover`: "closed/interior truncation", "interior open segment", so C4 | read |
+| A sparse tail | bytes like any; zeros at offset 0 fail the magic (C5) | `TestInspectTailRefusesGarbage` |
+| Header, then zeros, shorter than the frame | cut ("Not told apart") | `TestReviewHeaderThenZeros` |
+| Header, then zeros, at full length | refused (CRC, C4) | same |
+
+**Header then zeros on ZFS.** For an acknowledged frame the fsync put its write
+in the intent log, together with the file's new size. A block lost later reads
+as EIO, not as zeros. If the size came back short, the sync did not keep what
+it reported: that is C7's lying sync, which no file shows. The command prints
+that stake (`tailStake`) before every confirmed cut. So cutting is right
+within the design's premises.
+
+One case I could not settle by reading: a large write logged as `WR_INDIRECT`
+whose block a lying flush lost. It would read as EIO or a checksum error,
+never as a short file, so it would be refused, not cut.
+
+### 2. The dry run against the confirmed run
+
+The confirmed run does not trust the dry run:
+
+1. It takes the lock.
+2. It computes the whole plan again and compares the digest.
+3. It runs J0 over the whole journal.
+4. It computes the plan once more and compares again.
+
+The digest covers:
+
+- the volume UUID;
+- the segment path, both sizes and both hashes;
+- the torn sequence;
+- the last whole frame;
+- the evidence path;
+- the index record.
+
+| Between the runs | Result |
+|---|---|
+| A plan of another volume | other volume UUID and segment path, so C10 |
+| A plan used twice | after the first cut: "no torn tail" |
+| A daemon started in between | its start refuses the tail and writes no frame, so the journal is unchanged and the plan holds; if it is still running: C1 |
+| Two operators at once | `LOCK_NB` flock on `volume.json`, the lock the daemon and `nfs-serve` take, so C1 |
+| One operator cuts between the other's two runs | the second gets "no torn tail" |
+| The tail changes after the second look | `CutTail` compares size, bytes and evidence once more |
+
+The lock is taken before the first read and held to the end. The dry run takes
+it too, and writes nothing: `flockVolume` does no directory syncs.
+
+### 3. A kill or a power cut at every step, and a failing storage
+
+The order: J0, the second look, the note, the evidence (spool, sync, read back,
+rename), the directory syncs, then the cut. `TestTailRepairOrder` checks it;
+I read it again in `PreserveTail`, `PublishFile` and `privateDirs`.
+
+| Where it stops | State | Next |
+|---|---|---|
+| Before the evidence is durable | journal unchanged; maybe a `.tmp` or a note alone | the next run unlinks a stale `.tmp` (`writeTemp`) and writes again |
+| After the evidence, before the truncate | journal unchanged; evidence complete | the next run finds the same bytes, syncs them again, and cuts |
+| Truncate made, not synced | the cut may come back after a power cut | it comes back with the same bytes as the evidence: the start refuses and the next run cuts; or it stays, and the next run says "no torn tail" |
+| A sync that fails after the truncate | `ErrCutNotDurable`, "NOT done" | as the row above; the start's owed truncate (gc5 `logSize`) comes before any frame |
+| Truncate cuts but returns EDQUOT | repeated every second for 15 s; nothing synced before one succeeds; then "NOT done" | `TestCutTailFullDataset`, `TestCutTailStaysFull` |
+| Full from the first step | the evidence cannot be written, so C10 "the evidence is not durable: no space left" and the journal is unchanged | make room (page), then step 2 |
+| Truncate refused, size unchanged after 15 s | C10 "the tail was not cut" | K2: no row |
+| The file system does not answer | the command hangs and holds the lock; Ctrl-C does not end a call in the kernel | K2, last point |
+
+The author's `TestTornTailKilledRepair`, `TestTornTailRepairPowerCut` and
+`TestTornTailSyncFails` pass here.
+
+### 4. "done" and "NOT done"
+
+- **"done"** is printed only after all of these:
+  - `PreserveTail` returned: both files synced, renamed, the directory synced,
+    and the parents synced;
+  - the truncate succeeded and file and directory are synced;
+  - `Recover` read the journal again to the expected end.
+- **"NOT done"** comes only with `ErrCutNotDurable`. The next call then says
+  "no torn tail", and the start's owed truncate makes the size durable before
+  any frame (gc5). If a power cut brings the tail back first, the next call
+  finds the same evidence and cuts again.
+- **A refusal before the cut** says "The journal was not changed", with the
+  evidence flag. That is true in every path I traced: `CutTail` returns a
+  plain error only while the size is still the old one.
+
+### 5. The operator page
+
+The main path works:
+
+1. stop;
+2. dry run;
+3. check the four points;
+4. confirm;
+5. start;
+6. after a kill, back to step 2.
+
+"Do not edit or delete anything by hand" and "Nothing inside a stopped volume
+can be deleted" keep the operator from deleting the evidence or the journal.
+The gaps are in K2 and N1.
+
+### 6. Replicated volumes
+
+- **fsservice** refuses `Protocol != nil` or `Validation == nil` (C2), a stream
+  kind other than 1, and closures.
+- **The daemon** refuses `all_origin` before it takes the lock.
+
+**With the replication key taken out:** the daemon never replicates the owner
+journal in `volume_dir`:
+
+- `daemoncli` sets no `fsservice.Protocol` anywhere;
+- the all-origin node keeps its own journals in `control_dir/normal-journal`;
+- `checkAllOrigin` and the W1 keys refuse overlap with `volume_dir`.
+
+So a configuration without the key repairs a journal that no partner has seen.
+That is correct today.
+
+**N2:** the volume carries no durable mark of having been replicated, so the
+refusal rests on the configuration and on the code today. Once a daemon
+replicates an owner journal, C2 needs a mark in the volume (for example in
+`volume.json`), not a configuration key.
+
+### 7. Changes to code that runs in normal operation
+
+- **`trim.go` `startAnchor`, split into `chooseAnchor` plus a reader.** I
+  compared it branch by branch with the old code: Reuse off; no store; an
+  unreadable store; no record; floor 0; a floor with an error from
+  `FirstRetained`; the stale index; floor or next floor; the validation check.
+  Every branch gives the same anchor, the same `trimmedStart`, the same J0
+  argument and the same error.
+- **`lifecycle.go`.** `lockVolume` is now `flockVolume` plus the two directory
+  syncs. The lock is still closed on a failed sync, now explicitly instead of
+  in the deferred function.
+- **`service.go`.** `discover` wraps a `*TornTail` with the page's name, in the
+  disposable profile only. It uses `%w`, so `errors.As` and `errors.Is` work as
+  before; only the text grows.
+- **`failpoint/names.go`.** Five names are added to `known`, and none to the
+  standard or storage lists. No failpoint is hit outside the repair:
+  `repairFailpoints` is nil outside tests, and so is `Storage.Failpoints`.
+
+The packages' anchor, trim, reuse, guard and torn tests pass.
+
+### 8. nfsdev.RepairTail
+
+**Recommendation: leave it out.** It is the only entry point that reads a kept
+index through a `workspaces/REUSE` pointer. But:
+
+- no command calls it;
+- the fsservice functions that it wraps are tested with a kept index in
+  `storagecrash` (`TestTornTailRecordNamesIt`);
+- an uncalled function that removes bytes from a journal is a standing
+  invitation to a caller that skips the daemon's checks.
+
+When an nfsdev command needs it, it can come back with that command and its
+page. If it stays, mark it "no caller, tests only" in its comment.
+
+## What I ran
+
+All at 6441bab6 plus my test file. No full suite, no lab host.
+
+- `go test ./internal/journal/segment/ -run 'TestReview(Damaged|HeaderThen|SingleLength)' -v`:
+  three pass. The first asserts the K1 cut.
+- `go test ./internal/journal/segment/ ./internal/failpoint/ ./internal/nfsfront/nfsdev/ -run 'Tail|Torn|Cut|Review|Name|Known|Repair'`:
+  ok.
+- `go test ./internal/storage/storagecrash/ ./internal/daemoncli/ -run 'Torn|RepairTail|RepairChild|StopSeeds'`:
+  ok (44 s, 11 s).
+- `go test ./internal/fsservice/ -run 'Anchor|Trim|Reuse|Floor|Guard|Torn'`: ok
+  (74 s).
+- `python3 tools/docs/check_doc_size.py` in the branch's tree: OK.
+
+Tests: `internal/journal/segment/review_9c5_test.go` on `9c5-code-review-tests`
+(864e0808).
