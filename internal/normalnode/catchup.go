@@ -1,0 +1,364 @@
+package normalnode
+
+// Catch-up between replicas in a running daemon (task gb5;
+// docs/spec/Checkpoints-W3-daemon-wiring.md). StartCatchUp runs one goroutine
+// that keeps one round per install of an authority. A round is
+//
+//   - the receiver of the volume: it takes the other nodes' frames into copies
+//     and writes its checkpoints into this node's own stream;
+//   - the delivery loop over this node's own streams, the current one and those
+//     of its earlier lifetimes.
+//
+// Every install ends the round before the next one is built, so no two
+// receivers ever have a copy open. All own streams come from the roles'
+// SharedJournals: the checkpoints are appended under the same lock as the
+// roles' frames.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/replication/delivery"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
+	"git.buetow.org/homelabfs/internal/transport"
+)
+
+// defaultCatchUpPass bounds a delivery pass, and with it how long a peer that
+// takes nothing holds up the others.
+const defaultCatchUpPass = 10 * time.Second
+
+// CatchUpOptions configures StartCatchUp. Dial opens a bulk connection to a
+// node. Interval spaces the checkpoints, their PROGRESS and the delivery
+// passes (zero: one second). Report gets the failures of a few fixed operations,
+// each with the peer it is about (zero: none), and nil once such an operation
+// succeeds; it must not block.
+// Retention, nil by default, also trims the streams.
+type CatchUpOptions struct {
+	Dial      BulkDialer
+	Interval  time.Duration
+	Report    func(op string, peer record.UUID, err error)
+	Retention *CatchUpRetention
+}
+
+// CatchUp is the running service. The node closes it.
+type CatchUp struct {
+	o         CatchUpOptions
+	self      record.Launch
+	repl      *Replication
+	roles     RoleConfig
+	journals  *SharedJournals
+	transport *catchUpTransport
+	cancel    context.CancelFunc
+	done      chan struct{}
+	closeOnce sync.Once
+	closeErr  error
+
+	// mu guards round. An ingest holds it shared, so the end of a round waits
+	// for the frame in flight. Only the service's goroutine sets round.
+	mu    sync.RWMutex
+	round *catchUpRound
+
+	// trimming is held by the passes over all streams and by the end of a
+	// round, which so waits for them.
+	trimming sync.Mutex
+	trimMu   sync.Mutex // guards the two below
+	trims    map[record.OriginStream]*RetentionObservation
+	stopped  error // the failure of an own stream that ended the trims
+
+	peersMu  sync.Mutex     // guards reserved; orders the reads of the authority in syncPeers
+	reserved *SharedJournal // the latest own stream with a reserve, or nil
+}
+
+// catchUpRound is what one install runs.
+type catchUpRound struct {
+	generation uint64
+	volume     record.NormalVolume
+	own        *SharedJournal
+	earlier    []*SharedJournal
+	// unknown is why not every earlier stream of this node is known; nil when
+	// all are.
+	unknown  error
+	receiver *receiver.Receiver // nil on a node outside R(v)
+	delivery *asyncDelivery
+	trims    *retentionGC    // nil without a lease holder, or when refused
+	refused  error           // why this round has no trims
+	replicas []record.Launch // as delivery has them
+}
+
+// StartCatchUp starts the service on a node whose roles write to
+// SharedJournals. It must run before the node's first session, and on every
+// node of the cluster or on none: it makes this node open sessions with nodes
+// that it does not depend on.
+func (n *Node) StartCatchUp(o CatchUpOptions) (*CatchUp, error) {
+	if n.repl == nil || n.carrier == nil {
+		return nil, fmt.Errorf("normalnode: catch-up needs role state and a session carrier")
+	}
+	if o.Retention != nil && n.promises == nil {
+		return nil, fmt.Errorf("normalnode: retention needs the promise floor") // see startRetention
+	}
+	c, err := newCatchUp(n.repl, n.carrier, o)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	c.cancel = cancel
+	go c.run(ctx)
+	if err := n.Attach(c); err != nil {
+		return nil, errors.Join(err, c.Close())
+	}
+	return c, nil
+}
+
+// newCatchUp builds the service without its goroutine.
+func newCatchUp(repl *Replication, carrier *SessionCarrier, o CatchUpOptions) (*CatchUp, error) {
+	if repl.roles == nil || o.Dial == nil || o.Report == nil || o.Interval < 0 {
+		return nil, fmt.Errorf("normalnode: catch-up needs role state, a dialler and a report")
+	}
+	journals, ok := repl.roles.cfg.Journals.(*SharedJournals)
+	if !ok {
+		return nil, fmt.Errorf("normalnode: catch-up needs shared journals")
+	}
+	if t := o.Retention; t != nil && (t.Leases == nil || t.Interval < 0 || t.ReleaseTimeout < 0) {
+		return nil, fmt.Errorf("normalnode: invalid retention configuration")
+	} else if t != nil && t.ReleaseTimeout == 0 {
+		t := *t
+		t.ReleaseTimeout = defaultReleaseTimeout
+		o.Retention = &t
+	}
+	if o.Interval == 0 {
+		o.Interval = defaultDeliveryInterval
+	}
+	c := &CatchUp{o: o, self: repl.local, repl: repl, roles: repl.roles.cfg, journals: journals, done: make(chan struct{}), trims: map[record.OriginStream]*RetentionObservation{}}
+	c.transport = newCatchUpTransport(carrier, o.Dial, c.ingest, o.Report)
+	repl.joinMesh()
+	if o.Retention != nil {
+		repl.onInstalled(c.syncPeers)
+	}
+	return c, nil
+}
+
+// Close ends the round and every bulk connection. What is owed stays in the
+// journals and checkpoints.
+func (c *CatchUp) Close() error {
+	c.closeOnce.Do(func() {
+		c.cancel()
+		<-c.done
+		c.closeErr = c.end()
+		c.transport.close()
+	})
+	return c.closeErr
+}
+
+// Serve takes an accepted bulk connection.
+func (c *CatchUp) Serve(conn *transport.Conn) { c.transport.serve(conn) }
+
+func (c *CatchUp) run(ctx context.Context) {
+	defer close(c.done)
+	if c.o.Retention != nil {
+		var trims sync.WaitGroup
+		trims.Go(func() { c.runTrims(ctx) })
+		defer trims.Wait()
+	}
+	t := time.NewTicker(c.o.Interval)
+	defer t.Stop()
+	for {
+		c.step(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// step brings the round in line with the installed authority, writes the due
+// checkpoints and sends them.
+func (c *CatchUp) step(ctx context.Context) {
+	a, _, generation, ok := c.repl.installedAt()
+	if r := c.current(); r != nil && (!ok || r.generation != generation) {
+		if err := c.end(); err != nil {
+			c.o.Report("end of a catch-up round", record.UUID{}, err)
+		}
+	}
+	// Outside S, or once a promise closed the authority, this node appends
+	// nothing.
+	if !ok || c.repl.auth.Permitted(c.self) == 0 {
+		return
+	}
+	if c.current() == nil {
+		err := c.begin(ctx, a, generation)
+		c.o.Report("catch-up", record.UUID{}, err)
+		if err != nil {
+			return
+		}
+	}
+	r := c.current()
+	if now := c.replicas(r.volume); !slices.Equal(now, r.replicas) {
+		r.replicas = now
+		r.delivery.sender.SetReplicas(now)
+	}
+	if r.receiver == nil {
+		return
+	}
+	err := r.flush(ctx)
+	checkpoints, cerr := r.receiver.Checkpoints()
+	c.o.Report("receiver checkpoints", record.UUID{}, errors.Join(err, cerr))
+	if cerr != nil {
+		return
+	}
+	c.transport.roomAgain(func(s record.OriginStream) bool { return r.receiver.Status(s).State != receiver.StateCapped })
+	c.transport.push(ctx, checkpoints)
+}
+
+func (c *CatchUp) current() *catchUpRound {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.round
+}
+
+// begin builds the round of one install.
+func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generation uint64) error {
+	if len(a.Volumes) != 1 {
+		return fmt.Errorf("normalnode: catch-up of %d volumes, not one", len(a.Volumes))
+	}
+	r := &catchUpRound{generation: generation, volume: a.Volumes[0]}
+	var err error
+	if r.own, err = c.journals.Journal(ctx, originStream(a, c.self.Node, c.roles.Journal)); err != nil {
+		return err
+	}
+	if r.earlier, r.unknown = c.journals.Earlier(ctx, a, c.self.Node, c.roles.Journal); r.unknown != nil {
+		c.o.Report("earlier journals", record.UUID{}, r.unknown)
+	}
+	if slices.Contains(r.volume.Replicas, c.self.Node) {
+		if err = c.openReceiver(ctx, a, r); err != nil {
+			return err
+		}
+	}
+	c.forgetOthers(a)
+	r.replicas = c.replicas(r.volume)
+	r.delivery, err = newAsyncDelivery(c.self, DeliveryOptions{Volume: r.volume.Volume, Replicas: r.replicas, Held: r.held(), Dial: c.transport.dial,
+		Credits: c.roles.Budget, Interval: c.o.Interval, PassTimeout: max(defaultCatchUpPass, c.o.Interval)})
+	if err != nil {
+		return err
+	}
+	if c.o.Retention != nil {
+		if err := c.startTrims(ctx, a, r); err != nil {
+			r.refused = err // the round runs without it
+			c.o.Report("retention", record.UUID{}, err)
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.round = r
+	return nil
+}
+
+// openReceiver opens this node's copies and reports each one that lost frames
+// this node confirmed: their creator may have let them go since. It is an alarm
+// only. The copy goes on from what it has, and gets the frames again when the
+// creator still has them.
+func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r *catchUpRound) error {
+	var earlier []*segment.OriginSource
+	for _, j := range r.earlier {
+		earlier = append(earlier, j.OriginSource)
+	}
+	rcv, err := receiver.Open(ctx, receiver.Config{Backend: c.journals.backend, Self: c.self, Authority: a, Volume: r.volume.Volume,
+		Own: r.own.OriginSource, OwnStream: r.own.Stream(), OwnLimits: c.journals.limits, CopyLimits: c.journals.limits, Earlier: earlier, Interval: c.o.Interval})
+	if err != nil {
+		return err
+	}
+	var lost error // all in one report: the log shows only a few of an operation
+	for _, l := range rcv.Lost() {
+		lost = errors.Join(lost, fmt.Errorf("normalnode: the copy of node %s's journal %s ends at %d, but this node confirmed %d", l.Stream.Origin, l.Stream.Journal, l.Through, l.Confirmed))
+	}
+	if lost != nil {
+		c.o.Report("copy lost frames", record.UUID{}, lost)
+	}
+	r.receiver = rcv
+	return nil
+}
+
+// end stops the round; afterwards nobody uses its receiver.
+func (c *CatchUp) end() error {
+	c.trimming.Lock()
+	defer c.trimming.Unlock()
+	c.mu.Lock()
+	r := c.round
+	c.round = nil
+	c.mu.Unlock()
+	if r == nil {
+		return nil
+	}
+	return r.delivery.Close()
+}
+
+// forgetOthers drops the PROGRESS of lifetimes that a's nodes no longer run. A
+// node whose lifetime is not known yet keeps what it reported.
+func (c *CatchUp) forgetOthers(a record.NormalAuthority) {
+	known := map[record.UUID]record.Launch{}
+	for _, node := range a.Admitted {
+		if l, ok := c.repl.auth.Expected(node); ok {
+			known[node] = l
+		}
+	}
+	c.transport.table.keep(func(l record.Launch) bool {
+		now, ok := known[l.Node]
+		return slices.Contains(a.Admitted, l.Node) && (!ok || now == l)
+	})
+}
+
+// replicas are the known lifetimes of the volume's other replicas. One that is
+// not known yet is not guessed: delivery to it waits for its first session.
+func (c *CatchUp) replicas(v record.NormalVolume) []record.Launch {
+	var out []record.Launch
+	for _, node := range v.Replicas {
+		if l, ok := c.repl.auth.Expected(node); ok && node != c.self.Node {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func (r *catchUpRound) held() []delivery.Held {
+	out := []delivery.Held{{Stream: r.own.Stream(), Source: r.own.OriginSource}}
+	for _, j := range r.earlier {
+		out = append(out, delivery.Held{Stream: j.Stream(), Source: j.OriginSource})
+	}
+	return out
+}
+
+// flush writes the due checkpoints while no role appends. It is not cut by
+// ctx: an append that ends in the middle closes the stream until a restart.
+func (r *catchUpRound) flush(ctx context.Context) error {
+	return r.own.Exclusive(ctx, func() error {
+		if err := r.own.Err(); err != nil {
+			return err
+		}
+		return r.receiver.Flush(context.WithoutCancel(ctx))
+	})
+}
+
+func (c *CatchUp) ingest(ctx context.Context, from record.UUID, frame []byte) (receiver.Reply, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.round == nil || c.round.receiver == nil {
+		return receiver.Reply{}, fmt.Errorf("%w: no receiver runs", ErrNotReady)
+	}
+	return c.round.receiver.Ingest(ctx, from, frame)
+}
+
+// DeliveryObservation returns the last finished delivery pass of the current
+// install; false before there is one.
+func (c *CatchUp) DeliveryObservation() (DeliveryObservation, bool) {
+	r := c.current()
+	if r == nil {
+		return DeliveryObservation{}, false
+	}
+	return r.delivery.observe(), true
+}
