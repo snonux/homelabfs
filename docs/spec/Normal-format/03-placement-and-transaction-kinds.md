@@ -77,14 +77,17 @@ codec, golden or verifier exists; SN15 and SN16 add them. *Decided 2026-12-13
 under the owner's delegation; the owner may override.* Semantics, numbers and
 the control-root files are in
 [Preferred owner](../Preferred-owner.md#placement-wire-numbers-and-d9d10-sn14-addendum).
-Existing kinds, bytes and goldens are unchanged.
+Existing kinds, bytes and goldens are unchanged. Since then the control bodies
+20 (codec in `internal/placement/count`) and 23 (codec in
+`internal/journal/record`) are implemented and in use, off by default
+([W6 wiring](../Preferred-owner-W6-wiring.md)).
 
 **Numbering.** Record kinds 20 and 21 are `HFSNREC` kinds inside X01's
 `lz3` range, in the next free minor when their codec lands; 22 and 23 stay
 reserved for `lz3` and fail as unknown kinds until defined. `NormalRef.Kind`
-(`enum=1:33`) already covers them. The three placement control bodies take
+(`enum=1:33`) already covers them. SN14's three placement control bodies take
 `HFSNCTL` kinds 20–22, the same numbers in the separate control space (X01
-reserved none there); `HFSNCTL` 23 is kept free for `lz3`.
+reserved none there); `HFSNCTL` 23 is `PlacementAck` (task q15, 2026-12-22).
 
 **Record stream.** A' and B' write kinds 20 and 21 in their own origin stream
 of the closure's first member volume (lowest volume UUID), under the successor
@@ -156,6 +159,7 @@ is the installed authority hash):
 | 20 `PlacementSummary` | `Serial u64 min=1`; `Previous *Hash`; `Continuity u8 enum=1:3` (COMPLETE=1, CONTINUED=2, INCOMPLETE=3); `Predecessor *Launch`; `Started u64 min=1`; `First u64 min=1`; `Last u64`; `Sent Time`; `Domains []uuid max=16 sort`; `Buckets []PlacementBucket min=5 max=5 sort` | `Last == First + 4`; bucket IDs are exactly `First..Last`; each bucket's volumes are the authority's member volumes (zeros included); in a bucket with `Flags == 0`, every `Requests <= Identities <= sum of Requests` (a flagged bucket may break it and stays well formed); `Predecessor` present exactly for CONTINUED, and then `Previous` is present and `Predecessor.Node == Sender.Node` with a different incarnation; `Previous` absent exactly when `Serial == 1` and not CONTINUED, and otherwise (a gap detector, not an acceptance gate; see the chain-gap rule in Preferred owner) the SHA-256 of the previous summary frame (complete `HFSNCTL` bytes) of this launch, or for CONTINUED of the predecessor launch, for this closure; COMPLETE and CONTINUED need all flags zero and `First >= Started`; INCOMPLETE needs a nonzero flag or `First < Started`. Sent to the collector; the collector's own summary is built in process with `Receiver == Sender` and `Session == Sender.Incarnation`, an exception to the `Sender.Node != Receiver.Node` rule allowed only for kind 20 and never sent on a transport |
 | 21 `TransferRequest` | `Attempt uuid`; `Part u8 enum=1:4` (MANIFEST=1, IMAGE=2, TABLE=3, CHUNK=4); `Artifact string`; `Index u64`; `Count u32 min=1 max=16` | Receiver is old A, and the sender is the `Target` or `TargetPartner` launch of old A's durable `PlacementHeader` for `Attempt` (the etcd attempt value names no target); old A answers only between its phase-3 INTENT and the attempt's end; `Artifact` is empty for MANIFEST and IMAGE, and otherwise an artifact name of the image (E6 rule: 1–64 bytes of `[a-z0-9-]`) |
 | 22 `TransferChunk` | `Attempt uuid`; `Part u8 enum=1:4`; `Artifact string`; `Index u64`; `Length u64` (whole part length); `Code u16 enum=0:3` (OK=0, NOT_HELD=1, BUSY=2, CLOSED=3); `Data bytes max=4194304` | `Data` empty unless OK; CLOSED means phase 3 is not active at old A (the attempt is FINISHED or SUPERSEDED, or not yet in phase 3). Every part is cut into 4 MiB pieces. The assembled MANIFEST is a canonical kind-20 payload (no envelope or creator prefix) with the same `Attempt`; the assembled IMAGE is the complete object (envelope through CRC) whose payload hashes to its `Projection` (E6's digest D), a TABLE to the artifact's `ChunkRoot`, and a CHUNK to its table entry. Replies are idempotent |
+| 23 `PlacementAck` | `Summary Hash` | Added by task q15 (W6). From the collector to the sender of a `PlacementSummary`: the SHA-256 of the complete `HFSNCTL` frame it took from the session. It says that this launch of the collector exchanges summaries, not that the summary counted |
 
 These checks are representation only. They prove no authenticated count, no
 complete round, no receipt and no retention.

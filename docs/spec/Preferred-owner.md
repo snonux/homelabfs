@@ -35,9 +35,9 @@ Preference changes locality, never the right to originate operations.
 <!-- end of kept text -->
 
 Wired since, off by default: the request counters at frontend admission
-([W6 wiring](Preferred-owner-W6-wiring.md), task q15, slice 1). Summary
-transport, the collector, the policy and the handoff controller are still
-not wired.
+([W6 wiring](Preferred-owner-W6-wiring.md), task q15), the summary exchange,
+the collector and the policy as a proposal nobody acts on. The transfer path
+and the handoff controller are still not wired.
 
 ## Parts
 

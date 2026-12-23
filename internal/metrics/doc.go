@@ -17,7 +17,10 @@
 // conflicting replies, adds the node label and writes each family once.
 // WriteTextfile replaces the node's file atomically.
 //
-// Nothing here is wired into the daemon, the admin socket or a CLI, reads a
-// clock or takes a lock; the caller supplies snapshots and times. The encoder
+// Probe derives the local health probe's answer from an exposition.
+//
+// Nothing here reads a clock or takes a lock; the caller supplies snapshots
+// and times. internal/daemoncli wires it behind the off-by-default metrics
+// key (task p15). The encoder
 // is hand-written: client_golang stays an indirect etcd dependency.
 package metrics

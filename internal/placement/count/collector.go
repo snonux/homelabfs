@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"time"
 
@@ -78,8 +80,19 @@ type openRound struct {
 }
 
 type heldFrame struct {
-	frame []byte
-	wall  record.Time
+	sender record.UUID
+	frame  []byte
+	wall   record.Time
+}
+
+// maxHeld bounds one host's held frames: two suffice to see a duplicate.
+const maxHeld = 2
+
+// host is what a summary must come from: a node's current launch on its
+// current session.
+type host struct {
+	launch  record.Launch
+	session record.UUID
 }
 
 // Collector is the sequencer-side summary collector for one closure under
@@ -89,7 +102,7 @@ type Collector struct {
 	authority record.Hash
 	closure   record.UUID
 	members   []record.UUID
-	hosts     map[record.UUID]record.Launch
+	hosts     map[record.UUID]host
 	stored    map[record.UUID]stored
 	rounds    map[uint64]*openRound
 	newest    uint64
@@ -98,33 +111,57 @@ type Collector struct {
 }
 
 // NewCollector starts a collector. hosts are the current launches of the
-// closure's installed S, including self.
+// closure's installed S, including self. Another host's summaries are rejected
+// until SetHost names its session.
 func NewCollector(self record.Launch, authority record.Hash, closure record.UUID, members []record.UUID, hosts []record.Launch) (*Collector, error) {
 	if closure == (record.UUID{}) || len(members) == 0 || len(members) > MaxVolumes || !sortedUUIDs(members) || len(hosts) == 0 {
 		return nil, fmt.Errorf("%w: collector configuration", ErrInvalid)
 	}
 	c := &Collector{self: self, authority: authority, closure: closure, members: append([]record.UUID(nil), members...),
-		hosts: map[record.UUID]record.Launch{}, stored: map[record.UUID]stored{}, rounds: map[uint64]*openRound{}}
+		hosts: map[record.UUID]host{}, stored: map[record.UUID]stored{}, rounds: map[uint64]*openRound{}}
 	for _, h := range hosts {
 		if _, dup := c.hosts[h.Node]; dup || h.Node == (record.UUID{}) {
 			return nil, fmt.Errorf("%w: collector hosts", ErrInvalid)
 		}
-		c.hosts[h.Node] = h
+		c.hosts[h.Node] = host{launch: h}
 	}
-	if c.hosts[self.Node] != self {
+	if c.hosts[self.Node].launch != self {
 		return nil, fmt.Errorf("%w: collector is not an installed host", ErrInvalid)
 	}
+	c.hosts[self.Node] = host{self, self.Incarnation}
 	return c, nil
 }
 
-// SetLaunch installs a host's new current launch; the old launch's
-// summaries are rejected from then on.
-func (c *Collector) SetLaunch(l record.Launch) error {
-	if _, ok := c.hosts[l.Node]; !ok {
+// SetHost installs a host's current launch and session; a zero session means
+// it has none. Summaries of any other launch or session are rejected from
+// then on. One already taken stays in its round when only the session changed:
+// idle sessions expire within a round. A new launch drops it, so that round is
+// incomplete unless the host reports again.
+func (c *Collector) SetHost(l record.Launch, session record.UUID) error {
+	have, ok := c.hosts[l.Node]
+	if !ok {
 		return fmt.Errorf("%w: launch of a host outside S", ErrInvalid)
 	}
-	c.hosts[l.Node] = l
+	c.hosts[l.Node] = host{l, session}
+	if have.launch == l {
+		return nil
+	}
+	for _, r := range c.rounds {
+		if !r.closed {
+			delete(r.got, l.Node)
+		}
+	}
 	return nil
+}
+
+// Received returns the hosts with an accepted summary in the unfinished round
+// for window end last, sorted; nil when there is no such round.
+func (c *Collector) Received(last uint64) []record.UUID {
+	r := c.rounds[last]
+	if r == nil || r.closed {
+		return nil
+	}
+	return slices.SortedFunc(maps.Keys(r.got), func(x, y record.UUID) int { return bytes.Compare(x[:], y[:]) })
 }
 
 // Open opens the round for window end last once the collector's wall clock
@@ -169,7 +206,16 @@ func (c *Collector) Offer(frame []byte, wall record.Time, mono time.Duration) (V
 		if !within(wall, opens, ClockTolerance) {
 			return 0, rejected("future window %d", s.Last)
 		}
-		c.held = append(c.held, heldFrame{frame: append([]byte(nil), frame...), wall: wall})
+		held := 0
+		for _, h := range c.held {
+			if h.sender == s.Header.Sender.Node {
+				held++
+			}
+		}
+		if held >= maxHeld {
+			return 0, rejected("%d summaries already held", held)
+		}
+		c.held = append(c.held, heldFrame{sender: s.Header.Sender.Node, frame: append([]byte(nil), frame...), wall: wall})
 		return Held, nil
 	case r == nil && s.Last > c.newest:
 		return 0, rejected("future window %d", s.Last)
@@ -197,8 +243,8 @@ func (c *Collector) check(frame []byte) (Summary, error) {
 	if h.Receiver != c.self {
 		return Summary{}, rejected("not addressed to this collector")
 	}
-	if cur, ok := c.hosts[h.Sender.Node]; !ok || cur != h.Sender {
-		return Summary{}, rejected("sender is not the host's current launch")
+	if cur, ok := c.hosts[h.Sender.Node]; !ok || cur.launch != h.Sender || cur.session != h.Session {
+		return Summary{}, rejected("sender is not the host's current launch and session")
 	}
 	if err := CheckMembers(s, c.members); err != nil {
 		return Summary{}, rejected("%v", err)
