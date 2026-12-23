@@ -53,6 +53,8 @@ type Job struct {
 	// before wrote; Logged is what that round acknowledged.
 	Resume bool `json:"resume,omitempty"`
 	Logged int  `json:"logged,omitempty"`
+	// Fill: the job runs the script that fills a dataset (full.go).
+	Fill bool `json:"fill,omitempty"`
 
 	// FrameBytes and Streams size a frames job. NoSync acknowledges frames
 	// without fsync: the control, which a real cut must hurt.
@@ -81,6 +83,13 @@ func (j Job) Keys() []string {
 		keys[i] = fmt.Sprintf("%s.%d", j.Name, i)
 	}
 	return keys
+}
+
+func (j Job) script() *Script {
+	if j.Fill {
+		return NewFill(j.Seed)
+	}
+	return NewScript(j.Seed)
 }
 
 // The points each held case walks through, one per round.

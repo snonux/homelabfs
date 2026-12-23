@@ -25,9 +25,11 @@ type Acks struct {
 	// CutAsked: the cut was asked for after every job was ready. Without it
 	// the round tests nothing.
 	CutAsked bool `json:"cut_asked"`
-	// Ended is "silence" if the writer's end came after the request, else
-	// what came first.
-	Ended string `json:"ended"`
+	// Ended is EndedByCut if the machine was gone in time after the request,
+	// else what came first. EndedMS is when the writer's stream ended, if it
+	// did: the judge compares it with the moment of the cut.
+	Ended   string `json:"ended"`
+	EndedMS int64  `json:"ended_ms,omitempty"`
 	// Errors are the writer's own error lines.
 	Errors []string `json:"errors,omitempty"`
 }
@@ -81,11 +83,15 @@ type Result struct {
 	Logged int `json:"logged"`
 	At     int `json:"at"`
 	// Reused and Fallback tell how the start took the kept store.
-	Reused     bool     `json:"reused"`
-	Fallback   string   `json:"fallback,omitempty"`
-	Unverified uint64   `json:"unverified,omitempty"`
-	Tail       *Tail    `json:"tail,omitempty"`
-	Streams    []Stream `json:"streams,omitempty"`
+	Reused     bool   `json:"reused"`
+	Fallback   string `json:"fallback,omitempty"`
+	Unverified uint64 `json:"unverified,omitempty"`
+	Tail       *Tail  `json:"tail,omitempty"`
+	// Zeros: the start was refused for zeros at the journal's end, and in a
+	// copy without them everything acknowledged is there. ext4 leaves such
+	// ends; ZFS is not expected to, so the outcome stays refused.
+	Zeros   *Tail    `json:"zeros,omitempty"`
+	Streams []Stream `json:"streams,omitempty"`
 }
 
 // RoundEvidence is everything about one cut. Results is nil if Verify did not

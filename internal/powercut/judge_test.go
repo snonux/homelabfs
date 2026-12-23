@@ -20,7 +20,7 @@ func madeUp(n int, trim bool) []RoundEvidence {
 			}
 			for _, k := range j.Keys() {
 				if !j.Resume {
-					e.Acks.Count[k] = 500
+					e.Acks.Count[k] = goodCount(j)
 				}
 			}
 			if !j.Left {
@@ -33,15 +33,22 @@ func madeUp(n int, trim bool) []RoundEvidence {
 	return out
 }
 
+func goodCount(j Job) int {
+	if j.Kind == KindFrames {
+		return 100
+	}
+	return 500
+}
+
 func goodResult(j Job) Result {
 	r := Result{Job: j.Name, Outcome: OutcomeOK, Logged: 500, At: 501, Reused: j.Reuse}
 	for _, k := range j.Keys() {
 		if j.Kind != KindFrames {
 			break
 		}
-		s := Stream{Key: k, Logged: 500, Whole: 500}
+		s := Stream{Key: k, Logged: 100, Whole: 100}
 		if j.NoSync {
-			s.Whole = 300
+			s.Whole = 30
 		}
 		r.Streams = append(r.Streams, s)
 	}
@@ -93,11 +100,18 @@ func TestJudgeCuts(t *testing.T) {
 			e[2].Acks.CutAsked = false
 			result(e, 2, "rotate").Outcome = OutcomeLost
 		}, CaseRotation, Fail, "rotate"},
-		{"a synced frame is gone", 12, func(e []RoundEvidence) { result(e, 4, "tear66k").Streams[1].Whole = 499 }, CaseTear, Fail, "tear66k.1"},
+		{"a synced frame is gone", 12, func(e []RoundEvidence) { result(e, 4, "tear66k").Streams[1].Whole = 99 }, CaseTear, Fail, "tear66k.1"},
+		{"streams that were full before the cut", 12, func(e []RoundEvidence) {
+			for i := range e {
+				for k := range 4 {
+					result(e, i, "tear1m").Streams[k].Whole = 128
+				}
+			}
+		}, CaseTear, Inconclusive, "tear1m"},
 		{"bytes nobody wrote", 12, func(e []RoundEvidence) { result(e, 4, "tear4k").Streams[0].Rest = 4096 }, CaseTear, Pass, "tear4k.0"},
 		{"the control lost nothing in most rounds", 12, func(e []RoundEvidence) {
 			for i := range 6 {
-				result(e, i, "control").Streams[0].Whole = 500
+				result(e, i, "control").Streams[0].Whole = 100
 			}
 		}, "all", Inconclusive, "blunt"},
 		{"the guest did not restart", 12, func(e []RoundEvidence) {
@@ -110,6 +124,16 @@ func TestJudgeCuts(t *testing.T) {
 				e[i].Acks.Ended = "writer ended"
 			}
 		}, "all", Inconclusive, "writer ended"},
+		{"the stream ended just before the cut", 12, func(e []RoundEvidence) {
+			for i := range 6 {
+				e[i].Acks.EndedMS = 999
+			}
+		}, "all", Inconclusive, "writer ended"},
+		{"the stream ended because of the cut", 12, func(e []RoundEvidence) { e[0].Acks.EndedMS = 1001 }, "all", Pass, "12 of 12"},
+		{"zeros at the journal's end are no torn tail", 12, func(e []RoundEvidence) {
+			r := result(e, 0, "plain")
+			r.Outcome, r.Zeros = OutcomeRefused, &Tail{File: "s", At: 1, Size: 2}
+		}, CaseWrite, Fail, "zeros"},
 		{"the verifier did not finish", 12, func(e []RoundEvidence) { e[7].Results = nil }, "all", Inconclusive, "round 8"},
 		{"a job without a result", 12, func(e []RoundEvidence) { e[7].Results = e[7].Results[1:] }, "all", Inconclusive, "plain"},
 		{"a point never held", 12, func(e []RoundEvidence) {

@@ -1,10 +1,17 @@
 package powercut
 
+import (
+	"fmt"
+	"slices"
+)
+
 // Verdicts.
 const (
 	Pass         = "PASS"
 	Fail         = "FAIL"
 	Inconclusive = "INCONCLUSIVE"
+	// Counted is the verdict of a question that only counts (torn tails).
+	Counted = "COUNTED"
 )
 
 // Verdict is the judgement of one question with its reasons.
@@ -14,5 +21,291 @@ type Verdict struct {
 	Why     []string `json:"why"`
 }
 
-// JudgeCuts judges the cut rounds.
-func JudgeCuts(rounds []RoundEvidence, trim bool) []Verdict { return nil }
+// The least evidence for a PASS, fixed before any run (Power-cut.md section 4).
+const needRounds = 8
+
+// need is what one case has to show: samples, and at least each of them for
+// every point (for the tear case: for every frame size).
+type need struct {
+	name    string
+	samples int
+	points  []string
+	each    int
+}
+
+func needs(trim bool) []need {
+	n := []need{
+		{CaseWrite, 16, nil, 0},
+		{CaseCheckpoint, 8, checkpointPoints, 1},
+		{CaseRotation, 6, rotationPoints, 1},
+		{CaseStart, 6, startPoints, 1},
+		{CaseTear, 96, []string{"tear4k", "tear66k", "tear1m"}, 24},
+	}
+	if trim {
+		n = append(n, need{CaseTrim, 8, trimPoints, 1})
+	}
+	return n
+}
+
+// tally collects what the rounds say about one case.
+type tally struct {
+	samples         int
+	points          map[string]int
+	stores, reused  int
+	failures, notes []string
+}
+
+type judge struct {
+	cases map[string]*tally
+	valid int
+	// unfit names the rounds that do not count; holes names results that are
+	// missing after a cut, behind which a loss could hide.
+	unfit, holes []string
+	// frames counts the synced streams per job, torn those with half a
+	// frame; volumes and tails do the same for volume jobs.
+	frames, torn   map[string]int
+	order          []string
+	volumes, tails int
+	tailNotes      []string
+}
+
+// JudgeCuts judges the cut rounds: one verdict per case, the count of torn
+// tails and the verdict on all. A loss fails in every round, also in one that
+// counts for nothing else. Rounds of several windows may be judged together.
+func JudgeCuts(rounds []RoundEvidence, trim bool) []Verdict {
+	j := &judge{cases: map[string]*tally{}, frames: map[string]int{}, torn: map[string]int{}}
+	for _, e := range rounds {
+		trim = trim || slices.ContainsFunc(e.Round.Jobs, func(x Job) bool { return x.Trim })
+		j.round(e)
+	}
+	var out []Verdict
+	all := Verdict{Name: "all", Verdict: Pass, Why: slices.Concat(j.unfit, j.holes)}
+	if j.valid < needRounds || len(j.holes) > 0 {
+		all.Verdict = Inconclusive
+	}
+	all.Why = append(all.Why, fmt.Sprintf("%d of %d rounds count, %d needed", j.valid, len(rounds), needRounds))
+	for _, n := range needs(trim) {
+		v := j.verdict(n)
+		out = append(out, v)
+		if v.Verdict == Fail || v.Verdict == Inconclusive && all.Verdict == Pass {
+			all.Verdict = v.Verdict
+		}
+		if v.Verdict != Pass {
+			all.Why = append(all.Why, n.name+" is "+v.Verdict)
+		}
+	}
+	return append(out, j.tornTails(), all)
+}
+
+func (j *judge) of(name string) *tally {
+	t := j.cases[name]
+	if t == nil {
+		t = &tally{points: map[string]int{}}
+		j.cases[name] = t
+	}
+	return t
+}
+
+// round adds one round: its losses always, its samples only if it is fit.
+func (j *judge) round(e RoundEvidence) {
+	fit := true
+	if why := unfit(e); why != "" {
+		fit = false
+		j.unfit = append(j.unfit, fmt.Sprintf("round %d does not count: %s", e.Round.Number, why))
+	} else {
+		j.valid++
+	}
+	for _, job := range e.Round.Jobs {
+		if job.Left {
+			continue
+		}
+		i := slices.IndexFunc(e.Results, func(r Result) bool { return r.Job == job.Name })
+		if i < 0 {
+			j.holes = append(j.holes, fmt.Sprintf("round %d has no result for %s", e.Round.Number, job.Name))
+			continue
+		}
+		if job.Kind == KindFrames {
+			j.addFrames(e, job, e.Results[i], fit)
+		} else {
+			j.addVolume(e, job, e.Results[i], fit)
+		}
+	}
+}
+
+// unfit says why a round tests nothing ("" if it does).
+func unfit(e RoundEvidence) string {
+	a, c := e.Acks, e.Cut
+	switch {
+	case a == nil:
+		return "no log of the acknowledgements"
+	case len(a.Errors) > 0:
+		return "the writer reported " + a.Errors[0]
+	case !a.CutAsked:
+		return "the jobs were not ready before the cut"
+	case a.Ended != EndedByCut:
+		return a.Ended + " before the cut"
+	case c == nil:
+		return "no record of the cut"
+	case a.EndedMS != 0 && a.EndedMS < c.AskedMS:
+		return "the writer ended before the cut"
+	case c.BootBefore == "" || c.BootAfter == "" || c.BootBefore == c.BootAfter:
+		return "the boot identity did not change"
+	}
+	for _, job := range e.Round.Jobs {
+		if !job.NoSync {
+			continue
+		}
+		for _, r := range e.Results {
+			if r.Job == job.Name && slices.ContainsFunc(r.Streams, func(s Stream) bool { return s.Whole < a.Count[s.Key] }) {
+				return ""
+			}
+		}
+	}
+	return "blunt: the control without fsync lost nothing"
+}
+
+// logged is what the recorder logged for a key. Its log decides, not the
+// number that the verifier was given; without a log the latter is all there is.
+func logged(e RoundEvidence, job Job, key string, given int) int {
+	switch {
+	case job.Resume:
+		return job.Logged
+	case e.Acks == nil:
+		return given
+	}
+	return e.Acks.Count[key]
+}
+
+func (j *judge) addVolume(e RoundEvidence, job Job, r Result, fit bool) {
+	t := j.of(job.Case)
+	want := logged(e, job, job.Name, r.Logged)
+	at := fmt.Sprintf("round %d %s", e.Round.Number, job.Name)
+	whole := r.Outcome == OutcomeOK || r.Outcome == OutcomeTorn && r.Tail != nil
+	if !whole || r.At < want || r.At > want+Window {
+		text := fmt.Sprintf("%s: outcome %q, state after %d operations, %d acknowledged", at, r.Outcome, r.At, want)
+		if r.Logged != want {
+			text += fmt.Sprintf(" (the verifier was given %d)", r.Logged)
+		}
+		if r.Zeros != nil {
+			text += fmt.Sprintf(" (zeros from %d to %d, everything acknowledged is in front of them)", r.Zeros.At, r.Zeros.Size)
+		}
+		t.failures = append(t.failures, text+": "+r.Error)
+		return
+	}
+	j.volumes++
+	if r.Outcome == OutcomeTorn {
+		j.tails++
+		j.tailNotes = append(j.tailNotes, fmt.Sprintf("%s: %s whole up to %d of %d bytes", at, r.Tail.File, r.Tail.At, r.Tail.Size))
+	}
+	if r.Unverified > 0 {
+		t.notes = append(t.notes, fmt.Sprintf("%s: %d blocks accepted by the redo merge rule", at, r.Unverified))
+	}
+	if r.Fallback != "" {
+		t.notes = append(t.notes, fmt.Sprintf("%s: rebuilt, not reused: %s", at, r.Fallback))
+	}
+	if !fit || !e.held(job) || !job.Resume && want < job.MinAcks {
+		return
+	}
+	t.samples++
+	t.points[job.Point]++
+	// A start refused for half a frame says nothing about the kept store.
+	if job.Reuse && r.Outcome == OutcomeOK {
+		t.stores++
+		if r.Reused {
+			t.reused++
+		}
+	}
+}
+
+// held reports whether the job stood at its point when the cut was asked for;
+// a job without a point always counts as held.
+func (e RoundEvidence) held(job Job) bool {
+	if job.Point == "" {
+		return true
+	}
+	if e.Acks == nil {
+		return false
+	}
+	_, ok := e.Acks.Held[job.Name]
+	return ok
+}
+
+func (j *judge) addFrames(e RoundEvidence, job Job, r Result, fit bool) {
+	if job.NoSync {
+		return
+	}
+	t := j.of(job.Case)
+	if !slices.Contains(j.order, job.Name) {
+		j.order = append(j.order, job.Name)
+	}
+	for _, key := range job.Keys() {
+		at := fmt.Sprintf("round %d %s", e.Round.Number, key)
+		i := slices.IndexFunc(r.Streams, func(s Stream) bool { return s.Key == key })
+		if i < 0 {
+			j.holes = append(j.holes, at+" has no result")
+			continue
+		}
+		s := r.Streams[i]
+		want := logged(e, job, key, s.Logged)
+		if s.Whole < want {
+			t.failures = append(t.failures, fmt.Sprintf("%s: %d whole frames, %d acknowledged", at, s.Whole, want))
+			continue
+		}
+		if s.Holed() {
+			t.notes = append(t.notes, fmt.Sprintf("%s: %d bytes after frame %d that are no beginning of the next", at, s.Rest, s.Whole))
+		}
+		full := (s.Whole+1)*job.FrameBytes > maxStreamBytes
+		if full {
+			t.notes = append(t.notes, at+": full before the cut, so no write was cut")
+		}
+		if !fit || full || want < job.MinAcks {
+			continue
+		}
+		t.samples++
+		t.points[job.Name]++
+		j.frames[job.Name]++
+		if s.Torn() {
+			j.torn[job.Name]++
+			j.tailNotes = append(j.tailNotes, fmt.Sprintf("%s: %d of %d bytes of a frame", at, s.Rest, job.FrameBytes))
+		}
+	}
+}
+
+func (j *judge) verdict(n need) Verdict {
+	t := j.of(n.name)
+	v := Verdict{Name: n.name, Verdict: Pass, Why: slices.Concat(t.failures, t.notes)}
+	lack := func(format string, args ...any) {
+		v.Verdict = Inconclusive
+		v.Why = append(v.Why, fmt.Sprintf(format, args...))
+	}
+	v.Why = append(v.Why, fmt.Sprintf("%d samples, %d needed", t.samples, n.samples))
+	if t.samples < n.samples {
+		v.Verdict = Inconclusive
+	}
+	for _, p := range n.points {
+		if t.points[p] < n.each {
+			lack("%s: %d samples, %d needed", p, t.points[p], n.each)
+		}
+	}
+	// Without Trim a start rebuilds when a block was rewritten after the last
+	// checkpoint, which is common; a quarter shows that the kept store was
+	// tested as well.
+	if t.stores > 0 && 4*t.reused < t.stores {
+		lack("only %d of %d kept stores were reused", t.reused, t.stores)
+	}
+	if len(t.failures) > 0 {
+		v.Verdict = Fail
+	}
+	return v
+}
+
+// tornTails counts for task 9c5; it judges nothing.
+func (j *judge) tornTails() Verdict {
+	v := Verdict{Name: "torn tails", Verdict: Counted}
+	for _, name := range j.order {
+		v.Why = append(v.Why, fmt.Sprintf("%s: %d of %d streams end in half a frame", name, j.torn[name], j.frames[name]))
+	}
+	v.Why = append(v.Why, fmt.Sprintf("volumes: %d of %d starts were refused for half a frame", j.tails, j.volumes))
+	v.Why = append(v.Why, j.tailNotes...)
+	return v
+}
