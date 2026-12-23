@@ -254,7 +254,7 @@ default": fail closed, smallest scope, feature deferred):
   refused without a `Planner` (G-09); a message to the local launch is
   refused (an O = A loopback is no transport session); RequestReply and
   ReadReply go to `Observe` (nil drops them); CANCEL and barriers close the
-  session (not routed); the inbox holds 1024 messages, and a full inbox
+  session (not routed; CANCEL is with `all_origin_client_io`); the inbox holds 1024 messages, and a full inbox
   refuses the envelope (`BUSY`) and closes its session. A three-node test
   (4 seeds) carries every message of C's create to publication and C's read
   through the carrier. `daemoncli` constructed no carrier until task 435.
@@ -362,7 +362,8 @@ Not in this slice: a real committed store and trust delegate (the serve
 path runs on an empty baseline and refuses every phase but `Baseline`), a
 keepalive for idle normal sessions (reconnect only), reconciliation of
 incarnations and of the peer's unresolved grants and retained acceptances,
-CANCEL and BARRIER routing in the node, an O = A loopback, replacing an
+BARRIER routing in the node (CANCEL is routed only with
+`all_origin_client_io`), an O = A loopback, replacing an
 installed authority (R17/R19), G-13 option (b), the G-09 request mapping,
 and the adapter's fidelity gaps (handle reads, READDIR
 `DirectoryRevision` and directory `Attr`), which are carried: the wiring
@@ -397,7 +398,10 @@ gate stays beside a READY session.
    names; a session with another is refused, and so is one below the promise
    floor, which `Negotiate` reads again.
 3. *Nothing in doubt at O.* Each operation is `Replied`, or A denied it before
-   any grant. Each barrier is attested or refused.
+   any grant. Each barrier is attested or refused. With `all_origin_client_io`
+   an operation in doubt is no hindrance: once the session is READY, O sends its
+   own durable frames again and cancels a REQUEST without a grant (`origin.Resume`;
+   [design](../../design/Core-client-io.md), "A holder that stops, goes away or is slow").
 4. *Everything acknowledged is still there.* The `Selected` cut in M's manifest
    is the newest slot O replied for, or a later one of the same sequencer.
 5. *The ended session is the only reason.* A revocation or an uncertain sync is
@@ -407,10 +411,10 @@ The origin then keeps its claims and its journal position and takes messages of
 the new session only. If 3 fails, it stays gated; if 4 fails, for good.
 
 **What must not:** a new launch of O, A or B; another authority; a released role;
-an uncertain sync; an operation in doubt. The last could be resumed after exact
-ledger reconciliation ([part 3](03-claims-recovery-async-obligations.md)), which does not
-exist: a frame or message lost with the socket is not sent again, and A's one
-outstanding slot may hold the operation.
+an uncertain sync; without `all_origin_client_io` also an operation in doubt: then
+a frame or message lost with the socket is not sent again, and A's one outstanding
+slot may hold the operation. Another launch would need the exact ledger
+reconciliation of [part 3](03-claims-recovery-async-obligations.md), which does not exist.
 
 **A keepalive only hides this.** A pause longer than the timeout and a lost
 connection still end a session, so the return is needed with it too. It would
@@ -432,14 +436,16 @@ operations cannot finish in a daemon today.
 
 **Still open, required before any use:**
 
-- *A without B.* Without `all_origin_readiness` A is not READY while it has no
-  session with B, also in the tick after an idle timeout. It then closes C's
-  session on C's REQUEST, and C stays gated with that operation in doubt. This is
-  easy to hit: after a quiet time both sessions expire almost together, and a write
-  from C as soon as C is READY again can come before B's session is back. With
-  the key A does not depend on B (`dependenciesLocked`); not tested here.
-- *An operation in doubt* blocks its caller without a bound, and its origin until
-  an install. In a daemon only a restart under a new authority is an install.
+- *A without B.* Without `all_origin_readiness` and `all_origin_client_io` A is not
+  READY while it has no session with B, also in the tick after an idle timeout. It
+  then closes C's session on C's REQUEST, and C stays gated with that operation in
+  doubt. This is easy to hit: after a quiet time both sessions expire almost
+  together, and a write from C as soon as C is READY again can come before B's
+  session is back. With the second key A serves C without B
+  (`daemoncli/clientio_test.go`, `TestClientIOWithoutB`).
+- *An operation in doubt*, without `all_origin_client_io`, blocks its caller without
+  a bound, and its origin until an install. In a daemon only a restart under a new
+  authority is an install.
 - Restarts (RC/W), and the keepalive.
 
 ### 4r3 acceptance through the node wiring (R20)

@@ -259,7 +259,7 @@ func (m *model) run() {
 			ops := m.script(node, read)
 			done.Go(func() {
 				for i, op := range ops {
-					if node == m.holder && m.gone.Load() || i >= modelScript &&m.isHit() {
+					if node == m.holder && m.gone.Load() || i >= modelScript && m.isHit() {
 						return
 					}
 					if m.issue(op); op.result.Code == fsapi.Unavailable {
@@ -337,7 +337,7 @@ func (m *model) ledger() (slot map[string]uint64, states [2][]string) {
 	return slot, states
 }
 
-type modelTally struct{ runs, ok,doubt, applied, refused, reads atomic.Int64 }
+type modelTally struct{ runs, ok, doubt, applied, refused, reads atomic.Int64 }
 
 // judge wants for every answer: a success is in the ledger, in a slot after
 // everything known when the command was given; "not done" is not in it; a read
