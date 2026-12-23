@@ -11,8 +11,8 @@
 
 2026-12-23. [Part 2 of the second gb5 review](https://github.com/snonux/homelabfs/blob/gb5-review-2/REVIEW-gb5-2.md)
 is worked in. Steps 1 to 6 below may be built; **step 8, the first real trim, is
-blocked** until the rules are in the code. Their simulation exists and passes. The
-rest of the code so far is a red test, `TestQuietReplicaKeepsConfirming`.
+blocked** until the rules are in the code. Their simulation exists and passes. sc5 is
+built on `sc5-quiet-receiver`, not reviewed yet.
 
 ## What hb5 delivers
 
@@ -330,7 +330,7 @@ stream.
 
 **Bound.** At most 1/8 + 1/32 = 5/32 of a stream is ever checkpoints; 27/32 stays for
 own writes. By default the loan is 131,072 checkpoints: with two foreign streams at
-one per second each, about 18 hours instead of less than 5 minutes (calculated). Each
+one per second each, about 20 hours with the budgets instead of less than 5 minutes (calculated). Each
 frame is a file, and every open and every reopen after a trim reads them all. So the
 loan starts small and is raised only after the time to open was measured.
 
@@ -348,13 +348,12 @@ A writes on, and B, which only receives, loses power again and again. Then:
 4. when C is back, a checkpoint that a trim waits for is written although the loan
    is used up (ib5), the trim runs, and the loan comes back.
 
-The red test covers 1 to 3 with 32 instances of 16 frames. A throwaway version of the
-rule passes it. Without the bound, or with the excess counted in memory only, the test
-fails. Point 4 needs the three-node model and comes with the code.
-
-Two tests describe today's limit and must use up the loan first:
-`TestCheckpointBudgetBlocksUntilRollover` and
-`TestBlockedCheckpointWrittenAfterOwnRollover`.
+**Built** as proposed on `sc5-quiet-receiver`, with a test for each of the four points.
+Its three-node model added one condition: a trim takes sealed instances only, so the
+loan must be larger than what the last two instances can borrow. That needs 56
+instances; the default is 1024. A used-up loan has a price: about 150,000 files that
+every start reads, and that a peer gets before the next frame of this node (about 10
+minutes, calculated).
 
 **Rejected.** *Sealing an instance early* uses up the 1024 instances, 512 frames
 each. *No budget* lets checkpoints fill the stream: the test then ends in
