@@ -11,6 +11,7 @@ import (
 	"path"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 type reservation struct {
@@ -19,6 +20,10 @@ type reservation struct {
 	Operation string `json:"operation_uuid"`
 	Object    idWire `json:"object_id"`
 }
+
+// allocationTemp is where Allocate spools; a power cut can leave one beside no
+// allocation.json. The next Allocate of the operation replaces it.
+const allocationTemp = "allocation.json.tmp"
 
 // Allocate durably reserves a fresh random UUIDv4 for an operation. Reservations
 // survive crashes and are checked alongside retained object identities and
@@ -91,7 +96,7 @@ func (s *Store) Allocate(ctx context.Context, operation fsapi.UUID) (fsapi.Objec
 		if e != nil {
 			return fsapi.ObjectID{}, e
 		}
-		if e = writeExclusive(ctx, s.data, dir+"/allocation.json", raw); e != nil {
+		if e = vfs.PublishFile(ctx, s.data, dir+"/"+allocationTemp, dir+"/allocation.json", raw, nil); e != nil {
 			return fsapi.ObjectID{}, e
 		}
 		return id, nil
@@ -115,11 +120,15 @@ func (s *Store) reservations(ctx context.Context) (map[fsapi.UUID]fsapi.ObjectID
 		if errors.Is(e, fs.ErrNotExist) {
 			continue
 		}
-		if e != nil {
-			return nil, e
-		}
 		var r reservation
-		if e = strictJSON(raw, &r); e != nil {
+		if e == nil {
+			e = strictJSON(raw, &r)
+		}
+		if errors.Is(e, fsapi.Invalid) {
+			return nil, fmt.Errorf("reservation %s is unfinished or damaged; the object ID it held is unknown, so it is not made again: "+
+				"if the operation %s was never confirmed, move the directory staging/%s away and keep it; else restore the file from a snapshot: %w", p, d.Name, d.Name, e)
+		}
+		if e != nil {
 			return nil, e
 		}
 		op, e := fsapi.ParseUUID(r.Operation)

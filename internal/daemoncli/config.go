@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/vfs"
 	"golang.org/x/sys/unix"
 )
 
@@ -342,26 +344,25 @@ func jsonFields(dest any) ([]string, error) {
 	}
 }
 
-func writeNewJSON(name string, value any) error {
+// writeNewJSON writes value as the new private file name, durably. The file never
+// shows unfinished: it is written under name.tmp and renamed. An existing one is
+// refused and kept; name's directory has one writer.
+func writeNewJSON(ctx context.Context, name string, value any) error {
 	raw, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if _, err := os.Lstat(name); err == nil {
+		return fmt.Errorf("write %s: %w", name, fs.ErrExist)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	dir, err := vfs.NewOS(ctx, filepath.Dir(name))
 	if err != nil {
 		return err
 	}
-	defer func() { _ = f.Close() }()
-	if _, err := f.Write(append(raw, '\n')); err != nil {
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return syncDir(filepath.Dir(name))
+	base := filepath.Base(name)
+	return errors.Join(vfs.PublishFile(ctx, dir, base+".tmp", base, append(raw, '\n'), nil), dir.Close())
 }
 
 func syncDir(name string) error {

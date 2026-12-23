@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -21,6 +22,7 @@ import (
 	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/initleft"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/storage"
@@ -29,6 +31,8 @@ import (
 )
 
 const profile = "homelabfs-nfs1-dev-disposable-v1"
+
+const manifestName = "volume.json"
 
 // DefaultLimits returns today's disposable validation budget (as
 // internal/daemoncli): 4 MiB of logical data and 64 KiB per I/O. The NFS
@@ -93,6 +97,10 @@ func Init(ctx context.Context, dir string, rootMode uint16) error {
 	}
 	for _, name := range []string{dir, filepath.Join(dir, "source"), filepath.Join(dir, "reservations"), filepath.Join(dir, "workspaces")} {
 		if err := mkPrivate(name); err != nil {
+			if name == dir && errors.Is(err, fs.ErrExist) {
+				_, state := readManifest(dir)
+				err = errors.Join(err, state)
+			}
 			return err
 		}
 	}
@@ -108,13 +116,13 @@ func Init(ctx context.Context, dir string, rootMode uint16) error {
 	if err != nil {
 		return err
 	}
-	// The manifest is published last, after the genesis record is durable.
-	f, err := os.OpenFile(filepath.Join(dir, "volume.json"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	// The manifest is published last, after the genesis record is durable, and
+	// never shows unfinished.
+	root, err := vfs.NewOS(ctx, dir)
 	if err != nil {
 		return err
 	}
-	_, werr := f.Write(raw)
-	if err := errors.Join(werr, f.Sync(), f.Close()); err != nil {
+	if err := errors.Join(vfs.PublishFile(ctx, root, manifestName+".tmp", manifestName, raw, nil), root.Close()); err != nil {
 		return err
 	}
 	// The volume's own directory holds the entries of the manifest and of
@@ -300,18 +308,43 @@ func (v *Volume) keepWorkspace(dir string, c *fsservice.Config, base *string) {
 
 func readManifest(dir string) (manifest, error) {
 	var m manifest
-	raw, err := os.ReadFile(filepath.Join(dir, "volume.json"))
+	if _, err := os.Stat(dir); err != nil {
+		return m, err
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, manifestName))
+	if errors.Is(err, fs.ErrNotExist) || err == nil && vfs.UnfinishedJSON(raw) {
+		return m, unfinished(dir, err)
+	}
 	if err != nil {
 		return m, err
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	return m, dec.Decode(&m)
+	if err := dec.Decode(&m); err != nil {
+		return m, fmt.Errorf("nfsdev: %s: %w", filepath.Join(dir, manifestName), err)
+	}
+	return m, nil
+}
+
+// unfinished says what to do about a volume.json that is missing (cause) or ends
+// early. Nothing replaces it: its random identities are the only key to the
+// journal. Removing the directory is advised only if it provably holds nothing
+// but what init makes.
+func unfinished(dir string, cause error) error {
+	if cause == nil {
+		cause = io.ErrUnexpectedEOF
+	}
+	name := filepath.Join(dir, manifestName)
+	unused := []string{filepath.Join(dir, "workspaces"), filepath.Join(dir, "reservations")}
+	if doubt := initleft.VolumeDoubt(dir, manifestName, filepath.Join(dir, "source"), unused); doubt != "" {
+		return fmt.Errorf("nfsdev: %s is unfinished or missing, and %s, so %s: %w", name, doubt, initleft.Keep, cause)
+	}
+	return fmt.Errorf("nfsdev: %s is unfinished or missing, and the directory holds only what an interrupted init leaves, no data: if no init runs now, remove the directory %s and run init again: %w", name, dir, cause)
 }
 
 // lockVolume takes the exclusive per-volume lock; v.Close releases it.
 func (v *Volume) lockVolume(dir string) error {
-	fd, err := unix.Open(filepath.Join(dir, "volume.json"), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	fd, err := unix.Open(filepath.Join(dir, manifestName), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return err
 	}

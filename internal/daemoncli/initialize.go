@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/initleft"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/storage"
@@ -34,7 +36,7 @@ func initNode(ctx context.Context, dir string) (nodeIdentity, error) {
 	if err := createPrivate(dir); err != nil {
 		return n, err
 	}
-	return n, writeNewJSON(filepath.Join(dir, "node.json"), n)
+	return n, writeNewJSON(ctx, filepath.Join(dir, "node.json"), n)
 }
 
 func initVolume(ctx context.Context, c Config) (volumeIdentity, error) {
@@ -59,6 +61,12 @@ func initVolume(ctx context.Context, c Config) (volumeIdentity, error) {
 		return v, err
 	}
 	if err := createPrivate(c.VolumeDir); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			var old volumeIdentity
+			if state := readJSON(filepath.Join(c.VolumeDir, "volume.json"), &old); state != nil {
+				err = errors.Join(err, unfinishedVolume(c, state))
+			}
+		}
 		return v, err
 	}
 	for _, name := range volumePaths(c) {
@@ -76,7 +84,7 @@ func initVolume(ctx context.Context, c Config) (volumeIdentity, error) {
 	}
 	// Publish the manifest only after the complete genesis is locally durable.
 	// An interrupted attempt remains preserved and cannot be reinitialized.
-	return v, writeNewJSON(filepath.Join(c.VolumeDir, "volume.json"), v)
+	return v, writeNewJSON(ctx, filepath.Join(c.VolumeDir, "volume.json"), v)
 }
 
 func checkNode(c Config) error {
@@ -85,7 +93,7 @@ func checkNode(c Config) error {
 	}
 	var n nodeIdentity
 	if err := readJSON(filepath.Join(c.ControlDir, "node.json"), &n); err != nil {
-		return err
+		return unfinishedNode(c, err)
 	}
 	if n.FormatVersion != formatVersion || n.NodeID != c.NodeID {
 		return fmt.Errorf("node identity or format mismatch")
@@ -104,13 +112,55 @@ func inspectVolume(c Config) (volumeIdentity, error) {
 		}
 	}
 	if err := readJSON(filepath.Join(c.VolumeDir, "volume.json"), &v); err != nil {
-		return v, err
+		return v, unfinishedVolume(c, err)
 	}
 	if v.FormatVersion != formatVersion || v.Profile != validationName || v.NodeID != c.NodeID || v.VolumeID != c.VolumeID {
 		return v, fmt.Errorf("volume identity, profile or format mismatch")
 	}
 	_, err := serviceConfig(v)
 	return v, err
+}
+
+// unfinished tells whether the JSON file name is missing or ends early, which is
+// how an interrupted init of an older version left it. cause is the error of
+// reading it.
+func unfinished(name string, cause error) bool {
+	if errors.Is(cause, fs.ErrNotExist) {
+		return true
+	}
+	raw, err := os.ReadFile(name)
+	return err == nil && vfs.UnfinishedJSON(raw)
+}
+
+// unfinishedNode says what to do about an unfinished node.json. Nothing makes
+// it again by itself: a new node-init is another node.
+func unfinishedNode(c Config, cause error) error {
+	name := filepath.Join(c.ControlDir, "node.json")
+	if !unfinished(name, cause) {
+		return fmt.Errorf("%s: %w", name, cause)
+	}
+	if doubt := initleft.Doubt(c.ControlDir, "node.json"); doubt != "" {
+		return fmt.Errorf("%s is unfinished or missing: %w; %s, so %s; a new node-init would give the node another identity", name, cause, doubt, initleft.Keep)
+	}
+	return fmt.Errorf("%s is unfinished or missing: %w; if this node ran before, restore the file from a snapshot, because a new node-init gives the node another identity; "+
+		"if node-init was interrupted and the node never ran, remove the directory %s and run node-init again",
+		name, cause, c.ControlDir)
+}
+
+// unfinishedVolume says what to do about an unfinished volume.json.
+// Nothing replaces it: its random identities are the only key to the journal.
+// Removing the directory is advised only if it provably holds nothing but what
+// volume-init makes.
+func unfinishedVolume(c Config, cause error) error {
+	name := filepath.Join(c.VolumeDir, "volume.json")
+	if !unfinished(name, cause) {
+		return fmt.Errorf("%s: %w", name, cause)
+	}
+	if doubt := initleft.VolumeDoubt(c.VolumeDir, "volume.json", sourcePath(c), volumePaths(c)[1:]); doubt != "" {
+		return fmt.Errorf("%s is unfinished or missing: %w; %s, so %s", name, cause, doubt, initleft.Keep)
+	}
+	return fmt.Errorf("%s is unfinished or missing: %w; the directory holds only what an interrupted volume-init leaves, no data: "+
+		"if no volume-init runs now, remove the directory %s and run volume-init again", name, cause, c.VolumeDir)
 }
 
 func createPrivate(name string) error {
