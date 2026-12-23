@@ -111,7 +111,7 @@ start_log() {
 	at=$(($(wc -c <"$E/driver.log") + 1))
 	(
 		trap '' INT TERM HUP
-		exec tail -c "+$at" -s 0.2 -f --pid=$$ "$E/driver.log" 2>/dev/null 8>&- 9>&-
+		exec tail -c "+$at" -s 0.2 -f --pid=$$ "$E/driver.log" 2>/dev/null 8>&- {LOCK_FD}>&-
 	) &
 	TAIL=$!
 	exec >>"$E/driver.log" 2>&1

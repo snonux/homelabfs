@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # fence-owed.sh (task 7b5): which run may have left Rocky down. Sourced by
-# fence-window.sh, and so by every driver that sources that (o55's
-# power-cut-window.sh, qc5's guest-vm-window.sh); it is the one place for this. A driver that brings its
+# fence-window.sh and nfs7-window.sh, and so by every driver that sources one
+# of them (o55's power-cut-window.sh, qc5's guest-vm-window.sh, guestgate.sh);
+# it is the one place for this, and for the lock (vc5). A driver that brings its
 # own kind of run adds it to RUN_NAME and names its script tools/lab/KIND-window.sh.
 #
 # Rule: "nothing owed" is printed only when everything that could say otherwise
@@ -10,15 +11,23 @@
 # missing, damaged or older than its journal or than the lock counts as owing.
 #
 # The caller sets REPO, E (this run's folder, or empty), SELF (the same, once the
-# run is known), FRUN, ACTION and APPLY, and has say and stamp. `plan` must write
-# the first line of the state (note_plan), the driver note_lock after its last
-# refusal and note_lock end at its end.
+# run is known), FRUN, ACTION and APPLY, and has say, die and stamp. `plan` must
+# write the first line of the state (note_plan), the driver note_lock after its
+# last refusal and note_lock end at its end.
+#
+# The lock is the one of every driver that changes the lab (task vc5): an NFS7
+# window (nfs7-window.sh), a guest gate (guestgate.sh), a fence run and a power
+# cut run keep each other out: a second one is refused at once. Read-only
+# actions and NFS7 dry runs take none. A step that only undoes or finishes is
+# never refused because the file cannot be written. An NFS7 window or a guest gate
+# names itself in the file (its run is OTHER_RUN), but owes no finish here.
 
 LOCK=$HOME/.hfs-fence.lock # one driver per workstation user, whatever the run or checkout
 # shellcheck disable=SC2088 # written into the evidence as it is
 TILDE='~/'
 RUN_NAME='(fence|power-cut|guest-vm)-([0-9]{8})-r([0-9]{1,2})'
-LOCK_LINE="^(pid [0-9]+, ($RUN_NAME) ([a-z-]+)( \(dry run\))? since [^ ]+|owes a finish: (\?|$RUN_NAME))(, owes nothing)?, log (/.+)/driver\.log\$"
+OTHER_RUN='nfs7-[0-9]{8}-r[0-9]{1,3}' # no group: LOCK_LINE's groups keep their numbers
+LOCK_LINE="^(pid [0-9]+, ($RUN_NAME|$OTHER_RUN) ([A-Za-z0-9-]+)( \(dry run\))? since [^ ]+|owes a finish: (\?|$RUN_NAME))(, owes nothing)?, log (/.+)/[A-Za-z0-9.-]+\$"
 SINCE=''
 
 # plan_lines DIR: its plan.sha256sums with the home directory for ~.
@@ -27,8 +36,9 @@ plan_lines() {
 	while IFS= read -r l; do printf '%s\n' "${l/"  $TILDE"/"  $HOME/"}"; done <"$1/plan.sha256sums"
 }
 # lock_read: "RUN <tab> KIND <tab> DIR" for each line of the lock file. KIND:
-# nothing (that run ended and owed nothing), window (its window had begun), step,
-# or unread for a line, or an empty file, that names no folder.
+# nothing (that run ended and owed nothing, or it is an NFS7 window or a guest
+# gate), window (its window had begun), step, or unread for a line, or an empty
+# file, that names no folder.
 lock_read() {
 	local l kind n=0
 	[ -e "$LOCK" ] || [ -L "$LOCK" ] || return 0
@@ -39,6 +49,7 @@ lock_read() {
 			if [[ $l =~ $LOCK_LINE ]]; then
 				case "${BASH_REMATCH[6]}${BASH_REMATCH[7]}" in '' | window | finish | close-by-hand) kind=window ;; *) kind=step ;; esac
 				[ -z "${BASH_REMATCH[12]}" ] || kind=nothing
+				[[ ${BASH_REMATCH[2]} != nfs7-* ]] || kind=nothing
 				printf '%s\t%s\t%s\n' "${BASH_REMATCH[2]}${BASH_REMATCH[8]}" "$kind" "${BASH_REMATCH[13]}"
 			else
 				printf '?\tunread\t%s\n' "$l"
@@ -158,8 +169,8 @@ fence_owed() {
 	list=$(owing)
 	if [ -e "$LOCK" ] && ! flock -s -n "$LOCK" true; then
 		live=1
-		log=$(lock_read | awk -F '\t' '$2 != "unread" {print $3; exit}')
-		say "A DRIVER LIVES ($(head -n 1 "$LOCK" | tr '\0' '?')). Start nothing. Follow it to its RESULT line${log:+: tail -F $log/driver.log}"
+		log=$(head -n 1 "$LOCK" | tr '\0' '?' | sed -n 's/^pid .*, log \(\/.*\)$/\1/p') # its own line (vc5)
+		say "A DRIVER LIVES ($(head -n 1 "$LOCK" | tr '\0' '?')). Start nothing. Follow it to its RESULT line${log:+: tail -F $log}"
 	fi
 	[ -z "$list" ] || say "$list"
 	closed_runs
@@ -173,16 +184,18 @@ fence_owed() {
 note_plan() { echo "$(date +%s) plan passed" >"$E/state"; }
 # take_lock: the kernel drops the lock with the last process that holds it, so
 # a dead driver leaves none; a remote call of a killed driver holds it until
-# that call ends.
+# that call ends. It is on a descriptor of its own (LOCK_FD, 10 or more), so a
+# driver's fd 9 stays the driver's (vc5).
 take_lock() {
 	[ -e "$LOCK" ] || echo 'no run yet' >>"$LOCK" # an empty file is a damaged one
-	exec 9<>"$LOCK" || die "cannot open $LOCK"
-	flock -n 9 || die "another driver holds $LOCK: $(cat "$LOCK"). Start nothing. Look at it first (ps -p PID; tail -F its driver.log). If that pid is gone, its last call or its finish still goes on: follow the log to its end, then look again"
+	exec {LOCK_FD}<>"$LOCK" || die "cannot open $LOCK"
+	flock -n "$LOCK_FD" || die "another driver holds $LOCK: $(cat "$LOCK"). Start nothing. Look at it first (ps -p PID; tail -F its log). If that pid is gone, its last call or its finish still goes on: follow the log to its end, then look again"
 }
 # note_lock [end]: only a driver that was not refused writes its name into the
 # lock. Every run that owes stays named, and so does what could not be read or
 # found: its folder may go away, or was away already. At the end of a run that
-# owes nothing any more the line says so: then its folder may go.
+# owes nothing any more the line says so: then its folder may go. LOCK_LOG: the
+# log to follow, if not $E/driver.log (an NFS7 window's step log).
 note_lock() {
 	local keep dry='' ended='' run kind d
 	keep=$({
@@ -200,5 +213,5 @@ note_lock() {
 	SINCE=${SINCE:-$(stamp)}
 	[ "$APPLY" = 1 ] || [ "$ACTION" = facts ] || dry=' (dry run)'
 	if [ "${1-}" = end ] && [[ $(debt_of "$E") =~ ^(done|closed)$ ]]; then ended=', owes nothing'; fi
-	printf '%s\n' "pid $$, $FRUN $ACTION$dry since $SINCE$ended, log $E/driver.log" ${keep:+"$keep"} >"$LOCK" && sync "$LOCK"
+	printf '%s\n' "pid $$, $FRUN $ACTION$dry since $SINCE$ended, log ${LOCK_LOG:-$E/driver.log}" ${keep:+"$keep"} >"$LOCK" && sync "$LOCK"
 }

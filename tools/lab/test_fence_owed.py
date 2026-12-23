@@ -2,8 +2,11 @@
 (task 7b5, review round 5: W1, W2, X1 to X5, Y1 to Y3). The reviewer's steps are
 those of repro_7b5_9.py and repro_7b5_10.py on the review branch.
 """
+import fcntl
 import shutil
 import subprocess
+import threading
+import time
 import unittest
 
 import test_fence_dry_run as dr
@@ -127,6 +130,38 @@ class LockThatCannotBeWritten(Owed):  # review round 6, Z1
         self.assertIn('finish passed', self.read('e/state'))
 
 
+class OtherDrivers(Owed):  # vc5
+    """An NFS7 window and a guest gate hold the same lock: they keep a fence
+    run out, also its finish, and owe no finish themselves."""
+    def held_by_a_window(self, seconds=None):
+        fw.write(self.t / LOCK, 'pid 1, nfs7-20261224-r9 W6 since x, log %s/w/W6.log\n' % self.t + self.read(LOCK))
+        f = open(self.t / LOCK)
+        fcntl.flock(f, fcntl.LOCK_EX)
+        self.addCleanup(f.close)
+        if seconds:
+            t = threading.Timer(seconds, f.close)
+            t.start()
+            self.addCleanup(t.cancel)
+
+    def test_a_window_owes_no_finish(self):
+        self.owed()
+        self.held_by_a_window()
+        out = self.owed_says(1)
+        self.assertTrue(out.startswith('A DRIVER LIVES (pid 1, nfs7-20261224-r9 W6'), out)
+        self.assertIn('tail -F ~/w/W6.log', out)
+        self.assertNotIn('OWES FINISH nfs7', out)
+        self.assertNotIn('OWES FINISH ?', out)
+        self.assertIn('another driver holds', self.ok(self.drive('window', '--apply'), 2))
+
+    def test_finish_after_it(self):
+        self.owed()
+        self.held_by_a_window(seconds=3)
+        self.assertIn('another driver holds', self.ok(self.drive('finish', '--apply'), 2))
+        time.sleep(3.5)  # the window has ended
+        self.assertIn(fe.HEALTHY, self.ok(self.drive('finish', '--apply')))
+        self.assertNotIn('nfs7-20261224-r9', self.read(LOCK))  # a fence driver's line replaces it
+
+
 class StateAndJournal(Owed):  # X1
     def test_a_state_older_than_the_journal(self):
         self.owed()
@@ -234,7 +269,7 @@ class Language(Owed):  # X5
 def load_tests(loader, _tests, _pattern):
     """Close reuses CloseByHand's helpers, not its tests."""
     suite = unittest.TestSuite()
-    for c in (Found, LockThatCannotBeWritten, StateAndJournal, PowerCut, Close, Sheet, Language):
+    for c in (Found, LockThatCannotBeWritten, OtherDrivers, StateAndJournal, PowerCut, Close, Sheet, Language):
         names = [n for n in vars(c) if n.startswith('test')]
         suite.addTests(c(n) for n in names)
     return suite

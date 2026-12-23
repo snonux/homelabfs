@@ -55,6 +55,12 @@
 # also when the terminal signals the whole group (the step log's tee ignores
 # them). A signal waits for the command running then (an ssh can take long):
 # `kill PID` may seem to do nothing for a while. Nothing is rolled back.
+#
+# The lock (task vc5): an apply takes the one lock of fence-owed.sh, which a
+# guest gate, a fence and a power cut run take too, so a second driver is
+# refused at once, before anything changes. rollback, cleanup (W9) and undo-w3
+# only undo: they go on when the lock file cannot be written. A dry run and W0
+# only read and take none.
 set -uo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -67,7 +73,7 @@ MEM_RETRY=${HFS_NFS7_MEM_RETRY:-30}
 MEM_WAIT=${HFS_NFS7_MEM_WAIT:-300}
 REPL_WAIT=${HFS_NFS7_REPL_WAIT:-600}
 SSH_S=${HFS_NFS7_SSH_S:-2} # the slowest ssh call W6.3's limits allow for (r7 review N2)
-TOOLS=(vms.sh nfs7-net.sh nfs7-jail.sh nfs7-rocky.sh nfs7-serve.sh nfs7-client.sh nfs7-client.py nfs7-window.sh)
+TOOLS=(vms.sh nfs7-net.sh nfs7-jail.sh nfs7-rocky.sh nfs7-serve.sh nfs7-client.sh nfs7-client.py nfs7-window.sh fence-owed.sh)
 F3=(ssh -o BatchMode=yes -o ConnectTimeout=10 f3)
 # Rocky: strict checking against the pinned file, which names the host
 # `rocky,10.20.0.123`; the alias makes `rocky.lan` look up that line (W0 B2).
@@ -78,6 +84,8 @@ ACTION='' RUN='' STEP='' APPLY=0 E='' BIN='' NFT='' SLOT='' FROM=''
 REPL=()
 AF=()
 WD_ACTED=none
+# shellcheck source=tools/lab/fence-owed.sh disable=SC1091 # followed from the top of the checkout
+. "$LAB/fence-owed.sh" # the lock: take_lock, note_lock
 
 say() { printf '%s\n' "$*"; }
 # act CMD...: a changing local command (vms.sh). Runs only with --apply;
@@ -2089,6 +2097,20 @@ rollback_end() {
 	return "$rc"
 }
 
+# window_lock (vc5): after the last refusal, before anything changes. The lock
+# names the run, the action (as its RESULT line does) and the log to follow.
+window_lock() {
+	# shellcheck disable=SC2034 # FRUN and LOCK_LOG are note_lock's
+	local FRUN=$RUN ACTION=$RESULT_NAME LOCK_LOG=$E/$RESULT_NAME.log undo=''
+	[ "$APPLY" = 1 ] && [ "$RESULT_NAME" != W0 ] || return 0
+	case $RESULT_NAME in rollback | W9 | undo-w3) undo=1 ;; esac
+	# shellcheck disable=SC2034 # note_lock's; a rollback has no log of its own
+	[ "$RESULT_NAME" != rollback ] || LOCK_LOG=$E/journal
+	take_lock
+	# shellcheck disable=SC2119 # not its end: note_lock end is a fence run's
+	note_lock || [ -n "$undo" ] || die "cannot write $LOCK"
+}
+
 step_fn() {
 	case $1 in
 	W0) echo preflight ;; W1) echo w1 ;; W1a) echo w1a ;; W1b) echo w1b ;; W2) echo w2 ;; W3) echo w3 ;; W4) echo w4 ;; W5) echo w5 ;;
@@ -2110,21 +2132,24 @@ main() {
 		plan_ok
 		undo_free
 		step_gate "$STEP"
+		window_lock
 		run_step "$STEP" "$(step_fn "$STEP")"
 		;;
 	rollback)
 		plan_ok
 		undo_free
+		window_lock
 		STEP=rollback
 		mkdir -p "$E/rollback"
 		rollback_end
 		;;
-	cleanup) plan_ok && undo_free && run_step W9 w9 ;;
+	cleanup) plan_ok && undo_free && window_lock && run_step W9 w9 ;;
 	undo-w3)
 		[ -n "$FROM" ] || usage
 		plan_ok
 		! grep -Eq ' intent W[0-9]' "$E/journal" 2>/dev/null ||
 			die "undo-w3 runs under its own run, never a window's: $E/journal has window steps (B7)"
+		window_lock
 		run_step undo-w3 undo_w3
 		;;
 	*) usage ;;
