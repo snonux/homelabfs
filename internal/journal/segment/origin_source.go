@@ -266,14 +266,24 @@ func (s *OriginSource) rollIfFull(ctx context.Context, size int64, write originW
 }
 
 // Read returns owned exact bytes after complete identity and hash verification.
+// Like every read of a verified frame it holds no lock over the file: the frame
+// never changes, so a slow or hung disk read holds back no append. A trim may
+// unlink it meanwhile; the read then returns its exact bytes or fails.
 func (s *OriginSource) Read(ctx context.Context, ref record.NormalRef) ([]byte, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	return s.readRef(ctx, ref)
 }
 
+// bounds returns the verified suffix [first, next).
+func (s *OriginSource) bounds() (first, next uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.first, s.next
+}
+
+// readRef must not be called with s.mu held.
 func (s *OriginSource) readRef(ctx context.Context, ref record.NormalRef) ([]byte, error) {
-	if ref.Stream != s.stream || ref.Sequence < s.first || ref.Sequence >= s.next {
+	first, next := s.bounds()
+	if ref.Stream != s.stream || ref.Sequence < first || ref.Sequence >= next {
 		return nil, fmt.Errorf("origin source reference outside verified prefix")
 	}
 	data, err := s.readFile(ctx, originName(ref.Sequence), 200, record.MaxFrame)

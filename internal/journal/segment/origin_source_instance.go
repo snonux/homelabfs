@@ -25,8 +25,8 @@ type SealedInstance struct {
 }
 
 // SealedInstance reads the sealed instance index, a lower one included, and
-// verifies it against its seal. The lock is held per file only, so appends go
-// on; the caller excludes a trim.
+// verifies it against its seal. It holds no lock over a file, so appends go on;
+// the caller excludes a trim.
 func (s *OriginSource) SealedInstance(ctx context.Context, index int) (SealedInstance, error) {
 	seal, ok := s.sealAt(index)
 	if !ok {
@@ -34,7 +34,10 @@ func (s *OriginSource) SealedInstance(ctx context.Context, index int) (SealedIns
 	}
 	frames := make([]byte, 0, seal.bytes)
 	for n := seal.first; n <= seal.last; n++ {
-		raw, err := s.lockedFrame(ctx, n)
+		if err := s.usable(); err != nil {
+			return SealedInstance{}, err
+		}
+		raw, err := s.readFrame(ctx, n)
 		if err != nil {
 			return SealedInstance{}, err
 		}
@@ -62,13 +65,10 @@ func (s *OriginSource) sealAt(index int) (originSeal, bool) {
 	return originSeal{}, false
 }
 
-func (s *OriginSource) lockedFrame(ctx context.Context, n uint64) ([]byte, error) {
+func (s *OriginSource) usable() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.err != nil {
-		return nil, s.err
-	}
-	return s.readFrame(ctx, n)
+	return s.err
 }
 
 // VerifySealedInstance checks frames against seal: the digest, the exact
