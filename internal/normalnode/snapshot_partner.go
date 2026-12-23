@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 )
 
@@ -131,7 +132,8 @@ func (r *Replication) SnapshotLink(in SnapshotInstall) SnapshotLink {
 }
 
 // Place writes payload durably at the next position of A's origin stream. A
-// frame with an error may be there or not.
+// frame with an error may be there or not. With segment.ErrNoRoom there is no
+// frame: nothing was written, and another record takes the position.
 func (k SnapshotLink) Place(ctx context.Context, set record.UUID, payload any) ([]byte, error) {
 	cl, err := k.r.snapshotClosure(k.in.Generation, k.in.Authority.Closure)
 	if err != nil {
@@ -143,6 +145,9 @@ func (k SnapshotLink) Place(ctx context.Context, set record.UUID, payload any) (
 		frame, err = record.EncodeNormal(record.NormalRecord{Stream: cl.serial.Stream(), Sequence: position, Operation: set, Creator: k.r.local, Payload: payload})
 		return frame, err
 	})
+	if errors.Is(err, segment.ErrNoRoom) {
+		return nil, err
+	}
 	return frame, err
 }
 

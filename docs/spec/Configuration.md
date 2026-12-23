@@ -158,8 +158,12 @@ are further keys allowed only with `all_origin:true` and read only by
   - *A write to the stream fails.* A logs `a record may or may not be durable
     in A's stream` and admits nothing more. Installing the same authority again
     does not help: it takes a new epoch, that is a new authority.
+  - *The stream is full.* A logs `A's stream has no room for a record`. Nothing
+    was written. No barrier works until the next install, the same authority
+    included, and that needs room: a trim, or a new epoch.
   - *B answers nothing useful.* A logs only that B did not store or returned no
-    item. The cause is in B's log, as `snapshot records, as the owner partner`.
+    item. The cause is in B's log, as `snapshot records, as the owner partner`,
+    once until the operation works again.
   - *Turning it off.* The sequencer A first. No snapshot pins are held then.
   - *No way back.* Once a node has written a record of kind 24 to 26 into its
     stream, a version without these kinds cannot read that stream. That node

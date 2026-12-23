@@ -310,7 +310,7 @@ func (s *Service) advance() bool {
 		case err == nil:
 			s.waiting = ""
 		case errors.As(err, &r): // no-barrier: only a reopen was pending
-		case !errors.Is(err, errPartner) && !errors.Is(err, ErrUncertain):
+		case !errors.Is(err, errPartner) && !ownStream(err):
 			s.report(err)
 		case err.Error() != s.waiting: // this may last until the next install: once per cause
 			s.waiting = err.Error()

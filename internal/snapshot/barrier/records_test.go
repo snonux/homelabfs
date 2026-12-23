@@ -260,18 +260,20 @@ func TestAbortWaitsForB(t *testing.T) {
 	}
 }
 
-// A's own stream is no longer certain: that is not B's silence, so no end is
+// A's own stream is no longer certain, or full: that is not B's silence, so no end is
 // written and admission stays closed until the next install.
 func TestUncertainStreamKeepsThePause(t *testing.T) {
-	w := newWorld(t, 1)
-	set := id(0x51)
-	w.ackAllButLast(set)
-	p := pair(w)
-	p.decide = fmt.Errorf("the stream: %w", ErrUncertain)
-	n := len(p.Entries())
-	for range 2 {
-		if _, err := w.m.Abort(w.ctx, set, snapshot.ReasonOperator); !errors.Is(err, ErrUncertain) || !w.gate.closed || len(p.Entries()) != n {
-			t.Fatalf("%v, gate closed %v, %d records after %d", err, w.gate.closed, len(p.Entries()), n)
+	for _, state := range []error{ErrUncertain, ErrRefused} {
+		w := newWorld(t, 1)
+		set := id(0x51)
+		w.ackAllButLast(set)
+		p := pair(w)
+		p.decide = fmt.Errorf("the stream: %w", state)
+		n := len(p.Entries())
+		for range 2 {
+			if _, err := w.m.Abort(w.ctx, set, snapshot.ReasonOperator); !errors.Is(err, state) || !w.gate.closed || len(p.Entries()) != n {
+				t.Fatalf("%v, gate closed %v, %d records after %d", err, w.gate.closed, len(p.Entries()), n)
+			}
 		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/snapshot/barrier"
 )
 
@@ -29,7 +30,7 @@ type Records struct {
 	epoch   uint64
 	hash    record.Hash
 	sent    map[[32]byte]bool // B holds it
-	broken  error             // a write that may or may not be durable
+	broken  error             // a write that failed or was refused
 }
 
 var _ barrier.Records = (*Records)(nil)
@@ -98,8 +99,13 @@ func (r *Records) Append(ctx context.Context, creator record.Launch, kind uint16
 	frame, err := r.book.place(ctx, func() ([]byte, error) { return r.link.Place(ctx, setOf(payload), payload) })
 	if err != nil {
 		// The record may be in the stream all the same. Nothing may follow
-		// it, a decision least of all: it could contradict it.
-		r.broken = fmt.Errorf("snapshot book: %w: %w", barrier.ErrUncertain, err)
+		// it, a decision least of all: it could contradict it. A refused one
+		// is surely not there, but the barrier cannot go on without it.
+		state := barrier.ErrUncertain
+		if errors.Is(err, segment.ErrNoRoom) {
+			state = barrier.ErrRefused
+		}
+		r.broken = fmt.Errorf("snapshot book: %w: %w", state, err)
 		return record.NormalRef{}, r.broken
 	}
 	ref, err := record.NormalReference(frame)

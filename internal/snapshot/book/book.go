@@ -273,10 +273,9 @@ func (b *Book) place(ctx context.Context, write func() ([]byte, error)) ([]byte,
 
 // settleLocked finds out whether the frames of failed writes are in this
 // node's stream. A failed write ends the stream's writer, so the answer is
-// final; so it is for a frame that was refused for want of room, because
-// another one takes its position. What is there was never confirmed, but a later
-// start would find it: from here on it is a record like any other. A lookup
-// that fails, a missing file included, leaves the frame in doubt.
+// final. What is there was never confirmed, but a later start would find it:
+// from here on it is a record like any other. A lookup that fails, a missing
+// file included, leaves the frame in doubt.
 func (b *Book) settleLocked(ctx context.Context) error {
 	for len(b.doubt) > 0 {
 		frame := b.doubt[0]

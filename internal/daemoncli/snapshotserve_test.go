@@ -404,6 +404,40 @@ func TestSnapshotBReportsItsStoresError(t *testing.T) {
 	}
 }
 
+// N3 of the fourth bb5 review: a cause that comes back after it had ended is
+// reported again, although the daemon logged nothing else in between. Only a
+// good answer to the same operation ends it: while B cannot store, A's
+// retries still fetch.
+func TestSnapshotBReportsAReturningError(t *testing.T) {
+	s := newSnapshotCluster(t, withFixedCapture)
+	s.hold(uuidN(0x51), s.auth) // B holds records
+	a := s.serves[0].node.Replication()
+	in, _ := a.SnapshotInstalled()
+	link := a.SnapshotLink(in)
+	ask := func(want uint8, ask record.SnapshotAsk) record.SnapshotAnswer {
+		t.Helper()
+		answer, err := link.Ask(t.Context(), ask)
+		if err != nil || answer.State != want {
+			t.Fatalf("%+v %v", answer, err)
+		}
+		return answer
+	}
+	bad := record.SnapshotAsk{Op: record.SnapshotStore, Item: record.SnapshotItemRecord, Body: []byte("no record")}
+	reports := func(want int) {
+		t.Helper()
+		if n := strings.Count(s.logs[1].String(), "snapshot records, as the owner partner"); n != want {
+			t.Fatalf("%d reports, not %d:\n%s", n, want, s.logs[1])
+		}
+	}
+	ask(record.SnapshotBusy, bad)
+	held := ask(record.SnapshotOK, record.SnapshotAsk{Op: record.SnapshotFetch})
+	ask(record.SnapshotBusy, bad)
+	reports(1)
+	ask(record.SnapshotOK, record.SnapshotAsk{Op: record.SnapshotStore, Item: held.Item, Body: held.Body})
+	ask(record.SnapshotBusy, bad)
+	reports(2)
+}
+
 // N2 of the 9b5 review. The install closes admission until the service of
 // that install is built, and then it opens: a daemon with the key would
 // otherwise answer BUSY to every write for ever. The barrier's hold follows.

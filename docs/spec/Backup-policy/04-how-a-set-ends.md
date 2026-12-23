@@ -131,6 +131,13 @@ After a restart the node reads all its earlier streams instead, before it serves
 An install of the identical authority does not reopen a stream that a failed
 write ended; that takes a new epoch. A's error message says so.
 
+**When A's stream has no room.** The stream refuses a record before it writes
+anything, so nothing is in doubt and the stream goes on. The barrier service
+still stops: A writes and decides nothing more until the next install.
+Admission stays as it was: open if `REQUESTED` was refused, usually closed for
+a later record. An install of the identical authority is enough here, but the
+service needs room again, from a trim or in the new stream of a new epoch.
+
 **When a set was requested twice.** A `REQUESTED` record that reached nobody is
 unknown where the set is requested again, so a set can have several chains. Two
 of them with a `CUT` are not known to be reachable: A needs B's copy of

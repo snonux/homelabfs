@@ -11,6 +11,7 @@ import (
 	ckpt "git.buetow.org/homelabfs/internal/checkpoint/closure"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/snapshot/barrier"
@@ -274,6 +275,28 @@ func TestSnapshotGateReportsAPoisonedMachine(t *testing.T) {
 	defer cancel()
 	if err := g.gate.Close(ctx, g.id); !errors.Is(err, sequencer.ErrPoisoned) {
 		t.Fatalf("close: %v", err)
+	}
+}
+
+// N1 of the fourth bb5 review: a frame refused for want of room was surely not
+// written, so Place returns none and the book has no doubt about it.
+func TestSnapshotPlaceWithoutRoom(t *testing.T) {
+	g := newGateWorld(t)
+	cl, err := g.a.roles.closureFor(g.a.hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alloc, err := sequencer.NewStreamAllocator(cl.serial.Stream(), 1, &roomySource{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cl.serial, err = NewSerialStream(alloc); err != nil {
+		t.Fatal(err)
+	}
+	set := g.in.Authority.Registry
+	b := record.SnapshotBarrier{Closure: g.id, Set: set, Phase: record.SnapshotRequested, Request: record.Hash{1}, GateMS: 1, CutMS: 1, HoldMS: 1}
+	if frame, err := g.a.SnapshotLink(g.in).Place(t.Context(), set, b); !errors.Is(err, segment.ErrNoRoom) || frame != nil {
+		t.Fatalf("frame of %d bytes, %v", len(frame), err)
 	}
 }
 
