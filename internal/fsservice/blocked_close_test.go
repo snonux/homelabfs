@@ -295,6 +295,31 @@ func TestBlockedCloseWithoutSuffixKeepsGuard(t *testing.T) {
 	}
 }
 
+// TestPassFailingInCloseKeepsGuard (review N2): the background pass finds
+// its mismatch while Close waits for it in stopPass, so the worker had ended
+// unblocked and only stopReason tells. The pass is a stand-in that fails
+// once it is canceled: a real one also blocks the store, which then writes
+// no final record and would hide a missing check.
+func TestPassFailingInCloseKeepsGuard(t *testing.T) {
+	x := newStopFixture(t, 121)
+	s := x.service
+	s.stopPass()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	s.pass = backgroundPass{cancel: cancel, done: done}
+	go func() {
+		defer close(done)
+		<-ctx.Done()
+		s.passFailed("index record")
+	}()
+	x.stop(true)
+	if s.endedBlocked {
+		t.Fatal("fixture: the service was blocked before the worker ended")
+	}
+	x.check()
+	x.after()
+}
+
 // TestCloseWithUnselectedTailKeepsGuard: the service is healthy, but the
 // journal it was started on ends in a frame that is not selected (a SEAL or
 // a MUTATION without its COMMIT), and it wrote none itself. It cannot name
