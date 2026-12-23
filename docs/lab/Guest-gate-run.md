@@ -169,7 +169,8 @@ inhibitor blocks a clean shutdown.
 | Ctrl-C, closed terminal, broken pipe | only the view ends; the run goes on | the last line of the view names PID and log | `tail -f guestgate.log`, or `stop` |
 | SIGTERM to the driver | as `stop`: ends after the running attempt | `RESULT STOPPED`, exit 4 | `run` |
 | The driver is killed, or the workstation crashes | the workload ends or is failed by f3's dead-man after 120 s; the mount stays until it is unmounted; nothing starts again by itself | nobody. A new `run` refuses ("a mount is left"), `status` shows it | wait 2 min for the dead-man, unmount by hand (below), then `run` or `cleanup`. The next `run` stops the daemon of the cut attempt and, in G8, has nodemount close its record. The cut attempt stays INCONCLUSIVE |
-| A second start | refused at once by the lock (exit 2); the first is not disturbed | the refusal names PID and run | wait, or `stop` |
+| A second start | refused at once by the gate's own lock (exit 2); the first is not disturbed | the refusal names PID and run | wait, or `stop` |
+| An NFS7 window, a fence or a power cut run of this user runs (vc5) | with `--apply` the gate also takes `fence-owed.sh`'s lock (`~/.hfs-fence.lock`) after its own: `prepare`, `run` and `cleanup` are refused at once (`cleanup` goes on when the file cannot be written); they are refused while a gate runs | `another driver holds ~/.hfs-fence.lock: <its line>` | follow its log to its `RESULT` line, then start again |
 | A second start on another machine | the lock is per machine. `prepare` refuses because the jail has another owner | the refusal | use one workstation |
 | f3 reboots | Rocky goes with it, as for every other reason | f3 is gone | f3's own recovery; then `cleanup` |
 | Rocky reboots or panics | mounts are gone; the attempt is INCONCLUSIVE (another boot) | facts of the attempt | `check`, `cleanup`, new run name |
@@ -265,7 +266,7 @@ get them in the tools:
 
 1. `nfs7-window.sh`: a time limit and `ServerAliveInterval` for `F3`, `ROCKY`, `F2`; the
    same in `vms.sh`.
-2. `nfs7-window.sh`: one lock for all changing actions.
+2. `nfs7-window.sh`: one lock for all changing actions. Done in vc5: `fence-owed.sh`'s lock, which the gate takes too.
 3. `nfs7-window.sh`: repeat the start admission directly before `stop-rocky`.
 4. `nfs7-window.sh`: own session and log in place of `tee`; ignore SIGPIPE.
 5. `nfs7-window.sh`: retry reads (`f3_snapshot`, pin-check), never changing calls.

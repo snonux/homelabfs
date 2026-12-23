@@ -25,8 +25,8 @@ The exercise is not a fence proof. Background: [runbook](Fence-exercise.md),
   on `$HOME/.hfs-fence.lock`, for all runs and checkouts of this user, and is
   refused with `another driver holds` while one lives. The kernel drops the
   lock with its last holder, so a dead driver leaves none. It does not reach
-  another user or workstation: use one. A refused step writes neither into the
-  lock file nor into a log.
+  another user or workstation: use one. A refused step writes neither into the lock file nor into a log.
+  NFS7 windows and guest gates take the same lock (vc5) and name themselves in it, but owe no finish.
 - **No new window while a run owes a finish.** A run owes one if its `state` has
   a `window` line and no `finish passed` after it, unless it was closed by hand
   (end of 5.1). What is missing, damaged or older than its journal or the lock

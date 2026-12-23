@@ -15,6 +15,7 @@ and a lost terminal.
 """
 from pathlib import Path
 import atexit
+import fcntl
 import functools
 import hashlib
 import json
@@ -671,6 +672,43 @@ D=$E/$STEP; mkdir -p "$D"; wl fill 4 3 a '' -- fill --kind journal; echo "why=$W
         self.assertIn('ids-01 was cut off', p.stdout)
         self.assertIn('ids-01', json.dumps(json.loads(subprocess.run([sys.executable, '-B', str(HERE / 'guestgate_eval.py'), 'evaluate', str(self.e), '--gate', 'G2', '--json'],
                                                                      capture_output=True, text=True).stdout)))
+
+
+class OneLock(Driver):
+    """vc5: besides its own lock, a gate that changes something takes the one
+    lock of fence-owed.sh, which NFS7 windows, fence and power cut runs take."""
+
+    def setUp(self):
+        super().setUp()
+        home = self.t / 'home'
+        home.mkdir()
+        self.env['HOME'] = str(home)
+        self.lock = home / '.hfs-fence.lock'
+
+    def hold(self):
+        self.lock.write_text('pid 1, fence-20261224-r1 window since x, log /x/e/driver.log\n')
+        f = open(self.lock)
+        fcntl.flock(f, fcntl.LOCK_EX)
+        self.addCleanup(f.close)
+
+    def test_a_fence_run_keeps_a_gate_out(self):
+        self.plan()
+        self.hold()
+        self.assertNotIn('another driver', self.do('prepare').stdout)  # a dry run takes none
+        (self.t / 'calls').unlink()
+        p = self.do('prepare', '--apply')
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn('another driver holds %s: pid 1, fence-20261224-r1 window' % self.lock, p.stdout)
+        self.assertEqual(self.calls(), [])
+
+    def test_its_line_and_a_cleanup_while_it_is_held(self):
+        self.prepared()
+        self.assertRegex(self.lock.read_text().splitlines()[0], r'^pid \d+, %s gate-prepare since \S+, log %s/guestgate\.log$' % (RUN, re.escape(str(self.e))))
+        self.hold()
+        p = self.do('cleanup', '--apply')
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn('another driver holds %s' % self.lock, p.stdout)
+        self.assertEqual(self.calls(), [])
 
 
 class Pinned(Driver):
