@@ -24,7 +24,12 @@ import (
 // only tick over, and the ready streams wait until the held jobs stand at their
 // points, so that a slow job does not make the others run full before the cut.
 const (
-	idlePause    = 20 * time.Millisecond
+	idlePause = 20 * time.Millisecond
+	// After manyOps commands a ready volume only makes slowPause steps, so that
+	// it cannot reach maxOps while a slow disk makes the other jobs ready
+	// (TestReadyVolumesDoNotRunOut).
+	slowPause    = 500 * time.Millisecond
+	manyOps      = 1500
 	controlPause = 2 * time.Millisecond
 	// maxOps and maxStreamBytes stop a writer when the cut does not come.
 	// maxOps keeps the journal below the 256 segments of the budget.
@@ -244,6 +249,7 @@ func (w *writer) volume(ctx context.Context, j Job) error {
 		if !w.admit(j.Name, n) {
 			return nil
 		}
+		began := time.Now()
 		if err := c.run(s.Next()); err != nil {
 			if j.Fill {
 				// The dataset is full and nothing stopped the undo.
@@ -257,15 +263,29 @@ func (w *writer) volume(ctx context.Context, j Job) error {
 			<-w.armed // the room is for the time of the cut
 		}
 		if n >= j.MinAcks {
+			free := w.armed
+			if n > manyOps && j.Point == "" {
+				free = w.running
+			}
 			select {
-			case <-w.armed:
+			case <-free:
 			case err := <-failed:
 				return err
-			case <-time.After(idlePause):
+			case <-time.After(tick(n, time.Since(began))):
 			}
 		}
 	}
 	return fmt.Errorf("no cut within %d commands", maxOps)
+}
+
+// tick is how long a ready volume waits after command n, which took took. It
+// leaves three quarters of its time to the jobs that are not ready yet: on a
+// slow disk they share the same few syncs per second.
+func tick(n int, took time.Duration) time.Duration {
+	if n > manyOps {
+		return max(slowPause, 3*took)
+	}
+	return max(idlePause, 3*took)
 }
 
 // start opens the volume that the round before (or restart) left and stops at the

@@ -1,8 +1,11 @@
 package powercut
 
 import (
+	"maps"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestJudgeFlush: only a count that follows the guest's requests, next to a
@@ -20,9 +23,51 @@ func TestJudgeFlush(t *testing.T) {
 		{"the guest did not write it all", FlushEvidence{Asked: 200, Synced: 230, Control: 3, SyncedDone: 120, ControlDone: 200}, Inconclusive},
 		{"the control did not write", FlushEvidence{Asked: 200, Synced: 230, Control: 3, SyncedDone: 200}, Inconclusive},
 		{"nothing", FlushEvidence{}, Inconclusive},
+		{"the trace ended before the appends", FlushEvidence{Asked: 200, Synced: 2, Control: 3, SyncedDone: 200, ControlDone: 200, SyncedLate: true}, Inconclusive},
+		{"the trace of the control ended before", FlushEvidence{Asked: 200, Synced: 230, Control: 3, SyncedDone: 200, ControlDone: 200, ControlLate: true}, Inconclusive},
 	} {
 		if v := JudgeFlush(tc.e); v.Verdict != tc.want || len(v.Why) == 0 {
 			t.Errorf("%s: %+v, want %s", tc.name, v, tc.want)
+		}
+	}
+}
+
+// TestAZeroExplainsItself: the verdict on no sync at all names what the trace saw.
+func TestAZeroExplainsItself(t *testing.T) {
+	const trace = "READY\nFD 7\n 1 vcpu 1 CALL  ioctl(0x4,VM_RUN,0x1)\nCOUNT writev 3\nCOUNT ioctl 4500\nCOUNT pwritev 212\nCALLS 4715\n"
+	calls, err := CallTable(strings.NewReader(trace))
+	if err != nil || !maps.Equal(calls, map[string]int{"ioctl": 4500, "pwritev": 212, "writev": 3}) {
+		t.Fatalf("%v, %v", calls, err)
+	}
+	v := JudgeFlush(FlushEvidence{Asked: 200, SyncedDone: 200, ControlDone: 200, Calls: calls})
+	if v.Verdict != Fail || !strings.Contains(strings.Join(v.Why, "\n"), "ioctl 4500, pwritev 212, writev 3") {
+		t.Errorf("%+v", v)
+	}
+}
+
+// TestAppendsEndInTime: a disk too slow for all appends gives a lower number,
+// which the judge calls INCONCLUSIVE, and no error.
+func TestAppendsEndInTime(t *testing.T) {
+	n, err := Appends(filepath.Join(t.TempDir(), "a"), 1000, true, 5*time.Millisecond, 60*time.Millisecond)
+	if err != nil || n == 0 || n > 20 {
+		t.Errorf("%d, %v", n, err)
+	}
+	if n, err = Appends(filepath.Join(t.TempDir(), "b"), 3, false, 0, 0); err != nil || n != 3 {
+		t.Errorf("without a limit: %d, %v", n, err)
+	}
+}
+
+// TestReadyVolumesDoNotRunOut: however fast its commands are, a volume that is
+// ready does not come near maxOps in the longest wait for the others.
+func TestReadyVolumesDoNotRunOut(t *testing.T) {
+	times := DefaultTimes()
+	for _, took := range []time.Duration{0, 5 * time.Millisecond, 50 * time.Millisecond, time.Second} {
+		n := rotateAcks
+		for at := time.Duration(0); at < times.Ready+times.Hold; n++ {
+			at += took + tick(n, took)
+		}
+		if n > maxOps*9/10 {
+			t.Errorf("commands of %v: %d of %d", took, n, maxOps)
 		}
 	}
 }

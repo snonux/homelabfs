@@ -109,6 +109,8 @@ for i in 0 1 2; do
     vm create -d "$datastore" -t default -s 20G -m 2G -c 2 "$name"
     dir="$lab/$name"
     zfs set quota=40G "${dataset}/${name}"
+    # bhyve announces no write cache for nvme: a guest never flushes such a disk.
+    # hfs-test0's data disk was changed later (docs/lab/Power-cut.md 5.1).
     sysrc -f "$dir/$name.conf" loader=bhyveload guest=freebsd \
         disk0_type=nvme disk1_type=nvme disk1_name=disk1.img \
         network0_switch="$switch" graphics=no
