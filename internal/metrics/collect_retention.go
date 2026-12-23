@@ -50,6 +50,18 @@ func collectRetention(b *builder, src *RetentionSource) {
 	}
 }
 
+// collectJournalsLeft emits one sample per bound that is known.
+func collectJournalsLeft(b *builder, left *JournalsLeft) {
+	if left == nil {
+		return
+	}
+	add := func(limit string, n int) { b.add(famJournalsLeft, opMin, float64(n), Label{"limit", limit}) }
+	add("streams", left.Streams)
+	if left.CheckpointRoom != nil {
+		add("checkpoint_room", *left.CheckpointRoom)
+	}
+}
+
 // streamFamilies aggregates stream reports per origin. A stream with
 // Oldest 0 retains no frame and contributes no oldest position or age.
 func streamFamilies(b *builder, streams []retention.StreamReport) {

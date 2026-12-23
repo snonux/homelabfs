@@ -112,6 +112,7 @@ func (n *Node) StartCatchUp(o CatchUpOptions) (*CatchUp, error) {
 	if err := n.Attach(c); err != nil {
 		return nil, errors.Join(err, c.Close())
 	}
+	n.catchUp.Store(c)
 	return c, nil
 }
 

@@ -66,6 +66,7 @@ const (
 	famQueueBytes       = "homelabfs_sender_queue_bytes"
 	famQueueLimit       = "homelabfs_sender_queue_limit_bytes"
 	famDataset          = "homelabfs_journal_dataset_bytes"
+	famJournalsLeft     = "homelabfs_journals_left"
 	famRequests         = "homelabfs_original_requests_total"
 	famWindowRequests   = "homelabfs_placement_window_requests"
 	famWindowComplete   = "homelabfs_placement_window_complete"
@@ -122,6 +123,7 @@ var catalog = []spec{
 	{famQueueBytes, Gauge, sectionRetention, false, "Bytes in the replica's async sender queue."},
 	{famQueueLimit, Gauge, sectionRetention, false, "Hard limit of the replica's async sender queue."},
 	{famDataset, Gauge, sectionRetention, false, "Journal dataset capacity fields from the daemon's own statfs and configuration."},
+	{famJournalsLeft, Gauge, sectionRetention, false, "Journals that still fit within the bound before trims or new work stop."},
 	{famRequests, Counter, sectionPlacement, false, "Original requests counted at this daemon's frontend."},
 	{famWindowRequests, Gauge, sectionPlacement, false, "Requests of the origin in the last closed complete five-minute window."},
 	{famWindowComplete, Gauge, sectionPlacement, false, "1 when the origin's last closed window summary is complete."},

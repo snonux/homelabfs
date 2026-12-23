@@ -163,6 +163,10 @@ homelabfs_journal_dataset_bytes{field="reserve",volume="01010101-0101-0101-0101-
 homelabfs_journal_dataset_bytes{field="throttle_margin",volume="01010101-0101-0101-0101-010101010101"} 50
 homelabfs_journal_dataset_bytes{field="total",volume="01010101-0101-0101-0101-010101010101"} 1000
 homelabfs_journal_dataset_bytes{field="used",volume="01010101-0101-0101-0101-010101010101"} 400
+# HELP homelabfs_journals_left Journals that still fit within the bound before trims or new work stop.
+# TYPE homelabfs_journals_left gauge
+homelabfs_journals_left{limit="checkpoint_room",volume="01010101-0101-0101-0101-010101010101"} 12
+homelabfs_journals_left{limit="streams",volume="01010101-0101-0101-0101-010101010101"} 4000
 # HELP homelabfs_original_requests_total Original requests counted at this daemon's frontend.
 # TYPE homelabfs_original_requests_total counter
 homelabfs_original_requests_total{kind="mutation",origin="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 7

@@ -89,6 +89,9 @@ func serveMetrics(c Config, config *admin.Config, node *normalnode.Node, local *
 		if node != nil {
 			o := node.MetricsObservation(volume)
 			in.Origins, in.Recovery, in.ServingAdmitted = o.Origins, o.Recovery, o.ServingAdmitted
+			if l := o.JournalsLeft; l != nil {
+				in.JournalsLeft = &metrics.JournalsLeft{Streams: l.Streams, CheckpointRoom: l.CheckpointRoom}
+			}
 		}
 		if local != nil && local.frontend != nil {
 			serving := local.frontend()
