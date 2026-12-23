@@ -18,11 +18,12 @@
 ## Default path
 
 Three daemons without the new keys; compared were all files with mode and size,
-the logs and the admin replies (71 lines), twice for main and twice for hc5.
+the logs and the admin replies (71 lines), 15 times each for main and hc5.
 
-- Main against main differs in the size of the audit files (584 to 586 bytes).
-- Main against hc5 differs in the same sizes, and in whether the start race of
-  the first dial logs one more "fault ended" line. That line exists in main.
+- Main differs from itself in the size of the audit files (584 to 586 bytes), in
+  who dials whom first, and in one "fault ended" line of that start race.
+- hc5 shows the same two outcomes of the race. Without these lines and sizes all
+  pictures of main and hc5 are identical byte for byte.
 - No new file, key, log line or reply. The metric `homelabfs_journals_left`
   has no sample unless a catch-up round runs (`TestJournalsLeft`).
 - `ErrNoRoom` can only arise on a source on which `ReserveRelease` was called.
@@ -164,10 +165,13 @@ See question 3.
 
 ## The three tests that time out
 
-`TestAnchorsCompactedUnderOwnLock`, `TestTrimEachKind`,
-`TestTrimFailedStepEachKind`: **load starts it, but then it is a real wait that
-nothing ends.** Raising the limits does not help: with 240 s instead of 20 s they
-still fail under the same load. There are two causes, both in the test world:
+- `TestTrimFailedStepEachKind`: I only saw it as slow. With raised limits it passed
+  under load, in 1432 s.
+- `TestAnchorsCompactedUnderOwnLock`, `TestTrimEachKind`: **load starts it, but
+  then it is a real wait that nothing ends.** With 240 s instead of 20 s they still
+  fail under the same load.
+
+There are two causes, both in the test world:
 
 1. **The session is gone.** Under load a live connection is silent for longer than
    the test's `Timeout` of 10 s, ends, and takes the session along. The test
@@ -183,9 +187,9 @@ still fail under the same load. There are two causes, both in the test world:
    test waits for convergence without a release.
 
 Neither loses data, and neither comes from hc5. The tests should dial again as the
-daemon does, and should wait for a trim instead of for convergence. I did this
-analysis on the first two. The third uses the same world and the same waits (by
-reading), and it did not finish within my 550 s under load.
+daemon does, and should wait for a trim instead of for convergence. The third test
+uses the same world, so the same can happen to it; its passing run had half the
+load of the others (6 busy processes, not 12).
 
 ## Race runs
 

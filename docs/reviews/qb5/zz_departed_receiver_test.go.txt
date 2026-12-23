@@ -1,0 +1,71 @@
+package receiver
+
+import (
+	"slices"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+)
+
+// What each way of asking says about a departed origin whose copy is short,
+// damaged or gone.
+func TestZZDepartedIsNamed(t *testing.T) {
+	for _, harm := range []string{"short", "damaged", "gone"} {
+		l := newLab(t, segment.OriginLimits{})
+		f := newForeign(t, origins[0])
+		for range 3 {
+			l.ingest(f.next())
+		}
+		l.flush()
+		first := l.own
+		dir := replicaDirectory(f.stream)
+		var err error
+		switch harm {
+		case "short":
+			err = l.sim.Unlink(t.Context(), dir+"/s00000000000000000003.hfsn")
+		case "damaged":
+			file, oerr := l.sim.Open(t.Context(), dir+"/s00000000000000000002.hfsn", 2, 0)
+			if oerr != nil {
+				t.Fatal(oerr)
+			}
+			_, err = file.WriteAt(t.Context(), []byte{0xff, 0xff}, 40)
+		case "gone":
+			err = l.sim.Rename(t.Context(), dir, "elsewhere")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.relaunchKept(l.sim, 61, true, origins[:1], first)
+		opened := l.rcv.Lost() // what the daemon reports is asked here, once
+		for range 3 {
+			l.flush()
+		}
+		t.Logf("%-8s: Lost at open %v, Lost later %v, listed by Copies %v, Status %+v, moved %v", harm, opened, l.rcv.Lost(),
+			slices.Contains(l.rcv.Copies(), f.stream), l.rcv.Status(f.stream), l.checkpointsOf(f.stream))
+	}
+}
+
+// One failed read while the copy is verified: is it tried again?
+func TestZZDepartedAfterOneFailedRead(t *testing.T) {
+	for at := 1; at <= 12; at++ {
+		l := newLab(t, segment.OriginLimits{})
+		f := newForeign(t, origins[0])
+		l.ingest(f.next())
+		l.flush()
+		first := l.own
+		disk := &failDisk{Simulator: l.sim, at: at}
+		l.relaunchKept(disk, 61, true, origins[:1], first)
+		disk.armed = true
+		err := l.rcv.Flush(t.Context())
+		disk.armed = false
+		for range 3 {
+			if e := l.rcv.Flush(t.Context()); e != nil {
+				err = e
+			}
+		}
+		t.Logf("failure %d: %v; then %+v, moved %v", at, err, l.rcv.Status(f.stream), l.checkpointsOf(f.stream))
+	}
+}
+
+var _ = record.UUID{}

@@ -1,0 +1,37 @@
+package receiver
+
+import (
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+)
+
+// An origin with many journals has left S. How long do the first and the later
+// Flush of the next lifetimes hold the own stream?
+func TestZZManyDeparted(t *testing.T) {
+	for _, n := range []int{50, 200, 800} {
+		l := newLab(t, segment.OriginLimits{})
+		for i := range n {
+			f := newForeign(t, origins[0])
+			f.stream.Journal = record.UUID{0: 7, 14: byte(i >> 8), 15: byte(i)}
+			for range 20 {
+				l.ingest(f.next())
+			}
+		}
+		l.flush()
+		var earlier []*segment.OriginSource
+		for life := range 3 {
+			earlier = append(earlier, l.own)
+			l.relaunchKept(l.sim, byte(61+life), true, origins[:1], earlier...)
+			var took []time.Duration
+			for range 3 {
+				start := time.Now()
+				l.flush()
+				took = append(took, time.Since(start).Round(time.Millisecond))
+			}
+			t.Logf("%d journals of 20 frames, lifetime %d: Flush took %v, moved %d", n, life+1, took, len(l.rcv.departed))
+		}
+	}
+}

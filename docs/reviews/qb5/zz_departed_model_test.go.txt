@@ -1,0 +1,113 @@
+package normalnode
+
+import (
+	"context"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
+)
+
+func zzModel(t *testing.T) (m *fullModel, busy, gone *fullNode) {
+	m = newFullModel(t, segment.OriginLimits{Instance: segment.Limits{Segments: 16, Bytes: 1 << 20}, Instances: 6})
+	busy, gone = m.nodes[0], m.nodes[2]
+	for _, n := range m.nodes[1:] {
+		m.write(n)
+		m.write(n)
+	}
+	for range 3 {
+		m.round()
+	}
+	return m, busy, gone
+}
+
+func zzWork(m *fullModel, busy *fullNode, frames int) (done int) {
+	for i := range frames {
+		if !m.takesWork(busy, 6) {
+			return i
+		}
+		if i%8 == 7 {
+			m.round()
+		}
+	}
+	return frames
+}
+
+// The earlier streams are really gone when the origin is back: only the moved
+// checkpoint can tell. With a whole copy and with one that lost its last frame
+// after the move. Then the origin writes on.
+func TestZZDepartedComesBack(t *testing.T) {
+	for _, short := range []bool{false, true} {
+		m, busy, gone := zzModel(t)
+		last := nextSeq(gone.src) - 1
+		m.leave(gone)
+		zzWork(m, busy, 60)
+		m.newJournal(busy)
+		zzWork(m, busy, 300)
+		m.wantEarlierFree(busy)
+		busy.earlier = nil
+		if short {
+			dir := copyDirectory(gone.stream)
+			names, err := journalFiles(t.Context(), busy.disk, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var tail string
+			for _, n := range names {
+				if n[0] == 's' && n > tail {
+					tail = n
+				}
+			}
+			if err := busy.disk.Unlink(t.Context(), dir+"/"+tail); err != nil {
+				t.Fatal(err)
+			}
+		}
+		m.left = nil
+		busy.self.Incarnation[1]++
+		m.open(busy)
+		t.Logf("short %v: back in S: %+v, lost %v, its last frame is %d", short, busy.rcv.Status(gone.stream), busy.rcv.Lost(), last)
+		for range 30 {
+			m.write(gone)
+			m.deliver(gone, busy, -1)
+			m.flush(busy)
+		}
+		st := busy.rcv.Status(gone.stream)
+		t.Logf("  after 30 more frames of it: %+v, its next is %d", st, nextSeq(gone.src))
+		if st.State != receiver.StateOK {
+			t.Errorf("not whole again")
+		}
+	}
+}
+
+// The departed copy is short: appends stop. Is a restart with a new journal a
+// way out, as the daemon does it?
+func TestZZDepartedShortStopsAppends(t *testing.T) {
+	m, busy, gone := zzModel(t)
+	dir := copyDirectory(gone.stream)
+	names, err := journalFiles(t.Context(), busy.disk, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tail string
+	for _, n := range names {
+		if n[0] == 's' && n > tail {
+			tail = n
+		}
+	}
+	m.leave(gone)
+	for _, n := range names {
+		if n[0] == 's' && n > "s00000000000000000001" && n[len(n)-5:] == ".hfsn" && n != "s00000000000000000001.hfsn" {
+			if err := busy.disk.Unlink(context.Background(), dir+"/"+n); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	_ = tail
+	m.open(busy)
+	n := zzWork(m, busy, 400)
+	t.Logf("appends went on for %d of 400 frames, %d trims; lost %v, copies %d, status %+v, reserve %+v", n, busy.trims, busy.rcv.Lost(), len(busy.rcv.Copies()), busy.rcv.Status(gone.stream), busy.src.Reserve())
+	m.newJournal(busy)
+	before := busy.trims
+	n = zzWork(m, busy, 400)
+	t.Logf("after a restart: %d of 400 frames, %d trims, status %+v", n, busy.trims-before, busy.rcv.Status(gone.stream))
+}

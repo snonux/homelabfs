@@ -1,0 +1,98 @@
+package book
+
+import (
+	"os"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+)
+
+// What the next lifetimes know of a snapshot record after its file was damaged,
+// with the record still in the own stream and with the stream trimmed past it
+// because Durable said that the book holds it. The next partner is the old one,
+// or a third node.
+func TestZZBookLostAfterTheTrim(t *testing.T) {
+	for _, harm := range []string{"none", "gone", "last entry", "older"} {
+		for _, trimmed := range []bool{false, true} {
+			for _, partner := range []string{"same", "new", "same, had it", "new, B had it"} {
+				a, b, c := newNode(t, 1), newNode(t, 2), newNode(t, 3)
+				r, _ := join(t, a, b)
+				before := fileOf(t, a)
+				first := write(t, r, requested())
+				if len(partner) > 4 {
+					if err := r.Settle(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if n := a.book.Durable(t.Context(), []record.NormalRef{first}); n != 1 {
+					t.Fatal("not durable")
+				}
+				dir := segment.OriginDirectory(a.stream)
+				f, err := a.sim.Open(t.Context(), "records.log", os.O_RDWR, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				data := fileOf(t, a)
+				switch harm {
+				case "gone":
+					err = a.sim.Unlink(t.Context(), "records.log")
+				case "last entry":
+					_, err = f.WriteAt(t.Context(), []byte{data[len(data)-1] ^ 1}, int64(len(data)-1))
+				case "older": // the file as it was before the record
+					err = f.Truncate(t.Context(), int64(len(before)))
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := f.Sync(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if err := a.sim.SyncDir(t.Context(), "."); err != nil {
+					t.Fatal(err)
+				}
+				if trimmed { // the frame file goes, as after a trim
+					if err := a.sim.Rename(t.Context(), dir, "trimmed"); err != nil {
+						t.Fatal(err)
+					}
+					if err := a.sim.SyncDir(t.Context(), parent(dir)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := a.start(); err != nil {
+					t.Logf("%-10s trimmed %-5v partner %-13s: does not start: %v", harm, trimmed, partner, err)
+					continue
+				}
+				with := b
+				if partner[:3] == "new" {
+					with = c
+				}
+				l := &link{a: a, b: with}
+				records, err := l.join(t.Context())
+				if err != nil {
+					t.Logf("%-10s trimmed %-5v partner %-13s: no service: %v", harm, trimmed, partner, err)
+					continue
+				}
+				t.Logf("%-10s trimmed %-5v partner %-13s: a service with %d of 1 records", harm, trimmed, partner, len(records.Entries()))
+			}
+		}
+	}
+}
+
+func fileOf(t *testing.T, a *node) []byte {
+	t.Helper()
+	f, err := a.sim.Open(t.Context(), "records.log", os.O_RDONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var out []byte
+	buf := make([]byte, 1<<16)
+	for {
+		n, err := f.ReadAt(t.Context(), buf, int64(len(out)))
+		out = append(out, buf[:n]...)
+		if err != nil {
+			return out
+		}
+	}
+}

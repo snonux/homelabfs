@@ -1,0 +1,33 @@
+REC = ("./internal/replication/receiver", "Test[^Z]")
+NOD = ("./internal/normalnode", "Quiet|Departed|SnapshotRecords|OwnEvidence|EarlierEvidence|Superseded|FullStream|ManyJournals|Earlier")
+BOOK = ("./internal/snapshot/book", "Test[^Z]")
+E = "internal/replication/receiver/earlier.go"
+K = "internal/replication/receiver/keep.go"
+O = "internal/normalnode/retention_own.go"
+B = "internal/snapshot/book/book.go"
+MUTANTS = [
+    ("departed-not-noted", E, " && !r.hasLeft(s) {", " {", [REC, NOD]),
+    ("departed-as-present", E, "state = r.departedState", "_ = r.departedState", [REC, NOD]),
+    ("earlier-first-counts", E, "info.through > old.through", "info.through < old.through", [REC, NOD]),
+    ("earlier-over-present", E, "if c := state(s); c.ck == nil {", "if c := state(s); c.ck == nil || true {", [REC, NOD]),
+    ("departed-never-moves", K, "return r.departed[c.stream] == c", "return false", [REC, NOD]),
+    ("everything-moves", K, "return r.departed[c.stream] == c", "return true", [REC, NOD]),
+    ("moves-without-trims", K, "if !trimmed(room) || c.ck == nil {", "if c.ck == nil {", [REC, NOD]),
+    ("short-copy-moves", K, "c.err == nil && c.state == StateOK && !c.gated", "c.err == nil && !c.gated", [REC, NOD]),
+    ("gated-copy-moves", K, "c.state == StateOK && !c.gated", "c.state == StateOK", [REC, NOD]),
+    ("short-copy-not-blocked", K, "\t\t\tc.blocked = true\n", "\t\t\t_ = c\n", [REC, NOD]),
+    ("canceled-look-is-final", K, "if ctx.Err() != nil {", "if false {", [REC, NOD]),
+    ("records-off-by-one", O, "pin(refs[held].Sequence", "pin(refs[min(held+1, len(refs)-1)].Sequence", [NOD]),
+    ("records-never-ask", O, "if other.records != nil {", "if false {", [NOD]),
+    ("records-always-go", O, "if held < len(refs) {", "if held < len(refs) && other.records == nil {", [NOD]),
+    ("records-negative", O, "held = max(0, other.records.Durable(ctx, refs))", "held = other.records.Durable(ctx, refs)", [NOD]),
+    ("policy-goes", O, "record.NormalReplicaPolicyKind, record.NormalReplicaPolicyKind); len(refs) > 0", "record.NormalReplicaPolicyKind, record.NormalReplicaPolicyKind); len(refs) > 1", [NOD]),
+    ("kinds-too-few", O, "record.NormalSnapshotBarrierKind, record.NormalBackupReleaseKind)", "record.NormalSnapshotBarrierKind, record.NormalSnapshotBarrierKind)", [NOD]),
+    ("streams-mixed", O, "f.Ref.Stream == stream && first <=", "first <=", [NOD]),
+    ("daemon-drops-records", "internal/normalnode/retention_streams.go", ", Records: o.Records}", "}", [NOD]),
+    ("book-ignores-hash", B, "!ok || held != ref {\n\t\t\treturn n", "!ok || held.Sequence != ref.Sequence {\n\t\t\treturn n", [BOOK]),
+    ("book-counts-holes", B, "\t\t\treturn n\n", "\t\t\t_ = n\n\t\t\tcontinue\n", [BOOK]),
+    ("book-no-retry", B, "\t_ = b.saveLocked(ctx)\n\tfor n, ref", "\tfor n, ref", [BOOK]),
+    ("book-counts-unsaved", B, "\tb.unsaved = append(b.unsaved, item{record.SnapshotItemRecord, bytes.Clone(frame)})\n", "\tb.unsaved = append(b.unsaved, item{record.SnapshotItemRecord, bytes.Clone(frame)})\n\tif ref, err := record.NormalReference(frame); err == nil && b.streams != nil {\n\t\tdefer func() { b.at[position{ref.Stream, ref.Sequence}] = ref }()\n\t}\n", [BOOK]),
+    ("log-no-sync-at-open", "internal/snapshot/barrier/log.go", "errors.Join(l.f.Sync(ctx), l.fs.SyncDir(ctx, path.Dir(l.name)))", "errors.Join(ctx.Err(), map[bool]error{path.Dir(l.name) == \"\": errors.New(\"no name\")}[true])", [BOOK, ("./internal/snapshot/barrier", ".")]),
+]
