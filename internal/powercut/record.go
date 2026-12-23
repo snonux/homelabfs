@@ -27,13 +27,14 @@ const (
 type RecordTimes struct {
 	Ready time.Duration // until every key has its acknowledgements
 	Hold  time.Duration // from then until every held job stands at its point
+	Lead  time.Duration // from then, while the streams write, until the request
 	Cut   time.Duration // from the request until the machine is gone
 	Drain time.Duration // for lines still on their way when it is gone
 }
 
 // DefaultTimes are the bounds of a lab round.
 func DefaultTimes() RecordTimes {
-	return RecordTimes{Ready: 4 * time.Minute, Hold: time.Minute, Cut: 2 * time.Minute, Drain: 2 * time.Second}
+	return RecordTimes{Ready: 4 * time.Minute, Hold: time.Minute, Lead: 500 * time.Millisecond, Cut: 2 * time.Minute, Drain: 2 * time.Second}
 }
 
 // recorder is the state of one recording.
@@ -48,6 +49,7 @@ type recorder struct {
 	held  map[string]time.Time
 	began time.Time
 	goAt  time.Time // zero until the points were armed
+	ranAt time.Time // zero until the streams were let go
 	asked time.Time
 	gone  time.Time
 }
@@ -228,7 +230,8 @@ func (c *recorder) send(line string) error {
 	return nil
 }
 
-// advance moves the round on: arm the points, ask for the cut, end.
+// advance moves the round on: arm the points (G), let the streams run (R), ask
+// for the cut, end.
 func (c *recorder) advance() {
 	now := time.Now()
 	if c.acks.Ended != "" {
@@ -243,7 +246,10 @@ func (c *recorder) advance() {
 			c.acks.Ended = "too few acknowledgements in time"
 		}
 	case c.asked.IsZero():
-		if c.standing() || now.Sub(c.goAt) > c.times.Hold {
+		if c.ranAt.IsZero() && (c.standing() || now.Sub(c.goAt) > c.times.Hold) {
+			c.ranAt = now
+			_ = c.send("R")
+		} else if !c.ranAt.IsZero() && now.Sub(c.ranAt) >= c.times.Lead {
 			c.ask(now)
 		}
 	case c.gone.IsZero():

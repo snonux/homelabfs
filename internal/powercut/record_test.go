@@ -93,6 +93,9 @@ func TestRecordLogsBeforeItConfirms(t *testing.T) {
 		t.Fatal("asked for the cut before the job stood at its point")
 	}
 	p.say("P commit %s", checkpointPoints[0])
+	if got := p.hear(); got != "R" {
+		t.Fatalf("every job stands at its point, heard %q", got)
+	}
 	if !p.requested(5 * time.Second) {
 		t.Fatal("no request for the cut")
 	}
@@ -121,7 +124,8 @@ func TestRecordEndsWithTheCut(t *testing.T) {
 	_ = p.hear()
 	p.say("A plain 2")
 	_ = p.hear()
-	_ = p.hear()
+	_ = p.hear() // G
+	_ = p.hear() // R
 	if !p.requested(5 * time.Second) {
 		t.Fatal("no request for the cut")
 	}

@@ -117,7 +117,7 @@ func TestJudgeCuts(t *testing.T) {
 		{"streams that were full before the cut", 12, func(e []RoundEvidence) {
 			for i := range e {
 				for k := range 4 {
-					result(e, i, "tear1m").Streams[k].Whole = 128
+					result(e, i, "tear1m").Streams[k].Whole = maxStreamBytes >> 20
 				}
 			}
 		}, CaseTear, Inconclusive, "tear1m"},

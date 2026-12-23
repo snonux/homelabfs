@@ -20,15 +20,15 @@ import (
 )
 
 // Limits of a round's writers. Until the points are armed the ready volumes
-// only tick over and the ready streams wait, so that a slow job does not make
-// the others fill the pool.
+// only tick over, and the ready streams wait until the held jobs stand at their
+// points, so that a slow job does not make the others run full before the cut.
 const (
 	idlePause    = 20 * time.Millisecond
 	controlPause = 2 * time.Millisecond
 	// maxOps and maxStreamBytes stop a writer when the cut does not come.
 	// maxOps keeps the journal below the 256 segments of the budget.
 	maxOps         = 5000
-	maxStreamBytes = 128 << 20
+	maxStreamBytes = 256 << 20
 )
 
 // writer is the side of a round that is cut.
@@ -39,7 +39,9 @@ type writer struct {
 	confirmed map[string]int
 	// armed is closed when the recorder says that every job is ready.
 	armed chan struct{}
-	ended bool
+	// running is closed when the held jobs stand at their points.
+	running chan struct{}
+	ended   bool
 }
 
 // Init creates the new directories of a round: a volume or a frame directory
@@ -73,7 +75,7 @@ func Write(ctx context.Context, r Round, in io.Reader, out io.Writer) error {
 	if err := r.Validate(); err != nil {
 		return err
 	}
-	w := &writer{out: out, confirmed: map[string]int{}, armed: make(chan struct{})}
+	w := &writer{out: out, confirmed: map[string]int{}, armed: make(chan struct{}), running: make(chan struct{})}
 	w.cond = sync.NewCond(&w.mu)
 	for _, j := range r.Jobs {
 		go func() {
@@ -106,11 +108,9 @@ func (w *writer) listen(in io.Reader) error {
 				w.confirmed[f[1]] = n
 			}
 		case line == "G":
-			select {
-			case <-w.armed:
-			default:
-				close(w.armed)
-			}
+			once(w.armed)
+		case line == "R":
+			once(w.running)
 		}
 		w.cond.Broadcast()
 		w.mu.Unlock()
@@ -120,6 +120,15 @@ func (w *writer) listen(in io.Reader) error {
 	w.cond.Broadcast()
 	w.mu.Unlock()
 	return fmt.Errorf("powercut: the recorder is gone")
+}
+
+// once closes ch if it is open.
+func once(ch chan struct{}) {
+	select {
+	case <-ch:
+	default:
+		close(ch)
+	}
 }
 
 // admit waits until command n may run: at most Window beyond what the
@@ -323,7 +332,7 @@ func (w *writer) stream(j Job, i int, key string) error {
 		w.say("A %s %d", key, n)
 		if n >= j.MinAcks {
 			// The room is for the time of the cut.
-			<-w.armed
+			<-w.running
 		}
 	}
 	// Full: the other streams go on. Judge does not count this one.
