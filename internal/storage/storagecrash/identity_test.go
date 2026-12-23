@@ -52,9 +52,10 @@ func identityCases() map[string]crashCase {
 	live := crashCase{Hook: failpoint.StorageObjectIdentity, Nth: 9, Arm: armLive, Seed: 1, Ops: 60, Reuse: true, Lockstep: true, Reopen: reopenReused}
 	trimmed := live
 	trimmed.Nth, trimmed.Ops, trimmed.Trim = 20, 120, true
-	// The suffix holds two creates; the entry was killed before the apply of
-	// the second, so only the redo makes that object's files.
-	redo := redoCase(armRedo2, failpoint.StorageObjectIdentity, 2, "", nil)
+	// The entry is killed before the apply of the last create (op 112), so
+	// only the redo makes that object's files.
+	redo := redoCase(armRedo2, failpoint.StorageObjectIdentity, 1, "", nil)
+	redo.EntryLabel, redo.EntryHold = "create", 111
 	redo.Reopen = reopenReused
 	return map[string]crashCase{"live": live, "live with trim": trimmed, "in the redo with trim": redo}
 }
