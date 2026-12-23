@@ -573,7 +573,7 @@ def g4(a):
     if a.case == 'journal':
         a.part(journal_exhausted, a, made)
     # The rule of finding NFS11-F1: an exhausted volume opens again, with the same settings.
-    restarted(a)
+    a.part(restarted, a)
     if a.fails:
         return
     a.part(lambda: from_server(a, 'check', {'payload': made << 20, 'journal': 1 << 20}.get(a.case, 0), listing=a.case == 'objects'))

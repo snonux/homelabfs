@@ -276,6 +276,26 @@ class CleanStop(Case):
                 self.assertVerdict(case(gate, name, 'phase-c', 'exit status 2\n'), ev.FAIL, 'exit status 2')
                 self.assertVerdict(case(gate, name, 'phase-c', late, check_out=fx.have(19)), ev.FAIL, 'lost or changed')
 
+    def test_a_slow_restart_after_a_stop_for_memory_hides_no_loss(self):
+        """Review 3, follow-up: G4 judges check.out also after a gap in restart.txt."""
+        late = 'FAIL lifetime 1 did not exit within 15 s after SIGTERM (not killed)\n'
+        for case in ('objects', 'payload', 'journal'):
+            for change, verdict, text in (({}, ev.INCONCLUSIVE, 'did not end at a clean stop'),
+                                          ({'found': 1}, ev.FAIL, 'are there after the restart'),
+                                          ({'data_ok': False}, ev.FAIL, 'data differs after the restart')):
+                with self.subTest(case=case, change=change):
+                    shutil.rmtree(self.root / 'G4', True)
+                    d = fx.attempt(self.root, 'G4', case, 1)
+                    j = json.loads((d / 'attempt.json').read_text())
+                    j.update(rc=1, acted={'check': 'phase-c'})
+                    (d / 'attempt.json').write_text(json.dumps(j))
+                    (d / 'restart.txt').write_text(late)
+                    made = json.loads((d / 'check.out').read_text().split('RESULT ')[1])
+                    lines = (d / 'check.out').read_text().split('RESULT ')[0]
+                    (d / 'check.out').write_text(lines + 'RESULT ' + json.dumps({**made, **change}) + '\n')
+                    fx.seal(d)
+                    self.assertVerdict(self.judge(d), verdict, text)
+
     def test_two_bad_stops_and_good_repeats_are_no_pass(self):
         """The reviewer's evidence, as the driver records it."""
         for n in range(1, 6):
