@@ -288,5 +288,45 @@ class StepDryRuns(unittest.TestCase):
                 self.check(name, result=want, rc=rc)
 
 
+class W9Twice(unittest.TestCase):
+    """bc5 review round 2, B3, with the real nfs7-serve.sh: a W9 whose stop
+    of a passed volume fails keeps that volume; a second W9, whose stop then
+    finds no live lifetime and passes, must not remove it either. The daemon
+    exits 1 on SIGTERM (the fake's term-exit-1), so the first stop fails
+    after it ended, as the reviewer made it. The volume is passed and its
+    lifetime live, the state of a W7 repeated and cut off."""
+
+    @classmethod
+    def setUpClass(cls):
+        h = cls.h = RealHosts(cls.addClassCleanup)
+        p = h.main('plan', '--bin', str(h.t / 'hbin'), '--nfsfront-test', str(h.t / 'nft'), '--expect-slot', '5:1')
+        if p.returncode:
+            raise AssertionError(p.stderr)
+        for step in ['W0', 'W1', 'W1a', 'W1b', 'W2', 'W3', 'W4', 'W5', 'W5b', 'W5c']:
+            p = h.main('preflight') if step == 'W0' else h.main('run', '--step', step, '--apply')
+            if p.returncode:
+                raise AssertionError('%s apply\n%s\n%s' % (step, p.stdout[-3000:], p.stderr[-2000:]))
+
+    def test_a_second_w9_keeps_the_volume_the_first_kept(self):
+        h, vol = self.h, 'w6'
+        h.driver('journal "intent vol %s"\nserve volume-init --name %s --bin-sha "$(plan_get artifacts homelabfs)" --apply\n'
+                 'serve start --name %s --apply\nserve mark --name %s --passed --apply\njournal "intent W6"\n'
+                 % (vol, vol, vol, vol))
+        h.passed('W6', 'W7', 'W8')
+        exit1 = h.t / 'f3-fake/term-exit-1'
+        exit1.touch()
+        first = h.main('cleanup', '--apply')
+        exit1.unlink()
+        out1 = first.stdout + first.stderr
+        self.assertEqual(first.returncode, 1, out1[-3000:])
+        self.assertIn('stop of volume %s failed' % vol, out1)
+        self.assertTrue((h.rundir / vol).is_dir(), 'the first W9 removed the volume')
+        h.settle()
+        second = h.main('cleanup', '--apply')
+        out2 = second.stdout + second.stderr
+        self.assertTrue((h.rundir / vol / 'config.json').exists(), 'the second W9 removed the volume:\n' + out2[-3000:])
+        self.assertIn('W9: volume %s kept' % vol, out2)
+
+
 if __name__ == '__main__':
     unittest.main()

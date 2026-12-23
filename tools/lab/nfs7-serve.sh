@@ -92,9 +92,24 @@ EXIT_S=5
 # The longest holds of the volume lock (batch review 6, N5): stop --restart
 # whose new lifetime fails (the SIGTERM wait, the exit status, a failed launch
 # and refuse-all; about 50 s on f3), and a tick's fail path (SIGUSR1, the
-# grace, SIGQUIT, the grace and refuse-all). LOCK_S is the longer plus 10 s.
-HOLD_S=$((STOP_S + EXIT_S + 2 * READY_S)) TICK_S=$((2 * GRACE_S + READY_S))
-LOCK_S=$(((HOLD_S > TICK_S ? HOLD_S : TICK_S) + 10))
+# grace, SIGQUIT, the grace and refuse-all). The limit is the longer plus
+# 10 s (lock_s), derived when the lock is taken, from the values then: a
+# caller that sets READY_S later (guestgate-f3.sh: 100 s) gets its own.
+# The holder writes it into $VOL/lock/limit, and both uses read it there
+# (bc5 review round 2, N5): an action that waits for the lock, and the
+# dead-man's "lock held" line; without one, their own. LOCK_S, if set, is
+# the limit itself (the tests set it short).
+LOCK_S=
+lock_s() {
+	[ -z "$LOCK_S" ] || { echo "$LOCK_S"; return 0; }
+	lock_h=$((STOP_S + EXIT_S + 2 * READY_S)) lock_t=$((2 * GRACE_S + READY_S))
+	echo $(((lock_h > lock_t ? lock_h : lock_t) + 10))
+}
+# held_s: the limit of the lock as it is held now.
+held_s() {
+	held_limit=$(cat "$VOL/lock/limit" 2>/dev/null) || held_limit=''
+	case $held_limit in '' | *[!0-9]*) lock_s ;; *) echo "$held_limit" ;; esac
+}
 
 APPLY=0 RUN='' NAME='' BIN_SHA='' PIN='' MODE=run AFTER='' VERDICT='' PINOP=''
 
@@ -283,6 +298,7 @@ lock_break() {
 lock_try() {
 	if mkdir "$VOL/lock" 2>/dev/null; then
 		echo $$ >"$VOL/lock/pid"
+		lock_s >"$VOL/lock/limit"
 		LOCKED=1
 		return 0
 	fi
@@ -293,6 +309,7 @@ lock_try() {
 	say "stale lock of PID $held removed"
 	mkdir "$VOL/lock" 2>/dev/null || return 1
 	echo $$ >"$VOL/lock/pid"
+	lock_s >"$VOL/lock/limit"
 	LOCKED=1
 }
 unlock() {
@@ -310,7 +327,8 @@ lock() {
 	i=0
 	until lock_try; do
 		[ "$i" -gt 0 ] || say "waiting for the lock $VOL/lock (PID $(cat "$VOL/lock/pid" 2>/dev/null || echo none))"
-		[ "$i" -lt $((LOCK_S * 10)) ] || fail "$VOL/lock held over $LOCK_S s (PID $(cat "$VOL/lock/pid" 2>/dev/null || echo none)); not removed: inspect it$([ ! -e "$VOL/lock.break" ] || echo " and $VOL/lock.break, left by a removal that died")"
+		lim=$(held_s)
+		[ "$i" -lt $((lim * 10)) ] || fail "$VOL/lock held over $lim s (PID $(cat "$VOL/lock/pid" 2>/dev/null || echo none)); not removed: inspect it$([ ! -e "$VOL/lock.break" ] || echo " and $VOL/lock.break, left by a removal that died")"
 		sleep 0.1
 		i=$((i + 1))
 	done
@@ -324,9 +342,9 @@ lock_skipped() {
 	held=${held:-none}
 	if [ "$held" != "$SKIP_PID" ]; then
 		SKIP_PID=$held SKIP_T=$t
-	elif [ "$SKIP_T" != 0 ] && [ $((t - SKIP_T)) -ge "$LOCK_S" ]; then
+	elif [ "$SKIP_T" != 0 ] && [ $((t - SKIP_T)) -ge "$(held_s)" ]; then
 		SKIP_T=0
-		watchdog "dead-man: lock held over $LOCK_S s (PID $held): no heartbeat check and no refuse-all until $VOL/lock is free; inspect it$([ ! -e "$VOL/lock.break" ] || echo " and $VOL/lock.break, left by a removal that died")"
+		watchdog "dead-man: lock held over $(held_s) s (PID $held): no heartbeat check and no refuse-all until $VOL/lock is free; inspect it$([ ! -e "$VOL/lock.break" ] || echo " and $VOL/lock.break, left by a removal that died")"
 	fi
 }
 

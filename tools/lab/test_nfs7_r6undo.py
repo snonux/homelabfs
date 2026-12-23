@@ -334,7 +334,7 @@ class UndoW3OnR6Undo(unittest.TestCase):
             'wrong config SHA': (lambda: copy.write_text(CONF_BEFORE + '\n'), 'does not match its SHA-256 %s' % CONF_SHA),
             'too little memory': (lambda: (h.t / 'snap').write_text(LOW_MEMORY),
                                   'admission: available %d < 13 GiB' % (m0(LOW_MEMORY) + 12 * 2 ** 30)),
-            'lost SSH': (lambda: (h.t / 'rocky-no-ssh').touch(), 'undo-w3: Rocky runs but does not answer ssh; nothing is done'),
+            'lost SSH': (lambda: (h.t / 'rocky-no-ssh').touch(), 'undo-w3: Rocky runs but does not answer ssh; this call changed nothing'),
         }
         before_stop = {'third NIC', 'wrong slot', 'wrong switch', 'wrong config SHA', 'lost SSH'}
         for name, (edit, msg) in cases.items():
@@ -351,7 +351,7 @@ class UndoW3OnR6Undo(unittest.TestCase):
                 self.assertIn('RESULT STOP undo-w3', out)
                 self.assertNotIn('+ vms.sh --approved-action start-rocky', out)
                 if name in before_stop:
-                    self.assertIn('nothing is done', out)
+                    self.assertIn('this call changed nothing', out)  # bc5 review round 2: was "nothing is done"
                     self.assertNotIn('+ vms.sh --approved-action stop-rocky', out)
                 if name == 'too little memory':
                     self.assertIn('STOP (dry run): the projected Rocky start is not admitted', out)

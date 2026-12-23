@@ -686,7 +686,7 @@ def bye(code):
     sys.exit(code)
 signal.signal(signal.SIGUSR1, lambda *_: log('USR1 %d' % os.getpid()))
 signal.signal(signal.SIGUSR2, lambda *_: log('USR2 %d' % os.getpid()))
-signal.signal(signal.SIGTERM, lambda *_: (log('TERM %d' % os.getpid()), bye(0)))
+signal.signal(signal.SIGTERM, lambda *_: (log('TERM %d' % os.getpid()), bye(1 if os.path.exists(fake + '/term-exit-1') else 0)))
 signal.signal(signal.SIGQUIT, lambda *_: (log('QUIT %d' % os.getpid()), None if os.path.exists(fake + '/ignore-quit') else bye(2)))
 ready = {"profile": "disposable-validation", "listen": "172.31.254.1:32049", "client": "172.31.254.2",
          "fail_for_good": not os.path.exists(fake + '/no-f4g'), "drill_hold": not os.path.exists(fake + '/no-hold'), "refuse_all": refuse}
@@ -742,8 +742,9 @@ SERVE_FAKES = {**F3_JAIL_FAKES, 'daemon': DAEMON, 'cat': CAT, 'rm': RM, 'swapinf
                'uuidgen': 'python3 -c "import uuid; print(str(uuid.uuid4()).upper())"'}  # any new UUID
 
 
-# nfs7-serve.sh's LOCK_S line, which tests replace with a short limit.
-LOCK_LINE = '\nLOCK_S=$(((HOLD_S > TICK_S ? HOLD_S : TICK_S) + 10))\n'
+# nfs7-serve.sh's LOCK_S line, which tests replace with a short limit (bc5
+# review round 2, N5: empty, the limit is derived by lock_s when needed).
+LOCK_LINE = '\nLOCK_S=\n'
 
 
 def serve_host(rig):
@@ -1316,14 +1317,50 @@ lock_break "$GONE" && [ ! -e "$VOL/lock" ] && echo removed
         """nfs7-serve.sh's constants (f3's, or OVERRIDE), evaluated by sh:
         LOCK_S, STOP_S, EXIT_S (5 before it had a name), READY_S, GRACE_S."""
         text = (HERE / 'nfs7-serve.sh').read_text()
-        start, lock = text.index('\nDEADMAN_S='), text.index('\nLOCK_S=')
-        block = text[start:text.index('\n', lock + 1) + 1]
+        start, lock = text.index('\nDEADMAN_S='), text.index('\nheld_s() {')
+        block = text[start:lock + 1]
         for k, v in override.items():
             block, n = re.subn(r'\n%s=\S+\n' % k, '\n%s=%s\n' % (k, v), block)
             self.assertEqual(n, 1, k)
-        p = subprocess.run(['sh', '-c', block + 'echo $LOCK_S $STOP_S ${EXIT_S:-5} $READY_S $GRACE_S'],
+        p = subprocess.run(['sh', '-c', block + 'echo $(lock_s) $STOP_S ${EXIT_S:-5} $READY_S $GRACE_S'],
                            text=True, capture_output=True, check=True)
         return [int(x) for x in p.stdout.split()]
+
+    def test_a_later_ready_s_gets_its_own_lock_limit(self):
+        """bc5 review round 2, N5: guestgate-f3.sh sets READY_S=100 after
+        nfs7-serve.sh's constants; the limit is derived when the lock is taken,
+        so it covers that caller's stop --restart (15 + 5 + 2 x 100 s)."""
+        text = (HERE / 'nfs7-serve.sh').read_text()
+        block = text[text.index('\nDEADMAN_S='):text.index('\nheld_s() {') + 1]
+        p = subprocess.run(['sh', '-c', block + 'READY_S=100; lock_s'], text=True, capture_output=True, check=True)
+        self.assertGreater(int(p.stdout), 15 + 5 + 2 * 100)
+
+    def test_a_waiter_and_the_dead_man_use_the_holders_limit(self):
+        """bc5 review round 2, N5: the holder writes its limit into the lock
+        (the gate's is longer than the plain tool's); an action that waits and
+        the dead-man's line both use it, not their own."""
+        self.init()
+        holder = subprocess.Popen(['sleep', '30'])
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.kill)
+        (self.vol / 'lock').mkdir()
+        (self.vol / 'lock/pid').write_text('%d\n' % holder.pid)
+        (self.vol / 'lock/limit').write_text('1\n')
+        t0 = time.time()
+        p = self.sv('start', '--apply')
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn('held over 1 s (PID %d)' % holder.pid, p.stderr)
+        self.assertLess(time.time() - t0, 20, 'the waiter used its own limit, not the holder\'s')
+        self.r.text = self.r.text.replace('\nmain "$@"\n', '\nparse "$@"\nlock_skipped\nt0=$(now); while [ "$(now)" = "$t0" ]; do :; done\nlock_skipped\n')
+        p = self.sv('deadman', '--apply')
+        self.assertIn('dead-man: lock held over 1 s (PID %d)' % holder.pid, p.stdout, p.stderr)
+        # The real holder writes its limit, derived from its own values.
+        holder.kill()
+        holder.wait()
+        shutil.rmtree(self.vol / 'lock')
+        self.r.text = self.r.text.replace('\nlock_skipped\nt0=$(now); while [ "$(now)" = "$t0" ]; do :; done\nlock_skipped\n','\nREADY_S=100\nlock_try\ncat "$VOL/lock/limit"\nunlock\n')
+        p = self.sv('deadman', '--apply')
+        self.assertEqual(p.stdout.split()[-1], str(max(15 + 5 + 200, 2 * 10 + 100) + 10), p.stdout + p.stderr)
 
     def test_the_lock_outlasts_the_longest_action(self):
         """Batch review 6, N5: an action waits LOCK_S for the lock, and the

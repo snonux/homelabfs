@@ -20,9 +20,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 import nfs7_fixtures as fx
@@ -1281,8 +1283,20 @@ ENDS = {'pass': 'return 0', 'fail': 'return 1', 'pinned': 'return 3', 'refused':
 DRY = ' (dry run: nothing was done)'
 
 
-def last_line(name, end, apply):
-    """The driver's last stdout line and exit status for END of action NAME."""
+def progress(name, e, apply):
+    """Review round 2, B2: what an apply cut off without its own line adds
+    (no parts named: the stubs replace the functions that name them)."""
+    if not apply:
+        return ''
+    nxt = {'W9': 'cleanup --run %s' % RUN, 'undo-w3': 'undo-w3 --run %s --from nfs7-20261218-r5' % RUN}.get(
+        name, 'rollback --run %s' % RUN)
+    return '; changes of %s may be done (journal %s/journal); next: inspect, then nfs7-window.sh %s --evidence %s --apply' % (
+        name, e, nxt, e)
+
+
+def last_line(name, end, apply, e):
+    """The driver's last stdout line and exit status for END of action NAME
+    (evidence folder E)."""
     dry = '' if apply or name == 'W0' else DRY
     if end == 'pass':
         if apply or name == 'W0':
@@ -1291,9 +1305,10 @@ def last_line(name, end, apply):
     if end == 'refused':
         return 'RESULT REFUSED %s: test refusal%s' % (name, dry), 2
     if end == 'error':
-        return 'RESULT STOP %s rc 127: ended without its own line (an error above)%s' % (name, dry), 127  # bash: unbound
+        return 'RESULT STOP %s rc 127: ended without its own line (an error above)%s%s' % (
+            name, progress(name, e, apply), dry), 127  # bash: unbound
     if end == 'signal':
-        return 'RESULT STOP %s SIGTERM: ended by a signal, nothing rolled back; inspect%s' % (name, dry), 143
+        return 'RESULT STOP %s SIGTERM: ended by a signal, not finished%s%s' % (name, progress(name, e, apply), dry), 143
     rc = 1 if end == 'fail' else 3
     if name == 'rollback':
         if end == 'pinned':
@@ -1307,6 +1322,8 @@ def last_line(name, end, apply):
         return 'RESULT STOP PINNED %s' % name, 3
     if name == 'W5':
         return 'RESULT FAIL W5: W6-W8 do not run; next W5b, then W9', 1
+    if name in ('W9', 'undo-w3'):  # round 2's sweep: no rollback ran, none is reported
+        return 'RESULT STOP %s rc 1 (no rollback after %s: what it did stays; failed resources kept)' % (name, name), 1
     return 'RESULT STOP %s rc 1 (rollback rc 0; failed resources kept)' % name, 1
 
 
@@ -1348,7 +1365,7 @@ class LastLine(unittest.TestCase):
                 args = action + (['--apply'] if apply else [])
                 p = self.end(args, stub % body)
                 lines = p.stdout.rstrip('\n').splitlines() or ['']
-                want = last_line(name, end, apply)
+                want = last_line(name, end, apply, self.h.e)
                 n += 1
                 if (lines[-1], p.returncode) != want:
                     bad.append('%s %s: got %r rc %d, want %r rc %d' % (' '.join(args), end, lines[-1], p.returncode, *want))
@@ -1363,11 +1380,116 @@ class LastLine(unittest.TestCase):
                 (['run', '--step', 'W2', '--apply'], '', False, 'RESULT REFUSED W2: W2 needs W1b passed (state: none)'),
                 (['rollback'], 'plan_ok() { die "plan.json changed (test)"; }', True,
                  'RESULT REFUSED rollback: plan.json changed (test)' + DRY),
-                (['undo-w3', '--apply'], '', True, 'RESULT REFUSED undo-w3: usage')):
+                (['undo-w3', '--apply'], '', True, 'RESULT REFUSED undo-w3: usage (nothing was done)')):
             with self.subTest(args=args):
                 p = self.end(args, stub, state)
                 self.assertEqual((p.stdout.rstrip('\n').splitlines() or [''])[-1], want, p.stderr[-1500:])
                 self.assertEqual(p.returncode, 2)
+
+
+class Interrupted(unittest.TestCase):
+    """bc5 review round 2: an action that is cut off, or run again."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.h = Hosts(cls.addClassCleanup)
+        p = cls.h.main('plan', '--bin', str(cls.h.t / 'hbin'), '--nfsfront-test', str(cls.h.t / 'nft'), '--expect-slot', '5:1')
+        if p.returncode:
+            raise AssertionError(p.stderr)
+
+    def reset(self, journal=''):
+        h = self.h
+        h.world('running')
+        (h.e / 'journal').write_text(journal)
+        (h.e / 'state.json').write_text(json.dumps({s: {'outcome': 'passed'} for s in STEPS}))
+
+    def group(self, args, stub, sig):
+        """The driver in its own process group, as a terminal starts it; once
+        STUB touched $T/at, SIG goes to the whole group (tee included)."""
+        h = self.h
+        at = h.t / 'at'
+        at.unlink(missing_ok=True)
+        prelude = 'source "$SCRIPT"\nLAB=$LABDIR\n'
+        body = stub + '\nrocky_lost() { return 1; }\nmain "$@"'
+        p = subprocess.Popen(['bash', '-c', prelude + body, 'nfs7-window.sh'] + list(args) + ['--run', RUN, '--evidence', str(h.e)],
+                             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=h.env,
+                             stdin=subprocess.DEVNULL, start_new_session=True)
+        deadline = time.time() + 60
+        while not at.exists() and time.time() < deadline and p.poll() is None:
+            time.sleep(0.05)
+        self.assertTrue(at.exists(), 'the step never began')
+        os.killpg(p.pid, sig)
+        out, err = p.communicate(timeout=60)
+        return p.returncode, out, err
+
+    def test_a_terminal_signal_to_the_group_leaves_the_line(self):
+        """R2-B1: the tee of run_step died with the group, the driver's line
+        went into a broken pipe and SIGPIPE ended it with 141."""
+        sigs = {signal.SIGINT: ('INT', 130), signal.SIGTERM: ('TERM', 143), signal.SIGHUP: ('HUP', 129)}
+        for args, name, stub in ((['run', '--step', 'W1', '--apply'], 'W1', 'w1() { touch "$T/at"; sleep 30; }'),
+                                 (['cleanup', '--apply'], 'W9', 'w9() { touch "$T/at"; sleep 30; }'),
+                                 (['rollback', '--apply'], 'rollback', 'rollback_all() { touch "$T/at"; sleep 30; }')):
+            for sig, (sname, code) in sigs.items():
+                with self.subTest(name=name, sig=sname):
+                    self.reset()
+                    rc, out, err = self.group(args, stub, sig)
+                    want = 'RESULT STOP %s SIG%s: ended by a signal, not finished%s' % (name, sname, progress(name, self.h.e, True))
+                    self.assertEqual((out.rstrip('\n').splitlines() or [''])[-1], want, err[-1500:])
+                    self.assertEqual(rc, code)
+                    if name != 'rollback':
+                        log = (self.h.e / ('%s.log' % name)).read_text().rstrip('\n').splitlines()
+                        self.assertEqual(log[-1], want, 'the step log has the line too')
+
+    def test_a_signal_in_a_rollback_says_what_is_done(self):
+        """R2-B2: the line said "nothing rolled back" although parts were
+        done. A real rollback_all on the fake hosts, cut off in its jail part:
+        what is behind, what was cut off, what did not start, the next command."""
+        self.reset('t intent W1a\nt result W1a rc=0\nt intent W2\nt intent rocky-stopped\n')
+        h = self.h
+        p = h.bash('jail_rollback() { kill -TERM $$; :; }\nrocky_lost() { return 1; }\nmain "$@"',
+                   'rollback', '--apply', '--run', RUN, '--evidence', str(h.e))
+        want = ('RESULT STOP rollback SIGTERM: ended by a signal, not finished; rollback parts done or not needed: '
+                'pin-check stops rocky-net lab-stop; cut off in: jail; not started: rocky.conf-switch rocky-start; '
+                'Rocky may be stopped (vm list on f3); next: inspect, then nfs7-window.sh rollback --run %s '
+                '--evidence %s --apply' % (RUN, h.e))
+        self.assertEqual(p.stdout.rstrip('\n').splitlines()[-1], want, p.stderr[-1500:])
+        self.assertEqual(p.returncode, 143)
+        self.assertNotIn('nothing rolled back', p.stdout)
+
+    def test_usage_errors_have_their_line(self):
+        """R2-N3: parse's own refusals came before the trap."""
+        h = self.h
+        u = ': usage (nothing was done)'
+        for args, want in ((['rollback', '--bogus'], 'RESULT REFUSED rollback' + u),
+                           (['run', '--step', 'W2', '--apply', '--bogus'], 'RESULT REFUSED run' + u),
+                           (['cleanup', '--run'], 'RESULT REFUSED W9' + u),
+                           (['frobnicate'], 'RESULT REFUSED frobnicate' + u)):
+            with self.subTest(args=args):
+                p = h.bash('main "$@"', *args)
+                self.assertEqual((p.stdout.rstrip('\n').splitlines() or [''])[-1], want, p.stderr[-800:])
+                self.assertEqual(p.returncode, 2)
+        p = h.bash('main "$@"', 'plan', '--bogus')
+        self.assertNotIn('RESULT', p.stdout, 'plan changes no host and has no line')
+
+    def test_a_background_function_prints_no_line(self):
+        """R2-N2: a background function signalled before bash reset its traps
+        ran the driver's exit trap and printed a false line."""
+        p = self.h.bash('result_trap W6\nf() { sleep 5; }\nfor i in 1 2 3 4 5; do f & kill -TERM $!; wait $!; done\n'
+                        'trap - EXIT\necho done')
+        self.assertEqual(p.stdout, 'done\n', p.stderr[-800:])
+
+    def test_w0_after_an_applied_step_keeps_w0s_record(self):
+        """Round 2's sweep: a second W0 after W3 wrote the changed rocky.conf's
+        SHA-256 as W0's conf_sha, which the rollback proves rocky.conf against."""
+        h = self.h
+        d = h.e / 'W0-preflight'
+        d.mkdir(exist_ok=True)
+        (d / 'facts.json').write_text('{"conf_sha":"w0s","kernel":"k"}\n')
+        self.reset('t intent W1\nt result W1 rc=0\n')
+        p = h.main('preflight')
+        self.assertEqual(p.returncode, 2, p.stdout[-1500:])
+        self.assertIn('W0 ran before', p.stdout.rstrip('\n').splitlines()[-1])
+        self.assertEqual((d / 'facts.json').read_text(), '{"conf_sha":"w0s","kernel":"k"}\n')
 
 
 class W9FailedStop(unittest.TestCase):
@@ -1381,7 +1503,7 @@ class W9FailedStop(unittest.TestCase):
     def setUpClass(cls):
         cls.h, cls.after, cls.logs = produce(cls)
 
-    def w9(self, fails):
+    def w9(self, fails, action='cleanup'):
         h = self.h
         h.world('running')
         (h.e / 'journal').write_text('\n'.join(self.after['W8']) + '\n')
@@ -1390,7 +1512,7 @@ class W9FailedStop(unittest.TestCase):
             (h.t / 'serve-fails-stop').touch()
             self.addCleanup((h.t / 'serve-fails-stop').unlink, True)
         h.log()
-        p = h.main('cleanup', '--apply')
+        p = h.main(action, '--apply')
         return p, calls(h.log())
 
     def test_a_failed_stop_keeps_its_volume_and_fails_w9(self):
@@ -1398,6 +1520,18 @@ class W9FailedStop(unittest.TestCase):
         self.assertEqual(p.returncode, 1, p.stdout[-3000:] + p.stderr[-2000:])
         self.assertIn('W9: volume w6 kept: its stop failed', p.stdout)
         self.assertFalse([x for x in c if 'nfs7-serve.sh cleanup' in x], c)
+        # Review round 2, B3: marked failed, so no later call removes it
+        # (test_nfs7_stepdry.W9Twice, with the real tool).
+        self.assertIn('nfs7-serve.sh mark --run %s --name w6 --failed --apply' % RUN, c)
+
+    def test_a_rollback_marks_a_volume_whose_stop_failed(self):
+        """Review round 2, B3 and N1: the rollback goes on (Rocky must still
+        start), marks the volume failed and names it in its last line."""
+        p, c = self.w9(fails=True, action='rollback')
+        self.assertIn('nfs7-serve.sh mark --run %s --name w6 --failed --apply' % RUN, c)
+        last = p.stdout.rstrip('\n').splitlines()[-1]
+        self.assertIn('w6', last, p.stdout[-2000:])
+        self.assertTrue(last.startswith('RESULT '), last)
 
     def test_clean_stops_clean_up(self):
         p, c = self.w9(fails=False)
