@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -146,6 +147,7 @@ type Writer struct {
 	closed  bool
 	redo    *redoing // the undo of a failed write goes on (undo.go)
 	owed    error    // why the start's truncate failed; settle repeats it
+	refusal atomic.Value
 }
 
 // Directory returns the canonical journal-format path for this stream.

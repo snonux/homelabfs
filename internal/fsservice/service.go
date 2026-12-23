@@ -118,8 +118,7 @@ func New(ctx context.Context, c Config) (*Service, error) {
 		return nil, err
 	}
 	if err = s.check(ctx); err != nil {
-		_ = s.writer.Close()
-		return nil, err
+		return nil, s.closeWriter(err)
 	}
 	// The verified tail starts from a complete verification before the first
 	// serve (task f55).
@@ -128,25 +127,21 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	err = s.rebuildTail(ctx)
 	s.tail.mu.Unlock()
 	if err != nil {
-		_ = s.writer.Close()
-		return nil, err
+		return nil, s.closeWriter(err)
 	}
 	// The journal is read and synced and the catalog open: no reservation
 	// file of an earlier run is needed any more (task vb5). A file that
 	// cannot be removed does not refuse the start.
 	if err = s.releaseReservations(ctx); err != nil {
-		_ = s.writer.Close()
-		return nil, err
+		return nil, s.closeWriter(err)
 	}
 	if err = s.startPace(ctx); err != nil {
-		_ = s.writer.Close()
-		return nil, err
+		return nil, s.closeWriter(err)
 	}
 	// Leftover orphans are offered once before the first serve, when no
 	// front-end reference can exist (task 265, S4 plan 5 and P8).
 	if err = s.startSweep(ctx); err != nil {
-		_ = s.writer.Close()
-		return nil, err
+		return nil, s.closeWriter(err)
 	}
 	if err = s.workspaceReady(ctx); err != nil {
 		return nil, err
@@ -159,6 +154,15 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	s.startPrefixCheck()
 	s.startPass()
 	return s, nil
+}
+
+// closeWriter ends a start that failed with err after it had its writer. An undo
+// that still runs is part of the error: the caller must keep the volume's lock.
+func (s *Service) closeWriter(err error) error {
+	if closed := s.writer.Close(); errors.Is(closed, segment.ErrUndoRunning) {
+		return errors.Join(err, closed)
+	}
+	return err
 }
 
 // Dispatch snapshots arguments before bounded admission. Cancellation affects

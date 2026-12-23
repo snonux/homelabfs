@@ -63,6 +63,9 @@ type VolumeStatus struct {
 	KeptReservations int       `json:"kept_reservations"`
 	SyncPosition     *Position `json:"sync_position"`
 	AsyncPosition    *Position `json:"async_position"`
+	// WritesRefused is why every write gets NO_SPACE since the start:
+	// dataset-full, size-mismatch or truncate-failed; absent otherwise.
+	WritesRefused string `json:"writes_refused,omitempty"`
 	// History is absent unless the daemon's metrics key is set, and for a
 	// daemon without a volume worker.
 	History *HistoryUse `json:"history,omitempty"`

@@ -407,18 +407,33 @@ not in the intent log, and an fsync does not make it durable. That happens when
 its transaction group is written, within about 5 s; only then does the freed
 space count, and a truncate succeeds.
 
+The code was then measured on the same system (`TestZFSFull` at 4f75ba66, the
+same day): 8 of 8 runs on full datasets passed, with 131072 bytes of the failed
+frame in the file and the cut after 1.0 s. With the power off:
+
+| Power off | Next start |
+|---|---|
+| at once after the undo | starts, 4 of 4 |
+| at once after the failed write | refused, 2 of 2 (the gap under "What is left") |
+| a few seconds after either | starts, 4 of 4 |
+
 - **The writer** goes by the size of the file. If nothing of the frame is
   there, it is done. If the truncate returned an error, it repeats it every
   second in the background, for at most 15 s, and syncs after one succeeded.
   It does not sync before: that would log the half frame's writes without the
-  cut. Nobody waits: the command has its error at once, and the blocked service
-  refuses the next ones at once. It logs when the cut is put off, durable or
-  given up.
+  cut. It looks at the size before each truncate and leaves a file alone that
+  is not as long as the failed write left it. If it could not see that length,
+  it truncates only a file that already ends at the last good frame. Nobody
+  waits: the command has its error at once, and the blocked service refuses the
+  next ones at once. It logs when the cut is put off, durable or given up.
 - **A stop** makes one last try and waits at most 5 s for it. A truncate on a
   suspended pool cannot be interrupted: the writer then reports
-  `ErrUndoRunning` and leaves the descriptor to that call. The stop still waits
-  in the store's last commit, as before gc5. The process cannot exit before
-  the pool answers, so the volume's lock stays held until then.
+  `ErrUndoRunning` and leaves the descriptor to that call. The daemon and
+  `nfsdev` then keep the volume's lock until the call has returned, whatever
+  state the store is in, so that it cannot cut a new writer's frame. A start
+  before that is refused, in the same process with a text that says why. The 5 s
+  hold for this repetition only: a stop still waits for a call that hangs in the
+  first cut, in a start's truncate or in the store's last commit.
 - **The next start** truncates the open segment to the size it has, which cuts
   nothing. Its J0 may just have logged the writes of a half frame; the
   truncate puts the size behind them. Without it a power loss could leave
@@ -426,7 +441,11 @@ space count, and a truncate succeeds.
   repair may cut. If the dataset is still full, this truncate fails. The start
   serves reads all the same, and every command that needs a frame gets
   `ENOSPC` until the repeated truncate has succeeded. This holds for a record,
-  a seal and a rotation; a new segment is a new file and owes nothing.
+  a seal and a rotation; a new segment is a new file and owes nothing. Any other
+  failure of this truncate (`EIO`, a file that is not as long as verified) is
+  answered the same way, so that reads go on, but does not end with free space:
+  `writes_refused` in the admin status names the reason (`dataset-full`,
+  `size-mismatch`, `truncate-failed`), and each new reason is logged.
 - **What is left.** A power loss before that transaction group is written can
   bring the half frame back as a torn tail, and then every start refuses. No
   acknowledged write is lost. It takes the transaction group before the cut's,
@@ -439,9 +458,10 @@ space count, and a truncate succeeds.
   there is no room. It must not take the cut for done: only a truncate that
   succeeded is durable with the payload's sync. The same holds for the empty
   payload of a new object.
-- **Tests.** `undo_full_test.go` and `undo_owed_test.go` in `segment` (a model of
-  the above), `TestFullPoolPowerLoss`, `TestStartOnFullPool`, and `TestZFSFull` on a real dataset; its comment says
-  how to run it, also with a power loss.
+- **Tests.** `undo_full_test.go`, `undo_owed_test.go` and `undo_look_test.go` in
+  `segment` (a model of the above), `undo_lock_test.go` in `nfsdev` and
+  `daemoncli`, `TestFullPoolPowerLoss`, `TestStartOnFullPool`, and `TestZFSFull`
+  on a real dataset; its comment says how to run it, also with a power loss.
 
 ## Performance consequence and validation
 

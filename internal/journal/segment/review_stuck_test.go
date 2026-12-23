@@ -45,10 +45,13 @@ func (f *stuckFile) Truncate(ctx context.Context, size int64) error {
 // pins a known limit. The repetition's truncate hangs after its look at the
 // file; Close gives up (ErrUndoRunning); a new writer in the same process
 // appends a frame; then the truncate returns and is carried out. Nothing in
-// the code stops it: on a file system that does not order calls to one file,
-// it cuts the acknowledged frame. On FreeBSD/ZFS the hanging truncate holds
-// the vnode and range locks, so the new writer's reads and writes wait behind
-// it (argued, not measured). If a guard is added, this test must change.
+// this package stops it: on a file system that does not order calls to one
+// file, it cuts the acknowledged frame. On FreeBSD/ZFS the hanging truncate
+// holds the vnode and range locks, so the new writer's reads and writes wait
+// behind it (argued, not measured). The guard is the volume's lock, one level
+// up: its owner keeps it until the truncate has returned (CloseLock), so the
+// product makes no such second writer. If NewWriter gets a guard of its own,
+// this test must change.
 func TestReviewNoGuardAfterGivingUp(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := testStream(1)

@@ -3,16 +3,17 @@
 > **What:** when and how half a frame at the end of the owner journal may be
 > cut, so that a kill or a power cut inside a write no longer refuses a volume
 > for good. A full pool is task gc5's part. Design only; building it waits for
-> gc5 and the o55 power-cut runs. **When:** before implementing 9c5 or
+> the merge of gc5 and the o55 power-cut runs. **When:** before implementing 9c5 or
 > reviewing it. **Sections:** Problem; Decision; Conditions; No acknowledged
 > write is lost; A lying or failed fsync; Order of steps; What still refuses;
 > Where it is started; Replicated profiles; Test plan; Implementation order;
 > Probes; Not verified; Still open. This summary is not normative; the text below decides.
 
-The code was read at main plus three unmerged branches: `candidate-vb5`,
-`0c5-guard-on-blocked-close`, `2c5-remove-when-full`. Functions and tests
-marked (0c5) exist only there. "Probe Pn" is a throwaway test that was run
-on that code and is not in the repository; see [Probes](#probes).
+The code was read at main plus three branches, `candidate-vb5`,
+`0c5-guard-on-blocked-close` and `2c5-remove-when-full`, which are merged now
+(2026-12-23). (0c5) marks what came with the second. "Probe Pn" is a throwaway
+test that was run on that code and is not in the repository; see
+[Probes](#probes).
 
 ## Problem
 
@@ -28,11 +29,13 @@ Freeing space or rebooting does not help, although every acknowledged write
 is in the file before byte 738 (P1). Task 0c5's review, section 4 (branch
 `0c5-review-1`), lists the faults that lead here.
 
-**Task gc5** (branch `gc5-undo-append`, not yet pushed when this was written)
-takes the most likely one, a write that fails while the process lives: ENOSPC,
-a quota, a short write, EIO. The writer truncates the file back to the end of
-its last good write, syncs it, and stays failed. It knows that end, so this
-needs no fsync contract and no operator. **Left for 9c5:**
+**Task gc5** takes the most likely one, a write that fails while the process
+lives: ENOSPC, a quota, a short write, EIO. The writer truncates the file back
+to the end of its last good write and stays failed. The cut is synced before the
+error is reported or, on a full ZFS dataset, in the background
+([Durability](../spec/Durability/03-reuse-trim-performance.md#the-undo-on-a-full-zfs-dataset)).
+The writer knows that end, so this needs no fsync contract and no operator.
+**Left for 9c5:**
 
 - a kill or a power cut inside a write, or before gc5's undo is durable;
 - an undo whose truncate or sync fails;
@@ -386,15 +389,18 @@ check, to see what today's start does with the result.
 
 ## Not verified
 
-- **ZFS itself.** That one write is split over several transactions, that
-  ENOSPC or a power cut lands between them, and that a truncate works on a
-  full pool come from the 0c5 review and general knowledge, not from a run.
-  P6 used a file size limit and P8 a truncate as stand-ins. A quota test in a
-  disposable guest and the o55 power cuts must confirm them (Decision 6).
+- **ZFS itself.** Measured on full datasets (FreeBSD 15.1, 2026-12-23): a failed
+  frame leaves its first 131072 bytes, a truncate cuts them and still returns
+  `EDQUOT`, and a power cut at once after the failed write leaves a refused
+  volume, 2 of 2 (numbers in Durability, linked above). Not measured: a power
+  cut inside a write that had room. P6 used a file size limit and P8 a truncate
+  as stand-ins; the o55 power cuts must confirm the rest (Decision 6).
 - **Other filesystems.** The command is meant for ZFS only. Elsewhere, CI hosts
   included, a power cut can leave zeros at full length, as the simulator does
   in 4 of 6 seeds (P16). That is refused as today and stays refused.
-- **gc5** was not readable yet; its behaviour here is its task's contract.
+- **gc5** was not readable when this was written. Read since: it does what this
+  text expects, except that its cut can become durable after the error is
+  reported (Problem).
 - Lemmas 1 to 5 were argued from the code; the probes sample them. Messages
   without a probe number were read in the code, not triggered.
 
@@ -410,3 +416,6 @@ Marker gone plus a torn tail at B then proves that the tail is unacknowledged
 The marker covers only a tail: bytes of a half frame behind an acknowledged one
 stay corruption. So nothing is appended, and no new marker made, before a
 truncate has succeeded (gc5: `Writer.Ready`). Decision 1 would have to change.
+Conditions from the review: a new marker is durable before its segment's first
+frame; making and removing it are new crash points; and it does not answer a lying
+fsync (C7): a torn frame with its marker still refuses.

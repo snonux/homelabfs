@@ -313,9 +313,15 @@ func TestStartOnFullPool(t *testing.T) {
 		}
 		readUnpinned(t, n, name, after[name])
 	}
+	if got := n.service.Status().WritesRefused; got != segment.DatasetFull {
+		t.Errorf("the status says %q", got)
+	}
 	src.set(true, true)
 	if _, err = n.must(create); err != nil {
 		t.Fatal(err)
+	}
+	if got := n.service.Status().WritesRefused; got != "" {
+		t.Errorf("with room the status says %q", got)
 	}
 	sim.Crash()
 	n.close()

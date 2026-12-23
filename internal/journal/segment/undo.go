@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"syscall"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -24,9 +25,6 @@ const (
 // take that long only on a pool that is suspended or nearly so.
 const undoStop = 5 * time.Second
 
-// ErrUndoRunning is Close's error when the undo's last try did not return.
-var ErrUndoRunning = errors.New("the undo of a failed write has not returned")
-
 // ErrNotReady is the refusal of a frame while the start's truncate is owed
 // (Ready): nothing was written and the writer is not failed.
 var ErrNotReady = errors.New("the open segment's size is not in the log yet")
@@ -34,6 +32,13 @@ var ErrNotReady = errors.New("the open segment's size is not in the log yet")
 // errOvertaken ends an undo whose file has changed since: only a second writer
 // can do that, and its frames are not this one's to cut.
 var errOvertaken = errors.New("another writer changed the file")
+
+// errUnseen ends an undo that never saw how long the failed write left the
+// file: what is behind the cut may then be another writer's.
+var errUnseen = errors.New("the file is longer, and its size after the failed write is unknown")
+
+// errSize is a file that is not as long as the start verified.
+var errSize = errors.New("unexpected size")
 
 // undo takes back a frame write that failed or came up short (task gc5):
 // it cuts the open file to where that write began, so that a full pool leaves
@@ -116,6 +121,7 @@ func (w *Writer) tooLong(ctx context.Context) (bool, error) {
 // redoing is the undo's repetition in the background.
 type redoing struct {
 	stop, gone, done chan struct{}
+	released         chan struct{} // closed when the file is, after gone
 	once, leave      sync.Once
 
 	fs   Backend
@@ -131,7 +137,7 @@ type redoing struct {
 // Usage, End and a stop must not wait for a transaction group. The failed
 // writer touches the file no more, and Close ends the repetition.
 func (w *Writer) redoLater(ctx context.Context, cause error) {
-	r := &redoing{stop: make(chan struct{}), gone: make(chan struct{}), done: make(chan struct{}),
+	r := &redoing{stop: make(chan struct{}), gone: make(chan struct{}), done: make(chan struct{}), released: make(chan struct{}),
 		fs: w.fs, file: w.file, path: w.path, size: w.state.offset, seen: -1, fail: w.opts.Failpoint, logf: w.logf}
 	if info, err := w.fs.Stat(ctx, w.path); err == nil {
 		r.seen = info.Size
@@ -174,18 +180,24 @@ func (r *redoing) run(ctx context.Context) {
 
 // try cuts once and syncs; again tells whether another try makes sense after
 // an error. A failed sync is final: a later one that succeeds proves nothing.
-// It leaves alone a file whose size has changed since
-// the undo began, and one whose writer Close has given up waiting: from then on
-// another writer may append. (A writer that appends between this look and the
-// truncate is not seen; NewWriter's precondition excludes it.)
+// It never truncates without a look at the size, and leaves alone a file whose
+// size has changed since the undo began. If that size is unknown, only a file
+// that is already right is truncated, which cuts nothing. It also leaves alone
+// a file whose writer Close has given up waiting. (A writer that appends
+// between this look and the truncate is not seen; NewWriter's precondition
+// excludes it.)
 func (r *redoing) try(ctx context.Context) (again bool, err error) {
 	info, err := r.fs.Stat(ctx, r.path)
 	if err != nil {
 		return true, err
 	}
-	if r.seen >= 0 && info.Size != r.seen {
+	switch {
+	case r.seen >= 0 && info.Size != r.seen:
 		return false, errOvertaken
+	case r.seen < 0 && info.Size != r.size:
+		return false, errUnseen
 	}
+	r.seen = info.Size
 	select {
 	case <-r.gone:
 		return false, ErrUndoRunning
@@ -202,11 +214,10 @@ func (r *redoing) try(ctx context.Context) (again bool, err error) {
 // goroutine still uses the file, and closes it when the call returns.
 //
 // Such a call (a suspended pool, failmode=wait) cannot be interrupted. It ends
-// when the pool does resume, and keeps the process from exiting until then, so
-// the volume's flock stays held and no other process opens the volume. If the
-// kernel still does the truncate then, it is older than any later write to the
-// file, which waits for the same pool. The daemon's own stop then still waits
-// in the store's last commit, as it did before there was an undo.
+// when the pool does resume, and may cut the file only then. So the owner of
+// the volume keeps its lock until released is closed (UndoRunning, CloseLock),
+// and no new writer exists before. A stop may also wait in the store's last
+// commit, as before there was an undo, but not if the store had failed.
 func (r *redoing) end() bool {
 	if r == nil {
 		return true
@@ -225,6 +236,7 @@ func (r *redoing) end() bool {
 		go func() {
 			<-r.done
 			_ = r.file.Close()
+			close(r.released)
 		}()
 	})
 	return false
@@ -239,9 +251,47 @@ func (r *redoing) end() bool {
 // refuses the truncate. That does not refuse the start: reads need nothing of
 // it. It is owed, and Ready repeats it before the first frame.
 func (w *Writer) logSize(ctx context.Context) {
-	if w.owed = w.truncateToSize(ctx); w.owed != nil {
-		w.logf("start: %s cannot be truncated to its own size: %v; writes are refused until it can", w.path, w.owed)
+	w.owe(w.truncateToSize(ctx))
+}
+
+// owe notes why the truncate is still owed, nil if it is not, and logs that
+// once until the reason changes.
+func (w *Writer) owe(err error) {
+	before := w.owed
+	w.owed = err
+	w.refusal.Store(refusalOf(err))
+	switch {
+	case err != nil && (before == nil || before.Error() != err.Error()):
+		w.logf("start: %s cannot be truncated to its own size (%s): %v; writes are refused until it can", w.path, refusalOf(err), err)
+	case err == nil && before != nil:
+		w.logf("start: %s is truncated to its own size; writes go on", w.path)
 	}
+}
+
+// Refusal is why the writer takes no frame for now (Ready): DatasetFull,
+// SizeMismatch, TruncateFailed, or "" if it takes them. It waits for nothing.
+func (w *Writer) Refusal() string {
+	reason, _ := w.refusal.Load().(string)
+	return reason
+}
+
+// The reasons of Refusal. Only the first one ends by itself once there is room.
+const (
+	DatasetFull    = "dataset-full"
+	SizeMismatch   = "size-mismatch"
+	TruncateFailed = "truncate-failed"
+)
+
+func refusalOf(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, syscall.EDQUOT), errors.Is(err, syscall.ENOSPC):
+		return DatasetFull
+	case errors.Is(err, errSize):
+		return SizeMismatch
+	}
+	return TruncateFailed
 }
 
 func (w *Writer) truncateToSize(ctx context.Context) error {
@@ -250,7 +300,7 @@ func (w *Writer) truncateToSize(ctx context.Context) error {
 		return err
 	}
 	if info.Size != w.state.offset {
-		return fmt.Errorf("%s has %d bytes, verified were %d", w.path, info.Size, w.state.offset)
+		return fmt.Errorf("%w: %d bytes, verified were %d", errSize, info.Size, w.state.offset)
 	}
 	return w.file.Truncate(ctx, info.Size)
 }
@@ -277,10 +327,9 @@ func (w *Writer) settle(ctx context.Context) error {
 	if w.owed == nil {
 		return nil
 	}
-	if w.owed = w.truncateToSize(ctx); w.owed != nil {
+	if w.owe(w.truncateToSize(ctx)); w.owed != nil {
 		return fmt.Errorf("%w: %w", ErrNotReady, w.owed)
 	}
-	w.logf("start: %s is truncated to its own size; writes go on", w.path)
 	return nil
 }
 

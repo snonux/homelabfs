@@ -3,6 +3,7 @@ package segment
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -85,7 +86,10 @@ func NewWriter(ctx context.Context, backend Backend, stream Stream, options Opti
 		return w, nil
 	}
 	if err := w.create(ctx); err != nil {
-		_ = w.Close() // also ends an undo of the failed OPEN
+		// This also ends an undo of the failed OPEN.
+		if closed := w.Close(); errors.Is(closed, ErrUndoRunning) {
+			err = errors.Join(err, closed)
+		}
 		return nil, err
 	}
 	return w, nil
@@ -234,7 +238,7 @@ func (w *Writer) Close() error {
 	w.finish(ErrClosed)
 	w.mu.Unlock()
 	if !redo.end() {
-		return ErrUndoRunning
+		return UndoRunning{Done: redo.released}
 	}
 	if first && w.file != nil {
 		return w.file.Close()
