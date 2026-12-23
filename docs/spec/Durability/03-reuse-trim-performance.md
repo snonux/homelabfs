@@ -378,7 +378,9 @@ are cited by number). With no floor, everything above is unchanged.
   comes before the cut is durable. After a kill behind the cut, J0 of the
   next start makes the cut durable. Every start refuses half a frame, with
   Trim on or off, and the guard stays: the service never repairs a torn
-  tail (`TestFailedUndoReopen`). A full ZFS dataset has
+  tail (`TestFailedUndoReopen`). An operator can cut it with the volume stopped
+  ([task 9c5](../../design/Torn-tail-repair.md)); the guard stays on through that,
+  and the next start takes the crash path. A full ZFS dataset has
   [its own section](#the-undo-on-a-full-zfs-dataset).
 - **Downgrade.** Start S6b to a clean stop, then downgrade. A start on a
   journal that ends in an unselected frame (a SEAL, or a MUTATION without
@@ -448,7 +450,8 @@ frame in the file and the cut after 1.0 s. With the power off:
   `size-mismatch`, `truncate-failed`), and each new reason is logged.
 - **What is left.** A power loss before that transaction group is written can
   bring the half frame back as a torn tail, and then every start refuses. No
-  acknowledged write is lost. It takes the transaction group before the cut's,
+  acknowledged write is lost, and `volume-repair-tail` cuts it by the same rule:
+  no sync before a truncate has succeeded. It takes the transaction group before the cut's,
   or something that put the frame's writes into the intent log meanwhile: J0 of
   a start, and by reading the ZFS source, not measured yet, `sync(8)`, an fsync
   of the file by another process, and `sync=always` on the dataset.

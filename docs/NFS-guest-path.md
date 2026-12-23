@@ -5,7 +5,8 @@
 > replaces the 9p path. **Sections:** Decision (Paul, 2026-12-17); Design; Why
 > not FreeBSD's own NFS server over the FUSE mount; What changes compared with
 > 9p; Guest gate (replaces zq3); Safety limits; NFS5 daemon configuration;
-> Tasks; What happens to the 9p work. This summary is not normative; the text below decides.
+> Half a frame at the end of the journal (operator page: a volume that does not
+> start); Tasks; What happens to the 9p work. This summary is not normative; the text below decides.
 
 [Direction](Direction.md) · [Architecture](Architecture.md) · [Platform interfaces](Platform-interfaces.md)
 
@@ -201,6 +202,122 @@ first (observer decisions under Paul's standing rule):
   process exit (fail closed).
 - Status is the read-only admin operation `nfs` (`homelabfs nfs-status`);
   `status` itself is unchanged.
+
+## Half a frame at the end of the journal
+
+Operator page (`9c5`). You are here because a volume does not start and its log
+says this (names in capitals and `N` stand for your values):
+
+```text
+incomplete journal tail segments/UUID/UUID/UUID/eN/owner/N-open.hfj at N of N; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+```
+
+A kill, a power cut or a full dataset stopped the last write in the middle. That
+write was never answered. Everything acknowledged is before it. One command cuts
+the half frame off; it keeps the cut bytes. Do not edit or delete anything by hand.
+
+**1. Stop** the supervisor or service that restarts the volume. **2. Look.** This
+changes nothing:
+
+```text
+homelabfs volume-repair-tail --config FILE --disposable-validation
+```
+
+Good answer:
+
+```text
+DRY RUN: nothing was changed.
+volume:    UUID
+journal:   DIR/volume/source/segments/UUID/UUID/UUID/eN/owner/N-open.hfj
+cut:       from N to N bytes, which removes the N bytes of frame N that are there
+tail:      sha256 SHA256
+last kept: frame N, sha256 SHA256
+evidence:  the removed bytes are first kept in
+           DIR/volume/source/torn-evidence/UUID/UUID/UUID/eN/owner/sN.SHA256.partial
+           and described in the .json file beside it
+checked:   C1 to C6; C7 and C8: no record evidence, Reuse is off
+plan:      SHA256
+
+If this storage ever reported a sync it did not keep, this cut can drop the
+last acknowledged writes, and nothing on disk will show it. Check first:
+  - the dataset does not have sync=disabled, and zpool status shows no errors;
+  - every layer below keeps a flush (bhyve virtual disks: not verified);
+  - a kill, a power cut or a write to a full dataset explains the half frame;
+  - the log has no failed journal sync. This command cannot know of one;
+  - the system log has no memory or disk errors. A whole last frame that such
+    an error damaged in several places can look like half a frame.
+
+To make this cut:
+  homelabfs volume-repair-tail --config DIR/config.json --disposable-validation --confirm SHA256
+```
+
+**3. Check** the five points with `zfs get sync DATASET`, `zpool status`, the
+volume's log and the system log (`dmesg`, `/var/log/messages`). If one is not true, stop: keep the volume and ask. **4. Cut** with the last
+line of that answer. Only this says that it worked:
+
+```text
+done: DIR/volume/source/segments/UUID/UUID/UUID/eN/owner/N-open.hfj was cut from N to N bytes, and the cut is durable.
+The journal ends with frame N. The N bytes are kept in
+  DIR/volume/source/torn-evidence/UUID/UUID/UUID/eN/owner/sN.SHA256.partial
+Start the volume as usual; the start checks the journal again.
+```
+
+**5. Start** the volume as usual. If the command was killed or the power went,
+begin again at step 2; that is always safe. If the cut was already made it says:
+
+```text
+no torn tail: the journal ends with a whole frame. Nothing was changed.
+Start the volume as usual. If an earlier run said "NOT done", make room in the dataset first.
+```
+
+### Every other answer
+
+After a refusal the journal is as it was. Never try to get around one. No answer
+at all: see [below](#the-command-does-not-come-back).
+
+| It says | What to do |
+|---|---|
+| `NOT done: the tail is cut, but the cut is not durable: ...` | The dataset is full or a sync failed. If full: make room as below. Then step 2 |
+| `torn tail repair refused: C1: exclusive volume lifecycle: resource temporarily unavailable. Nothing was changed; keep the volume.` | The volume is still open: stop the daemon and its supervisor, then step 2 |
+| `torn tail repair refused: C2: the configuration turns replication on; a partner may have accepted the torn frame. Nothing was changed; keep the volume.` Also: `only the disposable single-server profile is repaired`, `the volume takes part in closures`, `the service configuration is not admitted: ...` | There is no repair for such a volume or configuration yet. Keep it and ask |
+| `C3: ... stale index` | The journal and the kept index do not fit. Keep the volume and ask |
+| `C4: <file> at <offset>: ...` | The journal could not be read, or is damaged in another way than by a missing end. First `zpool status`: a read error (`input/output error`) can pass. Put the pool right, then step 2. Only if a healthy pool gives the same answer again (a bad checksum, zeros, a frame of another stream): restore from a snapshot; keep the volume |
+| `torn tail repair refused: C5: the N bytes behind the last whole frame are not the beginning of frame N: the magic at byte 0 is wrong. Nothing was changed; keep the volume.` (or another field) | As C4: those bytes are garbage, not half a frame |
+| `C6: frame N is whole at byte N of the N bytes behind the last good frame: a frame there is damaged, not cut off` or `C6: the first N of the N bytes behind the last good frame are frame N, whole but for its two length fields: ...` | As C4: a cut would remove a whole frame, perhaps an acknowledged one |
+| `C7: checkpoint N names frame N, and frame N is torn. It may have been acknowledged, ...` | The cut could lose an acknowledged write. Suspect the storage. Restore from a snapshot; keep the volume |
+| `C7: the index record cannot be read, ...`, `C7: checkpoint N names frame N with SHA-256 ...` | Nothing says how far the journal was acknowledged. Keep the volume and ask |
+| `torn tail repair refused: C7: DIR/volume/workspaces/REUSE names a kept index, and this command reads none. Nothing was changed; keep the volume.` | Not a volume of this daemon alone. Keep it and ask |
+| `C8: checkpoint N has a redo bucket, ...`, `C8: checkpoint N names floor N, and the guard is not on for it` | No crash of this code leaves this. Keep the volume and ask |
+| `C9: the journal cannot be synced: ...`, `C9: after the sync of the journal ...` | The storage failed, or somebody else changed the file. Check `zpool status`, then step 2 |
+| `torn tail repair refused: C10: the plan has digest SHA256 now, and SHA256 was confirmed. Nothing was changed; keep the volume.` | The digest was mistyped, or the journal changed since. Go back to step 2 and use the new line |
+| `torn tail repair refused: C10: the evidence is not durable: no space left on device. The journal was not changed; keep the volume.` | The dataset is full (also `disk quota exceeded`): make room as below, then step 2. With `holds other bytes`: keep the volume and ask |
+| `C10: the tail was not cut: the dataset stayed full for 15s: ...` | Make room as below, then step 2 |
+| `torn tail repair refused: C10: the tail was not cut: evidence torn-evidence/UUID/UUID/UUID/eN/owner/sN.SHA256.partial holds other bytes. The journal was not changed; keep the volume.` Also: any other text after `the tail was not cut:`, such as `input/output error`, `has N bytes now` | The storage failed, or somebody changed the files. Stop, keep the volume and ask |
+| `the cut is durable, but the journal ...` | Do not start. Keep the volume and ask |
+| Any other error without a `C` number | It stopped before the journal was read: a wrong `--config`, a missing `volume.json`, bad NFS settings, a directory that cannot be opened. Nothing was changed. Put right what it names, then step 2. Do not create a missing file by hand |
+
+### The command does not come back
+
+Up to 15 seconds on a full dataset is normal, and it says so. If it stays longer,
+the pool probably does not answer. In a second terminal look at `zpool status -x`:
+`SUSPENDED` means that a device is gone.
+
+- **Do:** bring the device back, then `zpool clear POOL`. The command goes on by
+  itself and its answer counts. If it was ended meanwhile, begin at step 2.
+- **Do not** remove or replace the lock file: it is `volume.json`, the volume's
+  identity. The lock goes away with the command, and until then a start says that
+  the volume is in use, which is right.
+- **Do not** kill the machine, and do not start a second repair or the volume.
+  Ctrl-C and `kill -9` do nothing while the call is stuck in the kernel.
+- The pool is healthy and the command still hangs, or the device does not come
+  back: leave everything as it is and ask.
+
+**Making room.** Nothing inside a stopped volume can be deleted. Raise the quota
+or the reservation, add a vdev, or let the owner of a snapshot release it (in the
+lab read [Lab replication](Lab-replication.md) first). The command waits up to 15
+seconds by itself for the room that its own cut frees.
+
+The conditions C1 to C10 and why the cut is safe: [design](design/Torn-tail-repair.md).
 
 ## Tasks
 

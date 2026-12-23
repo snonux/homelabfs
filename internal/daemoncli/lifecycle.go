@@ -118,7 +118,24 @@ func openLocalWith(ctx context.Context, c Config, config func(volumeIdentity) (f
 
 // lockVolume takes the lock that keeps a second daemon out, and makes the names of
 // the identities durable before anything is made or acknowledged under it.
-func lockVolume(c Config) (_ *os.File, retErr error) {
+func lockVolume(c Config) (*os.File, error) {
+	lock, err := flockVolume(c)
+	if err != nil {
+		return nil, err
+	}
+	// An init that was killed after it renamed volume.json or node.json did not
+	// sync the name (task 2d5). A power cut would take it, and with volume.json
+	// the only key to the journal, after this start has acknowledged writes.
+	for _, dir := range []string{c.ControlDir, c.VolumeDir} {
+		if err := syncDir(dir); err != nil {
+			return nil, errors.Join(fmt.Errorf("make the identity in %s durable: %w", dir, err), lock.Close())
+		}
+	}
+	return lock, nil
+}
+
+// flockVolume takes the lock alone and writes nothing.
+func flockVolume(c Config) (_ *os.File, retErr error) {
 	fd, err := unix.Open(filepath.Join(c.VolumeDir, "volume.json"), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
@@ -131,14 +148,6 @@ func lockVolume(c Config) (_ *os.File, retErr error) {
 	}()
 	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		return nil, fmt.Errorf("exclusive volume lifecycle: %w", segment.LockRefused(lock, err))
-	}
-	// An init that was killed after it renamed volume.json or node.json did not
-	// sync the name (task 2d5). A power cut would take it, and with volume.json
-	// the only key to the journal, after this start has acknowledged writes.
-	for _, dir := range []string{c.ControlDir, c.VolumeDir} {
-		if err := syncDir(dir); err != nil {
-			return nil, fmt.Errorf("make the identity in %s durable: %w", dir, err)
-		}
 	}
 	return lock, nil
 }

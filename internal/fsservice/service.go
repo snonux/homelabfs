@@ -407,7 +407,7 @@ func (s *Service) reader(ctx context.Context) (*segment.Reader, error) {
 func (s *Service) discover(ctx context.Context) error {
 	r, err := s.reader(ctx)
 	if err != nil {
-		return err
+		return s.tornHelp(err)
 	}
 	defer func() { _ = r.Close() }()
 	selected := apply.Selection{Proof: []byte("disposable-local-validation-v1"), Anchor: s.anchor}

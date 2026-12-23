@@ -21,7 +21,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("usage: homelabfs -version | node-init --control DIR | authority-install --config FILE --authority FILE --cluster UUID | replication-serve --config FILE [--restart] | emergency --config FILE --status|--request FILE | snapshot barrier|status|hold-ack|release|rollback-preview --config FILE [options] | volume-init|inspect|status|mount|serve|nfs-serve|nfs-supervise|nfs-status|nfs-csi-init --config FILE | metrics --config FILE --textfile DIR | health --config FILE [--probe live|ready] | behavior --disposable-validation [options] (see docs/spec/Configuration.md)")
+		return fmt.Errorf("usage: homelabfs -version | node-init --control DIR | authority-install --config FILE --authority FILE --cluster UUID | replication-serve --config FILE [--restart] | emergency --config FILE --status|--request FILE | snapshot barrier|status|hold-ack|release|rollback-preview --config FILE [options] | volume-init|inspect|status|mount|serve|nfs-serve|nfs-supervise|nfs-status|nfs-csi-init --config FILE | volume-repair-tail --config FILE --disposable-validation [--confirm DIGEST] | metrics --config FILE --textfile DIR | health --config FILE [--probe live|ready] | behavior --disposable-validation [options] (see docs/spec/Configuration.md)")
 	}
 	if args[0] == "behavior" {
 		return runBehaviorCommand(ctx, args[1:], stdout, stderr)
@@ -83,6 +83,7 @@ type volumeFlags struct {
 	validation, selfClient, selfTest bool
 	refuseAll                        bool   // nfs-serve only (task 865)
 	textfile                         string // nfs-supervise only (task 7c5)
+	confirm                          string // volume-repair-tail only (task 9c5)
 }
 
 func runVolumeCommand(ctx context.Context, args []string, output, stderr io.Writer) error {
@@ -110,6 +111,8 @@ func runVolumeCommand(ctx context.Context, args []string, output, stderr io.Writ
 	case "inspect":
 		identity, err := inspectVolume(c)
 		return encodeVolume(output, identity, err)
+	case "volume-repair-tail":
+		return runRepairTail(ctx, c, v.config, v.confirm, output, stderr)
 	}
 	logger := slog.New(slog.NewJSONHandler(stderr, nil))
 	if v.command == "nfs-serve" && v.refuseAll {
@@ -140,7 +143,7 @@ func encodeVolume(output io.Writer, v volumeIdentity, err error) error {
 func parseVolumeFlags(args []string, stderr io.Writer) (volumeFlags, error) {
 	v := volumeFlags{command: args[0]}
 	switch v.command {
-	case "volume-init", "inspect", "status", "mount", "serve", "nfs-serve", "nfs-supervise", "nfs-status":
+	case "volume-init", "inspect", "status", "mount", "serve", "nfs-serve", "nfs-supervise", "nfs-status", "volume-repair-tail":
 	default:
 		return v, fmt.Errorf("unknown command %q", v.command)
 	}
@@ -152,6 +155,7 @@ func parseVolumeFlags(args []string, stderr io.Writer) (volumeFlags, error) {
 	f.BoolVar(&v.selfTest, "self-test", false, "perform bounded built-in synthetic I/O then normally unmount")
 	f.BoolVar(&v.refuseAll, "refuse-all", false, "nfs-serve only: open no volume and answer every volume call NFS3ERR_IO (task 865, hard-mount lab safety)")
 	f.StringVar(&v.textfile, "textfile", "", "nfs-supervise only: node_exporter textfile directory for the supervisor's state")
+	f.StringVar(&v.confirm, "confirm", "", "volume-repair-tail only: the digest of the plan that a run without this flag printed")
 	if err := f.Parse(args[1:]); err != nil {
 		return v, err
 	}
@@ -168,6 +172,10 @@ func (v volumeFlags) check() error {
 		return fmt.Errorf("--refuse-all is only for nfs-serve")
 	case v.textfile != "" && (v.command != "nfs-supervise" || !filepath.IsAbs(v.textfile) || filepath.Clean(v.textfile) != v.textfile):
 		return fmt.Errorf("--textfile is only for nfs-supervise and names a clean absolute directory")
+	case v.confirm != "" && v.command != "volume-repair-tail":
+		return fmt.Errorf("--confirm is only for volume-repair-tail")
+	case v.command == "volume-repair-tail" && (!v.validation || v.selfClient || v.selfTest):
+		return fmt.Errorf("volume-repair-tail requires --disposable-validation and takes no other flag but --config and --confirm (task 9c5)")
 	case (v.command == "inspect" || v.command == "status" || v.command == "nfs-status") && (v.validation || v.selfClient || v.selfTest):
 		return fmt.Errorf("%s accepts only --config", v.command)
 	case v.command == "volume-init" && (!v.validation || v.selfClient || v.selfTest):
