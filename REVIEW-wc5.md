@@ -5,7 +5,8 @@
 (`765c3aa`..`1f48bcd`). Report only; no code was changed.
 **When to read it:** before wc5 is merged, or before the looks at the claim are changed.
 **Sections:** result, blocking, non-blocking, the three limits, needless operator,
-`TestBrokenOffEndKeepsIO`, R1 and R3 of fc5, what held, not checked.
+`TestBrokenOffEndKeepsIO`, R1 and R3 of fc5, what held, not checked, round 2 (the fixes for
+N1 and N2 at `d58fa304`).
 
 "Tried" means that a test of mine ran it. "Read" means that I only read the code. r0 is this
 host, r1 the other worker, `s` the stage of r0.
@@ -197,5 +198,53 @@ does nothing if it still does not fit. Without that rule `TestUnstageWritesTheMa
 - The orders use the simulated disk and claim store, one event at a time. Calls that really
   run at once were covered only by the existing tests.
 - The tests of all other packages on the merged state.
+
+Round 1: PASS
+
+## Round 2: the fixes for N1 and N2 (`432106b0`, head `d58fa304`)
+
+Only these hunks, without the merge of `main`. **No finding that blocks.**
+
+**Both gaps are closed.** `ClaimStatus` now judges the claim through `Records.Look`, before
+the first pass too, and `Readopt` uses the rule of the release for a `releasing` stage. The
+same 60,000 orders with the same seeds:
+
+| Why a claim that names `s` was freed | Round 1 | Now |
+|---|---|---|
+| A look before the first pass (N1) | 18 | **0** |
+| `releasing`, a low number seen (N2) | 7 | **0** |
+| `releasing`, only a high number seen (named limit) | 16 | 21 |
+| Mark not written, then a restart (named limit) | 30 | 24 |
+| Abandoned or never complete (named limit) | 4 | 4 |
+| Nobody had looked (named limit) | 1224 | 1213 |
+| The stage had the mark | 0 | **0** |
+
+The small changes in the named limits come from orders that now take another course.
+
+**A remembered other worker does not go away wrongly.** All tried:
+
+- In the 60,000 orders, 77,728 events hit a stage with the mark. The mark never left a stage
+  that goes on, also not over restarts and power cuts, and such a stage was never served.
+- `ClaimStatus` reported r1 7,363 times for a stage that was complete. Each time this host
+  remembered it, or the claim could follow an ordinary release.
+- `ClaimStatus` and the first pass really at once, 4,000 times: r1 was reported 3,466 times
+  and always remembered; 534 times the answer was `busy` and named nobody. The race detector
+  finds nothing.
+- A kill at each of 15 writes while the look marks: always remembered in that lifetime. In 12
+  cases the mark was not on the disk yet. That is the named limit of a mark that cannot be
+  written, so the comment at `Claim` ("what cannot be remembered is not reported") holds for
+  this daemon's life only. A wording point.
+- An export that cannot be closed, before the first pass and later: the look marks all the same.
+
+**An ordinary end still finishes by itself.**
+
+- 40,000 orders without a second worker: all finished, 0 marks.
+- 40,000 orders with an ordinary r1 (67,051 stages of its own): all finished, 0 marks, and
+  never two complete stages at the same time.
+
+The four limits in the specification are now true and complete as far as I can tell, and the
+command says what counts as having a stage. The tests of `csirecord`, `csihost`, `csihostapi`,
+`csidriver`, `admin` and `daemoncli` pass at `d58fa304`; `go vet` for FreeBSD is clean for
+`csirecord`, `csihost` and `daemoncli`. Not checked: a lab host, a real guest.
 
 PASS
