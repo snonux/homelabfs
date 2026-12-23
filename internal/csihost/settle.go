@@ -24,9 +24,13 @@ type Launches interface {
 	Current(ctx context.Context) (string, error)
 	// Ended reports that the host saw that process end. Any doubt is an error.
 	Ended(ctx context.Context, launch string) (bool, error)
+	// Client proves that this launch, which runs now, is the export's NFS client: what
+	// the client's address sends comes out of that process. nil is a proof for this
+	// moment. Anything missing, old or ambiguous is an error. It ends within seconds by
+	// itself, also if the kernel does not answer, and can run beside the other methods.
+	// The error's text stays the same while its cause does: it is logged when it changes.
+	Client(ctx context.Context, launch string) error
 }
-
-var errLaunch = &csihostapi.Error{Code: csihostapi.CodeUnavailable, Reason: "guest-launch-unknown"}
 
 // warnUnproven is the number of unproven stages in the claim from which each further
 // end of a guest is logged as a warning: at csirecord.MaxUnproven this worker cannot
@@ -35,44 +39,6 @@ const warnUnproven = 96
 
 // maxBoots bounds the remembered guest boots; the caller can invent any number.
 const maxBoots = 64
-
-// launchOf is the launch that boot is tied to. After guest_vm was changed, a tie to
-// the VM named before does not count, exactly like a lost file.
-func (b *Backend) launchOf(boot csirecord.ID) (launch string, known bool) {
-	launch, known = b.c.Boots.known[boot]
-	return launch, known && b.c.Launches.Mine(launch)
-}
-
-// enterBoot ties the caller's boot to the VM process that runs now, before
-// anything is recorded for it. A call that waited while the VM restarted is tied
-// to the later process: it then blocks longer than needed, never less.
-func (b *Backend) enterBoot(ctx context.Context, boot csirecord.ID) error {
-	if b.c.Launches == nil {
-		return nil
-	}
-	launch, known := b.launchOf(boot)
-	if known {
-		over, err := b.c.Launches.Ended(ctx, launch)
-		if err != nil {
-			return errors.Join(errLaunch, err)
-		}
-		if over {
-			return csirecord.ErrOtherBoot
-		}
-		return nil
-	}
-	launch, err := b.c.Launches.Current(ctx)
-	if err != nil {
-		return errors.Join(errLaunch, err)
-	}
-	stage, _ := b.current()
-	// Durable before the stage is: after a restart the record of a boot that nobody
-	// knows would block for good.
-	if err := b.c.Boots.put(ctx, boot, launch, stage.Boot); err != nil {
-		return errors.Join(errLaunch, err)
-	}
-	return nil
-}
 
 // endBoot ends the current stage if its guest's VM process has ended. over
 // reports that it has, whether or not the end is complete yet.
@@ -83,11 +49,13 @@ func (b *Backend) endBoot(ctx context.Context) (over bool, err error) {
 	}
 	// An end that is recorded as "rebooted" is finished without another look: the host
 	// saw the process end before that was written, and the boot can be unknown by now.
-	// For "unmounted" only the look tells that the guest is gone.
-	if stage.End != csirecord.Rebooted {
-		if b.c.Launches == nil {
-			return false, nil
-		}
+	// An "abandoned" stage was never returned to a guest or served, so nothing is mounted
+	// and whether the guest still runs does not matter. For "unmounted" only the look
+	// tells that the guest is gone.
+	if b.c.Launches == nil && stage.End != csirecord.Rebooted {
+		return false, nil // the guest's own Unstage finishes it
+	}
+	if stage.End != csirecord.Rebooted && stage.End != csirecord.Abandoned {
 		launch, known := b.launchOf(stage.Boot)
 		if !known {
 			return false, nil

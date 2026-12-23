@@ -17,7 +17,7 @@ package daemoncli
 //   - a host API that cannot listen is retried and logged; the export goes on;
 //   - without guest_vm nobody observes the guest's VM process, so a stage of an
 //     earlier guest boot stays and blocks (Config.Launches). With it nothing starts
-//     until task cc5 is done, and then only on FreeBSD/amd64 (task xb5).
+//     (guestVMReleased), and once released only on FreeBSD/amd64 (tasks xb5, cc5).
 
 import (
 	"context"
@@ -96,22 +96,32 @@ var openCSIClaims = func(ctx context.Context, f csiFile, cluster csirecord.ID) (
 	return claims, client.Close, nil
 }
 
-// guestVMAllowed lets a daemon with guest_vm start. Only tests set it, until task cc5
-// proves at each Stage that the named VM is the NFS client.
-var guestVMAllowed = false
+// guestVMReleased lifts the refusal of guest_vm at the start. It becomes true only by
+// a decision after the review of task cc5. The proof ran alone on f3; what is not measured
+// yet is in docs/spec/CSI-records.md.
+const guestVMReleased = false
 
-var errGuestVM = errors.New("nfs_csi: guest_vm is refused until task cc5 is done: nothing proves yet that the named VM is the NFS client, and the end of another VM would take the stage from a guest that runs; remove the key")
+// guestVMAllowed is the constant, except in tests of what comes after the refusal.
+var guestVMAllowed = guestVMReleased
+
+var errGuestVM = errors.New("nfs_csi: guest_vm is refused: the proof that the named VM is the NFS client (task cc5) is not released, it was never tried beside a second running VM, and with a wrong one the end of another VM would take the stage from a guest that runs; remove the key")
 
 // observer is the observer of the guest's VM process, or nil without guest_vm. It looks
 // at nothing yet. The supervisor asks too, before it stops a daemon for a restart.
-func (f csiFile) observer() (csihost.Launches, error) {
+func (f csiFile) observer(c Config) (csihost.Launches, error) {
 	if f.GuestVM == "" {
 		return nil, nil
 	}
 	if !guestVMAllowed {
 		return nil, errGuestVM
 	}
-	l, err := openLaunches(f.GuestVM)
+	// The export and the host API both admit this address alone, so every Stage and
+	// every NFS call come from it.
+	n, err := nfsSettingsOf(c)
+	if err != nil {
+		return nil, err
+	}
+	l, err := openLaunches(f.GuestVM, n.client)
 	if err != nil {
 		return nil, fmt.Errorf("nfs_csi: guest_vm: %w", err)
 	}
@@ -119,7 +129,7 @@ func (f csiFile) observer() (csihost.Launches, error) {
 }
 
 // openLaunches makes the read-only observer of the VM's process. Tests replace it.
-var openLaunches = func(vm string) (csihost.Launches, error) { return vmproc.New(vm) }
+var openLaunches = func(vm string, client netip.Addr) (csihost.Launches, error) { return vmproc.New(vm, client) }
 
 // csiServiceConfig is the volume's service configuration. Tests look into it.
 var csiServiceConfig = nfsServiceConfig
@@ -273,7 +283,7 @@ func openCSI(ctx context.Context, c Config) (_ *csiHost, err error) {
 	if h.file, h.cluster, err = loadCSI(c); err != nil {
 		return nil, err
 	}
-	if h.launches, err = h.file.observer(); err != nil {
+	if h.launches, err = h.file.observer(c); err != nil {
 		return nil, err
 	}
 	defer func() {
@@ -528,6 +538,9 @@ func (d *csiServe) build(ctx context.Context) (err error) {
 	// The export admits a call only for a current claim (nfsfront.ClaimSource),
 	// so the metrics (p15) must not call the volume serving without one.
 	l.local.frontend = func() bool { return l.serving() && d.gate.ClaimState() == nfsfront.ClaimCurrent }
+	if h.launches != nil {
+		l.local.guestRefused = d.backend.GuestRefused
+	}
 	l.admin, err = startAdmin(ctx, d.c, l.local, csiObservation(nfsObservation(d.n, l.server, l.auth), l.local.service, d.backend), provisionHook(d.backend))
 	return err
 }

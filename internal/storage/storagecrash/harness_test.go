@@ -349,7 +349,27 @@ type crashCase struct {
 	// rule 4): "none" (count 0), "some" (count >= 1), "D" (a clause D
 	// record among them) or "last" (the last redo reported from Meta).
 	Unverified string
+	// NoJournalSync drops the child's journal syncs (noSyncFS): for a long
+	// history, whose syncs a SIGKILL does not need. The reopens keep theirs.
+	NoJournalSync bool
+	// Reopen, when set, is what the first reopen of a Reuse case must do:
+	// one of the values below (checkReuse, task ic5). A refused reuse
+	// serves the same bytes after a full replay, so no other check sees it.
+	Reopen string
+	// CutFrame, when set, cuts the CutAt-th journal frame of that kind
+	// (cutKinds) after the arming in half, with ENOSPC (undo_append_test.go).
+	CutFrame string
+	CutAt    uint64
 }
+
+// The values of crashCase.Reopen.
+const (
+	reopenReused  = "reused"
+	reopenRebuilt = "rebuilt"
+	// reopenLost: reused, or rebuilt because the kept index has no record
+	// or one too far behind the journal.
+	reopenLost = "reused, unless its commits were lost,"
+)
 
 func (c crashCase) name() string {
 	hit := fmt.Sprint(c.Nth)
@@ -388,6 +408,9 @@ func (c crashCase) name() string {
 	}
 	if c.Serve {
 		s += "/serve"
+	}
+	if c.CutFrame != "" {
+		s += fmt.Sprintf("/short-%s%d", c.CutFrame, c.CutAt)
 	}
 	if c.Middle != "" {
 		s += "/after-" + strings.TrimPrefix(strings.TrimPrefix(string(c.Middle), "storage."), "recover.")
@@ -711,7 +734,10 @@ func runCase(t *testing.T, c crashCase, mutant bool) result {
 	if err != nil {
 		return result{outFailed, err}
 	}
-	if err = noReservations(v); err != nil {
+	if err = noReservations(v); err == nil {
+		err = checkReuse(n, c.Reopen)
+	}
+	if err != nil {
 		n.close()
 		return result{outFailed, err}
 	}
@@ -834,6 +860,12 @@ func afterReopen(t *testing.T, v volume, n *node, got map[string][]byte, creates
 		return fmt.Errorf("second reopen: %w", err)
 	}
 	defer m.close()
+	if v.Reuse && !mutant {
+		// After a clean stop nothing justifies a refusal (task ic5).
+		if err = checkReuse(m, reopenReused); err != nil {
+			return fmt.Errorf("second reopen: %w", err)
+		}
+	}
 	again, err := m.snapshot()
 	if err != nil {
 		return fmt.Errorf("second read back: %w", err)
@@ -848,6 +880,26 @@ func afterReopen(t *testing.T, v volume, n *node, got map[string][]byte, creates
 		return fmt.Errorf("second reopen: %w", err)
 	}
 	return m.stop()
+}
+
+// checkReuse requires that the start reused the kept workspace, or refused
+// it and rebuilt in a new one; "" requires nothing.
+func checkReuse(n *node, want string) error {
+	s := n.service.Reuse()
+	ok := true
+	switch want {
+	case reopenReused:
+		ok = s.Reused && s.Fallbacks == 0
+	case reopenRebuilt:
+		ok = !s.Reused && s.Fallbacks == 1
+	case reopenLost:
+		ok = s.Reused && s.Fallbacks == 0 || !s.Reused && s.Fallbacks == 1 &&
+			(strings.Contains(s.Refused, "no checkpoint record") || strings.Contains(s.Refused, "exceeds the redo bound"))
+	}
+	if !ok {
+		return fmt.Errorf("the start must have %s the kept workspace: %+v", want, s)
+	}
+	return nil
 }
 
 // checkUnverified is the verdict on the reopen's acceptance records.

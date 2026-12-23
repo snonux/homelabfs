@@ -70,6 +70,7 @@ operation, which nothing then reads.
 | health | build, sampler | yes | yes |
 | `homelabfs_operation_age_seconds` | `Service.OperationAge` | yes | absent (no volume worker) |
 | `homelabfs_frontend_serving` | listener, `nfsfront.Authority`, with `nfs_csi` the claim gate | `nfs-serve` only | absent |
+| `homelabfs_csi_guest_refused` | the last CSI `Stage` | `nfs-serve` with `guest_vm` only | absent |
 | `homelabfs_admin_state` | `fsservice.Status` | yes | from the closure status |
 | other readiness families | `recovery.Status` of the installed closure | absent | with `all_origin_readiness` |
 | frontier, retention and lag, placement | none wired | absent | absent |
