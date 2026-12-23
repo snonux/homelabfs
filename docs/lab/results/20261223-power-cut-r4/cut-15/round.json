@@ -1,0 +1,116 @@
+{
+ "run": "power-cut-20261223-r4",
+ "number": 15,
+ "jobs": [
+  {
+   "name": "plain",
+   "case": "write",
+   "kind": "volume",
+   "dir": "/pc-power-cut-20261223-r4/vol/r15-plain",
+   "seed": 1501,
+   "segment_bytes": 65536,
+   "interval_bytes": 16384,
+   "min_acks": 60
+  },
+  {
+   "name": "reuse",
+   "case": "write",
+   "kind": "volume",
+   "dir": "/pc-power-cut-20261223-r4/vol/r15-reuse",
+   "seed": 1502,
+   "reuse": true,
+   "segment_bytes": 65536,
+   "interval_bytes": 16384,
+   "min_acks": 60
+  },
+  {
+   "name": "commit",
+   "case": "checkpoint",
+   "kind": "volume",
+   "dir": "/pc-power-cut-20261223-r4/vol/r15-commit",
+   "seed": 1503,
+   "reuse": true,
+   "segment_bytes": 65536,
+   "interval_bytes": 16384,
+   "point": "storage.commit-meta",
+   "min_acks": 60
+  },
+  {
+   "name": "rotate",
+   "case": "rotation",
+   "kind": "volume",
+   "dir": "/pc-power-cut-20261223-r4/vol/r15-rotate",
+   "seed": 1504,
+   "segment_bytes": 65536,
+   "interval_bytes": 16384,
+   "point": "segment.after-create",
+   "min_acks": 450
+  },
+  {
+   "name": "left",
+   "case": "start",
+   "kind": "volume",
+   "dir": "/pc-power-cut-20261223-r4/vol/r15-left",
+   "seed": 1505,
+   "reuse": true,
+   "segment_bytes": 65536,
+   "interval_bytes": 16384,
+   "left": true,
+   "min_acks": 60
+  },
+  {
+   "name": "start",
+   "case": "start",
+   "kind": "volume",
+   "dir": "/pc-power-cut-20261223-r4/vol/r14-left",
+   "seed": 1405,
+   "reuse": true,
+   "segment_bytes": 65536,
+   "interval_bytes": 16384,
+   "point": "recover.redo-committed",
+   "resume": true,
+   "logged": 236
+  },
+  {
+   "name": "tear4k",
+   "case": "tear",
+   "kind": "frames",
+   "dir": "/pc-power-cut-20261223-r4/frames/r15-tear4k",
+   "seed": 1507,
+   "frame_bytes": 4096,
+   "streams": 4,
+   "min_acks": 20
+  },
+  {
+   "name": "tear66k",
+   "case": "tear",
+   "kind": "frames",
+   "dir": "/pc-power-cut-20261223-r4/frames/r15-tear66k",
+   "seed": 1508,
+   "frame_bytes": 66000,
+   "streams": 4,
+   "min_acks": 20
+  },
+  {
+   "name": "tear1m",
+   "case": "tear",
+   "kind": "frames",
+   "dir": "/pc-power-cut-20261223-r4/frames/r15-tear1m",
+   "seed": 1509,
+   "frame_bytes": 1048576,
+   "streams": 4,
+   "min_acks": 20
+  },
+  {
+   "name": "control",
+   "case": "control",
+   "kind": "frames",
+   "dir": "/pc-power-cut-20261223-r4/frames/r15-control",
+   "seed": 1510,
+   "frame_bytes": 4096,
+   "streams": 1,
+   "no_sync": true,
+   "min_acks": 20
+  }
+ ]
+}

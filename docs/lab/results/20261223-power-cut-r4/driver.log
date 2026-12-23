@@ -1,0 +1,653 @@
+== 2026-12-23T15:10:21Z facts apply=0 pid 658261
+PASS every fact on f3 (facts/f3-facts.txt)
+PASS doas lets the helper be uploaded (tee)
+PASS VM states: Rocky runs, every other VM is Stopped
+PASS f3 swap 0
+console: crw--w----  1 root tty 0x88 Dec 23 17:08 /dev/nmdm-rocky.1B vnc ADDR:5900 
+PASS VNC rescue console
+PASS replication done, no error
+PASS no NFS7 pin
+PASS Rocky baseline (facts/rocky.txt)
+initramfs: -rw-r--r--   1 root     root        41440 Sep 12 15:54 usr/lib/modules/5.14.0-741.35.1.el9_9.x86_64/kernel/drivers/net/virtio_net.ko.xz
+initramfs: -rw-r--r--   1 root     root          763 Sep 12 15:54 usr/lib/systemd/network/99-default.link
+PASS lan-check: ADDR on enp0s5 (MAC), named by /etc/systemd/network/10-hfs-lan.link, connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 bound by MAC
+PASS Rocky LAN
+PASS boot-check: enp0s5f1; wait-online 67 ms; wg0 active 6969 ms after boot
+PASS Rocky boot units
++ vms.sh --approved-action stop-rocky
+PASS Rocky could be stopped now (nobody logged in, iormesh clean)
+admission: available 14528083240 bytes
+PASS Rocky could be started again (13 GiB rule, projected)
+disk1.img is on zroot/bhyve/homelabfs-lab/hfs-test0, sync standard, recordsize 128K
+config: disk0_type="nvme"
+config: disk0_name="disk0.img"
+config: disk1_type="virtio-blk"
+config: disk1_name="disk1.img"
+OK disk1_type virtio-blk: bhyve announces a write cache, so the guest sends its flushes
+PASS what the test needs on f3 (facts/power-cut.txt)
+RESULT PASS facts
+== 2026-12-23T15:10:41Z window apply=0 pid 659369
+== Rocky stops cleanly
+PASS no NFS7 pin
+PASS Rocky is up, on its default kernel, without NFS
+PASS VM states: Rocky runs, every other VM is Stopped
+PASS f3 swap 0
+PASS nothing on f3 bars a start of Rocky or the guest
+admission: available 14522645712 bytes
+PASS Rocky could be started again (13 GiB rule, projected)
++ vms.sh --approved-action stop-rocky
+PASS the look at f3's processes is 5 s old where Rocky's stop would be asked for, limit 60
+== case flush
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ flush, as in docs/lab/Power-cut.md
+== case cut-01
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case cut-02
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case cut-03
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case cut-04
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case cut-05
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case cut-06
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case cut-07
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case cut-08
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case cut-09
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case cut-10
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case cut-11
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case cut-12
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case cut-13
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case cut-14
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case cut-15
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case cut-16
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case cut-17
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case cut-18
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case cut-19
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case cut-20
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case cut-21
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case cut-22
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case cut-23
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case cut-24
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case left
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ open and compare the volume that the last round left for a next one
+== case j0
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ j0, as in docs/lab/Power-cut.md
+== case bench
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ bench, as in docs/lab/Power-cut.md
+== case full
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ full, as in docs/lab/Power-cut.md
+== finish
++ if this run's hfs-test0 runs: vms.sh --approved-action stop-lab, then shutdown -p now inside it
++ when nothing shows a guest: start Rocky under the 13 GiB rule, wait for ssh, compare with facts/rocky.txt
+Rocky on f3 now: running. A dry run starts nothing: only finish --apply does
+RESULT DRY RUN window: nothing was done
+== 2026-12-23T15:11:01Z window apply=1 pid 660714
+== Rocky stops cleanly
+PASS no NFS7 pin
+PASS Rocky is up, on its default kernel, without NFS
+PASS VM states: Rocky runs, every other VM is Stopped
+PASS f3 swap 0
+PASS nothing on f3 bars a start of Rocky or the guest
+admission: available 14520519160 bytes
+PASS Rocky could be started again (13 GiB rule, projected)
+Sending ACPI shutdown to rocky
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+== case flush
+OK 39691939840 bytes free
+hfs-test0 runs: pid 884, start Wed_Dec_23_15:11:22_2026
+PASS case flush
+== case cut-01
+OK 39693266944 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 2, ended: silence 
+hfs-test0 runs: pid 4140, start Wed_Dec_23_15:13:47_2026
+2026/12/23 15:13:57 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:13:57 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:13:58 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:13:58 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-01
+== case cut-02
+OK 39472570368 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 3, ended: silence 
+hfs-test0 runs: pid 7289, start Wed_Dec_23_15:14:20_2026
+2026/12/23 15:14:31 fsservice: start: reuse reused=false refused="storage: kept store not reused: redo source sequence 607: IO: payload block checksum mismatch: block 0" fallbacks=1 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:14:32 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:14:33 fsservice: start: reuse reused=false refused="storage: kept store not reused: redo source sequence 542: IO: payload block checksum mismatch: block 1" fallbacks=1 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:14:33 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:14:34 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:14:35 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:14:36 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:14:36 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-02
+== case cut-03
+OK 39228751872 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 3, ended: silence 
+hfs-test0 runs: pid 10338, start Wed_Dec_23_15:14:56_2026
+2026/12/23 15:15:05 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:15:06 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:15:06 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:15:07 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:15:11 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:15:12 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-03
+== case cut-04
+OK 38962147328 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 3, ended: silence 
+hfs-test0 runs: pid 13491, start Wed_Dec_23_15:15:32_2026
+2026/12/23 15:15:44 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:15:45 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:15:46 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:15:46 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:15:47 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:15:48 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:15:49 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:15:49 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-04
+== case cut-05
+OK 38700793856 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 3, ended: silence 
+hfs-test0 runs: pid 16648, start Wed_Dec_23_15:16:07_2026
+2026/12/23 15:16:17 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:16:18 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:16:19 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:16:19 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:16:26 fsservice: start: reuse reused=false refused="storage: kept store not reused: redo source sequence 593: IO: payload block checksum mismatch: block 0" fallbacks=1 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:16:26 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-05
+== case cut-06
+OK 38459092992 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 3, ended: silence 
+hfs-test0 runs: pid 19818, start Wed_Dec_23_15:16:46_2026
+2026/12/23 15:16:56 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:16:57 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:16:58 fsservice: start: reuse reused=false refused="storage: kept store not reused: redo source sequence 542: IO: payload block checksum mismatch: block 0" fallbacks=1 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:16:59 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:16:59 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:17:01 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:17:01 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:17:02 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-06
+== case cut-07
+OK 38160515072 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 2, ended: silence 
+hfs-test0 runs: pid 22935, start Wed_Dec_23_15:17:21_2026
+2026/12/23 15:17:31 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:17:32 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:17:33 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:17:33 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:17:37 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:17:38 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-07
+== case cut-08
+OK 37916835840 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 3, ended: silence 
+hfs-test0 runs: pid 25984, start Wed_Dec_23_15:17:57_2026
+2026/12/23 15:18:08 fsservice: start: reuse reused=false refused="storage: kept store not reused: redo source sequence 639: IO: payload block checksum mismatch: block 0" fallbacks=1 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:18:08 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:18:09 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:18:09 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:18:10 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:18:11 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:18:12 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:18:13 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-08
+== case cut-09
+OK 37693886464 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 3, ended: silence 
+hfs-test0 runs: pid 29101, start Wed_Dec_23_15:18:31_2026
+2026/12/23 15:18:41 fsservice: start: reuse reused=false refused="storage: kept store not reused: redo source sequence 535: IO: payload block checksum mismatch: block 2" fallbacks=1 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:18:42 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:18:42 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:18:43 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:18:47 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:18:48 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-09
+== case cut-10
+OK 37471494144 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 3, ended: silence 
+hfs-test0 runs: pid 32218, start Wed_Dec_23_15:19:07_2026
+2026/12/23 15:19:18 fsservice: start: reuse reused=false refused="storage: kept store not reused: redo source sequence 581: IO: payload block checksum mismatch: block 0" fallbacks=1 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:19:19 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:19:19 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:19:20 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:19:21 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:19:22 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:19:23 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:19:23 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-10
+== case cut-11
+OK 37214740480 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 3, ended: silence 
+hfs-test0 runs: pid 35267, start Wed_Dec_23_15:19:41_2026
+2026/12/23 15:19:50 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:19:51 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:19:51 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:19:52 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:19:55 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:19:56 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-11
+== case cut-12
+OK 36943220736 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 2, ended: silence 
+hfs-test0 runs: pid 38406, start Wed_Dec_23_15:20:17_2026
+2026/12/23 15:20:30 fsservice: start: reuse reused=false refused="storage: kept store not reused: redo source sequence 906: IO: payload block checksum mismatch: block 0" fallbacks=1 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:20:31 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:20:31 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:20:32 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:20:32 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:20:33 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:20:34 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:20:35 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-12
+== case cut-13
+OK 36684890112 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 3, ended: silence 
+hfs-test0 runs: pid 41455, start Wed_Dec_23_15:20:52_2026
+2026/12/23 15:21:02 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:21:02 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:21:02 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:21:03 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:21:09 fsservice: start: reuse reused=false refused="storage: kept store not reused: redo source sequence 929: IO: payload block checksum mismatch: block 0" fallbacks=1 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:21:09 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-13
+== case cut-14
+OK 36461080576 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 2, ended: silence 
+hfs-test0 runs: pid 44572, start Wed_Dec_23_15:21:29_2026
+2026/12/23 15:21:40 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:21:41 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:21:42 fsservice: start: reuse reused=false refused="storage: kept store not reused: redo source sequence 551: IO: payload block checksum mismatch: block 0" fallbacks=1 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:21:43 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:21:43 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:21:45 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:21:45 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:21:46 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-14
+== case cut-15
+OK 36184068096 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 3, ended: silence 
+hfs-test0 runs: pid 47697, start Wed_Dec_23_15:22:03_2026
+2026/12/23 15:22:13 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:22:14 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:22:14 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:22:15 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:22:19 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:22:19 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-15
+== case cut-16
+OK 35957932032 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 2, ended: silence 
+hfs-test0 runs: pid 50746, start Wed_Dec_23_15:22:40_2026
+2026/12/23 15:22:53 fsservice: start: reuse reused=false refused="storage: kept store not reused: redo source sequence 921: IO: payload block checksum mismatch: block 0" fallbacks=1 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:22:54 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:22:54 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:22:55 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:22:55 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:22:57 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:22:57 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:22:58 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-16
+== case cut-17
+OK 35731107840 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 3, ended: silence 
+hfs-test0 runs: pid 53863, start Wed_Dec_23_15:23:15_2026
+2026/12/23 15:23:25 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:23:26 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:23:26 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:23:27 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:23:31 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:23:32 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-17
+== case cut-18
+OK 35500417024 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 3, ended: silence 
+hfs-test0 runs: pid 56912, start Wed_Dec_23_15:23:51_2026
+2026/12/23 15:24:01 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:24:01 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:24:02 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:24:02 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:24:03 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:24:04 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:24:05 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:24:06 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-18
+== case cut-19
+OK 35357786112 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 3, ended: silence 
+hfs-test0 runs: pid 60029, start Wed_Dec_23_15:24:24_2026
+2026/12/23 15:24:35 fsservice: start: reuse reused=false refused="storage: kept store not reused: redo source sequence 549: IO: payload block checksum mismatch: block 0" fallbacks=1 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:24:36 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:24:36 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:24:36 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:24:40 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:24:41 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-19
+== case cut-20
+OK 35099373568 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 3, ended: silence 
+hfs-test0 runs: pid 63168, start Wed_Dec_23_15:25:00_2026
+2026/12/23 15:25:10 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:25:10 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:25:11 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:25:11 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:25:12 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:25:13 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:25:14 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:25:14 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-20
+== case cut-21
+OK 34852749312 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 3, ended: silence 
+hfs-test0 runs: pid 66217, start Wed_Dec_23_15:25:32_2026
+2026/12/23 15:25:42 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:25:43 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:25:43 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:25:44 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:25:47 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:25:48 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-21
+== case cut-22
+OK 34578337792 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 3, ended: silence 
+hfs-test0 runs: pid 69369, start Wed_Dec_23_15:26:07_2026
+2026/12/23 15:26:19 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:26:20 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:26:21 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:26:21 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:26:23 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:26:25 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:26:26 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:26:26 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-22
+== case cut-23
+OK 34290929664 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 2, ended: silence 
+hfs-test0 runs: pid 72538, start Wed_Dec_23_15:26:48_2026
+2026/12/23 15:27:00 fsservice: start: reuse reused=false refused="storage: kept store not reused: redo source sequence 897: IO: payload block checksum mismatch: block 0" fallbacks=1 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:27:01 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:27:02 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:27:02 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:27:06 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:27:07 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-23
+== case cut-24
+OK 34030952448 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 3, ended: silence 
+hfs-test0 runs: pid 75655, start Wed_Dec_23_15:27:26_2026
+2026/12/23 15:27:36 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:27:37 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:27:38 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:27:38 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:27:39 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:27:40 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:27:41 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:27:41 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-24
+== case left
+OK 33773199360 bytes free
+2026/12/23 15:27:44 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:27:44 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case left
+== case j0
+OK 33773199360 bytes free
+PASS case j0
+== case bench
+OK 29214404608 bytes free
+2026/12/23 15:28:45 fsservice: start: reuse reused=false refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:29:02 fsservice: start: reuse reused=false refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:29:46 fsservice: start: reuse reused=false refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:30:02 fsservice: start: reuse reused=false refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:30:47 fsservice: start: reuse reused=false refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:31:03 fsservice: start: reuse reused=false refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:31:48 fsservice: start: reuse reused=false refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:32:03 fsservice: start: reuse reused=false refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:32:48 fsservice: start: reuse reused=false refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:33:04 fsservice: start: reuse reused=false refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:33:50 fsservice: start: reuse reused=false refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:34:05 fsservice: start: reuse reused=false refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+RESULT recordsize 4K payload repeat 1: 208476 KiB written to the disk
+RESULT recordsize 4K index repeat 1: 119540 KiB written to the disk
+RESULT recordsize 16K payload repeat 1: 204552 KiB written to the disk
+RESULT recordsize 16K index repeat 1: 117184 KiB written to the disk
+RESULT recordsize 128K payload repeat 1: 220232 KiB written to the disk
+RESULT recordsize 128K index repeat 1: 116768 KiB written to the disk
+RESULT recordsize 128K payload repeat 2: 220212 KiB written to the disk
+RESULT recordsize 128K index repeat 2: 117164 KiB written to the disk
+RESULT recordsize 16K payload repeat 2: 205316 KiB written to the disk
+RESULT recordsize 16K index repeat 2: 117992 KiB written to the disk
+RESULT recordsize 4K payload repeat 2: 207872 KiB written to the disk
+RESULT recordsize 4K index repeat 2: 119920 KiB written to the disk
+PASS case bench
+== case full
+OK 29266620416 bytes free
+PASS case full
+== finish
+Sending ACPI shutdown to hfs-test0
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+admission: available 12471927264 < 13 GiB
+admission: available 12471807088 < 13 GiB
+admission: available 12471677152 < 13 GiB
+admission: available 12471488152 < 13 GiB
+admission: available 12471531904 < 13 GiB
+admission: available 12467140880 < 13 GiB
+admission: available 12466966416 < 13 GiB
+admission: available 12468056200 < 13 GiB
+admission: available 12468046952 < 13 GiB
+admission: available 12468157080 < 13 GiB
+admission: available 12468359208 < 13 GiB
+STOP: Rocky start not admitted after 300 s; Rocky stays stopped
+Rocky is not started yet; its state is read again, then the next try
+admission: available 12468426648 < 13 GiB
+admission: available 12468468368 < 13 GiB
+admission: available 12468622416 < 13 GiB
+admission: available 12468417544 < 13 GiB
+admission: available 12468459752 < 13 GiB
+admission: available 12468034576 < 13 GiB
+admission: available 12467848976 < 13 GiB
+admission: available 12469481856 < 13 GiB
+admission: available 12468990768 < 13 GiB
+admission: available 12468912808 < 13 GiB
+admission: available 12468813632 < 13 GiB
+STOP: Rocky start not admitted after 300 s; Rocky stays stopped
+STOP: Rocky is down and was not started. The lines above say why; clear that, then repeat finish --apply
+Rocky on f3 now: stopped. finish has not passed
+  round 14 start: never stood at recover.redo-write: storage: kept store not reused: redo source sequence 513: IO: payload block checksum mismatch: block 0
+  round 16 start: never stood at recover.serving: storage: kept store not reused: redo source sequence 561: IO: payload block checksum mismatch: block 0
+  round 23 start: never stood at recover.redo-committed: storage: kept store not reused: redo source sequence 625: IO: payload block checksum mismatch: block 0
+  18 samples, 6 needed
+  5 of 23 starts rebuilt and were not cut in their start
+PASS tear
+  288 samples, 96 needed
+COUNTED torn tails
+  tear4k: 0 of 96 streams end in half a frame
+  tear66k: 0 of 96 streams end in half a frame
+  tear1m: 2 of 96 streams end in half a frame
+  volumes: 0 of 120 starts were refused for half a frame
+  round 4 tear1m.1: 393216 of 1048576 bytes of a frame
+  round 20 tear1m.3: 786432 of 1048576 bytes of a frame
+PASS flush
+  200 appends each: 204 syncs of the image with fsync, 4 without
+PASS full
+  5 of 4 attempts, 5 with a write that failed inside a frame (1 needed)
+PASS all
+  24 of 24 rounds count, 8 needed
+RESULT STOP window
+== 2026-12-23T15:48:14Z finish apply=1 pid 701314
+== finish
+admission: available 12468968256 < 13 GiB
+admission: available 12468860704 < 13 GiB
+admission: available 12469087008 < 13 GiB
+admission: available 12468836640 < 13 GiB
+admission: available 12469093336 < 13 GiB
+admission: available 12469080504 < 13 GiB
+admission: available 12469024896 < 13 GiB
+admission: available 12543145600 < 13 GiB
+admission: available 12601774520 < 13 GiB
+admission: available 12695836272 < 13 GiB
+admission: available 12734572080 < 13 GiB
+STOP: Rocky start not admitted after 300 s; Rocky stays stopped
+Rocky is not started yet; its state is read again, then the next try
+admission: available 12763104432 < 13 GiB
+admission: available 12791137824 < 13 GiB
+admission: available 12826116608 < 13 GiB
+admission: available 12840205840 < 13 GiB
+admission: available 12865506120 < 13 GiB
+admission: available 14863372256 bytes
+Starting rocky
+  * found guest in /zroot/bhyve/rocky
+  * booting...
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+initramfs: -rw-r--r--   1 root     root        41440 Sep 12 15:54 usr/lib/modules/5.14.0-741.35.1.el9_9.x86_64/kernel/drivers/net/virtio_net.ko.xz
+initramfs: -rw-r--r--   1 root     root          763 Sep 12 15:54 usr/lib/systemd/network/99-default.link
+PASS lan-check: ADDR on enp0s5 (MAC), named by /etc/systemd/network/10-hfs-lan.link, connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 bound by MAC
+PASS boot-check: enp0s5f1; wait-online 45 ms; wg0 active 8205 ms after boot
+PASS Rocky is healthy
+RESULT PASS finish

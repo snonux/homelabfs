@@ -1,0 +1,164 @@
+== 2026-12-23T15:03:14Z facts apply=0 pid 632176
+PASS every fact on f3 (facts/f3-facts.txt)
+PASS doas lets the helper be uploaded (tee)
+PASS VM states: Rocky runs, every other VM is Stopped
+PASS f3 swap 0
+console: crw--w----  1 root tty 0x88 Dec 23 14:58 /dev/nmdm-rocky.1B vnc ADDR:5900 
+PASS VNC rescue console
+PASS replication done, no error
+PASS no NFS7 pin
+PASS Rocky baseline (facts/rocky.txt)
+initramfs: -rw-r--r--   1 root     root        41440 Sep 12 15:54 usr/lib/modules/5.14.0-741.35.1.el9_9.x86_64/kernel/drivers/net/virtio_net.ko.xz
+initramfs: -rw-r--r--   1 root     root          763 Sep 12 15:54 usr/lib/systemd/network/99-default.link
+PASS lan-check: ADDR on enp0s5 (MAC), named by /etc/systemd/network/10-hfs-lan.link, connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 bound by MAC
+PASS Rocky LAN
+PASS boot-check: enp0s5f1; wait-online 46 ms; wg0 active 7054 ms after boot
+PASS Rocky boot units
++ vms.sh --approved-action stop-rocky
+PASS Rocky could be stopped now (nobody logged in, iormesh clean)
+admission: available 14752834032 bytes
+PASS Rocky could be started again (13 GiB rule, projected)
+disk1.img is on zroot/bhyve/homelabfs-lab/hfs-test0, sync standard, recordsize 128K
+config: disk0_type="nvme"
+config: disk0_name="disk0.img"
+config: disk1_type="virtio-blk"
+config: disk1_name="disk1.img"
+OK disk1_type virtio-blk: bhyve announces a write cache, so the guest sends its flushes
+PASS what the test needs on f3 (facts/power-cut.txt)
+RESULT PASS facts
+== 2026-12-23T15:03:38Z window apply=0 pid 634190
+== Rocky stops cleanly
+PASS no NFS7 pin
+PASS Rocky is up, on its default kernel, without NFS
+PASS VM states: Rocky runs, every other VM is Stopped
+PASS f3 swap 0
+PASS nothing on f3 bars a start of Rocky or the guest
+admission: available 14751314872 bytes
+PASS Rocky could be started again (13 GiB rule, projected)
++ vms.sh --approved-action stop-rocky
+PASS the look at f3's processes is 4 s old where Rocky's stop would be asked for, limit 60
+== case flush
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ flush, as in docs/lab/Power-cut.md
+== case cut-01
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case cut-02
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case left
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ open and compare the volume that the last round left for a next one
+== finish
++ if this run's hfs-test0 runs: vms.sh --approved-action stop-lab, then shutdown -p now inside it
++ when nothing shows a guest: start Rocky under the 13 GiB rule, wait for ssh, compare with facts/rocky.txt
+Rocky on f3 now: running. A dry run starts nothing: only finish --apply does
+RESULT DRY RUN window: nothing was done
+== 2026-12-23T15:04:03Z window apply=1 pid 636390
+== Rocky stops cleanly
+PASS no NFS7 pin
+PASS Rocky is up, on its default kernel, without NFS
+PASS VM states: Rocky runs, every other VM is Stopped
+PASS f3 swap 0
+PASS nothing on f3 bars a start of Rocky or the guest
+admission: available 14751869424 bytes
+PASS Rocky could be started again (13 GiB rule, projected)
+Sending ACPI shutdown to rocky
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+== case flush
+OK 40224071680 bytes free
+hfs-test0 runs: pid 80067, start Wed_Dec_23_15:04:25_2026
+PASS case flush
+== case cut-01
+OK 40208855040 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 2, ended: silence 
+hfs-test0 runs: pid 83506, start Wed_Dec_23_15:06:50_2026
+2026/12/23 15:07:01 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:07:02 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:07:02 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:07:03 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-01
+== case cut-02
+OK 39964028928 bytes free
++ vm poweroff -f hfs-test0
+OK power is off
+asked for the cut: true, held: 3, ended: silence 
+hfs-test0 runs: pid 86623, start Wed_Dec_23_15:07:25_2026
+2026/12/23 15:07:37 fsservice: start: reuse reused=false refused="storage: kept store not reused: redo source sequence 607: IO: payload block checksum mismatch: block 0" fallbacks=1 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:07:37 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:07:38 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:07:38 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:07:39 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:07:40 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:07:41 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:07:41 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case cut-02
+== case left
+OK 39695699968 bytes free
+2026/12/23 15:07:45 fsservice: start: reuse reused=false refused="storage: kept store not reused: redo source sequence 601: IO: payload block checksum mismatch: block 0" fallbacks=1 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/23 15:07:45 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+PASS case left
+== finish
+Sending ACPI shutdown to hfs-test0
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+admission: available 14717805496 bytes
+Starting rocky
+  * found guest in /zroot/bhyve/rocky
+  * booting...
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+initramfs: -rw-r--r--   1 root     root        41440 Sep 12 15:54 usr/lib/modules/5.14.0-741.35.1.el9_9.x86_64/kernel/drivers/net/virtio_net.ko.xz
+initramfs: -rw-r--r--   1 root     root          763 Sep 12 15:54 usr/lib/systemd/network/99-default.link
+PASS lan-check: ADDR on enp0s5 (MAC), named by /etc/systemd/network/10-hfs-lan.link, connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 bound by MAC
+PASS boot-check: enp0s5f1; wait-online 67 ms; wg0 active 6969 ms after boot
+PASS Rocky is healthy
+  tear4k: 8 samples, 24 needed
+  tear66k: 8 samples, 24 needed
+  tear1m: 8 samples, 24 needed
+COUNTED torn tails
+  tear4k: 0 of 8 streams end in half a frame
+  tear66k: 0 of 8 streams end in half a frame
+  tear1m: 0 of 8 streams end in half a frame
+  volumes: 0 of 10 starts were refused for half a frame
+PASS flush
+  200 appends each: 204 syncs of the image with fsync, 4 without
+INCONCLUSIVE full
+  0 of 4 attempts, 0 with a write that failed inside a frame (1 needed)
+INCONCLUSIVE all
+  2 of 2 rounds count, 8 needed
+  write is INCONCLUSIVE
+  checkpoint is INCONCLUSIVE
+  rotation is INCONCLUSIVE
+  start is INCONCLUSIVE
+  tear is INCONCLUSIVE
+  full is INCONCLUSIVE
+RESULT PASS window --short: without j0, bench and full

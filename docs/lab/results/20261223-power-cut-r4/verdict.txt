@@ -1,0 +1,45 @@
+PASS runs
+  power-cut-20261223-r4: rounds 1 to 24, FreeBSD binary df9cea3b5cab
+  nothing else was read: every run that began has to be given, also one that ended early
+PASS write
+  round 2 reuse: rebuilt, not reused: storage: kept store not reused: redo source sequence 607: IO: payload block checksum mismatch: block 0
+  round 8 reuse: rebuilt, not reused: storage: kept store not reused: redo source sequence 639: IO: payload block checksum mismatch: block 0
+  round 9 reuse: rebuilt, not reused: storage: kept store not reused: redo source sequence 535: IO: payload block checksum mismatch: block 2
+  round 10 reuse: rebuilt, not reused: storage: kept store not reused: redo source sequence 581: IO: payload block checksum mismatch: block 0
+  round 12 reuse: rebuilt, not reused: storage: kept store not reused: redo source sequence 906: IO: payload block checksum mismatch: block 0
+  round 16 reuse: rebuilt, not reused: storage: kept store not reused: redo source sequence 921: IO: payload block checksum mismatch: block 0
+  round 19 reuse: rebuilt, not reused: storage: kept store not reused: redo source sequence 549: IO: payload block checksum mismatch: block 0
+  round 23 reuse: rebuilt, not reused: storage: kept store not reused: redo source sequence 897: IO: payload block checksum mismatch: block 0
+  48 samples, 16 needed
+PASS checkpoint
+  round 2 commit: rebuilt, not reused: storage: kept store not reused: redo source sequence 542: IO: payload block checksum mismatch: block 1
+  round 6 commit: rebuilt, not reused: storage: kept store not reused: redo source sequence 542: IO: payload block checksum mismatch: block 0
+  round 14 commit: rebuilt, not reused: storage: kept store not reused: redo source sequence 551: IO: payload block checksum mismatch: block 0
+  24 samples, 8 needed
+PASS rotation
+  24 samples, 6 needed
+PASS start
+  round 5 start: rebuilt, not reused: storage: kept store not reused: redo source sequence 593: IO: payload block checksum mismatch: block 0
+  round 7 start: never stood at recover.redo-committed: storage: kept store not reused: redo source sequence 619: IO: payload block checksum mismatch: block 0
+  round 12 start: never stood at recover.serving: storage: kept store not reused: redo source sequence 565: IO: payload block checksum mismatch: block 1
+  round 13 start: rebuilt, not reused: storage: kept store not reused: redo source sequence 929: IO: payload block checksum mismatch: block 0
+  round 14 start: never stood at recover.redo-write: storage: kept store not reused: redo source sequence 513: IO: payload block checksum mismatch: block 0
+  round 16 start: never stood at recover.serving: storage: kept store not reused: redo source sequence 561: IO: payload block checksum mismatch: block 0
+  round 23 start: never stood at recover.redo-committed: storage: kept store not reused: redo source sequence 625: IO: payload block checksum mismatch: block 0
+  18 samples, 6 needed
+  5 of 23 starts rebuilt and were not cut in their start
+PASS tear
+  288 samples, 96 needed
+COUNTED torn tails
+  tear4k: 0 of 96 streams end in half a frame
+  tear66k: 0 of 96 streams end in half a frame
+  tear1m: 2 of 96 streams end in half a frame
+  volumes: 0 of 120 starts were refused for half a frame
+  round 4 tear1m.1: 393216 of 1048576 bytes of a frame
+  round 20 tear1m.3: 786432 of 1048576 bytes of a frame
+PASS flush
+  200 appends each: 204 syncs of the image with fsync, 4 without
+PASS full
+  5 of 4 attempts, 5 with a write that failed inside a frame (1 needed)
+PASS all
+  24 of 24 rounds count, 8 needed

@@ -1,0 +1,33 @@
+{
+ "count": {
+  "commit": 125,
+  "control.0": 62,
+  "left": 227,
+  "plain": 273,
+  "reuse": 235,
+  "rotate": 473,
+  "tear1m.0": 40,
+  "tear1m.1": 40,
+  "tear1m.2": 43,
+  "tear1m.3": 40,
+  "tear4k.0": 43,
+  "tear4k.1": 43,
+  "tear4k.2": 40,
+  "tear4k.3": 42,
+  "tear66k.0": 45,
+  "tear66k.1": 49,
+  "tear66k.2": 46,
+  "tear66k.3": 43
+ },
+ "held_ms": {
+  "commit": 2641,
+  "rotate": 1866
+ },
+ "missed": {
+  "start": {
+   "why": "storage: kept store not reused: redo source sequence 625: IO: payload block checksum mismatch: block 0"
+  }
+ },
+ "cut_asked": true,
+ "ended": "silence"
+}

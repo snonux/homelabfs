@@ -8,9 +8,10 @@
 > defaults; 3 cases; 4 PASS, FAIL and INCONCLUSIVE, fixed before any run; 5 the
 > run; 6 if something stops; 7 evidence; 8 rehearsal without the lab; 9 open.
 
-Status: **first window 2026-12-23: `flush` is a FAIL of bhyve's NVMe disk, no cut was
-made** ([below](#first-window-power-cut-20261223-r2)). Next: another disk type (5.1), then the
-short window again. The cut rounds are still to run.
+Status: **the plain run passed on 2026-12-23**: 26 of 26 power cuts, no acknowledged write
+lost ([below](#second-and-third-window-r3-and-r4)). The first window that day was a FAIL of
+bhyve's NVMe disk ([r2](#first-window-power-cut-20261223-r2)), cured by another disk type
+(5.1). Still to run with the same build: `--trim` and `--undo`.
 The Reuse and Trim switches stay off, whatever a run says, until its evidence
 has been reviewed.
 
@@ -96,7 +97,7 @@ Linux; ZFS writes more. The disk itself has not been measured yet.
 | Held jobs reach their points | a few 100 KB each | up to 40 s | 1 min, then the sample is lost | 3 min |
 | `verify` of a round | 97 MB, 2,800 syncs | 1 to 7 min | 15 min | 15 min |
 | A round in all | | 5 to 20 min | | 90 min hold 4 to 12 rounds: give a slow disk `--last 4` |
-| `--short --last 2` | | 15 to 45 min | | below 90 min; with every limit used up Rocky is down for 3 h, as in the full window |
+| `--short --last 2` | | 15 to 45 min (measured: 4) | | below 90 min; with every limit used up Rocky is down for 3 h, as in the full window |
 | `full`, one fill | about 200 MB | up to 14 min | 15 min | 30 min; no new attempt after 90 min |
 | `bench`, one of 12 | up to 146 MB or 23,000 syncs | 2 to 10 min | 15 min each, 3 h in all | none after 60 min |
 | `j0` | 6 times 1 GiB | hours | 15 min, then a STOP | 15 min, then left out |
@@ -359,6 +360,14 @@ changed`). `prepare-freebsd-vms.sh` still writes `nvme`; it is not run again.
   busy`, **with Rocky down**. That is likely after `j0`,
   which writes about 12 GiB. Look at `zrepl status` on f3; when the transfer is
   done, repeat `finish --apply`.
+- **`admission: available N < 13 GiB` after much writing.** ZFS keeps freed buffers in the
+  kernel's allocator (`vmstat -z`: `FREE` of `abd_chunk`, 1.8 GB after r4), and the rule
+  does not count them. The rule is not lowered. Waiting does not help within an hour: the
+  kernel gives them back by itself only after 15 idle minutes and then ever less (0.4 GB in
+  the first 4 minutes, 6 MB every 20 s after that). `doas sysctl debug.uma_reclaim=1` on f3,
+  once, with every VM stopped, releases only what is unused and keeps no setting
+  (`debug_uma_reclaim` in `sys/vm/vm_kern.c`, 15.1; 1 is `UMA_RECLAIM_DRAIN`). After r4 it
+  freed 2.0 GB at once. Then repeat `finish`.
 - An interrupted driver (Ctrl-C, TERM, HUP) goes to `finish` by itself, but only
   when the running step has ended: up to 31 min in `full`, else up to 16. After a
   crash of the workstation nothing does: see above.
@@ -448,6 +457,41 @@ do announce their cache.
 - **Next:** the data disk of `hfs-test0` becomes `virtio-blk` (5.1); then the short window
   again with a new run number and a new build. The time of its first round tells how many
   rounds fit into one window.
+
+### Second and third window, r3 and r4
+
+Build `2cebb90d` for both, its full suite clean; data disk `virtio-blk`. r3 was
+`--short --last 2` (Rocky down for 4 minutes), r4 `--last 24` with every other case.
+**Judged together: PASS** ([r3](results/20261223-power-cut-r3/verdict.txt),
+[r4](results/20261223-power-cut-r4/verdict.txt), [both](results/20261223-power-cut-r4/judge-r3-r4.txt)).
+
+| Case | Samples | Needed |
+|---|---|---|
+| `flush` | 204 syncs for 200 appends, 4 without fsync | 200, at most 20 |
+| `write` / `checkpoint` / `rotation` | 52 / 26 / 26 | 16 / 8 / 6 |
+| `start` | 19, every point hit | 6 |
+| `tear` | 312 | 96 |
+| `full` | 5 attempts, each opened with all 741 acknowledged commands | 4 |
+
+- 130 starts after a cut; none was refused, no finding. 2 of 104 streams of 1 MiB frames ended
+  in part of a frame (384 and 768 KiB): so ZFS does show a torn write, for a write of more
+  than one record. None of the 208 streams of smaller frames did.
+- **Rebuilds:** 15 of the 130 starts gave up the kept store, all for the harmless reason of
+  section 4. 5 of the 24 `start` jobs were therefore not cut in their
+  start.
+- **`full` is one case, not five:** all attempts ran the same way to the byte.
+- **Time:** a round takes about 35 s, not 5 to 20 min; the disk is far faster than feared.
+  24 rounds took 14 min, `j0`, `bench` and `full` together 10.
+- **`j0`** (1 GiB, median of 5): 80 ms to sync 1,024 clean segments and 6 ms for 64; all
+  dirty 0.33 s and 0.40 s; reading it 1.1 s and 0.7 s.
+- **`bench`** (2 repeats): the record size hardly matters. 64 KiB payload commands take
+  14 to 16 ms at p50, 55 to 100 ms at p99, about 60 a second; small index commands 11 ms,
+  25 ms, 90 a second. 25 MiB of payload cost 200 to 215 MiB on the disk (4K and 16K 5 to
+  7 % less than 128K), 4,000 index commands about 115 MiB. No reason to leave the default.
+- **What it does not show:** a power loss of f3 itself. The guest lost its memory and its
+  virtual disk's queue; what bhyve had synced was on f3's pool.
+- **Rocky was down for 45 min**, 19 of them after the last case: its start waited for
+  memory until `debug.uma_reclaim` was used (section 6).
 
 ## 9. Open before the run
 
