@@ -206,45 +206,75 @@ func (s *Service) closeTrim() {
 // a floor or without (task gc5).
 func (s *Service) startAnchor(ctx context.Context) error {
 	s.anchor = index.Mark{}
-	if !s.config.Storage.Reuse {
-		return s.syncSuffix(ctx, index.Checkpoint{})
+	var data storage.Filesystem
+	if s.config.Storage.Reuse {
+		data = s.config.Workspace.Data
 	}
-	kept, err := holdsStore(ctx, s.config.Workspace.Data)
+	a, err := chooseAnchor(ctx, &s.config, data, keptRecord)
+	s.trimmedStart = storage.MarkSequence(a.record.Floor) != 0
 	if err != nil {
 		return err
 	}
-	if !kept {
-		return s.syncSuffix(ctx, index.Checkpoint{})
+	if !s.trimmedStart {
+		return s.syncSuffix(ctx, a.record)
 	}
-	rec, found, err := storage.KeptRecord(ctx, s.config.Workspace.Data)
-	if err != nil {
-		return err
-	}
-	if !found {
-		return s.syncSuffix(ctx, index.Checkpoint{})
-	}
-	floor, next := rec.Floor, rec.NextFloor
-	if storage.MarkSequence(floor) == 0 {
-		return s.syncSuffix(ctx, rec)
-	}
-	s.trimmedStart = true
-	first, err := segment.FirstRetained(ctx, s.config.Source, s.config.Stream, s.config.Segment.Recovery.Limits)
-	if err != nil {
-		return err
-	}
-	switch {
-	case first != 0 && first <= storage.MarkSequence(floor)+1:
-		s.anchor = floor
-	case storage.MarkSequence(next) != 0 && first == storage.MarkSequence(next)+1:
-		s.anchor = next
-	default:
-		return fmt.Errorf("%w: %w: the journal starts at %d, after neither the floor %d nor the next floor %d of the kept checkpoint: stale index", fsapi.IO, storage.ErrReuseRefused, first, storage.MarkSequence(floor), storage.MarkSequence(next))
-	}
+	s.anchor = a.mark
 	if s.config.Validation == nil {
 		return fmt.Errorf("%w: a trimmed journal is served only by the disposable validation profile at S6", fsapi.Unavailable)
 	}
 	s.trim.status.Anchor = s.anchor
-	return s.syncSuffix(ctx, rec)
+	return s.syncSuffix(ctx, a.record)
+}
+
+// anchorChoice is where a read of the journal begins: after mark, or at genesis
+// if it is zero. record is the kept one, zero without one.
+type anchorChoice struct {
+	record index.Checkpoint
+	mark   index.Mark
+}
+
+// recordReader reads the kept record of a data root.
+type recordReader func(context.Context, storage.Filesystem) (index.Checkpoint, bool, error)
+
+// keptRecord is the start's reader: a record that cannot be read is none, and the
+// reuse decides later what that means.
+func keptRecord(ctx context.Context, data storage.Filesystem) (index.Checkpoint, bool, error) {
+	kept, err := holdsStore(ctx, data)
+	if err != nil || !kept {
+		return index.Checkpoint{}, false, err
+	}
+	return storage.KeptRecord(ctx, data)
+}
+
+// chooseAnchor is startAnchor's choice, without J0. The torn tail repair (task
+// 9c5) makes the same one with a reader that does not guess. data is the root of
+// the workspace that is reused, nil for none. It changes nothing.
+func chooseAnchor(ctx context.Context, c *Config, data storage.Filesystem, read recordReader) (a anchorChoice, err error) {
+	if data == nil {
+		return a, nil
+	}
+	rec, found, err := read(ctx, data)
+	if err != nil || !found {
+		return a, err
+	}
+	a.record = rec
+	floor, next := rec.Floor, rec.NextFloor
+	if storage.MarkSequence(floor) == 0 {
+		return a, nil
+	}
+	first, err := segment.FirstRetained(ctx, c.Source, c.Stream, c.Segment.Recovery.Limits)
+	if err != nil {
+		return a, err
+	}
+	switch {
+	case first != 0 && first <= storage.MarkSequence(floor)+1:
+		a.mark = floor
+	case storage.MarkSequence(next) != 0 && first == storage.MarkSequence(next)+1:
+		a.mark = next
+	default:
+		return a, fmt.Errorf("%w: %w: the journal starts at %d, after neither the floor %d nor the next floor %d of the kept checkpoint: stale index", fsapi.IO, storage.ErrReuseRefused, first, storage.MarkSequence(floor), storage.MarkSequence(next))
+	}
+	return a, nil
 }
 
 // syncSuffix is J0 of storage step S6b (task m65, plan section 2): every
@@ -278,9 +308,12 @@ func (s *Service) syncSuffix(ctx context.Context, rec index.Checkpoint) error {
 // recovery is the journal recovery options of every read: anchored at the
 // current floor of a trimmed journal.
 func (s *Service) recovery() segment.RecoveryOptions {
-	o := s.config.Segment.Recovery
-	if storage.MarkSequence(s.anchor) != 0 {
-		ref := apply.FrameOf(s.anchor)
+	return recoveryFrom(s.config.Segment.Recovery, s.anchor)
+}
+
+func recoveryFrom(o segment.RecoveryOptions, anchor index.Mark) segment.RecoveryOptions {
+	if storage.MarkSequence(anchor) != 0 {
+		ref := apply.FrameOf(anchor)
 		o.PreviousSeal, o.Trimmed = &ref, true
 	}
 	return o

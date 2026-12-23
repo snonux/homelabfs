@@ -1,0 +1,144 @@
+package daemoncli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+
+	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// volume-repair-tail (task 9c5, docs/design/Torn-tail-repair.md): cuts half a
+// frame off the end of a stopped volume's journal. Without --confirm it only
+// says what it would do. What an operator does with it is in the runbook,
+// fsservice.TailRunbook; its text quotes the output below.
+
+// tailStake is what no check can rule out, so the operator has to.
+const tailStake = `If this storage ever reported a sync it did not keep, this cut can drop the
+last acknowledged writes, and nothing on disk will show it. Check first:
+  - the dataset does not have sync=disabled, and zpool status shows no errors;
+  - every layer below keeps a flush (bhyve virtual disks: not verified);
+  - a kill, a power cut or a write to a full dataset explains the half frame;
+  - the log has no failed journal sync. This command cannot know of one.
+`
+
+// runRepairTail is the dry run, or with confirm the cut itself.
+func runRepairTail(ctx context.Context, c Config, configFile, confirm string, output, stderr io.Writer) (retErr error) {
+	if replicationConfig(c).Enabled {
+		return &fsservice.TailRefused{Condition: 2, Err: errors.New("the configuration turns replication on; a partner may have accepted the torn frame")}
+	}
+	lock, v, err := lockForRepair(c)
+	if err != nil {
+		return err
+	}
+	defer func() { retErr = errors.Join(retErr, lock.Close()) }()
+	fc, err := repairConfig(c, v)
+	if err != nil {
+		return err
+	}
+	fc.Logf = func(format string, args ...any) { _, _ = fmt.Fprintf(stderr, format+"\n", args...) }
+	source, err := vfs.NewOS(ctx, sourcePath(c))
+	if err != nil {
+		return err
+	}
+	defer func() { retErr = errors.Join(retErr, source.Close()) }()
+	fc.Source = source
+	if confirm == "" {
+		plan, err := fsservice.PlanTailRepair(ctx, fc, nil)
+		if err != nil {
+			return noTail(output, err)
+		}
+		return printPlan(output, sourcePath(c), configFile, plan)
+	}
+	plan, err := fsservice.RepairTail(ctx, fc, nil, confirm)
+	if errors.Is(err, segment.ErrCutNotDurable) {
+		return fmt.Errorf("NOT done: %w. A power cut could bring the tail back, and the start would refuse it again. "+
+			"The tail is kept in %s. Make room in the dataset, then run the command without --confirm again", err, filepath.Join(sourcePath(c), plan.Evidence))
+	}
+	if err != nil {
+		return noTail(output, err)
+	}
+	_, err = fmt.Fprintf(output, "done: %s was cut from %d to %d bytes, and the cut is durable.\nThe journal ends with frame %d. The %d bytes are kept in\n  %s\nStart the volume as usual; the start checks the journal again.\n",
+		filepath.Join(sourcePath(c), plan.Segment), plan.Size, plan.Boundary, plan.LastSequence, plan.Size-plan.Boundary, filepath.Join(sourcePath(c), plan.Evidence))
+	return err
+}
+
+// noTail reports a journal that needs no repair, which is no failure.
+func noTail(output io.Writer, err error) error {
+	if !errors.Is(err, segment.ErrNoTornTail) {
+		return err
+	}
+	// After ErrCutNotDurable this is the answer too. Writer.logSize then makes the
+	// size durable before the first write.
+	_, err = fmt.Fprintln(output, "no torn tail: the journal ends with a whole frame. Nothing was changed.\nStart the volume as usual. If an earlier run said \"NOT done\", make room in the dataset first.")
+	return err
+}
+
+func printPlan(output io.Writer, source, configFile string, p fsservice.TailPlan) error {
+	_, err := fmt.Fprintf(output, `DRY RUN: nothing was changed.
+volume:    %s
+journal:   %s
+cut:       from %d to %d bytes, which removes the %d bytes of frame %d that are there
+tail:      sha256 %s
+last kept: frame %d, sha256 %s
+evidence:  the removed bytes are first kept in
+           %s
+           and described in the .json file beside it
+checked:   C1 to C6; %s
+plan:      %s
+
+%s
+To make this cut:
+  homelabfs volume-repair-tail --config %s --disposable-validation --confirm %s
+`, p.Volume, filepath.Join(source, p.Segment), p.Size, p.Boundary, p.Size-p.Boundary, p.Sequence, p.TailSHA256,
+		p.LastSequence, p.LastSHA256, filepath.Join(source, p.Evidence), recordLine(p.Record), p.Digest, tailStake, configFile, p.Digest)
+	return err
+}
+
+func recordLine(r *fsservice.TailRecord) string {
+	if r == nil {
+		return "C7 and C8: no record evidence, Reuse is off"
+	}
+	return fmt.Sprintf("C7 and C8: checkpoint %d names frame %d", r.Epoch, r.Through)
+}
+
+// lockForRepair is C1. The lock comes before anything of the volume is read, and
+// without the directory syncs of a start: a dry run writes nothing.
+func lockForRepair(c Config) (_ *os.File, v volumeIdentity, retErr error) {
+	lock, err := flockVolume(c)
+	if errors.Is(err, fs.ErrNotExist) {
+		_, err = inspectVolume(c) // says what is missing and what to do
+		return nil, v, errors.Join(err, fs.ErrNotExist)
+	}
+	if err != nil {
+		return nil, v, &fsservice.TailRefused{Condition: 1, Err: err}
+	}
+	if v, err = inspectVolume(c); err != nil {
+		return nil, v, errors.Join(err, lock.Close())
+	}
+	return lock, v, nil
+}
+
+// repairConfig is what the volume's start would use, with its journal limits.
+func repairConfig(c Config, v volumeIdentity) (fsservice.Config, error) {
+	// No daemon writes this pointer. A volume that has it kept an index from which
+	// a start would go on, and this command would not have read it.
+	pointer := filepath.Join(c.VolumeDir, "workspaces", "REUSE")
+	if _, err := os.Lstat(pointer); !errors.Is(err, fs.ErrNotExist) {
+		return fsservice.Config{}, &fsservice.TailRefused{Condition: 7, Err: errors.Join(fmt.Errorf("%s names a kept index, and this command reads none", pointer), err)}
+	}
+	n, err := nfsSettingsOf(c)
+	if err != nil {
+		return fsservice.Config{}, err
+	}
+	if n == nil {
+		return serviceConfig(v)
+	}
+	return nfsServiceConfig(v, n.budget)
+}
