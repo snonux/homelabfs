@@ -427,110 +427,172 @@ func runNFSCSIServe(ctx context.Context, c Config, n *nfsSettings, output io.Wri
 		return err
 	}
 	defer func() { retErr = errors.Join(retErr, h.close()) }()
-	var policy *fsservice.LocalReclamation
-	var identity volumeIdentity
-	local, err := openLocalWith(ctx, c, func(v volumeIdentity) (fsservice.Config, error) {
-		identity = v
-		fc, err := csiServiceConfig(v, n.budget)
-		policy, _ = fc.Reclamation.(*fsservice.LocalReclamation)
+	d := &csiServe{c: c, n: n, h: h, logger: logger}
+	if err := d.openVolume(ctx); err != nil {
+		return err
+	}
+	defer func() {
+		err := d.l.close()
+		retErr = errors.Join(retErr, h.stopped(err, d.l.auth.Quiesced(), d.served))
+	}()
+	if err := d.build(ctx); err != nil {
+		return err
+	}
+	if err := d.listen(); err != nil {
+		return err
+	}
+	work, cancel := context.WithCancel(ctx)
+	var running sync.WaitGroup
+	defer func() { cancel(); running.Wait() }() // before l.close
+	running.Go(func() { d.backend.Run(work) })
+	running.Go(func() { serveHostAPI(work, d.hostAPI, logger) })
+	running.Go(func() { reportEvents(work, d.sink, 10*time.Second, logger) })
+	if err := d.announce(output); err != nil {
+		return err
+	}
+	return d.wait(ctx, sigs)
+}
+
+// csiServe holds the parts of one runNFSCSIServe, which alone ends them. Its methods run
+// once each, in the order below.
+type csiServe struct {
+	c      Config
+	n      *nfsSettings
+	h      *csiHost
+	logger *slog.Logger
+
+	// openVolume
+	l        *nfsLifetime
+	policy   *fsservice.LocalReclamation // may be nil
+	identity volumeIdentity
+	info     fsservice.FrontendInfo
+
+	// build
+	records csiDirID
+	api     csihostapi.Config
+	sink    *secevent.Sink
+	gate    *csihost.Gate
+	backend *csihost.Backend
+	hostAPI *csihostapi.Server
+
+	// listen
+	listener net.Listener
+	served   bool // the export ever listened
+}
+
+// openVolume opens the volume, with a closed authority. After an error there is nothing
+// to close.
+func (d *csiServe) openVolume(ctx context.Context) error {
+	local, err := openLocalWith(ctx, d.c, func(v volumeIdentity) (fsservice.Config, error) {
+		d.identity = v
+		fc, err := csiServiceConfig(v, d.n.budget)
+		d.policy, _ = fc.Reclamation.(*fsservice.LocalReclamation)
 		return fc, err
 	})
 	if err != nil {
 		return err
 	}
-	auth := nfsfront.NewAuthority()
-	l := &nfsLifetime{local: local, logger: logger, auth: auth}
-	served := false
-	defer func() {
-		err := l.close()
-		retErr = errors.Join(retErr, h.stopped(err, auth.Quiesced(), served))
-	}()
-	info := local.service.FrontendInfo()
-	api, sink, err := h.apiConfig(n, info.Volume, logger)
-	if err != nil {
+	d.l = &nfsLifetime{local: local, logger: d.logger, auth: nfsfront.NewAuthority()}
+	d.info = local.service.FrontendInfo()
+	return nil
+}
+
+// build makes the front end, the backend and the host API, and starts the admin socket.
+// Nothing answers the guest or the node yet.
+func (d *csiServe) build(ctx context.Context) (err error) {
+	h, l := d.h, d.l
+	if d.api, d.sink, err = h.apiConfig(d.n, d.info.Volume, d.logger); err != nil {
 		return err
 	}
-	gate := &csihost.Gate{}
-	front := nfsFrontConfig(local, n, auth)
-	front.Claim = gate
-	records, err := dirID(h.dir)
-	if err != nil {
+	d.gate = &csihost.Gate{}
+	front := nfsFrontConfig(l.local, d.n, l.auth)
+	front.Claim = d.gate
+	if d.records, err = dirID(h.dir); err != nil {
 		return err
 	}
 	views, err := nfsfront.NewViewSet(front)
 	if err != nil {
 		return err
 	}
-	if policy != nil {
-		policy.SetReferences(views.Holds)
+	if d.policy != nil {
+		d.policy.SetReferences(views.Holds)
 	}
 	l.server = views.Servers()[0]
-	if h.launches != nil {
-		// Beside the records, whose directory is this daemon's and locked. A file that
-		// cannot be used must not stop the export of running pods: its boots are unknown.
-		if h.boots, err = csihost.OpenBoots(ctx, h.fs); err != nil {
-			logger.Error("the guest boots of earlier lifetimes are unknown; after a guest reboot their stage blocks until an operator acts", "error", err)
-		}
-	}
-	backend, err := csihost.New(csihost.Config{Volume: csirecord.ID(info.Volume), View: h.file.View, Worker: h.file.Worker, Closure: closureDigest(identity),
-		Records: h.records, Claims: h.claims, Gate: gate, Authority: auth, Drop: l.server.DropReferences, Export: n.listen, RootFileID: l.server.RootFileID(),
-		Health: serviceHealth(local.service), Stop: h.stop, Launches: h.launches, Boots: h.boots, Retry: csiRetry, Log: logger})
-	if err != nil {
+	if err := d.newBackend(ctx); err != nil {
 		return err
 	}
-	api.Backend = backend
-	hostAPI, err := csihostapi.New(api)
-	if err != nil {
+	d.api.Backend = d.backend
+	if d.hostAPI, err = csihostapi.New(d.api); err != nil {
 		return err
 	}
 	// The export admits a call only for a current claim (nfsfront.ClaimSource),
 	// so the metrics (p15) must not call the volume serving without one.
-	local.frontend = func() bool { return l.serving() && gate.ClaimState() == nfsfront.ClaimCurrent }
-	if l.admin, err = startAdmin(ctx, c, local, csiObservation(nfsObservation(n, l.server, auth), local.service, backend), provisionHook(backend)); err != nil {
-		return err
+	l.local.frontend = func() bool { return l.serving() && d.gate.ClaimState() == nfsfront.ClaimCurrent }
+	l.admin, err = startAdmin(ctx, d.c, l.local, csiObservation(nfsObservation(d.n, l.server, l.auth), l.local.service, d.backend), provisionHook(d.backend))
+	return err
+}
+
+func (d *csiServe) newBackend(ctx context.Context) (err error) {
+	h, server := d.h, d.l.server
+	if h.launches != nil {
+		// Beside the records, whose directory is this daemon's and locked. A file that
+		// cannot be used must not stop the export of running pods: its boots are unknown.
+		if h.boots, err = csihost.OpenBoots(ctx, h.fs); err != nil {
+			d.logger.Error("the guest boots of earlier lifetimes are unknown; after a guest reboot their stage blocks until an operator acts", "error", err)
+		}
 	}
-	listener, err := net.Listen("tcp", n.listen.String())
-	if err != nil {
+	d.backend, err = csihost.New(csihost.Config{Volume: csirecord.ID(d.info.Volume), View: h.file.View, Worker: h.file.Worker, Closure: closureDigest(d.identity),
+		Records: h.records, Claims: h.claims, Gate: d.gate, Authority: d.l.auth, Drop: server.DropReferences, Export: d.n.listen, RootFileID: server.RootFileID(),
+		Health: serviceHealth(d.l.local.service), Stop: h.stop, Launches: h.launches, Boots: h.boots, Retry: csiRetry, Log: d.logger})
+	return err
+}
+
+// listen opens the export, which answers JUKEBOX until the backend has settled.
+func (d *csiServe) listen() (err error) {
+	if d.listener, err = net.Listen("tcp", d.n.listen.String()); err != nil {
 		return err
 	}
 	// Durable before the first answer: whatever ends this lifetime other than
-	// the clean close above was a kill.
-	if err := writeStop(h.file.Dir, csihostapi.StopKilled); err != nil {
-		return errors.Join(err, listener.Close())
+	// the clean close of runNFSCSIServe was a kill.
+	if err := writeStop(d.h.file.Dir, csihostapi.StopKilled); err != nil {
+		return errors.Join(err, d.listener.Close())
 	}
-	served = true
+	d.served = true
+	l := d.l
 	l.done = make(chan error, 1)
 	l.listening.Store(true)
 	go func() {
-		err := l.server.Serve(listener)
+		err := l.server.Serve(d.listener)
 		l.listening.Store(false)
 		l.done <- err
 	}()
-	work, cancel := context.WithCancel(ctx)
-	var running sync.WaitGroup
-	defer func() { cancel(); running.Wait() }() // before l.close
-	running.Go(func() { backend.Run(work) })
-	running.Go(func() { serveHostAPI(work, hostAPI, logger) })
-	running.Go(func() { reportEvents(work, sink, 10*time.Second, logger) })
-	logger.Info("disposable NFS front end ready under CSI publication", "listen", listener.Addr().String(), "client", n.client.String(), "volume", c.VolumeID, "view", h.file.View, "csi_listen", api.Listen.String(), "last_stop", string(h.stop), "guest_vm", h.file.GuestVM)
-	if err := json.NewEncoder(output).Encode(csiReady{nfsReady{Profile: validationName, Listen: listener.Addr().String(), Client: n.client.String(), VolumeID: info.Volume.String(),
-		Generation: info.Generation.String(), LogicalBytes: n.budget.LogicalBytes, FailForGood: true}, api.Listen.String(), records}); err != nil {
-		return err
-	}
+	return nil
+}
+
+// announce writes the ready line, which the supervisor waits for.
+func (d *csiServe) announce(output io.Writer) error {
+	listen, client, api := d.listener.Addr().String(), d.n.client.String(), d.api.Listen.String()
+	d.logger.Info("disposable NFS front end ready under CSI publication", "listen", listen, "client", client, "volume", d.c.VolumeID, "view", d.h.file.View, "csi_listen", api, "last_stop", string(d.h.stop), "guest_vm", d.h.file.GuestVM)
+	return json.NewEncoder(output).Encode(csiReady{nfsReady{Profile: validationName, Listen: listen, Client: client, VolumeID: d.info.Volume.String(),
+		Generation: d.info.Generation.String(), LogicalBytes: d.n.budget.LogicalBytes, FailForGood: true}, api, d.records})
+}
+
+// wait serves until ctx ends or the listener does.
+func (d *csiServe) wait(ctx context.Context, sigs <-chan os.Signal) error {
 	for {
 		select {
 		case <-ctx.Done():
-			logger.Info("stopping NFS front end", "reason", ctx.Err())
+			d.logger.Info("stopping NFS front end", "reason", ctx.Err())
 			return nil
-		case err := <-l.done:
-			l.done = nil
+		case err := <-d.l.done:
+			d.l.done = nil
 			return fmt.Errorf("NFS listener: %w", err)
 		case sig := <-sigs:
 			if sig == syscall.SIGUSR2 {
-				logger.Warn("the drill hold does not exist under CSI publication; signal ignored", "signal", sig.String())
+				d.logger.Warn("the drill hold does not exist under CSI publication; signal ignored", "signal", sig.String())
 				continue
 			}
-			l.signal(ctx, sig, logger)
+			d.l.signal(ctx, sig, d.logger)
 		}
 	}
 }
