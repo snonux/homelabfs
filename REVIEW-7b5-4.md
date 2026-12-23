@@ -191,6 +191,51 @@ Otherwise 5.1 is good for that hour: one command, four answers, one line to copy
 | `test_fence_endings.py` | 39 tests, OK |
 | `bash -n`, csh lint of the sheet | clean |
 
-## Verdict, round 5
+## Close by hand (`5a0e8696`)
 
-**BLOCKED** on W1 alone.
+Only this commit; the next one (without USER@HOST) was not pushed when I looked.
+Script: `repro_7b5_10.py`. The commit does not touch W1: tried again, still
+`none of the 1 runs ... owes a finish` with Rocky down.
+
+**BLOCKING, W2. It closes the debt while a stop of Rocky is still on its way, and
+then no `finish` is possible.** `fence-window.sh`, `close_ok`.
+
+1. The window asks Rocky to stop; the driver and its call die (power cut). Rocky has
+   not reacted yet: it still says `running`, and no call is left on f3.
+2. `finish --run RUN --close-by-hand 'new kernel' --apply`: `RESULT PASS close-by-hand`.
+3. Rocky goes down. `owed`: `none of the 2 runs ... owes a finish`, exit 0.
+   `finish --apply`: `REFUSED this run was closed by hand already`.
+
+`finish` knows this case and believes "running" only 240 s (`SETTLE`) after the
+request; `close_ok` does not look. The sheet says "only if `finish --apply` ran", which
+would have waited, but the driver does not check that: it also closed a run whose
+`finish` was never tried. Fix: if `finish_rocky` would still wait for the stop (a
+request in the journal with no `result rocky-stopped` or `intent rocky-started` after
+it), refuse until it is `SETTLE` old.
+
+| Question | Answer |
+|---|---|
+| Closed while Rocky is down, stopping or not reachable? | No, refused (author's tests, and by reading). Only the stop that is still to come: W2 |
+| While a guest runs? | No: all three guests must be proven down, and no lifecycle call may be left |
+| Typed by mistake for `finish`? | Hardly: it needs its own flag and a reason. A forgotten reason (`--close-by-hand --apply`) is refused, its result line has another name, and `owed` never prints the command |
+| Is 5.1 still clear? | Yes. The part for the night is unchanged, and the close comes after it, "by day". See Y2 and Y3 |
+
+NON-BLOCKING:
+
+- Y1. Without `hfs-fence` (another workstation, `$HOME/hfs-RUN` cleaned) the close is
+  refused like `finish`: that debt has no way out. The close runs only the scripts, so
+  it need not check the binary's hash. This corrects my table above, which said that
+  the way out covers it.
+- Y2. Put the row `another kernel` above `Rocky is not healthy`. Both messages appear,
+  and the reader stops at the first row, which says "the same command".
+- Y3. "with the run of the `OWES` line as `RUN`" loses `cd`, `--evidence` and
+  `--private`. Better: copy the printed command and put `--close-by-hand 'REASON'`
+  before `--apply`. Refuse the word `REASON` itself: copied as it is, it closed the run.
+
+`test_fence_two_runs.py` and `test_fence_dry_run.py` at this commit: OK.
+
+## Verdict, round 5 and close by hand
+
+W1 and W2 are open; everything else is closed.
+
+**BLOCKED**
