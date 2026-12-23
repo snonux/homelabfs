@@ -341,3 +341,95 @@ apart, somebody has to read each `failed-K.after`.
 
 **Run in this round:** the judge, load, full and review tests of `internal/powercut` that this change
 touches (28 passed), and my own attacks above.
+
+## Round 3
+
+**R1 and R2 are right as changed. One older rule still has to change before the lab run (R6): a correct
+run would end INCONCLUSIVE more often than not.** That does not come from the new "not decided", which a
+correct run practically never meets, but from "the cut fell in that command".
+
+Reviewed on 2026-12-23: `4b4363e0..78edaecf`, rules only. No full suite, no lab host, nothing fixed; my
+tests were temporary and are not pushed.
+
+### 1. R1 and R2: my own attacks again
+
+| Attack | Round 2 | Now |
+|---|---|---|
+| Lost sync, next start cut at `index-opened` | 8 of 8 PASS | **11 of 11 FAIL** |
+| The same at `redo-write` | 7 of 7 PASS | **11 of 11 FAIL** (none held the first command's version) |
+| The same at `redo-committed`, `serving` | the first start names the block | the same, 22 of 22 |
+| `pointer`: a version since the checkpoint | cannot exist | the same (450 of 450) |
+| Four attempts, start refused on the full dataset (EIO) | PASS, not named | **FAIL**, named |
+| A start's truncate fails (EIO, EDQUOT) | PASS, not named | PASS, named |
+| `state` missing, empty or without an end | PASS, not named | PASS, named |
+
+The authors' tests cover the first command after the checkpoint and a start that never reached its point:
+both INCONCLUSIVE and named "not decided"; they pass. The excuse in R2 is narrow enough: it wants an error
+for want of space **and** less than 4 MiB free where payload and index lie, and even then gives only
+INCONCLUSIVE. In a window that is a dataset of its own with room, so there every refusal is a FAIL. I did
+not try a start on a real full ZFS dataset.
+
+### 2. How often a correct run meets "not decided": practically never
+
+- **By the code.** The second start repeats the same first frame. If that frame writes the whole block, the
+  block is right again and nothing is named. If it has to merge, the first start had merged it too, so the
+  block still stood at the checkpoint and no later version had been on the disk. The same holds for a start
+  that was cut anywhere in its redo.
+- **Measured.** On a disk that loses only unsynced writes, 12 blocks were named after a start held at
+  `redo-write`; none was "not decided".
+- **In r3 and r4** none of the 6 volumes whose start stood at `redo-write` was rebuilt afterwards, and no
+  start was still on its way at its cut.
+
+### 3. R6: the undecided case that a correct run does meet
+
+`harmless` wants `Rewritten > synced`, `fault` wants `Rewritten < synced`. If they are **equal** the result
+is a FINDING, so INCONCLUSIVE for `all`. The rule assumes that this is rare and cannot be known. Both are
+wrong:
+
+- A `write` or `truncate` of the script first opens the file, and that puts a `HandlePin` frame of its own
+  into the journal. That frame can fill the interval. The cut then falls in command n, but **before** its
+  write. The checkpoint holds n-1, `S` says n, and the write of n is not synced. If the power cut takes it,
+  which is allowed, the block stands at the checkpoint with `Rewritten` = `S` = n.
+- Measured with every commit finished: 85 of 275 cuts in a `write` or `truncate` (31 %) were of this kind,
+  none in the other commands. At such cuts the write of n was never on the disk (6 of 6); at the others it
+  always was (7 of 7).
+
+**The rate.** I ran the plans of 48 rounds with the lab's sizes and pauses, took copies at random moments
+and put back everything after the checkpoint. 13 copies in which a
+commit was pending are left out, for there the model takes too much away. No FAIL. 88 of 275 `reuse` and `left` volumes were rebuilt
+(32 %); in r3 and r4 it was 17 of 52 (33 %), so the model fits. **17 of the 88 were INCONCLUSIVE (19 %), all
+by this case.**
+
+In the lab most rebuilds are harmless for another reason: the command that rewrites the block was still
+running and no `S` can name it. In the table of r3 and r4 the rewriting command was acknowledged, and the
+next one after the checkpoint, in 7 rows. That gives about 7 x 19 % = 1.4 such findings in 26 rounds:
+
+| Run | Expected findings | A correct run ends INCONCLUSIVE |
+|---|---|---|
+| 24 plain rounds | 1.2 | about 70 % |
+| and 12 to 15 `--trim` rounds | 1.9 to 2.0 | **about 85 %** (plausible: 55 to 98 %) |
+
+The number is rough: it rests on 7 rows and on a model. I also ran those 7 rows again with their own seeds,
+8 times each: the cut fell in n-1, or after the write of n, every time. So **r3 and r4 themselves would
+probably have passed**, which at this rate happens about once in four times. They did not record `S`, so
+nobody can say for sure. The `trim` and `pace` volumes add nothing (0 of 90 rebuilt); the `reuse` and `left`
+volumes of those rounds do.
+
+**Does that make the run pointless?** As a test, no: a loss, a refusal or a wrong block is still a FAIL, and
+every other case is judged. As a gate, nearly: `all` would most likely not be PASS, the evidence could not
+settle it afterwards, the rules may not change then, and **more rounds make it worse**, for one finding
+stays in every joint verdict.
+
+**Asked for, before the first run:** the writer says for each finished sync not only the command but how far
+the journal was at that cut: the sequence that the commit names as its checkpoint. A version whose COMMIT is
+at or below it is synced, any other is not. Then "equal" is always decided, a real loss there becomes a FAIL,
+and no correct run is held up. **Not** a way out: to call "equal" harmless. If the cut came after the write
+of n, it is a lost sync.
+
+This rule is older than this change. I had it before me in rounds 1 and 2 and wrote in round 2 that a correct
+run can pass; for this case I had not checked that.
+
+### 4. Before the lab run
+
+R6. The rest of round 2, section 4 (one build, `vc5-zc5-lock`), stands; its point 3 is done: the 20 rebuilds
+of r3 and r4 are read out.
