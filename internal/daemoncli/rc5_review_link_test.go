@@ -65,9 +65,11 @@ func TestRC5ReviewDanglingPointerTrimmed(t *testing.T) {
 	}
 }
 
-// TestRC5ReviewDanglingPointerWhole: over a whole journal the starts are fresh, which
-// is right. With the key off the link stays, so the old pointer can come back behind
-// the volume. No later start may serve the old state.
+// TestRC5ReviewDanglingPointerWhole: over a whole journal the start with a link to
+// nothing is refused as well, since the daemon reads REUSE with keptstore (the review
+// saw it start fresh and leave the link). With the pointer gone for good the volume
+// runs on without it. If the old one then comes back behind the volume, no later
+// start may serve the old state.
 func TestRC5ReviewDanglingPointerWhole(t *testing.T) {
 	for _, next := range []bool{true, false} {
 		c := trimVolume(t)
@@ -78,6 +80,14 @@ func TestRC5ReviewDanglingPointerWhole(t *testing.T) {
 		away, back := linkPointer(t, c)
 		away()
 		c.Trim = false
+		if l, err := openLocal(t.Context(), c); err == nil {
+			_ = l.close()
+			t.Fatal("started over a link to nothing")
+		}
+		link := filepath.Join(workspacesDir(c), reuseptr.Name)
+		if err := os.Rename(link, link+".away"); err != nil {
+			t.Fatal(err)
+		}
 		l = openTrimVolume(t, c)
 		h := numbered(t, l, false)
 		const last = 300
@@ -85,8 +95,9 @@ func TestRC5ReviewDanglingPointerWhole(t *testing.T) {
 			writeNumber(t, l, h, i)
 		}
 		closeTrimVolume(t, l)
-		_, err := os.Lstat(filepath.Join(workspacesDir(c), reuseptr.Name))
-		t.Logf("after a run with the key off the link is there: %v", err == nil)
+		if err := os.Rename(link+".away", link); err != nil {
+			t.Fatal(err)
+		}
 		back()
 		c.Trim = next
 		l = openTrimVolume(t, c)
