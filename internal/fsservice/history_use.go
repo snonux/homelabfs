@@ -60,7 +60,9 @@ type historyFacts struct {
 }
 
 // historyMark tells whether a command changed any of the worker's numbers.
-// Every change of pins and owed reclaims comes with a journaled frame.
+// Every change of pins and owed reclaims comes with a journaled frame or with
+// a new unreclaimable orphan. A failed append that blocks the volume may have
+// rotated before; that is not reported, and nothing is admitted any more.
 type historyMark struct {
 	sequence              uint64
 	reservations, orphans int

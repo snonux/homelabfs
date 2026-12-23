@@ -253,6 +253,8 @@ Source: `VolumeStatus.History` of the volume's own row (task `ec5`), absent
 without a volume worker. The [tiers](Durability/02-journal-verification-and-limits.md)
 say what stops where; what to do is in
 [daemon wiring](Observability-daemon-wiring.md#when-a-volume-fills-its-history).
+On a blocked volume the use can be up to one segment and two frames low (the
+append that failed); nothing is admitted there, and the next start is exact.
 
 | Family | Type | Labels | Meaning |
 | --- | --- | --- | --- |
@@ -407,7 +409,7 @@ Readiness, frontier and placement rules (not in `Journal-storage.md:113`):
 | `HomelabFSFrontierUnknown` | `homelabfs_frontier_known == 0` while `serving_ready == 1` | 10m |
 | `HomelabFSPlacementIncomplete` | `increase(homelabfs_placement_incomplete_total[30m]) > 0` | warn only; placement is advisory |
 | `HomelabFSMetricsDropped` | `increase(homelabfs_metrics_dropped_series_total[1h]) > 0` | warn |
-| `HomelabFSHistoryFilling` | `homelabfs_history_use / homelabfs_history_growth_limit` above 0.8 (warn) or 0.95 (page) | 10m / 5m |
+| `HomelabFSHistoryFilling` | `homelabfs_history_use / homelabfs_history_growth_limit` above 0.8 (warn) or 0.95 (page) | 0m |
 | `HomelabFSOrphansUnreclaimable` | `homelabfs_unreclaimable_orphans > 0` | 1h (warn) |
 | `HomelabFSCSICredentialsExpire` | `homelabfs_csi_credentials_expiry_timestamp_seconds - time()` below 14 days (warn) or 2 days (page); from the [CSI node service](CSI-driver.md#metrics), not the daemon | 15m |
 

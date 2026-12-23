@@ -1,6 +1,7 @@
 package fsservice
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"testing"
@@ -298,6 +299,106 @@ func TestHistoryUseCountsUnreclaimableOrphans(t *testing.T) {
 	wantRecount(f, "with an unreclaimable orphan")
 	again(f)
 	want("after a restart", 1, 321)
+}
+
+// wantOrphans checks the reported unreclaimable orphans and their bytes.
+func wantOrphans(f *fixture, when string, orphans int, bytes int64) {
+	f.t.Helper()
+	if h := f.service.Status().History; h.UnreclaimableOrphans != orphans || h.UnreclaimableBytes != bytes {
+		f.t.Fatalf("%s: %d unreclaimable orphans with %d bytes, want %d with %d", when, h.UnreclaimableOrphans, h.UnreclaimableBytes, orphans, bytes)
+	}
+}
+
+// Once a trim has dropped enough releases a sweep reclaims the orphan, and it
+// is reported no more: the alert on it ends (review ec5-1 N4).
+func TestHistoryUseForgetsAReclaimedOrphan(t *testing.T) {
+	f := setup(t, "sim")
+	wornConfig(t, f, true)
+	f.c.Segment.MaximumBytes = 8 << 10
+	f.c.Storage.IntervalBytes = 1 << 10
+	f.start()
+	trim := &f.service.trim
+	trim.mu.Lock()
+	trim.ready = false // every release stays until the unlink
+	trim.mu.Unlock()
+	h :=f.create(f.c.Storage.Root, "busy").Handle
+	makeWorn(f, fsapi.Unlink)
+	wearPins(f, "worn", 100)
+	f.ok(fsapi.Command{Operation: fsapi.Unlink, Parent: f.c.Storage.Root, Name: "worn"})
+	wantOrphans(f, "after the unlink", 1, 0)
+	f.service.openTrim()
+	for i := 1; orphanCount(f) != 0; i++ {
+		if i > 2000 {
+			t.Fatalf("fixture: never reclaimed, trim %+v", f.service.Trim())
+		}
+		f.writeCommit(h, i)
+		f.ok(fsapi.Command{Operation: fsapi.Reap})
+	}
+	wantOrphans(f, "after the reclaim", 0, 0)
+}
+
+// Commands that journal nothing can still change the report: a sweep that
+// finds an orphan it cannot reclaim, and a refused create whose reservation
+// file cannot be removed.
+func TestHistoryUseChangesWithoutAFrame(t *testing.T) {
+	f := setup(t, "sim")
+	wornConfig(t, f, false)
+	f.c.Segment.MaximumBytes = 8 << 10
+	f.c.Logf = func(string, ...any) {}
+	f.c.Storage.Limits.Objects = 3
+	files := &failingUnlink{Filesystem: f.c.Reservations}
+	f.c.Reservations = files
+	policy := localPolicy(t, f)
+	held := true
+	policy.SetReferences(func(fsapi.ObjectID) bool { return held })
+	f.c.Reclamation = policy
+	f.start()
+	makeWorn(f, fsapi.Unlink)
+	wearPins(f, "worn", 100)
+	f.ok(fsapi.Command{Operation: fsapi.Unlink, Parent: f.c.Storage.Root, Name: "worn"})
+	f.create(f.c.Storage.Root, "last")
+	wantOrphans(f, "while a reference holds it", 0, 0)
+	tip := f.service.observedSource.Sequence
+	held = false
+	f.ok(fsapi.Command{Operation: fsapi.Reap})
+	wantOrphans(f, "after the sweep", 1, 0)
+	files.fail = true
+	assertCode(t, createAny(f, fsapi.Create, "refused"), fsapi.NoSpace)
+	wantRecount(f, "after the refused create")
+	if l := limitOf(f, "reservations"); l.Use != 1 {
+		t.Fatalf("%d reservations reported, want 1", l.Use)
+	}
+	if now := f.service.observedSource.Sequence; now != tip {
+		t.Fatalf("fixture: the journal went from %d to %d", tip, now)
+	}
+}
+
+// A controlled command is reported without a native one after it.
+func TestHistoryUseAfterAControlledCommand(t *testing.T) {
+	f := setup(t, "os")
+	permissions, err := NewUnixPermissions(uid(60))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.c.Permissions, f.c.ReportHistory = permissions, true
+	f.start()
+	before := limitOf(f, "frames").Use
+	c := fsapi.Command{Mount: f.c.Storage.Volume, Generation: f.c.Workspace.ID, Operation: fsapi.Mkdir, Parent: f.c.Storage.Root, Name: "controlled", Mode: 0o770}
+	err = f.service.Controlled(t.Context(), *f.c.Validation, func(ctx context.Context, cut *ControlledCut) error {
+		plan, err := cut.PlanControlled(ctx, fsapi.Cred{UID: 1000, GID: 1001, Groups: []uint32{200}}, c, uid(61), fsapi.ObjectID{Home: f.c.Storage.Volume, Allocation: uid(62)}, nil)
+		if err == nil {
+			_, err = cut.ApplyControlled(ctx, plan, false)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); limitOf(f, "frames").Use == before; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the frames of a controlled command are not reported")
+		}
+	}
 }
 
 // Default path: without ReportHistory nothing is kept or reported. With it

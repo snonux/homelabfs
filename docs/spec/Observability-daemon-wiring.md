@@ -95,7 +95,7 @@ The rules for these families in [homelabfs.rules.yml](../ops/alerts/homelabfs.ru
 | --- | --- | --- |
 | `HomelabFSSnapshotStale` | `homelabfs_snapshot_age_seconds > 60` or `homelabfs_operation_age_seconds > 60` | 5m (page) |
 | `HomelabFSVolumeBlocked` | `homelabfs_admin_state{admin_state="BLOCKED"} == 1` unless `homelabfs_operator_needed == 1` | 0m (page) |
-| `HomelabFSHistoryFilling` | `homelabfs_history_use / homelabfs_history_growth_limit` above 0.8 or 0.95 | 10m (warn), 5m (page) |
+| `HomelabFSHistoryFilling` | `homelabfs_history_use / homelabfs_history_growth_limit` above 0.8 (warn) or 0.95 (page) | 0m |
 | `HomelabFSOrphansUnreclaimable` | `homelabfs_unreclaimable_orphans > 0` | 1h (warn) |
 
 Operations of 15 to 60 s, also many in a row, make the volume not ready but page
@@ -108,15 +108,27 @@ The rules of the NFS export supervisor and its own textfile: [Alarms](CSI-superv
 ## When a volume fills its history
 
 `HomelabFSHistoryFilling` names the limit. At 100 % of its growth limit every
-write and create gets `NO_SPACE`, reads of files not yet open follow a little
-later, and removes go on until the limit itself, at least 256 of them on an
-[NFS volume](../NFS-guest-path.md). No daemon configuration trims the journal
-yet, so for `operations`, `frames`, `bytes` and `segments` the use only grows:
-deleting files frees their space but uses up more history, and a restart gives
-nothing back. At the warning, slow or stop what writes and plan a new volume; at
-the page, stop it, copy what is still needed to a new volume while reads work,
-and retire the old one. `reservations` is different: it counts files the daemon
-could not remove, so check that disk, then restart the daemon.
+write and create gets `NO_SPACE`; removes go on until the limit itself, at least
+256 of them on an [NFS volume](../NFS-guest-path.md). No daemon configuration
+trims the journal yet, so deleting files uses up more history and a restart
+gives nothing back. What to do depends on the limit:
+
+- `bytes`, `segments`: raise `nfs_logical_bytes` (at most 128 MiB) and restart;
+  both limits grow with it. Keep it: a start refuses a history over its limits.
+- `operations`, `frames`: no key changes them. **Stop what writes and copy the
+  data to a new volume at the 80 % warning, without a restart in between.** The
+  first read of each file uses 2 operations of the same history, and after a
+  restart it does so again. At 80 % a volume of small files could still be copied
+  completely; at 95 % the copy of 2,270 files failed for 120 of them, with a
+  restart before it for 1,144, and after one more restart none could be read
+  (review of `ec5`; the fault is task `xc5`). So read nothing twice either: no
+  `grep`, no backup first. At the page, copy the most important files first.
+- `reservations`: files the daemon could not remove. Check that disk, restart.
+
+A fast writer fills a volume between two scrapes, and with few segments the last
+one can take the use from 92 % to 100 %: then the page comes when writes already
+fail. `NO_SPACE` with a low use here has another cause: logical bytes, 4,096
+objects, names, pins or lookups.
 `HomelabFSOrphansUnreclaimable` is no danger to data: those removed files keep
 their space, without a trim for as long as the volume exists, and a binary from
 before `2c5` does not start such a volume. If the space matters, copy to a new
