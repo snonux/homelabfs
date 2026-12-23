@@ -22,8 +22,9 @@ type KeptEvidence struct {
 // answers "not found" for an index it cannot read, and a start then rebuilds or
 // refuses; the repair of a journal would take that for "nothing was
 // acknowledged". So here found is false only for a root that holds no store at
-// all, and everything unreadable is an error. It changes nothing.
-func ReadKeptEvidence(ctx context.Context, data Filesystem) (e KeptEvidence, found bool, err error) {
+// all, and everything unreadable is an error, as is the store of another volume
+// than c's. It changes nothing, and opens the index so that it cannot.
+func ReadKeptEvidence(ctx context.Context, data Filesystem, c Config) (e KeptEvidence, found bool, err error) {
 	some := false
 	for _, name := range []string{"format.json", indexFile} {
 		switch _, err := data.Stat(ctx, name); {
@@ -36,11 +37,14 @@ func ReadKeptEvidence(ctx context.Context, data Filesystem) (e KeptEvidence, fou
 	if !some {
 		return e, false, nil
 	}
+	if err := checkDataMarker(ctx, data, c); err != nil {
+		return e, false, fmt.Errorf("format.json: %w", err)
+	}
 	host, ok := data.(interface{ HostPath() string })
 	if !ok || host.HostPath() == "" {
 		return e, false, errors.New("the index cannot be read on this backend")
 	}
-	ix, err := index.OpenBolt(filepath.Join(host.HostPath(), indexFile), index.BoltOptions{Layout: index.V2, Existing: true})
+	ix, err := index.OpenBolt(filepath.Join(host.HostPath(), indexFile), index.BoltOptions{Layout: index.V2, ReadOnly: true})
 	if err != nil {
 		return e, false, err
 	}

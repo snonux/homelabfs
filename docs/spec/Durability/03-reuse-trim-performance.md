@@ -116,7 +116,10 @@ With it on:
   For R1-R5 refusals `index.db` stays byte for byte as it was. The service
   then rebuilds from genesis in a fresh workspace (`FreshWorkspace`). The
   refused workspace is preserved, never deleted, and no longer named by
-  nfsdev's `workspaces/REUSE` pointer. Without a fresh workspace the start
+  nfsdev's `workspaces/REUSE` pointer. A `REUSE` that is a dangling symlink refuses the
+  nfsdev start too (task 9c5; `TestReuseDanglingPointer`). Before, it counted as no
+  pointer: the start built a new workspace and published over the link. Without a fresh
+  workspace the start
   fails closed. A refusal never yields a shorter history: the result is the
   full replay or nothing. `Service.Reuse()` reports the outcome and reason.
 - **Generation.** A reused workspace serves with a new generation (the
@@ -420,8 +423,8 @@ are cited by number). With no floor, everything above is unchanged.
   1. o55 has passed on FreeBSD/ZFS with `--trim`, power cuts during a step
      (SEAL, then cut), gc5's undo and the pointer write included, and plan 6's
      measurements 1 and 2 were repeated there.
-  2. `volume-repair-tail` repairs a volume with a `REUSE` pointer. **Open:** it
-     refuses every one (C7), so a trimmed volume with half a frame has no way out.
+  2. `volume-repair-tail` repairs a volume with a `REUSE` pointer. **Closed** with
+     43700adb (`TestTrimKilledHalfFrame`); this was gate 3 of the ub5 review.
   3. The volume is a disposable lab or canary volume in the local profile, on a
      node that never replicated.
   4. The operator has read the [runbook](../../Trim-runbook.md) and has a snapshot

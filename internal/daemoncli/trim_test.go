@@ -289,6 +289,41 @@ func TestTrimKilledAtEachStep(t *testing.T) {
 	}
 }
 
+// TestTrimKilledHalfFrame: the daemon's volume is killed with the key on after it
+// trimmed, and half a frame is behind its last one. No start takes it; the command
+// repairs it, and then it starts with the key and without.
+func TestTrimKilledHalfFrame(t *testing.T) {
+	c, last := ranWithoutTrim(t)
+	c.Trim = true
+	done := killTrimming(t, trimChild{Config: c, At: failpoint.StorageTrimDirSynced, Nth: 2, Last: last})
+	halfFrame(t, c, 1<<20)
+	requireTrimmed(t, c)
+	off := c
+	off.Trim = false
+	for _, next := range []Config{c, off} {
+		if l, err := openLocal(t.Context(), next); err == nil {
+			t.Fatal(errors.Join(errors.New("started over half a frame"), l.close()))
+		} else if !strings.Contains(err.Error(), fsservice.TailRunbook) {
+			t.Fatalf("trim=%v: %v", next.Trim, err)
+		}
+	}
+	store := storeBytes(t, c)
+	config := writtenConfig(t, filepath.Join(filepath.Dir(c.VolumeDir), "config.json"), c)
+	plan, err := repairTailCLI(t, config, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	said, err := repairTailCLI(t, config, planDigest(t, plan))
+	if err != nil || !strings.HasPrefix(said, "done: ") {
+		t.Fatalf("%s, %v", said, err)
+	}
+	requireSameStore(t, c, store)
+	off = copyVolume(t, c)
+	off.Trim = false
+	requireAfterKill(t, c, done)
+	requireAfterKill(t, off, done)
+}
+
 func requireAfterKill(t *testing.T, c Config, done uint64) {
 	t.Helper()
 	l := openTrimVolume(t, c)

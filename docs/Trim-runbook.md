@@ -20,11 +20,11 @@ directory and `SEGMENT` for a journal file.
 
 Only on disposable lab and canary volumes, and only when every gate in
 [When Trim may go on](spec/Durability/03-reuse-trim-performance.md#redo-of-a-torn-block-storage-step-s6b-task-m65-2026-12-19)
-is met. Two of them matter most to you:
+is met. Know these two things first:
 
-- **No way out yet for half a frame.** `volume-repair-tail` refuses every volume
-  that ever ran with `trim` (see [Refusals](#refusals)). If a power cut tears the
-  last frame of such a volume, nothing starts it today.
+- **Half a frame** after a kill or a power cut is repaired as on any other volume,
+  with `volume-repair-tail`. Read
+  [A trimmed volume](NFS-guest-path.md#a-trimmed-volume) there.
 - **No way back.** After the first trim only this version or a later one opens the
   volume, and only with the workspace that `volume_dir/workspaces/REUSE` names.
 
@@ -151,4 +151,3 @@ From then on the history fills up again.
 | `all_origin is set, and DIR/volume/workspaces/REUSE says that this volume ran with trim: its journal may lack the frames a partner needs. Leave all_origin out; do not remove the file` | As it says |
 | `trim is set: the controlled runtime needs the complete journal, which a trim shortens; refusing to serve` | Use `serve`, `mount` or `nfs-serve` |
 | `the journal was trimmed, so there is no rebuild from genesis. No file was changed and nothing is lost: keep the whole volume directory, do not remove the workspace or the pointer, and do not try other settings (docs/Trim-runbook.md)` | More was written after the last checkpoint than a start may repeat. This version makes its writes wait before it gets that far. If the version changed since the last stop, start the old one and stop it cleanly. Else keep the volume and ask: the end of the message names the value that starts it, and only a changed build can set it |
-| `torn tail repair refused: C7: DIR/volume/workspaces/REUSE names a kept index, and this command reads none. Nothing was changed; keep the volume.` | The volume has half a frame and ran with `trim`. There is no repair yet. Keep it, or go back to the snapshot |

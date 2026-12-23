@@ -241,12 +241,6 @@ func TestRunbookOtherMessages(t *testing.T) {
 	inTrimRunbook(t, strings.ReplaceAll(checkTrimKey(both, 3).Error(), filepath.Dir(c.ControlDir), "DIR"))
 	inTrimRunbook(t, errTrimControlled.Error())
 	inTrimRunbook(t, trimOffAgain)
-	config := filepath.Join(filepath.Dir(c.VolumeDir), "config.json")
-	_, err := repairTailCLI(t, writtenConfig(t, config, on), "")
-	if err == nil || !strings.Contains(err.Error(), "names a kept index, and this command reads none") {
-		t.Fatalf("volume-repair-tail: %v", err)
-	}
-	inTrimRunbook(t, strings.ReplaceAll(err.Error(), filepath.Dir(c.ControlDir), "DIR"))
 	inTrimRunbook(t, apply.OverBoundAdvice)
 	inTrimRunbook(t, fmt.Sprintf(segment.UndoNoAnswer, "SEGMENT", "5s"))
 }

@@ -478,7 +478,8 @@ bytes; no repair, source reset, checkpoint selection or automatic truncation is
 configured. For half a frame at the very end there is an offline command:
 `homelabfs volume-repair-tail --config FILE --disposable-validation` says what it
 would cut and changes nothing, and with `--confirm DIGEST` it makes that cut. It
-takes the volume's lock, refuses replication, and starts nothing
+takes the volume's lock, refuses replication, and starts nothing. If
+`workspaces/REUSE` names a kept store, it reads that store and never changes it
 ([operator page](../NFS-guest-path.md#half-a-frame-at-the-end-of-the-journal)). The [checkpoint package](Checkpoints.md) is not integrated into this
 startup path. **Never trim the CLI volume's genesis source stream by hand**; only
 [`trim`](#trim) drops from it, and it changes the workspace rule above. Aggregate

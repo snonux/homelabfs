@@ -64,9 +64,17 @@ type TailPlan struct {
 	Digest       string      `json:"plan_digest,omitempty"`
 }
 
+// KeptStore is the workspace that workspaces/REUSE names: a start with Reuse on
+// serves from it. After a trim it holds the only copy of the older history.
+type KeptStore struct {
+	Name string
+	Data storage.Filesystem // its data root
+}
+
 // TailRecord is the kept index record a plan was checked against, nil in a plan
-// without one (Reuse off): then C7 and C8 had nothing to read.
+// without one (no KeptStore): then C7 and C8 had nothing to read.
 type TailRecord struct {
+	Store         string `json:"kept_store"`
 	Epoch         uint64 `json:"checkpoint"`
 	Through       uint64 `json:"through"`
 	ThroughSHA256 string `json:"through_sha256"`
@@ -83,10 +91,10 @@ type tornTail struct {
 }
 
 // PlanTailRepair is the dry run: it checks C2 to C8 and changes nothing. kept is
-// the data root of the workspace a start with Reuse would take, also if Reuse is
-// off now; nil if the volume has none. The error is segment.ErrNoTornTail or a
+// the store a start with Reuse would take, also if Reuse is off now; nil if the
+// volume has no pointer to one. The error is segment.ErrNoTornTail or a
 // *TailRefused.
-func PlanTailRepair(ctx context.Context, c Config, kept storage.Filesystem) (TailPlan, error) {
+func PlanTailRepair(ctx context.Context, c Config, kept *KeptStore) (TailPlan, error) {
 	if err := admitTailRepair(&c); err != nil {
 		return TailPlan{}, err
 	}
@@ -97,7 +105,7 @@ func PlanTailRepair(ctx context.Context, c Config, kept storage.Filesystem) (Tai
 // RepairTail carries out the plan with the digest confirm, or refuses. After a
 // nil error the cut is durable. After segment.ErrCutNotDurable it may not be.
 // It does not start the volume: the next start decides about it as always.
-func RepairTail(ctx context.Context, c Config, kept storage.Filesystem, confirm string) (TailPlan, error) {
+func RepairTail(ctx context.Context, c Config, kept *KeptStore, confirm string) (TailPlan, error) {
 	if err := admitTailRepair(&c); err != nil {
 		return TailPlan{}, err
 	}
@@ -182,21 +190,10 @@ func admitTailRepair(c *Config) error {
 }
 
 // lookAtTail checks C3 to C8 and writes the plan. It changes nothing.
-func lookAtTail(ctx context.Context, c *Config, kept storage.Filesystem) (t tornTail, err error) {
-	var evidence *storage.KeptEvidence
-	var unread error
-	a, err := chooseAnchor(ctx, c, kept, func(ctx context.Context, data storage.Filesystem) (index.Checkpoint, bool, error) {
-		e, found, err := storage.ReadKeptEvidence(ctx, data)
-		if unread = err; found {
-			evidence = &e
-		}
-		return e.Record, found, err
-	})
-	switch {
-	case unread != nil:
-		return t, refuseTail(7, "the index record cannot be read, so it does not say how far the journal was acknowledged: %w", unread)
-	case err != nil:
-		return t, refuseTail(3, "%w", err)
+func lookAtTail(ctx context.Context, c *Config, kept *KeptStore) (t tornTail, err error) {
+	a, evidence, err := anchorOfTail(ctx, c, kept)
+	if err != nil {
+		return t, err
 	}
 	t.options = recoveryFrom(c.Segment.Recovery, a.mark)
 	t.end, err = segment.InspectTail(ctx, c.Source, c.Stream, c.Authority.OwnerIncarnation, t.options)
@@ -217,7 +214,36 @@ func lookAtTail(ctx context.Context, c *Config, kept storage.Filesystem) (t torn
 			return t, refuseTail(8, "%w", err)
 		}
 	}
-	return t, t.makePlan(c, evidence)
+	return t, t.makePlan(c, kept, evidence)
+}
+
+// anchorOfTail is C3 with the strict reader of C7. Only a volume without a pointer
+// has no evidence. A start writes the pointer to a store that it can serve, so an
+// empty workspace behind it is a loss, and so is a trimmed journal without one.
+func anchorOfTail(ctx context.Context, c *Config, kept *KeptStore) (a anchorChoice, evidence *storage.KeptEvidence, err error) {
+	if kept == nil {
+		first, err := segment.FirstRetained(ctx, c.Source, c.Stream, c.Segment.Recovery.Limits)
+		if err == nil && first > 1 {
+			return a, nil, refuseTail(3, "the journal was trimmed and begins at frame %d, and workspaces/REUSE names no kept store", first)
+		}
+		return a, nil, nil // an error is one of the journal, which InspectTail meets again
+	}
+	var unread error
+	a, err = chooseAnchor(ctx, c, kept.Data, func(ctx context.Context, data storage.Filesystem) (index.Checkpoint, bool, error) {
+		e, found, err := storage.ReadKeptEvidence(ctx, data, c.Storage)
+		if err == nil && !found {
+			err = errors.New("the workspace holds no store")
+		}
+		unread, evidence = err, &e
+		return e.Record, found, err
+	})
+	switch {
+	case unread != nil:
+		return a, nil, refuseTail(7, "the index record of the kept store %s cannot be read, so it does not say how far the journal was acknowledged: %w", kept.Name, unread)
+	case err != nil:
+		return a, nil, refuseTail(3, "%w", err)
+	}
+	return a, evidence, nil
 }
 
 // checkRecord is C7: the index names no frame at or after the torn one, and the
@@ -241,7 +267,7 @@ func (t tornTail) checkRecord(ctx context.Context, c *Config, a anchorChoice) er
 	return nil
 }
 
-func (t *tornTail) makePlan(c *Config, evidence *storage.KeptEvidence) error {
+func (t *tornTail) makePlan(c *Config, kept *KeptStore, evidence *storage.KeptEvidence) error {
 	e := t.end
 	t.plan = TailPlan{
 		Volume: c.Stream.Volume.String(), Segment: e.Name, Boundary: e.Boundary, Size: e.Size, Sequence: e.Sequence,
@@ -252,6 +278,7 @@ func (t *tornTail) makePlan(c *Config, evidence *storage.KeptEvidence) error {
 	if evidence != nil {
 		rec := evidence.Record
 		t.plan.Record = &TailRecord{
+			Store: kept.Name,
 			Epoch: rec.Epoch, Through: storage.MarkSequence(rec.Through), ThroughSHA256: hex.EncodeToString(rec.Through.Frame.SHA256[:]),
 			Floor: storage.MarkSequence(rec.Floor), NextFloor: storage.MarkSequence(rec.NextFloor), Guard: evidence.Guard(),
 		}
