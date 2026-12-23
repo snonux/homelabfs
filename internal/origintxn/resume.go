@@ -34,6 +34,9 @@ type adopted struct{ commit bool }
 // redo and the decided outcome unchanged, in a term above every term seen. It
 // is their origin itself, so resumption waits for no third node; replies keep
 // naming the original one. The chain's Baseline binds the history it rests on.
+//
+// A history starts one successor, also if that fails below: ErrStarted refuses
+// a second one, which would not know what the first has answered.
 func NewSuccessor(cfg Config, r *Recovered) (*Sequencer, error) {
 	if r == nil {
 		return nil, errors.New("origintxn: a successor needs its recovered history")
@@ -45,6 +48,9 @@ func NewSuccessor(cfg Config, r *Recovered) (*Sequencer, error) {
 	}
 	if s.hash != r.successor {
 		return nil, fmt.Errorf("%w: the history was recovered for another authority", ErrRole)
+	}
+	if !r.started.CompareAndSwap(false, true) {
+		return nil, ErrStarted
 	}
 	s.generation, s.past = r.generation, r.frames
 	if n := len(r.predecessors); n > 0 {
@@ -61,7 +67,7 @@ func NewSuccessor(cfg Config, r *Recovered) (*Sequencer, error) {
 			continue
 		}
 		t := newTxn(Request{Origin: self, Operation: old.Operation, Original: old.Original, Credentials: old.Creds}, old.ID)
-		t.origin = old.Origin
+		t.origin, t.recovered = old.Origin, true
 		s.txns[old.ID.Request] = t
 		if old.Outcome != nil {
 			t.outcome, t.result = *old.Outcome, &protected{ref: old.Result}

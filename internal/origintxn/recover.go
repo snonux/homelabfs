@@ -8,6 +8,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -21,6 +22,9 @@ var (
 	ErrContradiction = errors.New("origintxn: recovery evidence conflicts")
 	// ErrUnsupported: the chain holds a record this engine cannot resume.
 	ErrUnsupported = errors.New("origintxn: recovery of this record is not supported")
+	// ErrStarted: a successor was started from this history before, and what
+	// that one did since is not in it.
+	ErrStarted = errors.New("origintxn: a history starts one successor only")
 	// ErrSealed refuses a message of an authority whose history was surveyed.
 	ErrSealed = errors.New("origintxn: the authority is sealed for recovery")
 )
@@ -28,16 +32,17 @@ var (
 // Journal is one node's complete durable origin journal: its streams of every
 // epoch, in stream order. The caller vouches for three things: the frames are
 // synced, none is left out, and the node writes no more under any authority
-// they name (Origin.Seal, or a fenced and ended launch).
+// they name (Origin.Seal, or a fenced and ended launch). A hole inside is found
+// here; a lost end is not, see RecoverInput.Gone.
 type Journal struct {
 	Node   record.UUID
 	Frames [][]byte
 }
 
-// Equivalent replaces the journal of a node that cannot be read, for one
-// authority: everything that node's memory holder retained (Memory.Seal). The
+// Equivalent is a copy of one node's journal for one authority. It completes
+// the journal, or replaces that of a node that cannot be read: everything that node's memory holder retained (Memory.Seal). The
 // slot rule makes it enough: A selects nothing that M has not accepted. The
-// caller vouches that the node is positively excluded and that the holder kept
+// caller vouches that a node without a journal is positively excluded and that the holder kept
 // everything since the authority was installed. Frames that exist in RAM only
 // must be made durable before the successor serves; see Recovered.Volatile.
 // A node excluded since before the authority was installed has an equivalent
@@ -53,12 +58,20 @@ type Equivalent struct {
 // control root: missing journals cannot show that an authority existed, so a
 // list taken from the journals would turn lost history into an empty one.
 // Baseline is the hash the first of them was installed with.
+//
+// Every admitted origin of every predecessor needs the Equivalent of its memory
+// holder (A for the other nodes, B for A's own), because only that shows that a
+// journal lost its end. Gone lists the holders it cannot come from any more:
+// launches that are positively ended, or whose Seal said ErrLost. Their
+// origins' journals are then taken at the caller's word. An unreachable holder
+// is not gone: Recover answers ErrWaiting for it.
 type RecoverInput struct {
 	Predecessors []record.NormalAuthority
 	Successor    record.NormalAuthority
 	Baseline     record.Hash
 	Journals     []Journal
 	Equivalents  []Equivalent
+	Gone         []record.Launch
 }
 
 // RecoveredTransaction is one claimed transaction as every authority up to now
@@ -107,6 +120,7 @@ func (s recoveredSession) floor() uint64 {
 // Recovered is the closure's transaction history over all its authorities. It
 // is evidence for exactly one successor.
 type Recovered struct {
+	started      atomic.Bool // by NewSuccessor
 	successor    record.Hash
 	predecessors []record.Hash
 	baseline     record.Hash
@@ -179,6 +193,7 @@ type lineage struct {
 	hash      record.Hash
 	authority record.NormalAuthority
 	grants    map[record.NormalRef]grant
+	chosen    map[record.NormalRef]bool
 	choices   []selection.Choice
 	results   []selection.Result
 	through   map[record.OriginStream]record.NormalRef
@@ -233,126 +248,6 @@ func Recover(in RecoverInput) (*Recovered, error) {
 	return r, r.close()
 }
 
-// readLineages sorts the evidence by authority, in the installed order. A frame
-// of an authority the control root does not know is a contradiction.
-func readLineages(in RecoverInput) ([]*lineage, error) {
-	chains := map[record.Hash]*lineage{}
-	var order []*lineage
-	for _, a := range in.Predecessors {
-		hash, err := record.NormalAuthorityHash(a)
-		if err != nil {
-			return nil, err
-		}
-		c := &lineage{hash: hash, authority: a, grants: map[record.NormalRef]grant{}, through: map[record.OriginStream]record.NormalRef{}}
-		chains[hash], order = c, append(order, c)
-	}
-	places := map[record.OriginStream]map[uint64]record.NormalRef{}
-	nodes := map[record.UUID]bool{}
-	for _, j := range in.Journals {
-		if nodes[j.Node] {
-			return nil, fmt.Errorf("%w: two journals of one node", ErrContradiction)
-		}
-		nodes[j.Node] = true
-		if err := readFrames(chains, places, j.Node, nil, j.Frames); err != nil {
-			return nil, err
-		}
-	}
-	for _, e := range in.Equivalents {
-		if err := readFrames(chains, places, e.Missing, &e.Authority, e.Frames); err != nil {
-			return nil, err
-		}
-	}
-	return order, nil
-}
-
-// readFrames takes the fragments, choices and results of one node's journal.
-// A memory holder also retains other origins' frames; only equivalents, which
-// name their authority, may hold those, and they are skipped.
-func readFrames(chains map[record.Hash]*lineage, places map[record.OriginStream]map[uint64]record.NormalRef, node record.UUID, only *record.Hash, frames [][]byte) error {
-	byGrant := map[record.NormalRef]*lineage{}
-	fragments := map[record.NormalRef]record.NormalRef{}
-	var later []decoded
-	for _, raw := range frames {
-		d, err := decode(raw)
-		if err != nil {
-			return fmt.Errorf("%w: %v", ErrContradiction, err)
-		}
-		if d.ref.Stream.Origin != node {
-			if only != nil {
-				continue
-			}
-			return fmt.Errorf("%w: a frame of another origin in a journal", ErrContradiction)
-		}
-		at := places[d.ref.Stream]
-		if at == nil {
-			at = map[uint64]record.NormalRef{}
-			places[d.ref.Stream] = at
-		}
-		if old, ok := at[d.ref.Sequence]; ok && old != d.ref {
-			return fmt.Errorf("%w: two frames at one journal position", ErrContradiction)
-		}
-		at[d.ref.Sequence] = d.ref
-		f, ok := d.rec.Payload.(record.OriginFragment)
-		if !ok {
-			later = append(later, d)
-			continue
-		}
-		g, err := decodeGrant(f.GrantBytes)
-		if err != nil {
-			return fmt.Errorf("%w: %v", ErrContradiction, err)
-		}
-		if g.header.Origin != d.ref.Stream || g.header.OriginLaunch != d.ref.Creator || g.rec.Operation != d.rec.Operation {
-			return fmt.Errorf("%w: a fragment encloses another origin's grant", ErrContradiction)
-		}
-		hash := g.header.Slot.Authority
-		if only != nil && *only != hash {
-			continue
-		}
-		c := chains[hash]
-		if c == nil {
-			return fmt.Errorf("%w: a grant of an authority that was never installed before", ErrContradiction)
-		}
-		byGrant[g.ref], fragments[d.ref] = c, g.ref
-		c.grants[g.ref] = g
-		c.cover(d.ref)
-	}
-	for _, d := range later {
-		if err := readDecision(byGrant, fragments, only != nil, d); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// readDecision takes one choice or result. Other kinds of the shared origin
-// stream (kind 3 grants, barriers, reports) decide no transaction.
-func readDecision(byGrant map[record.NormalRef]*lineage, fragments map[record.NormalRef]record.NormalRef, partial bool, d decoded) error {
-	switch p := d.rec.Payload.(type) {
-	case record.OriginChoice:
-		c := byGrant[p.Grant]
-		whole := c != nil && len(p.Fragment) > 0
-		for _, f := range p.Fragment {
-			whole = whole && fragments[f] == p.Grant
-		}
-		if !whole && partial {
-			return nil // another authority's grant
-		}
-		if !whole {
-			return fmt.Errorf("%w: a choice without the fragment of its grant", ErrWaiting)
-		}
-		if p.Slot != c.grants[p.Grant].header.Slot {
-			return fmt.Errorf("%w: a choice for another slot", ErrContradiction)
-		}
-		c.choices = append(c.choices, selection.ChoiceOf(d.ref, p))
-		c.cover(d.ref)
-	case record.NormalResult:
-		if c := byGrant[p.Grant]; c != nil {
-			c.results = append(c.results, selection.ResultOf(d.ref, p))
-		}
-	}
-	return nil
-}
-
 func (c *lineage) cover(ref record.NormalRef) {
 	if ref.Sequence > c.through[ref.Stream].Sequence {
 		c.through[ref.Stream] = ref
@@ -377,19 +272,6 @@ func succeeds(a, b record.NormalAuthority) error {
 	return nil
 }
 
-// covered requires the journal of every origin the authority admitted, or its
-// equivalent. Without one, an unseen COMMIT choice is possible.
-func (c *lineage) covered(in RecoverInput) error {
-	for _, node := range c.authority.Admitted {
-		has := slices.ContainsFunc(in.Journals, func(j Journal) bool { return j.Node == node }) ||
-			slices.ContainsFunc(in.Equivalents, func(e Equivalent) bool { return e.Missing == node && e.Authority == c.hash })
-		if !has {
-			return fmt.Errorf("%w: no journal of the admitted origin %x", ErrWaiting, node[:4])
-		}
-	}
-	return nil
-}
-
 // resolve selects the authority's cut and each transaction's verdict in it.
 func (c *lineage) resolve(baseline record.Hash) error {
 	in := selection.Input{Choices: c.choices, Results: c.results, Frontier: selection.Frontier{Basis: selection.FrontierSurvey}}
@@ -398,7 +280,7 @@ func (c *lineage) resolve(baseline record.Hash) error {
 	for ref, g := range c.grants {
 		// A choice is synced together with its fragment. A fragment alone is
 		// a torn tail: that grant was never chosen.
-		if !slices.ContainsFunc(c.choices, func(x selection.Choice) bool { return x.Grant == ref }) {
+		if !c.chosen[ref] {
 			continue
 		}
 		h := g.header

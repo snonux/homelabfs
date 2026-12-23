@@ -398,6 +398,9 @@ holds that. Kind 3 grants still reject foreign-home mutations. Each choice is
    protected, and for every number of a CLOSED session, the answer is
    `RETIRED_ID`. A floor frees the requests' index entries, not their frames,
    and names the results of its own chain only: the `Baseline` binds older ones.
+   CLOSED sessions count against the session limit for good, over restarts too,
+   because every successor protects their records again. A restart with a higher
+   limit admits new ones; forgetting tombstones needs a checkpoint.
 9. **Empty history.** The constructor of a new chain asks the log itself
    (`TransactionLog.Empty`) and refuses one with any frame or one it cannot read;
    `ResumeTransactionService` serves the others. The caller still asserts what
@@ -441,28 +444,43 @@ override.*
    rolled back or added since is a contradiction and quarantines the closure.
 5. **Successor authority.** The same closure and members, a later registry
    revision, no lower manifest version, and a higher epoch on every member.
-6. **A lost journal.** What the node's memory holder retained
-   (`Memory.Seal`) replaces it, for one authority. The caller vouches that the
+6. **The memory holder's copy** (`Memory.Seal`), one per authority and origin.
+   It is asked for even if the journal is readable: a journal that lost its end
+   reads like a shorter one, and an answered COMMIT would become an ABORT. A
+   holder that cannot be asked is not gone, so recovery waits. Only a launch that
+   is positively ended, or a holder that reports its RAM lost, is listed in
+   `Gone`; its origins' journals are then taken at the caller's word. A result
+   without its choice, or a choice without its fragment, is a visible hole and
+   waits as well, unless the copy fills it.
+7. **A lost journal.** The copy replaces it. The caller vouches that the
    node is excluded and that the holder kept everything since the authority was
    installed. These frames may exist in RAM only, so `RecoverTransactions` hands
    them to a required `Retain` hook before anything is served. A disk that
    returns with a choice its holder never accepted does not match the baseline:
    it must rejoin, never supply evidence.
-7. **Waiting and quarantine.** Missing evidence decides nothing
+8. **Waiting and quarantine.** Missing evidence decides nothing
    (`UNAVAILABLE`). Conflicting evidence is `STALE` and quarantines. A chain with
    kind 46, kind 47 or an ordinary kind 3 grant is refused (`UNSUPPORTED`).
    Floors and tombstones hold from the successor's first moment, and it issues
    each of them again.
-8. **Reads.** The successor's view starts at the first baseline with every
+9. **Reads.** The successor's view starts at the first baseline with every
    finished commit replayed. A COMMIT without a result may already have been
    read, so the view admits no reader from the constructor's return until the
    effect is published again. The visibility generation never goes back. An
    adopted transaction, an ABORT too, holds the view's reservation until its
    result is protected again, and the successor's view refuses ordinary stages.
-9. **Receipts.** The result, positions and decision of a finished request name
+10. **Receipts.** The result, positions and decision of a finished request name
    the authority that protected them, so its answer is the same after every
    restart.
-10. **Limits.** Recovery replays the whole history from the first baseline; a
-    checkpoint of it is not implemented. The caller wires three facts that
-    this code only states: the journals are complete and synced, their writers
-    are sealed or fenced, and the list of authorities is complete.
+11. **One start.** A recovered history starts one service, and
+    `ResumeTransactionService` refuses a log that already holds a frame of the
+    successor's authority (`TransactionLog.Holds`): a second service would not
+    know what the first one answered. After a failure the way on is a new
+    recovery for a new authority.
+12. **Limits.** Recovery replays the whole history from the first baseline; a
+    checkpoint of it is not implemented. The history before the last authority
+    is on the disks of its origins only, unless `Retain` kept a copy: if the only
+    disk is lost after a restart, recovery answers `UNAVAILABLE` for good. The
+    caller wires what this code only states: the journals are complete and
+    synced, their writers are sealed or fenced, `Gone` is true, the images are
+    those of the first baseline, and the list of authorities is complete.

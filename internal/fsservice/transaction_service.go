@@ -56,12 +56,15 @@ type TransactionCarrier interface {
 	Send(origintxn.Message) error
 }
 
-// TransactionLog is A's origin journal, which can prove that it is empty.
+// TransactionLog is A's origin journal, which can prove what it does not hold.
 type TransactionLog interface {
 	origintxn.Log
 	// Empty reports whether the log holds no frame at all, a frame of another
 	// authority or an unsynced one included. An error means unknown.
 	Empty() (bool, error)
+	// Holds reports whether any frame, an unsynced one included, belongs to a
+	// slot of authority (origintxn.HoldsAuthority). An error means unknown.
+	Holds(authority record.Hash) (bool, error)
 }
 
 // TransactionConfig builds the service of the sequencer node A for requests it
@@ -90,8 +93,10 @@ type TransactionConfig struct {
 	StorageLimits storage.Limits
 	LogicalBytes  int64
 	// Requests bounds the requests that no retirement floor covers yet,
-	// Sessions the sessions, CLOSED ones included. The chain's frames stay
-	// in RAM for the service's lifetime.
+	// Sessions the sessions. CLOSED ones count for good, over restarts too:
+	// their IDs must stay refused, and each successor protects their records
+	// again. A restart with a higher limit admits new ones. The chain's frames
+	// stay in RAM for the service's lifetime.
 	Requests, Sessions int
 }
 

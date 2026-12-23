@@ -451,7 +451,11 @@ func randomFaults(t *testing.T, first, step, runs int) {
 	}
 	n := runs / step
 	t.Logf("%d commits, %d restarts, %d lost messages in %d seeds", committed, crashed, lost, n)
-	if committed < n || lost < n || crashed < n/2 {
+	commits := n
+	if testing.Short() {
+		commits = n / 2 // ten seeds are too few for an average of one
+	}
+	if committed < commits || lost < n || crashed < n/2 {
 		t.Fatal("a weak run")
 	}
 }

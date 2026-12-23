@@ -47,6 +47,7 @@ func (h *txHarness) down() {
 // recovery is what the next authority of node a with partner b starts from.
 func (h *txHarness) recovery(a, b fsapi.UUID) (record.NormalAuthority, TransactionRecovery) {
 	next := h.lineage[len(h.lineage)-1]
+	h.seal(next)
 	next.RegistryRevision++
 	next.ManifestVersion++
 	next.Volumes = slices.Clone(next.Volumes)
@@ -55,7 +56,7 @@ func (h *txHarness) recovery(a, b fsapi.UUID) (record.NormalAuthority, Transacti
 	}
 	h.launches += 2
 	next.Sequencer, next.OwnerPartner = record.Launch{Node: a, Incarnation: uid(h.launches)}, record.Launch{Node: b, Incarnation: uid(h.launches + 1)}
-	evidence := origintxn.RecoverInput{Predecessors: slices.Clone(h.lineage), Successor: next, Baseline: h.config.Baseline}
+	evidence := origintxn.RecoverInput{Predecessors: slices.Clone(h.lineage), Successor: next, Baseline: h.config.Baseline, Equivalents: slices.Clone(h.copies), Gone: slices.Clone(h.gone)}
 	h.log.mu.Lock()
 	defer h.log.mu.Unlock()
 	for _, node := range next.Admitted {
@@ -67,7 +68,26 @@ func (h *txHarness) recovery(a, b fsapi.UUID) (record.NormalAuthority, Transacti
 		}
 		evidence.Journals = append(evidence.Journals, j)
 	}
-	return next, TransactionRecovery{Evidence: evidence, Images: h.base.Baseline, MaxBytes: h.base.Limits.MaxSnapshotBytes}
+	return next, TransactionRecovery{Evidence: evidence, Images: h.base.Baseline, MaxBytes: h.base.Limits.MaxSnapshotBytes,
+		Retain: func(context.Context, []origintxn.Equivalent) error { return nil }}
+}
+
+// seal ends B's part in a, whose A is down, and keeps what B retained.
+func (h *txHarness) seal(a record.NormalAuthority) {
+	if slices.Contains(h.gone, a.Sequencer) {
+		return // done before
+	}
+	h.gone = append(h.gone, a.Sequencer)
+	hash, err := record.NormalAuthorityHash(a)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	frames, err := h.memory.Seal()
+	if err != nil {
+		h.gone = append(h.gone, a.OwnerPartner)
+		return
+	}
+	h.copies = append(h.copies, origintxn.Equivalent{Authority: hash, Missing: a.Sequencer.Node, Frames: frames})
 }
 
 // successor builds the view and the config of the next service.
@@ -99,6 +119,11 @@ func (h *txHarness) serve(next record.NormalAuthority, in TransactionRecovery) e
 	if err != nil {
 		return err
 	}
+	return h.start(next, history)
+}
+
+// start starts the service of next over history.
+func (h *txHarness) start(next record.NormalAuthority, history *TransactionHistory) error {
 	c, err := h.successor(next, history)
 	if err != nil {
 		return err
@@ -243,10 +268,6 @@ func TestTransactionTakeoverWithoutTheOwnersDisk(t *testing.T) {
 		}
 		f.down()
 		told := answered(first)
-		held, err := f.memory.Seal()
-		if err != nil {
-			t.Fatal(err)
-		}
 		f.log.durable = nil // the disk
 		var kept []origintxn.Equivalent
 		next, in := f.recovery(uid(8), uid(9))
@@ -254,7 +275,6 @@ func TestTransactionTakeoverWithoutTheOwnersDisk(t *testing.T) {
 			in.Evidence.Journals = slices.DeleteFunc(in.Evidence.Journals, func(j origintxn.Journal) bool { return j.Node == uid(6) })
 		}
 		lost(&in)
-		in.Evidence.Equivalents = []origintxn.Equivalent{{Authority: f.view.AuthorityHash(), Missing: uid(6), Frames: held}}
 		in.Retain = func(_ context.Context, e []origintxn.Equivalent) error { kept = e; return nil }
 		if err := f.serve(next, in); err != nil {
 			t.Fatalf("message %d: %v", n, err)
@@ -272,7 +292,7 @@ func TestTransactionTakeoverWithoutTheOwnersDisk(t *testing.T) {
 		kept = append(kept, origintxn.Equivalent{Authority: f.view.AuthorityHash(), Missing: uid(6)}) // excluded all along
 		next, in = f.recovery(uid(9), uid(8))
 		lost(&in)
-		in.Evidence.Equivalents, in.Retain = kept, func(context.Context, []origintxn.Equivalent) error { return nil }
+		in.Evidence.Equivalents = append(kept, in.Evidence.Equivalents[len(in.Evidence.Equivalents)-1]) // the new B's
 		if err := f.serve(next, in); err != nil {
 			t.Fatalf("message %d, again: %v", n, err)
 		}
@@ -595,13 +615,13 @@ func TestTransactionResumeRefusesAnUnboundStart(t *testing.T) {
 			t.Errorf("%s: recovered", name)
 		}
 	}
-	in.Evidence.Equivalents = []origintxn.Equivalent{{Authority: good.View.AuthorityHash(), Missing: uid(9)}}
+	in.Evidence.Equivalents, in.Retain = append(in.Evidence.Equivalents, origintxn.Equivalent{Authority: f.view.AuthorityHash(), Missing: uid(9)}), nil
 	if _, err := RecoverTransactions(t.Context(), in); !errors.Is(err, fsapi.Unavailable) {
 		t.Errorf("evidence in RAM only, kept by nobody: %v", err)
 	}
 	kept := 0
 	in.Retain = func(_ context.Context, e []origintxn.Equivalent) error { kept = len(e); return nil }
-	if _, err := RecoverTransactions(t.Context(), in); err != nil || kept != 1 {
+	if _, err := RecoverTransactions(t.Context(), in); err != nil || kept != 2 {
 		t.Errorf("kept %d: %v", kept, err)
 	}
 	in.Retain = func(context.Context, []origintxn.Equivalent) error { return errors.New("disk") }

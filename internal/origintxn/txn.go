@@ -19,6 +19,7 @@ type txn struct {
 	req          Request
 	id           record.TxnID
 	origin       record.Launch // the original durable origin, across recoveries
+	recovered    bool          // a predecessor chain holds the claim
 	term         uint64
 	code         uint16   // of an ABORT
 	adopted      *adopted // set when a predecessor chain fixed the outcome

@@ -38,7 +38,7 @@ func (s *Sequencer) SessionOpen(session fsapi.SessionID) bool { return s.Session
 func (s *Sequencer) AffinityOpen() bool { return len(s.affinity) == len(s.members()) }
 
 // Progress is how far one known request has come. Claimed is false until its
-// claim is protected. Stage is zero then and once the reply is terminal.
+// claim is protected, by this chain or an earlier one. Stage is zero then and once the reply is terminal.
 // Commit reports a protected COMMIT that is not terminal yet.
 type Progress struct {
 	Reply   Reply
@@ -53,7 +53,7 @@ func (s *Sequencer) Progress(id record.RequestID) (Progress, bool) {
 	if !ok {
 		return Progress{}, false
 	}
-	p := Progress{Reply: t.lookup(t.id), Claimed: t.claim != nil || t.origin != t.req.Origin}
+	p := Progress{Reply: t.lookup(t.id), Claimed: t.claim != nil || t.recovered}
 	switch {
 	case t.result != nil:
 	case t.adopted != nil:
@@ -63,6 +63,9 @@ func (s *Sequencer) Progress(id record.RequestID) (Progress, bool) {
 			p.Stage = fsapi.Installing
 		}
 	case t.claim == nil:
+		if t.recovered {
+			p.Stage = fsapi.Claimed
+		}
 	case t.decision != nil && t.commit:
 		p.Stage, p.Commit = fsapi.Installing, true
 	case t.decided:

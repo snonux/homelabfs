@@ -14,10 +14,11 @@ import (
 )
 
 // TransactionRecovery is what a successor starts from. Images are the
-// snapshots the first of Evidence.Predecessors was installed over, and Limits
-// and MaxBytes those of the view.
+// snapshots the first of Evidence.Predecessors was installed over; only their
+// positions are checked, so choosing the right ones is the caller's duty. Limits
+// and MaxBytes are those of the view.
 //
-// Retain makes the equivalents of unreadable journals durable, where a later
+// Retain makes the copies in Evidence.Equivalents durable, where a later
 // recovery finds them. It is required when there are any: they may exist in one
 // node's RAM only, and the successor's history rests on them.
 type TransactionRecovery struct {
@@ -79,7 +80,7 @@ func recoveryError(err error) error {
 	for _, c := range []struct {
 		from error
 		to   fsapi.Errno
-	}{{origintxn.ErrWaiting, fsapi.Unavailable}, {origintxn.ErrContradiction, fsapi.Stale}, {origintxn.ErrUnsupported, fsapi.Unsupported}} {
+	}{{origintxn.ErrWaiting, fsapi.Unavailable}, {origintxn.ErrContradiction, fsapi.Stale}, {origintxn.ErrStarted, fsapi.Stale}, {origintxn.ErrUnsupported, fsapi.Unsupported}} {
 		if errors.Is(err, c.from) {
 			return fmt.Errorf("%w: %w", c.to, err)
 		}
@@ -147,16 +148,25 @@ func (h *TransactionHistory) Images() []storage.Snapshot { return slices.Clone(h
 // published again, because a reader of the earlier authority may have seen it;
 // that also holds when this returns an error.
 //
+// h starts one service, and c.Log must hold no frame of the successor's
+// authority: after a failure the way on is a new recovery for a new authority,
+// never this call again. It is refused with fsapi.Stale.
+//
 // Like NewTransactionService it starts nothing: Resume does.
 func ResumeTransactionService(c TransactionConfig, h *TransactionHistory) (*TransactionService, error) {
 	if h == nil || c.FreshHistory {
 		return nil, fmt.Errorf("%w: a successor has a recovered history", fsapi.Invalid)
 	}
 	s, err := buildTransactionService(c, func(cfg origintxn.Config) (*origintxn.Sequencer, error) {
-		if err := h.serves(cfg.Planner.(*transactionPlanner)); err != nil {
+		if held, err := c.Log.Holds(c.View.AuthorityHash()); err != nil {
+			return nil, fmt.Errorf("read the transaction log: %w", err)
+		} else if held {
+			return nil, fmt.Errorf("%w: the transaction log holds a history of this authority already", fsapi.Stale)
+		}
+		if err := claimOrder(c.View); err != nil { // first: nothing changes the images from here on
 			return nil, err
 		}
-		if err := claimOrder(c.View); err != nil {
+		if err := h.serves(cfg.Planner.(*transactionPlanner)); err != nil {
 			return nil, err
 		}
 		seq, err := origintxn.NewSuccessor(cfg, h.recovered)

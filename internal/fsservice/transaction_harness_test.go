@@ -61,6 +61,16 @@ func (l *txLog) Empty() (bool, error) {
 	return len(l.volatile)+len(l.durable) == 0, l.unreadable
 }
 
+// Holds reads the unsynced frames too.
+func (l *txLog) Holds(authority record.Hash) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.unreadable != nil {
+		return false, l.unreadable
+	}
+	return origintxn.HoldsAuthority(slices.Concat(l.durable, l.volatile), authority)
+}
+
 // txBarrier is one cache domain.
 type txBarrier struct {
 	mu      sync.Mutex
@@ -155,6 +165,8 @@ type txHarness struct {
 	base     logicalview.Config // of the first authority
 	lineage  []record.NormalAuthority
 	launches uint64
+	copies   []origintxn.Equivalent // what every B so far had retained
+	gone     []record.Launch
 
 	mu      sync.Mutex
 	cond    *sync.Cond

@@ -24,6 +24,8 @@ type world struct {
 	highest uint64
 	stale   []error
 	gone    map[record.UUID]bool // nodes whose journal is not available
+	ended   []record.Launch      // crashed, or alive without its copies
+	sealed  record.Hash          // the authority the survivors were sealed for
 	equiv   []Equivalent
 	absent  map[record.UUID]bool // gone since before the current authority
 	salt    byte
@@ -177,6 +179,7 @@ func (w *world) settle() {
 func (w *world) crash(l record.Launch) record.Launch {
 	log := w.logs[l]
 	log.volatile = nil
+	w.ended = append(w.ended, l)
 	delete(w.org, l)
 	delete(w.mem, l)
 	delete(w.logs, l)
@@ -207,7 +210,8 @@ func (w *world) next(a, b record.Launch) record.NormalAuthority {
 }
 
 func (w *world) input(next record.NormalAuthority) RecoverInput {
-	in := RecoverInput{Predecessors: slices.Clone(w.lineage), Successor: next, Baseline: w.root, Equivalents: w.equiv}
+	w.seal()
+	in := RecoverInput{Predecessors: slices.Clone(w.lineage), Successor: next, Baseline: w.root, Equivalents: slices.Clone(w.equiv), Gone: slices.Clone(w.ended)}
 	for _, l := range w.nodes() {
 		if !w.gone[l.Node] {
 			in.Journals = append(in.Journals, Journal{Node: l.Node, Frames: w.logs[l].durable})
@@ -216,12 +220,17 @@ func (w *world) input(next record.NormalAuthority) RecoverInput {
 	return in
 }
 
-// recover seals the survivors, reads the journals and installs a and b.
-func (w *world) recover(a, b record.Launch) error {
+// seal ends the survivors' part in the current authority, once, and keeps what
+// their memory held for every origin.
+func (w *world) seal() {
 	hash, err := record.NormalAuthorityHash(w.a)
 	if err != nil {
-		return err
+		w.t.Fatal(err)
 	}
+	if w.sealed == hash {
+		return
+	}
+	w.sealed = hash
 	for _, o := range w.org {
 		o.Seal(hash)
 	}
@@ -231,14 +240,19 @@ func (w *world) recover(a, b record.Launch) error {
 	for l, m := range w.mem {
 		frames, err := m.Seal()
 		if err != nil {
+			w.ended = append(w.ended, l)
 			continue
 		}
 		for _, n := range w.nodes() {
-			if w.gone[n.Node] && !w.absent[n.Node] && l == w.seq.recipient(record.Launch{Node: n.Node}) {
+			if !w.absent[n.Node] && l == w.seq.recipient(record.Launch{Node: n.Node}) {
 				w.equiv = append(w.equiv, Equivalent{Authority: hash, Missing: n.Node, Frames: frames})
 			}
 		}
 	}
+}
+
+// recover seals the survivors, reads the journals and installs a and b.
+func (w *world) recover(a, b record.Launch) error {
 	next := w.next(a, b)
 	r, err := Recover(w.input(next))
 	if err != nil {
