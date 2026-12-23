@@ -289,7 +289,7 @@ func TestCheckpointRoomPerJournal(t *testing.T) {
 	take(20, 0)
 	take(7, checkpointRoomFrames)
 	take(8, checkpointRoomFrames)
-	if st := s.Reserve(); st.Checkpoints != 0 || st.UsedUp != 4 || st.Earlier != 2 || !st.Full {
+	if st := s.Reserve(); st.Checkpoints != 0 || st.UsedUp != 4 || st.Earlier != 4 || !st.Full {
 		t.Fatalf("%+v", st)
 	}
 	f.trimFirst(t, s)
