@@ -13,6 +13,13 @@
 # softly, below /var/tmp, with a watchdog (internal/csiintegration/main_test.go and
 # lab_test.go). The machine's own mounts are visible there: another NFSv3 mount is not
 # touched, but it counts as left behind and makes cases fail. Unmount it before.
+# Unmount no disk during a run: a case has a copy of every mount and keeps the disk in
+# use until it ends, although your umount has worked.
+#
+# SIGTERM, SIGHUP or Ctrl-C ends the running cases too; there is no result.txt then.
+# SIGKILL to this script does not end them. A case that failed or was interrupted leaves
+# its directory /var/tmp/hfs-csi-* (root's, about 120 MB, with the keys of that run
+# only). Nothing removes it later: look at it, then delete it.
 #
 # "run" replaces DIR/logs and DIR/result.txt only if an earlier run made them.
 #
@@ -67,6 +74,24 @@ verdict() {
 	grep -E -m 1 "^(PASS $1\$|(FAIL|SKIP) $1: )" "$dir/logs/$1.verdict" 2>/dev/null || echo "FAIL $1: no verdict"
 }
 
+# stop SIGNAL NUMBER: ends the running cases with this script. Each has the group of
+# xargs; its namespaces, and so its daemons and mounts, end with its first process. A
+# case that does not end within 5 s is killed, and unshare kills that first process.
+group=''
+stop() {
+	trap '' INT TERM HUP
+	if [ -n "$group" ]; then
+		kill -TERM -- "-$group" 2>/dev/null || true
+		for _ in {1..50}; do
+			kill -0 -- "-$group" 2>/dev/null || break
+			sleep 0.1
+		done
+		kill -KILL -- "-$group" 2>/dev/null || true
+	fi
+	echo "csi-nfs: ended by SIG$1, no result; the cases leave their /var/tmp/hfs-csi-* there" >&2
+	exit $((128 + $2))
+}
+
 run() {
 	local cases passed failed skipped
 	echo "csi-nfs: with another NFSv3 mount on this machine cases fail; see the head of $0" >&2
@@ -81,7 +106,17 @@ run() {
 	export dir root
 	export -f one
 	# A case that breaks its shell has no verdict; verdict and the count below find it.
-	xargs -P "${HFS_CSI_JOBS:-2}" -I{} bash -c 'one {}' <<<"$cases" || true
+	# In the background, because bash handles a signal only between commands or in wait;
+	# with -m, so that it has a process group of its own.
+	trap 'stop INT 2' INT
+	trap 'stop TERM 15' TERM
+	trap 'stop HUP 1' HUP
+	set -m
+	xargs -P "${HFS_CSI_JOBS:-2}" -I{} bash -c 'one {}' <<<"$cases" &
+	group=$!
+	set +m
+	wait "$group" || true
+	group=''
 	{
 		echo "$title, $(date -u +%FT%TZ), Linux $(uname -r), mounts: $([ "${HFS_CSI_HARD:-}" = 1 ] && echo hard || echo soft)"
 		for c in $cases; do

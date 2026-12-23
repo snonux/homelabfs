@@ -3,8 +3,10 @@ becomes in the result file. No root, no mount. Run: python3 -m unittest
 discover -s tools/integration -p 'test_csi_nfs.py'"""
 
 import os
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -26,6 +28,7 @@ TestSilent) echo "testing: warning: no tests to run"; echo PASS ;;
 TestLate) echo "--- PASS: $name (0.1s)"; exit 3 ;;
 TestKilled) kill -9 $$ ;;
 TestOther) echo "--- PASS: TestOtherName (0.1s)" ;;
+TestLong*) sleep 300 & echo $$ $! >"$PIDS/$name"; trap '' $DEAF; wait; wait ;;
 esac
 """
 
@@ -38,6 +41,13 @@ case $1 in
 esac
 exec /usr/bin/tee "$@"
 """
+
+
+def alive(pid):
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except FileNotFoundError:
+        return False
 
 
 class Result(unittest.TestCase):
@@ -106,6 +116,41 @@ class Result(unittest.TestCase):
         code, lines = self.run_cases("TestPass", first)
         self.assertEqual((code, lines), (0, ["PASS TestPass", "total: 1 passed, 0 failed, 0 skipped"]))
         self.assertNotIn("logs/TestFail.log", self.left)
+
+    # N7: xargs went on with the remaining cases.
+    def test_a_signal_to_the_script_alone_ends_the_cases(self):
+        for sig, deaf in ((signal.SIGTERM, "CHLD"), (signal.SIGINT, "CHLD"), (signal.SIGHUP, "CHLD"), (signal.SIGTERM, "TERM")):
+            with self.subTest(sig=sig.name, deaf=deaf), tempfile.TemporaryDirectory() as d:
+                self.signalled(Path(d), sig, deaf)
+
+    def signalled(self, d, sig, deaf):
+        for name, text in (("cases.test", CASES), ("homelabfs", "#!/bin/sh\n")):
+            (d / name).write_text(text)
+            (d / name).chmod(0o755)
+        (d / "pids").mkdir()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("HFS_CSI_")}
+        env |= {"FAKE": "TestLongA TestLongB TestLongC", "PIDS": str(d / "pids"), "DEAF": deaf}
+        with subprocess.Popen([str(SCRIPT), "run", str(d)], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True) as p:
+            try:
+                deadline = time.monotonic() + 20
+                pids = []
+                while len(pids) < 4 and time.monotonic() < deadline:  # two cases, each with a child
+                    pids = [int(x) for f in (d / "pids").iterdir() for x in f.read_text().split()]
+                    time.sleep(0.05)
+                self.assertEqual(len(pids), 4)
+                p.send_signal(sig)
+                _, err = p.communicate(timeout=30)
+                self.assertEqual(p.returncode, 128 + sig, err)
+                self.assertEqual([x for x in pids if alive(x)], [])
+                self.assertEqual(len(list((d / "pids").iterdir())), 2, "another case was started")
+                self.assertFalse((d / "result.txt").exists())
+                self.assertIn("/var/tmp/hfs-csi-", err)
+            finally:
+                for f in (d / "pids").iterdir():
+                    for x in f.read_text().split():
+                        if alive(x):
+                            os.kill(int(x), signal.SIGKILL)
+                p.kill()
 
     # N5: such a mount is copied into every case and counts as left behind.
     def test_other_nfs_mounts_are_named_first(self):
