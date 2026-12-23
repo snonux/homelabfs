@@ -118,6 +118,10 @@ func (s *Server) handle(c *net.UnixConn) {
 		_ = writeFrame(c, response)
 		return
 	}
+	if response, ok := s.serveRefused(peer, raw); ok {
+		_ = writeFrame(c, response)
+		return
+	}
 	request, err := decodeRequest(raw)
 	if err != nil {
 		_ = writeFrame(c, Response{Version: protocolVersion, Error: "invalid request"})

@@ -186,9 +186,9 @@ What a view's export answers to volume calls:
 
 | State of the view at the host | Answer | Effect in the pod |
 |---|---|---|
-| Stage record current, for RW the claim held, ServingReady, and [no IO before](CSI-records.md#lost-claim-answers) in this daemon's life | Served | Normal |
+| Stage record current, for RW the claim held, ServingReady, and [no IO before](CSI-records.md#the-mark-fc5) because of the claim | Served | Normal |
 | Recovering, or the stage record or claim not verified yet after a restart | `NFS3ERR_JUKEBOX` | I/O waits, then continues |
-| Stage record retired, claim held by another worker, or no stage record at all | `NFS3ERR_IO` | Clear failure; a leftover mount can be unmounted, but if the claim was lost to another, [only by hand](CSI-records.md#lost-claim-answers) |
+| Stage record retired, claim held by another worker, or no stage record at all | `NFS3ERR_IO` | Clear failure; a leftover mount can be unmounted, but if the claim was lost to another, [only by hand](CSI-records.md#ending-a-refused-stage-fc5) |
 | Volume blocked for good | `NFS3ERR_IO` (`FinalRefusal`); a write admitted on a volume blocked by space gets `NFS3ERR_NOSPC` | The same; wins over JUKEBOX |
 
 The front end can answer so since task `pa5` (`internal/nfsfront/claim.go`), and
@@ -565,22 +565,23 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
   who issues and renews them is open.
 - One daemon serves one volume, so each volume has its own API port and records.
   D7 between two volumes does not arise; one API for a host with several does.
-- The [supervisor's open points](CSI-supervisor.md#open): no host API while it refuses,
-  and a daemon that hangs is not detected.
+- The [supervisor's open points](CSI-supervisor.md#open): a daemon that hangs is only
+  reported.
 - A privileged process on the guest without a certificate can keep the 4
   handshake places busy and so delay new connections, not open ones. A pod's port
   can become a reserved one through source NAT, so the guest's filter rules stay the protection.
 - **The [observer of the guest's VM process](CSI-records.md#the-guests-vm-process-xb5)**
-  has never run on FreeBSD, and its key `guest_vm` is refused at the start until task `cc5` is done. The backend ends an old boot's stage
+  and the [proof](CSI-records.md#the-named-vm-is-the-nfs-client-cc5) that this VM is the NFS
+  client ran on f3 alone, never in a daemon; the key `guest_vm` is refused at the start. The backend ends an old boot's stage
   when it saw that process end, also for a `Stage` that was still running then, and
   finishes an `Unstage` that was already recorded (tested). Without `guest_vm`, a guest
   reboot blocks the volume, for its own worker too, until an operator acts.
 - Decided in `sa5`: a panic in a backend call stops publication until the daemon
   restarts, not the daemon: ending it would stop the data path of running pods.
   A failed record store does the same; in both cases the export keeps its state.
-- A way to remove an unproven stage from a claim after a fence, and to resolve a
-  claim that contradicts the host's records.
-- A nearly full record file: readoption, and so `Unpublish`, could fail; reserve space in `Publish`.
+- A way to remove an unproven stage from a claim after a fence, and to resolve a claim
+  that contradicts the host's records ([a refused stage](CSI-records.md#ending-a-refused-stage-fc5) has one).
+- A nearly full record file: readoption, and so `Unpublish`, could fail, and [the mark](CSI-records.md#the-mark-fc5) too (then JUKEBOX); reserve space in `Publish`.
 - **A late page can take about 30 s.** After a umount returned, Linux may leave
   a page dirtied through a mapping to its periodic writeback (measured: 28.8 s
   on 7.3.4). `NodeUnstageVolume` then answers `superblock-alive` and succeeds on

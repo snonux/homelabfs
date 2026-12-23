@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -40,6 +41,7 @@ func writeEvidence(t *testing.T, rounds []RoundEvidence) string {
 			write(sub, "verify.json", e.Results)
 		}
 	}
+	planned(t, dir, strings.Repeat("a", 64))
 	write("flush", "flush.json", FlushEvidence{Asked: 200, Synced: 230, Control: 3, SyncedDone: 200, ControlDone: 200})
 	for i := range 4 {
 		write("full", fmt.Sprintf("attempt-%d.json", i), fullAttempt(i == 0))

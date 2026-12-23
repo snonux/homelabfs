@@ -26,6 +26,9 @@ type Acks struct {
 	Held map[string]int64 `json:"held_ms"`
 	// Missed names the jobs that ended before their point, and why.
 	Missed map[string]Miss `json:"missed,omitempty"`
+	// Open names the starts that were under way, without an answer, when a
+	// round ended that never asked for its cut: nobody knows how they went.
+	Open []string `json:"open,omitempty"`
 	// CutAsked: the cut was asked for after every job was ready. Without it
 	// the round tests nothing.
 	CutAsked bool `json:"cut_asked"`
@@ -118,4 +121,10 @@ type RoundEvidence struct {
 	Acks    *Acks
 	Cut     *Cut
 	Results []Result
+}
+
+// uncut reports a round that ended before it asked for its cut. Nothing of it
+// was cut or verified, but its start job may have opened a volume that was.
+func (e RoundEvidence) uncut() bool {
+	return e.Acks != nil && !e.Acks.CutAsked && e.Cut == nil && e.Results == nil
 }

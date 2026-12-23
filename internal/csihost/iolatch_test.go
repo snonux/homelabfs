@@ -11,7 +11,8 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// A stage that got IO is never served again in this lifetime (review 1 of yb5, B1, B2).
+// A stage that got IO is never served again (review 1 of yb5, B1, B2). Later lifetimes:
+// durable_test.go.
 
 // refusedOnce is a host whose stage got IO because another worker staged, and whose
 // claim store then went back to the copy that names its own stage.
@@ -67,8 +68,9 @@ func TestNotServedBesideTheOtherHolder(t *testing.T) {
 // a stage that got IO does not serve again, so that no doubt turns its pages into IO.
 func TestDoubtAfterIO(t *testing.T) {
 	for what, fault := range map[string]func(*testing.T, *host){"store": loseStore, "key": loseKey} {
-		// Another lifetime knows nothing of the IO: the claim serves, a doubt waits.
-		h, _, _ := refusedOnce(t)
+		h := newHost(t)
+		h.mustSettle()
+		h.mustStage(boot1)
 		h.start()
 		h.mustSettle()
 		h.want(what+": restarted", "", csihostapi.AnswerServing)
@@ -84,10 +86,34 @@ func TestDoubtAfterIO(t *testing.T) {
 	}
 }
 
-// TestUnstageAfterIO: the host takes the end of such a stage under the authority in its
-// record, although Status names none. A later stage is not marked.
-func TestUnstageAfterIO(t *testing.T) {
+// TestClaimIO (task 7c5): the host says so from outside a step, until the stage has ended.
+func TestClaimIO(t *testing.T) {
+	h := newHost(t)
+	h.mustSettle()
+	h.mustStage(boot1)
+	if s, io := h.ClaimIO(); io {
+		t.Fatal("a stage that serves:", s)
+	}
 	h, _, s := refusedOnce(t)
+	if got, io := h.ClaimIO(); !io || got != s {
+		t.Fatalf("%d %v, want %d", got, io, s)
+	}
+	if err := h.EndRefused(t.Context(), s, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, io := h.ClaimIO(); io {
+		t.Fatal("after the end:", got)
+	}
+}
+
+// TestUnstageAfterIO: the host takes the end of such a stage under the authority in its
+// record, although Status names none, once the other worker has released the claim. A later
+// stage is not marked. For a claim that names the stage again: TestUnstageFreesNoRestoredClaim.
+func TestUnstageAfterIO(t *testing.T) {
+	h, other, s := refusedOnce(t)
+	theirs, _ := other.records.Current(volA)
+	other.unstage(theirs.Generation)
+	h.claims.ClaimStore = other.claims
 	cur, _ := h.current()
 	if err := h.Unstage(t.Context(), ref(boot1, s), cur.Authority); err != nil {
 		t.Fatal(err)
@@ -108,6 +134,9 @@ func TestBrokenOffEndKeepsIO(t *testing.T) {
 	}
 	if cur, _ = h.current(); cur.State != csirecord.Closing {
 		t.Fatalf("%+v", cur)
+	}
+	if s, io := h.ClaimIO(); io {
+		t.Fatal("ClaimIO names a stage that is ending:", s)
 	}
 	h.claims.ClaimStore = csirecord.NewMemoryClaims(testCluster)
 	_ = h.settleNow()

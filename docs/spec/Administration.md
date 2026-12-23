@@ -113,12 +113,12 @@ hook. The reply carries `nfs`: `enabled`, `listen`, `client`,
 `max_connections`, `logical_bytes`, the authority's `epoch` and `serving`,
 `domain_closed` (`Authority.Quiesced`: the front end's cache domain, never a
 guest's page cache) and the front end's counters (`open_connections`,
-`accepted_connections`, `refused_connections`, `limited_connections`,
+`accepted_connections`, `refused_connections` (`nfs-supervise` adds 6 a minute by its own question), `limited_connections`,
 `calls`, `jukebox_replies`, `dropped_replies`), and `leaked_references`
 (service references the front end failed to drop, task q55; added, no key
-changed). `status` is unchanged.
+changed). Under `nfs_csi` only, `csi` holds what [`nfs-supervise`](CSI-supervisor.md#a-daemon-that-hangs) asks. `status` is unchanged.
 Observation only: no field opens a gate or moves the authority. Under `nfs_csi` alone the
-Control operation [`csi-claim-provision`](CSI-records.md#provisioning-a-claim-yb5) exists too. `metrics` (p15), also opt-in and Read level, may reply up to 1 MiB: [daemon wiring](Observability-daemon-wiring.md).
+Control operations [`csi-claim-provision`](CSI-records.md#provisioning-a-claim-yb5) and [`csi-refused-end`](CSI-records.md#ending-a-refused-stage-fc5) exist too. `metrics` (p15), also opt-in and Read level, may reply up to 1 MiB: [daemon wiring](Observability-daemon-wiring.md).
 
 ## Replication-serve socket (155)
 

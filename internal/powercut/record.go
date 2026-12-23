@@ -95,7 +95,22 @@ func recordTo(ctx context.Context, r Round, dir string, log logFile, in io.Reade
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	c.loop(ctx, lines(ctx, in))
+	c.acks.Open = c.open()
 	return c.acks
+}
+
+// open names the starts without an answer in a round that ends without a cut.
+// A start begins when the points are armed.
+func (c *recorder) open() (names []string) {
+	if c.acks.CutAsked || c.goAt.IsZero() {
+		return nil
+	}
+	for _, j := range c.round.Jobs {
+		if _, missed := c.acks.Missed[j.Name]; j.starts() && !missed && c.held[j.Name].IsZero() {
+			names = append(names, j.Name)
+		}
+	}
+	return names
 }
 
 // lines reads in until it ends; the channel is then closed.
@@ -175,12 +190,15 @@ func (c *recorder) batch(first string, ch <-chan string) error {
 	if err := c.log.Sync(); err != nil {
 		return err
 	}
+	// The first error ends the round, but what the other jobs said counts too:
+	// a refused start may stand behind it.
+	var failed error
 	for _, line := range batch {
-		if err := c.line(line); err != nil {
-			return err
+		if err := c.line(line); failed == nil {
+			failed = err
 		}
 	}
-	return nil
+	return failed
 }
 
 // line acts on one logged line of the writer.

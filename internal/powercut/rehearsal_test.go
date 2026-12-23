@@ -173,8 +173,13 @@ func killChain(t *testing.T, first, last int) []RoundEvidence {
 			t.Fatalf("round %d: %+v", n, e.Acks)
 		}
 		for _, j := range e.Round.Jobs {
-			if j.Point != "" && !e.held(j) {
-				t.Errorf("round %d: %s never stood at %s", n, j.Name, j.Point)
+			// A start rebuilds if a block was rewritten after the last
+			// checkpoint, which the moment of the kill decides. It then passes
+			// no point and says so; everything else has to stand at its point.
+			m, passed := e.Acks.Missed[j.Name]
+			rebuilt := j.Resume && passed && m.Error == ""
+			if j.Point != "" && !e.held(j) && !rebuilt {
+				t.Errorf("round %d: %s never stood at %s: %s", n, j.Name, j.Point, m.Error)
 			}
 		}
 		if n == last {
