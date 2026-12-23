@@ -29,7 +29,9 @@ last acknowledged writes, and nothing on disk will show it. Check first:
   - the dataset does not have sync=disabled, and zpool status shows no errors;
   - every layer below keeps a flush (bhyve virtual disks: not verified);
   - a kill, a power cut or a write to a full dataset explains the half frame;
-  - the log has no failed journal sync. This command cannot know of one.
+  - the log has no failed journal sync. This command cannot know of one;
+  - the system log has no memory or disk errors. A whole last frame that such
+    an error damaged in several places can look like half a frame.
 `
 
 // runRepairTail is the dry run, or with confirm the cut itself.

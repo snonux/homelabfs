@@ -23,21 +23,29 @@ test that was run on that code and is not in the repository; see
 `fsservice/tail_repair.go`, `daemoncli/repair_tail.go`. It differs from the text
 below in these points. The first only refuses more:
 
-- **C6** also refuses a tail that is a whole frame n once both length fields are
-  set to S - B: such a frame is damaged, not cut off.
+- **C6** also tries frame n as ending at the next magic, at every one in the
+  tail, at the first bytes of one at the tail's end, and at that end. If the
+  checksum is right once both length fields say so, frame n is whole and only
+  damaged, not cut off (K1 of the code review).
 - **S4 on a full dataset.** ZFS can cut and still return `EDQUOT`, and no fsync
   makes that cut durable. So the truncate is repeated for up to 15 s, nothing is
   synced before one has succeeded, and if none does the command says `NOT done`.
 - **The start's message** for a torn tail names the operator page, in the
   disposable profile only.
 - **The daemon** has no key for Reuse, so its command reads no index, says so,
-  and refuses under C7 if `workspaces/REUSE` exists. `nfsdev.RepairTail` reads
-  the workspace that this pointer names; no command calls it.
+  and refuses under C7 if `workspaces/REUSE` exists. `nfsdev` has no repair: a
+  function without a caller was removed after the code review. `fsservice` takes
+  a kept index, which the crash tests give it.
 - **Tests.** `TestTornTailStartCut` is gc5's `TestStartSyncsBeforeItCommits`.
   `TestTornTailUndoFailed` uses gc5's model of a full dataset, not
   `RLIMIT_FSIZE`. `TestTornTailLyingSync` pins the case with Reuse off.
-- **Not told apart:** a tail with a right header, whose later bytes are zeros and
-  that is shorter than its frame, counts as half a frame. A file may hold zeros.
+- **Not told apart** from half a frame, so the operator has to check the logs
+  for memory and disk errors (step 3 of the page):
+  - a tail with a right header, whose later bytes are zeros and that is shorter
+    than its frame. A file may hold zeros;
+  - a whole frame n with both length fields damaged alike and one more fault: in
+    the frame itself, or behind it, where something else than the beginning of
+    the next frame stands. No kill, power cut or full dataset does this.
 
 ## Problem
 
@@ -380,7 +388,7 @@ absent; scan from genesis on a floored volume.
 2. `segment`: C5, C6, the evidence writer.
 3. `storage`: the strict evidence reader for C7 and C8.
 4. `fsservice`: split `startAnchor` (C3), plan and cut; `New` behaves as before.
-5. `daemoncli`: the command; `nfsdev` calls the same function.
+5. `daemoncli`: the command. (`nfsdev` was to call the same function; dropped.)
 6. Text: Journal-segments, Filesystem-service, Configuration (its startup
    refusal of a torn history), Durability part 3, Storage-crash-harness, and
    an operator section in NFS-guest-path.
@@ -416,9 +424,15 @@ check, to see what today's start does with the result.
 - **ZFS itself.** Measured on full datasets (FreeBSD 15.1, 2026-12-23): a failed
   frame leaves its first 131072 bytes, a truncate cuts them and still returns
   `EDQUOT`, and a power cut at once after the failed write leaves a refused
-  volume, 2 of 2 (numbers in Durability, linked above). Not measured: a power
-  cut inside a write that had room. P6 used a file size limit and P8 a truncate
-  as stand-ins; the o55 power cuts must confirm the rest (Decision 6).
+  volume, 2 of 2 (numbers in Durability, linked above). P6 used a file size limit
+  and P8 a truncate as stand-ins.
+- **The repair on ZFS: measured by Paul** on FreeBSD 15.1 with ZFS in a local VM
+  (6441bab6, 2026-12-23). `TestZFSTornTail` passed 7 of 7: one plain, 3 with the
+  power off at "done", 3 with a full dataset, where the truncate met the quota,
+  and the power off at "done". Each time all 40 acknowledged files were there.
+  Not measured yet: the power off between the evidence and the truncate
+  (`HFS_ZFS_TAIL_STOP=evidence`) and between the truncate and its sync (`=cut`);
+  a device that lies about a flush.
 - **Other filesystems.** The command is meant for ZFS only. Elsewhere, CI hosts
   included, a power cut can leave zeros at full length, as the simulator does
   in 4 of 6 seeds (P16). That is refused as today and stays refused.

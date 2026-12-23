@@ -263,6 +263,22 @@ func TestRepairTailCommandRefuses(t *testing.T) {
 	repairFailpoints = reg
 	defer func() { repairFailpoints = nil }()
 	refused(10, digest)
+	// Other evidence at the last moment, so that the cut itself is refused.
+	reg, ctl = failpoint.NewForTesting()
+	a, err := ctl.Enable(failpoint.RepairEvidenceSynced, failpoint.Rule{Action: failpoint.Block, Nth: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repairFailpoints = reg
+	go func() {
+		<-a.Triggered()
+		defer a.Release()
+		kept, err := filepath.Glob(filepath.Join(c.VolumeDir, "source", "torn-evidence", "*", "*", "*", "*", "owner", "*.partial"))
+		if err != nil || len(kept) != 1 || os.WriteFile(kept[0], []byte("x"), 0o600) != nil {
+			t.Error(kept, err)
+		}
+	}()
+	refused(10, digest)
 	if err = os.WriteFile(name, before[:bytes.LastIndex(before, []byte("HFSJREC\x00"))], 0o600); err != nil {
 		t.Fatal(err)
 	}

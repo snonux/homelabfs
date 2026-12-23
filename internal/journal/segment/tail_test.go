@@ -200,7 +200,8 @@ func TestInspectTailWholeFrameInside(t *testing.T) {
 		plantTail(t, sim, name, frames, tail)
 		_, err := inspect(sim, s)
 		if !refused {
-			// Frame 4 itself is not whole here: other bytes follow it.
+			// Frame 4 is whole here, but what follows it is no beginning of a
+			// frame, so nothing shows where it ends ("Not told apart").
 			if err != nil {
 				t.Fatalf("a copy of frame 3 refuses: %v", err)
 			}
@@ -211,6 +212,33 @@ func TestInspectTailWholeFrameInside(t *testing.T) {
 	plantTail(t, sim, name, frames, longer(4096))
 	_, err := inspect(sim, s)
 	requireRefusal(t, err, 6)
+}
+
+// TestInspectTailWholeFrameThenPart (C6, K1 of the code review): frame 4 is whole
+// and acknowledged, both its lengths are damaged alike, and a kill inside frame 5
+// left any number of its bytes.
+func TestInspectTailWholeFrameThenPart(t *testing.T) {
+	sim, s, name, frames := tailFixture(t, vfs.Config{})
+	next := resequenced(t, frames[3], 5)
+	damaged := bytes.Clone(frames[3])
+	size := uint32(len(damaged) + len(next)) // more than the file will hold
+	binary.BigEndian.PutUint32(damaged[20:], size)
+	binary.BigEndian.PutUint32(damaged[24:], size-frameExtra)
+	for part := range next {
+		plantTail(t, sim, name, frames, append(bytes.Clone(damaged), next[:part]...))
+		_, err := inspect(sim, s)
+		var r *TailRefusal
+		if !errors.As(err, &r) || r.Condition != 6 {
+			t.Fatalf("%d bytes of frame 5: %v", part, err)
+		}
+	}
+	// A frame that is cut off stays one, also if its payload holds a magic.
+	torn := bytes.Clone(frames[3][:len(frames[3])-4])
+	copy(torn[len(torn)-12:], frameMagic)
+	plantTail(t, sim, name, frames, torn)
+	if _, err := inspect(sim, s); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestFrameAtGivesTheReference(t *testing.T) {

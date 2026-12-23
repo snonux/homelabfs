@@ -6,19 +6,17 @@ import (
 	"errors"
 	"testing"
 
-	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // Review of 9c5 (code), question 1.
 
-// TestReviewDamagedLastFrameThenPartial pins a gap in C6. Frame 4 is whole and
+// TestReviewDamagedLastFrameThenPartial: C6 refuses this since K1 of the review;
+// before, the repair planned the cut. Frame 4 is whole and
 // was acknowledged; the process then died inside frame 5, so its first bytes
 // follow. If both length fields of frame 4 are damaged alike (a correlated
-// two-field fault, outside the kill/power/full model), the repair takes frames
-// 4 and 5 for one torn frame 4 and plans to cut the acknowledged frame 4. C6 tries
-// "the whole tail as one frame" only, not "frame n ends where the next magic
-// begins". If C6 learns that, this test must change.
+// two-field fault, outside the kill/power/full model), frames 4 and 5 look like
+// one torn frame 4. C6 also tries "frame n ends where the next magic begins".
 func TestReviewDamagedLastFrameThenPartial(t *testing.T) {
 	sim, s, name, frames := tailFixture(t, vfs.Config{})
 	acked := bytes.Clone(frames[3])
@@ -26,18 +24,9 @@ func TestReviewDamagedLastFrameThenPartial(t *testing.T) {
 	binary.BigEndian.PutUint32(acked[20:], uint32(len(acked))+by)
 	binary.BigEndian.PutUint32(acked[24:], uint32(len(acked))+by-frameExtra)
 	partial := resequenced(t, frames[3], 5)[:200] // frame 5, cut off by a kill
-	boundary := plantTail(t, sim, name, frames, append(acked, partial...))
-	end, err := inspect(sim, s)
-	if err != nil {
-		t.Fatalf("refused (the gap is closed, update this test): %v", err)
-	}
-	if end.Boundary != boundary || end.Sequence != 4 || end.Last.Position.Sequence != 3 {
-		t.Fatalf("%+v", end.Tail)
-	}
-	// The plan cuts frame 4, whose payload and checksum are intact.
-	if _, err := record.Decode(frames[3]); err != nil || !bytes.Equal(end.Bytes[28:len(frames[3])], frames[3][28:]) {
-		t.Fatal("fixture")
-	}
+	plantTail(t, sim, name, frames, append(acked, partial...))
+	_, err := inspect(sim, s)
+	requireRefusal(t, err, 6)
 }
 
 // TestReviewHeaderThenZeros: a right header, then zeros, in a file shorter than

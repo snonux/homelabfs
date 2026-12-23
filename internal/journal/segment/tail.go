@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"io/fs"
 	"os"
@@ -210,20 +211,22 @@ func tailLengths(boundary int64, maximum uint64, tail []byte) bool {
 // checkNoWholeFrame is C6: no whole frame of this stream with sequence n or more
 // is in the tail. The header has no checksum of its own, so a frame whose two
 // length fields are damaged alike looks torn. That is damage, not a missing end:
-// it may swallow whole frames behind it, or be a whole frame itself.
+// it may swallow whole frames behind it, or be a whole frame itself. What the
+// owner writes behind a whole frame n begins with the next magic, of which a kill
+// can leave any part. So frame n is tried as ending at every magic, at the
+// beginning of one at the end of the tail, and at the end itself.
 //
 // Frames below n are payload: a file may hold a copy of its own journal.
 func checkNoWholeFrame(stream Stream, n uint64, tail []byte) error {
+	damaged := func(end int) error {
+		return &TailRefusal{6, fmt.Sprintf("the first %d of the %d bytes behind the last good frame are frame %d, whole but for its two length fields: it is damaged, not cut off", end, len(tail), n)}
+	}
 	refuse := func(sequence uint64, at int) error {
 		return &TailRefusal{6, fmt.Sprintf("frame %d is whole at byte %d of the %d bytes behind the last good frame: a frame there is damaged, not cut off", sequence, at, len(tail))}
 	}
-	if len(tail) >= frameExtra {
-		// The tail as one frame, with the lengths that it would have.
-		whole := bytes.Clone(tail)
-		binary.BigEndian.PutUint32(whole[20:], uint32(len(tail)))
-		binary.BigEndian.PutUint32(whole[24:], uint32(len(tail)-frameExtra))
-		if _, err := record.Decode(whole); err == nil {
-			return refuse(n, 0)
+	for part := range len(frameMagic) {
+		if end := len(tail) - part; bytes.HasSuffix(tail, []byte(frameMagic[:part])) && endsAt(tail, end) {
+			return damaged(end)
 		}
 	}
 	for at := 1; at < len(tail); at++ {
@@ -235,8 +238,28 @@ func checkNoWholeFrame(stream Stream, n uint64, tail []byte) error {
 		if sequence, ok := wholeFrame(stream, n, tail[at:]); ok {
 			return refuse(sequence, at)
 		}
+		if endsAt(tail, at) {
+			return damaged(at)
+		}
 	}
 	return nil
+}
+
+var castagnoli = crc32.MakeTable(crc32.Castagnoli)
+
+// endsAt tells whether the first end bytes of tail are a whole frame once both
+// length fields say so. The checksum alone decides: checkTailHeader has seen the
+// header. This reads up to end bytes for each magic, which is quick for the
+// frames of at most 64 KiB that the service writes, also if they are full of magics.
+func endsAt(tail []byte, end int) bool {
+	if end < frameExtra {
+		return false
+	}
+	header := bytes.Clone(tail[:frameHeader])
+	binary.BigEndian.PutUint32(header[20:], uint32(end))
+	binary.BigEndian.PutUint32(header[24:], uint32(end-frameExtra))
+	sum := crc32.Update(crc32.Checksum(header, castagnoli), castagnoli, tail[frameHeader:end-4])
+	return sum == binary.BigEndian.Uint32(tail[end-4:])
 }
 
 // wholeFrame tells whether b begins with a whole frame of stream from sequence

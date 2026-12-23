@@ -379,6 +379,12 @@ Cut the power at `POWER OFF NOW (done)`. After the reboot the second line withou
 volume and reads every file. Repeat on a new dataset with `HFS_ZFS_TAIL_FULL=1` in
 the first run: the dataset is then full when the repair cuts.
 
+`HFS_ZFS_TAIL_STOP=evidence` stops before the truncate and `=cut` after it, before
+its sync, each with its own `POWER OFF NOW (...)`. The second run is the same as
+above. If the start then refuses the half frame, it repairs once more, starts and
+reads every file; its log says which it was. After `=evidence` the half frame must
+be there. After `=done` it must not, so there the second run never repairs.
+
 ## Documentation checks
 
 The AGENTS.md documentation rule (tasks r55/s55, 2026-12-17) is checked by

@@ -170,7 +170,7 @@ syncs its observed complete prefix and parent name before admitting new work.
 `InspectTail` runs the recovery scan over a backend that refuses every change. It
 then demands more than `*TornTail` does: every header byte that is there is the
 one that the next frame has, both lengths fit, and no whole frame of this stream
-from that sequence on is inside. `PreserveTail` makes the bytes durable under
+from that sequence on is inside, not even one with both length fields damaged. `PreserveTail` makes the bytes durable under
 `torn-evidence/`, beside `segments/`. `CutTail` compares them once more,
 truncates, and syncs file and directory. `ErrCutNotDurable` means that the file
 may be shorter but a power loss can bring the tail back.
