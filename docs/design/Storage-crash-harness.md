@@ -143,6 +143,14 @@ each file:
 - Object directory, identity and payload: kept. The redo of the suffix
   finds what the killed run made and checks a payload block it reads
   against its sum. A payload that a kill removed may be gone already.
+  A power cut, unlike a kill, can leave the identity empty or short: the
+  redo of the creation completes it, and refuses any other one
+  (`identity_test.go`, task 4d5, which cuts the file after the kill).
+- Files with the same steps (create exclusively, later compare) that no
+  start reads: `StageCheckpoint`'s and `PublishCurrent`'s temporary files
+  (nothing calls them) and `internal/checkpoint`'s manifest and baseline.
+  A cut can leave one unfinished; a repeated publication under the same ID
+  is then refused, and a new ID works. Not changed by task 4d5.
 - Progress root: `apply.Recover` runs `checkProgress` as the replay does; a
   damaged `APPLIED` refuses the reuse (`TestProgressPlantReachesReuse`).
 
