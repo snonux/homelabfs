@@ -12,6 +12,7 @@ import (
 	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/keptstore"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -48,6 +49,13 @@ func runRepairTail(ctx context.Context, c Config, configFile, confirm string, ou
 	if err != nil {
 		return err
 	}
+	kept, data, err := keptStore(ctx, c)
+	if err != nil {
+		return err
+	}
+	if data != nil {
+		defer func() { retErr = errors.Join(retErr, data.Close()) }()
+	}
 	fc.Logf = func(format string, args ...any) { _, _ = fmt.Fprintf(stderr, format+"\n", args...) }
 	source, err := vfs.NewOS(ctx, sourcePath(c))
 	if err != nil {
@@ -56,13 +64,13 @@ func runRepairTail(ctx context.Context, c Config, configFile, confirm string, ou
 	defer func() { retErr = errors.Join(retErr, source.Close()) }()
 	fc.Source, fc.Storage.Failpoints = source, repairFailpoints
 	if confirm == "" {
-		plan, err := fsservice.PlanTailRepair(ctx, fc, nil)
+		plan, err := fsservice.PlanTailRepair(ctx, fc, kept)
 		if err != nil {
 			return noTail(output, err)
 		}
-		return printPlan(output, sourcePath(c), configFile, plan)
+		return printPlan(output, c, configFile, plan)
 	}
-	plan, err := fsservice.RepairTail(ctx, fc, nil, confirm)
+	plan, err := fsservice.RepairTail(ctx, fc, kept, confirm)
 	if errors.Is(err, segment.ErrCutNotDurable) {
 		return fmt.Errorf("NOT done: %w. A power cut could bring the tail back, and the start would refuse it again. "+
 			"The tail is kept in %s. Make room in the dataset, then run the command without --confirm again", err, filepath.Join(sourcePath(c), plan.Evidence))
@@ -70,8 +78,8 @@ func runRepairTail(ctx context.Context, c Config, configFile, confirm string, ou
 	if err != nil {
 		return noTail(output, err)
 	}
-	_, err = fmt.Fprintf(output, "done: %s was cut from %d to %d bytes, and the cut is durable.\nThe journal ends with frame %d. The %d bytes are kept in\n  %s\nStart the volume as usual; the start checks the journal again.\n",
-		filepath.Join(sourcePath(c), plan.Segment), plan.Size, plan.Boundary, plan.LastSequence, plan.Size-plan.Boundary, filepath.Join(sourcePath(c), plan.Evidence))
+	_, err = fmt.Fprintf(output, "done: %s was cut from %d to %d bytes, and the cut is durable.\nThe journal ends with frame %d. The %d bytes are kept in\n  %s\nStart the volume as usual; the start checks the journal again.\n%s",
+		filepath.Join(sourcePath(c), plan.Segment), plan.Size, plan.Boundary, plan.LastSequence, plan.Size-plan.Boundary, filepath.Join(sourcePath(c), plan.Evidence), onlyCopy(c, plan.Record))
 	return err
 }
 
@@ -86,7 +94,8 @@ func noTail(output io.Writer, err error) error {
 	return err
 }
 
-func printPlan(output io.Writer, source, configFile string, p fsservice.TailPlan) error {
+func printPlan(output io.Writer, c Config, configFile string, p fsservice.TailPlan) error {
+	source := sourcePath(c)
 	_, err := fmt.Fprintf(output, `DRY RUN: nothing was changed.
 volume:    %s
 journal:   %s
@@ -98,20 +107,34 @@ evidence:  the removed bytes are first kept in
            and described in the .json file beside it
 checked:   C1 to C6; %s
 plan:      %s
-
+%s
 %s
 To make this cut:
   homelabfs volume-repair-tail --config %s --disposable-validation --confirm %s
 `, p.Volume, filepath.Join(source, p.Segment), p.Size, p.Boundary, p.Size-p.Boundary, p.Sequence, p.TailSHA256,
-		p.LastSequence, p.LastSHA256, filepath.Join(source, p.Evidence), recordLine(p.Record), p.Digest, tailStake, configFile, p.Digest)
+		p.LastSequence, p.LastSHA256, filepath.Join(source, p.Evidence), recordLine(p.Record), p.Digest, onlyCopy(c, p.Record), tailStake, configFile, p.Digest)
 	return err
 }
 
 func recordLine(r *fsservice.TailRecord) string {
 	if r == nil {
-		return "C7 and C8: no record evidence, Reuse is off"
+		return "C7 and C8: no record evidence, no kept store"
 	}
-	return fmt.Sprintf("C7 and C8: checkpoint %d names frame %d", r.Epoch, r.Through)
+	return fmt.Sprintf("C7 and C8: checkpoint %d of the kept store names frame %d", r.Epoch, r.Through)
+}
+
+// onlyCopy warns of the one mistake after which nothing brings the volume back.
+func onlyCopy(c Config, r *fsservice.TailRecord) string {
+	if r == nil || r.Floor == 0 {
+		return ""
+	}
+	return fmt.Sprintf(`
+This volume was trimmed. What was written up to frame %d is in no journal any
+more, only in the kept store
+  %s
+Never remove, move or empty that directory, also if the next start refuses it.
+This command only reads it.
+`, r.Floor, filepath.Join(c.VolumeDir, "workspaces", r.Store))
 }
 
 // lockForRepair is C1. The lock comes before anything of the volume is read, and
@@ -133,12 +156,6 @@ func lockForRepair(c Config) (_ *os.File, v volumeIdentity, retErr error) {
 
 // repairConfig is what the volume's start would use, with its journal limits.
 func repairConfig(c Config, v volumeIdentity) (fsservice.Config, error) {
-	// No daemon writes this pointer. A volume that has it kept an index from which
-	// a start would go on, and this command would not have read it.
-	pointer := filepath.Join(c.VolumeDir, "workspaces", "REUSE")
-	if _, err := os.Lstat(pointer); !errors.Is(err, fs.ErrNotExist) {
-		return fsservice.Config{}, &fsservice.TailRefused{Condition: 7, Err: errors.Join(fmt.Errorf("%s names a kept index, and this command reads none", pointer), err)}
-	}
 	n, err := nfsSettingsOf(c)
 	if err != nil {
 		return fsservice.Config{}, err
@@ -147,4 +164,32 @@ func repairConfig(c Config, v volumeIdentity) (fsservice.Config, error) {
 		return serviceConfig(v)
 	}
 	return nfsServiceConfig(v, n.budget)
+}
+
+// keptStore opens the data root of the store that workspaces/REUSE names; without
+// that pointer both are nil. What it cannot read or reach is C7: the store may name
+// the torn frame.
+func keptStore(ctx context.Context, c Config) (*fsservice.KeptStore, *vfs.OS, error) {
+	refuse := func(err error) (*fsservice.KeptStore, *vfs.OS, error) {
+		return nil, nil, &fsservice.TailRefused{Condition: 7, Err: fmt.Errorf("the kept store cannot be found: %w", err)}
+	}
+	workspaces := filepath.Join(c.VolumeDir, "workspaces")
+	name, err := keptstore.Read(workspaces)
+	if err != nil {
+		return refuse(err)
+	}
+	if name == "" {
+		return nil, nil, nil
+	}
+	paths, _ := workspacePaths(c, name)
+	for _, dir := range []string{filepath.Join(workspaces, name), paths[2]} {
+		if err = privateDir(dir); err != nil {
+			return refuse(err)
+		}
+	}
+	data, err := vfs.NewOS(ctx, paths[2])
+	if err != nil {
+		return refuse(err)
+	}
+	return &fsservice.KeptStore{Name: name, Data: data}, data, nil
 }

@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/failpoint"
-	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 )
@@ -30,12 +29,7 @@ func writeTailFiles(t *testing.T, c Config, n int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := range n {
-		name, data := tailFile(i)
-		h := send(t, l, fsapi.Command{Operation: fsapi.Create, Parent: l.service.FrontendInfo().Root, Name: name, Mode: 0o600, Flags: fsapi.OpenFlags{Access: fsapi.ReadWrite, Create: true, Exclusive: true}}).Handle
-		send(t, l, fsapi.Command{Operation: fsapi.Write, Handle: h, Data: data})
-		send(t, l, fsapi.Command{Operation: fsapi.Release, Handle: h})
-	}
+	putTailFiles(t, l, 0, n)
 	if err = l.close(); err != nil {
 		t.Fatal(err)
 	}
@@ -48,15 +42,7 @@ func requireTailFiles(t *testing.T, c Config, n int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := range n {
-		name, data := tailFile(i)
-		o := send(t, l, fsapi.Command{Operation: fsapi.Lookup, Parent: l.service.FrontendInfo().Root, Name: name})
-		h := send(t, l, fsapi.Command{Operation: fsapi.Open, Object: o.Attr.Object, Flags: fsapi.OpenFlags{Access: fsapi.ReadOnly}}).Handle
-		if got := send(t, l, fsapi.Command{Operation: fsapi.Read, Handle: h, Size: 1 << 16}); !bytes.Equal(got.Data, data) {
-			t.Fatalf("%s: %d bytes", name, len(got.Data))
-		}
-		send(t, l, fsapi.Command{Operation: fsapi.Release, Handle: h})
-	}
+	checkTailFiles(t, l, n)
 	if err = l.close(); err != nil {
 		t.Fatal(err)
 	}
@@ -77,18 +63,23 @@ func openSegment(t *testing.T, c Config) (string, []byte) {
 }
 
 // halfFrame appends, synced, the first half of a frame as the owner would have
-// written it next: the largest frame that is there with the next sequence.
-func halfFrame(t *testing.T, c Config) {
+// written it next: with the next sequence, the largest frame that is there and still
+// has room in a segment of maximum bytes. The OPEN is none that comes next.
+func halfFrame(t *testing.T, c Config, maximum int) {
 	t.Helper()
 	name, raw := openSegment(t, c)
 	var largest []byte
 	var sequence uint64
+	const seal = 228 // the segment keeps room for it
 	for rest := raw; len(rest) > 0; {
 		n := binary.BigEndian.Uint32(rest[20:])
-		if sequence = binary.BigEndian.Uint64(rest[88:]); n > uint32(len(largest)) {
+		if sequence = binary.BigEndian.Uint64(rest[88:]); n > uint32(len(largest)) && len(rest) != len(raw) && len(raw)+int(n)+seal <= maximum {
 			largest = bytes.Clone(rest[:n])
 		}
 		rest = rest[n:]
+	}
+	if largest == nil {
+		t.Fatal("no frame fits behind the last one")
 	}
 	binary.BigEndian.PutUint64(largest[88:], sequence+1)
 	appendTo(t, name, largest[:len(largest)/2])
@@ -114,7 +105,7 @@ func tornVolume(t *testing.T) (Config, string) {
 		t.Fatal(err)
 	}
 	writeTailFiles(t, c, 3)
-	halfFrame(t, c)
+	halfFrame(t, c, 1<<20)
 	return c, name
 }
 
@@ -151,7 +142,7 @@ var tailVariables = []struct {
 	{regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`), "UUID"},
 	{regexp.MustCompile(`[0-9a-f]{64}`), "SHA256"},
 	{regexp.MustCompile(`\b(s|e)?[0-9]{20}\b`), "${1}N"},
-	{regexp.MustCompile(`\b(frame|bytes of frame|checkpoint) [0-9]+`), "$1 N"},
+	{regexp.MustCompile(`\b(frame|bytes of frame|checkpoint|floor) [0-9]+`), "$1 N"},
 	{regexp.MustCompile(`\b[0-9]+ bytes`), "N bytes"},
 	{regexp.MustCompile(`from [0-9]+ to`), "from N to"},
 	{regexp.MustCompile(` at [0-9]+ of [0-9]+;`), " at N of N;"},
@@ -217,8 +208,8 @@ func TestRepairTailCommand(t *testing.T) {
 	requireTailFiles(t, c, 3)
 }
 
-// TestRepairTailCommandRefuses: C1, C2 and C7 as only the command can meet
-// them, and the wording of C5 and C10.
+// TestRepairTailCommandRefuses: C1 as only the command can meet it, and the
+// wording of C5 and C10. C7: TestRepairTailKeptStoreRefuses.
 func TestRepairTailCommandRefuses(t *testing.T) {
 	c, config := tornVolume(t)
 	name, before := openSegment(t, c)
@@ -248,14 +239,6 @@ func TestRepairTailCommandRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused(10, strings.Repeat("0", 64))
-	pointer := filepath.Join(c.VolumeDir, "workspaces", "REUSE")
-	if err = os.WriteFile(pointer, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	refused(7, digest)
-	if err = os.Remove(pointer); err != nil {
-		t.Fatal(err)
-	}
 	reg, ctl := failpoint.NewForTesting()
 	if _, err = ctl.Enable(failpoint.RepairEvidenceWritten, failpoint.Rule{Action: failpoint.ReturnError, Err: errors.New("no space left on device")}); err != nil {
 		t.Fatal(err)
