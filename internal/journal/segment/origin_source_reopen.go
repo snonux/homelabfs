@@ -29,10 +29,14 @@ func (s *OriginSource) Reopen(ctx context.Context) error {
 		s.err = err
 		return err
 	}
+	freed := fresh.sealFiles() < s.sealFiles()
 	s.first, s.base = fresh.first, fresh.base
 	s.anchors, s.lower, s.sealed = fresh.anchors, fresh.lower, fresh.sealed
-	s.partial, s.openHash = fresh.partial, fresh.openHash
+	s.partial, s.openHash, s.ghosts = fresh.partial, fresh.openHash, 0 // the open synced the directory
 	s.forgetReleased()
+	if freed {
+		s.renewCheckpointRoom()
+	}
 	return nil
 }
 

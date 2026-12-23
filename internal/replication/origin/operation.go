@@ -117,16 +117,24 @@ func (o *Origin) place(ctx context.Context, id record.UUID, payload any, encoded
 // room returns segment.ErrNoRoom when the stream says that it would refuse
 // frame unwritten.
 func (o *Origin) room(frame []byte) error {
-	var stream any = o.cfg.Source
-	if o.cfg.Shared != nil {
-		stream = o.cfg.Shared
-	}
-	if a, ok := stream.(interface{ Admits([]byte) error }); ok {
+	if a := o.admitter(); a != nil {
 		if err := a.Admits(frame); errors.Is(err, segment.ErrNoRoom) {
 			return err
 		}
 	}
 	return nil // Append decides about everything else
+}
+
+type admitter interface{ Admits(frame []byte) error }
+
+// admitter is this origin's stream when it can answer room, else nil.
+func (o *Origin) admitter() admitter {
+	var stream any = o.cfg.Source
+	if o.cfg.Shared != nil {
+		stream = o.cfg.Shared
+	}
+	a, _ := stream.(admitter)
+	return a
 }
 
 // unwritten is the error for a frame that place did not write.

@@ -322,6 +322,9 @@ sequence 1) and counts for the owed-tail and budget rules like any other.
   so r can ask for sequence 1, and one re-assertion per new launch after re-
   verification. Ingesting only checkpoint frames never triggers a checkpoint.
   r may batch: at most one checkpoint per s per interval that R15 configures.
+  One more exception holds only on an own stream that is trimmed (tasks ib5,
+  qb5): r writes the same claim again when its frame would hold back the trim
+  ([rules](../Checkpoints-W3-cleanup.md#room-for-receiver-checkpoints)).
 - **Liveness of deferred checkpoints.** A checkpoint is pending for s once r's
   verified copy has advanced past the last checkpoint's `Through` over a frame
   that is not a checkpoint (or a `Durable=0` or per-launch checkpoint is due). A
@@ -353,7 +356,8 @@ sequence 1) and counts for the owed-tail and budget rules like any other.
   CHECKPOINT_BLOCKED, charged to `CatchUp` like any other lag. The block lasts
   until a new own-stream instance exists (R13 rollover); each new instance gets
   a fresh budget. An `8r3` release reclaims only closed segments, so it cannot
-  lower the open instance's checkpoint count.
+  lower the open instance's checkpoint count. On an own stream that is trimmed,
+  a checkpoint that a trim waits for is written over the budget (same rules).
   **Property.** In every own-stream instance, frames other than checkpoints
   (`OriginOpen`/`OriginSeal`, fragments, choices, results, barriers, A's grants
   and selections, M's acceptances) can always use at least cap - X = 3584

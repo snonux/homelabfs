@@ -241,8 +241,10 @@ interval unless blocked. In each instance of r's own stream, checkpoints use at
 most X = 512 frames and Y = 8 MiB, one eighth of the 4096-frame / 64 MiB cap. A
 checkpoint over that budget is refused (lag cause CHECKPOINT_BLOCKED) until a
 new own-stream instance exists (R13 rollover); `8r3` release reclaims only
-closed segments and does not lower an open instance's checkpoint count. So in every instance
-frames other than checkpoints can always use at least 3584 frames and 56 MiB,
+closed segments and does not lower an open instance's checkpoint count. On an
+own stream that is trimmed, a checkpoint may be written again or over the budget
+([rules](../Checkpoints-W3-cleanup.md#room-for-receiver-checkpoints)). Apart
+from that, in every instance frames other than checkpoints can always use at least 3584 frames and 56 MiB,
 and are refused only at the hard cap.
 
 ## Release, anchor, policy and staging (RC05 addendum)

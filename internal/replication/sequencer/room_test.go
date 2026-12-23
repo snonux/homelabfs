@@ -3,6 +3,7 @@ package sequencer_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -101,6 +102,36 @@ func TestMachineWaitsForRoom(t *testing.T) {
 	if err := f.machine.Protect(t.Context(), o.protect()); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A torn append is no full stream: Admits names the gate, also when there is no
+// room, and the Machine stops with it instead of waiting for a trim that can
+// never help (review ib5 round 2, N1).
+func TestTornStreamIsNotFull(t *testing.T) {
+	for _, full := range []bool{false, true} {
+		f := newFixture(t)
+		source := &tornSource{fullSource: fullSource{full: full}}
+		f.shared = newAllocator(t, f, source)
+		f.rebuildMachine(f.shared)
+		ref, raw := f.encode(f.stream(launchA.Node), launchA, 1, uid(99), record.OriginOpen{Segment: uid(98), MaximumBytes: 1 << 20})
+		if err := f.shared.Install(t.Context(), ref, raw); !errors.Is(err, sequencer.ErrStreamGated) {
+			t.Fatalf("install: %v", err)
+		}
+		if err := f.shared.Admits(raw); !errors.Is(err, sequencer.ErrStreamGated) || errors.Is(err, segment.ErrNoRoom) {
+			t.Fatalf("full %v: admits: %v", full, err)
+		}
+		f.submit(launchO1, 1, fsapi.Command{Operation: fsapi.Truncate, Object: file, Size: 3})
+		if e, err := f.machine.Step(t.Context()); !errors.Is(err, sequencer.ErrPoisoned) || !strings.Contains(err.Error(), "uncertain sync at position 1") {
+			t.Fatalf("full %v: %+v %v", full, e, err)
+		}
+	}
+}
+
+// tornSource fails every append after it may have written.
+type tornSource struct{ fullSource }
+
+func (s *tornSource) Append(context.Context, []byte) (record.NormalRef, error) {
+	return record.NormalRef{}, errors.New("torn")
 }
 
 // blindSource cannot say beforehand that it is full.
