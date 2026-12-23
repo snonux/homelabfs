@@ -26,7 +26,8 @@ import (
 //     generation holds (known limit D45-1);
 //   - the pins counted equal the pins held and the active pins in the store;
 //   - the reclaim owed for an orphan is not smaller than the one it needs;
-//   - a reader that may go without a pin is never refused, and no release is.
+//   - a reader that may go without a pin is never refused, and no release is;
+//   - whoever opened for writing has a pin.
 //
 // After a kill no handle of the old generation answers, and a file that only
 // readers without a pin had open, and that has no name, is gone.
@@ -379,6 +380,9 @@ func (m *readerModel) open(access fsapi.AccessMode) {
 		return
 	}
 	m.took(f, c.Unpinned, pins)
+	if access != fsapi.ReadOnly && m.service.lifetimes[f.id].unpinned {
+		m.fail("a writer has no pin")
+	}
 	f.handles++
 	m.handles = append(m.handles, readerHandle{res.Handle, f, access != fsapi.ReadOnly})
 }

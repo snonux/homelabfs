@@ -123,9 +123,10 @@ the service gives the reference without a pin, room or not.
   read without one pins it first, and that pin covers all references until the
   last one ends. A crash can so still leave a pinned orphan (D45-1), but none
   that was only read.
-- **The count in memory is then the only guard of what is read, on every
-  volume.** It is the guard within a generation today as well: `reapOne` skips
-  every object that has a lifetime, before it looks at pins.
+- **What is read is then guarded in memory alone, on every volume.** That is the
+  guard within a generation today as well: `reapOne` skips every object that has
+  a lifetime, before it looks at pins. The reclaim policy also asks the front
+  end which objects it holds (`Server.Holds`), as before.
 - `Limits.Pins` no longer bounds readers. `Limits.Lookups`, `Limits.Handles`
   and the front end's own 1,024 references and 256 open handles do.
 - It can be turned on and off at any start: the journal only holds fewer pins.
