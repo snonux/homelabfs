@@ -9,7 +9,8 @@ import (
 )
 
 // Load reads the cut rounds of one window's evidence: DIR/cut-NN with
-// round.json, acks.json, cut.json and verify.json. A file that is missing is a
+// round.json, acks.json, cut.json, verify.json and, for the last round, left.json
+// (the result of the volume that no later round opens). A file that is missing is a
 // step that did not finish, which the judge has to know; a file that cannot
 // be read is an error.
 func Load(dir string) ([]RoundEvidence, error) {
@@ -39,6 +40,12 @@ func Load(dir string) ([]RoundEvidence, error) {
 		if _, err := loadFile(d, "verify.json", &e.Results); err != nil {
 			return nil, err
 		}
+		var left Result
+		if ok, err := loadFile(d, "left.json", &left); err != nil {
+			return nil, err
+		} else if ok {
+			e.Results = append(e.Results, left)
+		}
 		// Nothing was cut and nothing verified: the round never began.
 		if e.Acks != nil && !e.Acks.CutAsked && e.Cut == nil && e.Results == nil {
 			continue
@@ -59,7 +66,7 @@ func loadFile(dir, name string, v any) (bool, error) {
 // JudgeAll judges the evidence of one or more windows. The flush and full
 // verdicts come from all of them too; a part that no window has is
 // inconclusive. The last verdict is the one on everything.
-func JudgeAll(dirs []string, trim bool) ([]Verdict, error) {
+func JudgeAll(dirs []string, o Options) ([]Verdict, error) {
 	var rounds []RoundEvidence
 	var attempts []FullAttempt
 	flush := JudgeFlush(FlushEvidence{})
@@ -90,7 +97,7 @@ func JudgeAll(dirs []string, trim bool) ([]Verdict, error) {
 			flush = v
 		}
 	}
-	out := JudgeCuts(rounds, trim)
+	out := JudgeCuts(rounds, o)
 	all := out[len(out)-1]
 	out = append(out[:len(out)-1], flush, JudgeFull(attempts))
 	for _, v := range out[len(out)-2:] {

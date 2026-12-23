@@ -7,6 +7,8 @@
 #
 #   facts                      read-only: what the test needs on f3, and how the
 #                              guest's disk is attached; exit 1 on any BAD
+#   space GIB                  read-only: exit 1 if the guest's disk has less
+#                              room to grow on f3 (its quota counts too)
 #   cut PID START [apply]      power hfs-test0 off without a word to it, only if
 #                              PID is its exact bhyve of that start. Dry run
 #                              unless the last argument is "apply"
@@ -24,7 +26,7 @@ export PATH
 P=
 GUEST=hfs-test0
 LAB=$P/zroot/bhyve/homelabfs-lab
-MINFREE=20 # GiB on f3's pool: the images grow by what the test writes
+MINFREE=35 # GiB for the guest's disk: 12 rounds, j0 and the snapshots that keep it all
 BAD=0
 
 refuse() {
@@ -38,18 +40,26 @@ bad() {
 }
 match() { printf '%s\n' "$1" | grep -Eqx -- "$2"; }
 
+# room GIB: what is free for the guest's disk, with the quota above it.
+room() {
+	ds=$(zfs list -H -o name "$LAB/$GUEST/disk1.img") || refuse "no dataset for the guest's disk"
+	free=$(zfs get -Hp -o value available "$ds")
+	match "$free" '[0-9]{1,18}' || refuse "free space: $free"
+	if [ "$free" -ge $(($1 * 1073741824)) ]; then ok "$free bytes free"; else bad "$free bytes free, want $1 GiB"; fi
+}
+space() {
+	match "$1" '[1-9][0-9]?' || refuse 'GiB'
+	room "$1"
+}
+
 facts() {
 	missing=
 	for c in awk grep kdump ktrace mktemp procstat ps rm sleep timeout vm zfs; do
 		command -v "$c" >/dev/null || missing="$missing $c"
 	done
 	if [ -z "$missing" ]; then ok 'commands'; else bad "commands missing:$missing"; fi
-	img=$LAB/$GUEST/disk1.img
-	ds=$(zfs list -H -o name "$img") || refuse "no dataset for $img"
+	room "$MINFREE"
 	echo "disk1.img is on $ds, sync $(zfs get -H -o value sync "$ds"), recordsize $(zfs get -H -o value recordsize "$ds")"
-	free=$(zfs get -Hp -o value available "$ds")
-	match "$free" '[0-9]{1,18}' || refuse "free space: $free"
-	if [ "$free" -ge $((MINFREE * 1073741824)) ]; then ok "$free bytes free"; else bad "$free bytes free, want $MINFREE GiB"; fi
 	# disk1_opts such as "nocache", "direct" or "sync" change what a flush does.
 	grep -E '^disk[01]_' "$LAB/$GUEST/$GUEST.conf" | sed 's/^/config: /'
 }
@@ -96,7 +106,7 @@ main() {
 	action=${1-}
 	[ $# = 0 ] || shift
 	case "$action $#" in
-	'facts 0' | 'cut 2' | 'syncs 3') ;;
+	'facts 0' | 'space 1' | 'cut 2' | 'syncs 3') ;;
 	'cut 3')
 		[ "$3" = apply ] || refuse "last argument: $3"
 		APPLY=1

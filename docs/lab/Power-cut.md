@@ -46,9 +46,15 @@ cost per key and freeing under snapshots (5.3).
 - f2's received sink is never contacted; iormesh is only looked at.
 - Nothing is installed on f3: its script runs from standard input. No key is
   made or copied.
-- The lock, `finish`, exit codes and Rocky's stop and start are those of
-  [`fence-window.sh`](Fence-exercise-sheet.md), sourced unchanged. The lock
-  file is shared, so the two drivers exclude each other.
+- The lock, `finish`, exit codes, Rocky's stop and start, and the question
+  which run owes a finish are those of [`fence-window.sh`](Fence-exercise-sheet.md),
+  sourced unchanged (the lock and the debts: `fence-owed.sh`). The lock file is
+  shared, so the two drivers exclude each other.
+- **Replication from f3 to f2 goes on during the run.** It sends what the test
+  writes, up to about 30 GiB, and both sides keep it for up to 14 days. **Look at
+  f2's free space by hand before the run**; no script here asks f2. The transfers
+  also disturb the times of `j0` and `bench`. Section 6 says what a transfer at
+  the end does.
 
 Defaults chosen, for the reviewer:
 
@@ -58,12 +64,13 @@ Defaults chosen, for the reviewer:
 | Last new case | 90 min after Rocky's stop | bounds Rocky's downtime; a second run can add rounds |
 | Waits of one round | 4 min until the jobs are ready, then 1 min for the held ones, 2 min for the cut | the recorder ends by itself |
 | One step in the guest | 15 min | |
-| Dataset quota | 11 GiB of the 16 GiB disk | the pool never runs full |
-| Free space on f3 | at least 20 GiB | the images grow |
+| Dataset quota | 11 GiB of the 16 GiB disk | the pool never runs full. A stream ends at 128 MiB, so that 12 rounds fit; a round that meets the quota has an error in its log and does not count |
+| Free space on f3 | at least 35 GiB in `facts`; before each case 5 GiB, before `j0` 15 GiB | the images grow, and the snapshots every 10 minutes keep what was written over. The guest's own quota of 40 GiB counts too |
 | Volumes | record size 16K for payload and index, default for the journal | the design's D9 |
 | Segments and interval | 64 KiB and 16 KiB | a few hundred commands rotate and commit many times |
-| Order | `flush`, cuts, `j0`, `bench`, `full` | the gate first; `full` needs gc5 and a FAIL ends the window |
-| Trim | only with `--trim` | opt-in, as asked |
+| Order | `flush`, cuts, `left`, `j0`, `bench`, `full` | the gate first; `full` needs gc5 and a FAIL ends the window |
+| Trim | only with `--trim` | opt-in, as asked; it brings the pace and pointer jobs along, and a build without ub5 is refused before Rocky stops |
+| Undo | only with `--undo` | opt-in; needs gc5. A build without it cannot be told beforehand: the case is then INCONCLUSIVE and says why |
 | First FAIL | no further case, go to `finish` | nothing writes over the evidence |
 
 **The guest's own system disk has UFS and is cut too.** The driver syncs after
@@ -82,19 +89,24 @@ One round runs these jobs at once, each with its own files:
 | `plain`, `reuse` | write | writes on, without and with Reuse |
 | `commit` | checkpoint | stops at `flushed`, `pages`, `meta` or `reread` of a commit, by round |
 | `rotate` | rotation | stops before the rename, before or after the creation of a segment, by round |
-| `left` | start | writes on; nobody opens it after this cut |
+| `left` | start | writes on; this round does not open it after its cut |
 | `start` | start | starts the `left` volume of the round before and stops at `index opened`, `redo write`, `redo committed` or `serving`, by round |
-| `trim` | trim | only with `--trim`: stops at one of five points of the trim |
+| `trim` | trim | with `--trim`: stops at one of five points of the trim |
+| `pace` | pace | with `--trim`: stops in a pace step (ub5): in the closing of the segment (before its rename, after the next one's creation), at the step's cut, or in the trim after it, by round. The segments are 8 MiB, so nothing but a step closes one |
+| `pointer` | pointer | with `--trim`: writes 450 commands without Trim, stops cleanly, starts with Trim, and stops when the workspace is ready but `workspaces/REUSE` does not name it yet (dc5). Every second round has a kept index. Unlinked files stay as orphans, so that this start has something to commit |
+| `undo` | undo | with `--undo`: its journal dataset (48 MiB quota) runs full inside a write; stops before the undo of that write, after its truncate or after its sync, by round (gc5). After the restart the quota is raised before the volume is opened |
 | `tear4k`, `tear66k`, `tear1m` | tear | four streams each: append a frame, fsync, acknowledge |
 | `control` | control | the same without fsync: a real cut must hurt it |
 
 1. The guest makes the volumes and syncs.
 2. The writer sends every acknowledgement over ssh to the recorder on the
-   workstation. The recorder writes and syncs its log, and only then answers.
-   **A write counts as acknowledged once it is in that log.** A volume may be at
-   most 8 operations ahead of it.
-3. When every job has its least number of acknowledgements and the held ones
-   stand at their point, the recorder asks for the cut.
+   workstation. The recorder writes and syncs its log, and only then answers;
+   one sync may cover several lines that have arrived. **A write counts as
+   acknowledged once it is in that log.** A volume may be at most 8 operations
+   ahead of it.
+3. When every job has its least number of acknowledgements, the points are
+   armed. When the held jobs stand there, the streams start to write, and 0.2 s
+   later the recorder asks for the cut.
 4. f3 powers the guest off. The guest starts again.
 5. A snapshot of the volumes is taken before anything opens them. Then each
    volume is started and compared, by an independent model, with the state after
@@ -102,9 +114,17 @@ One round runs these jobs at once, each with its own files:
    takes 20 further commands, stops, and starts again.
 6. The evidence so far is judged. A loss ends the window.
 
+**The last round's `left` volume** has no next round. The case `left` opens and
+compares it after the last cut, without a further cut. If the window ends early
+and the guest still runs, that is done as well, except after a loss.
+
 If half a frame refuses the start, a copy is cut at the last whole frame and
 checked the same way: nothing acknowledged may be missing. Such a start is
 counted for 9c5 and is no FAIL here.
+
+The pointer's own write (temporary file, fsync, rename) has no point inside, and
+a power-off from f3 cannot hit it on purpose. The point before it is the one that
+leaves the volume without a name for its new workspace.
 
 ### 3.2 The other cases
 
@@ -145,15 +165,31 @@ a loss in it is still a FAIL.
 | rotation | 6 | 1 at each of 3 points |
 | start | 6 | 1 at each of 4 points |
 | tear | 96 streams | 24 of each frame size |
-| trim (opt-in) | 8 | 1 at each of 5 points |
+| trim (`--trim`) | 8 | 1 at each of 5 points |
+| pace (`--trim`) | 8 | 1 at each of 4 points |
+| pointer (`--trim`) | 8 | |
+| undo (`--undo`) | 6 | 1 at each of 3 points |
+
+One job of an opt-in group in the evidence asks for the counts of its whole
+group.
+
+**Every volume and every stream that was cut is opened and judged, or the run is
+INCONCLUSIVE at best and names it.** For a `left` volume that means the `start`
+job of a later round of the same run, or the case `left`
+(`TestEveryCutVolumeIsJudged`).
 
 - **FAIL:** a volume does not open, or its state is not one of the allowed ones,
   or a synced stream has fewer whole frames than were acknowledged. One is
-  enough, in any round.
+  enough, in any round. **A `start` or `pointer` job that is refused under the
+  recorder counts as well**, also if a later start opens the volume.
+- **Half a frame** at the journal's end is no FAIL, wherever a start meets it: it
+  is counted for 9c5 (3.1).
 - **INCONCLUSIVE:** no FAIL, but fewer than 8 rounds count, or samples are
   missing, or a result is missing after a cut, or fewer than a quarter of the
   kept stores were really reused. (A start rebuilds if a block was rewritten
-  after the last checkpoint. That is allowed, but it does not test Reuse.)
+  after the last checkpoint. That is allowed, but it does not test Reuse, and a
+  `start` job that rebuilds never stands at its point. If a point is missing for
+  that, a second run adds rounds.)
 - **PASS:** everything else.
 - `flush`: PASS with at least 200 syncs for 200 appends and at most 20 in the
   control; FAIL below 20 syncs; INCONCLUSIVE between, or with a noisy control.
@@ -188,7 +224,10 @@ $W judge  docs/lab/results/YYYYMMDD-power-cut-r1
   choose the rounds. A new run needs a new run number; `judge` takes several
   evidence folders and judges their rounds together. The first round of a run
   has no `start` job.
-- `--trim` adds the trim job. It is a run of its own, after a PASS without it.
+- `--trim` adds the trim, pace and pointer jobs, `--undo` the undo job. Each is
+  a run of its own, after a PASS without them. Give `judge` the same options, and
+  both evidence folders: the longer rounds of `--trim` rebuild more often, so that
+  a point of `start` may be missing there (2 of 4 rehearsals).
 - Exit codes: 0 passed, 1 STOP, 2 refused, 3 dry run. `judge`: 0 PASS, 1 FAIL,
   4 INCONCLUSIVE, 2 error.
 
@@ -198,16 +237,31 @@ full name and only after `zfs list -r` of it has been read.
 
 ## 6. If something stops
 
-- **Is Rocky down?** Every refusal of this driver lists `OWES FINISH RUN (DIR)`
-  for each run whose window began and whose `finish` has not passed. Then:
-  `$W finish --run RUN --apply`, with `--evidence DIR` if it is not the usual
-  folder. It can be repeated. No other run starts before that.
+- **Is Rocky down?** `$W owed` and every refusal of this driver print
+  `OWES FINISH RUN` for each run, of this driver or the fence driver, whose window
+  began and whose `finish` has not passed, with the command where the folder is
+  there. No other run starts before that. What each line means and what to do is
+  the table in 5.1 of the [fence run-sheet](Fence-exercise-sheet.md); it holds for
+  this driver too, with `power-cut` in the names.
+- **The evidence folder is gone or its `state` is empty:** the run still owes; the
+  lock file `~/.hfs-fence.lock` names it. Bring the folder back (branch switch,
+  `git stash pop`), then `finish`.
+- **A debt that `finish` cannot end**, with Rocky up and healthy:
+  `$W finish --run RUN --close-by-hand 'REASON' --apply`. The reason becomes
+  public.
+- **Replication is busy at the end.** Rocky is never started beside a transfer.
+  `finish` waits about 10 minutes for it and then stops: `STOP: replication
+  busy`, **with Rocky down**. That is likely after `j0`,
+  which writes about 12 GiB. Look at `zrepl status` on f3; when the transfer is
+  done, repeat `finish --apply`.
 - An interrupted driver (Ctrl-C, TERM, HUP) goes to `finish` by itself. After a
   crash of the workstation nothing does: see above.
 - If the guest does not stop gracefully in `finish`, Rocky stays down, as in the
   [fence run-sheet](Fence-exercise-sheet.md) section 5. It is not cut then: a
   cut belongs to a round only.
 - A round that never came to its cut is a STOP; nothing was cut.
+- If the answer to the cut is lost, the guest decides: if it is gone within 60 s
+  the round goes on as a cut, else it is a STOP.
 - The window also ends, with the evidence kept, if the guest does not boot, a
   dataset is not mounted after the restart, or the evidence cannot be judged.
 
@@ -217,37 +271,51 @@ full name and only after `zfs list -r` of it has been read.
 `facts/`, `driver.log`, `state`, `journal`, `verdict.txt`, and for each case:
 
 - `cut-NN/`: `round.json` (plan), `acks.log` and `acks.json` (what the recorder
-  logged), `cut.json` (which process, when, both boots), `verify.json`;
+  logged), `cut.json` (which process, when, both boots), `verify.json`, and in
+  the last round `left.json`;
 - `flush/`: both traces, reduced to the syncs, and `flush.json`;
 - `full/attempt-K.json`; `j0/64.json`, `j0/1024.json`; `bench/bench.txt`.
 
 All data is synthetic. The two binaries are in `$HOME/hfs-RUN`, not here.
 
+The folder becomes public. The driver writes `~` for the home directory and names
+neither the local user nor the workstation, but an error of another program may.
+Before the commit, in the folder: `grep -rnF -e "$HOME/" -e "$(uname -n)" .` must
+print nothing.
+
 ## 8. Rehearsal without the lab
 
-| Test | What | Result on 2026-12-23 |
+"With ub5 and gc5" is a throwaway merge of both branches with this one.
+
+| What | How | Result |
 |---|---|---|
-| `TestKillKeepsEveryAcknowledgement` (always) | the same rounds with `kill -9` | every volume whole; the judge says INCONCLUSIVE, because a kill does not hurt the control |
-| `HFS_POWERCUT_LOOP=1 go test -run LoopCut ./internal/powercut` (root) | ext4 on a loop device whose backing store is cut, 12 rounds, with trim | all six cases PASS with the exception below, 12 of 12 rounds count |
-| `HFS_POWERCUT_LOOP=1 go test -run FillTmpfs ./internal/powercut` (root) | a full tmpfs instead of a quota | without gc5 FAIL (half a frame); with gc5 merged it opens with all 348 commands |
-| `tools/lab/test_power_cut.py` | the three scripts against fake hosts with the real tool | whole run, dry runs, refusals, interrupt, loss, guest that stays away |
+| Kill (`go test ./internal/powercut`) | the writer in its own process, SIGKILL as the cut, 4 rounds | nothing acknowledged is missing, here and with ub5 and gc5; pace and pointer held in every round there |
+| Kill in the undo (`HFS_POWERCUT_LOOP=1`, `TestKillInUndo`) | a small tmpfs runs full, 6 rounds, 2 at each point | with ub5 and gc5: held 6 of 6, nothing missing. Without gc5: the point is never reached, half a frame stays, INCONCLUSIVE |
+| Power (`HFS_POWERCUT_LOOP=1`, `TestLoopCut`) | ext4 on a loop device on tmpfs, device cut off by a forced shutdown, 12 rounds in 2 chains, `--trim` jobs included | here: every case PASS but pace and pointer, which this build cannot hold. With ub5 and gc5: 4 runs, trim, pace and pointer PASS in each; 1 run PASS in all, 2 INCONCLUSIVE for `start` (a point without a round that counts), 1 for `tear` (before the streams waited for the held jobs) |
+| Full journal (`TestFillTmpfs`) | tmpfs runs full | without gc5 half a frame stays, which is the FAIL of `full`; with gc5 it opens with all 348 commands |
+| Driver (`test_power_cut.py`) | the real scripts and binary, fake f3, guest and Rocky | whole run, last volume, early end, lost answer, busy replication, gone folder, closed debt |
 
 The loop test is ext4, not ZFS, and does not cut inside a write: it had no torn
-stream, so it says nothing about 9c5. **Its PASS has one exception that the lab
-does not have:** in each of two runs 1 or 2 of 70 volumes ended in zeros after the
-last synced byte and refused to start, with nothing acknowledged missing. The 9c5
-design knows this and does not expect it on ZFS. The rehearsal alone counts it as
-half a frame; in the lab it is a FAIL, and the verdict names the zeros.
+stream, so it says nothing about 9c5.
+
+**Its PASS excuses a fault of ours, not one of ext4.** After a cut, ext4 may leave
+zeros behind the last synced byte of a file. A volume with nothing lost then does
+not start. In each run that happened to a few of the volumes. The rehearsal alone
+counts it as half a frame, and only if a copy without the zeros has everything
+acknowledged. In the lab it is a FAIL, and the verdict names the zeros; the 9c5
+design does not expect such ends on ZFS. **Whoever puts a volume on ext4 will meet
+it: the repair is part of task 9c5.**
 
 ## 9. Open before the run
 
-1. The fence driver is not merged yet. Its review point U1 (a wrong run number
-   hides the run that owes Rocky) is met **here** by section 6; in
-   `fence-window.sh` itself it is open. If that file changes, run
-   `test_power_cut.py` again: this driver replaces some of its functions.
+1. The fence driver is not merged yet. If `fence-window.sh` or `fence-owed.sh`
+   changes, run `test_power_cut.py` again: this driver wraps some of its
+   functions.
 2. gc5 is not merged. Before that, run with `--only-cuts` or expect the FAIL of
-   `full`, which comes last.
+   `full`, which comes last, and leave `--undo` out. ub5 is not merged: `--trim`
+   is refused until then.
 3. Only f3 and the guest can answer: whether `ktrace` may attach to bhyve, how
    its virtio threads name the sync call (the first trace line is kept), the
-   columns of `iostat -Ixd` in the guest, how long one round takes, and whether
-   a held start reaches `redo write` often enough.
+   columns of `iostat -Ixd` in the guest, how long one round takes, whether
+   a held start reaches `redo write` often enough, and whether the 1 MiB streams
+   (128 MiB each) are still writing when the power goes.

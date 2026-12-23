@@ -33,7 +33,15 @@ type need struct {
 	each    int
 }
 
-func needs(trim bool) []need {
+// needs lists the cases that are asked for. A job of an opt-in group in the
+// evidence asks for its whole group.
+func needs(o Options, rounds []RoundEvidence) []need {
+	for _, e := range rounds {
+		for _, j := range e.Round.Jobs {
+			o.Trim = o.Trim || j.Trim
+			o.Undo = o.Undo || j.Case == CaseUndo
+		}
+	}
 	n := []need{
 		{CaseWrite, 16, nil, 0},
 		{CaseCheckpoint, 8, checkpointPoints, 1},
@@ -41,8 +49,11 @@ func needs(trim bool) []need {
 		{CaseStart, 6, startPoints, 1},
 		{CaseTear, 96, []string{"tear4k", "tear66k", "tear1m"}, 24},
 	}
-	if trim {
-		n = append(n, need{CaseTrim, 8, trimPoints, 1})
+	if o.Trim {
+		n = append(n, need{CaseTrim, 8, trimPoints, 1}, need{CasePace, 8, pacePoints, 1}, need{CasePointer, 8, pointerPoints, 8})
+	}
+	if o.Undo {
+		n = append(n, need{CaseUndo, 6, undoPoints, 1})
 	}
 	return n
 }
@@ -67,15 +78,45 @@ type judge struct {
 	order          []string
 	volumes, tails int
 	tailNotes      []string
+	left           map[string]*left
+}
+
+// left is a volume that its own round does not open: how many acknowledgements
+// it had at its cut (-1: no log), and the last round that starts it.
+type left struct{ acked, opener int }
+
+// leftKey names a left volume and its opener's: a run never reuses a directory.
+func leftKey(e RoundEvidence, job Job) string { return e.Round.Run + " " + job.Dir }
+
+// findLeft pairs the left volumes with their openers, in any order of rounds.
+func findLeft(rounds []RoundEvidence) map[string]*left {
+	m := map[string]*left{}
+	of := func(k string) *left {
+		if m[k] == nil {
+			m[k] = &left{acked: -1}
+		}
+		return m[k]
+	}
+	for _, e := range rounds {
+		for _, job := range e.Round.Jobs {
+			if job.Left && e.Acks != nil {
+				of(leftKey(e, job)).acked = e.Acks.Count[job.Name]
+			}
+			if job.Resume {
+				l := of(leftKey(e, job))
+				l.opener = max(l.opener, e.Round.Number)
+			}
+		}
+	}
+	return m
 }
 
 // JudgeCuts judges the cut rounds: one verdict per case, the count of torn
 // tails and the verdict on all. A loss fails in every round, also in one that
 // counts for nothing else. Rounds of several windows may be judged together.
-func JudgeCuts(rounds []RoundEvidence, trim bool) []Verdict {
-	j := &judge{cases: map[string]*tally{}, frames: map[string]int{}, torn: map[string]int{}}
+func JudgeCuts(rounds []RoundEvidence, o Options) []Verdict {
+	j := &judge{cases: map[string]*tally{}, frames: map[string]int{}, torn: map[string]int{}, left: findLeft(rounds)}
 	for _, e := range rounds {
-		trim = trim || slices.ContainsFunc(e.Round.Jobs, func(x Job) bool { return x.Trim })
 		j.round(e)
 	}
 	var out []Verdict
@@ -84,7 +125,7 @@ func JudgeCuts(rounds []RoundEvidence, trim bool) []Verdict {
 		all.Verdict = Inconclusive
 	}
 	all.Why = append(all.Why, fmt.Sprintf("%d of %d rounds count, %d needed", j.valid, len(rounds), needRounds))
-	for _, n := range needs(trim) {
+	for _, n := range needs(o, rounds) {
 		v := j.verdict(n)
 		out = append(out, v)
 		if v.Verdict == Fail || v.Verdict == Inconclusive && all.Verdict == Pass {
@@ -107,6 +148,8 @@ func (j *judge) of(name string) *tally {
 }
 
 // round adds one round: its losses always, its samples only if it is fit.
+// Every volume and stream of it needs a result: its own, or for a left volume
+// that of the later round that starts it. One without is a hole.
 func (j *judge) round(e RoundEvidence) {
 	fit := true
 	if why := unfit(e); why != "" {
@@ -116,10 +159,18 @@ func (j *judge) round(e RoundEvidence) {
 		j.valid++
 	}
 	for _, job := range e.Round.Jobs {
-		if job.Left {
-			continue
+		if m := e.missed(job); job.starts() && m.Error != "" && !m.Torn {
+			// The next start may open the volume all the same: this one did not.
+			t := j.of(job.Case)
+			t.failures = append(t.failures, fmt.Sprintf("round %d %s: the start under the recorder was refused: %s", e.Round.Number, job.Name, m.Error))
 		}
 		i := slices.IndexFunc(e.Results, func(r Result) bool { return r.Job == job.Name })
+		if i < 0 && job.Left {
+			if j.left[leftKey(e, job)] == nil || j.left[leftKey(e, job)].opener <= e.Round.Number {
+				j.holes = append(j.holes, fmt.Sprintf("round %d: %s was cut and nobody opened it", e.Round.Number, job.Name))
+			}
+			continue
+		}
 		if i < 0 {
 			j.holes = append(j.holes, fmt.Sprintf("round %d has no result for %s", e.Round.Number, job.Name))
 			continue
@@ -166,9 +217,13 @@ func unfit(e RoundEvidence) string {
 
 // logged is what the recorder logged for a key. Its log decides, not the
 // number that the verifier was given; without a log the latter is all there is.
-func logged(e RoundEvidence, job Job, key string, given int) int {
+// For a volume of the round before, that round's log decides.
+func (j *judge) logged(e RoundEvidence, job Job, key string, given int) int {
 	switch {
 	case job.Resume:
+		if l := j.left[leftKey(e, job)]; l != nil && l.acked >= 0 {
+			return l.acked
+		}
 		return job.Logged
 	case e.Acks == nil:
 		return given
@@ -178,7 +233,7 @@ func logged(e RoundEvidence, job Job, key string, given int) int {
 
 func (j *judge) addVolume(e RoundEvidence, job Job, r Result, fit bool) {
 	t := j.of(job.Case)
-	want := logged(e, job, job.Name, r.Logged)
+	want := j.logged(e, job, job.Name, r.Logged)
 	at := fmt.Sprintf("round %d %s", e.Round.Number, job.Name)
 	whole := r.Outcome == OutcomeOK || r.Outcome == OutcomeTorn && r.Tail != nil
 	if !whole || r.At < want || r.At > want+Window {
@@ -196,6 +251,10 @@ func (j *judge) addVolume(e RoundEvidence, job Job, r Result, fit bool) {
 	if r.Outcome == OutcomeTorn {
 		j.tails++
 		j.tailNotes = append(j.tailNotes, fmt.Sprintf("%s: %s whole up to %d of %d bytes", at, r.Tail.File, r.Tail.At, r.Tail.Size))
+	} else if m := e.missed(job); m.Torn {
+		// Refused under the recorder, open afterwards: counted once.
+		j.tails++
+		j.tailNotes = append(j.tailNotes, at+": "+m.Error)
 	}
 	if r.Unverified > 0 {
 		t.notes = append(t.notes, fmt.Sprintf("%s: %d blocks accepted by the redo merge rule", at, r.Unverified))
@@ -203,13 +262,18 @@ func (j *judge) addVolume(e RoundEvidence, job Job, r Result, fit bool) {
 	if r.Fallback != "" {
 		t.notes = append(t.notes, fmt.Sprintf("%s: rebuilt, not reused: %s", at, r.Fallback))
 	}
-	if !fit || !e.held(job) || !job.Resume && want < job.MinAcks {
+	if e.Acks != nil && !e.held(job) {
+		t.notes = append(t.notes, fmt.Sprintf("%s: never stood at %s %s", at, job.Point, e.missed(job).Error))
+	}
+	// The last left volume was cut while it wrote, not in its start.
+	if !fit || job.Left || !e.held(job) || !job.Resume && want < job.MinAcks {
 		return
 	}
 	t.samples++
 	t.points[job.Point]++
-	// A start refused for half a frame says nothing about the kept store.
-	if job.Reuse && r.Outcome == OutcomeOK {
+	// A start refused for half a frame says nothing about the kept store, and
+	// before its REUSE pointer a new store has no name yet.
+	if job.Reuse && !job.Restart && r.Outcome == OutcomeOK {
 		t.stores++
 		if r.Reused {
 			t.reused++
@@ -230,6 +294,14 @@ func (e RoundEvidence) held(job Job) bool {
 	return ok
 }
 
+// missed is what the writer said about a job that ended before its point.
+func (e RoundEvidence) missed(job Job) Miss {
+	if e.Acks == nil {
+		return Miss{}
+	}
+	return e.Acks.Missed[job.Name]
+}
+
 func (j *judge) addFrames(e RoundEvidence, job Job, r Result, fit bool) {
 	if job.NoSync {
 		return
@@ -246,7 +318,7 @@ func (j *judge) addFrames(e RoundEvidence, job Job, r Result, fit bool) {
 			continue
 		}
 		s := r.Streams[i]
-		want := logged(e, job, key, s.Logged)
+		want := j.logged(e, job, key, s.Logged)
 		if s.Whole < want {
 			t.failures = append(t.failures, fmt.Sprintf("%s: %d whole frames, %d acknowledged", at, s.Whole, want))
 			continue

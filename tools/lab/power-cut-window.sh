@@ -4,53 +4,36 @@
 #
 #   power-cut-window.sh plan   --run RUN --bin LINUX --guest-bin FREEBSD
 #   power-cut-window.sh facts  --run RUN                  (read-only)
-#   power-cut-window.sh window --run RUN [--trim] [--first N] [--last N] [--only-cuts] [--apply]
+#   power-cut-window.sh window --run RUN [--trim] [--undo] [--first N] [--last N] [--only-cuts] [--apply]
 #   power-cut-window.sh finish --run RUN [--apply]        (repeatable)
-#   power-cut-window.sh judge  [--trim] EVIDENCE...       (offline)
+#   power-cut-window.sh finish --run RUN --close-by-hand REASON [--apply] (a debt that finish cannot end; Rocky runs)
+#   power-cut-window.sh owed                              (which run may have left Rocky down; read-only)
+#   power-cut-window.sh judge  [--trim] [--undo] EVIDENCE... (offline)
 #
 # RUN is power-cut-YYYYMMDD-rN. --evidence DIR and --private DIR replace
 # docs/lab/results/YYYYMMDD-power-cut-rN and $HOME/hfs-RUN (the two binaries).
-# Lock, log, Rocky's stop and start, the guest's start and stop and `finish`
-# are fence-window.sh's, sourced unchanged; so are the exit codes: 0 passed,
-# 1 STOP, 2 refused, 3 a dry run. judge has its own: 0 PASS, 1 FAIL, 4
-# INCONCLUSIVE.
+# Log, Rocky's stop and start, the guest's start and stop and `finish` are
+# fence-window.sh's, the lock and what a run owes fence-owed.sh's, both sourced
+# unchanged. So are the exit codes: 0 passed, 1 STOP, 2 refused, 3 a dry run.
+# judge has its own: 0 PASS, 1 FAIL, 4 INCONCLUSIVE.
 # The only VM this ever powers off hard is hfs-test0, by power-cut-host.sh.
 # shellcheck disable=SC2034 # fence-window.sh and nfs7-window.sh use them.
 # shellcheck source=tools/lab/fence-window.sh
 source "$(dirname "${BASH_SOURCE[0]}")/fence-window.sh"
 
 FENCE_TOOLS=(tools/lab/power-cut-window.sh tools/lab/power-cut-host.sh tools/lab/power-cut-guest.sh
-	tools/lab/fence-window.sh tools/lab/fence-host.sh tools/lab/nfs7-window.sh tools/lab/nfs7-rocky.sh
+	tools/lab/fence-window.sh tools/lab/fence-owed.sh tools/lab/fence-host.sh tools/lab/nfs7-window.sh tools/lab/nfs7-rocky.sh
 	tools/lab/vms.sh tools/lab/rocky-iormesh-check.sh docs/lab/f3-known_hosts docs/lab/rocky-known_hosts)
 LIMIT=${HFS_POWERCUT_LIMIT:-5400} # no new case later than this after Rocky's stop
 READY=${HFS_POWERCUT_READY:-420}  # the recorder has its own, shorter bounds
 STEP_MAX=${HFS_POWERCUT_STEP:-900} # one step in the guest
+GONE=${HFS_POWERCUT_GONE:-60}      # from the call of the cut until the guest is gone
 APPENDS=200
-GBIN='' TRIM=() FIRST=1 LAST=12 ONLYCUTS=0 RECORDER='' ROOT='' TOOL='' GPID='' GSTART=''
-OWES=$HOME/.hfs-power-cut-owes # runs of this driver that owe a finish
-
-# owing: every run whose window began and whose finish has not passed: ROCKY MAY
-# BE DOWN for each. It looks at the usual folders and at the ones noted here.
-owing() {
-	local d
-	{
-		ls -d "$REPO"/docs/lab/results/*-fence-r* "$REPO"/docs/lab/results/*-power-cut-r* 2>/dev/null
-		cat "$OWES" 2>/dev/null
-	} | sort -u | while read -r d; do
-		[ -f "$d/state" ] || continue
-		awk '$2 == "window" {w = 1} $2 == "finish" {f = $3} END {exit !(w && f != "passed")}' "$d/state" || continue
-		echo "OWES FINISH $(cat "$d/run" 2>/dev/null || echo unknown) ($d)"
-	done
-}
-# die: a refusal names the runs that owe a finish, whatever run it is about.
-die() {
-	printf 'REFUSED %s\n' "$*" >&2
-	owing >&2
-	exit 2
-}
+LASTCUT='' LOST=0 # the last round whose cut was logged; 1 once a loss was judged
+GBIN='' OPT=() FIRST=1 LAST=12 ONLYCUTS=0 RECORDER='' ROOT='' TOOL='' GPID='' GSTART=''
 
 fence_usage() {
-	sed -n '5,9p' "${BASH_SOURCE[0]}" >&2
+	sed -n '5,11p' "${BASH_SOURCE[0]}" >&2
 	owing >&2
 	exit 2
 }
@@ -60,13 +43,14 @@ fence_parse() {
 	while [ $# -gt 0 ]; do
 		case $1 in
 		--apply) APPLY=1 AF=(--apply) ;;
-		--trim) TRIM=(-trim) ;;
+		--trim | --undo) OPT+=("$1") ;;
 		--only-cuts) ONLYCUTS=1 ;;
-		--run | --bin | --guest-bin | --evidence | --private | --first | --last)
+		--run | --bin | --guest-bin | --evidence | --private | --first | --last | --close-by-hand)
 			[ $# -ge 2 ] || fence_usage
 			case $1 in
 			--run) FRUN=$2 ;; --bin) BIN=$2 ;; --guest-bin) GBIN=$2 ;; --evidence) E=$2 ;;
 			--private) PRIV=$2 ;; --first) FIRST=$2 ;; --last) LAST=$2 ;;
+			--close-by-hand) CLOSING=1 REASON=$2 ;;
 			esac
 			shift
 			;;
@@ -74,7 +58,8 @@ fence_parse() {
 		esac
 		shift
 	done
-	case $ACTION in plan | facts | window | finish) ;; *) fence_usage ;; esac
+	case $ACTION in plan | facts | window | finish) ;; owed) return 0 ;; *) fence_usage ;; esac
+	[ "$CLOSING" = 0 ] || [ "$ACTION" = finish ] || fence_usage
 	[[ $FRUN =~ ^power-cut-([0-9]{8})-r([0-9]{1,2})$ ]] || fence_usage
 	E=${E:-$REPO/docs/lab/results/${BASH_REMATCH[1]}-power-cut-r${BASH_REMATCH[2]}}
 	PRIV=${PRIV:-$HOME/hfs-$FRUN}
@@ -82,27 +67,28 @@ fence_parse() {
 	RUN=nfs7-${BASH_REMATCH[1]}-r$((800 + 10#${BASH_REMATCH[2]}))
 	[[ $E == /* && $PRIV =~ ^/[A-Za-z0-9._/-]+$ ]] || die '--evidence and --private must be plain absolute paths'
 	[[ $FIRST =~ ^[1-9][0-9]?$ && $LAST =~ ^[1-9][0-9]?$ ]] && [ "$FIRST" -le "$LAST" ] || die '--first and --last are round numbers from 1 to 99'
-	ROOT=/pc-$FRUN
+	SELF=$E ROOT=/pc-$FRUN
 	TOOL=$PRIV/hfs-powercut
 	# The cuts come before what only measures: the time may run out. "full"
 	# is last: it fails on a build without task gc5, and a FAIL ends the window.
 	mapfile -t CASES < <(seq -f 'cut-%02g' "$FIRST" "$LAST")
+	CASES+=(left)
 	[ "$ONLYCUTS" = 1 ] || CASES=(flush "${CASES[@]}" j0 bench full)
 }
 
-# take_lock: the holder's line is written only once the plan is known to be
-# good (fence_plan_ok): a refused call never hides who held the lock last.
-take_lock() {
-	exec 9<>"$LOCK" || die "cannot open $LOCK"
-	flock -n 9 || die "another driver holds $LOCK: $(cat "$LOCK"). Look at it first (ps -p PID; tail -F its driver.log)"
+# check_step: no step but finish while another run owes one. A window whose cut
+# points this build does not have is refused here, while Rocky runs.
+eval "base_$(declare -f check_step)"
+check_step() {
+	[ "$ACTION" != facts ] || [ -z "$(owing)" ] || die 'another run owes its finish: that comes first'
+	base_check_step
+	[ "$ACTION" != window ] || "$TOOL" plan -run "$FRUN" -root "$ROOT" -number "$FIRST" "${OPT[@]}" >/dev/null ||
+		die 'the reviewed hfs-powercut cannot plan this window'
 }
-eval "base_$(declare -f fence_plan_ok)"
-fence_plan_ok() {
-	local others
-	base_fence_plan_ok
-	others=$(owing | grep -Fv "OWES FINISH $FRUN (" || true)
-	if [ -n "$others" ] && [ "$ACTION" != finish ]; then die 'another run owes its finish: that comes first'; fi
-	echo "pid $$, $FRUN $ACTION since $(stamp), log $E/driver.log" >"$LOCK"
+eval "base_$(declare -f fence_close)"
+fence_close() {
+	base_fence_close || return 1
+	say '(This driver put no key and no helper on f3.)'
 }
 
 fence_plan() {
@@ -116,7 +102,9 @@ fence_plan() {
 	cp "$BIN" "$TOOL" && cp "$GBIN" "$TOOL.freebsd" || die "cannot copy to $PRIV"
 	echo "$FRUN" >"$E/run"
 	git -C "$REPO" rev-parse HEAD >"$E/commit" 2>/dev/null || echo unknown >"$E/commit"
-	(cd "$REPO" && sha256sum "${FENCE_TOOLS[@]}" "$TOOL" "$TOOL.freebsd") >"$E/plan.sha256sums"
+	(cd "$REPO" && sha256sum "${FENCE_TOOLS[@]}") >"$E/plan.sha256sums"
+	for c in "$TOOL" "$TOOL.freebsd"; do echo "$(sha_of "$c")  ${c/#"$HOME/"/"$TILDE"}" >>"$E/plan.sha256sums"; done
+	note_plan
 	say "plan $E/plan.sha256sums sha256 $(sha_of "$E/plan.sha256sums")"
 }
 
@@ -144,22 +132,6 @@ fence_facts() {
 
 # No key is ever put on f3 by this driver.
 key_off() { :; }
-
-# journal: start_guest does not look at the answer, so a guest that could not
-# be noted would run without finish knowing whose it is.
-eval "base_$(declare -f journal)"
-journal() {
-	base_journal "$@" && return 0
-	[ "$*" != 'intent guest-started' ] || { WHY='the start of the guest could not be noted'; exit 1; }
-	return 1
-}
-# could_return is the last step before Rocky's stop. The window's start must be
-# on the disk by then, or no later finish would act.
-eval "base_$(declare -f could_return)"
-could_return() {
-	[ "$APPLY" = 0 ] || [ "$(marked window)" = started ] || { say 'FAIL the start of the window was not noted'; return 1; }
-	base_could_return
-}
 
 # --- the guest --------------------------------------------------------------------------
 
@@ -236,6 +208,14 @@ case_bench() {
 	grep '^RESULT' "$D/bench.txt"
 }
 
+# case_left: the last round's left volume lost its power like the others, and no
+# later round starts it.
+case_left() {
+	local d=$E/cut-$LASTCUT
+	[ -n "$LASTCUT" ] || { say 'FAIL no round was cut'; return 1; }
+	in_guest "$STEP_MAX" left "$LASTCUT" >"$d/left.new" && mv "$d/left.new" "$d/left.json"
+}
+
 # asked: the recorder wants the cut. It ends by itself if it does not.
 asked() {
 	local t0
@@ -262,7 +242,7 @@ case_cut() {
 	last=$(printf '%s/cut-%02d' "$E" $((10#$n - 1)))
 	before=0
 	if [ -f "$last/verify.json" ]; then before=$("$TOOL" logged -round "$last/round.json" -acks "$last/acks.json") || return 1; fi
-	"$TOOL" plan -run "$FRUN" -root "$ROOT" -number $((10#$n)) -logged "$before" "${TRIM[@]}" >"$D/round.json" || return 1
+	"$TOOL" plan -run "$FRUN" -root "$ROOT" -number $((10#$n)) -logged "$before" "${OPT[@]}" >"$D/round.json" || return 1
 	put "$D/round.json" "r$n.json" && in_guest 300 round "$n" || return 1
 	journal "intent cut $n of pid $pid"
 	"$TOOL" record -round "$D/round.json" -out "$D" -- "${GUEST[@]}" "$ROOT/bin/hfs-powercut write -round $ROOT/r$n.json" \
@@ -274,8 +254,9 @@ case_cut() {
 		return 1
 	fi
 	asked=$(ms)
-	pc_host cut "$pid" "$start" apply || { end_recorder; say 'FAIL the guest was not cut'; return 1; }
-	guests_gone 60 || { end_recorder; say 'FAIL the guest is not gone'; return 1; }
+	# The answer can be lost after the cut: what counts is the guest.
+	pc_host cut "$pid" "$start" apply || say 'the call of the cut failed: looking whether the guest is gone'
+	guests_gone "$GONE" || { end_recorder; say 'FAIL the guest was not cut'; return 1; }
 	gone=$(ms)
 	touch "$D/cut.done"
 	wait "$RECORDER"
@@ -287,6 +268,7 @@ case_cut() {
 	printf '{"pid": %d, "start": "%s", "asked_ms": %d, "gone_ms": %d, "boot_before": "%s", "boot_after": "%s"}\n' \
 		"$pid" "$start" "$asked" "$gone" "$pid $start" "$after" >"$D/cut.json"
 	put "$D/acks.json" "acks-$n.json" || return 1
+	LASTCUT=$n
 	in_guest "$STEP_MAX" verify "$n" >"$D/verify.new" || return 1
 	mv "$D/verify.new" "$D/verify.json"
 }
@@ -294,36 +276,62 @@ case_cut() {
 # sofar: a loss ends the window at once, so that nothing runs over it.
 sofar() {
 	local rc=0
-	"$TOOL" judge "${TRIM[@]}" "$E" >"$E/verdict.txt" 2>&1 || rc=$?
+	(cd "$E" && "$TOOL" judge "${OPT[@]}" .) >"$E/verdict.txt" 2>&1 || rc=$? # no local path in the evidence
 	case $rc in
 	0 | 4) return 0 ;;
-	1) say "FAIL the evidence so far (verdict.txt): $(grep -A 1 '^FAIL' "$E/verdict.txt" | sed -n 2p)" ;;
+	1) LOST=1; say "FAIL the evidence so far (verdict.txt): $(grep -A 1 '^FAIL' "$E/verdict.txt" | sed -n 2p)" ;;
 	*) say "FAIL the evidence cannot be judged: $(tail -n 1 "$E/verdict.txt")" ;;
 	esac
 	return 1
 }
 
+# room_for CASE: what the case may write, in GiB, still fits f3. A disk that runs
+# full there gives the guest errors that look like losses.
+room_for() {
+	local gib=5
+	[ "$1" != j0 ] || gib=15
+	pc_host space "$gib"
+}
+one_case() {
+	# The last left volume is part of the round before it: it has no limit.
+	[ "$C" = left ] || [ $(($(now) - STOPPED_AT)) -lt "$LIMIT" ] || { say "STOP: $LIMIT s since Rocky stopped; no new case"; return 1; }
+	room_for "$C" || { say "STOP: no room on f3 for case $C"; return 1; }
+	mkdir "$D" && up || return 1
+	case $C in
+	cut-*) case_cut "${C#cut-}" ;;
+	*) "case_$C" ;;
+	esac || { say "FAIL case $C"; return 1; }
+	sofar
+}
+# early_left: the window ends before its case left. If the guest still runs, the
+# last left volume is opened all the same, except over the evidence of a loss.
+early_left() {
+	[ -n "$LASTCUT" ] && [ "$LOST" = 0 ] && [ "$C" != left ] && [ ! -e "$E/cut-$LASTCUT/left.json" ] || return 0
+	if [ -z "$GPID" ] || ! [ "$(host guest 2>/dev/null)" = "$GPID $GSTART" ]; then
+		say "NOTE the guest does not run: the volume that round $LASTCUT left was cut and stays unopened"
+		return 0
+	fi
+	say "== the volume that round $LASTCUT left"
+	case_left && sofar || say "FAIL the volume that round $LASTCUT left was not verified"
+}
 run_case() {
-	local name=$1
 	C=$1 D=$E/$1
 	say "== case $C"
 	if [ "$APPLY" = 0 ]; then
 		start_guest
 		case $C in
 		cut-*) say '+ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify' ;;
+		left) say '+ open and compare the volume that the last round left for a next one' ;;
 		*) say "+ $C, as in docs/lab/Power-cut.md" ;;
 		esac
 		return 0
 	fi
-	[ $(($(now) - STOPPED_AT)) -lt "$LIMIT" ] || { say "STOP: $LIMIT s since Rocky stopped; no new case"; return 1; }
-	mkdir "$D" && up || return 1
-	case $C in
-	cut-*) case_cut "${C#cut-}" ;;
-	*) "case_$C" ;;
-	esac || { say "FAIL case $name"; return 1; }
-	sofar || return 1
-	mark "$name" passed
-	say "PASS case $name"
+	if ! one_case; then
+		early_left
+		return 1
+	fi
+	mark "$C" passed
+	say "PASS case $C"
 }
 
 # --- the window ---------------------------------------------------------------------------------
@@ -331,9 +339,6 @@ run_case() {
 eval "base_$(declare -f fence_window)"
 fence_window() {
 	local rc=0
-	if [ "$APPLY" = 1 ] && [ "$(marked window)" = none ]; then
-		echo "$E" >>"$OWES" && sync "$OWES" || die "cannot write $OWES"
-	fi
 	base_fence_window || rc=1
 	# "Passed" is that every case ran and Rocky is back. What the evidence
 	# says is the judge's.
@@ -347,7 +352,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 		dir=$(mktemp -d) && trap 'rm -r "$dir"' EXIT
 		# Not `go run`: it would turn every exit status into 1.
 		go -C "$REPO" build -o "$dir/hfs-powercut" ./cmd/hfs-powercut || exit 2
-		"$dir/hfs-powercut" judge "${@/#--trim/-trim}"
+		"$dir/hfs-powercut" judge "$@"
 		exit
 	fi
 	fence_main "$@"

@@ -3,11 +3,13 @@ package powercut
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -91,6 +93,9 @@ func TestRecordLogsBeforeItConfirms(t *testing.T) {
 		t.Fatal("asked for the cut before the job stood at its point")
 	}
 	p.say("P commit %s", checkpointPoints[0])
+	if got := p.hear(); got != "R" {
+		t.Fatalf("every job stands at its point, heard %q", got)
+	}
 	if !p.requested(5 * time.Second) {
 		t.Fatal("no request for the cut")
 	}
@@ -119,7 +124,8 @@ func TestRecordEndsWithTheCut(t *testing.T) {
 	_ = p.hear()
 	p.say("A plain 2")
 	_ = p.hear()
-	_ = p.hear()
+	_ = p.hear() // G
+	_ = p.hear() // R
 	if !p.requested(5 * time.Second) {
 		t.Fatal("no request for the cut")
 	}
@@ -148,6 +154,126 @@ func TestRecordNamesOtherEnds(t *testing.T) {
 		p.say("%s", line)
 		if a := <-p.done; len(a.Errors) == 0 || a.Ended == EndedByCut || a.CutAsked {
 			t.Errorf("%q: %+v", line, a)
+		}
+	}
+}
+
+// refusedRound records round 2 of a plan whose start job says line instead of
+// standing at its point, and puts it into good evidence.
+func refusedRound(t *testing.T, line string) []RoundEvidence {
+	t.Helper()
+	e := madeUp(12, Options{})
+	p := startPeer(t, e[1].Round)
+	go func() {
+		for p.in.Scan() { // the confirmations
+		}
+	}()
+	for _, j := range e[1].Round.Jobs {
+		for _, k := range j.Keys() {
+			for n := 1; !j.Resume && n <= j.MinAcks; n++ {
+				p.say("A %s %d", k, n)
+			}
+		}
+		if j.Point != "" && !j.Resume {
+			p.say("P %s %s", j.Name, j.Point)
+		}
+	}
+	p.say("%s", line)
+	if !p.requested(10 * time.Second) {
+		t.Fatal("no request for the cut")
+	}
+	if err := os.WriteFile(filepath.Join(p.dir, CutDone), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := <-p.done
+	a.Count = e[1].Acks.Count
+	e[1].Acks = a
+	return e
+}
+
+// TestARefusedStartFails: the start job is the first opener of a volume that
+// was cut. If it is refused, the volume does not open: FAIL, also when the next
+// start, after another cut, opens it. A start that only passed its point is
+// none, and half a frame is counted as everywhere else.
+func TestARefusedStartFails(t *testing.T) {
+	for _, tc := range []struct{ line, start, all, why string }{
+		{"N start index.db: checksum mismatch", Fail, Fail, "checksum mismatch"},
+		{"N start", Pass, Pass, ""},
+		{"T start torn tail in s at 738 of 985", Pass, Pass, ""},
+	} {
+		vs := JudgeCuts(refusedRound(t, tc.line), Options{})
+		v, all := verdictOf(t, vs, CaseStart), verdictOf(t, vs, "all")
+		if v.Verdict != tc.start || all.Verdict != tc.all || !strings.Contains(strings.Join(v.Why, "\n"), tc.why) {
+			t.Errorf("%q: %+v, %+v", tc.line, v, all)
+		}
+		if tails := strings.Join(verdictOf(t, vs, "torn tails").Why, "\n"); strings.HasPrefix(tc.line, "T") != strings.Contains(tails, "738 of 985") {
+			t.Errorf("%q: %s", tc.line, tails)
+		}
+	}
+}
+
+// syncedLog keeps what the last sync covered.
+type syncedLog struct {
+	mu            sync.Mutex
+	raw, onDisk   strings.Builder
+	syncs, failAt int
+}
+
+func (l *syncedLog) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.raw.Write(b)
+}
+
+func (l *syncedLog) Sync() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.syncs++; l.syncs == l.failAt {
+		return errors.New("no sync")
+	}
+	l.onDisk.Reset()
+	l.onDisk.WriteString(l.raw.String())
+	return nil
+}
+
+func (l *syncedLog) has(line string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Contains(l.onDisk.String(), line+"\n")
+}
+
+// TestRecordSyncsBeforeItConfirms: a line counts, and is answered, only when it
+// is on this machine's disk. A log that cannot be synced ends the round.
+func TestRecordSyncsBeforeItConfirms(t *testing.T) {
+	for _, failAt := range []int{0, 2} {
+		log := &syncedLog{failAt: failAt}
+		in, toRecorder := io.Pipe()
+		fromRecorder, out := io.Pipe()
+		done := make(chan *Acks, 1)
+		go func() {
+			done <- recordTo(t.Context(), twoJobs(), t.TempDir(), log, in, out, RecordTimes{Ready: 5 * time.Second})
+			_ = out.Close()
+		}()
+		heard := bufio.NewScanner(fromRecorder)
+		for n := 1; n <= 3; n++ {
+			if _, err := fmt.Fprintf(toRecorder, "A plain %d\n", n); err != nil {
+				t.Fatal(err)
+			}
+			if !heard.Scan() {
+				if n != failAt {
+					t.Fatalf("no answer to %d", n)
+				}
+				break
+			}
+			if n == failAt || !log.has(fmt.Sprintf("A plain %d", n)) {
+				t.Fatalf("%q before the line was synced", heard.Text())
+			}
+		}
+		if failAt == 0 {
+			_ = toRecorder.Close()
+		}
+		if a := <-done; failAt > 0 && (a.Count["plain"] != failAt-1 || len(a.Errors) != 1) {
+			t.Fatalf("%+v", a)
 		}
 	}
 }

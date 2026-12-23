@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -29,6 +30,12 @@ func writeEvidence(t *testing.T, rounds []RoundEvidence) string {
 		if e.Cut != nil {
 			write(sub, "cut.json", e.Cut)
 		}
+		// The driver keeps the last left volume's result in a file of its own.
+		i := slices.IndexFunc(e.Results, func(r Result) bool { return r.Job == "left" })
+		if i >= 0 {
+			write(sub, "left.json", e.Results[i])
+			e.Results = slices.Delete(slices.Clone(e.Results), i, i+1)
+		}
 		if e.Results != nil {
 			write(sub, "verify.json", e.Results)
 		}
@@ -45,16 +52,16 @@ func writeEvidence(t *testing.T, rounds []RoundEvidence) string {
 func TestJudgeAll(t *testing.T) {
 	all := func(dirs ...string) string {
 		t.Helper()
-		vs, err := JudgeAll(dirs, false)
+		vs, err := JudgeAll(dirs, Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return vs[len(vs)-1].Verdict
 	}
-	if got := all(writeEvidence(t, madeUp(12, false))); got != Pass {
+	if got := all(writeEvidence(t, madeUp(12, Options{}))); got != Pass {
 		t.Errorf("a good window: %s", got)
 	}
-	e := madeUp(12, false)
+	e := madeUp(12, Options{})
 	first, second := writeEvidence(t, e[:6]), writeEvidence(t, e[6:])
 	if got := all(first); got != Inconclusive {
 		t.Errorf("half of it: %s", got)
@@ -66,25 +73,32 @@ func TestJudgeAll(t *testing.T) {
 	if got := all(writeEvidence(t, e)); got != Inconclusive {
 		t.Errorf("a cut without a verified result: %s", got)
 	}
-	e = madeUp(12, false)
+	e = madeUp(12, Options{})
 	e[11].Results, e[11].Cut, e[11].Acks.CutAsked = nil, nil, false
+	if got := all(writeEvidence(t, e)); got != Inconclusive {
+		t.Errorf("a last round that never began, and nobody opened the volume before it: %s", got)
+	}
+	e[10].Results = append(e[10].Results, goodResult(Job{Name: "left", Kind: KindVolume, Reuse: true}))
 	if got := all(writeEvidence(t, e)); got != Pass {
 		t.Errorf("a last round that never began: %s", got)
 	}
-	dir := writeEvidence(t, madeUp(12, false))
+}
+
+func TestJudgeAllBroken(t *testing.T) {
+	dir := writeEvidence(t, madeUp(12, Options{}))
 	if err := os.WriteFile(filepath.Join(dir, "flush", "flush.json"), []byte(`{"asked": 200}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := all(dir); got != Inconclusive {
-		t.Errorf("no flush counts: %s", got)
+	if vs, err := JudgeAll([]string{dir}, Options{}); err != nil || vs[len(vs)-1].Verdict != Inconclusive {
+		t.Errorf("no flush counts: %v %v", vs, err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "cut-03", "acks.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := JudgeAll([]string{dir}, false); err == nil {
+	if _, err := JudgeAll([]string{dir}, Options{}); err == nil {
 		t.Error("broken evidence was judged")
 	}
-	if _, err := JudgeAll([]string{filepath.Join(dir, "none")}, false); err == nil {
+	if _, err := JudgeAll([]string{filepath.Join(dir, "none")}, Options{}); err == nil {
 		t.Error("no evidence was judged")
 	}
 }

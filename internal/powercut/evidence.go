@@ -24,6 +24,8 @@ type Acks struct {
 	// Held names the jobs that stood at their point when the cut was asked
 	// for; HeldMS is for how long, at that moment.
 	Held map[string]int64 `json:"held_ms"`
+	// Missed names the jobs that ended before their point, and why.
+	Missed map[string]Miss `json:"missed,omitempty"`
 	// CutAsked: the cut was asked for after every job was ready. Without it
 	// the round tests nothing.
 	CutAsked bool `json:"cut_asked"`
@@ -34,6 +36,13 @@ type Acks struct {
 	EndedMS int64  `json:"ended_ms,omitempty"`
 	// Errors are the writer's own error lines.
 	Errors []string `json:"errors,omitempty"`
+}
+
+// Miss is a job that did not reach its point. Error is empty if a start went
+// through without it. Torn: the start was refused for half a frame.
+type Miss struct {
+	Error string `json:"error,omitempty"`
+	Torn  bool   `json:"torn,omitempty"`
 }
 
 // EndedByCut is the only end of a writer that a round may have.
@@ -102,7 +111,8 @@ func (r Result) Clean() bool {
 }
 
 // RoundEvidence is everything about one cut. Results is nil if Verify did not
-// finish.
+// finish. The last round of a run also has a result for its Left volume, which
+// no later round opens (VerifyLeft).
 type RoundEvidence struct {
 	Round   Round
 	Acks    *Acks

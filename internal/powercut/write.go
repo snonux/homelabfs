@@ -2,6 +2,7 @@ package powercut
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,12 +14,14 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/failpoint"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/nfsfront/nfsdev"
 )
 
 // Limits of a round's writers. Until the points are armed the ready volumes
-// only tick over and the ready streams wait, so that a slow job does not make
-// the others fill the pool.
+// only tick over, and the ready streams wait until the held jobs stand at their
+// points, so that a slow job does not make the others run full before the cut.
 const (
 	idlePause    = 20 * time.Millisecond
 	controlPause = 2 * time.Millisecond
@@ -36,7 +39,9 @@ type writer struct {
 	confirmed map[string]int
 	// armed is closed when the recorder says that every job is ready.
 	armed chan struct{}
-	ended bool
+	// running is closed when the held jobs stand at their points.
+	running chan struct{}
+	ended   bool
 }
 
 // Init creates the new directories of a round: a volume or a frame directory
@@ -70,7 +75,7 @@ func Write(ctx context.Context, r Round, in io.Reader, out io.Writer) error {
 	if err := r.Validate(); err != nil {
 		return err
 	}
-	w := &writer{out: out, confirmed: map[string]int{}, armed: make(chan struct{})}
+	w := &writer{out: out, confirmed: map[string]int{}, armed: make(chan struct{}), running: make(chan struct{})}
 	w.cond = sync.NewCond(&w.mu)
 	for _, j := range r.Jobs {
 		go func() {
@@ -103,11 +108,9 @@ func (w *writer) listen(in io.Reader) error {
 				w.confirmed[f[1]] = n
 			}
 		case line == "G":
-			select {
-			case <-w.armed:
-			default:
-				close(w.armed)
-			}
+			once(w.armed)
+		case line == "R":
+			once(w.running)
 		}
 		w.cond.Broadcast()
 		w.mu.Unlock()
@@ -117,6 +120,15 @@ func (w *writer) listen(in io.Reader) error {
 	w.cond.Broadcast()
 	w.mu.Unlock()
 	return fmt.Errorf("powercut: the recorder is gone")
+}
+
+// once closes ch if it is open.
+func once(ch chan struct{}) {
+	select {
+	case <-ch:
+	default:
+		close(ch)
+	}
 }
 
 // admit waits until command n may run: at most Window beyond what the
@@ -136,6 +148,8 @@ func (w *writer) job(ctx context.Context, j Job) error {
 		return w.frames(j)
 	case j.Resume:
 		return w.start(ctx, j)
+	case j.Restart:
+		return w.restart(ctx, j)
 	}
 	return w.volume(ctx, j)
 }
@@ -159,7 +173,7 @@ func (w *writer) hold(j Job) (o nfsdev.GateOptions, arm func() error) {
 	}
 	reg, ctl := failpoint.NewForTesting()
 	o.Failpoints = reg
-	return o, func() error {
+	enable := func() error {
 		a, err := ctl.Enable(failpoint.Name(j.Point), failpoint.Rule{Action: failpoint.Block, Nth: 1})
 		if err != nil {
 			return err
@@ -169,6 +183,34 @@ func (w *writer) hold(j Job) (o nfsdev.GateOptions, arm func() error) {
 			w.say("P %s %s", j.Name, j.Point)
 		}()
 		return nil
+	}
+	if j.Case != CasePace {
+		return o, enable
+	}
+	// The store also cuts and trims by its interval. A pace step waits for
+	// all of that, closes the segment and then asks for its own cut, so the
+	// first cut and trim after a closed segment are the step's.
+	var on atomic.Bool
+	o.SegmentStage = func(stage string) error {
+		if stage == "before-rename" && on.CompareAndSwap(true, false) {
+			return enable()
+		}
+		return nil
+	}
+	return o, func() error { on.Store(true); return nil }
+}
+
+// miss reports a job that ended before its point: N, or T if a start was
+// refused for half a frame.
+func (w *writer) miss(j Job, err error) {
+	var torn *segment.TornTail
+	switch {
+	case err == nil:
+		w.say("N %s", j.Name)
+	case errors.As(err, &torn):
+		w.say("T %s %s", j.Name, strings.ReplaceAll(err.Error(), "\n", "; "))
+	default:
+		w.say("N %s %s", j.Name, strings.ReplaceAll(err.Error(), "\n", "; "))
 	}
 }
 
@@ -192,9 +234,17 @@ func (w *writer) volume(ctx context.Context, j Job) error {
 			return nil
 		}
 		if err := c.run(s.Next()); err != nil {
+			if j.Fill {
+				// The dataset is full and nothing stopped the undo.
+				w.miss(j, err)
+				return nil
+			}
 			return fmt.Errorf("command %d: %w", n, err)
 		}
 		w.say("A %s %d", j.Name, n)
+		if n >= j.MinAcks && j.Fill {
+			<-w.armed // the room is for the time of the cut
+		}
 		if n >= j.MinAcks {
 			select {
 			case <-w.armed:
@@ -207,7 +257,7 @@ func (w *writer) volume(ctx context.Context, j Job) error {
 	return fmt.Errorf("no cut within %d commands", maxOps)
 }
 
-// start opens the volume that the round before left behind and stops at the
+// start opens the volume that the round before (or restart) left and stops at the
 // point. A start that ends before it, in either way, is reported and left to
 // Verify, which decides about the volume.
 func (w *writer) start(ctx context.Context, j Job) error {
@@ -217,12 +267,36 @@ func (w *writer) start(ctx context.Context, j Job) error {
 		return err
 	}
 	_, err := openVolume(ctx, j, o)
-	if err != nil {
-		w.say("N %s %s", j.Name, strings.ReplaceAll(err.Error(), "\n", "; "))
-		return nil
-	}
-	w.say("N %s", j.Name)
+	w.miss(j, err)
 	return nil
+}
+
+// restart writes with Trim off, stops cleanly and starts the volume with the
+// job's switches. Every unlinked file stays as an orphan, as if a front end
+// still held it: the start then has to reclaim them, and the commit of that
+// could trim before the REUSE pointer is written (task dc5).
+func (w *writer) restart(ctx context.Context, j Job) error {
+	first := j
+	first.Trim, first.Reuse = false, j.KeptIndex
+	c, err := openVolume(ctx, first, nfsdev.GateOptions{})
+	if err != nil {
+		return err
+	}
+	c.v.Reclamation.SetReferences(func(fsapi.ObjectID) bool { return true })
+	s := j.script()
+	for n := 1; n <= j.MinAcks; n++ {
+		if !w.admit(j.Name, n) {
+			return nil
+		}
+		if err := c.run(s.Next()); err != nil {
+			return fmt.Errorf("command %d: %w", n, err)
+		}
+		w.say("A %s %d", j.Name, n)
+	}
+	if err := c.v.Close(); err != nil {
+		return fmt.Errorf("stop before the restart: %w", err)
+	}
+	return w.start(ctx, j)
 }
 
 // frames appends frames to the job's files, one WriteAt and one fsync each,
@@ -258,7 +332,7 @@ func (w *writer) stream(j Job, i int, key string) error {
 		w.say("A %s %d", key, n)
 		if n >= j.MinAcks {
 			// The room is for the time of the cut.
-			<-w.armed
+			<-w.running
 		}
 	}
 	// Full: the other streams go on. Judge does not count this one.

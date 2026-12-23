@@ -8,6 +8,8 @@
 #   tool RUN SHA256      check the uploaded hfs-powercut and enable it
 #   round RUN NN         make the round's volumes from rNN.json
 #   verify RUN NN        snapshot the volumes, then open and compare them
+#   left RUN NN          open and compare the volume that round NN left for a
+#                        next round, if there is none
 #   fill RUN K SIZE      one volume whose journal dataset (record size SIZE)
 #                        runs full; prints its result
 #   refill RUN K         raise that quota, start the volume again
@@ -47,7 +49,7 @@ setup() {
 	free=$(zfs get -Hp -o value available "$POOL")
 	[ "$free" -ge $((QUOTA * 1073741824)) ] || refuse "$free bytes free in $POOL, want $QUOTA GiB"
 	zfs create -o quota="${QUOTA}G" -o mountpoint="$ROOT" "$SET"
-	for d in bin vol frames full fullws bench; do zfs create "$SET/$d"; done
+	for d in bin vol frames undo undows full fullws bench; do zfs create "$SET/$d"; done
 	uname -a
 	sysctl vfs.zfs.txg.timeout vfs.zfs.nocacheflush 2>&1 || true
 	zfs get -r -t filesystem recordsize,compression,sync,logbias,atime "$SET/vol" "$SET/frames"
@@ -64,23 +66,48 @@ tool() {
 }
 
 round() {
-	"$TOOL" init -round "$ROOT/r$1.json"
 	dirs=$("$TOOL" volumes -round "$ROOT/r$1.json")
 	for dir in $dirs; do
-		over "$dir" "$SET/vol/${dir##*/}" 16K
+		case $dir in "$ROOT/undo/"*) zfs create -o quota="${FULL}M" "$SET/undo/r$1" ;; esac # its journal has to run full
+	done
+	"$TOOL" init -round "$ROOT/r$1.json"
+	for dir in $dirs; do
+		case $dir in
+		"$ROOT/undo/"*) over "$dir" "$SET/undows/r$1" 16K ;;
+		*) over "$dir" "$SET/vol/${dir##*/}" 16K ;;
+		esac
 	done
 	# Making a round is not what is tested.
 	sync
 	zpool sync "$POOL"
 }
 
-verify() {
+mounted() {
 	# Without its dataset a volume would look like one without a kept store.
 	off=$(zfs list -H -r -t filesystem -o name,mounted "$SET" | awk '$2 != "yes" {print $1}')
 	[ -z "$off" ] || refuse "not mounted after the restart: $off"
-	# As the cut left them, before the first open.
+}
+verify() {
+	mounted
+	# As the cut left them, before the first open. A full dataset gets room
+	# first, or its snapshot could fail; that changes no file.
+	if zfs list -H -o name "$SET/undo/r$1" >/dev/null 2>&1; then
+		zfs set quota=256M "$SET/undo/r$1"
+		zfs snapshot "$SET/undo/r$1@r$1"
+	fi
 	zfs snapshot -r "$SET/vol@r$1"
 	"$TOOL" verify -round "$ROOT/r$1.json" -acks "$ROOT/acks-$1.json" -drop-clean-frames
+}
+left() {
+	mounted
+	# The writer of a later round that was not cut may still hold the volume.
+	n=0
+	while pgrep -f "$TOOL write" >/dev/null; do
+		n=$((n + 1))
+		[ "$n" -le 30 ] || refuse 'a writer still runs'
+		sleep 1
+	done
+	"$TOOL" verify-left -round "$ROOT/r$1.json" -acks "$ROOT/acks-$1.json"
 }
 
 fill() {
@@ -128,7 +155,7 @@ main() {
 	case "$action $*" in
 	'setup ') ;;
 	'tool '*) match "$*" '[0-9a-f]{64}' || refuse 'sha256' ;;
-	'round '* | 'verify '*) match "$*" '[0-9]{2}' || refuse 'round' ;;
+	'round '* | 'verify '* | 'left '*) match "$*" '[0-9]{2}' || refuse 'round' ;;
 	'fill '*) match "$*" '[1-9] (128K|16K)' || refuse 'fill arguments' ;;
 	'refill '*) match "$*" '[1-9]' || refuse 'attempt' ;;
 	'j0 '*) match "$*" '(64|1024)' || refuse 'segments' ;;

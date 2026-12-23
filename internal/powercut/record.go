@@ -27,36 +27,47 @@ const (
 type RecordTimes struct {
 	Ready time.Duration // until every key has its acknowledgements
 	Hold  time.Duration // from then until every held job stands at its point
+	Lead  time.Duration // from then, while the streams write, until the request
 	Cut   time.Duration // from the request until the machine is gone
 	Drain time.Duration // for lines still on their way when it is gone
 }
 
 // DefaultTimes are the bounds of a lab round.
 func DefaultTimes() RecordTimes {
-	return RecordTimes{Ready: 4 * time.Minute, Hold: time.Minute, Cut: 2 * time.Minute, Drain: 2 * time.Second}
+	return RecordTimes{Ready: 4 * time.Minute, Hold: time.Minute, Lead: 200 * time.Millisecond, Cut: 2 * time.Minute, Drain: 2 * time.Second}
 }
 
 // recorder is the state of one recording.
 type recorder struct {
-	round  Round
-	dir    string
-	times  RecordTimes
-	log    *os.File
-	out    io.Writer
-	acks   *Acks
-	jobs   map[string]Job // by key
-	held   map[string]time.Time
-	missed map[string]bool // jobs that did not reach their point
-	began  time.Time
-	goAt   time.Time // zero until the points were armed
-	asked  time.Time
-	gone   time.Time
+	round Round
+	dir   string
+	times RecordTimes
+	log   logFile
+	out   io.Writer
+	acks  *Acks
+	jobs  map[string]Job // by key
+	held  map[string]time.Time
+	began time.Time
+	goAt  time.Time // zero until the points were armed
+	ranAt time.Time // zero until the streams were let go
+	asked time.Time
+	gone  time.Time
 }
 
+// logFile is acks.log; a test looks at the order of its calls.
+type logFile interface {
+	io.Writer
+	Sync() error
+}
+
+// maxBatch is how many lines one sync of the log may cover. The streams do not
+// wait for an answer, so many lines can be there at once.
+const maxBatch = 1024
+
 // Record is the side of the machine that is not cut. It logs each line of the
-// writer before it confirms it, asks for the cut when every job is ready and
-// writes acks.json. A line in the log is an acknowledgement a client could
-// have acted on. The log is not synced: this machine keeps its power.
+// writer and syncs the log before it confirms the line, asks for the cut when
+// every job is ready and writes acks.json. A line in the log is an
+// acknowledgement a client could have acted on.
 func Record(ctx context.Context, r Round, dir string, in io.Reader, out io.Writer, times RecordTimes) (*Acks, error) {
 	if err := r.Validate(); err != nil {
 		return nil, err
@@ -66,8 +77,16 @@ func Record(ctx context.Context, r Round, dir string, in io.Reader, out io.Write
 		return nil, err
 	}
 	defer func() { _ = log.Close() }()
-	c := &recorder{round: r, dir: dir, times: times, log: log, out: out, jobs: map[string]Job{}, held: map[string]time.Time{}, missed: map[string]bool{},
-		began: time.Now(), acks: &Acks{Count: map[string]int{}, Held: map[string]int64{}}}
+	if err := syncDir(dir); err != nil {
+		return nil, err
+	}
+	a := recordTo(ctx, r, dir, log, in, out, times)
+	return a, WriteJSON(filepath.Join(dir, "acks.json"), a)
+}
+
+func recordTo(ctx context.Context, r Round, dir string, log logFile, in io.Reader, out io.Writer, times RecordTimes) *Acks {
+	c := &recorder{round: r, dir: dir, times: times, log: log, out: out, jobs: map[string]Job{}, held: map[string]time.Time{},
+		began: time.Now(), acks: &Acks{Count: map[string]int{}, Held: map[string]int64{}, Missed: map[string]Miss{}}}
 	for _, j := range r.Jobs {
 		for _, k := range j.Keys() {
 			c.jobs[k] = j
@@ -76,12 +95,12 @@ func Record(ctx context.Context, r Round, dir string, in io.Reader, out io.Write
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	c.loop(ctx, lines(ctx, in))
-	return c.acks, WriteJSON(filepath.Join(dir, "acks.json"), c.acks)
+	return c.acks
 }
 
 // lines reads in until it ends; the channel is then closed.
 func lines(ctx context.Context, in io.Reader) <-chan string {
-	ch := make(chan string)
+	ch := make(chan string, maxBatch)
 	go func() {
 		defer close(ch)
 		for s := bufio.NewScanner(in); s.Scan(); {
@@ -106,7 +125,7 @@ func (c *recorder) loop(ctx context.Context, ch <-chan string) {
 			if !ok {
 				ch = nil
 				c.ended()
-			} else if err := c.line(line); err != nil {
+			} else if err := c.batch(line, ch); err != nil {
 				c.acks.Errors = append(c.acks.Errors, err.Error())
 				c.acks.Ended = "an error"
 			}
@@ -132,11 +151,40 @@ func (c *recorder) look() {
 	}
 }
 
-// line logs one line of the writer, then acts on it.
-func (c *recorder) line(text string) error {
-	if _, err := fmt.Fprintf(c.log, "%d %s\n", time.Now().UnixMilli(), text); err != nil {
+// batch logs a line of the writer and those that wait behind it, syncs the log
+// once, and only then acts on them in their order.
+func (c *recorder) batch(first string, ch <-chan string) error {
+	batch := []string{first}
+	for more := true; more && len(batch) < maxBatch; {
+		select {
+		case line, ok := <-ch:
+			if more = ok; ok { // the loop sees a closed channel again
+				batch = append(batch, line)
+			}
+		default:
+			more = false
+		}
+	}
+	var b strings.Builder
+	for _, line := range batch {
+		fmt.Fprintf(&b, "%d %s\n", time.Now().UnixMilli(), line)
+	}
+	if _, err := io.WriteString(c.log, b.String()); err != nil {
 		return err
 	}
+	if err := c.log.Sync(); err != nil {
+		return err
+	}
+	for _, line := range batch {
+		if err := c.line(line); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// line acts on one logged line of the writer.
+func (c *recorder) line(text string) error {
 	f := strings.SplitN(text, " ", 3)
 	if f[0] == "E" {
 		return errors.New(text)
@@ -149,8 +197,12 @@ func (c *recorder) line(text string) error {
 		return c.ack(f[1], f[2])
 	case f[0] == "P" && len(f) == 3 && i >= 0 && c.round.Jobs[i].Point == f[2] && f[2] != "":
 		c.held[f[1]] = time.Now()
-	case f[0] == "N" && i >= 0:
-		c.missed[f[1]] = true
+	case i >= 0 && (f[0] == "N" || f[0] == "T" && len(f) == 3):
+		m := Miss{Torn: f[0] == "T"}
+		if len(f) == 3 {
+			m.Error = f[2]
+		}
+		c.acks.Missed[f[1]] = m
 	default:
 		return fmt.Errorf("line %q", text)
 	}
@@ -178,7 +230,8 @@ func (c *recorder) send(line string) error {
 	return nil
 }
 
-// advance moves the round on: arm the points, ask for the cut, end.
+// advance moves the round on: arm the points (G), let the streams run (R), ask
+// for the cut, end.
 func (c *recorder) advance() {
 	now := time.Now()
 	if c.acks.Ended != "" {
@@ -193,7 +246,10 @@ func (c *recorder) advance() {
 			c.acks.Ended = "too few acknowledgements in time"
 		}
 	case c.asked.IsZero():
-		if c.standing() || now.Sub(c.goAt) > c.times.Hold {
+		if c.ranAt.IsZero() && (c.standing() || now.Sub(c.goAt) > c.times.Hold) {
+			c.ranAt = now
+			_ = c.send("R")
+		} else if !c.ranAt.IsZero() && now.Sub(c.ranAt) >= c.times.Lead {
 			c.ask(now)
 		}
 	case c.gone.IsZero():
@@ -217,7 +273,8 @@ func (c *recorder) ready() bool {
 
 func (c *recorder) standing() bool {
 	return !slices.ContainsFunc(c.round.Jobs, func(j Job) bool {
-		return j.Point != "" && c.held[j.Name].IsZero() && !c.missed[j.Name]
+		_, missed := c.acks.Missed[j.Name]
+		return j.Point != "" && c.held[j.Name].IsZero() && !missed
 	})
 }
 

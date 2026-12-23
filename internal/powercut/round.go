@@ -1,6 +1,7 @@
 package powercut
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -16,6 +17,9 @@ const (
 	CaseRotation   = "rotation"
 	CaseStart      = "start"
 	CaseTrim       = "trim"
+	CasePace       = "pace"
+	CasePointer    = "pointer"
+	CaseUndo       = "undo"
 	CaseTear       = "tear"
 	CaseControl    = "control"
 )
@@ -55,6 +59,11 @@ type Job struct {
 	Logged int  `json:"logged,omitempty"`
 	// Fill: the job runs the script that fills a dataset (full.go).
 	Fill bool `json:"fill,omitempty"`
+	// Restart: the job first runs MinAcks commands without Trim (and with
+	// Reuse only if KeptIndex), stops cleanly, and then starts the volume with
+	// its own switches. The point lies in that start.
+	Restart   bool `json:"restart,omitempty"`
+	KeptIndex bool `json:"kept_index,omitempty"`
 
 	// FrameBytes and Streams size a frames job. NoSync acknowledges frames
 	// without fsync: the control, which a real cut must hurt.
@@ -72,6 +81,14 @@ type Round struct {
 	Number int    `json:"number"`
 	Jobs   []Job  `json:"jobs"`
 }
+
+// Options choose the opt-in cases. Trim: the trim itself, a step of the history's
+// pace and the write of the REUSE pointer (the last two need task ub5). Undo:
+// the undo of a failed journal write (needs task gc5).
+type Options struct{ Trim, Undo bool }
+
+// starts reports a job whose point lies in the start of a volume that exists.
+func (j Job) starts() bool { return j.Resume || j.Restart }
 
 // Keys are the names under which a job acknowledges.
 func (j Job) Keys() []string {
@@ -107,7 +124,19 @@ var (
 		string(failpoint.StorageTrimBeforeUnlink), string(failpoint.StorageTrimUnlinked), string(failpoint.StorageTrimDirSynced),
 		string(failpoint.StorageCommitFloorChosen), string(failpoint.StoragePayloadWritten),
 	}
+	// A pace step closes the segment, then has the store cut; the commit of
+	// that cut trims. The first two points are in the closing, the third is
+	// the step's cut and the last the trim after it (hold).
+	pacePoints = []string{
+		"segment.before-rename", "segment.after-create", string(failpoint.StorageCut), string(failpoint.StorageTrimUnlinked),
+	}
+	pointerPoints = []string{reusePointer}
+	undoPoints    = []string{"segment.before-undo", "segment.undo-truncated", "segment.undo-synced"}
 )
+
+// reusePointer is failpoint.NFSDevReusePointer of task ub5: a start built or
+// opened its workspace and has not yet written workspaces/REUSE, which names it.
+const reusePointer = "nfsdev.reuse-pointer"
 
 // Sizes of the volume jobs: small enough that a few hundred operations
 // commit, rotate and trim many times. The first segment has 1 MiB
@@ -118,35 +147,47 @@ const (
 	rotateAcks    = 450
 	writeAcks     = 60
 	frameAcks     = 20
+	// Segments that no pace job fills, so that only a pace step closes one;
+	// the interval makes a step due about every 150 commands (a quarter of the
+	// redo bound of ten intervals).
+	paceSegment  = 8 << 20
+	paceInterval = 128 << 10
 )
 
 // PlanRound builds round n (from 1) of run under root: volumes in root/vol,
 // frame files in root/frames, two datasets in the lab. logged is what the round
-// before acknowledged for its Left job; 0 leaves the start job out. Trim jobs
-// exist only with trim.
-func PlanRound(run, root string, n, logged int, trim bool) Round {
+// before acknowledged for its Left job; 0 leaves the start job out. An undo
+// volume lies in root/undo/rNN, which the lab gives a small quota.
+func PlanRound(run, root string, n, logged int, o Options) Round {
 	r := Round{Run: run, Number: n}
 	dir := func(round int, name string) string {
 		return filepath.Join(root, "vol", fmt.Sprintf("r%02d-%s", round, name))
 	}
 	pick := func(points []string) string { return points[(n-1)%len(points)] }
-	volume := func(name, c string, reuse bool, acks int, point string) {
+	volume := func(name, c string, reuse bool, acks int, point string) *Job {
 		r.Jobs = append(r.Jobs, Job{Name: name, Case: c, Kind: KindVolume, Dir: dir(n, name), Seed: seedOf(n, len(r.Jobs)),
 			Reuse: reuse, SegmentBytes: segmentBytes, IntervalBytes: intervalBytes, MinAcks: acks, Point: point})
+		return &r.Jobs[len(r.Jobs)-1]
 	}
 	volume("plain", CaseWrite, false, writeAcks, "")
 	volume("reuse", CaseWrite, true, writeAcks, "")
 	volume("commit", CaseCheckpoint, true, writeAcks, pick(checkpointPoints))
 	volume("rotate", CaseRotation, n%2 == 0, rotateAcks, pick(rotationPoints))
-	volume("left", CaseStart, true, writeAcks, "")
-	r.Jobs[len(r.Jobs)-1].Left = true
+	volume("left", CaseStart, true, writeAcks, "").Left = true
 	if logged > 0 {
 		r.Jobs = append(r.Jobs, Job{Name: "start", Case: CaseStart, Kind: KindVolume, Dir: dir(n-1, "left"), Seed: seedOf(n-1, 4),
 			Reuse: true, SegmentBytes: segmentBytes, IntervalBytes: intervalBytes, Resume: true, Logged: logged, Point: pick(startPoints)})
 	}
-	if trim {
-		volume("trim", CaseTrim, true, rotateAcks, pick(trimPoints))
-		r.Jobs[len(r.Jobs)-1].Trim = true
+	if o.Trim {
+		volume("trim", CaseTrim, true, rotateAcks, pick(trimPoints)).Trim = true
+		p := volume("pace", CasePace, true, writeAcks, pick(pacePoints))
+		p.Trim, p.SegmentBytes, p.IntervalBytes = true, paceSegment, paceInterval
+		p = volume("pointer", CasePointer, true, rotateAcks, pick(pointerPoints))
+		p.Trim, p.Restart, p.KeptIndex = true, true, n%2 == 0
+	}
+	if o.Undo {
+		p := volume("undo", CaseUndo, n%2 == 0, writeAcks, pick(undoPoints))
+		p.Fill, p.Dir, p.SegmentBytes, p.IntervalBytes = true, filepath.Join(root, "undo", fmt.Sprintf("r%02d", n), "undo"), 0, 0
 	}
 	frames := func(name, c string, bytes, streams int, noSync bool) {
 		r.Jobs = append(r.Jobs, Job{Name: name, Case: c, Kind: KindFrames, Dir: filepath.Join(root, "frames", fmt.Sprintf("r%02d-%s", n, name)), Seed: seedOf(n, len(r.Jobs)),
@@ -161,6 +202,27 @@ func PlanRound(run, root string, n, logged int, trim bool) Round {
 }
 
 func seedOf(round, job int) uint64 { return uint64(round)*100 + uint64(job) + 1 }
+
+// Supported refuses a round with a point that this build does not have: no cut
+// could hit it. A pace step has no point of its own, but it came with the REUSE
+// pointer's (task ub5). A build without gc5 cannot be told from here; its undo
+// jobs never stand at their point and the judge says so.
+func (r Round) Supported() error {
+	_, ctl := failpoint.NewForTesting()
+	for _, j := range r.Jobs {
+		point := j.Point
+		if j.Case == CasePace {
+			point = reusePointer
+		}
+		if point == "" || strings.HasPrefix(point, "segment.") {
+			continue
+		}
+		if _, err := ctl.Enable(failpoint.Name(point), failpoint.Rule{Action: failpoint.Block}); errors.Is(err, failpoint.ErrUnknownName) {
+			return fmt.Errorf("powercut: job %s needs a build with task ub5: %w", j.Name, err)
+		}
+	}
+	return nil
+}
 
 // Validate refuses a round that Write or Verify could misread.
 func (r Round) Validate() error {
