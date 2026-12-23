@@ -118,7 +118,8 @@ holder's checkpoint covers the finished slots.
   because denials do not reach the origin yet.
 - A lease holder that names a new checkpoint in every pass uses up the 16
   frames: each release is discharged and then not reused. The holder must keep a
-  checkpoint for two passes (stated at `RetentionLease`; task fb5).
+  checkpoint for two passes (stated at `RetentionLease`); `CheckpointLeaser` does
+  ([producer](Checkpoints-W3-producer.md), "The survey").
 - A trim's release frame moves the source on, but `Origin` and `StreamAllocator`
   keep their own next position. Used on a trimmed stream they would encode an
   old one and gate. This predates the reserve and must be solved before roles
