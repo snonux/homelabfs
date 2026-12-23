@@ -188,7 +188,7 @@ gate_rocky() {
 }
 
 # pins pin-check|rollback ARGS: nfs7-rocky.sh's, which reads the threads of live
-# processes itself (it was guestgate-pins.sh of 5d5 until vc5-zc5).
+# processes itself (5d5 added that here; it moved into the tool in vc5-zc5).
 pins() {
 	local args TEXT
 	args=$(safe_args "$1" --run "$RUN" "${@:2}") || exit 2
