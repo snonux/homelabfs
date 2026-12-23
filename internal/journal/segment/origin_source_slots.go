@@ -92,10 +92,15 @@ func classify(stream record.OriginStream, data []byte) (slotFrame, error) {
 	if err != nil {
 		return f, err
 	}
+	return f.ofSlot(stream, r.Payload)
+}
+
+// ofSlot classifies f, a frame of the slot protocol with this payload.
+func (f slotFrame) ofSlot(stream record.OriginStream, payload any) (_ slotFrame, err error) {
 	f.finishes = true
-	switch p := r.Payload.(type) {
+	switch p := payload.(type) {
 	case record.NormalGrant:
-		f.finishes, f.grant, f.opens = false, ref, stepPrepared|stepChosen|stepSelection|stepKept
+		f.finishes, f.grant, f.opens = false, f.ref, stepPrepared|stepChosen|stepSelection|stepKept
 		if p.Origin == stream {
 			f.opens = stepFragment | stepChoice | stepSelection | stepResult
 		}
