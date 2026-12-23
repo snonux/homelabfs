@@ -309,15 +309,16 @@ print nothing.
 
 ## 8. Rehearsal without the lab
 
-"With ub5 and gc5" is a throwaway merge of both branches with this one.
+"Here" is this branch with main, which has gc5 but not ub5. "With ub5" was a
+throwaway merge, made before review round 2; it is to be repeated (section 9).
 
 | What | How | Result |
 |---|---|---|
-| Kill (`go test ./internal/powercut`) | the writer in its own process, SIGKILL as the cut, 4 rounds | nothing acknowledged is missing, here and with ub5 and gc5; pace and pointer held in every round there |
-| Kill in the undo (`HFS_POWERCUT_LOOP=1`, `TestKillInUndo`) | a small tmpfs runs full, 6 rounds, 2 at each point | with ub5 and gc5: held 6 of 6, nothing missing. Without gc5: the point is never reached, half a frame stays, INCONCLUSIVE |
-| Power (`HFS_POWERCUT_LOOP=1`, `TestLoopCut`) | ext4 on a loop device on tmpfs, device cut off by a forced shutdown, 12 rounds in 2 chains, `--trim` jobs included | here: every case PASS but pace and pointer, which this build cannot hold. With ub5 and gc5: 4 runs, trim, pace and pointer PASS in each; 1 run PASS in all, 2 INCONCLUSIVE for `start` (a point without a round that counts), 1 for `tear` (before the streams waited for the held jobs) |
-| Full journal (`TestFillTmpfs`) | tmpfs runs full | without gc5 half a frame stays, which is the FAIL of `full`; with gc5 it opens with all 348 commands |
-| Driver (`test_power_cut.py`) | the real scripts and binary, fake f3, guest and Rocky | whole run, last volume, early end, lost answer, busy replication, gone folder, closed debt |
+| Kill (`go test ./internal/powercut`) | the writer in its own process, SIGKILL as the cut, 4 rounds | nothing acknowledged is missing, here and with ub5; pace and pointer held in every round there. A start that rebuilds does not stop at its point (section 4) |
+| Kill in the undo (`HFS_POWERCUT_LOOP=1`, `TestKillInUndo`) | a small tmpfs runs full, 6 rounds, 2 at each point | here: held 6 of 6, nothing missing; half a frame in the 2 rounds killed before the undo. Before gc5 the point was never reached: INCONCLUSIVE |
+| Power (`HFS_POWERCUT_LOOP=1`, `TestLoopCut`) | ext4 on a loop device on tmpfs, device cut off by a forced shutdown, 12 rounds in 2 chains, `--trim` jobs included | here: every case PASS but pace and pointer, which this build cannot hold; `start` 8 samples, 1 of 10 starts rebuilt, 1 volume with zeros (below). With ub5: 4 runs, trim, pace and pointer PASS in each; 1 run PASS in all, 2 INCONCLUSIVE for `start` (a point without a round that counts), 1 for `tear` (before the streams waited for the held jobs) |
+| Full journal (`TestFillTmpfs`) | tmpfs runs full | here it opens with all 348 commands. Before gc5 half a frame stayed, which is the FAIL of `full` |
+| Driver (`test_power_cut.py`) | the real scripts and binary, fake f3, guest and Rocky | whole run, short run, last volume, early end, a start refused without a cut, lost calls, busy replication, gone folder, closed debt. Passes as root with dash and as a normal user with bash as `/bin/sh` (Fedora) |
 
 The loop test is ext4, not ZFS, and does not cut inside a write: it had no torn
 stream, so it says nothing about 9c5.
@@ -332,14 +333,33 @@ it: the repair is part of task 9c5.**
 
 ## 9. Open before the run
 
-1. The fence driver is not merged yet. If `fence-window.sh` or `fence-owed.sh`
-   changes, run `test_power_cut.py` again: this driver wraps some of its
-   functions.
-2. gc5 is not merged. Before that, run with `--only-cuts` or expect the FAIL of
-   `full`, which comes last, and leave `--undo` out. ub5 is not merged: `--trim`
-   is refused until then.
-3. Only f3 and the guest can answer: whether `ktrace` may attach to bhyve, how
-   its virtio threads name the sync call (the first trace line is kept), the
-   columns of `iostat -Ixd` in the guest, how long one round takes, whether
-   a held start reaches `redo write` often enough, and whether the 1 MiB streams
-   (128 MiB each) are still writing when the power goes.
+**Before the window on f3, in this order:**
+
+1. Review round 2 is closed: R1 (a start refused in a round without a cut) and R2
+   (runs of different builds) are fixed, with tests that failed before.
+2. ub5 is merged as well (gc5 is), and then **one build** is made for the plain, the
+   `--trim` and the `--undo` run. Until ub5 is there `--trim` is refused, and a plain
+   run made before it has to be done twice.
+3. The fence window of 7b5 is done and closed: `$W owed` says `none of the N runs`.
+4. All four rehearsals of section 8 are run again with that build, and their results
+   are written down there, not only the PASS.
+5. **A first short window:** `$W window --run RUN --short --last 2 --apply`, which is
+   `flush`, two cuts and `left`. It answers what only f3 can: whether `ktrace` works
+   on bhyve, the name of the sync call, the time of one round, and whether the 1 MiB
+   streams still write at the cut. Look in the verdict for `full before the cut`: if
+   it is there, a window of 90 minutes may end INCONCLUSIVE for `tear`.
+6. f2's free space has been looked at by hand, and no large transfer is running.
+7. The runs that will be judged together are written down before the first of them
+   starts. The short window is one of them if it has the same build.
+
+**Open:**
+
+- If `fence-window.sh` or `fence-owed.sh` changes, run `test_power_cut.py` again: this
+  driver wraps some of their functions.
+- A start that rebuilds could get a point of its own, so that a cut hits it too
+  (section 4). That changes the start's code and is not part of this task.
+- Only f3 and the guest can answer: whether `ktrace` may attach to bhyve, how
+  its virtio threads name the sync call (the first trace line is kept), the
+  columns of `iostat -Ixd` in the guest, how long one round takes, whether
+  a held start reaches `redo write` often enough, and whether the 1 MiB streams
+  (128 MiB each) are still writing when the power goes.

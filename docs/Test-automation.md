@@ -435,10 +435,6 @@ keyword, fails it. HomelabFS's own tool stubs are exempt by command name;
 `test_nfs_scripts.py` (the nfs1-5 guest-path scripts, not the NFS7
 window) is not scanned.
 
-The power-cut test of the storage core (task o55) has its plan, rules and
-rehearsals in [Power-cut](lab/Power-cut.md); `test_power_cut.py` runs its driver
-on the fakes of `test_fence_window.py`.
-
 The NFS7 off-lab rehearsal (task a55 phase 3) is the exception that runs on
 a workstation: `sudo tools/lab/nfs7-rehearse.sh` (`--dry-run` prints the
 settings and steps). It enters the `nfs-guard.sh` namespace, serves
