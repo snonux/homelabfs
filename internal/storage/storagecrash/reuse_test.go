@@ -173,6 +173,11 @@ func (n *node) startReuse() error {
 		n.t.Fatal(err)
 	}
 	n.c.Reclamation = reclaim
+	if n.prepare != nil {
+		if err := n.prepare(workspaceDir(n.v.Base, max(k, 1))); err != nil {
+			n.t.Fatal(err)
+		}
+	}
 	s, err := fsservice.New(context.Background(), n.c)
 	n.service = s
 	return err
@@ -193,6 +198,12 @@ func randomID(t testing.TB) fsapi.UUID {
 // preserved (a non-empty data root still holds its format marker), and a
 // refused one is not changed by the reopen.
 func reopenReuse(t *testing.T, v volume, mutant bool) (*node, error) {
+	return reopenReuseWith(t, v, mutant, "")
+}
+
+// reopenReuseWith is reopenReuse with a progress leftover planted in the
+// kept workspace's progress root (task j65).
+func reopenReuseWith(t *testing.T, v volume, mutant bool, progress string) (*node, error) {
 	reg, ctl := failpoint.NewForTesting()
 	if mutant {
 		if _, err := ctl.Enable(failpoint.RecoverTrustIndex, failpoint.Rule{Action: failpoint.ReturnError, Err: errors.New("mutant: trust the kept checkpoint")}); err != nil {
@@ -201,9 +212,19 @@ func reopenReuse(t *testing.T, v volume, mutant bool) (*node, error) {
 	}
 	n := attach(t, v, reg)
 	n.v.Reuse = true
+	kept := workspaceDir(v.Base, latestWorkspace(v.Base))
+	if progress != "" {
+		n.prepare = func(ws string) error { return plantProgress(ws, progress, leftoverID()) }
+	}
 	if err := n.start(0); err != nil {
 		n.close()
 		return nil, fmt.Errorf("reopen refused: %w", err)
+	}
+	if progress != "" {
+		if err := checkPlanted(kept, progress, leftoverID()); err != nil {
+			n.close()
+			return nil, err
+		}
 	}
 	k := latestWorkspace(v.Base)
 	for j := uint64(1); j < k; j++ {

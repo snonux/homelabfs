@@ -351,10 +351,24 @@ func serviceHealth(s *fsservice.Service) func() csihost.Health {
 	}
 }
 
-// csiReady is nfs-serve's ready line with the host API's address.
+// csiReady is nfs-serve's ready line with the host API's address and the directory
+// whose lock this daemon holds.
 type csiReady struct {
 	nfsReady
-	CSIListen string `json:"csi_listen"`
+	CSIListen string   `json:"csi_listen"`
+	CSIDir    csiDirID `json:"csi_dir"`
+}
+
+// csiDirID tells one directory from another behind the same name.
+type csiDirID struct {
+	Device uint64 `json:"device"`
+	Inode  uint64 `json:"inode"`
+}
+
+func dirID(dir *os.File) (csiDirID, error) {
+	var st unix.Stat_t
+	err := unix.Fstat(int(dir.Fd()), &st)
+	return csiDirID{st.Dev, st.Ino}, err
 }
 
 // runNFSCSIServe is runNFSServe for a volume under CSI publication. The order at
@@ -395,6 +409,10 @@ func runNFSCSIServe(ctx context.Context, c Config, n *nfsSettings, output io.Wri
 	gate := &csihost.Gate{}
 	front := nfsFrontConfig(local, n, auth)
 	front.Claim = gate
+	records, err := dirID(h.dir)
+	if err != nil {
+		return err
+	}
 	views, err := nfsfront.NewViewSet(front)
 	if err != nil {
 		return err
@@ -445,7 +463,7 @@ func runNFSCSIServe(ctx context.Context, c Config, n *nfsSettings, output io.Wri
 	running.Go(func() { reportEvents(work, sink, 10*time.Second, logger) })
 	logger.Info("disposable NFS front end ready under CSI publication", "listen", listener.Addr().String(), "client", n.client.String(), "volume", c.VolumeID, "view", h.file.View, "csi_listen", api.Listen.String(), "last_stop", string(h.stop))
 	if err := json.NewEncoder(output).Encode(csiReady{nfsReady{Profile: validationName, Listen: listener.Addr().String(), Client: n.client.String(), VolumeID: info.Volume.String(),
-		Generation: info.Generation.String(), LogicalBytes: n.budget.LogicalBytes, FailForGood: true}, api.Listen.String()}); err != nil {
+		Generation: info.Generation.String(), LogicalBytes: n.budget.LogicalBytes, FailForGood: true}, api.Listen.String(), records}); err != nil {
 		return err
 	}
 	for {

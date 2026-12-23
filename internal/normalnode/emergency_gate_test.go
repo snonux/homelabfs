@@ -16,6 +16,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/testport"
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
@@ -32,14 +33,9 @@ func gateConfig(t *testing.T, dir string) (Config, string) {
 			t.Fatal(err)
 		}
 	}
-	l, err := net.Listen("tcp4", "127.0.0.3:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().(*net.TCPAddr)
-	_ = l.Close()
+	addr := netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 3}), uint16(testport.Reserve(t, "127.0.0.3")))
 	return Config{ControlDir: dir, Node: id(3), Loader: formationLoader(),
-		Transport: transport.Config{Local: netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 3}), uint16(addr.Port)), Network: transport.TCP{}, Normal: true,
+		Transport: transport.Config{Local: addr, Network: transport.TCP{}, Normal: true,
 			Limits: transport.Limits{Message: 1 << 16, Queue: 4, Bytes: 1 << 20, Operations: 4}, MaxConnections: 8, Timeout: 10 * time.Second},
 		Replication: ReplicationConfig{Enabled: true, AuthorityFile: filepath.Join(dir, "authority"), Dependencies: emptyCoverage{}}}, addr.String()
 }

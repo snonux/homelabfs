@@ -426,6 +426,16 @@ func cloneOpen(open record.SegmentOpen) record.SegmentOpen {
 	return open
 }
 
+// End is the last frame of the stream, structural frames included. ok is
+// false when the writer cannot vouch for it: after a failed write, sync or
+// rotation (the file may hold a frame Append reported as failed), with
+// frames no sync covers yet, and once closed (task 0c5).
+func (w *Writer) End() (sequence uint64, ok bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.next - 1, w.err == nil && !w.closed && len(w.pending) == 0
+}
+
 // Usage reports what a reader of the whole stream will count: frames (every
 // position used so far, structural OPEN and SEAL frames included), their
 // bytes, the number of segments, and the bytes the current segment still
