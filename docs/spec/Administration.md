@@ -118,7 +118,7 @@ guest's page cache) and the front end's counters (`open_connections`,
 (service references the front end failed to drop, task q55; added, no key
 changed). `status` is unchanged.
 Observation only: no field opens a gate, and no operation revokes or grants
-the authority.
+the authority. `metrics` (p15), also opt-in and Read level, may reply up to 1 MiB: [daemon wiring](Observability-daemon-wiring.md).
 
 ## Replication-serve socket (155)
 

@@ -81,6 +81,13 @@ func closeSolo(t *testing.T, s *replicationServe) {
 // and C.
 func soloAuthority(t *testing.T, s *serveCluster, m int) {
 	t.Helper()
+	soloAuthorityUnder(t, s, m, 0)
+}
+
+// soloAuthorityUnder is soloAuthority with daemon m as A (sequencer 0) or as
+// B under another node as A (sequencer 1).
+func soloAuthorityUnder(t *testing.T, s *serveCluster, m, sequencer int) {
+	t.Helper()
 	id := s.serves[m].node.Identity()
 	launches := []record.Launch{{Node: id.Node, Incarnation: id.Incarnation}}
 	for o, c := range s.configs {
@@ -95,7 +102,7 @@ func soloAuthority(t *testing.T, s *serveCluster, m int) {
 	ids := sortedIDs(launches[0].Node, launches[1].Node, launches[2].Node)
 	auth := record.NormalAuthority{Cluster: uuidN(1), Registry: uuidN(10), RegistryRevision: 1, RecoveryGeneration: uuidN(11), Closure: uuidN(12), ManifestVersion: 1, Admitted: ids,
 		Volumes:   []record.NormalVolume{{Volume: uuidN(7), Generation: uuidN(14), Configuration: uuidN(15), Epoch: 1, Replicas: ids}},
-		Sequencer: launches[0], OwnerPartner: launches[1], FenceLineage: []record.Hash{{1}}}
+		Sequencer: launches[sequencer], OwnerPartner: launches[1-sequencer], FenceLineage: []record.Hash{{1}}}
 	if err := normalnode.InstallAuthorityFile(s.configs[m].AllOriginAuthority, auth); err != nil {
 		t.Fatal(err)
 	}

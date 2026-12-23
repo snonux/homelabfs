@@ -21,12 +21,14 @@ homelabfs_scrape_success{node="41414141-4141-4141-4141-414141414141",volume="020
 # HELP homelabfs_bridge_last_run_timestamp_seconds Unix time the bridge wrote this node's textfile.
 # TYPE homelabfs_bridge_last_run_timestamp_seconds gauge
 homelabfs_bridge_last_run_timestamp_seconds{node="41414141-4141-4141-4141-414141414141"} 1797000000
-# HELP homelabfs_readiness Readiness conditions of the volume's closure (recovery.Status.Readiness).
+# HELP homelabfs_readiness Readiness conditions of the volume's closure (recovery.Status.Readiness), and whether the node admits serving.
 # TYPE homelabfs_readiness gauge
 homelabfs_readiness{condition="alive",node="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 1
 homelabfs_readiness{condition="alive",node="41414141-4141-4141-4141-414141414141",volume="02020202-0202-0202-0202-020202020202"} 1
 homelabfs_readiness{condition="recovery_ready",node="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 1
 homelabfs_readiness{condition="recovery_ready",node="41414141-4141-4141-4141-414141414141",volume="02020202-0202-0202-0202-020202020202"} 0
+homelabfs_readiness{condition="serving_admitted",node="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_readiness{condition="serving_admitted",node="41414141-4141-4141-4141-414141414141",volume="02020202-0202-0202-0202-020202020202"} 0
 homelabfs_readiness{condition="serving_ready",node="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 1
 homelabfs_readiness{condition="serving_ready",node="41414141-4141-4141-4141-414141414141",volume="02020202-0202-0202-0202-020202020202"} 0
 # HELP homelabfs_admin_state One-hot admin state of the volume's closure.

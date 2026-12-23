@@ -181,6 +181,11 @@ unreachable etcd does not: a recorded stage answers `NFS3ERR_JUKEBOX` until its 
 was checked. An API port that is taken is logged and retried. The ready line adds
 `csi_listen`, and `drill_hold` is false: SIGUSR2 is ignored.
 
+`metrics` (bool, off by default, with `all_origin` only together with
+`all_origin_admin`) serves the read-only `metrics` operation on the admin socket
+for `homelabfs metrics` and `homelabfs health`
+([daemon wiring](Observability-daemon-wiring.md)).
+
 `homelabfs authority-install --config FILE --authority FILE --cluster UUID` is
 the local authority installer (G-06, task y25). It runs offline (it never
 starts, contacts or signals a daemon; a running `replication-serve` with no

@@ -24,6 +24,9 @@ type localService struct {
 	roots   []*vfs.OS
 	lock    *os.File
 	faults  *testFaults
+	// frontend reports whether nfs-serve's front end admits volume calls;
+	// nil elsewhere. Only the metrics sampler reads it (task p15).
+	frontend func() bool
 }
 
 type readyMessage struct {
