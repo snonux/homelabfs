@@ -1,0 +1,204 @@
+# shellcheck shell=bash
+# fence-owed.sh (task 7b5): which run may have left Rocky down. Sourced by
+# fence-window.sh, and so by every driver that sources that (o55's
+# power-cut-window.sh); it is the one place for this. A driver that brings its
+# own kind of run adds it to RUN_NAME and names its script tools/lab/KIND-window.sh.
+#
+# Rule: "nothing owed" is printed only when everything that could say otherwise
+# was found and read. That is the state file of every run in the results folder
+# and beside this run's, and every folder that the lock file names. What is
+# missing, damaged or older than its journal or than the lock counts as owing.
+#
+# The caller sets REPO, E (this run's folder, or empty), SELF (the same, once the
+# run is known), FRUN, ACTION and APPLY, and has say and stamp. `plan` must write
+# the first line of the state (note_plan), the driver note_lock after its last
+# refusal and note_lock end at its end.
+
+LOCK=$HOME/.hfs-fence.lock # one driver per workstation user, whatever the run or checkout
+# shellcheck disable=SC2088 # written into the evidence as it is
+TILDE='~/'
+RUN_NAME='(fence|power-cut)-([0-9]{8})-r([0-9]{1,2})'
+LOCK_LINE="^(pid [0-9]+, ($RUN_NAME) ([a-z-]+)( \(dry run\))? since [^ ]+|owes a finish: (\?|$RUN_NAME))(, owes nothing)?, log (/.+)/driver\.log\$"
+SINCE=''
+
+# plan_lines DIR: its plan.sha256sums with the home directory for ~.
+plan_lines() {
+	local l
+	while IFS= read -r l; do printf '%s\n' "${l/"  $TILDE"/"  $HOME/"}"; done <"$1/plan.sha256sums"
+}
+# lock_read: "RUN <tab> KIND <tab> DIR" for each line of the lock file. KIND:
+# nothing (that run ended and owed nothing), window (its window had begun), step,
+# or unread for a line, or an empty file, that names no folder.
+lock_read() {
+	local l kind n=0
+	[ -e "$LOCK" ] || [ -L "$LOCK" ] || return 0
+	{ tr '\0' '?' <"$LOCK"; } 2>/dev/null | {
+		while IFS= read -r l || [ -n "$l" ]; do
+			n=1
+			[ "$l" != 'no run yet' ] || continue
+			if [[ $l =~ $LOCK_LINE ]]; then
+				case "${BASH_REMATCH[6]}${BASH_REMATCH[7]}" in '' | window | finish | close-by-hand) kind=window ;; *) kind=step ;; esac
+				[ -z "${BASH_REMATCH[12]}" ] || kind=nothing
+				printf '%s\t%s\t%s\n' "${BASH_REMATCH[2]}${BASH_REMATCH[8]}" "$kind" "${BASH_REMATCH[13]}"
+			else
+				printf '?\tunread\t%s\n' "$l"
+			fi
+		done
+		[ "$n" = 1 ] || printf '?\tunread\t-\n'
+	}
+}
+# run_parents: the folders that hold runs: the usual one, this run's, and those
+# of the runs that the lock names (another checkout, --evidence elsewhere).
+run_parents() {
+	local d kind
+	{
+		echo "$REPO/docs/lab/results"
+		[ -z "$E" ] || dirname "$E"
+		lock_read | while IFS=$'\t' read -r _ kind d; do [ "$kind" = unread ] || dirname "$d"; done
+	} | sort -u
+}
+known_runs() {
+	local at d
+	run_parents | while IFS= read -r at; do
+		for d in "$at"/*/; do
+			d=${d%/}
+			[ -z "$(run_of "$d")" ] || printf '%s\n' "$d"
+		done
+	done
+}
+# run_of DIR: its run, from the file `run`, else from the folder's name.
+run_of() {
+	local run='' name=${1##*/}
+	[ ! -f "$1/run" ] || IFS= read -r run <"$1/run"
+	if [[ $run =~ ^$RUN_NAME$ ]]; then
+		echo "$run"
+	elif [[ $name =~ ^([0-9]{8})-(fence|power-cut)-(r[0-9]{1,2})$ ]]; then
+		echo "${BASH_REMATCH[2]}-${BASH_REMATCH[1]}-${BASH_REMATCH[3]}"
+	fi
+}
+# debt_of DIR: none (no window), done (finish passed after it), closed (by
+# hand, after it), owes, or unread, which counts as owing: a state that is not a
+# file of complete, plain lines, or one that knows no window although a journal
+# (only a window writes one) or the lock does: it is older than they are.
+debt_of() {
+	local s=unread kind d
+	if [ -r "$1" ] && [ -x "$1" ] && [ -f "$1/state" ]; then
+		s=$({ tr '\0' '?' 2>/dev/null <"$1/state" || echo '?'; } 2>/dev/null | awk '
+			/^[0-9]+ finish passed$/ {s = "done"; next}
+			/^[0-9]+ finish closed by hand: ./ {s = "closed"; next}
+			!/^[0-9]+ [a-z0-9-]+ (started|passed|failed)$/ {s = "unread"; next}
+			$2 == "window" || $2 == "finish" {s = "owes"}
+			END {print s ? s : NR ? "none" : "unread"}')
+	fi
+	if [ "$s" = none ]; then
+		[ ! -e "$1/journal" ] || s=unread
+		while IFS=$'\t' read -r _ kind d; do
+			if [ "$kind" = window ] && [ "$d" -ef "$1" ]; then s=unread; fi
+		done < <(lock_read)
+	fi
+	echo "$s"
+}
+# finish_command DIR RUN: works from any directory.
+finish_command() {
+	local top=${1%/docs/lab/results/*} kind priv
+	[[ $2 =~ ^$RUN_NAME$ ]] || return 1
+	kind=${BASH_REMATCH[1]}
+	if [ "$1" = "$top/docs/lab/results/${BASH_REMATCH[2]}-$kind-r${BASH_REMATCH[3]}" ]; then
+		printf 'cd %q && tools/lab/%s-window.sh finish --run %s' "$top" "$kind" "$2"
+	else
+		printf 'cd %q && tools/lab/%s-window.sh finish --run %s --evidence %q' "$REPO" "$kind" "$2" "$1"
+	fi
+	priv=$(plan_lines "$1" 2>/dev/null | sed -n '$s/^[0-9a-f]*  \(\/.*\)\/hfs-[a-z.]*$/\1/p')
+	[ -z "$priv" ] || [ "$priv" = "$HOME/hfs-$2" ] || printf ' --private %q' "$priv"
+	echo ' --apply'
+}
+# owing: one line for every run but this one that owes a finish, and for
+# everything that could not be found or read.
+owing() {
+	local at d run why
+	run_parents | while IFS= read -r at; do
+		if [ -e "$at" ] && ! ls "$at/" >/dev/null 2>&1; then say "OWES FINISH ? (the folder $at cannot be read, so its runs are unknown)"; fi
+	done
+	known_runs | while IFS= read -r d; do
+		if [ -n "$SELF" ] && [ "$d" -ef "$SELF" ]; then continue; fi
+		case $(debt_of "$d") in
+		owes) why="its window began, no 'finish passed'" ;;
+		unread) why='its state is missing, damaged or older than its window' ;;
+		*) continue ;;
+		esac
+		run=$(run_of "$d")
+		say "OWES FINISH $run ($why): $(finish_command "$d" "$run")"
+	done
+	lock_read | awk -F '\t' '$2 != "nothing" && !seen[$1, $3, $2 == "unread"]++' | while IFS=$'\t' read -r run why d; do
+		if [ "$why" = unread ]; then
+			say "OWES FINISH ? ($LOCK is empty or damaged, so a run elsewhere may be missed). Look for its folder, *-fence-r* or *-power-cut-r*, on another branch, in git stash list and in another checkout"
+		elif [ ! -d "$d" ]; then
+			say "OWES FINISH $run (its folder $d is not there, so nothing says whether Rocky is down). Look for it on another branch (git log --all --oneline -- $d), in git stash list, or in another checkout that was moved; bring it back, then run owed again"
+		elif [ -z "$(run_of "$d")" ]; then
+			say "OWES FINISH $run (its folder $d holds no run). Look for its files on another branch, in git stash list or in another checkout; bring them back, then run owed again"
+		fi
+	done
+}
+# closed_runs: when and why a run's debt was closed by hand.
+closed_runs() {
+	local d t rest
+	known_runs | while IFS= read -r d; do
+		[ "$(debt_of "$d")" = closed ] || continue
+		grep -aE '^[0-9]+ finish closed by hand: ' "$d/state" | tail -n 1 | {
+			read -r t rest
+			say "CLOSED BY HAND $(run_of "$d") $(date -u -d "@$t" +%Y-%m-%dT%H:%M:%SZ): ${rest#finish closed by hand: }"
+		}
+	done
+}
+# fence_owed: a living driver first, then every run. It takes no lock, writes
+# nothing and needs no unchanged checkout. 0 only for "none of the N runs".
+fence_owed() {
+	local runs list log live=0
+	runs=$(known_runs)
+	list=$(owing)
+	if [ -e "$LOCK" ] && ! flock -s -n "$LOCK" true; then
+		live=1
+		log=$(lock_read | awk -F '\t' '$2 != "unread" {print $3; exit}')
+		say "A DRIVER LIVES ($(head -n 1 "$LOCK" | tr '\0' '?')). Start nothing. Follow it to its RESULT line${log:+: tail -F $log/driver.log}"
+	fi
+	[ -z "$list" ] || say "$list"
+	closed_runs
+	[ -z "$list" ] && [ "$live" = 0 ] || return 1
+	[ -n "$runs" ] || { say "NO RUN in $(run_parents | paste -sd ' ' -): is this the checkout of the exercise?"; return 1; }
+	[ -n "$(lock_read)" ] || { say "NO RECORD of a driver of this user ($LOCK): a run elsewhere, or of another user, would not be seen. The runs here owe nothing"; return 1; }
+	say "none of the $(wc -l <<<"$runs") runs in $(sed 's/\/[^/]*$//' <<<"$runs" | sort -u | paste -sd ' ' -) owes a finish"
+}
+
+# note_plan: a planned run has a state from now on, so a missing one is a loss.
+note_plan() { echo "$(date +%s) plan passed" >"$E/state"; }
+# take_lock: the kernel drops the lock with the last process that holds it, so
+# a dead driver leaves none; a remote call of a killed driver holds it until
+# that call ends.
+take_lock() {
+	[ -e "$LOCK" ] || echo 'no run yet' >>"$LOCK" # an empty file is a damaged one
+	exec 9<>"$LOCK" || die "cannot open $LOCK"
+	flock -n 9 || die "another driver holds $LOCK: $(cat "$LOCK"). Start nothing. Look at it first (ps -p PID; tail -F its driver.log). If that pid is gone, its last call or its finish still goes on: follow the log to its end, then look again"
+}
+# note_lock [end]: only a driver that was not refused writes its name into the
+# lock. Every run that owes stays named, and so does what could not be read or
+# found: its folder may go away, or was away already. At the end of a run that
+# owes nothing any more the line says so: then its folder may go.
+note_lock() {
+	local keep dry='' ended='' run kind d
+	keep=$({
+		known_runs | while IFS= read -r d; do
+			case $(debt_of "$d") in owes | unread) echo "owes a finish: $(run_of "$d"), log $d/driver.log" ;; esac
+		done
+		lock_read | while IFS=$'\t' read -r run kind d; do
+			case $kind in
+			nothing) ;;
+			unread) echo 'an earlier content of this file was lost' ;;
+			*) if [ ! -d "$d" ] || [ -z "$(run_of "$d")" ]; then echo "owes a finish: $run, log $d/driver.log"; fi ;;
+			esac
+		done
+	} | sort -u)
+	SINCE=${SINCE:-$(stamp)}
+	[ "$APPLY" = 1 ] || [ "$ACTION" = facts ] || dry=' (dry run)'
+	if [ "${1-}" = end ] && [[ $(debt_of "$E") =~ ^(done|closed)$ ]]; then ended=', owes nothing'; fi
+	printf '%s\n' "pid $$, $FRUN $ACTION$dry since $SINCE$ended, log $E/driver.log" ${keep:+"$keep"} >"$LOCK" && sync "$LOCK"
+}

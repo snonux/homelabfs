@@ -111,7 +111,7 @@ class Slip(TwoRuns):  # U1
         shutil.copytree(self.t / 'e', away)
         fw.write(self.t / 'e/state', '1 window started\n2 finish passed\n')
         fw.write(self.t / '.hfs-fence.lock', 'pid 1, %s window since x, log %s/driver.log\n' % (fw.RUN, away))
-        want = {fw.RUN: 'cd %s && tools/lab/fence-window.sh finish --run %s --apply' % (self.t / 'away', fw.RUN)}
+        want = {fw.RUN: 'cd ~/away && tools/lab/fence-window.sh finish --run %s --apply' % fw.RUN}
         self.assertEqual(self.look(), want)
         # Another run's step in this checkout takes the first line, not the debt.
         self.plan(NEW, 'new')
@@ -128,7 +128,7 @@ class Slip(TwoRuns):  # U1
         self.until(lambda: "'start-rocky'" in self.read('ssh'), p)
         out = self.ok(self.bash('tools/lab/fence-window.sh owed --evidence %s' % (self.t / 'e'), fw.REPO), 1)
         self.assertIn('A DRIVER LIVES', out)
-        self.assertIn('tail -F %s' % (self.t / 'e/driver.log'), out)
+        self.assertIn('tail -F ~/e/driver.log\n', out)
 
     def test_no_run_is_not_all_well(self):
         self.assertIn('NO RUN', self.ok(self.bash('tools/lab/fence-window.sh owed --evidence %s' % (self.t / 'root/x'), fw.REPO), 1))
@@ -147,7 +147,7 @@ class Unread(TwoRuns):  # U1: a state that cannot be read counts as owing
     def test_empty(self): self.one(lambda d: (d / 'state').write_text(''))
     def test_garbage(self): self.one(lambda d: (d / 'state').write_bytes(b'1 facts passed\n\0\0\0\0'))
     def test_gone_beside_a_journal(self): self.one(lambda d: (d / 'journal').write_text('x intent rocky-stopped\n'))
-    def test_only_planned_owes_nothing(self): self.one(lambda d: None, owes=False)
+    def test_only_planned_owes_nothing(self): self.one(lambda d: (d / 'state').write_text('1 plan passed\n'), owes=False)
 
     def test_finish_works_without_the_state(self):
         self.owed()
@@ -190,7 +190,7 @@ class CloseByHand(TwoRuns):
         self.untouched()
         self.assertNotIn('closed', self.read('e/state'))
 
-    def test_it_ends_the_debt_and_says_who_and_why(self):
+    def test_it_ends_the_debt_and_says_why(self):
         self.stuck()
         out = self.ok(self.close(), 3)
         self.assertEqual(out.splitlines()[-1], 'RESULT DRY RUN close-by-hand: nothing was done')
@@ -199,10 +199,10 @@ class CloseByHand(TwoRuns):
         self.assertEqual(out.splitlines()[-1], 'RESULT PASS close-by-hand')
         self.assertNotIn('RESULT PASS finish', out)
         self.untouched()
-        self.assertRegex(self.read('e/state'), r'(?m)^\d+ finish closed by hand: \S+@\S+: %s$' % self.WHY)
+        self.assertRegex(self.read('e/state'), r'(?m)^\d+ finish closed by hand: %s$' % self.WHY)
         self.assertNotIn('finish passed', self.read('e/state'))
         out = self.ok(self.bash('tools/lab/fence-window.sh owed --evidence %s' % (self.t / 'e'), fw.REPO))
-        self.assertRegex(out, r'(?m)^CLOSED BY HAND %s \d{4}-\S+ \S+@\S+: %s$' % (fw.RUN, self.WHY))
+        self.assertRegex(out, r'(?m)^CLOSED BY HAND %s \d{4}-\S+Z: %s$' % (fw.RUN, self.WHY))
         self.assertIn('none of the 1 runs', out)
         # Nothing is owed: finish and a second close refuse, a new window is not barred.
         self.assertIn('closed by hand', self.ok(self.drive('finish', '--apply'), 2))
@@ -256,6 +256,57 @@ class CloseByHand(TwoRuns):
         part = dr.SHEET.read_text().split('### 5.1 ')[1].split('### 5.2 ')[0]
         self.assertIn("--close-by-hand 'REASON' --apply", part)
         self.assertIn('another kernel', part)
+        self.assertRegex(part, r'no\s+names,\s+addresses\s+or\s+keys')
+
+
+class Public(TwoRuns):
+    """The evidence is committed to a public repository: it names neither the
+    local user nor the workstation, whatever step wrote it."""
+    def setUp(self):
+        super().setUp()
+        self.home = self.t / 'ws-user'
+        self.home.mkdir()
+        self.env.update(HOME=str(self.home), USER='ws-user', LOGNAME='ws-user', HOSTNAME='ws-name')
+        for tool, real in (('uname', 'ws-name'), ('hostname', 'ws-name'), ('id', 'ws-user'), ('whoami', 'ws-user')):
+            fw.write(self.t / 'bin' / tool, '#!/bin/sh\necho %s\n' % real)
+
+    def clean(self, name):
+        files = [p for p in (self.t / name).rglob('*') if p.is_file()]
+        self.assertTrue(files)
+        named = ['%s: %s' % (p.relative_to(self.t), line) for p in files
+                 for line in p.read_text(errors='replace').splitlines() if re.search('ws-user|ws-name', line)]
+        self.assertEqual(named, [])
+
+    def step(self, rc, *args, run=fw.RUN, name='ws-user/e'):
+        return self.ok(self.other(run, name, *args), rc)
+
+    def test_a_whole_run(self):
+        self.step(0, 'plan', '--bin', str(self.t / 'hfs-fence'))
+        self.assertIn('  ~/hfs-%s/hfs-fence\n' % fw.RUN, self.read('ws-user/e/plan.sha256sums'))
+        self.step(0, 'facts')
+        self.step(3, 'install')
+        self.step(0, 'install', '--apply')
+        self.step(3, 'window')
+        self.assertIn('RESULT PASS window', self.step(0, 'window', '--apply'))
+        self.step(3, 'uninstall')
+        self.step(0, 'uninstall', '--apply')
+        self.clean('ws-user/e')
+        self.assertIn('"identity_file": "key"', self.read('ws-user/e/clean-stop/config.json'))
+        # A changed private file is still seen.
+        fw.write(self.home / ('hfs-' + fw.RUN) / 'hfs-fence', 'x')
+        self.assertIn('differs from the reviewed fill', self.step(2, 'facts'))
+
+    def test_a_login_a_debt_and_a_close(self):
+        self.plan(OLD, 'ws-user/old', '1 window started\n')
+        self.plan(NEW, 'ws-user/new')
+        fw.write(self.t / 'who', 'root pts/0 2026-12-24 10:00 (ws-name.lan)\n')
+        out = self.step(1, 'facts', run=NEW, name='ws-user/new')
+        self.assertIn('someone is logged in on Rocky (who)', out)
+        self.assertIn(' --evidence ~/old ', dict(OWES.findall(out))[OLD])
+        self.clean('ws-user/new')
+        (self.t / 'who').unlink()
+        self.step(0, 'finish', '--close-by-hand', 'new kernel', '--apply', run=OLD, name='ws-user/old')
+        self.clean('ws-user/old')
 
 
 class Small(TwoRuns):

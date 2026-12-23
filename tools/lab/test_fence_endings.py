@@ -124,6 +124,7 @@ class BeforeTheStop(Endings):  # B2
                 self.assertIn('CANCELLED', out)
                 self.assertTrue(self.pid('rocky'))
                 fw.write(self.t / 'e/state', state)
+                (self.t / '.hfs-fence.lock').unlink()  # it knows of the window
 
     def test_facts_need_swap_read_and_a_possible_start(self):
         self.ok(self.drive('plan', '--bin', str(self.t / 'hfs-fence')))
