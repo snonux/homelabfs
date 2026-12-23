@@ -50,7 +50,8 @@ type bootLaunches struct {
 func (l *bootLaunches) Current(context.Context) (string, error) {
 	return fmt.Sprintf("%03d", l.boot[15]), nil
 }
-func (l *bootLaunches) Mine(string) bool { return true }
+func (l *bootLaunches) Mine(string) bool                     { return true }
+func (l *bootLaunches) Client(context.Context, string) error { return nil }
 func (l *bootLaunches) Ended(_ context.Context, launch string) (bool, error) {
 	return launch < fmt.Sprintf("%03d", l.d.gone), nil
 }

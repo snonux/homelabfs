@@ -261,17 +261,18 @@ func TestDecodeTable(t *testing.T) {
 // TestNewRefuses other systems and names that bhyve would not show in one word.
 func TestNewRefuses(t *testing.T) {
 	for _, vm := range []string{"", "a b", "-x", "a\x00", strings.Repeat("a", 65), "../a"} {
-		if _, err := New(vm); err == nil {
+		if _, err := New(vm, testClient); err == nil {
 			t.Errorf("accepted %q", vm)
 		}
 	}
-	if _, err := New("rocky"); (runtime.GOOS == "freebsd" && runtime.GOARCH == "amd64") != (err == nil) || err != nil && !errors.Is(err, ErrUnsupported) {
+	if _, err := New("rocky", testClient); (runtime.GOOS == "freebsd" && runtime.GOARCH == "amd64") != (err == nil) || err != nil && !errors.Is(err, ErrUnsupported) {
 		t.Error(err)
 	}
 }
 
-// TestReadsOnly: the package has nothing with which to signal, trace or start a
-// process, or to set a sysctl. Every use of the unix package is named here.
+// TestReadsOnly: the package has nothing with which to signal or trace a process, or to
+// set a sysctl. Every use of the unix package is named here. It starts a process in one
+// place, and TestClientIsTheVM's network knows the only three commands: each one reads.
 func TestReadsOnly(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -279,7 +280,7 @@ func TestReadsOnly(t *testing.T) {
 	}
 	used := regexp.MustCompile(`\b(?:unix|syscall|os|exec)\.\w+`)
 	allowed := map[string]bool{"unix.Sysctl": true, "unix.SysctlRaw": true, "unix.SysctlUint32": true, "unix.ESRCH": true, "os.Getpid": true, "os.Geteuid": true, "os.Getuid": true}
-	read := 0
+	read, started := 0, 0
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
@@ -290,12 +291,14 @@ func TestReadsOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, use := range used.FindAllString(string(raw), -1) {
-			if !allowed[use] {
+			if name == "client.go" && use == "exec.CommandContext" {
+				started++
+			} else if !allowed[use] {
 				t.Errorf("%s uses %s", name, use)
 			}
 		}
 	}
-	if read != 4 {
-		t.Error("files:", read)
+	if read != 5 || started != 1 {
+		t.Error("files:", read, "places that start a command:", started)
 	}
 }

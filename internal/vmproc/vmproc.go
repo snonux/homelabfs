@@ -3,7 +3,11 @@
 // gets the same PID and none after a reboot of the host, has the same name, and it
 // says later whether that run is over (task xb5, docs/spec/CSI-records.md).
 //
-// It only reads the kernel's process table. It starts, signals and stops nothing.
+// It also proves that this VM is the export's NFS client (client.go, task cc5): the name
+// is the operator's word, and the end of another VM would free a guest that runs.
+//
+// It only reads: the kernel's process table, and what arp and ifconfig print. It starts
+// nothing but those two, and signals and stops nothing of the host's.
 // Whatever it cannot see completely and without contradiction is an error, never
 // "over": the caller frees a guest's publication on that word.
 package vmproc
@@ -13,6 +17,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/netip"
 	"regexp"
 	"strings"
 	"time"
@@ -59,8 +64,10 @@ type system interface {
 
 // Observer looks for one VM's process. It implements csihost.Launches.
 type Observer struct {
-	vm  string
-	sys system
+	vm     string
+	client netip.Addr // the only address that the export serves
+	sys    system
+	run    runner
 }
 
 var (
@@ -70,19 +77,23 @@ var (
 	helperName = regexp.MustCompile(`^(system\..*|zygote|casper)$`)
 )
 
-// New makes an observer of the VM with that name, as bhyve(8) got it.
-func New(vm string) (*Observer, error) {
+// New makes an observer of the VM with that name, as bhyve(8) got it. client is the
+// address that the export serves; Client proves that the VM has it.
+func New(vm string, client netip.Addr) (*Observer, error) {
 	if !validVM.MatchString(vm) {
 		return nil, fmt.Errorf("vmproc: VM name %q", vm)
 	}
 	if helperName.MatchString(vm) {
 		return nil, fmt.Errorf("vmproc: %q is the name of a helper process of bhyve, not of a VM", vm)
 	}
+	if !client.Is4() {
+		return nil, fmt.Errorf("vmproc: the client %s has no IPv4 address: only ARP is looked at", client)
+	}
 	sys, err := newSystem()
 	if err != nil {
 		return nil, err
 	}
-	return &Observer{vm: vm, sys: sys}, nil
+	return &Observer{vm: vm, client: client, sys: sys, run: command}, nil
 }
 
 // launch is what names a run. init is the start of PID 1: it must not change within

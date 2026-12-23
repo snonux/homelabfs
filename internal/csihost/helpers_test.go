@@ -106,6 +106,15 @@ type fakeLaunches struct {
 	err     error
 	during  func() // runs once, after Current answered
 	looked  func() // runs at every Ended
+	// notClient is why there is no proof that the VM is the NFS client; asked are the
+	// launches that a proof was asked for.
+	notClient error
+	asked     []string
+}
+
+func (f *fakeLaunches) Client(_ context.Context, l string) error {
+	f.asked = append(f.asked, l)
+	return f.notClient
 }
 
 func (f *fakeLaunches) Current(context.Context) (string, error) {

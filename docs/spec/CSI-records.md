@@ -4,7 +4,8 @@
 > what a host does when a claim or a guest's boot is in doubt. **When:** Before work on
 > `internal/csirecord`, `internal/csihost` or `internal/vmproc`, or before an operator
 > acts on a claim. **Sections:** records and claims; lost-claim answers; provisioning
-> a claim; the guest's VM process. This summary is not normative; the text below decides.
+> a claim; the guest's VM process; the proof that this VM is the NFS client, with the
+> commands to measure on f3. This summary is not normative; the text below decides.
 
 Part of [CSI](CSI.md); moved out of it unchanged on 2026-12-22. Off by
 default: only a daemon with [`nfs_csi`](Configuration.md#nfs-csi) opens them.
@@ -149,16 +150,14 @@ over the [admin socket](Administration.md#socket-and-authentication), operation
 A guest that reboots leaves its stage behind, and only the host can say that the old
 guest is gone. With [`guest_vm`](Configuration.md#nfs-csi), off by default, the daemon
 looks at the bhyve process of that VM (`internal/vmproc`). It only reads, with
-`sysctl`; it never signals, starts or stops anything. Without the key an old boot's stage blocks,
+`sysctl`, `arp` and `ifconfig`; it never signals or stops anything of the host's. Without the key an old boot's stage blocks,
 as before. On another system than FreeBSD on amd64 the key refuses the start.
 
-**`guest_vm` is refused at the start until task `cc5` is done**, on every system. Nothing
-proves that the named VM is the NFS client. The name of another VM that runs would be
-accepted, and its end would then give the running guest IO and lose its unwritten pages.
-`cc5` must prove, at each `Stage`: client address → MAC → bridge member → tap → the PID of
-the current launch. What follows holds from then on; only tests run it now. Measured for it on 15.1-RELEASE-p2: `ifconfig tapN` names the VM's
-PID in "Opened by PID" for both of its taps; the bridge's address table gives MAC, vlan,
-member and an age of up to 1200 s, so an entry can be old.
+**`guest_vm` is refused at the start**, on every system, by the constant `guestVMReleased`
+in `internal/daemoncli`. With the name of another VM, that VM's end would give the running
+guest IO and lose its unwritten pages. The [proof](#the-named-vm-is-the-nfs-client-cc5) that
+prevents this is written but has not run on a real host. The constant changes only after
+its review and a run on f3. What follows holds from then on; only tests run it now.
 
 **A launch** is one run of that process, named by the VM's name, the host's UUID
 (`kern.hostuuid`), its boot (`kern.boot_id`), the PID, the process's start and the start of
@@ -203,8 +202,10 @@ process of another VM, for example in bhyve's monitor mode (`-M`).
   and is tried again; until then nobody is served. `Status` then says `not-ready`, the
   volume's ready metric is off, and the log says it once, with `listener_lost`.
 - **A decided end is finished.** Once `rebooted` is recorded, the end is completed without
-  another look, also after a restart that lost `boots` or changed `guest_vm`. An end
-  recorded as `unmounted` still needs the look, or the guest's own `Unstage`.
+  another look, also after a restart that lost `boots` or changed `guest_vm`. So is
+  `abandoned`: that stage was never returned to a guest or served, so nothing is mounted.
+  Without `guest_vm` an `abandoned` end still waits for the guest's own `Unstage`. An end
+  recorded as `unmounted` needs the look, or the guest's own `Unstage`.
 - **What an end frees.** The old stage ends as `rebooted`, so its own worker may stage
   the new boot. The old `s` stays in `Unproven` and keeps other workers out: this look is
   no [fence evidence](Takeover/09-v1-authority-and-fence.md).
@@ -233,3 +234,85 @@ process of another VM, for example in bhyve's monitor mode (`-M`).
   and vetted, never run. Before the first use on a host or release, run
   `HOMELABFS_VMPROC_LAB=1 go test ./internal/vmproc` there, as the daemon's user and as
   root: with the variable a skipped `TestRealTable` is a failure.
+
+## The named VM is the NFS client (cc5)
+
+`guest_vm` is the operator's word. Before the daemon ties a guest boot to that VM's
+process, and again at every later `Stage`, it follows the client's address to a process:
+
+| Link | Asked with | Wrong or old when | So the proof needs |
+|---|---|---|---|
+| The request → `nfs_client` | The host API and the export admit this one address | Someone else on the segment uses the address and has the worker's key | The API's own certificate check |
+| Address → MAC, interface | `arp -n -a` | Any station on the bridge can claim the address with a forged ARP answer; root can set an entry. An entry lives up to 1200 s without being checked | Exactly one entry, learned, complete, not expired; not `permanent`, not `published` |
+| Interface → bridge | `ifconfig -n -a` | Only root changes it | Exactly one bridge that is this interface or has it as a member |
+| MAC → bridge member | `ifconfig -n BRIDGE addr` | Any station can send with a foreign MAC: the last sender has the entry. It stays up to the bridge's timeout after the last frame | Exactly one entry, learned (`flags=0`), untagged, last frame at most 10 s old |
+| Member → tap, PID | `ifconfig -n -a`, "Opened by PID" | Only root, or who can open `/dev/tapN`. The kernel forgets the PID when the tap is closed | A member of that bridge alone, with one PID |
+| PID → launch | The process table, as above | PID reuse, a VM that starts again | The same launch before, between and after |
+
+- **When.** The whole chain is followed twice and must be the same both times. Anything
+  missing, old, ambiguous or not understood refuses the `Stage` with `guest-not-client`,
+  which the driver repeats; the log has the reason. A refused `Stage` changes nothing: no
+  boot is tied, no claim taken, no stage ended. An existing stage serves on and keeps its claim.
+- **Why 10 s are enough.** The request came from this address just now, through this
+  bridge, and each frame renews the entry.
+- **Why an old ARP entry is harmless.** The host's answers in the request's own TCP
+  connection go to the MAC of that entry. A station that does not have it could not have
+  finished the TLS handshake.
+- **The table's number is the time that is left**, not an age: FreeBSD's `if_bridge.c`
+  gives the expiry minus now. 1200 is a frame of this second. If that were wrong, old
+  entries would pass, so it must be measured (below).
+- **A forger** on another tap or on the LAN moves an entry to its own member. That has
+  another PID or none, so he can prevent a `Stage`, but not prove a wrong VM.
+
+**Not covered.**
+
+- The named VM itself is hostile, or a clone with the same MAC, address and worker key:
+  if it sent the last frame, it is proved. The proof is against a wrong name.
+- The proof is of the moment of `Stage`. If the address moves to another VM later, nobody
+  notices until the next `Stage`, and the end of the first VM takes the export away.
+- **A daemon in a jail**, as in the [NFS7 window](../lab/NFS7-r8-jail.md), cannot use
+  `guest_vm`: it sees neither the VM's process nor the bridge, and f3 itself has no ARP
+  entry for that private segment. It is refused at every `Stage`. The daemon must run on
+  the host itself, with `nfs_listen` on the bridge's segment. Where on f3 is open.
+- IPv6 clients are refused at the start. An address behind a router has no ARP entry.
+
+**Measured** on f3 (15.1-RELEASE-p2): the whole output of `ifconfig -a`, which is the
+tests' fixture; both taps of `rocky` name its PID. **Not measured:** the two tables' exact
+text on 15.1, the direction of the number, that each frame renews it, `-n` with these
+commands, and the FreeBSD code as a whole. The tests' ARP and address lines are composed.
+
+### Commands to measure it on f3
+
+They only read; `ping` sends one packet. `rocky` is 10.20.0.123 on `vm-public`. Run them
+as the daemon's user, one after the other, and keep the output unchanged:
+
+```sh
+kldstat
+/usr/sbin/arp -n -a
+/sbin/ifconfig -n -a
+ping -c 1 10.20.0.123
+/sbin/ifconfig -n vm-public addr
+sleep 20
+/sbin/ifconfig -n vm-public addr
+sysctl net.link.ether.inet.max_age net.fibs security.jail.jailed
+fstat /dev/tap0 /dev/tap1
+ps -o pid,ppid,uid,ruid,svuid,jid,state,lstart,comm,args -p PID
+kldstat
+```
+
+`PID` is the one in "Opened by PID". Expected: Rocky's number is 1190 to 1200 both times,
+and that of a silent station falls by about 20. If it rises instead, the number is an age and the proof is wrong: do not
+release it. `fstat` names the same PID. `kldstat` is the same before and after.
+
+Then the proof itself. Build on the workstation, copy the file to f3, run it there:
+
+```sh
+env GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go test -c -o vmproc.test ./internal/vmproc
+env HOMELABFS_GUEST_VM=rocky HOMELABFS_GUEST_CLIENT=10.20.0.123 ./vmproc.test -test.v -test.run '^TestRealClient$'
+env HOMELABFS_GUEST_WRONG=1 HOMELABFS_GUEST_VM=rocky HOMELABFS_GUEST_CLIENT=10.20.0.1 ./vmproc.test -test.v -test.run '^TestRealClient$'
+env HOMELABFS_GUEST_WRONG=1 HOMELABFS_GUEST_VM=rocky HOMELABFS_GUEST_CLIENT=172.31.254.2 ./vmproc.test -test.v -test.run '^TestRealClient$'
+```
+
+The first must prove Rocky. The other two must pass because they are refused: the router
+is on `re0`, and f3 has no address on `vm-hfsnfs`. A second running VM with `guest_vm`
+naming it is the case that matters most; it must not be tried beside Rocky (memory).
