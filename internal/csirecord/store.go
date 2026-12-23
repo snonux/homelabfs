@@ -237,13 +237,19 @@ func (s *Store) verify(ctx context.Context, cur Stage) error {
 	if ok, err := r.Claim.names(s.owner, cur); ok || err != nil {
 		return err
 	}
-	if r.Claim.Worker != "" && r.Claim.Worker != s.owner.Worker {
-		return fmt.Errorf("%w: %s", ErrClaimHeld, r.Claim.Worker)
+	return r.Claim.denies(s.owner, cur)
+}
+
+// denies says what a claim shows that does not name the stage: another holder, only an older
+// copy (ErrClaimFree, ErrClaimOlder), or that the right may have passed on.
+func (c Claim) denies(o owner, cur Stage) error {
+	if c.Worker != "" && c.Worker != o.Worker {
+		return fmt.Errorf("%w: %s", ErrClaimHeld, c.Worker)
 	}
-	switch older := r.Claim.Highest < cur.Generation; {
-	case older && r.Claim.Worker == "":
+	switch older := c.Highest < cur.Generation; {
+	case older && c.Worker == "":
 		return fmt.Errorf("%w: %w: stage %d", ErrClaimMismatch, ErrClaimFree, cur.Generation)
-	case older && r.Claim.Store == s.owner.Store:
+	case older && c.Store == o.Store:
 		return fmt.Errorf("%w: %w: stage %d", ErrClaimMismatch, ErrClaimOlder, cur.Generation)
 	}
 	return fmt.Errorf("%w: claim does not name stage %d", ErrClaimMismatch, cur.Generation)
@@ -487,7 +493,7 @@ func (s *Store) release(ctx context.Context, cur Stage) error {
 		case cur.End == Abandoned:
 			return nil
 		case c.Highest < cur.Generation || c.unproven(cur.Generation) != (cur.End == Rebooted):
-			return fmt.Errorf("%w: stage %d was never released", ErrClaimMismatch, cur.Generation)
+			return fmt.Errorf("%w: stage %d was never released: %w", ErrClaimMismatch, cur.Generation, c.denies(s.owner, cur))
 		default:
 			return nil
 		}

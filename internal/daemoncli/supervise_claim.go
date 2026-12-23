@@ -17,7 +17,7 @@ import (
 
 const (
 	gotIO        = "the export answers IO because of its claim: another worker may have had the volume. The stage is not served again; unmount it in the guest and end it with homelabfs nfs-csi-end-refused. If the log says that the refusal cannot be recorded, a new daemon forgets it: then before SIGHUP make sure at every other host that none has or had a stage since"
-	sighupIO     = "SIGHUP ALTHOUGH THE STAGE GOT IO because of its claim, and its record does not say so: the new daemon serves it again if the claim names it by now. If another host has or had a stage since, both write: then send SIGUSR1 to this supervisor at once, which makes the export answer IO again"
+	sighupIO     = "SIGHUP ALTHOUGH THE STAGE GOT IO because of its claim, and its record does not say so: the new daemon serves it again if the claim names it by now, or frees the claim if the stage was ending. If another host has or had a stage since, both write: then send SIGUSR1 to this supervisor at once, which makes the export answer IO again"
 	sighupMarked = "SIGHUP ALTHOUGH THE STAGE GOT IO because of its claim: the new daemon does not serve it either, because its record says so. Unmount it in the guest and end it with homelabfs nfs-csi-end-refused"
 	sighupUnsure = "SIGHUP: it is not known whether the stage got IO because of its claim. If it did and that could not be recorded, the new daemon may serve it again although another host has or had a stage since: look at every other host"
 )

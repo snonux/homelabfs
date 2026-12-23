@@ -135,8 +135,8 @@ func TestBrokenOffEndKeepsIO(t *testing.T) {
 	if cur, _ = h.current(); cur.State != csirecord.Closing {
 		t.Fatalf("%+v", cur)
 	}
-	if s, io := h.ClaimIO(); io {
-		t.Fatal("ClaimIO names a stage that is ending:", s)
+	if got, io := h.ClaimIO(); !io || got != s {
+		t.Fatal("ClaimIO does not name the ending stage, which still needs the operator:", got, io)
 	}
 	h.claims.ClaimStore = csirecord.NewMemoryClaims(testCluster)
 	_ = h.settleNow()

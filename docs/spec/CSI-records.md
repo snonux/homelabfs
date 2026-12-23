@@ -93,7 +93,8 @@ refused; creating one is a separate setup step.
 ## What a complete stage answers when its claim is in doubt (yb5)
 
 For a `staged` record with generation `s`, after the host looked at the claim (a record in
-another state always gets `NFS3ERR_IO`):
+another state always gets `NFS3ERR_IO`; the last three rows still
+[mark](#the-mark-fc5) one that is ending):
 
 | The claim | Answer | Why |
 |---|---|---|
@@ -125,7 +126,21 @@ or was about to (`internal/csirecord/refuse.go`).
   export first answers JUKEBOX and its authority is revoked. Then the mark is written and
   synced like every record. Only then does the export answer IO. So a kill or a power
   cut leaves either no IO, or IO and the mark.
-- **If it cannot be written,** the export goes on answering JUKEBOX, in this daemon's life
+- **Also while the stage is ending** (`closing` or `releasing`; task `wc5`). Its export
+  answers IO anyway, but its end still has to free the claim, and the driver and the host
+  go on with that by themselves. If a look finds that the right may have passed on, by the
+  [same table](#lost-claim-answers), the stage gets the mark and its end stops: a claim that
+  names `s` again is freed only by the operator's command below. The looks are the
+  first pass after a start (`closing`), a `ClaimStatus` (`closing`) and the release itself.
+  An abandoned stage never gets the mark; it was never complete.
+  - **Limit:** once a stage is `releasing`, another worker's claim with `Highest` of `s` or
+    more looks like the result of an ordinary release, so the stage ends without a mark. If
+    in truth the claim was lost before it was released, and the old value is restored later,
+    no record speaks against it. And what nobody looks at, nobody sees: if the other
+    worker's claim came and went between two looks, the end goes on.
+  - **If this mark cannot be written,** the end stops for this daemon's life. A restart
+    forgets it, goes on with the end, and frees a claim that names `s`.
+- **If it cannot be written** for a complete stage, the export goes on answering JUKEBOX, in this daemon's life
   also if the claim names `s` again, and the log says so. After a failed write the store
   needs a daemon restart; if the record file is only full, the daemon tries again by itself,
   also before an `Unstage`, which does nothing until the mark is written.
