@@ -126,6 +126,24 @@ func TestK01DaemonPlannedRestart(t *testing.T) {
 	l.end()
 }
 
+// wantAnsweredIO writes to f and wants the server's own NFS3ERR_IO. A soft mount
+// makes an IO error of its silence too, but not before timeo, which is 3 s.
+func (l *lab) wantAnsweredIO(f *os.File) {
+	l.t.Helper()
+	began := time.Now()
+	_, err := f.WriteString("lost\n")
+	if err == nil {
+		err = f.Sync()
+	}
+	took := time.Since(began)
+	l.wantIO("a write while the supervisor refuses", err)
+	if took >= 3*time.Second {
+		l.t.Fatalf("the IO error took %s: that is a soft mount without an answer", took)
+	}
+	l.t.Logf("IO after %s", took)
+	_ = f.Close() // it may say so again
+}
+
 // The daemon is killed: the export answers IO and the driver UNAVAILABLE until an
 // operator's SIGHUP. What fsync confirmed is still there, in the same mount.
 func TestK01DaemonKilled(t *testing.T) {
@@ -143,12 +161,7 @@ func TestK01DaemonKilled(t *testing.T) {
 	l.step("one write is confirmed")
 
 	a.killDaemon()
-	_, werr := f.WriteString("lost\n")
-	if werr == nil {
-		werr = f.Sync()
-	}
-	l.wantIO("a write while the supervisor refuses", werr)
-	_ = f.Close() // it may say so again
+	l.wantAnsweredIO(f)
 	l.wantError(a.stage(), codes.Unavailable, "")
 	l.wantError(a.publish("pod-2"), codes.Unavailable, "")
 	if n := len(l.mountsAt(a.target("pod-1"))); n != 1 {

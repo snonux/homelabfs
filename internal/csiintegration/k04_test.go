@@ -3,9 +3,11 @@
 package csiintegration
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -83,6 +85,23 @@ func TestK04ForeignMount(t *testing.T) {
 	l.end()
 }
 
+// stopRefused asks the supervisor to stop and waits until it says that it does not.
+// Its state is no answer: "serving" was true before the signal arrived.
+func (e *export) stopRefused() {
+	e.w.l.t.Helper()
+	e.sup.signal(syscall.SIGTERM)
+	e.w.l.until("the supervisor of "+e.name+" refuses the stop", func() error {
+		log, err := os.ReadFile(e.w.l.path(e.sup.name + ".log"))
+		if err == nil && !strings.Contains(string(log), "stop refused: a stage is recorded") {
+			err = errors.New("not in its log")
+		}
+		if err != nil && e.sup.ended() {
+			e.w.l.t.Fatal("the supervisor ended under a stage: ", e.sup.err)
+		}
+		return err
+	})
+}
+
 // A stop of the supervisor is refused under a stage. A daemon that does not answer
 // leaves the mount there and the pod waiting, without an error.
 func TestK04DaemonStopped(t *testing.T) {
@@ -93,18 +112,16 @@ func TestK04DaemonStopped(t *testing.T) {
 	w.startDriver()
 	a.up("pod-1")
 	before := a.generations()
-	seen := len(a.states())
-	a.sup.signal(syscall.SIGTERM)
-	a.wantState("serving", seen-1)
+	pid := a.pid()
+	a.stopRefused()
 	a.wantSame(before)
 	file := filepath.Join(a.target("pod-1"), "data")
 	must(t, save(file, "one\n"))
-	if a.sup.ended() {
-		t.Fatal("the supervisor ended under a stage")
+	if a.sup.ended() || a.pid() != pid {
+		t.Fatalf("the supervisor ended (%v) or has a new daemon: %d, was %d", a.sup.ended(), a.pid(), pid)
 	}
 	l.step("SIGTERM under a stage: the supervisor goes on and the export serves")
 
-	pid := a.pid()
 	must(t, syscall.Kill(pid, syscall.SIGSTOP))
 	wrote := make(chan error, 1)
 	go func() { wrote <- save(file, "two\n") }()

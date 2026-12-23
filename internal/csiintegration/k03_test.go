@@ -55,6 +55,7 @@ func TestK03RepeatedCalls(t *testing.T) {
 	if err := a.unstage(); err == nil {
 		t.Fatal("unstaged under two pods")
 	}
+	a.wantSame(two) // at the host too: the stage is not retired
 	if n := len(l.mountsAt(a.target("pod-1"))) + len(l.mountsAt(a.target("pod-2"))); n != 2 {
 		t.Fatalf("%d of 2 pods have their mount", n)
 	}
