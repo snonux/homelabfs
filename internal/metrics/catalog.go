@@ -108,7 +108,7 @@ var catalog = []spec{
 	{famHistoryFirstLimit, Gauge, sectionHistory, false, "One-hot history limit closest to where growing stops."},
 	{famUnreclaimableOrphans, Gauge, sectionHistory, false, "Removed files whose space no journal frame can give back before a trim."},
 	{famUnreclaimableOrphanBytes, Gauge, sectionHistory, false, "Logical bytes of the unreclaimable orphans."},
-	{famFrontierSeq, Gauge,sectionFrontier, false, "Received or durable origin sequence of the origin's open stream on this node."},
+	{famFrontierSeq, Gauge, sectionFrontier, false, "Received or durable origin sequence of the origin's open stream on this node."},
 	{famFrontierSerial, Gauge, sectionFrontier, false, "Minimum known slot serial of the frontier under the current authority and sequencer."},
 	{famFrontierKnown, Gauge, sectionFrontier, false, "0 when the frontier is unknown or under another authority or sequencer."},
 	{famGapSlots, Gauge, sectionFrontier, false, "Serial difference between two known frontiers of one authority and sequencer."},
