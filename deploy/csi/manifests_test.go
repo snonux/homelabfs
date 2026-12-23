@@ -239,6 +239,18 @@ func TestPods(t *testing.T) {
 		if uid, _ := at(pod, "securityContext", "runAsUser").(float64); (uid == 0) != root || at(pod, "securityContext", "runAsNonRoot") == true == root {
 			t.Errorf("%s: user %v", o, uid)
 		}
+		// Only the node pod leaves SELinux's confinement, and only an administrator
+		// decides when a node gets a new version.
+		var label, update any
+		if root {
+			label, update = map[string]any{"type": "spc_t"}, map[string]any{"type": "OnDelete"}
+		}
+		if got := at(pod, "securityContext", "seLinuxOptions"); !reflect.DeepEqual(got, label) {
+			t.Errorf("%s: SELinux options %v, want %v", o, got, label)
+		}
+		if got := o.at("spec", "updateStrategy"); !reflect.DeepEqual(got, update) {
+			t.Errorf("%s: update strategy %v, want %v", o, got, update)
+		}
 		volumes, mounted := map[string]bool{}, map[string]bool{}
 		for _, v := range list(pod, "volumes") {
 			volumes[str(v, "name")] = true
@@ -332,8 +344,20 @@ func TestSpecification(t *testing.T) {
 	}
 	var paths []string
 	for _, v := range list(daemon, "volumes") {
-		if p := str(v, "hostPath", "path"); p != "" {
-			paths = append(paths, p)
+		p := str(v, "hostPath", "path")
+		if p == "" {
+			continue
+		}
+		paths = append(paths, p)
+		var users []string
+		for _, c := range list(daemon, "containers") {
+			if slices.ContainsFunc(list(c, "volumeMounts"), func(m any) bool { return str(m, "name") == str(v, "name") }) {
+				users = append(users, str(c, "name"))
+			}
+		}
+		// The contract names the one container that may have the path.
+		if user, _, _ := strings.Cut(c.HostPaths[p], ":"); !slices.Equal(users, []string{user}) {
+			t.Errorf("host path %s is mounted by %v, want %q alone", p, users, user)
 		}
 	}
 	slices.Sort(paths)

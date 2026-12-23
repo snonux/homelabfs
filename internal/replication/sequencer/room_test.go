@@ -1,0 +1,139 @@
+package sequencer_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/replication/sequencer"
+)
+
+// fullSource refuses every frame before it writes while full is set.
+type fullSource struct {
+	memorySource
+	full bool
+}
+
+func (s *fullSource) Admits([]byte) error {
+	if s.full {
+		return segment.ErrNoRoom
+	}
+	return nil
+}
+
+func (s *fullSource) Append(ctx context.Context, frame []byte) (record.NormalRef, error) {
+	if err := s.Admits(frame); err != nil {
+		return record.NormalRef{}, err
+	}
+	return s.memorySource.Append(ctx, frame)
+}
+
+// A refusal before any write is no uncertain sync: the position stays free and
+// the stream stays open for either role (review ib5, B1 part 2).
+func TestStreamAllocatorKeepsStreamAfterRefusal(t *testing.T) {
+	f := newFixture(t)
+	source := &fullSource{full: true}
+	a := newAllocator(t, f, source)
+	ref, raw := frameAt(t, f, f.stream(launchA.Node), 1)
+	if err := a.Install(t.Context(), ref, raw); !errors.Is(err, segment.ErrNoRoom) || errors.Is(err, sequencer.ErrStreamGated) {
+		t.Fatalf("install: %v", err)
+	}
+	if err := a.Admits(raw); !errors.Is(err, segment.ErrNoRoom) {
+		t.Fatalf("admits: %v", err)
+	}
+	if _, err := a.Place(t.Context(), func(uint64) ([]byte, error) { return raw, nil }); !errors.Is(err, segment.ErrNoRoom) || a.Next() != 1 {
+		t.Fatalf("place: %v, next %d", err, a.Next())
+	}
+	source.full = false
+	if err := a.Install(t.Context(), ref, raw); err != nil || a.Next() != 2 {
+		t.Fatalf("after room was freed: %v, next %d", err, a.Next())
+	}
+}
+
+// A full stream keeps a request queued: no grant exists, nothing is staged or
+// poisoned, and a later Step grants it. An open grant's certificate that is
+// refused leaves the slot granted.
+func TestMachineWaitsForRoom(t *testing.T) {
+	f := newFixture(t)
+	source := &fullSource{full: true}
+	f.shared = newAllocator(t, f, source)
+	f.rebuildMachine(f.shared)
+	op := f.submit(launchO1, 1, fsapi.Command{Operation: fsapi.Truncate, Object: file, Size: 3})
+	for range 2 {
+		if e := f.step(sequencer.Waiting); e.Operation != op || e.Grant != (record.NormalRef{}) {
+			t.Fatalf("%+v", e)
+		}
+	}
+	if len(source.frames) != 0 || len(f.net.sent) != 0 {
+		t.Fatal("a refused grant was written or sent")
+	}
+	source.full = false
+	// Another frame of A takes the position the grant was encoded at.
+	other, raw := f.encode(f.stream(launchA.Node), launchA, 1, uid(99), record.OriginOpen{Segment: uid(98), MaximumBytes: 1 << 20})
+	if err := f.shared.Install(t.Context(), other, raw); err != nil {
+		t.Fatal(err)
+	}
+	if e := f.step(sequencer.Granted); e.Grant.Sequence != 2 {
+		t.Fatalf("%+v", e)
+	}
+	f.origin(launchO1).complete(true)
+	f.submit(launchO2, 2, fsapi.Command{Operation: fsapi.Truncate, Object: file, Size: 1})
+	f.step(sequencer.Granted)
+	o := f.origin(launchO2)
+	o.stage()
+	c := o.choose(true)
+	var kept record.NormalRef
+	f.flaky.fail = func(ref record.NormalRef) bool { kept = ref; return false }
+	source.full = true
+	if err := f.machine.Choose(t.Context(), c); !errors.Is(err, segment.ErrNoRoom) || errors.Is(err, sequencer.ErrPoisoned) {
+		t.Fatalf("certificate without room: %v", err)
+	}
+	source.full = false
+	if _, ok := f.frames.Frame(kept); ok || kept.Kind != record.NormalSelectionKind {
+		t.Fatalf("refused %+v is still kept", kept)
+	}
+	if err := f.machine.Choose(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.machine.Protect(t.Context(), o.protect()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// blindSource cannot say beforehand that it is full.
+type blindSource struct {
+	memorySource
+	full bool
+}
+
+func (s *blindSource) Append(ctx context.Context, frame []byte) (record.NormalRef, error) {
+	if s.full {
+		return record.NormalRef{}, segment.ErrNoRoom
+	}
+	return s.memorySource.Append(ctx, frame)
+}
+
+// A grant refused by the append itself is encoded again where the stream is
+// then, not where it was.
+func TestMachineRetriesGrantRefusedByAppend(t *testing.T) {
+	f := newFixture(t)
+	source := &blindSource{full: true}
+	f.shared = newAllocator(t, f, source)
+	f.rebuildMachine(f.shared)
+	f.submit(launchO1, 1, fsapi.Command{Operation: fsapi.Truncate, Object: file, Size: 3})
+	if _, err := f.machine.Step(t.Context()); !errors.Is(err, segment.ErrNoRoom) || errors.Is(err, sequencer.ErrPoisoned) {
+		t.Fatalf("%v", err)
+	}
+	source.full = false
+	other, raw := f.encode(f.stream(launchA.Node), launchA, 1, uid(99), record.OriginOpen{Segment: uid(98), MaximumBytes: 1 << 20})
+	if err := f.shared.Install(t.Context(), other, raw); err != nil {
+		t.Fatal(err)
+	}
+	if e := f.step(sequencer.Granted); e.Grant.Sequence != 2 {
+		t.Fatalf("%+v", e)
+	}
+	f.origin(launchO1).complete(true)
+}

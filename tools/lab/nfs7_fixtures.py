@@ -422,6 +422,27 @@ def conf_copy_r3():
     return (REC_R3 / 'W3/rocky.conf.before').read_text()
 
 
+REC_R8 = HERE.parent.parent / 'docs/lab/results/20261223-nfs7-r8'
+
+
+def mountstats_w7(name):
+    """W7/NAME.mountstats of window r8: `put`, and `read` through the page
+    cache (READ 0; the read-back proved nothing, task 4b5)."""
+    return (REC_R8 / 'W7' / (name + '.mountstats')).read_text()
+
+
+def mountstats_w7_direct():
+    """r8's W7 read.mountstats as an O_DIRECT read-back leaves it: its READ
+    line is the one r8 recorded for W8 P1 a's O_DIRECT read-back (mnt-b)."""
+    is_read = re.compile(r'(?m)^\s*READ: .*$')
+    return is_read.sub(is_read.findall((REC_R8 / 'W8/p1/a/read.mountstats').read_text())[-1], mountstats_w7('read'))
+
+
+def mountstats_w7_no_read():
+    """A fault: r8's W7 read.mountstats cut before its READ line."""
+    return mountstats_w7('read').split('READ:')[0]
+
+
 def conf_after_w3():
     """rocky.conf after W3's nic-apply, in file form: the byte copy (r3's
     recording) plus the three keys sysrc appends, in nic-apply's argument

@@ -2,11 +2,17 @@ package segment
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
+
+// ErrReleased reports a cursor that a trim or a resync install left below the
+// source's base: the frames it wants are not part of the suffix any more.
+// Take a new cursor.
+var ErrReleased = errors.New("origin cursor below the released base")
 
 // OriginCursor streams exact original frames forward across instances for
 // catch-up delivery. It reads only the verified prefix and never advances any
@@ -37,11 +43,15 @@ func (s *OriginSource) Cursor(ctx context.Context, after *record.NormalRef) (*Or
 
 // Next returns the next exact frame and its reference. It returns io.EOF when
 // the cursor has caught up with the verified prefix; later appends make Next
-// continue from the same position.
+// continue from the same position. After a Reopen that moved the base past the
+// cursor it returns ErrReleased.
 func (c *OriginCursor) Next(ctx context.Context) ([]byte, record.NormalRef, error) {
 	s := c.source
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if c.next < s.first {
+		return nil, record.NormalRef{}, ErrReleased
+	}
 	if c.next >= s.next {
 		return nil, record.NormalRef{}, io.EOF
 	}

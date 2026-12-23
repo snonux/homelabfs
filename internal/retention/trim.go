@@ -10,7 +10,8 @@ package retention
 //  2. choose N, the highest seal end below every floor and within the
 //     closure checkpoint's coverage of the stream (open instances stay);
 //  3. reuse the newest durable SourceRelease for (stream, N, checkpoint) in
-//     H's own stream, or append a new one;
+//     H's own stream, or append a new one unless the newest release of the
+//     stream is still undischarged (then abort as in step 4);
 //  4. check that every INCREMENTAL replica has discharged that release frame;
 //     if not, abort and drop the lease at once (nothing else is written);
 //  5. write and sync the reclaim-<lease> intent and its directory;
@@ -88,7 +89,8 @@ type Leaser interface {
 }
 
 // Discharger returns the INCREMENTAL replicas that have not yet discharged
-// release's stream through release.
+// release's stream through release. A replica it names for one release must be
+// named for every later one of the same stream too.
 type Discharger interface {
 	Undischarged(ctx context.Context, release record.NormalRef) ([]record.Launch, error)
 }
@@ -145,7 +147,8 @@ type TrimConfig struct {
 // TrimResult reports one trim. Through is the released prefix (0: nothing
 // to trim), Release the release frame and Reused whether it already
 // existed. Anchor is the anchor this call wrote, Reclaimed the instance
-// indexes it removed, Undischarged the replicas that blocked it. Changed
+// indexes it removed, Undischarged the replicas that blocked it; Through is 0
+// when Release is an earlier release they have not discharged. Changed
 // reports that Target's files may differ from its view, or that Own may
 // refuse further appends: reopen before any further use.
 type TrimResult struct {

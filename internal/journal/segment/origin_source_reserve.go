@@ -1,0 +1,257 @@
+package segment
+
+import (
+	"context"
+	"fmt"
+	"math"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+)
+
+// The room that keeps a trimmed stream able to finish and to be trimmed
+// (task ib5; docs/spec/Checkpoints-W3-cleanup.md, "Room"). With ReserveRelease
+// the source holds back two rooms: one frame for everything an open slot still
+// owes (origin_source_slots.go), and the frames of a trim's releases.
+
+const (
+	// releaseRoomFrames release frames always fit behind new work: a trim
+	// writes one, and another one only when its checkpoint or prefix moved on.
+	releaseRoomFrames = 16
+	// ReleaseRoomBytes is at least the size of one SourceRelease frame.
+	ReleaseRoomBytes = 1024
+	// SlotFrameOverhead is what a slot's later frame can be larger than the
+	// grant, or the fragment that encloses it: refs, slots and volume IDs.
+	SlotFrameOverhead = 4096
+)
+
+// ErrNoRoom refuses a frame, or the announcement of one, before anything is
+// written: the source, its next position and its files are as before.
+var ErrNoRoom = fmt.Errorf("origin source: no room for the frame, nothing written: %w", ErrLimit)
+
+// ReserveRelease makes every later append keep the room that open slots and a
+// trim's release frames need, else it refuses with ErrNoRoom. The class of a
+// frame comes from its kind and the grant it names, never from the caller:
+//
+//   - a frame that an open slot owes is always taken: its room was counted
+//     when the slot opened;
+//   - another frame that finishes something leaves what open slots are owed
+//     and one release frame;
+//   - every other frame leaves that and releaseRoomFrames release frames, or
+//     as many as one instance holds. A grant counts all its later frames.
+//
+// It reads the retained stream to count the slots that are already open. In a
+// stream that has no room for them it still turns on, and Reserve reports
+// Short. It lasts for the lifetime of s, a Reopen included, and is off by
+// default. A source is refused with ErrLimit when nothing in it could ever be
+// released: one of a single instance, which never seals, and one of two when
+// the release frames need the whole second one, so that new work stops before
+// the first is sealed.
+func (s *OriginSource) ReserveRelease(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return s.err
+	}
+	if s.instances < 2 || s.instances == 2 && s.withheld() == uint64(s.limit.Segments) {
+		return ErrLimit
+	}
+	slots := map[record.NormalRef]openSlot{}
+	for n := s.first; n < s.next; n++ {
+		data, err := s.readFrame(ctx, n)
+		if err != nil {
+			return err
+		}
+		f, err := classify(s.stream, data)
+		if err != nil {
+			return err
+		}
+		f.note(slots)
+	}
+	s.slots, s.reserve = slots, true
+	return nil
+}
+
+// ExpectGrants announces that n grants of another node's sequencer, whose
+// fragments are not in the stream yet, may still arrive. Their slots are
+// counted as open; a fragment that arrives takes one of them. A larger n that
+// does not fit is refused with ErrNoRoom and changes nothing. Without
+// ReserveRelease it only remembers n.
+func (s *OriginSource) ExpectGrants(n int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.reserve && n > s.expected {
+		before := s.expected
+		s.expected = n
+		if !s.owed().and(s.releaseRoom()).fits(s, s.sealFiles(), s.next-s.openFirst, s.openBytes) {
+			s.expected = before
+			return ErrNoRoom
+		}
+	}
+	s.expected = n
+	return nil
+}
+
+// Admits returns ErrNoRoom when Append would refuse the frame for want of
+// room, so a caller can ask before it sends or stages anything. It answers for
+// the present state; only other appends can change that.
+func (s *OriginSource) Admits(data []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.admit(data, false); err != nil {
+		return err
+	}
+	if size := int64(len(data)); !s.fitsOpen(size) && !s.canRoll(size) {
+		return ErrNoRoom
+	}
+	return nil
+}
+
+// ReserveState describes the reserve. Open counts the open slots, announced
+// ones included, and Owed the frames they still need. Full means that a small
+// frame of new work would be refused now. Short means that the open slots and
+// one release frame do not fit, which only a stream that was already that full
+// when the reserve was turned on can report: it needs more instances, or a
+// lifetime without retention to finish. TooSmall means that the limits do not
+// always leave room for a grant of SlotFrameOverhead bytes, however much is
+// trimmed; a larger grant, or an announced one, can need more. Withheld is the
+// number of frames that new work can never use.
+type ReserveState struct {
+	Open, Owed            int
+	Full, Short, TooSmall bool
+	Withheld              uint64
+}
+
+// Reserve returns the state of the reserve; zero while it is off.
+func (s *OriginSource) Reserve() ReserveState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.reserve {
+		return ReserveState{}
+	}
+	owed, room := s.owed(), s.releaseRoom()
+	seals, count, used := s.sealFiles(), s.next-s.openFirst, s.openBytes
+	// After every trim the open instance is left, at most full, with nothing
+	// owed. A grant needs its own frame and four larger ones behind it.
+	grant := demand{5, 9 * SlotFrameOverhead, 2 * SlotFrameOverhead}.and(room)
+	return ReserveState{Open: len(s.slots) + s.expected, Owed: owed.frames, Full: !s.takes(ReleaseRoomBytes, owed.and(room)),
+		Short:    !owed.and(releaseFrames(1)).fits(s, seals, count, used),
+		TooSmall: 1+grant.fresh(s.limit) > uint64(s.instances), Withheld: s.withheld()}
+}
+
+// withheld is how many frames of the last instance new work never gets.
+func (s *OriginSource) withheld() uint64 {
+	if room := s.releaseRoom(); room.frames < s.limit.Segments && room.bytes < s.limit.Bytes {
+		return uint64(room.frames)
+	}
+	return uint64(s.limit.Segments)
+}
+
+// admit classifies one next frame and refuses it when it would take room that
+// is held back. spooled is a trim's own frame.
+func (s *OriginSource) admit(data []byte, spooled bool) (slotFrame, error) {
+	if !s.reserve {
+		return slotFrame{}, nil
+	}
+	f, err := classify(s.stream, data)
+	if err != nil {
+		return f, err
+	}
+	if s.counted(f) {
+		return f, nil
+	}
+	keep := s.owed()
+	switch {
+	case spooled:
+		// A release frees an instance, so a stream that is Short takes it.
+		if !keep.fits(s, s.sealFiles(), s.next-s.openFirst, s.openBytes) {
+			return f, nil
+		}
+	case f.finishes:
+		keep = keep.and(f.opened()).and(releaseFrames(1))
+	default:
+		keep = keep.and(f.opened()).and(s.releaseRoom())
+	}
+	if !s.takes(int64(len(data)), keep) {
+		return f, ErrNoRoom
+	}
+	return f, nil
+}
+
+// takes reports whether keep still fits after a frame of size bytes.
+func (s *OriginSource) takes(size int64, keep demand) bool {
+	seals, count, used := s.sealFiles(), s.next-s.openFirst, s.openBytes
+	if !s.fitsOpen(size) {
+		if !s.canRoll(size) {
+			return false
+		}
+		seals, count, used = seals+1, 0, 0
+	}
+	return keep.fits(s, seals, count+1, used+size)
+}
+
+// releaseRoom is the room new work leaves for release frames.
+func (s *OriginSource) releaseRoom() demand {
+	return releaseFrames(max(1, min(releaseRoomFrames, s.limit.Segments, int(min(s.limit.Bytes/ReleaseRoomBytes, math.MaxInt32)))))
+}
+
+func releaseFrames(n int) demand { return demand{n, int64(n) * ReleaseRoomBytes, ReleaseRoomBytes} }
+
+// demand is a set of frames still to come, in any order and of any size up to
+// a bound each: their number, the sum of the bounds and the largest one.
+type demand struct {
+	frames         int
+	bytes, largest int64
+}
+
+func (d demand) and(o demand) demand {
+	return demand{d.frames + o.frames, d.bytes + o.bytes, max(d.largest, o.largest)}
+}
+
+// fits reports whether d fits a stream with seals seal files and count frames
+// of used bytes in the open instance. Either the frames behind that instance's
+// content, or all of them from a fresh instance on, need no more instances
+// than there are. It stays true when a frame of d is written and taken off d:
+// a frame that rolls lowers rolls by at least one, any other never raises it.
+func (d demand) fits(s *OriginSource, seals int, count uint64, used int64) bool {
+	left := uint64(max(0, s.instances-seals-1))
+	return seals < s.instances && (d.rolls(s.limit, count, used) <= left || d.frames > 0 && d.fresh(s.limit) <= left)
+}
+
+// fresh bounds the instances d needs from an empty one on.
+func (d demand) fresh(l Limits) uint64 { return min(1+d.rolls(l, 0, 0), uint64(d.frames)) }
+
+// rolls bounds how often d's frames roll into a new instance. An instance is
+// left when it holds Segments frames, or when the next frame does not fit, so
+// that it holds more than Bytes minus the largest frame.
+func (d demand) rolls(l Limits, count uint64, used int64) uint64 {
+	n := uint64(d.frames)
+	if n == 0 || count+n <= uint64(l.Segments) && used+d.bytes <= l.Bytes {
+		return 0
+	}
+	if d.largest >= l.Bytes {
+		return n
+	}
+	return min(n, (count+n-1)/uint64(l.Segments)+uint64((used+d.bytes-1)/(l.Bytes-d.largest)))
+}
+
+// fitsOpen reports whether the open instance takes size more bytes.
+func (s *OriginSource) fitsOpen(size int64) bool {
+	return s.next-s.openFirst < uint64(s.limit.Segments) && size <= s.limit.Bytes-s.openBytes
+}
+
+// canRoll reports whether a frame of size bytes may seal the open instance and
+// begin the next one.
+func (s *OriginSource) canRoll(size int64) bool {
+	return s.next != s.openFirst && s.sealFiles()+1 < s.instances && size <= s.limit.Bytes
+}
+
+// sealFiles counts the seal files in the directory. Every one counts against
+// the instance bound, as it does on open: also the one of a partly unlinked
+// instance (Remnant).
+func (s *OriginSource) sealFiles() int {
+	n := len(s.lower) + len(s.sealed)
+	if s.partial {
+		n++
+	}
+	return n
+}

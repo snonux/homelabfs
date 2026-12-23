@@ -2,12 +2,14 @@ package metrics
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
+	"syscall"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -216,38 +218,59 @@ func DecodeAdminReply(raw []byte) (string, error) {
 
 // WriteTextfile atomically replaces DIR/homelabfs-<node>.prom: it writes a
 // temporary file in dir, fsyncs it, renames it over the target and fsyncs
-// dir, so node_exporter never reads a partial file.
-func WriteTextfile(dir string, node record.UUID, body []byte) error {
-	tmp, err := os.CreateTemp(dir, ".homelabfs-*.tmp")
+// dir, so node_exporter never reads a partial file. It refuses a directory in
+// which another user could replace the files (checkTextfileDir). Every step
+// uses the directory that was checked, whatever its path names later, and
+// the mode is set on the open file, never by name: the bridge often runs as
+// root, and a name can be swapped for a symlink to a private file.
+func WriteTextfile(dir string, node record.UUID, body []byte) (err error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, root.Close()) }()
+	d, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, d.Close()) }()
+	if err := checkTextfileDir(d); err != nil {
+		return err
+	}
+	name := ".homelabfs-" + rand.Text() + ".tmp"
+	tmp, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
 	// After a successful rename the temporary name no longer exists, so the
 	// cleanup's ENOENT is expected and deliberately ignored.
-	defer func() { _ = os.Remove(tmp.Name()) }()
+	defer func() { _ = root.Remove(name) }()
 	_, werr := tmp.Write(body)
+	if werr == nil {
+		werr = tmp.Chmod(0o644)
+	}
 	if werr == nil {
 		werr = tmp.Sync()
 	}
-	if cerr := tmp.Close(); werr == nil {
-		werr = cerr
-	}
-	if werr == nil {
-		werr = os.Chmod(tmp.Name(), 0o644)
-	}
-	if werr == nil {
-		werr = os.Rename(tmp.Name(), filepath.Join(dir, BridgeFileName(node)))
-	}
-	if werr != nil {
+	if werr = errors.Join(werr, tmp.Close()); werr != nil {
 		return werr
 	}
-	d, err := os.Open(dir)
+	if err := root.Rename(name, BridgeFileName(node)); err != nil {
+		return err
+	}
+	return d.Sync()
+}
+
+// checkTextfileDir refuses the open directory d when group or others can
+// write it, sticky or not, or when neither the caller nor root owns it.
+func checkTextfileDir(d *os.File) error {
+	st, err := d.Stat()
 	if err != nil {
 		return err
 	}
-	serr := d.Sync()
-	if cerr := d.Close(); serr == nil {
-		serr = cerr
+	sys, ok := st.Sys().(*syscall.Stat_t)
+	if !ok || st.Mode().Perm()&0o022 != 0 || sys.Uid != 0 && int64(sys.Uid) != int64(os.Geteuid()) {
+		return fmt.Errorf("metrics: the textfile directory must belong to the caller or root and be writable by its owner only: %s", d.Name())
 	}
-	return serr
+	return nil
 }
