@@ -36,8 +36,8 @@
 | R | `homelabfs` and `guestgate-mount` are built from the reviewed commit of the daemon (`HOMELABFS_COMMIT`), `homelabfs` has the reviewed hash (`HOMELABFS_SHA256`) |
 | | That commit is on main and contains `4ae17540` (2c5, vb5, 1c5, yb5, xb5, bb5, tb5, bc5, pc5) and kc5, which G8 measures |
 | R | The tools have the hashes in the reviewed plan |
-| | The checkout in which `plan` runs is clean, at the reviewed commit of the tools. That may be a later one than the daemon's: a change of a tool does not change the program. The report names both commits. Their own dry runs then end `RESULT DRY RUN ACTION: nothing was done` with exit 0; the last line and exit 3 of `guestgate.sh` stay |
-| | No fence run owes a finish: `tools/lab/fence-window.sh owed` ends with 0, `none of the N runs on record owes a finish`. Before the first fence run it ends with 1 and `NO RUN` or `NO RECORD`: that is allowed. And no fence window begins before `cleanup` has passed: the two have different locks, and a fence run would stop Rocky between two attempts |
+| | The checkout in which `plan` runs is clean, at the reviewed commit of the tools: `5d9b9bce`, or a later one with the same files under `tools/lab`. The reviewer compares `plan.json` with the hashes in `REVIEW-b55-fill.md` (branch `b55-fill-review-2`). That commit may be a later one than the daemon's: a change of a tool does not change the program. The report names both commits. Their own dry runs then end `RESULT DRY RUN ACTION: nothing was done` with exit 0; the last line and exit 3 of `guestgate.sh` stay |
+| | No fence run owes a finish: `tools/lab/fence-window.sh owed` ends with 0, `none of the N runs in DIRECTORY owes a finish`. Before the first fence run it ends with 1 and `NO RUN` or `NO RECORD`: that is allowed. And no fence window and no power cut window (`power-cut-window.sh`) begins before `cleanup` has passed: they have other locks, and would stop Rocky between two attempts |
 | R | G1 passed with this binary in this run, before any other gate |
 | C | Rocky runs, on kernel `KERNEL`, SELinux enforcing; the three guests, `freebsd` and every foreign VM are stopped; only Rocky has a vmm context |
 | C | f3: swap 0, 1 GiB available with Rocky running, 8 GiB free in `/var/tmp`, no `nfs-serve` or zq3 process. All of it is read again before every attempt |
@@ -115,6 +115,11 @@ So a pull, merge or branch change in the checkout during the run has no effect. 
 checkout alone all the same until `cleanup` has passed. If a copy is damaged, every command
 refuses and names it (exit 2): put back that one file from the reviewed commit of the tools.
 
+- Until `cleanup` has passed, no `git clean` and no `git stash -u` in the checkout: the
+  evidence directory is untracked, and without its journal, plan and copies nothing can undo.
+- `cleanup` also needs the two `*.bin` files there. Keep both builds in `/var/tmp` until then.
+- `plan` was interrupted: nothing is on a host yet. Keep its directory, take a new run name.
+
 The review looks at `plan.json` and its hash. `plan.sha256` is in the same directory as the
 plan, so the report of b55 quotes the hash that the review saw. Then:
 
@@ -127,7 +132,7 @@ plan, so the report of b55 quotes the hash that the review saw. Then:
 | 5 | `run --gate all --apply` | `RESULT G10 PASS (N inconclusive attempts)`, and one such line for each gate before it | about 2 h, of that G8 1 h | volumes `g2-*` to `g10-*`; passed ones are removed at once |
 | 6 | `status` | the ten verdicts | 1 min | nothing |
 | 7 | `cleanup`, then `cleanup --apply` | `RESULT PASS cleanup` | 5 min | undoes step 2 |
-| 8 | `python3 tools/lab/guestgate_eval.py evaluate EVIDENCE` | the ten verdicts | seconds | nothing; can run at any time. The evaluator has its own exit status: 0 PASS, 1 FAIL, 3 INCONCLUSIVE |
+| 8 | `python3 EVIDENCE/reviewed/tools/lab/guestgate_eval.py evaluate EVIDENCE` | the ten verdicts | seconds | nothing; can run at any time. The evaluator has its own exit status: 0 PASS, 1 FAIL, 3 INCONCLUSIVE |
 
 - N above 0, or `stopped for memory: NAMES` behind it: read each such attempt (its lines in
   step 8, then its directory, `daemon.log` too) before anybody calls the gate passed. The
@@ -205,8 +210,9 @@ this run's name; `f3` must still answer (daemon or refuse-all), or a umount wait
 
 ```
 RUN=nfs7-YYYYMMDD-rN
-R="ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=docs/lab/rocky-known_hosts -o HostKeyAlias=rocky root@rocky.lan"
-(head -n -1 tools/lab/nfs7-rocky.sh; cat tools/lab/guestgate-pins.sh) | $R "bash -s -- pin-check --run $RUN"     # what is mounted, and in which process
+V=EVIDENCE/reviewed            # this run's evidence directory: the reviewed copies, never the checkout's files
+R="ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$V/docs/lab/rocky-known_hosts -o HostKeyAlias=rocky root@rocky.lan"
+(head -n -1 $V/tools/lab/nfs7-rocky.sh; cat $V/tools/lab/guestgate-pins.sh) | $R "bash -s -- pin-check --run $RUN"     # what is mounted, and in which process
 ```
 
 The second file adds the mounts that only one thread of a live process holds; the driver
@@ -214,7 +220,7 @@ sends the same. Each `PIN` line names a mount point. Which command it needs depe
 
 | Mount point below `/var/tmp/hfs-nfs7-RUN` | Command |
 |---|---|
-| `mnt-a`, `mnt-b` (the run's own namespace; every gate) | `$R "bash -s -- umount --run $RUN --mnt a --apply" < tools/lab/nfs7-client.sh`, the same with `--mnt b` |
+| `mnt-a`, `mnt-b` (the run's own namespace; every gate) | `$R "bash -s -- umount --run $RUN --mnt a --apply" < $V/tools/lab/nfs7-client.sh`, the same with `--mnt b` |
 | `nm/g8-clean/mnt` (Rocky's root namespace; G8 clean) | `$R "timeout 60 umount /var/tmp/hfs-nfs7-$RUN/nm/g8-clean/mnt"` |
 | `nm/g8-killed/mnt` (Rocky's root namespace; G8 killed) | `$R "timeout 60 umount /var/tmp/hfs-nfs7-$RUN/nm/g8-killed/mnt"` |
 
