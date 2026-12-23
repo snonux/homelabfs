@@ -1,7 +1,8 @@
-BLOCKED
+PASS
 
-(Reuse, 9c5-reuse at 36f22464, at the end: BLOCKED on R1, a write into the kept
-store under the text "Nothing was changed". Round 2 at ec777f81 was PASS; round 1
+(Reuse, second look at 74f157fc, at the end: PASS; R1 is closed at its cause and
+R2 is in the spec. The first look at 36f22464 was BLOCKED on R1, a write into the
+kept store under the text "Nothing was changed". Round 2 at ec777f81 was PASS; round 1
 at 6441bab6 was PASS with conditions.)
 
 # Durability review: the torn tail repair as built (9c5-repair, 6441bab6)
@@ -630,3 +631,78 @@ false today for a 0-byte index.
 
 Tests: `internal/daemoncli/review_9c5_reuse_test.go` on `9c5-code-review-tests`
 (09ee5b0d).
+
+### Reuse, second look (36f22464..74f157fc)
+
+**Verdict: PASS.** R1 is closed at its cause, and R2 is in the spec. One
+pre-existing point outside the diff (P1) does not block.
+
+**R1 closed at its cause.** `ReadKeptEvidence` now opens the index with
+`BoltOptions{ReadOnly: true}`. `OpenBolt` passes `ReadOnly` on to bbolt, so
+bbolt opens the file `O_RDONLY` with a shared lock, and can neither initialise,
+grow nor commit. My `TestReviewEmptyIndexStaysEmpty` passes now, unchanged:
+the dry run on a 0-byte index refuses with C7 ("the file is empty"), and every
+file of `workspaces/` stays byte for byte as it was.
+
+**Short and 0-byte files are refused before bbolt touches them.**
+`checkWhole` runs before `bolt.Open` and uses only `Stat`, `os.Open` read-only
+and `ReadAt`. It refuses:
+
+- a file that is not regular;
+- a file of 0 bytes;
+- a file with no valid meta page (magic, version, FNV-1a over the first 56
+  bytes, the same as bbolt's own);
+- a file shorter than `pgid × page size` of a valid meta. It takes the larger
+  of the two metas: a short file under the newer meta would otherwise be a page
+  fault in the mapping.
+
+The second meta is read at the page size that a valid first one names, or
+searched from 1 KiB to 16 MiB as bbolt's `getPageSize` does. I checked the
+field offsets against bbolt v1.4.3's `meta`: page size at 8, pgid at 40,
+checksum at 56. `index-0-bytes`, `index-one-page`, `index-short` and
+`index-damaged` in the author's test refuse with these texts. The volume's lock
+excludes a change between the check and the open.
+
+**Other callers of `index.OpenBolt` behave as before.** The change is:
+
+- `Existing = Existing || ReadOnly`;
+- `checkWhole` only when `ReadOnly`;
+- `ReadOnly` passed on to bbolt.
+
+`ReadKeptEvidence` is the only caller with `ReadOnly`. These keep their
+read-write opens: `storage/blocks.go:231`, `reopen.go:99` and `:280`, and
+`powercut/block.go:212`. The `index`, `storage` and `powercut` tests that I ran
+pass.
+
+**R2.** Durability part 3 now names the dangling `REUSE` symlink that refuses
+an nfsdev start, with `TestReuseDanglingPointer`.
+
+**P1 (pre-existing, outside the diff, non-blocking).** A start's own reads of
+a kept store still open read-write: `KeptRecord` (reopen.go:280, from
+`startAnchor`) and `openKept` (reopen.go:99, R1 of S5).
+
+On a 0-byte `index.db` bbolt fills the file: 16384 bytes, synced.
+`KeptRecord` then answers "not found" with no error.
+`TestReviewStartFillsEmptyIndex` (storage, e90fb159) pins this. It contradicts
+Durability part 3 ("For R1-R5 refusals `index.db` stays byte for byte as it
+was") for exactly that file.
+
+It changes no outcome: the start then refuses the store or reads from genesis,
+as it would for the 0-byte file. After that the repair's reader refuses the
+filled file too, with "no format marker" or "the workspace holds no store".
+
+**Suggestion:** use `checkWhole`, or a read-only open, in `KeptRecord`, and
+open read-write in `openKept` only after it has passed. That belongs to a
+storage task, not to 9c5.
+
+**Not judged here:** the flakiness of `repair_tail_trimmed_test.go` (two
+rotations close together); you handle it. In my run all `RepairTail` and
+`TestReview` tests in `daemoncli` passed once.
+
+**Ran:**
+
+- `go test ./internal/daemoncli/ -run 'TestReview|RepairTail' -v`: all pass.
+- `go test ./internal/index/ ./internal/storage/ ./internal/powercut/ -run 'ReadOnly|Whole|Bolt|Existing|Kept|Reopen|Block'`:
+  ok.
+- `go test ./internal/storage/ -run TestReviewStartFillsEmptyIndex -v`: passes,
+  and logs the 16384 bytes.
