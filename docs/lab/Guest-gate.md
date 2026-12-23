@@ -34,6 +34,11 @@ again at any time:
   and "result attempt" at its end. Journal and directories must match one to one and
   in order, and an attempt that passed must have ended once with status 0. If
   not, the case is INCONCLUSIVE; a FAIL stays a FAIL.
+- A clean stop is judged wherever one is made: `restart.txt` (G4, G8 open and clean, G9
+  between and during), `dead.txt` (G10, the daemon whose authority had ended) and
+  `stop.txt`, the driver's last stop of every attempt. `exit status N` with N other than 0,
+  or a daemon that does not end within 15 s of SIGTERM, is a FAIL. No such line, or
+  `exit status unknown`, is INCONCLUSIVE.
 - `plan.json` must have the hash in `plan.sha256`, which the review looked at.
   If not, nothing is judged.
 - A gate passes when every one of its cases passes. G1 to G10 are recorded
@@ -171,11 +176,12 @@ An attempt is `EVIDENCE/Gn/CASE-NN/`. Besides the files above:
 
 | File | Needed for a pass |
 |---|---|
-| `attempt.json` | this run, gate and attempt; it ended with driver status 0; the planned action (and no other) was done; the watchdog did not act. A watchdog that had to act is a FAIL. A stop for memory (limit broken or unread) is INCONCLUSIVE, with the errors that it causes in that workload, also if the daemon hangs after it |
+| `attempt.json` | this run, gate and attempt; it ended with driver status 0; the planned action (and no other) was done; the watchdog did not act. A watchdog that had to act is a FAIL. A stop for memory (limit broken or unread) is INCONCLUSIVE, with the errors that it causes in that workload (also the remove of `fill-check` and an I/O error as the answer of `integrity_check`), also if the daemon hangs after it. Lost or changed data stays a FAIL |
 | `facts-before.json`, `facts-after.json` | the same boot of Rocky, kernel `KERNEL`, SELinux enforcing |
 | `kernel.log` | read to its end; "not responding" lines are counted for every gate and fail G5 and G9 |
 | `umount.txt` | every normal umount worked at the first try |
 | `check.mountstats`, `fresh.mountstats` | the read-back after a restart came from the server (above) |
+| `stop.txt` | the last daemon of the attempt ended with status 0 |
 | `nfsfs.txt` | the kernel dropped the export before the server was stopped |
 | `SHA256SUMS` | written last; every file is listed and unchanged |
 

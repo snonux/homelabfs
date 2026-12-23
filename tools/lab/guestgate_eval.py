@@ -29,6 +29,7 @@ import json
 import math
 import re
 import sys
+from functools import partial
 from pathlib import Path
 
 PASS, FAIL, INCONCLUSIVE = 'PASS', 'FAIL', 'INCONCLUSIVE'
@@ -276,6 +277,23 @@ def check_superblock(a):
     if not lines or not re.fullmatch(r'NFSFS (ABSENT|GONE) after \d+ s', lines[-1]):
         raise Gap('it was not seen that the kernel dropped the export (/proc/fs/nfsfs/volumes)')
     a.facts['superblock'] = lines[-1]
+
+
+def clean_stop(a, name):
+    """NAME holds what nfs7-serve.sh's stop printed. Any other exit status than 0,
+    or none after SIGTERM, is the daemon's fault; no status line, or `unknown`,
+    shows nothing."""
+    text = a.text(name)
+    codes = re.findall(r'^exit status (\d+)$', text, re.M)
+    bad = [c for c in codes if int(c) != 0]
+    a.rule(not bad, '%s: the daemon ended with exit status %s at a clean stop' % (name, ' '.join(bad)))
+    a.rule(not re.search(r'^FAIL .*did not exit within', text, re.M), '%s: the daemon did not end at a clean stop' % name)
+    a.need(codes, '%s shows no clean stop' % name)
+
+
+def check_last_stop(a):
+    """stop.txt: the driver's last stop of every attempt."""
+    clean_stop(a, 'stop.txt')
 
 
 def workload(a, name, kind):
@@ -556,7 +574,7 @@ def g4(a):
     found = number(c, 'found', 0, 10**5, 'check', whole=True)
     a.rule(found == made, '%d of %d acknowledged %s are there after the restart' % (found, made, a.case))
     a.rule(flag(c, 'data_ok', 'check'), 'acknowledged data differs after the restart')
-    a.rule(flag(c, 'remove_ok', 'check'), 'the exhausted volume does not allow a remove')
+    a.ran('check', flag(c, 'remove_ok', 'check'), 'the exhausted volume does not allow a remove')
 
 
 def g5(a):
@@ -658,8 +676,11 @@ def g8(a):
 
 def restarted(a):
     """restart.txt: exit status 0 of the old daemon, then a ready new one."""
-    a.need(re.search(r'^exit status 0$', a.text('restart.txt'), re.M), 'restart.txt shows no clean stop')
+    clean_stop(a, 'restart.txt')
     return check_ready(a, 'restart.txt')
+
+
+SQLITE_IO = ('disk I/O error', 'unable to open database file')
 
 
 def g9(a):
@@ -678,8 +699,10 @@ def g9(a):
         for way in ('', 'direct_'):
             if not isinstance(c.get(way + 'integrity'), str) or way + 'rows' not in c:
                 raise Gap('%s: no integrity check (%sintegrity)' % (name, way))
-            a.rule(c[way + 'integrity'] == 'ok', '%s: %sintegrity_check says %s' % (name, way, c[way + 'integrity']))
-            a.rule(c[way + 'rows'] == 500, '%s: %srows %s of 500 rows' % (name, way, c[way + 'rows']))
+            # An I/O error is no answer about the data: a stop for memory causes it too.
+            tell = partial(a.ran, name) if c[way + 'integrity'] in SQLITE_IO else a.rule
+            tell(c[way + 'integrity'] == 'ok', '%s: %sintegrity_check says %s' % (name, way, c[way + 'integrity']))
+            tell(c[way + 'rows'] == 500, '%s: %srows %s of 500 rows' % (name, way, c[way + 'rows']))
 
 
 PROBES = ('write-open-file', 'create', 'list', 'open-below', 'write-new')
@@ -703,6 +726,7 @@ def g10(a):
     a.part(check_acks, a, 'acks', 'check', False)
     a.part(authority_ended, a)
     a.part(check_below, a)
+    a.part(clean_stop, a, 'dead.txt')  # the daemon whose authority had ended
     w = a.result('acks', 'acks')
     probes = w.get('probes')
     if not isinstance(probes, dict) or set(probes) != set(PROBES) or not all(isinstance(v, list) and v for v in probes.values()):
@@ -730,7 +754,7 @@ GATES = {'G1': g1, 'G2': g2, 'G3': g3, 'G4': g4, 'G5': g5, 'G6': g6, 'G7': g7, '
 
 def judge(root, gate, name, limits, run):
     a = Attempt(root, gate, name, limits, run)
-    for fn in (check_sums, check_frame, check_facts, check_kernel_log, check_umounts, check_superblock, GATES[gate]):
+    for fn in (check_sums, check_frame, check_facts, check_kernel_log, check_umounts, check_superblock, check_last_stop, GATES[gate]):
         a.part(fn, a)
     return a
 

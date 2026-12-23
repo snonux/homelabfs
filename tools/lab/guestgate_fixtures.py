@@ -76,6 +76,7 @@ def mountstats(read=0, server=0, sent=0, **ops):
 
 KILLED = 'KILLED pid=4711 life=1 status=137\n' + READY
 RESTARTED = 'exit status 0\n' + READY
+STOPPED = 'exit status 0\n'  # what a clean stop prints
 SMALL = RESTARTED.replace('67108864', '16777216')  # the volume of G4 journal
 
 
@@ -128,7 +129,7 @@ def files_of(gate, case, n=1):
                 **({'kill.txt': KILLED} if case == 'killed' else {'restart.txt': RESTARTED})}
     below = 'names=BELOW-MARKER sha=' + sha('below')
     return {'acks.out': acks(12, 400, errors=['EIO'], error_at=START + 13.1, probes={p: ['EIO'] * 3 for p in ev.PROBES}), 'check.out': have(12), 'check.mountstats': mountstats(2, 12 * 4096),
-            'below.txt': 'BELOW before %s\nBELOW after %s\n' % (below, below)}
+            'dead.txt': STOPPED, 'below.txt': 'BELOW before %s\nBELOW after %s\n' % (below, below)}
 
 
 def seal(d):
@@ -159,7 +160,7 @@ def attempt(root, gate, case, n, run=RUN):
              'rc': 0, 'why': '', 'acted': {'all': 'none'}, 'planned': planned(gate, case)}
     files = {'attempt.json': json.dumps(frame), 'facts-before.json': json.dumps(FACTS), 'facts-after.json': json.dumps(FACTS),
              'kernel.log': 'KERNLOG BEGIN\nKERNLOG END rc=0\n', 'umount.txt': 'PASS umount /var/tmp/x/mnt-a (first try)\n',
-             'nfsfs.txt': 'NFSFS GONE after 1 s\n', **files_of(gate, case, n)}
+             'nfsfs.txt': 'NFSFS GONE after 1 s\n', 'stop.txt': STOPPED, **files_of(gate, case, n)}
     for name, text in files.items():
         (d / name).write_text(text)
     seal(d)

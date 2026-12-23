@@ -21,6 +21,8 @@
 #   superblock -- SECONDS           waits until the kernel dropped the export
 #   below --mnt a -- before|after   the directory under the mount point
 #   facts | kernlog -- EPOCH        read-only
+#   left                            read-only: this gate's connection, nftables
+#                                   table and holder, one "LEFT WHAT" line each
 #   audit-mark -- TOKEN             one record of our own into the audit log, by
 #                                   auditctl -m
 #   avc -- EPOCH TOKEN              a second one, then SELinux denials since EPOCH
@@ -226,6 +228,17 @@ print(json.dumps({'kernel': k, 'boot_id': read(sys.argv[1] + '/sys/kernel/random
 PY
 }
 
+# left: a read that fails is a failure, never "nothing is left".
+left() {
+	local c t
+	c=$(nmcli -t -f NAME connection show) && [ -n "$c" ] || fail "the connections were not read"
+	t=$(nft list tables) || fail "the nftables tables were not read"
+	! grep -qx hfsnfs <<<"$c" || say "LEFT connection hfsnfs"
+	! grep -qx 'table inet hfsnfs7' <<<"$t" || say "LEFT table inet hfsnfs7"
+	! holder_ok || say "LEFT holder $(holder_pid)"
+	say "LEFT END"
+}
+
 since_ok() { [[ ${EXTRA[0]-} =~ ^[0-9]{9,11}$ ]] || usage; }
 
 kernlog() {
@@ -279,7 +292,7 @@ gate_main() {
 	GATE_PY=$RUNDIR/bin/guestgate-client.py
 	if [ "$ACTION" = workload-root ]; then pick_py "${EXTRA[1]-}"; else pick_py "${EXTRA[0]-}"; fi
 	case $ACTION in
-	staged | nm | superblock | below | facts | kernlog | avc | pods | workload) "$ACTION" ;;
+	staged | nm | superblock | below | facts | left | kernlog | avc | pods | workload) "$ACTION" ;;
 	workload-root) workload_root ;;
 	nm-record) nm_record ;;
 	pods-rm) pods_rm ;;

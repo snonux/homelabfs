@@ -202,6 +202,23 @@ class Gates(Driver):
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             self.assertIn('RESULT PASS cleanup', p.stdout)
 
+    def test_a_daemon_that_ends_badly_at_a_stop(self):
+        """Review 2, C1: at a restart, and at the last stop of an attempt."""
+        self.prepared()
+        self.tell('exit', '2')
+        p = self.do('run', '--gate', 'G1', '--apply')
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn('VERDICT G1 mount-01 FAIL', p.stdout)
+        self.assertIn('stop.txt: the daemon ended with exit status 2', p.stdout)
+        (self.t / 'exit').unlink()
+        shutil.rmtree(self.e / 'G1')
+        (self.e / 'journal').write_text(re.sub('.* attempt .*\n', '', (self.e / 'journal').read_text()))
+        self.smoke()
+        self.tell('exit', '2')
+        p = self.do('run', '--gate', 'G9', '--apply')
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn('restart.txt: the daemon ended with exit status 2', p.stdout)
+
     def test_an_action_that_came_after_the_workload_is_no_test(self):
         """B6, the reviewer's probe: one status call hangs, the writer ends in
         the meantime, and only then the daemon is killed."""
@@ -224,6 +241,7 @@ class Gates(Driver):
         p = self.do('run', '--gate', 'G3', '--apply')
         self.assertIn('VERDICT G3 kill-05 INCONCLUSIVE', p.stdout, p.stderr)
         self.assertIn('no daemon while mounted', p.stdout)
+        self.assertIn('RESULT G3 PASS (1 inconclusive attempt', p.stdout)
         self.assertEqual(p.returncode, 0, p.stdout)
 
     def test_g7_without_its_positive_control(self):
@@ -337,12 +355,29 @@ class Order(Driver):
         self.assertIn('--pin clear', ' '.join(c for c in self.calls() if c.startswith('f3 stop')))
 
     def test_a_dry_run_changes_nothing(self):
+        """Review 2, C2: and its end never reads as a pass."""
         self.plan()
-        for args in (('prepare',), ('run', '--gate', 'all'), ('cleanup',)):
-            p = self.do(*args)
-            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        for args in (('prepare',), ('run', '--gate', 'G1'), ('run', '--gate', 'all'), ('cleanup',)):
+            self.dry(*args)
         self.assertFalse([c for c in self.calls() if '--apply' in c or 'cat >' in c])
         self.assertFalse((self.e / 'G1').exists() or (self.e / 'journal').exists())
+        self.assertEqual(self.do('prepare', '--apply').returncode, 0)
+        self.dry('cleanup')
+        self.assertTrue((self.t / 'jail').exists())
+
+    def dry(self, *args):
+        p = self.do(*args)
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertEqual(p.stdout.splitlines()[-1], 'RESULT DRY RUN %s: nothing was changed or tested' % ' '.join(a for a in args if a != '--gate'))
+        self.assertNotRegex(p.stdout, 'RESULT .*PASS')
+
+    def test_a_dry_run_that_finds_a_fault_keeps_its_code(self):
+        self.plan()
+        self.tell('f3.txt', F3_TXT.replace('Yes [1]  Running (6387)', 'Yes [1]  Stopped'))
+        p = self.do('prepare')
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn('Rocky does not run', p.stdout)
+        self.assertTrue(p.stdout.splitlines()[-1].startswith('RESULT DRY RUN prepare'), p.stdout)
 
     def test_nothing_can_stop_or_start_rocky(self):
         text = SCRIPT.read_text() + (HERE / 'guestgate-f3.sh').read_text() + (HERE / 'guestgate-rocky.sh').read_text()
@@ -671,6 +706,41 @@ class Pinned(Driver):
         self.assertTrue(self.marker.exists())
         self.assertFalse([c for c in self.calls() if ' rollback ' in c])
 
+    def test_cleanup_without_the_journal(self):
+        """Review 2, C2: another clone has the plan, but not the journal."""
+        self.prepared()
+        mine, self.e = self.e, self.t / 'other'
+        self.e.mkdir()
+        for n in ('plan.json', 'plan.sha256', 'homelabfs.bin', 'guestgate-mount.bin'):
+            shutil.copy(mine / n, self.e / n)
+        p = self.do('cleanup', '--apply')
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertNotIn('RESULT PASS', p.stdout)
+        self.assertRegex(p.stdout.splitlines()[-1], 'RESULT STOP cleanup: .*jail hfsnfs7.*nothing to undo')
+        for what in ('connection hfsnfs', 'table inet hfsnfs7', 'holder 4242'):
+            self.assertIn(what, p.stdout)
+        other, self.e = self.e, mine
+        p = self.do('cleanup', '--apply')
+        self.assertEqual((p.returncode, p.stdout.splitlines()[-1][:19]), (0, 'RESULT PASS cleanup'), p.stdout + p.stderr)
+        self.e = other
+        p = self.do('cleanup', '--apply')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertRegex(p.stdout.splitlines()[-1], '^RESULT NOTHING TO UNDO cleanup: ')
+
+    def test_cleanup_passes_only_for_what_it_saw(self):
+        self.prepared()
+        self.tell('jail-stays', '1')  # the rollback says that it is done
+        p = self.do('cleanup', '--apply')
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertRegex(p.stdout.splitlines()[-1], 'RESULT STOP cleanup: .*jail hfsnfs7')
+        (self.t / 'jail-stays').unlink()
+        self.tell('faults', 'left 3 fail')
+        p = self.do('cleanup', '--apply')
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertRegex(p.stdout.splitlines()[-1], 'RESULT STOP cleanup: .*not read')
+        p = self.do('cleanup', '--apply')
+        self.assertEqual((p.returncode, p.stdout.splitlines()[-1][:19]), (0, 'RESULT PASS cleanup'), p.stdout + p.stderr)
+
     def test_cleanup_removes_only_this_runs_pods(self):
         self.prepared()
         self.tell('pods', 'hfs-gate-a %s\nhfs-gate-b other\nweb x\n' % RUN)
@@ -828,6 +898,20 @@ class RockyPart(unittest.TestCase):
         self.assertRegex(self.do('superblock', '--', '1').stdout, r'NFSFS ABSENT after 0 s\n$')
         (self.t / 'proc/modules').write_text('nfs 1 1 - Live 0x0\n')
         self.assertEqual(self.do('superblock', '--', '1').returncode, 1)
+
+    def test_left_never_takes_a_failed_read_for_nothing(self):
+        (self.t / 'net').touch()
+        self.fake('nmcli', hosts.NMCLI.split('\n', 1)[1])
+        self.fake('nft', hosts.NFT.split('\n', 1)[1])
+        self.assertEqual(self.do('left').stdout, 'LEFT connection hfsnfs\nLEFT table inet hfsnfs7\nLEFT END\n')
+        (self.t / 'net').unlink()
+        self.assertEqual(self.do('left').stdout, 'LEFT END\n')
+        for name in ('nmcli', 'nft'):
+            good = (self.t / 'bin' / name).read_text()
+            self.fake(name, 'exit 1\n')
+            p = self.do('left')
+            self.assertEqual((p.returncode, 'LEFT END' in p.stdout), (1, False), p.stderr)
+            (self.t / 'bin' / name).write_text(good)
 
     def test_kernel_log(self):
         self.fake('journalctl', 'echo "a line"\n')

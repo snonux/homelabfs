@@ -10,14 +10,14 @@ faulty part. So as much as possible is real here:
   read alike.
 - The marker of a pin, `pin --set|--clear`, a `stop` of a volume that is gone:
   the script that the driver sent runs, below $T/f3.
-- `pin-check`, `nm`, `nm-record`, the audit actions and `pods-rm`: the same,
+- `pin-check`, `nm`, `nm-record`, `left`, the audit actions and `pods-rm`: the same,
   below $T/rocky. `nm` starts internal/nodemount's real Manager on its own test
-  rig (TestGuestgateTool); audit and podman have small stand-ins.
+  rig (TestGuestgateTool); audit, podman, nmcli and nft have small stand-ins.
 
 Daemon, workloads and mounts a and b are played from guestgate_fixtures.py. The
 state is one file per value in $T; a test writes them as well:
 faults ("WORD COUNT fail|hang"; start-again is the start after a kill), busy, nm-busy, lost, slow, silent, rss, mounts, unread,
-alive, pod-busy, f3.txt.
+alive, pod-busy, f3.txt, exit (the daemon's status at a clean stop), jail-stays.
 """
 import hashlib
 import json
@@ -72,6 +72,24 @@ case "$1 $2" in
 esac
 '''
 
+# What cleanup must take away: one state file each.
+JLS = r'''#!/bin/sh
+case $1 in
+name) [ ! -e "$T/jail" ] || echo hfsnfs7 ;;
+-j) [ -e "$T/jail" ] || { echo "jls: jail not found" >&2; exit 1; } ;;
+*) exit 64 ;;
+esac
+'''
+NMCLI = r'''#!/bin/sh
+echo enp0s5
+[ ! -e "$T/net" ] || echo hfsnfs
+'''
+NFT = r'''#!/bin/sh
+[ "$1 $2" = 'list tables' ] || exit 1
+echo "table inet firewalld"
+[ ! -e "$T/net" ] || echo "table inet hfsnfs7"
+'''
+
 
 def install(t, rig=None):
     """The commands and directories of both hosts below T. RIG is nodemount's
@@ -79,7 +97,7 @@ def install(t, rig=None):
     t = Path(t)
     me = 'exec python3 -B "%s" "$0" "$@"\n' % Path(__file__).resolve()
     files = {'bin/ssh': '#!/bin/sh\n' + me, 'bin/sleep': '#!/bin/sh\nexec /bin/sleep 0.05\n', 'f3bin/doas': '#!/bin/sh\n' + me,
-             'f3bin/ifconfig': '#!/bin/sh\nexit 0\n', 'f3bin/jls': '#!/bin/sh\necho "jls: jail not found" >&2\nexit 1\n',
+             'f3bin/ifconfig': '#!/bin/sh\nexit 0\n', 'f3bin/jls': JLS, 'rockybin/nmcli': NMCLI, 'rockybin/nft': NFT,
              'f3bin/df': '#!/bin/sh\necho "Filesystem 1K-blocks Used Avail Capacity Mounted"\necho "zroot/tmp 99999999 1 99999998 0% /var/tmp"\n',
              'rockybin/ausearch': AUSEARCH, 'rockybin/auditctl': AUDITCTL, 'rockybin/podman': PODMAN,
              'rocky/%s/bin/guestgate-mount' % RUNDIR: '#!/bin/sh\nexport NODEMOUNT_GUESTGATE="$T/guest.json"\n[ ! -e "$T/nm-busy" ] || export NODEMOUNT_GUESTGATE_BUSY=1\n'
@@ -176,6 +194,10 @@ def play_f3(words, text):
         real('/bin/sh', text, words, F3, 'f3bin')
     if '--apply' not in words and action != 'status':
         out('+ ' + action)
+    if action == 'apply':  # nfs7-jail.sh
+        put('jail', '1')
+    if action == 'rollback' and not get('jail-stays'):
+        (T / 'jail').unlink(missing_ok=True)
     if action in ('volume-init', 'init-small'):
         vol.mkdir(parents=True)
     if action == 'mark':
@@ -207,11 +229,15 @@ def play_f3(words, text):
         if get('up') != '1':
             out('no live lifetime')
         put('up', '0')
-        if '--restart' in words:
+        if get('mode') == 'refuse-all':
+            out('')  # nfs7-serve.sh gives no status for that one
+        code = get('exit', '0')
+        line = 'exit status %s\n' % code
+        if '--restart' in words:  # a new lifetime starts also after a bad end
             put('life', life + 1)
             put('up', '1')
-            out(fx.RESTARTED)
-        out('exit status 0')
+            line += fx.READY
+        out(line, int(code != '0'))
     if action == 'kill9':
         put('up', '0')
         out('KILLED pid=4711 life=%d status=137' % life)
@@ -283,15 +309,38 @@ def mountinfo(mounts):
     p.write_text(''.join('99 1 0:52 / %s rw - nfs 172.31.254.1:/ rw,hard\n' % x for x in points))
 
 
+def holder(there):
+    """The holder of the private namespace, as nfs7-client.sh looks for it."""
+    pid = ROCKY / RUNDIR / 'holder.pid'
+    if not there:
+        pid.unlink(missing_ok=True)
+        return
+    for who, ns in (('4242', 'mnt:[1]'), ('self', 'mnt:[2]')):
+        d = ROCKY / 'proc' / who
+        (d / 'ns').mkdir(parents=True)
+        (d / 'ns/mnt').symlink_to(ns)
+        (d / 'mountinfo').write_text('')
+        (d / 'cmdline').write_text('systemd-inhibit\0--who=hfs-nfs7\0')
+    pid.write_text('4242')
+
+
 def play_rocky(words, text):
     action, extra, life = words[0], words[words.index('--') + 1:] if '--' in words else [], int(get('life', '0'))
     mounts = set(get('mounts').split())
     mnt = option(words, '--mnt')
-    if action in ('pin-check', 'nm', 'nm-record', 'audit-mark', 'avc', 'pods-rm'):
+    if action in ('pin-check', 'nm', 'nm-record', 'audit-mark', 'avc', 'pods-rm', 'left'):
         mountinfo(mounts)
         real('bash', text, words, ROCKY, 'rockybin')
     if '--apply' not in words and action not in ('mountstats', 'facts', 'kernlog'):
         out('+ ' + action)
+    if action == 'prep-net':
+        put('net', '1')
+    if action == 'rollback':
+        (T / 'net').unlink(missing_ok=True)
+    if action == 'ns-up':
+        holder(True)
+    if action == 'ns-down':
+        holder(False)
     if action in ('mount', 'mount-context'):
         put('mounts', ' '.join(mounts | {mnt}))
         out('PASS mount')

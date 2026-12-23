@@ -29,7 +29,8 @@
 #   the view, never the run. To end the run: guestgate.sh stop.
 #
 # Exit status: 0 done or PASS, 1 failed or FAIL, 2 refused, 3 PINNED, 4 stopped
-# before the end or INCONCLUSIVE.
+# before the end or INCONCLUSIVE. Without --apply, prepare, run and cleanup end with
+# "RESULT DRY RUN NAME: nothing was changed or tested" and 3, never 0.
 set -uo pipefail
 
 SELF=$(realpath "${BASH_SOURCE[0]}")
@@ -363,7 +364,34 @@ prepare() {
 		return 1
 	}
 	state_set prepare passed
-	say "RESULT PASS prepare"
+	[ "$APPLY" = 0 ] || say "RESULT PASS prepare"
+}
+
+# left_over: what is there of a jail on f3, and of connection, table and holder on
+# Rocky, by looking, whatever the journal says; fails if one was not read.
+left_over() {
+	local jails rocky
+	# shellcheck disable=SC2016 # f3's sh expands it
+	jails=$(again f3_sh 'n=$(jls name) || exit 1; echo jails $n .') && [[ $jails == "jails "*. ]] &&
+		rocky=$(again gate_rocky left) && [[ $rocky == *"LEFT END" ]] || return 1
+	[[ $jails != *" hfsnfs7 "* ]] || echo "jail hfsnfs7"
+	sed -n '/^LEFT END$/d; s/^LEFT //p' <<<"$rocky"
+}
+
+# cleanup_result RC: PASS only for what was seen after the steps.
+cleanup_result() {
+	local left undo=1
+	journaled jail || journaled net || journaled stage-rocky || [ -n "$(volumes)" ] || undo=0
+	left=$(left_over) || { say "RESULT STOP cleanup: jail, connection, table or holder were not read; nobody knows whether they are gone"; return 1; }
+	left=$(paste -sd, - <<<"$left")
+	if [ -n "$left" ]; then
+		[ "$undo" = 1 ] && say "RESULT STOP cleanup: still there: ${left//,/, }; Rocky runs; cleanup can run again" ||
+			say "RESULT STOP cleanup: still there: ${left//,/, }; the journal in $E has nothing to undo: use the evidence directory of the prepare"
+		return 1
+	fi
+	[ "$1" = 0 ] || { say "RESULT STOP cleanup: something is left (above); Rocky runs; cleanup can run again"; return 1; }
+	[ "$undo" = 1 ] || { say "RESULT NOTHING TO UNDO cleanup: the journal in $E has no step; no jail, connection, table or holder was seen"; return 0; }
+	say "RESULT PASS cleanup: seen: no jail on f3; no connection, table or holder on Rocky, which runs; switch, private NIC and nfs-utils stay as after the window"
 }
 
 # cleanup: the undo, from every state and any number of times. Rocky's mounts
@@ -384,9 +412,8 @@ cleanup() {
 	if journaled net; then step net-rollback rocky_tool nfs7-rocky.sh rollback --run "$RUN" "${AF[@]}" || rc=1; fi
 	for v in $(volumes); do serve cleanup --name "$v" --pin clear "${AF[@]}" || say "volume $v is kept"; done
 	if journaled jail; then step jail-rollback f3_tool nfs7-jail.sh rollback --run "$RUN" --pin-clear "${AF[@]}" || rc=1; fi
-	[ "$rc" = 0 ] && say "RESULT PASS cleanup: Rocky runs, no jail, no connection; switch, private NIC and nfs-utils stay as after the window" ||
-		say "RESULT STOP cleanup: something is left (above); Rocky runs; cleanup can run again"
-	return "$rc"
+	[ "$APPLY" = 1 ] || return "$rc"
+	cleanup_result "$rc"
 }
 
 pinned() {
@@ -436,6 +463,7 @@ wl() {
 	[ ! -e "$D/drill-actions.log" ] || case $action in # what it printed is evidence
 	kill9) cp "$D/drill-actions.log" "$D/kill.txt" ;;
 	restart9) cp "$D/drill-actions.log" "$D/restart.txt" ;;
+	gstop) cp "$D/drill-actions.log" "$D/dead.txt" ;;
 	esac
 	[ "$W_PINNED" = 0 ] || why "$name does not end; its mount is kept" 3 || return
 	[ -z "$action" ] || [ "$PLANNED_AT" != 0 ] || why "$name ended before the planned $action" || return
@@ -470,7 +498,7 @@ settle() {
 	for m in b a; do off "$m" || off "$m" || rc=1; done
 	[ "$rc" = 0 ] || nothing_mounted || return 3
 	dropped || dropped || return 3
-	cap server.txt stop_clean "$VOL" || { [ $? != 3 ] || return 3; why "the daemon did not stop cleanly"; }
+	cap stop.txt stop_clean "$VOL" || { [ $? != 3 ] || return 3; why "the daemon did not stop cleanly"; }
 }
 
 # A planned action comes at a poll of the watchdog, so its workload lasts 30 s: with
@@ -574,7 +602,7 @@ g10_dead() {
 	cap below.txt gate_rocky below --mnt a "${AF[@]}" -- before || why "the directory below was not marked" || return
 	up && on a && wl acks 300 "$WATCHDOG" a '' 12 "$1" -- acks --count 400 --interval 0.2 --until-error && off a || return
 	cap below.txt gate_rocky below --mnt a "${AF[@]}" -- after || why "the directory below was not read" || return
-	dropped && cap server.txt stop_clean "$VOL" || why "the dead daemon did not stop" || return
+	dropped && cap dead.txt stop_clean "$VOL" || why "the dead daemon did not stop" || return
 	up && on a && wl check 120 "$WATCHDOG" a '' -- acks-check && off a
 }
 g10_revoked() { g10_dead fail; }
@@ -656,6 +684,14 @@ drop_volume() {
 	serve cleanup --name "$1" --pin clear "${AF[@]}" >/dev/null || say "volume $1 is kept"
 }
 
+# inconclusive G: how many attempts of G had to be repeated.
+inconclusive() {
+	python3 -B "$EVAL" evaluate "$E" --gate "$1" --json | python3 -c '
+import json, sys
+n = sum(c["inconclusive"] for g in json.load(sys.stdin)["gates"] for c in g["cases"])
+print("%d inconclusive attempt%s" % (n, "" if n == 1 else "s"))' || echo "inconclusive attempts not counted"
+}
+
 gate() {
 	local next rc c
 	G=$1
@@ -669,7 +705,7 @@ gate() {
 		case $next in
 		'DONE PASS')
 			[ "$G" != G8 ] || for c in g8-clean g8-killed; do drop_volume "$c"; done
-			say "RESULT $G PASS"
+			say "RESULT $G PASS ($(inconclusive "$G"))"
 			return 0
 			;;
 		'DONE FAIL') say "RESULT $G FAIL"; return 1 ;;
@@ -749,6 +785,14 @@ locked() {
 	"$@"
 }
 
+# dry_end RC NAME: the last line of a run without --apply. What it found wrong
+# was said before and keeps its code.
+dry_end() {
+	say "RESULT DRY RUN $2: nothing was changed or tested"
+	[ "$1" = 0 ] || return "$1"
+	return 3
+}
+
 gate_main() {
 	parse "$@"
 	case $ACTION in
@@ -761,10 +805,13 @@ gate_main() {
 	check | status) "$ACTION"; return ;;
 	esac
 	if [ "$APPLY" = 1 ] && [ -z "${GUESTGATE_INNER:-}" ]; then detach "$@"; return; fi
+	local rc=0
 	case $ACTION in
-	prepare | cleanup) locked "$ACTION" ;;
-	run) locked run_gates ;;
+	prepare | cleanup) locked "$ACTION" || rc=$? ;;
+	run) locked run_gates || rc=$? ;;
 	esac
+	[ "$APPLY" = 1 ] || { dry_end "$rc" "$ACTION${GATE:+ $GATE}"; return; }
+	return "$rc"
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then gate_main "$@"; fi

@@ -7,7 +7,8 @@
 #
 # One attempt of each case and two steps more: cleanup from a pinned state, and
 # the audit log's positive control (SKIP without ausearch, auditctl or a running
-# auditd). The attempts are made by guestgate.sh's own functions (attempt, wl,
+# auditd). Every SKIP is a step of steps.tsv and summary.json.
+# The attempts are made by guestgate.sh's own functions (attempt, wl,
 # settle, the gN_CASE functions), the window's watchdog, the real workloads and
 # the real evaluator. The remote layer, the network, the guard (nfs-guard.sh),
 # the deadline and the cleanup are nfs7-rehearse.sh's, sourced unchanged: SOFT
@@ -19,12 +20,14 @@
 #   here. SKIP. Its own test with a soft mount:
 #   sudo HFS_NODEMOUNT_NFS=1 go test -run '^TestRealNFSMount$' -v ./internal/nodemount
 # - G7: the two pods' script runs in two plain shells on the mount; no podman, no
-#   SELinux label, no audit log.
+#   SELinux label, no audit log. So G7-podman-selinux is always a SKIP.
 # - Rocky's facts. The evaluator's findings about SELinux, kernel vendor,
 #   modules and taint are printed as EXPECTED and do not count; every other
 #   finding fails the step.
 #
-# Environment, output and exit status: as nfs7-rehearse.sh (HFS_NFS7R_*).
+# Environment, output and exit status: as nfs7-rehearse.sh (HFS_NFS7R_*), but
+# "RESULT ALL STEPS PASS" and 0 only if nothing was skipped. With skips and no
+# failure the last line is "RESULT PASS WITH SKIPS: NAMES", the exit status 4.
 set -uo pipefail
 
 # shellcheck source=guestgate.sh
@@ -143,6 +146,30 @@ f3_tool() {
 R_PROC=/proc
 r_pin_check() { sed "s|^PROC=.*|PROC=$R_PROC|" "$LAB/nfs7-rocky.sh" | bash -s -- pin-check --run "$RUN"; }
 
+# No jail, connection, table or holder is ever made here.
+left_over() { :; }
+
+# r_skip NAME WHY: a step that this host cannot do; it stays visible.
+SKIPPED=()
+r_skip() {
+	say "SKIP $1: $2"
+	r_record "$1" SKIP 0
+	SKIPPED+=("$1")
+}
+# r_cleanup is nfs7-rehearse.sh's: volumes and logs are kept or removed as after a
+# pass, only its line, the summary's result and the exit status differ.
+# shellcheck disable=SC2034 # result is r_cleanup's
+r_passed() { if [ ${#SKIPPED[@]} = 0 ]; then say "RESULT ALL STEPS PASS"; else result='PASS WITH SKIPS'; fi; }
+r_exit() {
+	[ "$1" = 0 ] && [ ${#SKIPPED[@]} != 0 ] || exit "$1"
+	say "RESULT PASS WITH SKIPS: ${SKIPPED[*]}"
+	exit 4
+}
+# shellcheck disable=SC2016 # text of that function
+eval "$(declare -f r_cleanup | sed 's/say "RESULT ALL STEPS PASS"/r_passed/; s/exit "$code"/r_exit "$code"/')"
+# shellcheck disable=SC2016
+case $(declare -f r_cleanup) in *r_passed*'r_exit "$code"'*) ;; *) echo "FAIL nfs7-rehearse.sh's r_cleanup is not as expected" >&2; exit 1 ;; esac
+
 admit() { [ "$(pin_state)" = clear ] || { say "a mount is left"; return 1; }; }
 
 # The two pods' script in two plain shells: the exchange over NFS only.
@@ -221,7 +248,7 @@ r_case() {
 }
 
 r_cases() { python3 -B "$EVAL" table | awk '{print $1, $2}'; }
-r_step_names() { r_cases | awk '{s = ($1 == "G8" && $2 != "open") ? "(SKIP)" : ""; print $1 "-" $2 s} END {print "cleanup-pinned"; print "audit-control"}'; }
+r_step_names() { r_cases | awk '{s = ($1 == "G8" && $2 != "open") ? "(SKIP)" : ""; print $1 "-" $2 s; if ($1 == "G7") print "G7-podman-selinux(SKIP)"} END {print "cleanup-pinned"; print "audit-control"}'; }
 
 r_steps() {
 	local g c
@@ -236,13 +263,16 @@ PY
 	ROCKY=(timeout -k 5 60 bash -c) F3=(false)
 	while read -r g c <&3; do
 		case $g-$c in
-		G8-clean | G8-killed) say "SKIP $g-$c: internal/nodemount mounts HARD; run TestRealNFSMount instead" ;;
+		G8-clean | G8-killed) r_skip "$g-$c" "internal/nodemount's mount is not a SOFT one; run TestRealNFSMount instead" ;;
 		*) r_step "$g-$c" rehearsal r_case "$g" "$c" ;;
+		esac
+		case $g in
+		G7) r_skip G7-podman-selinux "the exchange ran in two plain shells: no pods, no labels, no denials" ;;
 		esac
 	done 3< <(r_cases)
 	r_step cleanup-pinned rehearsal r_pinned_cleanup
 	c=$(no_audit)
-	if [ -n "$c" ]; then say "SKIP audit-control: $c"; else r_step audit-control rehearsal r_audit_control; fi
+	if [ -n "$c" ]; then r_skip audit-control "$c"; else r_step audit-control rehearsal r_audit_control; fi
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then r_main "$@"; fi

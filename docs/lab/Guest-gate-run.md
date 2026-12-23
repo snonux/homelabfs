@@ -16,7 +16,11 @@
   consumer or NFS; pf and f3's configuration are not touched.
 - Hard mounts exist only while a watched workload or the driver's own bounded
   step uses them.
-- One command per step. Without `--apply` every step only prints what it would do.
+- One command per step. Without `--apply` every step only prints what it would do. Its last
+  line is then `RESULT DRY RUN NAME: nothing was changed or tested`, its exit status 3, or
+  the one of a fault that it found.
+- Exit status: 0 done or PASS, 1 failed, 2 refused, 3 pinned (with `--apply`) or a dry run
+  (without), 4 stopped or INCONCLUSIVE. `status` always gives 0. The RESULT line decides.
 
 ## Preconditions
 
@@ -32,7 +36,7 @@
 | C | f3: swap 0, 1 GiB available with Rocky running, 8 GiB free in `/var/tmp`, no `nfs-serve` or zq3 process |
 | C | No NFS mount from 172.31.254.1 in any namespace of Rocky; no pin marker on f3 |
 | | An image with the tools that the list names is in Rocky's podman store. Nothing is pulled |
-| | The rehearsal below passed for this commit |
+| | The rehearsal below ended for this commit with `RESULT PASS WITH SKIPS` and no other skips than `G7-podman-selinux`, `G8-clean`, `G8-killed` and `audit-control`, and `TestRealNFSMount` passed in place of the two of G8 |
 | | Nobody plans to reboot Rocky or f3 during the run |
 
 ## Which binary
@@ -68,7 +72,8 @@ RUN=nfs7-YYYYMMDD-rN          # a new name; the tools of the window accept only 
 tools/lab/guestgate.sh plan    --run $RUN --bin /var/tmp/homelabfs-gate --mount-bin /var/tmp/guestgate-mount
 ```
 
-The review looks at `plan.json` and its hash. Then:
+The review looks at `plan.json` and its hash. `plan.sha256` is in the same directory as the
+plan, so the report of b55 quotes the hash that the review saw. Then:
 
 | Step | Command (`tools/lab/guestgate.sh ... --run $RUN`) | Time | Changes |
 |---|---|---|---|
@@ -95,6 +100,16 @@ It first asks Rocky's own mount tables whether a mount from the server is left. 
 if one cannot be read, it changes nothing. The pin marker on f3 does not decide: once
 nothing is mounted, `cleanup` removes this run's marker and goes on. The marker of another
 run stays, and then nothing is stopped (`RESULT STOP cleanup`, exit 1).
+
+At the end it looks: is a jail `hfsnfs7` on f3, a connection `hfsnfs`, a table `hfsnfs7` or
+this run's holder on Rocky?
+
+| Last line | Meaning | Exit |
+|---|---|---|
+| `RESULT PASS cleanup` | the steps worked, and none of them was seen | 0 |
+| `RESULT NOTHING TO UNDO cleanup` | the journal in this evidence directory has no step, and none of them was seen | 0 |
+| `RESULT STOP cleanup: still there: ...` | it names what is left. If the journal has nothing to undo, this is the wrong evidence directory: use the one of the `prepare` | 1 |
+| `RESULT STOP cleanup: ... not read` | nobody knows; run it again | 1 |
 
 It removes the pods `hfs-gate-a` and `hfs-gate-b` if their label `hfs-gate` names this run,
 never with force; a pod that still runs is reported and stays. No other pod is touched. The
@@ -173,6 +188,15 @@ must say `RESULT NOT PINNED`. Then `guestgate.sh status`, and `run` or `cleanup 
 `nfs-guard.sh`'s rules, and runs one attempt of every case with `guestgate.sh`'s own
 functions, the real daemon, workloads and evaluator.
 
+What this machine cannot do is a step with the result `SKIP` in `steps.tsv` and
+`summary.json`. The end is one of:
+
+| Last RESULT line | Exit |
+|---|---|
+| `RESULT ALL STEPS PASS`: nothing was skipped (not possible today) | 0 |
+| `RESULT PASS WITH SKIPS: NAMES`: all others passed | 4 |
+| `RESULT FAIL` or `RESULT INCOMPLETE` | 1 |
+
 Two steps are no gate case:
 
 - `cleanup-pinned`: a mount is left and the marker is set by the real `nfs7-serve.sh pin`.
@@ -184,7 +208,7 @@ Two steps are no gate case:
 The container in which this was written has no NFS client. The orchestrator ran an earlier
 version on a Linux client: all cases passed except G2 (gate and product, both fixed since),
 G4 `objects` (task 2c5) and G4 `journal` (gate, fixed since). These two steps and the fixes
-of the review were **not** rehearsed yet; that is due once 1c5 and 2c5 are merged. It does
+of the reviews were **not** rehearsed yet; that is due once 2c5 is merged. It does
 not cover:
 
 - G8 `clean` and `killed`: `internal/nodemount` mounts hard. Run its own test instead:
@@ -204,8 +228,8 @@ not cover:
 
 ## For after the window: changes to `nfs7-*` and `vms.sh`
 
-Their bytes are pinned by fill r8, so nothing was changed. This gate works around
-each point; a later window should get them in the tools:
+This task changes none of them. This gate works around each point; a later window should
+get them in the tools:
 
 1. `nfs7-window.sh`: a time limit and `ServerAliveInterval` for `F3`, `ROCKY`, `F2`; the
    same in `vms.sh`.
@@ -215,6 +239,5 @@ each point; a later window should get them in the tools:
 5. `nfs7-window.sh`: retry reads (`f3_snapshot`, pin-check), never changing calls.
 6. `nfs7-serve.sh`: `kill9` with removal of the dead daemon's admin socket, and
    `READY_S` as an argument.
-7. `nfs7-window.sh`, W7: read back with `verify --direct` and require READ above 0. The
-   read after the restart came from the page cache.
+7. Done on main (task 4b5): W7 reads back with `--direct` and wants reads at the server.
 8. `nfs7-window.sh`: a dry run of `workload` makes the step's evidence directory.

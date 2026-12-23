@@ -171,6 +171,34 @@ class Frame(Case):
         fx.seal(d)
         self.assertVerdict(self.judge(d), ev.FAIL, 'data differs')
 
+    def memory_stop(self, gate, case, name, **fields):
+        """The driver stopped the daemon for its memory while NAME ran."""
+        self.result_edit(gate, case, name + '.out', ok=False, **fields)
+        d = self.root / gate / (case + '-01')
+        j = json.loads((d / 'attempt.json').read_text())
+        j.update(acted={'fill': 'none', name: 'phase-c'}, rc=1)
+        (d / 'attempt.json').write_text(json.dumps(j))
+        fx.seal(d)
+        return self.judge(d)
+
+    def test_a_stop_for_memory_during_a_check(self):
+        """Review 2: G4's remove and G9's integrity text then only hold its EIO."""
+        for case in ('objects', 'payload', 'journal'):
+            self.assertVerdict(self.memory_stop('G4', case, 'check', remove_ok=False), ev.INCONCLUSIVE, 'does not allow a remove')
+        for name in ('check', 'fresh'):
+            for text in ('disk I/O error', 'unable to open database file'):
+                a = self.memory_stop('G9', 'between', name, integrity=text, rows=-1)
+                self.assertVerdict(a, ev.INCONCLUSIVE, text)
+
+    def test_a_stop_for_memory_excuses_no_changed_data(self):
+        self.assertVerdict(self.memory_stop('G4', 'payload', 'check', data_ok=False), ev.FAIL, 'data differs')
+        self.assertVerdict(self.memory_stop('G4', 'payload', 'check', found=61), ev.FAIL, '61 of 62')
+        self.assertVerdict(self.memory_stop('G9', 'between', 'check', integrity='database disk image is malformed', rows=-1), ev.FAIL, 'malformed')
+        self.assertVerdict(self.memory_stop('G9', 'between', 'check', rows=490), ev.FAIL, '490 of 500')
+        # The same answers without a stop for memory.
+        self.assertVerdict(self.result_edit('G4', 'objects', 'check.out', remove_ok=False), ev.FAIL, 'remove')
+        self.assertVerdict(self.result_edit('G9', 'during', 'check.out', integrity='disk I/O error', rows=-1), ev.FAIL, 'I/O error')
+
     def test_the_planned_action_must_have_happened_and_no_other(self):
         self.assertVerdict(self.json_edit('G3', 'kill', 'attempt.json', planned={}), ev.INCONCLUSIVE, 'planned action None')
         self.assertVerdict(self.json_edit('G1', 'mount', 'attempt.json', planned={'action': 'fail', 'at': 5}), ev.INCONCLUSIVE, "planned action 'fail'")
@@ -195,6 +223,53 @@ class Frame(Case):
                 a = self.edit(gate, case, 'kernel.log', line)
                 self.assertVerdict(a, ev.FAIL if gate in ('G5', 'G9') else ev.PASS)
                 self.assertEqual(a.facts['server_not_responding'], 1)
+
+
+RESTARTS = [('G4', 'objects'), ('G4', 'payload'), ('G4', 'journal'), ('G8', 'open'), ('G8', 'clean'), ('G9', 'between'), ('G9', 'during')]
+
+
+class CleanStop(Case):
+    """Review 2, C1: a daemon that ends badly at a clean stop broke a rule."""
+
+    def stops(self, gate, case, name):
+        status = lambda new: self.edit(gate, case, name, lambda t: t.replace('exit status 0\n', new))
+        with self.subTest(gate=gate, case=case, file=name):
+            for code in ('1', '2', '137'):
+                self.assertVerdict(status('exit status %s\n' % code), ev.FAIL, 'exit status ' + code)
+            self.assertVerdict(status('FAIL lifetime 1 did not exit within 15 s after SIGTERM (not killed)\n'), ev.FAIL, 'did not')
+            for gap in ('', 'exit status unknown\n', 'no live lifetime\n'):
+                self.assertVerdict(status(gap), ev.INCONCLUSIVE, 'no clean stop')
+            # Good and bad in one file is bad.
+            self.assertVerdict(status('exit status 0\nexit status 2\n'), ev.FAIL, 'exit status 2')
+
+    def test_every_restart(self):
+        for gate, case in RESTARTS:
+            self.stops(gate, case, 'restart.txt')
+
+    def test_the_last_stop_of_every_attempt(self):
+        for gate, case in ALL_CASES:
+            self.stops(gate, case, 'stop.txt')
+
+    def test_the_stop_of_the_daemon_without_authority(self):
+        for case in ('revoked', 'stopped'):
+            self.stops('G10', case, 'dead.txt')
+
+    def test_two_bad_stops_and_good_repeats_are_no_pass(self):
+        """The reviewer's evidence, as the driver records it."""
+        for n in range(1, 6):
+            d = fx.attempt(self.root, 'G8', 'open', n)
+            if n < 3:
+                j = json.loads((d / 'attempt.json').read_text())
+                j.update(rc=1, why='the watchdog acted during acks: refused', acted={'acks': 'refused'})
+                (d / 'attempt.json').write_text(json.dumps(j))
+                (d / 'restart.txt').write_text(fx.RESTARTED.replace('exit status 0', 'exit status 2'))
+                fx.seal(d)
+        for case in ('clean', 'killed'):
+            for n in range(1, 21):
+                fx.attempt(self.root, 'G8', case, n)
+        out = io.StringIO()
+        self.assertEqual(ev.main(['evaluate', str(self.root), '--gate', 'G8'], out), 1, out.getvalue())
+        self.assertIn('open FAIL: 3 of 3 passed, 2 failed', out.getvalue())
 
 
 class Logs(Case):

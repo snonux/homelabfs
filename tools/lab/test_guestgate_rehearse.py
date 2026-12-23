@@ -7,6 +7,7 @@ functions, the real workloads and the real evaluator.
     python3 -B -m unittest discover -s tools/lab -p 'test_guestgate_rehearse.py' -v
 """
 from pathlib import Path
+import json
 import os
 import subprocess
 import sys
@@ -116,6 +117,35 @@ class Rehearse(nfs7r.Shims):
     def test_the_pods_exchange(self):
         p = self.steps(('G7', 'pods'))
         self.assertIn('PASS G7-pods', p.stdout, p.stdout + p.stderr)
+
+    def ended(self, before=''):
+        """The rehearsal's own list and end; every step that runs passes."""
+        p = self.bash(before + 'r_step() { say "PASS $1"; r_record "$1" PASS 1; }\nSTARTED=1 DEADLINE=60\nr_deadline_check() { :; }\n'
+                      'r_steps; STAGE=finished; r_cleanup\n')
+        f = self.rdir / 'summary.json'
+        return p, json.loads(f.read_text()) if f.exists() else p.stdout + p.stderr
+
+    def test_a_skipped_case_is_no_full_pass(self):
+        """Review 2, C3."""
+        p, j = self.ended('no_audit() { echo "auditd does not run"; }\n')
+        names = ['G7-podman-selinux', 'G8-clean', 'G8-killed', 'audit-control']
+        self.assertEqual(p.returncode, 4, p.stdout + p.stderr)
+        self.assertEqual(p.stdout.splitlines()[-1], 'RESULT PASS WITH SKIPS: ' + ' '.join(names))
+        self.assertNotIn('ALL STEPS PASS', p.stdout)
+        self.assertEqual(j['result'], 'PASS WITH SKIPS')
+        self.assertEqual([s['step'] for s in j['steps'] if s['result'] == 'SKIP'], names)
+        self.assertEqual(len([s for s in j['steps'] if s['result'] == 'PASS']), sum(map(len, ev.TABLE.values())) - 2 + 1)
+        self.assertFalse((self.rdir / 'vols').exists())  # cleaned as after a pass
+
+    def test_a_failure_with_skips_is_a_failure(self):
+        p, j = self.ended('FAILED=1\n')
+        self.assertEqual((p.returncode, j['result']), (1, 'FAIL'), p.stdout + p.stderr)
+        self.assertNotIn('PASS WITH', p.stdout)
+
+    def test_without_a_skip_all_steps_passed(self):
+        p, j = self.ended('no_audit() { :; }\nr_cases() { echo G6 locks; }\n')
+        self.assertEqual((p.returncode, j['result']), (0, 'PASS'), p.stdout + p.stderr)
+        self.assertIn('RESULT ALL STEPS PASS', p.stdout)
 
     def test_a_cached_read_back_is_found(self):
         import guestgate_fixtures as fx
