@@ -125,15 +125,17 @@ func (f *fakeLaunches) reboot() { f.over[f.now] = true; f.now += "+" }
 
 // host is one host's disk and claim store across daemon lifetimes.
 type host struct {
-	t        *testing.T
-	disk     *vfs.Simulator
-	kill     *killFS
-	memory   *csirecord.MemoryClaims
-	claims   *claims
-	launches *fakeLaunches
-	health   Health
-	lives    byte
-	drop     func(context.Context) error
+	t         *testing.T
+	disk      *vfs.Simulator
+	kill      *killFS
+	memory    *csirecord.MemoryClaims
+	claims    *claims
+	launches  *fakeLaunches
+	health    Health
+	lives     byte
+	drop      func(context.Context) error
+	killBoots bool  // the kill's steps count the file of guest boots too
+	bootsErr  error // of the last start
 
 	*Backend
 	auth *nfsfront.Authority
@@ -157,7 +159,13 @@ func newHost(t *testing.T) *host {
 
 func (h *host) config(records *csirecord.Store) Config {
 	h.gate, h.auth = &Gate{}, nfsfront.NewAuthority()
-	return Config{Volume: volA, View: testView, Worker: "r0", Closure: strings.Repeat("ab", 32), Records: records, Claims: h.claims, Gate: h.gate, Authority: h.auth,
+	var disk vfs.FS = h.disk
+	if h.killBoots {
+		disk = h.kill
+	}
+	var boots *Boots
+	boots, h.bootsErr = OpenBoots(h.t.Context(), disk)
+	return Config{Boots: boots, Volume: volA, View: testView, Worker: "r0", Closure: strings.Repeat("ab", 32), Records: records, Claims: h.claims, Gate: h.gate, Authority: h.auth,
 		Drop: func(ctx context.Context) error {
 			if h.drop != nil {
 				return h.drop(ctx)

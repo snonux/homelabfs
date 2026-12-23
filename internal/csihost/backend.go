@@ -36,8 +36,8 @@ const (
 	Blocked // for good
 )
 
-// Config binds a Backend to one view. Everything but Launches and Log is
-// required.
+// Config binds a Backend to one view. Everything but Launches with Boots, and Log,
+// is required.
 type Config struct {
 	Volume csirecord.ID
 	View   string
@@ -60,6 +60,8 @@ type Config struct {
 	// Launches observes the guest's VM process. Without it no reboot is ever
 	// seen, and a stage of an earlier guest boot blocks until an operator acts.
 	Launches Launches
+	// Boots keeps which boot ran in which launch. Launches needs it.
+	Boots *Boots
 	// Retry is the time between two looks at what is not settled yet.
 	Retry time.Duration
 	Log   *slog.Logger
@@ -77,9 +79,6 @@ type Config struct {
 type Backend struct {
 	c    Config
 	turn chan struct{}
-	// boots maps a guest boot to the VM process it was seen in. Only a step
-	// uses it.
-	boots map[csirecord.ID]string
 	// lost is the complete stage whose claim was seen to be another's. A later look
 	// that fails for whatever reason answers IO for it, never JUKEBOX. Only a step
 	// uses it.
@@ -99,7 +98,7 @@ var _ csihostapi.Backend = (*Backend)(nil)
 
 // New checks c. It reads no claim and grants nothing; Run does.
 func New(c Config) (*Backend, error) {
-	if c.Records == nil || c.Claims == nil || c.Gate == nil || c.Authority == nil || c.Drop == nil || c.Health == nil || c.RootFileID == 0 || c.Retry <= 0 {
+	if c.Records == nil || c.Claims == nil || c.Gate == nil || c.Authority == nil || c.Drop == nil || c.Health == nil || c.RootFileID == 0 || c.Retry <= 0 || c.Launches != nil && c.Boots == nil {
 		return nil, errors.New("csihost: incomplete configuration")
 	}
 	if c.Records.Worker() != c.Worker {
@@ -114,7 +113,7 @@ func New(c Config) (*Backend, error) {
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
 	}
-	b := &Backend{c: c, turn: make(chan struct{}, 1), boots: map[csirecord.ID]string{},
+	b := &Backend{c: c, turn: make(chan struct{}, 1),
 		installed: csirecord.Authority{Incarnation: c.Records.Incarnation(), Epoch: 1, Closure: c.Closure}}
 	if err := b.installed.Check(); err != nil {
 		return nil, err

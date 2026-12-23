@@ -1,5 +1,11 @@
 # CSI records and claims
 
+> **What:** The bytes of the host's CSI records and claim, the order of the steps, and
+> what a host does when a claim or a guest's boot is in doubt. **When:** Before work on
+> `internal/csirecord`, `internal/csihost` or `internal/vmproc`, or before an operator
+> acts on a claim. **Sections:** records and claims; lost-claim answers; provisioning
+> a claim; the guest's VM process. This summary is not normative; the text below decides.
+
 Part of [CSI](CSI.md); moved out of it unchanged on 2026-12-22. Off by
 default: only a daemon with [`nfs_csi`](Configuration.md#nfs-csi) opens them.
 
@@ -120,3 +126,49 @@ over the [admin socket](Administration.md#socket-and-authentication), operation
   tool restores a lost claim. A record directory that was made anew no longer shows it.
 - **Audit**: `denied`, or `requested` and then `applied`, `unchanged`, `rejected` or
   `uncertain`. The last one means that the store did not answer: ask again.
+
+## The guest's VM process (xb5)
+
+A guest that reboots leaves its stage behind, and only the host can say that the old
+guest is gone. With [`guest_vm`](Configuration.md#nfs-csi), off by default, the daemon
+looks at the bhyve process of that VM (`internal/vmproc`). It only reads, with
+`sysctl`; it never signals, starts or stops anything. Without the key an old boot's stage blocks,
+as before. On another system than FreeBSD on amd64 the key refuses the start.
+
+**A launch** is one run of that process, named by the host's UUID (`kern.hostuuid`), its
+boot (`kern.boot_id`), the PID, the process's start and the start of PID 1. A start is
+the time since the host's boot: the kernel reports it on the wall clock, and a clock
+that is set would make a living process look like another one.
+
+**Current launch.** Exactly one live process with the program name `bhyve`, whose
+effective, real and saved user is root, titled `bhyve: <guest_vm>`. None, two, or any
+root `bhyve` whose title names no VM is no answer, and `Stage` is refused
+(`guest-launch-unknown`). So a VM that bhyve's monitor mode (`-M`) or a launch from a
+descriptor (`4: NAME`) runs is not observed.
+
+**Ended** needs one of these, in a table that the daemon can see completely:
+
+| The host sees | Answer |
+|---|---|
+| The same host UUID and another host boot | Ended |
+| No process with that PID, in the table and when asked for alone | Ended |
+| A process with that PID that started later (PID reuse) | Ended |
+| The same process, also as a zombie | Runs |
+| Another host UUID (copied records), an older process, another start of PID 1, a jail, hidden processes, any error | No answer: the stage stays |
+
+- **Doubt frees nothing.** A serving export goes on. After a restart it answers JUKEBOX
+  until the process can be looked at.
+- **What an end frees.** The old stage ends as `rebooted`, so its own worker may stage
+  the new boot. The old `s` stays in `Unproven` and keeps other workers out: this look is
+  no [fence evidence](Takeover/09-v1-authority-and-fence.md).
+- **Kept over a restart.** The file `boots`, beside `records`, maps each guest boot to its
+  launch, at most 64: a line `homelabfs.csi-boots/1 ` with the SHA-256 of the rest, then
+  canonical JSON. It is synced before the stage is recorded. An entry stays true for
+  good, so an old copy only knows less. A lost or damaged file means unknown boots: the
+  start goes on and logs it, and the old stage blocks until its own boot stages again or
+  an operator acts.
+- **Limits.** The boot ID is the guest's word; a boot that the daemon first hears of after
+  a restart of the VM is tied to the later process and blocks longer, never less. A new boot in
+  the same process (kexec) is not seen as a reboot. A guest that is resumed from a
+  suspended state in a new process is refused as its old boot and gets IO. The FreeBSD
+  calls have only been compiled and vetted, not run (`TestRealTable` is their test there).

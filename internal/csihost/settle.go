@@ -12,8 +12,9 @@ import (
 
 // Launches tells the runs of the guest's VM process apart, from the host's own
 // observation. A launch is named by what no other process can have, for example
-// host boot, process ID and start time. Both methods look now: a remembered
-// answer could end the stage of a guest that runs.
+// host boot, process ID and start time, in at most 256 printable ASCII characters. The
+// name outlives the daemon (Boots). Both methods look now: a remembered answer could
+// end the stage of a guest that runs.
 type Launches interface {
 	// Current names the VM process that runs now. No running process is an error.
 	Current(ctx context.Context) (string, error)
@@ -33,7 +34,7 @@ func (b *Backend) enterBoot(ctx context.Context, boot csirecord.ID) error {
 	if b.c.Launches == nil {
 		return nil
 	}
-	launch, known := b.boots[boot]
+	launch, known := b.c.Boots.known[boot]
 	if known {
 		over, err := b.c.Launches.Ended(ctx, launch)
 		if err != nil {
@@ -48,16 +49,12 @@ func (b *Backend) enterBoot(ctx context.Context, boot csirecord.ID) error {
 	if err != nil {
 		return errors.Join(errLaunch, err)
 	}
-	stage, staged := b.current()
-	for old := range b.boots {
-		if len(b.boots) < maxBoots {
-			break
-		}
-		if !staged || old != stage.Boot {
-			delete(b.boots, old)
-		}
+	stage, _ := b.current()
+	// Durable before the stage is: after a restart the record of a boot that nobody
+	// knows would block for good.
+	if err := b.c.Boots.put(ctx, boot, launch, stage.Boot); err != nil {
+		return errors.Join(errLaunch, err)
 	}
-	b.boots[boot] = launch
 	return nil
 }
 
@@ -65,8 +62,11 @@ func (b *Backend) enterBoot(ctx context.Context, boot csirecord.ID) error {
 // reports that it has, whether or not the end is complete yet.
 func (b *Backend) endBoot(ctx context.Context) (over bool, err error) {
 	stage, ok := b.current()
-	launch, known := b.boots[stage.Boot]
-	if !ok || !known || b.c.Launches == nil {
+	if !ok || b.c.Launches == nil {
+		return false, nil
+	}
+	launch, known := b.c.Boots.known[stage.Boot]
+	if !known {
 		return false, nil
 	}
 	if over, err = b.c.Launches.Ended(ctx, launch); err != nil {
