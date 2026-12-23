@@ -114,6 +114,10 @@ func (s *Server) handle(c *net.UnixConn) {
 		_ = writeFrame(c, Response{Version: protocolVersion, Error: "invalid request frame"})
 		return
 	}
+	if response, ok := s.serveClaim(peer, raw); ok {
+		_ = writeFrame(c, response)
+		return
+	}
 	request, err := decodeRequest(raw)
 	if err != nil {
 		_ = writeFrame(c, Response{Version: protocolVersion, Error: "invalid request"})

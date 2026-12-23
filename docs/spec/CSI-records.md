@@ -53,17 +53,14 @@ refused; creating one is a separate setup step.
   another worker, or one that contradicts the records, `NFS3ERR_IO`. Records stay.
 - **Lost claim key.** Never provision a lost key again while any host may have a
   stage of the volume: **a serving host does not look at its claim**. It looks
-  only at a `Stage`, a `ClaimStatus` or a repeated `Publish`, and serves on until
+  only at a `Stage`, a `ClaimStatus` or a `Publish`, and serves on until
   then. Another worker could stage meanwhile, and both hosts would write. First
   stop that host's daemon or withdraw its export.
-  - Once it looks, a missing key, or a free claim where it has a complete stage,
-    means JUKEBOX; a claim of another worker means `NFS3ERR_IO`. After that
-    worker's `Unstage` the claim is free again and the answer goes back to JUKEBOX,
-    so JUKEBOX does **not** show that nobody else wrote.
+  - What it answers once it looks is in [the table below](#lost-claim-answers).
   - The operator may restore the old value only if no other worker has staged
     since: otherwise the old guest could write its old pages over newer data. A
-    free claim whose `Highest` is not 0 shows that one has. If in doubt, do not
-    restore it.
+    free claim whose `Highest` is not 0 may show that one has. If in doubt, do not
+    restore it; SIGUSR1 fails the volume for good, and the guest gets IO.
 - **Guest reboot.** `rebooted` needs the host's own observation that the old VM
   process ended. The old `s` moves to the claim's `Unproven` list, which keeps every
   other worker out; at 128 entries this worker too. Nothing removes an entry yet:
@@ -80,3 +77,46 @@ refused; creating one is a separate setup step.
   check protects those mounts.
 - **Limit for D8.** The claim records RW stages only. RO views need a new claim
   format that shows RO stages to other hosts, or D7 cannot hold between guests.
+
+<a id="lost-claim-answers"></a>
+## What a complete stage answers when its claim is in doubt (yb5)
+
+For a `staged` record with generation `s`, after the host looked at the claim:
+
+| The claim | Answer | Why |
+|---|---|---|
+| Names `s` with this host's `Store`, `View` and `Boot` | Served | It holds |
+| Cannot be read (store unreachable) | A serving export goes on; one that has not checked yet: JUKEBOX | A claim never moves away from a running host |
+| Missing, corrupt, or free with `Highest` below `s` | JUKEBOX | Lost, provisioned again, or an older copy of the store. Nobody else is known to have staged; waiting keeps the guest's unwritten pages while an operator looks |
+| Free with `Highest` of `s` or more | `NFS3ERR_IO` | The store knew `s` or a later stage and it ended: the right has passed on |
+| Of another worker, or of this one with other fields | `NFS3ERR_IO` | Another may write, or the records contradict it |
+
+- **IO stays.** Once a look gave IO for `s`, a later look that finds the claim free,
+  missing or unreachable keeps it: another worker's `Unstage` does not bring JUKEBOX
+  back. Only a claim that names `s` again, which an operator restored, serves it again.
+- **Limit.** That memory is the daemon's, not the record file's. After a restart the
+  table applies anew, so a claim that was another's and was then lost gives JUKEBOX. It
+  never gives service. So JUKEBOX alone does not prove that nobody else wrote.
+
+## Provisioning a claim (yb5)
+
+`homelabfs nfs-csi-claim --config FILE --confirm "first claim of <volume_id>"` makes
+the volume's first, free claim. It asks the running daemon (`nfs-serve` with `nfs_csi`)
+over the [admin socket](Administration.md#socket-and-authentication), operation
+`csi-claim-provision`, and prints the claim as JSON.
+
+- **Refuses by default.** Without the exact confirmation the command says what to
+  write and asks nothing. The daemon checks the confirmation, node, volume and
+  generation again. The confirmation is the operator's word that **no host has ever
+  staged the volume**: one host cannot see another's records.
+- **Control level**: the daemon's UID only. It makes a claim that nobody holds and
+  never moves or frees one, so it is no Recovery operation. A daemon without
+  `nfs_csi` does not know it.
+- **Never overwrites.** The write needs the key to be absent. Any claim that exists,
+  free or held, stays as it is; the answer is `exists` with its worker, `stage` and
+  `highest`, and exit status 0. So a repeat is harmless.
+- **Not for a lost claim.** If this host's records ever allocated a stage
+  (`LastStage` is not 0), a missing claim is a lost one and the command refuses. No
+  tool restores a lost claim. A record directory that was made anew no longer shows it.
+- **Audit**: `denied`, or `requested` and then `applied`, `unchanged`, `rejected` or
+  `uncertain`. The last one means that the store did not answer: ask again.

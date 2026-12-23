@@ -132,7 +132,7 @@ func (b *Backend) readopt(ctx context.Context) error {
 	installed, _, _, _ := b.view()
 	err := b.c.Records.Readopt(ctx, b.c.Volume, installed)
 	if err != nil {
-		state, _ := claimState(err)
+		state, _ := b.withheld(err)
 		b.c.Gate.set(state)
 	}
 	return err

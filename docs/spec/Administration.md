@@ -117,8 +117,8 @@ guest's page cache) and the front end's counters (`open_connections`,
 `calls`, `jukebox_replies`, `dropped_replies`), and `leaked_references`
 (service references the front end failed to drop, task q55; added, no key
 changed). `status` is unchanged.
-Observation only: no field opens a gate, and no operation revokes or grants
-the authority.
+Observation only: no field opens a gate or moves the authority. Under `nfs_csi` alone the
+Control operation [`csi-claim-provision`](CSI-records.md#provisioning-a-claim-yb5) exists too.
 
 ## Replication-serve socket (155)
 

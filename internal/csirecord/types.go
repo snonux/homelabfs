@@ -55,7 +55,9 @@ var (
 	// other, for example after a rollback of either. It needs an operator.
 	ErrClaimMismatch = errors.New("csirecord: claim contradicts the host records")
 	// ErrClaimFree comes with ErrClaimMismatch if the claim that should name this
-	// host's stage is free, for example because a lost key was provisioned again.
+	// host's stage is free and its Highest is below that stage: a lost key was
+	// provisioned again, or the claim store is an older copy. A free claim with a
+	// higher Highest has passed on, which is ErrClaimMismatch alone.
 	ErrClaimFree = errors.New("csirecord: claim is free")
 	// ErrNoClaim means the claim key was never provisioned. It is not a free claim.
 	ErrNoClaim = errors.New("csirecord: claim is not provisioned")

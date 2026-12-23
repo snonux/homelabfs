@@ -179,7 +179,9 @@ All fields are required:
 Missing or foreign records, bad files or a taken export port refuse the start. An
 unreachable etcd does not: a recorded stage answers `NFS3ERR_JUKEBOX` until its claim
 was checked. An API port that is taken is logged and retried. The ready line adds
-`csi_listen`, and `drill_hold` is false: SIGUSR2 is ignored.
+`csi_listen`, and `drill_hold` is false: SIGUSR2 is ignored. The volume's claim must
+exist before its first stage: [`nfs-csi-claim`](CSI-records.md#provisioning-a-claim-yb5)
+makes it, once, through the running daemon.
 
 `homelabfs authority-install --config FILE --authority FILE --cluster UUID` is
 the local authority installer (G-06, task y25). It runs offline (it never

@@ -33,6 +33,11 @@ func CallProcess(ctx context.Context, path string, request Request, pid int) (Re
 }
 
 func callProcess(ctx context.Context, path string, request Request, expectedPID int) (Response, error) {
+	return exchange(ctx, path, request, expectedPID)
+}
+
+// exchange sends one request of any type within the admin1.0 frame bound.
+func exchange(ctx context.Context, path string, request any, expectedPID int) (Response, error) {
 	var response Response
 	c, err := dialPrivate(ctx, path, expectedPID)
 	if err != nil {

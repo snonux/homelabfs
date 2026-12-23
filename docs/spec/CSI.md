@@ -192,10 +192,10 @@ What a view's export answers to volume calls:
 | Volume blocked for good | `NFS3ERR_IO` (`FinalRefusal`); a write admitted on a volume blocked by space gets `NFS3ERR_NOSPC` | The same; wins over JUKEBOX |
 
 The front end can answer so since task `pa5` (`internal/nfsfront/claim.go`), and
-the daemon does under `nfs_csi`. A claim that is missing, unreadable or free is no
-other worker's, so it answers JUKEBOX until an operator acts: IO would drop the
-guest's unwritten pages. If a running host learns that its claim is gone (`Stage`,
-`ClaimStatus`, a repeated `Publish`), it withdraws the export at once. A stage that is not complete or is ending has no
+the daemon does under `nfs_csi`. A lost claim (missing, unreadable, or free and older
+than the stage) answers JUKEBOX until an operator acts: IO would drop the guest's
+unwritten pages. A free claim that has passed on [answers IO](CSI-records.md#lost-claim-answers).
+If a running host learns that its claim is gone (`Stage`, `ClaimStatus`, `Publish`), it withdraws the export at once. A stage that is not complete or is ending has no
 mount to serve and answers IO. Each view has its own claim source, a local
 in-memory answer: current, refused, or unknown, which is also the default. A
 refused view answers IO even while its authority is revoked, and leaves the
@@ -559,8 +559,8 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
   when quiet, and it grows with the subtree. While the subtree keeps changing the
   guest also repeats the call without end (JUKEBOX, see Subtree above). A limit
   or a short negative cache is worth deciding before the daemon serves views.
-- Provisioning a volume's claim is an admin step without a command: neither the API
-  nor `nfs-csi-init` does it. Certificates are files that a daemon restart rereads;
+- [Provisioning a claim](CSI-records.md#provisioning-a-claim-yb5) has a command;
+  restoring a lost one has none. Certificates are files that a daemon restart rereads;
   who issues and renews them is open.
 - One daemon serves one volume, so each volume has its own API port and records.
   D7 between two volumes does not arise; one API for a host with several does.

@@ -47,8 +47,9 @@ func socketPath(c Config) string { return filepath.Join(c.ControlDir, "admin-"+c
 
 // startAdmin opens the per-volume admin socket. nfs, nil except under
 // nfs-serve (task 855), admits the read-only "nfs" observation; with nil it
-// stays an unknown operation, denied and audited, as on main.
-func startAdmin(ctx context.Context, c Config, l *localService, nfs func(context.Context) (admin.NFS, error)) (_ *adminService, retErr error) {
+// stays an unknown operation, denied and audited, as on main. So do the
+// operations of further hooks, which only nfs_csi adds.
+func startAdmin(ctx context.Context, c Config, l *localService, nfs func(context.Context) (admin.NFS, error), hooks ...func(*admin.Config)) (_ *adminService, retErr error) {
 	a, err := admin.OpenAudit(ctx, filepath.Join(c.ControlDir, "admin-"+c.VolumeID+".audit.jsonl"))
 	if err != nil {
 		return nil, err
@@ -59,13 +60,17 @@ func startAdmin(ctx context.Context, c Config, l *localService, nfs func(context
 		}
 	}()
 	generation := l.service.FrontendInfo().Generation.String()
-	s, err := admin.Listen(ctx, admin.Config{SocketPath: socketPath(c), NodeID: c.NodeID, VolumeID: c.VolumeID, Generation: generation, EnableTestHooks: c.EnableTestHooks, ToggleFault: l.faults.toggle, Audit: a.Record, Status: func(ctx context.Context) (admin.Status, error) {
+	config := admin.Config{SocketPath: socketPath(c), NodeID: c.NodeID, VolumeID: c.VolumeID, Generation: generation, EnableTestHooks: c.EnableTestHooks, ToggleFault: l.faults.toggle, Audit: a.Record, Status: func(ctx context.Context) (admin.Status, error) {
 		if err := ctx.Err(); err != nil {
 			return admin.Status{}, err
 		}
 		volume := volumeStatus(c.VolumeID, generation, l.service.Status())
 		return admin.Status{NodeID: c.NodeID, TestHooksEnabled: c.EnableTestHooks, EnabledFaults: l.faults.enabled(), Volumes: []admin.VolumeStatus{volume}}, nil
-	}, NFS: nfs})
+	}, NFS: nfs}
+	for _, hook := range hooks {
+		hook(&config)
+	}
+	s, err := admin.Listen(ctx, config)
 	if err != nil {
 		return nil, err
 	}
