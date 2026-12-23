@@ -135,17 +135,34 @@ func (m *Machine) Submit(r Request) error {
 // never-granted request; GRANTED names the outstanding grant (only a durable
 // DECLINE can resolve it); otherwise UNKNOWN.
 func (m *Machine) Cancel(origin record.OriginStream, operation fsapi.UUID) record.CancelReply {
+	return m.cancel(operation, func(r Request) bool { return r.Wire.Origin == origin })
+}
+
+// CancelFrom is Cancel for a caller that knows the origin by its launch.
+func (m *Machine) CancelFrom(origin record.Launch, operation fsapi.UUID) record.CancelReply {
+	return m.cancel(operation, func(r Request) bool { return r.Launch == origin })
+}
+
+func (m *Machine) cancel(operation fsapi.UUID, by func(Request) bool) record.CancelReply {
 	reply := record.CancelReply{Operation: operation, State: cancelUnknown}
-	if lease := m.find(operation); lease != nil && m.queued[lease].Wire.Origin == origin {
+	if lease := m.find(operation); lease != nil && by(m.queued[lease]) {
 		if lease.Release() == nil {
 			delete(m.queued, lease)
 			reply.State = cancelWithdrawn
 		}
 		return reply
 	}
-	if s := m.slot; s != nil && s.phase >= granted && s.request.Wire.Operation == operation && s.request.Wire.Origin == origin {
+	s := m.slot
+	if s == nil || s.request.Wire.Operation != operation || !by(s.request) {
+		return reply
+	}
+	switch {
+	case s.phase >= granted:
 		grant := s.grant
 		reply.State, reply.Grant = cancelGranted, &grant
+	case !s.staged && s.lease.Release() == nil: // dispatched, but it waits for a plan or for room
+		m.slot = nil
+		reply.State = cancelWithdrawn
 	}
 	return reply
 }

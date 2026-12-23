@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -42,8 +43,9 @@ import (
 //   - A REQUEST is refused unless a Planner is configured (G-09).
 //   - A message to the local launch is refused: an O = A loopback is not a
 //     transport session and is not carried.
-//   - RequestReply and ReadReply go to Observe; nil drops them. CANCEL,
-//     CANCEL_REPLY and barriers are not routed and close the session.
+//   - RequestReply and ReadReply go to Observe; nil drops them. Barriers are not
+//     routed and close the session, and so do CANCEL and CANCEL_REPLY without
+//     the client path.
 //   - Binding is the closure ID; the inbox holds at most maxInbox messages,
 //     and a full inbox closes the session the message arrived on.
 type SessionCarrier struct {
@@ -57,6 +59,9 @@ type SessionCarrier struct {
 	// session. It runs on the worker and must not wait. Set before the first
 	// session.
 	progress func(from record.Launch, session record.UUID, frame []byte) error
+	// limit bounds one Send, which may hold A's stream lock; zero leaves it to
+	// the transport's write deadline. Set before the first session.
+	limit time.Duration
 
 	mu      sync.Mutex
 	links   map[fsapi.UUID]*carrierLink // by peer node

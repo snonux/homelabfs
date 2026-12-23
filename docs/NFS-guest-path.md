@@ -210,8 +210,8 @@ prepare through W5c before `n65`, but W6 onward requires the merged serve-lifeti
 fix. `b55` waits for the dependencies below and `n65`, not for S5/S6, emergency
 wiring or documentation cleanup. Record G1-G10 separately and resume a failed
 gate on the same reviewed candidate rather than repeating earlier passes; the
-failed state and evidence stay preserved. After `b55` passes, `d55` is the next
-NFS task because removing frozen 9p code reduces the later test burden.
+failed state and evidence stay preserved. After `b55` passed, `d55` removed the
+9p code, which reduces the later test burden.
 
 | Task | Content | After |
 |---|---|---|
@@ -234,7 +234,7 @@ NFS task because removing frozen 9p code reduces the later test burden.
 | `a55` NFS7 | Lab network, tools, rollback ([passed](lab/results/20261223-nfs7-r8/README.md)) | W6 onward: `n65` |
 | `b55` NFS8 | The guest gate on f3 and Rocky ([passed](lab/results/20261223-guest-gate-r9/README.md)) | `855`, `955`, `a55`, `e55`, `f55`, `g55`, `h55`, `i55`, `l55`, `m55`, `n65` |
 | `c55` NFS9 | Align the remaining documents | |
-| `d55` NFS10 | Remove the 9p code and custom kernel patches | `b55` |
+| `d55` NFS10 | Remove the 9p code and custom kernel patches (done; tag `last-9p`) | `b55` |
 
 NFS1 stops the route early if it has to: if a Linux client cannot write, fsync,
 restart and read back correctly after the first slice and one correction round,
@@ -245,8 +245,9 @@ report that instead of starting NFS2.
 - zq3 ends incomplete and superseded, with r40 as its best result: T1-T4 and
   T6-T10, plus T11 in a weaker form. T5 never passed. It is not recorded as
   passed.
-- The 9p code stays on `main`, frozen and unchanged, until NFS8 has passed. It is
-  then the way back if NFS fails.
+- NFS10 (`d55`) removed the 9p code, the custom kernel patches, the exporter and
+  the zq3 harness from `main` after NFS8 had passed (G1-G10, 2026-12-23). The
+  tag `last-9p` marks the last commit that has them.
 - Unmerged branches are kept, not merged: q45 `bb0ee1a9`, r45 `0bac3a8a`, s45
   `605ae73d`, v45 `f02ac8a7`, x45 `22a3701e`.
 - Run records and evidence stay. The filesystem core that zq3 tested (journal,

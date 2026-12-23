@@ -9,7 +9,8 @@ patterns are compatibility examples, not a migration checklist.
 HomelabFS is past the concept phase: the single-node local core is implemented;
 the distributed core is partly wired, off by default, and not proven on the lab.
 On 2026-12-17 Paul moved the guest path from 9p to a local NFS mount: follow
-`docs/NFS-guest-path.md`. The retained-9p bridge and zq3 are frozen. The Go FUSE code under
+`docs/NFS-guest-path.md`. The retained-9p bridge and zq3 are removed
+(tag `last-9p`). The Go FUSE code under
 `tools/poc/` is a loopback compatibility probe, not a distributed filesystem.
 
 Before working on the lab, read `docs/Lab-operations.md` and
@@ -25,7 +26,7 @@ Before working on the lab, read `docs/Lab-operations.md` and
   never ever need my GOs and approvals to start on the tasks". It replaces the
   earlier per-run "typed GO" process. Agents do not ask before:
   - starting or finishing any task;
-  - running a lab run (zq3 and the other lab suites) once its fill has passed
+  - running a lab run once its fill has passed
     review;
   - opening disruptive lab VM windows;
   - cleanly rebooting Rocky onto a new stock kernel (a dnf kernel split);
@@ -60,7 +61,7 @@ Before working on the lab, read `docs/Lab-operations.md` and
   wired, off by default, and has never run on the lab.
 
 Follow `docs/Direction.md` (2026-12-17): the NFS guest path and the distributed
-core are worked on side by side; 9p, the custom kernel and zq3 are frozen; new
+core are worked on side by side; 9p, the custom kernel and zq3 are removed; new
 wiring stays off by default; measure progress by the furthest NFS gate passed
 and by the parts that run in the real daemon.
 

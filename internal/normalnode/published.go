@@ -24,6 +24,9 @@ type PublishedLog struct {
 
 	mu        sync.Mutex
 	published map[uint64]record.SelectedRef
+	// sent keeps every PUBLISHED by its grant, for an origin that asks again
+	// (again). Only the client path sets it, before the first one.
+	sent map[record.NormalRef]record.Published
 }
 
 var (
@@ -63,11 +66,33 @@ func (p *PublishedLog) Newest() (record.SelectedRef, bool) {
 // Published records the visible cut, then sends. A resend of the same
 // certificate is recorded once; a send error keeps the record, since the
 // Machine resends the exact message.
+//
+// Where the message is kept, a send error is none for the Machine: the write is
+// published and every proof was held before, so the slot can end. Its origin
+// lost the session with the message and gets it again from there.
 func (p *PublishedLog) Published(ctx context.Context, to record.Launch, m record.Published) error {
 	if _, err := p.record(m.Visible); err != nil {
 		return err
 	}
-	return p.next.Published(ctx, to, m)
+	err := p.next.Published(ctx, to, m)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.sent == nil {
+		return err
+	}
+	p.sent[m.Grant] = m
+	return nil
+}
+
+// again sends the PUBLISHED of grant once more, if there was one.
+func (p *PublishedLog) again(ctx context.Context, to record.Launch, grant record.NormalRef) (bool, error) {
+	p.mu.Lock()
+	m, ok := p.sent[grant]
+	p.mu.Unlock()
+	if !ok {
+		return false, nil
+	}
+	return true, p.next.Published(ctx, to, m)
 }
 
 // Reply forwards a REQUEST reply.

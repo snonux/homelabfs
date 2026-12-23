@@ -38,6 +38,37 @@ func fixtureConfig(t *testing.T) (Config, string) {
 	return c, name
 }
 
+// The JSON that node-init prints is what an operator puts into a volume
+// configuration: volume-init must accept that node ID. Moved from the removed
+// runtimeprep generator test (d55), the only ordinary run of this output.
+func TestCLINodeInitOutputConfiguresVolumeInit(t *testing.T) {
+	base := shortBase(t)
+	control := filepath.Join(base, "control")
+	var out, logs bytes.Buffer
+	if err := Run(t.Context(), []string{"node-init", "--control", control}, &out, &logs); err != nil {
+		t.Fatal(err)
+	}
+	var node struct {
+		FormatVersion int    `json:"format_version"`
+		NodeID        string `json:"node_id"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &node); err != nil || node.FormatVersion != 1 || node.NodeID == "" {
+		t.Fatal(err, out.String())
+	}
+	volume, err := freshID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := Config{FormatVersion: 1, NodeID: node.NodeID, VolumeID: volume.String(), ControlDir: control, VolumeDir: filepath.Join(base, "volume"), Mountpoint: filepath.Join(base, "mount")}
+	name := filepath.Join(base, "config.json")
+	if err := writeNewJSON(t.Context(), name, c); err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(t.Context(), []string{"volume-init", "--config", name, "--disposable-validation"}, &out, &logs); err != nil {
+		t.Fatal("volume-init refused the printed node ID", err)
+	}
+}
+
 func TestCLIInitializeInspectAndRefusals(t *testing.T) {
 	c, name := fixtureConfig(t)
 	var out, logs bytes.Buffer

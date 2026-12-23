@@ -221,7 +221,8 @@ SPLITS = {
     "docs/spec/Replication-protocol.md": "docs/spec/Replication-protocol/",
 }
 
-# 9p and zq3 were frozen on 2026-12-17. Only the files that existed then are
+# 9p and zq3 were frozen on 2026-12-17, and d55 removed their code (tag
+# last-9p). Only the files that existed then are
 # history: a new lab doc or a later lab run is live and needs a LIVE line.
 FROZEN_ON = "20261217"
 FROZEN_LAB_DOCS = [
@@ -253,17 +254,10 @@ HISTORY = [
      f"Lab run records and fill reviews dated up to {FROZEN_ON} (9p and zq3 era), and NFS7 r1 to r7; later runs are live."),
     # The NFS7 window plan links the first two; r8 passed with all three.
     ("docs/lab/", [f"docs/lab/{n}" for n in FROZEN_LAB_DOCS] + ["docs/lab/NFS7-r2-fixes.md", "docs/lab/NFS7-r3-fixes.md", "docs/lab/NFS7-r5-fixes.md"],
-     "Frozen 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2, r3 and r5."),
+     "9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2, r3 and r5."),
     ("docs/spec/", ["docs/spec/Retained-9p-*.md"] + [f"docs/design/{n}" for n in FROZEN_DESIGNS],
-     "Frozen retained-9p bridge specs (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4)."),
+     "Specs of the removed retained-9p bridge (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4)."),
     ("docs/reviews/", ["docs/reviews/"], "Reviews and task reconciliation of 2026-10-30."),
-    ("tools/integration/", ["tools/integration/"], "Frozen 9p guest kernel series, lib9p backend and artifact tooling."),
-    ("tools/lab/retained9p/", ["tools/lab/retained9p/", "tools/lab/directlaunch/"],
-     "Frozen zq3 lab tooling (also `tools/lab/directlaunch/`)."),
-    ("internal/guestbridge/", ["internal/guestbridge/", "internal/viewcontrol/", "internal/controlledruntime/",
-                               "internal/runtimeprep/", "internal/controlledvalidation/"],
-     "Frozen 9p bridge and zq3 runtime package notes (also `viewcontrol`, `controlledruntime`, "
-     "`runtimeprep`, `controlledvalidation`)."),
 ]
 
 

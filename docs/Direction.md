@@ -23,7 +23,7 @@ goes before the order of work below; it lifts no safety rule and no review.
 3. A finding becomes a task only if it blocks `7b5` or `b55`, or can lose data
    or make a volume unusable on a single server. Every other one is a line on
    the open task of its area: `rc5` storage and trim, `hb5` replication, `zb5`
-   CSI, `vc5` lab tools, `d55` frozen 9p code.
+   CSI, `vc5` lab tools.
 4. Work across several servers pauses, except `9d5` (client I/O): `hb5`, `qb5`,
    `hc5`, `sc5`, `1d5`, `2d5`, `ad5`, the rest of `9b5` and the tools of `205`.
    Reviewed branches there may still be merged.
@@ -34,9 +34,9 @@ goes before the order of work below; it lifts no safety rule and no review.
    `b55`, then `d55`) and the distributed native proof (now `105` plus `s15`,
    then `205`). The y45 split is complete. If capacity is short, the NFS gate
    and the native proof go first.
-2. **9p is frozen.** No new 9p, custom-kernel, exporter or zq3 work, and no zq3
-   lab window. The code stays unchanged as the way back until the NFS gate has
-   passed; then NFS10 removes it.
+2. **9p is removed.** No new 9p, custom-kernel, exporter or zq3 work, and no zq3
+   lab window. NFS10 (`d55`) removed the code after the NFS gate had passed
+   (G1-G10, 2026-12-23); the tag `last-9p` has the last commit with it.
 3. **zq3 is superseded, not passed.** Its best result stays r40. The NFS guest
    gate G1-G10 replaces it.
 4. **Code wiring no longer waits for a guest gate** (observer decision under
@@ -57,8 +57,8 @@ goes before the order of work below; it lifts no safety rule and no review.
      before `n65`, but W6 onward and `b55` require its fix. S5/S6, emergency
      wiring and documentation cleanup do not gate `b55`. Record each G gate
      separately and resume a failed gate on the same reviewed candidate instead
-     of repeating earlier passes. After `b55`, do `d55` promptly to remove the
-     frozen 9p path and its test burden.
+     of repeating earlier passes. `d55` then removed the 9p path and its
+     test burden.
    - **Native distributed proof:** `105` (daemon retention/resync) and `s15`
      (real isolated fence executor) precede `205`; `jr3` and the dependent
      native suites carry the later acceptance. Closing the old parent tasks is

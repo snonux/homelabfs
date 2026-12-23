@@ -205,7 +205,7 @@ have no tests; x55 did not fire. Non-root (uid 30033): `internal/normalnode`
 and `internal/daemoncli` passed.
 
 Round 1 runs, on `c6308f7` (round-1 fixes, main merged at 88d2193), under
-the storage/NFS race rule (Test-automation.md, "Frozen 9p packages"):
+the storage/NFS race rule (its 9p part went with the 9p code, tag `last-9p`):
 `-race` over `internal/normalnode` and its importers outside the 9p path
 (`daemoncli`, `retained9plab` and 4 `cmd` packages without tests),
 16:41:47-16:42:21Z: all passed; x55 did not fire. The 9p packages

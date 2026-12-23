@@ -23,6 +23,10 @@
 // no DECLINE: a revoked origin makes no new durable choice, so the slot stays
 // unresolved for recovery rather than resolved by an ineligible origin.
 //
+// Away and Return (return.go) gate the origin while it has no session with M
+// and let it go on with the next one, if nothing is in doubt. With
+// Config.Resume what is in doubt is sent again instead (resume.go).
+//
 // BARRIER (barrier.go) serves fsync, fdatasync and directory fsync: O submits
 // it to A, durably records the all-origin cut A captured as a NormalBarrier
 // frame (syncing O's whole prefix), sends it with DURABLE to M and completes
@@ -38,6 +42,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -50,7 +55,8 @@ var (
 	// ErrUncertain reports a sync error/timeout whose durable outcome is unknown.
 	ErrUncertain = errors.New("origin: durable outcome uncertain")
 	// ErrBlocked reports that the origin gates new work after an uncertain
-	// sync or a revocation; only recovery can reopen it.
+	// sync or a revocation; only recovery can reopen it, or Return if ErrAway
+	// is the only reason.
 	ErrBlocked = errors.New("origin: gated")
 	// ErrFull reports that the stream has no room for the frame, or for the
 	// whole operation at Submit. Nothing was written or sent and nothing is
@@ -63,6 +69,9 @@ var (
 	ErrUnknown = errors.New("origin: unknown operation")
 	// ErrCommitted reports a cancel after durable COMMIT: it only detaches.
 	ErrCommitted = errors.New("origin: already committed")
+	// ErrNotSent is a Peer's error for a message of which nothing left this
+	// node. Submit then takes the operation back.
+	ErrNotSent = errors.New("origin: not sent")
 )
 
 // Source is the origin's durable journal. Append returns only after the frame
@@ -80,7 +89,8 @@ type GrantRoom interface {
 }
 
 // Peer sends on the authenticated current session. Data carries exact
-// HFSNREC frames, Control HFSNCTL bodies. A send error loses no durable state.
+// HFSNREC frames, Control HFSNCTL bodies. A send error loses no durable state;
+// unless it is ErrNotSent, the message may have arrived.
 // Implementations must not call back into the Origin synchronously.
 type Peer interface {
 	Data(ctx context.Context, to record.Launch, frame []byte) error
@@ -115,6 +125,10 @@ type Config struct {
 	Now       func() record.Time
 
 	RemoteShared bool
+
+	// Resume lets Return go on with operations in doubt, which Resume then
+	// sends again. It needs an A that answers CANCEL and repeats its answers.
+	Resume bool
 }
 
 // State is one operation's origin-side phase.
@@ -140,12 +154,14 @@ const (
 )
 
 // Status is the observable state of one operation. Result is present only
-// once Replied; NoEffect marks a NO_EFFECT selection.
+// once Replied; NoEffect marks a NO_EFFECT selection. Withdrawn marks a
+// Cancelled operation that A never granted: it has no effect.
 type Status struct {
-	State    State
-	Grant    *record.NormalRef
-	Result   *record.GrantResult
-	NoEffect bool
+	State     State
+	Grant     *record.NormalRef
+	Result    *record.GrantResult
+	NoEffect  bool
+	Withdrawn bool
 }
 
 // Origin is one origin's state machine. Handlers serialize on one mutex, which
@@ -154,13 +170,16 @@ type Origin struct {
 	mu       sync.Mutex
 	cfg      Config
 	hash     record.Hash
+	claims   record.UUID // the first session: claims compare under it after a Return
 	m        record.Launch
 	next     uint64
 	expected int // submitted operations without a durable fragment
 	ops      map[record.UUID]*operation
 	grants   map[record.NormalRef]*operation
 	barriers map[record.UUID]*barrierOp
-	blocked  error
+	blocked  error                 // set by block
+	reported atomic.Pointer[error] // blocked, for readers that must not wait for mu
+	again    []*operation          // in doubt at the last Return: Resume sends them again
 }
 
 // New checks the configuration. The owner-origin case (O = A, M = B) needs
@@ -189,7 +208,7 @@ func New(cfg Config) (*Origin, error) {
 	if cfg.Shared != nil {
 		next = cfg.Shared.Next()
 	}
-	o := &Origin{cfg: cfg, hash: h, m: m, next: next, ops: map[record.UUID]*operation{}, grants: map[record.NormalRef]*operation{}}
+	o := &Origin{cfg: cfg, hash: h, claims: cfg.Session, m: m, next: next, ops: map[record.UUID]*operation{}, grants: map[record.NormalRef]*operation{}}
 	if err := o.expect(0); err != nil { // an earlier origin's requests are gone
 		return nil, err
 	}
@@ -238,9 +257,10 @@ func admitted(a record.NormalAuthority, node record.UUID) bool {
 // Submit admits one immutable claim and sends REQUEST to A. A retry with the
 // identical claim returns the existing status (the original result once
 // replied) without a second submission; a changed claim is ErrIDConflict. A
-// claim whose frames would not all fit the stream is ErrFull and not admitted.
-// A request that A denies keeps its room until this Origin is replaced, since
-// A's denials do not reach the origin yet.
+// claim whose frames would not all fit the stream is ErrFull and not admitted,
+// and one that surely did not leave (ErrNotSent) is taken back. After any other
+// send error the REQUEST may have arrived and is not sent again: A could deny
+// the first and grant the second.
 func (o *Origin) Submit(ctx context.Context, req record.Request) (Status, error) {
 	canon, err := o.canonical(req)
 	if err != nil {
@@ -255,28 +275,50 @@ func (o *Origin) Submit(ctx context.Context, req record.Request) (Status, error)
 	if ok && !bytes.Equal(op.request, canon) {
 		return Status{}, ErrIDConflict
 	}
-	if ok && (op.sent || op.state != Submitted) {
+	if ok {
 		return op.status(), nil
 	}
 	if o.blocked != nil {
 		return Status{}, o.blocked
 	}
-	if !ok {
-		// Once A grants the request, this stream must take its fragment,
-		// choice and result, so their room is needed before it is sent.
-		if err := o.expect(o.expected + 1); err != nil {
-			return Status{}, err
-		}
-		op = &operation{id: req.Operation, request: canon, state: Submitted, done: make(chan struct{})}
-		o.ops[req.Operation] = op
+	op = &operation{id: req.Operation, request: canon, state: Submitted, done: make(chan struct{})}
+	// Once A grants the request, this stream must take its fragment, choice
+	// and result, so their room is needed before it is sent.
+	if err := o.takeRoom(op); err != nil {
+		return Status{}, err
 	}
 	// The op is registered before sending: a REQUEST lost after delivery
 	// still lets its grant be checked and resolved.
-	if err := o.cfg.Peer.Control(ctx, o.cfg.Authority.Sequencer, o.control(o.cfg.Authority.Sequencer, req)); err != nil {
-		return op.status(), err
+	o.ops[req.Operation] = op
+	err = o.cfg.Peer.Control(ctx, o.cfg.Authority.Sequencer, o.control(o.cfg.Authority.Sequencer, req))
+	if errors.Is(err, ErrNotSent) {
+		delete(o.ops, op.id)
+		o.giveRoom(op)
+		return Status{}, err
 	}
-	op.sent = true
-	return op.status(), nil
+	return op.status(), err
+}
+
+// takeRoom announces that op's grant may arrive.
+func (o *Origin) takeRoom(op *operation) error {
+	if op.room {
+		return nil
+	}
+	if err := o.expect(o.expected + 1); err != nil {
+		return err
+	}
+	op.room = true
+	return nil
+}
+
+// giveRoom gives back what takeRoom took for a grant that will not arrive. To
+// announce less is never refused for want of room, and any other error of the
+// stream comes back with its next append.
+func (o *Origin) giveRoom(op *operation) {
+	if op.room {
+		op.room = false
+		_ = o.expect(o.expected - 1)
+	}
 }
 
 // expect announces n operations whose grants may still arrive. On A's shared
@@ -307,11 +349,14 @@ func (o *Origin) Cancel(ctx context.Context, id record.UUID) (Status, error) {
 	if op == nil {
 		return Status{}, ErrUnknown
 	}
+	return o.cancel(ctx, op)
+}
+
+func (o *Origin) cancel(ctx context.Context, op *operation) (Status, error) {
 	switch op.state {
 	case Submitted:
 		op.cancelled, op.state = true, Cancelled
-		a := o.cfg.Authority.Sequencer
-		return op.status(), o.cfg.Peer.Control(ctx, a, o.control(a, record.Cancel{Operation: id}))
+		return op.status(), o.sendCancel(ctx, op)
 	case Cancelled, Declined:
 		return op.status(), nil
 	case Staged:
@@ -353,8 +398,8 @@ func (o *Origin) Unresolved() []record.NormalRef {
 	return out
 }
 
-// Wait blocks until the operation is Replied or Uncertain. Cancelling ctx only
-// detaches the waiter; it never changes the operation.
+// Wait blocks until the operation is Replied, Withdrawn or Uncertain.
+// Cancelling ctx only detaches the waiter; it never changes the operation.
 func (o *Origin) Wait(ctx context.Context, id record.UUID) (Status, error) {
 	o.mu.Lock()
 	op := o.ops[id]
@@ -392,7 +437,9 @@ func (o *Origin) canonical(req record.Request) ([]byte, error) {
 	if req.Origin != o.cfg.Stream {
 		return nil, fmt.Errorf("%w: request for another origin stream", ErrRefused)
 	}
-	b, err := record.EncodeControl(o.control(o.m, req))
+	c := o.control(o.m, req)
+	c.Header.Session = o.claims
+	b, err := record.EncodeControl(c)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrRefused, err)
 	}

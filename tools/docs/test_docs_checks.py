@@ -315,7 +315,7 @@ class SplitTests(unittest.TestCase):
             self.assertIn(want, found)
 
     def test_keep_cuts_prose_before_the_first_heading(self):
-        # viewcontrol README: almost all of its text precedes its only ##.
+        # viewcontrol README (removed by d55): almost all of its text precedes its only ##.
         cfg = dict(sd.SPLITS["docs/Long.md"], keep=2, split_on="2026-12-22",
                    topics={"01-one.md": "Intro prose; One"},
                    parts=[("01-one.md", "Intro and one", 3, 14, "first."),

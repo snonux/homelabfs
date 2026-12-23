@@ -82,19 +82,19 @@ func (b replicaBackend) OpenDir(ctx context.Context, name string) (vfs.Dir, erro
 }
 
 // mkdirAll creates every missing private component of dir and syncs each
-// parent, so a created directory is durable before anything is written in it.
+// parent, so every directory is durable before anything is written in it. The
+// parent is synced also when the component exists: a lifetime that was killed
+// between Mkdir and SyncDir left a name that a power cut takes away, with all
+// that is written below it.
 func mkdirAll(ctx context.Context, b segment.Backend, dir string) error {
 	cur := "."
 	for _, part := range strings.Split(dir, "/") {
 		next := path.Join(cur, part)
-		err := b.Mkdir(ctx, next, 0o700)
-		if err != nil && !errors.Is(err, fs.ErrExist) {
+		if err := b.Mkdir(ctx, next, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 			return err
 		}
-		if err == nil {
-			if err := b.SyncDir(ctx, cur); err != nil {
-				return err
-			}
+		if err := b.SyncDir(ctx, cur); err != nil {
+			return err
 		}
 		cur = next
 	}

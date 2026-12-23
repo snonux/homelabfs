@@ -322,7 +322,12 @@ which replaces `TestTrimKillMidRewriteFailsClosed`).
   (`segment.undo-synced`), with Reuse and Trim off, Reuse on, and both on.
   All 24 reopen. A kill before the truncate leaves half a frame and every
   start refuses it, as before (`TestKilledBeforeUndoRefuses`).
-  `TestStopSeedsBlocked` also cuts a frame at a random byte.
+  `TestStopSeedsBlocked` also cuts a frame at a random byte. The failed
+  command must then be there exactly if its own COMMIT was complete before the
+  cut (task rc5): a create journals its handle's pin, and an unlink its
+  reclaim, after its COMMIT is synced and applied. An error from that later
+  frame is no rollback ([Filesystem service](../spec/Filesystem-service.md)).
+  `TestStopSeedsCutFrame` holds both sides with fixed seeds (660 first).
 - **J0 at every start (task gc5, `s6b_j0_test.go`).**
   `TestStartSyncsBeforeItCommits` cuts the power at the writer's first sync,
   after a commit per frame, on every path of a start without a floor.

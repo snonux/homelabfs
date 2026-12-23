@@ -49,12 +49,17 @@ func (o *Origin) HandleGrant(ctx context.Context, frame []byte) error {
 	switch {
 	case op == nil:
 		return refused("grant for unknown operation")
+	case op.refused:
+		return refused("grant for a denied operation")
 	case op.grantFrame != nil && bytes.Equal(op.grantFrame, frame):
 		return nil
 	case op.grantFrame != nil || (op.state != Submitted && op.state != Cancelled):
 		return refused("second grant for operation")
 	}
 	if err := o.checkGrant(op, r, g); err != nil {
+		return err
+	}
+	if err := o.takeRoom(op); err != nil { // given back when A withdrew the request
 		return err
 	}
 	op.grantFrame, op.grantRef, op.grant = append([]byte(nil), frame...), ref, g

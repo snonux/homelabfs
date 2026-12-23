@@ -316,7 +316,7 @@ func runRoles(t *testing.T, seed uint64) {
 	}
 	b.wantSenderChecked()
 	b.wantPublished(map[string]fsapi.ObjectID{"file": p.Allocation, "second": p2.Allocation}, q.Operation, q2.Operation)
-	b.wantRevokedAfterClose(q.Operation)
+	b.wantReturnAfterClose(q.Operation)
 }
 
 // request queues REQUEST C -> A on their session.
@@ -378,18 +378,33 @@ func (b *roleBus) wantUnresolvedWhileStaged(op record.UUID) {
 	w.t.Fatal("C never staged A's grant")
 }
 
-// wantRevokedAfterClose: wantPublished reconnected A-C, which closed the
-// session C's origin was bound to; the origin is gated and not rebuilt.
-func (b *roleBus) wantRevokedAfterClose(op record.UUID) {
+// wantReturnAfterClose: wantPublished reconnected A-C, which closed the
+// session C's origin was bound to. Nothing was in doubt, so the same origin
+// went on. A session that ends with a REQUEST out gates it, and the next one
+// does not lift that.
+func (b *roleBus) wantReturnAfterClose(op record.UUID) {
 	w := b.w
-	o, err := w.nodes[roleC].r.Origin()
+	r := w.nodes[roleC].r
+	o, err := r.Origin()
 	if err != nil {
 		w.t.Fatal(err)
 	}
+	if err := r.OriginGate(); err != nil {
+		w.t.Fatalf("the origin did not return: %v", err)
+	}
 	q := b.claims[op] // the bound claim under a new identity
 	q.Operation = sim.UUID(w.seed, "op/after")
-	if _, err := o.Submit(w.t.Context(), q); !errors.Is(err, origin.ErrBlocked) {
-		w.t.Fatalf("origin of a closed session accepted work: %v", err)
+	if _, err := o.Submit(w.t.Context(), q); err != nil {
+		w.t.Fatalf("submit on the next session: %v", err)
+	}
+	b.queue = nil // the REQUEST is lost with the session
+	b.connectAll()
+	if again, err := r.Origin(); err != nil || again != o || r.Ready() != nil {
+		w.t.Fatalf("the origin was rebuilt, or C is not READY: %v %v", err, r.Ready())
+	}
+	q.Operation = sim.UUID(w.seed, "op/after that")
+	if _, err := o.Submit(w.t.Context(), q); !errors.Is(err, origin.ErrBlocked) || !errors.Is(r.OriginGate(), origin.ErrAway) {
+		w.t.Fatalf("an origin in doubt accepted work: %v", err)
 	}
 }
 
@@ -430,6 +445,7 @@ func (b *roleBus) wantPublished(objects map[string]fsapi.ObjectID, ops ...record
 	if m := b.manifest(roleA, id); m.Visible == nil || *m.Visible != cut || *m.Selected != cut {
 		w.t.Fatal("A's manifest does not carry its newest published cut")
 	}
+	b.sessions[[2]int{roleA, roleC}] = id
 }
 
 func (b *roleBus) manifest(i int, id fsapi.UUID) record.SessionManifest {
