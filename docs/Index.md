@@ -8,6 +8,7 @@
 - [AGENTS.md](../AGENTS.md) (S): Agent handoff: scope, hard safety rules, standing approval and the documentation rule.
 - [docs/Direction.md](Direction.md) (M): Current project direction and priorities (Paul's decisions).
 - [docs/Progress-report.md](Progress-report.md) (M): Observer's progress report: milestones, estimate and what is next.
+- [REVIEW-d55.md](../REVIEW-d55.md) (M): Independent review of the 9p removal (d55): verdict, conditions, mutations, test lists; read before merging d55.
 - [docs/Motivation-and-goals.md](Motivation-and-goals.md) (S): Why HomelabFS exists and why other filesystems do not fit.
 
 ## Use: guest access and canaries
