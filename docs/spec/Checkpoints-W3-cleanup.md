@@ -202,8 +202,9 @@ per lifetime, after each pass that called `Trim`, and after a failed cleanup.
 - `RetentionOptions.Intents` must be able to list the directory
   (`segment.Backend`). Otherwise every intent is kept and `Cleanup.Err` says so.
 - One trimmer per backend: a second loop on the same spool could lose a file
-  in use. `RetentionOptions` states it. Copy trims, when added, must run on the
-  same goroutine.
+  in use. `RetentionOptions` states it. The
+  [daemon wiring](Checkpoints-W3-daemon-wiring.md) trims all streams, copies
+  included, on one goroutine.
 
 ## Default path
 

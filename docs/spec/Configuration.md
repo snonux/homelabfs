@@ -168,6 +168,14 @@ are further keys allowed only with `all_origin:true` and read only by
   - *No way back.* Once a node has written a record of kind 24 to 26 into its
     stream, a version without these kinds cannot read that stream. That node
     cannot go back to one, with or without the key.
+- `all_origin_retention` (bool, needs `all_origin_promises` and
+  `all_origin_admin`): rolling journals, delivery of every node's stream to every
+  replica, copies there, and `replication-lag` on the admin socket
+  ([daemon wiring](Checkpoints-W3-daemon-wiring.md)). **It deletes nothing yet**, so
+  journals and copies only grow. Set it on every node or on none, and restart
+  them together. A node that writes nothing itself stops confirming new frames
+  after 512 checkpoints per lifetime
+  ([limits](Checkpoints-W3-daemon-wiring.md#limits)).
 
 The NFS front-end keys (task `855`, NFS5) are off by default, read only by
 `nfs-serve` and refused together with `all_origin`; `serve` and `mount`

@@ -4,7 +4,7 @@ W3 slice 3: "Not done" 2 of
 [Checkpoints-W3-daemon-retention](../spec/Checkpoints-W3-daemon-retention.md).
 One key, `all_origin_retention`, off by default. Without it `replication-serve`
 builds exactly what it builds today. Written before the code; what was built,
-and where it differs, goes into that spec.
+and where it differs: [W3 daemon wiring](../spec/Checkpoints-W3-daemon-wiring.md).
 
 ## What stays refused, also with the key
 
