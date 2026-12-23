@@ -38,7 +38,7 @@ type repairer struct {
 	change func(*fsservice.Config)
 }
 
-func (r repairer) with(t *testing.T, run func(fsservice.Config, storage.Filesystem) (fsservice.TailPlan, error)) (fsservice.TailPlan, error) {
+func (r repairer) with(t *testing.T, run func(fsservice.Config, *fsservice.KeptStore) (fsservice.TailPlan, error)) (fsservice.TailPlan, error) {
 	t.Helper()
 	n := attach(t, r.v, r.reg)
 	defer n.close()
@@ -46,9 +46,10 @@ func (r repairer) with(t *testing.T, run func(fsservice.Config, storage.Filesyst
 	if r.src != nil {
 		n.c.Source = r.src
 	}
-	var kept storage.Filesystem
+	var kept *fsservice.KeptStore
 	if k := latestWorkspace(r.v.Base); r.v.Reuse && k > 0 {
-		kept = n.open(filepath.Join(workspaceDir(r.v.Base, k), "data"))
+		dir := workspaceDir(r.v.Base, k)
+		kept = &fsservice.KeptStore{Name: filepath.Base(dir), Data: n.open(filepath.Join(dir, "data"))}
 	}
 	if r.change != nil {
 		r.change(&n.c)
@@ -58,16 +59,26 @@ func (r repairer) with(t *testing.T, run func(fsservice.Config, storage.Filesyst
 
 func (r repairer) plan(t *testing.T) (fsservice.TailPlan, error) {
 	t.Helper()
-	return r.with(t, func(c fsservice.Config, kept storage.Filesystem) (fsservice.TailPlan, error) {
+	return r.with(t, func(c fsservice.Config, kept *fsservice.KeptStore) (fsservice.TailPlan, error) {
 		return fsservice.PlanTailRepair(t.Context(), c, kept)
 	})
 }
 
 func (r repairer) repair(t *testing.T, confirm string) error {
 	t.Helper()
-	_, err := r.with(t, func(c fsservice.Config, kept storage.Filesystem) (fsservice.TailPlan, error) {
+	store := workspaceDir(r.v.Base, latestWorkspace(r.v.Base))
+	before := map[string]string{}
+	if _, err := os.Stat(store); err == nil {
+		before = fileTree(t, store)
+	}
+	_, err := r.with(t, func(c fsservice.Config, kept *fsservice.KeptStore) (fsservice.TailPlan, error) {
 		return fsservice.RepairTail(t.Context(), c, kept, confirm)
 	})
+	if len(before) > 0 {
+		if err := sameTree(before, fileTree(t, store)); err != nil {
+			t.Fatalf("the repair changed the store: %v", err)
+		}
+	}
 	return err
 }
 
@@ -131,6 +142,10 @@ func requireServes(t *testing.T, v volume, src storage.Filesystem, want map[stri
 		if err := n.start(latestWorkspace(v.Base) + 1); err != nil {
 			n.close()
 			t.Fatalf("start %d after the cut: %v", i+1, err)
+		}
+		if s := n.service.Reuse(); v.Reuse && !s.Reused {
+			n.close()
+			t.Fatalf("start %d after the cut did not reuse the store: %+v", i+1, s)
 		}
 		got, err := n.snapshot()
 		if err == nil {

@@ -235,7 +235,7 @@ last kept: frame N, sha256 SHA256
 evidence:  the removed bytes are first kept in
            DIR/volume/source/torn-evidence/UUID/UUID/UUID/eN/owner/sN.SHA256.partial
            and described in the .json file beside it
-checked:   C1 to C6; C7 and C8: no record evidence, Reuse is off
+checked:   C1 to C6; C7 and C8: no record evidence, no kept store
 plan:      SHA256
 
 If this storage ever reported a sync it did not keep, this cut can drop the
@@ -270,6 +270,32 @@ no torn tail: the journal ends with a whole frame. Nothing was changed.
 Start the volume as usual. If an earlier run said "NOT done", make room in the dataset first.
 ```
 
+### A trimmed volume
+
+With Reuse on, `workspaces/REUSE` names the store that every start goes on from. The
+command reads it by itself; the steps are the same. The answers of steps 2 and 4 then
+have more lines. In step 2:
+
+```text
+checked:   C1 to C6; C7 and C8: checkpoint N of the kept store names frame N
+```
+
+And if the journal was trimmed, after the `plan:` line and at the end of `done:`:
+
+```text
+This volume was trimmed. What was written up to frame N is in no journal any
+more, only in the kept store
+  DIR/volume/workspaces/UUID
+Never remove, move or empty that directory, also if the next start refuses it.
+This command only reads it.
+```
+
+- **Never** touch `workspaces/`, and do not write or remove `REUSE` by hand. Without
+  that store the volume is lost, whatever the journal holds.
+- Start it with Reuse on, as before. A start without it refuses and harms nothing.
+- Restore from a snapshot only the whole volume directory, from one snapshot, to a new
+  place. A journal and a store of different times do not fit. Keep the old directory.
+
 ### Every other answer
 
 After a refusal the journal is as it was. Never try to get around one. No answer
@@ -281,12 +307,14 @@ at all: see [below](#the-command-does-not-come-back).
 | `torn tail repair refused: C1: exclusive volume lifecycle: resource temporarily unavailable. Nothing was changed; keep the volume.` | The volume is still open: stop the daemon and its supervisor, then step 2 |
 | `torn tail repair refused: C2: the configuration turns replication on; a partner may have accepted the torn frame. Nothing was changed; keep the volume.` Also: `only the disposable single-server profile is repaired`, `the volume takes part in closures`, `the service configuration is not admitted: ...` | There is no repair for such a volume or configuration yet. Keep it and ask |
 | `C3: ... stale index` | The journal and the kept index do not fit. Keep the volume and ask |
+| `torn tail repair refused: C3: the journal was trimmed and begins at frame N, and workspaces/REUSE names no kept store. Nothing was changed; keep the volume.` | The pointer is gone, but the store is probably still in `workspaces/`. Remove nothing there and ask |
 | `C4: <file> at <offset>: ...` | The journal could not be read, or is damaged in another way than by a missing end. First `zpool status`: a read error (`input/output error`) can pass. Put the pool right, then step 2. Only if a healthy pool gives the same answer again (a bad checksum, zeros, a frame of another stream): restore from a snapshot; keep the volume |
 | `torn tail repair refused: C5: the N bytes behind the last whole frame are not the beginning of frame N: the magic at byte 0 is wrong. Nothing was changed; keep the volume.` (or another field) | As C4: those bytes are garbage, not half a frame |
 | `C6: frame N is whole at byte N of the N bytes behind the last good frame: a frame there is damaged, not cut off` or `C6: the first N of the N bytes behind the last good frame are frame N, whole but for its two length fields: ...` | As C4: a cut would remove a whole frame, perhaps an acknowledged one |
 | `C7: checkpoint N names frame N, and frame N is torn. It may have been acknowledged, ...` | The cut could lose an acknowledged write. Suspect the storage. Restore from a snapshot; keep the volume |
-| `C7: the index record cannot be read, ...`, `C7: checkpoint N names frame N with SHA-256 ...` | Nothing says how far the journal was acknowledged. Keep the volume and ask |
-| `torn tail repair refused: C7: DIR/volume/workspaces/REUSE names a kept index, and this command reads none. Nothing was changed; keep the volume.` | Not a volume of this daemon alone. Keep it and ask |
+| `C7: checkpoint N names frame N with SHA-256 ...` | Nothing says how far the journal was acknowledged. First `zpool status`: put the pool right, then step 2. The same answer again: keep the volume and ask |
+| `torn tail repair refused: C7: the index record of the kept store UUID cannot be read, so it does not say how far the journal was acknowledged: the workspace holds no store. Nothing was changed; keep the volume.` (or another reason: `open index read-only: index: corrupt record: the file is empty`, or `mismatching format marker`: the store of another volume) | As the row above. Do not empty or remove the store |
+| `torn tail repair refused: C7: the kept store cannot be found: INVALID: reuse pointer "x". Nothing was changed; keep the volume.` (or `names a missing workspace`, or a read error) | As the row above. Do not correct the pointer by hand |
 | `C8: checkpoint N has a redo bucket, ...`, `C8: checkpoint N names floor N, and the guard is not on for it` | No crash of this code leaves this. Keep the volume and ask |
 | `C9: the journal cannot be synced: ...`, `C9: after the sync of the journal ...` | The storage failed, or somebody else changed the file. Check `zpool status`, then step 2 |
 | `torn tail repair refused: C10: the plan has digest SHA256 now, and SHA256 was confirmed. Nothing was changed; keep the volume.` | The digest was mistyped, or the journal changed since. Go back to step 2 and use the new line |

@@ -5,7 +5,7 @@
 > for good. A full pool is task gc5's part. Built 2026-12-23. **When:** before
 > changing or reviewing the repair; to run it, read the
 > [operator page](../NFS-guest-path.md#half-a-frame-at-the-end-of-the-journal).
-> **Sections:** As built; Problem; Decision; Conditions; No acknowledged
+> **Sections:** As built; A kept store; Problem; Decision; Conditions; No acknowledged
 > write is lost; A lying or failed fsync; Order of steps; What still refuses;
 > Where it is started; Replicated profiles; Test plan; Implementation order;
 > Probes; Not verified; Still open. This summary is not normative; the text below decides.
@@ -32,10 +32,9 @@ below in these points. The first only refuses more:
   synced before one has succeeded, and if none does the command says `NOT done`.
 - **The start's message** for a torn tail names the operator page, in the
   disposable profile only.
-- **The daemon** has no key for Reuse, so its command reads no index, says so,
-  and refuses under C7 if `workspaces/REUSE` exists. `nfsdev` has no repair: a
-  function without a caller was removed after the code review. `fsservice` takes
-  a kept index, which the crash tests give it.
+- **The kept store** is read since task rc5 found the gap: [its own section](#a-kept-store).
+  `nfsdev` has no repair: a function without a caller was removed after the code
+  review.
 - **Tests.** `TestTornTailStartCut` is gc5's `TestStartSyncsBeforeItCommits`.
   `TestTornTailUndoFailed` uses gc5's model of a full dataset, not
   `RLIMIT_FSIZE`. `TestTornTailLyingSync` pins the case with Reuse off.
@@ -46,6 +45,73 @@ below in these points. The first only refuses more:
   - a whole frame n with both length fields damaged alike and one more fault: in
     the frame itself, or behind it, where something else than the beginning of
     the next frame stands. No kill, power cut or full dataset does this.
+
+## A kept store
+
+Added 2026-12-23. With Reuse on, a start goes on from the store that
+`workspaces/REUSE` names. After a trim that store is the only copy of what the unlinked
+segments held. The first version of the command refused every volume with that
+pointer, so half a frame there had no way out. Nobody has Trim on yet.
+
+**Reading it.** Under the volume's lock, before anything else of the volume:
+
+1. The pointer, with the reader that `nfsdev`'s starts use (`internal/keptstore`). No
+   pointer means no evidence, as before. Any other failure is C7.
+2. The workspace and its data root must be private directories of the volume.
+3. `storage.ReadKeptEvidence`: the format marker must name this volume and root, and the
+   index must open and hold a record. "Found nothing" is C7 too: a start writes the
+   pointer only to a store that it can serve.
+4. The record gives the anchor of the scan (C3), as for a start.
+
+The index is opened read-only: `O_RDONLY`, a shared lock, and bbolt then neither fills an
+empty file nor grows or commits. The first version opened it for writing, and a 0 byte
+index got 16384 bytes from the dry run (review finding R1). An empty file, or one shorter
+than its own meta pages say, is C7 before bbolt opens it: bbolt maps past the end of a
+short file, and a read there kills the process. No other file of the store is opened for
+writing, and no step removes, renames or makes anything
+under `workspaces/`.
+
+**What may be cut** is the same half frame n as without a store, under C1 to C10. The
+record must name a frame before n that the retained journal, or its anchor, has with
+the same SHA-256. The proof does not change: [Reuse, Trim and the guard](#no-acknowledged-write-is-lost)
+are part of the lemmas. The next start finds the store as the killed process left it
+and redoes the whole frames after `Through`.
+
+**What is refused**, each with the journal and the store as they were:
+
+| State | Refusal |
+| --- | --- |
+| Pointer unreadable, not a UUID, a dangling link, or to a missing workspace | C7 |
+| Workspace without a store, of another volume, or with an index or record that cannot be read | C7 |
+| Record names frame n or a later one | C7. Such a frame was synced once, so it may be acknowledged |
+| Record names a frame that the journal has with another hash, or not at all | C7 |
+| Journal begins at neither the floor nor the next floor of the record | C3 |
+| Journal does not begin at frame 1, and there is no pointer | C3. Only a trim does that, so a store is missing |
+| Redo bucket, or a floor without its guard | C8 |
+
+**The store is never lost by it.** The plan and the `done` text of a trimmed volume name
+the directory and say that nobody may remove it. If the start after the cut refuses the
+store, it does not rebuild: a floor leaves no genesis to rebuild from, so the start fails
+closed. Without a floor it builds a second workspace and leaves the first, as always.
+
+**Limits.**
+
+- Only the named store is read. Another workspace that names frame n is not found. With
+  J0 before each redo no crash leaves one, only storage that lost a sync.
+- The command does not check that a start will take the store: payload and catalog are
+  the start's to verify. A cut in front of a refused store loses nothing: the bytes
+  belong to no acknowledged write, and the evidence has them.
+- The daemon has no key for Reuse or Trim yet. Its start refuses a trimmed volume with
+  or without half a frame. Volumes of `nfsdev`, the only trimmed ones today, have
+  another kind of `volume.json`, and the command does not open them.
+
+**Tests.** `repair_tail_trimmed_test.go` in `daemoncli`: a process trims, is killed, and
+leaves half a frame. The good case ends with two starts that reuse the store and serve
+every file; a kill at each step; each refusal of the pointer and the store. In
+`storagecrash`, `TestTornTailRefusals` and `TestTornTailRecordNamesIt` have the rest, and
+every repair there compares the store before and after. In `daemoncli` the comparison has
+every byte, size, mode and mtime of `workspaces/`, for the good case and each refusal.
+On ZFS: `HFS_ZFS_TAIL_TRIMMED=1`, [measured](#not-verified).
 
 ## Problem
 
@@ -311,7 +377,7 @@ homelabfs volume-repair-tail --config FILE --disposable-validation --confirm DIG
 ```
 
 The first form is the dry run. It prints the plan, which conditions had
-evidence to read, and which had none ("C7: no record evidence, Reuse is off").
+evidence to read, and which had none ("C7: no record evidence, no kept store").
 The digest covers the plan and the evidence read, so any change needs a new
 dry run. Then it says what is at stake: "If this storage ever reported a sync
 it did not keep, this cut can drop the last acknowledged writes, and nothing
@@ -436,6 +502,16 @@ check, to see what today's start does with the result.
     5 the half frame was there again after the boot, the start refused it, and a
     second dry run and confirmed run repaired it. So a truncate without its sync is
     not durable on ZFS, and "done" has to wait for the sync.
+
+  A trimmed volume (`HFS_ZFS_TAIL_TRIMMED=1`) at 36f22464, FreeBSD 15.1 in a local VM: 9 of 9.
+  That was before the index was opened read-only.
+  Every start reused the kept store and served all 40 acknowledged files.
+  - one plain;
+  - 4 with the power off, 2 when the evidence was durable and 2 after the truncate: the
+    half frame was back each time, and a second call repaired it;
+  - 2 with the power off at "done";
+  - 2 on a dataset that stayed full, without a power-off: "NOT done" after 15 s, and the
+    volume starts once there is room.
 
   Not measured: a host that loses its power, and a device that lies about a flush.
 - **Other filesystems.** The command is meant for ZFS only. Elsewhere, CI hosts

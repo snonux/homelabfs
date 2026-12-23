@@ -385,6 +385,11 @@ above. If the start then refuses the half frame, it repairs once more, starts an
 reads every file; its log says which it was. After `=evidence` the half frame must
 be there. After `=done` it must not, so there the second run never repairs.
 
+`HFS_ZFS_TAIL_TRIMMED=1` in the first run does all of this on a volume that keeps its
+store and has trimmed its journal. It goes with every `_STOP` and with `_FULL`. The
+second run needs no extra variable: it sees the store, starts twice from it and fails if
+a start does not reuse it.
+
 ## Documentation checks
 
 The AGENTS.md documentation rule (tasks r55/s55, 2026-12-17) is checked by

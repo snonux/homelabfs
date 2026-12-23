@@ -1,6 +1,7 @@
 package daemoncli
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/keptstore"
 )
 
 // TestZFSTornTail is the real test of volume-repair-tail (task 9c5). It runs only
@@ -37,6 +39,11 @@ import (
 // HFS_ZFS_TAIL_FULL=1 fills the dataset between the evidence and the cut, so
 // that the truncate meets the quota. Then the command has to wait for the room or
 // say NOT done. The quota must be at most 200M for that.
+//
+// HFS_ZFS_TAIL_TRIMMED=1 in the first run makes a volume that keeps its store and has
+// trimmed its journal: another process writes the files and is killed. The second
+// run sees the pointer to the store by itself, and starts twice from it. All of the
+// above can be combined with it.
 func TestZFSTornTail(t *testing.T) {
 	dir := os.Getenv("HFS_ZFS_TAIL")
 	if dir == "" {
@@ -69,10 +76,17 @@ func TestZFSTornTail(t *testing.T) {
 	if err := syncDir(dir); err != nil {
 		t.Fatal(err)
 	}
-	writeTailFiles(t, c, files)
-	halfFrame(t, c)
+	maximum := 1 << 20
+	if os.Getenv("HFS_ZFS_TAIL_TRIMMED") != "" {
+		maximum = trimSegment
+		runTailChild(t, tailChild{Config: c, Files: files})
+		requireTrimmed(t, c)
+	} else {
+		writeTailFiles(t, c, files)
+	}
+	halfFrame(t, c, maximum)
 	var torn *segment.TornTail
-	if _, err := openLocal(t.Context(), c); !errors.As(err, &torn) {
+	if _, err := openTail(t.Context(), c); !errors.As(err, &torn) {
 		t.Fatalf("the start over half a frame: %v", err)
 	}
 	plan, err := repairTailCLI(t, config, "")
@@ -174,13 +188,32 @@ func startZFSTail(t *testing.T, config, ballast string, acked int, stopped strin
 	if stopped == "evidence" || stopped == "cut" {
 		repairAfterPowerCut(t, c, config, stopped)
 	}
-	requireTailFiles(t, c, acked)
+	if keepsStore(c) {
+		requireTrimmedServes(t, c, acked)
+		t.Log("the volume is trimmed, and both starts reused its kept store")
+	} else {
+		requireTailFiles(t, c, acked)
+	}
 	t.Logf("the volume starts and serves all %d acknowledged files", acked)
+}
+
+// keepsStore: anything but a missing pointer counts, so that no start replaces it.
+func keepsStore(c Config) bool {
+	_, err := os.Lstat(filepath.Join(c.VolumeDir, "workspaces", keptstore.Pointer))
+	return !errors.Is(err, os.ErrNotExist)
+}
+
+// openTail starts the volume as it was run: from the kept store if it has one.
+func openTail(ctx context.Context, c Config) (*localService, error) {
+	if keepsStore(c) {
+		return openTrimmed(ctx, c)
+	}
+	return openLocal(ctx, c)
 }
 
 func repairAfterPowerCut(t *testing.T, c Config, config, stopped string) {
 	t.Helper()
-	l, err := openLocal(t.Context(), c)
+	l, err := openTail(t.Context(), c)
 	if err == nil {
 		if stopped == "evidence" {
 			t.Fatal("nothing had cut the half frame, and the volume starts")

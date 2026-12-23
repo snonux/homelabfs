@@ -117,20 +117,34 @@ func (s *Store) checkMarkers(ctx context.Context) error {
 		fs   Filesystem
 		role string
 	}{{s.data, "data"}, {s.journal, "journal"}} {
-		raw, e := readPrivate(ctx, r.fs, "format.json", s.config.OwnerUID, s.config.Limits.FileBytes)
-		if e != nil {
+		if e := checkMarker(ctx, r.fs, r.role, s.config); e != nil {
 			return e
-		}
-		var m marker
-		if e = strictJSON(raw, &m); e != nil {
-			return e
-		}
-		expected := marker{"HOMELABFS-STORE", StoreMajor, StoreMinor, r.role, s.config.Volume.String(), toID(s.config.Root)}
-		if m != expected {
-			return fmt.Errorf("%w: mismatching format marker", fsapi.Invalid)
 		}
 	}
 	return nil
+}
+
+func checkMarker(ctx context.Context, root Filesystem, role string, c Config) error {
+	raw, e := readPrivate(ctx, root, "format.json", c.OwnerUID, c.Limits.FileBytes)
+	if e != nil {
+		return e
+	}
+	var m marker
+	if e = strictJSON(raw, &m); e != nil {
+		return e
+	}
+	expected := marker{"HOMELABFS-STORE", StoreMajor, StoreMinor, role, c.Volume.String(), toID(c.Root)}
+	if m != expected {
+		return fmt.Errorf("%w: mismatching format marker", fsapi.Invalid)
+	}
+	return nil
+}
+
+// checkDataMarker is checkMarker for the data root before there is a Store, whose
+// limits newStore would have filled in.
+func checkDataMarker(ctx context.Context, data Filesystem, c Config) error {
+	c.Limits.FileBytes = 64 << 10 // a marker has a few hundred bytes
+	return checkMarker(ctx, data, "data", c)
 }
 
 func newStore(data, journal Filesystem, c Config) (*Store, error) {

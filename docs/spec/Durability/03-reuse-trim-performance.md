@@ -113,7 +113,10 @@ With it on:
   For R1-R5 refusals `index.db` stays byte for byte as it was. The service
   then rebuilds from genesis in a fresh workspace (`FreshWorkspace`). The
   refused workspace is preserved, never deleted, and no longer named by
-  nfsdev's `workspaces/REUSE` pointer. Without a fresh workspace the start
+  nfsdev's `workspaces/REUSE` pointer. A `REUSE` that is a dangling symlink refuses the
+  nfsdev start too (task 9c5; `TestReuseDanglingPointer`). Before, it counted as no
+  pointer: the start built a new workspace and published over the link. Without a fresh
+  workspace the start
   fails closed. A refusal never yields a shorter history: the result is the
   full replay or nothing. `Service.Reuse()` reports the outcome and reason.
 - **Generation.** A reused workspace serves with a new generation (the

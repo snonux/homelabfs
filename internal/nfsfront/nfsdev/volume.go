@@ -25,6 +25,7 @@ import (
 	"git.buetow.org/homelabfs/internal/initleft"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/keptstore"
 	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/vfs"
 	"golang.org/x/sys/unix"
@@ -435,23 +436,12 @@ func (v *Volume) newWorkspace(ctx context.Context, dir string, workspace fsapi.U
 // reusePointer names the workspace a start with Reuse on serves from
 // (storage step S5, K10). It is written when a start can serve, before the
 // first trim; a workspace it no longer names is preserved, never deleted.
-const reusePointer = "REUSE"
+const reusePointer = keptstore.Pointer
 
 func readReusePointer(dir string) (string, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, "workspaces", reusePointer))
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
-	}
+	name, err := keptstore.Read(filepath.Join(dir, "workspaces"))
 	if err != nil {
-		return "", err
-	}
-	name := strings.TrimSuffix(string(raw), "\n")
-	id, err := fsapi.ParseUUID(name)
-	if err != nil || id.String() != name {
-		return "", fmt.Errorf("nfsdev: %w: reuse pointer %q", fsapi.Invalid, raw)
-	}
-	if _, err = os.Stat(filepath.Join(dir, "workspaces", name, "data")); err != nil {
-		return "", fmt.Errorf("nfsdev: reuse pointer names a missing workspace: %w", err)
+		return "", fmt.Errorf("nfsdev: %w", err)
 	}
 	return name, nil
 }
