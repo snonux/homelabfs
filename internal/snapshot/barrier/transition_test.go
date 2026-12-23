@@ -1,11 +1,11 @@
 package barrier
 
 import (
-	"context"
 	"errors"
+	"slices"
 	"testing"
 
-	"git.buetow.org/homelabfs/internal/snapshot"
+	"git.buetow.org/homelabfs/internal/retention"
 )
 
 // Tests of the transition abort (task 9b5): a set never completes after its
@@ -85,9 +85,64 @@ func TestAuthorityChangeAfterTheLastAck(t *testing.T) {
 	}
 }
 
-// Supersede ends a barrier in every waiting step, preempting a gate close and
-// a capture that would run to their deadline.
-func TestSupersedeEndsTheBarrier(t *testing.T) {
+// Under HELD the change ends the set at the next step without any ack, and at
+// an ack that is not the last: neither waits for the check before RELEASED.
+func TestAuthorityChangeUnderHeld(t *testing.T) {
+	for _, byAck := range []bool{false, true} {
+		w := newWorld(t, 1)
+		set := id(0x51)
+		w.held(set)
+		w.m.cfg.Current = func() error { return errChanged }
+		if byAck {
+			if _, err := w.m.HoldAck(w.ctx, ack(t, set, allowlist().Entries[0])); refusal(err) != RefuseAborted {
+				t.Fatalf("the first ack: %v", err)
+			}
+		} else if st, err := w.m.Advance(w.ctx); err != nil || st.Phase != "ABORTED" {
+			t.Fatalf("the next step: %+v %v", st, err)
+		}
+		if got := phases(w.records(set)); got != "REQUESTED,CUT,ABORTED(transition)" || w.gate.closed || len(w.log().Entries()) != 3 {
+			t.Fatalf("by ack %v: records %s, %d entries, gate closed %v", byAck, got, len(w.log().Entries()), w.gate.closed)
+		}
+	}
+}
+
+// Service.Pins fails from the moment a CUT may be durable until its pins are
+// installed, and again after a failed install until the retry.
+func TestServicePinsAreKnownOnlyWhenInstalled(t *testing.T) {
+	w := newServiceWorld(t)
+	during, installs := []error{}, 0
+	var s *Service
+	table := func() (int, error) {
+		pins, err := s.Pins(func() []retention.Pin { w.pins.mu.Lock(); defer w.pins.mu.Unlock(); return w.pins.pins.Pins() })
+		return snapshotPins(pins), err
+	}
+	w.open(nil)
+	s = w.s
+	if n, err := table(); n != 0 || err != nil {
+		t.Fatalf("no set: %d %v", n, err)
+	}
+	w.pins.during = func() { // under the machine's lock
+		_, err := table()
+		during, installs = append(during, err), installs+1
+	}
+	w.pins.fail = 2
+	set := id(0x51)
+	w.start(set, long)
+	w.await(set, "HELD")
+	if n, err := table(); n != 2 || err != nil {
+		t.Fatalf("held: %d %v", n, err)
+	}
+	s.Close()
+	if installs < 3 || slices.Contains(during, nil) {
+		t.Fatalf("%d installs; pins were known during one: %v", installs, during)
+	}
+}
+
+// Another install ends the service in every waiting step, preempting a gate
+// close and a capture that would run to their deadline. The closed service
+// writes nothing; the next one of the same process ends the set with
+// ABORTED(transition) and reopens admission.
+func TestReplacedServiceEndsTheBarrier(t *testing.T) {
 	set := id(0x51)
 	for _, c := range []struct {
 		name   string
@@ -105,91 +160,35 @@ func TestSupersedeEndsTheBarrier(t *testing.T) {
 			w.open(nil)
 			w.start(set, long)
 			w.await(set, c.phase)
-			if err := w.s.Supersede(t.Context()); err != nil {
-				t.Fatal(err)
+			n := len(w.log.Entries())
+			w.s.Close()
+			if len(w.log.Entries()) != n || c.phase != "REQUESTED" && !w.gate.isClosed() {
+				t.Fatalf("Close wrote %d records, gate closed %v", len(w.log.Entries())-n, w.gate.isClosed())
 			}
+			w.replaced = true
+			w.restartService()
 			w.wantAbort(w.await(set, "ABORTED"), "transition", c.pinned)
 			if w.gate.isClosed() {
 				t.Fatal("admission stayed closed")
-			}
-			if _, err := w.request(t.Context(), id(0x52), long); refusal(err) != RefuseAuthorityChanged {
-				t.Fatalf("request after Supersede: %v", err)
-			}
-			if err := w.s.Supersede(t.Context()); err != nil {
-				t.Fatalf("second Supersede: %v", err)
 			}
 		})
 	}
 }
 
-// Supersede reports a record that could not be written; the retry ends the
-// barrier, and the next service finds nothing to end with reason restart.
-func TestSupersedeIsRetried(t *testing.T) {
-	w := newServiceWorld(t)
-	w.open(nil)
-	set := id(0x51)
-	w.start(set, long)
-	w.await(set, "HELD")
-	w.s.lock <- struct{}{}
-	w.log.f = &faultFile{File: w.log.f, failSync: 1}
-	<-w.s.lock
-	if err := w.s.Supersede(t.Context()); !errors.Is(err, errFault) || !w.gate.isClosed() {
-		t.Fatalf("supersede without its record: %v, gate closed %v", err, w.gate.isClosed())
-	}
-	if err := w.s.Supersede(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	w.restartService()
-	w.wantAbort(w.await(set, "ABORTED"), "transition", true)
-}
-
-// ctx bounds only the wait for the machine; a pin failure does not hide the
-// durable abort.
-func TestSupersedeBoundsAndPins(t *testing.T) {
-	w := newServiceWorld(t)
-	w.open(nil)
-	set := id(0x51)
-	w.start(set, long)
-	w.await(set, "HELD")
-	w.s.lock <- struct{}{}
-	done, cancel := context.WithCancel(t.Context())
-	cancel()
-	err := w.s.Supersede(done)
-	w.pins.fail = 1
-	<-w.s.lock
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("supersede while a step runs: %v", err)
-	}
-	if err := w.s.Supersede(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	w.wantAbort(w.await(set, "ABORTED"), "transition", true)
-	eventually(t, "the driver installs the pins", func() bool { return w.pins.held() == 2 })
-}
-
-// A node that is not the sequencer reinstalls the pins of its log and writes
-// nothing.
+// A node that is not the sequencer installs the pins of the records it knows
+// and writes nothing.
 func TestReinstallPins(t *testing.T) {
 	w := newWorld(t, 1)
 	w.held(id(0x51))
-	n := len(w.m.log.Entries())
+	n := len(w.log().Entries())
 	pins := &testPins{}
-	if open, err := ReinstallPins(w.m.log, authority().Closure, pins); !open || err != nil || snapshotPins(pins.Pins()) != 2 || len(w.m.log.Entries()) != n {
-		t.Fatalf("open %v, %v, %d pins, %d entries", open, err, snapshotPins(pins.Pins()), len(w.m.log.Entries()))
+	if err := ReinstallPins(w.log().Entries(), pins); err != nil || snapshotPins(pins.Pins()) != 2 || len(w.log().Entries()) != n {
+		t.Fatalf("%v, %d pins, %d entries", err, snapshotPins(pins.Pins()), len(w.log().Entries()))
 	}
-	if _, err := w.m.Abort(w.ctx, id(0x51), snapshot.ReasonOperator); err != nil {
-		t.Fatal(err)
-	}
-	if open, err := ReinstallPins(w.m.log, authority().Closure, &testPins{}); open || err != nil {
-		t.Fatalf("ended set: open %v, %v", open, err)
-	}
-	if _, err := ReinstallPins(w.m.log, authority().Closure, &testPins{fail: 1}); err == nil {
+	if err := ReinstallPins(w.log().Entries(), &testPins{fail: 1}); err == nil {
 		t.Fatal("a failed install was not reported")
 	}
-	if c, ok := LogClosure(w.m.log); !ok || c != authority().Closure {
-		t.Fatalf("log closure %v %v", c, ok)
-	}
-	if _, ok := LogClosure(&Log{}); ok {
-		t.Fatal("closure of an empty log")
+	if err := ReinstallPins(nil, &testPins{}); err != nil {
+		t.Fatalf("no records: %v", err)
 	}
 }

@@ -373,6 +373,10 @@ func sortKey(value any) ([]byte, error) {
 		return sortKey(v.Frame)
 	case CategoryFloor:
 		return marshal(v.Category)
+	case SnapshotFloor:
+		return marshal(v.Stream)
+	case SnapshotChild:
+		return []byte(v.Dataset), nil
 	case StreamStart:
 		return marshal(v.Stream)
 	case LossSuffix:

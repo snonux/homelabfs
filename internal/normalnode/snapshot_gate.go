@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 )
 
@@ -28,6 +30,7 @@ type snapshotGate struct {
 	generation uint64        // of the last install
 	changed    chan struct{} // capacity 1: an install happened
 	draining   chan struct{} // capacity 1: held by the one running drain step
+	partner    snapshotPartner
 }
 
 // Hold owners.
@@ -48,11 +51,14 @@ const drainPoll = 5 * time.Millisecond
 // is no longer the installed, permitted authority.
 var ErrSnapshotAuthority = errors.New("normalnode: the authority of this barrier no longer holds")
 
-// attachSnapshotGate turns the gate on, before the first install.
-func (r *Replication) attachSnapshotGate() {
+// attachSnapshotGate turns the gate and the record exchange of A and B on,
+// before the first install. carrier and promises may be nil.
+func (r *Replication) attachSnapshotGate(carrier *SessionCarrier, promises *promise.Store) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.snapshot = &snapshotGate{holds: map[string]struct{}{holdInstall: {}}, changed: make(chan struct{}, 1), draining: make(chan struct{}, 1)}
+	r.auth.AdmitSnapshotRecords()
+	r.snapshot = &snapshotGate{holds: map[string]struct{}{holdInstall: {}}, changed: make(chan struct{}, 1), draining: make(chan struct{}, 1),
+		partner: snapshotPartner{carrier: carrier, promises: promises, serving: make(chan struct{}, 1), waiting: map[record.UUID]chan record.SnapshotAnswer{}}}
 }
 
 // installed closes admission for a new install; it runs under the
@@ -149,6 +155,18 @@ func (r *Replication) SnapshotCurrent(generation uint64) error {
 		return ErrSnapshotAuthority
 	}
 	return nil
+}
+
+// SnapshotHolds returns who holds admission closed, sorted; none without the
+// gate or while admission is open.
+func (r *Replication) SnapshotHolds() []string {
+	g := r.snapshot
+	if g == nil {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Sorted(maps.Keys(g.holds))
 }
 
 // AdmitSnapshots ends the install hold of generation, once its barrier
@@ -301,6 +319,22 @@ func (n *Node) SnapshotConflict() error {
 		return err
 	}
 	id, _, _ := n.repl.InstalledAuthority()
+	return n.snapshotTransition(id)
+}
+
+// SnapshotCurrent is what ends a running barrier (barrier.Config.Current): the
+// install is no longer current (Replication.SnapshotCurrent), or a transition
+// was attached over its closure and has not reached SERVING.
+func (n *Node) SnapshotCurrent(in SnapshotInstall) error {
+	if err := n.repl.SnapshotCurrent(in.Generation); err != nil {
+		return err
+	}
+	return n.snapshotTransition(in.Authority.Closure)
+}
+
+// snapshotTransition reports an attached transition over closure id that has
+// not reached SERVING.
+func (n *Node) snapshotTransition(id record.UUID) error {
 	n.mu.Lock()
 	attached := slices.Clone(n.transitions)
 	n.mu.Unlock()

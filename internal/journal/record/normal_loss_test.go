@@ -244,6 +244,11 @@ func lossGraphViolations(f lossFixture) []lossGraphViolation {
 			a.Volumes = []NormalVolume{f.old.Volumes[0]}
 			return a
 		}},
+		{name: "new volume keeps the old epoch", successor: func(a NormalAuthority) NormalAuthority {
+			a.Volumes = []NormalVolume{a.Volumes[0]}
+			a.Volumes[0].Epoch = f.old.Volumes[0].Epoch
+			return a
+		}},
 		{name: "another closure", successor: func(a NormalAuthority) NormalAuthority { a.Closure = fixtureUUID(0xcc); return a }},
 		{name: "predecessor not supplied", predecessors: []NormalAuthority{other}},
 		{name: "predecessor not supplied, successor offered", predecessors: []NormalAuthority{f.successor}},

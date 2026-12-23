@@ -1,21 +1,22 @@
 package daemoncli
 
-// The snapshot barrier on the replication serve path (task 9b5;
+// The snapshot barrier on the replication serve path (tasks 9b5 and bb5;
 // docs/spec/Backup-policy/03-stale-clients-restore-sn09-sn10.md), off by default:
 // all_origin_snapshot_holder turns it on. One goroutine keeps one
 // barrier.Service per install of an authority that names this node A:
 //
 //   - every install closes admission (normalnode.snapshotGate) until the
-//     service of that install holds the pins of every set in the log;
-//   - a changed install ends the running barrier with ABORTED(transition),
-//     and only once that record is durable is the service replaced;
+//     service of that install holds the pins of every set A or B knows;
+//   - a changed install closes the service, which writes nothing more. The
+//     service of the next install, on whichever node is A, ends an open set;
 //   - a failed step keeps admission closed and is retried;
-//   - a node that is not A installs the pins of its log and runs nothing.
+//   - every node with the key answers A's asks as B (snapshot/book).
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -27,15 +28,17 @@ import (
 	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/retention"
 	"git.buetow.org/homelabfs/internal/snapshot/barrier"
+	"git.buetow.org/homelabfs/internal/snapshot/book"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// snapshotLogName is the barrier log in control_dir.
-const snapshotLogName = "snapshot-barrier.log"
-
-// supersedeTimeout bounds one wait for a running step to end; the abort is
-// then retried.
-const supersedeTimeout = 5 * time.Second
+// snapshotBookName is the record book in control_dir. snapshotOldLogName is
+// what 9b5 kept instead; its records are in no stream and are not carried
+// over.
+const (
+	snapshotBookName   = "snapshot-records.log"
+	snapshotOldLogName = "snapshot-barrier.log"
+)
 
 func validHolder(s string) bool {
 	return s != "" && len(s) <= 255 && !strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r > 0x7e })
@@ -51,21 +54,30 @@ type snapshotServe struct {
 	retry   time.Duration
 	report  func(string, error)
 	disk    *vfs.OS
-	log     *barrier.Log
-	table   barrier.MemPins
+	book    *book.Book
 	cancel  context.CancelFunc
 	done    chan struct{}
+	served  bool   // a service was opened in this lifetime; run's goroutine only
+	lastErr string // the last failure reported; run's goroutine only
+
+	// refused is the last failure of each operation reported as B, until the
+	// operation succeeds. Only answer uses it, which never runs twice at a
+	// time (normalnode.snapshotControl). warn logs repeats too: report would
+	// drop a cause that came back if it was the last message.
+	refused map[uint8]string
+	warn    func(string, error)
 
 	mu         sync.Mutex // guards the fields below; never held across a call
 	service    *barrier.Service
-	generation uint64 // of service
-	pinned     bool   // every set of the log has its pins in table
+	generation uint64           // of service
+	table      *barrier.MemPins // of service
 }
 
-// startSnapshotServe opens the log and starts the goroutine; without the key
-// it returns nil and touches nothing. The node closes it, before the
-// replication state. A log that does not open refuses the start.
-func startSnapshotServe(ctx context.Context, c Config, node *normalnode.Node, opts serveOptions, report func(string, error)) (*snapshotServe, error) {
+// startSnapshotServe opens the book, adds what this node's earlier streams on
+// journals hold, and starts the goroutine; without the key it returns nil and
+// touches nothing. The node closes it, before the replication state. A book
+// or a stream that cannot be read refuses the start.
+func startSnapshotServe(ctx context.Context, c Config, node *normalnode.Node, journals *vfs.OS, journal record.UUID, opts serveOptions, report, warn func(string, error)) (*snapshotServe, error) {
 	if c.AllOriginSnapshotHolder == "" {
 		return nil, nil
 	}
@@ -73,17 +85,28 @@ func startSnapshotServe(ctx context.Context, c Config, node *normalnode.Node, op
 	if err != nil {
 		return nil, err
 	}
-	disk, err := vfs.NewOS(ctx, filepath.Clean(c.ControlDir))
+	dir := filepath.Clean(c.ControlDir)
+	if st, err := os.Lstat(filepath.Join(dir, snapshotOldLogName)); err == nil && st.Size() > 0 {
+		return nil, fmt.Errorf("%s holds snapshot barrier records that no journal has; this version does not read them", snapshotOldLogName)
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	disk, err := vfs.NewOS(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	log, err := barrier.OpenLog(ctx, disk, snapshotLogName, snapshotLogStream(node.Identity().Cluster, node.Identity().Node, volume))
+	id := node.Identity()
+	records, err := book.Open(ctx, disk, snapshotBookName, record.Launch{Node: id.Node, Incarnation: id.Incarnation}, id.Cluster, volume)
 	if err != nil {
 		return nil, errors.Join(err, disk.Close())
 	}
+	if err := records.Scan(ctx, journals, journal); err != nil {
+		return nil, errors.Join(err, records.Close(), disk.Close())
+	}
 	run, cancel := context.WithCancel(context.Background())
 	s := &snapshotServe{node: node, repl: node.Replication(), holder: c.AllOriginSnapshotHolder, capture: opts.capture, retry: opts.tick, report: report,
-		disk: disk, log: log, cancel: cancel, done: make(chan struct{})}
+		refused: map[uint8]string{}, warn: warn, disk: disk, book: records, cancel: cancel, done: make(chan struct{})}
+	s.repl.AnswerSnapshots(s.answer)
 	go s.run(run)
 	if err := node.Attach(s); err != nil {
 		return nil, errors.Join(err, s.Close())
@@ -91,21 +114,12 @@ func startSnapshotServe(ctx context.Context, c Config, node *normalnode.Node, op
 	return s, nil
 }
 
-// snapshotLogStream names the log. Its records link to each other by refs in
-// this stream, so it must be the same in every lifetime and under every
-// authority; no origin stream is (journal and epoch change). It names no
-// journal: the volume ID stands in for the generation, configuration and
-// journal IDs until the records move into A's stream (bb5).
-func snapshotLogStream(cluster, node, volume record.UUID) record.OriginStream {
-	return record.OriginStream{Cluster: cluster, Volume: volume, Generation: volume, Configuration: volume, Epoch: 1, Origin: node, Journal: volume}
-}
-
 func (s *snapshotServe) run(ctx context.Context) {
 	defer close(s.done)
 	for {
 		var again <-chan time.Time
 		if err := s.reconcile(ctx); err != nil {
-			s.report("snapshot barrier", err)
+			s.failed(err)
 			again = time.After(s.retry)
 		}
 		select {
@@ -117,6 +131,31 @@ func (s *snapshotServe) run(ctx context.Context) {
 	}
 }
 
+// failed reports a failure of reconcile, but not its repeats: A retries for
+// as long as B is away.
+func (s *snapshotServe) failed(err error) {
+	if err.Error() != s.lastErr {
+		s.lastErr = err.Error()
+		s.report("snapshot barrier", err)
+	}
+}
+
+// answer is B's store. A hears only BUSY when it fails, and may keep admission
+// closed for that, so this node's operator is told why, once per cause until
+// the operation succeeds: A asks again and again. A success of another operation
+// ends nothing, because a retry of A fetches before it stores.
+func (s *snapshotServe) answer(ctx context.Context, ask record.SnapshotAsk, authority func() (record.NormalAuthority, error)) (record.SnapshotAnswer, error) {
+	a, err := s.book.Answer(ctx, ask, authority)
+	switch {
+	case err == nil:
+		delete(s.refused, ask.Op)
+	case err.Error() != s.refused[ask.Op]:
+		s.refused[ask.Op] = err.Error()
+		s.warn("snapshot records, as the owner partner", err)
+	}
+	return a, err
+}
+
 // reconcile brings the service in line with the installed authority. After
 // an error nothing was admitted for the new install, and it runs again.
 func (s *snapshotServe) reconcile(ctx context.Context) error {
@@ -126,33 +165,38 @@ func (s *snapshotServe) reconcile(ctx context.Context) error {
 		if ok && generation == in.Generation {
 			return nil
 		}
-		wait, cancel := context.WithTimeout(ctx, supersedeTimeout)
-		defer cancel()
-		if err := old.Supersede(wait); err != nil {
-			return err
-		}
-		s.set(nil, 0)
+		s.set(nil, 0, nil)
 		old.Close()
 	}
-	id := s.node.Identity()
-	self := record.Launch{Node: id.Node, Incarnation: id.Incarnation}
-	if !ok || in.Authority.Sequencer != self {
-		return s.pinOnly()
+	if !ok || in.Authority.Sequencer != s.self() {
+		return nil
 	}
-	service, err := barrier.NewService(ctx, s.log, s.config(in, self), func(err error) { s.report("snapshot barrier", err) })
+	records, err := s.book.Join(ctx, s.repl.SnapshotLink(in), in.Authority)
 	if err != nil {
 		return err
 	}
-	s.set(service, in.Generation)
+	table := &barrier.MemPins{}
+	service, err := barrier.NewService(ctx, records, s.config(in, table), func(err error) { s.report("snapshot barrier", err) })
+	if err != nil {
+		return err
+	}
+	s.served, s.lastErr = true, ""
+	s.set(service, in.Generation, table)
 	s.repl.AdmitSnapshots(in.Generation)
 	return nil
 }
 
-func (s *snapshotServe) config(in normalnode.SnapshotInstall, self record.Launch) barrier.Config {
+// self is this launch.
+func (s *snapshotServe) self() record.Launch {
+	id := s.node.Identity()
+	return record.Launch{Node: id.Node, Incarnation: id.Incarnation}
+}
+
+func (s *snapshotServe) config(in normalnode.SnapshotInstall, table *barrier.MemPins) barrier.Config {
 	start := time.Now()
-	c := barrier.Config{Authority: in.Authority, Creator: self, Holder: s.holder, Gate: s.repl.SnapshotGate(in.Generation), Pins: &s.table,
+	c := barrier.Config{Authority: in.Authority, Creator: s.self(), Holder: s.holder, Gate: s.repl.SnapshotGate(in.Generation), Pins: table, Replaced: s.served,
 		Now: func() time.Duration { return time.Since(start) }, Conflict: s.node.SnapshotConflict,
-		Current: func() error { return s.repl.SnapshotCurrent(in.Generation) }}
+		Current: func() error { return s.node.SnapshotCurrent(in) }}
 	if s.capture == nil {
 		c.Capture, c.Conflict = noCapture{}, func() error { return errNoCapture }
 	} else {
@@ -171,55 +215,59 @@ func (noCapture) Capture(context.Context, record.UUID) (barrier.Capture, error) 
 	return barrier.Capture{}, errNoCapture
 }
 
-// pinOnly holds what the sets of the log pin on a node that is not A.
-func (s *snapshotServe) pinOnly() error {
-	s.mu.Lock()
-	pinned := s.pinned
-	s.mu.Unlock()
-	if closure, ok := barrier.LogClosure(s.log); ok && !pinned {
-		if _, err := barrier.ReinstallPins(s.log, closure, &s.table); err != nil {
-			return err
-		}
-	}
-	s.set(nil, 0)
-	return nil
-}
-
 func (s *snapshotServe) current() (*barrier.Service, uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.service, s.generation
 }
 
-// set publishes the service; every caller has installed the log's pins.
-func (s *snapshotServe) set(service *barrier.Service, generation uint64) {
+func (s *snapshotServe) set(service *barrier.Service, generation uint64, table *barrier.MemPins) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.service, s.generation, s.pinned = service, generation, true
+	s.service, s.generation, s.table = service, generation, table
 }
 
-// Pins returns every pin the sets of this node's log hold, for the retention
-// lease holder (fb5). Until they are known it fails: retention must then
-// report the SNAPSHOT category as not surveyed and release nothing.
+// Pins returns every pin the sets this node knows of hold, for the retention
+// lease holder (fb5). It fails while they are not known: on A until its
+// service is open and while an install failed, elsewhere while a part of the records is missing. Retention
+// must then report the SNAPSHOT category as not surveyed and release nothing.
 func (s *snapshotServe) Pins() ([]retention.Pin, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !s.pinned {
-		return nil, errors.New("snapshot barrier: the pins of the log are not installed yet")
+	service, table := s.service, s.table
+	s.mu.Unlock()
+	if service != nil {
+		return service.Pins(table.Pins)
 	}
-	return s.table.Pins(), nil
+	if s.isSequencer() {
+		return nil, errors.New("snapshot barrier: the pins of the pair's sets are not installed yet")
+	}
+	entries, err := s.book.Entries(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	table = &barrier.MemPins{}
+	if err := barrier.ReinstallPins(entries, table); err != nil {
+		return nil, err
+	}
+	return table.Pins(), nil
 }
 
-// Close stops the goroutine and the service, then closes the log. It writes
-// no record: the next start ends a running barrier with ABORTED(restart).
+func (s *snapshotServe) isSequencer() bool {
+	in, ok := s.repl.SnapshotInstalled()
+	return ok && in.Authority.Sequencer == s.self()
+}
+
+// Close stops the goroutine and the service, then closes the book. It writes
+// no record: the next sequencer ends a running barrier.
 func (s *snapshotServe) Close() error {
 	s.cancel()
 	<-s.done
 	if service, _ := s.current(); service != nil {
 		service.Close()
 	}
+	s.repl.AnswerSnapshots(nil)
 	s.repl.StopSnapshots()
-	return errors.Join(s.log.Close(), s.disk.Close())
+	return errors.Join(s.book.Close(), s.disk.Close())
 }
 
 // route returns the current service or a named refusal.
@@ -227,11 +275,10 @@ func (s *snapshotServe) route() (*barrier.Service, error) {
 	if service, _ := s.current(); service != nil {
 		return service, nil
 	}
-	id := s.node.Identity()
-	if in, ok := s.repl.SnapshotInstalled(); ok && in.Authority.Sequencer == (record.Launch{Node: id.Node, Incarnation: id.Incarnation}) {
+	if s.isSequencer() {
 		return nil, &barrier.Refusal{Reason: barrier.RefuseStepRunning, Detail: "the barrier service of the installed authority is not ready; retry"}
 	}
-	return nil, &barrier.Refusal{Reason: barrier.RefuseNotSequencer, Detail: fmt.Sprintf("node %s is not the sequencer of an installed authority", id.Node)}
+	return nil, &barrier.Refusal{Reason: barrier.RefuseNotSequencer, Detail: fmt.Sprintf("node %s is not the sequencer of an installed authority", s.self().Node)}
 }
 
 func (s *snapshotServe) BarrierRequest(ctx context.Context, request, allowlist []byte) (admin.SnapshotBarrierStatus, error) {

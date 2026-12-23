@@ -76,6 +76,9 @@ type Authorizer struct {
 	events secevent.Hook
 	// formation admits FormationVote frames (W1, z45); false by default.
 	formation bool
+	// snapshots admits the snapshot barrier's asks and answers between A and
+	// B (task bb5); false by default.
+	snapshots bool
 	// placement admits outgoing PlacementSummary and all PlacementAck frames
 	// (W6, q15); false by default.
 	placement bool
@@ -102,6 +105,15 @@ func (a *Authorizer) AdmitFormationVotes() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.formation = true
+}
+
+// AdmitSnapshotRecords lets the snapshot barrier's asks from A and answers
+// from B pass Check (task bb5). Only a lifetime with the snapshot gate calls
+// it; without it both are denied, in both directions. It cannot be undone.
+func (a *Authorizer) AdmitSnapshotRecords() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.snapshots = true
 }
 
 // AdmitPlacementSummaries lets a lifetime send PlacementSummary frames and
