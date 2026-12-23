@@ -261,9 +261,16 @@ synced. The lease, the successor and its reads are models of the rules.
 
 ## What hc5 must deliver
 
-hc5 is being built on `hc5-many-journals`. hb5 needs **the limit removed**. A name for
-the state is not enough: an earlier journal keeps its evidence for good and never
-goes, so today the 65th restart stops all trims whatever is reported.
+hb5 needs **the limit removed**. A name for the state is not enough: an earlier
+journal keeps its evidence for good and never goes, so on main the 65th restart stops
+all trims whatever is reported.
+
+**State of `hc5-many-journals` at `55161e2d`** (from reading its documents, not
+reviewed): items 1 and 5 are done, and of item 2 the checkpoints of present origins,
+LOST included. **Missing: the rest of item 2, items 3 and 4, and the proof with
+restarts of every node.** The limit is so moved, not removed: from 64 journals of a
+node to 4096 streams of all nodes in an epoch, with an alert. At 4096 all trims stop
+again. Its room for a snapshot set is what step 2 asks for.
 
 1. **No fixed number of earlier journals.** `maxEarlierJournals` (64) no longer
    refuses one. How many are open at once may stay bounded; each is still opened,
