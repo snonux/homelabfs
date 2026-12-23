@@ -90,6 +90,41 @@ and also contradicts `dry_end`'s comment ("keeps its code").
    `RESULT DRY-RUN (nothing started, nothing mounted)` and exit 0. The line is clear; the
    status is not that of `guestgate.sh`'s dry runs.
 
-## Verdict: BLOCKED
+## Verdict at `47591cd5`: BLOCKED
 
 Only by D1. C1, C2 (apart from D1), C3 and the memory stop of N5 are fixed.
+
+# Follow-up: commit `8af1580d` only (head `e7ec034e`)
+
+## Checks run:
+
+`zz_tb5_probe3.py Loss Stops Three` on that tree; the author's runner classes `Order`,
+`Pinned` and `Plan` (20 tests), evaluator and rehearsal (107 tests): all OK. The other runner
+classes, the client and the Go tests were not repeated. No lab host.
+
+- **D1 is fixed** (`guestgate.sh:789-805`). With a mount left, dry `cleanup` and dry
+  `run --gate G1` end with exit 1 and `RESULT DRY RUN ...: PINNED, a mount is left: PATH; ...`.
+  Without one: exit 3 and the normal line. Mounts that cannot be read count as pinned, exit 1.
+  Nothing is written on f3 or as `PINNED.md`. The sheet agrees.
+- **Can a real loss of data now end INCONCLUSIVE? Not through the driver.** Only the rule
+  on the late end was changed; no rule on data was. A memory stop, a late end and lost or
+  changed data together are still a FAIL in G3, G8, G9 and G10, whichever stop was late, and
+  in G4 with a late last stop. A bad exit status stays a FAIL too. The one exception is
+  NON-BLOCKING 1.
+  As before, an attempt that ends before its read-back shows nothing about its data; it is
+  INCONCLUSIVE, never a PASS, and its volume is marked failed and kept.
+- **The rehearsal's `--dry-run`**: exit 3 with `RESULT DRY-RUN (...)`; wrong settings still give
+  `RESULT FAIL (settings)`, exit 1. Header and sheet agree. No script calls it.
+- My three NON-BLOCKING points above are done.
+
+## BLOCKING: none
+
+## NON-BLOCKING:
+
+1. `guestgate_eval.py`, `g4`: `restarted(a)` is not called through `a.part`. With a memory stop
+   and a late end in `restart.txt`, its gap ends `g4` before `check.out` is judged, so a loss
+   shown there gives INCONCLUSIVE (my probe, with evidence made by hand). The driver cannot
+   write that: `g4_fill` returns after a memory stop in `fill`, and after a late restart, so
+   there is no `check.out`. `a.part(restarted, a)`, as in G8 and G9, would close it.
+
+## Verdict: PASS

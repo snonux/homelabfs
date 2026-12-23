@@ -56,6 +56,27 @@ class Stops(unittest.TestCase):
         self.case('lost answer, the daemon ends late', 'G3', 'kill', lost, stop_txt=LATE)
 
 
+class Loss(Stops):
+    """8af1580d: a stop for memory, a late end and lost or changed data at once."""
+    test_stops = None
+
+    def test_loss(self):
+        def bad(**over):
+            good = dict(integrity='ok', rows=500, direct_integrity='ok', direct_rows=500)
+            return fx.log('sqlite-check', 5, **dict(good, **over))
+        fill = dict(kind='payload', found=62, data_ok=True, remove_ok=True)
+        loss = [('G3', 'kill', fx.have(59)), ('G8', 'open', fx.have(19)), ('G8', 'clean', fx.have(19)), ('G8', 'killed', fx.have(19)),
+                ('G4', 'payload', fx.log('fill-check', 3, **dict(fill, found=61))), ('G4', 'payload', fx.log('fill-check', 3, **dict(fill, data_ok=False))),
+                ('G9', 'between', bad(rows=490)), ('G9', 'during', bad(integrity='malformed')), ('G9', 'killed', bad(direct_rows=490)),
+                ('G10', 'revoked', fx.have(11)), ('G10', 'stopped', fx.have(11))]
+        for gate, case, check in loss:
+            names = ['stop.txt'] + (['restart.txt'] if (gate, case) in (('G8', 'open'), ('G8', 'clean'), ('G9', 'between'), ('G9', 'during'), ('G4', 'payload')) else [])
+            names += ['dead.txt'] if gate == 'G10' else []
+            for name in names:
+                self.case('LOSS %s %s, late in %s' % (gate, case, name), gate, case, {'rc': 1, 'acted': {'check': 'phase-c'}},
+                          check_out=check, **{name.replace('.', '_'): LATE})
+
+
 class Three(tr.Driver):
     """Exit status 3 without --apply."""
 
