@@ -288,7 +288,7 @@ non-root user (the policy, binding and directory ownership checks behave differe
 C3 and C9 touch `normalnode` and the fsservice seam: run the near packages and every importer
 (`go list -deps -test`) first, `replication/simtest` and the frozen 9p packages as separate
 commands ([Test
-automation](../Test-automation.md#frozen-9p-packages-in-storage-and-nfs-work-observer-2026-12-17)).
+automation](../Test-automation.md#order-of-the-runs-observer-2026-12-17)).
 Each commit states in its message that the single-node default path is unchanged and names the
 test that shows it.
 

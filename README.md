@@ -18,7 +18,7 @@ project. Read [why HomelabFS exists](docs/Motivation-and-goals.md).
 
 As of 2026-12-23: the guest path moved from 9p to a
 [local NFS mount](docs/NFS-guest-path.md) with the stock Rocky kernel (Paul,
-2026-12-17); 9p, the custom kernel and zq3 are frozen. **NFS guest gate
+2026-12-17); the 9p code is removed (tag `last-9p`). **NFS guest gate
 (G1-G10): not run yet; its preparation NFS7 [passed on the
 lab](docs/lab/results/20261223-nfs7-r8/README.md).** The NFS front end (`internal/nfsfront`,
 served by the daemon's off-by-default `nfs-serve` command) works off the lab, on

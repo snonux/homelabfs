@@ -33,7 +33,8 @@ compatibility result.
 
 ## Admission and serving authority
 
-The future [retained-9p bridge](Retained-9p-protocol.md) requires an explicitly
+*Historical (9p); `d55` removed the bridge (tag `last-9p`):* the
+[retained-9p bridge](Retained-9p-protocol.md) requires an explicitly
 delegated admission entry beside native credential admission: preserve the real
 exporter provenance, validate scoped current guest credentials/capabilities and
 resolve immutable original claims before path lookup. A forwarding retry retains
@@ -41,8 +42,8 @@ its original durable origin, payload and result; it cannot turn every nonowner
 write into an owner-local commit. Atomic create selects creator UID, logical
 parent GID and full supported mode in the same committed logical observation.
 Its reserved drains and exact installation acknowledgements must compose with
-[View barriers](View-barriers.md). The [`host component`](../../internal/guestbridge/README.md) implements the
-delegated admission/capability boundary and calls the shared logical planner.
+[View barriers](View-barriers.md). The host component (`internal/guestbridge`) implemented the
+delegated admission/capability boundary and called the shared logical planner.
 Normal source/public-binding execution remains external; `f04` separately owns a
 real-journal controlled execution provider, with null bridge publication. These
 are not existing v1 `Dispatch`/`Protocol` features or permission to weaken v1 checks.

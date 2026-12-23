@@ -3,6 +3,7 @@
 > **2026-12-17:** 9p, the custom kernel and zq3 are frozen. The guest path is now
 > [local NFS](../NFS-guest-path.md). Text about 9p below is history until task
 > `c55` has aligned it. Open no zq3 window from this document.
+> Task `d55` removed the code from `main`; find it at the tag `last-9p`.
 
 Task `rz3`, design only. This freezes the first bounded bridge representation for
 the [selected guest trust boundary](../lab/Retained-9p-authorization.md).

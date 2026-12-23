@@ -392,55 +392,6 @@ SPLITS = {
                         "to 23 (SN14) and transaction kinds 40 to 54 (SN20, SN21)."),
         ],
     },
-    # A frozen package note (history in the index), removed by d55 with its
-    # package: drop this entry then. Its only ## heading is at line 896.
-    "internal/viewcontrol/README.md": {
-        "rev": "6540ad9d59ece6934c0fdfd0b076f770e0bb0f50",
-        "dir": "internal/viewcontrol/README",
-        "keep": 26,
-        "split_on": "2026-12-22",
-        "what": "the durable controller of the frozen 9p bridge's client views: tickets, "
-                "leases, recalls, participant fences and their protected ledger, with the "
-                "reasons behind each rule from the zq3 runs.",
-        "when": "only when a task names internal/viewcontrol (the frozen 9p path, or its removal "
-                "by d55); load only the part you need.",
-        "topics": {
-            "01-tickets-ledger-sources.md":
-                "ticket families; the private ledger and per-domain fences; retained cut store "
-                "(c45); source capture; acquisition and admission",
-            "02-recall-scope-observations-advance.md":
-                "recall scope (784); unstopped observer fence (w35); scoped expected-target "
-                "recalls (e84, wf4); recall-free observation release (je4); guest-requested view "
-                "advance (xf4); own observation leases (vj4); read-only OPEN (z94)",
-            "03-reservations-acks-recycling.md":
-                "dirty reservations, freeze and drain; STOPPED and unadopted exclusion; VIEW_POLL "
-                "and VIEW_ACK answers; signed bounds; identity recycling (q64, f84); legacy and "
-                "live family modes (uv4, vv4)",
-            "04-stalled-participants-fences.md":
-                "stalled recall participants (0a4): when, who, effect, runtime Facts, early "
-                "DRAINED, permanence; retiring a fenced session (fh4); downgrade; limits",
-            "05-diagnostics-tests-source-capacity.md":
-                "recall history (ce4); BLOCKED reasons (2h4); what the tests use and do not prove; Source "
-                "capacity and pressure refinement, with shared lease holders (q84)",
-        },
-        "parts": [
-            ("01-tickets-ledger-sources.md", "Ticket families, ledger, cut store and sources",
-             27, 94, "for ticket numbering, what the ledger retains, its schemas and fences, how "
-                     "a source cut is captured and what a permit rechecks."),
-            ("02-recall-scope-observations-advance.md", "Recall scope, observation leases and view advance",
-             95, 395, "for which operation recalls which domain, and the releases, grants, CALLs "
-                      "and OPENs that need no recall."),
-            ("03-reservations-acks-recycling.md", "Reservations, polls and ACKs, bounds and recycling",
-             396, 633, "for the dirty reservation and drain path, the answers to VIEW_POLL and "
-                       "VIEW_ACK, resource bounds, and how tickets and families are retired."),
-            ("04-stalled-participants-fences.md", "Stalled recall participants and fenced sessions",
-             634, 840, "for fencing a guest session that stopped answering a recall, and for "
-                       "retiring its rows on the operator's signature."),
-            ("05-diagnostics-tests-source-capacity.md", "Recall diagnostics, tests and source capacity",
-             841, 955, "for the recall and BLOCKED evidence in OBSERVE, the limits of the tests, "
-                       "source credit, release closure and shared lease holders."),
-        ],
-    },
 }
 
 

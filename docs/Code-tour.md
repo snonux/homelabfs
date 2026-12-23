@@ -14,8 +14,8 @@ approvals are in [Test automation](Test-automation.md).
 >   session carrier, authenticated formation (z45), asynchronous delivery (R21,
 >   `internal/normalnode/delivery.go` uses `internal/replication/delivery`, so
 >   R14 is wired there) and readiness gating (R22). None of it has run on the lab.
-> - The retained-9p bridge packages and `tools/integration/linux9p` are frozen
->   since 2026-12-17; the guest path is now [local NFS](NFS-guest-path.md). The
+> - Task `d55` removed the retained-9p bridge packages and the guest kernel
+>   series (tag `last-9p`); the guest path is now [local NFS](NFS-guest-path.md). The
 >   NFS front end is `internal/nfsfront`; the daemon serves it with the
 >   off-by-default `nfs-serve` command ([NFS5](NFS5-result.md)).
 > - Approval: Paul's standing approval of 2026-12-13 ([AGENTS.md](../AGENTS.md))
@@ -48,11 +48,8 @@ ordering with the `internal/normalpublic` wire codec; none of them grant
 serving authority. `internal/replication/delivery` derives async delivery
 obligations and lag from durable evidence (R14, pure, not wired into serving);
 `internal/recovery` is a reserved package boundary. The distributed
-replication, commit, fencing and failover protocol is not implemented. The host side of the retained-9p guest bridge
-lives in `internal/guestbridge`, `internal/viewcontrol`, `internal/controlledruntime`,
-`internal/logicalview` and `internal/retained9plab`; the guest
-side is the five-patch Linux 6.1.190 series under
-[tools/integration/linux9p](../tools/integration/linux9p).
+replication, commit, fencing and failover protocol is not implemented. `internal/logicalview`
+holds the bounded committed [owner RAM views](spec/Logical-views.md).
 `internal/nodemount` (Linux only, [CSI](spec/CSI.md)) mounts, checks and unmounts
 the guest's NFS mounts; `internal/csirecord` keeps the host's stage records and
 claims, and `internal/csihostapi` is the host's mTLS publication API over a
