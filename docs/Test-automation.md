@@ -181,8 +181,10 @@ change gets a quick set, and the full suite runs once per ten merges:
   is fixed or reverted, nothing else merges into the packages concerned. A failure is
   never explained as "timing" without a repeat on a quiet machine.
 - **No test is deleted or weakened** by this rule; it changes only when a test runs.
-- **Until the quick set exists as a script on `main`,** run the plain tests of the
-  changed packages and their direct importers instead.
+- **The quick set is `tools/quickset.py [BASE]`** (default `origin/main`), on a
+  committed worktree. Packages that take minutes by themselves are listed in it as
+  `SLOW`: of those only the tests that the change adds or edits run. Its `NOTE`
+  lines (code without a test, a removed test) are for the reviewer.
 - While writing, anchor the names, because `-run TestFoo` also runs `TestFooBar`:
   `go test -race -run '^TestFoo$' <package>`, for a subtest `-run '^TestParent$/^Sub$'`.
 - A full run has no `-run` filter (splitting a package into parts
