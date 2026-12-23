@@ -15,7 +15,8 @@ import (
 )
 
 // Catalog provides one consistent committed metadata observation. Both backing
-// replay and the owner RAM planner use this same redo validation seam.
+// replay and the owner RAM planner use this same redo validation seam. The
+// caller owns the References of an object from Stat and edits them in place.
 type Catalog interface {
 	Stat(context.Context, fsapi.ObjectID) (storage.Object, error)
 	Lookup(context.Context, fsapi.ObjectID, string) (storage.Entry, error)

@@ -164,13 +164,11 @@ replace them. The loop pins them there itself, as RECOVERY
   book saves them after the append and keeps a failed save in memory only, so
   the stream may hold the only durable copy.
 
-A checkpoint is written only when its copy advances, so a quiet foreign stream,
-or one whose origin left S, holds the journal from its last checkpoint on. That
-never deletes too much, but the journal then fills up to its instance bound and
-**new work stops** (`segment.ErrNoRoom`) although everything is archived and
-delivered. It does not free itself: the checkpoint that would move the pin
-cannot be appended either. One writing node beside idle ones is enough. Task qb5
-("Not done" 10) must solve this **before a daemon gets a lease holder**.
+A quiet foreign stream, or one whose origin left S, would hold the journal from
+its last checkpoint on, until appends stop. So the receiver writes such a
+checkpoint again near the tail
+([rules](Checkpoints-W3-cleanup.md#room-for-receiver-checkpoints)). Policy
+frames still hold it; see "Not done" 10.
 
 ## Files a trim writes
 
@@ -338,27 +336,28 @@ the remnant's seal counted before a roll, and `Sender.derive` split in two
 
 1. Checkpoint producer. The archive with `VerifyArchive`, the baseline artifact
    and capture and publication at A exist, off by default:
-   [Checkpoints-W3-producer](Checkpoints-W3-producer.md). Missing are the survey
-   with a real `RetentionLeaser`, and the way of a checkpoint to the other
-   creators (item 3's transport); see "Not done" there, also for the limits on
-   the snapshot barrier's pins.
+   [Checkpoints-W3-producer](Checkpoints-W3-producer.md), and so does a
+   `RetentionLeaser` for A's own stream ("The survey" there). Missing are real
+   sources for some categories, without which it releases nothing; see "Not
+   done" there, also for the limits on the snapshot barrier's pins.
 2. Done, except for the lease holder (task gb5): the `replication-serve`
-   [wiring](Checkpoints-W3-daemon-wiring.md), with what it still refuses and its
-   limits.
+   [wiring](Checkpoints-W3-daemon-wiring.md), with what must come before a lease
+   holder and its limits.
 3. Resync: a StageRequest/StageChunk transport,
    the `AdvanceResync` driver and the `ReplicaPolicy` chain with its floors.
 4. `fsservice` bootstrap from an installed baseline plus suffix.
 5. A replica floor in the v1 local trim (`internal/fsservice/trim.go`).
-6. Retiring superseded stages and the spool files of resync installs. Old
-   reclaim intents and a trim's own spool files are done:
-   [W3 cleanup](Checkpoints-W3-cleanup.md).
-7. Anchor compaction: after 4096 releases a stream is never trimmed again.
-   `InstallResync` now checks its bounds before it writes (W3 cleanup).
-8. Room for receiver checkpoints when several own streams are full at once.
-   Room for the release frame is done (W3 cleanup).
+6. Retiring superseded stages, old reclaim intents and spool files: done
+   ([W3 cleanup](Checkpoints-W3-cleanup.md)), but nothing in the daemon calls
+   the stage part before resync itself is wired.
+7. Anchor compaction: done ([rules](Checkpoints-W3-cleanup.md#anchor-compaction)).
+   `InstallResync` checks its bounds before it writes (W3 cleanup).
+8. Done: room for the release frame, and for receiver checkpoints when several
+   own streams are full at once (W3 cleanup).
 9. Done: a `Receiver` on a trimmed own stream (W3 cleanup).
-10. **Required before a lease holder (task qb5).** Letting own-stream evidence go: a
-    receiver that writes a quiet stream's checkpoint again near the tail, and a
-    checkpoint that names the latest `ReplicaPolicy` frames. Until then
-    "Own-stream evidence" keeps them, and a quiet stream ends in
-    `segment.ErrNoRoom`: a receiver checkpoint is new work for the reserve.
+10. A checkpoint that names the latest `ReplicaPolicy` frames. Until then
+    "Own-stream evidence" keeps them all. Quiet streams' checkpoints are done
+    (W3 cleanup).
+11. **Required before retention is turned on (task hc5):** N9, N10 and N12 of
+    [W3 cleanup](Checkpoints-W3-cleanup.md). Beside the snapshot barrier also
+    room for the end of a set ("Not done" 9 there).

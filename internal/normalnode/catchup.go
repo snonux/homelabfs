@@ -35,12 +35,14 @@ const defaultCatchUpPass = 10 * time.Second
 
 // CatchUpOptions configures StartCatchUp. Dial opens a bulk connection to a
 // node. Interval spaces the checkpoints, their PROGRESS and the delivery
-// passes (zero: one second). Report gets what goes wrong and must not block.
+// passes (zero: one second). Report gets the failures of a few fixed operations,
+// each with the peer it is about (zero: none), and nil once such an operation
+// succeeds; it must not block.
 // Retention, nil by default, also trims the streams.
 type CatchUpOptions struct {
 	Dial      BulkDialer
 	Interval  time.Duration
-	Report    func(what string, err error)
+	Report    func(op string, peer record.UUID, err error)
 	Retention *CatchUpRetention
 }
 
@@ -68,6 +70,9 @@ type CatchUp struct {
 	trimMu   sync.Mutex // guards the two below
 	trims    map[record.OriginStream]*RetentionObservation
 	stopped  error // the failure of an own stream that ended the trims
+
+	peersMu  sync.Mutex     // guards reserved; orders the reads of the authority in syncPeers
+	reserved *SharedJournal // the latest own stream with a reserve, or nil
 }
 
 // catchUpRound is what one install runs.
@@ -132,6 +137,9 @@ func newCatchUp(repl *Replication, carrier *SessionCarrier, o CatchUpOptions) (*
 	c := &CatchUp{o: o, self: repl.local, repl: repl, roles: repl.roles.cfg, journals: journals, done: make(chan struct{}), trims: map[record.OriginStream]*RetentionObservation{}}
 	c.transport = newCatchUpTransport(carrier, o.Dial, c.ingest, o.Report)
 	repl.joinMesh()
+	if o.Retention != nil {
+		repl.onInstalled(c.syncPeers)
+	}
 	return c, nil
 }
 
@@ -175,7 +183,7 @@ func (c *CatchUp) step(ctx context.Context) {
 	a, _, generation, ok := c.repl.installedAt()
 	if r := c.current(); r != nil && (!ok || r.generation != generation) {
 		if err := c.end(); err != nil {
-			c.o.Report("end of a catch-up round", err)
+			c.o.Report("end of a catch-up round", record.UUID{}, err)
 		}
 	}
 	// Outside S, or once a promise closed the authority, this node appends
@@ -184,8 +192,9 @@ func (c *CatchUp) step(ctx context.Context) {
 		return
 	}
 	if c.current() == nil {
-		if err := c.begin(ctx, a, generation); err != nil {
-			c.o.Report("catch-up", err)
+		err := c.begin(ctx, a, generation)
+		c.o.Report("catch-up", record.UUID{}, err)
+		if err != nil {
 			return
 		}
 	}
@@ -197,12 +206,10 @@ func (c *CatchUp) step(ctx context.Context) {
 	if r.receiver == nil {
 		return
 	}
-	if err := r.flush(ctx); err != nil {
-		c.o.Report("receiver checkpoints", err)
-	}
-	checkpoints, err := r.receiver.Checkpoints()
-	if err != nil {
-		c.o.Report("receiver checkpoints", err)
+	err := r.flush(ctx)
+	checkpoints, cerr := r.receiver.Checkpoints()
+	c.o.Report("receiver checkpoints", record.UUID{}, errors.Join(err, cerr))
+	if cerr != nil {
 		return
 	}
 	c.transport.roomAgain(func(s record.OriginStream) bool { return r.receiver.Status(s).State != receiver.StateCapped })
@@ -226,7 +233,7 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 		return err
 	}
 	if r.earlier, r.unknown = c.journals.Earlier(ctx, a, c.self.Node, c.roles.Journal); r.unknown != nil {
-		c.o.Report("earlier journals", r.unknown)
+		c.o.Report("earlier journals", record.UUID{}, r.unknown)
 	}
 	if slices.Contains(r.volume.Replicas, c.self.Node) {
 		if err = c.openReceiver(ctx, a, r); err != nil {
@@ -241,9 +248,9 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 		return err
 	}
 	if c.o.Retention != nil {
-		if err := c.startTrims(ctx, r); err != nil {
+		if err := c.startTrims(ctx, a, r); err != nil {
 			r.refused = err // the round runs without it
-			c.o.Report("retention", err)
+			c.o.Report("retention", record.UUID{}, err)
 		}
 	}
 	c.mu.Lock()
@@ -266,8 +273,12 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 	if err != nil {
 		return err
 	}
+	var lost error // all in one report: the log shows only a few of an operation
 	for _, l := range rcv.Lost() {
-		c.o.Report("copy lost frames", fmt.Errorf("normalnode: the copy of node %s's journal %s ends at %d, but this node confirmed %d", l.Stream.Origin, l.Stream.Journal, l.Through, l.Confirmed))
+		lost = errors.Join(lost, fmt.Errorf("normalnode: the copy of node %s's journal %s ends at %d, but this node confirmed %d", l.Stream.Origin, l.Stream.Journal, l.Through, l.Confirmed))
+	}
+	if lost != nil {
+		c.o.Report("copy lost frames", record.UUID{}, lost)
 	}
 	r.receiver = rcv
 	return nil

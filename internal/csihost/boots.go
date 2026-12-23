@@ -32,9 +32,10 @@ const (
 
 // Boots remembers guest boots over a restart of the daemon (task xb5). What it holds
 // was true when it was written and stays true, because a launch has its name, with its
-// VM's, for good. That the VM is the guest's is the operator's word (guest_vm); a tie
-// to another VM than the one named now is not used (Launches.Mine). So a file that is
-// lost or older only knows less, and an unknown boot blocks.
+// VM's, for good. A tie is written only after the proof that this process was the NFS
+// client then (Launches.Client). A tie to another VM than the one that guest_vm names now
+// is not used (Launches.Mine). So a file that is lost or older only knows less, and an
+// unknown boot blocks.
 // Only the Backend's step uses it.
 type Boots struct {
 	fs    vfs.FS

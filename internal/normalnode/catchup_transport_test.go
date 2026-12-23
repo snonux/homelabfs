@@ -64,10 +64,13 @@ func newCatchUpNet(t *testing.T, seed uint64) *catchUpNet {
 	for m := range n.tr {
 		n.tr[m] = newCatchUpTransport(n.carriers[m], func(ctx context.Context, peer fsapi.UUID) (*transport.Conn, error) {
 			return n.bulk(ctx, m, peer)
-		}, n.ingest, func(what string, err error) {
+		}, n.ingest, func(op string, _ record.UUID, err error) {
+			if err == nil {
+				return
+			}
 			n.mu.Lock()
 			defer n.mu.Unlock()
-			n.reports = append(n.reports, what+": "+err.Error())
+			n.reports = append(n.reports, op+": "+err.Error())
 		})
 		t.Cleanup(n.tr[m].close)
 	}

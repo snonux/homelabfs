@@ -382,11 +382,11 @@ nfs11-budget, nfs-cost, nfs5-daemon, nfs6-profile; any new one too) sources `too
    `nfs-serve --refuse-all` for a hung daemon; task 865, [NFS7 window
    plan](lab/NFS7-window-plan.md) section 5).
 
-The one Go test that mounts NFS, `TestRealNFSMount` in `internal/nodemount`
-(task ua5), keeps the same three rules itself: `unshare --mount`, `/var/tmp`, and
-a watchdog (60 s) that stops its own server; its mount is soft. It is skipped
-unless run as root with `HFS_NODEMOUNT_NFS=1`. `HFS_NODEMOUNT_HARD=1` uses the
-library's hard options and is only for a disposable VM.
+The Go tests that mount NFS keep the same three rules themselves: `unshare --mount`, `/var/tmp`, a
+watchdog (60 s) that stops their own servers. Mounts are soft; `…_HARD=1` is only for a disposable VM.
+Without root and their variable they are skipped. `TestRealNFSMount` in `internal/nodemount` (task ua5)
+wants `HFS_NODEMOUNT_NFS=1`. The CSI cases K01–K05 (task xa5, `internal/csiintegration`) have a script:
+`tools/integration/csi-nfs.sh build DIR`, then as root `… run DIR`; `DIR/result.txt` says PASS, FAIL or SKIP by name.
 
 The normal unmount is still the first try; a forced lazy unmount stays a
 failed step. Why: on 2026-12-17 a hung soft loopback mount under
@@ -447,6 +447,10 @@ Extra: EIO within 5 s of `SIGUSR1`. A short `HFS_NFS_WATCHDOG` (such as 20)
 is allowed; `HFS_NFS7R_DEADLINE` (default 90 min) bounds the whole run, and
 mount state is read only from `/proc/self/mountinfo`. One PASS/FAIL line per step, `RESULT`, and `summary.json` in
 the run directory; tests in `test_nfs7_rehearse.py`.
+
+The NFS guest gate (tb5): `test_guestgate_eval.py`, `_client.py`, `_runner.py` and
+`_rehearse.py` test evaluator, workloads, driver and rehearsal offline;
+`sudo tools/lab/guestgate-rehearse.sh` is its rehearsal ([run sheet](lab/Guest-gate-run.md)).
 
 `tools/lab/nfs-cost.sh` (task 065) measures the user-visible write and read
 cost over a guarded mount; results in [Performance](Performance.md#user-visible-cost-on-main-task-065-2026-12-17).

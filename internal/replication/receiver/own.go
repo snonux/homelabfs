@@ -41,7 +41,7 @@ func (r *Receiver) scanOwn(ctx context.Context) error {
 		}
 		r.ckFrames++
 		r.ckBytes += int64(len(data))
-		r.noteCheckpoint(data)
+		r.noteCheckpoint(data, ref.Sequence)
 	}
 }
 
@@ -68,13 +68,23 @@ func instanceOf(instances []segment.OriginInstance, sequence uint64) int {
 }
 
 // noteCheckpoint records one own-stream checkpoint as the latest evidence for
-// its foreign stream when it passes the shape check and the stream is in v.
-func (r *Receiver) noteCheckpoint(data []byte) {
+// its foreign stream when it passes the shape check and the stream is in v,
+// also when its origin has left S.
+func (r *Receiver) noteCheckpoint(data []byte, seq uint64) {
 	s, info := r.checkpointIn(data)
 	if info == nil {
 		return
 	}
-	c := r.state(s)
+	info.seq = seq
+	var c *copyState
+	switch {
+	case r.authorize(r.cfg.Self.Node, s) == nil:
+		c = r.state(s)
+	case r.hasLeft(s):
+		c = r.departedState(s)
+	default:
+		return
+	}
 	if c.ck != nil && c.ck.launch == info.launch && info.through < c.ck.through {
 		// Durable is monotone per launch: a decreasing frame is no evidence.
 		return
@@ -82,15 +92,15 @@ func (r *Receiver) noteCheckpoint(data []byte) {
 	c.ck = info
 }
 
-// checkpointIn decodes a checkpoint that a launch of this node wrote for a
-// foreign stream of v, or returns nil.
+// checkpointIn decodes a checkpoint that a launch of this node wrote, or
+// returns nil. The caller checks the stream and knows the position.
 func (r *Receiver) checkpointIn(data []byte) (record.OriginStream, *checkpointInfo) {
 	rec, err := record.DecodeNormal(data)
 	if err != nil || rec.Creator.Node != r.cfg.Self.Node {
 		return record.OriginStream{}, nil
 	}
 	f, err := ValidateCheckpoint(rec)
-	if err != nil || r.authorize(r.cfg.Self.Node, f.Stream) != nil {
+	if err != nil {
 		return record.OriginStream{}, nil
 	}
 	info := &checkpointInfo{data: bytes.Clone(data), through: f.Durable, launch: rec.Creator}
@@ -102,7 +112,10 @@ func (r *Receiver) checkpointIn(data []byte) (record.OriginStream, *checkpointIn
 
 // Flush writes every pending checkpoint whose interval has elapsed. A
 // checkpoint over the per-instance budget is refused, writes nothing and stays
-// pending as CHECKPOINT_BLOCKED; ingest continues meanwhile.
+// pending as CHECKPOINT_BLOCKED; ingest continues meanwhile. On an own stream
+// that is trimmed (OriginSource.ReserveRelease) it also writes a checkpoint
+// again that would hold back the trim, and while that stream is full it writes
+// only what a trim waits for (keep.go).
 func (r *Receiver) Flush(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -110,16 +123,23 @@ func (r *Receiver) Flush(ctx context.Context) error {
 		return err
 	}
 	now := r.cfg.Now()
-	for _, c := range r.sorted() {
+	for _, c := range r.sorted(r.departedBehind(ctx)...) {
 		// A gated copy writes nothing until its install is published. The
 		// exact-Last guard is belt-and-braces: a RESYNC copy whose base ref is
 		// unknown (the pointer's cut lies above the base) and that has no
 		// checkpoint yet has no exact Last to name.
-		due := (c.pending || c.zeroDue) && !c.lostLaunch && !c.gated && c.src != nil && c.err == nil && (c.through == 0 || c.last.Sequence == c.through)
+		room := r.cfg.Own.Reserve()
+		behind := r.behind(c, room)
+		due := (c.pending || c.zeroDue || behind) && !c.lostLaunch && !c.gated && c.src != nil && c.err == nil && (c.through == 0 || c.last.Sequence == c.through)
 		if !due || (!c.lastWrite.IsZero() && now.Sub(c.lastWrite) < r.cfg.Interval) {
 			continue
 		}
-		if err := r.writeCheckpoint(ctx, c); err != nil {
+		needed := trimmed(room) && (behind || c.awaited(r.cfg.Self))
+		if room.Full && !needed {
+			c.blocked = true
+			continue
+		}
+		if err := r.writeCheckpoint(ctx, c, needed); err != nil {
 			return err
 		}
 		if !c.blocked {
@@ -129,9 +149,10 @@ func (r *Receiver) Flush(ctx context.Context) error {
 	return nil
 }
 
-// sorted needs r.mu held.
-func (r *Receiver) sorted() []*copyState {
-	streams := make([]*copyState, 0, len(r.streams))
+// sorted returns the state of every stream and of others, in a stable order. It
+// needs r.mu held.
+func (r *Receiver) sorted(others ...*copyState) []*copyState {
+	streams := append(make([]*copyState, 0, len(r.streams)+len(others)), others...)
 	for _, c := range r.streams {
 		streams = append(streams, c)
 	}
@@ -151,7 +172,10 @@ func streamKey(s record.OriginStream) []byte {
 // the stream with OriginOpen first if r has never written it. The copy frames
 // through c.through are already synced (OriginSource syncs before Append
 // returns), and Own.Append syncs the checkpoint before it becomes the reply.
-func (r *Receiver) writeCheckpoint(ctx context.Context, c *copyState) error {
+// One that a trim needs is not held to the budget: a node that writes nothing
+// else never begins an instance with a fresh one, and would block every other
+// node's trims for good.
+func (r *Receiver) writeCheckpoint(ctx context.Context, c *copyState, needed bool) error {
 	if r.ownNext == 1 {
 		if err := r.openOwn(ctx); err != nil {
 			return err
@@ -161,11 +185,15 @@ func (r *Receiver) writeCheckpoint(ctx context.Context, c *copyState) error {
 	if err != nil {
 		return err
 	}
-	if !r.budgetAllows(int64(len(data))) {
+	if !needed && !r.budgetAllows(int64(len(data))) {
 		c.blocked = true
 		return nil
 	}
 	if _, err := r.cfg.Own.Append(ctx, data); err != nil {
+		if trimmed(r.cfg.Own.Reserve()) && errors.Is(err, segment.ErrNoRoom) {
+			c.blocked = true // nothing written; a trim makes room
+			return nil
+		}
 		return err
 	}
 	if err := r.scanOwn(ctx); err != nil {

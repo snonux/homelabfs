@@ -15,7 +15,9 @@ import (
 // may have let those frames go because r confirmed them.
 //
 // The streams have no order, so of several checkpoints the highest counts: a
-// copy that never got back what it lost is LOST again after every Open.
+// copy that never got back what it lost is LOST again after every Open. One of
+// an origin that left S is passed over: its copy is not open, and the earlier
+// stream keeps the checkpoint for the Open after the origin's return.
 func (r *Receiver) scanEarlier(ctx context.Context) error {
 	found := map[record.OriginStream]*checkpointInfo{}
 	for _, src := range r.cfg.Earlier {
@@ -48,7 +50,10 @@ func (r *Receiver) scanEarlierStream(ctx context.Context, src *segment.OriginSou
 			continue
 		}
 		s, info := r.checkpointIn(data)
-		if old := found[s]; info != nil && (old == nil || info.through > old.through) {
+		if info == nil || r.authorize(r.cfg.Self.Node, s) != nil {
+			continue
+		}
+		if old := found[s]; old == nil || info.through > old.through {
 			// Never of this launch, whatever the frame says: a creator gets only
 			// checkpoints of the present own stream, so the next Flush must
 			// write one there.

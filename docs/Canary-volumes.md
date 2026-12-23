@@ -19,7 +19,8 @@
 > zq3 are frozen; zq3 is superseded, not passed (best run r40). Text marked
 > *Historical (9p)* describes the frozen path and stays as record. The NFS front
 > end passed its first [lab window](lab/results/20261223-nfs7-r8/README.md); the guest
-> gate has not run. The CSI driver is a library that no command starts, and its host API
+> gate has not run. The CSI driver's command, `homelabfs-csi`, is
+> [not in use](spec/CSI-deployment.md#state-of-the-command), and its host API
 > is off by default ([`nfs_csi`](spec/Configuration.md#nfs-csi)). RO and subtree exports
 > exist in the front end, but no configuration key turns them on. Publication follows the
 > [CSI spec](spec/CSI.md) (task `za5`).

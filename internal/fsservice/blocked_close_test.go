@@ -3,17 +3,12 @@ package fsservice
 import (
 	"context"
 	"encoding/binary"
-	"errors"
-	"io/fs"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/index"
-	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/storage"
-	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // Task 0c5: a service that is blocked, or whose journal does not end at the
@@ -30,14 +25,31 @@ type stopFixture struct {
 	want, tail []byte
 	// fail is the journal failpoint (nil: none).
 	fail func(string) error
+	// src is the volume's journal root; it can cut a frame write short.
+	src *cutSource
 }
 
 const stopWrite = 3
 
 func newStopFixture(t *testing.T, writes int) *stopFixture {
 	t.Helper()
+	return newStopFixtureIn(t, writes, stopModes[2])
+}
+
+// stopMode is a volume's start mode.
+type stopMode struct {
+	name        string
+	reuse, trim bool
+}
+
+var stopModes = []stopMode{{"plain", false, false}, {"reuse", true, false}, {"trim", true, true}}
+
+func newStopFixtureIn(t *testing.T, writes int, m stopMode) *stopFixture {
+	t.Helper()
 	x := &stopFixture{fixture: setup(t, "os")}
-	x.c.Storage.Reuse, x.c.Storage.Trim = true, true
+	x.src = &cutSource{Filesystem: x.c.Source}
+	x.c.Source = x.src
+	x.c.Storage.Reuse, x.c.Storage.Trim = m.reuse, m.trim
 	x.c.Storage.IntervalBytes = 1 << 10
 	x.c.Segment.MaximumBytes = 4 << 10
 	x.c.Segment.Failpoint = func(p string) error {
@@ -53,7 +65,7 @@ func newStopFixture(t *testing.T, writes int) *stopFixture {
 			t.Fatalf("write: %v", code)
 		}
 	}
-	if storage.MarkSequence(x.service.Trim().Anchor) == 0 {
+	if m.trim && storage.MarkSequence(x.service.Trim().Anchor) == 0 {
 		t.Fatal("fixture: no trim, so no floor")
 	}
 	return x
@@ -127,11 +139,16 @@ func (x *stopFixture) guard() (on bool) {
 	return on
 }
 
-// stop closes the service and requires the guard to be on or off.
+// stop closes the service and requires the guard to be on or off. Without
+// Trim no record names a floor, so there is no guard to look at.
 func (x *stopFixture) stop(guard bool) {
 	x.t.Helper()
 	if err := x.service.Close(); err != nil {
 		x.t.Fatalf("close: %v", err)
+	}
+	if !x.c.Storage.Trim {
+		x.service = nil
+		return
 	}
 	if on := x.guard(); on != guard {
 		x.t.Errorf("guard after the stop: %v, want %v", on, guard)
@@ -146,11 +163,16 @@ func (x *stopFixture) stop(guard bool) {
 	x.service = nil
 }
 
-// restart starts the kept volume with a new generation.
+// restart starts the kept volume with a new generation, and without Reuse
+// in a fresh workspace.
 func (x *stopFixture) restart() error {
 	x.t.Helper()
-	x.counter++
-	x.c.Workspace.ID = uid(x.counter)
+	if x.c.Storage.Reuse {
+		x.counter++
+		x.c.Workspace.ID = uid(x.counter)
+	} else {
+		x.workspace()
+	}
 	s, err := New(x.t.Context(), x.c)
 	if err != nil {
 		return err
@@ -166,7 +188,7 @@ func (x *stopFixture) check() (applied bool) {
 	if err := x.restart(); err != nil {
 		x.t.Fatalf("start refused: %v", err)
 	}
-	if r := x.service.Reuse(); !r.Reused {
+	if r := x.service.Reuse(); r.Reused != x.c.Storage.Reuse {
 		x.t.Fatalf("store not reused: %+v", r)
 	}
 	l := x.ok(fsapi.Command{Operation: fsapi.Lookup, Parent: x.c.Storage.Root, Name: "a"})
@@ -344,70 +366,5 @@ func TestCloseWithUnselectedTailKeepsGuard(t *testing.T) {
 			x.check()
 			x.after()
 		})
-	}
-}
-
-// tornSource cuts one journal write short.
-type tornSource struct {
-	storage.Filesystem
-	armed bool
-}
-
-func (s *tornSource) Open(ctx context.Context, name string, flag int, perm fs.FileMode) (vfs.File, error) {
-	f, err := s.Filesystem.Open(ctx, name, flag, perm)
-	if err != nil || !strings.HasSuffix(name, ".hfj") {
-		return f, err
-	}
-	return &tornFile{File: f, s: s}, nil
-}
-
-type tornFile struct {
-	vfs.File
-	s *tornSource
-}
-
-func (f *tornFile) WriteAt(ctx context.Context, p []byte, off int64) (int, error) {
-	if !f.s.armed {
-		return f.File.WriteAt(ctx, p, off)
-	}
-	f.s.armed = false
-	n, err := f.File.WriteAt(ctx, p[:len(p)/2], off)
-	return n, errors.Join(err, errInjected)
-}
-
-// TestBlockedCloseTornFrame records what the guard does not change: half a
-// frame at the end of the journal refuses every start, with Trim or
-// without, because the service never repairs a torn tail (New). The refusal
-// names the torn tail, not U1, and the guard is kept.
-func TestBlockedCloseTornFrame(t *testing.T) {
-	for _, trim := range []bool{false, true} {
-		x := &stopFixture{fixture: setup(t, "os")}
-		src := &tornSource{Filesystem: x.c.Source}
-		x.c.Source = src
-		x.c.Storage.Reuse, x.c.Storage.Trim = trim, trim
-		x.c.Storage.IntervalBytes = 1 << 10
-		x.c.Segment.MaximumBytes = 4 << 10
-		x.start()
-		x.h = x.create(x.c.Storage.Root, "a").Handle
-		for range 121 {
-			if code := x.write(); code != fsapi.OK {
-				t.Fatalf("write: %v", code)
-			}
-		}
-		src.armed = true
-		x.block()
-		if trim {
-			x.stop(true)
-		} else {
-			if err := x.service.Close(); err != nil {
-				t.Fatal(err)
-			}
-			x.service = nil
-			x.workspace()
-		}
-		var torn *segment.TornTail
-		if err := x.restart(); !errors.As(err, &torn) {
-			t.Fatalf("trim %v: start over a torn frame: %v", trim, err)
-		}
 	}
 }

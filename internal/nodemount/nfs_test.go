@@ -175,15 +175,11 @@ func (r *nfsRun) open() {
 			r.t.Fatal(err)
 		}
 	}
-	sys := hostSystem()
-	sys.placement = func() error { return nil } // the private namespace is the point here
-	m, err := open(Config{StateDir: r.path("state"), Server: netip.MustParseAddr("127.0.0.1"), Export: &r.export,
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}, sys, nil)
+	defer PrivateNamespaceForTest(os.Getenv("HFS_NODEMOUNT_HARD") != "1")()
+	m, err := Open(Config{StateDir: r.path("state"), Server: netip.MustParseAddr("127.0.0.1"), Export: &r.export,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		r.t.Fatal(err)
-	}
-	if os.Getenv("HFS_NODEMOUNT_HARD") != "1" {
-		m.opts = []string{"vers=3", "proto=tcp", "mountproto=tcp", "nolock", "soft", "timeo=30", "retrans=2", "actimeo=1", "lookupcache=positive"}
 	}
 	r.m = m
 }

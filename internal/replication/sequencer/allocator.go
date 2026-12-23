@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -60,7 +61,7 @@ type StreamAllocator struct {
 	next   uint64
 	last   func() uint64 // the source's own next position, or nil
 	source Source
-	gated  error
+	gated  atomic.Pointer[error] // set once, under mu; Admits reads it without
 }
 
 // NewStreamAllocator binds A's stream whose next free position is next.
@@ -92,9 +93,13 @@ func NewSharedStreamAllocator(stream record.OriginStream, next func() uint64, so
 func (s *StreamAllocator) Stream() record.OriginStream { return s.stream }
 
 // Admits returns segment.ErrNoRoom when the source would refuse frame before
-// writing it. It takes no lock, so an encoder that Place runs may call it. A
-// source that cannot tell admits every frame.
+// writing it, and the gate's error once the stream is gated, full or not: no
+// trim helps then. It takes no lock, so an encoder that Place runs may call
+// it. A source that cannot tell admits every frame.
 func (s *StreamAllocator) Admits(frame []byte) error {
+	if gated := s.gated.Load(); gated != nil {
+		return *gated
+	}
 	if a, ok := s.source.(Admitter); ok {
 		return a.Admits(frame)
 	}
@@ -143,8 +148,8 @@ func (s *StreamAllocator) Append(ctx context.Context, frame []byte) (record.Norm
 func (s *StreamAllocator) Place(ctx context.Context, encode func(position uint64) ([]byte, error)) (record.NormalRef, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.gated != nil {
-		return record.NormalRef{}, s.gated
+	if gated := s.gated.Load(); gated != nil {
+		return record.NormalRef{}, *gated
 	}
 	frame, err := encode(s.position())
 	if err != nil {
@@ -155,8 +160,8 @@ func (s *StreamAllocator) Place(ctx context.Context, encode func(position uint64
 
 // place checks and syncs one frame at the next position; s.mu is held.
 func (s *StreamAllocator) place(ctx context.Context, want *record.NormalRef, frame []byte) (record.NormalRef, error) {
-	if s.gated != nil {
-		return record.NormalRef{}, s.gated
+	if gated := s.gated.Load(); gated != nil {
+		return record.NormalRef{}, *gated
 	}
 	ref, err := record.NormalReference(frame)
 	s.position()
@@ -179,8 +184,9 @@ func (s *StreamAllocator) place(ctx context.Context, want *record.NormalRef, fra
 		return record.NormalRef{}, fmt.Errorf("%s: position %d: %w", errPrefix, s.next, err)
 	}
 	if err != nil {
-		s.gated = fmt.Errorf("%w: uncertain sync at position %d: %v", ErrStreamGated, s.next, err)
-		return record.NormalRef{}, s.gated
+		err = fmt.Errorf("%w: uncertain sync at position %d: %v", ErrStreamGated, s.next, err)
+		s.gated.Store(&err)
+		return record.NormalRef{}, err
 	}
 	s.next++
 	return ref, nil

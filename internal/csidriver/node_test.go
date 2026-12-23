@@ -3,6 +3,7 @@
 package csidriver
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -148,6 +149,46 @@ func TestNodeStageNotReady(t *testing.T) {
 	r.want(r.stage(viewA), codes.Unavailable, "recovering")
 	if r.guest.Made != 1 || !r.guest.Mounted[r.staging(viewA)] {
 		t.Fatal("a mount changed while the host was not ready")
+	}
+}
+
+// quietHost refuses each Stage while it has no proof that the guest is the NFS client.
+type quietHost struct {
+	Host
+	refuse bool
+	asked  int
+}
+
+func (h *quietHost) Stage(ctx context.Context, q csirecord.StageRequest) (csihostapi.StageResult, error) {
+	h.asked++
+	if h.refuse {
+		return csihostapi.StageResult{}, &csihostapi.Error{Code: csihostapi.CodeUnavailable, Reason: "guest-not-client"}
+	}
+	return h.Host.Stage(ctx, q)
+}
+
+// TestNodeStageAsksAgain: a guest that the host cannot prove (task cc5) gets UNAVAILABLE,
+// which kubelet repeats, and mounts nothing. Every repeated call asks the host again, so
+// it sends the frames that the proof needs, also for a stage that is mounted.
+func TestNodeStageAsksAgain(t *testing.T) {
+	r := newRig(t)
+	h := &quietHost{Host: r.host, refuse: true}
+	r.node.c.Host = h
+	for range 3 {
+		r.want(r.stage(viewA), codes.Unavailable, "guest-not-client")
+	}
+	if h.asked != 3 || r.guest.Made != 0 {
+		t.Fatalf("asked %d times, %d mounts", h.asked, r.guest.Made)
+	}
+	h.refuse = false
+	r.ok(r.stage(viewA), r.stage(viewA))
+	if h.asked != 5 || r.guest.Made != 1 {
+		t.Fatalf("asked %d times, %d mounts", h.asked, r.guest.Made)
+	}
+	h.refuse = true
+	r.want(r.stage(viewA), codes.Unavailable, "guest-not-client")
+	if !r.guest.Mounted[r.staging(viewA)] {
+		t.Fatal("the refusal took the mount away")
 	}
 }
 
@@ -441,7 +482,7 @@ func TestNodeConflicts(t *testing.T) {
 	r.want(r.unpublish(viewA, "unknown"), codes.FailedPrecondition, "unknown-mount")
 	r.ok(r.publish(viewA, "full"), os.WriteFile(r.target("full")+"/file", nil, 0o600))
 	r.want(r.unpublish(viewA, "full"), codes.Internal, "target-not-removed")
-	r.ok(os.Remove(r.target("full")+"/file"),r.unpublish(viewA, "full"))
+	r.ok(os.Remove(r.target("full")+"/file"), r.unpublish(viewA, "full"))
 	// The mount is gone below a record (K04).
 	delete(r.guest.Mounted, r.staging(viewA))
 	r.want(r.publish(viewA, "pod-3"), codes.FailedPrecondition, "mount-gone")

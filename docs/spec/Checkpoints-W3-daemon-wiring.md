@@ -53,10 +53,10 @@ than 64 nonempty earlier journals is reported. Those that open are delivered;
   A frame of another session, launch or creator ends the connection.
 - **PROGRESS** goes on control: the exact checkpoint frame from the replica's
   own stream, once durable. The trim of a copy needs every replica's, not only
-  the creator's, so it goes to every node that takes it: one whose
-  present lifetime has opened a bulk connection here, on this session or an
-  earlier one. Every node with the key opens one to each replica. A node without the key opens none and would close the session on a
-  PROGRESS (review F2).
+  the creator's, so it goes to every node that takes it: one whose present
+  lifetime has opened a bulk connection here, on this session or an earlier one.
+  Every node with the key opens one to each replica. A node without the key
+  opens none and would close the session on a PROGRESS (review F2).
 - **No frame is acknowledged alone.** A gap ends the bulk connection and the
   creator starts again behind the last checkpoint it knows. Without one it
   starts at frame 1, so frames can arrive twice.
@@ -116,7 +116,16 @@ release frame always goes into the current own stream.
   stream and end, otherwise nothing is unlinked.
 - **An earlier journal that is not known** refuses all trims.
 - `ReserveRelease` starts with the trims, never without them: room that no trim
-  frees would only stop the stream earlier.
+  frees would only stop the stream earlier. It is turned on once per own stream.
+  The peers it holds checkpoint room for follow **every** install at once, also
+  between two rounds; without an installed authority the stream takes no new
+  work.
+- **Superseded anchors** ([compaction](Checkpoints-W3-cleanup.md#anchor-compaction))
+  are unlinked under the own stream's lock, those of a copy also inside the
+  receiver.
+- **A stream whose origin left S** has its checkpoint written again near the tail
+  like that of a quiet one, but only from the present own stream. One in an
+  earlier stream stays there and holds that stream.
 
 ## Observation
 
@@ -161,8 +170,7 @@ Code
    check that name. A copy that is full before the others' are so stays full. With
    the same limits on every node they fill up together.
 7. F2: done, see "Transport".
-8. The merge of ib5 slice 2: the peers follow every install, departed nodes'
-   streams are written again, and `CompactAnchors` runs under the own lock.
+8. Done: the merge of ib5 slice 2, see "Trims".
 9. Denials of A that reach the origin, and room for barrier records (ib5, items 8
    and 9 of the [cleanup](Checkpoints-W3-cleanup.md)).
 10. **hc5**: many journals, the 65th restart, checkpoints used up at the start.
@@ -187,7 +195,8 @@ Proof
    than nine minutes. The own stream then rolls only by the node's own writes. If
    there are none, its copies go on but no checkpoint covers the new frames
    until the next lifetime, so the creators never converge and could trim
-   nothing. No data is lost; the reply shows `checkpoints_blocked`.
+   nothing. No data is lost; the reply shows `checkpoints_blocked`. With trims a
+   checkpoint that a trim waits for is not held to this budget (ib5).
 2. **64 earlier journals.** An earlier journal goes only when it is trimmed, so
    without a lease holder the 65th restart leaves one unknown. The order is by
    UUID, not by age. That journal is then not delivered, and trims are refused
@@ -215,8 +224,9 @@ Proof
 Set the key on every node. A node without it neither takes frames nor sends
 PROGRESS, so the others stay BEHIND, but READY stays: nodes may be restarted one
 by one. A restart needs a new authority, as before. Copies and rolling journals
-need disk space that nothing gives back yet. Turning the key off leaves all files. The copies
-are then not used; a daemon that goes back to no key was not tested.
+need disk space that nothing gives back yet. Turning the key off leaves all
+files. The copies are then not used; a daemon that goes back to no key was not
+tested.
 
 ## Default path
 

@@ -81,7 +81,7 @@ func (r *Receiver) apply(ctx context.Context, c *copyState, ref record.NormalRef
 		c.state, c.err = StateFailed, err
 		return 0, err
 	}
-	c.through, c.last = ref.Sequence, ref
+	c.advance(ref)
 	if c.holeAt != 0 && c.holeAt <= c.through {
 		c.holeAt = 0
 		if c.state == StateHole {
@@ -112,6 +112,14 @@ func (r *Receiver) conflict(ctx context.Context, c *copyState, n uint64, frame [
 	}
 	c.state = StateConflict
 	return Conflict, nil
+}
+
+// advance moves the end of the verified copy to ref.
+func (c *copyState) advance(ref record.NormalRef) {
+	c.through, c.last = ref.Sequence, ref
+	if ref.Kind == record.NormalSourceReleaseKind {
+		c.released = ref.Sequence
+	}
 }
 
 func (c *copyState) checkpointThrough() uint64 {
@@ -187,7 +195,10 @@ func (r *Receiver) Status(s record.OriginStream) Status {
 	defer r.mu.Unlock()
 	c := r.streams[s]
 	if c == nil {
-		return Status{}
+		// A departed one is reported once its copy was looked at.
+		if c = r.departed[s]; c == nil || c.src == nil && c.err == nil {
+			return Status{}
+		}
 	}
 	return Status{State: c.state, Through: c.through, CheckpointThrough: c.checkpointThrough(), HoleAt: c.holeAt, Pending: c.pending || c.zeroDue, Blocked: c.blocked}
 }

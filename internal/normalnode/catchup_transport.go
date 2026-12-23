@@ -48,7 +48,7 @@ type catchUpTransport struct {
 	carrier *SessionCarrier
 	dialer  BulkDialer
 	ingest  ingestFunc
-	report  func(what string, err error)
+	report  func(op string, peer record.UUID, err error)
 	table   *progressTable
 	pushed  map[record.UUID]*pushedSession // of push's goroutine
 
@@ -69,7 +69,7 @@ type catchUpTransport struct {
 
 // newCatchUpTransport takes the carrier's PROGRESS from here on. It must run
 // before the carrier's first session.
-func newCatchUpTransport(carrier *SessionCarrier, dialer BulkDialer, ingest ingestFunc, report func(string, error)) *catchUpTransport {
+func newCatchUpTransport(carrier *SessionCarrier, dialer BulkDialer, ingest ingestFunc, report func(string, record.UUID, error)) *catchUpTransport {
 	t := &catchUpTransport{carrier: carrier, dialer: dialer, ingest: ingest, report: report, table: newProgressTable(),
 		pushed: map[record.UUID]*pushedSession{}, served: map[record.UUID]*bulkReader{}, takes: map[record.UUID]record.Launch{}}
 	t.ctx, t.cancel = context.WithCancel(context.Background())
@@ -191,7 +191,7 @@ func (t *catchUpTransport) serve(conn *transport.Conn) {
 		}
 		t.mu.Unlock()
 		if err != nil {
-			t.report("bulk frames of "+from.String(), err)
+			t.report("bulk frames", from, err)
 		}
 	}()
 }
@@ -288,7 +288,7 @@ func (t *catchUpTransport) read(r *bulkReader, from record.UUID) error {
 			// The creator starts from its first frame until it knows this
 			// replica's checkpoint. What the copy needs comes after these.
 		case err != nil:
-			t.report("copy of journal "+ref.Stream.Journal.String(), err)
+			t.report("copy", from, fmt.Errorf("journal %s: %w", ref.Stream.Journal, err))
 			dropped[ref.Stream] = true
 		case reply.Action == receiver.Hole && full != 0:
 			// Sent before the creator starts again; it comes a second time.
@@ -300,7 +300,7 @@ func (t *catchUpTransport) read(r *bulkReader, from record.UUID) error {
 				t.setFull(r, ref.Stream, 0)
 			}
 		default:
-			t.report("copy of journal "+ref.Stream.Journal.String(), fmt.Errorf("normalnode: frame %d not taken after %d (action %d)", ref.Sequence, reply.Through, reply.Action))
+			t.report("copy", from, fmt.Errorf("journal %s: frame %d not taken after %d (action %d)", ref.Stream.Journal, ref.Sequence, reply.Through, reply.Action))
 			if reply.Action == receiver.Blocked {
 				t.setFull(r, ref.Stream, copyFull)
 			} else {
@@ -331,9 +331,7 @@ func (t *catchUpTransport) push(ctx context.Context, checkpoints []receiver.Chec
 		if s.steady++; s.steady < progressSteady || !t.takesProgress(l.launch) {
 			continue
 		}
-		if err := t.pushOne(ctx, l, s, checkpoints); err != nil {
-			t.report("PROGRESS to "+l.launch.Node.String(), err)
-		}
+		t.report("PROGRESS", l.launch.Node, t.pushOne(ctx, l, s, checkpoints))
 	}
 	t.pushed = current
 }

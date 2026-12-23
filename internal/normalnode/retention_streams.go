@@ -37,18 +37,49 @@ type CatchUpRetention struct {
 
 // startTrims adds the trims to the round r, whose delivery loop runs already.
 // The reserve stays on in the own stream until the daemon ends.
-func (c *CatchUp) startTrims(ctx context.Context, r *catchUpRound) error {
+func (c *CatchUp) startTrims(ctx context.Context, a record.NormalAuthority, r *catchUpRound) error {
 	o := c.o.Retention
 	if err := makeReclaimDirectory(ctx, c.journals.backend); err != nil {
 		return err
 	}
-	if err := r.own.Exclusive(ctx, func() error { return r.own.ReserveRelease(ctx) }); err != nil {
+	if err := c.reserve(ctx, a, r.own); err != nil {
 		return fmt.Errorf("retention needs a stream with more or larger instances: %w", err)
 	}
 	r.trims = &retentionGC{o: RetentionOptions{Stream: r.own.Stream(), Journal: c.roles.Journal, Backend: c.journals.backend, Intents: c.journals.backend, IntentDir: reclaimDirectory,
 		Leases: o.Leases, Exclusive: r.own.Exclusive, WindowFrames: o.WindowFrames, ReleaseTimeout: o.ReleaseTimeout},
 		self: c.self, repl: c.repl, sender: r.delivery.sender, src: r.own.OriginSource, generation: r.generation, checkpoints: c.transport.table.checkpoint, releases: r.release}
 	return nil
+}
+
+// reserve turns the reserve of own on, once in its lifetime: a second time would
+// forget which checkpoints already used the room held for them.
+func (c *CatchUp) reserve(ctx context.Context, a record.NormalAuthority, own *SharedJournal) error {
+	err := own.Exclusive(ctx, func() error {
+		if own.Reserve().Withheld > 0 { // never 0 while it is on
+			return nil
+		}
+		return own.ReserveRelease(ctx, peersOf(a, c.self.Node))
+	})
+	if err != nil {
+		return err
+	}
+	c.peersMu.Lock()
+	c.reserved = own
+	c.peersMu.Unlock()
+	c.syncPeers() // an install may have come since a was read
+	return nil
+}
+
+// syncPeers names the other nodes in S of the installed authority as the peers
+// of the own stream, none installed as unknown, which refuses new work. It runs
+// after every change of the installed authority, also between two rounds, when
+// the roles may append already.
+func (c *CatchUp) syncPeers() {
+	c.peersMu.Lock()
+	defer c.peersMu.Unlock()
+	if c.reserved != nil {
+		c.reserved.ExpectPeers(c.repl.installedPeers())
+	}
 }
 
 func makeReclaimDirectory(ctx context.Context, b segment.Backend) error {
@@ -174,7 +205,7 @@ func (t *gcTrim) runCopy(ctx context.Context, in delivery.Input, p *gcPass) erro
 	if err != nil {
 		return err
 	}
-	t.g.cleanup(ctx, t.stream(), ev.Source)
+	t.cleanup(ctx, ev.Source)
 	if !t.releasable(ev) {
 		return nil // spares a read of the whole copy
 	}

@@ -218,8 +218,12 @@ All fields but `guest_vm` are required:
 - `guest_vm` (optional, FreeBSD on amd64 only): bhyve's name of the VM that is `worker`.
   The daemon then [observes its process](CSI-records.md#the-guests-vm-process-xb5), so
   that a guest reboot frees the old stage. It must run outside a jail and see root's
-  processes. **Refused at the start until task `cc5` is done**: the wrong VM's name would
-  free the stage of a guest that runs, and nothing proves the name.
+  processes, and `nfs_client` must be IPv4 on a bridge of this host. Every `Stage` needs the
+  [proof](CSI-records.md#the-named-vm-is-the-nfs-client-cc5) that this VM is `nfs_client`.
+  It cannot see a duplicate or shared address, proxy ARP, NAT or a clone: the operator
+  [makes sure](CSI-records.md#when-the-named-vm-is-proved-wrongly) that there is none.
+  **Refused at the start** until that proof is released: a wrong VM's name would free the
+  stage of a guest that runs.
 
 Missing or foreign records, bad files or a taken export port refuse the start. An
 unreachable etcd does not: a recorded stage answers `NFS3ERR_JUKEBOX` until its claim

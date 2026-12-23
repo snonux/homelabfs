@@ -138,9 +138,9 @@ func (s *OriginSource) AppendSpooled(ctx context.Context, data []byte, temp stri
 }
 
 // AnchorsFull reports that one more anchor would make the stream unopenable
-// (maxOriginAnchors; anchors are never removed).
+// (OriginLimits.Anchors). CompactAnchors makes room.
 func (s *OriginSource) AnchorsFull() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.anchors) >= s.maxAnchors
+	return s.anchorsFull()
 }

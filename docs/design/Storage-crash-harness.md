@@ -303,6 +303,17 @@ which replaces `TestTrimKillMidRewriteFailsClosed`).
   command with the failed one whole or absent, and the next clean stop must
   drop the guard (default 60 seeds; `HFS_CRASH_SEEDS`; at least half must
   block on a floored record).
+- **Undone journal write (task gc5, `undo_append_test.go`).** A case with
+  `CutFrame` cuts one frame write of the child in half with `ENOSPC` (a
+  MUTATION, COMMIT, SEAL or OPEN) and kills it inside the writer's undo:
+  after the truncate (`segment.undo-truncated`) and after its sync
+  (`segment.undo-synced`), with Reuse and Trim off, Reuse on, and both on.
+  All 24 reopen. A kill before the truncate leaves half a frame and every
+  start refuses it, as before (`TestKilledBeforeUndoRefuses`).
+  `TestStopSeedsBlocked` also cuts a frame at a random byte.
+- **J0 at every start (task gc5, `s6b_j0_test.go`).**
+  `TestStartSyncsBeforeItCommits` cuts the power at the writer's first sync,
+  after a commit per frame, on every path of a start without a floor.
 - **Per-op arm (task db5).** A `redo2` case with a `RedoOp` kills in the
   redo of that op only. The parent decodes the suffix, finds the one frame of
   the op, and the child enables the kill at that frame's `apply.before_apply`.
@@ -383,6 +394,8 @@ column) varies between runs.
 | storage.object-payload (g65) | 3 | 1 | 2 | 0 |  |
 | storage.payload-unlinked (g65) | 3 | 3 | 0 | 0 |  |
 | segment.before-rename | 2 | 2 | 0 | 0 |  |
+| segment.undo-truncated (gc5, 2026-12-23) | 12 | 4 | 0 | 8 |  |
+| segment.undo-synced (gc5, 2026-12-23) | 12 | 4 | 0 | 8 |  |
 | segment.before-create | 2 | 2 | 0 | 0 |  |
 | segment.after-create | 2 | 2 | 0 | 0 |  |
 | segment.before-remove (`restart`) | 2 | 2 | 0 | 0 |  |
@@ -408,6 +421,13 @@ cases the file rows are then: `format-marker` and `format-dirs` 6 each,
 `index-reset` and `index-created` 3 each, `object-dir` and
 `object-identity` 8 each, `object-payload` 7, `payload-unlinked` 9, each
 `progress.*` step 2; all reopen.
+
+A refused reuse rebuilds and serves the same bytes, so since task ic5 these
+cases also name what the first reopen must do (`crashCase.Reopen`): reuse
+the kept workspace after a kill in the workload, rebuild after a kill before
+the first index record, and after a kill later in a rebuild either, but then
+refused only for a lost commit (no record, or past the redo bound). The
+second reopen, after a clean stop, must reuse in every case with Reuse on.
 
 The S5 rows come from the run of task k55 (2026-12-18, `uname -n`: `vm`);
 the table also gained two reuse cases at `storage.commit-pages` and
@@ -476,7 +496,7 @@ cases (see [Durability](../spec/Durability.md#interrupted-segment-rotation-task-
   self-contained in its package.
 - The seeded soak picks one point per seed, not a random hit of any point.
   It leaves the start-only points (format, index, hard limit) to the table.
-- g65: the reservation file's cases are f65's (in-process, see F3). The
+- A torn reservation file's cases are f65's (in-process, see F3). The
   daemon's own files, and the publication, checkpoint, retention and
   origin-source files, have no case in this harness: no `fsservice.New`
   path writes them (checked again at S6 by j65), and their packages test
@@ -514,10 +534,14 @@ TMPDIR=/dev/shm/hfs go test -count=1 -timeout 60m ./internal/storage/storagecras
 ```
 
 - `TestRestartBoundedByHistory` writes 4,000 and then 64,000 one-byte
-  commands, each with its fsync: 91 s on tmpfs, more than 10 minutes on
-  btrfs. Go's default limit is 10 minutes per package, so without
-  `-timeout` the package dies there. The sizes stay: the proof compares two
-  history sizes a factor of 16 apart. `-short` uses 500 and 4,000.
+  commands and is the longest test. Since task ic5 the child that writes them
+  does not sync its journal (`noSyncFS`): SIGKILL keeps the page cache, so the
+  volume it leaves is the same. The commits and the reopens keep their syncs.
+  It also runs beside the table, the seeds and the trim bound (`t.Parallel`).
+  Both took the package from 402 to 269 s on a 4-CPU cloud disk; before, this
+  test alone took more than 10 minutes on btrfs, which is Go's default limit
+  for a whole package. A loaded or slower host still needs `-timeout`. The sizes stay: the proof
+  compares two history sizes a factor of 16 apart. `-short` uses 500 and 4,000.
 - SIGKILL keeps the page cache, so tmpfs proves the same as a disk here. A
   power cut is not what this package tests.
 - Run it on a disk as well before a merge that changes the committer or the

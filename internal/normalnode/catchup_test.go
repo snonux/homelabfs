@@ -98,11 +98,14 @@ func (c *catchUpWorld) service(m int) *CatchUp {
 	return c.svc[m]
 }
 
-func (c *catchUpWorld) report(m int) func(string, error) {
-	return func(what string, err error) {
+func (c *catchUpWorld) report(m int) func(string, record.UUID, error) {
+	return func(op string, _ record.UUID, err error) {
+		if err == nil {
+			return
+		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		c.reports[m] = append(c.reports[m], what+": "+err.Error())
+		c.reports[m] = append(c.reports[m], op+": "+err.Error())
 	}
 }
 

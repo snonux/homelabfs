@@ -54,8 +54,13 @@ const (
 // every stream directory for the reclaim intents; those of earlier releases
 // are retired when Intents can list it (segment.Backend). No other trim may
 // use Backend. From the start on the source refuses new work that would leave
-// no room for open grants and release frames (segment.ReserveRelease); with too
-// few or small instances the start is refused. The source stays like that when
+// no room for open grants, release frames and receiver checkpoints
+// (segment.ReserveRelease). The start is refused only when the instances are too
+// few or too small for a stream without peers. It holds room for checkpoints of
+// every other node in S of the installed authority and of each of their streams,
+// follows every install, and takes no new work while none is installed, or
+// while the limits do not allow that room (Reserve.NoCheckpoints); the node
+// starts all the same. The source stays like that when
 // the start fails later or the node closes: open it anew to use it without
 // retention. Exclusive runs its argument while every other append to the source is excluded: a trim appends
 // a release frame at the next free sequence. WindowFrames keeps that many frames more
@@ -127,8 +132,8 @@ type RetentionEvidence struct {
 // AttachReads) that wait for the running pass right now; one that stays means
 // that the pass hangs, and with it the change. Cleanup is
 // about files that earlier trims left and does not affect Err. Reserve is the
-// present room of the stream: Short and TooSmall say that its limits do not
-// fit retention, Withheld how many frames new work can never use.
+// present room of the stream: Short, TooSmall and NoCheckpoints say that its
+// limits do not fit retention, Withheld how many frames new work can never use.
 type RetentionObservation struct {
 	Passes       uint64
 	Trims        int
@@ -155,6 +160,7 @@ type retentionGC struct {
 	closeOnce sync.Once
 	mu        sync.Mutex
 	obs       RetentionObservation
+	peersMu   sync.Mutex // orders the reads of the authority in syncPeers
 
 	// The rest is only used by the goroutine that runs the passes.
 	clean     map[record.OriginStream]bool // see cleanup
@@ -190,10 +196,12 @@ func (n *Node) startRetention(c ReplicationConfig) error {
 	case o.Backend == nil || o.Intents == nil || o.IntentDir == "" || o.Leases == nil || o.Exclusive == nil || o.Interval < 0 || o.ReleaseTimeout < 0:
 		return fmt.Errorf("invalid retention configuration")
 	}
-	if err := d.Held[held].Source.ReserveRelease(context.Background()); err != nil {
+	if err := d.Held[held].Source.ReserveRelease(context.Background(), nil); err != nil {
 		return fmt.Errorf("retention needs a stream with more or larger instances: %w", err)
 	}
 	g := &retentionGC{o: *o, src: d.Held[held].Source, self: record.Launch{Node: id.Node, Incarnation: id.Incarnation}, repl: n.repl, sender: n.delivery.sender, done: make(chan struct{})}
+	g.repl.onInstalled(g.syncPeers)
+	g.syncPeers()
 	g.obs.Reserve = g.src.Reserve()
 	if g.o.Interval == 0 {
 		g.o.Interval = defaultRetentionInterval
@@ -207,6 +215,31 @@ func (n *Node) startRetention(c ReplicationConfig) error {
 	n.services = append(n.services, g)
 	go g.run(ctx)
 	return nil
+}
+
+// syncPeers names the other nodes in S of the installed authority as the peers
+// of the source, none installed as unknown. It runs at the start and after every
+// change of the installed authority.
+func (g *retentionGC) syncPeers() {
+	g.peersMu.Lock()
+	defer g.peersMu.Unlock()
+	g.src.ExpectPeers(g.repl.installedPeers())
+}
+
+// installedPeers are the peers of this node in the installed authority, nil
+// without one.
+func (r *Replication) installedPeers() []record.UUID {
+	authority, _, _, ok := r.installedAt()
+	if !ok {
+		return nil
+	}
+	return peersOf(authority, r.local.Node)
+}
+
+// peersOf returns every node in S but self, never nil: a receiver takes streams
+// of all of them, replicas or not.
+func peersOf(a record.NormalAuthority, self record.UUID) []record.UUID {
+	return slices.DeleteFunc(append([]record.UUID{}, a.Admitted...), func(n record.UUID) bool { return n == self })
 }
 
 func (g *retentionGC) run(ctx context.Context) {
@@ -383,7 +416,7 @@ func (t *gcTrim) stream() record.OriginStream {
 // run calculates and, when something may go, trims src, an own stream. It
 // reports whether src was reopened.
 func (t *gcTrim) run(ctx context.Context, in delivery.Input, src *segment.OriginSource, p *gcPass) (bool, error) {
-	t.g.cleanup(ctx, t.stream(), src)
+	t.cleanup(ctx, src)
 	pins, err := ownEvidencePins(ctx, t.g.self.Node, t.stream(), in.Frames, src)
 	if err != nil {
 		return false, err

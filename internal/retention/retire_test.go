@@ -275,7 +275,7 @@ func TestTrimFullStreamWithReserve(t *testing.T) {
 		f.limit.Instances = 4
 		f.src = f.open(f.sim)
 		if reserve {
-			if err := f.src.ReserveRelease(f.ctx); err != nil {
+			if err := f.src.ReserveRelease(f.ctx, []record.UUID{}); err != nil {
 				t.Fatal(err)
 			}
 		}

@@ -54,6 +54,19 @@ func renameCases() []Case {
 			_, err := e.rename(v2("t/d/sub/x"), v1("x"), fsapi.NoReplace)
 			return err
 		}},
+		{"rename/there-and-back", func(e *Env) error {
+			// The second move edits a name whose volume is not the object's home.
+			for _, name := range []string{"f", "s"} {
+				home, away := v1("d/"+name), v2("t/"+name)
+				if _, err := e.rename(home, away, fsapi.NoReplace); err != nil {
+					return err
+				}
+				if _, err := e.rename(away, home, fsapi.NoReplace); err != nil {
+					return fmt.Errorf("back: %w", err)
+				}
+			}
+			return nil
+		}},
 		{"rename/replace", func(e *Env) error {
 			out, err := e.rename(v1("d/f"), v2("t/existing"), fsapi.Replace)
 			if err != nil {

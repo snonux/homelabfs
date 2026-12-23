@@ -194,7 +194,8 @@ const (
 	StorageGuardSkip Name = "storage.guard-skip"
 	// RecoverJournalSynced follows J0 (S6b): every segment that may hold a
 	// frame after the kept record's mark, and the journal directory, are
-	// synced, before the start reads any frame. An error returned here
+	// synced, before the start reads any frame. Every start runs it, and the
+	// rebuild after a refused reuse once more (gc5). An error returned here
 	// fails the start (in-process power-cut tests).
 	RecoverJournalSynced Name = "recover.journal-synced"
 	// The durable L0 of a floored redo (S6b commit 5, plan section 2

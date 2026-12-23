@@ -117,11 +117,17 @@ func newResyncFixture(t *testing.T, seed uint64, mode vfs.LossMode) *resyncFixtu
 // fails the test.
 func (f *resyncFixture) open() {
 	f.t.Helper()
+	f.openOn(f.disk)
+}
+
+// openOn opens r with its receiver on b, a view of the same disk.
+func (f *resyncFixture) openOn(b segment.Backend) {
+	f.t.Helper()
 	own, err := segment.OpenRollingOriginSource(f.ctx, f.disk, f.w.Stream(NodeB), segment.OriginLimits{})
 	if err != nil {
 		f.t.Fatalf("own stream reopen: %v", err)
 	}
-	f.r, err = receiver.Open(f.ctx, receiver.Config{Backend: f.disk, Self: f.w.Launch(NodeB), Authority: f.w.Authority, Volume: f.w.volume,
+	f.r, err = receiver.Open(f.ctx, receiver.Config{Backend: b, Self: f.w.Launch(NodeB), Authority: f.w.Authority, Volume: f.w.volume,
 		Own: own, OwnStream: f.w.Stream(NodeB), CopyLimits: f.limit, Interval: time.Nanosecond, Now: time.Now})
 	if err != nil {
 		f.t.Fatalf("receiver reopen: %v", err)

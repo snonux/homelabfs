@@ -56,8 +56,9 @@ type BuildInfo struct {
 // origin cap. Admin supplies normal_publication for build_info. OperationAge
 // is how long the volume's worker has been in its present operation, 0 when
 // idle; FrontendServing whether the daemon's NFS front end admits calls; nil
-// for a daemon that has none. ServingAdmitted belongs to Recovery: whether
-// the node admits serving now.
+// for a daemon that has none. GuestRefused is whether the last CSI Stage was refused
+// because its guest was not proved; nil without guest_vm. ServingAdmitted belongs to
+// Recovery: whether the node admits serving now.
 type VolumeInput struct {
 	Volume          record.UUID
 	Origins         []record.UUID
@@ -66,6 +67,7 @@ type VolumeInput struct {
 	SnapshotAge     *time.Duration
 	OperationAge    *time.Duration
 	FrontendServing *bool
+	GuestRefused    *bool
 	Recovery        *recovery.Status
 	ServingAdmitted bool
 	PhaseAge        *time.Duration // absent until the snapshot carries the phase entry time

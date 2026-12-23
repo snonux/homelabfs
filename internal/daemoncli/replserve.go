@@ -92,9 +92,7 @@ type replicationServe struct {
 	boot      *hostreg.Boot
 	ready     bool        // dial loop only
 	backoff   dialBackoff // dial loop only
-
-	mu      sync.Mutex // guards lastErr (both loops report)
-	lastErr string
+	faults    *faultLog   // what report logs
 }
 
 // runReplicationServe is "replication-serve --config FILE": it runs the
@@ -133,6 +131,7 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 		return nil, fmt.Errorf("replication-serve --restart requires all_origin_readiness")
 	}
 	s := &replicationServe{port: uint16(c.AllOriginPort), log: log, opts: opts}
+	s.faults = newFaultLog(time.Now, s.warn)
 	loader := cluster.JSONFile{Path: c.AllOriginCluster}
 	local, err := s.localAddress(ctx, loader, c.NodeID)
 	if err == nil {
@@ -161,7 +160,7 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	if err != nil {
 		return nil, s.closeJournal(err)
 	}
-	s.snapshot, err = startSnapshotServe(ctx, c, s.node, s.journal, s.roles.Journal, opts, s.report, s.warn)
+	s.snapshot, err = startSnapshotServe(ctx, c, s.node, s.journal, s.roles.Journal, opts, func(op string, err error) { s.report(op, fsapi.UUID{}, err) })
 	if err != nil {
 		return nil, s.closeJournal(errors.Join(err, s.node.Close()))
 	}
