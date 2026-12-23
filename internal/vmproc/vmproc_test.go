@@ -278,6 +278,9 @@ func TestReadsOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(files) == 0 { // "go test" always runs in the package's directory
+		t.Skip("TestReadsOnly reads the package's sources, and there are none here")
+	}
 	used := regexp.MustCompile(`\b(?:unix|syscall|os|exec)\.\w+`)
 	allowed := map[string]bool{"unix.Sysctl": true, "unix.SysctlRaw": true, "unix.SysctlUint32": true, "unix.ESRCH": true, "os.Getpid": true, "os.Geteuid": true, "os.Getuid": true}
 	read, started := 0, 0

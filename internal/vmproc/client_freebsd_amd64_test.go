@@ -8,9 +8,10 @@ import (
 )
 
 // TestRealClient follows the whole chain on the host that it runs on. It only reads. It
-// needs the VM's name and the client's address:
+// needs the VM's name and the client's address, and a frame of the guest in the last ten
+// seconds, so ping it first:
 //
-//	HOMELABFS_GUEST_VM=rocky HOMELABFS_GUEST_CLIENT=10.20.0.123
+//	HOMELABFS_GUEST_VM=rocky HOMELABFS_GUEST_CLIENT=192.0.2.123
 //
 // With HOMELABFS_GUEST_WRONG=1 the VM or address is a wrong one, and a proof is the error.
 func TestRealClient(t *testing.T) {

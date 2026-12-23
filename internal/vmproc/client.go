@@ -208,8 +208,9 @@ func (s linkSet) bridgeOf(on string) (string, error) {
 }
 
 // learned is the member through which the client's last frame came. The table's number
-// is the time that is left until the bridge forgets the address; each frame sets it to
-// the bridge's timeout again. So the frame is timeout minus that number seconds old.
+// is the time that is left until the bridge forgets the address (measured on 15.1); each
+// frame sets it to the bridge's timeout again. So the frame is timeout minus that number
+// seconds old.
 func learned(out, mac string, timeout int) (member string, err error) {
 	var found []string
 	for line := range strings.Lines(out) {

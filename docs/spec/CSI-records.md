@@ -4,8 +4,8 @@
 > what a host does when a claim or a guest's boot is in doubt. **When:** Before work on
 > `internal/csirecord`, `internal/csihost` or `internal/vmproc`, or before an operator
 > acts on a claim. **Sections:** records and claims; lost-claim answers; provisioning
-> a claim; the guest's VM process; the proof that this VM is the NFS client, with the
-> commands to measure on f3. This summary is not normative; the text below decides.
+> a claim; the guest's VM process; the proof that this VM is the NFS client, with what
+> is measured on f3 and what is not. This summary is not normative; the text below decides.
 
 Part of [CSI](CSI.md); moved out of it unchanged on 2026-12-22. Off by
 default: only a daemon with [`nfs_csi`](Configuration.md#nfs-csi) opens them.
@@ -156,8 +156,8 @@ as before. On another system than FreeBSD on amd64 the key refuses the start.
 **`guest_vm` is refused at the start**, on every system, by the constant `guestVMReleased`
 in `internal/daemoncli`. With the name of another VM, that VM's end would give the running
 guest IO and lose its unwritten pages. The [proof](#the-named-vm-is-the-nfs-client-cc5) that
-prevents this is written but has not run on a real host. The constant changes only after
-its review and a run on f3. What follows holds from then on; only tests run it now.
+prevents this ran on f3, but alone and never beside a second VM. The constant changes only
+by a decision after its review. What follows holds from then on; only tests run it now.
 
 **A launch** is one run of that process, named by the VM's name, the host's UUID
 (`kern.hostuuid`), its boot (`kern.boot_id`), the PID, the process's start and the start of
@@ -230,8 +230,9 @@ process of another VM, for example in bhyve's monitor mode (`-M`).
   this one, and free the stage of a guest that runs on the first. The defaults that
   FreeBSD's `/etc/rc.d/hostid` lists are refused, but no list is complete: compare the hosts' UUIDs before the first use.
 - **Releases.** The supported release is FreeBSD 15.1-RELEASE on amd64. The daemon checks the size and
-  layout of the process table, not the release. The FreeBSD calls have only been compiled
-  and vetted, never run. Before the first use on a host or release, run
+  layout of the process table, not the release. On f3 the look at the
+  running VM has worked, as an ordinary user; the end of a real VM was never observed.
+  Before the first use on a host or release, run
   `HOMELABFS_VMPROC_LAB=1 go test ./internal/vmproc` there, as the daemon's user and as
   root: with the variable a skipped `TestRealTable` is a failure.
 
@@ -253,14 +254,17 @@ process, and again at every later `Stage`, it follows the client's address to a 
   missing, old, ambiguous or not understood refuses the `Stage` with `guest-not-client`,
   which the driver repeats; the log has the reason. A refused `Stage` changes nothing: no
   boot is tied, no claim taken, no stage ended. An existing stage serves on and keeps its claim.
-- **Why 10 s are enough.** The request came from this address just now, through this
-  bridge, and each frame renews the entry.
+- **Why 10 s are enough: a `Stage` always follows a fresh frame.** The host asks for the
+  proof only inside a `Stage` request, never by itself, and the worker opens a new
+  connection for every request. So its frames renewed the entry just before, however
+  quiet the guest was. If the request then waits in the daemon for more than 10 s, it is
+  refused. The answer is `UNAVAILABLE`; kubelet repeats the call, and each repetition asks
+  the host again, over a new connection, also for a stage that is mounted (tested).
 - **Why an old ARP entry is harmless.** The host's answers in the request's own TCP
   connection go to the MAC of that entry. A station that does not have it could not have
   finished the TLS handshake.
-- **The table's number is the time that is left**, not an age: FreeBSD's `if_bridge.c`
-  gives the expiry minus now. 1200 is a frame of this second. If that were wrong, old
-  entries would pass, so it must be measured (below).
+- **The table's number is the time that is left**, not an age (measured, below). 1200 is a
+  frame of this second. On a release where it is an age, old entries would pass.
 - **A forger** on another tap or on the LAN moves an entry to its own member. That has
   another PID or none, so he can prevent a `Stage`, but not prove a wrong VM.
 
@@ -276,43 +280,62 @@ process, and again at every later `Stage`, it follows the client's address to a 
   the host itself, with `nfs_listen` on the bridge's segment. Where on f3 is open.
 - IPv6 clients are refused at the start. An address behind a router has no ARP entry.
 
-**Measured** on f3 (15.1-RELEASE-p2): the whole output of `ifconfig -a`, which is the
-tests' fixture; both taps of `rocky` name its PID. **Not measured:** the two tables' exact
-text on 15.1, the direction of the number, that each frame renews it, `-n` with these
-commands, and the FreeBSD code as a whole. The tests' ARP and address lines are composed.
+### What is measured
 
-### Commands to measure it on f3
+On f3 (15.1-RELEASE-p2, 2026-12-23), as an ordinary user in group `wheel`, only reading:
 
-They only read; `ping` sends one packet. `rocky` is 10.20.0.123 on `vm-public`. Run them
-as the daemon's user, one after the other, and keep the output unchanged:
+| Question | Result |
+|---|---|
+| Direction of the number | Time left. Silent stations fell from 404 to 384 and from 87 to 67 in 20 s |
+| A frame renews it | Rocky stood at 1200 right after a ping, and at 1186 20 s later: its last own frame was 14 s old |
+| Form of the tables | As in the tests, which have made-up addresses. Untagged frames are `Vlan0` |
+| Settings | `net.link.ether.inet.max_age` 1200, `net.fibs` 1, not in a jail |
+| `-n` loads no driver | `kldstat` is the same before and after, 25 modules |
+| `ifconfig -a` | Both taps of `rocky` name its PID. The tests' fixture is a recording with one tap |
+| `rocky` with its address | Proved twice, in 27 and 36 ms |
+| The same, after 11 s without a frame | Refused (1189) |
+| `rocky` with the router's address | Refused: no process opened `re0` |
+| `rocky` with its address on `vm-hfsnfs` | Refused: no ARP entry |
+| A VM that does not run | Refused: no process runs it |
+
+**Not measured:**
+
+- A second VM that runs while `guest_vm` names it. This is the mistake that the proof is
+  for, and only the tests' fake has it. It must not be tried beside Rocky (memory).
+- A daemon outside a jail, so the whole way from a real `Stage` to the proof, under the
+  daemon's own user.
+- The end of a real VM and a real guest reboot.
+- A tap's holder as `fstat` sees it: for this user it prints only its header.
+
+### Commands to measure it again
+
+For another host or release. They only read; `ping` sends one packet. `GUEST` is the
+guest's address and `BRIDGE` its bridge. Run them as the daemon's user, one by one:
 
 ```sh
 kldstat
 /usr/sbin/arp -n -a
 /sbin/ifconfig -n -a
-ping -c 1 10.20.0.123
-/sbin/ifconfig -n vm-public addr
+ping -c 1 GUEST
+/sbin/ifconfig -n BRIDGE addr
 sleep 20
-/sbin/ifconfig -n vm-public addr
+/sbin/ifconfig -n BRIDGE addr
 sysctl net.link.ether.inet.max_age net.fibs security.jail.jailed
-fstat /dev/tap0 /dev/tap1
-ps -o pid,ppid,uid,ruid,svuid,jid,state,lstart,comm,args -p PID
 kldstat
 ```
 
-`PID` is the one in "Opened by PID". Expected: Rocky's number is 1190 to 1200 both times,
-and that of a silent station falls by about 20. If it rises instead, the number is an age and the proof is wrong: do not
-release it. `fstat` names the same PID. `kldstat` is the same before and after.
+The guest's number is the bridge's timeout, or 1 less, right after the ping. After the
+pause it is lower by the seconds since the guest's last own frame: up to 20 for a quiet
+guest. That of a silent station falls by about 20. If a number rises, it is an age and the
+proof is wrong there.
 
-Then the proof itself. Build on the workstation, copy the file to f3, run it there:
+Then the proof itself. Build on the workstation, copy the file to the host, and ping the
+guest right before each run, because the proof needs a frame of the last 10 s:
 
 ```sh
 env GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go test -c -o vmproc.test ./internal/vmproc
-env HOMELABFS_GUEST_VM=rocky HOMELABFS_GUEST_CLIENT=10.20.0.123 ./vmproc.test -test.v -test.run '^TestRealClient$'
-env HOMELABFS_GUEST_WRONG=1 HOMELABFS_GUEST_VM=rocky HOMELABFS_GUEST_CLIENT=10.20.0.1 ./vmproc.test -test.v -test.run '^TestRealClient$'
-env HOMELABFS_GUEST_WRONG=1 HOMELABFS_GUEST_VM=rocky HOMELABFS_GUEST_CLIENT=172.31.254.2 ./vmproc.test -test.v -test.run '^TestRealClient$'
+env HOMELABFS_GUEST_VM=VM HOMELABFS_GUEST_CLIENT=GUEST ./vmproc.test -test.v -test.run '^TestRealClient$'
+env HOMELABFS_GUEST_WRONG=1 HOMELABFS_GUEST_VM=VM HOMELABFS_GUEST_CLIENT=ROUTER ./vmproc.test -test.v -test.run '^TestRealClient$'
 ```
 
-The first must prove Rocky. The other two must pass because they are refused: the router
-is on `re0`, and f3 has no address on `vm-hfsnfs`. A second running VM with `guest_vm`
-naming it is the case that matters most; it must not be tried beside Rocky (memory).
+The first must prove the guest. The second passes because the router is refused.

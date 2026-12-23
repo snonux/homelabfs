@@ -95,14 +95,15 @@ var openCSIClaims = func(ctx context.Context, f csiFile, cluster csirecord.ID) (
 	return claims, client.Close, nil
 }
 
-// guestVMReleased lifts the refusal of guest_vm at the start. It becomes true only after
-// the review of task cc5 and a run of its proof on f3 (docs/spec/CSI-records.md).
+// guestVMReleased lifts the refusal of guest_vm at the start. It becomes true only by
+// a decision after the review of task cc5. The proof ran alone on f3; what is not measured
+// yet is in docs/spec/CSI-records.md.
 const guestVMReleased = false
 
 // guestVMAllowed is the constant, except in tests of what comes after the refusal.
 var guestVMAllowed = guestVMReleased
 
-var errGuestVM = errors.New("nfs_csi: guest_vm is refused: the proof that the named VM is the NFS client (task cc5) has not run on a real host yet, and with a wrong one the end of another VM would take the stage from a guest that runs; remove the key")
+var errGuestVM = errors.New("nfs_csi: guest_vm is refused: the proof that the named VM is the NFS client (task cc5) is not released, it was never tried beside a second running VM, and with a wrong one the end of another VM would take the stage from a guest that runs; remove the key")
 
 // observer is the observer of the guest's VM process, or nil without guest_vm. It looks
 // at nothing yet. The supervisor asks too, before it stops a daemon for a restart.
