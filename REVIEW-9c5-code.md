@@ -1,6 +1,7 @@
 PASS
 
-(Linear C6, rc5-small-code at e8a38ba9, at the end: PASS. Reuse, second look at
+(P1, rc5-small-code2 at f65bc734, at the end: PASS. Linear C6, rc5-small-code at
+e8a38ba9: PASS. Reuse, second look at
 74f157fc: PASS; R1 is closed at its cause and
 R2 is in the spec. The first look at 36f22464 was BLOCKED on R1, a write into the
 kept store under the text "Nothing was changed". Round 2 at ec777f81 was PASS; round 1
@@ -841,3 +842,88 @@ That is fail-closed, and right.
   (0.4 s).
 - `go test ./internal/journal/segment/ -run 'TestReviewC6|TailSums|InspectTail|Tail'`:
   ok (1.1 s).
+
+## P1 (rc5-small-code2, f65bc734 against 43700adb)
+
+**Verdict: PASS.** No start decides differently, and a kept `index.db` of
+0 bytes now stays at 0 bytes.
+
+**The change.** `reopen.go` now checks the size before bbolt opens the file:
+
+- `openKept` takes the size from the `Stat` it already made. After
+  `checkPrivate`, a size of 0 is the refusal `open index: the file is empty`.
+- `KeptRecord` treats a size of 0 like a missing file: not found, no error.
+
+Neither passes `index.db` to bbolt any more.
+
+**Does any start decide differently?** No.
+
+- **`KeptRecord`, before.** bbolt filled the file, `checkExisting` failed, and
+  my P1 test logged "found false, err nil". That is the answer it gives now
+  without opening the file.
+- **`openKept`, before.** It filled the file and then refused with
+  `open index: index: corrupt record: bucket meta missing`. Now it refuses with
+  `open index: the file is empty`. Both are `ErrReuseRefused`, so the fresh
+  workspace follows in the same way, or fails closed without one.
+- **A second start, before,** found the filled file, which has no buckets, and
+  refused the same way. Now it finds the empty file and refuses the same way.
+
+The author's `TestEmptyIndexDecidesAsFilled` (storagecrash) compares the two
+directly. It runs two copies of a volume, one with the empty file and one with
+the file bbolt makes of it, which is what every start before saw. Each copy is
+started twice. The outcomes are equal in every field:
+
+- error;
+- refusal reason up to `open index:`;
+- `ErrReuseRefused`, reused, fallbacks;
+- anchor;
+- the latest workspace;
+- the files served, and the diff against the acknowledged files.
+
+| Case | Both starts, both copies |
+|---|---|
+| No floor, Reuse on | refused, then a fresh workspace 2 serves all 4 files. The second start reuses workspace 2 |
+| No floor, no fresh workspace | `ErrReuseRefused`, nothing served |
+| No floor, Reuse off | fresh workspaces 2 and 3, all 4 files served |
+| Trimmed (floor), Reuse on, no fresh workspace, or Reuse off | `journal stream corruption: segment gap/overlap`. No record means a read from genesis, which a trimmed journal fails. Fail-closed, as before |
+
+Without a store at all, the code paths are unchanged: `ErrNotExist` comes first.
+
+**A crash between creating `index.db` and its first commit in a normal fresh
+start.**
+
+- bbolt's `Open` creates the file and fills it (`init`, then fdatasync) before
+  the store does anything. A crash in between leaves 0 bytes in the new
+  workspace.
+- nfsdev publishes `REUSE` only in `WorkspaceReady`, so the next start does not
+  name that workspace. It starts fresh again and leaves the workspace alone:
+  the same as before.
+- Where a start does read such a workspace, it is the "no floor" row above:
+  the same decision as before.
+
+**Is the file now untouched?** Yes.
+
+- After every start in the table, `fileTree` of the store holding the empty
+  file is byte for byte as before (`sameTree`).
+- The author's storage-level tests check that `index.db` stays at 0 bytes:
+  - `TestReviewStartKeepsEmptyIndex`: `KeptRecord`, then `Reopen` (which
+    refuses), then `ReadKeptEvidence`;
+  - `TestReviewStartKeepsLoneEmptyIndex`: my P1 case, turned round.
+- Durability part 3 ("index.db stays byte for byte" on a refusal) now holds for
+  this file.
+
+**Note (pre-existing, outside this change, not blocking).** The starts still
+open a short non-empty `index.db` read-write in bbolt, without
+`checkWhole`:
+
+- bbolt writes nothing to a non-empty file at open; the freelist commit needs
+  `NoFreelistSync`, which no code sets.
+- A short file whose meta page is valid can still fault in the mapping, as
+  `readonly.go` says.
+
+`TestCutIdentityReopens/*/short` passes, but that case is a short journal cut
+identity, not a short `index.db`. Using `checkWhole` here too would close it.
+
+**Ran** at f65bc734, in a detached worktree:
+`go test ./internal/storage/ ./internal/storage/storagecrash/ -run 'EmptyIndex|Reuse|Reopen|Kept' -v`.
+Both packages pass (0.04 s, 6.7 s).
