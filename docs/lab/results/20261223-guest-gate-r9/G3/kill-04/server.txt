@@ -1,0 +1,7 @@
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r9/g3-kill-04
+PASS volume-init /var/tmp/hfs-nfs7-nfs7-20261223-r9/g3-kill-04
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r9/g3-kill-04/released /var/tmp/hfs-nfs7-nfs7-20261223-r9/g3-kill-04/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r9/g3-kill-04/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r9/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r9/g3-kill-04/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"130c7116-febd-11f1-af77-e8ff1ed7f3d7","generation":"d83680a1-a8e8-40ca-98c1-05c088d6aae4","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r9/g3-kill-04/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r9/g3-kill-04/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r9/bin/nfs7-serve.sh deadman --run nfs7-20261223-r9 --name g3-kill-04 --apply

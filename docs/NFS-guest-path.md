@@ -232,7 +232,7 @@ NFS task because removing frozen 9p code reduces the later test burden.
 | `955` NFS6 | Mount options and guarantees, two clients ([result](NFS6-result.md): `actimeo=1,lookupcache=positive`) | `555`, `655`, `755`, `f55` |
 | `n65` | NFS7 serve-lifetime locking and stale-heartbeat fix | existing branch; fresh review, then merge |
 | `a55` NFS7 | Lab network, tools, rollback ([passed](lab/results/20261223-nfs7-r8/README.md)) | W6 onward: `n65` |
-| `b55` NFS8 | The guest gate on f3 and Rocky | `855`, `955`, `a55`, `e55`, `f55`, `g55`, `h55`, `i55`, `l55`, `m55`, `n65` |
+| `b55` NFS8 | The guest gate on f3 and Rocky ([passed](lab/results/20261223-guest-gate-r9/README.md)) | `855`, `955`, `a55`, `e55`, `f55`, `g55`, `h55`, `i55`, `l55`, `m55`, `n65` |
 | `c55` NFS9 | Align the remaining documents | |
 | `d55` NFS10 | Remove the 9p code and custom kernel patches | `b55` |
 

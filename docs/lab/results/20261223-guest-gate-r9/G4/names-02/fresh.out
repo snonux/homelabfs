@@ -1,0 +1,3 @@
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r9/bin/guestgate-client.py names-check --dir /var/tmp/hfs-nfs7-nfs7-20261223-r9/mnt-a
+PROGRESS names-check 1 list-fresh ok 13.0
+RESULT {"listings": [{"expected": 1300, "extra": 0, "listed": 1300, "missing": 0, "step": "fresh", "unique": 1300}], "mutations": 0, "ok": true, "operations": 1, "workload": "names-check"}

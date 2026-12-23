@@ -1,0 +1,2 @@
++ kill -TERM 60473
+exit status 0

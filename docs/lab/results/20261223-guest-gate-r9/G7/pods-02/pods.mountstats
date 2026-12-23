@@ -1,0 +1,33 @@
+device 172.31.254.1:/ mounted on /var/tmp/hfs-nfs7-nfs7-20261223-r9/mnt-a with fstype nfs statvers=1.1
+	opts:	rw,vers=3,rsize=65536,wsize=65536,namlen=255,acregmin=1,acregmax=1,acdirmin=1,acdirmax=1,hard,nolock,proto=tcp,port=32049,timeo=600,retrans=2,sec=sys,mountaddr=172.31.254.1,mountvers=3,mountport=32049,mountproto=tcp,lookupcache=pos,local_lock=all
+	age:	17
+	caps:	caps=0x7,wtmult=4096,dtsize=65536,bsize=0,namlen=255
+	sec:	flavor=1,pseudoflavor=1
+	events:	44 316 40 120 80 129 919 40 0 40 0 40 0 0 120 40 0 80 0 0 40 0 0 0 0 0 0 
+	bytes:	422 422 0 0 422 422 40 40 
+	RPC iostats version: 1.1  p/v: 100003/3 (nfs)
+	xprt:	tcp 920 0 2 0 1 490 490 0 529 0 2 10 34
+	per-op statistics
+	        NULL: 1 1 0 44 24 0 0 1 0
+	     GETATTR: 44 44 0 4928 4928 1 31 37 0
+	     SETATTR: 0 0 0 0 0 0 0 0 0
+	      LOOKUP: 150 150 0 18192 23160 4 130 152 105
+	      ACCESS: 129 129 0 14964 15480 3 115 134 0
+	    READLINK: 0 0 0 0 0 0 0 0 0
+	        READ: 40 40 0 4960 5600 3 33 39 0
+	       WRITE: 40 40 0 5760 5440 3 181 187 0
+	      CREATE: 40 40 0 6240 10080 1 489 494 0
+	       MKDIR: 0 0 0 0 0 0 0 0 0
+	     SYMLINK: 0 0 0 0 0 0 0 0 0
+	       MKNOD: 0 0 0 0 0 0 0 0 0
+	      REMOVE: 0 0 0 0 0 0 0 0 0
+	       RMDIR: 0 0 0 0 0 0 0 0 0
+	      RENAME: 40 40 0 6880 8480 3 226 232 0
+	        LINK: 0 0 0 0 0 0 0 0 0
+	     READDIR: 0 0 0 0 0 0 0 0 0
+	 READDIRPLUS: 0 0 0 0 0 0 0 0 0
+	      FSSTAT: 2 2 0 232 336 0 0 0 0
+	      FSINFO: 2 2 0 232 328 0 1 1 0
+	    PATHCONF: 1 1 0 116 140 0 0 0 0
+	      COMMIT: 0 0 0 0 0 0 0 0 0
+

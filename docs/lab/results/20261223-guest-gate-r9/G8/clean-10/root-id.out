@@ -1,0 +1,3 @@
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r9/bin/guestgate-client.py root-id --dir /var/tmp/hfs-nfs7-nfs7-20261223-r9/mnt-a
+PROGRESS root-id 1 stat ok 0.0
+RESULT {"inode": 10303518508239934298, "mutations": 0, "ok": true, "operations": 1, "workload": "root-id"}

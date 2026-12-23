@@ -1,0 +1,4 @@
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r9/bin/guestgate-client.py fill-check --dir /var/tmp/hfs-nfs7-nfs7-20261223-r9/mnt-a --kind objects --made 2867
+PROGRESS fill-check 1 list ok 18.5
+PROGRESS fill-check 2 unlink ok 96.9
+RESULT {"data_ok": true, "found": 2866, "gone_ok": true, "kind": "objects", "mutations": 1, "ok": true, "operations": 2, "remove_ok": true, "workload": "fill-check"}

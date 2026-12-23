@@ -1,0 +1,450 @@
+all 9 placeholders are set
+admission: Rocky alone runs, swap 0, 13868515960 bytes available, no mount left
+PASS check
+if_epair is loaded
++ mkdir -p /var/tmp/hfs-nfs7-nfs7-20261223-r9/var/tmp
++ ln -s ../.. /var/tmp/hfs-nfs7-nfs7-20261223-r9/var/tmp/hfs-nfs7-nfs7-20261223-r9
++ ifconfig epair create (its ends renamed hfsnfs7h and hfsnfs7j)
++ ifconfig epair0a name hfsnfs7h
+hfsnfs7h
++ ifconfig epair0b name hfsnfs7j
+hfsnfs7j
++ ifconfig hfsnfs7h -txcsum -txcsum6
++ ifconfig hfsnfs7h inet6 ifdisabled -auto_linklocal
++ ifconfig vm-hfsnfs addm hfsnfs7h
++ ifconfig hfsnfs7h up
++ ifconfig hfsnfs7j ether MAC
++ jail -c name=hfsnfs7 path=/var/tmp/hfs-nfs7-nfs7-20261223-r9 host.hostname=hfsnfs7 vnet persist children.max=0
++ ifconfig hfsnfs7j vnet hfsnfs7
++ ifconfig -j hfsnfs7 hfsnfs7j inet6 ifdisabled -auto_linklocal
++ ifconfig -j hfsnfs7 hfsnfs7j inet 172.31.254.1/24 up
+ok: net.link.bridge.pfil_member is 0 (f3 filters no bridged frame)
+ok: net.link.bridge.pfil_bridge is 0 (f3 filters no bridged frame)
+ok: net.link.bridge.ipfw is 0 (f3 filters no bridged frame)
+ok: vm-hfsnfs exists without an IPv4 address
+ok: hfsnfs7h is a member of vm-hfsnfs
+ok: hfsnfs7h is up
+ok: hfsnfs7h has no IPv4 address
+ok: f3 has no address in 172.31.254.0/24
+ok: jail hfsnfs7 has path /var/tmp/hfs-nfs7-nfs7-20261223-r9
+ok: jail hfsnfs7 has its own network stack: lo0 and hfsnfs7j only, pf's own pflog0 aside (it has: lo0 pflog0 hfsnfs7j)
+ok: hfsnfs7j has MAC MAC
+ok: hfsnfs7j has 172.31.254.1/24
+ok: hfsnfs7j is up
+ok: hfsnfs7j has transmit checksum offload off
+ok: the root's link /var/tmp/hfs-nfs7-nfs7-20261223-r9/var/tmp/hfs-nfs7-nfs7-20261223-r9
+PASS verify
+PASS apply
+interface enp0s5f1 (MAC MAC)
++ nmcli connection add type ethernet ifname enp0s5f1 con-name hfsnfs ipv4.method manual ipv4.addresses 172.31.254.2/24 ipv4.never-default yes ipv6.method disabled connection.autoconnect no
+Connection 'hfsnfs' (3ee05f3f-47e6-4ed1-8cc7-57d11a2903d3) successfully added.
++ nmcli connection up hfsnfs
+Connection successfully activated (D-Bus active path: /org/freedesktop/NetworkManager/ActiveConnection/4)
++ nft -f /var/tmp/hfs-nfs7-keep/nfs7-20261223-r9/hfsnfs7.nft <<
+  table inet hfsnfs7 {
+    chain forw {
+      type filter hook forward priority -300; policy accept;
+      ip daddr 172.31.254.0/24 counter drop
+      oifname "enp0s5f1" counter drop
+    }
+    chain in {
+      type filter hook input priority -300; policy accept;
+      iifname "enp0s5f1" ct state established,related accept
+      iifname "enp0s5f1" counter drop
+    }
+    chain out {
+      type filter hook output priority -300; policy accept;
+      oifname "enp0s5f1" ip daddr 172.31.254.1 tcp sport 1-1023 tcp dport 32049 accept
+      oifname "enp0s5f1" ip daddr 172.31.254.1 icmp type echo-request accept
+      oifname "enp0s5f1" counter drop
+    }
+  }
+PING 172.31.254.1 (172.31.254.1) 56(84) bytes of data.
+64 bytes from 172.31.254.1: icmp_seq=1 ttl=64 time=0.182 ms
+64 bytes from 172.31.254.1: icmp_seq=2 ttl=64 time=0.442 ms
+64 bytes from 172.31.254.1: icmp_seq=3 ttl=64 time=0.204 ms
+
+--- 172.31.254.1 ping statistics ---
+3 packets transmitted, 3 received, 0% packet loss, time 2048ms
+rtt min/avg/max/mdev = 0.182/0.276/0.442/0.117 ms
+2026/12/23 12:18:21 socat[7916] E connecting to AF=2 172.31.254.1:32049: Connection timed out
+table inet hfsnfs7 {
+	chain forw {
+		type filter hook forward priority raw; policy accept;
+		ip daddr 172.31.254.0/24 counter packets 0 bytes 0 drop
+		oifname "enp0s5f1" counter packets 0 bytes 0 drop
+	}
+
+	chain in {
+		type filter hook input priority raw; policy accept;
+		iifname "enp0s5f1" ct state established,related accept
+		iifname "enp0s5f1" counter packets 0 bytes 0 drop
+	}
+
+	chain out {
+		type filter hook output priority raw; policy accept;
+		oifname "enp0s5f1" ip daddr 172.31.254.1 tcp sport 1-1023 tcp dport 32049 accept
+		oifname "enp0s5f1" ip daddr 172.31.254.1 icmp type echo-request accept
+		oifname "enp0s5f1" counter packets 2 bytes 120 drop
+	}
+}
+PASS prep-net (enp0s5f1, drops 0 -> 2)
++ setsid unshare --mount --propagation private -- systemd-inhibit --what=shutdown --mode=block --who=hfs-nfs7 --why="NFS7 hard mount pinned" sleep infinity &
+PASS ns-up (holder 8015)
+PASS staged
+RESULT PASS prepare
+all 9 placeholders are set
+== G1 mount-01 2026-12-23T10:19:10Z volume g1-mount-01
+admission: Rocky alone runs, swap 0, 13843047112 bytes available, no mount left
+VERDICT G1 mount-01 PASS: {"attempt": "mount-01", "facts": {"server_not_responding": 0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G1 mount-02 2026-12-23T10:19:57Z volume g1-mount-02
+admission: Rocky alone runs, swap 0, 13824763648 bytes available, no mount left
+VERDICT G1 mount-02 PASS: {"attempt": "mount-02", "facts": {"server_not_responding": 0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G1 mount-03 2026-12-23T10:20:38Z volume g1-mount-03
+admission: Rocky alone runs, swap 0, 13819887408 bytes available, no mount left
+VERDICT G1 mount-03 PASS: {"attempt": "mount-03", "facts": {"server_not_responding": 0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+RESULT G1 PASS (0 inconclusive attempts)
+all 9 placeholders are set
+RESULT G1 PASS (0 inconclusive attempts)
+== G2 ids-01 2026-12-23T10:33:12Z volume g2-ids-01
+admission: Rocky alone runs, swap 0, 13806288576 bytes available, no mount left
+VERDICT G2 ids-01 PASS: {"attempt": "ids-01", "facts": {"server_not_responding": 0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G2 ids-02 2026-12-23T10:33:52Z volume g2-ids-02
+admission: Rocky alone runs, swap 0, 13804750904 bytes available, no mount left
+VERDICT G2 ids-02 PASS: {"attempt": "ids-02", "facts": {"server_not_responding": 0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+RESULT G2 PASS (0 inconclusive attempts)
+== G3 kill-01 2026-12-23T10:34:31Z volume g3-kill-01
+admission: Rocky alone runs, swap 0, 13804166984 bytes available, no mount left
+planned drill action: kill9
+VERDICT G3 kill-01 PASS: {"attempt": "kill-01", "facts": {"acknowledged": 150, "acknowledged_before_and_after": [26, 122], "check_reads": 12, "read_back": 150, "server_not_responding": 0, "slowest_ms": 3060.4, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G3 kill-02 2026-12-23T10:35:59Z volume g3-kill-02
+admission: Rocky alone runs, swap 0, 13800280520 bytes available, no mount left
+planned drill action: kill9
+VERDICT G3 kill-02 PASS: {"attempt": "kill-02", "facts": {"acknowledged": 150, "acknowledged_before_and_after": [26, 122], "check_reads": 12, "read_back": 150, "server_not_responding": 0, "slowest_ms": 3045.5, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G3 kill-03 2026-12-23T10:37:28Z volume g3-kill-03
+admission: Rocky alone runs, swap 0, 13801770472 bytes available, no mount left
+planned drill action: kill9
+VERDICT G3 kill-03 PASS: {"attempt": "kill-03", "facts": {"acknowledged": 150, "acknowledged_before_and_after": [26, 122], "check_reads": 12, "read_back": 150, "server_not_responding": 0, "slowest_ms": 3071.2, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G3 kill-04 2026-12-23T10:38:57Z volume g3-kill-04
+admission: Rocky alone runs, swap 0, 13801615192 bytes available, no mount left
+planned drill action: kill9
+VERDICT G3 kill-04 PASS: {"attempt": "kill-04", "facts": {"acknowledged": 150, "acknowledged_before_and_after": [26, 122], "check_reads": 12, "read_back": 150, "server_not_responding": 0, "slowest_ms": 3028.5, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G3 kill-05 2026-12-23T10:40:26Z volume g3-kill-05
+admission: Rocky alone runs, swap 0, 13800680984 bytes available, no mount left
+planned drill action: kill9
+VERDICT G3 kill-05 PASS: {"attempt": "kill-05", "facts": {"acknowledged": 150, "acknowledged_before_and_after": [26, 122], "check_reads": 12, "read_back": 150, "server_not_responding": 0, "slowest_ms": 3041.1, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+RESULT G3 PASS (0 inconclusive attempts)
+== G4 names-01 2026-12-23T10:41:49Z volume g4-names-01
+admission: Rocky alone runs, swap 0, 13796659528 bytes available, no mount left
+VERDICT G4 names-01 PASS: {"attempt": "names-01", "facts": {"fresh_reads": 3, "server_not_responding": 0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G4 names-02 2026-12-23T10:43:37Z volume g4-names-02
+admission: Rocky alone runs, swap 0, 13749931968 bytes available, no mount left
+VERDICT G4 names-02 PASS: {"attempt": "names-02", "facts": {"fresh_reads": 3, "server_not_responding": 0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G4 objects-01 2026-12-23T10:45:25Z volume g4-objects-01
+admission: Rocky alone runs, swap 0, 13749200848 bytes available, no mount left
+VERDICT G4 objects-01 PASS: {"attempt": "objects-01", "facts": {"check_reads": 4, "fill_calls": {"CREATE": 2868, "REMOVE": 1, "SETATTR": 2867, "WRITE": 0}, "made": 2867, "server_not_responding": 0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G4 payload-01 2026-12-23T10:48:04Z volume g4-payload-01
+admission: Rocky alone runs, swap 0, 13625989608 bytes available, no mount left
+VERDICT G4 payload-01 PASS: {"attempt": "payload-01", "facts": {"check_reads": 1071, "fill_calls": {"CREATE": 65, "REMOVE": 1, "SETATTR": 65, "WRITE": 1040}, "made": 64, "server_not_responding": 0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G4 journal-01 2026-12-23T10:49:17Z volume g4-journal-01
+admission: Rocky alone runs, swap 0, 13413833960 bytes available, no mount left
+VERDICT G4 journal-01 PASS: {"attempt": "journal-01", "facts": {"check_reads": 17, "fill_calls": {"CREATE": 2, "REMOVE": 1, "SETATTR": 1, "WRITE": 848}, "made": 52, "server_not_responding": 0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+RESULT G4 PASS (0 inconclusive attempts)
+== G5 mmap-01 2026-12-23T10:50:22Z volume g5-mmap-01
+admission: Rocky alone runs, swap 0, 13401767832 bytes available, no mount left
+VERDICT G5 mmap-01 PASS: {"attempt": "mmap-01", "facts": {"msync_ms": [243.1, 215.0, 207.9, 230.2, 239.6, 231.5, 216.2, 225.5], "server_not_responding": 0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G5 mmap-02 2026-12-23T10:51:11Z volume g5-mmap-02
+admission: Rocky alone runs, swap 0, 13390563256 bytes available, no mount left
+VERDICT G5 mmap-02 PASS: {"attempt": "mmap-02", "facts": {"msync_ms": [256.6, 234.2, 209.1, 203.1, 205.4, 215.1, 195.8, 201.4], "server_not_responding": 0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G5 mmap-03 2026-12-23T10:51:59Z volume g5-mmap-03
+admission: Rocky alone runs, swap 0, 13386731176 bytes available, no mount left
+VERDICT G5 mmap-03 PASS: {"attempt": "mmap-03", "facts": {"msync_ms": [216.8, 237.9, 236.4, 228.0, 246.4, 211.2, 238.1, 222.1], "server_not_responding": 0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+RESULT G5 PASS (0 inconclusive attempts)
+== G6 locks-01 2026-12-23T10:52:48Z volume g6-locks-01
+admission: Rocky alone runs, swap 0, 13405502048 bytes available, no mount left
+VERDICT G6 locks-01 PASS: {"attempt": "locks-01", "facts": {"server_not_responding": 0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G6 locks-02 2026-12-23T10:53:27Z volume g6-locks-02
+admission: Rocky alone runs, swap 0, 13450604800 bytes available, no mount left
+VERDICT G6 locks-02 PASS: {"attempt": "locks-02", "facts": {"server_not_responding": 0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G6 locks-03 2026-12-23T10:54:06Z volume g6-locks-03
+admission: Rocky alone runs, swap 0, 13476490032 bytes available, no mount left
+VERDICT G6 locks-03 PASS: {"attempt": "locks-03", "facts": {"server_not_responding": 0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+RESULT G6 PASS (0 inconclusive attempts)
+== G7 pods-01 2026-12-23T10:54:45Z volume g7-pods-01
+admission: Rocky alone runs, swap 0, 13488259696 bytes available, no mount left
+VERDICT G7 pods-01 PASS: {"attempt": "pods-01", "facts": {"server_not_responding": 0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G7 pods-02 2026-12-23T10:55:34Z volume g7-pods-02
+admission: Rocky alone runs, swap 0, 13544484832 bytes available, no mount left
+VERDICT G7 pods-02 PASS: {"attempt": "pods-02", "facts": {"server_not_responding": 0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+RESULT G7 PASS (0 inconclusive attempts)
+== G8 open-01 2026-12-23T10:56:23Z volume g8-open-01
+admission: Rocky alone runs, swap 0, 13530196672 bytes available, no mount left
+planned drill action: restart9
+VERDICT G8 open-01 PASS: {"attempt": "open-01", "facts": {"acknowledged": 150, "acknowledged_before_and_after": [26, 121], "check_reads": 12, "read_back": 150, "server_not_responding": 0, "slowest_ms": 3058.0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 open-02 2026-12-23T10:57:53Z volume g8-open-02
+admission: Rocky alone runs, swap 0, 13539722560 bytes available, no mount left
+planned drill action: restart9
+VERDICT G8 open-02 PASS: {"attempt": "open-02", "facts": {"acknowledged": 150, "acknowledged_before_and_after": [30, 118], "check_reads": 12, "read_back": 150, "server_not_responding": 0, "slowest_ms": 3026.2, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 open-03 2026-12-23T10:59:18Z volume g8-open-03
+admission: Rocky alone runs, swap 0, 13544074496 bytes available, no mount left
+planned drill action: restart9
+VERDICT G8 open-03 PASS: {"attempt": "open-03", "facts": {"acknowledged": 150, "acknowledged_before_and_after": [26, 121], "check_reads": 12, "read_back": 150, "server_not_responding": 0, "slowest_ms": 3027.7, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 clean-01 2026-12-23T11:00:50Z volume g8-clean
+admission: Rocky alone runs, swap 0, 13539448824 bytes available, no mount left
+VERDICT G8 clean-01 PASS: {"attempt": "clean-01", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.034, "gone_s": 0.046, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 6.2, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 clean-02 2026-12-23T11:01:57Z volume g8-clean
+admission: Rocky alone runs, swap 0, 13539442864 bytes available, no mount left
+VERDICT G8 clean-02 PASS: {"attempt": "clean-02", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.028, "gone_s": 0.044, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 7.0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 clean-03 2026-12-23T11:03:01Z volume g8-clean
+admission: Rocky alone runs, swap 0, 13541079936 bytes available, no mount left
+VERDICT G8 clean-03 PASS: {"attempt": "clean-03", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.013, "gone_s": 0.021, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 6.3, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 clean-04 2026-12-23T11:04:05Z volume g8-clean
+admission: Rocky alone runs, swap 0, 13542295960 bytes available, no mount left
+VERDICT G8 clean-04 PASS: {"attempt": "clean-04", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.025, "gone_s": 0.036, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 6.5, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 clean-05 2026-12-23T11:05:08Z volume g8-clean
+admission: Rocky alone runs, swap 0, 13359296480 bytes available, no mount left
+VERDICT G8 clean-05 PASS: {"attempt": "clean-05", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.021, "gone_s": 0.037, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 6.9, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 clean-06 2026-12-23T11:06:10Z volume g8-clean
+admission: Rocky alone runs, swap 0, 13357516024 bytes available, no mount left
+VERDICT G8 clean-06 PASS: {"attempt": "clean-06", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.015, "gone_s": 0.026, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 5.2, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 clean-07 2026-12-23T11:07:15Z volume g8-clean
+admission: Rocky alone runs, swap 0, 13361974472 bytes available, no mount left
+VERDICT G8 clean-07 PASS: {"attempt": "clean-07", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.013, "gone_s": 0.025, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 6.6, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 clean-08 2026-12-23T11:08:20Z volume g8-clean
+admission: Rocky alone runs, swap 0, 13364673024 bytes available, no mount left
+VERDICT G8 clean-08 PASS: {"attempt": "clean-08", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.029, "gone_s": 0.037, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 5.4, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 clean-09 2026-12-23T11:09:24Z volume g8-clean
+admission: Rocky alone runs, swap 0, 13372443968 bytes available, no mount left
+VERDICT G8 clean-09 PASS: {"attempt": "clean-09", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.023, "gone_s": 0.032, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 6.1, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 clean-10 2026-12-23T11:10:27Z volume g8-clean
+admission: Rocky alone runs, swap 0, 13397014728 bytes available, no mount left
+VERDICT G8 clean-10 PASS: {"attempt": "clean-10", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.015, "gone_s": 0.025, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 10.0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 clean-11 2026-12-23T11:11:30Z volume g8-clean
+admission: Rocky alone runs, swap 0, 13399318736 bytes available, no mount left
+VERDICT G8 clean-11 PASS: {"attempt": "clean-11", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.011, "gone_s": 0.02, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 6.6, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 clean-12 2026-12-23T11:12:34Z volume g8-clean
+admission: Rocky alone runs, swap 0, 13404854376 bytes available, no mount left
+VERDICT G8 clean-12 PASS: {"attempt": "clean-12", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.01, "gone_s": 0.021, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 6.1, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 clean-13 2026-12-23T11:13:38Z volume g8-clean
+admission: Rocky alone runs, swap 0, 13408548304 bytes available, no mount left
+VERDICT G8 clean-13 PASS: {"attempt": "clean-13", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.019, "gone_s": 0.036, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 7.0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 clean-14 2026-12-23T11:14:43Z volume g8-clean
+admission: Rocky alone runs, swap 0, 13411946808 bytes available, no mount left
+VERDICT G8 clean-14 PASS: {"attempt": "clean-14", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.028, "gone_s": 0.043, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 6.5, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 clean-15 2026-12-23T11:15:47Z volume g8-clean
+admission: Rocky alone runs, swap 0, 13411799600 bytes available, no mount left
+VERDICT G8 clean-15 PASS: {"attempt": "clean-15", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.014, "gone_s": 0.021, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 10.4, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 clean-16 2026-12-23T11:16:53Z volume g8-clean
+admission: Rocky alone runs, swap 0, 13415012088 bytes available, no mount left
+VERDICT G8 clean-16 PASS: {"attempt": "clean-16", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.023, "gone_s": 0.032, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 7.1, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 clean-17 2026-12-23T11:18:00Z volume g8-clean
+admission: Rocky alone runs, swap 0, 13419282616 bytes available, no mount left
+VERDICT G8 clean-17 PASS: {"attempt": "clean-17", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.018, "gone_s": 0.027, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 7.2, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 clean-18 2026-12-23T11:19:06Z volume g8-clean
+admission: Rocky alone runs, swap 0, 13420426368 bytes available, no mount left
+VERDICT G8 clean-18 PASS: {"attempt": "clean-18", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.015, "gone_s": 0.025, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 7.1, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 clean-19 2026-12-23T11:20:12Z volume g8-clean
+admission: Rocky alone runs, swap 0, 13424446864 bytes available, no mount left
+VERDICT G8 clean-19 PASS: {"attempt": "clean-19", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.014, "gone_s": 0.02, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 10.8, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 clean-20 2026-12-23T11:21:18Z volume g8-clean
+admission: Rocky alone runs, swap 0, 13424509976 bytes available, no mount left
+VERDICT G8 clean-20 PASS: {"attempt": "clean-20", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.025, "gone_s": 0.037, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 6.3, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 killed-01 2026-12-23T11:22:24Z volume g8-killed
+admission: Rocky alone runs, swap 0, 13426662664 bytes available, no mount left
+VERDICT G8 killed-01 PASS: {"attempt": "killed-01", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.027, "gone_s": 0.05, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 6.6, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 killed-02 2026-12-23T11:23:29Z volume g8-killed
+admission: Rocky alone runs, swap 0, 13429245136 bytes available, no mount left
+VERDICT G8 killed-02 PASS: {"attempt": "killed-02", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.029, "gone_s": 0.042, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 10.9, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 killed-03 2026-12-23T11:24:32Z volume g8-killed
+admission: Rocky alone runs, swap 0, 13431042528 bytes available, no mount left
+VERDICT G8 killed-03 PASS: {"attempt": "killed-03", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.019, "gone_s": 0.031, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 6.1, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 killed-04 2026-12-23T11:25:36Z volume g8-killed
+admission: Rocky alone runs, swap 0, 13430365328 bytes available, no mount left
+VERDICT G8 killed-04 PASS: {"attempt": "killed-04", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.011, "gone_s": 0.023, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 5.2, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 killed-05 2026-12-23T11:26:40Z volume g8-killed
+admission: Rocky alone runs, swap 0, 13432329528 bytes available, no mount left
+VERDICT G8 killed-05 PASS: {"attempt": "killed-05", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.016, "gone_s": 0.026, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 6.9, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 killed-06 2026-12-23T11:27:44Z volume g8-killed
+admission: Rocky alone runs, swap 0, 13435362816 bytes available, no mount left
+VERDICT G8 killed-06 PASS: {"attempt": "killed-06", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.023, "gone_s": 0.033, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 6.8, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 killed-07 2026-12-23T11:28:49Z volume g8-killed
+admission: Rocky alone runs, swap 0, 13438955112 bytes available, no mount left
+VERDICT G8 killed-07 PASS: {"attempt": "killed-07", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.012, "gone_s": 0.02, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 6.8, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 killed-08 2026-12-23T11:29:54Z volume g8-killed
+admission: Rocky alone runs, swap 0, 13442229608 bytes available, no mount left
+VERDICT G8 killed-08 PASS: {"attempt": "killed-08", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.016, "gone_s": 0.024, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 6.9, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 killed-09 2026-12-23T11:30:58Z volume g8-killed
+admission: Rocky alone runs, swap 0, 13443534680 bytes available, no mount left
+VERDICT G8 killed-09 PASS: {"attempt": "killed-09", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.019, "gone_s": 0.027, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 6.7, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 killed-10 2026-12-23T11:32:02Z volume g8-killed
+admission: Rocky alone runs, swap 0, 13444600744 bytes available, no mount left
+VERDICT G8 killed-10 PASS: {"attempt": "killed-10", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.018, "gone_s": 0.029, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 8.5, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 killed-11 2026-12-23T11:33:05Z volume g8-killed
+admission: Rocky alone runs, swap 0, 13447768144 bytes available, no mount left
+VERDICT G8 killed-11 PASS: {"attempt": "killed-11", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.033, "gone_s": 0.046, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 6.7, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 killed-12 2026-12-23T11:34:10Z volume g8-killed
+admission: Rocky alone runs, swap 0, 13449686416 bytes available, no mount left
+VERDICT G8 killed-12 PASS: {"attempt": "killed-12", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.028, "gone_s": 0.043, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 6.7, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 killed-13 2026-12-23T11:35:14Z volume g8-killed
+admission: Rocky alone runs, swap 0, 13450073472 bytes available, no mount left
+VERDICT G8 killed-13 PASS: {"attempt": "killed-13", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.012, "gone_s": 0.019, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 5.9, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 killed-14 2026-12-23T11:36:19Z volume g8-killed
+admission: Rocky alone runs, swap 0, 13450709568 bytes available, no mount left
+VERDICT G8 killed-14 PASS: {"attempt": "killed-14", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.021, "gone_s": 0.035, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 5.5, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 killed-15 2026-12-23T11:37:23Z volume g8-killed
+admission: Rocky alone runs, swap 0, 13454056416 bytes available, no mount left
+VERDICT G8 killed-15 PASS: {"attempt": "killed-15", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.028, "gone_s": 0.059, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 7.5, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 killed-16 2026-12-23T11:38:28Z volume g8-killed
+admission: Rocky alone runs, swap 0, 13457452800 bytes available, no mount left
+VERDICT G8 killed-16 PASS: {"attempt": "killed-16", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.015, "gone_s": 0.032, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 7.4, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 killed-17 2026-12-23T11:39:35Z volume g8-killed
+admission: Rocky alone runs, swap 0, 13458433680 bytes available, no mount left
+VERDICT G8 killed-17 PASS: {"attempt": "killed-17", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.023, "gone_s": 0.035, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 6.0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 killed-18 2026-12-23T11:40:41Z volume g8-killed
+admission: Rocky alone runs, swap 0, 13459197296 bytes available, no mount left
+VERDICT G8 killed-18 PASS: {"attempt": "killed-18", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.011, "gone_s": 0.025, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 6.2, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 killed-19 2026-12-23T11:41:48Z volume g8-killed
+admission: Rocky alone runs, swap 0, 13464743592 bytes available, no mount left
+VERDICT G8 killed-19 PASS: {"attempt": "killed-19", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.031, "gone_s": 0.047, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 8.8, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G8 killed-20 2026-12-23T11:42:55Z volume g8-killed
+admission: Rocky alone runs, swap 0, 13575534280 bytes available, no mount left
+VERDICT G8 killed-20 PASS: {"attempt": "killed-20", "facts": {"acknowledged": 20, "attempts": 1, "check_reads": 4, "done_s": 0.026, "gone_s": 0.04, "outcome": "unmounted", "read_back": 20, "server_not_responding": 0, "slowest_ms": 7.3, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+RESULT G8 PASS (0 inconclusive attempts)
+== G9 between-01 2026-12-23T11:44:04Z volume g9-between-01
+admission: Rocky alone runs, swap 0, 13672963536 bytes available, no mount left
+VERDICT G9 between-01 PASS: {"attempt": "between-01", "facts": {"check_reads": 14, "fresh_reads": 14, "server_not_responding": 0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G9 between-02 2026-12-23T11:45:08Z volume g9-between-02
+admission: Rocky alone runs, swap 0, 13703504048 bytes available, no mount left
+VERDICT G9 between-02 PASS: {"attempt": "between-02", "facts": {"check_reads": 14, "fresh_reads": 14, "server_not_responding": 0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G9 during-01 2026-12-23T11:46:12Z volume g9-during-01
+admission: Rocky alone runs, swap 0, 13706564024 bytes available, no mount left
+planned drill action: restart9
+VERDICT G9 during-01 PASS: {"attempt": "during-01", "facts": {"acknowledged_before_and_after": [17, 31], "check_reads": 14, "fresh_reads": 14, "server_not_responding": 0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G9 during-02 2026-12-23T11:47:47Z volume g9-during-02
+admission: Rocky alone runs, swap 0, 13716736912 bytes available, no mount left
+planned drill action: restart9
+VERDICT G9 during-02 PASS: {"attempt": "during-02", "facts": {"acknowledged_before_and_after": [17, 31], "check_reads": 14, "fresh_reads": 14, "server_not_responding": 0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G9 killed-01 2026-12-23T11:49:17Z volume g9-killed-01
+admission: Rocky alone runs, swap 0, 13720145872 bytes available, no mount left
+planned drill action: kill9
+VERDICT G9 killed-01 PASS: {"attempt": "killed-01", "facts": {"acknowledged_before_and_after": [17, 31], "check_reads": 14, "fresh_reads": 14, "server_not_responding": 0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G9 killed-02 2026-12-23T11:50:52Z volume g9-killed-02
+admission: Rocky alone runs, swap 0, 13721622072 bytes available, no mount left
+planned drill action: kill9
+VERDICT G9 killed-02 PASS: {"attempt": "killed-02", "facts": {"acknowledged_before_and_after": [17, 31], "check_reads": 14, "fresh_reads": 14, "server_not_responding": 0, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+RESULT G9 PASS (0 inconclusive attempts)
+== G10 revoked-01 2026-12-23T11:52:27Z volume g10-revoked-01
+admission: Rocky alone runs, swap 0, 13723056696 bytes available, no mount left
+planned drill action: fail
+VERDICT G10 revoked-01 PASS: {"attempt": "revoked-01", "facts": {"acknowledged": 27, "authority_ended": [1798026761.922, 1798026762.579], "check_reads": 4, "first_error": 1798026762.167, "last_acknowledged": 1798026761.964, "read_back": 27, "server_not_responding": 0, "slowest_ms": 9.9, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G10 revoked-02 2026-12-23T11:53:35Z volume g10-revoked-02
+admission: Rocky alone runs, swap 0, 13725558408 bytes available, no mount left
+planned drill action: fail
+VERDICT G10 revoked-02 PASS: {"attempt": "revoked-02", "facts": {"acknowledged": 31, "authority_ended": [1798026831.524, 1798026832.539], "check_reads": 4, "first_error": 1798026832.123, "last_acknowledged": 1798026831.92, "read_back": 31, "server_not_responding": 0, "slowest_ms": 22.8, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G10 stopped-01 2026-12-23T11:54:44Z volume g10-stopped-01
+admission: Rocky alone runs, swap 0, 13739799544 bytes available, no mount left
+planned drill action: gstop
+WATCHDOG G10/stopped-01 g10-stopped-01: no daemon while mounted: refuse-all at once
+VERDICT G10 stopped-01 PASS: {"attempt": "stopped-01", "facts": {"acknowledged": 27, "authority_ended": [1798026900.291, 1798026901.064], "check_reads": 4, "first_error": 1798026909.821, "last_acknowledged": 1798026900.482, "read_back": 27, "server_not_responding": 0, "slowest_ms": 9.2, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+== G10 stopped-02 2026-12-23T11:55:59Z volume g10-stopped-02
+admission: Rocky alone runs, swap 0, 13741582912 bytes available, no mount left
+planned drill action: gstop
+WATCHDOG G10/stopped-02 g10-stopped-02: no daemon while mounted: refuse-all at once
+VERDICT G10 stopped-02 PASS: {"attempt": "stopped-02", "facts": {"acknowledged": 27, "authority_ended": [1798026974.916, 1798026975.739], "check_reads": 4, "first_error": 1798026984.307, "last_acknowledged": 1798026975.04, "read_back": 27, "server_not_responding": 0, "slowest_ms": 11.2, "superblock": "NFSFS GONE after 0 s"}, "gaps": [], "stopped_for_memory": false, "verdict": "PASS", "violations": []}
+RESULT G10 PASS (0 inconclusive attempts)
+all 9 placeholders are set
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g10-revoked-01: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g10-revoked-02: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g10-stopped-01: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g10-stopped-02: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g1-mount-01: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g1-mount-02: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g1-mount-03: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g2-ids-01: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g2-ids-02: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g3-kill-01: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g3-kill-02: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g3-kill-03: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g3-kill-04: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g3-kill-05: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-journal-01: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-names-01: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-names-02: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-objects-01: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-payload-01: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g5-mmap-01: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g5-mmap-02: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g5-mmap-03: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g6-locks-01: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g6-locks-02: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g6-locks-03: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g7-pods-01: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g7-pods-02: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g8-clean: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g8-killed: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g8-open-01: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g8-open-02: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g8-open-03: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g9-between-01: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g9-between-02: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g9-during-01: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g9-during-02: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g9-killed-01: nothing to stop
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g9-killed-02: nothing to stop
++ kill -TERM -- -8015
+PASS ns-down
+RESULT NOT PINNED
++ nft delete table inet hfsnfs7
++ nmcli connection delete hfsnfs
+Connection 'hfsnfs' (3ee05f3f-47e6-4ed1-8cc7-57d11a2903d3) successfully deleted.
+PASS rollback
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g10-revoked-01
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g10-revoked-02
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g10-stopped-01
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g10-stopped-02
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g1-mount-01
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g1-mount-02
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g1-mount-03
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g2-ids-01
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g2-ids-02
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g3-kill-01
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g3-kill-02
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g3-kill-03
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g3-kill-04
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g3-kill-05
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-journal-01
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-names-01
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-names-02
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-objects-01
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-payload-01
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g5-mmap-01
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g5-mmap-02
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g5-mmap-03
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g6-locks-01
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g6-locks-02
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g6-locks-03
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g7-pods-01
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g7-pods-02
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g8-clean
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g8-killed
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g8-open-01
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g8-open-02
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g8-open-03
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g9-between-01
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g9-between-02
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g9-during-01
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g9-during-02
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g9-killed-01
+no /var/tmp/hfs-nfs7-nfs7-20261223-r9/g9-killed-02
+removed: jail hfsnfs7t, hfsnfs7th, hfsnfs7tj
++ ifconfig hfsnfs7j -vnet hfsnfs7
++ jail -R hfsnfs7
++ ifconfig vm-hfsnfs deletem hfsnfs7h
++ ifconfig hfsnfs7h destroy
+removed: jail hfsnfs7, hfsnfs7h, hfsnfs7j
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r9/var/tmp/hfs-nfs7-nfs7-20261223-r9
++ rmdir /var/tmp/hfs-nfs7-nfs7-20261223-r9/var/tmp
++ rmdir /var/tmp/hfs-nfs7-nfs7-20261223-r9/var
+if_epair stays loaded until f3's next reboot (no interface uses it now)
+PASS rollback
+RESULT PASS cleanup: seen: no jail on f3; no connection, table or holder on Rocky, which runs; switch, private NIC and nfs-utils stay as after the window

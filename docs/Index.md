@@ -146,6 +146,7 @@
 - [docs/Lab-operations.md](Lab-operations.md) (M): Lab operations, scripts, results and current state; read before lab work.
 - [docs/Lab-replication.md](Lab-replication.md) (S): Lab replication from f3 to f2; read before recovery.
 - [docs/lab/results/20261223-nfs7-r8/README.md](lab/results/20261223-nfs7-r8/README.md) (S): NFS7 window r8 (nfs7-20261223-r8): W0 to W9 PASS, hard NFS mounts from Rocky; results, limits and end state.
+- [docs/lab/results/20261223-guest-gate-r9/README.md](lab/results/20261223-guest-gate-r9/README.md) (S): NFS guest gate r9 (b55) on f3 and Rocky: G1 to G10 passed, 76 of 76 attempts; numbers, deviations and limits.
 - [docs/lab/results/20261223-fence-r2/README.md](lab/results/20261223-fence-r2/README.md) (S): Fence exercise r2 (7b5) with hfs-test0 on f3: all five cases passed; not a fence proof.
 - [docs/lab/NFS7-window-plan.md](lab/NFS7-window-plan.md) (M): NFS7 (task a55) lab window plan: network, tools, send-queue test, hard mounts, NFS6 profile (not run).
 - [docs/lab/Emergency-E01-E04-runbook.md](lab/Emergency-E01-E04-runbook.md) (S): EW1a/EW1b (tasks l15, e65) emergency lab profiles E01-E04: preconditions and steps (not run).
@@ -155,10 +156,9 @@
 - [docs/lab/Fence-exercise-sheet.md](lab/Fence-exercise-sheet.md) (M): Run-sheet of the fence exercise (7b5): fence-window.sh steps, STOP rules, rollback, f3-only facts, fakes, store test on ZFS (not run).
 - [docs/lab/Power-cut.md](lab/Power-cut.md) (M): Power-cut test of the storage core on ZFS (o55): cases, PASS rules, driver, full journal, J0, record size (not run).
 - [docs/lab/NFS7-lan-pin.md](lab/NFS7-lan-pin.md) (S): NFS7 W0 blockers B1-B3 fixed: Rocky's LAN name pin and W1b proof before the second NIC, host key alias, per-job replication check.
-- [docs/lab/NFS7-r5-fixes.md](lab/NFS7-r5-fixes.md) (M): NFS7 fixes after window r5: NetworkManager drop-in for the private card only (B6), W5b boot-check, undo-w3 before r6, W0 reads what W5c-W9 assume on Rocky and f3 (network, services, tools, /var/tmp).
 - [docs/lab/NFS7-r8-jail.md](lab/NFS7-r8-jail.md) (M): NFS7 fill r8 (B3): the server in a VNET jail on f3 so that pf never sees its traffic; setup, isolation, self-test W1a before Rocky stops, W0 facts, assumed FreeBSD behaviour.
-- [docs/lab/Guest-gate.md](lab/Guest-gate.md) (M): NFS guest gate G1-G10 (b55, tb5): pass, fail and inconclusive rules, workloads, limits, evidence files, placeholders (not run).
-- [docs/lab/Guest-gate-run.md](lab/Guest-gate-run.md) (M): NFS guest gate run sheet (b55, tb5): preconditions, steps and times, undo, state after every fault, rehearsal (not run).
+- [docs/lab/Guest-gate.md](lab/Guest-gate.md) (M): NFS guest gate G1-G10 (b55, tb5): pass, fail and inconclusive rules, workloads, limits, evidence files, placeholders (r9 passed).
+- [docs/lab/Guest-gate-run.md](lab/Guest-gate-run.md) (M): NFS guest gate run sheet (b55, tb5): preconditions, steps and times, undo, state after every fault, rehearsal (r9 passed).
 - [docs/Lab-readiness.md](Lab-readiness.md) (S): Plan-bound boot and restoration readiness.
 - [docs/Lab-runner.md](Lab-runner.md) (M): Plan-bound lab runner (hfs-lab).
 - [docs/FreeBSD-test-lab.md](FreeBSD-test-lab.md) (S): Disposable three-VM FreeBSD lab, memory admission and cleanup.
@@ -192,7 +192,7 @@ Frozen or superseded, one line per folder. Open a file only when a task names it
 
 - [docs/Status-log.md](Status-log.md) (6 files): README status entries up to 2026-12-17, moved unchanged.
 - [docs/lab/results/](lab/results/) (191 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), and NFS7 r1 to r7; later runs are live.
-- [docs/lab/](lab/) (30 files): Frozen 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2 and r3.
+- [docs/lab/](lab/) (31 files): Frozen 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2, r3 and r5.
 - [docs/spec/](spec/) (13 files): Frozen retained-9p bridge specs (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4).
 - [docs/reviews/](reviews/) (2 files): Reviews and task reconciliation of 2026-10-30.
 - [tools/integration/](../tools/integration/) (6 files): Frozen 9p guest kernel series, lib9p backend and artifact tooling.

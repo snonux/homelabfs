@@ -1,0 +1,38 @@
+== life-1/server.err 447 bytes
+{"time":"2026-12-23T10:49:25.926602286Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"85033617-febe-11f1-af77-e8ff1ed7f3d7","logical_bytes":16777216}
+{"time":"2026-12-23T10:49:50.345401682Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-23T10:49:50.350213016Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+
+== life-2/server.err 447 bytes
+{"time":"2026-12-23T10:49:54.715635821Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"85033617-febe-11f1-af77-e8ff1ed7f3d7","logical_bytes":16777216}
+{"time":"2026-12-23T10:50:19.866591637Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-23T10:50:19.866814432Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+
+== life-1/server.exit 2 bytes
+0
+
+== life-2/server.exit 2 bytes
+0
+
+== life-1/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"85033617-febe-11f1-af77-e8ff1ed7f3d7","generation":"61dbe550-e137-487b-883f-172b00cadf72","logical_bytes":16777216,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-2/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"85033617-febe-11f1-af77-e8ff1ed7f3d7","generation":"13e64fea-2d6a-47f8-ba54-3caa601a63d4","logical_bytes":16777216,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== init.log 569 bytes
+{"format_version":1,"profile":"homelabfs-cli-disposable-self-client-v1","node_id":"9de96ade-b404-4e1a-8027-f8430c9abb90","volume_id":"85033617-febe-11f1-af77-e8ff1ed7f3d7","generation":"4ff52526-0de0-4f5b-a6a2-67ea09774077","configuration":"2c80c330-32d8-452d-a636-bfbda759b061","root_allocation":"9e411998-2bf1-491d-9867-cfe197d4543e","fixture_partner":"d546c2b5-5aab-4368-9873-c419631a6fd1","fixture_async":"c5c90ce5-5974-4155-b707-4ee736d7f5b1","owner_incarnation":"30add677-fbbe-4f52-af90-3f501a4a7d77","partner_incarnation":"aaf7d9a7-ab69-4337-be73-f4b7aea078da"}
+
+== serve.journal, lines of g4-journal-01
+2026-12-23T10:49:25Z g4-journal-01 intent volume-init
+2026-12-23T10:49:25Z g4-journal-01 result volume-init rc=0
+2026-12-23T10:49:25Z g4-journal-01 intent start life-1 run
+2026-12-23T10:49:26Z g4-journal-01 result start life-1 rc=0
+2026-12-23T10:49:50Z g4-journal-01 intent stop life-1 after=none
+2026-12-23T10:49:50Z g4-journal-01 result stop rc=0
+2026-12-23T10:49:50Z g4-journal-01 intent start life-2 run
+2026-12-23T10:49:54Z g4-journal-01 result start life-2 rc=0
+2026-12-23T10:50:19Z g4-journal-01 intent stop life-2 after=none
+2026-12-23T10:50:19Z g4-journal-01 result stop rc=0
+== watchdog.log, lines of g4-journal-01
+LOGS END

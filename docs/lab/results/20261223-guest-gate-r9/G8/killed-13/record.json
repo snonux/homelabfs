@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "id": {
+    "volume": "g8-killed",
+    "view": "gate",
+    "stage": 13
+  },
+  "target": "/var/tmp/hfs-nfs7-nfs7-20261223-r9/nm/g8-killed/mnt",
+  "source": "172.31.254.1:/",
+  "port": 32049,
+  "read_only": false,
+  "file_id": 11038629497396926992,
+  "boot_id": "3cbe9122-14d5-4f80-af3a-4191769f1685",
+  "phase": "unmounted",
+  "mounts": 1,
+  "mount_authority": "g8-killed/life-25",
+  "observed": {
+    "mount_id": 485,
+    "device": "0:45",
+    "source": "172.31.254.1:/"
+  },
+  "retiring": true,
+  "waits": [
+    {
+      "mount": 1,
+      "authority": "g8-killed/life-26",
+      "window": true,
+      "server_stop": "killed",
+      "attempts": 1,
+      "first_boottime_ns": 4839641870618,
+      "first_wall": "2026-12-23T11:35:50.523511708Z",
+      "last_boottime_ns": 4839653843052,
+      "last_worked": true,
+      "done_ns": 11972434,
+      "gone_ns": 19467424,
+      "outcome": "unmounted"
+    }
+  ]
+}

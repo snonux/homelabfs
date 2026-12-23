@@ -1,0 +1,1 @@
+{"acted": {"acks": "none", "check": "none", "root-id": "none"}, "attempt": "clean-15", "ended": "2026-12-23T11:16:53Z", "format": 1, "gate": "G8", "planned": {}, "rc": 0, "run": "nfs7-20261223-r9", "started": "2026-12-23T11:15:53Z", "why": ""}

@@ -1,0 +1,6 @@
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r9/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r9/mnt-a
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r9/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive)
++ in_ns mkdir -p -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r9/mnt-a
++ in_ns timeout 60 mount -t nfs -o vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive 172.31.254.1:/ /var/tmp/hfs-nfs7-nfs7-20261223-r9/mnt-a
+PASS mount /var/tmp/hfs-nfs7-nfs7-20261223-r9/mnt-a (vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive)

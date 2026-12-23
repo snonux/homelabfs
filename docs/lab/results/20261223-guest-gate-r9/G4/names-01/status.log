@@ -1,0 +1,99 @@
+VOLUME /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-names-01
+JAIL up
+LIFETIME life-1 MODE run
+ALIVE yes PID 31310
+RSS 35976
+SWAP 0
+READY {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"7955f492-febd-11f1-af77-e8ff1ed7f3d7","generation":"904a5f0e-bae1-4e21-be6d-ed1292a19c4a","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+NFSSTATUS {"enabled":true,"listen":"172.31.254.1:32049","client":"172.31.254.2","max_connections":4,"logical_bytes":67108864,"epoch":1,"serving":true,"domain_closed":false,"open_connections":1,"accepted_connections":2,"refused_connections":0,"limited_connections":0,"calls":741,"jukebox_replies":0,"dropped_replies":0,"leaked_references":0}
+HEARTBEAT age 1 s
+VOLUME /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-names-01
+JAIL up
+LIFETIME life-1 MODE run
+ALIVE yes PID 31310
+RSS 45180
+SWAP 0
+READY {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"7955f492-febd-11f1-af77-e8ff1ed7f3d7","generation":"904a5f0e-bae1-4e21-be6d-ed1292a19c4a","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+NFSSTATUS {"enabled":true,"listen":"172.31.254.1:32049","client":"172.31.254.2","max_connections":4,"logical_bytes":67108864,"epoch":1,"serving":true,"domain_closed":false,"open_connections":1,"accepted_connections":2,"refused_connections":0,"limited_connections":0,"calls":1494,"jukebox_replies":0,"dropped_replies":0,"leaked_references":0}
+HEARTBEAT age 0 s
+VOLUME /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-names-01
+JAIL up
+LIFETIME life-1 MODE run
+ALIVE yes PID 31310
+RSS 53392
+SWAP 0
+READY {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"7955f492-febd-11f1-af77-e8ff1ed7f3d7","generation":"904a5f0e-bae1-4e21-be6d-ed1292a19c4a","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+NFSSTATUS {"enabled":true,"listen":"172.31.254.1:32049","client":"172.31.254.2","max_connections":4,"logical_bytes":67108864,"epoch":1,"serving":true,"domain_closed":false,"open_connections":1,"accepted_connections":2,"refused_connections":0,"limited_connections":0,"calls":2255,"jukebox_replies":0,"dropped_replies":0,"leaked_references":0}
+HEARTBEAT age 1 s
+VOLUME /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-names-01
+JAIL up
+LIFETIME life-1 MODE run
+ALIVE yes PID 31310
+RSS 63140
+SWAP 0
+READY {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"7955f492-febd-11f1-af77-e8ff1ed7f3d7","generation":"904a5f0e-bae1-4e21-be6d-ed1292a19c4a","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+NFSSTATUS {"enabled":true,"listen":"172.31.254.1:32049","client":"172.31.254.2","max_connections":4,"logical_bytes":67108864,"epoch":1,"serving":true,"domain_closed":false,"open_connections":1,"accepted_connections":2,"refused_connections":0,"limited_connections":0,"calls":2987,"jukebox_replies":0,"dropped_replies":0,"leaked_references":0}
+HEARTBEAT age 0 s
+VOLUME /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-names-01
+JAIL up
+LIFETIME life-1 MODE run
+ALIVE yes PID 31310
+RSS 73744
+SWAP 0
+READY {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"7955f492-febd-11f1-af77-e8ff1ed7f3d7","generation":"904a5f0e-bae1-4e21-be6d-ed1292a19c4a","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+NFSSTATUS {"enabled":true,"listen":"172.31.254.1:32049","client":"172.31.254.2","max_connections":4,"logical_bytes":67108864,"epoch":1,"serving":true,"domain_closed":false,"open_connections":1,"accepted_connections":2,"refused_connections":0,"limited_connections":0,"calls":3655,"jukebox_replies":0,"dropped_replies":0,"leaked_references":0}
+HEARTBEAT age 1 s
+VOLUME /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-names-01
+JAIL up
+LIFETIME life-1 MODE run
+ALIVE yes PID 31310
+RSS 79612
+SWAP 0
+READY {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"7955f492-febd-11f1-af77-e8ff1ed7f3d7","generation":"904a5f0e-bae1-4e21-be6d-ed1292a19c4a","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+NFSSTATUS {"enabled":true,"listen":"172.31.254.1:32049","client":"172.31.254.2","max_connections":4,"logical_bytes":67108864,"epoch":1,"serving":true,"domain_closed":false,"open_connections":1,"accepted_connections":2,"refused_connections":0,"limited_connections":0,"calls":4289,"jukebox_replies":0,"dropped_replies":0,"leaked_references":0}
+HEARTBEAT age 0 s
+VOLUME /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-names-01
+JAIL up
+LIFETIME life-1 MODE run
+ALIVE yes PID 31310
+RSS 91004
+SWAP 0
+READY {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"7955f492-febd-11f1-af77-e8ff1ed7f3d7","generation":"904a5f0e-bae1-4e21-be6d-ed1292a19c4a","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+NFSSTATUS {"enabled":true,"listen":"172.31.254.1:32049","client":"172.31.254.2","max_connections":4,"logical_bytes":67108864,"epoch":1,"serving":true,"domain_closed":false,"open_connections":1,"accepted_connections":2,"refused_connections":0,"limited_connections":0,"calls":5178,"jukebox_replies":0,"dropped_replies":0,"leaked_references":0}
+HEARTBEAT age 1 s
+VOLUME /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-names-01
+JAIL up
+LIFETIME life-1 MODE run
+ALIVE yes PID 31310
+RSS 97960
+SWAP 0
+READY {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"7955f492-febd-11f1-af77-e8ff1ed7f3d7","generation":"904a5f0e-bae1-4e21-be6d-ed1292a19c4a","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+NFSSTATUS {"enabled":true,"listen":"172.31.254.1:32049","client":"172.31.254.2","max_connections":4,"logical_bytes":67108864,"epoch":1,"serving":true,"domain_closed":false,"open_connections":1,"accepted_connections":2,"refused_connections":0,"limited_connections":0,"calls":6318,"jukebox_replies":0,"dropped_replies":0,"leaked_references":0}
+HEARTBEAT age 0 s
+VOLUME /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-names-01
+JAIL up
+LIFETIME life-1 MODE run
+ALIVE yes PID 31310
+RSS 109316
+SWAP 0
+READY {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"7955f492-febd-11f1-af77-e8ff1ed7f3d7","generation":"904a5f0e-bae1-4e21-be6d-ed1292a19c4a","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+NFSSTATUS {"enabled":true,"listen":"172.31.254.1:32049","client":"172.31.254.2","max_connections":4,"logical_bytes":67108864,"epoch":1,"serving":true,"domain_closed":false,"open_connections":1,"accepted_connections":2,"refused_connections":0,"limited_connections":0,"calls":7650,"jukebox_replies":0,"dropped_replies":0,"leaked_references":0}
+HEARTBEAT age 0 s
+VOLUME /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-names-01
+JAIL up
+LIFETIME life-1 MODE run
+ALIVE yes PID 31310
+RSS 112464
+SWAP 0
+READY {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"7955f492-febd-11f1-af77-e8ff1ed7f3d7","generation":"904a5f0e-bae1-4e21-be6d-ed1292a19c4a","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+NFSSTATUS {"enabled":true,"listen":"172.31.254.1:32049","client":"172.31.254.2","max_connections":4,"logical_bytes":67108864,"epoch":1,"serving":true,"domain_closed":false,"open_connections":1,"accepted_connections":2,"refused_connections":0,"limited_connections":0,"calls":8526,"jukebox_replies":0,"dropped_replies":0,"leaked_references":0}
+HEARTBEAT age 1 s
+VOLUME /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-names-01
+JAIL up
+LIFETIME life-1 MODE run
+ALIVE yes PID 31310
+RSS 112464
+SWAP 0
+READY {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"7955f492-febd-11f1-af77-e8ff1ed7f3d7","generation":"904a5f0e-bae1-4e21-be6d-ed1292a19c4a","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+NFSSTATUS {"enabled":true,"listen":"172.31.254.1:32049","client":"172.31.254.2","max_connections":4,"logical_bytes":67108864,"epoch":1,"serving":true,"domain_closed":false,"open_connections":1,"accepted_connections":4,"refused_connections":0,"limited_connections":0,"calls":8540,"jukebox_replies":0,"dropped_replies":0,"leaked_references":0}
+HEARTBEAT age 0 s

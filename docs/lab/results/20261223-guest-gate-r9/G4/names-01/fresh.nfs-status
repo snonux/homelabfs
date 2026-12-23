@@ -1,0 +1,9 @@
+VOLUME /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-names-01
+JAIL up
+LIFETIME life-1 MODE run
+ALIVE yes PID 31310
+RSS 112464
+SWAP 0
+READY {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"7955f492-febd-11f1-af77-e8ff1ed7f3d7","generation":"904a5f0e-bae1-4e21-be6d-ed1292a19c4a","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+NFSSTATUS {"enabled":true,"listen":"172.31.254.1:32049","client":"172.31.254.2","max_connections":4,"logical_bytes":67108864,"epoch":1,"serving":true,"domain_closed":false,"open_connections":1,"accepted_connections":4,"refused_connections":0,"limited_connections":0,"calls":8540,"jukebox_replies":0,"dropped_replies":0,"leaked_references":0}
+HEARTBEAT age 1 s

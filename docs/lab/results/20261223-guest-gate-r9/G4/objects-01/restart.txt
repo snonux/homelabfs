@@ -1,0 +1,5 @@
++ kill -TERM 34868
+exit status 0
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-objects-01/released /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-objects-01/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-objects-01/deadman.stop
++ lifetime 2 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r9/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-objects-01/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"fa649fa4-febd-11f1-af77-e8ff1ed7f3d7","generation":"25f63268-36ee-4382-bb7a-ba434eb69634","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}

@@ -1,0 +1,4 @@
+KERNLOG BEGIN
+2026-12-23T12:54:56+0200 rocky kernel: SELinux: mount invalid.  Same superblock, different security settings for (dev cgroup2, type cgroup2)
+2026-12-23T12:54:56+0200 rocky kernel: SELinux: mount invalid.  Same superblock, different security settings for (dev cgroup2, type cgroup2)
+KERNLOG END rc=0

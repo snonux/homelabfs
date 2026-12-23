@@ -1,0 +1,10 @@
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r9/bin/nfs7-client.py basic --dir /var/tmp/hfs-nfs7-nfs7-20261223-r9/mnt-a --total 67108864
+PROGRESS basic 1 create ok 9.8
+PROGRESS basic 2 write ok 0.0
+PROGRESS basic 3 write ok 0.0
+PROGRESS basic 4 write ok 0.0
+PROGRESS basic 5 write ok 0.0
+PROGRESS basic 6 fsync ok 22.3
+PROGRESS basic 7 read-direct ok 8.6
+PROGRESS basic 8 statfs ok 0.6
+RESULT {"mutations": 5, "ok": true, "operations": 8, "read_sha256": "ceb4c1dee1d617edf16c4264cf79c1e8c6a5b6afbc01ec39eab0afeccb461903", "sha256": "ceb4c1dee1d617edf16c4264cf79c1e8c6a5b6afbc01ec39eab0afeccb461903", "statfs_total": 67108864, "workload": "basic"}

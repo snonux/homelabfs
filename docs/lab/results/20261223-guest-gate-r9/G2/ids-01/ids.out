@@ -1,0 +1,35 @@
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r9/bin/guestgate-client.py ids --dir /var/tmp/hfs-nfs7-nfs7-20261223-r9/mnt-a
+PROGRESS ids 1 mkdir ok 8.5
+PROGRESS ids 2 put ok 22.1
+PROGRESS ids 3 put ok 34.3
+PROGRESS ids 4 put ok 36.6
+PROGRESS ids 5 put ok 35.3
+PROGRESS ids 6 mkdir ok 23.2
+PROGRESS ids 7 mkdir ok 21.6
+PROGRESS ids 8 mkdir ok 23.5
+PROGRESS ids 9 mkdir ok 22.4
+PROGRESS ids 10 mkdir ok 21.6
+PROGRESS ids 11 put ok 40.1
+PROGRESS ids 12 put ok 36.9
+PROGRESS ids 13 stat ok 1.3
+PROGRESS ids 14 owner-read ok 9.5
+PROGRESS ids 15 other-read-denied ok 8.3
+PROGRESS ids 16 group-read ok 9.1
+PROGRESS ids 17 supplementary-read ok 8.1
+PROGRESS ids 18 other-write-denied ok 9.8
+PROGRESS ids 19 group-write-denied ok 8.3
+PROGRESS ids 20 chown-denied ok 8.4
+PROGRESS ids 21 chmod-denied ok 6.6
+PROGRESS ids 22 dir-search-denied ok 6.8
+PROGRESS ids 23 dir-create-denied ok 8.4
+PROGRESS ids 24 sticky-unlink-denied ok 8.6
+PROGRESS ids 25 truncate-denied ok 8.2
+PROGRESS ids 26 created-owner ok 31.9
+PROGRESS ids 27 stat ok 1.3
+PROGRESS ids 28 created-group ok 30.0
+PROGRESS ids 29 stat ok 1.2
+PROGRESS ids 30 created-setgid ok 31.0
+PROGRESS ids 31 stat ok 1.3
+PROGRESS ids 32 created-setgid-dir ok 19.5
+PROGRESS ids 33 stat ok 1.0
+RESULT {"answers": {"chmod-denied": "EPERM", "chown-denied": "EPERM", "created-group": "ok", "created-owner": "ok", "created-setgid": "ok", "created-setgid-dir": "ok", "dir-create-denied": "EACCES", "dir-search-denied": "EACCES", "group-read": "ok", "group-write-denied": "EACCES", "other-read-denied": "EACCES", "other-write-denied": "EACCES", "owner-read": "ok", "sticky-unlink-denied": "EPERM", "supplementary-read": "ok", "truncate-denied": "EACCES"}, "checks": {"chmod-denied": true, "chown-denied": true, "dir-create-denied": true, "dir-search-denied": true, "group-read": true, "group-write-denied": true, "other-read-denied": true, "other-write-denied": true, "owner-read": true, "sticky-unlink-denied": true, "supplementary-read": true, "truncate-denied": true}, "mutations": 16, "ok": true, "operations": 33, "owners": {"chown": {"gid": 30002, "mode": "0640", "uid": 20001}, "created-group": {"gid": 30002, "mode": "0644", "uid": 20001}, "created-owner": {"gid": 0, "mode": "0644", "uid": 20001}, "created-setgid": {"gid": 30002, "mode": "0644", "uid": 20001}, "created-setgid-dir": {"gid": 30002, "mode": "2755", "uid": 20001}}, "workload": "ids"}

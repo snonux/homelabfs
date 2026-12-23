@@ -1,7 +1,7 @@
 # NFS guest gate: run sheet
 
 > **What:** how the guest gate G1-G10 (task b55, prepared by tb5) is run on f3 and
-> Rocky with `tools/lab/guestgate.sh`. Nothing was run yet. **When:** after the r8
+> Rocky with `tools/lab/guestgate.sh`. [Run r9](results/20261223-guest-gate-r9/README.md) passed. **When:** after the r8
 > window ended with W9 passed, by the person or agent that runs the gate; the rules
 > of the verdicts are in [Guest-gate](Guest-gate.md). **Sections:** in short,
 > preconditions, placeholders, which binary, steps and times, undo of every step, after a fault,

@@ -1,0 +1,44 @@
+POD b START
+POD a START
+PROGRESS pods-b 1 round ok 1000
+PROGRESS pods-a 1 round ok 2000
+PROGRESS pods-a 2 round ok 0
+PROGRESS pods-b 2 round ok 2000
+PROGRESS pods-b 3 round ok 0
+PROGRESS pods-a 3 round ok 1000
+PROGRESS pods-a 4 round ok 0
+PROGRESS pods-b 4 round ok 1000
+PROGRESS pods-b 5 round ok 0
+PROGRESS pods-a 5 round ok 1000
+PROGRESS pods-a 6 round ok 0
+PROGRESS pods-b 6 round ok 1000
+PROGRESS pods-b 7 round ok 0
+PROGRESS pods-a 7 round ok 1000
+PROGRESS pods-a 8 round ok 0
+PROGRESS pods-b 8 round ok 1000
+PROGRESS pods-a 9 round ok 1000
+PROGRESS pods-b 9 round ok 0
+PROGRESS pods-b 10 round ok 0
+PROGRESS pods-a 10 round ok 1000
+PROGRESS pods-a 11 round ok 0
+PROGRESS pods-b 11 round ok 2000
+PROGRESS pods-b 12 round ok 0
+PROGRESS pods-a 12 round ok 1000
+PROGRESS pods-a 13 round ok 0
+PROGRESS pods-b 13 round ok 1000
+PROGRESS pods-b 14 round ok 1000
+PROGRESS pods-a 14 round ok 2000
+PROGRESS pods-a 15 round ok 0
+PROGRESS pods-b 15 round ok 1000
+PROGRESS pods-b 16 round ok 0
+PROGRESS pods-a 16 round ok 1000
+PROGRESS pods-a 17 round ok 0
+PROGRESS pods-b 17 round ok 2000
+PROGRESS pods-a 18 round ok 1000
+PROGRESS pods-b 18 round ok 0
+PROGRESS pods-b 19 round ok 0
+PROGRESS pods-a 19 round ok 1000
+PROGRESS pods-a 20 round ok 0
+POD a DONE rounds=20 label=system_u:system_r:container_t:s0:c550,c591
+PROGRESS pods-b 20 round ok 2000
+POD b DONE rounds=20 label=system_u:system_r:container_t:s0:c867,c875

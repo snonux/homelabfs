@@ -1,0 +1,23 @@
+== life-1/server.err 447 bytes
+{"time":"2026-12-23T10:19:19.012867843Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"4fd3d853-feba-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+{"time":"2026-12-23T10:19:48.371274029Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-23T10:19:48.375847413Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+
+== life-1/server.exit 2 bytes
+0
+
+== life-1/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"4fd3d853-feba-11f1-af77-e8ff1ed7f3d7","generation":"1e9bc4c4-9759-4e2f-b496-e847a730e005","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== init.log 569 bytes
+{"format_version":1,"profile":"homelabfs-cli-disposable-self-client-v1","node_id":"3021acc8-474d-4803-a981-4ac904825d86","volume_id":"4fd3d853-feba-11f1-af77-e8ff1ed7f3d7","generation":"5ee7bb32-3630-4b1d-8e59-6fc9ddae17d7","configuration":"064c3e89-4f5a-4a29-9460-faa675e1afe0","root_allocation":"270af025-c65e-4ffd-974e-ff1a6036249f","fixture_partner":"a02c0003-9376-4d6f-900d-660c9140deb5","fixture_async":"564e0b82-16e9-4782-8474-b091aaa56959","owner_incarnation":"e3b46d7b-6fcf-4a47-845d-f2f93e65242e","partner_incarnation":"8d93953d-30e1-4f8e-95db-47b4dc40f76e"}
+
+== serve.journal, lines of g1-mount-01
+2026-12-23T10:19:18Z g1-mount-01 intent volume-init
+2026-12-23T10:19:18Z g1-mount-01 result volume-init rc=0
+2026-12-23T10:19:18Z g1-mount-01 intent start life-1 run
+2026-12-23T10:19:19Z g1-mount-01 result start life-1 rc=0
+2026-12-23T10:19:48Z g1-mount-01 intent stop life-1 after=none
+2026-12-23T10:19:48Z g1-mount-01 result stop rc=0
+== watchdog.log, lines of g1-mount-01
+LOGS END

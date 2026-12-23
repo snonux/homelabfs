@@ -1,0 +1,2 @@
++ kill -TERM 40003
+exit status 0

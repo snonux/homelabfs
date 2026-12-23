@@ -19,8 +19,8 @@ project. Read [why HomelabFS exists](docs/Motivation-and-goals.md).
 As of 2026-12-23: the guest path moved from 9p to a
 [local NFS mount](docs/NFS-guest-path.md) with the stock Rocky kernel (Paul,
 2026-12-17); 9p, the custom kernel and zq3 are frozen. **NFS guest gate
-(G1-G10): not run yet; its preparation NFS7 [passed on the
-lab](docs/lab/results/20261223-nfs7-r8/README.md).** The NFS front end (`internal/nfsfront`,
+(G1-G10): [passed on the lab](docs/lab/results/20261223-guest-gate-r9/README.md) on
+2026-12-23, single node, no canary yet.** The NFS front end (`internal/nfsfront`,
 served by the daemon's off-by-default `nfs-serve` command) works off the lab, on
 a loopback Linux kernel client: NFS1 ended in GO (7 of 7 runs), NFS2 passed 23 of 23 steps;
 NFS4 handles, STALE, JUKEBOX and revocation fencing pass their kernel-client

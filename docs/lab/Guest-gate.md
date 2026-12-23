@@ -2,7 +2,7 @@
 
 > **What:** the exact pass, fail and inconclusive rules of the guest gate
 > (task b55, prepared by tb5), the workload, count and limits of each gate and
-> the evidence file that proves it. Nothing was run. **When:** before reviewing,
+> the evidence file that proves it. [Run r9](results/20261223-guest-gate-r9/README.md) passed. **When:** before reviewing,
 > running or judging a gate run; how to run it is in the run sheet.
 > **Sections:** verdicts, attempts and repeats, rules per gate, evidence of
 > every attempt, limits, placeholders, decisions, not covered.
