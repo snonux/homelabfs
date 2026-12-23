@@ -80,6 +80,10 @@ type Backend struct {
 	// boots maps a guest boot to the VM process it was seen in. Only a step
 	// uses it.
 	boots map[csirecord.ID]string
+	// lost is the complete stage that got IO because its claim was seen to be
+	// another's. It is never readopted, whatever the claim says later. The daemon's
+	// end forgets it (docs/spec/CSI-records.md, "IO stays"). Only a step uses it.
+	lost uint64
 
 	mu sync.Mutex
 	// installed is the authority that the export has now or, while it does not
@@ -240,7 +244,7 @@ func (b *Backend) serve() error {
 // unreachable claim store leave the export as it is: a claim never moves away
 // from a running host. An answer that denies the claim takes the export away.
 func (b *Backend) doubt(ctx context.Context, err error) {
-	state, denied := claimState(err)
+	state, denied := b.withheld(err)
 	cur, ok := b.current()
 	if !denied || !ok || cur.State != csirecord.Staged {
 		return
@@ -251,14 +255,32 @@ func (b *Backend) doubt(ctx context.Context, err error) {
 	b.next(false)
 }
 
+// withheld is claimState for the current stage, and remembers a stage that gets IO. A
+// stage that is not complete or is ending has no mount to wait for: always IO.
+func (b *Backend) withheld(err error) (state nfsfront.ClaimState, denied bool) {
+	state, denied = claimState(err)
+	switch cur, ok := b.current(); {
+	case ok && cur.State != csirecord.Staged:
+		state = nfsfront.ClaimRefused
+	case ok && state == nfsfront.ClaimRefused:
+		b.lost = cur.Generation
+	}
+	return state, denied
+}
+
+// gotIO reports that the current stage was refused for good in this lifetime.
+func (b *Backend) gotIO() bool {
+	cur, ok := b.current()
+	return ok && cur.State == csirecord.Staged && cur.Generation == b.lost
+}
+
 // claimState is what the export answers after a claim check failed with err.
 // denied is false if err says nothing about the claim.
 func claimState(err error) (state nfsfront.ClaimState, denied bool) {
 	switch {
-	case errors.Is(err, csirecord.ErrNoClaim), errors.Is(err, csirecord.ErrClaimFree), errors.Is(err, csirecord.ErrCorrupt):
-		// A lost claim, also one provisioned again, is no other worker's. Waiting
-		// keeps the guest's unwritten pages while an operator looks; IO would drop
-		// them.
+	case errors.Is(err, csirecord.ErrNoClaim), errors.Is(err, csirecord.ErrClaimFree), errors.Is(err, csirecord.ErrClaimOlder), errors.Is(err, csirecord.ErrCorrupt):
+		// A lost claim that nobody else is known to have had. Waiting keeps the
+		// guest's unwritten pages while an operator looks; IO would drop them.
 		return nfsfront.ClaimUnknown, true
 	case errors.Is(err, csirecord.ErrClaimHeld), errors.Is(err, csirecord.ErrClaimMismatch):
 		return nfsfront.ClaimRefused, true
@@ -399,15 +421,18 @@ func (b *Backend) Publish(ctx context.Context, r csirecord.PublishRequest) (g ui
 			return err
 		}
 		before, _ := b.current()
+		// Nothing is recorded or moved for a stage without its claim. Any other
+		// request than one for this stage is refused below, whatever the claim says.
+		if before.State == csirecord.Staged && before.Generation == r.Stage && before.Boot == r.Boot && before.Authority == r.Authority {
+			if err := b.verify(ctx); err != nil {
+				return err
+			}
+		}
 		if g, err = b.c.Records.Publish(ctx, r); err != nil {
 			return err
 		}
 		if !slices.ContainsFunc(before.Publications, func(p csirecord.Publication) bool { return p.Generation == g }) {
 			return nil
-		}
-		// Without its claim the stage would not be served again after the move.
-		if err := b.verify(ctx); err != nil {
-			return err
 		}
 		if err := b.move(ctx); err != nil {
 			return err

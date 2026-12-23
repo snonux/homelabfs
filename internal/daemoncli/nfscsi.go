@@ -90,6 +90,9 @@ var openCSIClaims = func(ctx context.Context, f csiFile, cluster csirecord.ID) (
 	return claims, client.Close, nil
 }
 
+// csiServiceConfig is the volume's service configuration. Tests look into it.
+var csiServiceConfig = nfsServiceConfig
+
 // checkCSIKey checks nfs_csi's form without reading the file.
 func checkCSIKey(c Config) error {
 	if c.NFSCSI == "" {
@@ -384,7 +387,7 @@ func runNFSCSIServe(ctx context.Context, c Config, n *nfsSettings, output io.Wri
 	var identity volumeIdentity
 	local, err := openLocalWith(ctx, c, func(v volumeIdentity) (fsservice.Config, error) {
 		identity = v
-		fc, err := nfsServiceConfig(v, n.budget)
+		fc, err := csiServiceConfig(v, n.budget)
 		policy, _ = fc.Reclamation.(*fsservice.LocalReclamation)
 		return fc, err
 	})
@@ -432,7 +435,7 @@ func runNFSCSIServe(ctx context.Context, c Config, n *nfsSettings, output io.Wri
 	// The export admits a call only for a current claim (nfsfront.ClaimSource),
 	// so the metrics (p15) must not call the volume serving without one.
 	local.frontend = func() bool { return l.serving() && gate.ClaimState() == nfsfront.ClaimCurrent }
-	if l.admin, err = startAdmin(ctx, c, local, nfsObservation(n, l.server, auth)); err != nil {
+	if l.admin, err = startAdmin(ctx, c, local, nfsObservation(n, l.server, auth), provisionHook(backend)); err != nil {
 		return err
 	}
 	listener, err := net.Listen("tcp", n.listen.String())

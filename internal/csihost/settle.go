@@ -3,6 +3,7 @@ package csihost
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/csihostapi"
@@ -129,10 +130,16 @@ func (b *Backend) readopt(ctx context.Context) error {
 	if _, staged := b.current(); !staged {
 		return nil
 	}
+	if b.gotIO() {
+		// Not even a claim that names the stage again brings it back: another worker
+		// may have written since. So the claim is not read (review 1 of yb5, B1, B2).
+		b.c.Gate.set(nfsfront.ClaimRefused)
+		return fmt.Errorf("%w: the stage got IO and is not served again by this daemon; a restart serves it if the claim names it: check every other host first", csirecord.ErrClaimMismatch)
+	}
 	installed, _, _, _ := b.view()
 	err := b.c.Records.Readopt(ctx, b.c.Volume, installed)
 	if err != nil {
-		state, _ := claimState(err)
+		state, _ := b.withheld(err)
 		b.c.Gate.set(state)
 	}
 	return err

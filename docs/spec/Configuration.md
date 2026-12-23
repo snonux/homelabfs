@@ -190,7 +190,9 @@ unreachable etcd does not: a recorded stage answers `NFS3ERR_JUKEBOX` until its 
 was checked. An API port that is taken is logged and retried. The ready line adds
 `csi_listen` and `csi_dir` (`device` and `inode` of `dir`, whose lock the daemon holds);
 `drill_hold` is false: SIGUSR2 is ignored. `nfs-supervise` runs this daemon and answers
-in its place when it is gone ([supervisor](CSI-supervisor.md)).
+in its place when it is gone ([supervisor](CSI-supervisor.md)). The volume's claim must
+exist before its first stage: [`nfs-csi-claim`](CSI-records.md#provisioning-a-claim-yb5)
+makes it, once, through the running daemon.
 
 `metrics` (bool, off by default, with `all_origin` only together with
 `all_origin_admin`) serves the read-only `metrics` operation on the admin socket
