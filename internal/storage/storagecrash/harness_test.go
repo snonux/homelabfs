@@ -274,6 +274,9 @@ type crashCase struct {
 	// SlowWorker sleeps at every apply.before_apply: the worker of a loaded
 	// host, slower than any commit (task l65's regression test only).
 	SlowWorker time.Duration
+	// ArmDelay holds up the goroutine of a SlowCommit kill (killInTurn), as
+	// a loaded host may (task 4c5's tests only).
+	ArmDelay time.Duration
 	// InFlight kills at the first hit of Hook (Nth unused) reached while a
 	// client's mutating command is sent and not acknowledged (task d65).
 	InFlight bool
@@ -462,7 +465,7 @@ func latestWorkspace(base string) uint64 {
 // plants its leftover in the new progress root (task g65).
 func reopen(t *testing.T, v volume, mutant bool, progress string) (*node, error) {
 	if v.Reuse {
-		return reopenReuse(t, v, mutant)
+		return reopenReuseWith(t, v, mutant, progress)
 	}
 	reg, ctl := failpoint.NewForTesting()
 	n := attach(t, v, reg)
@@ -489,6 +492,9 @@ func reopen(t *testing.T, v volume, mutant bool, progress string) (*node, error)
 	}
 	if err == nil {
 		err = checkPreserved(v, k)
+	}
+	if err == nil && progress != "" {
+		err = checkPlanted(workspaceDir(v.Base, k), progress, uid(1000+k-1))
 	}
 	if err != nil {
 		n.close()
@@ -548,10 +554,9 @@ func checkPreserved(v volume, k uint64) error {
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
-// crash runs the case's child (two for armRestart and armRecover: the
-// second serves no command, so the model stays the first's) and returns
-// the first's reports.
-func crash(t *testing.T, v volume, c crashCase) (reports, error) {
+// childrenOf are the case's children in order, the last one killed at the
+// case's point.
+func childrenOf(c crashCase) []crashCase {
 	first := c
 	if c.Arm == armRestart {
 		first = crashCase{Hook: "segment.after-create", Nth: c.CutNth, Arm: armLive, Seed: c.Seed, Ops: c.Ops}
@@ -579,6 +584,14 @@ func crash(t *testing.T, v volume, c crashCase) (reports, error) {
 		}
 		children = append(children, middle, c)
 	}
+	return children
+}
+
+// crash runs the case's child (two for armRestart and armRecover: the
+// second serves no command, so the model stays the first's) and returns
+// the first's reports.
+func crash(t *testing.T, v volume, c crashCase) (reports, error) {
+	children := childrenOf(c)
 	var rep reports
 	for i, child := range children {
 		serve := i > 0 && child.Serve
