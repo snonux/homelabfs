@@ -63,8 +63,12 @@ func (r *Replication) AttachReads(source ReadSource) error {
 	hooks := r.hooksLocked()
 	r.authority, r.reads = nil, nil
 	r.auth.Uninstall()
+	installed := r.onInstall
 	r.mu.Unlock()
 	notify(hooks, dropped)
+	for _, hook := range installed {
+		hook()
+	}
 	return err
 }
 

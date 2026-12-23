@@ -1,9 +1,10 @@
 package normalnode
 
 // Cleanup after the retention GC's own trims (task ib5;
-// docs/spec/Checkpoints-W3-cleanup.md): reclaim intents of earlier releases
-// and spool files that crashed trims left. It frees names only and decides
-// nothing, so its failure never holds up a trim.
+// docs/spec/Checkpoints-W3-cleanup.md): reclaim intents and anchors of earlier
+// releases and spool files that crashed trims left. It frees names only and
+// decides nothing, so its failure never holds up a trim, except one that needs
+// an anchor beyond the bound.
 
 import (
 	"context"
@@ -13,11 +14,11 @@ import (
 	"git.buetow.org/homelabfs/internal/retention"
 )
 
-// RetentionCleanup counts the reclaim intents and spool files retired in this
-// lifetime. Err is the last attempt's; it is retried every pass.
+// RetentionCleanup counts the reclaim intents, spool files and anchors retired
+// in this lifetime. Err is the last attempt's; it is retried every pass.
 type RetentionCleanup struct {
-	Intents, Spooled int
-	Err              error
+	Intents, Spooled, Anchors int
+	Err                       error
 }
 
 var errRetentionIntentList = errors.New("normalnode: the retention intent directory cannot be listed; intents are kept")
@@ -36,11 +37,13 @@ func (g *retentionGC) cleanup(ctx context.Context, src *segment.OriginSource) {
 		intents, ierr = retention.RetireIntents(ctx, fsys, g.o.IntentDir, g.o.Stream, src)
 	}
 	spooled, serr := retention.RetireSpooled(ctx, g.o.Backend)
+	anchors, aerr := src.CompactAnchors(ctx)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	c := &g.obs.Cleanup
 	c.Intents += intents
 	c.Spooled += spooled
-	c.Err = errors.Join(ierr, serr)
+	c.Anchors += anchors
+	c.Err = errors.Join(ierr, serr, aerr)
 	g.clean = c.Err == nil
 }

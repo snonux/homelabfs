@@ -23,10 +23,9 @@ const (
 // originAnchorSize is the exact byte size of one stream anchor file.
 const originAnchorSize = 346
 
-// maxOriginAnchors bounds the anchor files one stream may hold. Anchors are
-// never unlinked, so a stream past this bound fails closed with ErrLimit until
-// a later task defines anchor compaction. Decided 2026-12-12 under the owner's
-// delegation; the owner may override.
+// maxOriginAnchors bounds the anchor files one stream may hold; a stream past
+// it fails closed with ErrLimit. CompactAnchors keeps a trimmed stream below
+// it. Decided 2026-12-12 under the owner's delegation; the owner may override.
 const maxOriginAnchors = 4096
 
 var originAnchorMagic = [8]byte{'H', 'F', 'S', 'N', 'A', 'N', 'C', 'H'}

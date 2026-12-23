@@ -23,6 +23,7 @@ func (o *Observation) Close() error {
 	defer o.store.mu.Unlock()
 	o.closed = true
 	o.store.readers--
+	o.store.signalDrained()
 	o.version = nil
 	return nil
 }

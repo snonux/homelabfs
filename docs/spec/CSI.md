@@ -520,7 +520,7 @@ what the node service must do: [CSI host publication API](CSI-host-api.md) (task
 |---|---|---|
 | K01 pod crash | The containers | The bind mount stays; repeated calls are idempotent. No host or cluster action |
 | K01 driver pod crash | The node service | Mounts stay (root namespace). It reloads its records, compares them with `mountinfo`, and joins or finishes interrupted steps. An umount window is not renewed |
-| K01 HomelabFS daemon crash | The server; no mount | The [supervisor](CSI-supervisor.md) answers `NFS3ERR_IO` until an operator brings the daemon back (SIGHUP). The guest drops unwritten pages and reports the error; data answered by `fsync` survives (G3). Then as for a planned restart. Until then no host API answers: stage, publish and unpublish are `UNAVAILABLE`, and nothing is unmounted. If the daemon cannot come back, pods stay in `Terminating` ([open](CSI-supervisor.md#open)); one that is back but refuses lets them end by a normal unmount |
+| K01 HomelabFS daemon crash | The server; no mount | The [supervisor](CSI-supervisor.md) answers `NFS3ERR_IO` until an operator brings the daemon back (SIGHUP). The guest drops unwritten pages and reports the error; data answered by `fsync` survives (G3). Then as for a planned restart. Until then stage and publish are `UNAVAILABLE`; unpublish and unstage work by a normal unmount, because the supervisor has a [host API of its own](CSI-supervisor.md#the-host-api-while-it-refuses). Without usable records it has none, and pods stay in `Terminating` ([open](CSI-supervisor.md#open)) |
 | K01 HomelabFS planned daemon restart | The server; no mount | The hard mounts wait and get no `NFS3ERR_IO`. The daemon restarts through RECOVERING, answers JUKEBOX, re-adopts the records, then serves. No remount, no pod restart, no promotion. This rests on G8 |
 | K01 Rocky guest or bhyve crash | All mounts and caches in that guest; unsynced data is lost, as in any crash | After boot the same worker may stage again under a new boot ID and `s`, once ServingReady and once the host itself sees that the old VM process ended. The daemon is unaffected. The old `s` stays recorded as ended without proof, also after the new one is unstaged, and keeps blocking **another** worker wherever it conflicts (D7, RWO): a reboot claim is not [exclusion](Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot), and no approved proof of the old launch's end exists for Rocky (D5) |
 | K02 old pod survives a partition | Nothing | Only [cooperative release or a fence](#rwo-exclusivity-and-the-old-guest); otherwise blocked |
@@ -566,8 +566,8 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
   who issues and renews them is open.
 - One daemon serves one volume, so each volume has its own API port and records. D7 between two
   volumes does not arise. A driver can [know several APIs](#multi-volume-pods-k05-gv3-p2) (`lc5`).
-- The [supervisor's open points](CSI-supervisor.md#open): no host API while it refuses,
-  and a daemon that hangs is not detected.
+- The [supervisor's open points](CSI-supervisor.md#open): a daemon that hangs is only
+  reported.
 - A privileged process on the guest without a certificate can keep the 4
   handshake places busy and so delay new connections, not open ones. A pod's port
   can become a reserved one through source NAT, so the guest's filter rules stay the protection.
@@ -589,8 +589,7 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
   a later call. Flushing before the umount would shorten this, but can block.
 - **Pod stop kills children.** A container runtime kills every process of a stopped
   pod, mount children too. So the driver runs [outside the pod's cgroup](CSI-deployment.md#the-node-service): designed, not tried on Rocky.
-- Retired node records are never deleted; a retention rule is needed before
-  long use.
+- Retired node records are never deleted; a retention rule is needed before long use.
 - For the driver: the [image](CSI-deployment.md#what-the-command-must-provide) that the
   manifests name.
 - NFS6 (`955`) measured about 1 s of staleness on one host, not between two

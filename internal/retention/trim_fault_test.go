@@ -273,3 +273,40 @@ func TestTrimKeepsForeignSpoolFile(t *testing.T) {
 		t.Fatalf("spool holds %v", left)
 	}
 }
+
+// A stream takes any number of releases when its anchors are compacted
+// between them: the bound counts anchors, not releases (task ib5).
+func TestTrimPastAnchorBound(t *testing.T) {
+	for _, compact := range []bool{false, true} {
+		f := newTrimFixture(t, vfs.Lose)
+		f.limit.Anchors = 2
+		f.src = f.open(f.sim)
+		trims := 0
+		for ; trims < 6; trims++ {
+			f.leases.floors, f.leases.cover = floors(nil), nextSequence(f.src)-1
+			_, err := f.trim()
+			if errors.Is(err, ErrAnchors) {
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.src = f.open(f.sim)
+			if compact {
+				if _, err := f.src.CompactAnchors(f.ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 4 {
+				if _, err := f.src.Append(f.ctx, trimFrame(t, nextSequence(f.src))); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if want := map[bool]int{false: 2, true: 6}[compact]; trims != want {
+			t.Fatalf("compact %v: %d trims, want %d", compact, trims, want)
+		}
+		f.sim.Crash()
+		f.open(f.sim)
+	}
+}

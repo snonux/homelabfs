@@ -7,6 +7,9 @@ attestation key.
 
 ## Install (once)
 
+Only after the [fence exercise](Fence-exercise-sheet.md) (7b5) has run and its
+helper is uninstalled: both use `/var/db/homelabfs-fence`.
+
 1. Find the pools and the root dataset: `zpool list -H -o name`, `mount -p`. The
    store and the copy need **two pools**. With only one, stop: the policy stays
    unavailable. Do not put the copy on the store's pool.

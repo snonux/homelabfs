@@ -52,8 +52,8 @@ var (
 	ErrGrant = errors.New("retention: grant does not admit a trim")
 	// ErrStale: the Target view disagrees with its directory; reopen it.
 	ErrStale = errors.New("retention: trim target view is stale")
-	// ErrAnchors: the release needs one more anchor than the opener accepts
-	// (anchors are never removed); nothing was written.
+	// ErrAnchors: the release needs one more anchor than the opener accepts;
+	// nothing was written. OriginSource.CompactAnchors makes room.
 	ErrAnchors = errors.New("retention: the stream holds the maximum number of anchors")
 )
 
