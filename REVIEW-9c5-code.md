@@ -1,6 +1,7 @@
 PASS
 
-(Reuse, second look at 74f157fc, at the end: PASS; R1 is closed at its cause and
+(Linear C6, rc5-small-code at e8a38ba9, at the end: PASS. Reuse, second look at
+74f157fc: PASS; R1 is closed at its cause and
 R2 is in the spec. The first look at 36f22464 was BLOCKED on R1, a write into the
 kept store under the text "Nothing was changed". Round 2 at ec777f81 was PASS; round 1
 at 6441bab6 was PASS with conditions.)
@@ -706,3 +707,137 @@ rotations close together); you handle it. In my run all `RepairTail` and
   ok.
 - `go test ./internal/storage/ -run TestReviewStartFillsEmptyIndex -v`: passes,
   and logs the 16384 bytes.
+
+## Linear C6 (rc5-small-code, e8a38ba9 against 43700adb)
+
+**Verdict: PASS.** No finding blocks.
+
+The kept prefix checksums give the same CRC-32C as `crc32.Checksum`, bit for
+bit, at every length I tried. The new C6 refused every tail that the old one
+refused. It refuses more only where an inner frame of the stream, numbered n or
+later, has its right checksum but `record.Decode` does not take it. That is
+intended, and I found no ordinary half frame that it newly refuses.
+
+Tests: `internal/journal/segment/review_rc5_test.go` on `9c5-code-review-tests`
+(edb3ebfc). They copy the old `endsAt`, `wholeFrame` and `checkNoWholeFrame`
+from 43700adb as the reference. Every tail goes through both versions. The test
+fails if the new version allows a tail that the old one refused. It also fails
+if the new version refuses a tail that the old one allowed and no checksum-only
+frame (right checksum, rejected by `Decode`) is in it.
+
+### 1. Old against new
+
+**Hand-made tails (11,647):**
+
+- each of the fixture's four frames at every offset of a tail of 2 KiB plus
+  three frames. Frames 1-3 are below n and allowed; frame 4 is n and refused;
+- every frame cut off by the end, at every third length;
+- frame n inside the payload of an inner frame n+1 (overlapping), at offsets in
+  steps of 13;
+- frame n ending at a magic, every 5 bytes. Each case is also tried with that
+  magic damaged;
+- frame n ending at each piece of a magic at the tail's end (0 to 7 bytes),
+  with the tail's length at 148, 1023, 1024 and 3072 plus that piece;
+- inner headers whose length field says 0, 147, 148, exactly the rest of the
+  tail, MaxFrame and 2^32−1, and each of these plus one.
+
+The result: 3,270 refused, 8,377 allowed, and no difference from the old C6.
+
+**A sum of 0.** The checksum field was forced to 0 by solving for four payload
+bytes. Frame n ending at 1024, at 1028 and at 1000, and an inner frame across a
+kept-sum border, are all refused, by both versions. (An end at 148 leaves no
+payload to force, so the test skips it.)
+
+**Random tails (3,000).** Each is 148 bytes to 6 KiB, mixing:
+
+- random bytes, magics, zeros and pieces of magics;
+- headers with random sequence and length;
+- real frames;
+- frames with a right checksum that do not decode;
+- frame n ending at a magic.
+
+| Result | Tails |
+|---|---|
+| Both refuse | 2,005 |
+| Only the new one refuses, every time explained by a checksum-only frame | 485 |
+| Neither refuses | 510 |
+| The old one refuses and the new one allows | **0** |
+
+**8 MiB** (MaxFrame − 1) of random bytes:
+
+- with nothing in it, both versions allow it;
+- with a whole frame n at 4 MiB (a kept-sum border) or at the very end, both
+  refuse;
+- with frame n ending at a magic 8 or 3 bytes before the end, or at the end,
+  both refuse.
+
+### 2. The combination of prefix checksums
+
+`TestReviewRC5SumsAreExact` checks `before`, `between` and `replaced` against
+`crc32.Checksum`:
+
+- at lengths 0, 1, 1023, 1024, 1025, 3072, MaxFrame − 1 and MaxFrame;
+- at ends 0 and the length, at each kept sum ±1, and at 64 random ends;
+- for each end, `from` = 0, the end itself (an empty stretch gives 0, which is
+  `crc32.Checksum(nil)`), half, one before, one block before, and a random one.
+
+`kept` has exactly `len/1024 + 1` entries, so `before(len)` with `len` a
+multiple of 1024 reads `kept[len/1024]` and is in range.
+
+`shiftSum` agrees with two half shifts for every power of two up to 2^61, and a
+shift by 0 is the identity. No overflow:
+
+- the lengths are at most 8 MiB, an `int`, and `byteShifts` has 64 entries;
+- `mulSums` stays in `uint32`;
+- `uint32(end)` in `endsAt` is safe below 2^32.
+
+The combination is `crc(A‖B) = shift(crc(A), |B|) ⊕ crc(B)`, zlib's
+`crc32_combine`. The pre- and post-inversion cancel, which the exact
+comparisons confirm.
+
+### 3. Without `record.Decode`: can an ordinary half frame be refused?
+
+The new `wholeFrame` refuses an inner frame when four things hold:
+
+- its magic is right;
+- its sequence is n or later;
+- its identity (volume, generation, configuration, epoch) is this stream's;
+- `total` fits and the CRC-32C over `[at, at+total−4)` is right.
+
+That checksum is exactly the one `record.Decode` checks (`frame.go:210`). So
+everything the old version refused is still refused, and the new refusals are
+frames that are byte-exact apart from what `Decode` checks beyond the checksum,
+such as an unknown kind.
+
+**Can the payload of a genuine half frame n hold that?** It would need an image
+of a frame of this very stream, numbered n or later, with its right checksum.
+
+- At random, a checksum matches with probability 2^−32 per magic with this
+  identity.
+- A file that copies this volume's journal from before a rollback (a snapshot
+  restore that reuses sequence numbers) would hold real frames. Those decode,
+  so the old version refused them too.
+- I found no way to get a frame with a right checksum that this code wrote and
+  `Decode` rejects.
+
+So no volume that could be repaired at 43700adb is refused now. The design
+note's "this refuses more, never less" is true. A frame written by a later
+format version (a new kind) would now refuse a tail that the old version cut.
+That is fail-closed, and right.
+
+### 4. Memory
+
+- `sumTail` keeps `len/1024 + 1` `uint32` values: 32 KiB for 8 MiB, next to
+  the 8 MiB tail that `readTail` already holds. It makes no copy of the tail.
+- `endsAt` now builds its header in a 144-byte array on the stack. The old code
+  cloned a header on the heap for every magic.
+- Time: I did not repeat the timings in the design table.
+  `TestReviewC6TimeOfTheSearch` (round 2, rewritten by the author) passes with
+  its 60 s limit. My 8 MiB tests take 0.07 s.
+
+**Ran:**
+
+- `go test ./internal/journal/segment/ -run TestReviewRC5 -v`: all four pass
+  (0.4 s).
+- `go test ./internal/journal/segment/ -run 'TestReviewC6|TailSums|InspectTail|Tail'`:
+  ok (1.1 s).
