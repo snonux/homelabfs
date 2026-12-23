@@ -131,7 +131,11 @@ class Slip(TwoRuns):  # U1
         self.assertIn('tail -F ~/e/driver.log\n', out)
 
     def test_no_run_is_not_all_well(self):
-        self.assertIn('NO RUN', self.ok(self.bash('tools/lab/fence-window.sh owed --evidence %s' % (self.t / 'root/x'), fw.REPO), 1))
+        # In a checkout of its own: this one has committed runs in docs/lab/results.
+        there = self.t / 'checkout'
+        shutil.copytree(fw.REPO / 'tools/lab', there / 'tools/lab', ignore=shutil.ignore_patterns('test_*', '__pycache__'))
+        subprocess.run(['git', 'init', '-q', there], check=True, env=self.env)
+        self.assertIn('NO RUN', self.ok(self.bash('tools/lab/fence-window.sh owed --evidence %s' % (self.t / 'root/x'), there), 1))
 
 
 class Unread(TwoRuns):  # U1: a state that cannot be read counts as owing
