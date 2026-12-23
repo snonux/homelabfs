@@ -535,6 +535,15 @@ main() {
 	status) status ;;
 	*) usage ;;
 	esac
+	dry_run_end $?
+}
+
+# dry_run_end RC (task bc5): a dry run that passed ends with its own line,
+# never the PASS line of an apply; verify and status only read. Returns RC.
+dry_run_end() {
+	case $ACTION in verify | status) return "$1" ;; esac
+	[ "$1" != 0 ] || [ "$APPLY" = 1 ] || say "RESULT DRY RUN $ACTION: nothing was done"
+	return "$1"
 }
 
 main "$@"

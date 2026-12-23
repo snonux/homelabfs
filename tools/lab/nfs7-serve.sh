@@ -88,9 +88,28 @@ READY_S=15
 STOP_S=15
 POLL_S=5
 END_S=20
-# A tick holds the volume lock through the fail path at most: SIGUSR1, the
-# grace, SIGQUIT, the grace and a refuse-all start.
-LOCK_S=$((2 * GRACE_S + READY_S + 10))
+EXIT_S=5
+# The longest holds of the volume lock (batch review 6, N5): stop --restart
+# whose new lifetime fails (the SIGTERM wait, the exit status, a failed launch
+# and refuse-all; about 50 s on f3), and a tick's fail path (SIGUSR1, the
+# grace, SIGQUIT, the grace and refuse-all). The limit is the longer plus
+# 10 s (lock_s), derived when the lock is taken, from the values then: a
+# caller that sets READY_S later (guestgate-f3.sh: 100 s) gets its own.
+# The holder writes it into $VOL/lock/limit, and both uses read it there
+# (bc5 review round 2, N5): an action that waits for the lock, and the
+# dead-man's "lock held" line; without one, their own. LOCK_S, if set, is
+# the limit itself (the tests set it short).
+LOCK_S=
+lock_s() {
+	[ -z "$LOCK_S" ] || { echo "$LOCK_S"; return 0; }
+	lock_h=$((STOP_S + EXIT_S + 2 * READY_S)) lock_t=$((2 * GRACE_S + READY_S))
+	echo $(((lock_h > lock_t ? lock_h : lock_t) + 10))
+}
+# held_s: the limit of the lock as it is held now.
+held_s() {
+	held_limit=$(cat "$VOL/lock/limit" 2>/dev/null) || held_limit=''
+	case $held_limit in '' | *[!0-9]*) lock_s ;; *) echo "$held_limit" ;; esac
+}
 
 APPLY=0 RUN='' NAME='' BIN_SHA='' PIN='' MODE=run AFTER='' VERDICT='' PINOP=''
 
@@ -279,6 +298,7 @@ lock_break() {
 lock_try() {
 	if mkdir "$VOL/lock" 2>/dev/null; then
 		echo $$ >"$VOL/lock/pid"
+		lock_s >"$VOL/lock/limit"
 		LOCKED=1
 		return 0
 	fi
@@ -289,6 +309,7 @@ lock_try() {
 	say "stale lock of PID $held removed"
 	mkdir "$VOL/lock" 2>/dev/null || return 1
 	echo $$ >"$VOL/lock/pid"
+	lock_s >"$VOL/lock/limit"
 	LOCKED=1
 }
 unlock() {
@@ -306,7 +327,8 @@ lock() {
 	i=0
 	until lock_try; do
 		[ "$i" -gt 0 ] || say "waiting for the lock $VOL/lock (PID $(cat "$VOL/lock/pid" 2>/dev/null || echo none))"
-		[ "$i" -lt $((LOCK_S * 10)) ] || fail "$VOL/lock held over $LOCK_S s (PID $(cat "$VOL/lock/pid" 2>/dev/null || echo none)); not removed: inspect it$([ ! -e "$VOL/lock.break" ] || echo " and $VOL/lock.break, left by a removal that died")"
+		lim=$(held_s)
+		[ "$i" -lt $((lim * 10)) ] || fail "$VOL/lock held over $lim s (PID $(cat "$VOL/lock/pid" 2>/dev/null || echo none)); not removed: inspect it$([ ! -e "$VOL/lock.break" ] || echo " and $VOL/lock.break, left by a removal that died")"
 		sleep 0.1
 		i=$((i + 1))
 	done
@@ -320,9 +342,9 @@ lock_skipped() {
 	held=${held:-none}
 	if [ "$held" != "$SKIP_PID" ]; then
 		SKIP_PID=$held SKIP_T=$t
-	elif [ "$SKIP_T" != 0 ] && [ $((t - SKIP_T)) -ge "$LOCK_S" ]; then
+	elif [ "$SKIP_T" != 0 ] && [ $((t - SKIP_T)) -ge "$(held_s)" ]; then
 		SKIP_T=0
-		watchdog "dead-man: lock held over $LOCK_S s (PID $held): no heartbeat check and no refuse-all until $VOL/lock is free; inspect it"
+		watchdog "dead-man: lock held over $(held_s) s (PID $held): no heartbeat check and no refuse-all until $VOL/lock is free; inspect it$([ ! -e "$VOL/lock.break" ] || echo " and $VOL/lock.break, left by a removal that died")"
 	fi
 }
 
@@ -425,7 +447,7 @@ stop_one() {
 	wait_exit "$L" "$STOP_S" || fail "lifetime $(current) did not exit within $STOP_S s after SIGTERM (not killed)"
 	if [ "$(mode_of "$L")" = run ]; then
 		i=0
-		while [ ! -s "$L/server.exit" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+		while [ ! -s "$L/server.exit" ] && [ "$i" -lt $((EXIT_S * 10)) ]; do sleep 0.1; i=$((i + 1)); done
 		say "exit status $(cat "$L/server.exit" 2>/dev/null || echo unknown)"
 		[ "$(cat "$L/server.exit" 2>/dev/null)" = 0 ] || return 1
 	fi
@@ -434,6 +456,9 @@ stop_one() {
 
 stop() {
 	[ -n "$PIN" ] || refuse "stop needs --pin clear|held (nfs7-rocky.sh pin-check first)"
+	# A removed volume has no daemon to stop (a W9 after a W9 that removed it,
+	# bc5 review round 3); a stop that starts a server after it still fails.
+	[ "$APPLY" = 0 ] || [ -e "$VOL" ] || [ -n "$AFTER" ] || { say "no $VOL: nothing to stop"; return 0; }
 	L=$(life)
 	if pinned; then
 		[ -n "$AFTER" ] || refuse "pin holds: stop only with --then-refuse-all, --restart or --g8 (section 5a)"
@@ -672,6 +697,14 @@ main() {
 	pin) pin_marker ;;
 	*) usage ;;
 	esac
+	dry_run_end $?
+}
+
+# dry_run_end RC (task bc5): a dry run that passed ends with its own line,
+# never the PASS line of an apply; status only reads. Returns RC.
+dry_run_end() {
+	[ "$1" != 0 ] || [ "$APPLY" = 1 ] || [ "$ACTION" = status ] || say "RESULT DRY RUN $ACTION: nothing was done"
+	return "$1"
 }
 
 main "$@"

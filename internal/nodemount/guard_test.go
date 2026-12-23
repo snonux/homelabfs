@@ -4,6 +4,7 @@ package nodemount
 
 import (
 	"errors"
+	"log/slog"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -245,13 +246,12 @@ func TestDirectoryBelow(t *testing.T) {
 	}
 }
 
-// Exit status 16 is EX_FILEIO: umount.nfs returns it for every umount(2) that
-// failed. Only the text says busy.
-func TestExitStatus16IsNotBusy(t *testing.T) {
+// Exit status 32 is umount's for every umount(2) that failed. Only the text says busy.
+func TestExitStatus32IsNotBusy(t *testing.T) {
 	bubble(t, func(t *testing.T, r *rig) {
 		r.stage(1)
 		r.serve(AnswerServing, "inc2/1", StopKilled)
-		r.umounts = slices.Repeat([]step{{code: 16, out: "umount.nfs: /x: Input/output error"}}, 20)
+		r.umounts = slices.Repeat([]step{{code: 32, out: "umount: /x: can't write superblock."}}, 20)
 		_, err := r.unmount(1)
 		wantReason(t, err, CodeInternal, "umount-failed")
 		if w := r.last(); r.umountCount() != 1 || w.Outcome != OutcomeFailed || w.Overrun {
@@ -414,4 +414,66 @@ func TestSaveSyncsFileThenDirectory(t *testing.T) {
 			t.Fatalf("failing %q: syncs %v, want %v", failing, got, want)
 		}
 	}
+}
+
+// An unmount names whose mount it ends. One for another volume or view, or for a pod
+// instead of the stage, is refused whatever its generation: an older one would
+// otherwise count as done, and the same one would end this mount.
+func TestUnmountForAnotherIdentityIsRefused(t *testing.T) {
+	bubble(t, func(t *testing.T, r *rig) {
+		r.stage(2)
+		if _, err := r.m.Publish(t.Context(), podReq(2, 2)); err != nil {
+			t.Fatal(err)
+		}
+		stage, pod := stageID(2), podID(2, 2)
+		for target, wrong := range map[string][]Identity{
+			stagePath: {{Volume: "vol-b", View: stage.View}, {Volume: stage.Volume, View: "other"}, {Volume: stage.Volume, View: stage.View, Publication: 2}},
+			podPath:   {{Volume: "vol-b", View: pod.View, Publication: 2}, {Volume: pod.Volume, View: "other", Publication: 2}, {Volume: pod.Volume, View: pod.View}},
+		} {
+			before, _ := r.m.Lookup(target)
+			for _, id := range wrong {
+				for id.Stage = 1; id.Stage <= 3; id.Stage++ {
+					_, err := r.m.Unmount(t.Context(), target, id)
+					wantReason(t, err, CodeRefused, "target-conflict")
+				}
+			}
+			if after, _ := r.m.Lookup(target); !reflect.DeepEqual(after, before) {
+				t.Fatalf("the record changed: %+v, was %+v", after, before)
+			}
+		}
+		if r.umountCount() != 0 || len(r.table) != 2 {
+			t.Fatalf("%d umounts, mounts %v", r.umountCount(), r.table)
+		}
+	})
+}
+
+// The records say what is unmounted, so nobody else may be able to write them.
+func TestStateDirectoryOfAnotherUserIsRefused(t *testing.T) {
+	try := func(dir string) error {
+		k := newKernel(t)
+		m, err := open(Config{StateDir: dir, Server: netip.MustParseAddr("10.9.0.1"), Export: k, Log: slog.New(slog.DiscardHandler)}, k.system(), k)
+		if err == nil {
+			_ = m.Close()
+		}
+		return err
+	}
+	dir := t.TempDir()
+	for mode, ok := range map[os.FileMode]bool{0o700: true, 0o755: true, 0o720: false, 0o702: false} {
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := try(dir); !ok {
+			wantReason(t, err, CodeRefused, "state-directory")
+		} else if err != nil {
+			t.Fatalf("mode %o: %v", mode, err)
+		}
+	}
+	other := "/usr" // root's, for a test that is not root
+	if os.Geteuid() == 0 {
+		other = t.TempDir()
+		if err := errors.Join(os.Chmod(other, 0o700), os.Chown(other, 65534, 65534)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantReason(t, try(other), CodeRefused, "state-directory")
 }

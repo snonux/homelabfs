@@ -162,8 +162,11 @@ are further keys allowed only with `all_origin:true` and read only by
     was written. No barrier works until the next install, the same authority
     included, and that needs room: a trim, or a new epoch.
   - *B answers nothing useful.* A logs only that B did not store or returned no
-    item. The cause is in B's log, as `snapshot records, as the owner partner`,
-    once until the operation works again.
+    item. The cause is in B's log, as `snapshot records, as the owner partner
+    (fetch|store|decide)`: once, then hourly while it lasts, and at most four
+    such lines an hour for each operation. `suppressed_before` counts the failures
+    not logged since the last line. `replication-serve fault ended` follows
+    when the operation works again.
   - *Turning it off.* The sequencer A first. No snapshot pins are held then.
   - *No way back.* Once a node has written a record of kind 24 to 26 into its
     stream, a version without these kinds cannot read that stream. That node
@@ -174,6 +177,15 @@ are further keys allowed only with `all_origin:true` and read only by
   `all_origin_snapshot_holder`): the Ed25519 public key of the recovery-set
   seals. Without it `backup-release` refuses every REPLACE
   ([ab5](Backup-policy.md#backup-ownership-and-release-record-kind-26)).
+- `all_origin_retention` (bool, needs `all_origin_promises` and
+  `all_origin_admin`): rolling journals, delivery of every node's stream to every
+  replica, copies there, and `replication-lag` on the admin socket
+  ([daemon wiring](Checkpoints-W3-daemon-wiring.md)). **It deletes nothing yet**, so
+  journals and copies only grow. Set it on every node: one without it gets no
+  copies and the others wait for it. Nodes may be restarted one by one. A node
+  that writes nothing itself stops confirming new frames after 512 checkpoints
+  per lifetime
+  ([limits](Checkpoints-W3-daemon-wiring.md#limits)).
 
 The NFS front-end keys (task `855`, NFS5) are off by default, read only by
 `nfs-serve` and refused together with `all_origin`; `serve` and `mount`
@@ -191,6 +203,9 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
 - `nfs_max_connections` (optional, 1-16, default 4).
 - `nfs_ready_timeout_ms` (optional, 1000-86400000, default 120000): how long
   `nfs-supervise` waits for `nfs-serve` to become ready; nothing else uses it.
+- `nfs_restart_after_kill` (optional, default `false`; needs `nfs_csi`): after a kill of
+  `nfs-serve`, `nfs-supervise` logs whether it
+  [would restart it](CSI-supervisor.md#would-it-restart-after-a-kill). It restarts nothing yet.
 - `nfs_csi` (absolute path, optional; needs the keys above): CSI publication,
   below.
 

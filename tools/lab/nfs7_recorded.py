@@ -181,6 +181,10 @@ def _then(tool):
 # Functions of nfs7-rocky.sh that only `prep-net` runs, never the recorded
 # pin-check, lan-check and boot-check (fill r7 changed its table and probe),
 # and the one newer version whose difference was reviewed to be only that.
+# Task pc5 changed pin-check itself (a zombie holds no mount namespace) and
+# gave the tool its dry-run line: r5's recorded answers belong to 2b423fa7
+# and stay here as its history, but no longer to the tool; rocky_sha(now)
+# gives the recorded SHA-256, so the current tool has no recorded answer.
 NOT_RUN = ('nft_file', 'prep_net_table', 'prep_net_verify')
 CARRIED = '2b423fa7bca56f90b2186237c2b2d2bf74ac4c27b4a13fe3b9e81ec86c7f7cf1'
 

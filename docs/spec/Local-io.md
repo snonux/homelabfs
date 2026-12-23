@@ -2,7 +2,8 @@
 
 > **What:** The local persistence seam internal/vfs and its simulated crash
 > model. **When:** Before changing internal/vfs or crash simulation.
-> **Sections:** Physical discovery and admission; Assumed storage contract;
+> **Sections:** Physical discovery and admission; Cost of the path walk (oc5:
+> why no directory handle is kept); Assumed storage contract;
 > Simulator recovery model; Prepared validation. This summary is not
 > normative; the text below decides.
 
@@ -81,6 +82,72 @@ Sync the modified parent directory after removal before relying on its
 persistence. Descriptor close adds no barrier; closed or crash-stale handles
 fail clearly. OS root close releases the root while existing file and directory
 descriptors remain independent.
+
+## Cost of the path walk
+
+Task `oc5` (2026-12-23) measured the walk and decided: **no directory handle is
+kept**; the backend is unchanged.
+
+`checkPath` looks every component up from the root again. A name of d
+components costs d(d-1)/2 + (d-1) directory opens for `Stat` and d more for
+`Open`. One 4 KiB write plus its commit makes six path calls:
+
+| Call, components | Caller | Opens | Time |
+|---|---|---|---|
+| Stat journal segment, 7 | `segment.Cursor.extend` | 27 | 37-44 us |
+| Open journal segment, 7 | `segment.Cursor.scanSegment` | 34 | 40-45 us |
+| Stat journal segment, 7 | `segment.Cursor.scanSegment` | 27 | 30-33 us |
+| Stat payload, 4 | `storage.Store.checkPrivate` | 9 | 16-19 us |
+| Stat data root, 1 | `storage.Store.checkPrivate` | 0 | 2 us |
+| Open payload, 4 | `storage.Store.applyPayload` | 13 | 19-21 us |
+| Sum | | 110 | 145-162 us, 13-14% of 1.06-1.24 ms |
+
+`fsservice`'s mutation, the journal writer and the NFS front end make none:
+the writer keeps its segment open. `strace` counted the same 110 (112 over
+NFS). The 340 of the history test are 338 per command in
+`TestRestartBoundedByHistory`: with Reuse and Trim on, commits, checkpoints and
+restarts are in that mean. Host: cloud container, ext4 on a virtual disk
+whose fsync takes 0.23-0.28 ms (21-24% of the write); six rounds of 500 writes. A slower fsync makes the
+share smaller. ZFS and FreeBSD are not measured yet.
+
+The same calls by other walks (`BenchmarkPathWalk`, us, journal / payload):
+
+| Walk | Open | Stat | Opens per write |
+|---|---|---|---|
+| `OS` today | 38 / 16 | 29 / 11 | 110 |
+| one walk down, each component checked in its opened parent | 7.9 / 4.4 | 7.3 / 3.9 | 26 |
+| kept handles, every level's identity checked on each use | 3.5 / 2.3 | 2.7 / 1.6 | 2 |
+| kept parent handle, unchecked | 1.2 / 1.1 | 0.5 / 0.4 | 2 |
+
+Why not a kept handle:
+
+- **Unchecked it is wrong.** `TestOpenSeesChangedPath` renames, replaces and
+  links a directory above the file: `OS` refuses each time, the unchecked
+  handle reaches the old file. After such a change a daemon would go on creating and
+  syncing files where the next reader of the path never looks.
+- **Checked it gains almost nothing over one walk:** about 18 us, 1.5% of a
+  write. Comparing device and inode at every level does refuse the changes of the test. By
+  reasoning, not test, it also refuses a filesystem mounted over a component. But
+  it needs a bounded cache (each object has its own directory), invalidation
+  by `Rename` and `Rmdir`, and it pins removed directories and mounts; one
+  forgotten check is the unchecked case, silently.
+
+The gain is in the repeated walk, not in the missing handle. An uncommitted
+trial with one walk made the direct write 1.14 -> 1.00 ms (12 runs each); over
+NFS 1.47 -> 1.43 ms, less than the spread between runs of the same binary.
+Default taken: not built, because the gain is small and the code is
+a link check. If ZFS shows a much larger share, build the single walk, never a
+kept handle, as its own reviewed task.
+
+To measure another filesystem, build with `go test -c` (`GOOS=freebsd` for the
+lab) and point `TMPDIR` at a disposable directory on it. Each run takes
+seconds and removes what it made:
+
+```
+TMPDIR=<dir> ./vfs.test -test.run '^$' -test.bench PathWalk -test.benchtime 20000x
+TMPDIR=<dir> HFS_OC5_MEASURE=1 ./fsservice.test -test.run TestOpenWalkMeasure -test.v
+TMPDIR=<dir> ./nfsfront.test -test.run '^$' -test.bench 'Write4KCommit/.*/64KiB' -test.benchtime 1000x -test.count 6
+```
 
 ## Assumed storage contract
 

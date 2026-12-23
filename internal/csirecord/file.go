@@ -56,6 +56,25 @@ func ReadStages(ctx context.Context, fs vfs.FS) ([]Stage, error) {
 	return d.Stages, err
 }
 
+// CheckClaim requires the claim to name the volume's recorded stage now, as Readopt does, but
+// without opening the store: it writes nothing and needs no lock.
+func CheckClaim(ctx context.Context, fs vfs.FS, claims ClaimStore, volume ID) error {
+	d, err := readRecords(ctx, fs)
+	if err != nil {
+		return err
+	}
+	if claims.clusterID() != d.Cluster {
+		return fmt.Errorf("%w: claim store of another cluster", ErrInvalid)
+	}
+	i, ok := d.find(volume)
+	if !ok {
+		return ErrNotStaged
+	}
+	s := &Store{claims: claims, owner: owner{Worker: d.Worker, Store: d.Store}}
+	_, err = s.verify(ctx, d.Stages[i])
+	return err
+}
+
 func readRecords(ctx context.Context, fs vfs.FS) (_ document, retErr error) {
 	f, err := fs.Open(ctx, recordName, os.O_RDONLY, 0)
 	if errors.Is(err, iofs.ErrNotExist) {

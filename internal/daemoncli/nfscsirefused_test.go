@@ -131,6 +131,9 @@ func TestCSIEndRefusedCommand(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), admin.CSIRefusedConfirmation(r.c.VolumeID, stage, false)) {
 			t.Fatalf("%q: %v", confirm, err)
 		}
+		if !strings.Contains(err.Error(), "a host whose guest rebooted or stopped with a stage counts as having one") {
+			t.Fatal("the operator is not told what counts as a stage:", err)
+		}
 	}
 	if _, err := r.endRefused(stage, false); err == nil || !strings.Contains(err.Error(), csirecord.ErrClaimNamed.Error()) {
 		t.Fatal("the short confirmation:", err)

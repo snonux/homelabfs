@@ -1,0 +1,129 @@
+package normalnode
+
+// What the admin socket shows of the catch-up service (task gb5;
+// docs/spec/Checkpoints-W3-daemon-wiring.md, "Observation"). One reply must
+// fit an admin frame of 16 KiB, so the lists and texts are cut, and what is
+// cut is counted.
+
+import (
+	"context"
+	"fmt"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/admin"
+)
+
+// Bounds of one reply. An entry takes at most about 450 bytes and a stream
+// about 700.
+const (
+	adminLagEntries       = 20
+	adminRetentionStreams = 6
+	adminBlockedReasons   = 2
+	adminTextBytes        = 120
+)
+
+// noLeaseHolder is why a daemon never trims. The survey that a lease holder
+// owes is listed in the spec, "What is missing".
+const noLeaseHolder = "no lease holder: nobody surveys what the frames are still needed for"
+
+// AdminReplicationLag is the admin.Config.ReplicationLag hook. It fails while
+// no authority is installed.
+func (c *CatchUp) AdminReplicationLag(context.Context) (admin.ReplicationLag, error) {
+	r := c.current()
+	if r == nil {
+		return admin.ReplicationLag{}, fmt.Errorf("%w: no catch-up without an installed authority", ErrNotReady)
+	}
+	lag := boundedLag(r.delivery.observe())
+	lag.Retention = c.adminRetention(r)
+	return lag, nil
+}
+
+func boundedLag(o DeliveryObservation) admin.ReplicationLag {
+	lag := adminLagOf(o)
+	slices.SortStableFunc(lag.Entries, func(a, b admin.LagEntry) int { return rank(a) - rank(b) })
+	if n := len(lag.Entries); n > adminLagEntries {
+		lag.Entries, lag.Omitted = lag.Entries[:adminLagEntries], n-adminLagEntries
+	}
+	lag.Stopped = cutText(lag.Stopped)
+	return lag
+}
+
+// rank puts what needs attention before what is CURRENT.
+func rank(e admin.LagEntry) int {
+	if e.State == "CURRENT" {
+		return 1
+	}
+	return 0
+}
+
+func (c *CatchUp) adminRetention(r *catchUpRound) *admin.Retention {
+	out := &admin.Retention{Refused: c.refusals(r), Streams: []admin.RetentionStream{}}
+	if r.receiver != nil {
+		for _, s := range r.receiver.Copies() {
+			if r.receiver.Status(s).Blocked {
+				out.CheckpointsBlocked++
+			}
+		}
+	}
+	out.Streams, out.Omitted = boundedStreams(c.RetentionObservation())
+	return out
+}
+
+// boundedStreams puts the streams whose last pass failed or was blocked first.
+func boundedStreams(all []StreamRetention) (out []admin.RetentionStream, omitted int) {
+	kept := func(o StreamRetention) int {
+		if o.Err != nil || len(o.Blocked) > 0 {
+			return 0
+		}
+		return 1
+	}
+	slices.SortStableFunc(all, func(a, b StreamRetention) int { return kept(a) - kept(b) })
+	n := min(len(all), adminRetentionStreams)
+	out = []admin.RetentionStream{}
+	for _, o := range all[:n] {
+		out = append(out, adminRetentionStream(o))
+	}
+	return out, len(all) - n
+}
+
+// refusals are the reasons why no stream at all is trimmed.
+func (c *CatchUp) refusals(r *catchUpRound) []string {
+	out := []string{}
+	if c.o.Retention == nil {
+		out = append(out, noLeaseHolder)
+	}
+	if r.refused != nil {
+		out = append(out, cutText(r.refused.Error()))
+	}
+	if r.unknown != nil {
+		out = append(out, cutText("not every earlier journal is known: "+r.unknown.Error()))
+	}
+	c.trimMu.Lock()
+	defer c.trimMu.Unlock()
+	if c.stopped != nil {
+		out = append(out, cutText("an own stream failed: "+c.stopped.Error()))
+	}
+	return out
+}
+
+func adminRetentionStream(o StreamRetention) admin.RetentionStream {
+	s := admin.RetentionStream{StreamOrigin: o.Stream.Origin.String(), StreamJournal: o.Stream.Journal.String(), Passes: o.Passes, Trims: o.Trims,
+		Through: o.Through, Blocked: []string{}, Undischarged: []string{}}
+	for _, r := range o.Blocked[:min(len(o.Blocked), adminBlockedReasons)] {
+		s.Blocked = append(s.Blocked, cutText(r.Category.String()+": "+r.Detail))
+	}
+	for _, l := range o.Undischarged {
+		s.Undischarged = append(s.Undischarged, l.Node.String())
+	}
+	if o.Err != nil {
+		s.Error = cutText(o.Err.Error())
+	}
+	return s
+}
+
+func cutText(s string) string {
+	if len(s) <= adminTextBytes {
+		return s
+	}
+	return s[:adminTextBytes] + "..."
+}

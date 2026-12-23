@@ -157,6 +157,11 @@ class StepDryRuns(unittest.TestCase):
                  + 'journal "intent W8"\n')
         h.passed('W8')
         cls.dry_run('rollback after W8', 'rollback')
+        # bc5 review round 1, B1: with the pin held (Rocky's pin-check exits
+        # 3) the dry run ended on a tool's line; now on the driver's own.
+        (h.t / 'rocky-pinned').touch()
+        cls.dry_run('rollback pinned', 'rollback')
+        (h.t / 'rocky-pinned').unlink()
         cls.dry_run('W9', 'cleanup')
         h.settle()
         p = h.main('cleanup', '--apply')
@@ -182,12 +187,16 @@ class StepDryRuns(unittest.TestCase):
         p = h.main(*args)
         cls.dry[key or name] = (p, [e['cmd'] for e in h.log() if not W.read_only(e)], h.tree() != before)
 
-    def check(self, name, result='RESULT PASS', rc=0):
+    def check(self, name, result=W.DRY_END, rc=0):
+        """The dry run's checks; RESULT: its last line, with the step's name
+        (task bc5: a dry run never ends in RESULT PASS, as an apply does).
+        Every case names its line, the failing ones too (review round 1)."""
         p, changes, changed = self.dry[name]
         out = p.stdout + p.stderr
         self.assertEqual(p.returncode, rc, out[-3000:])
-        if result:
-            self.assertIn('%s %s' % (result, name), out)
+        self.assertNotIn('RESULT PASS', out)
+        want = result % name if '%s' in result else result
+        self.assertEqual(p.stdout.rstrip('\n').splitlines()[-1], want, out[-3000:])
         self.assertEqual(changes, [], name)
         self.assertFalse(changed, '%s: the dry run changed a fake host' % name)
         return out
@@ -272,9 +281,78 @@ class StepDryRuns(unittest.TestCase):
 
     def test_rollback_dry_runs(self):
         # 1: Rocky runs with the NIC; NIC and switch stay (review 2, P2)
-        for name, rc in (('rollback after W4', 0), ('rollback after W5c', 1), ('rollback after W8', 1)):
+        stop = 'RESULT STOP rollback rc 1' + W.DRY
+        for name, rc, want in (('rollback after W4', 0, W.DRY_END % 'rollback'), ('rollback after W5c', 1, stop),
+                               ('rollback after W8', 1, stop), ('rollback pinned', 3, 'RESULT STOP PINNED rollback' + W.DRY)):
             with self.subTest(name):
-                self.check(name, result=None, rc=rc)
+                self.check(name, result=want, rc=rc)
+
+
+class W9Twice(unittest.TestCase):
+    """bc5 review round 2, B3, with the real nfs7-serve.sh: a W9 whose stop
+    of a passed volume fails keeps that volume; a second W9, whose stop then
+    finds no live lifetime and passes, must not remove it either. The daemon
+    exits 1 on SIGTERM (the fake's term-exit-1), so the first stop fails
+    after it ended, as the reviewer made it. The volume is passed and its
+    lifetime live, the state of a W7 repeated and cut off."""
+
+    @classmethod
+    def setUpClass(cls):
+        h = cls.h = RealHosts(cls.addClassCleanup)
+        p = h.main('plan', '--bin', str(h.t / 'hbin'), '--nfsfront-test', str(h.t / 'nft'), '--expect-slot', '5:1')
+        if p.returncode:
+            raise AssertionError(p.stderr)
+        for step in ['W0', 'W1', 'W1a', 'W1b', 'W2', 'W3', 'W4', 'W5', 'W5b', 'W5c']:
+            p = h.main('preflight') if step == 'W0' else h.main('run', '--step', step, '--apply')
+            if p.returncode:
+                raise AssertionError('%s apply\n%s\n%s' % (step, p.stdout[-3000:], p.stderr[-2000:]))
+
+    def live_passed_w6(self):
+        """w6 made, started and marked passed, as W6 and W7 leave it."""
+        h, vol = self.h, 'w6'
+        h.driver('journal "intent vol %s"\nserve volume-init --name %s --bin-sha "$(plan_get artifacts homelabfs)" --apply\n'
+                 'serve start --name %s --apply\nserve mark --name %s --passed --apply\njournal "intent W6"\n'
+                 % (vol, vol, vol, vol))
+        h.passed('W6', 'W7', 'W8')
+        return h, vol
+
+    def test_a_second_w9_keeps_the_volume_the_first_kept(self):
+        h, vol = self.live_passed_w6()
+        exit1 = h.t / 'f3-fake/term-exit-1'
+        exit1.touch()
+        first = h.main('cleanup', '--apply')
+        exit1.unlink()
+        out1 = first.stdout + first.stderr
+        self.assertEqual(first.returncode, 1, out1[-3000:])
+        self.assertIn('stop of volume %s failed' % vol, out1)
+        self.assertTrue((h.rundir / vol).is_dir(), 'the first W9 removed the volume')
+        h.settle()
+        second = h.main('cleanup', '--apply')
+        out2 = second.stdout + second.stderr
+        self.assertTrue((h.rundir / vol / 'config.json').exists(), 'the second W9 removed the volume:\n' + out2[-3000:])
+        self.assertIn('W9: volume %s kept' % vol, out2)
+
+
+class W9AfterW9(W9Twice):
+    """bc5 review round 3, N1: a W9 after a W9 that passed (and removed the
+    volume) said the removed volume's stop failed, "marked failed and kept",
+    and ended rc 1: a W9 cut off after its volumes part could never pass.
+    Its own rig (W9Twice's setup); W9Twice's test is not run again here."""
+
+    test_a_second_w9_keeps_the_volume_the_first_kept = None
+
+    def test_a_w9_after_a_passing_w9_passes(self):
+        h, vol = self.live_passed_w6()
+        first = h.main('cleanup', '--apply')
+        self.assertEqual(first.returncode, 0, (first.stdout + first.stderr)[-3000:])
+        self.assertFalse((h.rundir / vol).exists(), 'the first W9 kept the passed volume')
+        h.settle()
+        second = h.main('cleanup', '--apply')
+        out = second.stdout + second.stderr
+        self.assertEqual(second.returncode, 0, out[-3000:])
+        self.assertEqual(second.stdout.rstrip('\n').splitlines()[-1], 'RESULT PASS W9')
+        self.assertNotIn('marked failed', out)
+        self.assertIn('no %s: nothing to stop' % (h.rundir / vol), out)
 
 
 if __name__ == '__main__':

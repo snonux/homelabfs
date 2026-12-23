@@ -246,15 +246,19 @@ func (t *trim) expected(ctx context.Context, n uint64) (releaseFrame, bool, erro
 	}
 	want := releaseFrame{index: a.Index - 1, seal: a.PreviousSeal}
 	want.last.SHA256 = a.LastHash
+	read := t.cfg.Own.Read
 	if a.Ref.Stream != t.cfg.OwnStream {
-		return want, false, nil
+		if read = t.cfg.OtherRelease; read == nil {
+			return want, false, nil
+		}
 	}
-	b, err := t.cfg.Own.Read(ctx, a.Ref)
+	b, err := read(ctx, a.Ref)
 	if err != nil {
 		return want, false, nil
 	}
 	if r, err := record.DecodeNormal(b); err == nil {
-		if p, ok := r.Payload.(record.SourceRelease); ok && p.Last.SHA256 == a.LastHash {
+		p, ok := r.Payload.(record.SourceRelease)
+		if ok && p.Stream == t.cfg.TargetStream && p.Through == n && p.Last.SHA256 == a.LastHash {
 			want.last = p.Last
 			return want, true, nil
 		}

@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	busyText = "umount.nfs: /x: device is busy"
+	busyText = "umount: /x: target is busy."
 	port     = 20490
 	rootID   = 14868532337183084562 // above 1<<63, as a real fileid was
 )
@@ -376,7 +376,7 @@ func bubble(t *testing.T, f func(*testing.T, *rig)) {
 }
 
 func busySteps(n int) []step {
-	return slices.Repeat([]step{{code: 16, out: busyText}}, n)
+	return slices.Repeat([]step{{code: 32, out: busyText}}, n)
 }
 
 func recordFiles(t *testing.T, dir string) int {

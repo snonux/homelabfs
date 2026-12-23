@@ -92,7 +92,9 @@ checks in order and the wire format.
   **Limit:** a node that gets no CSI call at all does not look. Until its next
   one, the late `Stage` holds the claim and other workers get `claim-held`; no
   data is at risk. Any CSI node call that names a volume ends it, and so does the
-  end of the VM process, which the host sees itself.
+  end of the VM process, which the host sees itself. With
+  [several host APIs](CSI-driver.md#interrupted-calls) there is one exception: for a minute after a
+  slow look, a call ends only leftovers of its own volume. If no call follows, the others stay.
 - **The client** (`csihostapi.Client`) opens one connection per request, from a
   free source port in 512-664, and resets it before it returns, so no request can
   overtake its repeat on an open connection. The kernel's NFS client uses 665-1023.

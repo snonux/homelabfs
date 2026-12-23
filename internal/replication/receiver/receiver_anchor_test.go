@@ -3,6 +3,7 @@ package receiver
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -91,9 +92,12 @@ func TestAnchoredCopyLoads(t *testing.T) {
 	if st := l.rcv.Status(f.stream); st.State != StateOK || st.Through != 10 {
 		t.Fatalf("anchored copy status: %+v", st)
 	}
-	// A replay below the anchored base fails closed; a duplicate reply for
-	// released frames is receiver base awareness (RC20).
-	if _, err := l.rcv.Ingest(ctx, id(30), f.frames[3]); err == nil {
-		t.Fatal("frame below the anchored base accepted")
+	// A replay below the anchored base cannot be compared any more. It is
+	// refused by name and changes nothing.
+	if _, err := l.rcv.Ingest(ctx, id(30), f.frames[3]); !errors.Is(err, ErrReleased) {
+		t.Fatalf("frame below the anchored base: %v", err)
+	}
+	if rep := l.ingest(f.next()); rep.Action != Appended || rep.Through != 11 {
+		t.Fatalf("the next frame after a replay: %+v", rep)
 	}
 }
