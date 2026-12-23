@@ -14,6 +14,7 @@
   driver has no step for one, and the window's functions for it are replaced by a refusal.
 - Only disposable volumes, on f3 under `/var/tmp/hfs-nfs7-RUN`. No production volume,
   consumer or NFS; pf and f3's configuration are not touched.
+- The run uses only the copies of the tools that `plan` made in the evidence directory.
 - Hard mounts exist only while a watched workload or the driver's own bounded
   step uses them.
 - One command per step. Without `--apply` every step only prints what it would do. Its last
@@ -32,16 +33,19 @@
 |---|---|
 | R | The r8 window's W6, W7 and W8 passed and W9 passed: Rocky's private NIC, the switch `hfsnfs`, `nfs-utils`, the LAN pin and the NetworkManager drop-in stay; jail, connection and nftables table are gone |
 | R | Every placeholder is set as [below](#placeholders), and the change was reviewed |
-| R | `homelabfs` and `guestgate-mount` are built from the reviewed commit (`HOMELABFS_COMMIT`), `homelabfs` has the reviewed hash (`HOMELABFS_SHA256`); all tools have the hash in the reviewed plan |
+| R | `homelabfs` and `guestgate-mount` are built from the reviewed commit of the daemon (`HOMELABFS_COMMIT`), `homelabfs` has the reviewed hash (`HOMELABFS_SHA256`) |
 | | That commit is on main and contains `4ae17540` (2c5, vb5, 1c5, yb5, xb5, bb5, tb5, bc5, pc5) and kc5, which G8 measures |
-| | The tools are those of that commit. Their own dry runs then end `RESULT DRY RUN ACTION: nothing was done` with exit 0; the last line and exit 3 of `guestgate.sh` stay |
+| R | The tools have the hashes in the reviewed plan |
+| | The checkout in which `plan` runs is clean, at the reviewed commit of the tools. That may be a later one than the daemon's: a change of a tool does not change the program. The report names both commits. Their own dry runs then end `RESULT DRY RUN ACTION: nothing was done` with exit 0; the last line and exit 3 of `guestgate.sh` stay |
+| | No fence run owes a finish: `tools/lab/fence-window.sh owed` ends with 0, `none of the N runs on record owes a finish`. Before the first fence run it ends with 1 and `NO RUN` or `NO RECORD`: that is allowed. And no fence window begins before `cleanup` has passed: the two have different locks, and a fence run would stop Rocky between two attempts |
 | R | G1 passed with this binary in this run, before any other gate |
 | C | Rocky runs, on kernel `KERNEL`, SELinux enforcing; the three guests, `freebsd` and every foreign VM are stopped; only Rocky has a vmm context |
-| C | f3: swap 0, 1 GiB available with Rocky running, 8 GiB free in `/var/tmp`, no `nfs-serve` or zq3 process |
+| C | f3: swap 0, 1 GiB available with Rocky running, 8 GiB free in `/var/tmp`, no `nfs-serve` or zq3 process. All of it is read again before every attempt |
+| C | f3: the switch `vm-hfsnfs` is there; the jail `hfsnfs7` is absent before `prepare`, and there after it |
 | C | No NFS mount from 172.31.254.1 in any namespace of Rocky; no pin marker on f3 |
-| | An image with the tools that the list names is in Rocky's podman store. Nothing is pulled |
-| | The rehearsal below ended for this commit with `RESULT PASS WITH SKIPS` and no other skips than `G7-podman-selinux`, `G8-clean`, `G8-killed` and `audit-control`, and `TestRealNFSMount` passed in place of the two of G8 |
-| | Nobody plans to reboot Rocky or f3 during the run |
+| C | `G7_IMAGE` is in Rocky's podman store and is as it was seen (below). Nothing is pulled |
+| | The rehearsal below ended, for the reviewed commits of the daemon and of the tools, with `RESULT PASS WITH SKIPS` and no other skips than `G7-podman-selinux`, `G8-clean`, `G8-killed` and `audit-control`, and `TestRealNFSMount` passed in place of the two of G8 |
+| | Nobody plans to reboot Rocky or f3 during the run, and the workstation does not sleep: switch its suspend off |
 
 ## Placeholders
 
@@ -60,7 +64,7 @@ gate; the reviewer is somebody else and compares every value with its source. `R
 | `HOMELABFS_SHA256` | reviewer | builds `homelabfs` in a clean checkout of that commit with the command below, then `sha256sum`. The operator builds it again with the same go version (`go version -m FILE`) and must get the same hash | `5504a9f2…`, built twice by the operator with go1.27.4-X:nodwarf5; `guestgate-mount` of the same build is `21ef8c4b…` |
 | `MSYNC_LIMIT_MS` | operator | 3 x the largest `msync_ms` in the `RESULT` line of `R8/W8/p2/b/mmap.out` | 3 x 274.0 = 822 |
 | `OP_SLOWEST_MS` | operator | the largest last field of a `PROGRESS` line in `R8/W8/p2/a/put.out` and `R8/W8/p2/e/rename.out` | 16.8 (`rename-over-existing`) |
-| `G7_IMAGE` | operator, on Rocky | as root `podman images --no-trunc`; the ID without `sha256:`. The image needs `sh`, `cat`, `date`, `dd`, `mv`, `sleep` and `tr`; the reviewer checks how that was seen. Nothing is pulled: if no image has them, the gate waits for a decision | `9e021fde…`, `quay.io/rockylinux/rockylinux:9`, in root's store on 2026-12-23. The seven commands were seen in `usr/bin` with `podman image mount`; no container was started, and the image was unmounted |
+| `G7_IMAGE` | operator, on Rocky | as root `podman images --no-trunc`; the ID without `sha256:`. The image needs `sh`, `cat`, `date`, `dd`, `mv`, `sleep` and `tr`; the reviewer checks how that was seen. Nothing is pulled: if no image has them, the gate waits for a decision | `9e021fde…`, `quay.io/rockylinux/rockylinux:9`, in root's store on 2026-12-23. The seven commands were seen in `usr/bin` with `podman image mount`; no container was started, and the image was unmounted. `podman image inspect` on that day: `user=[] entrypoint=null cmd=["/bin/bash"] arch=amd64 os=linux volumes=null`. An entrypoint would take the pods' `sh -c` as arguments. `check` compares these fields (`IMAGE_FACTS` in `guestgate.sh`) |
 
 `python3 tools/lab/guestgate_eval.py placeholders docs/lab/guest-gate-placeholders.json`
 names what is missing or outside its rule, and exits 0 only if all are set.
@@ -75,7 +79,8 @@ is not "the binary of the window" but "a clean build of the commit that was revi
   refuse one with another commit, with changed files (`vcs.modified=true`), or
   without this information (`-buildvcs=false`).
 - `HOMELABFS_SHA256` is the hash of the build that the reviewer made with the command
-  below. `-trimpath` and the same go version make it reproducible.
+  below. `-trimpath`, the same go version and the same `GOEXPERIMENT` make it reproducible:
+  the plain go1.27.4 gives other bytes. `go version -m` shows the suffix `-X:nodwarf5`.
 - G1 is the smoke case. A run refuses every other gate until G1 has passed in it, and
   `--gate all` ends after a G1 that did not pass.
 
@@ -92,25 +97,41 @@ The times are estimates from the caps and the window's call times, not measureme
 Build in a clean checkout of `HOMELABFS_COMMIT`, with the output outside of it:
 
 ```
-CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -trimpath -o /var/tmp/homelabfs-gate ./cmd/homelabfs
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o /var/tmp/guestgate-mount ./tools/lab/guestgate-mount
+GOTOOLCHAIN=go1.27.4 GOEXPERIMENT=nodwarf5 CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -trimpath -o /var/tmp/homelabfs-gate ./cmd/homelabfs
+GOTOOLCHAIN=go1.27.4 GOEXPERIMENT=nodwarf5 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o /var/tmp/guestgate-mount ./tools/lab/guestgate-mount
+```
+
+Then in bash, in the root of the checkout with the reviewed tools:
+
+```
 RUN=nfs7-YYYYMMDD-rN          # a new name; the tools of the window accept only this form
 tools/lab/guestgate.sh plan    --run $RUN --bin /var/tmp/homelabfs-gate --mount-bin /var/tmp/guestgate-mount
 ```
 
+`plan` copies every tool, the evaluator and Rocky's host key into `EVIDENCE/reviewed/`, with
+their hashes in `plan.json`. Its last line names the copy of `guestgate.sh`: call that one from
+here on. The checkout's own only hands over to it. Every later command runs from the copy, and each call compares the script with the plan before it is sent.
+So a pull, merge or branch change in the checkout during the run has no effect. Leave the
+checkout alone all the same until `cleanup` has passed. If a copy is damaged, every command
+refuses and names it (exit 2): put back that one file from the reviewed commit of the tools.
+
 The review looks at `plan.json` and its hash. `plan.sha256` is in the same directory as the
 plan, so the report of b55 quotes the hash that the review saw. Then:
 
-| Step | Command (`tools/lab/guestgate.sh ... --run $RUN`) | Time | Changes |
-|---|---|---|---|
-| 1 | `check` | 1 min | nothing |
-| 2 | `prepare`, then `prepare --apply` | 5 min | jail `hfsnfs7` and staged files on f3; connection, nftables table, namespace holder and staged files on Rocky |
-| 3 | `run --gate G1 --apply`, the smoke case | 5 min | volumes `g1-*` |
-| 4 | `run --gate all --apply` | about 2 h, of that G8 1 h | volumes `g2-*` to `g10-*`; passed ones are removed at once |
-| 5 | `status` | 1 min | nothing |
-| 6 | `cleanup`, then `cleanup --apply` | 5 min | undoes step 2 |
-| 7 | `python3 tools/lab/guestgate_eval.py evaluate EVIDENCE` | seconds | nothing; can run at any time. The evaluator has its own exit status: 0 PASS, 1 FAIL, 3 INCONCLUSIVE |
+| Step | Command (`tools/lab/guestgate.sh ... --run $RUN`) | Last line if all is well | Time | Changes |
+|---|---|---|---|---|
+| 1 | `check` | `PASS check` | 1 min | nothing |
+| 2 | `prepare`, then `prepare --apply` | `RESULT PASS prepare` | 5 min | jail `hfsnfs7` and staged files on f3; connection, nftables table, namespace holder and staged files on Rocky |
+| 3 | `run --gate all`, the dry run | `RESULT DRY RUN run all: nothing was changed or tested`, exit 3 | 5 min | nothing |
+| 4 | `run --gate G1 --apply`, the smoke case | `RESULT G1 PASS (N inconclusive attempts)` | 5 min | volumes `g1-*` |
+| 5 | `run --gate all --apply` | `RESULT G10 PASS (N inconclusive attempts)`, and one such line for each gate before it | about 2 h, of that G8 1 h | volumes `g2-*` to `g10-*`; passed ones are removed at once |
+| 6 | `status` | the ten verdicts | 1 min | nothing |
+| 7 | `cleanup`, then `cleanup --apply` | `RESULT PASS cleanup` | 5 min | undoes step 2 |
+| 8 | `python3 tools/lab/guestgate_eval.py evaluate EVIDENCE` | the ten verdicts | seconds | nothing; can run at any time. The evaluator has its own exit status: 0 PASS, 1 FAIL, 3 INCONCLUSIVE |
 
+- N above 0, or `stopped for memory: NAMES` behind it: read each such attempt (its lines in
+  step 8, then its directory, `daemon.log` too) before anybody calls the gate passed. The
+  report says for each why it was not the server.
 - `run --gate Gn` goes on where the evidence ends: passed attempts are not repeated,
   a failed gate is not tried again. `stop` ends the run after the running attempt.
 - A failed gate does not stop the others. Each attempt starts with a new admission.
@@ -147,7 +168,7 @@ pods are made without a pause container, so no pause image is needed or left.
 | `prepare`, also half done | jail, epair and run directory on f3; connection, table, holder on Rocky | `cleanup`: each part that the journal says was begun, by the window's own rollback |
 | an attempt that ended | no mount and no daemon; its volume only if it did not pass | failed volumes are kept for inspection; `cleanup` leaves them |
 | an attempt that was cut off | maybe a mount, a daemon, a workload | see the next table, then `cleanup` |
-| `cleanup` | Rocky and f3 as after the window; `/var/tmp/hfs-nfs7-RUN` with logs and failed volumes | removed by hand after the report |
+| `cleanup` | Rocky and f3 as after the window; on both `/var/tmp/hfs-nfs7-RUN` with logs, on f3 also the failed volumes, and `/var/tmp/hfs-nfs7-keep/RUN` with the tools' journals | removed by hand after the report. Until then the one on Rocky makes W0 of a later NFS7 window refuse ("a run directory on Rocky") |
 
 ## After a fault
 
@@ -160,12 +181,15 @@ inhibitor blocks a clean shutdown.
 | A workload does not progress | the watchdog ends the volume (SIGUSR1) after 120 s (G9 300 s); I/O gets EIO; unmounted | `WATCHDOG` line and `VERDICT ... FAIL` | goes on by itself |
 | It hangs even then | SIGQUIT and refuse-all after 10 s; if it still hangs, pinned | `RESULT PINNED`, exit 3, `PINNED.md` | find the process that holds the mount, unmount by hand (below); then `cleanup`. A pinned run has ended: go on with a new run name |
 | A umount fails | second try; then pinned | the same | the same |
-| The daemon dies by itself | refuse-all at the next poll; FAIL | `WATCHDOG ... no daemon` | goes on by itself |
+| The daemon dies by itself, during a workload | refuse-all at the next poll; FAIL | `WATCHDOG ... no daemon` | goes on by itself |
+| The daemon dies by itself, at another time | the next stop finds it: FAIL, with its exit status (exceptions: Guest-gate, Verdicts) | `VERDICT ... FAIL`, "ended by itself" | goes on by itself; its `server.err` is in `daemon.log` |
+| The daemon does not start, or a mount is refused | FAIL | `VERDICT ... FAIL` with the tool's `FAIL` line | goes on by itself |
 | `kill -9` was done, the answer to the start is lost | the watchdog finds no daemon and starts refuse-all, or the new daemon serves | `VERDICT ... INCONCLUSIVE` (`lost`) | goes on, repeats are counted |
 | `kill -9` was done, the start reports a failure | FAIL; refuse-all by the watchdog or, 120 s after the last heartbeat, by the dead-man on f3 | log line of the attempt | goes on, or pinned |
 | One read fails | tried three times; then the attempt does not start or is INCONCLUSIVE | log, exit 4 | run again |
-| One changing call fails or gets no answer | not repeated; the attempt is INCONCLUSIVE; the real state is read and everything is unmounted | `VERDICT ... INCONCLUSIVE` | goes on, repeats are counted |
-| ssh hangs or the network to f3 or Rocky is lost | the call ends after 40 or 150 s, a dead connection after 30 s; f3's dead-man fails the volume after 120 s | log; `run` ends with exit 3 or 4 | `status`, then `run` or `cleanup` |
+| One changing call gets no answer | not repeated; `NO ANSWER` in its file, the attempt is INCONCLUSIVE; the real state is read and everything is unmounted | `VERDICT ... INCONCLUSIVE` | goes on, repeats are counted |
+| The workstation's disk is full | the output of a call has no file, so the call is not made, the umount neither; pinned, safe | `RESULT PINNED`, if the log can be written | make room, unmount by hand (below), then `cleanup` |
+| ssh hangs or the network to f3 or Rocky is lost | the call ends after 40 or 150 s, a dead connection after 30 s; f3's dead-man fails the volume after 120 s: a FAIL that names it | log; `run` ends with exit 3 or 4 | `status`, then `run` or `cleanup` |
 | Ctrl-C, closed terminal, broken pipe | only the view ends; the run goes on | the last line of the view names PID and log | `tail -f guestgate.log`, or `stop` |
 | SIGTERM to the driver | as `stop`: ends after the running attempt | `RESULT STOPPED`, exit 4 | `run` |
 | The driver is killed, or the workstation crashes | the workload ends or is failed by f3's dead-man after 120 s; the mount stays until it is unmounted; nothing starts again by itself | nobody. A new `run` refuses ("a mount is left"), `status` shows it | wait 2 min for the dead-man, unmount by hand (below), then `run` or `cleanup`. The next `run` stops the daemon of the cut attempt and, in G8, has nodemount close its record. The cut attempt stays INCONCLUSIVE |
@@ -182,10 +206,11 @@ this run's name; `f3` must still answer (daemon or refuse-all), or a umount wait
 ```
 RUN=nfs7-YYYYMMDD-rN
 R="ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=docs/lab/rocky-known_hosts -o HostKeyAlias=rocky root@rocky.lan"
-$R "bash -s -- pin-check --run $RUN" < tools/lab/nfs7-rocky.sh     # what is mounted, and in which process
+(head -n -1 tools/lab/nfs7-rocky.sh; cat tools/lab/guestgate-pins.sh) | $R "bash -s -- pin-check --run $RUN"     # what is mounted, and in which process
 ```
 
-Each `PIN` line names a mount point. Which command it needs depends on that:
+The second file adds the mounts that only one thread of a live process holds; the driver
+sends the same. Each `PIN` line names a mount point. Which command it needs depends on that:
 
 | Mount point below `/var/tmp/hfs-nfs7-RUN` | Command |
 |---|---|
@@ -237,12 +262,14 @@ with tools and daemon of `772ac14a`, the commit of the fill: 22 steps PASS, no F
 `G7-podman-selinux`, `G8-clean` and `G8-killed`. G4 ended after 2,867 files, 64 files and 52
 rounds, as computed (Guest-gate, "where a full volume stops"). The run before it, with
 `4ae17540`, gave the same. `TestRealNFSMount`, which
-stands in for the two G8 cases, passed on the same commit. The first run, with the
+stands in for the two G8 cases, passed on `772ac14a` too, so with the umount command of
+kc5. The first run, with the
 daemon of `1ec3769c`, had two FAIL, both of the tools: `cleanup-pinned` (zombie processes,
 pc5) and `G4-objects` (the evaluator's old minimum, tb5).
 
-A change of the daemon or of these tools after `772ac14a` needs a new rehearsal before the
-window. The rehearsal does not cover:
+A change of the daemon or of these tools needs a new rehearsal before the window. The tools
+changed after `772ac14a` (task 5d5), the daemon did not: the fourth rehearsal is due, with
+the daemon of `772ac14a` and the new tools. The rehearsal does not cover:
 
 - G8 `clean` and `killed`: `internal/nodemount` mounts hard. Run its own test instead:
   `sudo HFS_NODEMOUNT_NFS=1 go test -run '^TestRealNFSMount$' -v ./internal/nodemount`.
@@ -266,11 +293,13 @@ get them in the tools:
 
 1. `nfs7-window.sh`: a time limit and `ServerAliveInterval` for `F3`, `ROCKY`, `F2`; the
    same in `vms.sh`.
-2. `nfs7-window.sh`: one lock for all changing actions.
-3. `nfs7-window.sh`: repeat the start admission directly before `stop-rocky`.
-4. `nfs7-window.sh`: own session and log in place of `tee`; ignore SIGPIPE.
-5. `nfs7-window.sh`: retry reads (`f3_snapshot`, pin-check), never changing calls.
-6. `nfs7-serve.sh`: `kill9` with removal of the dead daemon's admin socket, and
+2. `nfs7-rocky.sh`: `pin-check` reads the threads of live processes (`guestgate-pins.sh`).
+   Until then a window of `nfs7-window.sh` misses such a mount.
+3. `nfs7-window.sh`: one lock for all changing actions.
+4. `nfs7-window.sh`: repeat the start admission directly before `stop-rocky`.
+5. `nfs7-window.sh`: own session and log in place of `tee`; ignore SIGPIPE.
+6. `nfs7-window.sh`: retry reads (`f3_snapshot`, pin-check), never changing calls.
+7. `nfs7-serve.sh`: `kill9` with removal of the dead daemon's admin socket, and
    `READY_S` as an argument.
-7. Done on main (task 4b5): W7 reads back with `--direct` and wants reads at the server.
-8. `nfs7-window.sh`: a dry run of `workload` makes the step's evidence directory.
+8. Done on main (task 4b5): W7 reads back with `--direct` and wants reads at the server.
+9. `nfs7-window.sh`: a dry run of `workload` makes the step's evidence directory.
