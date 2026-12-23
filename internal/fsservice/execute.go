@@ -328,10 +328,10 @@ func (s *Service) referenced(ctx context.Context, id fsapi.ObjectID, reads bool)
 		var err error
 		next.pin, err = s.pin(ctx, id)
 		full := errors.Is(err, fsapi.NoSpace) && s.State() == Serving
-		if err != nil && !(full && reads && s.config.Reclamation != nil) {
+		next.unpinned = full && reads && s.config.Reclamation != nil
+		if err != nil && !next.unpinned {
 			return nil, err
 		}
-		next.unpinned = err != nil
 	}
 	if life != nil {
 		next.lookups, next.handles = life.lookups, life.handles
