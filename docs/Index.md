@@ -139,7 +139,7 @@
 ## Build and test
 
 - [docs/Code-tour.md](Code-tour.md) (S): Package tour, build commands and CI.
-- [docs/Test-automation.md](Test-automation.md) (L): Test stages, approvals, scripted runs and the documentation checks.
+- [docs/Test-automation.md](Test-automation.md) (M): Test stages, approvals, scripted runs and the documentation checks.
 - [docs/Linux-fuse-ci.md](Linux-fuse-ci.md) (S): Linux FUSE behavioral CI on disposable runners.
 - [docs/Integration-tests.md](Integration-tests.md) (S): Native integration scenarios, assertions and gates.
 - [docs/Lab-operations.md](Lab-operations.md) (M): Lab operations, scripts, results and current state; read before lab work.
