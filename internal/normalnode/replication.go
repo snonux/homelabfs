@@ -2,6 +2,7 @@ package normalnode
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -45,7 +46,7 @@ import (
 // sender and its catch-up loop) for one volume; it needs Enabled.
 //
 // Retention, nil by default, starts the retention GC of one stream the
-// delivery loop holds (task 105, W3); it needs Delivery.
+// delivery loop holds (task 105, W3); it needs Delivery and Promises.
 //
 // Readiness, nil by default, turns on readiness gating (R22): the node then
 // serves the installed closure only while its reported status is
@@ -64,6 +65,9 @@ import (
 // SnapshotGate, false by default, gives A's closure the admission gate of the
 // snapshot barrier (task 9b5, snapshot_gate.go). It needs Roles. Admission
 // then stays closed after every install until AdmitSnapshots.
+//
+// Checkpoints, nil by default, starts the checkpoint producer (task fb5,
+// checkpoint.go) on A; it needs Roles and SnapshotGate.
 type ReplicationConfig struct {
 	Enabled       bool
 	AuthorityFile string
@@ -77,6 +81,7 @@ type ReplicationConfig struct {
 	Promises      *PromiseOptions
 	Placement     *PlacementOptions
 	SnapshotGate  bool
+	Checkpoints   *CheckpointOptions
 }
 
 // Dependencies reports this node's coverage for a session with peer: the
@@ -125,6 +130,8 @@ type Replication struct {
 	generation uint64
 	snapshot   *snapshotGate // the snapshot barrier's gate (SnapshotGate), or nil
 	closed     bool
+
+	lease authorityLease // excludes a retention pass; taken before mu
 }
 
 // NewReplication returns the wiring for one local launch with no installed
@@ -146,15 +153,23 @@ func (r *Replication) Authorizer() *authz.Authorizer { return r.auth }
 // forgets the closure statuses (forgetStatusLocked). A failed
 // install (an authority the Authorizer refuses, or A's read source failing)
 // leaves no authority installed anywhere: neither here nor in the
-// Authorizer, whose expectations are cleared too.
+// Authorizer, whose expectations are cleared too. A retention pass in progress
+// is stopped first, and Install waits for it to end (authorityLease); calls
+// that wait together install in any order.
 func (r *Replication) Install(authority record.NormalAuthority) error {
-	_, err := r.install(authority)
+	done, err := r.lease.change(context.Background())
+	if err != nil {
+		return err
+	}
+	defer done()
+	_, err = r.installChanging(context.Background(), authority)
 	return err
 }
 
-// install is Install returning the generation it ran as: every call that
-// reaches the lock, failed or not, starts a new generation.
-func (r *Replication) install(authority record.NormalAuthority) (uint64, error) {
+// installChanging is Install inside a change of the authority lease, which the
+// caller holds. It returns the generation it ran as: every call that gets the
+// lock before ctx ends, failed or not, starts a new generation.
+func (r *Replication) installChanging(ctx context.Context, authority record.NormalAuthority) (uint64, error) {
 	hash, err := record.NormalAuthorityHash(authority)
 	if err != nil {
 		return 0, err
@@ -163,6 +178,10 @@ func (r *Replication) install(authority record.NormalAuthority) (uint64, error) 
 	if r.closed {
 		r.mu.Unlock()
 		return 0, fmt.Errorf("normalnode: replication closed")
+	}
+	if err := ctx.Err(); err != nil { // the lock was the last wait
+		r.mu.Unlock()
+		return 0, err
 	}
 	r.generation++
 	generation := r.generation

@@ -1,0 +1,219 @@
+// Package baseline is the codec of the baseline artifact of a closure
+// checkpoint (task fb5; docs/spec/Checkpoints-W3-producer.md, "Baseline
+// artifact"): A's committed view at K, as one file. It reads and writes no
+// storage, and a decoded baseline proves no authority: logicalview.Restore and
+// its verifier decide whether it may become a view.
+package baseline
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/storage"
+)
+
+// ErrInvalid marks an artifact that is damaged, of an unknown version, or not
+// the baseline its manifest describes.
+var ErrInvalid = errors.New("baseline: invalid artifact")
+
+// Bounds of the sections. A larger state is refused on both sides.
+const (
+	MaxCatalog = 256 << 20
+	MaxPayload = 512 << 20
+	MaxLedgers = 255 << 20
+)
+
+var magic = [8]byte{'H', 'F', 'S', 'N', 'B', 'A', 'S', 'E'}
+
+const (
+	version    = 1
+	headerSize = 8 + 4 + 4 + 2*16 + 32 + 8 + record.NormalRefSize + 2*16 + 3*(8+32)
+)
+
+// Baseline is a view's state at K in the parts the artifact has. State carries
+// no images: they are Snapshot.
+type Baseline struct {
+	Cluster, Closure   record.UUID
+	Cut                record.SelectedRef
+	Volume, Generation record.UUID
+	Snapshot           storage.Snapshot
+	State              logicalview.RecoveryState
+}
+
+// Sections are the digests the manifest names beside the artifact.
+type Sections struct{ Catalog, Payload, Ledgers record.Hash }
+
+// New splits a view's checkpoint state. Version 1 holds exactly one volume,
+// like A's role state.
+func New(a record.NormalAuthority, state logicalview.RecoveryState) (Baseline, error) {
+	if len(a.Volumes) != 1 {
+		return Baseline{}, fmt.Errorf("baseline: %d volumes in one closure: %w", len(a.Volumes), fsapi.Unsupported)
+	}
+	hash, err := record.NormalAuthorityHash(a)
+	if err != nil {
+		return Baseline{}, err
+	}
+	v := a.Volumes[0]
+	if len(state.Versions) != 1 || len(state.Versions[0].Images) != 1 || state.Versions[0].Cut == nil || state.Authority != hash {
+		return Baseline{}, fmt.Errorf("%w: not one version of the authority's volume", ErrInvalid)
+	}
+	b := Baseline{Cluster: a.Cluster, Closure: a.Closure, Cut: *state.Versions[0].Cut, Volume: v.Volume, Generation: v.Generation, Snapshot: state.Versions[0].Images[0], State: state}
+	b.State.Versions = []logicalview.RecoveryVersion{{Cut: state.Versions[0].Cut, Pins: state.Versions[0].Pins}}
+	return b, b.check()
+}
+
+// Recovery is the whole state again, as logicalview.Restore reads it.
+func (b Baseline) Recovery() logicalview.RecoveryState {
+	state := b.State
+	state.Versions = []logicalview.RecoveryVersion{{Cut: state.Versions[0].Cut, Pins: state.Versions[0].Pins, Images: []storage.Snapshot{b.Snapshot}}}
+	return state
+}
+
+// Restore opens the baseline as a view under c, whose verifier decides about
+// it and proof. The view keeps the generation it had, whatever c says: its
+// open handles are of that generation.
+func (b Baseline) Restore(ctx context.Context, c logicalview.Config, proof []byte) (*logicalview.Store, error) {
+	var state bytes.Buffer
+	if err := json.NewEncoder(&state).Encode(b.Recovery()); err != nil {
+		return nil, err
+	}
+	c.Generation = b.State.Generation
+	return logicalview.Restore(ctx, c, &state, proof)
+}
+
+// check holds the parts to each other.
+func (b Baseline) check() error {
+	s, at := b.State, b.Snapshot.Image
+	if s.Version != 1 || len(s.Versions) != 1 || s.Versions[0].Cut == nil || len(s.Versions[0].Images) != 0 || s.Versions[0].Pins != 0 || s.Selected != 0 || s.Visible != 0 || s.Pending != nil {
+		return fmt.Errorf("%w: the ledgers are not of one settled version", ErrInvalid)
+	}
+	same := func(c *record.SelectedRef) bool { return c != nil && *c == b.Cut }
+	if !same(s.Versions[0].Cut) || !same(s.Frontiers.Selected) || !same(s.Frontiers.Visible) || s.Authority != b.Cut.Slot.Authority || b.Cut.Certificate.Creator != b.Cut.Slot.Sequencer {
+		return fmt.Errorf("%w: the ledgers are of another cut", ErrInvalid)
+	}
+	if at.Volume != b.Volume || at.Position.Volume != b.Volume || at.Position.Generation != b.Generation {
+		return fmt.Errorf("%w: the catalog is of another volume history", ErrInvalid)
+	}
+	return nil
+}
+
+func limits() storage.Limits {
+	return storage.Limits{Objects: 1 << 20, Entries: 1 << 20, Operations: 1 << 20, Pins: 1 << 20, FileBytes: 1 << 30}
+}
+
+// Encode writes the artifact and returns the digests of its sections. The same
+// state always gives the same bytes.
+func (b Baseline) Encode() ([]byte, Sections, error) {
+	if err := b.check(); err != nil {
+		return nil, Sections{}, err
+	}
+	if err := storage.ValidateSnapshot(b.Snapshot, limits(), MaxPayload); err != nil {
+		return nil, Sections{}, err
+	}
+	catalog, err := storage.EncodeImage(b.Snapshot.Image, limits())
+	if err != nil {
+		return nil, Sections{}, err
+	}
+	payload := slices.Concat(b.Snapshot.Data...) // validated: in catalog order
+	ledgers, err := json.Marshal(b.State)
+	if err != nil {
+		return nil, Sections{}, err
+	}
+	if len(catalog) > MaxCatalog || len(ledgers) > MaxLedgers {
+		return nil, Sections{}, fmt.Errorf("baseline: %d catalog and %d ledger bytes: %w", len(catalog), len(ledgers), fsapi.NoSpace)
+	}
+	sections := Sections{Catalog: sha256.Sum256(catalog), Payload: sha256.Sum256(payload), Ledgers: sha256.Sum256(ledgers)}
+	head, err := header(b, sections, [3]uint64{uint64(len(catalog)), uint64(len(payload)), uint64(len(ledgers))})
+	return slices.Concat(head, catalog, payload, ledgers), sections, err
+}
+
+func header(b Baseline, s Sections, size [3]uint64) ([]byte, error) {
+	k, err := record.EncodeNormalRef(b.Cut.Certificate)
+	if err != nil {
+		return nil, err
+	}
+	h := append(make([]byte, 0, headerSize), magic[:]...)
+	h = binary.BigEndian.AppendUint32(h, version)
+	h = binary.BigEndian.AppendUint32(h, 0)
+	h = append(append(append(h, b.Cluster[:]...), b.Closure[:]...), b.Cut.Slot.Authority[:]...)
+	h = binary.BigEndian.AppendUint64(h, b.Cut.Slot.Serial)
+	h = append(append(append(h, k...), b.Volume[:]...), b.Generation[:]...)
+	for i, sum := range []record.Hash{s.Catalog, s.Payload, s.Ledgers} {
+		h = append(binary.BigEndian.AppendUint64(h, size[i]), sum[:]...)
+	}
+	return h, nil
+}
+
+// Decode verifies data as the baseline of manifest m, whose digest the caller
+// has checked: every header field and section must be what m names.
+func Decode(m record.ClosureCheckpoint, data []byte) (Baseline, error) {
+	if len(m.Volumes) != 1 || m.Volumes[0].Cut != m.Cut {
+		return Baseline{}, fmt.Errorf("baseline: a manifest of %d volumes: %w", len(m.Volumes), fsapi.Unsupported)
+	}
+	b := Baseline{Cluster: m.Cluster, Closure: m.Closure, Cut: m.Cut, Volume: m.Volumes[0].Volume, Generation: m.Volumes[0].Generation}
+	if len(data) < headerSize || m.Authority != m.Cut.Slot.Authority {
+		return Baseline{}, fmt.Errorf("%w: too short, or a manifest of two authorities", ErrInvalid)
+	}
+	var size [3]uint64
+	for i, limit := range [3]uint64{MaxCatalog, MaxPayload, MaxLedgers} {
+		if size[i] = binary.BigEndian.Uint64(data[headerSize-(3-i)*40:]); size[i] > limit {
+			return Baseline{}, fmt.Errorf("%w: section %d has %d bytes", ErrInvalid, i, size[i])
+		}
+	}
+	want, err := header(b, Sections{Catalog: m.Catalog, Payload: m.Payload, Ledgers: m.Ledgers}, size)
+	if err != nil || !bytes.Equal(data[:headerSize], want) {
+		return Baseline{}, fmt.Errorf("%w: unknown version, or a header its manifest does not describe", ErrInvalid)
+	}
+	body := data[headerSize:]
+	if uint64(len(body)) != size[0]+size[1]+size[2] {
+		return Baseline{}, fmt.Errorf("%w: length", ErrInvalid)
+	}
+	catalog, payload, ledgers := body[:size[0]], body[size[0]:size[0]+size[1]], body[size[0]+size[1]:]
+	if sha256.Sum256(catalog) != m.Catalog || sha256.Sum256(payload) != m.Payload || sha256.Sum256(ledgers) != m.Ledgers {
+		return Baseline{}, fmt.Errorf("%w: a section differs from its digest", ErrInvalid)
+	}
+	if err := b.sections(catalog, payload, ledgers); err != nil {
+		return Baseline{}, err
+	}
+	return b, b.check()
+}
+
+// sections decodes the verified sections; each must be in canonical form.
+func (b *Baseline) sections(catalog, payload, ledgers []byte) error {
+	image, err := storage.DecodeImage(catalog, limits())
+	if err != nil {
+		return fmt.Errorf("%w: catalog: %w", ErrInvalid, err)
+	}
+	b.Snapshot = storage.Snapshot{Image: image}
+	for _, p := range image.Payloads {
+		if p.Size < 0 || p.Size > int64(len(payload)) {
+			return fmt.Errorf("%w: the payload ends early", ErrInvalid)
+		}
+		b.Snapshot.Data = append(b.Snapshot.Data, slices.Clone(payload[:p.Size]))
+		payload = payload[p.Size:]
+	}
+	if len(payload) != 0 {
+		return fmt.Errorf("%w: payload bytes no file has", ErrInvalid)
+	}
+	if err := storage.ValidateSnapshot(b.Snapshot, limits(), MaxPayload); err != nil {
+		return fmt.Errorf("%w: snapshot: %w", ErrInvalid, err)
+	}
+	// Encoding again must give the same bytes, so an unknown field, a
+	// duplicate or trailing data is refused.
+	if err := json.Unmarshal(ledgers, &b.State); err != nil {
+		return fmt.Errorf("%w: ledgers: %w", ErrInvalid, err)
+	}
+	if again, err := json.Marshal(b.State); err != nil || !bytes.Equal(again, ledgers) {
+		return fmt.Errorf("%w: the ledgers are not canonical", ErrInvalid)
+	}
+	return nil
+}
