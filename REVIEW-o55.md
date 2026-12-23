@@ -121,3 +121,126 @@ sync call, `iostat`'s columns, and `full` before gc5.
 P1 to P3 are small and none can hurt another VM. The cut itself is well guarded.
 
 **BLOCKED**
+
+# Round 2: P1 to P3, new cut points, lost answer, space, the two runs (`02496c28`)
+
+Only the hunks since `7e82a15` that are not from a merge. Over the author's fakes and
+made-up evidence; no lab host was contacted. Scripts: `repro_o55_1.py`,
+`review_o55_test.go` (rewritten for this head).
+
+**P1, P2 and P3 are closed with my steps.**
+
+- P1: without a result for the last `left` volume the answer is INCONCLUSIVE, `round 12:
+  left was cut and nobody opened it`.
+- P2: a start that is refused in a cut round is FAIL, also if the next start works. A
+  round without a cut is R1.
+- P3: folder gone and `state` empty are both named by `owed`, `facts` and every
+  refusal; `finish` brings Rocky back once the folder is there, also with an empty `state`.
+
+Q1 to Q5 are closed as well.
+
+## BLOCKING
+
+Both can give a false PASS. Neither can hurt Rocky or another VM.
+
+**R1. A refused start is still dropped if its round never came to the cut.**
+`internal/powercut/load.go`, `Load` (`Nothing was cut and nothing verified: ...
+continue`). The whole round is left out, with its `missed` and its `errors`. But its
+`start` job opened a volume that the round before had cut.
+
+1. Round 13: the start of round 12's volume says `N start index.db: checksum mismatch`.
+2. Before the cut is asked for, another job reports an error (`E reuse command 80:
+   input/output error`). One bad disk can cause both. No cut; the driver stops.
+3. `early_left` opens the volume of round 12, and this time it opens.
+4. `judge`: 12 rounds loaded, `start: PASS`, `all: PASS`. The refusal is named nowhere.
+
+See it: `go test -v -run ReviewRefusedStartWithoutCut ./internal/powercut`. Section 4
+says that such a refusal counts "in any round".
+
+Fix: do not skip a round that has a `missed` start with an error that is not half a
+frame. Name the `errors` of a skipped round in the verdict.
+
+**R2. Two runs of different builds are judged as one.** `load.go`, `JudgeAll`: nothing
+compares what ran. Sections 5 and 9 lead straight there: the plain run is possible now,
+`--trim` is refused until ub5 is merged, and then `judge` is to get both folders. ub5
+changes the ordinary start: it moves the write of `workspaces/REUSE` before serving and
+adds directory syncs (`nfsdev/volume.go`). So the points of `start` can come from the
+old code, the rest from the new code, and the PASS holds for no build at all.
+
+See it: `-run ReviewTwoRuns`: the `--trim` run alone is INCONCLUSIVE with 0 samples of
+`start`; both together are PASS, and no line says which build ran.
+
+Fix: `judge` compares the FreeBSD binary's sum in each folder's `plan.sha256sums`. If
+they differ, it is INCONCLUSIVE and says so. Say in section 5 that the plain run is
+repeated with the build of the `--trim` run.
+
+## "Judge the `--trim` run together with the plain run": honest?
+
+**Yes with the same build, but it hides something that must be said.**
+
+- Honest: the `start` job is the same in both runs, its volume never has Trim, and a
+  loss in either run is a FAIL. The trim cases still need their own 8 samples each. Adding
+  rounds until a point is covered is not the same as repeating until it is green.
+- Only if *every* run is given to `judge`, also an aborted one. It cannot know of a folder
+  that is left out. Let the verdict print the runs and rounds that it read.
+- **Hidden: no start that rebuilds is ever cut.** All four `start` points lie on the way of
+  the kept store. A volume whose blocks were rewritten after the last checkpoint rebuilds
+  instead, and is left out just because of that. The rehearsals show that this is common. So a power cut *during a rebuild* is
+  not tested, in either run; `pointer` holds only after the workspace is ready.
+- Also not tested: a cut in the start of a volume that was trimmed before.
+
+Neither gap blocks. Write both into section 4 as "not tested", and let `start` print `N of
+M starts rebuilt and were not cut in their start`. Better: give a rebuilding start a point
+of its own.
+
+## The other points
+
+| Point | Answer |
+|---|---|
+| Lost answer: is the guest really gone? | Yes. "Gone" needs one complete answer from f3: `Stopped` (or a lock left by a crash), no vmm context and no process that names the guest, for all three guests. No answer counts as not gone. Tried: `vm list` says Stopped while bhyve lives, and f3 silent after a cut that did not happen: both end as "the guest was not cut" |
+| Rocky beside a guest | No. The cut never starts Rocky. Only `finish` does, after its own proof that no guest is left |
+| A late cut hits the restarted guest | No. PID and start must match |
+| New points | `pace`, `pointer` and `undo` stop where they claim to (by reading; ub5 and gc5 are not in this build). `pointer` without ub5 is refused while Rocky runs. `undo` without gc5 is INCONCLUSIVE and says why |
+| Space | Right: 35 GiB in `facts`, then 5 or 15 before each case, with the quota. See S1 |
+| `fence-owed.sh` | Used unchanged and in `FENCE_TOOLS`; `plan` calls `note_plan`; the own list is gone |
+| The Z1 line of 7b5 | Yes. After a merge of `93c22b47` (no conflict) this driver's `finish --apply` brings Rocky back though the lock cannot be written, and says so |
+
+## NON-BLOCKING
+
+- S1. One lost ssh call before a case ends the window with `no room on f3`. Rocky comes
+  back, but the reason is wrong and the window is spent. Repeat the look, and say `no answer`.
+- S2. `index opened` has only two chances in 12 rounds (5 and 9), the other points three.
+  Two rebuilds there make the run INCONCLUSIVE. Plan 16 rounds if the time allows.
+- S3, for 7b5 (`93c22b47`). The new test `LockThatCannotBeWritten` never runs in the
+  suite: `load_tests` in `test_fence_owed.py` lists its classes and this one is missing.
+  The code is right; add the class to the list.
+
+## What I would want before the f3 window
+
+1. R1 and R2 fixed, with red tests.
+2. ub5 and gc5 merged first, then **one build** for the plain, the `--trim` and the `--undo`
+   run. Otherwise the plain run has to be done twice.
+3. The fence window of 7b5 done and closed, `owed` says `none of the N runs`.
+4. All four rehearsals again with that build, their results written down, not only the PASS.
+5. A first short window: `flush` and two cuts (`--last 2`, then stop). It answers what
+   only f3 can: `ktrace`, the name of the sync call, the time of one round, and whether the
+   1 MiB streams still write at the cut. Look in the verdict for `full before the cut`.
+   Without that, a window of 90 minutes may end INCONCLUSIVE for `tear`.
+6. f2's free space looked at by hand, and no large transfer running.
+7. The runs that will be judged together written down before the first one starts.
+
+## Checks
+
+| Check | Result |
+|---|---|
+| `test_power_cut.py`, with `93c22b47` merged | 22 tests, OK |
+| `test_fence_owed.py`, same tree | 21 tests, OK; the new one for Z1 is not among them (S3), by name it is OK |
+| `go test ./internal/powercut`, `go vet` | OK |
+| ext4 loop, tmpfs and undo rehearsals (root) | read, not run |
+
+## Verdict, round 2
+
+P1 to P3 are closed and the cut is safe for Rocky. R1 and R2 are small, but this run
+exists for its verdict.
+
+**BLOCKED**

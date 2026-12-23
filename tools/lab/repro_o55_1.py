@@ -1,4 +1,4 @@
-"""Reviewer's reproductions for o55 (review branch only, dropped at merge). They print and assert nothing."""
+"""Reviewer's reproductions for o55, round 2 (review branch only, dropped at merge). They print and assert nothing."""
 import os
 import shutil
 import signal
@@ -35,46 +35,55 @@ class Told(pc.Lab):
         self.down()
         self.slip('folder there')
         shutil.move(self.t / 'e', self.t / 'root/e')
-        print('noted:', self.read('.hfs-power-cut-owes'))
         self.slip('folder gone, as after a branch switch')
         print('plan of r2: rc', self.plan(run=R2, evidence='e2').returncode)
         r = self.drive('facts', run=R2, evidence='e2')
-        print('facts of r2: rc', r.returncode, 'OWES' in r.stdout, r.stdout[-200:])
+        print('facts of r2: rc', r.returncode, 'OWES' in r.stdout, r.stdout[-300:])
         shutil.move(self.t / 'root/e', self.t / 'e')
         write(self.t / 'e/state', '')
         self.slip('state empty')
         r = self.drive('finish', '--apply')
-        print('its own finish with an empty state: rc', r.returncode, r.stdout[-300:])
+        print('its own finish with an empty state: rc', r.returncode, bool(self.pid('rocky')), r.stdout[-300:])
 
-    def test_finish_after_the_kill(self):
+    def test_finish_with_a_lock_that_cannot_be_written(self):
+        """7b5's Z1 through this driver, after the merge of 93c22b47."""
         self.down()
+        write(self.t / 'bin/sync', '#!/bin/sh\ncase "$*" in *hfs-fence.lock*) exit 1 ;; esac\nexec /usr/bin/sync "$@"\n')
         r = self.drive('finish', '--apply')
-        print('\n### finish after SIGKILL: rc', r.returncode, bool(self.pid('rocky')), r.stdout[-200:], flush=True)
+        print('\n### finish, the lock cannot be written: rc', r.returncode, 'rocky up:', bool(self.pid('rocky')), r.stdout[-500:], flush=True)
 
 
 class Cut(pc.Lab):
-    def test_the_answer_of_the_cut_is_lost(self):
-        """The guest lost its power, but the ssh call says 1."""
-        self.to_window()
-        text = (self.t / 'f3/vm').read_text()
-        write(self.t / 'f3/vm', text + 'exit 1\n')
-        r = self.drive('window', '--only-cuts', '--last', '2', '--apply')
-        print('\n### lost answer: rc', r.returncode, r.stdout[-900:])
-        print(sorted(p.name for p in (self.t / 'e/cut-01').iterdir()), 'verdict there:', (self.t / 'e/verdict.txt').exists())
-        j = subprocess.run([str(pc.WINDOW), 'judge', str(self.t / 'e')], env=dict(os.environ), text=True, stdout=subprocess.PIPE)
-        print('judge:', j.returncode, j.stdout[-700:], flush=True)
-
-    def test_replication_busy_at_the_end(self):
-        self.down_repl()
-
-    def down_repl(self):
-        self.to_window()
-        text = (self.t / 'f3/vm').read_text()
-        write(self.t / 'f3/vm', text + 'touch "$T/busy"\n')
-        ssh = (self.t / 'bin/ssh').read_text()
-        write(self.t / 'bin/ssh', ssh.replace('#!/bin/sh\n', '#!/bin/sh\ncase "$*" in *"zrepl status"*) [ ! -e "$T/busy" ] || { echo replicating; exit 0; } ;; esac\n', 1))
+    def one(self, title):
         r = self.drive('window', '--only-cuts', '--last', '1', '--apply')
-        print('\n### replication busy after the first cut: rc', r.returncode, 'rocky up:', bool(self.pid('rocky')), r.stdout[-900:], flush=True)
+        print('\n### %s: rc %s; guest %r rocky up %s\n%s' % (title, r.returncode, self.pid('hfs-test0'), bool(self.pid('rocky')), r.stdout[-1500:]), flush=True)
+        print('calls:', self.calls(), flush=True)
+
+    def test_the_guest_lives_and_f3_is_silent(self):
+        """The cut did not happen and every later look at the guests fails, for a while."""
+        self.to_window()
+        text = (self.t / 'f3/vm').read_text()
+        write(self.t / 'f3/vm', text.replace('kill -KILL', 'touch "$T/silent"\nexit 1\nkill -KILL'))
+        ssh = (self.t / 'bin/ssh').read_text()
+        write(self.t / 'bin/ssh', ssh.replace('#!/bin/sh\n', '#!/bin/sh\ncase "$*" in *guests-down*) if [ -e "$T/silent" ]; then echo x >> "$T/n"; [ "$(wc -l < "$T/n")" -gt 4 ] || exit 255; fi ;; esac\n', 1))
+        self.env['HFS_POWERCUT_GONE'] = '3'
+        self.one('no cut, no answer about the guests')
+
+    def test_only_vm_list_says_stopped(self):
+        """vm-bhyve says Stopped, but the process is still there."""
+        self.to_window()
+        text = (self.t / 'f3/vm').read_text()
+        write(self.t / 'f3/vm', text.replace('[ "$1" = poweroff ]', '''if [ "$1" = list ] && [ -e "$T/lie" ]; then "$T/f3real/vm" list | sed '/^hfs-test0 /s/ [^ ]*Running.*/ Stopped/'; exit; fi
+[ "$1" = poweroff ]''').replace('kill -KILL', 'touch "$T/lie"\nexit 0\nkill -KILL'))
+        self.env['HFS_POWERCUT_GONE'] = '3'
+        self.env['HFS_FENCE_RETRY'] = '5'
+        self.one('vm list says Stopped, bhyve lives')
+
+    def test_one_lost_look_at_the_space(self):
+        self.to_window()
+        ssh = (self.t / 'bin/ssh').read_text()
+        write(self.t / 'bin/ssh', ssh.replace('#!/bin/sh\n', '#!/bin/sh\ncase "$*" in *"-- space"*) [ -e "$T/sp" ] || { : > "$T/sp"; exit 255; } ;; esac\n', 1))
+        self.one('one lost look at the space')
 
 
 if __name__ == '__main__':
