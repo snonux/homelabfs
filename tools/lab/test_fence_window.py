@@ -393,10 +393,16 @@ class HostScript(Lab):
         def mine(): write(self.t / 'root/etc/ssh/sshd_config', 'Match User other\nMatch User paul\n  AuthorizedKeysFile /etc/keys\n')
         def pattern(): write(self.t / 'root/etc/ssh/sshd_config', 'Match User p*\n  AuthorizedKeysFile /etc/keys\n')
         def names(): write(self.t / 'root/etc/ssh/sshd_config', 'Match User other,paul\n  AuthorizedKeysFile /etc/keys\n')
+        def equals(): write(self.t / 'root/etc/ssh/sshd_config', 'Match User other\nMatch=User paul\n  AuthorizedKeysFile /etc/keys\n')
+        def quoted(): write(self.t / 'root/etc/ssh/sshd_config', 'Match User other\n"Match" User paul\n  AuthorizedKeysFile /etc/keys\n')
+        def second(): write(self.t / 'root/etc/ssh/sshd_config', 'AuthorizedKeysFile .ssh/authorized_keys /etc/keys\n')
+        def joined(): write(self.t / 'root/etc/ssh/sshd_config', 'AuthorizedKeysFile=/etc/keys\n')
         for change, want in ((slow, 'BAD slowest vm list'), (session, 'BAD processes name hfs-test0'),
                              (console, 'BAD close these sessions, they name rocky'), (installed, 'exists: an earlier install'),
                              (status, 'BAD exit status of the last guest stop'), (keyfile, 'BAD other AuthorizedKeysFile'),
                              (mine, 'BAD other AuthorizedKeysFile'), (pattern, 'BAD other AuthorizedKeysFile'), (names, 'BAD other AuthorizedKeysFile'),
+                             (equals, 'BAD other AuthorizedKeysFile'), (quoted, 'BAD other AuthorizedKeysFile'),
+                             (second, 'BAD other AuthorizedKeysFile'), (joined, 'BAD other AuthorizedKeysFile'),
                              (link, 'BAD %s type and owner' % lab)):
             with self.subTest(change.__name__):
                 change()

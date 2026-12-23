@@ -287,9 +287,10 @@ facts() {
 	check 'authorized_keys type and owner' "Regular File $KEY_USER" "$(stat -f '%HT %Su' "$KEYS" 2>&1)"
 	echo "authorized_keys: $(wc -l <"$KEYS" | tr -d ' ') lines, sha256 $(sha256 -q "$KEYS")"
 	# A "Match User NAME" block of one other, plainly named user is not about
-	# this key. Any other Match (a list, a pattern, a group) still counts.
-	other=$(awk -v user="$KEY_USER" 'tolower($1) == "match" {foreign = NF == 3 && tolower($2) == "user" && $3 ~ /^[a-z0-9_-]+$/ && $3 != user}
-		!foreign && tolower($1) == "authorizedkeysfile" && $2 != ".ssh/authorized_keys"' "$P/etc/ssh/sshd_config")
+	# this key. Any other Match (a list, a pattern, a group) still counts, and
+	# so does a spelling that sshd takes and this does not (quotes, "=").
+	other=$(awk -v user="$KEY_USER" 'tolower($1) ~ /^"?match/ {foreign = tolower($1) == "match" && NF == 3 && tolower($2) == "user" && $3 ~ /^[a-z0-9_-]+$/ && $3 != user}
+		!foreign && tolower($1) ~ /^"?authorizedkeysfile/ && !(tolower($1) == "authorizedkeysfile" && NF == 2 && $2 == ".ssh/authorized_keys")' "$P/etc/ssh/sshd_config")
 	check 'other AuthorizedKeysFile' '' "$other"
 	grep -Ei '^[[:space:]]*(match|allowusers|allowgroups|denyusers|denygroups|forcecommand|pubkeyauthentication)' "$P/etc/ssh/sshd_config" | sed 's/^/sshd_config: /' || true
 	ds=$(zfs list -H -o name "$P/var/db") || ds=unknown
