@@ -94,7 +94,7 @@ pin share, and later reads do not move it.
 ## Mutants
 
 18 mutants of `execute.go`, `lifetimes.go` and `journal_budget.go`: the branch's
-own tests kill 17. The survivor is N2. My model alone kills 12, so it is not
+own tests kill 17. The survivor is N2. My model alone kills 13, so it is not
 blind to these faults: among them are a reap that ignores a reader without a
 pin, a release for a pin that never was, and references lost when a pin comes
 late.
