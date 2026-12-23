@@ -1,5 +1,7 @@
 package powercut
 
+import "slices"
+
 // Outcomes of one job after a cut.
 const (
 	// OutcomeOK: the state is the one after k operations of the script, with
@@ -92,6 +94,11 @@ type Result struct {
 	// ends; ZFS is not expected to, so the outcome stays refused.
 	Zeros   *Tail    `json:"zeros,omitempty"`
 	Streams []Stream `json:"streams,omitempty"`
+}
+
+// Clean reports a frames job with nothing left to look at.
+func (r Result) Clean() bool {
+	return r.Outcome == OutcomeOK && !slices.ContainsFunc(r.Streams, func(s Stream) bool { return s.Rest > 0 })
 }
 
 // RoundEvidence is everything about one cut. Results is nil if Verify did not

@@ -120,12 +120,15 @@ const (
 	frameAcks     = 20
 )
 
-// PlanRound builds round n (from 1) of run under root. logged is what the round
+// PlanRound builds round n (from 1) of run under root: volumes in root/vol,
+// frame files in root/frames, two datasets in the lab. logged is what the round
 // before acknowledged for its Left job; 0 leaves the start job out. Trim jobs
 // exist only with trim.
 func PlanRound(run, root string, n, logged int, trim bool) Round {
 	r := Round{Run: run, Number: n}
-	dir := func(round int, name string) string { return filepath.Join(root, fmt.Sprintf("r%02d-%s", round, name)) }
+	dir := func(round int, name string) string {
+		return filepath.Join(root, "vol", fmt.Sprintf("r%02d-%s", round, name))
+	}
 	pick := func(points []string) string { return points[(n-1)%len(points)] }
 	volume := func(name, c string, reuse bool, acks int, point string) {
 		r.Jobs = append(r.Jobs, Job{Name: name, Case: c, Kind: KindVolume, Dir: dir(n, name), Seed: seedOf(n, len(r.Jobs)),
@@ -146,7 +149,7 @@ func PlanRound(run, root string, n, logged int, trim bool) Round {
 		r.Jobs[len(r.Jobs)-1].Trim = true
 	}
 	frames := func(name, c string, bytes, streams int, noSync bool) {
-		r.Jobs = append(r.Jobs, Job{Name: name, Case: c, Kind: KindFrames, Dir: dir(n, name), Seed: seedOf(n, len(r.Jobs)),
+		r.Jobs = append(r.Jobs, Job{Name: name, Case: c, Kind: KindFrames, Dir: filepath.Join(root, "frames", fmt.Sprintf("r%02d-%s", n, name)), Seed: seedOf(n, len(r.Jobs)),
 			FrameBytes: bytes, Streams: streams, NoSync: noSync, MinAcks: frameAcks})
 	}
 	// 66,000 bytes is a full 64 KiB write with its record around it.

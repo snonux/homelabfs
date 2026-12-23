@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,8 +46,9 @@ func Init(ctx context.Context, r Round) error {
 		return err
 	}
 	for _, j := range r.Jobs {
-		var err error
+		err := os.MkdirAll(filepath.Dir(j.Dir), 0o700)
 		switch {
+		case err != nil:
 		case j.Resume:
 			_, err = os.Stat(j.Dir)
 		case j.Kind == KindFrames:
