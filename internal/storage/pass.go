@@ -56,6 +56,9 @@ type PassOptions struct {
 	// MaxCatalogSkips: consecutive passes whose catalog check met a
 	// commit on every attempt before the report is overdue (default 3).
 	MaxCatalogSkips int
+	// Blocking, if set, is told why just before the pass blocks the store, so before a read
+	// fails because of it (task mc5).
+	Blocking func(reason string)
 
 	// betweenLooks runs between the read of a group's blocks and the
 	// second look (tests).
@@ -165,7 +168,7 @@ func (s *Store) VerifyPass(ctx context.Context, o PassOptions) (PassReport, erro
 		slice, err := s.passSlice(from, o.SliceRecords)
 		if err != nil {
 			if errors.Is(err, index.ErrCorrupt) {
-				err = s.confirmIndex(from, o.SliceRecords, err)
+				err = s.confirmIndex(from, o, err)
 			}
 			return r, err
 		}
@@ -267,11 +270,11 @@ func (p *passState) blocked() bool {
 
 // confirmIndex reads a slice that failed its CRC a second time. A record
 // changed by a commit in between reads clean the second time.
-func (s *Store) confirmIndex(from []byte, limit int, first error) error {
-	if _, err := s.passSlice(from, limit); err == nil || !errors.Is(err, index.ErrCorrupt) {
+func (s *Store) confirmIndex(from []byte, o PassOptions, first error) error {
+	if _, err := s.passSlice(from, o.SliceRecords); err == nil || !errors.Is(err, index.ErrCorrupt) {
 		return err
 	}
-	return s.blockStore(fmt.Sprintf("index record: %v", first))
+	return s.blockStore(o, fmt.Sprintf("index record: %v", first))
 }
 
 // catalogAttempts bounds the recounts of one pass that may meet a commit.
@@ -306,7 +309,7 @@ func (s *Store) passCatalog(o PassOptions, r *PassReport) error {
 		case !mismatch(err):
 			return err
 		}
-		return s.blockStore(fmt.Sprintf("index record: %v", err))
+		return s.blockStore(o, fmt.Sprintf("index record: %v", err))
 	}
 	r.CatalogSkipped = true
 	return nil
@@ -393,7 +396,7 @@ func (s *Store) checkGroup(ctx context.Context, key []byte, o PassOptions, r *Pa
 	if err != nil || !ok || again == nil {
 		return err
 	}
-	return s.blockStore(again.Error())
+	return s.blockStore(o, again.Error())
 }
 
 // readGroupOnce reads a group between two looks. ok is false when the group
@@ -447,7 +450,10 @@ func (s *Store) readGroupBlocks(ctx context.Context, id fsapi.ObjectID, group ui
 // blockStore closes the store's read gate after a confirmed mismatch: the
 // volume stops serving instead of serving wrong data. Recovery is a restart,
 // which rebuilds the store from the journal.
-func (s *Store) blockStore(reason string) error {
+func (s *Store) blockStore(o PassOptions, reason string) error {
+	if o.Blocking != nil {
+		o.Blocking(reason)
+	}
 	s.pass.status.Lock()
 	if s.pass.block == "" {
 		s.pass.block = reason

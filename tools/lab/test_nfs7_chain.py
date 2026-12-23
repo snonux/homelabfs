@@ -144,6 +144,11 @@ def list_row(step, state, e):
 
 # Tools the base revision of the list does not know, and how many entries each may bring.
 NEW_TOOLS = {'nfs7-jail.sh': 10}
+# Entries that were recorded and lost their recording by a reviewed change,
+# by name (host, state, tool, command; any SHA-256): task pc5 changed
+# nfs7-rocky.sh's pin-check, so r5's recorded answer no longer belongs to the
+# tool and the undo-w3 dry run's pin-check of r5 is unrecorded now.
+LOST_RECORDINGS = {('Rocky', rec.START, 'nfs7-rocky.sh', 'bash -s -- pin-check --run %s' % R5)}
 WORKSTATION = 'workstation (vms.sh; its own ssh to f3 is not seen: vms.sh is replaced)'
 
 
@@ -223,19 +228,26 @@ class Chain(unittest.TestCase):
         self.assertEqual(bad, [])
 
     def test_recorded_answers_are_served(self):
-        """At r5's end, the recorded snapshot, zrepl dump and pin-check answer."""
+        """At r5's end, the recorded snapshot and zrepl dump. r5's recorded
+        pin-check answer belongs to nfs7-rocky.sh 2b423fa7 only: task pc5
+        changed pin-check, so it is history and no longer served."""
         used = {(a['host'], a['cmd']) for _, state, _, a in self.calls if a is not None}
         self.assertIn(('f3', 'doas -n /bin/sh -s'), used)
-        self.assertIn(('root@rocky.lan', 'bash -s -- pin-check --run %s' % R5), used)
+        self.assertNotIn(('root@rocky.lan', 'bash -s -- pin-check --run %s' % R5), used)
+        kept = [a for a in rec.answers() if a['cmd'].split() == ['bash', '-s', '--', 'pin-check', '--run', R5]]
+        self.assertEqual([a['sha'] for a in kept], [rec.tool_shas()['nfs7-rocky.sh']], 'the recording stays, of 2b423fa7')
         self.assertIn(('f3', 'doas -n zrepl status --mode dump'), used)
         dry = [s for s in self.steps if s[0] == 'undo-w3 dry run'][0]
-        self.assertIn('RESULT PASS undo-w3', dry[2])
+        self.assertEqual(dry[2].rstrip('\n').splitlines()[-1], W.DRY_END % 'undo-w3')   # task bc5
 
     def test_a_recording_holds_only_outside_the_functions_r5_did_not_run(self):
         """NOT_RUN names nft_file, prep_net_table and prep_net_verify. A change
-        of nfs7-rocky.sh outside them, or an unreviewed one, loses its recordings."""
+        of nfs7-rocky.sh outside them, or an unreviewed one, loses its recordings.
+        Task pc5 changed pin-check: the current tool is no longer CARRIED and
+        has no recorded answer (r5's stay as the history of 2b423fa7)."""
         now, then = (rec.HERE / 'nfs7-rocky.sh').read_text(), rec.tool_shas()['nfs7-rocky.sh']
-        self.assertEqual(rec.rocky_sha(now), rec.sha(now))
+        self.assertNotEqual(rec.sha(now), rec.CARRIED)
+        self.assertEqual(rec.rocky_sha(now), then)
         probe = now.replace('sourceport=40000', 'sourceport=40001')
         self.assertNotEqual(probe, now)
         self.assertEqual(rec.without(probe, rec.NOT_RUN), rec.without(now, rec.NOT_RUN))
@@ -374,7 +386,10 @@ class Chain(unittest.TestCase):
             new = {t: [k for k in entries if k[2].split('@')[0] == t] for t in NEW_TOOLS
                    if not [k for k in base if k[2].split('@')[0] == t]}
             return len(entries) - sum(map(len, new.values())), new
-        old, new = split(self.listed)
+        named = lambda k: (k[0], k[1], k[2].split('@')[0], ' '.join(k[3].split()))
+        lost = [k for k in self.listed if named(k) in LOST_RECORDINGS and named(k) not in set(map(named, base))]
+        self.assertLessEqual(len(lost), len(LOST_RECORDINGS))
+        old, new = split({k: r for k, r in self.listed.items() if k not in lost})
         self.assertLessEqual(old, len(base), 'the list grew against %s' % rev)
         for tool, keys in new.items():
             self.assertLessEqual(len(keys), NEW_TOOLS[tool], '%s sends more unrecorded commands than allowed' % tool)

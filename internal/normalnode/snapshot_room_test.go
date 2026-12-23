@@ -58,14 +58,20 @@ func TestSnapshotRecordsInAFullStream(t *testing.T) {
 	if !ok {
 		t.Fatal("no checkpoint")
 	}
+	wantArchived(t, m, aborted)
+}
+
+// wantArchived fails unless m archives the sealed instances of three frames
+// before last, the last frame of its stream.
+func wantArchived(t *testing.T, m record.ClosureCheckpoint, last record.NormalRef) {
+	t.Helper()
 	var archived uint64
 	for _, a := range m.Archive {
-		if a.Stream == requested.Stream {
+		if a.Stream == last.Stream {
 			archived = max(archived, a.Last)
 		}
 	}
-	// Only sealed instances of three frames are archived.
-	if want := (aborted.Sequence - 1) / 3 * 3; archived != want || len(m.Unresolved) != 0 {
+	if want := (last.Sequence - 1) / 3 * 3; archived != want || len(m.Unresolved) != 0 {
 		t.Fatalf("archived through %d, want %d, unresolved %d", archived, want, len(m.Unresolved))
 	}
 }

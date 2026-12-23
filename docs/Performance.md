@@ -5,7 +5,7 @@
 > performance work or a change to the write path's cost. **Sections:** Write
 > cost must not grow with stored data (Paul, 2026-12-17; per-dimension
 > numbers, f55 journal history, S2 lazy plan, S4a, user-visible cost before
-> and after over NFS, task 065, after S4, and after S6 journal trim, 2026-12-18; the S6b redo bound, 2026-12-19); Work scheduling
+> and after over NFS, task 065, after S4, and after S6 journal trim, 2026-12-18; the S6b redo bound, 2026-12-19; path walks, oc5); Work scheduling
 > and connections; Shared Go core; Disk and fairness; Measurement and tests;
 > Implemented admission component; Initial transport measurements; Canary
 > acceptance profiles. This summary is not normative; the text below decides.
@@ -454,6 +454,12 @@ budget (about 13,000 one-byte writes with the default limits). The set now
 follows the retained journal
 ([Operation IDs under Trim](spec/Durability/03-reuse-trim-performance.md#operation-ids-under-trim-task-q65-2026-12-22)).
 The test still raises `Limits.Handles` and the operation limit.
+
+### Path walks of a small write (2026-12-23, task oc5)
+
+The walks of `vfs.OS` are 13-14% of a direct durable 4 KiB write on Linux (110
+opens, about 0.16 of 1.15 ms). No directory handle is kept for it:
+[measurement and reasons](spec/Local-io.md#cost-of-the-path-walk).
 
 ## Work scheduling and connections
 

@@ -316,7 +316,10 @@ func (n *Node) Attach(service io.Closer) error {
 // Close drains sockets and services before releasing the durable lifetime.
 // Any service close failure retains exclusivity until process exit/inspection;
 // retry does not release admission after an uncertain drain.
-// Every call waits for the end of the first one and returns its result.
+// Every call waits for the end of the first one and returns its result. So a
+// service must not call it from its own Close: that waits for itself for ever.
+// And if a service panics in its Close and the caller recovers, there is no
+// result: later calls return nil, although the lifetime is still held.
 func (n *Node) Close() error {
 	n.closeOnce.Do(func() { n.closeErr = n.close() })
 	return n.closeErr

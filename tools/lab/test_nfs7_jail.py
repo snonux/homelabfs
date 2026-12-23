@@ -109,6 +109,17 @@ class Jail(unittest.TestCase):
         for a in ('dry-run', 'verify', 'status'):
             self.assertEqual(self.jl(a, '--apply').returncode, 2)
 
+    def test_a_dry_run_ends_with_its_own_line(self):
+        """Task bc5: a dry run that passed ends with its own line, never the
+        PASS line its apply ends with; verify and status only read."""
+        self.ready()
+        for args in (('dry-run',), ('apply',), ('rollback', '--pin-clear'), ('self-test', '--bin-sha', self.sha)):
+            with self.subTest(args[0]):
+                p = self.ok(*args)
+                self.assertEqual(T.dry_end(list(args), p), [], p.stdout[-1500:])
+        for a in ('verify', 'status'):
+            self.assertNotIn('RESULT DRY RUN', self.ok(a).stdout)
+
     def test_apply_makes_the_jail_and_verify_passes(self):
         p = self.ok('apply', '--apply')
         s = self.state()
