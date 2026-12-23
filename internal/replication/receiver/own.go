@@ -70,24 +70,34 @@ func instanceOf(instances []segment.OriginInstance, sequence uint64) int {
 // noteCheckpoint records one own-stream checkpoint as the latest evidence for
 // its foreign stream when it passes the shape check and the stream is in v.
 func (r *Receiver) noteCheckpoint(data []byte) {
+	s, info := r.checkpointIn(data)
+	if info == nil {
+		return
+	}
+	c := r.state(s)
+	if c.ck != nil && c.ck.launch == info.launch && info.through < c.ck.through {
+		// Durable is monotone per launch: a decreasing frame is no evidence.
+		return
+	}
+	c.ck = info
+}
+
+// checkpointIn decodes a checkpoint that a launch of this node wrote for a
+// foreign stream of v, or returns nil.
+func (r *Receiver) checkpointIn(data []byte) (record.OriginStream, *checkpointInfo) {
 	rec, err := record.DecodeNormal(data)
 	if err != nil || rec.Creator.Node != r.cfg.Self.Node {
-		return
+		return record.OriginStream{}, nil
 	}
 	f, err := ValidateCheckpoint(rec)
 	if err != nil || r.authorize(r.cfg.Self.Node, f.Stream) != nil {
-		return
-	}
-	c := r.state(f.Stream)
-	if c.ck != nil && c.ck.launch == rec.Creator && f.Durable < c.ck.through {
-		// Durable is monotone per launch: a decreasing frame is no evidence.
-		return
+		return record.OriginStream{}, nil
 	}
 	info := &checkpointInfo{data: bytes.Clone(data), through: f.Durable, launch: rec.Creator}
 	if f.Durable > 0 {
 		info.last = f.Sources[0].Last
 	}
-	c.ck = info
+	return f.Stream, info
 }
 
 // Flush writes every pending checkpoint whose interval has elapsed. A

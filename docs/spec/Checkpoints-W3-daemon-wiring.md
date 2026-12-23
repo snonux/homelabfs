@@ -8,8 +8,8 @@
 > `internal/normalnode/catchup*.go`, `shared_journals.go`, `earlier_streams.go`,
 > `retention_streams.go` or `internal/daemoncli/retentionserve.go`, or before
 > giving the daemon a lease holder. Sections: what the key does, one writer,
-> earlier streams, transport, a round, trims, observation, refused until,
-> limits, operation, default path, tests, not done.
+> earlier streams, transport, a round, trims, observation, before any lease
+> holder, limits, operation, default path, tests, not done.
 
 2026-12-23. Slice 3 of W3, after the
 [retention GC](Checkpoints-W3-daemon-retention.md), its
@@ -52,8 +52,11 @@ than 64 nonempty earlier journals is reported. Those that open are delivered;
   the live session. Only the creator sends its stream; a copy is not forwarded.
   A frame of another session, launch or creator ends the connection.
 - **PROGRESS** goes on control: the exact checkpoint frame from the replica's
-  own stream, once durable, to every READY session. The trim of a copy needs
-  every replica's, not only the creator's.
+  own stream, once durable. The trim of a copy needs every replica's, not only
+  the creator's, so it goes to every node that takes it: one that opened a bulk
+  connection on the present session. Every node with the key opens one to each
+  replica. A node without the key opens none and would close the session on a
+  PROGRESS (review F2).
 - **No frame is acknowledged alone.** A gap ends the bulk connection and the
   creator starts again behind the last checkpoint it knows. Without one it
   starts at frame 1, so frames can arrive twice.
@@ -62,6 +65,10 @@ than 64 nonempty earlier journals is reported. Those that open are delivered;
   connection goes on to the frames the copy needs.
 - **A copy that takes nothing more** (conflict, limit, failed disk) does not hold
   up the creator's other streams. Its frames stay owed.
+- **A full copy that has room again** goes on, on the same connection (review
+  F3). The replica sends its last PROGRESS a second time. That is never done
+  otherwise and asks the creator to start again behind it; what was still on the
+  way is skipped.
 - Bulk reads never run on the carrier's worker. A PROGRESS does, and only updates
   a table.
 
@@ -74,6 +81,15 @@ guessed: nothing is sent to it, and every trim waits.
 
 A checkpoint is written only for frames that are synced. A failed sync in a copy
 ends that copy until the next install.
+
+**A copy that lost frames is reported at the start** (review F1). Every lifetime
+writes another own stream, so the receiver also reads its checkpoints in the
+earlier ones; the highest counts. A copy that ends below it is LOST: the log
+says "copy lost frames" with both numbers, in every lifetime until the frames
+are back. The first new checkpoint then names what is still there, and a creator
+that has the missing frames sends them again. One that released them does not:
+then only the log says so. A stream that does not open is not read ("Earlier
+streams").
 
 ## Trims
 
@@ -116,20 +132,52 @@ release frame always goes into the current own stream.
 To fit one 16 KiB frame a reply has at most 20 lag entries and 6 streams. Those
 that need attention come first and `omitted` counts the rest.
 
-## Refused until
+## Before any lease holder
 
-A daemon must not get a lease holder before all of these are done:
+The [durability review](https://github.com/snonux/homelabfs/blob/gb5-review-1/REVIEW-gb5.md)
+passed the key as it is and blocks a lease holder until all of this is done:
 
-1. **The survey and a real `RetentionLeaser`** (producer, "Not done" 1). It must
-   read `snapshotServe.Pins`.
-2. **The producer** (producer, "Not done" 2, 3, 7 and 10): no daemon publishes a
-   checkpoint, and none reaches the other creators.
-3. **hc5**: limits with many journals.
-4. **qb5**: own-stream evidence that never moves
-   ([retention GC](Checkpoints-W3-daemon-retention.md#own-stream-evidence)).
-5. **Denials of A that reach the origin**, and refused messages sent again (ib5
-   slice 2, W3 cleanup).
-6. **The checkpoint budget**, next section.
+Lease and archive
+
+1. **A survey with a real source for every category and stream**: own, earlier
+   and copies, on every node. It includes the redo, snapshots
+   (`snapshotServe.Pins`), barrier records, and takeover and resync as readers of
+   copies. Without a source the answer is UNKNOWN, never NONE: the executor does
+   not check a wrong lease.
+2. **The lease excludes installs** until the last unlink and sync. Otherwise a
+   trim that holds the own stream and an install that holds the replication state
+   can wait for each other for good.
+3. **Checkpoints reach the other nodes, and the archive is proven durable on more
+   than A** before anyone trims. Otherwise every node could trim against the one
+   archive on A's disk (F4). E1 must say where the archive has to be.
+4. The producer's own list ([producer](Checkpoints-W3-producer.md), "Not done" 1,
+   2, 3, 7 and 10).
+
+Code
+
+5. F1: done, see "A round".
+6. F3: done, see "Transport". Open: a copy is not trimmed while another replica's
+   checkpoint names a frame that the copy does not have, since nothing here can
+   check that name. A copy that is full before the others' are so stays full. With
+   the same limits on every node they fill up together.
+7. F2: done, see "Transport".
+8. The merge of ib5 slice 2: the peers follow every install, departed nodes'
+   streams are written again, and `CompactAnchors` runs under the own lock.
+9. Denials of A that reach the origin, and room for barrier records (ib5, items 8
+   and 9 of the [cleanup](Checkpoints-W3-cleanup.md)).
+10. **hc5**: many journals, the 65th restart, checkpoints used up at the start.
+    **sc5**: the checkpoint budget (limit 1).
+11. **qb5**: [own-stream evidence](Checkpoints-W3-daemon-retention.md#own-stream-evidence)
+    that never moves.
+12. A way out for a torn earlier journal, which stops every trim for good.
+
+Proof
+
+13. Done: tests for the seven rules marked high, the full copy, and rolling
+    journals only with the key.
+14. Open: a trim of an earlier own stream can remove the release frame that a cut
+    trim of a copy needs (F6; a stall, no loss). Going back to no key after a trim.
+15. A lab run with disposable volumes, a real disk and a real crash.
 
 ## Limits
 
@@ -145,7 +193,8 @@ A daemon must not get a lease holder before all of these are done:
    UUID, not by age. That journal is then not delivered, and trims are refused
    (hc5).
 3. An earlier stream keeps its own-stream evidence for good, since nothing
-   appends to it any more (qb5).
+   appends to it any more (qb5). The next lifetime reads this node's checkpoints
+   there.
 4. **Snapshot records stay.** From the first record of kind 24 to 26 on, the own
    stream keeps everything: the record book may have failed to save what only
    the stream holds.
@@ -155,15 +204,18 @@ A daemon must not get a lease holder before all of these are done:
 7. Streams of earlier epochs or configurations are not delivered. A torn earlier
    journal waits for the restart driver.
 8. One volume per authority; more are refused.
-9. A copy that lost frames, where this node's checkpoint of it is gone too, opens
-   as short and not as LOST.
+9. LOST is in the log only, not in `replication-lag`.
+10. **A disk that hangs in a checkpoint** also holds up `replication-lag` and an
+    install, and with the install all session handling of that node (F5).
+11. More than 1024 streams in PROGRESS end the session. One checkpoint can still
+    be written just after a promise, which is asked before the write.
 
 ## Operation
 
-Set the key on every node or on none, and restart them together. A node without
-it neither takes frames nor sends PROGRESS, so the others stay BEHIND. A restart
-needs a new authority, as before. Copies and rolling journals need disk space
-that nothing gives back yet. Turning the key off leaves all files. The copies
+Set the key on every node. A node without it neither takes frames nor sends
+PROGRESS, so the others stay BEHIND, but READY stays: nodes may be restarted one
+by one. A restart needs a new authority, as before. Copies and rolling journals
+need disk space that nothing gives back yet. Turning the key off leaves all files. The copies
 are then not used; a daemon that goes back to no key was not tested.
 
 ## Default path
@@ -187,7 +239,10 @@ fields that are absent.
 - `retention/trim_other_test.go`, `receiver/trim_test.go`: the parts alone.
 - `daemoncli/retentionserve_test.go`: three daemons over loopback converge,
   restart and catch up; the key alone keeps every file.
+- `normalnode/catchup_review_test.go`, `receiver/earlier_test.go`,
+  `daemoncli/retentionserve_mixed_test.go`: the review's findings F1 to F3, its
+  seven high rules, every mix of nodes with and without the key.
 
 ## Not done
 
-The list under "Refused until" and the limits above; then a lab run.
+What is open under "Before any lease holder", and the limits above.

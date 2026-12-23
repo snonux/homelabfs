@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/replication/delivery"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 	"git.buetow.org/homelabfs/internal/transport"
@@ -204,6 +205,7 @@ func (c *CatchUp) step(ctx context.Context) {
 		c.o.Report("receiver checkpoints", err)
 		return
 	}
+	c.transport.roomAgain(func(s record.OriginStream) bool { return r.receiver.Status(s).State != receiver.StateCapped })
 	c.transport.push(ctx, checkpoints)
 }
 
@@ -227,9 +229,7 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 		c.o.Report("earlier journals", r.unknown)
 	}
 	if slices.Contains(r.volume.Replicas, c.self.Node) {
-		r.receiver, err = receiver.Open(ctx, receiver.Config{Backend: c.journals.backend, Self: c.self, Authority: a, Volume: r.volume.Volume,
-			Own: r.own.OriginSource, OwnStream: r.own.Stream(), OwnLimits: c.journals.limits, CopyLimits: c.journals.limits, Interval: c.o.Interval})
-		if err != nil {
+		if err = c.openReceiver(ctx, a, r); err != nil {
 			return err
 		}
 	}
@@ -249,6 +249,27 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.round = r
+	return nil
+}
+
+// openReceiver opens this node's copies and reports each one that lost frames
+// this node confirmed: their creator may have let them go since. It is an alarm
+// only. The copy goes on from what it has, and gets the frames again when the
+// creator still has them.
+func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r *catchUpRound) error {
+	var earlier []*segment.OriginSource
+	for _, j := range r.earlier {
+		earlier = append(earlier, j.OriginSource)
+	}
+	rcv, err := receiver.Open(ctx, receiver.Config{Backend: c.journals.backend, Self: c.self, Authority: a, Volume: r.volume.Volume,
+		Own: r.own.OriginSource, OwnStream: r.own.Stream(), OwnLimits: c.journals.limits, CopyLimits: c.journals.limits, Earlier: earlier, Interval: c.o.Interval})
+	if err != nil {
+		return err
+	}
+	for _, l := range rcv.Lost() {
+		c.o.Report("copy lost frames", fmt.Errorf("normalnode: the copy of node %s's journal %s ends at %d, but this node confirmed %d", l.Stream.Origin, l.Stream.Journal, l.Through, l.Confirmed))
+	}
+	r.receiver = rcv
 	return nil
 }
 

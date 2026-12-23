@@ -28,6 +28,10 @@ type progressEntry struct {
 	sequence uint64 // of the frame in own
 	durable  uint64
 	frame    []byte
+	// restart, when not 0, is where the replica asked the creator to start
+	// again, by sending one PROGRESS twice on a session. told: the sender knows.
+	restart uint64
+	told    bool
 }
 
 func newProgressTable() *progressTable {
@@ -65,20 +69,49 @@ func (t *progressTable) take(from record.Launch, session record.UUID, frame []by
 	case known && r.Stream == old.own && r.Sequence < old.sequence:
 		return nil // an older frame of the same coverage
 	}
-	streams[f.Stream] = progressEntry{session: session, own: r.Stream, sequence: r.Sequence, durable: f.Durable, frame: slices.Clone(frame)}
+	e := progressEntry{session: session, own: r.Stream, sequence: r.Sequence, durable: f.Durable, frame: slices.Clone(frame)}
+	if known && old.session == session {
+		e.restart, e.told = old.restart, old.told
+		if r.Stream == old.own && r.Sequence == old.sequence {
+			e.restart, e.told = f.Durable+1, false
+		}
+	}
+	streams[f.Stream] = e
 	return nil
 }
 
 // on returns what from reported for stream on session. A new session starts
-// from nothing.
+// from nothing. A restart is shown until a frame was sent after it.
 func (t *progressTable) on(session record.UUID, from record.Launch, stream record.OriginStream) delivery.Progress {
+	return t.report(session, from, stream, false)
+}
+
+// sent is on for the reply to a frame, and ends a restart. A sender that knew of
+// it from on has just made it, and hearing of it again would never get on.
+func (t *progressTable) sent(session record.UUID, from record.Launch, stream record.OriginStream) delivery.Progress {
+	return t.report(session, from, stream, true)
+}
+
+func (t *progressTable) report(session record.UUID, from record.Launch, stream record.OriginStream, sent bool) delivery.Progress {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	e, ok := t.latest[from][stream]
 	if !ok || e.session != session {
 		return delivery.Progress{}
 	}
-	return delivery.Progress{Checkpoint: slices.Clone(e.frame), Received: e.durable}
+	p := delivery.Progress{Checkpoint: slices.Clone(e.frame), Received: e.durable}
+	if e.restart == 0 {
+		return p
+	}
+	if !sent || !e.told {
+		p.HoleAt = e.restart
+	}
+	e.told = true
+	if sent {
+		e.restart = 0
+	}
+	t.latest[from][stream] = e
+	return p
 }
 
 // checkpoint returns the exact checkpoint frame from last reported for stream

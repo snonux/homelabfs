@@ -41,12 +41,22 @@ var trimLimits = segment.OriginLimits{Instance: segment.Limits{Segments: 128, By
 
 func newTrimWorld(t *testing.T, seed uint64) *trimWorld {
 	t.Helper()
+	return newTrimWorldWith(t, seed, trimLimits)
+}
+
+// newTrimWorldWith is newTrimWorld with other limits for the streams and
+// copies of A and B.
+func newTrimWorldWith(t *testing.T, seed uint64, replicas segment.OriginLimits) *trimWorld {
+	t.Helper()
 	w := &trimWorld{streams: map[record.OriginStream]int{}}
 	o := CatchUpOptions{Interval: 10 * time.Millisecond, Retention: &CatchUpRetention{Leases: w}}
 	w.catchUpWorld = newCatchUpWorldWith(t, seed, o, trimLimits, func(c *catchUpWorld) {
 		w.earlier = originStream(c.w.authority, c.w.nodes[roleB].launch.Node, id(210))
 		w.streams[w.earlier] = roleB
 		w.writeEarlier(c)
+		for _, m := range []int{roleA, roleB} {
+			c.w.nodes[m].r.roles.cfg.Journals = NewSharedJournals(c.disks[m], replicas)
+		}
 	})
 	for m := range w.svc {
 		w.streams[w.own(m).Stream()] = m

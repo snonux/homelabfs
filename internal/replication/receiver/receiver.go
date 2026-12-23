@@ -69,6 +69,9 @@ type Config struct {
 	OwnStream  record.OriginStream
 	OwnLimits  segment.OriginLimits
 	CopyLimits segment.OriginLimits
+	// Earlier are the own streams of r's earlier launches, when each launch
+	// writes another one. Open only reads their checkpoints (earlier.go).
+	Earlier []*segment.OriginSource
 	// Cuts reports r's selected, backing-installed and backing-durable cuts
 	// for a checkpoint of s; nil means all unknown.
 	Cuts     func(record.OriginStream) (selected, installed, checkpoint *record.SelectedRef)
@@ -159,6 +162,9 @@ func Open(ctx context.Context, cfg Config) (*Receiver, error) {
 		return nil, err
 	}
 	if err := r.scanOwn(ctx); err != nil {
+		return nil, err
+	}
+	if err := r.scanEarlier(ctx); err != nil {
 		return nil, err
 	}
 	// A corrupt root pointer fails closed: it is written atomically.

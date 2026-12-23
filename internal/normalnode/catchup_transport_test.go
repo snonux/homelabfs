@@ -203,12 +203,6 @@ func TestCatchUpFramesAndProgress(t *testing.T) {
 	}
 	n.await("three frames at B", func() bool { return n.ingested() == 3 })
 	ck := n.checkpointOf(roleB, 2, s, n.got[2])
-	for range progressSteady - 1 {
-		n.tr[roleB].push(t.Context(), []receiver.Checkpoint{ck})
-	}
-	if n.tr[roleC].table.checkpoint(n.w.nodes[roleB].launch, s) != nil {
-		t.Fatal("PROGRESS before the session was steady")
-	}
 	n.tr[roleB].push(t.Context(), []receiver.Checkpoint{ck})
 	n.await("B's checkpoint at C", func() bool {
 		got, err := p.Need(t.Context(), s)
@@ -225,10 +219,11 @@ func TestCatchUpFramesAndProgress(t *testing.T) {
 	if got, err := p.Need(t.Context(), s); err != nil || got.Checkpoint != nil || got.Received != 0 {
 		t.Fatalf("a new session has PROGRESS of the old one: %+v %v", got, err)
 	}
-	for range progressSteady {
-		n.tr[roleB].push(t.Context(), []receiver.Checkpoint{ck})
-	}
-	n.await("B's checkpoint on the new session", func() bool { got, _ := p.Need(t.Context(), s); return got.Received == 3 })
+	n.await("B's checkpoint on the new session", func() bool {
+		n.tr[roleB].push(t.Context(), []receiver.Checkpoint{ck}) // B may not have accepted the connection yet
+		got, _ := p.Need(t.Context(), s)
+		return got.Received == 3
+	})
 }
 
 // A gap ends the connection; the next one goes on. A foreign creator's frame
@@ -267,6 +262,83 @@ func TestCatchUpRefusesFrames(t *testing.T) {
 	}
 	if !n.w.nodes[roleB].r.SessionReady(id) || !n.w.nodes[roleC].r.SessionReady(id) {
 		t.Fatal("a refused frame ended the session")
+	}
+}
+
+// A full copy that has room again asks its creator, by a repeated PROGRESS, to
+// start again behind the checkpoint. Frames sent before that are skipped, the
+// creator starts again exactly once, and the connection stays.
+func TestCatchUpFullCopyStartsAgain(t *testing.T) {
+	n := newCatchUpNet(t, 56)
+	n.open(roleC, roleB)
+	p, s := n.dialB(roleC), n.stream(roleC, "c")
+	n.deliver(p, n.frame(s, roleC, 1))
+	n.await("the first frame", func() bool { return n.ingested() == 1 })
+	block := func(ref record.NormalRef) (receiver.Action, error) { return receiver.Blocked, nil }
+	n.mu.Lock()
+	n.action = block
+	n.mu.Unlock()
+	n.deliver(p, n.frame(s, roleC, 2))
+	n.await("the full copy", func() bool { return n.reported("frame 2 not taken") })
+	n.mu.Lock()
+	n.action = nil
+	n.mu.Unlock()
+	n.tr[roleB].roomAgain(func(record.OriginStream) bool { return true })
+	n.deliver(p, n.frame(s, roleC, 3)) // a hole at B
+	n.deliver(p, n.frame(s, roleC, 4))
+
+	ck := n.checkpointOf(roleB, 2, s, n.got[0])
+	n.tr[roleB].push(t.Context(), []receiver.Checkpoint{ck})
+	n.await("the checkpoint", func() bool { got, _ := p.Need(t.Context(), s); return got.Received == 1 && got.HoleAt == 0 })
+	n.tr[roleB].push(t.Context(), []receiver.Checkpoint{ck})
+	n.await("the request", func() bool { got, _ := p.Need(t.Context(), s); return got.HoleAt == 2 })
+	for seq := uint64(2); seq <= 5; seq++ {
+		if got, err := p.Deliver(t.Context(), n.frame(s, roleC, seq)); err != nil || got.HoleAt != 0 {
+			t.Fatalf("frame %d: %+v %v", seq, got, err)
+		}
+	}
+	n.await("the rest", func() bool { return n.ingested() == 5 })
+	for range 3 {
+		n.tr[roleB].push(t.Context(), []receiver.Checkpoint{ck})
+	}
+	time.Sleep(20 * time.Millisecond)
+	if got, err := p.Need(t.Context(), s); err != nil || got.HoleAt != 0 {
+		t.Fatalf("asked again: %+v %v", got, err)
+	}
+}
+
+// A request that arrives while the creator sends is told with the next reply,
+// once, and a later checkpoint does not hide it. A new session ends it.
+func TestProgressTableRestart(t *testing.T) {
+	n := newCatchUpNet(t, 57)
+	s, b := n.stream(roleC, "c"), n.w.nodes[roleB].launch
+	var refs [2]record.NormalRef
+	for i := range refs {
+		var err error
+		if refs[i], err = record.NormalReference(n.frame(s, roleC, uint64(i+1))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	table, one, two := newProgressTable(), sim.UUID(1, "one"), sim.UUID(1, "two")
+	take := func(session record.UUID, seq uint64, last record.NormalRef) {
+		t.Helper()
+		if err := table.take(b, session, n.checkpointOf(roleB, seq, s, last).Frame); err != nil {
+			t.Fatal(err)
+		}
+	}
+	take(one, 5, refs[0])
+	take(one, 5, refs[0])
+	take(one, 6, refs[1])
+	if got := table.sent(one, b, s); got.HoleAt != 2 {
+		t.Fatalf("the reply to a frame: %+v", got)
+	}
+	if got := table.sent(one, b, s); got.HoleAt != 0 {
+		t.Fatalf("told twice: %+v", got)
+	}
+	take(one, 6, refs[1])
+	take(two, 6, refs[1])
+	if got := table.on(two, b, s); got.HoleAt != 0 || got.Received != 2 {
+		t.Fatalf("a new session: %+v", got)
 	}
 }
 
@@ -324,8 +396,9 @@ func TestProgressTableRefusals(t *testing.T) {
 	}
 }
 
-// Without the transport a PROGRESS still ends its session, as before.
-func TestProgressWithoutTransportEndsSession(t *testing.T) {
+// A node without the catch-up service refuses a PROGRESS and closes the session,
+// so it gets none: only a node that opened a bulk connection does.
+func TestNoProgressWithoutBulkConnection(t *testing.T) {
 	n := newCatchUpNet(t, 55)
 	n.carriers[roleC].progress = nil
 	id, _ := n.open(roleC, roleB)
@@ -334,8 +407,17 @@ func TestProgressWithoutTransportEndsSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for range progressSteady {
-		n.tr[roleB].push(t.Context(), []receiver.Checkpoint{n.checkpointOf(roleB, 2, s, ref)})
+	ck := []receiver.Checkpoint{n.checkpointOf(roleB, 2, s, ref)}
+	for range 50 {
+		n.tr[roleB].push(t.Context(), ck)
+		time.Sleep(time.Millisecond)
 	}
-	n.await("the session's end", func() bool { return !n.w.nodes[roleC].r.SessionReady(id) })
+	if !n.w.nodes[roleC].r.SessionReady(id) || !n.w.nodes[roleB].r.SessionReady(id) {
+		t.Fatal("a PROGRESS ended the session of a node that takes none")
+	}
+	n.dialB(roleC) // now C shows that it has the service; here it has not
+	n.await("the session's end", func() bool {
+		n.tr[roleB].push(t.Context(), ck)
+		return !n.w.nodes[roleC].r.SessionReady(id)
+	})
 }
