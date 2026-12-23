@@ -423,6 +423,42 @@ operator's `BASELINE_REQUIRED` with a resync frees them. That is `hb5`; without 
 | 6d | C comes back: `7r3` in the daemon, under the same A and B | the predecessor's launch, revocation and seal at A |
 | 6e | A's view from the recovered cut instead of `EmptyBaseline`; trust phase Recovery. Restart of A, B or all three | `ad5`; 6b |
 
+### The checkpoint producer beside the clients (6b)
+
+**What W3 asks before a wiring, item by item** ([W3](../spec/Checkpoints-W3-producer.md#not-done)).
+
+| Item asks | 6b needs | There already | Waits |
+|---|---|---|---|
+| 7: where a write waits while the gate is closed; no `BUSY` | nothing waits and nothing is refused | `Machine`, view and stream end change only under A's stream lock | the gated capture stays without clients; a barrier beside clients stays excluded |
+| 10: a stream that is full at an install gets no checkpoint | nothing: 6b trims nothing, and a request that waits for room does not hold a capture up | the leaser's use of the checkpoint before | 6e: a new install gets its K |
+| 12: a barrier record refused by a full stream | nothing: the client path excludes the barrier | the room for a whole set (hc5) | the barrier beside clients |
+| 14: one transaction frame stops the trim | nothing: no survey runs, and the client path writes no transaction | the fixed list `plainFrame` | whoever writes such frames |
+| 15: the cost of the survey | not the survey's, but the capture's own, measured | | a leaser |
+| 16: an origin in doubt does not come back | nothing more | done with the key (1d5, slice 2a) | 6c: once A published, its close and another install end with `BUSY` |
+
+**Decisions**, each the smallest that fails closed:
+
+- **An own key**, `all_origin_checkpoints`, below `all_origin_client_io`. It writes a new kind of
+  file on A's disk that nothing deletes. A node that runs clients today must not start that
+  by an update, and must be able to stop it alone.
+- **No gate.** A takes K, its stream's end and the view's state in one turn under its stream lock,
+  between two slots. A turn is memory only. A holder that keeps its slot leaves no such
+  moment; then the pass ends without a checkpoint. Everything on disk comes after the lock.
+- **An own handle on the journal root.** `vfs.OS` holds one lock over each open, rename and
+  directory sync, so a slow one of the producer would stop A's next append.
+- **A copy counts up to K only.** Another node's copy grows on while it is read. Its cut ends
+  before the first fragment, choice or result that K does not cover: a trim must never take
+  such a frame for one that the baseline holds.
+- **Every slot has its claim.** The ledger must name exactly one resolved claim for each serial from
+  1 to K: those of the view, and those that a retirement took out of it, carried over from the
+  checkpoint before. One that is missing or in doubt refuses the checkpoint.
+- **No archives.** They serve a trim. Without one they would only double the journals.
+- **No lease.** The producer gives none out here, so nothing can be trimmed because of it.
+- **A promise in the lineage refuses.** The manifest must name its frame, which this node does not
+  know. Only a transition makes one (`ad5`).
+- **At 16 new slots**, a quarter of the view, not at every slot: at most five checkpoints
+  for the 63 mutations. After a failure the pause doubles, up to 64 intervals.
+
 6a serves nothing. The goal of slice 6, data after a restart of A or of all nodes, is
 reached only with 6e. The seeded
 simulation with stop, kill and restart at each step belongs to 6d and 6e.
