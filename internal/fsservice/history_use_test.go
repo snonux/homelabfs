@@ -223,6 +223,8 @@ func TestHistoryUseFollowsATrim(t *testing.T) {
 
 // Whichever limit a volume runs into, the report names it first, and shows it
 // four fifths full while creates still pass: the threshold of the warning.
+// With Trim on this holds too if the volume fills. If trims make room in time
+// (task ub5) it does not fill, and creates pass whatever the report says.
 func TestHistoryUseWarnsBeforeGrowthStops(t *testing.T) {
 	names := map[string]string{"operations": "operations", "frames": "frames", "replay-bytes": "bytes", "segment-bytes": "bytes", "segments": "segments", "reservations": "reservations"}
 	for _, c := range removeCases() {
@@ -230,44 +232,58 @@ func TestHistoryUseWarnsBeforeGrowthStops(t *testing.T) {
 		if !ok {
 			continue // a budget of the catalog, not of the history
 		}
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			f := &fixture{t: t, backend: "sim", counter: 20000}
-			setupIn(t, f)
-			f.c.ReportHistory = true
-			f.c.Segment.MaximumBytes = 64 << 10
-			f.c.Limits.Reservations = 400
-			c.configure(&f.c)
-			f.c.Reclamation = localPolicy(t, f)
-			f.start()
-			r := &removeRig{fixture: f, c: c}
-			warned := 0
-			for i := 0; ; i++ {
-				if i == 1000 {
-					t.Fatal("the volume never filled")
-				}
-				l := limitOf(f, name)
-				if l.Use > l.GrowthLimit || l.GrowthLimit >= l.Limit && name != "reservations" {
-					t.Fatalf("%+v while growth passes", l)
-				}
-				if 5*l.Use > 4*l.GrowthLimit {
-					warned++
-				}
-				if len(r.held) == heldFiles {
-					r.forget(1)
-				}
-				if code := r.grow(fmt.Sprintf("f%04d", i)); code == fsapi.NoSpace {
-					break
-				} else if code != fsapi.OK {
-					t.Fatal(code)
-				}
+		for _, trim := range []bool{false, true} {
+			if trim && !c.history {
+				continue // no trim gives reservation files back
 			}
-			h, l := f.service.Status().History, limitOf(f, name)
-			t.Logf("%d files, %d of them after the warning, %+v", len(r.names), warned-1, l)
-			if h.First != name || warned < 2 || 10*l.Use < 9*l.GrowthLimit {
-				t.Fatalf("first limit %q, want %q; %d creates tried after the warning; %+v", h.First, name, warned, h)
-			}
-		})
+			t.Run(fmt.Sprintf("%s/trim-%v", c.name, trim), func(t *testing.T) {
+				t.Parallel()
+				warnsBeforeGrowthStops(t, c, name, trim)
+			})
+		}
+	}
+}
+
+func warnsBeforeGrowthStops(t *testing.T, c removeCase, name string, trim bool) {
+	f := &fixture{t: t, backend: "sim", counter: 20000}
+	setupIn(t, f)
+	f.c.ReportHistory = true
+	f.c.Storage.Reuse, f.c.Storage.Trim = trim, trim
+	f.c.Segment.MaximumBytes = 64 << 10
+	f.c.Limits.Reservations = 400
+	c.configure(&f.c)
+	f.c.Reclamation = localPolicy(t, f)
+	f.start()
+	r := &removeRig{fixture: f, c: c}
+	warned := 0
+	for i := 0; ; i++ {
+		if trim && i == trimmedFiles {
+			t.Logf("trims made room for %d files, %d of them after the warning", i, warned)
+			return
+		}
+		if i == 1000 {
+			t.Fatal("the volume never filled")
+		}
+		l := limitOf(f, name)
+		if l.Use > l.GrowthLimit || l.GrowthLimit >= l.Limit && name != "reservations" {
+			t.Fatalf("%+v while growth passes", l)
+		}
+		if 5*l.Use > 4*l.GrowthLimit {
+			warned++
+		}
+		if len(r.held) == heldFiles {
+			r.forget(1)
+		}
+		if code := r.grow(fmt.Sprintf("f%04d", i)); code == fsapi.NoSpace {
+			break
+		} else if code != fsapi.OK {
+			t.Fatal(code)
+		}
+	}
+	h, l := f.service.Status().History, limitOf(f, name)
+	t.Logf("%d files, %d of them after the warning, %+v", len(r.names), warned-1, l)
+	if h.First != name || warned < 2 || 10*l.Use < 9*l.GrowthLimit {
+		t.Fatalf("first limit %q, want %q; %d creates tried after the warning; %+v", h.First, name, warned, h)
 	}
 }
 

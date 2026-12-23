@@ -178,8 +178,10 @@ Neither is on main, and nothing here depends on them.
 
 - **ub5** (the pace of the history): with Trim on a history no longer fills by
   writes, so step A is then for volumes with Trim off, the default, and for
-  volumes filled that way and opened with Trim on. A test that fills with Trim
-  on may then find no limit; the fill has to stop at a number of files. Reads
+  volumes filled that way and opened with Trim on. Under the small limits of
+  the tests a trim may or may not come in time, so the tests with Trim on hold
+  for both: a fill stops at a number of files, and removes may empty the
+  volume. That a trim does come in time is what ub5's own tests prove. Reads
   that journal pins also count towards ub5's steps, so step B saves
   checkpoints.
 - **ac5** (objects with more than 4,096 releases): every pinned read adds a
