@@ -221,11 +221,7 @@ func killChain(t *testing.T, first, last int) []RoundEvidence {
 			t.Fatalf("round %d: %+v", n, e.Acks)
 		}
 		for _, j := range e.Round.Jobs {
-			// A start rebuilds if a block was rewritten after the last
-			// checkpoint, and says so. That one reason is accepted; everything
-			// else has to stand at its point.
-			m := e.Acks.Missed[j.Name]
-			if j.Point != "" && !e.held(j) && (!j.Resume || m.Error != "" || !harmless(j, m.Why)) {
+			if m := e.Acks.Missed[j.Name]; neverStood(e, j) {
 				t.Errorf("round %d: %s never stood at %s: %s%s", n, j.Name, j.Point, m.Error, m.Why)
 			}
 		}
@@ -242,6 +238,39 @@ func killChain(t *testing.T, first, last int) []RoundEvidence {
 		all = append(all, e)
 	}
 	return all
+}
+
+// neverStood: job j of a killed round did not stand at its point, and nothing
+// excuses that. A start rebuilds if a block was rewritten after the last
+// checkpoint, and says so: that one reason is accepted. So is a start refused
+// for the torn tail of the volume before it, which JudgeCuts counts (Miss.Torn)
+// and killResult checks.
+func neverStood(e RoundEvidence, j Job) bool {
+	m := e.Acks.Missed[j.Name]
+	return j.Point != "" && !e.held(j) && !m.Torn && (!j.Resume || m.Error != "" || !harmless(j, m.Why))
+}
+
+// TestNeverStood: a start refused for a torn tail is excused; refused for any
+// other reason, or another job that missed its point, it is not.
+func TestNeverStood(t *testing.T) {
+	refused := "nfsdev: replay into workspace w: incomplete journal tail s at 60337 of 60345"
+	for _, tc := range []struct {
+		name string
+		job  Job
+		miss Miss
+		want bool
+	}{
+		{"a start that met a torn tail", Job{Name: "start", Point: "p", Resume: true}, Miss{Error: refused, Torn: true}, false},
+		{"a start refused otherwise", Job{Name: "start", Point: "p", Resume: true}, Miss{Error: refused}, true},
+		{"a job that does not start, torn or not", Job{Name: "trim", Point: "p"}, Miss{Torn: true}, false},
+		{"a job that does not start, missed", Job{Name: "trim", Point: "p"}, Miss{Why: "x"}, true},
+		{"a start that rebuilt for no rewritten block", Job{Name: "start", Point: "p", Resume: true}, Miss{Why: "x"}, true},
+	} {
+		e := RoundEvidence{Acks: &Acks{Missed: map[string]Miss{tc.job.Name: tc.miss}}}
+		if got := neverStood(e, tc.job); got != tc.want {
+			t.Errorf("%s: neverStood %v, want %v", tc.name, got, tc.want)
+		}
+	}
 }
 
 // killResult judges one volume of a killed round as JudgeCuts does: whole, or

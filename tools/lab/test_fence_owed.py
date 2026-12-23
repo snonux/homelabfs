@@ -193,9 +193,76 @@ class FullDisk(unittest.TestCase):  # zc5, batch review 7 N9
         self.assertFalse((self.t / (LOCK + '.new')).exists())
 
 
+class LockLines(unittest.TestCase):  # F1, F2, F4, F10 of the review of vc5-zc5
+    """An NFS7 window's or a gate's line owes its way out until it has an end;
+    a child of a driver keeps no lock; a copy cut before its truncate is read once."""
+    W, G = 'nfs7-20261224-r9', 'nfs7-20261224-r8'
+
+    def setUp(self):
+        self.t = Path(tempfile.mkdtemp(prefix='lock-lines-'))
+        self.addCleanup(shutil.rmtree, self.t, True)
+        self.window = 'pid 1, %s W6 since x, log %s/n/W6.log\n' % (self.W, self.t)
+        self.gate = 'pid 2, %s gate-run since x, log %s/g/guestgate.log\n' % (self.G, self.t)
+
+    def bash(self, body):
+        return FullDisk.bash(self, body)
+
+    def test_each_kind_of_line(self):
+        for line, want in ((self.window, (self.W, 'rollback', 'n')),
+                           (self.window.replace(' since x,', ' since x, owes nothing,'), (self.W, 'nothing', 'n')),
+                           (self.gate, (self.G, 'cleanup', 'g')),
+                           ('owes a rollback: %s, log %s/n/journal\n' % (self.W, self.t), (self.W, 'rollback', 'n')),
+                           ('owes a cleanup: %s, log %s/g/journal\n' % (self.G, self.t), (self.G, 'cleanup', 'g'))):
+            with self.subTest(line):
+                (self.t / LOCK).write_text(line)
+                p = self.bash('lock_read')
+                self.assertEqual(p.stdout, '%s\t%s\t%s/%s\n' % (want[0], want[1], self.t, want[2]), p.stderr)
+
+    def test_the_way_out_of_each_and_of_no_one_its_own(self):
+        (self.t / LOCK).write_text(self.window + self.gate)
+        out = self.bash('owing').stdout
+        self.assertIn('OWES ROLLBACK %s (' % self.W, out)
+        self.assertIn('tools/lab/nfs7-window.sh rollback --run %s --evidence %s/n --apply' % (self.W, self.t), out)
+        self.assertIn('OWES CLEANUP %s (' % self.G, out)
+        self.assertIn('%s/g/reviewed/tools/lab/guestgate.sh cleanup --run %s --evidence %s/g --apply' % (self.t, self.G, self.t), out)
+        out = self.bash('FRUN=%s E=$2/n; owing' % self.W).stdout
+        self.assertNotIn(self.W, out)
+        self.assertIn('OWES CLEANUP %s' % self.G, out)
+
+    def test_an_end_takes_the_place_of_its_runs_line(self):
+        (self.t / LOCK).write_text(self.window + self.gate)
+        p = self.bash('FRUN=%s E=$2/n ACTION=W7 APPLY=1; note_lock ended; echo rc=$?' % self.W)
+        self.assertIn('rc=0', p.stdout, p.stderr)
+        lines = (self.t / LOCK).read_text().splitlines()
+        self.assertRegex(lines[0], r'^pid \d+, %s W7 since now, owes nothing, log ' % self.W)
+        self.assertEqual(lines[1:], ['owes a cleanup: %s, log %s/g/journal' % (self.G, self.t)])
+
+    def test_a_child_keeps_no_lock(self):
+        for close, held in (('lock_closed; ', False), ('', True)):
+            with self.subTest(close=close):
+                p = self.bash('take_lock; ( %sexec sleep 3 ) </dev/null >/dev/null 2>&1 & echo $!' % close)
+                self.addCleanup(subprocess.run, ['kill', '-KILL', p.stdout.strip()], stderr=subprocess.DEVNULL)
+                with open(self.t / LOCK) as f:
+                    try:
+                        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        got = False
+                    except BlockingIOError:
+                        got = True
+                self.assertEqual(got, held, 'the driver ended; its child %s the lock' % ('keeps' if got else 'does not keep'))
+
+    def test_a_copy_cut_before_its_truncate(self):
+        new = 'owes a finish: fence-20261225-r7, log %s/away/driver.log\n' % self.t
+        (self.t / (LOCK + '.new')).write_text(new)
+        (self.t / LOCK).write_text(new + 'g\n')  # the end of a longer old text
+        self.assertEqual(self.bash('lock_read').stdout, 'fence-20261225-r7\twindow\t%s/away\n' % self.t)
+        (self.t / LOCK).write_text('x' + new)  # not copied in: both are read
+        self.assertIn('?\tunread\t', self.bash('lock_read').stdout)
+
+
 class OtherDrivers(Owed):  # vc5
     """An NFS7 window and a guest gate hold the same lock: they keep a fence
-    run out, also its finish, and owe no finish themselves."""
+    run out, also its finish. They owe no finish themselves, but their rollback
+    or cleanup while their line has no end (F1 of the review of vc5-zc5)."""
     def held_by_a_window(self, seconds=None):
         fw.write(self.t / LOCK, 'pid 1, nfs7-20261224-r9 W6 since x, log %s/w/W6.log\n' % self.t + self.read(LOCK))
         f = open(self.t / LOCK)
@@ -222,7 +289,9 @@ class OtherDrivers(Owed):  # vc5
         self.assertIn('another driver holds', self.ok(self.drive('finish', '--apply'), 2))
         time.sleep(3.5)  # the window has ended
         self.assertIn(fe.HEALTHY, self.ok(self.drive('finish', '--apply')))
-        self.assertNotIn('nfs7-20261224-r9', self.read(LOCK))  # a fence driver's line replaces it
+        # W6 had no end: a fence driver's line keeps its debt, in a form of its own.
+        self.assertIn('owes a rollback: nfs7-20261224-r9, log %s/w/journal' % self.t, self.read(LOCK))
+        self.assertIn('OWES ROLLBACK nfs7-20261224-r9', self.owed_says(1))
 
 
 class StateAndJournal(Owed):  # X1
@@ -341,7 +410,7 @@ class Language(Owed):  # X5
 def load_tests(loader, _tests, _pattern):
     """Close reuses CloseByHand's helpers, not its tests."""
     suite = unittest.TestSuite()
-    for c in (Found, LockThatCannotBeWritten, FullDisk, OtherDrivers, StateAndJournal, PowerCut, Close, Sheet, Language):
+    for c in (Found, LockThatCannotBeWritten, FullDisk, LockLines, OtherDrivers, StateAndJournal, PowerCut, Close, Sheet, Language):
         names = [n for n in vars(c) if n.startswith('test')]
         suite.addTests(c(n) for n in names)
     return suite

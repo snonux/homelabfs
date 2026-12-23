@@ -355,7 +355,7 @@ case_duplicate() {
 watched() {
 	local end=$1 t0 rc=0
 	shift
-	FENCE_CALL=$((END_WAIT + 60)) gv watch 0 "$end" "$END_WAIT" >"$D/watch.txt" 8>&- &
+	FENCE_CALL=$((END_WAIT + 60)) gv watch 0 "$end" "$END_WAIT" >"$D/watch.txt" 8>&- {LOCK_FD}>&- &
 	WATCH=$!
 	t0=$(now)
 	until grep -q 'ended=false' "$D/watch.txt" 2>/dev/null; do

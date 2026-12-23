@@ -470,10 +470,11 @@ class WindowLock(unittest.TestCase):
         self.assertEqual(self.lock.read_text(), self.OTHER)
 
     def test_the_lock_names_the_step_and_owes_no_finish(self):
+        """F1 of the review of vc5-zc5: a step that passed ends its line."""
         self.passed('W0')
         self.go('run', '--step', 'W1', '--apply')
         first = self.lock.read_text().splitlines()[0]
-        self.assertRegex(first, r'^pid \d+, %s W1 since \S+, log %s/W1\.log$' % (RUN, re.escape(str(self.e))))
+        self.assertRegex(first, r'^pid \d+, %s W1 since \S+, owes nothing, log %s/W1\.log$' % (RUN, re.escape(str(self.e))))
         p = subprocess.run(['bash', '-c', 'source "$1"; lock_read', '-', str(HERE / 'fence-owed.sh')],
                            text=True, capture_output=True, env=dict(os.environ, HOME=str(self.home)))
         self.assertEqual(p.stdout, '%s\tnothing\t%s\n' % (RUN, self.e), p.stderr)
@@ -805,7 +806,9 @@ class Hosts:
                            ('who', fx.who()), ('conf-copy', fx.conf_copy_r3()), ('guest-uname', fx.NOT_RECORDED['uname -a@hfs-test0'])):
             (rec / name).write_text(text)
         self.world('running')
-        self.env = dict(os.environ, T=str(self.t), SCRIPT=str(SCRIPT), LABDIR=str(self.lab),
+        # HOME: a lock of its own (vc5). A window that a test cuts off owes its
+        # rollback there, which must not refuse the next test's window.
+        self.env = dict(os.environ, T=str(self.t), SCRIPT=str(SCRIPT), LABDIR=str(self.lab), HOME=str(self.t),
                         PATH='%s:%s' % (fakebin, os.environ['PATH']), HFS_NFS_WATCHDOG='1',
                         HFS_NFS_WATCHDOG_GRACE='1', HFS_NFS7_POLL='0', HFS_NFS7_MEM_RETRY='0',
                         HFS_NFS7_MEM_WAIT='0', HFS_NFS7_REPL_WAIT='0')

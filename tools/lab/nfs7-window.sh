@@ -229,7 +229,8 @@ parse() {
 	done
 	[ -z "$FROM" ] || [[ $FROM =~ ^nfs7-[0-9]{8}-r[0-9]{1,3}$ && $FROM != "$RUN" ]] || usage
 	[[ $RUN =~ ^nfs7-([0-9]{8})-r[0-9]{1,3}$ ]] || usage
-	E=${E:-$REPO/docs/lab/results/${BASH_REMATCH[1]}-nfs7}
+	# Absolute: the lock and owed name this folder from anywhere.
+	E=$(realpath -m "${E:-$REPO/docs/lab/results/${BASH_REMATCH[1]}-nfs7}")
 	[ "$APPLY" = 0 ] || AF=(--apply)
 	mkdir -p "$E"
 }
@@ -303,6 +304,20 @@ import json, os, sys, time
 path, step, outcome, why = sys.argv[1:]
 s = json.load(open(path)) if os.path.exists(path) else {}
 s[step] = {"outcome": outcome, "why": why, "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+json.dump(s, open(path, "w"), indent=1, sort_keys=True)
+EOF
+}
+# state_undone: from the start of a rollback on, no step before it counts as
+# passed for step_gate, but W0, which only read: a step that waited for the
+# lock meanwhile is refused, and a window takes the next run.
+state_undone() {
+	python3 - "$E/state.json" <<'EOF'
+import json, os, sys
+path = sys.argv[1]
+s = json.load(open(path)) if os.path.exists(path) else {}
+for step, v in s.items():
+    if step != "W0" and v.get("outcome") == "passed":
+        v["outcome"] = "rolled back"
 json.dump(s, open(path, "w"), indent=1, sort_keys=True)
 EOF
 }
@@ -603,7 +618,7 @@ workload() {
 		return 0
 	fi
 	journal "intent $STEP-$name"
-	client workload --mnt "$mnt" ${other:+--other "$other"} --apply -- "$@" >"$out" 2>&1 &
+	{ lock_closed; client workload --mnt "$mnt" ${other:+--other "$other"} --apply -- "$@"; } >"$out" 2>&1 &
 	pid=$!
 	watch "$vol" "$out" "$pid" "$cap" "$wd" "$n" "$act"
 	rc=$?
@@ -1366,7 +1381,8 @@ rocky_stop() {
 	[ -z "$users" ] || { say "STOP $STEP: someone is logged in on Rocky (who): $users"; return 1; }
 	"${ROCKY[@]}" 'bash -s' <"$LAB/rocky-iormesh-check.sh" >"$E/$STEP-iormesh.txt" 2>&1 || { say "STOP $STEP: iormesh not clean"; return 1; }
 	[ "$APPLY" = 1 ] || { say "+ vms.sh --approved-action stop-rocky"; return 0; }
-	journal "intent rocky-stopped"
+	# No stop without its note: only the journal makes the rollback start Rocky.
+	journal "intent rocky-stopped" || { say "STOP $STEP: $E/journal does not take 'intent rocky-stopped' (a full disk?): Rocky is not stopped"; return 1; }
 	"$LAB/vms.sh" --approved-action stop-rocky || { say "STOP $STEP: Rocky did not stop within the bounded wait; never forced"; return 1; }
 	f3_snapshot >"$snap"
 	[ "$(vm_state_of "$snap" rocky)" = Stopped ] && ! grep -qx rocky <<<"$(snap_section "$snap" vmm)" || return 1
@@ -1862,6 +1878,7 @@ rollback_all() {
 	local snap=$E/rollback-snapshot.txt rc=0 r=0
 	parts rollback "pin-check stops rocky-net lab-stop jail rocky.conf-switch rocky-start" \
 		"nfs7-window.sh rollback --run $RUN --evidence $E --apply"
+	[ "$APPLY" = 0 ] || state_undone
 	part pin-check
 	if [ "$(pin_state)" != clear ]; then
 		mark_pinned
@@ -1887,7 +1904,12 @@ rollback_all() {
 			journal "result rocky-conf-w0 rc=0"
 		fi
 		part rocky-start
-		if journaled rocky-stopped; then rocky_start || return 1; fi
+		if journaled rocky-stopped; then
+			rocky_start || return 1
+		else # never a PASS with Rocky down, never a start of a stop that is not ours
+			say "rollback: Rocky is Stopped, and $E/journal has no stop of it by this run: it is not started here; find out who stopped it, then start it under section 2's rule"
+			rc=1
+		fi
 	elif journaled W3 || journaled W1a; then
 		[ "$rc" != 0 ] || conf_w0 || rc=1
 		[ "$rc" != 0 ] || net_rollback || rc=$?
@@ -2010,7 +2032,7 @@ run_step() {
 	# it and ends with its last writer, so the driver's last line still gets
 	# to the screen and the log. tee ignores SIGINT itself (-i): bash 5.3 gives
 	# it back its default in a process substitution, whatever trap '' said.
-	exec > >(trap '' INT TERM HUP; exec tee -i -a "$E/$step.log") 2>&1
+	exec > >(trap '' INT TERM HUP; lock_closed; exec tee -i -a "$E/$step.log") 2>&1
 	exec 9>&1
 	say "== $step $(stamp) $([ "$APPLY" = 1 ] && echo apply || echo 'dry run')"
 	journal "intent $step"
@@ -2020,7 +2042,13 @@ run_step() {
 	if [ "$rc" = 0 ]; then
 		state_set "$step" passed
 		# bc5: a dry run has its own last line; W0 only reads, its PASS is real.
-		if [ "$APPLY" = 1 ] || [ "$step" = W0 ]; then result "PASS $step"; else dry_run_end "$step"; fi
+		# W2 and W3 pass with Rocky stopped: their line in the lock keeps no end.
+		if [ "$APPLY" = 1 ] || [ "$step" = W0 ]; then
+			[[ $step =~ ^W[23]$ ]] || window_end
+			result "PASS $step"
+		else
+			dry_run_end "$step"
+		fi
 		return 0
 	fi
 	state_set "$step" "$([ "$rc" = 3 ] && echo pinned || echo failed)" "rc $rc"
@@ -2065,6 +2093,7 @@ stop_window() {
 		how="no rollback after $1: what it did stays"
 	else
 		rollback_all || r=$?
+		[ "$r" != 0 ] || window_end
 		how="rollback rc $r"
 	fi
 	if [ "$2" = 3 ] || [ "$r" = 3 ]; then
@@ -2088,6 +2117,7 @@ undo_free() {
 rollback_end() {
 	local rc=0
 	rollback_all || rc=$?
+	[ "$rc:$APPLY" != 0:1 ] || window_end
 	case $rc:$APPLY in
 	0:1) result "PASS rollback${STOP_FAILED:+ (stop failed, kept and marked failed:$STOP_FAILED)}" ;;
 	0:*) dry_run_end rollback ;;
@@ -2097,18 +2127,37 @@ rollback_end() {
 	return "$rc"
 }
 
-# window_lock (vc5): after the last refusal, before anything changes. The lock
-# names the run, the action (as its RESULT line does) and the log to follow.
+# window_lock (vc5): before the step gate, which is read under it, and before
+# anything changes. The lock names the run, the action (as its RESULT line
+# does) and the log to follow. What another run owes (owing: a fence run's
+# finish, another window's rollback, a gate's cleanup) is named, and only a
+# step that undoes goes on then.
 window_lock() {
-	# shellcheck disable=SC2034 # FRUN and LOCK_LOG are note_lock's
-	local FRUN=$RUN ACTION=$RESULT_NAME LOCK_LOG=$E/$RESULT_NAME.log undo=''
+	# shellcheck disable=SC2034 # FRUN and LOCK_LOG are note_lock's, SELF owing's
+	local FRUN=$RUN ACTION=$RESULT_NAME LOCK_LOG=$E/$RESULT_NAME.log undo='' SELF='' debts
 	[ "$APPLY" = 1 ] && [ "$RESULT_NAME" != W0 ] || return 0
 	case $RESULT_NAME in rollback | W9 | undo-w3) undo=1 ;; esac
 	# shellcheck disable=SC2034 # note_lock's; a rollback has no log of its own
 	[ "$RESULT_NAME" != rollback ] || LOCK_LOG=$E/journal
 	take_lock
-	# shellcheck disable=SC2119 # not its end: note_lock end is a fence run's
+	debts=$(owing)
+	if [ -n "$debts" ]; then
+		say "$debts"
+		[ -n "$undo" ] || die "another run owes its end (the lines above): Rocky may be down. $RESULT_NAME starts nothing until then; rollback, cleanup and undo-w3 still run"
+	fi
+	# shellcheck disable=SC2119 # not its end: that is window_end's
 	note_lock || [ -n "$undo" ] || die "cannot write $LOCK"
+}
+# window_end: an apply that passed, or whose STOP was rolled back, ends its
+# line in the lock, and owed names this run no more. Without it (a STOP that
+# was not rolled back, a kill, W2 and W3) owed names its rollback.
+window_end() {
+	# shellcheck disable=SC2034 # note_lock's
+	local FRUN=$RUN ACTION=$RESULT_NAME LOCK_LOG=$E/$RESULT_NAME.log
+	[ -n "${LOCK_FD-}" ] || return 0
+	# shellcheck disable=SC2034 # note_lock's; a rollback has no log of its own
+	[ "$RESULT_NAME" != rollback ] || LOCK_LOG=$E/journal
+	note_lock ended || say "$LOCK does not take the end of $RESULT_NAME: owed names this run until a later apply of it passes"
 }
 
 step_fn() {
@@ -2131,8 +2180,8 @@ main() {
 	run)
 		plan_ok
 		undo_free
+		window_lock # first: the gate is read under the lock (a rollback may run meanwhile)
 		step_gate "$STEP"
-		window_lock
 		run_step "$STEP" "$(step_fn "$STEP")"
 		;;
 	rollback)

@@ -53,7 +53,8 @@ cost per key and freeing under snapshots (5.3).
 - The lock, `finish`, exit codes, Rocky's stop and start, and the question
   which run owes a finish are those of [`fence-window.sh`](Fence-exercise-sheet.md),
   sourced unchanged (the lock and the debts: `fence-owed.sh`). The lock file is
-  shared, so the two drivers exclude each other.
+  shared, so the two drivers exclude each other. The recorder, its writer and the
+  tracer do not hold the lock: after a killed driver `finish` is not refused.
 - **Replication from f3 to f2 goes on during the run.** It sends what the test
   writes, up to about 30 GiB, and both sides keep it for up to 14 days. **Look at
   f2's free space by hand before the run**; no script here asks f2. The transfers
@@ -345,7 +346,8 @@ changed`). `prepare-freebsd-vms.sh` still writes `nvme`; it is not run again.
 - **Is Rocky down?** `$W owed` and every refusal of this driver print
   `OWES FINISH RUN` for each run, of this driver or the fence driver, whose window
   began and whose `finish` has not passed, with the command where the folder is
-  there. No other run starts before that. What each line means and what to do is
+  there, and `OWES ROLLBACK` or `OWES CLEANUP` for an NFS7 window or a guest gate
+  that was cut off. No other run starts before that. What each line means and what to do is
   the table in 5.1 of the [fence run-sheet](Fence-exercise-sheet.md); it holds for
   this driver too, with `power-cut` in the names.
 - **The evidence folder is gone or its `state` is empty:** the run still owes; the

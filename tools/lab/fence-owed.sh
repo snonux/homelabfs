@@ -20,14 +20,18 @@
 # cut run keep each other out: a second one is refused at once. Read-only
 # actions and NFS7 dry runs take none. A step that only undoes or finishes is
 # never refused because the file cannot be written. An NFS7 window or a guest gate
-# names itself in the file (its run is OTHER_RUN), but owes no finish here.
+# names itself in the file (its run is OTHER_RUN). It owes no finish, but its
+# line owes its own way out (rollback, cleanup) until an apply of that run passes
+# and writes ", owes nothing" behind it (note_lock ended): a killed or failed step
+# may have left Rocky down or the jail up.
 
 LOCK=$HOME/.hfs-fence.lock # one driver per workstation user, whatever the run or checkout
 # shellcheck disable=SC2088 # written into the evidence as it is
 TILDE='~/'
 RUN_NAME='(fence|power-cut|guest-vm)-([0-9]{8})-r([0-9]{1,2})'
 OTHER_RUN='nfs7-[0-9]{8}-r[0-9]{1,3}' # no group: LOCK_LINE's groups keep their numbers
-LOCK_LINE="^(pid [0-9]+, ($RUN_NAME|$OTHER_RUN) ([A-Za-z0-9-]+)( \(dry run\))? since [^ ]+|owes a finish: (\?|$RUN_NAME))(, owes nothing)?, log (/.+)/[A-Za-z0-9.-]+\$"
+# Groups: 2 run, 6 action, 7 dry run, 8 what is owed, 9 its run, 13 owes nothing, 14 folder.
+LOCK_LINE="^(pid [0-9]+, ($RUN_NAME|$OTHER_RUN) ([A-Za-z0-9-]+)( \(dry run\))? since [^ ]+|owes a (finish|rollback|cleanup): (\?|$RUN_NAME|$OTHER_RUN))(, owes nothing)?, log (/.+)/[A-Za-z0-9.-]+\$"
 SINCE=''
 
 # plan_lines DIR: its plan.sha256sums with the home directory for ~.
@@ -40,13 +44,21 @@ plan_lines() {
 lock_read() {
 	[ -e "$LOCK" ] || [ -L "$LOCK" ] || [ -e "$LOCK.new" ] || return 0
 	{
-		lock_lines "$LOCK"
+		uncut || lock_lines "$LOCK"
 		[ ! -e "$LOCK.new" ] || lock_lines "$LOCK.new"
 	} | awk '!seen[$0]++'
 }
-# lock_lines FILE: KIND is nothing (that run ended and owed nothing, or it is
-# an NFS7 window or a guest gate), window (its window had begun), step, or
-# unread for a line, or an empty file, that names no folder.
+# uncut: the lock begins with all of the copy beside it, so lock_copy was cut
+# off before its truncate. What follows is the end of the old text, which
+# note_lock had read into that copy: the copy alone is read.
+uncut() {
+	local n
+	[ -s "$LOCK.new" ] && n=$(wc -c <"$LOCK.new") && cmp -s -n "$n" "$LOCK" "$LOCK.new"
+}
+# lock_lines FILE: KIND is nothing (that run ended and owed nothing), window
+# (its window had begun), step, rollback (an NFS7 window's apply without an
+# end), cleanup (a guest gate's), or unread for a line, or an empty file, that
+# names no folder.
 lock_lines() {
 	local l kind n=0
 	{ tr '\0' '?' <"$1"; } 2>/dev/null | {
@@ -54,10 +66,14 @@ lock_lines() {
 			n=1
 			[ "$l" != 'no run yet' ] || continue
 			if [[ $l =~ $LOCK_LINE ]]; then
-				case "${BASH_REMATCH[6]}${BASH_REMATCH[7]}" in '' | window | finish | close-by-hand) kind=window ;; *) kind=step ;; esac
-				[ -z "${BASH_REMATCH[12]}" ] || kind=nothing
-				[[ ${BASH_REMATCH[2]} != nfs7-* ]] || kind=nothing
-				printf '%s\t%s\t%s\n' "${BASH_REMATCH[2]}${BASH_REMATCH[8]}" "$kind" "${BASH_REMATCH[13]}"
+				case "${BASH_REMATCH[6]}${BASH_REMATCH[7]}${BASH_REMATCH[8]}" in
+				'' | window | finish | close-by-hand) kind=window ;;
+				rollback | cleanup) kind=${BASH_REMATCH[8]} ;;
+				*) kind=step ;;
+				esac
+				[[ ${BASH_REMATCH[2]} != nfs7-* ]] || case ${BASH_REMATCH[6]} in gate-*) kind=cleanup ;; *) kind=rollback ;; esac
+				[ -z "${BASH_REMATCH[13]}" ] || kind=nothing
+				printf '%s\t%s\t%s\n' "${BASH_REMATCH[2]}${BASH_REMATCH[9]}" "$kind" "${BASH_REMATCH[14]}"
 			else
 				printf '?\tunread\t%s\n' "$l"
 			fi
@@ -130,8 +146,21 @@ finish_command() {
 	[ -z "$priv" ] || [ "$priv" = "$HOME/hfs-$2" ] || printf ' --private %q' "$priv"
 	echo ' --apply'
 }
-# owing: one line for every run but this one that owes a finish, and for
-# everything that could not be found or read.
+# undo_command rollback|cleanup RUN DIR: the way out of an NFS7 window, or of a
+# guest gate, whose later actions run from the copy that its plan made.
+undo_command() {
+	if [ "$1" = rollback ]; then
+		printf 'cd %q && tools/lab/nfs7-window.sh rollback --run %s --evidence %q --apply\n' "$REPO" "$2" "$3"
+	else
+		printf '%q/reviewed/tools/lab/guestgate.sh cleanup --run %s --evidence %q --apply\n' "$3" "$2" "$3"
+	fi
+}
+# own_line RUN DIR: an NFS7 window's or a gate's line of this driver's own run
+# (FRUN), or of its folder: no debt to it, and its new line takes its place. On
+# the hosts a run's things are named by the run (/var/tmp/hfs-nfs7-RUN).
+own_line() { [ "$1" = "${FRUN-}" ] || { [ -n "${E-}" ] && [ "$2" -ef "$E" ]; }; }
+# owing: one line for every run but this one that owes a finish or its way
+# out, and for everything that could not be found or read.
 owing() {
 	local at d run why
 	run_parents | while IFS= read -r at; do
@@ -150,6 +179,10 @@ owing() {
 	lock_read | awk -F '\t' '$2 != "nothing" && !seen[$1, $3, $2 == "unread"]++' | while IFS=$'\t' read -r run why d; do
 		if [ "$why" = unread ]; then
 			say "OWES FINISH ? ($LOCK is empty or damaged, so a run elsewhere may be missed). Look for its folder, *-fence-r*, *-power-cut-r* or *-guest-vm-r*, on another branch, in git stash list and in another checkout"
+		elif [ "$why" = rollback ] || [ "$why" = cleanup ]; then
+			if ! own_line "$run" "$d"; then
+				say "OWES ${why^^} $run (its last apply in $LOCK has no end: it was cut off or did not pass$([ "$why" = cleanup ] || echo ', and Rocky may be down')): $(undo_command "$why" "$run" "$d")"
+			fi
 		elif [ ! -d "$d" ]; then
 			say "OWES FINISH $run (its folder $d is not there, so nothing says whether Rocky is down). Look for it on another branch (git log --all --oneline -- $d), in git stash list, or in another checkout that was moved; bring it back, then run owed again"
 		elif [ -z "$(run_of "$d")" ]; then
@@ -192,17 +225,27 @@ note_plan() { echo "$(date +%s) plan passed" >"$E/state"; }
 # take_lock: the kernel drops the lock with the last process that holds it, so
 # a dead driver leaves none; a remote call of a killed driver holds it until
 # that call ends. It is on a descriptor of its own (LOCK_FD, 10 or more), so a
-# driver's fd 9 stays the driver's (vc5).
+# driver's fd 9 stays the driver's (vc5). In a read-only home it is opened
+# only for reading: flock works on that too, so a finish or an undo still runs
+# alone. note_lock then fails, and every other step is refused.
 take_lock() {
 	[ -e "$LOCK" ] || echo 'no run yet' >>"$LOCK" # an empty file is a damaged one
-	exec {LOCK_FD}<>"$LOCK" || die "cannot open $LOCK"
+	{ exec {LOCK_FD}<>"$LOCK"; } 2>/dev/null || exec {LOCK_FD}<"$LOCK" || die "cannot open $LOCK"
 	flock -n "$LOCK_FD" || die "another driver holds $LOCK: $(cat "$LOCK"). Start nothing. Look at it first (ps -p PID; tail -F its log). If that pid is gone, its last call or its finish still goes on: follow the log to its end, then look again"
 }
-# note_lock [end]: only a driver that was not refused writes its name into the
-# lock. Every run that owes stays named, and so does what could not be read or
-# found: its folder may go away, or was away already. At the end of a run that
-# owes nothing any more the line says so: then its folder may go. LOCK_LOG: the
-# log to follow, if not $E/driver.log (an NFS7 window's step log).
+# lock_closed: the first thing in a child that can outlive its driver (a job
+# in the background, a tee): without the lock's descriptor, it does not keep
+# the lock of a killed driver from the next one, its finish included. Nothing
+# without a lock (a dry run).
+lock_closed() { [ -z "${LOCK_FD-}" ] || exec {LOCK_FD}>&-; }
+# note_lock [end|ended]: only a driver that was not refused writes its name into
+# the lock. Every run that owes stays named, and so does what could not be read
+# or found: its folder may go away, or was away already. At the end of a run
+# that owes nothing any more the line says so: then its folder may go. end: a
+# fence run, by its state; ended: an NFS7 window's or a gate's apply that passed.
+# An NFS7 window's or a gate's line without an end stays until a later line of
+# the same run ($E) takes its place. LOCK_LOG: the log to follow, if not
+# $E/driver.log (an NFS7 window's step log).
 note_lock() {
 	local keep dry='' ended='' run kind d
 	keep=$({
@@ -213,13 +256,17 @@ note_lock() {
 			case $kind in
 			nothing) ;;
 			unread) echo 'an earlier content of this file was lost' ;;
+			rollback | cleanup) own_line "$run" "$d" || echo "owes a $kind: $run, log $d/journal" ;;
 			*) if [ ! -d "$d" ] || [ -z "$(run_of "$d")" ]; then echo "owes a finish: $run, log $d/driver.log"; fi ;;
 			esac
 		done
 	} | sort -u)
 	SINCE=${SINCE:-$(stamp)}
 	[ "$APPLY" = 1 ] || [ "$ACTION" = facts ] || dry=' (dry run)'
-	if [ "${1-}" = end ] && [[ $(debt_of "$E") =~ ^(done|closed)$ ]]; then ended=', owes nothing'; fi
+	case ${1-} in
+	ended) ended=', owes nothing' ;;
+	end) if [[ $(debt_of "$E") =~ ^(done|closed)$ ]]; then ended=', owes nothing'; fi ;;
+	esac
 	printf '%s\n' "pid $$, $FRUN $ACTION$dry since $SINCE$ended, log ${LOCK_LOG:-$E/driver.log}" ${keep:+"$keep"} >"$LOCK.new" &&
 		sync "$LOCK.new" || { rm -f "$LOCK.new"; return 1; }
 	lock_copy

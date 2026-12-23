@@ -372,15 +372,29 @@ gate_lock() {
 	printf '%s pid %s %s %s\n' "$(stamp)" "$$" "$RUN" "$ACTION" >&9
 }
 # one_lock: with --apply, fence-owed.sh's lock too, named with the gate's
-# action and log (vc5). Only cleanup goes on when that file cannot be written.
+# action and log (vc5). What another run owes (owing) is named, and then only
+# cleanup goes on; it also goes on when that file cannot be written.
 one_lock() {
 	# shellcheck disable=SC2034 # FRUN and LOCK_LOG are note_lock's
-	local FRUN=$RUN ACTION=gate-$ACTION LOCK_LOG=$E/guestgate.log undo=''
+	local FRUN=$RUN ACTION=gate-$ACTION LOCK_LOG=$E/guestgate.log undo='' debts
 	[ "$APPLY" = 1 ] || return 0
 	[ "$ACTION" != gate-cleanup ] || undo=1
 	take_lock
-	# shellcheck disable=SC2119 # not its end: note_lock end is a fence run's
+	debts=$(owing)
+	if [ -n "$debts" ]; then
+		say "$debts"
+		[ -n "$undo" ] || die "another run owes its end (the lines above): Rocky may be down. $ACTION starts nothing until then; cleanup still runs"
+	fi
+	# shellcheck disable=SC2119 # not its end: that is gate_end's
 	note_lock || [ -n "$undo" ] || die "cannot write $LOCK"
+}
+# gate_end: an apply that passed ends the gate's line in the lock. Without that
+# end (a kill, a stop, a failure) owed names this run's cleanup.
+gate_end() {
+	# shellcheck disable=SC2034 # note_lock's
+	local FRUN=$RUN ACTION=gate-$ACTION LOCK_LOG=$E/guestgate.log
+	[ -n "${LOCK_FD-}" ] || return 0
+	note_lock ended || say "$LOCK does not take the end of $ACTION: owed names this run until a later apply of it passes"
 }
 
 # detach ARGS...: run this action again in its own session with its own log,
@@ -943,7 +957,8 @@ locked() {
 	gate_lock
 	one_lock
 	trap 'STOP_ASKED=1' TERM
-	"$@"
+	"$@" || return
+	gate_end
 }
 
 # dry_end RC NAME: the last line of a run without --apply. A pin is 1 and in that

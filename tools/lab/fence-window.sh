@@ -609,16 +609,22 @@ start_guest() {
 }
 # guests_gone: only now is no SIGCONT owed any more.
 guests_gone() { gone guests "$1" && rm -f "$E/suspended"; }
+# guests_read: GUESTS_WHY says why not: no answer, or an answer that the
+# evidence disk does not take (zc5), as rocky_now does.
 guests_read() {
-	local g
-	f3_snapshot >"$E/guests.txt" 2>&1 || return 1
+	local g out rc=0
+	GUESTS_WHY='f3 gives no answer about the guests'
+	out=$(f3_snapshot 2>&1) || rc=$?
+	printf '%s\n' "$out" >"$E/guests.txt" 2>/dev/null ||
+		{ GUESTS_WHY="$E/guests.txt cannot be written (a full disk?): no guest is stopped, Rocky stays down. Free space, then repeat finish --apply"; return 1; }
+	[ "$rc" = 0 ] || return 1
 	for g in 0 1 2; do [ -n "$(vm_state_of "$E/guests.txt" "hfs-test$g")" ] || return 1; done
 }
 # others_up: the guests that are not this run's and not Stopped, read now. One
 # failed call is no answer: it is repeated.
 others_up() {
 	local g
-	again "$RETRY" guests_read || { echo ' hfs-test1 and hfs-test2 (no answer)'; return; }
+	again "$RETRY" guests_read || { echo " hfs-test1 and hfs-test2 (not read: $GUESTS_WHY)"; return; }
 	for g in hfs-test1 hfs-test2; do [ "$(vm_state_of "$E/guests.txt" "$g")" = Stopped ] || printf ' %s' "$g"; done
 }
 # none_ours: this run started no guest, and guests.txt shows all three Stopped.
@@ -637,7 +643,7 @@ stop_guest() {
 		return 0
 	fi
 	if guests_gone 0 >/dev/null; then return 0; fi
-	again "$RETRY" guests_read || { say 'STOP: f3 gives no answer about the guests'; return 1; }
+	again "$RETRY" guests_read || { say "STOP: $GUESTS_WHY"; return 1; }
 	# A session or call that names a guest is nothing to stop. start_rocky
 	# still wants guests-down before any start.
 	if none_ours; then
@@ -708,7 +714,7 @@ enrol() { # fresh UUIDs, preflight, dry run; the enrolled pid must be the runnin
 exercise_bg() {
 	journal "intent exercise $C"
 	"$PRIV/hfs-fence" exercise -config "$(used "$D/config.json")" -enrolment "$D/enrolment.json" -target hfs-test0 -run "$FRUN-$C" \
-		-apply -evidence "$D/exercise" >"$D/exercise.out" 2>&1 8>&- &
+		-apply -evidence "$D/exercise" >"$D/exercise.out" 2>&1 8>&- {LOCK_FD}>&- &
 	FENCE_PID=$!
 }
 # runner_ends SECONDS: 0 if hfs-fence has ended by itself in that time.

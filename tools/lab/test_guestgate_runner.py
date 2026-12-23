@@ -101,7 +101,8 @@ class Driver(unittest.TestCase):
         values = dict(fx.VALUES, HOMELABFS_SHA256=nfs7.sha(self.t / 'homelabfs'))
         self.list = self.t / 'list.json'
         self.list.write_text(json.dumps({'placeholders': [{'name': k, 'value': v, 'from': 'test'} for k, v in values.items()]}))
-        self.env = dict(os.environ, T=str(self.t), F3_SHELL=TCSH or '', PATH='%s:%s' % (self.t / 'bin', os.environ['PATH']), HFS_NFS7_POLL='1',
+        # HOME: fence-owed.sh's lock of its own, as GUESTGATE_LOCK (vc5).
+        self.env = dict(os.environ, T=str(self.t), HOME=str(self.t), F3_SHELL=TCSH or '', PATH='%s:%s' % (self.t / 'bin', os.environ['PATH']), HFS_NFS7_POLL='1',
                         PYTHONPYCACHEPREFIX=str(self.t / 'pyc'), GUESTGATE_LOCK=str(self.t / 'lock'), GUESTGATE_PLACEHOLDERS=str(self.list), GUESTGATE_RETRY_S='1')
 
     def binary(self, name, commit=fx.VALUES['HOMELABFS_COMMIT'], modified='false'):
@@ -899,7 +900,8 @@ class OneLock(Driver):
 
     def test_its_line_and_a_cleanup_while_it_is_held(self):
         self.prepared()
-        self.assertRegex(self.lock.read_text().splitlines()[0], r'^pid \d+, %s gate-prepare since \S+, log %s/guestgate\.log$' % (RUN, re.escape(str(self.e))))
+        # F1 of the review of vc5-zc5: a prepare that passed ends its line.
+        self.assertRegex(self.lock.read_text().splitlines()[0], r'^pid \d+, %s gate-prepare since \S+, owes nothing, log %s/guestgate\.log$' % (RUN, re.escape(str(self.e))))
         self.hold()
         p = self.do('cleanup', '--apply')
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
