@@ -461,7 +461,11 @@ No other cleanup/GC is implicit.
 
 Startup refuses corrupt or torn source history and preserves the original
 bytes; no repair, source reset, checkpoint selection or automatic truncation is
-configured. The [checkpoint package](Checkpoints.md) is not integrated into this
+configured. For half a frame at the very end there is an offline command:
+`homelabfs volume-repair-tail --config FILE --disposable-validation` says what it
+would cut and changes nothing, and with `--confirm DIGEST` it makes that cut. It
+takes the volume's lock, refuses replication, and starts nothing
+([operator page](../NFS-guest-path.md#half-a-frame-at-the-end-of-the-journal)). The [checkpoint package](Checkpoints.md) is not integrated into this
 startup path. **Never trim the CLI volume's genesis source stream.** Aggregate
 disk capacity must account for all retained workspaces, source and reservations;
 the 4 MiB logical limit is not a total disk-space limit. Node/volume identity is

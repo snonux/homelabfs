@@ -55,7 +55,9 @@ history, fresh private data/journal reconstruction roots and a fresh workspace
 UUID. Startup remains RECOVERING until complete replay and external readiness
 checks succeed. It never accepts `CURRENT`, opens a dirty image as a baseline,
 formats a source or repairs/truncates a torn tail (the running writer undoes
-only its own failed write, task gc5). Suffix anchors and repair
+only its own failed write, task gc5). An operator can cut a torn tail while the
+service is stopped (`PlanTailRepair`, `RepairTail`; task 9c5,
+[design](../design/Torn-tail-repair.md)). Suffix anchors and repair
 callbacks are rejected by service configuration.
 
 Normal construction requires explicit `Protocol` and `PermissionPolicy`

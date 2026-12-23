@@ -163,6 +163,18 @@ rename and parent barrier. This also handles recovery invoked after an uncertain
 runtime error without an intervening simulated crash. A resumed unsealed writer
 syncs its observed complete prefix and parent name before admitting new work.
 
+### The operator's repair (task 9c5)
+
+`InspectTail`, `TornEnd.PreserveTail` and `TornEnd.CutTail` are the parts of
+`homelabfs volume-repair-tail`, not of recovery ([design](../design/Torn-tail-repair.md)).
+`InspectTail` runs the recovery scan over a backend that refuses every change. It
+then demands more than `*TornTail` does: every header byte that is there is the
+one that the next frame has, both lengths fit, and no whole frame of this stream
+from that sequence on is inside. `PreserveTail` makes the bytes durable under
+`torn-evidence/`, beside `segments/`. `CutTail` compares them once more,
+truncates, and syncs file and directory. `ErrCutNotDurable` means that the file
+may be shorter but a power loss can bring the tail back.
+
 ## Sequential reads and validation scope
 
 `OpenReader` verifies the entire bounded retained suffix before returning an

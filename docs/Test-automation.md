@@ -5,7 +5,8 @@
 > running or adding a test suite, a lab step or a repository check.
 > Sections: approval boundary, runner contract, failure behavior, race-sized
 > packages, which tests run when, no lost tests at merge, off-lab rehearsal,
-> local NFS runs, storage crash harness runs, documentation checks.
+> local NFS runs, storage crash harness runs, torn tail repair on real ZFS,
+> documentation checks.
 
 [Native integration tests](Integration-tests.md) · [FreeBSD lab](FreeBSD-test-lab.md) · [Live smoke tests](Live-smoke-tests.md)
 
@@ -361,6 +362,22 @@ offline tests in `test_nfs6_client.py`.
 ## Storage crash harness runs
 
 See [Running it](design/Storage-crash-harness.md#running-it): tmpfs, always with `-timeout`.
+
+## Torn tail repair on real ZFS (task 9c5)
+
+`TestZFSTornTail` (`internal/daemoncli`) needs an empty dataset, runs as its
+owner, and touches nothing outside it. Build it with
+`GOOS=freebsd go test -c -o daemoncli.test ./internal/daemoncli`, then:
+
+```text
+zfs create -o quota=48M POOL/tail
+HFS_ZFS_TAIL=/POOL/tail HFS_ZFS_TAIL_STOP=done ./daemoncli.test -test.run '^TestZFSTornTail$' -test.v
+```
+
+Cut the power at `POWER OFF NOW (done)`. After the reboot the second line without
+`HFS_ZFS_TAIL_STOP` and with `HFS_ZFS_TAIL_ACKED=40` must pass: it only starts the
+volume and reads every file. Repeat on a new dataset with `HFS_ZFS_TAIL_FULL=1` in
+the first run: the dataset is then full when the repair cuts.
 
 ## Documentation checks
 

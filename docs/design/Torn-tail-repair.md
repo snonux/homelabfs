@@ -1,10 +1,11 @@
-# Torn tail repair (task 9c5, design)
+# Torn tail repair (task 9c5)
 
 > **What:** when and how half a frame at the end of the owner journal may be
 > cut, so that a kill or a power cut inside a write no longer refuses a volume
-> for good. A full pool is task gc5's part. Design only; building it waits for
-> the merge of gc5 and the o55 power-cut runs. **When:** before implementing 9c5 or
-> reviewing it. **Sections:** Problem; Decision; Conditions; No acknowledged
+> for good. A full pool is task gc5's part. Built 2026-12-23. **When:** before
+> changing or reviewing the repair; to run it, read the
+> [operator page](../NFS-guest-path.md#half-a-frame-at-the-end-of-the-journal).
+> **Sections:** As built; Problem; Decision; Conditions; No acknowledged
 > write is lost; A lying or failed fsync; Order of steps; What still refuses;
 > Where it is started; Replicated profiles; Test plan; Implementation order;
 > Probes; Not verified; Still open. This summary is not normative; the text below decides.
@@ -14,6 +15,29 @@ The code was read at main plus three branches, `candidate-vb5`,
 (2026-12-23). (0c5) marks what came with the second. "Probe Pn" is a throwaway
 test that was run on that code and is not in the repository; see
 [Probes](#probes).
+
+## As built
+
+2026-12-23, on Paul's order, after power cuts on the lab had left half frames:
+`segment` (`tail.go`, `tail_cut.go`), `storage/kept_evidence.go`,
+`fsservice/tail_repair.go`, `daemoncli/repair_tail.go`. It differs from the text
+below in these points. The first only refuses more:
+
+- **C6** also refuses a tail that is a whole frame n once both length fields are
+  set to S - B: such a frame is damaged, not cut off.
+- **S4 on a full dataset.** ZFS can cut and still return `EDQUOT`, and no fsync
+  makes that cut durable. So the truncate is repeated for up to 15 s, nothing is
+  synced before one has succeeded, and if none does the command says `NOT done`.
+- **The start's message** for a torn tail names the operator page, in the
+  disposable profile only.
+- **The daemon** has no key for Reuse, so its command reads no index, says so,
+  and refuses under C7 if `workspaces/REUSE` exists. `nfsdev.RepairTail` reads
+  the workspace that this pointer names; no command calls it.
+- **Tests.** `TestTornTailStartCut` is gc5's `TestStartSyncsBeforeItCommits`.
+  `TestTornTailUndoFailed` uses gc5's model of a full dataset, not
+  `RLIMIT_FSIZE`. `TestTornTailLyingSync` pins the case with Reuse off.
+- **Not told apart:** a tail with a right header, whose later bytes are zeros and
+  that is shorter than its frame, counts as half a frame. A file may hold zeros.
 
 ## Problem
 
@@ -55,7 +79,7 @@ Terms: **B**, the end of the last complete frame; **S**, the file size; the
    the truncate. No code deletes evidence.
 5. The proof ends at the fsync contract, which no code can check. The command
    says so, and the operator confirms the exact cut.
-6. **Nothing is built before gc5 is merged and the o55 power cuts on
+6. (Lifted by Paul, 2026-12-23.) **Nothing is built before gc5 is merged and the o55 power cuts on
    FreeBSD/ZFS have run.** They show whether ZFS leaves torn tails at all, and
    whether Lemma 3 holds there. If none appears, 9c5 may stay a design.
 
@@ -240,7 +264,7 @@ case rare, and evidence should stay with its journal.
 
 ## What still refuses
 
-A start's messages do not change. The daemon puts `recover genesis into
+A start's messages do not change, but for the pointer in [As built](#as-built). The daemon puts `recover genesis into
 retained workspace <dir>:` before them.
 
 | State | Message today | The command |
