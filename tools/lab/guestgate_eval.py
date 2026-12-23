@@ -43,6 +43,7 @@ KILLED_STATUS = 137  # 128 + SIGKILL, from nfs7-serve.sh's wrapper
 RECORD = 4096
 MMAP_ROUNDS = 8
 POD_ROUNDS = 20
+SQLITE_TX = 50
 NAMES_FILES = 1500
 OBJECTS_MIN = 3000  # of the volume's 4,096 objects
 PAYLOAD_MIN = 56    # MiB of the 64 MiB budget
@@ -123,7 +124,7 @@ class Attempt:
         self.gate, self.name, self.case = gate, name, name.rsplit('-', 1)[0]
         self.limits, self.run = limits, run
         self.fails, self.gaps, self.facts = [], [], {}
-        self.memory = set()  # workloads that the watchdog ended for the daemon's memory
+        self.excused = set()  # workloads ended for the daemon's memory, or by a lost answer
 
     # -- reading ---------------------------------------------------------------
     def text(self, name):
@@ -166,9 +167,9 @@ class Attempt:
             self.fails.append(message)
 
     def ran(self, name, ok, message):
-        """A rule on the end of workload NAME. After a stop for memory its
-        errors come from the watchdog and show nothing about the product."""
-        (self.need if name in self.memory else self.rule)(ok, message)
+        """A rule on the end of workload NAME. After a stop for memory or a
+        lost answer its errors come from the driver, not from the product."""
+        (self.need if name in self.excused else self.rule)(ok, message)
 
     def need(self, ok, message):
         if not ok:
@@ -218,11 +219,14 @@ def check_frame(a):
     acted = j.get('acted')
     if not isinstance(acted, dict):
         raise Gap('attempt.json: no record of the watchdog')
-    a.memory = {name for name, what in acted.items() if what == 'phase-c'}
+    # lost: the driver got no answer to its planned action, so perhaps no new
+    # lifetime was started; the watchdog's part after that is no finding.
+    a.excused = {name for name, what in acted.items() if what in ('phase-c', 'lost')}
     allowed = {'none'} | ({'nodaemon'} if (a.gate, a.case) == ('G10', 'stopped') else set())
     for name, what in acted.items():
         a.rule(what not in ('fail', 'cap', 'hung', 'nodaemon') or what in allowed, 'the watchdog had to act during %s: %s' % (name, what))
-        a.need(what in allowed | {'fail', 'cap', 'hung', 'nodaemon'}, 'watchdog during %s: %s' % (name, what))
+        a.need(what in allowed | {'fail', 'cap', 'hung', 'nodaemon'}, 'the answer to the planned action during %s was lost' % name if what == 'lost'
+               else 'watchdog during %s: %s' % (name, what))
     if not isinstance(j.get('ended'), str) or j.get('rc') is None:
         raise Gap('the attempt never ended (driver, terminal or host lost)')
     a.need(number(j, 'rc', 0, 255, 'attempt.json', whole=True) == 0, 'the driver ended the attempt with status %s: %s' % (j['rc'], j.get('why', '')))
@@ -255,7 +259,7 @@ def check_kernel_log(a):
     hits = [l for l in lines if SERVER in l and 'not responding' in l]
     a.facts['server_not_responding'] = len(hits)
     if a.gate in ('G5', 'G9'):
-        (a.need if a.memory else a.rule)(not hits, 'the guest kernel logged "server not responding": %s' % (hits[:1] or ''))
+        (a.need if a.excused else a.rule)(not hits, 'the guest kernel logged "server not responding": %s' % (hits[:1] or ''))
 
 
 def check_umounts(a):
@@ -324,6 +328,40 @@ def check_acks(a, writer, reader, both=True):
     return w, acks
 
 
+def times_of(a, name, n):
+    """[(begin, end)] of the n acknowledged operations of NAME.out: its AT lines,
+    by Rocky's clock."""
+    lines = [l for l in a.text(name + '.out').splitlines() if l.startswith('AT')]
+    m = [re.fullmatch(r'AT (\d+) (\d{9,11}\.\d{3}) (\d{9,11}\.\d{3})', l) for l in lines]
+    if not all(m) or [int(x[1]) for x in m] != list(range(n)):
+        raise Gap('%s.out: not the times of all %d acknowledged operations' % (name, n))
+    times = [(float(x[2]), float(x[3])) for x in m]
+    flat = [t for pair in times for t in pair]
+    if flat != sorted(flat):
+        raise Gap('%s.out: the times go backwards' % name)
+    return times
+
+
+def action_span(a):
+    """Rocky's clock, read by the driver before and after the planned action."""
+    planned = a.obj('attempt.json').get('planned') or {}
+    first, last = (number(planned, k, 1, 2**40, "planned action, Rocky's clock") for k in ('from', 'to'))
+    if first > last:
+        raise Gap("planned action: Rocky's clock went backwards")
+    return first, last
+
+
+def both_sides(a, name, n):
+    """The action hit a running workload only if an acknowledged operation had
+    ended before it, and one began after it. One that waits over the action
+    counts for neither."""
+    first, last = action_span(a)
+    times = times_of(a, name, n)
+    before, after = sum(1 for _, end in times if end <= first), sum(1 for begin, _ in times if begin >= last)
+    a.facts['acknowledged_before_and_after'] = [before, after]
+    a.need(before and after, '%s: %d acknowledged operations before the planned action, %d after it; both are needed' % (name, before, after))
+
+
 def op_calls(a, name):
     """({operation: calls}, bytes read from the server, bytes sent to it) of the
     one mount in NAME.mountstats, which the driver saved right after workload NAME."""
@@ -369,16 +407,16 @@ def check_killed(a, name='kill.txt'):
     m = re.findall(r'^KILLED pid=\d+ life=(\d+) status=(\d+)$', a.text(name), re.M)
     if len(m) != 1 or int(m[0][1]) != KILLED_STATUS:
         raise Gap('%s does not show one daemon that ended by SIGKILL (%s)' % (name, m))
-    check_ready(a, name)
+    return check_ready(a, name)
 
 
 def check_ready(a, name):
     """The ready line of the one new lifetime: complete, serving (no
-    refuse-all) and with the same volume size as before."""
+    refuse-all) and with the same volume size as before. True if it is there."""
     text = a.text(name)
     if re.search(r'^FAIL', text, re.M):
         a.rule(False, 'the daemon did not start again: see %s' % name)
-        return
+        return False
     lines = re.findall(r'^ready: (.*)$', text, re.M)
     if len(lines) != 1:
         raise Gap('%s shows %d ready lifetimes, not one' % (name, len(lines)))
@@ -386,6 +424,7 @@ def check_ready(a, name):
     a.need(r.get('refuse_all') is False and r.get('fail_for_good') is True, '%s: the new lifetime does not serve the volume' % name)
     want = JOURNAL_LOGICAL if (a.gate, a.case) == ('G4', 'journal') else LOGICAL
     a.need(r.get('logical_bytes') == want, '%s: the new lifetime has other settings (%s bytes)' % (name, r.get('logical_bytes')))
+    return True
 
 
 # --- the gates ---------------------------------------------------------------------
@@ -447,6 +486,7 @@ def g3(a):
     a.part(check_killed, a)
     a.part(check_acks, a, 'acks', 'check')
     a.part(complete_writer, a)
+    a.part(lambda: both_sides(a, 'acks', len(acknowledged(a, 'acks'))))
 
 
 def complete_writer(a):
@@ -560,9 +600,11 @@ def g7(a):
         if not re.fullmatch(r'\w+:\w+:container_t:s0:c\d+,c\d+', label):
             raise Gap('pod %s ran as %s, not confined as container_t with its own categories' % (pod, label))
     a.need(labels['a'] != labels['b'], 'both pods had the same SELinux label')
-    m = re.findall(r'^AVC count=(\d+) rc=(\d+)$', a.text('avc.txt'), re.M)
+    m = re.findall(r'^AVC count=(\d+) rc=(\d+) control=(\d)$', a.text('avc.txt'), re.M)
     if len(m) != 1 or m[0][1] != '0':
         raise Gap('the audit log was not read')
+    # No denial counts only if the same search finds what we know is there.
+    a.need(m[0][2] == '2', 'the audit log has %s of our 2 records from before and after the pods: no positive control' % m[0][2])
     a.rule(m[0][0] == '0', '%s SELinux denials' % m[0][0])
 
 
@@ -571,6 +613,10 @@ def check_wait(a, stop):
     r = a.obj('record.json')
     if r.get('format') != 1 or r.get('source') != SERVER + ':/':
         raise Gap('record.json is no format 1 record of this server')
+    volume, stage = 'g8-' + a.case, int(a.name.rsplit('-', 1)[1])
+    who = r.get('id') if isinstance(r.get('id'), dict) else {}
+    if (who.get('volume'), who.get('stage')) != (volume, stage) or not str(r.get('target')).endswith('/hfs-nfs7-%s/nm/%s/mnt' % (a.run, volume)):
+        raise Gap('record.json is of another attempt (%s, %s)' % (who, r.get('target')))
     waits = r.get('waits')
     if not isinstance(waits, list) or len(waits) != 1 or not isinstance(waits[0], dict):
         raise Gap('record.json holds %s waits, not one' % (len(waits) if isinstance(waits, list) else 'no'))
@@ -603,24 +649,25 @@ def g8(a):
     a.part(complete_writer, a)
     if a.case == 'open':
         a.part(restarted, a)
+        a.part(lambda: both_sides(a, 'acks', len(acknowledged(a, 'acks'))))
         return
-    if a.case == 'killed':
-        a.part(check_killed, a)
-    else:
-        a.part(restarted, a)
-    a.part(check_wait, a, a.case)
+    # Without a new lifetime there is nobody to answer the umount.
+    if a.part(check_killed if a.case == 'killed' else restarted, a):
+        a.part(check_wait, a, a.case)
 
 
 def restarted(a):
     """restart.txt: exit status 0 of the old daemon, then a ready new one."""
     a.need(re.search(r'^exit status 0$', a.text('restart.txt'), re.M), 'restart.txt shows no clean stop')
-    check_ready(a, 'restart.txt')
+    return check_ready(a, 'restart.txt')
 
 
 def g9(a):
     w = workload(a, 'sqlite', 'sqlite')
     a.need(w.get('rows') == 500, 'sqlite did not write 500 rows')
     a.part(check_killed if a.case == 'killed' else restarted, a)
+    if a.case != 'between':
+        a.part(both_sides, a, 'sqlite', SQLITE_TX)
     for name in ('check', 'fresh'):  # the old mount after the restart, then a new one
         a.part(lambda n=name: from_server(a, n, since='sqlite' if n == 'check' else None))
         c = a.result(name, 'sqlite-check')
@@ -638,8 +685,23 @@ def g9(a):
 PROBES = ('write-open-file', 'create', 'list', 'open-below', 'write-new')
 
 
+def authority_ended(a):
+    """No write that began after the authority was gone was acknowledged, and the
+    writer's first error came after the driver ended the authority."""
+    first, last = action_span(a)
+    times = times_of(a, 'acks', len(acknowledged(a, 'acks')))
+    error_at = number(a.result('acks', 'acks'), 'error_at', 1, 2**40, 'time of the first error')
+    a.facts.update(authority_ended=[first, last], last_acknowledged=times[-1][1] if times else None, first_error=error_at)
+    late = [i for i, (begin, _) in enumerate(times) if begin >= last]
+    a.rule(not late, '%d writes that began after the authority was gone were acknowledged, first %s' % (len(late), late[:1]))
+    a.need(times and times[0][1] <= first, 'no acknowledged write before the authority was gone')
+    a.need(error_at >= first, 'the first error came before the authority was gone')
+    a.need(not times or error_at >= times[-1][1], 'the first error came before the last acknowledged write')
+
+
 def g10(a):
     a.part(check_acks, a, 'acks', 'check', False)
+    a.part(authority_ended, a)
     a.part(check_below, a)
     w = a.result('acks', 'acks')
     probes = w.get('probes')
@@ -682,9 +744,43 @@ def attempts_of(root, gate, case):
     return seen, seen == list(range(1, len(seen) + 1))
 
 
+def recorded(root, gate):
+    """guestgate.sh's journal: ([names whose attempt was begun], {name: [status
+    of each end]}), in its order. A line that cannot be read counts as a name."""
+    try:
+        lines = (Path(root) / 'journal').read_text().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return [], {}
+    begun, ended = [], {}
+    for line in lines:
+        m = re.fullmatch(r'\S+ (intent|result) attempt (G\d+)/(\S+)(?: rc=(\d+))?', line)
+        if not m:
+            if re.search(r' (intent|result) attempt\b', line):
+                begun.append(line)
+        elif m[2] == gate and m[1] == 'intent':
+            begun.append(m[3])
+        elif m[2] == gate:
+            ended.setdefault(m[3], []).append(m[4])
+    return begun, ended
+
+
+def one_to_one(root, gate, case, judged):
+    """Why the journal and the attempt directories of a case differ, or None:
+    each was begun once, in this order, and each that passed ended once."""
+    begun, ended = recorded(root, gate)
+    begun, there = [n for n in begun if n.rsplit('-', 1)[0] == case], [a.name for a in judged]
+    if begun != there:
+        return 'the journal has the attempts %s, the evidence %s' % (begun, there)
+    for a in judged:
+        if a.verdict() == PASS and ended.get(a.name) != ['0']:
+            return 'the journal has the end of %s as %s, not once with status 0' % (a.name, ended.get(a.name))
+    return None
+
+
 def judge_case(root, gate, case, runs, repeats, limits, run):
     seen, whole = attempts_of(root, gate, case)
     judged = [judge(root, gate, '%s-%02d' % (case, n), limits, run) for n in seen]
+    differ = one_to_one(root, gate, case, judged)
     count = {v: sum(1 for a in judged if a.verdict() == v) for v in (PASS, FAIL, INCONCLUSIVE)}
     out = {'case': case, 'needed': runs, 'repeats': repeats, 'passed': count[PASS], 'failed': count[FAIL], 'inconclusive': count[INCONCLUSIVE],
            'attempts': [a.as_dict() for a in judged], 'open': False}
@@ -692,6 +788,8 @@ def judge_case(root, gate, case, runs, repeats, limits, run):
         out['verdict'] = FAIL
     elif not whole:
         out['verdict'], out['why'] = INCONCLUSIVE, 'an attempt is missing: %s' % seen
+    elif differ:
+        out['verdict'], out['why'] = INCONCLUSIVE, differ
     elif count[INCONCLUSIVE] > repeats:
         out['verdict'], out['why'] = INCONCLUSIVE, 'more than %d inconclusive attempts' % repeats
     elif count[PASS] >= runs:
@@ -702,10 +800,18 @@ def judge_case(root, gate, case, runs, repeats, limits, run):
 
 
 def load_plan(root):
+    """The run and its values, from the plan whose hash was reviewed."""
     try:
-        plan = parse_json((Path(root) / 'plan.json').read_text(), 'plan.json')
+        data = (Path(root) / 'plan.json').read_bytes()
+        plan = parse_json(data.decode('utf-8'), 'plan.json')
     except (OSError, UnicodeDecodeError):
         raise Gap('plan.json is missing or cannot be read')
+    try:
+        want = (Path(root) / 'plan.sha256').read_text().strip()
+    except (OSError, UnicodeDecodeError):
+        raise Gap('plan.sha256 is missing or cannot be read')
+    if hashlib.sha256(data).hexdigest() != want:
+        raise Gap('plan.json is not the plan of plan.sha256')
     problems, limits = check_placeholders(plan.get('placeholders'))
     if problems or not isinstance(plan.get('run'), str):
         raise Gap('plan.json does not hold the run and its values: %s' % '; '.join(problems))
@@ -716,8 +822,10 @@ def judge_gate(root, gate, run, limits):
     cases = [judge_case(root, gate, c, n, r, limits, run) for c, n, r in TABLE[gate]]
     verdicts = [c['verdict'] for c in cases]
     known = {c for c, _, _ in TABLE[gate]}
+    named = lambda n: bool(re.fullmatch(r'\w+-\d{2}', n)) and n[:-3] in known
     d = Path(root) / gate
-    strange = sorted(p.name for p in (d.iterdir() if d.is_dir() else ()) if p.name.rsplit('-', 1)[0] not in known)
+    strange = sorted({p.name for p in (d.iterdir() if d.is_dir() else ()) if not named(p.name)} |
+                     {'journal: ' + n for n in recorded(root, gate)[0] if not named(n)})
     verdict = FAIL if FAIL in verdicts else PASS if set(verdicts) == {PASS} and not strange else INCONCLUSIVE
     return {'gate': gate, 'verdict': verdict, 'cases': cases, 'unknown_entries': strange}
 
@@ -738,12 +846,14 @@ def next_step(root, gate, run, limits):
 # --- the placeholders ---------------------------------------------------------------------
 
 HEX64 = r'[0-9a-f]{64}'
-# name -> (kind, rule). Only the r8 window, or a look at Rocky after it, has them.
+# name -> (kind, rule). The r8 window, a look at Rocky after it, or the review of
+# the gate's build has them.
 PLACEHOLDERS = {
     'R8_RUN': ('text', r'nfs7-\d{8}-r\d{1,3}'),
     'R8_W9': ('text', r'passed'),
     'KERNEL': ('text', r'5\.14\.0-[0-9.]+\.el9[_0-9]*\.x86_64'),
     'PROFILE': ('text', r'p2'),
+    'HOMELABFS_COMMIT': ('text', r'[0-9a-f]{40}'),
     'HOMELABFS_SHA256': ('text', HEX64),
     'MSYNC_LIMIT_MS': ('number', (1, 60000)),
     'OP_SLOWEST_MS': ('number', (1, 500)),

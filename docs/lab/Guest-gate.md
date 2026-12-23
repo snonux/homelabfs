@@ -30,6 +30,12 @@ again at any time:
   are used up the gate is INCONCLUSIVE, also if later attempts pass.
 - Attempts are numbered from 01 without a hole. A missing number is
   INCONCLUSIVE: nobody can drop an attempt quietly.
+- The driver writes "intent attempt" into `journal` before it makes the directory,
+  and "result attempt" at its end. Journal and directories must match one to one and
+  in order, and an attempt that passed must have ended once with status 0. If
+  not, the case is INCONCLUSIVE; a FAIL stays a FAIL.
+- `plan.json` must have the hash in `plan.sha256`, which the review looked at.
+  If not, nothing is judged.
 - A gate passes when every one of its cases passes. G1 to G10 are recorded
   separately. After a FAIL the gate is not repeated in the same run; a fix or a
   new look needs a new run name.
@@ -59,7 +65,7 @@ new volume; `clean` and `killed` of G8 keep one volume for all their attempts.
 | G9 between | 2 | 2 | `W sqlite`, paced by `N` (WAL, FULL, 50 transactions, 500 rows), clean restart, `N sqlite-check` on the old and on a new mount: integrity of the server's bytes (O_DIRECT) and in place | integrity is not `ok`, not 500 rows, or "server not responding" | `sqlite.out`, `check.out`, `fresh.out`, `kernel.log` |
 | G9 during | 2 | 2 | the same, the restart comes after 15 operations | the same, or a transaction fails | the same |
 | G9 killed | 2 | 2 | the same with `kill -9` after 15 operations | the same | the same, `kill.txt` |
-| G10 revoked | 2 | 2 | `N acks` until its error; authority ended with SIGUSR1; five probes of the dead mount, three times each | a probe works, a probe's file is in the volume, or the directory below the mount point changed | `acks.out`, `below.txt`, `check.out` |
+| G10 revoked | 2 | 2 | `N acks` until its error; authority ended with SIGUSR1; five probes of the dead mount, three times each | a probe works, a probe's file is in the volume, a write that began after the authority was gone was acknowledged, or the directory below the mount point changed | `acks.out`, `below.txt`, `check.out` |
 | G10 stopped | 2 | 2 | the same, the daemon is stopped and nothing answers until refuse-all takes the port | the same | the same |
 
 What is INCONCLUSIVE in each gate, besides the general rule:
@@ -67,15 +73,42 @@ What is INCONCLUSIVE in each gate, besides the general rule:
 - G1: the package owner, the taint or the module list was not read.
 - G3, G8 killed, G9 killed: `kill.txt` does not show exactly one daemon of this
   run that ended by SIGKILL (status 137), or not one complete ready line after it.
+- G3, G8 open, G9 during and killed: the planned action did not have acknowledged
+  operations on both sides, see "The planned action".
+- Any planned action whose answer was lost (`acted: lost`, a time limit or ssh): nobody
+  knows whether the new lifetime was started. What the watchdog did after that, and the
+  errors of that workload, are no finding. A start that the tool itself reports as failed
+  is one: FAIL.
 - G4 budgets: the budget was not exhausted (no ENOSPC). Then nothing was tested.
 - G4 journal: ENOSPC did not come after 48 to 56 MiB, fewer bytes were sent, more than
   7,168 changing calls were used (the volume's operations end at 14,336), or the volume
   does not have 16 MiB. Then another limit may have been the one exhausted.
 - G7: a pod was not confined as `container_t` with its own categories, or the audit
-  log was not read.
+  log was not read, or its positive control is missing (below).
 - G8 umounts, see the next section.
 - G10: the writer or a probe ended with another error than EIO (ESTALE is
-  allowed for a probe), or the directory below was not read twice.
+  allowed for a probe), the directory below was not read twice, no write was acknowledged
+  before the authority was ended, or the first error came before that.
+
+### The planned action
+
+A kill or restart shows something only if it hits a running workload. The driver
+reads Rocky's clock directly before and after the action (`planned.from` and `to` in
+`attempt.json`). The workload prints, by the same clock, `AT I BEGIN END` for every
+acknowledged record or transaction. At least one must have ended at or before `from`, and
+at least one must have begun at or after `to`. One that waits over the action counts for
+neither. An unread clock, a missing time or one that goes backwards is INCONCLUSIVE.
+
+For G10 the report has the time of the last acknowledged write and of the first
+error (`error_at`) beside the two times of the action, so the time between the loss of
+authority and the first EIO can be read.
+
+### G7: the positive control
+
+"No denial" counts only if the same search can find something. The driver has
+`auditctl -m` write one record with a name of this attempt before the pods and one after
+them. `ausearch --input-logs`, with nothing on stdin, must find both
+(`AVC count=0 rc=0 control=2` in `avc.txt`). Nothing writes to the log file itself.
 
 ### G4 journal: a smaller journal
 
@@ -91,6 +124,13 @@ It does not show that the 256 MiB journal of the 64 MiB volume can be filled, or
 that such a volume opens again. With today's daemon it cannot be filled within the
 memory limit.
 
+### G4 objects: what the limit is
+
+`objects` ends at the first ENOSPC. That can be the limit of 4,096 objects or the number
+of creates that one life of a volume allows; the evidence does not tell which. Removing
+files and creating again would. This is a question about the product (task 2c5), so
+the case shows only that the volume survives the limit, whichever it was.
+
 ### Read-back after a restart
 
 In W7 of window r8 the read after the restart came from Rocky's page cache:
@@ -105,6 +145,9 @@ changed stays a FAIL.
 ### G8: the umount wait
 
 Only nodemount's durable record counts (`record.json`, format 1), not its log.
+It must be the record of this attempt: volume `g8-CASE`, the stage with the attempt's
+number, and the target `nm/g8-CASE/mnt` of this run. Each of the two volumes has its own
+target, because nodemount refuses a stage that is not newer than the last one there.
 It must hold exactly one wait, after the stop that the case is about, with a
 changed authority (`window: true`).
 
@@ -152,14 +195,14 @@ the same n at its end. A cut or mixed log is damage.
 
 ## Placeholders
 
-Values that only the r8 window, or a look at Rocky after it, can give. They are in
+Values that only the r8 window, a look at Rocky after it, or the review of the build can give. They are in
 one list, [guest-gate-placeholders.json](guest-gate-placeholders.json), with the
 source of each. The runner refuses to plan and to run while one is `null`, missing
 or outside its rule, and the plan keeps a copy, so that old evidence is always
 judged with the values of its own run.
 
-`R8_RUN`, `R8_W9`, `KERNEL`, `PROFILE`, `HOMELABFS_SHA256`, `MSYNC_LIMIT_MS`,
-`OP_SLOWEST_MS`, `G7_IMAGE`.
+`R8_RUN`, `R8_W9`, `KERNEL`, `PROFILE`, `HOMELABFS_COMMIT`, `HOMELABFS_SHA256`,
+`MSYNC_LIMIT_MS`, `OP_SLOWEST_MS`, `G7_IMAGE`.
 
 ## Decisions
 
@@ -176,7 +219,9 @@ Taken as the safest default under the standing approval; the review may change t
    inhibitor apply as for the other mounts.
 4. G5's stated time is three times what the window measured, at most the window's
    own 60 s.
-5. An error that a killed or stopped daemon causes is not repeated by the client:
+5. The gate judges a build of the reviewed commit, not the window's binary; why that is
+   enough is in the [run sheet](Guest-gate-run.md#which-binary).
+6. An error that a killed or stopped daemon causes is not repeated by the client:
    G3 and G8 need the open files to go on.
 
 ## Not covered

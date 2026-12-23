@@ -26,7 +26,7 @@ RUN=rehearsal
 mkdir -p "$RDIR/mnt-a" "$RDIR/mnt-b" "$RDIR/vols" "$HFS_TEST_T/lab"
 : >"$HFS_TEST_T/hosts"
 sed 's/^REQUIRE_MOUNT = True$/REQUIRE_MOUNT = None/' "$LAB/nfs7-client.py" >"$HFS_TEST_T/lab/nfs7-client.py"
-cp "$LAB/guestgate-client.py" "$LAB/nfs7-serve.sh" "$LAB/nfs7-client.sh" "$HFS_TEST_T/lab/"
+cp "$LAB/guestgate-client.py" "$LAB/nfs7-serve.sh" "$LAB/nfs7-client.sh" "$LAB/nfs7-rocky.sh" "$HFS_TEST_T/lab/"
 LAB=$HFS_TEST_T/lab
 eval "real_$(declare -f client)"
 client() {
@@ -44,6 +44,9 @@ gate_rocky() {
 }
 eval "real_$(declare -f s_volume_init)"
 s_volume_init() { rm -f "$RDIR"/mnt-a/*; real_s_volume_init; } # a new volume is empty
+R_PROC=$HFS_TEST_T/proc
+mkdir -p "$R_PROC/1"
+ln -sf "$MOUNTINFO" "$R_PROC/1/mountinfo"
 port_in_use() { return 1; }
 nfs_guard_server() { :; }
 '''
@@ -59,8 +62,11 @@ class Rehearse(nfs7r.Shims):
         (self.t / 'stats').write_text(fx.mountstats(500, 64 << 20, READDIRPLUS=9))
 
     def steps(self, *cases):
+        return self.steps_with('', *cases)
+
+    def steps_with(self, before, *cases):
         table = '\n'.join('%s %s' % c for c in cases)
-        return self.bash('r_cases() { cat <<X\n%s\nX\n}\nr_steps; echo failed=$FAILED\n' % table)
+        return self.bash(before + 'r_cases() { cat <<X\n%s\nX\n}\nr_steps; echo failed=$FAILED\n' % table)
 
     def test_attempts_pass_end_to_end(self):
         p = self.steps(('G3', 'kill'), ('G6', 'locks'), ('G8', 'clean'))
@@ -68,6 +74,30 @@ class Rehearse(nfs7r.Shims):
         for s in ('PASS G3-kill', 'PASS G6-locks', 'SKIP G8-clean', 'EXPECTED SELinux is Disabled'):
             self.assertIn(s, p.stdout)
         self.assertEqual(list((self.rdir / 'vols').iterdir()), [])
+
+    def test_cleanup_from_a_pinned_state(self):
+        p = self.steps(('G6', 'locks'))
+        self.assertIn('PASS cleanup-pinned', p.stdout, p.stdout + p.stderr)
+        self.assertRegex(p.stdout, r'(?s)RESULT PINNED .*RESULT PASS cleanup')
+        self.assertEqual(list((self.rdir / 'vols').iterdir()), [])
+
+    def test_a_cleanup_that_stops_at_the_marker_is_found(self):
+        p = self.steps_with('eval "$(declare -f cleanup | sed "s/nothing_mounted/[ \\"\\$(pin_state)\\" = clear ]/")"\n', ('G6', 'locks'))
+        self.assertIn('FAIL cleanup-pinned', p.stdout, p.stdout + p.stderr)
+        self.assertIn('although nothing is mounted', p.stdout)
+
+    def test_the_audit_control(self):
+        import guestgate_hosts as hosts
+        for name, text in (('ausearch', hosts.AUSEARCH), ('auditctl', hosts.AUDITCTL.replace('[ "$1" = -m ]', '[ "$1" != -s ] || { echo "pid 42"; exit 0; }\n[ "$1" = -m ]'))):
+            f = Path(self.path.split(':')[0]) / name
+            f.write_text(text)
+            f.chmod(0o755)
+        (self.t / 'audit.log').write_text('')
+        env = {'T': str(self.t)}
+        body = 'r_cases() { :; }\nr_pinned_cleanup() { :; }\nr_steps; echo failed=$FAILED\n'
+        self.assertIn('PASS audit-control', self.bash(body, env).stdout)
+        (self.t / 'no-audit').touch()
+        self.assertIn('FAIL audit-control', self.bash(body, env).stdout)
 
     def test_a_clean_restart_under_open_files(self):
         p = self.steps(('G8', 'open'))

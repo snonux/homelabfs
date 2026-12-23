@@ -13,6 +13,9 @@
 #                      whole journal. Below the dead-man's 120 s on purpose:
 #                      the heartbeat is written before the launch.
 #
+#   stop ...           of a volume whose directory is gone (a passed attempt's), with
+#                      nothing that must answer after it: done, not a failure.
+#
 #   init-small ...     nfs7-serve.sh's own volume-init with JOURNAL_LOGICAL in place
 #                      of its LOGICAL: G4 journal only. The daemon keeps the whole
 #                      journal, 4 x the logical bytes, in memory, about 4.4 bytes
@@ -88,6 +91,9 @@ gate_main() {
 		start
 		;;
 	stop)
+		# nfs7-serve.sh's cleanup removed it, and does so only after its last
+		# lifetime ended.
+		[ -e "$VOL" ] || [ -n "$AFTER" ] || { say "no $VOL: nothing to stop"; return 0; }
 		lock
 		stop
 		;;

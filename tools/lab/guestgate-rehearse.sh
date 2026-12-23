@@ -5,7 +5,9 @@
 #   sudo tools/lab/guestgate-rehearse.sh             the rehearsal (root, Linux)
 #   tools/lab/guestgate-rehearse.sh --dry-run        settings and steps only
 #
-# One attempt of each case, by guestgate.sh's own functions (attempt, wl,
+# One attempt of each case and two steps more: cleanup from a pinned state, and
+# the audit log's positive control (SKIP without ausearch, auditctl or a running
+# auditd). The attempts are made by guestgate.sh's own functions (attempt, wl,
 # settle, the gN_CASE functions), the window's watchdog, the real workloads and
 # the real evaluator. The remote layer, the network, the guard (nfs-guard.sh),
 # the deadline and the cleanup are nfs7-rehearse.sh's, sourced unchanged: SOFT
@@ -42,7 +44,7 @@ r_usage() {
 
 # from_rocky NAME: one function of guestgate-rocky.sh, as it is.
 from_rocky() { eval "$(sed -n "/^$1() {/,/^}/p" "$GATE_RSH")"; }
-for f in facts superblock kernlog since_ok below need_apply; do from_rocky "$f"; done
+for f in facts superblock kernlog since_ok below need_apply token_ok audit_mark audit_find avc; do from_rocky "$f"; done
 # shellcheck disable=SC2034 # those functions read them
 PROC=/proc EXTRA=() MNT=''
 need_holder() { return 0; }
@@ -62,7 +64,8 @@ gate_rocky() (
 	done
 	[ $# = 0 ] || EXTRA=("${@:2}")
 	case $action in
-	facts | superblock | kernlog | below) "$action" ;;
+	facts | superblock | kernlog | below | avc) "$action" ;;
+	audit-mark) audit_mark ;;
 	*) refuse "no local $action" ;;
 	esac
 )
@@ -73,12 +76,17 @@ eval "plain_$(declare -f client)"
 eval "$(declare -f s_wait_ready | sed 's/i < 150/i < 1000/')" # 100 s, as guestgate-f3.sh
 serve() {
 	local action=$1 name=$3
+	if [ "$action" = "$DRILL" ] && [ "$PLANNED_AT" != 0 ]; then drill "$@"; return; fi # as in guestgate.sh
 	shift
 	case $action in
 	init-small) local LOGICAL=${SMALL:?}; plain_serve volume-init "$@" ;;
 	kill9) r_kill9 "$RDIR/vols/$name" && plain_serve start "$@" ;;
 	restart9) plain_serve stop --pin held --restart "$@" ;;
 	gstop) plain_serve stop --pin held --g8 "$@" ;;
+	stop) # guestgate-f3.sh: a volume that is gone has nothing to stop
+		case " $* " in *' --restart '* | *' --g8 '*) ;; *) [ -e "$RDIR/vols/$name" ] || return 0 ;; esac
+		plain_serve stop "$@"
+		;;
 	cleanup) [ "$(cat "$RDIR/vols/$name/verdict" 2>/dev/null)" = passed ] && rm -rf --one-file-system -- "$RDIR/vols/${name:?}" ;;
 	pin) return 0 ;;
 	*) plain_serve "$action" "$@" ;;
@@ -121,6 +129,20 @@ client() {
 	esac
 }
 
+# The pin. Mounts: this namespace's, as nfs7-rehearse.sh reads them. The marker:
+# f3's, written, read and removed by the real nfs7-serve.sh below $RDIR/f3.
+eval "mounts_$(declare -f pin_state)"
+nothing_mounted() { [ "$(mounts_pin_state)" = clear ]; }
+pin_state() { if [ ! -e "$RDIR/f3/var/tmp/hfs-nfs7-PINNED" ] && nothing_mounted; then echo clear; else echo held; fi; }
+f3_tool() {
+	[ "$1-$2" = nfs7-serve.sh-pin ] || { say "no local $1 $2"; return 1; }
+	mkdir -p "$RDIR/f3/var/tmp"
+	sed "s|^ROOT=\$|ROOT=$RDIR/f3|" "$LAB/nfs7-serve.sh" | sh -s -- "${@:2}"
+}
+# r_pin_check: the real pin-check of nfs7-rocky.sh, read-only: 0 no mount, 3 pinned.
+R_PROC=/proc
+r_pin_check() { sed "s|^PROC=.*|PROC=$R_PROC|" "$LAB/nfs7-rocky.sh" | bash -s -- pin-check --run "$RUN"; }
+
 admit() { [ "$(pin_state)" = clear ] || { say "a mount is left"; return 1; }; }
 
 # The two pods' script in two plain shells: the exchange over NFS only.
@@ -151,6 +173,43 @@ print("\n".join("EXPECTED " + f if re.search(sys.argv[2], f) else "FOUND %s: %s"
 	if grep -q '^FOUND' <<<"$R_VERDICT"; then serve mark --name "$VOL" --failed; else drop_volume "$VOL"; fi
 }
 
+# r_pinned_cleanup: a mount is left and the marker is written, as after an
+# attempt that ended pinned. cleanup must leave server and mount alone. Once the
+# mount is gone it must do its work, although the marker is still there.
+# shellcheck disable=SC2034 # guestgate.sh's functions read them
+r_pinned_cleanup() {
+	local RUN=nfs7-20000101-r1 marker=$RDIR/f3/var/tmp/hfs-nfs7-PINNED rc=0
+	G=cleanup CASE=pinned NN=01 D=$E/$STEP VOL=cleanup-pinned WHY='' NM_STAGED=0
+	made && up && on a || return 1
+	f3_tool nfs7-serve.sh pin --run "$RUN" --set --apply && [ -e "$marker" ] || { say "no marker"; return 1; }
+	r_pin_check || rc=$?
+	[ "$rc" = 3 ] || { say "pin-check does not see the mount (rc $rc)"; return 1; }
+	rc=0
+	(cleanup) || rc=$?
+	[ "$rc" = 3 ] && [ -e "$marker" ] && [ "$(serve status --name "$VOL" | awk '$1 == "ALIVE" {print $2}')" = yes ] && ! nothing_mounted ||
+		{ say "cleanup with a mount: rc $rc; it must refuse and touch neither server nor mount"; return 1; }
+	off a && dropped && r_pin_check || return 1
+	(cleanup) || { say "cleanup stops at the marker, although nothing is mounted"; return 1; }
+	[ ! -e "$marker" ] && [ "$(serve status --name "$VOL" | awk '$1 == "ALIVE" {print $2}')" != yes ] || { say "marker or daemon is left"; return 1; }
+	serve mark --name "$VOL" --passed
+	drop_volume "$VOL"
+}
+
+# r_audit_control: the two records of G7 are written and found.
+r_audit_control() {
+	local token=hfs-gate-rehearsal-$$ t out
+	t=$(now)
+	gate_rocky audit-mark -- "$token" || return 1
+	out=$(gate_rocky avc -- "$t" "$token") || return 1
+	say "$out"
+	grep -q '^AVC count=[0-9]* rc=0 control=2$' <<<"$out"
+}
+# no_audit: why this host has no audit log to look at; nothing if it has one.
+no_audit() {
+	command -v ausearch >/dev/null && command -v auditctl >/dev/null || { echo "ausearch or auditctl is not installed"; return; }
+	grep -q '^pid [1-9]' <<<"$(auditctl -s 2>/dev/null)" || echo "auditd does not run"
+}
+
 r_case() {
 	G=$1
 	attempt "$2" 01 || return
@@ -162,24 +221,28 @@ r_case() {
 }
 
 r_cases() { python3 -B "$EVAL" table | awk '{print $1, $2}'; }
-r_step_names() { r_cases | awk '{s = ($1 == "G8" && $2 != "open") ? "(SKIP)" : ""; print $1 "-" $2 s}'; }
+r_step_names() { r_cases | awk '{s = ($1 == "G8" && $2 != "open") ? "(SKIP)" : ""; print $1 "-" $2 s} END {print "cleanup-pinned"; print "audit-control"}'; }
 
 r_steps() {
 	local g c
 	python3 - "$E/plan.json" "$RUN" <<'PY' || r_die plan "plan.json not written"
 import json, sys
-v = {'R8_RUN': 'nfs7-20000101-r1', 'R8_W9': 'passed', 'KERNEL': '5.14.0-1.el9.x86_64', 'PROFILE': 'p2', 'HOMELABFS_SHA256': '0' * 64, 'MSYNC_LIMIT_MS': 60000, 'OP_SLOWEST_MS': 500, 'G7_IMAGE': '0' * 64}
+v = {'R8_RUN': 'nfs7-20000101-r1', 'R8_W9': 'passed', 'KERNEL': '5.14.0-1.el9.x86_64', 'PROFILE': 'p2', 'HOMELABFS_COMMIT': '0' * 40, 'HOMELABFS_SHA256': '0' * 64, 'MSYNC_LIMIT_MS': 60000, 'OP_SLOWEST_MS': 500, 'G7_IMAGE': '0' * 64}
 json.dump({'run': sys.argv[2], 'placeholders': [{'name': k, 'value': x, 'from': 'rehearsal'} for k, x in v.items()]}, open(sys.argv[1], 'w'))
 PY
-	# attempt reads the clock through ROCKY; nothing else may use either host.
+	sha_of "$E/plan.json" >"$E/plan.sha256"
+	# Only the clock is read through ROCKY; its fourth word is the time limit.
 	# shellcheck disable=SC2034 # guestgate.sh's functions read them
-	ROCKY=(bash -c) F3=(false)
+	ROCKY=(timeout -k 5 60 bash -c) F3=(false)
 	while read -r g c <&3; do
 		case $g-$c in
 		G8-clean | G8-killed) say "SKIP $g-$c: internal/nodemount mounts HARD; run TestRealNFSMount instead" ;;
 		*) r_step "$g-$c" rehearsal r_case "$g" "$c" ;;
 		esac
 	done 3< <(r_cases)
+	r_step cleanup-pinned rehearsal r_pinned_cleanup
+	c=$(no_audit)
+	if [ -n "$c" ]; then say "SKIP audit-control: $c"; else r_step audit-control rehearsal r_audit_control; fi
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then r_main "$@"; fi

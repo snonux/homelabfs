@@ -11,21 +11,25 @@
 #   staged -- GATE_SHA MOUNT_SHA    the staged gate client and mount tool match
 #   workload --mnt a [--other b] -- NAME ARGS    in the namespace; the script
 #                                   that has the workload NAME
-#   workload-root -- NAME ARGS      the same on nodemount's mount (root ns)
+#   workload-root -- VOLUME NAME ARGS    the same on nodemount's mount (root ns)
 #   mount-context --mnt a           HARD, p2 and an SELinux context (G7)
 #   pods --mnt a -- IMAGE           G7's two pods, in the namespace
-#   nm -- ARGS                      guestgate-mount in Rocky's root namespaces
-#   nm-record -- STAGE              nodemount's durable record of that stage
+#   pods-rm                         removes this run's pods, never a running one
+#   nm -- VOLUME stage|umount ARGS  guestgate-mount in Rocky's root namespaces, at
+#                                   the volume's own target nm/VOLUME/mnt
+#   nm-record -- VOLUME STAGE       nodemount's durable record of that stage
 #   superblock -- SECONDS           waits until the kernel dropped the export
 #   below --mnt a -- before|after   the directory under the mount point
-#   facts | kernlog -- EPOCH | avc -- EPOCH      read-only
+#   facts | kernlog -- EPOCH        read-only
+#   audit-mark -- TOKEN             one record of our own into the audit log, by
+#                                   auditctl -m
+#   avc -- EPOCH TOKEN              a second one, then SELinux denials since EPOCH
 #
 # A dry run unless --apply, as nfs7-client.sh. Never umount -f or -l, never a
 # signal to a process of another run. Exit status as nfs7-client.sh.
 
 GATE_PY=$BASE/unset
 CONTEXT=system_u:object_r:container_file_t:s0
-NM=nm/mnt
 
 need_apply() {
 	[ "$APPLY" = 1 ] && return 0
@@ -38,6 +42,13 @@ pick_py() {
 	case $1 in acks | acks-check | names | names-check | fill | fill-check | ids | root-id | sqlite-paced | sqlite-check) PY=$GATE_PY ;; esac
 }
 
+# nm_target: EXTRA's first word is one of G8's two volumes. Each has its own mount
+# point: nodemount refuses a stage that is not newer than the last one there.
+nm_target() {
+	[[ ${EXTRA[0]-} =~ ^g8-(clean|killed)$ ]] || usage
+	TARGET=$RUNDIR/nm/${EXTRA[0]}/mnt
+}
+
 staged() {
 	local f=$RUNDIR/bin
 	[ ${#EXTRA[@]} = 2 ] || usage
@@ -48,10 +59,11 @@ staged() {
 }
 
 workload_root() {
-	[ ${#EXTRA[@]} -ge 1 ] || usage
-	need_apply "python3 $PY ${EXTRA[0]} --dir $RUNDIR/$NM ${EXTRA[*]:1}" || return 0
-	journal "intent workload ${EXTRA[0]} $NM"
-	python3 "$PY" "${EXTRA[0]}" --dir "$RUNDIR/$NM" "${EXTRA[@]:1}" 2>&1 | tee -a "$RUNDIR/client.log"
+	nm_target
+	[ ${#EXTRA[@]} -ge 2 ] || usage
+	need_apply "python3 $PY ${EXTRA[1]} --dir $TARGET ${EXTRA[*]:2}" || return 0
+	journal "intent workload ${EXTRA[1]} ${EXTRA[0]}"
+	python3 "$PY" "${EXTRA[1]}" --dir "$TARGET" "${EXTRA[@]:2}" 2>&1 | tee -a "$RUNDIR/client.log"
 }
 
 # mount_context: do_mount with one option more. mount_opts is replaced, so the
@@ -90,15 +102,18 @@ echo "POD $me DONE rounds=$n label=$(tr -d "\000" </proc/self/attr/current)"'
 pods() {
 	local image=${EXTRA[0]-} dir=$RUNDIR/mnt-$MNT p rc=0 pids=() pid
 	[[ $image =~ ^[0-9a-f]{64}$ && -n $MNT ]] || usage
-	need_apply "podman: pods hfs-gate-a and hfs-gate-b (no network, nothing pulled), image $image, $dir as /data" || return 0
+	need_apply "podman: pods hfs-gate-a and hfs-gate-b (no network, no pause image, nothing pulled), image $image, $dir as /data" || return 0
 	mounted "$dir" || refuse "$dir is not mounted"
 	in_ns podman image exists "$image" || refuse "image $image is not in Rocky's store; nothing is pulled"
-	for p in a b; do ! in_ns podman pod exists "hfs-gate-$p" || refuse "pod hfs-gate-$p is left from an earlier attempt; inspect it"; done
+	pods_rm
+	for p in a b; do ! podman pod exists "hfs-gate-$p" || refuse "pod hfs-gate-$p is there and is not this run's"; done
 	journal "intent pods"
-	for p in a b; do in_ns podman pod create --name "hfs-gate-$p" --network none >/dev/null || fail "pod create $p"; done
-	in_ns podman run --rm --pull never --pod hfs-gate-a -v "$dir:/data" "$image" sh -c "$POD_SH" sh a b 20 2>&1 &
+	# Without the infra container podman needs no pause image; the network option
+	# is then the container's.
+	for p in a b; do in_ns podman pod create --name "hfs-gate-$p" --infra=false --label "hfs-gate=$RUN" >/dev/null || fail "pod create $p"; done
+	in_ns podman run --rm --pull never --network none --pod hfs-gate-a -v "$dir:/data" "$image" sh -c "$POD_SH" sh a b 20 2>&1 &
 	pids+=("$!")
-	in_ns podman run --rm --pull never --pod hfs-gate-b -v "$dir:/data" "$image" sh -c "$POD_SH" sh b a 20 2>&1 &
+	in_ns podman run --rm --pull never --network none --pod hfs-gate-b -v "$dir:/data" "$image" sh -c "$POD_SH" sh b a 20 2>&1 &
 	pids+=("$!")
 	for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
 	for p in a b; do in_ns podman pod rm "hfs-gate-$p" >/dev/null || rc=1; done
@@ -106,22 +121,41 @@ pods() {
 	return "$rc"
 }
 
-nm() {
-	need_apply "guestgate-mount ${EXTRA[*]} in Rocky's root mount namespace" || return 0
-	(umask 077 && mkdir -p "$RUNDIR/nm/state" "$RUNDIR/$NM")
-	journal "intent nm ${EXTRA[*]}"
-	local rc=0
-	"$RUNDIR/bin/guestgate-mount" "${EXTRA[0]}" --state "$RUNDIR/nm/state" --target "$RUNDIR/$NM" "${EXTRA[@]:1}" || rc=$?
-	journal "result nm ${EXTRA[0]} rc=$rc"
+# pods_rm: hfs-gate-a and hfs-gate-b, if their label names this run. Never with
+# force: podman refuses a pod with a container that runs. In Rocky's own
+# namespaces, so it also works without the holder.
+pods_rm() {
+	local p run rc=0
+	need_apply "podman pod rm hfs-gate-a and hfs-gate-b, if they are of $RUN" || return 0
+	command -v podman >/dev/null || return 0
+	for p in hfs-gate-a hfs-gate-b; do
+		podman pod exists "$p" || { [ $? = 1 ] && continue; rc=1; continue; }
+		run=$(podman pod inspect --format '{{index .Labels "hfs-gate"}}' "$p") || run=unread
+		[ "$run" = "$RUN" ] || { say "pod $p is kept: it is not of this run ($run)"; continue; }
+		journal "intent pod rm $p"
+		podman pod rm "$p" >/dev/null || { say "pod $p could not be removed"; rc=1; }
+	done
 	return "$rc"
 }
 
+nm() {
+	local rc=0
+	nm_target
+	need_apply "guestgate-mount ${EXTRA[*]:1} at $TARGET in Rocky's root mount namespace" || return 0
+	(umask 077 && mkdir -p "$RUNDIR/nm/state" "$TARGET")
+	journal "intent nm ${EXTRA[*]}"
+	"$RUNDIR/bin/guestgate-mount" "${EXTRA[1]}" --state "$RUNDIR/nm/state" --target "$TARGET" --volume "${EXTRA[0]}" "${EXTRA[@]:2}" || rc=$?
+	journal "result nm ${EXTRA[*]:0:2} rc=$rc"
+	return "$rc"
+}
+
+# nm_record: internal/nodemount names a record by its target and its stage.
 nm_record() {
-	local f
-	[[ ${EXTRA[0]-} =~ ^[0-9]{1,3}$ ]] || usage
-	f=$(compgen -G "$RUNDIR/nm/state/*-s${EXTRA[0]}-g0.json") || fail "no record of stage ${EXTRA[0]}"
-	[ "$(wc -l <<<"$f")" = 1 ] || fail "more than one record of stage ${EXTRA[0]}"
-	cat "$f"
+	local key
+	nm_target
+	[[ ${EXTRA[1]-} =~ ^[0-9]{1,3}$ ]] || usage
+	key=$(printf '%s' "$TARGET" | sha256sum | cut -c1-32)
+	cat "$RUNDIR/nm/state/$key-s${EXTRA[1]}-g0.json" || fail "no record of ${EXTRA[0]}, stage ${EXTRA[1]}"
 }
 
 # superblock SECONDS: the row of 172.31.254.1 (hex ac1ffe01) is gone from
@@ -202,25 +236,54 @@ kernlog() {
 	echo "KERNLOG END rc=$rc"
 }
 
-# avc: SELinux denials of containers since EPOCH. ausearch exits 1 without a match.
+token_ok() { [[ ${1-} =~ ^[A-Za-z0-9-]{8,80}$ ]] || usage; }
+
+audit_mark() {
+	token_ok "${EXTRA[0]-}"
+	need_apply "auditctl -m ${EXTRA[0]}-begin (one user record in the audit log)" || return 0
+	auditctl -m "${EXTRA[0]}-begin"
+}
+
+# audit_find TYPE: records of TYPE since EPOCH. This shell's stdin is no terminal,
+# and ausearch then reads events from stdin and not the log, finds nothing and
+# says so: hence --input-logs, and nothing on stdin.
+audit_find() {
+	LC_ALL=C ausearch --input-logs -m "$1" -ts "$(LC_ALL=C date -d "@${EXTRA[0]}" +%x)" "$(LC_ALL=C date -d "@${EXTRA[0]}" +%X)" </dev/null 2>&1
+}
+
+# avc: SELinux denials of containers since EPOCH, and the positive control: how
+# many of our own two records (audit-mark's and one of now) the same search
+# finds. ausearch exits 1 without a match.
 avc() {
-	local out rc=0 n
+	local out rc=0 n i m control=0
 	since_ok
-	out=$(LC_ALL=C ausearch -m AVC -ts "$(LC_ALL=C date -d "@${EXTRA[0]}" +%x)" "$(LC_ALL=C date -d "@${EXTRA[0]}" +%X)" 2>&1) || rc=$?
+	token_ok "${EXTRA[1]-}"
+	need_apply "auditctl -m ${EXTRA[1]}-end; ausearch for it and for AVC since ${EXTRA[0]}" || return 0
+	auditctl -m "${EXTRA[1]}-end" || true
+	for i in 1 2 3 4 5; do # auditd writes a moment later
+		control=0
+		out=$(audit_find USER) || true
+		for m in begin end; do ! grep -qF -- "${EXTRA[1]}-$m " <<<"$out" || control=$((control + 1)); done
+		[ "$control" != 2 ] && [ "$i" != 5 ] || break
+		sleep 1
+	done
+	out=$(audit_find AVC) || rc=$?
 	if [ "$rc" = 1 ] && grep -q '<no matches>' <<<"$out"; then rc=0; fi
 	n=$(grep -c 'denied.*scontext=[^ ]*:container_t:' <<<"$out") || true
 	[ "$n" = 0 ] || grep 'denied.*:container_t:' <<<"$out"
-	say "AVC count=$n rc=$rc"
+	say "AVC count=$n rc=$rc control=$control"
 }
 
 gate_main() {
 	parse "$@"
 	GATE_PY=$RUNDIR/bin/guestgate-client.py
-	pick_py "${EXTRA[0]-}"
+	if [ "$ACTION" = workload-root ]; then pick_py "${EXTRA[1]-}"; else pick_py "${EXTRA[0]-}"; fi
 	case $ACTION in
 	staged | nm | superblock | below | facts | kernlog | avc | pods | workload) "$ACTION" ;;
 	workload-root) workload_root ;;
 	nm-record) nm_record ;;
+	pods-rm) pods_rm ;;
+	audit-mark) audit_mark ;;
 	mount-context) mount_context ;;
 	*) usage ;;
 	esac

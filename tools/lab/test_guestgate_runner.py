@@ -1,11 +1,11 @@
 """Tests of guestgate.sh and its two remote parts (task tb5). No host.
 
-The driver runs as a command, with a fake `ssh` on PATH that plays f3 and
-Rocky: it keeps the daemon's lifetime, the mounts and the faults of the test
-in a directory and answers with the evidence of guestgate_fixtures.py. The
-real nfs7-window.sh, the real evaluator and the real joined scripts (parsed,
-not run) are used. guestgate-f3.sh runs for real behind nfs7-serve.sh in the
-rig of test_nfs7_tools.py.
+The driver runs as a command, with guestgate_hosts.py as `ssh` on PATH, which
+plays f3 and Rocky: its head says what is real there (f3's tcsh, the pin, the
+mount table, nodemount, the audit and pod actions) and what is played from
+guestgate_fixtures.py. The real nfs7-window.sh and evaluator are used.
+guestgate-f3.sh runs for real behind nfs7-serve.sh in the rig of
+test_nfs7_tools.py.
 
 The five faults of REVIEW-7b5 are tests here: two drivers, a stop although
 nothing may be stopped (there is no such step), a hung ssh, one failed call,
@@ -14,6 +14,9 @@ and a lost terminal.
     python3 -B -m unittest discover -s tools/lab -p 'test_guestgate_runner.py' -v
 """
 from pathlib import Path
+import atexit
+import functools
+import hashlib
 import json
 import os
 import re
@@ -29,145 +32,29 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import guestgate_eval as ev  # noqa: E402
 import guestgate_fixtures as fx  # noqa: E402
+import guestgate_hosts as hosts  # noqa: E402
 import test_nfs7_tools as nfs7  # noqa: E402
 
 RUN = fx.RUN
 SCRIPT = HERE / 'guestgate.sh'
 
-SSH = r'''#!/usr/bin/env python3
-import hashlib, json, os, re, subprocess, sys, time
-from pathlib import Path
-sys.path.insert(0, os.environ['HERE'])
-import guestgate_eval as ev, guestgate_fixtures as fx
-T = Path(os.environ['T'])
-host = 'rocky' if 'root@rocky.lan' in sys.argv else 'f3'
-command = sys.argv[-1]
-data = sys.stdin.buffer.read() if not os.isatty(0) else b''
-m = re.search(r'(?:bash|/bin/sh) -s(?: -- (.*))?$', command)
-words = (m[1] or '').split() if m else []
-action = words[0] if words else ''
-name = words[words.index('--name') + 1] if '--name' in words else ''
-extra = words[words.index('--') + 1:] if '--' in words else []
-with open(T / 'calls', 'a') as f:
-    f.write('%s %s\n' % (host, ' '.join(words) if words else ('SNAPSHOT' if m else command)))
-if m and data:
-    shell, seen = 'bash' if host == 'rocky' else 'sh', T / ('parsed-' + hashlib.sha256(data).hexdigest())
-    if not seen.exists():
-        p = subprocess.run([shell, '-n'], input=data, capture_output=True)
-        if p.returncode:
-            (T / 'bad-script').write_bytes(p.stderr)
-        seen.touch()
-def get(n, d=''):
-    return (T / n).read_text() if (T / n).exists() else d
-def put(n, v):
-    (T / n).write_text(str(v))
-def out(s, rc=0):
-    sys.stdout.write(s if s.endswith('\n') or not s else s + '\n')
-    sys.stdout.flush()
-    sys.exit(rc)
-# A fault of the test: "WORD COUNT KIND" lines; COUNT calls of that action fail.
-faults = [l.split() for l in get('faults').splitlines()]
-for i, (word, count, kind) in enumerate(faults):
-    if word == (action or ('SNAPSHOT' if m else command.split()[0])) and int(count) > 0:
-        faults[i][1] = str(int(count) - 1)
-        put('faults', '\n'.join(' '.join(x) for x in faults))
-        if kind == 'hang':
-            time.sleep(600)
-        out('', 255)
-life = int(get('life', '0'))
-if name:
-    put('volume', name)
-vol = get('volume')
-g, _, case = vol.partition('-')
-case = re.sub(r'-\d\d$', '', case)
-files = fx.files_of(g.upper(), case) if g else {}
-if host == 'f3':
-    if not action:
-        if m:
-            out(get('f3.txt'))
-        if 'PINNED' in command:
-            out('yes' if get('marker') else 'no')
-        out('')
-    if action == 'status':
-        up = get('up') == '1'
-        out('LIFETIME life-%d MODE %s\nALIVE %s PID 7\nRSS 300000\nSWAP 0\nNFSSTATUS {"calls": %d, "jukebox_replies": 0, "dropped_replies": 0}'.replace('300000', get('rss', '300000')) % (
-            life, get('mode', 'run'), 'yes' if up else 'no', int(time.time() * 10) if not get('silent') else 5))
-    if action == 'start':
-        put('life', life + 1); put('up', '1'); put('mode', 'run')
-        out(fx.READY.replace('67108864', '16777216') if vol.startswith('g4-journal') else fx.READY)
-    if action == 'stop':
-        was = get('up'); put('up', '0')
-        if '--restart' in words:
-            put('life', life + 1); put('up', '1')
-            out(fx.RESTARTED)
-        out('exit status 0\n')
-    if action == 'kill9':
-        out('KILLED pid=4711 life=%d status=137\n' % life)
-    if action == 'fail':
-        put('failed', '1')
-    if action == 'hung':
-        put('up', '1'); put('mode', 'refuse-all')
-    out('')
-mounts = set(get('mounts').split())
-if not action:
-    out(str(int(time.time())) if command.startswith('date') else '')
-if action == 'pin-check':
-    out('', 3 if mounts else 0)
-if action in ('mount', 'mount-context'):
-    put('mounts', ' '.join(mounts | {words[words.index('--mnt') + 1]}))
-    out('PASS mount')
-if action == 'umount':
-    x = words[words.index('--mnt') + 1]
-    if x not in mounts:
-        out('not mounted')
-    if get('busy'):
-        out('FAIL umount /x: still mounted', 3)
-    put('mounts', ' '.join(mounts - {x}))
-    out('PASS umount /var/tmp/x/mnt-%s (first try)' % x)
-if action in ('workload', 'workload-root', 'pods'):
-    wl = 'pods' if action == 'pods' else extra[0]
-    file = {'acks-check': 'check', 'names-check': 'fresh', 'fill-check': 'check', 'sqlite-paced': 'sqlite', 'sqlite-check': 'check'}.get(wl, wl)
-    if wl == 'root-id':
-        out('RESULT ' + json.dumps({'workload': 'root-id', 'ok': True, 'operations': 0, 'inode': 77}))
-    put('workload', file)
-    lines = files[file + '.out'].splitlines(True)
-    if get('lost') and file == 'check':
-        lines = [l for l in lines if 'HAVE sync 0 ' not in l]
-        lines[-1] = lines[-1].replace('"records": 60', '"records": 59')
-    planned = ev.PLANNED.get((g.upper(), case)) and file in ('acks', 'sqlite')
-    for n, line in enumerate(lines):
-        if planned and n == min(20, len(lines) - 2):
-            sys.stdout.flush()
-            for _ in range(400):
-                if get('life') != str(life) or get('failed') or get('up') == '0':
-                    break
-                time.sleep(0.02)
-        if get('slow'):
-            sys.stdout.flush(); time.sleep(0.2)
-        sys.stdout.write(line)
-    (T / 'failed').unlink(missing_ok=True)
-    out('')
-if action == 'mountstats':
-    out(files.get(get('workload') + '.mountstats', fx.mountstats()))
-if action == 'facts':
-    out(json.dumps(fx.FACTS))
-if action == 'kernlog':
-    out('KERNLOG BEGIN\nKERNLOG END rc=0')
-if action == 'superblock':
-    out('NFSFS GONE after 1 s')
-if action == 'avc':
-    out('AVC count=0 rc=0')
-if action == 'below':
-    out(next((l for l in files['below.txt'].splitlines() if l.startswith('BELOW ' + extra[0])), ''))
-if action == 'nm':
-    if extra[0] == 'stage' and '--file-id' not in extra:
-        out('', 1)
-    put('mounts', ' '.join(mounts | {'n'} if extra[0] == 'stage' else mounts - {'n'}))
-    out('{"ok": true}')
-if action == 'nm-record':
-    out(json.dumps(fx.record(case)))
-out('')
-'''
+TCSH = os.environ.get('HFS_TCSH') or shutil.which('tcsh')
+NO_TCSH = 'NO TCSH HERE: f3\'s login shell was not used (install tcsh, or set HFS_TCSH)'
+if not TCSH:
+    print('\n*** %s ***' % NO_TCSH, file=sys.stderr)
+
+
+@functools.cache
+def rig():
+    """internal/nodemount's test binary: the real Manager on its fake guest."""
+    go = shutil.which('go') or '/usr/local/go/bin/go'
+    if not Path(go).exists():
+        raise unittest.SkipTest('NO GO HERE: G8 was not tested with the real nodemount')
+    d = tempfile.mkdtemp(prefix='guestgate-rig-')
+    atexit.register(shutil.rmtree, d, True)
+    subprocess.run([go, 'test', '-c', '-o', d + '/nodemount.test', './internal/nodemount'], cwd=HERE.parent.parent, check=True)
+    return d + '/nodemount.test'
+
 
 F3_TXT = '''== vm list
 NAME       DATASTORE  LOADER     CPU  MEMORY  VNC             AUTO     STATE
@@ -196,23 +83,27 @@ net.inet.ip.forwarding: 0
 
 
 class Driver(unittest.TestCase):
+    RIG = False  # the class needs nodemount
+
     def setUp(self):
         self.t = Path(tempfile.mkdtemp(prefix='guestgate-'))
         self.addCleanup(shutil.rmtree, self.t, True)
         self.addCleanup(self.reap)
         self.e = self.t / 'e'
-        (self.t / 'bin').mkdir()
-        for name, text in (('ssh', SSH), ('sleep', '#!/bin/sh\nexec /bin/sleep 0.05\n')):
-            (self.t / 'bin' / name).write_text(text)
-            (self.t / 'bin' / name).chmod(0o755)
+        hosts.install(self.t, rig() if self.RIG else None)
+        self.marker = self.t / 'f3/var/tmp/hfs-nfs7-PINNED'
         (self.t / 'f3.txt').write_text(F3_TXT)
         for name in ('homelabfs', 'mount'):
-            (self.t / name).write_text(name)
+            self.binary(name)
         values = dict(fx.VALUES, HOMELABFS_SHA256=nfs7.sha(self.t / 'homelabfs'))
         self.list = self.t / 'list.json'
         self.list.write_text(json.dumps({'placeholders': [{'name': k, 'value': v, 'from': 'test'} for k, v in values.items()]}))
-        self.env = dict(os.environ, T=str(self.t), HERE=str(HERE), PATH='%s:%s' % (self.t / 'bin', os.environ['PATH']), HFS_NFS7_POLL='1',
+        self.env = dict(os.environ, T=str(self.t), F3_SHELL=TCSH or '', PATH='%s:%s' % (self.t / 'bin', os.environ['PATH']), HFS_NFS7_POLL='1',
                         PYTHONPYCACHEPREFIX=str(self.t / 'pyc'), GUESTGATE_LOCK=str(self.t / 'lock'), GUESTGATE_PLACEHOLDERS=str(self.list), GUESTGATE_RETRY_S='1')
+
+    def binary(self, name, commit=fx.VALUES['HOMELABFS_COMMIT'], modified='false'):
+        """The build information as go writes it into a binary."""
+        (self.t / name).write_text('%s\nbuild\tGOARCH=amd64\nbuild\tvcs.revision=%s\nbuild\tvcs.modified=%s\n' % (name, commit, modified))
 
     def reap(self):
         """No driver outlives its test."""
@@ -233,6 +124,13 @@ class Driver(unittest.TestCase):
     def do(self, action, *args, timeout=240, **env):
         return subprocess.run(self.argv(action, *args), text=True, capture_output=True, timeout=timeout, env=dict(self.env, **env), stdin=subprocess.DEVNULL)
 
+    def start(self, *args):
+        p = subprocess.Popen(self.argv(*args), env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             text=True, start_new_session=True)
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(p.wait)
+        return p
+
     def plan(self):
         p = self.do('plan', '--bin', str(self.t / 'homelabfs'), '--mount-bin', str(self.t / 'mount'))
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -242,6 +140,11 @@ class Driver(unittest.TestCase):
         p = self.do('prepare', '--apply')
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         (self.t / 'calls').unlink()
+
+    def smoke(self):
+        """G1 has passed: the condition for every other gate."""
+        for n in range(1, ev.TABLE['G1'][0][1] + 1):
+            fx.attempt(self.e, 'G1', 'mount', n)
 
     def calls(self):
         p = self.t / 'calls'
@@ -266,6 +169,8 @@ class Gates(Driver):
         """One real attempt of every case; the earlier ones are good evidence
         put there, because counting is the evaluator's and is tested there."""
         self.prepared()
+        if 'G1' not in gates:
+            self.smoke()
         for gate in gates:
             for case, runs, _ in ev.TABLE[gate]:
                 for n in range(1, runs):
@@ -285,18 +190,141 @@ class Gates(Driver):
         self.passes('G3', 'G4')
         self.assertEqual(len([c for c in self.calls() if c.startswith('f3 kill9')]), 1)
 
-    def test_g8(self):
-        self.passes('G8')
+    def test_g9_g10(self):
+        self.passes('G9', 'G10')
+
+    def test_cleanup_after_gates_that_passed(self):
+        """B8: the volumes of passed attempts are gone; that is no failure."""
+        self.passes('G1', 'G2')
+        self.assertFalse(list((self.t / 'f3' / hosts.RUNDIR).glob('g*')))
+        for _ in range(2):
+            p = self.do('cleanup', '--apply')
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn('RESULT PASS cleanup', p.stdout)
+
+    def test_an_action_that_came_after_the_workload_is_no_test(self):
+        """B6, the reviewer's probe: one status call hangs, the writer ends in
+        the meantime, and only then the daemon is killed."""
+        self.prepared()
+        self.smoke()
+        for n in range(1, 5):
+            fx.attempt(self.e, 'G3', 'kill', n)
+        self.tell('faults', 'status 1 hang')
+        p = self.do('run', '--gate', 'G3', '--apply', GUESTGATE_LOOK_S='14')
+        self.assertIn('VERDICT G3 kill-05 INCONCLUSIVE', p.stdout, p.stderr)
+        self.assertIn('both are needed', p.stdout)
+        self.assertIn('VERDICT G3 kill-06 PASS', p.stdout)
+
+    def test_a_lost_start_after_the_kill_is_repeated(self):
+        self.prepared()
+        self.smoke()
+        for n in range(1, 5):
+            fx.attempt(self.e, 'G3', 'kill', n)
+        self.tell('faults', 'start-again 1 fail')
+        p = self.do('run', '--gate', 'G3', '--apply')
+        self.assertIn('VERDICT G3 kill-05 INCONCLUSIVE', p.stdout, p.stderr)
+        self.assertIn('no daemon while mounted', p.stdout)
+        self.assertEqual(p.returncode, 0, p.stdout)
+
+    def test_g7_without_its_positive_control(self):
+        """B5: an audit log that does not get our own record shows nothing."""
+        self.prepared()
+        self.smoke()
+        self.tell('no-audit', '1')
+        p = self.do('run', '--gate', 'G7', '--apply')
+        self.assertEqual(p.returncode, 4, p.stdout + p.stderr)
+        self.assertIn('positive control', p.stdout)
+
+    def test_g7_a_denial_in_the_log(self):
+        self.prepared()
+        self.smoke()
+        with open(self.t / 'audit.log', 'a') as f:
+            f.write('type=AVC msg=audit(%d.123:100): avc:  denied  { read } for  pid=5 comm="cat" name="x" scontext=system_u:system_r:container_t:s0:c1,c2 '
+                    'tcontext=system_u:object_r:nfs_t:s0 tclass=file permissive=0\n' % (time.time() + 300))
+        p = self.do('run', '--gate', 'G7', '--apply')
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn('1 SELinux denials', p.stdout)
+
+
+class Nodemount(Driver):
+    """G8 clean and killed with the real nodemount Manager."""
+    RIG = True
+
+    def good(self, **have):
+        """Good evidence of every attempt of G8, or only of so many of a case."""
+        self.prepared()
+        self.smoke()
+        for case, runs, _ in ev.TABLE['G8']:
+            for n in range(1, have.get(case, runs) + 1):
+                fx.attempt(self.e, 'G8', case, n)
+
+    def test_clean_then_killed(self):
+        """B3: killed starts again with attempt 01 after clean ended with 20."""
+        self.good(open=2, clean=19, killed=0)
+        run = subprocess.Popen(self.argv('run', '--gate', 'G8', '--apply'), env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        self.addCleanup(run.wait)
+        log = lambda: (self.e / 'guestgate.log').read_text()
+        self.wait_for(lambda: 'VERDICT G8 killed-02' in log() or run.poll() is not None, 200)
+        self.do('stop')
+        run.wait(120)
+        for name in ('open-03', 'clean-20', 'killed-01', 'killed-02'):
+            self.assertIn('VERDICT G8 %s PASS' % name, log())
+        self.assertFalse((self.t / 'bad-script').exists())
+        self.assertNotIn('PINNED', log())
+
+    def test_a_stage_that_never_began_does_not_pin(self):
+        """B4: nodemount answers no-record to the umount; Rocky has no mount."""
+        self.good(clean=19)
+        self.tell('faults', 'nm 1 fail')
+        p = self.do('run', '--gate', 'G8', '--apply')
+        self.assertIn('VERDICT G8 clean-20 INCONCLUSIVE', p.stdout, p.stderr)
+        self.assertIn('no-record', (self.e / 'G8/clean-20/nm.txt').read_text())
+        self.assertIn('VERDICT G8 clean-21 PASS', p.stdout)
+        self.assertEqual(p.returncode, 0, p.stdout)
+        self.assertFalse(self.marker.exists() or (self.e / 'PINNED.md').exists())
         for v in ('g8-clean', 'g8-killed'):
             self.assertTrue([c for c in self.calls() if c.startswith('f3 cleanup') and v in c])
 
-    def test_g9_g10(self):
-        self.passes('G9', 'G10')
+    def test_a_killed_driver_and_a_umount_by_hand(self):
+        """The run sheet: a plain umount, then run goes on with a newer stage."""
+        self.good(clean=18, killed=20)
+        table = lambda: json.loads((self.t / 'guest.json').read_text()).get('Table')
+        self.start('run', '--gate', 'G8', '--apply')
+        self.wait_for(lambda: (self.t / 'guest.json').exists() and table(), 60)
+        self.reap()
+        self.wait_for(lambda: self.do('run', '--gate', 'G8', '--apply').returncode == 4, 60)
+        j = json.loads((self.t / 'guest.json').read_text())
+        self.assertEqual([e['Target'][-15:] for e in j['Table']], ['nm/g8-clean/mnt'])
+        self.tell('guest.json', json.dumps(dict(j, Table=[])))
+        self.tell('faults', 'nm 1 fail')  # its record is not closed: no repeat is used up
+        p = self.do('run', '--gate', 'G8', '--apply')
+        self.assertEqual(p.returncode, 4, p.stdout)
+        self.assertFalse((self.e / 'G8/clean-20').exists())
+        p = self.do('run', '--gate', 'G8', '--apply')
+        self.assertIn('clean-19 was cut off', p.stdout)
+        self.assertIn('VERDICT G8 clean-20 PASS', p.stdout, p.stderr)
+        self.assertIn('VERDICT G8 clean-21 PASS', p.stdout)
+
+    def test_a_mount_that_stays_pins(self):
+        self.good(clean=19)
+        self.tell('nm-busy', '1')
+        p = self.do('run', '--gate', 'G8', '--apply')
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertTrue(self.marker.exists())
+        self.assertEqual(self.do('cleanup', '--apply').returncode, 3)
+        self.assertFalse([c for c in self.calls() if c.startswith('f3 stop') and 'g8-clean' in c and '--restart' not in c])
+        # The person of the run sheet has unmounted it.
+        j = json.loads((self.t / 'guest.json').read_text())
+        self.assertEqual([e['Target'][-15:] for e in j['Table']], ['nm/g8-clean/mnt'])
+        self.tell('guest.json', json.dumps(dict(j, Table=[])))
+        self.assertEqual(self.do('cleanup', '--apply').returncode, 0)
+        self.assertFalse(self.marker.exists())
 
 
 class Order(Driver):
     def test_the_server_stops_only_after_the_mounts_are_gone(self):
         self.prepared()
+        self.smoke()
         self.do('run', '--gate', 'G3', '--apply')
         mounted = False
         for c in self.calls():
@@ -325,8 +353,25 @@ class Order(Driver):
             self.assertEqual((p.returncode, 'never stops or starts a VM' in p.stderr), (2, True), fn + p.stdout + p.stderr)
         self.assertEqual(self.calls(), [])
 
+    def test_no_gate_before_the_smoke_case(self):
+        """A binary that the window did not run: G1 first, and only a pass."""
+        self.prepared()
+        for n in (1, 2):
+            fx.attempt(self.e, 'G1', 'mount', n)
+        for gate in ('G2', 'G10'):
+            p = self.do('run', '--gate', gate, '--apply')
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+            self.assertIn('G1', p.stdout)
+        self.assertEqual(self.calls(), [])
+        (self.e / 'G1/mount-02/umount.txt').write_text('FAIL umount\n')
+        fx.seal(self.e / 'G1/mount-02')
+        p = self.do('run', '--gate', 'all', '--apply')
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertFalse((self.e / 'G2').exists())
+
     def test_a_failed_attempt_is_final_and_its_volume_stays(self):
         self.prepared()
+        self.smoke()
         self.tell('lost', '1')
         p = self.do('run', '--gate', 'G3', '--apply')
         self.assertEqual(p.returncode, 1, p.stdout)
@@ -363,8 +408,23 @@ class Admission(Driver):
 
     def test_a_pin_marker(self):
         self.prepared()
-        self.tell('marker', '1')
+        self.marker.write_text('PINNED run %s since 2027-01-01T00:00:00Z\n' % RUN)
         self.refused('x', 'x', 'mount from the server is left')
+
+    def test_a_mount_table_that_cannot_be_read(self):
+        self.prepared()
+        self.tell('unread', '1')
+        self.refused('x', 'x', 'mount from the server is left')
+        self.assertEqual(self.do('cleanup', '--apply').returncode, 3)
+
+    @unittest.skipUnless(TCSH, NO_TCSH)
+    def test_every_line_for_f3_in_its_login_shell(self):
+        """B1: check, admission, prepare, a gate and cleanup through tcsh."""
+        self.plan()
+        for args in (('check',), ('prepare', '--apply'), ('run', '--gate', 'G1', '--apply'), ('check',), ('cleanup', '--apply')):
+            p = self.do(*args)
+            self.assertEqual(p.returncode, 0, args[0] + p.stdout + p.stderr)
+            self.assertNotRegex(p.stdout + p.stderr, 'Expression Syntax|Command not found|Ambiguous|Undefined variable')
 
 
 class Plan(Driver):
@@ -385,11 +445,25 @@ class Plan(Driver):
         p = subprocess.run(self.argv('plan', '--bin', str(self.t / 'homelabfs'), '--mount-bin', str(self.t / 'mount')), env=env, capture_output=True, text=True)
         self.assertEqual(p.returncode, 2, p.stdout)
 
-    def test_another_binary_than_the_windows(self):
-        self.tell('homelabfs', 'another')
+    def test_another_build_or_another_commit(self):
+        def refused(name, why, **build):
+            shutil.rmtree(self.e, True)
+            self.binary(name, **build)
+            p = self.do('plan', '--bin', str(self.t / 'homelabfs'), '--mount-bin', str(self.t / 'mount'))
+            self.assertEqual(p.returncode, 2, p.stdout)
+            self.assertIn(why, p.stderr)
+            self.binary(name)
+        refused('homelabfs', 'HOMELABFS_SHA256', commit='1' * 40)
+        for build in ({'commit': '1' * 40}, {'modified': 'true'}):
+            refused('mount', 'HOMELABFS_COMMIT', **build)
+        # The hash fits, but the build carries no commit (-buildvcs=false).
+        self.tell('homelabfs', 'no build information')
+        j = json.loads(self.list.read_text())
+        next(e for e in j['placeholders'] if e['name'] == 'HOMELABFS_SHA256')['value'] = nfs7.sha(self.t / 'homelabfs')
+        self.list.write_text(json.dumps(j))
         p = self.do('plan', '--bin', str(self.t / 'homelabfs'), '--mount-bin', str(self.t / 'mount'))
         self.assertEqual(p.returncode, 2)
-        self.assertIn('HOMELABFS_SHA256', p.stderr)
+        self.assertIn('HOMELABFS_COMMIT', p.stderr)
 
     def test_a_changed_plan_or_binary(self):
         self.plan()
@@ -416,13 +490,6 @@ class Plan(Driver):
 
 class Review7b5(Driver):
     """The five faults, one test each or more."""
-
-    def start(self, *args):
-        p = subprocess.Popen(self.argv(*args), env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             text=True, start_new_session=True)
-        self.addCleanup(p.stdout.close)
-        self.addCleanup(p.wait)
-        return p
 
     def running(self):
         self.wait_for(lambda: any(c.startswith('rocky workload') for c in self.calls()))
@@ -485,6 +552,7 @@ D=$E/$STEP; mkdir -p "$D"; wl fill 4 3 a '' -- fill --kind journal; echo "why=$W
 
     def test_4_one_failed_read_is_read_again_and_three_end_it(self):
         self.prepared()
+        self.smoke()
         self.tell('faults', 'SNAPSHOT 2 fail\npin-check 1 fail\nfacts 2 fail')
         p = self.do('run', '--gate', 'G2', '--apply')
         self.assertEqual(p.returncode, 0, p.stdout)
@@ -495,6 +563,7 @@ D=$E/$STEP; mkdir -p "$D"; wl fill 4 3 a '' -- fill --kind journal; echo "why=$W
 
     def test_4_a_failed_changing_call_is_not_repeated(self):
         self.prepared()
+        self.smoke()
         self.tell('faults', 'start 1 fail')
         p = self.do('run', '--gate', 'G2', '--apply')
         self.assertIn('VERDICT G2 ids-01 INCONCLUSIVE', p.stdout)
@@ -506,6 +575,7 @@ D=$E/$STEP; mkdir -p "$D"; wl fill 4 3 a '' -- fill --kind journal; echo "why=$W
             with self.subTest(sig=sig):
                 self.setUp()
                 self.prepared()
+                self.smoke()
                 self.tell('slow', '1')
                 view = self.start('run', '--gate', 'G2', '--apply')
                 self.running()
@@ -517,6 +587,7 @@ D=$E/$STEP; mkdir -p "$D"; wl fill 4 3 a '' -- fill --kind journal; echo "why=$W
 
     def test_5_a_broken_pipe(self):
         self.prepared()
+        self.smoke()
         self.tell('slow', '1')
         p = subprocess.run(['bash', '-c', '"$@" | head -n 1', '-', *self.argv('run', '--gate', 'G2', '--apply')], env=self.env, capture_output=True, text=True, timeout=120)
         self.assertEqual(p.returncode, 0)
@@ -535,6 +606,7 @@ D=$E/$STEP; mkdir -p "$D"; wl fill 4 3 a '' -- fill --kind journal; echo "why=$W
 
     def test_sigterm_to_the_driver_is_a_stop(self):
         self.prepared()
+        self.smoke()
         self.tell('slow', '1')
         run = self.start('run', '--gate', 'G2', '--apply')
         self.running()
@@ -545,6 +617,7 @@ D=$E/$STEP; mkdir -p "$D"; wl fill 4 3 a '' -- fill --kind journal; echo "why=$W
 
     def test_a_killed_driver_leaves_an_open_attempt_that_never_passes(self):
         self.prepared()
+        self.smoke()
         self.tell('slow', '1')
         self.start('run', '--gate', 'G2', '--apply')
         self.running()
@@ -555,7 +628,12 @@ D=$E/$STEP; mkdir -p "$D"; wl fill 4 3 a '' -- fill --kind journal; echo "why=$W
         self.wait_for(lambda: self.do('run', '--gate', 'G2', '--apply').returncode == 4, 60)
         self.assertEqual(self.do('cleanup', '--apply').returncode, 3)
         self.tell('mounts', '')
-        self.assertEqual(self.do('run', '--gate', 'G2', '--apply').returncode, 0)
+        # Its daemon still runs: the next run stops that one, and no other.
+        self.assertEqual((self.t / 'up').read_text(), '1')
+        self.marker.unlink()  # cleanup above found the mount and wrote it
+        p = self.do('run', '--gate', 'G2', '--apply')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('ids-01 was cut off', p.stdout)
         self.assertIn('ids-01', json.dumps(json.loads(subprocess.run([sys.executable, '-B', str(HERE / 'guestgate_eval.py'), 'evaluate', str(self.e), '--gate', 'G2', '--json'],
                                                                      capture_output=True, text=True).stdout)))
 
@@ -572,12 +650,41 @@ class Pinned(Driver):
         self.assertFalse([c for c in calls if c.startswith('f3 stop') or 'rollback' in c])
         self.assertEqual(self.do('cleanup', '--apply').returncode, 3)
         self.assertFalse([c for c in self.calls() if c.startswith('f3 stop') or 'rollback' in c])
-        # The mount ended by itself: cleanup goes through, and can run again.
+        # B2: the mount ended by itself; the marker that the attempt left on f3 is
+        # not a mount. Cleanup goes through, and can run again.
+        self.assertTrue(self.marker.exists())
         (self.t / 'busy').unlink()
         self.tell('mounts', '')
+        self.tell('unread', '1')
+        self.assertEqual(self.do('cleanup', '--apply').returncode, 3)
+        (self.t / 'unread').unlink()
         for _ in range(2):
             p = self.do('cleanup', '--apply')
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_the_marker_of_another_run_stays(self):
+        self.prepared()
+        self.marker.write_text('PINNED run nfs7-20261223-r8 since 2026-12-23T00:00:00Z\n')
+        p = self.do('cleanup', '--apply')
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn('another run', p.stdout)
+        self.assertTrue(self.marker.exists())
+        self.assertFalse([c for c in self.calls() if ' rollback ' in c])
+
+    def test_cleanup_removes_only_this_runs_pods(self):
+        self.prepared()
+        self.tell('pods', 'hfs-gate-a %s\nhfs-gate-b other\nweb x\n' % RUN)
+        self.assertEqual(self.do('cleanup', '--apply').returncode, 0)
+        self.assertEqual((self.t / 'pods').read_text(), 'hfs-gate-b other\nweb x\n')
+        order = [c.split()[1] for c in self.calls() if re.match('rocky (pods-rm|ns-down)', c)]
+        self.assertEqual(order, ['pods-rm', 'ns-down'])
+
+    def test_a_pod_that_still_runs_stays_and_shows(self):
+        self.prepared()
+        self.tell('pods', 'hfs-gate-a %s\n' % RUN)
+        self.tell('pod-busy', '1')
+        self.assertEqual(self.do('cleanup', '--apply').returncode, 1)
+        self.assertNotRegex((self.t / 'podman.log').read_text(), ' (-f|--force)\\b')
 
     def test_a_failed_prepare_is_undone(self):
         self.plan()
@@ -625,6 +732,10 @@ class Kill(nfs7.Serve):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertRegex(p.stdout, r'(?m)^KILLED pid=\d+ life=1 status=137$')
         self.assertEqual(list(control.iterdir()), [])
+        # The dead-man takes the same lock for a moment at every tick.
+        end = time.time() + 10
+        while (self.vol / 'lock').exists() and time.time() < end:
+            time.sleep(0.02)
         self.assertFalse((self.vol / 'lock').exists())
         (self.r.fake / 'port').unlink()  # the kernel closes a killed process's socket
         p = self.gate('start', '--name', 'w6', '--apply')
@@ -639,6 +750,16 @@ class Kill(nfs7.Serve):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(json.loads((self.rundir / 'w7/config.json').read_text())['nfs_logical_bytes'], ev.JOURNAL_LOGICAL)
         self.assertEqual(self.gate('volume-init', '--name', 'w8').returncode, 2)
+
+    def test_stop_of_a_volume_that_was_removed(self):
+        """B8: nothing to stop. Every other stop is nfs7-serve.sh's own."""
+        p = self.gate('stop', '--name', 'w6', '--pin', 'clear', '--apply')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse(self.vol.exists())
+        self.assertNotEqual(self.gate('stop', '--name', 'w6', '--pin', 'held', '--restart', '--apply').returncode, 0)
+        self.init()
+        self.start()
+        self.assertEqual(self.gate('stop', '--name', 'w6', '--pin', 'clear', '--apply').returncode, 0)
 
     def test_refusals(self):
         self.init()
@@ -689,7 +810,7 @@ class RockyPart(unittest.TestCase):
     def do(self, *args):
         action, *rest = args
         return subprocess.run(['bash', '-s', '--', action, '--run', RUN, *rest], input=self.text, text=True, capture_output=True,
-                              env=dict(os.environ, PATH='%s:%s' % (self.t / 'bin', os.environ['PATH'])))
+                              env=dict(os.environ, T=str(self.t), PATH='%s:%s' % (self.t / 'bin', os.environ['PATH'])))
 
     def test_superblock(self):
         v = self.t / 'proc/fs/nfsfs/volumes'
@@ -716,21 +837,39 @@ class RockyPart(unittest.TestCase):
         self.assertEqual(self.do('kernlog', '--', 'yesterday').returncode, 2)
 
     def test_audit_log(self):
-        self.fake('ausearch', 'echo "<no matches>" >&2; exit 1\n')
-        self.assertEqual(self.do('avc', '--', '1798797600').stdout, 'AVC count=0 rc=0\n')
+        """ausearch as version 3.1.2 behaves, and a record of our own as the
+        positive control, written with auditctl -m, never into the file."""
+        (self.t / 'audit.log').write_text('')
+        self.fake('sleep', '')
+        for name, text in (('ausearch', hosts.AUSEARCH), ('auditctl', hosts.AUDITCTL)):
+            (self.t / 'bin' / name).write_text(text)
+            (self.t / 'bin' / name).chmod(0o755)
+        since, token = str(int(time.time()) - 5), 'hfs-gate-x-G7-pods-01'
+        look = lambda: self.do('avc', '--apply', '--', since, token)
+        self.assertEqual(look().stdout, 'AVC count=0 rc=0 control=1\n')  # no record from the start
+        self.assertEqual(self.do('audit-mark', '--apply', '--', token).returncode, 0)
+        self.assertEqual(look().stdout, 'AVC count=0 rc=0 control=2\n')
+        with open(self.t / 'audit.log', 'a') as f:
+            for who in ('container_t:s0:c1,c2', 'sshd_t:s0'):
+                f.write('type=AVC msg=audit(%d.123:100): avc:  denied  { read } for  pid=5 comm="cat" scontext=system_u:system_r:%s tcontext=x tclass=file\n' % (time.time(), who))
+        self.assertRegex(look().stdout, r'(?m)^AVC count=1 rc=0 control=2$')
+        (self.t / 'no-audit').touch()
+        self.assertRegex(self.do('avc', '--apply', '--', since, 'hfs-gate-other').stdout, r'(?m)^AVC count=1 rc=0 control=0$')
         self.fake('ausearch', 'echo "Error opening config file" >&2; exit 1\n')
-        self.assertEqual(self.do('avc', '--', '1798797600').stdout, 'AVC count=0 rc=1\n')
-        self.fake('ausearch', 'echo "type=AVC avc: denied { read } scontext=system_u:system_r:container_t:s0:c1,c2 tcontext=x"; '
-                              'echo "type=AVC avc: denied { read } scontext=system_u:system_r:sshd_t:s0 tcontext=x"\n')
-        self.assertRegex(self.do('avc', '--', '1798797600').stdout, r'(?m)^AVC count=1 rc=0$')
+        self.assertEqual(look().stdout, 'AVC count=0 rc=1 control=0\n')
+        self.assertEqual(self.do('avc', '--apply', '--', since).returncode, 2)
 
     def test_record(self):
         state = self.t / 'var/tmp' / ('hfs-nfs7-' + RUN) / 'nm/state'
         state.mkdir(parents=True)
-        self.assertEqual(self.do('nm-record', '--', '3').returncode, 1)
-        (state / 'g8-clean-s3-g0.json').write_text('{"x": 1}')
-        (state / 'g8-clean-s13-g0.json').write_text('{"x": 2}')
-        self.assertEqual(self.do('nm-record', '--', '3').stdout, '{"x": 1}')
+        self.assertEqual(self.do('nm-record', '--', 'g8-clean', '3').returncode, 1)
+        for i, (case, stage) in enumerate((('clean', 3), ('clean', 13), ('killed', 3))):
+            target = state.parent / ('g8-%s/mnt' % case)
+            name = '%s-s%d-g0.json' % (hashlib.sha256(str(target).encode()).hexdigest()[:32], stage)  # as internal/nodemount
+            (state / name).write_text('{"x": %d}' % i)
+        self.assertEqual(self.do('nm-record', '--', 'g8-clean', '3').stdout, '{"x": 0}')
+        self.assertEqual(self.do('nm-record', '--', 'g8-killed', '3').stdout, '{"x": 2}')
+        self.assertEqual(self.do('nm-record', '--', '../x', '3').returncode, 2)
 
     def test_below_twice(self):
         """A second attempt finds the marker of the first; other files stop it."""
@@ -774,7 +913,7 @@ class RockyPart(unittest.TestCase):
             self.assertRegex(out, r'PROGRESS pods-%s 3 round ok \d+\n(tr: .*\n)?POD %s DONE rounds=3 label=' % (me, me))
 
     def test_dry_runs_and_usage(self):
-        for args in (('nm', '--', 'umount', '--stage', '1'), ('staged', '--', 'a', 'b'), ('pods', '--mnt', 'a', '--', 'c' * 64), ('below', '--mnt', 'a', '--', 'before')):
+        for args in (('nm', '--', 'g8-clean', 'umount', '--stage', '1'), ('pods-rm',), ('audit-mark', '--', 'hfs-gate-x'), ('staged', '--', 'a', 'b'), ('pods', '--mnt', 'a', '--', 'c' * 64), ('below', '--mnt', 'a', '--', 'before')):
             p = self.do(*args)
             self.assertEqual((p.returncode, p.stdout[:2]), (0, '+ '), p.stdout + p.stderr)
         for args in (('pods', '--mnt', 'a', '--', 'alpine'), ('unknown',), ('superblock', '--', 'x')):

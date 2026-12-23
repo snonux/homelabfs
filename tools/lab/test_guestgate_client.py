@@ -11,6 +11,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -52,6 +53,13 @@ class Local(unittest.TestCase):
         d = fx.attempt(self.root, gate, case, 1)
         for name, text in files.items():
             (d / (name + '.out')).write_text(text)
+            times = [(float(b), float(e)) for b, e in re.findall(r'^AT \d+ (\S+) (\S+)$', text, re.M)]
+            if times and ev.PLANNED.get((gate, case)):
+                # The planned action in the middle of the real log, or after it.
+                first, last = (times[-1][1], times[-1][1] + 0.001) if gate == 'G10' else (times[len(times) // 2 - 1][1], times[len(times) // 2][0])
+                frame = json.loads((d / 'attempt.json').read_text())
+                frame['planned'].update({'from': first, 'to': last})
+                (d / 'attempt.json').write_text(json.dumps(frame))
         fx.seal(d)
         return ev.judge(self.root, gate, d.name, fx.VALUES, fx.RUN)
 
@@ -191,6 +199,7 @@ class Sqlite(Local):
         rc2, check = self.run_gate('sqlite-check')
         self.assertEqual((rc, rc2), (0, 0), wrote[-300:] + check)
         self.assertPass(self.judged('G9', 'between', sqlite=wrote, check=check, fresh=check))
+        self.assertPass(self.judged('G9', 'during', sqlite=wrote, check=check, fresh=check))  # with the times
 
     def test_the_pause_is_between_transactions(self):
         with mock.patch.object(gc.time, 'sleep') as sleep:

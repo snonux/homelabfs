@@ -63,6 +63,10 @@ class Case(unittest.TestCase):
     def wait_edit(self, case, **fields):
         return self.edit('G8', case, 'record.json', json.dumps(fx.record(case, **fields)))
 
+    def moved(self, gate, case, **planned):
+        """The same attempt with the planned action at another time."""
+        return self.json_edit(gate, case, 'attempt.json', planned=dict(fx.planned(gate, case), **planned))
+
     def assertVerdict(self, a, want, text=''):
         self.assertEqual(a.verdict(), want, a.as_dict())
         self.assertRegex(' | '.join(a.fails if want == ev.FAIL else a.gaps), text or '^')
@@ -344,9 +348,12 @@ class G1toG7(Case):
         self.assertVerdict(self.result_edit('G6', 'locks', 'locks.out', conflicts={'flock': True}), ev.INCONCLUSIVE, 'both kinds')
 
     def test_g7(self):
-        self.assertVerdict(self.edit('G7', 'pods', 'avc.txt', 'AVC count=2 rc=0\n'), ev.FAIL, '2 SELinux')
+        self.assertVerdict(self.edit('G7', 'pods', 'avc.txt', 'AVC count=2 rc=0 control=2\n'), ev.FAIL, '2 SELinux')
         for name, change, want, text in (
-                ('avc.txt', 'AVC count=0 rc=1\n', ev.INCONCLUSIVE, 'audit'),
+                ('avc.txt', 'AVC count=0 rc=1 control=2\n', ev.INCONCLUSIVE, 'audit'),
+                ('avc.txt', 'AVC count=0 rc=0\n', ev.INCONCLUSIVE, 'audit'),
+                ('avc.txt', 'AVC count=0 rc=0 control=0\n', ev.INCONCLUSIVE, 'positive control'),
+                ('avc.txt', 'AVC count=0 rc=0 control=1\n', ev.INCONCLUSIVE, 'positive control'),
                 ('pods.out', lambda t: t.replace('container_t', 'spc_t'), ev.INCONCLUSIVE, 'not confined'),
                 ('pods.out', lambda t: t.replace('c30,c39', 'c10,c19'), ev.INCONCLUSIVE, 'same SELinux label'),
                 ('pods.out', lambda t: t + 'POD b FAIL round 3: Permission denied\n', ev.FAIL, 'Permission denied'),
@@ -396,6 +403,11 @@ class G8Umounts(Case):
                 self.fresh()
                 self.assertVerdict(self.wait_edit('killed', **fields), ev.INCONCLUSIVE, text)
 
+    def test_a_record_of_another_attempt(self):
+        for change in ({'id': {'volume': 'g8-clean', 'view': 'gate', 'stage': 1}}, {'id': {'volume': 'g8-killed', 'view': 'gate', 'stage': 2}}, {'id': None}):
+            self.fresh()
+            self.assertVerdict(self.json_edit('G8', 'killed', 'record.json', **change), ev.INCONCLUSIVE, 'another attempt')
+
     def test_no_wait_or_two(self):
         for waits in ([], fx.record('killed')['waits'] * 2, None):
             self.fresh()
@@ -434,6 +446,71 @@ class G9G10(Case):
     def test_g10_refuse_all_by_the_watchdog_is_planned_only_when_stopped(self):
         self.assertVerdict(self.json_edit('G10', 'stopped', 'attempt.json', acted={'acks': 'nodaemon'}), ev.PASS)
         self.assertVerdict(self.json_edit('G10', 'revoked', 'attempt.json', acted={'acks': 'nodaemon'}), ev.FAIL, 'watchdog')
+
+
+class BothSides(Case):
+    """B6: acknowledged operations before and after the planned action, by
+    Rocky's clock."""
+    RESTARTS = (('G3', 'kill', 'acks'), ('G8', 'open', 'acks'), ('G9', 'during', 'sqlite'), ('G9', 'killed', 'sqlite'))
+
+    def test_an_action_after_or_before_the_whole_workload_tested_nothing(self):
+        for gate, case, _ in self.RESTARTS:
+            for first in (fx.START + 900, fx.START - 9):
+                with self.subTest(gate=gate, case=case, first=first):
+                    a = self.moved(gate, case, **{'from': first, 'to': first + 1})
+                    self.assertVerdict(a, ev.INCONCLUSIVE, 'both are needed')
+
+    def test_an_operation_that_only_ended_after_the_action_is_not_one_after_it(self):
+        self.assertVerdict(self.moved('G8', 'open', **{'from': fx.START + 8.6, 'to': fx.START + 19.2}), ev.INCONCLUSIVE, 'both are needed')
+
+    def test_times_that_were_not_read(self):
+        for gate, case, name in self.RESTARTS + (('G10', 'revoked', 'acks'), ('G10', 'stopped', 'acks')):
+            for planned in ({'from': None}, {'to': None}, {'from': fx.START + 9, 'to': fx.START + 8}, {'to': 'x'}):
+                with self.subTest(gate=gate, case=case, planned=planned):
+                    self.assertVerdict(self.moved(gate, case, **planned), ev.INCONCLUSIVE, 'clock')
+            for change in (lambda t: t.replace(fx.at(3) + '\n', ''), lambda t: t.replace(fx.at(3), fx.at(4)), lambda t: re.sub('(?m)^AT .*\n', '', t),
+                           lambda t: t.replace('AT 3 %d.000' % (fx.START + 3), 'AT 3 %d.900' % (fx.START + 3))):
+                with self.subTest(gate=gate, case=case, name=name):
+                    self.assertVerdict(self.edit(gate, case, name + '.out', change), ev.INCONCLUSIVE, 'times')
+
+    def test_g10_a_write_that_began_after_the_authority_ended(self):
+        for case in ('revoked', 'stopped'):
+            a = self.moved('G10', case, **{'from': fx.START + 5.6, 'to': fx.START + 5.9})
+            self.assertVerdict(a, ev.FAIL, '6 writes that began after')
+
+    def test_g10_the_times_of_the_loss_and_of_the_first_error(self):
+        a = self.edit('G10', 'revoked', 'attempt.json', lambda t: t)
+        self.assertVerdict(a, ev.PASS)
+        self.assertEqual((a.facts['last_acknowledged'], a.facts['first_error']), (fx.START + 11.5, fx.START + 13.1))
+        self.assertVerdict(self.moved('G10', 'revoked', **{'from': fx.START - 5, 'to': fx.START - 4}), ev.FAIL, 'began after')
+        for error_at in (KeyError, None, fx.START + 3):
+            self.assertVerdict(self.result_edit('G10', 'stopped', 'acks.out', error_at=error_at), ev.INCONCLUSIVE, 'error')
+        # The writer had ended by itself before the authority was gone.
+        self.assertVerdict(self.result_edit('G10', 'stopped', 'acks.out', error_at=fx.START + 12.0), ev.INCONCLUSIVE, 'before the authority')
+
+
+class LostAnswer(Case):
+    """One call to the new lifetime is lost: the rest is the driver's doing."""
+
+    def test_it_is_inconclusive_with_all_that_it_causes(self):
+        for gate, case, name in (('G3', 'kill', 'acks'), ('G9', 'killed', 'sqlite')):
+            for acted, want in (('lost', ev.INCONCLUSIVE), ('nodaemon', ev.FAIL)):
+                with self.subTest(gate=gate, acted=acted):
+                    self.result_edit(gate, case, name + '.out', ok=False, error='EIO', errors=['EIO'], planned=90)
+                    d = self.root / gate / (case + '-01')
+                    j = json.loads((d / 'attempt.json').read_text())
+                    j.update(acted={name: acted}, rc=1)
+                    (d / 'attempt.json').write_text(json.dumps(j))
+                    (d / 'kill.txt').write_text(fx.KILLED.splitlines(True)[0])
+                    fx.seal(d)
+                    self.assertVerdict(self.judge(d), want, 'lost' if acted == 'lost' else 'watchdog')
+
+    def test_a_umount_without_a_new_lifetime_is_not_judged(self):
+        d = fx.attempt(self.root, 'G8', 'killed', 1)
+        (d / 'kill.txt').write_text(fx.KILLED.splitlines(True)[0])
+        (d / 'record.json').write_text(json.dumps(fx.record('killed', attempts=15, done_ns=0, gone_ns=0, gave_up_ns=15 * 10**9, outcome='busy', overrun=True)))
+        fx.seal(d)
+        self.assertVerdict(self.judge(d), ev.INCONCLUSIVE, 'ready lifetimes')
 
 
 class ReadBack(Case):
@@ -521,6 +598,65 @@ class Counting(Case):
             fx.attempt(self.root, 'G1', 'mount', n)
         self.assertEqual((self.gate('G1')['verdict'], self.next('G1')), (ev.INCONCLUSIVE, 'DONE INCONCLUSIVE'))
 
+    # B7: the journal and the attempt directories, one to one.
+
+    def lines(self, change):
+        p = self.root / 'journal'
+        p.write_text(''.join(change(p.read_text().splitlines(True))))
+
+    def three(self):
+        for n in (1, 2, 3):
+            fx.attempt(self.root, 'G1', 'mount', n)
+        self.assertEqual(self.gate('G1')['verdict'], ev.PASS)
+
+    def not_one_to_one(self):
+        self.assertEqual((self.gate('G1')['verdict'], self.next('G1')), (ev.INCONCLUSIVE, 'DONE INCONCLUSIVE'))
+        self.assertIn('journal', json.dumps(self.gate('G1')))
+
+    def test_an_attempt_that_was_removed_and_done_again(self):
+        """The reviewer's probe: a bad attempt 01 is dropped, a new 01 made."""
+        self.three()
+        self.lines(lambda l: l[:2] + l)
+        self.not_one_to_one()
+
+    def test_the_last_attempt_was_removed(self):
+        self.three()
+        fx.journal(self.root, 'G1', 'mount-04', 1)
+        self.not_one_to_one()
+
+    def test_an_attempt_that_the_journal_does_not_have(self):
+        self.three()
+        self.lines(lambda l: l[2:])
+        self.not_one_to_one()
+        (self.root / 'journal').unlink()
+        self.not_one_to_one()
+
+    def test_the_end_of_a_passed_attempt_is_in_the_journal_once(self):
+        self.three()
+        good = (self.root / 'journal').read_text()
+        for change in (lambda l: l[:-1], lambda l: l + l[-1:], lambda l: l[:-1] + [l[-1].replace('rc=0', 'rc=1')], lambda l: l[:-1] + [l[-1].replace(' rc=0', '')]):
+            (self.root / 'journal').write_text(good)
+            self.lines(change)
+            self.not_one_to_one()
+
+    def test_a_failure_stays_one_whatever_the_journal_says(self):
+        self.bad(1, lambda t: t.replace('"ok": true', '"ok": false'))
+        (self.root / 'journal').unlink()
+        self.assertEqual(self.gate('G1')['verdict'], ev.FAIL)
+
+    def test_a_name_that_only_looks_like_an_attempt(self):
+        self.three()
+        (self.root / 'G1' / 'mount-4').mkdir()
+        self.assertEqual(self.gate('G1')['verdict'], ev.INCONCLUSIVE)
+
+    def test_the_plan_that_was_reviewed(self):
+        self.three()
+        for change in (lambda p: p.write_text('0' * 64 + '\n'), lambda p: p.unlink()):
+            change(self.root / 'plan.sha256')
+            out = io.StringIO()
+            self.assertEqual(ev.main(['evaluate', str(self.root)], out), 3)
+            self.assertIn('plan.sha256', out.getvalue())
+
     def test_an_unknown_entry_shows(self):
         for n in (1, 2, 3):
             fx.attempt(self.root, 'G1', 'mount', n)
@@ -547,7 +683,7 @@ class Placeholders(Case):
             self.assertIn('PLACEHOLDER %s is not set' % name, out.getvalue())
 
     def test_each_one_unset_missing_or_wrong_stops(self):
-        wrong = {'R8_RUN': 'r8', 'R8_W9': 'failed', 'KERNEL': '6.1.190-1.el9.elrepo.x86_64', 'PROFILE': 'p1', 'HOMELABFS_SHA256': 'ab', 'MSYNC_LIMIT_MS': 60001,
+        wrong = {'R8_RUN': 'r8', 'R8_W9': 'failed', 'KERNEL': '6.1.190-1.el9.elrepo.x86_64', 'PROFILE': 'p1', 'HOMELABFS_COMMIT': '9c9c9c9', 'HOMELABFS_SHA256': 'ab', 'MSYNC_LIMIT_MS': 60001,
                  'OP_SLOWEST_MS': True, 'G7_IMAGE': 'docker.io/library/x:latest'}
         good = [{'name': k, 'value': v} for k, v in fx.VALUES.items()]
         self.assertEqual(ev.check_placeholders(good), ([], fx.VALUES))

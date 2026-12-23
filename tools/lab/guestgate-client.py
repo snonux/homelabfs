@@ -11,6 +11,8 @@ Extra lines:
   ACK KIND I SHA     record I was written and the call that makes it durable
                      (O_SYNC write, or fsync) returned success
   HAVE KIND I SHA    record I as read back with O_DIRECT
+  AT I BEGIN END     Rocky's clock (seconds) around acknowledged operation I: a
+                     record, or a transaction of sqlite-paced
 """
 import argparse
 import errno
@@ -38,6 +40,11 @@ KINDS = ('sync', 'fsync')
 
 def errname(e):
     return errno.errorcode.get(e.errno, str(e.errno))
+
+
+def at(run, i, begin):
+    run.out.write('AT %d %.3f %.3f\n' % (i, begin, time.time()))
+    run.out.flush()
 
 
 # --- G3, G8, G10: acknowledged records -------------------------------------------------
@@ -95,22 +102,23 @@ def w_acks(run, a):
     """Records in turn with O_SYNC and with write plus fsync, both files open
     all the time. With --until-error the error is the expected end, and the
     dead mount is probed."""
-    fds, errors, acked, slowest, seen = {}, [], 0, 0.0, {}
+    fds, errors, acked, slowest, seen, error_at = {}, [], 0, 0.0, {}, None
     try:
         for kind, flags in (('sync', os.O_SYNC), ('fsync', 0)):
             path = os.path.join(a.dir, acks_name(a, kind))
             fds[kind] = run.op('create', os.open, path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | flags, 0o600, mutation=True)[0]
         for i in range(a.count):
-            kind, data = KINDS[i % 2], record(i)
+            kind, data, begin = KINDS[i % 2], record(i), time.time()
             _, ms = run.op('write', os.pwrite, fds[kind], data, i // 2 * RECORD, mutation=True)
             if kind == 'fsync':
                 ms += run.op('fsync', os.fsync, fds[kind])[1]
             slowest, acked = max(slowest, ms), acked + 1
             run.out.write('ACK %s %d %s\n' % (kind, i, base.sha(data)))
-            run.out.flush()
+            at(run, i, begin)
             time.sleep(a.interval)
     except OSError as e:
         errors.append(errname(e))
+        error_at = round(time.time(), 3)
         if a.until_error and fds:
             seen = probes(a, fds['sync'])
     for fd in fds.values():
@@ -120,7 +128,7 @@ def w_acks(run, a):
             if not a.until_error:
                 errors.append('close: ' + errname(e))
     ok = errors == ['EIO'] if a.until_error else not errors
-    more = {'probes': seen} if a.until_error else {}
+    more = {'probes': seen, 'error_at': error_at} if a.until_error else {}
     return run.finish(ok, acked=acked, planned=a.count, errors=errors, slowest_ms=round(slowest, 1), **more)
 
 
@@ -377,7 +385,9 @@ def w_sqlite_paced(run, a):
     plain = base.sqlite_tx
 
     def paced(db, tx):
+        begin = time.time()
         plain(db, tx)
+        at(run, tx, begin)
         time.sleep(a.interval)
     base.sqlite_tx = paced
     try:
