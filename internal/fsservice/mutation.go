@@ -2,6 +2,7 @@ package fsservice
 
 import (
 	"context"
+	"maps"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -41,22 +42,29 @@ func (s *Service) mutate(ctx context.Context, cred fsapi.Cred, c fsapi.Command, 
 			return s.openExisting(ctx, cred, c, p, *entry.Target)
 		}
 	}
-	var reserved fsapi.UUID
+	// issued is the command's operation. A refusal before the first append
+	// gives back its reservation file, if it is a creation (task vb5), and
+	// then its ID (task 2c5); both do nothing once the service is blocked.
+	var issued fsapi.UUID
+	refused := func() {
+		s.released(ctx, issued, false)
+		s.unused(issued)
+	}
 	config := planningConfig{root: s.config.Storage.Root, storageLimits: s.config.Storage.Limits, logicalBytes: s.config.Limits.LogicalBytes, identities: func(ctx context.Context, creation bool) (fsapi.UUID, fsapi.ObjectID, error) {
 		op, err := s.newUUID()
 		if err != nil {
 			return op, fsapi.ObjectID{}, err
 		}
+		issued = op
 		if !creation {
 			return op, fsapi.ObjectID{}, nil
 		}
-		reserved = op
 		id, err := s.reserve(ctx, op)
 		return op, id, err
 	}}
 	prepared, err := prepareMutation(ctx, cred, c, p, config)
 	if err != nil {
-		s.released(ctx, reserved, false)
+		refused()
 		return fsapi.Result{}, err
 	}
 	result, id := prepared.Result, prepared.Object
@@ -64,11 +72,19 @@ func (s *Service) mutate(ctx context.Context, cred fsapi.Cred, c fsapi.Command, 
 		result.Position = s.selection.Through.Position
 		return result, nil
 	}
-	if err = s.protectTier(ctx, mutationTier(c, p), prepared.Operation, *prepared.Mutation); err != nil {
-		s.released(ctx, reserved, false)
+	later, orphans, err := s.laterFrames(prepared.Operation, p)
+	if err != nil {
+		// Only a command that takes a last name is known to get here, so no
+		// test holds that a creation gives its file back too.
+		refused()
 		return result, err
 	}
-	s.released(ctx, reserved, true)
+	if err = s.protectTier(ctx, mutationTier(c, p), prepared.Operation, later, *prepared.Mutation); err != nil {
+		refused()
+		return result, err
+	}
+	s.released(ctx, issued, true)
+	maps.Copy(s.orphans, orphans)
 
 	if c.Operation == fsapi.Create || c.Operation == fsapi.Mkdir || c.Operation == fsapi.SymlinkOp {
 		var flags *fsapi.OpenFlags

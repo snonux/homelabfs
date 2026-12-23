@@ -285,9 +285,15 @@ func (s *Server) learnName(ctx context.Context, cred fsapi.Cred, k nameKey) (fsa
 	if id, ok := s.refs.named(k); ok || !s.refs.nameless() {
 		return id, ok
 	}
-	res, err := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Lookup, Parent: k.dir, Name: k.name})
+	res, referenced, err := s.lookupName(ctx, cred, k.dir, k.name)
 	if err != nil || res.Attr == nil {
 		return fsapi.ObjectID{}, false
+	}
+	if !referenced {
+		// No room for a reference (task 2c5), so no name to keep. The ID is
+		// extra caution, which no test holds: it lets the caller drop a
+		// cached handle of the object at once and not after IdleRelease.
+		return res.Attr.Object, true
 	}
 	if s.keepRef(ctx, cred, res.Attr.Object, k.dir, k.name) != nil {
 		return fsapi.ObjectID{}, false
