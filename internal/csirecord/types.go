@@ -67,6 +67,13 @@ var (
 	ErrClaimOlder = errors.New("csirecord: claim is older than the stage")
 	// ErrNoClaim means the claim key was never provisioned. It is not a free claim.
 	ErrNoClaim = errors.New("csirecord: claim is not provisioned")
+	// ErrRefused comes with ErrClaimMismatch if the stage has the mark Refused.
+	ErrRefused = errors.New("csirecord: stage is marked as never served again")
+	// ErrNotRefused means that a stage without that mark was to be ended as refused.
+	ErrNotRefused = errors.New("csirecord: stage is not marked as refused")
+	// ErrClaimNamed means that the claim names the refused stage again, so that ending
+	// the stage would free a claim another host may rely on.
+	ErrClaimNamed = errors.New("csirecord: claim names the refused stage")
 )
 
 const (
@@ -176,12 +183,16 @@ const (
 
 // Stage is the one current stage of a volume on this worker (D7).
 type Stage struct {
-	Volume       ID
-	View         string
-	Boot         ID
-	Generation   uint64
-	State        State
-	End          End
+	Volume     ID
+	View       string
+	Boot       ID
+	Generation uint64
+	State      State
+	End        End
+	// Refused is the mark of refuse.go. It is written only if set, so a file without a
+	// marked stage has the bytes it always had, and a program that does not know the mark
+	// refuses a file with one as not canonical.
+	Refused      bool `json:",omitempty"`
 	Authority    Authority
 	Publications []Publication
 }

@@ -127,20 +127,21 @@ func (b *Backend) readopt(ctx context.Context) error {
 		return &csihostapi.Error{Code: csihostapi.CodeUnavailable, Reason: "export-not-closed"}
 	}
 	b.next(false)
-	if _, staged := b.current(); !staged {
+	cur, staged := b.current()
+	if !staged {
 		return nil
 	}
-	if b.gotIO() {
+	if b.refused(cur) {
 		// Not even a claim that names the stage again brings it back: another worker
 		// may have written since. So the claim is not read (review 1 of yb5, B1, B2).
-		b.c.Gate.set(nfsfront.ClaimRefused)
-		return fmt.Errorf("%w: the stage got IO and is not served again by this daemon; a restart serves it if the claim names it: check every other host first", csirecord.ErrClaimMismatch)
+		err := fmt.Errorf("%w: %w: stage %d got IO because of its claim and is never served again; once the guest has unmounted, homelabfs nfs-csi-end-refused ends it", csirecord.ErrClaimMismatch, csirecord.ErrRefused, cur.Generation)
+		return errors.Join(err, b.withhold(ctx, cur, nfsfront.ClaimRefused))
 	}
 	installed, _, _, _ := b.view()
 	err := b.c.Records.Readopt(ctx, b.c.Volume, installed)
 	if err != nil {
-		state, _ := b.withheld(err)
-		b.c.Gate.set(state)
+		state, _ := claimState(err)
+		err = errors.Join(err, b.withhold(ctx, cur, state))
 	}
 	return err
 }

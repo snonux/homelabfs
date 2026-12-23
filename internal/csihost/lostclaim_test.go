@@ -178,9 +178,11 @@ func TestFirstPublishReadsTheClaim(t *testing.T) {
 		t.Fatal(n, "publications recorded without the claim")
 	}
 	h.claims.ClaimStore = h.memory
-	h.look() // not served again in this lifetime
-	h.start()
+	h.look() // not served again
+
+	h = newHost(t)
 	h.mustSettle()
+	s = h.mustStage(boot1)
 	epoch := h.status().Authority.Epoch
 	if _, err := h.Publish(t.Context(), h.publish(boot1, s)); err != nil || published() != 1 || h.status().Authority.Epoch != epoch {
 		t.Fatal("a first Publish:", err, published(), h.status().Authority.Epoch, epoch)

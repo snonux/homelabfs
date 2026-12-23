@@ -11,7 +11,8 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// A stage that got IO is never served again in this lifetime (review 1 of yb5, B1, B2).
+// A stage that got IO is never served again (review 1 of yb5, B1, B2). Later lifetimes:
+// durable_test.go.
 
 // refusedOnce is a host whose stage got IO because another worker staged, and whose
 // claim store then went back to the copy that names its own stage.
@@ -67,8 +68,9 @@ func TestNotServedBesideTheOtherHolder(t *testing.T) {
 // a stage that got IO does not serve again, so that no doubt turns its pages into IO.
 func TestDoubtAfterIO(t *testing.T) {
 	for what, fault := range map[string]func(*testing.T, *host){"store": loseStore, "key": loseKey} {
-		// Another lifetime knows nothing of the IO: the claim serves, a doubt waits.
-		h, _, _ := refusedOnce(t)
+		h := newHost(t)
+		h.mustSettle()
+		h.mustStage(boot1)
 		h.start()
 		h.mustSettle()
 		h.want(what+": restarted", "", csihostapi.AnswerServing)

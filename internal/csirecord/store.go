@@ -213,6 +213,9 @@ func (s *Store) Readopt(ctx context.Context, volume ID, a Authority) error {
 	if a.Incarnation != s.incarnation || old.Incarnation == a.Incarnation && (a.Epoch < old.Epoch || a.Epoch == old.Epoch && a != old) {
 		return ErrStaleAuthority
 	}
+	if err := cur.servable(); err != nil {
+		return err
+	}
 	if cur.State == Staged || cur.State == Closing && cur.End != Abandoned {
 		if err := s.verify(ctx, *cur); err != nil {
 			return err
@@ -278,6 +281,9 @@ func (s *Store) Stage(ctx context.Context, r StageRequest, installed Authority) 
 			return 0, fmt.Errorf("%w: generation %d", ErrStaged, cur.Generation)
 		}
 		if err := s.adopted(*cur, r.Authority); err != nil {
+			return 0, err
+		}
+		if err := cur.servable(); err != nil {
 			return 0, err
 		}
 		if cur.State == Staged {
@@ -405,6 +411,11 @@ func (s *Store) end(ctx context.Context, r StageRef, a Authority, end End, revok
 			return fmt.Errorf("%w: %s", ErrEnding, cur.End)
 		}
 	}
+	return s.finish(ctx, cur, revoke, s.release)
+}
+
+// finish takes a Closing or Releasing stage to its end. release gives up its claim.
+func (s *Store) finish(ctx context.Context, cur *Stage, revoke func(context.Context) error, release func(context.Context, Stage) error) error {
 	if cur.State == Closing {
 		if err := revoke(ctx); err != nil {
 			return fmt.Errorf("revoke stage %d: %w", cur.Generation, err)
@@ -414,7 +425,7 @@ func (s *Store) end(ctx context.Context, r StageRef, a Authority, end End, revok
 			return err
 		}
 	}
-	if err := s.release(ctx, *cur); err != nil {
+	if err := release(ctx, *cur); err != nil {
 		return err
 	}
 	return s.remove(ctx, cur.Volume)
@@ -500,6 +511,9 @@ func (s *Store) Publish(ctx context.Context, r PublishRequest) (uint64, error) {
 	}
 	if cur.State != Staged {
 		return 0, fmt.Errorf("%w: %s", ErrNotStaged, cur.State)
+	}
+	if err := cur.servable(); err != nil {
+		return 0, err
 	}
 	for _, p := range cur.Publications {
 		if r.matches(p) {
