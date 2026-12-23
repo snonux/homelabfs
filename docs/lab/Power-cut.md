@@ -486,9 +486,12 @@ and so not for the whole** ([r3](results/20261223-power-cut-r3/verdict.txt),
   than one record. None of the 208 streams of smaller
   frames did, which is a small sample and not a property.
 - **Rebuilds:** 15 of the 130 starts after a cut gave up the kept store, and 5 `start` jobs did
-  so before their cut and were not cut. The harmless reason of section 4 fits all 20, but it
-  is **assumed, not shown**: damage to such a block can give the same words. No data is at
-  risk from it without Trim, since the journal holds everything.
+  so before their cut and were not cut. **All 20 were read out later and are the harmless
+  reason** ([table](results/20261223-power-cut-r4/rebuilds-read-out.tsv)): the snapshots taken
+  before the first open were copied with the guest's disk and opened by the `verify` of
+  a361c055, which gave the same words as then. 16 blocks stood at the checkpoint, 4 at a version
+  since it; none held anything else. Not shown: that no later version of those blocks had
+  been synced, since the writer of 2cebb90d did not record its syncs.
 - **`full` missed its aim.** In all 5 attempts, equal to the byte, the disk was full exactly
   between two frames, so no half frame was left. `judge` took the missing `frame_at` for 0.
   The writer's own undo returned an error each time, which the evidence does not hold.

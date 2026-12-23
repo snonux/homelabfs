@@ -48,8 +48,9 @@ nothing. No pattern, no `-R`, no `-f`.
   says of it now, how many of its rebuilds are not explained, and the rounds without
   `verify.json`, whose volumes nobody has read. `finish passed` says only that Rocky is back.
   **None of this refuses:** the operator decides. After a FAIL the volumes are the only copy of
-  what went wrong, and for r3 and r4 (2 and 18 rebuilds not explained) the only blocks that
-  could still be looked at.
+  what went wrong. It says 2 and 18 for r3 and r4, whose evidence has no block reports; they
+  were read out on 2026-12-23
+  ([table](results/20261223-power-cut-r4/rebuilds-read-out.tsv)).
 - **Once the guest runs, before `setup`:** `zfs list -r -t all` of every named dataset goes
   into `clean/OLDRUN.before`. Each must hold nothing but names below its own, and no clone
   elsewhere may depend on it. Then `zfs destroy -r` of each, and the list of what is left

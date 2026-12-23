@@ -1,0 +1,21 @@
+run	round	job	outcome	acknowledged	state	sequence	block	file	checkpoint	block_from	rewritten_by	found
+r3	02	left	ok	154	155	601	0	f000038	153	149	155	at the checkpoint
+r3	02	reuse	ok	156	156	607	0	f000037	155	129	156	at the checkpoint
+r4	02	reuse	ok	156	157	607	0	f000037	155	129	156	at the checkpoint
+r4	02	commit	ok	140	141	542	1	f000033	137	141	-	a version since the checkpoint
+r4	05	start	ok	156	157	593	0	f000043	155	138	157	at the checkpoint
+r4	06	left	ok	161	162	619	0	f000036	161	159	162	at the checkpoint
+r4	06	commit	ok	144	145	542	0	f000044	142	145	-	a version since the checkpoint
+r4	08	reuse	ok	165	165	639	0	f000036	164	160	165	at the checkpoint
+r4	09	reuse	ok	141	141	535	2	f000034	140	136	141	at the checkpoint
+r4	10	reuse	ok	151	152	581	0	f000039	151	127	152	at the checkpoint
+r4	11	left	ok	147	148	565	1	f000036	147	141	148	at the checkpoint
+r4	12	reuse	ok	236	236	906	0	f000048	234	235	236	a version since the checkpoint
+r4	13	left	ok	136	137	513	0	f000037	136	135	137	at the checkpoint
+r4	13	start	ok	241	242	929	0	f000048	240	233	242	at the checkpoint
+r4	14	commit	ok	138	139	551	0	f000032	137	139	-	a version since the checkpoint
+r4	15	left	ok	147	147	561	0	f000041	146	146	147	at the checkpoint
+r4	16	reuse	ok	246	247	921	0	f000065	245	245	246	at the checkpoint
+r4	19	reuse	ok	143	143	549	0	f000017	142	139	143	at the checkpoint
+r4	22	left	ok	165	166	625	0	f000038	165	156	166	at the checkpoint
+r4	23	reuse	ok	235	236	897	0	f000048	235	225	236	at the checkpoint
