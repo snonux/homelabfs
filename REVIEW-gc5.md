@@ -205,7 +205,7 @@ Results on the merged tree:
 - `go test -count=1` passes for:
   - `journal/...`, `fsservice`, `storage`;
   - `transactions`, `daemoncli`, `nfsfront/...`;
-  - `storage/storagecrash`: STORAGECRASH_RESULT.
+  - `storage/storagecrash` (549 s).
 
 2c5 adds the journal reserves (`admitJournal` refuses before the first
 append), which make the undo rarer, and `unused`, which does not overlap with
