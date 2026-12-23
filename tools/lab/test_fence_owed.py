@@ -112,6 +112,20 @@ class Found(Owed):  # W1
         self.assertTrue(self.owed_says(1).startswith('A DRIVER LIVES'))
 
 
+class LockThatCannotBeWritten(Owed):  # review round 6, Z1
+    def test_only_finish_goes_on(self):
+        """A full home disk must not keep Rocky down; every other step is still refused."""
+        self.owed()
+        self.plan(tr.NEW, 'new')
+        fw.write(self.t / 'bin/sync', '#!/bin/sh\ncase "$*" in *%s*) exit 1 ;; esac\nexec /usr/bin/sync "$@"\n' % LOCK)
+        self.assertIn('cannot write', self.ok(self.other(tr.NEW, 'new', 'facts'), 2))
+        out = self.ok(self.drive('finish', '--apply'), 1)
+        self.assertIn(fe.HEALTHY, out)
+        self.assertIn('STOP: the step has ended, but ~/%s cannot be written' % LOCK, out)
+        self.assertIn('start rocky', self.calls())
+        self.assertIn('finish passed', self.read('e/state'))
+
+
 class StateAndJournal(Owed):  # X1
     def test_a_state_older_than_the_journal(self):
         self.owed()

@@ -105,7 +105,9 @@ start_log() {
 	local at
 	trap '' PIPE QUIT TSTP TTIN TTOU USR1 USR2
 	echo "== $(stamp) $ACTION apply=$APPLY pid $$" >>"$E/driver.log" || die "cannot write $E/driver.log"
-	note_lock || die "cannot write $LOCK" # after the last refusal
+	# After the last refusal. finish goes on without its name in the lock: a full
+	# home disk must not keep Rocky down.
+	note_lock || [ "$ACTION" = finish ] || die "cannot write $LOCK"
 	at=$(($(wc -c <"$E/driver.log") + 1))
 	(
 		trap '' INT TERM HUP
@@ -1027,7 +1029,10 @@ fence_main() {
 	else
 		"fence_$ACTION" || rc=1
 	fi
-	note_lock end || rc=1
+	note_lock end || {
+		say "STOP: the step has ended, but $LOCK cannot be written: the lines above say how it ended. Clear that (a full disk?), then run owed"
+		rc=1
+	}
 	owing
 	# facts only reads, so it has no dry run.
 	if [ "$APPLY" = 0 ] && [ "$ACTION" != facts ]; then
