@@ -1,14 +1,36 @@
 # Report r15: restart, resume and takeover; session retirement
 
 > **What:** result of the second r15 (W7) branch. **When:** at review and merge;
-> drop this commit afterwards. **Sections:** Result, Proof, Crash points and
+> drop this commit afterwards. **Sections:** Update, Result, Proof, Crash points and
 > failures tested, Not tested, Decisions, Remaining slices, Notes for the
 > reviewer.
+
+## Update: the fixes of review 1 are merged in
+
+`r15-fix` (findings A, B, C, N1 to N4) is merged, and `origin/main` at
+`17e25868` with it. Where this section and the older text below differ, this
+section is right.
+
+- **B, a lost message, after a restart:** resume meets it. The successor uses the
+  same rule (resend the newest distinct message) and refuses what is addressed
+  to an earlier launch. Tested by losing each message of a resumption with late
+  duplicates, and by random restarts in the liveness run.
+- **C, the held reservation, after a restart:** a COMMIT met it, an adopted ABORT
+  did not: the view could be exported before the result was protected again.
+  `Adopter.Adopt` now gets every fixed outcome and the planner reserves the view
+  for both. The successor's view also refuses ordinary stages.
+- **Correction:** the race runs listed under Proof missed two data races in the
+  tests of this branch (a counter in a callback, no service code). The full run
+  found them; fixed in `eb0eb3f7`. On that commit the full `-race` runs of
+  `fsservice` (1317 s) and `origintxn` (670 s) exit 0. They were not repeated
+  after the last merge of main.
+- **Remaining slices:** slice 4 also needs `TransactionLog.Empty` for the stream
+  on disk, and the closure gate check of `normalnode/snapshot_gate.go` (N4).
 
 ## Result
 
 r15 is **not finished**. This branch adds, on top of slice 1's code head
-`36c29e3e` (review fixes to slice 1 are not in it):
+`36c29e3e` (the review fixes came later, see "Update"):
 
 | Commit | Slice |
 |---|---|
@@ -170,8 +192,6 @@ All fail closed; the owner may override.
 - **Correction to the slice 1 report.** It said the race run over the other 139
   `fsservice` tests had exited 0 in every shard. One shard was still running when
   that was written. It passed later, so the statement is true now.
-- `r15-review-1` was not on the remote when this was written, so its fixes are not
-  merged here. Both touch `transaction_service.go` and `transaction_planner.go`.
 - Read `recover.go` (`fold`, `transaction`, `digest`) and `resume.go` first: a
   mistake there loses or reverses a decision.
 - `golangci-lint` has one finding, there before: `reopen_budget_test.go:488`.
