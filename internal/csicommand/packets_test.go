@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -33,6 +34,16 @@ const (
 	chain pre { type nat hook prerouting priority -100; ip daddr 10.96.0.1 dnat to 10.9.0.1; }
 	chain out { type nat hook output priority -100; ip daddr 10.96.0.1 dnat to 10.9.0.1; }
 	chain post { type nat hook postrouting priority 100; oifname "hostonly0" masquerade; }
+}`
+	// packetLoss drops the first packet of each connection that arrives. On a busy
+	// machine one is lost now and then, and that must not look like a filter.
+	packetLoss = `table inet lossy {
+	set seen { type inet_service; flags dynamic; size 64; }
+	chain in {
+		type filter hook input priority 0;
+		tcp flags & (syn | ack) == syn tcp sport @seen accept
+		tcp flags & (syn | ack) == syn add @seen { tcp sport } drop
+	}
 }`
 )
 
@@ -187,22 +198,37 @@ func (c caller) reach() (string, error) {
 	if err := unix.Bind(s, from); err != nil {
 		return "", fmt.Errorf("bind: %w", err)
 	}
-	wait := unix.Timeval{Usec: 700_000}
+	wait := unix.Timeval{Sec: 4} // the kernel sends a lost first packet again after 1 s and 3 s
 	if err := errors.Join(unix.SetsockoptTimeval(s, unix.SOL_SOCKET, unix.SO_SNDTIMEO, &wait), unix.SetsockoptTimeval(s, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &wait)); err != nil {
 		return "", err
 	}
-	if err := unix.Connect(s, &unix.SockaddrInet4{Port: packetPort, Addr: netip.MustParseAddr(c.to).As4()}); err != nil {
-		return "", errBlocked
+	if err := uninterrupted(func() error {
+		return unix.Connect(s, &unix.SockaddrInet4{Port: packetPort, Addr: netip.MustParseAddr(c.to).As4()})
+	}); err != nil {
+		return "", fmt.Errorf("connect: %w", err)
 	}
-	answer := make([]byte, 64)
-	n, err := unix.Read(s, answer)
-	if err != nil || n == 0 {
-		return "", errBlocked
+	answer, n := make([]byte, 64), 0
+	if err := uninterrupted(func() (err error) { n, err = unix.Read(s, answer); return err }); err != nil {
+		return "", fmt.Errorf("read: %w", err)
 	}
 	return string(answer[:n]), nil
 }
 
 var errBlocked = errors.New("blocked")
+
+// uninterrupted repeats a call that a signal ended, because the Go runtime sends some
+// and the kernel restarts no socket call that has a time limit. Only the end of the
+// time is errBlocked: that is what a dropped packet looks like.
+func uninterrupted(call func() error) error {
+	err := call()
+	for errors.Is(err, unix.EINTR) {
+		err = call()
+	}
+	if errors.Is(err, unix.EINPROGRESS) || errors.Is(err, unix.EALREADY) || errors.Is(err, unix.EAGAIN) {
+		return errBlocked
+	}
+	return err
+}
 
 // TestGuestFilterPackets sends real packets past the specification's rules, in
 // three network namespaces of its own. It needs root and nft and changes nothing
@@ -220,7 +246,7 @@ func TestGuestFilterPackets(t *testing.T) {
 	pod.do(t, func() error { return errors.Join(up("eth0", packetPod), via(packetGateway)) })
 	var l net.Listener
 	host.do(t, func() (err error) {
-		if err := errors.Join(up("guest0", packetHost), via(packetGuest)); err != nil {
+		if err := errors.Join(up("guest0", packetHost), via(packetGuest), loadRules(packetLoss)); err != nil {
 			return err
 		}
 		l, err = net.Listen("tcp4", netip.AddrPortFrom(netip.MustParseAddr(packetHost), packetPort).String())
@@ -253,18 +279,23 @@ func TestGuestFilterPackets(t *testing.T) {
 		{"pod, root, reserved port, through the Service", pod, caller{0, "", 705, packetService}, false},
 	}
 	run := func(filtered bool) {
-		for i, c := range cases {
+		var probes sync.WaitGroup // side by side: each that is blocked takes its whole time
+		for _, c := range cases {
 			c.port += 100 * map[bool]int{true: 1}[filtered] // no port is used twice
-			var seen string
-			err := c.from.try(func() (err error) { seen, err = c.reach(); return err })
-			if err != nil && !errors.Is(err, errBlocked) {
-				t.Fatalf("%s: %v", c.name, err)
-			}
-			t.Logf("filter %v: %s: host saw %q, %v", filtered, c.name, seen, err)
-			if want := !filtered || cases[i].allowed; (err == nil) != want {
-				t.Errorf("filter %v: %s: reached %v, want %v", filtered, c.name, err == nil, want)
-			}
+			probes.Go(func() {
+				var seen string
+				err := c.from.try(func() (err error) { seen, err = c.reach(); return err })
+				if err != nil && !errors.Is(err, errBlocked) {
+					t.Errorf("%s: %v", c.name, err)
+					return
+				}
+				t.Logf("filter %v: %s: host saw %q, %v", filtered, c.name, seen, err)
+				if want := !filtered || c.allowed; (err == nil) != want {
+					t.Errorf("filter %v: %s: reached %v, want %v", filtered, c.name, err == nil, want)
+				}
+			})
 		}
+		probes.Wait()
 	}
 	run(false) // otherwise a mistake in this test would look like a good filter
 	guest.do(t, func() error { return loadRules(rules) })
