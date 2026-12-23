@@ -49,6 +49,7 @@
 - [docs/design/Storage-core-S6b-plan.md](design/Storage-core-S6b-plan.md) (S): Plan for m65 (storage step S6b): torn-block exception with a durable per-epoch L0, kill points, crash cases, probes on paper.
   - [docs/design/Storage-core-S6b-plan/](design/Storage-core-S6b-plan/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/design/Storage-crash-harness.md](design/Storage-crash-harness.md) (M): Storage crash harness (a65): SIGKILL at named points, reopen oracle, hook x outcome table, findings F1/F2, inventory of files outside the journal (g65), storage reuse cases (k55 S5).
+- [docs/design/Restart-after-kill.md](design/Restart-after-kill.md) (M): Design (mc5, no code): when the guest waits instead of getting IO after the NFS daemon was killed; one automatic restart, exclusivity, slices.
 - [docs/design/Emergency-EW1b-plan.md](design/Emergency-EW1b-plan.md) (M): Plan for EW1b (e65): emergency wiring into the daemon, off by default; commits, rules, crash points, lab E02-E04 needs, open questions.
 - [docs/Platform-interfaces.md](Platform-interfaces.md) (M): Shared Go core, the FUSE adapters and guest paths.
 - [docs/adr/0001-fuse-library.md](adr/0001-fuse-library.md) (M): ADR: choice of go-fuse v2.9.0 as the FUSE binding.
@@ -142,7 +143,6 @@
 - [docs/Integration-tests.md](Integration-tests.md) (S): Native integration scenarios, assertions and gates.
 - [docs/Lab-operations.md](Lab-operations.md) (M): Lab operations, scripts, results and current state; read before lab work.
 - [docs/Lab-replication.md](Lab-replication.md) (S): Lab replication from f3 to f2; read before recovery.
-- [docs/lab/results/20261218-nfs7-r5/README.md](lab/results/20261218-nfs7-r5/README.md) (M): NFS7 window r5 (nfs7-20261218-r5): W0 PASS; W1-W5b applied, STOP after W5b (NM default profile on the new NIC).
 - [docs/lab/results/20261219-nfs7-r6-undo/README.md](lab/results/20261219-nfs7-r6-undo/README.md) (M): NFS7 undo-w3 dry run (r6 from r5): round 1 STOP at nfs7-net.sh status (B7); round 2 after B7 PASS, matches D4; round 3 applied, PASS: network1 and switch gone, Rocky up on 741.35.1.
 - [docs/lab/results/20261222-nfs7-r7/README.md](lab/results/20261222-nfs7-r7/README.md) (S): NFS7 fill r7 (nfs7-20261222-r7): W0 rounds, the nc, nftables and W6.1 faults found before any apply.
 - [docs/lab/results/20261223-nfs7-r8/README.md](lab/results/20261223-nfs7-r8/README.md) (S): NFS7 window r8 (nfs7-20261223-r8): W0 to W9 PASS, hard NFS mounts from Rocky; results, limits and end state.
@@ -190,7 +190,7 @@
 Frozen or superseded, one line per folder. Open a file only when a task names it.
 
 - [docs/Status-log.md](Status-log.md) (6 files): README status entries up to 2026-12-17, moved unchanged.
-- [docs/lab/results/](lab/results/) (188 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), and NFS7 r1 to r4; later runs are live.
+- [docs/lab/results/](lab/results/) (189 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), and NFS7 r1 to r5; later runs are live.
 - [docs/lab/](lab/) (28 files): Frozen 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17).
 - [docs/design/](design/) (6 files): Frozen retained-9p design notes (et4, hh4, s64, vj4, vv4, xf4).
 - [docs/spec/](spec/) (7 files): Frozen retained-9p bridge specs (`Retained-9p-*.md`).
