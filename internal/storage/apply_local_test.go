@@ -683,10 +683,15 @@ type opWork struct {
 	smallBytes, largeBytes uint64
 	smallReads, largeReads int64
 	smallTime, largeTime   time.Duration
+	rounds                 int // of time samples, 1 to workRounds
 }
 
-// workSamples is how many Applies applyWorkAt measures per catalog size.
-const workSamples = 15
+// workSamples is how many Applies one round measures per catalog size, and
+// workRounds how many rounds the time may take to come within its bound.
+const (
+	workSamples = 15
+	workRounds  = 10
+)
 
 // applyWork builds catalogs of small and large other files and measures one
 // Apply of kind there. Bytes allocated (median: a copy of the catalog shows
@@ -696,11 +701,32 @@ const workSamples = 15
 // c65): parallel load and -race only add to a sample, so the minimum is the
 // closest to the Apply's own work, where the median of a loaded run moved
 // 268 us -> 1.3 ms.
+//
+// The counts come from the first round only. A time over its bound is
+// measured again, both sizes in turn with a growing pause between rounds
+// (5 s in all), and each minimum is kept over all rounds (task 3c5): load
+// leaves some sample alone sooner or later, but no sample of an Apply that
+// walks the catalog is faster than the walk.
 func applyWork(t *testing.T, kind Kind, small, large int) opWork {
 	t.Helper()
-	var w opWork
-	w.smallBytes, w.smallReads, w.smallTime = applyWorkAt(t, kind, small)
-	w.largeBytes, w.largeReads, w.largeTime = applyWorkAt(t, kind, large)
+	return applyWorkWith(t, kind, small, large, nil)
+}
+
+// applyWorkWith is applyWork with extra, when set, run in every timed Apply.
+func applyWorkWith(t *testing.T, kind Kind, small, large int, extra func(*workRun)) opWork {
+	t.Helper()
+	w := opWork{rounds: 1}
+	s := newWorkRun(t, kind, small, extra)
+	w.smallBytes, w.smallReads, w.smallTime = s.round()
+	l := newWorkRun(t, kind, large, extra)
+	w.largeBytes, w.largeReads, w.largeTime = l.round()
+	for pause := 10 * time.Millisecond; w.timeOver() != "" && w.rounds < workRounds; pause *= 2 {
+		time.Sleep(pause)
+		_, _, st := s.round()
+		_, _, lt := l.round()
+		w.smallTime, w.largeTime = min(w.smallTime, st), min(w.largeTime, lt)
+		w.rounds++
+	}
 	return w
 }
 
@@ -755,7 +781,18 @@ func countIndexReads(f *fixture) *countingIndex {
 	return c
 }
 
-func applyWorkAt(t *testing.T, kind Kind, others int) (uint64, int64, time.Duration) {
+// workRun is one store with others files, whose Applies of kind are measured.
+type workRun struct {
+	t      *testing.T
+	f      *fixture
+	ix     *countingIndex
+	kind   Kind
+	others int
+	taken  int // Applies measured so far
+	extra  func(*workRun)
+}
+
+func newWorkRun(t *testing.T, kind Kind, others int, extra func(*workRun)) *workRun {
 	t.Helper()
 	f := fixtureFor(t, "simulator")
 	for i := range others {
@@ -763,37 +800,47 @@ func applyWorkAt(t *testing.T, kind Kind, others int) (uint64, int64, time.Durat
 			t.Fatal(err)
 		}
 	}
-	ix := countIndexReads(f)
-	apply := func(op Operation) {
-		if err := f.store.Apply(t.Context(), op); err != nil {
-			t.Fatalf("kind %d: %v", op.Kind, err)
-		}
+	r := &workRun{t: t, f: f, ix: countIndexReads(f), kind: kind, others: others, extra: extra}
+	r.apply(f.create("t", fsapi.Regular, objectID(500)))
+	return r
+}
+
+func (r *workRun) apply(op Operation) {
+	if err := r.f.store.Apply(r.t.Context(), op); err != nil {
+		r.t.Fatalf("kind %d: %v", op.Kind, err)
 	}
-	next := uint64(500)
-	apply(f.create("t", fsapi.Regular, objectID(next)))
+}
+
+// round measures workSamples Applies: the median bytes and reads, and the
+// fastest time.
+func (r *workRun) round() (uint64, int64, time.Duration) {
+	r.t.Helper()
 	var bytes []uint64
 	var reads []int64
 	var times []time.Duration
 	for range workSamples {
-		next++
-		op := prepareWork(t, f, kind, next, apply)
+		op := prepareWork(r.t, r.f, r.kind, uint64(501+r.taken), r.apply)
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
-		read := ix.read.Load()
+		read := r.ix.read.Load()
 		start := time.Now()
-		apply(op)
+		r.apply(op)
+		if r.extra != nil {
+			r.extra(r)
+		}
 		elapsed := time.Since(start)
-		reads = append(reads, ix.read.Load()-read)
+		reads = append(reads, r.ix.read.Load()-read)
 		runtime.ReadMemStats(&after)
 		bytes = append(bytes, after.TotalAlloc-before.TotalAlloc)
 		times = append(times, elapsed)
+		r.taken++
 	}
 	slices.Sort(bytes)
 	slices.Sort(reads)
 	return bytes[len(bytes)/2], reads[len(reads)/2], slices.Min(times)
 }
 
-// prepareWork returns applyWorkAt's measured operation of kind, the next
+// prepareWork returns workRun.round's measured operation of kind, the next
 // one of file "t" (object 500), after applying what it needs; next is a
 // fresh object number.
 func prepareWork(t *testing.T, f *fixture, kind Kind, next uint64, apply func(Operation)) Operation {
@@ -842,17 +889,11 @@ var applyKnownFailures = map[string]string{}
 // cannot prove a bound).
 func reportWork(t *testing.T, row string, w opWork) {
 	t.Helper()
-	t.Logf("%s: allocated %d -> %d bytes, index records read %d -> %d, fastest of %d %v -> %v",
-		row, w.smallBytes, w.largeBytes, w.smallReads, w.largeReads, workSamples, w.smallTime, w.largeTime)
-	var over []string
-	if w.largeBytes > 2*w.smallBytes+64<<10 {
-		over = append(over, fmt.Sprintf("allocated %d -> %d bytes", w.smallBytes, w.largeBytes))
-	}
-	if w.largeReads > 2*w.smallReads+64 {
-		over = append(over, fmt.Sprintf("index records read %d -> %d", w.smallReads, w.largeReads))
-	}
-	if w.largeTime > workTimeFactor*w.smallTime+workTimeSlack {
-		over = append(over, fmt.Sprintf("fastest time %v -> %v", w.smallTime, w.largeTime))
+	t.Logf("%s: allocated %d -> %d bytes, index records read %d -> %d, fastest of %d rounds of %d %v -> %v",
+		row, w.smallBytes, w.largeBytes, w.smallReads, w.largeReads, w.rounds, workSamples, w.smallTime, w.largeTime)
+	over := w.countsOver()
+	if s := w.timeOver(); s != "" {
+		over = append(over, s)
 	}
 	task, marked := applyKnownFailures[row]
 	switch {
@@ -865,6 +906,26 @@ func reportWork(t *testing.T, row string, w opWork) {
 	case marked:
 		t.Logf("%s looks within its bound; remove its mark (%s) when the change that fixes it lands", row, task)
 	}
+}
+
+// countsOver names the strict bounds w is over.
+func (w opWork) countsOver() []string {
+	var over []string
+	if w.largeBytes > 2*w.smallBytes+64<<10 {
+		over = append(over, fmt.Sprintf("allocated %d -> %d bytes", w.smallBytes, w.largeBytes))
+	}
+	if w.largeReads > 2*w.smallReads+64 {
+		over = append(over, fmt.Sprintf("index records read %d -> %d", w.smallReads, w.largeReads))
+	}
+	return over
+}
+
+// timeOver says how w is over the time bound, "" when it is within it.
+func (w opWork) timeOver() string {
+	if w.largeTime > workTimeFactor*w.smallTime+workTimeSlack {
+		return fmt.Sprintf("fastest time %v -> %v", w.smallTime, w.largeTime)
+	}
+	return ""
 }
 
 // TestApplyWorkBoundedByCatalog: rows for rmdir, rename and reclaim, 16 vs

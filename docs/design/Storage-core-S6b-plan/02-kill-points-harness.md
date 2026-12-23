@@ -47,6 +47,7 @@ in `failpoint.StorageNames()`.
 | U6b | order (a): a kill after `storage.guard-put`, before the first frame or any time before the first floored commit | guard present (epoch P), record P, maybe a suffix | S6b continues (row 1 of the guard table); **S6a refuses** | the guard precedes every frame |
 | U7 | order (b): after a clean S6b stop, S6a runs, writes a suffix, and crashes before any commit, maybe after part of a redo of P | no guard, record P (S6b's), a suffix | **S6b refuses (U1)**, every file kept | the clean stop deleted `s6b-epoch`, so S6a's suffix meets a missing key |
 | U8 | the guard put itself, a power cut during it | bbolt keeps the old meta: no guard | as U6 | all or nothing |
+| U9 | no kill (task 0c5): a journal write, sync or rotation fails, the service blocks, then a normal stop | the guard, record P, maybe complete frames that were answered as failed | S6b continues as after a crash (row 1 of the guard table): the failed command is there whole or absent; S6a refuses | the stop names no journal end, so it keeps the guard |
 
 **Pass 1 of epoch P, until the first change.**
 
@@ -170,6 +171,7 @@ New arms:
 | U8 | in-process `TestGuardPutPowerCut` (`vfs.Simulator` crash inside the guard put) | as U6: opens; no frame was appended |
 | U3 | `plant/downgrade-after-crash` (after a mid-run kill under S6b, and again after a kill in the redo after P+1, the parent opens `index.db` with the S6a layout, V2 without `Optional`) | refused (`ErrVersion`); `index.db` and every payload byte-identical before and after |
 | U3 | `plant/downgrade-after-clean-stop` (S6b stopped cleanly, journal end = record `Through`) | the S6a layout opens; then `plant/upgrade-from-s6a-clean` applies |
+| U9 | `TestStopSeedsBlocked` (seeded, in-process, no kill); `TestBlockedCloseKeepsGuard`, `TestBlockedCloseWithoutSuffixKeepsGuard`, `TestCloseWithUnselectedTailKeepsGuard` (`fsservice`) | the guard is on after the blocked stop; opens with every acknowledged command; the next clean stop drops it |
 | U4, U5 | `close-committed#1/live/trim`, `commit-pages#close/live/trim` | opens under S6b; `s6b-open` absent after U4 with an empty suffix, present after U5 |
 | U1 | in-process `TestUpgradeFromS6aRedoRefused` (an S6a-mode store, a test option that skips the key, runs part of a redo and is killed; then S6b starts) | refused, reason U1 |
 | E3 | `truncate-cut#1/live/trim`, `#3`, `truncate-cut#2/live/trim/up` | opens |

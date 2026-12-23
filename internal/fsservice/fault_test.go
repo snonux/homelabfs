@@ -196,22 +196,12 @@ func TestReservationCorruptionFailsBeforeReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.service = nil
-	name := "allocation-" + a.Attr.Object.Allocation.String() + ".hfr"
-	file, err := f.c.Reservations.Open(t.Context(), name, 2, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = file.WriteAt(t.Context(), []byte{9}, 0); err != nil {
-		t.Fatal(err)
-	}
-	if err = file.Sync(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err = file.Close(); err != nil {
-		t.Fatal(err)
-	}
+	// The create's own file is gone (task vb5): plant it again, damaged.
+	raw := reservationBytes(a.Attr.Object, uid(4243))
+	raw[0] = 9
+	plant(t, f, reservationName(a.Attr.Object), raw)
 	f.workspace()
-	if _, err = New(t.Context(), f.c); !errors.Is(err, fsapi.Invalid) {
+	if _, err := New(t.Context(), f.c); !errors.Is(err, fsapi.Invalid) {
 		t.Fatal("corrupt reservation admitted", err)
 	}
 }
