@@ -166,7 +166,17 @@ func (s *Service) reapObject(ctx context.Context, request RetirementRequest, act
 	if e != nil {
 		return e
 	}
-	if e = s.protect(ctx, op, record.Reclaim{Object: request.Object.Attr.Object, ExpectedObjectRevision: request.Object.Attr.Revision, ExpectedLedgerRevision: request.Object.LedgerRevision, Retention: proof.Retention, PinsReleased: releases}); e != nil {
+	reclaim := record.Reclaim{Object: request.Object.Attr.Object, ExpectedObjectRevision: request.Object.Attr.Revision, ExpectedLedgerRevision: request.Object.LedgerRevision, Retention: proof.Retention, PinsReleased: releases}
+	if _, fits, e := s.reclaimSize(op, reclaim); e != nil {
+		return e
+	} else if !fits {
+		// No frame can hold it (review 2c5-1 B1): the orphan stays and keeps
+		// counting, and the command or start that offered it goes on.
+		s.unused(op)
+		delete(s.orphans, request.Object.Attr.Object)
+		return nil
+	}
+	if e = s.protect(ctx, op, reclaim); e != nil {
 		return e
 	}
 	delete(s.releases, request.Object.Attr.Object)

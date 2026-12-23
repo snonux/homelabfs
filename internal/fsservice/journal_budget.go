@@ -213,14 +213,32 @@ func (s *Service) laterFrames(op fsapi.UUID, p *plan) ([]any, map[fsapi.ObjectID
 			releases = append(releases, s.selection.Through)
 		}
 		reclaim := record.Reclaim{Object: id, ExpectedObjectRevision: o.Attr.Revision, ExpectedLedgerRevision: o.LedgerRevision, Retention: s.selection.Through, PinsReleased: releases}
-		later = append(later, reclaim)
-		n, err := s.encodedSize(op, reclaim)
+		n, fits, err := s.reclaimSize(op, reclaim)
 		if err != nil {
 			return nil, nil, err
 		}
+		if !fits {
+			continue // it stays an orphan: nothing is owed for it
+		}
+		later = append(later, reclaim)
 		sizes[id] = n
 	}
 	return later, sizes, nil
+}
+
+// reclaimSize is the frame size of a reclaim. fits is false when no frame can
+// hold it: it cites more releases than an array takes, or is larger than a
+// segment. Such an object stays an orphan, counted in the catalog's totals,
+// until a trim dropped enough of its releases; losing its last name must not
+// depend on that. Every other encoding error is returned.
+func (s *Service) reclaimSize(op fsapi.UUID, r record.Reclaim) (size int64, fits bool, err error) {
+	if len(r.PinsReleased) > record.MaxArray {
+		return 0, false, nil
+	}
+	if size, err = s.encodedSize(op, r); err != nil {
+		return 0, false, err
+	}
+	return size, size+segment.RotationBytes <= s.writer.Usage().SegmentBytes, nil
 }
 
 func orphaned(before, after storage.Object) bool {
