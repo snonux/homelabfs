@@ -1,0 +1,25 @@
+== vm list
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC             AUTO     STATE
+freebsd    default    bhyveload  4    1G      -               No       Stopped
+iom1       default    uefi       2    2G      -               No       Stopped
+iom2       default    uefi       2    2G      -               No       Stopped
+iom3       default    uefi       2    2G      -               No       Stopped
+rocky      default    uefi       4    12G     ADDR:5900  Yes [1]  Running (13171)
+hfs-test0  hfslab     bhyveload  2    2G      -               No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -               No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -               No       Stopped
+== vmm
+rocky
+== swap
+Device          1K-blocks     Used    Avail Capacity
+/dev/ada0p3       2097152        0  2097152     0%
+== sysctl
+hw.physmem: 16879837184
+hw.pagesize: 4096
+vm.stats.vm.v_free_count: 2967517
+vm.stats.vm.v_inactive_count: 209401
+kstat.zfs.misc.arcstats.size: 1565286000
+kstat.zfs.misc.arcstats.c_min: 527494912
+net.inet.ip.forwarding: 0
+== daemons
+== sockstat

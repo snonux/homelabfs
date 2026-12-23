@@ -8,7 +8,8 @@
 > defaults; 3 cases; 4 PASS, FAIL and INCONCLUSIVE, fixed before any run; 5 the
 > run; 6 if something stops; 7 evidence; 8 rehearsal without the lab; 9 open.
 
-Status: **prepared, not run**. The scripts were tested against fakes only.
+Status: **first window 2026-12-23: `flush` is a FAIL of bhyve's NVMe disk, no cut was
+made** ([below](#first-window-power-cut-20261223-r2)). The cut rounds are still to run.
 The Reuse and Trim switches stay off, whatever a run says, until its evidence
 has been reviewed.
 
@@ -353,6 +354,30 @@ counts it as half a frame, and only if a copy without the zeros has everything
 acknowledged. In the lab it is a FAIL, and the verdict names the zeros; the 9c5
 design does not expect such ends on ZFS. **Whoever puts a volume on ext4 will meet
 it: the repair is part of task 9c5.**
+
+### First window, `power-cut-20261223-r2`
+
+Build `15ed0ecf`, `--short --last 2`, Rocky down for two minutes, healthy afterwards.
+The first case ended it, as the rules ask: 200 appends with fsync in the guest, **0
+fsync calls of bhyve** in the trace of f3 (4715 calls in all), and 0 without fsync
+([evidence](results/20261223-power-cut-r2/verdict.txt)). No round ran.
+
+**Cause: bhyve says that its NVMe disk has no volatile write cache.** In FreeBSD 15.1
+`usr.sbin/bhyve/pci_nvme.c` fills the field `vwc` without its bit "present" (the same in
+stable/15 and main on that day). A guest then never sends a flush: FreeBSD's `nda` does not
+set `DISKFLAG_CANFLUSHCACHE`, Linux shows `write through` in `queue/write_cache`. The code
+that would turn a flush into `fsync` is there and is never asked. `virtio-blk` and `ahci-hd`
+do announce their cache.
+
+- **What it means:** an fsync that a guest was told is done may be only in the host's memory,
+  until the host's next transaction group (5 s by default). A crash or a cut of the guest loses
+  nothing; a power loss or panic of the **host** can.
+- **What it does not mean:** no fault of HomelabFS. A daemon on the host itself, as in the
+  NFS guest gate, does not go through a virtual disk.
+- It holds for every bhyve guest with an `nvme` disk, also for the three lab guests, so for
+  each durability claim made inside them.
+- **Next:** the data disk of `hfs-test0` gets a type that announces flushes, in a reviewed
+  step; then the short window again with a new run number.
 
 ## 9. Open before the run
 

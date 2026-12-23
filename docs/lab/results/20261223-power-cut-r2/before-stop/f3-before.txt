@@ -1,0 +1,15 @@
+OK no lifecycle call runs
+OK no lifecycle call runs
+OK vm list hfs-test0: Stopped
+OK no vmm context hfs-test0
+OK no process names hfs-test0
+OK vm list hfs-test1: Stopped
+OK no vmm context hfs-test1
+OK no process names hfs-test1
+OK vm list hfs-test2: Stopped
+OK no vmm context hfs-test2
+OK no process names hfs-test2
+OK no hfs-zq3 launch
+OK only bhyve and vm-bhyve name rocky
+memory: RSS of Rocky's bhyve 869176 KiB, its largest object 395459 pages, 2967268 free pages of 4096, ARC 1565286000, its floor 527494912
+AFTER-STOP 14811520880
