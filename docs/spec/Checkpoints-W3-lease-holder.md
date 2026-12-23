@@ -11,8 +11,8 @@
 
 2026-12-23. [Part 2 of the second gb5 review](https://github.com/snonux/homelabfs/blob/gb5-review-2/REVIEW-gb5-2.md)
 is worked in. Steps 1 to 6 below may be built; **step 8, the first real trim, is
-blocked** until the simulation of step 7 passes and the rules are in the code. The
-only code so far is a red test, `TestQuietReplicaKeepsConfirming`.
+blocked** until the rules are in the code. Their simulation exists and passes. The
+rest of the code so far is a red test, `TestQuietReplicaKeepsConfirming`.
 
 ## What hb5 delivers
 
@@ -65,12 +65,13 @@ Numbers are those of
 | 4 | denials to the origin; the write's wait at the frontend; the producer goes on after a restart of A or B | a capture costs no room and no I/O error; checkpoints do not end with a restart |
 | 5 | producer behind the key, archive on every replica, free-space limit, **no lease** | checkpoints verify on three nodes, after restarts too; key off again: as before |
 | 6 | survey behind the key, `report` only | what would go and what blocks it; still nothing deleted |
-| 7 | **simulation** of the five rules; the named refusal of trimmed streams | nothing a successor needs is lost; red with each rule undone |
+| 7 | **simulation** of the five rules (built); the named refusal of trimmed streams | nothing a successor needs is lost; red with each rule undone |
 | 8 | the lease: first current own streams, then earlier ones, then copies | trims on three nodes; crash and failed sync at each step; key off again |
 | 9 | lab run, disposable volumes | a real disk and a real crash |
 
 Steps 1 to 4 do not depend on each other. Nothing deletes before step 8. The
-simulation needs none of the steps before it, so it is built first.
+simulation needs none of the steps before it, so it was built first; the lease of step 8 has to pass it in place of
+the model.
 
 ## The first trim is a one-way door
 
@@ -228,22 +229,35 @@ needed:
    lease, else one cut-off node blocks every install. It counts everything it granted
    as released. This is needed while A goes on in the same authority: C may come back
    there with its old lease and still get its confirmation. The memory need not be
-   durable, since after a restart rules 2 and 3 give it.
+   durable, since after a restart rules 2 and 3 give it. The daemon's pass uses only
+   confirmations from before its lease (`gcTrim.config`), and then this memory is a
+   second guard. The rule stays, so that nobody has to know about that detail.
 5. **A node without the old copies or the archive** (a new member, a replaced disk)
    counts as a replica only after a resync from an archive. Until then all trims stop
    and it begins none of the work of rule 3. After the resync everything that this
    archive covers counts as gone: it has the archive, but not the releases.
 
-What rules 2, 3 and 5 say beyond the review's text (the authority of a confirmation, a
-trimmed copy, what a resynced node may believe) came up while planning the
-simulation; it tests them too.
+Three parts go beyond the review's text and came up with the simulation: the authority
+of a confirmation (2), a trimmed copy (3), and what a resynced node may believe (5).
 
-**The simulation (next slice).** Real streams, receivers, closure stores and
-`retention.Trim` on simulated disks; the lease and the successor are models in the
-test. Cut C off at each step of its trim; let A go on, or install a successor, with
-and without a power cut or a new disk at A or B; begin a capture and a snapshot set at
-once; bring C back at each later step. No frame may be missing from both the stream
-and an archive, and every pin must be readable. Each rule undone must fail it.
+**The simulation:** `internal/retention/successor_test.go`. Streams, receivers, closure
+stores and `retention.Trim` are the real ones, on disks that lose whatever was not
+synced. The lease, the successor and its reads are models of the rules.
+
+- C trims its own stream or its copy of A's, and is cut off at each step: every
+  message, every change of its disk. A goes on, or A and B restart under a successor,
+  killed, with a power cut at one or both, or with a new disk at one. A capture and a
+  snapshot set begin at once. C comes back at a later step, alive or after a power cut.
+- **The oracle knows no rule.** What a node counts on in C's stream must be there, what
+  it takes from its archive must verify, nothing waits for C, and C can finish at the
+  end.
+- **Each rule undone fails**, the three added parts too. The grant's memory (4) and the
+  authority of a confirmation (2) are needed only where a pass waits for confirmations
+  under its lease.
+- By default the return is sampled; `HFS_SUCCESSOR_FULL=1` tries every pair of steps.
+- **Not shown:** the content of a baseline, a resync of the copies (with a new disk the
+  trims stay stopped), earlier own streams, trims at A and B at the same time, more
+  than one checkpoint in flight, a change of S or R, real sessions.
 
 ## What hc5 must deliver
 
