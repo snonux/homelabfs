@@ -25,6 +25,9 @@ type Status struct {
 	// was not synced since the start; they count against
 	// Limits.Reservations until a start removes them (task vb5).
 	KeptReservations int
+	// WritesRefused is why the journal takes no frame since the start
+	// (segment.Writer.Refusal), or "". Clients get NoSpace for each reason.
+	WritesRefused string
 	// History is how much of each history limit is used (history_use.go,
 	// task ec5), or nil without Config.ReportHistory.
 	History *HistoryUse
@@ -44,6 +47,9 @@ func (s *Service) Status() Status {
 	status.Pass = s.PassStatus()
 	status.Catalog = s.catalogStatus()
 	status.KeptReservations = int(s.kept.Load())
+	if s.writer != nil {
+		status.WritesRefused = s.writer.Refusal()
+	}
 	status.History = s.historyUse()
 	return status
 }

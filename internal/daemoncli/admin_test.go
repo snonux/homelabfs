@@ -280,6 +280,20 @@ func TestAdminStatusShowsCatalogSkips(t *testing.T) {
 	}
 }
 
+// TestAdminStatusShowsRefusedWrites (task gc5, review R2-N2): the reason, and
+// nothing when writes are taken.
+func TestAdminStatusShowsRefusedWrites(t *testing.T) {
+	for reason, want := range map[string]bool{"": false, "size-mismatch": true} {
+		raw, err := json.Marshal(volumeStatus("v", "g", fsservice.Status{State: fsservice.Serving, WritesRefused: reason}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(raw, []byte(`"writes_refused"`)) != want || want && !bytes.Contains(raw, []byte(`"writes_refused":"size-mismatch"`)) {
+			t.Fatalf("admin volume status %s for %q", raw, reason)
+		}
+	}
+}
+
 // TestAdminStatusShowsKeptReservations (task vb5, review N6): the admin
 // status shows the reservation files a start or a create could not remove,
 // and 0 when there are none.
