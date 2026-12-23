@@ -174,6 +174,10 @@ control/
   volumes/<volume-uuid>/store-binding.json    # run prefix applies in the lab
 ```
 
+Today no code writes or reads `CURRENT` or the files under `checkpoints/`: task
+p55 removed the local helpers that did, and the checkpoint of one node is a
+record in `index.db`. `Open` still admits these names and ignores the files.
+
 `aa` is the first two hexadecimal digits of the allocation UUID with hyphens
 removed; UUID components use lowercase canonical hyphenated spelling. The data
 root supplies the home UUID. Foreign payloads never appear under another home's
@@ -290,7 +294,8 @@ Open descriptors remain bound to `(ObjectID, serving generation, handle ID)`;
 namespace replacement cannot retarget them. Separate kernel lookup/forget counts
 from open/mapping pins and from regular-file link count. Before returning the
 first live handle for an object/incarnation, protect a home `HANDLE_PIN` record;
-subsequent handles may share that conservative pin. Protect release of the last
+subsequent handles may share that conservative pin. (Exception: a read-only open
+[on a full history](Durability/04-reads-of-a-full-history.md), task `xc5`.) Protect release of the last
 handle/mapping pin before GC relies on it. Retain pins across uncertain close or
 crash until recovery proves that incarnation's descriptors/mappings are revoked;
 never migrate open handles automatically to a new owner. In-memory handle and

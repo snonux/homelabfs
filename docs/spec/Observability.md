@@ -4,8 +4,9 @@
 > frontiers, lag and alert rules. **When:** Before adding a metric, readiness
 > rule or alert. **Sections:** Principles; Exposition and listener (Gap 10,
 > decision); Naming, units and labels; Scrape health; Liveness and readiness;
-> The five frontiers and origin durable sources; Retention, replica lag and
-> capacity; Original request counts and D10 placement counters; and 4 more.
+> History use; The five frontiers and origin durable sources; Retention,
+> replica lag and capacity; Original request counts and D10 placement counters;
+> and 4 more.
 > This summary is not normative; the text below decides.
 
 Status: specification, task `515` (SN12 of the layer-3 split, parent `qr3`),
@@ -175,6 +176,7 @@ All families use the prefix `homelabfs_`, base units (`_bytes`, `_seconds`,
 | `level` | `admit`, `throttle`, `pause` | 3 |
 | `condition` | `alive`, `recovery_ready`, `serving_ready`, `serving_admitted` | 4 |
 | `admin_state` | `RECOVERING`, `SERVING`, `BLOCKED` | 3 |
+| `limit` | `operations`, `frames`, `bytes`, `segments`, `reservations` | 5 |
 | `phase` | restart phase name (`recovery.Phase.String()`) | 7 |
 | `hold` | `running`, `waiting`, `needs_operator`, `quarantined` | 4 |
 | `kind` | request kind, see request counters | 8 |
@@ -244,6 +246,24 @@ Kubernetes or supervisor probes, if any are added later, use: liveness ←
 `serving_ready` and `serving_admitted` (`homelabfs health` adds the ages and
 the front end: [daemon wiring](Observability-daemon-wiring.md)). Killing a process because `recovery_ready` or `serving_ready`
 is 0 destroys useful RAM and is forbidden (`docs/Recovery.md:34-42`).
+
+## History use
+
+Source: `VolumeStatus.History` of the volume's own row (task `ec5`), absent
+without a volume worker. The [tiers](Durability/02-journal-verification-and-limits.md)
+say what stops where; what to do is in
+[daemon wiring](Observability-daemon-wiring.md#when-a-volume-fills-its-history).
+On a blocked volume the use can be up to one segment and two frames low (the
+append that failed); nothing is admitted there, and the next start is exact.
+
+| Family | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `homelabfs_history_use` | gauge | `volume`, `limit` | What admission counts against the limit: what is there plus the releases and reclaims still owed. |
+| `homelabfs_history_growth_limit` | gauge | `volume`, `limit` | Use at which growing commands stop; one that would pass it is refused. |
+| `homelabfs_history_limit` | gauge | `volume`, `limit` | The limit a restart enforces. For `bytes` the smaller of the apply and the journal limit. |
+| `homelabfs_history_first_limit` | gauge 0/1 | `volume`, `limit` | One-hot: the largest use / growth limit, so the first one reached if the volume keeps filling in the same proportions. |
+| `homelabfs_unreclaimable_orphans` | gauge | `volume` | Removed files for whose reclaim the history had no room when last tried. Only files with more releases than one frame cites (4,096, or what a segment holds): the room of their shortened reclaim is not reserved. Orphans that wait for a pin or reference are not counted. |
+| `homelabfs_unreclaimable_orphan_bytes` | gauge | `volume` | Their logical sizes. |
 
 ## The five frontiers and origin durable sources
 
@@ -389,6 +409,8 @@ Readiness, frontier and placement rules (not in `Journal-storage.md:113`):
 | `HomelabFSFrontierUnknown` | `homelabfs_frontier_known == 0` while `serving_ready == 1` | 10m |
 | `HomelabFSPlacementIncomplete` | `increase(homelabfs_placement_incomplete_total[30m]) > 0` | warn only; placement is advisory |
 | `HomelabFSMetricsDropped` | `increase(homelabfs_metrics_dropped_series_total[1h]) > 0` | warn |
+| `HomelabFSHistoryFilling` | `homelabfs_history_use / homelabfs_history_growth_limit` above 0.8 (warn) or 0.95 (page) | 0m |
+| `HomelabFSOrphansUnreclaimable` | `homelabfs_unreclaimable_orphans > 0` | 1h (warn) |
 | `HomelabFSCSICredentialsExpire` | `homelabfs_csi_credentials_expiry_timestamp_seconds - time()` below 14 days (warn) or 2 days (page); from the [CSI node service](CSI-driver.md#metrics), not the daemon | 15m |
 
 No rule restarts, fences or kills anything; alerts notify. Installing the rule
@@ -400,8 +422,8 @@ lab-only scope until the owner approves it.
 Decided 2026-12-13 under the owner's delegation; the owner may override. These
 settle points the sections above left open; `internal/metrics` implements them.
 
-- **Drop order.** The section order is health, readiness, frontiers,
-  retention, placement. Health families (`homelabfs_build_info`,
+- **Drop order.** The section order is health, readiness, history use,
+  frontiers, retention, placement. Health families (`homelabfs_build_info`,
   `homelabfs_up`, `homelabfs_snapshot_age_seconds`,
   `homelabfs_operation_age_seconds`, `homelabfs_frontend_serving`,
   `homelabfs_metrics_dropped_series_total`) are never dropped; the others are

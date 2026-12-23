@@ -160,7 +160,8 @@ readdir and does not silently acquire lookup references. Open and lookup first
 protect a conservative home HANDLE_PIN using a separate internal operation UUID,
 except for the volume root: its lifetime journals no pin or release (it is never
 reaped and has no parent entry), and its lookup/handle counts stay in memory
-only (task z94).
+only (task z94). So does a read-only open for whose pin there is no room
+([task xc5](Durability/04-reads-of-a-full-history.md)).
 The pin drains only after all local lookup/open obligations have drained. Old
 incarnation pins survive restart. Optional authenticated retirement, fencing and
 retention verification permits protected reclamation; absence of the verifier

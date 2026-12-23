@@ -346,21 +346,6 @@ func readBounded(ctx context.Context, b segment.Backend, name string, limit int6
 	return data, nil
 }
 
-// writeTemp creates dir/tmp-<random> exclusively, writes data, syncs and
-// returns its name.
-func writeTemp(ctx context.Context, b segment.Backend, dir string, data []byte) (_ string, retErr error) {
-	name := dir + "/tmp-" + newTempName()
-	f, err := b.Open(ctx, name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return "", err
-	}
-	defer func() { retErr = errors.Join(retErr, f.Close()) }()
-	if n, err := f.WriteAt(ctx, data, 0); err != nil || n != len(data) {
-		return "", errors.Join(io.ErrShortWrite, err)
-	}
-	return name, f.Sync(ctx)
-}
-
 // failFunc is a crash-test failpoint: called after each durable step.
 type failFunc func(string) error
 
@@ -390,21 +375,11 @@ func publishVerified(ctx context.Context, b segment.Backend, dir, name string, d
 		}
 		return b.SyncDir(ctx, dir)
 	}
-	tmp, err := writeTemp(ctx, b, dir, data)
-	if err != nil {
-		return err
-	}
-	if err := fail.at("tmp:" + name); err != nil {
-		return err
-	}
-	if err := b.Rename(ctx, tmp, target); err != nil {
-		return err
-	}
-	if err := fail.at("link:" + name); err != nil {
-		return err
-	}
-	if err := b.SyncDir(ctx, dir); err != nil {
-		return err
-	}
-	return fail.at("sync:" + name)
+	return publish(ctx, b, dir, name, data, fail)
+}
+
+// publish makes data durable as dir/name through a temporary file of the same
+// directory, replacing what is there.
+func publish(ctx context.Context, b segment.Backend, dir, name string, data []byte, fail failFunc) error {
+	return vfs.PublishFile(ctx, b, dir+"/tmp-"+newTempName(), dir+"/"+name, data, func(step string) error { return fail.at(step + ":" + name) })
 }

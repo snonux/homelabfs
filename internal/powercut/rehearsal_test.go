@@ -86,7 +86,7 @@ func rehearse(t *testing.T, r Round, mounts func(), cut func(*os.Process)) Round
 	if err := start(cmd); err != nil {
 		t.Fatal(err)
 	}
-	record :=&Cut{PID: cmd.Process.Pid, Start: "rehearsal", BootBefore: "before", BootAfter: "after"}
+	record := &Cut{PID: cmd.Process.Pid, Start: "rehearsal", BootBefore: "before", BootAfter: "after"}
 	done := cutOnRequest(t, dir, cmd.Process, record, cut)
 	times := DefaultTimes()
 	times.Drain = 200 * time.Millisecond
@@ -295,8 +295,8 @@ func TestKillInUndo(t *testing.T) {
 // then refused although nothing is lost. That is a fault of ours, not of ext4,
 // and work for task 9c5; ZFS is not expected to leave such ends. This rehearsal,
 // and nothing else, excuses it if everything acknowledged is in front of the
-// zeros. A FINDING is not excused: a cut can empty an object's identity.json, which
-// the redo refuses, and then this test fails (Power-cut.md section 9).
+// zeros. A FINDING is not excused. An identity.json that a cut left empty is none:
+// the redo completes it (4d5, Power-cut.md section 9).
 func TestLoopCut(t *testing.T) {
 	if os.Getenv("HFS_POWERCUT_LOOP") != "1" {
 		t.Skip("set HFS_POWERCUT_LOOP=1 (root, loop devices, 6 GiB in /dev/shm)")

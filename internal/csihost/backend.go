@@ -41,7 +41,11 @@ const (
 type Config struct {
 	Volume csirecord.ID
 	View   string
-	Worker string // must be the worker of Records
+	// ReadOnly says that the view's front end refuses every mutation. The caller takes it
+	// from that front end, not from what the front end was asked to be. A refuse-all server
+	// has no view, so there it is the configuration's.
+	ReadOnly bool
+	Worker   string // must be the worker of Records
 	// Closure names the installed closure authority (csirecord.Authority).
 	Closure string
 	Records *csirecord.Store
@@ -125,6 +129,11 @@ func New(c Config) (*Backend, error) {
 		if s.Volume != c.Volume || s.View != c.View {
 			// Serving on would leave that stage without an export.
 			return nil, fmt.Errorf("csihost: the records hold a stage of %s/%s, which this daemon does not serve", s.Volume, s.View)
+		}
+		if s.ReadOnly != c.ReadOnly {
+			// The guest has it mounted as what it was: served as a writer's, a mount that
+			// promised read-only could write; served read-only, a writer would lose its data.
+			return nil, fmt.Errorf("csihost: the view is configured with read-only %t, but its recorded stage %d has read-only %t; unstage it before that changes", c.ReadOnly, s.Generation, s.ReadOnly)
 		}
 	}
 	if c.Log == nil {
@@ -392,7 +401,7 @@ func (b *Backend) Status(ctx context.Context, _ csirecord.ID, _ string) (st csih
 		return st, err
 	}
 	reason := b.reason()
-	st = csihostapi.StatusResult{Ready: reason == "", Reason: reason, Answer: b.answer(), Stop: b.c.Stop}
+	st = csihostapi.StatusResult{Ready: reason == "", Reason: reason, ReadOnly: b.c.ReadOnly, Answer: b.answer(), Stop: b.c.Stop}
 	if s, ok := b.current(); ok {
 		// Answer says it already, and a node service that does not know the field would
 		// take the whole report for malformed.
@@ -433,6 +442,15 @@ func (b *Backend) mine(volume csirecord.ID, view string) error {
 	return nil
 }
 
+// kind refuses an access mode that is not of the view's kind. The server of the host API
+// refuses it before; this holds without it.
+func (b *Backend) kind(m csirecord.Mode) error {
+	if m.ReadOnly() != b.c.ReadOnly {
+		return fmt.Errorf("%w: %s for a view with read-only %t", csirecord.ErrModeRefused, m, b.c.ReadOnly)
+	}
+	return nil
+}
+
 // Stage implements csihostapi.Backend.
 func (b *Backend) Stage(ctx context.Context, r csirecord.StageRequest) (st csihostapi.StageResult, err error) {
 	if b.c.Launches == nil {
@@ -450,7 +468,7 @@ func (b *Backend) Stage(ctx context.Context, r csirecord.StageRequest) (st csiho
 // observer. Everything that was checked before the proof is checked here again.
 func (b *Backend) stage(ctx context.Context, r csirecord.StageRequest, proved string) (st csihostapi.StageResult, err error) {
 	err = b.step(func() error {
-		if err := errors.Join(b.mine(r.Volume, r.View), b.ready()); err != nil {
+		if err := errors.Join(b.mine(r.Volume, r.View), b.kind(r.Mode), b.ready()); err != nil {
 			return err
 		}
 		if err := b.enterBoot(ctx, r.Boot, proved); err != nil {
@@ -545,7 +563,7 @@ func (b *Backend) ended() {
 // Publish implements csihostapi.Backend.
 func (b *Backend) Publish(ctx context.Context, r csirecord.PublishRequest) (g uint64, err error) {
 	err = b.step(func() error {
-		if err := errors.Join(b.mine(r.Volume, r.View), b.ready()); err != nil {
+		if err := errors.Join(b.mine(r.Volume, r.View), b.kind(r.Mode), b.ready()); err != nil {
 			return err
 		}
 		before, _ := b.current()

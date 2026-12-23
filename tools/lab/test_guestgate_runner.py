@@ -25,6 +25,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -84,6 +85,7 @@ net.inet.ip.forwarding: 0
 
 class Driver(unittest.TestCase):
     RIG = False  # the class needs nodemount
+    script = SCRIPT
 
     def setUp(self):
         self.t = Path(tempfile.mkdtemp(prefix='guestgate-'))
@@ -119,7 +121,7 @@ class Driver(unittest.TestCase):
                     pass
 
     def argv(self, action, *args):
-        return ['bash', str(SCRIPT), action, '--run', RUN, '--evidence', str(self.e), *args]
+        return ['bash', str(self.script), action, '--run', RUN, '--evidence', str(self.e), *args]
 
     def do(self, action, *args, timeout=240, **env):
         return subprocess.run(self.argv(action, *args), text=True, capture_output=True, timeout=timeout, env=dict(self.env, **env), stdin=subprocess.DEVNULL)
@@ -262,6 +264,198 @@ class Gates(Driver):
         p = self.do('run', '--gate', 'G7', '--apply')
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn('1 SELinux denials', p.stdout)
+
+
+class FillReview(Driver):
+    """The review of the fill: F1, F2 and F3 through the driver, and its smaller points."""
+
+    def when(self, call, act):
+        """ACT as soon as the driver makes the first remote call that matches CALL."""
+        def look():
+            end = time.time() + 120
+            while time.time() < end:
+                if any(re.match(call, c) for c in self.calls()):
+                    return act()
+                time.sleep(0.01)
+        threading.Thread(target=look, daemon=True).start()
+
+    def test_f1_the_daemon_dies_before_the_stop(self):
+        self.prepared()
+        self.when('rocky umount', lambda: self.tell('up', '0'))
+        p = self.do('run', '--gate', 'G1', '--apply')
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn('VERDICT G1 mount-01 FAIL', p.stdout)
+        self.assertRegex(p.stdout, 'RESULT G1 FAIL')
+        self.assertRegex((self.e / 'G1/mount-01/stop.txt').read_text(), '(?m)^ENDED BY ITSELF life=1 status=2 ready=yes$')
+
+    def test_f1_found_by_the_run_after_a_killed_driver(self):
+        """The attempt was cut off, but what its daemon did is not lost."""
+        self.prepared()
+        self.tell('slow', '1')
+        self.start('run', '--gate', 'G1', '--apply')
+        self.wait_for(lambda: any(c.startswith('rocky workload') for c in self.calls()))
+        self.reap()
+        (self.t / 'slow').unlink()
+        self.tell('mounts', '')
+        self.tell('up', '0')
+        self.wait_for(lambda: 'another driver' not in (p := self.do('run', '--gate', 'G1', '--apply')).stdout or time.sleep(0.5), 60)
+        self.assertIn('RESULT G1 FAIL', (self.e / 'guestgate.log').read_text())
+        self.assertIn('ENDED BY ITSELF', (self.e / 'G1/mount-01/stop.txt').read_text())
+
+    def test_f2_no_answer_is_repeated(self):
+        self.prepared()
+        self.smoke()
+        fx.attempt(self.e, 'G10', 'revoked', 1)
+        for n in (1, 2):
+            fx.attempt(self.e, 'G10', 'stopped', n)
+        self.tell('faults', 'start-again 1 fail')
+        p = self.do('run', '--gate', 'G10', '--apply')
+        self.assertIn('VERDICT G10 revoked-02 INCONCLUSIVE', p.stdout, p.stderr)
+        self.assertRegex((self.e / 'G10/revoked-02/server.txt').read_text(), r'(?m)^NO ANSWER rc=255$')
+        self.assertIn('RESULT G10 PASS (1 inconclusive attempt)', p.stdout)
+
+    def test_f2_an_answer_that_says_no_is_a_failure(self):
+        self.prepared()
+        self.smoke()
+        for word, gate in (('start', 'G2'), ('mount', 'G6')):
+            with self.subTest(word):
+                self.tell('faults', word + ' 1 no')
+                p = self.do('run', '--gate', gate, '--apply')
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn('RESULT %s FAIL' % gate, p.stdout)
+        mounts = self.t / 'mounts'
+        self.assertEqual(mounts.read_text().split() if mounts.exists() else [], [])
+
+    def clone(self):
+        """A checkout of the tools that a merge can change; SCRIPT for self.do."""
+        repo = self.t / 'repo'
+        shutil.copytree(HERE, repo / 'tools/lab', ignore=shutil.ignore_patterns('__pycache__'))
+        (repo / 'docs/lab').mkdir(parents=True)
+        shutil.copy(HERE.parent.parent / 'docs/lab/rocky-known_hosts', repo / 'docs/lab')
+        self.script = repo / 'tools/lab/guestgate.sh'
+        return repo / 'tools/lab'
+
+    def test_f3_a_change_of_the_checkout_during_the_run_does_nothing(self):
+        lab = self.clone()
+        self.prepared()
+
+        def merge():
+            for f in ('guestgate-rocky.sh', 'guestgate-f3.sh', 'nfs7-serve.sh', 'nfs7-client.sh', 'nfs7-rocky.sh', 'nfs7-window.sh'):
+                p = lab / f
+                p.write_text(p.read_text().replace('main "$@"\n', 'echo not reviewed\nmain "$@"\n'))
+            (lab / 'guestgate_eval.py').write_text('raise SystemExit("not reviewed")\n')
+            (lab.parent.parent / 'docs/lab/rocky-known_hosts').write_text('')
+        self.when('rocky workload', merge)
+        p = self.do('run', '--gate', 'G1', '--apply')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        for args in (('status',), ('check',), ('cleanup', '--apply')):
+            p = self.do(*args)
+            self.assertEqual(p.returncode, 0, args[0] + p.stdout + p.stderr)
+        self.assertIn('RESULT PASS cleanup', p.stdout)
+        sent = {f.name for f in self.t.glob('parsed-*')}
+        text = lambda name, plan: ((self.e / 'reviewed/tools/lab' if plan else lab) / name).read_text()
+        for base, add in (('nfs7-client.sh', 'guestgate-rocky.sh'), ('nfs7-serve.sh', 'guestgate-f3.sh')):
+            for plan in (True, False):
+                both = ''.join(text(base, plan).splitlines(True)[:-1]) + text(add, plan)
+                self.assertEqual('parsed-' + hashlib.sha256(both.encode()).hexdigest() in sent, plan, (base, plan))
+                self.assertEqual('parsed-' + hashlib.sha256(text(base, plan).encode()).hexdigest() in sent, plan, (base, plan))
+
+    def test_f3_a_changed_copy_is_never_sent(self):
+        """Each call compares: a tool of the copy that changes during the run is not
+        sent, and the attempt ends in order."""
+        self.prepared()
+        tool = self.e / 'reviewed/tools/lab/guestgate-rocky.sh'
+        good = tool.read_text()
+        self.when('rocky workload', lambda: tool.write_text(good.replace('gate_main "$@"\n', 'echo not reviewed\ngate_main "$@"\n')))
+        p = self.do('run', '--gate', 'G1', '--apply')
+        self.assertNotIn(p.returncode, (0, 1), p.stdout + p.stderr)
+        self.assertIn('guestgate-rocky.sh is not as in the plan', (self.e / 'guestgate.log').read_text())
+        joined = ''.join((HERE / 'nfs7-client.sh').read_text().splitlines(True)[:-1]) + tool.read_text()
+        self.assertFalse((self.t / ('parsed-' + hashlib.sha256(joined.encode()).hexdigest())).exists())
+        n = len(self.calls())
+        for args in (('run', '--gate', 'G1', '--apply'), ('cleanup', '--apply'), ('check',)):
+            self.assertEqual(self.do(*args).returncode, 2, args)
+        self.assertEqual(len(self.calls()), n)
+        tool.write_text(good)
+        self.assertEqual(self.do('cleanup', '--apply').returncode, 0)
+
+    def test_f3_the_copy_is_in_the_plan_and_runs_by_itself(self):
+        self.plan()
+        arts = json.loads((self.e / 'plan.json').read_text())['artifacts']
+        copied = {str(p.relative_to(self.e / 'reviewed')): nfs7.sha(p) for p in (self.e / 'reviewed').rglob('*') if p.is_file()}
+        self.assertEqual(set(arts) - {'homelabfs', 'guestgate-mount'}, {Path(p).name for p in copied})
+        for path, sha in copied.items():
+            self.assertEqual(arts[Path(path).name], sha, path)
+        # Without --evidence it knows its own run.
+        p = subprocess.run(['bash', str(self.e / 'reviewed/tools/lab/guestgate.sh'), 'check', '--run', RUN], env=self.env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual((p.returncode, p.stdout.splitlines()[-1]), (0, 'PASS check'), p.stderr)
+        for f in ('rocky-known_hosts', 'guestgate_eval.py', 'guestgate.sh'):
+            path = next(self.e / 'reviewed' / c for c in copied if c.endswith('/' + f))
+            good = path.read_text()
+            path.write_text(good + '\n')
+            p = self.do('check')
+            self.assertEqual(p.returncode, 2, f + p.stdout)
+            self.assertIn(f, p.stderr)
+            path.write_text(good)
+
+    def test_the_daemons_logs_are_fetched_before_its_volume_goes(self):
+        self.prepared()
+        self.tell('faults', 'logs 6 fail')  # no answer to the first attempt's, nor when it is asked again
+        p = self.do('run', '--gate', 'G1', '--apply')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        removed = [c for c in self.calls() if c.startswith('f3 cleanup')]
+        self.assertEqual([re.search('mount-..', c)[0] for c in removed], ['mount-02', 'mount-03'])
+        self.assertIn('volume g1-mount-01 is kept', p.stdout)
+        log = (self.e / 'G1/mount-02/daemon.log').read_text()
+        self.assertRegex(log, r'LOGS END\n$')
+        self.assertIn('daemon.log', (self.e / 'G1/mount-02/SHA256SUMS').read_text())
+        # Cleanup asks again.
+        self.assertEqual(self.do('cleanup', '--apply').returncode, 0)
+        self.assertRegex((self.e / 'logs/g1-mount-01.log').read_text(), r'LOGS END\n$')
+        self.assertFalse(list((self.t / 'f3' / hosts.RUNDIR).glob('g1-*')))
+
+    def test_the_image_of_g7_is_there_and_as_it_was_seen(self):
+        self.plan()
+        self.assertEqual(self.do('check').returncode, 0)
+        good = json.loads((self.t / 'image.json').read_text())
+        for change in ({'Entrypoint': ['/bin/x']}, {'Cmd': ['sh']}, {'User': '1000'}, {'Volumes': {'/data': {}}}):
+            self.tell('image.json', json.dumps([dict(good[0], Config=dict(good[0]['Config'], **change))]))
+            p = self.do('check')
+            self.assertEqual(p.returncode, 1, p.stdout)
+            self.assertIn('G7_IMAGE', p.stdout)
+        (self.t / 'image.json').unlink()
+        p = self.do('prepare', '--apply')
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn('G7_IMAGE', p.stdout)
+        # pin-check only looks.
+        self.assertFalse([c for c in self.calls() if '--apply' in c and 'pin-check' not in c])
+
+    def test_check_after_prepare_and_the_disk_before_each_attempt(self):
+        self.prepared()
+        self.assertEqual(self.do('check').returncode, 0)
+        self.tell('df', '8388607')
+        p = self.do('check')
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn('8 GiB', p.stdout)
+        p = self.do('run', '--gate', 'G1', '--apply')
+        self.assertEqual(p.returncode, 4, p.stdout + p.stderr)
+        self.assertFalse((self.e / 'G1').exists())
+        (self.t / 'df').unlink()
+        self.tell('no-switch', '1')
+        self.assertIn('switch', self.do('check').stdout)
+        (self.t / 'no-switch').unlink()
+        (self.t / 'jail').unlink()
+        p = self.do('check')
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn('jail', p.stdout)
+
+    def test_the_result_line_names_a_stop_for_memory(self):
+        self.prepared()
+        self.tell('rss', '592896')
+        self.tell('slow', '1')
+        self.when('f3 fail', lambda: self.tell('rss', '300000'))
+        p = self.do('run', '--gate', 'G1', '--apply')
+        self.assertIn('RESULT G1 PASS (1 inconclusive attempt; stopped for memory: mount-01)', p.stdout, p.stderr)
 
 
 class Nodemount(Driver):
@@ -559,12 +753,13 @@ class Review7b5(Driver):
     def test_3_a_workload_whose_ssh_hangs(self):
         """The watchdog fails the volume, then the daemon, then gives up on the
         workload: bounded, and the mount counts as pinned."""
+        self.plan()
         self.tell('faults', 'workload 1 hang')
         self.tell('up', '1')
         body = """. "$1"; RUN=%s E="$T/e" G=G2 CASE=ids NN=01 STEP=G2/ids-01 APPLY=1 AF=(--apply) VOL=g2-ids-01
 D=$E/$STEP; mkdir -p "$D"; wl ids 4 3 a '' -- ids; echo "rc=$? why=$WHY acts=${ACTS[*]}" """ % RUN
         t = time.time()
-        p = subprocess.run(['bash', '-c', body, 'test', str(SCRIPT)], text=True, capture_output=True, timeout=90, stdin=subprocess.DEVNULL,
+        p = subprocess.run(['bash', '-c', body, 'test', str(self.e / 'reviewed/tools/lab/guestgate.sh')], text=True, capture_output=True, timeout=90, stdin=subprocess.DEVNULL,
                            env=dict(self.env, HFS_NFS_WATCHDOG='3', HFS_NFS_WATCHDOG_GRACE='1'))
         self.addCleanup(subprocess.run, ['pkill', '-f', str(self.t / 'bin')])
         self.assertLess(time.time() - t, 60)
@@ -572,13 +767,14 @@ D=$E/$STEP; mkdir -p "$D"; wl ids 4 3 a '' -- ids; echo "rc=$? why=$WHY acts=${A
         self.assertEqual([c.split()[1] for c in self.calls() if re.match('f3 (fail|hung|stop)', c)][:1], ['fail'])
 
     def test_a_stop_for_memory_stays_one_when_the_daemon_then_hangs(self):
+        self.plan()
         self.tell('faults', 'workload 1 hang')
         self.tell('up', '1')
         self.tell('rss', '592896')
         self.tell('silent', '1')
         body = """. "$1"; RUN=%s E="$T/e" G=G4 CASE=journal NN=01 STEP=G4/journal-01 APPLY=1 AF=(--apply) VOL=g4-journal-01
 D=$E/$STEP; mkdir -p "$D"; wl fill 4 3 a '' -- fill --kind journal; echo "why=$WHY acts=${ACTS[*]}" """ % RUN
-        p = subprocess.run(['bash', '-c', body, 'test', str(SCRIPT)], text=True, capture_output=True, timeout=90, stdin=subprocess.DEVNULL,
+        p = subprocess.run(['bash', '-c', body, 'test', str(self.e / 'reviewed/tools/lab/guestgate.sh')], text=True, capture_output=True, timeout=90, stdin=subprocess.DEVNULL,
                            env=dict(self.env, HFS_NFS_WATCHDOG='3', HFS_NFS_WATCHDOG_GRACE='1'))
         self.addCleanup(subprocess.run, ['pkill', '-f', str(self.t / 'bin')])
         self.assertIn('acts=fill=phase-c', p.stdout, p.stderr)
@@ -737,6 +933,7 @@ class Pinned(Driver):
         self.e.mkdir()
         for n in ('plan.json', 'plan.sha256', 'homelabfs.bin', 'guestgate-mount.bin'):
             shutil.copy(mine / n, self.e / n)
+        shutil.copytree(mine / 'reviewed', self.e / 'reviewed')
         p = self.do('cleanup', '--apply')
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertNotIn('RESULT PASS', p.stdout)
@@ -836,6 +1033,74 @@ class Kill(nfs7.Serve):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn('ready: {', p.stdout)
 
+    def ends(self, how, life=1):
+        """The daemon of LIFE ends, not by a tool; its wrapper writes the status."""
+        os.kill(int((self.vol / ('life-%d/server.pid' % life)).read_text()), how)
+        out, end = self.vol / ('life-%d/server.exit' % life), time.time() + 10
+        while time.time() < end and not (out.exists() and out.read_text()):
+            time.sleep(0.02)
+        (self.r.fake / 'port').unlink(missing_ok=True)
+
+    def test_a_lifetime_that_ended_by_itself(self):
+        """Review of the fill, F1: every stop names it, also the one after a lost
+        answer; one that a tool ended is never named."""
+        stop = lambda *a: self.gate('stop', '--name', 'w6', '--pin', 'clear', *a, '--apply')
+        self.init()
+        self.gate('start', '--name', 'w6', '--apply')
+        self.assertIn('+ ', self.gate('stop', '--name', 'w6', '--pin', 'clear').stdout)
+        self.ends(signal.SIGKILL)
+        for _ in range(2):
+            p = stop()
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertRegex(p.stdout, r'(?m)^ENDED BY ITSELF life=1 status=137 ready=yes$')
+            self.assertIn('no live lifetime', p.stdout)
+        self.assertEqual((self.rundir / 'serve.journal').read_text().count('w6 found life-1 ended by itself status=137'), 1)
+        # The next attempt on this volume (G8) begins with a start: no longer its matter.
+        p = self.gate('start', '--name', 'w6', '--apply')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        p = stop()
+        self.assertIn('exit status 0', p.stdout, p.stderr)
+        self.assertNotIn('ENDED', p.stdout + stop().stdout)
+        # A kill of ours, and what the kill refuses.
+        self.gate('start', '--name', 'w6', '--apply')
+        self.assertEqual(self.gate('kill9', '--name', 'w6', '--apply').returncode, 0)
+        self.assertNotIn('ENDED', stop().stdout)
+        (self.r.fake / 'port').unlink(missing_ok=True)
+        self.gate('start', '--name', 'w6', '--apply')
+        self.ends(signal.SIGKILL, 4)
+        p = self.gate('kill9', '--name', 'w6', '--apply')
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertRegex(p.stdout, r'(?m)^ENDED BY ITSELF life=4 status=137 ready=yes$')
+
+    def test_a_dead_lifetime_behind_refuse_all(self):
+        """The dead-man or the watchdog has put refuse-all in its place."""
+        self.init()
+        self.gate('start', '--name', 'w6', '--apply')
+        self.ends(signal.SIGKILL)
+        self.assertEqual(self.sv('hung', '--name', 'w6', '--apply').returncode, 0)
+        p = self.gate('stop', '--name', 'w6', '--pin', 'clear', '--apply')
+        self.assertRegex(p.stdout, r'(?m)^ENDED BY ITSELF life=1 status=137 ready=yes$', p.stderr)
+
+    def test_a_lifetime_that_was_never_ready(self):
+        self.init()
+        self.gate('start', '--name', 'w6', '--apply')
+        self.ends(signal.SIGKILL)
+        (self.vol / 'life-1/server.out').write_text('')
+        (self.vol / 'life-1/server.exit').unlink()
+        self.assertRegex(self.gate('stop', '--name', 'w6', '--pin', 'clear', '--apply').stdout, r'(?m)^ENDED BY ITSELF life=1 status=unknown ready=no$')
+
+    def test_the_logs(self):
+        self.init()
+        self.gate('start', '--name', 'w6', '--apply')
+        (self.vol / 'life-1/server.err').write_text('panic: no newline at the end')
+        p = self.gate('logs', '--name', 'w6')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        for text in ('== life-1/server.err', 'panic: no newline at the end\n', '== life-1/server.out', '== serve.journal', 'w6 intent start life-1 run'):
+            self.assertIn(text, p.stdout)
+        self.assertEqual(p.stdout.splitlines()[-1], 'LOGS END')
+        self.assertEqual(self.gate('logs', '--name', 'w5').stdout.splitlines()[-1], 'LOGS END')
+        self.gate('stop', '--name', 'w6', '--pin', 'clear', '--apply')
+
     def test_the_small_volume_of_g4_journal(self):
         """nfs7-serve.sh's own volume-init with another LOGICAL."""
         self.init()
@@ -883,6 +1148,103 @@ class Kill(nfs7.Serve):
 for _name in [n for n in dir(nfs7.Serve) if n.startswith('test_')]:
     if _name not in Kill.__dict__:
         setattr(Kill, _name, None)  # only the rig is reused, not its tests
+
+
+# The second thread of a live process, in a mount namespace of its own, with a tmpfs
+# whose source is f3's export. Prints "PID TID DIR".
+THREAD_HOLDS = r'''
+import ctypes, os, sys, tempfile, threading, time
+libc = ctypes.CDLL(None, use_errno=True)
+d = tempfile.mkdtemp(dir=sys.argv[1])
+def hold():
+    os.unshare(os.CLONE_NEWNS)
+    bad = libc.mount(None, b'/', None, 16384 | 1 << 18, None) or libc.mount(b'172.31.254.1:/', d.encode(), b'tmpfs', 0, b'size=1m')
+    print(*(['no'] if bad else [os.getpid(), threading.get_native_id(), d]), flush=True)
+    time.sleep(60)
+threading.Thread(target=hold).start()
+'''
+
+
+class Pins(nfs7.RockyRealProc):
+    """Batch review 8, N5: guestgate-pins.sh on this machine's /proc. The tests of the
+    plain pin-check that this class inherits must hold with it too."""
+
+    def setUp(self):
+        super().setUp()
+        base = self.r.text
+        self.assertTrue(base.endswith('\nmain "$@"\n'))
+        self.r.text = base[:-len('main "$@"\n')] + (HERE / 'guestgate-pins.sh').read_text()
+
+    def test_a_mount_that_only_one_thread_of_a_live_process_holds(self):
+        helper = self.r.tmp / 'thread_holds.py'
+        helper.write_text(THREAD_HOLDS)
+        h = subprocess.Popen([sys.executable, '-I', str(helper), str(self.r.tmp)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(h.communicate)
+        self.addCleanup(h.kill)
+        line = h.stdout.readline().split()
+        if len(line) != 3:
+            h.kill()
+            self.skipTest('no mount namespace here: %s' % h.stderr.read()[-300:])
+        pid, tid, d = line
+        self.assertNotIn(d, Path('/proc/%s/mountinfo' % pid).read_text())
+        self.assertIn(d, Path('/proc/%s/task/%s/mountinfo' % (pid, tid)).read_text())
+        self.r.text = self.r.text.replace('/^nfs4?$/', '/^(nfs4?|tmpfs)$/', 1)
+        p = self.r.run('pin-check', '--run', RUN)
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertRegex(p.stdout, r'(?m)^PIN mnt:\[\d+\] %s/%s %s 172\.31\.254\.1:/$' % (pid, tid, re.escape(d)))
+        self.assertIn('RESULT PINNED', p.stdout)
+
+
+class PinsFake(unittest.TestCase):
+    """Its guards, on a made-up /proc."""
+
+    def setUp(self):
+        self.r = nfs7.Rig(self, 'nfs7-rocky.sh', nfs7.ROCKY_FAKES)
+        nfs7.rocky_host(self.r)
+        self.r.text = self.r.text[:-len('main "$@"\n')] + (HERE / 'guestgate-pins.sh').read_text()
+        for p in (self.r.root / 'proc').glob('[0-9]*'):  # the rig's own have no threads
+            (p / 'task').mkdir(exist_ok=True)
+
+    def thread(self, tid, ns, mountinfo):
+        t = self.r.root / 'proc/70' if tid == 70 else self.r.root / ('proc/70/task/%d' % tid)
+        (t / 'ns').mkdir(parents=True)
+        target = self.r.root / ('ns-%d' % ns)
+        target.touch()
+        (t / 'ns/mnt').symlink_to(target)
+        (t / 'status').write_text('State:\tS (sleeping)\n')
+        if mountinfo is None:
+            (t / 'mountinfo').mkdir()
+        else:
+            (t / 'mountinfo').write_text(mountinfo)
+        return t
+
+    def test_only_a_thread_with_another_namespace_is_read(self):
+        self.thread(70, 1, nfs7.MOUNTINFO_ROOT)
+        self.thread(71, 1, None)  # as the process: its table is not needed
+        p = self.r.run('pin-check', '--run', RUN)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.thread(72, 2, None)
+        p = self.r.run('pin-check', '--run', RUN)
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn('cannot read the mount table of 70/72', p.stdout)
+
+    def test_a_namespace_that_cannot_be_compared_is_read(self):
+        self.thread(70, 1, nfs7.MOUNTINFO_ROOT)
+        t = self.thread(71, 1, nfs7.MOUNTINFO_ROOT + nfs7.MOUNTINFO_PIN)
+        (t / 'ns/mnt').unlink()
+        self.assertEqual(self.r.run('pin-check', '--run', RUN).returncode, 3)
+
+    def test_the_threads_of_a_live_process_cannot_be_read(self):
+        self.thread(70, 1, nfs7.MOUNTINFO_ROOT)
+        p = self.r.run('pin-check', '--run', RUN)
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn('cannot read the mount table of 70:', p.stdout)
+
+    def test_the_driver_uses_it(self):
+        """For every pin-check and for the rollback, which looks at the mounts first."""
+        text = SCRIPT.read_text()
+        self.assertEqual(re.findall('rocky_tool nfs7-rocky.sh (?:pin-check|rollback)', text), [])
+        self.assertEqual(sorted(set(re.findall(r'\bpins (pin-check|rollback)', text))), ['pin-check', 'rollback'])
 
 
 class RockyPart(unittest.TestCase):

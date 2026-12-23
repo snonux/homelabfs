@@ -21,8 +21,8 @@
 > end passed its first [lab window](lab/results/20261223-nfs7-r8/README.md); the guest
 > gate has not run. The CSI driver's command, `homelabfs-csi`, is
 > [not in use](spec/CSI-deployment.md#state-of-the-command), and its host API
-> is off by default ([`nfs_csi`](spec/Configuration.md#nfs-csi)). RO and subtree exports
-> exist in the front end, but no configuration key turns them on. Publication follows the
+> is off by default ([`nfs_csi`](spec/Configuration.md#nfs-csi)). A read-only
+> export has a key, also off by default; subtree exports have none. Publication follows the
 > [CSI spec](spec/CSI.md) (task `za5`).
 
 For S, the guest reaches the volume over a local NFS mount from its own host's
@@ -188,20 +188,21 @@ not inferred from the fixture client's intended behavior.
 
 | Pattern / client | View IDs → `(label, subtree, access)` → client path | Placement and verdict |
 |---|---|---|
-| P1 reader | `music-reader` → `(music, ., RO)` → `/music` | ServingReady at the client's colocated host; no common owner with the P1 writer needed. Refused for now (D7, D8 below) |
+| P1 reader | `music-reader` → `(music, ., RO)` → `/music` | ServingReady at the client's colocated host; no common owner with the P1 writer needed. Refused while the writer is staged (D7 below) |
 | P1 artwork writer | `music-writer` → `(music, ., RW)` → `/music`; `music-state` → `(music-state, ., RW)` → `/state` | Serialize writers; music and state must both be ready before publication |
 | P2 Player-like reader/writer | `player-data` → `(player-private, data, RW)` → `/data`; `player-media` → `(player-private, media, RW)` → `/media`; `player-thumbnails` → `(player-private, thumbnails, RW)` → `/thumbnails`; `player-music` → `(music, ., RO)` → `/media/music`; `player-sync` → `(sync-data, Camera/Irregular Ninja, RO)` → `/media/sync`; `player-libraries` → `(player-libraries, ., RO)` → `/media/libraries` | Publish the entire set together, including the nested RO mounts over reserved empty mountpoints; no access to an empty underlying mountpoint while gated. Refused for now (D7, D8 below) |
 | P3 updater | `sync-config` → `(sync-config, ., RW)` → `/config`; `sync-data` → `(sync-data, ., RW)` → `/data` | Both ServingReady at the client's colocated host; no common owner with P2 needed. The P2 subtree is a view of this UUID, never another data root |
-| P4 alias client | `video-rw` → `(video, ., RW)` → `/external-videos-rw`; `video-ro` → `(video, ., RO)` → `/external-videos-ro` | Both claims use the same UUID, history and epoch; one data charge, no copies. `video-ro` is refused for now (D7, D8 below) |
+| P4 alias client | `video-rw` → `(video, ., RW)` → `/external-videos-rw`; `video-ro` → `(video, ., RO)` → `/external-videos-ro` | Both claims use the same UUID, history and epoch; one data charge, no copies. `video-ro` is refused while `video-rw` is staged (D7 below) |
 | P5 generator/updater request | Rejected request ID `hfs-K-p5-parent`; requested parent `/tree` with source `syncthing/data/Camera/Irregular Ninja`, `shuriken.sh/incoming/pictures -> ../../syncthing/data/Camera/Irregular Ninja`, and output `shuriken.sh/site/dist` | **Unsupported/rejected as specified**: no canonical tree/output UUID, backing root, share, mount, PV or PVC is allocated or published |
 
 For S, the [CSI decisions](spec/CSI.md#decisions) limit what can be published
-today. RO and subtree views are refused until the daemon serves them (D8): the
-front end can enforce them, but `nfs-serve` has only the RW volume root.
-An RO mount is also refused while any other mount holds the same UUID RW, in the
-same guest too (D7). So only `music-writer`, `music-state`, `sync-config`,
-`sync-data` and `video-rw` can be published; the P1 reader, P2 and the P4 RO
-alias stay blocked.
+today. Subtree views are refused until the daemon serves them (D8). A daemon serves one
+view of its volume, the whole volume read-write or, if it is
+[configured so](spec/CSI-views.md#read-only-views), read-only.
+An RO mount is refused while any other mount holds the same UUID RW, in the
+same guest too (D7). So `music-writer`, `music-state`, `sync-config`,
+`sync-data` and `video-rw` can be published, and the P1 reader and the P4 RO alias only in
+place of their volume's writer; both patterns as a whole and P2 stay blocked.
 
 P2's nested client mounts are a complete mount set over explicitly reserved
 paths. They do not expose an administrative parent or permit an application to

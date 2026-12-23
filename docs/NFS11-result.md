@@ -189,7 +189,13 @@ over-budget) and has not run again.
   1,024 references the front end holds. Create and remove: 2,867, because a
   create now also counts its own pin and release. The other rows are the same.
 
-  **The last row depends on the speed.** Receipts are freed only when the store
+  With `ub5` on top (measured 2026-12-23) the last row has no refusal either:
+  6,000 files (test stopped) at about 28 ms a file, and a create after a
+  restart. The service now cuts by the limits as well
+  ([the pace of the history](spec/Durability/03-reuse-trim-performance.md#the-pace-of-the-history-task-ub5-2026-12-23)).
+  The next paragraph describes the state before `ub5`.
+
+  **The last row depended on the speed.** Receipts are freed only when the store
   cuts a checkpoint, and a cut frees those up to the last segment sealed before
   the third cut back. A cut has two causes here: 16,384 changed index keys
   (every 585 of these files) or 60 s since the first change. A client faster

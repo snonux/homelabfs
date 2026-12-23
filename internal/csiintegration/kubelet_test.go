@@ -25,9 +25,16 @@ import (
 
 const callTimeout = 40 * time.Second
 
-var writer = &csi.VolumeCapability{
-	AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER},
-	AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}},
+var (
+	writer = capability(csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER)
+	reader = capability(csi.VolumeCapability_AccessMode_MULTI_NODE_READER_ONLY)
+)
+
+func capability(mode csi.VolumeCapability_AccessMode_Mode) *csi.VolumeCapability {
+	return &csi.VolumeCapability{
+		AccessMode: &csi.VolumeCapability_AccessMode{Mode: mode},
+		AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}},
+	}
 }
 
 func (e *export) handle() string { return e.volume.String() + "/" + viewName }
@@ -42,7 +49,7 @@ func (e *export) stageIn(ctx context.Context) error {
 	if err := os.MkdirAll(filepath.Dir(e.staging()), 0o700); err != nil {
 		return err
 	}
-	_, err := e.w.node.NodeStageVolume(ctx, &csi.NodeStageVolumeRequest{VolumeId: e.handle(), StagingTargetPath: e.staging(), VolumeCapability: writer})
+	_, err := e.w.node.NodeStageVolume(ctx, &csi.NodeStageVolumeRequest{VolumeId: e.handle(), StagingTargetPath: e.staging(), VolumeCapability: e.mode})
 	return err
 }
 
@@ -54,7 +61,7 @@ func (e *export) publish(pod string) error {
 			return err
 		}
 		_, err := e.w.node.NodePublishVolume(ctx, &csi.NodePublishVolumeRequest{VolumeId: e.handle(), StagingTargetPath: e.staging(), TargetPath: e.target(pod),
-			VolumeCapability: writer, VolumeContext: map[string]string{"csi.storage.k8s.io/pod.uid": pod}})
+			VolumeCapability: e.mode, VolumeContext: map[string]string{"csi.storage.k8s.io/pod.uid": pod}})
 		return err
 	})
 }
@@ -127,15 +134,41 @@ func (e *export) generations() generations {
 		e.w.l.t.Fatalf("not staged: %+v", st)
 	}
 	g := generations{stage: st.Stage.Generation, pods: map[string]uint64{}}
+	targets := []string{e.staging()}
 	for _, p := range st.Stage.Publications {
 		g.pods[p.Pod] = p.Generation
+		targets = append(targets, e.target(p.Pod))
 	}
+	var here []mount
 	for _, m := range mounts(e.w.l.t) {
 		if m.target == e.staging() || strings.HasSuffix(m.target, "/"+e.name+"/mount") && strings.HasPrefix(m.target, e.w.path("kubelet/pods")) {
+			here = append(here, m)
 			g.mounts += fmt.Sprintf("%+v\n", m)
 		}
 	}
+	must(e.w.l.t, oneNFSMountEach(here, targets))
 	return g
+}
+
+// oneNFSMountEach wants one mount at each target, of type nfs, and no other. Without
+// a mount a pod's files go to the local directory below, and two empty lists of
+// mounts are the same.
+func oneNFSMountEach(here []mount, targets []string) error {
+	for _, target := range targets {
+		n := 0
+		for _, m := range here {
+			if m.target == target && m.fstype == "nfs" {
+				n++
+			}
+		}
+		if n != 1 {
+			return fmt.Errorf("%d NFS mounts at %s, want 1; all: %+v", n, target, here)
+		}
+	}
+	if len(here) != len(targets) {
+		return fmt.Errorf("%d mounts for %q: %+v", len(here), targets, here)
+	}
+	return nil
 }
 
 func (e *export) wantSame(want generations) {

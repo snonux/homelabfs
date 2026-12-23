@@ -15,7 +15,8 @@ import (
 var (
 	// ErrInvalid means a malformed request; nothing was done.
 	ErrInvalid = errors.New("csirecord: invalid request")
-	// ErrModeRefused means an access mode that CSI.md D1 or D8 refuses.
+	// ErrModeRefused means an access mode that CSI.md D1 refuses, or one that is not of
+	// the stage's or the view's kind (read-only or not).
 	ErrModeRefused = errors.New("csirecord: access mode refused")
 	// ErrCorrupt means stored bytes are not one exact canonical record.
 	ErrCorrupt = errors.New("csirecord: invalid stored record")
@@ -30,7 +31,7 @@ var (
 	// ErrStaleAuthority means the caller's export authority is not the one the
 	// stage was last adopted under. After a restart, call Readopt first.
 	ErrStaleAuthority = errors.New("csirecord: export authority is not the adopted one")
-	// ErrStaged means the volume is staged with another view or guest boot.
+	// ErrStaged means the volume is staged with another view, kind or guest boot.
 	ErrStaged = errors.New("csirecord: volume has another stage")
 	// ErrEnding means the stage is being ended and must be finished first.
 	ErrEnding = errors.New("csirecord: stage is ending")
@@ -119,21 +120,25 @@ func (id *ID) UnmarshalText(text []byte) error {
 type Mode string
 
 const (
-	// SingleNodeWriter and SingleNodeMultiWriter are the RWO modes, the only
-	// ones record format 1 can hold.
+	// SingleNodeWriter and SingleNodeMultiWriter are the RWO modes.
 	SingleNodeWriter      Mode = "SINGLE_NODE_WRITER"
 	SingleNodeMultiWriter Mode = "SINGLE_NODE_MULTI_WRITER"
-	// MultiNodeReaderOnly is refused until the export enforces RO (D8).
+	// MultiNodeReaderOnly is the mode of a read-only view. Its stage holds the volume's
+	// claim as a writer's does, so despite the name one worker has it at a time: the claim
+	// cannot say yet that several readers share it (docs/spec/CSI-views.md).
 	MultiNodeReaderOnly Mode = "MULTI_NODE_READER_ONLY"
 	// MultiNodeMultiWriter is refused (D1).
 	MultiNodeMultiWriter Mode = "MULTI_NODE_MULTI_WRITER"
 )
 
+// ReadOnly reports whether m is the mode of a read-only view.
+func (m Mode) ReadOnly() bool { return m == MultiNodeReaderOnly }
+
 func (m Mode) check() error {
 	switch m {
-	case SingleNodeWriter, SingleNodeMultiWriter:
+	case SingleNodeWriter, SingleNodeMultiWriter, MultiNodeReaderOnly:
 		return nil
-	case MultiNodeReaderOnly, MultiNodeMultiWriter:
+	case MultiNodeMultiWriter:
 		return fmt.Errorf("%w: %s", ErrModeRefused, m)
 	}
 	return fmt.Errorf("%w: access mode %q", ErrInvalid, m)
@@ -196,7 +201,11 @@ type Stage struct {
 	// Refused is the mark of refuse.go. It is written only if set, so a file without a
 	// marked stage has the bytes it always had, and a program that does not know the mark
 	// refuses a file with one as not canonical.
-	Refused      bool `json:",omitempty"`
+	Refused bool `json:",omitempty"`
+	// ReadOnly says that every publication of the stage is read-only. It is written only if
+	// set, as Refused is, so a program from before it refuses a file with such a stage
+	// instead of taking the stage for a writer's.
+	ReadOnly     bool `json:",omitempty"`
 	Authority    Authority
 	Publications []Publication
 }

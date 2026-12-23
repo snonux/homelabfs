@@ -10,7 +10,9 @@
 > files (task f65, 2026-12-18); Removal of reservation files (task vb5,
 > 2026-12-22: only in the disposable validation profile, once the create is
 > synced and applied or was refused before its first frame); Known limits of storage step S4a (task m55,
-> 2026-12-17); Known limits of storage step S4b (task m55, 2026-12-18). This
+> 2026-12-17); Known limits of storage step S4b (task m55, 2026-12-18);
+> Reclaim of an object with many released pins (task ac5, 2026-12-23: a
+> RECLAIM cites the newest releases that fit, and what the list proves). This
 > summary is not normative; the text below decides.
 
 <!-- moved text below, unchanged except rebased links (task v55) -->
@@ -363,21 +365,20 @@ what it makes weaker:
 - **Full history with Trim off.** The history limits never shrink, so a
   remove makes no room in them. Removes work until the last share is used,
   also after a restart, and then get `NO_SPACE` for good. How many that is
-  for the NFS volume: [guest path](../../NFS-guest-path.md). Reads stop
-  earlier, at the pin tier: every serving generation journals a pin and a
-  release for each file it reads. The NFS front end then answers a LOOKUP
-  without a journaled reference, so a client can still look up what it
-  removes. The front end does the same when the `NO_SPACE` comes from a full
+  for the NFS volume: [guest path](../../NFS-guest-path.md). Every
+  serving generation journals a pin and a release for each file it reads,
+  up to the pin tier. From there on an open for reading goes without a pin
+  ([task xc5](04-reads-of-a-full-history.md)), and the NFS front end answers a
+  LOOKUP without a journaled reference, so a client can still look up what it
+  reads or removes. The front end does the same when the `NO_SPACE` comes from a full
   request queue, `Limits.Lookups` or `Limits.Pins`; such a handle answers
   `STALE` once its object has no name.
-- **An object with too many released pins stays an orphan.** A reclaim cites
-  every released pin of its object in one frame, which holds at most 4096
-  citations and must fit a segment. Beyond that the unlink, rmdir or rename
-  still succeeds and owes nothing; the object keeps its space and counts as
-  an orphan in the service status. With Trim on a later start reclaims it,
-  once a trim has dropped enough of the citations; with Trim off it stays.
-  **A volume with such an orphan does not start with a binary from before task
-  2c5:** its start sweep tries the reclaim, fails and refuses the open.
+- **An object with more released pins than a frame cites** is reclaimed with
+  a shortened list since task ac5
+  ([below](#reclaim-of-an-object-with-many-released-pins-task-ac5-2026-12-23)).
+  Before, it stayed an orphan and kept its space. **A volume that still holds
+  such an orphan does not start with a binary from before task 2c5:** its
+  start sweep tries the reclaim, fails and refuses the open.
 - **Not counted as owed:** active pins of an earlier serving generation (after
   a crash). Only a fenced reclaim ends them, and the local policy never
   fences.
@@ -432,3 +433,67 @@ S4b moves the catalog into `data/index.db` (HFSIDX 2.0, Backing-store
   twice its trigger, the worker waits for the commit (latency, never a
   refusal).
 
+## Reclaim of an object with many released pins (task ac5, 2026-12-23)
+
+A RECLAIM frame cites releases of its object's pins (`pins_released`). An
+array holds at most 4096 entries and a frame must fit a segment. An object
+opened more often than that (an NFS client needs about 4,100 opens of one
+file) could never be reclaimed with Trim off: its space was lost.
+
+**What the list proves.** Each entry names one protected HANDLE_RELEASE by
+position and digest. It does not prove that all pins are released, and no
+reader may take it for that:
+
+- The proof is elsewhere. Each release is a protected frame of its own, and
+  the store refuses a RECLAIM (`BUSY`) while the catalog holds an active pin,
+  a link or a reference of the object, when it is served and at every replay.
+- With Trim on the list was never complete: a trim drops the citations at and
+  below the floor together with the frames they name.
+
+| Reader | What it does with the list |
+|---|---|
+| service, before the frame | the reclamation policy gets **all** retained releases and all pins (`RetirementRequest`), not the shortened list |
+| replay, recovery, redo | `apply` takes object and revisions; the list is not read |
+| codec, normal and emergency | order, at most 4096 entries, owner-stream references |
+| replication | copies and protects the frame's bytes; the list is not read |
+| audit | none exists; tests compare the list with a journal scan |
+
+**The choices.**
+
+| Choice | What is lost |
+|---|---|
+| **newest that fit (chosen)** | the frame alone no longer names the older releases; they stay in the journal, before the frame |
+| several RECLAIM frames | the first one retires the object, so replay refuses the second; a new "part" kind would be a format change |
+| count and digest of all releases | nothing, but it is a new field: old binaries refuse the journal |
+| merge old releases first | a new kind of record, and history is rewritten for a list nobody reads |
+
+**The rule.** If all retained releases fit, the frame cites all of them,
+byte for byte as before. Else it cites the newest that fit: at most 4096, and
+no more than a segment holds. When the history is nearly full it cites the
+newest one alone (below). The list is therefore always a gapless tail: no
+selected release of the object lies between the oldest cited one and the
+RECLAIM without being cited. An auditor can check that, and finds the older
+ones by scanning back. A trim that ends between the making of the list and the
+frame may have dropped the oldest cited ones; no reader follows them. The
+format is unchanged and older binaries replay the frame.
+
+- **Never owed.** A shortened RECLAIM can be 400 KB. The unlink, rmdir or
+  rename that orphans the object does not depend on its room (task 2c5), so
+  it is not charged with it. The reclaim follows only if it fits beside all
+  that the service owes; else the object stays an orphan, as before, and the
+  next start or explicit sweep tries again. Such orphans are what
+  `homelabfs_unreclaimable_orphans` counts.
+- **Room for removes.** With Trim off the last eighth of the history is for
+  freeing commands, and a list of 4096 can take the room of hundreds of
+  removes. So the long list is admitted only as a growing command. Where that
+  is refused the frame cites the newest release alone, a few hundred bytes,
+  and is admitted as a remove. This also holds for the start sweep
+  (`TestShortReclaimLeavesRoomForRemoves`). A list that fits whole is charged
+  to the unlink and may use the last share, as before ac5: it is never
+  shortened, so 4,000 releases still take the room of about 217 removes, and
+  a start with little room can leave such an orphan.
+- **Old volumes.** A journal that already holds such an orphan needs nothing:
+  the start sweep reclaims it, if a reclamation policy is set and the history
+  has room.
+- **Switch.** None of its own. Without a reclamation policy (the default of
+  `fsservice.Config`) nothing is reclaimed, as before.

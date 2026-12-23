@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -88,8 +89,8 @@ func (m *pathMeter) sync(took time.Duration) {
 	m.syncs = pathCost{m.syncs.calls + 1, m.syncs.time + took}
 }
 
-// meteredFS times the path calls a small write makes (Open and Stat; no
-// other path call was seen in it with strace) and the file syncs.
+// meteredFS times every path call and the file syncs. A small write makes only
+// Open and Stat; the others are here so that a new one is seen (6d5).
 type meteredFS struct {
 	storage.Filesystem
 	m *pathMeter
@@ -110,6 +111,49 @@ func (f meteredFS) Stat(ctx context.Context, name string) (vfs.Info, error) {
 	info, err := f.Filesystem.Stat(ctx, name)
 	f.m.path("Stat", name, time.Since(start))
 	return info, err
+}
+
+func (f meteredFS) OpenDir(ctx context.Context, name string) (vfs.Dir, error) {
+	start := time.Now()
+	dir, err := f.Filesystem.OpenDir(ctx, name)
+	f.m.path("OpenDir", name, time.Since(start))
+	return dir, err
+}
+
+// Rename walks two names; it is counted with its new one.
+func (f meteredFS) Rename(ctx context.Context, from, to string) error {
+	start := time.Now()
+	err := f.Filesystem.Rename(ctx, from, to)
+	f.m.path("Rename", to, time.Since(start))
+	return err
+}
+
+func (f meteredFS) Unlink(ctx context.Context, name string) error {
+	start := time.Now()
+	err := f.Filesystem.Unlink(ctx, name)
+	f.m.path("Unlink", name, time.Since(start))
+	return err
+}
+
+func (f meteredFS) Rmdir(ctx context.Context, name string) error {
+	start := time.Now()
+	err := f.Filesystem.Rmdir(ctx, name)
+	f.m.path("Rmdir", name, time.Since(start))
+	return err
+}
+
+func (f meteredFS) Mkdir(ctx context.Context, name string, perm fs.FileMode) error {
+	start := time.Now()
+	err := f.Filesystem.Mkdir(ctx, name, perm)
+	f.m.path("Mkdir", name, time.Since(start))
+	return err
+}
+
+func (f meteredFS) SyncDir(ctx context.Context, name string) error {
+	start := time.Now()
+	err := f.Filesystem.SyncDir(ctx, name)
+	f.m.path("SyncDir", name, time.Since(start))
+	return err
 }
 
 // HostPath keeps the real bbolt index of the OS backend.
@@ -184,6 +228,41 @@ func TestSmallWritePathCalls(t *testing.T) {
 	}
 	if !maps.Equal(got, want) {
 		t.Fatalf("path calls of one write+commit:\n got %v\nwant %v", got, want)
+	}
+}
+
+// 6d5, N12 of batch review 8: the meter sees every call of the interface that
+// takes a path, so TestSmallWritePathCalls fails for a new one of any kind.
+func TestMeterSeesEveryPathCall(t *testing.T) {
+	root, err := vfs.NewOS(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	m := &pathMeter{}
+	m.reset()
+	var f storage.Filesystem = meteredFS{root, m}
+	name := reflect.TypeFor[string]()
+	want := map[string]bool{}
+	for i := range reflect.TypeFor[storage.Filesystem]().NumMethod() {
+		method := reflect.TypeFor[storage.Filesystem]().Method(i)
+		args := []reflect.Value{reflect.ValueOf(t.Context())}
+		for j := 1; j < method.Type.NumIn(); j++ {
+			if method.Type.In(j) == name {
+				args = append(args, reflect.ValueOf("absent"))
+				want[method.Name] = true
+			} else {
+				args = append(args, reflect.Zero(method.Type.In(j)))
+			}
+		}
+		reflect.ValueOf(f).MethodByName(method.Name).Call(args)
+	}
+	got := map[string]bool{}
+	for c := range m.paths {
+		got[c.op] = true
+	}
+	if len(want) < 8 || !maps.Equal(got, want) {
+		t.Fatalf("the meter saw %v of %v", got, want)
 	}
 }
 

@@ -58,6 +58,8 @@ type removeRig struct {
 	c     removeCase
 	names []string
 	held  []fsapi.ObjectID
+	other map[string]string // files that hold something else (fullRig)
+	roomy bool              // the fill met no limit (fullRig with Trim on)
 }
 
 func (r *removeRig) root() fsapi.ObjectID { return r.fixture.c.Storage.Root }
@@ -90,13 +92,21 @@ func (r *removeRig) grow(name string) fsapi.Errno {
 
 func (r *removeRig) fill() {
 	r.t.Helper()
+	if !r.fillTo(1000) {
+		r.t.Fatal("the volume never filled")
+	}
+}
+
+// fillTo makes up to that many files and reports whether one was refused.
+func (r *removeRig) fillTo(files int) bool {
+	r.t.Helper()
 	res := r.try(fsapi.Command{Operation: fsapi.Mkdir, Parent: r.root(), Name: "dir", Mode: 0o777})
 	if res.Code != fsapi.OK {
 		r.t.Fatal(res.Code)
 	}
 	r.held = append(r.held, res.Attr.Object)
 	keepsAll := r.c.name == "pins" || r.c.name == "lookups"
-	for i := range 1000 {
+	for i := range files {
 		if len(r.held) == heldFiles && !keepsAll {
 			r.forget(1)
 		}
@@ -104,12 +114,12 @@ func (r *removeRig) fill() {
 		case fsapi.OK:
 		case fsapi.NoSpace:
 			r.t.Logf("%d files before NO_SPACE", len(r.names))
-			return
+			return true
 		default:
 			r.t.Fatal(code)
 		}
 	}
-	r.t.Fatal("the volume never filled")
+	return false
 }
 
 // wear repeats what a client may do on a full volume without removing:
@@ -133,9 +143,10 @@ func (r *removeRig) wear() {
 				r.t.Fatalf("%v: %v", c.Operation, res.Code)
 			}
 			if c.Operation == fsapi.Mkdir && res.Code == fsapi.OK {
-				if !r.c.history {
+				if !r.c.history || r.fixture.c.Storage.Trim {
 					// A directory has no bytes, or the restart dropped the
-					// references that filled the limit: take it back.
+					// references that filled the limit, or a trim made room
+					// in the history: take it back.
 					r.forgetOne(res.Attr.Object)
 					if c := r.try(fsapi.Command{Operation: fsapi.Rmdir, Parent: r.root(), Name: "never"}).Code; c != fsapi.OK {
 						r.t.Fatalf("rmdir: %v", c)
