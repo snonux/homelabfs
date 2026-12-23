@@ -3,6 +3,7 @@ package daemoncli
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -10,6 +11,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/keptstore"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // Review of 9c5-reuse (36f22464): the repair of a trimmed volume and its kept store.
@@ -100,38 +102,90 @@ func TestReviewDamagedMetaPage(t *testing.T) {
 	}
 }
 
-// TestReviewTrimmedFurther: the journal lost its first retained segment, so it
-// begins after neither the floor nor the next floor of the kept checkpoint. That is
-// refused before anything is read further (C3), and nothing changes.
+// keptFloors is what the kept checkpoint says about the beginning of the journal.
+func keptFloors(t *testing.T, c Config) (floor, next uint64) {
+	t.Helper()
+	lock, v, err := lockForRepair(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	fc, err := repairConfig(c, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, data, err := keptStore(t.Context(), c)
+	if err != nil || kept == nil {
+		t.Fatalf("kept store %v: %v", kept, err)
+	}
+	defer data.Close()
+	source, err := vfs.NewOS(t.Context(), sourcePath(c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	fc.Source = source
+	plan, err := fsservice.PlanTailRepair(t.Context(), fc, kept)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return plan.Record.Floor, plan.Record.NextFloor
+}
+
+// TestReviewTrimmedFurther takes the closed segments away one by one, oldest first.
+// As long as the journal begins at or before the floor, or right after the floor or
+// the next floor, that is a state a trim leaves: the same plan. Any other beginning
+// means that frames above the floor are missing: refused (C3) before anything is read
+// further, and nothing changes. The kill can come before or after the trim removed
+// the segment that ends at the floor, so the test asks the checkpoint where it is
+// and does not take the first segment for that one. About one kill in a hundred leaves
+// a journal in which every beginning is right; then another volume is made.
 func TestReviewTrimmedFurther(t *testing.T) {
+	for range 5 {
+		if journalBeginnings(t) > 0 {
+			return
+		}
+	}
+	t.Fatal("five volumes without a wrong beginning to try")
+}
+
+// journalBeginnings tries every beginning of one volume's journal and returns how many
+// of them were wrong, and so refused.
+func journalBeginnings(t *testing.T) (refused int) {
+	t.Helper()
 	c, config := tornTrimmed(t)
 	segments, err := filepath.Glob(filepath.Join(c.VolumeDir, "source", "segments", "*", "*", "*", "*", "owner", "*.hfj"))
 	if err != nil || len(segments) < 2 {
 		t.Fatalf("%v, %v", segments, err)
 	}
 	sort.Strings(segments)
-	away := filepath.Join(t.TempDir(), "first.hfj")
-	// The first retained segment ends at the checkpoint's floor here, so without it
-	// the journal begins at floor+1, which is a state that a trim leaves: the same plan.
 	before, err := repairTailCLI(t, config, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Rename(segments[0], away); err != nil {
-		t.Fatal(err)
-	}
-	same, err := repairTailCLI(t, config, "")
-	if err != nil || planDigest(t, same) != planDigest(t, before) {
-		t.Fatalf("without the segment that ends at the floor: %v", err)
-	}
-	// One more segment gone: frames above the floor are missing, so refuse.
-	if err = os.Rename(segments[1], away+"2"); err != nil {
-		t.Fatal(err)
-	}
-	store := storeBytes(t, c)
-	for _, confirm := range []string{"", planDigest(t, before)} {
-		_, err = repairTailCLI(t, config, confirm)
-		requireRefusedBy(t, err, 3)
+	floor, next := keptFloors(t, c)
+	store, away := storeBytes(t, c), t.TempDir()
+	for i, name := range segments[:len(segments)-1] { // the last one is torn
+		if err = os.Rename(name, filepath.Join(away, filepath.Base(name))); err != nil {
+			t.Fatal(err)
+		}
+		var first uint64
+		if _, err = fmt.Sscanf(filepath.Base(segments[i+1]), "%020d-", &first); err != nil {
+			t.Fatal(err)
+		}
+		if first <= floor+1 || first == next+1 {
+			same, err := repairTailCLI(t, config, "")
+			if err != nil || planDigest(t, same) != planDigest(t, before) {
+				t.Fatalf("journal from %d, floor %d, next floor %d: %v", first, floor, next, err)
+			}
+			continue
+		}
+		refused++
+		for _, confirm := range []string{"", planDigest(t, before)} {
+			_, err = repairTailCLI(t, config, confirm)
+			requireRefusedBy(t, err, 3)
+		}
 	}
 	requireSameStore(t, c, store)
+	return refused
 }
