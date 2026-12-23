@@ -1,8 +1,9 @@
 # Torn tail repair (task 9c5, design)
 
 > **What:** when and how half a frame at the end of the owner journal may be
-> cut, so that one full pool or power cut no longer refuses a volume for good.
-> Design only: nothing here is built. **When:** before implementing 9c5 or
+> cut, so that a kill or a power cut inside a write no longer refuses a volume
+> for good. A full pool is task gc5's part. Design only; building it waits for
+> gc5 and the o55 power-cut runs. **When:** before implementing 9c5 or
 > reviewing it. **Sections:** Problem; Decision; Conditions; No acknowledged
 > write is lost; A lying or failed fsync; Order of steps; What still refuses;
 > Where it is started; Replicated profiles; Test plan; Implementation order;
@@ -27,7 +28,17 @@ Freeing space or rebooting does not help, although every acknowledged write
 is in the file before byte 738 (P1). Task 0c5's review, section 4 (branch
 `0c5-review-1`), lists the faults that lead here.
 
-Terms: **boundary** B, the end of the last complete frame; **size** S; the
+**Task gc5** (branch `gc5-undo-append`, not yet pushed when this was written)
+takes the most likely one, a write that fails while the process lives: ENOSPC,
+a quota, a short write, EIO. The writer truncates the file back to the end of
+its last good write, syncs it, and stays failed. It knows that end, so this
+needs no fsync contract and no operator. **Left for 9c5:**
+
+- a kill or a power cut inside a write, or before gc5's undo is durable;
+- an undo whose truncate or sync fails;
+- a volume torn before it ran with gc5.
+
+Terms: **B**, the end of the last complete frame; **S**, the file size; the
 **tail**, bytes B to S; **n**, the sequence after the last complete frame.
 
 ## Decision
@@ -41,6 +52,9 @@ Terms: **boundary** B, the end of the last complete frame; **size** S; the
    the truncate. No code deletes evidence.
 5. The proof ends at the fsync contract, which no code can check. The command
    says so, and the operator confirms the exact cut.
+6. **Nothing is built before gc5 is merged and the o55 power cuts on
+   FreeBSD/ZFS have run.** They show whether ZFS leaves torn tails at all, and
+   whether Lemma 3 holds there. If none appears, 9c5 may stay a design.
 
 ## Conditions
 
@@ -50,10 +64,10 @@ Terms: **boundary** B, the end of the last complete frame; **size** S; the
 | --- | --- | --- |
 | C1 | Nobody else has the volume open. A tail seen while a writer runs may be a write in progress. | Today: exclusive flock on `volume.json`, in `daemoncli.openLocalWith` and `nfsdev.lockVolume`. The command takes the same lock before it reads anything and holds it to the end. |
 | C2 | Disposable profile, owner stream: `Validation` set, `Protocol` nil, `Stream.Kind` 1, `Storage.Closure` nil. | Today: `fsservice.configure`. New: the command calls it and also refuses a set `Protocol`. |
-| C3 | The scan starts where a start would: at genesis, or after the kept record's floor or next floor. | Today: `Service.startAnchor` and `Service.recovery`. The command must share this code, not copy it. |
+| C3 | The scan starts where a start would: at genesis, or after the kept record's floor or next floor. | Today: `Service.startAnchor` and `Service.recovery`. New: split the choice of the anchor from J0, which `startAnchor` also runs, and give it the strict reader of C7. As it is, it uses the lenient `KeptRecord` and would scan a trimmed journal from genesis when the index is damaged. Start and command then share the choice; the dry run syncs nothing. |
 | C4 | The tail is the last bytes of the last segment, that segment is open and starts with a complete OPEN, and every earlier frame passes its checks. | Today: `recoverStream` and `scanFile` return `*TornTail` only then; anything else is another error. |
 | C5 | The tail is the beginning of frame n of this stream. Every header byte that is present is checked: magic, version, header length, kind, zero fields, both lengths (and S - B less than the frame length), volume, generation, configuration, epoch, sequence n, owner incarnation. Kinds: 2, 3, 5, 6, 7 and 68 (SEAL). | New. Today `validateTail` accepts anything shorter than 144 bytes: 143 bytes of 0xff count as a torn tail (P2). |
-| C6 | No complete frame of this stream lies inside the tail: at each later magic in it, `record.Decode` must fail or name another stream. | New. The header has no checksum of its own. If both length fields of an interior frame are damaged alike, `Recover` reports a torn tail that contains the complete frames behind it (P3). |
+| C6 | No complete frame of this stream with a sequence of n or more lies inside the tail. `record.Decode` is tried at every later magic, also inside a frame already found. | New. The header has no checksum of its own. If both length fields of an interior frame are damaged alike, `Recover` reports a torn tail that contains the complete frames behind it (P3). |
 | C7 | The kept index record names no frame at or after n: `Through` < n, and the journal's frame at `Through` has the record's exact reference. This covers the workspace a start would reuse, also when Reuse is now off but the volume's `REUSE` pointer names one. | Data today: `index.Checkpoint.Through`. New: a strict reader. `storage.KeptRecord` answers "not found" without an error for a damaged index (P4) and for one it cannot open; a store whose record cannot be read must refuse. |
 | C8 | No redo bucket exists. If the record names a floor, the S6b guard is on and names the record's epoch. | Data today: `loadRedo`, `readGuard` in `internal/storage`. New: exported through the reader of C7. |
 | C9 | The tail is stable: the segments and the directory are synced first, and the scan after that sync gives the same file, B, S and tail SHA-256 as the operator's plan. | Today: `segment.SyncAfter` (J0). New: the comparison. |
@@ -61,50 +75,56 @@ Terms: **boundary** B, the end of the last complete frame; **size** S; the
 
 Notes:
 
-- **C7 matters most with Reuse on and Trim off.** If an acknowledged frame is
-  torn and cut without C7, the start finds its record ahead of the journal,
-  falls back to genesis and serves without that write, silently (P5). With
-  Trim on, or with no fresh workspace, it refuses.
-- **C7 proves nothing with Reuse off**, which is what the daemon uses: the
-  record then names frame 0 (P5). Only the fsync contract is left.
-- **C8, bucket.** A start writes the bucket after a clean scan, and the redo
-  commit deletes it in the transaction of its record, before the writer
-  opens. No append falls in between. A torn tail beside a bucket therefore
-  means the journal changed after J0 synced it: damage, so refuse always.
+- **C7 matters most with Reuse on and Trim off.** After a cut that skips it,
+  the start finds its record ahead of the journal, falls back to genesis and
+  silently serves without an acknowledged write (P5). With Reuse off, as in the
+  daemon, C7 proves nothing: the record names frame 0 (P5).
 - **C8, guard.** Every floored start puts the guard before its writer opens,
   and only a clean stop with an empty suffix drops it. A torn tail without
   the guard was not written by a run of this code.
-- C6 can refuse a harmless tail whose payload holds a copy of a frame of this
-  same stream. That is the safe direction.
+- **C6, copies.** A file written into the volume may hold a copy of its own
+  journal. Those frames have sequences below n, which the scan already found
+  before B, so here they are payload and do not refuse. Frames hidden behind
+  a damaged frame n have n+1 and up (P3).
 
 ## No acknowledged write is lost
 
 **Lemma 1, one torn frame, and it is the last write.** `Writer.write` writes
 at `state.offset`, the verified end. Any error or short count goes to
 `Writer.fail`, which is sticky: later appends return the first error (P6). So
-no byte written by that writer follows the torn frame.
+no byte written by that writer follows the torn frame. gc5's undo only removes
+bytes from `state.offset` on.
 
 **Lemma 2, its command was not answered.** `journalProtected` appends all
-frames of a command, calls `Flush`, and only then applies them; the answer
-comes after that. A command with a torn frame never reached a successful
-`Flush`. Its earlier frames may be complete: a whole MUTATION before a torn
-COMMIT, for example. Those stay. They are the "failed write, whole or absent"
-state that a start accepts today.
+frames of a command, calls `Flush`, and only then applies them and answers. A
+command with a torn frame never reached a successful `Flush`. Its earlier
+frames may be complete, such as a MUTATION before a torn COMMIT. They stay, as
+the "failed write, whole or absent" state that a start accepts today.
 
 **Lemma 3, an answered frame cannot become torn.** Its `Flush` succeeded, so
 its bytes and the file size covering them are durable
-([Local I/O](../spec/Local-io.md#assumed-storage-contract)). This lemma is
-the only one that needs the fsync contract.
+([Local I/O](../spec/Local-io.md#assumed-storage-contract)). This is where the
+proof needs the fsync contract; Lemmas 4 and 5 lean on it in the same way.
 
 **Lemma 4, a frame that a start served is durable too.** A start can serve a
 complete frame that nobody was answered for. Before serving, `NewWriter`
 syncs the open segment and its directory, and a sealed segment was synced
 before its rename. Reads based on such a frame are covered like answers.
 
-**Lemma 5, nothing else depends on frame n.** Apply follows `Flush`, so no
-payload, index record or redo holds its effect. The reservation file of a
-torn create is removed by the next start (vb5; P7: one file after the stop,
-none after the cut and a start).
+**Lemma 5, nothing that is kept depends on frame n. Precondition: gc5 runs J0
+at every start with Reuse on, before it reads the first frame.** While the
+service runs, apply follows `Flush`. A start redoes every complete frame, also
+one that was never synced, and commits a record that names it. After J0 that
+frame is as durable as an answered one and cannot be torn later. With Reuse
+off the workspace is never used again.
+
+Without the precondition the lemma is false (review finding B1). Today J0
+runs only when the record names a floor, and the writer's sync comes after
+the commit. A kill and then a power cut in that start leave a torn frame that
+the record names (P16). That also happens when the workspace is empty and when
+the start falls back to genesis, so gc5's J0 must cover the starts for which
+`startAnchor` returns early: no store, no readable record, no floor. (The
+reservation file of a torn create is removed by the next start: vb5, P7.)
 
 So everything answered or served lies before B, and the cut keeps it. The next
 frame takes sequence n again with other bytes. No durable state names the old
@@ -112,30 +132,30 @@ frame n except the evidence file, whose name includes the tail's hash.
 
 | Fault | What is in the file | Why the lemmas hold |
 | --- | --- | --- |
-| ENOSPC inside a write | The chunks before the failed one. | The write returns an error, so 1 and 2 apply. Nothing was synced for this command. |
-| Short write without an error | The first part. | `Writer.write` turns it into `io.ErrShortWrite`; as above. A real short write by the kernel behaves so (P6). |
+| ENOSPC or a short write | With gc5 nothing; the first part if the undo failed or was cut off. | The write returns an error (`io.ErrShortWrite` for a short count, P6), so 1 and 2 apply. |
+| kill -9, then a power cut during the next start | As for a power cut. | J0 came first, or no record names the frame (5). |
 | kill -9 | Up to one partial write in the cache; earlier frames whole. | The process never reached `Flush` for it. C9 makes the read bytes durable before anything depends on them. |
 | Power cut between two ZFS transactions of one write | A prefix of the unsynced bytes. | Synced bytes stay (3). Unsynced bytes belong to the one unanswered command. |
-| Power cut that leaves zeros or a hole | A full-length frame with wrong bytes, or a bad magic. | Not a torn tail: bad CRC or magic, refused as today. |
+| Power cut that leaves zeros or a hole (not expected on ZFS) | A full-length frame with wrong bytes, or a bad magic. | Not a torn tail: bad CRC or magic, refused as today. |
 
-**Reuse.** The record commits frames that are synced and applied, so
-`Through` < n in every fault above, and C7 only confirms it. After the cut the
-start redoes the complete COMMITs after `Through`, as after any crash.
+**Reuse.** With J0 at every Reuse start, a record names only frames that were
+synced first, by `Flush` or by J0. So `Through` < n in every fault above, and
+C7 only confirms it. After the cut the start redoes the complete COMMITs after
+`Through`, as after any crash. A record written by a start before gc5 may name
+frame n; C7 then refuses, although the cut might be harmless.
 
 **Trim.** Trim unlinks closed segments at or below the floor; the tail is in
-the open one, so the two never meet. After the cut the journal still starts
-after the floor, and the last segment still has its OPEN. A torn SEAL is cut
-like any frame: the segment stays open and the next rotation seals it again.
+the open one, so the two never meet. A torn SEAL is cut like any frame: the
+segment stays open and the next rotation seals it again.
 
 **S6b guard.** The cut does not touch the index. The guard stays on after a
-kill or a blocked stop (0c5), so the start takes the crash path: J0, the redo
-of the suffix up to B, the commit that ends the epoch. U1 does not fire. P1
-covers this with Trim on, P8 after a real SIGKILL.
+kill or a blocked stop (0c5), so the start takes the crash path: J0, then the
+redo of the suffix up to B. U1 does not fire (P1 with Trim on, P8).
 
-**Redo buckets.** The bucket's header holds the end of the suffix it was made
-for. A bucket that names frame n makes the start refuse after a cut (`redo
-suffix changed between attempts (end 155, now 154)`, P9), so a cut there would
-only destroy evidence. C8 refuses before that.
+**Redo buckets.** A start writes the bucket after J0 and a clean scan, and the
+redo commit deletes it before the writer opens, so no append falls in between.
+A torn tail beside a bucket means that synced bytes changed: damage. If the
+bucket names frame n, the start would also refuse after a cut (P9). C8 refuses.
 
 ## A lying or failed fsync
 
@@ -152,21 +172,18 @@ alone cannot tell the difference**.
 | Reuse off (the daemon today) | **No.** P5: the volume starts without the last acknowledged write. |
 | Complete frames lost as well, B on a frame edge | No, and no repair is involved: a start today accepts the shorter journal. |
 
-The cut does not cause such a loss; the storage did. But today the refusal is
-the only sign of it, and the cut removes that sign. This decides
-[where it is started](#where-it-is-started).
+The storage causes such a loss, not the cut. But today the refusal is its only
+sign, and the cut removes it. This decides [where it is started](#where-it-is-started).
 
 **fsync fails, then succeeds after a restart** (finding N4 of the 0c5 review).
 Within one process the error is sticky. After a restart the C9 sync may return
 success for pages that never reached the disk. The frames at risk are those
-of the last, unanswered command, so no acknowledged write is lost by the cut.
-The start may serve them, and if they vanish later the journal has interior
-damage. That exposure exists today without a repair. The command cannot see
-an earlier fsync error, so it asks the operator about one.
+of the last, unanswered command, so the cut loses no acknowledged write. A
+start may serve them, and if they vanish later the journal has interior
+damage; that exposure exists today without a repair.
 
-**fsync fails inside the command.** It stops at that step, reports it, and
-never goes on to a later step. In particular there is no truncate without a
-successful evidence sync.
+**fsync fails inside the command.** It stops at that step and reports it. There
+is no truncate without a successful evidence sync.
 
 ## Order of steps
 
@@ -181,11 +198,9 @@ The command holds the volume lock throughout. R steps read, S steps write.
 - **S3.** Write `<name>.json`, then the exact tail bytes to `<name>.partial`,
   each through a temporary name: write, sync, read back through a new
   descriptor, rename, sync the directory.
-- **R3.** Read the tail from the segment again and compare it with the
-  evidence.
+- **R3.** Read the tail from the segment again; compare it with the evidence.
 - **S4.** Truncate the segment to B.
-- **S5.** Sync the segment, then the stream directory. `truncateTail` does
-  the first; today `Recover` with `Repair` syncs no directory (P11).
+- **S5.** Sync the segment, then the stream directory (not done today, P11).
 - **R4.** Scan without a `Repair` callback: no tail, last sequence n - 1, last
   segment of size B. Print the result. The command does not start the volume.
 
@@ -212,9 +227,13 @@ mirrors `TornEvidencePath` of the origin streams.
 In no state are bytes gone that are neither in the segment nor in synced
 evidence. In no state does a start open with part of the tail.
 
-A full pool: S3 needs space for the tail (less than 8 MiB, usually a few KiB)
-and one JSON file. If it fails, nothing in the journal has changed. The
-operator must free space first in any case, because the start needs room too.
+**A full pool.** S3 needs space for the tail (about 1 MiB for the largest
+write, 8 MiB at most) and one JSON file. If it fails, the journal is unchanged.
+Nothing inside a volume that does not start can be deleted, so the runbook
+names what helps: raise the quota or reservation, add a vdev, or let the owner
+of a snapshot release it (lab snapshots: `docs/Lab-replication.md` first).
+There is no option to put the evidence on another filesystem: gc5 makes the
+case rare, and evidence should stay with its journal.
 
 ## What still refuses
 
@@ -229,8 +248,7 @@ retained workspace <dir>:` before them.
 | Cut or damage in a closed segment | `closed/interior truncation ...`, `segment gap/overlap at <file>` | refuses, same text |
 | Complete frame with a bad CRC, magic or schema, also at the end | `<file> at <offset>: journal format ...: CRC32C` (or `magic`, P2) | refuses, same text |
 | Header of another stream or sequence | `incomplete frame has conflicting stream identity/sequence` | refuses, same text |
-| Bytes after a SEAL | `bytes after SEAL` | refuses, same text |
-| Foreign name in the stream directory | `invalid segment filename <name>` (P12) | refuses, same text |
+| Bytes after a SEAL; foreign name in the stream directory | `bytes after SEAL`; `invalid segment filename <name>` (P12) | refuses, same text |
 | Record ahead of the journal | `checkpoint <P> names frame <k>, not a selected frame of this journal` (P5) | C7 refuses before a cut |
 | Redo bucket for another suffix | `redo suffix changed between attempts` (P9) | C8 refuses before a cut |
 | No guard on a floored suffix | `U1: floored epoch <P> has a suffix of <k> frames ...` | C8 refuses before a cut |
@@ -239,8 +257,13 @@ retained workspace <dir>:` before them.
 | `Repair` set in the service configuration | `INVALID` (P15) | not affected |
 
 New refusals of the command start with `torn tail repair refused: C<k>:` and
-name the values compared, for example `C7: checkpoint 76 names frame 261, the
-torn frame is 261: an acknowledged frame is damaged; keep the volume`.
+name the values compared. They claim no more than was read. For C7:
+
+```text
+C7: checkpoint 76 names frame 261, and frame 261 is torn. It may have been
+acknowledged, or an earlier start redid it before it was synced; the files do
+not show which. Nothing was changed; keep the volume.
+```
 
 ## Where it is started
 
@@ -254,10 +277,17 @@ homelabfs volume-repair-tail --config FILE --disposable-validation --confirm DIG
 
 The first form is the dry run. It prints the plan, which conditions had
 evidence to read, and which had none ("C7: no record evidence, Reuse is off").
-It then asks the operator to check what code cannot: `sync` is not `disabled`
-on the dataset, the pool shows no errors, no fsync error was logged, and the
-fault is explained by a full pool, a kill or a power cut. The digest covers
-the plan and the evidence read, so any change needs a new dry run.
+The digest covers the plan and the evidence read, so any change needs a new
+dry run. Then it says what is at stake: "If this storage ever reported a sync
+it did not keep, this cut can drop the last acknowledged writes, and nothing
+on disk will show it." The operator checks what code cannot:
+
+- `sync` is not `disabled` on the dataset, and `zpool status` shows no errors.
+- Every layer below honours flushes. In the lab the pools sit on bhyve virtual
+  disks, and whether bhyve passes a flush on to the host is **not verified**.
+- A kill, a power cut or a failed undo explains the fault.
+- A failed journal sync: the command says that it cannot know. The service
+  keeps only an error code in memory and logs no line of its own for it.
 
 Why not automatic at start:
 
@@ -268,13 +298,10 @@ Why not automatic at start:
   ([Filesystem service](../spec/Filesystem-service.md),
   [Journal format, part 2](../spec/Journal-format/02-record-kinds-and-segments.md#torn-tails-corruption-and-recovery)).
   A command beside the service keeps that true.
-- The usual cause is a full pool, where someone has to act anyway.
+- The usual cause, a full pool, no longer needs it (gc5).
 
-The price is an outage until an operator acts. It ends with one command
-instead of never. An automatic cut could be a later task, off by default,
-once ZFS power-cut tests (o55) support Lemma 3 on the target.
-
-An admin socket request does not fit: a refused start opens no socket.
+The price is an outage until an operator acts; it ends with one command instead
+of never. An admin socket request does not fit: a refused start opens no socket.
 
 ## Replicated profiles
 
@@ -282,11 +309,10 @@ Excluded: with `Protocol` set, C2 refuses. A partner may hold an acceptance
 for frame n in memory or on disk, and the owner's files do not show it.
 
 `ClassifyTornTail` does not prove it for this stream today. It compares a
-`record.TornTail` of an origin-v3 stream (one `HFSNREC` file per frame) with
-durable assertions for that same `OriginStream`. The v1 owner stream has
-another format and identity, and nothing collects assertions for it. Origin
-streams already have their path, `ReleaseOriginTornTail`, which 9c5 leaves
-alone.
+`record.TornTail` of an origin-v3 stream with durable assertions for that same
+`OriginStream`. The v1 owner stream has another format and identity, and
+nothing collects assertions for it. Origin streams keep their own path,
+`ReleaseOriginTornTail`.
 
 A later task may lift the exclusion only if it brings all assertions for the
 owner stream from every member, requires `TornReleasable` for n, and refuses
@@ -300,18 +326,19 @@ against a stub that returns "not implemented", so each fails for that reason.
 | Test | What it does | Requires |
 | --- | --- | --- |
 | `TestTornTailCut` | A child is killed (live and recover arms; Reuse off, Reuse, Trim). The parent shortens the in-flight frame: MUTATION, COMMIT, SEAL, HANDLE_PIN at 1, 143, 144, half and all but one byte. | Start refuses and changes no file; dry run changes no file; after the cut the acknowledged model is served, the failed command is absent, the guard is on until the clean stop, and a second start works. |
-| `TestTornTailShortWrite` | A real short write in a child (`RLIMIT_FSIZE`), then a blocked stop, with Trim on and off. | As above. |
-| `TestTornTailPowerCut` | `simSource` with `Tear`, many seeds; the last frame is unsynced. | A torn tail is repaired; every other outcome opens or refuses exactly as before 9c5. |
+| `TestTornTailUndoFailed` | A real short write in a child (`RLIMIT_FSIZE`) whose gc5 undo fails, or is killed before its sync; Trim on and off. | As above. |
+| `TestTornTailPowerCut` | `simSource` with `Tear`, many seeds; the last frame is unsynced. | A torn tail is repaired; every other outcome, zeros included, opens or refuses exactly as before 9c5. |
+| `TestTornTailStartCut` | P16 with gc5: kill, then a power cut in the next start after its record commit; kept, empty and refused workspace. | No torn tail; the frame is served. With J0 taken out the test fails. |
 | `TestTornTailRefusals` | One planted state per condition: volume in use; `Protocol` set; foreign bytes below 144; both lengths damaged alike; complete frame in the tail; record at n, with Trim, and with Reuse and a fresh workspace; damaged `index.db`; redo bucket; guard missing; tail changed after the dry run; wrong digest. | The message names the condition; no file changes. |
 | `TestTornTailKilledRepair` | SIGKILL at each new point: `repair.synced`, `repair.evidence-written`, `repair.evidence-synced`, `repair.truncated`, `repair.done`. | The crash table; a rerun ends with the model served and all evidence present. |
 | `TestTornTailRepairPowerCut` | The same points on the simulator with Lose, Keep, Tear and Random. | At each point, the segment and the evidence together hold every byte of the tail. |
 | `TestTornTailEvidenceFails` | Write, sync, read-back, rename and directory sync of the evidence fail in turn. | No truncate was called; the journal is byte-identical. |
 | `TestTornTailLyingSync` | P10 as a kept test: record lags, acknowledged COMMIT torn. | Pins the known limit: the dry run prints that C7 has no evidence for frame n. If a later change detects the case, this test must change. |
 | `TestStopSeedsTorn` | Seeded: a random journal write is cut at a random byte. | Every seed is repaired; no acknowledged command is lost. |
-| segment unit tests | C5 for every tail length 1 to 143 and every header field; C6. | Refusal on each single damaged byte of a checked field. |
+| segment unit tests | C5 for every tail length 1 to 143 and every header field; C6 with inner frames n-1, n and n+1. | Refusal on each single damaged byte of a checked field; for C6 at n and n+1 only. |
 
-Tests that must stay green unchanged: `TestBlockedCloseTornFrame` (0c5),
-`TestSourceRepairAndSuffixOnlyRecoveryRejected`, `TestCorruptionNeverRepairs`,
+`TestBlockedCloseTornFrame` (0c5) belongs to gc5, which turns it around. Tests
+that must stay green unchanged: `TestSourceRepairAndSuffixOnlyRecoveryRejected`, `TestCorruptionNeverRepairs`,
 `TestEveryFinalFrameTruncationAndPreservedEvidence`.
 
 Mutants, each of which must fail a test: drop any one of C1 to C10; truncate
@@ -320,19 +347,19 @@ absent; scan from genesis on a floored volume.
 
 ## Implementation order
 
+0. **Wait** (Decision 6): gc5 merged, with the undo and J0 at every Reuse
+   start; then the o55 runs. Review this design again against their results.
 1. Stub, red tests and failpoint names.
 2. `segment`: C5, C6, the evidence writer.
 3. `storage`: the strict evidence reader for C7 and C8.
-4. `fsservice`: plan and cut, sharing `startAnchor`; `New` is unchanged.
+4. `fsservice`: split `startAnchor` (C3), plan and cut; `New` behaves as before.
 5. `daemoncli`: the command; `nfsdev` calls the same function.
 6. Text: Journal-segments, Filesystem-service, Configuration (its startup
    refusal of a torn history), Durability part 3, Storage-crash-harness, and
    an operator section in NFS-guest-path.
 
-A durability review comes before the merge. The three branches named at the
-top merge first. In a local trial merge 0c5 and vb5 conflicted in Durability
-part 3 (summary block), and 2c5 conflicted in `fsservice/mutation.go` and
-`service.go`; the probes ran on that hand-made resolution.
+A durability review comes before the merge. The three branches named at the top
+merge first; they conflict, and the probes ran on a hand-made local merge.
 
 ## Probes
 
@@ -354,8 +381,8 @@ check, to see what today's start does with the result.
 | P11 | Directory syncs in `Recover` with `Repair` | 0 |
 | P12 | Foreign file in the stream directory; directory beside it | first refuses; second does not matter, with Trim on or off |
 | P13 | Simulator crash after the truncate, 200 seeds per mode | Lose: S. Keep: B. Tear: 133 sizes from B to S, always a prefix. |
-| P14 | First OPEN cut at 5 lengths | `ErrCorrupt`, never a torn tail |
-| P15 | `New` with `Repair` | `INVALID` |
+| P14, P15 | First OPEN cut at 5 lengths; `New` with `Repair` | `ErrCorrupt`, never a torn tail; `INVALID` |
+| P16 | Reuse on, Trim off: SIGKILL, the journal copied to the simulator with its last frame (153) unsynced, record at 151; the next start is cut at the writer's first sync. Kept, empty and refused workspace; Lose and six Tear seeds each. The last two with a commit forced after every frame. | The record names 153 in all 21. Then Lose: rebuilt from genesis without the frame. Tear: 2 of 6 a torn tail at 153, 4 of 6 `magic`. With `SyncAfter` run first, all 21 open and serve the frame. |
 
 ## Not verified
 
@@ -363,8 +390,10 @@ check, to see what today's start does with the result.
   ENOSPC or a power cut lands between them, and that a truncate works on a
   full pool come from the 0c5 review and general knowledge, not from a run.
   P6 used a file size limit and P8 a truncate as stand-ins. A quota test in a
-  disposable guest and the o55 power cuts should confirm them before the
-  command is offered for canaries.
-- Lemmas 1 to 5 were argued from the code. The probes sample them.
-- The remaining messages in "What still refuses" without a probe number were
-  read in the code, not triggered.
+  disposable guest and the o55 power cuts must confirm them (Decision 6).
+- **Other filesystems.** The command is meant for ZFS only. Elsewhere, CI hosts
+  included, a power cut can leave zeros at full length, as the simulator does
+  in 4 of 6 seeds (P16). That is refused as today and stays refused.
+- **gc5** was not readable yet; its behaviour here is its task's contract.
+- Lemmas 1 to 5 were argued from the code; the probes sample them. Messages
+  without a probe number were read in the code, not triggered.
