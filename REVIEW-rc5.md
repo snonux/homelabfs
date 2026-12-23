@@ -15,7 +15,7 @@ test green I would pass the merge, with the key off by default.
   later one is refused, with any key. The journal's beginning is gone by then.
 - Everything else held: 180 real SIGKILLs with the key changed at random, the bound,
   off as today, and the runbook's main path with NFS limits.
-- N1 to N5 do not block the merge. N1, and N4's missing warning, should be done
+- N1 to N6 do not block the merge. N1, and N4's missing warning, should be done
   before the key is set anywhere.
 
 Nothing was fixed. Tests: branch `rc5-review-tests`.
@@ -138,6 +138,23 @@ the page loses data.
 - A volume that removes filled over NFS limits did not log `a trim may never come`,
   and it recovered within 100 changes. "If it stays full" is a case of `serve`.
 
+### N6. `REUSE` as a link to nothing: attacked, and it holds
+
+Known to the author and to be fixed after this report: `reuseptr.Read` takes such a
+link for "no pointer". Can the volume then start fresh, or rebuild from a trimmed
+journal? No (`TestRC5ReviewDanglingPointerTrimmed`, `TestRC5ReviewDanglingPointerWhole`):
+
+- **Trimmed journal:** refused with the key on and off, by the gap at the journal's
+  start. The first segment and the link stay, and with the target back the volume
+  serves everything. The message is the misleading one of N2, and each try leaves one
+  more new workspace.
+- **Whole journal:** the start is fresh, which is right there. With the key off the
+  link stays, so the old pointer can come back behind the volume. After 299 more writes
+  it did, and starts with the key on and off both served the last one.
+
+The fix is still worth making: only the gap in the journal stands behind this check.
+I did not look for the second reader of `REUSE`.
+
 ## The five questions
 
 1. **Off is today: yes**, by reading each changed line and by the author's assertions.
@@ -179,6 +196,7 @@ On `rc5-review-tests`, over 89687880, on Linux:
 | `TestRC5ReviewReplicationStartsDuringFirstTrimStart` | **red**: N3 | 1 s |
 | `TestRC5ReviewReplicationWithoutPointer` | **red**: N3 | 1 s |
 | `TestRC5ReviewLostPointerOrIndex` | green, logs the messages of N2 | 2 s |
+| `TestRC5ReviewDanglingPointerTrimmed`, `...Whole` | green: N6 | 3 s |
 | `TestRC5ReviewKeyChangedKills` | green; red without the pace | 110 s |
 | `TestRC5ReviewRunbookCountOverNFS` | green | 120 s |
 | `TestRC5ReviewFilledByRemovesOverNFS` | green, N5 | 62 s |
@@ -188,6 +206,7 @@ bb8bc37a has no conflicts.
 
 ## Not checked
 
+- 1b4d55d5, the branch after it merged `main` 43700adb: this review is of 89687880.
 - FreeBSD, ZFS, a power cut, a really full dataset: no lab host was used. o55 decides.
 - A real NFS or FUSE mount: the tests call the service with `nfs-serve`'s limits.
 - `nfs-supervise` as a running process: its check was only read.
