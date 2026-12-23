@@ -320,10 +320,6 @@ func TestReplicationServeRefusesReadOnA(t *testing.T) {
 	auth := s.install(0, 1)
 	s.await("three daemons READY", s.allReady)
 	a, c := s.serves[0], s.serves[2]
-	session, ok := a.node.Replication().SessionWith(c.node.Identity().Node)
-	if !ok {
-		t.Fatal("A has no session with C")
-	}
 	hash, err := record.NormalAuthorityHash(auth)
 	if err != nil {
 		t.Fatal(err)
@@ -332,8 +328,19 @@ func TestReplicationServeRefusesReadOnA(t *testing.T) {
 	name := "x"
 	read := record.ReadRequest{Kind: 1, Read: uuidN(90), Volume: uuidN(7), View: a.roles.PermissionView, Object: record.ObjectID{Home: uuidN(7), Allocation: uuidN(91)}, Name: &name}
 	request := record.NormalControl{Header: record.ControlHeader{Authority: hash, Closure: auth.Closure, Sender: record.Launch{Node: cl.Node, Incarnation: cl.Incarnation},
-		Receiver: record.Launch{Node: al.Node, Incarnation: al.Incarnation}, Session: session}, Payload: read}
-	reply, err := a.node.Replication().Reads().Serve(t.Context(), request)
+		Receiver: record.Launch{Node: al.Node, Incarnation: al.Incarnation}}, Payload: read}
+	// On a busy machine a session can leave READY for a moment. That refusal
+	// comes before the one this test is about, so it asks again.
+	var reply record.NormalControl
+	s.await("a READY session of C at A", func() bool {
+		session, ok := a.node.Replication().SessionWith(cl.Node)
+		if !ok {
+			return false
+		}
+		request.Header.Session = session
+		reply, err = a.node.Replication().Reads().Serve(t.Context(), request)
+		return err == nil || !strings.Contains(err.Error(), "session not READY")
+	})
 	if err == nil || !strings.Contains(err.Error(), "no trust delegate for phase 2") {
 		t.Fatalf("A served a read: %+v %v", reply, err)
 	}
