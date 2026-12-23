@@ -118,7 +118,7 @@ guest's page cache) and the front end's counters (`open_connections`,
 (service references the front end failed to drop, task q55; added, no key
 changed). Under `nfs_csi` only, `csi` holds what [`nfs-supervise`](CSI-supervisor.md#a-daemon-that-hangs) asks. `status` is unchanged.
 Observation only: no field opens a gate or moves the authority. Under `nfs_csi` alone the
-Control operation [`csi-claim-provision`](CSI-records.md#provisioning-a-claim-yb5) exists too. `metrics` (p15), also opt-in and Read level, may reply up to 1 MiB: [daemon wiring](Observability-daemon-wiring.md).
+Control operations [`csi-claim-provision`](CSI-records.md#provisioning-a-claim-yb5) and [`csi-refused-end`](CSI-records.md#ending-a-refused-stage-fc5) exist too. `metrics` (p15), also opt-in and Read level, may reply up to 1 MiB: [daemon wiring](Observability-daemon-wiring.md).
 
 ## Replication-serve socket (155)
 
