@@ -8,7 +8,8 @@
 > `internal/checkpoint/closurestore`, `internal/checkpoint/baseline`,
 > `internal/normalnode/checkpoint.go`, `checkpoint_lease.go` or a format below.
 > Sections: the store, publication, archive artifact, `VerifyArchive`, baseline
-> artifact, capture at A, decisions, the survey, default path, tests, not done.
+> artifact, capture at A, decisions, the survey, evidence for a snapshot barrier
+> (why a daemon refuses one today), default path, tests, not done.
 
 2026-12-22. Only tests with synthetic data have run it: no lab run, and no
 daemon command starts it.
@@ -220,8 +221,8 @@ the inventory no longer lists, refuses the capture.
   most 4096), or the inventory has a stream that the current one does not list: no
   trim accepts that one any more. Otherwise it writes nothing.
 - **For the barrier.** `Node.CheckpointCapturer` is a `barrier.Capturer` that
-  captures the same way at the barrier's closed gate. It always publishes. bb5 is
-  merged, but nothing sets the daemon's `serveOptions.capture` to it yet.
+  captures the same way at the barrier's closed gate. It always publishes. The
+  daemon's barrier uses it if the node runs a producer; no configuration starts one.
 - **After a trim** the manifest keeps the chain's `Anchor`, provided the chain
   archives everything up to the first frame still present; else it refuses.
 - **Another authority.** A checkpoint of another authority is not succeeded:
@@ -296,10 +297,57 @@ before is seen. **Condition:** every capture of the barrier goes through
 `VerifyArchive` refuses another stream, a frame beyond the leased cut, and any use
 after `Release`. The producer's `Close` ends a survey and waits for it.
 
+## Evidence for a snapshot barrier
+
+Task 9b5, 2026-12-23. A barrier needs, at the closed and drained gate
+(`normalnode.SnapshotEvidence`):
+
+| Evidence | From fb5's producer | In a daemon today |
+| --- | --- | --- |
+| K, A's own stream to its end, the view at K | yes | no: nothing is ever published |
+| A's durable copy of every other listed stream, at least to what K covers | reads it, refuses a gap | no copy exists |
+| baseline, archives, predecessor, promise | yes; the promise from the caller | no producer runs |
+| the manifest, durable before CUT | yes, on A's disk only | no |
+| B's copy of each barrier record, and B's decision | not its part: bb5 | yes, with the key |
+| one hold-ack for each dataset | not its part: the hold tool | yes, over the socket |
+
+**Main forbids it in `replication-serve`.** The first refusal hides the others:
+
+| Refusal | Lifted by |
+| --- | --- |
+| `barrier-conflict`: "this daemon has no checkpoint producer to capture the closure with" (`snapshotServe.config`), before any effect | the producer's wiring ("Not done" 2), after the next rows |
+| "the inventory has no stream of admitted node …" or "the durable copy of origin … ends at …": A holds no copies | gb5 (`all_origin_retention`): rolling journals, delivery, copies. The inventory and the promise still have to be connected |
+| "nothing is published, so there is no cut to capture". No REQUEST is planned (G-09), and `baselineOnlyTrust` refuses every phase but the baseline | the REQUEST mapping (G-09) and a trust delegate over a real committed store (RC21/W1). **No task on main names them** |
+| No code refuses this one: a trim would take the barrier's records out of A's stream (13) | gb5 (`ownEvidencePins`), so it lands before any wiring |
+
+Also required before wiring: 7, 10, 12, 14, 15 and 16 of "Not done". The way of a
+checkpoint to other nodes (3) stops no barrier: a set holds every dataset, A's
+with the checkpoint included. It limits trims, and what can be restored without
+A's part.
+
+**The slice.** `snapshotServe` takes `Node.CheckpointCapturer` if the node runs a
+producer. No configuration starts one, so the first refusal stays. Tests start one
+through `serveOptions.assemble`, which no configuration sets either, and supply
+what the table says is missing: rolling journals, a planner for the REQUEST, a
+trust delegate that accepts, a grant reader without grants, and a copy of the
+others' streams on A appended frame by frame. Real are the three daemons and
+their sockets, origins, Machine, journals, promise floor, producer, barrier, book
+and `restore.Validate`. The data is a file in the committed baseline that is then
+truncated, and new files, directories and symbolic links. A `Write` needs an open
+handle in A's view, which nothing outside `normalnode` can get today.
+
+**Found on the way, fixed for every all-origin daemon.** A session was closed, and
+its origin gated until the next install, when a `DURABLE` overtook its DATA or
+the first live message overtook READY ([Transport](Transport.md), "Ordering").
+
+**Wiring this for real** needs, in this order: gb5 on main; the inventory from
+gb5's copies and the promise; 7, 10, 12, 14, 15 and 16; G-09 and RC21; then a key.
+
 ## Default path
 
 `Checkpoints` is nil: no store, goroutine or hold exists. No configuration key and
-no `daemoncli` code sets it, nor builds a `CheckpointLeaser`. New code in shared packages is
+no `daemoncli` code sets it, nor builds a `CheckpointLeaser`; only tests do, through
+`serveOptions.assemble` (`TestSnapshotRefusedWithoutAProducer`). New code in shared packages is
 `OriginSource.SealedInstance`, `segment.VerifySealedInstance`,
 `logicalview.Store.CheckpointState` and `vfs.Locker`, which nothing else calls. The
 gate's owner is a parameter now; the barrier's is unchanged. One change is not
@@ -339,6 +387,12 @@ its mutex over the file. They return the same bytes and errors.
   state; two passes with checkpoints published in between; each source missing or
   failing; the barrier held back from its CUT; damage; an install; a new stream; a
   transaction's frame before a plain one; the promise; `Close` during a check.
+- `internal/daemoncli/snapshotevidence*_test.go` (9b5): one barrier over three
+  daemons, restored from the artifacts and compared byte for byte; A, B or the
+  third node stopped at seven points (in process, A's next start on a copy of its
+  disk from that moment: no SIGKILL, no lost page cache); a slow B; missing
+  evidence and a missing ack; an install and a new pair; A's stream full at each
+  kind of record. An incomplete set is never reported or accepted as captured.
 
 ## Not done
 
@@ -426,7 +480,9 @@ its mutex over the file. They return the same bytes and errors.
     final record either. The snapshot pins are then unknown, so no trim makes room:
     only the stream of a new epoch helps. The review of slice 4 tested the first part
     (a refused CUT: gate closed, pins unknown, nothing trimmed); the rest is from
-    reading. The barrier needs room that is set aside for its records.
+    reading. That a new pair then ends the set is tested
+    (`TestSnapshotEvidenceFullJournal`). The barrier needs room that is set aside
+    for its records.
 13. **Snapshot records in A's own stream.** The book looks up a record of a failed
     write in the stream, and a missing file leaves it in doubt. So a trim must keep
     these records. gb5 pins them (`ownEvidencePins`, commit `07c1c211`, not merged).
@@ -441,3 +497,8 @@ its mutex over the file. They return the same bytes and errors.
 15. **The cost of the survey** (review of slice 4, N8), not measured: each pass reads
     A's whole stream once more under the authority lease. That holds back a capture of
     the barrier, up to its cut timeout. Measure it before wiring.
+16. **An origin does not come back after its session with A closes (required before
+    wiring; 9b5).** It stays gated until the next install (RC/W), and a session
+    without traffic closes at the transport's timeout, 30 s. Also, once A published,
+    its close and an install of another authority in the same process end with
+    `BUSY`: only a restart goes on.

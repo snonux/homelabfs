@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
@@ -28,27 +29,41 @@ const testHolder = "zfs-hold-tool"
 // daemon; daemon 0 is A.
 type snapshotCluster struct {
 	*serveCluster
-	auth  record.NormalAuthority
-	allow admin.SnapshotAllowlist
+	auth      record.NormalAuthority
+	allow     admin.SnapshotAllowlist
+	edit      func(*serveOptions)     // of every start, or nil
+	deadlines admin.SnapshotDeadlines // of a request; zero: long ones
 }
 
 // newSnapshotCluster starts it and waits for READY.
 func newSnapshotCluster(t *testing.T, capture func(*normalnode.Replication, uint64) barrier.Capturer) *snapshotCluster {
 	t.Helper()
 	s := &snapshotCluster{serveCluster: newServeCluster(t)}
+	s.begin(capture)
+	return s
+}
+
+func (s *snapshotCluster) begin(capture func(*normalnode.Replication, uint64) barrier.Capturer) {
+	s.t.Helper()
 	for m, c := range s.configs {
 		c.AllOriginAdmin, c.AllOriginSnapshotHolder = true, testHolder
-		writeAllOrigin(t, configName(c), c)
+		writeAllOrigin(s.t, configName(c), c)
 		s.configs[m] = c
 	}
-	opts := defaultServeOptions
-	opts.tick, opts.capture = opts.tick/20, capture
-	s.start(opts)
+	s.start(s.options(capture))
 	s.auth = s.install(0, 1)
 	s.await("three daemons READY", s.allReady)
 	s.await("A's barrier service", func() bool { v, _ := s.serves[0].snapshot.current(); return v != nil })
 	s.buildAllowlist()
-	return s
+}
+
+func (s *snapshotCluster) options(capture func(*normalnode.Replication, uint64) barrier.Capturer) serveOptions {
+	opts := defaultServeOptions
+	opts.tick, opts.capture = opts.tick/20, capture
+	if s.edit != nil {
+		s.edit(&opts)
+	}
+	return opts
 }
 
 func (s *snapshotCluster) buildAllowlist() {
@@ -88,10 +103,14 @@ func (s *snapshotCluster) request(m int, set record.UUID, auth record.NormalAuth
 	if err != nil {
 		t.Fatal(err)
 	}
+	deadlines := s.deadlines
+	if deadlines == (admin.SnapshotDeadlines{}) {
+		deadlines = admin.SnapshotDeadlines{GateMS: 30000, CutMS: 30000, HoldMS: 120000}
+	}
 	d := sha256.Sum256(allow)
 	raw, err := admin.EncodeSnapshotBarrierRequest(admin.SnapshotBarrierRequest{Schema: admin.SnapshotBarrierRequestSchema, Closure: s.allow.Closure, Set: set.String(),
 		AllowlistSHA256: hex.EncodeToString(d[:]), PlanSHA256: s.allow.PlanSHA256, ExpectedAuthoritySHA256: hex.EncodeToString(h[:]), Kind: "clean",
-		Deadlines: admin.SnapshotDeadlines{GateMS: 30000, CutMS: 30000, HoldMS: 120000}})
+		Deadlines: deadlines})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,6 +265,17 @@ func TestSnapshotRefusedWithoutAProducer(t *testing.T) {
 		t.Fatalf("a refused request reached the log: %v %v", e, err)
 	}
 	s.wantPins(0, 0)
+	if defaultServeOptions.capture != nil || defaultServeOptions.assemble != nil {
+		t.Fatal("the daemon's own options wire a capture")
+	}
+	for m, serve := range s.serves {
+		if _, on := serve.node.CheckpointObservation(); on || serve.node.CheckpointCapturer(1) != nil {
+			t.Fatalf("daemon %d runs a producer", m)
+		}
+		if _, err := os.Lstat(filepath.Join(s.configs[m].ControlDir, "normal-journal", closurestore.Root)); !os.IsNotExist(err) {
+			t.Fatalf("daemon %d has a checkpoint store: %v", m, err)
+		}
+	}
 }
 
 // A whole barrier over the admin socket of a running A.
@@ -346,14 +376,12 @@ func (s *snapshotCluster) restarted(a, b int, capture func(*normalnode.Replicati
 func (s *snapshotCluster) relaunched(a, b int, capture func(*normalnode.Replication, uint64) barrier.Capturer) {
 	s.t.Helper()
 	s.stop()
-	opts := defaultServeOptions
-	opts.tick, opts.capture = opts.tick/20, capture
 	for _, c := range s.configs { // the lab's controller would replace it by a transition
 		if err := os.Remove(c.AllOriginAuthority); err != nil {
 			s.t.Fatal(err)
 		}
 	}
-	s.start(opts)
+	s.start(s.options(capture))
 	s.auth = s.install(a, b)
 }
 

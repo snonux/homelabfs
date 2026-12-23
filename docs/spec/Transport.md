@@ -236,7 +236,10 @@ Ordering:
 - Grant DATA from A to O uses the same live connection as that pair's
   REQUEST/CANCEL exchange, so each direction stays ordered.
 - `Durable` may overtake the DATA frames it covers. M binds it only once it
-  holds those frames.
+  holds those frames; until then it waits, at most 64 per session.
+- A live message may overtake its sender's READY. A receiver that has sent its own
+  READY keeps it, at most 64 per session, and checks and handles it after the
+  peer's READY. One more closes the session.
 - Bulk carries only historical forwarding and catch-up.
 
 The future Authorizer checks each control kind against the roles that

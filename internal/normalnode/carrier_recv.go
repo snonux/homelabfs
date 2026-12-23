@@ -89,7 +89,7 @@ func (s *SessionCarrier) run() {
 				s.repl.CloseSession(id)
 			}
 			if m != nil {
-				if err := s.dispatch(ctx, *m); err != nil {
+				if err := s.receive(ctx, *m); err != nil {
 					s.fail(m.session, err)
 				}
 			}

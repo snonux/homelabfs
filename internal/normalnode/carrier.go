@@ -53,6 +53,7 @@ type SessionCarrier struct {
 	// placement takes PlacementSummary and PlacementAck frames (W6); nil drops
 	// a summary. Set before the first session.
 	placement func(c record.NormalControl, frame []byte)
+	early     map[fsapi.UUID][]inbound // by session; the worker's own (receive)
 
 	mu      sync.Mutex
 	links   map[fsapi.UUID]*carrierLink // by peer node
