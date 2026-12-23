@@ -19,6 +19,13 @@ The infrastructure was booted and tested on **2026-10-25**, following explicit a
 > as they are. What has run on the lab is in the
 > [README](../README.md) status.
 
+> **One lab window at a time, driven from one terminal (2026-12-23).** The fence and the
+> power-cut drivers take a lock (`~/.hfs-fence.lock`); `nfs7-window.sh` and the guest gate
+> take none, so a second driver beside one of them is not refused. A lock for all is written,
+> not passed, and paused (tasks `vc5`, `zc5`). Before a window
+> `tools/lab/fence-window.sh owed` must name no run. After a crash of the workstation look
+> at Rocky on f3 first (`vm list`), then at `owed`.
+
 ## Two distinct test paths
 
 ```mermaid
