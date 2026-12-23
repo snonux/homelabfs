@@ -109,7 +109,7 @@ func TestServiceAdvanceTriesPinsBeforeTheReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := &orderLog{}
-	s := &Service{m: w.m, now: w.config().Now, report: func(error) {}, lock: make(chan struct{}, 1), run: t.Context(),
+	s := &Service{m: w.m, now: w.config().Now, report: func(string, error) {}, lock: make(chan struct{}, 1), run: t.Context(),
 		pins: orderPins{w.pins, o}, failed: map[record.UUID][]retention.Pin{set: nil}, views: map[record.UUID]view{}}
 	w.m.cfg.Gate, w.m.reopen = orderGate{w.gate, o}, true
 	if s.advance() || !slices.Equal(o.seen, []string{"pins", "open"}) {

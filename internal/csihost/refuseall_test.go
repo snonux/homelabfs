@@ -92,7 +92,9 @@ func TestRefuseAllClaims(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h, _, _ = refusedOnce(t)
+	h = newHost(t)
+	h.mustSettle()
+	h.mustStage(boot1)
 	h.startRefusing()
 	again := newClaims(t)
 	newOtherWorker(t, again, h).stage()
@@ -102,6 +104,9 @@ func TestRefuseAllClaims(t *testing.T) {
 		t.Fatalf("%+v", st)
 	}
 	h.neverGranted("held elsewhere")
+	if !h.marked() {
+		t.Fatal("this host API saw the other holder and left no mark for the next daemon")
+	}
 }
 
 // TestRefuseAllNotListening: while the refuse-all server does not answer, the node must

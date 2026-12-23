@@ -74,7 +74,7 @@ var ErrEmergencyActive = errors.New("normalnode: the emergency boot gate found a
 // have drained. Every fresh lifetime starts RECOVERING; this API exposes no gate
 // that can turn transport reachability into workload serving authority.
 type Node struct {
-	mu          sync.Mutex
+	mu          sync.Mutex // not held while anything closes (close)
 	lifetime    *cluster.Lifetime
 	endpoint    *transport.Endpoint
 	repl        *Replication
@@ -99,8 +99,9 @@ type Node struct {
 
 	installMu     sync.Mutex // serializes InstallAuthority
 	authorityFile string
-	closed        bool
-	closeErr      error
+	closed        bool // guarded by mu
+	closeOnce     sync.Once
+	closeErr      error // written inside closeOnce
 }
 
 // An uncertain closer cannot safely release its local exclusion even if its
@@ -313,25 +314,32 @@ func (n *Node) Attach(service io.Closer) error {
 // Close drains sockets and services before releasing the durable lifetime.
 // Any service close failure retains exclusivity until process exit/inspection;
 // retry does not release admission after an uncertain drain.
+// Every call waits for the end of the first one and returns its result.
 func (n *Node) Close() error {
+	n.closeOnce.Do(func() { n.closeErr = n.close() })
+	return n.closeErr
+}
+
+// close is the one run of Close. A service waits for its goroutines when it
+// closes, and they may ask the node something first (the driver of a snapshot
+// barrier does: SnapshotCurrent), so mu is not held here while anything closes.
+func (n *Node) close() error {
 	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.closed {
-		return n.closeErr
-	}
-	n.closed = true
+	n.closed = true // Attach adds nothing from here on
+	services := n.services
+	n.mu.Unlock()
+	var err error
 	if n.endpoint != nil {
-		n.closeErr = errors.Join(n.closeErr, n.endpoint.Close())
+		err = n.endpoint.Close()
 	}
-	for i := len(n.services) - 1; i >= 0; i-- {
-		n.closeErr = errors.Join(n.closeErr, n.services[i].Close())
+	for i := len(services) - 1; i >= 0; i-- {
+		err = errors.Join(err, services[i].Close())
 	}
-	if n.closeErr != nil {
+	if err != nil {
 		undrainedLifetimes.Lock()
 		undrainedLifetimes.entries = append(undrainedLifetimes.entries, n.lifetime)
 		undrainedLifetimes.Unlock()
-		return n.closeErr
+		return err
 	}
-	n.closeErr = n.lifetime.Close()
-	return n.closeErr
+	return n.lifetime.Close()
 }

@@ -60,15 +60,11 @@ func runNFSCSIClaim(ctx context.Context, args []string, output, stderr io.Writer
 	if err := checkNode(c); err != nil {
 		return err
 	}
-	// The generation binds the request to the daemon that answers now.
-	response, err := admin.Call(ctx, socketPath(c), admin.Request{Version: 1, Operation: "status"})
+	generation, err := volumeGeneration(ctx, c)
 	if err != nil {
 		return err
 	}
-	if response.Status == nil || response.Status.NodeID != c.NodeID || len(response.Status.Volumes) != 1 || response.Status.Volumes[0].VolumeID != c.VolumeID {
-		return errors.New("admin status target mismatch")
-	}
-	claim, err := admin.CallCSIClaim(ctx, socketPath(c), admin.CSIClaimRequest{Confirm: *confirm, ExpectedNode: c.NodeID, ExpectedVolume: c.VolumeID, ExpectedGeneration: response.Status.Volumes[0].Generation})
+	claim, err := admin.CallCSIClaim(ctx, socketPath(c), admin.CSIClaimRequest{Confirm: *confirm, ExpectedNode: c.NodeID, ExpectedVolume: c.VolumeID, ExpectedGeneration: generation})
 	if err != nil {
 		return err
 	}
