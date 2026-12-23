@@ -10,7 +10,12 @@ two findings, A and B.
 - `golangci-lint` on the two packages: one old issue, `reopen_budget_test.go:488`.
 - Docs checks: size and links pass. The index check fails for `REPORT-r15.md`
   and this file only.
-- `-race`: still running.
+- `-race`: `origintxn`, `fsservice`, `logicalview`, `txconformance`,
+  `recovery/selection` and `replication/simtest` pass. In `normalnode`,
+  `TestPlacementOffByDefault` failed once while the other suites ran beside it:
+  its goroutine count went 3, 3, 2 where it wants 3, 4, 3. It then passed 30
+  times alone and in 3 runs of the whole package. The diff does not touch that
+  package, so I count it as a test that is sensitive to load.
 - My tests from slice 1 (`TestReview*`, `TestRound2*`) pass on this head.
 - **My own restart model:** up to 5 restarts in one run, at any step, also in the
   middle of a resumption. It loses A's disk, fails appends and syncs, loses,
