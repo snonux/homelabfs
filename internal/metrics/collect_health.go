@@ -24,6 +24,9 @@ func collectHealth(b *builder, in VolumeInput) {
 	if in.FrontendServing != nil {
 		b.add(famFrontendServing, opMax, boolValue(*in.FrontendServing))
 	}
+	if in.GuestRefused != nil {
+		b.add(famGuestRefused, opMax, boolValue(*in.GuestRefused))
+	}
 }
 
 // normalPublication reads the volume's admin status row; a volume without a

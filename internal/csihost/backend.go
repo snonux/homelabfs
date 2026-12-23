@@ -91,8 +91,12 @@ type Backend struct {
 	lost atomic.Uint64
 	// notClosed is why the last revocation failed, or nothing. Only a step uses it.
 	notClosed string
+	// proving is taken while one Stage proves its guest, outside a step.
+	proving chan struct{}
 
 	mu sync.Mutex
+	// guestRefused is why the guest of the last Stage was not proved, or nothing.
+	guestRefused string
 	// installed is the authority that the export has now or, while it does not
 	// serve, will have next. Its epoch is above every one that was granted or
 	// reported by Status before and is over.
@@ -121,7 +125,7 @@ func New(c Config) (*Backend, error) {
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
 	}
-	b := &Backend{c: c, turn: make(chan struct{}, 1),
+	b := &Backend{c: c, turn: make(chan struct{}, 1), proving: make(chan struct{}, 1),
 		installed: csirecord.Authority{Incarnation: c.Records.Incarnation(), Epoch: 1, Closure: c.Closure}}
 	if err := b.installed.Check(); err != nil {
 		return nil, err
@@ -389,11 +393,25 @@ func (b *Backend) mine(volume csirecord.ID, view string) error {
 
 // Stage implements csihostapi.Backend.
 func (b *Backend) Stage(ctx context.Context, r csirecord.StageRequest) (st csihostapi.StageResult, err error) {
+	if b.c.Launches == nil {
+		return b.stage(ctx, r, "")
+	}
+	proved, err := b.prove(ctx, r)
+	if err == nil {
+		st, err = b.stage(ctx, r, proved)
+	}
+	b.noteGuest(ctx, r.Boot, proved, err)
+	return st, err
+}
+
+// stage is the Stage's one step. proved is the VM process of the boot, if there is an
+// observer. Everything that was checked before the proof is checked here again.
+func (b *Backend) stage(ctx context.Context, r csirecord.StageRequest, proved string) (st csihostapi.StageResult, err error) {
 	err = b.step(func() error {
 		if err := errors.Join(b.mine(r.Volume, r.View), b.ready()); err != nil {
 			return err
 		}
-		if err := b.enterBoot(ctx, r.Boot); err != nil {
+		if err := b.enterBoot(ctx, r.Boot, proved); err != nil {
 			return err
 		}
 		_, recorded := b.current()

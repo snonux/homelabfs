@@ -30,6 +30,7 @@ const (
 	famSnapshotAge      = "homelabfs_snapshot_age_seconds"
 	famOperationAge     = "homelabfs_operation_age_seconds"
 	famFrontendServing  = "homelabfs_frontend_serving"
+	famGuestRefused     = "homelabfs_csi_guest_refused"
 	famDropped          = "homelabfs_metrics_dropped_series_total"
 	famScrapeSuccess    = "homelabfs_scrape_success"
 	famBridgeLastRun    = "homelabfs_bridge_last_run_timestamp_seconds"
@@ -85,6 +86,7 @@ var catalog = []spec{
 	{famSnapshotAge, Gauge, sectionHealth, false, "Age of the published snapshot the exposition was built from."},
 	{famOperationAge, Gauge, sectionHealth, false, "Time the volume's worker has been in its present operation, 0 when idle."},
 	{famFrontendServing, Gauge, sectionHealth, false, "1 when the NFS front end listens and its authority admits volume calls."},
+	{famGuestRefused, Gauge, sectionHealth, false, "1 when the last CSI Stage was refused because its guest was not proved to be the observed VM."},
 	{famDropped, Counter, sectionHealth, false, "Series not emitted from this volume's reply because of a bound."},
 	{famScrapeSuccess, Gauge, sectionHealth, true, "1 when the volume's metrics call succeeded and passed the bridge merge checks."},
 	{famBridgeLastRun, Gauge, sectionHealth, true, "Unix time the bridge wrote this node's textfile."},

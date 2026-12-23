@@ -13,8 +13,13 @@ import (
 )
 
 // blockedPoints are the journal writer's steps a seed of
-// TestStopSeedsBlocked fails: each write, sync and step of a rotation.
+// TestStopSeedsBlocked fails: each write, sync and step of a rotation, and
+// (task gc5) a write that stops at a random byte with ENOSPC (cutWrite; twice,
+// so that one seed in six takes it).
+const cutWrite = "cut-write"
+
 var blockedPoints = []string{
+	cutWrite, cutWrite,
 	"before-append", "after-append", "before-sync", "after-sync",
 	"before-create", "after-create", "before-rename", "after-rename",
 	"before-directory-sync", "after-directory-sync",
@@ -116,6 +121,13 @@ func stopBlocked(t *testing.T, seed uint64) (r blockedStop, err error) {
 		}
 		return nil
 	}
+	n.c.Source = &cutSource{Filesystem: n.c.Source, pick: func(_ uint16, size int) (int, bool) {
+		if !armed || point != cutWrite {
+			return 0, false
+		}
+		nth--
+		return rng.IntN(size + 1), nth == 0
+	}}
 	if err = n.start(0); err != nil {
 		return r, err
 	}
@@ -172,6 +184,9 @@ func stopBlocked(t *testing.T, seed uint64) (r blockedStop, err error) {
 	}
 	if r.applied = outcome == outApplied; r.applied && ops[inFlight].Kind == "create" {
 		creates++
+	}
+	if r.applied && point == cutWrite {
+		return r, errors.New("the failed command is there: its cut frame was not undone")
 	}
 	if err = checkReclaims(m, got, creates, false); err != nil {
 		return r, err

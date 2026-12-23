@@ -571,7 +571,8 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
   handshake places busy and so delay new connections, not open ones. A pod's port
   can become a reserved one through source NAT, so the guest's filter rules stay the protection.
 - **The [observer of the guest's VM process](CSI-records.md#the-guests-vm-process-xb5)**
-  has never run on FreeBSD, and its key `guest_vm` is refused at the start until task `cc5` is done. The backend ends an old boot's stage
+  and the [proof](CSI-records.md#the-named-vm-is-the-nfs-client-cc5) that this VM is the NFS
+  client ran on f3 alone, never in a daemon; the key `guest_vm` is refused at the start. The backend ends an old boot's stage
   when it saw that process end, also for a `Stage` that was still running then, and
   finishes an `Unstage` that was already recorded (tested). Without `guest_vm`, a guest
   reboot blocks the volume, for its own worker too, until an operator acts.

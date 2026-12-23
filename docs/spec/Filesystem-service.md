@@ -53,7 +53,8 @@ existing initialized owner stream from genesis, authoritative complete selected
 history, fresh private data/journal reconstruction roots and a fresh workspace
 UUID. Startup remains RECOVERING until complete replay and external readiness
 checks succeed. It never accepts `CURRENT`, opens a dirty image as a baseline,
-formats a source or repairs/truncates a torn tail. Suffix anchors and repair
+formats a source or repairs/truncates a torn tail (the running writer undoes
+only its own failed write, task gc5). Suffix anchors and repair
 callbacks are rejected by service configuration.
 
 Normal construction requires explicit `Protocol` and `PermissionPolicy`
