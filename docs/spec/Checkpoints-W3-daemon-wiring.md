@@ -53,9 +53,9 @@ than 64 nonempty earlier journals is reported. Those that open are delivered;
   A frame of another session, launch or creator ends the connection.
 - **PROGRESS** goes on control: the exact checkpoint frame from the replica's
   own stream, once durable. The trim of a copy needs every replica's, not only
-  the creator's, so it goes to every node that takes it: one that opened a bulk
-  connection on the present session. Every node with the key opens one to each
-  replica. A node without the key opens none and would close the session on a
+  the creator's, so it goes to every node that takes it: one whose
+  present lifetime has opened a bulk connection here, on this session or an
+  earlier one. Every node with the key opens one to each replica. A node without the key opens none and would close the session on a
   PROGRESS (review F2).
 - **No frame is acknowledged alone.** A gap ends the bulk connection and the
   creator starts again behind the last checkpoint it knows. Without one it

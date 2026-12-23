@@ -203,6 +203,13 @@ func TestCatchUpFramesAndProgress(t *testing.T) {
 	}
 	n.await("three frames at B", func() bool { return n.ingested() == 3 })
 	ck := n.checkpointOf(roleB, 2, s, n.got[2])
+	for range progressSteady - 1 {
+		n.tr[roleB].push(t.Context(), []receiver.Checkpoint{ck})
+	}
+	time.Sleep(10 * time.Millisecond)
+	if n.tr[roleC].table.checkpoint(n.w.nodes[roleB].launch, s) != nil {
+		t.Fatal("PROGRESS before the session was steady")
+	}
 	n.tr[roleB].push(t.Context(), []receiver.Checkpoint{ck})
 	n.await("B's checkpoint at C", func() bool {
 		got, err := p.Need(t.Context(), s)
@@ -265,6 +272,25 @@ func TestCatchUpRefusesFrames(t *testing.T) {
 	}
 }
 
+// A creator that owes nothing opens no new bulk connection when its session is
+// replaced. It still gets the checkpoints there: the trim of a copy waits for
+// them.
+func TestProgressOnNextSessionWithoutBulk(t *testing.T) {
+	n := newCatchUpNet(t, 58)
+	id, link := n.open(roleC, roleB)
+	p, s := n.dialB(roleC), n.stream(roleC, "c")
+	n.deliver(p, n.frame(s, roleC, 1))
+	n.await("the frame", func() bool { return n.ingested() == 1 })
+	_ = link.Close()
+	n.await("the session's end", func() bool { return !n.w.nodes[roleB].r.SessionReady(id) && !n.w.nodes[roleC].r.SessionReady(id) })
+	n.open(roleC, roleB)
+	ck := n.checkpointOf(roleB, 2, s, n.got[0])
+	n.await("B's checkpoint at C", func() bool {
+		n.tr[roleB].push(t.Context(), []receiver.Checkpoint{ck})
+		return n.tr[roleC].table.checkpoint(n.w.nodes[roleB].launch, s) != nil
+	})
+}
+
 // A full copy that has room again asks its creator, by a repeated PROGRESS, to
 // start again behind the checkpoint. Frames sent before that are skipped, the
 // creator starts again exactly once, and the connection stays.
@@ -288,7 +314,9 @@ func TestCatchUpFullCopyStartsAgain(t *testing.T) {
 	n.deliver(p, n.frame(s, roleC, 4))
 
 	ck := n.checkpointOf(roleB, 2, s, n.got[0])
-	n.tr[roleB].push(t.Context(), []receiver.Checkpoint{ck})
+	for range progressSteady {
+		n.tr[roleB].push(t.Context(), []receiver.Checkpoint{ck})
+	}
 	n.await("the checkpoint", func() bool { got, _ := p.Need(t.Context(), s); return got.Received == 1 && got.HoleAt == 0 })
 	n.tr[roleB].push(t.Context(), []receiver.Checkpoint{ck})
 	n.await("the request", func() bool { got, _ := p.Need(t.Context(), s); return got.HoleAt == 2 })

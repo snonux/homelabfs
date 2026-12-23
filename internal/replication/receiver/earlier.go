@@ -49,6 +49,10 @@ func (r *Receiver) scanEarlierStream(ctx context.Context, src *segment.OriginSou
 		}
 		s, info := r.checkpointIn(data)
 		if old := found[s]; info != nil && (old == nil || info.through > old.through) {
+			// Never of this launch, whatever the frame says: a creator gets only
+			// checkpoints of the present own stream, so the next Flush must
+			// write one there.
+			info.launch = record.Launch{}
 			found[s] = info
 		}
 	}

@@ -30,8 +30,16 @@ import (
 // BulkDialer opens a bulk connection to peer on their current session.
 type BulkDialer func(ctx context.Context, peer fsapi.UUID) (*transport.Conn, error)
 
-// pushTimeout bounds one PROGRESS send. A send that is cut closes its session.
-const pushTimeout = 10 * time.Second
+const (
+	// progressSteady is how many pushes in a row must have seen a session
+	// READY before one sends on it: the peer handles this node's READY on its
+	// carrier's worker, and until then its endpoint refuses a PROGRESS and
+	// closes the session (as placementSteady).
+	progressSteady = 4
+	// pushTimeout bounds one PROGRESS send. A send that is cut closes its
+	// session.
+	pushTimeout = 10 * time.Second
+)
 
 // ingestFunc hands one exact frame of its creator from to the receiver.
 type ingestFunc func(ctx context.Context, from record.UUID, frame []byte) (receiver.Reply, error)
@@ -42,19 +50,20 @@ type catchUpTransport struct {
 	ingest  ingestFunc
 	report  func(what string, err error)
 	table   *progressTable
-	pushed  map[record.UUID]pushedSession // of push's goroutine
+	pushed  map[record.UUID]*pushedSession // of push's goroutine
 
 	ctx    context.Context // of every reader; ends in close
 	cancel context.CancelFunc
 	mu     sync.Mutex
 	closed bool
 	served map[record.UUID]*bulkReader // accepted, by peer node
-	// takes is, by peer node, the last session on which it opened a bulk
-	// connection. That proves two things. It runs this service, so it takes a
-	// PROGRESS; any other node closes the session on one. And it holds the
-	// session READY, before which its endpoint refuses a PROGRESS. Every node
-	// with the service opens one to each replica, and only replicas push.
-	takes map[record.UUID]record.UUID
+	// takes is, by node, the last lifetime that opened a bulk connection here.
+	// It runs this service, so it takes a PROGRESS on every session; a node
+	// without the service closes the session on one. Every node with it opens
+	// one to each replica, and only replicas push. A session that replaces
+	// another needs no new proof: a creator that owes nothing opens no bulk
+	// connection on it.
+	takes map[record.UUID]record.Launch
 	reads sync.WaitGroup
 }
 
@@ -62,7 +71,7 @@ type catchUpTransport struct {
 // before the carrier's first session.
 func newCatchUpTransport(carrier *SessionCarrier, dialer BulkDialer, ingest ingestFunc, report func(string, error)) *catchUpTransport {
 	t := &catchUpTransport{carrier: carrier, dialer: dialer, ingest: ingest, report: report, table: newProgressTable(),
-		pushed: map[record.UUID]pushedSession{}, served: map[record.UUID]*bulkReader{}, takes: map[record.UUID]record.UUID{}}
+		pushed: map[record.UUID]*pushedSession{}, served: map[record.UUID]*bulkReader{}, takes: map[record.UUID]record.Launch{}}
 	t.ctx, t.cancel = context.WithCancel(context.Background())
 	carrier.progress = t.table.take
 	return t
@@ -166,7 +175,7 @@ func (t *catchUpTransport) serve(conn *transport.Conn) {
 		return
 	}
 	old, r := t.served[from], &bulkReader{conn: conn, full: map[record.OriginStream]fullCopy{}}
-	t.served[from], t.takes[from] = r, conn.Info().Session
+	t.served[from], t.takes[from] = r, record.Launch{Node: from, Incarnation: conn.Info().Incarnation}
 	t.reads.Add(1)
 	t.mu.Unlock()
 	if old != nil {
@@ -302,23 +311,26 @@ func (t *catchUpTransport) read(r *bulkReader, from record.UUID) error {
 }
 
 // pushedSession is what push already sent on one session: the sequence of the
-// checkpoint frame per foreign stream.
-type pushedSession map[record.OriginStream]uint64
+// checkpoint frame per foreign stream. steady counts the pushes that saw it.
+type pushedSession struct {
+	steady int
+	sent   map[record.OriginStream]uint64
+}
 
 // push sends every checkpoint on the READY session of every node that takes it
 // and does not have it yet: a creator needs those of its streams to stop owing,
 // and the trim of a copy needs every replica's. Only one goroutine may call it.
 func (t *catchUpTransport) push(ctx context.Context, checkpoints []receiver.Checkpoint) {
-	current := map[record.UUID]pushedSession{}
+	current := map[record.UUID]*pushedSession{}
 	for _, l := range t.carrier.readyLinks() {
-		if !t.takesProgress(l) {
-			continue
-		}
 		s := t.pushed[l.header.Session]
 		if s == nil {
-			s = pushedSession{}
+			s = &pushedSession{sent: map[record.OriginStream]uint64{}}
 		}
 		current[l.header.Session] = s
+		if s.steady++; s.steady < progressSteady || !t.takesProgress(l.launch) {
+			continue
+		}
 		if err := t.pushOne(ctx, l, s, checkpoints); err != nil {
 			t.report("PROGRESS to "+l.launch.Node.String(), err)
 		}
@@ -326,24 +338,24 @@ func (t *catchUpTransport) push(ctx context.Context, checkpoints []receiver.Chec
 	t.pushed = current
 }
 
-func (t *catchUpTransport) takesProgress(l carrierLink) bool {
+func (t *catchUpTransport) takesProgress(l record.Launch) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.takes[l.launch.Node] == l.header.Session
+	return t.takes[l.Node] == l
 }
 
-func (t *catchUpTransport) pushOne(ctx context.Context, l carrierLink, s pushedSession, checkpoints []receiver.Checkpoint) error {
+func (t *catchUpTransport) pushOne(ctx context.Context, l carrierLink, s *pushedSession, checkpoints []receiver.Checkpoint) error {
 	ctx, cancel := context.WithTimeout(ctx, pushTimeout)
 	defer cancel()
 	for _, c := range checkpoints {
-		again := s[c.Stream] >= c.Ref.Sequence
+		again := s.sent[c.Stream] >= c.Ref.Sequence
 		if again && !t.ask(l.launch.Node, c.Stream) {
 			continue
 		}
 		if err := t.carrier.send(ctx, l, transport.Progress, transport.Control, c.Frame); err != nil {
 			return err
 		}
-		s[c.Stream] = c.Ref.Sequence
+		s.sent[c.Stream] = c.Ref.Sequence
 	}
 	return nil
 }

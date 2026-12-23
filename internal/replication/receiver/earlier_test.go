@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 )
 
@@ -14,8 +15,13 @@ import (
 // reads those of the earlier ones.
 func (l *lab) relaunch(n byte, earlier ...*segment.OriginSource) {
 	l.t.Helper()
+	l.relaunchAs(n, id(n), earlier...)
+}
+
+func (l *lab) relaunchAs(n byte, incarnation record.UUID, earlier ...*segment.OriginSource) {
+	l.t.Helper()
 	ctx, stream := context.Background(), ownStream()
-	stream.Journal, l.self.Incarnation = id(n), id(n)
+	stream.Journal, l.self.Incarnation = id(n), incarnation
 	mkdirs(l.t, l.sim, segment.OriginDirectory(stream))
 	own, err := segment.OpenRollingOriginSource(ctx, l.sim, stream, l.limit)
 	if err != nil {
@@ -75,5 +81,24 @@ func TestEarlierCheckpointShowsLostCopy(t *testing.T) {
 				t.Fatalf("lost although whole: %+v", got)
 			}
 		})
+	}
+}
+
+// A checkpoint in an earlier own stream is not one of this lifetime, even when
+// the launch is the same: a new one goes to the present stream.
+func TestEarlierCheckpointIsWrittenAgain(t *testing.T) {
+	l := newLab(t, segment.OriginLimits{})
+	f := newForeign(t, origins[0])
+	l.ingest(f.next())
+	l.flush()
+	self := l.self.Incarnation
+	first := l.own
+	l.relaunchAs(61, self, first)
+	if got, err := l.rcv.Checkpoints(); err != nil || len(got) != 0 {
+		t.Fatalf("checkpoints before the first flush: %+v %v", got, err)
+	}
+	l.flush()
+	if got, err := l.rcv.Checkpoints(); err != nil || len(got) != 1 || got[0].Ref.Stream.Journal != id(61) {
+		t.Fatalf("checkpoints: %+v %v", got, err)
 	}
 }
