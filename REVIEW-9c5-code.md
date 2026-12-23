@@ -1,4 +1,7 @@
-PASS with conditions
+PASS
+
+(Round 2 at ec777f81, at the end: PASS; K1 and K2 are closed, N1 settled, N3
+done. Round 1 at 6441bab6 was PASS with conditions.)
 
 # Durability review: the torn tail repair as built (9c5-repair, 6441bab6)
 
@@ -317,3 +320,154 @@ All at 6441bab6 plus my test file. No full suite, no lab host.
 
 Tests: `internal/journal/segment/review_9c5_test.go` on `9c5-code-review-tests`
 (864e0808).
+
+## Round 2 (6441bab6..ec777f81, only ec777f81)
+
+**Verdict: PASS.** K1 and K2 are closed, N1 is settled, and `nfsdev.RepairTail`
+is gone. Nothing new blocks. One note on run time (R2-N1) and one on the
+page's 15 s figure (R2-N2).
+
+### 1. Is K1 closed? Can the new search refuse an ordinary half frame?
+
+**K1 is closed.** `checkNoWholeFrame` now tries frame n as ending at three kinds
+of place:
+
+- every later magic;
+- the first 1 to 7 bytes of a magic at the tail's end;
+- the tail's end itself.
+
+At each, `endsAt` sets both length fields to that end and compares CRC32C. My
+`TestReviewDamagedLastFrameThenPartial` is refused with C6. The author's
+`TestInspectTailWholeFrameThenPart` covers every length of the following frame
+5, from 0 bytes to all but its last.
+
+**What is still not told apart** is now written in As built, and step 3 of the
+page and the command's stake require a look at the system log for memory and
+disk errors:
+
+- a header followed by zeros;
+- a damaged frame followed by bytes that do not begin a frame.
+
+No kill, power cut or full dataset produces either.
+
+**False refusal of a real half frame.** The new search refuses an honest torn
+frame only if, at some magic in its payload, the 4 bytes before it happen to
+equal the CRC32C of the prefix with lengths set to that point. That is a 32-bit
+match per candidate, about `(magics + 8) / 2^32`. For a 1 MiB tail made of
+nothing but magics (131 055 candidates) that is about 3 in 10^5.
+
+A payload that is a copy of this journal does not raise it. The bytes before
+each embedded magic are the CRC of the embedded frame, not of our prefix. So a
+half frame whose payload is the journal up to the last whole frame is still cut
+(`TestReviewC6EmbeddedJournalKeepsItsCut`).
+
+A user who wanted to force the match would have to predict the header: the
+sequence, the operation ID, the observed time and the incarnation. The
+consequence would be a refusal, never a cut.
+
+A copy that holds a frame with the torn sequence or a later one is refused.
+That is the older C6 rule (whole frames n and up), unchanged since round 1, and
+such a copy cannot normally exist: frame n is written for the first time.
+
+**Is the way out named?** Yes. The C6 row now names both messages and says "As
+C4". C4 means:
+
+1. `zpool status` first;
+2. then a second look;
+3. only after a healthy pool gives the same answer, a restore from a snapshot,
+   keeping the volume.
+
+For the 2^-32 case that is a restore, so the volume loses its writes since the
+snapshot, but it is a named path, and the refused volume is kept.
+
+### 2. Is the time bounded for the largest frame?
+
+Bounded, but quadratic. Each magic costs a CRC over the prefix before it, so a
+tail of L bytes full of magics costs about L²/16 bytes of CRC.
+`TestReviewC6TimeOfTheSearch`, here on one core of this container:
+
+| Tail | Magics | C6 |
+|---|---|---|
+| 64 KiB | 8 175 | 13 ms |
+| 256 KiB | 32 751 | 190 ms |
+| 1 MiB | 131 055 | 3.2 s |
+| 8 MiB (`record.MaxFrame`) | 1 048 558 | 3 min 47 s (measured, `REVIEW_C6_MAX=1`) |
+
+C5 limits a tail to the OPEN's `MaximumBytes`. The daemon and `nfsbudget`
+create 1 MiB segments, so on today's volumes the worst case is about 3 s per
+look. A confirmed run looks three times (the plan, the plan after J0, and once
+more in `CutTail`, which reads but does not search), so C6 runs twice: about
+6 s here. A slower guest CPU may take several times that.
+
+Only a segment that some other configuration made larger than 1 MiB comes near
+minutes. The format allows that, but no command of this branch does.
+
+**R2-N1 (non-blocking):**
+
+- `endsAt`'s comment ("quick for the frames of at most 64 KiB that the service
+  writes") is true for frames but not for tails: C5 admits a tail up to the
+  segment's maximum.
+- A cheap bound: try at most the last K magics, or skip `endsAt` once `at` is
+  past the largest frame the writer can produce. Alternatively, combine CRCs
+  incrementally: one pass, O(L).
+
+Not needed for today's 1 MiB segments.
+
+### 3. Is the changed test right?
+
+Yes. It plants the same state as before and now requires a C6 refusal. The
+200 bytes of frame 5 are not a whole frame, so the refusal can only come from
+the new `endsAt` at the magic of frame 5: the old "whole tail as one frame"
+check fails there, as round 1 showed.
+
+It does not check which C6 message comes. That would pin the path; it is
+optional, because `TestInspectTailWholeFrameThenPart` covers the same ground
+with every length.
+
+### 4. K2 and N1
+
+**K2 settled.**
+
+- **`C10: the tail was not cut`.** Two rows:
+  - "the dataset stayed full for 15s": make room;
+  - any other cause, or the evidence holding other bytes: stop and ask.
+
+  The texts match the code: `undoLimit` prints as `15s`, and `carryOut` wraps
+  it with "the tail was not cut:".
+- **`C2: the service configuration is not admitted`** is now in the C2 row.
+- **Errors without a C-number** have a row. It says nothing was changed,
+  "do not create a missing file by hand", fix what is named, then step 2.
+- **A command that does not come back** has its own section:
+  - `zpool status -x`;
+  - do not remove `volume.json`;
+  - Ctrl-C and `kill -9` do nothing while the call is in the kernel;
+  - otherwise leave everything and ask.
+
+  `daemoncli` has a new test for the C10 path in which the evidence is replaced
+  at the last moment.
+
+**N1 settled.** C4 now sends the operator to `zpool status` and a second look
+before a restore.
+
+**N3 done.** `nfsdev.RepairTail` and its test are removed, and As built and the
+implementation order say so.
+
+**R2-N2 (non-blocking):** the hang section says "up to 15 seconds on a full
+dataset is normal … if it stays longer, the pool probably does not answer". A
+large torn frame full of magics can take several seconds of CPU in C6 alone,
+per look. The advice that follows (look at `zpool status`, otherwise wait and
+ask) is harmless, so this is wording only: "or the CPU is busy with a large
+tail".
+
+### What I ran (round 2)
+
+All at ec777f81 plus `review_9c5_round2_test.go` (8cc55442 on
+`9c5-code-review-tests`).
+
+- `go test ./internal/journal/segment/ -run 'TestReview|TestInspectTail' -v`:
+  all pass. That includes the changed `TestReviewDamagedLastFrameThenPartial`,
+  `TestInspectTailWholeFrameThenPart` and `TestReviewC6EmbeddedJournalKeepsItsCut`.
+- `go test ./internal/journal/segment/ -run TestReviewC6Time -v`: the table
+  above; the 8 MiB case with `REVIEW_C6_MAX=1` (230 s in all).
+- `go test ./internal/daemoncli/ ./internal/storage/storagecrash/ -run 'RepairTail|Torn|RepairChild'`:
+  ok (11 s, 23 s).
