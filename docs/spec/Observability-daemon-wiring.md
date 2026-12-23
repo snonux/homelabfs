@@ -71,6 +71,7 @@ operation, which nothing then reads.
 | `homelabfs_operation_age_seconds` | `Service.OperationAge` | yes | absent (no volume worker) |
 | `homelabfs_frontend_serving` | listener, `nfsfront.Authority`, with `nfs_csi` the claim gate | `nfs-serve` only | absent |
 | `homelabfs_admin_state` | `fsservice.Status` | yes | from the closure status |
+| history use, unreclaimable orphans (`ec5`) | `fsservice.Status.History`, also `history` in the admin status | yes | absent (no volume worker) |
 | other readiness families | `recovery.Status` of the installed closure | absent | with `all_origin_readiness` |
 | frontier, retention and lag, placement | none wired | absent | absent |
 
@@ -87,18 +88,37 @@ never written: the stale-file rule needs a first run.
 
 ## Alert rules
 
-Two rules are new in [homelabfs.rules.yml](../ops/alerts/homelabfs.rules.yml):
+The rules for these families in [homelabfs.rules.yml](../ops/alerts/homelabfs.rules.yml):
 
 | Rule | Expression | Default |
 | --- | --- | --- |
 | `HomelabFSSnapshotStale` | `homelabfs_snapshot_age_seconds > 60` or `homelabfs_operation_age_seconds > 60` | 5m (page) |
 | `HomelabFSVolumeBlocked` | `homelabfs_admin_state{admin_state="BLOCKED"} == 1` unless `homelabfs_operator_needed == 1` | 0m (page) |
+| `HomelabFSHistoryFilling` | `homelabfs_history_use / homelabfs_history_growth_limit` above 0.8 or 0.95 | 10m (warn), 5m (page) |
+| `HomelabFSOrphansUnreclaimable` | `homelabfs_unreclaimable_orphans > 0` | 1h (warn) |
 
 Operations of 15 to 60 s, also many in a row, make the volume not ready but page
 nobody. That gap is a choice of thresholds, left for later calibration.
 
 The file is checked offline only (`TestRuleFilePromtool` runs promtool when it is
 on PATH or in `HOMELABFS_PROMTOOL`). It is installed in no Prometheus.
+
+## When a volume fills its history
+
+`HomelabFSHistoryFilling` names the limit. At 100 % of its growth limit every
+write and create gets `NO_SPACE`, reads of files not yet open follow a little
+later, and removes go on until the limit itself, at least 256 of them on an
+[NFS volume](../NFS-guest-path.md). No daemon configuration trims the journal
+yet, so for `operations`, `frames`, `bytes` and `segments` the use only grows:
+deleting files frees their space but uses up more history, and a restart gives
+nothing back. At the warning, slow or stop what writes and plan a new volume; at
+the page, stop it, copy what is still needed to a new volume while reads work,
+and retire the old one. `reservations` is different: it counts files the daemon
+could not remove, so check that disk, then restart the daemon.
+`HomelabFSOrphansUnreclaimable` is no danger to data: those removed files keep
+their space, without a trim for as long as the volume exists, and a binary from
+before `2c5` does not start such a volume. If the space matters, copy to a new
+volume too.
 
 ## Remaining slices, in order
 

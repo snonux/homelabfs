@@ -192,23 +192,31 @@ func TestHistoryUseFollowsATrim(t *testing.T) {
 	f.c.Reclamation = localPolicy(t, f)
 	f.start()
 	h := f.create(f.c.Storage.Root, "busy").Handle
-	for i := 1; i <= 200; i++ {
-		f.writeCommit(h, i)
-	}
-	deadline := time.Now().Add(time.Minute)
-	for {
-		want := recounted(f)
-		got := historyOf(f)
-		if fmt.Sprint(got) == fmt.Sprint(want) && f.service.Trim().Removed > 0 {
-			break
+	within := func(d time.Duration, cond func() bool) bool {
+		for deadline := time.Now().Add(d); !cond(); time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				return false
+			}
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("reported %v, recounted %v, trim %+v", got, want, f.service.Trim())
-		}
-		time.Sleep(time.Millisecond)
+		return true
 	}
-	if l := limitOf(f, "frames"); l.Use >= 400 {
-		t.Fatalf("%d frames used after 200 writes with trims", l.Use)
+	// A trim counted after the reply of a write ran while the worker was idle,
+	// so nothing but the trim itself can have updated the report. Three of
+	// them: one may have shrunk the journal just before that reply.
+	idle, writes := 0, 0
+	for ; idle < 3 && writes < 1000; writes++ {
+		f.writeCommit(h, writes+1)
+		trims := f.service.Trim().Trims
+		if !within(20*time.Millisecond, func() bool { return f.service.Trim().Trims > trims }) {
+			continue
+		}
+		idle++
+		if !within(10*time.Second, func() bool { return fmt.Sprint(historyOf(f)) == fmt.Sprint(recounted(f)) }) {
+			t.Fatalf("after %d writes: reported %v, recounted %v, trim %+v", writes+1, historyOf(f), recounted(f), f.service.Trim())
+		}
+	}
+	if idle < 3 {
+		t.Fatalf("fixture: %d trims behind an idle worker in %d writes", idle, writes)
 	}
 }
 

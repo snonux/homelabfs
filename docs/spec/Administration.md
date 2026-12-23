@@ -280,7 +280,7 @@ Per-volume observations include:
   (it met an index commit on every attempt) in that many passes in a row
   (`storage.PassOptions.MaxCatalogSkips`, default 3; storage step S4b).
 - `catalog_checks_skipped`: those consecutive skips; a completed check clears it.
-- `kept_reservations`: reservation files this start or a later create [failed to remove](Durability/02-journal-verification-and-limits.md); 0 is normal.
+- `kept_reservations`: reservation files this start or a later create [failed to remove](Durability/02-journal-verification-and-limits.md); 0 is normal. `history`, only with the `metrics` key: use and limits of the volume's [history](Observability.md#history-use), and its unreclaimable orphans.
 - `sync_position` and `async_position`: JSON `null`. Replica progress is unknown;
   the fixture peer IDs do not establish real partner progress.
 - `profile`: the explicit disposable self-client profile, and
