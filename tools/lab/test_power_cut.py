@@ -182,7 +182,12 @@ class Scripts(Lab):
     def test_host_facts(self):
         self.assertIn('sync standard', self.ok(self.host('facts')))
         write(self.t / 'f3-free', '1000')
-        self.assertIn('BAD 1000 bytes free', self.ok(self.host('facts'), 1))
+        self.assertIn('BAD 1000 bytes free, want 35 GiB', self.ok(self.host('facts'), 1))
+        write(self.t / 'f3-free', str(20 << 30))
+        self.assertIn('want 35 GiB', self.ok(self.host('facts'), 1))
+        self.ok(self.host('space', '15'))
+        self.assertIn('BAD', self.ok(self.host('space', '21'), 1))
+        self.assertIn('REFUSED', self.ok(self.host('space', '0'), 2))
 
     def test_guest_uses_only_its_own_new_dataset(self):
         self.vm('start', 'hfs-test0')
@@ -192,7 +197,7 @@ class Scripts(Lab):
             self.assertTrue(line.startswith('hfsdata0/pc-' + RUN), line)
         write(self.t / 'guest-free', '1000')
         self.assertIn('bytes free', self.ok(self.guest('setup', RUN[:-1] + '2'), 2))
-        for args in (('setup', 'x'), ('round', RUN, '1'), ('fill', RUN, '1', '8K'), ('bench', RUN, '16K', 'x', '1'), ('destroy', RUN), ()):
+        for args in (('setup', 'x'), ('round', RUN, '1'), ('left', RUN, '1'), ('fill', RUN, '1', '8K'), ('bench', RUN, '16K', 'x', '1'), ('destroy', RUN), ()):
             self.assertIn('REFUSED', self.ok(self.guest(*args), 2))
 
     def test_an_unmounted_dataset_is_no_verify(self):
@@ -200,6 +205,21 @@ class Scripts(Lab):
         self.ok(self.guest('setup', RUN))
         write(self.t / 'unmounted', 'hfsdata0/pc-%s/vol' % RUN)
         self.assertIn('not mounted', self.ok(self.guest('verify', RUN, '01'), 2))
+
+    def test_an_undo_volume_gets_its_own_small_quota(self):
+        self.vm('start', 'hfs-test0')
+        self.ok(self.guest('setup', RUN))
+        root = '/pc-' + RUN
+        jobs = [{'name': 'undo', 'case': 'undo', 'kind': 'volume', 'dir': str(self.t) + '/groot' + root + '/undo/r01/undo', 'seed': 1, 'fill': True}]
+        write(self.t / ('groot%s/r01.json' % root), json.dumps({'run': RUN, 'number': 1, 'jobs': jobs}))
+        self.ok(self.guest('round', RUN, '01'))
+        calls = self.read('zfs-calls')
+        self.assertIn('zfs create -o quota=48M hfsdata0/pc-%s/undo/r01' % RUN, calls)
+        self.assertRegex(calls, r'zfs create -o recordsize=16K -o mountpoint=\S+/undo/r01/undo/workspaces hfsdata0/pc-%s/undows/r01' % RUN)
+        write(self.t / ('groot%s/acks-01.json' % root), json.dumps({'count': {}, 'held_ms': {}, 'cut_asked': True, 'ended': 'silence'}))
+        self.assertIn('"job": "undo"', self.ok(self.guest('verify', RUN, '01')))
+        # Room first: a snapshot of a full dataset may fail.
+        self.assertRegex(self.read('zfs-calls'), r'(?s)set quota=256M \S+/undo/r01\n.*snapshot \S+/undo/r01@r01')
 
     def test_no_script_destroys(self):
         for script in (WINDOW, HOST, GUEST):
@@ -212,11 +232,15 @@ class Scripts(Lab):
 
 
 class Window(Lab):
+    def judge(self):
+        r = subprocess.run([str(BUILT / 'tool'), 'judge', str(self.t / 'e')], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        return r.stdout
+
     def test_whole_run(self):
         self.to_window()
         rocky = self.pid('rocky')
         out = self.ok(self.drive('window', '--last', '2', '--apply'))
-        for case in ('flush', 'cut-01', 'cut-02', 'full', 'j0', 'bench'):
+        for case in ('flush', 'cut-01', 'cut-02', 'left', 'full', 'j0', 'bench'):
             self.assertIn('PASS case ' + case, out)
         self.assertIn('PASS Rocky is healthy', out)
         calls = self.calls()
@@ -232,7 +256,11 @@ class Window(Lab):
         jobs = json.loads((self.t / 'e/cut-02/round.json').read_text())['jobs']
         self.assertEqual([j['logged'] for j in jobs if j.get('resume')],
                          [json.loads((self.t / 'e/cut-01/acks.json').read_text())['count']['left']])
-        self.assertNotIn('"trim"', json.dumps(jobs))
+        self.assertNotRegex(json.dumps(jobs), '"(trim|undo)"')
+        # The volume that the second left behind has its own result.
+        self.assertFalse((self.t / 'e/cut-01/left.json').exists())
+        self.assertEqual(json.loads((self.t / 'e/cut-02/left.json').read_text())['outcome'], 'ok')
+        self.assertNotIn('nobody opened', verdict)
         self.assertNotRegex(self.read('ssh'), r' f2( |$)')
         r = subprocess.run([str(WINDOW), 'judge', str(self.t / 'e')], env=dict(os.environ), text=True, stdout=subprocess.PIPE)
         self.assertEqual((r.returncode, r.stdout), (4, verdict))
@@ -255,6 +283,7 @@ class Window(Lab):
         write(self.t / 'bin/ssh', ssh)
         out = self.ok(self.drive('window', '--only-cuts', '--apply'), 1)
         self.assertIn('does not come back after the cut', out)
+        self.assertIn('nobody opened it', self.judge())
         self.assertNotIn('case cut-02', out)
         self.assertIn('PASS Rocky is healthy', out)
         self.assertTrue((self.t / 'e/cut-01/acks.json').exists())
@@ -269,6 +298,64 @@ class Window(Lab):
         self.assertIn('tear4k.0', out)
         self.assertNotIn('case cut-02', out)
         self.assertIn('PASS Rocky is healthy', out)
+        # Nothing opens a further volume over the evidence of a loss.
+        self.assertFalse((self.t / 'e/cut-01/left.json').exists())
+
+    def test_an_early_end_still_opens_the_last_left_volume(self):
+        self.to_window()
+        text = (self.t / 'f3/vm').read_text()
+        # After the first cut f3 has room for no further round.
+        write(self.t / 'f3/vm', text + 'echo 4000000000 > "$T/f3-free"\n')
+        out = self.ok(self.drive('window', '--only-cuts', '--last', '2', '--apply'), 1)
+        self.assertIn('PASS case cut-01', out)
+        self.assertRegex(out, r'BAD 4000000000 bytes free')
+        self.assertFalse((self.t / 'e/cut-02').exists())
+        self.assertEqual(json.loads((self.t / 'e/cut-01/left.json').read_text())['outcome'], 'ok')
+        self.assertNotIn('nobody opened', self.judge())
+        self.assertIn('PASS Rocky is healthy', out)
+
+    def test_a_lost_answer_of_the_cut_is_still_a_cut(self):
+        self.to_window()
+        text = (self.t / 'f3/vm').read_text()
+        write(self.t / 'f3/vm', text + 'exit 1\n')
+        out = self.ok(self.drive('window', '--only-cuts', '--last', '1', '--apply'))
+        self.assertIn('PASS case cut-01', out)
+        self.assertIn('1 of 1 rounds count', self.judge())
+
+    def test_no_cut_is_a_stop(self):
+        self.to_window()
+        text = (self.t / 'f3/vm').read_text()
+        write(self.t / 'f3/vm', text.replace('kill -KILL', 'exit 1\nkill -KILL'))
+        self.env['HFS_POWERCUT_GONE'] = '3'
+        out = self.ok(self.drive('window', '--only-cuts', '--last', '1', '--apply'), 1)
+        self.assertIn('FAIL the guest was not cut', out)
+        self.assertIn('PASS Rocky is healthy', out)
+
+    def test_replication_busy_at_the_end(self):
+        """Rocky is not started beside a transfer: STOP, and finish is repeated."""
+        self.to_window()
+        text = (self.t / 'f3/vm').read_text()
+        write(self.t / 'f3/vm', text + 'touch "$T/busy"\n')
+        ssh = (self.t / 'bin/ssh').read_text()
+        write(self.t / 'bin/ssh', ssh.replace('#!/bin/sh\n', '#!/bin/sh\ncase "$*" in *"zrepl status"*) [ ! -e "$T/busy" ] || { echo replicating; exit 0; } ;; esac\n', 1))
+        out = self.ok(self.drive('window', '--only-cuts', '--last', '1', '--apply'), 1)
+        self.assertIn('replication busy', out)
+        self.assertIn('Rocky on f3 now: stopped', out)
+        self.assertEqual(self.pid('rocky'), '')
+        self.assertIn('OWES FINISH ' + RUN, self.ok(self.drive('owed'), 1))
+        (self.t / 'busy').unlink()
+        self.assertIn('PASS Rocky is healthy', self.ok(self.drive('finish', '--apply')))
+        self.assertIn('owes a finish', self.ok(self.drive('owed')))
+
+    def test_a_plan_the_build_cannot_hold_is_refused_before_rocky_stops(self):
+        self.to_window()
+        r = subprocess.run([str(BUILT / 'tool'), 'plan', '-run', 'x', '-root', '/x', '-number', '1', '-trim'], capture_output=True, text=True)
+        if r.returncode == 0:
+            self.skipTest('this build has every point')
+        for apply in ((), ('--apply',)):
+            out = self.ok(self.drive('window', '--trim', *apply), 2)
+            self.assertIn('ub5', out)
+        self.assertEqual(self.calls(), [])
 
     def test_interrupt_brings_rocky_back(self):
         self.to_window()
@@ -282,13 +369,57 @@ class Window(Lab):
         self.assertIn('PASS Rocky is healthy', out)
         self.assertEqual((p.returncode, self.pid('hfs-test0')), (1, ''))
 
+    def began(self):
+        """The state that a driver leaves which died after Rocky's stop."""
+        self.to_window()
+        with open(self.t / 'e/state', 'a') as f:
+            f.write('%d window started\n' % time.time())
+        write(self.t / 'e/journal', '2027-01-02T10:00:00Z intent rocky-stopped\n')
+        write(self.t / '.hfs-power-cut-owes', '%s %s\n' % (RUN, self.t / 'e'))
+
+    def told(self, *also):
+        """Every way of asking names the run and its folder."""
+        other = 'power-cut-20270102-r2'
+        if not (self.t / 'e2').exists():
+            self.ok(self.plan(run=other, evidence='e2'))
+        for r, rc in ((self.drive('owed'), 1), (self.drive('finish', '--apply', run=other, evidence='e2'), 2),
+                      (self.drive('facts', run=other, evidence='e2'), 2), (self.drive('window', run=other, evidence='e2'), 2)):
+            out = self.ok(r, rc)
+            for text in ('OWES FINISH ' + RUN, str(self.t / 'e'), *also):
+                self.assertIn(text, out)
+
+    def test_a_gone_folder_still_owes(self):
+        self.began()
+        (self.t / 'e').rename(self.t / 'away')
+        self.told('its folder is gone')
+        # Back without its state, as after a partial restore.
+        (self.t / 'e').mkdir()
+        self.told()
+        (self.t / 'e').rmdir()
+        (self.t / 'away').rename(self.t / 'e')
+        self.ok(self.drive('finish', '--apply'))
+        self.assertNotIn('OWES', self.ok(self.drive('owed')))
+
+    def test_a_torn_state_still_owes_and_can_be_finished(self):
+        self.began()
+        write(self.t / 'e/state', '')
+        self.told()
+        self.ok(self.drive('finish', '--apply'))
+        self.assertNotIn('OWES', self.ok(self.drive('owed')))
+
+    def test_a_debt_can_be_closed_by_hand(self):
+        self.began()
+        out = self.ok(self.drive('finish', '--close-by-hand', 'Rocky was started at its console', '--apply'))
+        self.assertIn('closed by hand', out)
+        self.assertIn('CLOSED BY HAND ' + RUN, self.ok(self.drive('owed')))
+
     def test_every_refusal_names_what_owes_a_finish(self):
         """A mistyped run number must not hide the run that left Rocky down."""
         self.to_window()
         with open(self.t / 'e/state', 'a') as f:
             f.write('%d window started\n' % time.time())
-        write(self.t / '.hfs-power-cut-owes', '%s\n' % (self.t / 'e'))
-        owes = 'OWES FINISH %s (%s)' % (RUN, self.t / 'e')
+        write(self.t / '.hfs-power-cut-owes', '%s %s\n' % (RUN, self.t / 'e'))
+        owes = 'OWES FINISH %s (' % RUN
         other = 'power-cut-20270102-r2'
         self.assertIn(owes, self.ok(self.drive('finish', '--apply', run=other, evidence='e2'), 2))
         self.assertIn(owes, self.ok(self.drive('window', '--sideways'), 2))
