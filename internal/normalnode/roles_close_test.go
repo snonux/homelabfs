@@ -81,7 +81,7 @@ func TestSenderCheckStreamOrigin(t *testing.T) {
 	ref.Stream.Origin = w.nodes[roleB].launch.Node // the creator stays C
 	a := w.nodes[roleA].r
 	cl, _ := a.roles.closureFor(a.hash)
-	if err := cl.data(t.Context(), w.nodes[roleC].launch, ref, frame); !errors.Is(err, fsapi.Permission) {
+	if err := cl.data(t.Context(), record.ControlHeader{Sender: w.nodes[roleC].launch}, ref, frame); !errors.Is(err, fsapi.Permission) {
 		t.Fatalf("a frame on B's stream accepted from C: %v", err)
 	}
 }
