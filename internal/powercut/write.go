@@ -15,6 +15,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/nfsfront/nfsdev"
 )
@@ -200,18 +201,28 @@ func (w *writer) hold(j Job) (o nfsdev.GateOptions, arm func() error) {
 	return o, func() error { on.Store(true); return nil }
 }
 
-// miss reports a job that ended before its point: N, or T if a start was
+// miss reports a job that failed before its point: N, or T if a start was
 // refused for half a frame.
 func (w *writer) miss(j Job, err error) {
-	var torn *segment.TornTail
-	switch {
-	case err == nil:
-		w.say("N %s", j.Name)
-	case errors.As(err, &torn):
-		w.say("T %s %s", j.Name, strings.ReplaceAll(err.Error(), "\n", "; "))
-	default:
-		w.say("N %s %s", j.Name, strings.ReplaceAll(err.Error(), "\n", "; "))
+	kind := "N"
+	if torn := (*segment.TornTail)(nil); errors.As(err, &torn) {
+		kind = "T"
 	}
+	w.say("%s %s %s", kind, j.Name, strings.ReplaceAll(err.Error(), "\n", "; "))
+}
+
+// passed is why a start went through without standing at its point, in the words
+// of the start itself if it did not reuse its store.
+func passed(j Job, st fsservice.ReuseStatus) string {
+	switch {
+	case st.Refused != "":
+		return strings.ReplaceAll(st.Refused, "\n", "; ")
+	case !st.Reused:
+		return "there was no kept store"
+	case j.Point == string(failpoint.RecoverRedoWrite):
+		return nothingToRedo
+	}
+	return "reused, but it did not stop"
 }
 
 // volume runs the script on a new volume until the cut.
@@ -258,16 +269,21 @@ func (w *writer) volume(ctx context.Context, j Job) error {
 }
 
 // start opens the volume that the round before (or restart) left and stops at the
-// point. A start that ends before it, in either way, is reported and left to
-// Verify, which decides about the volume.
+// point. A start that ends before it is reported, with its error (N, T) or with
+// the reason why it went through (B), and left to Verify, which decides about the
+// volume.
 func (w *writer) start(ctx context.Context, j Job) error {
 	<-w.armed
 	o, arm := w.hold(j)
 	if err := arm(); err != nil {
 		return err
 	}
-	_, err := openVolume(ctx, j, o)
-	w.miss(j, err)
+	c, err := openVolume(ctx, j, o)
+	if err != nil {
+		w.miss(j, err)
+		return nil
+	}
+	w.say("B %s %s", j.Name, passed(j, c.v.Service.Reuse()))
 	return nil
 }
 

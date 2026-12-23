@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/nfsfront/nfsdev"
@@ -162,14 +163,18 @@ func (r *Result) check(ctx context.Context, j Job) error {
 	if err := c.v.Close(); err != nil {
 		return fmt.Errorf("stop after the recovery: %w", err)
 	}
-	return again(ctx, j, s.Model())
+	return r.again(ctx, j, s.Model())
 }
 
-// again starts a recovered and cleanly stopped volume once more.
-func again(ctx context.Context, j Job, want map[string][]byte) error {
+// again starts a recovered and cleanly stopped volume once more. Nothing excuses a
+// rebuild then, so it goes into Fallback under words that no harmless reason has.
+func (r *Result) again(ctx context.Context, j Job, want map[string][]byte) error {
 	c, err := openVolume(ctx, j, nfsdev.GateOptions{})
 	if err != nil {
 		return fmt.Errorf("second start: %w", err)
+	}
+	if st := c.v.Service.Reuse(); st.Refused != "" {
+		r.Fallback = strings.TrimPrefix(r.Fallback+"; after a clean stop: "+st.Refused, "; ")
 	}
 	got, err := c.snapshot()
 	if err == nil {

@@ -183,9 +183,17 @@ job of a later round of the same run, or the case `left`
   or a synced stream has fewer whole frames than were acknowledged. One is
   enough, in any round. **A `start` or `pointer` job that is refused under the
   recorder counts as well**, also if a later start opens the volume, and also if
-  its own round never came to its cut.
+  its own round never came to its cut or the cut hit nothing.
 - **A round that ended before its cut** is no sample and is named with its error.
   If a start was under way then, nobody knows how it went: INCONCLUSIVE.
+- **A start that rebuilds has to say why**, under the recorder and after the cut.
+  One reason is harmless: `redo source sequence N: … payload block checksum
+  mismatch: block B`, a block that was written again after the last checkpoint. (A
+  start with no frame to redo passes `redo write` without a rebuild; that is
+  harmless too.) Every other reason, or none, is a `FINDING`: nothing is lost, but
+  the case and the whole are INCONCLUSIVE, and the last verdict names it.
+- **A round that is not in the evidence:** if a round starts a volume whose own round
+  is missing or has an empty folder, or a round has no `acks.json`: INCONCLUSIVE.
 - **Runs of different builds** are INCONCLUSIVE together: `judge` compares the sum
   of the FreeBSD binary in each `plan.sha256sums`. A folder without that sum is
   INCONCLUSIVE too, and a run given twice is an error.
@@ -209,6 +217,9 @@ job of a later round of the same run, or the case `left`
 - **A power cut during a rebuild.** A start that rebuilds passes none of the four
   points, so no round cuts it in its start. The verdict on `start` says how many
   that were: `N of M starts rebuilt and were not cut in their start`.
+- **Damage to a block that was written again after the last checkpoint.** It gives the
+  same reason as the harmless rebuild, and the start cannot tell them apart. The
+  state after the rebuild is compared all the same.
 - **A cut in the start of a volume that was trimmed before.** The `left` volume of
   a round has no Trim, also with `--trim`; the `trim` volume is opened after its
   cut, but not cut again.
@@ -218,7 +229,8 @@ The verdict `runs` names each run that was read, its rounds and its build.
 goes into the call, also one that ended early.
 
 The driver's own result is another thing: `RESULT PASS window` says that every
-case ran and Rocky is back. What the evidence says is in `verdict.txt`.
+case ran and Rocky is back. What the evidence says is in `verdict.txt`. After
+`--short` or `--only-cuts` the line goes on with that option and what it left out.
 
 ## 5. The run
 
@@ -245,7 +257,7 @@ in between, the plain run is repeated with the new one.
   dataset decide what a flush is worth. `sync=disabled` or `nocache`-like
   options must be named in the result.
 - `--only-cuts` leaves out all but the cut rounds and `left`, `--short` keeps
-  `flush` as well, `--first N` and `--last N` choose the rounds. A new run needs a
+  `flush` as well (the two together are refused), `--first N` and `--last N` choose the rounds. A new run needs a
   new run number; `judge` takes several evidence folders and judges their rounds
   together. The first round of a run has no `start` job.
 - `--trim` adds the trim, pace and pointer jobs, `--undo` the undo job. Each is
@@ -283,7 +295,8 @@ full name and only after `zfs list -r` of it has been read.
 - If the guest does not stop gracefully in `finish`, Rocky stays down, as in the
   [fence run-sheet](Fence-exercise-sheet.md) section 5. It is not cut then: a
   cut belongs to a round only.
-- A round that never came to its cut is a STOP; nothing was cut.
+- A round that never came to its cut is a STOP; nothing was cut. Its recorder still
+  writes `acks.json`, and a refused start in it is a FAIL.
 - If the answer to the cut is lost, the guest decides: if it is gone within 60 s
   the round goes on as a cut, else it is a STOP.
 - The window also ends, with the evidence kept, if the guest does not boot, a
@@ -314,11 +327,11 @@ throwaway merge, made before review round 2; it is to be repeated (section 9).
 
 | What | How | Result |
 |---|---|---|
-| Kill (`go test ./internal/powercut`) | the writer in its own process, SIGKILL as the cut, 4 rounds | nothing acknowledged is missing, here and with ub5; pace and pointer held in every round there. A start that rebuilds does not stop at its point (section 4) |
+| Kill (`go test ./internal/powercut`) | the writer in its own process, SIGKILL as the cut, 4 rounds | nothing acknowledged is missing, here and with ub5; pace and pointer held in every round there. A start that rebuilds for the harmless reason does not stop at its point (section 4); any other reason fails the test, and one start at least has to be held |
 | Kill in the undo (`HFS_POWERCUT_LOOP=1`, `TestKillInUndo`) | a small tmpfs runs full, 6 rounds, 2 at each point | here: held 6 of 6, nothing missing; half a frame in the 2 rounds killed before the undo. Before gc5 the point was never reached: INCONCLUSIVE |
 | Power (`HFS_POWERCUT_LOOP=1`, `TestLoopCut`) | ext4 on a loop device on tmpfs, device cut off by a forced shutdown, 12 rounds in 2 chains, `--trim` jobs included | here: every case PASS but pace and pointer, which this build cannot hold; `start` 8 samples, 1 of 10 starts rebuilt, 1 volume with zeros (below). With ub5: 4 runs, trim, pace and pointer PASS in each; 1 run PASS in all, 2 INCONCLUSIVE for `start` (a point without a round that counts), 1 for `tear` (before the streams waited for the held jobs) |
 | Full journal (`TestFillTmpfs`) | tmpfs runs full | here it opens with all 348 commands. Before gc5 half a frame stayed, which is the FAIL of `full` |
-| Driver (`test_power_cut.py`) | the real scripts and binary, fake f3, guest and Rocky | whole run, short run, last volume, early end, a start refused without a cut, lost calls, busy replication, gone folder, closed debt. Passes as root with dash and as a normal user with bash as `/bin/sh` (Fedora) |
+| Driver (`test_power_cut.py`) | the real scripts and binary, fake f3, guest and Rocky | whole run, short run, last volume, early end, a start refused without a cut or under one that hits nothing, lost calls, busy replication, gone folder, closed debt. Passes as root with dash and as a normal user with bash as `/bin/sh` (Fedora) |
 
 The loop test is ext4, not ZFS, and does not cut inside a write: it had no torn
 stream, so it says nothing about 9c5.
@@ -335,8 +348,9 @@ it: the repair is part of task 9c5.**
 
 **Before the window on f3, in this order:**
 
-1. Review round 2 is closed: R1 (a start refused in a round without a cut) and R2
-   (runs of different builds) are fixed, with tests that failed before.
+1. The reviews are closed: round 3 passed, and its T1 (a start refused under a cut
+   that hits nothing), T2 (the reason of a rebuild) and T3 (a missing first round) are
+   fixed, with tests that failed before.
 2. ub5 is merged as well (gc5 is), and then **one build** is made for the plain, the
    `--trim` and the `--undo` run. Until ub5 is there `--trim` is refused, and a plain
    run made before it has to be done twice.

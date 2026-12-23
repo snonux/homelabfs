@@ -1,6 +1,12 @@
 package powercut
 
-import "slices"
+import (
+	"regexp"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/failpoint"
+	"git.buetow.org/homelabfs/internal/storage"
+)
 
 // Outcomes of one job after a cut.
 const (
@@ -50,9 +56,23 @@ type Miss struct {
 	Torn  bool   `json:"torn,omitempty"`
 }
 
-// harmless reports whether why explains that the job's start did not stand at its
-// point.
-func harmless(_ Job, _ string) bool { return true }
+// nothingToRedo is what the writer says of a start that reused its store and had
+// no frame to redo, so that it never came to the point of a redone frame.
+const nothingToRedo = "reused: no frame after the checkpoint"
+
+// rewritten is the one harmless reason to rebuild: the redo of a frame had to
+// merge into a block that the run before had already written again, after its
+// last checkpoint. It is matched whole, so a new wording is no harmless reason
+// until someone has looked at it. What it cannot tell: damage to just such a
+// block reads the same.
+var rewritten = regexp.MustCompile("^" + regexp.QuoteMeta(storage.ErrReuseRefused.Error()) + `: redo source sequence \d+: ` +
+	regexp.QuoteMeta(storage.ErrIntegrity.Error()) + `: block \d+$`)
+
+// harmless reports whether why explains, without a fault, that the job's start
+// did not stand at its point or did not reuse its store.
+func harmless(j Job, why string) bool {
+	return rewritten.MatchString(why) || why == nothingToRedo && j.Point == string(failpoint.RecoverRedoWrite)
+}
 
 // EndedByCut is the only end of a writer that a round may have.
 const EndedByCut = "silence"

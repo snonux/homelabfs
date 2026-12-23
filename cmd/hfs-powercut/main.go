@@ -18,8 +18,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/powercut"
@@ -116,8 +118,12 @@ func plan(_ context.Context, o options) error {
 }
 
 // record runs the writer's command (ssh to the guest) and records it. The
-// command is killed at the end: after a cut it only waits for a dead peer.
+// command is killed at the end: after a cut it only waits for a dead peer. SIGTERM
+// ends the recording only: the driver sends it when a cut hit nothing, and what the
+// writer said until then must still be judged.
 func record(ctx context.Context, o options) error {
+	recording, stop := signal.NotifyContext(ctx, syscall.SIGTERM)
+	defer stop()
 	r, err := readRound(o)
 	if err != nil {
 		return err
@@ -138,7 +144,7 @@ func record(ctx context.Context, o options) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	a, err := powercut.Record(ctx, r, o.out, out, in, powercut.DefaultTimes())
+	a, err := powercut.Record(recording, r, o.out, out, in, powercut.DefaultTimes())
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()
 	if err != nil {

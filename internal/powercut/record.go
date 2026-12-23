@@ -66,8 +66,8 @@ const maxBatch = 1024
 
 // Record is the side of the machine that is not cut. It logs each line of the
 // writer and syncs the log before it confirms the line, asks for the cut when
-// every job is ready and writes acks.json. A line in the log is an
-// acknowledgement a client could have acted on.
+// every job is ready and writes acks.json, also if ctx ends the recording. A line
+// in the log is an acknowledgement a client could have acted on.
 func Record(ctx context.Context, r Round, dir string, in io.Reader, out io.Writer, times RecordTimes) (*Acks, error) {
 	if err := r.Validate(); err != nil {
 		return nil, err
@@ -215,6 +215,8 @@ func (c *recorder) line(text string) error {
 		return c.ack(f[1], f[2])
 	case f[0] == "P" && len(f) == 3 && i >= 0 && c.round.Jobs[i].Point == f[2] && f[2] != "":
 		c.held[f[1]] = time.Now()
+	case i >= 0 && f[0] == "B" && len(f) == 3:
+		c.acks.Missed[f[1]] = Miss{Why: f[2]}
 	case i >= 0 && (f[0] == "N" || f[0] == "T" && len(f) == 3):
 		m := Miss{Torn: f[0] == "T"}
 		if len(f) == 3 {

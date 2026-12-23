@@ -32,7 +32,7 @@ GONE=${HFS_POWERCUT_GONE:-60}      # from the call of the cut until the guest is
 ASK=${HFS_POWERCUT_ASK:-300}       # how long a question without an answer is repeated
 APPENDS=200
 LASTCUT='' LOST=0 # the last round whose cut was logged; 1 once a loss was judged
-GBIN='' OPT=() FIRST=1 LAST=12 ONLYCUTS=0 SHORT=0 RECORDER='' ROOT='' TOOL='' GPID='' GSTART=''
+GBIN='' OPT=() FIRST=1 LAST=12 ONLYCUTS=0 SHORT=0 PART='' RECORDER='' ROOT='' TOOL='' GPID='' GSTART=''
 
 fence_usage() {
 	sed -n '5,12p' "${BASH_SOURCE[0]}" >&2
@@ -78,7 +78,14 @@ fence_parse() {
 	CASES+=(left)
 	[ "$ONLYCUTS" = 1 ] || CASES=(flush "${CASES[@]}")
 	[ "$ONLYCUTS$SHORT" != 00 ] || CASES+=(j0 bench full)
+	[ "$ONLYCUTS$SHORT" != 11 ] || fence_usage # which of the two was meant?
+	[ "$ONLYCUTS" = 0 ] || PART=' --only-cuts: without flush, j0, bench and full'
+	[ "$SHORT" = 0 ] || PART=' --short: without j0, bench and full'
 }
+# say: a window that left cases out says so in its last line, which fence-window.sh
+# prints. Nobody may read it as a whole window's.
+eval "base_$(declare -f say)"
+say() { if [ "$*" = 'RESULT PASS window' ]; then base_say "$*$PART"; else base_say "$@"; fi; }
 
 # check_step: no step but finish while another run owes one. A window whose cut
 # points this build does not have is refused here, while Rocky runs.
@@ -230,6 +237,8 @@ asked() {
 	done
 }
 ms() { date +%s%3N; }
+# The recorder writes acks.json when it is told to end: what the writer said until
+# then, a refused start for one, is judged also if no cut came.
 end_recorder() {
 	[ -n "$RECORDER" ] || return 0
 	kill "$RECORDER" 2>/dev/null

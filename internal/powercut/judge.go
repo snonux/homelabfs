@@ -66,16 +66,19 @@ type tally struct {
 	stores, reused int
 	// starts counts the start jobs of the rounds that were cut, passed those
 	// that ended without standing at their point, because they rebuilt.
-	starts, passed  int
-	failures, notes []string
+	starts, passed int
+	// findings are starts that did not reuse their store, or did not stand at
+	// their point, and do not have a harmless reason for it.
+	failures, findings, notes []string
 }
 
 type judge struct {
 	cases map[string]*tally
 	valid int
 	// unfit names the rounds that do not count; holes names results that are
-	// missing after a cut, behind which a loss could hide.
-	unfit, holes []string
+	// missing after a cut, behind which a loss could hide; findings are those of
+	// all cases.
+	unfit, holes, findings []string
 	// frames counts the synced streams per job, torn those with half a
 	// frame; volumes and tails do the same for volume jobs.
 	frames, torn   map[string]int
@@ -86,8 +89,12 @@ type judge struct {
 }
 
 // left is a volume that its own round does not open: how many acknowledgements
-// it had at its cut (-1: no log), and the last round that starts it.
-type left struct{ acked, opener int }
+// it had at its cut (-1: no log), and the last round that starts it. here says
+// that the round which wrote it is in the evidence.
+type left struct {
+	acked, opener int
+	here          bool
+}
 
 // leftKey names a left volume and its opener's: a run never reuses a directory.
 func leftKey(e RoundEvidence, job Job) string { return e.Round.Run + " " + job.Dir }
@@ -103,6 +110,9 @@ func findLeft(rounds []RoundEvidence) map[string]*left {
 	}
 	for _, e := range rounds {
 		for _, job := range e.Round.Jobs {
+			if job.Left {
+				of(leftKey(e, job)).here = true
+			}
 			if job.Left && e.Acks != nil {
 				of(leftKey(e, job)).acked = e.Acks.Count[job.Name]
 			}
@@ -123,6 +133,7 @@ func JudgeCuts(rounds []RoundEvidence, o Options) []Verdict {
 	j := &judge{cases: map[string]*tally{}, frames: map[string]int{}, torn: map[string]int{}, left: findLeft(rounds)}
 	cut := 0
 	for _, e := range rounds {
+		j.absent(e)
 		j.refusals(e)
 		if e.uncut() {
 			j.withoutCut(e)
@@ -132,8 +143,8 @@ func JudgeCuts(rounds []RoundEvidence, o Options) []Verdict {
 		j.round(e)
 	}
 	var out []Verdict
-	all := Verdict{Name: "all", Verdict: Pass, Why: slices.Concat(j.unfit, j.holes)}
-	if j.valid < needRounds || len(j.holes) > 0 {
+	all := Verdict{Name: "all", Verdict: Pass, Why: slices.Concat(j.findings, j.unfit, j.holes)}
+	if j.valid < needRounds || len(j.holes)+len(j.findings) > 0 {
 		all.Verdict = Inconclusive
 	}
 	all.Why = append(all.Why, fmt.Sprintf("%d of %d rounds count, %d needed", j.valid, cut, needRounds))
@@ -159,16 +170,51 @@ func (j *judge) of(name string) *tally {
 	return t
 }
 
-// refusals adds the starts that were refused under the recorder. It holds for a
-// round without a cut as well: its start job opened what the round before had
-// cut. The next start may open the volume all the same: this one did not.
-func (j *judge) refusals(e RoundEvidence) {
+// absent names evidence of the run that must have been there: the round that wrote
+// what this one starts, and this one's log, without which nobody knows whether its
+// start was refused. A later round that is not there leaves a left volume without
+// its opener (round).
+func (j *judge) absent(e RoundEvidence) {
+	if e.Acks == nil {
+		j.holes = append(j.holes, fmt.Sprintf("round %d has no acks.json", e.Round.Number))
+	}
 	for _, job := range e.Round.Jobs {
-		if m := e.missed(job); job.starts() && m.Error != "" && !m.Torn {
-			t := j.of(job.Case)
-			t.failures = append(t.failures, fmt.Sprintf("round %d %s: the start under the recorder was refused: %s", e.Round.Number, job.Name, m.Error))
+		if l := j.left[leftKey(e, job)]; job.Resume && (l == nil || !l.here) {
+			j.holes = append(j.holes, fmt.Sprintf("round %d %s: the round that wrote this volume is not in the evidence", e.Round.Number, job.Name))
 		}
 	}
+}
+
+// refusals adds the starts that were refused under the recorder, and those that
+// went through for no harmless reason. It holds for a round without a cut as well:
+// its start job opened what the round before had cut. The next start may open the
+// volume all the same: this one did not.
+func (j *judge) refusals(e RoundEvidence) {
+	for _, job := range e.Round.Jobs {
+		m, missed := e.missed(job)
+		switch {
+		case !job.starts() || !missed || m.Torn:
+		case m.Error != "":
+			t := j.of(job.Case)
+			t.failures = append(t.failures, fmt.Sprintf("round %d %s: the start under the recorder was refused: %s", e.Round.Number, job.Name, m.Error))
+		case !harmless(job, m.Why):
+			j.finding(e, job, m.Why)
+		}
+	}
+}
+
+// finding adds a start that did not reuse its store or passed its point for a
+// reason that is not known to be harmless. Nothing is lost, for the start built its
+// store again, but a fault may stand behind it, and a trimmed volume could not have
+// been built again: never a PASS.
+func (j *judge) finding(e RoundEvidence, job Job, why string) {
+	if why == "" {
+		why = "it went through and did not say why"
+	}
+	text := fmt.Sprintf("FINDING round %d %s: %s", e.Round.Number, job.Name, why)
+	j.findings = append(j.findings, text)
+	t := j.of(job.Case)
+	t.findings = append(t.findings, text)
 }
 
 // withoutCut names what a round has to say that ended before its cut. It lost
@@ -183,7 +229,7 @@ func (j *judge) withoutCut(e RoundEvidence) {
 		j.holes = append(j.holes, fmt.Sprintf("round %d %s: the round ended while it started, and nobody knows how that went", e.Round.Number, name))
 	}
 	for _, job := range e.Round.Jobs {
-		if m := e.missed(job); m.Torn {
+		if m, _ := e.missed(job); m.Torn {
 			// Not counted: the start that opens the volume later meets it too.
 			j.tailNotes = append(j.tailNotes, fmt.Sprintf("round %d %s, in a round without a cut: %s", e.Round.Number, job.Name, m.Error))
 		}
@@ -205,7 +251,7 @@ func (j *judge) round(e RoundEvidence) {
 		if job.starts() && e.Acks != nil {
 			t := j.of(job.Case)
 			t.starts++
-			if m, ok := e.Acks.Missed[job.Name]; ok && m.Error == "" {
+			if m, ok := e.missed(job); ok && m.Error == "" && m.Why != nothingToRedo {
 				t.passed++
 			}
 		}
@@ -292,24 +338,7 @@ func (j *judge) addVolume(e RoundEvidence, job Job, r Result, fit bool) {
 		t.failures = append(t.failures, text+": "+r.Error)
 		return
 	}
-	j.volumes++
-	if r.Outcome == OutcomeTorn {
-		j.tails++
-		j.tailNotes = append(j.tailNotes, fmt.Sprintf("%s: %s whole up to %d of %d bytes", at, r.Tail.File, r.Tail.At, r.Tail.Size))
-	} else if m := e.missed(job); m.Torn {
-		// Refused under the recorder, open afterwards: counted once.
-		j.tails++
-		j.tailNotes = append(j.tailNotes, at+": "+m.Error)
-	}
-	if r.Unverified > 0 {
-		t.notes = append(t.notes, fmt.Sprintf("%s: %d blocks accepted by the redo merge rule", at, r.Unverified))
-	}
-	if r.Fallback != "" {
-		t.notes = append(t.notes, fmt.Sprintf("%s: rebuilt, not reused: %s", at, r.Fallback))
-	}
-	if e.Acks != nil && !e.held(job) {
-		t.notes = append(t.notes, fmt.Sprintf("%s: never stood at %s %s", at, job.Point, e.missed(job).Error))
-	}
+	j.started(e, job, r)
 	// The last left volume was cut while it wrote, not in its start.
 	if !fit || job.Left || !e.held(job) || !job.Resume && want < job.MinAcks {
 		return
@@ -326,6 +355,33 @@ func (j *judge) addVolume(e RoundEvidence, job Job, r Result, fit bool) {
 	}
 }
 
+// started notes how the first start after a cut went that lost nothing.
+func (j *judge) started(e RoundEvidence, job Job, r Result) {
+	t := j.of(job.Case)
+	at := fmt.Sprintf("round %d %s", e.Round.Number, job.Name)
+	j.volumes++
+	m, _ := e.missed(job)
+	if r.Outcome == OutcomeTorn {
+		j.tails++
+		j.tailNotes = append(j.tailNotes, fmt.Sprintf("%s: %s whole up to %d of %d bytes", at, r.Tail.File, r.Tail.At, r.Tail.Size))
+	} else if m.Torn {
+		// Refused under the recorder, open afterwards: counted once.
+		j.tails++
+		j.tailNotes = append(j.tailNotes, at+": "+m.Error)
+	}
+	if r.Unverified > 0 {
+		t.notes = append(t.notes, fmt.Sprintf("%s: %d blocks accepted by the redo merge rule", at, r.Unverified))
+	}
+	if harmless(job, r.Fallback) {
+		t.notes = append(t.notes, fmt.Sprintf("%s: rebuilt, not reused: %s", at, r.Fallback))
+	} else if r.Fallback != "" {
+		j.finding(e, job, "the start after the cut rebuilt: "+r.Fallback)
+	}
+	if e.Acks != nil && !e.held(job) {
+		t.notes = append(t.notes, fmt.Sprintf("%s: never stood at %s: %s%s", at, job.Point, m.Error, m.Why))
+	}
+}
+
 // held reports whether the job stood at its point when the cut was asked for;
 // a job without a point always counts as held.
 func (e RoundEvidence) held(job Job) bool {
@@ -339,12 +395,14 @@ func (e RoundEvidence) held(job Job) bool {
 	return ok
 }
 
-// missed is what the writer said about a job that ended before its point.
-func (e RoundEvidence) missed(job Job) Miss {
+// missed is what the writer said about a job that ended before its point, if it
+// did.
+func (e RoundEvidence) missed(job Job) (Miss, bool) {
 	if e.Acks == nil {
-		return Miss{}
+		return Miss{}, false
 	}
-	return e.Acks.Missed[job.Name]
+	m, ok := e.Acks.Missed[job.Name]
+	return m, ok
 }
 
 func (j *judge) addFrames(e RoundEvidence, job Job, r Result, fit bool) {
@@ -390,13 +448,13 @@ func (j *judge) addFrames(e RoundEvidence, job Job, r Result, fit bool) {
 
 func (j *judge) verdict(n need) Verdict {
 	t := j.of(n.name)
-	v := Verdict{Name: n.name, Verdict: Pass, Why: slices.Concat(t.failures, t.notes)}
+	v := Verdict{Name: n.name, Verdict: Pass, Why: slices.Concat(t.failures, t.findings, t.notes)}
 	lack := func(format string, args ...any) {
 		v.Verdict = Inconclusive
 		v.Why = append(v.Why, fmt.Sprintf(format, args...))
 	}
 	v.Why = append(v.Why, fmt.Sprintf("%d samples, %d needed", t.samples, n.samples))
-	if t.samples < n.samples {
+	if t.samples < n.samples || len(t.findings) > 0 {
 		v.Verdict = Inconclusive
 	}
 	for _, p := range n.points {
