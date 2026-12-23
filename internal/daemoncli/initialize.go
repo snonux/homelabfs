@@ -160,7 +160,7 @@ func unfinishedVolume(c Config, cause error) error {
 		return fmt.Errorf("%s is unfinished or missing: %w; %s, so %s", name, cause, doubt, initleft.Keep)
 	}
 	return fmt.Errorf("%s is unfinished or missing: %w; the directory holds only what an interrupted volume-init leaves, no data: "+
-		"if no volume-init runs now, remove the directory %s and run volume-init again", name, cause, c.VolumeDir)
+		"if nothing is to be mounted here and no volume-init runs now, remove the directory %s and run volume-init again", name, cause, c.VolumeDir)
 }
 
 func createPrivate(name string) error {
