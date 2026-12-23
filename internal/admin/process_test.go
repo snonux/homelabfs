@@ -24,4 +24,10 @@ func TestCallProcessRefusesSameUIDWrongProcessBeforeStatus(t *testing.T) {
 	if reads.Load() != 1 {
 		t.Fatal("expected process request did not complete")
 	}
+	if pid, err := ServerPID(t.Context(), c.SocketPath); err != nil || pid != os.Getpid() || reads.Load() != 1 {
+		t.Fatal("server PID", pid, err)
+	}
+	if _, err := ServerPID(t.Context(), c.SocketPath+"-none"); err == nil {
+		t.Fatal("a PID without a server")
+	}
 }
