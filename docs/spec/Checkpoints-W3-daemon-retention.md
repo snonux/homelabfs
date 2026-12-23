@@ -354,4 +354,5 @@ the remnant's seal counted before a roll, and `Sender.derive` split in two
     "Own-stream evidence" keeps them all. Quiet streams' checkpoints are done
     (W3 cleanup).
 11. **Required before retention is turned on (task hc5):** N9, N10 and N12 of
-    [W3 cleanup](Checkpoints-W3-cleanup.md).
+    [W3 cleanup](Checkpoints-W3-cleanup.md). Beside the snapshot barrier also
+    room for the end of a set ("Not done" 9 there).

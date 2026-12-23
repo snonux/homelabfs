@@ -569,3 +569,17 @@ the names of the copies it found.
    needs a final state for a denied operation, the reply routed from the carrier
    (`Observe` drops it today) and bound to its session, and a rule for `BUSY`,
    after which A may still grant a repeated request.
+9. **The snapshot barrier's records hold no room for the end of their set**
+   (bb5, kinds 24 to 26). They are new work, so a stream can take `REQUESTED` and
+   then refuse `CUT`, a hold-ack or the end
+   (`TestSnapshotRecordsInAFullStream`). Nothing is written then, but admission
+   is usually closed by that time and stays closed. No trim helps if the lease
+   holder takes the pins from `snapshotServe.Pins`, as bb5 asks: on A that fails
+   after a refused `CUT`, and after every install until the service has written
+   the missing end. So the end waits for a trim and the trim for the end, until a
+   new epoch begins a new stream. This follows from reading the daemon's code; no
+   lease holder exists there yet. **Required before retention runs beside the
+   barrier**, one of: `REQUESTED` counts the room of all later records of its
+   set, as a grant does; or the lease holder can learn the pins from the book
+   while the service is not open. A trim itself loses no record that had an
+   effect: the book has each of them before B gets it.
