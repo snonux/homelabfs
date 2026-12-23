@@ -58,7 +58,7 @@ type nodeRig struct {
 	config nodeConfig
 	host   *fakehost.Host
 	guest  *guest
-	filter func(context.Context) error
+	filter func(netip.Addr) func(context.Context) error
 	every  time.Duration
 	ends   time.Time
 	log    logBuffer
@@ -69,10 +69,14 @@ func newNodeRig(t *testing.T) *nodeRig {
 	state := t.TempDir()
 	must(t, os.Chmod(state, 0o700))
 	addr := netip.MustParseAddrPort("10.9.0.1:7443")
-	r := &nodeRig{guest: &guest{Guest: fakehost.NewGuest()}, filter: guestFilter(addr.Addr()), every: time.Hour, ends: time.Now().Add(1000 * time.Hour),
+	r := &nodeRig{guest: &guest{Guest: fakehost.NewGuest()}, filter: guestFilter, every: time.Hour, ends: time.Now().Add(1000 * time.Hour),
 		host: fakehost.New(t, fakehost.Claims(t, fakehost.ID(10)), "worker-a", 2, addr.Addr())}
 	r.config = nodeConfig{socket: filepath.Join(t.TempDir(), "s"), cluster: parseID(t, cluster), worker: "worker-a", host: addr, state: state, kubelet: t.TempDir()}
 	return r
+}
+
+func noFilter(netip.Addr) func(context.Context) error {
+	return func(context.Context) error { return nil }
 }
 
 // start runs the node service until stop is called, and waits until it answers.
@@ -146,7 +150,7 @@ func TestNodeRefusesByDefault(t *testing.T) {
 
 func TestNodeService(t *testing.T) {
 	r := newNodeRig(t)
-	r.filter = func(context.Context) error { return nil }
+	r.filter = noFilter
 	node, stop := r.start(t)
 	if st, err := os.Lstat(r.config.socket); err != nil || st.Mode() != os.ModeSocket|0o600 {
 		t.Fatal(st, err)

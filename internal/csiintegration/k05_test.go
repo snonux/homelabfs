@@ -154,6 +154,7 @@ func TestK05UnevenReadiness(t *testing.T) {
 	must(t, save(filepath.Join(b.target("pod-1"), "data"), "b\n"))
 	a.wantSame(ready)
 	l.wantFile(filepath.Join(a.target("pod-1"), "data"), "a\n")
+	l.wantFile(filepath.Join(b.target("pod-1"), "data"), "b\n")
 	l.step("b became ready: both volumes are published, a is still the same")
 	b.down("pod-1")
 	a.down("pod-1")

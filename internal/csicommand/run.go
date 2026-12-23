@@ -102,7 +102,7 @@ func runNode(ctx context.Context, args []string, log *slog.Logger) error {
 	if os.Geteuid() != 0 {
 		return errors.New("the node service must be root")
 	}
-	host, ends, err := openHosts(c)
+	host, ends, err := openHosts(c, csihostapi.NewClient)
 	if err != nil {
 		return err
 	}
@@ -110,20 +110,22 @@ func runNode(ctx context.Context, args []string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	return serveNode(ctx, c, nodeParts{host: host, boot: boot, filter: guestFilter(c.address()), open: openMounts, every: metricsEvery, ends: ends}, log)
+	return serveNode(ctx, c, nodeParts{host: host, boot: boot, filter: guestFilter, open: openMounts, every: metricsEvery, ends: ends}, log)
 }
+
+type newClient func(csihostapi.ClientConfig) (*csihostapi.Client, error)
 
 // openHosts makes the client of each API with that one's own credentials, and says
 // when those end, by volume. A single API has no volume's name.
-func openHosts(c nodeConfig) (csidriver.Host, map[string]time.Time, error) {
+func openHosts(c nodeConfig, client newClient) (csidriver.Host, map[string]time.Time, error) {
 	if len(c.apis) == 0 {
-		host, end, err := openHost(c, c.host, c.credentials)
+		host, end, err := openHost(c, client, c.host, c.credentials)
 		return host, map[string]time.Time{"": end}, err
 	}
 	by, ends := map[csirecord.ID]csidriver.Host{}, map[string]time.Time{}
 	for _, x := range c.apis {
 		name := x.volume.String()
-		host, end, err := openHost(c, x.addr, filepath.Join(c.credentials, name))
+		host, end, err := openHost(c, client, x.addr, filepath.Join(c.credentials, name))
 		if err != nil {
 			return nil, nil, fmt.Errorf("the host API of volume %s: %w", name, err)
 		}
@@ -134,11 +136,11 @@ func openHosts(c nodeConfig) (csidriver.Host, map[string]time.Time, error) {
 }
 
 // openHost checks that the certificate is this worker's, and connects to nothing.
-func openHost(c nodeConfig, addr netip.AddrPort, credentials string) (*csihostapi.Client, time.Time, error) {
+func openHost(c nodeConfig, client newClient, addr netip.AddrPort, credentials string) (*csihostapi.Client, time.Time, error) {
 	cert, ca, err := loadCredentials(credentials)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	host, err := csihostapi.NewClient(csihostapi.ClientConfig{Cluster: c.cluster, Worker: c.worker, Host: addr, Certificate: cert, ServerCA: ca})
+	host, err := client(csihostapi.ClientConfig{Cluster: c.cluster, Worker: c.worker, Host: addr, Certificate: cert, ServerCA: ca})
 	return host, firstEnd(cert.Leaf, ca), err
 }

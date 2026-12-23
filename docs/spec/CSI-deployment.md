@@ -135,7 +135,7 @@ round, fails.
 
 - **Images** are named by digest, never by tag.
 - **`node`** gets its flags from `node-launch`, not from a manifest. `CLUSTER`,
-  `WORKER` and `HOST_API` come from `nodes.json`. The address of `--host-api` is also the
+  `WORKER` and `HOST_API` come from `nodes.json`. The host's address there is also the
   only NFS server that it mounts from. The API's port is open. The client accepts
   private addresses only, so the example's `192.0.2.10` is refused.
 - **`/etc/homelabfs-csi`** on the guest has `node.crt`, `node.key` and
@@ -183,7 +183,7 @@ entry then has `host_apis` in place of `host_api`, one line for each volume:
 
 `node-launch` hands them on as `--host-apis=UUID-1=ADDRESS:PORT-1,UUID-2=ADDRESS:PORT-2` in place of
 `--host-api`. Both commands refuse an entry with neither or both, a volume or an API that is there
-twice, and APIs at two addresses.
+twice, more than 16 APIs, and APIs at two addresses.
 
 - **One address.** A guest has one colocated host. The mount library mounts from one server, and the
   filter rules below let the guest reach one `HOST`. A second address would need both changed.
@@ -191,9 +191,11 @@ twice, and APIs at two addresses.
   with the three files and the rules above. A file in `--credentials` itself is not used: one that is
   missing stops the start. `node.crt` is the same worker's everywhere. All APIs have the same address,
   so a certificate does not tell one from another; give each daemon its own CA if it should.
-- **The end of the credentials** is logged for each volume. The metric has the first one.
+- **The end of the credentials** is logged for each volume. The metric has the first one;
+  only the log says whose directory to renew.
 - **State.** The directory stays the same, also from one API to several. End a volume's stage before
-  you take it out of the list: afterwards the driver keeps its mount and refuses its unstage.
+  you take it out of the list: afterwards the driver keeps its mount and refuses its unpublish and
+  unstage, and warns of it at the start. Put the entry back and start the driver again: both then finish.
 
 ## The guest's filter rules
 
@@ -201,7 +203,7 @@ They follow the reviewed ones of NFS7; the chain `post` is from the security rev
 `sb5`. The administrator would load them; `node` only
 [compares](CSI-driver.md#the-guest-filter-check). `INTERFACE` is the guest's one interface
 on the host-only network, `GUEST` its address there, `NETWORK` its IPv4 prefix, `HOST`
-the address of `--host-api`.
+the address of `--host-api`, or the one of all `--host-apis`.
 
 ```text guest-filter
 table inet homelabfs_csi {

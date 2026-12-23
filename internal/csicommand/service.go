@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sync"
@@ -39,7 +40,7 @@ type mounts interface {
 type nodeParts struct {
 	host   csidriver.Host
 	boot   csirecord.ID
-	filter func(context.Context) error
+	filter func(host netip.Addr) func(context.Context) error
 	open   func(nodemount.Config) (mounts, error)
 	every  time.Duration // between two metrics files
 	// ends of the credentials, by volume; "" is the one API's.
@@ -73,7 +74,7 @@ func serveNode(ctx context.Context, c nodeConfig, p nodeParts, log *slog.Logger)
 			err = errors.Join(err, m.Close())
 		}
 	}()
-	node, err := csidriver.NewNode(csidriver.NodeConfig{Worker: c.worker, Boot: p.boot, Host: p.host, Mounts: m, StateDir: intents, KubeletDir: c.kubelet, GuestFilter: p.filter, Log: log})
+	node, err := csidriver.NewNode(csidriver.NodeConfig{Worker: c.worker, Boot: p.boot, Host: p.host, Mounts: m, StateDir: intents, KubeletDir: c.kubelet, GuestFilter: p.filter(c.address()), Log: log})
 	if err != nil {
 		return err
 	}

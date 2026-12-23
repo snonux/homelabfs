@@ -4,12 +4,14 @@ package csicommand
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +22,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/csidriver"
 	"git.buetow.org/homelabfs/internal/csidriver/fakehost"
+	"git.buetow.org/homelabfs/internal/csihostapi"
 	"git.buetow.org/homelabfs/internal/csirecord"
 	"git.buetow.org/homelabfs/internal/nodemount"
 )
@@ -121,7 +124,15 @@ func TestSeveralHostAPIsRefused(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	_, err := parseNode(append(slices.Clone(good), "--host-apis="+a, "--host-api=10.9.0.1:7443"))
+	list := make([]string, maxAPIs+1)
+	for i := range list {
+		list[i] = fmt.Sprintf("%s=10.9.0.1:%d", fakehost.ID(byte(i)), 7443+i)
+	}
+	_, err := parseNode(append(slices.Clone(good), "--host-apis="+strings.Join(list[:maxAPIs], ",")))
+	must(t, err)
+	_, err = parseNode(append(slices.Clone(good), "--host-apis="+strings.Join(list, ",")))
+	wantError(t, err, "more than 16")
+	_, err = parseNode(append(slices.Clone(good), "--host-apis="+a, "--host-api=10.9.0.1:7443"))
 	wantError(t, err, "exactly one of")
 	_, err = parseNode(good)
 	wantError(t, err, "exactly one of")
@@ -135,13 +146,18 @@ func TestSeveralCredentials(t *testing.T) {
 	c := nodeConfig{cluster: parseID(t, cluster), worker: "worker-a", credentials: parent,
 		apis: []hostAPI{{parseID(t, volume), netip.MustParseAddrPort("10.9.0.1:7443")}, {parseID(t, volume2), netip.MustParseAddrPort("10.9.0.1:7444")}}}
 	must(t, os.Rename(credentials(t, first, nodeCertificate(t, "worker-a")), filepath.Join(parent, volume)))
-	_, _, err := openHosts(c)
+	at := map[string]string{} // by the ends of the client's certificate and CA, which differ
+	client := func(x csihostapi.ClientConfig) (*csihostapi.Client, error) {
+		at[x.Host.String()] = x.Certificate.Leaf.NotAfter.String()
+		return csihostapi.NewClient(x)
+	}
+	_, _, err := openHosts(c, client)
 	wantError(t, err, volume2)
 	wantError(t, err, "no such file")
 
 	other := filepath.Join(parent, volume2)
 	must(t, os.Rename(credentials(t, second, nodeCertificate(t, "worker-b")), other))
-	_, _, err = openHosts(c)
+	_, _, err = openHosts(c, client)
 	wantError(t, err, volume2)
 	wantError(t, err, "is not worker worker-a's")
 
@@ -149,14 +165,18 @@ func TestSeveralCredentials(t *testing.T) {
 	soon := nodeCertificate(t, "worker-a")
 	soon.NotAfter = time.Now().Add(time.Minute).Truncate(time.Second)
 	must(t, os.Rename(credentials(t, second, soon), other))
-	host, ends, err := openHosts(c)
+	clear(at)
+	host, ends, err := openHosts(c, client)
 	must(t, err)
+	if second := at["10.9.0.1:7444"]; len(at) != 2 || second != soon.NotAfter.String() || at["10.9.0.1:7443"] == second {
+		t.Fatal("not each client at its own API:", at)
+	}
 	if _, ok := host.(*csidriver.Hosts); !ok || len(ends) != 2 || !ends[volume2].Equal(soon.NotAfter) || !ends[volume].After(soon.NotAfter) || !firstOf(ends).Equal(soon.NotAfter) {
 		t.Fatalf("%T %v", host, ends)
 	}
 	// One API uses the files in the directory itself, and its client directly.
 	c.apis, c.host = nil, netip.MustParseAddrPort("10.9.0.1:7443")
-	host, ends, err = openHosts(c)
+	host, ends, err = openHosts(c, client)
 	must(t, err)
 	if _, ok := host.(*csidriver.Hosts); ok || len(ends) != 1 || ends[""].IsZero() {
 		t.Fatalf("%T %v", host, ends)
@@ -175,11 +195,13 @@ func TestSeveralService(t *testing.T) {
 	hosts, err := csidriver.NewHosts(map[csirecord.ID]csidriver.Host{one: a, two: b})
 	must(t, err)
 	ends := map[string]time.Time{one.String(): time.Now().Add(1000 * time.Hour), two.String(): time.Now().Add(time.Hour)}
-	var server netip.Addr
+	var server, filtered netip.Addr
+	r.config.metrics = t.TempDir()
+	filter := func(host netip.Addr) func(context.Context) error { filtered = host; return noFilter(host) }
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		done <- serveNode(ctx, r.config, nodeParts{host: hosts, boot: fakehost.ID(20), filter: func(context.Context) error { return nil }, every: time.Hour, ends: ends,
+		done <- serveNode(ctx, r.config, nodeParts{host: hosts, boot: fakehost.ID(20), filter: filter, every: time.Hour, ends: ends,
 			open: func(c nodemount.Config) (mounts, error) { server = c.Server; return r.guest, nil }}, slog.New(slog.NewTextHandler(&r.log, nil)))
 	}()
 	node := csi.NewNodeClient(dial(t, r.config.socket))
@@ -198,8 +220,23 @@ func TestSeveralService(t *testing.T) {
 	}
 	cancel()
 	must(t, <-done)
-	if server != addr.Addr() {
-		t.Fatal("mounts from", server)
+	if server != addr.Addr() || filtered != addr.Addr() {
+		t.Fatal("mounts from", server, "and the filter for", filtered)
+	}
+	if list := addr.String() + "," + r.config.apis[1].addr.String(); !strings.Contains(r.log.String(), "host="+list) {
+		t.Errorf("the start does not name the APIs %s", list)
+	}
+	files, err := filepath.Glob(filepath.Join(r.config.metrics, "*.prom"))
+	must(t, err)
+	if len(files) != 1 {
+		t.Fatal("metrics:", files)
+	}
+	raw, err := os.ReadFile(files[0])
+	must(t, err)
+	_, value, _ := strings.Cut(string(raw), "\nhomelabfs_csi_credentials_expiry_timestamp_seconds ")
+	value, _, _ = strings.Cut(value, "\n")
+	if got, err := strconv.ParseFloat(value, 64); err != nil || int64(got) != ends[two.String()].Unix() {
+		t.Errorf("the metric has %q, not the first end", value)
 	}
 	warned := false
 	for line := range strings.Lines(r.log.String()) {

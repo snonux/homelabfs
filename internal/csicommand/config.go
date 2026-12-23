@@ -22,7 +22,10 @@ import (
 	"git.buetow.org/homelabfs/internal/csirecord"
 )
 
-const maxConfig = 64 << 10
+const (
+	maxConfig = 64 << 10
+	maxAPIs   = 16 // of one node: enough for a guest's volumes, and more is a mistake
+)
 
 var (
 	// workerName is the host API's rule. It also keeps systemd from finding a
@@ -75,6 +78,9 @@ func (n nodeEntry) host() (netip.Addr, error) {
 // serves one volume, so an API that two name is a mistake as well. All are at one
 // address: the guest has one host, which its filter rules and the mount library know.
 func checkAPIs(list []volumeAPI) (out []hostAPI, err error) {
+	if len(list) > maxAPIs {
+		return nil, fmt.Errorf("%d host APIs for one node are more than %d", len(list), maxAPIs)
+	}
 	for _, x := range list {
 		addr, err := parseHost(x.HostAPI)
 		if err != nil {
