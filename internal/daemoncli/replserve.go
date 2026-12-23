@@ -157,7 +157,7 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	if err != nil {
 		return nil, s.closeJournal(err)
 	}
-	s.snapshot, err = startSnapshotServe(ctx, c, s.node, opts, s.report)
+	s.snapshot, err = startSnapshotServe(ctx, c, s.node, s.journal, s.roles.Journal, opts, s.report, s.warn)
 	if err != nil {
 		return nil, s.closeJournal(errors.Join(err, s.node.Close()))
 	}

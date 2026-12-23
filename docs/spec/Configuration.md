@@ -144,7 +144,30 @@ are further keys allowed only with `all_origin:true` and read only by
 - `all_origin_snapshot_holder` (1-255 printable ASCII bytes, needs
   `all_origin_admin`): the hold tool's name; it turns the snapshot barrier on
   ([daemon wiring](Backup-policy.md#daemon-wiring-decisions-9b5)). Without a
-  checkpoint producer the daemon refuses every barrier request.
+  checkpoint producer the daemon refuses every barrier request. **Set it on
+  every node**: with it, A admits work only once B has exchanged the snapshot
+  records ([bb5](Backup-policy.md#records-in-as-stream-and-on-b-bb5)). A B
+  without the key, or of a version without bb5, closes the session on A's first
+  ask, and A admits nothing.
+  - *Turning it on.* First bring every node to a version with bb5. Then set the
+    key and restart all nodes together, or one by one with the sequencer A
+    last. If A moves to a node with the key while its B has none, nothing is
+    admitted until B has it. With `all_origin_placement` in the same round this
+    order holds for both keys: **A restarts last**, although placement alone
+    would have A first.
+  - *A write to the stream fails.* A logs `a record may or may not be durable
+    in A's stream` and admits nothing more. Installing the same authority again
+    does not help: it takes a new epoch, that is a new authority.
+  - *The stream is full.* A logs `A's stream has no room for a record`. Nothing
+    was written. No barrier works until the next install, the same authority
+    included, and that needs room: a trim, or a new epoch.
+  - *B answers nothing useful.* A logs only that B did not store or returned no
+    item. The cause is in B's log, as `snapshot records, as the owner partner`,
+    once until the operation works again.
+  - *Turning it off.* The sequencer A first. No snapshot pins are held then.
+  - *No way back.* Once a node has written a record of kind 24 to 26 into its
+    stream, a version without these kinds cannot read that stream. That node
+    cannot go back to one, with or without the key.
 
 The NFS front-end keys (task `855`, NFS5) are off by default, read only by
 `nfs-serve` and refused together with `all_origin`; `serve` and `mount`
@@ -160,6 +183,8 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
 - `nfs_logical_bytes` (required): the volume budget, checked by
   `nfsbudget.New` (4-128 MiB in whole MiB).
 - `nfs_max_connections` (optional, 1-16, default 4).
+- `nfs_ready_timeout_ms` (optional, 1000-86400000, default 120000): how long
+  `nfs-supervise` waits for `nfs-serve` to become ready; nothing else uses it.
 - `nfs_csi` (absolute path, optional; needs the keys above): CSI publication,
   below.
 
@@ -167,14 +192,14 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
 second private JSON file (mode 0600). With it, `nfs-serve` serves the volume only
 while a [CSI stage](CSI.md) allows it, and serves the
 [host API](CSI-host-api.md); without it, it opens, writes and starts nothing new.
-All fields are required:
+All fields but `guest_vm` are required:
 
 - `format_version` (1), `cluster_id` (UUID), `worker` and `view` (DNS labels). The
   view is the read-write whole volume, the only kind served (D8).
 - `dir`: a directory of this daemon alone, outside `control_dir`, `volume_dir` and
   `mountpoint`. `nfs-csi-init --config FILE --disposable-validation` makes it, once,
   with an empty record file; it refuses an existing one. It holds `records/`,
-  the lock and `stop` (how the last server stopped).
+  the lock, `stop` (how the last server stopped) and `supervisor.lock`.
 - `api_port` (1024-65535, not 2049 and not `nfs_listen`'s), on `nfs_listen`'s address; `api_cert`,
   `api_key`, `api_client_ca` (one PEM certificate).
 - `etcd_endpoints`, `etcd_ca`, `etcd_cert`, `etcd_key`: the claim store, with a
@@ -182,11 +207,20 @@ All fields are required:
   keys must be the daemon's own files, without group or other access; certificates
   must belong to it or to root and be writable by nobody else. All must be regular
   files: a symbolic link is refused.
+- `guest_vm` (optional, FreeBSD on amd64 only): bhyve's name of the VM that is `worker`.
+  The daemon then [observes its process](CSI-records.md#the-guests-vm-process-xb5), so
+  that a guest reboot frees the old stage. It must run outside a jail and see root's
+  processes. **Refused at the start until task `cc5` is done**: the wrong VM's name would
+  free the stage of a guest that runs, and nothing proves the name.
 
 Missing or foreign records, bad files or a taken export port refuse the start. An
 unreachable etcd does not: a recorded stage answers `NFS3ERR_JUKEBOX` until its claim
 was checked. An API port that is taken is logged and retried. The ready line adds
-`csi_listen`, and `drill_hold` is false: SIGUSR2 is ignored.
+`csi_listen` and `csi_dir` (`device` and `inode` of `dir`, whose lock the daemon holds);
+`drill_hold` is false: SIGUSR2 is ignored. `nfs-supervise` runs this daemon and answers
+in its place when it is gone ([supervisor](CSI-supervisor.md)). The volume's claim must
+exist before its first stage: [`nfs-csi-claim`](CSI-records.md#provisioning-a-claim-yb5)
+makes it, once, through the running daemon.
 
 `metrics` (bool, off by default, with `all_origin` only together with
 `all_origin_admin`) serves the read-only `metrics` operation on the admin socket

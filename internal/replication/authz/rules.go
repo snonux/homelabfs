@@ -14,6 +14,7 @@ type view struct {
 	auth             *installed
 	session          binding
 	formation        bool // FormationVote admitted (AdmitFormationVotes)
+	snapshots        bool // SnapshotAsk and SnapshotAnswer admitted (AdmitSnapshotRecords)
 	placement        bool // placement exchange admitted (AdmitPlacementSummaries)
 	incoming         bool
 	sender, receiver record.Launch
@@ -83,7 +84,7 @@ func (a *Authorizer) snapshot(peer cluster.Identity, f transport.Frame, d transp
 	if b == nil || b.peer != p {
 		return view{}, fmt.Errorf("session not negotiated for this incarnation")
 	}
-	v := view{auth: a.auth, session: *b, sender: src, receiver: dst, formation: a.formation, placement: a.placement, incoming: d == transport.Incoming}
+	v := view{auth: a.auth, session: *b, sender: src, receiver: dst, formation: a.formation, snapshots: a.snapshots, placement: a.placement, incoming: d == transport.Incoming}
 	if b.ready {
 		v.senderRoles, v.receiverRoles = b.peerRoles, b.localRoles
 		if d == transport.Outgoing {
@@ -130,6 +131,10 @@ func (v view) control(f transport.Frame) error {
 		return v.need(Sequencer, Reader)
 	case record.FormationVote:
 		return v.formationVote(p)
+	case record.SnapshotAsk:
+		return v.snapshotPair(v.sender, v.receiver)
+	case record.SnapshotAnswer:
+		return v.snapshotPair(v.receiver, v.sender)
 	case record.PlacementSummary:
 		if !v.placement && !v.incoming {
 			return fmt.Errorf("placement summaries not admitted on this lifetime")
@@ -161,6 +166,20 @@ func (v view) formationVote(p record.FormationVote) error {
 		return nil
 	}
 	return fmt.Errorf("formation vote not between a member and the installed sequencer")
+}
+
+// snapshotPair admits the snapshot barrier's exchange (task bb5) only between
+// the installed A and B, on a READY session and with the gate configured.
+func (v view) snapshotPair(a, b record.Launch) error {
+	switch {
+	case !v.snapshots:
+		return fmt.Errorf("snapshot records not admitted on this lifetime")
+	case !v.session.ready:
+		return fmt.Errorf("session not READY")
+	case a != v.auth.authority.Sequencer || b != v.auth.authority.OwnerPartner:
+		return fmt.Errorf("snapshot records not between the installed sequencer and its owner partner")
+	}
+	return nil
 }
 
 // need requires READY and the declared sender/receiver roles. The sequencer

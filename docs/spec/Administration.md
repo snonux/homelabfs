@@ -117,8 +117,8 @@ guest's page cache) and the front end's counters (`open_connections`,
 `calls`, `jukebox_replies`, `dropped_replies`), and `leaked_references`
 (service references the front end failed to drop, task q55; added, no key
 changed). `status` is unchanged.
-Observation only: no field opens a gate, and no operation revokes or grants
-the authority. `metrics` (p15), also opt-in and Read level, may reply up to 1 MiB: [daemon wiring](Observability-daemon-wiring.md).
+Observation only: no field opens a gate or moves the authority. Under `nfs_csi` alone the
+Control operation [`csi-claim-provision`](CSI-records.md#provisioning-a-claim-yb5) exists too. `metrics` (p15), also opt-in and Read level, may reply up to 1 MiB: [daemon wiring](Observability-daemon-wiring.md).
 
 ## Replication-serve socket (155)
 
@@ -150,8 +150,8 @@ Each successfully reconstructed local volume has a separate socket at
 private mode 0700 directory owned by the effective daemon UID; the socket is mode
 0600 and owned by that UID. Ancestor symlinks are refused. Existing socket paths
 are preserved and refused, including stale sockets after a crash. Inspect a stale
-path and confirm no daemon owns it before an administrator removes it. No stale
-socket recovery or automatic deletion is implemented. Keep the absolute socket
+path and confirm no daemon owns it before an administrator removes it. The daemon never
+deletes one; only the [CSI supervisor](CSI-supervisor.md#the-stale-admin-socket) does. Keep the absolute socket
 path within the platform's Unix socket pathname limit (typically 104 bytes on
 FreeBSD and 108 bytes on Linux, including the terminating NUL).
 

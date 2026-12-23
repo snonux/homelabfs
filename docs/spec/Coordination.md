@@ -340,7 +340,7 @@ value layout.
 ## Publication claims (qa5)
 
 Status: implemented by task `qa5` in `internal/csirecord`
-(`claim.go`, `etcd.go`), 2026-12-22, for etcd and memory. No daemon calls it yet.
+(`claim.go`, `etcd.go`), 2026-12-22, for etcd and memory. Only a daemon with `nfs_csi` uses it.
 Decided under Paul's standing rule. [CSI](CSI.md#rwo-exclusivity-and-the-old-guest)
 says when a claim may move; this section fixes the key and its bytes.
 
@@ -372,7 +372,8 @@ hyphenated lowercase UUID strings. Fields in order:
 - **No expiry.** There is no lease, timestamp or takeover call. Only the holder's
   own code writes a held claim. An unreachable holder keeps it.
 - **A missing key is not a free claim.** Staging refuses it. `ProvisionClaim`
-  creates the free value once, as an admin step for each canary volume.
+  creates the free value once, as an [admin step](CSI-records.md#provisioning-a-claim-yb5)
+  for each canary volume.
 - **Never deleted.** Restoring an old etcd snapshot or recreating the namespace
   can bring back an old holder. That needs the controlled recovery procedure, as
   for every key here, with all publications stopped.

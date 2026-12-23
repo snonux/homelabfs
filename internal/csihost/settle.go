@@ -3,6 +3,7 @@ package csihost
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/csihostapi"
@@ -12,9 +13,13 @@ import (
 
 // Launches tells the runs of the guest's VM process apart, from the host's own
 // observation. A launch is named by what no other process can have, for example
-// host boot, process ID and start time. Both methods look now: a remembered
-// answer could end the stage of a guest that runs.
+// host boot, process ID and start time, in at most 256 printable ASCII characters. The
+// name outlives the daemon (Boots). Both methods look now: a remembered answer could
+// end the stage of a guest that runs.
 type Launches interface {
+	// Mine reports that launch is one of the VM that is observed now. Another VM's
+	// says nothing about this guest: a boot that is tied to it counts as unknown.
+	Mine(launch string) bool
 	// Current names the VM process that runs now. No running process is an error.
 	Current(ctx context.Context) (string, error)
 	// Ended reports that the host saw that process end. Any doubt is an error.
@@ -23,8 +28,20 @@ type Launches interface {
 
 var errLaunch = &csihostapi.Error{Code: csihostapi.CodeUnavailable, Reason: "guest-launch-unknown"}
 
+// warnUnproven is the number of unproven stages in the claim from which each further
+// end of a guest is logged as a warning: at csirecord.MaxUnproven this worker cannot
+// stage the volume any more, and nothing removes an entry.
+const warnUnproven = 96
+
 // maxBoots bounds the remembered guest boots; the caller can invent any number.
 const maxBoots = 64
+
+// launchOf is the launch that boot is tied to. After guest_vm was changed, a tie to
+// the VM named before does not count, exactly like a lost file.
+func (b *Backend) launchOf(boot csirecord.ID) (launch string, known bool) {
+	launch, known = b.c.Boots.known[boot]
+	return launch, known && b.c.Launches.Mine(launch)
+}
 
 // enterBoot ties the caller's boot to the VM process that runs now, before
 // anything is recorded for it. A call that waited while the VM restarted is tied
@@ -33,7 +50,7 @@ func (b *Backend) enterBoot(ctx context.Context, boot csirecord.ID) error {
 	if b.c.Launches == nil {
 		return nil
 	}
-	launch, known := b.boots[boot]
+	launch, known := b.launchOf(boot)
 	if known {
 		over, err := b.c.Launches.Ended(ctx, launch)
 		if err != nil {
@@ -48,16 +65,12 @@ func (b *Backend) enterBoot(ctx context.Context, boot csirecord.ID) error {
 	if err != nil {
 		return errors.Join(errLaunch, err)
 	}
-	stage, staged := b.current()
-	for old := range b.boots {
-		if len(b.boots) < maxBoots {
-			break
-		}
-		if !staged || old != stage.Boot {
-			delete(b.boots, old)
-		}
+	stage, _ := b.current()
+	// Durable before the stage is: after a restart the record of a boot that nobody
+	// knows would block for good.
+	if err := b.c.Boots.put(ctx, boot, launch, stage.Boot); err != nil {
+		return errors.Join(errLaunch, err)
 	}
-	b.boots[boot] = launch
 	return nil
 }
 
@@ -65,25 +78,47 @@ func (b *Backend) enterBoot(ctx context.Context, boot csirecord.ID) error {
 // reports that it has, whether or not the end is complete yet.
 func (b *Backend) endBoot(ctx context.Context) (over bool, err error) {
 	stage, ok := b.current()
-	launch, known := b.boots[stage.Boot]
-	if !ok || !known || b.c.Launches == nil {
+	if !ok {
 		return false, nil
 	}
-	if over, err = b.c.Launches.Ended(ctx, launch); err != nil {
-		return false, errors.Join(errLaunch, err)
-	}
-	if !over {
-		return false, nil
+	// An end that is recorded as "rebooted" is finished without another look: the host
+	// saw the process end before that was written, and the boot can be unknown by now.
+	// For "unmounted" only the look tells that the guest is gone.
+	if stage.End != csirecord.Rebooted {
+		if b.c.Launches == nil {
+			return false, nil
+		}
+		launch, known := b.launchOf(stage.Boot)
+		if !known {
+			return false, nil
+		}
+		if over, err = b.c.Launches.Ended(ctx, launch); err != nil {
+			return false, errors.Join(errLaunch, err)
+		}
+		if !over {
+			return false, nil
+		}
 	}
 	installed, _, _, _ := b.view()
 	ref := csirecord.StageRef{Volume: stage.Volume, View: stage.View, Boot: stage.Boot, Stage: stage.Generation}
-	err = b.c.Records.EndBoot(ctx, ref, installed, b.revoke)
+	err = b.c.Records.EndBoot(ctx, ref, installed, b.revokeAll)
 	if errors.Is(err, csirecord.ErrEnding) {
 		// The old boot's umount was proved and recorded: finish that instead.
-		err = b.c.Records.Unstage(ctx, ref, installed, b.revoke)
+		err = b.c.Records.Unstage(ctx, ref, installed, b.revokeAll)
 	}
 	b.ended()
+	if err == nil {
+		b.warnUnproven(ctx)
+	}
 	return true, err
+}
+
+// warnUnproven tells the operator in time that this worker loses the volume.
+func (b *Backend) warnUnproven(ctx context.Context) {
+	r, err := csirecord.ReadClaim(ctx, b.c.Claims, b.c.Volume)
+	if n := len(r.Claim.Unproven); err == nil && n >= warnUnproven {
+		b.c.Log.Warn("the claim collects stages without a proven end; at the limit no worker can stage this volume and no tool helps: move its data to a new volume before", "volume", b.c.Volume.String(), "unproven", n, "limit", csirecord.MaxUnproven)
+	}
 }
 
 // settle brings the export and the records together: after a start, after the
@@ -91,6 +126,10 @@ func (b *Backend) endBoot(ctx context.Context) (over bool, err error) {
 func (b *Backend) settle(ctx context.Context) error {
 	if _, adopted, _, _ := b.view(); adopted {
 		_, err := b.endBoot(ctx)
+		// The dead guest's own late Unstage can end the stage before its listener is back.
+		if _, staged := b.current(); err == nil && !staged && b.c.Authority.ListenerLost() {
+			return b.revokeAll(ctx)
+		}
 		return err
 	}
 	if err := b.readopt(ctx); err != nil {
@@ -129,10 +168,16 @@ func (b *Backend) readopt(ctx context.Context) error {
 	if _, staged := b.current(); !staged {
 		return nil
 	}
+	if b.gotIO() {
+		// Not even a claim that names the stage again brings it back: another worker
+		// may have written since. So the claim is not read (review 1 of yb5, B1, B2).
+		b.c.Gate.set(nfsfront.ClaimRefused)
+		return fmt.Errorf("%w: the stage got IO and is not served again by this daemon; a restart serves it if the claim names it: check every other host first", csirecord.ErrClaimMismatch)
+	}
 	installed, _, _, _ := b.view()
 	err := b.c.Records.Readopt(ctx, b.c.Volume, installed)
 	if err != nil {
-		state, _ := claimState(err)
+		state, _ := b.withheld(err)
 		b.c.Gate.set(state)
 	}
 	return err

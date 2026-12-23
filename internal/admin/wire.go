@@ -32,7 +32,30 @@ func CallProcess(ctx context.Context, path string, request Request, pid int) (Re
 	return callProcess(ctx, path, request, pid)
 }
 
+// ServerPID returns the kernel's PID of the process that listens on the socket. It
+// sends nothing, so a server that hangs is named too.
+func ServerPID(ctx context.Context, path string) (int, error) {
+	c, err := dialPrivate(ctx, path, 0)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = c.Close() }()
+	peer, err := credentials(c)
+	if err != nil {
+		return 0, err
+	}
+	if peer.PID == nil {
+		return 0, fmt.Errorf("the kernel names no PID for the admin server")
+	}
+	return int(*peer.PID), nil
+}
+
 func callProcess(ctx context.Context, path string, request Request, expectedPID int) (Response, error) {
+	return exchange(ctx, path, request, expectedPID)
+}
+
+// exchange sends one request of any type within the admin1.0 frame bound.
+func exchange(ctx context.Context, path string, request any, expectedPID int) (Response, error) {
 	var response Response
 	c, err := dialPrivate(ctx, path, expectedPID)
 	if err != nil {

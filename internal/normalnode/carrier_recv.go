@@ -193,6 +193,8 @@ func (s *SessionCarrier) control(ctx context.Context, l carrierLink, raw []byte)
 		return nil
 	case record.FormationVote:
 		return s.repl.formationVote(id, c)
+	case record.SnapshotAsk, record.SnapshotAnswer:
+		return s.repl.snapshotControl(ctx, s, l, c)
 	case record.PlacementSummary, record.PlacementAck:
 		if s.placement != nil {
 			s.placement(c, raw)
