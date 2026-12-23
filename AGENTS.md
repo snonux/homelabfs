@@ -64,6 +64,22 @@ core are worked on side by side; 9p, the custom kernel and zq3 are frozen; new
 wiring stays off by default; measure progress by the furthest NFS gate passed
 and by the parts that run in the real daemon.
 
+Tests: a quick set per change, the full suite per ten merges (Paul, 2026-12-23;
+details in `docs/Test-automation.md`, "Which tests run when"). It overrides
+older test instructions in tasks and prompts:
+- Every change brings small isolated tests that cover it. After a change and
+  before its merge run those and the quick set, at most 5 minutes together;
+  not the whole suite.
+  This includes storage-critical changes; those keep their independent review.
+- Review: the reviewer's own attacks; do not repeat the author's runs.
+- After every 10 merges: the full race suite once. Collect all failures, fix them
+  together, find the cause with `git bisect --first-parent`.
+  While it runs, go on with the next changes in separate branches; merges to
+  `main` wait for its result.
+- Before a lab window and at the end of the project: the full suite on exactly
+  that commit; it must pass.
+- Heavy runs do not belong on the laptop. No test is deleted or weakened.
+
 Documentation is read by progressive disclosure (Paul, 2026-12-17, tasks
 r55/s55):
 - Start from `README.md` and `docs/Index.md` and load only the parts a task
