@@ -42,6 +42,21 @@ over() {
 	zfs create -o recordsize="$3" -o mountpoint="$1/workspaces" "$2"
 }
 
+# flushes: whether the kernel sends flushes to the disk under the pool. Every disk
+# driver sets CANFLUSHCACHE only if the disk announces a write cache.
+flushes() {
+	for d in $(sysctl -n kern.disks); do
+		gpart list "$d" 2>/dev/null | grep -q "label: hfs-data0\$" || continue
+		flags=$(sysctl -n "kern.geom.disk.$d.flags" 2>&1) || true
+		case $flags in
+		*CANFLUSHCACHE*) echo "the disk of $POOL, $d, takes flushes: $flags" ;;
+		*) echo "the disk of $POOL, $d, takes NO flushes: $flags" ;;
+		esac
+		return 0
+	done
+	echo "the disk of $POOL was not found: whether it takes flushes is unknown"
+}
+
 setup() {
 	[ "$(zpool list -H -o health "$POOL")" = ONLINE ] || refuse "$POOL is not ONLINE"
 	! zfs list -H -o name "$SET" >/dev/null 2>&1 || refuse "$SET exists: a run is never reused"
@@ -54,6 +69,7 @@ setup() {
 	sysctl vfs.zfs.txg.timeout vfs.zfs.nocacheflush 2>&1 || true
 	zfs get -r -t filesystem recordsize,compression,sync,logbias,atime "$SET/vol" "$SET/frames"
 	zpool status "$POOL"
+	flushes
 }
 
 tool() {

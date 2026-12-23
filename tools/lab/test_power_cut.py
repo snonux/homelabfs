@@ -40,15 +40,35 @@ GUEST_SSH = r'''*172.31.253.11*)
 	*shutdown*) kill "$p" ;;
 	true) ;;
 	'cat >'*) f=${last#cat >}; f=$T/groot${f%% *}; sed "s#\"/pc-#\"$T/groot/pc-#" > "$f" ;;
-	'/bin/sh -s -- '*)
+	'/bin/sh -s -- '* | 'timeout '*' /bin/sh -s -- '*)
 		cat > "$T/gstdin.$$"
+		# $T/too-slow: the actions that the guest's own timeout ends.
+		a=${last#*/bin/sh -s -- }; a=${a%% *}
+		! grep -qx "$a" "$T/too-slow" 2>/dev/null || { echo "$last" >> "$T/cut-short"; exit 124; }
 		sed -i -e "s#^P=\$#P=$T/groot#" -e 's#^PATH=/sbin.*#:#' "$T/gstdin.$$"
 		case "$last" in *'-- tool '*) ;; *) sed -i "s#^	TOOL=.*#	TOOL=$T/tool#" "$T/gstdin.$$" ;; esac
-		eval "g sh -s -- ${last#/bin/sh -s -- }" < "$T/gstdin.$$" ;;
+		eval "g sh -s -- ${last#*/bin/sh -s -- }" < "$T/gstdin.$$" ;;
 	*'hfs-powercut write '*) echo $$ > "$T/writer"; exec "$T/tool" write -round "$T/groot${last##* }" ;;
-	*'hfs-powercut appends '*) echo 200 ;;
+	*'hfs-powercut appends '*) echo "$last" >> "$T/appends"; if [ -e "$T/appends-as" ]; then . "$T/appends-as"; else echo 200; fi ;;
 	*) echo "unexpected guest call $last" >&2; exit 99 ;;
 	esac ;;
+'''
+
+CONF = '''loader="bhyveload"
+cpu="2"
+memory="2G"
+disk0_type="nvme"
+disk0_name="disk0.img"
+disk1_type="%s"
+disk1_name="disk1.img"
+uuid="11111111-2222-3333-4444-555555555555"
+'''
+
+# sysrc FILE KEY=VALUE as FreeBSD's: it replaces the line in place.
+SYSRC = r'''#!/bin/sh
+case "$*" in *=*) ;; *) exec "$T/f3real/sysrc" "$@" ;; esac
+echo "sysrc $*" >> "$T/sysrc"
+sed -i "s#^${3%%=*}=.*#${3%%=*}=\"${3#*=}\"#" "$2"
 '''
 
 TOOL = r'''#!/bin/sh
@@ -59,6 +79,14 @@ fill-verify) echo '{"name": "v", "acked": 300, "failed": "IO", "full": true, "si
  "result": {"job": "v", "outcome": "ok", "logged": 300, "at": 300, "reused": false}}' ;;
 j0 | bench) echo '{}' ;;
 *) exec "$T/real-tool" "$@" ;;
+esac
+'''
+
+GUEST_SYSCTL = r'''#!/bin/sh
+case $2 in
+kern.disks) echo nda0 vtbd0 ;;
+kern.geom.disk.nda0.flags) echo '34<CANDELETE,UNMAPPEDBIO,DIRECTCOMPLETION>' ;;
+kern.geom.disk.vtbd0.flags) echo '3c<CANDELETE,CANFLUSHCACHE,UNMAPPEDBIO,DIRECTCOMPLETION>' ;;
 esac
 '''
 
@@ -104,7 +132,9 @@ class Lab(fence.Lab):
         ssh = fence.SSH.replace('''*172.31.253.11*) case "$*" in *shutdown*) kill "$(cat "$T/pid-hfs-test0")" ;; esac ;;\n''', GUEST_SSH)
         self.assertIn('gstdin', ssh)
         write(t / 'bin/ssh', ssh)
-        for name in ('vm', 'procstat', 'zfs'):
+        self.conf = t / 'root/zroot/bhyve/homelabfs-lab/hfs-test0/hfs-test0.conf'
+        write(self.conf, CONF % 'virtio-blk', 0o644)
+        for name in ('vm', 'procstat', 'zfs', 'sysrc'):
             (t / 'f3real').mkdir(exist_ok=True)
             (t / 'f3real' / name).symlink_to('../f3/.f3')
             (t / 'f3' / name).unlink()
@@ -119,13 +149,16 @@ for f in "$T"/groot/pc-*/frames/r*-control/stream-0; do truncate -s 40960 "$f"; 
 echo " $2 bhyve 17 v r rw------- 1 0 - /zroot/bhyve/homelabfs-lab/hfs-test0/disk1.img"
 ''')
         write(t / 'f3/zfs', '#!/bin/sh\ncase "$*" in *available*) cat "$T/f3-free" 2>/dev/null || echo 99999999999 ;; *sync*) echo standard ;; *) echo zroot/x ;; esac\n')
+        write(t / 'f3/sysrc', SYSRC)
+        write(t / 'f3/bhyve', '#!/bin/sh\n[ "$*" = "-s help" ] || exit 4\nprintf "%s\\n" ahci-hd nvme virtio-blk virtio-net\n')
         write(t / 'f3/ktrace', '#!/bin/sh\necho "ktrace $*" >> "$T/ktrace"\n[ "$3" != -f ] || : > "$4"\n')
         write(t / 'f3/kdump', '''#!/bin/sh
 echo ' 1 vcpu CALL  ioctl(0x3,0xc0,0x11)'
 n=$(grep -c -- '-f' "$T/ktrace"); [ "$n" = 1 ] && n=205 || n=2
 seq "$n" | sed 's/.*/ 1 blk CALL  fsync(0x11)/'
 ''')
-        for name, text in (('zfs', ZFS), ('zpool', '#!/bin/sh\n[ "$1" != list ] || echo ONLINE\n'), ('sysctl', '#!/bin/sh\n'),
+        for name, text in (('zfs', ZFS), ('zpool', '#!/bin/sh\n[ "$1" != list ] || echo ONLINE\n'), ('sysctl', GUEST_SYSCTL),
+                           ('gpart', '#!/bin/sh\n[ "$2" != "$(cat "$T/data-disk" 2>/dev/null || echo vtbd0)" ] || echo "   label: hfs-data0"\n'),
                            ('sha256', '#!/bin/sh\nsha256sum "$2" | cut -d" " -f1\n'),
                            ('iostat', '#!/bin/sh\necho x >> "$T/io"; echo "device r/i w/i kr/i kw/i"; echo "nda1 1 1 1 $(wc -l < "$T/io")"\n')):
             write(t / 'guest' / name, text)
@@ -135,6 +168,7 @@ seq "$n" | sed 's/.*/ 1 blk CALL  fsync(0x11)/'
         (t / 'real-tool').symlink_to(BUILT / 'tool')
         write(t / 'freebsd', '\x7fELF\x02\x01\x01\x09 fake')
         self.env['HFS_NFS7_MEM_WAIT'] = '5'
+        self.env['HFS_POWERCUT_TRACE'] = '6'
 
     def drive(self, action, *args, run=RUN, evidence='e'):
         return subprocess.run([str(WINDOW), action, '--run', run, '--evidence', str(self.t / evidence), *args],
@@ -179,6 +213,7 @@ class Scripts(Lab):
         self.assertIn('FD 17', out)
         self.assertEqual(out.count('fsync(0x11)'), 205)
         self.assertIn('CALLS 206', out)
+        self.assertEqual(sorted(l for l in out.splitlines() if l.startswith('COUNT')), ['COUNT fsync 205', 'COUNT ioctl 1'])
         self.assertIn('ktrace -c -p ' + pid, self.read('ktrace'))
 
     def test_host_facts(self):
@@ -190,6 +225,68 @@ class Scripts(Lab):
         self.ok(self.host('space', '15'))
         self.assertIn('BAD', self.ok(self.host('space', '21'), 1))
         self.assertIn('REFUSED', self.ok(self.host('space', '0'), 2))
+
+    def test_facts_want_a_disk_that_takes_flushes(self):
+        self.assertIn('OK disk1_type virtio-blk', self.ok(self.host('facts')))
+        for kind in ('nvme', 'virtio-scsi', ''):
+            write(self.conf, CONF % kind, 0o644)
+            self.assertIn("BAD disk1_type '%s': bhyve announces no write cache" % kind, self.ok(self.host('facts'), 1))
+
+    def test_disktype_changes_one_line_and_back(self):
+        others = [self.t / 'root/zroot/bhyve' / p for p in ('rocky/rocky.conf', 'homelabfs-lab/hfs-test1/hfs-test1.conf')]
+        for p in others:
+            write(p, CONF % 'nvme')
+        write(self.conf, CONF % 'nvme', 0o644)
+        out = self.ok(self.host('disktype', 'nvme', 'virtio-blk'))
+        self.assertIn('hfs-test0.conf disk1_type=virtio-blk', out)
+        self.assertEqual((self.conf.read_text(), self.read('sysrc')), (CONF % 'nvme', ''))
+        out = self.ok(self.host('disktype', 'nvme', 'virtio-blk', 'apply'))
+        self.assertIn('every other line is as before', out)
+        self.assertEqual(self.conf.read_text(), CONF % 'virtio-blk')
+        self.assertIn('nothing to do', self.ok(self.host('disktype', 'nvme', 'virtio-blk', 'apply')))
+        self.ok(self.host('disktype', 'virtio-blk', 'nvme', 'apply'))
+        self.assertEqual(self.conf.read_text(), CONF % 'nvme')
+        self.assertEqual({p.read_text() for p in others}, {CONF % 'nvme'})
+        self.assertEqual(list((self.t / 'root/var/tmp').iterdir()), [])
+        self.assertEqual((self.calls(), self.read('sysrc').count('sysrc')), ([], 2))
+
+    def test_disktype_refuses(self):
+        def refused(text, *args):
+            before = self.conf.read_text()
+            self.assertIn(text, self.ok(self.host('disktype', *args), 2))
+            self.assertEqual((self.conf.read_text(), self.read('sysrc')), (before, ''))
+        there = ('nvme', 'virtio-blk', 'apply')
+        for args in (('nvme', 'virtio-blk', 'aply'), ('nvme', 'nvme', 'apply'), ('nvme', 'ahci-hd', 'apply'), ('nvme',), ('hfs-test1', 'nvme', 'apply')):
+            refused('REFUSED', *args)
+        for text in (CONF % 'ahci-hd', CONF % 'nvme' + 'disk1_type="nvme"\n', (CONF % 'nvme').replace('="nvme"', '="nvme" # x'), (CONF % 'nvme').replace('disk1.img', 'x.img')):
+            write(self.conf, text, 0o644)
+            refused('REFUSED', *there)
+        write(self.conf, CONF % 'nvme', 0o644)
+        write(self.t / 'f3/bhyve', '#!/bin/sh\necho nvme\n')
+        refused('no device virtio-blk', *there)
+        write(self.t / 'extra-ps', "77 sh -s -- 'start-guest0'")
+        refused("start-guest0'", *there)
+        (self.t / 'extra-ps').unlink()
+        self.vm('start', 'hfs-test0')
+        refused('not Stopped', *there)
+        self.vm('stop', 'hfs-test0')
+        real = self.conf.with_name('elsewhere')
+        self.conf.rename(real)
+        self.conf.symlink_to(real)
+        refused('no file of root', *there)
+
+    def test_disktype_puts_back_what_changed_too_much(self):
+        write(self.conf, CONF % 'nvme', 0o644)
+        for more in ('sed -i "s/cpu=.*/cpu=4/" "$2"\n', 'echo >> "$2"\n', 'exit 1\n'):
+            write(self.t / 'f3/sysrc', SYSRC + more)
+            self.assertIn('the old content is back', self.ok(self.host('disktype', 'nvme', 'virtio-blk', 'apply'), 1))
+            self.assertEqual(self.conf.read_text(), CONF % 'nvme')
+
+    def test_the_guest_says_whether_its_disk_takes_flushes(self):
+        self.vm('start', 'hfs-test0')
+        for i, (disk, want) in enumerate((('vtbd0', 'vtbd0, takes flushes'), ('nda0', 'nda0, takes NO flushes'), ('none', 'is unknown'))):
+            write(self.t / 'data-disk', disk)
+            self.assertIn(want, self.ok(self.guest('setup', RUN[:-1] + str(i + 1))))
 
     def test_guest_uses_only_its_own_new_dataset(self):
         self.vm('start', 'hfs-test0')
@@ -280,6 +377,95 @@ class Window(Lab):
         r = subprocess.run([str(WINDOW), 'judge', str(self.t / 'e')], env=dict(os.environ), text=True, stdout=subprocess.PIPE)
         self.assertEqual((r.returncode, r.stdout), (4, verdict))
         self.assertIn('ran already', self.ok(self.drive('window', '--apply'), 2))
+
+    def test_no_window_with_a_disk_that_takes_no_flush(self):
+        write(self.conf, CONF % 'nvme', 0o644)
+        self.ok(self.plan())
+        self.assertIn("BAD disk1_type 'nvme'", self.ok(self.drive('facts'), 1))
+        self.ok(self.drive('window', '--short', '--apply'), 2)
+        self.assertEqual(self.calls(), [])
+        # After the step the same run goes on.
+        self.ok(self.host('disktype', 'nvme', 'virtio-blk', 'apply'))
+        self.ok(self.drive('facts'))
+        self.ok(self.drive('window', '--short'), 3)
+
+    def test_a_zero_explains_itself(self):
+        self.to_window()
+        write(self.t / 'f3/kdump', '''#!/bin/sh
+echo ' 1 vcpu 1 CALL  ioctl(0x4,VM_RUN,0x1)'
+echo ' 1 vcpu 1 CALL  ioctl(0x4,VM_RUN,0x1)'
+echo ' 1 blk-4:1-0 CALL  pwritev(0x11,0x1,0x1,0)'
+echo ' 1 blk-4:1-0 CALL  getpid'
+''')
+        out = self.ok(self.drive('window', '--short', '--last', '1', '--apply'), 1)
+        self.assertIn('FAIL the evidence so far', out)
+        self.assertEqual(json.loads((self.t / 'e/flush/flush.json').read_text())['calls'], {'getpid': 1, 'ioctl': 2, 'pwritev': 1})
+        self.assertRegex(self.judge(), r'FAIL flush\n.*\n  with fsync the trace saw these calls instead: ioctl 2, getpid 1, pwritev 1')
+        self.assertNotIn('case cut-01', out)
+
+    def slow_flush(self, appends):
+        self.to_window()
+        # No sync in the trace: a FAIL, if the guest had done its part in time.
+        write(self.t / 'f3/kdump', "#!/bin/sh\necho ' 1 vcpu CALL  ioctl(0x3,0xc0,0x11)'\n")
+        write(self.t / 'appends-as', appends)
+        out = self.ok(self.drive('window', '--short', '--last', '1', '--apply'))
+        self.assertIn('PASS case flush', out)
+        self.assertIn('PASS case cut-01', out)
+        self.assertIn('INCONCLUSIVE flush', self.judge())
+        return out
+
+    def test_appends_that_outlast_the_trace_are_inconclusive(self):
+        self.slow_flush('sleep 6; echo 200\n')
+        self.assertIn('a trace may have ended before the appends', self.judge())
+        self.assertTrue(json.loads((self.t / 'e/flush/flush.json').read_text())['synced_late'])
+        # The guest is asked to stop well before the end of the trace.
+        self.assertRegex(self.read('appends'), r'timeout 5 .* -n 200 -within 4s')
+
+    def test_an_append_that_hangs_is_inconclusive(self):
+        self.assertIn('did not end within the trace', self.slow_flush('exit 124\n'))
+        self.assertIn('the guest finished 0 and 0 of 200', self.judge())
+
+    def test_appends_that_fail_are_a_stop(self):
+        self.to_window()
+        write(self.t / 'appends-as', 'echo 3; exit 2\n')
+        self.assertIn('FAIL case flush', self.ok(self.drive('window', '--short', '--last', '1', '--apply'), 1))
+
+    def test_a_slow_measurement_is_left_out(self):
+        self.to_window()
+        write(self.t / 'too-slow', 'j0\nbench\n')
+        out = self.ok(self.drive('window', '--last', '1', '--apply'))
+        self.assertRegex(out, r'(?m)^RESULT PASS window; left out for want of time: j0 64, j0 1024, bench 4K payload 1, ')
+        self.assertEqual(self.read('cut-short').count('j0'), 1)
+        self.assertRegex(self.read('cut-short'), r'timeout -k 10 900 /bin/sh -s -- j0')
+        self.assertIn('PASS case full', out)
+        self.assertIn('PASS full', self.judge())
+
+    def test_a_slow_cut_round_is_a_stop(self):
+        self.to_window()
+        write(self.t / 'too-slow', 'verify\n')
+        out = self.ok(self.drive('window', '--only-cuts', '--last', '1', '--apply'), 1)
+        self.assertIn('FAIL case cut-01', out)
+        self.assertIn('PASS Rocky is healthy', out)
+
+    def test_the_time_runs_out(self):
+        """After the limit no new case begins, but the last volume is opened, and
+        the window says what it left out."""
+        self.to_window()
+        write(self.t / 'bin/date', '''#!/bin/sh
+case "$*" in +%s) echo $(($(/usr/bin/date +%s) + $(cat "$T/shift" 2>/dev/null || echo 0))) ;; *) exec /usr/bin/date "$@" ;; esac
+''')
+        write(self.t / 'tool', TOOL.replace('case $1 in\n', '[ "$1" != verify ] || echo 5400 > "$T/shift"\ncase $1 in\n', 1))
+        out = self.ok(self.drive('window', '--last', '3', '--apply'))
+        self.assertEqual(re.findall(r'^PASS case (\S+)$', out, re.M), ['flush', 'cut-01', 'left'])
+        self.assertRegex(out, r'(?m)^RESULT PASS window; left out for want of time: cut-02, cut-03, j0, bench, full$')
+        self.assertFalse((self.t / 'e/cut-02').exists())
+        self.assertNotIn('nobody opened', self.judge())
+        self.assertIn('INCONCLUSIVE all', self.judge())
+
+    def test_the_driver_waits_longer_than_the_recorder(self):
+        go = (REPO / 'internal/powercut/record.go').read_text()
+        ready, hold = map(int, re.search(r'Ready: (\d+) \* time.Minute, Hold: (\d+) \* time.Minute', go).groups())
+        self.assertGreaterEqual(int(re.search(r'HFS_POWERCUT_READY:-(\d+)', WINDOW.read_text())[1]), 60 * (ready + hold) + 60)
 
     def test_dry_runs_change_nothing(self):
         self.to_window()

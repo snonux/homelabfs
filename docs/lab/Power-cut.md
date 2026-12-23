@@ -9,7 +9,8 @@
 > run; 6 if something stops; 7 evidence; 8 rehearsal without the lab; 9 open.
 
 Status: **first window 2026-12-23: `flush` is a FAIL of bhyve's NVMe disk, no cut was
-made** ([below](#first-window-power-cut-20261223-r2)). The cut rounds are still to run.
+made** ([below](#first-window-power-cut-20261223-r2)). Next: another disk type (5.1), then the
+short window again. The cut rounds are still to run.
 The Reuse and Trim switches stay off, whatever a run says, until its evidence
 has been reviewed.
 
@@ -27,8 +28,9 @@ has been reviewed.
 
 **A cut here is a hard power-off of the VM, not of f3.** What bhyve has written
 is in f3's memory and survives. So a cut round cannot tell a flush that bhyve
-honours from one it ignores; that is why `flush` counts instead. Nothing here
-shows what f3's own SSD does when f3 loses power.
+honours from one it ignores; that is why `flush` counts instead. It can only pass
+if bhyve announces a write cache for the guest's data disk, which its `nvme` does not:
+`facts` is BAD then (5.1). Nothing here shows what f3's own SSD does when f3 loses power.
 
 Not covered, and still open for `o55` or a later run: the time of the index
 check on a volume of canary size with a mounted client (D11, 8.6c), the page
@@ -46,7 +48,8 @@ cost per key and freeing under snapshots (5.3).
   No script destroys a dataset or a volume.
 - f2's received sink is never contacted; iormesh is only looked at.
 - Nothing is installed on f3: its script runs from standard input. No key is
-  made or copied.
+  made or copied. The one file it can change is `hfs-test0.conf`, one line of it, by
+  hand and never in a window (5.1).
 - The lock, `finish`, exit codes, Rocky's stop and start, and the question
   which run owes a finish are those of [`fence-window.sh`](Fence-exercise-sheet.md),
   sourced unchanged (the lock and the debts: `fence-owed.sh`). The lock file is
@@ -62,9 +65,10 @@ Defaults chosen, for the reviewer:
 | Choice | Value | Why |
 |---|---|---|
 | Rounds in one window | 12 | each of the 4 checkpoint and start points comes up 2 to 3 times (`index opened` only in rounds 5 and 9), each frame size 48 times. 16 rounds would give it a third chance, but not surely fit the quota and the 90 min: a second run does that |
-| Last new case | 90 min after Rocky's stop | bounds Rocky's downtime; a second run can add rounds |
-| Waits of one round | 4 min until the jobs are ready, then 1 min for the held ones, 2 min for the cut | the recorder ends by itself |
-| One step in the guest | 15 min | |
+| Last new case | 90 min after Rocky's stop; `j0` and `bench` 60 min | bounds Rocky's downtime; a second run can add rounds. What is left out does not fail the window: `left` still runs, and the last line names it |
+| Waits of one round | 15 min until the jobs are ready, then 3 min for the held ones, 2 min for the cut | the recorder ends by itself |
+| One step in the guest | 15 min; 30 min in `full` | the guest ends it itself. A measurement that takes longer is left out, any other step is a STOP |
+| One trace of `flush` | 60 s | no append begins after 45 s |
 | Dataset quota | 11 GiB of the 16 GiB disk | the pool never runs full. A stream ends at 128 MiB, so that 12 rounds fit; a round that meets the quota has an error in its log and does not count |
 | Free space on f3 | at least 35 GiB in `facts`; before each case 5 GiB, before `j0` 15 GiB | the images grow, and the snapshots every 10 minutes keep what was written over. The guest's own quota of 40 GiB counts too |
 | Volumes | record size 16K for payload and index, default for the journal | the design's D9 |
@@ -79,6 +83,23 @@ Defaults chosen, for the reviewer:
 the setup and writes nothing there later, but the guest might not boot after a
 cut. That is a STOP; its disks stay as they are, and f3 has the snapshots of
 [the replication](../Lab-replication.md).
+
+**The limits at 250 kB/s of synced writes.** An old note gives about that for `virtio-blk`
+on this host, without the size of a write. So each limit was checked twice: 250 kB/s for
+all synced bytes, and 60 syncs per second. Bytes and syncs are counted with `strace` on
+Linux; ZFS writes more. The disk itself has not been measured yet.
+
+| What | Asks for | Takes | Before | Now |
+|---|---|---|---|---|
+| `flush`, one part | 0.8 MB, 200 syncs, 4 s of pauses | 7 to 11 s | 15 s, then the window ended | 45 s; fewer appends or a late answer is INCONCLUSIVE |
+| Until a round is ready | 130 MB, 4,000 syncs | 9 to 12 min | 4 min, then a STOP | 15 min; ready volumes leave three quarters of their time to the others and cannot run out of commands |
+| Held jobs reach their points | a few 100 KB each | up to 40 s | 1 min, then the sample is lost | 3 min |
+| `verify` of a round | 97 MB, 2,800 syncs | 1 to 7 min | 15 min | 15 min |
+| A round in all | | 5 to 20 min | | 90 min hold 4 to 12 rounds: give a slow disk `--last 4` |
+| `--short --last 2` | | 15 to 45 min | | below 90 min |
+| `full`, one fill | about 200 MB | up to 14 min | 15 min | 30 min; no new attempt after 90 min |
+| `bench`, one of 12 | up to 146 MB or 23,000 syncs | 2 to 10 min | 15 min each, 3 h in all | none after 60 min |
+| `j0` | 6 times 1 GiB | hours | 15 min, then a STOP | 15 min, then left out |
 
 ## 3. Cases
 
@@ -130,9 +151,10 @@ leaves the volume without a name for its new workspace.
 
 ### 3.2 The other cases
 
-- **`flush`:** 200 appends with fsync and 200 without, each traced for 20 s with
+- **`flush`:** 200 appends with fsync and 200 without, each traced for 60 s with
   `ktrace` on hfs-test0's bhyve. Counted are `fsync` and `fdatasync` on the
-  descriptor of `disk1.img`. The trace is always switched off again.
+  descriptor of `disk1.img`. If there is none, `flush.json` and the verdict name the calls
+  that the trace saw instead. The trace is always switched off again.
 - **`full`** (gc5, N4): five volumes, each with a journal dataset of 48 MiB
   quota, three with record size 128K and two with 16K. Payload and index have
   another dataset, so that the journal is what runs full. The volume is filled
@@ -208,7 +230,8 @@ job of a later round of the same run, or the case `left`
   that, a second run adds rounds.)
 - **PASS:** everything else.
 - `flush`: PASS with at least 200 syncs for 200 appends and at most 20 in the
-  control; FAIL below 20 syncs; INCONCLUSIVE between, or with a noisy control.
+  control; FAIL below 20 syncs; INCONCLUSIVE between, or with a noisy control, or if
+  the guest did not end its appends within the trace.
 - `full`: PASS with at least 4 attempts that ran full and opened with every
   acknowledged command, one of them with a write that failed inside a frame;
   FAIL if one does not open or lost something.
@@ -231,7 +254,8 @@ goes into the call, also one that ended early.
 
 The driver's own result is another thing: `RESULT PASS window` says that every
 case ran and Rocky is back. What the evidence says is in `verdict.txt`. After
-`--short` or `--only-cuts` the line goes on with that option and what it left out.
+`--short` or `--only-cuts` the line goes on with that option and what it left out, and
+after a window that ran out of time with `left out for want of time: …`.
 
 ## 5. The run
 
@@ -253,7 +277,9 @@ $W judge  docs/lab/results/YYYYMMDD-power-cut-r1
 the same two files (each run keeps them in `~/hfs-RUN`). If the build has to change
 in between, the plain run is repeated with the new one.
 
-- `facts` must be free of `BAD`. **Read `facts/power-cut.txt`:** the options of
+- `facts` must be free of `BAD`. It is BAD if the data disk has a type for which bhyve
+  announces no write cache (5.1). `guest-setup.txt` says what the guest's kernel makes of
+  it: `takes flushes` or `takes NO flushes`. **Read `facts/power-cut.txt`:** the options of
   the guest's disk (`disk1_opts`) and the `sync` property of the image's
   dataset decide what a flush is worth. `sync=disabled` or `nocache`-like
   options must be named in the result.
@@ -271,6 +297,46 @@ in between, the plain run is repeated with the new one.
 **Afterwards.** The guest keeps `hfsdata0/pc-RUN` with all volumes and their
 snapshots. After the review it is removed by hand, in a later window, by its
 full name and only after `zfs list -r` of it has been read.
+
+### 5.1 The guest's data disk: `virtio-blk`
+
+One step, once, before `facts`; `hfs-test0` is stopped, Rocky may run, and `$W owed` names no
+run. The first call is the dry run:
+
+```sh
+ssh f3 'doas -n /bin/sh -s -- disktype nvme virtio-blk'       < tools/lab/power-cut-host.sh
+ssh f3 'doas -n /bin/sh -s -- disktype nvme virtio-blk apply' < tools/lab/power-cut-host.sh
+ssh f3 'doas -n /bin/sh -s -- disktype virtio-blk nvme apply' < tools/lab/power-cut-host.sh  # the way back
+```
+
+It changes `disk1_type` in `hfs-test0.conf` with `sysrc`, only from the old value it was
+told. If any other byte, the owner or the mode differs afterwards, it puts the old content
+back and is BAD. The system disk stays `nvme`. No other file can be named.
+
+**Why `virtio-blk` and not `ahci-hd`** (sources of releng/15.1). Both announce the cache and
+end in `blockif_flush`, which is `fsync` (`pci_virtio_block.c:91,406`, `pci_ahci.c:754,1135`).
+
+- A flush over AHCI has a time limit of 30 s in the guest (`ata_da.c:885`), which a
+  slow one could hit. `virtio_blk.c` has none.
+- `virtio-blk` takes 128 requests at once, AHCI 32, with fewer layers between.
+
+What the change means for the guest:
+
+| Point | With `virtio-blk` |
+|---|---|
+| vm-bhyve 1.7.5 | hands the word to bhyve as it is (`vm-run`, `vm::bhyve_device_disks`); the step asks `bhyve -s help` for it |
+| Slot and order | still 0:4:1, behind the system disk at 0:4:0; `bhyveload` only reads disk0 |
+| Names | `nda1` becomes `vtbd0`, `nda0` stays. `fstab` and the pool use `/dev/gpt/` labels, and `iostat` adds up all disks |
+| Sectors | 512 bytes as before. The physical size of 128 KiB comes from the image's ZFS block; ZFS leaves an existing pool as it is |
+| Largest transfer | about 500 KiB instead of 2 MiB: a 1 MiB write reaches bhyve in at least three parts, so a cut can fall between them. That suits `tear` |
+| Trim | offered as before, at most 16 MiB in one request |
+| Speed | each sync now costs a sync on f3 (section 2). Numbers of `j0` and `bench` from an `nvme` disk cannot be compared |
+
+**Other tools.** `vms.sh start-guest0`, `fence-host.sh` and `guest-vm-*` read memory, UUID and
+the image files, not the type. Three hold the SHA-256 of the whole file and refuse after the
+step until it is taken again: an enrolment of `vms.sh` or of the fence helper (`config changed`;
+each fence case makes a new one) and a plan of `prepared-lab-preflight.py` (`VM config
+changed`). `prepare-freebsd-vms.sh` still writes `nvme`; it is not run again.
 
 ## 6. If something stops
 
@@ -376,8 +442,9 @@ do announce their cache.
   NFS guest gate, does not go through a virtual disk.
 - It holds for every bhyve guest with an `nvme` disk, also for the three lab guests, so for
   each durability claim made inside them.
-- **Next:** the data disk of `hfs-test0` gets a type that announces flushes, in a reviewed
-  step; then the short window again with a new run number.
+- **Next:** the data disk of `hfs-test0` becomes `virtio-blk` (5.1); then the short window
+  again with a new run number and a new build. The time of its first round tells how many
+  rounds fit into one window.
 
 ## 9. Open before the run
 
