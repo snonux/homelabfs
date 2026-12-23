@@ -33,6 +33,7 @@ type CatchUpRetention struct {
 	WindowFrames   uint64
 	Interval       time.Duration
 	ReleaseTimeout time.Duration
+	Records        SnapshotRecords
 }
 
 // startTrims adds the trims to the round r, whose delivery loop runs already.
@@ -46,7 +47,7 @@ func (c *CatchUp) startTrims(ctx context.Context, a record.NormalAuthority, r *c
 		return fmt.Errorf("retention needs a stream with more or larger instances: %w", err)
 	}
 	r.trims = &retentionGC{o: RetentionOptions{Stream: r.own.Stream(), Journal: c.roles.Journal, Backend: c.journals.backend, Intents: c.journals.backend, IntentDir: reclaimDirectory,
-		Leases: o.Leases, Exclusive: r.own.Exclusive, WindowFrames: o.WindowFrames, ReleaseTimeout: o.ReleaseTimeout},
+		Leases: o.Leases, Exclusive: r.own.Exclusive, WindowFrames: o.WindowFrames, ReleaseTimeout: o.ReleaseTimeout, Records: o.Records},
 		self: c.self, repl: c.repl, sender: r.delivery.sender, src: r.own.OriginSource, generation: r.generation, checkpoints: c.transport.table.checkpoint, releases: r.release}
 	return nil
 }

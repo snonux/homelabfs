@@ -22,17 +22,17 @@ import (
 //     short, not LOST, though their creator may have released them on it;
 //   - every ReplicaPolicy frame, from the first one: a chain is verified from
 //     its first frame, and no checkpoint can name a policy yet (RC22);
-//   - every record of the snapshot barrier, from the first one: the next
-//     lifetime reads them into the record book (book.Scan). The book saves a
-//     record after the stream has it and only retries a save that failed, so
-//     this may be the only copy.
+//   - the records of the snapshot barrier, from the first one on that the
+//     node's record book does not hold durably (task qb5): the next lifetime
+//     reads them into the book (book.Scan). The book saves a record after the
+//     stream has it and only retries a save that failed, so this may be the only
+//     copy. Without a book to ask, from the first one on.
 //
 // The archive does not replace them: the receiver reads only its own stream.
 // They are recovery evidence, so their floor is RECOVERY's.
 //
-// present holds the latest checkpoints of the own stream of this lifetime, when
-// stream is one of an earlier lifetime; see withoutSuperseded.
-func ownEvidencePins(ctx context.Context, self record.UUID, stream record.OriginStream, frames []delivery.Frame, src *segment.OriginSource, present map[record.OriginStream]ownCheckpoint) ([]retention.Pin, error) {
+// other is what this node holds outside stream; it lets some of these go.
+func ownEvidencePins(ctx context.Context, self record.UUID, stream record.OriginStream, frames []delivery.Frame, src *segment.OriginSource, other elsewhere) ([]retention.Pin, error) {
 	latest, err := ownCheckpoints(ctx, self, stream, frames, src)
 	if err != nil {
 		return nil, err
@@ -41,20 +41,33 @@ func ownEvidencePins(ctx context.Context, self record.UUID, stream record.Origin
 	pin := func(from uint64, id string) {
 		out = append(out, retention.Pin{Category: retention.CategoryRecovery, Stream: stream, From: from, ID: id})
 	}
-	first := func(id string, is func(kind uint16) bool) { // frames ascend within the stream
-		if i := slices.IndexFunc(frames, func(f delivery.Frame) bool { return f.Ref.Stream == stream && is(f.Ref.Kind) }); i >= 0 {
-			pin(frames[i].Ref.Sequence, id)
+	if refs := refsOf(frames, stream, record.NormalReplicaPolicyKind, record.NormalReplicaPolicyKind); len(refs) > 0 {
+		pin(refs[0].Sequence, "replica policy chain")
+	}
+	if refs := refsOf(frames, stream, record.NormalSnapshotBarrierKind, record.NormalBackupReleaseKind); len(refs) > 0 {
+		held := 0
+		if other.records != nil {
+			held = max(0, other.records.Durable(ctx, refs))
+		}
+		if held < len(refs) {
+			pin(refs[held].Sequence, "snapshot barrier records")
 		}
 	}
-	first("replica policy chain", func(kind uint16) bool { return kind == record.NormalReplicaPolicyKind })
-	first("snapshot barrier records", func(kind uint16) bool {
-		return kind >= record.NormalSnapshotBarrierKind && kind <= record.NormalBackupReleaseKind
-	})
-	for s, c := range withoutSuperseded(latest, present) {
+	for s, c := range withoutSuperseded(latest, other.checkpoints) {
 		pin(c.sequence, "receiver checkpoint of origin "+s.Origin.String())
 	}
 	slices.SortFunc(out, func(a, b retention.Pin) int { return cmp.Or(cmp.Compare(a.From, b.From), cmp.Compare(a.ID, b.ID)) })
 	return out, nil
+}
+
+// refsOf returns stream's frames of the kinds from first to last, in order.
+func refsOf(frames []delivery.Frame, stream record.OriginStream, first, last uint16) (out []record.NormalRef) {
+	for _, f := range frames { // ascending within the stream
+		if f.Ref.Stream == stream && first <= f.Ref.Kind && f.Ref.Kind <= last {
+			out = append(out, f.Ref)
+		}
+	}
+	return out
 }
 
 // ownCheckpoints returns the latest valid checkpoint of each foreign stream in
@@ -83,6 +96,22 @@ func ownCheckpoints(ctx context.Context, self record.UUID, stream record.OriginS
 		latest[c.Stream] = ownCheckpoint{sequence: f.Ref.Sequence, durable: c.Durable, launch: r.Creator}
 	}
 	return latest, nil
+}
+
+// elsewhere is own evidence that lies outside the stream that a pass looks at.
+type elsewhere struct {
+	// checkpoints are the latest ones of the own stream of this lifetime, when
+	// the pass looks at one of an earlier lifetime; see withoutSuperseded.
+	checkpoints map[record.OriginStream]ownCheckpoint
+	records     SnapshotRecords // nil: the stream may hold the only copy
+}
+
+// SnapshotRecords is the node's durable copy of the records of the snapshot
+// barrier (book.Book). Durable returns how many of refs, from the first on, it
+// holds synced and byte for byte. It must not wait for the own stream or for a
+// session. What it held once it holds for good.
+type SnapshotRecords interface {
+	Durable(ctx context.Context, refs []record.NormalRef) int
 }
 
 type ownCheckpoint struct {

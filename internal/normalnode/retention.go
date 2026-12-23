@@ -77,6 +77,8 @@ type RetentionOptions struct {
 	WindowFrames   uint64
 	Interval       time.Duration
 	ReleaseTimeout time.Duration
+	// Records lets snapshot records go that it holds; nil keeps them all.
+	Records SnapshotRecords
 }
 
 // RetentionLeaser takes a fresh E4 lease of a volume. It must refuse rather
@@ -417,14 +419,13 @@ func (t *gcTrim) stream() record.OriginStream {
 // reports whether src was reopened.
 func (t *gcTrim) run(ctx context.Context, in delivery.Input, src *segment.OriginSource, p *gcPass) (bool, error) {
 	t.cleanup(ctx, src)
-	var present map[record.OriginStream]ownCheckpoint
-	var err error
+	other, err := elsewhere{records: t.g.o.Records}, error(nil)
 	if own := t.g.o.Stream; t.stream() != own {
-		if present, err = ownCheckpoints(ctx, t.g.self.Node, own, in.Frames, t.g.src); err != nil {
+		if other.checkpoints, err = ownCheckpoints(ctx, t.g.self.Node, own, in.Frames, t.g.src); err != nil {
 			return false, err
 		}
 	}
-	pins, err := ownEvidencePins(ctx, t.g.self.Node, t.stream(), in.Frames, src, present)
+	pins, err := ownEvidencePins(ctx, t.g.self.Node, t.stream(), in.Frames, src, other)
 	if err != nil {
 		return false, err
 	}

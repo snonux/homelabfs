@@ -595,3 +595,21 @@ func (b *Book) releasable(r record.BackupRelease) bool {
 	}
 	return true
 }
+
+// Durable returns how many of refs, records of this node's own streams, the
+// file holds, from the first on up to one that it does not. A trim may let those
+// go (normalnode.SnapshotRecords). Every entry in b.at is synced: Append returns
+// after its sync, and OpenLog syncs what it read. What a failed save left out is
+// tried again first; if that fails too, those records do not count. A record
+// whose write is in doubt does not either, until the stream says that it is there.
+func (b *Book) Durable(ctx context.Context, refs []record.NormalRef) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	_ = b.saveLocked(ctx)
+	for n, ref := range refs {
+		if held, ok := b.at[position{ref.Stream, ref.Sequence}]; !ok || held != ref {
+			return n
+		}
+	}
+	return len(refs)
+}
