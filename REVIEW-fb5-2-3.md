@@ -11,8 +11,10 @@ Report only. The producer stays unwired. Nothing here ran on the lab.
 
 ## Verdict
 
-BLOCKING: none so far. `d4657f35`: **PASS**. `5f00716d`: open until its test
-suites have finished.
+BLOCKING: none.
+
+- `d4657f35`: **PASS**
+- `5f00716d` (with `a12c8495`): **PASS**
 
 ## Round 2 again
 
@@ -185,4 +187,13 @@ On `d4657f35`:
 
 On `5f00716d`:
 
-- `go test -race`: journal and retention pass; the other suites are running.
+- `go test -race`: journal, retention, vfs, normalnode, daemoncli, snapshot,
+  checkpoint; replication sequencer, origin, receiver and delivery: pass. Without
+  `-race`: simtest, logicalview, recovery: pass. My probes for the merge ran beside
+  the author's tests.
+- `go build ./...` for FreeBSD, `go vet` of normalnode, sequencer and segment, and
+  the link check of the docs: clean. I did not run its linter or other docs checks.
+- 8 mutants of the merge: four die. The three guards above survive, and so does
+  "deny one request per step", which only makes the drain slower.
+
+Verdict: PASS for `d4657f35` and for `5f00716d`.
