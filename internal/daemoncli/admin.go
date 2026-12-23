@@ -93,5 +93,6 @@ func volumeStatus(volumeID, generation string, o fsservice.Status) admin.VolumeS
 	return admin.VolumeStatus{VolumeID: volumeID, Generation: generation, State: states[o.State], WaitReason: o.WaitReason,
 		Profile: validationName, NormalPublication: false, SourcePosition: adminPosition(o.SourcePosition),
 		AppliedPosition: adminPosition(o.AppliedPosition), BackingSlots: o.BackingSlots,
-		PassOverdue: o.Pass.Last.Overdue, CatalogChecksSkipped: o.Pass.CatalogSkips}
+		PassOverdue: o.Pass.Last.Overdue, CatalogChecksSkipped: o.Pass.CatalogSkips,
+		KeptReservations: o.KeptReservations}
 }

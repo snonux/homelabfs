@@ -5,12 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
-	"net"
 	"path/filepath"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/nfsbudget"
+	"git.buetow.org/homelabfs/internal/testport"
 )
 
 // cancelOnWrite stops serve once it has printed its ready line.
@@ -26,14 +27,7 @@ func TestServeLogicalBytesBudget(t *testing.T) {
 	if err := run(t.Context(), []string{"init", "--dir", dir}, io.Discard, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	if err := l.Close(); err != nil {
-		t.Fatal(err)
-	}
+	addr := fmt.Sprintf("127.0.0.1:%d", testport.Reserve(t))
 	serve := []string{"serve", "--dir", dir, "--listen", addr, "--disposable-validation"}
 	// Above the reviewed bound, below it, not whole MiB: refused before the
 	// volume is opened.

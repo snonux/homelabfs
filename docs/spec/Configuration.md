@@ -160,6 +160,8 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
 - `nfs_logical_bytes` (required): the volume budget, checked by
   `nfsbudget.New` (4-128 MiB in whole MiB).
 - `nfs_max_connections` (optional, 1-16, default 4).
+- `nfs_ready_timeout_ms` (optional, 1000-86400000, default 120000): how long
+  `nfs-supervise` waits for `nfs-serve` to become ready; nothing else uses it.
 - `nfs_csi` (absolute path, optional; needs the keys above): CSI publication,
   below.
 
@@ -174,7 +176,7 @@ All fields are required:
 - `dir`: a directory of this daemon alone, outside `control_dir`, `volume_dir` and
   `mountpoint`. `nfs-csi-init --config FILE --disposable-validation` makes it, once,
   with an empty record file; it refuses an existing one. It holds `records/`,
-  the lock and `stop` (how the last server stopped).
+  the lock, `stop` (how the last server stopped) and `supervisor.lock`.
 - `api_port` (1024-65535, not 2049 and not `nfs_listen`'s), on `nfs_listen`'s address; `api_cert`,
   `api_key`, `api_client_ca` (one PEM certificate).
 - `etcd_endpoints`, `etcd_ca`, `etcd_cert`, `etcd_key`: the claim store, with a
@@ -186,7 +188,9 @@ All fields are required:
 Missing or foreign records, bad files or a taken export port refuse the start. An
 unreachable etcd does not: a recorded stage answers `NFS3ERR_JUKEBOX` until its claim
 was checked. An API port that is taken is logged and retried. The ready line adds
-`csi_listen`, and `drill_hold` is false: SIGUSR2 is ignored.
+`csi_listen` and `csi_dir` (`device` and `inode` of `dir`, whose lock the daemon holds);
+`drill_hold` is false: SIGUSR2 is ignored. `nfs-supervise` runs this daemon and answers
+in its place when it is gone ([supervisor](CSI-supervisor.md)).
 
 `metrics` (bool, off by default, with `all_origin` only together with
 `all_origin_admin`) serves the read-only `metrics` operation on the admin socket
@@ -354,8 +358,10 @@ daemons from opening the same source writer. It remains held through service
 close. Each recovery creates a new UUID-named private workspace and replays the
 verified genesis history. The logical root/allocation identities survive; old
 serving handles and generations do not. All prior workspaces remain, including
-failed attempts. Permanent allocation reservations live outside these fresh
-workspaces and are rediscovered on every start. No cleanup/GC is implicit.
+failed attempts. Allocation reservations live outside these fresh workspaces;
+one lasts only as long as its create, and a start removes leftovers (task vb5,
+[Durability](Durability.md#removal-of-reservation-files-task-vb5-2026-12-22)).
+No other cleanup/GC is implicit.
 
 Startup refuses corrupt or torn source history and preserves the original
 bytes; no repair, source reset, checkpoint selection or automatic truncation is

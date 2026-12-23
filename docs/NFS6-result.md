@@ -160,7 +160,8 @@ timeout. Each kind of look has its own file or directory.
   person confirms that no daemon owns the socket, then removes it. For the
   guest it means that a `hard` mount waits until someone does. NFS8's steps
   with a killed daemon (G3, G8, G9) need that removal too. The script does it
-  only for its own reaped daemon on its own volume. Not changed here.
+  only for its own reaped daemon on its own volume. Not changed here; since
+  `ta5` the [CSI supervisor](spec/CSI-supervisor.md#the-stale-admin-socket) does it.
 - **NFS6-F2: the window's `mmap` mutation count is too low.** `nfs-serve`
   uses 64 KiB I/O (`internal/nfsbudget`), while `nfs7-client.py mmap` assumes
   1 MiB by default. One round is then about 64 WRITE calls, not 4, so W8-b

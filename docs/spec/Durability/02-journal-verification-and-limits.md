@@ -2,11 +2,14 @@
 
 > **What:** part 2 of 3 of [Durability and read freshness](../Durability.md),
 > lines 217-465 of the old single file, moved unchanged except rebased links
-> (task v55). **When:** for journal prefix verification, interrupted rotation,
-> unfinished reservation files and the known limits of S4a and S4b.
+> (task v55), plus the vb5 section. **When:** for journal prefix verification,
+> interrupted rotation, unfinished reservation files, when a reservation file
+> may be removed, and the known limits of S4a and S4b.
 > **Sections:** Journal prefix verification (task f55, 2026-12-17);
 > Interrupted segment rotation (task b65, 2026-12-18); Unfinished reservation
-> files (task f65, 2026-12-18); Known limits of storage step S4a (task m55,
+> files (task f65, 2026-12-18); Removal of reservation files (task vb5,
+> 2026-12-22: only in the disposable validation profile, once the create is
+> synced and applied or was refused before its first frame); Known limits of storage step S4a (task m55,
 > 2026-12-17); Known limits of storage step S4b (task m55, 2026-12-18). This
 > summary is not normative; the text below decides.
 
@@ -184,6 +187,140 @@ names; the refused shapes; a cited torn file; both removal stages), the
 harness's `TestTornReservationReopens` and `TestTornReservationSeed` (d65's
 seed, repeated). Mutants killed: accept any bad file, skip the citation
 check, drop the directory sync.
+
+## Removal of reservation files (task vb5, 2026-12-22)
+
+A reservation file keeps the identity of a create (its allocation UUID, with
+the create's operation ID) from being drawn again before something durable
+names it. Nothing removed a complete one, and `Limits.Reservations` (4096)
+counted them, so a volume accepted about 4,096 creates in its life, with
+Trim on or off, however many files were deleted again. Since vb5 a file is
+removed as soon as nothing can need it. This holds in the **disposable
+validation profile only**, where the local journal is the one copy.
+
+**Who names an identity, and until when.**
+
+| Named by | From | Until |
+|---|---|---|
+| the reservation file | `reserve`: file and directory synced, before the first frame | its removal |
+| the journal (MUTATION, PREPARED, VOLUME_INIT) | the journal sync that a create's reply waits for | the segment is trimmed; never with Trim off |
+| the catalog (live object, then retired descriptor) | the apply after that sync | never dropped (Storage-core.md 11) |
+
+A segment is trimmed only below the floor of a committed, reread record that
+covers it, so the catalog holds a create durably before the journal lets it
+go. From the journal sync on, the file is therefore redundant. `reserve`
+draws an identity only if no file, no retained frame (`s.allocations`) and
+no catalog record (`Store.Allocated`, live or retired) names it.
+
+**The rule.**
+
+- *After a create.* When its MUTATION and COMMIT are synced and applied, the
+  file is unlinked. When it is refused before its first frame (a full
+  volume), the file is unlinked too: no frame and no reply ever carried that
+  identity. Any other failure blocks the service and leaves the file. The
+  unlink is one call without a sync of its own; the next `reserve` syncs the
+  directory. A failed unlink is logged, does not change the create's
+  outcome, and the file counts against the limit until the next start.
+- *At a start.* After the writer synced the journal that `discover` read,
+  and with the catalog open, before the first command, every complete file
+  is removed in one pass: at most `Limits.Reservations` unlinks and one
+  directory sync. Files of a volume written before vb5 go the same way. A
+  failed unlink or directory sync (`EIO`, a full pool) does **not** refuse
+  the start: a leftover file harms nothing. It is logged and counted
+  (`Status.KeptReservations`, `kept_reservations` in the admin status; above 0
+  suspect that directory's disk), counts against the limit, and its identity
+  and operation stay taken until a later start removes it. Without the
+  directory sync no unlink of that start is proven, so a failed sync keeps
+  them all, and a later sync by `reserve` does not prove the failed one. If
+  that fills the limit, creates get `NO_SPACE` until a start succeeds in
+  removing them; everything else serves. A restart without a power cut
+  forgets a failed directory sync: it finds the names gone and counts 0, and
+  if a later power cut brings the files back, the next start removes them as
+  ordinary leftovers. (An unfinished file, f65 above,
+  still refuses the start when its removal fails.)
+- *The limit* counts files on disk (and files a failed sync leaves in doubt),
+  not creates of the volume's life. A start accepts one file more: a cut in
+  `reserve` can keep the new file and lose the unsynced unlink before it.
+
+**Every crash point.** "Back" means that the crash undid an unsynced unlink.
+
+| Crash | File | Journal | Why the next start may remove the file |
+|---|---|---|---|
+| inside `reserve` | absent, torn or whole | nothing | no frame: the identity was never used (torn: f65 above) |
+| after `reserve`'s directory sync, before the first append | whole | nothing | as above |
+| MUTATION or COMMIT appended, not synced | whole | lost, or kept by the page cache | lost: never used. Kept: `discover` read it and `NewWriter` synced it before the removal |
+| MUTATION kept without its COMMIT | whole | names the identity | never applied, but the retained frame keeps the identity taken; once trimmed, nothing can name it |
+| journal synced, not applied | whole | names it | the replay or redo reads the journal, never the file |
+| applied, before the unlink | whole | names it | as above |
+| after the unlink, not synced | gone or back | names it | a file that is back is complete, so it is an ordinary leftover |
+| in a start's removal, before its directory sync | any subset | synced before | the next start does the same with what is left |
+| while serving after a start whose unlink or directory sync failed | any subset | synced before | as above; until then every such identity stays taken |
+| after that directory sync | gone | names it | nothing left to do |
+
+**The cases the task asked about.**
+
+- *A repeated create.* No caller can repeat an operation ID or an identity:
+  the service draws both. A client's retry is a new create, answered by the
+  name (`Exists`). A second MUTATION for an identity could only come from a
+  bug; the store refuses it against the live object or the retired
+  descriptor (Storage-core.md 6.1), as before. The file never took part.
+- *Redo after a crash (S5, S6b).* The redo reads the synced suffix and the
+  kept index. It names only identities in retained frames, and those are in
+  `s.allocations` whether their file exists or not.
+- *Trim off.* The whole journal stays, so it names every identity for ever,
+  also when the index is rebuilt from genesis or discarded.
+- *Trim on.* Below the floor only the catalog names an identity. A start
+  without a usable index fails closed there (no genesis), so no start
+  serves with a catalog that lacks one. In memory an applied identity is
+  dropped with its file, so the set does not grow with the creates.
+- *Checkpoints.* A committed record is what the previous two cases rest on.
+  Checkpoint capture and the controlled paths make no reservation files.
+- *A replica.* With a Protocol a partner may hold, and an outside selection
+  may name, a frame the local journal lost or never selected
+  (`TestUnselectedAllocationReservationsSurviveNewWorkspace`). There **every
+  file stays and the limit still ends the volume**. Removing them needs the
+  replicated proof of `105`/`8r3`.
+
+**Downgrade.** No format changed: a binary from before vb5 opens the volume,
+in both directions, and leaves files again, which the next vb5 start removes.
+Two things to know first:
+
+- *It may refuse creates at once.* It counts the root, every creation in the
+  retained journal and every file against `Limits.Reservations`
+  (4,096). With 4,095 or more creations in the retained journal (all of them
+  with Trim off) the volume opens, reads, writes and deletes, but each create,
+  mkdir and symlink gets `NO_SPACE`. No data is lost; the way out is the newer binary.
+- *With Trim on it no longer knows a trimmed identity.* It draws against
+  files and retained frames only, not against the catalog, and vb5 removed
+  the files. Only the 122 random bits of a UUID then keep a new identity
+  apart from a trimmed one; if one did repeat, the store would refuse the
+  create (Storage-core.md 6.1) and the service would block. Trim is off by
+  default and on only in tests.
+
+Read from the code, not run with an old binary.
+
+**What is weaker.** The files no longer stand as second evidence against a
+journal root that was rolled back or lost behind the service's back while
+the reservation root was not. An identity handed out after that point can
+then only be kept apart by the 122 random bits of its UUID. Such a journal
+was and is outside this contract.
+
+**With q65 (operation IDs under Trim, [part 3](03-reuse-trim-performance.md#operation-ids-under-trim-task-q65-2026-12-22)).**
+Both use the one map `s.reserved`, by operation. `reservedID` fills it at the
+scan and in `reserve`; `forgetIDs` spares an operation while the map holds it;
+the removal takes it out. The ID then leaves `s.ids` with the last retained
+frame that carries it, or at the removal when no frame does, so the live set
+still equals the one a restart builds.
+
+Points: `storage.reservation-before-remove`, `-after-remove` (each unlink)
+and `-dir-synced` (after the directory sync, in `reserve` and at a start).
+Tests: `internal/fsservice/reservation_release_test.go` (each point live and
+on a disk that fails from each step of a start on, with a simulator crash
+that drops unsynced names; the journal crash points; unlink only after the journal
+sync; work per create and start; refused creates; failed unlink; kept and
+trimmed identities; a Protocol keeps the files), `reservation_lifetime_test.go`
+(creates past the limit, Trim on and off, over restarts) and the harness's
+SIGKILL cases, which also require that no reopen leaves a file.
 
 ## Known limits of storage step S4a (task m55, 2026-12-17)
 

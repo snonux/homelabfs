@@ -20,7 +20,8 @@
 > Successful operation completion; mmap and guest buffering; Read freshness
 > and authority; Journal prefix verification; Interrupted segment rotation
 > (a kill in a rotation reopens as a torn tail); Unfinished reservation
-> files (a kill inside reserve reopens; task f65); Known limits of storage step
+> files (a kill inside reserve reopens; task f65); Removal of reservation
+> files (when nothing needs one any more; task vb5); Known limits of storage step
 > S4a (a full volume always reopens; reads end with `NO_SPACE` once the
 > journal's service share is used); Known limits of storage step S4b (the
 > catalog index is still a derived cache; an index mismatch blocks the pass
@@ -58,7 +59,7 @@ column.
 | Part | Sections | Old lines |
 |---|---|---|
 | [1. Decisions, acknowledgement, completion and reads](Durability/01-acknowledgement-and-reads.md) | Confirmed decisions; Local payload integrity (store 3.0, task g55); Positions and acknowledgement boundary; Successful operation completion; mmap and guest buffering; Read freshness and authority | 37-216 |
-| [2. Journal verification, rotation, reservations, S4 limits](Durability/02-journal-verification-and-limits.md) | Journal prefix verification (task f55, 2026-12-17); Interrupted segment rotation (task b65, 2026-12-18); Unfinished reservation files (task f65, 2026-12-18); Known limits of storage step S4a (task m55, 2026-12-17); Known limits of storage step S4b (task m55, 2026-12-18) | 217-465 |
+| [2. Journal verification, rotation, reservations, S4 limits](Durability/02-journal-verification-and-limits.md) | Journal prefix verification (task f55, 2026-12-17); Interrupted segment rotation (task b65, 2026-12-18); Unfinished reservation files (task f65, 2026-12-18); Removal of reservation files (task vb5, 2026-12-22; new, not in the old file); Known limits of storage step S4a (task m55, 2026-12-17); Known limits of storage step S4b (task m55, 2026-12-18) | 217-465 |
 | [3. Reuse, journal trim and performance](Durability/03-reuse-trim-performance.md) | Reuse of the store across a restart (storage step S5, task k55, 2026-12-18); Journal trim (storage step S6, task k55 part 2, 2026-12-18); Performance consequence and validation | 466-594 |
 
 ## Section map
@@ -75,6 +76,7 @@ Every heading of the old single file under its old anchor, so links to
 - <a id="journal-prefix-verification-task-f55-2026-12-17"></a>[Journal prefix verification (task f55, 2026-12-17)](Durability/02-journal-verification-and-limits.md#journal-prefix-verification-task-f55-2026-12-17)
 - <a id="interrupted-segment-rotation-task-b65-2026-12-18"></a>[Interrupted segment rotation (task b65, 2026-12-18)](Durability/02-journal-verification-and-limits.md#interrupted-segment-rotation-task-b65-2026-12-18)
 - <a id="unfinished-reservation-files-task-f65-2026-12-18"></a>[Unfinished reservation files (task f65, 2026-12-18)](Durability/02-journal-verification-and-limits.md#unfinished-reservation-files-task-f65-2026-12-18)
+- <a id="removal-of-reservation-files-task-vb5-2026-12-22"></a>[Removal of reservation files (task vb5, 2026-12-22)](Durability/02-journal-verification-and-limits.md#removal-of-reservation-files-task-vb5-2026-12-22)
 - <a id="known-limits-of-storage-step-s4a-task-m55-2026-12-17"></a>[Known limits of storage step S4a (task m55, 2026-12-17)](Durability/02-journal-verification-and-limits.md#known-limits-of-storage-step-s4a-task-m55-2026-12-17)
 - <a id="known-limits-of-storage-step-s4b-task-m55-2026-12-18"></a>[Known limits of storage step S4b (task m55, 2026-12-18)](Durability/02-journal-verification-and-limits.md#known-limits-of-storage-step-s4b-task-m55-2026-12-18)
 - <a id="reuse-of-the-store-across-a-restart-storage-step-s5-task-k55-2026-12-18"></a>[Reuse of the store across a restart (storage step S5, task k55, 2026-12-18)](Durability/03-reuse-trim-performance.md#reuse-of-the-store-across-a-restart-storage-step-s5-task-k55-2026-12-18)

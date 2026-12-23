@@ -161,9 +161,10 @@ func (s *Store) BeginRedo(ctx context.Context, plan RedoPlan) error {
 }
 
 // CloseClean is Close for a service that stopped cleanly with end the
-// sequence of the journal's last selected frame (S6b, U4): its final
+// sequence of the journal's last frame, a selected one (S6b, U4): its final
 // commit deletes the guard when its record names end (the suffix is
-// empty), and keeps it otherwise.
+// empty), and keeps it otherwise. A caller that was blocked, or cannot
+// prove where the file ends, passes 0, which keeps the guard (task 0c5).
 func (s *Store) CloseClean(end uint64) error {
 	s.mu.Lock()
 	s.closeEnd = end

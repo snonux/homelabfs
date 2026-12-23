@@ -46,6 +46,13 @@ func tableCases() []crashCase {
 	cs = append(cs, crashCase{Hook: failpoint.StorageHardLimitWait, Arm: armLive, SlowCommit: true, InFlight: true, Seed: 1, Ops: ops})
 	add(failpoint.StorageIndexReset, armReplay, false, 1)
 	add(failpoint.StorageCut, armReplay, false, 2)
+	// Task vb5: the removal of a create's reservation file, live, and at a
+	// start that finds the file a first kill left.
+	for _, p := range []failpoint.Name{failpoint.ReservationBeforeRemove, failpoint.ReservationAfterRemove, failpoint.ReservationDirSynced} {
+		add(p, armLive, false, 1, 9)
+		cs = append(cs, crashCase{Hook: p, Nth: 1, Arm: armLeftover, CutNth: 3, Seed: 1, Ops: ops})
+		cs = append(cs, crashCase{Hook: p, Nth: 9, Arm: armLive, Seed: 1, Ops: 120, Reuse: true, Trim: true})
+	}
 	for _, p := range segmentPoints {
 		add(p, armLive, false, 1, 3)
 	}
@@ -55,7 +62,7 @@ func tableCases() []crashCase {
 		}
 	}
 	cs = append(append(cs, fileCases(ops)...), reuseCases()...)
-	return slices.Concat(cs, trimCases(), s6bGuardCases(), s6bJ0Cases(), s6bL0Cases(), s6bRecreateCases(), s6bMergeCases(), s6bGapCases())
+	return slices.Concat(cs, reuseFileCases(), trimCases(), s6bGuardCases(), s6bJ0Cases(), s6bL0Cases(), s6bRecreateCases(), s6bMergeCases(), s6bGapCases())
 }
 
 // fileCases are task g65's cases: every step of the files the store creates
@@ -114,10 +121,6 @@ var delegated = map[failpoint.Name]string{
 	failpoint.ApplyAfterRename:    "apply.TestEveryApplyBoundaryCrash (in-process, simulator crash)",
 	failpoint.ApplyAppliedDurable: "apply.TestEveryApplyBoundaryCrash (in-process, simulator crash)",
 	failpoint.StorageIndexKeep:    "TestStaleIndexMutantDies (the stale-index mutant)",
-	// Task f65: start points of the torn-reservation removal; the harness
-	// cannot tear a reservation write with SIGKILL on demand.
-	failpoint.ReservationBeforeRemove: "fsservice.TestTornReservationRemovalStages (in-process, simulator crash)",
-	failpoint.ReservationAfterRemove:  "fsservice.TestTornReservationRemovalStages (in-process, simulator crash)",
 }
 
 // runAll runs cases in parallel and returns their results by name.
@@ -230,6 +233,8 @@ func checkRegistered(t *testing.T, cases []crashCase) {
 	if err != nil || !strings.Contains(string(src), "func TestEveryApplyBoundaryCrash(") {
 		t.Errorf("delegated test apply.TestEveryApplyBoundaryCrash is gone: %v", err)
 	}
+	// Task f65: the harness cannot tear a reservation write with SIGKILL on
+	// demand, so the removal of a torn file is covered there.
 	src, err = os.ReadFile(filepath.Join("..", "..", "fsservice", "torn_reservation_test.go"))
 	if err != nil || !strings.Contains(string(src), "func TestTornReservationRemovalStages(") {
 		t.Errorf("delegated test fsservice.TestTornReservationRemovalStages is gone: %v", err)
