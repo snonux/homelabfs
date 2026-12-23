@@ -4,7 +4,8 @@
 #
 #   power-cut-window.sh plan   --run RUN --bin LINUX --guest-bin FREEBSD
 #   power-cut-window.sh facts  --run RUN                  (read-only)
-#   power-cut-window.sh window --run RUN [--trim] [--undo] [--first N] [--last N] [--only-cuts] [--apply]
+#   power-cut-window.sh window --run RUN [--trim] [--undo] [--first N] [--last N] [--only-cuts | --short] [--apply]
+#                             (--only-cuts: cuts and left; --short: flush as well)
 #   power-cut-window.sh finish --run RUN [--apply]        (repeatable)
 #   power-cut-window.sh finish --run RUN --close-by-hand REASON [--apply] (a debt that finish cannot end; Rocky runs)
 #   power-cut-window.sh owed                              (which run may have left Rocky down; read-only)
@@ -28,12 +29,13 @@ LIMIT=${HFS_POWERCUT_LIMIT:-5400} # no new case later than this after Rocky's st
 READY=${HFS_POWERCUT_READY:-420}  # the recorder has its own, shorter bounds
 STEP_MAX=${HFS_POWERCUT_STEP:-900} # one step in the guest
 GONE=${HFS_POWERCUT_GONE:-60}      # from the call of the cut until the guest is gone
+ASK=${HFS_POWERCUT_ASK:-300}       # how long a question without an answer is repeated
 APPENDS=200
 LASTCUT='' LOST=0 # the last round whose cut was logged; 1 once a loss was judged
-GBIN='' OPT=() FIRST=1 LAST=12 ONLYCUTS=0 RECORDER='' ROOT='' TOOL='' GPID='' GSTART=''
+GBIN='' OPT=() FIRST=1 LAST=12 ONLYCUTS=0 SHORT=0 RECORDER='' ROOT='' TOOL='' GPID='' GSTART=''
 
 fence_usage() {
-	sed -n '5,11p' "${BASH_SOURCE[0]}" >&2
+	sed -n '5,12p' "${BASH_SOURCE[0]}" >&2
 	owing >&2
 	exit 2
 }
@@ -45,6 +47,7 @@ fence_parse() {
 		--apply) APPLY=1 AF=(--apply) ;;
 		--trim | --undo) OPT+=("$1") ;;
 		--only-cuts) ONLYCUTS=1 ;;
+		--short) SHORT=1 ;;
 		--run | --bin | --guest-bin | --evidence | --private | --first | --last | --close-by-hand)
 			[ $# -ge 2 ] || fence_usage
 			case $1 in
@@ -70,10 +73,11 @@ fence_parse() {
 	SELF=$E ROOT=/pc-$FRUN
 	TOOL=$PRIV/hfs-powercut
 	# The cuts come before what only measures: the time may run out. "full"
-	# is last: it fails on a build without task gc5, and a FAIL ends the window.
+	# is last: its FAIL would end the window before the measurements.
 	mapfile -t CASES < <(seq -f 'cut-%02g' "$FIRST" "$LAST")
 	CASES+=(left)
-	[ "$ONLYCUTS" = 1 ] || CASES=(flush "${CASES[@]}" j0 bench full)
+	[ "$ONLYCUTS" = 1 ] || CASES=(flush "${CASES[@]}")
+	[ "$ONLYCUTS$SHORT" != 00 ] || CASES+=(j0 bench full)
 }
 
 # check_step: no step but finish while another run owes one. A window whose cut
@@ -285,22 +289,53 @@ sofar() {
 	return 1
 }
 
+# ask CMD: a question that changes nothing. ssh's 255 and timeout's 124 are no
+# answer: it is asked again for ASK seconds. Every other status is the answer.
+ask() {
+	local t0 rc
+	t0=$(now)
+	while :; do
+		rc=0
+		"$@" || rc=$?
+		case $rc in 124 | 255) ;; *) return "$rc" ;; esac
+		[ $(($(now) - t0)) -lt "$ASK" ] || return "$rc"
+		sleep "$TICK"
+	done
+}
+# The pid and start of the guest are read once after each start: one lost call
+# must not end the window there either.
+eval "base_$(declare -f host)"
+host() { if [ "$*" = guest ]; then ask base_host guest; else base_host "$@"; fi; }
+
 # room_for CASE: what the case may write, in GiB, still fits f3. A disk that runs
 # full there gives the guest errors that look like losses.
 room_for() {
-	local gib=5
+	local gib=5 rc=0 out
 	[ "$1" != j0 ] || gib=15
-	pc_host space "$gib"
+	out=$(ask pc_host space "$gib") || rc=$?
+	say "$out"
+	case $rc$out in
+	0*) return 0 ;;
+	1BAD*) say "STOP: no room on f3 for case $1" ;;
+	124* | 255*) say "STOP: no answer from f3 about its room for case $1, asked for $ASK s" ;;
+	*) say "STOP: f3 cannot say whether it has room for case $1 (status $rc)" ;;
+	esac
+	return 1
 }
 one_case() {
 	# The last left volume is part of the round before it: it has no limit.
 	[ "$C" = left ] || [ $(($(now) - STOPPED_AT)) -lt "$LIMIT" ] || { say "STOP: $LIMIT s since Rocky stopped; no new case"; return 1; }
-	room_for "$C" || { say "STOP: no room on f3 for case $C"; return 1; }
+	room_for "$C" || return 1
 	mkdir "$D" && up || return 1
 	case $C in
 	cut-*) case_cut "${C#cut-}" ;;
 	*) "case_$C" ;;
-	esac || { say "FAIL case $C"; return 1; }
+	esac || {
+		say "FAIL case $C"
+		# A round that ended early may still have had a start refused.
+		[ ! -f "$D/acks.json" ] || sofar
+		return 1
+	}
 	sofar
 }
 # early_left: the window ends before its case left. If the guest still runs, the

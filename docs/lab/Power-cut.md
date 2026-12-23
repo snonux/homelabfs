@@ -60,7 +60,7 @@ Defaults chosen, for the reviewer:
 
 | Choice | Value | Why |
 |---|---|---|
-| Rounds in one window | 12 | each of the 4 checkpoint and start points comes up 2 to 3 times, each frame size 48 times |
+| Rounds in one window | 12 | each of the 4 checkpoint and start points comes up 2 to 3 times (`index opened` only in rounds 5 and 9), each frame size 48 times. 16 rounds would give it a third chance, but not surely fit the quota and the 90 min: a second run does that |
 | Last new case | 90 min after Rocky's stop | bounds Rocky's downtime; a second run can add rounds |
 | Waits of one round | 4 min until the jobs are ready, then 1 min for the held ones, 2 min for the cut | the recorder ends by itself |
 | One step in the guest | 15 min | |
@@ -68,9 +68,10 @@ Defaults chosen, for the reviewer:
 | Free space on f3 | at least 35 GiB in `facts`; before each case 5 GiB, before `j0` 15 GiB | the images grow, and the snapshots every 10 minutes keep what was written over. The guest's own quota of 40 GiB counts too |
 | Volumes | record size 16K for payload and index, default for the journal | the design's D9 |
 | Segments and interval | 64 KiB and 16 KiB | a few hundred commands rotate and commit many times |
-| Order | `flush`, cuts, `left`, `j0`, `bench`, `full` | the gate first; `full` needs gc5 and a FAIL ends the window |
+| Order | `flush`, cuts, `left`, `j0`, `bench`, `full` | the gate first; a FAIL of `full` would end the window before the measurements |
+| A question to f3 without an answer | asked again for 5 min | one lost ssh call is no answer, and no reason to end a window |
 | Trim | only with `--trim` | opt-in, as asked; it brings the pace and pointer jobs along, and a build without ub5 is refused before Rocky stops |
-| Undo | only with `--undo` | opt-in; needs gc5. A build without it cannot be told beforehand: the case is then INCONCLUSIVE and says why |
+| Undo | only with `--undo` | opt-in; needs gc5, which is on main. An older build cannot be told beforehand: the case is then INCONCLUSIVE and says why |
 | First FAIL | no further case, go to `finish` | nothing writes over the evidence |
 
 **The guest's own system disk has UFS and is cut too.** The driver syncs after
@@ -135,9 +136,9 @@ leaves the volume without a name for its new workspace.
   quota, three with record size 128K and two with 16K. Payload and index have
   another dataset, so that the journal is what runs full. The volume is filled
   until a write fails, stopped, the quota is raised to 256 MiB, and it is
-  started and compared as in 3.1. **It needs a build with gc5**
-  (`origin/gc5-undo-append`): without it a half frame refuses the start and the
-  case is a FAIL, which names gc5.
+  started and compared as in 3.1. **It needs a build with gc5** (on main):
+  without it a half frame refuses the start and the case is a FAIL, which names
+  gc5.
 - **`j0`:** the sync of a whole journal of 1 GiB in 64 and in 1024 segments:
   all clean, the last 4 KiB dirty (after a kill), everything dirty (the bound
   that the disk sets), and one read of the same files to compare with.
@@ -181,7 +182,13 @@ job of a later round of the same run, or the case `left`
 - **FAIL:** a volume does not open, or its state is not one of the allowed ones,
   or a synced stream has fewer whole frames than were acknowledged. One is
   enough, in any round. **A `start` or `pointer` job that is refused under the
-  recorder counts as well**, also if a later start opens the volume.
+  recorder counts as well**, also if a later start opens the volume, and also if
+  its own round never came to its cut.
+- **A round that ended before its cut** is no sample and is named with its error.
+  If a start was under way then, nobody knows how it went: INCONCLUSIVE.
+- **Runs of different builds** are INCONCLUSIVE together: `judge` compares the sum
+  of the FreeBSD binary in each `plan.sha256sums`. A folder without that sum is
+  INCONCLUSIVE too, and a run given twice is an error.
 - **Half a frame** at the journal's end is no FAIL, wherever a start meets it: it
   is counted for 9c5 (3.1).
 - **INCONCLUSIVE:** no FAIL, but fewer than 8 rounds count, or samples are
@@ -196,6 +203,19 @@ job of a later round of the same run, or the case `left`
 - `full`: PASS with at least 4 attempts that ran full and opened with every
   acknowledged command, one of them with a write that failed inside a frame;
   FAIL if one does not open or lost something.
+
+**Not tested, whatever the verdict says:**
+
+- **A power cut during a rebuild.** A start that rebuilds passes none of the four
+  points, so no round cuts it in its start. The verdict on `start` says how many
+  that were: `N of M starts rebuilt and were not cut in their start`.
+- **A cut in the start of a volume that was trimmed before.** The `left` volume of
+  a round has no Trim, also with `--trim`; the `trim` volume is opened after its
+  cut, but not cut again.
+
+The verdict `runs` names each run that was read, its rounds and its build.
+**`judge` cannot know of a folder that it was not given.** So every run that began
+goes into the call, also one that ended early.
 
 The driver's own result is another thing: `RESULT PASS window` says that every
 case ran and Rocky is back. What the evidence says is in `verdict.txt`.
@@ -216,17 +236,21 @@ $W window --run "$RUN" --apply  # Rocky stops, the cases run, Rocky starts
 $W judge  docs/lab/results/YYYYMMDD-power-cut-r1
 ```
 
+**One build for all runs.** The plain run, the `--trim` run and the `--undo` run use
+the same two files (each run keeps them in `~/hfs-RUN`). If the build has to change
+in between, the plain run is repeated with the new one.
+
 - `facts` must be free of `BAD`. **Read `facts/power-cut.txt`:** the options of
   the guest's disk (`disk1_opts`) and the `sync` property of the image's
   dataset decide what a flush is worth. `sync=disabled` or `nocache`-like
   options must be named in the result.
-- `--only-cuts` leaves out all but the cut rounds, `--first N` and `--last N`
-  choose the rounds. A new run needs a new run number; `judge` takes several
-  evidence folders and judges their rounds together. The first round of a run
-  has no `start` job.
+- `--only-cuts` leaves out all but the cut rounds and `left`, `--short` keeps
+  `flush` as well, `--first N` and `--last N` choose the rounds. A new run needs a
+  new run number; `judge` takes several evidence folders and judges their rounds
+  together. The first round of a run has no `start` job.
 - `--trim` adds the trim, pace and pointer jobs, `--undo` the undo job. Each is
   a run of its own, after a PASS without them. Give `judge` the same options, and
-  both evidence folders: the longer rounds of `--trim` rebuild more often, so that
+  all evidence folders: the longer rounds of `--trim` rebuild more often, so that
   a point of `start` may be missing there (2 of 4 rehearsals).
 - Exit codes: 0 passed, 1 STOP, 2 refused, 3 dry run. `judge`: 0 PASS, 1 FAIL,
   4 INCONCLUSIVE, 2 error.
