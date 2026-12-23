@@ -3,8 +3,9 @@
 > **What:** how two sequencers in a row are kept from ending one snapshot set
 > differently, and why B's record of the end delays no promise (task bb5).
 > **When:** before changing `internal/snapshot/book`, `internal/snapshot/barrier`
-> or the order of A's and B's writes. **Sections:** How a set ends. This summary
-> is not normative; the text below decides.
+> or the order of A's and B's writes. **Sections:** How a set ends; How a
+> release takes effect (kind 26, task ab5). This summary is not normative; the
+> text below decides.
 
 A, B, the records and the book are those of
 [Records in A's stream and on B](03-stale-clients-restore-sn09-sn10.md#records-in-as-stream-and-on-b-bb5).
@@ -161,3 +162,38 @@ so an epoch must never fall. Within a generation the coordinator and the promise
 store ensure that. A recovery after a loss starts a new generation, and its
 kind 19 is refused unless every volume's epoch exceeds that of each predecessor
 authority (`record.VerifyNormalLoss`).
+
+## How a release takes effect
+
+Status: **planned**, task `ab5` (rework after review 1), behind the same key.
+
+A kind 26 record changes a set's pins, so it has the same problem as an end and
+the same solution. A set has two places for a release: the **first** (`REPLACE`
+or `DISCARD`) and, after a `REPLACE`, the `RETIRE`. For each place the release
+is a **decision** of the epoch: epoch and hash of A's authority and the exact
+kind 26 payload. What the section above says about decisions holds for each
+place by itself: what B refuses, the highest epoch counts, a later sequencer
+decides an adopted one again in its own epoch, one payload per epoch.
+
+| Step | What happens |
+| --- | --- |
+| R0 | A makes every check of the mode. B holds every earlier record. |
+| R1 | B records the decision, or refuses. |
+| R2 | A records it in its own book. |
+| R3 | A writes the kind 26 record into its stream. |
+| R4 | B holds the record. |
+| R5 | A changes the pins in one step and reports the release. |
+
+**Reported means recorded on both.** Until R4 the pins stay, status shows the
+set as pinned and the answer is `release-pending`. After R4 every later pair
+finds the record itself, and a decision of a place that has a record is over.
+
+**No decision may be dropped.** A decision without a known record was never
+reported, but the record may lie on the node that is away. So a later
+sequencer never decides otherwise; it writes the same payload again.
+
+**A `RETIRE` is surveyed again.** Before a later sequencer completes a known
+`RETIRE` decision it asks again whether a restore, a catch-up or a transfer
+names the set. If one does, or this node cannot tell, the decision stays open
+and the pins stay; the service still opens. So a decision that only an absent
+node knew cannot end a set that a restore began to use meanwhile.
