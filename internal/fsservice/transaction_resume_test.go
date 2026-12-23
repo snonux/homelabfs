@@ -349,19 +349,11 @@ func TestTransactionResumptionSurvivesTheLossOfEveryMessage(t *testing.T) {
 	}
 	for n := 1; n <= total; n += 1 + n%2 {
 		f, before := crashed()
-		var lose atomic.Bool
-		lose.Store(true)
-		next := 0
-		f.reopenWith(uid(6), uid(8), func(int) bool {
-			next++
-			return lose.Load() && next == n
-		})
+		var next atomic.Int64 // the wire counts without a lock
+		f.reopenWith(uid(6), uid(8), func(int) bool { return next.Add(1) == int64(n) })
 		for {
 			f.idle()
-			f.mu.Lock()
-			passed := next >= n
-			f.mu.Unlock()
-			if passed {
+			if next.Load() >= int64(n) {
 				break
 			}
 			runtime.Gosched()
@@ -458,8 +450,9 @@ func randomCrashes(t *testing.T, seed uint64) (crashes, committed int) {
 		for { // each resumption may crash as well
 			crashes++
 			rng.Shuffle(3, func(i, j int) { nodes[i], nodes[j] = nodes[j], nodes[i] })
-			left := rng.IntN(260)
-			f.reopenWith(nodes[0], nodes[1], func(int) bool { left--; return left < 0 })
+			var left atomic.Int64
+			left.Store(rng.Int64N(260))
+			f.reopenWith(nodes[0], nodes[1], func(int) bool { return left.Add(-1) < 0 })
 			for {
 				select {
 				case <-f.Resumed():
@@ -471,10 +464,7 @@ func randomCrashes(t *testing.T, seed uint64) (crashes, committed int) {
 				default:
 				}
 				f.idle()
-				f.mu.Lock()
-				dead := left < 0
-				f.mu.Unlock()
-				if dead {
+				if left.Load() < 0 {
 					break
 				}
 				runtime.Gosched()
@@ -497,17 +487,15 @@ func randomCrashes(t *testing.T, seed uint64) (crashes, committed int) {
 			}
 			learn(number, wait(t, c))
 		case 2:
+			var left atomic.Int64
+			left.Store(rng.Int64N(80))
 			f.mu.Lock()
-			left := rng.IntN(80)
-			f.at = func(int) bool { left--; return left < 0 }
+			f.at = func(int) bool { return left.Add(-1) < 0 }
 			f.mu.Unlock()
 			c := f.Execute(requests[number])
 			for {
 				f.idle()
-				f.mu.Lock()
-				dead := left < 0
-				f.mu.Unlock()
-				if dead || answered(c) != nil {
+				if left.Load() < 0 || answered(c) != nil {
 					break
 				}
 				runtime.Gosched()

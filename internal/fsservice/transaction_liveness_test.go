@@ -53,7 +53,7 @@ func (w *looseWire) waiting() int {
 
 // deliver moves one message. A role may refuse a late one; that is no failure.
 func (w *looseWire) deliver(m origintxn.Message) {
-	if m.To.Node == w.f.TransactionService.self.Node {
+	if m.To.Node == w.f.self.Node {
 		_ = w.f.Deliver(m)
 		return
 	}
