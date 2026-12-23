@@ -495,12 +495,13 @@ func TestFallbackSyncsTheWholeJournal(t *testing.T) {
 	}
 }
 
-// TestDefaultStartOnlyAddsJ0 (task gc5): J0 is the one change of a start on
-// the default path (Reuse off). Before the first read of a segment it syncs
-// each segment once and then the directory; after it come the calls of a
-// start before gc5: reads, and the writer's own sync of the open segment and
-// the directory. Nothing in the journal changes, and the volume serves the
-// same data.
+// TestDefaultStartOnlyAddsJ0 (task gc5): J0 and the truncate of the open
+// segment to the size it has are the only changes of a start on the default
+// path (Reuse off). Before the first read of a segment J0 syncs each segment
+// once and then the directory; after it come the calls of a start before gc5:
+// reads, and the writer's own sync of the open segment and the directory. The
+// truncate comes before that sync (segment's logSize; ZFS then logs the size).
+// Nothing in the journal changes, and the volume serves the same data.
 func TestDefaultStartOnlyAddsJ0(t *testing.T) {
 	c := midRun
 	c.Reuse, c.Trim = false, false
@@ -537,7 +538,8 @@ func TestDefaultStartOnlyAddsJ0(t *testing.T) {
 		t.Fatalf("the start began with %v, want J0: %v", log[:len(j0)], j0)
 	}
 	rest := slices.DeleteFunc(log[len(j0):], func(s string) bool { return strings.HasPrefix(s, "read ") })
-	if want := []string{"sync " + files[len(files)-1].name, dir}; !slices.Equal(rest, want) {
+	open := files[len(files)-1].name
+	if want := []string{"change truncate " + open, "sync " + open, dir}; !slices.Equal(rest, want) {
 		t.Fatalf("after J0 the start did %v, want only the writer's %v", rest, want)
 	}
 	if err = sameTree(before, fileTree(t, journal)); err != nil {

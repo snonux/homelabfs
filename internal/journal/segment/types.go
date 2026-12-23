@@ -125,6 +125,7 @@ type Writer struct {
 	stream   Stream
 	opts     Options
 	file     vfs.File
+	path     string // of file
 	current  Summary
 	next     uint64
 	previous *record.FrameRef
@@ -140,6 +141,7 @@ type Writer struct {
 	pending []*completion
 	err     error
 	closed  bool
+	redo    *redoing // the undo of a failed write goes on (undo.go)
 }
 
 // Directory returns the canonical journal-format path for this stream.

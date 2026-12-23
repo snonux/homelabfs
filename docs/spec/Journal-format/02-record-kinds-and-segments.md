@@ -236,7 +236,9 @@ a history by filename, timestamp, highest sequence, or valid CRC alone.
   finish: the init command reports the error, writes no `volume.json`, and
   keeps what it made; create the volume in a new directory). If the truncate
   fails, or is not yet durable at a power cut, the rule above applies to what
-  is left.
+  is left. The file's size decides whether it failed: a full ZFS dataset cuts
+  and still returns `EDQUOT`
+  ([full dataset](../Durability/03-reuse-trim-performance.md#the-undo-on-a-full-zfs-dataset)).
 - A fully present frame with invalid CRC, impossible length, invalid schema,
   unknown format or mismatched identity is corruption/unsupported data, even at
   EOF. Do not call it a torn write and erase it. A verified peer may rebuild a

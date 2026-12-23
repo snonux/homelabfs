@@ -3,7 +3,6 @@ package segment
 import (
 	"context"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -61,6 +60,8 @@ func NewWriter(ctx context.Context, backend Backend, stream Stream, options Opti
 			if err != nil {
 				return nil, err
 			}
+			w.path = w.current.Name
+			w.logSize(ctx)
 			if err := syncFile(ctx, w.file, options.Failpoint); err != nil {
 				_ = w.file.Close()
 				return nil, err
@@ -79,9 +80,7 @@ func NewWriter(ctx context.Context, backend Backend, stream Stream, options Opti
 		return w, nil
 	}
 	if err := w.create(ctx); err != nil {
-		if w.file != nil {
-			_ = w.file.Close()
-		}
+		_ = w.Close() // also ends an undo of the failed OPEN
 		return nil, err
 	}
 	return w, nil
@@ -214,7 +213,8 @@ func (w *Writer) Seal(ctx context.Context) error {
 }
 
 // Close releases the descriptor and fails pending unsynced receipts. It adds no
-// barrier. After any uncertain failure, recover through a fresh writer.
+// barrier, but ends the undo of a failed write (undo.go). After any uncertain
+// failure, recover through a fresh writer.
 func (w *Writer) Close() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -223,6 +223,7 @@ func (w *Writer) Close() error {
 	}
 	w.closed = true
 	w.finish(ErrClosed)
+	w.redo.end()
 	if w.file != nil {
 		return w.file.Close()
 	}
@@ -258,7 +259,7 @@ func (w *Writer) create(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	w.file = f
+	w.file, w.path = f, name
 	w.segments[open.Segment] = struct{}{}
 	if err := hit(w.opts.Failpoint, "after-create"); err != nil {
 		return err
@@ -356,49 +357,6 @@ func (w *Writer) write(ctx context.Context, data []byte) error {
 		return w.undo(ctx, err)
 	}
 	return hit(w.opts.Failpoint, "after-append")
-}
-
-// undo takes back a frame write that failed or came up short (task gc5):
-// it cuts the open file to where that write began and syncs it, so that a
-// full pool leaves no half frame, which every later start would refuse. It
-// returns the write's error either way; the caller makes it sticky, and the
-// stream still needs a fresh writer.
-//
-// The cut is at state.offset: the end of the last complete frame this
-// writer wrote to this file, or the end NewWriter verified and synced, or 0
-// in a file create has just made. Everything after it came from the one
-// write that failed. No receipt was handed out for it, no sync ran since,
-// and Append had not returned, so no answer, sync or reader rests on it.
-//
-// Frames before the cut stay, also those of the same command (a MUTATION
-// before its failed COMMIT) and those with a pending receipt: they are
-// complete, their receipts were handed out and they may have been read. A
-// MUTATION without its COMMIT is not selected. The sync here may make them
-// durable, but their receipts fail with the writer, as after any failure.
-//
-// If the cut fails, the torn tail stays and the next start refuses it, as
-// before. If only its sync fails, the file is short but a power cut may
-// bring the half frame back.
-func (w *Writer) undo(ctx context.Context, cause error) error {
-	// A canceled context may be the cause; it must not stop the undo.
-	ctx = context.WithoutCancel(ctx)
-	err := hit(w.opts.Failpoint, "before-undo")
-	if err == nil {
-		err = w.file.Truncate(ctx, w.state.offset)
-	}
-	if err == nil {
-		err = hit(w.opts.Failpoint, "undo-truncated")
-	}
-	if err == nil {
-		err = w.file.Sync(ctx)
-	}
-	if err == nil {
-		err = hit(w.opts.Failpoint, "undo-synced")
-	}
-	if err != nil {
-		return errors.Join(cause, fmt.Errorf("undo of the failed write: %w", err))
-	}
-	return cause
 }
 
 func (w *Writer) structuralHeader(sequence uint64) record.Header {

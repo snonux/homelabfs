@@ -14,8 +14,9 @@
 > (storage step S6b: durable L0, the merge rule, acceptance records and
 > the residual, upgrade and U1, a blocked stop and the undo of a failed
 > journal write, downgrade, bounded reopen,
-> when Trim may go on); Performance consequence and validation. This summary is not
-> normative; the text below decides.
+> when Trim may go on); The undo on a full ZFS dataset; Performance
+> consequence and validation. This summary is not normative; the text below
+> decides.
 
 <!-- moved text below (task v55); the S6b subsection was added by task m65,
 the J0 section by task gc5 -->
@@ -34,9 +35,10 @@ refuses the start. J0 changes no byte of the journal.
   after its mark. With Reuse off, with an empty workspace, and again before
   the rebuild after a refused reuse (a refused record's mark proves
   nothing): every segment.
-- **The default path.** This is the one change gc5 makes with Reuse off:
-  one sync per segment and one directory sync more at start. The rest of the
-  start is the same (`TestDefaultStartOnlyAddsJ0`). A workspace built with
+- **The default path.** With Reuse off gc5 adds one sync per segment and one
+  directory sync at start, and a truncate of the open segment to the size it
+  has ([why](#the-undo-on-a-full-zfs-dataset)). The rest of the start is the
+  same (`TestDefaultStartOnlyAddsJ0`). A workspace built with
   Reuse off is not reused today (its record names no mark), so there J0
   guards against a start's own power cut tearing the last frame.
 - **Every start needs write access to the segments it syncs**, because it
@@ -376,8 +378,8 @@ are cited by number). With no floor, everything above is unchanged.
   comes before the cut is durable. After a kill behind the cut, J0 of the
   next start makes the cut durable. Every start refuses half a frame, with
   Trim on or off, and the guard stays: the service never repairs a torn
-  tail (`TestFailedUndoReopen`). That the cut works on a full ZFS pool or at
-  a quota is argued, not run: `o55` has the quota test.
+  tail (`TestFailedUndoReopen`). A full ZFS dataset has
+  [its own section](#the-undo-on-a-full-zfs-dataset).
 - **Downgrade.** Start S6b to a clean stop, then downgrade. A start on a
   journal that ends in an unselected frame (a SEAL, or a MUTATION without
   its COMMIT) needs one more journaled command before its stop is clean.
@@ -395,6 +397,39 @@ are cited by number). With no floor, everything above is unchanged.
   the redo) has passed; then only on disposable lab and canary volumes,
   through `nfsdev.OpenTrimming` or a daemon key from its own task. Never
   on production. Until then Trim stays off by default.
+
+## The undo on a full ZFS dataset
+
+Measured on FreeBSD 15.1 with a quota of 48 MiB (2026-12-23). A frame of more
+than one record (128 KiB) that fails with `EDQUOT` can leave its first records
+in the file. The truncate cuts them off and still returns `EDQUOT`; it is then
+not in the intent log, and an fsync does not make it durable. That happens when
+its transaction group is written, within about 5 s; only then does the freed
+space count, and a truncate succeeds.
+
+- **The writer** goes by the size of the file. If nothing of the frame is
+  there, it is done. If the truncate returned an error, it repeats it every
+  second in the background, for at most 15 s, and syncs after one succeeded.
+  It does not sync before: that would log the half frame's writes without the
+  cut. Nobody waits: the command has its error at once, the blocked service
+  refuses the next ones at once, and a stop makes one last try.
+- **The next start** truncates the open segment to the size it has, which cuts
+  nothing. Its J0 may just have logged the writes of a half frame; the
+  truncate puts the size behind them. Without it a power loss could leave
+  parts of that frame behind a new, acknowledged one.
+- **What is left.** A power loss before that transaction group is written can
+  bring the half frame back, and then every start refuses. No acknowledged
+  write is lost. The same holds for a start within those seconds on a dataset
+  that is still full.
+- **Other truncates and failed writes** need no change. A payload truncate or
+  write that fails (`storage`) blocks the service before the command is in the
+  index record. The next start repeats it from the journal, and refuses while
+  there is no room. It must not take the cut for done: only a truncate that
+  succeeded is durable with the payload's sync. The same holds for the empty
+  payload of a new object.
+- **Tests.** `undo_full_test.go` in `segment` (a model of the above),
+  `TestFullPoolPowerLoss`, and `TestZFSFull` on a real dataset; its comment says
+  how to run it, also with a power loss.
 
 ## Performance consequence and validation
 
