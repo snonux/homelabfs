@@ -1,5 +1,8 @@
 BLOCKED
 
+(Round 2 at 4f75ba66, at the end: BLOCKED on one doc finding, R2-B1.
+Round 1's B1 and B2 are fixed.)
+
 # Durability review: gc5 on a full ZFS dataset (gc5-zfs-full, 4727e20b)
 
 Report only: nothing on the task branch is changed. The base is `origin/main`
@@ -323,3 +326,255 @@ that.
 - B1's fix in a throwaway tree (not committed): the B1 test and every undo,
   full and start test pass.
 - N1 probe in a throwaway tree: it shows the cut acknowledged frame.
+
+## Round 2 (4727e20b..4f75ba66)
+
+Scope: only this range. It fixes B1, B2 and N1 to N6 of round 1, merges
+`gc5-zfs-review-tests` (c60da6c1) and brings the 9c5 design
+(`docs/design/Torn-tail-repair.md`).
+
+**Verdict: BLOCKED** on one doc finding, R2-B1: the spec promises a lock the
+code can release. The fix is one sentence, or three lines in the two places
+that release the lock.
+
+The rest:
+
+- Round 1's B1 and B2 are fixed.
+- N1, N3 and N4 are resolved.
+- N2 is resolved, with one limit pinned by a test (R2-N1).
+- N5 and N6 are answered.
+
+### Round 1 findings now
+
+| Finding | Status | Evidence |
+| --- | --- | --- |
+| B1 | **fixed** | `logSize` keeps the error in `w.owed`. `settle` repeats the same-size truncate in `Append`, `Seal` and `Ready`, under `w.mu`, before any frame. My `TestReviewStillFullStartThenRoom` now passes. The author's `TestOwedTruncateComesFirst`, `TestNotReadyIsNoFailure` and `TestStartOnFullPool` pass. |
+| B2 | **fixed** | Journal-format part 2 l.226-230: the cut is synced before the report, or in the background once a truncate succeeds. |
+| N1 | **resolved, gap stated** | Size check before each repeated truncate; see question 2. |
+| N2 | **resolved, one limit** | `Close` waits at most 5 s, without `w.mu`, and reports `ErrUndoRunning`; see question 3 and R2-N1. |
+| N3 | **resolved** | Log lines for put off, durable and given up (`TestUndoIsLogged`). |
+| N4 | **resolved** | `sync(8)`, other fsyncs and `sync=always` are named, as read from the source, not measured. |
+| N5 | not addressed (lab) | Still to be checked once on the lab: o55's `undo-synced` point needs room to come back within 15 s. |
+| N6 | **answered** | The marker proposal is in Torn-tail-repair "Still open"; see question 4. |
+
+### Question 1: does anything write behind the open segment before the owed truncate?
+
+**No path found.**
+
+- **Writer.** Only `Append` and `Seal` write frames, and both call `settle`
+  first, under `w.mu`. The OPEN of a rotation, its SEAL and the rename all
+  follow from `Append` after `settle`.
+- **NewWriter** writes nothing after `logSize`, only its sync of the file and
+  of the directory. A stream recovered ending in a SEAL owes nothing: its
+  next OPEN goes to a new file. `TestNewSegmentOwesNothing` covers the OPEN
+  that failed after a SEAL.
+- **Flush** writes no frame. `owed` is set only at a start, so no later
+  failure can create a new debt.
+- **Trim** removes closed segments only, and syncs directories. It never
+  touches the open file.
+- **Receiver, origin, snapshot.** None of them uses a `segment.Writer`
+  (grep: the only users are `fsservice`, `transactions`, `nfsdev` Init and
+  `daemoncli` init).
+  - The two init paths make new streams, which owe nothing.
+  - `origin_source` and `storage/snapshot` write files of their own, not the
+    open segment.
+- **fsservice.** Every journal write goes through `journalProtected`, then
+  `admitPaced`, then `admitJournal`. `admitJournal` asks `Ready` before
+  anything. The pace's step (`takeStep`, a SEAL) comes only after that
+  admission.
+- **Start sweep and recovered plans** go the same way. The sweep takes
+  NoSpace as "try later" (`lifetimes.go:286`).
+
+**Is NoSpace the right answer?** For a full dataset, yes. NFS sees ENOSPC,
+reads go on, and the first command after room returns settles the truncate.
+`TestStartOnFullPool` shows create, unlink, create refused, reads served, no
+block, then a create that is kept across a crash. See R2-N2 for the case
+where the truncate fails for another reason.
+
+**Does a refused command leave anything behind?** No.
+
+- `reserve` asks `Ready` before it makes the reservation file, so a refusal
+  there leaves no file. `refused()` then calls `released`, which finds no
+  entry and returns, and `unused` gives the operation ID back.
+- `admitJournal` refuses before the first append.
+- A passing `Ready` clears `owed` for good. So a reservation made after it
+  cannot be refused by the debt later in the same command.
+- In `transactions`, which is not a daemon path, `Append` returns
+  `ErrNotReady` as a plain error. That error is not sticky, so nothing is
+  left half done there either.
+
+### Question 2: the size check before the repeated truncate (N1)
+
+`try` looks at the size and, if it differs from the size the repetition
+began with (`seen`), stops with `errOvertaken`. The probe from round 1 (a
+second writer appends while the first is still open) now keeps both frames.
+
+The gaps left:
+
+1. **Look, then cut.** A second writer that appends between the look (`Stat`)
+   and the truncate is not seen. The code comment says so and refers to
+   `NewWriter`'s precondition.
+2. **No size at the start, no check.** If the `Stat` in `redoLater` fails,
+   `seen` is -1 and every check is skipped, as in round 1. That is rare, an
+   EIO on a stat.
+3. **Size, not identity.** A second writer whose own failed append is undone
+   back to exactly `seen` looks unchanged. That is harmless: its frame was
+   never acknowledged, and the cut goes to the same size.
+4. **The precondition.** It is kept by the flock and one service per volume,
+   not by code. That is sufficient for the product.
+
+None of these blocks.
+
+### Question 3: can a truncate that hangs past Close cut a new writer's file? (N2)
+
+**In code: yes, nothing stops it.** After `ErrUndoRunning` the goroutine
+keeps the descriptor; it is closed only when the call returns, so the number
+is not reused. A truncate that is already past `try`'s look and its `gone`
+check goes through when the pool answers. A `Stat` that hangs is harmless:
+`gone` is checked after it.
+
+**On FreeBSD/ZFS, very likely not**, by the kernel's order:
+
+- `zfs_setattr`, then `zfs_freesp`, then `zfs_trunc` hold the vnode lock and
+  the file's range lock while they wait for a transaction.
+- A new writer's recovery reads, `Stat`, writes and syncs of that file wait
+  behind them, in this process or any other.
+- So the truncate is carried out before anything the new writer does.
+- On the ZFS path the file is already short (`seen` equals `size`), and that
+  truncate cuts nothing.
+
+This is argued from the source, not measured.
+
+**Pinned:** `TestReviewNoGuardAfterGivingUp` on `gc5-zfs-review-tests`
+(2417d582). On a model file system that does not order calls to one file,
+the late truncate cuts the new writer's acknowledged frame. The test passes
+by asserting that loss and must change if a guard is added. The cheap guard
+is to keep the volume's flock while a writer reports `ErrUndoRunning`
+(R2-B1).
+
+### R2-B1: the lock is not held as the spec says (BLOCKING, doc)
+
+Durability part 3 ("A stop") says: "The stop still waits in the store's last
+commit, as before gc5. The process cannot exit before the pool answers, so
+the volume's lock stays held until then." `undo.go`'s `end` comment says the
+same.
+
+**What the code does:**
+
+- `nfsdev.Volume.Close` (volume.go:387-401) and the daemon's lifecycle
+  (lifecycle.go:155) close the flock after `Service.Close`, whatever it
+  returned.
+- `Service.Close` waits in the store only while the store still serves:
+  `Store.Close` commits only if `ready && idx != nil && cat.err == nil`
+  (blocks.go:259).
+- A store whose commit failed earlier, for example with ENOSPC on the same
+  full dataset, does no I/O on close.
+
+**Result.** The service returns `ErrUndoRunning`, and the volume releases its
+flock while the truncate still hangs. Another process can then take the
+volume. Its safety then rests on the kernel's order from question 3, not on
+the lock. The process may indeed hang in exit, but the lock is already gone.
+
+**Reproduce (by reading):**
+
+1. A store commit fails with ENOSPC (`cat.err` is set).
+2. A journal write fails, and its cut is repeated in the background.
+3. The pool suspends.
+4. `Volume.Close`: `Writer.Close` returns `ErrUndoRunning` after 5 s,
+   `Store.Close` skips its commit, and `v.lock.Close()` runs.
+
+**Fix, either:**
+
+- (a) `nfsdev` and the daemon keep the lock, and do not close the
+  descriptor, while `errors.Is(err, segment.ErrUndoRunning)`, so the process
+  holds the lock until it exits; or
+- (b) the spec and the comment state the kernel-order argument instead of
+  the lock.
+
+(a) is the stronger fix and about three lines in each place.
+
+### R2-N1: a hang inside Append still holds w.mu (non-blocking)
+
+If the pool suspends inside the synchronous first cut, or in `settle`'s
+truncate, the call hangs holding `w.mu`. `Close` (which takes `w.mu` first),
+`Usage`, `End` and `Ready` then hang too. `Service.Close` waits for the
+worker before it gets that far, so the daemon is no worse than before gc5.
+But "Close waits at most 5 s" holds only for the background repetition.
+Worth half a sentence.
+
+### R2-N2: a truncate that keeps failing for another reason reads as a full disk (non-blocking)
+
+`settle` turns any error into `ErrNotReady`, which fsservice answers as
+NoSpace: an EIO, a size that differs from the verified one, or a read-only
+dataset. That goes on for as long as the error stays. The service does not
+block, clients see ENOSPC, and the log has one line at the start: a failed
+retry is not logged again (only success is).
+
+A size mismatch should not happen after recovery verified the size, but if
+it did it would not go away by itself. **Suggestion:** map only EDQUOT and
+ENOSPC to `ErrNotReady`. Treat anything else as a failure that blocks, or at
+least log each failed retry at a limited rate.
+
+### R2-N3: the 9c5 design carries stale statements about gc5 (non-blocking)
+
+Nothing in `Torn-tail-repair.md` reads as built:
+
+- the summary says "Design only";
+- Decision 6 says "Nothing is built before gc5 is merged and the o55 power
+  cuts";
+- the test plan is "written first against a stub";
+- the marker is "not decided, not built".
+
+`Index.md` has its line, and Durability and Journal-format name no 9c5 code.
+
+Stale statements, written before gc5 existed:
+
+- l.31-35: gc5 is "not yet pushed", and "The writer truncates …, syncs it,
+  and stays failed". On a full ZFS dataset it now reports before the sync.
+- l.389-393, "Not verified": "that a truncate works on a full pool come[s]
+  from … general knowledge, not from a run". Now measured: it cuts and
+  returns EDQUOT, and the cut is not logged.
+- l.397: "gc5 was not readable yet".
+- l.12-14: "(0c5) exist only there". Those branches are merged now.
+
+A dated note at the top ("written before gc5; see Durability part 3 for
+what gc5 does") would do. The design is not normative, so this does not
+block.
+
+### Question 4: the 9c5 marker proposal (round 1's N6)
+
+The marker is sound as a direction:
+
+- an unlink on a full ZFS dataset frees space, so it can still run;
+- a directory sync commits the directory's log records, not the file's
+  writes;
+- "marker gone plus a torn tail at B" then shows that the tail came from a
+  write that failed while the process lived;
+- it rightly excludes bytes behind an acknowledged frame, which `Ready` now
+  prevents.
+
+Conditions it must add before it is decided:
+
+1. **A new marker is durable before the first frame.** The new marker (file
+   and directory sync) must be durable before the first frame of its
+   segment, after `settle`. Otherwise a crash in between leaves a later
+   kill's tear without a marker, and a start would cut a tail it cannot
+   prove.
+2. **A lying fsync.** It does not answer C7: a torn acknowledged frame with
+   the marker present still refuses, as today. That should be said.
+3. **One marker per open segment, with its life cycle.** The marker is made
+   before the OPEN and removed after the SEAL is published. Both steps are
+   new crash points for the harness.
+4. **Unmeasured basis.** "Unlink works and is logged on a full dataset" is
+   read from the source; o55 or TestZFSFull should measure it.
+
+### What I ran (round 2)
+
+- `go test -race ./internal/journal/segment/ -run 'TestReview|TestAligned|Owed|Undo|Full|Ready'`
+  on 2417d582: ok. My round-1 B1 test passes now.
+- `go test ./internal/storage/storagecrash/ -run 'TestStartOnFullPool|TestFullPoolPowerLoss|TestKilledBeforeUndoRefuses|TestDefaultStartOnlyAddsJ0'`:
+  ok.
+- `go test ./internal/fsservice/ -run 'NoSpace|Full|Reserv|Remove'`: ok
+  (96 s).
+- Probes in a throwaway tree: the round-1 N1 probe now keeps both frames;
+  the stuck-truncate probe became `TestReviewNoGuardAfterGivingUp`.
