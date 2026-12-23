@@ -131,15 +131,24 @@ or was about to (`internal/csirecord/refuse.go`).
   go on with that by themselves. If a look finds that the right may have passed on, by the
   [same table](#lost-claim-answers), the stage gets the mark and its end stops: a claim that
   names `s` again is freed only by the operator's command below. The looks are the
-  first pass after a start (`closing`), a `ClaimStatus` (`closing`) and the release itself.
-  An abandoned stage never gets the mark; it was never complete.
-  - **Limit:** once a stage is `releasing`, another worker's claim with `Highest` of `s` or
-    more looks like the result of an ordinary release, so the stage ends without a mark. If
-    in truth the claim was lost before it was released, and the old value is restored later,
-    no record speaks against it. And what nobody looks at, nobody sees: if the other
-    worker's claim came and went between two looks, the end goes on.
+  first pass after a start, a `ClaimStatus` and the release itself. A `ClaimStatus` counts
+  before the first pass too, also for a complete stage. It reports the claim that it judged,
+  or an error (`busy` while another step runs). Four limits are left:
+  - **An ordinary release looks the same.** Once a stage is `releasing` and `unmounted`,
+    another worker's claim with `Highest` of `s` or more can be what follows this host's
+    release, so the stage ends without a mark. If in truth the claim was lost before it was
+    released, and the old value is restored later, no record speaks against it. That holds
+    during the release too: after a kill before the record is removed, the next daemon frees
+    the restored claim.
+  - **What nobody looks at, nobody sees:** if the other worker's claim came and went between
+    two looks, the end goes on.
   - **If this mark cannot be written,** the end stops for this daemon's life. A restart
     forgets it, goes on with the end, and frees a claim that names `s`.
+  - **An abandoned stage never gets the mark.** The claim may have named it, if only the
+    answer to its write was lost. But this host cannot tell a lost claim from an ordinary lost
+    race for it, which would then need an operator each time. So if the old claim that names
+    `s` is restored, the end frees it, also beside another worker's stage. The stage was
+    never served, so its guest has no old pages.
 - **If it cannot be written** for a complete stage, the export goes on answering JUKEBOX, in this daemon's life
   also if the claim names `s` again, and the log says so. After a failed write the store
   needs a daemon restart; if the record file is only full, the daemon tries again by itself,

@@ -572,8 +572,9 @@ func (b *Backend) Unpublish(ctx context.Context, r csirecord.PublishRequest, pub
 }
 
 // Claim implements csihostapi.Backend. If the answer is not the claim of the
-// stage here, that is looked at again, alone, and acted on. Once a stage is Releasing its
-// claim can be another's rightly, so then only the release itself judges it.
+// stage here, that is looked at again, alone, and acted on, also before the first pass and
+// while the old export cannot be closed (review of wc5, N1). The caller gets that second
+// answer or an error: what cannot be remembered is not reported.
 func (b *Backend) Claim(ctx context.Context, volume csirecord.ID) (c csirecord.Claim, err error) {
 	defer b.contain(&err)
 	if err := b.mine(volume, b.c.View); err != nil {
@@ -581,13 +582,18 @@ func (b *Backend) Claim(ctx context.Context, volume csirecord.ID) (c csirecord.C
 	}
 	r, err := csirecord.ReadClaim(ctx, b.c.Claims, volume)
 	_, denied := claimState(err)
-	if cur, ok := b.current(); ok && cur.WasComplete() && cur.State != csirecord.Releasing && (denied || err == nil && (r.Claim.Worker != b.c.Worker || r.Claim.Stage != cur.Generation)) {
-		_ = b.step(func() error { // the caller gets what was read
-			if _, adopted, _, _ := b.view(); !adopted {
-				return nil // settle looks
-			}
-			return b.verify(ctx)
+	if cur, ok := b.current(); ok && cur.WasComplete() && !cur.Refused && (denied || err == nil && (r.Claim.Worker != b.c.Worker || r.Claim.Stage != cur.Generation)) {
+		err = b.step(func() (err error) {
+			r.Claim, err = b.c.Records.Look(ctx, volume)
+			b.doubt(ctx, err)
+			return err
 		})
+		if errors.Is(err, csirecord.ErrClaimHeld) || errors.Is(err, csirecord.ErrClaimMismatch) {
+			return r.Claim, nil // a claim that was read, whatever it says about the stage
+		}
+		if err != nil {
+			return c, err
+		}
 	}
 	return r.Claim, err
 }

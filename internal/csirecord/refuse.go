@@ -13,9 +13,10 @@ import (
 // in the stage's own entry of the record file: whatever damages or loses the mark damages
 // or loses the whole file, which Open refuses. It goes only with the stage.
 
-// WasComplete reports that the claim named the stage once, so that it matters if somebody else
-// has the claim now. Only such a stage can have the mark. A stage that is ending is one (task
-// wc5): its end still has to release the claim.
+// WasComplete reports that this host knows that the claim named the stage once, so that it
+// matters if somebody else has the claim now. Only such a stage can have the mark. A stage that
+// is ending is one (task wc5): its end still has to release the claim. The claim may have named
+// a claiming or an abandoned stage too, but there another holder is usually a lost race.
 func (cur Stage) WasComplete() bool { return cur.State != Claiming && cur.End != Abandoned }
 
 // Refuse makes the mark durable. Only after nil may the guest get IO because of the claim.

@@ -195,7 +195,7 @@ func (s *Store) adopted(cur Stage, a Authority) error {
 // Readopt puts the volume's stage under a newer export authority: after every
 // daemon restart and every authority transition. For a stage that holds a
 // claim it first checks the claim store, so nil means that a Staged stage may
-// be served. coord.ErrUnavailable means keep waiting (JUKEBOX); ErrClaimHeld
+// be served. For a Releasing one only a claim counts that this host's release cannot have left. coord.ErrUnavailable means keep waiting (JUKEBOX); ErrClaimHeld
 // and ErrClaimMismatch mean this host must not serve the view.
 func (s *Store) Readopt(ctx context.Context, volume ID, a Authority) error {
 	if err := a.Check(); err != nil {
@@ -216,8 +216,9 @@ func (s *Store) Readopt(ctx context.Context, volume ID, a Authority) error {
 	if err := cur.servable(); err != nil {
 		return err
 	}
-	if cur.State == Staged || cur.State == Closing && cur.End != Abandoned {
-		if err := s.verify(ctx, *cur); err != nil {
+	if cur.WasComplete() {
+		// The release reads the claim again, so of a Releasing stage only another holder matters.
+		if _, err := s.verify(ctx, *cur); err != nil && (cur.State != Releasing || passedOn(err)) {
 			return err
 		}
 	}
@@ -228,16 +229,44 @@ func (s *Store) Readopt(ctx context.Context, volume ID, a Authority) error {
 	return s.put(ctx, *cur)
 }
 
-// verify requires the claim to name the stage now.
-func (s *Store) verify(ctx context.Context, cur Stage) error {
+// Look reads the claim and judges it as Readopt does, but needs no authority and changes
+// nothing. The claim is the one that was judged. Without a stage that was complete there is
+// nothing to judge.
+func (s *Store) Look(ctx context.Context, volume ID) (Claim, error) {
+	cur, done, err := s.begin(volume)
+	if err != nil {
+		return Claim{}, err
+	}
+	defer done()
+	if cur == nil || !cur.WasComplete() {
+		r, err := s.claims.get(ctx, volume)
+		return r.Claim, err
+	}
+	return s.verify(ctx, *cur)
+}
+
+// verify requires the claim to name the stage now or, for a Releasing one, to show its release.
+func (s *Store) verify(ctx context.Context, cur Stage) (Claim, error) {
 	r, err := s.claims.get(ctx, cur.Volume)
 	if err != nil {
-		return err
+		return r.Claim, err
 	}
-	if ok, err := r.Claim.names(s.owner, cur); ok || err != nil {
-		return err
+	ok, err := r.Claim.names(s.owner, cur)
+	if ok || err != nil || cur.State == Releasing && r.Claim.released(cur) {
+		return r.Claim, err
 	}
-	return r.Claim.denies(s.owner, cur)
+	return r.Claim, r.Claim.denies(s.owner, cur)
+}
+
+// released reports that the claim, which does not name the stage, can be what its release left,
+// also if another worker has staged since.
+func (c Claim) released(cur Stage) bool {
+	return c.Highest >= cur.Generation && c.unproven(cur.Generation) == (cur.End == Rebooted)
+}
+
+// passedOn reports that err, from a look at the claim, says that the right may have passed on.
+func passedOn(err error) bool {
+	return (errors.Is(err, ErrClaimHeld) || errors.Is(err, ErrClaimMismatch)) && !errors.Is(err, ErrClaimFree) && !errors.Is(err, ErrClaimOlder)
 }
 
 // denies says what a claim shows that does not name the stage: another holder, only an older
@@ -293,7 +322,8 @@ func (s *Store) Stage(ctx context.Context, r StageRequest, installed Authority) 
 			return 0, err
 		}
 		if cur.State == Staged {
-			return cur.Generation, s.verify(ctx, *cur)
+			_, err := s.verify(ctx, *cur)
+			return cur.Generation, err
 		}
 	}
 	return s.takeClaim(ctx, cur, r)
@@ -492,7 +522,7 @@ func (s *Store) release(ctx context.Context, cur Stage) error {
 			c.Highest = cur.Generation
 		case cur.End == Abandoned:
 			return nil
-		case c.Highest < cur.Generation || c.unproven(cur.Generation) != (cur.End == Rebooted):
+		case !c.released(cur):
 			return fmt.Errorf("%w: stage %d was never released: %w", ErrClaimMismatch, cur.Generation, c.denies(s.owner, cur))
 		default:
 			return nil

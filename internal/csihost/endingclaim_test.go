@@ -82,33 +82,88 @@ func (h *host) wantKept(what string, s uint64, other *otherWorker) {
 // also in a later lifetime.
 func TestEndingStageRemembersTheHolder(t *testing.T) {
 	looks := map[string]func(*host, uint64){
-		"restart":     func(h *host, _ uint64) { h.start(); _ = h.settleNow() },
-		"ClaimStatus": func(h *host, _ uint64) { _, _ = h.Claim(h.t.Context(), volA) },
-		"release":     func(h *host, s uint64) { h.goesOn(s) },
+		"restart":                           func(h *host, _ uint64) { h.start(); _ = h.settleNow() },
+		"ClaimStatus":                       func(h *host, _ uint64) { _, _ = h.Claim(h.t.Context(), volA) },
+		"ClaimStatus before the first pass": func(h *host, _ uint64) { h.start(); _, _ = h.Claim(h.t.Context(), volA) },
+		"release":                           func(h *host, s uint64) { h.goesOn(s) },
 	}
 	for look, f := range looks {
-		for _, rebooted := range []bool{false, true} {
-			for _, restart := range []bool{false, true} {
-				what := fmt.Sprintf("%s, rebooted %v, restart after it %v", look, rebooted, restart)
-				h, s := ending(t, rebooted, look == "release")
-				if look == "ClaimStatus" { // adopted, and the end goes no further
-					h.drop = func(context.Context) error { return errCutOff }
-					h.start()
-					_ = h.settleNow()
-				}
-				again := newClaims(t)
-				other := newOtherWorker(t, again, h)
-				other.stage() // its Highest is below s
-				h.claims.ClaimStore = again
-				f(h, s)
-				h.drop, h.claims.ClaimStore = nil, h.memory
-				if restart {
-					h.disk.Crash()
-					h.start()
-				}
-				h.goesOn(s)
-				h.wantKept(what, s, other)
+		for i := range 8 {
+			rebooted, releasing, restart := i&1 != 0, i&2 != 0, i&4 != 0
+			what := fmt.Sprintf("%s, rebooted %v, releasing %v, restart after it %v", look, rebooted, releasing, restart)
+			h, s := ending(t, rebooted, releasing)
+			again := newClaims(t)
+			other := newOtherWorker(t, again, h)
+			other.stage() // its Highest is below s
+			h.claims.ClaimStore = again
+			f(h, s)
+			h.claims.ClaimStore = h.memory
+			if restart {
+				h.disk.Crash()
+				h.start()
 			}
+			h.goesOn(s)
+			h.wantKept(what, s, other)
+		}
+	}
+}
+
+// TestClaimStatusBeforeTheFirstPass (review of wc5, N1): the daemon has reported another worker
+// before it looked at its stage itself. A complete stage is not served after that either.
+func TestClaimStatusBeforeTheFirstPass(t *testing.T) {
+	h := newHost(t)
+	h.mustSettle()
+	s := h.mustStage(boot1)
+	h.start()
+	h.lose()
+	if c, err := h.Claim(t.Context(), volA); err != nil || c.Worker != "r1" {
+		t.Fatal(c.Worker, err)
+	}
+	h.claims.ClaimStore = h.memory
+	wantErr(t, "settle", h.settleNow(), csirecord.ErrRefused)
+	h.want("claim back", csihostapi.ReasonUnverified, csihostapi.AnswerRefusing)
+	if c := h.claim(); c.Stage != s || !h.marked() {
+		t.Fatalf("claim %+v, marked %v", c, h.marked())
+	}
+}
+
+// TestClaimStatusReportsWhatItRemembers: while another step runs, for example one that waits
+// for the old export to close, nothing can be remembered. Then nothing is reported either.
+func TestClaimStatusReportsWhatItRemembers(t *testing.T) {
+	h := newHost(t)
+	h.mustSettle()
+	h.mustStage(boot1)
+	h.lose()
+	h.turn <- struct{}{}
+	c, err := h.Claim(t.Context(), volA)
+	<-h.turn
+	if wantErr(t, "busy", err, csirecord.ErrBusy); c.Worker != "" {
+		t.Fatal("reported and not remembered:", c.Worker)
+	}
+}
+
+// TestFirstPassLeavesAnOrdinaryEnd: a releasing stage is readopted while the claim store is
+// down, while its claim is older, and after its claim was released and taken by another.
+func TestFirstPassLeavesAnOrdinaryEnd(t *testing.T) {
+	for what, claims := range map[string]func(*host) csirecord.ClaimStore{
+		"down":  func(h *host) csirecord.ClaimStore { h.memory.SetAvailable(false); return h.memory },
+		"older": func(h *host) csirecord.ClaimStore { return newClaims(h.t) },
+		"released": func(h *host) csirecord.ClaimStore {
+			again := newClaims(h.t)
+			other := newOtherWorker(h.t, again, h)
+			other.unstage(other.stage())
+			other.stage()
+			return again
+		},
+	} {
+		h, _ := ending(t, false, true)
+		h.claims.ClaimStore = claims(h)
+		h.start()
+		if err := h.settleNow(); err != nil || h.marked() {
+			t.Fatal(what, err)
+		}
+		if err := h.status().Authority.Check(); err != nil {
+			t.Fatal(what, "the driver has no authority to go on with:", err)
 		}
 	}
 }
