@@ -121,9 +121,15 @@ func TestAskExport(t *testing.T) {
 		}
 	}()
 	how <- func(net.Conn) {} // the connection of the first question, which nobody accepted
+	reset := func(c net.Conn) { _ = c.(*net.TCPConn).SetLinger(0); _ = c.Close() }
+	for range 2000 { // a reset can come before connect has returned (review 1, N6)
+		how <- reset
+		if err := askExport(t.Context(), addr); err != nil {
+			t.Fatal("reset: ", err)
+		}
+	}
 	for name, f := range map[string]func(net.Conn){
 		"turned away": func(c net.Conn) { _ = c.Close() },
-		"reset":       func(c net.Conn) { _ = c.(*net.TCPConn).SetLinger(0); _ = c.Close() },
 		"a reply":     func(c net.Conn) { _, _ = c.Write([]byte{0x80}) },
 	} {
 		how <- f

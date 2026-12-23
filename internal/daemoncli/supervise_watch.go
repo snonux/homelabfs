@@ -22,14 +22,12 @@ import (
 var (
 	superviseProbe  = 10 * time.Second // between two questions to the daemon
 	superviseAnswer = 5 * time.Second  // for each of the two answers
-)
-
-const (
-	// superviseMissed is how many intervals without a good answer are no hang yet.
-	superviseMissed = 3
 	// superviseOperation is the limit of HomelabFSSnapshotStale for one operation.
 	superviseOperation = time.Minute
 )
+
+// superviseMissed is how many intervals without a good answer are no hang yet.
+const superviseMissed = 3
 
 // answer is what one question gave: err is nil if it is a good one, and csi is set if the
 // daemon said something about its claim.
@@ -147,6 +145,9 @@ func askExport(ctx context.Context, export netip.AddrPort) error {
 	ctx, cancel := context.WithTimeout(ctx, superviseAnswer)
 	defer cancel()
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", export.String())
+	if errors.Is(err, unix.ECONNRESET) {
+		return nil // turned away already, before this side saw the connection made
+	}
 	if err != nil {
 		return err
 	}

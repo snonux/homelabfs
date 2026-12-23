@@ -37,7 +37,25 @@ const (
 	shortEnv    = "HFS_SUPERVISE_SHORT"
 	textfileEnv = "HFS_SUPERVISE_TEXTFILE" // the supervisor's --textfile
 	probeEnv    = "HFS_SUPERVISE_PROBE"    // the time between two questions to the daemon
+	holdEnv     = "HFS_SUPERVISE_HOLD"     // a file: while it exists, claim stores opened before do not close
 )
+
+// holdClaims makes the end of the refusing host API hang while the file name exists. A
+// claim store that is opened meanwhile, as by the checks before a start, closes at once.
+func holdClaims(name string) {
+	exists := func() bool { _, err := os.Lstat(name); return err == nil }
+	open := openCSIClaims
+	openCSIClaims = func(ctx context.Context, f csiFile, cluster csirecord.ID) (csirecord.ClaimStore, func() error, error) {
+		late := exists()
+		claims, end, err := open(ctx, f, cluster)
+		return claims, func() error {
+			for !late && exists() {
+				time.Sleep(10 * time.Millisecond)
+			}
+			return end()
+		}, err
+	}
+}
 
 func TestSuperviseHelper(t *testing.T) {
 	role, config := os.Getenv(roleEnv), os.Getenv(configEnv)
@@ -52,6 +70,9 @@ func TestSuperviseHelper(t *testing.T) {
 	}
 	if d, err := time.ParseDuration(os.Getenv(probeEnv)); err == nil {
 		superviseProbe, superviseAnswer = d, time.Second
+	}
+	if name := os.Getenv(holdEnv); name != "" && role == "supervise" {
+		holdClaims(name)
 	}
 	if role == "daemon" && os.Getenv(hangEnv) != "" {
 		go func() { _, _ = os.Lstat(os.Getenv(hangEnv)) }() // a thread that SIGKILL does not end

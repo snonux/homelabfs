@@ -20,6 +20,9 @@
 #
 # "stop" is refused while a stage is recorded: unstage first. "reload" sends SIGHUP, which
 # restarts the daemon: first look at the claim, as docs/spec/CSI-supervisor.md says.
+#
+# A host shutdown leaves too little time for it by default. That document names the two
+# settings, rcshutdown_timeout and the sysctl kern.init_shutdown_timeout.
 
 . /etc/rc.subr
 
@@ -69,7 +72,8 @@ supervise_start()
 }
 
 # supervise_stop signals the supervisor alone and never kills: it may refuse the stop, and
-# then a guest needs its answers.
+# then a guest needs its answers. The refusal is in the log. It ends the wait, because at a
+# host shutdown all services that stop after this one wait too.
 supervise_stop()
 {
 	if [ -z "$rc_pid" ]; then
@@ -77,10 +81,12 @@ supervise_stop()
 		return 0
 	fi
 	echo "Stopping $name (pid=$rc_pid)."
+	seen=$(wc -c <"$homelabfs_supervise_log")
 	kill -TERM "$rc_pid" || return 1
 	waited=0
 	while kill -0 "$rc_pid" 2>/dev/null; do
-		if [ "$waited" -ge "$homelabfs_supervise_stop_timeout" ]; then
+		if [ "$waited" -ge "$homelabfs_supervise_stop_timeout" ] ||
+		    tail -c "+$((${seen:-0} + 1))" "$homelabfs_supervise_log" | grep -q '"msg":"stop refused'; then
 			warn "$name still runs after $waited s: a stop is refused while a stage is recorded; see $homelabfs_supervise_log"
 			return 1
 		fi

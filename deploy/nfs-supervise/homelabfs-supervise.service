@@ -25,7 +25,8 @@ ExecReload=/bin/kill -HUP $MAINPID
 # the supervisor refuses the stop.
 KillMode=process
 KillSignal=SIGTERM
-# An accepted stop may take 94 s. After the timeout nothing is killed.
+# An accepted stop may take 94 s. After a refused one systemd waits this time, sends
+# SIGTERM again and waits once more: 240 s of a host shutdown. Nothing is killed.
 TimeoutStopSec=120
 SendSIGKILL=no
 # A new supervisor starts the daemon, whatever the last one refused.

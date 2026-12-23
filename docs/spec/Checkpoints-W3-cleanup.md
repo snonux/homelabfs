@@ -112,7 +112,8 @@ holder's checkpoint covers the finished slots.
   because denials do not reach the origin yet.
 - A lease holder that names a new checkpoint in every pass uses up the 16
   frames: each release is discharged and then not reused. The holder must keep a
-  checkpoint for two passes (stated at `RetentionLease`; task fb5).
+  checkpoint for two passes (stated at `RetentionLease`); `CheckpointLeaser` does
+  ([producer](Checkpoints-W3-producer.md), "The survey").
 - **Receiver checkpoints are new work.** If the own streams of several nodes are
   full at once, none can write the checkpoint that would discharge another's
   release, and all stay full, as before the reserve.

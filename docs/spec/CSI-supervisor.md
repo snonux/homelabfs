@@ -116,6 +116,9 @@ While its refuse-all server listens, the supervisor also runs the
 - If the API cannot start (certificate, records, port) the export is refused all the same;
   the log says so and it is tried again every minute.
 - After the `Unstage` a stop is accepted.
+- **It keeps the settings it began with:** the claim store's address and the certificates. If
+  one was wrong and is repaired, the running API does not see it: `Status` goes on without an
+  authority. SIGHUP is the way, and that starts the daemon, which then takes the `Unstage`.
 
 ## How long nobody answers
 
@@ -265,7 +268,7 @@ nobody: the FreeBSD `rc.d` script `homelabfs_supervise` and the systemd unit
 | Stop | `service homelabfs_supervise stop` | `systemctl kill --kill-whom=main --signal=TERM homelabfs-supervise`. `systemctl stop` and `restart` are refused: after a refused stop systemd would call the running supervisor failed |
 | New daemon (SIGHUP; first [look at the claim](CSI-records.md#lost-claim-answers)) | `service homelabfs_supervise reload` | `systemctl reload homelabfs-supervise` |
 | Restart of the supervisor | Refused: nobody would answer meanwhile | Refused |
-| Waits for a stop | 120 s, then it says so and fails | 120 s, at a host shutdown only |
+| Waits for a stop | Until the log says "stop refused", or 120 s; then it says so and fails | At a host shutdown only: 120 s, then a second SIGTERM and 120 s more |
 
 What they do, and any other service file must do:
 
@@ -289,10 +292,26 @@ What they do, and any other service file must do:
   for appending, so that works. Never by a signal: `newsyslog` sends SIGHUP by default
   to the PID file it is given, and here that starts a daemon.
 
-A host shutdown kills after its own limit (FreeBSD: `rcshutdown_timeout`, 90 s by default,
-less than a stop may take, so raise it to 150; then SIGTERM and SIGKILL to all processes).
-Under a stage only the operator's procedure covers that: unmount in the guest and unstage
-first.
+**A host shutdown** ends every process at last, whatever the supervisor refuses. So unmount in
+the guest and unstage first; no setting replaces that. If a stage is still recorded:
+
+- **systemd** waits 240 s for this unit, twice `TimeoutStopSec`. Then the final SIGTERM to all
+  processes ends the daemon, which closes cleanly; the supervisor refuses that one too and
+  answers `NFS3ERR_IO` until the final SIGKILL. Nothing to set.
+- **FreeBSD** goes on with the other services as soon as the refusal is in the log. After
+  `rc.shutdown` all processes are ended, as above.
+
+**The operator sets on FreeBSD**, for a stop that is accepted: two limits end `rc.shutdown` as
+a whole, and what has not stopped by then is never stopped in order. The script of this
+service comes late in it (`BEFORE: SERVERS`), so its 94 s come on top of the others:
+
+| Limit | Default | Set, for example |
+|---|---|---|
+| `rcshutdown_timeout` in `rc.conf`: `rc.shutdown` kills itself | 90 s | `rcshutdown_timeout="210"` |
+| `kern.init_shutdown_timeout`, a sysctl that can be set at any time: [`init(8)`](https://man.freebsd.org/cgi/man.cgi?query=init&sektion=8) ends `rc.shutdown` | 120 s | `kern.init_shutdown_timeout=240` in `/etc/sysctl.conf` |
+
+The first alone has no effect above the second. Both were read in the documentation and source
+of FreeBSD, not tried.
 
 ## Open
 

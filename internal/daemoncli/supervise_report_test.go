@@ -3,6 +3,9 @@
 package daemoncli
 
 import (
+	"errors"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -75,12 +78,42 @@ func TestSuperviseTextfile(t *testing.T) {
 	reports(t, file, "serving")
 }
 
+// TestReporterLogsOnce (review 1, N4): on a full disk each try fails with another temporary
+// name in its error. That is one trouble, and one line until a write works again.
+func TestReporterLogsOnce(t *testing.T) {
+	var log strings.Builder
+	r := &reporter{dir: "/x", logger: slog.New(slog.NewTextHandler(&log, nil))}
+	full := func(name string) error {
+		return errors.Join(&fs.PathError{Op: "write", Path: "/x/.homelabfs-" + name + ".tmp", Err: syscall.ENOSPC})
+	}
+	for _, step := range []struct {
+		err   error
+		lines int
+	}{{full("AAAA"), 1}, {full("BBBB"), 1}, {&fs.PathError{Op: "open", Path: "/x", Err: syscall.EIO}, 2}, {nil, 2}, {full("CCCC"), 3}} {
+		r.note(step.err)
+		if got := strings.Count(log.String(), "\n"); got != step.lines {
+			t.Fatalf("%v: %d lines, want %d:\n%s", step.err, got, step.lines, log.String())
+		}
+	}
+}
+
 // TestSuperviseTextfileTrouble: a directory that is missing, hangs or is one of the
 // daemon's own is logged. It keeps no answer back and stops nothing.
 func TestSuperviseTextfileTrouble(t *testing.T) {
 	for name, dir := range map[string]func(*testing.T, *csiRig) (dir, text string, release func()){
 		"missing": func(t *testing.T, _ *csiRig) (string, string, func()) {
 			return filepath.Join(textfileDir(t), "absent"), "the state was not written", func() {}
+		},
+		"linked": func(t *testing.T, _ *csiRig) (string, string, func()) {
+			dir := textfileDir(t)
+			link := filepath.Join(filepath.Dir(dir), "link")
+			if err := os.Symlink(dir, link); err != nil {
+				t.Fatal(err)
+			}
+			return link, "the state was not written", func() {}
+		},
+		"above": func(_ *testing.T, r *csiRig) (string, string, func()) {
+			return filepath.Dir(r.file.Dir), "overlaps", func() {}
 		},
 		"records": func(_ *testing.T, r *csiRig) (string, string, func()) { return r.file.Dir, "overlaps", func() {} },
 		"hung": func(t *testing.T, _ *csiRig) (string, string, func()) {

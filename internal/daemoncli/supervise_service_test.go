@@ -65,10 +65,13 @@ func TestSuperviseUnit(t *testing.T) {
 			t.Errorf("%s = %q: only a file has no reader that could die", key, v)
 		}
 	}
-	for _, key := range []string{"Service.WatchdogSec", "Service.RuntimeMaxSec", "Service.ExecStop", "Service.ExecStopPost", "Unit.BindsTo", "Unit.PartOf"} {
+	for _, key := range []string{"Service.WatchdogSec", "Service.RuntimeMaxSec", "Service.ExecStop", "Service.ExecStopPost", "Unit.BindsTo", "Unit.PartOf", "Unit.Requires", "Unit.Requisite", "Unit.RequiresMountsFor", "Service.TimeoutSec", "Service.TimeoutStartSec"} {
 		if v := keys[key]; v != nil {
 			t.Errorf("%s = %q would end the supervisor or the daemon", key, v)
 		}
+	}
+	if after := strings.Join(keys["Unit.After"], " "); !strings.Contains(after, "network-online.target") || !strings.Contains(after, "local-fs.target") {
+		t.Errorf("After = %q", after)
 	}
 	seconds, err := strconv.Atoi(strings.Join(keys["Service.TimeoutStopSec"], ","))
 	if err != nil || time.Duration(seconds)*time.Second < longestStop() {
@@ -203,7 +206,7 @@ func (x *rcScript) serving(n int) int {
 
 // TestSuperviseRC runs the rc.d file with the real supervisor.
 func TestSuperviseRC(t *testing.T) {
-	x := newRCScript(t, fakeRig(t, true), "homelabfs_supervise_stop_timeout=2")
+	x := newRCScript(t, fakeRig(t, true), "")
 	x.run("start", true, "Starting")
 	first, pid := x.serving(1), x.supervisor()
 	if got, want := strings.TrimSpace(string(x.read(x.args))), "nfs-supervise --config "+x.r.config+" --disposable-validation"; got != want {
@@ -211,7 +214,11 @@ func TestSuperviseRC(t *testing.T) {
 	}
 	x.run("start", false, "already running")
 	x.run("restart", false, "reload")
+	begun := time.Now()
 	x.run("stop", false, "stop is refused") // a stage is recorded
+	if d := time.Since(begun); d > 30*time.Second {
+		t.Errorf("a refused stop took %s: at a shutdown all other services wait for it", d)
+	}
 	alive(t, pid)
 	alive(t, first)
 	// daemon(8) is no reader: without it the supervisor and a new daemon still log.
@@ -253,6 +260,14 @@ func TestSuperviseRCStop(t *testing.T) {
 
 	x = newRCScript(t, fakeRig(t, false), "homelabfs_supervise_config=/nonexistent")
 	x.run("start", false, "/nonexistent")
+	r := fakeRig(t, false)
+	put(t, r.config, []byte("{"))
+	x = newRCScript(t, r, "")
+	put(t, x.log, []byte("kept\n"))
+	x.run("start", false, "has ended")
+	if log := string(x.read(x.log)); !strings.HasPrefix(log, "kept\n") || log == "kept\n" {
+		t.Errorf("log %q", log)
+	}
 
 	// The default bound fits, and so does the script's syntax for a strict sh.
 	limit := regexp.MustCompile(`homelabfs_supervise_stop_timeout:=(\d+)`).FindSubmatch(get(t, rcFile))
@@ -261,6 +276,9 @@ func TestSuperviseRCStop(t *testing.T) {
 	}
 	if n, _ := strconv.Atoi(string(limit[1])); time.Duration(n)*time.Second < longestStop() {
 		t.Errorf("the script waits %d s, a stop may take %s", n, longestStop())
+	}
+	if !strings.Contains(string(get(t, rcFile)), "\n# KEYWORD: shutdown\n") {
+		t.Error("a host shutdown would not stop it")
 	}
 	if text := string(get(t, rcFile)); strings.Contains(text, "KILL") || !strings.Contains(text, "homelabfs_supervise_enable:=NO") {
 		t.Error("the script sends SIGKILL, or is on by default")
