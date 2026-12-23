@@ -109,7 +109,14 @@ type Command struct {
 	// DescriptionOnly on Release drains only the final open description. The
 	// adapter already delivered per-fd DescriptorClose events; repeating their
 	// process cleanup could erase locks reacquired on another description.
-	DescriptionOnly   bool
+	DescriptionOnly bool
+	// Unreferenced on Lookup answers the object's identity and attributes
+	// without giving the caller a reference (task 2c5): nothing is journaled
+	// and there is nothing to Forget. The object may be reclaimed as soon as
+	// it has no name, so only a caller that answers STALE for a missing
+	// object may use it (the NFS front end). fsservice alone implements it,
+	// and refuses it for every other operation and under controlled views.
+	Unreferenced      bool
 	Mode, Umask       uint16
 	Data              []byte
 	Offset, Size      int64
