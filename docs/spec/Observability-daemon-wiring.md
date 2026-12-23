@@ -1,5 +1,11 @@
 # Observability in the daemon: the metrics key (W5, task p15)
 
+> **What:** which metrics and alerts the daemon wires today, behind one key.
+> **When:** before you turn metrics on, change a family or an alert, or ask why
+> a volume warns. **Sections:** turning it on, what the daemon emits, alert
+> rules, when a volume fills its history, remaining slices. The summary is not
+> normative.
+
 Part of [Observability](Observability.md), which stays normative for families,
 labels, the bridge merge and the alerts. This part says what the daemon wires
 today, off by default. Decisions here are defaults taken under Paul's standing
