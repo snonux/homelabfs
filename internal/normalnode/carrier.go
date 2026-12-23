@@ -66,7 +66,7 @@ type SessionCarrier struct {
 
 	readCtx     context.Context // socket readers (OpenSocket) stop with it
 	stopReaders context.CancelFunc
-	readers     sync.WaitGroup
+	readers     sync.WaitGroup // and detached sends
 }
 
 // Link is one authenticated session's path to its peer. It must deliver in

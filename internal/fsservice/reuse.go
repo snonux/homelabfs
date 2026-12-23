@@ -9,6 +9,7 @@ import (
 	"log"
 
 	"git.buetow.org/homelabfs/internal/apply"
+	"git.buetow.org/homelabfs/internal/index"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/storage"
 )
@@ -120,6 +121,11 @@ func (s *Service) replayOrReuse(ctx context.Context, reader *segment.Reader, ac 
 	}
 	if !fresh.ID.Valid() {
 		return apply.Result{}, fmt.Errorf("%w: invalid fresh workspace", err)
+	}
+	// J0 again, now for the whole journal: startAnchor trusted the mark of
+	// the record that was just refused (task gc5).
+	if err := s.syncSuffix(ctx, index.Checkpoint{}); err != nil {
+		return apply.Result{}, err
 	}
 	full, rerr := s.reader(ctx)
 	if rerr != nil {
