@@ -280,3 +280,115 @@ still run after it.
    remount (`test_a_read_only_home`). Drivers that open a window do not get in there.
    On NFS an exclusive lock on a read-only descriptor should fail, which refuses (not
    tested).
+
+## Round 3
+
+**BLOCKED.** Subject: 5c908b88 and c715ae20. G1 to G6 and the minor one are cured,
+G3 except for one kill point (H3). Two findings block: a journal line that was cut
+is a debt no command settles, and it can hide the stop of Rocky (H1); an `undo-w3`
+killed around its net rollback leaves Rocky down with a way out that is refused (H3).
+H2, H4, H5, H6 and H7 are conditions. The idea is right: the journal decides, in one
+function. What is missing is an end for every debt it can name.
+
+Tests: `vc5-zc5-review-tests`, on top of c715ae20, no tool changed. Every `test_f*`,
+`test_g*` and guard is green, every `test_h*` is red until settled:
+
+    python3 -B -m unittest discover -s tools/lab -p test_vc5_zc5_review.py -k test_h1_ -v
+
+Run as root on fake hosts only; no lab host was contacted. Not run: the full Go
+suite, and the author's own tests except `TestNeverStood` and `TestKillResult`.
+
+### Findings
+
+**H1, blocks. A cut journal line is a debt for ever, and can hide Rocky's stop.** A
+full disk takes the first bytes of a line (`2026-12-2`), then there is space again;
+the next line is written behind it, so both are lost.
+(a) `journal_debt` never forgets an unread line. The printed `rollback --apply` ends
+"RESULT PASS rollback" and `owed` still names the run; W9 passes too, with the same
+result. No action settles it, and every other window and gate is refused. Only editing
+the journal or moving the lock away helps, and nothing says so.
+(b) If the line behind the cut one is `intent rocky-stopped`, the write succeeds, so
+Rocky is stopped. The debt is named, but the printed rollback says "Rocky is stopped
+by somebody else" and leaves it down, each time.
+Reproduce: `test_h1_a_line_that_was_cut_is_a_debt_that_its_way_out_ends`,
+`test_h1_a_cut_line_does_not_hide_the_stop_of_rocky`.
+Way out: `journal` ends an unfinished last line before it writes; a passed rollback, W9
+or cleanup also settles the unread lines before it.
+
+**H3, blocks (rest of G3). `undo-w3` killed between `intent undo-net` and its
+result.** Rocky is down and W3 may be rolled back on f3 already. The printed `undo-w3`
+runs `nfs7-net.sh undo-check`, which refuses once its journal on f3 holds a rollback
+(`test_nfs7_r6undo.py` checks that refusal on the real tool). It says "finish by hand"
+and Rocky stays down. After the work by hand the check still refuses, so by reading
+nothing settles this debt either. The author's sweep passes this point because its fake
+f3 always passes `undo-check`; mine gives the real refusal.
+Reproduce: `test_h3_undo_w3_killed_before_the_result_of_its_rollback`.
+Way out: with an `intent undo-net` in the journal and Rocky stopped, repeat the net
+rollback (it is made to be repeated) instead of the check.
+
+**H2, condition. After W3, Rocky brought back by somebody else (by hand, or f3's own
+start).** The journal still says "stopped", so `owed` names the rollback. With Rocky
+running with its NIC that ends 1 each time, and the debt stays. W9 typed by hand
+settles it at once, but is not named. Fails closed, Rocky is up.
+Reproduce: `test_h2_rocky_brought_back_by_somebody_else_after_w3`.
+Way out: the rollback notes `rocky-seen-running`, as W9 does; then W9 is named.
+
+**H4, condition. `undo-w3` starts a Rocky that somebody else stopped.** Killed before
+it stopped anything; then somebody else stops Rocky. The printed `undo-w3` skips its
+own stop, rolls W3 back and calls `start-rocky`. G5's rule is not applied here.
+Reproduce: `test_h4_undo_w3_does_not_start_a_rocky_that_somebody_else_stopped`.
+
+**H5, condition; older than these commits. The same run name in a second folder hides
+the first one's debt.** `own_line` compares the run name or the folder. Run R is killed
+with Rocky down; a second plan of R with another `--evidence`, then its `rollback`:
+R's line is replaced, and `owed` ends 0 with Rocky `Stopped`. The plan forbids two
+folders for one run, but no tool refuses it.
+Reproduce: `test_h5_the_same_run_name_in_another_folder_does_not_hide_rocky`.
+Way out: compare the folder only.
+
+**H6, condition. A run that ended well may not go away any more.** The line says
+"owes nothing"; then the evidence folder leaves the checkout (another branch). Now it
+is `OWES ROLLBACK`, all windows are barred, and the printed rollback cannot run without
+the folder; the line does not say to bring it back, as a fence run's does. The comment
+of `note_lock` still promises "then its folder may go", and fence runs keep that.
+"Missing is a debt" is right for a line without the end mark; the mark was written from
+the journal, so with the folder gone it is the best there is.
+Reproduce: `test_h6_a_run_that_ended_well_may_go_away`.
+
+**H7, condition; as on main. Fence `finish` starts a Rocky that it had already brought
+back.** `finish` starts Rocky, then fails on replication, so the run still owes.
+Somebody else stops Rocky; the printed `finish` starts it again. `stop_asked` only asks
+whether the journal ever had a stop: G5 in the fence driver.
+Reproduce: `test_h7_finish_does_not_start_a_rocky_that_it_had_brought_back`.
+
+### The four questions
+
+1. **G1 to G6 and the minor one at their cause?** G1, G2, G4, G5, G6: yes. G3: yes
+   for every kill point but H3's. Minor: yes, a PINNED rollback marks no step.
+2. **The two red tests: the author is right.** W1a leaves a switch and a jail, so the
+   run owes before the refused step; and the window that `undo-w3` undoes has a jail
+   and a volume of its own. Corrected: `test_g4` wants the lock unchanged to the byte
+   by a refused step, once with a debt and once with none. `test_g3` runs what is
+   printed for the undo run, wants Rocky up and that run settled, then runs what is
+   printed for the window and wants `owed` at 0. `Together` is unchanged and green.
+3. **journal_debt attacked.**
+   | Case | Result |
+   |---|---|
+   | line cut in the middle | H1 |
+   | two runs | right: each named with its own command (`test_g3`); one name in two folders: H5 |
+   | a step repeated | right: a result ends only its own cut, not Rocky's stop |
+   | an intent without a result | right, except `undo-net` (H3) |
+   | a power-cut or fence run | not read by this function; its `state` decides as before, and it still bars and is named |
+   | main's old format | main writes no NFS7 or gate line; a finished fence run with its folder owes nothing |
+   | a finished NFS7 run, folder there | r8, recorded in this repository: nothing. Folder gone: H6 |
+
+   Run over the recorded journals, r3, r5 and gate r9 read as owing: they were undone in
+   another run or by tools that did not write `undone`. No lock of main names them, so
+   they bar nothing.
+   **A debt that nobody can settle: yes**, H1 and H3. In H2 and H6 the named command
+   does not settle it, but another one, or bringing the folder back, does.
+4. **Rocky stopped by somebody else.** The printed rollback leaves it down when the
+   journal shows this run's stop and start (G5). The printed `undo-w3` (H4) and `finish`
+   (H7) start it. One case cannot be told apart from a journal: this run stopped Rocky,
+   somebody else started it and stopped it again; the rollback then starts it. The
+   rollback still undoes this run's own things on f3 in all cases.
