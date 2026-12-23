@@ -443,7 +443,7 @@ func runNFSCSIServe(ctx context.Context, c Config, n *nfsSettings, output io.Wri
 	// The export admits a call only for a current claim (nfsfront.ClaimSource),
 	// so the metrics (p15) must not call the volume serving without one.
 	local.frontend = func() bool { return l.serving() && gate.ClaimState() == nfsfront.ClaimCurrent }
-	if l.admin, err = startAdmin(ctx, c, local, csiObservation(nfsObservation(n, l.server, auth), local.service, backend), provisionHook(backend)); err != nil {
+	if l.admin, err = startAdmin(ctx, c, local, csiObservation(nfsObservation(n, l.server, auth), local.service, backend), provisionHook(backend), endRefusedHook(backend)); err != nil {
 		return err
 	}
 	listener, err := net.Listen("tcp", n.listen.String())

@@ -4,6 +4,8 @@ package daemoncli
 
 import (
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"strings"
 	"syscall"
 	"testing"
@@ -11,6 +13,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/csihostapi"
+	"git.buetow.org/homelabfs/internal/csirecord"
 )
 
 // claimKey reads and replaces the volume's claim in etcd, past every check.
@@ -63,12 +66,13 @@ const sighupWarning = "SIGHUP ALTHOUGH THE STAGE GOT IO"
 
 // TestSuperviseClaimIO (task 7c5): a daemon that answers IO because of its claim is named
 // in the log. SIGHUP warns, whether that daemon still runs or was killed meanwhile, and
-// then does what it was asked. A healthy export gets no warning.
+// then does what it was asked. The new daemon goes on answering IO (task fc5), until an
+// operator has ended the stage. A healthy export gets no warning.
 func TestSuperviseClaimIO(t *testing.T) {
 	r := etcdRig(t)
 	s := supervise(t, r, "daemon", probeEnv+"=100ms")
 	s.want("serving", "")
-	staged := r.stage()
+	stage := r.stage().Stage
 	warned := func(n int) {
 		t.Helper()
 		log := string(get(t, s.log))
@@ -85,31 +89,87 @@ func TestSuperviseClaimIO(t *testing.T) {
 	s.signal(syscall.SIGHUP)
 	pid := s.want("serving", "").PID
 	warned(1)
-	r.ready() // the new daemon has forgotten it: this is what the warning is about
-	r.wantNFS("restarted", 0)
+	r.stillRefused("restarted", stage)
 
-	r.loseClaim()
-	s.logged(`"msg":"the export answers IO because of its claim`, 4)
 	kill(t, pid)
 	s.want("refusing", "killed")
-	r.adopted()
+	r.wantNFS("killed", nfs3StatusIO)
 	s.signal(syscall.SIGHUP)
 	pid = s.want("serving", "").PID
 	warned(2)
+	r.stillRefused("killed and started", stage)
 
-	r.ready()
-	time.Sleep(500 * time.Millisecond) // the new daemon was asked
+	kill(t, s.cmd.Process.Pid)
+	_ = s.ends()
 	kill(t, pid)
-	s.want("refusing", "killed")
-	r.adopted()
+	daemonGone(t, r)
+	s = supervise(t, r, "daemon", probeEnv+"=100ms") // it knows only what the record says
+	s.want("serving", "")
+	r.stillRefused("another supervisor", stage)
+	s.logged("the export answers IO because of its claim", 2)
+
+	r.servedAnew(stage)
+	time.Sleep(500 * time.Millisecond) // the daemon was asked
 	s.signal(syscall.SIGHUP)
 	s.want("serving", "")
-	warned(2)
+	r.ready()
+	warned(0) // in this supervisor's log
+}
 
-	r.loseClaim()
-	s.logged("the export answers IO because of its claim", 5)
-	if st := r.status(); st.Stage == nil || st.Stage.Generation != staged.Stage {
-		t.Fatalf("status %+v", st)
+// servedAnew ends the refused stage as an operator does; the next stage is served.
+func (r *csiRig) servedAnew(stage uint64) {
+	r.t.Helper()
+	if _, err := r.endRefused(stage, true); err != nil {
+		r.t.Fatal(err)
+	}
+	if next := r.stage().Stage; next <= stage {
+		r.t.Fatal("generation", next)
+	}
+	r.wantNFS("a new stage", 0)
+}
+
+// stillRefused waits for the daemon's first look: IO, although the claim names the stage.
+func (r *csiRig) stillRefused(what string, stage uint64) {
+	r.t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); r.status().Answer != csihostapi.AnswerRefusing; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			r.t.Fatalf("%s: %+v", what, r.status())
+		}
+	}
+	r.wantNFS(what, nfs3StatusIO)
+	if st := r.status(); st.Ready || st.Stage == nil || st.Stage.Generation != stage {
+		r.t.Fatalf("%s: %+v", what, st)
+	}
+}
+
+// TestSuperviseWarnings (task fc5): which warning SIGHUP gives. Only the mark in the record
+// makes it say that the new daemon refuses the stage too; what a daemon said is not enough.
+func TestSuperviseWarnings(t *testing.T) {
+	plain, mark := []csirecord.Stage{{Generation: 3}}, []csirecord.Stage{{Generation: 3, Refused: true}}
+	unknown := errors.New("no answer")
+	for _, c := range []struct {
+		what    string
+		seen    uint64
+		stages  []csirecord.Stage
+		unknown error
+		want    string
+	}{
+		{"healthy", 0, plain, nil, ""},
+		{"not recorded", 3, plain, nil, sighupIO},
+		{"records unreadable", 3, nil, nil, sighupIO},
+		{"recorded", 3, mark, nil, sighupMarked},
+		{"recorded, new supervisor", 0, mark, nil, sighupMarked},
+		{"recorded, no answer", 0, mark, unknown, sighupMarked},
+		{"no answer", 0, plain, unknown, sighupUnsure},
+	} {
+		var log strings.Builder
+		s := &supervisor{logger: slog.New(slog.NewTextHandler(&log, nil)), claimIO: c.seen}
+		s.warnClaim(c.stages, c.unknown)
+		for _, text := range []string{sighupIO, sighupMarked, sighupUnsure} {
+			if got := strings.Contains(log.String(), text); got != (text == c.want) {
+				t.Errorf("%s: %s", c.what, log.String())
+			}
+		}
 	}
 }
 

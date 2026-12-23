@@ -186,9 +186,9 @@ What a view's export answers to volume calls:
 
 | State of the view at the host | Answer | Effect in the pod |
 |---|---|---|
-| Stage record current, for RW the claim held, ServingReady, and [no IO before](CSI-records.md#lost-claim-answers) in this daemon's life | Served | Normal |
+| Stage record current, for RW the claim held, ServingReady, and [no IO before](CSI-records.md#the-mark-fc5) because of the claim | Served | Normal |
 | Recovering, or the stage record or claim not verified yet after a restart | `NFS3ERR_JUKEBOX` | I/O waits, then continues |
-| Stage record retired, claim held by another worker, or no stage record at all | `NFS3ERR_IO` | Clear failure; a leftover mount can be unmounted, but if the claim was lost to another, [only by hand](CSI-records.md#lost-claim-answers) |
+| Stage record retired, claim held by another worker, or no stage record at all | `NFS3ERR_IO` | Clear failure; a leftover mount can be unmounted, but if the claim was lost to another, [only by hand](CSI-records.md#ending-a-refused-stage-fc5) |
 | Volume blocked for good | `NFS3ERR_IO` (`FinalRefusal`); a write admitted on a volume blocked by space gets `NFS3ERR_NOSPC` | The same; wins over JUKEBOX |
 
 The front end can answer so since task `pa5` (`internal/nfsfront/claim.go`), and
@@ -579,9 +579,9 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 - Decided in `sa5`: a panic in a backend call stops publication until the daemon
   restarts, not the daemon: ending it would stop the data path of running pods.
   A failed record store does the same; in both cases the export keeps its state.
-- A way to remove an unproven stage from a claim after a fence, and to resolve a
-  claim that contradicts the host's records.
-- A nearly full record file: readoption, and so `Unpublish`, could fail; reserve space in `Publish`.
+- A way to remove an unproven stage from a claim after a fence, and to resolve a claim
+  that contradicts the host's records ([a refused stage](CSI-records.md#ending-a-refused-stage-fc5) has one).
+- A nearly full record file: readoption, and so `Unpublish`, could fail, and [the mark](CSI-records.md#the-mark-fc5) too (then JUKEBOX); reserve space in `Publish`.
 - **A late page can take about 30 s.** After a umount returned, Linux may leave
   a page dirtied through a mapping to its periodic writeback (measured: 28.8 s
   on 7.3.4). `NodeUnstageVolume` then answers `superblock-alive` and succeeds on

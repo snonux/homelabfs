@@ -1,5 +1,12 @@
 # CSI records and claims
 
+> **What:** what a host records about its stages, how it takes and gives up a volume's
+> claim, and what a stage answers when its claim is in doubt (summary; the text below
+> decides). **When:** before changing or repairing records or claims, or when an export
+> answers IO or JUKEBOX because of its claim. **Sections:** record file, states and steps;
+> what a complete stage answers when its claim is in doubt; the mark; ending a refused
+> stage; provisioning a claim.
+
 Part of [CSI](CSI.md); moved out of it unchanged on 2026-12-22. Off by
 default: only a daemon with [`nfs_csi`](Configuration.md#nfs-csi) opens them.
 
@@ -15,7 +22,7 @@ and hyphenated, counters are JSON integers up to 2^64-1.
 | Object | Fields in order |
 |---|---|
 | File | `Format` (1), `Cluster`, `Store` (random ID of this file, made once), `Worker`, `LastStage`, `LastPublication`, `Stages` (ascending by volume, at most one per volume: D7) |
-| Stage | `Volume`, `View`, `Boot`, `Generation` (`s`), `State`, `End`, `Authority`, `Publications` (ascending by generation) |
+| Stage | `Volume`, `View`, `Boot`, `Generation` (`s`), `State`, `End`, `Refused` ([the mark](#the-mark-fc5); only there if `true`), `Authority`, `Publications` (ascending by generation) |
 | `Authority` | `Incarnation`, `Epoch`, `Closure` (hex SHA-256 naming the closure authority vector) |
 | Publication | `Generation` (`g`), `Pod`, `Target` (clean absolute path, unique in the file), `Mode` |
 
@@ -61,7 +68,8 @@ refused; creating one is a separate setup step.
     since: otherwise the old guest could write its old pages over newer data. A
     free claim whose `Highest` is not 0 may show that one has. If in doubt, do not
     restore it; SIGUSR1 fails the volume, and the guest gets IO. That lasts only until
-    the daemon restarts, so do not restore the claim after it either.
+    the daemon restarts and sets no [mark](#the-mark-fc5), so do not restore the claim after
+    it either.
 - **Guest reboot.** `rebooted` needs the host's own observation that the old VM
   process ended. The old `s` moves to the claim's `Unproven` list, which keeps every
   other worker out; at 128 entries this worker too. Nothing removes an entry yet:
@@ -87,7 +95,7 @@ another state always gets `NFS3ERR_IO`):
 
 | The claim | Answer | Why |
 |---|---|---|
-| Names `s` with this host's `Store`, `View` and `Boot` | Served, unless `s` got IO in this daemon's life (below) | It holds |
+| Names `s` with this host's `Store`, `View` and `Boot` | Served, unless `s` has [the mark](#the-mark-fc5) | It holds |
 | Cannot be read (store unreachable) | A serving export goes on; one that has not checked yet: JUKEBOX | A claim never moves away from a running host |
 | Missing, corrupt, or free with `Highest` below `s` | JUKEBOX | Lost, provisioned again, or an older copy of the store. Nobody else is known to have staged; waiting keeps the guest's unwritten pages while an operator looks |
 | This record store's own, with `Highest` below `s` | JUKEBOX | An older copy of the store; as above |
@@ -95,20 +103,81 @@ another state always gets `NFS3ERR_IO`):
 | Of another worker, also with `Highest` below `s` | `NFS3ERR_IO` | Another may write. An older copy looks the same as a new holder |
 | Of this worker with other fields | `NFS3ERR_IO` | The records contradict it |
 
-- **IO stays.** Once a look gave IO for `s`, this daemon never serves `s` again and no
-  longer reads its claim, also if the claim names `s` again: another worker may have
-  written meanwhile, and the old guest's pages must not land on that.
-- **Limit: the daemon forgets it.** That memory is not in the record file. After any
-  restart, also one by a supervisor or a host reboot, the table applies anew: a restored
-  claim that names `s` is **served**, and one that was another's and was then lost gives
-  JUKEBOX. So before an old claim is restored, or an old copy of the claim store comes
-  back, the operator must know that no other worker has or had a stage since `s`; the
-  daemon does not prevent it after a restart. A durable mark needs a new record field and
-  an audited command that lifts it: task `fc5`. Until then `nfs-supervise` [warns](CSI-supervisor.md#what-it-does).
+- **IO stays.** Once a look gave IO for `s`, no daemon ever serves `s` again or reads its
+  claim, also if the claim names `s` again: another worker may have written meanwhile, and
+  the old guest's pages must not land on that. That is [the mark](#the-mark-fc5).
 - **Cleaning up after IO.** `Status` then names no authority, so the driver sends no
-  `Unstage` and the volume stays blocked for this worker. The guest can unmount by hand.
-  The host would accept an `Unstage` under the authority in the stage's record, but no
-  tool sends one.
+  `Unstage` and the volume stays blocked for this worker. The guest can unmount by hand;
+  then an operator [ends the stage](#ending-a-refused-stage-fc5). Until the daemon
+  restarts, the host would also accept an `Unstage` under the authority in the stage's
+  record, but no tool sends one. If the claim names `s` again by then, that `Unstage` frees it.
+
+## The mark (fc5)
+
+`"Refused":true` in the stage's record says that `s` got `NFS3ERR_IO` because of its claim,
+or was about to (`internal/csirecord/refuse.go`).
+
+- **Durable before the first IO.** When a look finds that the right may have passed on, the
+  export first answers JUKEBOX and its authority is revoked. Then the mark is written and
+  synced like every record. Only then does the export answer IO. So a kill or a power
+  cut leaves either no IO, or IO and the mark.
+- **If it cannot be written,** the export goes on answering JUKEBOX, in this daemon's life
+  also if the claim names `s` again, and the log says so. After a failed write the store
+  needs a daemon restart; if the record file is only full, the daemon tries again by itself.
+  A restart knows nothing of what could not be written: the table applies anew, and a
+  restored claim is served. The guest got no IO and still has its unwritten pages, so look
+  at every other host before that restart. `nfs-supervise` [warns](CSI-supervisor.md#what-it-does).
+- **Read at every start,** before the claim. The claim store is not needed to refuse. Until
+  the daemon's first pass the answer is JUKEBOX, as after any restart.
+- **Damaged or missing.** The mark is part of the one file with one checksum. If any of it is
+  damaged or the file is gone, the daemon does not start and nothing is served. An intact
+  file without the mark says that no IO was given.
+- **Limit: an older copy of the file** (a rollback of its dataset, a restored backup) is
+  intact and may lack the mark. The daemon cannot tell. Never restore the record directory
+  of a host without a look at every other host.
+- **Older programs.** A file without a mark has the same bytes as before. A daemon from
+  before `fc5` refuses a file with one as not canonical, so a downgrade serves nothing.
+- **It goes only with the record,** when the stage has ended: by the operator's command
+  below, by an `Unstage` in the same daemon's life, or because the host saw the guest's VM
+  process end then. No command takes the mark off a stage that goes on.
+- **`refuse-all` alone sets no mark.** The supervisor's IO after a crash says nothing about
+  the claim. Its host API looks at the claim too and sets the mark if it finds it gone.
+- The node service does not see the mark: `Status` says `refusing`.
+
+## Ending a refused stage (fc5)
+
+The log names the stage: "stage N got IO because of its claim and is never served again".
+Whether the mark is right or wrong (for example because an older copy of the claim store was
+up for a moment) the way is the same: the guest already dropped its unwritten pages, so it
+must mount anew anyway.
+
+1. **Find out who has the volume.** Look at the claim and at every other host.
+2. **Unmount in this host's guest,** in every pod too, normally. The export answers IO, so
+   it does not hang. If the daemon is gone, start it first (SIGHUP): it goes on refusing.
+3. `homelabfs nfs-csi-end-refused --config FILE --stage N --confirm TEXT`, with one of:
+
+| TEXT | For |
+|---|---|
+| `stage N of <volume_id> is unmounted in the guest` | A claim that does not name `N`. It stays as it is |
+| The same, then ` and no other host has or had a stage since` | A claim that names `N` again. It is freed. If the statement is wrong, two hosts will write |
+
+4. Pods stage again by the ordinary rules, as soon as the claim is free.
+
+- **Refuses by default.** Without the exact text the command says what to write and asks
+  nothing. The daemon checks text, node, volume and generation again. It refuses a stage
+  without the mark, and with the first text a claim that names `N`; then nothing changes.
+- **The operator's word.** This host cannot see whether the guest has unmounted or what
+  other hosts do. A later `Stage` still makes the node service [prove](CSI.md#proof-that-a-view-is-gone)
+  that no older mount is left.
+- **Steps:** record `closing`, revoke, `releasing`, free the claim if it names `N`, remove
+  the record. The mark stays until the last one. If it is interrupted, repeat the command; until
+  then the export answers IO, and nothing else finishes it after a restart.
+- **A missing or unreadable claim** stops it: make the claim store right first.
+- **Control level and audit** as for [provisioning](#provisioning-a-claim-yb5): operation
+  `csi-refused-end`, the daemon's UID only. The audit has the stage and whether the second
+  statement was made.
+- **Limit:** it needs a running daemon. While the volume cannot be opened, the stage stays
+  and `nfs-supervise` refuses to stop.
 
 ## Provisioning a claim (yb5)
 

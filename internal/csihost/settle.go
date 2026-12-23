@@ -134,8 +134,10 @@ func (b *Backend) readopt(ctx context.Context) error {
 	if b.refused(cur) {
 		// Not even a claim that names the stage again brings it back: another worker
 		// may have written since. So the claim is not read (review 1 of yb5, B1, B2).
-		err := fmt.Errorf("%w: %w: stage %d got IO because of its claim and is never served again; once the guest has unmounted, homelabfs nfs-csi-end-refused ends it", csirecord.ErrClaimMismatch, csirecord.ErrRefused, cur.Generation)
-		return errors.Join(err, b.withhold(ctx, cur, nfsfront.ClaimRefused))
+		if err := b.withhold(ctx, cur, nfsfront.ClaimRefused); err != nil {
+			return errors.Join(csirecord.ErrClaimMismatch, err)
+		}
+		return fmt.Errorf("%w: %w: stage %d got IO because of its claim and is never served again; once the guest has unmounted, homelabfs nfs-csi-end-refused ends it", csirecord.ErrClaimMismatch, csirecord.ErrRefused, cur.Generation)
 	}
 	installed, _, _, _ := b.view()
 	err := b.c.Records.Readopt(ctx, b.c.Volume, installed)
