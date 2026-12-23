@@ -32,9 +32,11 @@ type RecordTimes struct {
 	Drain time.Duration // for lines still on their way when it is gone
 }
 
-// DefaultTimes are the bounds of a lab round.
+// DefaultTimes are the bounds of a lab round. Ready and Hold are for a disk that
+// honours flushes: until every job is ready a round writes about 130 MB in 4,000
+// syncs, which take 9 to 12 minutes at 250 kB/s (docs/lab/Power-cut.md, 2).
 func DefaultTimes() RecordTimes {
-	return RecordTimes{Ready: 4 * time.Minute, Hold: time.Minute, Lead: 200 * time.Millisecond, Cut: 2 * time.Minute, Drain: 2 * time.Second}
+	return RecordTimes{Ready: 15 * time.Minute, Hold: 3 * time.Minute, Lead: 200 * time.Millisecond, Cut: 2 * time.Minute, Drain: 2 * time.Second}
 }
 
 // recorder is the state of one recording.

@@ -33,7 +33,8 @@ type options struct {
 	number, logged, n, segments, repeats, syncedDone, controlDone              int
 	fd, bytes                                                                  int64
 	seed                                                                       uint64
-	trim, undo, nosync, drop                                                   bool
+	trim, undo, nosync, drop, syncedLate, controlLate                          bool
+	within                                                                     time.Duration
 	args                                                                       []string
 }
 
@@ -80,6 +81,9 @@ func parse(name string, args []string) (options, error) {
 	f.IntVar(&o.repeats, "repeats", 5, "repeats")
 	f.IntVar(&o.syncedDone, "synced-done", 0, "appends the guest finished with fsync")
 	f.IntVar(&o.controlDone, "control-done", 0, "appends the guest finished without")
+	f.BoolVar(&o.syncedLate, "synced-late", false, "the trace may have ended before the appends with fsync")
+	f.BoolVar(&o.controlLate, "control-late", false, "the trace may have ended before the appends without")
+	f.DurationVar(&o.within, "within", 0, "begin no append later than this; 0: no limit")
 	f.Int64Var(&o.fd, "fd", -1, "bhyve's descriptor of the image file")
 	f.Int64Var(&o.bytes, "bytes", 1<<30, "journal bytes")
 	f.Uint64Var(&o.seed, "seed", 1, "seed")
@@ -187,7 +191,19 @@ func flushCount(_ context.Context, o options) error {
 	if err != nil {
 		return err
 	}
-	return show(powercut.FlushEvidence{Asked: o.n, SyncedDone: o.syncedDone, ControlDone: o.controlDone, Synced: synced, Control: control})
+	e := powercut.FlushEvidence{Asked: o.n, SyncedDone: o.syncedDone, ControlDone: o.controlDone, Synced: synced, Control: control,
+		SyncedLate: o.syncedLate, ControlLate: o.controlLate}
+	if synced == 0 {
+		f, err := os.Open(o.syncedTrace)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = f.Close() }()
+		if e.Calls, err = powercut.CallTable(f); err != nil {
+			return err
+		}
+	}
+	return show(e)
 }
 
 func judge(_ context.Context, o options) error {
@@ -289,7 +305,7 @@ func verify(ctx context.Context, o options) error {
 }
 
 func appends(_ context.Context, o options) error {
-	n, err := powercut.Appends(o.dir, o.n, !o.nosync, 20*time.Millisecond)
+	n, err := powercut.Appends(o.dir, o.n, !o.nosync, 20*time.Millisecond, o.within)
 	fmt.Println(n)
 	return err
 }

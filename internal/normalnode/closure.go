@@ -39,6 +39,7 @@ type closure struct {
 	early          earlyDurable
 	clients        bool // the client path: REQUESTs reach the Machine
 	ended          endedSessions
+	hold           slotHold
 }
 
 // memoryLimits bound A's memory-recipient retention per closure.
@@ -139,7 +140,9 @@ func (s *roleState) stream(ctx context.Context, a record.NormalAuthority, c *clo
 	if c.serial, err = serialOver(stream, next, c.source); err != nil {
 		return err
 	}
-	c.published, err = NewPublishedLog(c.carrier)
+	if c.published, err = NewPublishedLog(c.carrier); err == nil && c.clients {
+		c.published.sent = map[record.NormalRef]record.Published{}
+	}
 	return err
 }
 
@@ -218,7 +221,7 @@ func (s *roleState) buildOrigin(a record.NormalAuthority, hash record.Hash, sess
 	}
 	s.origin.release()
 	var source *fencedSource
-	cfg := origin.Config{Authority: a, Stream: originStream(a, s.local.Node, s.cfg.Journal), Launch: s.local, Session: session, Peer: s.carrier()}
+	cfg := origin.Config{Authority: a, Stream: originStream(a, s.local.Node, s.cfg.Journal), Launch: s.local, Session: session, Peer: s.carrier(), Resume: s.cfg.planner != nil}
 	if s.local == a.Sequencer {
 		if s.closure == nil || s.closure.hash != hash {
 			return fmt.Errorf("%w: owner origin without A's closure", ErrNotReady)

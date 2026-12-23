@@ -137,15 +137,63 @@ func settledGoroutines(want int) int {
 	return n
 }
 
+// goroutines returns the stack of each goroutine that runs now, by its ID.
+func goroutines() map[string]string {
+	buf := make([]byte, 1<<16)
+	n := runtime.Stack(buf, true)
+	for ; n == len(buf); n = runtime.Stack(buf, true) {
+		buf = make([]byte, 2*len(buf))
+	}
+	out := map[string]string{}
+	for _, stack := range strings.Split(string(buf[:n]), "\n\n") {
+		id, _, _ := strings.Cut(strings.TrimPrefix(stack, "goroutine "), " ")
+		out[id] = stack
+	}
+	return out
+}
+
+// newGoroutines waits up to 5 s until want goroutines run that are not in
+// before, and returns their stacks. A plain count is not enough: a goroutine that
+// an earlier test left (an etcd that shuts down) can end in between, which looks
+// like one too few and could hide one too many.
+func newGoroutines(before map[string]string, want int) []string {
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var stacks []string
+		for id, stack := range goroutines() {
+			if _, old := before[id]; !old {
+				stacks = append(stacks, stack)
+			}
+		}
+		if len(stacks) == want || time.Now().After(deadline) {
+			return stacks
+		}
+	}
+}
+
+func TestNewGoroutinesIgnoresWhatEndsMeanwhile(t *testing.T) {
+	old, fresh := make(chan struct{}), make(chan struct{})
+	go func() { <-old }()
+	before := goroutines()
+	go func() { <-fresh }()
+	close(old)
+	if got := newGoroutines(before, 1); len(got) != 1 || !strings.Contains(got[0], "TestNewGoroutinesIgnoresWhatEndsMeanwhile") {
+		t.Fatalf("one new goroutine while an old one ends: %q", got)
+	}
+	close(fresh)
+	if got := newGoroutines(before, 0); len(got) != 0 {
+		t.Fatalf("left: %q", got)
+	}
+}
+
 // Default-path proof (task 155): with every W1 key absent the serve
 // configuration file names none of them, the wiring handed to Start is what
 // replication-serve built before (Enabled, the authority file, the roles
 // and a zero carrier option, every W1 option nil), and a started serve
 // path builds no readiness gate, promise store, grant client or admin
 // socket. Its control directory holds exactly main's entries, the
-// formation steps refuse and write nothing, and the goroutine count while
-// started and after close equals main's (the same body measured on main
-// 17cac4b: +2 while started, back to the start after close).
+// formation steps refuse and write nothing, and the new goroutines while
+// started and after close are main's (the same body measured on main
+// 17cac4b: 2 while started, none after close).
 func TestW1KeysAbsentChangeNothing(t *testing.T) {
 	s := newServeCluster(t)
 	raw, err := os.ReadFile(configName(s.configs[0]))
@@ -167,9 +215,11 @@ func TestW1KeysAbsentChangeNothing(t *testing.T) {
 		t.Fatalf("serve wiring without W1 keys: %+v, want %+v", got, want)
 	}
 
-	before := runtime.NumGoroutine()
+	before := goroutines()
 	serve := startSolo(t, s, 0, defaultServeOptions, func(*Config) {})
-	started := settledGoroutines(before + 2)
+	if started := newGoroutines(before, 2); len(started) != 2 {
+		t.Fatalf("%d new goroutines while started, want 2:\n%s", len(started), strings.Join(started, "\n\n"))
+	}
 	if serve.catchUp != nil {
 		t.Fatal("catch-up built without its key")
 	}
@@ -191,8 +241,8 @@ func TestW1KeysAbsentChangeNothing(t *testing.T) {
 		t.Fatalf("control directory %v, want %v", got, wantListing)
 	}
 	closeSolo(t, serve)
-	if after := settledGoroutines(before); started != before+2 || after != before {
-		t.Fatalf("goroutines %d -> %d -> %d, want %d -> %d -> %d", before, started, after, before, before+2, before)
+	if left := newGoroutines(before, 0); len(left) != 0 {
+		t.Fatalf("%d goroutines left after close:\n%s", len(left), strings.Join(left, "\n\n"))
 	}
 }
 

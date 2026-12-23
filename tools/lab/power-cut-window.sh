@@ -26,11 +26,15 @@ FENCE_TOOLS=(tools/lab/power-cut-window.sh tools/lab/power-cut-host.sh tools/lab
 	tools/lab/fence-window.sh tools/lab/fence-owed.sh tools/lab/fence-host.sh tools/lab/nfs7-window.sh tools/lab/nfs7-rocky.sh
 	tools/lab/vms.sh tools/lab/rocky-iormesh-check.sh docs/lab/f3-known_hosts docs/lab/rocky-known_hosts)
 LIMIT=${HFS_POWERCUT_LIMIT:-5400} # no new case later than this after Rocky's stop
-READY=${HFS_POWERCUT_READY:-420}  # the recorder has its own, shorter bounds
+MEASURE=${HFS_POWERCUT_MEASURE:-3600} # no new measurement (j0, bench) later than this: "full" still has to begin
+READY=${HFS_POWERCUT_READY:-1200} # the recorder has its own, shorter bounds: 15 and 3 min
 STEP_MAX=${HFS_POWERCUT_STEP:-900} # one step in the guest
+FILL_MAX=${HFS_POWERCUT_FILL:-1800} # one step of "full", which writes about 200 MB
+TRACE=${HFS_POWERCUT_TRACE:-60}     # one trace of "flush"; its appends begin within 3/4 of it
 GONE=${HFS_POWERCUT_GONE:-60}      # from the call of the cut until the guest is gone
 ASK=${HFS_POWERCUT_ASK:-300}       # how long a question without an answer is repeated
 APPENDS=200
+LEFTOUT='' # what a slow disk left no time for
 LASTCUT='' LOST=0 # the last round whose cut was logged; 1 once a loss was judged
 GBIN='' OPT=() FIRST=1 LAST=12 ONLYCUTS=0 SHORT=0 WITHOUT='' RECORDER='' ROOT='' TOOL='' GPID='' GSTART=''
 
@@ -85,7 +89,14 @@ fence_parse() {
 # say: a window that left cases out says so in its last line, which fence-window.sh
 # prints. Nobody may read it as a whole window's.
 eval "base_$(declare -f say)"
-say() { if [ "$*" = 'RESULT PASS window' ]; then base_say "$*$WITHOUT"; else base_say "$@"; fi; }
+say() { if [ "$*" = 'RESULT PASS window' ]; then base_say "$*$WITHOUT${LEFTOUT:+; left out for want of time: $LEFTOUT}"; else base_say "$@"; fi; }
+# left_out WHAT WHY: the window goes on without it. What it had to show is missing in
+# the evidence, and the judge counts.
+left_out() {
+	say "NOTE $1 is left out: $2"
+	LEFTOUT="${LEFTOUT:+$LEFTOUT, }$1"
+}
+late() { [ $(($(now) - STOPPED_AT)) -ge "$1" ]; } # late SECONDS after Rocky's stop
 
 # check_step: no step but finish while another run owes one. A window whose cut
 # points this build does not have is refused here, while Rocky runs.
@@ -124,7 +135,7 @@ fence_plan() {
 pc_host() { f3_tool power-cut-host.sh "$@"; }
 host_facts() {
 	pc_host facts >"$E/facts/power-cut.txt" 2>&1 || { grep -E '^(BAD|REFUSED)' "$E/facts/power-cut.txt"; return 1; }
-	grep -E '^(disk1|config)' "$E/facts/power-cut.txt"
+	grep -E '^(disk1|config|OK disk1)' "$E/facts/power-cut.txt"
 }
 eval "base_$(declare -f fence_facts)"
 fence_facts() {
@@ -146,62 +157,101 @@ key_off() { :; }
 
 # --- the guest --------------------------------------------------------------------------
 
-# in_guest SECONDS ACTION ARGS: power-cut-guest.sh for this run.
+# in_guest SECONDS ACTION ARGS: power-cut-guest.sh for this run. The guest itself ends
+# it after SECONDS, with status 124, so that nothing of it goes on there.
 in_guest() {
 	local max=$1 action=$2 args
 	shift 2
 	args=$(safe_args "$action" "$FRUN" "$@") || exit 2
-	FENCE_CALL=$max ssh "${GUEST[@]:1}" "/bin/sh -s -- $args" <"$LAB/power-cut-guest.sh"
+	FENCE_CALL=$((max + 30)) ssh "${GUEST[@]:1}" "timeout -k 10 $max /bin/sh -s -- $args" <"$LAB/power-cut-guest.sh"
 }
 put() { "${GUEST[@]}" "cat >$ROOT/$2 && sync" <"$1"; }
 up() { # the guest runs, with the run's dataset and tool
 	if [ -z "$GPID" ] || ! [ "$(host guest 2>/dev/null)" = "$GPID $GSTART" ]; then start_guest || return 1; fi
 	[ ! -f "$E/guest-ready" ] || return 0
 	# The guest's own disk has UFS: a clean point before the first cut.
-	in_guest 120 setup >"$E/guest-setup.txt" 2>&1 || { tail -n 3 "$E/guest-setup.txt"; return 1; }
+	in_guest 300 setup >"$E/guest-setup.txt" 2>&1 || { tail -n 3 "$E/guest-setup.txt"; return 1; }
 	FENCE_CALL=600 put "$TOOL.freebsd" bin/hfs-powercut.new || return 1
-	in_guest 120 tool "$(sha_of "$TOOL.freebsd")" || return 1
+	in_guest 300 tool "$(sha_of "$TOOL.freebsd")" || return 1
 	touch "$E/guest-ready"
 }
 
 # --- the cases ----------------------------------------------------------------------------
 
-# traced NAME [-nosync]: APPENDS appends in the guest while f3 traces its bhyve.
+# traced NAME [-nosync]: APPENDS appends in the guest while f3 traces its bhyve. A
+# guest too slow for them says how many it did; if it had not answered when the trace
+# can have ended, NAME.late says so. Both are for the judge and end nothing.
 traced() {
 	local name=$1 tracer t0 rc=0
 	shift
-	pc_host syncs "$GPID" "$GSTART" 20 >"$D/$name.txt" 2>&1 &
+	t0=$(now) # before the trace begins: it does not end before t0 + TRACE
+	pc_host syncs "$GPID" "$GSTART" "$TRACE" >"$D/$name.txt" 2>&1 &
 	tracer=$!
-	t0=$(now)
 	until grep -q '^READY' "$D/$name.txt"; do
 		kill -0 "$tracer" 2>/dev/null && [ $(($(now) - t0)) -lt 30 ] || { tail -n 1 "$D/$name.txt"; return 1; }
 		sleep 0.2
 	done
-	guest_ssh "timeout 15 $ROOT/bin/hfs-powercut appends -dir $ROOT/append-$name -n $APPENDS $*" >"$D/$name.done" || rc=1
+	guest_ssh "timeout $((TRACE * 11 / 12)) $ROOT/bin/hfs-powercut appends -dir $ROOT/append-$name -n $APPENDS -within $((TRACE * 3 / 4))s $*" >"$D/$name.done" || rc=$?
+	[ $(($(now) - t0)) -lt $((TRACE - 1)) ] || touch "$D/$name.late"
+	case $rc in
+	124) # one append hangs
+		say "NOTE $name: the appends did not end within the trace"
+		echo 0 >"$D/$name.done"
+		rc=0
+		;;
+	esac
 	wait "$tracer" || rc=1
 	return "$rc"
 }
 case_flush() {
-	local fd
+	local fd args=()
 	traced synced && traced control -nosync || return 1
 	fd=$(awk '$1 == "FD" {print $2}' "$D/synced.txt")
 	[[ $fd =~ ^[0-9]+$ ]] && [ "$fd" = "$(awk '$1 == "FD" {print $2}' "$D/control.txt")" ] || { say 'FAIL no single descriptor of disk1.img'; return 1; }
-	"$TOOL" flush-count -fd "$fd" -n "$APPENDS" -synced "$D/synced.txt" -control "$D/control.txt" \
+	[ ! -e "$D/synced.late" ] || args+=(-synced-late)
+	[ ! -e "$D/control.late" ] || args+=(-control-late)
+	"$TOOL" flush-count "${args[@]}" -fd "$fd" -n "$APPENDS" -synced "$D/synced.txt" -control "$D/control.txt" \
 		-synced-done "$(cat "$D/synced.done")" -control-done "$(cat "$D/control.done")" >"$D/flush.json"
 }
 
 case_full() {
 	local k size
 	for k in 1 2 3 4 5; do
+		if [ "$k" -gt 1 ] && late "$LIMIT"; then
+			left_out "full from attempt $k on" "$LIMIT s since Rocky stopped"
+			return 0
+		fi
 		size=128K
 		[ "$k" -le 3 ] || size=16K
-		in_guest "$STEP_MAX" fill "$k" "$size" >"$D/fill-$k.json" || return 1
-		in_guest "$STEP_MAX" refill "$k" >"$D/attempt-$k.json" || return 1
+		in_guest "$FILL_MAX" fill "$k" "$size" >"$D/fill-$k.json" || return 1
+		in_guest "$FILL_MAX" refill "$k" >"$D/attempt-$k.json" || return 1
 	done
 }
 
+# measured FILE ACTION ARGS: one measurement, added to FILE. It has no verdict, so one
+# that a slow disk does not end in time is left out. 1 if it failed.
+measured() {
+	local file=$1 rc=0
+	shift
+	if late "$MEASURE"; then
+		left_out "$*" "$MEASURE s since Rocky stopped"
+		return 0
+	fi
+	in_guest "$STEP_MAX" "$@" >"$D/step.out" || rc=$?
+	case $rc in
+	0) cat "$D/step.out" >>"$file" ;;
+	124) left_out "$*" "not done after $STEP_MAX s" ;;
+	*) cat "$D/step.out"; return 1 ;;
+	esac
+	rm "$D/step.out"
+}
 case_j0() {
-	in_guest "$STEP_MAX" j0 64 >"$D/64.json" && in_guest "$STEP_MAX" j0 1024 >"$D/1024.json"
+	measured "$D/64.json" j0 64 || return 1
+	if [ -e "$D/64.json" ]; then
+		measured "$D/1024.json" j0 1024
+	else
+		left_out 'j0 1024' 'it writes as much as j0 64'
+	fi
 }
 
 # Each repeat goes through the sizes in the other direction.
@@ -212,11 +262,11 @@ case_bench() {
 		[ "$rep" = 1 ] || sizes='128K 16K 4K'
 		for size in $sizes; do
 			for kind in payload index; do
-				in_guest "$STEP_MAX" bench "$size" "$kind" "$rep" >>"$D/bench.txt" || return 1
+				measured "$D/bench.txt" bench "$size" "$kind" "$rep" || return 1
 			done
 		done
 	done
-	grep '^RESULT' "$D/bench.txt"
+	[ ! -e "$D/bench.txt" ] || grep '^RESULT' "$D/bench.txt"
 }
 
 # case_left: the last round's left volume lost its power like the others, and no
@@ -256,7 +306,7 @@ case_cut() {
 	before=0
 	if [ -f "$last/verify.json" ]; then before=$("$TOOL" logged -round "$last/round.json" -acks "$last/acks.json") || return 1; fi
 	"$TOOL" plan -run "$FRUN" -root "$ROOT" -number $((10#$n)) -logged "$before" "${OPT[@]}" >"$D/round.json" || return 1
-	put "$D/round.json" "r$n.json" && in_guest 300 round "$n" || return 1
+	put "$D/round.json" "r$n.json" && in_guest "$STEP_MAX" round "$n" || return 1
 	journal "intent cut $n of pid $pid"
 	"$TOOL" record -round "$D/round.json" -out "$D" -- "${GUEST[@]}" "$ROOT/bin/hfs-powercut write -round $ROOT/r$n.json" \
 		>"$D/record.txt" 2>"$D/writer.err" 8>&- 9>&- &
@@ -332,8 +382,6 @@ room_for() {
 	return 1
 }
 one_case() {
-	# The last left volume is part of the round before it: it has no limit.
-	[ "$C" = left ] || [ $(($(now) - STOPPED_AT)) -lt "$LIMIT" ] || { say "STOP: $LIMIT s since Rocky stopped; no new case"; return 1; }
 	room_for "$C" || return 1
 	mkdir "$D" && up || return 1
 	case $C in
@@ -359,6 +407,7 @@ early_left() {
 	case_left && sofar || say "FAIL the volume that round $LASTCUT left was not verified"
 }
 run_case() {
+	local limit
 	C=$1 D=$E/$1
 	say "== case $C"
 	if [ "$APPLY" = 0 ]; then
@@ -368,6 +417,13 @@ run_case() {
 		left) say '+ open and compare the volume that the last round left for a next one' ;;
 		*) say "+ $C, as in docs/lab/Power-cut.md" ;;
 		esac
+		return 0
+	fi
+	# The last left volume is part of the round before it: it has no limit.
+	limit=$LIMIT
+	case $C in j0 | bench) limit=$MEASURE ;; esac
+	if [ "$C" != left ] && late "$limit"; then
+		left_out "$C" "$limit s since Rocky stopped; no new case"
 		return 0
 	fi
 	if ! one_case; then

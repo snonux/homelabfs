@@ -19,8 +19,10 @@ const (
 type operation struct {
 	id        record.UUID
 	request   []byte // canonical REQUEST body: the immutable claim
-	sent      bool
 	cancelled bool
+	refused   bool // A denied it before any grant (Refused)
+	withdrawn bool // A answered its CANCEL: never granted
+	room      bool // it counts in Origin.expected
 	state     State
 	finished  bool
 	done      chan struct{}
@@ -38,10 +40,14 @@ type operation struct {
 	result       record.GrantResult
 	resultAccept *record.NormalRef
 	published    *record.Published
+
+	// own are this origin's durable frames of the operation, in stream order,
+	// for as long as they may have to be sent again (resend).
+	own [][]byte
 }
 
 func (op *operation) status() Status {
-	st := Status{State: op.state, NoEffect: op.selected != nil && op.choiceKind == choiceDecline}
+	st := Status{State: op.state, NoEffect: op.selected != nil && op.choiceKind == choiceDecline, Withdrawn: op.withdrawn && op.grantFrame == nil}
 	if op.grantFrame != nil {
 		g := op.grantRef
 		st.Grant = &g
@@ -161,6 +167,9 @@ func (o *Origin) append(ctx context.Context, op *operation, payload any, encoded
 		o.gate(fmt.Errorf("%w: %w: %v", ErrBlocked, ErrUncertain, err))
 		return nil, record.NormalRef{}, fmt.Errorf("%w: %v", ErrUncertain, err)
 	}
+	if o.cfg.Resume {
+		op.own = append(op.own, frame)
+	}
 	return frame, ref, nil
 }
 
@@ -202,6 +211,7 @@ func (o *Origin) stage(ctx context.Context, op *operation) error {
 	}
 	op.fragment, op.state = ref, Staged
 	o.expected-- // the source counted it off with the fragment
+	op.room = false
 	if serr == nil {
 		serr = o.durable(ctx, ref)
 	}
@@ -242,6 +252,6 @@ func (o *Origin) maybeReply(op *operation) {
 		op.published = nil // a PUBLISHED that never matches changes nothing
 		return
 	}
-	op.state = Replied
+	op.state, op.own = Replied, nil
 	op.finish()
 }

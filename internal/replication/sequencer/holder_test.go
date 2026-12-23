@@ -1,0 +1,88 @@
+package sequencer_test
+
+import (
+	"errors"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/replication/sequencer"
+)
+
+// DenyQueued ends every wait behind an open slot and leaves the slot itself: the
+// holder still completes it, and the next request gets the next serial.
+func TestDenyQueuedKeepsTheSlot(t *testing.T) {
+	f := newFixture(t)
+	if _, held := f.machine.Holder(); held {
+		t.Fatal("a holder without a grant")
+	}
+	granted := f.submitOn(uid(90), launchO1, 1)
+	first := f.step(sequencer.Granted)
+	waiting := f.submitOn(uid(91), launchO2, 2)
+	if err := f.machine.DenyQueued(t.Context(), fsapi.Unavailable); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.net.last(t, "reply"); r.to != launchO2 || r.reply.Operation != waiting || r.reply.State != 2 || r.reply.Code != uint16(fsapi.Unavailable) || r.reply.Grant != nil {
+		t.Fatalf("reply %+v", r)
+	}
+	if f.machine.InUse(waiting) || !f.machine.InUse(granted) {
+		t.Fatal("the wrong request was denied")
+	}
+	if h, held := f.machine.Holder(); !held || h.Launch != launchO1 || h.Slot != first.Slot {
+		t.Fatalf("holder %+v, %v", h, held)
+	}
+	replies := f.net.count("reply")
+	if err := f.machine.DenyQueued(t.Context(), fsapi.Unavailable); err != nil || f.net.count("reply") != replies {
+		t.Fatalf("denied twice: %v", err)
+	}
+	f.origin(launchO1).complete(true)
+	f.step(sequencer.Idle)
+	f.submitOn(uid(91), launchO2, 3)
+	if e := f.step(sequencer.Granted); e.Slot.Serial != first.Slot.Serial+1 {
+		t.Fatalf("serial %d", e.Slot.Serial)
+	}
+	f.origin(launchO2).complete(true)
+}
+
+// A dispatched request that waits for room has no grant: CANCEL withdraws it,
+// where it said UNKNOWN before and granted it later. Only its own origin can.
+func TestCancelWithdrawsTheWaitingRequest(t *testing.T) {
+	f := newFixture(t)
+	source := &fullSource{full: true}
+	f.shared = newAllocator(t, f, source)
+	f.rebuildMachine(f.shared)
+	id := f.submitOn(uid(90), launchO1, 1)
+	f.step(sequencer.Waiting)
+	if _, held := f.machine.Holder(); held {
+		t.Fatal("a holder without a grant")
+	}
+	if r := f.machine.CancelFrom(launchO2, id); r.State != 3 || f.machine.Quiescent() {
+		t.Fatalf("another node's cancel: %+v", r)
+	}
+	if r := f.machine.CancelFrom(launchO1, id); r.State != 1 || r.Grant != nil || !f.machine.Quiescent() {
+		t.Fatalf("cancel: %+v", r)
+	}
+	source.full = false
+	f.submitOn(uid(91), launchO2, 2)
+	f.step(sequencer.Granted)
+	f.origin(launchO2).complete(true)
+}
+
+// One whose candidate the view holds cannot be taken back. It is not granted
+// yet, so the answer is UNKNOWN; O declines the grant when it comes.
+func TestCancelKeepsAStagedRequest(t *testing.T) {
+	f := newFixture(t)
+	source := &blindSource{full: true}
+	f.shared = newAllocator(t, f, source)
+	f.rebuildMachine(f.shared)
+	id := f.submitOn(uid(90), launchO1, 1)
+	if _, err := f.machine.Step(t.Context()); !errors.Is(err, segment.ErrNoRoom) {
+		t.Fatal(err)
+	}
+	if r := f.machine.CancelFrom(launchO1, id); r.State != 3 || !f.machine.InUse(id) {
+		t.Fatalf("cancel: %+v", r)
+	}
+	source.full = false
+	f.step(sequencer.Granted)
+	f.origin(launchO1).complete(false)
+}

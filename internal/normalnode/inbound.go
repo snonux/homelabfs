@@ -50,6 +50,10 @@ func (r *Replication) enqueue(ctx context.Context, cl *closure, q sequencer.Requ
 			e = busy
 			return err
 		}
+		if denied, refused, err := cl.refuseBehind(ctx, q); refused {
+			e = denied
+			return err
+		}
 		if err := cl.machine.Submit(q); err != nil {
 			return err
 		}
@@ -99,10 +103,23 @@ func toOrigin(ctx context.Context, o *origin.Origin, kind uint16, frame []byte) 
 }
 
 // Control is one control body on a READY session: DURABLE goes to A's
-// closure, PUBLISHED to this node's origin. REQUEST takes Request; every
-// other body (CANCEL, barriers) is not routed yet and is refused.
+// closure, PUBLISHED to this node's origin, and with the client path CANCEL and
+// its reply go the same two ways. REQUEST takes Request; every other body
+// (barriers) is not routed yet and is refused.
 func (r *Replication) Control(ctx context.Context, c record.NormalControl) error {
 	switch body := c.Payload.(type) {
+	case record.Cancel:
+		if cl, err := r.admitClosure(c.Header); err != nil {
+			return err
+		} else if cl.clients {
+			return cl.cancel(ctx, c.Header, body)
+		}
+	case record.CancelReply:
+		if o, err := r.admitOrigin(c.Header); err != nil {
+			return err
+		} else if r.resumes() {
+			return o.HandleCancelReply(c)
+		}
 	case record.Durable:
 		cl, err := r.admitClosure(c.Header)
 		if err != nil {
@@ -186,13 +203,17 @@ func (c *closure) data(ctx context.Context, header record.ControlHeader, ref rec
 
 // accept runs one memory-recipient step and the Machine step that follows it
 // inside one Sequence call: the acceptance is installed on A's stream and
-// retained, the Machine is fed and pumped. The acceptance is sent after.
+// retained, the Machine is fed and pumped. The acceptance is sent after. A frame
+// that O sends again gets the acceptance it has (repeat).
 func (c *closure) accept(ctx context.Context, to record.Launch, step func() (memory.Acceptance, error), next func(context.Context, record.NormalRef) error) error {
 	var a memory.Acceptance
 	err := c.serial.Sequence(ctx, func(ctx context.Context) error {
 		var err error
 		if a, err = step(); err != nil {
 			return err
+		}
+		if _, held := c.frames.Frame(a.Ref); held && c.clients {
+			return c.repeat(ctx, to, a, next)
 		}
 		if err := c.serial.Ledger().Install(ctx, a.Ref, a.Frame); err != nil {
 			return err
