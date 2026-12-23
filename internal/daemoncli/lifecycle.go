@@ -70,21 +70,8 @@ func openLocalWith(ctx context.Context, c Config, config func(volumeIdentity) (f
 			retErr = errors.Join(retErr, local.close())
 		}
 	}()
-	fd, err := unix.Open(filepath.Join(c.VolumeDir, "volume.json"), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
+	if local.lock, err = lockVolume(c); err != nil {
 		return nil, err
-	}
-	local.lock = os.NewFile(uintptr(fd), "volume lifecycle lock")
-	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return nil, fmt.Errorf("exclusive volume lifecycle: %w", err)
-	}
-	// An init that was killed after it renamed volume.json or node.json did not
-	// sync the name (task 2d5). A power cut would take it, and with volume.json
-	// the only key to the journal, after this start has acknowledged writes.
-	for _, dir := range []string{c.ControlDir, c.VolumeDir} {
-		if err := syncDir(dir); err != nil {
-			return nil, fmt.Errorf("make the identity in %s durable: %w", dir, err)
-		}
 	}
 	fc, err := config(v)
 	if err != nil {
@@ -126,6 +113,33 @@ func openLocalWith(ctx context.Context, c Config, config func(volumeIdentity) (f
 		return nil, fmt.Errorf("recover genesis into retained workspace %s: %w", base, err)
 	}
 	return local, nil
+}
+
+// lockVolume takes the lock that keeps a second daemon out, and makes the names of
+// the identities durable before anything is made or acknowledged under it.
+func lockVolume(c Config) (_ *os.File, retErr error) {
+	fd, err := unix.Open(filepath.Join(c.VolumeDir, "volume.json"), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	lock := os.NewFile(uintptr(fd), "volume lifecycle lock")
+	defer func() {
+		if retErr != nil {
+			retErr = errors.Join(retErr, lock.Close())
+		}
+	}()
+	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return nil, fmt.Errorf("exclusive volume lifecycle: %w", err)
+	}
+	// An init that was killed after it renamed volume.json or node.json did not
+	// sync the name (task 2d5). A power cut would take it, and with volume.json
+	// the only key to the journal, after this start has acknowledged writes.
+	for _, dir := range []string{c.ControlDir, c.VolumeDir} {
+		if err := syncDir(dir); err != nil {
+			return nil, fmt.Errorf("make the identity in %s durable: %w", dir, err)
+		}
+	}
+	return lock, nil
 }
 
 func (l *localService) close() error {
