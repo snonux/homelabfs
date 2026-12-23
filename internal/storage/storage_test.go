@@ -99,8 +99,12 @@ func fixtureFor(t *testing.T, backend string) *fixture {
 	}
 	return f
 }
+
+// uuid is the fixtures' UUID of n: its low 7 bytes at the end, its top byte
+// first (firstByte). Real allocations are random, so any first byte occurs.
 func uuid(n uint64) fsapi.UUID {
 	var u fsapi.UUID
+	u[0] = byte(n >> 56)
 	for i := 0; i < 8; i++ {
 		u[15-i] = byte(n)
 		n >>= 8
@@ -109,6 +113,11 @@ func uuid(n uint64) fsapi.UUID {
 	u[8] = 0x80
 	return u
 }
+
+// firstByte is n with b as the first byte of its uuid. An L0 key that starts
+// with 1 looks like an acceptance record to a scan by prefix (m65 B1).
+func firstByte(b byte, n uint64) uint64 { return uint64(b)<<56 | n }
+
 func objectID(n uint64) fsapi.ObjectID { return fsapi.ObjectID{Home: uuid(1), Allocation: uuid(n)} }
 func attrs(id fsapi.ObjectID, k fsapi.Kind, nlink uint64) fsapi.Attr {
 	return fsapi.Attr{Object: id, Kind: k, UID: 1234, GID: 2345, Mode: 0o6751, Nlink: nlink, Revision: 1, Atime: fsapi.Timestamp{Seconds: -4, Nanoseconds: 17}, Mtime: fsapi.Timestamp{Seconds: 7, Nanoseconds: 55}, Ctime: fsapi.Timestamp{Seconds: 9, Nanoseconds: 4}}

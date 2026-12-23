@@ -8,13 +8,15 @@
 > file the service creates outside the journal, each with its crash case
 > (task g65). Since task k55 part 1 (S5) it also runs cases with storage
 > reuse on (`recover` arm, the S5 points, a seeded soak of them and the
-> trusted-checkpoint mutant), and since part 2 (S6) cases with journal
-> trim on as well.
+> trusted-checkpoint mutant), since part 2 (S6) cases with journal
+> trim on as well, and since task m65 (S6b) every kill point of the S6b
+> plan with its case.
 > **When:** when adding a crash point or a file the store writes, or when
 > touching segment rotation, start, the checkpoint record, the reuse of
 > the store or the trim.
 > **Sections:** how it works; file inventory; storage step S5 cases;
-> storage step S6 cases; coverage table; findings; gaps.
+> storage step S6 cases; storage step S6b cases; coverage table; findings;
+> gaps.
 
 Task a65, 2026-12-18, cloud container (`uname -n`: `vm`), on main at
 `2781a8f6` (S4b complete).
@@ -208,6 +210,100 @@ segments so floors and trims come within a short workload):
   `TestTrimRefusesControlledPaths` (K9) and
   `TestTrimBoundsJournalAndRestart` (acceptance numbers).
 
+## Storage step S6b cases (task m65)
+
+Every kill point of the [S6b plan](Storage-core-S6b-plan.md) section 3
+has the harness case its section 4 names; the cases arrived with their
+points, commits 1-7 (branch `claude/m65-s6b-impl`). With a floor set the
+redo merges a torn block under the S6b rule, so a kill at
+`payload-written` after trims reopens (`TestTrimKillMidRewriteReopens`,
+which replaces `TestTrimKillMidRewriteFailsClosed`).
+
+- **Files.** `s6b_test.go` (guard, U1-U8, plants of commit 1),
+  `s6b_j0_test.go` (J0, J2/J3 with a simulated power cut over
+  `vfs.Simulator`), `s6b_l0_test.go` (P, F, R, K rows),
+  `s6b_recreate_test.go` (tightened 1a, C1-C3, D2), `s6b_merge_test.go`
+  (E, A, T, R rows and the entry and op tables), `s6b_damage_test.go`
+  (D rows: damage plants and L0 plants), `s6b_bound_test.go` (section 6
+  measurements), `s6b_gaps_test.go` (K4 and T3, code review round 1).
+- **Arms.** `redo2` and `redo3` (a second or third child killed in the
+  redo, at an entry or a labelled op: `create`, `cut`, `up`, `last`),
+  `after-accept`, `held` and `held-truncate` (the commit before a torn op
+  is held until that op's apply is between its payload and its sums, then
+  let go to the case's point, which kills), and `plant` (the parent
+  changes the workspace between children). A case may require the
+  acceptance records (`Unverified`: none, some, a clause D record, or the
+  last redo's from Meta) and a workload tail (`truncate`, `extend`, `gap`,
+  `writes`, `grow`, `reap`) set up before the seeded script, with a 32 KiB
+  interval so the floor lags the kill.
+- **Lockstep (task db5).** A redo entry, and every other first child whose
+  case needs a floor or a certain suffix, runs in step with its committer:
+  each apply waits until no commit is pending, and each command also until
+  the last floor's trim is done. From op `Hold` on, commits block at
+  `commit-flushed`: the kept record stays the one before that op, and every
+  frame from it on is in the suffix. Record, floors, suffix and the kinds
+  of L0 entries then depend on the script alone, on any disk or CPU
+  (`TestEntriesAreDeterministic`). `checkEntry` asserts what the case needs
+  and nothing is retried. Before, the background committer decided it, and
+  on fast storage the record reached too far. The other live cases, the
+  history bound and the hard-limit cases keep a free committer: that
+  concurrency is what they test.
+- **What lockstep gives up.** In a lockstep child no apply overlaps a
+  commit, so the case never sees a record, floor or suffix that such an
+  overlap leaves, and each case is one state instead of a new one per run.
+  `TestCrashSeedsFreeCommitter` (`free_test.go`, m65 review round 4, N1)
+  keeps that: seeded `redo2` and `redo3` cases with a free committer, a
+  random interval, entry and redo point, and a script whose writes and
+  truncates mostly grow the file. A seed may miss its point, but at least
+  one in four must reach it (default 60 seeds; `HFS_CRASH_SEEDS`). With the
+  growth fix of db5 reverted it was refused in 1 of 600 seeds, so it is a
+  soak and the named cases stay the proof.
+- **Per-op arm (task db5).** A `redo2` case with a `RedoOp` kills in the
+  redo of that op only. The parent decodes the suffix, finds the one frame of
+  the op, and the child enables the kill at that frame's `apply.before_apply`.
+  After the kill the length of the op's payload must be the one only that op
+  gives. Before, a label in a redo child was only a name, and the kill came
+  at the hook's first hit in the whole redo.
+- **Truncate up (task db5).** `truncate-cut#ahead/redo2` (two kills) and
+  `payload-written#last/live/grow` (one kill) were refused at the reopen
+  until the redo cut before it extends (S6b plan part 1, "Growth
+  and cut in the redo"). The first was seen once in 17 full runs, when a loaded
+  committer left a scripted Truncate up in the suffix.
+- **Serve (K4).** A `redo2/serve` case's second child runs the rest of the
+  script once its redo committed P+1, and is killed in T2 of P+2. The model
+  is both children's acknowledged commands; the entry's in-flight frame
+  must be durable, so the redo applied it. Both children are in lockstep, so
+  no P+3 overtakes the trim. The entry must leave a next_floor
+  above the floor (`floorDue`), or P+2 has nothing to trim.
+- **Outcomes.** `wantRefused` (the start fails closed with a named reason
+  and keeps every file) and `wantResidual` (the start opens, and the
+  damage is accepted, recorded and shown: Lemma 3 iv).
+- **Soak.** `TestCrashSeedsReuse` also draws the S6b points with Trim on.
+- **Mutants.** M-a to M-s and M2a-M2c each die by a named case (plan
+  section 4 list; commit messages record the killing case).
+
+The S6b rows of one `TestCrashCoverage` run (2026-12-19, 172 cases, all
+reopen):
+
+| Point | Cases | killed, nothing in flight | killed, in-flight applied | killed, in-flight absent | Other |
+|---|---|---|---|---|---|
+| storage.payload-written | 8 | 0 | 8 | 0 |  |
+| storage.sum-updated | 7 | 0 | 7 | 0 |  |
+| storage.truncate-cut | 7 | 0 | 7 | 0 |  |
+| storage.commit-pages, commit-meta, commit-reread | 8, 6, 5 | 4, 2, 1 | 4, 4, 4 | 0 |  |
+| storage.commit-floor-chosen | 6 | 1 | 5 | 0 |  |
+| storage.guard-put, close-committed | 1 each | 1 each | 0 | 0 |  |
+| storage.guard-skip | - | - | - | - | delegated: `TestS6bPlants`, `TestUpgradeFromS6aRedoRefused` |
+| recover.journal-synced | 2 | 0 | 2 | 0 |  |
+| recover.l0-scanned, l0-pages, l0-reread, l0-reused | 1 each | 0 | 1 each | 0 |  |
+| recover.l0-committed | 2 | 0 | 2 | 0 |  |
+| recover.payload-recreated | - | - | - | - | delegated: `storage.TestRecreateCutThenReopened`, `TestRecreateNeedsALaterReclaim` |
+| recover.redo-write | 8 | 2 | 6 | 0 |  |
+| recover.torn-merged, unverified-reported | 1 each | 0 | 1 each | 0 |  |
+
+The other section 4 rows run outside the table, as named tests of the
+files above (entry, op, plant, held and in-process cases).
+
 ## Coverage table
 
 One run of `go test -run TestCrashCoverage -v` (task g65, after merging d65 and f65). The committer
@@ -349,3 +445,26 @@ cases (see [Durability](../spec/Durability.md#interrupted-segment-rotation-task-
   (S5 plan status), so their points of plan 6.3 have no case. The
   simulator way (a) with an index model that loses its last commit (plan
   3 item 10) is not built either.
+
+## Running it
+
+`internal/storage/storagecrash` syncs after every command of every child,
+so the file system under `TMPDIR` decides its run time. Run it on tmpfs and
+always name a timeout:
+
+```sh
+mkdir -p /dev/shm/hfs
+TMPDIR=/dev/shm/hfs go test -count=1 -timeout 60m ./internal/storage/storagecrash
+```
+
+- `TestRestartBoundedByHistory` writes 4,000 and then 64,000 one-byte
+  commands, each with its fsync: 91 s on tmpfs, more than 10 minutes on
+  btrfs. Go's default limit is 10 minutes per package, so without
+  `-timeout` the package dies there. The sizes stay: the proof compares two
+  history sizes a factor of 16 apart. `-short` uses 500 and 4,000.
+- SIGKILL keeps the page cache, so tmpfs proves the same as a disk here. A
+  power cut is not what this package tests.
+- Run it on a disk as well before a merge that changes the committer or the
+  redo: slow and fast fsync give different interleavings of the cases that
+  leave the committer free. The redo entries run in lockstep with it and do
+  not depend on it (Lockstep, above).

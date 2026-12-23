@@ -507,9 +507,12 @@ if kind == 'nfs7-serve.sh':
         put('mode', 'refuse-all')
     sys.exit(0)
 if kind == 'nfs7-client.sh':
+    if args[0] == 'mountstats':
+        out(open(T + '/rec/mountstats-' + get('read', 'put')).read())  # READ counts only after an O_DIRECT read
     if args[0] != 'workload' or not apply:
         sys.exit(0)
     name = args[args.index('--') + 1]
+    put('read', 'direct' if name == 'verify' and '--direct' in args else 'put')
     if name == 'writer':
         if os.path.exists(st + 'failed'):
             os.unlink(st + 'failed')
@@ -682,6 +685,7 @@ class Hosts:
         for name, text in (('zrepl', fx.zrepl_dump()), ('kernel', fx.kernel() + '\n'),
                            ('devices-A', fx.devices_line('A')), ('devices-C', fx.devices_line('C')),
                            ('links-C', fx.ip_link_c()), ('guids.json', json.dumps(fx.guids())),
+                           ('mountstats-put', fx.mountstats_w7('put')), ('mountstats-direct', fx.mountstats_w7_direct()),
                            ('who', fx.who()), ('conf-copy', fx.conf_copy_r3()), ('guest-uname', fx.NOT_RECORDED['uname -a@hfs-test0'])):
             (rec / name).write_text(text)
         self.world('running')
@@ -1225,6 +1229,51 @@ class W6Checks(unittest.TestCase):
             self.assertLessEqual(t - planned, self.LIMIT, 'ssh %s s' % ssh)
             eio = clock + ssh + 5                        # the fail's call, the client's next try
             self.assertLessEqual(eio - held, self.EIO_S + 1, 'ssh %s s' % ssh)
+
+
+class W7ReadBack(unittest.TestCase):
+    """Task 4b5: in window r8 Rocky's page cache answered W7's read-back
+    (mountstats: READ 0). It must be an O_DIRECT read, and the server must
+    have answered READ calls for it."""
+
+    def w7(self, put, read):
+        b = Bash(self)
+        for name, text in (('put', put), ('read', read)):
+            if text is not None:
+                (b.t / (name + '.stats')).write_text(text)
+        p = b.run('STEP=W7; mkdir -p "$E/W7"\n'
+                  'stage_rocky() { :; }; life() { :; }; mnt() { :; }; serve() { :; }; client() { :; }\n'
+                  'umnt() { log umnt; }; stop_clean() { log stop; }\n'
+                  'workload() { log "$@"; WD_ACTED=none; [ ! -e "$T/$1.stats" ] || cp "$T/$1.stats" "$E/W7/$1.mountstats"\n'
+                  'echo \'RESULT {"ok": true, "sha256": "ab", "wait_s": 1.0}\' >"$E/W7/$1.out"; }\n'
+                  'w7_body; echo rc=$?')
+        return p
+
+    def test_reads_with_o_direct_and_passes_when_the_server_answered(self):
+        p = self.w7(fx.mountstats_w7('put'), fx.mountstats_w7_direct())
+        self.assertIn('rc=0', p.stdout, p.stdout + p.stderr)
+        read = [c for c in p.calls if c.startswith('read ')]
+        self.assertEqual(len(read), 1, p.calls)
+        self.assertIn(' verify --file w7.bin --direct --sha256 ab', read[0])
+        self.assertIn('W7: 5 READ calls', p.stdout)
+
+    def test_window_r8s_own_read_is_refused(self):
+        p = self.w7(fx.mountstats_w7('put'), fx.mountstats_w7('read'))
+        self.assertIn('rc=1', p.stdout)
+        self.assertIn('W7: the server answered no READ', p.stdout)
+        self.assertNotIn('umnt', p.calls)
+
+    def test_reads_before_the_restart_do_not_count(self):
+        p = self.w7(fx.mountstats_w7_direct(), fx.mountstats_w7_direct())
+        self.assertIn('rc=1', p.stdout)
+
+    def test_unread_or_doubled_counts_fail_closed(self):
+        good = fx.mountstats_w7_direct()
+        for name, put, read in (('no put', None, good), ('no read', fx.mountstats_w7('put'), None),
+                                ('empty', fx.mountstats_w7('put'), ''), ('two mounts', fx.mountstats_w7('put'), good + good),
+                                ('no READ line', fx.mountstats_w7('put'), fx.mountstats_w7_no_read())):
+            with self.subTest(name):
+                self.assertIn('rc=1', self.w7(put, read).stdout)
 
 
 class Preflight(unittest.TestCase):

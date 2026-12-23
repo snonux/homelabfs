@@ -62,11 +62,14 @@ type Config struct {
 	// record is carried unchanged (a trimmed volume stays anchored) and
 	// nothing is unlinked. Gated like Reuse (plan 8).
 	//
-	// S6a: the redo merges no unverified block, and with a floor set there
-	// is no genesis to rebuild from, so a kill in the middle of a rewrite
-	// can leave a volume that refuses to open. Do not turn Trim on outside
-	// tests until S6b (the torn-block exception with a durable L0) is
-	// merged; bounded reopen time also stays open until S6b.
+	// S6b (task m65): with a floor set the redo syncs the suffix first
+	// (J0), writes a durable per-epoch L0, and merges a block that fails
+	// its sums only when every kept byte is below L0, the pass's start
+	// length and its earlier cuts, or is discarded later; each such block
+	// is an acceptance record counted in RedoUnverified. Anything else
+	// refuses, and with a floor set the start fails closed (no genesis).
+	// Do not turn Trim on outside tests before o55 (S7) has passed
+	// (Durability.md "Journal trim"); downgrade only after a clean stop.
 	Trim bool
 	// Holders are the floor holders C3 asks (S6, plan 2); nil: none.
 	Holders []FloorHolder
@@ -77,6 +80,9 @@ type Config struct {
 	// Production leaves it nil; only failpoint.NewForTesting can enable a
 	// point, and a nil or disabled registry costs one load per point.
 	Failpoints *failpoint.Registry
+	// Logf, when set, logs a floored redo's acceptances before its redo
+	// commit (S6b commit 7, recover.unverified-reported).
+	Logf func(format string, args ...any)
 }
 
 // Descriptor permanently binds an allocation to its type and creation operation.
@@ -256,6 +262,11 @@ type Store struct {
 	// redoCommit marks the next cut as the recovery's one commit (R8):
 	// C3 raises no floor for it and T2 skips it (S6, I7).
 	redoCommit bool
+	// closeEnd is the journal end a clean stop names (CloseClean, S6b):
+	// the final commit deletes the guard when its record names it.
+	closeEnd uint64
+	// rd is the durable L0 of a floored redo (S6b, redo_l0_store.go).
+	rd redoL0
 	// receiptFloor is the slot at and below which C4 deleted the receipts
 	// and operation IDs (S6, B5, D3): the index holds receipts only in
 	// (receiptFloor, slots]. Zero while nothing was deleted.

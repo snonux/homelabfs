@@ -377,11 +377,12 @@ after a server restart a normal umount can answer `EBUSY` for a few seconds
    node's durable record, the log and a metric. A wait of 0 is recorded too.
    The 15 s of rule 3 and gate G8 mean this end of the umount. When the
    [superblock was gone](#proof-that-a-view-is-gone) is recorded apart from it:
-   the unmount succeeds only then, but a late page is not an overrun. Two cases
-   are inconclusive for G8, neither pass nor failure: an overrun marked unproven
-   (a pause, an unseen end, or no busy answer from 15 s on), and an unconfirmed
-   attempt (the driver died before it could say that its umount started). An
-   overrun or a defect is reported when the umount ends, or by the next driver.
+   the unmount succeeds only then, but a late page is not an overrun. Without a
+   defect, three cases are inconclusive for G8, neither pass nor failure: an overrun
+   marked unproven (a pause, an unseen end, no busy answer from 15 s on), an unconfirmed
+   attempt (the driver died before it could say that its umount started), and a wait
+   that ended as `superseded` or `ended-with-reboot`. An overrun or a defect is
+   reported when the umount or its wait ends, or by the next driver.
 
 Gate G8 is stricter than this rule and unchanged by it: after a **clean** stop
 the first attempt must work. The driver still retries then, because it cannot
