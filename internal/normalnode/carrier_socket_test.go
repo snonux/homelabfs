@@ -2,6 +2,7 @@ package normalnode
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"strings"
@@ -30,6 +31,13 @@ type socketNet struct {
 
 func newSocketNet(t *testing.T, seed uint64, normal bool) *socketNet {
 	t.Helper()
+	return newSocketNetWith(t, seed, normal, func(int, *transport.Config) {})
+}
+
+// newSocketNetWith is newSocketNet with each node's Endpoint configuration
+// edited before it is built.
+func newSocketNetWith(t *testing.T, seed uint64, normal bool, edit func(m int, c *transport.Config)) *socketNet {
+	t.Helper()
 	w, mem := newCarrierWorld(t, seed, true)
 	w.install()
 	s := &socketNet{w: w, carriers: mem.carriers, clusterID: w.authority.Cluster}
@@ -45,6 +53,7 @@ func newSocketNet(t *testing.T, seed uint64, normal bool) *socketNet {
 		cfg := transport.Config{Registry: registry, Identity: n.identity(), Local: netip.AddrPortFrom(loopback(m), 0), Network: transport.TCP{},
 			Limits: transport.Limits{Message: 1 << 20, Queue: 64, Bytes: 4 << 20, Operations: 64}, MaxConnections: 8, Timeout: 10 * time.Second,
 			Authorizer: s.watch(m, n.r.Authorizer()), Normal: normal}
+		edit(m, &cfg)
 		e, err := transport.New(cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -241,6 +250,7 @@ type watchedAuth struct {
 	mu        sync.Mutex
 	manifests map[fsapi.UUID]bool
 	seen      chan struct{}
+	older     bool // refuses placement summaries, as software before W6 does
 }
 
 func (s *socketNet) watch(m int, a *authz.Authorizer) *watchedAuth {
@@ -262,6 +272,9 @@ func (w *watchedAuth) Check(peer cluster.Identity, f transport.Frame, d transpor
 			case w.seen <- struct{}{}:
 			default:
 			}
+		}
+		if _, ok := c.Payload.(record.PlacementSummary); ok && w.older {
+			return errors.New("unknown control kind")
 		}
 	}
 	return nil

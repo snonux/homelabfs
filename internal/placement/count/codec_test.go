@@ -106,9 +106,6 @@ func TestSummaryHeaderMatchesRecordControlHeader(t *testing.T) {
 	if !bytes.Equal(ref[8:12], got[8:12]) || !bytes.Equal(ref[24:24+controlHeaderBytes], got[24:24+controlHeaderBytes]) {
 		t.Fatalf("header bytes differ\nrecord %x\ncount  %x", ref[:24+controlHeaderBytes], got[:24+controlHeaderBytes])
 	}
-	if _, err := record.DecodeControl(got); err == nil {
-		t.Fatal("record codec accepted placement kind 20; the local codec is then redundant")
-	}
 }
 
 var launchOther = launchB2

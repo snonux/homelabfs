@@ -361,7 +361,7 @@ func TestServeAdminSocket(t *testing.T) {
 		response.Readiness != nil || response.Transitions != nil || response.ReplicationLag != nil {
 		t.Fatalf("status: %+v %v", response, err)
 	}
-	denied := []string{"readiness", "transition", "replication-lag", "formation", "test-fault", "unknown",
+	denied := []string{"readiness", "transition", "replication-lag", "formation", "test-fault", "unknown", "placement",
 		admin.OpRecoveryEvidence, admin.OpLossPreview, admin.OpLossApprove, admin.OpAcceptLoss, admin.OpLossStatus, admin.OpLossResume}
 	for _, op := range denied {
 		response, err := admin.Call(t.Context(), socket, admin.Request{Version: 1, Operation: op, Fault: "journal-before-sync", Enabled: op == "test-fault"})

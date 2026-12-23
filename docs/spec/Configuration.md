@@ -131,9 +131,16 @@ are further keys allowed only with `all_origin:true` and read only by
   `all_origin_emergency` (bool, needs both): the EM24 policy applied to that
   socket and the `hfsctl emergency` operations (EW1,
   [W1 configuration](Replication-protocol-W1-config.md#ew1-keys)).
-- `all_origin_placement` (bool): the placement request counters (task q15,
+- `all_origin_placement` (bool): the placement request counters and the
+  exchange of their summaries with the sequencer once a minute, which only
+  shows what it would propose (task q15,
   [W6 wiring](Preferred-owner-W6-wiring.md)). In memory only; since
-  `replication-serve` serves no filesystem, they count nothing yet.
+  `replication-serve` serves no filesystem, every count is zero. Alone,
+  set it on the sequencer A's node first: without it A drops the summaries
+  (older software closes the session on one), and a sender stops after two
+  without an answer, then tries one an hour. Together with
+  `all_origin_snapshot_holder`, restart A last: its new install resets the
+  senders.
 - `all_origin_snapshot_holder` (1-255 printable ASCII bytes, needs
   `all_origin_admin`): the hold tool's name; it turns the snapshot barrier on
   ([daemon wiring](Backup-policy.md#daemon-wiring-decisions-9b5)). Without a

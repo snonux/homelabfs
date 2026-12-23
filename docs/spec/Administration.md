@@ -132,12 +132,12 @@ framing and audit are those below. Its target identities are `node_id`,
 `volume_id` and, since the serve path opens no local volume, this lifetime's
 incarnation as the generation. `status` names the node and no volume (the
 serve path serves no filesystem; `enabled_faults` empty, test hooks off).
-`readiness` is admitted only with `all_origin_readiness` and `transition`
-only with `all_origin_transition`; `replication-lag` is not admitted (the
-serve path runs no delivery loop). An existing path at the socket name is
-preserved and refuses the start (the node is closed again). No control is
-admitted: `test-fault`,
-`formation` and every other name are denied and audited
+`readiness` is admitted only with `all_origin_readiness`, `transition` only with
+`all_origin_transition` and [`placement`](Preferred-owner-W6-wiring.md#operator-view)
+only with `all_origin_placement`; `replication-lag` is not admitted (the serve
+path runs no delivery loop). An existing path at the socket name is preserved and
+refuses the start (the node is closed again). No control is admitted:
+`test-fault`, `formation` and every other name are denied and audited
 (`TestServeAdminSocket`). The accept-loss operations are served only with
 `all_origin_accept_loss` (W2), and then refused: reads find no evidence
 source, and the Recovery-level ones are denied for every peer, the daemon
