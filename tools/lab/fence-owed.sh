@@ -104,6 +104,7 @@ CHANGES='^(W1a|W3|W4|W5c|W6|W7|W8|undo-w3|vol .+|stage-f3|jail|net|stage-rocky|s
 # rocky.conf holds W3's NIC (a rollback put W0's back: rocky-conf-w0). The way
 # out: undo-w3 again in its own run; W9 while Rocky may run with the NIC (a
 # rollback cannot take it back then, plan section 9); else the rollback.
+# shellcheck disable=SC2016 # the $ fields are awk's, not the shell's
 JOURNAL_AWK='
 function debt(s) { print s; n++ }
 function settle() { split("", cut); split("", open); guest = 0; conf = 0 }

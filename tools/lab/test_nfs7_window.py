@@ -489,7 +489,10 @@ class WindowLock(unittest.TestCase):
         time.sleep(2.5)  # it has ended
         p = self.go('rollback', '--apply')
         self.assertNotIn('REFUSED', self.last(p), p.stdout + p.stderr)
-        self.assertRegex(self.lock.read_text().splitlines()[0], r'^pid \d+, %s rollback since \S+, log %s/journal$' % (RUN, re.escape(str(self.e))))
+        # Round 2 of the review: the end follows the journal; this run changed nothing.
+        journal = (self.e / 'journal').read_text() if (self.e / 'journal').exists() else ''
+        self.assertNotRegex(journal, r' intent (W1a|W3|W4|rocky-stopped|rocky-started)\b')
+        self.assertRegex(self.lock.read_text().splitlines()[0], r'^pid \d+, %s rollback since \S+, owes nothing, log %s/journal$' % (RUN, re.escape(str(self.e))))
 
     def test_a_lock_that_cannot_be_written(self):
         """Only a step that undoes goes on (as fence-window.sh's finish)."""

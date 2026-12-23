@@ -2190,7 +2190,10 @@ rollback_end() {
 window_lock() {
 	# shellcheck disable=SC2034 # FRUN and LOCK_LOG are note_lock's, SELF owing's
 	local FRUN=$RUN ACTION=$RESULT_NAME LOCK_LOG=$E/$RESULT_NAME.log undo='' SELF='' debts
-	[ "$APPLY" = 1 ] && [ "$RESULT_NAME" != W0 ] || { "$@"; return; }
+	if [ "$APPLY" != 1 ] || [ "$RESULT_NAME" = W0 ]; then
+		"$@"
+		return
+	fi
 	case $RESULT_NAME in rollback | W9 | undo-w3) undo=1 ;; esac
 	# shellcheck disable=SC2034 # note_lock's; a rollback has no log of its own
 	[ "$RESULT_NAME" != rollback ] || LOCK_LOG=$E/journal

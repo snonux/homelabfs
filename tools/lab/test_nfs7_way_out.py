@@ -24,8 +24,8 @@ import test_nfs7_window as nw
 # a rollback or an undo-w3, whatever writes it.
 KILLED = r'''journal() {
 	[ "$APPLY" = 1 ] || return 0
-	n=$(($(cat "$T/kills" 2>/dev/null || echo 0) + 1))
-	echo "$n" >"$T/kills"
+	n=$(($(cat "$T/kills" 2>/dev/null) + 1))
+	printf '%s\n' "$n" >"$T/kills"
 	[ "$n" != "$KILL_AT" ] || kill -KILL $$
 	printf '%s %s\n' "$(stamp)" "$*" >>"$E/journal"
 }
