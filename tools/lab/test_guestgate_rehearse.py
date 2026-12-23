@@ -167,7 +167,8 @@ class Command(unittest.TestCase):
 
     def test_dry_run_names_every_case(self):
         p = self.go('--dry-run')
-        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.returncode, 3, p.stderr)  # as every dry run of guestgate.sh
+        self.assertEqual(p.stdout.splitlines()[-1], 'RESULT DRY-RUN (nothing started, nothing mounted)')
         steps = [l for l in p.stdout.splitlines() if l.startswith('DRY-RUN steps:')][0]
         for g, cases in ev.TABLE.items():
             for c, _, _ in cases:

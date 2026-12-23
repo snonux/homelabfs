@@ -28,6 +28,7 @@
 # Environment, output and exit status: as nfs7-rehearse.sh (HFS_NFS7R_*), but
 # "RESULT ALL STEPS PASS" and 0 only if nothing was skipped. With skips and no
 # failure the last line is "RESULT PASS WITH SKIPS: NAMES", the exit status 4.
+# --dry-run ends with "RESULT DRY-RUN (...)" and 3, as guestgate.sh's dry runs.
 set -uo pipefail
 
 # shellcheck source=guestgate.sh
@@ -169,6 +170,9 @@ r_exit() {
 eval "$(declare -f r_cleanup | sed 's/say "RESULT ALL STEPS PASS"/r_passed/; s/exit "$code"/r_exit "$code"/')"
 # shellcheck disable=SC2016
 case $(declare -f r_cleanup) in *r_passed*'r_exit "$code"'*) ;; *) echo "FAIL nfs7-rehearse.sh's r_cleanup is not as expected" >&2; exit 1 ;; esac
+
+eval "plain_$(declare -f r_dry_run)"
+r_dry_run() { plain_r_dry_run && return 3; }
 
 admit() { [ "$(pin_state)" = clear ] || { say "a mount is left"; return 1; }; }
 

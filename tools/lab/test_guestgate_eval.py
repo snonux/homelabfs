@@ -254,6 +254,28 @@ class CleanStop(Case):
         for case in ('revoked', 'stopped'):
             self.stops('G10', case, 'dead.txt')
 
+    def test_a_slow_end_after_a_stop_for_memory_is_no_finding(self):
+        """Review 3: it may swap. Lost data and a bad exit status stay a FAIL."""
+        late = 'FAIL lifetime 1 did not exit within 15 s after SIGTERM (not killed)\n'
+
+        def case(gate, name, acted, text, **files):
+            shutil.rmtree(self.root / gate, True)
+            d = fx.attempt(self.root, gate, {'G3': 'kill', 'G8': 'open'}[gate], 1)
+            j = json.loads((d / 'attempt.json').read_text())
+            j.update(rc=1, acted={'acks': acted})
+            (d / 'attempt.json').write_text(json.dumps(j))
+            (d / name).write_text(text)
+            for n, t in files.items():
+                (d / n.replace('_', '.')).write_text(t)
+            fx.seal(d)
+            return self.judge(d)
+        for gate, name in (('G3', 'stop.txt'), ('G8', 'restart.txt')):
+            with self.subTest(file=name):
+                self.assertVerdict(case(gate, name, 'phase-c', late), ev.INCONCLUSIVE, 'did not end at a clean stop')
+                self.assertVerdict(case(gate, name, 'lost', late), ev.FAIL, 'did not end at a clean stop')
+                self.assertVerdict(case(gate, name, 'phase-c', 'exit status 2\n'), ev.FAIL, 'exit status 2')
+                self.assertVerdict(case(gate, name, 'phase-c', late, check_out=fx.have(19)), ev.FAIL, 'lost or changed')
+
     def test_two_bad_stops_and_good_repeats_are_no_pass(self):
         """The reviewer's evidence, as the driver records it."""
         for n in range(1, 6):

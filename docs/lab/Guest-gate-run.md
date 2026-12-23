@@ -19,7 +19,9 @@
 - One command per step. Without `--apply` every step only prints what it would do. Its last
   line is then `RESULT DRY RUN NAME: nothing was changed or tested`, its exit status 3, or
   the one of a fault that it found.
-- Exit status: 0 done or PASS, 1 failed, 2 refused, 3 pinned (with `--apply`) or a dry run
+- A dry run on a pinned host ends with exit status 1 and names the mount in its last line:
+  `RESULT DRY RUN NAME: PINNED, a mount is left: ...`. Then Rocky must not be stopped.
+- Exit status of `guestgate.sh`: 0 done or PASS, 1 failed, 2 refused, 3 pinned (with `--apply`) or a dry run
   (without), 4 stopped or INCONCLUSIVE. `status` always gives 0. The RESULT line decides.
 
 ## Preconditions
@@ -83,7 +85,7 @@ plan, so the report of b55 quotes the hash that the review saw. Then:
 | 4 | `run --gate all --apply` | about 2 h, of that G8 1 h | volumes `g2-*` to `g10-*`; passed ones are removed at once |
 | 5 | `status` | 1 min | nothing |
 | 6 | `cleanup`, then `cleanup --apply` | 5 min | undoes step 2 |
-| 7 | `python3 tools/lab/guestgate_eval.py evaluate EVIDENCE` | seconds | nothing; can run at any time |
+| 7 | `python3 tools/lab/guestgate_eval.py evaluate EVIDENCE` | seconds | nothing; can run at any time. The evaluator has its own exit status: 0 PASS, 1 FAIL, 3 INCONCLUSIVE |
 
 - `run --gate Gn` goes on where the evidence ends: passed attempts are not repeated,
   a failed gate is not tried again. `stop` ends the run after the running attempt.
@@ -196,6 +198,7 @@ What this machine cannot do is a step with the result `SKIP` in `steps.tsv` and
 | `RESULT ALL STEPS PASS`: nothing was skipped (not possible today) | 0 |
 | `RESULT PASS WITH SKIPS: NAMES`: all others passed | 4 |
 | `RESULT FAIL` or `RESULT INCOMPLETE` | 1 |
+| `RESULT DRY-RUN (...)`: `--dry-run`, nothing was started | 3 |
 
 Two steps are no gate case:
 

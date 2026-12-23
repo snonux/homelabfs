@@ -697,6 +697,30 @@ class Pinned(Driver):
             p = self.do('cleanup', '--apply')
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
+    def test_a_dry_run_on_a_pinned_host_names_the_mount(self):
+        """Review 3, D1: its end is not that of a normal dry run."""
+        self.plan()
+        mount = '/%s/mnt-a' % hosts.RUNDIR
+
+        def ends(why, *args):
+            p = self.do(*args)
+            self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+            self.assertRegex(p.stdout.splitlines()[-1], '^RESULT DRY RUN %s: .*%s' % (' '.join(a for a in args if a != '--gate'), why))
+        self.tell('mounts', 'a')
+        ends('PINNED.*' + mount, 'prepare')
+        self.tell('mounts', '')
+        self.assertEqual(self.do('prepare', '--apply').returncode, 0)
+        self.tell('mounts', 'a')
+        ends('PINNED.*' + mount, 'run', '--gate', 'G1')
+        ends('PINNED.*' + mount, 'cleanup')
+        self.assertFalse(self.marker.exists() or (self.e / 'PINNED.md').exists())
+        self.tell('unread', '1')
+        ends('not read', 'cleanup')
+        (self.t / 'unread').unlink()
+        self.tell('mounts', '')
+        self.marker.write_text('PINNED run %s since 2027-01-01T00:00:00Z\n' % RUN)
+        ends('marker', 'run', '--gate', 'G1')
+
     def test_the_marker_of_another_run_stays(self):
         self.prepared()
         self.marker.write_text('PINNED run nfs7-20261223-r8 since 2026-12-23T00:00:00Z\n')
