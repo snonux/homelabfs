@@ -38,7 +38,9 @@ type ResyncInstall struct {
 // instance index, highest anchor index), or 0 when the copy has neither, and
 // first sequence Through+1. It returns false and writes nothing when the
 // authoritative anchor already has this basis (crash retry) or when the
-// copy's last retained sequence already reaches Through. After it writes
+// copy's last retained sequence already reaches Through. An install whose
+// short seal or anchor the opener would not accept any more is refused with
+// ErrLimit before it writes, and the copy stays usable. After it writes
 // anything the source refuses further use and must be reopened.
 func (s *OriginSource) InstallResync(ctx context.Context, in ResyncInstall) (bool, error) {
 	s.mu.Lock()
@@ -58,8 +60,12 @@ func (s *OriginSource) InstallResync(ctx context.Context, in ResyncInstall) (boo
 	if s.next-1 >= in.Through {
 		return false, nil
 	}
+	short := s.next > s.openFirst
+	if len(s.anchors) >= s.maxAnchors || short && s.sealFiles()+1 >= s.instances {
+		return false, fmt.Errorf("origin source resync install: %d anchors, %d seals: %w", len(s.anchors), s.sealFiles(), ErrLimit)
+	}
 	s.err = errResyncInstalled
-	if s.next > s.openFirst {
+	if short {
 		seal := originSeal{index: s.base + uint64(len(s.sealed)), first: s.openFirst, last: s.next - 1, bytes: uint64(s.openBytes)}
 		copy(seal.sha256[:], s.openHash.Sum(nil))
 		if err := s.publish(ctx, in, originSealName(int(seal.index)), seal.encode()); err != nil {

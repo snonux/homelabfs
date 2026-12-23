@@ -197,6 +197,7 @@ type Service struct {
 	stopReason        atomic.Pointer[string]
 	pass              backgroundPass
 	blockCause        atomic.Uint32 // fsapi.Errno of the failure that blocked serving (task 565)
+	operation         atomic.Int64  // start of the worker's operation, 0 when idle (progress.go)
 	observedSource    fsapi.Position
 	mu                sync.Mutex
 	closed            bool
@@ -207,8 +208,13 @@ type Service struct {
 	writer            *segment.Writer
 	applied           apply.Result
 	selection         apply.Selection
-	ids               map[fsapi.UUID]bool
+	ids               map[fsapi.UUID]bool // operation IDs in use (opids.go)
 	allocations       map[fsapi.ObjectID]bool
+	// reserved holds the complete reservation files on disk by operation
+	// (reservation_release.go, task vb5): at most Limits.Reservations. A
+	// trim does not forget their operations (opids.go, task q65).
+	reserved map[fsapi.UUID]reservation
+	kept     atomic.Int64 // Status.KeptReservations
 	// torn holds the reservation files scanReservations found unfinished
 	// (task f65); New removes them after discover unless the journal
 	// references their allocation.

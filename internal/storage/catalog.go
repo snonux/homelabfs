@@ -208,6 +208,24 @@ func (s *Store) Stat(ctx context.Context, id fsapi.ObjectID) (Object, error) {
 	return o, nil
 }
 
+// Allocated reports whether the catalog holds id, as an object or as the
+// retired descriptor of a reclaimed one. Retired descriptors are never
+// compacted (Storage-core.md 11), so an identity once applied stays known
+// here also after its journal frames were trimmed (task vb5).
+func (s *Store) Allocated(ctx context.Context, id fsapi.ObjectID) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.readable(ctx); err != nil {
+		return false, err
+	}
+	_, live, err := s.cat.object(id)
+	if err != nil || live {
+		return live, err
+	}
+	_, retired, err := s.cat.retiredAs(id)
+	return retired, err
+}
+
 // Lookup resolves one raw logical name without consulting host directory names.
 // Foreign target IDs are returned for the service to route to their home.
 func (s *Store) Lookup(ctx context.Context, parent fsapi.ObjectID, name string) (Entry, error) {

@@ -55,10 +55,14 @@ type VolumeStatus struct {
 	// PassOverdue is the overdue alert of the last background pass (too
 	// long, or the catalog check skipped too many passes in a row);
 	// CatalogChecksSkipped counts those consecutive skips (S4b).
-	PassOverdue          bool      `json:"pass_overdue"`
-	CatalogChecksSkipped int       `json:"catalog_checks_skipped"`
-	SyncPosition         *Position `json:"sync_position"`
-	AsyncPosition        *Position `json:"async_position"`
+	PassOverdue          bool `json:"pass_overdue"`
+	CatalogChecksSkipped int  `json:"catalog_checks_skipped"`
+	// KeptReservations counts the reservation files whose removal failed or
+	// was not synced since this start; they count against the reservation
+	// limit until a later start removes them (task vb5).
+	KeptReservations int       `json:"kept_reservations"`
+	SyncPosition     *Position `json:"sync_position"`
+	AsyncPosition    *Position `json:"async_position"`
 }
 
 // Status contains local daemon observations, not distributed readiness evidence.
@@ -84,7 +88,8 @@ type Request struct {
 // status reads, replication lag only on successful lag reads (R21),
 // readiness only on successful readiness reads (R22) and transitions only on
 // successful transition reads (W1) and nfs only on successful nfs reads
-// (task 855); loss carries a served loss operation's reply (W2) and
+// (task 855) and placement only on successful placement reads (W6); loss
+// carries a served loss operation's reply (W2) and
 // snapshot a served snapshot barrier operation's (W10).
 type Response struct {
 	Version        int             `json:"version"`
@@ -94,12 +99,14 @@ type Response struct {
 	Readiness      *Readiness      `json:"readiness,omitempty"`
 	Transitions    *Transitions    `json:"transitions,omitempty"`
 	NFS            *NFS            `json:"nfs,omitempty"`
+	Placement      *Placement      `json:"placement,omitempty"`
 	Loss           *LossReply      `json:"loss,omitempty"`
 	// Emergency is the reply of a served emergency operation (EW1).
 	Emergency json.RawMessage `json:"emergency,omitempty"`
 	Snapshot  *SnapshotReply  `json:"snapshot,omitempty"`
 	// CSIClaim is the reply of a served csi-claim-provision (yb5).
 	CSIClaim *CSIClaim `json:"csi_claim,omitempty"`
+	metrics  []byte    // a served metrics read (metrics.go), sent as it is
 }
 
 // Event records the peer and exact target before and after control requests.
@@ -129,7 +136,8 @@ type Event struct {
 // Readiness, nil by default, admits the Read-level "readiness" observation
 // (R22) on the same terms, and Transition, nil by default, the Read-level
 // "transition" observation (RC09 Status, W1), and NFS, nil by default, the
-// Read-level "nfs" observation (task 855, NFS5). Loss, nil by default,
+// Read-level "nfs" observation (task 855, NFS5), and Placement, nil by
+// default, the Read-level "placement" observation (W6). Loss, nil by default,
 // serves the accept-loss operations (W2, loss_serve.go); nil leaves them
 // unrecognized, denied and audited, and keeps the admin1.0 frame bound.
 type Config struct {
@@ -144,6 +152,7 @@ type Config struct {
 	Readiness                    func(context.Context) (Readiness, error)
 	Transition                   func(context.Context) (Transitions, error)
 	NFS                          func(context.Context) (NFS, error)
+	Placement                    func(context.Context) (Placement, error)
 	Loss                         LossHandler
 	// Emergency, nil by default, serves the operations it names (EW1,
 	// emergency_serve.go); nil keeps the admin1.0 denial.
@@ -155,4 +164,8 @@ type Config struct {
 	// claim_serve.go) on a server without Loss, Emergency or Snapshot; nil keeps
 	// the admin1.0 denial.
 	ProvisionClaim func(context.Context) (CSIClaim, error)
+	// Metrics, nil by default, admits the Read-level "metrics" operation
+	// (p15, metrics.go) and returns its complete reply object; nil keeps the
+	// admin1.0 denial.
+	Metrics func(context.Context) ([]byte, error)
 }

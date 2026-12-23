@@ -136,6 +136,30 @@ func TestProvisionFailures(t *testing.T) {
 	}
 }
 
+// TestProvisionPanics: a panic before the write leaves nothing in doubt, one after it
+// does.
+func TestProvisionPanics(t *testing.T) {
+	for _, after := range []bool{false, true} {
+		h := newUnprovisioned(t)
+		reads := 0
+		h.memory.AfterRead(func() {
+			if reads++; after && reads == 1 {
+				// The key appears before the write, so the claim is read once more.
+				if err := csirecord.ProvisionClaim(t.Context(), h.memory, volA); err != nil {
+					t.Error(err)
+				}
+				return
+			}
+			panic("inside a read")
+		})
+		_, _, err := h.Provision(t.Context())
+		wantErr(t, "panic", err, errBroken)
+		if errors.Is(err, ErrUncertain) != after {
+			t.Errorf("after the write %v: %v", after, err)
+		}
+	}
+}
+
 // TestProvisionRace: another host provisions between the look and the write. Its
 // claim stays, held or not.
 func TestProvisionRace(t *testing.T) {

@@ -7,8 +7,8 @@ package normalnode
 // Node.PlacementSummary builds this node's PlacementSummary of the last
 // five whole minutes. Counting is advisory: it never refuses or changes a
 // request, and whatever it cannot count exactly makes a window INCOMPLETE
-// or leaves no summary, never a low count. Nothing sends, collects or
-// decides on a summary yet.
+// or leaves no summary, never a low count. placement_exchange.go sends and
+// collects the summaries.
 
 import (
 	"bytes"
@@ -25,10 +25,11 @@ import (
 	"git.buetow.org/homelabfs/internal/placement/count"
 )
 
-// PlacementOptions turns the counters on. Clock is the wall clock that names
-// one-minute buckets; nil takes time.Now.
+// PlacementOptions turns the counters on. Clock reads, for one instant, the
+// wall clock that names one-minute buckets and a monotonic clock, which shows
+// when the wall clock was stepped; nil takes time.Now's two readings.
 type PlacementOptions struct {
-	Clock func() time.Time
+	Clock func() (time.Time, time.Duration)
 
 	credits count.Config // tests only; zero takes the pinned credits
 }
@@ -38,13 +39,14 @@ type PlacementOptions struct {
 // ever reused. Its lock is taken before Replication's, never inside it.
 type placementCounters struct {
 	repl    *Replication
-	clock   func() time.Time
+	clock   func() (time.Time, time.Duration)
 	credits count.Config
 	domain  record.UUID
 
 	mu         sync.Mutex
 	serial     uint64
 	newest     uint64         // newest bucket the clock has named
+	offset     time.Duration  // wall minus monotonic time when newest was first named
 	counter    *count.Counter // for bound's closure and members, or nil
 	bound      placementBinding
 	summarized uint64 // window end of counter's newest summary
@@ -56,23 +58,31 @@ type placementBinding struct {
 	hash       record.Hash
 	closure    record.UUID
 	members    []record.UUID // sorted
+	hosts      []record.UUID // S
 	sequencer  record.Launch
 }
 
 // startPlacement builds the counters. It opens nothing and starts nothing.
-func (n *Node) startPlacement(o *PlacementOptions) error {
-	if o == nil {
-		return nil
+func (n *Node) startPlacement(o *PlacementOptions) (err error) {
+	if o != nil {
+		n.placement, err = newPlacementCounters(n.repl, o)
 	}
-	p := &placementCounters{repl: n.repl, clock: o.Clock, credits: o.credits}
+	return err
+}
+
+func newPlacementCounters(r *Replication, o *PlacementOptions) (*placementCounters, error) {
+	p := &placementCounters{repl: r, clock: o.Clock, credits: o.credits}
 	if p.clock == nil {
-		p.clock = time.Now
+		start := time.Now()
+		p.clock = func() (time.Time, time.Duration) {
+			t := time.Now()
+			return t, t.Sub(start)
+		}
 	}
 	if _, err := rand.Read(p.domain[:]); err != nil {
-		return err
+		return nil, err
 	}
-	n.placement = p
-	return nil
+	return p, nil
 }
 
 // placementBinding returns the binding of the installed authority, or false
@@ -88,7 +98,7 @@ func (r *Replication) placementBinding(have placementBinding) (placementBinding,
 	if have.generation == r.generation {
 		return have, true
 	}
-	b := placementBinding{generation: r.generation, hash: r.hash, closure: a.Closure, sequencer: a.Sequencer}
+	b := placementBinding{generation: r.generation, hash: r.hash, closure: a.Closure, sequencer: a.Sequencer, hosts: slices.Clone(a.Admitted)}
 	for _, v := range a.Volumes {
 		b.members = append(b.members, v.Volume)
 	}
@@ -103,12 +113,12 @@ func (r *Replication) placementBinding(have placementBinding) (placementBinding,
 // ones, complete from the next whole bucket on; so does the first authority
 // after a time without one, whose requests nobody counted.
 func (p *placementCounters) bindLocked() (now record.Time, bucket uint64, behind bool) {
-	t := p.clock()
+	t, mono := p.clock()
 	now = record.Time{Seconds: t.Unix(), Nanoseconds: uint32(t.Nanosecond())}
 	bucket = count.BucketOf(now)
 	behind = bucket < p.newest
 	bucket = max(bucket, p.newest)
-	p.newest = bucket
+	stepped := p.steppedFrom(bucket, time.Duration(t.UnixNano())-mono)
 	b, ok := p.repl.placementBinding(p.bound)
 	if !ok {
 		p.counter, p.bound = nil, placementBinding{}
@@ -117,6 +127,9 @@ func (p *placementCounters) bindLocked() (now record.Time, bucket uint64, behind
 	same := p.counter != nil && b.closure == p.bound.closure && slices.Equal(b.members, p.bound.members)
 	p.bound = b
 	if same {
+		for ; stepped != 0 && stepped <= bucket; stepped++ {
+			_ = p.counter.Flag(b.closure, stepped, count.FlagClock)
+		}
 		return now, bucket, behind
 	}
 	opened := now
@@ -131,11 +144,30 @@ func (p *placementCounters) bindLocked() (now record.Time, bucket uint64, behind
 	return now, bucket, behind
 }
 
-// observe follows the installed authority without a request.
-func (p *placementCounters) observe() {
+// steppedFrom makes bucket the newest and returns the first live bucket that a
+// step of the wall clock spoiled, or 0. offset is wall minus monotonic time. A
+// step changed it by more than the clock tolerance since the newest bucket was
+// first named: that bucket was cut short or drawn out, those skipped had no
+// time for requests, and the one it landed in is partial. Drift is taken up
+// once per bucket, so it never adds up to a step, and an unnoticed step is far
+// too short to leave a bucket empty.
+func (p *placementCounters) steppedFrom(bucket uint64, offset time.Duration) (first uint64) {
+	d := offset - p.offset
+	if p.newest != 0 && (d > count.ClockTolerance || d < -count.ClockTolerance) {
+		first = max(p.newest, bucket-min(bucket, count.LiveBuckets-1))
+	}
+	if first != 0 || bucket != p.newest {
+		p.newest, p.offset = bucket, offset
+	}
+	return first
+}
+
+// observe follows the clock and the installed authority without a request.
+func (p *placementCounters) observe() (bucket uint64, behind bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.bindLocked()
+	_, bucket, behind = p.bindLocked()
+	return bucket, behind
 }
 
 // placementOriginal is the measurement identity of one original request. It
@@ -243,10 +275,13 @@ func (f *placementFrontend) demand(c fsapi.Command) bool {
 // taken in process). Each window has at most one: a repeat is refused, as is
 // a call without an admitting authority or while the wall clock is behind.
 func (n *Node) PlacementSummary(session fsapi.UUID) ([]byte, count.Summary, error) {
-	p := n.placement
-	if p == nil {
+	if n.placement == nil {
 		return nil, count.Summary{}, fmt.Errorf("normalnode: placement counters off")
 	}
+	return n.placement.summary(session)
+}
+
+func (p *placementCounters) summary(session fsapi.UUID) ([]byte, count.Summary, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now, bucket, behind := p.bindLocked()

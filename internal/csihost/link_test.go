@@ -12,8 +12,9 @@ import (
 
 // TestWhichCommandsLinkTheHostSide: each command that links a package of the host's
 // side of CSI publication is named here, with what it links (sa5 review 2, M2). The
-// four share internal/daemoncli, where only the key nfs_csi reaches these packages. A
-// further command needs a line here, and a reason in its review.
+// four share internal/daemoncli. That only the key nfs_csi uses the packages there is not
+// shown here, but by TestCSIKeyAbsentChangesNothing in that package. A further command
+// needs a line here, and a reason in its review.
 func TestWhichCommandsLinkTheHostSide(t *testing.T) {
 	all := []string{"csihost", "csihostapi", "csirecord"}
 	want := map[string][]string{
@@ -22,12 +23,14 @@ func TestWhichCommandsLinkTheHostSide(t *testing.T) {
 		"hfs-retained9p-operator": all,
 		"hfs-runtime-prep":        all,
 	}
-	for _, system := range []string{"linux", "freebsd"} {
+	// The FreeBSD daemon is built with cgo, so files behind that build tag count too.
+	for _, build := range [][2]string{{"linux", "0"}, {"linux", "1"}, {"freebsd", "0"}, {"freebsd", "1"}} {
+		system := build[0] + " cgo " + build[1]
 		cmd := exec.Command("go", "list", "-f", `{{.ImportPath}} {{join .Deps " "}}`, "../../cmd/...")
-		cmd.Env = append(cmd.Environ(), "GOOS="+system, "CGO_ENABLED=0")
+		cmd.Env = append(cmd.Environ(), "GOOS="+build[0], "CGO_ENABLED="+build[1])
 		out, err := cmd.Output()
 		if err != nil {
-			t.Fatalf("go list: %v", err)
+			t.Fatalf("%s: go list: %v", system, err)
 		}
 		seen := 0
 		for line := range strings.Lines(string(out)) {

@@ -85,7 +85,13 @@ func (s *SerialStream) Place(ctx context.Context, encode func(position uint64) (
 	return s.alloc.Place(ctx, encode)
 }
 
+// Admits forwards to the allocator. It takes no lock: the origin's encoder
+// calls it from inside Place, the Machine from inside Sequence.
+func (s *SerialStream) Admits(frame []byte) error { return s.alloc.Admits(frame) }
+
 type serialLedger struct{ s *SerialStream }
+
+func (l serialLedger) Admits(frame []byte) error { return l.s.alloc.Admits(frame) }
 
 func (l serialLedger) Next() uint64 { return l.s.alloc.Next() }
 

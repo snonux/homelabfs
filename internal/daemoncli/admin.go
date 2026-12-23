@@ -17,8 +17,9 @@ import (
 type testFaults struct{ journalBeforeSync atomic.Bool }
 
 type adminService struct {
-	server *admin.Server
-	audit  *admin.AuditLog
+	server  *admin.Server
+	audit   *admin.AuditLog
+	metrics *metricsSampler // the metrics key, or nil
 }
 
 func (f *testFaults) toggle(ctx context.Context, fault string, enabled bool) error {
@@ -70,13 +71,19 @@ func startAdmin(ctx context.Context, c Config, l *localService, nfs func(context
 	for _, hook := range hooks {
 		hook(&config)
 	}
+	m := serveMetrics(c, &config, nil, l)
 	s, err := admin.Listen(ctx, config)
 	if err != nil {
+		m.close()
 		return nil, err
 	}
-	return &adminService{server: s, audit: a}, nil
+	return &adminService{server: s, audit: a, metrics: m}, nil
 }
-func (a *adminService) close() error { return errors.Join(a.server.Close(), a.audit.Close()) }
+func (a *adminService) close() error {
+	err := a.server.Close()
+	a.metrics.close()
+	return errors.Join(err, a.audit.Close())
+}
 func adminPosition(p fsapi.Position) *admin.Position {
 	if !p.Valid() {
 		return nil
@@ -90,5 +97,6 @@ func volumeStatus(volumeID, generation string, o fsservice.Status) admin.VolumeS
 	return admin.VolumeStatus{VolumeID: volumeID, Generation: generation, State: states[o.State], WaitReason: o.WaitReason,
 		Profile: validationName, NormalPublication: false, SourcePosition: adminPosition(o.SourcePosition),
 		AppliedPosition: adminPosition(o.AppliedPosition), BackingSlots: o.BackingSlots,
-		PassOverdue: o.Pass.Last.Overdue, CatalogChecksSkipped: o.Pass.CatalogSkips}
+		PassOverdue: o.Pass.Last.Overdue, CatalogChecksSkipped: o.Pass.CatalogSkips,
+		KeptReservations: o.KeptReservations}
 }

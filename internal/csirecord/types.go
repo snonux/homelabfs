@@ -56,9 +56,15 @@ var (
 	ErrClaimMismatch = errors.New("csirecord: claim contradicts the host records")
 	// ErrClaimFree comes with ErrClaimMismatch if the claim that should name this
 	// host's stage is free and its Highest is below that stage: a lost key was
-	// provisioned again, or the claim store is an older copy. A free claim with a
-	// higher Highest has passed on, which is ErrClaimMismatch alone.
+	// provisioned again, or the claim store is an older copy. With a Highest at or
+	// above that stage the right may have passed on, and is treated as if it had:
+	// ErrClaimMismatch alone. It is not certain, because the end of an abandoned
+	// stage raises Highest too, although its claim perhaps never named it.
 	ErrClaimFree = errors.New("csirecord: claim is free")
+	// ErrClaimOlder comes with ErrClaimMismatch if the claim is of this same record
+	// store and its Highest is below this host's stage: the claim store is an older
+	// copy. Nobody else is known to have staged.
+	ErrClaimOlder = errors.New("csirecord: claim is older than the stage")
 	// ErrNoClaim means the claim key was never provisioned. It is not a free claim.
 	ErrNoClaim = errors.New("csirecord: claim is not provisioned")
 )

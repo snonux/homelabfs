@@ -2,6 +2,7 @@ package policy
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -282,5 +283,14 @@ func TestDecideRejectsMalformedInput(t *testing.T) {
 	in.Round.Round, in.Round.Last = 2, 106
 	if _, _, err := Decide(Defaults(), st, in); !errors.Is(err, ErrStale) {
 		t.Fatalf("controller time went backwards: %v", err)
+	}
+}
+
+func TestNames(t *testing.T) {
+	for v, want := range map[fmt.Stringer]string{Hold: "hold", Propose: "propose", Incomplete: "incomplete", NoEligible: "no-eligible",
+		Tie: "tie", Confirming: "confirming", Tenure: "tenure", Cooldown: "cooldown", Proposed: "proposed", Reason(0): "unknown", Proposed + 1: "unknown"} {
+		if v.String() != want {
+			t.Errorf("%d is %q, want %q", v, v, want)
+		}
 	}
 }

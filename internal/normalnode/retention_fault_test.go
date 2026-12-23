@@ -202,6 +202,10 @@ func TestRetentionRemnantCountsAgainstInstanceBound(t *testing.T) {
 	openGCSourceLimits(t, f.disk, limit)
 	f.disk.failUnlink.Store(false)
 	waitGC(t, n, func(o RetentionObservation) bool { return o.Trims == 1 && !f.src.Remnant() })
+	// The one free instance is the release frames' (ReserveRelease) until the
+	// next prefix goes.
+	f.leases.set(func(l *gcLeases) { l.cover = 6 })
+	waitGC(t, n, func(o RetentionObservation) bool { return o.Trims == 2 })
 	f.write(1)
 }
 

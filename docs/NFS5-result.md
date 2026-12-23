@@ -141,8 +141,9 @@ Red first: the new tests failed to build (`undefined: Stats`,
 
 ## Gaps
 
-- No real kernel client ran against `nfs-serve`; `tools/lab/nfs5-daemon.sh`
-  is that check. It uses 665's guard but, unlike the other NFS scripts, has
+- In the container, no real kernel client ran against `nfs-serve`;
+  `tools/lab/nfs5-daemon.sh` is that check, and it passed on the workstation
+  (see the status above). It uses 665's guard but, unlike the other NFS scripts, has
   no hung-server test (it needs `ip netns`, node-init and volume-init, which
   the stub server does not provide).
 - 165's send-queue test has not run on FreeBSD yet (planned lab window):

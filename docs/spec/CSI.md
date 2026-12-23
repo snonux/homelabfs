@@ -188,13 +188,13 @@ What a view's export answers to volume calls:
 |---|---|---|
 | Stage record current, for RW the claim held, ServingReady | Served | Normal |
 | Recovering, or the stage record or claim not verified yet after a restart | `NFS3ERR_JUKEBOX` | I/O waits, then continues |
-| Stage record retired, claim held by another worker, or no stage record at all | `NFS3ERR_IO` | Clear failure; a leftover mount can be unmounted |
+| Stage record retired, claim held by another worker, or no stage record at all | `NFS3ERR_IO` | Clear failure; a leftover mount can be unmounted, but if the claim was lost to another, [only by hand](CSI-records.md#lost-claim-answers) |
 | Volume blocked for good | `NFS3ERR_IO` (`FinalRefusal`); a write admitted on a volume blocked by space gets `NFS3ERR_NOSPC` | The same; wins over JUKEBOX |
 
 The front end can answer so since task `pa5` (`internal/nfsfront/claim.go`), and
 the daemon does under `nfs_csi`. A lost claim (missing, unreadable, or free and older
 than the stage) answers JUKEBOX until an operator acts: IO would drop the guest's
-unwritten pages. A free claim that has passed on [answers IO](CSI-records.md#lost-claim-answers).
+unwritten pages. A free claim that may have passed on [answers IO](CSI-records.md#lost-claim-answers).
 If a running host learns that its claim is gone (`Stage`, `ClaimStatus`, `Publish`), it withdraws the export at once. A stage that is not complete or is ending has no
 mount to serve and answers IO. Each view has its own claim source, a local
 in-memory answer: current, refused, or unknown, which is also the default. A
@@ -377,11 +377,12 @@ after a server restart a normal umount can answer `EBUSY` for a few seconds
    node's durable record, the log and a metric. A wait of 0 is recorded too.
    The 15 s of rule 3 and gate G8 mean this end of the umount. When the
    [superblock was gone](#proof-that-a-view-is-gone) is recorded apart from it:
-   the unmount succeeds only then, but a late page is not an overrun. Two cases
-   are inconclusive for G8, neither pass nor failure: an overrun marked unproven
-   (a pause, an unseen end, or no busy answer from 15 s on), and an unconfirmed
-   attempt (the driver died before it could say that its umount started). An
-   overrun or a defect is reported when the umount ends, or by the next driver.
+   the unmount succeeds only then, but a late page is not an overrun. Without a
+   defect, three cases are inconclusive for G8, neither pass nor failure: an overrun
+   marked unproven (a pause, an unseen end, no busy answer from 15 s on), an unconfirmed
+   attempt (the driver died before it could say that its umount started), and a wait
+   that ended as `superseded` or `ended-with-reboot`. An overrun or a defect is
+   reported when the umount or its wait ends, or by the next driver.
 
 Gate G8 is stricter than this rule and unchanged by it: after a **clean** stop
 the first attempt must work. The driver still retries then, because it cannot
