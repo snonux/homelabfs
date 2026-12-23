@@ -1,6 +1,8 @@
 package csihost
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/coord"
@@ -93,6 +95,31 @@ func TestUnstageAfterIO(t *testing.T) {
 	h.mustSettle()
 	h.mustStage(boot1)
 	h.want("a later stage", "", csihostapi.AnswerServing)
+}
+
+// TestBrokenOffEndKeepsIO (review 2, M5): a stage that is ending answers IO, whatever is
+// known of its claim, also in a later lifetime. Its guest has unmounted or is gone.
+func TestBrokenOffEndKeepsIO(t *testing.T) {
+	h, _, s := refusedOnce(t)
+	cur, _ := h.current()
+	h.drop = func(context.Context) error { return errors.New("not yet") }
+	if h.Unstage(t.Context(), ref(boot1, s), cur.Authority) == nil {
+		t.Fatal("no error")
+	}
+	if cur, _ = h.current(); cur.State != csirecord.Closing {
+		t.Fatalf("%+v", cur)
+	}
+	h.claims.ClaimStore = csirecord.NewMemoryClaims(testCluster)
+	_ = h.settleNow()
+	h.want("claim missing", csihostapi.ReasonUnverified, csihostapi.AnswerRefusing)
+	h.start()
+	_ = h.settleNow()
+	h.want("restarted", csihostapi.ReasonUnverified, csihostapi.AnswerRefusing)
+	h.claims.ClaimStore = h.memory
+	h.memory.SetAvailable(false)
+	h.start()
+	_ = h.settleNow()
+	h.want("store down", csihostapi.ReasonUnverified, csihostapi.AnswerRefusing)
 }
 
 // TestOwnOlderClaimWaits (N2): a claim that names an earlier stage of this same record

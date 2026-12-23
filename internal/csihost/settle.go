@@ -134,7 +134,7 @@ func (b *Backend) readopt(ctx context.Context) error {
 		// Not even a claim that names the stage again brings it back: another worker
 		// may have written since. So the claim is not read (review 1 of yb5, B1, B2).
 		b.c.Gate.set(nfsfront.ClaimRefused)
-		return fmt.Errorf("%w: the stage got IO; it is not served again by this daemon", csirecord.ErrClaimMismatch)
+		return fmt.Errorf("%w: the stage got IO and is not served again by this daemon; a restart serves it if the claim names it: check every other host first", csirecord.ErrClaimMismatch)
 	}
 	installed, _, _, _ := b.view()
 	err := b.c.Records.Readopt(ctx, b.c.Volume, installed)
