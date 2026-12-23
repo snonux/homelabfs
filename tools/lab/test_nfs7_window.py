@@ -899,6 +899,8 @@ class Rollback(unittest.TestCase):
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertNotIn(self.START, c)
         self.assertIn("rocky.conf is not proven to be W0's; Rocky is not started", p.stdout)
+        # bc5 review round 3, N3: section 7 is the evidence layout.
+        self.assertIn("compare it with the byte copy (W3's Rollback in the plan)", p.stdout)
 
     def test_a_pin_seen_by_the_jail_tool_starts_nothing(self):
         """The pin rules come first: nfs7-jail.sh's exit 3 ends the rollback."""
@@ -1448,7 +1450,9 @@ class Interrupted(unittest.TestCase):
         h = self.h
         p = h.bash('jail_rollback() { kill -TERM $$; :; }\nrocky_lost() { return 1; }\nmain "$@"',
                    'rollback', '--apply', '--run', RUN, '--evidence', str(h.e))
-        want = ('RESULT STOP rollback SIGTERM: ended by a signal, not finished; rollback parts done or not needed: '
+        # Review round 3, N4: "done or not needed" was not true of a part that
+        # failed and was gone past (rollback_all goes on after a failed jail).
+        want = ('RESULT STOP rollback SIGTERM: ended by a signal, not finished; rollback parts behind it (see their lines above): '
                 'pin-check stops rocky-net lab-stop; cut off in: jail; not started: rocky.conf-switch rocky-start; '
                 'Rocky may be stopped (vm list on f3); next: inspect, then nfs7-window.sh rollback --run %s '
                 '--evidence %s --apply' % (RUN, h.e))

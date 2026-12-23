@@ -150,7 +150,7 @@ in W1 apply, from nfs7-rocky.sh prep-packages on	W1a dry run	read-after-apply	nf
 in W1a apply, from nfs7-net.sh switch-apply on	W1a apply	apply	homelabfs.bin@e7ca0261e0ad	doas -n /bin/sh -c 'umask 077; mkdir -p /var/tmp/hfs-nfs7-nfs7-20261219-r7/bin && cat >/var/tmp/hfs-nfs7-nfs7-20261219-r7/bin/homelabfs && chmod 0700 /var/tmp/hfs-nfs7-nfs7-20261219-r7/bin/homelabfs'
 in W1a apply, from nfs7-net.sh switch-apply on	W1a apply	apply	nfs7-jail.sh@6cdf0436fd60	doas -n /bin/sh -s -- apply --run nfs7-20261219-r7 --apply 
 in W1a apply, from nfs7-net.sh switch-apply on	W1a apply	apply	nfs7-jail.sh@6cdf0436fd60	doas -n /bin/sh -s -- self-test --run nfs7-20261219-r7 --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
-in W1a apply, from nfs7-net.sh switch-apply on	W1a apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -c 'umask 077; cat >/var/tmp/hfs-nfs7-nfs7-20261219-r7/bin/nfs7-serve.sh'
+in W1a apply, from nfs7-net.sh switch-apply on	W1a apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -c 'umask 077; cat >/var/tmp/hfs-nfs7-nfs7-20261219-r7/bin/nfs7-serve.sh'
 in W1a apply, from nfs7-net.sh switch-apply on	W1b dry run	read-after-apply	-	doas -n zrepl status --mode dump
 in W1a apply, from nfs7-net.sh switch-apply on	W1b dry run	read-after-apply	heredoc:c=/zroot/bhyve/rocky/rocky.conf@2ecf3f6579d0	doas -n /bin/sh -s
 in W1a apply, from nfs7-net.sh switch-apply on	W1b dry run	read-after-apply	heredoc:echo '== vm list'; vm list@a19fc5834a47	doas -n /bin/sh -s
@@ -162,8 +162,8 @@ in W2 apply, from vms.sh stop-rocky on	W3 dry run	read-after-apply	-	doas -n zre
 in W2 apply, from vms.sh stop-rocky on	W3 dry run	read-after-apply	nfs7-jail.sh@6cdf0436fd60	doas -n /bin/sh -s -- verify --run nfs7-20261219-r7 
 in W2 apply, from vms.sh stop-rocky on	W3 dry run	read-after-apply	nfs7-net.sh@af9e29b2172c	doas -n /bin/sh -s -- nic-apply --run nfs7-20261219-r7 --conf-sha c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581 
 in W3 apply, from nfs7-net.sh nic-apply on	W3 apply	read-after-apply	-	doas -n cat /var/tmp/hfs-nfs7-keep/nfs7-20261219-r7/rocky.conf.before
-in W3 apply, from nfs7-net.sh nic-apply on	W4 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w6 --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
-in W3 apply, from nfs7-net.sh nic-apply on	W4 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w6 --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
+in W3 apply, from nfs7-net.sh nic-apply on	W4 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w6 --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
+in W3 apply, from nfs7-net.sh nic-apply on	W4 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w6 --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
 in W4 apply, from nfs7-serve.sh volume-init on	W5 apply	read-after-apply	-	doas -n zrepl status --mode dump
 in W5 apply, from vms.sh start-guest0 on	W5 apply	read-after-apply	-	doas -n zrepl status --mode dump
 in W5 apply, from vms.sh start-guest0 on	W5b dry run	read-after-apply	heredoc:echo '== vm list'; vm list@a19fc5834a47	doas -n /bin/sh -s
@@ -171,350 +171,350 @@ in W5b apply, from vms.sh start-rocky on	W5b apply	read-after-apply	-	doas -n gr
 in W5b apply, from vms.sh start-rocky on	W5b apply	read-after-apply	nfs7-jail.sh@6cdf0436fd60	doas -n /bin/sh -s -- verify --run nfs7-20261219-r7 
 in W5c apply, from nfs7-rocky.sh prep-net on	W6 dry run	read-after-apply	-	test -e /var/tmp/hfs-nfs7-PINNED
 in W5c apply, from nfs7-rocky.sh prep-net on	W6 dry run	read-after-apply	heredoc:echo '== vm list'; vm list@a19fc5834a47	doas -n /bin/sh -s
-in W5c apply, from nfs7-rocky.sh prep-net on	W6 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- release --run nfs7-20261219-r7 --name w6 
-in W5c apply, from nfs7-rocky.sh prep-net on	W6 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w6 
-in W5c apply, from nfs7-rocky.sh prep-net on	W6 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w6 --refuse-all 
-in W5c apply, from nfs7-rocky.sh prep-net on	W6 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w6 
-in W5c apply, from nfs7-rocky.sh prep-net on	W6 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w6 --pin clear 
-in W5c apply, from nfs7-rocky.sh prep-net on	W6 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w6 --pin held --g8 
-in W6 apply, from nfs7-client.sh ns-up on	W6 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- fail --run nfs7-20261219-r7 --name w6 --apply 
-in W6 apply, from nfs7-client.sh ns-up on	W6 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w6 --apply 
-in W6 apply, from nfs7-client.sh ns-up on	W6 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- hold --run nfs7-20261219-r7 --name w6 --apply 
-in W6 apply, from nfs7-client.sh ns-up on	W6 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- release --run nfs7-20261219-r7 --name w6 --apply 
-in W6 apply, from nfs7-client.sh ns-up on	W6 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w6 --apply 
-in W6 apply, from nfs7-client.sh ns-up on	W6 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w6 --refuse-all --apply 
-in W6 apply, from nfs7-client.sh ns-up on	W6 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w6 --pin clear --apply 
-in W6 apply, from nfs7-client.sh ns-up on	W6 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w6 --pin held --g8 --apply 
+in W5c apply, from nfs7-rocky.sh prep-net on	W6 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- release --run nfs7-20261219-r7 --name w6 
+in W5c apply, from nfs7-rocky.sh prep-net on	W6 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w6 
+in W5c apply, from nfs7-rocky.sh prep-net on	W6 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w6 --refuse-all 
+in W5c apply, from nfs7-rocky.sh prep-net on	W6 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w6 
+in W5c apply, from nfs7-rocky.sh prep-net on	W6 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w6 --pin clear 
+in W5c apply, from nfs7-rocky.sh prep-net on	W6 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w6 --pin held --g8 
+in W6 apply, from nfs7-client.sh ns-up on	W6 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- fail --run nfs7-20261219-r7 --name w6 --apply 
+in W6 apply, from nfs7-client.sh ns-up on	W6 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w6 --apply 
+in W6 apply, from nfs7-client.sh ns-up on	W6 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- hold --run nfs7-20261219-r7 --name w6 --apply 
+in W6 apply, from nfs7-client.sh ns-up on	W6 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- release --run nfs7-20261219-r7 --name w6 --apply 
+in W6 apply, from nfs7-client.sh ns-up on	W6 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w6 --apply 
+in W6 apply, from nfs7-client.sh ns-up on	W6 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w6 --refuse-all --apply 
+in W6 apply, from nfs7-client.sh ns-up on	W6 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w6 --pin clear --apply 
+in W6 apply, from nfs7-client.sh ns-up on	W6 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w6 --pin held --g8 --apply 
 in W6 apply, from nfs7-client.sh ns-up on	W6 apply	read-after-apply	-	test -e /var/tmp/hfs-nfs7-PINNED
 in W6 apply, from nfs7-client.sh ns-up on	W6 apply	read-after-apply	heredoc:echo '== vm list'; vm list@a19fc5834a47	doas -n /bin/sh -s
-in W6 apply, from nfs7-client.sh ns-up on	W6 apply	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w6 
-in W6 apply, from nfs7-client.sh ns-up on	W7 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w6 --passed 
-in W6 apply, from nfs7-client.sh ns-up on	W7 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w6 
-in W6 apply, from nfs7-client.sh ns-up on	W7 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w6 --pin clear 
-in W6 apply, from nfs7-client.sh ns-up on	W7 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w6 --pin held --restart 
-in W7 apply, from nfs7-client.sh ns-up on	W7 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w6 --apply 
-in W7 apply, from nfs7-client.sh ns-up on	W7 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w6 --passed --apply 
-in W7 apply, from nfs7-client.sh ns-up on	W7 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w6 --apply 
-in W7 apply, from nfs7-client.sh ns-up on	W7 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w6 --pin clear --apply 
-in W7 apply, from nfs7-client.sh ns-up on	W7 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w6 --pin held --restart --apply 
+in W6 apply, from nfs7-client.sh ns-up on	W6 apply	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w6 
+in W6 apply, from nfs7-client.sh ns-up on	W7 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w6 --passed 
+in W6 apply, from nfs7-client.sh ns-up on	W7 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w6 
+in W6 apply, from nfs7-client.sh ns-up on	W7 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w6 --pin clear 
+in W6 apply, from nfs7-client.sh ns-up on	W7 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w6 --pin held --restart 
+in W7 apply, from nfs7-client.sh ns-up on	W7 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w6 --apply 
+in W7 apply, from nfs7-client.sh ns-up on	W7 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w6 --passed --apply 
+in W7 apply, from nfs7-client.sh ns-up on	W7 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w6 --apply 
+in W7 apply, from nfs7-client.sh ns-up on	W7 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w6 --pin clear --apply 
+in W7 apply, from nfs7-client.sh ns-up on	W7 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w6 --pin held --restart --apply 
 in W7 apply, from nfs7-client.sh ns-up on	W7 apply	read-after-apply	-	test -e /var/tmp/hfs-nfs7-PINNED
 in W7 apply, from nfs7-client.sh ns-up on	W7 apply	read-after-apply	heredoc:echo '== vm list'; vm list@a19fc5834a47	doas -n /bin/sh -s
-in W7 apply, from nfs7-client.sh ns-up on	W7 apply	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w6 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p1-a --passed 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p1-b --passed 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p1-c --passed 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p1-d --passed 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p1-e --passed 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p1-f --passed 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p2-a --passed 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p2-b --passed 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p2-c --passed 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p2-d --passed 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p2-e --passed 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p2-f --passed 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p3-a --passed 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p3-b --passed 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p3-c --passed 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p3-d --passed 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p3-e --passed 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p3-f --passed 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p1-a 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p1-b 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p1-c 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p1-d 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p1-e 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p1-f 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p2-a 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p2-b 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p2-c 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p2-d 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p2-e 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p2-f 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p3-a 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p3-b 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p3-c 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p3-d 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p3-e 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p3-f 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-a --pin clear 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-a --pin held --restart 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-b --pin clear 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-c --pin clear 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-d --pin clear 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-d --pin held --restart 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-e --pin clear 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-f --pin clear 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-a --pin clear 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-a --pin held --restart 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-b --pin clear 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-c --pin clear 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-d --pin clear 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-d --pin held --restart 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-e --pin clear 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-f --pin clear 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-a --pin clear 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-a --pin held --restart 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-b --pin clear 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-c --pin clear 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-d --pin clear 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-d --pin held --restart 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-e --pin clear 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-f --pin clear 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p1-a --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p1-b --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p1-c --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p1-d --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p1-e --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p1-f --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p2-a --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p2-b --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p2-c --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p2-d --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p2-e --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p2-f --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p3-a --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p3-b --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p3-c --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p3-d --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p3-e --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p3-f --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p1-a --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p1-b --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p1-c --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p1-d --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p1-e --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p1-f --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p2-a --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p2-b --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p2-c --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p2-d --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p2-e --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p2-f --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p3-a --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p3-b --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p3-c --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p3-d --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p3-e --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p3-f --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p1-a --passed --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p1-b --passed --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p1-c --passed --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p1-d --passed --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p1-e --passed --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p1-f --passed --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p2-a --passed --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p2-b --passed --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p2-c --passed --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p2-d --passed --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p2-e --passed --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p2-f --passed --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p3-a --passed --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p3-b --passed --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p3-c --passed --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p3-d --passed --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p3-e --passed --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p3-f --passed --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p1-a --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p1-b --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p1-c --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p1-d --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p1-e --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p1-f --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p2-a --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p2-b --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p2-c --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p2-d --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p2-e --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p2-f --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p3-a --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p3-b --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p3-c --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p3-d --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p3-e --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p3-f --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-a --pin clear --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-a --pin held --restart --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-b --pin clear --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-c --pin clear --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-d --pin clear --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-d --pin held --restart --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-e --pin clear --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-f --pin clear --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-a --pin clear --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-a --pin held --restart --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-b --pin clear --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-c --pin clear --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-d --pin clear --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-d --pin held --restart --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-e --pin clear --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-f --pin clear --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-a --pin clear --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-a --pin held --restart --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-b --pin clear --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-c --pin clear --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-d --pin clear --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-d --pin held --restart --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-e --pin clear --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-f --pin clear --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p1-a --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p1-b --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p1-c --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p1-d --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p1-e --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p1-f --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p2-a --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p2-b --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p2-c --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p2-d --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p2-e --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p2-f --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p3-a --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p3-b --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p3-c --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p3-d --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p3-e --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p3-f --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
+in W7 apply, from nfs7-client.sh ns-up on	W7 apply	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w6 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p1-a --passed 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p1-b --passed 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p1-c --passed 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p1-d --passed 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p1-e --passed 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p1-f --passed 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p2-a --passed 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p2-b --passed 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p2-c --passed 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p2-d --passed 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p2-e --passed 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p2-f --passed 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p3-a --passed 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p3-b --passed 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p3-c --passed 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p3-d --passed 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p3-e --passed 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p3-f --passed 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p1-a 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p1-b 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p1-c 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p1-d 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p1-e 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p1-f 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p2-a 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p2-b 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p2-c 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p2-d 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p2-e 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p2-f 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p3-a 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p3-b 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p3-c 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p3-d 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p3-e 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p3-f 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-a --pin clear 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-a --pin held --restart 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-b --pin clear 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-c --pin clear 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-d --pin clear 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-d --pin held --restart 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-e --pin clear 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-f --pin clear 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-a --pin clear 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-a --pin held --restart 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-b --pin clear 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-c --pin clear 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-d --pin clear 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-d --pin held --restart 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-e --pin clear 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-f --pin clear 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-a --pin clear 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-a --pin held --restart 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-b --pin clear 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-c --pin clear 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-d --pin clear 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-d --pin held --restart 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-e --pin clear 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-f --pin clear 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p1-a --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p1-b --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p1-c --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p1-d --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p1-e --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p1-f --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p2-a --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p2-b --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p2-c --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p2-d --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p2-e --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p2-f --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p3-a --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p3-b --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p3-c --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p3-d --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p3-e --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p3-f --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p1-a --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p1-b --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p1-c --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p1-d --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p1-e --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p1-f --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p2-a --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p2-b --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p2-c --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p2-d --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p2-e --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p2-f --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p3-a --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p3-b --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p3-c --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p3-d --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p3-e --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- heartbeat --run nfs7-20261219-r7 --name w8-p3-f --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p1-a --passed --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p1-b --passed --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p1-c --passed --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p1-d --passed --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p1-e --passed --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p1-f --passed --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p2-a --passed --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p2-b --passed --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p2-c --passed --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p2-d --passed --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p2-e --passed --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p2-f --passed --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p3-a --passed --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p3-b --passed --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p3-c --passed --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p3-d --passed --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p3-e --passed --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- mark --run nfs7-20261219-r7 --name w8-p3-f --passed --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p1-a --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p1-b --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p1-c --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p1-d --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p1-e --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p1-f --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p2-a --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p2-b --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p2-c --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p2-d --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p2-e --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p2-f --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p3-a --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p3-b --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p3-c --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p3-d --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p3-e --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- start --run nfs7-20261219-r7 --name w8-p3-f --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-a --pin clear --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-a --pin held --restart --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-b --pin clear --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-c --pin clear --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-d --pin clear --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-d --pin held --restart --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-e --pin clear --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-f --pin clear --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-a --pin clear --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-a --pin held --restart --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-b --pin clear --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-c --pin clear --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-d --pin clear --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-d --pin held --restart --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-e --pin clear --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-f --pin clear --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-a --pin clear --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-a --pin held --restart --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-b --pin clear --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-c --pin clear --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-d --pin clear --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-d --pin held --restart --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-e --pin clear --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-f --pin clear --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p1-a --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p1-b --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p1-c --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p1-d --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p1-e --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p1-f --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p2-a --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p2-b --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p2-c --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p2-d --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p2-e --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p2-f --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p3-a --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p3-b --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p3-c --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p3-d --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p3-e --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- volume-init --run nfs7-20261219-r7 --name w8-p3-f --bin-sha e7ca0261e0ad73106333d91b7f84d0f89942dce70d530461789871773aea6295 --apply 
 in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	-	test -e /var/tmp/hfs-nfs7-PINNED
 in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	heredoc:echo '== vm list'; vm list@a19fc5834a47	doas -n /bin/sh -s
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p1-a 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p1-b 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p1-c 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p1-d 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p1-e 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p1-f 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p2-a 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p2-b 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p2-c 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p2-d 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p2-e 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p2-f 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p3-a 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p3-b 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p3-c 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p3-d 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p3-e 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p3-f 
-in W8 apply, from nfs7-client.sh ns-up on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w6 --pin clear --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p1-a 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p1-b 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p1-c 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p1-d 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p1-e 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p1-f 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p2-a 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p2-b 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p2-c 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p2-d 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p2-e 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p2-f 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p3-a 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p3-b 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p3-c 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p3-d 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p3-e 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- status --run nfs7-20261219-r7 --name w8-p3-f 
+in W8 apply, from nfs7-client.sh ns-up on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w6 --pin clear --apply 
 in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-jail.sh@6cdf0436fd60	doas -n /bin/sh -s -- rollback --run nfs7-20261219-r7 --pin-clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w6 --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p1-a --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p1-b --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p1-c --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p1-d --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p1-e --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p1-f --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p2-a --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p2-b --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p2-c --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p2-d --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p2-e --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p2-f --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p3-a --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p3-b --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p3-c --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p3-d --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p3-e --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p3-f --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w6 --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-a --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-b --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-c --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-d --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-e --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-f --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-a --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-b --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-c --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-d --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-e --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-f --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-a --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-b --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-c --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-d --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-e --pin clear 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-f --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w6 --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p1-a --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p1-b --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p1-c --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p1-d --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p1-e --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p1-f --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p2-a --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p2-b --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p2-c --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p2-d --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p2-e --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p2-f --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p3-a --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p3-b --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p3-c --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p3-d --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p3-e --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p3-f --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w6 --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-a --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-b --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-c --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-d --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-e --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-f --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-a --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-b --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-c --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-d --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-e --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-f --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-a --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-b --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-c --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-d --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-e --pin clear 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-f --pin clear 
 in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-jail.sh@6cdf0436fd60	doas -n /bin/sh -s -- rollback --run nfs7-20261219-r7 --pin-clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w6 --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p1-a --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p1-b --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p1-c --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p1-d --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p1-e --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p1-f --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p2-a --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p2-b --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p2-c --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p2-d --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p2-e --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p2-f --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p3-a --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p3-b --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p3-c --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p3-d --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p3-e --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p3-f --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-a --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-b --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-c --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-d --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-e --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-f --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-a --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-b --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-c --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-d --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-e --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-f --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-a --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-b --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-c --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-d --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-e --pin clear --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-f --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w6 --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p1-a --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p1-b --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p1-c --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p1-d --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p1-e --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p1-f --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p2-a --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p2-b --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p2-c --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p2-d --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p2-e --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p2-f --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p3-a --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p3-b --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p3-c --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p3-d --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p3-e --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- cleanup --run nfs7-20261219-r7 --name w8-p3-f --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-a --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-b --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-c --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-d --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-e --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-f --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-a --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-b --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-c --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-d --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-e --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-f --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-a --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-b --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-c --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-d --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-e --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-f --pin clear --apply 
 in W9 apply, from nfs7-serve.sh stop on	W9 apply	read-after-apply	-	doas -n zrepl status --mode dump
 in W9 apply, from nfs7-serve.sh stop on	W9 apply	read-after-apply	heredoc:echo '== vm list'; vm list@a19fc5834a47	doas -n /bin/sh -s
-in W9 apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w6 --pin clear --apply 
+in W9 apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w6 --pin clear --apply 
 in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	-	test -e /var/tmp/hfs-nfs7-PINNED
 in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-jail.sh@6cdf0436fd60	doas -n /bin/sh -s -- rollback --run nfs7-20261219-r7 --pin-clear 
-in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w6 --pin clear 
-in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-a --pin clear 
-in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-b --pin clear 
-in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-c --pin clear 
-in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-d --pin clear 
-in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-e --pin clear 
-in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-f --pin clear 
-in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-a --pin clear 
-in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-b --pin clear 
-in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-c --pin clear 
-in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-d --pin clear 
-in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-e --pin clear 
-in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-f --pin clear 
-in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-a --pin clear 
-in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-b --pin clear 
-in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-c --pin clear 
-in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-d --pin clear 
-in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-e --pin clear 
-in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-f --pin clear 
+in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w6 --pin clear 
+in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-a --pin clear 
+in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-b --pin clear 
+in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-c --pin clear 
+in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-d --pin clear 
+in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-e --pin clear 
+in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-f --pin clear 
+in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-a --pin clear 
+in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-b --pin clear 
+in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-c --pin clear 
+in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-d --pin clear 
+in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-e --pin clear 
+in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-f --pin clear 
+in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-a --pin clear 
+in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-b --pin clear 
+in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-c --pin clear 
+in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-d --pin clear 
+in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-e --pin clear 
+in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-f --pin clear 
 in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-jail.sh@6cdf0436fd60	doas -n /bin/sh -s -- rollback --run nfs7-20261219-r7 --pin-clear --apply 
-in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-a --pin clear --apply 
-in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-b --pin clear --apply 
-in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-c --pin clear --apply 
-in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-d --pin clear --apply 
-in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-e --pin clear --apply 
-in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-f --pin clear --apply 
-in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-a --pin clear --apply 
-in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-b --pin clear --apply 
-in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-c --pin clear --apply 
-in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-d --pin clear --apply 
-in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-e --pin clear --apply 
-in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-f --pin clear --apply 
-in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-a --pin clear --apply 
-in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-b --pin clear --apply 
-in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-c --pin clear --apply 
-in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-d --pin clear --apply 
-in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-e --pin clear --apply 
-in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@3bd49f7299b8	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-f --pin clear --apply 
+in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-a --pin clear --apply 
+in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-b --pin clear --apply 
+in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-c --pin clear --apply 
+in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-d --pin clear --apply 
+in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-e --pin clear --apply 
+in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p1-f --pin clear --apply 
+in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-a --pin clear --apply 
+in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-b --pin clear --apply 
+in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-c --pin clear --apply 
+in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-d --pin clear --apply 
+in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-e --pin clear --apply 
+in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p2-f --pin clear --apply 
+in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-a --pin clear --apply 
+in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-b --pin clear --apply 
+in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-c --pin clear --apply 
+in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-d --pin clear --apply 
+in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-e --pin clear --apply 
+in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-serve.sh@148ec5bce1f1	doas -n /bin/sh -s -- stop --run nfs7-20261219-r7 --name w8-p3-f --pin clear --apply 
 in rollback apply, from nfs7-serve.sh stop on	rollback apply	read-after-apply	heredoc:echo '== vm list'; vm list@a19fc5834a47	doas -n /bin/sh -s
 
 ## guest (7)

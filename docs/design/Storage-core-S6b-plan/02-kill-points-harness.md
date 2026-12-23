@@ -226,7 +226,8 @@ because SIGKILL cannot drop page-cache data):
   (R3 finds every frame). Variant `before-j0` (J2): the crash comes
   before `recover.journal-synced`. The suffix is shorter, pass 1 runs again
   and opens, and the model matches without those frames, which were never
-  acknowledged.
+  acknowledged. Since task gc5 J0 runs at every start, and the test has the
+  same variants with Trim off, and one with an empty workspace.
 - `TestRedoSyncsTheJournalFirst` (J1): the journal backend records calls.
   J0's syncs (the segments after the mark, then the directory) must come
   before the first read of the suffix.

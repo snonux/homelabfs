@@ -448,6 +448,10 @@ is allowed; `HFS_NFS7R_DEADLINE` (default 90 min) bounds the whole run, and
 mount state is read only from `/proc/self/mountinfo`. One PASS/FAIL line per step, `RESULT`, and `summary.json` in
 the run directory; tests in `test_nfs7_rehearse.py`.
 
+The NFS guest gate (tb5): `test_guestgate_eval.py`, `_client.py`, `_runner.py` and
+`_rehearse.py` test evaluator, workloads, driver and rehearsal offline;
+`sudo tools/lab/guestgate-rehearse.sh` is its rehearsal ([run sheet](lab/Guest-gate-run.md)).
+
 `tools/lab/nfs-cost.sh` (task 065) measures the user-visible write and read
 cost over a guarded mount; results in [Performance](Performance.md#user-visible-cost-on-main-task-065-2026-12-17).
 

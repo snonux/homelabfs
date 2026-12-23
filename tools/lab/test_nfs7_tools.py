@@ -1752,6 +1752,21 @@ lock_skipped
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertFalse(self.vol.exists())
 
+    def test_a_plain_stop_of_a_removed_volume_has_nothing_to_stop(self):
+        """bc5 review round 3, N1: a W9 after a W9 that removed the volumes
+        could never pass: stop failed writing deadman.stop into the removed
+        volume. A plain stop finds nothing to stop; a stop that would start
+        a server after it (--restart and the others) still fails."""
+        self.init()
+        self.sv('mark', '--apply', '--passed')
+        self.assertEqual(self.sv('cleanup', '--apply', '--pin', 'clear').returncode, 0)
+        self.assertFalse(self.vol.exists())
+        p = self.sv('stop', '--apply', '--pin', 'clear')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('no %s: nothing to stop' % self.vol, p.stdout)
+        self.assertFalse(self.vol.exists(), 'stop made the volume again')
+        self.assertNotEqual(self.sv('stop', '--apply', '--pin', 'held', '--restart').returncode, 0)
+
     def test_status_reports_rss_and_swap(self):
         """Plan section 2, phase C: status gives the daemon's RSS (KiB) and
         f3's swap in use (KiB); '-' when it cannot be read."""

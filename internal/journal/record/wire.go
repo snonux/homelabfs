@@ -16,6 +16,8 @@ const (
 	MaxBlob    = 4_194_304
 	HeaderSize = 144
 	MaxSegment = 268_435_456
+	// MaxArray is the most elements of an array whose field sets no maximum.
+	MaxArray = 4096
 )
 
 // ErrorKind classifies bytes that must be retained, never silently skipped.
@@ -218,7 +220,7 @@ func (w *wire) value(v reflect.Value, tag string) {
 			w.blob(v, rules(tag, MaxBlob))
 			return
 		}
-		l := rules(tag, 4096)
+		l := rules(tag, MaxArray)
 		if v.Type() == reflect.TypeFor[Vector]() {
 			l.max = 64
 			l.sorted = true
@@ -371,6 +373,10 @@ func sortKey(value any) ([]byte, error) {
 		return sortKey(v.Frame)
 	case CategoryFloor:
 		return marshal(v.Category)
+	case SnapshotFloor:
+		return marshal(v.Stream)
+	case SnapshotChild:
+		return []byte(v.Dataset), nil
 	case StreamStart:
 		return marshal(v.Stream)
 	case LossSuffix:
