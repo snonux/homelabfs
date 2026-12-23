@@ -24,7 +24,7 @@ import time
 # with -short. Their changed tests still run (step 2).
 SLOW = {f"internal/{p}" for p in (
     "fsservice", "normalnode", "daemoncli", "powercut", "storage/storagecrash",
-    "controlledruntime", "viewcontrol", "replication/simtest", "csihost")}
+    "replication/simtest", "csihost")}
 FIXED = [
     ("internal/daemoncli", ["TestAbruptProcessLossReplaysAcknowledgedBytes",
                             "TestTornSourceRefusedAndPreserved", "TestNFSServeEndToEnd"]),
