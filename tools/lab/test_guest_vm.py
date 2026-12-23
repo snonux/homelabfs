@@ -93,7 +93,9 @@ if test == 'TestRealEnd':
     while time.time() < end:
         now = pid(vm)
         if now != first and bool(now) == (os.environ['HOMELABFS_GUEST_END'] == 'again'):
-            print('    ended=true runs=%%s' %% (now or 'none')); sys.exit(bool(rd('holds-tap')))
+            print('    ended=true runs=%%s' %% (now or 'none'))
+            if rd('holds-tap'): fail('    WRONG: tap0 is opened by %%s' %% first)
+            sys.exit()
         time.sleep(0.05)
     fail('    watch_test.go:1: the end was not complete in time')
 d = os.environ['HOMELABFS_LAB_DIR']
@@ -341,6 +343,7 @@ class Window(Lab):
         self.to_window()
         write(self.t / 'holds-tap', '1')
         out = self.ok(self.drive('window', '--apply'), 1)
+        self.assertRegex(out, r'ended=true runs=[0-9]+\n *WRONG: tap0')  # seen in time, and refused for the tap
         self.assertIn('FAIL case end-reboot', out)
         self.assertIn('PASS Rocky is healthy', out)
 

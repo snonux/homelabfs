@@ -87,7 +87,8 @@ key_off() { :; }
 
 # public: the evidence goes to a public repository. MAC addresses, f3's own UUID
 # and its boot ID are of no use to a reader.
-public() { sed -E -e 's/([0-9a-f]{2}:){5}[0-9a-f]{2}/MAC/g' -e 's/(bhyve\/1 [^ ]+) [0-9a-f-]{36} [0-9a-f]{32}/\1 HOST BOOT/g'; }
+# Unbuffered: watched waits for the first line of a call that still runs.
+public() { sed -u -E -e 's/([0-9a-f]{2}:){5}[0-9a-f]{2}/MAC/g' -e 's/(bhyve\/1 [^ ]+) [0-9a-f-]{36} [0-9a-f]{32}/\1 HOST BOOT/g'; }
 gv() {
 	local action=$1
 	shift
