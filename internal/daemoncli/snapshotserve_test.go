@@ -438,6 +438,44 @@ func TestSnapshotBReportsAReturningError(t *testing.T) {
 	reports(2)
 }
 
+// jc5, the same on A: a failed install is reported once while the fault lasts,
+// and again when the identical fault returns after a service had opened. The
+// test runs A's loop itself, so that no other message comes in between.
+func TestSnapshotAReportsAReturningError(t *testing.T) {
+	s := newSnapshotCluster(t, withFixedCapture)
+	a, b := s.serves[0].snapshot, s.serves[1].snapshot
+	a.cancel()
+	<-a.done
+	const cause = "snapshot barrier: snapshot book: B returned no item 0"
+	before := strings.Count(s.logs[0].String(), cause)
+	attempt := func() error {
+		if old, _ := a.current(); old != nil { // as if the authority was installed again
+			a.set(nil, 0, nil)
+			old.Close()
+		}
+		err := a.reconcile(t.Context())
+		if err != nil {
+			a.failed(err)
+		}
+		return err
+	}
+	for round := 1; round <= 2; round++ {
+		b.repl.AnswerSnapshots(nil) // every answer is BUSY
+		for range 3 {
+			if err := attempt(); err == nil {
+				t.Fatal("a service without B")
+			}
+		}
+		if n := strings.Count(s.logs[0].String(), cause) - before; n != round {
+			t.Fatalf("round %d: %d reports:\n%s", round, n, s.logs[0])
+		}
+		b.repl.AnswerSnapshots(b.answer)
+		if err := attempt(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // N2 of the 9b5 review. The install closes admission until the service of
 // that install is built, and then it opens: a daemon with the key would
 // otherwise answer BUSY to every write for ever. The barrier's hold follows.
