@@ -33,7 +33,8 @@ type snapshotPartner struct {
 	waiting map[record.UUID]chan record.SnapshotAnswer // by nonce
 }
 
-// snapshotAskTimeout bounds one ask whose caller sets no shorter limit.
+// snapshotAskTimeout bounds the wait for B's answer, from the end of the send,
+// when the caller sets no shorter limit.
 const snapshotAskTimeout = 5 * time.Second
 
 // AnswerSnapshots makes answer the store this node answers A's asks from.
@@ -119,13 +120,14 @@ func (s *SessionCarrier) note(err error) {
 // SnapshotLink is A's side of one install: its stream and its session with B
 // (book.Link).
 type SnapshotLink struct {
-	r  *Replication
-	in SnapshotInstall
+	r       *Replication
+	in      SnapshotInstall
+	sending chan struct{} // capacity 1: held while an ask is being sent
 }
 
 // SnapshotLink returns the link of the install in.
 func (r *Replication) SnapshotLink(in SnapshotInstall) SnapshotLink {
-	return SnapshotLink{r: r, in: in}
+	return SnapshotLink{r: r, in: in, sending: make(chan struct{}, 1)}
 }
 
 // Place writes payload durably at the next position of A's origin stream. A
@@ -151,9 +153,6 @@ func (k SnapshotLink) Ask(ctx context.Context, ask record.SnapshotAsk) (record.S
 	if p.carrier == nil {
 		return record.SnapshotAnswer{}, fmt.Errorf("%w: no session carrier", ErrNotReady)
 	}
-	if err := k.r.SnapshotCurrent(k.in.Generation); err != nil {
-		return record.SnapshotAnswer{}, err
-	}
 	nonce, err := newCorrelation()
 	if err != nil {
 		return record.SnapshotAnswer{}, err
@@ -168,15 +167,66 @@ func (k SnapshotLink) Ask(ctx context.Context, ask record.SnapshotAsk) (record.S
 		defer p.mu.Unlock()
 		delete(p.waiting, nonce)
 	}()
-	ctx, cancel := context.WithTimeout(ctx, snapshotAskTimeout)
-	defer cancel()
-	if err := p.carrier.controlTo(ctx, k.in.Authority.OwnerPartner, ask); err != nil {
+	if err := k.send(ctx, ask); err != nil {
 		return record.SnapshotAnswer{}, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, snapshotAskTimeout)
+	defer cancel()
 	select {
 	case a := <-out:
 		return a, nil
 	case <-ctx.Done():
 		return record.SnapshotAnswer{}, fmt.Errorf("normalnode: B did not answer a snapshot ask: %w", ctx.Err())
 	}
+}
+
+// send returns once ask is written to the session, or when ctx ends. In that
+// case the ask is still sent, for as long as the transport lets any message
+// wait (its write timeout): a context that ends while a frame is queued closes
+// the session with all that is queued on it. An install closes the session, so
+// no ask outlives its install.
+func (k SnapshotLink) send(ctx context.Context, ask record.SnapshotAsk) error {
+	select {
+	case k.sending <- struct{}{}:
+	case <-ctx.Done():
+		return fmt.Errorf("normalnode: B does not read an earlier snapshot ask: %w", ctx.Err())
+	}
+	sent := make(chan error, 1)
+	err := ctx.Err() // a caller that is gone already sends nothing
+	if err == nil {
+		err = k.r.SnapshotCurrent(k.in.Generation) // the wait may have been long
+	}
+	if err == nil {
+		err = k.r.snapshot.partner.carrier.detached(func(ctx context.Context, s *SessionCarrier) {
+			err := s.controlTo(ctx, k.in.Authority.OwnerPartner, ask)
+			<-k.sending
+			sent <- err
+		})
+	}
+	if err != nil {
+		<-k.sending
+		return err
+	}
+	select {
+	case err := <-sent:
+		return err
+	case <-ctx.Done():
+		return fmt.Errorf("normalnode: B does not read a snapshot ask: %w", ctx.Err())
+	}
+}
+
+// detached runs send in its own goroutine, with a context that ends only when
+// the carrier closes. Close waits for it.
+func (s *SessionCarrier) detached(send func(context.Context, *SessionCarrier)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return ErrCarrierClosed
+	}
+	s.readers.Add(1)
+	go func() {
+		defer s.readers.Done()
+		send(s.readCtx, s)
+	}()
+	return nil
 }

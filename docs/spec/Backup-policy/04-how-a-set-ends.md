@@ -106,6 +106,12 @@ at once, because A asks for no `RELEASED` any more; with a pending `RELEASED`
 at `hold_ms`, because every hold is in hand and nothing later changes the set.
 If B refuses for good, the next install ends the set.
 
+**While B does not read.** An ask waits in the session's send queue as long as
+the transport lets any message wait (30 s in the daemon). The 5 s for an answer
+count from the end of the send. A caller with a shorter limit stops waiting, but
+the ask is still sent: ending a queued send would close the session with
+everything queued on it. A sends one ask at a time.
+
 **While B's disk hangs.** B's store works on one ask at a time, beside the
 worker that carries the session. Every other ask is answered `BUSY` meanwhile,
 and data, votes, `READY` and every acknowledgement a peer waits for go on.
@@ -116,15 +122,20 @@ and admission stays closed until the next install. The node's book keeps the
 frame as **in doubt**. The failed write also ended the stream's writer, so the
 answer no longer changes. Before the book is read again, as A or as B, it looks
 the frame up in the stream: a frame that is there becomes a record like any
-other, and one that is not is dropped. This holds for every kind of record.
-While the stream cannot be read, the book lists nothing and answers `BUSY`. After
-a restart the node reads all its earlier streams instead, before it serves.
+other, and one that is not is dropped. This holds for every kind of record. The
+lookup reads the frame's own file. Only a stream without a directory, a
+position past its last frame, a torn last frame or another frame there mean
+"not written"; any other missing file, which a trim may have removed, leaves
+the frame in doubt. While that lasts, the book lists nothing and answers `BUSY`.
+After a restart the node reads all its earlier streams instead, before it serves.
 An install of the identical authority does not reopen a stream that a failed
-write ended; that takes a new epoch.
+write ended; that takes a new epoch. A's error message says so.
 
 **When a set was requested twice.** A `REQUESTED` record that reached nobody is
-unknown where the set is requested again, so a set can have several chains, each
-of them with a `CUT`. One of them counts, in this order:
+unknown where the set is requested again, so a set can have several chains. Two
+of them with a `CUT` are not known to be reachable: A needs B's copy of
+`REQUESTED` before it closes the gate, so a later pair knows that request. The
+order below covers that case too, as a guard. One chain counts:
 
 1. the chain with a terminal record;
 2. the chain that the known decision with the highest epoch follows;

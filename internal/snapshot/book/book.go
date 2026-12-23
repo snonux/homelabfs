@@ -18,7 +18,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"io/fs"
 	"sync"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -274,8 +273,10 @@ func (b *Book) place(ctx context.Context, write func() ([]byte, error)) ([]byte,
 
 // settleLocked finds out whether the frames of failed writes are in this
 // node's stream. A failed write ends the stream's writer, so the answer is
-// final. What is there was never confirmed, but a later start would find it:
-// from here on it is a record like any other.
+// final; so it is for a frame that was refused for want of room, because
+// another one takes its position. What is there was never confirmed, but a later
+// start would find it: from here on it is a record like any other. A lookup
+// that fails, a missing file included, leaves the frame in doubt.
 func (b *Book) settleLocked(ctx context.Context) error {
 	for len(b.doubt) > 0 {
 		frame := b.doubt[0]
@@ -286,12 +287,8 @@ func (b *Book) settleLocked(ctx context.Context) error {
 		if b.streams == nil {
 			return errors.New("snapshot book: a write failed before the streams were scanned")
 		}
-		found := false
-		err = segment.ScanOriginSource(ctx, b.streams, ref.Stream, segment.OriginLimits{}, func(at record.NormalRef, _ []byte) error {
-			found = found || at == ref
-			return nil
-		})
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		found, err := segment.HasOriginFrame(ctx, b.streams, ref)
+		if err != nil {
 			return fmt.Errorf("snapshot book: look for a record after its write failed: %w", err)
 		}
 		if found {

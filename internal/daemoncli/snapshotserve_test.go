@@ -386,6 +386,24 @@ func TestSnapshotServiceNeedsB(t *testing.T) {
 	s.await("the service", func() bool { v, _ := a.snapshot.current(); return v != nil })
 }
 
+// N1 of the third bb5 review. When B's store fails, A sees only that B did not
+// store, so B's own log names the cause, and not each time A asks again.
+func TestSnapshotBReportsItsStoresError(t *testing.T) {
+	s := newSnapshotCluster(t, withFixedCapture)
+	a := s.serves[0].node.Replication()
+	in, _ := a.SnapshotInstalled()
+	link := a.SnapshotLink(in)
+	for range 3 {
+		answer, err := link.Ask(t.Context(), record.SnapshotAsk{Op: record.SnapshotStore, Item: record.SnapshotItemRecord, Body: []byte("no record")})
+		if err != nil || answer.State != record.SnapshotBusy {
+			t.Fatalf("%+v %v", answer, err)
+		}
+	}
+	if n := strings.Count(s.logs[1].String(), "snapshot records, as the owner partner"); n != 1 {
+		t.Fatalf("%d reports of one cause:\n%s", n, s.logs[1])
+	}
+}
+
 // N2 of the 9b5 review. The install closes admission until the service of
 // that install is built, and then it opens: a daemon with the key would
 // otherwise answer BUSY to every write for ever. The barrier's hold follows.

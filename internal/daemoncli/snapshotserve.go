@@ -60,6 +60,10 @@ type snapshotServe struct {
 	served  bool   // a service was opened in this lifetime; run's goroutine only
 	lastErr string // the last failure reported; run's goroutine only
 
+	// refused is the last failure reported as B. Only answer uses it, which
+	// never runs twice at a time (normalnode.snapshotControl).
+	refused string
+
 	mu         sync.Mutex // guards the fields below; never held across a call
 	service    *barrier.Service
 	generation uint64           // of service
@@ -99,7 +103,7 @@ func startSnapshotServe(ctx context.Context, c Config, node *normalnode.Node, jo
 	run, cancel := context.WithCancel(context.Background())
 	s := &snapshotServe{node: node, repl: node.Replication(), holder: c.AllOriginSnapshotHolder, capture: opts.capture, retry: opts.tick, report: report,
 		disk: disk, book: records, cancel: cancel, done: make(chan struct{})}
-	s.repl.AnswerSnapshots(records.Answer)
+	s.repl.AnswerSnapshots(s.answer)
 	go s.run(run)
 	if err := node.Attach(s); err != nil {
 		return nil, errors.Join(err, s.Close())
@@ -131,6 +135,18 @@ func (s *snapshotServe) failed(err error) {
 		s.lastErr = err.Error()
 		s.report("snapshot barrier", err)
 	}
+}
+
+// answer is B's store. A hears only BUSY when it fails, and may keep admission
+// closed for that, so this node's operator is told why, once per cause: A asks
+// again and again.
+func (s *snapshotServe) answer(ctx context.Context, ask record.SnapshotAsk, authority func() (record.NormalAuthority, error)) (record.SnapshotAnswer, error) {
+	a, err := s.book.Answer(ctx, ask, authority)
+	if err != nil && err.Error() != s.refused {
+		s.refused = err.Error()
+		s.report("snapshot records, as the owner partner", err)
+	}
+	return a, err
 }
 
 // reconcile brings the service in line with the installed authority. After

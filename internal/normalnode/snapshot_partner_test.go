@@ -109,6 +109,18 @@ func TestSnapshotAskReachesB(t *testing.T) {
 	if a, err := p.ask(record.SnapshotFetch); err != nil || a.State != record.SnapshotEnd {
 		t.Fatalf("fetch: %+v %v", a, err)
 	}
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	asked := p.asked.Load()
+	for range 20 { // a caller that is gone already sends nothing
+		if _, err := p.link.Ask(gone, record.SnapshotAsk{Op: record.SnapshotFetch}); !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	}
+	p.wantDecision(record.SnapshotOK) // B served all that was sent before it
+	if n := p.asked.Load() - asked; n != 1 {
+		t.Fatalf("B got %d asks", n)
+	}
 	b.AnswerSnapshots(nil)
 	p.wantDecision(record.SnapshotBusy)
 	p.wantReady(roleA, true)

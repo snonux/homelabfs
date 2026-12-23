@@ -152,7 +152,14 @@ are further keys allowed only with `all_origin:true` and read only by
   - *Turning it on.* First bring every node to a version with bb5. Then set the
     key and restart all nodes together, or one by one with the sequencer A
     last. If A moves to a node with the key while its B has none, nothing is
-    admitted until B has it.
+    admitted until B has it. With `all_origin_placement` in the same round this
+    order holds for both keys: **A restarts last**, although placement alone
+    would have A first.
+  - *A write to the stream fails.* A logs `a record may or may not be durable
+    in A's stream` and admits nothing more. Installing the same authority again
+    does not help: it takes a new epoch, that is a new authority.
+  - *B answers nothing useful.* A logs only that B did not store or returned no
+    item. The cause is in B's log, as `snapshot records, as the owner partner`.
   - *Turning it off.* The sequencer A first. No snapshot pins are held then.
   - *No way back.* Once a node has written a record of kind 24 to 26 into its
     stream, a version without these kinds cannot read that stream. That node

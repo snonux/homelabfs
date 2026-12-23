@@ -63,6 +63,7 @@ type sequencer struct {
 	in           installed
 	auth         record.NormalAuthority
 	m            *barrier.Machine
+	r            *Records // of m
 	acks         int
 }
 
@@ -215,7 +216,8 @@ func (s *sequencer) open() error {
 	if err != nil {
 		return err
 	}
-	s.m = m
+	s.m, s.r = m, r
+	s.complete()
 	return nil
 }
 

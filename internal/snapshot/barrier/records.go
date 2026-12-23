@@ -48,8 +48,8 @@ func (l *Log) Decided(record.UUID) []byte { return nil }
 
 // ErrUncertain marks an error of a Records after a write to A's own stream
 // that may or may not be durable. It decides and appends nothing any more; the
-// next install finds out. Admission stays closed until then.
-var ErrUncertain = errors.New("barrier: a record may or may not be durable in A's stream")
+// next install of a new epoch finds out. Admission stays closed until then.
+var ErrUncertain = errors.New("barrier: a record may or may not be durable in A's stream (admission stays closed until an authority with a new epoch is installed)")
 
 // errPartner marks a step that waits for B: the records are durable on A.
 var errPartner = errors.New("barrier: B has not confirmed")

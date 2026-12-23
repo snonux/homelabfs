@@ -151,7 +151,8 @@ Rules:
 - The minor is not fixed here: each owner takes the next free minor when its
   codec lands, and kinds landing in one release may share it.
 - Emergency 2.0 keeps its own `HFS2OBJ` numbering and needs no range here.
-  `HFSNCTL` control kinds (1–11 in use; 20 `PlacementSummary` and 23
+  `HFSNCTL` control kinds (1–13 in use, of them 12 `SnapshotAsk` and 13
+  `SnapshotAnswer` by bb5; 20 `PlacementSummary` and 23
   `PlacementAck` in use (W6, q15); 21–22 assigned by SN14; 32–33 assigned) and
   `HFSNOBJ` object kinds
   (1–2 in use) are separate number spaces and are not reserved by this table.

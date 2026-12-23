@@ -4,15 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math/rand/v2"
+	"os"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/snapshot"
 	"git.buetow.org/homelabfs/internal/snapshot/barrier"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // Two things must hold whatever happened: a set has one outcome, and once the
@@ -158,11 +163,89 @@ func TestUnreadableStreamKeepsTheDoubt(t *testing.T) {
 	}
 }
 
+// gapFS lacks one name for a while, as when a trim removes files during a
+// lookup, and counts the files that are opened.
+type gapFS struct {
+	segment.Backend
+	gone  string
+	opens int
+}
+
+func (g *gapFS) Open(ctx context.Context, name string, flags int, mode os.FileMode) (vfs.File, error) {
+	g.opens++
+	if g.gone != "" && strings.HasSuffix(name, g.gone) {
+		return nil, fs.ErrNotExist
+	}
+	return g.Backend.Open(ctx, name, flags, mode)
+}
+
+// N2 and N3 of the third bb5 review: only a missing stream directory says that
+// a record was not written. Any other missing file keeps it in doubt. The
+// lookup reads the record's own file and no other.
+func TestMissingFileKeepsTheDoubt(t *testing.T) {
+	w := newEndsWorld(t)
+	first := w.install(0, 1, false)
+	w.must(first.open())
+	n := w.nodes[0]
+	for range 3 { // earlier records of other work
+		if _, err := n.place(t.Context(), id(0x51), requested()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.place = func() (bool, bool) { return true, false }
+	if first.request(set) == nil {
+		t.Fatal("an uncertain write succeeded")
+	}
+	g := &gapFS{Backend: n.sim, gone: "s00000000000000000004.hfsn"}
+	n.book.streams = g
+	if _, err := n.book.Entries(t.Context()); err == nil || len(n.book.doubt) != 1 {
+		t.Fatalf("with its file missing: listed with %d in doubt, %v", len(n.book.doubt), err)
+	}
+	g.gone, g.opens = "", 0
+	if es, err := n.book.Entries(t.Context()); err != nil || len(es) != 1 {
+		t.Fatalf("%d records, %v", len(es), err)
+	}
+	if g.opens != 1 {
+		t.Fatalf("the lookup opened %d files", g.opens)
+	}
+}
+
+// complete checks that s, whose service is open, knows every barrier record in
+// the streams of its pair, unless it was replaced while it opened. A forgotten
+// one would neither block a later service nor end a set twice, so nothing else
+// here finds it.
+func (s *sequencer) complete() {
+	s.w.t.Helper()
+	if s.current() != nil || s.atB() != nil {
+		return
+	}
+	known := map[record.NormalRef]bool{}
+	for _, e := range s.r.Entries() {
+		known[e.Ref] = true
+	}
+	for _, n := range []int{s.a, s.b} {
+		v := s.w.nodes[n]
+		streams, err := segment.OriginStreams(s.w.t.Context(), v.sim, cluster, volume, id(v.n))
+		for _, stream := range streams {
+			err = errors.Join(err, segment.ScanOriginSource(s.w.t.Context(), v.sim, stream, segment.OriginLimits{}, func(ref record.NormalRef, _ []byte) error {
+				if !known[ref] {
+					return fmt.Errorf("record %d of kind %d, journal %s, is not known", ref.Sequence, ref.Kind, stream.Journal)
+				}
+				return nil
+			}))
+		}
+		if err != nil {
+			s.w.fatal("install %d opened over the streams of node %d: %v", s.in.generation, n, err)
+		}
+	}
+}
+
 // Whole lifetimes: few sets that are requested again and again at every
 // sequencer, uncertain writes of every kind, restarts, lost and late messages,
 // sequencers that do not know that they were replaced, and one node away at a
-// time. A set never has two outcomes, the two nodes that are left serve or
-// lack records of the third one, and in the end every pair serves.
+// time. A set never has two outcomes, every service knows all records in the
+// streams of its pair, the two nodes that are left serve or lack records of the
+// third one, and in the end every pair serves.
 func TestLifetimes(t *testing.T) {
 	const shards = 8
 	runs := 400
