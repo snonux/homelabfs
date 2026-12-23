@@ -35,8 +35,8 @@ It replaces the BLOCKED above. B1, N5, N6, N7 and F1 to F3 are closed. Findings 
   | 4,100 | start sweep | 1 | 511,602 | 279 |
   | 4,000 | unlink / start sweep | 4,001 | 114,187 / 115,602 | 62 / 62 |
 
-- **F1 holds.** Followed word for word at 36 limits, the old limit took the volume in all 33 cases where the line's condition was met; at 30 of them
-  100 creates followed. With 0 to 29 creates more before the change back, 16 limits, 480 starts: none refused.
+- **F1 holds.** Followed word for word at 37 limits, the old limit took the volume in all 34 cases where the line's condition was met; at 31 of them
+  100 creates followed (not at 16 frames, 6 and 8 segments). With 0 to 29 creates more before the change back, 16 limits, 480 starts: none refused.
 - **S1:** at 5 segments and at 10,000 and 20,000 journal bytes use never fell to half (60 starts, 300 creates), so the advice never ends. Safe, as
   the larger limit serves. Say in the line or the spec that such a limit must stay raised.
 - **S2:** a list that fits one frame is never shortened. With 4 KiB left (8 KiB segments) the start sweep reclaims an orphan with 100 pins and leaves
