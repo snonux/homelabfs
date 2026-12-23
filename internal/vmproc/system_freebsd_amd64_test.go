@@ -11,7 +11,7 @@ import (
 // the child after it was reaped. It needs no VM and no privilege. It skips where
 // processes are hidden, unless HOMELABFS_VMPROC_LAB is set: then that is a failure.
 func TestRealTable(t *testing.T) {
-	o, err := New("no-such-vm")
+	o, err := New("no-such-vm", testClient)
 	if err != nil {
 		t.Fatal(err)
 	}
