@@ -1580,6 +1580,26 @@ w7() {
 	vol_verdict w6 $?
 }
 
+# reads_of NAME: the READ calls of this step's one mount since it was mounted,
+# as workload NAME left them (NAME.mountstats). No count, or more than one
+# mount: an error.
+reads_of() {
+	awk '$1 == "device" {d++} $1 == "READ:" {r++; n = $2}
+		END {if (d != 1 || r != 1 || n !~ /^[0-9]+$/) exit 1; print n}' "$E/$STEP/$1.mountstats" 2>/dev/null
+}
+
+# w7_server_read: the read-back reached the new server (task 4b5: in window r8
+# the client's page cache answered it, READ 0).
+w7_server_read() {
+	local before after
+	if ! before=$(reads_of put) || ! after=$(reads_of read); then
+		say "W7: no READ count in put.mountstats or read.mountstats"
+		return 1
+	fi
+	[ "$after" -gt "$before" ] || { say "W7: the server answered no READ for the read-back (READ $before -> $after)"; return 1; }
+	say "W7: $((after - before)) READ calls answered by the new lifetime"
+}
+
 w7_body() {
 	local sum t0
 	stage_rocky || return 1
@@ -1590,10 +1610,11 @@ w7_body() {
 	serve stop --name w6 --pin held --restart "${AF[@]}" || { say "W7: restart failed (refuse-all took the port)"; return 1; }
 	say "W7: new lifetime after $(($(now) - t0)) s"
 	[ "$APPLY" = 0 ] || [ $(($(now) - t0)) -le 10 ] || { say "W7: the new lifetime took more than 10 s"; return 1; }
-	workload read w6 300 "$WATCHDOG" a '' -- verify --file w7.bin --sha256 "${sum:-0}" || return 1
+	workload read w6 300 "$WATCHDOG" a '' -- verify --file w7.bin --direct --sha256 "${sum:-0}" || return 1
 	if [ "$APPLY" = 1 ]; then
 		[ "$WD_ACTED" = none ] || { say "W7: watchdog action $WD_ACTED"; return 1; }
 		[ "$(result_field read ok)" = True ] || { say "W7: data differs"; return 1; }
+		w7_server_read || return 1
 		python3 -c 'import sys; sys.exit(float(sys.argv[1]) > 60)' "$(result_field read wait_s)" || { say "W7: wait > 60 s"; return 1; }
 		say "W7: the old mount waited $(result_field read wait_s) s"
 	fi

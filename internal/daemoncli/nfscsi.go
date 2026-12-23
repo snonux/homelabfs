@@ -411,6 +411,9 @@ func runNFSCSIServe(ctx context.Context, c Config, n *nfsSettings, output io.Wri
 	if err != nil {
 		return err
 	}
+	// The export admits a call only for a current claim (nfsfront.ClaimSource),
+	// so the metrics (p15) must not call the volume serving without one.
+	local.frontend = func() bool { return l.serving() && gate.ClaimState() == nfsfront.ClaimCurrent }
 	if l.admin, err = startAdmin(ctx, c, local, nfsObservation(n, l.server, auth)); err != nil {
 		return err
 	}
@@ -425,7 +428,12 @@ func runNFSCSIServe(ctx context.Context, c Config, n *nfsSettings, output io.Wri
 	}
 	served = true
 	l.done = make(chan error, 1)
-	go func() { l.done <- l.server.Serve(listener) }()
+	l.listening.Store(true)
+	go func() {
+		err := l.server.Serve(listener)
+		l.listening.Store(false)
+		l.done <- err
+	}()
 	work, cancel := context.WithCancel(ctx)
 	var running sync.WaitGroup
 	defer func() { cancel(); running.Wait() }() // before l.close
