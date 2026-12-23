@@ -110,7 +110,7 @@ func (a *refusingAPI) run(ctx context.Context, s *supervisor) {
 	ctx, a.cancel = context.WithCancel(ctx)
 	var running sync.WaitGroup
 	running.Go(func() { a.backend.Run(ctx) })
-	running.Go(func() { serveHostAPI(ctx, a.server, s.logger) }) // returns after the last call
+	running.Go(func() { serveHostAPI(ctx, a.server.ListenAndServe, s.logger) }) // returns after the last call
 	running.Go(func() { reportEvents(ctx, a.sink, 10*time.Second, s.logger) })
 	go func() {
 		running.Wait()

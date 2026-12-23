@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -339,6 +340,33 @@ func TestSnapshotNextSequencerEndsTheSet(t *testing.T) {
 	}
 }
 
+type closeFunc func() error
+
+func (f closeFunc) Close() error { return f() }
+
+// A daemon stops while a barrier runs (uc5), also when another service takes
+// longer to close than the barrier's driver sleeps: the driver asks the node
+// whether its authority still holds, and the node's Close waits for the driver.
+func TestSnapshotDaemonStopsDuringABarrier(t *testing.T) {
+	s := newSnapshotCluster(t, withFixedCapture)
+	s.hold(uuidN(0x51), s.auth)
+	// Attached last, so closed before the barrier service.
+	if err := s.serves[0].node.Attach(closeFunc(func() error { time.Sleep(300 * time.Millisecond); return nil })); err != nil {
+		t.Fatal(err)
+	}
+	s.cancels[0]()
+	var err error
+	select {
+	case err = <-s.done[0]:
+	case <-time.After(30 * time.Second):
+		err = errors.New("the daemon does not stop")
+	}
+	s.done[0] = nil // the cleanup would wait for it without a bound
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // The records are in A's stream: without its book A still knows them, and
 // the start scans them again.
 func TestSnapshotRecordsSurviveInTheStream(t *testing.T) {
@@ -459,7 +487,7 @@ func TestSnapshotAReportsAReturningError(t *testing.T) {
 		}
 		err := a.reconcile(t.Context())
 		if err != nil {
-			a.failed(err)
+			a.report(reportOpen, err)
 		}
 		return err
 	}
