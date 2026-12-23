@@ -192,6 +192,9 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
 - `nfs_logical_bytes` (required): the volume budget, checked by
   `nfsbudget.New` (4-128 MiB in whole MiB).
 - `nfs_max_connections` (optional, 1-16, default 4).
+- `nfs_unpinned_reads` (optional, default false; task `3d5`): LOOKUP and READ
+  journal no pin, so reading uses up no history
+  ([limits](Durability/04-reads-of-a-full-history.md#step-b-nfs-reads-without-a-pin)).
 - `nfs_ready_timeout_ms` (optional, 1000-86400000, default 120000): how long
   `nfs-supervise` waits for `nfs-serve` to become ready; nothing else uses it.
 - `nfs_csi` (absolute path, optional; needs the keys above): CSI publication,

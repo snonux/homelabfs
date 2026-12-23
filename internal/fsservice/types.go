@@ -167,7 +167,8 @@ type command struct {
 // serving generation. pin is the journaled HandlePin that keeps the object
 // from being reaped while referenced; it is the zero UUID for the volume
 // root, which journals no pin (pinlessLifetime), and while unpinned: then
-// only readers hold it, for whose pin there was no room (task xc5).
+// only readers hold it, for whose pin there was no room (task xc5) or who
+// asked for none (task 3d5).
 type lifetime struct {
 	pin      fsapi.UUID
 	lookups  uint64

@@ -193,6 +193,8 @@ first (observer decisions under Paul's standing rule):
   (4-128 MiB). There is no implicit budget.
 - `nfs_max_connections`: 1-16, default 4. Timeouts and the duplicate cache
   keep the front end's defaults.
+- `nfs_unpinned_reads`: false. Set, reads journal no pins
+  ([`3d5`](spec/Durability/04-reads-of-a-full-history.md#step-b-nfs-reads-without-a-pin)).
 - The authority is granted epoch 1 at start. A clean stop closes the server
   first and then revokes; Revoke's nil result is the one "domain closed"
   condition (`Quiesced`). If it is not reached, the volume stays open until

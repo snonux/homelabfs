@@ -309,7 +309,8 @@ func newNFSFront(c nfsfront.Config) (*nfsfront.Server, error) {
 func nfsFrontConfig(local *localService, n *nfsSettings, auth *nfsfront.Authority) nfsfront.Config {
 	info := local.service.FrontendInfo()
 	return nfsfront.Config{Enabled: true, Service: local.service, FinalRefusal: local.service, Volume: info.Volume, Root: info.Root, IOBytes: info.IOBytes,
-		Clients: []netip.Addr{n.client}, AllowUnreservedPorts: n.unreservedPorts, MaxConnections: n.maxConnections, Authority: auth}
+		Clients: []netip.Addr{n.client}, AllowUnreservedPorts: n.unreservedPorts, MaxConnections: n.maxConnections, Authority: auth,
+		UnpinnedReads: n.unpinnedReads}
 }
 
 // nfsObservation is the read-only "nfs" admin observation.

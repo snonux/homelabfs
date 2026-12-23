@@ -131,7 +131,7 @@ func (s *Service) executePlanned(ctx context.Context, cred fsapi.Cred, original,
 			return result, err
 		}
 		if !c.Unreferenced {
-			if err = s.acquire(ctx, id, true, nil); err != nil {
+			if err = s.acquire(ctx, id, true, nil, needOf(c)); err != nil {
 				return result, err
 			}
 		}
@@ -168,7 +168,7 @@ func (s *Service) executePlanned(ctx context.Context, cred fsapi.Cred, original,
 				return result, err
 			}
 		}
-		if err = s.acquire(ctx, c.Object, false, &c.Flags); err != nil {
+		if err = s.acquire(ctx, c.Object, false, &c.Flags, needOf(c)); err != nil {
 			return result, err
 		}
 		result.Handle = s.nextHandle
@@ -285,12 +285,38 @@ func checkPermissions(ctx context.Context, policy PermissionPolicy, cred fsapi.C
 	}
 	return nil
 }
-func (s *Service) acquire(ctx context.Context, id fsapi.ObjectID, lookup bool, flags *fsapi.OpenFlags) error {
+
+// onlyReads reports a command that may ask for a reference without a pin.
+func onlyReads(c fsapi.Command) bool {
+	return c.Operation == fsapi.Lookup || c.Operation == fsapi.Open && c.Flags.Access == fsapi.ReadOnly && !c.Flags.Truncate
+}
+
+// pinNeed is what a new reference needs of its object's durable pin.
+type pinNeed uint8
+
+const (
+	pinned       pinNeed = iota // no reference without it
+	pinnedIfRoom                // a reader: goes without it on a full history (task xc5)
+	unpinned                    // the caller asked for none (Command.Unpinned, task 3d5)
+)
+
+// needOf is the need of a lookup or open that is no create.
+func needOf(c fsapi.Command) pinNeed {
+	switch {
+	case c.Unpinned:
+		return unpinned
+	case c.Operation == fsapi.Open && c.Flags.Access == fsapi.ReadOnly:
+		return pinnedIfRoom
+	}
+	return pinned
+}
+
+// acquire adds a lookup reference of id, an open handle with flags, or both.
+func (s *Service) acquire(ctx context.Context, id fsapi.ObjectID, lookup bool, flags *fsapi.OpenFlags, need pinNeed) error {
 	if lookup && s.lookupCount >= uint64(s.config.Limits.Lookups) || flags != nil && (len(s.handles) >= s.config.Limits.Handles || s.nextHandle == fsapi.OpenHandle(math.MaxUint64)) {
 		return fsapi.NoSpace
 	}
-	reads := !lookup && flags != nil && flags.Access == fsapi.ReadOnly
-	life, err := s.referenced(ctx, id, reads)
+	life, err := s.referenced(ctx, id, need)
 	if err != nil {
 		return err
 	}
@@ -317,18 +343,26 @@ func (s *Service) acquire(ctx context.Context, id fsapi.ObjectID, lookup bool, f
 // serves, and nothing it names outlives the generation. Without a reclaim
 // policy it would be as safe, since nothing is ever reclaimed; the reader is
 // refused there only to keep the controlled views, which run without one,
-// exactly as they were. The next reference tries for the pin again.
-func (s *Service) referenced(ctx context.Context, id fsapi.ObjectID, reads bool) (*lifetime, error) {
+// exactly as they were. The next reference that needs the pin tries for it
+// again.
+//
+// A caller that asked for no pin (Command.Unpinned, task 3d5) gets none, room
+// or not, and uses the one that is there.
+func (s *Service) referenced(ctx context.Context, id fsapi.ObjectID, need pinNeed) (*lifetime, error) {
 	life := s.lifetimes[id]
-	if life != nil && !life.unpinned {
+	if life != nil && (!life.unpinned || need == unpinned) {
 		return life, nil
 	}
 	next := &lifetime{}
-	if !s.pinlessLifetime(id) {
+	switch {
+	case s.pinlessLifetime(id):
+	case need == unpinned:
+		next.unpinned = true
+	default:
 		var err error
 		next.pin, err = s.pin(ctx, id)
 		full := errors.Is(err, fsapi.NoSpace) && s.State() == Serving
-		next.unpinned = full && reads && s.config.Reclamation != nil
+		next.unpinned = full && need == pinnedIfRoom && s.config.Reclamation != nil
 		if err != nil && !next.unpinned {
 			return nil, err
 		}

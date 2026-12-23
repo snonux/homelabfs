@@ -90,7 +90,7 @@ func (s *Service) mutate(ctx context.Context, cred fsapi.Cred, c fsapi.Command, 
 		if c.Operation == fsapi.Create {
 			flags = &c.Flags
 		}
-		if err = s.acquire(ctx, id, true, flags); err != nil {
+		if err = s.acquire(ctx, id, true, flags, pinned); err != nil {
 			return result, err
 		}
 		if flags != nil {
@@ -148,7 +148,7 @@ func (s *Service) openExisting(ctx context.Context, cred fsapi.Cred, c fsapi.Com
 			return fsapi.Result{}, err
 		}
 	}
-	if err = s.acquire(ctx, id, true, &c.Flags); err != nil {
+	if err = s.acquire(ctx, id, true, &c.Flags, pinned); err != nil {
 		return fsapi.Result{}, err
 	}
 	return fsapi.Result{Attr: &object.Attr, Handle: s.nextHandle, Position: s.selection.Through.Position}, nil
